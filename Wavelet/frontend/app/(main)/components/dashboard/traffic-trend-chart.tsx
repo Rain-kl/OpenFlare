@@ -26,7 +26,15 @@ const chartConfig = {
   },
 } satisfies ChartConfig;
 
-export function TrafficTrendChart({ points }: { points: TrafficTrendPoint[] }) {
+export function TrafficTrendChart({
+  points,
+  title = '24 小时请求趋势',
+  description = '观察整体请求量和错误量是否出现异常抬升。',
+}: {
+  points: TrafficTrendPoint[];
+  title?: string;
+  description?: string;
+}) {
   const data = points.map((point) => ({
     hour: formatTrendHour(point.bucket_started_at),
     requests: point.request_count,
@@ -37,10 +45,8 @@ export function TrafficTrendChart({ points }: { points: TrafficTrendPoint[] }) {
     return (
       <Card className="border-dashed shadow-none">
         <CardHeader>
-          <CardTitle className="text-sm font-semibold">24 小时请求趋势</CardTitle>
-          <CardDescription className="text-xs">
-            观察整体请求量和错误量是否出现异常抬升。
-          </CardDescription>
+          <CardTitle className="text-sm font-semibold">{title}</CardTitle>
+          <CardDescription className="text-xs">{description}</CardDescription>
         </CardHeader>
         <CardContent>
           <div className="flex h-[280px] items-center justify-center text-xs text-muted-foreground">
@@ -54,10 +60,8 @@ export function TrafficTrendChart({ points }: { points: TrafficTrendPoint[] }) {
   return (
     <Card className="border-dashed shadow-none">
       <CardHeader>
-        <CardTitle className="text-sm font-semibold">24 小时请求趋势</CardTitle>
-        <CardDescription className="text-xs">
-          观察整体请求量和错误量是否出现异常抬升。
-        </CardDescription>
+        <CardTitle className="text-sm font-semibold">{title}</CardTitle>
+        <CardDescription className="text-xs">{description}</CardDescription>
       </CardHeader>
       <CardContent className="pl-2 pr-4">
         <div className="h-[280px] w-full">
