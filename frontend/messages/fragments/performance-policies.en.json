@@ -261,6 +261,10 @@
         "label": "Cache lock wait timeout",
         "help": "Seconds to wait for an in-progress origin fetch of the same object."
       },
+      "ofc_memory_capacity_mib": {
+        "label": "OFC memory capacity",
+        "help": "In MiB. Set to 0 to disable the Pages block memory cache. Concurrent misses still share a fetch."
+      },
       "cache_max_lock_retries": {
         "label": "Cache lock retry limit",
         "help": "Number of cache lookup retries after waiting."

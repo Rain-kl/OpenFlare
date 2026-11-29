@@ -358,7 +358,7 @@ async fn serve_ofpd(
     }
     let start = offset + response.start;
     let mut remaining = response.length;
-    let mut body = lookup.body(start, start + remaining);
+    let mut body = lookup.body(start, start + remaining, offset + size);
     let first = match timeout_at(deadline, body.next()).await {
         Ok(Ok(Some(bytes))) => bytes,
         Ok(Ok(None)) => {
@@ -385,7 +385,7 @@ async fn serve_ofpd(
 }
 
 async fn lookup_entry(
-    lookup: &ofpd::Lookup<'_>,
+    lookup: &ofpd::Lookup,
     deployment: &PagesDeployment,
     path: &Path,
 ) -> anyhow::Result<(Option<ofpd::Entry>, PathBuf)> {

@@ -261,6 +261,10 @@
         "label": "缓存锁等待超时",
         "help": "同一对象正在回源时允许等待的秒数。"
       },
+      "ofc_memory_capacity_mib": {
+        "label": "OFC 内存容量",
+        "help": "单位为 MiB。设为 0 时关闭 Pages 数据块的内存缓存，仍会合并并发缺页请求。"
+      },
       "cache_max_lock_retries": {
         "label": "缓存锁重试上限",
         "help": "等待结束后重新查询缓存的次数。"

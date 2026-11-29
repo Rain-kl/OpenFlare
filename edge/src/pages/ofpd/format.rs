@@ -284,7 +284,7 @@ fn check_index_span(span: Span, previous: Option<u64>, root_offset: u64) -> Resu
 
 pub(super) struct Block {
     pub(super) span: Span,
-    decoded: u32,
+    pub(super) decoded: u32,
     compressed: bool,
 }
 

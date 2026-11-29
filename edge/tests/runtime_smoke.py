@@ -1,6 +1,7 @@
 """Exercise the Edge public HTTP and enrollment interfaces against a local controller."""
 
 import base64
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
 import hashlib
 import http.client
 import http.server
@@ -847,13 +848,43 @@ def main(binary):
                 server.ofpd_corrupt_at = first_offset
                 assert request("pages.edge.test", "/large.txt", headers=basic)[0] == 503
                 server.ofpd_corrupt_at = None
+
+                def start_large_stream(extra=""):
+                    plain = socket.create_connection(("127.0.0.1", tls_port), timeout=4)
+                    stream = ssl._create_unverified_context().wrap_socket(plain, server_hostname="pages.edge.test")
+                    stream.sendall(("GET /large.txt HTTP/1.1\r\nHost: pages.edge.test\r\n" +
+                                    basic[0] + "\r\n" + extra + "Connection: close\r\n\r\n").encode())
+                    return stream
+
+                gate = threading.Event()
+                server.ofpd_gate = first_offset, gate
+                before = len(server.ofpd_reads)
+                with ThreadPoolExecutor(max_workers=8) as clients:
+                    try:
+                        with start_large_stream("Range: bytes=0-131071\r\n") as stream:
+                            response = http.client.HTTPResponse(stream)
+                            response.begin()
+                            assert response.status == 206 and response.read(1) == b"a"
+                            readers = [clients.submit(request, "pages.edge.test", "/large.txt",
+                                                      headers=basic + ("Range: bytes=65536-65538",))
+                                       for _ in range(8)]
+                            try:
+                                readers[0].result(timeout=0.3)
+                            except TimeoutError:
+                                pass
+                            else:
+                                raise AssertionError("concurrent Pages miss bypassed the shared fill")
+                            response.close()
+                    finally:
+                        gate.set()
+                        server.ofpd_gate = None
+                    assert all(reader.result()[::3] == (206, "bbb") for reader in readers)
+                assert server.ofpd_reads[before:] == [(2, first_offset, first_offset + 2 * OFPD_BLOCK - 1)]
+
                 gate = threading.Event()
                 server.ofpd_gate = first_offset, gate
                 try:
-                    plain = socket.create_connection(("127.0.0.1", tls_port), timeout=4)
-                    with ssl._create_unverified_context().wrap_socket(plain, server_hostname="pages.edge.test") as stream:
-                        stream.sendall(("GET /large.txt HTTP/1.1\r\nHost: pages.edge.test\r\n" +
-                                        basic[0] + "\r\nConnection: close\r\n\r\n").encode())
+                    with start_large_stream() as stream:
                         response = http.client.HTTPResponse(stream)
                         response.begin()
                         assert response.status == 200
@@ -949,6 +980,7 @@ def main(binary):
                 policy["cache_disk_reading_max"] = 4
                 policy["cache_disk_writing_max"] = 2
                 policy["cache_max_object_mib"] = 1
+                policy["ofc_memory_capacity_mib"] = 1
                 server.performance = policy
                 server.heartbeat_interval = 10_000
                 wake()
@@ -966,6 +998,13 @@ def main(binary):
                     hostname = f"{bucket}.buckets.edge.test"
                     status, _, _, body = wait_for(lambda h=hostname: request(h))
                     assert (status, body) == (200, f"{hostname} {hostname}"), (status, body)
+                before = len(server.ofpd_reads)
+                assert request("pages.edge.test", "/large.txt", headers=basic + ("Range: bytes=0-2",))[::3] == (206, "aaa")
+                assert request("pages.edge.test", "/large.txt", headers=basic + ("Range: bytes=65536-65538",))[::3] == (206, "bbb")
+                assert [read for read in server.ofpd_reads[before:] if read[1] == first_offset] == [
+                    (2, first_offset, first_offset + 4 * OFPD_BLOCK - 1)
+                ]
+                assert all(read[1] != first_offset + OFPD_BLOCK for read in server.ofpd_reads[before:])
                 status, _, _, body = request("fixed.edge.test")
                 assert (status, body) == (200, "fixed-origin.edge.test fixed-origin.edge.test"), (status, body)
                 status, _, _, body = request("named.edge.test")
