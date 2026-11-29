@@ -446,12 +446,12 @@ func DeleteOpenFlareWAFRuleGroupWithBindings(ctx context.Context, groupID uint) 
 
 // GetOpenFlareProxyRouteByID returns a proxy route by id when the table exists.
 func GetOpenFlareProxyRouteByID(ctx context.Context, id uint) (*model.OriginProxyRoute, error) {
-	if !HasProxyRoutesTable(ctx) {
-		return nil, gorm.ErrRecordNotFound
-	}
 	conn, err := wafDB(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if !conn.Migrator().HasTable(&model.OriginProxyRoute{}) {
+		return nil, gorm.ErrRecordNotFound
 	}
 	var route model.OriginProxyRoute
 	if err = conn.First(&route, id).Error; err != nil {

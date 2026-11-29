@@ -659,7 +659,61 @@
 
 ## M16 WAF 规则编排与攻击防护 (`waf-and-security`)
 
-涉及路径：`internal/apps/openflare/waf`
+涉及路径：`internal/apps/openflare/waf`、`internal/repository/openflare_waf_request_whitelist.go`
+
+### 发现的问题
+
+1. **Router 旁路与删除 404 语义缺失（Architectural Erosion / Leaky Abstraction）**
+   - `ListAttackGroupsHandler`（`attack_group_routers.go`）与 `ListRequestWhitelistHandler`、`DeleteRequestWhitelistHandler`（`request_whitelist_routers.go`）绕过逻辑层直接调用 `repository`。
+   - `repository.DeleteOpenFlareWAFWhitelistEntry` 未检查 `RowsAffected == 0`，删除不存在的白名单记录时错误返回 `nil`（HTTP 200）而非 `gorm.ErrRecordNotFound`（HTTP 404）。
+
+2. **错误映射混用、冲突语义缺失与不准确 404 文案（Accidental Complexity / 错误边界缺陷）**
+   - `handleRuleError`（`rule_routers.go`）仅映射 `RuleValidationError`、`model.ErrWAFRuleRevisionConflict` 与 `gorm.ErrRecordNotFound`，不仅将 IP 分组、攻击分组、路由绑定、请求白名单的 `404` 统一误报为 `"WAF rule was not found"`，而且未映射 `repository.ErrAttackGroupReferenced`（导致删除仍被引用攻击分组走 `500` 兜底）以及被规则引用的 IP 分组删除冲突（目前混用 `RuleValidationError` 返回 `400` 而非 `409 Conflict`）。
+   - `syncOpenFlareWAFIPGroup` 在 `group == nil` 时返回普通 `errors.New("IP group was not found")`，未能映射为 `404`。
+
+3. **处理器局部重复辅助与 Swagger 注释漂移（Code Duplication / Spec Drift）**
+   - `routers.go` 自行实现 `routeIDParam`，与共享 `httpx.NamedIDParam(c, "route_id")` 重复。
+   - `routers.go` 多处接口重复声明两行 `@Failure 404`，且涉及资源冲突的修改/删除接口缺少 `@Failure 409` 文档。
+
+4. **`logics.go` 职责膨胀（842 行）、泛化去重排序重复与死分支**
+   - `logics.go` 混杂视图 DTO、站点规则绑定、默认规则组兜底、IP 分组 CRUD、IP 归一化与自动订阅配置解析（Lookback/格式校验），违背内聚分文件原则。
+   - `graph_compile.go` 重复定义 `sortedUniqueStrings` 与 `sortedUniqueUints`，`logics.go` 另定义 `uniqueStrings`；可统一收敛为通用泛型函数。
+   - `parseIPGroupAutoConfig` 存在死分支（`if subscriptionFormat == ""` 永远为假），且 `ExtIPs` JSON 解析错误被 `_ = json.Unmarshal(...)` 静默丢弃。
+
+5. **定时同步静默吞错、冗余单行包装与隐晦转义缺少注释（Reliability / Readability）**
+   - `SyncDueWAFIPGroups`（`ip_group_sync.go`）对单组同步失败仅 `continue` 静默跳过，既未记日志也未向上游暴露汇总错误；`recordIPGroupSyncFailure` 丢弃 `_ = repository.UpdateOpenFlareWAFIPGroupSyncResult` 错误；`syncIPGroupAutomatic` 同样静默丢弃 `ExtIPs` 反序列化错误。
+   - `broadcastIPGroupToAgents` 仅是对 `websocket.NotifyAgentConfigChanged(ctx)` 的单行空壳包装。
+   - `whitelistRegexEscapes` 的 `\\` -> `\\` 依赖 `strings.NewReplacer` 最长左匹配规则以防止破坏 `\b`/`\B`，缺少设计原因注释。
+
+6. **测试覆盖缺口**
+   - 缺少针对 `waf` HTTP 路由层错误边界与状态码映射（攻击分组/IP 分组/白名单/规则的 `400`、`404`、`409`、`500` DB 错误脱敏）、`DeleteOpenFlareWAFWhitelistEntry` 缺失 404 以及 `SyncDueWAFIPGroups` 部分失败可观测性/容错的系统测试。
+
+### 修复与治理措施
+
+1. **仓储层 404 与空 DB 防护**
+   - `internal/repository/openflare_waf_request_whitelist.go`：`DeleteOpenFlareWAFWhitelistEntry` 在 `RowsAffected == 0` 时返回 `gorm.ErrRecordNotFound`，使删除不存在的白名单条目返回 `404`。
+   - `internal/repository/openflare_origin.go` 与 `openflare_waf.go`：为 `HasProxyRoutesTable` 增加 `conn == nil` 防护，并将 `GetOpenFlareProxyRouteByID` 中的 `wafDB(ctx)` 检查前移到表存在性探测之前，消除 DB 不可用时的 nil 指针 panic 与误报 `404` 问题。
+
+2. **Router 去耦合与统一错误边界**
+   - 在 `attack_groups.go` 与 `request_whitelist.go` 增加 `ListAttackGroups`、`listWhitelistEntries`、`deleteWhitelistEntry`，移除 `attack_group_routers.go` 与 `request_whitelist_routers.go` 对 `repository` 的直接导入和绕过。
+   - 在 `errs.go` 定义 `errIPGroupReferenced`，在 `rule_routers.go` 提炼 `handleWAFError(c, err, notFoundMessage)`，将 `model.ErrWAFRuleRevisionConflict`、`repository.ErrAttackGroupReferenced` 与 `errIPGroupReferenced` 统一映射为 `409 Conflict`，为规则/代理路由/IP 组/攻击分组/白名单提供准确的 `404` 提示与安全的 `500` 兜底日志（`WAF operation failed`）。
+   - `syncOpenFlareWAFIPGroup` 对 `nil` 分组返回 `gorm.ErrRecordNotFound`。
+   - `routers.go` 废弃重复局部函数 `routeIDParam`，改用共享 `httpx.NamedIDParam(c, "route_id")`；清除 6 处重复 `@Failure 404` Swagger 注解并在 `DeleteIPGroupHandler` 补齐 `@Failure 409`，运行 `make swagger` 同步 OpenAPI 文档。
+
+3. **模块化拆分、泛型去重与同步可观测性**
+   - 将 842 行巨石文件 `logics.go` 按职责内聚拆分为 `site_bindings.go`（站点绑定、DTO 与 `EnsureDefaultRuleGroup`）、`ip_groups.go`（IP 组 CRUD 与归一化）与 `ip_group_auto.go`（自动规则解析与 Lookback 校验），并将仅用于图校验的 PoW/Block 常量内聚迁回 `graph_validate.go`。
+   - 在 `graph_compile.go` 定义通用泛型 `sortedUnique[T cmp.Ordered]`，统一替换 `sortedUniqueStrings`、`sortedUniqueUints` 与 `uniqueStrings`。
+   - 删除 `buildIPGroup` 中死分支（`if subscriptionFormat == ""`）及 `broadcastIPGroupToAgents` 单行包装，提炼共享 `decodeIPGroupExtIPs` 并严格传播 `ExtIPs` 与 `json.Marshal` 错误。
+   - 强化 `ip_group_sync.go`：`SyncDueWAFIPGroups` 对单组同步失败通过 `logger.WarnF` 记日志并用 `errors.Join` 汇总返回（不阻断后续分组同步）；`recordIPGroupSyncFailure` 记录持久化失败日志；为 `request_whitelist.go` 中 `whitelistRegexEscapes` 的左匹配顺序补充说明注释。
+
+4. **测试治理**
+   - 完善 `logics_test.go` 中的 `setupWAFTestDB` 表迁移，新增 `internal/apps/openflare/waf/routers_test.go`，覆盖白名单 CRUD 与删除 `404`、攻击分组 `404`/`409`（含 `ErrAttackGroupReferenced`）、IP 组 `404`/`409`/损坏 `ExtIPs` 报错、不可用 DB 下各端点 `500` 脱敏（顺带捕获并修复 `HasProxyRoutesTable` panic），以及 `SyncDueWAFIPGroups` 单组失败不阻塞后续分组且返回聚合错误的契约。
+
+### 验证结果
+
+- `golangci-lint run ./internal/apps/openflare/waf/... ./internal/repository/...`：0 issues。
+- `go test -count=1 -race ./internal/apps/openflare/waf/... ./internal/apps/openflare/config_version/... ./internal/apps/openflare/automation/... ./internal/apps/openflare/tasks/... ./internal/repository/... ./internal/repository/logstore/... ./tests/integration/...`：全部通过。
+- `make swagger`、`go build -o /dev/null ./cmd/server`、`tools/lint/update_go_license.sh --check` 与 `go run ./tools/codegen/generate-automation-catalog -check` 全部通过。
 
 ## M17 多云 DNS 账号与故障切换指向 (`dns-account-and-cloudflare`)
 

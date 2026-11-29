@@ -19,7 +19,11 @@ func WithOriginTx(ctx context.Context, fn func(tx *gorm.DB) error) error {
 
 // HasProxyRoutesTable 判断代理规则表是否已迁移。
 func HasProxyRoutesTable(ctx context.Context) bool {
-	return db.DB(ctx).Migrator().HasTable(&model.OriginProxyRoute{})
+	conn := db.DB(ctx)
+	if conn == nil {
+		return false
+	}
+	return conn.Migrator().HasTable(&model.OriginProxyRoute{})
 }
 
 // ListOrigins 列出全部源站。

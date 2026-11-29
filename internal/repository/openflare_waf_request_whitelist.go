@@ -46,5 +46,12 @@ func DeleteOpenFlareWAFWhitelistEntry(ctx context.Context, id uint) error {
 	if err != nil {
 		return err
 	}
-	return conn.Delete(&model.OpenFlareWAFWhitelistEntry{}, id).Error
+	result := conn.Delete(&model.OpenFlareWAFWhitelistEntry{}, id)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }

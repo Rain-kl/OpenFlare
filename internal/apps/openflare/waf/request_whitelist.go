@@ -24,6 +24,7 @@ const (
 	whitelistRegexBudget = 8192
 )
 
+// Keep literal "\\" intact via leftmost-longest match before "\b"/"\B" so escaped backslashes (e.g. `\\b`) are preserved.
 var whitelistRegexEscapes = strings.NewReplacer(`\\`, `\\`, `\b`, `(?-u:\b)`, `\B`, `(?-u:\B)`)
 
 type whitelistEntryInput struct {
@@ -33,6 +34,14 @@ type whitelistEntryInput struct {
 	PathMatch string `json:"path_match" binding:"required" enums:"prefix,suffix,regex,exact"`
 	// Case-sensitive URL path or regular expression. The query string is excluded.
 	Path string `json:"path" binding:"required" maxLength:"1024"`
+}
+
+func listWhitelistEntries(ctx context.Context) ([]model.OpenFlareWAFWhitelistEntry, error) {
+	return repository.ListOpenFlareWAFWhitelist(ctx)
+}
+
+func deleteWhitelistEntry(ctx context.Context, id uint) error {
+	return repository.DeleteOpenFlareWAFWhitelistEntry(ctx, id)
 }
 
 func saveWhitelistEntry(ctx context.Context, id uint, input whitelistEntryInput) (*model.OpenFlareWAFWhitelistEntry, error) {

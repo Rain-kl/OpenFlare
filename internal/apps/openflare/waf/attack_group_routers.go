@@ -6,11 +6,14 @@ package waf
 import (
 	"net/http"
 
-	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
 	"github.com/gin-gonic/gin"
 )
+
+func handleAttackGroupError(c *gin.Context, err error) bool {
+	return handleWAFError(c, err, "attack protection group was not found")
+}
 
 // ListAttackGroupsHandler lists selectable attack protection groups.
 // @Summary 列出攻击防护规则组
@@ -22,8 +25,8 @@ import (
 // @Failure 500 {object} response.Any
 // @Router /api/v1/d/waf/attack-groups [get]
 func ListAttackGroupsHandler(c *gin.Context) {
-	groups, err := repository.ListOpenFlareAttackGroups(c.Request.Context(), nil)
-	if !handleRuleError(c, err) {
+	groups, err := ListAttackGroups(c.Request.Context())
+	if !handleAttackGroupError(c, err) {
 		c.JSON(http.StatusOK, response.OK(groups))
 	}
 }
@@ -67,7 +70,7 @@ func saveAttackGroupHandler(c *gin.Context, id uint) {
 		return
 	}
 	group, err := SaveAttackGroup(c.Request.Context(), id, input)
-	if !handleRuleError(c, err) {
+	if !handleAttackGroupError(c, err) {
 		c.JSON(http.StatusOK, response.OK(group))
 	}
 }

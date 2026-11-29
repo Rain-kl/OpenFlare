@@ -28,6 +28,8 @@ func setupWAFTestDB(t *testing.T) func() {
 		&model.OpenFlareWAFRuleGroup{},
 		&model.OpenFlareWAFIPGroup{},
 		&model.OpenFlareWAFRuleGroupBinding{},
+		&model.OpenFlareAttackGroup{},
+		&model.OpenFlareWAFWhitelistEntry{},
 		&model.OriginProxyRoute{},
 	))
 
