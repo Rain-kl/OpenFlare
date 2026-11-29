@@ -42,6 +42,11 @@ func setupTLSTestDB(t *testing.T) func() {
 		DisableForeignKeyConstraintWhenMigrating: true,
 	})
 	require.NoError(t, err)
+	// In-memory SQLite is per-connection; pin one connection so async goroutines
+	// observe the same schema and rows as the test goroutine.
+	sqlDB, err := sqliteDB.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, sqliteDB.AutoMigrate(
 		&model.TLSCertificate{},
 		&model.Zone{},

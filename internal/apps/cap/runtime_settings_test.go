@@ -139,20 +139,16 @@ func TestRuntimeSettings_LazyRedisAndPubSubInvalidation(t *testing.T) {
 		t.Fatalf("Publish() error = %v", err)
 	}
 
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		if settingsStore.snapshot.Load() == nil {
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		updated, err := CurrentSettings(ctx)
+		if err == nil && updated.ChallengeCount == 6 {
 			break
 		}
+		if time.Now().After(deadline) {
+			t.Fatalf("CurrentSettings().ChallengeCount = %d (err=%v), want 6", updated.ChallengeCount, err)
+		}
 		time.Sleep(10 * time.Millisecond)
-	}
-
-	updated, err := CurrentSettings(ctx)
-	if err != nil {
-		t.Fatalf("CurrentSettings() after invalidation error = %v", err)
-	}
-	if updated.ChallengeCount != 6 {
-		t.Fatalf("CurrentSettings().ChallengeCount = %d, want 6", updated.ChallengeCount)
 	}
 	_ = mr
 }

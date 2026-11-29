@@ -17,6 +17,7 @@ import (
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"github.com/Rain-kl/Wavelet/pkg/util"
 )
 
@@ -26,6 +27,7 @@ const (
 	defaultChallengeDifficulty = 4
 	defaultChallengeTTL        = 10 * time.Minute
 	defaultTokenTTL            = 20 * time.Minute
+	invalidationSubscribeGrace = 2 * time.Second
 )
 
 // RuntimeSettings is the parsed CAPTCHA runtime configuration loaded from system_configs.
@@ -202,9 +204,20 @@ func (s *runtimeSettingsStore) startInvalidationListener() {
 		return
 	}
 
-	s.listenerMu.Lock()
 	ctx, cancel := context.WithCancel(context.Background())
+	pubsub := redisClient.Subscribe(ctx, repository.SystemConfigInvalidationChannel)
+	subCtx, subCancel := context.WithTimeout(ctx, invalidationSubscribeGrace)
+	_, subErr := pubsub.Receive(subCtx)
+	subCancel()
+	if subErr != nil {
+		logger.WarnF(ctx, "[Cap] subscribe runtime settings invalidation failed: %v", subErr)
+		cancel()
+		_ = pubsub.Close()
+		return
+	}
+
 	done := make(chan struct{})
+	s.listenerMu.Lock()
 	s.listenerCancel = cancel
 	s.listenerDone = done
 	s.listenerMu.Unlock()
@@ -212,8 +225,6 @@ func (s *runtimeSettingsStore) startInvalidationListener() {
 	util.Go(func() {
 		defer cancel()
 		defer close(done)
-
-		pubsub := redisClient.Subscribe(ctx, repository.SystemConfigInvalidationChannel)
 		defer func() {
 			_ = pubsub.Close()
 		}()

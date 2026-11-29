@@ -2,6 +2,8 @@
 
 范围：仅覆盖 OpenFlare Go 主控后端（`cmd/server`、`internal/`、`pkg/`、`tests/integration/`），不包含 `edge/`、`dns/`、`tunnel/`、`frontend/`、`cmd/openflare/` 与 `shared/probe/`。
 
+状态：M01–M23 全部完成（2026-11-29）。全量验证 `go test -count=1 -p 1 ./...` 通过（97 个包）。
+
 ## 目录
 
 1. [M01 启动装配与配置 (`platform-bootstrap-config`)](#m01-启动装配与配置-platform-bootstrap-config)
@@ -1014,3 +1016,27 @@
 ## M23 集成测试基建与跨模块契约校验 (`integration-test-suite`)
 
 涉及路径：`internal/testhelper`、`tests/integration`
+
+### 发现的问题
+
+1. **内存 SQLite 连接隔离导致异步测试假失败（Test Infrastructure Flaw）**
+   - `tls` 测试的 `setupTLSTestDB` 直接 `gorm.Open(sqlite.Open(":memory:"))` 且未限制连接数。内存 SQLite 的数据库按连接隔离，异步 ACME goroutine 获取新连接后看不到测试 goroutine 迁移的表，日志持续出现 `no such table: of_tls_certificates`，`TestTLSCertificateHandlersErrorClassificationAndAsyncConvert` 的 `require.Eventually` 稳定性依赖调度时序。
+2. **Pub/Sub 监听订阅确认缺失导致配置热更新竞态（Race）**
+   - `cap/runtime_settings.go` 的 `startInvalidationListener` 在后台 goroutine 内才调用 `Subscribe`；`CurrentSettings` 返回时订阅可能尚未建立，测试（以及启动早期真实请求）在订阅确认前发布失效消息会丢失，`TestRuntimeSettings_LazyRedisAndPubSubInvalidation` 会读到旧值。
+3. **测试项审计结论**
+   - 复查 `tests/integration` 与 `internal/testhelper`：未发现断言“配置项个数”、硬编码界面文案或仅打印日志的无效用例；现有断言集中在 HTTP 状态、统一响应信封、持久化结果与跨模块行为契约，予以保留。
+
+### 修复与治理措施
+
+1. **固定内存 SQLite 连接**
+   - 在 `tls/logics_test.go` 的 `setupTLSTestDB` 中获取 `*sql.DB` 并 `SetMaxOpenConns(1)`，确保异步 goroutine 与测试共享同一内存数据库；日志中的 `no such table` 与 `Eventually` 超时消失。
+2. **同步 Pub/Sub 订阅确认**
+   - `cap/runtime_settings.go` 改为先在调用协程内 `Subscribe` 并 `Receive` 确认订阅（2 秒超时），成功后再启动消费 goroutine；订阅失败记录日志并释放连接，避免“监听已启动但实际未订阅”的静默窗口。
+3. **集成测试基建复核**
+   - 保留 `internal/testhelper.SetupTestEnvironment` 的统一 DB/Redis/配置 seed 与清理钩子；本次不删除任何集成用例，避免削弱跨模块契约覆盖。
+
+### 验证结果
+
+- `go test -count=1 -p 1 ./...`：97 个包全部通过（含 `tests/integration`），此前 `cap` 与 `tls` 的两个不稳定用例连续复跑通过。
+- `golangci-lint run ./internal/apps/cap/... ./internal/apps/openflare/tls/...`：0 issues。
+- `go build ./...` 与 `tools/lint/update_go_license.sh --check` 通过。
