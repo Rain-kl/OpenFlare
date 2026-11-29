@@ -1736,11 +1736,13 @@ dependencies = [
  "clap",
  "flate2",
  "futures-util",
+ "hex",
  "hmac",
  "http",
  "httpdate",
  "include_dir",
  "libc",
+ "lru",
  "maxminddb",
  "openflare-probe",
  "openssl",
@@ -1771,6 +1773,7 @@ dependencies = [
  "zentinel-modsec",
  "zeroize",
  "zip",
+ "zstd",
 ]
 
 [[package]]

@@ -1,3 +1,4 @@
+pub(crate) mod ofpd;
 mod releases;
 mod serving;
 pub use releases::PagesReleases;
@@ -36,8 +37,30 @@ pub struct PagesLatest {
     pub package_size: i64,
     pub file_count: i64,
     pub total_size: i64,
+    #[serde(default)]
+    pub release_sequence: i64,
+    #[serde(default)]
+    pub modified_unix: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ofpd: Option<ofpd::Descriptor>,
 }
 
+impl PagesLatest {
+    pub(crate) fn delivery(&self) -> Result<Option<ofpd::Release>> {
+        let Some(descriptor) = self.ofpd.clone() else {
+            return Ok(None);
+        };
+        let release = ofpd::Release {
+            project_id: self.project_id,
+            deployment_id: self.deployment_id,
+            release_sequence: self.release_sequence,
+            modified_unix: self.modified_unix,
+            descriptor,
+        };
+        release.validate()?;
+        Ok(Some(release))
+    }
+}
 pub struct PagesSyncer {
     base_url: String,
     token: String,
@@ -55,9 +78,11 @@ impl PagesSyncer {
         }
     }
 
-    pub async fn ensure_project(&self, deployment: &PagesDeployment) -> Result<String> {
-        let latest = self.fetch_latest(deployment.project_id).await?;
-        validate_latest(deployment.project_id, &latest)?;
+    pub async fn ensure_project(
+        &self,
+        deployment: &PagesDeployment,
+        latest: PagesLatest,
+    ) -> Result<String> {
         let hash = latest.hash.trim().to_owned();
         let release = self.release_dir(deployment.project_id, &hash);
         if release_ready(&release, &latest, serving::entry_file(deployment)).await {
@@ -113,7 +138,7 @@ impl PagesSyncer {
         })
     }
 
-    async fn fetch_latest(&self, project_id: u64) -> Result<PagesLatest> {
+    pub(crate) async fn fetch_latest(&self, project_id: u64) -> Result<PagesLatest> {
         let response = self
             .client
             .get(format!(
@@ -123,7 +148,9 @@ impl PagesSyncer {
             .header("X-Agent-Token", &self.token)
             .send()
             .await?;
-        decode_json(response).await
+        let latest = decode_json(response).await?;
+        validate_latest(project_id, &latest)?;
+        Ok(latest)
     }
 
     async fn download_package(
@@ -571,6 +598,9 @@ mod tests {
             package_size: 10,
             file_count: 1,
             total_size: 5,
+            release_sequence: 0,
+            modified_unix: 0,
+            ofpd: None,
         };
         assert!(validate_latest(7, &latest).is_ok());
         assert!(validate_latest(8, &latest).is_err());
@@ -604,6 +634,9 @@ mod tests {
             package_size: 0,
             file_count: 1,
             total_size: 4,
+            release_sequence: 0,
+            modified_unix: 0,
+            ofpd: None,
         };
         extract_zip(&package, &destination, &latest).unwrap();
         assert_eq!(fs::read(destination.join("index.html")).unwrap(), b"site");

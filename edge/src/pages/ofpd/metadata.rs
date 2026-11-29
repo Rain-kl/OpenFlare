@@ -1,0 +1,128 @@
+use super::{
+    format::{Digest, Span},
+    origin::Origin,
+    Release,
+};
+use anyhow::Result;
+use bytes::Bytes;
+use lru::LruCache;
+use std::{
+    collections::HashMap,
+    num::NonZeroUsize,
+    sync::{Arc, Mutex, Weak},
+};
+use tokio::sync::OnceCell;
+
+const MEMORY_BYTES: usize = 8 << 20;
+const MAX_ENTRIES: usize = 512;
+const MAX_PENDING: usize = 64;
+
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+struct Key(u64, Digest, u64, u32);
+
+type Fetch = OnceCell<Result<Bytes, Arc<str>>>;
+
+pub(super) struct Metadata {
+    cache: Mutex<Cache>,
+    pending: Mutex<HashMap<Key, Weak<Fetch>>>,
+}
+
+struct Cache {
+    entries: LruCache<Key, Bytes>,
+    bytes: usize,
+}
+
+impl Default for Metadata {
+    fn default() -> Self {
+        Self {
+            cache: Mutex::new(Cache {
+                entries: LruCache::new(NonZeroUsize::new(MAX_ENTRIES).unwrap()),
+                bytes: 0,
+            }),
+            pending: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+impl Metadata {
+    pub(super) async fn read(
+        &self,
+        origin: &Origin,
+        release: &Release,
+        span: Span,
+    ) -> Result<Bytes> {
+        let key = Key(release.project_id, span.digest, span.offset, span.size);
+        if let Some(bytes) = self.get(&key) {
+            return Ok(bytes);
+        }
+        let fetch = self.join_fetch(key)?;
+        let result = fetch
+            .get_or_init(|| async {
+                if let Some(bytes) = self.get(&key) {
+                    return Ok(bytes);
+                }
+                let bytes = origin
+                    .metadata(release, span)
+                    .await
+                    .map_err(|error| Arc::<str>::from(error.to_string()))?;
+                self.insert(key, bytes.clone());
+                Ok(bytes)
+            })
+            .await;
+        match result {
+            Ok(bytes) => Ok(bytes.clone()),
+            Err(error) => Err(anyhow::anyhow!("{error}")),
+        }
+    }
+
+    fn join_fetch(&self, key: Key) -> Result<Arc<Fetch>> {
+        let mut pending = self
+            .pending
+            .lock()
+            .expect("OFPD metadata pending lock poisoned");
+        if let Some(fetch) = pending.get(&key).and_then(Weak::upgrade) {
+            return Ok(fetch);
+        }
+        if pending.len() >= MAX_PENDING {
+            pending.retain(|_, fetch| fetch.strong_count() > 0);
+        }
+        anyhow::ensure!(
+            pending.len() < MAX_PENDING,
+            "too many concurrent OFPD index reads"
+        );
+        let fetch = Arc::new(OnceCell::new());
+        pending.insert(key, Arc::downgrade(&fetch));
+        Ok(fetch)
+    }
+
+    fn get(&self, key: &Key) -> Option<Bytes> {
+        self.cache
+            .lock()
+            .expect("OFPD metadata cache lock poisoned")
+            .entries
+            .get(key)
+            .cloned()
+    }
+
+    fn insert(&self, key: Key, bytes: Bytes) {
+        if bytes.len() > MEMORY_BYTES {
+            return;
+        }
+        let mut cache = self
+            .cache
+            .lock()
+            .expect("OFPD metadata cache lock poisoned");
+        if let Some(existing) = cache.entries.pop(&key) {
+            cache.bytes -= existing.len();
+        }
+        while cache.bytes + bytes.len() > MEMORY_BYTES || cache.entries.len() == MAX_ENTRIES {
+            if let Some((_, evicted)) = cache.entries.pop_lru() {
+                cache.bytes -= evicted.len();
+            } else {
+                return;
+            }
+        }
+        cache.bytes += bytes.len();
+        cache.entries.put(key, bytes);
+    }
+}
