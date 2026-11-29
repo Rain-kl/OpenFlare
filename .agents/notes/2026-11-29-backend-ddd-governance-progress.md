@@ -79,6 +79,36 @@
 
 涉及路径：`internal/router`、`internal/router/root`、`internal/router/v1`、`internal/shared/httpx`、`internal/shared/response`
 
+### 发现的问题
+
+1. **抽象泄漏与跨层耦合 (`internal/router/router.go`、`internal/router/middlewares.go`)**
+   - `router.go` 直接依赖具体业务包 `internal/apps/openflare/websocket` 以在 HTTP 停机时调用 `StopRuntimeLogStreams`，路由层越权感知边缘日志流实现。
+   - `middlewares.go` 的 `loggerMiddleware` 硬编码了 `automation` 登录页路径 `/login` 与 `callbackUrl` 脱敏规则；`Serve` 函数内混杂 Redis Session 初始化细节与 HTTP 启动生命周期。
+2. **霰弹式修改与巨型路由文件 (`internal/router/v1/openflare_console.go`)**
+   - `openflare_console.go`（373 行）集中导入 19 个业务包并堆砌系统配置、看板、审计日志、节点、源站、代理路由、Zone、性能策略、WAF、PoW、TLS、Cloudflare、Pages、Tunnel 等 10 余个限界上下文的路由声明；相比同目录下已按模块自注册的 `automation.go`（`automation.RegisterAPI`），存在明显的架构演进不一致与变更耦合。
+3. **规范偏离与重复逻辑 (`internal/router/root/frontend.go`、`internal/shared/httpx`)**
+   - `frontend.go` 使用手写 `gin.H{"error_msg": "Method not allowed"}` 违反统一响应信封规范；硬编码 `strings.HasPrefix(path, "/api/")` 忽略了 `config.Config.App.APIPrefix`；`cleanPath + ".html"` 兜底逻辑存在连续两次重复检查。
+   - `internal/shared/httpx/bind.go` 与 `parse.go` 对 `uint` / `uint32` / `uint64` 正整数路径参数校验存在重复实现；`httpx` 对 `BindJSON`、`IDParam`、`NamedIDParam`、`AbortNotFoundIfMissing`、`AbortBadRequestOnError` 与 `RegisterCollection` 缺少直接单元测试。
+
+### 修复与治理措施
+
+1. **消除路由层对具体业务包的越界依赖 (`internal/platform/lifecycle`、`internal/platform/bootstrap`、`internal/router`、`internal/automationcontract`)**
+   - 在 `lifecycle` 新增 `OnBeginShutdown` / `BeginShutdown`，在 `bootstrap/runtime.go` 注册 `websocket.StopRuntimeLogStreams`；`router.go` 改为挂接 `lifecycle.BeginShutdown`，移除对 `openflare/websocket` 的直接导入，并抽取 `initSessionStore` 精简 `Serve`。
+   - 在 `internal/automationcontract/contract.go` 新增 `ShouldRedactRequestQuery`，由 `router/middlewares.go` 调用，去掉路由中间件中硬编码的 `/login` + `callbackUrl` 业务判断。
+2. **按限界上下文拆分 Console 路由 (`internal/router/v1`)**
+   - 将原 373 行的 `openflare_console.go` 按领域拆分为 `openflare_console.go`（协调与系统/日志路由）、`openflare_traffic.go`、`openflare_node.go`、`openflare_security.go`、`openflare_tls.go`、`openflare_cloudflare.go`、`openflare_pages.go` 与 `openflare_tunnel.go`，显著降低单文件导入扇出与变更冲突。
+3. **修复 Root 前端回落规范并统一 `httpx` 泛型参数解析 (`internal/router/root/frontend.go`、`internal/shared/httpx`)**
+   - `frontend.go` 使用 `response.Err("Method not allowed")` 替代手写 `gin.H`，新增 `isBackendPath` 读取 `config.Config.App.APIPrefix`，并删除重复的 `cleanPath + ".html"` 探测分支。
+   - 在 `internal/shared/httpx/parse.go` 与 `bind.go` 中用泛型 `parseUnsigned` 和 `positiveParam` 统一 `uint`、`uint32`、`uint64` 解析与非零路径校验逻辑。
+4. **补充边界测试 (`internal/router/middlewares_test.go`、`internal/shared/httpx/httpx_test.go`、`internal/platform/lifecycle/lifecycle_test.go`)**
+   - 新增 `OPTIONS` CORS 预检、`loggerMiddleware` 错误状态 Span 标记、自动化 OAuth 查询串脱敏契约、`BeginShutdown` 回调触发及 `httpx` 全套绑定/中止/集合路由单元测试。
+
+### 验证结果
+
+- `go test ./internal/router/... ./internal/shared/... ./internal/automationcontract/... ./internal/platform/...` 全部通过。
+- `golangci-lint run ./internal/router/... ./internal/shared/... ./internal/automationcontract/... ./internal/platform/...` 0 issues。
+- `go build -o /dev/null ./cmd/server` 与 `tools/lint/update_go_license.sh --check` 通过。
+
 ## M03 公共基础设施包 (`pkg-shared-libraries`)
 
 涉及路径：`pkg/cache`、`pkg/cap`、`pkg/geoip`、`pkg/httppool`、`pkg/i18n`、`pkg/logger`、`pkg/mail`、`pkg/netintel`、`pkg/push`、`pkg/trace`、`pkg/util`

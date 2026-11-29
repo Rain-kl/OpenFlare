@@ -16,13 +16,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Rain-kl/Wavelet/internal/apps/oauth"
+	"github.com/Rain-kl/Wavelet/internal/infra/config"
 	"github.com/Rain-kl/Wavelet/internal/platform/bootstrap"
+	"github.com/Rain-kl/Wavelet/internal/platform/lifecycle"
 	router_root "github.com/Rain-kl/Wavelet/internal/router/root"
 	v1 "github.com/Rain-kl/Wavelet/internal/router/v1"
-
-	"github.com/Rain-kl/Wavelet/internal/apps/oauth"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/websocket"
-	"github.com/Rain-kl/Wavelet/internal/infra/config"
 	otel_trace "github.com/Rain-kl/Wavelet/pkg/trace"
 	"github.com/Rain-kl/Wavelet/pkg/util"
 	"github.com/gin-contrib/sessions"
@@ -31,52 +30,20 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
 )
 
+const httpReadHeaderTimeout = 10 * time.Second
+
 // Serve 启动 HTTP API 服务。onStarted 仅会在 HTTP 地址成功绑定后调用。
 func Serve(onStarted func()) {
-	// 运行模式
 	if config.Config.App.IsProduction() {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
-	// 初始化路由
 	r := gin.New()
 	// Legacy OpenFlare list endpoints register both /resource and /resource/; disable auto slash redirects.
 	r.RedirectTrailingSlash = false
 	r.Use(gin.Recovery())
 	r.Use(corsMiddleware())
-
-	cfg := config.Config.Redis
-	addrs := cfg.Addrs
-	sessionAddr := "localhost:6379"
-	if len(addrs) > 0 {
-		sessionAddr = addrs[0]
-	}
-
-	sessionStore, err := redis.NewStoreWithDB(
-		cfg.MinIdleConn,
-		"tcp",
-		sessionAddr,
-		cfg.Username,
-		cfg.Password,
-		strconv.Itoa(cfg.DB),
-		[]byte(config.Config.App.SessionSecret),
-	)
-	if err != nil {
-		log.Fatalf("[API] init session store failed: %v\n", err)
-	}
-
-	// 设置 Session Redis Key 前缀
-	if cfg.KeyPrefix != "" {
-		if err := redis.SetKeyPrefix(sessionStore, cfg.KeyPrefix+"session:"); err != nil {
-			log.Printf("[API] set session key prefix failed: %v\n", err)
-		}
-	}
-
-	sessionStore.Options(oauth.GetSessionOptions(config.Config.App.SessionAge))
-
-	r.Use(sessions.Sessions(config.Config.App.SessionCookieName, sessionStore))
-
-	// 补充中间件
+	r.Use(sessions.Sessions(config.Config.App.SessionCookieName, initSessionStore()))
 	r.Use(otelgin.Middleware(config.Config.App.AppName), errorHandlerMiddleware(), loggerMiddleware())
 
 	registerRoutes(r)
@@ -84,10 +51,9 @@ func Serve(onStarted func()) {
 	srv := &http.Server{
 		Addr:              config.Config.App.Addr,
 		Handler:           r,
-		ReadHeaderTimeout: 10 * time.Second,
+		ReadHeaderTimeout: httpReadHeaderTimeout,
 	}
-
-	srv.RegisterOnShutdown(websocket.StopRuntimeLogStreams)
+	srv.RegisterOnShutdown(lifecycle.BeginShutdown)
 
 	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", config.Config.App.Addr)
 	if err != nil {
@@ -122,6 +88,36 @@ func Serve(onStarted func()) {
 	cancel()
 
 	log.Println("[API] server exited")
+}
+
+func initSessionStore() sessions.Store {
+	cfg := config.Config.Redis
+	sessionAddr := "localhost:6379"
+	if len(cfg.Addrs) > 0 {
+		sessionAddr = cfg.Addrs[0]
+	}
+
+	sessionStore, err := redis.NewStoreWithDB(
+		cfg.MinIdleConn,
+		"tcp",
+		sessionAddr,
+		cfg.Username,
+		cfg.Password,
+		strconv.Itoa(cfg.DB),
+		[]byte(config.Config.App.SessionSecret),
+	)
+	if err != nil {
+		log.Fatalf("[API] init session store failed: %v\n", err)
+	}
+
+	if cfg.KeyPrefix != "" {
+		if err := redis.SetKeyPrefix(sessionStore, cfg.KeyPrefix+"session:"); err != nil {
+			log.Printf("[API] set session key prefix failed: %v\n", err)
+		}
+	}
+
+	sessionStore.Options(oauth.GetSessionOptions(config.Config.App.SessionAge))
+	return sessionStore
 }
 
 func registerRoutes(r *gin.Engine) {

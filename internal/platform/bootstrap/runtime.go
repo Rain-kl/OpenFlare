@@ -49,6 +49,7 @@ func initAPISubsystems(ctx context.Context) {
 	websocket.SetNetProbeResultHandler(nettools.HandleNetProbeResult)
 	websocket.StartConfigChangeListener(ctx)
 	websocket.StartRuntimeLogRelay(ctx)
+	lifecycle.OnBeginShutdown(websocket.StopRuntimeLogStreams)
 	lifecycle.OnShutdown("live edge snapshot", config_version.StartRefreshLoop(ctx))
 	logwriter.Init(ctx)
 	netquality.StartPassiveCollector(ctx)

@@ -306,3 +306,12 @@ func HTTPOrigin(raw string) (string, error) {
 	}
 	return parsed.String(), nil
 }
+
+// ShouldRedactRequestQuery reports whether query parameters on the path contain sensitive
+// automation OAuth credentials and must be excluded from HTTP access logs.
+func ShouldRedactRequestQuery(path, callbackURL string) bool {
+	if strings.HasPrefix(path, OAuthPath+"/") {
+		return true
+	}
+	return path == "/login" && strings.HasPrefix(callbackURL, OAuthPath+"/")
+}
