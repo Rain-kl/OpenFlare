@@ -61,7 +61,7 @@ func rootCommand() *cobra.Command {
 	for _, operation := range operations {
 		registerOperation(root, options, operation)
 	}
-	root.AddCommand(authCommand(options), catalogCommand(options, operations))
+	root.AddCommand(authCommand(options), catalogCommand(options, operations), computeCommand())
 	return root
 }
 

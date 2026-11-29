@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -15,6 +17,30 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
 )
+
+func TestComputePackageCommands(t *testing.T) {
+	directory := t.TempDir()
+	component := filepath.Join(directory, "candidate.wasm")
+	archive := filepath.Join(directory, "candidate.zip")
+	const componentHeader = "\x00asm\x0d\x00\x01\x00"
+	require.NoError(t, os.WriteFile(component, []byte(componentHeader), 0o600))
+	run := func(args ...string) (string, error) {
+		t.Helper()
+		command := rootCommand()
+		var output bytes.Buffer
+		command.SetOut(&output)
+		command.SetArgs(append([]string{"compute"}, args...))
+		err := command.ExecuteContext(t.Context())
+		return output.String(), err
+	}
+	built, err := run("pack", component, archive)
+	require.NoError(t, err)
+	_, err = run("pack", component, archive)
+	require.ErrorIs(t, err, os.ErrExist)
+	verified, err := run("verify", archive)
+	require.NoError(t, err)
+	require.JSONEq(t, built, verified)
+}
 
 func TestSiteCommandUsesDefaultOrNamedConnection(t *testing.T) {
 	const instanceID = "of_cli_test"
