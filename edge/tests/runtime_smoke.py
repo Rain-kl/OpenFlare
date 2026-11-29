@@ -677,7 +677,7 @@ def start_controller(version):
     return server
 
 
-def regional(binary, archive_only=False):
+def regional(binary, *, archive_only=False, diffusion=False):
     version = binary_version(binary)
     body = b"".join(bytes([byte]) * OFPD_BLOCK for byte in range(1, 7))
     package, descriptor, _ = make_ofpd({"asset.bin": body})
@@ -742,11 +742,11 @@ def regional(binary, archive_only=False):
                     [binary, "run", "--server-url", f"http://127.0.0.1:{node.server_port}",
                      "--token-file", str(token), "--state-dir", str(directory),
                      "--http-listen", f"127.0.0.1:{http_port}", "--tls-listen", f"127.0.0.1:{tls_port}"],
-                    env={**os.environ, "RUST_LOG": "info,openflare_edge::ofc=debug"},
+                    env={**os.environ, "RUST_LOG": "info,openflare_edge::ofc=debug,openflare_edge::pages::ofpd=debug"},
                     stdout=log, stderr=subprocess.STDOUT,
                 )
             cleanup.callback(stop, edge)
-            return node, tls_port
+            return node, tls_port, edge
 
         def request(port, begin, end):
             curl = os.environ.get("CURL", shutil.which("curl"))
@@ -771,8 +771,21 @@ def regional(binary, archive_only=False):
             return [(start, end) for _, start, end in node.ofpd_reads if start < path_offset]
 
         try:
-            a, a_port = start_node("fixture-a", prewarm=archive_only)
-            b, b_port = start_node("fixture-b")
+            a, a_port, a_edge = start_node("fixture-a", prewarm=archive_only or diffusion)
+            b, b_port, _ = start_node("fixture-b", prewarm=diffusion)
+            if diffusion:
+                b.ofpd_block_data_before = path_offset
+                a.ofc_neighbors, b.ofc_neighbors = [advertise(b)], [advertise(a)]
+                wait_for(lambda: all("OFC peer connected" in log.read_text() for log in logs))
+                wait_for(lambda: (root / "fixture-b" / "pages" / "ofpd-releases.json").is_file())
+                assert wait_for(lambda: request(a_port, 0, 0) == (206, body[:1]))
+                wait_for(lambda: "OFPD archive replicated from OFC peer" in logs[1].read_text())
+                stop(a_edge)
+                untouched = len(body) - OFPD_BLOCK
+                assert request(b_port, untouched, len(body) - 1) == (206, body[untouched:])
+                assert not spans(b)
+                print("OFPD archive diffusion smoke passed")
+                return
             if archive_only:
                 assert wait_for(lambda: request(a_port, 0, 0) == (206, body[:1]))
                 wait_for(lambda: (0, len(package) - 1) in spans(a))
@@ -1437,6 +1450,8 @@ if __name__ == "__main__":
     binary = str(Path(sys.argv[1]).resolve())
     if "--archive" in sys.argv[2:]:
         regional(binary, archive_only=True)
+    elif "--diffusion" in sys.argv[2:]:
+        regional(binary, diffusion=True)
     elif "--regional" in sys.argv[2:]:
         regional(binary)
     else:

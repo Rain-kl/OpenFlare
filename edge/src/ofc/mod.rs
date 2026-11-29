@@ -152,9 +152,11 @@ impl Cache {
     }
 
     pub(crate) fn wants_archive(&self, digest: &[u8; 32], size: usize) -> bool {
-        self.disk
-            .get()
-            .is_some_and(|disk| disk.wants_archive(digest, size))
+        self.settings.ofc_archive_capacity_mib > 0
+            && self
+                .disk
+                .get()
+                .is_some_and(|disk| disk.wants_archive(digest, size))
     }
 
     pub(crate) async fn archive_has_space(&self, size: usize) -> bool {
@@ -164,10 +166,11 @@ impl Cache {
         false
     }
 
-    pub(crate) async fn store_archive(&self, digest: [u8; 32], bytes: Bytes) {
+    pub(crate) async fn store_archive(&self, digest: [u8; 32], bytes: Bytes) -> bool {
         if let Some(disk) = self.disk.get() {
-            disk.store_archive(digest, bytes).await;
+            return disk.store_archive(digest, bytes).await;
         }
+        false
     }
 
     pub(crate) async fn read_archive(
