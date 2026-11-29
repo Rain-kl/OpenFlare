@@ -61,29 +61,30 @@ const cancelTokens = new Map<string, CancelTokenSource>();
  */
 const pendingRequests = new Map<string, Promise<AxiosResponse<ApiResponse>>>();
 
+function serializeKeyPart(value: unknown): string {
+  if (value === undefined) return '';
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
 /**
  * 生成请求的唯一键
- * 包含方法、URL 和请求数据的哈希，确保不同参数的请求不会被误取消
+ * 同时包含方法、规范化 URL、查询参数和请求体，确保去重与取消令牌键完全一致
  */
 function getRequestKey(config: {
   method?: string;
   url?: string;
+  params?: unknown;
   data?: unknown;
 }): string {
-  const baseKey = `${config.method?.toUpperCase()}_${config.url}`;
-
-  /* 序列化加入键中 */
-  if (config.data) {
-    try {
-      const dataHash = JSON.stringify(config.data);
-      return `${baseKey}_${dataHash}`;
-    } catch {
-      // 失败使用基础键
-      return baseKey;
-    }
-  }
-
-  return baseKey;
+  const method = config.method?.toUpperCase() ?? 'GET';
+  const url = normalizeApiPath(config.url) ?? '';
+  const paramsPart = serializeKeyPart(config.params);
+  const dataPart = serializeKeyPart(config.data);
+  return `${method}_${url}_${paramsPart}_${dataPart}`;
 }
 
 /**
@@ -163,7 +164,11 @@ apiClient.interceptors.response.use(
 
     /* 401 未授权错误 */
     if (error.response?.status === 401) {
-      return initiateLogin(window.location.pathname + window.location.search);
+      const currentPath =
+        typeof window !== 'undefined'
+          ? window.location.pathname + window.location.search
+          : '/';
+      return initiateLogin(currentPath);
     }
 
     /* 403 权限不足错误 */
@@ -278,11 +283,12 @@ apiClient.interceptors.response.use(
  * @param url - 请求 URL
  */
 export function cancelRequest(method: string, url: string): void {
-  const requestKey = `${method.toUpperCase()}_${url}`;
-  const source = cancelTokens.get(requestKey);
-  if (source) {
-    source.cancel(runtimeText('request_canceled_manually_7ba622e6'));
-    cancelTokens.delete(requestKey);
+  const prefix = `${method.toUpperCase()}_${normalizeApiPath(url) ?? ''}_`;
+  for (const [key, source] of cancelTokens.entries()) {
+    if (key.startsWith(prefix)) {
+      source.cancel(runtimeText('request_canceled_manually_7ba622e6'));
+      cancelTokens.delete(key);
+    }
   }
 }
 
@@ -296,103 +302,69 @@ export function cancelAllRequests(): void {
   cancelTokens.clear();
 }
 
-/**
- * 创建带有请求去重功能的请求方法
- * @param method HTTP 方法名
- * @param hasBody 是否包含请求体
- */
-function createRequestMethod(
-  method: 'get' | 'post' | 'put' | 'patch' | 'delete',
-  hasBody: boolean,
-) {
-  if (hasBody) {
-    return <T = ApiResponse>(
-      url: string,
-      data?: unknown,
-      config?: InternalAxiosRequestConfig,
-    ) => {
-      const requestKey = getRequestKey({
-        method: method.toUpperCase(),
-        url,
-        data,
-      });
-
-      if (pendingRequests.has(requestKey)) {
-        return pendingRequests.get(requestKey) as Promise<AxiosResponse<T>>;
-      }
-
-      const promise = apiClient[method]<T>(url, data, config);
-      pendingRequests.set(
-        requestKey,
-        promise as Promise<AxiosResponse<ApiResponse>>,
-      );
-
-      promise.then(
-        () => pendingRequests.delete(requestKey),
-        () => pendingRequests.delete(requestKey),
-      );
-
-      return promise;
-    };
+function runDedupedRequest<T>(
+  requestKey: string,
+  execute: () => Promise<AxiosResponse<T>>,
+): Promise<AxiosResponse<T>> {
+  const existing = pendingRequests.get(requestKey);
+  if (existing) {
+    return existing as Promise<AxiosResponse<T>>;
   }
 
-  return <T = ApiResponse>(
-    url: string,
-    config?: InternalAxiosRequestConfig,
-  ) => {
-    const requestKey = getRequestKey({
-      method: method.toUpperCase(),
-      url,
-      data: config?.params,
-    });
-
-    if (pendingRequests.has(requestKey)) {
-      return pendingRequests.get(requestKey) as Promise<AxiosResponse<T>>;
-    }
-
-    const promise = apiClient[method]<T>(url, config);
-    pendingRequests.set(
-      requestKey,
-      promise as Promise<AxiosResponse<ApiResponse>>,
-    );
-
-    promise.then(
-      () => pendingRequests.delete(requestKey),
-      () => pendingRequests.delete(requestKey),
-    );
-
-    return promise;
-  };
+  const promise = execute();
+  pendingRequests.set(
+    requestKey,
+    promise as Promise<AxiosResponse<ApiResponse>>,
+  );
+  promise.then(
+    () => pendingRequests.delete(requestKey),
+    () => pendingRequests.delete(requestKey),
+  );
+  return promise;
 }
 
 /**
  * 包装的 API 客户端
- * 在原有 axios 实例基础上添加请求缓存功能
+ * 在原有 axios 实例基础上添加请求去重功能
  */
 const wrappedApiClient = {
-  get: createRequestMethod('get', false) as <T = ApiResponse>(
-    url: string,
-    config?: InternalAxiosRequestConfig,
-  ) => Promise<AxiosResponse<T>>,
-  post: createRequestMethod('post', true) as <T = ApiResponse>(
-    url: string,
-    data?: unknown,
-    config?: InternalAxiosRequestConfig,
-  ) => Promise<AxiosResponse<T>>,
-  put: createRequestMethod('put', true) as <T = ApiResponse>(
+  get: <T = ApiResponse>(url: string, config?: InternalAxiosRequestConfig) =>
+    runDedupedRequest<T>(
+      getRequestKey({ method: 'GET', url, params: config?.params }),
+      () => apiClient.get<T>(url, config),
+    ),
+  post: <T = ApiResponse>(
     url: string,
     data?: unknown,
     config?: InternalAxiosRequestConfig,
-  ) => Promise<AxiosResponse<T>>,
-  patch: createRequestMethod('patch', true) as <T = ApiResponse>(
+  ) =>
+    runDedupedRequest<T>(
+      getRequestKey({ method: 'POST', url, params: config?.params, data }),
+      () => apiClient.post<T>(url, data, config),
+    ),
+  put: <T = ApiResponse>(
     url: string,
     data?: unknown,
     config?: InternalAxiosRequestConfig,
-  ) => Promise<AxiosResponse<T>>,
-  delete: createRequestMethod('delete', false) as <T = ApiResponse>(
+  ) =>
+    runDedupedRequest<T>(
+      getRequestKey({ method: 'PUT', url, params: config?.params, data }),
+      () => apiClient.put<T>(url, data, config),
+    ),
+  patch: <T = ApiResponse>(
     url: string,
+    data?: unknown,
     config?: InternalAxiosRequestConfig,
-  ) => Promise<AxiosResponse<T>>,
+  ) =>
+    runDedupedRequest<T>(
+      getRequestKey({ method: 'PATCH', url, params: config?.params, data }),
+      () => apiClient.patch<T>(url, data, config),
+    ),
+  delete: <T = ApiResponse>(url: string, config?: InternalAxiosRequestConfig) =>
+    runDedupedRequest<T>(
+      getRequestKey({ method: 'DELETE', url, params: config?.params }),
+      () => apiClient.delete<T>(url, config),
+    ),
 };
 
 export default wrappedApiClient;
