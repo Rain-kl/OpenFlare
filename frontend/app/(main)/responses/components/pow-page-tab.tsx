@@ -3,17 +3,7 @@
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Loader2, Save } from 'lucide-react';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog';
+import { ConfirmDialog } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -49,6 +39,7 @@ export function PoWPageTab({
   const [draft, setDraft] = useState<
     Partial<Pick<PoWPageConfig, 'template' | 'widget'>>
   >({});
+  const [restoreOpen, setRestoreOpen] = useState(false);
   const config = { ...saved, ...draft };
   const hasCustomHTML = Boolean(saved.html?.trim());
   const save = useSaveResponsePageOption(POW_PAGE_KEY, t('pageSaved'));
@@ -105,45 +96,44 @@ export function PoWPageTab({
                 {hasCustomHTML ? t('customHtmlActive') : t('templateHelp')}
               </FieldDescription>
               {hasCustomHTML ? (
-                <AlertDialog>
-                  <AlertDialogTrigger asChild>
-                    <Button
-                      type='button'
-                      variant='outline'
-                      size='sm'
-                      className='w-fit'
-                      disabled={save.isPending}
-                    >
-                      {t('useBuiltin')}
-                    </Button>
-                  </AlertDialogTrigger>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>{tr('restoreTitle')}</AlertDialogTitle>
-                      <AlertDialogDescription>
-                        {t('useBuiltinConfirm')}
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel>{tc('cancel')}</AlertDialogCancel>
-                      <AlertDialogAction
-                        onClick={() =>
-                          save.mutate(
-                            (latest) =>
-                              JSON.stringify({
-                                ...readPoWPage(latest),
-                                ...draft,
-                                html: '',
-                              }),
-                            { onSuccess: () => setDraft({}) },
-                          )
-                        }
-                      >
-                        {tr('confirmRestore')}
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
+                <>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    className='w-fit'
+                    disabled={save.isPending}
+                    onClick={() => setRestoreOpen(true)}
+                  >
+                    {t('useBuiltin')}
+                  </Button>
+                  <ConfirmDialog
+                    open={restoreOpen}
+                    onOpenChange={setRestoreOpen}
+                    title={tr('restoreTitle')}
+                    description={t('useBuiltinConfirm')}
+                    confirmLabel={tr('confirmRestore')}
+                    cancelLabel={tc('cancel')}
+                    tone='default'
+                    loading={save.isPending}
+                    onConfirm={() =>
+                      save.mutate(
+                        (latest) =>
+                          JSON.stringify({
+                            ...readPoWPage(latest),
+                            ...draft,
+                            html: '',
+                          }),
+                        {
+                          onSuccess: () => {
+                            setDraft({});
+                            setRestoreOpen(false);
+                          },
+                        },
+                      )
+                    }
+                  />
+                </>
               ) : null}
             </Field>
             <Field>

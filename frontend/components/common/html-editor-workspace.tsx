@@ -80,7 +80,7 @@ export function HtmlEditorWorkspace({
   return (
     <div
       ref={containerRef}
-      className='w-full border border-border/40 bg-card/60 backdrop-blur-md rounded-lg overflow-hidden flex flex-col shadow-sm h-[calc(100vh-160px)] min-h-[520px]'
+      className='w-full border border-dashed bg-card rounded-lg overflow-hidden flex flex-col h-[calc(100vh-160px)] min-h-[520px]'
     >
       <div className='flex items-center justify-between px-4 py-2 border-b bg-muted/40 shrink-0 gap-4 flex-wrap'>
         <div className='flex items-center gap-2 min-w-0'>

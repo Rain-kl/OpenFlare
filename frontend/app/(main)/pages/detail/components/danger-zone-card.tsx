@@ -7,20 +7,11 @@ import { Trash2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { ConfirmDialog } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Spinner } from '@/components/ui/spinner';
 import { type PagesProject, PagesService } from '@/lib/services/openflare';
+import { getErrorMessage } from '@/lib/utils';
 
 import { projectsQueryKey } from '../../components/pages-utils';
 
@@ -43,7 +34,7 @@ export function DangerZoneCard({ project }: DangerZoneCardProps) {
       router.push('/pages');
     },
     onError: (error) => {
-      toast.error(error instanceof Error ? error.message : t('deleteFailed'));
+      toast.error(getErrorMessage(error, t('deleteFailed')));
     },
   });
 
@@ -77,33 +68,16 @@ export function DangerZoneCard({ project }: DangerZoneCardProps) {
         </CardContent>
       </Card>
 
-      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('danger.confirmTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('danger.confirmDesc', { name: project.name })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleteProjectMutation.isPending}>
-              {tCommon('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              disabled={deleteProjectMutation.isPending}
-              onClick={(event) => {
-                event.preventDefault();
-                deleteProjectMutation.mutate();
-              }}
-            >
-              {deleteProjectMutation.isPending ? (
-                <Spinner data-icon='inline-start' />
-              ) : null}
-              {t('danger.confirm')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title={t('danger.confirmTitle')}
+        description={t('danger.confirmDesc', { name: project.name })}
+        confirmLabel={t('danger.confirm')}
+        cancelLabel={tCommon('cancel')}
+        loading={deleteProjectMutation.isPending}
+        onConfirm={() => deleteProjectMutation.mutate()}
+      />
     </>
   );
 }

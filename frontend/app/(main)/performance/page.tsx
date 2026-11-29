@@ -7,18 +7,14 @@ import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import {
+  ConfirmDialog,
+  EmptyStateWithBorder,
+  ErrorInline,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+  PageContainer,
+  PageHeader,
+} from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -34,6 +30,7 @@ import {
   PerformanceService,
   type PerformancePolicy,
 } from '@/lib/services/openflare';
+import { getErrorMessage } from '@/lib/utils';
 import { NodeAssignmentDialog } from './components/node-assignment-dialog';
 import { performancePoliciesQueryKey } from './components/policy-editor';
 
@@ -73,52 +70,39 @@ export default function PerformancePage() {
       toast.success(t('deleted'));
       complete();
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : t('operationFailed'),
-      );
+      toast.error(getErrorMessage(error, t('operationFailed')));
     } finally {
       setDeleting(false);
     }
   }
 
   return (
-    <div className='flex w-full flex-col gap-6 py-6'>
-      <div className='flex flex-wrap items-center justify-between gap-2'>
-        <div className='flex items-center gap-2'>
-          <Gauge className='size-5 text-primary' />
-          <h1 className='text-2xl font-semibold tracking-tight'>
-            {t('title')}
-          </h1>
-        </div>
-        <Button asChild>
-          <Link href='/performance/editor'>
-            <Plus data-icon='inline-start' />
-            {t('create')}
-          </Link>
-        </Button>
-      </div>
-
-      <p className='text-sm text-muted-foreground'>{t('description')}</p>
+    <PageContainer>
+      <PageHeader
+        icon={Gauge}
+        title={t('title')}
+        description={t('description')}
+        actions={
+          <Button asChild>
+            <Link href='/performance/editor'>
+              <Plus data-icon='inline-start' />
+              {t('create')}
+            </Link>
+          </Button>
+        }
+      />
 
       {query.isPending && <Skeleton className='h-28 w-full' />}
       {query.isError && (
-        <div className='flex items-center gap-3'>
-          <p className='text-sm'>{t('loadFailed')}</p>
-          <Button
-            variant='outline'
-            size='sm'
-            onClick={() => void query.refetch()}
-          >
-            {t('retry')}
-          </Button>
+        <div className='rounded-lg border border-dashed p-6'>
+          <ErrorInline
+            message={getErrorMessage(query.error, t('loadFailed'))}
+            onRetry={() => void query.refetch()}
+          />
         </div>
       )}
       {query.isSuccess && policies.length === 0 && (
-        <Card>
-          <CardHeader>
-            <CardDescription>{t('empty')}</CardDescription>
-          </CardHeader>
-        </Card>
+        <EmptyStateWithBorder icon={Gauge} description={t('empty')} />
       )}
       <div className='grid gap-3 xl:grid-cols-2'>
         {policies.map((policy) => (
@@ -188,34 +172,17 @@ export default function PerformancePage() {
         />
       )}
       {action?.type === 'delete' && (
-        <AlertDialog
+        <ConfirmDialog
           open
           onOpenChange={(open) => !open && !deleting && setAction(undefined)}
-        >
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>
-                {t('deleteTitle', { name: action.policy.name })}
-              </AlertDialogTitle>
-              <AlertDialogDescription>
-                {t('deleteDescription')}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel disabled={deleting}>
-                {t('cancel')}
-              </AlertDialogCancel>
-              <Button
-                variant='destructive'
-                disabled={deleting}
-                onClick={() => void remove(action.policy)}
-              >
-                {t('delete')}
-              </Button>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+          title={t('deleteTitle', { name: action.policy.name })}
+          description={t('deleteDescription')}
+          confirmLabel={t('delete')}
+          cancelLabel={t('cancel')}
+          loading={deleting}
+          onConfirm={() => remove(action.policy)}
+        />
       )}
-    </div>
+    </PageContainer>
   );
 }

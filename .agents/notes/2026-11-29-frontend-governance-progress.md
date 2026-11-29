@@ -492,6 +492,24 @@
 
 涉及路径：`frontend/app/(main)/performance`、`frontend/app/(main)/responses`、`frontend/app/(main)/pages`、`frontend/components/common/html-editor-workspace.tsx`、`frontend/lib/openflare`、`frontend/lib/services/openflare/performance`、`frontend/lib/services/openflare/pow`、`frontend/lib/services/openflare/pages.service.ts`、`frontend/scripts/generate-pow-assets.mjs`
 
+### 发现的问题
+
+1. **大量重复页面样板代码（Shotgun Surgery & Change Coupling）**：`responses/error-page/{edit,preview}/page.tsx` 与 `responses/offline/{edit,preview}/page.tsx` 各自复制了整套管理员鉴权、`OptionService` 查询/保存、模板切换与全屏 `iframe` 预览逻辑（总计 ~780 行），未能复用已有的 `ResponsePageOption`、`ResponsePageHtmlEditor` 与 `ResponsePageFullPreview`（而 `pow` 与 `site-auth` 已复用）。
+2. **HTML 编辑器与预览工作区样式漂移（设计语言不统一）**：`frontend/components/common/html-editor-workspace.tsx` 与 `error-page/preview`、`offline/preview` 使用了 `shadow-sm`、`backdrop-blur-md`/`backdrop-blur` 与半透明实线边框 `border-border/40`，不符合扁平无阴影虚线设计规范。
+3. **旧组件路径、确认弹窗与页面壳层不统一（Architectural Erosion）**：`responses/*`、`pages/*`、`performance/*` 共 14 个文件仍导入 `@/components/layout/{empty,error,loading}`；9 处手写 `AlertDialog`（`performance/page.tsx`、`response-page-html-editor.tsx`、`pow-page-tab.tsx`、`danger-zone-card.tsx`、`deployment-history.tsx`、`pages-source-card.tsx`、`pages-source-dialog.tsx` 等）未复用 `ConfirmDialog`；`scope-domain-dialog.tsx` 未复用 `SearchInput`；`responses/page.tsx`、`performance/page.tsx`、`pages/page.tsx`、`pages/detail/page.tsx` 未统一 `PageContainer`/`PageHeader`。
+
+### 修复措施
+
+1. 消除 `responses/error-page/{edit,preview}/page.tsx` 与 `responses/offline/{edit,preview}/page.tsx` 中约 500 行重复页面逻辑，拓展 `ResponsePageHtmlEditor`（支持可选 `help`、`footerHint`、`restoreDescription`）并统一复用 `ResponsePageOption` + `ResponsePageHtmlEditor` / `ResponsePageFullPreview`。
+2. 清理 `frontend/components/common/html-editor-workspace.tsx` 中的 `backdrop-blur-md`、`shadow-sm` 与 `border-border/40`，改为扁平虚线边框 `border border-dashed bg-card`。
+3. 全面替换 `responses/*`、`performance/*`、`pages/*` 中所有 `@/components/layout/*` 旧导入为 `@/components/common`；统一 `responses/page.tsx`、`performance/page.tsx`、`performance/editor/page-client.tsx`、`pages/page.tsx`、`pages/detail/page.tsx` 的 `PageContainer`/`PageHeader`；替换 7 处手写 `AlertDialog` 为 `ConfirmDialog`；`scope-domain-dialog.tsx` 接入 `SearchInput`；各页面统一复用 `@/lib/utils` 的 `getErrorMessage`。
+4. 新增 `frontend/tests/unit/responses-helpers.test.ts`（2 tests）。
+
+### 验证结果
+
+- `vitest run`（8 个测试文件：`responses-helpers.test.ts`、`pages-source-validation.test.ts`、`pages-source-auto-update.test.tsx`、`pages-source-ui.test.tsx`、`pages-service.test.ts`、`performance-policy-editor.test.tsx`、`pages-project-form.test.tsx`、`pow-page.test.ts`）：8 个测试文件、56 个用例全部通过。
+- `tsc --noEmit`、`eslint`、`biome check`：全部通过（0 errors）。
+
 ## F16 边缘节点、隧道与实时运维 (`nodes-and-tunnels`)
 
 涉及路径：`frontend/app/(main)/nodes`、`frontend/app/(main)/tunnels`、`frontend/lib/services/openflare/node.service.ts`、`frontend/lib/services/openflare/node-tag.service.ts`、`frontend/lib/services/openflare/exec.service.ts`、`frontend/lib/services/openflare/ping.service.ts`、`frontend/lib/services/openflare/tunnel.service.ts`

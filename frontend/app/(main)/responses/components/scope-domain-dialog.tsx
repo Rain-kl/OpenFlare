@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Search } from 'lucide-react';
+import { Check, ChevronDown } from 'lucide-react';
 
+import { SearchInput } from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -20,7 +21,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
 import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 
@@ -141,17 +141,14 @@ export function ScopeDomainDialog({
           <Field>
             <FieldLabel htmlFor='sw-scope-search'>{t('domain')}</FieldLabel>
             <div className='space-y-2'>
-              <div className='relative'>
-                <Search className='pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground' />
-                <Input
-                  id='sw-scope-search'
-                  value={keyword}
-                  onChange={(event) => setKeyword(event.target.value)}
-                  placeholder={t('searchDomainOrZone')}
-                  className='pl-8'
-                  disabled={pending}
-                />
-              </div>
+              <SearchInput
+                id='sw-scope-search'
+                value={keyword}
+                onValueChange={setKeyword}
+                placeholder={t('searchDomainOrZone')}
+                containerClassName='w-full sm:w-full'
+                disabled={pending}
+              />
               <div className='flex flex-wrap items-center justify-between gap-2'>
                 <div className='flex items-center gap-2 text-xs text-muted-foreground'>
                   <Badge variant='secondary' className='font-normal'>

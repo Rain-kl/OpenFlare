@@ -13,22 +13,13 @@ import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
 import {
+  ConfirmDialog,
+  EmptyStateWithBorder,
+  ErrorInline,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+  LoadingStateWithBorder,
+} from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -39,7 +30,6 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import { Spinner } from '@/components/ui/spinner';
 import { type PagesDeployment, PagesService } from '@/lib/services/openflare';
 import { cn, formatDateTime } from '@/lib/utils';
 
@@ -323,49 +313,36 @@ export function DeploymentHistory({
 
   const dialogs = (
     <>
-      <AlertDialog
+      <ConfirmDialog
         open={pendingAction !== null}
         onOpenChange={(open) => {
           if (!open && !actionPending) setPendingAction(null);
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {pendingAction?.type === 'activate'
-                ? t('history.activateTitle')
-                : t('history.deleteTitle')}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {pendingAction?.type === 'activate'
-                ? t('history.activateDesc')
-                : t('history.deleteDesc', {
-                    number: pendingAction?.deployment.deployment_number ?? 0,
-                  })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={actionPending}>
-              {tCommon('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              disabled={actionPending}
-              onClick={(event) => {
-                event.preventDefault();
-                if (!pendingAction) return;
-                if (pendingAction.type === 'activate') {
-                  activateMutation.mutate(pendingAction.deployment.id);
-                } else {
-                  deleteMutation.mutate(pendingAction.deployment.id);
-                }
-              }}
-            >
-              {actionPending ? <Spinner data-icon='inline-start' /> : null}
-              {t('history.confirm')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={
+          pendingAction?.type === 'activate'
+            ? t('history.activateTitle')
+            : t('history.deleteTitle')
+        }
+        description={
+          pendingAction?.type === 'activate'
+            ? t('history.activateDesc')
+            : t('history.deleteDesc', {
+                number: pendingAction?.deployment.deployment_number ?? 0,
+              })
+        }
+        confirmLabel={t('history.confirm')}
+        cancelLabel={tCommon('cancel')}
+        tone={pendingAction?.type === 'activate' ? 'default' : 'destructive'}
+        loading={actionPending}
+        onConfirm={() => {
+          if (!pendingAction) return;
+          if (pendingAction.type === 'activate') {
+            activateMutation.mutate(pendingAction.deployment.id);
+          } else {
+            deleteMutation.mutate(pendingAction.deployment.id);
+          }
+        }}
+      />
 
       <DeploymentUploadDialog
         open={uploadOpen}

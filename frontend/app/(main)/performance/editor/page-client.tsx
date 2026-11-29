@@ -5,11 +5,15 @@ import { ArrowLeft, Gauge } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
+import {
+  EmptyStateWithBorder,
+  ErrorInline,
+  PageContainer,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { PerformanceService } from '@/lib/services/openflare';
+import { getErrorMessage } from '@/lib/utils';
 import {
   PolicyEditor,
   performancePoliciesQueryKey,
@@ -66,10 +70,10 @@ export function PolicyEditorPageClient() {
 
   if (!validId) {
     return (
-      <div className='flex w-full flex-col gap-6 px-1 py-6'>
+      <PageContainer>
         <BackLink />
         <EmptyStateWithBorder icon={Gauge} description={t('invalidId')} />
-      </div>
+      </PageContainer>
     );
   }
 
@@ -79,20 +83,16 @@ export function PolicyEditorPageClient() {
 
   if (query.isError) {
     return (
-      <div className='flex w-full flex-col gap-6 px-1 py-6'>
+      <PageContainer>
         <BackLink />
         <div className='rounded-lg border border-dashed p-6'>
           <ErrorInline
-            message={
-              query.error instanceof Error
-                ? query.error.message
-                : t('loadFailed')
-            }
+            message={getErrorMessage(query.error, t('loadFailed'))}
             onRetry={() => void query.refetch()}
             className='justify-center'
           />
         </div>
-      </div>
+      </PageContainer>
     );
   }
 
@@ -102,10 +102,10 @@ export function PolicyEditorPageClient() {
 
   if (hasId && !policy) {
     return (
-      <div className='flex w-full flex-col gap-6 px-1 py-6'>
+      <PageContainer>
         <BackLink />
         <EmptyStateWithBorder icon={Gauge} description={t('notFound')} />
-      </div>
+      </PageContainer>
     );
   }
 

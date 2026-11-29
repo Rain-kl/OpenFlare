@@ -7,14 +7,18 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, FileText } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
+import {
+  EmptyStateWithBorder,
+  ErrorInline,
+  LoadingStateWithBorder,
+  PageContainer,
+} from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PagesService } from '@/lib/services/openflare';
+import { getErrorMessage } from '@/lib/utils';
 
 import { projectQueryKey } from '../components/pages-utils';
 import { DeploymentsTab } from './tabs/deployments-tab';
@@ -67,57 +71,56 @@ function PagesDetailRoute() {
 
   if (!validProjectId) {
     return (
-      <div className='w-full px-1 py-6'>
+      <PageContainer>
         <EmptyStateWithBorder description={t('detail.invalidId')} />
-      </div>
+      </PageContainer>
     );
   }
 
   if (projectQuery.isLoading) {
     return (
-      <div className='w-full px-1 py-6'>
+      <PageContainer>
         <LoadingStateWithBorder
           icon={FileText}
           description={t('detail.loading')}
         />
-      </div>
+      </PageContainer>
     );
   }
 
   if (projectQuery.isError) {
     return (
-      <div className='w-full px-1 py-6'>
-        <div className='rounded-lg border p-4'>
+      <PageContainer>
+        <div className='rounded-lg border border-dashed p-4'>
           <ErrorInline
-            message={
-              projectQuery.error instanceof Error
-                ? projectQuery.error.message
-                : t('detail.loadFailed')
-            }
+            message={getErrorMessage(
+              projectQuery.error,
+              t('detail.loadFailed'),
+            )}
             onRetry={() => void projectQuery.refetch()}
           />
         </div>
-      </div>
+      </PageContainer>
     );
   }
 
   const project = projectQuery.data;
   if (!project) {
     return (
-      <div className='flex w-full flex-col gap-4 px-1 py-6'>
-        <Button variant='ghost' size='sm' asChild>
+      <PageContainer className='gap-4'>
+        <Button variant='ghost' size='sm' className='w-fit' asChild>
           <Link href='/pages'>
             <ArrowLeft data-icon='inline-start' />
             {t('detail.back')}
           </Link>
         </Button>
         <EmptyStateWithBorder description={t('detail.notFound')} />
-      </div>
+      </PageContainer>
     );
   }
 
   return (
-    <div className='flex w-full flex-col gap-6 px-1 py-6'>
+    <PageContainer>
       <div className='flex flex-col gap-4'>
         <Button variant='ghost' size='sm' className='self-start' asChild>
           <Link href='/pages'>
@@ -168,7 +171,7 @@ function PagesDetailRoute() {
           <SettingsTab project={project} />
         </TabsContent>
       </Tabs>
-    </div>
+    </PageContainer>
   );
 }
 

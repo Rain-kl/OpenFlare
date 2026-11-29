@@ -4,11 +4,15 @@ import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
+import {
+  EmptyStateWithBorder,
+  ErrorInline,
+  LoadingStateWithBorder,
+  PageContainer,
+} from '@/components/common';
 import { useAuth } from '@/components/providers/auth-provider';
 import { OptionService } from '@/lib/services/openflare';
+import { getErrorMessage } from '@/lib/utils';
 
 import { OPTIONS_QUERY_KEY } from './shared';
 
@@ -33,7 +37,7 @@ export function ResponsePageOption({
   }
 
   return (
-    <div className='w-full py-6 px-1'>
+    <PageContainer>
       {authLoading ? (
         <LoadingStateWithBorder description={t('loadingPermission')} />
       ) : !user?.is_admin ? (
@@ -43,12 +47,12 @@ export function ResponsePageOption({
         />
       ) : options.isError ? (
         <ErrorInline
-          message={options.error.message}
+          message={getErrorMessage(options.error, t('loadFailed'))}
           onRetry={() => void options.refetch()}
         />
       ) : (
         <LoadingStateWithBorder description={t('loadingConfig')} />
       )}
-    </div>
+    </PageContainer>
   );
 }

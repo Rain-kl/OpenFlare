@@ -6,17 +6,7 @@ import { Download, Pencil, RefreshCw, Search } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
-import { ErrorInline } from '@/components/layout/error';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { ConfirmDialog, ErrorInline } from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -549,44 +539,32 @@ export function PagesSourceCard({ projectId }: { projectId: number }) {
         onActionDispatched={beginActionPolling}
       />
 
-      <AlertDialog
+      <ConfirmDialog
         open={attentionDialogOpen}
         onOpenChange={(open) => {
           if (!syncMutation.isPending) setAttentionDialogOpen(open);
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('source.confirmTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              <span>{t('source.confirmLead')}</span>{' '}
-              <span className='break-all font-mono'>
-                {attentionRevision?.revision ?? t('source.revisionUnavailable')}
-              </span>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={syncMutation.isPending}>
-              {tCommon('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              disabled={syncMutation.isPending || !attentionRevision}
-              onClick={(event) => {
-                event.preventDefault();
-                if (!attentionRevision) return;
-                syncMutation.mutate({
-                  confirmed_revision: attentionRevision.revision,
-                });
-              }}
-            >
-              {syncMutation.isPending ? (
-                <Spinner data-icon='inline-start' />
-              ) : null}
-              {t('source.confirmPublish')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('source.confirmTitle')}
+        description={
+          <>
+            <span>{t('source.confirmLead')}</span>{' '}
+            <span className='break-all font-mono'>
+              {attentionRevision?.revision ?? t('source.revisionUnavailable')}
+            </span>
+          </>
+        }
+        confirmLabel={t('source.confirmPublish')}
+        cancelLabel={tCommon('cancel')}
+        tone='default'
+        loading={syncMutation.isPending}
+        disabled={!attentionRevision}
+        onConfirm={() => {
+          if (!attentionRevision) return;
+          syncMutation.mutate({
+            confirmed_revision: attentionRevision.revision,
+          });
+        }}
+      />
     </>
   );
 }
