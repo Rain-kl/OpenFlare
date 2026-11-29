@@ -7,7 +7,11 @@ import { RefreshCw, ScrollText, Trash2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
-import { LoadingStateWithBorder } from '@/components/layout/loading';
+import {
+  LoadingStateWithBorder,
+  PageContainer,
+  PageHeader,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AccessLogService } from '@/lib/services/openflare';
@@ -210,39 +214,35 @@ function AccessLogsPageContent() {
     overviewQuery.isFetching || listQuery.isFetching || ipQuery.isFetching;
 
   return (
-    <div className='py-6 px-1 space-y-6'>
-      <div className='flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>
-        <div className='flex items-center gap-2'>
-          <ScrollText className='size-5 text-primary' />
-          <div>
-            <h1 className='text-2xl font-semibold tracking-tight'>
-              {t('title')}
-            </h1>
-            <p className='text-sm text-muted-foreground'>{t('subtitle')}</p>
-          </div>
-        </div>
-        <div className='flex gap-2'>
-          <Button
-            variant='outline'
-            size='sm'
-            onClick={refreshActive}
-            disabled={isFetching}
-          >
-            <RefreshCw
-              className={`size-3.5 mr-1 ${isFetching ? 'animate-spin' : ''}`}
-            />
-            {t('refresh')}
-          </Button>
-          <Button
-            variant='destructive'
-            size='sm'
-            onClick={() => setCleanupOpen(true)}
-          >
-            <Trash2 className='size-3.5 mr-1' />
-            {t('cleanup')}
-          </Button>
-        </div>
-      </div>
+    <PageContainer>
+      <PageHeader
+        icon={ScrollText}
+        title={t('title')}
+        description={t('subtitle')}
+        actions={
+          <>
+            <Button
+              variant='outline'
+              size='sm'
+              onClick={refreshActive}
+              disabled={isFetching}
+            >
+              <RefreshCw
+                className={`size-3.5 mr-1 ${isFetching ? 'animate-spin' : ''}`}
+              />
+              {t('refresh')}
+            </Button>
+            <Button
+              variant='destructive'
+              size='sm'
+              onClick={() => setCleanupOpen(true)}
+            >
+              <Trash2 className='size-3.5 mr-1' />
+              {t('cleanup')}
+            </Button>
+          </>
+        }
+      />
 
       <Tabs value={tab} onValueChange={handleTabChange}>
         <TabsList className='grid w-full max-w-lg grid-cols-3'>
@@ -340,7 +340,7 @@ function AccessLogsPageContent() {
         onConfirm={(days) => cleanupMutation.mutate(days)}
         loading={cleanupMutation.isPending}
       />
-    </div>
+    </PageContainer>
   );
 }
 

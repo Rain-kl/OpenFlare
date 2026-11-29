@@ -1,19 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import { Loader2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/common';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -61,68 +51,50 @@ export function CleanupDialog({
   };
 
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{t('title')}</AlertDialogTitle>
-          <AlertDialogDescription>{t('description')}</AlertDialogDescription>
-        </AlertDialogHeader>
-
-        <div className='space-y-3'>
-          <div className='space-y-1.5'>
-            <Label>{t('policy')}</Label>
-            <Select value={mode} onValueChange={setMode}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {CLEANUP_PRESETS.map((days) => (
-                  <SelectItem key={days} value={String(days)}>
-                    {t('keepDays', { days })}
-                  </SelectItem>
-                ))}
-                <SelectItem value='custom'>{t('custom')}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          {mode === 'custom' ? (
-            <div className='space-y-1.5'>
-              <Label htmlFor='customDays'>{t('customDays')}</Label>
-              <Input
-                id='customDays'
-                type='number'
-                min={1}
-                value={customDays}
-                onChange={(e) => setCustomDays(e.target.value)}
-                disabled={loading}
-              />
-            </div>
-          ) : null}
-
-          {error ? <p className='text-xs text-destructive'>{error}</p> : null}
+    <ConfirmDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={t('title')}
+      description={t('description')}
+      confirmLabel={loading ? t('cleaning') : t('confirm')}
+      cancelLabel={tCommon('cancel')}
+      loading={loading}
+      onConfirm={handleConfirm}
+    >
+      <div className='space-y-3'>
+        <div className='space-y-1.5'>
+          <Label>{t('policy')}</Label>
+          <Select value={mode} onValueChange={setMode}>
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {CLEANUP_PRESETS.map((days) => (
+                <SelectItem key={days} value={String(days)}>
+                  {t('keepDays', { days })}
+                </SelectItem>
+              ))}
+              <SelectItem value='custom'>{t('custom')}</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
 
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={loading}>
-            {tCommon('cancel')}
-          </AlertDialogCancel>
-          <Button
-            variant='destructive'
-            onClick={handleConfirm}
-            disabled={loading}
-          >
-            {loading ? (
-              <>
-                <Loader2 className='size-4 animate-spin mr-1' />
-                {t('cleaning')}
-              </>
-            ) : (
-              t('confirm')
-            )}
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+        {mode === 'custom' ? (
+          <div className='space-y-1.5'>
+            <Label htmlFor='customDays'>{t('customDays')}</Label>
+            <Input
+              id='customDays'
+              type='number'
+              min={1}
+              value={customDays}
+              onChange={(e) => setCustomDays(e.target.value)}
+              disabled={loading}
+            />
+          </div>
+        ) : null}
+
+        {error ? <p className='text-xs text-destructive'>{error}</p> : null}
+      </div>
+    </ConfirmDialog>
   );
 }

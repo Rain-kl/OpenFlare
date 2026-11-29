@@ -8,13 +8,13 @@ import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
 import {
+  EmptyStateWithBorder,
+  ErrorInline,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
+  LoadingStateWithBorder,
+} from '@/components/common';
 import { RankChart } from '@/components/data/rank-chart';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {

@@ -3,30 +3,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { ClipboardList, Eye, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { ClipboardList, Eye, RefreshCw, Trash2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
 import {
+  ConfirmDialog,
+  EmptyStateWithBorder,
+  ErrorInline,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import { Badge } from '@/components/ui/badge';
+  LoadingStateWithBorder,
+  PageContainer,
+  PageHeader,
+  SearchInput,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import {
   Select,
   SelectContent,
@@ -43,8 +35,9 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { type ApplyLogItem, ApplyLogService } from '@/lib/services/openflare';
-import { formatDateTime } from '@/lib/utils';
+import { formatDateTime, getErrorMessage } from '@/lib/utils';
 
+import { ApplyResultBadge } from './components/apply-result-badge';
 import { LogDetailSheet } from './components/log-detail-sheet';
 
 const PAGE_SIZE_OPTIONS = [20, 50, 100];
@@ -52,41 +45,6 @@ const PAGE_SIZE_OPTIONS = [20, 50, 100];
 function truncateHash(value: string) {
   if (!value) return '—';
   return value.length > 12 ? `${value.slice(0, 12)}...` : value;
-}
-
-function ResultBadge({ result }: { result: string }) {
-  const t = useTranslations('applyLogs');
-  if (result === 'success') {
-    return (
-      <Badge
-        variant='outline'
-        className='text-[10px] bg-emerald-500/10 border-emerald-500/20 text-emerald-600 rounded-full py-0 px-2'
-      >
-        <span className='size-1 bg-emerald-500 rounded-full mr-1.5 shrink-0' />
-        {t('success')}
-      </Badge>
-    );
-  }
-  if (result === 'warning') {
-    return (
-      <Badge
-        variant='outline'
-        className='text-[10px] bg-amber-500/10 border-amber-500/20 text-amber-600 rounded-full py-0 px-2'
-      >
-        <span className='size-1 bg-amber-500 rounded-full mr-1.5 shrink-0' />
-        {t('warning')}
-      </Badge>
-    );
-  }
-  return (
-    <Badge
-      variant='outline'
-      className='text-[10px] bg-destructive/10 border-destructive/20 text-destructive rounded-full py-0 px-2'
-    >
-      <span className='size-1 bg-destructive rounded-full mr-1.5 shrink-0' />
-      {t('failed')}
-    </Badge>
-  );
 }
 
 export function ApplyLogsPageClient() {
@@ -178,7 +136,7 @@ export function ApplyLogsPageClient() {
       await fetchLogs();
     } catch (err) {
       toast.error(t('clearFailed'), {
-        description: err instanceof Error ? err.message : t('unknownError'),
+        description: getErrorMessage(err, t('unknownError')),
       });
     } finally {
       setCleaning(false);
@@ -186,44 +144,39 @@ export function ApplyLogsPageClient() {
   };
 
   return (
-    <div className='py-6 px-1 space-y-6'>
-      <div className='flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>
-        <div className='flex items-center gap-2'>
-          <ClipboardList className='size-5 text-primary' />
-          <div>
-            <h1 className='text-2xl font-semibold tracking-tight'>
-              {t('title')}
-            </h1>
-            <p className='text-sm text-muted-foreground'>{t('description')}</p>
-          </div>
-        </div>
-
-        <div className='flex flex-wrap gap-2'>
-          <Button
-            variant='outline'
-            size='sm'
-            onClick={() => void fetchLogs()}
-            disabled={loading}
-          >
-            <RefreshCw
-              className={`size-3.5 mr-1 ${loading ? 'animate-spin' : ''}`}
-            />
-            {t('refresh')}
-          </Button>
-          <Button
-            variant='outline'
-            size='sm'
-            onClick={() => setCleanupOpen(true)}
-            disabled={loading || cleaning || total === 0}
-          >
-            <Trash2 className='size-3.5 mr-1' />
-            {t('clear')}
-          </Button>
-          <Button variant='outline' size='sm' asChild>
-            <Link href='/nodes'>{t('backToNodes')}</Link>
-          </Button>
-        </div>
-      </div>
+    <PageContainer>
+      <PageHeader
+        icon={ClipboardList}
+        title={t('title')}
+        description={t('description')}
+        actions={
+          <>
+            <Button
+              variant='outline'
+              size='sm'
+              onClick={() => void fetchLogs()}
+              disabled={loading}
+            >
+              <RefreshCw
+                className={`size-3.5 mr-1 ${loading ? 'animate-spin' : ''}`}
+              />
+              {t('refresh')}
+            </Button>
+            <Button
+              variant='outline'
+              size='sm'
+              onClick={() => setCleanupOpen(true)}
+              disabled={loading || cleaning || total === 0}
+            >
+              <Trash2 className='size-3.5 mr-1' />
+              {t('clear')}
+            </Button>
+            <Button variant='outline' size='sm' asChild>
+              <Link href='/nodes'>{t('backToNodes')}</Link>
+            </Button>
+          </>
+        }
+      />
 
       <div className='grid gap-3 sm:grid-cols-2 xl:grid-cols-4'>
         {summary.map((item) => (
@@ -245,18 +198,16 @@ export function ApplyLogsPageClient() {
             <p className='text-xs font-medium text-muted-foreground'>
               {t('nodeId')}
             </p>
-            <div className='relative'>
-              <Search className='absolute left-2.5 top-2.5 size-3.5 text-muted-foreground' />
-              <Input
-                value={nodeFilterInput}
-                onChange={(e) => setNodeFilterInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleSearch();
-                }}
-                placeholder={t('nodePlaceholder')}
-                className='pl-8 h-9 text-xs'
-              />
-            </div>
+            <SearchInput
+              value={nodeFilterInput}
+              onValueChange={setNodeFilterInput}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleSearch();
+              }}
+              placeholder={t('nodePlaceholder')}
+              containerClassName='w-full sm:w-full'
+              className='h-9 text-xs'
+            />
           </div>
           <div className='space-y-1.5'>
             <p className='text-xs font-medium text-muted-foreground'>
@@ -344,7 +295,7 @@ export function ApplyLogsPageClient() {
                     {log.version}
                   </TableCell>
                   <TableCell>
-                    <ResultBadge result={log.result} />
+                    <ApplyResultBadge result={log.result} />
                   </TableCell>
                   <TableCell
                     className='text-xs font-mono text-muted-foreground'
@@ -419,31 +370,16 @@ export function ApplyLogsPageClient() {
         onOpenChange={setDetailOpen}
       />
 
-      <AlertDialog open={cleanupOpen} onOpenChange={setCleanupOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('clearTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('clearDesc', { count: total })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={cleaning}>
-              {tc('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              className='bg-destructive text-destructive-foreground hover:bg-destructive/90'
-              disabled={cleaning}
-              onClick={(event) => {
-                event.preventDefault();
-                void handleCleanupLogs();
-              }}
-            >
-              {cleaning ? t('clearing') : t('confirmClear')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
+      <ConfirmDialog
+        open={cleanupOpen}
+        onOpenChange={setCleanupOpen}
+        title={t('clearTitle')}
+        description={t('clearDesc', { count: total })}
+        confirmLabel={cleaning ? t('clearing') : t('confirmClear')}
+        cancelLabel={tc('cancel')}
+        loading={cleaning}
+        onConfirm={handleCleanupLogs}
+      />
+    </PageContainer>
   );
 }

@@ -555,6 +555,23 @@
 
 涉及路径：`frontend/app/(main)/access-logs`、`frontend/app/(main)/attack-logs`、`frontend/app/(main)/apply-logs`、`frontend/lib/services/openflare/access-log.service.ts`、`frontend/lib/services/openflare/apply-log.service.ts`
 
+### 发现的问题
+
+1. **旧组件路径与页面容器漂移（Architectural Erosion）**：`access-logs/page.tsx`、`access-logs/components/{detail-tab,ip-analysis-panel,ip-tab,overview-tab}.tsx`、`apply-logs/page-client.tsx`、`attack-logs/components/attack-log-panel.tsx` 等 7 个文件仍导入 `@/components/layout/*`；`access-logs/page.tsx`、`apply-logs/page-client.tsx`、`attack-logs/page.tsx` 未使用 `PageContainer` / `PageHeader`；`apply-logs/page-client.tsx` 与 `access-logs/components/cleanup-dialog.tsx` 仍手写 `AlertDialog` 未复用 `ConfirmDialog`。
+2. **重复实现与硬编码状态色（Change Coupling）**：`apply-logs/page-client.tsx` 与 `apply-logs/components/log-detail-sheet.tsx` 重复各自实现了一模一样的 `ResultBadge` 组件，且硬编码 `emerald-600`/`amber-600` 颜色；可统一提取为共享 `ApplyResultBadge` 并基于 `@/components/common` 的 `StatusBadge` 渲染；`apply-logs/page-client.tsx` 筛选输入还可使用 `SearchInput`。
+
+### 修复措施
+
+1. 将 `access-logs/page.tsx`、`access-logs/components/{detail-tab,ip-analysis-panel,ip-tab,overview-tab}.tsx`、`apply-logs/page-client.tsx`、`attack-logs/components/attack-log-panel.tsx` 共 7 个文件中的 `@/components/layout/*` 替换为 `@/components/common`。
+2. 抽出公共 `frontend/app/(main)/apply-logs/components/apply-result-badge.tsx`，基于 `@/components/common` 的 `StatusBadge`（含 `dot` 与语义 tone）替代 `apply-logs/page-client.tsx` 与 `log-detail-sheet.tsx` 中的重复 `ResultBadge` 实现与硬编码 `emerald-*`/`amber-*` 颜色。
+3. 将 `access-logs/page.tsx`、`apply-logs/page-client.tsx`、`attack-logs/page.tsx` 统一接入 `PageContainer` / `PageHeader`；`apply-logs/page-client.tsx` 接入 `SearchInput` 与 `getErrorMessage`；`apply-logs/page-client.tsx` 与 `access-logs/components/cleanup-dialog.tsx` 替换手写 `AlertDialog` 为 `ConfirmDialog`。
+4. 新增 `frontend/tests/unit/apply-logs-badge.test.tsx`（1 test）。
+
+### 验证结果
+
+- `vitest run`（3 个测试文件：`apply-logs-badge.test.tsx`、`attack-log-details.test.tsx`、`attack-log-filters.test.tsx`）：3 个测试文件、3 个用例全部通过。
+- `tsc --noEmit`、`eslint`、`biome check`：全部通过（0 errors）。
+
 ## F19 测试基建与质量门禁 (`frontend-test-infrastructure`)
 
 涉及路径：`frontend/tests`、`frontend/vitest.config.ts`、`frontend/eslint.config.mjs`、`frontend/biome.json`、`frontend/tsconfig.json`、`frontend/package.json`
