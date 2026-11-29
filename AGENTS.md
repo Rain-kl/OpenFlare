@@ -19,9 +19,9 @@
 
 ## 硬性约束
 
-- `pkg/util/` 保持纯净：禁止导入 Gin、GORM、sessions 等 HTTP/Web/DB 框架（会话选项在 `internal/apps/oauth/session.go`）。
 - 测试临时目录只用 `t.TempDir()`，禁止硬编码相对路径写源码树。
-- API 变更后：`make swagger`；开发完成：`make code-check`；提交前：`make format`。
+- 根据单次任务工作量动态调整测试力度,不要改个前端或者接口文案就去跑全量测试。其余情况则使用`make code-check`
+- API 变更后：`make swagger`；提交前：`make format`。
 - 缓存/文件管理复用平台实现，业务包禁止自建缓存目录或旁路存储后端。
 - 文件摄取走 `upload.Ingest`（`PolicyCreate` / `PolicyDedupNewRecord` / `PolicyResolveExisting`）；删除走 `upload.Remove` / `upload.RemoveOwned`。禁止业务直接 `repository.CreateUpload` / `SoftDeleteUpload` 或 `db.Create(&model.Upload{})`。
 - **分层**：`apps → repository → model`，`repository → infra/persistence`；禁止 `model → repository`。
@@ -32,7 +32,6 @@
 - 核心业务（如 `oauth`、`user`）禁止直接 import push/custom_events；经 `internal/listener` 发域事件，push 在 bootstrap 订阅。
 - 依赖任务/推送注册的测试须显式 `bootstrap.RegisterTasks()` / `RegisterPushDomainEvents()` 等，不依赖 `init()`。
 - API 错误必须 `response.Abort*` + `ErrorHandlerMiddleware`；禁止 Handler 直接 `c.JSON(..., response.Err(...))` 或用 HTTP 200 表示失败。
-- 根据单次任务工作量动态调整测试力度,不要改个文案就去跑全量测试。
 
 ### 文档与 Changelog
 
@@ -40,11 +39,6 @@
 - 代码/配置变更写入 [`docs/changelog/index.md`](./docs/changelog/index.md) 的 `[Unreleased]`；纯文档变更不写 changelog。
 - 不要写无意义提交，例如格式化、临时调试、无关重构、修改CI/CD、文档更新等无关项目主线, 对用户无感知的修改。
 - Changelog：合并相近项；不记格式化/调试/无关重构；用户可读完整中文句；说明效果；不编造；不写密钥等敏感信息；空分类可省略。
-
-## 技术栈
-
-- **后端**：Go 1.25+、Gin、GORM、PostgreSQL、可选 ClickHouse、Redis、Asynq、Cobra、Viper、Swaggo、OTel、Zap、AWS SDK v2、Snowflake IDs
-- **前端**：Next.js App Router、TypeScript、Tailwind、pnpm、shadcn/ui
 
 
 ## Git 提交规范
@@ -60,19 +54,8 @@
 
 ## 后端
 
-### 命名
-
-| 类别 | 规则 | 例 |
-|------|------|-----|
-| 包/文件 | 小写蛇形 | `auth_source`、`postgres_logger.go` |
-| 导出/未导出标识符 | PascalCase / camelCase | — |
-| 请求/响应结构体 | camelCase + 后缀 | `listUsersRequest` |
-| 错误文案常量 | camelCase 字符串 `const`（非包级 `error`） | `errBindParamsFailed` |
-| YAML 键 | 小写蛇形 | — |
-
 ### Handler
 
-- 命名：动词 + 名词（`ListUsers`）；绑定用 `ShouldBindQuery` / `ShouldBindJSON`。
 - 每个 HTTP API 需完整 Swagger 注释；API 变更后 `make swagger`。
 - Handler：绑定 → 调 logic → 映射为 `Abort*` 或 `response.OK`。
 - `logics.go`：接受 `context.Context`，返回结果/error；**禁止**依赖 `*gin.Context`、调用 `Abort*` / `c.JSON`。参考 `internal/apps/user/logics.go`。
