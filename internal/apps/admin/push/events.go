@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/Rain-kl/Wavelet/internal/infra/task"
 	"github.com/Rain-kl/Wavelet/internal/model"
@@ -58,25 +60,62 @@ type SendPayload struct {
 }
 
 // BuiltInEvents lists all built-in events defined in custom_events.
-var BuiltInEvents []EventMetadata
+var (
+	builtInEventsMu sync.RWMutex
+	BuiltInEvents   []EventMetadata
+)
 
-// RegisterBuiltInEvent registers a built-in event definition.
+// RegisterBuiltInEvent registers or updates a built-in event definition keyed by meta.Key.
 func RegisterBuiltInEvent(meta EventMetadata) {
+	builtInEventsMu.Lock()
+	defer builtInEventsMu.Unlock()
+	for i := range BuiltInEvents {
+		if BuiltInEvents[i].Key == meta.Key {
+			BuiltInEvents[i] = meta
+			return
+		}
+	}
 	BuiltInEvents = append(BuiltInEvents, meta)
 }
 
+func snapshotBuiltInEvents() []EventMetadata {
+	builtInEventsMu.RLock()
+	defer builtInEventsMu.RUnlock()
+	return slices.Clone(BuiltInEvents)
+}
+
+func findBuiltInEvent(key string) (EventMetadata, bool) {
+	builtInEventsMu.RLock()
+	defer builtInEventsMu.RUnlock()
+	for _, meta := range BuiltInEvents {
+		if meta.Key == key {
+			return meta, true
+		}
+	}
+	return EventMetadata{}, false
+}
+
 // EventTrigger represents the unified event trigger class.
-type EventTrigger struct{}
+type EventTrigger struct {
+	wg sync.WaitGroup
+}
 
 // DefaultTrigger is the singleton instance of EventTrigger.
 var DefaultTrigger = &EventTrigger{}
+
+// Wait blocks until all pending asynchronous trigger dispatches complete.
+func (t *EventTrigger) Wait() {
+	t.wg.Wait()
+}
 
 // Trigger receives event metadata and processes the event notification dispatch asynchronously.
 //
 //nolint:contextcheck
 func (t *EventTrigger) Trigger(ctx context.Context, meta EventMetadata, body map[string]any) {
 	asyncCtx := context.WithoutCancel(ctx)
+	t.wg.Add(1)
 	util.Go(func() {
+		defer t.wg.Done()
 		if body == nil {
 			body = make(map[string]any)
 		}
@@ -98,23 +137,21 @@ func (t *EventTrigger) Trigger(ctx context.Context, meta EventMetadata, body map
 		}
 
 		flatBody := getFlatBody(body)
-		msg, _ := t.buildMessage(&event, meta, flatBody, body)
+		msg := t.buildMessage(&event, meta, flatBody, body)
 		t.enqueuePushTasks(asyncCtx, meta, &event, msg, flatBody)
 	})
 }
 
-func (t *EventTrigger) buildMessage(event *model.PushEvent, meta EventMetadata, flatBody map[string]any, body map[string]any) (NotificationMessage, string) {
+func (t *EventTrigger) buildMessage(event *model.PushEvent, meta EventMetadata, flatBody map[string]any, body map[string]any) NotificationMessage {
 	var msg NotificationMessage
-	renderedTemplate := ""
-
-	templateSource := event.Template
-	if templateSource != "" {
-		var err error
-		msg, renderedTemplate, err = t.parseCustomTemplate(event, templateSource, flatBody)
+	if event.Template != "" {
+		parsed, renderedTemplate, err := t.parseCustomTemplate(event, event.Template, flatBody)
 		if err != nil {
 			msg.Title = event.Name
 			msg.Content = renderedTemplate
 			msg.Level = defaultLevelInfo
+		} else {
+			msg = parsed
 		}
 	} else {
 		msg = t.parseDefaultTemplate(meta, flatBody)
@@ -132,7 +169,7 @@ func (t *EventTrigger) buildMessage(event *model.PushEvent, meta EventMetadata, 
 		}
 	}
 
-	return msg, renderedTemplate
+	return msg
 }
 
 func (t *EventTrigger) parseCustomTemplate(event *model.PushEvent, templateSource string, flatBody map[string]any) (NotificationMessage, string, error) {
@@ -212,39 +249,11 @@ func (t *EventTrigger) enqueueCustomPushChannelTasks(ctx context.Context, meta E
 }
 
 func (t *EventTrigger) enqueueSingleCustomPushChannelTask(ctx context.Context, meta EventMetadata, channel *model.PushChannel, target string, msg NotificationMessage) {
-	var config pkgpush.Config
-	var renderedTemplate string
-
-	switch channel.Type {
-	case channelLark:
-		config = pkgpush.Config{Channel: channelLark, URL: channel.URL, Secret: channel.Token}
-		renderedTemplate = channel.Other
-	case channelEmail:
-		url, token, other := resolveSMTPConfig(ctx, channel.URL, channel.Token, channel.Other)
-		config = pkgpush.Config{Channel: channelEmail, URL: url, Key: token, Secret: other}
-	case channelTelegram:
-		config = pkgpush.Config{Channel: channelTelegram, URL: channel.URL, Secret: channel.Token, Key: channel.Other}
-	default:
-		config = pkgpush.Config{Channel: channelCustom, URL: channel.URL}
-		customPushReq := CustomPushRequest{
-			Title:       msg.Title,
-			Content:     msg.Content,
-			Description: meta.Description,
-			To:          target,
-		}
-		if urlVal, ok := msg.Ext["url"].(string); ok {
-			customPushReq.URL = urlVal
-		}
-		renderedTemplate = renderCustomPayload(channel.Other, customPushReq)
+	var customURL string
+	if urlVal, ok := msg.Ext["url"].(string); ok {
+		customURL = urlVal
 	}
-
-	payload := SendPayload{
-		EventKey: meta.Key,
-		Config:   config,
-		Target:   target,
-		Body:     msg,
-		Template: renderedTemplate,
-	}
+	payload := buildChannelSendPayload(ctx, meta.Key, channel, target, msg, meta.Description, customURL)
 	if err := enqueuePushTask(ctx, payload); err != nil {
 		logger.ErrorF(ctx, "push_event_trigger: enqueuePushTask failed for %s channel %s -> %s: %v", channel.Type, channel.Name, target, err)
 	}
@@ -255,7 +264,7 @@ func enqueuePushTask(ctx context.Context, payload SendPayload) error {
 	if err != nil {
 		return err
 	}
-	_, err = task.DispatchTask(ctx, "send_notification", payloadBytes, "system")
+	_, err = task.DispatchTask(ctx, TaskTypeSendNotification, payloadBytes, "system")
 	return err
 }
 

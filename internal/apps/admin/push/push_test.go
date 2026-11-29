@@ -12,10 +12,11 @@ import (
 	"strconv"
 	"sync"
 	"testing"
-	"time"
 
+	"github.com/Rain-kl/Wavelet/internal/apps/oauth"
 	"github.com/Rain-kl/Wavelet/internal/infra/task"
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/internal/testhelper"
 	pkgpush "github.com/Rain-kl/Wavelet/pkg/push"
 	"github.com/alicebob/miniredis/v2"
@@ -24,25 +25,17 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
-
-	"github.com/Rain-kl/Wavelet/internal/apps/oauth"
-	"github.com/Rain-kl/Wavelet/internal/repository"
-	"github.com/Rain-kl/Wavelet/internal/shared/response"
 )
 
 var adminLoginEvent = EventMetadata{
 	Key:  "admin_login",
-	Name: "管理员登录",
+	Name: "Administrator login",
 	DefaultTemplate: NotificationMessage{
-		Title:   "管理员登录提醒",
-		Content: "管理员 {{user.username}} 于 {{time}} 从 IP {{ip}} 登录系统。",
+		Title:   "Administrator login notification",
+		Content: "Administrator {{user.username}} signed in at {{time}} from IP {{ip}}.",
 		Level:   "INFO",
 	},
-	Description: "当管理员成功登录系统时触发此通知",
-}
-
-func init() {
-	RegisterBuiltInEvent(adminLoginEvent)
+	Description: "Triggered when an administrator signs in successfully",
 }
 
 // mockPusher mock implementation of pkgpush.Pusher
@@ -52,7 +45,7 @@ type mockPusher struct {
 	sentTgt  string
 }
 
-func (m *mockPusher) Send(ctx context.Context, cfg pkgpush.Config, target string, body map[string]any, template string, ext map[string]any) (string, error) {
+func (m *mockPusher) Send(_ context.Context, _ pkgpush.Config, target string, body map[string]any, _ string, _ map[string]any) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.sentBody = body
@@ -60,19 +53,26 @@ func (m *mockPusher) Send(ctx context.Context, cfg pkgpush.Config, target string
 	return "", nil
 }
 
-func (m *mockPusher) ValidateConfig(cfg pkgpush.Config) error {
+func (m *mockPusher) ValidateConfig(_ pkgpush.Config) error {
 	return nil
 }
 
 func setupPushTest(t *testing.T) (*gorm.DB, *miniredis.Miniredis, func()) {
 	t.Helper()
+
+	origEvents := snapshotBuiltInEvents()
+	t.Cleanup(func() {
+		builtInEventsMu.Lock()
+		BuiltInEvents = origEvents
+		builtInEventsMu.Unlock()
+	})
+	RegisterBuiltInEvent(adminLoginEvent)
+
 	dbConn, mr, cleanup := testhelper.SetupTestEnvironment(t)
 
-	// AutoMigrate push tables in SQLite test environment
 	err := dbConn.AutoMigrate(&model.PushEvent{}, &model.PushHistory{}, &model.User{}, &model.PushChannel{}, &model.SystemConfig{})
 	require.NoError(t, err)
 
-	// 写入数据库系统默认用户 Seed 记录
 	sysUser := &model.User{
 		ID:       999,
 		Username: "system",
@@ -83,19 +83,18 @@ func setupPushTest(t *testing.T) (*gorm.DB, *miniredis.Miniredis, func()) {
 	err = dbConn.Create(sysUser).Error
 	require.NoError(t, err)
 
-	// Initialize AsynqClient pointing to miniredis
 	task.AsynqClient = asynq.NewClient(asynq.RedisClientOpt{
 		Addr: mr.Addr(),
 	})
 
-	// Register the task handler and metadata
 	task.RegisterHandler(SendNotificationTask, &PushHandler{})
 	task.RegisterTaskMeta(SendNotificationMeta)
 
 	return dbConn, mr, func() {
+		DefaultTrigger.Wait()
 		cleanup()
 		if task.AsynqClient != nil {
-			task.AsynqClient.Close()
+			_ = task.AsynqClient.Close()
 			task.AsynqClient = nil
 		}
 	}
@@ -120,29 +119,33 @@ func setupTestRouter(authUser *model.User) *gin.Engine {
 	adminGroup.POST("/events/:id/toggle", ToggleEvent)
 	adminGroup.GET("/histories", ListHistories)
 	adminGroup.POST("/test", TestPush)
+	adminGroup.GET("/channels/definitions", ListChannelDefinitions)
+	adminGroup.GET("/channels", ListChannels)
+	adminGroup.POST("/channels", CreateChannel)
+	adminGroup.PUT("/channels/:id", UpdateChannel)
+	adminGroup.DELETE("/channels/:id", DeleteChannel)
+	adminGroup.POST("/channels/test", TestChannel)
 
 	return r
 }
 
-func TestSyncEvents(t *testing.T) {
+func TestSyncEventsAndIdempotentRegistration(t *testing.T) {
 	dbConn, _, cleanup := setupPushTest(t)
 	defer cleanup()
 
-	// 1. SyncEvents first time
-	err := SyncEvents(context.Background())
-	require.NoError(t, err)
+	// Duplicate key registration must update in place rather than appending duplicates.
+	RegisterBuiltInEvent(adminLoginEvent)
+	assert.Len(t, snapshotBuiltInEvents(), 1)
 
-	// Verify event exists in DB
+	require.NoError(t, SyncEvents(context.Background()))
+
 	var event model.PushEvent
-	err = dbConn.Where("event_key = ?", "admin_login").First(&event).Error
-	require.NoError(t, err)
-	assert.Equal(t, "管理员登录", event.Name)
+	require.NoError(t, dbConn.Where("event_key = ?", "admin_login").First(&event).Error)
+	assert.Equal(t, adminLoginEvent.Name, event.Name)
 	assert.False(t, event.Enabled)
 
-	// Verify DefaultTemplate matches GORM template field
 	var defaultMsg NotificationMessage
-	err = json.Unmarshal([]byte(event.Template), &defaultMsg)
-	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal([]byte(event.Template), &defaultMsg))
 	assert.Equal(t, adminLoginEvent.DefaultTemplate.Title, defaultMsg.Title)
 	assert.Equal(t, adminLoginEvent.DefaultTemplate.Content, defaultMsg.Content)
 }
@@ -151,9 +154,7 @@ func TestEventTrigger(t *testing.T) {
 	dbConn, _, cleanup := setupPushTest(t)
 	defer cleanup()
 
-	// SyncEvents
-	err := SyncEvents(context.Background())
-	require.NoError(t, err)
+	require.NoError(t, SyncEvents(context.Background()))
 
 	t.Run("trigger disabled event silently ignored", func(t *testing.T) {
 		body := map[string]any{
@@ -161,18 +162,14 @@ func TestEventTrigger(t *testing.T) {
 			"ip":   "127.0.0.1",
 		}
 		DefaultTrigger.Trigger(context.Background(), adminLoginEvent, body)
+		DefaultTrigger.Wait()
 
-		// Sleep briefly since Trigger runs in goroutine
-		time.Sleep(50 * time.Millisecond)
-
-		// Verify no tasks enqueued in TaskExecution GORM table
 		var count int64
 		dbConn.Model(&model.TaskExecution{}).Count(&count)
 		assert.Equal(t, int64(0), count)
 	})
 
 	t.Run("trigger enabled event enqueues task", func(t *testing.T) {
-		// Create an enabled custom channel in GORM
 		customChan := &model.PushChannel{
 			Name:    "mock_channel",
 			Type:    "custom",
@@ -180,23 +177,18 @@ func TestEventTrigger(t *testing.T) {
 			Other:   `{"text": "$content"}`,
 			Enabled: true,
 		}
-		err = dbConn.Create(customChan).Error
-		require.NoError(t, err)
+		require.NoError(t, dbConn.Create(customChan).Error)
 		defer dbConn.Delete(customChan)
 
-		// Enable the push event in DB using struct to trigger JSON serializer
 		var event model.PushEvent
-		err = dbConn.Where("event_key = ?", "admin_login").First(&event).Error
-		require.NoError(t, err)
+		require.NoError(t, dbConn.Where("event_key = ?", "admin_login").First(&event).Error)
 
 		event.Enabled = true
 		event.Channels = []string{"mock_channel"}
 		event.Targets = []string{"admin_user"}
-		err = dbConn.Save(&event).Error
-		require.NoError(t, err)
+		require.NoError(t, dbConn.Save(&event).Error)
 		repository.DeleteActivePushEventCache(context.Background(), "admin_login")
 
-		// Trigger
 		body := map[string]any{
 			"user": map[string]any{
 				"username": "super_admin",
@@ -205,30 +197,23 @@ func TestEventTrigger(t *testing.T) {
 			"time": "2026-06-14 18:00:00",
 		}
 		DefaultTrigger.Trigger(context.Background(), adminLoginEvent, body)
+		DefaultTrigger.Wait()
 
-		// Wait for goroutine execution
-		time.Sleep(50 * time.Millisecond)
-
-		// Verify TaskExecution enqueued record
 		var execution model.TaskExecution
-		err = dbConn.Where("task_type = ?", SendNotificationTask).First(&execution).Error
-		require.NoError(t, err)
+		require.NoError(t, dbConn.Where("task_type = ?", SendNotificationTask).First(&execution).Error)
 
-		// Verify enqueued payload structure
 		var payload SendPayload
-		err = json.Unmarshal([]byte(execution.Payload), &payload)
-		require.NoError(t, err)
+		require.NoError(t, json.Unmarshal([]byte(execution.Payload), &payload))
 		assert.Equal(t, "admin_login", payload.EventKey)
 		assert.Equal(t, "custom", payload.Config.Channel)
 		assert.Equal(t, "https://webhook.site/trigger", payload.Config.URL)
 		assert.Equal(t, "admin_user", payload.Target)
-		assert.Equal(t, "管理员登录提醒", payload.Body.Title)
+		assert.Equal(t, adminLoginEvent.DefaultTemplate.Title, payload.Body.Title)
 		assert.Contains(t, payload.Body.Content, "super_admin")
 		assert.Contains(t, payload.Body.Content, "1.1.1.1")
 	})
 
 	t.Run("trigger without user injects virtual system user", func(t *testing.T) {
-		// Create an enabled custom channel in GORM
 		customChan := &model.PushChannel{
 			Name:    "mock_channel",
 			Type:    "custom",
@@ -236,43 +221,29 @@ func TestEventTrigger(t *testing.T) {
 			Other:   `{"text": "$content"}`,
 			Enabled: true,
 		}
-		err = dbConn.Create(customChan).Error
-		require.NoError(t, err)
+		require.NoError(t, dbConn.Create(customChan).Error)
 		defer dbConn.Delete(customChan)
 
-		// Enable the push event in DB
 		var event model.PushEvent
-		err = dbConn.Where("event_key = ?", "admin_login").First(&event).Error
-		require.NoError(t, err)
+		require.NoError(t, dbConn.Where("event_key = ?", "admin_login").First(&event).Error)
 
-		// 清理旧任务执行记录
 		dbConn.Where("task_type = ?", SendNotificationTask).Delete(&model.TaskExecution{})
 
 		event.Enabled = true
 		event.Channels = []string{"mock_channel"}
-		event.Targets = []string{"user.username"} // 动态目标
-		err = dbConn.Save(&event).Error
-		require.NoError(t, err)
+		event.Targets = []string{"user.username"}
+		require.NoError(t, dbConn.Save(&event).Error)
 		repository.DeleteActivePushEventCache(context.Background(), "admin_login")
 
-		// Trigger with empty body (simulates cron scheduler triggering)
 		DefaultTrigger.Trigger(context.Background(), adminLoginEvent, nil)
+		DefaultTrigger.Wait()
 
-		// Wait for goroutine execution
-		time.Sleep(50 * time.Millisecond)
-
-		// Verify TaskExecution enqueued record
 		var execution model.TaskExecution
-		err = dbConn.Where("task_type = ?", SendNotificationTask).First(&execution).Error
-		require.NoError(t, err)
+		require.NoError(t, dbConn.Where("task_type = ?", SendNotificationTask).First(&execution).Error)
 
 		var payload SendPayload
-		err = json.Unmarshal([]byte(execution.Payload), &payload)
-		require.NoError(t, err)
-
-		// 检查 payload 是否将 target (user.username) 成功替换为 "system"
+		require.NoError(t, json.Unmarshal([]byte(execution.Payload), &payload))
 		assert.Equal(t, "system", payload.Target)
-		// 检查 payload 中的 Content，应当被替换为 "system" 变量
 		assert.Contains(t, payload.Body.Content, "system")
 	})
 }
@@ -314,19 +285,16 @@ func TestPushHandler(t *testing.T) {
 		require.NoError(t, execErr)
 		assert.Contains(t, res.Message, "Notification sent")
 
-		// Verify mock pusher received flattened variables
 		mPusher.mu.Lock()
 		assert.Equal(t, "admin_user", mPusher.sentTgt)
 		assert.Equal(t, "Structured Alert", mPusher.sentBody["title"])
 		assert.Equal(t, "Hello World", mPusher.sentBody["content"])
 		assert.Equal(t, "WARNING", mPusher.sentBody["level"])
-		assert.InDelta(t, float64(42), mPusher.sentBody["extra_val"], 1e-9) // unmarshaled json numbers are float64 by default
+		assert.InDelta(t, float64(42), mPusher.sentBody["extra_val"], 1e-9)
 		mPusher.mu.Unlock()
 
-		// Verify PushHistory recorded
 		var history model.PushHistory
-		err = dbConn.First(&history).Error
-		require.NoError(t, err)
+		require.NoError(t, dbConn.First(&history).Error)
 		assert.Equal(t, "admin_login", history.EventKey)
 		assert.Equal(t, "mock_channel", history.Channel)
 		assert.Equal(t, "success", history.Status)
@@ -341,9 +309,7 @@ func TestPushRouters(t *testing.T) {
 	adminUser := &model.User{ID: 1001, Username: "admin", IsAdmin: true}
 	r := setupTestRouter(adminUser)
 
-	// Sync events to populate db
-	err := SyncEvents(context.Background())
-	require.NoError(t, err)
+	require.NoError(t, SyncEvents(context.Background()))
 
 	t.Run("list events", func(t *testing.T) {
 		req, _ := http.NewRequest("GET", "/api/v1/admin/push/events", nil)
@@ -351,32 +317,37 @@ func TestPushRouters(t *testing.T) {
 		r.ServeHTTP(w, req)
 
 		assert.Equal(t, http.StatusOK, w.Code)
-		var resp response.Any
-		err = json.Unmarshal(w.Body.Bytes(), &resp)
-		require.NoError(t, err)
-
-		dataBytes, _ := json.Marshal(resp.Data)
-		var events []model.PushEvent
-		err = json.Unmarshal(dataBytes, &events)
-		require.NoError(t, err)
-
-		assert.Len(t, events, 1)
-		assert.Equal(t, "admin_login", events[0].EventKey)
+		var resp struct {
+			Data []model.PushEvent `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		assert.Len(t, resp.Data, 1)
+		assert.Equal(t, "admin_login", resp.Data[0].EventKey)
 	})
 
-	t.Run("toggle event status", func(t *testing.T) {
+	t.Run("toggle event status and error boundaries", func(t *testing.T) {
 		var event model.PushEvent
-		dbConn.First(&event)
+		require.NoError(t, dbConn.First(&event).Error)
 
-		// 1. 未配置任何渠道时开启，应该被拒绝
+		// Reject enabling without channels.
 		req, _ := http.NewRequest("POST", "/api/v1/admin/push/events/"+strconv.FormatUint(event.ID, 10)+"/toggle", nil)
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
 		assert.Equal(t, http.StatusBadRequest, w.Code)
 
-		// 2. 为该事件关联渠道后，再切换开启，应当成功
+		// Zero or missing ID rejects cleanly.
+		wZero := httptest.NewRecorder()
+		reqZero, _ := http.NewRequest("POST", "/api/v1/admin/push/events/0/toggle", nil)
+		r.ServeHTTP(wZero, reqZero)
+		assert.Equal(t, http.StatusBadRequest, wZero.Code)
+
+		wMissing := httptest.NewRecorder()
+		reqMissing, _ := http.NewRequest("POST", "/api/v1/admin/push/events/999999/toggle", nil)
+		r.ServeHTTP(wMissing, reqMissing)
+		assert.Equal(t, http.StatusNotFound, wMissing.Code)
+
 		event.Channels = []string{"email"}
-		dbConn.Save(&event)
+		require.NoError(t, dbConn.Save(&event).Error)
 		repository.DeleteActivePushEventCache(context.Background(), event.EventKey)
 
 		req2, _ := http.NewRequest("POST", "/api/v1/admin/push/events/"+strconv.FormatUint(event.ID, 10)+"/toggle", nil)
@@ -385,13 +356,13 @@ func TestPushRouters(t *testing.T) {
 		assert.Equal(t, http.StatusOK, w2.Code)
 
 		var updated model.PushEvent
-		dbConn.First(&updated)
+		require.NoError(t, dbConn.First(&updated, event.ID).Error)
 		assert.True(t, updated.Enabled)
 	})
 
 	t.Run("update event", func(t *testing.T) {
 		var event model.PushEvent
-		dbConn.First(&event)
+		require.NoError(t, dbConn.First(&event).Error)
 
 		updateReq := UpdateEventRequest{
 			Channels: []string{"email"},
@@ -408,14 +379,13 @@ func TestPushRouters(t *testing.T) {
 		assert.Equal(t, http.StatusOK, w.Code)
 
 		var updated model.PushEvent
-		dbConn.First(&updated)
+		require.NoError(t, dbConn.First(&updated, event.ID).Error)
 		assert.Equal(t, []string{"email"}, updated.Channels)
 		assert.Equal(t, []string{"user@test.com"}, updated.Targets)
 		assert.Contains(t, updated.Template, "Custom Login Alert")
 	})
 
 	t.Run("list push histories", func(t *testing.T) {
-		// Populate history record
 		hist := model.PushHistory{
 			EventKey: "admin_login",
 			Channel:  "email",
@@ -425,19 +395,19 @@ func TestPushRouters(t *testing.T) {
 			Level:    "WARNING",
 			Status:   "success",
 		}
-		dbConn.Create(&hist)
+		require.NoError(t, dbConn.Create(&hist).Error)
 
 		req, _ := http.NewRequest("GET", "/api/v1/admin/push/histories?page=1&page_size=10", nil)
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
 
 		assert.Equal(t, http.StatusOK, w.Code)
-		var resp response.Any
-		json.Unmarshal(w.Body.Bytes(), &resp)
-
-		dataMap, ok := resp.Data.(map[string]any)
-		assert.True(t, ok)
-		assert.InDelta(t, float64(1), dataMap["total"], 1e-9)
+		var resp struct {
+			Data pushHistoriesResponse `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		assert.Equal(t, int64(1), resp.Data.Total)
+		assert.Len(t, resp.Data.Results, 1)
 	})
 
 	t.Run("test push endpoint", func(t *testing.T) {
@@ -466,20 +436,27 @@ func TestPushRouters(t *testing.T) {
 		r.ServeHTTP(w, req)
 
 		assert.Equal(t, http.StatusOK, w.Code)
-		var resp response.Any
-		err := json.Unmarshal(w.Body.Bytes(), &resp)
-		require.NoError(t, err)
-
-		builtins, ok := resp.Data.([]any)
-		assert.True(t, ok)
-		assert.NotEmpty(t, builtins)
+		var resp struct {
+			Data []EventMetadata `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		assert.NotEmpty(t, resp.Data)
 	})
 
-	t.Run("create and delete push event", func(t *testing.T) {
-		// Clean up any existing admin_login event first
+	t.Run("create and delete push event with validation", func(t *testing.T) {
 		dbConn.Where("event_key = ?", "admin_login").Delete(&model.PushEvent{})
 
-		// 1. Create event
+		// Reject invalid JSON template cleanly with 400.
+		badTemplateBody, _ := json.Marshal(CreateEventRequest{
+			EventKey: "admin_login",
+			Template: "{not-json",
+		})
+		badReq, _ := http.NewRequest("POST", "/api/v1/admin/push/events", bytes.NewBuffer(badTemplateBody))
+		badReq.Header.Set("Content-Type", "application/json")
+		wBad := httptest.NewRecorder()
+		r.ServeHTTP(wBad, badReq)
+		assert.Equal(t, http.StatusBadRequest, wBad.Code)
+
 		createReq := CreateEventRequest{
 			EventKey: "admin_login",
 			Channels: []string{"email"},
@@ -491,31 +468,26 @@ func TestPushRouters(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
-
 		assert.Equal(t, http.StatusOK, w.Code)
 
-		// Verify created in DB
 		var event model.PushEvent
-		err := dbConn.Where("event_key = ?", "admin_login").First(&event).Error
-		require.NoError(t, err)
+		require.NoError(t, dbConn.Where("event_key = ?", "admin_login").First(&event).Error)
 		assert.Equal(t, "admin_login", event.EventKey)
-		assert.Equal(t, "管理员登录", event.Name)
 		assert.True(t, event.Enabled)
 
-		// 2. Try creating again (should fail)
+		// Duplicate create rejects with 400.
 		w2 := httptest.NewRecorder()
 		req2, _ := http.NewRequest("POST", "/api/v1/admin/push/events", bytes.NewBuffer(bodyBytes))
 		req2.Header.Set("Content-Type", "application/json")
 		r.ServeHTTP(w2, req2)
 		assert.Equal(t, http.StatusBadRequest, w2.Code)
 
-		// 3. Delete event
+		// Delete event.
 		w3 := httptest.NewRecorder()
 		req3, _ := http.NewRequest("DELETE", "/api/v1/admin/push/events/"+strconv.FormatUint(event.ID, 10), nil)
 		r.ServeHTTP(w3, req3)
 		assert.Equal(t, http.StatusOK, w3.Code)
 
-		// Verify deleted from DB
 		var count int64
 		dbConn.Model(&model.PushEvent{}).Where("event_key = ?", "admin_login").Count(&count)
 		assert.Equal(t, int64(0), count)
@@ -526,15 +498,13 @@ func TestResolveTarget(t *testing.T) {
 	dbConn, _, cleanup := setupPushTest(t)
 	defer cleanup()
 
-	// 1. 创建测试用户与管理员用户
 	testUser := &model.User{
 		ID:       9999,
 		Username: "target_user",
 		Email:    "target@test.com",
 		IsAdmin:  false,
 	}
-	err := dbConn.Create(testUser).Error
-	require.NoError(t, err)
+	require.NoError(t, dbConn.Create(testUser).Error)
 
 	adminUser := &model.User{
 		ID:       8888,
@@ -542,26 +512,23 @@ func TestResolveTarget(t *testing.T) {
 		Email:    "admin@test.com",
 		IsAdmin:  true,
 	}
-	err = dbConn.Create(adminUser).Error
-	require.NoError(t, err)
+	require.NoError(t, dbConn.Create(adminUser).Error)
 
 	flatBody := map[string]any{
-		"user.id":       float64(9999), // JSON 反序列化后一般是 float64
+		"user.id":       float64(9999),
 		"user.username": "target_user",
 		"user.email":    "target@test.com",
 	}
-
 	ctx := context.Background()
 
 	for index, username := range []string{"System", "Система"} {
 		t.Run("translated system label is an ordinary username/"+username, func(t *testing.T) {
 			user := model.User{
-				ID: uint64(20000 + index), Username: username,
-				Email: "ordinary_" + strconv.Itoa(index) + "@example.invalid",
+				ID:       uint64(20000 + index),
+				Username: username,
+				Email:    "ordinary_" + strconv.Itoa(index) + "@example.invalid",
 			}
-			if err := dbConn.Create(&user).Error; err != nil {
-				t.Fatalf("create user %q: %v", username, err)
-			}
+			require.NoError(t, dbConn.Create(&user).Error)
 			for _, target := range []string{username, "user.username"} {
 				body := map[string]any{"user.username": username}
 				if got := resolveTarget(ctx, target, body, channelEmail); got != user.Email {
@@ -571,126 +538,58 @@ func TestResolveTarget(t *testing.T) {
 		})
 	}
 
-	t.Run("dynamic user.id resolved and converted for email channel", func(t *testing.T) {
-		res := resolveTarget(ctx, "user.id", flatBody, "email")
-		assert.Equal(t, "target@test.com", res)
-	})
+	assert.Equal(t, "target@test.com", resolveTarget(ctx, "user.id", flatBody, "email"))
+	assert.Equal(t, "target@test.com", resolveTarget(ctx, "user.username", flatBody, "email"))
+	assert.Equal(t, "target@test.com", resolveTarget(ctx, "user.email", flatBody, "email"))
+	assert.Equal(t, "target@test.com", resolveTarget(ctx, "9999", flatBody, "email"))
+	assert.Equal(t, "target@test.com", resolveTarget(ctx, "target_user", flatBody, "email"))
+	assert.Equal(t, "fixed@example.com", resolveTarget(ctx, "fixed@example.com", flatBody, "email"))
+	assert.Equal(t, "target_user", resolveTarget(ctx, "target_user", flatBody, "lark"))
+	assert.Equal(t, "non_exist_user", resolveTarget(ctx, "non_exist_user", flatBody, "email"))
 
-	t.Run("dynamic user.username resolved and converted for email channel", func(t *testing.T) {
-		res := resolveTarget(ctx, "user.username", flatBody, "email")
-		assert.Equal(t, "target@test.com", res)
-	})
-
-	t.Run("dynamic user.email resolved directly for email channel", func(t *testing.T) {
-		res := resolveTarget(ctx, "user.email", flatBody, "email")
-		assert.Equal(t, "target@test.com", res)
-	})
-
-	t.Run("fixed user id resolved and converted for email channel", func(t *testing.T) {
-		res := resolveTarget(ctx, "9999", flatBody, "email")
-		assert.Equal(t, "target@test.com", res)
-	})
-
-	t.Run("fixed username resolved and converted for email channel", func(t *testing.T) {
-		res := resolveTarget(ctx, "target_user", flatBody, "email")
-		assert.Equal(t, "target@test.com", res)
-	})
-
-	t.Run("fixed email address resolved directly for email channel", func(t *testing.T) {
-		res := resolveTarget(ctx, "fixed@example.com", flatBody, "email")
-		assert.Equal(t, "fixed@example.com", res)
-	})
-
-	t.Run("fixed username resolved for non-email channel", func(t *testing.T) {
-		res := resolveTarget(ctx, "target_user", flatBody, "lark")
-		assert.Equal(t, "target_user", res)
-	})
-
-	t.Run("non-exist user resolved as fallback", func(t *testing.T) {
-		res := resolveTarget(ctx, "non_exist_user", flatBody, "email")
-		assert.Equal(t, "non_exist_user", res)
-	})
-
-	t.Run("system target resolves to admin email for email channel", func(t *testing.T) {
-		res := resolveTarget(ctx, "系统", flatBody, "email")
-		assert.Equal(t, "admin@test.com", res)
-
-		res2 := resolveTarget(ctx, "system", flatBody, "email")
-		assert.Equal(t, "admin@test.com", res2)
-
-		res3 := resolveTarget(ctx, "0", flatBody, "email")
-		assert.Equal(t, "admin@test.com", res3)
-	})
-
-	t.Run("system target resolves to admin username for lark channel", func(t *testing.T) {
-		res := resolveTarget(ctx, "系统", flatBody, "lark")
-		assert.Equal(t, "admin_user", res)
-	})
+	assert.Equal(t, "admin@test.com", resolveTarget(ctx, "系统", flatBody, "email"))
+	assert.Equal(t, "admin@test.com", resolveTarget(ctx, "system", flatBody, "email"))
+	assert.Equal(t, "admin@test.com", resolveTarget(ctx, "0", flatBody, "email"))
+	assert.Equal(t, "admin_user", resolveTarget(ctx, "系统", flatBody, "lark"))
 }
 
 func TestPushChannelAPI(t *testing.T) {
-	// 1. 模型校验测试
 	t.Run("validate push channel model constraints", func(t *testing.T) {
-		// 校验名称合法性
-		c1 := &model.PushChannel{Name: "invalid-name!", URL: "https://hook.com", Other: "{}"}
-		require.Error(t, c1.Validate())
+		require.Error(t, (&model.PushChannel{Name: "invalid-name!", URL: "https://hook.com", Other: "{}"}).Validate())
+		require.Error(t, (&model.PushChannel{Name: "custom_channel", URL: "http://insecure-hook.com", Other: "{}"}).Validate())
+		require.Error(t, (&model.PushChannel{Name: "custom_channel", URL: "https://hook.com", Other: "{invalid-json}"}).Validate())
+		require.NoError(t, (&model.PushChannel{Name: "custom_channel", URL: "https://hook.com", Other: `{"content":"$content"}`}).Validate())
 
-		// 校验 URL 安全前缀 HTTPS
-		c2 := &model.PushChannel{Name: "custom_channel", URL: "http://insecure-hook.com", Other: "{}"}
-		require.Error(t, c2.Validate())
+		require.Error(t, (&model.PushChannel{Name: "lark_channel", Type: "lark", URL: "http://open.feishu.cn"}).Validate())
+		require.NoError(t, (&model.PushChannel{Name: "lark_channel", Type: "lark", URL: "https://open.feishu.cn"}).Validate())
 
-		// 校验 JSON 格式
-		c3 := &model.PushChannel{Name: "custom_channel", URL: "https://hook.com", Other: "{invalid-json}"}
-		require.Error(t, c3.Validate())
-
-		// 正确配置
-		c4 := &model.PushChannel{Name: "custom_channel", URL: "https://hook.com", Other: "{\"content\":\"$content\"}"}
-		require.NoError(t, c4.Validate())
-
-		// 飞书渠道校验：非 HTTPS 地址报错
-		c5 := &model.PushChannel{Name: "lark_channel", Type: "lark", URL: "http://open.feishu.cn", Other: ""}
-		require.Error(t, c5.Validate())
-
-		// 飞书正确配置
-		c6 := &model.PushChannel{Name: "lark_channel", Type: "lark", URL: "https://open.feishu.cn", Other: ""}
-		require.NoError(t, c6.Validate())
-
-		// Telegram 渠道校验
-		cTelegramErr := &model.PushChannel{Name: "tg_channel", Type: "telegram", URL: "https://api.telegram.org", Token: "", Other: ""}
-		require.Error(t, cTelegramErr.Validate())
-
-		cTelegramErr2 := &model.PushChannel{Name: "tg_channel", Type: "telegram", URL: "http://api.telegram.org", Token: "123:abc", Other: ""}
-		require.Error(t, cTelegramErr2.Validate())
-
-		cTelegramOk := &model.PushChannel{Name: "tg_channel", Type: "telegram", URL: "", Token: "123:abc", Other: "-100123"}
+		require.Error(t, (&model.PushChannel{Name: "tg_channel", Type: "telegram", URL: "https://api.telegram.org"}).Validate())
+		require.Error(t, (&model.PushChannel{Name: "tg_channel", Type: "telegram", URL: "http://api.telegram.org", Token: "123:abc"}).Validate())
+		cTelegramOk := &model.PushChannel{Name: "tg_channel", Type: "telegram", Token: "123:abc", Other: "-100123"}
 		require.NoError(t, cTelegramOk.Validate())
 		assert.Equal(t, "https://api.telegram.org", cTelegramOk.URL)
 
-		// 邮件配置校验：允许空配置以复用系统全局设置
-		c7 := &model.PushChannel{Name: "email_channel", Type: "email", URL: "", Token: "", Other: ""}
-		assert.NoError(t, c7.Validate())
-
-		// 邮件正确配置 (非 HTTPS 协议 URL 允许)
-		c8 := &model.PushChannel{Name: "email_channel", Type: "email", URL: "smtp.exmail.qq.com:465", Token: "user@example.com", Other: "authcode"}
-		assert.NoError(t, c8.Validate())
+		assert.NoError(t, (&model.PushChannel{Name: "email_channel", Type: "email"}).Validate())
+		assert.NoError(t, (&model.PushChannel{Name: "email_channel", Type: "email", URL: "smtp.exmail.qq.com:465", Token: "user@example.com", Other: "authcode"}).Validate())
 	})
 
-	// 2. HTTP CRUD & 触发鉴权测试
 	dbConn, _, cleanup := setupPushTest(t)
 	defer cleanup()
 
-	// 构建路由以进行 HTTP 模拟请求
-	r := testhelper.NewTestGinEngine()
-	adminGroup := r.Group("/api/v1/admin")
-	{
-		adminGroup.GET("/push/channels", ListChannels)
-		adminGroup.POST("/push/channels", CreateChannel)
-		adminGroup.PUT("/push/channels/:id", UpdateChannel)
-		adminGroup.DELETE("/push/channels/:id", DeleteChannel)
-		adminGroup.POST("/push/channels/test", TestChannel)
-	}
-
+	r := setupTestRouter(nil)
 	var createdID uint64
+
+	t.Run("channel definitions available without init side effect", func(t *testing.T) {
+		req, _ := http.NewRequest("GET", "/api/v1/admin/push/channels/definitions", nil)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		assert.Equal(t, http.StatusOK, w.Code)
+		var resp struct {
+			Data []Definition `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		assert.Len(t, resp.Data, 4)
+	})
 
 	t.Run("admin create channel", func(t *testing.T) {
 		reqBody := CreateChannelRequest{
@@ -709,13 +608,12 @@ func TestPushChannelAPI(t *testing.T) {
 		r.ServeHTTP(w, req)
 
 		assert.Equal(t, http.StatusOK, w.Code)
-		var resp response.Any
-		json.Unmarshal(w.Body.Bytes(), &resp)
-
-		dataMap, ok := resp.Data.(map[string]any)
-		assert.True(t, ok)
-		assert.Equal(t, "my_custom_channel", dataMap["name"])
-		createdID = uint64(dataMap["id"].(float64))
+		var resp struct {
+			Data model.PushChannel `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		assert.Equal(t, "my_custom_channel", resp.Data.Name)
+		createdID = resp.Data.ID
 	})
 
 	t.Run("admin list channels", func(t *testing.T) {
@@ -724,11 +622,11 @@ func TestPushChannelAPI(t *testing.T) {
 		r.ServeHTTP(w, req)
 
 		assert.Equal(t, http.StatusOK, w.Code)
-		var resp response.Any
-		json.Unmarshal(w.Body.Bytes(), &resp)
-		list, ok := resp.Data.([]any)
-		assert.True(t, ok)
-		assert.Len(t, list, 1)
+		var resp struct {
+			Data []model.PushChannel `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		assert.Len(t, resp.Data, 1)
 	})
 
 	t.Run("admin update channel", func(t *testing.T) {
@@ -749,7 +647,7 @@ func TestPushChannelAPI(t *testing.T) {
 		assert.Equal(t, http.StatusOK, w.Code)
 
 		var updated model.PushChannel
-		dbConn.First(&updated, createdID)
+		require.NoError(t, dbConn.First(&updated, createdID).Error)
 		assert.Equal(t, "Updated remark", updated.Description)
 		assert.Equal(t, "new_chan_token", updated.Token)
 		assert.JSONEq(t, `{"text": "$content"}`, updated.Other)
@@ -769,15 +667,22 @@ func TestPushChannelAPI(t *testing.T) {
 		assert.Equal(t, http.StatusOK, w.Code)
 	})
 
-	t.Run("admin delete channel", func(t *testing.T) {
+	t.Run("admin delete channel and 404 boundaries", func(t *testing.T) {
 		req, _ := http.NewRequest("DELETE", "/api/v1/admin/push/channels/"+strconv.FormatUint(createdID, 10), nil)
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
-
 		assert.Equal(t, http.StatusOK, w.Code)
 
-		var count int64
-		dbConn.Model(&model.PushChannel{}).Where("id = ?", createdID).Count(&count)
-		assert.Equal(t, int64(0), count)
+		// Deleting again returns 404.
+		reqAgain, _ := http.NewRequest("DELETE", "/api/v1/admin/push/channels/"+strconv.FormatUint(createdID, 10), nil)
+		wAgain := httptest.NewRecorder()
+		r.ServeHTTP(wAgain, reqAgain)
+		assert.Equal(t, http.StatusNotFound, wAgain.Code)
+
+		// Invalid ID returns 400.
+		reqBad, _ := http.NewRequest("DELETE", "/api/v1/admin/push/channels/0", nil)
+		wBad := httptest.NewRecorder()
+		r.ServeHTTP(wBad, reqBad)
+		assert.Equal(t, http.StatusBadRequest, wBad.Code)
 	})
 }
