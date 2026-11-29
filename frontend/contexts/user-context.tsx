@@ -8,6 +8,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -129,18 +130,17 @@ export function UserProvider({ children }: { children: ReactNode }) {
     };
   }, [fetchUser]);
 
-  return (
-    <UserContext.Provider
-      value={{
-        ...state,
-        setUser,
-        refetch,
-        logout,
-      }}
-    >
-      {children}
-    </UserContext.Provider>
+  const value = useMemo<UserContextValue>(
+    () => ({
+      ...state,
+      setUser,
+      refetch,
+      logout,
+    }),
+    [state, setUser, refetch, logout],
   );
+
+  return <UserContext.Provider value={value}>{children}</UserContext.Provider>;
 }
 
 /**

@@ -120,6 +120,37 @@
 
 涉及路径：`frontend/components/providers`、`frontend/contexts`、`frontend/hooks`、`frontend/lib/utils/get-strict-context.tsx`、`frontend/lib/utils/error-handling.ts`
 
+### 发现的问题
+
+1. **死代码残留 (`hooks/use-controlled-state.tsx`、`lib/utils/get-strict-context.tsx`)**
+   - `useControlledState` 与 `getStrictContext` 在全库均无任何调用方，属于上游 animate-ui / 模板遗留死代码。
+2. **Provider 重复查询与架构漂移 (`components/providers/title-updater.tsx`)**
+   - `SiteTitleUpdater` 未复用已有 `usePublicConfig()` Hook，而是另行手写 `useQuery({ queryKey: ['public-config'], ... })`，缺失 `staleTime: 5 * 60 * 1000` 策略，造成同 key 配置冲突与逻辑分散。
+3. **Context 值未 memoize 与资源清理缺失 (`contexts/*`)**
+   - `bell-ring-context.tsx` 未清理卸载时挂起的 `requestAnimationFrame` 与 `setTimeout` 定时器，且未对 context `value` 进行 `useMemo` 缓存。
+   - `notification-settings-context.tsx` 的 `setShowBell` 未使用 `useCallback`，且 `localStorage.getItem` / `setItem` 缺少存储异常（如禁用存储/隐私模式）保护。
+   - `user-context.tsx`、`admin-context.tsx` 与 `admin-users-context.tsx` 的 context `value` 均未 `useMemo` 稳定化（`admin-users-context.tsx` 的操作方法亦未 `useCallback`），导致状态变化时消费方产生不必要的级联重渲染。
+4. **测试覆盖缺口**
+   - `bell-ring-context`、`notification-settings-context`、`use-auth-redirect`、`title-updater` 与 `handleContextError` 缺乏单元测试。
+
+### 修复与治理措施
+
+1. **清理未引用的 Hook 与上下文工具**
+   - 删除零调用死代码 `frontend/hooks/use-controlled-state.tsx` 与 `frontend/lib/utils/get-strict-context.tsx`。
+2. **统一配置查询路径 (`components/providers/title-updater.tsx`)**
+   - 将 [title-updater.tsx](file:///root/Code/OpenFlare/frontend/components/providers/title-updater.tsx) 改为复用 `usePublicConfig()`，统一 `['public-config']` 查询缓存策略（`staleTime: 5m`）。
+3. **补全 Context 资源清理、异常兜底与值稳定性 (`contexts/*`)**
+   - [bell-ring-context.tsx](file:///root/Code/OpenFlare/frontend/contexts/bell-ring-context.tsx)：卸载时取消挂起的 `requestAnimationFrame` 与 `setTimeout`，并用 `useMemo` 稳定 context value。
+   - [notification-settings-context.tsx](file:///root/Code/OpenFlare/frontend/contexts/notification-settings-context.tsx)：为 `localStorage` 读写增加 `try/catch` 兜底，并用 `useCallback` 稳定 `setShowBell`。
+   - [user-context.tsx](file:///root/Code/OpenFlare/frontend/contexts/user-context.tsx)、[admin-context.tsx](file:///root/Code/OpenFlare/frontend/contexts/admin-context.tsx) 与 [admin-users-context.tsx](file:///root/Code/OpenFlare/frontend/contexts/admin-users-context.tsx)：使用 `useMemo` 与 `useCallback` 稳定 context 接口，避免无关重渲染。
+4. **测试治理**
+   - 新增 [providers-contexts.test.tsx](file:///root/Code/OpenFlare/frontend/tests/unit/providers-contexts.test.tsx)，验证 `BellRingProvider` 动画触发与卸载定时器清理、`NotificationSettingsProvider` 持久化与异常 JSON 恢复及 `handleContextError` 行为。
+
+### 验证结果
+
+- `pnpm vitest run tests/unit/providers-contexts.test.tsx`：3 个测试用例全部通过。
+- `pnpm exec tsc --noEmit` 与受影响文件 `eslint` / `biome format` 检查通过。
+
 ## F04 主题系统与动态外观 (`theme-system`)
 
 涉及路径：`frontend/lib/theme`、`frontend/scripts/generate-themes.js`

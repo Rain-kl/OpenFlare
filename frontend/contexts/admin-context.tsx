@@ -6,6 +6,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -108,13 +109,22 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
     [queryClient, refetchSystemConfigs, t],
   );
 
-  const value: AdminContextState = {
-    systemConfigs,
-    systemConfigsLoading,
-    systemConfigsError,
-    refetchSystemConfigs,
-    updateSystemConfig,
-  };
+  const value = useMemo<AdminContextState>(
+    () => ({
+      systemConfigs,
+      systemConfigsLoading,
+      systemConfigsError,
+      refetchSystemConfigs,
+      updateSystemConfig,
+    }),
+    [
+      systemConfigs,
+      systemConfigsLoading,
+      systemConfigsError,
+      refetchSystemConfigs,
+      updateSystemConfig,
+    ],
+  );
 
   return (
     <AdminContext.Provider value={value}>{children}</AdminContext.Provider>

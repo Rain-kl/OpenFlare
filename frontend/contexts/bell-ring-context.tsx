@@ -4,6 +4,8 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -23,16 +25,28 @@ const BellRingContext = createContext<BellRingContextType | undefined>(
  */
 export function BellRingProvider({ children }: { children: React.ReactNode }) {
   const [isRinging, setIsRinging] = useState(false);
-  const timeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rafRef = useRef<number | null>(null);
+
+  const clearScheduled = useCallback(() => {
+    if (timeoutRef.current !== null) {
+      clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+    }
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearScheduled, [clearScheduled]);
 
   const triggerRing = useCallback(() => {
-    // 如果正在响铃，立即重新开始动画
-    if (timeoutRef.current) {
-      clearTimeout(timeoutRef.current);
-    }
+    clearScheduled();
     setIsRinging(false);
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = null;
         setIsRinging(true);
         timeoutRef.current = setTimeout(() => {
           setIsRinging(false);
@@ -40,10 +54,15 @@ export function BellRingProvider({ children }: { children: React.ReactNode }) {
         }, 600);
       });
     });
-  }, []);
+  }, [clearScheduled]);
+
+  const value = useMemo(
+    () => ({ isRinging, triggerRing }),
+    [isRinging, triggerRing],
+  );
 
   return (
-    <BellRingContext.Provider value={{ isRinging, triggerRing }}>
+    <BellRingContext.Provider value={value}>
       {children}
     </BellRingContext.Provider>
   );
@@ -51,7 +70,6 @@ export function BellRingProvider({ children }: { children: React.ReactNode }) {
 
 /**
  * 使用铃铛响铃动画的 Hook
- * @returns {{ isRinging: boolean, triggerRing: () => void }}
  */
 export function useBellRing() {
   const context = useContext(BellRingContext);

@@ -2,7 +2,8 @@
 
 import {
   createContext,
-  ReactNode,
+  type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -34,34 +35,37 @@ export function NotificationSettingsProvider({
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored) {
-      try {
+    try {
+      const stored = localStorage.getItem(STORAGE_KEY);
+      if (stored) {
         const settings: StoredSettings = JSON.parse(stored);
         if (typeof settings.showBell === 'boolean') {
           setShowBellState(settings.showBell);
         }
-      } catch {
-        // Ignore parse errors
       }
+    } catch {
+      // Storage may be unavailable or malformed.
     }
     setMounted(true);
   }, []);
 
-  const setShowBell = (value: boolean) => {
+  const setShowBell = useCallback((value: boolean) => {
     setShowBellState(value);
     const settings: StoredSettings = { showBell: value };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
-  };
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    } catch {
+      // Ignore storage write failures (e.g. private browsing quota).
+    }
+  }, []);
 
-  // Memoize context value to prevent unnecessary re-renders
   const contextValue = useMemo<NotificationSettingsContextType>(
     () => ({
       showBell,
       isMounted: mounted,
       setShowBell,
     }),
-    [showBell, mounted],
+    [showBell, mounted, setShowBell],
   );
 
   return (
