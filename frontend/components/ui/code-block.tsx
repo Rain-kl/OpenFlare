@@ -5,7 +5,7 @@ import { Check, Copy } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
 import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
+import { cn, copyTextToClipboard } from '@/lib/utils';
 
 interface CodeBlockProps extends React.HTMLAttributes<HTMLDivElement> {
   code: string;
@@ -34,19 +34,13 @@ export function CodeBlock({
   }, []);
 
   const onCopy = async () => {
-    try {
-      if (!navigator.clipboard?.writeText) {
-        return;
-      }
-      await navigator.clipboard.writeText(code);
-      setHasCopied(true);
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-      }
-      timerRef.current = setTimeout(() => setHasCopied(false), 2000);
-    } catch {
-      // Clipboard API may reject in non-secure contexts or denied permissions.
+    const copied = await copyTextToClipboard(code);
+    if (!copied) return;
+    setHasCopied(true);
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
     }
+    timerRef.current = setTimeout(() => setHasCopied(false), 2000);
   };
 
   return (

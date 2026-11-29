@@ -5,7 +5,7 @@ const DocsTable = React.forwardRef<
   HTMLTableElement,
   React.HTMLAttributes<HTMLTableElement>
 >(({ className, ...props }, ref) => (
-  <div className='w-full overflow-x-auto rounded-lg border border-border/50'>
+  <div className='w-full overflow-x-auto rounded-lg border border-dashed'>
     <table
       ref={ref}
       className={cn('min-w-full text-sm text-left !my-0', className)}
@@ -22,7 +22,7 @@ const DocsTableHeader = React.forwardRef<
   <thead
     ref={ref}
     className={cn(
-      'bg-muted/50 text-muted-foreground font-medium border-b border-border/50',
+      'bg-muted/50 text-muted-foreground font-medium border-b border-dashed',
       className,
     )}
     {...props}
@@ -45,7 +45,7 @@ const DocsTableRow = React.forwardRef<
   <tr
     ref={ref}
     className={cn(
-      'transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted border-b border-border/50 last:border-0',
+      'transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted border-b border-dashed last:border-0',
       className,
     )}
     {...props}

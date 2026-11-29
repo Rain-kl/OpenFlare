@@ -1,9 +1,9 @@
 'use client';
 
 import { useTranslations } from 'next-intl';
-import { LegalPageLayout } from '@/components/common/docs/legal-page-layout';
-import { createPrivacySections } from '@/components/common/docs/privacy';
-import { TERMS_LAST_UPDATED } from '@/components/common/docs/terms';
+import { LegalPageLayout } from '@/components/docs/legal-page-layout';
+import { createPrivacySections } from '@/components/docs/privacy';
+import { TERMS_LAST_UPDATED } from '@/components/docs/terms';
 
 export default function PrivacyPolicyPage() {
   const rt = useTranslations('runtime');

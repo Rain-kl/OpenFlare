@@ -5,8 +5,9 @@ import * as React from 'react';
 import Link from 'next/link';
 import { ArrowLeft, Calendar, Check, Copy, FileText } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
+import { cn, copyTextToClipboard } from '@/lib/utils';
 import { motion, useScroll, useSpring } from 'motion/react';
+import { buildDocsMarkdown } from './markdown-export';
 import type { PolicySection } from './types';
 
 interface LegalPageLayoutProps {
@@ -30,11 +31,20 @@ export function LegalPageLayout({
   const [hasCopied, setHasCopied] = React.useState(false);
   const { scrollYProgress } = useScroll();
   const contentRef = React.useRef<HTMLDivElement | null>(null);
+  const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const scaleX = useSpring(scrollYProgress, {
     stiffness: 100,
     damping: 30,
     restDelta: 0.001,
   });
+
+  React.useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const allSectionIds = React.useMemo(() => {
     return sections.flatMap((section) => [
@@ -63,204 +73,24 @@ export function LegalPageLayout({
     return () => observer.disconnect();
   }, [sections, allSectionIds]);
 
-  const convertInlineNodes = (nodes: ChildNode[]): string => {
-    return nodes
-      .map((node) => {
-        if (node.nodeType === Node.TEXT_NODE) {
-          return node.textContent || '';
-        }
-        if (node.nodeType !== Node.ELEMENT_NODE) {
-          return '';
-        }
-        const element = node as HTMLElement;
-        const tagName = element.tagName.toLowerCase();
-        if (tagName === 'code') {
-          return `\`${element.textContent?.trim() || ''}\``;
-        }
-        if (tagName === 'strong' || tagName === 'b') {
-          return `**${convertInlineNodes(Array.from(element.childNodes))}**`;
-        }
-        if (tagName === 'em' || tagName === 'i') {
-          return `*${convertInlineNodes(Array.from(element.childNodes))}*`;
-        }
-        if (tagName === 'a') {
-          const text =
-            convertInlineNodes(Array.from(element.childNodes)) ||
-            element.textContent ||
-            '';
-          const href = element.getAttribute('href') || '';
-          return href ? `[${text}](${href})` : text;
-        }
-        if (tagName === 'br') {
-          return '\n';
-        }
-        return convertInlineNodes(Array.from(element.childNodes));
-      })
-      .join('');
-  };
-
-  const convertList = (
-    list: HTMLOListElement | HTMLUListElement,
-    indentLevel: number,
-  ): string => {
-    const isOrdered = list.tagName.toLowerCase() === 'ol';
-    const items = Array.from(list.children).filter(
-      (child) => child.tagName.toLowerCase() === 'li',
-    );
-    return items
-      .map((item, index) => {
-        const prefix = isOrdered ? `${index + 1}. ` : '- ';
-        const indent = '  '.repeat(indentLevel);
-        const parts: string[] = [];
-        const itemElement = item as HTMLElement;
-        const childNodes = Array.from(itemElement.childNodes);
-        const nestedLists: HTMLElement[] = [];
-
-        childNodes.forEach((child) => {
-          if (child.nodeType === Node.ELEMENT_NODE) {
-            const childElement = child as HTMLElement;
-            if (
-              childElement.tagName.toLowerCase() === 'ul' ||
-              childElement.tagName.toLowerCase() === 'ol'
-            ) {
-              nestedLists.push(childElement);
-              return;
-            }
-          }
-          parts.push(convertInlineNodes([child]).trim());
-        });
-
-        const baseLine = `${indent}${prefix}${parts.join('').trim()}`;
-        const nestedMarkdown = nestedLists.map((nested) =>
-          convertList(
-            nested as HTMLOListElement | HTMLUListElement,
-            indentLevel + 1,
-          ),
-        );
-        return [baseLine, ...nestedMarkdown].filter(Boolean).join('\n');
-      })
-      .join('\n');
-  };
-
-  const convertTable = (table: HTMLTableElement): string => {
-    const rows = Array.from(table.querySelectorAll('tr')).map((row) =>
-      Array.from(row.querySelectorAll('th,td')).map((cell) =>
-        (cell.textContent || '').trim(),
-      ),
-    );
-    if (!rows.length) return '';
-    const header = rows[0];
-    const body = rows.slice(1);
-    const headerLine = `| ${header.join(' | ')} |`;
-    const separatorLine = `| ${header.map(() => '---').join(' | ')} |`;
-    const bodyLines = body.map((row) => `| ${row.join(' | ')} |`);
-    return [headerLine, separatorLine, ...bodyLines].join('\n');
-  };
-
-  const convertBlockNode = (node: HTMLElement, indentLevel: number): string => {
-    const tagName = node.tagName.toLowerCase();
-    if (tagName === 'h3') return `### ${node.textContent?.trim() || ''}`;
-    if (tagName === 'h4') return `#### ${node.textContent?.trim() || ''}`;
-    if (tagName === 'p')
-      return convertInlineNodes(Array.from(node.childNodes)).trim();
-    if (tagName === 'ul' || tagName === 'ol')
-      return convertList(
-        node as HTMLOListElement | HTMLUListElement,
-        indentLevel,
-      );
-    if (tagName === 'pre') {
-      const code = node.textContent || '';
-      return `\`\`\`\n${code.trim()}\n\`\`\``;
-    }
-    if (tagName === 'table') return convertTable(node as HTMLTableElement);
-    if (tagName === 'div') {
-      const hasTable = node.querySelector('table');
-      const hasList = node.querySelector('ul,ol');
-      const hasPre = node.querySelector('pre');
-      if (hasTable || hasList || hasPre) {
-        return Array.from(node.children)
-          .map((child) => convertBlockNode(child as HTMLElement, indentLevel))
-          .filter(Boolean)
-          .join('\n\n');
-      }
-      const text = convertInlineNodes(Array.from(node.childNodes)).trim();
-      return text;
-    }
-    return convertInlineNodes(Array.from(node.childNodes)).trim();
-  };
-
-  const buildMarkdown = (): string => {
-    const contentRoot = contentRef.current;
-    if (!contentRoot) return '';
-    const lines: string[] = [];
-    lines.push(`# ${title}`);
-    lines.push('');
-    lines.push(rt('last_updated_value0_87a896df', { value0: lastUpdated }));
-    if (description) {
-      const descriptionElement = contentRoot.querySelector(
-        '[data-docs-description]',
-      );
-      if (descriptionElement) {
-        const descriptionText = convertInlineNodes(
-          Array.from(descriptionElement.childNodes),
-        ).trim();
-        if (descriptionText) {
-          lines.push('');
-          lines.push(descriptionText);
-        }
-      }
-    }
-    lines.push('');
-
-    const sectionNodes = Array.from(
-      contentRoot.querySelectorAll('[data-docs-section]'),
-    ) as HTMLElement[];
-    sectionNodes.forEach((section) => {
-      const heading = section.querySelector('h2');
-      if (heading?.textContent) {
-        lines.push(`## ${heading.textContent.trim()}`);
-        lines.push('');
-      }
-      const prose = section.querySelector('[data-docs-content]');
-      if (prose) {
-        const blocks = Array.from(prose.children)
-          .map((child) => convertBlockNode(child as HTMLElement, 0))
-          .filter(Boolean);
-        if (blocks.length) {
-          lines.push(blocks.join('\n\n'));
-          lines.push('');
-        }
-      }
-    });
-
-    return (
-      lines
-        .join('\n')
-        .replace(/\n{3,}/g, '\n\n')
-        .trim() + '\n'
-    );
-  };
-
   const handleCopyMarkdown = async () => {
-    const markdown = buildMarkdown();
+    if (!contentRef.current) return;
+    const markdown = buildDocsMarkdown({
+      contentRoot: contentRef.current,
+      title,
+      lastUpdatedLabel: rt('last_updated_value0_87a896df', {
+        value0: lastUpdated,
+      }),
+      hasDescription: Boolean(description),
+    });
     if (!markdown) return;
-    try {
-      await navigator.clipboard.writeText(markdown);
-      setHasCopied(true);
-      setTimeout(() => setHasCopied(false), 2000);
-    } catch {
-      const textArea = document.createElement('textarea');
-      textArea.value = markdown;
-      textArea.style.position = 'fixed';
-      textArea.style.opacity = '0';
-      document.body.appendChild(textArea);
-      textArea.focus();
-      textArea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textArea);
-      setHasCopied(true);
-      setTimeout(() => setHasCopied(false), 2000);
+    const copied = await copyTextToClipboard(markdown);
+    if (!copied) return;
+    setHasCopied(true);
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
     }
+    copyTimerRef.current = setTimeout(() => setHasCopied(false), 2000);
   };
 
   const scrollToSection = (
@@ -305,7 +135,7 @@ export function LegalPageLayout({
               variant='ghost'
               className='gap-2 pl-0 text-muted-foreground hover:text-foreground hover:bg-transparent -ml-2'
             >
-              <ArrowLeft className='w-4 h-4' />
+              <ArrowLeft className='size-4' />
               {rt('back_to_home_d66f4359')}
             </Button>
           </Link>
@@ -319,26 +149,26 @@ export function LegalPageLayout({
               {title}
             </h1>
             <div className='flex flex-wrap items-center gap-4 text-xs text-muted-foreground mb-8'>
-              <span className='flex items-center gap-1.5 bg-muted/50 px-3 py-1 rounded-full border border-border/50'>
-                <FileText className='w-3.5 h-3.5' />
+              <span className='flex items-center gap-1.5 bg-muted/50 px-3 py-1 rounded-full border border-dashed'>
+                <FileText className='size-3.5' />
                 {sections.length} {rt('sections_fcb2696e')}
               </span>
-              <span className='flex items-center gap-1.5 bg-muted/50 px-3 py-1 rounded-full border border-border/50'>
-                <Calendar className='w-3.5 h-3.5' />
+              <span className='flex items-center gap-1.5 bg-muted/50 px-3 py-1 rounded-full border border-dashed'>
+                <Calendar className='size-3.5' />
                 {rt('last_updated_a83cd480')}
                 {lastUpdated}
               </span>
               <Button
                 type='button'
-                variant='outline'
+                variant='dashed'
                 size='sm'
                 onClick={handleCopyMarkdown}
                 className='h-8 gap-2 text-xs'
               >
                 {hasCopied ? (
-                  <Check className='w-3.5 h-3.5' />
+                  <Check className='size-3.5 text-success' />
                 ) : (
-                  <Copy className='w-3.5 h-3.5' />
+                  <Copy className='size-3.5' />
                 )}
                 {hasCopied
                   ? rt('copied_8f6f8d97')
@@ -346,7 +176,7 @@ export function LegalPageLayout({
               </Button>
             </div>
             {description && (
-              <div className='w-full p-4 md:p-6 rounded-2xl bg-muted/30 border border-border/50 backdrop-blur-sm overflow-hidden'>
+              <div className='w-full p-4 md:p-6 rounded-2xl bg-muted/30 border border-dashed overflow-hidden'>
                 <div
                   data-docs-description
                   className='text-sm md:text-base text-muted-foreground leading-relaxed m-0 break-all'
@@ -382,7 +212,7 @@ export function LegalPageLayout({
                         {activeSection === section.value && (
                           <motion.div
                             layoutId='active-dot'
-                            className='w-1.5 h-1.5 rounded-full bg-primary'
+                            className='size-1.5 rounded-full bg-primary'
                           />
                         )}
                       </a>
@@ -424,8 +254,8 @@ export function LegalPageLayout({
                 className='scroll-mt-24 group'
                 data-docs-section
               >
-                <div className='sticky top-0 z-20 flex items-center gap-4 py-6 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 mb-2 -mx-4 px-4 md:-mx-0 md:px-0'>
-                  <span className='flex items-center justify-center w-8 h-8 rounded-lg bg-primary/10 text-primary text-sm font-bold opacity-50 group-hover:opacity-100 transition-opacity flex-shrink-0'>
+                <div className='sticky top-0 z-20 flex items-center gap-4 py-6 bg-background/95 mb-2 -mx-4 px-4 md:-mx-0 md:px-0'>
+                  <span className='flex items-center justify-center size-8 rounded-lg bg-primary/10 text-primary text-sm font-bold opacity-50 group-hover:opacity-100 transition-opacity flex-shrink-0'>
                     {index + 1}
                   </span>
                   <h2 className='text-xl md:text-2xl font-semibold tracking-tight text-foreground group-hover:text-primary transition-colors duration-300'>
@@ -448,8 +278,8 @@ export function LegalPageLayout({
               </motion.section>
             ))}
 
-            <div className='pt-16 border-t border-border mt-20'>
-              <div className='bg-muted/30 rounded-2xl p-8 text-center'>
+            <div className='pt-16 border-t border-dashed mt-20'>
+              <div className='bg-muted/30 rounded-2xl border border-dashed p-8 text-center'>
                 <p className='text-muted-foreground text-sm mb-4'>
                   {rt('questions_about_this_content_feb7d44a')}
                 </p>
@@ -457,8 +287,9 @@ export function LegalPageLayout({
                   <Link
                     href='https://github.com/Rain-kl/OpenFlare/issues'
                     target='_blank'
+                    rel='noopener noreferrer'
                   >
-                    <Button variant='outline' className='h-9 text-xs'>
+                    <Button variant='dashed' className='h-9 text-xs'>
                       {rt('contact_support_4cac90c8')}
                     </Button>
                   </Link>
