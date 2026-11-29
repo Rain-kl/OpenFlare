@@ -3,6 +3,11 @@
 
 package agent
 
+import (
+	"errors"
+	"net/http"
+)
+
 const (
 	errInvalidEdgeSnapshotDigest     = "published edge snapshot checksum does not match"
 	errMissingAgentToken             = "missing agent token"                                  //nolint:gosec // false positive: this is an error message, not hardcoded credentials
@@ -27,4 +32,31 @@ const (
 	errPingoraContractUnsupported    = "unsupported OpenFlare Edge configuration contract; upgrade the Edge binary"
 	errNodeQuarantined               = "node is quarantined and access has been revoked"
 	errTLSKeysRequestInvalid         = "invalid TLS key fetch request"
+	errAgentOperationFailed          = "agent operation failed"
 )
+
+// agentError carries an explicit HTTP status for handler mapping.
+type agentError struct {
+	status int
+	msg    string
+}
+
+func (e *agentError) Error() string { return e.msg }
+
+func newAgentError(status int, msg string) error {
+	return &agentError{status: status, msg: msg}
+}
+
+func newAgentValidationError(msg string) error {
+	return newAgentError(http.StatusBadRequest, msg)
+}
+
+func newAgentConflictError(msg string) error {
+	return newAgentError(http.StatusConflict, msg)
+}
+
+// IsAgentValidationError reports whether err is a client-correctable payload error.
+func IsAgentValidationError(err error) bool {
+	var ae *agentError
+	return errors.As(err, &ae) && ae.status == http.StatusBadRequest
+}

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -347,17 +348,17 @@ func isUniqueConstraintError(err error) bool {
 // LoadHeartbeatNode reads current admin settings without renewing stale cached settings.
 func LoadHeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode) (*model.OpenFlareNode, error) {
 	if authNode == nil {
-		return nil, errors.New(errNodeNotFound)
+		return nil, newAgentError(http.StatusNotFound, errNodeNotFound)
 	}
 	current, err := repository.GetOpenFlareNodeByAccessToken(ctx, authNode.AccessToken)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, errors.New(errNodeNotFound)
+		return nil, newAgentError(http.StatusNotFound, errNodeNotFound)
 	}
 	if err != nil {
 		return nil, err
 	}
 	if current.ID != authNode.ID || current.NodeType != authNode.NodeType {
-		return nil, errors.New(errNodeNotFound)
+		return nil, newAgentError(http.StatusNotFound, errNodeNotFound)
 	}
 	return current, nil
 }

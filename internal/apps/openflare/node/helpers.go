@@ -144,7 +144,7 @@ func normalizeNodeInput(input Input) (string, string, string, *float64, *float64
 		return "", "", "", nil, nil, false, err
 	}
 	if len(geoName) > maxNodeGeoNameLength {
-		return "", "", "", nil, nil, false, fmt.Errorf("%s", errNodeGeoNameTooLong)
+		return "", "", "", nil, nil, false, newValidationError(errNodeGeoNameTooLong)
 	}
 
 	geoLatitude := cloneCoordinate(input.GeoLatitude)
@@ -162,26 +162,26 @@ func normalizeNodeInput(input Input) (string, string, string, *float64, *float64
 
 func validateNodeIPInput(input Input, ip string) error {
 	if len(ip) > maxNodeIPLength {
-		return fmt.Errorf("%s", errNodeIPTooLong)
+		return newValidationError(errNodeIPTooLong)
 	}
 	if ip != "" && net.ParseIP(ip) == nil {
-		return fmt.Errorf("%s", errNodeIPInvalid)
+		return newValidationError(errNodeIPInvalid)
 	}
 	if input.IPManualOverride != nil && *input.IPManualOverride && ip == "" {
-		return fmt.Errorf("%s", errNodeIPManualRequired)
+		return newValidationError(errNodeIPManualRequired)
 	}
 	return nil
 }
 
 func validateNodeGeoCoordinates(geoLatitude, geoLongitude *float64) error {
 	if (geoLatitude == nil) != (geoLongitude == nil) {
-		return fmt.Errorf("%s", errNodeGeoCoordinateMismatch)
+		return newValidationError(errNodeGeoCoordinateMismatch)
 	}
 	if geoLatitude != nil && (*geoLatitude < -90 || *geoLatitude > 90) {
-		return fmt.Errorf("%s", errNodeGeoLatitudeInvalid)
+		return newValidationError(errNodeGeoLatitudeInvalid)
 	}
 	if geoLongitude != nil && (*geoLongitude < -180 || *geoLongitude > 180) {
-		return fmt.Errorf("%s", errNodeGeoLongitudeInvalid)
+		return newValidationError(errNodeGeoLongitudeInvalid)
 	}
 	return nil
 }

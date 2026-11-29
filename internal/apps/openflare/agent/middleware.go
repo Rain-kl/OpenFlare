@@ -4,11 +4,14 @@
 package agent
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 const (
@@ -24,8 +27,18 @@ const (
 func Auth() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token := strings.TrimSpace(c.GetHeader(agentTokenHeader))
+		if token == "" {
+			c.Header(agentAuthErrorHeader, agentAuthErrorInvalidToken)
+			response.AbortUnauthorized(c, errInvalidAgentToken)
+			return
+		}
 		node, err := AuthenticateAccessToken(c.Request.Context(), token)
 		if err != nil {
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				logger.ErrorF(c.Request.Context(), "[Agent] authenticate token failed: %v", err)
+				response.AbortInternal(c, errAgentOperationFailed)
+				return
+			}
 			c.Header(agentAuthErrorHeader, agentAuthErrorInvalidToken)
 			response.AbortUnauthorized(c, errInvalidAgentToken)
 			return
@@ -48,13 +61,26 @@ func Auth() gin.HandlerFunc {
 func RegisterAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token := strings.TrimSpace(c.GetHeader(agentTokenHeader))
-		if node, err := AuthenticateAccessToken(c.Request.Context(), token); err == nil {
-			c.Set(agentNodeContextKey, node)
-			c.Next()
-			return
+		if token != "" {
+			node, err := AuthenticateAccessToken(c.Request.Context(), token)
+			if err == nil {
+				c.Set(agentNodeContextKey, node)
+				c.Next()
+				return
+			}
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				logger.ErrorF(c.Request.Context(), "[Agent] authenticate registration token failed: %v", err)
+				response.AbortInternal(c, errAgentOperationFailed)
+				return
+			}
 		}
 		if err := ValidateDiscoveryToken(c.Request.Context(), token); err != nil {
-			response.AbortUnauthorized(c, errInvalidDiscoveryToken)
+			if IsAgentValidationError(err) {
+				response.AbortUnauthorized(c, errInvalidDiscoveryToken)
+				return
+			}
+			logger.ErrorF(c.Request.Context(), "[Agent] validate discovery token failed: %v", err)
+			response.AbortInternal(c, errAgentOperationFailed)
 			return
 		}
 		c.Set("discovery_enabled", true)

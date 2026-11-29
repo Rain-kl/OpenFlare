@@ -4,13 +4,29 @@
 package apply_log
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
 	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"github.com/gin-gonic/gin"
 )
+
+func abortApplyLogError(c *gin.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	var ve *validationError
+	if errors.As(err, &ve) {
+		response.AbortBadRequest(c, ve.Error())
+		return true
+	}
+	logger.ErrorF(c.Request.Context(), "[ApplyLog] API failed: %v", err)
+	response.AbortInternal(c, errApplyLogOperation)
+	return true
+}
 
 // GetApplyLogs lists apply logs with pagination and optional node_id filter.
 // @Summary 获取配置下发日志
@@ -27,6 +43,7 @@ import (
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/apply-logs [get]
 func GetApplyLogs(c *gin.Context) {
 	result, err := ListPage(c.Request.Context(), ListQuery{
@@ -34,7 +51,7 @@ func GetApplyLogs(c *gin.Context) {
 		PageNo:   readIntQuery(c, "pageNo", "page_no"),
 		PageSize: readIntQuery(c, "pageSize", "page_size"),
 	})
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortApplyLogError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(result))
@@ -52,6 +69,7 @@ func GetApplyLogs(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/apply-logs/cleanup [post]
 func CleanupApplyLogs(c *gin.Context) {
 	var input CleanupInput
@@ -60,7 +78,7 @@ func CleanupApplyLogs(c *gin.Context) {
 	}
 
 	result, err := Cleanup(c.Request.Context(), input)
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortApplyLogError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(result))

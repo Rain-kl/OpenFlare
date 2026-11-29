@@ -12,6 +12,7 @@ import (
 	admin_push "github.com/Rain-kl/Wavelet/internal/apps/admin/push"
 	"github.com/Rain-kl/Wavelet/internal/apps/admin/push/custom_events"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/agent"
+	"github.com/Rain-kl/Wavelet/internal/apps/openflare/ping"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/smartdns"
 	"github.com/Rain-kl/Wavelet/internal/infra/task"
 	"github.com/Rain-kl/Wavelet/internal/listener"
@@ -53,6 +54,12 @@ func RegisterSecurityDomainEvents() {
 		})
 		listener.OnSmartDNSSnapshotDirty(func(ctx context.Context, _ listener.SmartDNSSnapshotDirty) {
 			smartdns.NotifySnapshotDirty(ctx)
+		})
+		listener.OnNodeRegistered(func(ctx context.Context, event listener.NodeRegistered) {
+			ping.AttachNewNode(ctx, event.NodeID)
+		})
+		listener.OnNodeDeleted(func(ctx context.Context, event listener.NodeDeleted) {
+			ping.DetachDeletedNode(ctx, event.NodeID)
 		})
 	})
 }

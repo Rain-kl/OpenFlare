@@ -4,6 +4,11 @@
 // Package node defines node validation and management error messages.
 package node
 
+import (
+	"errors"
+	"net/http"
+)
+
 const (
 	errInvalidNodeListQuery      = "invalid node list parameters"
 	errListNodesFailed           = "Failed to load nodes"
@@ -26,4 +31,28 @@ const (
 	errEdgeReleaseLookup         = "could not check Edge releases"
 	errNodeQuarantined           = "node is quarantined"
 	errRuntimeLogsUnavailable    = "node runtime log stream is unavailable"
+	errNodeOperationFailed       = "node operation failed"
 )
+
+// logicError carries an explicit HTTP status so handlers never infer semantics
+// from message text and internal failures stay sanitized.
+type logicError struct {
+	status int
+	msg    string
+}
+
+func (e *logicError) Error() string { return e.msg }
+
+func newValidationError(msg string) error {
+	return &logicError{status: http.StatusBadRequest, msg: msg}
+}
+
+func newConflictError(msg string) error {
+	return &logicError{status: http.StatusConflict, msg: msg}
+}
+
+// IsValidationError reports whether err is a client-correctable input error.
+func IsValidationError(err error) bool {
+	var le *logicError
+	return errors.As(err, &le) && le.status == http.StatusBadRequest
+}
