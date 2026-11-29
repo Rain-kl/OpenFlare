@@ -10,8 +10,23 @@ import (
 
 	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"github.com/gin-gonic/gin"
 )
+
+func abortObservabilityError(c *gin.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	var ve *validationError
+	if errors.As(err, &ve) {
+		response.AbortBadRequest(c, ve.Error())
+		return true
+	}
+	logger.ErrorF(c.Request.Context(), "[Observability] API failed: %v", err)
+	response.AbortInternal(c, errObservabilityOperation)
+	return true
+}
 
 // GetAccessLogOverviewHandler 获取访问日志概览。
 // @Summary 获取访问日志概览
@@ -38,7 +53,7 @@ func GetAccessLogOverviewHandler(c *gin.Context) {
 		Hours:         readQueryInt(c, "hours"),
 		BucketMinutes: readQueryInt(c, "bucket_minutes"),
 	})
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortObservabilityError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(result))
@@ -69,11 +84,11 @@ func GetAccessLogOverviewHandler(c *gin.Context) {
 // @Router /api/v1/d/access-logs [get]
 func GetAccessLogsHandler(c *gin.Context) {
 	query, err := readAccessLogQuery(c)
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortObservabilityError(c, err) {
 		return
 	}
 	logs, err := ListAccessLogs(c.Request.Context(), query)
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortObservabilityError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(logs))
@@ -102,12 +117,12 @@ func GetAccessLogsHandler(c *gin.Context) {
 // @Router /api/v1/d/access-logs/folds [get]
 func GetFoldedAccessLogsHandler(c *gin.Context) {
 	query, err := readAccessLogQuery(c)
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortObservabilityError(c, err) {
 		return
 	}
 	query.FoldMinutes = readQueryInt(c, "fold_minutes")
 	logs, err := ListFoldedAccessLogs(c.Request.Context(), query)
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortObservabilityError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(logs))
@@ -148,7 +163,7 @@ func GetFoldedAccessLogIPsHandler(c *gin.Context) {
 		SortBy:          c.Query("sort_by"),
 		SortOrder:       c.Query("sort_order"),
 	})
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortObservabilityError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(result))
@@ -189,7 +204,7 @@ func GetAccessLogIPSummariesHandler(c *gin.Context) {
 		SortBy:     c.Query("sort_by"),
 		SortOrder:  c.Query("sort_order"),
 	})
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortObservabilityError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(result))
@@ -220,7 +235,7 @@ func GetAccessLogIPTrendHandler(c *gin.Context) {
 		Hours:         readQueryInt(c, "hours"),
 		BucketMinutes: readQueryInt(c, "bucket_minutes"),
 	})
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortObservabilityError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(result))
@@ -249,7 +264,7 @@ func GetAccessLogIPAnalysisHandler(c *gin.Context) {
 		Host:       c.Query("host"),
 		Hours:      readQueryInt(c, "hours"),
 	})
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortObservabilityError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(result))
@@ -275,7 +290,7 @@ func CleanupAccessLogsHandler(c *gin.Context) {
 		return
 	}
 	result, err := CleanupAccessLogs(c.Request.Context(), input)
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortObservabilityError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(result))
@@ -297,7 +312,7 @@ func readAccessLogQuery(c *gin.Context) (AccessLogQuery, error) {
 	if raw := c.Query("status_code"); raw != "" {
 		code, err := strconv.Atoi(raw)
 		if err != nil || code < 100 || code > 599 {
-			return AccessLogQuery{}, errors.New(errInvalidStatusCode)
+			return AccessLogQuery{}, newValidationError(errInvalidStatusCode)
 		}
 		query.StatusCode = code
 	}
