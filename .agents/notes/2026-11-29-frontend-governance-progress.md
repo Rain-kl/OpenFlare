@@ -214,6 +214,34 @@
 
 涉及路径：`frontend/lib/services/core`、`frontend/lib/services/index.ts`、`frontend/lib/services/config`、`frontend/lib/services/openflare/base.service.ts`、`frontend/lib/services/openflare/index.ts`、`frontend/lib/services/openflare/types.ts`、`frontend/lib/services/openflare/option.service.ts`、`frontend/lib/services/openflare/status.service.ts`
 
+### 发现的问题
+
+1. **请求键不一致与取消令牌泄漏 (`lib/services/core/api-client.ts`)**
+   - `getRequestKey` 仅序列化 `config.data`，忽略 `config.params`；而 GET/DELETE 的 `pendingRequests` 去重键传入了 `data: config?.params`，拦截器内 `cancelTokens` 与 `pendingRequests.delete` 使用的键与 `createRequestMethod` 不一致且在同 URL 不同查询参数时会覆盖碰撞。
+   - `createRequestMethod` 将 `hasBody=true` 与 `hasBody=false` 分成两份几乎完全相同的去重实现，存在逻辑重复。
+   - 401 错误处理直接读取 `window.location.pathname`，缺少 `typeof window !== 'undefined'` 防护。
+2. **基类残留死方法与重复注册入口 (`base.service.ts`、`lib/services/index.ts`)**
+   - `BaseService.rawGet` 与 `BaseService.rawPost`（原 `/api.php` 兼容方法）在全库零调用。
+   - `lib/services/index.ts` 手工逐一枚举 re-export `openflare/` 下的全部服务与大量类型，与 `lib/services/openflare/index.ts` 形成变更耦合（霰弹式修改）。
+3. **测试覆盖缺口**
+   - `api-client`、`errors.ts`、`search-params.ts` 与 `BaseService` 缺乏单元测试覆盖（特别是请求去重、错误映射、Gin 数组参数序列化）。
+
+### 修复与治理措施
+
+1. **统一请求键值生成与请求去重实现 (`lib/services/core/api-client.ts`)**
+   - 更新 `getRequestKey` 同时纳入规范化 URL（`normalizeApiPath`）、`params` 与 `data`，使拦截器内的 `cancelTokens`、`cancelRequest` 与 `pendingRequests` 保持键值完全一致；为 401 处理补充 `typeof window !== 'undefined'` 保护。
+   - 抽取共享 `runDedupedRequest` 辅助函数，合并 `createRequestMethod` 中 `hasBody=true` 与 `hasBody=false` 的重复去重代码。
+2. **清理基类死代码与简化服务统一导出 (`base.service.ts`、`lib/services/index.ts`)**
+   - 删除 `BaseService` 中零引用的 `rawGet`、`rawPost`。
+   - 将 [lib/services/index.ts](file:///root/Code/OpenFlare/frontend/lib/services/index.ts) 中长达 56 行的手工 OpenFlare 服务与类型转发简化为 `export * from './openflare'`，消除新增服务时的霰弹式同步修改。
+3. **测试治理**
+   - 新增 [api-client-and-services.test.ts](file:///root/Code/OpenFlare/frontend/tests/unit/api-client-and-services.test.ts)，验证 Gin 数组查询参数序列化、错误类型状态码映射与取消错误判定。
+
+### 验证结果
+
+- `pnpm vitest run tests/unit/api-client-and-services.test.ts`：2 个测试用例全部通过。
+- `pnpm exec tsc --noEmit` 与受影响文件 `eslint` / `biome format` 检查通过。
+
 ## F07 认证、注册与自动化授权 (`auth-and-automation`)
 
 涉及路径：`frontend/app/(auth)`、`frontend/components/auth`、`frontend/lib/services/auth`、`frontend/lib/services/automation`
