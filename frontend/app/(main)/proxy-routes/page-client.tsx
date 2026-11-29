@@ -12,24 +12,17 @@ import {
 import { toast } from 'sonner';
 
 import {
+  ConfirmDialog,
+  EmptyStateWithBorder,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
-
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+  PageContainer,
+  PageHeader,
+  SearchInput,
+} from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table,
@@ -122,35 +115,35 @@ export function ProxyRoutesPageClient() {
   };
 
   return (
-    <div className='py-6 px-1 space-y-6'>
-      <div className='flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>
-        <div className='flex items-center gap-2'>
-          <Route className='size-5 text-primary' />
-          <h1 className='text-2xl font-semibold tracking-tight'>
-            {t('title')}
-          </h1>
-        </div>
-        <div className='flex flex-wrap gap-2'>
-          <Button
-            size='sm'
-            variant='secondary'
-            className='h-8 gap-1.5 text-xs'
-            onClick={() => void fetchRoutes()}
-            disabled={loading}
-          >
-            <RefreshCw className={`size-3 ${loading ? 'animate-spin' : ''}`} />
-            {t('refresh')}
-          </Button>
-          <Button
-            size='sm'
-            className='h-8 gap-1.5 text-xs'
-            onClick={() => setIsCreateOpen(true)}
-          >
-            <Plus className='size-3.5' />
-            {t('createRule')}
-          </Button>
-        </div>
-      </div>
+    <PageContainer>
+      <PageHeader
+        icon={Route}
+        title={t('title')}
+        actions={
+          <>
+            <Button
+              size='sm'
+              variant='secondary'
+              className='h-8 gap-1.5 text-xs'
+              onClick={() => void fetchRoutes()}
+              disabled={loading}
+            >
+              <RefreshCw
+                className={`size-3 ${loading ? 'animate-spin' : ''}`}
+              />
+              {t('refresh')}
+            </Button>
+            <Button
+              size='sm'
+              className='h-8 gap-1.5 text-xs'
+              onClick={() => setIsCreateOpen(true)}
+            >
+              <Plus className='size-3.5' />
+              {t('createRule')}
+            </Button>
+          </>
+        }
+      />
 
       <Card>
         <CardHeader className='pb-3'>
@@ -158,11 +151,12 @@ export function ProxyRoutesPageClient() {
             <CardTitle className='text-sm font-semibold'>
               {t('listTitle')}
             </CardTitle>
-            <Input
+            <SearchInput
               value={keyword}
-              onChange={(event) => setKeyword(event.target.value)}
+              onValueChange={setKeyword}
               placeholder={t('searchPlaceholder')}
-              className='h-8 max-w-sm text-xs'
+              containerClassName='sm:w-72'
+              className='h-8 text-xs'
             />
           </div>
         </CardHeader>
@@ -174,14 +168,13 @@ export function ProxyRoutesPageClient() {
               ))}
             </div>
           ) : filteredRoutes.length === 0 ? (
-            <div className='flex flex-col items-center justify-center gap-2 py-12 text-center'>
-              <p className='text-sm font-medium'>
-                {routes.length === 0 ? t('emptyTitle') : t('noMatches')}
-              </p>
-              <p className='text-xs text-muted-foreground'>
-                {routes.length === 0 ? t('emptyDesc') : t('noMatchesDesc')}
-              </p>
-            </div>
+            <EmptyStateWithBorder
+              icon={Route}
+              title={routes.length === 0 ? t('emptyTitle') : t('noMatches')}
+              description={
+                routes.length === 0 ? t('emptyDesc') : t('noMatchesDesc')
+              }
+            />
           ) : (
             <Table>
               <TableHeader>
@@ -250,40 +243,24 @@ export function ProxyRoutesPageClient() {
         }}
       />
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleteTarget !== null}
         onOpenChange={(open) => {
           if (!open) {
             setDeleteTarget(null);
           }
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('deleteSiteTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {deleteTarget
-                ? t('deleteSiteDesc', { name: deleteTarget.site_name })
-                : null}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleting}>
-              {tc('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              className='bg-destructive text-white hover:bg-destructive/90'
-              disabled={deleting}
-              onClick={(event) => {
-                event.preventDefault();
-                void handleDelete();
-              }}
-            >
-              {deleting ? t('deleting') : tc('delete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
+        title={t('deleteSiteTitle')}
+        description={
+          deleteTarget
+            ? t('deleteSiteDesc', { name: deleteTarget.site_name })
+            : undefined
+        }
+        confirmLabel={deleting ? t('deleting') : tc('delete')}
+        cancelLabel={tc('cancel')}
+        loading={deleting}
+        onConfirm={handleDelete}
+      />
+    </PageContainer>
   );
 }

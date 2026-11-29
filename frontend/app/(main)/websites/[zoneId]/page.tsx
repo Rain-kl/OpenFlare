@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { Globe } from 'lucide-react';
 import { getTranslations } from 'next-intl/server';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
+import { LoadingStateWithBorder, PageContainer } from '@/components/common';
 import { ZonePageClient } from './page-client';
 
 export async function generateStaticParams() {
@@ -13,12 +13,12 @@ export default async function ZonePage() {
   return (
     <Suspense
       fallback={
-        <div className='py-6 px-1'>
+        <PageContainer>
           <LoadingStateWithBorder
             icon={Globe}
             description={t('loadingDetail')}
           />
-        </div>
+        </PageContainer>
       }
     >
       <ZonePageClient />

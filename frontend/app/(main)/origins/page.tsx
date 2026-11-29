@@ -6,27 +6,19 @@ import { Eye, MapPin, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import {
+  ConfirmDialog,
+  EmptyStateWithBorder,
+  ErrorInline,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
-
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
-import { Badge } from '@/components/ui/badge';
+  LoadingStateWithBorder,
+  PageContainer,
+  PageHeader,
+  StatusBadge,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { type OriginItem, OriginService } from '@/lib/services/openflare';
-import { formatDateTime } from '@/lib/utils';
+import { formatDateTime, getErrorMessage } from '@/lib/utils';
 
 import { useTranslations } from 'next-intl';
 
@@ -57,54 +49,46 @@ export default function OriginsPage() {
       await queryClient.invalidateQueries({ queryKey: originsQueryKey });
     },
     onError: (error) => {
-      toast.error(error instanceof Error ? error.message : t('deleteFailed'));
+      toast.error(getErrorMessage(error, t('deleteFailed')));
     },
   });
 
   return (
-    <div className='py-6 px-1 space-y-6'>
-      <div className='flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>
-        <div className='flex items-center gap-2'>
-          <MapPin className='size-5 text-primary' />
-          <div>
-            <h1 className='text-2xl font-semibold tracking-tight'>
-              {t('title')}
-            </h1>
-            <p className='text-sm text-muted-foreground'>{t('subtitle')}</p>
-          </div>
-        </div>
-        <div className='flex gap-2'>
-          <Button
-            variant='outline'
-            size='sm'
-            onClick={() => void originsQuery.refetch()}
-            disabled={originsQuery.isFetching}
-          >
-            <RefreshCw
-              className={`size-3.5 mr-1 ${originsQuery.isFetching ? 'animate-spin' : ''}`}
-            />
-            {t('refresh')}
-          </Button>
-          <Button
-            size='sm'
-            onClick={() => {
-              setEditingOrigin(null);
-              setEditorOpen(true);
-            }}
-          >
-            <Plus className='size-3.5 mr-1' />
-            {t('create')}
-          </Button>
-        </div>
-      </div>
+    <PageContainer>
+      <PageHeader
+        icon={MapPin}
+        title={t('title')}
+        description={t('subtitle')}
+        actions={
+          <>
+            <Button
+              variant='outline'
+              size='sm'
+              onClick={() => void originsQuery.refetch()}
+              disabled={originsQuery.isFetching}
+            >
+              <RefreshCw
+                className={`size-3.5 mr-1 ${originsQuery.isFetching ? 'animate-spin' : ''}`}
+              />
+              {t('refresh')}
+            </Button>
+            <Button
+              size='sm'
+              onClick={() => {
+                setEditingOrigin(null);
+                setEditorOpen(true);
+              }}
+            >
+              <Plus className='size-3.5 mr-1' />
+              {t('create')}
+            </Button>
+          </>
+        }
+      />
 
       {originsQuery.isError ? (
         <ErrorInline
-          message={
-            originsQuery.error instanceof Error
-              ? originsQuery.error.message
-              : t('loadFailed')
-          }
+          message={getErrorMessage(originsQuery.error, t('loadFailed'))}
           onRetry={() => void originsQuery.refetch()}
         />
       ) : null}
@@ -128,16 +112,12 @@ export default function OriginsPage() {
                   <div className='min-w-0 space-y-2'>
                     <div className='flex flex-wrap items-center gap-2'>
                       <h2 className='text-base font-semibold'>{origin.name}</h2>
-                      <Badge
-                        variant='outline'
-                        className={`text-[10px] ${
-                          origin.route_count > 0
-                            ? 'text-emerald-600 border-emerald-500/20'
-                            : 'text-amber-600 border-amber-500/20'
-                        }`}
+                      <StatusBadge
+                        tone={origin.route_count > 0 ? 'success' : 'warning'}
+                        className='text-[10px]'
                       >
                         {t('routeCount', { count: origin.route_count })}
-                      </Badge>
+                      </StatusBadge>
                     </div>
                     <p className='text-sm'>{origin.address}</p>
                     <p className='text-sm text-muted-foreground'>
@@ -183,32 +163,20 @@ export default function OriginsPage() {
         origin={editingOrigin}
       />
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleteTarget !== null}
         onOpenChange={(open) => {
           if (!open) setDeleteTarget(null);
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('deleteTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('deleteDesc', { name: deleteTarget?.name ?? '' })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{tc('cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              className='bg-destructive text-destructive-foreground hover:bg-destructive/90'
-              onClick={() => {
-                if (deleteTarget) deleteMutation.mutate(deleteTarget.id);
-              }}
-            >
-              {t('confirmDelete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
+        title={t('deleteTitle')}
+        description={t('deleteDesc', { name: deleteTarget?.name ?? '' })}
+        confirmLabel={t('confirmDelete')}
+        cancelLabel={tc('cancel')}
+        loading={deleteMutation.isPending}
+        onConfirm={() => {
+          if (deleteTarget) deleteMutation.mutate(deleteTarget.id);
+        }}
+      />
+    </PageContainer>
   );
 }

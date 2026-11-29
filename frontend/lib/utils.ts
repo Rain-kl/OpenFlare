@@ -65,6 +65,13 @@ export function safeRedirectTarget(
 }
 
 /**
+ * Extract a displayable message from an unknown error value.
+ */
+export function getErrorMessage(error: unknown, fallback = 'Request failed') {
+  return error instanceof Error && error.message ? error.message : fallback;
+}
+
+/**
  * Copy text to the clipboard using the async Clipboard API with a DOM fallback.
  */
 export async function copyTextToClipboard(text: string): Promise<boolean> {

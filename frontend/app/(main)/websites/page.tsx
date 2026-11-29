@@ -3,17 +3,20 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
-import { Eye, Globe, Plus, Search } from 'lucide-react';
+import { Eye, Globe, Plus } from 'lucide-react';
 
 import {
+  DataTableFrame,
+  EmptyStateWithBorder,
+  ErrorInline,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
+  LoadingStateWithBorder,
+  PageContainer,
+  PageHeader,
+  SearchInput,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
-import { Input } from '@/components/ui/input';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
 import {
   Table,
   TableBody,
@@ -49,35 +52,31 @@ export default function WebsitesPage() {
   }, [search, zonesQuery.data]);
 
   return (
-    <div className='space-y-4 py-6 px-1'>
-      <div className='flex items-center justify-between gap-3 pb-2'>
-        <div className='flex items-center gap-2'>
-          <Globe className='size-5 text-primary' />
-          <h1 className='text-2xl font-semibold tracking-tight'>
-            {t('title')}
-          </h1>
-        </div>
-        <Button
-          variant='secondary'
-          size='sm'
-          className='h-7 text-xs'
-          onClick={() => setEditorOpen(true)}
-        >
-          <Plus className='mr-1 size-3.5' />
-          {t('createZone')}
-        </Button>
-      </div>
+    <PageContainer className='gap-4'>
+      <PageHeader
+        icon={Globe}
+        title={t('title')}
+        className='pb-2'
+        actions={
+          <Button
+            variant='secondary'
+            size='sm'
+            className='h-7 text-xs'
+            onClick={() => setEditorOpen(true)}
+          >
+            <Plus className='mr-1 size-3.5' />
+            {t('createZone')}
+          </Button>
+        }
+      />
 
-      <div className='relative w-full sm:w-64'>
-        <Search className='pointer-events-none absolute left-2.5 top-2.5 size-3.5 text-muted-foreground' />
-        <Input
-          aria-label={t('searchRoot')}
-          placeholder={t('searchRoot')}
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          className='h-8 pl-8 text-xs'
-        />
-      </div>
+      <SearchInput
+        aria-label={t('searchRoot')}
+        placeholder={t('searchRoot')}
+        value={search}
+        onValueChange={setSearch}
+        className='h-8 text-xs'
+      />
 
       {zonesQuery.isLoading ? (
         <LoadingStateWithBorder icon={Globe} description={t('loadingList')} />
@@ -95,7 +94,7 @@ export default function WebsitesPage() {
           description={search ? t('emptySearch') : t('emptyList')}
         />
       ) : (
-        <div className='overflow-hidden rounded-lg border border-dashed shadow-none'>
+        <DataTableFrame>
           <Table className='w-full min-w-full caption-bottom text-sm'>
             <TableHeader className='sticky top-0 z-20 bg-background'>
               <TableRow className='border-b border-dashed hover:bg-transparent'>
@@ -158,10 +157,10 @@ export default function WebsitesPage() {
               ))}
             </TableBody>
           </Table>
-        </div>
+        </DataTableFrame>
       )}
 
       <ZoneEditorDialog open={editorOpen} onOpenChange={setEditorOpen} />
-    </div>
+    </PageContainer>
   );
 }

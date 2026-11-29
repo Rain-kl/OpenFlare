@@ -7,6 +7,7 @@ import type {
   ZoneDomainItem,
 } from '@/lib/services/openflare';
 import { ZoneService } from '@/lib/services/openflare';
+import { getErrorMessage as resolveErrorMessage } from '@/lib/utils';
 
 export type TranslateFn = (
   key: string,
@@ -159,10 +160,10 @@ const headerKeyPattern = /^[A-Za-z0-9_-]+$/;
 const limitRatePattern = /^\d+(?:[kKmM])?$/;
 
 export function getErrorMessage(error: unknown, fallback?: string) {
-  return error instanceof Error
-    ? error.message
-    : (fallback ??
-        runtimeText('request_failed_please_try_again_later_8977b79a'));
+  return resolveErrorMessage(
+    error,
+    fallback ?? runtimeText('request_failed_please_try_again_later_8977b79a'),
+  );
 }
 
 export function linesFromTextarea(value: string) {

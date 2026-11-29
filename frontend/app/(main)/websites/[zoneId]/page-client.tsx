@@ -7,18 +7,13 @@ import { ArrowLeft, Globe, Pencil, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+  ConfirmDialog,
+  EmptyStateWithBorder,
+  LoadingStateWithBorder,
+  PageContainer,
+  PageHeader,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   ProxyRouteService,
@@ -108,49 +103,49 @@ export function ZonePageClient() {
     onSuccess: async () => {
       toast.success(t('zoneDeleted'));
       await queryClient.invalidateQueries({ queryKey: zoneQueryKey });
-      window.location.assign('/websites');
+      router.replace('/websites');
     },
     onError: (error) => toast.error(getErrorMessage(error, t('requestFailed'))),
   });
 
   if (!mounted) {
     return (
-      <div className='py-6 px-1'>
+      <PageContainer>
         <LoadingStateWithBorder icon={Globe} description={t('loadingDetail')} />
-      </div>
+      </PageContainer>
     );
   }
 
   if (!Number.isInteger(zoneId) || zoneId <= 0) {
     return (
-      <div className='py-6 px-1'>
+      <PageContainer>
         <EmptyStateWithBorder icon={Globe} description={t('invalidId')} />
-      </div>
+      </PageContainer>
     );
   }
 
   if (overviewQuery.isLoading) {
     return (
-      <div className='py-6 px-1'>
+      <PageContainer>
         <LoadingStateWithBorder icon={Globe} description={t('loadingDetail')} />
-      </div>
+      </PageContainer>
     );
   }
 
   if (overviewQuery.isError || !overviewQuery.data) {
     return (
-      <div className='space-y-4 py-6 px-1'>
+      <PageContainer className='gap-4'>
         <Button
           variant='ghost'
           size='sm'
-          className='h-8 gap-1.5 px-0 text-xs'
+          className='h-8 w-fit gap-1.5 px-0 text-xs'
           onClick={() => router.back()}
         >
           <ArrowLeft className='size-3.5' />
           {t('back')}
         </Button>
         <EmptyStateWithBorder icon={Globe} description={t('notFound')} />
-      </div>
+      </PageContainer>
     );
   }
 
@@ -164,7 +159,7 @@ export function ZonePageClient() {
   ).size;
 
   return (
-    <div className='space-y-6 py-6 px-1'>
+    <PageContainer>
       <div className='space-y-4'>
         <Button
           variant='ghost'
@@ -176,17 +171,11 @@ export function ZonePageClient() {
           {t('back')}
         </Button>
 
-        <div className='flex items-center gap-2'>
-          <Globe className='size-5 text-primary' />
-          <div>
-            <h1 className='text-2xl font-semibold tracking-tight'>
-              {overview.zone.domain}
-            </h1>
-            <p className='text-sm text-muted-foreground'>
-              {t('detailSubtitle')}
-            </p>
-          </div>
-        </div>
+        <PageHeader
+          icon={Globe}
+          title={overview.zone.domain}
+          description={t('detailSubtitle')}
+        />
       </div>
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className='w-full'>
@@ -239,7 +228,7 @@ export function ZonePageClient() {
         </TabsContent>
         <TabsContent value='settings'>
           <div className='space-y-4'>
-            <div className='rounded-lg border p-4'>
+            <div className='rounded-lg border border-dashed p-4'>
               <p className='text-sm font-semibold'>{t('basicInfo')}</p>
               <p className='mt-1 text-sm text-muted-foreground'>
                 {t('basicInfoDesc')}
@@ -273,7 +262,7 @@ export function ZonePageClient() {
               </Button>
             </div>
 
-            <div className='rounded-lg border border-destructive/30 p-4'>
+            <div className='rounded-lg border border-dashed border-destructive/30 p-4'>
               <p className='text-sm font-semibold text-destructive'>
                 {t('dangerZone')}
               </p>
@@ -300,31 +289,15 @@ export function ZonePageClient() {
         zone={overview.zone}
       />
 
-      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('deleteZoneTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('deleteZoneDesc', { domain: overview.zone.domain })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleteZone.isPending}>
-              {tc('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              className='bg-destructive text-white hover:bg-destructive/90'
-              disabled={deleteZone.isPending}
-              onClick={(event) => {
-                event.preventDefault();
-                deleteZone.mutate();
-              }}
-            >
-              {deleteZone.isPending ? t('deleting') : t('confirmDelete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
+      <ConfirmDialog
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title={t('deleteZoneTitle')}
+        description={t('deleteZoneDesc', { domain: overview.zone.domain })}
+        confirmLabel={deleteZone.isPending ? t('deleting') : t('confirmDelete')}
+        loading={deleteZone.isPending}
+        onConfirm={() => deleteZone.mutate()}
+      />
+    </PageContainer>
   );
 }

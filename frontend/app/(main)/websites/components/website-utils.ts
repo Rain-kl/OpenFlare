@@ -5,7 +5,10 @@ import type {
   TlsCertificateListItem,
   TlsCertificateMutationPayload,
 } from '@/lib/services/openflare';
-import { formatDateTime } from '@/lib/utils';
+import {
+  formatDateTime,
+  getErrorMessage as resolveErrorMessage,
+} from '@/lib/utils';
 
 import type { FileImportFormValues, ManualImportFormValues } from './schemas';
 
@@ -17,10 +20,10 @@ export type TranslateFn = (
 ) => string;
 
 export function getErrorMessage(error: unknown, fallback?: string) {
-  return error instanceof Error
-    ? error.message
-    : (fallback ??
-        runtimeText('request_failed_please_try_again_later_8977b79a'));
+  return resolveErrorMessage(
+    error,
+    fallback ?? runtimeText('request_failed_please_try_again_later_8977b79a'),
+  );
 }
 
 export function getMatchTypeMeta(domain: string): {

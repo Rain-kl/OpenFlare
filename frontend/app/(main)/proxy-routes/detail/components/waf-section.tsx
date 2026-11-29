@@ -33,9 +33,11 @@ import {
   FieldLegend,
   FieldSet,
 } from '@/components/ui/field';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
+import {
+  EmptyStateWithBorder,
+  ErrorInline,
+  LoadingStateWithBorder,
+} from '@/components/common';
 import type { ProxyRouteItem } from '@/lib/services/openflare';
 import { WafService } from '@/lib/services/openflare';
 import { ruleGroupSitesQueryKey } from '@/lib/services/openflare/waf.service';
@@ -77,7 +79,7 @@ function SortableRule({ id, name, index, total, onMove }: SortableRuleProps) {
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className='flex items-center gap-2 rounded-lg border p-3'
+      className='flex items-center gap-2 rounded-lg border border-dashed p-3'
     >
       <Button
         type='button'
@@ -215,7 +217,7 @@ export function WafSection({ route, onSavingChange }: WafSectionProps) {
         >
           {wafQuery.data?.global_rule_group ? (
             <div
-              className='rounded-lg border bg-muted/30 p-4'
+              className='rounded-lg border border-dashed bg-muted/30 p-4'
               data-testid='global-waf-rule'
             >
               <div className='flex items-center justify-between gap-3'>
@@ -245,7 +247,7 @@ export function WafSection({ route, onSavingChange }: WafSectionProps) {
                   <Field
                     key={group.id}
                     orientation='horizontal'
-                    className='rounded-lg border p-4'
+                    className='rounded-lg border border-dashed p-4'
                   >
                     <Checkbox
                       id={checkboxID}

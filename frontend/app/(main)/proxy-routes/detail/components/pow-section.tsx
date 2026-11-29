@@ -3,8 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
+import { ErrorInline, LoadingStateWithBorder } from '@/components/common';
 import {
   defaultPoWConfig,
   PoWService,

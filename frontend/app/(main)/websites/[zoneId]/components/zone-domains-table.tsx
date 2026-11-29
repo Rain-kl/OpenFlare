@@ -6,21 +6,13 @@ import { Eye, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import {
+  ConfirmDialog,
+  DataTableFrame,
+  EmptyStateWithBorder,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
 import {
   Table,
   TableBody,
@@ -146,7 +138,7 @@ export function ZoneDomainsTable({
       {domains.length === 0 ? (
         <EmptyStateWithBorder description={t('emptyDomains')} />
       ) : (
-        <div className='overflow-hidden rounded-lg border border-dashed shadow-none'>
+        <DataTableFrame>
           <Table className='w-full min-w-full caption-bottom text-sm'>
             <TableHeader className='sticky top-0 z-20 bg-background'>
               <TableRow className='border-b border-dashed hover:bg-transparent'>
@@ -244,7 +236,7 @@ export function ZoneDomainsTable({
               })}
             </TableBody>
           </Table>
-        </div>
+        </DataTableFrame>
       )}
 
       <ZoneDomainDialog
@@ -255,74 +247,46 @@ export function ZoneDomainsTable({
         onSaved={onChanged}
       />
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => {
           if (!open) {
             setDeleting(null);
           }
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('deleteDomainTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('deleteDomainDesc', { domain: deleting?.domain ?? '' })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={remove.isPending}>
-              {tc('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              className='bg-destructive text-white hover:bg-destructive/90'
-              disabled={remove.isPending || !deleting}
-              onClick={(event) => {
-                event.preventDefault();
-                if (deleting) {
-                  remove.mutate(deleting.id);
-                }
-              }}
-            >
-              {remove.isPending ? t('deleting') : t('confirmDelete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('deleteDomainTitle')}
+        description={t('deleteDomainDesc', { domain: deleting?.domain ?? '' })}
+        confirmLabel={remove.isPending ? t('deleting') : t('confirmDelete')}
+        cancelLabel={tc('cancel')}
+        loading={remove.isPending}
+        disabled={!deleting}
+        onConfirm={() => {
+          if (deleting) {
+            remove.mutate(deleting.id);
+          }
+        }}
+      />
 
-      <AlertDialog
+      <ConfirmDialog
         open={cleanupOpen}
         onOpenChange={(open) => {
           if (!cleanupUnlinked.isPending) {
             setCleanupOpen(open);
           }
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('cleanupUnlinkedTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('cleanupUnlinkedDesc', { count: unlinkedCount })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={cleanupUnlinked.isPending}>
-              {tc('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              disabled={cleanupUnlinked.isPending || unlinkedCount === 0}
-              onClick={(event) => {
-                event.preventDefault();
-                cleanupUnlinked.mutate();
-              }}
-            >
-              {cleanupUnlinked.isPending
-                ? t('cleaningUnlinked')
-                : t('confirmCleanupUnlinked')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('cleanupUnlinkedTitle')}
+        description={t('cleanupUnlinkedDesc', { count: unlinkedCount })}
+        confirmLabel={
+          cleanupUnlinked.isPending
+            ? t('cleaningUnlinked')
+            : t('confirmCleanupUnlinked')
+        }
+        cancelLabel={tc('cancel')}
+        tone='default'
+        loading={cleanupUnlinked.isPending}
+        disabled={unlinkedCount === 0}
+        onConfirm={() => cleanupUnlinked.mutate()}
+      />
     </>
   );
 }

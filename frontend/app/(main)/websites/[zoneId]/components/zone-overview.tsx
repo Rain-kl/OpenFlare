@@ -79,13 +79,13 @@ export function ZoneOverviewPanel({
     { value: '30d', label: t('range30d') },
   ];
   const visitorsChartConfig = {
-    value: { label: t('chartUv'), color: 'hsl(217 91% 60%)' },
+    value: { label: t('chartUv'), color: 'var(--primary)' },
   } satisfies ChartConfig;
   const requestsChartConfig = {
-    value: { label: t('totalRequests'), color: 'hsl(217 91% 60%)' },
+    value: { label: t('totalRequests'), color: 'var(--primary)' },
   } satisfies ChartConfig;
   const bytesChartConfig = {
-    value: { label: t('chartBytes'), color: 'hsl(217 91% 60%)' },
+    value: { label: t('chartBytes'), color: 'var(--primary)' },
   } satisfies ChartConfig;
 
   const statsQuery = useQuery({
@@ -111,7 +111,7 @@ export function ZoneOverviewPanel({
     <div className='space-y-6'>
       <div className='space-y-4'>
         <div className='flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between'>
-          <div className='inline-flex rounded-lg border bg-muted/40 p-0.5'>
+          <div className='inline-flex rounded-lg border border-dashed bg-muted/40 p-0.5'>
             {rangeOptions.map((option) => (
               <Button
                 key={option.value}
@@ -121,7 +121,7 @@ export function ZoneOverviewPanel({
                 className={cn(
                   'h-7 rounded-md px-3 text-xs font-medium shadow-none',
                   range === option.value
-                    ? 'bg-background text-foreground shadow-sm'
+                    ? 'border border-dashed bg-background text-foreground'
                     : 'text-muted-foreground hover:text-foreground',
                 )}
                 onClick={() => setRange(option.value)}
