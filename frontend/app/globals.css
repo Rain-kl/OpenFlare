@@ -56,6 +56,7 @@ html[data-locale-pending] body {
   --color-destructive: var(--destructive);
   --color-success: var(--success);
   --color-warning: var(--warning);
+  --color-info: var(--info);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
@@ -94,6 +95,7 @@ html[data-locale-pending] body {
   --destructive: oklch(0.577 0.245 27.325);
   --success: var(--color-emerald-700);
   --warning: var(--color-amber-700);
+  --info: var(--color-blue-700);
   --destructive-foreground: oklch(98.5% 0% 0);
   --border: oklch(0.92 0.004 286.32);
   --input: oklch(0.92 0.004 286.32);
@@ -131,6 +133,7 @@ html[data-locale-pending] body {
   --destructive: oklch(0.704 0.191 22.216);
   --success: var(--color-emerald-400);
   --warning: var(--color-amber-400);
+  --info: var(--color-blue-400);
   --destructive-foreground: oklch(98.5% 0% 0);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
@@ -170,66 +173,6 @@ html[data-locale-pending] body {
 }
 
 @theme inline {
-  /*
-   * Aurora 动画配置
-   */
-  --animate-aurora: aurora 120s linear infinite;
-
-  @keyframes aurora {
-    from {
-      background-position:
-        50% 50%,
-        50% 50%;
-    }
-
-    to {
-      background-position:
-        350% 50%,
-        350% 50%;
-    }
-  }
-
-  /*
-   * 红包动画配置
-   */
-  --animate-redenvelope-shake: redenvelope-shake 0.5s ease-in-out;
-  --animate-redenvelope-glow: redenvelope-glow 2s ease-in-out infinite;
-  --animate-gold-particle: gold-particle 1s ease-out forwards;
-
-  @keyframes redenvelope-shake {
-    0%,
-    100% {
-      transform: rotate(0deg);
-    }
-    25% {
-      transform: rotate(-5deg);
-    }
-    75% {
-      transform: rotate(5deg);
-    }
-  }
-
-  @keyframes redenvelope-glow {
-    0%,
-    100% {
-      box-shadow: 0 0 20px rgba(255, 215, 0, 0.3);
-    }
-    50% {
-      box-shadow: 0 0 40px rgba(255, 215, 0, 0.6);
-    }
-  }
-
-  @keyframes gold-particle {
-    0% {
-      transform: translateY(0) scale(1);
-      opacity: 1;
-    }
-    100% {
-      transform: translateY(-100px) scale(0);
-      opacity: 0;
-    }
-  }
-
   /*
    * 铃铛响铃动画配置
    * 使用微妙的摆动效果，优雅且不过度

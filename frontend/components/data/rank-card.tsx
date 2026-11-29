@@ -28,12 +28,12 @@ export function RankCard({
   title,
   description,
   items,
-  color = '#3b82f6',
+  color = 'var(--primary)',
   valueFormatter,
 }: RankCardProps) {
   const t = useTranslations('dataComponents');
   return (
-    <Card className='border-dashed shadow-none'>
+    <Card>
       <CardHeader className='pb-3'>
         <CardTitle className='text-sm font-semibold text-foreground'>
           {title}
