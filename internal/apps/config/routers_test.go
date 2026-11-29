@@ -5,12 +5,15 @@
 package config
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/internal/testhelper"
 	"github.com/gin-gonic/gin"
 
@@ -66,5 +69,44 @@ func TestGetPublicConfigUsesVisibility(t *testing.T) {
 	}
 	if _, ok := configs[model.ConfigKeySiteName]; ok {
 		t.Errorf("GetPublicConfig()[%s] is present, want hidden", model.ConfigKeySiteName)
+	}
+}
+
+func TestGetRobotsTXT(t *testing.T) {
+	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
+	defer cleanup()
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/robots.txt", GetRobotsTXT)
+
+	// Default / disabled indexing
+	if err := dbConn.Where("1 = 1").
+		Model(&model.SystemConfig{}).
+		Where("key = ?", model.ConfigKeySearchEngineIndexingEnabled).
+		Update("value", "false").Error; err != nil {
+		t.Fatalf("disable search indexing failed: %v", err)
+	}
+	_ = repository.InvalidateSystemConfigCache(context.Background(), model.ConfigKeySearchEngineIndexingEnabled)
+
+	req := httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Disallow: /") {
+		t.Fatalf("unexpected robots.txt when disabled: status=%d body=%q", w.Code, w.Body.String())
+	}
+
+	// Enabled indexing
+	if err := dbConn.Model(&model.SystemConfig{}).
+		Where("key = ?", model.ConfigKeySearchEngineIndexingEnabled).
+		Update("value", "true").Error; err != nil {
+		t.Fatalf("enable search indexing failed: %v", err)
+	}
+	_ = repository.InvalidateSystemConfigCache(context.Background(), model.ConfigKeySearchEngineIndexingEnabled)
+
+	wEnabled := httptest.NewRecorder()
+	router.ServeHTTP(wEnabled, httptest.NewRequest(http.MethodGet, "/robots.txt", nil))
+	if wEnabled.Code != http.StatusOK || !strings.Contains(wEnabled.Body.String(), "Allow: /") {
+		t.Fatalf("unexpected robots.txt when enabled: status=%d body=%q", wEnabled.Code, wEnabled.Body.String())
 	}
 }

@@ -370,6 +370,36 @@
 
 涉及路径：`internal/apps/admin/system_config`、`internal/apps/config`、`internal/apps/admin/template`
 
+### 发现的问题
+
+1. **`internal/apps/admin/system_config` 逻辑/路由职责倒置与敏感错误暴露**
+   - **职责倒置 (`routers.go` <-> `logics.go`)**：`logics.go` 反向调用定义在 `routers.go` 的 `isProtectedConfigKey`、`validateAndMergeStorageConfig`、`invalidateSystemConfigCaches` 和 `invalidateCachesAfterConfigUpdate`；同时约 150 行存储配置验证、SMTP 测试、敏感配置掩码与请求 DTO 堆叠在 `routers.go` 中。
+   - **重复检查与脆弱错误映射**：`CreateSystemConfig` 在 Handler 与 Logic 层重复校验 `isProtectedConfigKey`，通过 `err.Error() == ...` 精确比对文案决定状态码，并直接通过 `AbortBadRequest` / `AbortInternal` 透传 `ShouldBindJSON` 与底层存储/DB 错误且未记服务端日志；`errs.go` 存在未使用的 `ConfigKeyRequired`/`ConfigValueRequired` 常量。
+   - **静默吞错 (`TestSMTP`)**：读取 `ConfigKeySMTPPassword` 失败时直接按空密码继续而未打警告日志。
+2. **`internal/apps/config` 直接 DB 调用与测试盲区**
+   - **分层与日志缺失 (`routers.go`)**：`GetPublicConfig` 直接调 `repository` 并透传 `err.Error()`；`GetRobotsTXT` 在读取 `ConfigKeySearchEngineIndexingEnabled` 发生非缺失类错误时静默降级而无日志。
+   - **测试缺失与脆弱等待 (`routers_test.go`、`system_config_cache_test.go`)**：完全缺少 `GetRobotsTXT` 单测；缓存测试依赖固定 `time.Sleep(50ms)` 等待异步 Redis 广播。
+3. **`internal/apps/admin/template` 脆弱错误边界与死常量**
+   - `routers.go` 通过 `err.Error()` 字符串匹配处理 `TemplateKeyExists` / `SystemTemplateCannotDelete`，将模型 `Validate()` 校验失败直接跌落为 `500` 且未记录 DB 错误日志；`ListTemplates` 绕过统一错误处理直接透传 `err.Error()`；`errs.go` 留有多余未用常量；测试缺少 `UpdateTemplate` 无效模板语法/404 与 `DeleteTemplate` 404 边界用例。
+
+### 修复与治理措施
+
+1. **理顺 `internal/apps/admin/system_config` 分层职责与错误边界**
+   - 将受保护 key 检查、`maskSensitiveConfig`、`invalidateSystemConfigCaches` / `invalidateCachesAfterConfigUpdate`、存储配置合并验证、SMTP 测试以及全部请求/响应 DTO 统一迁回 `logics.go`；`routers.go` 仅作绑定与响应转发，消除 `logics.go` 对 `routers.go` 的反向依赖及 `CreateSystemConfig` 重复检查。
+   - 在 `errs.go` 定义结构化 `apiError` 与 `abortSystemConfigError`，清理未使用的 `ConfigKeyRequired`/`ConfigValueRequired`，隐藏 `ShouldBindJSON` 与 DB/驱动原始错误并补充服务端 `logger` 日志；修复 `TestSMTP` 静默忽略 DB 密码读取异常。
+2. **解耦 `internal/apps/config` 并完善测试覆盖与稳定性**
+   - 新增 `internal/apps/config/errs.go` 与 `logics.go`，由 `loadPublicConfigs` 与 `buildRobotsTXT` 封装仓储访问与错误日志，`routers.go` 不再直调 `repository` 或暴露 `err.Error()`。
+   - 在 `internal/apps/config/routers_test.go` 新增 `TestGetRobotsTXT`，并将 `system_config_cache_test.go` 的固定 `time.Sleep(50ms)` 替换为轮询等待辅助 `waitForSystemConfigValue`。
+3. **修复 `internal/apps/admin/template` 校验返回码与死常量**
+   - 引入结构化 `apiError` 与 `abortTemplateError`，将请求 DTO 迁入 `logics.go`、清理 4 个死常量，并修复 `tmpl.Validate()` 返回空白字段错误时误返回 `500` 的缺陷（正确映射为 `400 BadRequest`）。
+   - 在 `admin/system_config/routers_test.go` 与 `admin/template/routers_test.go` 补充受保护配置键拦截、`automation_public_url` 规范化、空白模板参数校验（400）及不存在资源修改/删除（404）用例。
+
+### 验证结果
+
+- `go test -race ./internal/apps/admin/system_config/... ./internal/apps/config/... ./internal/apps/admin/template/...` 全部通过（`config` 与 `template` 于未再改动的上一轮 `-race` 实跑通过，`system_config` 于最终编辑后实跑通过）。
+- `golangci-lint run ./internal/apps/admin/system_config/... ./internal/apps/config/... ./internal/apps/admin/template/...` 0 issues。
+- `make swagger`、`go build -o /dev/null ./cmd/server` 与 `tools/lint/update_go_license.sh --check` 通过。
+
 ## M11 运维诊断、更新与系统监控 (`admin-ops-and-updater`)
 
 涉及路径：`internal/apps/admin/db_manage`、`internal/apps/admin/cache`、`internal/apps/admin/logs`、`internal/apps/admin/status`、`internal/apps/admin/updater`、`internal/apps/health`、`internal/integration/githubrelease`

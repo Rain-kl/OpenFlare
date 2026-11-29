@@ -239,4 +239,40 @@ func TestDeleteTemplate(t *testing.T) {
 			t.Error("custom template was not deleted from DB")
 		}
 	})
+
+	t.Run("validation and not-found boundaries return 400 and 404", func(t *testing.T) {
+		blankBody, _ := json.Marshal(CreateTemplateRequest{
+			Key:     "blank_name",
+			Name:    "   ",
+			Type:    "email",
+			Content: "hi",
+		})
+		reqBlank, _ := http.NewRequest("POST", "/api/v1/admin/templates", bytes.NewBuffer(blankBody))
+		reqBlank.Header.Set("Content-Type", "application/json")
+		wBlank := httptest.NewRecorder()
+		router.ServeHTTP(wBlank, reqBlank)
+		if wBlank.Code != http.StatusBadRequest {
+			t.Errorf("expected 400 for whitespace name, got %d", wBlank.Code)
+		}
+
+		updateMissingBody, _ := json.Marshal(UpdateTemplateRequest{
+			Name:    "Updated",
+			Type:    "email",
+			Content: "hello",
+		})
+		reqUpd, _ := http.NewRequest("PUT", "/api/v1/admin/templates/missing_key", bytes.NewBuffer(updateMissingBody))
+		reqUpd.Header.Set("Content-Type", "application/json")
+		wUpd := httptest.NewRecorder()
+		router.ServeHTTP(wUpd, reqUpd)
+		if wUpd.Code != http.StatusNotFound {
+			t.Errorf("expected 404 updating missing template, got %d", wUpd.Code)
+		}
+
+		reqDel, _ := http.NewRequest("DELETE", "/api/v1/admin/templates/missing_key", nil)
+		wDel := httptest.NewRecorder()
+		router.ServeHTTP(wDel, reqDel)
+		if wDel.Code != http.StatusNotFound {
+			t.Errorf("expected 404 deleting missing template, got %d", wDel.Code)
+		}
+	})
 }

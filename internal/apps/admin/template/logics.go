@@ -9,15 +9,45 @@ import (
 
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
+	"gorm.io/gorm"
 )
+
+// CreateTemplateRequest 创建模板请求
+type CreateTemplateRequest struct {
+	Key         string `json:"key" binding:"required,max=80"`
+	Name        string `json:"name" binding:"required,max=100"`
+	Type        string `json:"type" binding:"required,max=20"`
+	Subject     string `json:"subject" binding:"max=255"`
+	Content     string `json:"content" binding:"required"`
+	Description string `json:"description" binding:"max=255"`
+}
+
+// UpdateTemplateRequest 更新模板请求
+type UpdateTemplateRequest struct {
+	Name        string `json:"name" binding:"required,max=100"`
+	Type        string `json:"type" binding:"required,max=20"`
+	Subject     string `json:"subject" binding:"max=255"`
+	Content     string `json:"content" binding:"required"`
+	Description string `json:"description" binding:"max=255"`
+}
+
+func mapTemplateRepoError(ctx context.Context, action string, err error, fallbackMsg string) error {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return notFoundError(TemplateNotFound)
+	}
+	logger.ErrorF(ctx, "[Template] %s failed: %v", action, err)
+	return internalError(fallbackMsg)
+}
 
 func createTemplate(ctx context.Context, req CreateTemplateRequest) (model.Template, error) {
 	exists, err := repository.TemplateExistsByKey(ctx, req.Key)
 	if err != nil {
-		return model.Template{}, err
+		logger.ErrorF(ctx, "[Template] Failed to check existence for key %q: %v", req.Key, err)
+		return model.Template{}, internalError(errTemplateCreateFailed)
 	}
 	if exists {
-		return model.Template{}, errors.New(TemplateKeyExists)
+		return model.Template{}, badRequestError(TemplateKeyExists)
 	}
 
 	tmpl := model.Template{
@@ -30,26 +60,36 @@ func createTemplate(ctx context.Context, req CreateTemplateRequest) (model.Templ
 		IsSystem:    false,
 	}
 	if err := tmpl.Validate(); err != nil {
-		return model.Template{}, err
+		return model.Template{}, badRequestError(err.Error())
 	}
 	if err := repository.CreateTemplate(ctx, &tmpl); err != nil {
-		return model.Template{}, err
+		logger.ErrorF(ctx, "[Template] Failed to create template %q: %v", req.Key, err)
+		return model.Template{}, internalError(errTemplateCreateFailed)
 	}
 	return tmpl, nil
 }
 
 func listTemplates(ctx context.Context) ([]model.Template, error) {
-	return repository.ListTemplates(ctx)
+	templates, err := repository.ListTemplates(ctx)
+	if err != nil {
+		logger.ErrorF(ctx, "[Template] Failed to list templates: %v", err)
+		return nil, internalError(errTemplateListFailed)
+	}
+	return templates, nil
 }
 
 func getTemplate(ctx context.Context, key string) (model.Template, error) {
-	return repository.GetTemplateByKey(ctx, key)
+	tmpl, err := repository.GetTemplateByKey(ctx, key)
+	if err != nil {
+		return model.Template{}, mapTemplateRepoError(ctx, "get", err, errTemplateGetFailed)
+	}
+	return tmpl, nil
 }
 
 func updateTemplate(ctx context.Context, key string, req UpdateTemplateRequest) (model.Template, error) {
 	tmpl, err := repository.GetTemplateByKey(ctx, key)
 	if err != nil {
-		return model.Template{}, err
+		return model.Template{}, mapTemplateRepoError(ctx, "update lookup", err, errTemplateUpdateFailed)
 	}
 
 	tmpl.Name = req.Name
@@ -58,10 +98,11 @@ func updateTemplate(ctx context.Context, key string, req UpdateTemplateRequest) 
 	tmpl.Content = req.Content
 	tmpl.Description = req.Description
 	if err := tmpl.Validate(); err != nil {
-		return model.Template{}, err
+		return model.Template{}, badRequestError(err.Error())
 	}
 	if err := repository.SaveTemplate(ctx, &tmpl); err != nil {
-		return model.Template{}, err
+		logger.ErrorF(ctx, "[Template] Failed to save template %q: %v", key, err)
+		return model.Template{}, internalError(errTemplateUpdateFailed)
 	}
 	return tmpl, nil
 }
@@ -69,10 +110,14 @@ func updateTemplate(ctx context.Context, key string, req UpdateTemplateRequest) 
 func deleteTemplate(ctx context.Context, key string) error {
 	tmpl, err := repository.GetTemplateByKey(ctx, key)
 	if err != nil {
-		return err
+		return mapTemplateRepoError(ctx, "delete lookup", err, errTemplateDeleteFailed)
 	}
 	if tmpl.IsSystem {
-		return errors.New(SystemTemplateCannotDelete)
+		return badRequestError(SystemTemplateCannotDelete)
 	}
-	return repository.DeleteTemplate(ctx, &tmpl)
+	if err := repository.DeleteTemplate(ctx, &tmpl); err != nil {
+		logger.ErrorF(ctx, "[Template] Failed to delete template %q: %v", key, err)
+		return internalError(errTemplateDeleteFailed)
+	}
+	return nil
 }
