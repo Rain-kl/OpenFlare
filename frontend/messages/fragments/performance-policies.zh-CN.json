@@ -233,6 +233,10 @@
         "label": "节点缓存",
         "help": "开启后，站点级缓存规则可以在该节点生效。"
       },
+      "cache_ofc_enabled": {
+        "label": "HTTP 缓存使用 OFC",
+        "help": "使用 OFC 的分块存储与冷热分层。启用时从空缓存开始。"
+      },
       "cache_capacity_mib": {
         "label": "内存缓存容量",
         "help": "单位为 MiB。启用磁盘缓存后，此值控制内存热缓存容量。"

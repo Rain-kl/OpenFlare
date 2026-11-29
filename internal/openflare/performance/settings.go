@@ -90,6 +90,7 @@ var Parameters = []Parameter{
 	toggle("listener", "ipv6_only", false),
 	integer("listener", "dscp", 0, 0, 63),
 	toggle("cache", "cache_enabled", true),
+	toggle("cache", "cache_ofc_enabled", false),
 	integer("cache", "cache_capacity_mib", 128, 16, 4096),
 	integer("cache", "cache_disk_capacity_mib", 0, 0, 1048576),
 	integer("cache", "cache_disk_inactive_seconds", 172800, 60, 2592000),

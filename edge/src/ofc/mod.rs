@@ -68,7 +68,40 @@ pub(crate) struct Cache {
     memory: Option<Memory>,
     disk: OnceLock<Arc<Disk>>,
     settings: Settings,
+    disk_limits: (usize, usize),
     pending: Mutex<HashMap<BlockKey, Weak<Receiver>>>,
+}
+
+pub(crate) struct BlockRef {
+    key: BlockKey,
+    storage: BlockStorage,
+}
+
+enum BlockStorage {
+    Memory(Bytes),
+    Disk(Arc<Disk>, Arc<disk::Slot>),
+}
+
+impl BlockRef {
+    pub(crate) fn key(&self) -> BlockKey {
+        self.key
+    }
+
+    pub(crate) async fn read(&self, cache: &Cache) -> Option<Bytes> {
+        match &self.storage {
+            BlockStorage::Memory(bytes) => Some(bytes.clone()),
+            BlockStorage::Disk(disk, slot) => {
+                let bytes = disk.read_pinned(self.key, slot.clone()).await?;
+                Some(
+                    cache
+                        .memory
+                        .as_ref()
+                        .and_then(|layer| layer.insert(self.key, &bytes))
+                        .unwrap_or(bytes),
+                )
+            }
+        }
+    }
 }
 
 type FlightResult = Option<Result<Bytes, Arc<str>>>;
@@ -88,10 +121,15 @@ pub(crate) struct Fill {
 
 impl Cache {
     pub(crate) fn new(settings: Settings) -> Self {
+        Self::with_disk_limits(settings, 8, 4)
+    }
+
+    pub(crate) fn with_disk_limits(settings: Settings, reads: usize, writes: usize) -> Self {
         Self {
             memory: Memory::new(settings.ofc_memory_capacity_mib << 20),
             disk: OnceLock::new(),
             settings,
+            disk_limits: (reads, writes),
             pending: Mutex::new(HashMap::new()),
         }
     }
@@ -100,10 +138,11 @@ impl Cache {
         let capacity = self.settings.ofc_disk_capacity_mib << 20;
         let archive_capacity = self.settings.ofc_archive_capacity_mib << 20;
         let reserve = self.settings.ofc_disk_reserve_mib << 20;
+        let limits = self.disk_limits;
         for attempt in 0..16 {
             let state_dir = state_dir.to_owned();
             let opened = tokio::task::spawn_blocking(move || {
-                Disk::open(&state_dir, capacity, archive_capacity, reserve)
+                Disk::open(&state_dir, capacity, archive_capacity, reserve, limits)
             })
             .await
             .context("join OFC disk initialization")
@@ -142,6 +181,48 @@ impl Cache {
 
     pub(crate) fn disk_contains(&self, key: &BlockKey) -> bool {
         self.disk.get().is_some_and(|disk| disk.contains(key))
+    }
+
+    pub(crate) fn pin(&self, key: BlockKey) -> Option<BlockRef> {
+        if let Some(bytes) = self.memory.as_ref().and_then(|memory| memory.get(&key)) {
+            return Some(BlockRef {
+                key,
+                storage: BlockStorage::Memory(bytes),
+            });
+        }
+        let disk = self.block_disk()?;
+        let slot = disk.pin(key)?;
+        Some(BlockRef {
+            key,
+            storage: BlockStorage::Disk(disk.clone(), slot),
+        })
+    }
+
+    pub(crate) async fn stage(&self, namespace: u64, bytes: Bytes) -> Option<BlockRef> {
+        use sha2::{Digest, Sha256};
+        if bytes.is_empty() || bytes.len() > BLOCK_SIZE {
+            return None;
+        }
+        let key = BlockKey {
+            namespace,
+            sha256: Sha256::digest(&bytes).into(),
+            length: bytes.len() as u32,
+        };
+        if let Some(existing) = self.pin(key) {
+            return Some(existing);
+        }
+        if let Some(disk) = self.block_disk() {
+            let slot = disk.stage(key, bytes).await?;
+            return Some(BlockRef {
+                key,
+                storage: BlockStorage::Disk(disk.clone(), slot),
+            });
+        }
+        let memory = self.memory.as_ref()?.insert(key, &bytes)?;
+        Some(BlockRef {
+            key,
+            storage: BlockStorage::Memory(memory),
+        })
     }
 
     pub(crate) async fn read_local(&self, key: BlockKey) -> Option<Bytes> {

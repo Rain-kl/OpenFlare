@@ -61,7 +61,7 @@ struct Segment {
     slots: usize,
 }
 
-struct Slot {
+pub(super) struct Slot {
     segment: u64,
     file: Arc<File>,
     offset: u64,
@@ -73,6 +73,7 @@ impl Disk {
         capacity: usize,
         archive_capacity: usize,
         reserve: u64,
+        limits: (usize, usize),
     ) -> Result<Option<Arc<Self>>> {
         let directory = state.join("ofc");
         if capacity == 0 && !directory.try_exists()? {
@@ -130,8 +131,8 @@ impl Disk {
                 archive_used: 0,
                 archives: LruCache::unbounded(),
             }),
-            reads: Arc::new(Semaphore::new(8)),
-            writes: Arc::new(Semaphore::new(4)),
+            reads: Arc::new(Semaphore::new(limits.0)),
+            writes: Arc::new(Semaphore::new(limits.1)),
             write_retry: Mutex::new(None),
             pressure: AtomicBool::new(false),
             _owner: owner,
@@ -239,6 +240,57 @@ impl Disk {
         tokio::time::timeout(READ_BUDGET, read).await.ok()?.ok()?
     }
 
+    pub(super) fn pin(&self, key: BlockKey) -> Option<Arc<Slot>> {
+        self.store.try_lock().ok()?.locate(&key).cloned()
+    }
+
+    pub(super) async fn read_pinned(
+        self: &Arc<Self>,
+        key: BlockKey,
+        slot: Arc<Slot>,
+    ) -> Option<Bytes> {
+        let disk = self.clone();
+        let read = async {
+            let permit = disk.reads.clone().acquire_owned().await.ok()?;
+            tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                disk.read_slot(key, &slot)
+            })
+            .await
+            .ok()?
+        };
+        tokio::time::timeout(Duration::from_secs(5), read)
+            .await
+            .ok()?
+    }
+
+    pub(super) async fn stage(self: &Arc<Self>, key: BlockKey, bytes: Bytes) -> Option<Arc<Slot>> {
+        if let Some(slot) = self.pin(key) {
+            return Some(slot);
+        }
+        let permit = self.writes.clone().try_acquire_owned().ok()?;
+        let disk = self.clone();
+        let write = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let mut retry = disk.write_retry.try_lock().ok()?;
+            if retry.is_some_and(|deadline| Instant::now() < deadline) {
+                return None;
+            }
+            match disk.write_block(key, &bytes) {
+                Ok(slot) => slot,
+                Err(error) => {
+                    tracing::warn!(%error, "OFC object block write skipped");
+                    *retry = Some(Instant::now() + WRITE_RETRY);
+                    None
+                }
+            }
+        });
+        tokio::time::timeout(Duration::from_millis(20), write)
+            .await
+            .ok()?
+            .ok()?
+    }
+
     fn read_slot(&self, key: BlockKey, slot: &Arc<Slot>) -> Option<Bytes> {
         let mut data = vec![0; key.length as usize];
         let result = slot
@@ -287,33 +339,33 @@ impl Disk {
         });
     }
 
-    fn write_block(&self, key: BlockKey, data: &[u8]) -> Result<()> {
+    fn write_block(&self, key: BlockKey, data: &[u8]) -> Result<Option<Arc<Slot>>> {
         let slot = {
             let mut store = self.store.lock().expect("OFC disk index lock poisoned");
-            if store.locate(&key).is_some() {
-                return Ok(());
+            if let Some(slot) = store.locate(&key) {
+                return Ok(Some(slot.clone()));
             }
             if !store.has_space()? {
                 store.trim()?;
                 if !store.has_space()? {
                     self.pressure.store(true, Ordering::Relaxed);
-                    return Ok(());
+                    return Ok(None);
                 }
             }
             self.pressure.store(false, Ordering::Relaxed);
             store.reserve_slot()?
         };
         let Some(slot) = slot else {
-            return Ok(());
+            return Ok(None);
         };
         let result = slot.file.write_all_at(data, slot.offset);
         let mut store = self.store.lock().expect("OFC disk index lock poisoned");
-        if result.is_ok() {
-            store.probation.put(key, slot);
-        } else {
+        if let Err(error) = result {
             store.free.push(slot);
+            return Err(error.into());
         }
-        Ok(result?)
+        store.probation.put(key, slot.clone());
+        Ok(Some(slot))
     }
 }
 
@@ -557,7 +609,9 @@ mod tests {
     async fn protects_readers_and_reuses_slots_under_the_disk_quota() {
         let state = tempfile::tempdir().unwrap();
         let quota = HEADER_SIZE + BLOCK_SIZE * 5;
-        let disk = Disk::open(state.path(), quota, 0, 0).unwrap().unwrap();
+        let disk = Disk::open(state.path(), quota, 0, 0, (8, 4))
+            .unwrap()
+            .unwrap();
         let block = |number| {
             let body = vec![number; BLOCK_SIZE];
             let key = BlockKey {
@@ -589,10 +643,10 @@ mod tests {
 
         let segment = state.path().join("ofc/0000000000000000.ofc");
         assert_eq!(segment.metadata().unwrap().len(), quota as u64);
-        assert!(Disk::open(state.path(), quota, 0, 0).is_err());
+        assert!(Disk::open(state.path(), quota, 0, 0, (8, 4)).is_err());
         assert!(segment.is_file());
         drop(disk);
-        assert!(Disk::open(state.path(), 0, 0, 0).unwrap().is_none());
+        assert!(Disk::open(state.path(), 0, 0, 0, (8, 4)).unwrap().is_none());
         assert!(!segment.exists());
     }
 }
