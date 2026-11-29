@@ -17,16 +17,9 @@ import (
 
 // InsertMetricSnapshot 写入入口：冻结检查 + 经 hook 入队（异步），不直接落库。
 func (s *clickhouseLogStore) InsertMetricSnapshot(ctx context.Context, record *model.OpenFlareMetricSnapshot) error {
-	if record == nil {
-		return nil
-	}
-	if err := s.ensureWritable(ctx); err != nil {
-		return err
-	}
-	if h := currentObservabilityHooks().QueueMetricSnapshot; h != nil {
-		h(toAnalyticsNodeMetricSnapshot(record))
-	}
-	return nil
+	return enqueueObservability(ctx, s.ensureWritable, record, toAnalyticsNodeMetricSnapshot, func(h ObservabilityHooks) func(analyticsmodel.NodeMetricSnapshot) {
+		return h.QueueMetricSnapshot
+	})
 }
 
 // BatchInsertNodeMetricSnapshots 是 batchwriter flush 目标：CH 原生批量写入。
@@ -82,16 +75,9 @@ func (s *clickhouseLogStore) BatchInsertNodeMetricSnapshots(ctx context.Context,
 
 // InsertPingRecord 写入入口：冻结检查 + 经 hook 入队（异步），不直接落库。
 func (s *clickhouseLogStore) InsertPingRecord(ctx context.Context, record *model.OpenFlarePingRecord) error {
-	if record == nil {
-		return nil
-	}
-	if err := s.ensureWritable(ctx); err != nil {
-		return err
-	}
-	if h := currentObservabilityHooks().QueuePingRecord; h != nil {
-		h(toAnalyticsNodePingRecord(record))
-	}
-	return nil
+	return enqueueObservability(ctx, s.ensureWritable, record, toAnalyticsNodePingRecord, func(h ObservabilityHooks) func(analyticsmodel.NodePingRecord) {
+		return h.QueuePingRecord
+	})
 }
 
 // BatchInsertNodePingRecords 是 batchwriter flush 目标：CH 原生批量写入。
@@ -131,16 +117,9 @@ func (s *clickhouseLogStore) BatchInsertNodePingRecords(ctx context.Context, row
 
 // InsertNetworkQualitySample 写入入口：冻结检查 + 经 hook 入队（异步），不直接落库。
 func (s *clickhouseLogStore) InsertNetworkQualitySample(ctx context.Context, record *model.OpenFlareNetworkQualitySample) error {
-	if record == nil {
-		return nil
-	}
-	if err := s.ensureWritable(ctx); err != nil {
-		return err
-	}
-	if h := currentObservabilityHooks().QueueNetworkQualitySample; h != nil {
-		h(toAnalyticsNetworkQualitySample(record))
-	}
-	return nil
+	return enqueueObservability(ctx, s.ensureWritable, record, toAnalyticsNetworkQualitySample, func(h ObservabilityHooks) func(analyticsmodel.NetworkQualitySample) {
+		return h.QueueNetworkQualitySample
+	})
 }
 
 // BatchInsertNetworkQualitySamples 是 batchwriter flush 目标：CH 原生批量写入。
@@ -169,7 +148,7 @@ func (s *clickhouseLogStore) BatchInsertNetworkQualitySamples(ctx context.Contex
 			}
 			statsVersion := row.StatsVersion
 			if statsVersion <= 0 {
-				statsVersion = 1
+				statsVersion = int32(model.NetworkQualityStatsVersionLegacy)
 			}
 			if err := batch.Append(
 				id,
@@ -207,16 +186,9 @@ func (s *clickhouseLogStore) BatchInsertNetworkQualitySamples(ctx context.Contex
 
 // InsertDNSMetricSnapshot 写入入口：冻结检查 + 经 hook 入队（异步），不直接落库。
 func (s *clickhouseLogStore) InsertDNSMetricSnapshot(ctx context.Context, record *model.OpenFlareDNSMetricSnapshot) error {
-	if record == nil {
-		return nil
-	}
-	if err := s.ensureWritable(ctx); err != nil {
-		return err
-	}
-	if h := currentObservabilityHooks().QueueDNSMetricSnapshot; h != nil {
-		h(toAnalyticsDNSMetricSnapshot(record))
-	}
-	return nil
+	return enqueueObservability(ctx, s.ensureWritable, record, toAnalyticsDNSMetricSnapshot, func(h ObservabilityHooks) func(analyticsmodel.DNSMetricSnapshot) {
+		return h.QueueDNSMetricSnapshot
+	})
 }
 
 // BatchInsertDNSMetricSnapshots 是 batchwriter flush 目标：CH 原生批量写入。
@@ -263,31 +235,4 @@ func (s *clickhouseLogStore) BatchInsertDNSMetricSnapshots(ctx context.Context, 
 		}
 		return nil
 	})
-}
-
-func chBatchInsert(ctx context.Context, s *clickhouseLogStore, batchSQL string, count int, appendFn func(batch driver.Batch, now time.Time) error) error {
-	if count == 0 {
-		return nil
-	}
-	if err := s.ensureWritable(ctx); err != nil {
-		return err
-	}
-	conn, err := chConn()
-	if err != nil {
-		return err
-	}
-	batch, err := conn.PrepareBatch(ctx, batchSQL)
-	if err != nil {
-		return fmt.Errorf("prepare clickhouse batch: %w", err)
-	}
-	if err := appendFn(batch, time.Now().UTC()); err != nil {
-		return err
-	}
-	if batch.Rows() == 0 {
-		return nil
-	}
-	if err := batch.Send(); err != nil {
-		return fmt.Errorf("send clickhouse batch: %w", err)
-	}
-	return nil
 }

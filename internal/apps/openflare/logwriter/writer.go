@@ -59,25 +59,33 @@ func Init(ctx context.Context) {
 
 		metricSnapshotWriter = mustNewObservabilityWriter(
 			"metric_snapshots",
-			withFlushRetries(flushNodeMetricSnapshots),
+			newActiveStoreFlusher(func(s *logstore.Store, ctx context.Context, rows []analyticsmodel.NodeMetricSnapshot) error {
+				return s.Observability.BatchInsertNodeMetricSnapshots(ctx, rows)
+			}),
 			metricSnapshotDedup,
 			metricSnapshotKey,
 		)
 		pingRecordWriter = mustNewObservabilityWriter(
 			"ping_records",
-			withFlushRetries(flushNodePingRecords),
+			newActiveStoreFlusher(func(s *logstore.Store, ctx context.Context, rows []analyticsmodel.NodePingRecord) error {
+				return s.Observability.BatchInsertNodePingRecords(ctx, rows)
+			}),
 			nil,
 			nil,
 		)
 		networkQualitySampleWriter = mustNewObservabilityWriter(
 			"network_quality_samples",
-			withFlushRetries(flushNetworkQualitySamples),
+			newActiveStoreFlusher(func(s *logstore.Store, ctx context.Context, rows []analyticsmodel.NetworkQualitySample) error {
+				return s.Observability.BatchInsertNetworkQualitySamples(ctx, rows)
+			}),
 			nil,
 			nil,
 		)
 		dnsMetricSnapshotWriter = mustNewObservabilityWriter(
 			"dns_metric_snapshots",
-			withFlushRetries(flushDNSMetricSnapshots),
+			newActiveStoreFlusher(func(s *logstore.Store, ctx context.Context, rows []analyticsmodel.DNSMetricSnapshot) error {
+				return s.Observability.BatchInsertDNSMetricSnapshots(ctx, rows)
+			}),
 			nil,
 			nil,
 		)
@@ -189,26 +197,24 @@ func QueueMetricSnapshot(snapshot analyticsmodel.NodeMetricSnapshot) {
 
 // QueuePingRecord enqueues a node latency probe record for asynchronous flush.
 func QueuePingRecord(row analyticsmodel.NodePingRecord) {
-	if pingRecordWriter == nil {
-		return
-	}
-	pingRecordWriter.TryEnqueue(row)
+	tryEnqueue(pingRecordWriter, row)
 }
 
 // QueueNetworkQualitySample enqueues a network quality sample for asynchronous flush.
 func QueueNetworkQualitySample(row analyticsmodel.NetworkQualitySample) {
-	if networkQualitySampleWriter == nil {
-		return
-	}
-	networkQualitySampleWriter.TryEnqueue(row)
+	tryEnqueue(networkQualitySampleWriter, row)
 }
 
 // QueueDNSMetricSnapshot enqueues a SmartDNS instance metric snapshot for asynchronous flush.
 func QueueDNSMetricSnapshot(row analyticsmodel.DNSMetricSnapshot) {
-	if dnsMetricSnapshotWriter == nil {
+	tryEnqueue(dnsMetricSnapshotWriter, row)
+}
+
+func tryEnqueue[T any](writer *batchwriter.Writer[T], row T) {
+	if writer == nil {
 		return
 	}
-	dnsMetricSnapshotWriter.TryEnqueue(row)
+	writer.TryEnqueue(row)
 }
 
 // QueueNodeAccessLogs enqueues node access logs for asynchronous flush.
@@ -280,7 +286,9 @@ func mustNewNodeAccessLogWriter() *batchwriter.Writer[analyticsmodel.NodeAccessL
 	}
 	writer, err := batchwriter.New[analyticsmodel.NodeAccessLog](
 		cfg,
-		withFlushRetries(flushNodeAccessLogs),
+		newActiveStoreFlusher(func(s *logstore.Store, ctx context.Context, rows []analyticsmodel.NodeAccessLog) error {
+			return s.AccessLogs.BatchInsertNodeAccessLogs(ctx, rows)
+		}),
 		batchwriter.WithDropHandler[analyticsmodel.NodeAccessLog](func(item analyticsmodel.NodeAccessLog) {
 			logger.WarnF(context.Background(), "[OpenFlare] node access log queue full, dropping log for node %s path %s", item.NodeID, item.Path)
 		}),
@@ -334,46 +342,15 @@ func wireModelInsertHooks() {
 	})
 }
 
-// 以下 flush 函数作为 batchwriter 的落库目标：激活库由 logstore 在 flush 时决定。
-
-func flushNodeMetricSnapshots(ctx context.Context, rows []analyticsmodel.NodeMetricSnapshot) error {
-	s, err := logstore.Active(ctx)
-	if err != nil {
-		return err
-	}
-	return s.Observability.BatchInsertNodeMetricSnapshots(ctx, rows)
-}
-
-func flushNodePingRecords(ctx context.Context, rows []analyticsmodel.NodePingRecord) error {
-	s, err := logstore.Active(ctx)
-	if err != nil {
-		return err
-	}
-	return s.Observability.BatchInsertNodePingRecords(ctx, rows)
-}
-
-func flushNetworkQualitySamples(ctx context.Context, rows []analyticsmodel.NetworkQualitySample) error {
-	s, err := logstore.Active(ctx)
-	if err != nil {
-		return err
-	}
-	return s.Observability.BatchInsertNetworkQualitySamples(ctx, rows)
-}
-
-func flushDNSMetricSnapshots(ctx context.Context, rows []analyticsmodel.DNSMetricSnapshot) error {
-	s, err := logstore.Active(ctx)
-	if err != nil {
-		return err
-	}
-	return s.Observability.BatchInsertDNSMetricSnapshots(ctx, rows)
-}
-
-func flushNodeAccessLogs(ctx context.Context, rows []analyticsmodel.NodeAccessLog) error {
-	s, err := logstore.Active(ctx)
-	if err != nil {
-		return err
-	}
-	return s.AccessLogs.BatchInsertNodeAccessLogs(ctx, rows)
+// newActiveStoreFlusher 构造经 logstore.Active 写入当前激活日志库的通用批写回调。
+func newActiveStoreFlusher[T any](insert func(*logstore.Store, context.Context, []T) error) batchwriter.FlushFunc[T] {
+	return withFlushRetries(func(ctx context.Context, rows []T) error {
+		s, err := logstore.Active(ctx)
+		if err != nil {
+			return err
+		}
+		return insert(s, ctx, rows)
+	})
 }
 
 func metricSnapshotKey(snapshot analyticsmodel.NodeMetricSnapshot) string {

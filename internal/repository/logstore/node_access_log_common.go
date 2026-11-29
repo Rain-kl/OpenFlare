@@ -1,0 +1,297 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: Apache-2.0
+
+package logstore
+
+import (
+	"context"
+	"math"
+	"strings"
+
+	"github.com/Rain-kl/Wavelet/internal/model"
+	analyticsmodel "github.com/Rain-kl/Wavelet/internal/model/analytics"
+	"github.com/Rain-kl/Wavelet/pkg/util"
+)
+
+const (
+	sortOrderDesc = "DESC"
+	sortOrderAsc  = "ASC"
+)
+
+func normalizeSortDirection(sortOrder string) string {
+	if strings.EqualFold(strings.TrimSpace(sortOrder), "asc") {
+		return sortOrderAsc
+	}
+	return sortOrderDesc
+}
+
+func sanitizeNonNegativeFloat(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		return 0
+	}
+	return math.Round(v*latencyRoundScale) / latencyRoundScale
+}
+
+// enqueueNodeAccessLogs 节点访问日志通用入队逻辑（PG/SQLite/CH 共用）：冻结检查后转 analytics 模型入队。
+func enqueueNodeAccessLogs(ctx context.Context, ensureWritable func(context.Context) error, records []*model.OpenFlareAccessLog) error {
+	if err := ensureWritable(ctx); err != nil {
+		return err
+	}
+	rows := make([]analyticsmodel.NodeAccessLog, 0, len(records))
+	for _, r := range records {
+		if r == nil {
+			continue
+		}
+		rows = append(rows, toAnalyticsNodeAccessLog(r))
+	}
+	if h := currentAccessLogHooks().QueueNodeAccessLogs; h != nil {
+		h(rows)
+	}
+	return nil
+}
+
+// enqueueObservability 可观测事件通用异步入队逻辑（PG/SQLite/CH 共用）。
+func enqueueObservability[M any, A any](
+	ctx context.Context,
+	ensureWritable func(context.Context) error,
+	record *M,
+	convert func(*M) A,
+	selectHook func(ObservabilityHooks) func(A),
+) error {
+	if record == nil {
+		return nil
+	}
+	if err := ensureWritable(ctx); err != nil {
+		return err
+	}
+	if h := selectHook(currentObservabilityHooks()); h != nil {
+		h(convert(record))
+	}
+	return nil
+}
+
+// toNodeAccessLogFilter 由 model 查询 DTO 转为 analytics 过滤结构。
+func toNodeAccessLogFilter(query model.OpenFlareAccessLogQuery) analyticsmodel.NodeAccessLogFilter {
+	return analyticsmodel.NodeAccessLogFilter{
+		ID:              query.ID,
+		NodeID:          query.NodeID,
+		RemoteAddr:      query.RemoteAddr,
+		ExactRemoteAddr: query.ExactRemoteAddr,
+		WAFAction:       query.WAFAction,
+		Host:            query.Host,
+		Hosts:           query.Hosts,
+		Path:            query.Path,
+		StatusCode:      query.StatusCode,
+		Since:           query.Since,
+		Until:           query.Until,
+		Page:            query.Page,
+		PageSize:        query.PageSize,
+		SortBy:          query.SortBy,
+		SortOrder:       query.SortOrder,
+	}
+}
+
+// normalizeNodeAccessLogHosts 对 hosts 归一化：trim + lowercase + 去重去空。
+func normalizeNodeAccessLogHosts(hosts []string) []string {
+	if len(hosts) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(hosts))
+	result := make([]string, 0, len(hosts))
+	for _, host := range hosts {
+		trimmed := strings.ToLower(strings.TrimSpace(host))
+		if trimmed == "" {
+			continue
+		}
+		if _, ok := seen[trimmed]; ok {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		result = append(result, trimmed)
+	}
+	return result
+}
+
+type nodeAccessLogFilterDialect struct {
+	lowerHostExpr string
+	likeOp        string
+	inSliceArg    bool
+	utcTimes      bool
+	emptyClause   string
+}
+
+func buildNodeAccessLogFilterWithDialect(f analyticsmodel.NodeAccessLogFilter, d nodeAccessLogFilterDialect) (string, []any) {
+	parts := make([]string, 0, nodeAccessLogFilterClauseCapacity)
+	args := make([]any, 0, nodeAccessLogFilterClauseCapacity)
+
+	if f.ID != 0 {
+		parts = append(parts, "id = ?")
+		args = append(args, f.ID)
+	}
+	if nodeID := strings.TrimSpace(f.NodeID); nodeID != "" {
+		parts = append(parts, "node_id = ?")
+		args = append(args, nodeID)
+	}
+	if remoteAddr := strings.TrimSpace(f.RemoteAddr); remoteAddr != "" {
+		if f.ExactRemoteAddr {
+			parts = append(parts, "remote_addr = ?")
+			args = append(args, remoteAddr)
+		} else {
+			parts = append(parts, "remote_addr "+d.likeOp)
+			args = append(args, util.EscapeLike(remoteAddr)+"%")
+		}
+	}
+	parts, args = appendWAFLogFilter(parts, args, f.WAFAction)
+
+	hosts := normalizeNodeAccessLogHosts(f.Hosts)
+	if len(hosts) > 0 {
+		parts, args = appendHostsFilter(parts, args, hosts, d)
+	} else if host := strings.TrimSpace(f.Host); host != "" {
+		parts = append(parts, "host "+d.likeOp)
+		args = append(args, util.EscapeLike(host)+"%")
+	}
+
+	if path := strings.TrimSpace(f.Path); path != "" {
+		parts = append(parts, "path "+d.likeOp)
+		args = append(args, util.EscapeLike(path)+"%")
+	}
+	if f.StatusCode > 0 {
+		parts = append(parts, "status_code = ?")
+		args = append(args, f.StatusCode)
+	}
+	if !f.Since.IsZero() {
+		since := f.Since
+		if d.utcTimes {
+			since = since.UTC()
+		}
+		parts = append(parts, "logged_at >= ?")
+		args = append(args, since)
+	}
+	if !f.Until.IsZero() {
+		until := f.Until
+		if d.utcTimes {
+			until = until.UTC()
+		}
+		parts = append(parts, "logged_at < ?")
+		args = append(args, until)
+	}
+	if len(parts) == 0 {
+		return d.emptyClause, nil
+	}
+	return strings.Join(parts, " AND "), args
+}
+
+func appendHostsFilter(parts []string, args []any, hosts []string, d nodeAccessLogFilterDialect) ([]string, []any) {
+	hostParts := make([]string, 0, len(hosts))
+	var exactHosts []string
+	for _, host := range hosts {
+		if suffix, wildcard := strings.CutPrefix(host, "*."); wildcard && suffix != "" {
+			// 与 CH/GORM 对齐：非空子域名，可跨多层，但不匹配 suffix 根自身。
+			hostParts = append(hostParts, "("+d.lowerHostExpr+" "+d.likeOp+" AND trim(host) NOT LIKE '%..%' AND trim(host) NOT LIKE '.%')")
+			args = append(args, "_%."+util.EscapeLike(suffix))
+			continue
+		}
+		exactHosts = append(exactHosts, host)
+	}
+	if len(exactHosts) > 0 {
+		if d.inSliceArg {
+			hostParts = append(hostParts, d.lowerHostExpr+" IN ?")
+			args = append(args, exactHosts)
+		} else {
+			placeholders := make([]string, len(exactHosts))
+			for i, h := range exactHosts {
+				placeholders[i] = "?"
+				args = append(args, h)
+			}
+			hostParts = append(hostParts, d.lowerHostExpr+" IN ("+strings.Join(placeholders, ", ")+")")
+		}
+	}
+	hostClause := strings.Join(hostParts, " OR ")
+	if len(hostParts) > 1 {
+		hostClause = "(" + hostClause + ")"
+	}
+	return append(parts, hostClause), args
+}
+
+// toAnalyticsNodeAccessLog 将业务模型转为 analytics 落库模型（含 math 边界保护）。
+func toAnalyticsNodeAccessLog(record *model.OpenFlareAccessLog) analyticsmodel.NodeAccessLog {
+	var bytesSent uint64
+	if record.BytesSent > 0 {
+		bytesSent = uint64(record.BytesSent)
+	}
+	var requestLength uint64
+	if record.RequestLength > 0 {
+		requestLength = uint64(record.RequestLength)
+	}
+	var requestTimeMs uint32
+	if record.RequestTimeMs > 0 && record.RequestTimeMs <= int64(math.MaxUint32) {
+		requestTimeMs = uint32(record.RequestTimeMs)
+	}
+	statusCode := record.StatusCode
+	switch {
+	case statusCode > math.MaxInt32:
+		statusCode = math.MaxInt32
+	case statusCode < math.MinInt32:
+		statusCode = math.MinInt32
+	}
+	return analyticsmodel.NodeAccessLog{
+		ID:            record.ID,
+		NodeID:        record.NodeID,
+		LoggedAt:      record.LoggedAt,
+		RemoteAddr:    record.RemoteAddr,
+		Region:        record.Region,
+		Host:          record.Host,
+		Path:          record.Path,
+		UserAgent:     record.UserAgent,
+		WAFAction:     record.WAFAction,
+		WAFAudit:      record.WAFAudit,
+		CacheStatus:   record.CacheStatus,
+		StatusCode:    int32(statusCode),
+		BytesSent:     bytesSent,
+		RequestLength: requestLength,
+		RequestTimeMs: requestTimeMs,
+		ClientASN:     record.ClientASN,
+		TCPRTTUs:      record.TCPRTTUs,
+		CreatedAt:     record.CreatedAt,
+	}
+}
+
+// fromAnalyticsNodeAccessLogs 将 analytics 落库模型转回业务模型（含 math 边界保护）。
+func fromAnalyticsNodeAccessLogs(rows []analyticsmodel.NodeAccessLog) []*model.OpenFlareAccessLog {
+	result := make([]*model.OpenFlareAccessLog, len(rows))
+	for index, row := range rows {
+		var bytesSent int64
+		if row.BytesSent <= math.MaxInt64 {
+			bytesSent = int64(row.BytesSent)
+		} else {
+			bytesSent = math.MaxInt64
+		}
+		var requestLength int64
+		if row.RequestLength <= math.MaxInt64 {
+			requestLength = int64(row.RequestLength)
+		} else {
+			requestLength = math.MaxInt64
+		}
+		result[index] = &model.OpenFlareAccessLog{
+			ID:            row.ID,
+			NodeID:        row.NodeID,
+			LoggedAt:      row.LoggedAt,
+			RemoteAddr:    row.RemoteAddr,
+			Region:        row.Region,
+			Host:          row.Host,
+			Path:          row.Path,
+			UserAgent:     row.UserAgent,
+			WAFAction:     row.WAFAction,
+			WAFAudit:      row.WAFAudit,
+			CacheStatus:   row.CacheStatus,
+			StatusCode:    int(row.StatusCode),
+			BytesSent:     bytesSent,
+			RequestLength: requestLength,
+			RequestTimeMs: int64(row.RequestTimeMs),
+			ClientASN:     row.ClientASN,
+			TCPRTTUs:      row.TCPRTTUs,
+			CreatedAt:     row.CreatedAt,
+		}
+	}
+	return result
+}

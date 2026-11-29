@@ -63,29 +63,5 @@ func chNodeObservabilityCapturedAtOrderClause() string {
 	return "captured_at DESC, id DESC"
 }
 
-func chNodeMetricSnapshotTableName() string {
-	return "of_node_metric_snapshots"
-}
-
-func chNodePingRecordTableName() string {
-	return "of_node_ping_records"
-}
-
-func chNetworkQualitySampleTableName() string {
-	return "of_network_quality_samples"
-}
-
-func chDNSMetricSnapshotTableName() string {
-	return "of_dns_metric_snapshots"
-}
-
-func chAccessLogHourlyTableName() string {
-	return "of_access_log_hourly"
-}
-
-func chNodeMetricCapacityHourlyTableName() string {
-	return "of_node_metric_capacity_hourly"
-}
-
 // clickHouseLimit1ByNodeIDClause selects the first row per node_id after ORDER BY.
 const clickHouseLimit1ByNodeIDClause = " LIMIT 1 BY node_id"

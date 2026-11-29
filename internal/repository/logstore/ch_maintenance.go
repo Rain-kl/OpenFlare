@@ -20,22 +20,11 @@ const (
 const (
 	chTableTTLDaysNodeAccessLogs        = 90
 	chTableTTLDaysNodeMetricSnapshots   = 30
+	chTableTTLDaysNodePingRecords       = 30
 	chTableTTLDaysUserAccessLogs        = 180
 	chTableTTLDaysNetworkQualitySamples = 30
 	chTableTTLDaysDNSMetricSnapshots    = 30
 )
-
-const (
-	chCleanupModeTTLMaterialize = "ttl_materialize"
-	chCleanupModeTruncate       = "truncate"
-)
-
-type chCleanupOutcome struct {
-	EligibleCount int64
-	DeletedCount  int64
-	Mode          string
-	TableTTLDays  int
-}
 
 func countClickHouseRows(ctx context.Context, conn driver.Conn, countSQL string, countArgs []any) (int64, error) {
 	var count uint64
@@ -58,7 +47,7 @@ func tableTTLCutoff(tableTTLDays int, now time.Time) time.Time {
 	if tableTTLDays < 1 {
 		tableTTLDays = 1
 	}
-	return now.UTC().Add(-time.Duration(tableTTLDays) * 24 * time.Hour)
+	return now.UTC().Add(-time.Duration(tableTTLDays) * dayDuration)
 }
 
 func materializeExpiredByTableTTL(
@@ -68,36 +57,58 @@ func materializeExpiredByTableTTL(
 	tableTTLDays int,
 	countSQL string,
 	countArgs []any,
-) (chCleanupOutcome, error) {
-	outcome := chCleanupOutcome{
-		Mode:         chCleanupModeTTLMaterialize,
-		TableTTLDays: tableTTLDays,
-	}
+) (int64, error) {
+	_ = tableTTLDays
 	count, err := countClickHouseRows(ctx, conn, countSQL, countArgs)
 	if err != nil {
-		return chCleanupOutcome{}, err
+		return 0, err
 	}
-	outcome.EligibleCount = count
 	if err := materializeTableTTL(ctx, conn, tableName); err != nil {
-		return chCleanupOutcome{}, err
+		return 0, err
 	}
-	return outcome, nil
+	return count, nil
 }
 
-func truncateClickHouseTable(ctx context.Context, conn driver.Conn, tableName string) (chCleanupOutcome, error) {
+func truncateClickHouseTable(ctx context.Context, conn driver.Conn, tableName string) (int64, error) {
 	count, err := countClickHouseRows(ctx, conn, "SELECT count() FROM "+tableName, nil)
 	if err != nil {
-		return chCleanupOutcome{}, err
+		return 0, err
 	}
 	if count == 0 {
-		return chCleanupOutcome{Mode: chCleanupModeTruncate}, nil
+		return 0, nil
 	}
 	if err := conn.Exec(ctx, "TRUNCATE TABLE "+tableName); err != nil {
-		return chCleanupOutcome{}, fmt.Errorf("truncate %s: %w", tableName, err)
+		return 0, fmt.Errorf("truncate %s: %w", tableName, err)
 	}
-	return chCleanupOutcome{
-		EligibleCount: count,
-		DeletedCount:  count,
-		Mode:          chCleanupModeTruncate,
-	}, nil
+	return count, nil
+}
+
+func (s *clickhouseLogStore) chTruncateTable(ctx context.Context, tableName string) (int64, error) {
+	if err := s.ensureWritable(ctx); err != nil {
+		return 0, err
+	}
+	conn, err := chConn()
+	if err != nil {
+		return 0, err
+	}
+	return truncateClickHouseTable(ctx, conn, tableName)
+}
+
+func (s *clickhouseLogStore) chMaterializeTableTTL(ctx context.Context, tableName, timeColumn string, ttlDays int) (int64, error) {
+	if err := s.ensureWritable(ctx); err != nil {
+		return 0, err
+	}
+	conn, err := chConn()
+	if err != nil {
+		return 0, err
+	}
+	cutoff := tableTTLCutoff(ttlDays, time.Now())
+	return materializeExpiredByTableTTL(
+		ctx,
+		conn,
+		tableName,
+		ttlDays,
+		fmt.Sprintf("SELECT count() FROM %s WHERE %s < ?", tableName, timeColumn),
+		[]any{cutoff},
+	)
 }

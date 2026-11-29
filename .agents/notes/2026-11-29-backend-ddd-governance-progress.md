@@ -185,6 +185,38 @@
 
 涉及路径：`internal/repository/logstore`、`internal/infra/persistence/batchwriter`、`internal/model/analytics`、`internal/apps/openflare/logwriter`
 
+### 发现的问题
+
+1. **PostgreSQL/SQLite 存储单文件膨胀与双端结构失衡（Architectural Erosion / Shotgun Surgery）**
+   - `internal/repository/logstore/postgres_store.go` 达到 1,940 行，将连接状态与冻结检查、节点访问日志读写与聚合统计、PG 月度分区清理、节点可观测数据读写与小时级聚合、用户访问日志存储及全部模型双向转换混于一体，而 ClickHouse 侧已按域拆分为 `ch_node_access_log*.go`、`ch_node_observability*.go`、`ch_user_access_log*.go` 等文件。
+   - `userAccessLogGormStore.GetBrowserDistribution` 直接调用挂在 `*gormLogStore` 上的 `userAgentGroupCount`，方法归属错位。
+2. **表名、TTL 常量、配置读取与批写逻辑多点重复（Change Coupling / Accidental Complexity）**
+   - `analyticsmodel` 实体已实现 `TableName()`，但 `node_observability_filter.go` 与 `ch_node_access_log_filter.go` 又重复定义 `ch*TableName()` 包装函数并混在 filter 文件中。
+   - `ch_node_observability_delete.go` 中 `DeletePingRecordsBefore` 借用 `chTableTTLDaysNodeMetricSnapshots` 常量，且与其余观测表的 `chMaterializeObsTTL` 逻辑重复；`cleanup.go` 中 `retentionDaysForDatabase` 与 `metricRetentionDays` 重复实现“读取正整数天数配置 + 校验 + 日志 + 回退默认值”。
+   - `ch_node_access_log_writer.go` 重复实现 `chBatchInsert` 的 `PrepareBatch/Append/Send` 逻辑；`postgres_store.go` 中多个 `BatchInsert*` 与 `DeleteAll*`/`Delete*Before` 未复用统一泛型 helper，PG 与 CH 的异步写入入口（`InsertBatch`、`InsertMetricSnapshot` 等 5 个入口）也存在重复的“冻结检查 + 转换 + hook 入队”模板代码。
+   - `internal/apps/openflare/logwriter/writer.go` 存在 5 个结构相同的 `flush*` 包装函数与 3 个结构相同的 `Queue*` 包装函数。
+3. **无效测试项（Test Audit）**
+   - `internal/repository/logstore/ch_maintenance_test.go` 中的 `TestCleanupModeConstants` 与 `TestTableTTLDaysMatchDDL` 仅断言本地 Go 常量等于硬编码字面量，并未校验真实 ClickHouse DDL 中的 `TTL` 定义，无法防范 DDL 与代码常量漂移。
+
+### 修复与治理措施
+
+1. **拆分 PG/SQLite 存储巨型单文件并修正归属 (`internal/repository/logstore`)**
+   - 移除 1,940 行的 `postgres_store.go`，按域拆分为 `gorm_store.go`（公共基础与泛型 CRUD/迁移 helper）、`node_access_log_common.go`、`gorm_node_access_log.go`、`gorm_node_access_log_filter.go`、`gorm_node_access_log_stats.go`、`gorm_node_observability.go`、`gorm_node_observability_mappers.go` 与 `gorm_user_access_log.go`。
+   - `userAccessLogGormStore.GetBrowserDistribution` 直接内聚至 `*userAccessLogGormStore`，不再错位挂载在 `*gormLogStore` 上；`BatchInsert`/`DeleteAll`/`ListForMigration` 复用 `batchInsertAnalyticsRows`/`gormDeleteAll`/`gormListForMigration`。
+2. **统一双端过滤、批写、TTL 清理与入队/Flush 模板 (`logstore`、`logwriter`)**
+   - 在 `node_access_log_common.go` 提取 `buildNodeAccessLogFilterWithDialect`、`normalizeSortDirection`、`enqueueNodeAccessLogs` 与 `enqueueObservability`，由 PG/SQLite 与 ClickHouse 共用；删除 `node_observability_filter.go` 与 `ch_node_access_log_filter.go` 中冗余的 `ch*TableName()` 包装函数，统一改用 `analyticsmodel.<Entity>{}.TableName()` 与 `chTable*` 常量。
+   - 在 `clickhouse_store.go` 合并 `chConnErr` 至 `chConn` 并共享 `chBatchInsert`；在 `ch_maintenance.go` 补充 `chTableTTLDaysNodePingRecords = 30`、删除未使用的 `chCleanupMode*`/`chCleanupOutcome` 字段，抽取出 `chTruncateTable` 与 `chMaterializeTableTTL`，修复 `DeletePingRecordsBefore` 误借用 `NodeMetricSnapshots` 常量与 `captured_at` 语义隐患。
+   - 在 `cleanup.go` 提取 `readPositiveDaysConfig` 合并 `retentionDaysForDatabase` 与 `metricRetentionDays`；在 `internal/apps/openflare/logwriter/writer.go` 提取 `newActiveStoreFlusher` 与 `tryEnqueue` 消除 5 处 `flush*` 与 3 处 `Queue*` 重复包装。
+3. **清理无效测试并补充契约校验**
+   - 删除 `ch_maintenance_test.go` 中的 `TestCleanupModeConstants`，将 `TestTableTTLDaysMatchDDL` 升级为解析 `internal/infra/persistence/migrator/goose/clickhouse/*.sql` 真实 DDL `TTL ... INTERVAL N DAY` 与 Go 常量交叉校验，并新增 `TestCHDeleteObservabilityTTLTargetsCorrectTableAndColumn`。
+   - 在 `internal/model/analytics/user_agent_test.go` 补充 `TestParseOSName` 与 `TestParseDeviceType`。
+
+### 验证结果
+
+- `go test ./internal/repository/logstore ./internal/infra/persistence/batchwriter ./internal/model/analytics ./internal/apps/openflare/logwriter` 全部通过。
+- `golangci-lint run ./internal/repository/logstore/... ./internal/infra/persistence/batchwriter/... ./internal/model/analytics/... ./internal/apps/openflare/logwriter/...` 0 issues。
+- `go build -o /dev/null ./cmd/server` 与 `tools/lint/update_go_license.sh --check` 通过。
+
 ## M06 异步任务调度与域事件 (`async-task-and-events`)
 
 涉及路径：`internal/infra/task`（含 `scheduler`、`worker`）、`internal/apps/admin/task`、`internal/apps/openflare/tasks`、`internal/listener`

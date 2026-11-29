@@ -77,7 +77,7 @@ func (s *clickhouseLogStore) SiteTraffic(ctx context.Context, query model.OpenFl
 		FROM (
 			SELECT toUInt64(%s) AS site_id, remote_addr, bytes_sent, status_code
 			FROM %s WHERE %s
-		) GROUP BY site_id`, expression, chNodeAccessLogTableName(), clause)
+		) GROUP BY site_id`, expression, analyticsmodel.NodeAccessLog{}.TableName(), clause)
 	result, err := conn.Query(ctx, sql, append(bindingArgs, filterArgs...)...)
 	if err != nil {
 		return nil, err

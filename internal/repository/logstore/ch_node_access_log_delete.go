@@ -7,76 +7,33 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	analyticsmodel "github.com/Rain-kl/Wavelet/internal/model/analytics"
 )
 
 func (s *clickhouseLogStore) DeleteAll(ctx context.Context) (int64, error) {
-	if err := s.ensureWritable(ctx); err != nil {
-		return 0, err
-	}
-	conn, err := chConn()
-	if err != nil {
-		return 0, err
-	}
-	outcome, err := truncateClickHouseTable(ctx, conn, chNodeAccessLogTableName())
-	if err != nil {
-		return 0, err
-	}
-	return outcome.DeletedCount, nil
+	return s.chTruncateTable(ctx, analyticsmodel.NodeAccessLog{}.TableName())
 }
 
 func (s *clickhouseLogStore) DeleteBefore(ctx context.Context, _ time.Time) (int64, error) {
-	if err := s.ensureWritable(ctx); err != nil {
-		return 0, err
-	}
-	outcome, err := materializeNodeAccessLogsTTL(ctx)
-	if err != nil {
-		return 0, err
-	}
-	return outcome.EligibleCount, nil
-}
-
-func materializeNodeAccessLogsTTL(ctx context.Context) (chCleanupOutcome, error) {
-	conn, err := chConn()
-	if err != nil {
-		return chCleanupOutcome{}, err
-	}
-	tableName := chNodeAccessLogTableName()
-	ttlDays := chTableTTLDaysNodeAccessLogs
-	cutoff := tableTTLCutoff(ttlDays, time.Now())
-	return materializeExpiredByTableTTL(
-		ctx,
-		conn,
-		tableName,
-		ttlDays,
-		fmt.Sprintf("SELECT count() FROM %s WHERE logged_at < ?", tableName),
-		[]any{cutoff},
-	)
+	return s.chMaterializeTableTTL(ctx, analyticsmodel.NodeAccessLog{}.TableName(), "logged_at", chTableTTLDaysNodeAccessLogs)
 }
 
 func (s *clickhouseLogStore) DeleteByNodeBefore(ctx context.Context, nodeID string, _ time.Time) (int64, error) {
 	if err := s.ensureWritable(ctx); err != nil {
 		return 0, err
 	}
-	outcome, err := materializeNodeAccessLogsTTLByNode(ctx, nodeID)
+	conn, err := chConn()
 	if err != nil {
 		return 0, err
 	}
-	return outcome.EligibleCount, nil
-}
-
-func materializeNodeAccessLogsTTLByNode(ctx context.Context, nodeID string) (chCleanupOutcome, error) {
-	conn, err := chConn()
-	if err != nil {
-		return chCleanupOutcome{}, err
-	}
-	tableName := chNodeAccessLogTableName()
-	ttlDays := chTableTTLDaysNodeAccessLogs
-	cutoff := tableTTLCutoff(ttlDays, time.Now())
+	tableName := analyticsmodel.NodeAccessLog{}.TableName()
+	cutoff := tableTTLCutoff(chTableTTLDaysNodeAccessLogs, time.Now())
 	return materializeExpiredByTableTTL(
 		ctx,
 		conn,
 		tableName,
-		ttlDays,
+		chTableTTLDaysNodeAccessLogs,
 		fmt.Sprintf("SELECT count() FROM %s WHERE node_id = ? AND logged_at < ?", tableName),
 		[]any{nodeID, cutoff},
 	)

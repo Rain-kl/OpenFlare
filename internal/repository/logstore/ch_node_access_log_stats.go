@@ -38,7 +38,7 @@ SELECT
 FROM %s
 WHERE %s
 GROUP BY bucket_epoch
-ORDER BY %s`, bucketExpr, chNodeAccessLogTableName(), clause, chNodeAccessLogBucketOrderClause(filter.SortBy, filter.SortOrder))
+ORDER BY %s`, bucketExpr, analyticsmodel.NodeAccessLog{}.TableName(), clause, chNodeAccessLogBucketOrderClause(filter.SortBy, filter.SortOrder))
 	if filter.PageSize > 0 {
 		if filter.Page < 0 {
 			filter.Page = 0
@@ -92,7 +92,7 @@ SELECT count() FROM (
 	FROM %s
 	WHERE %s
 	GROUP BY %s
-)`, chNodeAccessLogTableName(), clause, bucketExpr)
+)`, analyticsmodel.NodeAccessLog{}.TableName(), clause, bucketExpr)
 	var totalBuckets uint64
 	if err := conn.QueryRow(ctx, sql, args...).Scan(&totalBuckets); err != nil {
 		return 0, fmt.Errorf("count bucket aggregates node access logs: %w", err)
@@ -113,7 +113,7 @@ SELECT
 	trim(%s) AS value
 FROM %s
 WHERE %s AND trim(%s) != ''
-GROUP BY bucket_epoch, trim(%s)`, bucketExpr, column, chNodeAccessLogTableName(), clause, column, column)
+GROUP BY bucket_epoch, trim(%s)`, bucketExpr, column, analyticsmodel.NodeAccessLog{}.TableName(), clause, column, column)
 	rows, err := conn.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, fmt.Errorf("bucket dimensions node access logs: %w", err)
@@ -159,7 +159,7 @@ SELECT
 	max(%s) AS last_seen_epoch
 FROM %s
 WHERE %s AND remote_addr != ''
-GROUP BY remote_addr`, lastSeenExpr, chNodeAccessLogTableName(), queryClause)
+GROUP BY remote_addr`, lastSeenExpr, analyticsmodel.NodeAccessLog{}.TableName(), queryClause)
 	rows, err := conn.Query(ctx, sql, queryArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("ip aggregates node access logs: %w", err)
@@ -197,7 +197,7 @@ func (s *clickhouseLogStore) IPSummaries(ctx context.Context, query model.OpenFl
 	clause, args := buildCHNodeAccessLogFilterClause(filter)
 	lastSeenExpr := chNodeAccessLogEpochExpr()
 	queryArgs := append([]any{}, args...)
-	tableName := chNodeAccessLogTableName()
+	tableName := analyticsmodel.NodeAccessLog{}.TableName()
 	// Outer query allows ORDER BY success_ratio without repeating countIf.
 	innerSQL := fmt.Sprintf(`
 SELECT
@@ -283,7 +283,7 @@ SELECT count() FROM (
 	FROM %s
 	WHERE %s AND remote_addr != ''
 	GROUP BY remote_addr
-)`, chNodeAccessLogTableName(), clause)
+)`, analyticsmodel.NodeAccessLog{}.TableName(), clause)
 	var totalIPs uint64
 	if err := conn.QueryRow(ctx, sql, args...).Scan(&totalIPs); err != nil {
 		return 0, fmt.Errorf("count ip summary node access logs: %w", err)
@@ -311,7 +311,7 @@ SELECT
 	max(%s) AS last_seen_epoch
 FROM %s
 WHERE %s AND remote_addr != ''
-GROUP BY remote_addr`, hostIsIPExpr, lastSeenExpr, chNodeAccessLogTableName(), clause)
+GROUP BY remote_addr`, hostIsIPExpr, lastSeenExpr, analyticsmodel.NodeAccessLog{}.TableName(), clause)
 	rows, err := conn.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, fmt.Errorf("ip aggregates for waf node access logs: %w", err)
@@ -373,7 +373,7 @@ SELECT
 	count() AS status_count
 FROM %s
 WHERE %s AND remote_addr != ''
-GROUP BY remote_addr, status_code`, chNodeAccessLogTableName(), clause)
+GROUP BY remote_addr, status_code`, analyticsmodel.NodeAccessLog{}.TableName(), clause)
 	rows, err := conn.Query(ctx, sql, args...)
 	if err != nil {
 		return fmt.Errorf("waf ip status code counts: %w", err)
@@ -415,7 +415,7 @@ SELECT
 FROM %s
 WHERE %s
 GROUP BY bucket_epoch
-ORDER BY bucket_epoch ASC`, bucketExpr, chNodeAccessLogTableName(), clause)
+ORDER BY bucket_epoch ASC`, bucketExpr, analyticsmodel.NodeAccessLog{}.TableName(), clause)
 	rows, err := conn.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, fmt.Errorf("ip trend node access logs: %w", err)

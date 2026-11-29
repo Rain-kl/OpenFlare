@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	analyticsmodel "github.com/Rain-kl/Wavelet/internal/model/analytics"
 	"gorm.io/gorm"
 )
 
@@ -39,14 +40,15 @@ func (s *gormLogStore) DropExpiredPartitions(ctx context.Context, cutoff time.Ti
 	if err := s.ensureWritable(ctx); err != nil {
 		return err
 	}
-	names, err := listPartitionNames(ctx, s.db, "of_node_access_logs")
+	table := analyticsmodel.NodeAccessLog{}.TableName()
+	names, err := listPartitionNames(ctx, s.db, table)
 	if err != nil {
 		return err
 	}
 	cu := cutoff.UTC()
 	cutoffMonth := time.Date(cu.Year(), cu.Month(), 1, 0, 0, 0, 0, time.UTC)
 	for _, name := range names {
-		month, ok := partitionNameMonth("of_node_access_logs", name)
+		month, ok := partitionNameMonth(table, name)
 		if !ok || !month.Before(cutoffMonth) {
 			continue // 非法命名或当月/未来月分区，必须保留
 		}

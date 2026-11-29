@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	analyticsmodel "github.com/Rain-kl/Wavelet/internal/model/analytics"
 	"github.com/Rain-kl/Wavelet/pkg/util"
 )
@@ -17,59 +18,30 @@ const userAccessLogFilterClauseCapacity = 4
 
 // BatchInsert 是 batchwriter flush 目标：CH 原生批量写入；冻结期拒绝写入，空批次直接返回。
 func (s *clickhouseUserAccessLogStore) BatchInsert(ctx context.Context, logs []analyticsmodel.UserAccessLog) error {
-	if len(logs) == 0 {
-		return nil
-	}
-	if err := s.ensureWritable(ctx); err != nil {
-		return err
-	}
-	conn, err := chConn()
-	if err != nil {
-		return err
-	}
-
-	batch, err := conn.PrepareBatch(ctx, analyticsmodel.UserAccessLog{}.BatchInsertSQL())
-	if err != nil {
-		return fmt.Errorf("prepare clickhouse batch: %w", err)
-	}
-
-	for _, logItem := range logs {
-		if err := batch.Append(
-			logItem.ID,
-			logItem.UserID,
-			logItem.Path,
-			logItem.Method,
-			logItem.IP,
-			logItem.UserAgent,
-			logItem.Headers,
-			logItem.Status,
-			logItem.Latency,
-			logItem.CreatedAt,
-		); err != nil {
-			return fmt.Errorf("append access log to batch: %w", err)
+	return chBatchInsert(ctx, s.clickhouseLogStore, analyticsmodel.UserAccessLog{}.BatchInsertSQL(), len(logs), func(batch driver.Batch, _ time.Time) error {
+		for _, logItem := range logs {
+			if err := batch.Append(
+				logItem.ID,
+				logItem.UserID,
+				logItem.Path,
+				logItem.Method,
+				logItem.IP,
+				logItem.UserAgent,
+				logItem.Headers,
+				logItem.Status,
+				logItem.Latency,
+				logItem.CreatedAt,
+			); err != nil {
+				return fmt.Errorf("append access log to batch: %w", err)
+			}
 		}
-	}
-
-	if err := batch.Send(); err != nil {
-		return fmt.Errorf("send clickhouse batch: %w", err)
-	}
-	return nil
+		return nil
+	})
 }
 
 // DeleteAll 清空全部用户访问日志（TRUNCATE 语义，迁移「覆盖目标库已有日志」幂等前提用）。
 func (s *clickhouseUserAccessLogStore) DeleteAll(ctx context.Context) (int64, error) {
-	if err := s.ensureWritable(ctx); err != nil {
-		return 0, err
-	}
-	conn, err := chConn()
-	if err != nil {
-		return 0, err
-	}
-	outcome, err := truncateClickHouseTable(ctx, conn, analyticsmodel.UserAccessLog{}.TableName())
-	if err != nil {
-		return 0, err
-	}
-	return outcome.DeletedCount, nil
+	return s.chTruncateTable(ctx, analyticsmodel.UserAccessLog{}.TableName())
 }
 
 func (s *clickhouseUserAccessLogStore) Count(ctx context.Context, filter analyticsmodel.AccessLogFilter) (uint64, error) {
@@ -110,13 +82,8 @@ func (s *clickhouseUserAccessLogStore) List(ctx context.Context, filter analytic
 		return []analyticsmodel.UserAccessLog{}, 0, nil
 	}
 
-	if page < 1 {
-		page = 1
-	}
-	if pageSize < 1 {
-		pageSize = 20
-	}
-	offset := (page - 1) * pageSize
+	pageSize = limitOr(pageSize, defaultPageSize)
+	offset := offsetOf(page, pageSize)
 
 	listSQL := fmt.Sprintf(`
 SELECT id, user_id, path, method, ip, user_agent, headers, status, latency, created_at
