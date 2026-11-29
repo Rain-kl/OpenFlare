@@ -1,7 +1,6 @@
 'use client';
 
 import { useTranslations } from 'next-intl';
-
 import { useMemo } from 'react';
 import type { EChartsOption } from 'echarts';
 import ReactECharts from 'echarts-for-react';
@@ -9,7 +8,7 @@ import ReactECharts from 'echarts-for-react';
 import { cn } from '@/lib/utils';
 import { calculateNiceAxisMax, formatCompactNumber } from '@/lib/utils/metrics';
 
-import { resolveChartColor } from './chart-theme';
+import { resolveChartColor, useChartThemePalette } from './chart-theme';
 
 type TrendChartSeries = {
   label: string;
@@ -42,6 +41,15 @@ type TooltipParam = {
 
 const defaultFormatter = (value: number) => formatCompactNumber(value);
 
+function escapeHtml(raw: string): string {
+  return raw
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
 function resolveSummaryValue(values: number[], scope: TrendChartSummaryScope) {
   if (values.length === 0) {
     return 0;
@@ -67,6 +75,8 @@ export function TrendChart({
   compactSummary = false,
 }: TrendChartProps) {
   const t = useTranslations('dataComponents');
+  const palette = useChartThemePalette();
+
   const option = useMemo<EChartsOption>(() => {
     const axisFormatter = yAxisValueFormatter ?? defaultFormatter;
     const maxValue = calculateNiceAxisMax(
@@ -85,10 +95,11 @@ export function TrendChart({
       },
       tooltip: {
         trigger: 'axis',
-        backgroundColor: 'rgba(15, 23, 42, 0.92)',
-        borderWidth: 0,
+        backgroundColor: palette.popover,
+        borderColor: palette.border,
+        borderWidth: 1,
         textStyle: {
-          color: '#e2e8f0',
+          color: palette.popoverForeground,
           fontSize: 12,
         },
         formatter: (params: unknown) => {
@@ -97,7 +108,7 @@ export function TrendChart({
             return '';
           }
 
-          const header = items[0]?.axisValueLabel ?? '';
+          const header = escapeHtml(items[0]?.axisValueLabel ?? '');
           const rows = items.map((item) => {
             const matchedSeries = series.find(
               (seriesItem) => seriesItem.label === item.seriesName,
@@ -111,12 +122,18 @@ export function TrendChart({
               : item.value;
             const numericValue =
               typeof rawValue === 'number' ? rawValue : Number(rawValue ?? 0);
+            const dotColor = escapeHtml(item.color ?? palette.mutedForeground);
+            const seriesLabel = escapeHtml(item.seriesName ?? '');
+            const formatted =
+              rawValue == null || !Number.isFinite(numericValue)
+                ? '—'
+                : escapeHtml(formatter(numericValue));
 
             return [
               '<span style="display:inline-flex;align-items:center;gap:8px;">',
-              `<span style="display:inline-block;width:8px;height:8px;border-radius:9999px;background:${item.color ?? '#94a3b8'};"></span>`,
-              `<span>${item.seriesName ?? ''}</span>`,
-              `<strong style="margin-left:8px;">${rawValue == null || !Number.isFinite(numericValue) ? '—' : formatter(numericValue)}</strong>`,
+              `<span style="display:inline-block;width:8px;height:8px;border-radius:9999px;background:${dotColor};"></span>`,
+              `<span>${seriesLabel}</span>`,
+              `<strong style="margin-left:8px;">${formatted}</strong>`,
               '</span>',
             ].join('');
           });
@@ -133,14 +150,14 @@ export function TrendChart({
         data: labels,
         axisLine: {
           lineStyle: {
-            color: 'rgba(148, 163, 184, 0.24)',
+            color: palette.border,
           },
         },
         axisTick: {
           show: false,
         },
         axisLabel: {
-          color: '#94a3b8',
+          color: palette.mutedForeground,
           margin: 14,
         },
       },
@@ -150,18 +167,18 @@ export function TrendChart({
         max: maxValue,
         splitNumber: 4,
         axisLabel: {
-          color: '#94a3b8',
+          color: palette.mutedForeground,
           formatter: (value: number) => axisFormatter(value),
         },
         splitLine: {
           lineStyle: {
-            color: 'rgba(148, 163, 184, 0.16)',
+            color: palette.border,
             type: 'dashed',
           },
         },
       },
       series: series.map((item) => {
-        const strokeColor = resolveChartColor(item.color, '#4f46e5');
+        const strokeColor = resolveChartColor(item.color, palette.primary);
         const areaColor = item.fillColor
           ? resolveChartColor(item.fillColor, `${strokeColor}33`)
           : `${strokeColor}33`;
@@ -193,13 +210,13 @@ export function TrendChart({
         };
       }),
     };
-  }, [labels, series, yAxisValueFormatter]);
+  }, [labels, palette, series, yAxisValueFormatter]);
 
   if (labels.length === 0 || series.length === 0) {
     return (
       <div
         className={cn(
-          'mt-auto flex items-center justify-center rounded-3xl border border-dashed bg-muted/30 text-sm text-muted-foreground',
+          'mt-auto flex items-center justify-center rounded-xl border border-dashed bg-muted/20 text-sm text-muted-foreground',
           compactSummary ? 'box-content py-4' : 'h-[220px]',
         )}
         style={compactSummary ? { height } : undefined}
@@ -237,7 +254,7 @@ export function TrendChart({
                 className={cn(
                   compactSummary
                     ? 'min-w-0'
-                    : 'min-w-[140px] rounded-2xl border bg-card px-4 py-3',
+                    : 'min-w-[140px] rounded-xl border border-dashed bg-card px-4 py-3',
                 )}
               >
                 <div className='flex items-center gap-2'>
@@ -270,14 +287,7 @@ export function TrendChart({
         </div>
       ) : null}
 
-      <div
-        className={cn(
-          'mt-auto overflow-hidden rounded-[28px] border p-4',
-          compactSummary
-            ? 'border-dashed'
-            : 'bg-linear-to-b from-white/3 to-transparent dark:from-white/3',
-        )}
-      >
+      <div className='mt-auto overflow-hidden rounded-xl border border-dashed p-4'>
         <ReactECharts
           option={option}
           notMerge

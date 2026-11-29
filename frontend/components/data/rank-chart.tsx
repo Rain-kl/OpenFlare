@@ -58,7 +58,7 @@ export function RankChart({
   return (
     <div
       className={cn(
-        'h-[320px] space-y-0.5 overflow-y-auto pr-1 hide-scrollbar',
+        'flex h-[320px] flex-col gap-0.5 overflow-y-auto pr-1 hide-scrollbar',
         className,
       )}
     >

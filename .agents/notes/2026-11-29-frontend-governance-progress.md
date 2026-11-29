@@ -1,0 +1,153 @@
+# OpenFlare 前端代码结构与组件库治理进度文档
+
+范围：仅覆盖 OpenFlare 前端（`frontend/`），不包含 Go 后端、`edge/`、`dns/`、`tunnel/` 等其他目录。
+
+目标：
+1. 建立并统一项目组件库与前端设计语言，将分散在业务代码中的组件实现抽取沉淀到组件库，后续调整直接修改组件库即可。
+2. 围绕 **霰弹式修改（Shotgun Surgery）**、**变更耦合（Change Coupling）** 与 **架构腐化（Architectural Erosion）** 开展分模块治理，按需调整目录结构并简化冗余逻辑。
+3. 治理测试体系：检查测试覆盖面，移除脆弱或无意义的测试项（如断言配置项个数、静态文案字面量等），补全核心交互与接口契约测试。
+
+## 目录
+
+1. [F01 基础组件库与样式体系 (`ui-component-library`)](#f01-基础组件库与样式体系-ui-component-library)
+2. [F02 应用壳层、导航与布局 (`app-shell-and-navigation`)](#f02-应用壳层导航与布局-app-shell-and-navigation)
+3. [F03 全局 Providers、上下文与 Hooks (`providers-contexts-hooks`)](#f03-全局-providers上下文与-hooks-providers-contexts-hooks)
+4. [F04 主题系统与动态外观 (`theme-system`)](#f04-主题系统与动态外观-theme-system)
+5. [F05 国际化与运行时文案契约 (`i18n-and-messages`)](#f05-国际化与运行时文案契约-i18n-and-messages)
+6. [F06 API 客户端与基础 Service 架构 (`api-client-and-services`)](#f06-api-客户端与基础-service-架构-api-client-and-services)
+7. [F07 认证、注册与自动化授权 (`auth-and-automation`)](#f07-认证注册与自动化授权-auth-and-automation)
+8. [F08 首页、公开文档与营销展示 (`home-and-docs`)](#f08-首页公开文档与营销展示-home-and-docs)
+9. [F09 个人设置与通知偏好 (`user-settings-and-notifications`)](#f09-个人设置与通知偏好-user-settings-and-notifications)
+10. [F10 管理后台：系统设置、用户与模板 (`admin-system-users-templates`)](#f10-管理后台系统设置用户与模板-admin-system-users-templates)
+11. [F11 管理后台：运维监控、任务、日志与数据库 (`admin-ops-tasks-db-files`)](#f11-管理后台运维监控任务日志与数据库-admin-ops-tasks-db-files)
+12. [F12 运营总览看板 (`dashboard-and-home-overview`)](#f12-运营总览看板-dashboard-and-home-overview)
+13. [F13 站点、代理路由、源站与证书 (`websites-routes-origins-certs`)](#f13-站点代理路由源站与证书-websites-routes-origins-certs)
+14. [F14 安全策略：WAF、攻击防护、IP 组与安全设置 (`waf-attack-protection-security`)](#f14-安全策略waf攻击防护ip-组与安全设置-waf-attack-protection-security)
+15. [F15 性能策略、自定义响应与品牌页面 (`performance-responses-and-pages`)](#f15-性能策略自定义响应与品牌页面-performance-responses-and-pages)
+16. [F16 边缘节点、隧道与实时运维 (`nodes-and-tunnels`)](#f16-边缘节点隧道与实时运维-nodes-and-tunnels)
+17. [F17 DNS、SmartDNS、Cloudflare 与网络诊断工具 (`dns-cloudflare-and-network-tools`)](#f17-dnssmartdnscloudflare-与网络诊断工具-dns-cloudflare-and-network-tools)
+18. [F18 日志审计：访问日志、攻击日志与配置下发日志 (`audit-and-traffic-logs`)](#f18-日志审计访问日志攻击日志与配置下发日志-audit-and-traffic-logs)
+19. [F19 测试基建与质量门禁 (`frontend-test-infrastructure`)](#f19-测试基建与质量门禁-frontend-test-infrastructure)
+
+---
+
+## F01 基础组件库与样式体系 (`ui-component-library`)
+
+涉及路径：`frontend/components/ui`、`frontend/components/animate-ui`、`frontend/components/common`、`frontend/components/data`、`frontend/app/globals.css`、`frontend/components.json`、`frontend/lib/utils.ts`
+
+### 发现的问题
+
+1. **缺少统一的项目组件库层，导致全站霰弹式修改（Shotgun Surgery）**
+   - `frontend/components/ui/` 仅提供底层 shadcn 原语，缺少项目级复合组件库（如 `PageContainer`、`PageHeader`、`SectionCard`、`StatusBadge`、`SearchInput`、`EmptyState`、`ConfirmDialog`、`DataTableFrame`、`KeyValueGrid`），导致各业务页直接手写大量内联布局与样式（如标题区 `flex items-center gap-2` + `size-5 text-primary` + `h1`、虚线表格容器、带圆点状态 Badge、搜索框图标定位、AlertDialog 删除确认模板等）。
+   - `frontend/components/common/` 职责混杂：将通用 UI 组件（`list-actions.tsx`、`file-image-preview.tsx`、`language-switcher.tsx`）与业务页面模块（`docs/`、`home/`、`settings/`、`user/`、`general/`、`brand/`）混放在一起，且缺少统一导出入口（`components/common/index.ts`）。
+2. **设计语言与 Token 契约未在原语层收敛（Architectural Erosion）**
+   - `button.tsx` 的 `outline` 变体携带 `shadow-xs`，且缺少 `dashed` 扁平虚线变体，迫使大量调用点手动附加 `border-dashed shadow-none`。
+   - `badge.tsx` 缺少语义状态变体（`success`、`warning`、`info`、`neutral`），尽管 `globals.css` 已定义 `--success` / `--warning` 变量，调用方仍硬编码 `bg-emerald-500/10 text-emerald-600`、`bg-blue-500/10 text-blue-600` 等原始 Tailwind 色值。
+   - `table.tsx` 缺少扁平虚线容器变体支持（如 `DataTableFrame`），各页面重复拼接 `border border-dashed shadow-none rounded-lg overflow-hidden bg-background`。
+   - `code-block.tsx` 存在 AI 债务与样式违例：硬编码 `#1e1e1e`/`#0d0d0d` 与 `shadow-sm`，使用 `w-3.5 h-3.5`（应为 `size-3.5`），复制按钮缺少 `type="button"` / `aria-label`，且未捕获剪贴板异常或清理 `setTimeout` 定时器。
+   - `components/data/trend-chart.tsx` 硬编码 tooltip 背景/文字及坐标轴颜色，未消费同目录 `chart-theme.ts` 提供的 `useChartThemePalette()`；`rank-card.tsx` 冗余透传 `border-dashed shadow-none` 且硬编码默认 Hex 色值。
+3. **冗余死代码与工具函数漂移**
+   - `frontend/lib/utils.ts` 残留上游无关模板的死代码 `generateTransactionCacheKey`（全库 0 调用），以及无人调用的 `formatLocalDate`、`encodeBase64`；`formatDateTime` 与 `i18n/format.ts` 功能重叠并硬编码 `Asia/Shanghai` 时区。
+   - `frontend/components/ui/` 存在 7 个零引用的未用组件（`accordion.tsx`、`aurora-background.tsx`、`carousel.tsx`、`context-menu.tsx`、`drawer.tsx`、`pagination.tsx`、`slider.tsx`）；`frontend/components/animate-ui/` 仅 `icons/icon.tsx`、`chevron-left.tsx`、`chevron-right.tsx` 被 `sidebar.tsx` 引用，其余 `components/buttons`、`primitives/buttons`、`primitives/radix`、`primitives/texts` 及 4 个未用图标均为冗余代码。
+4. **组件库测试覆盖缺口**
+   - 仅 `list-actions.tsx`、`calendar.tsx`、`chart-theme.ts` 有测试，项目核心复用组件库与 `lib/utils.ts` 安全工具（如 `safeRedirectTarget`）缺乏统一单元测试。
+
+### 修复与治理措施
+
+1. **沉淀项目组件库 (`frontend/components/common/`)**
+   - 新增统一组件库与导出入口 [index.ts](file:///root/Code/OpenFlare/frontend/components/common/index.ts)：
+     - `page-shell.tsx`：`PageContainer` 与 `PageHeader`，收口全站页面主容器间距与标题行布局（`size-5 text-primary` + `h1.text-2xl`）。
+     - `section-card.tsx`：`SectionCard`，统一虚线扁平分块卡片头/内容/操作区/页脚组合。
+     - `status-badge.tsx`：`StatusBadge`，基于语义 `tone`（`success`/`warning`/`info`/`destructive`/`neutral`）驱动状态标签与脉动圆点，替代各处硬编码颜色类。
+     - `search-input.tsx`：`SearchInput`，统一带搜索图标与一键清除按钮的虚线输入框。
+     - `empty-state.tsx`：`EmptyState`，统一扁平虚线空状态容器。
+     - `confirm-dialog.tsx`：`ConfirmDialog`，封装受控确认弹窗、loading 状态与 `common` i18n 默认按钮文案。
+     - `data-table-frame.tsx`：`DataTableFrame`，收口表格工具栏、虚线边框容器与分页脚区。
+     - `key-value-grid.tsx`：`KeyValueGrid`，统一详情页与抽屉的键值展示网格。
+2. **统一原语与图表样式体系 (`frontend/components/ui`、`frontend/components/data`、`frontend/app/globals.css`)**
+   - 在 `globals.css` 新增 `--info` / `--color-info` 语义令牌，清理无人使用的 `--animate-aurora` 与上游残留 `--animate-redenvelope-*` / `--animate-gold-particle` 动画定义。
+   - 在 `button.tsx` 移除 `outline` 的 `shadow-xs`，新增 `dashed` 扁平虚线变体与 `xs` 尺寸；在 `badge.tsx` 新增 `success`、`warning`、`info`、`neutral` 语义变体。
+   - 重构 `code-block.tsx`：移除硬编码 `#1e1e1e`/`#0d0d0d` 与 `shadow-sm`，改用语义变量与虚线边框；修复 `size-3.5`、`type="button"`、`aria-label`、剪贴板异常兜底与卸载时 `clearTimeout` 清理。
+   - 更新 `components/data/trend-chart.tsx` 与 `rank-card.tsx` / `rank-chart.tsx`：接入 `useChartThemePalette()` 渲染 tooltip/坐标轴颜色，对 tooltip HTML 插值做转义，使用 `var(--primary)` 替代硬编码 `#3b82f6`，清理冗余类与 `space-y-*`。
+3. **清理死代码与统一工具函数 (`frontend/lib/utils.ts`、`components/ui`、`components/animate-ui`)**
+   - 删除 `frontend/lib/utils.ts` 中 0 引用的 `generateTransactionCacheKey`、`formatLocalDate`、`encodeBase64`；`formatDateTime` 改为直接 re-export `@/i18n/format` 以消除重复实现。
+   - 删除 7 个零引用 UI 文件（`accordion.tsx`、`aurora-background.tsx`、`carousel.tsx`、`context-menu.tsx`、`drawer.tsx`、`pagination.tsx`、`slider.tsx`）以及 `components/animate-ui/` 下未被引用的 `components/buttons`、`primitives/buttons`、`primitives/radix`、`primitives/texts` 与 4 个未用图标文件。
+4. **测试治理**
+   - 新增 [ui-kit.test.tsx](file:///root/Code/OpenFlare/frontend/tests/unit/ui-kit.test.tsx) 与 [utils.test.ts](file:///root/Code/OpenFlare/frontend/tests/unit/utils.test.ts)，从公共接口与用户交互边界覆盖组件库各核心组件及 `safeRedirectTarget` 安全校验。
+
+### 验证结果
+
+- `pnpm vitest run tests/unit/ui-kit.test.tsx tests/unit/utils.test.ts tests/unit/list-actions.test.tsx components/ui/calendar.test.tsx tests/openflare/chart-theme.test.ts`：5 个测试文件、16 个测试用例全部通过。
+- `pnpm exec tsc --noEmit` 与受影响文件 `eslint` / `biome format` 检查通过。
+
+## F02 应用壳层、导航与布局 (`app-shell-and-navigation`)
+
+涉及路径：`frontend/app/layout.tsx`、`frontend/app/(main)/layout.tsx`、`frontend/app/(main)/page.tsx`、`frontend/app/(main)/components/placeholder-page.tsx`、`frontend/components/layout`、`frontend/lib/navigation`、`frontend/lib/utils/search-data.ts`
+
+## F03 全局 Providers、上下文与 Hooks (`providers-contexts-hooks`)
+
+涉及路径：`frontend/components/providers`、`frontend/contexts`、`frontend/hooks`、`frontend/lib/utils/get-strict-context.tsx`、`frontend/lib/utils/error-handling.ts`
+
+## F04 主题系统与动态外观 (`theme-system`)
+
+涉及路径：`frontend/lib/theme`、`frontend/scripts/generate-themes.js`
+
+## F05 国际化与运行时文案契约 (`i18n-and-messages`)
+
+涉及路径：`frontend/i18n`、`frontend/messages`、`frontend/proxy.ts`、`frontend/scripts/check-i18n-keys.mjs`、`frontend/scripts/check-runtime-language.mjs`、`frontend/scripts/merge-i18n-fragments.mjs`、`frontend/scripts/message-contract.mjs`
+
+## F06 API 客户端与基础 Service 架构 (`api-client-and-services`)
+
+涉及路径：`frontend/lib/services/core`、`frontend/lib/services/index.ts`、`frontend/lib/services/config`、`frontend/lib/services/openflare/base.service.ts`、`frontend/lib/services/openflare/index.ts`、`frontend/lib/services/openflare/types.ts`、`frontend/lib/services/openflare/option.service.ts`、`frontend/lib/services/openflare/status.service.ts`
+
+## F07 认证、注册与自动化授权 (`auth-and-automation`)
+
+涉及路径：`frontend/app/(auth)`、`frontend/components/auth`、`frontend/lib/services/auth`、`frontend/lib/services/automation`
+
+## F08 首页、公开文档与营销展示 (`home-and-docs`)
+
+涉及路径：`frontend/app/(docs)`、`frontend/components/home`、`frontend/components/common/docs`、`frontend/components/common/home`、`frontend/components/common/brand`
+
+## F09 个人设置与通知偏好 (`user-settings-and-notifications`)
+
+涉及路径：`frontend/app/(main)/settings`、`frontend/components/common/settings/profile.tsx`、`frontend/components/common/settings/appearance.tsx`、`frontend/components/common/settings/access-token.tsx`、`frontend/components/common/settings/notifications.tsx`、`frontend/components/common/settings/security-tab.tsx`、`frontend/lib/services/user`、`frontend/lib/services/push`
+
+## F10 管理后台：系统设置、用户与模板 (`admin-system-users-templates`)
+
+涉及路径：`frontend/app/(main)/admin/layout.tsx`、`frontend/app/(main)/admin/system`、`frontend/app/(main)/admin/settings`、`frontend/app/(main)/admin/users`、`frontend/app/(main)/admin/push`、`frontend/app/(main)/admin/demo`、`frontend/components/common/settings`、`frontend/components/common/general`、`frontend/lib/services/admin`
+
+## F11 管理后台：运维监控、任务、日志与数据库 (`admin-ops-tasks-db-files`)
+
+涉及路径：`frontend/app/(main)/admin/database`、`frontend/app/(main)/admin/logs`、`frontend/app/(main)/admin/tasks`、`frontend/app/(main)/admin/files`、`frontend/app/(main)/files`、`frontend/components/common/user/file-manager.tsx`、`frontend/components/common/file-image-preview.tsx`、`frontend/lib/services/db-manage`、`frontend/lib/services/upload`、`frontend/lib/task-param-utils.ts`
+
+## F12 运营总览看板 (`dashboard-and-home-overview`)
+
+涉及路径：`frontend/app/(main)/home`、`frontend/app/(main)/components/dashboard`、`frontend/lib/services/openflare/dashboard.service.ts`、`frontend/lib/services/openflare/uptimekuma.service.ts`、`frontend/lib/utils/metrics.ts`、`frontend/lib/utils/system-metrics.ts`
+
+## F13 站点、代理路由、源站与证书 (`websites-routes-origins-certs`)
+
+涉及路径：`frontend/app/(main)/websites`、`frontend/app/(main)/proxy-routes`、`frontend/app/(main)/origins`、`frontend/app/(main)/certificates`、`frontend/lib/services/openflare/zone.service.ts`、`frontend/lib/services/openflare/proxy-route.service.ts`、`frontend/lib/services/openflare/origin.service.ts`、`frontend/lib/services/openflare/tls-certificate.service.ts`
+
+## F14 安全策略：WAF、攻击防护、IP 组与安全设置 (`waf-attack-protection-security`)
+
+涉及路径：`frontend/app/(main)/waf`、`frontend/app/(main)/attack-protection`、`frontend/app/(main)/ip-groups`、`frontend/app/(main)/security-settings`、`frontend/lib/services/openflare/waf.service.ts`、`frontend/lib/services/openflare/attack-types.ts`、`frontend/lib/utils/geo-options.ts`
+
+## F15 性能策略、自定义响应与品牌页面 (`performance-responses-and-pages`)
+
+涉及路径：`frontend/app/(main)/performance`、`frontend/app/(main)/responses`、`frontend/app/(main)/pages`、`frontend/components/common/html-editor-workspace.tsx`、`frontend/lib/openflare`、`frontend/lib/services/openflare/performance`、`frontend/lib/services/openflare/pow`、`frontend/lib/services/openflare/pages.service.ts`、`frontend/scripts/generate-pow-assets.mjs`
+
+## F16 边缘节点、隧道与实时运维 (`nodes-and-tunnels`)
+
+涉及路径：`frontend/app/(main)/nodes`、`frontend/app/(main)/tunnels`、`frontend/lib/services/openflare/node.service.ts`、`frontend/lib/services/openflare/node-tag.service.ts`、`frontend/lib/services/openflare/exec.service.ts`、`frontend/lib/services/openflare/ping.service.ts`、`frontend/lib/services/openflare/tunnel.service.ts`
+
+## F17 DNS、SmartDNS、Cloudflare 与网络诊断工具 (`dns-cloudflare-and-network-tools`)
+
+涉及路径：`frontend/app/(main)/dns`、`frontend/app/(main)/dns-accounts`、`frontend/app/(main)/cloudflare`、`frontend/app/(main)/network-tools`、`frontend/lib/services/openflare/dns-account.service.ts`、`frontend/lib/services/openflare/smartdns.service.ts`、`frontend/lib/services/openflare/cloudflare.service.ts`、`frontend/lib/services/openflare/network-tools.service.ts`
+
+## F18 日志审计：访问日志、攻击日志与配置下发日志 (`audit-and-traffic-logs`)
+
+涉及路径：`frontend/app/(main)/access-logs`、`frontend/app/(main)/attack-logs`、`frontend/app/(main)/apply-logs`、`frontend/lib/services/openflare/access-log.service.ts`、`frontend/lib/services/openflare/apply-log.service.ts`
+
+## F19 测试基建与质量门禁 (`frontend-test-infrastructure`)
+
+涉及路径：`frontend/tests`、`frontend/vitest.config.ts`、`frontend/eslint.config.mjs`、`frontend/biome.json`、`frontend/tsconfig.json`、`frontend/package.json`
