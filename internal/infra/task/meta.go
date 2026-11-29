@@ -110,6 +110,9 @@ func GetTaskMetaByAsynqTask(asynqTask string) *TaskMeta {
 
 // GetRegisteredAsynqTasks 返回所有已注册的 Asynq 任务名称，以便动态注册路由
 func GetRegisteredAsynqTasks() []string {
+	handlerMu.RLock()
+	defer handlerMu.RUnlock()
+
 	keys := make([]string, 0, len(handlerRegistry))
 	for k := range handlerRegistry {
 		keys = append(keys, k)

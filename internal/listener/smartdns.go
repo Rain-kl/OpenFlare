@@ -13,19 +13,14 @@ type SmartDNSSnapshotDirty struct {
 // SmartDNSSnapshotDirtyHandler handles snapshot invalidation notifications.
 type SmartDNSSnapshotDirtyHandler func(ctx context.Context, event SmartDNSSnapshotDirty)
 
-var smartDNSSnapshotDirtyHandlers []SmartDNSSnapshotDirtyHandler
+var smartDNSSnapshotDirtyDispatcher eventDispatcher[SmartDNSSnapshotDirty]
 
 // OnSmartDNSSnapshotDirty registers a listener for SmartDNS snapshot invalidation events.
 func OnSmartDNSSnapshotDirty(handler SmartDNSSnapshotDirtyHandler) {
-	if handler == nil {
-		return
-	}
-	smartDNSSnapshotDirtyHandlers = append(smartDNSSnapshotDirtyHandlers, handler)
+	smartDNSSnapshotDirtyDispatcher.subscribe(handler)
 }
 
 // EmitSmartDNSSnapshotDirty dispatches a SmartDNS snapshot dirty event to all registered listeners.
 func EmitSmartDNSSnapshotDirty(ctx context.Context, event SmartDNSSnapshotDirty) {
-	for _, handler := range smartDNSSnapshotDirtyHandlers {
-		handler(ctx, event)
-	}
+	smartDNSSnapshotDirtyDispatcher.emit(ctx, event)
 }

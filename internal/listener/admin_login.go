@@ -21,12 +21,12 @@ type AdminLoggedIn struct {
 // AdminLoggedInHandler handles administrator login domain events.
 type AdminLoggedInHandler func(ctx context.Context, event AdminLoggedIn)
 
-var adminLoggedInHandlers []AdminLoggedInHandler
+var adminLoggedInDispatcher eventDispatcher[AdminLoggedIn]
 
 // OnAdminLoggedIn registers a handler for administrator login events.
 // Handlers must be registered during application bootstrap before serving traffic.
 func OnAdminLoggedIn(handler AdminLoggedInHandler) {
-	adminLoggedInHandlers = append(adminLoggedInHandlers, handler)
+	adminLoggedInDispatcher.subscribe(handler)
 }
 
 // EmitAdminLoggedIn dispatches an administrator login event to all registered handlers.
@@ -34,9 +34,5 @@ func EmitAdminLoggedIn(ctx context.Context, user *model.User, ip string) {
 	if user == nil || !user.IsAdmin {
 		return
 	}
-
-	event := AdminLoggedIn{User: user, IP: ip}
-	for _, handler := range adminLoggedInHandlers {
-		handler(ctx, event)
-	}
+	adminLoggedInDispatcher.emit(ctx, AdminLoggedIn{User: user, IP: ip})
 }

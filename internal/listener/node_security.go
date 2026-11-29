@@ -15,19 +15,14 @@ type NodeTokenRevoked struct {
 // NodeTokenRevokedHandler handles node credential revocation events.
 type NodeTokenRevokedHandler func(ctx context.Context, event NodeTokenRevoked)
 
-var nodeTokenRevokedHandlers []NodeTokenRevokedHandler
+var nodeTokenRevokedDispatcher eventDispatcher[NodeTokenRevoked]
 
 // OnNodeTokenRevoked registers a handler for node credential revocation events.
 func OnNodeTokenRevoked(handler NodeTokenRevokedHandler) {
-	if handler == nil {
-		return
-	}
-	nodeTokenRevokedHandlers = append(nodeTokenRevokedHandlers, handler)
+	nodeTokenRevokedDispatcher.subscribe(handler)
 }
 
 // EmitNodeTokenRevoked dispatches a node credential revocation event to all registered handlers.
 func EmitNodeTokenRevoked(ctx context.Context, event NodeTokenRevoked) {
-	for _, handler := range nodeTokenRevokedHandlers {
-		handler(ctx, event)
-	}
+	nodeTokenRevokedDispatcher.emit(ctx, event)
 }

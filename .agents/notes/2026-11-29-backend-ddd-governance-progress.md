@@ -221,6 +221,44 @@
 
 涉及路径：`internal/infra/task`（含 `scheduler`、`worker`）、`internal/apps/admin/task`、`internal/apps/openflare/tasks`、`internal/listener`
 
+### 发现的问题
+
+1. **隐式 `init()` 副作用、并发安全缺口与死抽象 (`internal/infra/task`、`worker`、`scheduler`)**
+   - `internal/infra/task/utils.go` 在 `init()` 中无条件创建全局 `RedisOpt` 与 `AsynqClient`，导致测试导入即实例化客户端且缺少停机关闭钩子；`executor.go` 未对 `AsynqClient == nil` 防御，空客户端直接 panic。
+   - `handlerRegistry` 与 `taskCompletedHandlers` 缺少并发锁保护（`GetRegisteredAsynqTasks` 无锁遍历 map），`OnTaskCompleted` 未过滤 `nil` handler。
+   - `worker/middlewares.go` 仅含空透传 `taskLoggingMiddleware`；`scheduler.GetAsynqClient()`、`scheduler/errs.go`、`errTaskMaxRetryExceeded` 均无外部调用方。
+   - `scheduler.go` 中 `StartScheduler`/`StopScheduler` 混用 `schedulerOnce` 与无锁读取 `quitChan`，存在启停竞态风险且 `StopScheduler` 后无法重新启动。
+2. **任务入队模板重复、Handler 越界与错误泄露 (`internal/infra/task/executor.go`、`internal/apps/admin/task`)**
+   - `executor.go` 中 `DispatchTask` 与 `RetryTask` 重复实现“创建执行记录 → 注入 Trace 入队 → 失败回写 → 追加系统日志”流程，且回写失败用 `_ = repository.UpdateTaskExecution(...)` 静默丢弃错误；`ProcessTask` 与 `completeTaskExecution` 重复解析 `hideSuccessLogHeader`。
+   - `internal/apps/admin/task/routers.go`（464 行）将校验、调度重载、`repository.*` 读写与 HTTP 绑定混写在一起；`CreateSchedule`/`UpdateSchedule` 重复校验 Cron/任务类型/Payload 并重载调度器；`ListTaskExecutions`/`ListSchedules` 向客户端透传底层 `err.Error()` 且返回手写 `gin.H`；`errs.go` 存在 4 个未使用的死错误常量（`InvalidTimeRange`、`UserIDRequired`、`TaskNotFailed`、`TaskMaxRetryExceeded`）。
+3. **域事件分发模板重复与并发竞态 (`internal/listener`、`internal/apps/openflare/tasks`)**
+   - `internal/listener` 下 `admin_login.go`、`node_security.go`、`smartdns.go` 重复实现订阅与分发逻辑，`AdminLoggedIn` 缺少 `nil` handler 防御，三者均缺少并发锁保护与独立测试。
+   - `internal/apps/openflare/tasks/log_db_switch.go` 存在 `copyAccessLogs`/`copyUserAccessLogs`/`copyObsTable` 三套游标复制实现、`minTime`/`maxTime` 及 4 个 `last*ID` 样板函数，`validateSwitch` 硬编码目标库名字符串。
+   - `internal/apps/openflare/tasks/register.go` 中 `UptimeKumaSyncHandler` 在无锁保护下读取 `lastUptimeKumaSyncTime` 存在并发竞态，且静默丢弃 `repository.GetBoolByKey`/`GetIntByKey` 查询错误。
+4. **无效/弱化测试项 (`internal/infra/task/executor_test.go`)**
+   - `TestRegisterAndGetHandler` 含冗余 `_ = testTaskType`；`TestAppendLogWithoutTaskID` 无断言；`TestProcessTaskSuccess` 与 `TestProcessTaskFailure` 注释说明无法调用 `ProcessTask` 而退化为直接调用 mock `Execute`。
+
+### 修复与治理措施
+
+1. **收敛隐式副作用、并发保护与生命周期管理 (`internal/infra/task`、`bootstrap`、`worker`、`scheduler`)**
+   - 移除 `internal/infra/task/utils.go` 中的 `init()` 隐式创建客户端逻辑，新增线程安全的 `EnsureRedisOpt()`、`InitClient()` 与 `CloseClient()`，并在 `internal/platform/bootstrap/bootstrap.go` 的 `Init()` 中显式初始化并通过 `lifecycle.OnShutdown` 释放；`worker.StartWorker()` 与 `scheduler.StartScheduler()` / `ReloadScheduler(ctx)` 改用 `task.EnsureRedisOpt()`。
+   - 为 `handlerRegistry` 与 `taskCompletedHandlers` 补充 `handlerMu`/`completedMu` 读写锁，`OnTaskCompleted` 增加 `nil` 过滤，`ProcessTask` 增加 `t.ResultWriter()` 判空；删除空转发中间件 `worker/middlewares.go`、`scheduler.GetAsynqClient()`、`scheduler/errs.go` 与未使用的 `errTaskMaxRetryExceeded`。
+   - 重构 `scheduler.go` 的 `StartScheduler`/`StopScheduler` 启停锁机制并让 `ReloadScheduler(ctx context.Context)` 透传上下文。
+2. **统一任务入队模板并按 `Handler → logics → repository` 分层治理 (`internal/infra/task/executor.go`、`internal/apps/admin/task`)**
+   - 在 `executor.go` 提取 `enqueueAndTrackExecution` 合并 `DispatchTask` 与 `RetryTask` 的创建记录、Trace 注入入队、失败回写与日志记录流程，新增 `AsynqClient == nil` 防御与失败回写错误日志记录；提取 `hasHideSuccessLogHeader` 避免重复解析 Header。
+   - 将 `internal/apps/admin/task/routers.go` 拆分为 `logics.go`（校验、排程业务与上下文透传重载）+ `routers.go`（薄 HTTP 绑定、复用 `httpx.PositiveUint64Param`、Swagger 注释与结构化 `ListTaskExecutionsResponse`）；消除 `CreateSchedule`/`UpdateSchedule` 重复校验，收敛内部错误仅写日志并返回安全文案，删除 `errs.go` 中 5 个未使用错误常量。
+3. **统一域事件分发器并修复同步任务并发竞态 (`internal/listener`、`internal/apps/openflare/tasks`)**
+   - 在 `internal/listener/dispatcher.go` 抽取泛型并发安全 `eventDispatcher[T]`，统一 `admin_login.go`、`node_security.go`、`smartdns.go` 的订阅与分发逻辑并补全 `nil` handler 保护。
+   - 在 `internal/apps/openflare/tasks/log_db_switch.go` 提取泛型 `copyAnalyticsTable[T]` 与 `pickBoundaryTime`，合并 6 张表游标复制与时间边界比较重复代码并复用目标库常量；在 `register.go` 将 `lastUptimeKumaSyncTime` 检查收拢进 `uptimeKumaSyncMutex` 锁内并显式记录配置读取错误。
+4. **测试治理**
+   - 清理 `executor_test.go` 中的冗余与 mock-only 测试，补充 `TestDispatchTaskRejectsNilAsynqClient` 与 `TestProcessTaskUnregisteredHandlerReturnsError`；新增 `internal/listener/dispatcher_test.go` 与 `internal/infra/task/worker/worker_test.go`。
+
+### 验证结果
+
+- `go test -race ./internal/listener/... ./internal/infra/task/... ./internal/apps/admin/task/... ./internal/apps/openflare/tasks/... ./internal/platform/bootstrap/...` 与跨模块调用方测试（`tls`、`pages`、`node`、`admin/push`、`user`）全部通过。
+- `golangci-lint run ./internal/listener/... ./internal/infra/task/... ./internal/apps/admin/task/... ./internal/apps/openflare/tasks/... ./internal/platform/bootstrap/...` 0 issues。
+- `make swagger`、`go build -o /dev/null ./cmd/server` 与 `tools/lint/update_go_license.sh --check` 通过。
+
 ## M07 身份认证、验证码与认证源 (`auth-and-oauth`)
 
 涉及路径：`internal/apps/oauth`、`internal/apps/cap`、`internal/apps/admin/auth_source`

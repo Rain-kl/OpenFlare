@@ -6,24 +6,32 @@ package task
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
-	"strconv"
-	"strings"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/repository"
-
 	"github.com/Rain-kl/Wavelet/internal/apps/admin"
-	"github.com/Rain-kl/Wavelet/internal/infra/task"
-	"github.com/Rain-kl/Wavelet/internal/infra/task/scheduler"
+	infratask "github.com/Rain-kl/Wavelet/internal/infra/task"
 	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/pkg/logger"
-	"github.com/gin-gonic/gin"
-	"github.com/robfig/cron/v3"
-
+	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/gin-gonic/gin"
 )
+
+func abortTaskAPIError(c *gin.Context, err error) {
+	var apiErr *apiError
+	if errors.As(err, &apiErr) {
+		switch apiErr.status {
+		case http.StatusBadRequest:
+			response.AbortBadRequest(c, apiErr.message)
+		case http.StatusNotFound:
+			response.AbortNotFound(c, apiErr.message)
+		default:
+			response.AbortInternal(c, apiErr.message)
+		}
+		return
+	}
+	response.AbortInternal(c, err.Error())
+}
 
 // ListTaskTypes 获取支持的任务类型列表
 // @Summary 获取支持的任务类型
@@ -31,16 +39,12 @@ import (
 // @Tags admin
 // @Produce json
 // @Security SessionCookie
-// @Success 200 {object} response.Any{data=[]task.TaskMeta} "任务类型列表"
+// @Success 200 {object} response.Any{data=[]infratask.TaskMeta} "任务类型列表"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 403 {object} response.Any "无管理员权限"
 // @Router /api/v1/admin/tasks/types [get]
 func ListTaskTypes(c *gin.Context) {
-	metas := task.GetDispatchableTasks()
-	for index := range metas {
-		metas[index] = localizeTaskMeta(response.Locale(c), metas[index])
-	}
-	c.JSON(http.StatusOK, response.OK(metas))
+	c.JSON(http.StatusOK, response.OK(listLocalizedTaskTypes(response.Locale(c), infratask.GetDispatchableTasks())))
 }
 
 // DispatchTaskRequest 下发任务请求
@@ -73,26 +77,9 @@ func DispatchTask(c *gin.Context) {
 		return
 	}
 
-	meta := getAdminTaskMeta(req.TaskType)
-	if meta == nil {
-		response.AbortBadRequest(c, InvalidTaskType)
-		return
-	}
-
-	var payloadBytes []byte
-	if strings.TrimSpace(req.Payload) != "" {
-		payloadBytes = []byte(req.Payload)
-	}
-
-	validated, err := task.ValidateAndNormalizePayload(meta.AsynqTask, payloadBytes)
+	taskID, err := dispatchAdminTask(c.Request.Context(), req)
 	if err != nil {
-		response.AbortBadRequest(c, err.Error())
-		return
-	}
-
-	taskID, err := task.DispatchTask(c.Request.Context(), req.TaskType, validated, "manual")
-	if err != nil {
-		response.AbortInternal(c, fmt.Sprintf("%s: %v", TaskDispatchFailed, err))
+		abortTaskAPIError(c, err)
 		return
 	}
 
@@ -111,7 +98,7 @@ func DispatchTask(c *gin.Context) {
 // @Param task_types query string false "逗号分隔的精确任务类型列表（IN 筛选，优先于前缀）"
 // @Param page query int false "页码" default(1)
 // @Param page_size query int false "每页条数" default(20)
-// @Success 200 {object} response.Any{data=object} "任务执行记录列表"
+// @Success 200 {object} response.Any{data=ListTaskExecutionsResponse} "任务执行记录列表"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 403 {object} response.Any "无管理员权限"
 // @Router /api/v1/admin/tasks/executions [get]
@@ -122,24 +109,13 @@ func ListTaskExecutions(c *gin.Context) {
 		return
 	}
 
-	if req.TaskType != "" {
-		if meta := task.GetTaskMeta(req.TaskType); meta != nil {
-			req.TaskType = meta.AsynqTask
-		}
-	}
-
-	executions, total, err := repository.ListTaskExecutions(c.Request.Context(), req)
+	res, err := listAdminTaskExecutions(c.Request.Context(), response.Locale(c), req)
 	if err != nil {
-		response.AbortInternal(c, err.Error())
+		abortTaskAPIError(c, err)
 		return
 	}
 
-	c.JSON(http.StatusOK, response.OK(gin.H{
-		"items":     localizeTaskExecutions(response.Locale(c), executions),
-		"total":     total,
-		"page":      req.Page,
-		"page_size": req.PageSize,
-	}))
+	c.JSON(http.StatusOK, response.OK(res))
 }
 
 // GetTaskExecution 查询单条任务执行详情
@@ -156,20 +132,18 @@ func ListTaskExecutions(c *gin.Context) {
 // @Failure 404 {object} response.Any "记录不存在"
 // @Router /api/v1/admin/tasks/executions/{id} [get]
 func GetTaskExecution(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		response.AbortBadRequest(c, admin.InvalidTaskExecutionID)
+	id, ok := httpx.PositiveUint64Param(c, "id", admin.InvalidTaskExecutionID)
+	if !ok {
 		return
 	}
 
-	execution, err := repository.GetTaskExecutionByID(c.Request.Context(), id)
+	execution, err := getAdminTaskExecution(c.Request.Context(), response.Locale(c), id)
 	if err != nil {
-		response.AbortNotFound(c, TaskNotFound)
+		abortTaskAPIError(c, err)
 		return
 	}
 
-	localized := localizeTaskExecution(response.Locale(c), *execution)
-	c.JSON(http.StatusOK, response.OK(localized))
+	c.JSON(http.StatusOK, response.OK(execution))
 }
 
 // RetryTask 重试失败的任务
@@ -187,24 +161,14 @@ func GetTaskExecution(c *gin.Context) {
 // @Failure 500 {object} response.Any "重试失败"
 // @Router /api/v1/admin/tasks/executions/{id}/retry [post]
 func RetryTask(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		response.AbortBadRequest(c, admin.InvalidTaskExecutionID)
+	id, ok := httpx.PositiveUint64Param(c, "id", admin.InvalidTaskExecutionID)
+	if !ok {
 		return
 	}
 
-	newTaskID, err := task.RetryTask(c.Request.Context(), id)
+	newTaskID, err := retryAdminTask(c.Request.Context(), id)
 	if err != nil {
-		errMsg := err.Error()
-		var retryErr *task.RetryError
-		switch {
-		case errors.As(err, &retryErr) && retryErr.NotFound:
-			response.AbortNotFound(c, errMsg)
-		case retryErr != nil:
-			response.AbortBadRequest(c, errMsg)
-		default:
-			response.AbortInternal(c, fmt.Sprintf("%s: %v", TaskRetryFailed, err))
-		}
+		abortTaskAPIError(c, err)
 		return
 	}
 
@@ -222,21 +186,12 @@ func RetryTask(c *gin.Context) {
 // @Failure 403 {object} response.Any "无管理员权限"
 // @Router /api/v1/admin/tasks/schedules [get]
 func ListSchedules(c *gin.Context) {
-	schedules, err := repository.ListSchedules(c.Request.Context())
+	schedules, err := listAdminSchedules(c.Request.Context(), response.Locale(c))
 	if err != nil {
-		response.AbortInternal(c, err.Error())
+		abortTaskAPIError(c, err)
 		return
 	}
-	visible := make([]model.Schedule, 0, len(schedules))
-	for _, schedule := range schedules {
-		meta := task.GetTaskMeta(schedule.TaskType)
-		if meta != nil && meta.InternalOnly {
-			continue
-		}
-		schedule.Name = localizeScheduleName(response.Locale(c), schedule.Name, meta)
-		visible = append(visible, schedule)
-	}
-	c.JSON(http.StatusOK, response.OK(visible))
+	c.JSON(http.StatusOK, response.OK(schedules))
 }
 
 // CreateScheduleRequest 创建定时任务请求
@@ -270,47 +225,10 @@ func CreateSchedule(c *gin.Context) {
 		return
 	}
 
-	// 校验 Cron 表达式
-	if _, err := cron.ParseStandard(req.Cron); err != nil {
-		response.AbortBadRequest(c, InvalidCronExpression)
-		return
-	}
-
-	// 校验关联的异步任务类型
-	meta := getAdminTaskMeta(req.TaskType)
-	if meta == nil {
-		response.AbortBadRequest(c, InvalidTaskType)
-		return
-	}
-
-	// 校验并规范化 Payload
-	var payloadBytes []byte
-	if strings.TrimSpace(req.Payload) != "" {
-		payloadBytes = []byte(req.Payload)
-	}
-	validated, err := task.ValidateAndNormalizePayload(meta.AsynqTask, payloadBytes)
+	schedule, err := createAdminSchedule(c.Request.Context(), req)
 	if err != nil {
-		response.AbortBadRequest(c, err.Error())
+		abortTaskAPIError(c, err)
 		return
-	}
-
-	schedule := &model.Schedule{
-		Name:           req.Name,
-		TaskType:       req.TaskType,
-		Cron:           req.Cron,
-		Payload:        string(validated),
-		IsActive:       *req.IsActive,
-		HideSuccessLog: req.HideSuccessLog,
-	}
-
-	if err := repository.CreateSchedule(c.Request.Context(), schedule); err != nil {
-		response.AbortInternal(c, fmt.Sprintf("%s: %v", ScheduleSaveFailed, err))
-		return
-	}
-
-	// 触发调度服务重载
-	if err := scheduler.ReloadScheduler(); err != nil {
-		logger.ErrorF(c.Request.Context(), "[TaskAdmin] Failed to reload scheduler: %v", err)
 	}
 
 	c.JSON(http.StatusOK, response.OK(schedule))
@@ -343,81 +261,23 @@ type UpdateScheduleRequest struct {
 // @Failure 500 {object} response.Any "修改定时任务失败"
 // @Router /api/v1/admin/tasks/schedules/{id} [put]
 func UpdateSchedule(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		response.AbortBadRequest(c, "Invalid schedule ID")
+	id, ok := httpx.PositiveUint64Param(c, "id", InvalidScheduleID)
+	if !ok {
 		return
 	}
-
 	var req UpdateScheduleRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.AbortBadRequest(c, err.Error())
 		return
 	}
 
-	// 检查定时任务是否存在
-	schedule, err := repository.GetScheduleByID(c.Request.Context(), id)
+	schedule, err := updateAdminSchedule(c.Request.Context(), id, req)
 	if err != nil {
-		response.AbortNotFound(c, ScheduleNotFound)
+		abortTaskAPIError(c, err)
 		return
-	}
-	if existingMeta := task.GetTaskMeta(schedule.TaskType); existingMeta != nil && existingMeta.InternalOnly {
-		response.AbortBadRequest(c, InvalidTaskType)
-		return
-	}
-
-	// 校验 Cron 表达式
-	if _, err := cron.ParseStandard(req.Cron); err != nil {
-		response.AbortBadRequest(c, InvalidCronExpression)
-		return
-	}
-
-	// 校验关联的异步任务类型
-	meta := getAdminTaskMeta(req.TaskType)
-	if meta == nil {
-		response.AbortBadRequest(c, InvalidTaskType)
-		return
-	}
-
-	// 校验并规范化 Payload
-	var payloadBytes []byte
-	if strings.TrimSpace(req.Payload) != "" {
-		payloadBytes = []byte(req.Payload)
-	}
-	validated, err := task.ValidateAndNormalizePayload(meta.AsynqTask, payloadBytes)
-	if err != nil {
-		response.AbortBadRequest(c, err.Error())
-		return
-	}
-
-	schedule.Name = req.Name
-	schedule.TaskType = req.TaskType
-	schedule.Cron = req.Cron
-	schedule.Payload = string(validated)
-	schedule.IsActive = *req.IsActive
-	if req.HideSuccessLog != nil {
-		schedule.HideSuccessLog = *req.HideSuccessLog
-	}
-
-	if err := repository.UpdateSchedule(c.Request.Context(), schedule); err != nil {
-		response.AbortInternal(c, fmt.Sprintf("%s: %v", ScheduleSaveFailed, err))
-		return
-	}
-
-	// 触发调度服务重载
-	if err := scheduler.ReloadScheduler(); err != nil {
-		logger.ErrorF(c.Request.Context(), "[TaskAdmin] Failed to reload scheduler: %v", err)
 	}
 
 	c.JSON(http.StatusOK, response.OK(schedule))
-}
-
-func getAdminTaskMeta(taskType string) *task.TaskMeta {
-	meta := task.GetTaskMeta(taskType)
-	if meta == nil || meta.InternalOnly {
-		return nil
-	}
-	return meta
 }
 
 // DeleteSchedule 删除定时任务
@@ -435,29 +295,14 @@ func getAdminTaskMeta(taskType string) *task.TaskMeta {
 // @Failure 500 {object} response.Any "删除定时任务失败"
 // @Router /api/v1/admin/tasks/schedules/{id} [delete]
 func DeleteSchedule(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		response.AbortBadRequest(c, "Invalid schedule ID")
-		return
-	}
-	schedule, err := repository.GetScheduleByID(c.Request.Context(), id)
-	if err != nil {
-		response.AbortNotFound(c, ScheduleNotFound)
-		return
-	}
-	if meta := task.GetTaskMeta(schedule.TaskType); meta != nil && meta.InternalOnly {
-		response.AbortBadRequest(c, InvalidTaskType)
+	id, ok := httpx.PositiveUint64Param(c, "id", InvalidScheduleID)
+	if !ok {
 		return
 	}
 
-	if err := repository.DeleteSchedule(c.Request.Context(), id); err != nil {
-		response.AbortInternal(c, fmt.Sprintf("%s: %v", ScheduleDeleteFailed, err))
+	if err := deleteAdminSchedule(c.Request.Context(), id); err != nil {
+		abortTaskAPIError(c, err)
 		return
-	}
-
-	// 触发调度服务重载
-	if err := scheduler.ReloadScheduler(); err != nil {
-		logger.ErrorF(c.Request.Context(), "[TaskAdmin] Failed to reload scheduler: %v", err)
 	}
 
 	c.JSON(http.StatusOK, response.OKNil())

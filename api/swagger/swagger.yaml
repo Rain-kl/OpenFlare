@@ -532,6 +532,19 @@ definitions:
     required:
     - task_type
     type: object
+  apps_admin_task.ListTaskExecutionsResponse:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/model.TaskExecution'
+        type: array
+      page:
+        type: integer
+      page_size:
+        type: integer
+      total:
+        type: integer
+    type: object
   apps_admin_task.UpdateScheduleRequest:
     properties:
       cron:
@@ -10829,7 +10842,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
             - properties:
                 data:
-                  type: object
+                  $ref: '#/definitions/apps_admin_task.ListTaskExecutionsResponse'
               type: object
         "401":
           description: 未登录
