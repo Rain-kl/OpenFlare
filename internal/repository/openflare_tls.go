@@ -12,11 +12,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// HasTLSProxyRoutesTable 判断代理规则表是否已迁移。
-func HasTLSProxyRoutesTable(ctx context.Context) bool {
-	return db.DB(ctx).Migrator().HasTable(&model.TLSProxyRouteRef{})
-}
-
 // ListTLSCertificates 列出全部证书（不含 PEM 敏感字段的 JSON 暴露由 struct tag 控制）。
 func ListTLSCertificates(ctx context.Context) ([]model.TLSCertificate, error) {
 	conn := db.DB(ctx)
@@ -106,16 +101,4 @@ func CountTLSCertificatesByDNSAccountID(ctx context.Context, dnsAccountID uint) 
 		return 0, err
 	}
 	return count, nil
-}
-
-// ListTLSProxyRouteRefs 列出代理规则证书引用字段。
-func ListTLSProxyRouteRefs(ctx context.Context) ([]model.TLSProxyRouteRef, error) {
-	if !HasTLSProxyRoutesTable(ctx) {
-		return nil, nil
-	}
-	var routes []model.TLSProxyRouteRef
-	if err := db.DB(ctx).Order("id asc").Find(&routes).Error; err != nil {
-		return nil, err
-	}
-	return routes, nil
 }
