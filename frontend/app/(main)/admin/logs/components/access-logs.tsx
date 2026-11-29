@@ -35,12 +35,12 @@ import {
 import services from '@/lib/services';
 import { useTranslations } from 'next-intl';
 import {
+  EmptyStateWithBorder,
+  ErrorInline,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
+  LoadingStateWithBorder,
+} from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';

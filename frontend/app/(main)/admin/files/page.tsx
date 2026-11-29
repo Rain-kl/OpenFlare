@@ -1,10 +1,10 @@
 'use client';
 
 import * as React from 'react';
-import { motion } from 'motion/react';
 import { FolderOpen } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
+import { PageContainer, PageHeader } from '@/components/common';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { FileStats } from './components/file-stats';
 import { FileList } from './components/file-list';
@@ -15,21 +15,8 @@ export default function FilesPage() {
   const [activeTab, setActiveTab] = React.useState('stats');
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 15 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.35, ease: 'easeOut' }}
-      className='flex w-full flex-col gap-6 py-6'
-    >
-      {/* 顶部标题区 */}
-      <div className='flex items-center gap-2'>
-        <FolderOpen className='size-5 text-primary' />
-        <div>
-          <h1 className='text-2xl font-semibold tracking-tight'>
-            {t('pageTitle')}
-          </h1>
-        </div>
-      </div>
+    <PageContainer className='flex flex-col gap-6'>
+      <PageHeader icon={FolderOpen} title={t('pageTitle')} />
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className='w-full'>
         <TabsList variant='line' className='w-fit inline-flex gap-8 mb-6'>
@@ -64,6 +51,6 @@ export default function FilesPage() {
           {activeTab === 'storage' ? <StorageConfigTab /> : null}
         </TabsContent>
       </Tabs>
-    </motion.div>
+    </PageContainer>
   );
 }

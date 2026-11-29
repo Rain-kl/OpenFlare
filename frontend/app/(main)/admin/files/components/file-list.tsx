@@ -1,6 +1,5 @@
 'use client';
 
-import { getFormattingLocale } from '@/i18n/format';
 import * as React from 'react';
 import { useTranslations } from 'next-intl';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -9,20 +8,23 @@ import {
   Download,
   Eye,
   FileArchive,
-  FileAudio,
-  FileImage,
-  FileText,
-  FileVideo,
   Loader2,
-  Search,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
+import {
+  ConfirmDialog,
+  EmptyStateWithBorder,
+  FileImagePreview,
+  FileMimeIcon,
+  ListActionButton,
+  ListActions,
+  SearchInput,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -34,57 +36,15 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import {
   Sheet,
   SheetContent,
   SheetDescription,
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet';
-import {
-  ListActionButton,
-  ListActions,
-} from '@/components/common/list-actions';
-import { FileImagePreview } from '@/components/common/file-image-preview';
 import services, { formatFileSize } from '@/lib/services';
 import type { Upload as UploadRecord } from '@/lib/services/upload/types';
-
-/* ─── 工具函数 ─────────────────────────────────────────── */
-
-function getFileIcon(mimeType: string, className = 'size-8') {
-  if (mimeType.startsWith('image/'))
-    return <FileImage className={`${className} text-blue-400`} />;
-  if (mimeType.startsWith('video/'))
-    return <FileVideo className={`${className} text-purple-400`} />;
-  if (mimeType.startsWith('audio/'))
-    return <FileAudio className={`${className} text-green-400`} />;
-  if (
-    mimeType.includes('zip') ||
-    mimeType.includes('tar') ||
-    mimeType.includes('gzip')
-  )
-    return <FileArchive className={`${className} text-amber-400`} />;
-  return <FileText className={`${className} text-slate-400`} />;
-}
-
-function formatDate(dateStr: string) {
-  return new Date(dateStr).toLocaleString(getFormattingLocale(), {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
+import { formatDateTime } from '@/lib/utils';
 
 export function FileList() {
   const uiText = useTranslations('runtime');
@@ -215,23 +175,13 @@ export function FileList() {
     <div className='space-y-6'>
       {/* 搜索栏 */}
       <div className='flex items-center gap-3'>
-        <div className='relative flex-1 max-w-sm'>
-          <Search className='absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground' />
-          <Input
-            placeholder={t('list.searchPlaceholder')}
-            className='pl-8 h-8 text-xs border-dashed rounded-lg focus-visible:ring-0'
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-          />
-          {keyword && (
-            <button
-              className='absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground'
-              onClick={() => setKeyword('')}
-            >
-              <X className='size-3' />
-            </button>
-          )}
-        </div>
+        <SearchInput
+          containerClassName='flex-1 max-w-sm'
+          className='h-8 text-xs rounded-lg focus-visible:ring-0'
+          placeholder={t('list.searchPlaceholder')}
+          value={keyword}
+          onValueChange={setKeyword}
+        />
         {files.length > 0 && (
           <Button
             size='sm'
@@ -297,15 +247,15 @@ export function FileList() {
       {/* 文件列表 Table */}
       {listQuery.isPending ? (
         <div className='flex items-center justify-center py-20'>
-          <Loader2 className='size-6 animate-spin text-sky-500' />
+          <Loader2 className='size-6 animate-spin text-primary' />
         </div>
       ) : files.length === 0 ? (
-        <div className='flex flex-col items-center justify-center py-20 gap-4 text-muted-foreground'>
-          <Upload className='size-12 text-muted-foreground/30' />
-          <p className='text-sm'>
-            {debouncedKeyword ? t('list.noMatch') : t('list.noFiles')}
-          </p>
-        </div>
+        <EmptyStateWithBorder
+          icon={Upload}
+          title={debouncedKeyword ? t('list.noMatch') : t('list.noFiles')}
+          description=''
+          className='py-20'
+        />
       ) : (
         <div className='border border-dashed rounded-xl bg-card overflow-hidden'>
           <Table>
@@ -372,7 +322,10 @@ export function FileList() {
                             className='size-full object-cover'
                           />
                         ) : (
-                          getFileIcon(file.mime_type, 'size-4.5')
+                          <FileMimeIcon
+                            mimeType={file.mime_type}
+                            className='size-4.5'
+                          />
                         )}
                       </div>
                     </TableCell>
@@ -409,7 +362,7 @@ export function FileList() {
                       {formatFileSize(file.file_size)}
                     </TableCell>
                     <TableCell className='py-3 text-xs text-muted-foreground'>
-                      {formatDate(file.created_at)}
+                      {formatDateTime(file.created_at)}
                     </TableCell>
                     <TableCell className='py-3 text-center pr-4'>
                       <ListActions>
@@ -486,12 +439,15 @@ export function FileList() {
                     fileId={detailTarget.id}
                     alt={detailTarget.file_name}
                     quality='low'
-                    className='max-h-full max-w-full object-contain rounded-lg shadow-sm'
+                    className='max-h-full max-w-full object-contain rounded-lg'
                     fallbackClassName='min-h-32 w-full rounded-lg'
                   />
                 ) : (
                   <div className='flex flex-col items-center gap-3'>
-                    {getFileIcon(detailTarget.mime_type, 'size-14')}
+                    <FileMimeIcon
+                      mimeType={detailTarget.mime_type}
+                      className='size-14'
+                    />
                     <span className='text-xs font-medium text-muted-foreground uppercase'>
                       {t('list.extensionFile', {
                         ext: detailTarget.extension,
@@ -604,7 +560,7 @@ export function FileList() {
                     {t('list.detailUploadedAt')}
                   </span>
                   <span className='col-span-2 text-foreground/90'>
-                    {formatDate(detailTarget.created_at)}
+                    {formatDateTime(detailTarget.created_at)}
                   </span>
                 </div>
 
@@ -625,39 +581,21 @@ export function FileList() {
         </SheetContent>
       </Sheet>
 
-      {/* 删除确认 Dialog */}
-      <AlertDialog
-        open={!!deleteTarget}
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
         onOpenChange={(open) => !open && setDeleteTarget(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('list.deleteTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('list.deleteConfirm', {
-                name: deleteTarget?.file_name ?? '',
-              })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleteMutation.isPending}>
-              {t('list.cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() =>
-                deleteTarget && deleteMutation.mutate(deleteTarget.id)
-              }
-              disabled={deleteMutation.isPending}
-              className='bg-destructive hover:bg-destructive/90 text-destructive-foreground'
-            >
-              {deleteMutation.isPending && (
-                <Loader2 className='mr-1.5 size-3.5 animate-spin' />
-              )}
-              {t('list.confirmDelete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('list.deleteTitle')}
+        description={t('list.deleteConfirm', {
+          name: deleteTarget?.file_name ?? '',
+        })}
+        cancelLabel={t('list.cancel')}
+        confirmLabel={t('list.confirmDelete')}
+        tone='destructive'
+        loading={deleteMutation.isPending}
+        onConfirm={() => {
+          if (deleteTarget) deleteMutation.mutate(deleteTarget.id);
+        }}
+      />
     </div>
   );
 }

@@ -1,22 +1,15 @@
 'use client';
 
-import { getFormattingLocale } from '@/i18n/format';
 import * as React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ChevronLeft,
   ChevronRight,
   Download,
-  FileArchive,
-  FileAudio,
-  FileImage,
-  FileText,
-  FileVideo,
   Globe,
   Loader2,
   Lock,
   Plus,
-  Search,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -24,55 +17,20 @@ import { toast } from 'sonner';
 import { useTranslations } from 'next-intl';
 
 import {
+  ConfirmDialog,
+  EmptyStateWithBorder,
+  FileImagePreview,
+  FileMimeIcon,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
+  SearchInput,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-
-import { FileImagePreview } from '@/components/common/file-image-preview';
 import services, { formatFileSize } from '@/lib/services';
 import type { Upload as UploadRecord } from '@/lib/services/upload/types';
-
-/* ─── 工具函数 ─────────────────────────────────────────── */
-
-function getFileIcon(mimeType: string, className = 'size-10') {
-  if (mimeType.startsWith('image/'))
-    return <FileImage className={`${className} text-blue-400`} />;
-  if (mimeType.startsWith('video/'))
-    return <FileVideo className={`${className} text-purple-400`} />;
-  if (mimeType.startsWith('audio/'))
-    return <FileAudio className={`${className} text-green-400`} />;
-  if (
-    mimeType.includes('zip') ||
-    mimeType.includes('tar') ||
-    mimeType.includes('gzip')
-  )
-    return <FileArchive className={`${className} text-amber-400`} />;
-  return <FileText className={`${className} text-slate-400`} />;
-}
-
-function formatDate(dateStr: string) {
-  return new Date(dateStr).toLocaleString(getFormattingLocale(), {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
+import { formatDateTime } from '@/lib/utils';
 
 export function UserFileManager() {
   const queryClient = useQueryClient();
@@ -176,35 +134,35 @@ export function UserFileManager() {
     <div className='flex w-full flex-col gap-6'>
       {/* 操作栏：搜索、权限选择、上传按钮 */}
       <div className='flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4'>
-        <div className='relative flex-1 max-w-md'>
-          <Search className='absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground' />
-          <Input
-            placeholder={t('searchPlaceholder')}
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-            className='pl-9 h-9'
-          />
-        </div>
+        <SearchInput
+          containerClassName='flex-1 max-w-md'
+          className='h-9'
+          placeholder={t('searchPlaceholder')}
+          value={keyword}
+          onValueChange={setKeyword}
+        />
 
         <div className='flex items-center gap-3 self-end sm:self-auto'>
           {/* 上传权限设置 */}
-          <div className='flex items-center gap-1.5 border rounded-lg p-1 bg-muted/40 h-9 text-xs'>
+          <div className='flex items-center gap-1.5 border border-dashed rounded-lg p-1 bg-muted/40 h-9 text-xs'>
             <Button
+              type='button'
               variant={uploadAccessMode === 0 ? 'secondary' : 'ghost'}
               size='sm'
               className='h-7 px-2.5 text-xs font-normal'
               onClick={() => setUploadAccessMode(0)}
             >
-              <Lock className='mr-1 size-3 text-amber-500' />
+              <Lock className='mr-1 size-3 text-warning' />
               {t('private')}
             </Button>
             <Button
+              type='button'
               variant={uploadAccessMode === 1 ? 'secondary' : 'ghost'}
               size='sm'
               className='h-7 px-2.5 text-xs font-normal'
               onClick={() => setUploadAccessMode(1)}
             >
-              <Globe className='mr-1 size-3 text-sky-500' />
+              <Globe className='mr-1 size-3 text-info' />
               {t('public')}
             </Button>
           </div>
@@ -237,29 +195,27 @@ export function UserFileManager() {
           <Loader2 className='size-8 animate-spin text-primary' />
         </div>
       ) : files.length === 0 ? (
-        <Card className='border border-dashed py-16 flex flex-col items-center justify-center text-center'>
-          <CardContent className='flex flex-col items-center gap-4'>
-            <div className='p-4 bg-muted rounded-full text-muted-foreground/60'>
-              <Upload className='size-10' />
-            </div>
-            <div className='space-y-1'>
-              <p className='font-semibold text-sm'>{t('noFiles')}</p>
-              <p className='text-xs text-muted-foreground max-w-xs'>
-                {debouncedKeyword ? t('noMatchingFiles') : t('uploadFirstFile')}
-              </p>
-            </div>
-            {!debouncedKeyword && (
+        <EmptyStateWithBorder
+          icon={Upload}
+          title={t('noFiles')}
+          description={
+            debouncedKeyword ? t('noMatchingFiles') : t('uploadFirstFile')
+          }
+          className='py-16'
+          action={
+            !debouncedKeyword ? (
               <Button
+                type='button'
                 onClick={triggerUploadClick}
                 disabled={uploading}
                 size='sm'
-                className='mt-2 text-xs'
+                className='text-xs'
               >
                 {t('selectFileUpload')}
               </Button>
-            )}
-          </CardContent>
-        </Card>
+            ) : undefined
+          }
+        />
       ) : (
         <div className='grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4'>
           {files.map((file) => (
@@ -278,23 +234,23 @@ export function UserFileManager() {
                     fallbackClassName='min-h-full w-full rounded-md'
                   />
                 ) : (
-                  getFileIcon(file.mime_type)
+                  <FileMimeIcon mimeType={file.mime_type} className='size-10' />
                 )}
 
                 {/* 访问权限 Badge */}
                 <div className='absolute top-2 right-2'>
                   {file.access_mode === 0 ? (
                     <Badge
-                      variant='secondary'
-                      className='bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[10px] gap-1 px-1.5 py-0 rounded-md border border-amber-500/20 font-normal'
+                      variant='warning'
+                      className='text-[10px] gap-1 px-1.5 py-0 rounded-md font-normal'
                     >
                       <Lock className='size-2.5' />
                       {t('private')}
                     </Badge>
                   ) : (
                     <Badge
-                      variant='secondary'
-                      className='bg-sky-500/10 text-sky-600 dark:text-sky-400 text-[10px] gap-1 px-1.5 py-0 rounded-md border border-sky-500/20 font-normal'
+                      variant='info'
+                      className='text-[10px] gap-1 px-1.5 py-0 rounded-md font-normal'
                     >
                       <Globe className='size-2.5' />
                       {t('public')}
@@ -325,7 +281,7 @@ export function UserFileManager() {
 
                 <div className='flex items-center justify-between pt-1 border-t border-dashed'>
                   <span className='text-[9px] text-muted-foreground/80'>
-                    {formatDate(file.created_at)}
+                    {formatDateTime(file.created_at)}
                   </span>
 
                   <ListActions align='end'>
@@ -377,39 +333,21 @@ export function UserFileManager() {
         </div>
       )}
 
-      {/* 删除确认 Dialog */}
-      <AlertDialog
-        open={!!deleteTarget}
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
         onOpenChange={(open) => !open && setDeleteTarget(null)}
-      >
-        <AlertDialogContent suppressHydrationWarning>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('confirmDeleteFile')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('confirmDeleteFileDesc', {
-                name: deleteTarget?.file_name || '',
-              })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleteMutation.isPending}>
-              {t('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() =>
-                deleteTarget && deleteMutation.mutate(deleteTarget.id)
-              }
-              disabled={deleteMutation.isPending}
-              className='bg-destructive hover:bg-destructive/90 text-destructive-foreground'
-            >
-              {deleteMutation.isPending && (
-                <Loader2 className='mr-1.5 size-3.5 animate-spin' />
-              )}
-              {t('confirmDelete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('confirmDeleteFile')}
+        description={t('confirmDeleteFileDesc', {
+          name: deleteTarget?.file_name || '',
+        })}
+        cancelLabel={t('cancel')}
+        confirmLabel={t('confirmDelete')}
+        tone='destructive'
+        loading={deleteMutation.isPending}
+        onConfirm={() => {
+          if (deleteTarget) deleteMutation.mutate(deleteTarget.id);
+        }}
+      />
     </div>
   );
 }

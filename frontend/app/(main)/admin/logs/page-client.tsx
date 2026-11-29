@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic';
 import { Activity, BarChart3, Terminal } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
+import { PageContainer, PageHeader } from '@/components/common';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 const tabFallback = (
@@ -29,16 +30,8 @@ const AppLogs = dynamic(
 export function LogsPageClient() {
   const t = useTranslations('admin.logs');
   return (
-    <div className='flex flex-col h-full space-y-6 py-6'>
-      {/* Header */}
-      <div className='flex items-center gap-2'>
-        <Terminal className='size-5 text-primary' />
-        <div>
-          <h1 className='text-2xl font-semibold tracking-tight'>
-            {t('pageTitle')}
-          </h1>
-        </div>
-      </div>
+    <PageContainer className='flex h-full flex-col space-y-6'>
+      <PageHeader icon={Terminal} title={t('pageTitle')} />
       {/* Tabs Layout */}
       <Tabs defaultValue='analytics' className='w-full'>
         <TabsList variant='line' className='w-fit inline-flex gap-8 mb-6'>
@@ -75,6 +68,6 @@ export function LogsPageClient() {
           <AppLogs />
         </TabsContent>
       </Tabs>
-    </div>
+    </PageContainer>
   );
 }

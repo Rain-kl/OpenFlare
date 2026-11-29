@@ -22,9 +22,9 @@ import { toast } from 'sonner';
 import { ArrowDown, ChevronUp, Loader2 } from 'lucide-react';
 
 import services from '@/lib/services';
+import { getApiBaseUrl } from '@/lib/services/core/config';
 import { useTranslations } from 'next-intl';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
+import { ErrorInline, LoadingStateWithBorder } from '@/components/common';
 import { Button } from '@/components/ui/button';
 
 interface LogEntry {
@@ -57,22 +57,12 @@ const LogLine = memo(function LogLine({ data }: { data: string }) {
   );
 });
 
-function getApiBaseUrl(): string {
-  if (typeof window !== 'undefined') {
-    // If NEXT_PUBLIC_WAVELET_BACKEND_URL is set, use it. Otherwise, use origin.
-    const base = process.env.NEXT_PUBLIC_WAVELET_BACKEND_URL || '';
-    if (base.startsWith('http')) return base;
-
-    // Relative URL fallback
-    const proto = window.location.protocol;
-    const host = window.location.host;
-    return `${proto}//${host}${base}`;
-  }
-  return process.env.NEXT_PUBLIC_WAVELET_BACKEND_URL || '';
-}
-
 function buildWsUrl(): string {
-  const base = getApiBaseUrl();
+  const configured = getApiBaseUrl();
+  const base =
+    configured.startsWith('http') || typeof window === 'undefined'
+      ? configured
+      : `${window.location.protocol}//${window.location.host}${configured}`;
   const wsBase = base.replace(/^http/, 'ws');
   return `${wsBase}/api/v1/admin/logs/ws`;
 }
