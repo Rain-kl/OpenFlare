@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
@@ -25,6 +26,7 @@ type ProjectLatestPackageMetadata struct {
 	ReleaseSequence int64
 	ModifiedUnix    int64
 	OFPD            *protocol.PagesOFPDDescriptor
+	OFPDRelease     *protocol.PagesOFPDRelease
 }
 
 // GetProjectLatestPackageMetadata returns one coherent metadata snapshot for a
@@ -58,26 +60,58 @@ func GetProjectLatestPackageMetadata(ctx context.Context, projectID uint) (*Proj
 	if hash == "" {
 		return nil, newValidationError(errPagesDeploymentHashMissing)
 	}
-	var descriptor *protocol.PagesOFPDDescriptor
-	if deployment.OFPDUploadID != 0 {
-		_, descriptor, err = openOFPDMetadata(ctx, deployment.OFPDUploadID)
-		if err != nil {
-			logger.WarnF(ctx, "[Pages] load OFPD description: deployment_id=%d error=%v", deployment.ID, err)
-		}
-	}
-	modified := deployment.CreatedAt
-	if deployment.ActivatedAt != nil {
-		modified = *deployment.ActivatedAt
-	}
-
-	return &ProjectLatestPackageMetadata{
+	metadata := &ProjectLatestPackageMetadata{
 		DeploymentID:    deployment.ID,
 		Hash:            hash,
 		PackageSize:     uploadRecord.FileSize,
 		FileCount:       deployment.FileCount,
 		TotalSize:       deployment.TotalSize,
 		ReleaseSequence: project.ReleaseSequence,
-		ModifiedUnix:    modified.Unix(),
-		OFPD:            descriptor,
+		ModifiedUnix:    pagesDeploymentModifiedUnix(deployment),
+	}
+	delivery, err := getProjectOFPDRelease(ctx, project, deployment)
+	if err != nil {
+		logger.WarnF(ctx, "[Pages] load OFPD release: project_id=%d error=%v", project.ID, err)
+		return metadata, nil
+	}
+	metadata.OFPDRelease = delivery
+	if delivery != nil && delivery.DeploymentID == deployment.ID {
+		metadata.OFPD = &delivery.Descriptor
+	}
+	return metadata, nil
+}
+
+func getProjectOFPDRelease(ctx context.Context, project *model.PagesProject, active *model.PagesDeployment) (*protocol.PagesOFPDRelease, error) {
+	if project.OFPDDeploymentID == nil {
+		return nil, nil
+	}
+	delivery := active
+	if active.ID != *project.OFPDDeploymentID {
+		var err error
+		delivery, err = repository.GetPagesDeploymentByID(ctx, *project.OFPDDeploymentID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if delivery.ProjectID != project.ID || delivery.OFPDUploadID == 0 {
+		return nil, ErrOFPDUnavailable
+	}
+	_, descriptor, err := openOFPDMetadata(ctx, delivery.OFPDUploadID)
+	if err != nil {
+		return nil, err
+	}
+	return &protocol.PagesOFPDRelease{
+		ProjectID:       project.ID,
+		DeploymentID:    delivery.ID,
+		ReleaseSequence: project.OFPDReleaseSequence,
+		ModifiedUnix:    pagesDeploymentModifiedUnix(delivery),
+		Descriptor:      *descriptor,
 	}, nil
+}
+
+func pagesDeploymentModifiedUnix(deployment *model.PagesDeployment) int64 {
+	if deployment.ActivatedAt != nil {
+		return deployment.ActivatedAt.Unix()
+	}
+	return deployment.CreatedAt.Unix()
 }

@@ -285,6 +285,9 @@ func pruneProjectDeploymentHistoryOnce(ctx context.Context, projectID uint, keep
 		toDelete := selectDeploymentsToPrune(deployments, activeID, resolvedCandidateID, keepCount)
 		for index := range toDelete {
 			deployment := toDelete[index]
+			if project.OFPDDeploymentID != nil && *project.OFPDDeploymentID == deployment.ID {
+				continue
+			}
 			if err := tx.Where("deployment_id = ?", deployment.ID).Delete(&model.PagesDeploymentFile{}).Error; err != nil {
 				return fmt.Errorf("delete deployment files id=%d: %w", deployment.ID, err)
 			}
@@ -404,7 +407,8 @@ func DeleteDeployment(ctx context.Context, projectID uint, deploymentID uint) er
 		if removed.ProjectID != project.ID {
 			return newValidationError(errPagesDeploymentMismatch)
 		}
-		if project.ActiveDeploymentID != nil && *project.ActiveDeploymentID == removed.ID {
+		if (project.ActiveDeploymentID != nil && *project.ActiveDeploymentID == removed.ID) ||
+			(project.OFPDDeploymentID != nil && *project.OFPDDeploymentID == removed.ID) {
 			return newConflictError(errPagesDeleteActiveDeploy)
 		}
 		if err := tx.Where("deployment_id = ?", removed.ID).Delete(&model.PagesDeploymentFile{}).Error; err != nil {

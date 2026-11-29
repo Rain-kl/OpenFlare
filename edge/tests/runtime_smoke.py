@@ -221,8 +221,9 @@ class Controller(http.server.BaseHTTPRequestHandler):
             self.answer(self.server.config_bodies[key].encode(),
                         headers=(("Content-Type", "application/json"),))
         elif self.path == "/api/v1/agent/pages/projects/10/latest/hash":
-            package, metadata = self.server.pages
+            _, metadata = self.server.pages
             self.data(metadata)
+            self.server.pages_metadata_reads.append(metadata["deployment_id"])
         elif self.path == "/api/v1/agent/pages/projects/10/latest/package":
             package, metadata = self.server.pages
             self.server.legacy_pages_downloads.append(metadata["deployment_id"])
@@ -655,6 +656,7 @@ def main(binary):
     server.cert_keys = {}
     server.ofpd = {}
     server.ofpd_reads = []
+    server.pages_metadata_reads = []
     server.ofpd_gate = None
     server.ofpd_corrupt_at = None
     server.legacy_pages_downloads = []
@@ -817,7 +819,9 @@ def main(binary):
                 })
                 archive, metadata = make_pages(2, b"second page")
                 server.ofpd[2] = delivery
-                second_release = dict(metadata, ofpd=description, release_sequence=2, modified_unix=1700000000)
+                second_delivery = dict(project_id=10, deployment_id=2, release_sequence=2,
+                                       modified_unix=1700000000, descriptor=description)
+                second_release = dict(metadata, ofpd_release=second_delivery)
                 server.pages = archive, second_release
                 active_ofpd = path / "pages" / "ofpd-releases.json"
                 wait_for(lambda: active_ofpd.is_file() and
@@ -832,6 +836,12 @@ def main(binary):
                 assert request("pages.edge.test", headers=basic)[3] == "second page"
                 assert request("pages.edge.test", "/large.txt", headers=basic + ("Range: bytes=65535-65537",))[::3] == (206, "abb")
                 assert request("pages.edge.test", "/large.txt", headers=basic + ("Range: bytes=999999-",))[0] == 416
+
+                third_pack, third_description, _ = make_ofpd({"index.html": b"third page"})
+                third_archive, third_metadata = make_pages(3, b"third page")
+                server.pages = third_archive, dict(third_metadata, ofpd_release=second_delivery)
+                wait_for(lambda: 3 in server.pages_metadata_reads)
+                assert request("pages.edge.test", headers=basic)[3] == "second page"
 
                 first_offset = OFPD_HEADER + offsets["large.txt"]
                 server.ofpd_corrupt_at = first_offset
@@ -848,11 +858,10 @@ def main(binary):
                         response.begin()
                         assert response.status == 200
                         assert response.read(1) == large[:1]
-                        third_pack, third_description, _ = make_ofpd({"index.html": b"third page"})
-                        third_archive, third_metadata = make_pages(3, b"third page")
                         server.ofpd[3] = third_pack
-                        server.pages = third_archive, dict(third_metadata, ofpd=third_description,
-                                                           release_sequence=3, modified_unix=1700000001)
+                        third_delivery = dict(project_id=10, deployment_id=3, release_sequence=3,
+                                              modified_unix=1700000001, descriptor=third_description)
+                        server.pages = third_archive, dict(third_metadata, ofpd_release=third_delivery)
                         wait_for(lambda: json.loads(active_ofpd.read_text())["10"]["release_sequence"] == 3)
                         gate.set()
                         assert response.read() == large[1:]
@@ -862,7 +871,8 @@ def main(binary):
                 assert any(version == 2 and first == first_offset + 4 * OFPD_BLOCK
                            for version, first, _ in server.ofpd_reads)
                 assert request("pages.edge.test", headers=basic)[3] == "third page"
-                server.pages = archive, dict(second_release, release_sequence=4, modified_unix=1700000002)
+                rollback = dict(second_delivery, release_sequence=4, modified_unix=1700000002)
+                server.pages = archive, dict(second_release, ofpd_release=rollback)
                 wait_for(lambda: json.loads(active_ofpd.read_text())["10"]["release_sequence"] == 4)
                 assert request("pages.edge.test", headers=basic)[3] == "second page"
                 assert server.legacy_pages_downloads == [1]

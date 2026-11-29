@@ -166,7 +166,8 @@ func checkAndAttachOFPD(ctx context.Context, deployment *model.PagesDeployment, 
 	if len(data) != descriptor.RootLength || sha256.Sum256(data) != descriptor.RootDigest {
 		return errors.New("stored OFPD root failed verification")
 	}
-	attached, err := repository.AttachPagesOFPD(ctx, deployment.ID, deployment.UploadID, record.ID, token, time.Now().UTC())
+	now := time.Now().UTC()
+	attached, err := repository.AttachPagesOFPD(ctx, deployment, record.ID, token, now, now.Add(ofpdRetiredReadWindow))
 	if err == nil && !attached {
 		return errors.New("pages OFPD build claim expired or deployment changed")
 	}

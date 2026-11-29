@@ -7689,6 +7689,19 @@ definitions:
       version:
         type: integer
     type: object
+  github_com_Rain-kl_Wavelet_internal_openflare_protocol.PagesOFPDRelease:
+    properties:
+      deployment_id:
+        type: integer
+      descriptor:
+        $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.PagesOFPDDescriptor'
+      modified_unix:
+        type: integer
+      project_id:
+        type: integer
+      release_sequence:
+        type: integer
+    type: object
   github_com_Rain-kl_Wavelet_internal_openflare_protocol.PagesProjectLatestHashResponse:
     properties:
       deployment_id:
@@ -7701,6 +7714,8 @@ definitions:
         type: integer
       ofpd:
         $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.PagesOFPDDescriptor'
+      ofpd_release:
+        $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.PagesOFPDRelease'
       package_size:
         type: integer
       project_id:

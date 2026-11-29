@@ -192,6 +192,7 @@ func GetPagesProjectLatestHashHandler(c *gin.Context) {
 		ReleaseSequence: metadata.ReleaseSequence,
 		ModifiedUnix:    metadata.ModifiedUnix,
 		OFPD:            metadata.OFPD,
+		OFPDRelease:     metadata.OFPDRelease,
 	}))
 }
 
