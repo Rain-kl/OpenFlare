@@ -10,7 +10,7 @@ import { useTheme } from 'next-themes';
 import { useTranslations } from 'next-intl';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { EmptyState } from '@/components/layout/empty';
+import { EmptyState } from '@/components/common';
 import { getFormattingLocale } from '@/i18n/format';
 
 import type { CountryLatencyDatum } from './country-heat';
