@@ -265,6 +265,14 @@
         "label": "OFC memory capacity",
         "help": "In MiB. Set to 0 to disable the Pages block memory cache. Concurrent misses still share a fetch."
       },
+      "ofc_disk_capacity_mib": {
+        "label": "OFC disk capacity",
+        "help": "In MiB. Set to 0 to disable the Pages block disk cache."
+      },
+      "ofc_disk_reserve_mib": {
+        "label": "OFC reserved disk space",
+        "help": "In MiB. When free space is low, OFC attempts to release cache segments and skip writes that would reduce free space below this level."
+      },
       "cache_max_lock_retries": {
         "label": "Cache lock retry limit",
         "help": "Number of cache lookup retries after waiting."

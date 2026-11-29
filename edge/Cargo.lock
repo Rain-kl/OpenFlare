@@ -1754,6 +1754,7 @@ dependencies = [
  "rand 0.8.8",
  "regex",
  "reqwest",
+ "rustix",
  "same-file",
  "semver",
  "serde",

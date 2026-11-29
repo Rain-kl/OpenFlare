@@ -1,27 +1,51 @@
+mod disk;
 mod memory;
 
 use anyhow::{ensure, Context, Result};
 use bytes::Bytes;
+use disk::Disk;
 use memory::Memory;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, Weak},
+    path::Path,
+    sync::{Arc, Mutex, OnceLock, Weak},
+    time::Duration,
 };
 use tokio::sync::watch;
 
 pub(crate) const BLOCK_SIZE: usize = 64 << 10;
 const MAX_PENDING: usize = 512;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub(crate) struct Settings {
     #[serde(default)]
     pub(crate) ofc_memory_capacity_mib: usize,
+    #[serde(default)]
+    pub(crate) ofc_disk_capacity_mib: usize,
+    #[serde(default = "default_disk_reserve")]
+    pub(crate) ofc_disk_reserve_mib: u64,
+}
+
+const fn default_disk_reserve() -> u64 {
+    128
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            ofc_memory_capacity_mib: 0,
+            ofc_disk_capacity_mib: 0,
+            ofc_disk_reserve_mib: default_disk_reserve(),
+        }
+    }
 }
 
 impl Settings {
     pub(crate) fn is_valid(&self) -> bool {
         self.ofc_memory_capacity_mib <= 512
+            && self.ofc_disk_capacity_mib <= 4096
+            && self.ofc_disk_reserve_mib <= 1_048_576
     }
 }
 
@@ -34,6 +58,8 @@ pub(crate) struct BlockKey {
 
 pub(crate) struct Cache {
     memory: Option<Memory>,
+    disk: OnceLock<Arc<Disk>>,
+    settings: Settings,
     pending: Mutex<HashMap<BlockKey, Weak<Receiver>>>,
 }
 
@@ -56,12 +82,50 @@ impl Cache {
     pub(crate) fn new(settings: Settings) -> Self {
         Self {
             memory: Memory::new(settings.ofc_memory_capacity_mib << 20),
+            disk: OnceLock::new(),
+            settings,
             pending: Mutex::new(HashMap::new()),
         }
     }
 
-    pub(crate) fn retains_blocks(&self) -> bool {
-        self.memory.is_some()
+    pub(crate) async fn initialize_disk(&self, state_dir: &Path) {
+        let capacity = self.settings.ofc_disk_capacity_mib << 20;
+        let reserve = self.settings.ofc_disk_reserve_mib << 20;
+        for attempt in 0..16 {
+            let state_dir = state_dir.to_owned();
+            let opened =
+                tokio::task::spawn_blocking(move || Disk::open(&state_dir, capacity, reserve))
+                    .await
+                    .context("join OFC disk initialization")
+                    .and_then(|result| result);
+            match opened {
+                Ok(Some(disk)) => {
+                    if self.disk.set(disk).is_err() {
+                        tracing::warn!("OFC disk was already initialized");
+                    }
+                    return;
+                }
+                Ok(None) => return,
+                Err(error)
+                    if attempt < 15
+                        && error.downcast_ref() == Some(&rustix::io::Errno::WOULDBLOCK) =>
+                {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "OFC disk unavailable; continuing without disk cache");
+                    return;
+                }
+            }
+        }
+    }
+
+    pub(crate) fn can_prefetch(&self) -> bool {
+        self.memory.is_some() || self.disk.get().is_some_and(|disk| disk.can_prefetch())
+    }
+
+    pub(crate) fn disk_contains(&self, key: &BlockKey) -> bool {
+        self.disk.get().is_some_and(|disk| disk.contains(key))
     }
 
     pub(crate) fn reserve(&self, key: BlockKey) -> Result<(Read, Option<Fill>)> {
@@ -114,14 +178,36 @@ impl Read {
 }
 
 impl Fill {
+    pub(crate) async fn read_disk(&self, cache: &Cache) -> Option<Bytes> {
+        cache.disk.get()?.read(self.key).await
+    }
+
+    pub(crate) fn publish_from_disk(self, cache: &Cache, bytes: Bytes) {
+        self.publish(cache, bytes, false);
+    }
+
     /// The source must verify this block against its trusted descriptor before publishing.
     pub(crate) fn publish_verified(self, cache: &Cache, bytes: Bytes) {
-        let retained = cache
-            .memory
-            .as_ref()
-            .and_then(|memory| memory.insert(self.key, &bytes))
-            .unwrap_or(bytes);
-        self.result.send_replace(Some(Ok(retained)));
+        self.publish(cache, bytes, true);
+    }
+
+    fn publish(self, cache: &Cache, bytes: Bytes, store_on_disk: bool) {
+        let disk = cache.disk.get().filter(|_| store_on_disk);
+        // A disk hit shows a repeat access. Cold data only enters the memory
+        // cache if there is no disk tier or the disk cannot take more work.
+        let retained = if disk.is_none_or(|disk| !disk.can_prefetch()) {
+            cache
+                .memory
+                .as_ref()
+                .and_then(|memory| memory.insert(self.key, &bytes))
+                .unwrap_or(bytes)
+        } else {
+            bytes
+        };
+        self.result.send_replace(Some(Ok(retained.clone())));
+        if let Some(disk) = disk {
+            disk.offer(self.key, retained);
+        }
     }
 
     pub(crate) fn fail(self, error: Arc<str>) {

@@ -247,7 +247,11 @@ impl Runtime {
             }
         };
         self.state.recover_latest(&self.state_dir);
-        tokio::join!(self.node_ip.initialize(), self.hydrate_persisted_keys());
+        tokio::join!(
+            self.node_ip.initialize(),
+            self.hydrate_persisted_keys(),
+            self.pages_ofpd.initialize_disk(&self.state_dir),
+        );
         let node_ip_refresher = self.node_ip.clone();
         let control_loop = async {
             let mut retry = RetryDelay::default();

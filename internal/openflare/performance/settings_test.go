@@ -22,6 +22,8 @@ func TestPolicyDefaultsAndValidation(t *testing.T) {
 	require.Equal(t, 32, defaults["cache_disk_reading_max"])
 	require.Equal(t, 16, defaults["cache_disk_writing_max"])
 	require.Equal(t, 0, defaults["ofc_memory_capacity_mib"])
+	require.Equal(t, 0, defaults["ofc_disk_capacity_mib"])
+	require.Equal(t, 128, defaults["ofc_disk_reserve_mib"])
 
 	resolved, err := Decode(`{"threads_auto":true,"read_timeout":0,"work_stealing":false}`)
 	require.NoError(t, err)
@@ -58,6 +60,8 @@ func TestPolicyDefaultsAndValidation(t *testing.T) {
 		`{"cache_disk_reading_max":0}`,
 		`{"cache_disk_writing_max":257}`,
 		`{"ofc_memory_capacity_mib":513}`,
+		`{"ofc_disk_capacity_mib":4097}`,
+		`{"ofc_disk_reserve_mib":1048577}`,
 		`{"unknown":1}`,
 	} {
 		t.Run(body, func(t *testing.T) {

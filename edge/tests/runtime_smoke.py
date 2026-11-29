@@ -1055,7 +1055,8 @@ def main(binary):
                 wait_for(lambda: json.loads(state_file.read_text())["settings"]["upstream_alpn"] == "h1", seconds=3)
 
                 server.performance = {**server.performance, "threads_auto": True,
-                                      "upstream_keepalive_pool_size": 65536}
+                                      "upstream_keepalive_pool_size": 65536,
+                                      "ofc_memory_capacity_mib": 0, "ofc_disk_capacity_mib": 1}
                 wake()
 
                 def automatic_worker_configuration():
@@ -1074,6 +1075,31 @@ def main(binary):
                 wait_for(lambda: request("edge.test", use_http2=True)[0] == 200)
                 assert request("cache.edge.test", "/disk-inactive")[0] == 200
                 assert origin_server.origins["/disk-inactive"] == 2
+
+                def ofc_block(contents):
+                    for segment in (path / "ofc").glob("*.ofc"):
+                        data = segment.read_bytes()
+                        assert data[:4] == b"OFC\0"
+                        for offset in range(4096, len(data), OFPD_BLOCK):
+                            if data[offset:offset + OFPD_BLOCK] == contents:
+                                return segment, offset
+                    return None
+
+                assert request("pages.edge.test", "/large.txt", headers=basic + ("Range: bytes=0-2",))[::3] == (206, "aaa")
+                cached_block = b"b" * OFPD_BLOCK
+                segment, offset = wait_for(lambda: ofc_block(cached_block))
+                assert segment.stat().st_size <= (1 << 20)
+                before = len(server.ofpd_reads)
+                assert request("pages.edge.test", "/large.txt", headers=basic + ("Range: bytes=65536-65538",))[::3] == (206, "bbb")
+                assert server.ofpd_reads[before:] == []
+                with segment.open("r+b") as broken:
+                    broken.seek(offset)
+                    broken.write(b"x")
+                assert request("pages.edge.test", "/large.txt", headers=basic + ("Range: bytes=65536-65538",))[::3] == (206, "bbb")
+                assert server.ofpd_reads[before:] == [
+                    (2, first_offset + OFPD_BLOCK, first_offset + 2 * OFPD_BLOCK - 1)
+                ]
+                wait_for(lambda: ofc_block(cached_block))
 
                 server.heartbeat_interval = 250
                 server.active = release(2, origin, tls_origin, certificate.read_text(), key.read_text())
@@ -1111,6 +1137,7 @@ def main(binary):
                 wait_for(lambda: failed_attempts() == 3)
                 assert server.heartbeats[resume_heartbeat]["latest_config_version"] == "pingora-fixture-2"
                 assert wait_for(lambda: request("edge.test", use_http2=True)[0] == 200)
+                assert not segment.exists()
                 assert request("cache.edge.test", "/disk-restart")[0] == 200
                 assert origin_server.origins["/disk-restart"] == 1
                 assert_no_retries()
