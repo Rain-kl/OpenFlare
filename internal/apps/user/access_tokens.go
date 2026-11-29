@@ -7,26 +7,13 @@ package user
 
 import (
 	"net/http"
-	"strconv"
-	"strings"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/oauth"
 	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/repository"
-	"github.com/gin-gonic/gin"
-
+	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/gin-gonic/gin"
 )
-
-type createTokenRequest struct {
-	Name    string `json:"name"`
-	IsAdmin bool   `json:"is_admin"`
-}
-
-type tokenResponse struct {
-	Token  string            `json:"token"`
-	Record model.AccessToken `json:"record"`
-}
 
 // ListAccessTokens 获取当前用户的 AccessToken 列表
 // @Summary 获取当前用户的 AccessToken 列表
@@ -37,17 +24,18 @@ type tokenResponse struct {
 // @Success 200 {object} response.Any{data=[]model.AccessToken} "令牌列表"
 // @Failure 401 {object} response.Any "未登录"
 // @Router /api/v1/user/access-tokens [get]
-// ListAccessTokens 获取当前用户的 AccessToken 列表
 func ListAccessTokens(c *gin.Context) {
 	currUser, _ := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
-	ctx := c.Request.Context()
-
-	tokens, err := listAccessTokensLogic(ctx, currUser.ID)
-	if err != nil {
-		response.AbortBadRequest(c, err.Error())
+	if currUser == nil {
+		response.AbortUnauthorized(c, errLoginRequired)
 		return
 	}
 
+	tokens, err := listAccessTokensLogic(c.Request.Context(), currUser.ID)
+	if err != nil {
+		abortUserError(c, err)
+		return
+	}
 	c.JSON(http.StatusOK, response.OK(tokens))
 }
 
@@ -64,7 +52,6 @@ func ListAccessTokens(c *gin.Context) {
 // @Router /api/v1/user/access-tokens [post]
 func CreateAccessToken(c *gin.Context) {
 	currUser, _ := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
-	ctx := c.Request.Context()
 
 	var req createTokenRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -72,62 +59,12 @@ func CreateAccessToken(c *gin.Context) {
 		return
 	}
 
-	req.Name = strings.TrimSpace(req.Name)
-	if req.Name == "" {
-		response.AbortBadRequest(c, errTokenNameRequired)
-		return
-	}
-
-	// 只有管理员才能创建具有管理员权限的令牌
-	if req.IsAdmin && !currUser.IsAdmin {
-		response.AbortBadRequest(c, errAdminTokenRequiresAdmin)
-		return
-	}
-
-	// 检查最大限制（基于 ConfigKeyMaxAPIKeysPerUser 配置，默认值为 5）
-	maxLimit := 5
-	if val, err := repository.GetIntByKey(ctx, model.ConfigKeyMaxAPIKeysPerUser); err == nil {
-		maxLimit = val
-	}
-
-	count, err := countAccessTokensLogic(ctx, currUser.ID)
+	resp, err := createUserAccessToken(c.Request.Context(), currUser, req)
 	if err != nil {
-		response.AbortBadRequest(c, err.Error())
+		abortUserError(c, err)
 		return
 	}
-
-	if int(count) >= maxLimit {
-		response.AbortBadRequest(c, errAccessTokenLimitReached)
-		return
-	}
-
-	// 生成 Token
-	tokenStr, err := model.GenerateTokenString()
-	if err != nil {
-		response.AbortBadRequest(c, errGenerateTokenFailed)
-		return
-	}
-
-	tokenHash := model.HashToken(tokenStr)
-	maskedToken := model.MaskTokenString(tokenStr)
-
-	tokenRecord := model.AccessToken{
-		UserID:      currUser.ID,
-		Name:        req.Name,
-		TokenHash:   tokenHash,
-		MaskedToken: maskedToken,
-		IsAdmin:     req.IsAdmin,
-	}
-
-	if err := createAccessTokenLogic(ctx, &tokenRecord); err != nil {
-		response.AbortBadRequest(c, err.Error())
-		return
-	}
-
-	c.JSON(http.StatusOK, response.OK(tokenResponse{
-		Token:  tokenStr,
-		Record: tokenRecord,
-	}))
+	c.JSON(http.StatusOK, response.OK(*resp))
 }
 
 // DeleteAccessToken 删除一个 AccessToken
@@ -142,20 +79,20 @@ func CreateAccessToken(c *gin.Context) {
 // @Router /api/v1/user/access-tokens/{id} [delete]
 func DeleteAccessToken(c *gin.Context) {
 	currUser, _ := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
-	ctx := c.Request.Context()
-
-	idStr := c.Param("id")
-	id, err := strconv.ParseUint(idStr, 10, 64)
-	if err != nil {
-		response.AbortBadRequest(c, errInvalidTokenID)
+	if currUser == nil {
+		response.AbortUnauthorized(c, errLoginRequired)
 		return
 	}
 
-	if err := deleteAccessTokenLogic(ctx, id, currUser.ID); err != nil {
-		response.AbortBadRequest(c, err.Error())
+	id, ok := httpx.PositiveUint64Param(c, "id", errInvalidTokenID)
+	if !ok {
 		return
 	}
 
+	if err := deleteAccessTokenLogic(c.Request.Context(), id, currUser.ID); err != nil {
+		abortUserError(c, err)
+		return
+	}
 	c.JSON(http.StatusOK, response.OK("Deleted successfully"))
 }
 
@@ -171,23 +108,20 @@ func DeleteAccessToken(c *gin.Context) {
 // @Router /api/v1/user/access-tokens/{id}/rotate [post]
 func RotateAccessToken(c *gin.Context) {
 	currUser, _ := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
-	ctx := c.Request.Context()
-
-	idStr := c.Param("id")
-	id, err := strconv.ParseUint(idStr, 10, 64)
-	if err != nil {
-		response.AbortBadRequest(c, errInvalidTokenID)
+	if currUser == nil {
+		response.AbortUnauthorized(c, errLoginRequired)
 		return
 	}
 
-	newTokenStr, tokenRecord, err := rotateAccessTokenLogic(ctx, id, currUser.ID)
-	if err != nil {
-		response.AbortBadRequest(c, err.Error())
+	id, ok := httpx.PositiveUint64Param(c, "id", errInvalidTokenID)
+	if !ok {
 		return
 	}
 
-	c.JSON(http.StatusOK, response.OK(tokenResponse{
-		Token:  newTokenStr,
-		Record: *tokenRecord,
-	}))
+	resp, err := rotateAccessTokenLogic(c.Request.Context(), id, currUser.ID)
+	if err != nil {
+		abortUserError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, response.OK(*resp))
 }

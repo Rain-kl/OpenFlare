@@ -304,6 +304,36 @@
 
 涉及路径：`internal/apps/user`、`internal/apps/admin/user`
 
+### 发现的问题
+
+1. **`internal/apps/user`（用户认证、资料与访问令牌）分层退化与跨模块重复**
+   - **Handler 承担核心编排**：`routers.go`（`Login`、`Register`、`Logout`、`ChangePassword`、`SendEmailCode`、`UpdateProfile`）与 `access_tokens.go`（`CreateAccessToken` 读配额、生成令牌、写库；`Delete/Rotate` 手写 `strconv.ParseUint`）直接包含业务规则、速率限制、输入校验并透传 `c.ShouldBindJSON` 底层错误。
+   - **跨模块重复与类型不统一**：`user.Logout` 复制了 `oauth.Logout` 的三分支 session userID 类型判断与清理流程，且保存失败时错误映射为 `400 BadRequest`（与 Swagger `@Failure 500` 矛盾）。
+   - **配置读取、SMTP 加载重复与空指针/吞错隐患**：`logics.go` 存在 5 个结构相同的 `is*Enabled` 配置读取函数；`isSMTPConfigured` 与 `tasks.go` 重复读取 4 项 SMTP 系统配置；`verifyEmailCode` 未判空 `db.Redis` 且多处使用 `_ =` 静默忽略 Redis 写/删与 `session.Save()` 错误。
+   - **弱测试与覆盖缺口**：`TestEmailCooldownKeyIncludesScene` 仅断言内部 Redis Key 拼接格式，`TestGenerateVerificationCode` 仅测试随机串长度与字符；缺少 `Logout`、`UpdateProfile`、`Create/Rotate/DeleteAccessToken`（含配额与越权创建管理员令牌）及登录限流测试。
+2. **`internal/apps/admin/user`（后台用户管理）脆弱错误匹配与逻辑重复**
+   - **脆弱字符串匹配 (`routers.go`)**：`abortUserLogicError` 依赖 `[]string` 精确字符串切片区分 400/403/500，任何文案微调都会导致业务校验错误静默退化为 `500`。
+   - **Token 失效逻辑重复与吞错 (`logics.go`)**：`updateUserStatus`、`deleteUser`、`updateUser` 三处重复编写“查用户 Token -> 写库 -> 失效 User 与 Token 缓存”，且均以 `tokens, _ = repository.ListAccessTokensByUserID(...)` 静默丢弃查询错误；`updateUser` 修改邮箱校验未复用 `CountUsersByEmailExceptID`。
+   - **校验常量重复与测试缺失**：`admin/user/routers.go` 重复定义 `minPasswordLength = 8` 且保留了全部请求/响应 DTO；`admin/user/routers_test.go` 完全缺少对 `UpdateUser`（自我降权阻止、邮箱冲突、重置密码联动失效 AccessToken 缓存）的测试。
+
+### 修复与治理措施
+
+1. **下沉 `internal/apps/user` 业务逻辑与跨模块 Logout 去重**
+   - 将 `Login`、`Register`、`SendEmailCode`、`ChangePassword`、`UpdateProfile` 与 `AccessToken`（`List`/`Create`/`Delete`/`Rotate`）的输入校验、速率限制、邮箱验证、配额检查与密钥生成完整收拢至 `internal/apps/user/logics.go`（纯 `context.Context` 接口），`routers.go` 与 `access_tokens.go` 仅保留参数绑定、`httpx.PositiveUint64Param`、Session/事件边界与统一 `abortUserError` 映射，不再向客户端透传 `c.ShouldBindJSON` 底层错误或混合 400/500 语义。
+   - 在 `internal/apps/oauth/session_context.go` 提取 `ClearLoginSession(ctx, c)`，使 `oauth.Logout` 与 `user.Logout` 共用同一份会话清理、审计日志与用户缓存失效流程，并按 Swagger `@Failure 500` 规范上报保存失败。
+   - 统一 `readBoolConfig(ctx, key, defaultVal)` 与 `loadSMTPConfig(ctx)` 消除 5 处配置开关重复及 `isSMTPConfigured`/`tasks.go` 重复读库，补充 `db.Redis == nil` 安全守卫、`net/mail.ParseAddress` 邮箱格式校验，并为所有 Redis/DB/Session 异常路径补齐 `logger` 日志。
+2. **重塑 `internal/apps/admin/user` 错误边界与缓存联动**
+   - 引入结构化 `apiError` 与 `abortAdminUserError`，彻底移除 `routers.go` 中脆弱的字符串切片匹配；将请求/响应 DTO、`minPasswordLength` 常量及转换逻辑移入 `logics.go`。
+   - 抽取 `loadUserTokensBestEffort` 与 `invalidateUserAndTokensCache` 统一状态禁用、用户删除、资料/权限变更时的 User+Token 缓存清理并记录 Token 查询警告；`updateUser` 改用 `CountUsersByEmailExceptID` 校验邮箱冲突并补齐全部仓储层失败日志。
+3. **测试治理**
+   - 删除 `user/routers_test.go` 中耦合内部 Key 格式的 `TestEmailCooldownKeyIncludesScene` 及孤立随机串格式测试 `TestGenerateVerificationCode`；新增 `TestAccessTokenLifecycleAndQuota`、`TestUpdateProfileLogoutAndLoginRateLimit`（含 `SendEmailCode`、`UpdateProfile`、`Logout` 与登录失败限流），并在 `admin/user/routers_test.go` 补充完整的 `TestUpdateUser` 套件。
+
+### 验证结果
+
+- `go test ./internal/apps/user/... ./internal/apps/admin/user/... ./internal/apps/oauth/...` 通过（完整竞态含 `cmd/server/cli` 与 `tests/integration` 亦在微调 `strings.Cut` 前全部通过）。
+- `golangci-lint run ./internal/apps/user/... ./internal/apps/admin/user/... ./internal/apps/oauth/...` 0 issues。
+- `make swagger`、`go build -o /dev/null ./cmd/server` 与 `tools/lint/update_go_license.sh --check` 通过。
+
 ## M09 自动化契约与 MCP/OAuth 授权 (`automation-and-mcp`)
 
 涉及路径：`internal/apps/openflare/automation`、`internal/automationcontract`

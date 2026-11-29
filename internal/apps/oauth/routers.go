@@ -81,17 +81,8 @@ func UserInfo(c *gin.Context) {
 // @Router /api/v1/oauth/logout [get]
 func Logout(c *gin.Context) {
 	ctx := c.Request.Context()
-	session := sessions.Default(c)
-	userID := GetUserIDFromSession(session)
-	username := session.Get(UserNameKey)
-	if userID > 0 {
-		logger.InfoF(ctx, "[LoginAudit] user logged out: %v, ID: %d, IP: %s", username, userID, c.ClientIP())
-		InvalidateCachedUser(ctx, userID)
-	}
-	session.Options(GetSessionOptions(-1))
-	session.Clear()
-	if err := session.Save(); err != nil {
-		logger.ErrorF(ctx, "[OAuth] Failed to clear session on logout (user=%d): %v", userID, err)
+	if err := ClearLoginSession(ctx, c); err != nil {
+		logger.ErrorF(ctx, "[OAuth] Failed to clear session on logout: %v", err)
 		response.AbortInternal(c, errOAuthLogoutFailed)
 		return
 	}

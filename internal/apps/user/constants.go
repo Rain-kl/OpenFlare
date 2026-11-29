@@ -12,4 +12,5 @@ const (
 	emailCodeExpiry        = 5 * time.Minute  // 验证码有效期
 	emailCodeCooldown      = 60 * time.Second // 验证码发送冷却时间
 	minPasswordLength      = 8                // 密码最小长度
+	defaultMaxAPIKeys      = 5                // 默认单用户最大 AccessToken 数量
 )

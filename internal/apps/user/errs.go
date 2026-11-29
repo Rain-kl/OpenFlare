@@ -4,6 +4,14 @@
 
 package user
 
+import (
+	"errors"
+	"net/http"
+
+	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/gin-gonic/gin"
+)
+
 const (
 	errBindParamsFailed             = "Failed to bind parameters"
 	errInvalidParams                = "invalid parameters"
@@ -13,6 +21,7 @@ const (
 	errNeedEmailCodePrefix          = "need_email_code:"
 	errSMTPInvalidUseTempCodePrefix = "smtp_invalid:"
 	errSMTPInvalidUseTempCode       = "Invalid SMTP configuration; use a temporary code to sign in"
+	errEmailNoAddressTempCode       = "This account has no email address; use a temporary code to sign in"
 	errEmailCodeInvalidOrExpired    = "verification code is incorrect or expired"
 	errSaveSessionFailed            = "Unable to save session; please try again"
 	errRegistrationDisabled         = "Registration is disabled by the administrator"
@@ -31,6 +40,7 @@ const (
 	errEmailFormatInvalid           = "invalid email address format"
 	errEmailAlreadyBound            = "this email address is bound to another account"
 	errRenderEmailTemplateFailed    = "failed to render verification email template: %w"
+	errEmailTemplateUnavailable     = "verification email template is unavailable"
 	errGenerateEmailCodeFailed      = "failed to generate verification code; please try again"
 	errDispatchEmailTaskFailed      = "failed to enqueue verification email task; please try again"
 	errTokenNameRequired            = "Token name must not be empty"                                        //nolint:gosec // false positive: this is an error message, not hardcoded credentials
@@ -45,4 +55,44 @@ const (
 	errParseEmailPayloadFailed      = "failed to parse email parameters: %w"
 	errSMTPConfigIncomplete         = "system SMTP configuration is incomplete"
 	errSendMailFailed               = "failed to send email: %w"
+	errUpdateLastLoginFailed        = "Failed to update last login time; please try again later"
+	errUpdatePasswordFailed         = "failed to update password; please try again later"
+	errUpdateProfileFailed          = "failed to update user profile; please try again later"
+	errRegisterDuplicateUser        = "username or email address is already in use"
+	errRegisterFailed               = "registration failed; please try again later"
+	errEmailCheckFailed             = "failed to validate email availability"
+	errListTokensFailed             = "failed to get token list; please try again later"
+	errCountTokensFailed            = "failed to count tokens; please try again later"
+	errCreateTokenFailed            = "failed to create token; please try again later"
+	errDeleteTokenFailed            = "failed to delete token; please try again later"
+	errRotateTokenFailed            = "failed to rotate token; please try again later"
+	errInternalServer               = "Internal server error"
 )
+
+type apiError struct {
+	status  int
+	message string
+}
+
+func (e *apiError) Error() string { return e.message }
+
+func badRequestError(msg string) error {
+	return &apiError{status: http.StatusBadRequest, message: msg}
+}
+
+func unauthorizedError(msg string) error {
+	return &apiError{status: http.StatusUnauthorized, message: msg}
+}
+
+func internalError(msg string) error {
+	return &apiError{status: http.StatusInternalServerError, message: msg}
+}
+
+func abortUserError(c *gin.Context, err error) {
+	var apiErr *apiError
+	if errors.As(err, &apiErr) {
+		response.AbortWithError(c, apiErr.status, apiErr.message)
+		return
+	}
+	response.AbortInternal(c, errInternalServer)
+}

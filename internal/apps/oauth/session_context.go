@@ -115,3 +115,17 @@ func SetLoginSession(ctx context.Context, c *gin.Context, user *model.User, extr
 
 	return nil
 }
+
+// ClearLoginSession 清除当前登录会话并失效对应的进程/分布式用户缓存。
+func ClearLoginSession(ctx context.Context, c *gin.Context) error {
+	session := sessions.Default(c)
+	userID := GetUserIDFromSession(session)
+	username := session.Get(UserNameKey)
+	if userID > 0 {
+		logger.InfoF(ctx, "[LoginAudit] user logged out: %v, ID: %d, IP: %s", username, userID, c.ClientIP())
+		InvalidateCachedUser(ctx, userID)
+	}
+	session.Options(GetSessionOptions(-1))
+	session.Clear()
+	return session.Save()
+}
