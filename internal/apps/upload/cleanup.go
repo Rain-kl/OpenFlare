@@ -24,6 +24,10 @@ const (
 	SystemCleanupTask = "system:cleanup"
 	// TaskTypeSystemCleanup 系统定期垃圾清理管理类型
 	TaskTypeSystemCleanup = "system_cleanup"
+
+	pendingUploadRetentionAge      = time.Hour
+	notificationHistoryRetainDays  = -7
+	pendingUploadCleanupBatchLimit = 100
 )
 
 // SystemCleanupMeta represents the task metadata.
@@ -41,10 +45,12 @@ var SystemCleanupMeta = task.TaskMeta{
 // SystemCleanupHandler 系统定期垃圾清理异步任务处理器
 type SystemCleanupHandler struct{}
 
+var _ task.TaskHandler = (*SystemCleanupHandler)(nil)
+
 // Execute 执行系统清理（包含文件清理、历史推送日志和任务执行日志清理）
 func (h *SystemCleanupHandler) Execute(ctx context.Context, _ []byte) (*task.TaskResult, error) {
-	if ReadOnly(ctx) {
-		return nil, errors.New(ErrStorageReadOnly)
+	if readOnly(ctx) {
+		return nil, errors.New(errStorageReadOnly)
 	}
 
 	totalProcessed, totalDeleted, err := cleanupPendingUploads(ctx)
@@ -65,19 +71,17 @@ func (h *SystemCleanupHandler) Execute(ctx context.Context, _ []byte) (*task.Tas
 }
 
 func cleanupPendingUploads(ctx context.Context) (totalProcessed, totalDeleted int, err error) {
-	const batchSize = 100
 	var lastID uint64
-	oneHourAgo := time.Now().Add(-1 * time.Hour)
+	cutoff := time.Now().Add(-pendingUploadRetentionAge)
 
-	task.AppendLog(ctx, "Scanning unused uploads, cutoff: %s", oneHourAgo.Format(time.RFC3339))
+	task.AppendLog(ctx, "Scanning unused uploads, cutoff: %s", cutoff.Format(time.RFC3339))
 
 	for {
-		unusedUploads, listErr := repository.ListPendingUploadsOlderThan(ctx, lastID, oneHourAgo, batchSize)
+		unusedUploads, listErr := repository.ListPendingUploadsOlderThan(ctx, lastID, cutoff, pendingUploadCleanupBatchLimit)
 		if listErr != nil {
 			task.AppendLog(ctx, "Failed to query unused uploads: %v", listErr)
-			return totalProcessed, totalDeleted, fmt.Errorf(ErrQueryUnusedUploadsFailed, listErr)
+			return totalProcessed, totalDeleted, fmt.Errorf(errQueryUnusedUploadsFailed, listErr)
 		}
-
 		if len(unusedUploads) == 0 {
 			return totalProcessed, totalDeleted, nil
 		}
@@ -86,15 +90,16 @@ func cleanupPendingUploads(ctx context.Context) (totalProcessed, totalDeleted in
 
 		for _, u := range unusedUploads {
 			totalProcessed++
-			transitioned := false
+			lastID = u.ID
 
+			transitioned := false
 			// Multi-step: row lock + ownership-safe soft-delete + stats delta stay orchestrated here.
 			if txErr := repository.RunInTransaction(ctx, func(tx *gorm.DB) error {
-				locked, err := repository.GetUploadByIDForUpdateTx(tx, u.ID)
-				if err != nil {
-					return err
+				locked, lockErr := repository.GetUploadByIDForUpdateTx(tx, u.ID)
+				if lockErr != nil {
+					return lockErr
 				}
-				if locked.Status != model.UploadStatusPending || !locked.CreatedAt.Before(oneHourAgo) {
+				if locked.Status != model.UploadStatusPending || !locked.CreatedAt.Before(cutoff) {
 					return nil
 				}
 				var removeErr error
@@ -102,7 +107,6 @@ func cleanupPendingUploads(ctx context.Context) (totalProcessed, totalDeleted in
 				return removeErr
 			}); txErr != nil {
 				task.AppendLog(ctx, "Failed to clean up upload [ID:%d]: %v", u.ID, txErr)
-				lastID = u.ID
 				continue
 			}
 
@@ -110,14 +114,13 @@ func cleanupPendingUploads(ctx context.Context) (totalProcessed, totalDeleted in
 			if transitioned {
 				totalDeleted++
 			}
-			lastID = u.ID
 		}
 	}
 }
 
 func cleanupNotificationHistory(ctx context.Context) int64 {
 	task.AppendLog(ctx, "Cleaning up notification audit history; retaining the last 7 days...")
-	cutoff := time.Now().AddDate(0, 0, -7)
+	cutoff := time.Now().AddDate(0, 0, notificationHistoryRetainDays)
 	pushHistoryCount, err := repository.CountPushHistoriesCreatedBefore(ctx, cutoff)
 	switch {
 	case err != nil:

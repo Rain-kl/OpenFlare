@@ -13,6 +13,7 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/pkg/cache/ram"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"github.com/Rain-kl/Wavelet/pkg/util"
 )
 
@@ -28,8 +29,8 @@ type uploadMetaInvalidationMessage struct {
 
 var (
 	uploadMetaRAM            = ram.MustNew[uint64, model.Upload](ram.Options{MaximumSize: uploadMetaRAMMaximumSize})
+	uploadMetaListenerMu     sync.Mutex
 	uploadMetaListenerOnce   sync.Once
-	uploadMetaListenerCtx    context.Context
 	uploadMetaListenerCancel context.CancelFunc
 	uploadMetaListenerDone   chan struct{}
 )
@@ -50,20 +51,27 @@ func ensureUploadMetaCacheListener() {
 }
 
 func startUploadMetaCacheInvalidationListener() {
-	uploadMetaListenerCtx, uploadMetaListenerCancel = context.WithCancel(context.Background())
-	uploadMetaListenerDone = make(chan struct{})
-	// 捕获当前客户端：goroutine 不再读可变全局 db.Redis，测试置空/替换全局时不会数据竞争
 	redisClient := db.Redis
+	if redisClient == nil {
+		return
+	}
+
+	uploadMetaListenerMu.Lock()
+	ctx, cancel := context.WithCancel(context.Background())
+	uploadMetaListenerCancel = cancel
+	done := make(chan struct{})
+	uploadMetaListenerDone = done
+	uploadMetaListenerMu.Unlock()
 
 	util.Go(func() {
-		defer close(uploadMetaListenerDone)
-		pubsub := redisClient.Subscribe(uploadMetaListenerCtx, uploadMetaInvalidationChan)
+		defer close(done)
+		pubsub := redisClient.Subscribe(ctx, uploadMetaInvalidationChan)
 		defer func() {
 			_ = pubsub.Close()
 		}()
 
 		util.Go(func() {
-			<-uploadMetaListenerCtx.Done()
+			<-ctx.Done()
 			_ = pubsub.Close()
 		})
 
@@ -84,9 +92,12 @@ func publishUploadMetaRAMInvalidation(ctx context.Context, id uint64) {
 	}
 	payload, err := json.Marshal(uploadMetaInvalidationMessage{ID: id})
 	if err != nil {
+		logger.WarnF(ctx, "Failed to marshal upload metadata invalidation for %d: %v", id, err)
 		return
 	}
-	_ = db.Redis.Publish(ctx, uploadMetaInvalidationChan, payload).Err()
+	if err := db.Redis.Publish(ctx, uploadMetaInvalidationChan, payload).Err(); err != nil {
+		logger.WarnF(ctx, "Failed to publish upload metadata invalidation for %d: %v", id, err)
+	}
 }
 
 // GetUploadByID loads upload metadata from RAM, Redis, or the database.
@@ -126,7 +137,9 @@ func SetUploadMetaCache(ctx context.Context, upload *model.Upload) {
 	cloned := cloneUpload(*upload)
 	uploadMetaRAM.Set(upload.ID, cloned)
 	if db.Redis != nil {
-		_ = db.SetJSON(ctx, uploadMetaRedisKey(upload.ID), cloned, uploadMetaRedisCacheTTL)
+		if err := db.SetJSON(ctx, uploadMetaRedisKey(upload.ID), cloned, uploadMetaRedisCacheTTL); err != nil {
+			logger.WarnF(ctx, "Failed to write upload metadata cache in Redis for %d: %v", upload.ID, err)
+		}
 	}
 }
 
@@ -136,7 +149,9 @@ func InvalidateUploadMetaCache(ctx context.Context, id uint64) {
 
 	uploadMetaRAM.Invalidate(id)
 	if db.Redis != nil {
-		_ = db.Redis.Del(ctx, db.PrefixedKey(uploadMetaRedisKey(id))).Err()
+		if err := db.Redis.Del(ctx, db.PrefixedKey(uploadMetaRedisKey(id))).Err(); err != nil {
+			logger.WarnF(ctx, "Failed to delete upload metadata cache in Redis for %d: %v", id, err)
+		}
 		publishUploadMetaRAMInvalidation(ctx, id)
 	}
 }
@@ -148,13 +163,18 @@ func ResetUploadMetaCacheForTest() {
 
 // StopUploadMetaCacheListener stops the Redis Pub/Sub subscription listener and resets the sync.Once guard.
 func StopUploadMetaCacheListener() {
-	if uploadMetaListenerCancel != nil {
-		uploadMetaListenerCancel()
-		if uploadMetaListenerDone != nil {
-			<-uploadMetaListenerDone // 等待 goroutine 退出，保证之后置空 db.Redis 不再竞争
+	uploadMetaListenerMu.Lock()
+	cancel := uploadMetaListenerCancel
+	done := uploadMetaListenerDone
+	uploadMetaListenerCancel = nil
+	uploadMetaListenerDone = nil
+	uploadMetaListenerMu.Unlock()
+
+	if cancel != nil {
+		cancel()
+		if done != nil {
+			<-done // 等待 goroutine 退出，保证之后置空 db.Redis 不再竞争
 		}
-		uploadMetaListenerCancel = nil
-		uploadMetaListenerDone = nil
 	}
 	uploadMetaListenerOnce = sync.Once{}
 }

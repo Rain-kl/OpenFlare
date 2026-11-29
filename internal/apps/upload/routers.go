@@ -7,32 +7,19 @@ package upload
 import (
 	"archive/zip"
 	"bufio"
-	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
-	"errors"
-	"fmt"
+	"context"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"net/url"
-	"path/filepath"
-	"strconv"
-	"strings"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/oauth"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	appshared "github.com/Rain-kl/Wavelet/internal/shared"
+	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 )
-
-type batchDownloadRequest struct {
-	IDs []string `json:"ids" binding:"required,min=1"`
-}
 
 // UploadFile 通用上传文件接口
 // @Summary 上传文件
@@ -51,105 +38,47 @@ type batchDownloadRequest struct {
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/upload [post]
 //
-//nolint:revive
+//nolint:revive // Keep exported handler name upload.UploadFile for router compatibility.
 func UploadFile(c *gin.Context) {
-	c.Header("X-Content-Type-Options", "nosniff")
-	c.Header("Content-Security-Policy", "sandbox")
+	setFileSecurityHeaders(c)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxUploadSize)
 
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, MaxUploadSize)
-
-	currUser, _ := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
-	ctx := c.Request.Context()
+	currUser, ok := requireCurrentUser(c)
+	if !ok {
+		return
+	}
 
 	header, err := c.FormFile("file")
 	if err != nil {
-		response.AbortBadRequest(c, ErrNoFileSelected)
+		response.AbortBadRequest(c, errNoFileSelected)
 		return
 	}
 
 	file, err := header.Open()
 	if err != nil {
-		response.AbortBadRequest(c, ErrOpenFileFailed)
+		response.AbortBadRequest(c, errOpenFileFailed)
 		return
 	}
 	defer func() { _ = file.Close() }()
 
-	if header.Size > MaxUploadSize {
-		response.AbortBadRequest(c, ErrGenericFileTooLarge)
-		return
-	}
-
-	origName := header.Filename
-	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(origName), "."))
-	if ext == "" {
-		ext = "bin"
-	}
-
-	hashWriter := sha256.New()
-	var buf bytes.Buffer
-	size, err := io.Copy(&buf, io.TeeReader(file, hashWriter))
-	if err != nil {
-		response.AbortBadRequest(c, ErrProcessFileFailed)
-		return
-	}
-
-	fileHash := hex.EncodeToString(hashWriter.Sum(nil))
-	mimeType := detectMimeType(&buf, header, size)
-
-	if IsImageExtension(ext) && !strings.HasPrefix(mimeType, "image/") {
-		response.AbortBadRequest(c, ErrFileContentExtensionMismatch)
-		return
-	}
-
-	uploadType := c.DefaultPostForm("type", "generic")
-	if uploadType == ReservedPagesDeploymentType {
-		response.AbortConflict(c, errReservedUploadTypeMsg)
-		return
-	}
-
-	accessMode, errMsg := resolveUploadAccessMode(c, uploadType)
-	if errMsg != "" {
-		response.AbortBadRequest(c, errMsg)
-		return
-	}
-
-	meta, errMsg := parseUploadMetadata(c, mimeType)
-	if errMsg != "" {
-		response.AbortBadRequest(c, errMsg)
-		return
-	}
-
-	result, err := Ingest(ctx, IngestRequest{
-		UserID:     currUser.ID,
-		Reader:     bytes.NewReader(buf.Bytes()),
-		Size:       size,
-		FileName:   origName,
-		MimeType:   mimeType,
-		Extension:  ext,
-		Hash:       fileHash,
-		Type:       uploadType,
-		AccessMode: &accessMode,
-		Metadata:   meta,
-		Policy:     PolicyDedupNewRecord,
+	uploaded, err := processMultipartUpload(c.Request.Context(), multipartUploadInput{
+		UserID:        currUser.ID,
+		FileName:      header.Filename,
+		ReportedSize:  header.Size,
+		HeaderMIME:    header.Header.Get("Content-Type"),
+		Reader:        file,
+		UploadType:    c.DefaultPostForm("type", defaultUploadType),
+		AccessModeRaw: c.PostForm("access_mode"),
+		MetadataRaw:   c.DefaultPostForm("metadata", ""),
+		UserAgent:     c.Request.UserAgent(),
+		ClientIP:      c.ClientIP(),
 	})
 	if err != nil {
-		if errors.Is(err, ErrIngestStorageReadOnly) {
-			response.AbortConflict(c, ErrStorageReadOnly)
-			return
-		}
-		if err.Error() == ErrUnsupportedFormat {
-			response.AbortBadRequest(c, ErrUnsupportedFormat)
-			return
-		}
-		if err.Error() == ErrSaveFileFailed {
-			response.AbortBadRequest(c, ErrSaveFileFailed)
-			return
-		}
-		response.AbortBadRequest(c, ErrSaveUploadRecordFailed)
+		abortUploadError(c, err)
 		return
 	}
 
-	c.JSON(http.StatusOK, response.OK(result.Upload))
+	c.JSON(http.StatusOK, response.OK(uploaded))
 }
 
 // DownloadFile 通用单文件下载接口
@@ -162,45 +91,28 @@ func UploadFile(c *gin.Context) {
 // @Security SessionCookie
 // @Success 200 {file} file "成功下载文件"
 // @Failure 400 {object} response.Any "参数错误"
+// @Failure 401 {object} response.Any "未登录或无访问权限"
 // @Failure 404 {object} response.Any "文件不存在"
 // @Failure 500 {object} response.Any "服务内部错误"
 // @Router /api/v1/admin/uploads/download/{id} [get]
 func DownloadFile(c *gin.Context) {
-	upload, err := GetUploadRecordByID(c)
+	setFileSecurityHeaders(c)
+
+	uploadID, ok := httpx.PositiveUint64Param(c, "id", errInvalidFileID)
+	if !ok {
+		return
+	}
+
+	upload, err := resolveUploadForServe(c.Request.Context(), uploadID, newRequestViewerResolver(c))
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.AbortNotFound(c, "File record was not found")
-			return
-		}
-		var numErr *strconv.NumError
-		if errors.As(err, &numErr) {
-			response.AbortBadRequest(c, ErrInvalidFileID)
-			return
-		}
-		response.AbortBadRequest(c, ErrQueryUploadRecordFailed)
+		abortUploadError(c, err)
 		return
 	}
 
-	if err := CheckFileAccessPermission(c, upload); err != nil {
-		response.AbortUnauthorized(c, appshared.UnAuthorized)
-		return
-	}
-
-	fileName := upload.FileName
-	quality := NormalizeImageQuality(c.Query("quality"))
-	isImage := strings.HasPrefix(strings.ToLower(upload.MimeType), "image/") || IsImageExtension(strings.ToLower(upload.Extension))
-
-	if quality != ImageQualityOrigin && isImage {
-		ext := filepath.Ext(fileName)
-		if ext != "" {
-			fileName = strings.TrimSuffix(fileName, ext) + ".webp"
-		} else {
-			fileName += ".webp"
-		}
-	}
-
+	quality := normalizeImageQuality(c.Query("quality"))
+	fileName := resolveDownloadFileName(&upload, quality)
 	c.Header("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(fileName))
-	ServeUpload(c, upload)
+	serveUpload(c, &upload)
 }
 
 // BatchDownloadFiles 批量打包 ZIP 下载接口
@@ -220,114 +132,89 @@ func BatchDownloadFiles(c *gin.Context) {
 
 	var req batchDownloadRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, ErrInvalidBatchDownloadRequest)
+		response.AbortBadRequest(c, errInvalidBatchDownloadRequest)
 		return
 	}
 
-	var ids []uint64
-	for _, idStr := range req.IDs {
-		id, err := strconv.ParseUint(idStr, 10, 64)
-		if err != nil {
-			response.AbortBadRequest(c, fmt.Sprintf(ErrInvalidIDValueFormat, idStr))
-			return
-		}
-		ids = append(ids, id)
-	}
-
-	uploads, err := listUploadsForBatchDownload(ctx, ids)
+	entries, err := prepareBatchDownloadEntries(ctx, req.IDs, newRequestViewerResolver(c))
 	if err != nil {
-		response.AbortBadRequest(c, ErrRetrieveUploadRecordsFailed)
+		abortUploadError(c, err)
 		return
 	}
 
-	if len(uploads) == 0 {
-		response.AbortBadRequest(c, ErrNoValidFilesForArchive)
-		return
-	}
+	streamBatchArchive(ctx, c, entries)
+}
 
+func streamBatchArchive(ctx context.Context, c *gin.Context, entries []batchArchiveEntry) {
 	c.Header("Content-Type", "application/zip")
 	c.Header("Content-Disposition", "attachment; filename=\"batch_download.zip\"")
 
 	bufferedWriter := bufio.NewWriter(c.Writer)
 	zipWriter := zip.NewWriter(bufferedWriter)
 	defer func() {
-		_ = zipWriter.Close()
-		_ = bufferedWriter.Flush()
+		if err := zipWriter.Close(); err != nil {
+			logger.WarnF(ctx, "Failed to close batch download ZIP writer: %v", err)
+		}
+		if err := bufferedWriter.Flush(); err != nil {
+			logger.WarnF(ctx, "Failed to flush batch download ZIP stream: %v", err)
+		}
 	}()
 
-	usedNames := make(map[string]int)
-
-	for _, upload := range uploads {
-		if err := CheckFileAccessPermission(c, &upload); err != nil {
-			logger.WarnF(ctx, "Batch download: skip file %d due to permission denied: %v", upload.ID, err)
-			continue
-		}
-
-		fileName := upload.FileName
-		if count, exists := usedNames[fileName]; exists {
-			usedNames[fileName] = count + 1
-			ext := filepath.Ext(fileName)
-			base := strings.TrimSuffix(fileName, ext)
-			fileName = fmt.Sprintf("%s_%d%s", base, count, ext)
-		} else {
-			usedNames[fileName] = 1
-		}
-
-		zipFileEntry, err := zipWriter.Create(fileName)
+	for _, entry := range entries {
+		zipFileEntry, err := zipWriter.Create(entry.ArchiveName)
 		if err != nil {
-			logger.ErrorF(ctx, "Failed to add ZIP entry [%s]: %v", fileName, err)
+			logger.ErrorF(ctx, "Failed to add ZIP entry [%s]: %v", entry.ArchiveName, err)
 			continue
 		}
 
-		obj, err := OpenStoredObject(ctx, &upload)
+		obj, err := openStoredObject(ctx, &entry.Upload)
 		if err != nil {
 			logger.ErrorF(ctx, "Failed to read file while creating archive: %v", err)
 			continue
 		}
-		rc := obj.Body
 
-		_, err = io.Copy(zipFileEntry, rc)
-		_ = rc.Close()
-		if err != nil {
-			logger.ErrorF(ctx, "Failed to write ZIP stream: %v", err)
+		_, copyErr := io.Copy(zipFileEntry, obj.Body)
+		if closeErr := obj.Body.Close(); closeErr != nil {
+			logger.WarnF(ctx, "Failed to close stored object [%s]: %v", entry.ArchiveName, closeErr)
+		}
+		if copyErr != nil {
+			logger.ErrorF(ctx, "Failed to write ZIP stream: %v", copyErr)
 		}
 	}
 }
 
-func resolveUploadAccessMode(c *gin.Context, uploadType string) (int, string) {
-	accessModeStr := c.PostForm("access_mode")
-	if accessModeStr == "" {
-		if uploadType == DefaultPublicUploadType {
-			return 1, ""
-		}
-		return 0, ""
+func requireCurrentUser(c *gin.Context) (*model.User, bool) {
+	currUser, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
+	if !ok || currUser == nil {
+		response.AbortUnauthorized(c, appshared.UnAuthorized)
+		return nil, false
 	}
-
-	accessMode, err := strconv.Atoi(accessModeStr)
-	if err != nil || (accessMode != 0 && accessMode != 1) {
-		return 0, "Invalid access_mode parameter"
-	}
-	return accessMode, ""
+	return currUser, true
 }
 
-func parseUploadMetadata(c *gin.Context, mimeType string) (model.UploadMetadata, string) {
-	var meta model.UploadMetadata
-	metadataStr := c.DefaultPostForm("metadata", "")
-	if metadataStr != "" {
-		if err := json.Unmarshal([]byte(metadataStr), &meta); err != nil {
-			return meta, ErrInvalidMetadataJSON
+func newRequestViewerResolver(c *gin.Context) func() *model.User {
+	var (
+		resolved bool
+		viewer   *model.User
+	)
+	return func() *model.User {
+		if resolved {
+			return viewer
 		}
+		resolved = true
+		if u, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey); ok && u != nil {
+			viewer = u
+			return viewer
+		}
+		u, err := oauth.GetUserFromRequest(c)
+		if err == nil {
+			viewer = u
+		}
+		return viewer
 	}
-	meta.OriginalMime = mimeType
-	meta.UserAgent = c.Request.UserAgent()
-	meta.ClientIP = c.ClientIP()
-	return meta, ""
 }
 
-func detectMimeType(buf *bytes.Buffer, header *multipart.FileHeader, size int64) string {
-	mimeType := http.DetectContentType(buf.Bytes()[:min(DetectContentBytes, int(size))])
-	if mimeType == "application/octet-stream" && header.Header.Get("Content-Type") != "" {
-		mimeType = header.Header.Get("Content-Type")
-	}
-	return mimeType
+func setFileSecurityHeaders(c *gin.Context) {
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "sandbox")
 }

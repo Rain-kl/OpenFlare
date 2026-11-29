@@ -104,12 +104,6 @@ func GetUploadByIDForUpdateTx(tx *gorm.DB, id uint64) (model.Upload, error) {
 	return upload, nil
 }
 
-// SoftDeleteUpload marks an active upload as deleted and reports whether the row transitioned.
-// External modules must use upload.Remove or upload.RemoveOwned; only internal/apps/upload may call this.
-func SoftDeleteUpload(ctx context.Context, upload *model.Upload) (int64, error) {
-	return SoftDeleteUploadTx(db.DB(ctx), upload)
-}
-
 // SoftDeleteUploadTx marks an active upload as deleted within an existing transaction.
 // RowsAffected is one only for the single successful active-to-deleted transition.
 func SoftDeleteUploadTx(tx *gorm.DB, upload *model.Upload) (int64, error) {
@@ -151,13 +145,8 @@ func FindReusableUploadByHash(ctx context.Context, hash string, size int64) (mod
 	return existing, err
 }
 
-// CreateUpload persists a new upload record.
-// External modules must use upload.Ingest; only internal/apps/upload may call this.
-func CreateUpload(ctx context.Context, upload *model.Upload) error {
-	return CreateUploadTx(db.DB(ctx), upload)
-}
-
 // CreateUploadTx persists a new upload record within an existing transaction.
+// External modules must use upload.Ingest; only internal/apps/upload may call this.
 func CreateUploadTx(tx *gorm.DB, upload *model.Upload) error {
 	return tx.Create(upload).Error
 }
@@ -236,34 +225,38 @@ func ListDistinctActiveStorageObjects(ctx context.Context, afterFilePath string,
 	return objects, err
 }
 
-// UpdateActiveUploadsFilePath rewrites file_path for all non-deleted uploads matching oldPath.
-func UpdateActiveUploadsFilePath(ctx context.Context, oldPath, newPath string) error {
-	return db.DB(ctx).Model(&model.Upload{}).
-		Where("file_path = ? AND status != ?", oldPath, model.UploadStatusDeleted).
-		Update("file_path", newPath).Error
-}
-
-// MarkActiveUploadsDeletedByFilePath marks all non-deleted uploads with the given path as deleted
-// and returns the rows that transitioned (for stats adjustment).
-func MarkActiveUploadsDeletedByFilePath(ctx context.Context, filePath string) ([]model.Upload, error) {
-	var affected []model.Upload
+// UpdateActiveUploadsFilePath rewrites file_path for all non-deleted uploads matching oldPath
+// and returns the affected upload IDs for cache invalidation.
+func UpdateActiveUploadsFilePath(ctx context.Context, oldPath, newPath string) ([]uint64, error) {
+	var ids []uint64
 	err := db.DB(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.
-			Where("file_path = ? AND status != ?", filePath, model.UploadStatusDeleted).
-			Find(&affected).Error; err != nil {
+		if err := tx.Model(&model.Upload{}).
+			Where("file_path = ? AND status != ?", oldPath, model.UploadStatusDeleted).
+			Pluck("id", &ids).Error; err != nil {
 			return err
 		}
-		if len(affected) == 0 {
+		if len(ids) == 0 {
 			return nil
 		}
 		return tx.Model(&model.Upload{}).
-			Where("file_path = ?", filePath).
-			Update("status", model.UploadStatusDeleted).Error
+			Where("id IN ?", ids).
+			Update("file_path", newPath).Error
 	})
 	if err != nil {
 		return nil, err
 	}
-	return affected, nil
+	return ids, nil
+}
+
+// ListActiveUploadsByFilePathForUpdateTx locks and returns non-deleted uploads matching filePath within a transaction.
+func ListActiveUploadsByFilePathForUpdateTx(tx *gorm.DB, filePath string) ([]model.Upload, error) {
+	var uploads []model.Upload
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("file_path = ? AND status != ?", filePath, model.UploadStatusDeleted).
+		Find(&uploads).Error; err != nil {
+		return nil, err
+	}
+	return uploads, nil
 }
 
 // ListActiveUploadsTx returns all non-deleted uploads within an existing transaction.
@@ -273,9 +266,4 @@ func ListActiveUploadsTx(tx *gorm.DB) ([]model.Upload, error) {
 		return nil, err
 	}
 	return uploads, nil
-}
-
-// UploadQuery returns a scoped GORM query for uploads.
-func UploadQuery(ctx context.Context) *gorm.DB {
-	return db.DB(ctx).Model(&model.Upload{})
 }
