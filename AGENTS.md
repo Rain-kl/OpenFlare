@@ -38,6 +38,7 @@
 
 - 内容变更同步**中文文档**。
 - 代码/配置变更写入 [`docs/changelog/index.md`](./docs/changelog/index.md) 的 `[Unreleased]`；纯文档变更不写 changelog。
+- 不要写无意义提交，例如格式化、临时调试、无关重构、修改CI/CD、文档更新等无关项目主线, 对用户无感知的修改。
 - Changelog：合并相近项；不记格式化/调试/无关重构；用户可读完整中文句；说明效果；不编造；不写密钥等敏感信息；空分类可省略。
 
 ## 技术栈
@@ -48,7 +49,7 @@
 
 ## Git 提交规范
 
-每次完成一个功能点开发或修复一个问题后，务必提交 Git commit , 禁止推送远程仓库。
+每次完成一个功能点开发或修复一个问题后，务必提交 Git commit , 除非用户在对话明确提到"推送"字样,否则默认禁止推送远程仓库。
 遵循 Conventional Commits：`<type>(<scope>): <subject>`（例：`feat(auth): support email login`）。
 若涉及非琐碎改动（技术选型/架构重构/核心改动/踩坑复盘），必须将对应的 Agent Note（`.agents/notes/...`）与代码同批原子提交。
 - **改动范围约束**：仅允许提交自己明确修改的文件，严禁提交非本次任务修改的文件（杜绝盲目 `git add .` 或 `git commit -a` 卷入无关变动）。

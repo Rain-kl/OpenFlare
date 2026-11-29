@@ -102,6 +102,7 @@ chore(release): v3.3.0
 1. 确认工作区干净，且 `HEAD` 与将要发布的代码一致（通常已与 `origin/main` 对齐或仅含未 push 的合法新提交）。
 2. 将 `docs/changelog/index.md` 中 `[Unreleased]` 落版为 `[vX.Y.Z] - YYYY-MM-DD`（按需整理中文条目；更新日志保持中文）。
 3. **新建** release 提交（不要 amend）：
+4. 检查从上个版本到现在子项目是否更新, 如果有则推进一个小版本, 按照server版本规则, 如果server升级x.0.0一个大版本, 例如: server从1.2.3升级到1.3.0, 则子项目标签同样给大版本, 如果升级小版本则同样向后延一个小版本.
 
 ```bash
 git add docs/changelog/index.md   # 及其他发版所需文件
@@ -136,6 +137,7 @@ EOF
 ```bash
 git push origin main
 git tag vX.Y.Z
+git tag edge-vX.Y.Z  #(如果有则加, 包括dns/tunnel/)
 git push origin vX.Y.Z
 ```
 
