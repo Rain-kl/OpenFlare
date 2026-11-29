@@ -1,3 +1,4 @@
+pub(crate) mod archive;
 mod identity;
 
 use anyhow::{ensure, Result};
@@ -74,6 +75,13 @@ struct Request {
     parts: Vec<Part>,
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Message {
+    BatchRead(Request),
+    Archive(archive::Request),
+}
+
 impl Request {
     fn validate(&self) -> Result<()> {
         ensure!(
@@ -106,6 +114,8 @@ impl Request {
 #[async_trait]
 pub(crate) trait Source: Send + Sync + 'static {
     async fn read_local(&self, object: Object, parts: &[Part], output: mpsc::Sender<Option<Bytes>>);
+    fn receive_archive_offer(&self, archive: archive::Archive, connection: Connection);
+    async fn read_cached_archive(&self, archive: archive::Archive) -> Option<Bytes>;
 }
 
 pub(crate) struct Regional {
@@ -114,6 +124,7 @@ pub(crate) struct Regional {
     endpoint: Endpoint,
     state: Mutex<State>,
     requests: Arc<Semaphore>,
+    archive_uploads: Arc<Semaphore>,
 }
 
 struct State {
@@ -158,6 +169,7 @@ impl Regional {
             endpoint,
             state: Mutex::default(),
             requests: Arc::new(Semaphore::new(16)),
+            archive_uploads: Arc::new(Semaphore::new(1)),
         }))
     }
 
@@ -353,6 +365,7 @@ impl Regional {
             connection.close(0u32.into(), b"OFC duplicate connection");
             return;
         }
+        tracing::debug!(node_id = %id, "OFC peer connected");
         state.connections.insert(
             id,
             PeerConnection {
@@ -384,14 +397,34 @@ impl Regional {
                 continue;
             };
             let source = source.clone();
+            let connection = connection.clone();
+            let archive_uploads = self.archive_uploads.clone();
             tokio::spawn(async move {
                 let _permit = permit;
-                if let Ok(Err(error)) =
-                    timeout(SERVER_BUDGET, serve_request(source, send, receive)).await
+                if let Err(error) =
+                    serve_request(source, connection, archive_uploads, send, receive).await
                 {
                     tracing::debug!(%error, "OFC peer request failed");
                 }
             });
+        }
+    }
+
+    pub(crate) async fn offer_archive(&self, archive: archive::Archive) {
+        let connection = {
+            let state = self.state.lock().expect("OFC regional state lock poisoned");
+            if !state.active() {
+                return;
+            }
+            state
+                .connections
+                .values()
+                .filter(|peer| peer.connection.close_reason().is_none())
+                .min_by_key(|peer| peer.first_byte.unwrap_or_else(|| peer.connection.rtt()))
+                .map(|peer| peer.connection.clone())
+        };
+        if let Some(connection) = connection {
+            archive::offer(&connection, archive).await;
         }
     }
 
@@ -551,10 +584,27 @@ impl State {
 
 async fn serve_request(
     source: Arc<dyn Source>,
-    mut send: quinn::SendStream,
+    connection: Connection,
+    archive_uploads: Arc<Semaphore>,
+    send: quinn::SendStream,
     mut receive: quinn::RecvStream,
 ) -> Result<()> {
-    let request: Request = serde_json::from_slice(&receive.read_to_end(MAX_REQUEST).await?)?;
+    let message = timeout(SERVER_BUDGET, receive.read_to_end(MAX_REQUEST)).await??;
+    match serde_json::from_slice(&message)? {
+        Message::BatchRead(request) => {
+            timeout(SERVER_BUDGET, serve_batch(source, send, request)).await?
+        }
+        Message::Archive(request) => {
+            archive::serve(request, source, connection, send, archive_uploads).await
+        }
+    }
+}
+
+async fn serve_batch(
+    source: Arc<dyn Source>,
+    mut send: quinn::SendStream,
+    request: Request,
+) -> Result<()> {
     request.validate()?;
     let (output, mut blocks) = mpsc::channel(1);
     let read = async {

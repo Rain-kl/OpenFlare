@@ -152,10 +152,8 @@ impl Disk {
     pub(super) async fn archive_has_space(self: &Arc<Self>, size: usize) -> bool {
         let disk = self.clone();
         tokio::task::spawn_blocking(move || {
-            disk.store
-                .lock()
-                .expect("OFC disk index lock poisoned")
-                .has_space_for(archive_cost(size))
+            let store = disk.store.lock().expect("OFC disk index lock poisoned");
+            store.can_admit_archive(archive_cost(size))
         })
         .await
         .is_ok_and(|space| space.unwrap_or(false))
@@ -183,20 +181,21 @@ impl Disk {
         tokio::time::timeout(READ_BUDGET, read).await.ok()?.ok()?
     }
 
-    pub(super) async fn store_archive(self: &Arc<Self>, digest: [u8; 32], bytes: Bytes) {
+    pub(super) async fn store_archive(self: &Arc<Self>, digest: [u8; 32], bytes: Bytes) -> bool {
         let disk = self.clone();
         let result = tokio::task::spawn_blocking(move || disk.write_archive(digest, &bytes)).await;
         match result {
-            Ok(Ok(())) => (),
+            Ok(Ok(stored)) => return stored,
             Ok(Err(error)) => tracing::warn!(%error, "OFC archive write skipped"),
             Err(error) => tracing::warn!(%error, "OFC archive writer interrupted"),
         }
+        false
     }
 
-    fn write_archive(&self, digest: [u8; 32], bytes: &[u8]) -> Result<()> {
+    fn write_archive(&self, digest: [u8; 32], bytes: &[u8]) -> Result<bool> {
         // Page writes and archive writes share the same physical disk waterline.
         let Ok(_writer) = self.write_retry.try_lock() else {
-            return Ok(());
+            return Ok(false);
         };
         let actual: [u8; 32] = Sha256::digest(bytes).into();
         ensure!(actual == digest, "OFC archive digest mismatch");
@@ -204,7 +203,7 @@ impl Disk {
         let directory = {
             let mut store = self.store.lock().expect("OFC disk index lock poisoned");
             if store.archives.contains(&digest) || !store.reserve_archive(cost)? {
-                return Ok(());
+                return Ok(false);
             }
             store.directory.clone()
         };
@@ -220,7 +219,7 @@ impl Disk {
         let mut store = self.store.lock().expect("OFC disk index lock poisoned");
         store.archive_used += cost;
         store.archives.put(digest, archive);
-        Ok(())
+        Ok(true)
     }
 
     pub(super) fn contains(&self, key: &BlockKey) -> bool {
@@ -319,6 +318,21 @@ impl Disk {
 }
 
 impl Store {
+    fn can_admit_archive(&self, cost: usize) -> Result<bool> {
+        if cost > self.archive_capacity || !self.has_space_for(cost)? {
+            return Ok(false);
+        }
+        let mut pinned_bytes = 0;
+        let mut pinned_count = 0;
+        for (_, archive) in self.archives.iter() {
+            if Arc::strong_count(archive) > 1 {
+                pinned_bytes += archive.cost;
+                pinned_count += 1;
+            }
+        }
+        Ok(pinned_bytes + cost <= self.archive_capacity && pinned_count < MAX_ARCHIVES)
+    }
+
     fn reserve_archive(&mut self, cost: usize) -> Result<bool> {
         if cost > self.archive_capacity {
             return Ok(false);
