@@ -896,6 +896,48 @@
 
 涉及路径：`internal/apps/openflare/tunnel`
 
+### 发现的问题
+
+1. **错误边界依赖字符串匹配且内部异常伪装为 `400`（Fragile Mapping / Leaky Abstraction）**
+   - `tunnel/routers.go` 的 `handleTunnelLogicError` 用 `switch err.Error()` 精确匹配冲突/隔离文案决定 `409/403`，任何文案调整都会让业务错误退化为 `400`；未识别的数据库、GitHub Release 查询、存储失败统一通过 `AbortBadRequest(c, err.Error())` 返回，既泄漏底层细节又不记录日志。
+   - 隧道池、隧道、Relay、Connector 的校验/冲突/隔离/缺失错误全部是裸 `errors.New`，Handler 无法稳定映射状态码。
+
+2. **应用层直接编写数据库事务（Architectural Erosion）**
+   - `tunnel/pool_logics.go` 的 `CreatePool` 与 `UpdatePool` 直接调用 `db.DB(ctx).Transaction`，在业务层重复实现 “默认池互斥 + 池字段写入” 事务，绕过 `repository`；同时以 `errors.New("database not initialized")` 自行判断数据库可用性。
+
+3. **Relay/Tunnel 鉴权中间件吞掉持久化错误（Error Boundary / Security）**
+   - `AuthenticateRelayToken`、`AuthenticateTunnelToken` 与 `ValidateRelayDiscoveryToken` 将数据库查询失败一律转换为“令牌无效”，导致 `tunnel/middleware.go` 在数据库故障时返回 `401` 而非 `500`，可能诱发客户端反复重试或误判凭证失效。
+   - `TunnelAuth` 对 `CheckConnectorNotRevoked` 的错误直接忽略（`revErr == nil && revoked`），数据库不可用时吊销状态检查被静默跳过，存在放行已吊销连接器的风险。
+
+4. **巨石文件与变更冲突（Shotgun Surgery）**
+   - `routers.go`（1,025 行）混杂中继池、Relay、Tunnel、Agent 协议四类路由；`tunnel_logics.go`（1,046 行）与 `relay_logics.go`（796 行）混合 CRUD、部署视图、拓扑与规范化逻辑。
+
+5. **测试与 Swagger 缺口**
+   - 缺少隧道池 Handler 错误映射、数据库不可用脱敏、Agent 鉴权错误分类测试；隧道相关接口普遍缺少 `@Failure 500`。
+
+### 修复与治理措施
+
+1. **类型化隧道错误与 Handler 映射**
+   - 在 `tunnel/errs.go` 增加 `logicError`（`400/404/409`）、`quarantineError` 与构造函数；将 79 处裸错误按校验、缺失、冲突、隔离分类替换。
+   - `handleTunnelLogicError` 改为 `errors.As` 映射：隔离错误写 `X-OpenFlare-Quarantined` 并返回 `403`，业务错误映射 `400/404/409`，未知错误记录 `logger.ErrorF` 后返回脱敏 `errTunnelOperationFailed`。
+2. **事务下沉至仓储层**
+   - `CreatePool`/`UpdatePool` 复用 `repository.CreateTunnelRelayPool` 与 `repository.UpdateTunnelRelayPoolFields`（二者已内聚默认池互斥事务），删除业务层 `db.DB`/`gorm.DB` 事务与“database not initialized”判断。
+3. **修复鉴权中间件的错误分类与吊销检查**
+   - `AuthenticateRelayToken`/`AuthenticateTunnelToken` 仅在 `gorm.ErrRecordNotFound` 时返回“令牌无效”，其余仓储错误向上传播；`ValidateRelayDiscoveryToken` 同样区分缺失配置与持久化失败。
+   - `middleware.go` 新增 `isTunnelValidationError` 与 `abortTunnelAuthFailure`：校验错误返回 `401`，系统错误记录日志后返回脱敏 `500`；`TunnelAuth` 对吊销检查失败立即返回 `500`，不再静默放行。
+4. **按领域拆分路由与逻辑文件**
+   - `routers.go` 拆为 `routers.go`（公共 helper）、`routers_pool.go`、`routers_relay.go`、`routers_tunnel.go`、`routers_agent.go`。
+   - `tunnel_logics.go` 拆出 `tunnel_service.go`（端口服务 CRUD/规范化）与 `tunnel_view.go`（拓扑与视图组装）；`relay_logics.go` 拆出 `relay_view.go`（部署视图、地理位置与状态计算）。
+   - 为全部隧道接口补齐 `@Failure 500` 并重新生成 Swagger。
+5. **测试治理**
+   - 新增 `tunnel/routers_test.go`：覆盖非法 `pool_key` 的 `400`、重复池的 `409`、缺失池的 `404`、禁用数据库时列表脱敏 `500`，以及 Relay 鉴权在“无效令牌”与“数据库故障”下分别返回 `401`/`500`。
+
+### 验证结果
+
+- `go test -count=1 ./internal/apps/openflare/tunnel/...` 通过。
+- `golangci-lint run ./internal/apps/openflare/tunnel/...`：0 issues。
+- `make swagger`、`go build ./...` 与 `tools/lint/update_go_license.sh --check` 通过。
+
 ## M21 Pages 静态托管与发布归档 (`pages-hosting`)
 
 涉及路径：`internal/apps/openflare/pages`、`internal/openflare/pagesarchive`

@@ -4,14 +4,31 @@
 package tunnel
 
 import (
+	"errors"
 	"net"
 	"strings"
 
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"github.com/gin-gonic/gin"
 )
+
+func isTunnelValidationError(err error) bool {
+	var le *logicError
+	return errors.As(err, &le) && le.status == 400
+}
+
+func abortTunnelAuthFailure(c *gin.Context, err error, tokenMsg, headerValue string) {
+	if isTunnelValidationError(err) {
+		c.Header(authErrorHeader, headerValue)
+		response.AbortUnauthorized(c, tokenMsg)
+		return
+	}
+	logger.ErrorF(c.Request.Context(), "[Tunnel] authenticate agent failed: %v", err)
+	response.AbortInternal(c, errTunnelOperationFailed)
+}
 
 const (
 	ctxRelayKey               = "tunnel_relay"
@@ -55,7 +72,8 @@ func extractBearerToken(c *gin.Context) string {
 func RelayRegisterAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		rawToken := extractRelayHeaderToken(c)
-		if relay, err := AuthenticateRelayToken(c.Request.Context(), rawToken); err == nil {
+		relay, authErr := AuthenticateRelayToken(c.Request.Context(), rawToken)
+		if authErr == nil {
 			if relay.IsQuarantined() {
 				c.Header(quarantinedHeader, quarantinedHeaderTrue)
 				response.AbortForbidden(c, errRelayQuarantined)
@@ -65,9 +83,12 @@ func RelayRegisterAuth() gin.HandlerFunc {
 			c.Next()
 			return
 		}
+		if !isTunnelValidationError(authErr) {
+			abortTunnelAuthFailure(c, authErr, errRelayTokenInvalid, authErrorInvalidToken)
+			return
+		}
 		if _, err := ValidateRelayDiscoveryToken(c.Request.Context(), rawToken); err != nil {
-			c.Header(authErrorHeader, authErrorInvalidToken)
-			response.AbortUnauthorized(c, errRelayDiscoveryTokenInvalid)
+			abortTunnelAuthFailure(c, err, errRelayDiscoveryTokenInvalid, authErrorInvalidToken)
 			return
 		}
 		c.Set(ctxRelayDiscoveryKey, true)
@@ -81,8 +102,7 @@ func RelayAuth() gin.HandlerFunc {
 		rawToken := extractRelayHeaderToken(c)
 		relay, err := AuthenticateRelayToken(c.Request.Context(), rawToken)
 		if err != nil {
-			c.Header(authErrorHeader, authErrorInvalidToken)
-			response.AbortUnauthorized(c, errRelayTokenInvalid)
+			abortTunnelAuthFailure(c, err, errRelayTokenInvalid, authErrorInvalidToken)
 			return
 		}
 		if relay.IsQuarantined() {
@@ -103,8 +123,7 @@ func TunnelAuth() gin.HandlerFunc {
 		rawToken := extractTunnelHeaderToken(c)
 		tun, err := AuthenticateTunnelToken(c.Request.Context(), rawToken)
 		if err != nil {
-			c.Header(authErrorHeader, authErrorInvalidToken)
-			response.AbortUnauthorized(c, errTunnelTokenInvalid)
+			abortTunnelAuthFailure(c, err, errTunnelTokenInvalid, authErrorInvalidToken)
 			return
 		}
 		if tun.IsQuarantined() {
@@ -114,7 +133,12 @@ func TunnelAuth() gin.HandlerFunc {
 		}
 		if connID := connectorIDFromRequest(c); connID != "" {
 			revoked, revErr := CheckConnectorNotRevoked(c.Request.Context(), tun.ID, connID)
-			if revErr == nil && revoked {
+			if revErr != nil {
+				logger.ErrorF(c.Request.Context(), "[Tunnel] check connector revocation failed: %v", revErr)
+				response.AbortInternal(c, errTunnelOperationFailed)
+				return
+			}
+			if revoked {
 				c.Header(connectorRevokedHeader, connectorRevokedTrue)
 				c.Header(authErrorHeader, authErrorRevokedConnector)
 				response.AbortForbidden(c, errTunnelConnectorRevoked)

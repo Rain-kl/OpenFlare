@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/websocket"
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
@@ -80,24 +79,24 @@ func GetPool(ctx context.Context, id uint) (*PoolView, error) {
 func CreatePool(ctx context.Context, input PoolInput) (*PoolView, error) {
 	poolKey := strings.ToLower(strings.TrimSpace(input.PoolKey))
 	if poolKey == "" {
-		return nil, errors.New(errPoolKeyRequired)
+		return nil, newValidationError(errPoolKeyRequired)
 	}
 	if !poolKeyPattern.MatchString(poolKey) {
-		return nil, errors.New(errPoolKeyInvalid)
+		return nil, newValidationError(errPoolKeyInvalid)
 	}
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
-		return nil, errors.New(errPoolNameRequired)
+		return nil, newValidationError(errPoolNameRequired)
 	}
 	if _, err := repository.GetTunnelRelayPoolByKey(ctx, poolKey); err == nil {
-		return nil, errors.New(errPoolKeyExists)
+		return nil, newConflictError(errPoolKeyExists)
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
 
 	policyJSON, err := encodeJSONObject(input.RoutingPolicy)
 	if err != nil {
-		return nil, errors.New(errPoolPolicyInvalid)
+		return nil, newValidationError(errPoolPolicyInvalid)
 	}
 
 	pool := &model.TunnelRelayPool{
@@ -109,18 +108,7 @@ func CreatePool(ctx context.Context, input PoolInput) (*PoolView, error) {
 		RoutingPolicyJSON: policyJSON,
 	}
 
-	conn := db.DB(ctx)
-	if conn == nil {
-		return nil, errors.New("database not initialized")
-	}
-	if err := conn.Transaction(func(tx *gorm.DB) error {
-		if pool.IsDefault {
-			if err := tx.Model(&model.TunnelRelayPool{}).Where("is_default = ?", true).Update("is_default", false).Error; err != nil {
-				return err
-			}
-		}
-		return tx.Create(pool).Error
-	}); err != nil {
+	if err := repository.CreateTunnelRelayPool(ctx, pool); err != nil {
 		return nil, err
 	}
 
@@ -140,13 +128,13 @@ func UpdatePool(ctx context.Context, id uint, input PoolInput) (*PoolView, error
 	}
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
-		return nil, errors.New(errPoolNameRequired)
+		return nil, newValidationError(errPoolNameRequired)
 	}
 	policyJSON := pool.RoutingPolicyJSON
 	if input.RoutingPolicy != nil {
 		policyJSON, err = encodeJSONObject(input.RoutingPolicy)
 		if err != nil {
-			return nil, errors.New(errPoolPolicyInvalid)
+			return nil, newValidationError(errPoolPolicyInvalid)
 		}
 	}
 
@@ -155,19 +143,10 @@ func UpdatePool(ctx context.Context, id uint, input PoolInput) (*PoolView, error
 	pool.Region = strings.TrimSpace(input.Region)
 	pool.RoutingPolicyJSON = policyJSON
 
-	conn := db.DB(ctx)
-	if conn == nil {
-		return nil, errors.New("database not initialized")
+	if input.IsDefault {
+		pool.IsDefault = true
 	}
-	if err := conn.Transaction(func(tx *gorm.DB) error {
-		if input.IsDefault && !pool.IsDefault {
-			if err := tx.Model(&model.TunnelRelayPool{}).Where("id <> ? AND is_default = ?", pool.ID, true).Update("is_default", false).Error; err != nil {
-				return err
-			}
-			pool.IsDefault = true
-		}
-		return tx.Model(pool).Select("name", "description", "region", "is_default", "routing_policy_json").Updates(pool).Error
-	}); err != nil {
+	if err := repository.UpdateTunnelRelayPoolFields(ctx, pool, "name", "description", "region", "is_default", "routing_policy_json"); err != nil {
 		return nil, err
 	}
 
@@ -186,7 +165,7 @@ func DeletePool(ctx context.Context, id uint) error {
 		return err
 	}
 	if pool.IsDefault {
-		return errors.New(errPoolDefaultCannotDelete)
+		return newConflictError(errPoolDefaultCannotDelete)
 	}
 	relayCount, err := repository.CountTunnelRelaysInPool(ctx, id)
 	if err != nil {
@@ -197,7 +176,7 @@ func DeletePool(ctx context.Context, id uint) error {
 		return err
 	}
 	if relayCount > 0 || tunnelCount > 0 {
-		return errors.New(errPoolHasRelaysOrTunnels)
+		return newConflictError(errPoolHasRelaysOrTunnels)
 	}
 	return repository.DeleteTunnelRelayPool(ctx, id)
 }
@@ -231,7 +210,7 @@ func resolvePoolIDForMutation(ctx context.Context, requestedPoolID uint, poolKey
 		pool, err := repository.GetTunnelRelayPoolByID(ctx, requestedPoolID)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return 0, errors.New(errPoolNotFound)
+				return 0, newNotFoundError(errPoolNotFound)
 			}
 			return 0, err
 		}
@@ -241,7 +220,7 @@ func resolvePoolIDForMutation(ctx context.Context, requestedPoolID uint, poolKey
 		pool, err := repository.GetTunnelRelayPoolByKey(ctx, trimmedKey)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return 0, errors.New(errPoolNotFound)
+				return 0, newNotFoundError(errPoolNotFound)
 			}
 			return 0, err
 		}

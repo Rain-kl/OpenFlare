@@ -24,14 +24,17 @@ import (
 func AuthenticateTunnelToken(ctx context.Context, rawToken string) (*model.Tunnel, error) {
 	token := ExtractRawToken(rawToken, bootstrapKindTunnel)
 	if token == "" {
-		return nil, errors.New(errTunnelTokenInvalid)
+		return nil, newValidationError(errTunnelTokenInvalid)
 	}
 	tun, err := repository.GetTunnelByAccessToken(ctx, token)
 	if err != nil {
-		return nil, errors.New(errTunnelTokenInvalid)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, newValidationError(errTunnelTokenInvalid)
+		}
+		return nil, err
 	}
 	if !constantTimeTokenEqual(tun.AccessToken, token) {
-		return nil, errors.New(errTunnelTokenInvalid)
+		return nil, newValidationError(errTunnelTokenInvalid)
 	}
 	return tun, nil
 }
@@ -58,14 +61,14 @@ func CheckConnectorNotRevoked(ctx context.Context, tunnelID uint, connectorID st
 // HeartbeatConnector upserts one openflared connector replica and returns sync/revocation/update directives.
 func HeartbeatConnector(ctx context.Context, tun *model.Tunnel, payload protocol.TunnelConnectorHeartbeatPayload, clientIP string) (*protocol.TunnelConnectorHeartbeatResponse, error) {
 	if tun == nil {
-		return nil, errors.New(errTunnelNotFound)
+		return nil, newNotFoundError(errTunnelNotFound)
 	}
 	if tun.IsQuarantined() {
-		return nil, errors.New(errTunnelQuarantined)
+		return nil, newQuarantineError(errTunnelQuarantined)
 	}
 	connectorID := strings.TrimSpace(payload.ConnectorID)
 	if connectorID == "" {
-		return nil, errors.New(errTunnelConnectorRequired)
+		return nil, newValidationError(errTunnelConnectorRequired)
 	}
 
 	now := time.Now().UTC()
@@ -146,15 +149,15 @@ func HeartbeatConnector(ctx context.Context, tun *model.Tunnel, payload protocol
 // GetConnectorConfig returns candidate relays in the tunnel's pool, existing grants, CIDR policy, and routes.
 func GetConnectorConfig(ctx context.Context, tun *model.Tunnel, connectorID string) (*protocol.TunnelConnectorConfigResponse, error) {
 	if tun == nil {
-		return nil, errors.New(errTunnelNotFound)
+		return nil, newNotFoundError(errTunnelNotFound)
 	}
 	if tun.IsQuarantined() {
-		return nil, errors.New(errTunnelQuarantined)
+		return nil, newQuarantineError(errTunnelQuarantined)
 	}
 	if revoked, err := CheckConnectorNotRevoked(ctx, tun.ID, connectorID); err != nil {
 		return nil, err
 	} else if revoked {
-		return nil, errors.New(errTunnelConnectorRevoked)
+		return nil, newQuarantineError(errTunnelConnectorRevoked)
 	}
 
 	now := time.Now().UTC()
@@ -326,7 +329,7 @@ func NegotiateConnectorAttachments(
 
 	for _, want := range req.Desired {
 		if want.RelayID == 0 {
-			return nil, errors.New(errTunnelDesiredRelaysInvalid)
+			return nil, newValidationError(errTunnelDesiredRelaysInvalid)
 		}
 		if _, dup := seenRelays[want.RelayID]; dup {
 			continue
@@ -362,27 +365,27 @@ func validateNegotiateAttachmentsInput(
 	req protocol.TunnelNegotiateAttachmentsRequest,
 ) (string, error) {
 	if tun == nil {
-		return "", errors.New(errTunnelNotFound)
+		return "", newNotFoundError(errTunnelNotFound)
 	}
 	if tun.IsQuarantined() {
-		return "", errors.New(errTunnelQuarantined)
+		return "", newQuarantineError(errTunnelQuarantined)
 	}
 	if !tun.Enabled {
-		return "", errors.New(errTunnelDisabled)
+		return "", newValidationError(errTunnelDisabled)
 	}
 	connectorID := strings.TrimSpace(req.ConnectorID)
 	if connectorID == "" {
-		return "", errors.New(errTunnelConnectorRequired)
+		return "", newValidationError(errTunnelConnectorRequired)
 	}
 	revoked, err := CheckConnectorNotRevoked(ctx, tun.ID, connectorID)
 	if err != nil {
 		return "", err
 	}
 	if revoked {
-		return "", errors.New(errTunnelConnectorRevoked)
+		return "", newQuarantineError(errTunnelConnectorRevoked)
 	}
 	if len(req.Desired) == 0 {
-		return "", errors.New(errTunnelDesiredRelaysInvalid)
+		return "", newValidationError(errTunnelDesiredRelaysInvalid)
 	}
 	return connectorID, nil
 }
@@ -424,7 +427,7 @@ func negotiateSingleRelayAttachment(
 ) (model.TunnelAttachment, protocol.TunnelConnectorAttachmentGrant, string, error) {
 	relay, err := repository.GetTunnelRelayByID(ctx, want.RelayID)
 	if err != nil || relay.IsQuarantined() || relay.Draining || (tun.PoolID > 0 && relay.PoolID != tun.PoolID) {
-		return model.TunnelAttachment{}, protocol.TunnelConnectorAttachmentGrant{}, "", errors.New(errTunnelRelayNotInPool)
+		return model.TunnelAttachment{}, protocol.TunnelConnectorAttachmentGrant{}, "", newValidationError(errTunnelRelayNotInPool)
 	}
 
 	transport := strings.ToLower(strings.TrimSpace(want.Transport))
@@ -433,7 +436,7 @@ func negotiateSingleRelayAttachment(
 	}
 	supported := decodeJSONStringSlice(ctx, relay.SupportedTransportsJSON)
 	if !slices.Contains(supported, transport) {
-		return model.TunnelAttachment{}, protocol.TunnelConnectorAttachmentGrant{}, "", errors.New(errRelayTransportsInvalid)
+		return model.TunnelAttachment{}, protocol.TunnelConnectorAttachmentGrant{}, "", newValidationError(errRelayTransportsInvalid)
 	}
 
 	prev, hasPrev := existingByRelay[relay.ID]
@@ -519,7 +522,7 @@ func ensureConnectorCapacity(ctx context.Context, tun *model.Tunnel, connectorID
 		return err
 	}
 	if int(count) >= tun.MaxConnectors {
-		return errors.New(errTunnelConnectorLimitHit)
+		return newConflictError(errTunnelConnectorLimitHit)
 	}
 	return nil
 }

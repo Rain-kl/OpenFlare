@@ -6,7 +6,6 @@ package tunnel
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -113,7 +112,7 @@ func normalizeUpdateChannel(channel string) (string, error) {
 	case channelPreview:
 		return channelPreview, nil
 	default:
-		return "", errors.New(errInvalidUpdateChannel)
+		return "", newValidationError(errInvalidUpdateChannel)
 	}
 }
 
@@ -185,7 +184,7 @@ func GetLatestTunnelRelease(ctx context.Context, rawChannel string) (*TunnelRele
 		}
 	}
 	if best == nil {
-		return nil, errors.New(errRelayReleaseNotFound)
+		return nil, newValidationError(errRelayReleaseNotFound)
 	}
 	return &TunnelReleaseInfo{
 		Channel:     channel,
