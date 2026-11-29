@@ -8,6 +8,7 @@ use format::{Root, BLOCKS_PER_PAGE, BLOCK_SIZE};
 use metadata::Metadata;
 use origin::Origin;
 
+use crate::ofc::peer::{self, Kind, Object, Part, Regional};
 use crate::ofc::{self, BlockKey, Fill, Read};
 use anyhow::{ensure, Context, Result};
 use bytes::Bytes;
@@ -16,9 +17,9 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
-    sync::{Arc, RwLock},
+    sync::{Arc, OnceLock, RwLock},
 };
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 
 const CONCURRENT_REQUESTS: usize = 32;
 const BLOCKS_PER_READ: u64 = 4;
@@ -44,6 +45,15 @@ impl Release {
         self.descriptor.root()?;
         Ok(())
     }
+
+    fn peer_object(&self, kind: Kind) -> Result<Object> {
+        Ok(Object {
+            project: self.project_id,
+            deployment: self.deployment_id,
+            artifact: self.descriptor.digest()?,
+            kind,
+        })
+    }
 }
 
 #[derive(Clone)]
@@ -57,6 +67,7 @@ struct ReaderState {
     admission: Arc<Semaphore>,
     payloads: ofc::Cache,
     origin_reads: Arc<Semaphore>,
+    regional: OnceLock<Arc<Regional>>,
 }
 
 impl Reader {
@@ -95,6 +106,7 @@ impl Reader {
             admission: Arc::new(Semaphore::new(CONCURRENT_REQUESTS)),
             payloads: ofc::Cache::new(cache_settings),
             origin_reads: Arc::new(Semaphore::new(CONCURRENT_REQUESTS)),
+            regional: OnceLock::new(),
         }))
     }
 
@@ -106,10 +118,32 @@ impl Reader {
         self.0.payloads.initialize_disk(state_dir).await;
     }
 
+    pub(crate) fn start_regional(&self, node_id: &str, port: u16) -> Result<()> {
+        if port == 0 {
+            return Ok(());
+        }
+        let regional = Regional::bind(node_id, port)?;
+        ensure!(
+            self.0.regional.set(regional.clone()).is_ok(),
+            "OFC regional endpoint already started"
+        );
+        Ok(())
+    }
+
+    pub(crate) async fn run_regional(&self) {
+        if let Some(regional) = self.0.regional.get() {
+            regional.clone().run(Arc::new(self.clone())).await;
+        }
+    }
+
+    pub(crate) fn regional(&self) -> Option<&Regional> {
+        self.0.regional.get().map(Arc::as_ref)
+    }
+
     pub(crate) async fn verify_published_root(&self, project: u64) -> Result<()> {
         let release = self.release(project).context("OFPD release is missing")?;
         let span = release.descriptor.root()?;
-        let data = self.0.metadata.read(&self.0.origin, &release, span).await?;
+        let data = self.0.read_metadata(&release, span).await?;
         Root::parse(&data, &release.descriptor)?;
         Ok(())
     }
@@ -181,7 +215,7 @@ impl Reader {
             .try_acquire_owned()
             .context("OFPD request capacity exhausted")?;
         let span = release.descriptor.root()?;
-        let data = self.0.metadata.read(&self.0.origin, &release, span).await?;
+        let data = self.0.read_metadata(&release, span).await?;
         let root = Root::parse(&data, &release.descriptor)?;
         Ok(Lookup {
             reader: self.0.clone(),
@@ -204,11 +238,7 @@ impl Lookup {
         let Some((index, span)) = self.root.path_page(path) else {
             return Ok(None);
         };
-        let data = self
-            .reader
-            .metadata
-            .read(&self.reader.origin, &self.release, span)
-            .await?;
+        let data = self.reader.read_metadata(&self.release, span).await?;
         self.root.find(&data, index, path)
     }
 
@@ -262,11 +292,7 @@ impl Body<'_> {
             .min(start + BLOCKS_PER_READ)
             .min((start / BLOCKS_PER_PAGE + 1) * BLOCKS_PER_PAGE);
         let page = lookup.root.block_page(start)?;
-        let data = lookup
-            .reader
-            .metadata
-            .read(&lookup.reader.origin, &lookup.release, page)
-            .await?;
+        let data = lookup.reader.read_metadata(&lookup.release, page).await?;
         let mut blocks = lookup.root.blocks(&data, start, end)?.into_iter();
         let first = blocks.next().context("OFPD empty batch")?;
         let first_key = lookup.block_key(&first);
@@ -295,7 +321,7 @@ impl Body<'_> {
         let reader = lookup.reader.clone();
         let release = lookup.release.clone();
         tokio::spawn(async move {
-            reader.fill_batch(&release, fills).await;
+            reader.fill_batch(&release, start, fills).await;
         });
         Ok(())
     }
@@ -312,47 +338,169 @@ impl Lookup {
 }
 
 impl ReaderState {
-    async fn fill_batch(&self, release: &Release, mut fills: VecDeque<(format::Block, Fill)>) {
+    async fn read_metadata(&self, release: &Release, span: format::Span) -> Result<Bytes> {
+        self.metadata
+            .read(
+                &self.origin,
+                release,
+                span,
+                self.regional.get().map(Arc::as_ref),
+            )
+            .await
+    }
+
+    async fn fill_batch(
+        &self,
+        release: &Release,
+        mut start: u64,
+        mut fills: VecDeque<(format::Block, Fill)>,
+    ) {
         while let Some((_, fill)) = fills.front() {
             let Some(bytes) = fill.read_disk(&self.payloads).await else {
                 break;
             };
             let (_, fill) = fills.pop_front().expect("OFPD disk fill exists");
             fill.publish_from_disk(&self.payloads, bytes);
+            start += 1;
         }
-        let Some((first, _)) = fills.front() else {
+        if fills.is_empty() {
             return;
-        };
+        }
+        if let Some((regional, object)) = self
+            .regional
+            .get()
+            .zip(release.peer_object(Kind::Data).ok())
+        {
+            let parts = fills
+                .iter()
+                .enumerate()
+                .map(|(index, (block, _))| Part {
+                    position: start + index as u64,
+                    length: block.decoded,
+                    digest: block.span.digest,
+                })
+                .collect::<Vec<_>>();
+            let mut pending = fills.into_iter().map(Some).collect::<Vec<_>>();
+            regional
+                .fetch(object, &parts, |index, bytes| {
+                    if let Some((_, fill)) = pending[index].take() {
+                        fill.publish_verified(&self.payloads, bytes);
+                    }
+                })
+                .await;
+            fills = pending.into_iter().flatten().collect();
+        }
+        if fills.is_empty() {
+            return;
+        }
         let Ok(_permit) = self.origin_reads.try_acquire() else {
             fail_fills(fills, "OFPD origin read capacity exhausted");
             return;
         };
-        let first = first.span.offset;
-        let last = fills.back().expect("OFPD fill contains a block").0.end();
-        // A verified extent page bounds a contiguous batch to four blocks.
-        let mut data = match self
-            .origin
-            .read(release, first, (last - first) as u32)
-            .await
-        {
-            Ok(data) => data,
-            Err(error) => {
-                fail_fills(fills, error.to_string());
-                return;
-            }
-        };
-        while let Some((block, fill)) = fills.pop_front() {
-            let result = data
-                .take(block.span.size as usize)
-                .await
-                .and_then(|encoded| block.decode(encoded));
-            match result {
-                Ok(bytes) => fill.publish_verified(&self.payloads, bytes),
-                Err(error) => {
-                    fills.push_front((block, fill));
-                    fail_fills(fills, error.to_string());
-                    return;
+        if let Err(error) = self.fill_origin(release, &mut fills).await {
+            fail_fills(fills, error.to_string());
+        }
+    }
+
+    async fn fill_origin(
+        &self,
+        release: &Release,
+        fills: &mut VecDeque<(format::Block, Fill)>,
+    ) -> Result<()> {
+        while let Some((first, _)) = fills.front() {
+            let mut end = first.span.offset;
+            let mut count = 0;
+            for (block, _) in fills.iter() {
+                if block.span.offset != end {
+                    break;
                 }
+                end = block.end();
+                count += 1;
+            }
+            let mut data = self
+                .origin
+                .read(release, first.span.offset, (end - first.span.offset) as u32)
+                .await?;
+            for _ in 0..count {
+                let (block, _) = fills.front().context("missing OFPD part")?;
+                let decoded = block.decode(data.take(block.span.size as usize).await?)?;
+                let (_, fill) = fills.pop_front().context("missing OFPD fill")?;
+                fill.publish_verified(&self.payloads, decoded);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl peer::Source for Reader {
+    async fn read_local(
+        &self,
+        object: Object,
+        parts: &[Part],
+        output: mpsc::Sender<Option<Bytes>>,
+    ) {
+        let Some(release) = self.release(object.project).filter(|release| {
+            release.deployment_id == object.deployment
+                && release
+                    .descriptor
+                    .digest()
+                    .is_ok_and(|digest| digest == object.artifact)
+        }) else {
+            return;
+        };
+        let Ok(root_span) = release.descriptor.root() else {
+            return;
+        };
+        let root_bytes = self.0.metadata.local(object.project, root_span);
+        let root = root_bytes
+            .as_ref()
+            .and_then(|bytes| Root::parse(bytes, &release.descriptor).ok());
+        for part in parts {
+            let bytes = match object.kind {
+                Kind::Index => {
+                    let span = format::Span {
+                        offset: part.position,
+                        size: part.length,
+                        digest: part.digest,
+                    };
+                    if span == root_span {
+                        root_bytes.clone()
+                    } else if root.as_ref().is_some_and(|root| root.contains_index(span)) {
+                        self.0.metadata.local(object.project, span)
+                    } else {
+                        None
+                    }
+                }
+                Kind::Data => {
+                    let verified = root
+                        .as_ref()
+                        .and_then(|root| {
+                            let span = root.block_page(part.position).ok()?;
+                            let bytes = self.0.metadata.local(object.project, span)?;
+                            let mut blocks =
+                                root.blocks(&bytes, part.position, part.position + 1).ok()?;
+                            blocks.pop()
+                        })
+                        .is_some_and(|block| {
+                            block.span.digest == part.digest && block.decoded == part.length
+                        });
+                    if verified {
+                        self.0
+                            .payloads
+                            .read_local(BlockKey {
+                                namespace: object.project,
+                                sha256: part.digest,
+                                length: part.length,
+                            })
+                            .await
+                    } else {
+                        None
+                    }
+                }
+            };
+            if output.send(bytes).await.is_err() {
+                break;
             }
         }
     }

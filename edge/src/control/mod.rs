@@ -79,6 +79,8 @@ struct NodePayload<'a> {
     config_sync_version: u8,
     edge_update_supported: bool,
     edge_update_ready: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ofc_peer: Option<crate::ofc::peer::Advertisement>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     access_logs: Vec<NodeAccessLog>,
     #[serde(skip_serializing_if = "str::is_empty")]
@@ -270,6 +272,16 @@ impl Runtime {
                 ..self.clone()
             };
             authenticated.pages_ofpd.authorize(&authenticated.token);
+            let peer_port = self
+                .performance
+                .current()
+                .policy
+                .settings
+                .as_ref()
+                .map_or(0, |settings| settings.startup.ofc.ofc_peer_port);
+            if let Err(error) = self.pages_ofpd.start_regional(&identity.node_id, peer_port) {
+                tracing::warn!(%error, "OFC regional endpoint unavailable");
+            }
             if let Some(current) = self.state.current() {
                 if let Err(error) = authenticated.fetch_missing_keys(&current).await {
                     tracing::warn!(%error, "initial TLS private key hydration failed");
@@ -287,8 +299,10 @@ impl Runtime {
                     &authenticated.token,
                     &authenticated.client,
                     &wake,
-                    &authenticated.keys
+                    &authenticated.keys,
+                    authenticated.pages_ofpd.regional(),
                 ),
+                authenticated.pages_ofpd.run_regional(),
                 update::run(&self.state_dir, updates, update_errors),
             );
         };
@@ -317,6 +331,10 @@ impl Runtime {
                 ("", Some(update_error)) => update_error,
                 (config_error, _) => config_error.to_owned(),
             };
+            let ofc_epoch = self
+                .pages_ofpd
+                .regional()
+                .map(|peer| peer.directory_epoch());
             let response = self
                 .heartbeat(
                     node_id,
@@ -382,15 +400,38 @@ impl Runtime {
             if let Some(resource) = manifest.resources.get(TUNNEL_ROUTING_KEY) {
                 self.reconcile_tunnel_routing(resource).await;
             }
+            if let Some(epoch) = ofc_epoch {
+                self.reconcile_ofc_neighbors(epoch, &manifest).await;
+            }
             site.reconcile(self, node_id, &manifest, wake).await;
             pages_wake.notify_one();
             if current.is_none() && self.reconcile_performance(performance_policy) {
                 return;
             }
+            let sleep = if ofc_epoch.is_some() {
+                interval.min(Duration::from_secs(10))
+            } else {
+                interval
+            };
             tokio::select! {
-                _ = tokio::time::sleep(interval) => {}
+                _ = tokio::time::sleep(sleep) => {}
                 _ = wake.changed() => {}
             }
+        }
+    }
+
+    async fn reconcile_ofc_neighbors(&self, epoch: u64, manifest: &Manifest) {
+        const KEY: &str = "ofc-neighbors.v1";
+        let Some(regional) = self.pages_ofpd.regional() else {
+            return;
+        };
+        let result = match manifest.resources.get(KEY) {
+            Some(resource) => resource.read(self, KEY).await,
+            None => Ok(Vec::new()),
+        }
+        .and_then(|neighbors| regional.reconcile(epoch, neighbors));
+        if let Err(error) = result {
+            tracing::warn!(%error, "could not apply OFC neighbor directory");
         }
     }
 
@@ -511,6 +552,7 @@ impl Runtime {
             config_sync_version: config_sync::VERSION,
             edge_update_supported: update::supported(),
             edge_update_ready: false,
+            ofc_peer: None,
             access_logs: Vec::new(),
             last_error: "",
             telemetry: None,
@@ -579,6 +621,10 @@ impl Runtime {
             config_sync_version: config_sync::VERSION,
             edge_update_supported: update::supported(),
             edge_update_ready: self.ready.load(Ordering::Acquire),
+            ofc_peer: self
+                .pages_ofpd
+                .regional()
+                .and_then(crate::ofc::peer::Regional::advertisement),
             access_logs,
             last_error,
             telemetry: Some(collector.sample(status, message, last_error, &node_ip)),
@@ -652,6 +698,9 @@ impl Runtime {
                 "control plane revoked node credentials; wiping in-memory TLS keys"
             );
             self.keys.clear();
+            if let Some(regional) = self.pages_ofpd.regional() {
+                regional.revoke();
+            }
             return true;
         }
         false

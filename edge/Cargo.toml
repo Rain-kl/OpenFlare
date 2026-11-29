@@ -25,6 +25,9 @@ hex = "0.4"
 lru = "0.18"
 tinyufo = { package = "TinyUFO", version = "0.9.1" }
 rustix = { version = "1.1", features = ["fs"] }
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+openssl = "0.10"
 zstd = "0.14"
 same-file = "1.0.6"
 flate2 = "1"
@@ -57,6 +60,3 @@ zentinel-modsec = { git = "https://github.com/zentinelproxy/zentinel-modsec.git"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
-
-[dev-dependencies]
-openssl = "0.10"

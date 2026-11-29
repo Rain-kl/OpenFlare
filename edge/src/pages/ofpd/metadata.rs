@@ -3,6 +3,7 @@ use super::{
     origin::Origin,
     Release,
 };
+use crate::ofc::peer::{Kind, Part, Regional};
 use anyhow::Result;
 use bytes::Bytes;
 use lru::LruCache;
@@ -50,6 +51,7 @@ impl Metadata {
         origin: &Origin,
         release: &Release,
         span: Span,
+        regional: Option<&Regional>,
     ) -> Result<Bytes> {
         let key = Key(release.project_id, span.digest, span.offset, span.size);
         if let Some(bytes) = self.get(&key) {
@@ -61,10 +63,26 @@ impl Metadata {
                 if let Some(bytes) = self.get(&key) {
                     return Ok(bytes);
                 }
-                let bytes = origin
-                    .metadata(release, span)
-                    .await
-                    .map_err(|error| Arc::<str>::from(error.to_string()))?;
+                let mut cached = None;
+                if let Some((regional, object)) =
+                    regional.zip(release.peer_object(Kind::Index).ok())
+                {
+                    let part = Part {
+                        position: span.offset,
+                        length: span.size,
+                        digest: span.digest,
+                    };
+                    regional
+                        .fetch(object, &[part], |_, bytes| cached = Some(bytes))
+                        .await;
+                }
+                let bytes = match cached {
+                    Some(bytes) => bytes,
+                    None => origin
+                        .metadata(release, span)
+                        .await
+                        .map_err(|error| Arc::<str>::from(error.to_string()))?,
+                };
                 self.insert(key, bytes.clone());
                 Ok(bytes)
             })
@@ -73,6 +91,10 @@ impl Metadata {
             Ok(bytes) => Ok(bytes.clone()),
             Err(error) => Err(anyhow::anyhow!("{error}")),
         }
+    }
+
+    pub(super) fn local(&self, project: u64, span: Span) -> Option<Bytes> {
+        self.get(&Key(project, span.digest, span.offset, span.size))
     }
 
     fn join_fetch(&self, key: Key) -> Result<Arc<Fetch>> {

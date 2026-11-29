@@ -105,6 +105,16 @@ pub(in crate::pages) enum Entry {
 }
 
 impl Root {
+    pub(super) fn contains_index(&self, span: Span) -> bool {
+        self.paths
+            .binary_search_by_key(&span.offset, |page| page.span.offset)
+            .is_ok_and(|index| self.paths[index].span == span)
+            || self
+                .block_pages
+                .binary_search_by_key(&span.offset, |page| page.offset)
+                .is_ok_and(|index| self.block_pages[index] == span)
+    }
+
     pub(super) fn parse(data: &[u8], descriptor: &Descriptor) -> Result<Self> {
         let mut reader = Reader(data);
         let logical_size = reader.u64()?;

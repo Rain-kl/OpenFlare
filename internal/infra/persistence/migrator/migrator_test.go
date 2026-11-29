@@ -230,7 +230,7 @@ func TestMigrateInitializesSQLiteDatabase(t *testing.T) {
 			t.Errorf("Migrate() did not create %s", table)
 		}
 	}
-	for _, col := range []string{"geo_source", "network_group", "openresty_connections", "capacity_bandwidth_mbps", "capacity_connections", "capacity_weight"} {
+	for _, col := range []string{"geo_source", "network_group", "openresty_connections", "capacity_bandwidth_mbps", "capacity_connections", "capacity_weight", "ofc_peer_port", "ofc_peer_certificate"} {
 		if !sqliteDB.Migrator().HasColumn("of_nodes", col) {
 			t.Errorf("Migrate() did not create of_nodes.%s", col)
 		}

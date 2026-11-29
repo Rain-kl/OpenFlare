@@ -56,6 +56,7 @@ var configProviders = []configProvider{
 	{key: performanceKey, describe: describePerformancePolicy},
 	{key: snapshotKey, describe: describeSiteSnapshot},
 	{key: tunnelRoutingKey, describe: describeTunnelRouting},
+	{key: ofcNeighborsKey, describe: describeOFCNeighbors},
 	{key: ipGroupPrefix, prefix: true, describe: describeIPGroups},
 }
 

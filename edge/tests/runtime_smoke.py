@@ -2,6 +2,7 @@
 
 import base64
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
+from contextlib import ExitStack
 import hashlib
 import http.client
 import http.server
@@ -37,8 +38,8 @@ def wait_for(check, *, seconds=12):
     raise AssertionError(f"timed out waiting for {check.__name__}")
 
 
-def unused_port():
-    with socket.socket() as listener:
+def unused_port(kind=socket.SOCK_STREAM):
+    with socket.socket(type=kind) as listener:
         listener.bind(("127.0.0.1", 0))
         return listener.getsockname()[1]
 
@@ -119,6 +120,8 @@ class Controller(http.server.BaseHTTPRequestHandler):
                 resources[key]["revision"] = revision
             self.server.config_bodies[key] = body
         add("performance.v1", {"settings": self.server.performance})
+        if hasattr(self.server, "ofc_neighbors"):
+            add("ofc-neighbors.v1", self.server.ofc_neighbors)
         for group in self.server.ip_groups:
             add(f"waf.ip-group.v1/{group['id']}", group, group["checksum"], inline=False)
         return resources
@@ -153,7 +156,8 @@ class Controller(http.server.BaseHTTPRequestHandler):
                 assert self.headers["X-Agent-Token"] == "node-credential"
                 assert "registration_key" not in payload
                 self.server.registered_with_node_token = True
-            self.data({"node_id": "fixture", "agent_token": "node-credential"})
+            self.data({"node_id": getattr(self.server, "node_id", "fixture"),
+                       "agent_token": "node-credential"})
         elif self.headers["X-Agent-Token"] != "node-credential":
             self.answer(
                 json.dumps({"error_msg": "invalid agent token", "data": None}).encode(),
@@ -292,6 +296,9 @@ class Controller(http.server.BaseHTTPRequestHandler):
         first, last = map(int, self.headers["Range"].removeprefix("bytes=").split("-"))
         assert 0 <= first <= last < len(package)
         self.server.ofpd_reads.append((deployment_id, first, last))
+        if first < getattr(self.server, "ofpd_block_data_before", 0):
+            self.data(None, 503)
+            return
         body = package[first:last + 1]
         headers = (("Content-Range", f"bytes {first}-{last}/{len(package)}"), ("ETag", etag))
         if self.server.ofpd_corrupt_at == first:
@@ -634,10 +641,14 @@ def browser_proof(boot):
         nonce += 1
 
 
-def main(binary):
+def binary_version(binary):
     version_output = subprocess.check_output([binary, "--version"], text=True).strip()
     name, _, version = version_output.partition(" ")
     assert name == "openflare-edge" and version, version_output
+    return version
+
+
+def start_controller(version):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Controller)
     server.binary_version = version
     server.heartbeats = []
@@ -663,6 +674,127 @@ def main(binary):
     server.legacy_pages_downloads = []
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
+    return server
+
+
+def regional(binary):
+    version = binary_version(binary)
+    body = b"".join(bytes([byte]) * OFPD_BLOCK for byte in range(1, 7))
+    package, descriptor, _ = make_ofpd({"asset.bin": body})
+    path_offset = OFPD_HEADER + len(body)
+    archive, metadata = make_pages(1, b"unused")
+    pages = archive, dict(metadata, ofpd_release=dict(
+        project_id=10, deployment_id=1, release_sequence=1,
+        modified_unix=1700000000, descriptor=descriptor,
+    ))
+
+    def stop(edge):
+        if edge.poll() is None:
+            edge.terminate()
+            try:
+                edge.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                edge.kill()
+                edge.wait(timeout=5)
+
+    with tempfile.TemporaryDirectory(prefix="openflare-regional-") as root, ExitStack() as cleanup:
+        root = Path(root)
+        certificate, key = root / "cert.pem", root / "key.pem"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                        "-subj", "/CN=pages.edge.test", "-days", "1", "-out", str(certificate),
+                        "-keyout", str(key)], check=True, capture_output=True)
+        cert, key_pem = certificate.read_text(), key.read_text()
+        cert_hash = hashlib.sha256((cert.strip() + "\n").encode()).hexdigest()
+        active = release(1, "http://127.0.0.1:1", "https://127.0.0.1:1", cert, key_pem)
+        pages_route = next(item for item in json.loads(active["payload_json"])["snapshot"]["routes"]
+                           if item.get("upstream_type") == "pages")
+        credentials = f"{pages_route['basic_auth_username']}:{pages_route['basic_auth_password']}"
+        basic = "Basic " + base64.b64encode(credentials.encode()).decode()
+        logs = []
+
+        def start_node(name):
+            node = start_controller(version)
+            cleanup.callback(node.server_close)
+            cleanup.callback(node.shutdown)
+            node.node_id = name
+            node.ofc_neighbors = []
+            directory = root / name
+            directory.mkdir()
+            token = directory / "bootstrap"
+            token.write_text("discovery-credential")
+            http_port, tls_port = unused_port(), unused_port()
+            while http_port == tls_port:
+                tls_port = unused_port()
+            node.performance = json.loads(Path(__file__).with_name("performance_policy.json").read_text())
+            node.performance.update(threads=1, ofc_memory_capacity_mib=1,
+                                    ofc_peer_port=unused_port(socket.SOCK_DGRAM))
+            (directory / "performance-policy.json").write_text(json.dumps({"settings": node.performance}))
+            node.cert_keys = {"1": (cert_hash, key_pem)}
+            node.active = active
+            node.pages, node.ofpd = pages, {1: package}
+            log_path = directory / "edge.log"
+            logs.append(log_path)
+            with log_path.open("w") as log:
+                edge = subprocess.Popen(
+                    [binary, "run", "--server-url", f"http://127.0.0.1:{node.server_port}",
+                     "--token-file", str(token), "--state-dir", str(directory),
+                     "--http-listen", f"127.0.0.1:{http_port}", "--tls-listen", f"127.0.0.1:{tls_port}"],
+                    env={**os.environ, "RUST_LOG": "info,openflare_edge::ofc=debug"},
+                    stdout=log, stderr=subprocess.STDOUT,
+                )
+            cleanup.callback(stop, edge)
+            return node, tls_port
+
+        def request(port, begin, end):
+            curl = os.environ.get("CURL", shutil.which("curl"))
+            result = subprocess.run(
+                [curl, "-kSs", "--max-time", "4", "--noproxy", "*",
+                 "--resolve", f"pages.edge.test:{port}:127.0.0.1",
+                 "-H", f"Range: bytes={begin}-{end}", "-H", f"Authorization: {basic}",
+                 "-w", "\n%{http_code}", f"https://pages.edge.test:{port}/asset.bin"],
+                check=True, capture_output=True,
+            )
+            data, status = result.stdout.rsplit(b"\n", 1)
+            return int(status), data
+
+        def advertise(node):
+            report = wait_for(lambda: next(
+                (heartbeat["ofc_peer"] for heartbeat in reversed(node.heartbeats)
+                 if heartbeat.get("ofc_peer")), None))
+            return dict(node_id=node.node_id, address=f"127.0.0.1:{report['port']}",
+                        certificate=report["certificate"])
+
+        def spans(node):
+            return [(start, end) for _, start, end in node.ofpd_reads if start < path_offset]
+
+        try:
+            a, a_port = start_node("fixture-a")
+            b, b_port = start_node("fixture-b")
+            walk = 4 * OFPD_BLOCK
+            assert wait_for(lambda: request(a_port, 0, walk - 1) == (206, body[:walk]))
+            a.ofc_neighbors, b.ofc_neighbors = [advertise(b)], [advertise(a)]
+            b.ofpd_block_data_before = path_offset
+            assert wait_for(lambda: request(b_port, 0, walk - 1) == (206, body[:walk]))
+            b.ofpd_reads.clear()
+            b.ofpd_block_data_before = 0
+            # One caller's four local cache blocks and the other two cold blocks.
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                reads = list(pool.map(lambda _: request(b_port, walk - 1, len(body) - 1), range(8)))
+            assert reads == [(206, body[walk - 1:])] * 8
+            assert spans(b) == [(OFPD_HEADER + walk, path_offset - 1)], spans(b)
+            # The originally dialed connection also serves blocks in the reverse direction.
+            a.ofpd_block_data_before = path_offset
+            assert request(a_port, walk, len(body) - 1) == (206, body[walk:])
+        except Exception:
+            for log in logs:
+                sys.stderr.write(log.read_text())
+            raise
+    print("Regional OFC smoke passed")
+
+
+def main(binary):
+    version = binary_version(binary)
+    server = start_controller(version)
     control_url = f"http://127.0.0.1:{server.server_port}"
     origin_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Controller)
     origin_server.origins = {}
@@ -1285,4 +1417,5 @@ def main(binary):
 
 
 if __name__ == "__main__":
-    main(str(Path(sys.argv[1]).resolve()))
+    binary = str(Path(sys.argv[1]).resolve())
+    (regional if "--regional" in sys.argv[2:] else main)(binary)
