@@ -24,7 +24,7 @@ interface RateLimitEntry {
 const rateLimitStore = new Map<string, RateLimitEntry>();
 
 /** 不需要速率限制的路径 */
-const EXCLUDED_PREFIXES = ['/api/v1/config', '/epay/', '/lpay/'];
+const EXCLUDED_PREFIXES = ['/api/v1/config'];
 
 /** 速率限制规则: [最大请求数, 窗口时长(ms)] */
 const RATE_LIMITS: Record<string, [number, number]> = {
@@ -49,6 +49,13 @@ function shouldRateLimit(pathname: string): boolean {
   return !EXCLUDED_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
 
+function pruneExpiredRateLimits(now: number) {
+  if (rateLimitStore.size < 256) return;
+  for (const [key, entry] of rateLimitStore.entries()) {
+    if (now - entry.windowStart > 120000) rateLimitStore.delete(key);
+  }
+}
+
 function checkRateLimit(
   identifier: string,
   pathname: string,
@@ -56,6 +63,7 @@ function checkRateLimit(
   const [maxRequests, windowMs] = getRateLimit(pathname);
   const key = `${identifier}:${pathname}`;
   const now = Date.now();
+  pruneExpiredRateLimits(now);
   const entry = rateLimitStore.get(key);
 
   if (!entry || now - entry.windowStart >= windowMs) {
@@ -68,15 +76,6 @@ function checkRateLimit(
     return [false, Math.ceil((windowMs - (now - entry.windowStart)) / 1000)];
   }
   return [true, 0];
-}
-
-if (typeof setInterval !== 'undefined') {
-  setInterval(() => {
-    const now = Date.now();
-    for (const [key, entry] of rateLimitStore.entries()) {
-      if (now - entry.windowStart > 120000) rateLimitStore.delete(key);
-    }
-  }, 60000);
 }
 
 /* ==================== 代理主函数 ==================== */
