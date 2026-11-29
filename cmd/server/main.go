@@ -17,6 +17,12 @@ import "github.com/Rain-kl/Wavelet/cmd/server/cli"
 // @securityDefinitions.apikey SessionCookie
 // @in cookie
 // @name session
+// @securityDefinitions.apikey AgentTokenAuth
+// @in header
+// @name X-Agent-Token
+// @securityDefinitions.apikey AccessTokenAuth
+// @in header
+// @name X-Access-Token
 // @securityDefinitions.apikey AutomationBearer
 // @in header
 // @name Authorization

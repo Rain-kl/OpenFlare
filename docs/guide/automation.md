@@ -71,3 +71,21 @@ openflare compute verify deployment.zip
 ```
 
 `pack` 生成包含 `openflare.json` 和 `handler.wasm` 的部署包，目标文件已存在时返回错误。`verify` 检查 ZIP 成员、组件大小和 SHA-256。可调用状态由执行器加载、链接和探测后确认。
+
+## 6. 准备和激活边缘函数部署
+
+发布接口沿用控制台管理员会话，也接受具备管理员权限的 `X-Access-Token`。以下路径以 `/api/v1/d/compute` 为前缀。
+
+| 操作 | 方法与路径 | 参数 |
+| --- | --- | --- |
+| 新建项目 | `POST /` | JSON `name` |
+| 查询项目 | `GET /` | 可选 `limit`、`before`，按 ID 降序 |
+| 上传部署 | `POST /{id}/deployments` | multipart `file` 和节点的数字 `executor_node_id` |
+| 查询历史与租约 | `GET /{id}/deployments` | 可选 `limit`、`before`，按部署 ID 降序 |
+| 准备版本或回滚目标 | `POST /{id}/prepare` | JSON `deployment_id` 和当前 `intent_revision` |
+| 激活已就绪版本 | `POST /{id}/activate` | JSON `deployment_id` 和准备操作返回的 `intent_revision` |
+| 撤销项目部署 | `POST /{id}/revoke` | JSON `intent_revision`，同时清除候选和现役部署 |
+
+上传只创建历史记录。项目的初始 `intent_revision` 为 `0`。准备指定版本后，获准的节点从 Agent 配置清单读取任务，按项目、部署及 `revision` 下载部署包。执行进程先领取 `attempt`，校验、加载并探测成功后上报 `ready` 和递增的 `sequence`。主控为最新就绪报告续租 30 秒。激活时若准备意图已更新或租约已过期，接口返回 `409`。重新准备历史部署后沿同一流程完成回滚。
+
+当前交付覆盖发布、节点取件和租约协议。部署就绪由接入该协议的执行器上报，公网 HTTP 调用仍需接入站点路由。

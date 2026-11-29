@@ -1,3 +1,6 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: Apache-2.0
+
 // Package computepackage handles the portable OpenFlare function deployment format.
 package computepackage
 
@@ -22,7 +25,8 @@ const (
 	schemaVersion     = 1
 	maxManifestBytes  = 16 << 10
 	maxComponentBytes = 8 << 20
-	maxPackageBytes   = 8 << 20
+	// MaxPackageBytes bounds a deployment ZIP before parsing or storage.
+	MaxPackageBytes = 8 << 20
 )
 
 var componentHeader = []byte("\x00asm\x0d\x00\x01\x00")
@@ -57,7 +61,7 @@ func Build(dst io.Writer, component io.Reader) (Manifest, error) {
 		Entry:         defaultEntry,
 		Files:         map[string]FileInfo{defaultEntry: {Size: uint64(len(data)), SHA256: hex.EncodeToString(sum[:])}},
 	}
-	archive := zip.NewWriter(&archiveWriter{dst: dst, remaining: maxPackageBytes})
+	archive := zip.NewWriter(&archiveWriter{dst: dst, remaining: MaxPackageBytes})
 	err = writeMembers(archive, manifest, data)
 	if closeErr := archive.Close(); err != nil || closeErr != nil {
 		return Manifest{}, errors.Join(err, closeErr)
@@ -98,7 +102,7 @@ func writeMembers(archive *zip.Writer, manifest Manifest, data []byte) error {
 // Inspect checks the container, manifest, size and content digest without extracting files.
 // Linking against the selected WASI HTTP host remains an execution-readiness check.
 func Inspect(src io.ReaderAt, size int64) (Manifest, error) {
-	if size <= 0 || size > maxPackageBytes {
+	if size <= 0 || size > MaxPackageBytes {
 		return Manifest{}, errors.New("deployment ZIP must be between 1 byte and 8 MiB")
 	}
 	archive, err := zip.NewReader(src, size)

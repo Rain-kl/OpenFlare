@@ -33,6 +33,7 @@ func registerOpenFlareConsoleRoutes(apiV1Router *gin.RouterGroup) {
 	registerOpenFlareCloudflareRoutes(group)
 	registerOpenFlareSmartDNSRoutes(group)
 	registerOpenFlarePagesRoutes(group)
+	registerOpenFlareComputeRoutes(group)
 	registerOpenFlareNetworkToolsRoutes(group)
 }
 

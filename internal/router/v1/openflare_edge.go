@@ -40,6 +40,7 @@ func registerOpenFlareAgentRoutes(apiV1Router *gin.RouterGroup) {
 			authorizedRoute.POST("/ping/result", agent.ReportPingResultHandler)
 			authorizedRoute.POST("/net-probe/result", agent.ReportNetProbeResultHandler)
 			authorizedRoute.POST("/exec/result", agent.ReportExecResultHandler)
+			registerComputeAgentRoutes(authorizedRoute)
 		}
 	}
 }
