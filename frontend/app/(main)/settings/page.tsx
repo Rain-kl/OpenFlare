@@ -2,13 +2,15 @@
 
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
+import { Bell, Key, Palette, Settings, UserRound } from 'lucide-react';
+
+import { PageContainer, PageHeader } from '@/components/common';
 import {
   Card,
   CardContent,
   CardDescription,
   CardTitle,
 } from '@/components/ui/card';
-import { Bell, Key, Palette, UserRound } from 'lucide-react';
 
 export default function SettingsPage() {
   const t = useTranslations('settings');
@@ -56,21 +58,21 @@ export default function SettingsPage() {
   );
 
   return (
-    <div className='space-y-6 py-6'>
-      <div className='font-semibold text-lg'>{t('title')}</div>
+    <PageContainer className='space-y-6'>
+      <PageHeader icon={Settings} title={t('title')} />
 
       {Object.entries(groupedSettings).map(([category, items]) => (
         <div key={category} className='space-y-4'>
-          <div className='font-medium text-sm text-muted-foreground'>
+          <div className='text-sm font-medium text-muted-foreground'>
             {category}
           </div>
-          <div className='grid grid-cols-2 gap-4'>
+          <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
             {items.map((item) => (
               <Link key={item.href} href={item.href}>
-                <Card className='py-2 border border-dashed shadow-none hover:bg-muted/50 transition-colors cursor-pointer h-full'>
+                <Card className='h-full cursor-pointer py-2 transition-colors hover:bg-muted/50'>
                   <CardContent>
                     <div className='flex items-center gap-4'>
-                      <item.icon className='size-5 text-primary' />
+                      <item.icon className='size-5 shrink-0 text-primary' />
                       <div>
                         <CardTitle className='mb-1 text-sm'>
                           {item.title}
@@ -87,6 +89,6 @@ export default function SettingsPage() {
           </div>
         </div>
       ))}
-    </div>
+    </PageContainer>
   );
 }
