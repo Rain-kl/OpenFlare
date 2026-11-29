@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/upload"
 	"github.com/Rain-kl/Wavelet/internal/model"
@@ -359,6 +360,12 @@ func selectDeploymentsToPrune(
 				keepIDs[preserveCandidateID] = struct{}{}
 				break
 			}
+		}
+	}
+	now := time.Now()
+	for _, deployment := range deployments {
+		if deployment.OFPDUploadID != 0 && deployment.OFPDRetainUntil != nil && deployment.OFPDRetainUntil.After(now) {
+			keepIDs[deployment.ID] = struct{}{}
 		}
 	}
 	// 2) Fill remaining slots from newest to oldest.

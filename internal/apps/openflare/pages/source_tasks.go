@@ -433,5 +433,6 @@ func RegisterTasks() {
 	task.RegisterAll(
 		task.Definition{Type: PagesSourceScanTask, Handler: &SourceScanHandler{}, Meta: PagesSourceScanMeta},
 		task.Definition{Type: PagesSourceActionTask, Handler: &SourceActionHandler{}, Meta: PagesSourceActionMeta},
+		task.Definition{Type: ofpdBackfillTask, Handler: &ofpdBackfillHandler{}, Meta: ofpdBackfillMeta},
 	)
 }

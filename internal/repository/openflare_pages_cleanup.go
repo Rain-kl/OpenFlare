@@ -39,7 +39,7 @@ func ListPagesOrphanUploadCandidates(
 		Where(uploadTable+".type = ?", input.UploadType).
 		Where(uploadTable+".created_at < ?", input.CreatedBefore).
 		Where(markerPredicate, input.Marker).
-		Where("NOT EXISTS (SELECT 1 FROM " + deploymentTable + " WHERE " + deploymentTable + ".upload_id = " + uploadTable + ".id)").
+		Where("NOT EXISTS (SELECT 1 FROM " + deploymentTable + " WHERE ofpd_upload_id = " + uploadTable + ".id OR upload_id = " + uploadTable + ".id)").
 		Order(uploadTable + ".id ASC").
 		Limit(model.PagesOrphanUploadCandidateLimit).
 		Find(&candidates).Error

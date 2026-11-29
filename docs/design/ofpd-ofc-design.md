@@ -27,22 +27,33 @@ OFC 同时承载 Pages 产物块、通用对象和 HTTP 响应。各业务共用
 ```text
 OFPD
 ├─ 文件头          magic、格式版本、块大小、文件总长、根索引位置
-├─ 根索引          路径索引与块表的页目录、各索引页摘要
+├─ 数据区          连续存放独立的 raw 或 Zstd frame
 ├─ 路径索引        规范化路径 → 文件元信息、逻辑起点和长度
 ├─ 块表            逻辑块号 → 物理偏移、存储长度、编码、解码长度、SHA-256
-└─ 数据区          连续存放独立的 raw 或 Zstd frame
+└─ 根索引          路径索引与块表的页目录、各索引页摘要
 ```
 
-- **路径索引。** 按规范化路径排序，显式记录目录、文件长度、媒体类型、稳定修改时间和内容摘要。索引根、每页字节和条目数，以及查找深度均设上限，过大时用分级目录读取相关页。先用上级摘要验证页，再解析映射和偏移，检查越界、溢出及重复路径。请求通过索引执行现有入口文件、SPA fallback、条件请求和 `Range` 语义。
+- **路径索引。** 按规范化路径排序，记录目录、文件长度、逻辑起点及内容摘要。媒体类型沿用 Edge 的后缀规则，修改时间使用部署元数据。单页上限 32 KiB，根索引上限 1 MiB。先用上级摘要验证页，再解析映射和偏移，检查越界、溢出及重复路径。请求通过索引执行现有入口文件、SPA fallback、条件请求和 `Range` 语义。
 - **逻辑地址。** 文件内容占用一段逻辑字节流。小文件按路径组确定性打包，可共用一个块，尽量避免小文件跨块。大文件从块边界开始连续布局，尾部空闲可供小文件使用。除逻辑流的末块外，其余块解码后均为 64 KiB，未使用的字节填零。打包不跨部署，缓存复用依据实际块摘要和有效长度。稳定的排序可减少重新构建时的块变化。
 - **物理地址。** 块表列出每块在 `.ofpd` 中的真实偏移与存储长度，数据区不为压缩后的块补到逻辑块长度。Go 复用 `klauspost/compress/zstd` 写单帧，Rust 复用 `zstd` 解码，压缩收益不足时使用 raw。解码只接受落在索引指定范围内的一个完整帧。分别限制帧窗口、输入字节、解码缓冲和元数据字节，结果还须精确匹配预期长度及摘要。即使做范围批量获取，也按帧消费、校验和释放缓冲。 [Go Zstd](https://pkg.go.dev/github.com/klauspost/compress/zstd) · [Rust Zstd 解码](https://docs.rs/zstd/latest/zstd/stream/read/struct.Decoder.html) · [Zstandard 帧格式](https://www.rfc-editor.org/rfc/rfc8878.html#name-frames)
 - **不可变发布。** 控制面将域名所在路由绑定到 `project_id`，再以发布序号切换到 `deployment_id`。受信任的发布描述固定包摘要、包长、块大小、根索引位置与摘要。Edge 验证这一描述并逐级验证索引页和数据块。回滚切换指针，读取中的请求继续使用已固定版本。历史上已经提供原始 ZIP 下载的部署保留对应记录，存量产物可在后台转换。
 
 例如，`/assets/app.js` 的逻辑起点为 `196608`。用户请求其文件内的 `[10000, 20000)` 时，绝对逻辑区间是 `[206608, 216608)`，全部落在从零开始的 **第 3 块**。Edge 从块表获取第 3 块在 `.ofpd` 内的物理区间，读取并校验后，向客户端返回块内的 `[10000, 20000)`。用户 HTTP Range 与内部部署文件的物理 Range 各自计算。 [HTTP Range](https://www.rfc-editor.org/rfc/rfc9110.html#name-range-requests)
 
+### v1 记录布局
+
+| 部位 | 字段顺序 |
+| --- | --- |
+| 72 字节文件头 | `OFPD`、版本 `u16`、头长度 `u16`、逻辑块大小 `u32`、保留 `u32`、文件总长 `u64`、根索引偏移 `u64`、根索引长度 `u32`、保留 `u32`、根索引 SHA-256 |
+| 根索引 | 逻辑空间长度 `u64`、块数 `u32`、路径页数 `u32`、块表页数 `u32`。每条路径页引用为偏移 `u64`、长度 `u32`、SHA-256、页首路径长度 `u16` 和 UTF-8 路径。每条块表页引用只含偏移、长度与 SHA-256。 |
+| 路径页条目 | 路径字节数 `u16`、类型 `u8`、保留 `u8`、逻辑起点 `u64`、文件长度 `u64`、文件 SHA-256、UTF-8 路径。类型 `0` 为文件，`1` 为目录。 |
+| 块表页条目 | 固定 56 字节。偏移 `u64`、编码长度 `u32`、解码后 SHA-256、解码长度 `u32`、编码 `u8`、7 个保留字节。编码 `0` 为 raw，`1` 为独立 Zstd 帧。每页最多 512 条。 |
+
+多字节整数使用小端序，保留字段为零。根索引位于文件末尾，发布描述携带受信的根偏移和 SHA-256。零字节文件存在于路径页中，无需分配数据块。
+
 ### 主控的区间读取
 
-原包摄取、引用和清理沿用 `upload.Ingest` 和上传平台。新增 `.ofpd` 区间读取能力放在上传与存储层。当前 `Backend.Get` 和 `OpenStoredUpload` 对外只有流式 `Body`。本地存储用 `io.NewSectionReader` 限定 `ReadAt` 区间。S3 兼容存储使用现有 SDK 的 `GetObject` Range，经能力校验覆盖实际使用的直连或 CDN 路径。每次只发送一个连续 Range。没有可靠随机读的后端，在授权源站准备一份已验证本地 `.ofpd`，准备完成后才允许发布。 [存储接口](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/internal/infra/objectstore/storage.go#L30) · [Go SectionReader](https://pkg.go.dev/io#NewSectionReader) · [S3 GetObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)
+后台回填复用 Pages 归档校验和 `upload.Ingest`。每次选择一份未转换的归档，优先处理现役部署。写入后读回根索引并核对摘要，再登记产物。原包与交付包共用上传平台的生命周期。当前本地存储用 `io.NewSectionReader`，S3 兼容存储直接请求桶区间并核对长度及 `Content-Range`。没有随机读能力的后端暂时沿用原归档交付。 [Go SectionReader](https://pkg.go.dev/io#NewSectionReader) · [S3 GetObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)
 
 权威端点按固定部署提供索引页和块区间，并用整包 SHA-256 构造强 ETag。内部请求使用 `Range`、`If-Match` 及 `Accept-Encoding: identity`，接收端核对 `206`、准确的 `Content-Range`、预期总长和实际字节数。`200` 整包、`412`、`416` 或不匹配的范围会结束该次取件。关闭自动解压与重定向，以 `.ofpd` 的原始编码字节寻址。对象存储的 ETag 用于存储层条件读取，OpenFlare 的包身份使用上传后生成的 SHA-256。后台整包任务在预留空间后显式请求完整版本，续传也固定同一包身份和字节表示。 [HTTP 条件请求](https://www.rfc-editor.org/rfc/rfc9110.html#name-if-match) · [HTTP 范围请求](https://www.rfc-editor.org/rfc/rfc9110.html#name-range-requests)
 

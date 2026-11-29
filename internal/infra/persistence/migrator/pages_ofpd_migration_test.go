@@ -1,0 +1,64 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: Apache-2.0
+
+package migrator
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/glebarez/sqlite"
+	"github.com/pressly/goose/v3"
+	"github.com/stretchr/testify/require"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+)
+
+func TestPagesOFPDMigrations(t *testing.T) {
+	t.Run("sqlite", func(t *testing.T) {
+		testPagesOFPDMigrations(t, sqlite.Open(filepath.Join(t.TempDir(), "ofpd.db")), dialectSqlite, "goose/sqlite")
+	})
+	t.Run("postgres", func(t *testing.T) {
+		dsn := strings.TrimSpace(os.Getenv("OPENFLARE_TEST_POSTGRES_DSN"))
+		if dsn == "" {
+			t.Skip("OPENFLARE_TEST_POSTGRES_DSN is not set")
+		}
+		testPagesOFPDMigrations(t, postgres.Open(dsn), dialectPostgres, "goose/postgres")
+	})
+}
+
+func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, directory string) {
+	t.Helper()
+	db, err := gorm.Open(dialector, &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	if dialect == dialectPostgres {
+		schema := fmt.Sprintf("pages_ofpd_%d", time.Now().UnixNano())
+		require.NoError(t, db.Exec("CREATE SCHEMA "+schema).Error)
+		t.Cleanup(func() { require.NoError(t, db.Exec("DROP SCHEMA "+schema+" CASCADE").Error) })
+		require.NoError(t, db.Exec("SET search_path TO "+schema).Error)
+	}
+	goose.SetBaseFS(migrationFS)
+	require.NoError(t, goose.SetDialect(dialect))
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202611290002))
+	require.True(t, db.Migrator().HasColumn(&model.PagesProject{}, "release_sequence"))
+	require.True(t, db.Migrator().HasColumn(&model.PagesDeployment{}, "ofpd_upload_id"))
+	schedule := model.Schedule{}
+	require.NoError(t, db.Where("task_type = ?", "of_pages_ofpd_backfill").First(&schedule).Error)
+	require.Equal(t, "* * * * *", schedule.Cron)
+	require.True(t, schedule.IsActive)
+	require.True(t, schedule.HideSuccessLog)
+
+	require.NoError(t, goose.DownTo(sqlDB, directory, 202611280004))
+	require.False(t, db.Migrator().HasColumn(&model.PagesDeployment{}, "ofpd_upload_id"))
+	require.ErrorIs(t, db.Where("task_type = ?", "of_pages_ofpd_backfill").First(&model.Schedule{}).Error, gorm.ErrRecordNotFound)
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202611290002))
+}

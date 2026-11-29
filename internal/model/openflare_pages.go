@@ -27,6 +27,7 @@ type PagesProject struct {
 	APIProxyPass         string    `json:"api_proxy_pass" gorm:"size:2048;not null;default:''"`
 	APIProxyRewrite      string    `json:"api_proxy_rewrite" gorm:"size:255;not null;default:''"`
 	ActiveDeploymentID   *uint     `json:"active_deployment_id" gorm:"index"`
+	ReleaseSequence      int64     `json:"-" gorm:"not null;default:0"`
 	RootDir              string    `json:"root_dir" gorm:"size:512;not null;default:''"`
 	EntryFile            string    `json:"entry_file" gorm:"size:512;not null;default:'index.html'"`
 	ContentConfigVersion int       `json:"-" gorm:"not null;default:0"`
@@ -47,6 +48,10 @@ type PagesDeployment struct {
 	Checksum         string     `json:"checksum" gorm:"size:64;not null;index"`
 	Status           string     `json:"status" gorm:"size:32;not null;default:'uploaded';index"`
 	UploadID         uint64     `json:"upload_id,string" gorm:"not null;default:0;index"`
+	OFPDUploadID     uint64     `json:"-" gorm:"column:ofpd_upload_id;not null;default:0;index"`
+	OFPDBuildAfter   *time.Time `json:"-" gorm:"column:ofpd_build_after"`
+	OFPDBuildToken   string     `json:"-" gorm:"column:ofpd_build_token;size:36;not null;default:''"`
+	OFPDRetainUntil  *time.Time `json:"-" gorm:"column:ofpd_retain_until"`
 	ArtifactPath     string     `json:"artifact_path,omitempty" gorm:"size:2048;not null;default:''"` // legacy only
 	FileCount        int        `json:"file_count" gorm:"not null;default:0"`
 	TotalSize        int64      `json:"total_size" gorm:"not null;default:0"`

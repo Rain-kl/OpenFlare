@@ -213,18 +213,7 @@ func switchActiveDeploymentTx(
 	deployment *model.PagesDeployment,
 	now time.Time,
 ) error {
-	if err := tx.Model(&model.PagesDeployment{}).
-		Where("project_id = ?", project.ID).
-		Update("status", model.PagesDeploymentStatusUploaded).Error; err != nil {
-		return err
-	}
-	if err := tx.Model(deployment).Updates(map[string]any{
-		pagesDeploymentColumnStatus: model.PagesDeploymentStatusActive,
-		"activated_at":              &now,
-	}).Error; err != nil {
-		return err
-	}
-	return tx.Model(project).Update("active_deployment_id", deployment.ID).Error
+	return repository.SwitchPagesDeploymentTx(tx, project, deployment, now, now.Add(ofpdRetiredReadWindow))
 }
 
 // ensureDeploymentInActiveSnapshot allows download of a specific deployment when

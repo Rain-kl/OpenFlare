@@ -436,12 +436,25 @@ type PagesDeploymentHashResponse struct {
 // PagesProjectLatestHashResponse is the hash of a project's currently active Pages deployment.
 // Agents poll this like a "latest" pointer without caring about historical deployment IDs.
 type PagesProjectLatestHashResponse struct {
-	ProjectID    uint   `json:"project_id"`
-	DeploymentID uint   `json:"deployment_id"`
-	Hash         string `json:"hash"`
-	PackageSize  int64  `json:"package_size"`
-	FileCount    int    `json:"file_count"`
-	TotalSize    int64  `json:"total_size"`
+	ProjectID       uint                 `json:"project_id"`
+	DeploymentID    uint                 `json:"deployment_id"`
+	Hash            string               `json:"hash"`
+	PackageSize     int64                `json:"package_size"`
+	FileCount       int                  `json:"file_count"`
+	TotalSize       int64                `json:"total_size"`
+	ReleaseSequence int64                `json:"release_sequence"`
+	ModifiedUnix    int64                `json:"modified_unix"`
+	OFPD            *PagesOFPDDescriptor `json:"ofpd,omitempty"`
+}
+
+// PagesOFPDDescriptor authenticates the root lookup for a fixed Pages deployment.
+type PagesOFPDDescriptor struct {
+	Version    int    `json:"version"`
+	Hash       string `json:"sha256"`
+	Size       int64  `json:"size"`
+	RootOffset int64  `json:"root_offset"`
+	RootLength int    `json:"root_length"`
+	RootDigest string `json:"root_sha256"`
 }
 
 // EdgeConfigSyncVersion is the resource manifest wire protocol understood by the controller.

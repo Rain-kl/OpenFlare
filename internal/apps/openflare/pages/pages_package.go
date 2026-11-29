@@ -76,30 +76,35 @@ func OpenProjectLatestPackage(ctx context.Context, projectID uint) (DeploymentPa
 }
 
 func resolveProjectActiveDeploymentForAgent(ctx context.Context, projectID uint) (*model.PagesDeployment, error) {
+	_, deployment, err := resolvePagesRelease(ctx, projectID)
+	return deployment, err
+}
+
+func resolvePagesRelease(ctx context.Context, projectID uint) (*model.PagesProject, *model.PagesDeployment, error) {
 	if projectID == 0 {
-		return nil, newNotFoundError(errPagesProjectNotFound)
+		return nil, nil, newNotFoundError(errPagesProjectNotFound)
 	}
 	project, err := repository.GetPagesProjectByID(ctx, projectID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !project.Enabled {
-		return nil, newValidationError(errPagesPackageNotInActiveConfig)
+		return nil, nil, newValidationError(errPagesPackageNotInActiveConfig)
 	}
 	if project.ActiveDeploymentID == nil || *project.ActiveDeploymentID == 0 {
-		return nil, newValidationError(errPagesPackageNotInActiveConfig)
+		return nil, nil, newValidationError(errPagesPackageNotInActiveConfig)
 	}
 	if err := ensureProjectInActiveConfig(ctx, project.ID); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	deployment, err := repository.GetPagesDeploymentByID(ctx, *project.ActiveDeploymentID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if deployment.ProjectID != project.ID {
-		return nil, newValidationError(errPagesDeploymentMismatch)
+		return nil, nil, newValidationError(errPagesDeploymentMismatch)
 	}
-	return deployment, nil
+	return project, deployment, nil
 }
 
 func deploymentPackageHash(ctx context.Context, deployment *model.PagesDeployment) (string, error) {
