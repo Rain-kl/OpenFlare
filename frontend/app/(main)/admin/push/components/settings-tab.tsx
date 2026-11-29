@@ -11,9 +11,12 @@ import { toast } from 'sonner';
 import { Loader2, Pencil, Play, Plus, Settings, Trash2 } from 'lucide-react';
 
 import {
+  ConfirmDialog,
+  ErrorInline,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
+  LoadingStateWithBorder,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -37,25 +40,12 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
 
 import type {
   ChannelDefinition,
@@ -778,34 +768,23 @@ export function SettingsTab() {
         </DialogContent>
       </Dialog>
 
-      <AlertDialog
+      <ConfirmDialog
         open={Boolean(deleteTarget)}
         onOpenChange={(open) => !open && setDeleteTarget(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('deleteChannelTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('deleteChannelConfirm', { name: deleteTarget?.name ?? '' })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleteChannelMutation.isPending}>
-              {t('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              disabled={deleteChannelMutation.isPending}
-              onClick={() =>
-                deleteTarget && deleteChannelMutation.mutate(deleteTarget.id)
-              }
-            >
-              {deleteChannelMutation.isPending
-                ? t('deleting')
-                : t('confirmDelete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('deleteChannelTitle')}
+        description={t('deleteChannelConfirm', {
+          name: deleteTarget?.name ?? '',
+        })}
+        cancelLabel={t('cancel')}
+        confirmLabel={
+          deleteChannelMutation.isPending ? t('deleting') : t('confirmDelete')
+        }
+        tone='destructive'
+        loading={deleteChannelMutation.isPending}
+        onConfirm={() => {
+          if (deleteTarget) deleteChannelMutation.mutate(deleteTarget.id);
+        }}
+      />
     </div>
   );
 }

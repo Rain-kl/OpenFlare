@@ -23,10 +23,14 @@ import {
 } from 'lucide-react';
 
 import {
+  ConfirmDialog,
+  EmptyStateWithBorder,
   ListActionButton,
   ListActionSwitch,
   ListActions,
-} from '@/components/common/list-actions';
+  StatusBadge,
+} from '@/components/common';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -45,17 +49,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import { AuthSourceModal } from '@/components/common/settings/auth-source-modal';
+import { AuthSourceModal } from './auth-source-modal';
 import services from '@/lib/services';
 import type { AuthSource, SystemConfig } from '@/lib/services/admin';
 import { toast } from 'sonner';
@@ -467,15 +461,11 @@ export function SecurityTab({ configs, systemConfigsQuery }: SecurityTabProps) {
                     <span className='font-semibold text-sm text-foreground'>
                       {source.display_name || source.name}
                     </span>
-                    <span
-                      className={`text-[10px] px-2 py-0.5 rounded-full border font-medium ${
-                        source.is_active
-                          ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20'
-                          : 'bg-amber-500/10 text-amber-500 border-amber-500/20'
-                      }`}
+                    <StatusBadge
+                      tone={source.is_active ? 'success' : 'warning'}
                     >
                       {source.is_active ? t('enabled') : t('disabled')}
-                    </span>
+                    </StatusBadge>
                   </div>
                   <div className='text-xs text-muted-foreground font-mono'>
                     {t('identifier')}: {source.name} · {t('type')}:{' '}
@@ -483,17 +473,16 @@ export function SecurityTab({ configs, systemConfigsQuery }: SecurityTabProps) {
                   </div>
                 </div>
                 <div className='flex items-center gap-4'>
-                  <span
-                    className={`text-xs px-2.5 py-1 rounded-lg border font-medium hidden sm:inline-block ${
-                      source.client_secret_configured
-                        ? 'bg-primary/5 text-primary border-primary/10'
-                        : 'bg-rose-500/5 text-rose-500 border-rose-500/10'
-                    }`}
+                  <Badge
+                    variant={
+                      source.client_secret_configured ? 'info' : 'destructive'
+                    }
+                    className='hidden sm:inline-flex'
                   >
                     {source.client_secret_configured
                       ? t('secretConfigured')
                       : t('secretNotConfigured')}
-                  </span>
+                  </Badge>
 
                   <ListActions align='end'>
                     <ListActionSwitch
@@ -528,22 +517,25 @@ export function SecurityTab({ configs, systemConfigsQuery }: SecurityTabProps) {
               </div>
             ))
           ) : (
-            <div className='rounded-xl border border-dashed border-border/50 px-4 py-8 text-center text-xs text-muted-foreground bg-muted/5 flex flex-col items-center justify-center gap-3'>
-              <span>{t('noAuthSources')}</span>
-              <Button
-                type='button'
-                size='sm'
-                variant='outline'
-                onClick={() => {
-                  setSelectedSource(null);
-                  setAuthSourceModalOpen(true);
-                }}
-                className='border-dashed'
-              >
-                <Plus className='mr-1.5 size-3.5' />
-                {t('addAuthSource')}
-              </Button>
-            </div>
+            <EmptyStateWithBorder
+              title={t('noAuthSources')}
+              description=''
+              className='py-8'
+              action={
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='dashed'
+                  onClick={() => {
+                    setSelectedSource(null);
+                    setAuthSourceModalOpen(true);
+                  }}
+                >
+                  <Plus className='mr-1.5 size-3.5' />
+                  {t('addAuthSource')}
+                </Button>
+              }
+            />
           )}
         </CardContent>
       </Card>
@@ -733,36 +725,23 @@ export function SecurityTab({ configs, systemConfigsQuery }: SecurityTabProps) {
         }}
       />
 
-      <AlertDialog
+      <ConfirmDialog
         open={Boolean(deleteTarget)}
         onOpenChange={(open) => !open && setDeleteTarget(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('deleteAuthSourceTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('deleteAuthSourceConfirm', {
-                name: deleteTarget?.display_name || deleteTarget?.name || '',
-              })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleteSourceMutation.isPending}>
-              {tCommon('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              disabled={deleteSourceMutation.isPending}
-              onClick={() =>
-                deleteTarget && deleteSourceMutation.mutate(deleteTarget.id)
-              }
-            >
-              {deleteSourceMutation.isPending
-                ? t('deleting')
-                : t('confirmDelete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('deleteAuthSourceTitle')}
+        description={t('deleteAuthSourceConfirm', {
+          name: deleteTarget?.display_name || deleteTarget?.name || '',
+        })}
+        cancelLabel={tCommon('cancel')}
+        confirmLabel={
+          deleteSourceMutation.isPending ? t('deleting') : t('confirmDelete')
+        }
+        tone='destructive'
+        loading={deleteSourceMutation.isPending}
+        onConfirm={() => {
+          if (deleteTarget) deleteSourceMutation.mutate(deleteTarget.id);
+        }}
+      />
     </div>
   );
 }

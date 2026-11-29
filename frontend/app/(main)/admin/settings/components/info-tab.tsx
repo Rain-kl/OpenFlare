@@ -1,22 +1,13 @@
 'use client';
 
+import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ExternalLink, RefreshCw, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTranslations } from 'next-intl';
 
+import { ConfirmDialog } from '@/components/common';
 import services from '@/lib/services';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -41,6 +32,7 @@ function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
 
 export function InfoTab() {
   const t = useTranslations('settings.info');
+  const [upgradeDialogOpen, setUpgradeDialogOpen] = useState(false);
   const updateQuery = useQuery({
     queryKey: ['admin', 'update'],
     queryFn: () => services.adminStatus.getUpdateStatus(),
@@ -156,47 +148,40 @@ export function InfoTab() {
                     <a
                       href={update.release_url}
                       target='_blank'
-                      rel='noreferrer'
+                      rel='noopener noreferrer'
                     >
                       <ExternalLink data-icon='inline-start' />
                       {t('viewRelease')}
                     </a>
                   </Button>
                 )}
-                <AlertDialog>
-                  <AlertDialogTrigger asChild>
-                    <Button
-                      type='button'
-                      size='sm'
-                      disabled={
-                        !update.can_upgrade || applyUpdateMutation.isPending
-                      }
-                    >
-                      {applyUpdateMutation.isPending && (
-                        <Spinner data-icon='inline-start' />
-                      )}
-                      {t('upgradeNow')}
-                    </Button>
-                  </AlertDialogTrigger>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>
-                        {t('upgradeTo', { version: update.latest_version })}
-                      </AlertDialogTitle>
-                      <AlertDialogDescription>
-                        {t('upgradeDesc', { asset: update.asset_name })}
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
-                      <AlertDialogAction
-                        onClick={() => applyUpdateMutation.mutate()}
-                      >
-                        {t('confirmUpgrade')}
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
+                <Button
+                  type='button'
+                  size='sm'
+                  disabled={
+                    !update.can_upgrade || applyUpdateMutation.isPending
+                  }
+                  onClick={() => setUpgradeDialogOpen(true)}
+                >
+                  {applyUpdateMutation.isPending && (
+                    <Spinner data-icon='inline-start' />
+                  )}
+                  {t('upgradeNow')}
+                </Button>
+                <ConfirmDialog
+                  open={upgradeDialogOpen}
+                  onOpenChange={setUpgradeDialogOpen}
+                  title={t('upgradeTo', { version: update.latest_version })}
+                  description={t('upgradeDesc', { asset: update.asset_name })}
+                  cancelLabel={t('cancel')}
+                  confirmLabel={t('confirmUpgrade')}
+                  tone='default'
+                  loading={applyUpdateMutation.isPending}
+                  onConfirm={() => {
+                    setUpgradeDialogOpen(false);
+                    applyUpdateMutation.mutate();
+                  }}
+                />
               </div>
 
               {!update.can_upgrade && (

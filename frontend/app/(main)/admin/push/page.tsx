@@ -4,10 +4,10 @@
 'use client';
 
 import * as React from 'react';
-import { motion } from 'motion/react';
 import { Bell, History, Layers, Settings } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
+import { PageContainer, PageHeader } from '@/components/common';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { EventsTab } from './components/events-tab';
 import { HistoriesTab } from './components/histories-tab';
@@ -18,20 +18,8 @@ export default function PushAdminPage() {
   const [activeTab, setActiveTab] = React.useState('events');
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 15 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3, ease: 'easeOut' }}
-      className='w-full py-6 space-y-6'
-    >
-      <div className='flex items-center gap-2'>
-        <Bell className='size-5 text-primary' />
-        <div>
-          <h1 className='text-2xl font-semibold tracking-tight'>
-            {t('pageTitle')}
-          </h1>
-        </div>
-      </div>
+    <PageContainer className='space-y-6'>
+      <PageHeader icon={Bell} title={t('pageTitle')} />
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className='w-full'>
         <TabsList variant='line' className='w-fit inline-flex gap-8'>
@@ -73,6 +61,6 @@ export default function PushAdminPage() {
           <SettingsTab />
         </TabsContent>
       </Tabs>
-    </motion.div>
+    </PageContainer>
   );
 }

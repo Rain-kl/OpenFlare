@@ -17,9 +17,13 @@ import {
 } from 'lucide-react';
 
 import {
+  ConfirmDialog,
+  EmptyStateWithBorder,
+  ErrorInline,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
+  LoadingStateWithBorder,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -43,16 +47,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import {
   Select,
   SelectContent,
   SelectItem,
@@ -65,10 +59,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
-
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
 
 import services from '@/lib/services';
 import type {
@@ -914,34 +904,21 @@ export function EventsTab() {
         </DialogContent>
       </Dialog>
 
-      <AlertDialog
+      <ConfirmDialog
         open={Boolean(deleteTarget)}
         onOpenChange={(open) => !open && setDeleteTarget(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('deleteEventTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('deleteEventConfirm')}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleteEventMutation.isPending}>
-              {t('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              disabled={deleteEventMutation.isPending}
-              onClick={() =>
-                deleteTarget && deleteEventMutation.mutate(deleteTarget.id)
-              }
-            >
-              {deleteEventMutation.isPending
-                ? t('deleting')
-                : t('confirmDelete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('deleteEventTitle')}
+        description={t('deleteEventConfirm')}
+        cancelLabel={t('cancel')}
+        confirmLabel={
+          deleteEventMutation.isPending ? t('deleting') : t('confirmDelete')
+        }
+        tone='destructive'
+        loading={deleteEventMutation.isPending}
+        onConfirm={() => {
+          if (deleteTarget) deleteEventMutation.mutate(deleteTarget.id);
+        }}
+      />
     </div>
   );
 }

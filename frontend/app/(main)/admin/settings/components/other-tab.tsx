@@ -34,6 +34,7 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
+import { parseMenuDisplayConfig } from '@/lib/navigation/openflare-nav';
 import services from '@/lib/services';
 import type { SystemConfig } from '@/lib/services/admin';
 import { toast } from 'sonner';
@@ -239,15 +240,10 @@ export function OtherTab({ configs }: OtherTabProps) {
   const t = useTranslations('settings.other');
   const tNav = useTranslations('layout.nav');
 
-  const menuDisplayConfig = useMemo(() => {
-    const raw = configs['menu_display_config']?.value;
-    if (!raw) return {} as Record<string, boolean>;
-    try {
-      return JSON.parse(raw) as Record<string, boolean>;
-    } catch {
-      return {} as Record<string, boolean>;
-    }
-  }, [configs]);
+  const menuDisplayConfig = useMemo(
+    () => parseMenuDisplayConfig(configs['menu_display_config']?.value),
+    [configs],
+  );
 
   const updateMenuConfigMutation = useMutation({
     mutationFn: async ({

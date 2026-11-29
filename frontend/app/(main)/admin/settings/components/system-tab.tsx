@@ -517,20 +517,20 @@ export function SystemTab({ configs, systemConfigsQuery }: SystemTabProps) {
                 <Label className='text-xs font-semibold'>
                   {t('connectionLog')}
                 </Label>
-                <pre className='bg-zinc-950 text-zinc-50 font-mono p-4 rounded-lg text-[10px] h-60 overflow-y-auto whitespace-pre-wrap border border-dashed border-zinc-800 leading-relaxed'>
+                <pre className='bg-muted text-foreground font-mono p-4 rounded-lg text-[10px] h-60 overflow-y-auto whitespace-pre-wrap border border-dashed leading-relaxed'>
                   {smtpTestLog}
                 </pre>
               </div>
             )}
 
             {smtpTestSuccess === true && (
-              <div className='p-3 rounded-lg border border-dashed border-emerald-500/30 bg-emerald-500/5 text-emerald-500 text-xs'>
+              <div className='p-3 rounded-lg border border-dashed border-success/30 bg-success/5 text-success text-xs'>
                 {t('testSuccess')}
               </div>
             )}
 
             {smtpTestSuccess === false && (
-              <div className='p-3 rounded-lg border border-dashed border-rose-500/30 bg-rose-500/5 text-rose-500 text-xs break-all'>
+              <div className='p-3 rounded-lg border border-dashed border-destructive/30 bg-destructive/5 text-destructive text-xs break-all'>
                 {t('testFailed')}: {smtpTestError}
               </div>
             )}

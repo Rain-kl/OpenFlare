@@ -15,16 +15,19 @@ import { Badge } from '@/components/ui/badge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Eye, Layers, Pencil, Plus, UserRound, UserX } from 'lucide-react';
 import {
+  DataTableFrame,
+  EmptyStateWithBorder,
+  ErrorInline,
   ListActionButton,
   ListActionSwitch,
   ListActions,
-} from '@/components/common/list-actions';
+  LoadingStateWithBorder,
+  PageContainer,
+  PageHeader,
+} from '@/components/common';
 
 import type { AdminUser } from '@/lib/services/admin';
 import { formatDateTime } from '@/lib/utils';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
-import { ErrorInline } from '@/components/layout/error';
 import { useAdminUsers } from '@/contexts/admin-users-context';
 import { CreateUserModal } from './components/create-user-modal';
 import { UserFilterBar } from './components/user-filter-bar';
@@ -72,27 +75,22 @@ export default function UsersPage() {
   };
 
   return (
-    <div className='py-6 space-y-4'>
-      {/* 顶部标题栏 */}
-      <div className='flex items-center justify-between pb-2'>
-        <div className='flex items-center gap-2'>
-          <UserRound className='size-5 text-primary' />
-          <div>
-            <h1 className='text-2xl font-semibold tracking-tight'>
-              {t('pageTitle')}
-            </h1>
-          </div>
-        </div>
-        <Button
-          variant='secondary'
-          size='sm'
-          className='h-7 text-xs'
-          onClick={() => setCreateModalOpen(true)}
-        >
-          <Plus className='size-3.5 mr-1' />
-          {t('createUser')}
-        </Button>
-      </div>
+    <PageContainer className='space-y-4'>
+      <PageHeader
+        icon={UserRound}
+        title={t('pageTitle')}
+        actions={
+          <Button
+            variant='secondary'
+            size='sm'
+            className='h-7 text-xs'
+            onClick={() => setCreateModalOpen(true)}
+          >
+            <Plus className='mr-1 size-3.5' />
+            {t('createUser')}
+          </Button>
+        }
+      />
 
       {/* 筛选与分页栏 (已拆分为独立自治组件) */}
       <UserFilterBar />
@@ -110,7 +108,7 @@ export default function UsersPage() {
       ) : users.length === 0 ? (
         <EmptyStateWithBorder icon={UserX} description={t('noUsers')} />
       ) : (
-        <div className='border border-dashed shadow-none rounded-lg overflow-hidden'>
+        <DataTableFrame>
           <Table className='w-full caption-bottom text-sm min-w-full'>
             <TableHeader className='sticky top-0 z-20 bg-background'>
               <TableRow className='border-b border-dashed hover:bg-transparent'>
@@ -234,7 +232,7 @@ export default function UsersPage() {
               ))}
             </TableBody>
           </Table>
-        </div>
+        </DataTableFrame>
       )}
 
       {/* 用户详情侧拉抽屉 (已拆分为独立子组件) */}
@@ -258,6 +256,6 @@ export default function UsersPage() {
         isOpen={createModalOpen}
         onClose={() => setCreateModalOpen(false)}
       />
-    </div>
+    </PageContainer>
   );
 }

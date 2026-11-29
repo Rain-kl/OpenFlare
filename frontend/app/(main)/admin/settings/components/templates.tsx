@@ -5,9 +5,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileText, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 
 import {
+  ConfirmDialog,
+  EmptyStateWithBorder,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
+} from '@/components/common';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -27,16 +30,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import services from '@/lib/services';
 import type { Template } from '@/lib/services/admin/types';
 import { toast } from 'sonner';
@@ -207,18 +200,18 @@ export function TemplatesManager() {
                           locale,
                         )}
                       </span>
-                      <span
-                        className={`text-[10px] px-2 py-0.5 rounded-full border font-medium ${
-                          tmpl.is_system
-                            ? 'bg-primary/10 text-primary border-primary/20'
-                            : 'bg-amber-500/10 text-amber-500 border-amber-500/20'
-                        }`}
+                      <Badge
+                        variant={tmpl.is_system ? 'default' : 'warning'}
+                        className='h-4 px-2 py-0 text-[10px]'
                       >
                         {tmpl.is_system ? t('systemBuiltIn') : t('custom')}
-                      </span>
-                      <span className='text-[10px] px-2 py-0.5 rounded-full border border-border/50 bg-muted/50 text-muted-foreground font-mono'>
+                      </Badge>
+                      <Badge
+                        variant='neutral'
+                        className='h-4 px-2 py-0 font-mono text-[10px]'
+                      >
                         {tmpl.type.toUpperCase()}
-                      </span>
+                      </Badge>
                     </div>
                     <div className='text-xs text-muted-foreground'>
                       {t('identifier')}:{' '}
@@ -260,19 +253,22 @@ export function TemplatesManager() {
               ))}
             </div>
           ) : (
-            <div className='rounded-xl border border-dashed border-border/50 px-4 py-8 text-center text-xs text-muted-foreground bg-muted/5 flex flex-col items-center justify-center gap-3'>
-              <span>{t('noTemplates')}</span>
-              <Button
-                type='button'
-                size='sm'
-                variant='outline'
-                onClick={handleOpenCreate}
-                className='border-dashed'
-              >
-                <Plus className='mr-1.5 size-3.5' />
-                {t('addTemplate')}
-              </Button>
-            </div>
+            <EmptyStateWithBorder
+              title={t('noTemplates')}
+              description=''
+              className='py-8'
+              action={
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='dashed'
+                  onClick={handleOpenCreate}
+                >
+                  <Plus className='mr-1.5 size-3.5' />
+                  {t('addTemplate')}
+                </Button>
+              }
+            />
           )}
         </CardContent>
       </Card>
@@ -440,34 +436,23 @@ export function TemplatesManager() {
         </DialogContent>
       </Dialog>
 
-      <AlertDialog
+      <ConfirmDialog
         open={Boolean(deleteTarget)}
         onOpenChange={(open) => !open && setDeleteTarget(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('deleteTemplateTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('deleteTemplateConfirm', { name: deleteTarget?.name ?? '' })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleteTemplateMutation.isPending}>
-              {t('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              disabled={deleteTemplateMutation.isPending}
-              onClick={() =>
-                deleteTarget && deleteTemplateMutation.mutate(deleteTarget.key)
-              }
-            >
-              {deleteTemplateMutation.isPending
-                ? t('deleting')
-                : t('confirmDelete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('deleteTemplateTitle')}
+        description={t('deleteTemplateConfirm', {
+          name: deleteTarget?.name ?? '',
+        })}
+        cancelLabel={t('cancel')}
+        confirmLabel={
+          deleteTemplateMutation.isPending ? t('deleting') : t('confirmDelete')
+        }
+        tone='destructive'
+        loading={deleteTemplateMutation.isPending}
+        onConfirm={() => {
+          if (deleteTarget) deleteTemplateMutation.mutate(deleteTarget.key);
+        }}
+      />
     </div>
   );
 }

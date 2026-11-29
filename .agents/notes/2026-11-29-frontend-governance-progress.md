@@ -354,6 +354,37 @@
 
 涉及路径：`frontend/app/(main)/admin/layout.tsx`、`frontend/app/(main)/admin/system`、`frontend/app/(main)/admin/settings`、`frontend/app/(main)/admin/users`、`frontend/app/(main)/admin/push`、`frontend/app/(main)/admin/demo`、`frontend/components/common/settings`、`frontend/components/common/general`、`frontend/lib/services/admin`
 
+### 发现的问题
+
+1. **目录归属混杂与零引用死代码（Architectural Erosion）**
+   - `frontend/components/common/general/password-dialog.tsx`（`PasswordDialog`）在全库零引用；`manage-pannel.tsx`（文件名拼写错误）仅被 `admin/system/page.tsx` 调用，却存放在 `components/common/general/`。
+   - `frontend/components/common/settings/` 下剩余 9 个组件（`security-tab.tsx`、`operation-tab.tsx`、`mcp-tab.tsx`、`system-tab.tsx`、`other-tab.tsx`、`info-tab.tsx`、`auth-source-modal.tsx`、`automation-settings.tsx`、`templates.tsx`）仅被 `/admin/settings` 使用，错放在通用组件库目录下。
+2. **重复样板、动态类名缺陷与变更耦合（Change Coupling & Shotgun Surgery）**
+   - `other-tab.tsx` 重复手写 `JSON.parse` 解析 `menu_display_config`，未复用 `lib/navigation/openflare-nav.ts` 的 `parseMenuDisplayConfig`。
+   - `admin/settings/page-client.tsx` 重复实现管理员权限判断与跳回 `/settings/profile`，与外层 `admin/layout.tsx` 的 `<RequireAdminAuth>` 职责重叠。
+   - `manage-pannel.tsx` 存在 Tailwind JIT 无法识别的动态类 `w-[${col.width}]`、硬编码 `bg-gray-100` / `bg-red-600`，且与 `security-tab.tsx`、`templates.tsx`、`info-tab.tsx`、`mcp-tab.tsx`、`events-tab.tsx`、`settings-tab.tsx` 均手写 `<AlertDialog>` 确认模板、旧 `@/components/layout/*` 导入及硬编码颜色状态标签。
+3. **测试覆盖**
+   - 已有 `a11y.test.tsx`，但 `ManagePage`、`TemplatesManager`、`OtherTab` 核心业务交互缺乏单元测试；且 `a11y.test.tsx` 的 `@/lib/services` mock 缺失 `config` 字段导致 `RegisterPage` 使用 `usePublicConfig()` 时渲染失败。
+
+### 修复与治理措施
+
+1. **清理死代码与归位管理后台组件**
+   - 删除零引用的 `frontend/components/common/general/password-dialog.tsx` 与空目录 `components/common/general/`、`components/common/settings/`。
+   - 将 `manage-pannel.tsx` 迁移并重命名为 [manage-panel.tsx](file:///root/Code/OpenFlare/frontend/app/(main)/admin/system/components/manage-panel.tsx)；将 9 个管理设置组件迁移至 `frontend/app/(main)/admin/settings/components/` 并更新引用。
+2. **统一组件库复用与语义样式治理**
+   - [manage-panel.tsx](file:///root/Code/OpenFlare/frontend/app/(main)/admin/system/components/manage-panel.tsx)：改用 `PageContainer`、`PageHeader`、`ConfirmDialog` 及 `@/components/common` 状态组件；以 `style={{ width: col.width }}` 替换动态类 `w-[${col.width}]`，以 `hover:bg-muted/30` 替换硬编码 `bg-gray-100`。
+   - [admin/system/page.tsx](file:///root/Code/OpenFlare/frontend/app/(main)/admin/system/page.tsx)：抽取 `isNumericConfigKey`，改用 `<Badge variant='info' | 'neutral'>` 并移除 `shadow-sm`。
+   - [admin/settings/page-client.tsx](file:///root/Code/OpenFlare/frontend/app/(main)/admin/settings/page-client.tsx) 与 [admin/users/page.tsx](file:///root/Code/OpenFlare/frontend/app/(main)/admin/users/page.tsx)、[admin/push/page.tsx](file:///root/Code/OpenFlare/frontend/app/(main)/admin/push/page.tsx)：统一采用 `PageContainer`、`PageHeader`、`DataTableFrame` 与 `@/components/common` 导入；移除 `page-client.tsx` 冗余鉴权重定向。
+   - 各设置与推送子 Tab（`security-tab.tsx`、`templates.tsx`、`info-tab.tsx`、`mcp-tab.tsx`、`system-tab.tsx`、`other-tab.tsx`、`events-tab.tsx`、`histories-tab.tsx`、`settings-tab.tsx`）：统一改用 `ConfirmDialog`、`EmptyStateWithBorder`、`StatusBadge`、`Badge`、`SearchInput`、`copyTextToClipboard`、`parseMenuDisplayConfig`、语义色令牌及 `rel='noopener noreferrer'`。
+3. **测试治理**
+   - 修复 [a11y.test.tsx](file:///root/Code/OpenFlare/frontend/tests/a11y.test.tsx) 的导入路径与 `services.config` mock。
+   - 新增 [admin-management.test.tsx](file:///root/Code/OpenFlare/frontend/tests/unit/admin-management.test.tsx)，覆盖 `ManagePage` 详情编辑与删除确认、`TemplatesManager` 系统模板保护与删除确认、以及 `OtherTab` 菜单配置解析与开关更新。
+
+### 验证结果
+
+- `pnpm vitest run tests/unit/admin-management.test.tsx tests/a11y.test.tsx`：2 个测试文件、10 个测试用例全部通过。
+- `pnpm exec tsc --noEmit` 与受影响文件 `eslint` / `biome check` 检查通过。
+
 ## F11 管理后台：运维监控、任务、日志与数据库 (`admin-ops-tasks-db-files`)
 
 涉及路径：`frontend/app/(main)/admin/database`、`frontend/app/(main)/admin/logs`、`frontend/app/(main)/admin/tasks`、`frontend/app/(main)/admin/files`、`frontend/app/(main)/files`、`frontend/components/common/user/file-manager.tsx`、`frontend/components/common/file-image-preview.tsx`、`frontend/lib/services/db-manage`、`frontend/lib/services/upload`、`frontend/lib/task-param-utils.ts`
