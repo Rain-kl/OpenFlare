@@ -17,12 +17,16 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock, RwLock},
+    sync::{Arc, Mutex, OnceLock, RwLock},
+    time::{Duration, Instant},
 };
 use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 
 const CONCURRENT_REQUESTS: usize = 32;
 const BLOCKS_PER_READ: u64 = 4;
+const WARM_MAX_BYTES: u64 = 1 << 20;
+const WARM_INTERVAL: Duration = Duration::from_secs(5);
+const WARM_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Release {
@@ -68,6 +72,8 @@ struct ReaderState {
     payloads: ofc::Cache,
     origin_reads: Arc<Semaphore>,
     regional: OnceLock<Arc<Regional>>,
+    warm: Arc<Semaphore>,
+    next_warm: Mutex<Instant>,
 }
 
 impl Reader {
@@ -107,6 +113,8 @@ impl Reader {
             payloads: ofc::Cache::new(cache_settings),
             origin_reads: Arc::new(Semaphore::new(CONCURRENT_REQUESTS)),
             regional: OnceLock::new(),
+            warm: Arc::new(Semaphore::new(1)),
+            next_warm: Mutex::new(Instant::now()),
         }))
     }
 
@@ -234,6 +242,61 @@ pub(super) struct Lookup {
 }
 
 impl Lookup {
+    pub(super) fn warm_archive(&self) {
+        let reader = &self.reader;
+        let release = &self.release;
+        let size = release.descriptor.size;
+        if size > WARM_MAX_BYTES || reader.admission.available_permits() < CONCURRENT_REQUESTS / 2 {
+            return;
+        }
+        let Ok(digest) = release.descriptor.digest() else {
+            return;
+        };
+        if !reader.payloads.wants_archive(&digest, size as usize) {
+            return;
+        }
+        let Ok(permit) = reader.warm.clone().try_acquire_owned() else {
+            return;
+        };
+        {
+            let Ok(mut next) = reader.next_warm.try_lock() else {
+                return;
+            };
+            let now = Instant::now();
+            if *next > now {
+                return;
+            }
+            *next = now + WARM_INTERVAL;
+        }
+        let reader = reader.clone();
+        let release = release.clone();
+        tokio::spawn(async move {
+            let _permit = permit;
+            if !reader.payloads.archive_has_space(size as usize).await {
+                return;
+            }
+            let download = async {
+                let mut body = reader.origin.read(&release, 0, size as u32).await?;
+                body.take(size as usize).await
+            };
+            match tokio::time::timeout(WARM_TIMEOUT, download).await {
+                Ok(Ok(bytes))
+                    if reader.admission.available_permits() >= CONCURRENT_REQUESTS / 2
+                        && reader
+                            .releases
+                            .read()
+                            .expect("OFPD release lock poisoned")
+                            .get(&release.project_id)
+                            .is_some_and(|current| current == &release) =>
+                {
+                    reader.payloads.store_archive(digest, bytes).await;
+                }
+                Ok(Err(error)) => tracing::debug!(%error, "OFPD archive prewarm failed"),
+                _ => (),
+            }
+        });
+    }
+
     pub(super) async fn find(&self, path: &str) -> Result<Option<Entry>> {
         let Some((index, span)) = self.root.path_page(path) else {
             return Ok(None);
@@ -345,8 +408,16 @@ impl ReaderState {
                 release,
                 span,
                 self.regional.get().map(Arc::as_ref),
+                &self.payloads,
             )
             .await
+    }
+
+    async fn local_index(&self, object: &Object, span: format::Span) -> Option<Bytes> {
+        match self.metadata.local(object.project, span) {
+            Some(bytes) => Some(bytes),
+            None => metadata::read_archive(&self.payloads, object.artifact, span).await,
+        }
     }
 
     async fn fill_batch(
@@ -355,8 +426,13 @@ impl ReaderState {
         mut start: u64,
         mut fills: VecDeque<(format::Block, Fill)>,
     ) {
-        while let Some((_, fill)) = fills.front() {
-            let Some(bytes) = fill.read_disk(&self.payloads).await else {
+        let archive = release.descriptor.digest().ok();
+        while let Some((block, fill)) = fills.front() {
+            let cached = match fill.read_disk(&self.payloads).await {
+                Some(bytes) => Some(bytes),
+                None => self.read_archive_block(archive, block).await,
+            };
+            let Some(bytes) = cached else {
                 break;
             };
             let (_, fill) = fills.pop_front().expect("OFPD disk fill exists");
@@ -399,6 +475,24 @@ impl ReaderState {
         };
         if let Err(error) = self.fill_origin(release, &mut fills).await {
             fail_fills(fills, error.to_string());
+        }
+    }
+
+    async fn read_archive_block(
+        &self,
+        archive: Option<format::Digest>,
+        block: &format::Block,
+    ) -> Option<Bytes> {
+        let data = self
+            .payloads
+            .read_archive(archive?, block.span.offset, block.span.size)
+            .await?;
+        match block.decode(data) {
+            Ok(decoded) => Some(decoded),
+            Err(error) => {
+                tracing::warn!(%error, "OFPD archive block verification failed");
+                None
+            }
         }
     }
 
@@ -452,10 +546,11 @@ impl peer::Source for Reader {
         let Ok(root_span) = release.descriptor.root() else {
             return;
         };
-        let root_bytes = self.0.metadata.local(object.project, root_span);
+        let root_bytes = self.0.local_index(&object, root_span).await;
         let root = root_bytes
             .as_ref()
             .and_then(|bytes| Root::parse(bytes, &release.descriptor).ok());
+        let mut block_page = None;
         for part in parts {
             let bytes = match object.kind {
                 Kind::Index => {
@@ -467,35 +562,55 @@ impl peer::Source for Reader {
                     if span == root_span {
                         root_bytes.clone()
                     } else if root.as_ref().is_some_and(|root| root.contains_index(span)) {
-                        self.0.metadata.local(object.project, span)
+                        self.0.local_index(&object, span).await
                     } else {
                         None
                     }
                 }
                 Kind::Data => {
-                    let verified = root
-                        .as_ref()
-                        .and_then(|root| {
-                            let span = root.block_page(part.position).ok()?;
-                            let bytes = self.0.metadata.local(object.project, span)?;
-                            let mut blocks =
-                                root.blocks(&bytes, part.position, part.position + 1).ok()?;
-                            blocks.pop()
-                        })
-                        .is_some_and(|block| {
-                            block.span.digest == part.digest && block.decoded == part.length
-                        });
-                    if verified {
-                        self.0
-                            .payloads
-                            .read_local(BlockKey {
+                    let block = if let Some((root, span)) = root.as_ref().and_then(|root| {
+                        root.block_page(part.position).ok().map(|span| (root, span))
+                    }) {
+                        if !block_page
+                            .as_ref()
+                            .is_some_and(|(cached, _)| *cached == span)
+                        {
+                            block_page = self
+                                .0
+                                .local_index(&object, span)
+                                .await
+                                .map(|bytes| (span, bytes));
+                        }
+                        block_page
+                            .as_ref()
+                            .and_then(|(_, bytes)| {
+                                root.blocks(bytes, part.position, part.position + 1)
+                                    .ok()?
+                                    .pop()
+                            })
+                            .filter(|block| {
+                                block.span.digest == part.digest && block.decoded == part.length
+                            })
+                    } else {
+                        None
+                    };
+                    match block {
+                        Some(block) => {
+                            let key = BlockKey {
                                 namespace: object.project,
                                 sha256: part.digest,
                                 length: part.length,
-                            })
-                            .await
-                    } else {
-                        None
+                            };
+                            match self.0.payloads.read_local(key).await {
+                                Some(bytes) => Some(bytes),
+                                None => {
+                                    self.0
+                                        .read_archive_block(Some(object.artifact), &block)
+                                        .await
+                                }
+                            }
+                        }
+                        None => None,
                     }
                 }
             };

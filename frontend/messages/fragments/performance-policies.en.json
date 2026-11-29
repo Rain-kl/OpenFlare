@@ -267,7 +267,11 @@
       },
       "ofc_disk_capacity_mib": {
         "label": "OFC disk capacity",
-        "help": "In MiB. Set to 0 to disable the Pages block disk cache."
+        "help": "Total space for blocks and complete deployment packages, in MiB. Set to 0 to disable the OFC disk cache."
+      },
+      "ofc_archive_capacity_mib": {
+        "label": "OFC archive capacity",
+        "help": "Space for complete deployment packages, in MiB, allocated from OFC disk capacity. Set to 0 to disable archive prewarming."
       },
       "ofc_disk_reserve_mib": {
         "label": "OFC reserved disk space",

@@ -267,7 +267,11 @@
       },
       "ofc_disk_capacity_mib": {
         "label": "OFC 磁盘容量",
-        "help": "单位为 MiB。设为 0 时关闭 Pages 数据块的磁盘缓存。"
+        "help": "单位为 MiB，含数据块和完整部署包。设为 0 时关闭 OFC 磁盘缓存。"
+      },
+      "ofc_archive_capacity_mib": {
+        "label": "OFC 整包容量",
+        "help": "单位为 MiB，从 OFC 磁盘容量中划出。设为 0 时关闭完整部署包预热。"
       },
       "ofc_disk_reserve_mib": {
         "label": "OFC 磁盘保留空间",

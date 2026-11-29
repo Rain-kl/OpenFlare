@@ -677,7 +677,7 @@ def start_controller(version):
     return server
 
 
-def regional(binary):
+def regional(binary, archive_only=False):
     version = binary_version(binary)
     body = b"".join(bytes([byte]) * OFPD_BLOCK for byte in range(1, 7))
     package, descriptor, _ = make_ofpd({"asset.bin": body})
@@ -712,7 +712,7 @@ def regional(binary):
         basic = "Basic " + base64.b64encode(credentials.encode()).decode()
         logs = []
 
-        def start_node(name):
+        def start_node(name, prewarm=False):
             node = start_controller(version)
             cleanup.callback(node.server_close)
             cleanup.callback(node.shutdown)
@@ -728,6 +728,9 @@ def regional(binary):
             node.performance = json.loads(Path(__file__).with_name("performance_policy.json").read_text())
             node.performance.update(threads=1, ofc_memory_capacity_mib=1,
                                     ofc_peer_port=unused_port(socket.SOCK_DGRAM))
+            if prewarm:
+                node.performance.update(ofc_memory_capacity_mib=0, ofc_disk_capacity_mib=2,
+                                        ofc_archive_capacity_mib=2, ofc_disk_reserve_mib=0)
             (directory / "performance-policy.json").write_text(json.dumps({"settings": node.performance}))
             node.cert_keys = {"1": (cert_hash, key_pem)}
             node.active = active
@@ -768,8 +771,22 @@ def regional(binary):
             return [(start, end) for _, start, end in node.ofpd_reads if start < path_offset]
 
         try:
-            a, a_port = start_node("fixture-a")
+            a, a_port = start_node("fixture-a", prewarm=archive_only)
             b, b_port = start_node("fixture-b")
+            if archive_only:
+                assert wait_for(lambda: request(a_port, 0, 0) == (206, body[:1]))
+                wait_for(lambda: (0, len(package) - 1) in spans(a))
+                a.ofpd_block_data_before = path_offset
+                b.ofpd_block_data_before = path_offset
+                assert wait_for(lambda: request(a_port, OFPD_BLOCK, OFPD_BLOCK)
+                                == (206, body[OFPD_BLOCK:OFPD_BLOCK + 1]))
+                a.ofc_neighbors, b.ofc_neighbors = [advertise(b)], [advertise(a)]
+                untouched = len(body) - OFPD_BLOCK
+                assert wait_for(lambda: request(b_port, untouched, len(body) - 1)
+                                == (206, body[untouched:]))
+                assert spans(a).count((0, len(package) - 1)) == 1
+                print("OFPD archive prewarm smoke passed")
+                return
             walk = 4 * OFPD_BLOCK
             assert wait_for(lambda: request(a_port, 0, walk - 1) == (206, body[:walk]))
             a.ofc_neighbors, b.ofc_neighbors = [advertise(b)], [advertise(a)]
@@ -1418,4 +1435,9 @@ def main(binary):
 
 if __name__ == "__main__":
     binary = str(Path(sys.argv[1]).resolve())
-    (regional if "--regional" in sys.argv[2:] else main)(binary)
+    if "--archive" in sys.argv[2:]:
+        regional(binary, archive_only=True)
+    elif "--regional" in sys.argv[2:]:
+        regional(binary)
+    else:
+        main(binary)

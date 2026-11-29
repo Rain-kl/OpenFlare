@@ -21,6 +21,7 @@ const SEGMENT_SLOTS: usize = 1024;
 const HEADER_SIZE: usize = 4096;
 const READ_BUDGET: Duration = Duration::from_millis(12);
 const WRITE_RETRY: Duration = Duration::from_secs(1);
+const MAX_ARCHIVES: usize = 128;
 
 pub(super) struct Disk {
     store: Mutex<Store>,
@@ -44,6 +45,15 @@ struct Store {
     used: usize,
     capacity: usize,
     reserve: u64,
+    archive_capacity: usize,
+    archive_used: usize,
+    archives: LruCache<[u8; 32], Arc<Archive>>,
+}
+
+struct Archive {
+    file: File,
+    size: u64,
+    cost: usize,
 }
 
 struct Segment {
@@ -58,7 +68,12 @@ struct Slot {
 }
 
 impl Disk {
-    pub(super) fn open(state: &Path, capacity: usize, reserve: u64) -> Result<Option<Arc<Self>>> {
+    pub(super) fn open(
+        state: &Path,
+        capacity: usize,
+        archive_capacity: usize,
+        reserve: u64,
+    ) -> Result<Option<Arc<Self>>> {
         let directory = state.join("ofc");
         if capacity == 0 && !directory.try_exists()? {
             return Ok(None);
@@ -95,8 +110,9 @@ impl Disk {
         if capacity == 0 {
             return Ok(None);
         }
-        let slots = (capacity - HEADER_SIZE) / BLOCK_SIZE;
-        let probation_limit = (slots / 5).max(1);
+        let block_capacity = capacity.saturating_sub(archive_capacity);
+        let slots = block_capacity.saturating_sub(HEADER_SIZE) / BLOCK_SIZE;
+        let probation_limit = (slots / 5).max(1).min(slots);
         Ok(Some(Arc::new(Self {
             store: Mutex::new(Store {
                 directory,
@@ -108,8 +124,11 @@ impl Disk {
                 probation_limit,
                 protected_limit: slots - probation_limit,
                 used: 0,
-                capacity,
+                capacity: block_capacity,
                 reserve,
+                archive_capacity,
+                archive_used: 0,
+                archives: LruCache::unbounded(),
             }),
             reads: Arc::new(Semaphore::new(8)),
             writes: Arc::new(Semaphore::new(4)),
@@ -121,6 +140,87 @@ impl Disk {
 
     pub(super) fn can_prefetch(&self) -> bool {
         !self.pressure.load(Ordering::Relaxed) && self.writes.available_permits() > 0
+    }
+
+    pub(super) fn wants_archive(&self, digest: &[u8; 32], size: usize) -> bool {
+        self.can_prefetch()
+            && self.store.try_lock().is_ok_and(|store| {
+                archive_cost(size) <= store.archive_capacity && !store.archives.contains(digest)
+            })
+    }
+
+    pub(super) async fn archive_has_space(self: &Arc<Self>, size: usize) -> bool {
+        let disk = self.clone();
+        tokio::task::spawn_blocking(move || {
+            disk.store
+                .lock()
+                .expect("OFC disk index lock poisoned")
+                .has_space_for(archive_cost(size))
+        })
+        .await
+        .is_ok_and(|space| space.unwrap_or(false))
+    }
+
+    pub(super) async fn read_archive(
+        self: &Arc<Self>,
+        digest: [u8; 32],
+        offset: u64,
+        size: u32,
+    ) -> Option<Bytes> {
+        let permit = self.reads.clone().try_acquire_owned().ok()?;
+        let archive = self.store.try_lock().ok()?.archives.get(&digest)?.clone();
+        if offset.checked_add(u64::from(size))? > archive.size {
+            return None;
+        }
+        let disk = self.clone();
+        let read = tokio::task::spawn_blocking(move || {
+            let _disk = disk;
+            let _permit = permit;
+            let mut bytes = vec![0; size as usize];
+            archive.file.read_exact_at(&mut bytes, offset).ok()?;
+            Some(Bytes::from(bytes))
+        });
+        tokio::time::timeout(READ_BUDGET, read).await.ok()?.ok()?
+    }
+
+    pub(super) async fn store_archive(self: &Arc<Self>, digest: [u8; 32], bytes: Bytes) {
+        let disk = self.clone();
+        let result = tokio::task::spawn_blocking(move || disk.write_archive(digest, &bytes)).await;
+        match result {
+            Ok(Ok(())) => (),
+            Ok(Err(error)) => tracing::warn!(%error, "OFC archive write skipped"),
+            Err(error) => tracing::warn!(%error, "OFC archive writer interrupted"),
+        }
+    }
+
+    fn write_archive(&self, digest: [u8; 32], bytes: &[u8]) -> Result<()> {
+        // Page writes and archive writes share the same physical disk waterline.
+        let Ok(_writer) = self.write_retry.try_lock() else {
+            return Ok(());
+        };
+        let actual: [u8; 32] = Sha256::digest(bytes).into();
+        ensure!(actual == digest, "OFC archive digest mismatch");
+        let cost = archive_cost(bytes.len());
+        let directory = {
+            let mut store = self.store.lock().expect("OFC disk index lock poisoned");
+            if store.archives.contains(&digest) || !store.reserve_archive(cost)? {
+                return Ok(());
+            }
+            store.directory.clone()
+        };
+        // Anonymous files stay available to readers until their last reference
+        // is dropped and are reclaimed by the OS if Edge exits.
+        let mut file = tempfile::tempfile_in(directory)?;
+        file.write_all(bytes)?;
+        let archive = Arc::new(Archive {
+            file,
+            size: bytes.len() as u64,
+            cost,
+        });
+        let mut store = self.store.lock().expect("OFC disk index lock poisoned");
+        store.archive_used += cost;
+        store.archives.put(digest, archive);
+        Ok(())
     }
 
     pub(super) fn contains(&self, key: &BlockKey) -> bool {
@@ -219,6 +319,36 @@ impl Disk {
 }
 
 impl Store {
+    fn reserve_archive(&mut self, cost: usize) -> Result<bool> {
+        if cost > self.archive_capacity {
+            return Ok(false);
+        }
+        // Avoid evicting the block tier to admit background archive traffic.
+        while self.archive_used + cost > self.archive_capacity
+            || self.archives.len() >= MAX_ARCHIVES
+            || !self.has_space_for(cost)?
+        {
+            if !self.evict_archive() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn evict_archive(&mut self) -> bool {
+        let candidate = self
+            .archives
+            .iter()
+            .rev()
+            .find_map(|(digest, archive)| (Arc::strong_count(archive) == 1).then_some(*digest));
+        let Some(digest) = candidate else {
+            return false;
+        };
+        let old = self.archives.pop(&digest).expect("OFC archive exists");
+        self.archive_used -= old.cost;
+        true
+    }
+
     fn locate(&self, key: &BlockKey) -> Option<&Arc<Slot>> {
         self.protected
             .peek(key)
@@ -255,12 +385,13 @@ impl Store {
     }
 
     fn has_space(&self) -> Result<bool> {
+        self.has_space_for(BLOCK_SIZE + HEADER_SIZE)
+    }
+
+    fn has_space_for(&self, cost: usize) -> Result<bool> {
         let stats = rustix::fs::statvfs(&self.directory)?;
         let available = stats.f_bavail.saturating_mul(stats.f_frsize);
-        Ok(available
-            >= self
-                .reserve
-                .saturating_add((BLOCK_SIZE + HEADER_SIZE) as u64))
+        Ok(available >= self.reserve.saturating_add(cost as u64))
     }
 
     fn reserve_slot(&mut self) -> Result<Option<Arc<Slot>>> {
@@ -345,6 +476,11 @@ impl Store {
     }
 
     fn trim(&mut self) -> Result<()> {
+        while self.evict_archive() {
+            if self.has_space()? {
+                return Ok(());
+            }
+        }
         let in_use: HashSet<_> = self
             .probation
             .iter()
@@ -395,6 +531,10 @@ impl Store {
     }
 }
 
+fn archive_cost(size: usize) -> usize {
+    size.div_ceil(HEADER_SIZE) * HEADER_SIZE + HEADER_SIZE
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -403,7 +543,7 @@ mod tests {
     async fn protects_readers_and_reuses_slots_under_the_disk_quota() {
         let state = tempfile::tempdir().unwrap();
         let quota = HEADER_SIZE + BLOCK_SIZE * 5;
-        let disk = Disk::open(state.path(), quota, 0).unwrap().unwrap();
+        let disk = Disk::open(state.path(), quota, 0, 0).unwrap().unwrap();
         let block = |number| {
             let body = vec![number; BLOCK_SIZE];
             let key = BlockKey {
@@ -435,10 +575,10 @@ mod tests {
 
         let segment = state.path().join("ofc/0000000000000000.ofc");
         assert_eq!(segment.metadata().unwrap().len(), quota as u64);
-        assert!(Disk::open(state.path(), quota, 0).is_err());
+        assert!(Disk::open(state.path(), quota, 0, 0).is_err());
         assert!(segment.is_file());
         drop(disk);
-        assert!(Disk::open(state.path(), 0, 0).unwrap().is_none());
+        assert!(Disk::open(state.path(), 0, 0, 0).unwrap().is_none());
         assert!(!segment.exists());
     }
 }
