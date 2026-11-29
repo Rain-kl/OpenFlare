@@ -246,6 +246,40 @@
 
 涉及路径：`frontend/app/(auth)`、`frontend/components/auth`、`frontend/lib/services/auth`、`frontend/lib/services/automation`
 
+### 发现的问题
+
+1. **认证表单间大量重复逻辑与变更耦合 (`login-form.tsx`、`register-form.tsx`、`login-page.tsx`)**
+   - `configBool` 布尔配置解析函数在 `login-form.tsx` 与 `register-form.tsx` 中重复定义。
+   - 两份表单均重复手写 `useQuery({ queryKey: ['public-config'], ... })`，未复用 `usePublicConfig()`。
+   - `callbackUrl` 与 `sessionStorage('redirect_after_login')` 的读取、写入及 `safeRedirectTarget` 校验分散在 `login-page.tsx`、`login-form.tsx` 与 `register-form.tsx` 三处。
+   - 邮件验证码倒计时定时器逻辑与 Cap 人机验证令牌重置逻辑（`capTokenRef`/`capReady`/`capResetKey`）在 `login-form.tsx` 与 `register-form.tsx` 间高度重复。
+2. **样式规范违例与资源清理缺失**
+   - `auth-shell.tsx` 使用了禁止的 `backdrop-blur-sm` 毛玻璃类。
+   - `cap-widget.tsx` 硬编码 `text-green-500` / `text-green-600 dark:text-green-400`，未使用语义 `text-success` 与 `border-dashed`。
+   - `login-page.tsx` OAuth 回调成功后的 `setTimeout(..., 1500)` 跳转定时器未在卸载时清理；`require-auth.tsx` 仍从 `@/components/layout/error` 引入 `ErrorPage`。
+3. **测试覆盖**
+   - 已有 `automation-consent-page.test.tsx`，但认证共享工具（重定向校验、Cap 令牌消耗与倒计时）及 `RequireAuth`/`RequireAdminAuth`/`CapWidget` 缺乏单元测试。
+
+### 修复与治理措施
+
+1. **抽取认证表单共享工具与 Hooks (`components/auth/auth-form-utils.ts`)**
+   - 新增 [auth-form-utils.ts](file:///root/Code/OpenFlare/frontend/components/auth/auth-form-utils.ts)，统一收口 `parseConfigBool`、`isValidEmail`、`persistRedirectTarget`、`peekRedirectTarget`、`consumeRedirectTarget`、`useCooldown` 与 `useCapChallenge`，消除 `login-form.tsx`、`register-form.tsx` 与 `login-page.tsx` 之间重复的布尔配置解析、重定向存储/安全校验、验证码倒计时与 Cap 一次性令牌管理逻辑。
+2. **统一公共配置数据源与资源清理 (`login-form.tsx`、`register-form.tsx`、`login-page.tsx`)**
+   - [login-form.tsx](file:///root/Code/OpenFlare/frontend/components/auth/login-form.tsx) 与 [register-form.tsx](file:///root/Code/OpenFlare/frontend/components/auth/register-form.tsx) 改为复用 `usePublicConfig()`，统一 `['public-config']` 缓存策略；注册成功后调用 `consumeRedirectTarget` 清理临时重定向键。
+   - [login-page.tsx](file:///root/Code/OpenFlare/frontend/components/auth/login-page.tsx) 改为使用 `consumeRedirectTarget`，并增加 `redirectTimerRef` 在卸载时清理 OAuth 回调成功跳转定时器。
+3. **样式规范对齐与组件库引用收口 (`auth-shell.tsx`、`cap-widget.tsx`、`require-auth.tsx`)**
+   - [auth-shell.tsx](file:///root/Code/OpenFlare/frontend/components/auth/auth-shell.tsx) 移除禁止的 `backdrop-blur-sm` 类。
+   - [cap-widget.tsx](file:///root/Code/OpenFlare/frontend/components/auth/cap-widget.tsx) 改用 `border-dashed` 与语义色 `text-success`，并补全卸载守卫避免异步 PoW 求解完成后触发卸载组件状态更新。
+   - [require-auth.tsx](file:///root/Code/OpenFlare/frontend/components/auth/require-auth.tsx) 改为直接从 `@/components/common` 导入 `ErrorPage`。
+4. **测试治理**
+   - 新增 [auth.test.tsx](file:///root/Code/OpenFlare/frontend/tests/unit/auth.test.tsx)，覆盖配置解析、安全重定向消费、Cap 令牌消费/重置、冷却定时器、`RequireAuth`/`RequireAdminAuth` 与 `CapWidget` 错误重试交互。
+   - 优化 [automation-consent-page.test.tsx](file:///root/Code/OpenFlare/frontend/tests/openflare/automation-consent-page.test.tsx)，补充 `runtime` i18n 文案与 `MotionConfig reducedMotion="always"` 以消除动画时序抖动与缺失消息告警。
+
+### 验证结果
+
+- `pnpm vitest run tests/unit/auth.test.tsx tests/openflare/automation-consent-page.test.tsx`：2 个测试文件、6 个测试用例全部通过。
+- `pnpm exec tsc --noEmit` 与受影响文件 `eslint` / `biome check` 检查通过。
+
 ## F08 首页、公开文档与营销展示 (`home-and-docs`)
 
 涉及路径：`frontend/app/(docs)`、`frontend/components/home`、`frontend/components/common/docs`、`frontend/components/common/home`、`frontend/components/common/brand`

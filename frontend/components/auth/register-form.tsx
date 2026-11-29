@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import { useTranslations } from 'next-intl';
@@ -14,24 +14,16 @@ import { Spinner } from '@/components/ui/spinner';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { AuthHeading } from '@/components/auth/auth-shell';
 import { CapWidget } from '@/components/auth/cap-widget';
+import {
+  consumeRedirectTarget,
+  isValidEmail,
+  parseConfigBool,
+  useCapChallenge,
+  useCooldown,
+} from '@/components/auth/auth-form-utils';
+import { usePublicConfig } from '@/hooks/use-public-config';
 import { AuthService } from '@/lib/services/auth';
-import { ConfigService } from '@/lib/services/config';
 import type { RegisterRequest } from '@/lib/services/auth/types';
-import { safeRedirectTarget } from '@/lib/utils';
-
-function getRedirectTarget(searchParams: ReturnType<typeof useSearchParams>) {
-  const callbackUrl = searchParams.get('callbackUrl');
-  const storedRedirect =
-    typeof window === 'undefined'
-      ? null
-      : sessionStorage.getItem('redirect_after_login');
-  return safeRedirectTarget(callbackUrl || storedRedirect || '/');
-}
-
-function configBool(value: string | undefined, fallback: boolean) {
-  if (value === undefined) return fallback;
-  return value === 'true';
-}
 
 export function RegisterForm() {
   const router = useRouter();
@@ -44,43 +36,23 @@ export function RegisterForm() {
   const [nickname, setNickname] = useState('');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
-  const [registerCooldown, setRegisterCooldown] = useState(0);
+  const [registerCooldown, setRegisterCooldown] = useCooldown(0);
   const [errorMessage, setErrorMessage] = useState('');
 
-  useEffect(() => {
-    if (registerCooldown > 0) {
-      const timer = setTimeout(
-        () => setRegisterCooldown(registerCooldown - 1),
-        1000,
-      );
-      return () => clearTimeout(timer);
-    }
-  }, [registerCooldown]);
-
-  const publicConfigQuery = useQuery({
-    queryKey: ['public-config'],
-    queryFn: () => ConfigService.getPublicConfig(),
-  });
-
-  const redirectTarget = useMemo(
-    () => getRedirectTarget(searchParams),
-    [searchParams],
-  );
+  const { config: publicConfig, loading: publicConfigLoading } =
+    usePublicConfig();
 
   const registrationEnabled =
-    configBool(publicConfigQuery.data?.registration_enabled, false) &&
-    configBool(publicConfigQuery.data?.password_register_enabled, false);
+    parseConfigBool(publicConfig?.registration_enabled, false) &&
+    parseConfigBool(publicConfig?.password_register_enabled, false);
 
-  const emailRegisterEnabled = configBool(
-    publicConfigQuery.data?.email_register_verification_enabled,
+  const emailRegisterEnabled = parseConfigBool(
+    publicConfig?.email_register_verification_enabled,
     false,
   );
 
-  const capEnabled = configBool(
-    publicConfigQuery.data?.cap_login_enabled,
-    false,
-  );
-  const capAutoSolve = configBool(publicConfigQuery.data?.cap_auto_solve, true);
+  const capEnabled = parseConfigBool(publicConfig?.cap_login_enabled, false);
+  const capAutoSolve = parseConfigBool(publicConfig?.cap_auto_solve, true);
 
   const [capScope, setCapScope] = useState<'send_email_code' | 'register'>(
     'send_email_code',
@@ -91,90 +63,56 @@ export function RegisterForm() {
     setCapScope(emailRegisterEnabled ? 'send_email_code' : 'register');
   }, [emailRegisterEnabled]);
 
-  const capTokenRef = useRef<string | null>(null);
-  const [capReady, setCapReady] = useState(false);
-  const [capError, setCapError] = useState(false);
-  const [capResetKey, setCapResetKey] = useState(0);
-
-  const handleCapToken = (token: string) => {
-    capTokenRef.current = token;
-    setCapReady(true);
-    setCapError(false);
-  };
-
-  const handleCapError = () => {
-    capTokenRef.current = null;
-    setCapReady(false);
-    setCapError(true);
-  };
+  const {
+    capReady,
+    capError,
+    capResetKey,
+    handleCapToken,
+    handleCapError,
+    consumeCapHeaders,
+    resetCap,
+  } = useCapChallenge();
 
   // Redirect to login if registration is closed
   useEffect(() => {
-    if (publicConfigQuery.isSuccess && !registrationEnabled) {
+    if (!publicConfigLoading && publicConfig && !registrationEnabled) {
       toast.error(t('closed'));
       router.replace('/login');
     }
-  }, [publicConfigQuery.isSuccess, registrationEnabled, router, t]);
+  }, [publicConfigLoading, publicConfig, registrationEnabled, router, t]);
 
   const registerMutation = useMutation({
-    mutationFn: (req: RegisterRequest) => {
-      const headers: Record<string, string> = {};
-      if (capEnabled && capTokenRef.current) {
-        headers['X-Cap-Token'] = capTokenRef.current;
-        capTokenRef.current = null;
-        setCapReady(false);
-      }
-      return AuthService.register(
-        req,
-        Object.keys(headers).length ? headers : undefined,
-      );
-    },
+    mutationFn: (req: RegisterRequest) =>
+      AuthService.register(req, consumeCapHeaders(capEnabled)),
     onSuccess: (user) => {
       setUser(user);
-      router.replace(redirectTarget);
+      router.replace(consumeRedirectTarget(searchParams.get('callbackUrl')));
       toast.success(t('success'));
     },
     onError: (error: Error) => {
       setErrorMessage(error.message || t('failed'));
-      if (capEnabled) {
-        capTokenRef.current = null;
-        setCapReady(false);
-        setCapResetKey((key) => key + 1);
-      }
+      resetCap(capEnabled);
     },
   });
 
   const sendRegisterCodeMutation = useMutation({
-    mutationFn: (targetEmail: string) => {
-      const headers: Record<string, string> = {};
-      if (capEnabled && capTokenRef.current) {
-        headers['X-Cap-Token'] = capTokenRef.current;
-        capTokenRef.current = null;
-        setCapReady(false);
-      }
-      return AuthService.sendEmailCode(
+    mutationFn: (targetEmail: string) =>
+      AuthService.sendEmailCode(
         targetEmail,
         'register',
-        Object.keys(headers).length ? headers : undefined,
-      );
-    },
+        consumeCapHeaders(capEnabled),
+      ),
     onSuccess: () => {
       setRegisterCooldown(60);
       toast.success(t('codeSent'));
       if (capEnabled) {
         setCapScope('register');
-        capTokenRef.current = null;
-        setCapReady(false);
-        setCapResetKey((key) => key + 1);
+        resetCap(true);
       }
     },
     onError: (error: Error) => {
       toast.error(error.message || t('sendCodeFailed'));
-      if (capEnabled) {
-        capTokenRef.current = null;
-        setCapReady(false);
-        setCapResetKey((key) => key + 1);
-      }
+      resetCap(capEnabled);
     },
   });
 
@@ -201,8 +139,7 @@ export function RegisterForm() {
       toast.error(t('emailRequired'));
       return;
     }
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(trimmedEmail)) {
+    if (!isValidEmail(trimmedEmail)) {
       toast.error(t('emailInvalid'));
       return;
     }
@@ -228,8 +165,7 @@ export function RegisterForm() {
       toast.error(t('emailEmpty'));
       return;
     }
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(trimmedEmail)) {
+    if (!isValidEmail(trimmedEmail)) {
       toast.error(t('emailInvalid'));
       return;
     }
@@ -250,7 +186,7 @@ export function RegisterForm() {
     });
   };
 
-  if (publicConfigQuery.isPending) {
+  if (publicConfigLoading) {
     return (
       <div className='flex items-center justify-center py-24'>
         <Spinner />
@@ -265,7 +201,7 @@ export function RegisterForm() {
   return (
     <div className='flex flex-col gap-6 [@media(max-height:700px)]:gap-4'>
       <AuthHeading
-        siteName={publicConfigQuery.data?.site_name}
+        siteName={publicConfig?.site_name}
         title={t('title')}
         description={t('description')}
       />

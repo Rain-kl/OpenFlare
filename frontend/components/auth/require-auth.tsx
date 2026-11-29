@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react';
 import { Loader2 } from 'lucide-react';
 
-import { ErrorPage } from '@/components/layout/error';
+import { ErrorPage } from '@/components/common';
 import { useUser } from '@/contexts/user-context';
 import { useTranslations } from 'next-intl';
 

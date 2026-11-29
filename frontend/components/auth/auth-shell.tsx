@@ -27,7 +27,7 @@ export function AuthShell({ children, wide = false }: AuthShellProps) {
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.45, ease: 'easeOut' }}
         className={cn(
-          'relative w-full border-x border-dashed border-border/80 bg-background/95 px-6 py-8 backdrop-blur-sm sm:px-10 sm:py-10 [@media(max-height:700px)]:py-5',
+          'relative w-full border-x border-dashed border-border/80 bg-background/95 px-6 py-8 sm:px-10 sm:py-10 [@media(max-height:700px)]:py-5',
           wide ? 'max-w-2xl' : 'max-w-xl',
         )}
       >
