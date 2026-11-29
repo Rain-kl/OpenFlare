@@ -21,34 +21,12 @@ import {
 } from '@/components/ui/sidebar';
 import type { OpenFlareNavGroup } from '@/lib/navigation/openflare-nav';
 import {
+  isNavGroupActive,
   matchesNavPath,
   openflareSidebarNav,
-  isNavGroupActive,
+  parseMenuDisplayConfig,
 } from '@/lib/navigation/openflare-nav';
 import { usePublicConfig } from '@/hooks/use-public-config';
-
-function parseMenuDisplayConfig(
-  raw: string | undefined,
-): Record<string, boolean> {
-  if (!raw) return {};
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
-      return {};
-
-    return Object.entries(parsed).reduce<Record<string, boolean>>(
-      (result, [key, value]) => {
-        if (typeof value === 'boolean') {
-          result[key] = value;
-        }
-        return result;
-      },
-      {},
-    );
-  } catch {
-    return {};
-  }
-}
 
 function SidebarNavGroupMenuItem({
   group,

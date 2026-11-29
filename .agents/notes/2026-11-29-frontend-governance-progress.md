@@ -84,6 +84,38 @@
 
 涉及路径：`frontend/app/layout.tsx`、`frontend/app/(main)/layout.tsx`、`frontend/app/(main)/page.tsx`、`frontend/app/(main)/components/placeholder-page.tsx`、`frontend/components/layout`、`frontend/lib/navigation`、`frontend/lib/utils/search-data.ts`
 
+### 发现的问题
+
+1. **状态反馈组件散落于布局层（Architectural Erosion）**
+   - `components/layout/empty.tsx`、`loading.tsx`、`error.tsx` 承载了全站 30+ 业务页复用的空状态/加载/错误反馈组件，却错误放置在布局目录 `components/layout/` 下；内部存在硬编码颜色（`bg-red-100 dark:bg-red-900/20 text-red-600`）、无调用方的死代码（`AppleSpinner` 内嵌 `<style dangerouslySetInnerHTML>` 与 `LoadingPage` 使用规范禁止的 `backdrop-blur-md`）。
+   - `components/layout/transition.tsx` 与 `app/(main)/components/placeholder-page.tsx` 全库零引用，属于历史遗留死代码。
+2. **导航与菜单配置变更耦合（Change Coupling & Shotgun Surgery）**
+   - `parseMenuDisplayConfig` 在 `components/layout/sidebar.tsx` 与 `components/layout/openflare-sidebar-menu.tsx` 中完全重复实现。
+   - `adminItems`、`documentItems` 硬编码在 `sidebar.tsx` 内部，与 `lib/navigation/openflare-nav.ts` 分离，导致侧栏配置分散。
+3. **壳层组件的 AI 债务与样式违例 (`header.tsx`、`sidebar.tsx`)**
+   - `header.tsx` 的 `AppBanner` 使用上游遗留 localStorage key（`ldc-banner-dismissed-script`）、手写内联 `<svg>` 关闭图标（未使用 `lucide-react` `X`）、`<a target='_blank'>` 缺少 `rel='noopener noreferrer'`；`BellButton` 点击动画的 `setTimeout` 缺少卸载清理；密码提示横幅硬编码 `amber-500` 而非 `--warning` 语义令牌。
+   - `sidebar.tsx` 手写完整 `AlertDialog` 退出确认模板，未复用组件库 `<ConfirmDialog>`。
+4. **导航与壳层缺乏单测覆盖**
+   - `openflare-nav.ts` 的路由匹配、激活组判定、非控制台路由排除与菜单显示配置解析缺少单元测试。
+
+### 修复与治理措施
+
+1. **状态反馈组件收口至项目组件库 (`components/common/empty-state.tsx`、`state-feedback.tsx`)**
+   - 将 `EmptyState`、`EmptyStateWithBorder`、`EmptyInline` 收敛到 [empty-state.tsx](file:///root/Code/OpenFlare/frontend/components/common/empty-state.tsx)，新增 [state-feedback.tsx](file:///root/Code/OpenFlare/frontend/components/common/state-feedback.tsx) 统一实现 `LoadingState`、`LoadingStateWithBorder`、`ErrorDisplay`、`ErrorInline`、`ErrorPage`，全部采用语义令牌（`destructive`、`border-dashed`、`size-*`）并在 [index.ts](file:///root/Code/OpenFlare/frontend/components/common/index.ts) 统一导出。
+   - `components/layout/empty.tsx`、`loading.tsx`、`error.tsx` 降级为向后兼容的薄转发层，消除重复样式实现并移除死代码 `AppleSpinner`、`LoadingPage`、`PageTransition`（`components/layout/transition.tsx`）与 `PlaceholderPage`（`app/(main)/components/placeholder-page.tsx`）。
+2. **收口导航配置与菜单解析逻辑 (`lib/navigation/openflare-nav.ts`)**
+   - 将 `openflareAdminNavItems`、`openflareDocNavItems` 与 `parseMenuDisplayConfig` 统一收口到 [openflare-nav.ts](file:///root/Code/OpenFlare/frontend/lib/navigation/openflare-nav.ts)，消除 `sidebar.tsx` 与 `openflare-sidebar-menu.tsx` 之间的重复实现与配置分散。
+3. **壳层组件清理与组件库复用 (`sidebar.tsx`、`header.tsx`)**
+   - `sidebar.tsx` 的退出确认弹窗改用组件库 `<ConfirmDialog>`。
+   - `header.tsx` 清理 `BellButton` 定时器残留；`AppBanner` 改用 Lucide `X` 图标、补全 `rel='noopener noreferrer'` 并更换 localStorage key 为 `openflare-banner-dismissed`；密码提示横幅改用 `warning` 语义令牌。
+4. **测试治理**
+   - 新增 [openflare-nav.test.ts](file:///root/Code/OpenFlare/frontend/tests/unit/openflare-nav.test.ts) 与 [state-feedback.test.tsx](file:///root/Code/OpenFlare/frontend/tests/unit/state-feedback.test.tsx)，验证路径匹配、控制台路由判定、菜单显示配置解析以及空/加载/错误状态组件交互。
+
+### 验证结果
+
+- `pnpm vitest run tests/unit/openflare-nav.test.ts tests/unit/state-feedback.test.tsx tests/unit/ui-kit.test.tsx`：3 个测试文件、10 个测试用例全部通过。
+- `pnpm exec tsc --noEmit` 与受影响文件 `eslint` / `biome format` 检查通过。
+
 ## F03 全局 Providers、上下文与 Hooks (`providers-contexts-hooks`)
 
 涉及路径：`frontend/components/providers`、`frontend/contexts`、`frontend/hooks`、`frontend/lib/utils/get-strict-context.tsx`、`frontend/lib/utils/error-handling.ts`

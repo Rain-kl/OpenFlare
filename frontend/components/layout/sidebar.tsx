@@ -5,8 +5,8 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { APP_BUILD_DATE, APP_VERSION } from '@/lib/app-info';
 import { toast } from 'sonner';
+import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { Button } from '@/components/ui/button';
-import { Spinner } from '@/components/ui/spinner';
 import { AnimateIcon } from '@/components/animate-ui/icons/icon';
 import { ChevronLeft } from '@/components/animate-ui/icons/chevron-left';
 import { ChevronRight } from '@/components/animate-ui/icons/chevron-right';
@@ -34,27 +34,11 @@ import {
   useSidebar,
 } from '@/components/ui/sidebar';
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import {
   ArrowUpRight,
-  Bell,
   ChevronDown,
-  Database,
   FileQuestionMark,
-  FileText,
-  FolderOpen,
-  Layers,
   LogOut,
   Settings,
-  ShieldCheck,
   UserRound,
 } from 'lucide-react';
 
@@ -62,57 +46,12 @@ import { useTranslations } from 'next-intl';
 import { useUser } from '@/contexts/user-context';
 import { usePublicConfig } from '@/hooks/use-public-config';
 import { OpenFlareSidebarMenu } from '@/components/layout/openflare-sidebar-menu';
-import { openflareSidebarNav } from '@/lib/navigation/openflare-nav';
-
-type NavItem = {
-  titleKey: string;
-  url: string;
-  icon: React.ComponentType;
-  external?: boolean;
-};
-
-const adminItems: NavItem[] = [
-  { titleKey: 'users', url: '/admin/users', icon: UserRound },
-  { titleKey: 'tasks', url: '/admin/tasks', icon: Layers },
-  { titleKey: 'storage', url: '/admin/files', icon: FolderOpen },
-  { titleKey: 'database', url: '/admin/database', icon: Database },
-  { titleKey: 'push', url: '/admin/push', icon: Bell },
-  // { titleKey: 'logs', url: '/admin/logs', icon: Terminal },
-  { titleKey: 'system', url: '/admin/system', icon: ShieldCheck },
-  { titleKey: 'adminSettings', url: '/admin/settings', icon: Settings },
-];
-
-const documentItems: NavItem[] = [
-  {
-    titleKey: 'usageDocs',
-    url: 'https://openflare.cc/',
-    icon: FileText,
-    external: true,
-  },
-];
-
-function parseMenuDisplayConfig(
-  raw: string | undefined,
-): Record<string, boolean> {
-  if (!raw) return {};
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
-      return {};
-
-    return Object.entries(parsed).reduce<Record<string, boolean>>(
-      (result, [key, value]) => {
-        if (typeof value === 'boolean') {
-          result[key] = value;
-        }
-        return result;
-      },
-      {},
-    );
-  } catch {
-    return {};
-  }
-}
+import {
+  openflareAdminNavItems,
+  openflareDocNavItems,
+  openflareSidebarNav,
+  parseMenuDisplayConfig,
+} from '@/lib/navigation/openflare-nav';
 
 /**
  * 应用侧边栏组件
@@ -183,12 +122,16 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
 
   const adminFiltered = React.useMemo(() => {
     const displayConfig = parseMenuDisplayConfig(config?.menu_display_config);
-    return adminItems.filter((item) => displayConfig[item.url] !== false);
+    return openflareAdminNavItems.filter(
+      (item) => displayConfig[item.url] !== false,
+    );
   }, [config]);
 
   const documentFiltered = React.useMemo(() => {
     const displayConfig = parseMenuDisplayConfig(config?.menu_display_config);
-    return documentItems.filter((item) => displayConfig[item.url] !== false);
+    return openflareDocNavItems.filter(
+      (item) => displayConfig[item.url] !== false,
+    );
   }, [config]);
 
   return (
@@ -454,32 +397,24 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         </SidebarFooter>
       </Sidebar>
 
-      <AlertDialog
+      <ConfirmDialog
         open={showLogoutDialog}
         onOpenChange={(open) => !isLoggingOut && setShowLogoutDialog(open)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('logoutDialog.title')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {isLoggingOut
-                ? t('logoutDialog.loggingOut')
-                : t('logoutDialog.description')}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={isLoggingOut}>
-              {tCommon('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction onClick={handleLogout} disabled={isLoggingOut}>
-              {isLoggingOut && <Spinner className='mr-2' />}
-              {isLoggingOut
-                ? t('logoutDialog.inProgress')
-                : t('logoutDialog.confirm')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('logoutDialog.title')}
+        description={
+          isLoggingOut
+            ? t('logoutDialog.loggingOut')
+            : t('logoutDialog.description')
+        }
+        confirmLabel={
+          isLoggingOut
+            ? t('logoutDialog.inProgress')
+            : t('logoutDialog.confirm')
+        }
+        cancelLabel={tCommon('cancel')}
+        loading={isLoggingOut}
+        onConfirm={handleLogout}
+      />
     </>
   );
 }

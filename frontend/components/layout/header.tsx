@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { AnimatePresence, motion } from 'motion/react';
 import { useTranslations } from 'next-intl';
@@ -14,6 +14,7 @@ import {
   Search,
   Settings,
   Sun,
+  X,
 } from 'lucide-react';
 import { useUser } from '@/contexts/user-context';
 import { useBellRing } from '@/contexts/bell-ring-context';
@@ -34,13 +35,25 @@ const BellButton = memo(function BellButton() {
   const { showBell, isMounted } = useNotificationSettings();
   const t = useTranslations('layout.header');
   const [isClickAnimating, setIsClickAnimating] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
 
   if (!isMounted) return null;
   if (!showBell) return null;
 
   const handleClick = () => {
     setIsClickAnimating(true);
-    setTimeout(() => setIsClickAnimating(false), 600);
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+    }
+    timerRef.current = setTimeout(() => setIsClickAnimating(false), 600);
   };
 
   return (
@@ -105,15 +118,16 @@ export function SiteHeader({
     <div className='flex flex-col w-full'>
       <AppBanner />
       {user?.need_change_password && (
-        <div className='bg-amber-500/10 border-b border-amber-500/20 px-4 py-3 text-amber-500 text-xs sm:text-sm flex items-center justify-between gap-4'>
+        <div className='flex items-center justify-between gap-4 border-b border-warning/25 bg-warning/10 px-4 py-3 text-xs text-warning sm:text-sm'>
           <div className='flex items-center gap-2'>
-            <Info className='size-4 shrink-0 text-amber-500' />
+            <Info className='size-4 shrink-0 text-warning' aria-hidden='true' />
             <span>{t('changePasswordBanner')}</span>
           </div>
           <Button
+            type='button'
             variant='outline'
             size='sm'
-            className='text-amber-500 hover:text-amber-600 border-amber-500/30 hover:border-amber-500/50 bg-transparent shrink-0 h-8 px-3 text-xs'
+            className='shrink-0 border-warning/30 bg-transparent text-warning hover:border-warning/50 hover:text-warning'
             onClick={() => router.push('/settings/profile')}
           >
             {t('changePasswordAction')}
@@ -232,7 +246,7 @@ export function SiteHeader({
 function AppBanner() {
   const t = useTranslations('layout.header');
   const [isVisible, setIsVisible] = useState(false);
-  const bannerKey = 'ldc-banner-dismissed-script';
+  const bannerKey = 'openflare-banner-dismissed';
 
   useEffect(() => {
     const dismissed = localStorage.getItem(bannerKey);
@@ -262,33 +276,21 @@ function AppBanner() {
               <a
                 href='https://openflare.cc/changelog/'
                 target='_blank'
+                rel='noopener noreferrer'
                 className='underline underline-offset-4 hover:text-foreground'
               >
                 {t('bannerLink')}
               </a>
             </p>
             <Button
+              type='button'
               variant='ghost'
               size='icon'
+              aria-label={t('dismiss')}
               className='absolute right-2 top-1/2 size-6 -translate-y-1/2 text-muted-foreground hover:text-foreground shrink-0'
               onClick={handleDismiss}
             >
-              <span className='sr-only'>{t('dismiss')}</span>
-              <svg
-                xmlns='http://www.w3.org/2000/svg'
-                width='14'
-                height='14'
-                viewBox='0 0 24 24'
-                fill='none'
-                stroke='currentColor'
-                strokeWidth='2'
-                strokeLinecap='round'
-                strokeLinejoin='round'
-                className='lucide lucide-x'
-              >
-                <path d='M18 6 6 18' />
-                <path d='m6 6 12 12' />
-              </svg>
+              <X className='size-3.5' aria-hidden='true' />
             </Button>
           </div>
         </motion.div>
