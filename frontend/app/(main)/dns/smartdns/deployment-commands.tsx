@@ -16,6 +16,7 @@ import {
   type SmartDNSCommandOptions,
   type SmartDNSReleaseChannel,
 } from './install-command';
+import { copyTextToClipboard } from '@/lib/utils';
 
 type DeploymentOptions = Omit<
   SmartDNSCommandOptions,
@@ -46,10 +47,10 @@ export function SmartDNSDeploymentCommands({
     },
   ];
   const copy = async (value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
+    const ok = await copyTextToClipboard(value);
+    if (ok) {
       toast.success(t('copied'));
-    } catch {
+    } else {
       toast.error(t('copyFailed'));
     }
   };

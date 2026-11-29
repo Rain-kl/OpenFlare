@@ -5,7 +5,7 @@ import { useTranslations } from 'next-intl';
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
 
-import { LoadingStateWithBorder } from '@/components/layout/loading';
+import { LoadingStateWithBorder, PageContainer } from '@/components/common';
 
 export default function CloudflareSettingsRedirectPage() {
   const router = useRouter();
@@ -16,8 +16,8 @@ export default function CloudflareSettingsRedirectPage() {
   }, [router]);
 
   return (
-    <div className='w-full py-6 px-1'>
+    <PageContainer>
       <LoadingStateWithBorder icon={Settings} description={t('redirecting')} />
-    </div>
+    </PageContainer>
   );
 }

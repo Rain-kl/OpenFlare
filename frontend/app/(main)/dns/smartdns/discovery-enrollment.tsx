@@ -6,20 +6,11 @@ import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import { ErrorInline } from '@/components/layout/error';
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { ConfirmDialog, ErrorInline } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { SmartDNSService, smartdnsQueryKey } from '@/lib/services/openflare';
-import { getErrorMessage } from '../../websites/components/website-utils';
+import { getErrorMessage } from '@/lib/utils';
 
 import { SmartDNSDeploymentCommands } from './deployment-commands';
 
@@ -83,34 +74,18 @@ export function SmartDNSDiscoveryEnrollment() {
           )
         )}
       </div>
-      <AlertDialog
+      <ConfirmDialog
         open={confirmRotate}
         onOpenChange={(next) =>
           !rotateMutation.isPending && setConfirmRotate(next)
         }
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('rotateDiscovery')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('rotateDiscoveryDescription')}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={rotateMutation.isPending}>
-              {common('cancel')}
-            </AlertDialogCancel>
-            <Button
-              variant='destructive'
-              disabled={rotateMutation.isPending}
-              onClick={() => rotateMutation.mutate()}
-            >
-              {rotateMutation.isPending && <Spinner />}
-              {t('rotateDiscovery')}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('rotateDiscovery')}
+        description={t('rotateDiscoveryDescription')}
+        confirmLabel={t('rotateDiscovery')}
+        cancelLabel={common('cancel')}
+        loading={rotateMutation.isPending}
+        onConfirm={() => rotateMutation.mutate()}
+      />
     </>
   );
 }

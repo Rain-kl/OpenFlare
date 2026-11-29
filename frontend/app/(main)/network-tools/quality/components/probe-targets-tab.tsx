@@ -7,19 +7,10 @@ import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
 import {
+  ConfirmDialog,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+} from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -710,40 +701,25 @@ export function ProbeTargetsTab({ refreshNonce }: ProbeTargetsTabProps) {
         </DialogContent>
       </Dialog>
 
-      <AlertDialog
+      <ConfirmDialog
         open={Boolean(deletingTarget)}
         onOpenChange={(open) => {
           if (!open) setDeletingTarget(null);
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t('quality.targets.deleteConfirmTitle')}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('quality.targets.deleteConfirmDesc', {
-                target: deletingTarget?.name || deletingTarget?.ip || '',
-              })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleteMutation.isPending}>
-              {tc('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                if (deletingTarget) {
-                  deleteMutation.mutate(deletingTarget.id);
-                }
-              }}
-              disabled={deleteMutation.isPending}
-            >
-              {tc('confirm')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('quality.targets.deleteConfirmTitle')}
+        description={t('quality.targets.deleteConfirmDesc', {
+          target: deletingTarget?.name || deletingTarget?.ip || '',
+        })}
+        confirmLabel={tc('confirm')}
+        cancelLabel={tc('cancel')}
+        tone='default'
+        loading={deleteMutation.isPending}
+        onConfirm={() => {
+          if (deletingTarget) {
+            deleteMutation.mutate(deletingTarget.id);
+          }
+        }}
+      />
     </div>
   );
 }

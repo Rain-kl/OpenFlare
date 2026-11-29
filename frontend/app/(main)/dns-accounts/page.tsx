@@ -13,18 +13,16 @@ import {
 import { toast } from 'sonner';
 
 import {
+  ConfirmDialog,
+  DataTableFrame,
+  EmptyStateWithBorder,
+  ErrorInline,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+  LoadingStateWithBorder,
+  PageContainer,
+  PageHeader,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -35,21 +33,17 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
 import type { DnsAccountItem } from '@/lib/services/openflare';
 import {
   cloudflareQueryKey,
   dnsAccountsQueryKey,
   DnsAccountService,
 } from '@/lib/services/openflare';
-import { formatDateTime } from '@/lib/utils';
+import { formatDateTime, getErrorMessage } from '@/lib/utils';
 
 import { useTranslations } from 'next-intl';
 
 import { DnsAccountCreateDialog } from '../websites/components/dns-account-create-dialog';
-import { getErrorMessage } from '../websites/components/website-utils';
 
 export default function DnsAccountsPage() {
   const t = useTranslations('dnsAccounts');
@@ -93,22 +87,18 @@ export default function DnsAccountsPage() {
   const accounts = dnsAccountsQuery.data ?? [];
 
   return (
-    <div className='flex w-full flex-col gap-5 py-6 px-1'>
-      <div className='flex flex-wrap items-center justify-between gap-3'>
-        <div className='flex items-center gap-2'>
-          <KeyRound className='size-5 text-primary' />
-          <h1 className='text-2xl font-semibold tracking-tight'>
-            {t('title')}
-          </h1>
-        </div>
-        <div className='flex flex-wrap items-center gap-2'>
+    <PageContainer className='gap-5'>
+      <PageHeader
+        icon={KeyRound}
+        title={t('title')}
+        description={t('listDesc')}
+        actions={
           <Button size='sm' onClick={() => setCreateOpen(true)}>
             <Plus data-icon='inline-start' />
             {t('addAccount')}
           </Button>
-        </div>
-      </div>
-      <p className='text-sm text-muted-foreground'>{t('listDesc')}</p>
+        }
+      />
 
       {dnsAccountsQuery.isPending ? (
         <LoadingStateWithBorder
@@ -128,7 +118,7 @@ export default function DnsAccountsPage() {
           onAction={() => setCreateOpen(true)}
         />
       ) : (
-        <div className='rounded-lg border border-dashed'>
+        <DataTableFrame>
           <Table>
             <TableHeader>
               <TableRow>
@@ -251,7 +241,7 @@ export default function DnsAccountsPage() {
               ))}
             </TableBody>
           </Table>
-        </div>
+        </DataTableFrame>
       )}
 
       <DnsAccountCreateDialog
@@ -268,35 +258,20 @@ export default function DnsAccountsPage() {
         }}
       />
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleteTarget !== null}
         onOpenChange={(open) =>
           !open && !deleteMutation.isPending && setDeleteTarget(null)
         }
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('deleteTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('deleteDesc', { name: deleteTarget?.name ?? '' })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleteMutation.isPending}>
-              {tc('cancel')}
-            </AlertDialogCancel>
-            <Button
-              variant='destructive'
-              disabled={deleteMutation.isPending}
-              onClick={() =>
-                deleteTarget && deleteMutation.mutate(deleteTarget.id)
-              }
-            >
-              {tc('delete')}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
+        title={t('deleteTitle')}
+        description={t('deleteDesc', { name: deleteTarget?.name ?? '' })}
+        confirmLabel={tc('delete')}
+        cancelLabel={tc('cancel')}
+        loading={deleteMutation.isPending}
+        onConfirm={() => {
+          if (deleteTarget) deleteMutation.mutate(deleteTarget.id);
+        }}
+      />
+    </PageContainer>
   );
 }
