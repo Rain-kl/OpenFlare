@@ -64,3 +64,17 @@ func TestExecRunRequiresWebShellWithWriteScope(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, failure.Status)
 	require.Equal(t, "WEBSHELL_DISABLED", failure.Code)
 }
+
+func TestInstanceClientNameAndRecordIDListValidation(t *testing.T) {
+	site := instance{origin: "https://panel.example.com", secret: "test fixture secret with at least 32 bytes"}
+	require.Equal(t, "openflare-"+site.id()[3:11], site.clientName())
+
+	ids, err := parseRecordIDList([]string{"1", "42", "999"}, "bad ids")
+	require.NoError(t, err)
+	require.Equal(t, []uint{1, 42, 999}, ids)
+
+	for _, bad := range [][]string{{"0"}, {"01"}, {"-1"}, {"abc"}} {
+		_, err := parseRecordIDList(bad, "bad ids")
+		require.Error(t, err)
+	}
+}

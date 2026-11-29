@@ -29,18 +29,16 @@ type mcpSettingsResponse struct {
 
 func adminSettingsSession(c *gin.Context) (uint64, bool) {
 	c.Header("Cache-Control", "no-store")
-	user, err := browserAdmin(c)
-	switch {
-	case errors.Is(err, errLoginNeeded):
-		response.AbortUnauthorized(c, errSettingsPermission)
-	case isInvalidCredential(err):
-		response.AbortForbidden(c, errSettingsPermission)
-	case err != nil:
-		settingsError(c, errSettingsLoad, err)
-	default:
-		return user.ID, true
+	user, ok := resolveBrowserAdmin(
+		c,
+		func() { response.AbortUnauthorized(c, errSettingsPermission) },
+		func() { response.AbortForbidden(c, errSettingsPermission) },
+		func(err error) { settingsError(c, errSettingsLoad, err) },
+	)
+	if !ok {
+		return 0, false
 	}
-	return 0, false
+	return user.ID, true
 }
 
 func settingsError(c *gin.Context, msg string, err error) {
@@ -73,10 +71,9 @@ func getMCPSettings(c *gin.Context) {
 		settingsError(c, errSettingsLoad, err)
 		return
 	}
-	id := site.id()
 	c.JSON(http.StatusOK, response.OK(mcpSettingsResponse{
-		Enabled: true, ClientName: "openflare-" + id[3:11], MCPURL: site.mcpResource(),
-		InstanceID: id,
+		Enabled: true, ClientName: site.clientName(), MCPURL: site.mcpResource(),
+		InstanceID: site.id(),
 	}))
 }
 

@@ -5,8 +5,6 @@ package automation
 
 import (
 	"context"
-	"errors"
-	"strconv"
 	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/node"
@@ -76,6 +74,23 @@ type NodePingMetrics struct {
 	Records []ping.PingRecordView    `json:"records"`
 }
 
+const defaultPingIntervalSeconds = 60
+
+func mapPingTaskInput(body PingTaskBody, defaultInterval int) ping.TaskInput {
+	interval := body.Interval
+	if interval == 0 && defaultInterval > 0 {
+		interval = defaultInterval
+	}
+	return ping.TaskInput{
+		Name:      body.Name,
+		Clients:   body.Clients,
+		DefaultOn: body.DefaultOn,
+		Type:      body.Type,
+		Target:    body.Target,
+		Interval:  interval,
+	}
+}
+
 func summarizePingTask(item *model.OpenFlarePingTask) PingTaskSummary {
 	clients := []string(item.Clients)
 	if clients == nil {
@@ -134,14 +149,7 @@ func createPingTask(ctx context.Context, _ identity, input map[string]string) (a
 	if err := decodeBodyFields("openflare_ping_task_create", input, &body); err != nil {
 		return nil, invalidArguments(err)
 	}
-	created, err := ping.CreateTask(ctx, ping.TaskInput{
-		Name:      body.Name,
-		Clients:   body.Clients,
-		DefaultOn: body.DefaultOn,
-		Type:      body.Type,
-		Target:    body.Target,
-		Interval:  body.Interval,
-	})
+	created, err := ping.CreateTask(ctx, mapPingTaskInput(body, 0))
 	if err != nil {
 		return nil, invalidArguments(err)
 	}
@@ -170,17 +178,7 @@ func updatePingTask(ctx context.Context, _ identity, input map[string]string) (a
 	if err := decodeBodyFields("openflare_ping_task_update", input, &body); err != nil {
 		return nil, invalidArguments(err)
 	}
-	if body.Interval == 0 {
-		body.Interval = 60
-	}
-	updated, err := ping.UpdateTask(ctx, id, ping.TaskInput{
-		Name:      body.Name,
-		Clients:   body.Clients,
-		DefaultOn: body.DefaultOn,
-		Type:      body.Type,
-		Target:    body.Target,
-		Interval:  body.Interval,
-	})
+	updated, err := ping.UpdateTask(ctx, id, mapPingTaskInput(body, defaultPingIntervalSeconds))
 	if err != nil {
 		return nil, resourceFailure(ctx, "update ping task", err)
 	}
@@ -222,31 +220,23 @@ func deletePingTask(ctx context.Context, _ identity, input map[string]string) (a
 // @Failure 400,401,403,404,500 {object} OperationResponse
 // @x-automation {"cli":"ping reorder","scope":"ping:write","effect":"write","parameters":{"task_ids":{"minItems":1,"maxItems":200}}}
 // @Router /api/v1/automation/ping-tasks/order [post]
-func reorderPingTasks(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+func reorderPingTasks(ctx context.Context, actor identity, input map[string]string) (any, *operationError) {
 	var body PingTaskReorderBody
 	if err := decodeBodyFields("openflare_ping_task_reorder", input, &body); err != nil {
 		return nil, invalidArguments(err)
 	}
-	weights := make(map[uint]int, len(body.TaskIDs))
-	for idx, rawID := range body.TaskIDs {
-		parsed, err := strconv.ParseUint(rawID, 10, 63)
-		if err != nil || parsed == 0 || uint64(uint(parsed)) != parsed {
-			return nil, invalidArguments(errors.New("task_ids must contain positive decimal ping task IDs"))
-		}
-		weights[uint(parsed)] = idx
+	parsedIDs, err := parseRecordIDList(body.TaskIDs, "task_ids must contain positive decimal ping task IDs")
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	weights := make(map[uint]int, len(parsedIDs))
+	for idx, id := range parsedIDs {
+		weights[id] = idx
 	}
 	if err := ping.ReorderTasks(ctx, weights); err != nil {
 		return nil, resourceFailure(ctx, "reorder ping tasks", err)
 	}
-	items, err := ping.ListTasks(ctx)
-	if err != nil {
-		return nil, operationFailed(ctx, "list reordered ping tasks", err)
-	}
-	results := make([]PingTaskSummary, 0, len(items))
-	for _, item := range items {
-		results = append(results, summarizePingTask(item))
-	}
-	return PingTaskList{Results: results}, nil
+	return listPingTasks(ctx, actor, nil)
 }
 
 // @ID openflare_node_ping_metrics

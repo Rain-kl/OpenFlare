@@ -164,8 +164,8 @@ func (site instance) client(clientID, redirect string) (publicClient, bool) {
 	if clientID == cliClientID {
 		valid := validLoopbackRedirect(redirect)
 		if valid {
-			uri, _ := url.Parse(redirect)
-			valid = uri.Path == "/callback" && uri.Hostname() == "127.0.0.1"
+			uri, err := url.Parse(redirect)
+			valid = err == nil && uri.Path == "/callback" && uri.Hostname() == "127.0.0.1"
 		}
 		return publicClient{Name: "OpenFlare CLI", RedirectURI: redirect}, valid
 	}
@@ -187,6 +187,11 @@ const (
 	consentPagePath  = "/automation/authorize"
 	grantDeadlineKey = "grant_deadline"
 )
+
+func (site instance) oauthProvider(redirect string) fosite.OAuth2Provider {
+	provider, _ := site.oauthServer(redirect)
+	return provider
+}
 
 func (site instance) oauthServer(redirect string) (fosite.OAuth2Provider, *oauthStorage) {
 	cfg := &fosite.Config{
@@ -225,7 +230,7 @@ func authorizationRequest(c *gin.Context, site instance, rawQuery string) (fosit
 		values.Get("redirect_uri") == "" || (values.Get("response_mode") != "" && values.Get("response_mode") != "query") {
 		return nil, nil, fosite.ErrInvalidRequest
 	}
-	provider, _ := site.oauthServer(values.Get("redirect_uri"))
+	provider := site.oauthProvider(values.Get("redirect_uri"))
 	resource := site.clientResource(values.Get("client_id"))
 	values.Set("audience", resource)
 	if values.Get("scope") == "" {
@@ -504,7 +509,7 @@ func revokeToken(c *gin.Context, site instance) {
 	if _, ok := parseOAuthForm(c); !ok {
 		return
 	}
-	provider, _ := site.oauthServer("")
+	provider := site.oauthProvider("")
 	ctx, err := repository.BeginAutomationTransaction(c.Request.Context())
 	if err != nil {
 		oauthInternalError(c, err)

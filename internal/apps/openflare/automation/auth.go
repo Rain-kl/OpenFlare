@@ -84,6 +84,10 @@ func (site instance) id() string {
 	return "of_" + site.sign("automation-instance", site.origin)[:22]
 }
 
+func (site instance) clientName() string {
+	return "openflare-" + site.sign("automation-instance", site.origin)[:8]
+}
+
 func (site instance) mcpResource() string { return site.origin + automationcontract.MCPPath }
 
 func (site instance) apiResource() string {
@@ -138,7 +142,9 @@ func randomCredential(prefix string) string {
 func randBytes() []byte {
 	const tokenSize = 32
 	value := make([]byte, tokenSize)
-	rand.Read(value)
+	if _, err := rand.Read(value); err != nil {
+		panic(err)
+	}
 	return value
 }
 
@@ -172,6 +178,32 @@ func validAdmin(ctx context.Context, userID uint64) (model.User, error) {
 		return model.User{}, errInvalidAuth
 	}
 	return user, nil
+}
+
+func resolveBrowserAdmin(c *gin.Context, onLoginNeeded, onForbidden func(), onInternal func(error)) (model.User, bool) {
+	user, err := browserAdmin(c)
+	switch {
+	case err == nil:
+		return user, true
+	case errors.Is(err, errLoginNeeded):
+		onLoginNeeded()
+	case isInvalidCredential(err):
+		onForbidden()
+	default:
+		onInternal(err)
+	}
+	return model.User{}, false
+}
+
+func browserAdminError(err error, onLoginNeeded, onForbidden func(), onInternal func(error)) {
+	switch {
+	case errors.Is(err, errLoginNeeded):
+		onLoginNeeded()
+	case isInvalidCredential(err):
+		onForbidden()
+	default:
+		onInternal(err)
+	}
 }
 
 func browserAdmin(c *gin.Context) (model.User, error) {
@@ -247,7 +279,7 @@ func authenticatePersonalAccessToken(ctx context.Context, site instance, resourc
 }
 
 func automationGrant(ctx context.Context, site instance, token string) (fosite.Requester, error) {
-	provider, _ := site.oauthServer("")
+	provider := site.oauthProvider("")
 	tokenType, session, err := provider.IntrospectToken(ctx, token, fosite.AccessToken, &fosite.DefaultSession{})
 	if errors.Is(err, fosite.ErrServerError) {
 		return nil, err

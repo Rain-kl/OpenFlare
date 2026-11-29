@@ -4,21 +4,18 @@
 package automation
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 )
 
 func browserAPIAuthError(c *gin.Context, err error) {
-	switch {
-	case errors.Is(err, errLoginNeeded):
-		oauthError(c, http.StatusUnauthorized, "login_required")
-	case isInvalidCredential(err):
-		oauthError(c, http.StatusForbidden, "access_denied")
-	default:
-		oauthInternalError(c, err)
-	}
+	browserAdminError(
+		err,
+		func() { oauthError(c, http.StatusUnauthorized, "login_required") },
+		func() { oauthError(c, http.StatusForbidden, "access_denied") },
+		func(internalErr error) { oauthInternalError(c, internalErr) },
+	)
 }
 
 // RegisterBrowser redirects existing connection links to the system settings tab.
