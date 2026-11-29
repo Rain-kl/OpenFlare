@@ -387,7 +387,39 @@
 
 ## F11 管理后台：运维监控、任务、日志与数据库 (`admin-ops-tasks-db-files`)
 
-涉及路径：`frontend/app/(main)/admin/database`、`frontend/app/(main)/admin/logs`、`frontend/app/(main)/admin/tasks`、`frontend/app/(main)/admin/files`、`frontend/app/(main)/files`、`frontend/components/common/user/file-manager.tsx`、`frontend/components/common/file-image-preview.tsx`、`frontend/lib/services/db-manage`、`frontend/lib/services/upload`、`frontend/lib/task-param-utils.ts`
+涉及路径：`frontend/app/(main)/admin/database`、`frontend/app/(main)/admin/logs`、`frontend/app/(main)/admin/tasks`、`frontend/app/(main)/admin/files`、`frontend/app/(main)/files`、`frontend/components/common/file-icon.tsx`、`frontend/components/common/file-image-preview.tsx`、`frontend/lib/services/db-manage`、`frontend/lib/services/upload`、`frontend/lib/task-param-utils.ts`
+
+### 发现的问题
+
+1. **目录归属混杂与重复文件工具（Architectural Erosion & Change Coupling）**
+   - 仅由 `app/(main)/files/page.tsx` 使用的 `UserFileManager` 存放在 `frontend/components/common/user/file-manager.tsx`，与通用组件库混放。
+   - `getFileIcon`（按 MIME 类型匹配图标与颜色）与 `formatDate` 在 `user/file-manager.tsx` 和 `admin/files/components/file-list.tsx` 中重复实现。
+   - `app/(main)/files/page.tsx`、`admin/files/page.tsx`、`admin/tasks/page.tsx`、`admin/database/page-client.tsx`、`admin/logs/page-client.tsx` 各自手写页面标题栏，未复用 `PageContainer` + `PageHeader`。
+2. **上游死配置残留与重复环境读取**
+   - `admin/tasks/components/task-manager.tsx` 的 `TASK_CONFIGS` 残留上游电商模板无关任务键（`order_sync`、`user_gamification`、`dispute_auto_refund`）。
+   - `admin/logs/components/app-logs.tsx` 重复定义 `getApiBaseUrl()` 读取 `NEXT_PUBLIC_WAVELET_BACKEND_URL`，未复用 `lib/services/core/config.ts`。
+3. **旧状态组件导入与交互模板分散**
+   - `task-manager.tsx`、`task-executions.tsx`、`task-schedules.tsx`、`access-logs.tsx`、`app-logs.tsx`、`access-analytics.tsx` 仍从 `@/components/layout/{error,loading,empty}` 导入；`user-file-manager.tsx`、`file-list.tsx`、`task-schedules.tsx` 手写删除确认弹窗与搜索框，且使用硬编码色值（`bg-amber-500/10`、`bg-sky-500/10`、`shadow-sm`）。
+4. **测试覆盖缺口**
+   - `buildTaskPayload`、`FileMimeIcon`、`getFileUrl`、`formatFileSize`、`isLogStorageDisabledMessage` 与 `UserFileManager` 缺乏集中单元测试。
+
+### 修复与治理措施
+
+1. **提取跨页文件图标组件与归位用户文件管理器**
+   - 新增 [file-icon.tsx](file:///root/Code/OpenFlare/frontend/components/common/file-icon.tsx) 并在 [index.ts](file:///root/Code/OpenFlare/frontend/components/common/index.ts) 导出 `FileMimeIcon`，消除 `user-file-manager.tsx` 与 `file-list.tsx` 的重复 `getFileIcon` 实现。
+   - 将 `components/common/user/file-manager.tsx` 迁移至 [user-file-manager.tsx](file:///root/Code/OpenFlare/frontend/app/(main)/files/components/user-file-manager.tsx) 并清理空目录 `components/common/user/`。
+2. **统一组件库复用、语义样式与配置读取**
+   - `files/page.tsx`、`admin/files/page.tsx`、`admin/tasks/page.tsx`、`admin/database/page-client.tsx`、`admin/logs/page-client.tsx` 统一改用 `PageContainer` + `PageHeader`。
+   - `user-file-manager.tsx`、`file-list.tsx`、`task-schedules.tsx` 统一改用 `ConfirmDialog`、`SearchInput`、`EmptyStateWithBorder`、`formatDateTime` 与语义色（`warning` / `info`）。
+   - 清理 [task-manager.tsx](file:///root/Code/OpenFlare/frontend/app/(main)/admin/tasks/components/task-manager.tsx) 中上游残余的 `order_sync` / `user_gamification` / `dispute_auto_refund` 死配置。
+   - [app-logs.tsx](file:///root/Code/OpenFlare/frontend/app/(main)/admin/logs/components/app-logs.tsx) 改为复用 `getApiBaseUrl()`（`lib/services/core/config.ts`），并将任务与日志子组件统一切换为 `@/components/common` 导入。
+3. **测试治理**
+   - 新增 [ops-tasks-files.test.tsx](file:///root/Code/OpenFlare/frontend/tests/unit/ops-tasks-files.test.tsx)，验证 `buildTaskPayload` 类型强转与必填校验、`getFileUrl` / `formatFileSize` / `FileMimeIcon`、`isLogStorageDisabledMessage` 以及 `UserFileManager` 列表与 `ConfirmDialog` 删除流程。
+
+### 验证结果
+
+- `pnpm vitest run tests/unit/ops-tasks-files.test.tsx`：3 个测试用例全部通过。
+- `pnpm exec tsc --noEmit` 与受影响文件 `eslint` / `biome check` 检查通过。
 
 ## F12 运营总览看板 (`dashboard-and-home-overview`)
 

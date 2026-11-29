@@ -26,7 +26,6 @@ import {
 } from '@/components/ui/dialog';
 import {
   Calendar as CalendarIcon,
-  Clock,
   Database,
   Info,
   Layers,
@@ -40,9 +39,11 @@ import type {
 } from '@/lib/services/admin';
 import services from '@/lib/services';
 import { buildTaskPayload } from '@/lib/task-param-utils';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
+import {
+  EmptyStateWithBorder,
+  ErrorInline,
+  LoadingStateWithBorder,
+} from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 
@@ -62,29 +63,11 @@ const TASK_CONFIGS: Record<
     gradient: string;
   }
 > = {
-  order_sync: {
-    icon: Layers,
-    color: 'text-blue-600 dark:text-blue-400',
-    gradient:
-      'from-blue-500/10 via-blue-500/5 to-transparent border-blue-200/50 dark:border-blue-800/50 hover:border-blue-400 dark:hover:border-blue-500',
-  },
-  user_gamification: {
-    icon: Play,
-    color: 'text-amber-600 dark:text-amber-400',
-    gradient:
-      'from-amber-500/10 via-amber-500/5 to-transparent border-amber-200/50 dark:border-amber-800/50 hover:border-amber-400 dark:hover:border-amber-500',
-  },
-  dispute_auto_refund: {
-    icon: Clock,
-    color: 'text-rose-600 dark:text-rose-400',
-    gradient:
-      'from-rose-500/10 via-rose-500/5 to-transparent border-rose-200/50 dark:border-rose-800/50 hover:border-rose-400 dark:hover:border-rose-500',
-  },
   of_log_db_switch: {
     icon: Database,
-    color: 'text-teal-600 dark:text-teal-400',
+    color: 'text-info',
     gradient:
-      'from-teal-500/10 via-teal-500/5 to-transparent border-teal-200/50 dark:border-teal-800/50 hover:border-teal-400 dark:hover:border-teal-500',
+      'from-info/10 via-info/5 to-transparent border-border hover:border-primary/40',
   },
 };
 

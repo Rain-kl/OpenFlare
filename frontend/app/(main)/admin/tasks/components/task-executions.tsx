@@ -19,9 +19,11 @@ import type {
   TaskExecutionStatus,
   TaskMeta,
 } from '@/lib/services/admin';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
+import {
+  EmptyStateWithBorder,
+  ErrorInline,
+  LoadingStateWithBorder,
+} from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';

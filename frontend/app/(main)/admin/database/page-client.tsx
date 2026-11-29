@@ -18,6 +18,7 @@ import {
   Terminal,
 } from 'lucide-react';
 
+import { PageContainer, PageHeader } from '@/components/common';
 import {
   Card,
   CardContent,
@@ -162,30 +163,25 @@ export function DatabasePageClient() {
 
   // 正常页面排版布局
   return (
-    <div className='py-6 px-1 space-y-6 w-full'>
-      {/* 顶部控制与标题 */}
-      <div className='flex flex-col sm:flex-row sm:items-center sm:justify-between pb-4 gap-4'>
-        <div className='flex items-center gap-2'>
-          <Database className='size-5 text-primary' />
-          <div>
-            <h1 className='text-2xl font-semibold tracking-tight'>
-              {t('pageTitle')}
-            </h1>
-          </div>
-        </div>
-        <Button
-          size='sm'
-          variant='secondary'
-          className='h-8 gap-1.5 text-xs self-start sm:self-auto'
-          onClick={handleRefreshAll}
-          disabled={loadingOverview}
-        >
-          <RefreshCw
-            className={`size-3 ${loadingOverview ? 'animate-spin' : ''}`}
-          />
-          {t('refreshData')}
-        </Button>
-      </div>
+    <PageContainer className='space-y-6 px-1'>
+      <PageHeader
+        icon={Database}
+        title={t('pageTitle')}
+        actions={
+          <Button
+            size='sm'
+            variant='secondary'
+            className='h-8 gap-1.5 text-xs'
+            onClick={handleRefreshAll}
+            disabled={loadingOverview}
+          >
+            <RefreshCw
+              className={`size-3 ${loadingOverview ? 'animate-spin' : ''}`}
+            />
+            {t('refreshData')}
+          </Button>
+        }
+      />
 
       {/* 1. 概览指标卡片组 */}
       {loadingOverview
@@ -362,6 +358,6 @@ export function DatabasePageClient() {
           </div>
         </CardContent>
       </Card>
-    </div>
+    </PageContainer>
   );
 }

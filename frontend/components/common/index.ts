@@ -22,6 +22,7 @@ export {
   type ErrorDisplayProps,
   type LoadingStateProps,
 } from './state-feedback';
+export { FileMimeIcon, type FileMimeIconProps } from './file-icon';
 export { FileImagePreview } from './file-image-preview';
 export {
   KeyValueGrid,

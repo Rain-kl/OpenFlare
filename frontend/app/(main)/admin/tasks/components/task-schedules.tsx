@@ -29,9 +29,13 @@ import {
 import { Clock, Info, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 
 import {
+  ConfirmDialog,
+  EmptyStateWithBorder,
+  ErrorInline,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
+  LoadingStateWithBorder,
+} from '@/components/common';
 
 import type {
   CreateScheduleRequest,
@@ -41,9 +45,6 @@ import type {
 } from '@/lib/services/admin';
 import services from '@/lib/services';
 import { buildTaskPayload } from '@/lib/task-param-utils';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
 
 export function TaskSchedulesManager() {
   const t = useTranslations('admin.tasks');
@@ -586,34 +587,17 @@ export function TaskSchedulesManager() {
         </DialogContent>
       </Dialog>
 
-      {/* Delete Confirmation */}
-      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <DialogContent className='sm:max-w-[400px]'>
-          <DialogHeader>
-            <DialogTitle>{t('deleteScheduleTitle')}</DialogTitle>
-            <DialogDescription>{t('deleteScheduleDesc')}</DialogDescription>
-          </DialogHeader>
-          <DialogFooter className='gap-2 sm:gap-0'>
-            <Button
-              variant='ghost'
-              onClick={() => setDeleteOpen(false)}
-              disabled={deleteLoading}
-              className='h-8 text-xs'
-            >
-              {t('cancel')}
-            </Button>
-            <Button
-              variant='destructive'
-              onClick={handleDelete}
-              disabled={deleteLoading}
-              className='h-8 text-xs'
-            >
-              {deleteLoading && <Spinner className='size-3 mr-1' />}
-              {t('confirmDelete')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title={t('deleteScheduleTitle')}
+        description={t('deleteScheduleDesc')}
+        cancelLabel={t('cancel')}
+        confirmLabel={t('confirmDelete')}
+        tone='destructive'
+        loading={deleteLoading}
+        onConfirm={handleDelete}
+      />
     </div>
   );
 }

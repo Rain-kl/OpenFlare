@@ -3,12 +3,14 @@
 import { Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
+import { Layers } from 'lucide-react';
+
+import { PageContainer, PageHeader } from '@/components/common';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { TaskManager } from './components/task-manager';
 import { TaskSchedulesManager } from './components/task-schedules';
 import { TaskExecutionsManager } from './components/task-executions';
 import { Spinner } from '@/components/ui/spinner';
-import { Layers } from 'lucide-react';
 
 function TasksPageContent() {
   const t = useTranslations('admin.tasks');
@@ -20,15 +22,8 @@ function TasksPageContent() {
     router.push(`/admin/tasks?tab=${value}`);
   };
   return (
-    <div className='py-6 space-y-6'>
-      <div className='flex items-center gap-2'>
-        <Layers className='size-5 text-primary' />
-        <div>
-          <h1 className='text-2xl font-semibold tracking-tight'>
-            {t('pageTitle')}
-          </h1>
-        </div>
-      </div>
+    <PageContainer className='space-y-6'>
+      <PageHeader icon={Layers} title={t('pageTitle')} />
 
       <Tabs
         value={activeTab}
@@ -65,7 +60,7 @@ function TasksPageContent() {
           <TaskExecutionsManager />
         </TabsContent>
       </Tabs>
-    </div>
+    </PageContainer>
   );
 }
 
