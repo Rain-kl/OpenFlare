@@ -106,6 +106,14 @@ impl Reader {
         self.0.payloads.initialize_disk(state_dir).await;
     }
 
+    pub(crate) async fn verify_published_root(&self, project: u64) -> Result<()> {
+        let release = self.release(project).context("OFPD release is missing")?;
+        let span = release.descriptor.root()?;
+        let data = self.0.metadata.read(&self.0.origin, &release, span).await?;
+        Root::parse(&data, &release.descriptor)?;
+        Ok(())
+    }
+
     pub(crate) fn release(&self, project: u64) -> Option<Arc<Release>> {
         self.0
             .releases

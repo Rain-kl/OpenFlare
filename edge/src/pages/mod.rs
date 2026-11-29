@@ -205,6 +205,48 @@ impl PagesSyncer {
             .join("releases")
             .join(hash)
     }
+
+    pub(crate) async fn reclaim_legacy_release(&self, project: u64) -> Result<bool> {
+        let pages = self.pages_dir.clone();
+        tokio::task::spawn_blocking(move || reclaim_legacy_release(&pages, project)).await?
+    }
+}
+
+fn reclaim_legacy_release(pages: &Path, project: u64) -> Result<bool> {
+    let mut directory = pages.to_path_buf();
+    for component in [
+        None,
+        Some("projects"),
+        Some(&project.to_string()),
+        Some("releases"),
+    ] {
+        if let Some(component) = component {
+            directory.push(component);
+        }
+        match fs::symlink_metadata(&directory) {
+            Ok(metadata) if metadata.is_dir() => (),
+            Ok(_) => bail!("Pages legacy cache directory is not a directory"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let kind = entry.file_type()?;
+        if kind.is_dir() && (releases::valid_hash(name) || name.starts_with(".release-")) {
+            fs::remove_dir_all(entry.path())?;
+            return Ok(true);
+        }
+        if kind.is_file() && name.starts_with(".package-") {
+            fs::remove_file(entry.path())?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 async fn decode_json<T: for<'de> Deserialize<'de>>(response: reqwest::Response) -> Result<T> {
@@ -590,6 +632,34 @@ fn safe_relative(value: &str) -> Result<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reclaim_removes_only_materialized_pages_artifacts() {
+        let state = tempfile::tempdir().unwrap();
+        let pages = state.path().join("pages");
+        let releases = pages.join("projects/17/releases");
+        fs::create_dir_all(&releases).unwrap();
+        let old = releases.join("a".repeat(64));
+        fs::create_dir(&old).unwrap();
+        fs::write(old.join("index.html"), "old").unwrap();
+        let part = releases.join(".package-partial");
+        fs::write(&part, "partial").unwrap();
+        let staging = releases.join(".release-partial");
+        fs::create_dir(&staging).unwrap();
+        let other = releases.join("b".repeat(64));
+        let outside = state.path().join("preserved");
+        fs::create_dir(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, &other).unwrap();
+        fs::write(pages.join("ofpd-releases.json"), b"{}").unwrap();
+
+        for _ in 0..3 {
+            assert!(reclaim_legacy_release(&pages, 17).unwrap());
+        }
+        assert!(!reclaim_legacy_release(&pages, 17).unwrap());
+        assert!(!old.exists() && !part.exists() && !staging.exists());
+        assert!(other.is_symlink() && outside.is_dir());
+        assert!(pages.join("ofpd-releases.json").is_file());
+    }
 
     #[test]
     fn safe_relative_rejects_traversal_and_absolute_paths() {
