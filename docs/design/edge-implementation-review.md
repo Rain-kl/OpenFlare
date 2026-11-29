@@ -83,21 +83,36 @@ Pingora 0.9.1 的 `Storage` 支持独立的命中读、缺件写、元数据更�
 
 初期在执行节点准备阶段编译原始 Wasm，并复用已编译组件。AOT 作为通过实测后采用的优化。`.cwasm` 属于可执行制品，反序列化只接受受信构建端签发、目标 CPU 和引擎兼容的字节。SHA-256 反映完整性，签发方身份独立核验。无编译器构建也要在实际系统沙箱下验证原生映射和升级回滚。默认关闭出站与未授权宿主导入，`WasiHttpHooks` 可用于对显式开放的 HTTP 绑定实施授权。 [Wasmtime 预编译](https://docs.wasmtime.dev/examples-pre-compiling-wasm.html) · [`Component::deserialize` 安全边界](https://docs.wasmtime.dev/api/wasmtime/component/struct.Component.html#method.deserialize) · [HTTP 宿主挂钩](https://docs.wasmtime.dev/api/wasmtime_wasi_http/trait.WasiHttpHooks.html)
 
-## 反向隧道、区域选源与重试
+## 内网计算的反向隧道与重试
 
 | 依赖或算法 | 选择 | 复用范围 |
 | --- | --- | --- |
 | Pingora、`openflared`、Relay 和内置 rathole | **复用入口和网络拓扑** | 入口继续做站点匹配与防护，执行器沿用 Noise Attachment、就近中继和先建后断。网关前的 TLS 终止复用现有反向代理，Gateway 依据 `tunnel_id` 应用主控下发并确认的策略。 [现有 Tunnel](./tunnel-design.md) · [计算隧道设计](./edge-compute-placement-design.md#复用-tunnel-的边界) |
-| 已锁定 `reqwest` 0.12.28 | **复用 HTTP 客户端与连接池** | 计算调用客户端用 `retry::never()` 并禁止重定向。不可变读使用独立客户端及重试预算，可以切换同版本来源。内网 TLS 验证对端身份。 [reqwest 客户端](https://docs.rs/reqwest/0.12.28/reqwest/struct.ClientBuilder.html#method.retry) · [禁用重试](https://docs.rs/reqwest/0.12.28/reqwest/retry/fn.never.html) |
+| 已锁定 `reqwest` 0.12.28 | **复用 HTTP 客户端与连接池** | 计算调用客户端用 `retry::never()` 并禁止重定向。内网 TLS 验证对端身份。 [reqwest 客户端](https://docs.rs/reqwest/0.12.28/reqwest/struct.ClientBuilder.html#method.retry) · [禁用重试](https://docs.rs/reqwest/0.12.28/reqwest/retry/fn.never.html) |
 | Relay 与 Connector 已有 Hyper、`http-body-util`、`bytes` | **复用转发和缓冲限额** | `Limited` 限单个请求体，有界信号量限制同时持有的缓冲，`Bytes` 支持持有同一缓冲。分别约束 Relay 和 Connector 的读取与发送。大输入走授权产物引用。 [有界 Body](https://docs.rs/http-body-util/0.1.3/http_body_util/struct.Limited.html) · [Relay 依赖](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/relay/Cargo.toml#L13-L22) · [Connector 依赖](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/flared/Cargo.toml#L13-L26) |
-| HRW、现有 Agent 目录、HTTPS | **复用稳定区域候选和现有通信** | 用稳定编码的包根及节点 ID 算候选，实际命中由有限的 `GET` 或批量 `HAVE` 确认。收到的块按长度与摘要校验。按真实完成时间选源，给权威源保留期限，低命中或期限不足时跳过额外探测。 [HRW 原论文](https://www.eecs.umich.edu/techreports/cse/96/CSE-TR-316-96.pdf) · [缓存框架](./edge-artifact-cache-framework.md#定位包与查找块) |
-| IPFS Bitswap、Dragonfly | **参考缺件查询和分发阶段** | Bitswap 的 `WANT_HAVE` / `DONT_HAVE` 可作协议语义参考。Dragonfly 可作为规模增长后的分发对照。当前复用已有成员目录和私网 HTTPS，接收方按本机配额决定 Offer 是否接收。 [IPFS Bitswap](https://docs.ipfs.tech/concepts/bitswap/) · [Dragonfly](https://github.com/dragonflyoss/dragonfly) |
 
 内网调用按实际入口、Relay、执行器和请求尺寸归集样本。阶段耗时用于估算排序，交互时延目标用端到端 p95/p99 验收。内网主机重启时，新的执行进程取得新的实例 ID 和就绪租约，前一进程的租约无法证明新进程已加载该版本。部署表保存长期的调用关联，短期的执行状态按租约更新，路径质量由入口就地采样。计算隧道限制目录可见范围及入口权限。 [异构调度与内网节点](./edge-compute-placement-design.md)
+
+## OFC 区域选源与取件
+
+| 依赖或算法 | 选择 | 复用范围 |
+| --- | --- | --- |
+| HRW、Dijkstra、现有 Agent 目录 | **复用成员目录，增加授权连接图谱** | HRW 给出稳定副本候选，Dijkstra 在有界图谱上规划路径，实际命中由一次 `BatchRead` 确认。按完整路径成本选源，给权威源保留期限。 [HRW 原论文](https://www.eecs.umich.edu/techreports/cse/96/CSE-TR-316-96.pdf) · [缓存框架](./edge-artifact-cache-framework.md#定位包与查找块) |
+| IPFS Bitswap、Dragonfly | **参考缺件查询和分发阶段** | Bitswap 的 `WANT_HAVE` / `DONT_HAVE` 可作协议语义参考。Dragonfly 可作为规模增长后的分发对照。复用已有成员目录，接收方按本机配额决定 Offer 是否接收。 [IPFS Bitswap](https://docs.ipfs.tech/concepts/bitswap/) · [Dragonfly](https://github.com/dragonflyoss/dragonfly) |
+
+### 节点通信库选型
+
+| 方案 | 采用条件 |
+| --- | --- |
+| **Quinn + Rustls + Tokio** | OFC 节点直连使用原生 QUIC 双向流。复用连接、认证、流控和拥塞控制，按 `BatchRead` 发送二进制块。Quinn 0.11.12 已在锁文件中，当前默认 Edge 依赖图未启用，接入时需显式声明。 [Quinn API](https://docs.rs/quinn/latest/quinn/struct.Connection.html) · [Edge 锁文件](https://github.com/Rain-kl/OpenFlare/blob/7f69b1759041e33b8fc6fd6bdab6446e9f0f9f48/edge/Cargo.lock#L2402-L2405) |
+| **Pingora `HttpServerApp` + `reqwest` / Rustls** | 用现有客户端读取权威源 HTTPS Range。可用 Pingora 的流式服务端作为 QUIC 同批次性能对照。对照 HTTP/2 时需在客户端启用 `http2` 并验证实际 ALPN。 [Pingora 服务接口](https://github.com/cloudflare/pingora/blob/f86ffda5d3ae5c3baf5125682138b33b26c01b08/pingora-core/src/apps/mod.rs#L215-L237) · [reqwest features](https://docs.rs/crate/reqwest/0.12.28/features) |
+| **`tonic` + Prost，Go 对端用 `grpc-go`** | 需要 Go/Rust 共享强类型契约时用于控制操作，或以服务端流作为性能对照。 [tonic](https://docs.rs/tonic/latest/tonic/) · [grpc-go](https://github.com/grpc/grpc-go) · [gRPC 传输](https://grpc.github.io/grpc/core/md_doc__p_r_o_t_o_c_o_l-_h_t_t_p2.html) |
+
+在 `1 vCPU / 512 MiB` Edge 上，用相同连接复用、并发和批大小对照 QUIC 与 HTTP/2。回放单块、连续与离散的多块、整包和并发小读，记录首个可验证块和完传 p95/p99、CPU 时间、内存峰值及跨区字节。缺页对比只取必需块和同批预读，观察后续命中、未用预读字节及首块延迟。拓扑另按数百、上千节点回放冷启动、整组重连、机房失联和跨区拥塞，核对目录与探测开销、骨干负载和切路耗时。 [节点链路与查读](./edge-artifact-cache-framework.md#拓扑分区与同步)
 
 ## 建议实现顺序
 
 1. **先验证两条最小链路。** Pages 做本地和对象存储的固定版本区间读，验证旧任务晚到及回滚。计算接一个指定节点，通过同一个 Gateway 验证 TLS、混合版本下的授权与映射、缓冲和切备。对照现有代理制品的体积与内存。
-2. **验证 OFC 分层与 Pages 区域取件。** 用代表性归档决定 OFPD 分块，以 512 MiB 节点负载验证 OFC 固定槽、单写者、热层增益和磁盘低水位。区域先做有界查读与合并填充，再用跨区流量和前台 p95 判断是否启用整包预热。执行器在实际 amd64、arm64 节点验证 Wasmtime 和 CoreMark。
+2. **验证 OFC 分层与 Pages 区域取件。** 用代表性归档决定 OFPD 分块和预读窗口，以 512 MiB 节点验证热层及磁盘边界。先验证 QUIC 批量读和图谱选路，再用跨区流量和前台 p95 决定整包预热额度。执行器在实际 amd64、arm64 节点验证 Wasmtime 和 CoreMark。
 3. **接入 Pingora 本机存储。** 验证 HTTP 小记录、按块读写、代次更新和预算退化，再以同配置、同流量对照 Pingap，小范围切换存储后端。计算指定节点发布稳定后加入条件匹配与就绪续租。
 4. **扩大区域共享。** 验证通用对象的版本化失效和失联退化，再开放获准的公开 HTTP 响应。按实际命中、冷启动和尾延迟选择扩散额度及磁盘索引恢复方案。
