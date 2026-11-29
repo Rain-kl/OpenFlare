@@ -259,6 +259,18 @@ export function resolveChartColor(
 }
 
 /**
+ * Escapes untrusted text before interpolating it into ECharts HTML tooltips.
+ */
+export function escapeChartHtml(raw: string): string {
+  return raw
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+/**
  * Resolves OpenFlare CSS custom properties into ZRender-safe sRGB strings ECharts canvas can render and emphasize.
  */
 export function useChartThemePalette(): ChartThemePalette {

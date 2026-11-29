@@ -425,6 +425,26 @@
 
 涉及路径：`frontend/app/(main)/home`、`frontend/app/(main)/components/dashboard`、`frontend/lib/services/openflare/dashboard.service.ts`、`frontend/lib/services/openflare/uptimekuma.service.ts`、`frontend/lib/utils/metrics.ts`、`frontend/lib/utils/system-metrics.ts`
 
+### 发现的问题
+
+1. **存在零引用死文件（架构腐化）**：`frontend/app/(main)/components/dashboard/stat-cards.tsx`、`node-rank-panel.tsx`、`capacity-trend-chart.tsx` 在全仓库无任何引用，仍保留旧版布局和 `@/components/layout` 导入，增加维护噪音。
+2. **Stage 头部指标卡片与可见性观察重复（Change Coupling）**：`world-stage.tsx`（`SummaryMetric`）和 `latency-stage.tsx`（`SummaryTile`）各自重复实现了 `IntersectionObserver` 视口可见性监听逻辑与 4 格统计概览卡片。
+3. **图表 HTML 转义与主题配色分叉（Architectural Erosion）**：`frontend/components/data/trend-chart.tsx` 私有实现了 `escapeHtml`，而 `rate-pressure-chart.tsx` 自写日期格式化且硬编码 ECharts tooltip/axis 颜色与字面量状态色，未使用 `useChartThemePalette()`；同时 `app/(main)/page.tsx`、`node-health-table.tsx`、`rate-pressure-chart.tsx` 仍通过 `@/components/layout/*` 路径导入公共组件。
+4. **图表与面板指标汇总缺少测试覆盖**：`metrics.ts` / `chart-theme` 之外，看板数据派生（节点排序、速率压力、节点健康状态）与新提取共享 helper 缺乏针对性单测。
+
+### 修复措施
+
+1. 删除 3 个零引用死文件：`frontend/app/(main)/components/dashboard/stat-cards.tsx`、`node-rank-panel.tsx`、`capacity-trend-chart.tsx`。
+2. 在 `frontend/components/data/chart-theme.ts` 导出公共 `escapeChartHtml`，并让 `frontend/components/data/trend-chart.tsx` 复用该 helper 消除私有重复实现。
+3. 新增 `frontend/app/(main)/components/dashboard/stage-shared.tsx`，提取公共 `useViewportVisible` Hook 与 `StageMetricTile` 组件，重写 `world-stage.tsx` 与 `latency-stage.tsx` 复用之。
+4. 重构 `rate-pressure-chart.tsx`：接入 `useChartThemePalette()` 语义色（`popover`/`border`/`popoverForeground`/`mutedForeground`/`primary`/`destructive`）、复用 `escapeChartHtml` 与 `date-fns` 的 `format(date, 'yyyy-MM-dd HH:mm:ss')`；同步将 `app/(main)/page.tsx`、`node-health-table.tsx`、`rate-pressure-chart.tsx` 统一改为 `@/components/common` 导入（`node-health-table.tsx` 补齐 `DataTableFrame`）。
+5. 新增 `frontend/tests/unit/dashboard-metrics.test.ts`（2 tests）。
+
+### 验证结果
+
+- `vitest run`（`tests/unit/dashboard-metrics.test.ts`、`app/(main)/components/dashboard/country-heat.test.ts`、`app/(main)/components/dashboard/dotted-globe.test.tsx`、`lib/utils/system-metrics.test.ts`、`tests/openflare/chart-theme.test.ts`）：5 个测试文件、11 个用例全部通过。
+- `tsc --noEmit`、`eslint`、`biome check`：全部通过（0 errors）。
+
 ## F13 站点、代理路由、源站与证书 (`websites-routes-origins-certs`)
 
 涉及路径：`frontend/app/(main)/websites`、`frontend/app/(main)/proxy-routes`、`frontend/app/(main)/origins`、`frontend/app/(main)/certificates`、`frontend/lib/services/openflare/zone.service.ts`、`frontend/lib/services/openflare/proxy-route.service.ts`、`frontend/lib/services/openflare/origin.service.ts`、`frontend/lib/services/openflare/tls-certificate.service.ts`

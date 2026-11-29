@@ -8,7 +8,11 @@ import ReactECharts from 'echarts-for-react';
 import { cn } from '@/lib/utils';
 import { calculateNiceAxisMax, formatCompactNumber } from '@/lib/utils/metrics';
 
-import { resolveChartColor, useChartThemePalette } from './chart-theme';
+import {
+  escapeChartHtml as escapeHtml,
+  resolveChartColor,
+  useChartThemePalette,
+} from './chart-theme';
 
 type TrendChartSeries = {
   label: string;
@@ -40,15 +44,6 @@ type TooltipParam = {
 };
 
 const defaultFormatter = (value: number) => formatCompactNumber(value);
-
-function escapeHtml(raw: string): string {
-  return raw
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
 
 function resolveSummaryValue(values: number[], scope: TrendChartSummaryScope) {
   if (values.length === 0) {

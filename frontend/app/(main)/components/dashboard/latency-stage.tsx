@@ -1,13 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import {
-  type ComponentType,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import {
   Activity,
@@ -19,7 +13,7 @@ import {
   Zap,
 } from 'lucide-react';
 
-import { EmptyState } from '@/components/layout/empty';
+import { EmptyState } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
@@ -34,6 +28,7 @@ import {
   getLatencyTier,
   type LatencyTier,
 } from './latency-stage-map';
+import { StageMetricTile, useViewportVisible } from './stage-shared';
 
 const LatencyStageMap = dynamic(
   () => import('./latency-stage-map').then((module) => module.LatencyStageMap),
@@ -54,38 +49,6 @@ const TIER_DOT_CLASS: Record<LatencyTier, string> = {
   red: 'bg-red-500 dark:bg-red-400',
 };
 
-function SummaryTile({
-  label,
-  value,
-  hint,
-  icon: Icon,
-  className,
-}: {
-  label: string;
-  value: string;
-  hint: string;
-  icon: ComponentType<{ className?: string }>;
-  className?: string;
-}) {
-  return (
-    <div
-      className={cn(
-        'flex min-w-0 flex-col gap-2 rounded-lg border border-dashed bg-muted/15 p-3',
-        className,
-      )}
-    >
-      <div className='flex items-center justify-between gap-2'>
-        <span className='truncate text-xs text-muted-foreground'>{label}</span>
-        <Icon className='size-3.5 shrink-0 text-primary/60' />
-      </div>
-      <span className='text-xl font-semibold tabular-nums leading-none tracking-tight'>
-        {value}
-      </span>
-      <span className='truncate text-[10px] text-muted-foreground'>{hint}</span>
-    </div>
-  );
-}
-
 export function LatencyStage({
   countryLatencies,
 }: {
@@ -93,37 +56,9 @@ export function LatencyStage({
 }) {
   const t = useTranslations('dashboard.latency');
   const tw = useTranslations('dashboard.world');
-  const mapViewportRef = useRef<HTMLDivElement | null>(null);
-  const [shouldRenderMap, setShouldRenderMap] = useState(false);
+  const { ref: mapViewportRef, visible: shouldRenderMap } =
+    useViewportVisible();
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
-
-  useEffect(() => {
-    if (shouldRenderMap) {
-      return;
-    }
-
-    const mapViewport = mapViewportRef.current;
-    if (!mapViewport || typeof IntersectionObserver === 'undefined') {
-      const id = window.setTimeout(() => setShouldRenderMap(true), 0);
-      return () => window.clearTimeout(id);
-    }
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setShouldRenderMap(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: '120px 0px' },
-    );
-
-    observer.observe(mapViewport);
-
-    return () => {
-      observer.disconnect();
-    };
-  }, [shouldRenderMap]);
 
   const countryMap = useMemo(
     () => buildCountryLatency(countryLatencies),
@@ -253,7 +188,7 @@ export function LatencyStage({
       <CardContent className='flex flex-col gap-4 pt-0'>
         <div className='grid grid-cols-2 gap-3 xl:grid-cols-4'>
           {headlineMetrics.map((item) => (
-            <SummaryTile key={item.label} {...item} />
+            <StageMetricTile key={item.label} {...item} />
           ))}
         </div>
 

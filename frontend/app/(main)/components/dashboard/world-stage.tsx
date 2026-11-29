@@ -1,7 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { type ComponentType, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useTranslations } from 'next-intl';
 import {
   Activity,
@@ -13,8 +13,8 @@ import {
   Users,
 } from 'lucide-react';
 
+import { EmptyState } from '@/components/common';
 import { getFormattingLocale } from '@/i18n/format';
-import { EmptyState } from '@/components/layout/empty';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
@@ -26,6 +26,7 @@ import type {
 import { cn } from '@/lib/utils';
 
 import { formatCompactNumber } from './dashboard-utils';
+import { StageMetricTile, useViewportVisible } from './stage-shared';
 
 const WorldStageMap = dynamic(
   () => import('./world-stage-map').then((module) => module.WorldStageMap),
@@ -39,38 +40,6 @@ const LEGEND_ITEMS = [
   { dot: 'bg-destructive', key: 'legendUnhealthy' },
 ] as const;
 
-function SummaryMetric({
-  label,
-  value,
-  hint,
-  icon: Icon,
-  className,
-}: {
-  label: string;
-  value: string;
-  hint: string;
-  icon: ComponentType<{ className?: string }>;
-  className?: string;
-}) {
-  return (
-    <div
-      className={cn(
-        'flex min-w-0 flex-col gap-2 rounded-lg border border-dashed bg-muted/15 p-3',
-        className,
-      )}
-    >
-      <div className='flex items-center justify-between gap-2'>
-        <span className='truncate text-xs text-muted-foreground'>{label}</span>
-        <Icon className='size-3.5 shrink-0 text-primary/60' />
-      </div>
-      <span className='text-xl font-semibold tabular-nums leading-none tracking-tight'>
-        {value}
-      </span>
-      <span className='truncate text-[10px] text-muted-foreground'>{hint}</span>
-    </div>
-  );
-}
-
 export function WorldStage({
   traffic,
   nodes,
@@ -83,39 +52,11 @@ export function WorldStage({
   const td = useTranslations('dashboard');
   const t = useTranslations('dashboard.world');
   const tm = useTranslations('dashboard.map');
-  const mapViewportRef = useRef<HTMLDivElement | null>(null);
-  const [shouldRenderMap, setShouldRenderMap] = useState(false);
+  const { ref: mapViewportRef, visible: shouldRenderMap } =
+    useViewportVisible();
   const [rankingMode, setRankingMode] = useState<'countries' | 'nodes'>(
     'countries',
   );
-
-  useEffect(() => {
-    if (shouldRenderMap) {
-      return;
-    }
-
-    const mapViewport = mapViewportRef.current;
-    if (!mapViewport || typeof IntersectionObserver === 'undefined') {
-      setShouldRenderMap(true);
-      return;
-    }
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setShouldRenderMap(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: '120px 0px' },
-    );
-
-    observer.observe(mapViewport);
-
-    return () => {
-      observer.disconnect();
-    };
-  }, [shouldRenderMap]);
 
   const status4xxCount =
     traffic.status_4xx_count ?? (traffic.request_count === 0 ? 0 : undefined);
@@ -204,7 +145,7 @@ export function WorldStage({
       <CardContent className='flex flex-col gap-4 pt-0'>
         <div className='grid grid-cols-2 gap-3 xl:grid-cols-4'>
           {headlineMetrics.map((metric) => (
-            <SummaryMetric key={metric.label} {...metric} />
+            <StageMetricTile key={metric.label} {...metric} />
           ))}
         </div>
 
