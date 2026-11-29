@@ -69,6 +69,13 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.EqualValues(t, 903, *project.OFPDDeploymentID)
 	require.EqualValues(t, 7, project.OFPDReleaseSequence)
 
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202611290005))
+	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_port"))
+	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_certificate"))
+	require.NoError(t, goose.DownTo(sqlDB, directory, 202611290004))
+	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_port"))
+	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_certificate"))
+
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611280004))
 	require.False(t, db.Migrator().HasColumn(&model.PagesDeployment{}, "ofpd_upload_id"))
 	require.ErrorIs(t, db.Where("task_type = ?", "of_pages_ofpd_backfill").First(&model.Schedule{}).Error, gorm.ErrRecordNotFound)

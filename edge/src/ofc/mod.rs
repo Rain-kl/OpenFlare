@@ -1,5 +1,6 @@
 mod disk;
 mod memory;
+pub(crate) mod peer;
 
 use anyhow::{ensure, Context, Result};
 use bytes::Bytes;
@@ -25,6 +26,8 @@ pub(crate) struct Settings {
     pub(crate) ofc_disk_capacity_mib: usize,
     #[serde(default = "default_disk_reserve")]
     pub(crate) ofc_disk_reserve_mib: u64,
+    #[serde(default)]
+    pub(crate) ofc_peer_port: u16,
 }
 
 const fn default_disk_reserve() -> u64 {
@@ -37,6 +40,7 @@ impl Default for Settings {
             ofc_memory_capacity_mib: 0,
             ofc_disk_capacity_mib: 0,
             ofc_disk_reserve_mib: default_disk_reserve(),
+            ofc_peer_port: 0,
         }
     }
 }
@@ -126,6 +130,13 @@ impl Cache {
 
     pub(crate) fn disk_contains(&self, key: &BlockKey) -> bool {
         self.disk.get().is_some_and(|disk| disk.contains(key))
+    }
+
+    pub(crate) async fn read_local(&self, key: BlockKey) -> Option<Bytes> {
+        if let Some(bytes) = self.memory.as_ref().and_then(|memory| memory.get(&key)) {
+            return Some(bytes);
+        }
+        self.disk.get()?.read(key).await
     }
 
     pub(crate) fn reserve(&self, key: BlockKey) -> Result<(Read, Option<Fill>)> {

@@ -13,6 +13,9 @@ import (
 // Settings holds resolved Pingora tuning values for a node.
 type Settings map[string]any
 
+// OFCPeerPortKey identifies the UDP port for regional OFC reads.
+const OFCPeerPortKey = "ofc_peer_port"
+
 // NodePolicy is sent only to Pingora nodes that support performance policies.
 // Null settings restore the runtime defaults.
 type NodePolicy struct {
@@ -98,6 +101,7 @@ var Parameters = []Parameter{
 	integer("cache", "ofc_memory_capacity_mib", 0, 0, 512),
 	integer("cache", "ofc_disk_capacity_mib", 0, 0, 4096),
 	integer("cache", "ofc_disk_reserve_mib", 128, 0, 1048576),
+	integer("cache", OFCPeerPortKey, 0, 0, 65535),
 }
 
 // Normalize fills omitted parameters and rejects values the runtime cannot use.

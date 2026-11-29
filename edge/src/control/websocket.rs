@@ -54,13 +54,14 @@ pub(super) async fn run(
     client: &Client,
     wake: &Wake,
     keys: &crate::config::CertificateKeyRing,
+    regional: Option<&crate::ofc::peer::Regional>,
 ) {
     let mut retry = super::RetryDelay::default();
     let ping_limiter = Arc::new(Semaphore::new(MAX_CONCURRENT_PINGS));
     let net_probe_limiter = Arc::new(Semaphore::new(MAX_CONCURRENT_NET_PROBES));
     let exec_limiter = Arc::new(Semaphore::new(MAX_CONCURRENT_EXECS));
-    let probe_supervisor = ProbeSupervisorConfig::for_current_exe_subcommand("probe-worker")
-        .map(|mut cfg| {
+    let probe_supervisor =
+        ProbeSupervisorConfig::for_current_exe_subcommand("probe-worker").map(|mut cfg| {
             cfg.queue_capacity = 64;
             ProbeSupervisor::start(cfg)
         });
@@ -71,6 +72,7 @@ pub(super) async fn run(
             client,
             wake,
             keys,
+            regional,
             &mut retry,
             Arc::clone(&ping_limiter),
             Arc::clone(&net_probe_limiter),
@@ -162,6 +164,7 @@ async fn connect(
     http_client: &Client,
     wake: &Wake,
     keys: &crate::config::CertificateKeyRing,
+    regional: Option<&crate::ofc::peer::Regional>,
     retry: &mut super::RetryDelay,
     ping_limiter: Arc<Semaphore>,
     net_probe_limiter: Arc<Semaphore>,
@@ -211,6 +214,10 @@ async fn connect(
                             "quarantined" => {
                                 tracing::warn!("received node quarantine notification over websocket; wiping memory TLS keys");
                                 keys.clear();
+                                if let Some(regional) = regional {
+                                    regional.revoke();
+                                }
+                                wake.notify.notify_one();
                                 return Ok(());
                             }
                             "ping" => {
@@ -340,10 +347,7 @@ fn spawn_ping_task(
     tokio::spawn(async move {
         let task_id = req.ping_task_id;
         let Ok(_permit) = limiter.try_acquire_owned() else {
-            tracing::warn!(
-                task_id,
-                "dropping ping_task due to concurrency limit"
-            );
+            tracing::warn!(task_id, "dropping ping_task due to concurrency limit");
             return;
         };
         let result = match supervisor {

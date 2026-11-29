@@ -260,6 +260,20 @@ type NodePayload struct {
 	ConfigSyncVersion   int                           `json:"config_sync_version"`
 	EdgeUpdateSupported bool                          `json:"edge_update_supported,omitempty"`
 	EdgeUpdateReady     bool                          `json:"edge_update_ready,omitempty"`
+	OFCPeer             *OFCPeerAdvertisement         `json:"ofc_peer,omitempty"`
+}
+
+// OFCPeerAdvertisement describes the node's local QUIC endpoint and public identity.
+type OFCPeerAdvertisement struct {
+	Port        uint16 `json:"port"`
+	Certificate string `json:"certificate"`
+}
+
+// OFCNeighbor identifies a node authorized for direct OFC reads.
+type OFCNeighbor struct {
+	NodeID      string `json:"node_id"`
+	Address     string `json:"address"`
+	Certificate string `json:"certificate"`
 }
 
 // NodeEdgeHealth is an instantaneous OpenResty health snapshot (L2).

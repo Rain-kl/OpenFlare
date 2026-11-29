@@ -273,6 +273,10 @@
         "label": "OFC reserved disk space",
         "help": "In MiB. When free space is low, OFC attempts to release cache segments and skip writes that would reduce free space below this level."
       },
+      "ofc_peer_port": {
+        "label": "OFC regional peer port",
+        "help": "UDP port for QUIC. Set to 0 to disable regional fetching. Participating nodes require a network group and a manually assigned public IP address."
+      },
       "cache_max_lock_retries": {
         "label": "Cache lock retry limit",
         "help": "Number of cache lookup retries after waiting."

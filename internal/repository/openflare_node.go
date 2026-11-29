@@ -48,6 +48,26 @@ func ListOpenFlareNodesByNodeIDs(ctx context.Context, nodeIDs []string) ([]model
 	return nodes, nil
 }
 
+// ListOpenFlareOFCNeighbors returns the live members on either side of a node's ID.
+func ListOpenFlareOFCNeighbors(ctx context.Context, node *model.OpenFlareNode, since time.Time) ([]model.OpenFlareNode, error) {
+	const neighborsPerSide = 2
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, errors.New(errDatabaseNotInitialized)
+	}
+	query := conn.Model(&model.OpenFlareNode{}).Select("node_id", "ip", "ofc_peer_port", "ofc_peer_certificate").
+		Where("network_group = ? AND ofc_peer_port > 0 AND node_type = 'edge_node' AND engine = 'pingora' AND ip_manual_override = TRUE AND quarantined_at IS NULL", node.NetworkGroup).
+		Where("last_seen_at >= ?", since)
+	var lower, upper []model.OpenFlareNode
+	if err := query.Session(&gorm.Session{}).Where("node_id < ?", node.NodeID).Order("node_id DESC").Limit(neighborsPerSide).Find(&lower).Error; err != nil {
+		return nil, err
+	}
+	if err := query.Session(&gorm.Session{}).Where("node_id > ?", node.NodeID).Order("node_id ASC").Limit(neighborsPerSide).Find(&upper).Error; err != nil {
+		return nil, err
+	}
+	return append(lower, upper...), nil
+}
+
 // GetOpenFlareNodeByID returns a node by primary key.
 func GetOpenFlareNodeByID(ctx context.Context, id uint) (*model.OpenFlareNode, error) {
 	conn := db.DB(ctx)

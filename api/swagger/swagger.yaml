@@ -7624,6 +7624,8 @@ definitions:
         type: string
       node_id:
         type: string
+      ofc_peer:
+        $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.OFCPeerAdvertisement'
       openresty_message:
         type: string
       openresty_status:
@@ -7673,6 +7675,13 @@ definitions:
         type: integer
       virtualization:
         type: string
+    type: object
+  github_com_Rain-kl_Wavelet_internal_openflare_protocol.OFCPeerAdvertisement:
+    properties:
+      certificate:
+        type: string
+      port:
+        type: integer
     type: object
   github_com_Rain-kl_Wavelet_internal_openflare_protocol.PagesOFPDDescriptor:
     properties:
@@ -7818,6 +7827,8 @@ definitions:
         type: string
       node_id:
         type: string
+      ofc_peer:
+        $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.OFCPeerAdvertisement'
       openresty_message:
         type: string
       openresty_status:

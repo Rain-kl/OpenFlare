@@ -154,6 +154,7 @@ func applyNodeRuntime(ctx context.Context, node *model.OpenFlareNode, payload pr
 	node.Engine = normalizeEngine(payload.Engine)
 	node.ContractVersion = payload.ContractVersion
 	updateEdgeCapability(ctx, node, payload.EdgeUpdateSupported)
+	applyOFCPeer(ctx, node, payload.OFCPeer)
 	node.OpenrestyStatus = normalizeOpenrestyStatus(payload.OpenrestyStatus)
 	node.OpenrestyMessage = truncateForDatabase(payload.OpenrestyMessage, maxDatabaseTextLength)
 	if payload.EdgeHealth != nil {
@@ -282,6 +283,8 @@ func collectHeartbeatChanges(previous *model.OpenFlareNode, current *model.OpenF
 	appendIfChanged("engine", previous.Engine, current.Engine)
 	appendIfChanged("contract_version", previous.ContractVersion, current.ContractVersion)
 	appendIfChanged("capabilities_json", previous.CapabilitiesJSON, current.CapabilitiesJSON)
+	appendIfChanged("ofc_peer_port", previous.OFCPeerPort, current.OFCPeerPort)
+	appendIfChanged("ofc_peer_certificate", previous.OFCPeerCertificate, current.OFCPeerCertificate)
 	appendIfChanged("openresty_status", previous.OpenrestyStatus, current.OpenrestyStatus)
 	appendIfChanged("openresty_message", previous.OpenrestyMessage, current.OpenrestyMessage)
 	appendIfChanged("openresty_connections", previous.OpenrestyConnections, current.OpenrestyConnections)

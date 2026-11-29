@@ -39842,6 +39842,9 @@ const docTemplate = `{
                 "node_id": {
                     "type": "string"
                 },
+                "ofc_peer": {
+                    "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.OFCPeerAdvertisement"
+                },
                 "openresty_message": {
                     "type": "string"
                 },
@@ -39915,6 +39918,17 @@ const docTemplate = `{
                 },
                 "virtualization": {
                     "type": "string"
+                }
+            }
+        },
+        "github_com_Rain-kl_Wavelet_internal_openflare_protocol.OFCPeerAdvertisement": {
+            "type": "object",
+            "properties": {
+                "certificate": {
+                    "type": "string"
+                },
+                "port": {
+                    "type": "integer"
                 }
             }
         },
@@ -40136,6 +40150,9 @@ const docTemplate = `{
                 },
                 "node_id": {
                     "type": "string"
+                },
+                "ofc_peer": {
+                    "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.OFCPeerAdvertisement"
                 },
                 "openresty_message": {
                     "type": "string"
