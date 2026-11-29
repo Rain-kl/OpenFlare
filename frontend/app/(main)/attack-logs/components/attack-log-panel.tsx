@@ -1,9 +1,7 @@
 import type { ReactNode } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
 
-import { EmptyState } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingState } from '@/components/layout/loading';
+import { EmptyState, ErrorInline, LoadingState } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
   Card,

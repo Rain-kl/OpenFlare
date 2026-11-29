@@ -4,6 +4,7 @@ import { ScrollText } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 
+import { PageContainer, PageHeader } from '@/components/common';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type {
   AttackEvent,
@@ -37,11 +38,8 @@ export default function AttackLogsPage() {
   }
 
   return (
-    <div className='w-full space-y-5 px-1 py-6'>
-      <div className='flex items-center gap-2'>
-        <ScrollText className='size-5 text-primary' />
-        <h1 className='text-2xl font-semibold tracking-tight'>{t('title')}</h1>
-      </div>
+    <PageContainer className='gap-5'>
+      <PageHeader icon={ScrollText} title={t('title')} />
       <Tabs
         value={tab}
         onValueChange={(value) => {
@@ -62,6 +60,6 @@ export default function AttackLogsPage() {
           <AttackRecordsTab initialFilter={eventFilter} />
         </TabsContent>
       </Tabs>
-    </div>
+    </PageContainer>
   );
 }

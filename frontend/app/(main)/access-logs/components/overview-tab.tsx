@@ -6,11 +6,13 @@ import type { EChartsOption } from 'echarts';
 import ReactECharts from 'echarts-for-react';
 import { Cell, Pie, PieChart } from 'recharts';
 
+import {
+  EmptyStateWithBorder,
+  ErrorInline,
+  LoadingStateWithBorder,
+} from '@/components/common';
 import { RankCard } from '@/components/data/rank-card';
 import { TrendChart } from '@/components/data/trend-chart';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
 import {
   Card,
   CardContent,
