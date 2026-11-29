@@ -5,6 +5,8 @@ package geoip
 
 import (
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -99,4 +101,52 @@ func TestLookupGeoInfoWithProviderUsesTemporaryProvider(t *testing.T) {
 	if info == nil || info.ISOCode != "CN" || info.Name != "China" {
 		t.Fatalf("unexpected geo info: %#v", info)
 	}
+}
+
+func TestWebGeoProviders(t *testing.T) {
+	ip := net.ParseIP("8.8.8.8")
+
+	t.Run("geojs", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"country":"United States","country_code":"US","latitude":"37.751","longitude":"-97.822"}`))
+		}))
+		defer srv.Close()
+
+		svc := &GeoJSService{Client: srv.Client(), BaseURL: srv.URL}
+		info, err := svc.GetGeoInfo(ip)
+		if err != nil {
+			t.Fatalf("GetGeoInfo() error = %v", err)
+		}
+		if info.ISOCode != "US" || info.Latitude == nil || *info.Latitude != 37.751 {
+			t.Fatalf("unexpected geojs info: %#v", info)
+		}
+	})
+
+	t.Run("ip-api non-200 fails", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusTooManyRequests)
+		}))
+		defer srv.Close()
+
+		svc := &IPAPIService{Client: srv.Client(), BaseURL: srv.URL}
+		if _, err := svc.GetGeoInfo(ip); err == nil {
+			t.Fatal("expected error for HTTP 429")
+		}
+	})
+
+	t.Run("ipinfo coordinates", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"city":"Mountain View","region":"California","country":"US","loc":"37.4056,-122.0775"}`))
+		}))
+		defer srv.Close()
+
+		svc := &IPInfoService{Client: srv.Client(), BaseURL: srv.URL}
+		info, err := svc.GetGeoInfo(ip)
+		if err != nil {
+			t.Fatalf("GetGeoInfo() error = %v", err)
+		}
+		if info.ISOCode != "US" || info.Name != "Mountain View, California, US" || info.Longitude == nil || *info.Longitude != -122.0775 {
+			t.Fatalf("unexpected ipinfo info: %#v", info)
+		}
+	})
 }

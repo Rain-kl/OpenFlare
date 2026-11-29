@@ -113,6 +113,39 @@
 
 涉及路径：`pkg/cache`、`pkg/cap`、`pkg/geoip`、`pkg/httppool`、`pkg/i18n`、`pkg/logger`、`pkg/mail`、`pkg/netintel`、`pkg/push`、`pkg/trace`、`pkg/util`
 
+### 发现的问题
+
+1. **孤儿协程/资源泄漏与规范违背 (`pkg/cache/disk`、`pkg/cap`)**
+   - `pkg/cache/disk/cache_test.go` 硬编码相对路径 `"uploads/test_diskcache_*"` 在源码树创建临时目录，违反 `t.TempDir()` 测试约束。
+   - `pkg/cache/disk.StartCleanupWorker` 与 `pkg/cap.NewMemoryStore` 启动后台 `time.Ticker` 协程，缺少 `Close`/`Stop` 退出通道与 `ticker.Stop()` 清理。
+2. **代码重复与 linter 抑制坏味道 (`pkg/push`、`pkg/mail`、`pkg/util`)**
+   - `pkg/push/email.go` 重复实现 `sanitizeEmailHeader`（与 `pkg/mail` 的 `sanitizeHeaderValue` 相同）；`email.go`、`lark.go`、`telegram.go` 重复提取 `title`/`content`/`level` 字段；`custom.go`、`lark.go`、`telegram.go` 重复校验 HTTP/HTTPS URL 前缀。
+   - `pkg/push/lark.go` 使用 `//nolint:nestif,cyclop` 掩盖 130 行深嵌套卡片构建逻辑且重复构建两份 `larkCardContent`；`pkg/push/telegram.go` 使用 `//nolint:cyclop` 掩盖消息拼装逻辑。
+   - `pkg/util/crypto.go` 在 `encryptBytes`/`decryptBytes` 中重复构建 AES-GCM；`pkg/util/network.go` 将 `net.IP` 转为字符串后再调用 `net.ParseIP` 判断私有地址；`pkg/util/value.go` 的 `Interface2String` 全库无任何调用方（死代码）。
+3. **HTTP 客户端与响应边界缺陷 (`pkg/geoip`、`pkg/push`)**
+   - `pkg/geoip`（`geojs.go`、`ipapi.go`、`ipinfo.go`）各自创建独立 `http.Client`，未复用 `pkg/httppool` 连接池与 OTel 链路追踪，且 `ipapi.go` 未检查非 200 状态码、三者均未限制响应体读取上限；`geoip.InitGeoIP` 在锁外读取全局变量 `CurrentProvider.Name()`。
+4. **测试覆盖与无效测试项 (`pkg/cap`、`pkg/push`、`pkg/util`)**
+   - `pkg/cap`、`pkg/util/crypto.go` 与 `pkg/push/lark.go` 缺少直接单元测试；`pkg/util/network_test.go` 的 `TestGetIP` 仅打印日志而无行为断言。
+
+### 修复与治理措施
+
+1. **消除后台协程泄漏与测试路径违规 (`pkg/cache/disk`、`pkg/cap`)**
+   - 为 `pkg/cache/disk.Cache` 增加 `StartCleanupWorkerWithContext` 与幂等的 `StopCleanupWorker()`（配合 `defer ticker.Stop()`）；将 `pkg/cache/disk/cache_test.go` 所有测试目录迁移至 `t.TempDir()`。
+   - 为 `pkg/cap.MemoryStore` 增加幂等 `Close()` 方法以安全终止清理协程和 `ticker`。
+2. **清除重复实现与 linter 抑制 (`pkg/push`、`pkg/mail`、`pkg/util`)**
+   - `pkg/mail` 导出 `SanitizeHeaderValue`，`pkg/push/email.go` 直接复用并移除重复的 `sanitizeEmailHeader`。
+   - 在 `pkg/push/push.go` 抽取 `validateHTTPURL` 与 `extractMessageFields`；重构 `pkg/push/lark.go`（`buildLarkRequest`、`buildLarkCard`）与 `pkg/push/telegram.go`（`buildTelegramTexts`），消除 `//nolint:nestif,cyclop` 及重复卡片组装代码，并为响应读取加上 `io.LimitReader` 上限。
+   - 在 `pkg/util/crypto.go` 抽取 `newAESGCM` 消除加解密重复构建；简化 `pkg/util/network.go` 直接使用 `ip4.IsPrivate()`；删除全库无调用方的死代码 `pkg/util/value.go`（`Interface2String`）。
+3. **统一 HTTP 客户端与并发安全性 (`pkg/geoip`)**
+   - 抽取泛型 `fetchGeoJSON[T]` 复用 `httppool.NewClient`、`http.StatusOK` 校验与 `io.LimitReader` 读取限制，消除 `geojs.go`、`ipapi.go`、`ipinfo.go` 重复 HTTP/JSON 样板代码；修复 `InitGeoIP` 直接日志输出 `nextProvider.Name()`。
+4. **补充单元测试与行为断言**
+   - 新增 `pkg/cap/cap_test.go`、`pkg/util/crypto_test.go`、`pkg/push/lark_test.go`，重写 `pkg/push/email_test.go`（本地 mock SMTP 端到端发送与头注入防护验证）及 `pkg/util/network_test.go`（替换仅打日志的 `TestGetIP`）。
+
+### 验证结果
+
+- `go test ./pkg/... ./internal/apps/cap/... ./internal/infra/diskcache/...` 全部通过。
+- `golangci-lint run ./pkg/...` 0 issues；`tools/lint/update_go_license.sh --check` 通过。
+
 ## M04 主库持久化、存储与迁移 (`infra-persistence-storage`)
 
 涉及路径：`internal/infra/persistence`（含 `idgen`、`migrator`）、`internal/infra/diskcache`、`internal/infra/objectstore`

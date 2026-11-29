@@ -104,8 +104,8 @@ func TestSanitizeHeaderValue(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := sanitizeHeaderValue(tt.input); got != tt.want {
-				t.Errorf("sanitizeHeaderValue(%q) = %q, want %q", tt.input, got, tt.want)
+			if got := SanitizeHeaderValue(tt.input); got != tt.want {
+				t.Errorf("SanitizeHeaderValue(%q) = %q, want %q", tt.input, got, tt.want)
 			}
 		})
 	}

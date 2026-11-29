@@ -30,9 +30,9 @@ type Config struct {
 	Password string
 }
 
-// sanitizeHeaderValue removes CR/LF bytes so untrusted values cannot inject
+// SanitizeHeaderValue removes CR/LF bytes so untrusted values cannot inject
 // additional email headers (email header injection).
-func sanitizeHeaderValue(v string) string {
+func SanitizeHeaderValue(v string) string {
 	v = strings.ReplaceAll(v, "\r", "")
 	v = strings.ReplaceAll(v, "\n", "")
 	return v
@@ -49,9 +49,9 @@ func SendMailHTML(ctx context.Context, cfg Config, to string, subject, body stri
 
 	// Header & MIME settings for HTML email
 	header := make(map[string]string)
-	header["From"] = sanitizeHeaderValue(cfg.Username)
-	header["To"] = sanitizeHeaderValue(to)
-	header["Subject"] = sanitizeHeaderValue(subject)
+	header["From"] = SanitizeHeaderValue(cfg.Username)
+	header["To"] = SanitizeHeaderValue(to)
+	header["Subject"] = SanitizeHeaderValue(subject)
 	header["MIME-Version"] = "1.0"
 	header["Content-Type"] = "text/html; charset=UTF-8"
 
@@ -221,9 +221,9 @@ func SendMailWithLog(ctx context.Context, cfg Config, to string, subject, body s
 
 	// Header & MIME settings for HTML email
 	header := make(map[string]string)
-	header["From"] = sanitizeHeaderValue(cfg.Username)
-	header["To"] = sanitizeHeaderValue(to)
-	header["Subject"] = sanitizeHeaderValue(subject)
+	header["From"] = SanitizeHeaderValue(cfg.Username)
+	header["To"] = SanitizeHeaderValue(to)
+	header["Subject"] = SanitizeHeaderValue(subject)
 	header["MIME-Version"] = "1.0"
 	header["Content-Type"] = "text/html; charset=UTF-8"
 

@@ -4,37 +4,31 @@
 package geoip
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
-	"time"
+
+	"github.com/Rain-kl/Wavelet/pkg/httppool"
 )
 
 // GeoJSService resolves geographic information using the geojs.io service.
 type GeoJSService struct {
-	Client *http.Client
+	Client  *http.Client
+	BaseURL string
 }
 
-// geoJSResponse 定义了 geojs.io 服务返回的 JSON 响应的结构。
-// 我们只定义我们需要的字段。
 type geoJSResponse struct {
 	Country     string  `json:"country"`
 	CountryCode string  `json:"country_code"`
 	Latitude    float64 `json:"latitude,string"`
 	Longitude   float64 `json:"longitude,string"`
-	// 可以根据需要添加其他字段，例如:
-	// City    string `json:"city"`
-	// Region  string `json:"region"`
 }
 
 // NewGeoJSService 创建并返回一个 GeoJSService 的新实例。
 func NewGeoJSService() (*GeoJSService, error) {
 	return &GeoJSService{
-		Client: &http.Client{
-			Timeout: 5 * time.Second, // 设置一个合理的超时时间
-		},
+		Client:  httppool.NewClient(defaultWebGeoTimeout),
+		BaseURL: "https://get.geojs.io",
 	}, nil
 }
 
@@ -45,30 +39,16 @@ func (s *GeoJSService) Name() string {
 
 // GetGeoInfo 使用 geojs.io 服务检索给定 IP 地址的地理位置信息。
 func (s *GeoJSService) GetGeoInfo(ip net.IP) (*GeoInfo, error) {
-	// GeoJS 的 API 端点
-	apiURL := fmt.Sprintf("https://get.geojs.io/v1/ip/geo/%s.json", ip.String())
+	base := s.BaseURL
+	if base == "" {
+		base = "https://get.geojs.io"
+	}
+	apiURL := fmt.Sprintf("%s/v1/ip/geo/%s.json", base, ip.String())
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, apiURL, nil)
+	apiResp, err := fetchGeoJSON[geoJSResponse](s.Client, s.Name(), apiURL)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create request for geojs.io: %w", err)
+		return nil, err
 	}
-	resp, err := s.Client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get geo info from geojs.io: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	// 检查响应状态码
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("geojs.io returned non-200 status code: %d", resp.StatusCode)
-	}
-
-	var apiResp geoJSResponse
-	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
-		return nil, fmt.Errorf("failed to decode geojs.io response: %w", err)
-	}
-
-	// 检查国家代码是否为空，因为 geojs 对无效/私有IP可能返回200 OK但内容为空
 	if apiResp.CountryCode == "" {
 		return nil, fmt.Errorf("geojs.io returned empty geo info for ip: %s", ip.String())
 	}

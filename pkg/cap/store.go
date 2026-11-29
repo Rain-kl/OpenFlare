@@ -33,19 +33,32 @@ type memoryItem struct {
 
 // MemoryStore is a thread-safe in-memory implementation of Store
 type MemoryStore struct {
-	items map[string]memoryItem
-	mu    sync.Mutex // unified write-lock; promotes to exclusive for all ops
+	items    map[string]memoryItem
+	mu       sync.Mutex // unified write-lock; promotes to exclusive for all ops
+	stopCh   chan struct{}
+	stopOnce sync.Once
 }
 
 // NewMemoryStore creates and initializes a new MemoryStore
 func NewMemoryStore(cleanupInterval time.Duration) *MemoryStore {
 	store := &MemoryStore{
-		items: make(map[string]memoryItem),
+		items:  make(map[string]memoryItem),
+		stopCh: make(chan struct{}),
 	}
 	if cleanupInterval > 0 {
 		go store.startCleanupLoop(cleanupInterval)
 	}
 	return store
+}
+
+// Close stops the background expiration cleanup goroutine.
+func (s *MemoryStore) Close() {
+	if s.stopCh == nil {
+		return
+	}
+	s.stopOnce.Do(func() {
+		close(s.stopCh)
+	})
 }
 
 // Get 从 MemoryStore 获取指定 key 的值
@@ -120,8 +133,14 @@ func (s *MemoryStore) GetAndDelete(_ context.Context, key string) (string, bool,
 
 func (s *MemoryStore) startCleanupLoop(interval time.Duration) {
 	ticker := time.NewTicker(interval)
-	for range ticker.C {
-		s.cleanupExpired()
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.stopCh:
+			return
+		case <-ticker.C:
+			s.cleanupExpired()
+		}
 	}
 }
 
