@@ -4,33 +4,12 @@
 package upload
 
 import (
-	"errors"
 	"net/http"
-	"strconv"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/oauth"
-	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
-
 	"github.com/gin-gonic/gin"
 )
-
-type listFilesRequest struct {
-	Page      int    `form:"page"`
-	PageSize  int    `form:"page_size"`
-	Keyword   string `form:"keyword"`
-	Type      string `form:"type"`
-	Extension string `form:"extension"`
-	UserID    uint64 `form:"user_id"`
-}
-
-type listFilesResponse struct {
-	Total    int64          `json:"total"`
-	Page     int            `json:"page"`
-	PageSize int            `json:"page_size"`
-	Items    []model.Upload `json:"items"`
-}
 
 // ListFiles 获取系统上传的文件列表
 // @Summary 获取文件列表
@@ -45,43 +24,24 @@ type listFilesResponse struct {
 // @Param user_id query uint64 false "上传用户 ID"
 // @Security SessionCookie
 // @Success 200 {object} response.Any{data=listFilesResponse} "查询成功"
+// @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 403 {object} response.Any "无管理员权限"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/admin/uploads [get]
 func ListFiles(c *gin.Context) {
-	ctx := c.Request.Context()
-
 	var req listFilesRequest
 	if err := c.ShouldBindQuery(&req); err != nil {
-		response.AbortBadRequest(c, ErrInvalidParams)
+		response.AbortBadRequest(c, errInvalidParams)
 		return
 	}
-	if req.Page <= 0 {
-		req.Page = 1
-	}
-	if req.PageSize <= 0 || req.PageSize > 100 {
-		req.PageSize = 20
-	}
 
-	total, items, err := listUploadFiles(ctx, repository.UploadListFilter{
-		UserID:    req.UserID,
-		Keyword:   req.Keyword,
-		Type:      req.Type,
-		Extension: req.Extension,
-		Page:      req.Page,
-		PageSize:  req.PageSize,
-	})
+	res, err := listUploadFiles(c.Request.Context(), req)
 	if err != nil {
-		response.AbortBadRequest(c, ErrQueryFileListFailed)
+		abortUploadError(c, err)
 		return
 	}
-
-	c.JSON(http.StatusOK, response.OK(listFilesResponse{
-		Total:    total,
-		Page:     req.Page,
-		PageSize: req.PageSize,
-		Items:    items,
-	}))
+	c.JSON(http.StatusOK, response.OK(res))
 }
 
 // DeleteFile 软删除文件记录
@@ -92,33 +52,20 @@ func ListFiles(c *gin.Context) {
 // @Param id path string true "文件 ID"
 // @Security SessionCookie
 // @Success 200 {object} response.Any "删除成功"
+// @Failure 400 {object} response.Any "参数错误"
 // @Failure 403 {object} response.Any "无权操作"
 // @Failure 404 {object} response.Any "文件不存在"
 // @Failure 409 {object} response.Any "系统保留类型或存储只读"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/admin/uploads/{id} [delete]
 func DeleteFile(c *gin.Context) {
-	ctx := c.Request.Context()
-	if ReadOnly(ctx) {
-		response.AbortConflict(c, ErrStorageReadOnly)
+	uploadID, ok := httpx.PositiveUint64Param(c, "id", errInvalidFileID)
+	if !ok {
 		return
 	}
 
-	uploadID, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		response.AbortBadRequest(c, ErrInvalidFileID)
-		return
-	}
-
-	if _, err := softDeleteUpload(ctx, uploadID); err != nil {
-		if errors.Is(err, ErrReservedUploadType) {
-			response.AbortConflict(c, errReservedUploadTypeMsg)
-			return
-		}
-		if isRecordNotFound(err) {
-			response.AbortNotFound(c, "File record was not found")
-			return
-		}
-		response.AbortBadRequest(c, ErrDeleteFileFailed)
+	if err := deleteUpload(c.Request.Context(), uploadID); err != nil {
+		abortUploadError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, response.OKNil())
@@ -138,25 +85,30 @@ func DeleteFile(c *gin.Context) {
 func GetDistinctUploadTypes(c *gin.Context) {
 	types, err := listDistinctUploadTypes(c.Request.Context())
 	if err != nil {
-		response.AbortInternal(c, err.Error())
+		abortUploadError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(types))
 }
 
-type listMyFilesRequest struct {
-	Page      int    `form:"page"`
-	PageSize  int    `form:"page_size"`
-	Keyword   string `form:"keyword"`
-	Type      string `form:"type"`
-	Extension string `form:"extension"`
-}
-
-type listMyFilesResponse struct {
-	Total    int64          `json:"total"`
-	Page     int            `json:"page"`
-	PageSize int            `json:"page_size"`
-	Items    []model.Upload `json:"items"`
+// GetFileStats 获取系统上传的文件统计数据
+// @Summary 获取文件统计数据
+// @Description 返回系统级的总文件数、占用大小、最近 7 天新增趋势、文件类型/格式分布等数据
+// @Tags admin
+// @Produce json
+// @Security SessionCookie
+// @Success 200 {object} response.Any{data=fileStatsResponse} "获取成功"
+// @Failure 401 {object} response.Any "未登录"
+// @Failure 403 {object} response.Any "无管理员权限"
+// @Failure 500 {object} response.Any "内部错误"
+// @Router /api/v1/admin/uploads/stats [get]
+func GetFileStats(c *gin.Context) {
+	res, err := loadUploadStatsSummary(c.Request.Context())
+	if err != nil {
+		abortUploadError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, response.OK(res))
 }
 
 // ListMyFiles 获取当前用户上传的文件列表
@@ -170,43 +122,30 @@ type listMyFilesResponse struct {
 // @Param type query string false "业务分类过滤"
 // @Param extension query string false "扩展名过滤"
 // @Security SessionCookie
-// @Success 200 {object} response.Any{data=listMyFilesResponse} "查询成功"
+// @Success 200 {object} response.Any{data=listFilesResponse} "查询成功"
+// @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/upload/my [get]
 func ListMyFiles(c *gin.Context) {
-	currUser, _ := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
-	ctx := c.Request.Context()
+	currUser, ok := requireCurrentUser(c)
+	if !ok {
+		return
+	}
 
-	var req listMyFilesRequest
+	var req listFilesRequest
 	if err := c.ShouldBindQuery(&req); err != nil {
-		response.AbortBadRequest(c, ErrInvalidParams)
+		response.AbortBadRequest(c, errInvalidParams)
 		return
 	}
-	if req.Page <= 0 {
-		req.Page = 1
-	}
-	if req.PageSize <= 0 || req.PageSize > 100 {
-		req.PageSize = 20
-	}
+	req.UserID = currUser.ID
 
-	total, items, err := listMyUploadFiles(ctx, currUser.ID, repository.UploadListFilter{
-		Keyword:   req.Keyword,
-		Type:      req.Type,
-		Extension: req.Extension,
-		Page:      req.Page,
-		PageSize:  req.PageSize,
-	})
+	res, err := listUploadFiles(c.Request.Context(), req)
 	if err != nil {
-		response.AbortBadRequest(c, ErrQueryFileListFailed)
+		abortUploadError(c, err)
 		return
 	}
-
-	c.JSON(http.StatusOK, response.OK(listMyFilesResponse{
-		Total:    total,
-		Page:     req.Page,
-		PageSize: req.PageSize,
-		Items:    items,
-	}))
+	c.JSON(http.StatusOK, response.OK(res))
 }
 
 // DeleteMyFile 软删除当前用户本人的文件
@@ -217,46 +156,29 @@ func ListMyFiles(c *gin.Context) {
 // @Param id path string true "文件 ID"
 // @Security SessionCookie
 // @Success 200 {object} response.Any "删除成功"
+// @Failure 400 {object} response.Any "参数错误"
+// @Failure 401 {object} response.Any "未登录"
 // @Failure 403 {object} response.Any "无权操作"
 // @Failure 404 {object} response.Any "文件不存在"
 // @Failure 409 {object} response.Any "系统保留类型或存储只读"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/upload/{id} [delete]
 func DeleteMyFile(c *gin.Context) {
-	currUser, _ := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
-	ctx := c.Request.Context()
-	if ReadOnly(ctx) {
-		response.AbortConflict(c, ErrStorageReadOnly)
+	currUser, ok := requireCurrentUser(c)
+	if !ok {
 		return
 	}
 
-	uploadID, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		response.AbortBadRequest(c, ErrInvalidFileID)
+	uploadID, ok := httpx.PositiveUint64Param(c, "id", errInvalidFileID)
+	if !ok {
 		return
 	}
 
-	if _, err := softDeleteOwnedUpload(ctx, currUser.ID, uploadID); err != nil {
-		if errors.Is(err, ErrReservedUploadType) {
-			response.AbortConflict(c, errReservedUploadTypeMsg)
-			return
-		}
-		if isRecordNotFound(err) {
-			response.AbortNotFound(c, "File record was not found")
-			return
-		}
-		if errors.Is(err, ErrIngestForbidden) {
-			response.AbortForbidden(c, "Operation not permitted")
-			return
-		}
-		response.AbortBadRequest(c, ErrDeleteFileFailed)
+	if err := deleteOwnedUpload(c.Request.Context(), currUser.ID, uploadID); err != nil {
+		abortUploadError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, response.OKNil())
-}
-
-type updateMyFileRequest struct {
-	FileName   string `json:"file_name" binding:"max=255"`
-	AccessMode *int   `json:"access_mode" binding:"omitempty,oneof=0 1"`
 }
 
 // UpdateMyFile 更新当前用户本人的文件信息
@@ -269,42 +191,33 @@ type updateMyFileRequest struct {
 // @Param request body updateMyFileRequest true "更新字段"
 // @Security SessionCookie
 // @Success 200 {object} response.Any{data=model.Upload} "更新成功"
+// @Failure 400 {object} response.Any "参数错误"
+// @Failure 401 {object} response.Any "未登录"
 // @Failure 403 {object} response.Any "无权操作"
 // @Failure 404 {object} response.Any "文件不存在"
+// @Failure 409 {object} response.Any "存储只读"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/upload/{id} [put]
 func UpdateMyFile(c *gin.Context) {
-	currUser, _ := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
-	ctx := c.Request.Context()
-	if ReadOnly(ctx) {
-		response.AbortConflict(c, ErrStorageReadOnly)
+	currUser, ok := requireCurrentUser(c)
+	if !ok {
 		return
 	}
 
-	uploadID, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		response.AbortBadRequest(c, ErrInvalidFileID)
+	uploadID, ok := httpx.PositiveUint64Param(c, "id", errInvalidFileID)
+	if !ok {
 		return
 	}
 
 	var req updateMyFileRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, ErrInvalidParams)
+	if !httpx.BindJSON(c, &req) {
 		return
 	}
 
-	upload, err := updateOwnedUpload(ctx, currUser.ID, uploadID, updateMyUploadInput(req))
+	upload, err := updateOwnedUpload(c.Request.Context(), currUser.ID, uploadID, req)
 	if err != nil {
-		if isRecordNotFound(err) {
-			response.AbortNotFound(c, "File record was not found")
-			return
-		}
-		if errors.Is(err, ErrIngestForbidden) {
-			response.AbortForbidden(c, "Operation not permitted")
-			return
-		}
-		response.AbortBadRequest(c, "Failed to update file record")
+		abortUploadError(c, err)
 		return
 	}
-
 	c.JSON(http.StatusOK, response.OK(upload))
 }

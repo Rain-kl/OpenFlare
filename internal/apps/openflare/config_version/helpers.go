@@ -4,109 +4,9 @@
 package config_version
 
 import (
-	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
-
-	"github.com/Rain-kl/Wavelet/internal/repository"
-
-	"github.com/Rain-kl/Wavelet/internal/model"
 )
-
-type customHeaderInput struct {
-	Key   string `json:"key"`
-	Value string `json:"value"`
-}
-
-func decodeStoredUpstreams(raw string, fallbackOriginURL string) ([]string, error) {
-	text := strings.TrimSpace(raw)
-	if text == "" {
-		return normalizeUpstreams(fallbackOriginURL, nil)
-	}
-	var upstreams []string
-	if err := json.Unmarshal([]byte(text), &upstreams); err != nil {
-		return nil, errors.New("upstreams payload is invalid")
-	}
-	return normalizeUpstreams(fallbackOriginURL, upstreams)
-}
-
-func normalizeUpstreams(originURL string, upstreams []string) ([]string, error) {
-	candidates := upstreams
-	if len(candidates) == 0 {
-		candidates = []string{originURL}
-	}
-	normalized := make([]string, 0, len(candidates))
-	seen := make(map[string]struct{}, len(candidates))
-	for _, item := range candidates {
-		value := strings.TrimSpace(item)
-		if value == "" {
-			continue
-		}
-		if _, ok := seen[value]; ok {
-			continue
-		}
-		seen[value] = struct{}{}
-		normalized = append(normalized, value)
-	}
-	if len(normalized) == 0 {
-		return nil, errors.New("upstream is required")
-	}
-	return normalized, nil
-}
-
-func decodeStoredCustomHeaders(raw string) ([]customHeaderInput, error) {
-	text := strings.TrimSpace(raw)
-	if text == "" {
-		return []customHeaderInput{}, nil
-	}
-	var headers []customHeaderInput
-	if err := json.Unmarshal([]byte(text), &headers); err != nil {
-		return nil, errors.New("custom_headers payload is invalid")
-	}
-	return headers, nil
-}
-
-func decodeStoredCacheRules(raw string) ([]string, error) {
-	text := strings.TrimSpace(raw)
-	if text == "" {
-		return []string{}, nil
-	}
-	var rules []string
-	if err := json.Unmarshal([]byte(text), &rules); err != nil {
-		return nil, errors.New("cache_rules payload is invalid")
-	}
-	normalized := make([]string, 0, len(rules))
-	for _, rule := range rules {
-		item := strings.TrimSpace(rule)
-		if item == "" {
-			continue
-		}
-		normalized = append(normalized, item)
-	}
-	return normalized, nil
-}
-
-func normalizeUpstreamType(raw string) string {
-	value := strings.ToLower(strings.TrimSpace(raw))
-	switch value {
-	case "tunnel", "pages":
-		return value
-	default:
-		return "direct"
-	}
-}
-
-func normalizeTunnelTargetProtocol(raw string) string {
-	value := strings.ToLower(strings.TrimSpace(raw))
-	switch value {
-	case "http", "https", "tcp":
-		return value
-	default:
-		return "http"
-	}
-}
 
 func normalizePEM(content string) string {
 	return strings.TrimSpace(content) + "\n"
@@ -129,19 +29,4 @@ func dedupeSupportFiles(files []SupportFile) []SupportFile {
 		result = append(result, file)
 	}
 	return result
-}
-
-func listWAFIPGroupsByIDs(ctx context.Context, ids []uint) ([]*model.OpenFlareWAFIPGroup, error) {
-	if len(ids) == 0 {
-		return []*model.OpenFlareWAFIPGroup{}, nil
-	}
-	groups := make([]*model.OpenFlareWAFIPGroup, 0, len(ids))
-	for _, id := range ids {
-		group, err := repository.GetOpenFlareWAFIPGroupByID(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		groups = append(groups, group)
-	}
-	return groups, nil
 }

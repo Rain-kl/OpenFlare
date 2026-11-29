@@ -506,15 +506,156 @@
 
 ## M13 文件上传与资源统计 (`upload-and-assets`)
 
-涉及路径：`internal/apps/upload`、`internal/apps/upload/uploads`
+涉及路径：`internal/apps/upload`、`internal/repository/upload.go`
+
+### 发现的问题
+
+1. **大量死代码与内部实现泄漏 (Architectural Erosion / Leaky Abstraction)**
+   - **死代码与残留文件**：`utils.go` 中的 `ValidateS3Key`（连同 `MaxS3KeyLength`、`ErrS3Key*`）、`constants.go` 的 `UploadDirPerm`/`UploadFilePerm`、`errs.go` 的 `ErrFileValidationFailed`/`ErrQueryFileCountFailed`、`ingest.go` 的 `FindByHash`、`access.go` 的 `ActiveUploadHash`、`stats_counter.go` 的 `RecordUploadStatsAdd`、`helpers.go` 的单行包装 `uploadstorageReadOnly` 以及 `internal/repository/upload.go` 中的 `SoftDeleteUpload`/`CreateUpload`/`UploadQuery` 全库无任何调用方。
+   - **过度导出与规范违背**：大量仅包内使用的辅助函数与错误文案被公开导出（`GetUploadRecordByID`、`ServeUpload`、`CheckFileAccessPermission`、`EnsureCompressedImageCache`、`ImageCompressionCacheKey`、`ReadOnly`、`OpenStoredObject`、`LoadMigrationAccessState`、`ResetMigrationAccessCache`、`LatestMigrationExecution`、`ParseMigrationTargetConfig`、`NormalizeMigrationPayload`、`ApplyUploadStats*`、`GetFileCategory`、`Categories`、`IsImageExtension` 等）；`errs.go` 使用 28 个导出 PascalCase `Err*` 常量违背 camelCase 错误常量规范，并混用错误文案、格式化模板与 sentinel 错误。
+   - **微小文件碎片化**：`object.go`（26 行）、`storage_ops.go`（31 行）、`access.go`（51 行）、`media.go`（34 行）、`category.go`（47 行）、`utils.go`（73 行）、`migration.go`（81 行）、`helpers.go`（204 行）拆得过碎且职责重叠（如图片类型判断在 `category.go`、`file_server.go`、`routers.go` 重复 3 次）。
+
+2. **Handler 过重、DTO 错位与错误边界失范 (Shotgun Surgery / Architectural Erosion)**
+   - **`routers.go`**：`UploadFile` 直接在 Handler 中承担文件读取、SHA-256 计算、MIME 探测、图片内容校验、保留类型拦截、`access_mode`/`metadata` 解析和 `Ingest` 调用，且使用脆弱的 `err.Error() == ErrUnsupportedFormat` / `ErrSaveFileFailed` 字符串比较；`DownloadFile` 与 `BatchDownloadFiles` 在 Handler 中解析 ID、检查权限、处理 ZIP 条目名冲突与流式写出。所有 `currUser` 提取均未判空（缺失鉴权中间件时直接 panic）；DB/存储失败未打 `logger` 日志且误返回 `400 BadRequest`（与 Swagger `@Failure 500` 矛盾）。
+   - **`file_management.go` 与 `stats.go`**：`GetDistinctUploadTypes` 与 `GetFileStats` 直接向客户端暴露底层 `err.Error()`（`GetFileStats` 还将 DB 错误误映射为 400）；`ListFiles`/`ListMyFiles` 与 `DeleteFile`/`DeleteMyFile` 重复分页归一化、`ReadOnly` 前置检查、手写 `strconv.ParseUint`（未拦截 `id == 0`）与错误映射；`stats.go` 将 70 行聚合与趋势填零逻辑直接写在 Gin Handler 中；`file_management.go` 与 `routers.go` 保留请求/响应 DTO 而 `logics.go` 仅充当单行透传包装器。
+   - **`file_server.go`**：`ServeFileByID` 强耦合 `*gin.Context` 完成 ID 解析、权限校验和日志缺失的 500/404 处理；`ServeUpload` 使用冗余 `switch category` + `fallthrough` + 相同 `default` 分支；`EnsureCompressedImageCache` 硬编码依赖 `diskcache.GetGlobalCache()`，导致测试无法隔离缓存目录。
+
+3. **缓存失效缺失、双份 TTLCache 重复与事务/并发缺陷 (Change Coupling / Accidental Complexity)**
+   - **更新元数据未失效缓存 (`logics.go`)**：`updateOwnedUpload` 更新 `file_name` 或 `access_mode` 后未调用 `InvalidateUploadMetaCache`，导致将文件从公开改为私有（或改名）后 `/f/:id` 与下载接口继续读取 RAM/Redis 中的旧权限与旧文件名。
+   - **迁移缺失文件清理事务分裂且漏失缓存失效 (`storage_migration.go` + `repository/upload.go`)**：`markMissingMigrationObjectDeleted` 在一个事务标记删除后，循环在独立事务中调用 `RecordUploadStatsRemove`（而非同事务 `RemoveLockedTx`），且完全遗漏 `InvalidateUploadMetaCache`；`UpdateActiveUploadsFilePath` 更新路径后也未失效缓存。
+   - **TTLCache 重复与惰性 Redis `sync.Once` 陷阱 (`access_cache.go` + `access_state.go`)**：两者重复实现相同的 `sync.RWMutex` + `valid` + `checkedAt` + `AccessCacheTTL` 缓存逻辑；`ensureAccessCacheListener` 在 `db.Redis == nil` 时仍会消费 `accessCacheOnce`，导致 Redis 晚就绪或测试场景下订阅永不启动，且缺少 `StopAccessCacheListener` 关闭后台协程；`meta_cache.go`、`access_cache.go` 与 `helpers.go` 多处对 Redis Set/Del/Publish 及清理删除失败使用 `_ = ...` 静默丢错而无日志。
+
+4. **测试目录污染与弱/缺失用例 (Test Audit)**
+   - `file_server_test.go`（`TestImageCompression`）与 `tasks_test.go`（`TestWarmImageCacheHandlerExecute`）直接调用 `diskcache.GetGlobalCache()`，运行测试会在源码目录 `internal/apps/upload/uploads/diskcache` 下生成临时文件（违反 `t.TempDir()` 硬性约束）。
+   - `tasks_test.go` 含仅校验接口实现和空库文案的弱测试；`access_cache_test.go` 直接篡改包内锁字段且 `TestLoadMigrationAccessStateCachesResult` 未真实验证缓存失效/只读态切换；缺少 `UploadFile`、`DownloadFile`、`BatchDownloadFiles`、`DeleteFile`、`UpdateMyFile` 边界/500 脱敏/缓存失效以及 `ServeFileByID` 私有文件权限/304/无效 ID 等核心行为测试。
+
+### 修复与治理措施
+
+1. **清理死代码、合并碎片文件并收拢导出面 (`internal/apps/upload`、`internal/repository/upload.go`)**
+   - 删除全库无调用方的死代码与残留实现：`ValidateS3Key`（`utils.go`）、`MaxS3KeyLength`/`UploadDirPerm`/`UploadFilePerm`、`ErrS3Key*`/`ErrFileValidationFailed`/`ErrQueryFileCountFailed`、`FindByHash`、`ActiveUploadHash`、`RecordUploadStatsAdd`、`uploadstorageReadOnly` 以及 `internal/repository/upload.go` 中违反防线的 `SoftDeleteUpload`/`CreateUpload`/`UploadQuery`。
+   - 合并 7 个碎片文件消除职责重叠：`object.go` 合并至 `types.go`、`storage_ops.go` 合并至 `access.go`、`utils.go` 与 `category.go` 合并至 `media.go`（统一 `isImageFile` 判别逻辑）、`helpers.go` 合并至 `ingest.go`（抽出 `buildUploadRecord` 消除新建与去重记录拼装重复）、`access_state.go` 合并至 `access_cache.go`、`migration.go` 合并至 `storage_migration.go`；将仅包内使用的辅助函数、DTO 与错误文案常量（保留 `ErrUnsupportedFormat`、`ErrIngestForbidden`、`ErrReservedUploadType`、`ErrIngestStorageReadOnly` 契约）收拢为未导出符号。
+
+2. **重构 Handler / Logic / Error 分层边界 (`errs.go`、`logics.go`、`routers.go`、`file_management.go`、`stats.go`、`file_server.go`)**
+   - 新增结构化 `apiError` 与 `abortUploadError`（`errs.go`），将上传流处理与校验（`processMultipartUpload`）、下载准备（`resolveUploadForServe` / `resolveDownloadFileName`）、批量 ZIP 条目编排（`prepareBatchDownloadEntries` / `resolveUniqueArchiveEntryName`）、文件分页筛选/更新/删除、`listDistinctUploadTypes` 及统计聚合（`loadUploadStatsSummary` / `aggregateUploadStats`）完整沉入 `logics.go` 与 `stats.go`（纯 `context.Context` 接口，权限判定通过延迟 `resolveViewer` 回调隔离 `*gin.Context` 并保留公开白名单零查询快路径）。
+   - Handler 层复用 `httpx.PositiveUint64Param`、`httpx.BindJSON` 与 `requireCurrentUser` 空用户防护，消除 `err.Error() == ...` 脆弱字符串比对、RAW SQL 错误暴露（`GetDistinctUploadTypes`、`GetFileStats`）与 DB 失败误映射为 400 问题，并同步补全 Swagger 注解；简化 `serveUpload` 移除冗余 `switch category` + `fallthrough` 分支，为 `getImageDiskCache` 增加可注入测试入口并补齐存储对象打开与 ZIP 流关闭日志。
+
+3. **修复缓存失效漏失、合并双份 TTLCache 并保证迁移删除原子性 (`access_cache.go`、`meta_cache.go`、`remove.go`、`storage_migration.go`)**
+   - 修复 `updateOwnedUpload` 更新 `file_name` 或 `access_mode` 后遗漏 `InvalidateUploadMetaCache` 导致的权限/文件名脏读缺陷，并将 `readOnly` 只读维护检查统一收拢至 `remove` 与 `updateOwnedUpload` 域边界内部。
+   - 修复 `storage_migration.go` 中 `markMissingMigrationObjectDeleted` 分裂事务扣减统计且漏清缓存的缺陷：在 `repository.upload.go` 新增 `ListActiveUploadsByFilePathForUpdateTx` 并让 `UpdateActiveUploadsFilePath` 返回变更 ID 列表，使缺失文件清理在单事务内通过 `RemoveLockedTx` 原子扣减统计并联动 `InvalidateUploadMetaCache`，迁移重命名路径后同步失效元数据缓存；提炼 `acquireMigrationLock` 与 `verifyMigratedObjectHash` 降低 `MigrationHandler` 复杂度。
+   - 在 `access_cache.go` 抽出泛型 `ttlSnapshotCache[T]` 合并白名单与迁移态两套重复缓存；修复 `ensureAccessCacheListener` 在 `db.Redis == nil` 时提前消耗 `sync.Once` 的缺陷并补充 `StopAccessCacheListener()` 安全停机；为 `meta_cache.go`、`access_cache.go` 与 `ingest.go` 的 Redis/清理错误补充 `logger.WarnF` 可观测日志。
+
+4. **测试治理**
+   - 将 `file_server_test.go`（`TestImageCompression`）与 `tasks_test.go`（`TestWarmImageCacheHandlerExecute`）的磁盘缓存切换为 `diskcache.New(t.TempDir())`，彻底清除源码树 `internal/apps/upload/uploads` 目录污染；清理 `tasks_test.go` 中仅测接口实现与空库文案的弱测试，在 `meta_cache_test.go` 注册 `StopAccessCacheListener()` 清理。
+   - 新增/强化测试覆盖：惰性挂接 Redis 后的 Pub/Sub 访问缓存失效与活动迁移任务只读态校验（`access_cache_test.go`）、更新 `access_mode` 即时失效 `/f/:id` 权限缓存与私有文件权限/304/404/非法 ID（`file_server_test.go`）、缺失源文件迁移原子删库+清统计+失效缓存（`storage_migration_task_test.go`）、`GetDistinctUploadTypes`/`GetFileStats` DB 异常 500 脱敏（`file_management_test.go`）以及 `UploadFile`/批量下载/只读 409/0 ID 拦截边界（`routers_test.go`）。
+
+### 验证结果
+
+- `go test -count=1 -race ./internal/apps/upload/... ./internal/apps/openflare/pages/... ./internal/apps/admin/system_config/... ./internal/apps/admin/task/... ./internal/repository/... ./internal/platform/bootstrap/... ./tests/integration/...` 全部通过（且校验 `internal/apps/upload/uploads` 未再生成）。
+- `golangci-lint run ./internal/apps/upload/... ./internal/repository/...` 0 issues。
+- `make swagger`（同步更新 `api/swagger`）、`go build -o /dev/null ./cmd/server` 与 `tools/lint/update_go_license.sh --check` 通过。
 
 ## M14 站点、路由、源站与边缘配置编译 (`zone-routing-and-edgeconfig`)
 
 涉及路径：`internal/apps/openflare/zone`、`origin`、`proxy_route`、`performance`、`pow`、`option`、`config_version`、`internal/openflare/{edgeconfig,performance,routeidentity}`
 
+### 发现的问题
+
+1. **HTTP 错误映射与日志边界失真（Leaky Abstraction / Silent DB Errors）**
+   - `zone/routers.go` `abort` 仅识别 `gorm.ErrRecordNotFound`（404）与 `errDomainExists` 字符串（409），其余数据库或校验错误统一走 `AbortBadRequest(c, err.Error())` 且未记录日志；同时 `zone/logics.go` 中 `Update`/`UpdateDomain` 使用 `errors.New(...)` 而非已导出的 `ErrInvalidZoneRoot`、`ErrDomainExists`、`ErrDomainOutsideZone`、`ErrCertificateNotFound` 哨兵错误。
+   - `origin/routers.go` 与 `proxy_route/routers.go` 仅调用 `httpx.AbortNotFoundIfMissing`，导致冲突错误（409）与底层 DB 错误（500）被全部映射为 400 并直接把原始驱动错误返回给客户端。
+   - `proxy_route/direct_site.go` 的 `CreateDirectSite` 通过 `switch err.Error()` 匹配文本区分 `ErrSiteConflict`、`gorm.ErrRecordNotFound` 与 `ErrInvalidDirectSite`，脆弱且受文案变动影响。
+   - `option/routers.go` 全量走 `httpx.AbortBadRequestOnError`，未区分用户输入校验失败（400）与配置库/加密/同步失败（500 + `logger.ErrorF`）；`option/logics.go` 中 `getStatus` 静默丢弃 4 个配置查询错误（`_ =`），`validate.go` 中 `validateOptionWithState` 丢弃已存密钥读取错误，且 `errOptionInitFailed` 为死常量。
+
+2. **跨模块逻辑重复与表检查泄漏（Duplication & Leaky Abstraction）**
+   - `origin/helpers.go` 与 `proxy_route/helpers.go` 各自重复实现一套源站地址规范化、校验、`JoinHostPort` 与唯一约束检测逻辑；两者完全属于共享领域包 `internal/openflare/routeidentity`。
+   - `proxy_route/helpers.go` 与 `config_version/helpers.go` 各自重复实现 upstream/tunnel/cache/custom_headers 的解析与规范化逻辑；`config_version/snapshot.go` 重复定义了与 `edgeconfig` 完全一致的 `WAFIPGroup`、`WAFBinding`、`WAFWhitelistEntry` 结构体。
+   - `origin/logics.go` 在应用层主动调用 `repository.HasProxyRoutesTable(ctx)`（而 `repository/openflare_origin.go` 内部已做表存在性兜底）；`proxy_route/helpers.go` 包含 `lookupTLSCertificateByID` / `lookupTunnelByID` / `lookupPagesProjectByID` 三枚单行包装与冗余 `normalizeCachePolicy` 分支。
+
+3. **逻辑缺陷、全表扫描与 N+1 查询（Correctness & Performance）**
+   - `proxy_route/logics.go` 的 `notifyAffectedTunnels` 在循环内先于 `prevID == nextID` 去重判断调用 `IncrementTunnelConfigRevision` 与 `websocket.NotifyTunnelChanged`，导致修改同隧道路由时重复递增版本号并发送两次变更通知，且静默忽略 `IncrementTunnelConfigRevision` 错误。
+   - `proxy_route/helpers.go` 的 `validateProxyRouteSiteNameUniqueness` 拉取 `repository.ListProxyRoutes(ctx)` 全表在内存遍历判重，而非下沉到 repository 索引条件查询；`populateProxyRouteFields` 接收 13 个位置参数；`errs.go` 中 `errProxyRouteDomainExists` 为未使用死常量。
+   - `config_version/snapshot.go` 的 `listWAFIPGroupsByIDs` 在循环中逐个调用 `GetOpenFlareWAFIPGroupByID` 形成 N+1 查询，而 `repository` 已存在批量方法 `ListOpenFlareWAFIPGroupsByIDs`。
+   - `performance/routers.go` 的 `DeleteHandler` 直接绕过 `logics.go` 调用 `repository.DeletePerformancePolicy` 与 `websocket.NotifyAgentConfigChanged`，且手写 `parsePolicyID` 重复了 `httpx.IDParam`。
+   - `option/logics.go` 中 `syncUptimeKuma` 为多余单行包装，`validateUptimeKumaRetry` 与 `validateNonNegativeIntegerOption` 逻辑重复。
+
+4. **测试覆盖缺口**
+   - 缺少针对 `zone`/`origin`/`proxy_route`/`option`/`performance` HTTP Handler 错误边界（400/404/409/500 DB 故障脱敏）的测试、`notifyAffectedTunnels` 同隧道去重测试，以及 `origin/logics_test.go` 未完整验证 `ProxyRoute` 引用删除冲突场景。
+
+### 修复与治理措施
+
+1. **统一共享领域原语与仓储约束工具 (`routeidentity`、`edgeconfig`、`repository`)**
+   - 在 `internal/openflare/routeidentity/origin.go` 新增 `NormalizeOriginAddress`、`ValidateOriginAddress`、`JoinOriginHostPort` 与哨兵错误 `ErrOriginAddressRequired`/`ErrOriginAddressInvalid`，收敛 `origin` 与 `proxy_route` 两套重复的源站地址校验/格式化实现。
+   - 在 `internal/openflare/edgeconfig/normalize.go` 收拢 `NormalizeUpstreamType`、`NormalizeTunnelTargetProtocol`、`DecodeStoredCacheRules`、`DecodeStoredUpstreams`/`DedupeUpstreams` 与 `DecodeStoredCustomHeaders`，供 `proxy_route` 与 `config_version` 共享；在 `config_version/snapshot.go` 直接复用 `edgeconfig.WAFIPGroup`、`edgeconfig.WAFBinding` 与 `edgeconfig.CustomHeader`，删去重复本地类型定义。
+   - 在 `internal/repository/errs.go` 提供 `IsUniqueConstraintError`（覆盖 `gorm.ErrDuplicatedKey` 与 unique 约束文本），收拢 `zone`、`origin`、`proxy_route` 重复判重；在 `repository/openflare_zone.go` 使 `ListZoneDomainsByIDs` 返回显式哨兵 `ErrZoneDomainNotFound`；在 `repository/openflare_proxy_route.go` 新增 `ExistsProxyRouteBySiteName` 替代应用层全表扫描；在 `repository/openflare_origin.go` 的 `ListProxyRoutesByOriginIDAscTx` 内部兜底表存在性检查，移除 `origin/logics.go` 对 `HasProxyRoutesTable` 的泄漏调用。
+
+2. **重构 HTTP 错误语义与日志边界 (`zone`、`origin`、`proxy_route`、`option`、`performance`)**
+   - 为 `zone`、`origin`、`proxy_route` 与 `option` 补全基于 `apiError`（带 `nil` 包装防护）与哨兵错误的分类体系，准确区分 `400 Bad Request`、`404 Not Found`、`409 Conflict` 与 `500 Internal Server Error`（`logger.ErrorF` 记录实错并返回静态脱敏文案），并同步补全 Swagger `@Failure` 注解与 `make swagger` 文档。
+   - 统一 `zone` 中 `Update`/`UpdateDomain`/`CreateDomain` 复用 `validateZoneRootDomain` 与 `validateZoneDomainInput`，返回导出哨兵 `ErrInvalidZoneRoot`、`ErrDomainExists`、`ErrDomainOutsideZone`、`ErrCertificateNotFound`，保持与 `automation` 错误映射一致。
+   - 重构 `proxy_route/direct_site.go` `CreateDirectSite` 摆脱脆弱的 `err.Error()` 字符串匹配，改为按 `apiError` 状态码分类；清理 `proxy_route/helpers.go` 单行 `lookup*` 包装、`normalizeCachePolicy` 冗余分支、死常量 `errProxyRouteDomainExists`，并改进 `site_settings.go` `validateSettingsTLS` 消除闭包侧通道 `lookupErr`。
+   - 重构 `option/logics.go` 与 `validate.go`：`getStatus` 移除对系统配置读取错误的 `_ =` 静默丢弃（记录 `WarnF` 降级日志），`buildOptionValidationState` 与 `validateUptimeKumaEnabled` 显式上抛非 NotFound 的 DB 故障，合并 `validateUptimeKumaRetry` 到 `validateNonNegativeIntegerOption`，移除死常量 `errOptionInitFailed` 与单行 `syncUptimeKuma` 包装，`lookupGeoIP` 预校验输入映射为 400。
+   - 在 `performance` 中将删除与节点变更通知收敛为 `logics.deletePolicy(ctx, id)`，并将 `routers.go` 手写 `parsePolicyID` 替换为 `httpx.IDParam(c)`。
+
+3. **修复并发去重、全表扫描与 N+1 查询缺陷**
+   - 修复 `proxy_route/logics.go` `notifyAffectedTunnels` 在循环内先于 `prevID == nextID` 判断执行通知导致的同隧道版本双倍自增与双份推送缺陷，补充 `IncrementTunnelConfigRevision` 失败 `WarnF` 日志；引入 `resolvedRouteFields` 结构体收拢 `populateProxyRouteFields` 的 13 个位置参数。
+   - 将 `proxy_route` 站点名唯一性校验从 `ListProxyRoutes` 全表拉取改为 `ExistsProxyRouteBySiteName` 条件计数查询；将 `config_version/snapshot.go` `buildSnapshotWAFIPGroups` 的 `listWAFIPGroupsByIDs` N+1 逐条查询切换为 `repository.ListOpenFlareWAFIPGroupsByIDs` 批量加载。
+
+4. **测试治理与回归补强**
+   - 新增共享契约测试 `routeidentity/origin_test.go` 与 `edgeconfig/normalize_test.go`。
+   - 新增 `zone/routers_test.go`、`origin/routers_test.go`、`proxy_route/routers_test.go`、`performance/routers_test.go` 与 `option/routers_test.go`，覆盖 400/404/409/500 DB 故障脱敏、源站地址变更级联更新关联路由、`notifyAffectedTunnels` 同隧道单次递增去重、`CreateDirectSite` 分类与 DB 异常穿透、Performance 默认策略删除冲突（409）及 Option 受保护配置/Uptime Kuma 密钥/空指针防护回归。
+
+### 验证结果
+
+- `golangci-lint run ./internal/apps/openflare/zone/... ./internal/apps/openflare/origin/... ./internal/apps/openflare/proxy_route/... ./internal/apps/openflare/performance/... ./internal/apps/openflare/pow/... ./internal/apps/openflare/option/... ./internal/apps/openflare/config_version/... ./internal/openflare/... ./internal/repository/...`：0 issues。
+- `go test -count=1 -race ./internal/apps/openflare/zone/... ./internal/apps/openflare/origin/... ./internal/apps/openflare/proxy_route/... ./internal/apps/openflare/performance/... ./internal/apps/openflare/pow/... ./internal/apps/openflare/option/... ./internal/apps/openflare/config_version/... ./internal/openflare/... ./internal/apps/openflare/automation/... ./internal/apps/openflare/agent/... ./internal/apps/openflare/waf/... ./internal/apps/openflare/pages/... ./internal/repository/... ./tests/integration/...`：全部通过。
+- `make swagger`、`go build -o /dev/null ./cmd/server` 与 `tools/lint/update_go_license.sh --check` 全部通过。
+
 ## M15 TLS 证书与 ACME 签发 (`tls-and-acme`)
 
 涉及路径：`internal/apps/openflare/tls`、`internal/apps/openflare/tls/acme`
+
+### 发现的问题
+
+1. **HTTP 错误映射与 Swagger 注解失真 (`tls/routers.go`、`tls/errs.go`)**
+   - 所有证书与 ACME 接口统一调用 `httpx.AbortNotFoundIfMissing`，将名称唯一键冲突（`409`）、状态前置校验冲突（非 ACME/非 upload/applying/被引用删除）与底层 DB/加解密失败（`500`）全部混为 `400` 响应且暴露原始 `err.Error()` 给客户端，同时缺失服务端 `logger.ErrorF` 日志。
+   - `handleDNSAccountError` 将占用删除冲突（`errDNSAccountInUse`、`errDNSAccountUsedByDNS`）同样返回 `400` 而非 `409 Conflict`。
+   - `tls/routers.go` 多处接口 Swagger 注释存在重复的 `// @Failure 404` 行并缺失 `@Failure 409`。
+
+2. **异步签发错误静默丢弃、指针竞争隐患与错误遮蔽 (`tls/logics.go`、`tls/obtain.go`)**
+   - `ApplyCertificate`、`UpdateACMECertificate` 与 `ConvertCertificateToACME` 启动后台 goroutine 时直接 `_ = obtainFn(...)` 静默吞掉错误，且 `ConvertCertificateToACME` 尾部回写失败同样通过 `_ = repository.SaveTLSCertificate(...)` 静默丢弃、无任何日志记录；三处异步触发逻辑与两套唯一约束映射存在重复。
+   - `tls/obtain.go` 第 85–106 行存在 `err := persistAcmeAccountUpdates(...)` 局部变量遮蔽 `acme.ObtainSSL` 返回的 `err`，阅读与维护风险高。
+   - `ApplyCertificate` 与 `UpdateACMECertificate` 直接将可变 `*model.TLSCertificate` 传入后台 goroutine 并行修改，依赖调用次序快照防竞争，应在投递后台执行时显式拷贝独立实例。
+
+3. **跨层重复与历史死代码 (`tls/helpers.go`、`repository/openflare_tls.go`、`model/openflare_tls.go`)**
+   - `tls/helpers.go` 的 `isUniqueConstraintError` 与仓储公共函数 `repository.IsUniqueConstraintError` 重复。
+   - `repository/openflare_tls.go` 中的 `HasTLSProxyRoutesTable`、`ListTLSProxyRouteRefs` 与 `model.TLSProxyRouteRef` 为旧迁移遗留死代码，全库已无任何引用。
+
+4. **测试覆盖缺口**
+   - 缺少针对 `tls` 与 `dns-accounts` HTTP Handler 错误边界（导入缺文件 400、名称冲突 409、引用/占用冲突 409、DB/加密异常 500 脱敏）、异步回调错误/成功路径，以及 `obtainCertificate` 账号回写 + 签发失败状态落库与 `err` 非遮蔽行为的直接单元测试。
+
+### 修复与治理措施
+
+1. **统一 TLS 与 DNS 账号 HTTP 错误语义与日志边界 (`tls/errs.go`、`tls/routers.go`、`tls/logics.go`)**
+   - 在 `tls/errs.go` 引入 `apiError`（带 `nil` 防护）、`badRequestError`、`badRequestWrap`、`conflictError` 与统一收口函数 `abortTLSError(c, err, notFoundMsg, fallbackMsg)`，复用给 `handleLogicError` 与 `handleDNSAccountError`。
+   - 准确区分参数/PEM 校验错误（`400 Bad Request`）、资源不存在（`404 Not Found`）、唯一名称/引用/状态前置冲突（`409 Conflict`，覆盖名称冲突、证书被域名引用、非 ACME/非 upload/applying 状态操作以及 DNS 账号被证书或指向记录占用），并对数据库/加解密/IO 异常通过 `logger.ErrorF` 记一次实错后返回静态脱敏 `500` 文案。
+   - 清理 `tls/routers.go` 中多处重复的 `@Failure 404` 注解并补全 `@Failure 409`，运行 `make swagger` 同步更新 `api/swagger/`。
+
+2. **修复异步 ACME 签发吞错、指针共享竞争与错误遮蔽 (`tls/logics.go`、`tls/obtain.go`、`tls/obtain_helpers.go`)**
+   - 在 `tls/logics.go` 提炼 `startAsyncCertificateObtain`（与唯一约束映射辅助 `mapCertSaveError`）：进入后台 goroutine 前对 `*model.TLSCertificate` 执行浅拷贝隔离返回快照与异步写入，通过 `logger.WarnF` 记录异步 `obtainFn` 与 `ConvertCertificateToACME` 尾部回写错误，消除三处 `_ = obtainFn(...)` 与 `_ = repository.SaveTLSCertificate(...)` 静默吞错。
+   - 修复 `tls/obtain.go` `obtainCertificate` 中 `if err := persistAcmeAccountUpdates(...)` 对 `acme.ObtainSSL` 返回错误的遮蔽隐患，显式拆分为 `obtainErr` 与 `persistErr`。
+   - 优化 `tls/obtain_helpers.go` `resolveAcmeAccount`：当 `cert.AcmeAccountID == 0` 时直接走默认账号，当 `cert.AcmeAccountID != 0` 时仅在 `gorm.ErrRecordNotFound` 下回退默认账号，防止底层 DB 故障静默切换账号。
+
+3. **清除跨层重复与历史死代码 (`tls/helpers.go`、`model/openflare_tls.go`、`repository/openflare_tls.go`)**
+   - 移除 `tls/helpers.go` 重复的 `isUniqueConstraintError`，统一复用 `repository.IsUniqueConstraintError`；`parseLeafCertificate` 返回 `badRequestError`/`badRequestWrap`。
+   - 清理全仓无引用的遗留结构体与查询函数 `model.TLSProxyRouteRef`、`repository.HasTLSProxyRoutesTable` 及 `repository.ListTLSProxyRouteRefs`。
+
+4. **测试治理**
+   - 新增 `internal/apps/openflare/tls/routers_test.go`，覆盖导入缺文件/PEM 校验 `400`、名称冲突/引用冲突/非 ACME 与非 upload 状态 `409`、未找到 `404`、关闭 DB 后证书与 DNS 账号端点的 `500` 脱敏、`ConvertCertificateToACME` 异步成功转正回写，以及 `persistAcmeAccountUpdates` 账号持久化边界。
+
+### 验证结果
+
+- `golangci-lint run ./internal/apps/openflare/tls/... ./internal/model/... ./internal/repository/...`：0 issues。
+- `go test -count=1 -race ./internal/apps/openflare/tls/... ./internal/apps/openflare/tasks/... ./internal/apps/openflare/config_version/... ./internal/apps/openflare/automation/... ./internal/repository/... ./internal/repository/logstore/... ./tests/integration/...`、`go test -count=1 ./internal/apps/openflare/node/...` 与 `go test -count=1 -race -run TestQuarantine ./internal/apps/openflare/node/...` 全部通过（注：`node` 包下 `TestNodePageIndexes` 因 20,000 行 SQLite 压测在 `-race` 下超时未跑完，已用无 `-race` 全量运行 `node` 及 `-race` 运行关联 TLS 轮换的 `TestQuarantine` 验证）。
+- `make swagger`、`go build -o /dev/null ./cmd/server`、`tools/lint/update_go_license.sh --check` 与 `go run ./tools/codegen/generate-automation-catalog -check` 全部通过。
 
 ## M16 WAF 规则编排与攻击防护 (`waf-and-security`)
 

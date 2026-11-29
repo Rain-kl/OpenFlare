@@ -8,13 +8,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"gorm.io/gorm"
+)
+
+const (
+	urlPortBitSize = 16
+	urlPortBase    = 10
 )
 
 // Errors from direct site changes that can be presented to operators.
@@ -35,18 +42,25 @@ func CreateDirectSite(ctx context.Context, input Input) (*View, error) {
 	if err == nil {
 		return view, nil
 	}
-	switch err.Error() {
-	case errProxyRouteSiteNameExists, errProxyRouteIdentityExists, errProxyRouteZoneDomainBound:
-		return nil, ErrSiteConflict
-	case errProxyRouteZoneDomainNotFound, errProxyRouteCertNotFound:
-		return nil, gorm.ErrRecordNotFound
-	case errProxyRouteSiteNameEmpty, errProxyRouteZoneDomainsRequired, errProxyRouteZoneDomainDuplicate, errProxyRouteCertRequired:
-		return nil, fmt.Errorf("%w: %s", ErrInvalidDirectSite, err)
+	return nil, mapDirectSiteError(err)
+}
+
+func mapDirectSiteError(err error) error {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return gorm.ErrRecordNotFound
 	}
-	if errors.Is(err, errCertificateCoverage) {
-		return nil, fmt.Errorf("%w: %s", ErrInvalidDirectSite, err)
+	var apiErr *apiError
+	if errors.As(err, &apiErr) {
+		switch apiErr.status {
+		case http.StatusConflict:
+			return ErrSiteConflict
+		case http.StatusNotFound:
+			return gorm.ErrRecordNotFound
+		case http.StatusBadRequest:
+			return fmt.Errorf("%w: %s", ErrInvalidDirectSite, err)
+		}
 	}
-	return nil, err
+	return err
 }
 
 func validateDirectUpstreams(upstreams []string, originHost string) ([]string, error) {
@@ -59,7 +73,7 @@ func validateDirectUpstreams(upstreams []string, originHost string) ([]string, e
 			return nil, fmt.Errorf("%w: upstreams must be HTTP(S) URLs without credentials, query strings or fragments", ErrInvalidDirectSite)
 		}
 		if port := parsed.Port(); port != "" {
-			value, err := strconv.ParseUint(port, 10, 16)
+			value, err := strconv.ParseUint(port, urlPortBase, urlPortBitSize)
 			if err != nil || value == 0 {
 				return nil, fmt.Errorf("%w: an explicit upstream port must be between 1 and 65535", ErrInvalidDirectSite)
 			}
@@ -96,7 +110,7 @@ func SetDirectUpstreams(ctx context.Context, id uint, upstreams []string, origin
 		if err != nil {
 			return err
 		}
-		if normalizeUpstreamType(route.UpstreamType) != "direct" {
+		if edgeconfig.NormalizeUpstreamType(route.UpstreamType) != edgeconfig.UpstreamTypeDirect {
 			return ErrNotDirectSite
 		}
 		route.OriginURL, route.Upstreams = normalized[0], string(encoded)

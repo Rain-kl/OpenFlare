@@ -33,6 +33,8 @@ var RebuildUploadStatsMeta = task.TaskMeta{
 // RebuildUploadStatsHandler rebuilds incremental upload stats from active upload records.
 type RebuildUploadStatsHandler struct{}
 
+var _ task.TaskHandler = (*RebuildUploadStatsHandler)(nil)
+
 // Execute scans active uploads and rebuilds all upload stat dimensions.
 func (h *RebuildUploadStatsHandler) Execute(ctx context.Context, _ []byte) (*task.TaskResult, error) {
 	activeCount, err := repository.CountActiveUploads(ctx)

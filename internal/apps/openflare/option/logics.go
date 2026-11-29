@@ -7,13 +7,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/geoip"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/uptimekuma"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/platform/buildinfo"
 	"github.com/Rain-kl/Wavelet/internal/repository"
+	pkggeoip "github.com/Rain-kl/Wavelet/pkg/geoip"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
+	"gorm.io/gorm"
 )
 
 type publicAuthSourceView struct {
@@ -54,7 +57,6 @@ type optionBatchPayload struct {
 }
 
 func listOptions(ctx context.Context) ([]model.OpenFlareOption, error) {
-	// 从 SystemConfig 读取所有业务配置
 	configs, err := repository.ListAdminSystemConfigs(ctx, "business")
 	if err != nil {
 		return nil, err
@@ -62,11 +64,9 @@ func listOptions(ctx context.Context) ([]model.OpenFlareOption, error) {
 
 	options := make([]model.OpenFlareOption, 0, len(configs))
 	for _, config := range configs {
-		// 跳过敏感配置（如密码、令牌）
 		if config.Visibility == model.ConfigVisibilityHidden && isSecretConfigKey(config.Key) {
 			continue
 		}
-		// 将 snake_case key 转换为 PascalCase 以保持向后兼容
 		options = append(options, model.OpenFlareOption{
 			Key:   config.Key,
 			Value: config.Value,
@@ -81,7 +81,7 @@ func updateOption(ctx context.Context, option model.OpenFlareOption) error {
 
 func updateOptionsBatch(ctx context.Context, payload optionBatchPayload) error {
 	if len(payload.Options) == 0 {
-		return errors.New(errInvalidParams)
+		return badRequestError(errInvalidParams)
 	}
 	return updateOptions(ctx, payload.Options)
 }
@@ -91,13 +91,10 @@ func updateOptions(ctx context.Context, options []model.OpenFlareOption) error {
 		return err
 	}
 
-	// 将每个 option 更新到 SystemConfig
 	for _, opt := range options {
 		if err := repository.SaveOrUpdateBusinessSystemConfig(ctx, opt.Key, opt.Value); err != nil {
 			return fmt.Errorf("failed to update config %s: %w", opt.Key, err)
 		}
-
-		// 特殊处理：GeoIP 配置变更时刷新运行时
 		if opt.Key == model.ConfigKeyGeoIPProvider {
 			if err := geoip.RefreshRuntimeProvider(ctx); err != nil {
 				return err
@@ -108,25 +105,39 @@ func updateOptions(ctx context.Context, options []model.OpenFlareOption) error {
 	return nil
 }
 
+func readOptionalBoolConfig(ctx context.Context, key string) bool {
+	val, err := repository.GetBoolByKey(ctx, key)
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		logger.WarnF(ctx, "[Option] read bool config %s failed: %v", key, err)
+	}
+	return val
+}
+
+func readOptionalStringConfig(ctx context.Context, key string) string {
+	cfg, err := repository.GetSystemConfigByKey(ctx, key)
+	if err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			logger.WarnF(ctx, "[Option] read config %s failed: %v", key, err)
+		}
+		return ""
+	}
+	return cfg.Value
+}
+
 func getStatus(ctx context.Context, baseAPIPath string) *statusView {
 	authSources, err := publicAuthSources(ctx, baseAPIPath)
 	if err != nil {
+		logger.WarnF(ctx, "[Option] load public auth sources failed: %v", err)
 		authSources = []publicAuthSourceView{}
 	}
-
-	// 从 SystemConfig 读取配置
-	emailVerification, _ := repository.GetBoolByKey(ctx, model.ConfigKeyEmailLoginVerificationEnabled)
-	serverAddress, _ := repository.GetSystemConfigByKey(ctx, model.ConfigKeyServerAddress)
-	passwordRegisterEnabled, _ := repository.GetBoolByKey(ctx, model.ConfigKeyPasswordRegisterEnabled)
-	capLoginEnabled, _ := repository.GetBoolByKey(ctx, model.ConfigKeyCapLoginEnabled)
 
 	return &statusView{
 		Version:                 buildinfo.Version,
 		StartTime:               model.StartTime,
-		EmailVerification:       emailVerification,
-		ServerAddress:           serverAddress.Value,
-		PasswordRegisterEnabled: passwordRegisterEnabled,
-		CapLoginEnabled:         capLoginEnabled,
+		EmailVerification:       readOptionalBoolConfig(ctx, model.ConfigKeyEmailLoginVerificationEnabled),
+		ServerAddress:           readOptionalStringConfig(ctx, model.ConfigKeyServerAddress),
+		PasswordRegisterEnabled: readOptionalBoolConfig(ctx, model.ConfigKeyPasswordRegisterEnabled),
+		CapLoginEnabled:         readOptionalBoolConfig(ctx, model.ConfigKeyCapLoginEnabled),
 		AuthSources:             authSources,
 	}
 }
@@ -152,7 +163,19 @@ func publicAuthSources(ctx context.Context, baseAPIPath string) ([]publicAuthSou
 }
 
 func lookupGeoIP(_ context.Context, provider, rawIP string) (*geoIPLookupView, error) {
-	view, err := geoip.Lookup(provider, rawIP)
+	trimmedProvider := strings.TrimSpace(provider)
+	if !pkggeoip.IsValidProvider(trimmedProvider) {
+		return nil, badRequestError(errGeoIPProvider)
+	}
+	trimmedIP := strings.TrimSpace(rawIP)
+	if trimmedIP == "" {
+		return nil, badRequestError(errGeoIPIPEmpty)
+	}
+	if net.ParseIP(trimmedIP) == nil {
+		return nil, badRequestError(errGeoIPIPInvalid)
+	}
+
+	view, err := geoip.Lookup(trimmedProvider, trimmedIP)
 	if err != nil {
 		return nil, err
 	}
@@ -164,10 +187,6 @@ func lookupGeoIP(_ context.Context, provider, rawIP string) (*geoIPLookupView, e
 		Latitude:  view.Latitude,
 		Longitude: view.Longitude,
 	}, nil
-}
-
-func syncUptimeKuma(ctx context.Context) error {
-	return uptimekuma.SyncToUptimeKuma(ctx)
 }
 
 // isSecretConfigKey 判断 SystemConfig 的 key 是否为敏感配置

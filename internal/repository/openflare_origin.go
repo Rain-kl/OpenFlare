@@ -97,6 +97,9 @@ func ListProxyRoutesByOriginID(ctx context.Context, originID uint) ([]model.Orig
 
 // ListProxyRoutesByOriginIDAscTx lists origin-linked proxy routes ordered by id asc within a transaction.
 func ListProxyRoutesByOriginIDAscTx(tx *gorm.DB, originID uint) ([]model.OriginProxyRoute, error) {
+	if !tx.Migrator().HasTable(&model.OriginProxyRoute{}) {
+		return nil, nil
+	}
 	var routes []model.OriginProxyRoute
 	if err := tx.Where("origin_id = ?", originID).Order("id asc").Find(&routes).Error; err != nil {
 		return nil, err

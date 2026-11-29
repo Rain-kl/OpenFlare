@@ -174,7 +174,7 @@ func ListZoneDomainsByIDs(ctx context.Context, domainIDs []uint) ([]model.ZoneDo
 	for _, id := range domainIDs {
 		domain, ok := byID[id]
 		if !ok {
-			return nil, errors.New("one or more zone domains do not exist")
+			return nil, ErrZoneDomainNotFound
 		}
 		ordered = append(ordered, domain)
 	}

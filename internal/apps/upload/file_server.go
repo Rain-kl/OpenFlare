@@ -11,37 +11,26 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
-	"strings"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/oauth"
 	"github.com/Rain-kl/Wavelet/internal/infra/diskcache"
 	"github.com/Rain-kl/Wavelet/internal/model"
-	appshared "github.com/Rain-kl/Wavelet/internal/shared"
+	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
-
 	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"github.com/gin-gonic/gin"
 	"golang.org/x/sync/singleflight"
-	"gorm.io/gorm"
 )
 
-var compressedImageFlight singleflight.Group
+var (
+	compressedImageFlight singleflight.Group
+	getImageDiskCache     = diskcache.GetGlobalCache
+)
 
 type compressedImageCacheResult struct {
 	bytes  []byte
 	cached bool
 	err    error
 }
-
-type fileTypeCategory string
-
-const (
-	fileTypeImage fileTypeCategory = "image"
-	fileTypeVideo fileTypeCategory = "video"
-	fileTypeAudio fileTypeCategory = "audio"
-	fileTypeOther fileTypeCategory = "other"
-)
 
 // ServeFileByID 根据 ID 获取并提供已上传的文件
 // @Summary 获取已上传文件
@@ -57,90 +46,39 @@ const (
 // @Failure 500 {object} response.Any "服务内部错误"
 // @Router /f/{id} [get]
 func ServeFileByID(c *gin.Context) {
-	upload, err := GetUploadRecordByID(c)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.AbortNotFound(c, "File record was not found")
-			return
-		}
-		var numErr *strconv.NumError
-		if errors.As(err, &numErr) {
-			response.AbortBadRequest(c, "Invalid upload ID")
-			return
-		}
-		response.AbortInternal(c, "Internal server error")
+	setFileSecurityHeaders(c)
+
+	uploadID, ok := httpx.PositiveUint64Param(c, "id", errInvalidFileID)
+	if !ok {
 		return
 	}
 
-	if err := CheckFileAccessPermission(c, upload); err != nil {
-		response.AbortUnauthorized(c, appshared.UnAuthorized)
+	upload, err := resolveUploadForServe(c.Request.Context(), uploadID, newRequestViewerResolver(c))
+	if err != nil {
+		abortUploadError(c, err)
 		return
 	}
 
-	ServeUpload(c, upload)
+	serveUpload(c, &upload)
 }
 
-// GetUploadRecordByID 从请求路径参数中解析文件 ID 并从数据库中检索处于 Pending 或 Used 状态的上传记录。
-func GetUploadRecordByID(c *gin.Context) (*model.Upload, error) {
-	c.Header("X-Content-Type-Options", "nosniff")
-	c.Header("Content-Security-Policy", "sandbox")
-
-	idStr := c.Param("id")
-	uploadID, err := strconv.ParseUint(idStr, 10, 64)
-	if err != nil {
-		return nil, err
-	}
-
-	upload, err := GetUploadByID(c.Request.Context(), uploadID)
-	if err != nil {
-		return nil, err
-	}
-
-	return &upload, nil
-}
-
-func getFileTypeCategory(upload *model.Upload) fileTypeCategory {
-	mime := strings.ToLower(upload.MimeType)
-	ext := strings.ToLower(upload.Extension)
-
-	if strings.HasPrefix(mime, "image/") || IsImageExtension(ext) {
-		return fileTypeImage
-	}
-	if strings.HasPrefix(mime, "video/") {
-		return fileTypeVideo
-	}
-	if strings.HasPrefix(mime, "audio/") {
-		return fileTypeAudio
-	}
-	return fileTypeOther
-}
-
-// ServeUpload 将已存在的文件内容读取并流式响应给客户端。
-func ServeUpload(c *gin.Context, upload *model.Upload) {
+func serveUpload(c *gin.Context, upload *model.Upload) {
 	setCacheHeaders(c, upload)
 
-	category := getFileTypeCategory(upload)
-	quality := NormalizeImageQuality(c.Query("quality"))
-
-	switch category {
-	case fileTypeImage:
-		if quality != ImageQualityOrigin {
-			serveCompressedImage(c, upload, quality)
-			return
-		}
-		fallthrough
-	case fileTypeVideo, fileTypeAudio, fileTypeOther:
-		serveOriginalWithConditionalCheck(c, upload)
-	default:
-		serveOriginalWithConditionalCheck(c, upload)
+	quality := normalizeImageQuality(c.Query("quality"))
+	if isImageFile(upload.MimeType, upload.Extension) && quality != imageQualityOrigin {
+		serveCompressedImage(c, upload, quality)
+		return
 	}
+
+	serveOriginalWithConditionalCheck(c, upload)
 }
 
 func setCacheHeaders(c *gin.Context, upload *model.Upload) {
-	if IsFilePublic(c.Request.Context(), upload.Type) {
-		c.Header("Cache-Control", "public, max-age=31536000")
+	if isFilePublic(c.Request.Context(), upload.Type) {
+		c.Header("Cache-Control", publicCacheMaxAgeHeader)
 	} else {
-		c.Header("Cache-Control", "private, no-cache")
+		c.Header("Cache-Control", privateCacheNoCache)
 	}
 }
 
@@ -165,14 +103,14 @@ func serveCompressedImage(c *gin.Context, upload *model.Upload, quality string) 
 		return
 	}
 
-	webpBytes, _, err := EnsureCompressedImageCache(c.Request.Context(), upload, quality)
+	webpBytes, _, err := ensureCompressedImageCache(c.Request.Context(), upload, quality)
 	if err != nil {
 		if len(webpBytes) > 0 {
-			logger.WarnF(c.Request.Context(), "failed to cache compressed image: %v", err)
+			logger.WarnF(c.Request.Context(), "Failed to cache compressed image: %v", err)
 			c.Data(http.StatusOK, "image/webp", webpBytes)
 			return
 		}
-		logger.ErrorF(c.Request.Context(), "failed to prepare compressed image cache: %v", err)
+		logger.ErrorF(c.Request.Context(), "Failed to prepare compressed image cache: %v", err)
 		serveOriginal(c, upload)
 		return
 	}
@@ -180,14 +118,13 @@ func serveCompressedImage(c *gin.Context, upload *model.Upload, quality string) 
 	c.Data(http.StatusOK, "image/webp", webpBytes)
 }
 
-// EnsureCompressedImageCache returns cached or freshly generated WebP bytes for an upload.
-func EnsureCompressedImageCache(
+func ensureCompressedImageCache(
 	ctx context.Context,
 	upload *model.Upload,
 	quality string,
 ) ([]byte, bool, error) {
-	cacheStore := diskcache.GetGlobalCache()
-	cacheKey := ImageCompressionCacheKey(upload, quality)
+	cacheStore := getImageDiskCache()
+	cacheKey := imageCompressionCacheKey(upload, quality)
 	webpBytes, err := cacheStore.Get(cacheKey)
 	if err == nil {
 		return webpBytes, true, nil
@@ -216,7 +153,7 @@ func generateCompressedImageCache(
 	quality string,
 	cacheKey string,
 ) (compressedImageCacheResult, error) {
-	cacheStore := diskcache.GetGlobalCache()
+	cacheStore := getImageDiskCache()
 
 	webpBytes, err := cacheStore.Get(cacheKey)
 	if err == nil {
@@ -231,7 +168,7 @@ func generateCompressedImageCache(
 		return compressedImageCacheResult{}, fmt.Errorf("read original image: %w", err)
 	}
 
-	webpBytes, err = CompressImageToWebP(bytes.NewReader(origBytes), quality)
+	webpBytes, err = compressImageToWebP(bytes.NewReader(origBytes), quality)
 	if err != nil {
 		return compressedImageCacheResult{}, fmt.Errorf("compress image to WebP: %w", err)
 	}
@@ -246,8 +183,7 @@ func generateCompressedImageCache(
 	return compressedImageCacheResult{bytes: webpBytes}, nil
 }
 
-// ImageCompressionCacheKey returns the disk cache key for a compressed upload image.
-func ImageCompressionCacheKey(upload *model.Upload, quality string) string {
+func imageCompressionCacheKey(upload *model.Upload, quality string) string {
 	return fmt.Sprintf(
 		"upload_webp_v1_%d_%d_%d_%s_%s",
 		upload.ID,
@@ -259,9 +195,10 @@ func ImageCompressionCacheKey(upload *model.Upload, quality string) string {
 }
 
 func serveOriginal(c *gin.Context, upload *model.Upload) {
-	obj, err := OpenStoredObject(c.Request.Context(), upload)
+	obj, err := openStoredObject(c.Request.Context(), upload)
 	if err != nil {
-		response.AbortNotFound(c, "File was not found")
+		logger.WarnF(c.Request.Context(), "Failed to open stored upload object %d (%s): %v", upload.ID, upload.FilePath, err)
+		response.AbortNotFound(c, errStoredFileNotFound)
 		return
 	}
 	defer func() { _ = obj.Body.Close() }()
@@ -269,46 +206,10 @@ func serveOriginal(c *gin.Context, upload *model.Upload) {
 }
 
 func getOriginalFileBytes(ctx context.Context, upload *model.Upload) ([]byte, error) {
-	obj, err := OpenStoredObject(ctx, upload)
+	obj, err := openStoredObject(ctx, upload)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = obj.Body.Close() }()
 	return io.ReadAll(obj.Body)
-}
-
-func checkPrivateFileOwner(c *gin.Context, ownerID uint64) error {
-	var currUser *model.User
-	var err error
-	if u, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey); ok && u != nil {
-		currUser = u
-	} else {
-		currUser, err = oauth.GetUserFromRequest(c)
-		if err != nil {
-			return err
-		}
-	}
-	if currUser.IsAdmin {
-		return nil
-	}
-	if currUser.ID != ownerID {
-		return errors.New("forbidden: cross-user access denied")
-	}
-	return nil
-}
-
-// CheckFileAccessPermission 校验文件是否可以被当前请求访问
-func CheckFileAccessPermission(c *gin.Context, upload *model.Upload) error {
-	if upload.AccessMode == 0 {
-		return checkPrivateFileOwner(c, upload.UserID)
-	}
-
-	if !IsFilePublic(c.Request.Context(), upload.Type) {
-		if _, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey); !ok {
-			if _, err := oauth.GetUserFromRequest(c); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }

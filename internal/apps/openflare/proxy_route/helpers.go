@@ -10,16 +10,15 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"net"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
-	"unicode"
-
-	"github.com/Rain-kl/Wavelet/internal/repository"
 
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/openflare/edgeconfig"
+	"github.com/Rain-kl/Wavelet/internal/openflare/routeidentity"
+	"github.com/Rain-kl/Wavelet/internal/repository"
 	"gorm.io/gorm"
 )
 
@@ -36,82 +35,29 @@ const (
 	proxyRouteCachePolicyPathExact  = "path_exact"
 	proxyRouteSchemeHTTP            = "http"
 	proxyRouteSchemeHTTPS           = "https"
-	proxyRouteUpstreamTypeTunnel    = "tunnel"
-	proxyRouteUpstreamTypePages     = "pages"
-
-	maxOriginHostnameLength = 253
-	originURIPathQueryParts = 2
+	originURIPathQueryParts         = 2
+	maxOriginPort                   = 65535
 )
 
-func uniqueStrings(items []string) []string {
-	if len(items) == 0 {
-		return items
-	}
-	seen := make(map[string]struct{}, len(items))
-	result := make([]string, 0, len(items))
-	for _, item := range items {
-		if _, ok := seen[item]; ok {
-			continue
-		}
-		seen[item] = struct{}{}
-		result = append(result, item)
-	}
-	return result
-}
-
-func isUniqueConstraintError(err error) bool {
-	if err == nil {
-		return false
-	}
-	return strings.Contains(strings.ToLower(err.Error()), "unique")
-}
-
-func normalizeOriginAddress(raw string) string {
-	return strings.ToLower(strings.TrimSpace(raw))
-}
-
 func validateOriginAddress(address string) error {
-	if address == "" {
-		return errors.New(errProxyRouteOriginEmpty)
-	}
-	if strings.Contains(address, "://") || strings.ContainsAny(address, "/?#") {
-		return errors.New(errProxyRouteOriginInvalid)
-	}
-	if strings.HasPrefix(address, "[") || strings.HasSuffix(address, "]") {
-		return errors.New(errProxyRouteOriginInvalid)
-	}
-	if ip := net.ParseIP(address); ip != nil {
+	err := routeidentity.ValidateOriginAddress(address)
+	if err == nil {
 		return nil
 	}
-	if len(address) > maxOriginHostnameLength {
-		return errors.New(errProxyRouteOriginInvalid)
+	if errors.Is(err, routeidentity.ErrOriginAddressRequired) {
+		return badRequestError(errProxyRouteOriginEmpty)
 	}
-	labels := strings.SplitSeq(address, ".")
-	for label := range labels {
-		if len(label) == 0 || len(label) > 63 {
-			return errors.New(errProxyRouteOriginInvalid)
-		}
-		if label[0] == '-' || label[len(label)-1] == '-' {
-			return errors.New(errProxyRouteOriginInvalid)
-		}
-		for _, r := range label {
-			if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' {
-				continue
-			}
-			return errors.New(errProxyRouteOriginInvalid)
-		}
-	}
-	return nil
+	return badRequestError(errProxyRouteOriginInvalid)
 }
 
 func normalizeOriginPort(raw string) (string, error) {
 	port := strings.TrimSpace(raw)
 	if port == "" {
-		return "", errors.New(errProxyRouteOriginPortEmpty)
+		return "", badRequestError(errProxyRouteOriginPortEmpty)
 	}
 	value, err := strconv.Atoi(port)
-	if err != nil || value < 1 || value > 65535 {
-		return "", errors.New(errProxyRouteOriginPort)
+	if err != nil || value < 1 || value > maxOriginPort {
+		return "", badRequestError(errProxyRouteOriginPort)
 	}
 	return strconv.Itoa(value), nil
 }
@@ -122,7 +68,7 @@ func normalizeOriginScheme(raw string) (string, error) {
 	case proxyRouteSchemeHTTP, proxyRouteSchemeHTTPS:
 		return scheme, nil
 	default:
-		return "", errors.New(errProxyRouteOriginSchemeOnly)
+		return "", badRequestError(errProxyRouteOriginSchemeOnly)
 	}
 }
 
@@ -132,16 +78,12 @@ func normalizeOriginURI(raw string) (string, error) {
 		return "", nil
 	}
 	if strings.Contains(uri, "://") {
-		return "", errors.New(errProxyRouteOriginURIProto)
+		return "", badRequestError(errProxyRouteOriginURIProto)
 	}
 	if !strings.HasPrefix(uri, "/") && !strings.HasPrefix(uri, "?") {
-		return "", errors.New(errProxyRouteOriginURI)
+		return "", badRequestError(errProxyRouteOriginURI)
 	}
 	return uri, nil
-}
-
-func formatOriginHost(address string, port string) string {
-	return net.JoinHostPort(address, port)
 }
 
 func buildOriginURLFromParts(scheme, address, port, uri string) (string, error) {
@@ -149,7 +91,7 @@ func buildOriginURLFromParts(scheme, address, port, uri string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	normalizedAddress := normalizeOriginAddress(address)
+	normalizedAddress := routeidentity.NormalizeOriginAddress(address)
 	if err := validateOriginAddress(normalizedAddress); err != nil {
 		return "", err
 	}
@@ -164,7 +106,7 @@ func buildOriginURLFromParts(scheme, address, port, uri string) (string, error) 
 
 	parsed := &url.URL{
 		Scheme: normalizedScheme,
-		Host:   formatOriginHost(normalizedAddress, normalizedPort),
+		Host:   routeidentity.JoinOriginHostPort(normalizedAddress, normalizedPort),
 	}
 	if normalizedURI != "" {
 		if after, ok := strings.CutPrefix(normalizedURI, "?"); ok {
@@ -183,9 +125,9 @@ func buildOriginURLFromParts(scheme, address, port, uri string) (string, error) 
 func extractOriginAddress(rawURL string) (string, error) {
 	parsed, err := url.ParseRequestURI(strings.TrimSpace(rawURL))
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", errProxyRouteOriginInvalid, err)
+		return "", badRequestWrap(fmt.Errorf("%s: %w", errProxyRouteOriginInvalid, err))
 	}
-	address := normalizeOriginAddress(parsed.Hostname())
+	address := routeidentity.NormalizeOriginAddress(parsed.Hostname())
 	if err := validateOriginAddress(address); err != nil {
 		return "", err
 	}
@@ -193,7 +135,7 @@ func extractOriginAddress(rawURL string) (string, error) {
 }
 
 func getOrCreateOriginByAddress(ctx context.Context, address string) (*model.Origin, error) {
-	normalizedAddress := normalizeOriginAddress(address)
+	normalizedAddress := routeidentity.NormalizeOriginAddress(address)
 	if err := validateOriginAddress(normalizedAddress); err != nil {
 		return nil, err
 	}
@@ -210,7 +152,7 @@ func getOrCreateOriginByAddress(ctx context.Context, address string) (*model.Ori
 		Remark:  "",
 	}
 	if err := repository.CreateOriginRecord(ctx, origin); err != nil {
-		if isUniqueConstraintError(err) {
+		if repository.IsUniqueConstraintError(err) {
 			return repository.GetOriginByAddress(ctx, normalizedAddress)
 		}
 		return nil, err
@@ -218,26 +160,14 @@ func getOrCreateOriginByAddress(ctx context.Context, address string) (*model.Ori
 	return origin, nil
 }
 
-func lookupTLSCertificateByID(ctx context.Context, id uint) (*model.TLSCertificate, error) {
-	return repository.GetTLSCertificateByID(ctx, id)
-}
-
-func lookupTunnelByID(ctx context.Context, id uint) (*model.Tunnel, error) {
-	return repository.GetTunnelByID(ctx, id)
-}
-
-func lookupPagesProjectByID(ctx context.Context, id uint) (*model.PagesProject, error) {
-	return repository.GetPagesProjectByID(ctx, id)
-}
-
 func parseLeafCertificate(certPEM string) (*x509.Certificate, error) {
 	certPEMBlock, _ := pem.Decode([]byte(certPEM))
 	if certPEMBlock == nil {
-		return nil, errors.New(errProxyRouteCertNotFound)
+		return nil, badRequestError(errProxyRouteCertNotFound)
 	}
 	leaf, err := x509.ParseCertificate(certPEMBlock.Bytes)
 	if err != nil {
-		return nil, err
+		return nil, badRequestWrap(err)
 	}
 	return leaf, nil
 }
@@ -246,7 +176,7 @@ var errCertificateCoverage = errors.New("certificate does not cover domain")
 
 func validateCertificateCoverage(certificate *model.TLSCertificate, domains []string) error {
 	if certificate == nil {
-		return errors.New(errProxyRouteCertNotFound)
+		return notFoundError(errProxyRouteCertNotFound, nil)
 	}
 	leaf, err := parseLeafCertificate(certificate.CertPEM)
 	if err != nil {
@@ -254,7 +184,7 @@ func validateCertificateCoverage(certificate *model.TLSCertificate, domains []st
 	}
 	for _, domain := range domains {
 		if err := leaf.VerifyHostname(domain); err != nil {
-			return fmt.Errorf("%w %s", errCertificateCoverage, domain)
+			return badRequestWrap(fmt.Errorf("%w %s", errCertificateCoverage, domain))
 		}
 	}
 	return nil
@@ -262,52 +192,47 @@ func validateCertificateCoverage(certificate *model.TLSCertificate, domains []st
 
 func loadProxyRouteZoneDomains(ctx context.Context, ids []uint) ([]model.ZoneDomain, error) {
 	if len(ids) == 0 {
-		return nil, errors.New(errProxyRouteZoneDomainsRequired)
+		return nil, badRequestError(errProxyRouteZoneDomainsRequired)
 	}
 	seen := make(map[uint]struct{}, len(ids))
 	for _, id := range ids {
 		if id == 0 {
-			return nil, errors.New(errProxyRouteZoneDomainNotFound)
+			return nil, notFoundError(errProxyRouteZoneDomainNotFound, nil)
 		}
 		if _, ok := seen[id]; ok {
-			return nil, errors.New(errProxyRouteZoneDomainDuplicate)
+			return nil, badRequestError(errProxyRouteZoneDomainDuplicate)
 		}
 		seen[id] = struct{}{}
 	}
 	domains, err := repository.ListZoneDomainsByIDs(ctx, ids)
 	if err != nil {
-		return nil, errors.New(errProxyRouteZoneDomainNotFound)
+		if errors.Is(err, repository.ErrZoneDomainNotFound) {
+			return nil, notFoundError(errProxyRouteZoneDomainNotFound, err)
+		}
+		return nil, err
 	}
 	return domains, nil
 }
 
 func validateProxyRouteSiteName(siteName string) error {
 	if strings.TrimSpace(siteName) == "" {
-		return errors.New(errProxyRouteSiteNameEmpty)
+		return badRequestError(errProxyRouteSiteNameEmpty)
 	}
 	return nil
 }
 
 func validateProxyRouteSiteNameUniqueness(ctx context.Context, route *model.ProxyRoute, siteName string) error {
-	routes, err := repository.ListProxyRoutes(ctx)
-	if err != nil {
-		return err
-	}
-
 	currentID := uint(0)
 	if route != nil {
 		currentID = route.ID
 	}
-
-	for _, item := range routes {
-		if item == nil || item.ID == currentID {
-			continue
-		}
-		if item.SiteName == siteName {
-			return errors.New(errProxyRouteSiteNameExists)
-		}
+	exists, err := repository.ExistsProxyRouteBySiteName(ctx, siteName, currentID)
+	if err != nil {
+		return err
 	}
-
+	if exists {
+		return conflictError(errProxyRouteSiteNameExists)
+	}
 	return nil
 }
 
@@ -316,18 +241,21 @@ func validateProxyRouteZoneDomainCertificates(ctx context.Context, domains []mod
 		return nil
 	}
 	return validateBoundCertificates(domains, func(id uint) (*model.TLSCertificate, error) {
-		return lookupTLSCertificateByID(ctx, id)
+		return repository.GetTLSCertificateByID(ctx, id)
 	})
 }
 
 func validateBoundCertificates(domains []model.ZoneDomain, lookup func(uint) (*model.TLSCertificate, error)) error {
 	for _, domain := range domains {
 		if domain.CertID == nil || *domain.CertID == 0 {
-			return errors.New(errProxyRouteCertRequired)
+			return badRequestError(errProxyRouteCertRequired)
 		}
 		certificate, err := lookup(*domain.CertID)
 		if err != nil {
-			return errors.New(errProxyRouteCertNotFound)
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return notFoundError(errProxyRouteCertNotFound, err)
+			}
+			return err
 		}
 		if err := validateCertificateCoverage(certificate, []string{domain.Domain}); err != nil {
 			return err
@@ -338,7 +266,7 @@ func validateBoundCertificates(domains []model.ZoneDomain, lookup func(uint) (*m
 
 func normalizeProxyRouteLimitConnValue(value int, field string) (int, error) {
 	if value < -1 {
-		return 0, fmt.Errorf("%s must be greater than or equal to -1", field)
+		return 0, badRequestError(fmt.Sprintf("%s must be greater than or equal to -1", field))
 	}
 	return value, nil
 }
@@ -352,7 +280,7 @@ func normalizeProxyRouteLimitRate(raw string) (string, error) {
 		return "-1", nil
 	}
 	if !proxyRouteLimitRatePattern.MatchString(normalized) {
-		return "", errors.New(errProxyRouteLimitRate)
+		return "", badRequestError(errProxyRouteLimitRate)
 	}
 	if strings.TrimRight(normalized, "km") == "" {
 		return "", nil
@@ -369,7 +297,7 @@ func normalizeProxyRouteLimitReqPerIP(raw string) (string, error) {
 		return "-1", nil
 	}
 	if !proxyRouteLimitReqPattern.MatchString(normalized) {
-		return "", errors.New("invalid request rate; use a rate such as 10r/s or 100r/m, or -1 to disable")
+		return "", badRequestError("invalid request rate; use a rate such as 10r/s or 100r/m, or -1 to disable")
 	}
 	return normalized, nil
 }
@@ -394,13 +322,13 @@ func normalizeCustomHeaders(headers []CustomHeaderInput) ([]CustomHeaderInput, e
 			continue
 		}
 		if key == "" {
-			return nil, errors.New(errProxyRouteHeaderKeyEmpty)
+			return nil, badRequestError(errProxyRouteHeaderKeyEmpty)
 		}
 		if !proxyHeaderKeyPattern.MatchString(key) {
-			return nil, errors.New(errProxyRouteHeaderKeyInvalid)
+			return nil, badRequestError(errProxyRouteHeaderKeyInvalid)
 		}
 		if strings.ContainsAny(key, "\r\n") || strings.ContainsAny(value, "\r\n") {
-			return nil, errors.New(errProxyRouteHeaderNewline)
+			return nil, badRequestError(errProxyRouteHeaderNewline)
 		}
 		normalized = append(normalized, CustomHeaderInput{Key: key, Value: value})
 	}
@@ -408,20 +336,14 @@ func normalizeCustomHeaders(headers []CustomHeaderInput) ([]CustomHeaderInput, e
 }
 
 func normalizeUpstreams(originURL string, upstreams []string) ([]string, error) {
-	candidates := make([]string, 0, len(upstreams)+1)
-	if strings.TrimSpace(originURL) != "" {
-		candidates = append(candidates, originURL)
+	unique, err := edgeconfig.DedupeUpstreams(originURL, upstreams)
+	if err != nil {
+		return nil, badRequestError(errProxyRouteUpstreamRequired)
 	}
-	candidates = append(candidates, upstreams...)
-	trimmed := make([]string, 0, len(candidates))
-	for _, candidate := range candidates {
-		item := strings.TrimSpace(candidate)
-		if item == "" {
-			continue
-		}
-		trimmed = append(trimmed, item)
-	}
-	unique := uniqueStrings(trimmed)
+	return validateUpstreamList(unique)
+}
+
+func validateUpstreamList(unique []string) ([]string, error) {
 	normalized := make([]string, 0, len(unique))
 	var scheme string
 	multiUpstream := len(unique) > 1
@@ -431,35 +353,35 @@ func normalizeUpstreams(originURL string, upstreams []string) ([]string, error) 
 		}
 		parsed, err := url.ParseRequestURI(item)
 		if err != nil {
-			return nil, errors.New(errProxyRouteOriginInvalid)
+			return nil, badRequestError(errProxyRouteOriginInvalid)
 		}
 		if multiUpstream && parsed.Path != "" && parsed.Path != "/" {
-			return nil, errors.New(errProxyRouteUpstreamPath)
+			return nil, badRequestError(errProxyRouteUpstreamPath)
 		}
 		if multiUpstream && parsed.RawQuery != "" {
-			return nil, errors.New(errProxyRouteUpstreamQuery)
+			return nil, badRequestError(errProxyRouteUpstreamQuery)
 		}
 		if scheme == "" {
 			scheme = parsed.Scheme
 		} else if scheme != parsed.Scheme {
-			return nil, errors.New(errProxyRouteUpstreamScheme)
+			return nil, badRequestError(errProxyRouteUpstreamScheme)
 		}
 		normalized = append(normalized, item)
 	}
 	if len(normalized) == 0 {
-		return nil, errors.New(errProxyRouteUpstreamRequired)
+		return nil, badRequestError(errProxyRouteUpstreamRequired)
 	}
 	return normalized, nil
 }
 
 func decodeStoredCustomHeaders(raw string) ([]CustomHeaderInput, error) {
-	text := strings.TrimSpace(raw)
-	if text == "" {
-		return []CustomHeaderInput{}, nil
+	decoded, err := edgeconfig.DecodeStoredCustomHeaders(raw)
+	if err != nil {
+		return nil, badRequestError(err.Error())
 	}
-	var headers []CustomHeaderInput
-	if err := json.Unmarshal([]byte(text), &headers); err != nil {
-		return nil, errors.New("custom_headers payload is invalid")
+	headers := make([]CustomHeaderInput, len(decoded))
+	for i, item := range decoded {
+		headers[i] = CustomHeaderInput{Key: item.Key, Value: item.Value}
 	}
 	return normalizeCustomHeaders(headers)
 }
@@ -478,8 +400,6 @@ func normalizeCachePolicy(enabled bool, raw string) string {
 		return proxyRouteCachePolicyAll
 	case proxyRouteCachePolicyStatic:
 		return proxyRouteCachePolicyStatic
-	case proxyRouteCachePolicySuffix, proxyRouteCachePolicyPathPrefix, proxyRouteCachePolicyPathExact:
-		return policy
 	default:
 		return policy
 	}
@@ -508,7 +428,7 @@ func normalizeCacheRules(enabled bool, rawPolicy string, rules []string) ([]stri
 	case proxyRouteCachePolicyPathExact:
 		return normalizeCachePathRules(rules, false)
 	default:
-		return nil, errors.New(errProxyRouteCachePolicy)
+		return nil, badRequestError(errProxyRouteCachePolicy)
 	}
 }
 
@@ -521,7 +441,7 @@ func normalizeCacheSuffixRules(rules []string) ([]string, error) {
 			continue
 		}
 		if strings.ContainsAny(item, "/\\ \t\r\n") {
-			return nil, errors.New(errProxyRouteCacheSuffix)
+			return nil, badRequestError(errProxyRouteCacheSuffix)
 		}
 		if _, ok := seen[item]; ok {
 			continue
@@ -530,7 +450,7 @@ func normalizeCacheSuffixRules(rules []string) ([]string, error) {
 		normalized = append(normalized, item)
 	}
 	if len(normalized) == 0 {
-		return nil, errors.New(errProxyRouteCacheSuffixReq)
+		return nil, badRequestError(errProxyRouteCacheSuffixReq)
 	}
 	return normalized, nil
 }
@@ -544,7 +464,7 @@ func normalizeCachePathRules(rules []string, allowPrefix bool) ([]string, error)
 			continue
 		}
 		if !strings.HasPrefix(item, "/") || strings.Contains(item, "://") || strings.ContainsAny(item, " \t\r\n") {
-			return nil, errors.New(errProxyRouteCachePath)
+			return nil, badRequestError(errProxyRouteCachePath)
 		}
 		if !allowPrefix && strings.HasSuffix(item, "/") && len(item) > 1 {
 			item = strings.TrimRight(item, "/")
@@ -557,58 +477,45 @@ func normalizeCachePathRules(rules []string, allowPrefix bool) ([]string, error)
 	}
 	if len(normalized) == 0 {
 		if allowPrefix {
-			return nil, errors.New(errProxyRouteCachePrefixReq)
+			return nil, badRequestError(errProxyRouteCachePrefixReq)
 		}
-		return nil, errors.New(errProxyRouteCacheExactReq)
+		return nil, badRequestError(errProxyRouteCacheExactReq)
 	}
 	return normalized, nil
 }
 
 func decodeStoredCacheRules(raw string) ([]string, error) {
-	text := strings.TrimSpace(raw)
-	if text == "" {
-		return []string{}, nil
+	rules, err := edgeconfig.DecodeStoredCacheRules(raw)
+	if err != nil {
+		return nil, badRequestError(err.Error())
 	}
-	var rules []string
-	if err := json.Unmarshal([]byte(text), &rules); err != nil {
-		return nil, errors.New("cache_rules payload is invalid")
-	}
-	normalized := make([]string, 0, len(rules))
-	for _, rule := range rules {
-		item := strings.TrimSpace(rule)
-		if item == "" {
-			continue
-		}
-		normalized = append(normalized, item)
-	}
-	return normalized, nil
+	return rules, nil
 }
 
 func decodeStoredUpstreams(raw string, fallbackOriginURL string) ([]string, error) {
-	text := strings.TrimSpace(raw)
-	if text == "" {
-		return normalizeUpstreams(fallbackOriginURL, nil)
+	upstreams, err := edgeconfig.DecodeStoredUpstreams(raw, fallbackOriginURL)
+	if err != nil {
+		if strings.TrimSpace(raw) == "" {
+			return nil, badRequestError(errProxyRouteUpstreamRequired)
+		}
+		return nil, badRequestError(err.Error())
 	}
-	var upstreams []string
-	if err := json.Unmarshal([]byte(text), &upstreams); err != nil {
-		return nil, errors.New("upstreams payload is invalid")
-	}
-	return normalizeUpstreams(fallbackOriginURL, upstreams)
+	return validateUpstreamList(upstreams)
 }
 
 func validateOriginURL(raw string) error {
 	if raw == "" {
-		return errors.New(errProxyRouteOriginEmpty)
+		return badRequestError(errProxyRouteOriginEmpty)
 	}
 	parsed, err := url.ParseRequestURI(raw)
 	if err != nil {
-		return errors.New(errProxyRouteOriginInvalid)
+		return badRequestError(errProxyRouteOriginInvalid)
 	}
 	if parsed.Scheme != proxyRouteSchemeHTTP && parsed.Scheme != proxyRouteSchemeHTTPS {
-		return errors.New(errProxyRouteOriginScheme)
+		return badRequestError(errProxyRouteOriginScheme)
 	}
 	if parsed.Host == "" {
-		return errors.New(errProxyRouteOriginInvalid)
+		return badRequestError(errProxyRouteOriginInvalid)
 	}
 	return nil
 }
@@ -618,14 +525,14 @@ func validateOriginHost(raw string) error {
 		return nil
 	}
 	if strings.ContainsAny(raw, "/\\ \t\r\n") || strings.Contains(raw, "://") {
-		return errors.New(errProxyRouteOriginHostInvalid)
+		return badRequestError(errProxyRouteOriginHostInvalid)
 	}
 	parsed, err := url.Parse("//" + raw)
 	if err != nil || parsed.Host == "" || parsed.Host != raw {
-		return errors.New(errProxyRouteOriginHostInvalid)
+		return badRequestError(errProxyRouteOriginHostInvalid)
 	}
 	if parsed.Hostname() == "" {
-		return errors.New(errProxyRouteOriginHostInvalid)
+		return badRequestError(errProxyRouteOriginHostInvalid)
 	}
 	return nil
 }
@@ -634,7 +541,7 @@ func normalizeTunnelID(tunnelID *uint) (*uint, error) {
 	if tunnelID != nil && *tunnelID != 0 {
 		return tunnelID, nil
 	}
-	return nil, errors.New(errProxyRouteTunnelIDReq)
+	return nil, badRequestError(errProxyRouteTunnelIDReq)
 }
 
 func normalizeTunnelOptionsJSON(raw string) (string, error) {
@@ -644,72 +551,52 @@ func normalizeTunnelOptionsJSON(raw string) (string, error) {
 	}
 	var parsed map[string]any
 	if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil || parsed == nil {
-		return "", errors.New(errProxyRouteTunnelOptions)
+		return "", badRequestError(errProxyRouteTunnelOptions)
 	}
 	encoded, err := json.Marshal(parsed)
 	if err != nil {
-		return "", errors.New(errProxyRouteTunnelOptions)
+		return "", badRequestError(errProxyRouteTunnelOptions)
 	}
 	return string(encoded), nil
 }
 
 func validateTunnelRouteInput(ctx context.Context, tunnelID *uint, targetAddr, targetProtocol string) error {
 	if tunnelID == nil || *tunnelID == 0 {
-		return errors.New(errProxyRouteTunnelIDReq)
+		return badRequestError(errProxyRouteTunnelIDReq)
 	}
-	if _, err := lookupTunnelByID(ctx, *tunnelID); err != nil {
+	if _, err := repository.GetTunnelByID(ctx, *tunnelID); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return errors.New(errProxyRouteTunnelMissing)
+			return notFoundError(errProxyRouteTunnelMissing, err)
 		}
 		return err
 	}
 	if strings.TrimSpace(targetAddr) == "" {
-		return errors.New(errProxyRouteTunnelAddrReq)
+		return badRequestError(errProxyRouteTunnelAddrReq)
 	}
 	switch strings.ToLower(strings.TrimSpace(targetProtocol)) {
 	case "", proxyRouteSchemeHTTP, proxyRouteSchemeHTTPS:
 		return nil
 	default:
-		return errors.New(errProxyRouteTunnelProtocol)
+		return badRequestError(errProxyRouteTunnelProtocol)
 	}
 }
 
 func validatePagesRouteInput(ctx context.Context, projectID *uint) error {
 	if projectID == nil || *projectID == 0 {
-		return errors.New(errProxyRoutePagesProjectReq)
+		return badRequestError(errProxyRoutePagesProjectReq)
 	}
-	project, err := lookupPagesProjectByID(ctx, *projectID)
+	project, err := repository.GetPagesProjectByID(ctx, *projectID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return errors.New(errProxyRoutePagesNotFound)
+			return notFoundError(errProxyRoutePagesNotFound, err)
 		}
 		return err
 	}
 	if !project.Enabled {
-		return errors.New(errProxyRoutePagesDisabled)
+		return badRequestError(errProxyRoutePagesDisabled)
 	}
 	if project.ActiveDeploymentID == nil || *project.ActiveDeploymentID == 0 {
-		return errors.New(errProxyRoutePagesNoDeploy)
+		return badRequestError(errProxyRoutePagesNoDeploy)
 	}
 	return nil
-}
-
-func normalizeUpstreamType(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case proxyRouteUpstreamTypeTunnel:
-		return proxyRouteUpstreamTypeTunnel
-	case proxyRouteUpstreamTypePages:
-		return proxyRouteUpstreamTypePages
-	default:
-		return "direct"
-	}
-}
-
-func normalizeTunnelTargetProtocol(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case proxyRouteSchemeHTTPS:
-		return proxyRouteSchemeHTTPS
-	default:
-		return proxyRouteSchemeHTTP
-	}
 }

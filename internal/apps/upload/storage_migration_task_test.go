@@ -284,3 +284,81 @@ func TestMigrationHandlerExecuteWithRedisLock(t *testing.T) {
 		t.Fatalf("Execute() failed after lock released: %v", err)
 	}
 }
+
+func TestMigrationHandlerMarksMissingSourceDeletedWithStatsAndCacheInvalidation(t *testing.T) {
+	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
+	defer cleanup()
+	ResetUploadMetaCacheForTest()
+
+	sourceRoot := t.TempDir()
+	ctx := context.Background()
+	active := objectstore.DefaultConfig()
+	active.Local.Root = sourceRoot
+	if err := objectstore.SaveActiveConfig(ctx, active); err != nil {
+		t.Fatalf("SaveActiveConfig() returned error: %v", err)
+	}
+	target := objectstore.DefaultConfig()
+	target.Driver = objectstore.DriverS3
+	target.S3 = objectstore.ObjectConfig{
+		Region:          "us-east-1",
+		Bucket:          "target",
+		AccessKeyID:     "key",
+		SecretAccessKey: "secret",
+	}
+	payload, err := json.Marshal(struct {
+		Target objectstore.Config `json:"target"`
+	}{Target: target})
+	if err != nil {
+		t.Fatalf("Marshal payload failed: %v", err)
+	}
+
+	missingUpload := model.Upload{
+		ID:        99201,
+		UserID:    1,
+		FileName:  "missing.txt",
+		FilePath:  "uploads/missing.txt",
+		FileSize:  64,
+		MimeType:  "text/plain",
+		Extension: "txt",
+		Hash:      "missing-hash",
+		Type:      "attachment",
+		Status:    model.UploadStatusUsed,
+	}
+	if err := dbConn.Create(&missingUpload).Error; err != nil {
+		t.Fatalf("seed upload failed: %v", err)
+	}
+	if err := applyUploadStatsAdd(ctx, &missingUpload); err != nil {
+		t.Fatalf("applyUploadStatsAdd failed: %v", err)
+	}
+	SetUploadMetaCache(ctx, &missingUpload)
+
+	restore := objectstore.MockStorage(
+		func(context.Context, string, io.Reader, int64, string) error { return nil },
+		func(context.Context, string) (*objectstore.Object, error) { return nil, os.ErrNotExist },
+		func(context.Context, string) error { return nil },
+	)
+	defer restore()
+
+	if _, err := (&MigrationHandler{}).Execute(ctx, payload); err != nil {
+		t.Fatalf("Execute() failed: %v", err)
+	}
+
+	var persisted model.Upload
+	if err := dbConn.First(&persisted, missingUpload.ID).Error; err != nil {
+		t.Fatalf("reload upload failed: %v", err)
+	}
+	if persisted.Status != model.UploadStatusDeleted {
+		t.Fatalf("upload status = %s, want deleted", persisted.Status)
+	}
+	if _, err := GetUploadByID(ctx, missingUpload.ID); err == nil {
+		t.Fatal("expected metadata cache to be invalidated for missing migrated upload")
+	}
+
+	var totalStat model.UploadStat
+	if err := dbConn.Where("dimension = ? AND stat_key = ?", model.UploadStatDimensionTotal, "").First(&totalStat).Error; err != nil {
+		t.Fatalf("load total stat failed: %v", err)
+	}
+	if totalStat.FileCount != 0 || totalStat.FileSize != 0 {
+		t.Fatalf("total stat = count %d size %d, want 0 / 0", totalStat.FileCount, totalStat.FileSize)
+	}
+}

@@ -7,7 +7,6 @@ package zone
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
 	cf "github.com/Rain-kl/Wavelet/internal/apps/openflare/cloudflare"
@@ -49,20 +48,48 @@ type ListItem struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
-// Create persists a validated registered root.
-func Create(ctx context.Context, input Input) (*model.Zone, error) {
-	domain, err := routeidentity.NormalizeDomain(input.Domain)
+func validateZoneRootDomain(raw string) (string, error) {
+	domain, err := routeidentity.NormalizeDomain(raw)
 	if err != nil {
-		return nil, err
+		return "", badRequestErr(err)
 	}
 	root, err := routeidentity.ZoneRoot(domain)
 	if err != nil || root != domain {
-		return nil, ErrInvalidZoneRoot
+		return "", badRequestErr(ErrInvalidZoneRoot)
+	}
+	return domain, nil
+}
+
+func validateZoneDomainInput(ctx context.Context, zoneDomain, rawDomain string, certID *uint) (string, error) {
+	domain, err := routeidentity.NormalizeDomain(rawDomain)
+	if err != nil {
+		return "", badRequestErr(err)
+	}
+	root, err := routeidentity.ZoneRoot(domain)
+	if err != nil || root != zoneDomain {
+		return "", badRequestErr(ErrDomainOutsideZone)
+	}
+	if certID != nil {
+		if _, err := repository.GetTLSCertificateByID(ctx, *certID); err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return "", notFoundErr(ErrCertificateNotFound)
+			}
+			return "", err
+		}
+	}
+	return domain, nil
+}
+
+// Create persists a validated registered root.
+func Create(ctx context.Context, input Input) (*model.Zone, error) {
+	domain, err := validateZoneRootDomain(input.Domain)
+	if err != nil {
+		return nil, err
 	}
 	zone := &model.Zone{Domain: domain}
 	if err := repository.CreateZone(ctx, zone); err != nil {
-		if isUnique(err) {
-			return nil, ErrDomainExists
+		if repository.IsUniqueConstraintError(err) {
+			return nil, conflictErr(ErrDomainExists)
 		}
 		return nil, err
 	}
@@ -75,18 +102,14 @@ func Update(ctx context.Context, id uint, input Input) (*model.Zone, error) {
 	if err != nil {
 		return nil, err
 	}
-	domain, err := routeidentity.NormalizeDomain(input.Domain)
+	domain, err := validateZoneRootDomain(input.Domain)
 	if err != nil {
 		return nil, err
 	}
-	root, err := routeidentity.ZoneRoot(domain)
-	if err != nil || root != domain {
-		return nil, errors.New(errZoneRootInvalid)
-	}
 	zone.Domain = domain
 	if err := repository.SaveZone(ctx, zone); err != nil {
-		if isUnique(err) {
-			return nil, errors.New(errDomainExists)
+		if repository.IsUniqueConstraintError(err) {
+			return nil, conflictErr(ErrDomainExists)
 		}
 		return nil, err
 	}
@@ -141,26 +164,14 @@ func CreateDomain(ctx context.Context, zoneID uint, input DomainInput) (*model.Z
 	if err != nil {
 		return nil, err
 	}
-	domain, err := routeidentity.NormalizeDomain(input.Domain)
+	domain, err := validateZoneDomainInput(ctx, zone.Domain, input.Domain, input.CertID)
 	if err != nil {
 		return nil, err
 	}
-	root, err := routeidentity.ZoneRoot(domain)
-	if err != nil || root != zone.Domain {
-		return nil, ErrDomainOutsideZone
-	}
-	if input.CertID != nil {
-		if _, err := repository.GetTLSCertificateByID(ctx, *input.CertID); err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil, ErrCertificateNotFound
-			}
-			return nil, err
-		}
-	}
 	item := &model.ZoneDomain{ZoneID: zoneID, Domain: domain, CertID: input.CertID}
 	if err := repository.CreateZoneDomain(ctx, item); err != nil {
-		if isUnique(err) {
-			return nil, ErrDomainExists
+		if repository.IsUniqueConstraintError(err) {
+			return nil, conflictErr(ErrDomainExists)
 		}
 		return nil, err
 	}
@@ -173,27 +184,18 @@ func UpdateDomain(ctx context.Context, zoneID, id uint, input DomainInput) (*mod
 	if err != nil {
 		return nil, err
 	}
-	domain, err := routeidentity.NormalizeDomain(input.Domain)
-	if err != nil {
-		return nil, err
-	}
 	zone, err := repository.GetZoneByID(ctx, zoneID)
 	if err != nil {
 		return nil, err
 	}
-	root, err := routeidentity.ZoneRoot(domain)
-	if err != nil || root != zone.Domain {
-		return nil, errors.New(errDomainOutsideZone)
-	}
-	if input.CertID != nil {
-		if _, err = repository.GetTLSCertificateByID(ctx, *input.CertID); err != nil {
-			return nil, errors.New(errCertificateNotFound)
-		}
+	domain, err := validateZoneDomainInput(ctx, zone.Domain, input.Domain, input.CertID)
+	if err != nil {
+		return nil, err
 	}
 	item.Domain, item.CertID = domain, input.CertID
 	if err = repository.SaveZoneDomain(ctx, item); err != nil {
-		if isUnique(err) {
-			return nil, errors.New(errDomainExists)
+		if repository.IsUniqueConstraintError(err) {
+			return nil, conflictErr(ErrDomainExists)
 		}
 		return nil, err
 	}
@@ -221,7 +223,7 @@ func DeleteDomain(ctx context.Context, zoneID, id uint) error {
 		return err
 	}
 	if item.ProxyRouteID != nil {
-		return errors.New(errDomainBoundToRoute)
+		return conflictErr(errDomainBound)
 	}
 	member, cfErr := repository.GetCFPointingMemberByZoneDomainID(ctx, item.ID)
 	if cfErr != nil && !errors.Is(cfErr, gorm.ErrRecordNotFound) {
@@ -232,7 +234,7 @@ func DeleteDomain(ctx context.Context, zoneID, id uint) error {
 		return err
 	}
 	if !deleted {
-		return errors.New(errDomainBoundToRoute)
+		return conflictErr(errDomainBound)
 	}
 	return nil
 }
@@ -282,11 +284,7 @@ func Delete(ctx context.Context, id uint) error {
 		return err
 	}
 	if count > 0 {
-		return errors.New(errZoneHasDomains)
+		return conflictErr(errZoneHasDomainsErr)
 	}
 	return repository.DeleteZone(ctx, id)
-}
-
-func isUnique(err error) bool {
-	return errors.Is(err, gorm.ErrDuplicatedKey) || strings.Contains(strings.ToLower(err.Error()), "unique constraint")
 }

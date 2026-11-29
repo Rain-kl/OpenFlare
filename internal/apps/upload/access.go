@@ -8,7 +8,9 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/Rain-kl/Wavelet/internal/infra/objectstore"
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 )
 
 // GetActiveUpload loads an active upload record by ID through the upload metadata cache path.
@@ -25,7 +27,7 @@ func OpenStoredUpload(ctx context.Context, uploadID uint64) (OpenedUploadObject,
 	if err != nil {
 		return OpenedUploadObject{}, err
 	}
-	obj, err := OpenStoredObject(ctx, &record)
+	obj, err := openStoredObject(ctx, &record)
 	if err != nil {
 		return OpenedUploadObject{}, err
 	}
@@ -37,15 +39,22 @@ func OpenStoredUpload(ctx context.Context, uploadID uint64) (OpenedUploadObject,
 	}, nil
 }
 
-// ActiveUploadHash returns the SHA-256 hash recorded for an active upload.
-func ActiveUploadHash(ctx context.Context, uploadID uint64) (string, error) {
-	record, err := GetActiveUpload(ctx, uploadID)
+func readOnly(ctx context.Context) bool {
+	state := loadMigrationAccessState(ctx)
+	if state.LoadErr != nil {
+		logger.ErrorF(ctx, "Failed to read storage maintenance state: %v", state.LoadErr)
+		return true
+	}
+	return state.ReadOnly
+}
+
+func openStoredObject(ctx context.Context, upload *model.Upload) (*objectstore.Object, error) {
+	if upload == nil || strings.TrimSpace(upload.FilePath) == "" {
+		return nil, errors.New("upload file path is required")
+	}
+	_, backend, err := objectstore.Active(ctx)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	hash := strings.TrimSpace(record.Hash)
-	if hash == "" {
-		return "", errors.New("upload hash is empty")
-	}
-	return hash, nil
+	return backend.Get(ctx, upload.FilePath)
 }
