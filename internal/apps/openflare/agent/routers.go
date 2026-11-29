@@ -199,11 +199,17 @@ func GetPagesProjectLatestHashHandler(c *gin.Context) {
 // @Produce application/octet-stream
 // @Security AgentTokenAuth
 // @Param project_id path int true "Pages 项目 ID"
+// @Param If-Match header string false "部署包 SHA-256 强 ETag，读取区间时必填"
+// @Param Range header string false "单个明确的字节区间，例如 bytes=0-65535，最大 8 MiB"
 // @Success 200 {file} binary "部署包文件"
+// @Success 206 {file} binary "指定区间的原始包字节"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "Token 无效"
 // @Failure 403 {object} response.Any "资源不在节点发布范围内"
+// @Failure 412 {object} response.Any "部署包版本校验失败"
+// @Failure 416 {object} response.Any "字节区间不符合约束"
 // @Failure 500 {object} response.Any "内部错误"
+// @Failure 501 {object} response.Any "存储后端不支持区间读取"
 // @Router /api/v1/agent/pages/projects/{project_id}/latest/package [get]
 func DownloadPagesProjectLatestPackageHandler(c *gin.Context) {
 	projectID, ok := pagesUintParam(c, "project_id")
@@ -213,6 +219,11 @@ func DownloadPagesProjectLatestPackageHandler(c *gin.Context) {
 
 	ctx := db.WithPrimaryReads(c.Request.Context())
 	if !allowPagesProject(ctx, c, projectID) {
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	if guard, span := c.GetHeader("If-Match"), c.GetHeader("Range"); guard != "" || span != "" {
+		downloadPinnedPagesPackage(ctx, c, projectID, guard, span)
 		return
 	}
 	packageObj, err := pages.OpenProjectLatestPackage(ctx, projectID)
@@ -225,6 +236,35 @@ func DownloadPagesProjectLatestPackageHandler(c *gin.Context) {
 		c.Header("Content-Type", packageObj.ContentType)
 	}
 	c.DataFromReader(http.StatusOK, packageObj.ContentLength, packageObj.ContentType, packageObj.Body, nil)
+}
+
+func downloadPinnedPagesPackage(ctx context.Context, c *gin.Context, projectID uint, validator, span string) {
+	pkg, err := pages.OpenPinnedProjectPackage(ctx, projectID, validator, span)
+	switch {
+	case errors.Is(err, pages.ErrPackageVersionMismatch):
+		response.AbortWithError(c, http.StatusPreconditionFailed, errPagesPackageVersionMismatch)
+		return
+	case errors.Is(err, pages.ErrPackageRangeInvalid):
+		c.Header("Content-Range", pkg.ContentRange)
+		response.AbortWithError(c, http.StatusRequestedRangeNotSatisfiable, errPagesPackageRangeInvalid)
+		return
+	case errors.Is(err, pages.ErrPackageRangeUnsupported):
+		response.AbortWithError(c, http.StatusNotImplemented, errPagesPackageRangeUnsupported)
+		return
+	}
+	if abortAgentErrorWithContext(ctx, c, err) {
+		return
+	}
+	defer func() { _ = pkg.Body.Close() }()
+	status := http.StatusOK
+	c.Header("ETag", pkg.ETag)
+	c.Header("Content-Disposition", "attachment; filename="+pkg.FileName)
+	if pkg.ContentRange != "" {
+		c.Header("Content-Range", pkg.ContentRange)
+		c.Header("Accept-Ranges", "bytes")
+		status = http.StatusPartialContent
+	}
+	c.DataFromReader(status, pkg.ContentLength, pkg.ContentType, pkg.Body, nil)
 }
 
 func allowPagesProject(ctx context.Context, c *gin.Context, projectID uint) bool {

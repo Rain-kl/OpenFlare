@@ -1,7 +1,5 @@
-use crate::{
-    config::AppliedConfig,
-    protocol::config::{PagesDeployment, Route},
-};
+use super::PagesReleases;
+use crate::protocol::config::{PagesDeployment, Route};
 use bytes::Bytes;
 use http::{header, Method};
 use pingora::{proxy::Session, Error, Result};
@@ -100,37 +98,10 @@ pub fn pages_api_target(deployment: &PagesDeployment, path: &str) -> Option<Stri
     Some(target.into())
 }
 
-fn release_root(
-    config: &AppliedConfig,
-    deployment: &PagesDeployment,
-    state_dir: &Path,
-) -> Option<PathBuf> {
-    let hash = config.pages_releases.get(&deployment.project_id)?;
-    Some(
-        state_dir
-            .join("pages")
-            .join("projects")
-            .join(deployment.project_id.to_string())
-            .join("releases")
-            .join(hash),
-    )
-}
-
-pub fn resources_ready(config: &AppliedConfig, state_dir: &Path) -> bool {
-    config
-        .routes()
-        .filter_map(|route| route.pages.as_ref())
-        .all(|deployment| {
-            release_root(config, deployment, state_dir)
-                .is_some_and(|root| root.join(entry_file(deployment)).is_file())
-        })
-}
-
 pub async fn serve_pages(
     session: &mut Session,
     route: &Route,
-    config: &AppliedConfig,
-    state_dir: &Path,
+    releases: &PagesReleases,
     pow_cookie: Option<&str>,
 ) -> Result<bool> {
     let Some(deployment) = route.pages.as_ref() else {
@@ -139,8 +110,9 @@ pub async fn serve_pages(
     let req = session.req_header();
     let method = req.method.clone();
     let path = req.uri.path();
-    let Some(root) = release_root(config, deployment, state_dir) else {
-        return Ok(false);
+    let Some(root) = releases.root(deployment.project_id) else {
+        session.respond_error(503).await?;
+        return Ok(true);
     };
     let Some(mut file_path) = pages_resolve(deployment, &root, path) else {
         return Ok(false);
@@ -165,14 +137,16 @@ pub async fn serve_pages(
     }
     let mut file = match tokio::fs::File::open(&file_path).await {
         Ok(file) => file,
-        Err(_) if deployment.spa_fallback_enabled => {
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound && deployment.spa_fallback_enabled =>
+        {
             file_path = root.join(pages_fallback(deployment));
-            let Ok(file) = tokio::fs::File::open(&file_path).await else {
-                return Ok(false);
-            };
-            file
+            match tokio::fs::File::open(&file_path).await {
+                Ok(file) => file,
+                Err(error) => return missing_file(session, &root, error).await,
+            }
         }
-        Err(_) => return Ok(false),
+        Err(error) => return missing_file(session, &root, error).await,
     };
     let metadata = file
         .metadata()
@@ -270,6 +244,19 @@ pub async fn serve_pages(
                 .await?;
         }
     }
+    Ok(true)
+}
+
+async fn missing_file(session: &mut Session, root: &Path, error: std::io::Error) -> Result<bool> {
+    if error.kind() == std::io::ErrorKind::NotFound
+        && tokio::fs::metadata(root)
+            .await
+            .is_ok_and(|meta| meta.is_dir())
+    {
+        return Ok(false);
+    }
+    tracing::warn!(%error, "Pages release could not be read");
+    session.respond_error(503).await?;
     Ok(true)
 }
 

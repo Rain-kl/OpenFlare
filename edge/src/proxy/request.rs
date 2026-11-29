@@ -230,8 +230,7 @@ impl ProxyService {
             if crate::pages::serve_pages(
                 session,
                 route,
-                &config,
-                &self.state_dir,
+                &self.pages_releases,
                 ctx.pow_cookie.as_deref(),
             )
             .await?

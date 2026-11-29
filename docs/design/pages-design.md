@@ -20,14 +20,16 @@ OpenFlare Pages 将「预构建静态产物导入」与「反向代理域名绑�
 flowchart TD
     Visitor["访客 / 浏览器"] -->|HTTPS / HTTP| Edge["openflare-edge 数据面<br/>TLS / WAF / PoW / 站点认证"]
     Edge -->|"命中 api_proxy_path (重写 URI)"| Backend["后端动态 API 服务"]
-    Edge -->|"pages::serve_pages<br/>读取 AppliedConfig.pages_releases[project_id]"| Disk["$STATE_DIR/pages/projects/{project_id}/releases/{hash}"]
+    Edge -->|"读取 Pages 项目当前映射"| Disk["$STATE_DIR/pages/projects/{project_id}/releases/{hash}"]
 
     Admin["管理员 / 定时巡检"] -->|上传 / Remote URL / GitHub Release| Server["OpenFlare Server 控制面"]
     Server -->|upload.Ingest| UploadStore[("平台文件存储")]
     Server -->|"心跳 / WebSocket config_changed"| Sup["openflare-edge 控制监督环路"]
-    Sup -->|"1. GET /api/v1/agent/pages/projects/:id/latest/hash"| Server
-    Sup -->|"2. 下载并校验 SHA-256 → 解压至 staging → 原子 rename"| Disk
-    Sup -->|"3. 更新 AppliedConfig.pages_releases 并清理旧版本"| Edge
+    Sup -->|"站点快照与 TLS 配置"| Edge
+    Sup -->|"唤醒"| PagesSync["独立 Pages 同步循环"]
+    PagesSync -->|"查询 latest/hash"| Server
+    PagesSync -->|"按摘要下载、校验、解压、原子切换"| Disk
+    PagesSync -->|"更新 pages/releases.json 中的版本指针"| Edge
 ```
 
 ### 控制面实体（`internal/apps/openflare/pages`）
@@ -42,7 +44,7 @@ flowchart TD
 
 ### 双轨版本关系
 
-主配置版本（`sites.v1`）中 Pages 路由携带稳定的项目锚点（`pages_project_id` 与入口/SPA/API 代理策略），不锁定具体某次 `deployment_id`。项目内激活回滚或发布新版本时**无需重发主配置**——`openflare-edge` 在定期对账与事件唤醒中直接轮询各引用项目的 `latest/hash` 并原子切换内存中的 `pages_releases[project_id]` 映射。
+主配置版本（`sites.v1`）携带稳定的 Pages 项目锚点及入口、SPA 和 API 代理策略。项目激活或回滚后，独立同步循环读取 `latest/hash`，等资源就绪后原子切换项目版本。站点快照应用和冷启动恢复独立于本地归档状态。尚无可用版本的静态资源请求返回 `503`，应用过的版本继续服务至替代版本就绪。
 
 ---
 
@@ -57,10 +59,10 @@ flowchart TD
 
 ### 3.2 边缘节点同步与服务（`edge/src/pages/`）
 
-1. **防竞态两阶段校验**：`PagesSyncer` 拉取 `/api/v1/agent/pages/projects/{project_id}/latest/hash`，若本地 `releases/{hash}` 尚未就绪，则流式下载 `/latest/package`（节点硬上限 `2 GiB`），并在下载完成后**再次查询 `latest/hash`** 确认期间未发生切换与整包 SHA-256 一致。
-2. **隔离解压与复核**：解压至随机临时目录 `.{hash}-<ts>.tmp`（拒绝软链接、特殊文件、路径逃逸及超过 `1,000` 文件 / `8 GiB` 单文件与总容量上限），遍历实际文件树核对文件数、总字节与入口文件存在性后写入 `.openflare-pages.json` 标记，再原子重命名为 `releases/{hash}`。
+1. **下载前后校验。** `PagesSyncer` 拉取 `/api/v1/agent/pages/projects/{project_id}/latest/hash`。本地版本尚未就绪时，用强 `If-Match` 流式下载 `/latest/package`（节点硬上限 `2 GiB`）。下载后检查整包 SHA-256 并再次查询 `latest/hash`，避免把下载期间已被替代的版本设为本机现役。
+2. **隔离解压与复核。** 归档在同卷随机临时目录解压，拒绝链接、特殊文件和路径逃逸。核对文件数、总字节和入口文件后写入 `.openflare-pages.json`，再原子移动到 `releases/{hash}`。后台一次准备一个归档，失败项目按独立退避重试。
 3. **请求执行路径（`edge/src/pages/serving.rs`）**：
    * 在 Pingora 请求管线完成 Site Auth、WAF 与 PoW 校验后，优先判定 `pages_api_target`；若命中 `api_proxy_path`，按 `api_proxy_rewrite` 改写 URI 与查询串并转发至 `api_proxy_pass` 上游（兼容 WebSocket 升级）；
    * 静态请求先过滤 `..`、`\`、`\0` 与 `.openflare-pages.json` 等非法片段；命中目录且缺少末尾 `/` 时响应 `301` 补全斜杠；文件不存在且启用 `spa_fallback_enabled` 时回退渲染 `spa_fallback_path`（默认 `index.html`）；非 `GET`/`HEAD` 请求返回 `405`；
    * 响应自动生成强 `ETag`（`"{mtime:x}-{size:x}"`）与 `Last-Modified`（支持 `304 Not Modified`），完整支持 `Accept-Ranges: bytes`、`If-Range` 与单段 `Range`（`206 Partial Content` / `416 Range Not Satisfiable`），以 `64 KiB` 分块流式写出。开启站点认证时强制附加 `Cache-Control: private, no-store`。
-4. **旧包清理**：新版本在 `AppliedConfig.pages_releases` 切换就绪后清理同一项目目录下不再活跃的旧 `releases/*`，降低节点磁盘占用。
+4. **旧目录迁移。** 按需 OFPD 取件上线并确认现役和回滚版本可读后，再按节点回收旧 `releases/*`。

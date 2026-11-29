@@ -225,6 +225,12 @@ class Controller(http.server.BaseHTTPRequestHandler):
             self.data(metadata)
         elif self.path == "/api/v1/agent/pages/projects/10/latest/package":
             package, metadata = self.server.pages
+            if self.headers.get("If-Match") != '"' + metadata["hash"] + '"':
+                self.data(None, 412)
+                return
+            if not self.server.pages_download_gate.wait(timeout=45):
+                self.data(None, 503)
+                return
             self.answer(package)
         elif self.path == "/api/v1/agent/ws":
             self.protocol_version = "HTTP/1.1"
@@ -645,6 +651,7 @@ def main(binary):
         ws_origin_socket, ws_origin_state = start_ws_tls_origin(ws_cert, ws_key)
         ws_origin = f"https://127.0.0.1:{ws_origin_socket.getsockname()[1]}"
         server.pages = make_pages(1, b"first page")
+        server.pages_download_gate = threading.Event()
         cert_pem = certificate.read_text()
         cert_sha256 = hashlib.sha256((cert_pem.strip() + "\n").encode()).hexdigest()
         server.cert_keys = {"1": (cert_sha256, key.read_text())}
@@ -689,6 +696,10 @@ def main(binary):
                 assert http_route() == (301, "https://edge.test/test?query=1")
                 assert request("edge.test", "/test?query=1", use_http2=True)[::3] == (
                     200, "origin.test /test?query=1")
+                assert request("pages.edge.test")[0] == 401
+                basic = ("Authorization: Basic YWxpY2U6Zml4dHVyZS1wYXNzd29yZA==",)
+                assert request("pages.edge.test", headers=basic)[0] == 503
+                server.pages_download_gate.set()
                 assert request("edge.test", use_http2=True)[1] == "2"
                 assert request("h1.edge.test", use_http2=True)[1].startswith("1")
                 assert request("edge.test", "/origin-error")[::3] == (503, "<h1>edge.test 503</h1>")
@@ -708,9 +719,7 @@ def main(binary):
                 proof = request("pow.edge.test", "/.within.website/x/cmd/anubis/api/pass-challenge?" + browser_proof(boot))
                 assert proof[0] == 200 and json.loads(proof[3]) == {"ok": True}
                 assert "__openflare_pow=" in proof[2]
-                assert request("pages.edge.test")[0] == 401
-                basic = ("Authorization: Basic YWxpY2U6Zml4dHVyZS1wYXNzd29yZA==",)
-                assert request("pages.edge.test", headers=basic)[3] == "first page"
+                wait_for(lambda: request("pages.edge.test", headers=basic)[3] == "first page")
                 assert request("pages.edge.test", headers=basic + ("Range: bytes=0-4",))[::3] == (206, "first")
                 assert request("pages.edge.test", "/api/users?page=1")[3].endswith(" /v1/users?page=1")
                 server.pages = make_pages(2, b"second page")

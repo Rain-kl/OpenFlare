@@ -1,7 +1,9 @@
+mod releases;
 mod serving;
+pub use releases::PagesReleases;
 #[cfg(test)]
 pub use serving::pages_resolve;
-pub use serving::{pages_api_target, resources_ready, serve_pages, validate};
+pub use serving::{pages_api_target, serve_pages, validate};
 
 use crate::protocol::config::PagesDeployment;
 use anyhow::{bail, Context, Result};
@@ -11,7 +13,7 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::io::AsyncWriteExt;
 use zip::ZipArchive;
 
 const MAX_PACKAGE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -58,52 +60,54 @@ impl PagesSyncer {
         validate_latest(deployment.project_id, &latest)?;
         let hash = latest.hash.trim().to_owned();
         let release = self.release_dir(deployment.project_id, &hash);
-        if release_ready(&release, &latest)
-            && release.join(serving::entry_file(deployment)).is_file()
-        {
+        if release_ready(&release, &latest, serving::entry_file(deployment)).await {
             return Ok(hash);
         }
 
         let package = self
             .download_package(deployment.project_id, &latest)
             .await?;
-        let verify = self.fetch_latest(deployment.project_id).await?;
-        validate_latest(deployment.project_id, &verify)?;
-        if latest != verify {
-            let _ = fs::remove_file(&package);
-            bail!("Pages latest metadata changed during download");
-        }
-        let result = self.prepare_release(package.as_path(), &release, &latest, deployment);
-        let _ = fs::remove_file(&package);
-        result?;
+        let project_id = deployment.project_id;
+        let deployment = deployment.clone();
+        let latest = tokio::task::spawn_blocking(move || -> Result<PagesLatest> {
+            Self::prepare_release(&package, &release, &latest, &deployment)?;
+            Ok(latest)
+        })
+        .await??;
+        let verify = self.fetch_latest(project_id).await?;
+        anyhow::ensure!(
+            latest == verify,
+            "Pages latest metadata changed while preparing the release"
+        );
         Ok(hash)
     }
 
     fn prepare_release(
-        &self,
         package: &Path,
         release: &Path,
         latest: &PagesLatest,
         deployment: &PagesDeployment,
     ) -> Result<()> {
-        let staging = self.staging_dir(release)?;
-        let extraction = extract_package(package, &staging, latest);
-        if let Err(error) = extraction {
-            let _ = fs::remove_dir_all(&staging);
-            return Err(error);
-        }
-        if !staging.join(serving::entry_file(deployment)).is_file() {
-            let _ = fs::remove_dir_all(&staging);
+        let parent = release.parent().context("release has a parent")?;
+        let staging = tempfile::Builder::new()
+            .prefix(".release-")
+            .tempdir_in(parent)?;
+        extract_package(package, staging.path(), latest)?;
+        if !staging
+            .path()
+            .join(serving::entry_file(deployment))
+            .is_file()
+        {
             bail!("Pages package has no entry file {}", deployment.entry_file);
         }
-        write_marker(&staging, latest)?;
+        write_marker(staging.path(), latest)?;
         if release.exists() {
             let _ = fs::remove_dir_all(release);
         }
-        fs::rename(&staging, release).with_context(|| {
+        fs::rename(staging.path(), release).with_context(|| {
             format!(
                 "promote Pages release {} to {}",
-                staging.display(),
+                staging.path().display(),
                 release.display()
             )
         })
@@ -122,7 +126,11 @@ impl PagesSyncer {
         decode_json(response).await
     }
 
-    async fn download_package(&self, project_id: u64, latest: &PagesLatest) -> Result<PathBuf> {
+    async fn download_package(
+        &self,
+        project_id: u64,
+        latest: &PagesLatest,
+    ) -> Result<tempfile::TempPath> {
         let response = self
             .client
             .get(format!(
@@ -131,6 +139,11 @@ impl PagesSyncer {
             ))
             .timeout(std::time::Duration::from_secs(300))
             .header("X-Agent-Token", &self.token)
+            .header(reqwest::header::ACCEPT_ENCODING, "identity")
+            .header(
+                reqwest::header::IF_MATCH,
+                format!("\"{}\"", latest.hash.trim()),
+            )
             .send()
             .await?;
         let response = response.error_for_status()?;
@@ -139,13 +152,12 @@ impl PagesSyncer {
             .join("projects")
             .join(project_id.to_string())
             .join("releases");
-        fs::create_dir_all(&releases)?;
-        let package = releases.join(format!(".package-{}.tmp", unix_now()));
-        let result = stream_package(response, &package, latest).await;
-        if result.is_err() {
-            let _ = fs::remove_file(&package);
-        }
-        result?;
+        tokio::fs::create_dir_all(&releases).await?;
+        let package = tempfile::Builder::new()
+            .prefix(".package-")
+            .tempfile_in(&releases)?
+            .into_temp_path();
+        stream_package(response, &package, latest).await?;
         Ok(package)
     }
 
@@ -155,24 +167,6 @@ impl PagesSyncer {
             .join(project_id.to_string())
             .join("releases")
             .join(hash)
-    }
-
-    fn staging_dir(&self, release: &Path) -> Result<PathBuf> {
-        let parent = release.parent().context("release has a parent")?;
-        fs::create_dir_all(parent)?;
-        let prefix = format!(
-            ".{}-",
-            release
-                .file_name()
-                .and_then(|value| value.to_str())
-                .unwrap_or("release")
-        );
-        let staging = parent.join(format!("{prefix}{}.tmp", unix_now()));
-        if staging.exists() {
-            fs::remove_dir_all(&staging)?;
-        }
-        fs::create_dir_all(&staging)?;
-        Ok(staging)
     }
 }
 
@@ -190,7 +184,7 @@ async fn decode_json<T: for<'de> Deserialize<'de>>(response: reqwest::Response) 
 fn validate_latest(project_id: u64, latest: &PagesLatest) -> Result<()> {
     if latest.project_id != project_id
         || latest.deployment_id == 0
-        || latest.hash.trim().is_empty()
+        || !releases::valid_hash(latest.hash.trim())
         || latest.package_size <= 0
         || latest.file_count <= 0
         || latest.total_size < 0
@@ -208,7 +202,7 @@ async fn stream_package(
     package: &Path,
     latest: &PagesLatest,
 ) -> Result<()> {
-    let mut file = File::create(package)?;
+    let mut file = tokio::fs::File::create(package).await?;
     let mut hasher = Sha256::new();
     let mut written = 0u64;
     let mut stream = response;
@@ -216,11 +210,11 @@ async fn stream_package(
         if chunk.len() as u64 > MAX_PACKAGE_BYTES.saturating_sub(written) {
             bail!("Pages package exceeds the 2 GiB limit");
         }
-        file.write_all(&chunk)?;
+        file.write_all(&chunk).await?;
         hasher.update(&chunk);
         written += chunk.len() as u64;
     }
-    file.flush()?;
+    file.flush().await?;
     if written != latest.package_size.unsigned_abs() {
         bail!("Pages package size does not match metadata");
     }
@@ -231,8 +225,8 @@ async fn stream_package(
     Ok(())
 }
 
-fn release_ready(release: &Path, latest: &PagesLatest) -> bool {
-    let Ok(marker) = fs::read_to_string(release.join(".openflare-pages.json")) else {
+async fn release_ready(release: &Path, latest: &PagesLatest, entry: &str) -> bool {
+    let Ok(marker) = tokio::fs::read_to_string(release.join(".openflare-pages.json")).await else {
         return false;
     };
     let Ok(marker) = serde_json::from_str::<PagesLatest>(&marker) else {
@@ -241,10 +235,9 @@ fn release_ready(release: &Path, latest: &PagesLatest) -> bool {
     marker.hash == latest.hash
         && marker.package_size == latest.package_size
         && marker.file_count == latest.file_count
-        && fs::read_dir(release).is_ok_and(|mut entries| {
-            entries
-                .any(|entry| entry.is_ok_and(|entry| entry.file_name() != ".openflare-pages.json"))
-        })
+        && tokio::fs::metadata(release.join(entry))
+            .await
+            .is_ok_and(|metadata| metadata.is_file())
 }
 
 fn write_marker(release: &Path, latest: &PagesLatest) -> Result<()> {
@@ -555,13 +548,6 @@ fn safe_relative(value: &str) -> Result<&str> {
         }
     }
     Ok(value)
-}
-
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|value| value.as_nanos() as u64)
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

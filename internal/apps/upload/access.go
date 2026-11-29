@@ -13,6 +13,9 @@ import (
 	"github.com/Rain-kl/Wavelet/pkg/logger"
 )
 
+// ErrUploadRangeUnsupported indicates that the active upload store cannot serve range reads.
+var ErrUploadRangeUnsupported = errors.New("upload storage does not support random reads")
+
 // GetActiveUpload loads an active upload record by ID through the upload metadata cache path.
 func GetActiveUpload(ctx context.Context, uploadID uint64) (model.Upload, error) {
 	if uploadID == 0 {
@@ -28,6 +31,32 @@ func OpenStoredUpload(ctx context.Context, uploadID uint64) (OpenedUploadObject,
 		return OpenedUploadObject{}, err
 	}
 	obj, err := openStoredObject(ctx, &record)
+	if err != nil {
+		return OpenedUploadObject{}, err
+	}
+	return OpenedUploadObject{
+		Body:          obj.Body,
+		ContentType:   obj.ContentType,
+		ContentLength: obj.ContentLength,
+		Upload:        record,
+	}, nil
+}
+
+// OpenStoredUploadRange reads an exact interval using already resolved upload metadata.
+func OpenStoredUploadRange(ctx context.Context, record model.Upload, offset, length int64) (OpenedUploadObject, error) {
+	if record.ID == 0 || strings.TrimSpace(record.FilePath) == "" {
+		return OpenedUploadObject{}, errors.New("upload record is required")
+	}
+	_, backend, err := objectstore.Active(ctx)
+	if err != nil {
+		return OpenedUploadObject{}, err
+	}
+	obj, err := objectstore.GetRange(ctx, backend, record.FilePath, objectstore.ByteRange{
+		Offset: offset, Length: length, Size: record.FileSize,
+	})
+	if errors.Is(err, objectstore.ErrRangeUnsupported) {
+		return OpenedUploadObject{}, ErrUploadRangeUnsupported
+	}
 	if err != nil {
 		return OpenedUploadObject{}, err
 	}

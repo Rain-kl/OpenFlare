@@ -131,7 +131,7 @@ pub struct ProxyService {
     rate_limiter: RateLimiter,
     login_limiter: RateLimiter,
     connections: policy::ConcurrencyLimiter,
-    state_dir: PathBuf,
+    pages_releases: crate::pages::PagesReleases,
     geo_ip: crate::geoip::GeoIpStore,
     pow: policy::PowState,
     access_logs: AccessLogBuffer,

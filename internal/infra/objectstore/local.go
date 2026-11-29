@@ -75,6 +75,21 @@ func (b *localBackend) Get(_ context.Context, key string) (*Object, error) {
 	return &Object{Body: file, ContentLength: info.Size(), ContentType: contentType}, nil
 }
 
+func (b *localBackend) getRange(ctx context.Context, key string, span ByteRange) (*Object, error) {
+	obj, err := b.Get(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	file, ok := obj.Body.(io.ReaderAt)
+	if !ok || obj.ContentLength != span.Size {
+		_ = obj.Body.Close()
+		return nil, errors.New("stored object size does not match the requested version")
+	}
+	obj.Body = sectionBody{Reader: io.NewSectionReader(file, span.Offset, span.Length), Closer: obj.Body}
+	obj.ContentLength = span.Length
+	return obj, nil
+}
+
 func (b *localBackend) Delete(_ context.Context, key string) error {
 	path, err := b.path(key)
 	if err != nil {
