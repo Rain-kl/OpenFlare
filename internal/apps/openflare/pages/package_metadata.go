@@ -5,7 +5,6 @@ package pages
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -40,7 +39,7 @@ func GetProjectLatestPackageMetadata(ctx context.Context, projectID uint) (*Proj
 		}
 	}
 	if deployment.UploadID == 0 {
-		return nil, errors.New(errPagesDeploymentNotFound)
+		return nil, newNotFoundError(errPagesDeploymentNotFound)
 	}
 
 	uploadRecord, err := upload.GetActiveUpload(ctx, deployment.UploadID)
@@ -52,7 +51,7 @@ func GetProjectLatestPackageMetadata(ctx context.Context, projectID uint) (*Proj
 		hash = strings.TrimSpace(deployment.Checksum)
 	}
 	if hash == "" {
-		return nil, errors.New(errPagesDeploymentHashMissing)
+		return nil, newValidationError(errPagesDeploymentHashMissing)
 	}
 
 	return &ProjectLatestPackageMetadata{

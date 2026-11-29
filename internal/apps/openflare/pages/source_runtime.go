@@ -224,7 +224,7 @@ func sourceLeaseParameters(action string) (time.Duration, string, error) {
 	case sourceActionSync:
 		return pagesSourceSyncLeaseDuration, pagesSourceStatusSyncing, nil
 	default:
-		return 0, "", errors.New(errPagesSourceActionInvalid)
+		return 0, "", newValidationError(errPagesSourceActionInvalid)
 	}
 }
 
@@ -238,7 +238,7 @@ func newSourceLeaseToken() (string, error) {
 
 func renewSourceLease(ctx context.Context, snapshot *sourceExecutionSnapshot, duration time.Duration) (bool, error) {
 	if snapshot == nil || snapshot.SourceID == 0 || snapshot.LeaseToken == "" || duration <= 0 {
-		return false, errors.New(errPagesSourceLeaseLost)
+		return false, newConflictError(errPagesSourceLeaseLost)
 	}
 	now := time.Now()
 	expiresAt := now.Add(duration)

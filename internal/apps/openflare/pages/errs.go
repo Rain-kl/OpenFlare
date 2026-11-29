@@ -4,6 +4,8 @@
 // Package pages provides logics and management for OpenFlare static page deployments.
 package pages
 
+import "net/http"
+
 const (
 	errPagesProjectNotFound           = "pages project was not found"
 	errPagesSlugExists                = "pages project slug already exists"
@@ -63,4 +65,29 @@ const (
 	errPagesSourceSyncFailed          = "pages deployment source synchronization failed"
 	errPagesSourceTaskDispatchFailed  = "failed to enqueue Pages deployment source task"
 	errPagesSourceInternal            = "Pages deployment source operation failed; please try again later"
+	errPagesOperationFailed           = "pages operation failed"
 )
+
+// logicError carries an explicit HTTP status for handler mapping.
+type logicError struct {
+	status int
+	msg    string
+}
+
+func (e *logicError) Error() string { return e.msg }
+
+func newValidationError(msg string) error {
+	return &logicError{status: http.StatusBadRequest, msg: msg}
+}
+
+func newNotFoundError(msg string) error {
+	return &logicError{status: http.StatusNotFound, msg: msg}
+}
+
+func newConflictError(msg string) error {
+	return &logicError{status: http.StatusConflict, msg: msg}
+}
+
+func newInternalError(msg string) error {
+	return &logicError{status: http.StatusInternalServerError, msg: msg}
+}

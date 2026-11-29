@@ -188,7 +188,7 @@ func validateAndNormalizePagesEntryFile(raw string) (string, error) {
 func persistPagesUploadTemp(fileHeader *multipart.FileHeader, maxPackageBytes int64) (string, string, int64, pagesarchive.Format, error) {
 	format, ok := pagesarchive.DetectFormatFromName(fileHeader.Filename)
 	if !ok {
-		return "", "", 0, "", errors.New(errPagesPackageUnsupported)
+		return "", "", 0, "", newValidationError(errPagesPackageUnsupported)
 	}
 	file, err := fileHeader.Open()
 	if err != nil {
@@ -396,21 +396,21 @@ func mapPagesArchiveError(err error) error {
 	message := err.Error()
 	switch {
 	case strings.Contains(message, "unsupported pages package format"):
-		return errors.New(errPagesPackageUnsupported)
+		return newValidationError(errPagesPackageUnsupported)
 	case strings.Contains(message, "open zip"), strings.Contains(message, "open gzip"),
 		strings.Contains(message, "open xz"), strings.Contains(message, "open 7z"),
 		strings.Contains(message, "read tar"):
-		return errors.New(errPagesPackageInvalid)
+		return newValidationError(errPagesPackageInvalid)
 	case strings.Contains(message, "empty"):
-		return errors.New(errPagesPackageEmpty)
+		return newValidationError(errPagesPackageEmpty)
 	case strings.Contains(message, "missing entry file"):
 		return err
 	case strings.Contains(message, "file count exceeds"):
 		return fmt.Errorf("pages deployment must not contain more than %d files", pagesMaxDeploymentFiles)
 	case strings.Contains(message, "extracted size exceeds"):
-		return errors.New(errPagesPackageExtractedTooLarge)
+		return newValidationError(errPagesPackageExtractedTooLarge)
 	case strings.Contains(message, "file too large"), strings.Contains(message, "size out of bounds"):
-		return errors.New(errPagesPackageFileTooLarge)
+		return newValidationError(errPagesPackageFileTooLarge)
 	case strings.Contains(message, "symlink"):
 		return err
 	case strings.Contains(message, "absolute path"), strings.Contains(message, "escapes directory"):

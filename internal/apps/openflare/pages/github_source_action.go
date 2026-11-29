@@ -78,7 +78,7 @@ func checkGitHubSource(
 	snapshot *sourceExecutionSnapshot,
 ) (*githubCheckTaskResult, error) {
 	if snapshot == nil || snapshot.SourceType != PagesSourceTypeGitHubRelease {
-		return nil, errors.New(errPagesSourceTypeUnsupported)
+		return nil, newValidationError(errPagesSourceTypeUnsupported)
 	}
 	task.AppendLog(ctx, "[check] Checking GitHub Release: repo=%s asset=%s", snapshot.GitHubRepository, snapshot.AssetName)
 	client := newGitHubReleaseClient()
@@ -160,12 +160,12 @@ func buildGitHubSourceTarget(
 ) (*githubSourceTarget, error) {
 	digest := strings.ToLower(strings.TrimSpace(asset.Digest))
 	if digest != "" && !githubDigestPattern.MatchString(digest) {
-		return nil, errors.New(errPagesSourceDigestInvalid)
+		return nil, newValidationError(errPagesSourceDigestInvalid)
 	}
 	if strings.TrimSpace(release.ID) == "" || strings.TrimSpace(asset.ID) == "" ||
 		!validGitHubReleaseDisplayTag(release.Tag) || !validGitHubAssetName(asset.Name) ||
 		asset.State != "uploaded" || asset.UpdatedAt.IsZero() {
-		return nil, errors.New(errPagesSourceReleaseNotFound)
+		return nil, newValidationError(errPagesSourceReleaseNotFound)
 	}
 	updatedAt := asset.UpdatedAt.UTC().Format(time.RFC3339Nano)
 	rawRevision := "github:" + release.ID + ":" + asset.ID + ":" + updatedAt + ":" + digest
@@ -181,7 +181,7 @@ func buildGitHubSourceTarget(
 	}
 	detailJSON, err := json.Marshal(detail)
 	if err != nil {
-		return nil, errors.New(errPagesSourceSyncFailed)
+		return nil, newInternalError(errPagesSourceSyncFailed)
 	}
 	return &githubSourceTarget{
 		Revision:   hex.EncodeToString(sum[:]),
@@ -342,10 +342,10 @@ func preflightGitHubSyncConfirmation(ctx context.Context, sourceID uint, confirm
 	}
 	replacement := sourceHasSameReleaseReplacement(runtime)
 	if replacement && confirmedRevision == "" {
-		return errors.New(errPagesSourceConfirmationNeeded)
+		return newConflictError(errPagesSourceConfirmationNeeded)
 	}
 	if confirmedRevision != "" && (!replacement || confirmedRevision != runtime.LastSeenRevision) {
-		return errors.New(errPagesSourceConfirmationStale)
+		return newConflictError(errPagesSourceConfirmationStale)
 	}
 	return nil
 }
@@ -359,10 +359,10 @@ func syncGitHubSourceWithTrigger(
 	triggerType string,
 ) (outcome *sourceSyncOutcome, resultErr error) {
 	if snapshot == nil || snapshot.SourceType != PagesSourceTypeGitHubRelease || !validPagesSourceActor(actor) {
-		return nil, errors.New(errPagesSourceActionInvalid)
+		return nil, newValidationError(errPagesSourceActionInvalid)
 	}
 	if !validSourceDeploymentTrigger(triggerType) {
-		return nil, errors.New(errPagesSourceActionInvalid)
+		return nil, newValidationError(errPagesSourceActionInvalid)
 	}
 	defer func() {
 		resultErr = finalizeGitHubSyncFailure(ctx, snapshot, resultErr)
@@ -432,7 +432,7 @@ func finalizeGitHubSyncFailure(
 	if errors.Is(finalizerErr, errSourceFinalFence) {
 		return resultErr
 	}
-	return errors.New(errPagesSourceSyncFailed)
+	return newInternalError(errPagesSourceSyncFailed)
 }
 
 func persistGitHubSyncFailure(
@@ -494,7 +494,7 @@ func resolveAndGuardGitHubSync(
 		return nil, nil, githubSourceDomainError(err)
 	}
 	if resolved.NotModified {
-		return nil, nil, errors.New(errPagesSourceReleaseNotFound)
+		return nil, nil, newValidationError(errPagesSourceReleaseNotFound)
 	}
 	target, err := buildGitHubSourceTarget(resolved.Release, resolved.Asset, resolved.RetryAt)
 	if err != nil {
@@ -526,7 +526,7 @@ func guardGitHubSyncTarget(
 		return releaseGuardedGitHubTarget(ctx, snapshot, target, status, errPagesSourceConfirmationNeeded, false, false)
 	}
 	if confirmedRevision != "" && status != pagesSourceStatusAttention {
-		return nil, errors.New(errPagesSourceConfirmationStale)
+		return nil, newConflictError(errPagesSourceConfirmationStale)
 	}
 	return nil, nil
 }
@@ -585,10 +585,10 @@ func inspectAndIngestGitHubPackage(
 	limits pagesLimits,
 ) (*preparedGitHubSource, error) {
 	if download.SHA256 == "" || download.Path == "" {
-		return nil, errors.New(errPagesSourceSyncFailed)
+		return nil, newInternalError(errPagesSourceSyncFailed)
 	}
 	if target.Detail.Digest != "" && "sha256:"+download.SHA256 != target.Detail.Digest {
-		return nil, errors.New(errPagesSourceDigestMismatch)
+		return nil, newValidationError(errPagesSourceDigestMismatch)
 	}
 	format, ok := pagesarchive.DetectFormatFromName(target.Asset.Name)
 	var err error

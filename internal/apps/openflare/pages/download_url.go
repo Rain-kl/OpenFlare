@@ -5,7 +5,6 @@ package pages
 
 import (
 	"context"
-	"errors"
 	"net/url"
 	"strings"
 
@@ -30,7 +29,7 @@ func downloadPagesPackageFromURL(
 	})
 	if err != nil {
 		if strings.Contains(err.Error(), errPagesSourceRemoteURLInvalid) {
-			return "", "", 0, "", "", errors.New(errPagesPackageURLInvalid)
+			return "", "", 0, "", "", newValidationError(errPagesPackageURLInvalid)
 		}
 		return "", "", 0, "", "", err
 	}
@@ -42,15 +41,15 @@ func downloadPagesPackageFromURL(
 func parseAndValidatePagesDownloadURL(raw string) (*url.URL, error) {
 	value := strings.TrimSpace(raw)
 	if value == "" {
-		return nil, errors.New(errPagesPackageURLRequired)
+		return nil, newValidationError(errPagesPackageURLRequired)
 	}
 	parsed, err := url.Parse(value)
 	if err != nil || parsed.User != nil || parsed.Fragment != "" || parsed.Opaque != "" {
-		return nil, errors.New(errPagesPackageURLInvalid)
+		return nil, newValidationError(errPagesPackageURLInvalid)
 	}
 	scheme := strings.ToLower(strings.TrimSpace(parsed.Scheme))
 	if (scheme != remoteSourceSchemeHTTP && scheme != remoteSourceSchemeHTTPS) || strings.TrimSpace(parsed.Hostname()) == "" {
-		return nil, errors.New(errPagesPackageURLInvalid)
+		return nil, newValidationError(errPagesPackageURLInvalid)
 	}
 	return parsed, nil
 }

@@ -50,10 +50,10 @@ type githubSourceConfig struct {
 
 func validateGitHubSourceInput(input SourceUpdateInput) error {
 	if strings.TrimSpace(input.SourceType) != PagesSourceTypeGitHubRelease {
-		return errors.New(errPagesSourceTypeUnsupported)
+		return newValidationError(errPagesSourceTypeUnsupported)
 	}
 	if strings.TrimSpace(input.RemoteURL) != "" || input.AllowInsecure {
-		return errors.New(errPagesSourceGitHubFields)
+		return newValidationError(errPagesSourceGitHubFields)
 	}
 	if _, err := normalizeGitHubRepositoryURL(input.RepositoryURL); err != nil {
 		return err
@@ -67,23 +67,23 @@ func validateGitHubSourceInput(input SourceUpdateInput) error {
 		assetName = defaultGitHubAssetName
 	}
 	if !validGitHubAssetName(assetName) {
-		return errors.New(errPagesSourceAssetNameInvalid)
+		return newValidationError(errPagesSourceAssetNameInvalid)
 	}
 	switch selector {
 	case githubReleaseSelectorLatest:
 		if input.ReleaseTag != "" {
-			return errors.New(errPagesSourceSelectorInvalid)
+			return newValidationError(errPagesSourceSelectorInvalid)
 		}
 		interval := input.CheckIntervalMinutes
 		if interval != 0 && (interval < minimumCheckInterval || interval > maximumCheckInterval) {
-			return errors.New(errPagesSourceCheckInterval)
+			return newValidationError(errPagesSourceCheckInterval)
 		}
 	case githubReleaseSelectorTag:
 		if !validGitHubReleaseTagConfig(input.ReleaseTag) || input.AutoUpdateEnabled || input.CheckIntervalMinutes != 0 {
-			return errors.New(errPagesSourceSelectorInvalid)
+			return newValidationError(errPagesSourceSelectorInvalid)
 		}
 	default:
-		return errors.New(errPagesSourceSelectorInvalid)
+		return newValidationError(errPagesSourceSelectorInvalid)
 	}
 	return nil
 }
@@ -147,18 +147,18 @@ func normalizeGitHubRepositoryURL(raw string) (string, error) {
 		strings.Contains(raw, "#") ||
 		parsed.EscapedPath() != parsed.Path || !strings.HasPrefix(parsed.Path, "/") ||
 		strings.HasPrefix(parsed.Path, "//") || strings.HasSuffix(parsed.Path, "/") {
-		return "", errors.New(errPagesSourceRepositoryInvalid)
+		return "", newValidationError(errPagesSourceRepositoryInvalid)
 	}
 	parts := strings.Split(strings.TrimPrefix(parsed.Path, "/"), "/")
 	if len(parts) != githubRepositoryPathParts {
-		return "", errors.New(errPagesSourceRepositoryInvalid)
+		return "", newValidationError(errPagesSourceRepositoryInvalid)
 	}
 	owner := parts[0]
 	repository := parts[1]
 	repository = strings.TrimSuffix(repository, ".git")
 	if !githubOwnerPattern.MatchString(owner) || !githubRepoPattern.MatchString(repository) ||
 		len(repository) > 100 || repository == "." || repository == ".." {
-		return "", errors.New(errPagesSourceRepositoryInvalid)
+		return "", newValidationError(errPagesSourceRepositoryInvalid)
 	}
 	return owner + "/" + repository, nil
 }

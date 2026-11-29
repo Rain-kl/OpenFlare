@@ -98,10 +98,10 @@ func (handler *SourceScanHandler) ValidatePayload(payload []byte) ([]byte, error
 	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil {
-		return nil, errors.New(errPagesSourceActionInvalid)
+		return nil, newValidationError(errPagesSourceActionInvalid)
 	}
 	if err := ensureJSONEOF(decoder); err != nil {
-		return nil, errors.New(errPagesSourceActionInvalid)
+		return nil, newValidationError(errPagesSourceActionInvalid)
 	}
 	return []byte("{}"), nil
 }
