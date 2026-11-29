@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,11 +23,11 @@ import (
 	"sync"
 	"time"
 
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
 	pkgnetintel "github.com/Rain-kl/Wavelet/pkg/netintel"
+	"gorm.io/gorm"
 )
 
 const (
@@ -120,29 +121,34 @@ type syncOptions struct {
 	caidaEnabled bool
 }
 
+func readConfigValue(ctx context.Context, key string) string {
+	cfg, err := repository.GetSystemConfigByKey(ctx, key)
+	if err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			logger.WarnF(ctx, "[NetIntel] read config %s failed: %v", key, err)
+		}
+		return ""
+	}
+	return strings.TrimSpace(cfg.Value)
+}
+
 func readSyncOptions(ctx context.Context) syncOptions {
 	opts := syncOptions{
 		dataDir:     defaultDataDir,
 		geoIPSource: geoIPSourceFyralabs,
 		bgpToolsUA:  defaultBGPToolsUserAgent,
 	}
-	if db.DB(ctx) == nil {
-		return opts
+	if v := readConfigValue(ctx, model.ConfigKeyNetIntelDataDir); v != "" {
+		opts.dataDir = v
 	}
-	if cfg, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyNetIntelDataDir); err == nil && strings.TrimSpace(cfg.Value) != "" {
-		opts.dataDir = strings.TrimSpace(cfg.Value)
+	if v := strings.ToLower(readConfigValue(ctx, model.ConfigKeyNetIntelGeoIPSource)); v == geoIPSourceFyralabs || v == geoIPSourceSapics {
+		opts.geoIPSource = v
 	}
-	if cfg, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyNetIntelGeoIPSource); err == nil {
-		switch strings.ToLower(strings.TrimSpace(cfg.Value)) {
-		case geoIPSourceFyralabs, geoIPSourceSapics:
-			opts.geoIPSource = strings.ToLower(strings.TrimSpace(cfg.Value))
-		}
+	if v := readConfigValue(ctx, model.ConfigKeyNetIntelBGPToolsUA); v != "" {
+		opts.bgpToolsUA = v
 	}
-	if cfg, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyNetIntelBGPToolsUA); err == nil && strings.TrimSpace(cfg.Value) != "" {
-		opts.bgpToolsUA = strings.TrimSpace(cfg.Value)
-	}
-	if cfg, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyNetIntelCAIDAEnabled); err == nil {
-		opts.caidaEnabled = strings.EqualFold(strings.TrimSpace(cfg.Value), "true")
+	if v := readConfigValue(ctx, model.ConfigKeyNetIntelCAIDAEnabled); v != "" {
+		opts.caidaEnabled = strings.EqualFold(v, "true")
 	}
 	return opts
 }
@@ -191,11 +197,12 @@ func SyncDatasets(ctx context.Context, force bool) (*SyncSummary, error) {
 	}
 
 	summary.BackfilledNodes = BackfillMissingNodeASNs(ctx)
+	summary.DurationMs = time.Since(started).Milliseconds()
 	if len(summary.Errors) == 0 {
 		summary.Errors = nil
+		return summary, nil
 	}
-	summary.DurationMs = time.Since(started).Milliseconds()
-	return summary, nil
+	return summary, fmt.Errorf("netintel sync completed with %d dataset error(s)", len(summary.Errors))
 }
 
 type datasetTarget struct {
@@ -265,10 +272,14 @@ func syncBGPToolsDatasets(
 	}
 	syncDirectTarget(ctx, client, opts.dataDir, tagsTarget, force, manifest, summary)
 
-	if err := syncBGPToolsTagMembers(ctx, client, opts.dataDir, base, opts.bgpToolsUA, force, manifest); err != nil {
+	skippedTags, err := syncBGPToolsTagMembers(ctx, client, opts.dataDir, base, opts.bgpToolsUA, force, manifest)
+	switch {
+	case err != nil:
 		summary.Errors["bgptools_asn_tags"] = err.Error()
 		logger.WarnF(ctx, "[NetIntel] bgp.tools tag memberships failed: %v", err)
-	} else {
+	case skippedTags:
+		summary.SkippedFiles = append(summary.SkippedFiles, "bgptools-asn-tags.txt")
+	default:
 		summary.UpdatedFiles = append(summary.UpdatedFiles, "bgptools-asn-tags.txt")
 	}
 
@@ -399,18 +410,20 @@ func syncBGPToolsTagMembers(
 	ua string,
 	force bool,
 	manifest *pkgnetintel.Manifest,
-) error {
+) (bool, error) {
 	dest := filepath.Join(dir, "bgptools-asn-tags.txt")
 	if !force && isFreshFile(dest, defaultSkipFreshWindow) {
-		return nil
+		return true, nil
 	}
 	tagsFile, err := os.Open(filepath.Join(dir, "bgptools-tags.txt")) //nolint:gosec // validated fixed path under dataDir
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = tagsFile.Close() }()
 
 	var out bytes.Buffer
+	attemptedTags := 0
+	succeededTags := 0
 	scanner := bufio.NewScanner(tagsFile)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -425,11 +438,13 @@ func syncBGPToolsTagMembers(
 		if len(parts) == tagLineMaxParts && strings.TrimSpace(parts[1]) == "0" {
 			continue
 		}
+		attemptedTags++
 		raw, dlErr := downloadBytes(ctx, client, baseURL+"/tags/"+tagName+".txt", ua, maxSmallDatasetBytes)
 		if dlErr != nil {
 			logger.WarnF(ctx, "[NetIntel] skip tag %s: %v", tagName, dlErr)
 			continue
 		}
+		succeededTags++
 		matches := asnTokenPattern.FindAllString(string(raw), -1)
 		if len(matches) == 0 {
 			continue
@@ -440,17 +455,20 @@ func syncBGPToolsTagMembers(
 		out.WriteByte('\n')
 	}
 	if scanErr := scanner.Err(); scanErr != nil {
-		return scanErr
+		return false, scanErr
+	}
+	if attemptedTags > 0 && succeededTags == 0 {
+		return false, errors.New("all bgp.tools tag member downloads failed")
 	}
 
 	tmpPath := dest + ".tmp"
 	if err := os.WriteFile(tmpPath, out.Bytes(), netIntelFilePerm); err != nil { //nolint:gosec // temp file inside dataDir
 		_ = os.Remove(tmpPath)
-		return err
+		return false, err
 	}
 	if err := os.Rename(tmpPath, dest); err != nil {
 		_ = os.Remove(tmpPath)
-		return err
+		return false, err
 	}
 	sum := sha256.Sum256(out.Bytes())
 	manifest.Datasets["bgptools_asn_tags"] = pkgnetintel.ManifestEntry{
@@ -461,7 +479,7 @@ func syncBGPToolsTagMembers(
 		SizeBytes:     int64(out.Len()),
 		FetchedAtUnix: time.Now().UTC().Unix(),
 	}
-	return nil
+	return false, nil
 }
 
 func downloadBGPToolsTableGzip(
@@ -657,9 +675,6 @@ func writeManifestAtomic(dir string, manifest *pkgnetintel.Manifest) error {
 // BackfillMissingNodeASNs resolves ASN/ASNOrg and city-level geo metadata for nodes missing ASN
 // or still relying on legacy country-centroid coordinates when geo is not manually locked.
 func BackfillMissingNodeASNs(ctx context.Context) int {
-	if db.DB(ctx) == nil {
-		return 0
-	}
 	nodes, err := repository.ListOpenFlareNodesNeedingGeoOrASN(ctx, maxBackfillNodesBatch)
 	if err != nil {
 		logger.WarnF(ctx, "[NetIntel] list nodes needing ASN/geo backfill failed: %v", err)

@@ -13,6 +13,7 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -68,6 +69,7 @@ func DNSInstanceAuth() gin.HandlerFunc {
 		inst, err := repository.GetDNSInstanceByAccessToken(ctx, token)
 		if err != nil {
 			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				logger.ErrorF(ctx, "[SmartDNS] authenticate instance failed: %v", err)
 				response.AbortInternal(c, errTokenInvalid)
 				return
 			}

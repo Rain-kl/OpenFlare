@@ -405,7 +405,7 @@ func TestProbeTargetCRUDAndSSRFValidation(t *testing.T) {
 	group.DELETE("/probe-targets/:id", DeleteProbeTargetHandler)
 
 	// 1. SSRF validation blocks private, loopback, link-local, CGNAT, and benchmark IPs.
-	for _, blocked := range []string{"127.0.0.1", "10.0.0.1", "169.254.169.254", "100.64.0.1", "198.18.0.1", "fe80::1"} {
+	for _, blocked := range []string{"127.0.0.1", "10.0.0.1", "169.254.169.254", "100.64.0.1", "198.18.0.1", "fe80::1", "255.255.255.255", "240.0.0.1"} {
 		payload, _ := json.Marshal(ProbeTargetInput{
 			Name:       "Blocked",
 			IP:         blocked,
@@ -494,6 +494,25 @@ func TestProbeTargetCRUDAndSSRFValidation(t *testing.T) {
 	statesAfter, err := repository.ListOpenFlareProbeTargetStates(ctx, "edge-test-pt", []uint{createResp.Data.ID})
 	require.NoError(t, err)
 	require.Empty(t, statesAfter)
+
+	// 6. Missing resources map to 404 instead of a generic 400.
+	missingDelete := httptest.NewRequest(http.MethodDelete, "/api/v1/d/network-tools/probe-targets/1", nil)
+	missingDeleteW := httptest.NewRecorder()
+	r.ServeHTTP(missingDeleteW, missingDelete)
+	require.Equal(t, http.StatusNotFound, missingDeleteW.Code, missingDeleteW.Body.String())
+	missingUpdate := httptest.NewRequest(http.MethodPut, "/api/v1/d/network-tools/probe-targets/9999", bytes.NewReader(updBody))
+	missingUpdate.Header.Set("Content-Type", "application/json")
+	missingUpdateW := httptest.NewRecorder()
+	r.ServeHTTP(missingUpdateW, missingUpdate)
+	require.Equal(t, http.StatusNotFound, missingUpdateW.Code, missingUpdateW.Body.String())
+
+	// 7. Database failures are sanitized as 500 instead of leaking driver errors via 400.
+	db.SetDB(nil)
+	failureW := httptest.NewRecorder()
+	r.ServeHTTP(failureW, httptest.NewRequest(http.MethodGet, "/api/v1/d/network-tools/probe-targets", nil))
+	require.Equal(t, http.StatusInternalServerError, failureW.Code, failureW.Body.String())
+	require.Contains(t, failureW.Body.String(), errNetToolsOperation)
+	require.NotContains(t, failureW.Body.String(), "database")
 }
 
 func TestPredictQualityMatrixCoLocatedZeroGeoPriorAndUnknownGeo(t *testing.T) {

@@ -5,7 +5,6 @@ package nettools
 
 import (
 	"context"
-	"errors"
 	"net"
 	"net/netip"
 	"net/url"
@@ -36,6 +35,8 @@ var (
 	cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
 	// 198.18.0.0/15 is reserved benchmarking space and often non-routable internal lab traffic.
 	benchmarkPrefix = netip.MustParsePrefix("198.18.0.0/15")
+	// 240.0.0.0/4 is Class E reserved space; Go still reports it as global unicast.
+	reservedPrefix = netip.MustParsePrefix("240.0.0.0/4")
 )
 
 var allowedDNSRecordTypes = map[string]struct{}{
@@ -59,7 +60,8 @@ func isBlockedAddr(addr netip.Addr) bool {
 		return true
 	}
 	addr = addr.Unmap()
-	if addr.IsLoopback() ||
+	if !addr.IsGlobalUnicast() ||
+		addr.IsLoopback() ||
 		addr.IsPrivate() ||
 		addr.IsLinkLocalUnicast() ||
 		addr.IsLinkLocalMulticast() ||
@@ -68,7 +70,7 @@ func isBlockedAddr(addr netip.Addr) bool {
 		addr.IsUnspecified() {
 		return true
 	}
-	if addr.Is4() && (cgnatPrefix.Contains(addr) || benchmarkPrefix.Contains(addr)) {
+	if addr.Is4() && (cgnatPrefix.Contains(addr) || benchmarkPrefix.Contains(addr) || reservedPrefix.Contains(addr)) {
 		return true
 	}
 	return false
@@ -130,15 +132,15 @@ func isValidHostnameSyntax(host string) bool {
 func extractProbeHost(trimmed string, allowURL bool) (string, error) {
 	if strings.Contains(trimmed, schemeSeparator) {
 		if !allowURL {
-			return "", errors.New(errTargetInvalid)
+			return "", newValidationError(errTargetInvalid)
 		}
 		parsed, err := url.Parse(trimmed)
 		if err != nil || parsed.Host == "" {
-			return "", errors.New(errTargetInvalid)
+			return "", newValidationError(errTargetInvalid)
 		}
 		scheme := strings.ToLower(parsed.Scheme)
 		if scheme != schemeHTTP && scheme != schemeHTTPS {
-			return "", errors.New(errTargetInvalid)
+			return "", newValidationError(errTargetInvalid)
 		}
 		return stripBrackets(parsed.Hostname()), nil
 	}
@@ -167,7 +169,7 @@ func rejectResolvedPrivateHost(ctx context.Context, host string, blockedErrMsg s
 	}
 	for _, ip := range ips {
 		if isBlockedAddr(ip) {
-			return errors.New(blockedErrMsg)
+			return newValidationError(blockedErrMsg)
 		}
 	}
 	return nil
@@ -178,29 +180,29 @@ func rejectResolvedPrivateHost(ctx context.Context, host string, blockedErrMsg s
 func ValidateProbeTarget(ctx context.Context, raw string, allowURL bool, allowPrivate bool) (string, string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return "", "", errors.New(errTargetRequired)
+		return "", "", newValidationError(errTargetRequired)
 	}
 	if len(trimmed) > maxTargetLength || strings.ContainsAny(trimmed, " \t\r\n") {
-		return "", "", errors.New(errTargetInvalid)
+		return "", "", newValidationError(errTargetInvalid)
 	}
 
 	host, err := extractProbeHost(trimmed, allowURL)
 	if err != nil || host == "" {
-		return "", "", errors.New(errTargetInvalid)
+		return "", "", newValidationError(errTargetInvalid)
 	}
 
 	if addr, err := netip.ParseAddr(host); err == nil {
 		if !allowPrivate && isBlockedAddr(addr) {
-			return "", "", errors.New(errTargetPrivateBlocked)
+			return "", "", newValidationError(errTargetPrivateBlocked)
 		}
 		return trimmed, addr.Unmap().String(), nil
 	}
 
 	if !isValidHostnameSyntax(host) {
-		return "", "", errors.New(errTargetInvalid)
+		return "", "", newValidationError(errTargetInvalid)
 	}
 	if !allowPrivate && isInternalHostname(host) {
-		return "", "", errors.New(errTargetPrivateBlocked)
+		return "", "", newValidationError(errTargetPrivateBlocked)
 	}
 	if !allowPrivate {
 		if err := rejectResolvedPrivateHost(ctx, host, errTargetPrivateBlocked); err != nil {
@@ -217,7 +219,7 @@ func ValidateResolver(ctx context.Context, raw string, allowPrivate bool) (strin
 		return defaultDNSResolver, nil
 	}
 	if strings.ContainsAny(trimmed, " \t\r\n/\\") {
-		return "", errors.New(errResolverInvalid)
+		return "", newValidationError(errResolverInvalid)
 	}
 
 	host := trimmed
@@ -230,20 +232,20 @@ func ValidateResolver(ctx context.Context, raw string, allowPrivate bool) (strin
 	}
 	portNum, err := strconv.Atoi(port)
 	if err != nil || portNum < 1 || portNum > maxPortNumber {
-		return "", errors.New(errResolverInvalid)
+		return "", newValidationError(errResolverInvalid)
 	}
 
 	if addr, err := netip.ParseAddr(host); err == nil {
 		if !allowPrivate && isBlockedAddr(addr) {
-			return "", errors.New(errResolverPrivate)
+			return "", newValidationError(errResolverPrivate)
 		}
 		return net.JoinHostPort(addr.Unmap().String(), strconv.Itoa(portNum)), nil
 	}
 	if !isValidHostnameSyntax(host) {
-		return "", errors.New(errResolverInvalid)
+		return "", newValidationError(errResolverInvalid)
 	}
 	if !allowPrivate && isInternalHostname(host) {
-		return "", errors.New(errResolverPrivate)
+		return "", newValidationError(errResolverPrivate)
 	}
 	if !allowPrivate {
 		if err := rejectResolvedPrivateHost(ctx, host, errResolverPrivate); err != nil {
@@ -263,7 +265,7 @@ func ValidateECSSubnet(raw string) (string, error) {
 	if addr, err := netip.ParseAddr(trimmed); err == nil {
 		addr = addr.Unmap()
 		if isBlockedAddr(addr) {
-			return "", errors.New(errECSSubnetInvalid)
+			return "", newValidationError(errECSSubnetInvalid)
 		}
 		if addr.Is4() {
 			return netip.PrefixFrom(addr, ipv4ECSPromoteMask).Masked().String(), nil
@@ -273,17 +275,17 @@ func ValidateECSSubnet(raw string) (string, error) {
 
 	prefix, err := netip.ParsePrefix(trimmed)
 	if err != nil {
-		return "", errors.New(errECSSubnetInvalid)
+		return "", newValidationError(errECSSubnetInvalid)
 	}
 	masked := prefix.Masked()
 	if isBlockedAddr(masked.Addr()) {
-		return "", errors.New(errECSSubnetInvalid)
+		return "", newValidationError(errECSSubnetInvalid)
 	}
 	if masked.Addr().Is4() && (masked.Bits() < ipv4ECSMaskMin || masked.Bits() > ipv4ECSMaskMax) {
-		return "", errors.New(errECSSubnetInvalid)
+		return "", newValidationError(errECSSubnetInvalid)
 	}
 	if masked.Addr().Is6() && (masked.Bits() < ipv6ECSMaskMin || masked.Bits() > ipv6ECSMaskMax) {
-		return "", errors.New(errECSSubnetInvalid)
+		return "", newValidationError(errECSSubnetInvalid)
 	}
 	return masked.String(), nil
 }
@@ -295,7 +297,7 @@ func ValidateDNSRecordType(raw string) (string, error) {
 		return "A", nil
 	}
 	if _, ok := allowedDNSRecordTypes[upper]; !ok {
-		return "", errors.New(errDNSRecordTypeInvalid)
+		return "", newValidationError(errDNSRecordTypeInvalid)
 	}
 	return upper, nil
 }
@@ -305,15 +307,15 @@ func ValidateDNSRecordType(raw string) (string, error) {
 func ValidatePublicIPAddress(raw string) (string, string, error) {
 	cleaned := stripBrackets(strings.TrimSpace(raw))
 	if cleaned == "" {
-		return "", "", errors.New(errProbeTargetIPInvalid)
+		return "", "", newValidationError(errProbeTargetIPInvalid)
 	}
 	addr, err := netip.ParseAddr(cleaned)
 	if err != nil {
-		return "", "", errors.New(errProbeTargetIPInvalid)
+		return "", "", newValidationError(errProbeTargetIPInvalid)
 	}
 	addr = addr.Unmap()
 	if isBlockedAddr(addr) {
-		return "", "", errors.New(errTargetPrivateBlocked)
+		return "", "", newValidationError(errTargetPrivateBlocked)
 	}
 	if addr.Is4() {
 		return addr.String(), "ipv4", nil

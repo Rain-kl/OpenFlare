@@ -4,6 +4,8 @@
 package nettools
 
 import (
+	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,13 +13,34 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"github.com/gin-gonic/gin"
 )
 
 const defaultHistoryPageSize = 20
 
-type triggerSyncRequest struct {
+// TriggerSyncRequest is the optional body for an immediate NetIntel dataset sync.
+type TriggerSyncRequest struct {
 	Force bool `json:"force"`
+}
+
+func abortNetToolsError(c *gin.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	var ve *validationError
+	if errors.As(err, &ve) {
+		response.AbortBadRequest(c, ve.Error())
+		return true
+	}
+	var nf *notFoundError
+	if errors.As(err, &nf) {
+		response.AbortNotFound(c, nf.Error())
+		return true
+	}
+	logger.ErrorF(c.Request.Context(), "[NetTools] API failed: %v", err)
+	response.AbortInternal(c, errNetToolsOperation)
+	return true
 }
 
 // DispatchPingHandler dispatches a batch Ping / TCPing / HTTP latency probe to selected edge nodes.
@@ -40,7 +63,7 @@ func DispatchPingHandler(c *gin.Context) {
 		return
 	}
 	state, err := DispatchPing(c.Request.Context(), input)
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortNetToolsError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(state))
@@ -66,7 +89,7 @@ func DispatchTracerouteHandler(c *gin.Context) {
 		return
 	}
 	state, err := DispatchTraceroute(c.Request.Context(), input)
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortNetToolsError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(state))
@@ -87,8 +110,7 @@ func DispatchTracerouteHandler(c *gin.Context) {
 // @Router /api/v1/d/network-tools/tasks/{task_id} [get]
 func GetTaskHandler(c *gin.Context) {
 	state, err := GetTask(c.Request.Context(), c.Param("task_id"))
-	if err != nil {
-		response.AbortNotFound(c, err.Error())
+	if abortNetToolsError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(state))
@@ -126,7 +148,7 @@ func ListTracerouteHistoryHandler(c *gin.Context) {
 		TargetASN:   targetASN,
 	}
 	res, err := ListTracerouteHistory(c.Request.Context(), query)
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortNetToolsError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(res))
@@ -152,7 +174,7 @@ func QueryDNSHandler(c *gin.Context) {
 		return
 	}
 	res, err := QueryDNS(c.Request.Context(), input)
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortNetToolsError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(res))
@@ -177,7 +199,7 @@ func LookupIPHandler(c *gin.Context) {
 		query = c.Query("query")
 	}
 	res, err := LookupIP(c.Request.Context(), query)
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortNetToolsError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(res))
@@ -202,7 +224,7 @@ func LookupASNHandler(c *gin.Context) {
 		return
 	}
 	res, err := LookupASN(c.Request.Context(), asn)
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortNetToolsError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(res))
@@ -230,7 +252,7 @@ func GetASNUpstreamGraphHandler(c *gin.Context) {
 	}
 	forceRefresh := strings.EqualFold(c.Query("refresh"), "true") || c.Query("refresh") == "1"
 	res, err := GetASNUpstreamGraph(c.Request.Context(), asn, c.Query("prefix"), forceRefresh)
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortNetToolsError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(res))
@@ -260,7 +282,7 @@ func ListASNPrefixesHandler(c *gin.Context) {
 	page := parsePositiveInt(c.Query("p"), 1)
 	pageSize := parsePositiveInt(c.Query("page_size"), defaultHistoryPageSize)
 	res, err := ListASNPrefixes(c.Request.Context(), asn, c.Query("family"), page, pageSize)
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortNetToolsError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(res))
@@ -286,7 +308,7 @@ func TraceASPathHandler(c *gin.Context) {
 		return
 	}
 	res, err := TraceASPath(c.Request.Context(), input)
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortNetToolsError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(res))
@@ -338,7 +360,7 @@ func ListQualityMatrixHandler(c *gin.Context) {
 		SortOrder:         c.Query("sort_order"),
 	}
 	res, err := ListQualityMatrix(c.Request.Context(), query)
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortNetToolsError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(res))
@@ -364,7 +386,7 @@ func PredictQualityMatrixHandler(c *gin.Context) {
 		return
 	}
 	res, err := PredictQualityMatrix(c.Request.Context(), input)
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortNetToolsError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(res))
@@ -383,7 +405,7 @@ func PredictQualityMatrixHandler(c *gin.Context) {
 // @Router /api/v1/d/network-tools/netintel/status [get]
 func GetNetIntelStatusHandler(c *gin.Context) {
 	res, err := GetNetIntelStatus(c.Request.Context())
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortNetToolsError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(res))
@@ -396,7 +418,7 @@ func GetNetIntelStatusHandler(c *gin.Context) {
 // @Accept json
 // @Produce json
 // @Security SessionCookie
-// @Param body body nettools.triggerSyncRequest false "同步参数"
+// @Param body body nettools.TriggerSyncRequest false "同步参数"
 // @Success 200 {object} response.Any{data=nettools.TriggerSyncResponse} "同步任务已派发或完成"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
@@ -404,14 +426,13 @@ func GetNetIntelStatusHandler(c *gin.Context) {
 // @Failure 500 {object} response.Any "同步失败"
 // @Router /api/v1/d/network-tools/netintel/sync [post]
 func TriggerNetIntelSyncHandler(c *gin.Context) {
-	var req triggerSyncRequest
-	if c.Request.ContentLength > 0 {
-		if !httpx.BindJSON(c, &req) {
-			return
-		}
+	var req TriggerSyncRequest
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		response.AbortBadRequest(c, "invalid parameters")
+		return
 	}
 	res, err := TriggerNetIntelSync(c.Request.Context(), req.Force)
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortNetToolsError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(res))
@@ -455,7 +476,7 @@ func ListProbeTargetsHandler(c *gin.Context) {
 		Search:        c.Query("search"),
 	}
 	res, err := ListProbeTargets(c.Request.Context(), query)
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortNetToolsError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(res))
@@ -481,7 +502,7 @@ func CreateProbeTargetHandler(c *gin.Context) {
 		return
 	}
 	res, err := CreateProbeTarget(c.Request.Context(), input)
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortNetToolsError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(res))
@@ -503,7 +524,7 @@ func CreateProbeTargetHandler(c *gin.Context) {
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/network-tools/probe-targets/{id} [put]
 func UpdateProbeTargetHandler(c *gin.Context) {
-	id, ok := parseUintParam(c, "id")
+	id, ok := httpx.NamedIDParam(c, "id")
 	if !ok {
 		return
 	}
@@ -512,7 +533,7 @@ func UpdateProbeTargetHandler(c *gin.Context) {
 		return
 	}
 	res, err := UpdateProbeTarget(c.Request.Context(), id, input)
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortNetToolsError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(res))
@@ -532,23 +553,14 @@ func UpdateProbeTargetHandler(c *gin.Context) {
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/network-tools/probe-targets/{id} [delete]
 func DeleteProbeTargetHandler(c *gin.Context) {
-	id, ok := parseUintParam(c, "id")
+	id, ok := httpx.NamedIDParam(c, "id")
 	if !ok {
 		return
 	}
-	if httpx.AbortBadRequestOnError(c, DeleteProbeTarget(c.Request.Context(), id)) {
+	if abortNetToolsError(c, DeleteProbeTarget(c.Request.Context(), id)) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OKNil())
-}
-
-func parseUintParam(c *gin.Context, name string) (uint, bool) {
-	id, err := httpx.ParseUint(c.Param(name))
-	if err != nil || id == 0 {
-		response.AbortBadRequest(c, errProbeTargetNotFound)
-		return 0, false
-	}
-	return id, true
 }
 
 func parseOptionalBool(raw string) *bool {

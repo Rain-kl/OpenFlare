@@ -519,6 +519,7 @@ func SetDefaultPolicyHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "流图无效"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/smartdns/policies/validate [post]
 func ValidatePolicyHandler(c *gin.Context) {
 	var input PolicyValidateInput
@@ -676,6 +677,7 @@ func AgentPullSnapshotHandler(c *gin.Context) {
 // @Success 101 "Switching Protocols"
 // @Failure 401 {object} response.Any "认证失败"
 // @Failure 403 {object} response.Any "实例已被隔离"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/dns-agent/ws [get]
 func AgentWebSocketHandler(c *gin.Context) {
 	inst, ok := InstanceFromContext(c)

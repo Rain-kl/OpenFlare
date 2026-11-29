@@ -2932,6 +2932,11 @@ definitions:
       total:
         type: integer
     type: object
+  apps_openflare_nettools.TriggerSyncRequest:
+    properties:
+      force:
+        type: boolean
+    type: object
   apps_openflare_nettools.TriggerSyncResponse:
     properties:
       mode:
@@ -2940,11 +2945,6 @@ definitions:
         $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_apps_openflare_netintel.SyncSummary'
       task_id:
         type: string
-    type: object
-  apps_openflare_nettools.triggerSyncRequest:
-    properties:
-      force:
-        type: boolean
     type: object
   apps_openflare_node.AgentReleaseInfo:
     properties:
@@ -6828,79 +6828,6 @@ definitions:
           Minus one disables.
         type: string
     type: object
-  github_com_Rain-kl_Wavelet_internal_apps_openflare_qualityapi.CompactNodePrior:
-    properties:
-      asn:
-        type: integer
-      lat:
-        type: number
-      lon:
-        type: number
-      median_extra:
-        type: number
-      network_group:
-        type: string
-    type: object
-  github_com_Rain-kl_Wavelet_internal_apps_openflare_qualityapi.CompactQualityEntry:
-    properties:
-      a:
-        type: integer
-      c:
-        type: string
-      conf:
-        type: number
-      disp:
-        type: number
-      exp:
-        type: number
-      f:
-        type: string
-      geo_ok:
-        type: boolean
-      geo_rtt:
-        type: number
-      l:
-        type: string
-      loss:
-        type: number
-      "n":
-        type: string
-      obs_rtt:
-        type: number
-      p95:
-        type: number
-      p95w:
-        type: number
-      pred_rtt:
-        type: number
-      r:
-        type: string
-      rtt:
-        type: number
-      st:
-        type: string
-      tier:
-        type: string
-    type: object
-  github_com_Rain-kl_Wavelet_internal_apps_openflare_qualityapi.CompactQualitySnapshot:
-    properties:
-      entries:
-        items:
-          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_apps_openflare_qualityapi.CompactQualityEntry'
-        type: array
-      generated_at:
-        type: string
-      generation:
-        type: integer
-      node_defaults:
-        additionalProperties:
-          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_apps_openflare_qualityapi.CompactNodePrior'
-        type: object
-      provider_name:
-        type: string
-      schema_version:
-        type: integer
-    type: object
   github_com_Rain-kl_Wavelet_internal_apps_openflare_waf.AttackGroupInput:
     properties:
       levels:
@@ -7138,6 +7065,79 @@ definitions:
       host_metrics:
         $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.NodeMetricSnapshot'
     type: object
+  github_com_Rain-kl_Wavelet_internal_openflare_protocol.CompactNodePrior:
+    properties:
+      asn:
+        type: integer
+      lat:
+        type: number
+      lon:
+        type: number
+      median_extra:
+        type: number
+      network_group:
+        type: string
+    type: object
+  github_com_Rain-kl_Wavelet_internal_openflare_protocol.CompactQualityEntry:
+    properties:
+      a:
+        type: integer
+      c:
+        type: string
+      conf:
+        type: number
+      disp:
+        type: number
+      exp:
+        type: number
+      f:
+        type: string
+      geo_ok:
+        type: boolean
+      geo_rtt:
+        type: number
+      l:
+        type: string
+      loss:
+        type: number
+      "n":
+        type: string
+      obs_rtt:
+        type: number
+      p95:
+        type: number
+      p95w:
+        type: number
+      pred_rtt:
+        type: number
+      r:
+        type: string
+      rtt:
+        type: number
+      st:
+        type: string
+      tier:
+        type: string
+    type: object
+  github_com_Rain-kl_Wavelet_internal_openflare_protocol.CompactQualitySnapshot:
+    properties:
+      entries:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.CompactQualityEntry'
+        type: array
+      generated_at:
+        type: string
+      generation:
+        type: integer
+      node_defaults:
+        additionalProperties:
+          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.CompactNodePrior'
+        type: object
+      provider_name:
+        type: string
+      schema_version:
+        type: integer
+    type: object
   github_com_Rain-kl_Wavelet_internal_openflare_protocol.ConfigManifest:
     properties:
       resources:
@@ -7319,7 +7319,7 @@ definitions:
           $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.DNSSnapshotPolicy'
         type: array
       quality:
-        $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_apps_openflare_qualityapi.CompactQualitySnapshot'
+        $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.CompactQualitySnapshot'
       version:
         type: integer
     type: object
@@ -17085,7 +17085,7 @@ paths:
         in: body
         name: body
         schema:
-          $ref: '#/definitions/apps_openflare_nettools.triggerSyncRequest'
+          $ref: '#/definitions/apps_openflare_nettools.TriggerSyncRequest'
       produces:
       - application/json
       responses:
@@ -18286,12 +18286,18 @@ paths:
         in: query
         name: task_id
         type: integer
-      - description: 查询时间范围（小时，默认 1，最大 720）
+      - default: 1
+        description: 查询时间范围（小时，默认 1，1~720）
         in: query
+        maximum: 720
+        minimum: 1
         name: hours
         type: integer
-      - description: 每任务最大返回采样点数（默认 300）
+      - default: 300
+        description: 每任务最大返回采样点数（默认 300，50~2000）
         in: query
+        maximum: 2000
+        minimum: 50
         name: max_points
         type: integer
       produces:
@@ -18316,6 +18322,10 @@ paths:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "404":
           description: 无权限或节点不存在
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
@@ -19744,6 +19754,10 @@ paths:
           description: 无权限
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
       - SessionCookie: []
       summary: 获取延迟检测任务列表
@@ -19784,6 +19798,10 @@ paths:
           description: 无权限
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
       - SessionCookie: []
       summary: 创建延迟检测任务
@@ -19820,6 +19838,10 @@ paths:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "404":
           description: 无权限
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
@@ -19868,6 +19890,10 @@ paths:
           description: 无权限或任务不存在
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
       - SessionCookie: []
       summary: 更新延迟检测任务
@@ -19911,6 +19937,10 @@ paths:
           description: 无权限或任务不存在
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
       - SessionCookie: []
       summary: 批量更新延迟检测任务
@@ -19952,6 +19982,10 @@ paths:
           description: 无权限
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
       - SessionCookie: []
       summary: 批量删除延迟检测任务
@@ -19988,6 +20022,10 @@ paths:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "404":
           description: 无权限或任务不存在
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
@@ -21196,6 +21234,10 @@ paths:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "404":
           description: 无权限
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
@@ -24931,6 +24973,10 @@ paths:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "403":
           description: 实例已被隔离
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       summary: 建立 SmartDNS 控制 WebSocket 长连接

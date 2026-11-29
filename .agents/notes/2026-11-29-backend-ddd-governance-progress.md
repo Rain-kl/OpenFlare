@@ -769,7 +769,70 @@
 
 ## M18 SmartDNS 与网络质量探测 (`smartdns-and-network-quality`)
 
-涉及路径：`internal/apps/openflare/smartdns`、`netintel`、`netquality`、`nettools`、`qualityapi`、`ping`
+涉及路径：`internal/apps/openflare/smartdns`、`internal/apps/openflare/netintel`、`internal/apps/openflare/netquality`、`internal/apps/openflare/nettools`、`internal/apps/openflare/qualityapi`、`internal/apps/openflare/ping`、`internal/openflare/protocol/smartdns.go`、`internal/repository/openflare_smartdns.go`、`internal/repository/openflare_network_intel.go`、`internal/repository/openflare_ping.go`
+
+### 发现的问题
+
+1. **反向依赖与分层破坏（Architectural Erosion / Leaky Abstraction）**
+   - `internal/openflare/protocol/smartdns.go` 直接导入 `internal/apps/openflare/qualityapi`，导致底层线协议包反向依赖上层 `apps`。
+   - `smartdns`（`settings.go`、`overview.go` 直接用 `logstore`/`db.DB`；`snapshot.go` 跨领域 N+1+M 查询 Cloudflare 表）、`netintel`（直接读 `db.DB` / 操作 `db.Redis`）、`netquality`（`histogram.go` 存在 `init()`、多个文件直检 `db.DB`）、`nettools`（绕过 `qualityapi` 直接耦合 `netquality` 内部、手写缓存与直调 `db.DB`/`db.Redis`/`gorm`）、`agent`/`node` 直接硬调 `ping.AttachNewNode`/`DetachDeletedNode`。
+
+2. **并发竞争、缓存泄漏与数据丢失隐患（Critical Concurrency & Correctness Bugs）**
+   - `netquality/predictor.go`：`Predictor.asProfiles` 在并发 SmartDNS 预测路径（`getASProfile`）下无锁读写触发 `concurrent map read and map write` panic；`p.now` 在加载时冻结，导致 `predictionCache` 的 5 分钟 TTL 永远不因时间推进而失效。
+   - `netquality/passive_collector.go`：`FlushNow` 先清空交换内存桶再检查 `db.DB(ctx) == nil`，且落库失败未保护样本；`evictOldestColdBucketLocked` 仅淘汰 `sampleCount <= 1` 的冷桶，满容量后后续新样本被永久丢弃。
+   - `netquality/rollup_task.go`：仅拉取近 24h 样本却按 7d 清理，24h–7d 未采样的矩阵行停留在过期置信度而未转为 `stale` 状态。
+   - `ping/scheduler.go`：`ReloadSchedule` 释放锁等待 `wg.Wait()` 期间允许并发重载造成旧快照覆盖新调度；`StartScheduler` 非幂等会重复注册 `lifecycle.OnShutdown`；`runIntervalLoop` 缺 panic 恢复与单次派发超时。
+   - `nettools/task_store.go`：`HandleNetProbeResult` 与过期清理未同步维护淘汰队列 `order` 导致 map 内存增长，且 `cloneTaskState` 序列化出错直接返回原指针产生并发别名。
+   - `nettools/safety.go`：`isBlockedAddr` 未统一使用 `!addr.IsGlobalUnicast()`，漏掉 `255.255.255.255` 与 `240.0.0.0/4`。
+   - `smartdns/instances.go` 与 `middleware.go`：仅凭共享发现令牌注册时允许传入已存在 `instance_id` 直接返还既有 `access_token` 明文；`DNSInstanceAuth` 在 DB 错误返回 500 前未记录日志；`RegisterDNSInstance` 吞掉非 NotFound DB 错误；`DeleteInstance` / `DeletePolicy` 并发删除存在 TOCTOU（本应 404 变为 500）。
+
+3. **错误边界失效、静默吞错与 Swagger 漂移（Error Boundary / Logging / Spec）**
+   - `nettools/routers.go`（17 个端点）与 `ping/routers.go`（8 个端点）及 `agent/routers.go:241` 广泛使用 `httpx.AbortBadRequestOnError` / `httpx.AbortNotFoundIfMissing`，将数据库/网络/系统故障误判为 `400 Bad Request` 并直接向外泄漏原始错误且完全不记 `logger.ErrorF`；`UpdateProbeTarget` / `DeleteProbeTarget` 将 `404` 变为 `400`。
+   - `nettools/routers.go` 使用未导出 `nettools.triggerSyncRequest` 生成 Swagger，`TriggerNetIntelSyncHandler` / `VerifyDelegationHandler` / `QuarantineInstanceHandler` 依赖 `ContentLength > 0` 跳过分块请求体解析；`smartdns/routers.go` `ValidatePolicyHandler` / `AgentWebSocketHandler` 缺失 `@Failure 500`/`400` 注解；`nettools` 与 `ping` 的 Swagger `@Failure` 与实现严重不符。
+   - `netintel/sync.go` 存在同步失败仍返回 `nil` 让定时任务虚报成功、`bgptools-asn-tags.txt` 未更新仍记入 `UpdatedFiles`、全失败时覆盖清空本地文件等问题；多处存在 `_ = json.Unmarshal`/`Marshal` 与静默吞掉 repo 错误。
+
+4. **巨石文件臃肿、性能浪费与重复代码（Accidental Complexity & Bloat）**
+   - `nettools/logics.go`（1,409 行）、`smartdns/jdm.go`（1,203 行）、`nettools/upstream_graph.go`（1,199 行）、`repository/openflare_network_intel.go`（1,014 行）、`netquality/predictor.go`（987 行）、`netquality/rollup_task.go`（968 行）、`netquality/auto_probe_task.go`（876 行）、`smartdns/embedded_go_dns.go`（760 行）、`smartdns/scoring.go`（751 行）、`smartdns/routers.go`（743 行）、`netintel/sync.go`（717 行）、`ping/logics.go`（660 行）。
+   - `smartdns` 存在：无用的 `CompiledSnapshotBundle.GzipBytes` 重复压缩、`Scoring` 每次查询重复反序列化与校验 JDM、Switch 菱形 DAG 缺少节点去重、`contains(...)` 函数语法死分支、`scoring.go` 死赋值、`errs.go` 未使用常量，以及 `assembleDomainRoutes` N+1+M 查询与 ClientProfile 构造重复。
+   - `ping/logics.go` `downsamplePingRecords` 同时保留均值与 `-1` 丢包点可超出 `maxPoints` 上限；`cleanNodeIDSlice` / `dedupeStrings` 重复。
+
+5. **测试覆盖与质量缺口**
+   - `netquality` 缺少并发 `QualityProvider`、`FlushNow` 空 DB 保护及 `asProfiles` 并发压力测试，并存在无意义空操作测试代码；`ping` 缺少 `routers.go`、调度器并发重载及 `downsamplePingRecords` 测试；`nettools` 缺少 `500` 脱敏、`404` 探针目标、Class E SSRF 拦截及 Swagger 类型校验；`smartdns` 缺少路由鉴权/409/404/500、JDM `contains(...)` 及发现令牌劫持防护测试。
+
+### 修复与治理措施
+
+1. **消除线协议包反向依赖与统一共享契约**
+   - 新增 `internal/openflare/protocol/quality_snapshot.go`，将 `CompactQualitySnapshot`、`CompactQualityEntry`、`CompactNodePrior` 与 schema version 下沉至线协议包；`qualityapi/types.go` 改为类型别名，`protocol/smartdns.go` 不再导入 `internal/apps/openflare/qualityapi`，底层协议包反向依赖上层业务包的问题消除。
+2. **修复并发竞态与数据正确性缺陷**
+   - `netquality/predictor.go` 为 `asProfiles` 增加 `sync.RWMutex` 与双检锁；预测缓存 TTL 改用真实 `time.Now()` 判断，不再被构造时冻结的 `p.now` 永久命中。
+   - `netquality/passive_collector.go` 将 DB 可用性检查前置到清空交换桶之前；落库失败的桶通过 `requeueUnsavedBuckets` 合并回内存桶；容量淘汰在无冷桶时淘汰最老桶，避免新样本被永久丢弃；关闭时等待 flush 协程退出。
+   - `netquality/rollup_task.go` 对 24h–7d 内未再刷新的矩阵行生成 `stale` 行并将置信度衰减一半，二次 rollup 不再重复衰减；样本加载达到上限时记录告警。
+   - `ping/scheduler.go` 增加 `reloadGen` 代际号，防止并发重载时旧快照覆盖新调度；`StartScheduler` 用 `sync.Once` 保证关机钩子只注册一次；`downsamplePingRecords` 严格限制输出点数。
+   - `nettools/task_store.go` 统一 `storeTaskLocked` 维护淘汰队列，Redis 水合的任务同样纳入上限；`cloneTaskState` 失败不再返回原指针别名；`safety.go` 使用 `IsGlobalUnicast` 并补充 `240.0.0.0/4` 与广播地址拦截。
+   - `smartdns` 修复发现令牌可复用既有 `instance_id` 并领取其 access token 的越权路径（改为 `409`，仅已认证实例可刷新）；删除实例/策略的并发未命中统一映射 `404`；DB 认证失败先记录日志再返回 `500`。
+3. **收敛错误边界与分层依赖**
+   - `netintel` 同步在单数据集失败时返回聚合错误，tag 成员全量下载失败时保留旧文件并计入错误；任务执行记录错误摘要；配置读取对非 `ErrRecordNotFound` 失败记录日志。
+   - `nettools` 引入 `validationError` / `notFoundError`，Handler 统一经 `abortNetToolsError` 映射 `400/404/500`（内部错误脱敏并记录日志）；移除若干 `db.DB(ctx)` 直查守卫，改由仓储返回错误；探针目标的重复查询与节点查询不再吞错；支持空请求体与分块请求体；导出 `TriggerSyncRequest` 供 Swagger 使用并补齐 `500` 注解。
+   - 新增 `repository.Available(ctx)` 作为数据库可用性接缝，`netquality` 的后台任务、预测器与采集器不再直接依赖 `internal/infra/persistence`；`agent` 的 Ping 上报区分校验错误（`400`）与内部错误（`500` + 日志）。
+   - `smartdns` 设置读取对配置失败记录日志，发现令牌初始化失败不再被静默忽略；补齐策略校验与 Agent WebSocket 的 `500` Swagger 注解。
+4. **拆分巨石文件与去除重复开销**
+   - `nettools/logics.go`（1,409 行）拆分为 `contracts.go`、`probes.go`、`dns.go`、`intel.go`、`quality.go`、`status.go`、`helpers.go`；`upstream_graph.go`（1,199 行）拆分为 `upstream_graph.go`、`upstream_resolve.go`、`upstream_build.go`。
+   - `netquality` 将 `predictor.go`、`rollup_task.go`、`auto_probe_task.go` 的推断、最终聚合与结果摄取逻辑拆至 `predictor_infer.go`、`rollup_finalize.go`、`probe_ingest.go`。
+   - `internal/repository/openflare_network_intel.go`（1,014 行）按聚合根拆分为 `openflare_network_quality.go`、`openflare_as_topology.go`、`openflare_traceroute.go`、`openflare_node_intel.go`、`openflare_probe_target.go`。
+   - `smartdns/jdm.go`（1,203 行）拆分为 `jdm.go`、`jdm_validate.go`、`jdm_eval.go`、`jdm_condition.go`；`assembleDomainRoutes` 改为分组/成员/域名三次批量查询，新增 `ListCFPointingMembersByGroupIDs` 与容错版 `ListExistingZoneDomainsByIDs`，消除 N+1+M 查询；快照构建移除重复 gzip 压缩；JDM 校验结果按内容缓存复用，避免每次 DNS 查询重复反序列化；删除未使用的错误常量。
+5. **测试治理**
+   - `netintel`：新增下载失败保留旧 `bgptools-asn-tags.txt` 且返回聚合错误的用例；修正跳过文件统计断言，移除无断言的 bzip2 调用。
+   - `netquality`：修正 `PrefixSketch` 饱和测试的无效 IP 构造；新增并发 `QualityProvider` 评估、空 DB `FlushNow` 保留桶、rollup 未刷新行转 stale 且置信度只衰减一次的行为测试。
+   - `ping`：新增路由层错误映射与空 DB `500` 脱敏、`downsamplePingRecords` 上限、调度器并发重载与幂等启动测试。
+   - `nettools`：补充 `255.255.255.255`、`240.0.0.1` SSRF 拦截、删除/更新缺失资源 `404`、空 DB `500` 脱敏断言。
+   - `smartdns`：新增 JDM 校验缓存复用测试，以及发现令牌 `instance_id` 劫持返回 `409`、已认证刷新保留 token、删除竞态 `404`、embedded 实例保护测试。
+
+### 验证结果
+
+- `go test -count=1 -race ./internal/apps/openflare/netquality/...` 通过（46s，覆盖并发预测、采集与 rollup 路径）。
+- `go test -count=1 ./internal/apps/openflare/{netintel,ping,smartdns,nettools,agent}/... ./internal/repository/... ./internal/repository/logstore/...` 全部通过。
+- `golangci-lint run` 覆盖 M18 相关包：0 issues。
+- `make swagger`、`go build ./...` 与 `tools/lint/update_go_license.sh --check` 通过。
 
 ## M19 边缘节点、Agent 协议与实时运维 (`node-agent-and-realtime`)
 

@@ -95,6 +95,19 @@ func TestCompilePresetAndFlowGraphJDM(t *testing.T) {
 	assert.False(t, usRes.UseTagWeights)
 }
 
+func TestValidateJDMJSONCachesValidatedDocuments(t *testing.T) {
+	compiled, err := CompilePresetJDM(model.DNSPolicyStrategySmart, defaultPolicyConfig(model.DNSPolicyStrategySmart))
+	require.NoError(t, err)
+	first, err := ValidateJDMJSON(compiled)
+	require.NoError(t, err)
+	second, err := ValidateJDMJSON(compiled)
+	require.NoError(t, err)
+	assert.Same(t, first, second, "repeated DNS queries must reuse the validated document")
+
+	_, err = ValidateJDMJSON("{not-json")
+	require.Error(t, err)
+}
+
 func TestValidateJDMRejectsCyclesAndBrokenGraphs(t *testing.T) {
 	cycle := `{"nodes":[{"id":"in","name":"In","type":"inputNode"},{"id":"a","name":"A","type":"expressionNode","content":{"expressions":[]}},{"id":"out","name":"Out","type":"outputNode"}],"edges":[{"id":"e1","sourceId":"in","targetId":"a"},{"id":"e2","sourceId":"a","targetId":"a"},{"id":"e3","sourceId":"a","targetId":"out"}]}`
 	_, err := ValidateJDMJSON(cycle)

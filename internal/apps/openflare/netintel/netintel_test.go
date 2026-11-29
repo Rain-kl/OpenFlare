@@ -4,14 +4,13 @@
 package netintel
 
 import (
-	"bytes"
-	"compress/bzip2"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
@@ -172,13 +171,68 @@ func TestSyncDatasetsFromMockServer(t *testing.T) {
 		t.Fatalf("expected manifest.json to exist: %v", err)
 	}
 
-	// Second run with force=false skips fresh files
+	// Second run with force=false skips fresh files (including bgptools-asn-tags.txt, not UpdatedFiles)
 	second, err := SyncDatasets(ctx, false)
 	if err != nil {
 		t.Fatalf("second SyncDatasets failed: %v", err)
 	}
-	if len(second.SkippedFiles) == 0 {
-		t.Fatalf("expected fresh files to be skipped on non-forced sync")
+	if len(second.SkippedFiles) == 0 || !slices.Contains(second.SkippedFiles, "bgptools-asn-tags.txt") {
+		t.Fatalf("expected bgptools-asn-tags.txt in SkippedFiles, got skipped=%v updated=%v", second.SkippedFiles, second.UpdatedFiles)
+	}
+	if slices.Contains(second.UpdatedFiles, "bgptools-asn-tags.txt") {
+		t.Fatalf("did not expect skipped bgptools-asn-tags.txt in UpdatedFiles: %v", second.UpdatedFiles)
+	}
+}
+
+func TestSyncDatasetsPreservesExistingTagMembersOnDownloadFailureAndReportsError(t *testing.T) {
+	_, _, cleanup := testhelper.SetupTestEnvironment(t)
+	defer cleanup()
+	restoreMgr := SetManagerForTest(pkgnetintel.NewManager())
+	defer restoreMgr()
+
+	dir := t.TempDir()
+	ctx := context.Background()
+	if err := repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelDataDir, dir); err != nil {
+		t.Fatalf("save data dir: %v", err)
+	}
+	existingTags := filepath.Join(dir, "bgptools-asn-tags.txt")
+	if err := os.WriteFile(existingTags, []byte("cdn AS13335\n"), 0o600); err != nil {
+		t.Fatalf("seed tags: %v", err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/asns.csv":
+			_, _ = w.Write([]byte("asn,name,class,cc\nAS13335,Cloudflare,Content,US\n"))
+		case "/tags.txt":
+			_, _ = w.Write([]byte("cdn,1\n"))
+		case "/table.jsonl":
+			_, _ = w.Write([]byte("{\"CIDR\":\"1.1.1.0/24\",\"ASN\":13335,\"Hits\":999}\n"))
+		default:
+			http.Error(w, "upstream failure", http.StatusBadGateway)
+		}
+	}))
+	defer srv.Close()
+
+	restoreEP := SetSyncEndpointsForTest(SyncEndpoints{
+		FyralabsCountryURL:  srv.URL + "/mmdb/country.mmdb",
+		FyralabsCityURL:     srv.URL + "/mmdb/city.mmdb",
+		FyralabsASNURL:      srv.URL + "/mmdb/asn.mmdb",
+		BGPToolsBaseURL:     srv.URL,
+		CAIDASerial2BaseURL: srv.URL + "/caida/",
+	})
+	defer restoreEP()
+
+	summary, err := SyncDatasets(ctx, true)
+	if err == nil {
+		t.Fatal("expected SyncDatasets error when upstream datasets fail")
+	}
+	if summary == nil || summary.Errors["bgptools_asn_tags"] == "" {
+		t.Fatalf("expected bgptools_asn_tags error in summary, got %+v", summary)
+	}
+	raw, readErr := os.ReadFile(existingTags)
+	if readErr != nil || string(raw) != "cdn AS13335\n" {
+		t.Fatalf("expected existing bgptools-asn-tags.txt to remain intact, got %q (%v)", string(raw), readErr)
 	}
 }
 
@@ -198,12 +252,9 @@ func TestNetIntelSyncHandlerValidateAndExecute(t *testing.T) {
 		t.Fatalf("expected error on invalid JSON payload")
 	}
 
-	// Confirm verifyBzip2Readable rejects garbage without panic.
 	badBZ2 := filepath.Join(t.TempDir(), "bad.bz2")
 	_ = os.WriteFile(badBZ2, []byte("not-bz2"), 0o600)
 	if err := verifyBzip2Readable(badBZ2); err == nil {
 		t.Fatalf("expected verifyBzip2Readable to fail on non-bz2 bytes")
-	} else {
-		_ = bzip2.NewReader(bytes.NewReader(nil))
 	}
 }

@@ -16,9 +16,9 @@ import (
 	"strings"
 	"time"
 
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"gorm.io/gorm"
 )
 
@@ -91,12 +91,12 @@ func readSmartDNSSettingsMap(ctx context.Context) SettingsView {
 		SnapshotIntervalSeconds: defaultSnapshotIntervalSec,
 		UpdateRepo:              defaultSmartDNSUpdateRepo,
 	}
-	if db.DB(ctx) == nil {
-		return view
-	}
 	readStr := func(key string) string {
 		cfg, err := repository.GetSystemConfigByKey(ctx, key)
 		if err != nil {
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				logger.WarnF(ctx, "[SmartDNS] read config %s failed: %v", key, err)
+			}
 			return ""
 		}
 		return strings.TrimSpace(cfg.Value)
@@ -133,11 +133,12 @@ func readSmartDNSSettingsMap(ctx context.Context) SettingsView {
 // GetSettings returns the current SmartDNS configuration view, lazily initializing the discovery token if needed.
 func GetSettings(ctx context.Context) (*SettingsView, error) {
 	view := readSmartDNSSettingsMap(ctx)
-	if strings.TrimSpace(view.DiscoveryToken) == "" && db.DB(ctx) != nil {
+	if strings.TrimSpace(view.DiscoveryToken) == "" {
 		tok, err := ensureSmartDNSDiscoveryToken(ctx)
-		if err == nil {
-			view.DiscoveryToken = tok
+		if err != nil {
+			return nil, err
 		}
+		view.DiscoveryToken = tok
 	}
 	return &view, nil
 }

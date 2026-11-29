@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/platform/lifecycle"
 	"github.com/Rain-kl/Wavelet/internal/repository"
@@ -291,11 +290,25 @@ func normalizeClientGeoAccuracy(accKm float64, geoSource string) float64 {
 }
 
 func evictOldestColdBucketLocked(buckets map[passiveBucketKey]*passiveBucket) bool {
+	oldestColdKey, foundCold := oldestBucketKeyLocked(buckets, true)
+	if foundCold {
+		delete(buckets, oldestColdKey)
+		return true
+	}
+	oldestAnyKey, foundAny := oldestBucketKeyLocked(buckets, false)
+	if !foundAny {
+		return false
+	}
+	delete(buckets, oldestAnyKey)
+	return true
+}
+
+func oldestBucketKeyLocked(buckets map[passiveBucketKey]*passiveBucket, coldOnly bool) (passiveBucketKey, bool) {
 	var oldestKey passiveBucketKey
 	var oldestTime time.Time
 	found := false
 	for k, b := range buckets {
-		if b == nil || b.sampleCount > 1 {
+		if b == nil || (coldOnly && b.sampleCount > 1) {
 			continue
 		}
 		ts := b.lastUpdatedAt
@@ -308,11 +321,7 @@ func evictOldestColdBucketLocked(buckets map[passiveBucketKey]*passiveBucket) bo
 			found = true
 		}
 	}
-	if !found {
-		return false
-	}
-	delete(buckets, oldestKey)
-	return true
+	return oldestKey, found
 }
 
 func scheduleEarlyFlush(ctx context.Context) {
@@ -357,6 +366,7 @@ func StartPassiveCollector(ctx context.Context) {
 			case <-stopped:
 			case <-shutdownCtx.Done():
 			}
+			defaultCollector.flushWG.Wait()
 			flushCtx, flushCancel := context.WithTimeout(context.WithoutCancel(shutdownCtx), passiveFlushTimeout)
 			defer flushCancel()
 			return FlushNow(flushCtx)
@@ -392,6 +402,9 @@ func StartPassiveCollector(ctx context.Context) {
 
 // FlushNow drains all active 1-minute passive buckets and persists aggregated samples to logstore.
 func FlushNow(ctx context.Context) error {
+	if !repository.Available(ctx) {
+		return nil
+	}
 	defaultCollector.mu.Lock()
 	if len(defaultCollector.buckets) == 0 {
 		defaultCollector.mu.Unlock()
@@ -400,14 +413,11 @@ func FlushNow(ctx context.Context) error {
 	drained := defaultCollector.buckets
 	defaultCollector.buckets = make(map[passiveBucketKey]*passiveBucket)
 	defaultCollector.mu.Unlock()
-
-	if db.DB(ctx) == nil {
-		return nil
-	}
 	nodeASNs := lookupCachedNodeASNs(ctx)
 
 	now := time.Now().UTC()
 	var firstErr error
+	var unsaved map[passiveBucketKey]*passiveBucket
 	for key, bucket := range drained {
 		if bucket == nil || bucket.sampleCount <= 0 || bucket.hist.Count == 0 {
 			continue
@@ -465,12 +475,44 @@ func FlushNow(ctx context.Context) error {
 			HopCount:            0,
 			CapturedAt:          capturedAt,
 		}
-		if err := repository.InsertOpenFlareNetworkQualitySample(ctx, record); err != nil && firstErr == nil {
-			firstErr = err
+		if err := repository.InsertOpenFlareNetworkQualitySample(ctx, record); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			if unsaved == nil {
+				unsaved = make(map[passiveBucketKey]*passiveBucket)
+			}
+			unsaved[key] = bucket
 			logger.WarnF(ctx, "[NetQuality] insert passive sample failed (node=%s asn=%d): %v", key.nodeID, key.clientASN, err)
 		}
 	}
+	requeueUnsavedBuckets(unsaved)
 	return firstErr
+}
+
+func requeueUnsavedBuckets(unsaved map[passiveBucketKey]*passiveBucket) {
+	if len(unsaved) == 0 {
+		return
+	}
+	defaultCollector.mu.Lock()
+	defer defaultCollector.mu.Unlock()
+	for k, b := range unsaved {
+		if existing, exists := defaultCollector.buckets[k]; exists && existing != nil {
+			existing.sampleCount += b.sampleCount
+			existing.retransSum += b.retransSum
+			existing.segsOutSum += b.segsOutSum
+			if b.minRTTUs > 0 && (existing.minRTTUs == 0 || b.minRTTUs < existing.minRTTUs) {
+				existing.minRTTUs = b.minRTTUs
+			}
+			existing.hist.Merge(&b.hist)
+			existing.prefixes.Union(&b.prefixes)
+			continue
+		}
+		if len(defaultCollector.buckets) >= maxPassiveBuckets && !evictOldestColdBucketLocked(defaultCollector.buckets) {
+			break
+		}
+		defaultCollector.buckets[k] = b
+	}
 }
 
 func lookupCachedNodeASNs(ctx context.Context) map[string]uint32 {

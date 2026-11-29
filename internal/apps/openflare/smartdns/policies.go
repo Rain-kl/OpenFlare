@@ -188,6 +188,9 @@ func DeletePolicy(ctx context.Context, id uint) error {
 		return newLogicError(http.StatusConflict, errPolicyInUse)
 	}
 	if err := repository.DeleteDNSPolicy(ctx, id); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return newLogicError(http.StatusNotFound, errPolicyNotFound)
+		}
 		return err
 	}
 	NotifySnapshotDirty(ctx)

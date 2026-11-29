@@ -16,6 +16,7 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"github.com/gin-gonic/gin"
 )
 
@@ -238,7 +239,13 @@ func ReportPingResultHandler(c *gin.Context) {
 	if !httpx.BindJSON(c, &payload) {
 		return
 	}
-	if err := ping.RecordResultWithError(c.Request.Context(), authNode.NodeID, payload); httpx.AbortBadRequestOnError(c, err) {
+	if err := ping.RecordResultWithError(c.Request.Context(), authNode.NodeID, payload); err != nil {
+		if ping.IsValidationError(err) {
+			response.AbortBadRequest(c, err.Error())
+			return
+		}
+		logger.ErrorF(c.Request.Context(), "[Agent] record ping result for node %s failed: %v", authNode.NodeID, err)
+		response.AbortInternal(c, "failed to record ping result")
 		return
 	}
 	c.JSON(http.StatusOK, response.OKNil())

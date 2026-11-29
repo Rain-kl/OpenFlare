@@ -63,11 +63,9 @@ func SetManagerForTest(mgr *pkgnetintel.Manager) func() {
 }
 
 func resolveDataDir(ctx context.Context) string {
-	if db.DB(ctx) != nil {
-		cfg, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyNetIntelDataDir)
-		if err == nil && strings.TrimSpace(cfg.Value) != "" {
-			return strings.TrimSpace(cfg.Value)
-		}
+	cfg, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyNetIntelDataDir)
+	if err == nil && strings.TrimSpace(cfg.Value) != "" {
+		return strings.TrimSpace(cfg.Value)
 	}
 	return defaultDataDir
 }

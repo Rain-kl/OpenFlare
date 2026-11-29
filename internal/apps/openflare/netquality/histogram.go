@@ -9,6 +9,7 @@ import (
 	"errors"
 	"math"
 	"strings"
+	"sync"
 )
 
 const (
@@ -32,21 +33,24 @@ const (
 	logHistInitialBufCap   = 64
 )
 
-var (
-	histLogRatio   float64
-	histLowerEdges [LogHistogramBuckets]float64
-	histUpperEdges [LogHistogramBuckets]float64
-	histMidpoints  [LogHistogramBuckets]float64
-	errInvalidHist = errors.New("invalid log histogram encoding")
-)
+type histogramTable struct {
+	logRatio   float64
+	lowerEdges [LogHistogramBuckets]float64
+	upperEdges [LogHistogramBuckets]float64
+	midpoints  [LogHistogramBuckets]float64
+}
 
-func init() {
-	histLogRatio = math.Log(LogHistogramMaxMs/LogHistogramMinMs) / float64(LogHistogramNormalBins)
-	ratio := math.Exp(histLogRatio)
+var errInvalidHist = errors.New("invalid log histogram encoding")
 
-	histLowerEdges[logHistUnderflowBin] = 0
-	histUpperEdges[logHistUnderflowBin] = LogHistogramMinMs
-	histMidpoints[logHistUnderflowBin] = logHistUnderflowMidMs
+var getHistogramTable = sync.OnceValue(func() *histogramTable {
+	t := &histogramTable{
+		logRatio: math.Log(LogHistogramMaxMs/LogHistogramMinMs) / float64(LogHistogramNormalBins),
+	}
+	ratio := math.Exp(t.logRatio)
+
+	t.lowerEdges[logHistUnderflowBin] = 0
+	t.upperEdges[logHistUnderflowBin] = LogHistogramMinMs
+	t.midpoints[logHistUnderflowBin] = logHistUnderflowMidMs
 
 	edge := LogHistogramMinMs
 	for i := 1; i <= LogHistogramNormalBins; i++ {
@@ -54,17 +58,18 @@ func init() {
 		if i == LogHistogramNormalBins {
 			next = LogHistogramMaxMs
 		}
-		histLowerEdges[i] = edge
-		histUpperEdges[i] = next
+		t.lowerEdges[i] = edge
+		t.upperEdges[i] = next
 		// Harmonic-geometric representative minimizes worst-case relative quantile error: (r-1)/(r+1) ≈ 7.97%.
-		histMidpoints[i] = (2.0 * edge * next) / (edge + next)
+		t.midpoints[i] = (2.0 * edge * next) / (edge + next)
 		edge = next
 	}
 
-	histLowerEdges[logHistOverflowBin] = LogHistogramMaxMs
-	histUpperEdges[logHistOverflowBin] = math.Inf(1)
-	histMidpoints[logHistOverflowBin] = logHistOverflowMidMs
-}
+	t.lowerEdges[logHistOverflowBin] = LogHistogramMaxMs
+	t.upperEdges[logHistOverflowBin] = math.Inf(1)
+	t.midpoints[logHistOverflowBin] = logHistOverflowMidMs
+	return t
+})
 
 // LogHistogram64 is a fixed 64-bin logarithmic RTT histogram (256 B counters).
 type LogHistogram64 struct {
@@ -194,10 +199,11 @@ func (w *WeightedLogHistogram64) Quantile(q float64) float64 {
 	if w == nil || w.TotalWeight <= 0 {
 		return 0
 	}
+	tbl := getHistogramTable()
 	if q <= 0 {
 		for i := range LogHistogramBuckets {
 			if w.Bins[i] > 0 {
-				return histMidpoints[i]
+				return tbl.midpoints[i]
 			}
 		}
 		return 0
@@ -205,7 +211,7 @@ func (w *WeightedLogHistogram64) Quantile(q float64) float64 {
 	if q >= 1 {
 		for i := LogHistogramBuckets - 1; i >= 0; i-- {
 			if w.Bins[i] > 0 {
-				return histMidpoints[i]
+				return tbl.midpoints[i]
 			}
 		}
 		return 0
@@ -220,10 +226,10 @@ func (w *WeightedLogHistogram64) Quantile(q float64) float64 {
 		lastNonZero = i
 		cum += w.Bins[i]
 		if cum >= target {
-			return histMidpoints[i]
+			return tbl.midpoints[i]
 		}
 	}
-	return histMidpoints[lastNonZero]
+	return tbl.midpoints[lastNonZero]
 }
 
 func logHistogramBinIndex(rttMs float64) int {
@@ -233,17 +239,18 @@ func logHistogramBinIndex(rttMs float64) int {
 	if rttMs >= LogHistogramMaxMs {
 		return logHistOverflowBin
 	}
-	idx := 1 + int(math.Floor(math.Log(rttMs/LogHistogramMinMs)/histLogRatio))
+	tbl := getHistogramTable()
+	idx := 1 + int(math.Floor(math.Log(rttMs/LogHistogramMinMs)/tbl.logRatio))
 	if idx < 1 {
 		idx = 1
 	}
 	if idx > LogHistogramNormalBins {
 		idx = LogHistogramNormalBins
 	}
-	for idx < LogHistogramNormalBins && rttMs >= histUpperEdges[idx] {
+	for idx < LogHistogramNormalBins && rttMs >= tbl.upperEdges[idx] {
 		idx++
 	}
-	for idx > 1 && rttMs < histLowerEdges[idx] {
+	for idx > 1 && rttMs < tbl.lowerEdges[idx] {
 		idx--
 	}
 	return idx

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/qualityapi"
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	pkgnetintel "github.com/Rain-kl/Wavelet/pkg/netintel"
@@ -141,7 +140,7 @@ func (p *QualityProvider) loadSnapshotInputs(
 	ctx context.Context,
 	nodeIDs []string,
 ) ([]model.OpenFlareNode, []*model.OpenFlareNetworkQualityMatrix, *qualityapi.CompactQualitySnapshot, error) {
-	if p.loader != nil && db.DB(ctx) != nil {
+	if p.loader != nil && repository.Available(ctx) {
 		if loaded, err := p.loader(ctx); err == nil && loaded != nil {
 			p.snapshot.Store(&predictorSnapshot{
 				predictor:  loaded,
@@ -164,7 +163,7 @@ func (p *QualityProvider) loadSnapshotInputs(
 		return nodes, measuredRows, nil, nil
 	}
 
-	if db.DB(ctx) == nil {
+	if !repository.Available(ctx) {
 		fb, err := qualityapi.FallbackProvider{}.ExportSnapshot(ctx, nodeIDs)
 		return nil, nil, fb, err
 	}
@@ -281,7 +280,7 @@ func (p *QualityProvider) getPredictor(ctx context.Context) *Predictor {
 			return snap.predictor
 		}
 	}
-	if p.loader == nil || db.DB(ctx) == nil {
+	if p.loader == nil || !repository.Available(ctx) {
 		if snap := p.snapshot.Load(); snap != nil {
 			return snap.predictor
 		}

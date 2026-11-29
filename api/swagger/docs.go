@@ -12502,7 +12502,7 @@ const docTemplate = `{
                         "name": "body",
                         "in": "body",
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_nettools.triggerSyncRequest"
+                            "$ref": "#/definitions/apps_openflare_nettools.TriggerSyncRequest"
                         }
                     }
                 ],
@@ -14682,14 +14682,20 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
+                        "maximum": 720,
+                        "minimum": 1,
                         "type": "integer",
-                        "description": "查询时间范围（小时，默认 1，最大 720）",
+                        "default": 1,
+                        "description": "查询时间范围（小时，默认 1，1~720）",
                         "name": "hours",
                         "in": "query"
                     },
                     {
+                        "maximum": 2000,
+                        "minimum": 50,
                         "type": "integer",
-                        "description": "每任务最大返回采样点数（默认 300）",
+                        "default": 300,
+                        "description": "每任务最大返回采样点数（默认 300，50~2000）",
                         "name": "max_points",
                         "in": "query"
                     }
@@ -14727,6 +14733,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "无权限或节点不存在",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
                         }
@@ -16880,6 +16892,12 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
                         }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
                     }
                 }
             },
@@ -16944,6 +16962,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "无权限",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
                         }
@@ -17019,6 +17043,12 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
                         }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
                     }
                 }
             }
@@ -17088,6 +17118,12 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
                         }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
                     }
                 }
             }
@@ -17145,6 +17181,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "无权限或任务不存在",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
                         }
@@ -17209,6 +17251,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "无权限",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
                         }
@@ -17285,6 +17333,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "无权限或任务不存在",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
                         }
@@ -18997,6 +19051,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "无权限",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
                         }
@@ -25532,6 +25592,12 @@ const docTemplate = `{
                     },
                     "403": {
                         "description": "实例已被隔离",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
                         }
@@ -32107,6 +32173,14 @@ const docTemplate = `{
                 }
             }
         },
+        "apps_openflare_nettools.TriggerSyncRequest": {
+            "type": "object",
+            "properties": {
+                "force": {
+                    "type": "boolean"
+                }
+            }
+        },
         "apps_openflare_nettools.TriggerSyncResponse": {
             "type": "object",
             "properties": {
@@ -32118,14 +32192,6 @@ const docTemplate = `{
                 },
                 "task_id": {
                     "type": "string"
-                }
-            }
-        },
-        "apps_openflare_nettools.triggerSyncRequest": {
-            "type": "object",
-            "properties": {
-                "force": {
-                    "type": "boolean"
                 }
             }
         },
@@ -38007,117 +38073,6 @@ const docTemplate = `{
                 }
             }
         },
-        "github_com_Rain-kl_Wavelet_internal_apps_openflare_qualityapi.CompactNodePrior": {
-            "type": "object",
-            "properties": {
-                "asn": {
-                    "type": "integer"
-                },
-                "lat": {
-                    "type": "number"
-                },
-                "lon": {
-                    "type": "number"
-                },
-                "median_extra": {
-                    "type": "number"
-                },
-                "network_group": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_Rain-kl_Wavelet_internal_apps_openflare_qualityapi.CompactQualityEntry": {
-            "type": "object",
-            "properties": {
-                "a": {
-                    "type": "integer"
-                },
-                "c": {
-                    "type": "string"
-                },
-                "conf": {
-                    "type": "number"
-                },
-                "disp": {
-                    "type": "number"
-                },
-                "exp": {
-                    "type": "number"
-                },
-                "f": {
-                    "type": "string"
-                },
-                "geo_ok": {
-                    "type": "boolean"
-                },
-                "geo_rtt": {
-                    "type": "number"
-                },
-                "l": {
-                    "type": "string"
-                },
-                "loss": {
-                    "type": "number"
-                },
-                "n": {
-                    "type": "string"
-                },
-                "obs_rtt": {
-                    "type": "number"
-                },
-                "p95": {
-                    "type": "number"
-                },
-                "p95w": {
-                    "type": "number"
-                },
-                "pred_rtt": {
-                    "type": "number"
-                },
-                "r": {
-                    "type": "string"
-                },
-                "rtt": {
-                    "type": "number"
-                },
-                "st": {
-                    "type": "string"
-                },
-                "tier": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_Rain-kl_Wavelet_internal_apps_openflare_qualityapi.CompactQualitySnapshot": {
-            "type": "object",
-            "properties": {
-                "entries": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_apps_openflare_qualityapi.CompactQualityEntry"
-                    }
-                },
-                "generated_at": {
-                    "type": "string"
-                },
-                "generation": {
-                    "type": "integer"
-                },
-                "node_defaults": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_apps_openflare_qualityapi.CompactNodePrior"
-                    }
-                },
-                "provider_name": {
-                    "type": "string"
-                },
-                "schema_version": {
-                    "type": "integer"
-                }
-            }
-        },
         "github_com_Rain-kl_Wavelet_internal_apps_openflare_waf.AttackGroupInput": {
             "type": "object",
             "required": [
@@ -38468,6 +38423,117 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Rain-kl_Wavelet_internal_openflare_protocol.CompactNodePrior": {
+            "type": "object",
+            "properties": {
+                "asn": {
+                    "type": "integer"
+                },
+                "lat": {
+                    "type": "number"
+                },
+                "lon": {
+                    "type": "number"
+                },
+                "median_extra": {
+                    "type": "number"
+                },
+                "network_group": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Rain-kl_Wavelet_internal_openflare_protocol.CompactQualityEntry": {
+            "type": "object",
+            "properties": {
+                "a": {
+                    "type": "integer"
+                },
+                "c": {
+                    "type": "string"
+                },
+                "conf": {
+                    "type": "number"
+                },
+                "disp": {
+                    "type": "number"
+                },
+                "exp": {
+                    "type": "number"
+                },
+                "f": {
+                    "type": "string"
+                },
+                "geo_ok": {
+                    "type": "boolean"
+                },
+                "geo_rtt": {
+                    "type": "number"
+                },
+                "l": {
+                    "type": "string"
+                },
+                "loss": {
+                    "type": "number"
+                },
+                "n": {
+                    "type": "string"
+                },
+                "obs_rtt": {
+                    "type": "number"
+                },
+                "p95": {
+                    "type": "number"
+                },
+                "p95w": {
+                    "type": "number"
+                },
+                "pred_rtt": {
+                    "type": "number"
+                },
+                "r": {
+                    "type": "string"
+                },
+                "rtt": {
+                    "type": "number"
+                },
+                "st": {
+                    "type": "string"
+                },
+                "tier": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Rain-kl_Wavelet_internal_openflare_protocol.CompactQualitySnapshot": {
+            "type": "object",
+            "properties": {
+                "entries": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.CompactQualityEntry"
+                    }
+                },
+                "generated_at": {
+                    "type": "string"
+                },
+                "generation": {
+                    "type": "integer"
+                },
+                "node_defaults": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.CompactNodePrior"
+                    }
+                },
+                "provider_name": {
+                    "type": "string"
+                },
+                "schema_version": {
+                    "type": "integer"
+                }
+            }
+        },
         "github_com_Rain-kl_Wavelet_internal_openflare_protocol.ConfigManifest": {
             "type": "object",
             "properties": {
@@ -38743,7 +38809,7 @@ const docTemplate = `{
                     }
                 },
                 "quality": {
-                    "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_apps_openflare_qualityapi.CompactQualitySnapshot"
+                    "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.CompactQualitySnapshot"
                 },
                 "version": {
                     "type": "integer"
