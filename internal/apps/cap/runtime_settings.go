@@ -56,9 +56,12 @@ var runtimeConfigKeySet = func() map[string]struct{} {
 }()
 
 type runtimeSettingsStore struct {
-	snapshot     atomic.Pointer[RuntimeSettings]
-	loadGroup    singleflight.Group
-	listenerOnce sync.Once
+	snapshot       atomic.Pointer[RuntimeSettings]
+	loadGroup      singleflight.Group
+	listenerMu     sync.Mutex
+	listenerOnce   sync.Once
+	listenerCancel context.CancelFunc
+	listenerDone   chan struct{}
 }
 
 var settingsStore = &runtimeSettingsStore{}
@@ -88,8 +91,14 @@ func InvalidateRuntimeSettings() {
 	settingsStore.snapshot.Store(nil)
 }
 
-// ResetRuntimeSettingsForTest clears the CAPTCHA runtime snapshot.
+// StopRuntimeSettingsListener stops the Redis Pub/Sub invalidation listener and resets its sync.Once guard.
+func StopRuntimeSettingsListener() {
+	settingsStore.stopInvalidationListener()
+}
+
+// ResetRuntimeSettingsForTest stops the listener and clears the CAPTCHA runtime snapshot.
 func ResetRuntimeSettingsForTest() {
+	StopRuntimeSettingsListener()
 	InvalidateRuntimeSettings()
 }
 
@@ -153,49 +162,66 @@ func parseRuntimeSettings(configs map[string]model.SystemConfig) RuntimeSettings
 			settings.LoginEnabled = enabled
 		}
 	}
-	if sc, ok := configs[model.ConfigKeyCapChallengeCount]; ok {
-		if count, err := strconv.Atoi(sc.Value); err == nil && count > 0 {
-			settings.ChallengeCount = count
-		}
-	}
-	if sc, ok := configs[model.ConfigKeyCapChallengeSize]; ok {
-		if size, err := strconv.Atoi(sc.Value); err == nil && size > 0 {
-			settings.ChallengeSize = size
-		}
-	}
-	if sc, ok := configs[model.ConfigKeyCapChallengeDifficulty]; ok {
-		if difficulty, err := strconv.Atoi(sc.Value); err == nil && difficulty > 0 {
-			settings.ChallengeDifficulty = difficulty
-		}
-	}
-	if sc, ok := configs[model.ConfigKeyCapChallengeTTL]; ok {
-		if ttlSeconds, err := strconv.Atoi(sc.Value); err == nil && ttlSeconds > 0 {
-			settings.ChallengeTTL = time.Duration(ttlSeconds) * time.Second
-		}
-	}
-	if sc, ok := configs[model.ConfigKeyCapTokenTTL]; ok {
-		if ttlSeconds, err := strconv.Atoi(sc.Value); err == nil && ttlSeconds > 0 {
-			settings.TokenTTL = time.Duration(ttlSeconds) * time.Second
-		}
-	}
+	parsePositiveInt(configs, model.ConfigKeyCapChallengeCount, &settings.ChallengeCount)
+	parsePositiveInt(configs, model.ConfigKeyCapChallengeSize, &settings.ChallengeSize)
+	parsePositiveInt(configs, model.ConfigKeyCapChallengeDifficulty, &settings.ChallengeDifficulty)
+	parsePositiveSeconds(configs, model.ConfigKeyCapChallengeTTL, &settings.ChallengeTTL)
+	parsePositiveSeconds(configs, model.ConfigKeyCapTokenTTL, &settings.TokenTTL)
 
 	return settings
 }
 
-func (s *runtimeSettingsStore) ensureInvalidationListener() {
-	s.listenerOnce.Do(startRuntimeSettingsInvalidationListener)
+func parsePositiveInt(configs map[string]model.SystemConfig, key string, dst *int) {
+	sc, ok := configs[key]
+	if !ok {
+		return
+	}
+	if v, err := strconv.Atoi(sc.Value); err == nil && v > 0 {
+		*dst = v
+	}
 }
 
-func startRuntimeSettingsInvalidationListener() {
+func parsePositiveSeconds(configs map[string]model.SystemConfig, key string, dst *time.Duration) {
+	var seconds int
+	parsePositiveInt(configs, key, &seconds)
+	if seconds > 0 {
+		*dst = time.Duration(seconds) * time.Second
+	}
+}
+
+func (s *runtimeSettingsStore) ensureInvalidationListener() {
 	if db.Redis == nil {
 		return
 	}
+	s.listenerOnce.Do(s.startInvalidationListener)
+}
+
+func (s *runtimeSettingsStore) startInvalidationListener() {
+	redisClient := db.Redis
+	if redisClient == nil {
+		return
+	}
+
+	s.listenerMu.Lock()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	s.listenerCancel = cancel
+	s.listenerDone = done
+	s.listenerMu.Unlock()
 
 	util.Go(func() {
-		pubsub := db.Redis.Subscribe(context.Background(), repository.SystemConfigInvalidationChannel)
+		defer cancel()
+		defer close(done)
+
+		pubsub := redisClient.Subscribe(ctx, repository.SystemConfigInvalidationChannel)
 		defer func() {
 			_ = pubsub.Close()
 		}()
+
+		util.Go(func() {
+			<-ctx.Done()
+			_ = pubsub.Close()
+		})
 
 		for msg := range pubsub.Channel() {
 			var payload struct {
@@ -210,4 +236,21 @@ func startRuntimeSettingsInvalidationListener() {
 			}
 		}
 	})
+}
+
+func (s *runtimeSettingsStore) stopInvalidationListener() {
+	s.listenerMu.Lock()
+	cancel := s.listenerCancel
+	done := s.listenerDone
+	s.listenerCancel = nil
+	s.listenerDone = nil
+	s.listenerOnce = sync.Once{}
+	s.listenerMu.Unlock()
+
+	if cancel != nil {
+		cancel()
+		if done != nil {
+			<-done
+		}
+	}
 }

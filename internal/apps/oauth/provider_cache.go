@@ -6,12 +6,21 @@ package oauth
 import (
 	"context"
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
 	"golang.org/x/sync/singleflight"
 )
+
+// NormalizeOIDCIssuer 将 OIDC Discovery URL 规范化为标准 issuer 基础地址。
+func NormalizeOIDCIssuer(discoveryURL string) string {
+	issuer := strings.TrimSuffix(strings.TrimSpace(discoveryURL), "/")
+	issuer = strings.TrimSuffix(issuer, "/.well-known/openid-configuration")
+	issuer = strings.TrimSuffix(issuer, "/.well-known/oauth-authorization-server")
+	return issuer
+}
 
 // oidcProviderCache 进程级 OIDC provider 缓存。
 //
@@ -48,6 +57,8 @@ func discoveryContext(ctx context.Context) context.Context {
 // get 返回缓存的 provider；若无则通过 oidc.NewProvider 获取并写入缓存。
 // 同一 issuer 并发调用时，singleflight 保证只有一次实际 HTTP 请求。
 func (c *oidcProviderCache) get(ctx context.Context, issuer string) (*oidc.Provider, error) {
+	issuer = NormalizeOIDCIssuer(issuer)
+
 	// 快路径：已有缓存则直接返回。
 	c.mu.RLock()
 	if p, ok := c.entries[issuer]; ok {
@@ -86,14 +97,17 @@ func (c *oidcProviderCache) get(ctx context.Context, issuer string) (*oidc.Provi
 // invalidate 从缓存中移除指定 issuer 对应的 provider。
 // 在认证源的 Discovery URL 被修改时调用，强制下次请求重新拉取元数据。
 func (c *oidcProviderCache) invalidate(issuer string) {
+	normalized := NormalizeOIDCIssuer(issuer)
+	if normalized == "" {
+		return
+	}
 	c.mu.Lock()
-	delete(c.entries, issuer)
+	delete(c.entries, normalized)
 	c.mu.Unlock()
 }
 
-// InvalidateOIDCProviderCache 从进程级缓存中清除指定 issuer 的 provider 条目。
-// 当管理员更新认证源的 Discovery URL 后调用，以确保下次登录时重新拉取最新元数据。
-// issuer 值应为去掉 /.well-known/openid-configuration 后缀的规范化 URL。
-func InvalidateOIDCProviderCache(issuer string) {
-	globalOIDCProviderCache.invalidate(issuer)
+// InvalidateOIDCProviderCache 从进程级缓存中清除指定 Discovery URL/issuer 的 provider 条目。
+// 当管理员更新认证源的 Discovery URL 后调用，内部会自动完成 URL 规范化。
+func InvalidateOIDCProviderCache(discoveryURLOrIssuer string) {
+	globalOIDCProviderCache.invalidate(discoveryURLOrIssuer)
 }

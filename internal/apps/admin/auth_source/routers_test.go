@@ -6,6 +6,7 @@ package auth_source
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/Rain-kl/Wavelet/internal/apps/oauth"
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/internal/testhelper"
 	"github.com/gin-gonic/gin"
 
@@ -329,5 +331,54 @@ func TestDeleteAuthSource(t *testing.T) {
 	dbConn.Model(&model.ExternalAccount{}).Where("auth_source_id = ?", 1).Count(&extCount)
 	if extCount != 0 {
 		t.Error("related ExternalAccount bindings should be deleted")
+	}
+
+	// Verify active source cache no longer serves deleted entry
+	active, err := repository.GetActiveAuthSourcesCached(context.Background())
+	if err != nil {
+		t.Fatalf("GetActiveAuthSourcesCached() error = %v", err)
+	}
+	if len(active) != 0 {
+		t.Errorf("expected 0 cached active sources after deletion, got %d", len(active))
+	}
+}
+
+func TestAuthSourceErrorBoundaries(t *testing.T) {
+	_, _, cleanup := testhelper.SetupTestEnvironment(t)
+	defer cleanup()
+
+	adminUser := &model.User{ID: 1001, Username: "admin", IsAdmin: true}
+	router := setupTestRouter(adminUser)
+
+	// Missing source on update/toggle/delete should return 400 with safe message.
+	updateBody, _ := json.Marshal(AuthSourceRequest{
+		Name:               "missing",
+		Type:               "oidc",
+		ClientID:           "id",
+		ClientSecret:       "secret",
+		OpenIDDiscoveryURL: "https://example.com",
+	})
+	req, _ := http.NewRequest("PUT", "/api/v1/admin/auth-sources/9999", bytes.NewBuffer(updateBody))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected 400 on updating nonexistent source, got %d", w.Code)
+	}
+
+	toggleBody, _ := json.Marshal(ToggleAuthSourceRequest{IsActive: true})
+	reqToggle, _ := http.NewRequest("PUT", "/api/v1/admin/auth-sources/9999/toggle", bytes.NewBuffer(toggleBody))
+	reqToggle.Header.Set("Content-Type", "application/json")
+	wToggle := httptest.NewRecorder()
+	router.ServeHTTP(wToggle, reqToggle)
+	if wToggle.Code != http.StatusBadRequest {
+		t.Errorf("expected 400 on toggling nonexistent source, got %d", wToggle.Code)
+	}
+
+	reqDel, _ := http.NewRequest("DELETE", "/api/v1/admin/auth-sources/9999", nil)
+	wDel := httptest.NewRecorder()
+	router.ServeHTTP(wDel, reqDel)
+	if wDel.Code != http.StatusBadRequest {
+		t.Errorf("expected 400 on deleting nonexistent source, got %d", wDel.Code)
 	}
 }

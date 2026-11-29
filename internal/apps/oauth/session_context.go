@@ -7,23 +7,39 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 
 	"github.com/Rain-kl/Wavelet/internal/infra/config"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	gsessions "github.com/gorilla/sessions"
+	"gorm.io/gorm"
 )
 
-// GetUserIDFromSession 从 Session 中提取用户 ID
+// GetUserIDFromSession 从 Session 中提取用户 ID（兼容 uint64/int/int64/float64 序列化值）。
 func GetUserIDFromSession(s sessions.Session) uint64 {
-	userID, ok := s.Get(UserIDKey).(uint64)
-	if !ok {
-		return 0
+	raw := s.Get(UserIDKey)
+	switch v := raw.(type) {
+	case uint64:
+		return v
+	case float64:
+		if v > 0 {
+			return uint64(v)
+		}
+	case int:
+		if v > 0 {
+			return uint64(v)
+		}
+	case int64:
+		if v > 0 {
+			return uint64(v)
+		}
 	}
-	return userID
+	return 0
 }
 
 // GetUserIDFromContext 从 Gin Context 的 Session 中提取用户 ID
@@ -84,6 +100,8 @@ func SetLoginSession(ctx context.Context, c *gin.Context, user *model.User, extr
 		case ttlHours == 0:
 			isSessionCookie = true
 		}
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		logger.WarnF(ctx, "[OAuth] Failed to read %s, using configured SessionAge: %v", model.ConfigKeyLoginSessionTTLHours, err)
 	}
 	session.Options(GetSessionOptions(maxAge))
 
