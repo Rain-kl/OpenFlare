@@ -28,8 +28,7 @@ func setupSSLRenewTestDB(t *testing.T) func() {
 	_, mr, cleanup := testhelper.SetupTestEnvironment(t)
 	require.NoError(t, db.DB(nil).AutoMigrate(&model.TLSCertificate{}, &model.TaskExecution{}))
 
-	// task 包 init() 会按配置创建指向真实 Redis 的客户端；测试显式改用
-	// miniredis（与 executor_test 一致），避免依赖本地 redis 实例。
+	// 测试显式注入 miniredis 客户端，避免依赖本地 Redis 实例。
 	oldClient := task.AsynqClient
 	task.AsynqClient = asynq.NewClient(asynq.RedisClientOpt{Addr: mr.Addr()})
 	t.Cleanup(func() {

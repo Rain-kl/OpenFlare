@@ -9,12 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"sync"
 	"time"
-
-	"github.com/Rain-kl/Wavelet/internal/repository"
 
 	"github.com/Rain-kl/Wavelet/internal/infra/persistence/idgen"
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
 	otel_trace "github.com/Rain-kl/Wavelet/pkg/trace"
 	"github.com/hibiken/asynq"
@@ -25,29 +26,41 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// handlerRegistry 已注册的任务处理器
-var handlerRegistry = make(map[string]TaskHandler)
+var (
+	handlerMu       sync.RWMutex
+	handlerRegistry = make(map[string]TaskHandler)
+
+	completedMu           sync.RWMutex
+	taskCompletedHandlers []CompletedHandler
+)
 
 // CompletedHandler is called when a task execution completes.
 type CompletedHandler func(ctx context.Context, execution *model.TaskExecution, result *TaskResult, execErr error)
 
-var taskCompletedHandlers []CompletedHandler
-
 // OnTaskCompleted registers a handler for task completion events.
 // Handlers must be registered during application bootstrap before processing tasks.
 func OnTaskCompleted(handler CompletedHandler) {
+	if handler == nil {
+		return
+	}
+	completedMu.Lock()
 	taskCompletedHandlers = append(taskCompletedHandlers, handler)
+	completedMu.Unlock()
 }
 
 // RegisterHandler 注册任务处理器
 // 传入任务类型标识（对应 constants.go 中的 AsynqTask 常量）和 TaskHandler 实现
 func RegisterHandler(asynqTaskType string, handler TaskHandler) {
+	handlerMu.Lock()
 	handlerRegistry[asynqTaskType] = handler
+	handlerMu.Unlock()
 }
 
 // getHandler 获取已注册的处理器
 func getHandler(asynqTaskType string) (TaskHandler, bool) {
+	handlerMu.RLock()
 	h, ok := handlerRegistry[asynqTaskType]
+	handlerMu.RUnlock()
 	return h, ok
 }
 
@@ -68,10 +81,12 @@ func ValidateAndNormalizePayload(asynqTaskType string, payload []byte) ([]byte, 
 // contextKey 用于 context 存取 taskID
 type contextKey string
 
-const taskIDKey contextKey = "task_execution_task_id"
-const traceEnvelopeVersion = 1
-const hideSuccessLogHeader = "wavelet-hide-success-log"
-const failureOnlyLogTimeout = 5 * time.Second
+const (
+	taskIDKey             contextKey = "task_execution_task_id"
+	traceEnvelopeVersion             = 1
+	hideSuccessLogHeader             = "wavelet-hide-success-log"
+	failureOnlyLogTimeout            = 5 * time.Second
+)
 
 type traceEnvelope struct {
 	WaveletTraceEnvelope bool              `json:"_wavelet_trace_envelope"`
@@ -126,10 +141,7 @@ func DispatchTask(ctx context.Context, taskType string, payload []byte, triggere
 		return "", fmt.Errorf(errUnknownTaskType, taskType)
 	}
 
-	// 生成唯一的 TaskID
 	taskID := generateTaskID(taskType, triggeredBy)
-
-	// 创建任务执行记录
 	execution := &model.TaskExecution{
 		TaskID:      taskID,
 		TaskType:    meta.AsynqTask,
@@ -142,32 +154,10 @@ func DispatchTask(ctx context.Context, taskType string, payload []byte, triggere
 		TriggeredBy: triggeredBy,
 	}
 
-	if err := repository.CreateTaskExecution(ctx, execution); err != nil {
-		return "", fmt.Errorf(errCreateTaskExecutionFailed, err)
+	enqueueLog := fmt.Sprintf("[System] Task enqueued; waiting for execution (queue: %s, maximum retries: %d)", meta.Queue, meta.MaxRetry)
+	if err := enqueueAndTrackExecution(ctx, execution, meta.Queue, payload, errCreateTaskExecutionFailed, errTaskEnqueueFailed, "enqueue task", enqueueLog); err != nil {
+		return "", err
 	}
-
-	// 入队 Asynq
-	taskInfo := asynq.NewTask(meta.AsynqTask, injectTaskTraceContext(ctx, payload))
-	if _, err := AsynqClient.Enqueue(
-		taskInfo,
-		asynq.TaskID(taskID),
-		asynq.MaxRetry(meta.MaxRetry),
-		asynq.Queue(meta.Queue),
-	); err != nil {
-		// 入队失败，更新执行记录状态
-		execution.Status = model.TaskExecutionStatusFailed
-		execution.ErrorMessage = fmt.Sprintf("Failed to enqueue task: %v", err)
-		now := time.Now()
-		execution.StartedAt = &now
-		execution.FinishedAt = &now
-		_ = repository.UpdateTaskExecution(ctx, execution)
-		return "", fmt.Errorf(errTaskEnqueueFailed, err)
-	}
-
-	if err := repository.AppendTaskExecutionLog(ctx, taskID, fmt.Sprintf("[System] Task enqueued; waiting for execution (queue: %s, maximum retries: %d)", meta.Queue, meta.MaxRetry)); err != nil {
-		logger.ErrorF(ctx, "[TaskExecutor] Failed to append enqueue log taskID=%s: %v", taskID, err)
-	}
-
 	return taskID, nil
 }
 
@@ -186,10 +176,7 @@ func RetryTask(ctx context.Context, id uint64) (string, error) {
 		return "", &RetryError{Err: errors.New(errTaskNotRetryable)}
 	}
 
-	// 生成新的 TaskID
 	newTaskID := generateRetryTaskID(execution.TaskID, execution.RetryCount+1)
-
-	// 创建新的执行记录
 	newExecution := &model.TaskExecution{
 		TaskID:      newTaskID,
 		TaskType:    execution.TaskType,
@@ -202,38 +189,58 @@ func RetryTask(ctx context.Context, id uint64) (string, error) {
 		TriggeredBy: "retry",
 	}
 
-	if err := repository.CreateTaskExecution(ctx, newExecution); err != nil {
-		return "", fmt.Errorf(errCreateRetryExecutionFailed, err)
-	}
-
-	meta := GetTaskMeta(execution.TaskType)
 	queueName := QueueDefault
-	if meta != nil {
+	if meta := GetTaskMeta(execution.TaskType); meta != nil {
 		queueName = meta.Queue
 	}
 
-	// 入队 Asynq
-	taskInfo := asynq.NewTask(execution.TaskType, injectTaskTraceContext(ctx, []byte(execution.Payload)))
+	enqueueLog := fmt.Sprintf("[System] Manual retry created and enqueued (original task ID: %s, retry: %d/%d)", execution.TaskID, execution.RetryCount+1, execution.MaxRetry)
+	if err := enqueueAndTrackExecution(ctx, newExecution, queueName, []byte(execution.Payload), errCreateRetryExecutionFailed, errRetryTaskEnqueueFailed, "enqueue retry", enqueueLog); err != nil {
+		return "", err
+	}
+	return newTaskID, nil
+}
+
+func enqueueAndTrackExecution(
+	ctx context.Context,
+	execution *model.TaskExecution,
+	queueName string,
+	payload []byte,
+	createErrFmt string,
+	enqueueErrFmt string,
+	failPrefix string,
+	enqueueLogLine string,
+) error {
+	if AsynqClient == nil {
+		return errors.New(errAsynqClientNotInitialized)
+	}
+
+	if err := repository.CreateTaskExecution(ctx, execution); err != nil {
+		return fmt.Errorf(createErrFmt, err)
+	}
+
+	taskInfo := asynq.NewTask(execution.TaskType, injectTaskTraceContext(ctx, payload))
 	if _, err := AsynqClient.Enqueue(
 		taskInfo,
-		asynq.TaskID(newTaskID),
+		asynq.TaskID(execution.TaskID),
 		asynq.MaxRetry(execution.MaxRetry),
 		asynq.Queue(queueName),
 	); err != nil {
-		newExecution.Status = model.TaskExecutionStatusFailed
-		newExecution.ErrorMessage = fmt.Sprintf("Failed to enqueue retry: %v", err)
+		execution.Status = model.TaskExecutionStatusFailed
+		execution.ErrorMessage = fmt.Sprintf("Failed to %s: %v", failPrefix, err)
 		now := time.Now()
-		newExecution.StartedAt = &now
-		newExecution.FinishedAt = &now
-		_ = repository.UpdateTaskExecution(ctx, newExecution)
-		return "", fmt.Errorf(errRetryTaskEnqueueFailed, err)
+		execution.StartedAt = &now
+		execution.FinishedAt = &now
+		if updateErr := repository.UpdateTaskExecution(ctx, execution); updateErr != nil {
+			logger.ErrorF(ctx, "[TaskExecutor] Failed to mark execution as failed after enqueue error taskID=%s: %v", execution.TaskID, updateErr)
+		}
+		return fmt.Errorf(enqueueErrFmt, err)
 	}
 
-	if err := repository.AppendTaskExecutionLog(ctx, newTaskID, fmt.Sprintf("[System] Manual retry created and enqueued (original task ID: %s, retry: %d/%d)", execution.TaskID, execution.RetryCount+1, execution.MaxRetry)); err != nil {
-		logger.ErrorF(ctx, "[TaskExecutor] Failed to append retry log taskID=%s: %v", newTaskID, err)
+	if err := repository.AppendTaskExecutionLog(ctx, execution.TaskID, enqueueLogLine); err != nil {
+		logger.ErrorF(ctx, "[TaskExecutor] Failed to append enqueue log taskID=%s: %v", execution.TaskID, err)
 	}
-
-	return newTaskID, nil
+	return nil
 }
 
 // NewScheduledTask carries the log policy separately from the task payload.
@@ -244,30 +251,37 @@ func NewScheduledTask(taskType string, payload []byte, hideSuccessLog bool) *asy
 	return asynq.NewTask(taskType, payload)
 }
 
+func hasHideSuccessLogHeader(t *asynq.Task) bool {
+	if t == nil {
+		return false
+	}
+	_, ok := t.Headers()[hideSuccessLogHeader]
+	return ok
+}
+
 // ProcessTask Asynq 实际调用的统一处理函数
 // Worker 注册时统一使用此函数，内部自动分发到对应的 TaskHandler
 func ProcessTask(ctx context.Context, t *asynq.Task) error {
 	taskPayload := t.Payload()
 	ctx, taskPayload, hasRemoteTraceContext := extractTaskTraceContext(ctx, taskPayload)
 
-	// 初始化 Trace
+	var taskID string
+	if rw := t.ResultWriter(); rw != nil {
+		taskID = rw.TaskID()
+	}
+
 	ctx, span := otel_trace.Start(ctx, "TaskProcess_"+t.Type(), trace.WithSpanKind(trace.SpanKindConsumer))
 	defer span.End()
 
-	// 添加任务信息到 Span
 	span.SetAttributes(
 		attribute.String("task.type", t.Type()),
 		attribute.Int("task.payload_size", len(taskPayload)),
 		attribute.Bool("task.trace_context_propagated", hasRemoteTraceContext),
-		attribute.String("task.id", t.ResultWriter().TaskID()),
+		attribute.String("task.id", taskID),
 	)
 
-	taskID := t.ResultWriter().TaskID()
-
-	// 注入 taskID 到 context
 	ctx = withTaskID(ctx, taskID)
 
-	// 查找处理器
 	handler, ok := getHandler(t.Type())
 	if !ok {
 		err := fmt.Errorf(errUnregisteredTaskHandler, t.Type())
@@ -276,7 +290,7 @@ func ProcessTask(ctx context.Context, t *asynq.Task) error {
 		return err
 	}
 
-	_, hideSuccessLog := t.Headers()[hideSuccessLogHeader]
+	hideSuccessLog := hasHideSuccessLogHeader(t)
 	execution := startTaskExecution(ctx, taskID, t.Type(), taskPayload, time.Now(), hideSuccessLog)
 
 	if execution != nil {
@@ -286,21 +300,15 @@ func ProcessTask(ctx context.Context, t *asynq.Task) error {
 		AppendLog(ctx, "[System] Starting asynchronous task [type: %s]", t.Type())
 	}
 
-	// 开始计时
 	start := time.Now()
-
-	// 执行业务逻辑
 	result, execErr := handler.Execute(ctx, taskPayload)
-
-	// 计算耗时并归档记录
 	duration := time.Since(start)
 	finishTime := time.Now()
 
-	completeTaskExecution(ctx, execution, t, duration, finishTime, result, execErr, span)
+	completeTaskExecution(ctx, execution, t.Type(), duration, finishTime, result, execErr, span, hideSuccessLog)
 
 	if execution == nil && execErr != nil {
 		span.SetStatus(codes.Error, execErr.Error())
-		return execErr
 	}
 
 	return execErr
@@ -402,14 +410,23 @@ func startTaskExecution(ctx context.Context, taskID, taskType string, payload []
 }
 
 // completeTaskExecution 完成并更新任务执行记录的状态和执行结果
-func completeTaskExecution(ctx context.Context, execution *model.TaskExecution, t *asynq.Task, duration time.Duration, finishTime time.Time, result *TaskResult, execErr error, span trace.Span) {
+func completeTaskExecution(
+	ctx context.Context,
+	execution *model.TaskExecution,
+	taskType string,
+	duration time.Duration,
+	finishTime time.Time,
+	result *TaskResult,
+	execErr error,
+	span trace.Span,
+	hideSuccessLog bool,
+) {
 	if execution == nil {
 		return
 	}
 
 	execution.Duration = duration.Milliseconds()
 	execution.FinishedAt = &finishTime
-	_, hideSuccessLog := t.Headers()[hideSuccessLogHeader]
 	if hideSuccessLog {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), failureOnlyLogTimeout)
@@ -417,9 +434,9 @@ func completeTaskExecution(ctx context.Context, execution *model.TaskExecution, 
 	}
 
 	if execErr != nil {
-		handleFailedTask(ctx, execution, t, duration, execErr, span)
+		handleFailedTask(ctx, execution, taskType, duration, execErr, span)
 	} else {
-		handleSuccessfulTask(ctx, execution, t, duration, result, hideSuccessLog)
+		handleSuccessfulTask(ctx, execution, taskType, duration, result, hideSuccessLog)
 	}
 
 	if hideSuccessLog {
@@ -464,12 +481,15 @@ func flushTaskExecutionLog(ctx context.Context, taskID string) {
 }
 
 func notifyTaskCompleted(ctx context.Context, execution *model.TaskExecution, result *TaskResult, execErr error) {
-	if len(taskCompletedHandlers) == 0 {
+	completedMu.RLock()
+	handlers := slices.Clone(taskCompletedHandlers)
+	completedMu.RUnlock()
+	if len(handlers) == 0 {
 		return
 	}
 
 	asyncCtx := context.WithoutCancel(ctx)
-	for _, handler := range taskCompletedHandlers {
+	for _, handler := range handlers {
 		go handler(asyncCtx, execution, result, execErr)
 	}
 }
@@ -491,17 +511,17 @@ func isTerminalTaskExecutionError(execErr error) bool {
 	return execErr == nil || errors.Is(execErr, asynq.SkipRetry)
 }
 
-func handleFailedTask(ctx context.Context, execution *model.TaskExecution, t *asynq.Task, duration time.Duration, execErr error, span trace.Span) {
+func handleFailedTask(ctx context.Context, execution *model.TaskExecution, taskType string, duration time.Duration, execErr error, span trace.Span) {
 	execution.Status = model.TaskExecutionStatusFailed
 	execution.ErrorMessage = execErr.Error()
-	logger.ErrorF(ctx, "[TaskExecutor] Task processing failed Type: %s TaskID: %s Duration: %d ms Error: %v", t.Type(), execution.TaskID, duration.Milliseconds(), execErr)
+	logger.ErrorF(ctx, "[TaskExecutor] Task processing failed Type: %s TaskID: %s Duration: %d ms Error: %v", taskType, execution.TaskID, duration.Milliseconds(), execErr)
 	span.SetStatus(codes.Error, execErr.Error())
 	span.RecordError(execErr)
 
 	AppendLog(ctx, "[System] Task failed; duration: %d ms, error: %v", duration.Milliseconds(), execErr)
 }
 
-func handleSuccessfulTask(ctx context.Context, execution *model.TaskExecution, t *asynq.Task, duration time.Duration, result *TaskResult, hideSuccessLog bool) {
+func handleSuccessfulTask(ctx context.Context, execution *model.TaskExecution, taskType string, duration time.Duration, result *TaskResult, hideSuccessLog bool) {
 	execution.Status = model.TaskExecutionStatusSucceeded
 	execution.ErrorMessage = "" // 清除历史重试失败遗留的错误信息
 	if result != nil {
@@ -510,7 +530,7 @@ func handleSuccessfulTask(ctx context.Context, execution *model.TaskExecution, t
 			execution.Result = fmt.Sprintf("%s\n%s", result.Message, result.Detail)
 		}
 	}
-	logger.InfoF(ctx, "[TaskExecutor] Task processing completed Type: %s TaskID: %s Duration: %d ms", t.Type(), execution.TaskID, duration.Milliseconds())
+	logger.InfoF(ctx, "[TaskExecutor] Task processing completed Type: %s TaskID: %s Duration: %d ms", taskType, execution.TaskID, duration.Milliseconds())
 	if hideSuccessLog {
 		return
 	}

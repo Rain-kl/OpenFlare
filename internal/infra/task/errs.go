@@ -14,12 +14,12 @@ func (e *RetryError) Unwrap() error { return e.Err }
 
 const (
 	errUnknownTaskType            = "unknown task type: %s"
+	errAsynqClientNotInitialized  = "asynq client is not initialized"
 	errCreateTaskExecutionFailed  = "failed to create task execution record: %w"
 	errTaskEnqueueFailed          = "failed to enqueue task: %w"
 	errTaskExecutionNotFound      = "task execution was not found: %w"
 	errRetryOnlyFailedTask        = "only failed tasks can be retried; current status: %s"
 	errTaskNotRetryable           = "this task cannot be retried"
-	errTaskMaxRetryExceeded       = "Maximum retry count %d reached"
 	errCreateRetryExecutionFailed = "failed to create retry execution record: %w"
 	errRetryTaskEnqueueFailed     = "failed to enqueue retry task: %w"
 	errUnregisteredTaskHandler    = "unregistered task handler: %s"

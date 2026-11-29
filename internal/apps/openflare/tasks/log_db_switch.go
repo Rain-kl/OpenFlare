@@ -151,15 +151,15 @@ func validateSwitch(ctx context.Context, target string) error {
 		return errors.New("target log database is already active; no migration is required")
 	}
 	switch target {
-	case "clickhouse":
+	case targetClickHouse:
 		if !config.Config.ClickHouse.Enabled {
 			return errors.New("ClickHouse is disabled; migration to ClickHouse is unavailable")
 		}
-	case "postgres":
+	case targetPostgres:
 		if !config.Config.Database.Enabled {
 			return errors.New("PostgreSQL is disabled and SQLite is the primary database; migration to PostgreSQL is unavailable")
 		}
-	case "sqlite":
+	case targetSQLite:
 		if config.Config.Database.Enabled {
 			return errors.New("PostgreSQL is the primary database; SQLite cannot be selected for log storage")
 		}
@@ -255,29 +255,16 @@ func migrationRange(ctx context.Context, src *logstore.Store) (time.Time, time.T
 	if err != nil {
 		return time.Time{}, time.Time{}, fmt.Errorf("failed to read source user access log time range: %w", err)
 	}
-	return minTime(fromAccess, fromUser), maxTime(toAccess, toUser), nil
+	return pickBoundaryTime(fromAccess, fromUser, true), pickBoundaryTime(toAccess, toUser, false), nil
 }
 
-func minTime(a, b time.Time) time.Time {
+func pickBoundaryTime(a, b time.Time, earlier bool) time.Time {
 	switch {
 	case a.IsZero():
 		return b
 	case b.IsZero():
 		return a
-	case a.Before(b):
-		return a
-	default:
-		return b
-	}
-}
-
-func maxTime(a, b time.Time) time.Time {
-	switch {
-	case a.IsZero():
-		return b
-	case b.IsZero():
-		return a
-	case a.After(b):
+	case earlier && a.Before(b), !earlier && a.After(b):
 		return a
 	default:
 		return b
@@ -286,89 +273,52 @@ func maxTime(a, b time.Time) time.Time {
 
 // copyAccessLogs 从 src 复制节点访问日志到 dst。
 func copyAccessLogs(ctx context.Context, src, dst *logstore.Store) error {
-	// 注意：迁移期间 src 已冻结，但复制读取不受冻结影响；每批按 id 升序扫描。
-	var lastID uint64
-	for {
-		rows, err := listNodeAccessLogsByID(ctx, src, lastID, copyBatchSize)
-		if err != nil {
-			return err
-		}
-		if len(rows) == 0 {
-			break
-		}
-		if err := dst.AccessLogs.BatchInsertNodeAccessLogs(ctx, rows); err != nil {
-			return fmt.Errorf("failed to write target access logs (batch %d): %w", lastID, err)
-		}
-		task.AppendLog(ctx, "Copied %d access logs (through id=%d)", len(rows), rows[len(rows)-1].ID)
-		lastID = rows[len(rows)-1].ID
-		if len(rows) < copyBatchSize {
-			break
-		}
-	}
-	return nil
-}
-
-func listNodeAccessLogsByID(ctx context.Context, src *logstore.Store, afterID uint64, limit int) ([]analyticsmodel.NodeAccessLog, error) {
-	return src.AccessLogs.ListForMigration(ctx, afterID, limit)
+	return copyAnalyticsTable(ctx, "access_logs",
+		src.AccessLogs.ListForMigration,
+		dst.AccessLogs.BatchInsertNodeAccessLogs,
+		func(row analyticsmodel.NodeAccessLog) uint64 { return row.ID })
 }
 
 // copyUserAccessLogs 从 src 复制用户访问日志到 dst（按 id 升序分批）。
 func copyUserAccessLogs(ctx context.Context, src, dst *logstore.Store) error {
-	var lastID uint64
-	for {
-		rows, err := src.UserAccessLogs.ListForMigration(ctx, lastID, copyBatchSize)
-		if err != nil {
-			return err
-		}
-		if len(rows) == 0 {
-			return nil
-		}
-		if err := dst.UserAccessLogs.BatchInsert(ctx, rows); err != nil {
-			return fmt.Errorf("failed to write target user access logs (batch %d): %w", lastID, err)
-		}
-		lastID = rows[len(rows)-1].ID
-		task.AppendLog(ctx, "Copied %d user access logs (through id=%d)", len(rows), lastID)
-		if len(rows) < copyBatchSize {
-			return nil
-		}
-	}
+	return copyAnalyticsTable(ctx, "user_access_logs",
+		src.UserAccessLogs.ListForMigration,
+		dst.UserAccessLogs.BatchInsert,
+		func(row analyticsmodel.UserAccessLog) uint64 { return row.ID })
 }
 
-// copyObservability 复制 2 张可观测表，每张表按 id 升序分批复制，
+// copyObservability 复制 4 张可观测表，每张表按 id 升序分批复制，
 // 以每批最后一条 id 作为下一批游标（不使用 len 近似）。
 func copyObservability(ctx context.Context, src, dst *logstore.Store) error {
-	if err := copyObsTable(ctx, "metric_snapshots",
+	if err := copyAnalyticsTable(ctx, "metric_snapshots",
 		src.Observability.ListMetricSnapshotsForMigration,
 		dst.Observability.BatchInsertNodeMetricSnapshots,
-		lastMetricSnapshotID); err != nil {
+		func(row analyticsmodel.NodeMetricSnapshot) uint64 { return row.ID }); err != nil {
 		return err
 	}
-	if err := copyObsTable(ctx, "ping_records",
+	if err := copyAnalyticsTable(ctx, "ping_records",
 		src.Observability.ListPingRecordsForMigration,
 		dst.Observability.BatchInsertNodePingRecords,
-		lastPingRecordID); err != nil {
+		func(row analyticsmodel.NodePingRecord) uint64 { return row.ID }); err != nil {
 		return err
 	}
-	if err := copyObsTable(ctx, "network_quality_samples",
+	if err := copyAnalyticsTable(ctx, "network_quality_samples",
 		src.Observability.ListNetworkQualitySamplesForMigration,
 		dst.Observability.BatchInsertNetworkQualitySamples,
-		lastNetworkQualitySampleID); err != nil {
+		func(row analyticsmodel.NetworkQualitySample) uint64 { return row.ID }); err != nil {
 		return err
 	}
-	if err := copyObsTable(ctx, "dns_metric_snapshots",
+	return copyAnalyticsTable(ctx, "dns_metric_snapshots",
 		src.Observability.ListDNSMetricSnapshotsForMigration,
 		dst.Observability.BatchInsertDNSMetricSnapshots,
-		lastDNSMetricSnapshotID); err != nil {
-		return err
-	}
-	return nil
+		func(row analyticsmodel.DNSMetricSnapshot) uint64 { return row.ID })
 }
 
-// copyObsTable 按 id 升序分批复制单张可观测表；idOf 返回批内最后一条 id。
-func copyObsTable[T any](ctx context.Context, name string,
+// copyAnalyticsTable 按 id 升序分批复制单张日志/分析表；rowID 返回单行主键值。
+func copyAnalyticsTable[T any](ctx context.Context, name string,
 	list func(context.Context, uint64, int) ([]T, error),
 	insert func(context.Context, []T) error,
-	idOf func([]T) uint64,
+	rowID func(T) uint64,
 ) error {
 	var lastID uint64
 	for {
@@ -382,21 +332,10 @@ func copyObsTable[T any](ctx context.Context, name string,
 		if err := insert(ctx, rows); err != nil {
 			return fmt.Errorf("failed to copy %s: %w", name, err)
 		}
-		lastID = idOf(rows)
+		lastID = rowID(rows[len(rows)-1])
 		task.AppendLog(ctx, "Copied %s: %d records (through id=%d)", name, len(rows), lastID)
 		if len(rows) < copyBatchSize {
 			return nil
 		}
 	}
-}
-
-func lastMetricSnapshotID(rows []analyticsmodel.NodeMetricSnapshot) uint64 {
-	return rows[len(rows)-1].ID
-}
-func lastPingRecordID(rows []analyticsmodel.NodePingRecord) uint64 { return rows[len(rows)-1].ID }
-func lastNetworkQualitySampleID(rows []analyticsmodel.NetworkQualitySample) uint64 {
-	return rows[len(rows)-1].ID
-}
-func lastDNSMetricSnapshotID(rows []analyticsmodel.DNSMetricSnapshot) uint64 {
-	return rows[len(rows)-1].ID
 }

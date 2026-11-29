@@ -5,6 +5,8 @@
 package task
 
 import (
+	"sync"
+
 	"github.com/Rain-kl/Wavelet/internal/infra/config"
 	"github.com/hibiken/asynq"
 	"github.com/redis/go-redis/v9"
@@ -48,15 +50,46 @@ func maintNotificationsConfig(enabled bool) *maintnotifications.Config {
 	return &maintnotifications.Config{Mode: mode}
 }
 
+var clientMu sync.Mutex
+
 // RedisOpt asynq Redis 连接配置（兼容 Standalone/Sentinel/Cluster）
 var RedisOpt asynq.RedisConnOpt
 
 // AsynqClient asynq 客户端，用于任务入队
 var AsynqClient *asynq.Client
 
-func init() {
-	RedisOpt = NewRedisConnOpt()
-	AsynqClient = asynq.NewClient(RedisOpt)
+// EnsureRedisOpt returns RedisOpt, lazily building it from config on first call.
+func EnsureRedisOpt() asynq.RedisConnOpt {
+	clientMu.Lock()
+	defer clientMu.Unlock()
+	if RedisOpt == nil {
+		RedisOpt = NewRedisConnOpt()
+	}
+	return RedisOpt
+}
+
+// InitClient initializes RedisOpt and AsynqClient from config when unset.
+func InitClient() {
+	clientMu.Lock()
+	defer clientMu.Unlock()
+	if RedisOpt == nil {
+		RedisOpt = NewRedisConnOpt()
+	}
+	if AsynqClient == nil {
+		AsynqClient = asynq.NewClient(RedisOpt)
+	}
+}
+
+// CloseClient closes AsynqClient if initialized and clears the global pointer.
+func CloseClient() error {
+	clientMu.Lock()
+	defer clientMu.Unlock()
+	if AsynqClient == nil {
+		return nil
+	}
+	err := AsynqClient.Close()
+	AsynqClient = nil
+	return err
 }
 
 // NewRedisConnOpt 根据配置返回对应的 asynq Redis 连接选项

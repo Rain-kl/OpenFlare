@@ -13,6 +13,7 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/apps/admin/push/custom_events"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/agent"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/smartdns"
+	"github.com/Rain-kl/Wavelet/internal/infra/task"
 	"github.com/Rain-kl/Wavelet/internal/listener"
 	"github.com/Rain-kl/Wavelet/internal/platform/lifecycle"
 )
@@ -93,6 +94,10 @@ func RegisterAll() {
 // Call from cmd entry points after wiring registration and database migration, not from router.
 func Init(ctx context.Context, opts Options) {
 	initRuntimeOnce.Do(func() {
+		task.InitClient()
+		lifecycle.OnShutdown("task_client", func(context.Context) error {
+			return task.CloseClient()
+		})
 		initLogDatabase(ctx)
 		preheatConfigCache(ctx)
 		initSharedSubsystems(ctx)
