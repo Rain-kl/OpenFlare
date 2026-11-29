@@ -265,6 +265,14 @@
         "label": "OFC 内存容量",
         "help": "单位为 MiB。设为 0 时关闭 Pages 数据块的内存缓存，仍会合并并发缺页请求。"
       },
+      "ofc_disk_capacity_mib": {
+        "label": "OFC 磁盘容量",
+        "help": "单位为 MiB。设为 0 时关闭 Pages 数据块的磁盘缓存。"
+      },
+      "ofc_disk_reserve_mib": {
+        "label": "OFC 磁盘保留空间",
+        "help": "单位为 MiB。缓存卷可用空间不足时，OFC 会尝试释放缓存段并暂停无法容纳的写入。"
+      },
       "cache_max_lock_retries": {
         "label": "缓存锁重试上限",
         "help": "等待结束后重新查询缓存的次数。"

@@ -102,6 +102,10 @@ impl Reader {
         self.0.origin.authorize(token);
     }
 
+    pub(crate) async fn initialize_disk(&self, state_dir: &Path) {
+        self.0.payloads.initialize_disk(state_dir).await;
+    }
+
     pub(crate) fn release(&self, project: u64) -> Option<Arc<Release>> {
         self.0
             .releases
@@ -240,7 +244,8 @@ impl Body<'_> {
     async fn open_batch(&mut self, start: u64) -> Result<()> {
         let lookup = self.lookup;
         let required_end = self.end.div_ceil(BLOCK_SIZE);
-        let prefetch_end = if lookup.reader.payloads.retains_blocks() {
+        let cache = &lookup.reader.payloads;
+        let prefetch_end = if cache.can_prefetch() {
             self.file_end.div_ceil(BLOCK_SIZE)
         } else {
             required_end
@@ -256,33 +261,32 @@ impl Body<'_> {
             .await?;
         let mut blocks = lookup.root.blocks(&data, start, end)?.into_iter();
         let first = blocks.next().context("OFPD empty batch")?;
-        let (read, fill) = lookup.reader.payloads.reserve(lookup.block_key(&first))?;
+        let first_key = lookup.block_key(&first);
+        let (read, fill) = cache.reserve(first_key)?;
         self.batch.push_back(read);
         let Some(fill) = fill else {
             return Ok(());
         };
-        let permit = lookup
-            .reader
-            .origin_reads
-            .clone()
-            .try_acquire_owned()
-            .context("OFPD origin read capacity exhausted")?;
         let mut fills = VecDeque::with_capacity(BLOCKS_PER_READ as usize);
         fills.push_back((first, fill));
-        for (index, block) in (start + 1..).zip(blocks) {
-            let Ok((read, Some(fill))) = lookup.reader.payloads.reserve(lookup.block_key(&block))
-            else {
-                break;
-            };
-            if index < required_end {
-                self.batch.push_back(read);
+        if !cache.disk_contains(&first_key) {
+            for (index, block) in (start + 1..).zip(blocks) {
+                let key = lookup.block_key(&block);
+                if cache.disk_contains(&key) {
+                    break;
+                }
+                let Ok((read, Some(fill))) = cache.reserve(key) else {
+                    break;
+                };
+                if index < required_end {
+                    self.batch.push_back(read);
+                }
+                fills.push_back((block, fill));
             }
-            fills.push_back((block, fill));
         }
         let reader = lookup.reader.clone();
         let release = lookup.release.clone();
         tokio::spawn(async move {
-            let _permit = permit;
             reader.fill_batch(&release, fills).await;
         });
         Ok(())
@@ -301,12 +305,21 @@ impl Lookup {
 
 impl ReaderState {
     async fn fill_batch(&self, release: &Release, mut fills: VecDeque<(format::Block, Fill)>) {
-        let first = fills
-            .front()
-            .expect("OFPD fill contains a block")
-            .0
-            .span
-            .offset;
+        while let Some((_, fill)) = fills.front() {
+            let Some(bytes) = fill.read_disk(&self.payloads).await else {
+                break;
+            };
+            let (_, fill) = fills.pop_front().expect("OFPD disk fill exists");
+            fill.publish_from_disk(&self.payloads, bytes);
+        }
+        let Some((first, _)) = fills.front() else {
+            return;
+        };
+        let Ok(_permit) = self.origin_reads.try_acquire() else {
+            fail_fills(fills, "OFPD origin read capacity exhausted");
+            return;
+        };
+        let first = first.span.offset;
         let last = fills.back().expect("OFPD fill contains a block").0.end();
         // A verified extent page bounds a contiguous batch to four blocks.
         let mut data = match self
@@ -316,10 +329,7 @@ impl ReaderState {
         {
             Ok(data) => data,
             Err(error) => {
-                let message = Arc::<str>::from(error.to_string());
-                for (_, fill) in fills {
-                    fill.fail(message.clone());
-                }
+                fail_fills(fills, error.to_string());
                 return;
             }
         };
@@ -331,14 +341,18 @@ impl ReaderState {
             match result {
                 Ok(bytes) => fill.publish_verified(&self.payloads, bytes),
                 Err(error) => {
-                    let message = Arc::<str>::from(error.to_string());
-                    fill.fail(message.clone());
-                    for (_, fill) in fills {
-                        fill.fail(message.clone());
-                    }
+                    fills.push_front((block, fill));
+                    fail_fills(fills, error.to_string());
                     return;
                 }
             }
         }
+    }
+}
+
+fn fail_fills(fills: VecDeque<(format::Block, Fill)>, error: impl Into<Arc<str>>) {
+    let error = error.into();
+    for (_, fill) in fills {
+        fill.fail(error.clone());
     }
 }
