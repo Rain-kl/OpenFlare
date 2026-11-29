@@ -151,6 +151,22 @@ func ListCFPointingMembersByGroupID(ctx context.Context, groupID uint) ([]model.
 	return items, nil
 }
 
+// ListCFPointingMembersByGroupIDs lists members across several groups in one query.
+func ListCFPointingMembersByGroupIDs(ctx context.Context, groupIDs []uint) ([]model.CFPointingMember, error) {
+	if len(groupIDs) == 0 {
+		return []model.CFPointingMember{}, nil
+	}
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var items []model.CFPointingMember
+	if err := conn.Where("group_id IN ?", groupIDs).Order("group_id asc, id asc").Find(&items).Error; err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 // ListCFPointingMembersByActiveNodeID lists members whose group currently targets a node.
 func ListCFPointingMembersByActiveNodeID(ctx context.Context, nodeID uint) ([]model.CFPointingMember, error) {
 	conn, err := cfDB(ctx)

@@ -16,7 +16,7 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/pkg/cache/ram"
-	pkggeoip "github.com/Rain-kl/Wavelet/pkg/geoip"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 	pkgnetintel "github.com/Rain-kl/Wavelet/pkg/netintel"
 )
 
@@ -318,6 +318,7 @@ type Predictor struct {
 	rowsByNode   map[string][]*model.OpenFlareNetworkQualityMatrix
 	exactIndex   map[matrixGroupKey]*model.OpenFlareNetworkQualityMatrix
 	observedAdj  map[uint32][]uint32
+	asProfilesMu sync.RWMutex
 	asProfiles   map[uint32]pkgnetintel.ASUpstreamProfile
 	calibration  *ErrorCalibration
 	useCache     bool
@@ -387,7 +388,10 @@ func LoadLivePredictor(ctx context.Context) (*Predictor, error) {
 	if err != nil {
 		return nil, err
 	}
-	edges, _ := repository.ListOpenFlareASTopologyEdges(ctx, topologyEdgeQueryLimit)
+	edges, err := repository.ListOpenFlareASTopologyEdges(ctx, topologyEdgeQueryLimit)
+	if err != nil {
+		logger.WarnF(ctx, "[NetQuality] list AS topology edges warning: %v", err)
+	}
 	adj := buildObservedAdjacency(edges)
 	p := NewPredictor(time.Now().UTC(), nodes, measured, adj, currentErrorCalibration())
 	p.useCache = true
@@ -420,11 +424,12 @@ func (p *Predictor) Predict(query PredictQuery) PredictionResult {
 
 	if p.useCache && norm.AnycastStatus != pkgnetintel.AnycastStatusConfirmed {
 		ck := buildPredictionCacheKey(p.generation, norm)
-		if cached, ok := predictionCache.GetIfPresent(ck); ok && p.now.Before(cached.expiresAt) {
+		nowClock := time.Now().UTC()
+		if cached, ok := predictionCache.GetIfPresent(ck); ok && nowClock.Before(cached.expiresAt) {
 			return cached.result
 		}
 		res := p.predictUncached(norm, true)
-		predictionCache.Set(ck, cachedPrediction{result: res, expiresAt: p.now.Add(predictionCacheTTL)})
+		predictionCache.Set(ck, cachedPrediction{result: res, expiresAt: nowClock.Add(predictionCacheTTL)})
 		return res
 	}
 	return p.predictUncached(norm, true)
@@ -672,316 +677,4 @@ type weightedCandidate struct {
 	extra  float64
 	weight float64
 	row    *model.OpenFlareNetworkQualityMatrix
-}
-
-func (p *Predictor) predictInferredUpstream(q PredictQuery, targetGeoBase float64, geoKnown bool) (PredictionResult, bool) {
-	rows := p.rowsByNode[q.NodeID]
-	if len(rows) == 0 || !geoKnown || targetGeoBase < 0 {
-		return PredictionResult{}, false
-	}
-
-	targetProf := p.getASProfile(q.ClientASN)
-	candidates := make([]weightedCandidate, 0, len(rows))
-	var totalWeight float64
-	var latestObs *time.Time
-	var totalSamples uint64
-
-	for _, row := range rows {
-		cand, obs, ok := p.scoreCandidateRow(q, targetProf, row)
-		if !ok {
-			continue
-		}
-		candidates = append(candidates, cand)
-		totalWeight += cand.weight
-		totalSamples += uint64(max(1, row.TCPSampleCount+row.ProbeSampleCount+row.TraceSampleCount)) //nolint:gosec // >= 1
-		latestObs = maxTimePtr(latestObs, obs)
-	}
-
-	if len(candidates) == 0 || totalWeight < inferredMinTotalWeight {
-		return PredictionResult{}, false
-	}
-
-	medExtra, iqrExtra := weightedMedianAndIQR(candidates, totalWeight)
-	inferredRTT := targetGeoBase + medExtra
-	priorRTT := targetGeoBase*geoPriorDetourFactor + geoPriorAddBaseMs
-	alpha := totalWeight / (totalWeight + inferredShrinkageLambda)
-	finalRTT := math.Max(minPredictedRTTMs, alpha*inferredRTT+(1.0-alpha)*priorRTT)
-
-	conf := inferredBaseConfidence + inferredConfWeightSpan*alpha*(1.0/(1.0+iqrExtra/inferredDispersionScaleMs))
-	conf = math.Max(inferredMinConfidence, math.Min(inferredMaxConfidence, conf))
-
-	return PredictionResult{
-		RTTMs:                 round2(finalRTT),
-		RTTP95Ms:              round2(finalRTT + inferredP95SpreadWeight*iqrExtra),
-		CandidateDispersionMs: round2(iqrExtra),
-		Confidence:            round4(conf),
-		MeasurementSource:     model.MeasurementSourceNone,
-		PredictionMethod:      PredictionMethodInferredUpstream,
-		GeoBaseRTTMs:          round2(targetGeoBase),
-		GeoBaseKnown:          true,
-		SampleCount:           totalSamples,
-		LastObservedAt:        latestObs,
-		AnycastIsolated:       q.AnycastStatus == pkgnetintel.AnycastStatusConfirmed,
-	}, true
-}
-
-func (p *Predictor) scoreCandidateRow(
-	q PredictQuery,
-	targetProf pkgnetintel.ASUpstreamProfile,
-	row *model.OpenFlareNetworkQualityMatrix,
-) (weightedCandidate, time.Time, bool) {
-	if row == nil || row.EffectiveRTTMs <= 0 || !hasKnownRowGeoBase(row) {
-		return weightedCandidate{}, time.Time{}, false
-	}
-	if row.AggregationLevel == model.QualityAggregationLevelRegion && q.ClientCountry != row.ClientCountry {
-		return weightedCandidate{}, time.Time{}, false
-	}
-	obs := row.LastObservedAt
-	var obsTime time.Time
-	if obs != nil {
-		obsTime = *obs
-	} else {
-		obsTime = row.UpdatedAt
-	}
-	age := max(time.Duration(0), p.now.Sub(obsTime))
-	if age > inferredMaxCandidateAge {
-		return weightedCandidate{}, time.Time{}, false
-	}
-
-	extra := row.EffectiveRTTMs - row.GeoBaseRTTMs
-	wGeo := computeCandidateGeoWeight(q, row, extra < 0)
-	wNet := p.computeCandidateNetWeight(q.ClientASN, targetProf, row)
-	wFam := 1.0
-	if q.IPFamily != pkgnetintel.IPFamilyUnknown && row.IPFamily != pkgnetintel.IPFamilyUnknown && q.IPFamily != row.IPFamily {
-		wFam = crossFamilyWeight
-	}
-	wFresh := math.Exp(-math.Ln2 * age.Hours() / candidateFreshHalfLifeH)
-	wQual := math.Max(candidateMinQualityW, math.Min(1.0, row.Confidence))
-
-	w := wGeo * wNet * wFam * wFresh * wQual
-	if w <= 0 {
-		return weightedCandidate{}, time.Time{}, false
-	}
-	return weightedCandidate{
-		extra:  extra,
-		weight: w,
-		row:    row,
-	}, obsTime, true
-}
-
-func computeCandidateGeoWeight(q PredictQuery, row *model.OpenFlareNetworkQualityMatrix, negativeResidual bool) float64 {
-	var w float64
-	switch {
-	case q.ClientRegion != "" && strings.EqualFold(q.ClientRegion, row.ClientRegion):
-		w = geoWeightSameRegion
-	case q.ClientCountry != "" && strings.EqualFold(q.ClientCountry, row.ClientCountry):
-		w = geoWeightSameCountry
-	case q.ClientCountry != "" && row.ClientCountry != "" && hasKnownRowGeoBase(row):
-		w = geoWeightRegional
-	default:
-		w = geoWeightCrossRegion
-	}
-	if negativeResidual {
-		w *= negativeResidualGeoFactor
-	}
-	return w
-}
-
-func (p *Predictor) computeCandidateNetWeight(targetASN uint32, targetProf pkgnetintel.ASUpstreamProfile, row *model.OpenFlareNetworkQualityMatrix) float64 {
-	if targetASN == 0 || row.ClientASN == 0 {
-		return unknownNetSimWeight
-	}
-	if targetASN == row.ClientASN {
-		return 1.0
-	}
-	candProf := p.getASProfile(row.ClientASN)
-	sim := pkgnetintel.ComputeNetworkSimilarity(targetProf, candProf, 0)
-	if !sim.Known {
-		return unknownNetSimWeight
-	}
-	return netSimBaseWeight + netSimSpanWeight*sim.Score
-}
-
-func (p *Predictor) predictFromSimilarNode(q PredictQuery, targetGeoBase float64, geoKnown bool) (PredictionResult, bool) {
-	curProf, ok := p.nodeProfiles[q.NodeID]
-	if !ok || curProf.GeoLatitude == nil || curProf.GeoLongitude == nil {
-		return PredictionResult{}, false
-	}
-
-	type siblingCand struct {
-		nodeID string
-		weight float64
-	}
-	var siblings []siblingCand
-	for id, prof := range p.nodeProfiles {
-		if id == q.NodeID || len(p.rowsByNode[id]) == 0 || prof.GeoLatitude == nil || prof.GeoLongitude == nil {
-			continue
-		}
-		dist := pkgnetintel.DistanceKm(*curProf.GeoLatitude, *curProf.GeoLongitude, *prof.GeoLatitude, *prof.GeoLongitude)
-		if dist > siblingMaxDistanceKm || curProf.NetworkGroup != prof.NetworkGroup {
-			continue
-		}
-		if curProf.NetworkGroup != "" {
-			siblings = append(siblings, siblingCand{nodeID: id, weight: siblingSameGroupW})
-			continue
-		}
-		if curProf.ASN > 0 && curProf.ASN == prof.ASN {
-			siblings = append(siblings, siblingCand{nodeID: id, weight: siblingSameASNW})
-		}
-	}
-	if len(siblings) == 0 {
-		return PredictionResult{}, false
-	}
-	sort.Slice(siblings, func(i, j int) bool {
-		if siblings[i].weight != siblings[j].weight {
-			return siblings[i].weight > siblings[j].weight
-		}
-		return siblings[i].nodeID < siblings[j].nodeID
-	})
-
-	subQ := q
-	subQ.NodeID = siblings[0].nodeID
-	res := p.predictUncached(subQ, false)
-	if res.PredictionMethod == PredictionMethodGeoPrior {
-		return PredictionResult{}, false
-	}
-	res.PredictionMethod = PredictionMethodSimilarNode
-	res.MeasurementSource = model.MeasurementSourceNone
-	res.Confidence = round4(math.Max(minSampleConfidence, res.Confidence*siblingConfMultiplier*siblings[0].weight))
-	if geoKnown {
-		res.GeoBaseRTTMs = round2(targetGeoBase)
-		res.GeoBaseKnown = true
-	}
-	return res, true
-}
-
-func buildGeoPriorPrediction(targetGeoBase, geoConf float64, geoKnown, anycastIsolated bool) PredictionResult {
-	if !geoKnown || targetGeoBase < 0 {
-		return PredictionResult{
-			RTTMs:             unknownGeoPriorMs,
-			RTTP95Ms:          unknownGeoPriorMs,
-			Confidence:        geoPriorUnknownConf,
-			MeasurementSource: model.MeasurementSourceNone,
-			PredictionMethod:  PredictionMethodGeoPrior,
-			GeoBaseRTTMs:      0,
-			GeoBaseKnown:      false,
-			AnycastIsolated:   anycastIsolated,
-		}
-	}
-	rtt := math.Max(minPredictedRTTMs, targetGeoBase*geoPriorDetourFactor+geoPriorAddBaseMs)
-	conf := math.Max(geoPriorUnknownConf, math.Min(geoPriorMaxConfidence, geoPriorConfScale*max(geoPriorMinConfFloor, geoConf)))
-	return PredictionResult{
-		RTTMs:             round2(rtt),
-		RTTP95Ms:          round2(rtt * geoPriorP95Multiplier),
-		Confidence:        round4(conf),
-		MeasurementSource: model.MeasurementSourceNone,
-		PredictionMethod:  PredictionMethodGeoPrior,
-		GeoBaseRTTMs:      round2(targetGeoBase),
-		GeoBaseKnown:      true,
-		AnycastIsolated:   anycastIsolated,
-	}
-}
-
-func (p *Predictor) computeTargetGeoBase(q PredictQuery) (baseRTT, geoConf float64, geoKnown bool) {
-	node, ok := p.nodes[q.NodeID]
-	if !ok || node.GeoLatitude == nil || node.GeoLongitude == nil || !isValidCoord(*node.GeoLatitude, *node.GeoLongitude) {
-		return 0, 0, false
-	}
-	cLat, cLon, cSource, cAccKm := resolveTargetGeoCoords(q)
-	if cLat == nil || cLon == nil || !isValidCoord(*cLat, *cLon) {
-		return 0, 0, false
-	}
-	distKm := pkgnetintel.DistanceKm(*node.GeoLatitude, *node.GeoLongitude, *cLat, *cLon)
-	baseRTT = pkgnetintel.GeoBaseRTTMs(distKm)
-	nodeConf := pkgnetintel.GeoLocationConfidence(resolveNodeGeoSource(node), defaultCityAccuracyKm)
-	clientConf := pkgnetintel.GeoLocationConfidence(cSource, cAccKm)
-	return baseRTT, math.Min(nodeConf, clientConf), true
-}
-
-func resolveTargetGeoCoords(q PredictQuery) (lat, lon *float64, geoSource string, accKm float64) {
-	if q.ClientLat != nil && q.ClientLon != nil && isValidCoord(*q.ClientLat, *q.ClientLon) {
-		return q.ClientLat, q.ClientLon, q.GeoSource, q.GeoAccuracyKm
-	}
-	if q.ClientCountry != "" {
-		if cLat, cLon, ok := pkggeoip.CountryCentroidByISO(q.ClientCountry); ok {
-			return &cLat, &cLon, pkgnetintel.GeoSourceCountry, minGeoSourceWeightFallback
-		}
-	}
-	return nil, nil, pkgnetintel.GeoSourceUnknown, 0
-}
-
-func (p *Predictor) getASProfile(asn uint32) pkgnetintel.ASUpstreamProfile {
-	if asn == 0 {
-		return pkgnetintel.ASUpstreamProfile{}
-	}
-	if prof, ok := p.asProfiles[asn]; ok {
-		return prof
-	}
-	prof := netintel.ExtractASUpstreamProfile(asn)
-	p.asProfiles[asn] = prof
-	return prof
-}
-
-func (p *Predictor) attachError(res PredictionResult) PredictionResult {
-	if p.calibration != nil {
-		res.ErrorMs = p.calibration.Lookup(res.PredictionMethod, res.Confidence)
-	}
-	return res
-}
-
-func weightedMedianAndIQR(cands []weightedCandidate, totalW float64) (median, iqr float64) {
-	if len(cands) == 0 || totalW <= 0 {
-		return 0, 0
-	}
-	sorted := make([]weightedCandidate, len(cands))
-	copy(sorted, cands)
-	sort.Slice(sorted, func(i, j int) bool {
-		return sorted[i].extra < sorted[j].extra
-	})
-	q25 := weightedQuantile(sorted, totalW, quartileLower)
-	q50 := weightedQuantile(sorted, totalW, quartileMedian)
-	q75 := weightedQuantile(sorted, totalW, quartileUpper)
-	return q50, math.Max(0, q75-q25)
-}
-
-func weightedQuantile(sorted []weightedCandidate, totalW, q float64) float64 {
-	target := q * totalW
-	var cum float64
-	for _, c := range sorted {
-		cum += c.weight
-		if cum >= target {
-			return c.extra
-		}
-	}
-	return sorted[len(sorted)-1].extra
-}
-
-func normalizePredictorIPFamily(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case pkgnetintel.IPFamilyIPv4:
-		return pkgnetintel.IPFamilyIPv4
-	case pkgnetintel.IPFamilyIPv6:
-		return pkgnetintel.IPFamilyIPv6
-	default:
-		return pkgnetintel.IPFamilyUnknown
-	}
-}
-
-func normalizePredictorAggLevel(raw string) string {
-	if strings.EqualFold(strings.TrimSpace(raw), model.QualityAggregationLevelRegion) {
-		return model.QualityAggregationLevelRegion
-	}
-	return model.QualityAggregationLevelCountry
-}
-
-// ComputeQualityScore computes a [1, 100] node ranking score from a PredictionResult (keeping RTTMs unpenalized).
-func ComputeQualityScore(res PredictionResult) float64 {
-	rtt := res.RTTMs
-	if rtt <= 0 {
-		rtt = unknownGeoPriorMs
-	}
-	if res.CandidateDispersionMs > 0 {
-		rtt += qualityDispersionShare * res.CandidateDispersionMs
-	}
-	return round2(math.Max(minQualityScore, maxQualityScore/(1.0+rtt/qualityScoreRTTScale)))
 }

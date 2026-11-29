@@ -3,11 +3,7 @@
 
 package protocol
 
-import (
-	"time"
-
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/qualityapi"
-)
+import "time"
 
 // SmartDNS wire protocol headers and WebSocket message types.
 const (
@@ -87,16 +83,16 @@ type DNSUpdateReceipt struct {
 
 // DNSSnapshotEnvelope is the immutable compiled runtime snapshot consumed by Go and Rust SmartDNS data planes.
 type DNSSnapshotEnvelope struct {
-	Version          uint64                             `json:"version"`
-	ETag             string                             `json:"etag"`
-	GeneratedAt      time.Time                          `json:"generated_at"`
-	DelegationDomain string                             `json:"delegation_domain"`
-	NSHosts          []string                           `json:"ns_hosts"`
-	DefaultTTL       int                                `json:"default_ttl"`
-	Nodes            []DNSSnapshotNode                  `json:"nodes"`
-	Policies         []DNSSnapshotPolicy                `json:"policies"`
-	DomainRoutes     []DNSSnapshotDomainRoute           `json:"domain_routes"`
-	Quality          *qualityapi.CompactQualitySnapshot `json:"quality"`
+	Version          uint64                   `json:"version"`
+	ETag             string                   `json:"etag"`
+	GeneratedAt      time.Time                `json:"generated_at"`
+	DelegationDomain string                   `json:"delegation_domain"`
+	NSHosts          []string                 `json:"ns_hosts"`
+	DefaultTTL       int                      `json:"default_ttl"`
+	Nodes            []DNSSnapshotNode        `json:"nodes"`
+	Policies         []DNSSnapshotPolicy      `json:"policies"`
+	DomainRoutes     []DNSSnapshotDomainRoute `json:"domain_routes"`
+	Quality          *CompactQualitySnapshot  `json:"quality"`
 }
 
 // DNSSnapshotTag describes a node's resolved tag binding inside the immutable runtime snapshot.

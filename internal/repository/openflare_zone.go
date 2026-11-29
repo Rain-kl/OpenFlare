@@ -157,6 +157,20 @@ func ListZoneDomainsByRouteIDTx(tx *gorm.DB, routeID uint) ([]model.ZoneDomain, 
 	return domains, nil
 }
 
+// ListExistingZoneDomainsByIDs returns the domains that still exist for the
+// requested IDs, tolerating ids deleted concurrently. Snapshot compilation uses
+// it so a stale pointing member cannot fail the whole build.
+func ListExistingZoneDomainsByIDs(ctx context.Context, domainIDs []uint) ([]model.ZoneDomain, error) {
+	if len(domainIDs) == 0 {
+		return []model.ZoneDomain{}, nil
+	}
+	var domains []model.ZoneDomain
+	if err := db.DB(ctx).Where("id IN ?", domainIDs).Find(&domains).Error; err != nil {
+		return nil, err
+	}
+	return domains, nil
+}
+
 // ListZoneDomainsByIDs returns explicit domains in the requested ID order.
 func ListZoneDomainsByIDs(ctx context.Context, domainIDs []uint) ([]model.ZoneDomain, error) {
 	if len(domainIDs) == 0 {

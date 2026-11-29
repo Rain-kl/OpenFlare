@@ -1,0 +1,374 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: Apache-2.0
+
+package netquality
+
+import (
+	"context"
+	"encoding/json"
+	"math"
+	"strings"
+	"time"
+
+	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
+	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
+	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
+	pkgnetintel "github.com/Rain-kl/Wavelet/pkg/netintel"
+)
+
+// EnrichedTracerouteHop represents a traceroute hop enriched with geolocation, ASN, and bgp.tools tags.
+type EnrichedTracerouteHop struct {
+	protocol.TracerouteHop
+	CountryISO string   `json:"country_iso,omitempty"`
+	RegionCode string   `json:"region_code,omitempty"`
+	CityName   string   `json:"city_name,omitempty"`
+	ASN        uint32   `json:"asn,omitempty"`
+	ASNName    string   `json:"asn_name,omitempty"`
+	ASNTags    []string `json:"asn_tags,omitempty"`
+}
+
+// IngestProbeResult records completed traceroute and batch ping observations into
+// of_as_topology_edges, of_traceroute_records, and of_network_quality_samples.
+func IngestProbeResult(ctx context.Context, nodeID string, payload protocol.NetProbeResultPayload) {
+	defer func() {
+		if r := recover(); r != nil {
+			logger.ErrorF(ctx, "[NetQuality] IngestProbeResult panic recovered: %v", r)
+		}
+	}()
+
+	trimmedNode := strings.TrimSpace(nodeID)
+	if trimmedNode == "" || !repository.Available(ctx) {
+		return
+	}
+
+	switch payload.Kind {
+	case "traceroute":
+		if payload.Traceroute != nil {
+			ingestTracerouteResult(ctx, trimmedNode, payload.ProbeID, payload.Traceroute)
+		} else {
+			consumeAutoProbeMeta(strings.TrimSpace(payload.ProbeID))
+		}
+	case "ping_batch":
+		if payload.Ping != nil {
+			ingestPingBatchResult(ctx, trimmedNode, payload.ProbeID, payload.Ping)
+		} else {
+			consumeAutoProbeMeta(strings.TrimSpace(payload.ProbeID))
+		}
+	}
+}
+
+func resolveEffectiveAnycastStatus(ctx context.Context, lookupIP, mmdbAnycast string, metaAnycast string) string {
+	if strings.EqualFold(metaAnycast, pkgnetintel.AnycastStatusConfirmed) ||
+		strings.EqualFold(mmdbAnycast, pkgnetintel.AnycastStatusConfirmed) {
+		return pkgnetintel.AnycastStatusConfirmed
+	}
+	if lookupIP != "" {
+		if target, err := repository.GetOpenFlareProbeTargetByEndpoint(ctx, lookupIP, model.ProbeProtoICMP, 0); err == nil &&
+			target != nil && strings.EqualFold(target.AnycastStatus, pkgnetintel.AnycastStatusConfirmed) {
+			return pkgnetintel.AnycastStatusConfirmed
+		}
+	}
+	if mmdbAnycast != "" {
+		return mmdbAnycast
+	}
+	return metaAnycast
+}
+
+func extractTracerouteASPathAndEdges(hops []EnrichedTracerouteHop, seenAt time.Time) ([]uint32, []repository.ObservedASEdge) {
+	asPath := make([]uint32, 0, len(hops))
+	var edges []repository.ObservedASEdge
+	var prevASN uint32
+	var prevRTT float64
+	for _, hop := range hops {
+		if hop.ASN == 0 {
+			continue
+		}
+		if len(asPath) == 0 || asPath[len(asPath)-1] != hop.ASN {
+			asPath = append(asPath, hop.ASN)
+		}
+		var hopRTT float64
+		if hop.AvgMs != nil {
+			hopRTT = *hop.AvgMs
+		}
+		if prevASN != 0 && prevASN != hop.ASN {
+			edges = append(edges, repository.ObservedASEdge{
+				SrcASN:   prevASN,
+				DstASN:   hop.ASN,
+				EdgeType: "observed",
+				HopRTTMs: round2(math.Max(0, hopRTT-prevRTT)),
+				SeenAt:   seenAt,
+			})
+		}
+		prevASN = hop.ASN
+		prevRTT = hopRTT
+	}
+	return asPath, edges
+}
+
+func ingestTracerouteResult(ctx context.Context, nodeID, probeID string, tr *protocol.TracerouteResult) {
+	cleanProbeID := strings.TrimSpace(probeID)
+	meta, _ := consumeAutoProbeMeta(cleanProbeID)
+
+	enrichedHops := EnrichTracerouteHops(tr.Hops)
+	seenAt := time.Now().UTC()
+	asPath, edges := extractTracerouteASPathAndEdges(enrichedHops, seenAt)
+
+	lookupIP := strings.TrimSpace(tr.ResolvedIP)
+	if lookupIP == "" {
+		lookupIP = strings.TrimSpace(tr.Target)
+	}
+	ipFamily := pkgnetintel.DetectIPFamily(lookupIP)
+	var geoRes *pkgnetintel.IPLookupResult
+	if lookupIP != "" {
+		geoRes = netintel.LookupIP(lookupIP)
+	}
+	targetMeta := extractTracerouteTargetGeo(geoRes)
+	effectiveAnycast := resolveEffectiveAnycastStatus(ctx, lookupIP, targetMeta.anycastStatus, meta.anycastStatus)
+
+	if len(edges) > 0 && effectiveAnycast != pkgnetintel.AnycastStatusConfirmed {
+		if err := repository.UpsertOpenFlareASTopologyEdges(ctx, edges); err != nil {
+			logger.WarnF(ctx, "[NetQuality] upsert AS topology edges failed (node=%s): %v", nodeID, err)
+		}
+	}
+
+	persistTracerouteRecordAndOutcome(ctx, nodeID, cleanProbeID, meta, tr, lookupIP, ipFamily, targetMeta, enrichedHops, asPath, seenAt)
+
+	trSuccess := tr.Reached && tr.TotalRTTMs > 0
+	if targetMeta.asn > 0 && trSuccess && effectiveAnycast != pkgnetintel.AnycastStatusConfirmed {
+		persistTracerouteQualitySample(ctx, nodeID, tr, lookupIP, ipFamily, targetMeta, seenAt)
+	}
+}
+
+type tracerouteTargetGeo struct {
+	asn           uint32
+	country       string
+	region        string
+	lat           *float64
+	lon           *float64
+	accuracyKm    float64
+	geoSource     string
+	anycastStatus string
+}
+
+func extractTracerouteTargetGeo(res *pkgnetintel.IPLookupResult) tracerouteTargetGeo {
+	if res == nil {
+		return tracerouteTargetGeo{}
+	}
+	return tracerouteTargetGeo{
+		asn:           res.ASN,
+		country:       res.CountryISO,
+		region:        res.RegionCode,
+		lat:           res.Latitude,
+		lon:           res.Longitude,
+		accuracyKm:    res.AccuracyRadiusKm,
+		geoSource:     res.GeoSource,
+		anycastStatus: res.AnycastStatus,
+	}
+}
+
+func persistTracerouteRecordAndOutcome(
+	ctx context.Context,
+	nodeID string,
+	cleanProbeID string,
+	meta autoProbeTargetMeta,
+	tr *protocol.TracerouteResult,
+	lookupIP string,
+	ipFamily string,
+	targetMeta tracerouteTargetGeo,
+	enrichedHops []EnrichedTracerouteHop,
+	asPath []uint32,
+	seenAt time.Time,
+) {
+	triggerType := model.TracerouteTriggerManual
+	if strings.HasPrefix(cleanProbeID, autoProbeIDPrefix) {
+		triggerType = model.TracerouteTriggerAuto
+	}
+	hopsJSON, _ := json.Marshal(enrichedHops)
+	record := &model.OpenFlareTracerouteRecord{
+		TaskID:        cleanProbeID,
+		TriggerType:   triggerType,
+		NodeID:        nodeID,
+		Target:        strings.TrimSpace(tr.Target),
+		ResolvedIP:    strings.TrimSpace(tr.ResolvedIP),
+		TargetASN:     targetMeta.asn,
+		TargetCountry: targetMeta.country,
+		TargetRegion:  targetMeta.region,
+		IPFamily:      ipFamily,
+		Protocol:      strings.TrimSpace(tr.Protocol),
+		HopCount:      int(tr.HopCount),
+		Reached:       tr.Reached,
+		TotalRTTMs:    round2(tr.TotalRTTMs),
+		HopsJSON:      string(hopsJSON),
+		ASPathJSON:    encodeUint32SliceJSON(asPath),
+		ErrorMessage:  strings.TrimSpace(tr.Error),
+	}
+	if err := repository.CreateOpenFlareTracerouteRecord(ctx, record); err != nil {
+		logger.WarnF(ctx, "[NetQuality] persist traceroute record failed (node=%s): %v", nodeID, err)
+	}
+
+	trSuccess := tr.Reached && tr.TotalRTTMs > 0
+	errMsg := strings.TrimSpace(tr.Error)
+	if !trSuccess && errMsg == "" {
+		errMsg = "traceroute target unreachable or timed out"
+	}
+	if err := repository.RecordOpenFlareProbeTargetOutcome(
+		ctx, meta.targetID, nodeID, lookupIP, tr.Protocol, meta.port,
+		trSuccess, round2(tr.TotalRTTMs), errMsg, seenAt, autoProbeBackoffBase, autoProbeBackoffMax,
+	); err != nil {
+		logger.WarnF(ctx, "[NetQuality] update probe target state failed (node=%s): %v", nodeID, err)
+	}
+}
+
+func persistTracerouteQualitySample(
+	ctx context.Context,
+	nodeID string,
+	tr *protocol.TracerouteResult,
+	lookupIP string,
+	ipFamily string,
+	targetMeta tracerouteTargetGeo,
+	seenAt time.Time,
+) {
+	var lossRate float64
+	if len(tr.Hops) > 0 {
+		last := tr.Hops[len(tr.Hops)-1]
+		lossRate = math.Min(1.0, math.Max(0, last.LossPct/percentDivisor))
+	}
+	var hist LogHistogram64
+	hist.Add(tr.TotalRTTMs)
+	var sketch PrefixSketch
+	sketch.AddIP(lookupIP)
+
+	sample := &model.OpenFlareNetworkQualitySample{
+		NodeID:              nodeID,
+		NodeASN:             lookupCachedNodeASNs(ctx)[nodeID],
+		ClientASN:           targetMeta.asn,
+		ClientCountry:       targetMeta.country,
+		ClientRegion:        targetMeta.region,
+		IPFamily:            ipFamily,
+		StatsVersion:        model.NetworkQualityStatsVersionHist64,
+		Source:              model.NetworkQualitySourceTraceroute,
+		SampleCount:         1,
+		RTTMinMs:            round2(tr.TotalRTTMs),
+		RTTP50Ms:            round2(tr.TotalRTTMs),
+		RTTP95Ms:            round2(tr.TotalRTTMs),
+		RTTHist:             hist.Encode(),
+		PrefixSketch:        sketch.Encode(),
+		DistinctPrefixCount: sketch.DistinctCount(),
+		ClientLat:           targetMeta.lat,
+		ClientLon:           targetMeta.lon,
+		GeoAccuracyKm:       targetMeta.accuracyKm,
+		GeoSource:           targetMeta.geoSource,
+		LossRate:            round4(lossRate),
+		HopCount:            int(tr.HopCount),
+		CapturedAt:          seenAt,
+	}
+	if err := repository.InsertOpenFlareNetworkQualitySample(ctx, sample); err != nil {
+		logger.WarnF(ctx, "[NetQuality] insert traceroute sample failed (node=%s): %v", nodeID, err)
+	}
+}
+
+func ingestPingBatchResult(ctx context.Context, nodeID, probeID string, ping *protocol.PingBatchResult) {
+	meta, _ := consumeAutoProbeMeta(strings.TrimSpace(probeID))
+	lookupIP := strings.TrimSpace(ping.ResolvedIP)
+	if lookupIP == "" {
+		lookupIP = strings.TrimSpace(ping.Target)
+	}
+	now := time.Now().UTC()
+	pingSuccess := ping.Received > 0 && ping.AvgMs > 0
+	errMsg := strings.TrimSpace(ping.Error)
+	if !pingSuccess && errMsg == "" {
+		errMsg = "all ping probes timed out or failed"
+	}
+	if err := repository.RecordOpenFlareProbeTargetOutcome(
+		ctx, meta.targetID, nodeID, lookupIP, ping.Protocol, meta.port,
+		pingSuccess, round2(ping.AvgMs), errMsg, now, autoProbeBackoffBase, autoProbeBackoffMax,
+	); err != nil {
+		logger.WarnF(ctx, "[NetQuality] update ping probe target state failed (node=%s): %v", nodeID, err)
+	}
+	if !pingSuccess {
+		// Never persist 0ms or unreachable outcomes into quality samples or matrix rows.
+		return
+	}
+
+	res := netintel.LookupIP(lookupIP)
+	if res == nil || res.ASN == 0 {
+		return
+	}
+	if resolveEffectiveAnycastStatus(ctx, lookupIP, res.AnycastStatus, meta.anycastStatus) == pkgnetintel.AnycastStatusConfirmed {
+		return
+	}
+
+	source := model.NetworkQualitySourceICMPActive
+	if strings.EqualFold(strings.TrimSpace(ping.Protocol), "tcp") {
+		source = model.NetworkQualitySourceTCPActive
+	}
+
+	var hist LogHistogram64
+	for _, s := range ping.Samples {
+		if s.Success && s.RTTMs > 0 {
+			hist.Add(float64(s.RTTMs))
+		}
+	}
+	if hist.Count == 0 {
+		hist.Add(ping.AvgMs)
+	}
+	var sketch PrefixSketch
+	sketch.AddIP(lookupIP)
+
+	p50 := hist.Quantile(percentileMedian)
+	p95 := hist.Quantile(percentileP95)
+	if ping.P95Ms > 0 && len(ping.Samples) == 0 {
+		p50 = ping.AvgMs
+		p95 = ping.P95Ms
+	}
+
+	sample := &model.OpenFlareNetworkQualitySample{
+		NodeID:              nodeID,
+		NodeASN:             lookupCachedNodeASNs(ctx)[nodeID],
+		ClientASN:           res.ASN,
+		ClientCountry:       res.CountryISO,
+		ClientRegion:        res.RegionCode,
+		IPFamily:            pkgnetintel.DetectIPFamily(lookupIP),
+		StatsVersion:        model.NetworkQualityStatsVersionHist64,
+		Source:              source,
+		SampleCount:         max(1, int(ping.Received)),
+		RTTMinMs:            round2(ping.MinMs),
+		RTTP50Ms:            round2(p50),
+		RTTP95Ms:            round2(p95),
+		RTTHist:             hist.Encode(),
+		PrefixSketch:        sketch.Encode(),
+		DistinctPrefixCount: sketch.DistinctCount(),
+		ClientLat:           res.Latitude,
+		ClientLon:           res.Longitude,
+		GeoAccuracyKm:       res.AccuracyRadiusKm,
+		GeoSource:           res.GeoSource,
+		LossRate:            round4(math.Min(1.0, math.Max(0, ping.LossRate/percentDivisor))),
+		CapturedAt:          now,
+	}
+	if err := repository.InsertOpenFlareNetworkQualitySample(ctx, sample); err != nil {
+		logger.WarnF(ctx, "[NetQuality] insert ping_batch sample failed (node=%s): %v", nodeID, err)
+	}
+}
+
+// EnrichTracerouteHops annotates each traceroute hop with geolocation, ASN, org, and bgp.tools tags.
+func EnrichTracerouteHops(hops []protocol.TracerouteHop) []EnrichedTracerouteHop {
+	out := make([]EnrichedTracerouteHop, len(hops))
+	for i, hop := range hops {
+		enriched := EnrichedTracerouteHop{TracerouteHop: hop}
+		ip := strings.TrimSpace(hop.IP)
+		if ip != "" {
+			if res := netintel.LookupIP(ip); res != nil {
+				enriched.CountryISO = res.CountryISO
+				enriched.RegionCode = res.RegionCode
+				enriched.CityName = res.CityName
+				enriched.ASN = res.ASN
+				enriched.ASNName = res.ASNName
+				enriched.ASNTags = res.ASNTags
+			}
+		}
+		out[i] = enriched
+	}
+	return out
+}

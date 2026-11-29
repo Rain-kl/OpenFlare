@@ -6,7 +6,6 @@ package nettools
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -99,29 +98,30 @@ func ResetTaskStoreForTest() {
 	defaultTaskStore.mu.Unlock()
 }
 
-func cloneTaskState(src *ProbeTaskState) *ProbeTaskState {
+func cloneTaskState(ctx context.Context, src *ProbeTaskState) *ProbeTaskState {
 	if src == nil {
 		return nil
 	}
 	raw, err := json.Marshal(src)
 	if err != nil {
-		return src
+		logger.WarnF(ctx, "[NetTools] clone task state %q failed: %v", src.TaskID, err)
+		return nil
 	}
 	var copyState ProbeTaskState
 	if err := json.Unmarshal(raw, &copyState); err != nil {
-		return src
+		logger.WarnF(ctx, "[NetTools] decode task state %q failed: %v", src.TaskID, err)
+		return nil
 	}
 	return &copyState
 }
 
-func saveTaskState(ctx context.Context, state *ProbeTaskState) {
-	if state == nil || state.TaskID == "" {
+// storeTaskLocked writes a task snapshot while maintaining the insertion-order
+// eviction queue. Tasks hydrated from Redis are tracked too, so they cannot
+// accumulate outside the bounded cache.
+func storeTaskLocked(snapshot *ProbeTaskState) {
+	if snapshot == nil || snapshot.TaskID == "" {
 		return
 	}
-	recomputeTaskCounters(state, time.Now().UTC())
-	snapshot := cloneTaskState(state)
-
-	defaultTaskStore.mu.Lock()
 	if _, exists := defaultTaskStore.tasks[snapshot.TaskID]; !exists {
 		defaultTaskStore.order = append(defaultTaskStore.order, snapshot.TaskID)
 		for len(defaultTaskStore.order) > maxLocalCachedTasks {
@@ -131,6 +131,20 @@ func saveTaskState(ctx context.Context, state *ProbeTaskState) {
 		}
 	}
 	defaultTaskStore.tasks[snapshot.TaskID] = snapshot
+}
+
+func saveTaskState(ctx context.Context, state *ProbeTaskState) {
+	if state == nil || state.TaskID == "" {
+		return
+	}
+	recomputeTaskCounters(state, time.Now().UTC())
+	snapshot := cloneTaskState(ctx, state)
+	if snapshot == nil {
+		return
+	}
+
+	defaultTaskStore.mu.Lock()
+	storeTaskLocked(snapshot)
 	defaultTaskStore.mu.Unlock()
 
 	if db.Redis != nil {
@@ -146,7 +160,7 @@ func saveTaskState(ctx context.Context, state *ProbeTaskState) {
 func loadTaskState(ctx context.Context, taskID string) (*ProbeTaskState, error) {
 	id := strings.TrimSpace(taskID)
 	if id == "" {
-		return nil, errors.New(errTaskNotFound)
+		return nil, newNotFoundError(errTaskNotFound)
 	}
 
 	if db.Redis != nil {
@@ -165,16 +179,16 @@ func loadTaskState(ctx context.Context, taskID string) (*ProbeTaskState, error) 
 	cached := defaultTaskStore.tasks[id]
 	defaultTaskStore.mu.RUnlock()
 	if cached == nil {
-		return nil, errors.New(errTaskNotFound)
+		return nil, newNotFoundError(errTaskNotFound)
 	}
 	now := time.Now().UTC()
 	if !cached.ExpiresAt.IsZero() && now.After(cached.ExpiresAt) {
 		defaultTaskStore.mu.Lock()
 		delete(defaultTaskStore.tasks, id)
 		defaultTaskStore.mu.Unlock()
-		return nil, errors.New(errTaskNotFound)
+		return nil, newNotFoundError(errTaskNotFound)
 	}
-	copyState := cloneTaskState(cached)
+	copyState := cloneTaskState(ctx, cached)
 	recomputeTaskCounters(copyState, now)
 	return copyState, nil
 }
@@ -275,8 +289,12 @@ func HandleNetProbeResult(ctx context.Context, nodeID string, payload protocol.N
 		matched.Status = NodeResultStatusCompleted
 	}
 	recomputeTaskCounters(state, time.Now().UTC())
-	snapshot := cloneTaskState(state)
-	defaultTaskStore.tasks[snapshot.TaskID] = snapshot
+	snapshot := cloneTaskState(ctx, state)
+	if snapshot == nil {
+		defaultTaskStore.mu.Unlock()
+		return
+	}
+	storeTaskLocked(snapshot)
 	defaultTaskStore.mu.Unlock()
 
 	if db.Redis != nil {
@@ -291,7 +309,7 @@ func HandleNetProbeResult(ctx context.Context, nodeID string, payload protocol.N
 
 func loadTaskStateForUpdateLocked(ctx context.Context, probeID string) (*ProbeTaskState, error) {
 	if cached := defaultTaskStore.tasks[probeID]; cached != nil {
-		return cloneTaskState(cached), nil
+		return cloneTaskState(ctx, cached), nil
 	}
 	if db.Redis != nil {
 		key := db.PrefixedKey(taskRedisKeyPrefix + probeID)
@@ -303,5 +321,5 @@ func loadTaskStateForUpdateLocked(ctx context.Context, probeID string) (*ProbeTa
 			}
 		}
 	}
-	return nil, errors.New(errTaskNotFound)
+	return nil, newNotFoundError(errTaskNotFound)
 }

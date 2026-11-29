@@ -16,6 +16,7 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"gorm.io/gorm"
 )
 
@@ -252,7 +253,13 @@ func DeleteInstance(ctx context.Context, id uint) error {
 		return newLogicError(http.StatusBadRequest, errInstanceEmbeddedLocked)
 	}
 	websocket.DisconnectDNSInstance(ctx, inst.InstanceID, "instance deleted")
-	return repository.DeleteDNSInstance(ctx, id)
+	if err := repository.DeleteDNSInstance(ctx, id); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return newLogicError(http.StatusNotFound, errInstanceNotFound)
+		}
+		return err
+	}
+	return nil
 }
 
 // QuarantineInstance isolates a SmartDNS instance and disconnects any live control WebSocket.
@@ -345,11 +352,16 @@ func RegisterDNSInstance(ctx context.Context, existing *model.OpenFlareDNSInstan
 	instanceID := strings.TrimSpace(req.InstanceID)
 	if instanceID != "" {
 		found, err := repository.GetDNSInstanceByInstanceID(ctx, instanceID)
-		if err == nil && found != nil {
+		switch {
+		case err == nil && found != nil:
+			// A discovery token alone must never inherit an existing instance's
+			// access token; only the authenticated instance flow may refresh it.
 			if found.IsQuarantined() {
 				return nil, newLogicError(http.StatusForbidden, errInstanceQuarantined)
 			}
-			return updateRegisteredInstance(ctx, found, req), nil
+			return nil, newLogicError(http.StatusConflict, errInstanceIDExists)
+		case err != nil && !errors.Is(err, gorm.ErrRecordNotFound):
+			return nil, err
 		}
 	}
 
@@ -421,7 +433,9 @@ func updateRegisteredInstance(
 	if req.GeoLongitude != nil {
 		updates["geo_longitude"] = req.GeoLongitude
 	}
-	_ = repository.UpdateDNSInstanceRuntime(ctx, existing.InstanceID, updates)
+	if err := repository.UpdateDNSInstanceRuntime(ctx, existing.InstanceID, updates); err != nil {
+		logger.WarnF(ctx, "[SmartDNS] refresh registered instance %s runtime fields failed: %v", existing.InstanceID, err)
+	}
 	return &protocol.DNSInstanceRegisterResponse{
 		ID:          existing.ID,
 		InstanceID:  existing.InstanceID,

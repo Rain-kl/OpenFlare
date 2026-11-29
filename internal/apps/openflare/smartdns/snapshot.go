@@ -4,8 +4,6 @@
 package smartdns
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -41,11 +39,10 @@ const (
 	snapshotETagByteLen        = 16
 )
 
-// CompiledSnapshotBundle holds an immutable serialized snapshot plus its pre-compressed payload.
+// CompiledSnapshotBundle holds an immutable serialized snapshot payload.
 type CompiledSnapshotBundle struct {
 	Envelope  protocol.DNSSnapshotEnvelope
 	JSONBytes []byte
-	GzipBytes []byte
 	ETag      string
 }
 
@@ -129,19 +126,9 @@ func (m *SnapshotManager) Build(ctx context.Context) (*CompiledSnapshotBundle, e
 	if err != nil {
 		return nil, err
 	}
-	var gzBuf bytes.Buffer
-	gz := gzip.NewWriter(&gzBuf)
-	if _, err := gz.Write(jsonBytes); err != nil {
-		return nil, err
-	}
-	if err := gz.Close(); err != nil {
-		return nil, err
-	}
-
 	bundle := &CompiledSnapshotBundle{
 		Envelope:  *env,
 		JSONBytes: jsonBytes,
-		GzipBytes: gzBuf.Bytes(),
 		ETag:      contentETag,
 	}
 	m.current.Store(bundle)
@@ -241,7 +228,10 @@ func assembleSnapshotEnvelope(ctx context.Context) (*protocol.DNSSnapshotEnvelop
 	if err != nil {
 		return nil, "", err
 	}
-	domainRoutes := assembleDomainRoutes(ctx)
+	domainRoutes, err := assembleDomainRoutes(ctx)
+	if err != nil {
+		return nil, "", err
+	}
 	qualitySnap := loadQualitySnapshotWithFallback(ctx, edgeNodeIDs)
 
 	env := &protocol.DNSSnapshotEnvelope{
@@ -447,38 +437,65 @@ func loadQualitySnapshotWithFallback(ctx context.Context, edgeNodeIDs []string) 
 	return fallback
 }
 
-func assembleDomainRoutes(ctx context.Context) []protocol.DNSSnapshotDomainRoute {
+func assembleDomainRoutes(ctx context.Context) ([]protocol.DNSSnapshotDomainRoute, error) {
 	groups, err := repository.ListCFPointingGroups(ctx)
 	if err != nil {
-		return []protocol.DNSSnapshotDomainRoute{}
+		return nil, err
 	}
-	routes := make([]protocol.DNSSnapshotDomainRoute, 0)
+	eligible := make([]model.CFPointingGroup, 0, len(groups))
+	groupIDs := make([]uint, 0, len(groups))
 	for _, g := range groups {
 		if !g.Enabled || g.TargetMode != model.CFPointingTargetModeSmartDNS || g.SmartDNSPolicyID == nil {
 			continue
 		}
-		targetHost := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(g.SmartDNSTargetHost)), ".")
-		if targetHost == "" {
+		if strings.TrimSpace(g.SmartDNSTargetHost) == "" {
 			continue
 		}
-		members, mErr := repository.ListCFPointingMembersByGroupID(ctx, g.ID)
-		memberDomains := make([]string, 0, len(members))
-		if mErr == nil {
-			for _, mem := range members {
-				zd, zErr := repository.GetZoneDomainByID(ctx, mem.ZoneDomainID)
-				if zErr == nil && zd != nil && strings.TrimSpace(zd.Domain) != "" {
-					memberDomains = append(memberDomains, strings.TrimSuffix(strings.ToLower(strings.TrimSpace(zd.Domain)), "."))
-				}
+		eligible = append(eligible, g)
+		groupIDs = append(groupIDs, g.ID)
+	}
+	if len(eligible) == 0 {
+		return []protocol.DNSSnapshotDomainRoute{}, nil
+	}
+
+	members, err := repository.ListCFPointingMembersByGroupIDs(ctx, groupIDs)
+	if err != nil {
+		return nil, err
+	}
+	membersByGroup := make(map[uint][]model.CFPointingMember, len(groupIDs))
+	domainIDs := make([]uint, 0, len(members))
+	for _, mem := range members {
+		membersByGroup[mem.GroupID] = append(membersByGroup[mem.GroupID], mem)
+		if mem.ZoneDomainID > 0 {
+			domainIDs = append(domainIDs, mem.ZoneDomainID)
+		}
+	}
+	domains, err := repository.ListExistingZoneDomainsByIDs(ctx, domainIDs)
+	if err != nil {
+		return nil, err
+	}
+	domainByID := make(map[uint]model.ZoneDomain, len(domains))
+	for _, zd := range domains {
+		domainByID[zd.ID] = zd
+	}
+
+	routes := make([]protocol.DNSSnapshotDomainRoute, 0, len(eligible))
+	for _, g := range eligible {
+		groupMembers := membersByGroup[g.ID]
+		memberDomains := make([]string, 0, len(groupMembers))
+		for _, mem := range groupMembers {
+			if zd, ok := domainByID[mem.ZoneDomainID]; ok && strings.TrimSpace(zd.Domain) != "" {
+				memberDomains = append(memberDomains, strings.TrimSuffix(strings.ToLower(strings.TrimSpace(zd.Domain)), "."))
 			}
 		}
 		routes = append(routes, protocol.DNSSnapshotDomainRoute{
-			TargetHost:    targetHost,
+			TargetHost:    strings.TrimSuffix(strings.ToLower(strings.TrimSpace(g.SmartDNSTargetHost)), "."),
 			PolicyID:      *g.SmartDNSPolicyID,
 			GroupID:       g.ID,
 			MemberDomains: memberDomains,
 		})
 	}
-	return routes
+	return routes, nil
 }
 
 func splitNodeIPs(raw string) (string, string) {

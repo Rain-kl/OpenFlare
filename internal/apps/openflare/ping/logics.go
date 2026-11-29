@@ -6,7 +6,6 @@ package ping
 
 import (
 	"context"
-	"errors"
 	"math"
 	"slices"
 	"sort"
@@ -176,7 +175,7 @@ func CreateTask(ctx context.Context, input TaskInput) (*model.OpenFlarePingTask,
 // UpdateTask updates a single ping task by ID and reloads the scheduler.
 func UpdateTask(ctx context.Context, id uint, input TaskInput) (*model.OpenFlarePingTask, error) {
 	if id == 0 {
-		return nil, errors.New(errPingTaskNotFound)
+		return nil, newValidationError(errPingTaskIDInvalid)
 	}
 	normalized, err := normalizeTaskInput(input)
 	if err != nil {
@@ -201,12 +200,12 @@ func UpdateTask(ctx context.Context, id uint, input TaskInput) (*model.OpenFlare
 // UpdateTasks batch updates multiple ping tasks atomically and reloads the scheduler.
 func UpdateTasks(ctx context.Context, inputs []TaskUpdateInput) ([]*model.OpenFlarePingTask, error) {
 	if len(inputs) == 0 {
-		return nil, errors.New(errPingTaskBatchRequired)
+		return nil, newValidationError(errPingTaskBatchRequired)
 	}
 	models := make([]*model.OpenFlarePingTask, 0, len(inputs))
 	for _, item := range inputs {
 		if item.ID == 0 {
-			return nil, errors.New(errPingTaskNotFound)
+			return nil, newValidationError(errPingTaskIDInvalid)
 		}
 		normalized, err := normalizeTaskInput(TaskInput{
 			Name:      item.Name,
@@ -240,7 +239,7 @@ func UpdateTasks(ctx context.Context, inputs []TaskUpdateInput) ([]*model.OpenFl
 func DeleteTasks(ctx context.Context, ids []uint) (int64, error) {
 	uniqueIDs := dedupeUintIDs(ids)
 	if len(uniqueIDs) == 0 {
-		return 0, errors.New(errPingTaskIDsRequired)
+		return 0, newValidationError(errPingTaskIDsRequired)
 	}
 	if _, err := repository.DeleteOpenFlarePingRecordsByTaskIDs(ctx, uniqueIDs); err != nil {
 		logger.WarnF(ctx, "[Ping] failed to purge ping records for deleted tasks %v: %v", uniqueIDs, err)
@@ -256,11 +255,11 @@ func DeleteTasks(ctx context.Context, ids []uint) (int64, error) {
 // ReorderTasks updates display weights for ping tasks and reloads the scheduler.
 func ReorderTasks(ctx context.Context, weights map[uint]int) error {
 	if len(weights) == 0 {
-		return errors.New(errPingTaskWeightsRequired)
+		return newValidationError(errPingTaskWeightsRequired)
 	}
 	for id := range weights {
 		if id == 0 {
-			return errors.New(errPingTaskWeightIDInvalid)
+			return newValidationError(errPingTaskWeightIDInvalid)
 		}
 	}
 	if err := repository.ReorderOpenFlarePingTasks(ctx, weights); err != nil {
@@ -281,7 +280,7 @@ func RecordResult(ctx context.Context, nodeID string, payload protocol.PingResul
 func RecordResultWithError(ctx context.Context, nodeID string, payload protocol.PingResultPayload) error {
 	nodeID = strings.TrimSpace(nodeID)
 	if nodeID == "" || payload.TaskID == 0 {
-		return errors.New(errPingResultInvalid)
+		return newValidationError(errPingResultInvalid)
 	}
 	recordedAt := parseRFC3339OrNow(payload.FinishedAt)
 	value := payload.Value
@@ -506,17 +505,17 @@ func downsamplePingRecords(records []*model.OpenFlarePingRecord, since, now time
 	}
 	sort.Ints(keys)
 
-	out := make([]PingRecordView, 0, len(keys))
+	out := make([]PingRecordView, 0, min(len(keys), maxPoints))
 	for _, idx := range keys {
 		b := buckets[idx]
-		if b.validCount > 0 {
+		if b.validCount > 0 && len(out) < maxPoints {
 			out = append(out, PingRecordView{
 				TaskID:     b.taskID,
 				RecordedAt: b.lastValid,
 				Value:      int(math.Round(float64(b.validSum) / float64(b.validCount))),
 			})
 		}
-		if b.lossCount > 0 {
+		if b.lossCount > 0 && len(out) < maxPoints {
 			// Preserve loss markers when a bucket experienced packet loss.
 			if b.validCount == 0 || b.lossCount*2 >= b.validCount+b.lossCount {
 				out = append(out, PingRecordView{
@@ -551,26 +550,26 @@ func roundTwo(v float64) float64 {
 func normalizeTaskInput(input TaskInput) (TaskInput, error) {
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
-		return TaskInput{}, errors.New(errPingTaskNameRequired)
+		return TaskInput{}, newValidationError(errPingTaskNameRequired)
 	}
 	if len(name) > maxPingNameLength {
-		return TaskInput{}, errors.New(errPingTaskNameTooLong)
+		return TaskInput{}, newValidationError(errPingTaskNameTooLong)
 	}
 	pingType := strings.ToLower(strings.TrimSpace(input.Type))
 	switch pingType {
 	case pingTypeICMP, pingTypeTCP, pingTypeHTTP:
 	default:
-		return TaskInput{}, errors.New(errPingTaskTypeInvalid)
+		return TaskInput{}, newValidationError(errPingTaskTypeInvalid)
 	}
 	target := strings.TrimSpace(input.Target)
 	if target == "" {
-		return TaskInput{}, errors.New(errPingTaskTargetRequired)
+		return TaskInput{}, newValidationError(errPingTaskTargetRequired)
 	}
 	if len(target) > maxPingTargetLength {
-		return TaskInput{}, errors.New(errPingTaskTargetTooLong)
+		return TaskInput{}, newValidationError(errPingTaskTargetTooLong)
 	}
 	if input.Interval < minPingIntervalSeconds || input.Interval > maxPingIntervalSeconds {
-		return TaskInput{}, errors.New(errPingTaskIntervalInvalid)
+		return TaskInput{}, newValidationError(errPingTaskIntervalInvalid)
 	}
 	clients := dedupeStrings(input.Clients)
 	return TaskInput{

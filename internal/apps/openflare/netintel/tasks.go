@@ -68,16 +68,26 @@ func (h *SyncHandler) Execute(ctx context.Context, payload []byte) (*task.TaskRe
 		return nil, task.PermanentError(err.Error())
 	}
 	var req SyncPayload
-	_ = json.Unmarshal(normalized, &req)
+	if err = json.Unmarshal(normalized, &req); err != nil {
+		return nil, task.PermanentError(err.Error())
+	}
 
 	task.AppendLog(ctx, "Starting NetIntel dataset sync (force=%t)", req.Force)
 	summary, err := SyncDatasets(ctx, req.Force)
 	if err != nil {
+		if summary != nil {
+			if detailBytes, mErr := json.Marshal(summary); mErr == nil {
+				task.AppendLog(ctx, "NetIntel sync error summary: %s", string(detailBytes))
+			}
+		}
 		task.AppendLog(ctx, "NetIntel dataset sync failed: %v", err)
 		return nil, err
 	}
 
-	detailBytes, _ := json.Marshal(summary)
+	detailBytes, err := json.Marshal(summary)
+	if err != nil {
+		return nil, err
+	}
 	msg := fmt.Sprintf(
 		"NetIntel sync finished: updated=%d skipped=%d errors=%d backfilled_nodes=%d (%dms)",
 		len(summary.UpdatedFiles),

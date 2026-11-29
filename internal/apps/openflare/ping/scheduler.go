@@ -17,11 +17,13 @@ import (
 )
 
 type pingScheduler struct {
-	mu      sync.Mutex
-	started bool
-	baseCtx context.Context
-	cancel  context.CancelFunc
-	wg      sync.WaitGroup
+	mu           sync.Mutex
+	shutdownOnce sync.Once
+	started      bool
+	reloadGen    uint64
+	baseCtx      context.Context
+	cancel       context.CancelFunc
+	wg           sync.WaitGroup
 }
 
 var defaultScheduler = &pingScheduler{}
@@ -37,9 +39,11 @@ func StartScheduler(ctx context.Context) {
 	defaultScheduler.baseCtx = context.WithoutCancel(ctx)
 	defaultScheduler.mu.Unlock()
 
-	lifecycle.OnShutdown("ping task scheduler", func(context.Context) error {
-		StopScheduler()
-		return nil
+	defaultScheduler.shutdownOnce.Do(func() {
+		lifecycle.OnShutdown("ping task scheduler", func(context.Context) error {
+			StopScheduler()
+			return nil
+		})
 	})
 
 	ReloadSchedule(ctx)
@@ -52,6 +56,8 @@ func ReloadSchedule(ctx context.Context) {
 		defaultScheduler.mu.Unlock()
 		return
 	}
+	defaultScheduler.reloadGen++
+	gen := defaultScheduler.reloadGen
 	defaultScheduler.mu.Unlock()
 
 	tasks, err := repository.ListOpenFlarePingTasks(ctx)
@@ -60,7 +66,7 @@ func ReloadSchedule(ctx context.Context) {
 		return
 	}
 
-	defaultScheduler.replaceLocked(tasks) //nolint:contextcheck // scheduler goroutines outlive caller request context via baseCtx
+	defaultScheduler.replaceLocked(gen, tasks) //nolint:contextcheck // scheduler goroutines outlive caller request context via baseCtx
 }
 
 // StopScheduler stops all active ping interval goroutines and waits for them to exit.
@@ -69,6 +75,7 @@ func StopScheduler() {
 	cancel := defaultScheduler.cancel
 	defaultScheduler.cancel = nil
 	defaultScheduler.started = false
+	defaultScheduler.reloadGen++
 	defaultScheduler.mu.Unlock()
 
 	if cancel != nil {
@@ -77,8 +84,12 @@ func StopScheduler() {
 	defaultScheduler.wg.Wait()
 }
 
-func (s *pingScheduler) replaceLocked(tasks []*model.OpenFlarePingTask) {
+func (s *pingScheduler) replaceLocked(gen uint64, tasks []*model.OpenFlarePingTask) {
 	s.mu.Lock()
+	if !s.started || gen != s.reloadGen {
+		s.mu.Unlock()
+		return
+	}
 	baseCtx := s.baseCtx
 	prevCancel := s.cancel
 	s.cancel = nil
@@ -105,7 +116,7 @@ func (s *pingScheduler) replaceLocked(tasks []*model.OpenFlarePingTask) {
 	}
 	runCtx, cancel := context.WithCancel(baseCtx)
 	s.mu.Lock()
-	if !s.started {
+	if !s.started || gen != s.reloadGen {
 		s.mu.Unlock()
 		cancel()
 		return
@@ -122,6 +133,11 @@ func (s *pingScheduler) replaceLocked(tasks []*model.OpenFlarePingTask) {
 
 func (s *pingScheduler) runIntervalLoop(ctx context.Context, interval time.Duration, tasks []*model.OpenFlarePingTask) {
 	defer s.wg.Done()
+	defer func() {
+		if r := recover(); r != nil {
+			logger.ErrorF(ctx, "[Ping] interval scheduler panic recovered: %v", r)
+		}
+	}()
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -130,9 +146,11 @@ func (s *pingScheduler) runIntervalLoop(ctx context.Context, interval time.Durat
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			tickCtx, cancel := context.WithTimeout(ctx, interval)
 			for _, task := range tasks {
-				dispatchTaskToLocalAgents(ctx, task)
+				dispatchTaskToLocalAgents(tickCtx, task)
 			}
+			cancel()
 		}
 	}
 }

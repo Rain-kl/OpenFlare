@@ -21,7 +21,6 @@ const (
 	errNoEligibleNodes       = "no eligible online edge nodes available for probe dispatch"
 	errTaskNotFound          = "network probe task was not found or has expired"
 	errInvalidPort           = "port must be between 1 and 65535"
-	errDatabaseUnavailable   = "database is not initialized"
 	errLookupInputRequired   = "query IP, hostname, or ASN is required"
 	errASPathTargetRequired  = "target_asn or target_ip is required"
 	errPredictTargetRequired = "target_ip, target_asn, or target_country is required"
@@ -32,4 +31,25 @@ const (
 	errProbeTargetType       = "target_type must be public_anchor, customer_isp, or manual"
 	errProbeTargetAnycast    = "anycast_status must be unknown, unicast, or confirmed"
 	errProbeTargetIPInvalid  = "probe target must be a valid public IPv4 or IPv6 address"
+	errDNSQueryFailed        = "DNS query failed"
+	errNetToolsOperation     = "network tools operation failed"
 )
+
+// validationError marks user-correctable input problems so the HTTP boundary can
+// answer 400 without exposing internal errors.
+type validationError struct {
+	msg string
+}
+
+func (e *validationError) Error() string { return e.msg }
+
+func newValidationError(msg string) error { return &validationError{msg: msg} }
+
+// notFoundError marks a missing resource or an expired diagnostic task.
+type notFoundError struct {
+	msg string
+}
+
+func (e *notFoundError) Error() string { return e.msg }
+
+func newNotFoundError(msg string) error { return &notFoundError{msg: msg} }

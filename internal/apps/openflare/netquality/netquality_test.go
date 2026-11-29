@@ -6,13 +6,16 @@ package netquality
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
+	"github.com/Rain-kl/Wavelet/internal/apps/openflare/qualityapi"
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	analyticsmodel "github.com/Rain-kl/Wavelet/internal/model/analytics"
@@ -21,6 +24,7 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/testhelper"
 	pkgnetintel "github.com/Rain-kl/Wavelet/pkg/netintel"
 	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -102,16 +106,20 @@ func TestPrefixSketchUnionDeduplicationAndSaturation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 4, decoded.DistinctCount())
 
-	// Exceeding MaxPrefixSketchHashes marks saturated and caps slice size at 64.
+	// Exceeding MaxPrefixSketchHashes marks saturated and caps slice size at 64 (IPv4 + IPv6).
 	var big PrefixSketch
 	for i := 1; i <= 90; i++ {
-		big.AddIP("100.65." + string(rune('0'+i/10)) + string(rune('0'+i%10)) + ".1") // invalid string ignored; use valid octets below
+		big.AddIP(fmt.Sprintf("198.51.%d.1", i)) // 90 distinct /24 prefixes
 	}
-	big = PrefixSketch{}
+	require.True(t, big.Saturated)
+	require.Equal(t, MaxPrefixSketchHashes, big.DistinctCount())
+
+	var bigV6 PrefixSketch
 	for i := 1; i <= 90; i++ {
-		ip := "198.51." + string([]byte{byte('0' + i/100), byte('0' + (i/10)%10), byte('0' + i%10)})
-		_ = ip
+		bigV6.AddIP(fmt.Sprintf("2001:db8:%x::1", i))
 	}
+	require.True(t, bigV6.Saturated)
+	require.Equal(t, MaxPrefixSketchHashes, bigV6.DistinctCount())
 }
 
 func TestPrefixSketchCapAt64(t *testing.T) {
@@ -756,3 +764,112 @@ func TestAdaptiveStateMachineSpikeStaleRecoveryAndExplorePriority(t *testing.T) 
 	require.Less(t, hkHealthy.EffectiveRTTMs, 45.0)
 	require.Equal(t, 0.0, hkHealthy.ExplorePriority)
 }
+
+func TestConcurrentQualityProviderEvaluateAndPredict(t *testing.T) {
+	cleanup := setupNetQualityTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	nodes := []model.OpenFlareNode{
+		{NodeID: "edge-c1", Name: "C1", NodeType: "edge_node", IP: "203.0.113.10", Status: "online", ASN: 13335, NetworkGroup: "edge", GeoName: "US"},
+		{NodeID: "edge-c2", Name: "C2", NodeType: "edge_node", IP: "203.0.113.11", Status: "online", ASN: 174, NetworkGroup: "edge", GeoName: "DE"},
+	}
+	for i := range nodes {
+		require.NoError(t, db.DB(ctx).Create(&nodes[i]).Error)
+	}
+	row := &model.OpenFlareNetworkQualityMatrix{
+		NodeID: "edge-c1", NodeASN: 13335, ClientASN: 4134, ClientCountry: "CN", IPFamily: "ipv4",
+		AggregationLevel: model.QualityAggregationLevelCountry, EffectiveRTTMs: 42, Confidence: 0.9,
+		QualityScore: 80, QualityState: model.QualityStateHealthy, DataSource: model.QualityMatrixDataSourceMeasured,
+		LastObservedAt: ptrTime(time.Now().UTC()),
+	}
+	_, err := repository.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*model.OpenFlareNetworkQualityMatrix{row}, time.Now().UTC().Add(-time.Hour))
+	require.NoError(t, err)
+
+	provider := NewQualityProvider()
+	var wg sync.WaitGroup
+	for g := range 12 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for step := range 15 {
+				client := qualityapi.ClientProfile{
+					ASN: uint32(4800 + (id*17+step)%30), CountryISO: "CN", IPFamily: "ipv4",
+				}
+				res := provider.EvaluateNodes(ctx, []string{"edge-c1", "edge-c2"}, client)
+				assert.Len(t, res, 2)
+			}
+		}(g)
+	}
+	wg.Wait()
+}
+
+func TestPassiveCollectorFlushNowPreservesBucketsWhenDBUnavailable(t *testing.T) {
+	cleanup := setupNetQualityTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	origDB := db.DB(ctx)
+	RecordPassiveSample(ctx, "edge-persist", 4134, "CN", 22000, 18000, 0, 10, 0)
+	db.SetDB(nil)
+
+	require.NoError(t, FlushNow(ctx))
+	require.Equal(t, 1, GetPassiveCollectorStats().ActiveBuckets)
+
+	db.SetDB(origDB)
+	require.NoError(t, FlushNow(ctx))
+	require.Equal(t, 0, GetPassiveCollectorStats().ActiveBuckets)
+
+	var count int64
+	require.NoError(t, origDB.Model(&analyticsmodel.NetworkQualitySample{}).Count(&count).Error)
+	require.Equal(t, int64(1), count)
+}
+
+func TestRollupTransitionsUnrefreshedRowsToStaleAndHalvesConfidence(t *testing.T) {
+	cleanup := setupNetQualityTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	require.NoError(t, db.DB(ctx).Create(&model.OpenFlareNode{
+		NodeID: "edge-stale", Name: "Stale", NodeType: "edge_node", IP: "203.0.113.20", Status: "online", ASN: 13335,
+	}).Error)
+	staleTime := time.Now().UTC().Add(-36 * time.Hour)
+	seed := &model.OpenFlareNetworkQualityMatrix{
+		NodeID:                 "edge-stale",
+		NodeASN:                13335,
+		ClientASN:              4134,
+		ClientCountry:          "CN",
+		IPFamily:               "ipv4",
+		AggregationLevel:       model.QualityAggregationLevelCountry,
+		EffectiveRTTMs:         55,
+		Confidence:             0.8,
+		QualityScore:           75,
+		QualityState:           model.QualityStateHealthy,
+		ConsecutiveGoodWindows: 2,
+		DataSource:             model.QualityMatrixDataSourceMeasured,
+		LastObservedAt:         &staleTime,
+	}
+	_, err := repository.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*model.OpenFlareNetworkQualityMatrix{seed}, time.Now().UTC().Add(-7*24*time.Hour))
+	require.NoError(t, err)
+
+	_, err = RunRollup(ctx)
+	require.NoError(t, err)
+
+	rows, err := repository.ListOpenFlareNetworkQualityMatrixMeasured(ctx)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, model.QualityStateStale, rows[0].QualityState)
+	require.InDelta(t, 0.4, rows[0].Confidence, 1e-6)
+	require.Equal(t, 0, rows[0].ConsecutiveGoodWindows)
+
+	// Second rollup while already stale must keep decayed confidence stable instead of underflowing.
+	_, err = RunRollup(ctx)
+	require.NoError(t, err)
+	rows, err = repository.ListOpenFlareNetworkQualityMatrixMeasured(ctx)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, model.QualityStateStale, rows[0].QualityState)
+	require.InDelta(t, 0.4, rows[0].Confidence, 1e-6)
+}
+
+func ptrTime(t time.Time) *time.Time { return &t }

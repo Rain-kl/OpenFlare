@@ -13,13 +13,11 @@ import (
 )
 
 const (
-	errSmartDNSDisabled        = "SmartDNS service is currently disabled"
 	errInstanceNotFound        = "DNS instance not found"
 	errInstanceEmbeddedLocked  = "embedded SmartDNS instance cannot be deleted or downgraded"
-	errInstanceIDInvalid       = "invalid DNS instance ID"
 	errInstanceNameRequired    = "DNS instance name is required and must not exceed 128 characters"
-	errInstanceListenInvalid   = "invalid DNS instance listen address"
 	errInstanceQuarantined     = "DNS instance is quarantined"
+	errInstanceIDExists        = "instance_id is already registered; rotate or reuse its access token instead"
 	errTokenInvalid            = "invalid DNS instance authentication token" //nolint:gosec // user-facing error message, not a credential
 	errDiscoveryTokenInvalid   = "invalid DNS discovery token"               //nolint:gosec // user-facing error message, not a credential
 	errPolicyNotFound          = "DNS routing policy not found"

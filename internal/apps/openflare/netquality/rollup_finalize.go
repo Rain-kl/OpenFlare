@@ -1,0 +1,451 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: Apache-2.0
+
+package netquality
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
+	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
+	pkgnetintel "github.com/Rain-kl/Wavelet/pkg/netintel"
+)
+
+// RunRollup aggregates passive and active observations from the last 24h into measured-only
+// two-level (country/region) rows in of_network_quality_matrix without creating an empty-table window.
+func RunRollup(ctx context.Context) (*RollupSummary, error) {
+	started := time.Now()
+	if !repository.Available(ctx) {
+		return nil, fmt.Errorf("database not initialized")
+	}
+	if err := FlushNow(ctx); err != nil {
+		logger.WarnF(ctx, "[NetQuality] pre-rollup passive flush warning: %v", err)
+	}
+
+	now := time.Now().UTC()
+	inputs, err := loadRollupInputs(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	groups := accumulateRollupGroups(inputs, now)
+
+	rows := make([]*model.OpenFlareNetworkQualityMatrix, 0, len(groups)+len(inputs.prevByKey))
+	for key, acc := range groups {
+		rows = append(rows, finalizeMeasuredRow(acc, inputs.nodeByID[key.nodeID], inputs.prevByKey[key], now))
+	}
+	for key, prev := range inputs.prevByKey {
+		if _, ok := groups[key]; ok || prev == nil || prev.LastObservedAt == nil {
+			continue
+		}
+		if now.Sub(*prev.LastObservedAt) > rollupStaleRetention {
+			continue
+		}
+		staleRow := *prev
+		staleRow.ID = 0
+		if staleRow.QualityState != model.QualityStateStale {
+			staleRow.Confidence = round4(prev.Confidence * staleConfidenceDecay)
+		}
+		staleRow.QualityState = model.QualityStateStale
+		staleRow.ConsecutiveGoodWindows = 0
+		rows = append(rows, &staleRow)
+	}
+	assignExplorePriorities(rows, inputs.nodeByID, now)
+
+	pruned, err := repository.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, rows, now.Add(-rollupStaleRetention))
+	if err != nil {
+		return nil, fmt.Errorf("replace network quality matrix snapshot: %w", err)
+	}
+	rollupGeneration.Add(1)
+
+	return &RollupSummary{
+		SamplesRead:   len(inputs.samples),
+		MeasuredRows:  len(rows),
+		PredictedRows: 0,
+		PrunedRows:    pruned,
+		DurationMs:    time.Since(started).Milliseconds(),
+	}, nil
+}
+
+func selectPrimaryProbeMetric(
+	acc *pairAccum,
+	tcpActiveP50, tcpActiveLoss, icmpActiveP50, icmpActiveLoss, traceP50, traceLoss float64,
+) (rttP50, loss float64, samples int, proto string, lastSeen *time.Time) {
+	switch {
+	case acc.tcpActiveSamples > 0 && tcpActiveP50 > 0:
+		return tcpActiveP50, tcpActiveLoss, acc.tcpActiveSamples, probeProtoTCP, acc.tcpActiveLastSeenAt
+	case acc.icmpActiveSamples > 0 && icmpActiveP50 > 0:
+		return icmpActiveP50, icmpActiveLoss, acc.icmpActiveSamples, probeProtoICMP, acc.icmpActiveLastSeenAt
+	case acc.traceSamples > 0 && traceP50 > 0:
+		return traceP50, traceLoss, acc.traceSamples, model.NetworkQualitySourceTraceroute, acc.traceLastSeenAt
+	default:
+		return 0, 0, 0, "", nil
+	}
+}
+
+func selectEffectiveLatencySource(
+	tcpP50, tcpRetrans, tcpActiveP50, tcpActiveLoss, icmpActiveP50, icmpActiveLoss, traceP50, traceLoss float64,
+) (effectiveRTT float64, measurementSource string, primaryLoss float64) {
+	switch {
+	case tcpP50 > 0:
+		return tcpP50, model.NetworkQualitySourceTCPPassive, tcpRetrans
+	case tcpActiveP50 > 0:
+		return tcpActiveP50, model.NetworkQualitySourceTCPActive, tcpActiveLoss
+	case icmpActiveP50 > 0:
+		return icmpActiveP50, model.NetworkQualitySourceICMPActive, icmpActiveLoss
+	case traceP50 > 0:
+		return traceP50, model.NetworkQualitySourceTraceroute, traceLoss
+	default:
+		return 0, model.MeasurementSourceNone, 0
+	}
+}
+
+func computeRowConfidenceAndScore(
+	totalSamples, distinctPrefixes, statsVersion int,
+	effectiveRTT, tcpP50, tcpP95, tcpRetrans, primaryLoss float64,
+	measurementSource string,
+	age time.Duration,
+) (confidence, qualityScore float64) {
+	sampleFactor := 1.0 - math.Exp(-float64(totalSamples)/confidenceHalfSamples)
+	prefixFactor := 1.0
+	if distinctPrefixes > 0 {
+		prefixFactor = math.Min(1.0, prefixConfidenceBase+prefixConfidenceSpan*(1.0-math.Exp(-float64(distinctPrefixes)/prefixConfidenceHalf)))
+	}
+	confidence = sampleFactor * prefixFactor * ageFreshnessFactor(age)
+	confidence = math.Max(minSampleConfidence, math.Min(maxSampleConfidence, confidence))
+	if statsVersion < model.NetworkQualityStatsVersionHist64 {
+		confidence = math.Min(confidence, legacyMaxConfidence)
+	}
+
+	scoredRTT := effectiveRTT
+	if tcpP95 > effectiveRTT && effectiveRTT > 0 && measurementSource == model.NetworkQualitySourceTCPPassive {
+		p95W := computeDynamicP95Weight(totalSamples, distinctPrefixes)
+		scoredRTT += p95W * (tcpP95 - effectiveRTT)
+	} else if tcpP95 > tcpP50 && tcpP50 > 0 && measurementSource == model.NetworkQualitySourceTCPPassive {
+		p95W := computeDynamicP95Weight(totalSamples, distinctPrefixes)
+		scoredRTT += p95W * (tcpP95 - tcpP50)
+	}
+	lossPenalty := math.Min(maxLossPenaltyRatio, tcpRetrans*tcpRetransPenaltyFactor+primaryLoss*probeLossPenaltyFactor)
+	qualityScore = math.Max(minQualityScore, (maxQualityScore/(1.0+scoredRTT/qualityScoreRTTScale))*(1.0-lossPenalty))
+	return confidence, qualityScore
+}
+
+func finalizeMeasuredRow(
+	acc *pairAccum,
+	node model.OpenFlareNode,
+	prev *model.OpenFlareNetworkQualityMatrix,
+	now time.Time,
+) *model.OpenFlareNetworkQualityMatrix {
+	var tcpP50, tcpP95, tcpRetrans float64
+	if acc.tcpHist.TotalWeight > 0 {
+		tcpP50 = acc.tcpHist.Quantile(percentileMedian)
+		tcpP95 = acc.tcpHist.Quantile(percentileP95)
+	} else if acc.tcpLegacyWeight > 0 {
+		tcpP50 = acc.tcpLegacyP50Sum / acc.tcpLegacyWeight
+		tcpP95 = acc.tcpLegacyP95Sum / acc.tcpLegacyWeight
+	}
+	if acc.tcpWeightSum > 0 {
+		tcpRetrans = acc.tcpRetransSum / acc.tcpWeightSum
+	}
+
+	tcpActiveP50, tcpActiveLoss := resolveSourceRTTAndLoss(&acc.tcpActiveHist, acc.tcpActiveLegP50Sum, acc.tcpActiveLegWeight, acc.tcpActiveLossSum, acc.tcpActiveWeightSum)
+	icmpActiveP50, icmpActiveLoss := resolveSourceRTTAndLoss(&acc.icmpActiveHist, acc.icmpActiveLegP50Sum, acc.icmpActiveLegWeight, acc.icmpActiveLossSum, acc.icmpActiveWeightSum)
+	traceP50, traceLoss := resolveSourceRTTAndLoss(&acc.traceHist, acc.traceLegP50Sum, acc.traceLegWeight, acc.traceLossSum, acc.traceWeightSum)
+
+	var traceHops int
+	if acc.traceWeightSum > 0 {
+		traceHops = int(math.Round(acc.traceHopSum / acc.traceWeightSum))
+	}
+
+	probeRTTP50, probeLoss, probeSamples, probeProto, probeLastSeen := selectPrimaryProbeMetric(
+		acc, tcpActiveP50, tcpActiveLoss, icmpActiveP50, icmpActiveLoss, traceP50, traceLoss,
+	)
+	baselineRTT, measurementSource, primaryLoss := selectEffectiveLatencySource(
+		tcpP50, tcpRetrans, tcpActiveP50, tcpActiveLoss, icmpActiveP50, icmpActiveLoss, traceP50, traceLoss,
+	)
+
+	rttEWMA := computeOrderedEWMA(acc.ewmaPoints, measurementSource)
+	if rttEWMA <= 0 {
+		rttEWMA = baselineRTT
+	}
+
+	asnName := ""
+	if asnInfo := netintel.LookupASN(acc.clientASN); asnInfo != nil {
+		asnName = asnInfo.Name
+	}
+	nodeASN := acc.nodeASN
+	if nodeASN == 0 {
+		nodeASN = node.ASN
+	}
+	asPathJSON := acc.traceASPathJSON
+	if strings.TrimSpace(asPathJSON) == "" {
+		asPathJSON = "[]"
+	}
+	distinctPrefixes := acc.prefixSketch.DistinctCount()
+	if distinctPrefixes == 0 && acc.legacyMaxPfx > 0 {
+		distinctPrefixes = acc.legacyMaxPfx
+	}
+
+	geoBaseRTTMs, geoAccuracyKm, geoSource, geoConfidence := computeGeoBaselineForRow(acc, node)
+	lastObservedAt := latestTimePtr(acc.tcpLastSeenAt, acc.tcpActiveLastSeenAt, acc.icmpActiveLastSeenAt, acc.traceLastSeenAt)
+
+	statsVersion := model.NetworkQualityStatsVersionLegacy
+	if acc.hasV2Hist {
+		statsVersion = model.NetworkQualityStatsVersionHist64
+	}
+	totalSamples := acc.tcpSamples + acc.tcpActiveSamples + acc.icmpActiveSamples + acc.traceSamples
+	baselineSamples, baselineP95 := resolveBaselineSampleInfo(acc, measurementSource, totalSamples, baselineRTT, tcpP95)
+
+	adaptive := resolveAdaptiveQualityState(acc, prev, now, adaptiveInputs{
+		baselineRTT:       baselineRTT,
+		baselineP95:       baselineP95,
+		baselineLoss:      primaryLoss,
+		baselineSamples:   baselineSamples,
+		baselinePrefixes:  distinctPrefixes,
+		rttEWMA:           rttEWMA,
+		tcpMinRTT:         acc.tcpMinRTTMs,
+		geoBaseRTT:        geoBaseRTTMs,
+		geoBaseKnown:      node.GeoLatitude != nil && node.GeoLongitude != nil && geoConfidence > 0,
+		measurementSource: measurementSource,
+		lastObservedAt:    lastObservedAt,
+	})
+
+	activeRetrans := tcpRetrans
+	activeLoss := adaptive.activeLoss
+	if measurementSource == model.NetworkQualitySourceTCPPassive {
+		activeRetrans = adaptive.activeLoss
+	}
+	confidence, qualityScore := computeRowConfidenceAndScore(
+		adaptive.activeSamples, adaptive.activePrefixes, statsVersion,
+		adaptive.effectiveRTT, adaptive.observedRTT, adaptive.activeP95, activeRetrans, activeLoss, measurementSource, adaptive.age,
+	)
+
+	return &model.OpenFlareNetworkQualityMatrix{
+		NodeID:                 acc.nodeID,
+		NodeASN:                nodeASN,
+		ClientASN:              acc.clientASN,
+		ClientCountry:          acc.clientCountry,
+		ClientRegion:           acc.clientRegion,
+		IPFamily:               acc.ipFamily,
+		AggregationLevel:       acc.aggregationLevel,
+		StatsVersion:           statsVersion,
+		ClientASNName:          asnName,
+		TCPRTTP50Ms:            round2(tcpP50),
+		TCPRTTP95Ms:            round2(tcpP95),
+		TCPMinRTTMs:            round2(acc.tcpMinRTTMs),
+		TCPRetransRate:         round4(tcpRetrans),
+		TCPSampleCount:         acc.tcpSamples,
+		TCPLastSeenAt:          acc.tcpLastSeenAt,
+		ProbeRTTP50Ms:          round2(probeRTTP50),
+		ProbeLossRate:          round4(probeLoss),
+		ProbeSampleCount:       probeSamples,
+		ProbeProto:             probeProto,
+		ProbeLastSeenAt:        probeLastSeen,
+		TraceRTTP50Ms:          round2(traceP50),
+		TraceLossRate:          round4(traceLoss),
+		TraceHopCount:          traceHops,
+		TraceASPath:            asPathJSON,
+		TraceSampleCount:       acc.traceSamples,
+		TraceLastSeenAt:        acc.traceLastSeenAt,
+		EffectiveRTTMs:         round2(adaptive.effectiveRTT),
+		ObservedRTTMs:          round2(adaptive.observedRTT),
+		PredictedRTTMs:         round2(adaptive.predictedRTT),
+		ShortRTTP50Ms:          round2(adaptive.shortP50),
+		ShortRTTP95Ms:          round2(max(adaptive.shortP50, adaptive.shortP95)),
+		ShortSampleCount:       adaptive.shortSamples,
+		RTTEWMAms:              round2(rttEWMA),
+		DistinctPrefixCount:    distinctPrefixes,
+		GeoBaseRTTMs:           round2(geoBaseRTTMs),
+		GeoAccuracyKm:          round2(geoAccuracyKm),
+		GeoSource:              geoSource,
+		GeoConfidence:          round4(geoConfidence),
+		MeasurementSource:      measurementSource,
+		QualityScore:           round2(qualityScore),
+		Confidence:             round4(confidence),
+		QualityState:           adaptive.qualityState,
+		ConsecutiveGoodWindows: adaptive.consecutiveGoodWindows,
+		DataSource:             model.QualityMatrixDataSourceMeasured,
+		LastObservedAt:         lastObservedAt,
+	}
+}
+
+func resolveBaselineSampleInfo(acc *pairAccum, measurementSource string, totalSamples int, baselineRTT, tcpP95 float64) (samples int, p95 float64) {
+	switch measurementSource {
+	case model.NetworkQualitySourceTCPPassive:
+		return acc.tcpSamples, tcpP95
+	case model.NetworkQualitySourceTCPActive:
+		return acc.tcpActiveSamples, baselineRTT
+	case model.NetworkQualitySourceICMPActive:
+		return acc.icmpActiveSamples, baselineRTT
+	case model.NetworkQualitySourceTraceroute:
+		return acc.traceSamples, baselineRTT
+	default:
+		return totalSamples, baselineRTT
+	}
+}
+
+func computeGeoBaselineForRow(acc *pairAccum, node model.OpenFlareNode) (baseRTTMs, accuracyKm float64, geoSource string, geoConfidence float64) {
+	geoSource = acc.geoSource
+	if acc.geoAccWeight > 0 {
+		accuracyKm = acc.geoAccSum / acc.geoAccWeight
+	}
+	if node.GeoLatitude == nil || node.GeoLongitude == nil {
+		return 0, accuracyKm, geoSource, 0
+	}
+	cLat, cLon, ok := acc.centroid.Result()
+	if !ok {
+		return 0, accuracyKm, geoSource, 0
+	}
+	distKm := pkgnetintel.DistanceKm(*node.GeoLatitude, *node.GeoLongitude, cLat, cLon)
+	baseRTTMs = pkgnetintel.GeoBaseRTTMs(distKm)
+	nodeGeoSource := resolveNodeGeoSource(node)
+	nodeConf := pkgnetintel.GeoLocationConfidence(nodeGeoSource, defaultCityAccuracyKm)
+	effectiveGeoSource := strings.TrimSpace(geoSource)
+	if effectiveGeoSource == "" || strings.EqualFold(effectiveGeoSource, pkgnetintel.GeoSourceUnknown) {
+		effectiveGeoSource = pkgnetintel.GeoSourceCountry
+	}
+	clientConf := pkgnetintel.GeoLocationConfidence(effectiveGeoSource, accuracyKm)
+	return baseRTTMs, accuracyKm, geoSource, math.Min(nodeConf, clientConf)
+}
+
+func resolveNodeGeoSource(node model.OpenFlareNode) string {
+	if s := strings.TrimSpace(node.GeoSource); s != "" && !strings.EqualFold(s, pkgnetintel.GeoSourceUnknown) {
+		return s
+	}
+	if node.GeoManualOverride {
+		return pkgnetintel.GeoSourceManual
+	}
+	return pkgnetintel.GeoSourceCountry
+}
+
+func resolveSourceRTTAndLoss(hist *WeightedLogHistogram64, legP50Sum, legWeight, lossSum, weightSum float64) (float64, float64) {
+	var p50, loss float64
+	if hist != nil && hist.TotalWeight > 0 {
+		p50 = hist.Quantile(percentileMedian)
+	} else if legWeight > 0 {
+		p50 = legP50Sum / legWeight
+	}
+	if weightSum > 0 {
+		loss = lossSum / weightSum
+	}
+	return p50, loss
+}
+
+func computeOrderedEWMA(points []ewmaObservation, preferredSource string) float64 {
+	if len(points) == 0 {
+		return 0
+	}
+	filtered := make([]ewmaObservation, 0, len(points))
+	for _, pt := range points {
+		if pt.rttMs <= 0 {
+			continue
+		}
+		if preferredSource != "" && preferredSource != model.MeasurementSourceNone && pt.source != preferredSource {
+			continue
+		}
+		filtered = append(filtered, pt)
+	}
+	if len(filtered) == 0 {
+		for _, pt := range points {
+			if pt.rttMs > 0 {
+				filtered = append(filtered, pt)
+			}
+		}
+	}
+	if len(filtered) == 0 {
+		return 0
+	}
+	sort.SliceStable(filtered, func(i, j int) bool {
+		return filtered[i].capturedAt.Before(filtered[j].capturedAt)
+	})
+	ewma := filtered[0].rttMs
+	prevT := filtered[0].capturedAt
+	for i := 1; i < len(filtered); i++ {
+		dtHours := max(0.0, filtered[i].capturedAt.Sub(prevT).Hours())
+		alpha := 1.0 - math.Exp(-dtHours/ewmaHalfLifeHours)
+		if alpha < ewmaZeroDtAlpha {
+			alpha = ewmaZeroDtAlpha
+		}
+		ewma = alpha*filtered[i].rttMs + (1.0-alpha)*ewma
+		prevT = filtered[i].capturedAt
+	}
+	return ewma
+}
+
+func latestTimePtr(candidates ...*time.Time) *time.Time {
+	var best *time.Time
+	for _, c := range candidates {
+		if c == nil || c.IsZero() {
+			continue
+		}
+		if best == nil || c.After(*best) {
+			t := *c
+			best = &t
+		}
+	}
+	return best
+}
+
+func latestTracePaths(traces []*model.OpenFlareTracerouteRecord) map[tracePathKey]string {
+	out := make(map[tracePathKey]string)
+	for _, tr := range traces {
+		if tr == nil || tr.NodeID == "" || tr.TargetASN == 0 {
+			continue
+		}
+		if strings.TrimSpace(tr.ASPathJSON) == "" || tr.ASPathJSON == "[]" {
+			continue
+		}
+		country := strings.ToUpper(strings.TrimSpace(tr.TargetCountry))
+		region := pkgnetintel.FormatSubdivisionCode(country, tr.TargetRegion)
+		ipFamily := strings.ToLower(strings.TrimSpace(tr.IPFamily))
+		if ipFamily == "" {
+			ipFamily = pkgnetintel.DetectIPFamily(tr.ResolvedIP)
+		}
+		if ipFamily == "" {
+			ipFamily = pkgnetintel.IPFamilyUnknown
+		}
+
+		// Populate region-specific key when applicable, plus country-level key for aggregation fallback.
+		if region != "" {
+			regKey := tracePathKey{
+				nodeID:        tr.NodeID,
+				targetASN:     tr.TargetASN,
+				targetCountry: country,
+				targetRegion:  region,
+				ipFamily:      ipFamily,
+			}
+			if _, exists := out[regKey]; !exists {
+				out[regKey] = tr.ASPathJSON
+			}
+		}
+		countryKey := tracePathKey{
+			nodeID:        tr.NodeID,
+			targetASN:     tr.TargetASN,
+			targetCountry: country,
+			targetRegion:  "",
+			ipFamily:      ipFamily,
+		}
+		if _, exists := out[countryKey]; !exists {
+			out[countryKey] = tr.ASPathJSON
+		}
+	}
+	return out
+}
+
+func encodeUint32SliceJSON(values []uint32) string {
+	if len(values) == 0 {
+		return "[]"
+	}
+	b, err := json.Marshal(values)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
