@@ -1,5 +1,7 @@
 # Pages 静态托管设计
 
+全量部署同步的后续调整见 [Pages 与边缘计算资源按需分发设计](./edge-artifact-cache-design.md)。
+
 OpenFlare Pages 将「预构建静态产物导入」与「反向代理域名绑定」统一纳入控制面管理：控制面接收本地归档上传或从外部来源拉取预构建包，经统一安全性与入口校验后持久化为不可变部署（Deployment）；`openflare-edge` 通过 `sites.v1` 项目锚点按需同步当前激活包的最新哈希与内容，在本地直接提供支持 `ETag`、`Range`、SPA Fallback 与内嵌 API 代理的静态服务。
 
 ---
