@@ -60,3 +60,14 @@ openflare node health --node-type edge_node --status online
 - `site patch-settings` 的 `limits` 中传 `0` 或 `""` 表示继承默认阈值，传 `-1` / `"-1"` 表示关闭该限流；`site set-auth` 支持 `--password-stdin`，切回 `off` 会清除口令。
 - WAF、攻击组、IP 组与 PoW 分别依赖 `security:read` / `security:write` 作用域；升级后已连接 OAuth 须重新授权生效。
 - `site overview` 默认返回近 24 小时前 50 个站点（大结果按 `until` + `next_offset` 翻页），并可通过 `unmatched_requests` 排查未绑定域名的访问。
+
+## 5. 生成边缘函数部署包
+
+在开发机或现有 CI 编译 `wasi:http/proxy` Component，再使用 OpenFlare CLI 生成 ZIP。两个命令均可离线执行，并将部署清单输出为 JSON。
+
+```sh
+openflare compute pack target/wasm32-wasip2/release/handler.wasm deployment.zip
+openflare compute verify deployment.zip
+```
+
+`pack` 生成包含 `openflare.json` 和 `handler.wasm` 的部署包，目标文件已存在时返回错误。`verify` 检查 ZIP 成员、组件大小和 SHA-256。可调用状态由执行器加载、链接和探测后确认。

@@ -84,6 +84,8 @@ flowchart LR
 
 构建在开发机或现有 CI 完成。Server 在接收阶段校验归档边界、唯一文件名、压缩与解压大小、摘要和运行时字段，使用文件平台 `upload.Ingest` 的 `PolicyDedupNewRecord` 持久化，创建保存 `upload_id` 的不可变候选部署。执行器在预加载阶段验证 Component 世界、导入和调用限制。Pages 的归档校验与授权下载是复用起点，函数有独立的包上限和部署记录。首期计算节点保存校验后的入口及必要元数据，及时清理上传 ZIP 的本地副本。 [Pages 摄取实现](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/internal/apps/openflare/pages/helpers.go) · [归档检查](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/internal/openflare/pagesarchive/inspect.go)
 
+现有 `openflare` CLI 提供离线打包和检查。输出 ZIP 根目录仅包含 `openflare.json` 和一个 `.wasm` 文件，整个 ZIP 与解压后的组件各限 `8 MiB`。CLI 复用函数包解析器验证清单、成员字节数、Component 格式头和 SHA-256。部署就绪由执行器实际加载并探测确认。 [CLI 打包命令](../guide/automation.md#5-生成边缘函数部署包)
+
 原始 Wasm 是主产物。指定执行节点在发布准备阶段限量编译和验证，调用时复用已编译 Component。若实测需要 AOT，平台受信构建端生成并签发 `.cwasm`，绑定原始 Wasm 摘要、AOT 文件摘要、目标架构与 CPU 特征、Wasmtime 版本及引擎配置。加载端在调用反序列化前检查来源和兼容性。内容摘要提供完整性，构建来源通过受信签名验证。用户上传物只走 Wasm 验证路径。AOT 的原生代码映射仍须在实际服务沙箱和目标 Linux 制品下验证。 [Wasmtime 预编译](https://docs.wasmtime.dev/examples-pre-compiling-wasm.html) · [Component 反序列化安全约束](https://docs.wasmtime.dev/api/wasmtime/component/struct.Component.html#method.deserialize)
 
 ## 配置同步与发布
