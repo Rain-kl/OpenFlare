@@ -305,7 +305,9 @@ OpenFlare is an independent, community-driven open-source project. It is not aff
 
 ## 📄 License
 
-This project is licensed under the [Apache License 2.0](./LICENSE).
+This project is licensed under the [Elastic License 2.0 (ELv2)](./LICENSE).
+
+Personal and commercial self-hosted use (including operating your own commercial websites) is permitted, while providing OpenFlare or its derivatives to third parties as a hosted or managed service is prohibited.
 
 ## ⭐ Star History
 

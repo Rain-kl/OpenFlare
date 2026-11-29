@@ -306,9 +306,11 @@ OpenFlare 是一个由社区驱动的独立开源项目，与 Cloudflare, Inc. �
 
 ---
 
-## 📄 开源协议
+## 📄 许可协议
 
-本项目基于 [Apache License 2.0](./LICENSE) 协议开源。
+本项目采用 [Elastic License 2.0 (ELv2)](./LICENSE) 协议发布。
+
+允许个人及企业免费使用、修改、自建部署并用于经营自有商业网站，但禁止将 OpenFlare 或其衍生版本作为托管或受管服务提供给第三方使用。
 
 ## ⭐ Star History
 
