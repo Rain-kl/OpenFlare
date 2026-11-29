@@ -5,50 +5,15 @@ package user
 
 import (
 	"net/http"
-	"strings"
-	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/oauth"
-	"github.com/Rain-kl/Wavelet/internal/infra/persistence/idgen"
 	"github.com/Rain-kl/Wavelet/internal/listener"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
-	pkgu "github.com/Rain-kl/Wavelet/pkg/util"
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 )
-
-type loginRequest struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
-	Code     string `json:"code"`
-}
-
-type registerRequest struct {
-	Username    string `json:"username"`
-	Password    string `json:"password"`
-	Nickname    string `json:"nickname"`
-	DisplayName string `json:"display_name"`
-	Email       string `json:"email"`
-	Code        string `json:"code"`
-}
-
-type sendEmailCodeRequest struct {
-	Email string `json:"email" binding:"required,email"`
-	Scene string `json:"scene" binding:"required"`
-}
-
-type updateProfileRequest struct {
-	Nickname  string `json:"nickname"`
-	Email     string `json:"email"`
-	AvatarURL string `json:"avatar_url"`
-	Bio       string `json:"bio"`
-	Phone     string `json:"phone"`
-	Gender    string `json:"gender"`
-	Website   string `json:"website"`
-	Location  string `json:"location"`
-}
 
 // Login 用户密码登录
 // @Summary 用户密码登录
@@ -62,87 +27,34 @@ type updateProfileRequest struct {
 // @Failure 500 {object} response.Any "服务内部错误"
 // @Router /api/v1/user/login [post]
 func Login(c *gin.Context) {
-	ctx := c.Request.Context()
-	if !isPasswordLoginEnabled(ctx) {
-		response.AbortBadRequest(c, errPasswordLoginDisabled)
-		return
-	}
-	if loginAttemptsBlocked(ctx, c.ClientIP()) {
-		response.AbortBadRequest(c, errLoginRateLimited)
-		return
-	}
 	var req loginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
-		return
-	}
-	req.Username = strings.TrimSpace(req.Username)
-	if req.Username == "" || req.Password == "" {
 		response.AbortBadRequest(c, errInvalidParams)
 		return
 	}
 
-	user, err := getUserByUsernameOrEmail(ctx, req.Username)
+	ctx := c.Request.Context()
+	outcome, err := authenticatePasswordLogin(ctx, c.ClientIP(), req)
 	if err != nil {
-		pkgu.DummyCheckPassword(req.Password)
-		recordFailedLogin(ctx, c.ClientIP())
-		logger.WarnF(ctx, "[LoginAudit] failed login attempt (username not found) for input: %s, IP: %s", req.Username, c.ClientIP())
-		response.AbortBadRequest(c, errUsernameOrPasswordWrong)
-		return
-	}
-	if !user.IsActive {
-		recordFailedLogin(ctx, c.ClientIP())
-		logger.WarnF(ctx, "[LoginAudit] banned user login attempt for username: %s, ID: %d, IP: %s", user.Username, user.ID, c.ClientIP())
-		response.AbortBadRequest(c, errUsernameOrPasswordWrong)
+		abortUserError(c, err)
 		return
 	}
 
-	// 判定是否是明文密码存储
-	isPlaintext := !user.IsPasswordEncrypted()
-
-	if !user.CheckPassword(req.Password) {
-		recordFailedLogin(ctx, c.ClientIP())
-		logger.WarnF(ctx, "[LoginAudit] failed login attempt (incorrect password) for username: %s, ID: %d, IP: %s", user.Username, user.ID, c.ClientIP())
-		response.AbortBadRequest(c, errUsernameOrPasswordWrong)
+	var extras map[string]any
+	if outcome.NeedChangePassword {
+		extras = map[string]any{"need_change_password": true}
+	}
+	if err := oauth.SetLoginSession(ctx, c, outcome.User, extras); err != nil {
+		logger.ErrorF(ctx, "[User] Failed to persist login session for user %d: %v", outcome.User.ID, err)
+		response.AbortInternal(c, errSaveSessionFailed)
 		return
 	}
 
-	if isEmailLoginVerificationEnabled(ctx) {
-		result, err := processLoginEmailVerification(ctx, req.Code, user)
-		if err != nil {
-			response.AbortBadRequest(c, err.Error())
-			return
-		}
-		if result.Status != LoginEmailVerificationPassed {
-			response.AbortBadRequest(c, result.Message)
-			return
-		}
-	}
+	oauth.SetCachedUser(ctx, outcome.User.ID, outcome.User)
+	logger.InfoF(ctx, "[LoginAudit] successful login for user: %s, ID: %d, IP: %s", outcome.User.Username, outcome.User.ID, c.ClientIP())
+	listener.EmitAdminLoggedIn(ctx, outcome.User, c.ClientIP())
 
-	needChangePassword := isPlaintext
-
-	user.LastLoginAt = time.Now()
-	if err := updateLastLogin(ctx, user); err != nil {
-		response.AbortBadRequest(c, "Failed to update last login time; please try again later")
-		return
-	}
-	extras := map[string]any{}
-	if isPlaintext {
-		extras["need_change_password"] = true
-	}
-	clearFailedLogins(ctx, c.ClientIP())
-	if err := oauth.SetLoginSession(ctx, c, user, extras); err != nil {
-		response.AbortBadRequest(c, errSaveSessionFailed)
-		return
-	}
-
-	oauth.SetCachedUser(ctx, user.ID, user)
-
-	logger.InfoF(ctx, "[LoginAudit] successful login for user: %s, ID: %d, IP: %s", user.Username, user.ID, c.ClientIP())
-
-	listener.EmitAdminLoggedIn(ctx, user, c.ClientIP())
-
-	c.JSON(http.StatusOK, response.OK(oauth.BuildBasicUserInfo(user, needChangePassword)))
+	c.JSON(http.StatusOK, response.OK(oauth.BuildBasicUserInfo(outcome.User, outcome.NeedChangePassword)))
 }
 
 // Register 用户注册
@@ -157,76 +69,26 @@ func Login(c *gin.Context) {
 // @Failure 500 {object} response.Any "服务内部错误"
 // @Router /api/v1/user/register [post]
 func Register(c *gin.Context) {
-	ctx := c.Request.Context()
-	if !isRegistrationEnabled(ctx) || !isPasswordRegisterEnabled(ctx) {
-		response.AbortBadRequest(c, errRegistrationDisabled)
-		return
-	}
-
 	var req registerRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
-		return
-	}
-
-	req.Username = strings.TrimSpace(req.Username)
-	req.Password = strings.TrimSpace(req.Password)
-	req.Nickname = strings.TrimSpace(req.Nickname)
-	req.DisplayName = strings.TrimSpace(req.DisplayName)
-	req.Email = strings.TrimSpace(req.Email)
-	req.Code = strings.TrimSpace(req.Code)
-
-	if req.Username == "" || req.Password == "" {
 		response.AbortBadRequest(c, errInvalidParams)
 		return
 	}
-	if req.Email == "" {
-		response.AbortBadRequest(c, errEmailRequired)
-		return
-	}
-	if len(req.Password) < minPasswordLength {
-		response.AbortBadRequest(c, errPasswordTooShort)
+
+	ctx := c.Request.Context()
+	registeredUser, err := registerPasswordUser(ctx, req)
+	if err != nil {
+		abortUserError(c, err)
 		return
 	}
 
-	// 邮箱注册验证校验
-	if err := validateRegisterEmailVerification(ctx, req.Email, req.Code); err != nil {
-		response.AbortBadRequest(c, err.Error())
+	if err := oauth.SetLoginSession(ctx, c, registeredUser); err != nil {
+		logger.ErrorF(ctx, "[User] Failed to persist login session after registration for user %d: %v", registeredUser.ID, err)
+		response.AbortInternal(c, errSaveSessionFailed)
 		return
 	}
 
-	user := model.User{
-		ID:          idgen.NextUint64ID(),
-		Username:    req.Username,
-		Nickname:    req.Nickname,
-		Email:       req.Email,
-		AvatarURL:   "",
-		IsActive:    true,
-		IsAdmin:     false,
-		LastLoginAt: time.Now(),
-	}
-	if user.Nickname == "" {
-		user.Nickname = req.DisplayName
-	}
-	if user.Nickname == "" {
-		user.Nickname = req.Username
-	}
-	if err := user.SetEncryptedPassword(req.Password); err != nil {
-		response.AbortBadRequest(c, err.Error())
-		return
-	}
-
-	if err := registerUserLogic(ctx, &user); err != nil {
-		response.AbortBadRequest(c, err.Error())
-		return
-	}
-
-	if err := oauth.SetLoginSession(ctx, c, &user); err != nil {
-		response.AbortBadRequest(c, errSaveSessionFailed)
-		return
-	}
-
-	c.JSON(http.StatusOK, response.OK(oauth.BuildBasicUserInfo(&user, false)))
+	c.JSON(http.StatusOK, response.OK(oauth.BuildBasicUserInfo(registeredUser, false)))
 }
 
 // Logout 用户退出登录
@@ -239,31 +101,13 @@ func Register(c *gin.Context) {
 // @Failure 500 {object} response.Any "Session 清除失败"
 // @Router /api/v1/user/logout [get]
 func Logout(c *gin.Context) {
-	session := sessions.Default(c)
-	userID := session.Get(oauth.UserIDKey)
-	username := session.Get(oauth.UserNameKey)
-	if userID != nil {
-		logger.InfoF(c.Request.Context(), "[LoginAudit] user logged out: %v, ID: %v, IP: %s", username, userID, c.ClientIP())
-		if id, ok := userID.(uint64); ok {
-			oauth.InvalidateCachedUser(c.Request.Context(), id)
-		} else if idFloat, ok := userID.(float64); ok {
-			oauth.InvalidateCachedUser(c.Request.Context(), uint64(idFloat))
-		} else if idInt, ok := userID.(int); ok && idInt >= 0 {
-			oauth.InvalidateCachedUser(c.Request.Context(), uint64(idInt))
-		}
-	}
-	session.Options(oauth.GetSessionOptions(-1))
-	session.Clear()
-	if err := session.Save(); err != nil {
-		response.AbortBadRequest(c, err.Error())
+	ctx := c.Request.Context()
+	if err := oauth.ClearLoginSession(ctx, c); err != nil {
+		logger.ErrorF(ctx, "[User] Failed to clear session on logout: %v", err)
+		response.AbortInternal(c, errSaveSessionFailed)
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(""))
-}
-
-type changePasswordRequest struct {
-	OldPassword string `json:"old_password"`
-	NewPassword string `json:"new_password"`
 }
 
 // ChangePassword 修改用户密码
@@ -280,19 +124,7 @@ type changePasswordRequest struct {
 func ChangePassword(c *gin.Context) {
 	var req changePasswordRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
-		return
-	}
-
-	req.OldPassword = strings.TrimSpace(req.OldPassword)
-	req.NewPassword = strings.TrimSpace(req.NewPassword)
-
-	if req.OldPassword == "" || req.NewPassword == "" {
 		response.AbortBadRequest(c, errInvalidParams)
-		return
-	}
-	if len(req.NewPassword) < minPasswordLength {
-		response.AbortBadRequest(c, errNewPasswordTooShort)
 		return
 	}
 
@@ -303,15 +135,17 @@ func ChangePassword(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	if err := changePasswordLogic(ctx, userObj.ID, req.OldPassword, req.NewPassword); err != nil {
-		response.AbortBadRequest(c, err.Error())
+	if err := changePasswordLogic(ctx, userObj.ID, req); err != nil {
+		abortUserError(c, err)
 		return
 	}
 
 	// 销毁当前活跃会话以强制重新登录
 	session := sessions.Default(c)
 	session.Clear()
-	_ = session.Save()
+	if err := session.Save(); err != nil {
+		logger.WarnF(ctx, "[User] Failed to clear current session after password change (user=%d): %v", userObj.ID, err)
+	}
 
 	c.JSON(http.StatusOK, response.OK("Password changed successfully"))
 }
@@ -329,27 +163,14 @@ func ChangePassword(c *gin.Context) {
 func SendEmailCode(c *gin.Context) {
 	var req sendEmailCodeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+		response.AbortBadRequest(c, errInvalidParams)
 		return
 	}
 
-	req.Email = strings.TrimSpace(req.Email)
-	if req.Email == "" {
-		response.AbortBadRequest(c, errEmailRequired)
+	if err := sendUserEmailCode(c.Request.Context(), req); err != nil {
+		abortUserError(c, err)
 		return
 	}
-
-	if req.Scene != "register" {
-		response.AbortBadRequest(c, errUnsupportedEmailScene)
-		return
-	}
-
-	ctx := c.Request.Context()
-	if err := sendRegisterEmailCode(ctx, req.Email); err != nil {
-		response.AbortBadRequest(c, err.Error())
-		return
-	}
-
 	c.JSON(http.StatusOK, response.OKNil())
 }
 
@@ -367,7 +188,7 @@ func SendEmailCode(c *gin.Context) {
 func UpdateProfile(c *gin.Context) {
 	var req updateProfileRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+		response.AbortBadRequest(c, errInvalidParams)
 		return
 	}
 
@@ -378,9 +199,9 @@ func UpdateProfile(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	dbUser, err := updateUserProfile(ctx, userObj.ID, updateProfileInput(req))
+	dbUser, err := updateUserProfile(ctx, userObj.ID, req)
 	if err != nil {
-		response.AbortBadRequest(c, err.Error())
+		abortUserError(c, err)
 		return
 	}
 	oauth.InvalidateCachedUser(ctx, userObj.ID)

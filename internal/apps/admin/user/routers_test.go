@@ -6,6 +6,7 @@ package user
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -35,6 +36,7 @@ func setupTestRouter(authUser *model.User) *gin.Engine {
 	adminGroup.GET("/users", ListUsers)
 	adminGroup.POST("/users", CreateUser)
 	adminGroup.GET("/users/:id", GetUser)
+	adminGroup.PUT("/users/:id", UpdateUser)
 	adminGroup.PUT("/users/:id/status", UpdateUserStatus)
 	adminGroup.DELETE("/users/:id", DeleteUser)
 	return r
@@ -577,6 +579,137 @@ func TestDeleteUser(t *testing.T) {
 
 		if w.Code != http.StatusNotFound {
 			t.Errorf("expected 404 Not Found, got %d. Body: %s", w.Code, w.Body.String())
+		}
+	})
+}
+
+func TestUpdateUser(t *testing.T) {
+	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
+	defer cleanup()
+
+	if err := dbConn.AutoMigrate(&model.AccessToken{}); err != nil {
+		t.Fatalf("failed to migrate access tokens: %v", err)
+	}
+
+	adminUser := model.User{
+		ID:       3001,
+		Username: "root_admin",
+		Nickname: "Root Admin",
+		Email:    "root@example.com",
+		IsActive: true,
+		IsAdmin:  true,
+	}
+	targetUser := model.User{
+		ID:       3002,
+		Username: "bob_admin",
+		Nickname: "Bob",
+		Email:    "bob@example.com",
+		IsActive: true,
+		IsAdmin:  true,
+	}
+	if err := dbConn.Create(&adminUser).Error; err != nil {
+		t.Fatalf("seed admin user failed: %v", err)
+	}
+	if err := dbConn.Create(&targetUser).Error; err != nil {
+		t.Fatalf("seed target user failed: %v", err)
+	}
+
+	const tokenHash = "update-user-revoke-hash"
+	if err := dbConn.Create(&model.AccessToken{
+		UserID:      targetUser.ID,
+		Name:        "bob-token",
+		TokenHash:   tokenHash,
+		MaskedToken: "at_****bob",
+		IsAdmin:     true,
+	}).Error; err != nil {
+		t.Fatalf("seed access token failed: %v", err)
+	}
+
+	ctx := context.Background()
+	oauth.SetCachedUser(ctx, targetUser.ID, &targetUser)
+	oauth.SetCachedToken(ctx, tokenHash, &model.AccessToken{UserID: targetUser.ID, TokenHash: tokenHash, IsAdmin: true})
+
+	router := setupTestRouter(&adminUser)
+
+	t.Run("cannot revoke own admin role", func(t *testing.T) {
+		payload, _ := json.Marshal(updateUserRequest{
+			Nickname: "Root",
+			Email:    "root@example.com",
+			IsAdmin:  false,
+		})
+		req, _ := http.NewRequest("PUT", "/api/v1/admin/users/3001", bytes.NewBuffer(payload))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 Forbidden, got %d. Body: %s", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("duplicate email conflict rejected", func(t *testing.T) {
+		payload, _ := json.Marshal(updateUserRequest{
+			Nickname: "Bob",
+			Email:    "root@example.com",
+			IsAdmin:  true,
+		})
+		req, _ := http.NewRequest("PUT", "/api/v1/admin/users/3002", bytes.NewBuffer(payload))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 Bad Request on duplicate email, got %d. Body: %s", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("update profile demote admin and revoke cached token", func(t *testing.T) {
+		payload, _ := json.Marshal(updateUserRequest{
+			Nickname: "Bob Updated",
+			Email:    "bob-new@example.com",
+			IsAdmin:  false,
+			Password: "newsecretpassword",
+		})
+		req, _ := http.NewRequest("PUT", "/api/v1/admin/users/3002", bytes.NewBuffer(payload))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK, got %d. Body: %s", w.Code, w.Body.String())
+		}
+
+		var updated model.User
+		if err := dbConn.First(&updated, targetUser.ID).Error; err != nil {
+			t.Fatalf("load updated user failed: %v", err)
+		}
+		if updated.Nickname != "Bob Updated" || updated.Email != "bob-new@example.com" || updated.IsAdmin {
+			t.Fatalf("unexpected updated fields: %+v", updated)
+		}
+		if !updated.CheckPassword("newsecretpassword") {
+			t.Error("expected password to be updated")
+		}
+		if _, err := oauth.GetCachedUser(ctx, targetUser.ID); err == nil {
+			t.Error("expected user cache to be invalidated after update")
+		}
+		if _, err := oauth.GetCachedToken(ctx, tokenHash); err == nil {
+			t.Error("expected token cache to be invalidated when demoting admin/resetting password")
+		}
+	})
+
+	t.Run("update non-existent user returns 404", func(t *testing.T) {
+		payload, _ := json.Marshal(updateUserRequest{
+			Nickname: "Ghost",
+			Email:    "ghost@example.com",
+			IsAdmin:  false,
+		})
+		req, _ := http.NewRequest("PUT", "/api/v1/admin/users/9999", bytes.NewBuffer(payload))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		if w.Code != http.StatusNotFound {
+			t.Errorf("expected 404 Not Found, got %d", w.Code)
 		}
 	})
 }

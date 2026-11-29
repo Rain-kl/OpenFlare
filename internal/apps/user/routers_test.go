@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -55,7 +56,17 @@ func setupUserTestRouter(t *testing.T) *gin.Engine {
 	api := r.Group("/api/v1")
 	api.POST("/user/register", Register)
 	api.POST("/user/login", Login)
+	api.GET("/user/logout", Logout)
+	api.POST("/user/send-email-code", SendEmailCode)
 	api.GET("/user-info", oauth.LoginRequired(), oauth.UserInfo)
+	api.PUT("/user/profile", oauth.LoginRequired(), UpdateProfile)
+	tokenRouter := api.Group("/user/access-tokens", oauth.LoginRequired(), oauth.DisallowTokenAuth())
+	{
+		tokenRouter.GET("", ListAccessTokens)
+		tokenRouter.POST("", CreateAccessToken)
+		tokenRouter.DELETE("/:id", DeleteAccessToken)
+		tokenRouter.POST("/:id/rotate", RotateAccessToken)
+	}
 	return r
 }
 
@@ -107,31 +118,188 @@ func basicUserInfoFromResponse(t *testing.T, w *httptest.ResponseRecorder) oauth
 	return info
 }
 
-func TestEmailCooldownKeyIncludesScene(t *testing.T) {
-	email := "user@example.com"
+func TestAccessTokenLifecycleAndQuota(t *testing.T) {
+	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
+	defer cleanup()
 
-	loginKey := getEmailCooldownKey("login", email)
-	registerKey := getEmailCooldownKey("register", email)
-	if loginKey == registerKey {
-		t.Errorf("getEmailCooldownKey(%q, %q) = %q, want different key from register scene", "login", email, loginKey)
+	regularUser := model.User{
+		ID:       701,
+		Username: "tokenowner",
+		Email:    "tokenowner@example.com",
+		IsActive: true,
+		IsAdmin:  false,
 	}
-	if want := "email_code:cooldown:login:user@example.com"; loginKey != want {
-		t.Errorf("getEmailCooldownKey(%q, %q) = %q, want %q", "login", email, loginKey, want)
+	if err := regularUser.SetEncryptedPassword("password123"); err != nil {
+		t.Fatalf("set password failed: %v", err)
+	}
+	if err := dbConn.Create(&regularUser).Error; err != nil {
+		t.Fatalf("seed user failed: %v", err)
+	}
+	if err := dbConn.Model(&model.SystemConfig{}).
+		Where("key = ?", model.ConfigKeyMaxAPIKeysPerUser).
+		Update("value", "1").Error; err != nil {
+		t.Fatalf("update max_api_keys_per_user failed: %v", err)
+	}
+	_ = repository.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyMaxAPIKeysPerUser)
+
+	router := setupUserTestRouter(t)
+	loginBody, _ := json.Marshal(loginRequest{Username: regularUser.Username, Password: "password123"})
+	wLogin := performUserRequest(router, http.MethodPost, "/api/v1/user/login", loginBody, nil)
+	if wLogin.Code != http.StatusOK {
+		t.Fatalf("login failed: %d %s", wLogin.Code, wLogin.Body.String())
+	}
+	cookie := sessionCookieFromResponse(t, wLogin)
+
+	// Regular user cannot create admin token.
+	adminTokenBody, _ := json.Marshal(createTokenRequest{Name: "admin-try", IsAdmin: true})
+	wForbidden := performUserRequest(router, http.MethodPost, "/api/v1/user/access-tokens", adminTokenBody, []*http.Cookie{cookie})
+	if wForbidden.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when non-admin requests admin token, got %d", wForbidden.Code)
+	}
+
+	// Create valid user token.
+	createBody, _ := json.Marshal(createTokenRequest{Name: "primary-key", IsAdmin: false})
+	wCreate := performUserRequest(router, http.MethodPost, "/api/v1/user/access-tokens", createBody, []*http.Cookie{cookie})
+	if wCreate.Code != http.StatusOK {
+		t.Fatalf("CreateAccessToken failed: %d %s", wCreate.Code, wCreate.Body.String())
+	}
+
+	var createResp struct {
+		Data tokenResponse `json:"data"`
+	}
+	if err := json.Unmarshal(wCreate.Body.Bytes(), &createResp); err != nil {
+		t.Fatalf("decode create token response: %v", err)
+	}
+	if createResp.Data.Token == "" || createResp.Data.Record.ID == 0 {
+		t.Fatalf("unexpected token response: %+v", createResp.Data)
+	}
+	firstToken := createResp.Data.Token
+	firstID := createResp.Data.Record.ID
+
+	// Second creation exceeds quota=1.
+	createBody2, _ := json.Marshal(createTokenRequest{Name: "extra-key"})
+	wQuota := performUserRequest(router, http.MethodPost, "/api/v1/user/access-tokens", createBody2, []*http.Cookie{cookie})
+	if wQuota.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when quota reached, got %d", wQuota.Code)
+	}
+
+	// Rotate invalidates old cached token and returns a distinct token string.
+	wRotate := performUserRequest(router, http.MethodPost, "/api/v1/user/access-tokens/"+strconv.FormatUint(firstID, 10)+"/rotate", nil, []*http.Cookie{cookie})
+	if wRotate.Code != http.StatusOK {
+		t.Fatalf("RotateAccessToken failed: %d %s", wRotate.Code, wRotate.Body.String())
+	}
+	var rotateResp struct {
+		Data tokenResponse `json:"data"`
+	}
+	if err := json.Unmarshal(wRotate.Body.Bytes(), &rotateResp); err != nil {
+		t.Fatalf("decode rotate response: %v", err)
+	}
+	if rotateResp.Data.Token == "" || rotateResp.Data.Token == firstToken {
+		t.Fatalf("expected newly rotated token, got %q", rotateResp.Data.Token)
+	}
+	if _, err := oauth.GetCachedToken(context.Background(), model.HashToken(firstToken)); err == nil {
+		t.Fatal("expected old token cache entry to be invalidated after rotation")
+	}
+
+	// Invalid ID rejects with 400.
+	wInvalidDel := performUserRequest(router, http.MethodDelete, "/api/v1/user/access-tokens/0", nil, []*http.Cookie{cookie})
+	if wInvalidDel.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for id=0 delete, got %d", wInvalidDel.Code)
+	}
+
+	// Delete removes DB record and invalidates cache.
+	wDel := performUserRequest(router, http.MethodDelete, "/api/v1/user/access-tokens/"+strconv.FormatUint(firstID, 10), nil, []*http.Cookie{cookie})
+	if wDel.Code != http.StatusOK {
+		t.Fatalf("DeleteAccessToken failed: %d %s", wDel.Code, wDel.Body.String())
+	}
+	if _, err := oauth.GetCachedToken(context.Background(), model.HashToken(rotateResp.Data.Token)); err == nil {
+		t.Fatal("expected deleted token cache entry to be invalidated")
 	}
 }
 
-func TestGenerateVerificationCode(t *testing.T) {
-	code, err := generateVerificationCode()
-	if err != nil {
-		t.Fatalf("generateVerificationCode() error = %v, want nil", err)
+func TestUpdateProfileLogoutAndLoginRateLimit(t *testing.T) {
+	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
+	defer cleanup()
+
+	u1 := model.User{ID: 702, Username: "profileu1", Nickname: "U1", Email: "u1@example.com", IsActive: true}
+	u2 := model.User{ID: 703, Username: "profileu2", Nickname: "U2", Email: "u2@example.com", IsActive: true}
+	_ = u1.SetEncryptedPassword("password123")
+	_ = u2.SetEncryptedPassword("password123")
+	if err := dbConn.Create(&u1).Error; err != nil {
+		t.Fatal(err)
 	}
-	if len(code) != 6 {
-		t.Fatalf("generateVerificationCode() length = %d, want 6. Code: %q", len(code), code)
+	if err := dbConn.Create(&u2).Error; err != nil {
+		t.Fatal(err)
 	}
-	for _, r := range code {
-		if r < '0' || r > '9' {
-			t.Fatalf("generateVerificationCode() = %q, want only digits", code)
+
+	router := setupUserTestRouter(t)
+	loginBody, _ := json.Marshal(loginRequest{Username: u1.Username, Password: "password123"})
+	wLogin := performUserRequest(router, http.MethodPost, "/api/v1/user/login", loginBody, nil)
+	if wLogin.Code != http.StatusOK {
+		t.Fatalf("login failed: %d", wLogin.Code)
+	}
+	cookie := sessionCookieFromResponse(t, wLogin)
+
+	// Invalid email format fails.
+	badEmailBody, _ := json.Marshal(updateProfileRequest{Email: "bad-email"})
+	wBadEmail := performUserRequest(router, http.MethodPut, "/api/v1/user/profile", badEmailBody, []*http.Cookie{cookie})
+	if wBadEmail.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on invalid email, got %d", wBadEmail.Code)
+	}
+
+	// Duplicate email fails.
+	dupEmailBody, _ := json.Marshal(updateProfileRequest{Email: "u2@example.com"})
+	wDupEmail := performUserRequest(router, http.MethodPut, "/api/v1/user/profile", dupEmailBody, []*http.Cookie{cookie})
+	if wDupEmail.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on email already bound, got %d", wDupEmail.Code)
+	}
+
+	// Valid profile update invalidates cache and reflects updates.
+	okBody, _ := json.Marshal(updateProfileRequest{Nickname: "Updated U1", Email: "u1-new@example.com", Bio: "hello"})
+	wUpdate := performUserRequest(router, http.MethodPut, "/api/v1/user/profile", okBody, []*http.Cookie{cookie})
+	if wUpdate.Code != http.StatusOK {
+		t.Fatalf("UpdateProfile failed: %d %s", wUpdate.Code, wUpdate.Body.String())
+	}
+	info := basicUserInfoFromResponse(t, wUpdate)
+	if info.Nickname != "Updated U1" || info.Email != "u1-new@example.com" || info.Bio != "hello" {
+		t.Fatalf("unexpected updated user info: %+v", info)
+	}
+
+	// User logout invalidates cache & expires cookie.
+	wLogout := performUserRequest(router, http.MethodGet, "/api/v1/user/logout", nil, []*http.Cookie{cookie})
+	if wLogout.Code != http.StatusOK {
+		t.Fatalf("Logout failed: %d", wLogout.Code)
+	}
+	if _, err := oauth.GetCachedUser(context.Background(), u1.ID); err == nil {
+		t.Fatal("expected cached user invalidated on user logout")
+	}
+
+	// Login rate limit trips after loginFailLimitMax failed attempts.
+	wrongLoginBody, _ := json.Marshal(loginRequest{Username: u1.Username, Password: "wrongpassword"})
+	for range loginFailLimitMax {
+		wFail := performUserRequest(router, http.MethodPost, "/api/v1/user/login", wrongLoginBody, nil)
+		if wFail.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 during bad login attempt, got %d", wFail.Code)
 		}
+	}
+	// Even with correct password, blocked IP must reject.
+	wBlocked := performUserRequest(router, http.MethodPost, "/api/v1/user/login", loginBody, nil)
+	if wBlocked.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when login rate limited, got %d", wBlocked.Code)
+	}
+
+	// SendEmailCode rejects invalid scene, registered emails, and missing SMTP.
+	badSceneBody, _ := json.Marshal(sendEmailCodeRequest{Email: "fresh@example.com", Scene: "reset"})
+	if w := performUserRequest(router, http.MethodPost, "/api/v1/user/send-email-code", badSceneBody, nil); w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid scene, got %d", w.Code)
+	}
+	dupEmailCodeBody, _ := json.Marshal(sendEmailCodeRequest{Email: "u2@example.com", Scene: "register"})
+	if w := performUserRequest(router, http.MethodPost, "/api/v1/user/send-email-code", dupEmailCodeBody, nil); w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for registered email, got %d", w.Code)
+	}
+	freshCodeBody, _ := json.Marshal(sendEmailCodeRequest{Email: "fresh@example.com", Scene: "register"})
+	if w := performUserRequest(router, http.MethodPost, "/api/v1/user/send-email-code", freshCodeBody, nil); w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when SMTP unconfigured, got %d", w.Code)
 	}
 }
 

@@ -8,12 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/Rain-kl/Wavelet/internal/infra/task"
-	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/pkg/mail"
 )
 
@@ -106,48 +103,17 @@ func (h *SendEmailHandler) Execute(ctx context.Context, payload []byte) (*task.T
 
 	task.AppendLog(ctx, "Preparing to send email to: %s, subject: %s", req.To, req.Subject)
 
-	// 从数据库读取最新的 SMTP 系统配置
-	var smtpHost string
-	var smtpPortVal string
-	var smtpUsername string
-	var smtpPassword string
-
-	if sc, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeySMTPHost); err == nil {
-		smtpHost = sc.Value
-	}
-	if sc, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeySMTPPort); err == nil {
-		smtpPortVal = sc.Value
-	}
-	if sc, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeySMTPUsername); err == nil {
-		smtpUsername = sc.Value
-	}
-	if sc, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeySMTPPassword); err == nil {
-		smtpPassword = sc.Value
-	}
-
-	if smtpHost == "" || smtpPortVal == "" || smtpUsername == "" {
+	cfg, ok := loadSMTPConfig(ctx)
+	if !ok {
 		err := errors.New(errSMTPConfigIncomplete)
 		task.AppendLog(ctx, "Send failed: %v", err)
 		return nil, err
 	}
 
-	smtpPort, err := strconv.Atoi(smtpPortVal)
-	if err != nil {
-		smtpPort = 587
-	}
-
-	cfg := mail.Config{
-		Host:     smtpHost,
-		Port:     smtpPort,
-		Username: smtpUsername,
-		Password: smtpPassword,
-	}
-
-	task.AppendLog(ctx, "Connecting to SMTP server: %s:%d, username: %s", smtpHost, smtpPort, smtpUsername)
+	task.AppendLog(ctx, "Connecting to SMTP server: %s:%d, username: %s", cfg.Host, cfg.Port, cfg.Username)
 
 	// 调用 SendMailHTML 执行邮件发送，这里会有 5s 拨号超时和 10s 读写限制
-	err = mail.SendMailHTML(ctx, cfg, req.To, req.Subject, req.Body)
-	if err != nil {
+	if err := mail.SendMailHTML(ctx, cfg, req.To, req.Subject, req.Body); err != nil {
 		task.AppendLog(ctx, "Failed to send email: %v", err)
 		return nil, fmt.Errorf(errSendMailFailed, err)
 	}

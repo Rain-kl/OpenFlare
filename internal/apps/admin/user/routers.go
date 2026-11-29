@@ -5,101 +5,17 @@
 package user
 
 import (
-	"errors"
 	"net/http"
-	"slices"
-	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/oauth"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
-	"github.com/Rain-kl/Wavelet/pkg/logger"
-	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
-
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/gin-gonic/gin"
 )
-
-// minPasswordLength 密码最小长度
-const minPasswordLength = 8
-
-// listUsersRequest 用户列表查询请求
-type listUsersRequest struct {
-	Page     int     `form:"page" binding:"min=1"`
-	PageSize int     `form:"page_size" binding:"min=1,max=100"`
-	UserID   *uint64 `form:"user_id" binding:"omitempty,gt=0"`
-	Username string  `form:"username"`
-	Email    string  `form:"email"`
-}
-
-type user struct {
-	ID          uint64    `json:"id,string"`
-	Username    string    `json:"username"`
-	Nickname    string    `json:"nickname"`
-	Email       string    `json:"email"`
-	AvatarURL   string    `json:"avatar_url"`
-	IsActive    bool      `json:"is_active"`
-	IsAdmin     bool      `json:"is_admin"`
-	Bio         string    `json:"bio"`
-	Phone       string    `json:"phone"`
-	Gender      string    `json:"gender"`
-	Website     string    `json:"website"`
-	Location    string    `json:"location"`
-	LastLoginAt time.Time `json:"last_login_at"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
-}
-
-// listUsersResponse 用户列表响应
-type listUsersResponse struct {
-	Users []user `json:"users"`
-	Total int64  `json:"total"`
-}
 
 func parseUserID(c *gin.Context) (uint64, bool) {
 	return httpx.PositiveUint64Param(c, "id", userNotFound)
-}
-
-func toUser(u model.User) user {
-	return user{
-		ID:          u.ID,
-		Username:    u.Username,
-		Nickname:    u.Nickname,
-		Email:       u.Email,
-		AvatarURL:   u.AvatarURL,
-		IsActive:    u.IsActive,
-		IsAdmin:     u.IsAdmin,
-		Bio:         u.Bio,
-		Phone:       u.Phone,
-		Gender:      u.Gender,
-		Website:     u.Website,
-		Location:    u.Location,
-		LastLoginAt: u.LastLoginAt,
-		CreatedAt:   u.CreatedAt,
-		UpdatedAt:   u.UpdatedAt,
-	}
-}
-
-func abortUserLogicError(c *gin.Context, err error, notFoundMsg string, forbiddenMsgs, badRequestMsgs []string) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		response.AbortNotFound(c, notFoundMsg)
-		return true
-	}
-	msg := err.Error()
-	if slices.Contains(badRequestMsgs, msg) {
-		response.AbortBadRequest(c, msg)
-		return true
-	}
-	if slices.Contains(forbiddenMsgs, msg) {
-		response.AbortForbidden(c, msg)
-		return true
-	}
-	logger.ErrorF(c.Request.Context(), "Admin user error: %v", err)
-	response.AbortInternal(c, "Internal server error")
-	return true
 }
 
 // ListUsers 获取用户列表
@@ -118,26 +34,16 @@ func abortUserLogicError(c *gin.Context, err error, notFoundMsg string, forbidde
 func ListUsers(c *gin.Context) {
 	var req listUsersRequest
 	if err := c.ShouldBindQuery(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+		response.AbortBadRequest(c, invalidUserParams)
 		return
 	}
 
-	total, modelUsers, err := listUsers(c.Request.Context(), req)
+	resp, err := listUsers(c.Request.Context(), req)
 	if err != nil {
-		logger.ErrorF(c.Request.Context(), "List admin users failed: %v", err)
-		response.AbortInternal(c, "Failed to get user list")
+		abortAdminUserError(c, err)
 		return
 	}
-
-	users := make([]user, 0, len(modelUsers))
-	for _, modelUser := range modelUsers {
-		users = append(users, toUser(modelUser))
-	}
-
-	c.JSON(http.StatusOK, response.OK(listUsersResponse{
-		Users: users,
-		Total: total,
-	}))
+	c.JSON(http.StatusOK, response.OK(resp))
 }
 
 // GetUser 获取用户详情
@@ -161,16 +67,11 @@ func GetUser(c *gin.Context) {
 	}
 
 	targetUser, err := getUserDetail(c.Request.Context(), id)
-	if abortUserLogicError(c, err, userNotFound, nil, nil) {
+	if err != nil {
+		abortAdminUserError(c, err)
 		return
 	}
-
-	c.JSON(http.StatusOK, response.OK(toUser(targetUser)))
-}
-
-// updateUserStatusRequest 更新用户状态请求
-type updateUserStatusRequest struct {
-	IsActive bool `json:"is_active"`
+	c.JSON(http.StatusOK, response.OK(targetUser))
 }
 
 // UpdateUserStatus 更新用户状态（启用/禁用）
@@ -192,7 +93,7 @@ type updateUserStatusRequest struct {
 func UpdateUserStatus(c *gin.Context) {
 	var req updateUserStatusRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+		response.AbortBadRequest(c, invalidUserParams)
 		return
 	}
 
@@ -202,13 +103,9 @@ func UpdateUserStatus(c *gin.Context) {
 	}
 
 	if err := updateUserStatus(c.Request.Context(), id, req.IsActive); err != nil {
-		if abortUserLogicError(c, err, userNotFound, []string{cannotDisable}, nil) {
-			return
-		}
-		response.AbortInternal(c, updateUserFailed)
+		abortAdminUserError(c, err)
 		return
 	}
-
 	c.JSON(http.StatusOK, response.OKNil())
 }
 
@@ -234,24 +131,10 @@ func DeleteUser(c *gin.Context) {
 
 	currUser, _ := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
 	if err := deleteUser(c.Request.Context(), currUser.ID, id); err != nil {
-		if abortUserLogicError(c, err, userNotFound, []string{cannotDelete, cannotDeleteSelf}, nil) {
-			return
-		}
-		response.AbortInternal(c, deleteUserFailed)
+		abortAdminUserError(c, err)
 		return
 	}
-
 	c.JSON(http.StatusOK, response.OKNil())
-}
-
-// createUserRequest 创建用户请求
-type createUserRequest struct {
-	Username string `json:"username" binding:"required,min=3,max=64"`
-	Password string `json:"password" binding:"required,min=8,max=64"`
-	Nickname string `json:"nickname" binding:"omitempty,max=64"`
-	Email    string `json:"email" binding:"required,email,max=255"`
-	IsActive bool   `json:"is_active"`
-	IsAdmin  bool   `json:"is_admin"`
 }
 
 // CreateUser 创建用户
@@ -271,24 +154,16 @@ type createUserRequest struct {
 func CreateUser(c *gin.Context) {
 	var req createUserRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+		response.AbortBadRequest(c, invalidUserParams)
 		return
 	}
 
 	newUser, err := createUser(c.Request.Context(), req)
-	if abortUserLogicError(c, err, "", nil, []string{usernameRequired, emailRequired, passwordTooShort, usernameExists, emailExists}) {
+	if err != nil {
+		abortAdminUserError(c, err)
 		return
 	}
-
-	c.JSON(http.StatusOK, response.OK(toUser(newUser)))
-}
-
-// updateUserRequest 更新用户信息请求
-type updateUserRequest struct {
-	Nickname string `json:"nickname" binding:"max=64"`
-	Email    string `json:"email" binding:"required,email,max=255"`
-	IsAdmin  bool   `json:"is_admin"`
-	Password string `json:"password" binding:"omitempty,min=8,max=64"`
+	c.JSON(http.StatusOK, response.OK(newUser))
 }
 
 // UpdateUser 更新用户信息
@@ -310,7 +185,7 @@ type updateUserRequest struct {
 func UpdateUser(c *gin.Context) {
 	var req updateUserRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+		response.AbortBadRequest(c, invalidUserParams)
 		return
 	}
 
@@ -320,21 +195,15 @@ func UpdateUser(c *gin.Context) {
 	}
 
 	currUser, _ := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
-	err := updateUser(c.Request.Context(), currUser.ID, updateUserParam{
+	if err := updateUser(c.Request.Context(), currUser.ID, updateUserParam{
 		ID:       id,
 		Nickname: req.Nickname,
 		Email:    req.Email,
 		IsAdmin:  req.IsAdmin,
 		Password: req.Password,
-	})
-
-	if err != nil {
-		if abortUserLogicError(c, err, userNotFound, []string{cannotRevokeSelfAdmin}, []string{emailRequired, emailExists, passwordTooShort}) {
-			return
-		}
-		response.AbortInternal(c, updateUserInfoFailed)
+	}); err != nil {
+		abortAdminUserError(c, err)
 		return
 	}
-
 	c.JSON(http.StatusOK, response.OKNil())
 }
