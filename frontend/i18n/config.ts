@@ -12,16 +12,13 @@ export function isAppLocale(
   return value === 'zh-CN' || value === 'en' || value === 'ru';
 }
 
-/** Normalize BCP 47 / browser tags into a supported app locale. */
-export function normalizeLocale(input?: string | null): AppLocale {
-  if (!input) return defaultLocale;
+/** Match a BCP 47 / browser tag to a supported locale, or return null if unsupported. */
+export function matchSupportedLocale(input?: string | null): AppLocale | null {
+  if (!input) return null;
   const tag = input.trim().replaceAll('_', '-');
-  if (!tag) return defaultLocale;
+  if (!tag) return null;
 
   const lower = tag.toLowerCase();
-  if (lower === 'zh-cn' || lower.startsWith('zh-hans') || lower === 'zh') {
-    return 'zh-CN';
-  }
   if (lower.startsWith('zh')) {
     // zh-TW / zh-Hant etc. map to zh-CN until a dedicated locale exists
     return 'zh-CN';
@@ -32,7 +29,12 @@ export function normalizeLocale(input?: string | null): AppLocale {
   if (lower === 'ru' || lower.startsWith('ru-')) {
     return 'ru';
   }
-  return defaultLocale;
+  return null;
+}
+
+/** Normalize BCP 47 / browser tags into a supported app locale. */
+export function normalizeLocale(input?: string | null): AppLocale {
+  return matchSupportedLocale(input) ?? defaultLocale;
 }
 
 /** Pick the best locale from an Accept-Language style list. */
@@ -53,16 +55,9 @@ export function pickLocaleFromAcceptLanguage(
     .sort((a, b) => b.q - a.q);
 
   for (const candidate of candidates) {
-    const normalized = normalizeLocale(candidate.tag);
-    // Only accept if the raw tag roughly matches a supported family
-    const lower = candidate.tag.toLowerCase();
-    if (
-      lower.startsWith('zh') ||
-      lower.startsWith('en') ||
-      lower === 'ru' ||
-      lower.startsWith('ru-')
-    ) {
-      return normalized;
+    const matched = matchSupportedLocale(candidate.tag);
+    if (matched) {
+      return matched;
     }
   }
 

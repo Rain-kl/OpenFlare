@@ -4,6 +4,7 @@ import {
   defaultLocale,
   isAppLocale,
   localeCookieName,
+  matchSupportedLocale,
   normalizeLocale,
   type AppLocale,
 } from './config';
@@ -38,14 +39,9 @@ export function detectBrowserLocale(): AppLocale {
       ? navigator.languages
       : [navigator.language];
   for (const lang of languages) {
-    const lower = (lang ?? '').toLowerCase();
-    if (
-      lower.startsWith('zh') ||
-      lower.startsWith('en') ||
-      lower === 'ru' ||
-      lower.startsWith('ru-')
-    ) {
-      return normalizeLocale(lang);
+    const matched = matchSupportedLocale(lang);
+    if (matched) {
+      return matched;
     }
   }
   return defaultLocale;

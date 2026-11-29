@@ -185,6 +185,31 @@
 
 涉及路径：`frontend/i18n`、`frontend/messages`、`frontend/proxy.ts`、`frontend/scripts/check-i18n-keys.mjs`、`frontend/scripts/check-runtime-language.mjs`、`frontend/scripts/merge-i18n-fragments.mjs`、`frontend/scripts/message-contract.mjs`
 
+### 发现的问题
+
+1. **语言匹配规则重复（Change Coupling）**
+   - `i18n/config.ts`（`pickLocaleFromAcceptLanguage`）与 `i18n/client.ts`（`detectBrowserLocale`）重复实现受支持语言族前缀匹配（`zh`/`en`/`ru`）与归一化逻辑。
+2. **模块导入期副作用与上游残留路径 (`frontend/proxy.ts`)**
+   - `proxy.ts` 在模块顶层直接执行 `setInterval(...)` 清理 `rateLimitStore`，导致任何导入该模块的测试都必须手动 `vi.useFakeTimers()` + `vi.clearAllTimers()` 防止定时器泄漏。
+   - `EXCLUDED_PREFIXES` 残留上游支付路由前缀 `'/epay/'`、`'/lpay/'`。
+3. **文案字面量耦合测试 (`i18n/proxy.test.ts`)**
+   - `proxy.test.ts` 直接硬编码完整的中英俄提示文案字符串，文案微调即导致测试误报失败；同时强依赖假定时器规避顶层 `setInterval`。
+
+### 修复与治理措施
+
+1. **统一语言族匹配逻辑 (`i18n/config.ts`、`i18n/client.ts`)**
+   - 在 [config.ts](file:///root/Code/OpenFlare/frontend/i18n/config.ts) 抽取 `matchSupportedLocale`，由 `normalizeLocale`、`pickLocaleFromAcceptLanguage` 与 [client.ts](file:///root/Code/OpenFlare/frontend/i18n/client.ts) 的 `detectBrowserLocale` 共享，消除两处重复的前缀判断与分支逻辑。
+2. **清除模块导入期定时器副作用 (`frontend/proxy.ts`)**
+   - 移除 [proxy.ts](file:///root/Code/OpenFlare/frontend/proxy.ts) 顶层的 `setInterval`，改为在 `checkRateLimit` 写入路径中按阈值惰性清理过期限流记录（`pruneExpiredRateLimits`）；同步清理 `EXCLUDED_PREFIXES` 中的上游残留支付路由 `/epay/`、`/lpay/`。
+3. **消除测试对具体提示文案的脆弱耦合 (`i18n/proxy.test.ts`)**
+   - 将 [proxy.test.ts](file:///root/Code/OpenFlare/frontend/i18n/proxy.test.ts) 改为通过 `getRuntimeTranslator(expectedLocale)` 验证语言协商结果与 429 响应结构，同时移除不再需要的全局 fake timer 变通代码。
+
+### 验证结果
+
+- `pnpm check:i18n`：通过（6240 keys, 3 locales）。
+- `pnpm vitest run i18n/ components/providers/intl-provider.test.tsx`：8 个测试文件、39 个测试用例全部通过。
+- `pnpm exec tsc --noEmit` 与受影响文件 `eslint` / `biome format` 检查通过。
+
 ## F06 API 客户端与基础 Service 架构 (`api-client-and-services`)
 
 涉及路径：`frontend/lib/services/core`、`frontend/lib/services/index.ts`、`frontend/lib/services/config`、`frontend/lib/services/openflare/base.service.ts`、`frontend/lib/services/openflare/index.ts`、`frontend/lib/services/openflare/types.ts`、`frontend/lib/services/openflare/option.service.ts`、`frontend/lib/services/openflare/status.service.ts`
