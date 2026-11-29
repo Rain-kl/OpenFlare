@@ -8,6 +8,8 @@
 
 执行位置可由管理员指定，或按 CPU 基准、核心数、资源额度和运行时条件匹配。内网执行节点通过现有反向隧道主动出站接入。 [异构调度与内网节点设计](./edge-compute-placement-design.md)
 
+实现选型和原型验收见 [边缘计算与产物分发实现评审](./edge-implementation-review.md)。
+
 | 决策 | 选型 |
 | --- | --- |
 | 原生函数运行时 | Wasmtime + WASI 0.2 HTTP Component Model。首期采用标准 `wasi:http/proxy` 世界，固定受支持的接口版本和导入清单。 |
@@ -29,6 +31,8 @@
 首期以 Rust 作为 Component 示例语言。项目的 Go 控制面继续使用标准 Go。函数侧的 TinyGo 接入以导出的 HTTP 世界和依赖实测为准，标准 Go 的 `GOOS=wasip1` 产物无法直接作为所选的 HTTP Component 上传。JS 转 Component 可单独评估，Cloudflare 代码迁移以 `workerd` 验证结果为准。 [Rust `wasm32-wasip2`](https://doc.rust-lang.org/rustc/platform-support/wasm32-wasip2.html) · [Go WASI](https://go.dev/wiki/WebAssembly#wasi-gooswasip1-port) · [TinyGo WASI](https://tinygo.org/docs/guides/webassembly/wasi/) · [ComponentizeJS](https://github.com/bytecodealliance/ComponentizeJS)
 
 Cloudflare 兼容验收以实际脚本为样本。先验证只依赖 `Request`、`Response` 和基础 `fetch` 的 HTTP Worker，再列出每个应用的 `compatibility_date`、Node API 和服务绑定依赖。KV、D1、R2、Durable Objects、Cron 等需要各自的语义和运行条件，首期契约从 HTTP 开始。
+
+独立执行器直接复用 Wasmtime 的 Component API、`wasmtime-wasi` 和 `wasmtime-wasi-http` 的 P2 宿主实现。锁定同一受支持 Wasmtime 发行线的补丁版本、构建特性和 WIT 版本。CI 可用 `wasm-tools validate` 和 `wasm-tools component wit` 检查结构与导入导出，部署就绪还需通过执行器实际链接和调用探测。默认 `openflare-edge` 的构建矩阵继续验证 Wasmtime 未进入依赖树。 [Wasmtime P2 宿主](https://docs.wasmtime.dev/api/wasmtime_wasi_http/p2/index.html) · [wasm-tools](https://github.com/bytecodealliance/wasm-tools#included-tools)
 
 ## 组件职责与请求路径
 
@@ -54,7 +58,9 @@ flowchart LR
 
 现有 `edge/src/policy/service_worker.rs` 提供浏览器 `/sw.js` 安装分支。计算路由应在现有防护链中增加请求分派点。首期按站点、路径前缀和 HTTP 方法绑定，在站点认证、WAF、PoW、连接与请求限流、基础认证之后执行。函数路径统一应用这些防护，保留内置路径，拒绝与既有 Pages API 路由产生歧义的绑定。首期以有大小上限的 HTTP 请求和响应作为验收范围，确保 WAF 已读入的请求体能完整交给执行器。函数响应默认不进入共享边缘缓存。 [现有请求处理](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/edge/src/proxy/request.rs) · [浏览器 Service Worker](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/edge/src/policy/service_worker.rs) · [Pages 架构](./pages-design.md)
 
-客户端只访问站点域名。Edge 使用连接池访问管理员配置的私网执行端点，清理客户端提供的内部调用标头，默认过滤网关认证凭据，再传入选定版本、剩余期限及请求 ID。执行器校验独立的调用凭据及其获准调用的版本；调用凭据与节点注册、产物下载的凭据分开。无可用执行器、未就绪或队列满返回 `503`，执行超时返回 `504`，宿主调用失败或函数异常返回 `502`。函数正常生成的状态码原样返回。请求一旦提交执行，Edge 不自动重试或转发给原站，避免重复处理有副作用的请求。原有反代及 Pages 请求沿用原路径。
+客户端只访问站点域名。Edge 使用独立的调用连接池，清理客户端提供的内部调用标头，再传入已固定的部署 ID、剩余期限及调用 ID。执行器校验调用方、部署和期限，调用凭据与注册和下载权限分开。入口、Relay 和执行器按实际读取的字节执行请求与响应上限，并限制并发缓冲总量。无可用执行器、未就绪或队列满返回 `503`，超时返回 `504`，宿主调用失败或函数异常返回 `502`。函数正常生成的状态码原样返回。
+
+**计算调用单独关闭自动重试和重定向。** Edge 可复用已锁定的 `reqwest`，使用 `retry::never()` 和 `redirect::Policy::none()`。切备只接受可证明没有发出执行数据，或执行器在进入队列前针对本次调用明确返回未执行的结果。普通 `5xx`、断链或响应超时可能发生在执行之后，后续只报告失败与调用 ID。现有 Relay Gateway 按 `tunnel_id` 应用相同的重试边界，禁用可重放执行请求的传输选项。传输期限覆盖连接、排队、读取和结果返回。 [reqwest 重试设置](https://docs.rs/reqwest/0.12.28/reqwest/struct.ClientBuilder.html#method.retry) · [禁用重试](https://docs.rs/reqwest/0.12.28/reqwest/retry/fn.never.html) · [HTTP 重试语义](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2)
 
 ## OpenFlare 函数部署包
 
@@ -76,7 +82,7 @@ flowchart LR
 
 构建在开发机或现有 CI 完成。Server 在接收阶段校验归档边界、唯一文件名、压缩与解压大小、摘要和运行时字段，使用文件平台 `upload.Ingest` 的 `PolicyDedupNewRecord` 持久化，创建保存 `upload_id` 的不可变候选部署。执行器在预加载阶段验证 Component 世界、导入和调用限制。Pages 的归档校验与授权下载是复用起点，函数有独立的包上限和部署记录。首期计算节点保存校验后的入口及必要元数据，及时清理上传 ZIP 的本地副本。 [Pages 摄取实现](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/internal/apps/openflare/pages/helpers.go) · [归档检查](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/internal/openflare/pagesarchive/inspect.go)
 
-原始 Wasm 是主产物。首期可在指定执行节点的发布准备阶段限量编译并验证，调用时直接复用已编译 Component。若编译成本或执行器尺寸达不到部署目标，再改为平台受信构建端生成 AOT 副产物。`.cwasm` 必须由平台生成和签发，绑定原始 Wasm 摘要、目标架构及 CPU 基线、Wasmtime 版本和引擎配置。执行端预先校验这些信息，用户上传物只走正常的 Wasm 验证。AOT 的原生代码映射仍须在执行器实际的系统沙箱中验证。 [Wasmtime 预编译](https://docs.wasmtime.dev/examples-pre-compiling-wasm.html) · [Component 反序列化安全约束](https://docs.wasmtime.dev/api/wasmtime/component/struct.Component.html#method.deserialize)
+原始 Wasm 是主产物。指定执行节点在发布准备阶段限量编译和验证，调用时复用已编译 Component。若实测需要 AOT，平台受信构建端生成并签发 `.cwasm`，绑定原始 Wasm 摘要、AOT 文件摘要、目标架构与 CPU 特征、Wasmtime 版本及引擎配置。加载端在调用反序列化前检查来源和兼容性。内容摘要提供完整性，构建来源通过受信签名验证。用户上传物只走 Wasm 验证路径。AOT 的原生代码映射仍须在实际服务沙箱和目标 Linux 制品下验证。 [Wasmtime 预编译](https://docs.wasmtime.dev/examples-pre-compiling-wasm.html) · [Component 反序列化安全约束](https://docs.wasmtime.dev/api/wasmtime/component/struct.Component.html#method.deserialize)
 
 ## 配置同步与发布
 
@@ -101,9 +107,11 @@ flowchart LR
 
 执行器使用独立的 systemd 服务或容器、服务身份和 cgroup，明确限制 `MemoryMax`、CPU、进程数及磁盘预算。现有 `openflare-edge` 的 `MemoryDenyWriteExecute=true`、Agent 凭据、TLS 私钥和状态目录留在代理服务边界内。执行器用独立目录读取已验证的产物。受信任的团队代码先试点；开放不可信代码上传前，独立验收进程级隔离、网络策略和宿主资源保护，`workerd` 按上游要求使用适合的安全沙箱。 [现有 Edge 安装服务](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/scripts/install-openflare-edge.sh) · [systemd 执行环境](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html) · [workerd 隔离说明](https://github.com/cloudflare/workerd#warning-workerd-is-not-a-hardened-sandbox)
 
-一个执行器复用 Wasmtime Engine 和已编译组件，请求独立创建 Store 和实例。用独立执行队列做准入，按节点和函数设并发与等待上限。以 Store 限制线性内存和实例资源，用 epoch 中断约束持续运行的 Wasm，用全调用 deadline 同时约束宿主 I/O，外层 cgroup 约束进程总量。内存预算按照运行时基础开销、实例并发、编译缓存和缓冲合计，磁盘预算涵盖活跃版本、回滚版本和临时导入空间。磁盘不足时拒收候选版本，保留活跃版本。热路径只读取已加载产物。 [Wasmtime Store 限制](https://docs.wasmtime.dev/api/wasmtime/struct.StoreLimitsBuilder.html) · [中断与宿主调用](https://docs.wasmtime.dev/api/wasmtime/struct.Config.html#interaction-with-blocking-host-calls)
+一个执行器复用 Wasmtime Engine 和已编译组件，请求独立创建 Store 和实例。复用 Tokio 的有界队列、信号量及取消机制，按节点和函数设并发与等待上限。以 `StoreLimits` 限制实例资源，以 epoch 中断持续运行的 Wasm。前者的线性内存限制按单个线性内存计算，进程峰值还要涵盖多个内存、宿主分配、编译和 I/O 缓冲。执行器服务的 cgroup 提供进程总量边界。后台编译与前台调用使用各自的准入额度。 [Wasmtime Store 限制](https://docs.wasmtime.dev/api/wasmtime/struct.StoreLimitsBuilder.html) · [Tokio 信号量](https://docs.rs/tokio/latest/tokio/sync/struct.Semaphore.html)
 
-首期默认关闭函数出站、宿主文件系统映射和进程环境继承。标准 HTTP 世界需要的出站接口由宿主返回拒绝，不授予网络能力。按实际函数需求提供管理员授权的上游绑定，运行时对目标、重定向和连接地址执行同一授权，入口节点的认证 Cookie、Agent token 与调用认证材料不交给函数。后续引入函数密钥时，按部署授权绑定并避免写入部署归档、同步快照或日志。日志记录请求 ID、部署、执行位置、时间、退出原因和资源使用，沿用现有指标和运行日志通道。 [OpenFlare Edge 安全模型](./pingora-edge-design.md) · [边缘可观测性](./observability-design.md) · [WASI HTTP 世界](https://github.com/WebAssembly/wasi-http/blob/main/proxy.md)
+宿主 I/O 使用可取消的异步实现，调用、发送及收取结果共用期限。epoch 和 fuel 约束 Wasm 执行，宿主调用需要独立的超时和取消。Fuel 计的是引擎执行单位，部署界面将其与实测 CPU 时间区分。磁盘预算涵盖活跃版本、回滚版本和临时导入空间，磁盘不足时保留活跃版本并拒收新候选。热路径只读取已加载产物。 [中断与宿主调用](https://docs.wasmtime.dev/api/wasmtime/struct.Config.html#interaction-with-blocking-host-calls)
+
+首期默认关闭函数出站、宿主文件系统映射和进程环境继承。出站接口采用显式拒绝的宿主实现，拒绝未经批准的导入，处理器只拿到业务需要的请求数据。若开放管理员授权的上游绑定，通过 Wasmtime 的 HTTP 宿主挂钩检查目标、重定向和连接地址。入口认证 Cookie、Agent token 与调用认证材料留在宿主侧。函数密钥明文只在获准的执行器注入，发布描述与快照保存引用，日志仅保留脱敏元数据。日志记录调用 ID、部署、执行位置、时间、退出原因和资源使用，沿用现有指标和运行日志通道。 [WASI HTTP 宿主挂钩](https://docs.wasmtime.dev/api/wasmtime_wasi_http/trait.WasiHttpHooks.html) · [OpenFlare Edge 安全模型](./pingora-edge-design.md) · [边缘可观测性](./observability-design.md) · [WASI HTTP 世界](https://github.com/WebAssembly/wasi-http/blob/main/proxy.md)
 
 ## 交付顺序与验收
 
@@ -112,6 +120,6 @@ flowchart LR
 | 0. 运行时验证 | 在现有 Rust 工具链验证一个 Rust HTTP Component，采用独立进程和实际 systemd 或容器配置。另选一个真实 JS Worker 测 `workerd` 兼容性，为是否优先迁移 JS 提供依据。 | 记录两种 Linux 架构的执行器与安装包大小、空闲和负载 RSS、内存峰值、冷编译与热调用延迟、临时及稳定磁盘占用。保留原始 Edge 基线。 |
 | 1. HTTP 远程执行 | 一个发布链路、一种本地可构建的 Wasm 产物、函数路由、按版本调用、回滚和状态可见。 | 512 MiB 级节点验证代理制品依赖、无函数产物写入、无执行器进程及同负载下的代理延迟。对比直连执行器与经 Edge 转发的 p50/p95/p99，并测队列满、超时、执行器退出时普通路由的延迟、错误率和可用性。 |
 | 2. 区域或同机部署 | 多个指定节点，同一版本就绪后切换，视数据决定是否启用同机和 AOT。 | 在目标真实节点比较跨节点往返与同机开销。验证控制面断链、发布失败、更新并发、磁盘不足和回滚期间的版本一致性，资源不足的节点保持纯转发。 |
-| 3. 云函数触发与兼容 | HTTP 发布稳定后，通过现有 Asynq 和 `internal/platform/bootstrap` 接定时和异步触发，再按业务需求接 `workerd` 或 OCI。 | 异步事件固化目标版本和触发 ID，沿用有界重试和幂等键，测试重复投递、运行超时和待重试版本保留。应用侧验证真实脚本或镜像的运行契约。 |
+| 3. 云函数触发与兼容 | HTTP 发布稳定后，通过现有 Asynq 和 `internal/platform/bootstrap` 接定时和异步触发，再按业务需求接 `workerd` 或 OCI。 | 异步事件固化目标版本和业务调用 ID，按至少一次投递设计。队列去重用于降低重复调度，执行状态和结果按业务 ID 幂等更新。会写外部系统的任务必须提供幂等语义才能自动重试不明确的执行结果。 [Asynq 保证](https://github.com/hibiken/asynq) · [队列去重](https://github.com/hibiken/asynq/wiki/Unique-Tasks) |
 
 第一轮资源设置可从每个执行器同时运行 2 个请求、单请求线性内存 16 MiB、请求及响应各 1 MiB、包体 8 MiB 起测。按样例和业务调整，线性内存包括于进程总预算。512 MiB 级节点的主要验收条件是无 Wasmtime/V8 依赖增量、无函数包落盘、无执行进程，以及与代理基线比较的实测结果。吞吐、内存和延迟门槛在第 0 阶段用现网代表机型、实际 WAF 和 TLS 配置、相同负载测出后确认。
