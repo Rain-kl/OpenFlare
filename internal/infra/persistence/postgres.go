@@ -39,6 +39,17 @@ func init() {
 	initPostgres()
 }
 
+func newGORMConfig() *gorm.Config {
+	return &gorm.Config{
+		DisableForeignKeyConstraintWhenMigrating: true,
+		Logger: &gormZapLogger{
+			logLevel:                  parseLogLevel(config.Config.Database.LogLevel),
+			slowThreshold:             config.Config.Database.SlowThreshold,
+			ignoreRecordNotFoundError: config.Config.App.IsProduction(),
+		},
+	}
+}
+
 // initSQLite 初始化 SQLite 数据库（PostgreSQL 禁用时的后备方案）
 func initSQLite() {
 	sqlitePath := config.Config.Database.SQLitePath
@@ -47,14 +58,7 @@ func initSQLite() {
 	}
 
 	var err error
-	db, err = gorm.Open(sqlite.Open(sqlitePath), &gorm.Config{
-		DisableForeignKeyConstraintWhenMigrating: true,
-		Logger: &gormZapLogger{
-			logLevel:                  parseLogLevel(config.Config.Database.LogLevel),
-			slowThreshold:             config.Config.Database.SlowThreshold,
-			ignoreRecordNotFoundError: config.Config.App.IsProduction(),
-		},
-	})
+	db, err = gorm.Open(sqlite.Open(sqlitePath), newGORMConfig())
 	if err != nil {
 		log.Fatalf("[SQLite] init connection failed: %v\n", err)
 	}
@@ -101,14 +105,7 @@ func initPostgres() {
 		PreferSimpleProtocol: dbConfig.PreferSimpleProtocol,
 	}
 
-	db, err = gorm.Open(postgres.New(pgConfig), &gorm.Config{
-		DisableForeignKeyConstraintWhenMigrating: true,
-		Logger: &gormZapLogger{
-			logLevel:                  parseLogLevel(config.Config.Database.LogLevel),
-			slowThreshold:             config.Config.Database.SlowThreshold,
-			ignoreRecordNotFoundError: config.Config.App.IsProduction(),
-		},
-	})
+	db, err = gorm.Open(postgres.New(pgConfig), newGORMConfig())
 	if err != nil {
 		log.Fatalf("[PostgreSQL] init connection failed: %v\n", err)
 	}

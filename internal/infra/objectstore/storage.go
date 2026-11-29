@@ -5,11 +5,9 @@ package objectstore
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"sync"
 	"time"
 
@@ -24,6 +22,7 @@ const (
 	defaultContentType = "application/octet-stream"
 	storageDirPerm     = 0o750
 	storageFilePerm    = 0o600
+	configCacheTTL     = 5 * time.Second
 )
 
 // Object describes a readable stored object.
@@ -100,6 +99,15 @@ func startPubSubListener() {
 	})
 }
 
+func cachedConfigJSON() (string, bool) {
+	cacheMutex.RLock()
+	defer cacheMutex.RUnlock()
+	if time.Since(lastChecked) < configCacheTTL && activeConfigJSON != "" {
+		return activeConfigJSON, true
+	}
+	return "", false
+}
+
 // Active returns the configured active driver and backend, using an in-memory cache with 5s TTL.
 func Active(ctx context.Context) (Driver, Backend, error) {
 	if IsEnabledFunc() && mockBackend != nil {
@@ -109,8 +117,7 @@ func Active(ctx context.Context) (Driver, Backend, error) {
 	pubSubOnce.Do(startPubSubListener)
 
 	cacheMutex.RLock()
-	isCacheValid := time.Since(lastChecked) < 5*time.Second && activeBackend != nil
-	if isCacheValid {
+	if time.Since(lastChecked) < configCacheTTL && activeBackend != nil {
 		d, b := activeDriver, activeBackend
 		cacheMutex.RUnlock()
 		return d, b, nil
@@ -121,7 +128,7 @@ func Active(ctx context.Context) (Driver, Backend, error) {
 	defer cacheMutex.Unlock()
 
 	// Double-check under write lock
-	if time.Since(lastChecked) < 5*time.Second && activeBackend != nil {
+	if time.Since(lastChecked) < configCacheTTL && activeBackend != nil {
 		return activeDriver, activeBackend, nil
 	}
 
@@ -137,11 +144,9 @@ func Active(ctx context.Context) (Driver, Backend, error) {
 		return activeDriver, activeBackend, nil
 	}
 
-	cfg := DefaultConfig()
-	if strings.TrimSpace(sc.Value) != "" {
-		if err := json.Unmarshal([]byte(sc.Value), &cfg); err != nil {
-			return "", nil, fmt.Errorf("parse storage config: %w", err)
-		}
+	cfg, err := parseConfigJSON(sc.Value)
+	if err != nil {
+		return "", nil, fmt.Errorf("parse storage config: %w", err)
 	}
 
 	backend, err := NewBackend(ctx, cfg, cfg.Driver)

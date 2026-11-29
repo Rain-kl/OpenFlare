@@ -27,7 +27,7 @@ func TestStorageCache(t *testing.T) {
 	// 2. Set up cache manually
 	expectedConfig := Config{
 		Driver: DriverLocal,
-		Local:  LocalConfig{Root: "/tmp/wavelet-test"},
+		Local:  LocalConfig{Root: t.TempDir()},
 	}
 	cfgJSON, err := json.Marshal(expectedConfig)
 	if err != nil {
@@ -123,21 +123,17 @@ func TestStorageCachePubSub(t *testing.T) {
 
 	_, _, _ = Active(ctx) // This calls startPubSubListener()
 
-	// Allow some time for subscriber connection
-	time.Sleep(100 * time.Millisecond)
-
-	// 5. Publish cache invalidation
-	PublishCacheInvalidation(ctx)
-
-	// Allow message propagation
-	time.Sleep(100 * time.Millisecond)
-
-	// 6. Verify cache was cleared
-	cacheMutex.RLock()
-	configJSON := activeConfigJSON
-	cacheMutex.RUnlock()
-
-	if configJSON != "" {
-		t.Error("Memory cache was not cleared after Redis Pub/Sub broadcast")
+	// Wait until subscriber is registered in miniredis, then publish invalidation.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		PublishCacheInvalidation(ctx)
+		cacheMutex.RLock()
+		cleared := activeConfigJSON == ""
+		cacheMutex.RUnlock()
+		if cleared {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
+	t.Error("Memory cache was not cleared after Redis Pub/Sub broadcast")
 }

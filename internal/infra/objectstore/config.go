@@ -10,9 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"gorm.io/gorm"
@@ -87,43 +85,41 @@ func DefaultConfig() Config {
 	}
 }
 
+func parseConfigJSON(raw string) (Config, error) {
+	cfg := DefaultConfig()
+	if strings.TrimSpace(raw) == "" {
+		return cfg, nil
+	}
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
 // LoadConfig loads the active storage configuration.
 func LoadConfig(ctx context.Context) (Config, error) {
 	pubSubOnce.Do(startPubSubListener)
 
-	cacheMutex.RLock()
-	isCacheValid := time.Since(lastChecked) < 5*time.Second && activeConfigJSON != ""
-	configJSON := activeConfigJSON
-	cacheMutex.RUnlock()
-
-	if isCacheValid {
-		cfg := DefaultConfig()
-		if strings.TrimSpace(configJSON) != "" {
-			if err := json.Unmarshal([]byte(configJSON), &cfg); err != nil {
-				return Config{}, fmt.Errorf("parse storage config from cache: %w", err)
-			}
+	if configJSON, ok := cachedConfigJSON(); ok {
+		cfg, err := parseConfigJSON(configJSON)
+		if err != nil {
+			return Config{}, fmt.Errorf("parse storage config from cache: %w", err)
 		}
 		return cfg, nil
 	}
 
-	return loadConfigByKey(ctx, model.ConfigKeyStorageConfig, DefaultConfig())
-}
-
-func loadConfigByKey(ctx context.Context, key string, fallback Config) (Config, error) {
-	sc, err := repository.GetSystemConfigByKey(ctx, key)
+	sc, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyStorageConfig)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return fallback, nil
+			return DefaultConfig(), nil
 		}
 		return Config{}, err
 	}
-	if strings.TrimSpace(sc.Value) == "" {
-		return fallback, nil
+	cfg, err := parseConfigJSON(sc.Value)
+	if err != nil {
+		return Config{}, fmt.Errorf("parse %s: %w", model.ConfigKeyStorageConfig, err)
 	}
-	if err := json.Unmarshal([]byte(sc.Value), &fallback); err != nil {
-		return Config{}, fmt.Errorf("parse %s: %w", key, err)
-	}
-	return fallback, nil
+	return cfg, nil
 }
 
 // ValidateConfig validates the selected backend configuration.
@@ -178,38 +174,21 @@ func validateObjectConfig(cfg ObjectConfig, endpointRequired bool) error {
 
 // SaveActiveConfig persists the active storage configuration.
 func SaveActiveConfig(ctx context.Context, cfg Config) error {
-	return saveSystemConfig(ctx, model.ConfigKeyStorageConfig, cfg, "File storage backend and connection configuration (JSON)")
-}
-
-func saveSystemConfig(ctx context.Context, key string, value any, description string) error {
-	err := db.DB(ctx).Transaction(func(tx *gorm.DB) error {
-		return upsertSystemConfig(ctx, tx, key, value, description)
-	})
-	if err == nil && key == model.ConfigKeyStorageConfig {
-		ResetCache()
-		PublishCacheInvalidation(ctx)
-	}
-	return err
-}
-
-func upsertSystemConfig(ctx context.Context, tx *gorm.DB, key string, value any, description string) error {
-	data, err := json.Marshal(value)
+	data, err := json.Marshal(cfg)
 	if err != nil {
-		return fmt.Errorf("marshal %s: %w", key, err)
+		return fmt.Errorf("marshal %s: %w", model.ConfigKeyStorageConfig, err)
 	}
-	sc := model.SystemConfig{
-		Key:         key,
-		Value:       string(data),
-		Type:        "system",
-		Visibility:  model.ConfigVisibilityHidden,
-		Description: description,
-	}
-	if err := tx.Where("key = ?", key).
-		Assign(map[string]any{"value": sc.Value, "description": description, "visibility": model.ConfigVisibilityHidden}).
-		FirstOrCreate(&sc).Error; err != nil {
+	if err := repository.SaveOrUpdateSystemConfigWithDescription(
+		ctx,
+		model.ConfigKeyStorageConfig,
+		string(data),
+		"File storage backend and connection configuration (JSON)",
+	); err != nil {
 		return err
 	}
-	return repository.InvalidateSystemConfigCache(ctx, key)
+	ResetCache()
+	PublishCacheInvalidation(ctx)
+	return nil
 }
 
 // MergeMaskedSecrets restores unchanged secrets from the current configuration.

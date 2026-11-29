@@ -64,15 +64,21 @@ func UpdateSystemConfigFieldsTx(tx *gorm.DB, config *model.SystemConfig, updates
 
 // SaveOrUpdateSystemConfig creates or updates a system config row and invalidates cache.
 func SaveOrUpdateSystemConfig(ctx context.Context, key, value string) error {
-	return saveOrUpdateSystemConfig(ctx, key, value, configTypeSystem)
+	return saveOrUpdateSystemConfig(ctx, key, value, configTypeSystem, "")
+}
+
+// SaveOrUpdateSystemConfigWithDescription creates or updates a system config row with a description
+// and invalidates its cache entry.
+func SaveOrUpdateSystemConfigWithDescription(ctx context.Context, key, value, description string) error {
+	return saveOrUpdateSystemConfig(ctx, key, value, configTypeSystem, description)
 }
 
 // SaveOrUpdateBusinessSystemConfig creates or updates a business config row and invalidates cache.
 func SaveOrUpdateBusinessSystemConfig(ctx context.Context, key, value string) error {
-	return saveOrUpdateSystemConfig(ctx, key, value, configTypeBusiness)
+	return saveOrUpdateSystemConfig(ctx, key, value, configTypeBusiness, "")
 }
 
-func saveOrUpdateSystemConfig(ctx context.Context, key, value, configType string) error {
+func saveOrUpdateSystemConfig(ctx context.Context, key, value, configType, description string) error {
 	var sc model.SystemConfig
 	err := db.DB(ctx).Where("key = ?", key).First(&sc).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -81,16 +87,20 @@ func saveOrUpdateSystemConfig(ctx context.Context, key, value, configType string
 
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		sc = model.SystemConfig{
-			Key:        key,
-			Value:      value,
-			Type:       configType,
-			Visibility: model.ConfigVisibilityHidden,
+			Key:         key,
+			Value:       value,
+			Type:        configType,
+			Visibility:  model.ConfigVisibilityHidden,
+			Description: description,
 		}
 		if err := db.DB(ctx).Create(&sc).Error; err != nil {
 			return err
 		}
 	} else {
 		sc.Value = value
+		if description != "" {
+			sc.Description = description
+		}
 		if err := db.DB(ctx).Save(&sc).Error; err != nil {
 			return err
 		}

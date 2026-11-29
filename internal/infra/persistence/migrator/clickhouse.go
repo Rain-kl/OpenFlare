@@ -8,20 +8,19 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"fmt"
 	"io/fs"
 	"log"
-	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/Rain-kl/Wavelet/internal/infra/config"
+	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/pressly/goose/v3"
 )
 
 const (
 	clickhouseMigrationDir      = "goose/clickhouse"
 	clickhouseGooseVersionTable = "goose_clickhouse_version"
-	clickhouseMaxExecTime       = 60
-	clickhouseReadTimeoutFactor = 2
 )
 
 // clickhouseMigrationFS contains SQL migrations under goose/clickhouse.
@@ -35,32 +34,21 @@ func MigrateClickHouse() Report {
 		return Report{Backend: "ClickHouse"}
 	}
 
-	cfg := config.Config.ClickHouse
-	sqlDB := clickhouse.OpenDB(&clickhouse.Options{
-		Addr: cfg.Hosts,
-		Auth: clickhouse.Auth{
-			Database: cfg.Database,
-			Username: cfg.Username,
-			Password: cfg.Password,
-		},
-		Settings: clickhouse.Settings{
-			"max_execution_time": clickhouseMaxExecTime,
-		},
-		Compression: &clickhouse.Compression{
-			Method: clickhouse.CompressionLZ4,
-		},
-		DialTimeout:     time.Duration(cfg.DialTimeout) * time.Second,
-		MaxOpenConns:    cfg.MaxOpenConn,
-		MaxIdleConns:    cfg.MaxIdleConn,
-		ConnMaxLifetime: time.Duration(cfg.ConnMaxLifetime) * time.Second,
-		ReadTimeout:     time.Duration(cfg.DialTimeout*clickhouseReadTimeoutFactor) * time.Second,
-		BlockBufferSize: cfg.BlockBufferSize,
-	})
-
-	subFS, err := fs.Sub(clickhouseMigrationFS, "goose/clickhouse")
+	report, err := runClickHouseMigrations()
 	if err != nil {
-		closeClickHouseDB(sqlDB)
-		log.Fatalf("[ClickHouse] get sub fs failed: %v\n", err)
+		log.Fatalf("[ClickHouse] %v\n", err)
+	}
+	log.Println("[ClickHouse] goose migrate success")
+	return report
+}
+
+func runClickHouseMigrations() (Report, error) {
+	sqlDB := clickhouse.OpenDB(db.NewClickHouseOptions(false))
+	defer closeClickHouseDB(sqlDB)
+
+	subFS, err := fs.Sub(clickhouseMigrationFS, clickhouseMigrationDir)
+	if err != nil {
+		return Report{}, fmt.Errorf("get sub fs failed: %w", err)
 	}
 
 	provider, err := goose.NewProvider(
@@ -71,33 +59,28 @@ func MigrateClickHouse() Report {
 		goose.WithDisableGlobalRegistry(true),
 	)
 	if err != nil {
-		closeClickHouseDB(sqlDB)
-		log.Fatalf("[ClickHouse] create goose provider failed: %v\n", err)
-	}
-	previousVersion, err := provider.GetDBVersion(context.Background())
-	if err != nil {
-		closeClickHouseDB(sqlDB)
-		log.Fatalf("[ClickHouse] get goose version failed: %v\n", err)
+		return Report{}, fmt.Errorf("create goose provider failed: %w", err)
 	}
 
-	if _, err := provider.Up(context.Background()); err != nil {
-		closeClickHouseDB(sqlDB)
-		log.Fatalf("[ClickHouse] goose migrate failed: %v\n", err)
-	}
-	currentVersion, err := provider.GetDBVersion(context.Background())
+	ctx := context.Background()
+	previousVersion, err := provider.GetDBVersion(ctx)
 	if err != nil {
-		closeClickHouseDB(sqlDB)
-		log.Fatalf("[ClickHouse] get migrated goose version failed: %v\n", err)
+		return Report{}, fmt.Errorf("get goose version failed: %w", err)
 	}
-	closeClickHouseDB(sqlDB)
+	if _, err := provider.Up(ctx); err != nil {
+		return Report{}, fmt.Errorf("goose migrate failed: %w", err)
+	}
+	currentVersion, err := provider.GetDBVersion(ctx)
+	if err != nil {
+		return Report{}, fmt.Errorf("get migrated goose version failed: %w", err)
+	}
 
-	log.Println("[ClickHouse] goose migrate success")
 	return Report{
 		Backend: "ClickHouse",
 		Enabled: true,
 		Version: currentVersion,
 		Applied: currentVersion != previousVersion,
-	}
+	}, nil
 }
 
 func closeClickHouseDB(sqlDB *sql.DB) {
