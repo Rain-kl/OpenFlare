@@ -316,7 +316,39 @@
 
 ## F09 个人设置与通知偏好 (`user-settings-and-notifications`)
 
-涉及路径：`frontend/app/(main)/settings`、`frontend/components/common/settings/profile.tsx`、`frontend/components/common/settings/appearance.tsx`、`frontend/components/common/settings/access-token.tsx`、`frontend/components/common/settings/notifications.tsx`、`frontend/components/common/settings/security-tab.tsx`、`frontend/lib/services/user`、`frontend/lib/services/push`
+涉及路径：`frontend/app/(main)/settings`、`frontend/components/common/settings/profile.tsx`、`frontend/components/common/settings/appearance.tsx`、`frontend/components/common/settings/access-token.tsx`、`frontend/components/common/settings/notifications.tsx`、`frontend/lib/services/user`、`frontend/lib/services/push`
+
+### 发现的问题
+
+1. **目录归属混杂与空壳转发（Architectural Erosion & Shotgun Surgery）**
+   - `frontend/components/common/settings/` 同时混放个人设置页面组件（`profile.tsx`、`appearance.tsx`、`access-token.tsx`、`notifications.tsx`）与管理后台系统设置 Tab；且 `app/(main)/settings/{profile,appearance,access-token,notifications}/page.tsx` 全为 5 行同名空壳转发文件。
+   - 四个个人设置子页重复手写相同的 `settings -> <subpage>` 面包屑导航与页面头部布局；`profile.tsx`（858 行）与 `access-token.tsx`（539 行）违反根容器 `w-full` 规范，硬编码 `max-w-4xl mx-auto`。
+   - `frontend/lib/services/user/types.ts` 为空文件，`AccessToken`、`CreateTokenResponse` 类型直接定义在 `user.service.ts` 内，偏离 Service 目录规范。
+2. **未复用组件库与重复逻辑（Change Coupling）**
+   - `access-token.tsx` 重复手写两份 `<AlertDialog>`（删除与轮换确认）与空状态框，未复用 `<ConfirmDialog>`、`<EmptyStateWithBorder>`、`<Badge>`；剪贴板复制未复用 `copyTextToClipboard`，且 `setTimeout` 未在卸载时清理。
+   - `profile.tsx` 达 858 行未按子区块拆分；OAuth 绑定重定向直接操作 `sessionStorage.setItem('redirect_after_login', ...)` 未复用 `persistRedirectTarget`；外部账号解绑按钮直接裸调 `AuthService.deleteExternalAccountBinding`，缺少 `useMutation` 错误提示与提交锁定态；头像点击 `setTimeout` 缺少卸载清理。
+3. **样式违例与占位死代码**
+   - `profile.tsx` 存在 `shadow-md`、硬编码 `amber-500` / `rose-500`；`access-token.tsx` 存在渐变标题 `bg-gradient-to-r ... bg-clip-text`、硬编码 `amber-*` / `rose-*` / `emerald-*`；`appearance.tsx` 存在 `"comingSoon"` 灰阶死区块与 `hover:shadow-md` / `shadow-sm`；`notifications.tsx` 使用实线 `border` 而非 `border-dashed`。
+4. **测试覆盖缺口**
+   - 个人设置子页、修改密码校验与 AccessToken 生命周期操作缺少单元测试。
+
+### 修复与治理措施
+
+1. **路由内聚归位与拆分重构 (`app/(main)/settings/`)**
+   - 删除 `frontend/components/common/settings/{profile,appearance,access-token,notifications}.tsx` 空壳来源，将个人设置逻辑内聚到各自路由目录：
+     - 新增共享子页头部 [settings-subpage-header.tsx](file:///root/Code/OpenFlare/frontend/app/(main)/settings/components/settings-subpage-header.tsx)，统一面包屑与标题行，并在 [settings/page.tsx](file:///root/Code/OpenFlare/frontend/app/(main)/settings/page.tsx) 使用 `PageContainer` + `PageHeader`。
+     - 将 `profile` 拆分为 [profile/page.tsx](file:///root/Code/OpenFlare/frontend/app/(main)/settings/profile/page.tsx) 与 `profile/components/`（`profile-info-card.tsx`、`password-change-card.tsx`、`external-accounts-card.tsx`、`profile-edit-dialog.tsx`），解绑改用 `useMutation` 并复用 `persistRedirectTarget`、`EmptyStateWithBorder` 与 `LoadingStateWithBorder`。
+     - 将 `access-token` 拆分为 [access-token/page.tsx](file:///root/Code/OpenFlare/frontend/app/(main)/settings/access-token/page.tsx) 与 [token-dialogs.tsx](file:///root/Code/OpenFlare/frontend/app/(main)/settings/access-token/components/token-dialogs.tsx)，复用 `ConfirmDialog`、`EmptyStateWithBorder`、`Badge` 与 `copyTextToClipboard`，并补充定时器卸载清理。
+     - 更新 [appearance/page.tsx](file:///root/Code/OpenFlare/frontend/app/(main)/settings/appearance/page.tsx) 与 [notifications/page.tsx](file:///root/Code/OpenFlare/frontend/app/(main)/settings/notifications/page.tsx)，移除 `"comingSoon"` 占位死代码并统一 `PageContainer` 与 `border-dashed` 扁平样式。
+2. **Service 类型规范化 (`lib/services/user/`)**
+   - 将 `AccessToken`、`CreateTokenResponse` 迁移至 [types.ts](file:///root/Code/OpenFlare/frontend/lib/services/user/types.ts)，并由 `user.service.ts` 与 `index.ts` 统一导出。
+3. **测试治理**
+   - 新增 [settings.test.tsx](file:///root/Code/OpenFlare/frontend/tests/unit/settings.test.tsx)，验证通知铃铛偏好切换、密码修改校验与提交流程、以及 AccessToken 列表加载、创建弹窗与 `ConfirmDialog` 吊销确认交互。
+
+### 验证结果
+
+- `pnpm vitest run tests/unit/settings.test.tsx`：3 个测试用例全部通过。
+- `pnpm exec tsc --noEmit` 与受影响文件 `eslint` / `biome check` 检查通过。
 
 ## F10 管理后台：系统设置、用户与模板 (`admin-system-users-templates`)
 
