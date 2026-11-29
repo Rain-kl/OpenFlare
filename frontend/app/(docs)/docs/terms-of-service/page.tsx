@@ -1,11 +1,11 @@
 'use client';
 
 import { useTranslations } from 'next-intl';
-import { LegalPageLayout } from '@/components/common/docs/legal-page-layout';
+import { LegalPageLayout } from '@/components/docs/legal-page-layout';
 import {
   TERMS_LAST_UPDATED,
   createTermsSections,
-} from '@/components/common/docs/terms';
+} from '@/components/docs/terms';
 
 export default function TermsOfServicePage() {
   const rt = useTranslations('runtime');

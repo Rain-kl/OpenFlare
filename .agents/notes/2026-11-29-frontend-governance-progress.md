@@ -282,7 +282,37 @@
 
 ## F08 首页、公开文档与营销展示 (`home-and-docs`)
 
-涉及路径：`frontend/app/(docs)`、`frontend/components/home`、`frontend/components/common/docs`、`frontend/components/common/home`、`frontend/components/common/brand`
+涉及路径：`frontend/app/(docs)`、`frontend/components/docs`、`frontend/components/home`、`frontend/components/common/home`、`frontend/components/common/brand`、`frontend/components/ui/docs-table.tsx`、`frontend/lib/utils.ts`
+
+### 发现的问题
+
+1. **零引用上游营销首页死代码残留（Architectural Erosion）**
+   - `frontend/components/common/home/home-main.tsx`（含上游“积分收益提示 banner”、“Modern Platform”残留文案）以及 `frontend/components/home/` 下的 `hero-section.tsx`、`developer-section.tsx`、`footer-section.tsx` 在全库均无任何导入与引用，且包含 `backdrop-blur-*` 与硬编码示例颜色，属于模板遗留死代码。
+2. **文档模块放置混杂与组件职责过重（Shotgun Surgery & Change Coupling）**
+   - 仅服务于 `app/(docs)/docs/*` 的文档内容与布局组件存放在跨页组件库目录 `frontend/components/common/docs/` 中，导致 `components/common/` 职责不纯。
+   - `legal-page-layout.tsx` 达 473 行，将 DOM→Markdown 序列化逻辑内嵌于视图组件中；剪贴板复制逻辑与 `CodeBlock` 重复实现，且 `setTimeout` 未在卸载时清理。
+3. **样式规范与外链安全细节缺失**
+   - `legal-page-layout.tsx` 使用了禁止的 `backdrop-blur-sm` / `backdrop-blur` 与实线 `border-border/50`，且底部 GitHub 链接缺少 `rel='noopener noreferrer'`；`docs-table.tsx` 与 `api.tsx`、`how-to-use.tsx` 提示框均存在实线 `border-border/50`。
+4. **测试覆盖缺口**
+   - 文档布局与 Markdown 导出缺少单元测试覆盖。
+
+### 修复与治理措施
+
+1. **清理零引用首页死代码与归位文档模块**
+   - 删除零引用的 `frontend/components/common/home/` 与 `frontend/components/home/` 目录。
+   - 将文档模块迁移至 [frontend/components/docs/](file:///root/Code/OpenFlare/frontend/components/docs/legal-page-layout.tsx)，同步更新 `app/(docs)/docs/*` 路由引用，并在 [index.ts](file:///root/Code/OpenFlare/frontend/components/common/index.ts) 统一导出 `BrandMark`。
+2. **拆分 Markdown 序列化纯函数并复用剪贴板工具**
+   - 新增 [markdown-export.ts](file:///root/Code/OpenFlare/frontend/components/docs/markdown-export.ts) 抽取 `buildDocsMarkdown`（同时修复列表内联节点拼接空格丢失的问题）。
+   - 在 [utils.ts](file:///root/Code/OpenFlare/frontend/lib/utils.ts) 提取共享 `copyTextToClipboard`，由 [code-block.tsx](file:///root/Code/OpenFlare/frontend/components/ui/code-block.tsx) 与 [legal-page-layout.tsx](file:///root/Code/OpenFlare/frontend/components/docs/legal-page-layout.tsx) 共用；为 `LegalPageLayout` 补充 `copyTimerRef` 卸载清理。
+3. **统一虚线扁平风格与外链属性**
+   - 移除 `legal-page-layout.tsx` 的 `backdrop-blur*`，将 [docs-table.tsx](file:///root/Code/OpenFlare/frontend/components/ui/docs-table.tsx)、[api.tsx](file:///root/Code/OpenFlare/frontend/components/docs/api.tsx) 与 [how-to-use.tsx](file:///root/Code/OpenFlare/frontend/components/docs/how-to-use.tsx) 统一为 `border-dashed` 及 `variant='dashed'`，并补全外链 `rel='noopener noreferrer'`。
+4. **测试治理**
+   - 新增 [docs.test.tsx](file:///root/Code/OpenFlare/frontend/tests/unit/docs.test.tsx)，验证 DOM→Markdown 转换、`LegalPageLayout` 复制按钮交互及剪贴板异常/空文本兜底。
+
+### 验证结果
+
+- `pnpm vitest run tests/unit/docs.test.tsx tests/unit/ui-kit.test.tsx tests/unit/utils.test.ts`：3 个测试文件、9 个测试用例全部通过。
+- `pnpm exec tsc --noEmit` 与受影响文件 `eslint` / `biome check` 检查通过。
 
 ## F09 个人设置与通知偏好 (`user-settings-and-notifications`)
 

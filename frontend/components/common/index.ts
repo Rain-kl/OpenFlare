@@ -1,3 +1,4 @@
+export { BrandMark } from './brand/brand-mark';
 export {
   ConfirmDialog,
   type ConfirmDialogProps,

@@ -24,7 +24,7 @@ export function createApiSections(rt: RuntimeTranslator): PolicySection[] {
       title: rt('1_api_conventions_and_authentication_e6d4df61'),
       content: (
         <div className='space-y-4 text-sm leading-relaxed'>
-          <div className='bg-muted/50 border border-border/50 rounded-lg px-3 py-2 mb-6'>
+          <div className='bg-muted/50 border border-dashed rounded-lg px-3 py-2 mb-6'>
             <p className='text-muted-foreground m-0'>
               {rt(
                 'standard_api_request_conventions_and_developer_access_39eb956e',
@@ -311,7 +311,7 @@ export function createApiSections(rt: RuntimeTranslator): PolicySection[] {
       title: rt('3_personal_access_token_endpoints_989f5d7c'),
       content: (
         <div className='space-y-4 text-sm leading-relaxed'>
-          <div className='bg-muted/50 border border-border/50 rounded-lg px-3 py-2 mb-4'>
+          <div className='bg-muted/50 border border-dashed rounded-lg px-3 py-2 mb-4'>
             <p className='text-muted-foreground m-0'>
               {rt('access_token_management_requires_a_session_login_42d91543')}
             </p>

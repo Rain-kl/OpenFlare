@@ -14,7 +14,7 @@ export function createHowToUseSections(rt: RuntimeTranslator): PolicySection[] {
       title: rt('1_quick_start_ef8fbb58'),
       content: (
         <div className='space-y-4 text-sm leading-relaxed'>
-          <div className='bg-muted/50 border border-border/50 rounded-lg px-3 py-2 mb-6'>
+          <div className='bg-muted/50 border border-dashed rounded-lg px-3 py-2 mb-6'>
             <p className='text-muted-foreground m-0'>
               {rt('a_guide_to_the_general_purpose_full_9cd8c987')}
             </p>

@@ -1,11 +1,8 @@
 'use client';
 
 import { useTranslations } from 'next-intl';
-import { LegalPageLayout } from '@/components/common/docs/legal-page-layout';
-import {
-  createApiSections,
-  DOCS_LAST_UPDATED,
-} from '@/components/common/docs/api';
+import { LegalPageLayout } from '@/components/docs/legal-page-layout';
+import { createApiSections, DOCS_LAST_UPDATED } from '@/components/docs/api';
 
 export default function ApiDocPage() {
   const rt = useTranslations('runtime');

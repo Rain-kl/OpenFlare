@@ -1,9 +1,9 @@
 'use client';
 
 import { useTranslations } from 'next-intl';
-import { LegalPageLayout } from '@/components/common/docs/legal-page-layout';
-import { createHowToUseSections } from '@/components/common/docs/how-to-use';
-import { DOCS_LAST_UPDATED } from '@/components/common/docs/api';
+import { LegalPageLayout } from '@/components/docs/legal-page-layout';
+import { createHowToUseSections } from '@/components/docs/how-to-use';
+import { DOCS_LAST_UPDATED } from '@/components/docs/api';
 
 export default function HowToUsePage() {
   const rt = useTranslations('runtime');
