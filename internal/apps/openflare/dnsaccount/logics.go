@@ -26,6 +26,9 @@ const (
 
 // OpenAdapter opens the encrypted credential and selects its provider adapter.
 func OpenAdapter(account *model.DNSAccount) (dnsprovider.Adapter, error) {
+	if account == nil {
+		return nil, errors.New("DNS account was not found")
+	}
 	authorization, err := credential.Open(account.Authorization)
 	if err != nil {
 		return nil, err
@@ -110,7 +113,7 @@ func Resolve(accounts []model.DNSAccount, name string, strictParent bool, prefer
 
 // Open verifies that the selected scope passed its latest API check.
 func (r *Route) Open() (dnsprovider.Adapter, error) {
-	if r.Account.VerificationStatus != model.DNSAccountStatusReady {
+	if r == nil || r.Account == nil || r.Account.VerificationStatus != model.DNSAccountStatusReady {
 		return nil, errors.New(errAccountUnavailable)
 	}
 	return OpenAdapter(r.Account)

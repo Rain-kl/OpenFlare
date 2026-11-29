@@ -9,6 +9,7 @@ import (
 
 	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -17,15 +18,22 @@ func abortLogic(c *gin.Context, err error) bool {
 	if err == nil {
 		return false
 	}
+	var validation *validationError
+	var conflict *conflictError
+	var dispatch *dispatchError
 	switch {
+	case errors.As(err, &validation):
+		response.AbortBadRequest(c, validation.Error())
+	case errors.As(err, &conflict):
+		response.AbortConflict(c, conflict.Error())
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		response.AbortNotFound(c, "Cloudflare resource was not found")
-	case err.Error() == errMemberExists:
-		response.AbortConflict(c, err.Error())
-	case err.Error() == errTaskDispatchFailed:
-		response.AbortInternal(c, err.Error())
+	case errors.As(err, &dispatch):
+		logger.ErrorF(c.Request.Context(), "[Cloudflare] task dispatch failed: %v", err)
+		response.AbortInternal(c, errTaskDispatchFailed)
 	default:
-		response.AbortBadRequest(c, err.Error())
+		logger.ErrorF(c.Request.Context(), "[Cloudflare] API failed: %v", err)
+		response.AbortInternal(c, errOperationFailed)
 	}
 	return true
 }
@@ -36,6 +44,8 @@ func abortLogic(c *gin.Context, err error) bool {
 // @Produce json
 // @Security SessionCookie
 // @Success 200 {object} response.Any{data=cloudflare.ConnectionView}
+// @Failure 401 {object} response.Any
+// @Failure 500 {object} response.Any
 // @Router /api/v1/d/cloudflare/connection [get]
 func GetConnectionHandler(c *gin.Context) {
 	item, err := GetConnection(c.Request.Context())
@@ -54,6 +64,8 @@ func GetConnectionHandler(c *gin.Context) {
 // @Param body body cloudflare.ConnectionInput true "连接参数"
 // @Success 200 {object} response.Any{data=cloudflare.ConnectionView}
 // @Failure 400 {object} response.Any
+// @Failure 401 {object} response.Any
+// @Failure 500 {object} response.Any
 // @Router /api/v1/d/cloudflare/connection [put]
 func SaveConnectionHandler(c *gin.Context) {
 	var input ConnectionInput
@@ -74,6 +86,8 @@ func SaveConnectionHandler(c *gin.Context) {
 // @Security SessionCookie
 // @Success 200 {object} response.Any{data=cloudflare.ConnectionView}
 // @Failure 400 {object} response.Any
+// @Failure 401 {object} response.Any
+// @Failure 500 {object} response.Any
 // @Router /api/v1/d/cloudflare/connection/verify [post]
 func VerifyConnectionHandler(c *gin.Context) {
 	item, err := VerifyConnection(c.Request.Context())
@@ -89,6 +103,8 @@ func VerifyConnectionHandler(c *gin.Context) {
 // @Produce json
 // @Security SessionCookie
 // @Success 200 {object} response.Any
+// @Failure 401 {object} response.Any
+// @Failure 500 {object} response.Any
 // @Router /api/v1/d/cloudflare/connection/clear [post]
 func ClearConnectionHandler(c *gin.Context) {
 	if abortLogic(c, ClearConnection(c.Request.Context())) {
@@ -103,6 +119,8 @@ func ClearConnectionHandler(c *gin.Context) {
 // @Produce json
 // @Security SessionCookie
 // @Success 200 {object} response.Any{data=cloudflare.Overview}
+// @Failure 401 {object} response.Any
+// @Failure 500 {object} response.Any
 // @Router /api/v1/d/cloudflare/overview [get]
 func OverviewHandler(c *gin.Context) {
 	item, err := GetOverview(c.Request.Context())
@@ -118,6 +136,8 @@ func OverviewHandler(c *gin.Context) {
 // @Produce json
 // @Security SessionCookie
 // @Success 200 {object} response.Any{data=[]cloudflare.GroupItem}
+// @Failure 401 {object} response.Any
+// @Failure 500 {object} response.Any
 // @Router /api/v1/d/cloudflare/groups [get]
 func ListGroupsHandler(c *gin.Context) {
 	items, err := ListGroups(c.Request.Context())
@@ -136,6 +156,8 @@ func ListGroupsHandler(c *gin.Context) {
 // @Param body body cloudflare.GroupInput true "分组参数"
 // @Success 200 {object} response.Any{data=cloudflare.GroupItem}
 // @Failure 400 {object} response.Any
+// @Failure 401 {object} response.Any
+// @Failure 500 {object} response.Any
 // @Router /api/v1/d/cloudflare/groups [post]
 func CreateGroupHandler(c *gin.Context) {
 	var input GroupInput
@@ -226,6 +248,8 @@ func DeleteGroupHandler(c *gin.Context) {
 // @Security SessionCookie
 // @Param id path int true "分组 ID"
 // @Success 200 {object} response.Any{data=cloudflare.SyncReceipt}
+// @Failure 400 {object} response.Any
+// @Failure 404 {object} response.Any
 // @Failure 500 {object} response.Any
 // @Router /api/v1/d/cloudflare/groups/{id}/sync [post]
 func SyncGroupHandler(c *gin.Context) {
@@ -233,9 +257,8 @@ func SyncGroupHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	taskID, err := DispatchGroupSync(c.Request.Context(), id, "cloudflare_manual_group_sync")
-	if err != nil {
-		response.AbortInternal(c, errTaskDispatchFailed)
+	taskID, err := QueueGroupSync(c.Request.Context(), id)
+	if abortLogic(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(&SyncReceipt{TaskID: taskID}))
@@ -299,6 +322,10 @@ func CreateMemberHandler(c *gin.Context) {
 // @Param memberId path int true "成员 ID"
 // @Param body body cloudflare.MemberUpdateInput true "成员参数"
 // @Success 200 {object} response.Any{data=cloudflare.MemberItem}
+// @Failure 400 {object} response.Any
+// @Failure 401 {object} response.Any
+// @Failure 404 {object} response.Any
+// @Failure 500 {object} response.Any
 // @Router /api/v1/d/cloudflare/groups/{id}/members/{memberId}/update [post]
 func UpdateMemberHandler(c *gin.Context) {
 	groupID, memberID, ok := memberParams(c)
@@ -324,6 +351,10 @@ func UpdateMemberHandler(c *gin.Context) {
 // @Param id path int true "分组 ID"
 // @Param memberId path int true "成员 ID"
 // @Success 200 {object} response.Any
+// @Failure 400 {object} response.Any
+// @Failure 401 {object} response.Any
+// @Failure 404 {object} response.Any
+// @Failure 500 {object} response.Any
 // @Router /api/v1/d/cloudflare/groups/{id}/members/{memberId}/remove [post]
 func RemoveMemberHandler(c *gin.Context) {
 	groupID, memberID, ok := memberParams(c)
@@ -344,15 +375,17 @@ func RemoveMemberHandler(c *gin.Context) {
 // @Param id path int true "分组 ID"
 // @Param memberId path int true "成员 ID"
 // @Success 200 {object} response.Any{data=cloudflare.SyncReceipt}
+// @Failure 400 {object} response.Any
+// @Failure 404 {object} response.Any
+// @Failure 500 {object} response.Any
 // @Router /api/v1/d/cloudflare/groups/{id}/members/{memberId}/sync [post]
 func SyncMemberHandler(c *gin.Context) {
-	_, memberID, ok := memberParams(c)
+	groupID, memberID, ok := memberParams(c)
 	if !ok {
 		return
 	}
-	taskID, err := DispatchMemberSync(c.Request.Context(), memberID, "cloudflare_manual_member_sync")
-	if err != nil {
-		response.AbortInternal(c, errTaskDispatchFailed)
+	taskID, err := QueueMemberSync(c.Request.Context(), groupID, memberID)
+	if abortLogic(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(&SyncReceipt{TaskID: taskID}))
@@ -473,6 +506,8 @@ func BatchEnableProxyHandler(c *gin.Context) {
 // @Produce json
 // @Security SessionCookie
 // @Success 200 {object} response.Any{data=[]cloudflare.AvailableDomain}
+// @Failure 401 {object} response.Any
+// @Failure 500 {object} response.Any
 // @Router /api/v1/d/cloudflare/domains/available [get]
 func ListAvailableDomainsHandler(c *gin.Context) {
 	items, err := ListAvailableDomains(c.Request.Context())

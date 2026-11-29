@@ -102,3 +102,50 @@ func TestDNSPodWriteIgnoresProxyAndUsesDefaultLine(t *testing.T) {
 	assert.Equal(t, "23", record.ID)
 	assert.False(t, record.Proxied)
 }
+
+func TestCredentialValidationAndProviderCapabilities(t *testing.T) {
+	assert.True(t, SupportsDelegation(Cloudflare))
+	assert.True(t, SupportsDelegation(AliDNS))
+	assert.False(t, SupportsDelegation(TencentCloud))
+	assert.True(t, SupportsProxy(Cloudflare))
+	assert.False(t, SupportsProxy(AliDNS))
+	assert.False(t, SupportsProxy(TencentCloud))
+
+	require.NoError(t, ValidateCredentials(Cloudflare, `{"api_token":"tok"}`))
+	require.Error(t, ValidateCredentials("unknown", `{"api_token":"tok"}`))
+	require.Error(t, ValidateCredentials(Cloudflare, `{not-json`))
+	require.Error(t, ValidateCredentials(AliDNS, `{"access_key_id":"only-id"}`))
+}
+
+func TestCloudflareHTTPClientRetry429AndAPIError(t *testing.T) {
+	attempts := 0
+	client := NewHTTPClient("tok", WithBaseURL("https://cf.example.test"), WithHTTPClient(&http.Client{
+		Transport: testTransport(func(r *http.Request) (*http.Response, error) {
+			attempts++
+			if attempts == 1 {
+				return &http.Response{
+					StatusCode: http.StatusTooManyRequests,
+					Header:     http.Header{"Retry-After": {"0"}, "Content-Type": {"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"success":false,"errors":[{"message":"rate limited"}]}`)),
+					Request:    r,
+				}, nil
+			}
+			if r.URL.Path == "/user/tokens/verify" {
+				return jsonReply(r, `{"success":true,"result":{"status":"active"}}`)
+			}
+			return &http.Response{
+				StatusCode: http.StatusForbidden,
+				Header:     http.Header{"Content-Type": {"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"success":false,"errors":[{"message":"invalid token permissions"}]}`)),
+				Request:    r,
+			}, nil
+		}),
+	}))
+
+	require.NoError(t, client.VerifyToken(t.Context()))
+	assert.Equal(t, 2, attempts)
+
+	_, err := client.FindZone(t.Context(), "example.com")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid token permissions")
+}

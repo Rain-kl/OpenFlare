@@ -162,21 +162,6 @@ func (client *HTTPClient) UpdateRecord(ctx context.Context, zoneID, recordID str
 	return &record, nil
 }
 
-// ListARecords lists exact-name A records.
-func (client *HTTPClient) ListARecords(ctx context.Context, zoneID, name string) ([]DNSRecord, error) {
-	return client.ListRecords(ctx, zoneID, name, "A")
-}
-
-// CreateARecord creates an A record.
-func (client *HTTPClient) CreateARecord(ctx context.Context, zoneID string, input RecordInput) (*DNSRecord, error) {
-	return client.CreateRecord(ctx, zoneID, input)
-}
-
-// UpdateARecord replaces an A record.
-func (client *HTTPClient) UpdateARecord(ctx context.Context, zoneID, recordID string, input RecordInput) (*DNSRecord, error) {
-	return client.UpdateRecord(ctx, zoneID, recordID, input)
-}
-
 // DeleteRecord deletes a DNS record.
 func (client *HTTPClient) DeleteRecord(ctx context.Context, zoneID, recordID string) error {
 	var result struct {

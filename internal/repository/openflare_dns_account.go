@@ -91,7 +91,11 @@ func ReplaceDNSAccountCredential(ctx context.Context, account *model.DNSAccount)
 
 // DNSAccountHasPointingRecords reports whether a credential owns managed DNS records.
 func DNSAccountHasPointingRecords(ctx context.Context, id uint) (bool, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return false, errors.New(errDatabaseNotInitialized)
+	}
 	var count int64
-	err := db.DB(ctx).Model(&model.CFPointingMember{}).Where("dns_account_id = ?", id).Limit(1).Count(&count).Error
+	err := conn.Model(&model.CFPointingMember{}).Where("dns_account_id = ?", id).Limit(1).Count(&count).Error
 	return count > 0, err
 }

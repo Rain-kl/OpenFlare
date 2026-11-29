@@ -396,3 +396,89 @@ func TestRoutersBatchRemoveMembersHandler(t *testing.T) {
 		}
 	})
 }
+
+func TestSyncGroupAndMemberHandlersOwnershipAnd404(t *testing.T) {
+	ctx, memberID := setupCloudflareLogicDB(t)
+	restoreDispatch := SetDispatchTaskForTest(func(context.Context, string, []byte, string) (string, error) {
+		return "sync-task-1", nil
+	})
+	t.Cleanup(restoreDispatch)
+
+	member, err := repository.GetCFPointingMemberByID(ctx, memberID)
+	if err != nil {
+		t.Fatalf("GetCFPointingMemberByID() error = %v", err)
+	}
+	otherGroup := model.CFPointingGroup{Name: "other", PrimaryNodeID: 1, ActiveNodeID: 1, Enabled: true}
+	if err := db.DB(ctx).Create(&otherGroup).Error; err != nil {
+		t.Fatalf("Create(otherGroup) error = %v", err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(response.ErrorHandlerMiddleware())
+	router.POST("/groups/:id/sync", SyncGroupHandler)
+	router.POST("/groups/:id/members/:memberId/sync", SyncMemberHandler)
+
+	missingGroup := httptest.NewRecorder()
+	router.ServeHTTP(missingGroup, httptest.NewRequest(http.MethodPost, "/groups/99999/sync", nil))
+	if missingGroup.Code != http.StatusNotFound {
+		t.Fatalf("POST /groups/99999/sync status = %d, want 404 (%s)", missingGroup.Code, missingGroup.Body.String())
+	}
+
+	crossGroupMember := httptest.NewRecorder()
+	router.ServeHTTP(crossGroupMember, httptest.NewRequest(http.MethodPost, fmt.Sprintf("/groups/%d/members/%d/sync", otherGroup.ID, member.ID), nil))
+	if crossGroupMember.Code != http.StatusNotFound {
+		t.Fatalf("POST wrong-group member sync status = %d, want 404 (%s)", crossGroupMember.Code, crossGroupMember.Body.String())
+	}
+
+	okRec := httptest.NewRecorder()
+	router.ServeHTTP(okRec, httptest.NewRequest(http.MethodPost, fmt.Sprintf("/groups/%d/members/%d/sync", member.GroupID, member.ID), nil))
+	if okRec.Code != http.StatusOK || !strings.Contains(okRec.Body.String(), "sync-task-1") {
+		t.Fatalf("POST valid member sync status=%d body=%s", okRec.Code, okRec.Body.String())
+	}
+}
+
+func TestCloudflareHandlersSanitizeDBErrorsAndAvoidNilPanics(t *testing.T) {
+	ctx, _ := setupCloudflareLogicDB(t)
+	db.SetDB(nil)
+
+	if _, err := repository.DNSAccountHasPointingRecords(ctx, 1); err == nil {
+		t.Fatal("DNSAccountHasPointingRecords(nil db) error = nil, want error")
+	}
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(response.ErrorHandlerMiddleware())
+	router.GET("/connection", GetConnectionHandler)
+	router.GET("/groups", ListGroupsHandler)
+	router.GET("/groups/:id", GetGroupHandler)
+	router.GET("/overview", OverviewHandler)
+	router.GET("/domains/available", ListAvailableDomainsHandler)
+	router.POST("/groups/:id/sync", SyncGroupHandler)
+	router.POST("/groups/:id/members/:memberId/sync", SyncMemberHandler)
+
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{method: http.MethodGet, path: "/connection"},
+		{method: http.MethodGet, path: "/groups"},
+		{method: http.MethodGet, path: "/groups/1"},
+		{method: http.MethodGet, path: "/overview"},
+		{method: http.MethodGet, path: "/domains/available"},
+		{method: http.MethodPost, path: "/groups/1/sync"},
+		{method: http.MethodPost, path: "/groups/1/members/1/sync"},
+	} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
+		if rec.Code != http.StatusInternalServerError {
+			t.Errorf("%s %s status = %d, want 500 (%s)", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), errOperationFailed) {
+			t.Errorf("%s %s body = %s, want safe %q", tc.method, tc.path, rec.Body.String(), errOperationFailed)
+		}
+		if strings.Contains(rec.Body.String(), "database") {
+			t.Errorf("%s %s leaked internal DB message: %s", tc.method, tc.path, rec.Body.String())
+		}
+	}
+}
