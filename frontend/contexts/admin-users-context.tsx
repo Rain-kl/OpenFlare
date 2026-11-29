@@ -7,6 +7,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -217,113 +218,143 @@ export function AdminUsersProvider({
 
   // Removed auto-fetch useEffect. Consumer (UsersManager) should trigger fetch.
 
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     await fetchUsers(true);
-  };
+  }, [fetchUsers]);
 
-  const updateUserStatus = async (user: AdminUser) => {
-    const originalStatus = user.is_active;
+  const updateUserStatus = useCallback(
+    async (user: AdminUser) => {
+      const originalStatus = user.is_active;
 
-    // Optimistic update
-    setUsers((prev) =>
-      prev.map((u) =>
-        u.id === user.id ? { ...u, is_active: !u.is_active } : u,
-      ),
-    );
-
-    // Clear cache because data changed
-    cacheRef.current = {};
-
-    try {
-      await services.adminUser.updateUserStatus(user.id, {
-        is_active: !user.is_active,
-      });
-      toast.success(
-        t('userStatusChanged', {
-          username: user.username,
-          action: t(!user.is_active ? 'enabled' : 'disabled'),
-        }),
-      );
-    } catch {
-      // Revert on error
       setUsers((prev) =>
         prev.map((u) =>
-          u.id === user.id ? { ...u, is_active: originalStatus } : u,
+          u.id === user.id ? { ...u, is_active: !u.is_active } : u,
         ),
       );
-      toast.error(t('updateStatusFailed'));
-    }
-  };
+      cacheRef.current = {};
 
-  const getUserDetail = async (id: string) => {
+      try {
+        await services.adminUser.updateUserStatus(user.id, {
+          is_active: !user.is_active,
+        });
+        toast.success(
+          t('userStatusChanged', {
+            username: user.username,
+            action: t(!user.is_active ? 'enabled' : 'disabled'),
+          }),
+        );
+      } catch {
+        setUsers((prev) =>
+          prev.map((u) =>
+            u.id === user.id ? { ...u, is_active: originalStatus } : u,
+          ),
+        );
+        toast.error(t('updateStatusFailed'));
+      }
+    },
+    [t],
+  );
+
+  const getUserDetail = useCallback(async (id: string) => {
     return services.adminUser.getUser(id);
-  };
+  }, []);
 
-  const createUser = async (req: CreateUserRequest) => {
-    try {
-      const newUser = await services.adminUser.createUser(req);
-      setUsers((prev) => [newUser, ...prev]);
-      setTotal((prev) => prev + 1);
-      // Clear cache because data changed
-      cacheRef.current = {};
-      toast.success(t('userCreated', { username: newUser.username }));
-      return newUser;
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('createUserFailed'));
-      throw err;
-    }
-  };
+  const createUser = useCallback(
+    async (req: CreateUserRequest) => {
+      try {
+        const newUser = await services.adminUser.createUser(req);
+        setUsers((prev) => [newUser, ...prev]);
+        setTotal((prev) => prev + 1);
+        cacheRef.current = {};
+        toast.success(t('userCreated', { username: newUser.username }));
+        return newUser;
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : t('createUserFailed'));
+        throw err;
+      }
+    },
+    [t],
+  );
 
-  const deleteUser = async (user: AdminUser) => {
-    try {
-      await services.adminUser.deleteUser(user.id);
-      setUsers((prev) => prev.filter((u) => u.id !== user.id));
-      setTotal((prev) => Math.max(0, prev - 1));
-      cacheRef.current = {};
-      toast.success(t('userDeleted', { username: user.username }));
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('deleteUserFailed'));
-      throw err;
-    }
-  };
+  const deleteUser = useCallback(
+    async (user: AdminUser) => {
+      try {
+        await services.adminUser.deleteUser(user.id);
+        setUsers((prev) => prev.filter((u) => u.id !== user.id));
+        setTotal((prev) => Math.max(0, prev - 1));
+        cacheRef.current = {};
+        toast.success(t('userDeleted', { username: user.username }));
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : t('deleteUserFailed'));
+        throw err;
+      }
+    },
+    [t],
+  );
 
-  const updateUser = async (id: string, req: UpdateUserRequest) => {
-    try {
-      await services.adminUser.updateUser(id, req);
-      setUsers((prev) => prev.map((u) => (u.id === id ? { ...u, ...req } : u)));
-      cacheRef.current = {};
-      toast.success(t('updateUserSuccess'));
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('updateUserFailed'));
-      throw err;
-    }
-  };
+  const updateUser = useCallback(
+    async (id: string, req: UpdateUserRequest) => {
+      try {
+        await services.adminUser.updateUser(id, req);
+        setUsers((prev) =>
+          prev.map((u) => (u.id === id ? { ...u, ...req } : u)),
+        );
+        cacheRef.current = {};
+        toast.success(t('updateUserSuccess'));
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : t('updateUserFailed'));
+        throw err;
+      }
+    },
+    [t],
+  );
 
-  const value = {
-    users,
-    total,
-    loading,
-    error,
-    page,
-    pageSize,
-    searchUserId,
-    searchUsername,
-    searchEmail,
-    statusFilter,
-    setPage,
-    setPageSize,
-    setSearchUserId,
-    setSearchUsername,
-    setSearchEmail,
-    setStatusFilter,
-    fetchUsers,
-    refresh,
-    getUserDetail,
-    updateUserStatus,
-    createUser,
-    updateUser,
-    deleteUser,
-  };
+  const value = useMemo<AdminUsersContextState>(
+    () => ({
+      users,
+      total,
+      loading,
+      error,
+      page,
+      pageSize,
+      searchUserId,
+      searchUsername,
+      searchEmail,
+      statusFilter,
+      setPage,
+      setPageSize,
+      setSearchUserId,
+      setSearchUsername,
+      setSearchEmail,
+      setStatusFilter,
+      fetchUsers,
+      refresh,
+      getUserDetail,
+      updateUserStatus,
+      createUser,
+      updateUser,
+      deleteUser,
+    }),
+    [
+      users,
+      total,
+      loading,
+      error,
+      page,
+      pageSize,
+      searchUserId,
+      searchUsername,
+      searchEmail,
+      statusFilter,
+      fetchUsers,
+      refresh,
+      getUserDetail,
+      updateUserStatus,
+      createUser,
+      updateUser,
+      deleteUser,
+    ],
+  );
 
   return (
     <AdminUsersContext.Provider value={value}>
