@@ -19,20 +19,13 @@ import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+  ConfirmDialog,
+  EmptyStateWithBorder,
+  ErrorInline,
+  LoadingStateWithBorder,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
 import type {
   TunnelRelayDeployView,
   TunnelRelayInput,
@@ -402,28 +395,16 @@ export function RelayDetailPageClient() {
         />
       ) : null}
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleteOpen}
         onOpenChange={(next) => !next && setDeleteOpen(false)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('common.deleteTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('common.deleteDesc', { name: relay.name })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{tc('cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              className='bg-destructive text-white hover:bg-destructive/90'
-              onClick={() => deleteMutation.mutate()}
-            >
-              {t('common.confirmDelete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('common.deleteTitle')}
+        description={t('common.deleteDesc', { name: relay.name })}
+        confirmLabel={t('common.confirmDelete')}
+        cancelLabel={tc('cancel')}
+        loading={deleteMutation.isPending}
+        onConfirm={() => deleteMutation.mutate()}
+      />
     </div>
   );
 }

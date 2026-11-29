@@ -6,6 +6,9 @@ import type {
   NodeStatus,
   OpenrestyStatus,
 } from '@/lib/services/openflare';
+import { getErrorMessage } from '@/lib/utils';
+
+export { getErrorMessage };
 
 export const WS_CONNECTED_LAST_SEEN = '__OPENFLARE_WS_CONNECTED__';
 
@@ -95,10 +98,6 @@ export function getOpenrestyStatusLabel(
 export function getNodeTypeLabel(nodeType: NodeItem['node_type']) {
   void nodeType;
   return runtimeText('node_type_edge');
-}
-
-export function getErrorMessage(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback;
 }
 
 export function getServerUrl(value: string) {

@@ -1,13 +1,16 @@
-import { Badge } from '@/components/ui/badge';
+import {
+  StatusBadge,
+  type StatusTone as CommonStatusTone,
+} from '@/components/common';
 import { cn } from '@/lib/utils';
 
 import type { StatusTone } from './node-utils';
 
-const toneClassName: Record<StatusTone, string> = {
-  success: 'bg-emerald-500/10 border-emerald-500/20 text-emerald-600',
-  warning: 'bg-amber-500/10 border-amber-500/20 text-amber-600',
-  danger: 'bg-destructive/10 border-destructive/20 text-destructive',
-  info: 'bg-blue-500/10 border-blue-500/20 text-blue-600',
+const toneMap: Record<StatusTone, CommonStatusTone> = {
+  success: 'success',
+  warning: 'warning',
+  danger: 'destructive',
+  info: 'info',
 };
 
 export function NodeStatusBadge({
@@ -20,15 +23,11 @@ export function NodeStatusBadge({
   className?: string;
 }) {
   return (
-    <Badge
-      variant='outline'
-      className={cn(
-        'text-[10px] rounded-full py-0 px-2 font-medium',
-        toneClassName[tone],
-        className,
-      )}
+    <StatusBadge
+      tone={toneMap[tone]}
+      className={cn('rounded-full px-2 py-0 text-[10px]', className)}
     >
       {label}
-    </Badge>
+    </StatusBadge>
   );
 }

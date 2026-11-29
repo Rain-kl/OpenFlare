@@ -6,10 +6,13 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Server } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
+import {
+  EmptyStateWithBorder,
+  ErrorInline,
+  LoadingStateWithBorder,
+  PageContainer,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
 import { NodeService } from '@/lib/services/openflare';
 
 import { EdgeNodeDetail } from '../components/edge-node-detail';
@@ -37,26 +40,26 @@ export function NodeDetailPageClient() {
 
   if (!validNodeId) {
     return (
-      <div className='py-6 px-1'>
+      <PageContainer>
         <EmptyStateWithBorder icon={Server} description={t('missingId')} />
-      </div>
+      </PageContainer>
     );
   }
 
   if (nodesQuery.isLoading) {
     return (
-      <div className='py-6 px-1'>
+      <PageContainer>
         <LoadingStateWithBorder
           icon={Server}
           description={t('loadingDetail')}
         />
-      </div>
+      </PageContainer>
     );
   }
 
   if (nodesQuery.isError) {
     return (
-      <div className='py-6 px-1'>
+      <PageContainer>
         <div className='p-8 border border-dashed rounded-lg'>
           <ErrorInline
             message={getErrorMessage(nodesQuery.error, t('requestFailed'))}
@@ -64,21 +67,21 @@ export function NodeDetailPageClient() {
             className='justify-center'
           />
         </div>
-      </div>
+      </PageContainer>
     );
   }
 
   if (!node) {
     return (
-      <div className='py-6 px-1 space-y-4'>
-        <Button variant='ghost' size='sm' className='h-8 px-2' asChild>
+      <PageContainer className='gap-4'>
+        <Button variant='ghost' size='sm' className='h-8 w-fit px-2' asChild>
           <Link href='/nodes'>
             <ArrowLeft className='size-4 mr-1' />
             {t('backToList')}
           </Link>
         </Button>
         <EmptyStateWithBorder icon={Server} description={t('notFound')} />
-      </div>
+      </PageContainer>
     );
   }
 

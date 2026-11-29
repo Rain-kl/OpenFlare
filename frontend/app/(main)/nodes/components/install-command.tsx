@@ -22,6 +22,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { copyTextToClipboard } from '@/lib/utils';
 import type { NodeItem } from '@/lib/services/openflare';
 
 import {
@@ -80,10 +81,10 @@ export function InstallCommand({
   }, [normalizedServerUrl, node.access_token, deploymentVersion]);
 
   const handleCopy = async (value: string, message: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
+    const ok = await copyTextToClipboard(value);
+    if (ok) {
       toast.success(message);
-    } catch {
+    } else {
       toast.error(t('copyFailed'));
     }
   };

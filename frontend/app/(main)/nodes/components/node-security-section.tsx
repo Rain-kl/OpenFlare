@@ -14,22 +14,13 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 
 import {
+  ConfirmDialog,
+  ErrorInline,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
+  LoadingStateWithBorder,
+} from '@/components/common';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -297,61 +288,40 @@ export function NodeSecuritySection({
         </CardContent>
       </Card>
 
-      <AlertDialog open={unquarantineOpen} onOpenChange={setUnquarantineOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t('security.unquarantineTitle')}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('security.unquarantineDesc', { name: node.name })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{tc('cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => unquarantineMutation.mutate(node.id)}
-              disabled={unquarantineMutation.isPending}
-            >
-              {t('security.unquarantineConfirm')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={unquarantineOpen}
+        onOpenChange={setUnquarantineOpen}
+        title={t('security.unquarantineTitle')}
+        description={t('security.unquarantineDesc', { name: node.name })}
+        confirmLabel={t('security.unquarantineConfirm')}
+        cancelLabel={tc('cancel')}
+        tone='default'
+        loading={unquarantineMutation.isPending}
+        onConfirm={() => unquarantineMutation.mutate(node.id)}
+      />
 
-      <AlertDialog
+      <ConfirmDialog
         open={rotateTarget !== null}
         onOpenChange={(open) => {
           if (!open) setRotateTarget(null);
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('security.rotateTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('security.rotateDesc', {
-                name:
-                  rotateTarget?.certificate_name ||
-                  rotateTarget?.primary_domain ||
-                  '',
-              })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{tc('cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                if (rotateTarget) {
-                  rotateMutation.mutate(rotateTarget.certificate_id);
-                }
-              }}
-              disabled={rotateMutation.isPending}
-            >
-              {t('security.rotateConfirm')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('security.rotateTitle')}
+        description={t('security.rotateDesc', {
+          name:
+            rotateTarget?.certificate_name ||
+            rotateTarget?.primary_domain ||
+            '',
+        })}
+        confirmLabel={t('security.rotateConfirm')}
+        cancelLabel={tc('cancel')}
+        tone='default'
+        loading={rotateMutation.isPending}
+        onConfirm={() => {
+          if (rotateTarget) {
+            rotateMutation.mutate(rotateTarget.certificate_id);
+          }
+        }}
+      />
     </div>
   );
 }

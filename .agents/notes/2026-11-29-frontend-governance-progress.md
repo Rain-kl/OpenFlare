@@ -514,6 +514,23 @@
 
 涉及路径：`frontend/app/(main)/nodes`、`frontend/app/(main)/tunnels`、`frontend/lib/services/openflare/node.service.ts`、`frontend/lib/services/openflare/node-tag.service.ts`、`frontend/lib/services/openflare/exec.service.ts`、`frontend/lib/services/openflare/ping.service.ts`、`frontend/lib/services/openflare/tunnel.service.ts`
 
+### 发现的问题
+
+1. **旧组件路径与确认弹窗/搜索框重复（Architectural Erosion）**：`nodes/` 与 `tunnels/` 下 12 个文件（`nodes/page-client.tsx`、`nodes/detail/page-client.tsx`、`node-ping-panel.tsx`、`node-runtime-logs.tsx`、`node-security-section.tsx`、`node-tags-dialog.tsx`、`tunnels/detail/page-client.tsx`、`tunnels/relays/detail/page-client.tsx`、`tunnels/components/{tunnels,relays,pools,topology}-tab.tsx`）仍导入 `@/components/layout/*`；11 处手写 `AlertDialog`（其中 `node-observability.tsx` 还重复渲染了两份相同的清理确认弹窗）未复用 `ConfirmDialog`；`node-multi-selector.tsx` 未复用 `SearchInput`；`nodes/page-client.tsx` 与 `tunnels/page-client.tsx` 等页面头未统一 `PageContainer`/`PageHeader`。
+2. **硬编码状态色与多处重复工具函数（Design & Code Duplication）**：`node-status-badge.tsx` 与 `tunnel-status-badge.tsx`、`edge-node-detail.tsx` 使用硬编码 `emerald-*`/`amber-*`/`blue-*` 颜色，未接入公共 `StatusBadge`；`tunnels/components/tunnel-utils.ts` 与 `nodes/components/node-utils.ts` 重复定义 `getErrorMessage`；`exec-result-card.tsx`、`install-command.tsx`、`relay-editor-dialog.tsx`、`deploy-command-dialog.tsx` 重复手写 `navigator.clipboard.writeText`，未复用 `@/lib/utils` 的 `copyTextToClipboard`。
+
+### 修复措施
+
+1. 全面将 `nodes/` 与 `tunnels/` 下 12 个文件对 `@/components/layout/*` 的旧导入替换为 `@/components/common`。
+2. 统一页面壳层、确认弹窗与搜索组件：`nodes/page-client.tsx`、`nodes/detail/page-client.tsx`、`tunnels/page-client.tsx` 接入 `PageContainer`/`PageHeader`；`node-multi-selector.tsx` 接入 `SearchInput`；将 11 处手写 `AlertDialog` 统一替换为 `ConfirmDialog`（并消除 `node-observability.tsx` 中的重复弹窗实例）。
+3. 统一状态徽章与共享工具：`node-status-badge.tsx`、`tunnel-status-badge.tsx` 改为基于 `@/components/common` 的 `StatusBadge` 封装，`edge-node-detail.tsx` 的 `text-amber-700` 改为语义 `text-warning` 与 `border-dashed`；`tunnel-utils.ts` 与 `node-utils.ts` 复用 `@/lib/utils` 的 `getErrorMessage`；`exec-result-card.tsx`、`install-command.tsx`、`relay-editor-dialog.tsx`、`deploy-command-dialog.tsx` 统一复用 `copyTextToClipboard`。
+4. 修复既有测试 `tests/openflare/tunnel-console.test.tsx` 缺失的 `next/navigation` mock，并新增 `frontend/tests/unit/nodes-tunnels-utils.test.tsx`（2 tests）。
+
+### 验证结果
+
+- `vitest run`（6 个测试文件：`nodes-tunnels-utils.test.tsx`、`node-service.test.ts`、`node-install-command.test.ts`、`node-pagination.test.tsx`、`edge-node-detail.test.tsx`、`tunnel-console.test.tsx`）：6 个测试文件、19 个用例全部通过。
+- `tsc --noEmit`、`eslint`、`biome check`：全部通过（0 errors）。
+
 ## F17 DNS、SmartDNS、Cloudflare 与网络诊断工具 (`dns-cloudflare-and-network-tools`)
 
 涉及路径：`frontend/app/(main)/dns`、`frontend/app/(main)/dns-accounts`、`frontend/app/(main)/cloudflare`、`frontend/app/(main)/network-tools`、`frontend/lib/services/openflare/dns-account.service.ts`、`frontend/lib/services/openflare/smartdns.service.ts`、`frontend/lib/services/openflare/cloudflare.service.ts`、`frontend/lib/services/openflare/network-tools.service.ts`

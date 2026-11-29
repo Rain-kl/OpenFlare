@@ -8,6 +8,12 @@ import { TunnelService } from '@/lib/services/openflare/tunnel.service';
 import apiClient from '@/lib/services/core/api-client';
 import en from '@/messages/en.json';
 
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: vi.fn() }),
+  usePathname: () => '/tunnels',
+  useSearchParams: () => new URLSearchParams(),
+}));
+
 vi.mock('@/lib/services/core/api-client', () => ({
   default: { get: vi.fn(), post: vi.fn() },
 }));
