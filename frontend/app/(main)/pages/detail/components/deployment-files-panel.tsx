@@ -3,8 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 
-import { EmptyInline } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
+import { EmptyInline, ErrorInline } from '@/components/common';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table,
@@ -15,6 +14,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { PagesService } from '@/lib/services/openflare';
+import { getErrorMessage } from '@/lib/utils';
 
 import {
   deploymentFilesQueryKey,
@@ -49,11 +49,7 @@ export function DeploymentFilesPanel({
     return (
       <div className='p-4'>
         <ErrorInline
-          message={
-            filesQuery.error instanceof Error
-              ? filesQuery.error.message
-              : t('loadFailed')
-          }
+          message={getErrorMessage(filesQuery.error, t('loadFailed'))}
           onRetry={() => void filesQuery.refetch()}
         />
       </div>

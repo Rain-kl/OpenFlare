@@ -5,16 +5,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { ConfirmDialog } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -443,38 +434,23 @@ export function PagesSourceDialog({
         </DialogContent>
       </Dialog>
 
-      <AlertDialog
+      <ConfirmDialog
         open={confirmation !== null}
         onOpenChange={(nextOpen) => {
           if (!nextOpen && !isPending) setConfirmation(null);
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('switchManualTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('switchManualDesc')}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={isPending}>
-              {tCommon('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              disabled={isPending}
-              onClick={(event) => {
-                event.preventDefault();
-                if (confirmation === 'manual') {
-                  deleteMutation.mutate();
-                }
-              }}
-            >
-              {isPending ? <Spinner data-icon='inline-start' /> : null}
-              {tCommon('confirm')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('switchManualTitle')}
+        description={t('switchManualDesc')}
+        confirmLabel={tCommon('confirm')}
+        cancelLabel={tCommon('cancel')}
+        tone='default'
+        loading={isPending}
+        onConfirm={() => {
+          if (confirmation === 'manual') {
+            deleteMutation.mutate();
+          }
+        }}
+      />
     </>
   );
 }

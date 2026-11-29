@@ -5,11 +5,16 @@ import { useQuery } from '@tanstack/react-query';
 import { FileText, Plus, RefreshCw } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
+import {
+  EmptyStateWithBorder,
+  ErrorInline,
+  LoadingStateWithBorder,
+  PageContainer,
+  PageHeader,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { PagesService } from '@/lib/services/openflare';
+import { getErrorMessage } from '@/lib/utils';
 
 import { ProjectEditorDialog } from './components/project-editor-dialog';
 import { ProjectListItem } from './components/project-list-item';
@@ -26,43 +31,35 @@ export default function PagesPage() {
   });
 
   return (
-    <div className='py-6 px-1 space-y-6'>
-      <div className='flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>
-        <div className='flex items-center gap-2'>
-          <FileText className='size-5 text-primary' />
-          <div>
-            <h1 className='text-2xl font-semibold tracking-tight'>
-              {t('title')}
-            </h1>
-            <p className='text-sm text-muted-foreground'>{t('subtitle')}</p>
-          </div>
-        </div>
-        <div className='flex gap-2'>
-          <Button
-            variant='outline'
-            size='sm'
-            onClick={() => void projectsQuery.refetch()}
-            disabled={projectsQuery.isFetching}
-          >
-            <RefreshCw
-              className={`size-3.5 mr-1 ${projectsQuery.isFetching ? 'animate-spin' : ''}`}
-            />
-            {t('refresh')}
-          </Button>
-          <Button size='sm' onClick={() => setEditorOpen(true)}>
-            <Plus className='size-3.5 mr-1' />
-            {t('create')}
-          </Button>
-        </div>
-      </div>
+    <PageContainer>
+      <PageHeader
+        icon={FileText}
+        title={t('title')}
+        description={t('subtitle')}
+        actions={
+          <>
+            <Button
+              variant='outline'
+              size='sm'
+              onClick={() => void projectsQuery.refetch()}
+              disabled={projectsQuery.isFetching}
+            >
+              <RefreshCw
+                className={`size-3.5 mr-1 ${projectsQuery.isFetching ? 'animate-spin' : ''}`}
+              />
+              {t('refresh')}
+            </Button>
+            <Button size='sm' onClick={() => setEditorOpen(true)}>
+              <Plus className='size-3.5 mr-1' />
+              {t('create')}
+            </Button>
+          </>
+        }
+      />
 
       {projectsQuery.isError ? (
         <ErrorInline
-          message={
-            projectsQuery.error instanceof Error
-              ? projectsQuery.error.message
-              : tCommon('loadFailed')
-          }
+          message={getErrorMessage(projectsQuery.error, tCommon('loadFailed'))}
           onRetry={() => void projectsQuery.refetch()}
         />
       ) : null}
@@ -83,6 +80,6 @@ export default function PagesPage() {
       </div>
 
       <ProjectEditorDialog open={editorOpen} onOpenChange={setEditorOpen} />
-    </div>
+    </PageContainer>
   );
 }

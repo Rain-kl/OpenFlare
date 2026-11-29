@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import {
   ArrowLeft,
   FileCode2,
@@ -13,18 +13,8 @@ import {
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
+import { ConfirmDialog, PageContainer } from '@/components/common';
 import { HtmlEditorWorkspace } from '@/components/common/html-editor-workspace';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import {
   Select,
@@ -49,12 +39,14 @@ type PageEditorProps = {
   title: string;
   backPath: string;
   backLabel: string;
-  help: string;
+  help?: string;
   savedMessage: string;
   preview: (html: string) => string;
   previewTitle: string;
   previewSandbox?: string;
   previewHint?: string;
+  footerHint?: ReactNode;
+  restoreDescription?: string;
   mergeHTML?: (latestOption: string, html: string) => string;
 };
 
@@ -72,12 +64,15 @@ export function ResponsePageHtmlEditor({
   previewTitle,
   previewSandbox,
   previewHint,
+  footerHint,
+  restoreDescription,
   mergeHTML,
 }: PageEditorProps) {
   const t = useTranslations('responses');
   const tc = useTranslations('common');
   const [draft, setDraft] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string>();
+  const [restoreOpen, setRestoreOpen] = useState(false);
   const templates = typeof template === 'string' ? undefined : template;
   const templateId = selectedId ?? templates?.defaultId;
   const templateHTML =
@@ -100,7 +95,7 @@ export function ResponsePageHtmlEditor({
   };
 
   return (
-    <div className='flex w-full flex-col gap-4 py-6 px-1'>
+    <PageContainer className='gap-4'>
       <div className='flex items-center gap-3'>
         <Button variant='outline' size='icon' className='size-8' asChild>
           <Link href={backPath} aria-label={backLabel}>
@@ -112,7 +107,7 @@ export function ResponsePageHtmlEditor({
           <h1 className='text-2xl font-semibold tracking-tight'>{title}</h1>
         </div>
       </div>
-      <p className='text-sm text-muted-foreground'>{help}</p>
+      {help ? <p className='text-sm text-muted-foreground'>{help}</p> : null}
 
       <HtmlEditorWorkspace
         value={html}
@@ -122,7 +117,9 @@ export function ResponsePageHtmlEditor({
         previewSandbox={previewSandbox}
         maxBytes={maxBytes}
         showPreviewLink={false}
-        footerHint={previewHint ?? null}
+        footerHint={
+          footerHint !== undefined ? footerHint : (previewHint ?? null)
+        }
         toolbarRight={
           <>
             {templates && (
@@ -158,34 +155,17 @@ export function ResponsePageHtmlEditor({
               <Sparkles className='size-3.5' />
               {t('loadTemplate')}
             </Button>
-            <AlertDialog>
-              <AlertDialogTrigger asChild>
-                <Button
-                  type='button'
-                  variant='ghost'
-                  size='sm'
-                  className='h-7 px-2 text-[11px]'
-                  disabled={!html.trim()}
-                >
-                  <RotateCcw className='size-3.5' />
-                  {t('restoreDefault')}
-                </Button>
-              </AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>{t('restoreTitle')}</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    {t('restoreOfflineDesc')}
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>{tc('cancel')}</AlertDialogCancel>
-                  <AlertDialogAction onClick={() => setDraft('')}>
-                    {t('confirmRestore')}
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
+            <Button
+              type='button'
+              variant='ghost'
+              size='sm'
+              className='h-7 px-2 text-[11px]'
+              disabled={!html.trim()}
+              onClick={() => setRestoreOpen(true)}
+            >
+              <RotateCcw className='size-3.5' />
+              {t('restoreDefault')}
+            </Button>
             <Button
               type='button'
               size='sm'
@@ -203,6 +183,20 @@ export function ResponsePageHtmlEditor({
           </>
         }
       />
-    </div>
+
+      <ConfirmDialog
+        open={restoreOpen}
+        onOpenChange={setRestoreOpen}
+        title={t('restoreTitle')}
+        description={restoreDescription ?? t('restoreOfflineDesc')}
+        confirmLabel={t('confirmRestore')}
+        cancelLabel={tc('cancel')}
+        tone='default'
+        onConfirm={() => {
+          setDraft('');
+          setRestoreOpen(false);
+        }}
+      />
+    </PageContainer>
   );
 }

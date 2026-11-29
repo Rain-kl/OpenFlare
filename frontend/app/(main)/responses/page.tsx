@@ -5,12 +5,17 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { MessageSquareText } from 'lucide-react';
 
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
+import {
+  EmptyStateWithBorder,
+  ErrorInline,
+  LoadingStateWithBorder,
+  PageContainer,
+  PageHeader,
+} from '@/components/common';
 import { useAuth } from '@/components/providers/auth-provider';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { OptionService } from '@/lib/services/openflare';
+import { getErrorMessage } from '@/lib/utils';
 
 import { SiteAuthPageTab } from './components/site-auth-page-tab';
 import { ErrorPageTab } from './components/error-page-tab';
@@ -65,66 +70,58 @@ function ResponsesPageContent() {
 
   if (authLoading) {
     return (
-      <div className='w-full py-6 px-1'>
+      <PageContainer>
         <LoadingStateWithBorder
           icon={MessageSquareText}
           description={t('loadingPermission')}
         />
-      </div>
+      </PageContainer>
     );
   }
 
   if (!user?.is_admin) {
     return (
-      <div className='w-full py-6 px-1'>
+      <PageContainer>
         <EmptyStateWithBorder
           icon={MessageSquareText}
           title={t('forbidden')}
           description={t('forbiddenSettings')}
         />
-      </div>
+      </PageContainer>
     );
   }
 
   if (optionsQuery.isLoading) {
     return (
-      <div className='w-full py-6 px-1'>
+      <PageContainer>
         <LoadingStateWithBorder
           icon={MessageSquareText}
           description={t('loadingConfig')}
         />
-      </div>
+      </PageContainer>
     );
   }
 
   if (optionsQuery.isError) {
     return (
-      <div className='w-full py-6 px-1'>
+      <PageContainer>
         <ErrorInline
-          message={
-            optionsQuery.error instanceof Error
-              ? optionsQuery.error.message
-              : t('loadFailed')
-          }
+          message={getErrorMessage(optionsQuery.error, t('loadFailed'))}
           onRetry={() => void optionsQuery.refetch()}
         />
-      </div>
+      </PageContainer>
     );
   }
 
   if (!optionsQuery.data) return null;
 
   return (
-    <div className='flex w-full flex-col gap-6 py-6 px-1'>
-      <div className='flex items-center gap-2'>
-        <MessageSquareText className='size-5 text-primary' />
-        <div>
-          <h1 className='text-2xl font-semibold tracking-tight'>
-            {t('title')}
-          </h1>
-          <p className='text-sm text-muted-foreground'>{t('subtitle')}</p>
-        </div>
-      </div>
+    <PageContainer>
+      <PageHeader
+        icon={MessageSquareText}
+        title={t('title')}
+        description={t('subtitle')}
+      />
 
       <Tabs
         value={activeTab}
@@ -170,7 +167,7 @@ function ResponsesPageContent() {
           <SiteAuthPageTab optionMap={optionMap} />
         </TabsContent>
       </Tabs>
-    </div>
+    </PageContainer>
   );
 }
 
@@ -179,12 +176,12 @@ export default function ResponsesPage() {
   return (
     <Suspense
       fallback={
-        <div className='w-full py-6 px-1'>
+        <PageContainer>
           <LoadingStateWithBorder
             icon={MessageSquareText}
             description={t('loadingPage')}
           />
-        </div>
+        </PageContainer>
       }
     >
       <ResponsesPageContent />
