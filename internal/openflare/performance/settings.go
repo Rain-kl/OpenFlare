@@ -100,6 +100,7 @@ var Parameters = []Parameter{
 	integer("cache", "cache_max_lock_retries", 1, 0, 16),
 	integer("cache", "ofc_memory_capacity_mib", 0, 0, 512),
 	integer("cache", "ofc_disk_capacity_mib", 0, 0, 4096),
+	integer("cache", "ofc_archive_capacity_mib", 0, 0, 4096),
 	integer("cache", "ofc_disk_reserve_mib", 128, 0, 1048576),
 	integer("cache", OFCPeerPortKey, 0, 0, 65535),
 }
@@ -139,6 +140,9 @@ func Normalize(input map[string]json.RawMessage) (Settings, error) {
 	}
 	if settings["cache_max_object_mib"].(int) > settings[capacityKey].(int) {
 		return nil, fmt.Errorf("cache_max_object_mib must be at most %s", capacityKey)
+	}
+	if settings["ofc_archive_capacity_mib"].(int) > settings["ofc_disk_capacity_mib"].(int) {
+		return nil, fmt.Errorf("ofc_archive_capacity_mib must be at most ofc_disk_capacity_mib")
 	}
 	return settings, nil
 }

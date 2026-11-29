@@ -24,6 +24,8 @@ pub(crate) struct Settings {
     pub(crate) ofc_memory_capacity_mib: usize,
     #[serde(default)]
     pub(crate) ofc_disk_capacity_mib: usize,
+    #[serde(default)]
+    pub(crate) ofc_archive_capacity_mib: usize,
     #[serde(default = "default_disk_reserve")]
     pub(crate) ofc_disk_reserve_mib: u64,
     #[serde(default)]
@@ -39,6 +41,7 @@ impl Default for Settings {
         Self {
             ofc_memory_capacity_mib: 0,
             ofc_disk_capacity_mib: 0,
+            ofc_archive_capacity_mib: 0,
             ofc_disk_reserve_mib: default_disk_reserve(),
             ofc_peer_port: 0,
         }
@@ -49,6 +52,7 @@ impl Settings {
     pub(crate) fn is_valid(&self) -> bool {
         self.ofc_memory_capacity_mib <= 512
             && self.ofc_disk_capacity_mib <= 4096
+            && self.ofc_archive_capacity_mib <= self.ofc_disk_capacity_mib
             && self.ofc_disk_reserve_mib <= 1_048_576
     }
 }
@@ -94,14 +98,16 @@ impl Cache {
 
     pub(crate) async fn initialize_disk(&self, state_dir: &Path) {
         let capacity = self.settings.ofc_disk_capacity_mib << 20;
+        let archive_capacity = self.settings.ofc_archive_capacity_mib << 20;
         let reserve = self.settings.ofc_disk_reserve_mib << 20;
         for attempt in 0..16 {
             let state_dir = state_dir.to_owned();
-            let opened =
-                tokio::task::spawn_blocking(move || Disk::open(&state_dir, capacity, reserve))
-                    .await
-                    .context("join OFC disk initialization")
-                    .and_then(|result| result);
+            let opened = tokio::task::spawn_blocking(move || {
+                Disk::open(&state_dir, capacity, archive_capacity, reserve)
+            })
+            .await
+            .context("join OFC disk initialization")
+            .and_then(|result| result);
             match opened {
                 Ok(Some(disk)) => {
                     if self.disk.set(disk).is_err() {
@@ -125,7 +131,13 @@ impl Cache {
     }
 
     pub(crate) fn can_prefetch(&self) -> bool {
-        self.memory.is_some() || self.disk.get().is_some_and(|disk| disk.can_prefetch())
+        self.memory.is_some() || self.block_disk().is_some_and(|disk| disk.can_prefetch())
+    }
+
+    fn block_disk(&self) -> Option<&Arc<Disk>> {
+        (self.settings.ofc_disk_capacity_mib > self.settings.ofc_archive_capacity_mib)
+            .then(|| self.disk.get())
+            .flatten()
     }
 
     pub(crate) fn disk_contains(&self, key: &BlockKey) -> bool {
@@ -137,6 +149,34 @@ impl Cache {
             return Some(bytes);
         }
         self.disk.get()?.read(key).await
+    }
+
+    pub(crate) fn wants_archive(&self, digest: &[u8; 32], size: usize) -> bool {
+        self.disk
+            .get()
+            .is_some_and(|disk| disk.wants_archive(digest, size))
+    }
+
+    pub(crate) async fn archive_has_space(&self, size: usize) -> bool {
+        if let Some(disk) = self.disk.get() {
+            return disk.archive_has_space(size).await;
+        }
+        false
+    }
+
+    pub(crate) async fn store_archive(&self, digest: [u8; 32], bytes: Bytes) {
+        if let Some(disk) = self.disk.get() {
+            disk.store_archive(digest, bytes).await;
+        }
+    }
+
+    pub(crate) async fn read_archive(
+        &self,
+        digest: [u8; 32],
+        offset: u64,
+        size: u32,
+    ) -> Option<Bytes> {
+        self.disk.get()?.read_archive(digest, offset, size).await
     }
 
     pub(crate) fn reserve(&self, key: BlockKey) -> Result<(Read, Option<Fill>)> {
@@ -203,7 +243,7 @@ impl Fill {
     }
 
     fn publish(self, cache: &Cache, bytes: Bytes, store_on_disk: bool) {
-        let disk = cache.disk.get().filter(|_| store_on_disk);
+        let disk = cache.block_disk().filter(|_| store_on_disk);
         // A disk hit shows a repeat access. Cold data only enters the memory
         // cache if there is no disk tier or the disk cannot take more work.
         let retained = if disk.is_none_or(|disk| !disk.can_prefetch()) {
