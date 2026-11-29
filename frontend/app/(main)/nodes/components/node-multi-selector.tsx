@@ -1,12 +1,11 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Search } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
+import { SearchInput } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Input } from '@/components/ui/input';
 import type { NodeItem } from '@/lib/services/openflare';
 import { cn } from '@/lib/utils';
 
@@ -71,15 +70,13 @@ export function NodeMultiSelector({
   return (
     <div className='space-y-2.5'>
       <div className='flex flex-wrap items-center gap-2'>
-        <div className='relative min-w-[180px] flex-1'>
-          <Search className='pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground' />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={t('pagination.searchPlaceholder')}
-            className='h-8 pl-8 text-xs'
-          />
-        </div>
+        <SearchInput
+          value={search}
+          onValueChange={setSearch}
+          placeholder={t('pagination.searchPlaceholder')}
+          containerClassName='min-w-[180px] flex-1 sm:w-auto'
+          className='h-8 text-xs'
+        />
         <div className='flex items-center gap-1'>
           <Button
             type='button'

@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
+import { copyTextToClipboard } from '@/lib/utils';
 import {
   Dialog,
   DialogContent,
@@ -56,10 +57,10 @@ export function DeployCommandDialog({
       : buildConnectorDockerCommand(resolvedServerUrl, effectiveToken);
 
   const handleCopy = async (text: string, label: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
       toast.success(t('deploy.copied', { target: label }));
-    } catch {
+    } else {
       toast.error(t('deploy.copyFailed'));
     }
   };

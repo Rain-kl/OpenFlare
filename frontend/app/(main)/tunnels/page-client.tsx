@@ -7,16 +7,7 @@ import { Loader2, Network, Plus, RefreshCw } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { ConfirmDialog, PageContainer, PageHeader } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type {
@@ -264,56 +255,53 @@ export function TunnelsPageClient() {
   const tunnels = topology?.tunnels ?? [];
 
   return (
-    <div className='flex w-full flex-col gap-6 py-6 px-1'>
-      <div className='flex flex-wrap items-center justify-between gap-3'>
-        <div className='flex items-center gap-2'>
-          <Network className='size-5 text-primary' />
-          <h1 className='text-2xl font-semibold tracking-tight'>
-            {t('title')}
-          </h1>
-        </div>
-
-        <div className='flex flex-wrap items-center gap-2'>
-          <Button
-            variant='outline'
-            size='sm'
-            className='h-7 text-xs'
-            disabled={topologyQuery.isFetching}
-            onClick={() => void invalidateAll()}
-          >
-            {topologyQuery.isFetching ? (
-              <Loader2 className='size-3.5 mr-1 animate-spin' />
-            ) : (
-              <RefreshCw className='size-3.5 mr-1' />
-            )}
-            {t('common.refresh')}
-          </Button>
-          <Button
-            variant='outline'
-            size='sm'
-            className='h-7 text-xs'
-            onClick={() => {
-              setEditingRelay(null);
-              setRelayDialogOpen(true);
-            }}
-          >
-            <Plus className='size-3.5 mr-1' />
-            {t('relays.create')}
-          </Button>
-          <Button
-            variant='secondary'
-            size='sm'
-            className='h-7 text-xs'
-            onClick={() => {
-              setEditingTunnel(null);
-              setTunnelDialogOpen(true);
-            }}
-          >
-            <Plus className='size-3.5 mr-1' />
-            {t('tunnels.create')}
-          </Button>
-        </div>
-      </div>
+    <PageContainer>
+      <PageHeader
+        icon={Network}
+        title={t('title')}
+        actions={
+          <>
+            <Button
+              variant='outline'
+              size='sm'
+              className='h-7 text-xs'
+              disabled={topologyQuery.isFetching}
+              onClick={() => void invalidateAll()}
+            >
+              {topologyQuery.isFetching ? (
+                <Loader2 className='size-3.5 mr-1 animate-spin' />
+              ) : (
+                <RefreshCw className='size-3.5 mr-1' />
+              )}
+              {t('common.refresh')}
+            </Button>
+            <Button
+              variant='outline'
+              size='sm'
+              className='h-7 text-xs'
+              onClick={() => {
+                setEditingRelay(null);
+                setRelayDialogOpen(true);
+              }}
+            >
+              <Plus className='size-3.5 mr-1' />
+              {t('relays.create')}
+            </Button>
+            <Button
+              variant='secondary'
+              size='sm'
+              className='h-7 text-xs'
+              onClick={() => {
+                setEditingTunnel(null);
+                setTunnelDialogOpen(true);
+              }}
+            >
+              <Plus className='size-3.5 mr-1' />
+              {t('tunnels.create')}
+            </Button>
+          </>
+        }
+      />
 
       <Tabs
         value={activeTab}
@@ -439,33 +427,20 @@ export function TunnelsPageClient() {
         />
       ) : null}
 
-      <AlertDialog
+      <ConfirmDialog
         open={Boolean(deleteTarget)}
         onOpenChange={(next) => !next && setDeleteTarget(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('common.deleteTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('common.deleteDesc', { name: deleteTarget?.name ?? '' })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleteMutation.isPending}>
-              {tc('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              className='bg-destructive text-white hover:bg-destructive/90'
-              disabled={deleteMutation.isPending}
-              onClick={() => deleteMutation.mutate()}
-            >
-              {deleteMutation.isPending
-                ? t('common.deleting')
-                : t('common.confirmDelete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
+        title={t('common.deleteTitle')}
+        description={t('common.deleteDesc', { name: deleteTarget?.name ?? '' })}
+        confirmLabel={
+          deleteMutation.isPending
+            ? t('common.deleting')
+            : t('common.confirmDelete')
+        }
+        cancelLabel={tc('cancel')}
+        loading={deleteMutation.isPending}
+        onConfirm={() => deleteMutation.mutate()}
+      />
+    </PageContainer>
   );
 }

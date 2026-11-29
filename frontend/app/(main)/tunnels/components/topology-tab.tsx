@@ -3,7 +3,7 @@
 import { Activity } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
-import { EmptyStateWithBorder } from '@/components/layout/empty';
+import { EmptyStateWithBorder } from '@/components/common';
 import {
   Card,
   CardContent,

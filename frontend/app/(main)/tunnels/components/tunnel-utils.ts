@@ -1,4 +1,7 @@
 import type { TunnelInput } from '@/lib/services/openflare';
+import { getErrorMessage } from '@/lib/utils';
+
+export { getErrorMessage };
 
 export type TunnelStatusTone = 'success' | 'warning' | 'danger' | 'info';
 
@@ -22,10 +25,6 @@ export function getTunnelStatusTone(status: string): TunnelStatusTone {
     default:
       return 'info';
   }
-}
-
-export function getErrorMessage(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback;
 }
 
 export function splitCommaOrLineList(raw: string): string[] {

@@ -12,11 +12,10 @@ import {
 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import {
+  EmptyStateWithBorder,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
-
-import { EmptyStateWithBorder } from '@/components/layout/empty';
+} from '@/components/common';
 import {
   Card,
   CardContent,

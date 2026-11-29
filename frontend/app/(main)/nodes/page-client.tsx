@@ -8,21 +8,16 @@ import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+  ConfirmDialog,
+  EmptyStateWithBorder,
+  ErrorInline,
+  LoadingStateWithBorder,
+  PageContainer,
+  PageHeader,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
 import type {
   NodeItem,
   NodeListQuery,
@@ -148,45 +143,43 @@ function NodesPage() {
   };
 
   return (
-    <div className='flex w-full flex-col gap-6 py-6 px-1'>
-      <div className='flex items-center justify-between gap-3'>
-        <div className='flex items-center gap-2'>
-          <Server className='size-5 text-primary' />
-          <h1 className='text-2xl font-semibold tracking-tight'>
-            {t('title')}
-          </h1>
-        </div>
-        <div className='flex items-center gap-2'>
-          <Button
-            type='button'
-            variant='outline'
-            size='sm'
-            onClick={() => setTagsOpen(true)}
-          >
-            <Tags data-icon='inline-start' />
-            {t('manageTags')}
-          </Button>
-          <Button variant='outline' size='icon-sm' asChild>
-            <Link
-              href='/apply-logs'
-              aria-label={t('applyLogs')}
-              title={t('applyLogs')}
+    <PageContainer>
+      <PageHeader
+        icon={Server}
+        title={t('title')}
+        actions={
+          <>
+            <Button
+              type='button'
+              variant='outline'
+              size='sm'
+              onClick={() => setTagsOpen(true)}
             >
-              <FileText />
-            </Link>
-          </Button>
-          <Button
-            type='button'
-            variant='secondary'
-            size='icon-sm'
-            aria-label={t('create')}
-            title={t('create')}
-            onClick={() => setEditorOpen(true)}
-          >
-            <Plus />
-          </Button>
-        </div>
-      </div>
+              <Tags data-icon='inline-start' />
+              {t('manageTags')}
+            </Button>
+            <Button variant='outline' size='icon-sm' asChild>
+              <Link
+                href='/apply-logs'
+                aria-label={t('applyLogs')}
+                title={t('applyLogs')}
+              >
+                <FileText />
+              </Link>
+            </Button>
+            <Button
+              type='button'
+              variant='secondary'
+              size='icon-sm'
+              aria-label={t('create')}
+              title={t('create')}
+              onClick={() => setEditorOpen(true)}
+            >
+              <Plus />
+            </Button>
+          </>
+        }
+      />
 
       <Card className='gap-2'>
         <CardHeader className='flex flex-wrap items-start justify-between gap-3 px-4'>
@@ -275,41 +268,23 @@ function NodesPage() {
 
       <NodeTagsDialog open={tagsOpen} onOpenChange={setTagsOpen} />
 
-      <AlertDialog
+      <ConfirmDialog
         open={Boolean(deleteTarget)}
         onOpenChange={(open) => !open && setDeleteTarget(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('deleteTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('deleteDesc', { name: deleteTarget?.name ?? '' })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel
-              disabled={
-                deleteMutation.isPending || nodesQuery.isPlaceholderData
-              }
-            >
-              {tc('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              className='bg-destructive text-white hover:bg-destructive/90'
-              disabled={
-                deleteMutation.isPending || nodesQuery.isPlaceholderData
-              }
-              onClick={() =>
-                deleteTarget &&
-                !nodesQuery.isPlaceholderData &&
-                deleteMutation.mutate(deleteTarget.id)
-              }
-            >
-              {deleteMutation.isPending ? t('deleting') : t('confirmDelete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
+        title={t('deleteTitle')}
+        description={t('deleteDesc', { name: deleteTarget?.name ?? '' })}
+        confirmLabel={
+          deleteMutation.isPending ? t('deleting') : t('confirmDelete')
+        }
+        cancelLabel={tc('cancel')}
+        loading={deleteMutation.isPending}
+        disabled={nodesQuery.isPlaceholderData}
+        onConfirm={() => {
+          if (deleteTarget && !nodesQuery.isPlaceholderData) {
+            deleteMutation.mutate(deleteTarget.id);
+          }
+        }}
+      />
+    </PageContainer>
   );
 }

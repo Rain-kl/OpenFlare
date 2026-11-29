@@ -28,6 +28,7 @@ import {
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { copyTextToClipboard } from '@/lib/utils';
 import type {
   TunnelPoolView,
   TunnelRelayBootstrapView,
@@ -90,10 +91,10 @@ export function RelayEditorDialog({
   );
 
   const handleCopy = async (text: string, label: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
       toast.success(t('deploy.copied', { target: label }));
-    } catch {
+    } else {
       toast.error(t('deploy.copyFailed'));
     }
   };

@@ -7,16 +7,7 @@ import { Loader2, Trash2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { ConfirmDialog } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -340,6 +331,21 @@ export function NodeObservability({
     );
   }
 
+  const cleanupConfirmDialog = (
+    <ConfirmDialog
+      open={cleanupOpen}
+      onOpenChange={setCleanupOpen}
+      title={t('obs.cleanupTitle')}
+      description={t('obs.cleanupDesc')}
+      confirmLabel={
+        cleanupMutation.isPending ? t('obs.cleaning') : t('obs.confirmCleanup')
+      }
+      cancelLabel={tc('cancel')}
+      loading={cleanupMutation.isPending}
+      onConfirm={() => cleanupMutation.mutate()}
+    />
+  );
+
   if (variant === 'compact') {
     return (
       <div className='flex flex-col gap-6'>
@@ -423,30 +429,7 @@ export function NodeObservability({
           cleanupPending={cleanupMutation.isPending}
         />
 
-        <AlertDialog open={cleanupOpen} onOpenChange={setCleanupOpen}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>{t('obs.cleanupTitle')}</AlertDialogTitle>
-              <AlertDialogDescription>
-                {t('obs.cleanupDesc')}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel disabled={cleanupMutation.isPending}>
-                {tc('cancel')}
-              </AlertDialogCancel>
-              <AlertDialogAction
-                className='bg-destructive text-white hover:bg-destructive/90'
-                disabled={cleanupMutation.isPending}
-                onClick={() => cleanupMutation.mutate()}
-              >
-                {cleanupMutation.isPending
-                  ? t('obs.cleaning')
-                  : t('obs.confirmCleanup')}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        {cleanupConfirmDialog}
       </div>
     );
   }
@@ -611,30 +594,7 @@ export function NodeObservability({
         cleanupPending={cleanupMutation.isPending}
       />
 
-      <AlertDialog open={cleanupOpen} onOpenChange={setCleanupOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('obs.cleanupTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('obs.cleanupDesc')}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={cleanupMutation.isPending}>
-              {tc('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              className='bg-destructive text-white hover:bg-destructive/90'
-              disabled={cleanupMutation.isPending}
-              onClick={() => cleanupMutation.mutate()}
-            >
-              {cleanupMutation.isPending
-                ? t('obs.cleaning')
-                : t('obs.confirmCleanup')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {cleanupConfirmDialog}
     </div>
   );
 }

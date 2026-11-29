@@ -23,16 +23,7 @@ import {
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { ConfirmDialog } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { getFormattingLocale } from '@/i18n/format';
 import { formatDateTime } from '@/lib/utils';
@@ -469,12 +460,12 @@ export function EdgeNodeDetail({ node }: { node: NodeItem }) {
             <p className='mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'>
               {t('edge.openrestyMessage')}
             </p>
-            <p className='rounded-lg border bg-muted/30 px-3 py-3 leading-6 break-words whitespace-pre-wrap'>
+            <p className='rounded-lg border border-dashed bg-muted/30 px-3 py-3 leading-6 break-words whitespace-pre-wrap'>
               {node.openresty_message || t('edge.noExtraError')}
             </p>
           </div>
           {node.restart_openresty_requested ? (
-            <div className='flex items-center gap-2 text-sm text-amber-700 dark:text-amber-300'>
+            <div className='flex items-center gap-2 text-sm text-warning'>
               <Activity className='size-4' />
               {t('edge.restartPending')}
             </div>
@@ -550,52 +541,30 @@ export function EdgeNodeDetail({ node }: { node: NodeItem }) {
         }
       />
 
-      <AlertDialog open={unquarantineOpen} onOpenChange={setUnquarantineOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t('security.unquarantineTitle')}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('security.unquarantineDesc', { name: node.name })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={unquarantineMutation.isPending}>
-              {tc('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              disabled={unquarantineMutation.isPending}
-              onClick={() => unquarantineMutation.mutate()}
-            >
-              {t('security.unquarantineConfirm')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={unquarantineOpen}
+        onOpenChange={setUnquarantineOpen}
+        title={t('security.unquarantineTitle')}
+        description={t('security.unquarantineDesc', { name: node.name })}
+        confirmLabel={t('security.unquarantineConfirm')}
+        cancelLabel={tc('cancel')}
+        tone='default'
+        loading={unquarantineMutation.isPending}
+        onConfirm={() => unquarantineMutation.mutate()}
+      />
 
-      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('deleteTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('deleteDesc', { name: node.name })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleteMutation.isPending}>
-              {tc('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              className='bg-destructive text-white hover:bg-destructive/90'
-              disabled={deleteMutation.isPending}
-              onClick={() => deleteMutation.mutate()}
-            >
-              {deleteMutation.isPending ? t('deleting') : t('confirmDelete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title={t('deleteTitle')}
+        description={t('deleteDesc', { name: node.name })}
+        confirmLabel={
+          deleteMutation.isPending ? t('deleting') : t('confirmDelete')
+        }
+        cancelLabel={tc('cancel')}
+        loading={deleteMutation.isPending}
+        onConfirm={() => deleteMutation.mutate()}
+      />
     </>
   );
 }

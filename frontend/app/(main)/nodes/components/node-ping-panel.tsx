@@ -8,8 +8,7 @@ import { Info, Loader2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
 import { useChartThemePalette } from '@/components/data/chart-theme';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
+import { ErrorInline, LoadingStateWithBorder } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import {

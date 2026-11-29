@@ -8,7 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import type { ExecTaskResult } from '@/lib/services/openflare';
-import { formatDateTime } from '@/lib/utils';
+import { copyTextToClipboard, formatDateTime } from '@/lib/utils';
 
 export function ExecResultCard({ result }: { result: ExecTaskResult }) {
   const t = useTranslations('nodeExec');
@@ -17,10 +17,10 @@ export function ExecResultCard({ result }: { result: ExecTaskResult }) {
   const isSuccess = !isRunning && result.exit_code === 0;
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(result.result || '');
+    const ok = await copyTextToClipboard(result.result || '');
+    if (ok) {
       toast.success(t('result.copied'));
-    } catch {
+    } else {
       toast.error(t('result.copyFailed'));
     }
   };

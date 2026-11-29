@@ -4,7 +4,7 @@ import { ScrollText } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 
-import { EmptyState } from '@/components/layout/empty';
+import { EmptyState } from '@/components/common';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
