@@ -1,7 +1,10 @@
+mod ofc;
+
 use crate::protocol::config::{CachePolicy, RouteCache};
 use crate::runtime::performance::{node_memory_limit, Cache, DiskCacheSettings, Startup};
 use anyhow::{Context, Result};
 use async_trait::async_trait;
+use ofc::HttpStorage;
 use pingap_cache::{new_cache_backend, update_available_memory, HttpCache, PAGE_SIZE};
 use pingora::{
     cache::{
@@ -9,6 +12,7 @@ use pingora::{
         filters,
         key::{hash_key, HashBinary},
         lock::CacheLock,
+        storage::Storage,
         CacheKey, CacheMeta, CacheMetaDefaults, CacheOptionOverrides, CachePhase, NoCacheReason,
         RespCacheable, VarianceBuilder,
     },
@@ -20,7 +24,7 @@ use pingora_http::{RequestHeader, ResponseHeader};
 use std::{
     fs::DirBuilder,
     os::unix::fs::DirBuilderExt,
-    path::Path,
+    path::{Path, PathBuf},
     sync::LazyLock,
     time::{Duration, SystemTime},
 };
@@ -33,7 +37,8 @@ const DISK_CACHE_DIR: &str = "http-cache";
 static CACHE_LOCK: LazyLock<CacheLock> = LazyLock::new(|| CacheLock::new(Duration::from_secs(60)));
 
 pub(super) struct EdgeCache {
-    storage: &'static HttpCache,
+    storage: &'static (dyn Storage + Sync),
+    cleanup: Option<DiskCleanup>,
     max_object_bytes: u64,
 }
 
@@ -41,6 +46,25 @@ impl EdgeCache {
     pub(super) fn open(state_dir: &Path, startup: Option<&Startup>) -> Result<Self> {
         let capacity = startup.map_or(DEFAULT_CAPACITY_MIB, |settings| settings.cache_capacity_mib);
         let memory_limit = node_memory_limit();
+        if let Some(settings) = startup.filter(|settings| settings.cache_ofc_enabled) {
+            let disk = &settings.disk_cache;
+            let disk_mib = disk.cache_disk_capacity_mib as usize;
+            let memory_mib = capacity.min((memory_limit as usize / 4 / MIB).max(1));
+            let storage = Box::leak(Box::new(HttpStorage::new(
+                memory_mib,
+                disk,
+                settings.ofc.ofc_disk_reserve_mib,
+            )));
+            return Ok(Self {
+                storage,
+                cleanup: Some(DiskCleanup::Ofc {
+                    storage,
+                    state_dir: state_dir.join("http-cache-ofc"),
+                    inactive: Duration::from_secs(disk.cache_disk_inactive_seconds),
+                }),
+                max_object_bytes: HttpStorage::max_object_bytes(memory_mib, disk_mib) as u64,
+            });
+        }
         update_available_memory(memory_limit);
         if let Some(disk) = startup
             .map(|settings| &settings.disk_cache)
@@ -52,6 +76,10 @@ impl EdgeCache {
                     let disk_bytes = disk.cache_disk_capacity_mib * MIB as u64;
                     return Ok(Self {
                         storage,
+                        cleanup: storage
+                            .cache
+                            .inactive()
+                            .map(|inactive| DiskCleanup::Pingap { storage, inactive }),
                         max_object_bytes: disk_bytes.min((memory_limit / 4).max(1)),
                     });
                 }
@@ -66,15 +94,13 @@ impl EdgeCache {
         .context("initialize edge memory cache")?;
         Ok(Self {
             storage,
+            cleanup: None,
             max_object_bytes: storage.max_size(),
         })
     }
 
     pub(super) fn disk_cleanup(&self) -> Option<DiskCleanup> {
-        self.storage.cache.inactive().map(|inactive| DiskCleanup {
-            storage: self.storage,
-            inactive,
-        })
+        self.cleanup.clone()
     }
 
     pub(super) fn enable(
@@ -142,26 +168,50 @@ fn disk_storage(
     )).context("initialize edge disk cache")
 }
 
-pub(super) struct DiskCleanup {
-    storage: &'static HttpCache,
-    inactive: Duration,
+#[derive(Clone)]
+pub(super) enum DiskCleanup {
+    Pingap {
+        storage: &'static HttpCache,
+        inactive: Duration,
+    },
+    Ofc {
+        storage: &'static HttpStorage,
+        state_dir: PathBuf,
+        inactive: Duration,
+    },
 }
 
 #[async_trait]
 impl BackgroundService for DiskCleanup {
     async fn start(&self, mut shutdown: ShutdownWatch) {
-        let mut ticker = interval(self.inactive.min(Duration::from_secs(3600)));
+        let inactive = match self {
+            Self::Pingap { inactive, .. } => *inactive,
+            Self::Ofc {
+                storage,
+                state_dir,
+                inactive,
+            } => {
+                storage.blocks.initialize_disk(state_dir).await;
+                *inactive
+            }
+        };
+        let mut ticker = interval(inactive.min(Duration::from_secs(3600)));
         ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             tokio::select! {
                 biased;
                 _ = shutdown.changed() => return,
                 _ = ticker.tick() => {
-                    let Some(cutoff) = SystemTime::now().checked_sub(self.inactive) else {
-                        continue;
-                    };
-                    if let Err(error) = self.storage.cache.clear(cutoff).await {
-                        tracing::warn!(%error, "could not sweep inactive edge cache files");
+                    match self {
+                        Self::Pingap { storage, .. } => {
+                            let Some(cutoff) = SystemTime::now().checked_sub(inactive) else {
+                                continue;
+                            };
+                            if let Err(error) = storage.cache.clear(cutoff).await {
+                                tracing::warn!(%error, "could not sweep inactive edge cache files");
+                            }
+                        }
+                        Self::Ofc { storage, .. } => storage.sweep(inactive),
                     }
                 }
             }

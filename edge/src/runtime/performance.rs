@@ -76,6 +76,8 @@ pub(crate) struct Startup {
     pub ipv6_only: bool,
     pub dscp: u8,
     pub cache_capacity_mib: usize,
+    #[serde(default)]
+    pub cache_ofc_enabled: bool,
     #[serde(flatten)]
     pub disk_cache: DiskCacheSettings,
     #[serde(flatten)]

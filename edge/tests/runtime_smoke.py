@@ -273,6 +273,11 @@ class Controller(http.server.BaseHTTPRequestHandler):
         elif self.path == "/disk-too-large":
             self.server.origins[self.path] = self.server.origins.get(self.path, 0) + 1
             self.answer(b"x" * (1024 * 1024 + 1))
+        elif self.path == "/disk-stream":
+            self.server.origins[self.path] = self.server.origins.get(self.path, 0) + 1
+            language = self.headers.get("Accept-Language", "en")
+            self.answer((language.encode() + b"\n") * (OFPD_BLOCK + 17),
+                        headers=(("Vary", "Accept-Language"),))
         elif self.path == "/slow-origin":
             time.sleep(1.3)
             try:
@@ -822,7 +827,7 @@ def regional(binary, *, archive_only=False, diffusion=False):
     print("Regional OFC smoke passed")
 
 
-def main(binary):
+def main(binary, *, http_ofc=False):
     version = binary_version(binary)
     server = start_controller(version)
     control_url = f"http://127.0.0.1:{server.server_port}"
@@ -1142,6 +1147,7 @@ def main(binary):
                 policy["cache_disk_reading_max"] = 4
                 policy["cache_disk_writing_max"] = 2
                 policy["cache_max_object_mib"] = 1
+                policy["cache_ofc_enabled"] = http_ofc
                 policy["ofc_memory_capacity_mib"] = 1
                 server.performance = policy
                 server.heartbeat_interval = 10_000
@@ -1173,19 +1179,29 @@ def main(binary):
                 assert (status, body) == (200, "localhost named.edge.test"), (status, body)
                 assert request("edge.test", "/slow-origin")[0] == 200
                 assert request("cache.edge.test", "/disk-restart")[0] == 200
-                disk_cache_path = path / "http-cache"
+                disk_cache_path = path / ("http-cache-ofc/ofc" if http_ofc else "http-cache")
 
                 def disk_files():
+                    if http_ofc:
+                        return set(disk_cache_path.glob("*.ofc"))
                     return {p for p in disk_cache_path.rglob("*")
                             if p.is_file() and re.fullmatch(r"[0-9a-f]{32}", p.name)}
 
                 files = wait_for(disk_files)
                 assert request("cache.edge.test", "/disk-restart")[0] == 200
                 assert origin_server.origins["/disk-restart"] == 1
-                assert request("cache.edge.test", "/disk-inactive")[0] == 200
-                inactive_file = wait_for(lambda: next(iter(disk_files() - files), None))
-                inactive_timestamp = time.time() - 240
-                os.utime(inactive_file, (inactive_timestamp, inactive_timestamp))
+                if http_ofc:
+                    for language in ("en", "zh", "en", "zh"):
+                        response = request("cache.edge.test", "/disk-stream",
+                                           headers=(f"Accept-Language: {language}",))
+                        assert response[0] == 200 and response[3] == (language + "\n") * (OFPD_BLOCK + 17)
+                    assert origin_server.origins["/disk-stream"] == 2
+                    assert all(file.read_bytes()[:4] == b"OFC\0" for file in files)
+                else:
+                    assert request("cache.edge.test", "/disk-inactive")[0] == 200
+                    inactive_file = wait_for(lambda: next(iter(disk_files() - files), None))
+                    inactive_timestamp = time.time() - 240
+                    os.utime(inactive_file, (inactive_timestamp, inactive_timestamp))
                 assert request("cache.edge.test", "/disk-too-large")[0] == 200
                 assert request("cache.edge.test", "/disk-too-large")[0] == 200
                 assert origin_server.origins["/disk-too-large"] == 2
@@ -1233,10 +1249,11 @@ def main(binary):
                 assert 1 <= int(configured[2]) <= 1024
                 assert json.loads(state_file.read_text())["settings"]["threads_auto"] is True
                 wait_for(lambda: http_route()[0] == 301)
-                wait_for(lambda: not inactive_file.exists())
                 wait_for(lambda: request("edge.test", use_http2=True)[0] == 200)
-                assert request("cache.edge.test", "/disk-inactive")[0] == 200
-                assert origin_server.origins["/disk-inactive"] == 2
+                if not http_ofc:
+                    wait_for(lambda: not inactive_file.exists())
+                    assert request("cache.edge.test", "/disk-inactive")[0] == 200
+                    assert origin_server.origins["/disk-inactive"] == 2
 
                 def ofc_block(contents):
                     for segment in (path / "ofc").glob("*.ofc"):
@@ -1301,7 +1318,7 @@ def main(binary):
                 assert wait_for(lambda: request("edge.test", use_http2=True)[0] == 200)
                 assert not segment.exists()
                 assert request("cache.edge.test", "/disk-restart")[0] == 200
-                assert origin_server.origins["/disk-restart"] == 1
+                assert origin_server.origins["/disk-restart"] == (2 if http_ofc else 1)
                 assert_no_retries()
 
                 server.active = release(3, origin, tls_origin, certificate.read_text(), key.read_text(), empty=True)
@@ -1455,4 +1472,4 @@ if __name__ == "__main__":
     elif "--regional" in sys.argv[2:]:
         regional(binary)
     else:
-        main(binary)
+        main(binary, http_ofc="--http-ofc" in sys.argv[2:])

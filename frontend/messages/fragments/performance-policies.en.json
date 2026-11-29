@@ -233,6 +233,10 @@
         "label": "Node caching",
         "help": "Allow site cache rules to take effect on this node."
       },
+      "cache_ofc_enabled": {
+        "label": "Use OFC for HTTP caching",
+        "help": "Use OFC block storage with memory and disk tiers. OFC starts with an empty cache when enabled."
+      },
       "cache_capacity_mib": {
         "label": "Memory cache capacity",
         "help": "In MiB. When disk caching is enabled, this limits the in-memory cache for frequently accessed objects."

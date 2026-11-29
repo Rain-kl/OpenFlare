@@ -77,6 +77,10 @@ zip 7z gz tar
 
 **OFC 直接实现当前锁定的 Pingora 0.9.1 `pingora::cache::storage::Storage`。** Edge 的 `EdgeCache::open` 选择存储实现，再沿用 `session.cache.enable(...)`。现有 OpenFlare 规则与 Pingora 继续处理请求和响应准入、缓存键及 `Vary`、回源合并、条件验证和陈旧响应。OFC 负责存储、分层、配额和记录代次。节点启用 OFC 后，由它管理该命名空间的容量和淘汰，沿用现有站点开关、对象上限和日志状态。 [现有 Edge 接入](https://github.com/Rain-kl/OpenFlare/blob/8314d81b61a2db210e958c43094434c0876b7335/edge/src/proxy/cache.rs#L35-L110) · [Pingora 0.9.1 存储接口](https://github.com/cloudflare/pingora/blob/f86ffda5d3ae5c3baf5125682138b33b26c01b08/pingora-cache/src/storage.rs#L144-L252) · [OFC 缓存框架](./edge-artifact-cache-framework.md)
 
+性能策略中的 **HTTP 缓存使用 OFC** 默认关闭。启用后，HTTP 正文复用 OFC 的 `64 KiB` 块、TinyUFO 热层和连续磁盘段，独立使用 `http-cache-ofc/ofc` 和 HTTP 的既有容量配置。对象目录和在途填充有限额。填充按块写入，容量不足、存储繁忙或内容未收全时放弃此次缓存，已发往用户的回源响应继续交付。整条响应完成后才发布对象目录。命中的读者固定一组块引用，按块读取，淘汰不会复用仍被读者持有的槽。
+
+主动删除、过期及 `304` 更新使用对象代次和元数据修订校验。失效时撤销在途填充的提交资格，旧的重验证结果无法覆盖新条目。OFC 的 HTTP 对象目录常驻内存，重启后重新建缓存。原 Pingap 存储可继续作为默认后端，按节点选择切换。
+
 现有 Pingap 磁盘后端已用 TinyUFO 作热层，区别在于磁盘命中使用 `fs::read` 读取整个对象，填充也在 `BytesMut` 中汇集整个响应。OFC 的目标是让首块先发、按窗口读写大对象，并通过统一字节配额控制高并发时的内存和磁盘峰值。 [Pingap 磁盘命中](https://github.com/vicanso/pingap/blob/a2c7975b1573afc8480efae58167bd0a362ed53c/pingap-cache/src/file.rs#L683-L729) · [Pingap 响应填充](https://github.com/vicanso/pingap/blob/a2c7975b1573afc8480efae58167bd0a362ed53c/pingap-cache/src/http_cache.rs#L429-L466)
 
 ### Pingora 接口映射
