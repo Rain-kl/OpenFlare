@@ -94,6 +94,26 @@ func (b *s3Backend) Get(ctx context.Context, key string) (*Object, error) {
 	return &Object{Body: output.Body, ContentLength: size, ContentType: contentType}, nil
 }
 
+func (b *s3Backend) getRange(ctx context.Context, key string, span ByteRange) (*Object, error) {
+	// Use the authenticated bucket endpoint so a CDN cannot transform the original bytes.
+	output, err := b.client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(b.bucket),
+		Key:    aws.String(b.key(key)),
+		Range:  aws.String(span.requestHeader()),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read S3 object range: %w", err)
+	}
+	encoding := aws.ToString(output.ContentEncoding)
+	if aws.ToInt64(output.ContentLength) != span.Length ||
+		aws.ToString(output.ContentRange) != span.contentRange() ||
+		(encoding != "" && !strings.EqualFold(encoding, "identity")) {
+		_ = output.Body.Close()
+		return nil, fmt.Errorf("S3 response does not match object range %s", span.contentRange())
+	}
+	return &Object{Body: output.Body, ContentLength: span.Length, ContentType: aws.ToString(output.ContentType)}, nil
+}
+
 func (b *s3Backend) Delete(ctx context.Context, key string) error {
 	_, err := b.client.DeleteObject(ctx, &s3.DeleteObjectInput{
 		Bucket: aws.String(b.bucket),

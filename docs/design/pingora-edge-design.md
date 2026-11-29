@@ -63,7 +63,7 @@ systemd (Type=notify, Restart=always, RestartSec=5)
 
 资源提供者在 `internal/apps/openflare/agent/config_sync.go` 统一注册，内联限制为单资源 `8 KiB`、单份清单 `32 KiB`。节点统一调用 `GET /api/v1/agent/config/pull?key=<资源键>&sha256=<摘要>` 拉取远端资源（若控制端资源已变更则返回 HTTP `409` 触发重读），忽略未知资源键。
 
-* **状态对账与局部回退**：心跳同时上报 `latest_config_version` 与 `current_version`。候选快照须通过摘要校验、结构解码、证书公钥指纹一致性及本地 Pages 资源就绪检查后才原子切换流量。若校验或应用失败，节点保持最后一份健康快照继续服务，并在后续心跳跳过同一失败修订的重拉，直至新修订发布、节点重启或控制端触发强制同步。
+* **状态对账与局部回退**：心跳同时上报 `latest_config_version` 与 `current_version`。候选快照在摘要、结构和证书校验后原子切换。Pages 归档由独立后台循环准备，继续使用该项目最后一次已就绪的版本。若快照校验或应用失败，节点保持最后一份健康快照，并在后续心跳跳过同一失败修订的重拉，直至新修订发布、节点重启或控制端触发强制同步。
 
 ---
 

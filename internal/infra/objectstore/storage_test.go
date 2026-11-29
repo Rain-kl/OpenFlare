@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -14,7 +16,41 @@ import (
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
+	"github.com/stretchr/testify/require"
 )
+
+func TestS3RangeRequiresExactResponse(t *testing.T) {
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") != "bytes=1-3" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if r.URL.Path == "/bucket/valid" {
+			w.Header().Set("Content-Range", "bytes 1-3/5")
+			w.Header().Set("Content-Length", "3")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = io.WriteString(w, "bcd")
+			return
+		}
+		_, _ = io.WriteString(w, "abcde")
+	}))
+	t.Cleanup(endpoint.Close)
+	ctx := context.Background()
+	backend, err := newS3Backend(ctx, ObjectConfig{
+		Endpoint: endpoint.URL, Region: "us-east-1", Bucket: "bucket",
+		AccessKeyID: "test", SecretAccessKey: "test", PathStyle: true, CDNURL: "http://127.0.0.1:0",
+	})
+	require.NoError(t, err)
+	span := ByteRange{Offset: 1, Length: 3, Size: 5}
+	obj, err := GetRange(ctx, backend, "valid", span)
+	require.NoError(t, err)
+	data, err := io.ReadAll(obj.Body)
+	require.NoError(t, err)
+	require.NoError(t, obj.Body.Close())
+	require.Equal(t, "bcd", string(data))
+	_, err = GetRange(ctx, backend, "ignores-range", span)
+	require.Error(t, err)
+}
 
 func TestStorageCache(t *testing.T) {
 	// 1. Reset cache

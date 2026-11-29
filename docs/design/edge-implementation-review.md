@@ -97,7 +97,7 @@ Pingora 0.9.1 的 `Storage` 支持独立的命中读、缺件写、元数据更�
 
 | 依赖或算法 | 选择 | 复用范围 |
 | --- | --- | --- |
-| HRW、Dijkstra、现有 Agent 目录 | **复用成员目录，增加授权连接图谱** | HRW 给出稳定副本候选，Dijkstra 在有界图谱上规划路径，实际命中由一次 `BatchRead` 确认。按完整路径成本选源，给权威源保留期限。 [HRW 原论文](https://www.eecs.umich.edu/techreports/cse/96/CSE-TR-316-96.pdf) · [缓存框架](./edge-artifact-cache-framework.md#定位包与查找块) |
+| HRW、现有 Agent 目录、Dijkstra | **先部署同区直连** | HRW 给出稳定副本候选，`BatchRead` 确认命中。按实测取件成本选源并保留权威源期限。启用多跳后再用 Dijkstra 计算固定路径。 [HRW 原论文](https://www.eecs.umich.edu/techreports/cse/96/CSE-TR-316-96.pdf) · [缓存框架](./edge-artifact-cache-framework.md#定位包与查找块) |
 | IPFS Bitswap、Dragonfly | **参考缺件查询和分发阶段** | Bitswap 的 `WANT_HAVE` / `DONT_HAVE` 可作协议语义参考。Dragonfly 可作为规模增长后的分发对照。复用已有成员目录，接收方按本机配额决定 Offer 是否接收。 [IPFS Bitswap](https://docs.ipfs.tech/concepts/bitswap/) · [Dragonfly](https://github.com/dragonflyoss/dragonfly) |
 
 ### 节点通信库选型
@@ -113,6 +113,6 @@ Pingora 0.9.1 的 `Storage` 支持独立的命中读、缺件写、元数据更�
 ## 建议实现顺序
 
 1. **先验证两条最小链路。** Pages 做本地和对象存储的固定版本区间读，验证旧任务晚到及回滚。计算接一个指定节点，通过同一个 Gateway 验证 TLS、混合版本下的授权与映射、缓冲和切备。对照现有代理制品的体积与内存。
-2. **验证 OFC 分层与 Pages 区域取件。** 用代表性归档决定 OFPD 分块和预读窗口，以 512 MiB 节点验证热层及磁盘边界。先验证 QUIC 批量读和图谱选路，再用跨区流量和前台 p95 决定整包预热额度。执行器在实际 amd64、arm64 节点验证 Wasmtime 和 CoreMark。
+2. **验证 OFC 分层与 Pages 区域取件。** 用代表性归档决定 OFPD 分块和预读窗口，以 512 MiB 节点验证热层及磁盘边界。先验收同区 QUIC 直连和批量读，再按跨区流量和前台 p95 决定整包预热额度。执行器在实际 amd64、arm64 节点验证 Wasmtime 和 CoreMark。
 3. **接入 Pingora 本机存储。** 验证 HTTP 小记录、按块读写、代次更新和预算退化，再以同配置、同流量对照 Pingap，小范围切换存储后端。计算指定节点发布稳定后加入条件匹配与就绪续租。
 4. **扩大区域共享。** 验证通用对象的版本化失效和失联退化，再开放获准的公开 HTTP 响应。按实际命中、冷启动和尾延迟选择扩散额度及磁盘索引恢复方案。

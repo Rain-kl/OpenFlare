@@ -81,6 +81,7 @@ pub fn run_server(state: DataPlaneState, control: Runtime, upgrade: bool) -> any
     } = state;
     let pid_file = state_dir.join("openflare-edge.pid");
     let geo_ip = control.geo_ip();
+    let pages_releases = control.pages_releases();
     let performance = control.performance();
     let tunnel_routing = control.tunnel_routing();
     let active_policy = performance.current();
@@ -129,7 +130,7 @@ pub fn run_server(state: DataPlaneState, control: Runtime, upgrade: bool) -> any
             rate_limiter: Default::default(),
             login_limiter: Default::default(),
             connections: Default::default(),
-            state_dir,
+            pages_releases,
             pow: Default::default(),
             geo_ip,
             access_logs,

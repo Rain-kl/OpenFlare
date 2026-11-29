@@ -56,7 +56,9 @@ flowchart LR
 
 复用当前 `edge-v*` 发布流水线，分别构建 amd64 和 arm64 执行器附件。默认安装、自动更新和基础 Docker 镜像仍选择代理制品。管理员在指定节点安装并启用执行器后，Agent 上报运行时版本和可用状态。Docker 部署可按同样边界提供可选执行器镜像。 [Edge 发布流程](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/.github/workflows/build-release-openflare-edge.yml) · [Edge 部署](../deployment/openflare-edge.md)
 
-现有 `edge/src/policy/service_worker.rs` 提供浏览器 `/sw.js` 安装分支。计算路由应在现有防护链中增加请求分派点。首期按站点、路径前缀和 HTTP 方法绑定，在站点认证、WAF、PoW、连接与请求限流、基础认证之后执行。函数路径统一应用这些防护，保留内置路径，拒绝与既有 Pages API 路由产生歧义的绑定。首期以有大小上限的 HTTP 请求和响应作为验收范围，确保 WAF 已读入的请求体能完整交给执行器。函数响应默认不进入共享边缘缓存。 [现有请求处理](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/edge/src/proxy/request.rs) · [浏览器 Service Worker](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/edge/src/policy/service_worker.rs) · [Pages 架构](./pages-design.md)
+计算路由在站点认证、WAF、PoW、限流和基础认证之后处理。首期按站点、路径前缀和 HTTP 方法绑定，保留内置路径并拒绝和 Pages API 冲突的绑定。有界 HTTP 请求与响应保持现有防护链已读取的请求体。 [现有请求处理](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/edge/src/proxy/request.rs) · [Pages 架构](./pages-design.md)
+
+符合共享条件的计算路由可在公网 Edge 启用 Pingora HTTP 缓存。缓存查找在检查执行器是否就绪之前进行，键包含部署版本。命中时 Edge 直接响应，未命中或不可共享的请求才调用执行器。身份个性化的响应和有副作用的调用旁路共享缓存。执行器离线时，新鲜命中继续服务。路由允许故障时使用陈旧响应的，按其有效窗口处理。
 
 客户端只访问站点域名。Edge 使用独立的调用连接池，清理客户端提供的内部调用标头，再传入已固定的部署 ID、剩余期限及调用 ID。执行器校验调用方、部署和期限，调用凭据与注册和下载权限分开。入口、Relay、Connector 和执行器按实际读取的字节执行请求与响应上限，并限制并发缓冲总量。无可用执行器、未就绪或队列满返回 `503`，超时返回 `504`，宿主调用失败或函数异常返回 `502`。函数正常生成的状态码原样返回。
 

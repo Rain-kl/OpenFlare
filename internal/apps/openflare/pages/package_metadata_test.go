@@ -7,20 +7,35 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
+	"strconv"
 	"testing"
 
+	"github.com/Rain-kl/Wavelet/internal/infra/objectstore"
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/stretchr/testify/require"
 )
 
 func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 	cleanup := setupPagesTestDB(t)
 	defer cleanup()
-	_, disableStorage := setupPagesStorageMock(t)
-	defer disableStorage()
-
 	ctx := context.Background()
+	settings, err := json.Marshal(objectstore.Config{
+		Driver: objectstore.DriverLocal,
+		Local:  objectstore.LocalConfig{Root: t.TempDir()},
+	})
+	require.NoError(t, err)
+	require.NoError(t, repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyStorageConfig, string(settings)))
+	objectstore.ResetCache()
+	t.Cleanup(func() {
+		require.NoError(t, repository.InvalidateSystemConfigCache(ctx, model.ConfigKeyStorageConfig))
+		objectstore.ResetCache()
+	})
+
 	project, err := CreateProject(ctx, Input{
 		Name:      "Empty Files",
 		Slug:      "empty-files",
@@ -78,4 +93,28 @@ func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 		t.Errorf("GetProjectLatestPackageMetadata(%d) content = (%d files, %d bytes), want (2 files, 0 bytes)",
 			project.ID, got.FileCount, got.TotalSize)
 	}
+
+	etag := strconv.Quote(got.Hash)
+	span, err := OpenPinnedProjectPackage(ctx, project.ID, etag, "bytes=4-11")
+	require.NoError(t, err)
+	partial, err := io.ReadAll(span.Body)
+	require.NoError(t, err)
+	require.NoError(t, span.Body.Close())
+	require.Equal(t, packageBytes[4:12], partial)
+	require.Equal(t, int64(8), span.ContentLength)
+	require.Equal(t, fmt.Sprintf("bytes 4-11/%d", len(packageBytes)), span.ContentRange)
+	require.Equal(t, etag, span.ETag)
+
+	invalid, err := OpenPinnedProjectPackage(ctx, project.ID, etag, "bytes=0-3,8-11")
+	require.ErrorIs(t, err, ErrPackageRangeInvalid)
+	require.Equal(t, fmt.Sprintf("bytes */%d", len(packageBytes)), invalid.ContentRange)
+
+	next, err := UploadDeployment(ctx, project.ID, testPagesMultipartFile(t, "next.zip", testPagesZip(t, map[string]string{
+		"index.html": "new version",
+	})), "test")
+	require.NoError(t, err)
+	_, err = ActivateDeployment(ctx, project.ID, next.ID)
+	require.NoError(t, err)
+	_, err = OpenPinnedProjectPackage(ctx, project.ID, etag, "bytes=4-11")
+	require.ErrorIs(t, err, ErrPackageVersionMismatch)
 }

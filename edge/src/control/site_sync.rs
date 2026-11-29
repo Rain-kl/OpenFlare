@@ -148,11 +148,6 @@ impl SiteSync {
             tracing::warn!(%error, "WAF IP group update was not persisted");
         }
         if !apply {
-            if is_current && !blocked {
-                if let Err(error) = runtime.refresh_pages().await {
-                    tracing::warn!(%error, "active Pages packages could not be refreshed");
-                }
-            }
             if let Some(active) = current.as_deref() {
                 if let Err(error) = runtime.fetch_missing_keys(active).await {
                     tracing::warn!(%error, "active TLS private keys could not be hydrated");
@@ -218,7 +213,7 @@ impl Runtime {
             &body,
         )?;
         candidate.merge_ip_groups(ip_groups);
-        self.prepare_pages(&mut candidate).await?;
+        candidate.pages_releases = self.pages_releases.entries();
         self.fetch_missing_keys(&candidate).await?;
         self.state.commit(&self.state_dir, candidate)?;
         if let Some(active) = self.state.current() {

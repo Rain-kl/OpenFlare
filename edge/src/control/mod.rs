@@ -1,6 +1,7 @@
 use crate::config::SnapshotStore;
 pub(crate) mod config_sync;
 mod node_ip;
+mod pages_sync;
 mod site_sync;
 pub(crate) mod update;
 mod websocket;
@@ -9,7 +10,7 @@ use config_sync::{Manifest, PERFORMANCE_KEY, TUNNEL_ROUTING_KEY};
 use site_sync::{ActiveConfigMeta, SiteSync};
 
 use crate::config::{self, AppliedConfig, CertificateKeyRing};
-use crate::pages::PagesSyncer;
+use crate::pages::PagesReleases;
 use crate::protocol::config::TunnelRoutingSnapshot;
 use crate::runtime::{
     performance::{LivePolicy, NodePolicy},
@@ -41,6 +42,7 @@ pub struct Runtime {
     token: String,
     state_dir: PathBuf,
     state: SnapshotStore,
+    pages_releases: PagesReleases,
     keys: CertificateKeyRing,
     client: Client,
     access_logs: AccessLogSpool,
@@ -174,6 +176,11 @@ impl Runtime {
         let performance = LivePolicy::new(NodePolicy::load(&state_dir));
         let tunnel_routing = LiveTunnelRouting::open(&state_dir);
         let node_ip = node_ip::NodeIpResolver::new(&base_url)?;
+        let current = state.current();
+        let pages_releases = PagesReleases::open(
+            &state_dir,
+            current.as_ref().map(|config| &config.pages_releases),
+        );
         Ok(Self {
             base_url,
             token_type,
@@ -181,6 +188,7 @@ impl Runtime {
             geo_ip: crate::geoip::GeoIpStore::open(state_dir.clone()),
             state_dir,
             state,
+            pages_releases,
             keys: CertificateKeyRing::new(),
             client,
             access_logs,
@@ -208,6 +216,10 @@ impl Runtime {
 
     pub fn geo_ip(&self) -> crate::geoip::GeoIpStore {
         self.geo_ip.clone()
+    }
+
+    pub fn pages_releases(&self) -> PagesReleases {
+        self.pages_releases.clone()
     }
 
     async fn run(&self) {
@@ -243,10 +255,12 @@ impl Runtime {
                 }
             }
             let wake = websocket::Wake::default();
+            let pages_wake = Notify::new();
             let (plans, updates) = watch::channel(None);
             let (update_errors, errors) = watch::channel(None);
             tokio::join!(
-                authenticated.run_heartbeats(&identity.node_id, &wake, plans, errors),
+                authenticated.run_heartbeats(&identity.node_id, &wake, &pages_wake, plans, errors),
+                authenticated.sync_pages(&pages_wake),
                 websocket::run(
                     &authenticated.base_url,
                     &authenticated.token,
@@ -264,6 +278,7 @@ impl Runtime {
         &self,
         node_id: &str,
         wake: &websocket::Wake,
+        pages_wake: &Notify,
         updates: watch::Sender<Option<update::UpdatePlan>>,
         errors: watch::Receiver<Option<String>>,
     ) {
@@ -347,6 +362,7 @@ impl Runtime {
                 self.reconcile_tunnel_routing(resource).await;
             }
             site.reconcile(self, node_id, &manifest, wake).await;
+            pages_wake.notify_one();
             if current.is_none() && self.reconcile_performance(performance_policy) {
                 return;
             }
@@ -389,40 +405,6 @@ impl Runtime {
                 tracing::error!(%error, "could not apply Pingora performance policy");
                 false
             })
-    }
-
-    async fn refresh_pages(&self) -> Result<()> {
-        if let Some(current) = self.state.current() {
-            if current.routes().any(|route| route.pages.is_some()) {
-                let mut updated = (*current).clone();
-                if self.prepare_pages(&mut updated).await? {
-                    self.state.commit(&self.state_dir, updated)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    async fn prepare_pages(&self, candidate: &mut AppliedConfig) -> Result<bool> {
-        let syncer = PagesSyncer::new(
-            self.base_url.clone(),
-            self.token.clone(),
-            self.client.clone(),
-            self.state_dir.join("pages"),
-        );
-        let mut releases = std::collections::HashMap::new();
-        for route in candidate.routes().filter(|route| route.is_pages()) {
-            if let Some(deployment) = route.pages.as_ref() {
-                if let std::collections::hash_map::Entry::Vacant(entry) =
-                    releases.entry(deployment.project_id)
-                {
-                    entry.insert(syncer.ensure_project(deployment).await?);
-                }
-            }
-        }
-        let changed = candidate.pages_releases != releases;
-        candidate.pages_releases = releases;
-        Ok(changed)
     }
 
     async fn report_result(

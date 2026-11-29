@@ -142,6 +142,10 @@ func openDeploymentPackageFromUpload(ctx context.Context, uploadID uint64, deplo
 	if err != nil {
 		return DeploymentPackage{}, fmt.Errorf("pages deployment archive was not found: %w", err)
 	}
+	return deploymentPackageFromObject(opened, deploymentID), nil
+}
+
+func deploymentPackageFromObject(opened upload.OpenedUploadObject, deploymentID uint) DeploymentPackage {
 	contentType := opened.ContentType
 	if contentType == "" {
 		contentType = opened.Upload.MimeType
@@ -155,7 +159,7 @@ func openDeploymentPackageFromUpload(ctx context.Context, uploadID uint64, deplo
 		ContentType:   contentType,
 		ContentLength: opened.ContentLength,
 		Body:          opened.Body,
-	}, nil
+	}
 }
 
 func ensureDeploymentUploadRecord(ctx context.Context, deployment *model.PagesDeployment) error {

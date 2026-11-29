@@ -12449,11 +12449,23 @@ paths:
         name: project_id
         required: true
         type: integer
+      - description: 部署包 SHA-256 强 ETag，读取区间时必填
+        in: header
+        name: If-Match
+        type: string
+      - description: 单个明确的字节区间，例如 bytes=0-65535，最大 8 MiB
+        in: header
+        name: Range
+        type: string
       produces:
       - application/octet-stream
       responses:
         "200":
           description: 部署包文件
+          schema:
+            type: file
+        "206":
+          description: 指定区间的原始包字节
           schema:
             type: file
         "400":
@@ -12468,8 +12480,20 @@ paths:
           description: 资源不在节点发布范围内
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "412":
+          description: 部署包版本校验失败
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "416":
+          description: 字节区间不符合约束
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "500":
           description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "501":
+          description: 存储后端不支持区间读取
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
