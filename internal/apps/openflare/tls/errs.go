@@ -1,10 +1,22 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Apache-2.0
 
-// Package tls defines shared error messages for certificate management.
+// Package tls defines shared error messages and HTTP error mapping for certificate management.
 package tls
 
+import (
+	"errors"
+	"net/http"
+
+	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
 const (
+	errTLSCertNotFound              = "TLS certificate not found"
+	errTLSOperationFailed           = "Failed to process TLS request"
 	errDNSAccountNotFound           = "DNS account not found"
 	errDNSAccountOperation          = "DNS account operation failed"
 	errCertificateNameRequired      = "certificate name cannot be empty"
@@ -24,3 +36,78 @@ const (
 	errDNSAccountUsedByDNS    = "this DNS account is used by DNS resolution and cannot be deleted"
 	errDNSAccountInUse        = "this DNS account is used by certificates and cannot be deleted"
 )
+
+type apiError struct {
+	status int
+	msg    string
+	err    error
+}
+
+func (e *apiError) Error() string {
+	if e == nil {
+		return ""
+	}
+	if e.msg != "" {
+		return e.msg
+	}
+	if e.err != nil {
+		return e.err.Error()
+	}
+	return ""
+}
+
+func (e *apiError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.err
+}
+
+func badRequestError(msg string) error {
+	return &apiError{status: http.StatusBadRequest, msg: msg}
+}
+
+func badRequestWrap(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &apiError{status: http.StatusBadRequest, err: err}
+}
+
+func conflictError(msg string) error {
+	return &apiError{status: http.StatusConflict, msg: msg}
+}
+
+func handleLogicError(c *gin.Context, err error) bool {
+	return abortTLSError(c, err, errTLSCertNotFound, errTLSOperationFailed)
+}
+
+func handleDNSAccountError(c *gin.Context, err error) bool {
+	return abortTLSError(c, err, errDNSAccountNotFound, errDNSAccountOperation)
+}
+
+func abortTLSError(c *gin.Context, err error, notFoundMsg, fallbackMsg string) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		response.AbortNotFound(c, notFoundMsg)
+		return true
+	}
+	var apiErr *apiError
+	if errors.As(err, &apiErr) {
+		switch apiErr.status {
+		case http.StatusBadRequest:
+			response.AbortBadRequest(c, apiErr.Error())
+		case http.StatusConflict:
+			response.AbortConflict(c, apiErr.Error())
+		default:
+			logger.ErrorF(c.Request.Context(), "[TLS] operation failed: %v", err)
+			response.AbortInternal(c, fallbackMsg)
+		}
+		return true
+	}
+	logger.ErrorF(c.Request.Context(), "[TLS] operation failed: %v", err)
+	response.AbortInternal(c, fallbackMsg)
+	return true
+}

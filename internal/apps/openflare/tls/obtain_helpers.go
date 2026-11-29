@@ -5,21 +5,27 @@ package tls
 
 import (
 	"context"
+	"errors"
 	"fmt"
-
-	"github.com/Rain-kl/Wavelet/internal/repository"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/credential"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/tls/acme"
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/repository"
+	"gorm.io/gorm"
 )
 
 func resolveAcmeAccount(ctx context.Context, cert *model.TLSCertificate) (*model.AcmeAccount, error) {
-	acmeAccount, err := repository.GetAcmeAccountByID(ctx, cert.AcmeAccountID)
-	if err == nil {
-		return acmeAccount, nil
+	if cert.AcmeAccountID != 0 {
+		acmeAccount, err := repository.GetAcmeAccountByID(ctx, cert.AcmeAccountID)
+		if err == nil {
+			return acmeAccount, nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("failed to get ACME account: %w", err)
+		}
 	}
-	acmeAccount, err = repository.GetDefaultAcmeAccount(ctx)
+	acmeAccount, err := repository.GetDefaultAcmeAccount(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get ACME account: %w", err)
 	}

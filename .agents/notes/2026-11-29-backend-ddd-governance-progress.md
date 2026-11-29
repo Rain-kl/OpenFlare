@@ -613,6 +613,50 @@
 
 涉及路径：`internal/apps/openflare/tls`、`internal/apps/openflare/tls/acme`
 
+### 发现的问题
+
+1. **HTTP 错误映射与 Swagger 注解失真 (`tls/routers.go`、`tls/errs.go`)**
+   - 所有证书与 ACME 接口统一调用 `httpx.AbortNotFoundIfMissing`，将名称唯一键冲突（`409`）、状态前置校验冲突（非 ACME/非 upload/applying/被引用删除）与底层 DB/加解密失败（`500`）全部混为 `400` 响应且暴露原始 `err.Error()` 给客户端，同时缺失服务端 `logger.ErrorF` 日志。
+   - `handleDNSAccountError` 将占用删除冲突（`errDNSAccountInUse`、`errDNSAccountUsedByDNS`）同样返回 `400` 而非 `409 Conflict`。
+   - `tls/routers.go` 多处接口 Swagger 注释存在重复的 `// @Failure 404` 行并缺失 `@Failure 409`。
+
+2. **异步签发错误静默丢弃、指针竞争隐患与错误遮蔽 (`tls/logics.go`、`tls/obtain.go`)**
+   - `ApplyCertificate`、`UpdateACMECertificate` 与 `ConvertCertificateToACME` 启动后台 goroutine 时直接 `_ = obtainFn(...)` 静默吞掉错误，且 `ConvertCertificateToACME` 尾部回写失败同样通过 `_ = repository.SaveTLSCertificate(...)` 静默丢弃、无任何日志记录；三处异步触发逻辑与两套唯一约束映射存在重复。
+   - `tls/obtain.go` 第 85–106 行存在 `err := persistAcmeAccountUpdates(...)` 局部变量遮蔽 `acme.ObtainSSL` 返回的 `err`，阅读与维护风险高。
+   - `ApplyCertificate` 与 `UpdateACMECertificate` 直接将可变 `*model.TLSCertificate` 传入后台 goroutine 并行修改，依赖调用次序快照防竞争，应在投递后台执行时显式拷贝独立实例。
+
+3. **跨层重复与历史死代码 (`tls/helpers.go`、`repository/openflare_tls.go`、`model/openflare_tls.go`)**
+   - `tls/helpers.go` 的 `isUniqueConstraintError` 与仓储公共函数 `repository.IsUniqueConstraintError` 重复。
+   - `repository/openflare_tls.go` 中的 `HasTLSProxyRoutesTable`、`ListTLSProxyRouteRefs` 与 `model.TLSProxyRouteRef` 为旧迁移遗留死代码，全库已无任何引用。
+
+4. **测试覆盖缺口**
+   - 缺少针对 `tls` 与 `dns-accounts` HTTP Handler 错误边界（导入缺文件 400、名称冲突 409、引用/占用冲突 409、DB/加密异常 500 脱敏）、异步回调错误/成功路径，以及 `obtainCertificate` 账号回写 + 签发失败状态落库与 `err` 非遮蔽行为的直接单元测试。
+
+### 修复与治理措施
+
+1. **统一 TLS 与 DNS 账号 HTTP 错误语义与日志边界 (`tls/errs.go`、`tls/routers.go`、`tls/logics.go`)**
+   - 在 `tls/errs.go` 引入 `apiError`（带 `nil` 防护）、`badRequestError`、`badRequestWrap`、`conflictError` 与统一收口函数 `abortTLSError(c, err, notFoundMsg, fallbackMsg)`，复用给 `handleLogicError` 与 `handleDNSAccountError`。
+   - 准确区分参数/PEM 校验错误（`400 Bad Request`）、资源不存在（`404 Not Found`）、唯一名称/引用/状态前置冲突（`409 Conflict`，覆盖名称冲突、证书被域名引用、非 ACME/非 upload/applying 状态操作以及 DNS 账号被证书或指向记录占用），并对数据库/加解密/IO 异常通过 `logger.ErrorF` 记一次实错后返回静态脱敏 `500` 文案。
+   - 清理 `tls/routers.go` 中多处重复的 `@Failure 404` 注解并补全 `@Failure 409`，运行 `make swagger` 同步更新 `api/swagger/`。
+
+2. **修复异步 ACME 签发吞错、指针共享竞争与错误遮蔽 (`tls/logics.go`、`tls/obtain.go`、`tls/obtain_helpers.go`)**
+   - 在 `tls/logics.go` 提炼 `startAsyncCertificateObtain`（与唯一约束映射辅助 `mapCertSaveError`）：进入后台 goroutine 前对 `*model.TLSCertificate` 执行浅拷贝隔离返回快照与异步写入，通过 `logger.WarnF` 记录异步 `obtainFn` 与 `ConvertCertificateToACME` 尾部回写错误，消除三处 `_ = obtainFn(...)` 与 `_ = repository.SaveTLSCertificate(...)` 静默吞错。
+   - 修复 `tls/obtain.go` `obtainCertificate` 中 `if err := persistAcmeAccountUpdates(...)` 对 `acme.ObtainSSL` 返回错误的遮蔽隐患，显式拆分为 `obtainErr` 与 `persistErr`。
+   - 优化 `tls/obtain_helpers.go` `resolveAcmeAccount`：当 `cert.AcmeAccountID == 0` 时直接走默认账号，当 `cert.AcmeAccountID != 0` 时仅在 `gorm.ErrRecordNotFound` 下回退默认账号，防止底层 DB 故障静默切换账号。
+
+3. **清除跨层重复与历史死代码 (`tls/helpers.go`、`model/openflare_tls.go`、`repository/openflare_tls.go`)**
+   - 移除 `tls/helpers.go` 重复的 `isUniqueConstraintError`，统一复用 `repository.IsUniqueConstraintError`；`parseLeafCertificate` 返回 `badRequestError`/`badRequestWrap`。
+   - 清理全仓无引用的遗留结构体与查询函数 `model.TLSProxyRouteRef`、`repository.HasTLSProxyRoutesTable` 及 `repository.ListTLSProxyRouteRefs`。
+
+4. **测试治理**
+   - 新增 `internal/apps/openflare/tls/routers_test.go`，覆盖导入缺文件/PEM 校验 `400`、名称冲突/引用冲突/非 ACME 与非 upload 状态 `409`、未找到 `404`、关闭 DB 后证书与 DNS 账号端点的 `500` 脱敏、`ConvertCertificateToACME` 异步成功转正回写，以及 `persistAcmeAccountUpdates` 账号持久化边界。
+
+### 验证结果
+
+- `golangci-lint run ./internal/apps/openflare/tls/... ./internal/model/... ./internal/repository/...`：0 issues。
+- `go test -count=1 -race ./internal/apps/openflare/tls/... ./internal/apps/openflare/tasks/... ./internal/apps/openflare/config_version/... ./internal/apps/openflare/automation/... ./internal/repository/... ./internal/repository/logstore/... ./tests/integration/...`、`go test -count=1 ./internal/apps/openflare/node/...` 与 `go test -count=1 -race -run TestQuarantine ./internal/apps/openflare/node/...` 全部通过（注：`node` 包下 `TestNodePageIndexes` 因 20,000 行 SQLite 压测在 `-race` 下超时未跑完，已用无 `-race` 全量运行 `node` 及 `-race` 运行关联 TLS 轮换的 `TestQuarantine` 验证）。
+- `make swagger`、`go build -o /dev/null ./cmd/server`、`tools/lint/update_go_license.sh --check` 与 `go run ./tools/codegen/generate-automation-catalog -check` 全部通过。
+
 ## M16 WAF 规则编排与攻击防护 (`waf-and-security`)
 
 涉及路径：`internal/apps/openflare/waf`
