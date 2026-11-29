@@ -8,16 +8,7 @@ import { useTranslations } from 'next-intl';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { ConfirmDialog } from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -278,7 +269,7 @@ function EditorContent() {
           </div>
         </div>
       </header>
-      <div className='flex min-h-0 flex-1 overflow-hidden rounded-xl border bg-background shadow-sm'>
+      <div className='flex min-h-0 flex-1 overflow-hidden rounded-xl border border-dashed bg-background'>
         <RuleFlowCanvas
           graph={graph}
           issues={issues}
@@ -298,20 +289,16 @@ function EditorContent() {
         )}
       </div>
 
-      <AlertDialog open={leaveConfirmOpen} onOpenChange={setLeaveConfirmOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('leaveTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('leaveDesc')}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{tCommon('cancel')}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => router.push('/waf')}>
-              {t('leaveConfirm')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={leaveConfirmOpen}
+        onOpenChange={setLeaveConfirmOpen}
+        title={t('leaveTitle')}
+        description={t('leaveDesc')}
+        confirmLabel={t('leaveConfirm')}
+        cancelLabel={tCommon('cancel')}
+        tone='default'
+        onConfirm={() => router.push('/waf')}
+      />
     </div>
   );
 }

@@ -472,6 +472,22 @@
 
 涉及路径：`frontend/app/(main)/waf`、`frontend/app/(main)/attack-protection`、`frontend/app/(main)/ip-groups`、`frontend/app/(main)/security-settings`、`frontend/lib/services/openflare/waf.service.ts`、`frontend/lib/services/openflare/attack-types.ts`、`frontend/lib/utils/geo-options.ts`
 
+### 发现的问题
+
+1. **旧组件路径与确认弹窗/搜索框重复（Architectural Erosion）**：`waf/page.tsx`、`waf/components/{ip-group-view-dialog,rule-group-sites-dialog}.tsx`、`ip-groups/page.tsx`、`attack-protection/page.tsx`、`attack-protection/request-whitelist.tsx`、`attack-protection/editor/page.tsx`、`security-settings/page.tsx`、`security-settings/components/rate-limit-config-card.tsx` 等 9 个文件仍从 `@/components/layout/*` 导入状态组件；7 处直接拼装 `AlertDialog`（`waf/page.tsx`、`ip-groups/page.tsx`、`ip-group-view-dialog.tsx`、`rule-group-sites-dialog.tsx`、`request-whitelist.tsx`、`waf/rules/editor/page.tsx`、`unsaved-changes.tsx`）未复用 `ConfirmDialog`；`ip-group-view-dialog.tsx` 自写带清除按钮的搜索框未复用 `SearchInput`；主页面未统一采用 `PageContainer` / `PageHeader` / `DataTableFrame`。
+2. **投影/毛玻璃与边框风格漂移（设计语言不统一）**：`waf/rules/editor/page.tsx` 画布容器与 `rule-flow-canvas.tsx` 浮标、`rule-node.tsx` 节点卡片存在 `shadow-sm`、`backdrop-blur` 与实线 `border`（`rule-flow-canvas.tsx` 右键菜单属于浮层保留，其余节点与画布容器须移除投影/毛玻璃）；`rule-groups-table.tsx` 与 `ip-groups-table.tsx` 表格容器未统一 `DataTableFrame`；`waf/components/helpers.ts` 中 `getErrorMessage` 重复实现了错误消息提取。
+
+### 修复措施
+
+1. 将 `waf/page.tsx`、`waf/components/{ip-group-view-dialog,rule-group-sites-dialog}.tsx`、`ip-groups/page.tsx`、`attack-protection/page.tsx`、`attack-protection/request-whitelist.tsx`、`attack-protection/editor/page.tsx`、`security-settings/page.tsx`、`security-settings/components/rate-limit-config-card.tsx` 等 9 个文件中的 `@/components/layout/*` 全部迁移到 `@/components/common`。
+2. 统一容器与组件原语：`waf/page.tsx`、`ip-groups/page.tsx`、`attack-protection/page.tsx`、`attack-protection/editor/page.tsx`、`security-settings/page.tsx` 接入 `PageContainer` / `PageHeader`；`rule-groups-table.tsx` 与 `ip-groups-table.tsx` 接入 `DataTableFrame`；`ip-group-view-dialog.tsx` 与 `rule-group-sites-dialog.tsx` 接入 `SearchInput`；全部 7 处手写 `AlertDialog` 替换为 `ConfirmDialog`。
+3. 在 `waf/components/helpers.ts` 与 `rate-limit-config-card.tsx` 复用 `@/lib/utils` 的 `getErrorMessage`；消除 `waf/rules/editor/page.tsx`、`rule-flow-canvas.tsx`、`rule-node.tsx` 中的 `shadow-sm` / `backdrop-blur` 并统一为 `border-dashed`。
+
+### 验证结果
+
+- `vitest run`（11 个测试文件：`waf-rule-service.test.tsx`、`attack-protection.test.tsx`、`security-settings-dashboard.test.tsx`、`unsaved-changes.test.tsx`、`node-properties.test.tsx`、`node-factory.test.ts`、`editor-behavior.test.ts`、`geo-options.test.ts`、`graph-layout.test.ts`、`graph-validation.test.ts`、`waf/rules/editor/page.test.tsx`）：11 个测试文件、63 个用例全部通过。
+- `tsc --noEmit`、`eslint`、`biome check`：全部通过（0 errors）。
+
 ## F15 性能策略、自定义响应与品牌页面 (`performance-responses-and-pages`)
 
 涉及路径：`frontend/app/(main)/performance`、`frontend/app/(main)/responses`、`frontend/app/(main)/pages`、`frontend/components/common/html-editor-workspace.tsx`、`frontend/lib/openflare`、`frontend/lib/services/openflare/performance`、`frontend/lib/services/openflare/pow`、`frontend/lib/services/openflare/pages.service.ts`、`frontend/scripts/generate-pow-assets.mjs`

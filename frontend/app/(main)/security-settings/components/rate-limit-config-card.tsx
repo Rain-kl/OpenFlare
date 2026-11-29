@@ -6,8 +6,7 @@ import { useTranslations } from 'next-intl';
 import { useEffect, useId, useState } from 'react';
 import { toast } from 'sonner';
 
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
+import { ErrorInline, LoadingStateWithBorder } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -26,6 +25,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { OptionService } from '@/lib/services/openflare';
+import { getErrorMessage } from '@/lib/utils';
 
 const optionsQueryKey = ['openflare', 'options'] as const;
 
@@ -153,9 +153,7 @@ export function RateLimitConfigCard() {
     },
     onError: (error) => {
       setSaving(false);
-      toast.error(
-        error instanceof Error ? error.message : t('config.saveFailed'),
-      );
+      toast.error(getErrorMessage(error, t('config.saveFailed')));
     },
   });
 
@@ -176,11 +174,7 @@ export function RateLimitConfigCard() {
     return (
       <div className='rounded-lg border border-dashed p-6'>
         <ErrorInline
-          message={
-            optionsQuery.error instanceof Error
-              ? optionsQuery.error.message
-              : t('loadFailed')
-          }
+          message={getErrorMessage(optionsQuery.error, t('loadFailed'))}
           onRetry={() => void optionsQuery.refetch()}
           className='justify-center'
         />

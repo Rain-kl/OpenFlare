@@ -4,20 +4,12 @@ import { useTranslations } from 'next-intl';
 import { useState, type ReactNode } from 'react';
 
 import {
+  ConfirmDialog,
+  ErrorInline,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingState } from '@/components/layout/loading';
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+  LoadingState,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -325,42 +317,28 @@ function DeleteWhitelistEntry({ entry }: { entry: RequestWhitelistEntry }) {
         tone='destructive'
         onClick={() => setOpen(true)}
       />
-      <AlertDialog
+      <ConfirmDialog
         open={open}
         onOpenChange={(next) => {
           if (!next) remove.reset();
           setOpen(next);
         }}
+        title={t('whitelist.deleteTitle')}
+        description={t('whitelist.deleteDescription', {
+          domain: entry.domain,
+          path: entry.path,
+        })}
+        confirmLabel={t('whitelist.delete')}
+        cancelLabel={t('cancel')}
+        loading={remove.isPending}
+        onConfirm={() => remove.mutate()}
       >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('whitelist.deleteTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('whitelist.deleteDescription', {
-                domain: entry.domain,
-                path: entry.path,
-              })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {remove.isError && (
-            <p role='alert' className='text-sm text-destructive'>
-              {t('whitelist.deleteFailed')}
-            </p>
-          )}
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={remove.isPending}>
-              {t('cancel')}
-            </AlertDialogCancel>
-            <Button
-              variant='destructive'
-              onClick={() => remove.mutate()}
-              disabled={remove.isPending}
-            >
-              {t('whitelist.delete')}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        {remove.isError ? (
+          <p role='alert' className='text-sm text-destructive'>
+            {t('whitelist.deleteFailed')}
+          </p>
+        ) : null}
+      </ConfirmDialog>
     </>
   );
 }

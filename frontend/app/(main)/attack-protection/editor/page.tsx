@@ -7,8 +7,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
 
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingState } from '@/components/layout/loading';
+import { ErrorInline, LoadingState, PageContainer } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
   attackGroupsQueryKey,
@@ -21,7 +20,7 @@ export default function AttackProtectionEditorPage() {
   const t = useTranslations('attackProtection');
 
   return (
-    <div className='flex w-full flex-col gap-4 px-1 py-6'>
+    <PageContainer className='gap-4'>
       <Button variant='ghost' size='sm' className='w-fit' asChild>
         <Link href='/attack-protection'>
           <ArrowLeft data-icon='inline-start' />
@@ -31,7 +30,7 @@ export default function AttackProtectionEditorPage() {
       <Suspense fallback={<LoadingState />}>
         <Editor />
       </Suspense>
-    </div>
+    </PageContainer>
   );
 }
 

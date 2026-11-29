@@ -51,7 +51,7 @@ export function RuleNode({ data, selected }: NodeProps) {
   return (
     <div
       className={cn(
-        'min-w-44 rounded-lg border bg-card shadow-sm transition-shadow',
+        'min-w-44 rounded-lg border border-dashed bg-card',
         selected && 'ring-2 ring-ring',
         issues > 0 && 'border-destructive',
       )}

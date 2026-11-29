@@ -1,23 +1,16 @@
 'use client';
 
-import { Loader2, Search, Trash2, X } from 'lucide-react';
+import { Loader2, Trash2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useEffect, useMemo, useState } from 'react';
 
 import {
+  ConfirmDialog,
+  EmptyStateWithBorder,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+  SearchInput,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -27,8 +20,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { Input } from '@/components/ui/input';
 import {
   Table,
   TableBody,
@@ -149,29 +140,13 @@ export function IPGroupViewDialog({
                   {t('viewDialog.subscriptionHint')}
                 </p>
               ) : null}
-              <div className='relative'>
-                <Search className='pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground' />
-                <Input
-                  value={searchKeyword}
-                  onChange={(e) => setSearchKeyword(e.target.value)}
-                  placeholder={t('viewDialog.searchPlaceholder')}
-                  className='pl-8 pr-8'
-                />
-                {searchKeyword ? (
-                  <Button
-                    type='button'
-                    variant='ghost'
-                    size='icon'
-                    className='absolute right-1 top-1/2 size-7 -translate-y-1/2 text-muted-foreground hover:text-foreground'
-                    onClick={() => setSearchKeyword('')}
-                  >
-                    <X className='size-3.5' />
-                    <span className='sr-only'>
-                      {t('viewDialog.clearSearch')}
-                    </span>
-                  </Button>
-                ) : null}
-              </div>
+              <SearchInput
+                value={searchKeyword}
+                onValueChange={setSearchKeyword}
+                placeholder={t('viewDialog.searchPlaceholder')}
+                clearLabel={t('viewDialog.clearSearch')}
+                containerClassName='w-full sm:w-full'
+              />
               {filteredEntries.length === 0 ? (
                 <EmptyStateWithBorder
                   description={t('viewDialog.noSearchResult')}
@@ -249,40 +224,25 @@ export function IPGroupViewDialog({
         </DialogContent>
       </Dialog>
 
-      <AlertDialog
+      <ConfirmDialog
         open={Boolean(deleteTarget)}
         onOpenChange={(nextOpen) => !nextOpen && setDeleteTarget(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('viewDialog.deleteTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('viewDialog.deleteDesc', {
-                name: group?.name ?? '',
-                ip: deleteTarget?.ip ?? '',
-              })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={Boolean(removingIp)}>
-              {tCommon('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              className='bg-destructive text-white hover:bg-destructive/90'
-              disabled={Boolean(removingIp)}
-              onClick={async () => {
-                if (!deleteTarget) return;
-                await onRemoveIp(deleteTarget.ip);
-                setDeleteTarget(null);
-              }}
-            >
-              {removingIp
-                ? t('viewDialog.deleting')
-                : t('viewDialog.confirmDelete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('viewDialog.deleteTitle')}
+        description={t('viewDialog.deleteDesc', {
+          name: group?.name ?? '',
+          ip: deleteTarget?.ip ?? '',
+        })}
+        confirmLabel={
+          removingIp ? t('viewDialog.deleting') : t('viewDialog.confirmDelete')
+        }
+        cancelLabel={tCommon('cancel')}
+        loading={Boolean(removingIp)}
+        onConfirm={async () => {
+          if (!deleteTarget) return;
+          await onRemoveIp(deleteTarget.ip);
+          setDeleteTarget(null);
+        }}
+      />
     </>
   );
 }
