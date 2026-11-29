@@ -15,13 +15,31 @@ func resetHooksForTest(t *testing.T) {
 	t.Helper()
 	mu.Lock()
 	prev := hooks
+	prevBegin := beginCallbacks
 	hooks = nil
+	beginCallbacks = nil
 	mu.Unlock()
 	t.Cleanup(func() {
 		mu.Lock()
 		hooks = prev
+		beginCallbacks = prevBegin
 		mu.Unlock()
 	})
+}
+
+func TestBeginShutdownInvokesCallbacks(t *testing.T) {
+	resetHooksForTest(t)
+
+	var calls atomic.Int32
+	OnBeginShutdown(func() { calls.Add(1) })
+	OnBeginShutdown(nil)
+	OnBeginShutdown(func() { calls.Add(1) })
+
+	BeginShutdown()
+
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("BeginShutdown invoked %d callbacks, want 2", got)
+	}
 }
 
 func TestStopRunsAllHooksAndCompletes(t *testing.T) {

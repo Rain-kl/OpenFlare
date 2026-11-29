@@ -5,6 +5,8 @@
 package httpx
 
 import (
+	"strconv"
+
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
 	"github.com/gin-gonic/gin"
 )
@@ -28,15 +30,5 @@ func IDParam(c *gin.Context) (uint, bool) {
 
 // NamedIDParam parses a named path parameter as a positive uint ID.
 func NamedIDParam(c *gin.Context, name string) (uint, bool) {
-	raw := c.Param(name)
-	if raw == "" {
-		response.AbortBadRequest(c, errInvalidID)
-		return 0, false
-	}
-	id, err := ParseUint(raw)
-	if err != nil || id == 0 {
-		response.AbortBadRequest(c, errInvalidID)
-		return 0, false
-	}
-	return id, true
+	return positiveParam[uint](c, name, strconv.IntSize, errInvalidID)
 }

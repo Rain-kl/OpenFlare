@@ -21,9 +21,33 @@ type hook struct {
 }
 
 var (
-	hooks []hook
-	mu    sync.Mutex
+	hooks          []hook
+	beginCallbacks []func()
+	mu             sync.Mutex
 )
+
+// OnBeginShutdown registers a lightweight callback triggered immediately when HTTP server shutdown begins
+// (for example, cancelling active SSE streams so http.Server.Shutdown does not wait for idle timeouts).
+func OnBeginShutdown(fn func()) {
+	if fn == nil {
+		return
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	beginCallbacks = append(beginCallbacks, fn)
+}
+
+// BeginShutdown invokes all registered immediate shutdown callbacks.
+func BeginShutdown() {
+	mu.Lock()
+	callbacks := make([]func(), len(beginCallbacks))
+	copy(callbacks, beginCallbacks)
+	mu.Unlock()
+
+	for _, fn := range callbacks {
+		fn()
+	}
+}
 
 // OnShutdown registers a callback to be run during graceful shutdown.
 func OnShutdown(name string, fn ShutdownFunc) {

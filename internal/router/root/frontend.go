@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Rain-kl/Wavelet/internal/infra/config"
+	"github.com/Rain-kl/Wavelet/internal/shared/response"
 	"github.com/gin-gonic/gin"
 )
 
@@ -26,11 +28,7 @@ func serveFileDirect(c *gin.Context, subFS fs.FS, filePath string) bool {
 	defer file.Close()
 
 	stat, err := file.Stat()
-	if err != nil {
-		return false
-	}
-
-	if stat.IsDir() {
+	if err != nil || stat.IsDir() {
 		return false
 	}
 
@@ -44,6 +42,17 @@ func serveFileDirect(c *gin.Context, subFS fs.FS, filePath string) bool {
 	return true
 }
 
+func isBackendPath(path string) bool {
+	if strings.HasPrefix(path, "/f/") {
+		return true
+	}
+	apiPrefix := strings.TrimRight(config.Config.App.APIPrefix, "/")
+	if apiPrefix == "" {
+		return strings.HasPrefix(path, "/api/")
+	}
+	return path == apiPrefix || strings.HasPrefix(path, apiPrefix+"/")
+}
+
 func init() {
 	RegisterFrontend = func(r *gin.Engine) {
 		subFS, err := fs.Sub(frontendFS, "dist")
@@ -55,13 +64,13 @@ func init() {
 			path := c.Request.URL.Path
 
 			// API 接口路由或文件服务路由 -> 直接返回，由 Gin 处理标准 404
-			if strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/f/") {
+			if isBackendPath(path) {
 				return
 			}
 
 			// 只处理 GET 和 HEAD 请求
 			if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
-				c.JSON(http.StatusMethodNotAllowed, gin.H{"error_msg": "Method not allowed"})
+				c.JSON(http.StatusMethodNotAllowed, response.Err("Method not allowed"))
 				return
 			}
 
@@ -80,23 +89,12 @@ func init() {
 				return
 			}
 
-			// 如果是个目录（例如请求了 "/login"，同时 dist 目录下存在一个叫 "login" 的文件夹目录），
-			// 则查找是否有对应的 ".html" 文件（例如 "login.html"）并进行输出。
-			if cleanPath != "" {
-				htmlPath := cleanPath + ".html"
-				if serveFileDirect(c, subFS, htmlPath) {
-					return
-				}
+			// 3. 目录同名 .html 及 Next.js Clean URLs 兜底逻辑
+			if cleanPath != "" && serveFileDirect(c, subFS, cleanPath+".html") {
+				return
 			}
-
-			// 3. Next.js Clean URLs 兜底逻辑（例如访问 /settings/security -> 实际映射输出 settings/security.html）
 			if !strings.Contains(cleanPath, ".") {
-				htmlPath := cleanPath + ".html"
-				if serveFileDirect(c, subFS, htmlPath) {
-					return
-				}
-				indexPath := cleanPath + "/index.html"
-				if serveFileDirect(c, subFS, indexPath) {
+				if serveFileDirect(c, subFS, cleanPath+"/index.html") {
 					return
 				}
 			}
