@@ -6,16 +6,14 @@
 import * as React from 'react';
 import { useTranslations } from 'next-intl';
 import { useQuery } from '@tanstack/react-query';
-import {
-  ChevronLeft,
-  ChevronRight,
-  History,
-  RefreshCw,
-  Search,
-} from 'lucide-react';
+import { ChevronLeft, ChevronRight, History, RefreshCw } from 'lucide-react';
 
+import {
+  ErrorInline,
+  LoadingStateWithBorder,
+  SearchInput,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import {
   Table,
@@ -32,9 +30,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
 import { cn } from '@/lib/utils';
 
 import {
@@ -97,19 +92,16 @@ export function HistoriesTab() {
   return (
     <div className='pt-4 space-y-4'>
       <div className='flex flex-col sm:flex-row gap-2'>
-        <div className='relative flex-1'>
-          <Search className='absolute left-2.5 top-2.5 size-4 text-muted-foreground' />
-          <Input
-            type='text'
-            placeholder={t('searchPlaceholder')}
-            className='pl-8 text-xs h-9'
-            value={historySearch}
-            onChange={(e) => {
-              setHistorySearch(e.target.value);
-              setHistoryPage(1);
-            }}
-          />
-        </div>
+        <SearchInput
+          containerClassName='flex-1'
+          className='h-9 text-xs'
+          placeholder={t('searchPlaceholder')}
+          value={historySearch}
+          onValueChange={(value) => {
+            setHistorySearch(value);
+            setHistoryPage(1);
+          }}
+        />
         <div className='w-[150px]'>
           <Select
             value={historyStatus}

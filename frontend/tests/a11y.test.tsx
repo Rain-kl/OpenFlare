@@ -8,8 +8,8 @@ import { LoginPage } from '@/components/auth/login-page';
 import { RegisterPage } from '@/components/auth/register-page';
 import { OTPForm } from '@/components/auth/otp-form';
 import { CapWidget } from '@/components/auth/cap-widget';
-import { OtherTab } from '@/components/common/settings/other-tab';
-import { SecurityTab } from '@/components/common/settings/security-tab';
+import { OtherTab } from '@/app/(main)/admin/settings/components/other-tab';
+import { SecurityTab } from '@/app/(main)/admin/settings/components/security-tab';
 import type { UseQueryResult } from '@tanstack/react-query';
 import { UserProvider } from '@/contexts/user-context';
 import type { SystemConfig } from '@/lib/services/admin';
@@ -45,6 +45,7 @@ vi.mock('@/lib/services/auth', async (importOriginal) => {
 });
 vi.mock('@/lib/services', () => ({
   default: {
+    config: { getPublicConfig: getPublicConfigMock },
     adminAuthSource: { listAuthSources: listAuthSourcesMock },
     adminSystemConfig: {
       updateSystemConfig: vi.fn().mockResolvedValue(undefined),

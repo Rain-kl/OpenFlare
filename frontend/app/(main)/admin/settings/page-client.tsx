@@ -4,15 +4,14 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useEffect, useMemo } from 'react';
+import { useMemo } from 'react';
 import { useTranslations } from 'next-intl';
 import { useQuery } from '@tanstack/react-query';
-import { Loader2, Settings } from 'lucide-react';
+import { Settings } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { motion } from 'motion/react';
 
+import { PageContainer, PageHeader } from '@/components/common';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { useAuth } from '@/components/providers/auth-provider';
 import services from '@/lib/services';
 import type { SystemConfig } from '@/lib/services/admin';
 
@@ -21,46 +20,32 @@ const tabFallback = (
 );
 
 const SecurityTab = dynamic(
-  () =>
-    import('@/components/common/settings/security-tab').then(
-      (mod) => mod.SecurityTab,
-    ),
+  () => import('./components/security-tab').then((mod) => mod.SecurityTab),
   { loading: () => tabFallback },
 );
 
 const OperationTab = dynamic(
-  () =>
-    import('@/components/common/settings/operation-tab').then(
-      (mod) => mod.OperationTab,
-    ),
+  () => import('./components/operation-tab').then((mod) => mod.OperationTab),
   { loading: () => tabFallback },
 );
 
 const MCPTab = dynamic(
-  () =>
-    import('@/components/common/settings/mcp-tab').then((mod) => mod.MCPTab),
+  () => import('./components/mcp-tab').then((mod) => mod.MCPTab),
   { loading: () => tabFallback },
 );
 
 const SystemTab = dynamic(
-  () =>
-    import('@/components/common/settings/system-tab').then(
-      (mod) => mod.SystemTab,
-    ),
+  () => import('./components/system-tab').then((mod) => mod.SystemTab),
   { loading: () => tabFallback },
 );
 
 const OtherTab = dynamic(
-  () =>
-    import('@/components/common/settings/other-tab').then(
-      (mod) => mod.OtherTab,
-    ),
+  () => import('./components/other-tab').then((mod) => mod.OtherTab),
   { loading: () => tabFallback },
 );
 
 const InfoTab = dynamic(
-  () =>
-    import('@/components/common/settings/info-tab').then((mod) => mod.InfoTab),
+  () => import('./components/info-tab').then((mod) => mod.InfoTab),
   { loading: () => tabFallback },
 );
 
@@ -87,7 +72,6 @@ function systemConfigMap(configs: SystemConfig[]) {
 
 export function AdminSettingsPageClient() {
   const t = useTranslations('admin.settings');
-  const { user, loading } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -113,7 +97,6 @@ export function AdminSettingsPageClient() {
   const systemConfigsQuery = useQuery({
     queryKey: ['admin', 'system-configs'],
     queryFn: () => services.adminSystemConfig.listSystemConfigs('system'),
-    enabled: !!user?.is_admin,
   });
 
   const configs = useMemo(
@@ -121,35 +104,9 @@ export function AdminSettingsPageClient() {
     [systemConfigsQuery.data],
   );
 
-  useEffect(() => {
-    if (!loading && (!user || !user.is_admin)) {
-      router.replace('/settings/profile');
-    }
-  }, [user, loading, router]);
-
-  if (loading || !user || !user.is_admin) {
-    return (
-      <div className='flex items-center justify-center min-h-[400px]'>
-        <Loader2 className='size-6 animate-spin text-primary' />
-      </div>
-    );
-  }
-
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 15 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.35, ease: 'easeOut' }}
-      className='py-6 space-y-6 w-full'
-    >
-      <div className='flex items-center gap-2'>
-        <Settings className='size-5 text-primary' />
-        <div>
-          <h1 className='text-2xl font-semibold tracking-tight'>
-            {t('pageTitle')}
-          </h1>
-        </div>
-      </div>
+    <PageContainer className='space-y-6'>
+      <PageHeader icon={Settings} title={t('pageTitle')} />
       <Tabs
         value={activeTab}
         onValueChange={handleTabChange}
@@ -240,6 +197,6 @@ export function AdminSettingsPageClient() {
           <OpenFlareOpsSettings />
         </TabsContent>
       </Tabs>
-    </motion.div>
+    </PageContainer>
   );
 }

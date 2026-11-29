@@ -1,23 +1,14 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useLocale, useTranslations } from 'next-intl';
 import { CircleAlert, Copy } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { AutomationSettings } from '@/components/common/settings/automation-settings';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog';
+import { ConfirmDialog } from '@/components/common';
+import { AutomationSettings } from './automation-settings';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -31,10 +22,12 @@ import {
 import { Spinner } from '@/components/ui/spinner';
 import services from '@/lib/services';
 import type { SystemConfig } from '@/lib/services/admin';
+import { copyTextToClipboard } from '@/lib/utils';
 
 export function MCPTab({ config }: { config?: SystemConfig }) {
   const t = useTranslations('automation.settings');
   const locale = useLocale();
+  const [revokeDialogOpen, setRevokeDialogOpen] = useState(false);
   const settings = useQuery({
     queryKey: ['admin', 'automation', 'mcp', config?.value],
     queryFn: () => services.automation.getMCPSettings(),
@@ -42,16 +35,17 @@ export function MCPTab({ config }: { config?: SystemConfig }) {
   const revoke = useMutation({
     mutationFn: () => services.automation.revokeGrants(),
     onSuccess: () => {
+      setRevokeDialogOpen(false);
       toast.success(t('revoked'));
     },
     onError: () => toast.error(t('revokeError')),
   });
 
   async function copy(value: string) {
-    try {
-      await navigator.clipboard.writeText(value);
+    const copied = await copyTextToClipboard(value);
+    if (copied) {
       toast.success(t('copied'));
-    } catch {
+    } else {
       toast.error(t('copyError'));
     }
   }
@@ -79,7 +73,7 @@ export function MCPTab({ config }: { config?: SystemConfig }) {
             <a
               href={`https://openflare.cc${locale === 'zh-CN' ? '' : '/en'}/guide/session-secret-rotation`}
               target='_blank'
-              rel='noreferrer'
+              rel='noopener noreferrer'
               className='underline underline-offset-4'
             >
               {t('rotationGuide')}
@@ -169,27 +163,24 @@ export function MCPTab({ config }: { config?: SystemConfig }) {
           <CardDescription>{t('revokeDescription')}</CardDescription>
         </CardHeader>
         <CardFooter>
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
-              <Button variant='outline' disabled={revoke.isPending}>
-                {t('revoke')}
-              </Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>{t('revoke')}</AlertDialogTitle>
-                <AlertDialogDescription>
-                  {t('revokeDescription')}
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
-                <AlertDialogAction onClick={() => revoke.mutate()}>
-                  {t('confirmRevoke')}
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+          <Button
+            type='button'
+            variant='outline'
+            disabled={revoke.isPending}
+            onClick={() => setRevokeDialogOpen(true)}
+          >
+            {t('revoke')}
+          </Button>
+          <ConfirmDialog
+            open={revokeDialogOpen}
+            onOpenChange={setRevokeDialogOpen}
+            title={t('revoke')}
+            description={t('revokeDescription')}
+            cancelLabel={t('cancel')}
+            confirmLabel={t('confirmRevoke')}
+            loading={revoke.isPending}
+            onConfirm={() => revoke.mutate()}
+          />
         </CardFooter>
       </Card>
     </div>

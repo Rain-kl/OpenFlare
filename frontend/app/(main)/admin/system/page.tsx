@@ -5,15 +5,35 @@ import { useLocale, useTranslations } from 'next-intl';
 import { localizeConfigDescription } from '@/i18n/builtin-metadata';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
-import {
-  ManageDetailPanel,
-  ManagePage,
-} from '@/components/common/general/manage-pannel';
+import { Badge } from '@/components/ui/badge';
+import { ManageDetailPanel, ManagePage } from './components/manage-panel';
 import { ShieldCheck } from 'lucide-react';
 
 import { cn, formatDateTime } from '@/lib/utils';
 import type { SystemConfig } from '@/lib/services/admin';
 import { AdminProvider, useAdmin } from '@/contexts/admin-context';
+
+const NUMERIC_CONFIG_SUFFIXES = [
+  '_limit',
+  '_minutes',
+  '_days',
+  '_seconds',
+  '_hours',
+  '_ttl',
+  '_max',
+  '_min',
+];
+
+function isNumericConfigKey(key?: string): boolean {
+  if (!key) return false;
+  return (
+    NUMERIC_CONFIG_SUFFIXES.some((suffix) => key.endsWith(suffix)) ||
+    key.includes('max_') ||
+    key.includes('min_') ||
+    key.includes('limit') ||
+    key.includes('count')
+  );
+}
 
 /**
  * 系统配置
@@ -85,23 +105,7 @@ function SystemConfigDetailPanel({
                 />
               ) : (
                 <Input
-                  type={
-                    config?.key &&
-                    (config.key.endsWith('_limit') ||
-                      config.key.endsWith('_minutes') ||
-                      config.key.endsWith('_days') ||
-                      config.key.endsWith('_seconds') ||
-                      config.key.endsWith('_hours') ||
-                      config.key.endsWith('_ttl') ||
-                      config.key.endsWith('_max') ||
-                      config.key.endsWith('_min') ||
-                      config.key.includes('max_') ||
-                      config.key.includes('min_') ||
-                      config.key.includes('limit') ||
-                      config.key.includes('count'))
-                      ? 'number'
-                      : 'text'
-                  }
+                  type={isNumericConfigKey(config?.key) ? 'number' : 'text'}
                   step='1'
                   min='0'
                   value={
@@ -177,17 +181,11 @@ function SystemConfigDetailPanel({
             <label className='text-xs font-medium text-muted-foreground'>
               {t('configType')}
             </label>
-            <span
-              className={`text-[11px] px-1.5 py-0.5 rounded font-medium ${
-                config?.type === 'system'
-                  ? 'bg-blue-500/10 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400'
-                  : 'bg-indigo-500/10 text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-400'
-              }`}
-            >
+            <Badge variant={config?.type === 'system' ? 'info' : 'neutral'}>
               {config?.type === 'system'
                 ? t('systemConfig')
                 : t('businessConfig')}
-            </span>
+            </Badge>
           </div>
 
           <div className='px-3 py-2 flex items-center justify-between'>
@@ -279,7 +277,7 @@ export function SystemConfigs() {
               className={cn(
                 'h-full rounded-sm text-[11px] font-medium transition-colors',
                 activeTab === tab
-                  ? 'bg-background shadow-sm text-foreground'
+                  ? 'bg-background text-foreground'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >

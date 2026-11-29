@@ -4,25 +4,18 @@ import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import {
+  ConfirmDialog,
+  EmptyStateWithBorder,
+  ErrorInline,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
+  LoadingStateWithBorder,
+  PageContainer,
+  PageHeader,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import { ErrorInline } from '@/components/layout/error';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
 import { Layers, ListRestart, LucideIcon, Trash2 } from 'lucide-react';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import {
   TableBody,
   TableCell,
@@ -215,16 +208,8 @@ export function ManagePage<T>({
   };
 
   return (
-    <div className='py-6'>
-      <div className='flex pb-2 mb-6 items-center justify-between'>
-        <div className='flex items-center gap-2'>
-          {Icon && <Icon className='size-5 text-primary' />}
-          <div>
-            <h1 className='text-2xl font-semibold tracking-tight'>{title}</h1>
-          </div>
-        </div>
-        {headerExtra}
-      </div>
+    <PageContainer className='space-y-6'>
+      <PageHeader icon={Icon} title={title} actions={headerExtra} />
 
       <div className='space-y-6'>
         <div>
@@ -248,29 +233,17 @@ export function ManagePage<T>({
         </div>
       </div>
 
-      <AlertDialog
-        open={!!deletingItem}
+      <ConfirmDialog
+        open={Boolean(deletingItem)}
         onOpenChange={(open) => !open && setDeletingItem(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{rt('confirm_delete_2d61cf17')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {rt('this_cannot_be_undone_this_will_permanently_8c896756')}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{rt('cancel_2cd0f3be')}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleConfirmDelete}
-              className='bg-red-600 hover:bg-red-700'
-            >
-              {rt('confirm_delete_a3ea3c17')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
+        title={rt('confirm_delete_2d61cf17')}
+        description={rt('this_cannot_be_undone_this_will_permanently_8c896756')}
+        cancelLabel={rt('cancel_2cd0f3be')}
+        confirmLabel={rt('confirm_delete_a3ea3c17')}
+        tone='destructive'
+        onConfirm={handleConfirmDelete}
+      />
+    </PageContainer>
   );
 }
 
@@ -373,7 +346,8 @@ export function ManageTable<T>({
                 {columns.map((col, index) => (
                   <TableHead
                     key={index}
-                    className={`whitespace-nowrap ${col.width ? `w-[${col.width}]` : ''} ${col.align === 'center' ? 'text-center' : col.align === 'right' ? 'text-right' : ''} ${col.className || ''}`}
+                    className={`whitespace-nowrap ${col.align === 'center' ? 'text-center' : col.align === 'right' ? 'text-right' : ''} ${col.className || ''}`}
+                    style={col.width ? { width: col.width } : undefined}
                   >
                     {col.header}
                   </TableHead>
@@ -398,8 +372,8 @@ export function ManageTable<T>({
                       isSelected
                         ? 'bg-primary/5 hover:bg-primary/10'
                         : isHovered
-                          ? 'bg-gray-100 hover:bg-muted/50'
-                          : 'hover:bg-gray-100'
+                          ? 'bg-muted/50 hover:bg-muted/50'
+                          : 'hover:bg-muted/30'
                     }`}
                     onMouseEnter={() => onHover(item)}
                     onMouseLeave={() => onHover(null)}
