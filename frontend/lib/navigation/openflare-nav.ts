@@ -1,17 +1,23 @@
 import type { LucideIcon } from 'lucide-react';
 import {
+  Bell,
+  Database,
   FileText,
+  FolderOpen,
   Gauge,
   Globe,
   Globe2,
+  Layers,
   LayoutDashboard,
   Network,
   Radar,
   Route,
-  ShieldAlert,
   ScrollText,
   Server,
+  Settings,
+  ShieldAlert,
   ShieldCheck,
+  UserRound,
 } from 'lucide-react';
 
 export interface OpenFlareNavItem {
@@ -252,4 +258,57 @@ export function isOpenFlareConsoleRoute(pathname: string): boolean {
 
     return matchesNavPath(pathname, entry.url, entry.childUrls);
   });
+}
+
+export interface SidebarSectionNavItem {
+  titleKey: string;
+  url: string;
+  icon: LucideIcon;
+  external?: boolean;
+}
+
+/** 管理员侧栏菜单项 */
+export const openflareAdminNavItems: SidebarSectionNavItem[] = [
+  { titleKey: 'users', url: '/admin/users', icon: UserRound },
+  { titleKey: 'tasks', url: '/admin/tasks', icon: Layers },
+  { titleKey: 'storage', url: '/admin/files', icon: FolderOpen },
+  { titleKey: 'database', url: '/admin/database', icon: Database },
+  { titleKey: 'push', url: '/admin/push', icon: Bell },
+  { titleKey: 'system', url: '/admin/system', icon: ShieldCheck },
+  { titleKey: 'adminSettings', url: '/admin/settings', icon: Settings },
+];
+
+/** 文档侧栏菜单项 */
+export const openflareDocNavItems: SidebarSectionNavItem[] = [
+  {
+    titleKey: 'usageDocs',
+    url: 'https://openflare.cc/',
+    icon: FileText,
+    external: true,
+  },
+];
+
+/** 解析公开配置中的菜单显示开关 JSON */
+export function parseMenuDisplayConfig(
+  raw: string | undefined,
+): Record<string, boolean> {
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+
+    return Object.entries(parsed).reduce<Record<string, boolean>>(
+      (result, [key, value]) => {
+        if (typeof value === 'boolean') {
+          result[key] = value;
+        }
+        return result;
+      },
+      {},
+    );
+  } catch {
+    return {};
+  }
 }
