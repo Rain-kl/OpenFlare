@@ -10,7 +10,7 @@ export type { Theme, ThemeColors, ThemeConfig } from './types';
 export { THEME_CONFIG } from './config';
 
 /* 服务端工具 */
-export { getAvailableThemes } from './parser';
+export { getAvailableThemes, getAvailableThemesSync } from './parser';
 
 /* 客户端工具 */
 export {
@@ -20,4 +20,8 @@ export {
 } from './storage';
 
 /* React 上下文和 Hooks */
-export { CustomThemeProvider, useCustomTheme } from './context';
+export {
+  CustomThemeProvider,
+  useCustomTheme,
+  useOptionalCustomTheme,
+} from './context';
