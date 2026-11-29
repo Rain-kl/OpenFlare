@@ -3,8 +3,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
+import {
+  EmptyStateWithBorder,
+  ErrorInline,
+  PageContainer,
+} from '@/components/common';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type {
@@ -81,38 +84,38 @@ export function ProxyRouteDetailPageClient() {
 
   if (!hasValidId) {
     return (
-      <div className='py-6 px-1'>
+      <PageContainer>
         <ErrorInline message={t('missingId')} />
-      </div>
+      </PageContainer>
     );
   }
 
   if (loading) {
     return (
-      <div className='py-6 px-1 space-y-6'>
+      <PageContainer>
         <Skeleton className='h-8 w-48' />
         <Skeleton className='h-10 w-full max-w-xl' />
         <Skeleton className='h-64 w-full' />
-      </div>
+      </PageContainer>
     );
   }
 
   if (loadError) {
     return (
-      <div className='py-6 px-1'>
+      <PageContainer>
         <ErrorInline message={loadError} onRetry={() => void fetchRoute()} />
-      </div>
+      </PageContainer>
     );
   }
 
   if (!route) {
     return (
-      <div className='py-6 px-1'>
+      <PageContainer>
         <EmptyStateWithBorder
           title={t('notFound')}
           description={t('notFoundDesc')}
         />
-      </div>
+      </PageContainer>
     );
   }
 
@@ -122,7 +125,7 @@ export function ProxyRouteDetailPageClient() {
   };
 
   return (
-    <div className='py-6 px-1 space-y-6'>
+    <PageContainer>
       <RouteHeader route={route} />
 
       <Tabs
@@ -166,6 +169,6 @@ export function ProxyRouteDetailPageClient() {
           <PoWSection route={route} />
         </TabsContent>
       </Tabs>
-    </div>
+    </PageContainer>
   );
 }

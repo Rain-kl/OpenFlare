@@ -3,23 +3,18 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, MapPin, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
+  ConfirmDialog,
+  EmptyStateWithBorder,
+  ErrorInline,
+  LoadingStateWithBorder,
+  PageContainer,
+  PageHeader,
+} from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -31,7 +26,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { OriginService } from '@/lib/services/openflare';
-import { formatDateTime } from '@/lib/utils';
+import { formatDateTime, getErrorMessage } from '@/lib/utils';
 
 import { useTranslations } from 'next-intl';
 
@@ -40,6 +35,7 @@ import { OriginEditorDialog } from '../components/origin-editor-dialog';
 export function OriginDetailPageClient() {
   const t = useTranslations('origins');
   const tc = useTranslations('common');
+  const router = useRouter();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const originId = searchParams.get('id')?.trim() ?? '';
@@ -62,10 +58,10 @@ export function OriginDetailPageClient() {
       await queryClient.invalidateQueries({
         queryKey: ['openflare', 'origins'],
       });
-      window.location.href = '/origins';
+      router.replace('/origins');
     },
     onError: (error) => {
-      toast.error(error instanceof Error ? error.message : t('deleteFailed'));
+      toast.error(getErrorMessage(error, t('deleteFailed')));
     },
   });
 
@@ -73,87 +69,81 @@ export function OriginDetailPageClient() {
 
   if (!enabled) {
     return (
-      <div className='py-6 px-1'>
+      <PageContainer>
         <EmptyStateWithBorder description={t('missingId')} />
-      </div>
+      </PageContainer>
     );
   }
 
   if (originQuery.isLoading) {
     return (
-      <div className='py-6 px-1'>
+      <PageContainer>
         <LoadingStateWithBorder
           icon={MapPin}
           description={t('loadingDetail')}
         />
-      </div>
+      </PageContainer>
     );
   }
 
   if (originQuery.isError) {
     return (
-      <div className='py-6 px-1'>
+      <PageContainer>
         <ErrorInline
-          message={
-            originQuery.error instanceof Error
-              ? originQuery.error.message
-              : t('loadFailed')
-          }
+          message={getErrorMessage(originQuery.error, t('loadFailed'))}
           onRetry={() => void originQuery.refetch()}
         />
-      </div>
+      </PageContainer>
     );
   }
 
   if (!origin) {
     return (
-      <div className='py-6 px-1 space-y-4'>
-        <Button variant='ghost' size='sm' asChild>
+      <PageContainer className='gap-4'>
+        <Button variant='ghost' size='sm' className='w-fit' asChild>
           <Link href='/origins'>
             <ArrowLeft className='size-4 mr-1' />
             {t('backToList')}
           </Link>
         </Button>
         <EmptyStateWithBorder description={t('notFound')} />
-      </div>
+      </PageContainer>
     );
   }
 
   return (
-    <div className='py-6 px-1 space-y-6'>
-      <div className='flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between'>
-        <div className='space-y-2'>
-          <Button variant='ghost' size='sm' className='h-8 px-2 -ml-2' asChild>
-            <Link href='/origins'>
-              <ArrowLeft className='size-4 mr-1' />
-              {t('backToList')}
-            </Link>
-          </Button>
-          <div className='flex items-center gap-2'>
-            <MapPin className='size-5 text-primary' />
-            <h1 className='text-2xl font-semibold tracking-tight'>
-              {origin.name}
-            </h1>
-          </div>
-          <p className='text-sm text-muted-foreground'>{origin.address}</p>
-        </div>
-        <div className='flex gap-2'>
-          <Button
-            variant='outline'
-            size='sm'
-            onClick={() => setEditorOpen(true)}
-          >
-            {t('editOrigin')}
-          </Button>
-          <Button
-            variant='destructive'
-            size='sm'
-            onClick={() => setDeleteOpen(true)}
-          >
-            <Trash2 className='size-3.5 mr-1' />
-            {t('deleteOrigin')}
-          </Button>
-        </div>
+    <PageContainer>
+      <div className='space-y-3'>
+        <Button variant='ghost' size='sm' className='h-8 px-2 -ml-2' asChild>
+          <Link href='/origins'>
+            <ArrowLeft className='size-4 mr-1' />
+            {t('backToList')}
+          </Link>
+        </Button>
+        <PageHeader
+          icon={MapPin}
+          title={origin.name}
+          description={origin.address}
+          actions={
+            <>
+              <Button
+                variant='outline'
+                size='sm'
+                onClick={() => setEditorOpen(true)}
+              >
+                {t('editOrigin')}
+              </Button>
+              <Button
+                variant='destructive'
+                size='sm'
+                onClick={() => setDeleteOpen(true)}
+              >
+                <Trash2 className='size-3.5 mr-1' />
+                {t('deleteOrigin')}
+              </Button>
+            </>
+          }
+        />
       </div>
 
       <div className='grid gap-3 sm:grid-cols-2 xl:grid-cols-4'>
@@ -248,25 +238,16 @@ export function OriginDetailPageClient() {
         onSaved={() => void originQuery.refetch()}
       />
 
-      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('deleteTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('deleteDesc', { name: origin.name })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{tc('cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              className='bg-destructive text-destructive-foreground hover:bg-destructive/90'
-              onClick={() => deleteMutation.mutate()}
-            >
-              {t('confirmDelete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
+      <ConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title={t('deleteTitle')}
+        description={t('deleteDesc', { name: origin.name })}
+        confirmLabel={t('confirmDelete')}
+        cancelLabel={tc('cancel')}
+        loading={deleteMutation.isPending}
+        onConfirm={() => deleteMutation.mutate()}
+      />
+    </PageContainer>
   );
 }

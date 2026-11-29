@@ -449,6 +449,25 @@
 
 涉及路径：`frontend/app/(main)/websites`、`frontend/app/(main)/proxy-routes`、`frontend/app/(main)/origins`、`frontend/app/(main)/certificates`、`frontend/lib/services/openflare/zone.service.ts`、`frontend/lib/services/openflare/proxy-route.service.ts`、`frontend/lib/services/openflare/origin.service.ts`、`frontend/lib/services/openflare/tls-certificate.service.ts`
 
+### 发现的问题
+
+1. **旧路径与组件库漂移（Architectural Erosion）**：`websites/page.tsx`、`websites/[zoneId]/*`、`websites/components/certificate-detail-dialog.tsx`、`certificate-editor-dialog.tsx`、`origins/page.tsx`、`origins/detail/page-client.tsx`、`certificates/page.tsx`、`proxy-routes/detail/*` 等 13 个文件仍导入废弃的 `@/components/layout/{empty,error,loading}`；列表与详情页手工拼接页面容器/标题、`AlertDialog` 删除确认框、`Input` 搜索框与表格外框，未复用 `PageContainer`/`PageHeader`/`ConfirmDialog`/`SearchInput`/`DataTableFrame`。
+2. **硬编码状态色与阴影残留（设计语言不统一）**：`websites/components/status-badge.tsx` 与 `origins/page.tsx`、`certificates/page.tsx` 使用字面量 Tailwind 色（`emerald-600`/`amber-600`/`blue-600`）；`websites/[zoneId]/components/zone-overview.tsx` 存在 `shadow-sm` 与硬编码图表示例色 `hsl(217 91% 60%)`；部分列表容器与卡片使用实线 `border` 而非 `border-dashed`。
+3. **跨模块工具函数重复（Change Coupling）**：`websites/components/website-utils.ts` 与 `proxy-routes/components/helpers.ts` 各自重复定义了相同的 `getErrorMessage`；`certificate-detail-dialog.tsx` 重复手写 `navigator.clipboard.writeText`，未复用 `@/lib/utils` 中的 `copyTextToClipboard`；详情页删除后使用 `window.location.href`/`assign` 整页刷新而非客户端路由跳转。
+
+### 修复措施
+
+1. 在 `frontend/lib/utils.ts` 提取公共 `getErrorMessage`，让 `websites/components/website-utils.ts`、`proxy-routes/components/helpers.ts`、`origins/page.tsx`、`origins/detail/page-client.tsx` 统一复用；在 `certificate-detail-dialog.tsx` 复用 `copyTextToClipboard`。
+2. 全面移除 F13 下 13 个文件对 `@/components/layout/*` 的旧导入，统一改为 `@/components/common`。
+3. 列表与详情页统一基础设施：`websites/page.tsx`、`websites/[zoneId]/page.tsx`、`websites/[zoneId]/page-client.tsx`、`certificates/page.tsx`、`origins/page.tsx`、`origins/detail/page-client.tsx`、`proxy-routes/page-client.tsx`、`proxy-routes/detail/page-client.tsx` 接入 `PageContainer`/`PageHeader`；搜索框接入 `SearchInput`；表格容器接入 `DataTableFrame`；6 处手写 `AlertDialog` 确认弹窗替换为 `ConfirmDialog`。
+4. 统一视觉语言：`websites/components/status-badge.tsx` 改为基于 `@/components/common` `StatusBadge` 封装，`zone-certificates.tsx` 与 `origins/page.tsx` 同步采用语义化 `StatusBadge`；清除 `zone-overview.tsx` 的 `shadow-sm` 与硬编码 `hsl(217 91% 60%)`（改为 `var(--primary)`）；将 `certificates/page.tsx`、`waf-section.tsx`、`websites/[zoneId]/page-client.tsx` 等容器边框统一为 `border-dashed`；详情页删除跳转改为 `router.replace(...)`。
+5. 新增 `frontend/tests/unit/websites-routes-utils.test.tsx`（4 tests）。
+
+### 验证结果
+
+- `vitest run`（10 个测试文件：`websites-routes-utils.test.tsx`、`websites-page.test.tsx`、`zone-page.test.tsx`、`wildcard-domain-ui.test.tsx`、`zone-domain-selector.test.tsx`、`resolve-zone-domain-input.test.ts`、`zone-domains-table.test.tsx`、`waf-binding-order.test.tsx`、`pow-section.test.tsx`、`policy-editor.test.tsx`）：10 个测试文件、92 个用例全部通过。
+- `tsc --noEmit`、`eslint`、`biome check`：全部通过（0 errors）。
+
 ## F14 安全策略：WAF、攻击防护、IP 组与安全设置 (`waf-attack-protection-security`)
 
 涉及路径：`frontend/app/(main)/waf`、`frontend/app/(main)/attack-protection`、`frontend/app/(main)/ip-groups`、`frontend/app/(main)/security-settings`、`frontend/lib/services/openflare/waf.service.ts`、`frontend/lib/services/openflare/attack-types.ts`、`frontend/lib/utils/geo-options.ts`

@@ -4,8 +4,7 @@ import Link from 'next/link';
 import { useMemo } from 'react';
 import { ExternalLink, FileKey } from 'lucide-react';
 
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { Badge } from '@/components/ui/badge';
+import { DataTableFrame, EmptyStateWithBorder } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -30,6 +29,7 @@ import { formatDateTime } from '@/lib/utils';
 
 import { useTranslations } from 'next-intl';
 
+import { WebsiteStatusBadge } from '../../components/status-badge';
 import { getCertificateStatus } from '../../components/website-utils';
 
 export function ZoneCertificatesPanel({
@@ -106,7 +106,7 @@ export function ZoneCertificatesPanel({
               description={t('emptyBoundCerts')}
             />
           ) : (
-            <div className='rounded-lg border'>
+            <DataTableFrame>
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -130,9 +130,10 @@ export function ZoneCertificatesPanel({
                             </p>
                           </TableCell>
                           <TableCell>
-                            <Badge variant='outline' className='text-[10px]'>
-                              {status.label}
-                            </Badge>
+                            <WebsiteStatusBadge
+                              label={status.label}
+                              tone={status.tone}
+                            />
                           </TableCell>
                           <TableCell className='max-w-xs truncate text-muted-foreground'>
                             {boundDomains
@@ -148,7 +149,7 @@ export function ZoneCertificatesPanel({
                   )}
                 </TableBody>
               </Table>
-            </div>
+            </DataTableFrame>
           )}
         </CardContent>
       </Card>

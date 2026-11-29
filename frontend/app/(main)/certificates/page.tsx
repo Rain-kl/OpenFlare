@@ -6,20 +6,15 @@ import { Eye, FileKey, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import {
+  ConfirmDialog,
+  EmptyStateWithBorder,
+  ErrorInline,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
-
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+  LoadingStateWithBorder,
+  PageContainer,
+  PageHeader,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -28,9 +23,6 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
 import type { TlsCertificateItem } from '@/lib/services/openflare';
 import { TlsCertificateService } from '@/lib/services/openflare';
 import { formatDateTime } from '@/lib/utils';
@@ -110,46 +102,44 @@ export default function CertificatesPage() {
   };
 
   return (
-    <div className='py-6 px-1 space-y-6'>
-      <div className='flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between'>
-        <div className='flex items-center gap-2'>
-          <FileKey className='size-5 text-primary' />
-          <h1 className='text-2xl font-semibold tracking-tight'>
-            {t('title')}
-          </h1>
-        </div>
-        <div className='flex flex-wrap gap-2'>
-          <Button
-            variant='outline'
-            size='sm'
-            className='h-7 text-xs'
-            onClick={() =>
-              void queryClient.invalidateQueries({
-                queryKey: certificatesQueryKey,
-              })
-            }
-          >
-            <RefreshCw className='size-3.5 mr-1' />
-            {t('refresh')}
-          </Button>
-          <Button
-            variant='secondary'
-            size='sm'
-            className='h-7 text-xs'
-            onClick={() => setImportOpen(true)}
-          >
-            {t('importCert')}
-          </Button>
-          <Button
-            size='sm'
-            className='h-7 text-xs'
-            onClick={() => setApplyOpen(true)}
-          >
-            <Plus className='size-3.5 mr-1' />
-            {t('applyTitle')}
-          </Button>
-        </div>
-      </div>
+    <PageContainer>
+      <PageHeader
+        icon={FileKey}
+        title={t('title')}
+        actions={
+          <>
+            <Button
+              variant='outline'
+              size='sm'
+              className='h-7 text-xs'
+              onClick={() =>
+                void queryClient.invalidateQueries({
+                  queryKey: certificatesQueryKey,
+                })
+              }
+            >
+              <RefreshCw className='size-3.5 mr-1' />
+              {t('refresh')}
+            </Button>
+            <Button
+              variant='secondary'
+              size='sm'
+              className='h-7 text-xs'
+              onClick={() => setImportOpen(true)}
+            >
+              {t('importCert')}
+            </Button>
+            <Button
+              size='sm'
+              className='h-7 text-xs'
+              onClick={() => setApplyOpen(true)}
+            >
+              <Plus className='size-3.5 mr-1' />
+              {t('applyTitle')}
+            </Button>
+          </>
+        }
+      />
 
       <Card className='border-dashed shadow-none'>
         <CardHeader className='pb-3'>
@@ -185,7 +175,7 @@ export default function CertificatesPage() {
                 return (
                   <div
                     key={certificate.id}
-                    className='rounded-lg border bg-card px-4 py-3'
+                    className='rounded-lg border border-dashed bg-card px-4 py-3'
                   >
                     <div className='flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between'>
                       <div className='space-y-2'>
@@ -218,7 +208,7 @@ export default function CertificatesPage() {
                             })}
                           </p>
                           {certificate.apply_status === 'applying' ? (
-                            <p className='text-blue-600'>
+                            <p className='text-info'>
                               {t('statusLabel', {
                                 value:
                                   certificate.provider === 'upload'
@@ -354,30 +344,18 @@ export default function CertificatesPage() {
         }}
       />
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleteTarget !== null}
         onOpenChange={(open) => !open && setDeleteTarget(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('deleteTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('deleteDesc', { name: deleteTarget?.name ?? '' })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{tc('cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              className='bg-destructive text-destructive-foreground hover:bg-destructive/90'
-              onClick={() =>
-                deleteTarget && deleteMutation.mutate(deleteTarget.id)
-              }
-            >
-              {tc('delete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
+        title={t('deleteTitle')}
+        description={t('deleteDesc', { name: deleteTarget?.name ?? '' })}
+        confirmLabel={tc('delete')}
+        cancelLabel={tc('cancel')}
+        loading={deleteMutation.isPending}
+        onConfirm={() => {
+          if (deleteTarget) deleteMutation.mutate(deleteTarget.id);
+        }}
+      />
+    </PageContainer>
   );
 }

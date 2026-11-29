@@ -13,11 +13,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
+import {
+  EmptyStateWithBorder,
+  ErrorInline,
+  LoadingStateWithBorder,
+} from '@/components/common';
 import { TlsCertificateService } from '@/lib/services/openflare';
-import { formatDateTime } from '@/lib/utils';
+import { copyTextToClipboard, formatDateTime } from '@/lib/utils';
 
 import { useTranslations } from 'next-intl';
 
@@ -61,11 +63,11 @@ export function CertificateDetailDialog({
   const hasError = certificateQuery.isError || contentQuery.isError;
 
   const handleCopy = async (value: string, message: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
+    const ok = await copyTextToClipboard(value);
+    if (ok) {
       toast.success(message);
-    } catch (error) {
-      toast.error(getErrorMessage(error, t('requestFailed')));
+    } else {
+      toast.error(t('requestFailed'));
     }
   };
 
