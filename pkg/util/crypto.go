@@ -30,6 +30,25 @@ const (
 	errDecryptFailed          = "failed to decrypt: %w"
 )
 
+func newAESGCM(signKey string) (cipher.AEAD, error) {
+	key, err := hex.DecodeString(signKey)
+	if err != nil {
+		return nil, fmt.Errorf(errInvalidSignKey, err)
+	}
+	if len(key) != aesKeyLength {
+		return nil, errors.New(errSignKeyLengthInvalid)
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, fmt.Errorf(errCreateCipherFailed, err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, fmt.Errorf(errCreateGCMFailed, err)
+	}
+	return gcm, nil
+}
+
 // Encrypt 使用 SignKey 加密字符串数据
 // signKey: 64 字符 hex 编码的密钥（对应 32 字节，用于 AES-256）
 // plaintext: 要加密的明文字符串
@@ -50,80 +69,38 @@ func Decrypt(signKey string, ciphertext string) (string, error) {
 	return string(plaintext), nil
 }
 
-// encryptBytes 加密函数，处理字节数据
 func encryptBytes(signKey string, plaintext []byte) (string, error) {
-	// 将 hex 编码的密钥转换为字节
-	key, err := hex.DecodeString(signKey)
+	gcm, err := newAESGCM(signKey)
 	if err != nil {
-		return "", fmt.Errorf(errInvalidSignKey, err)
-	}
-	if len(key) != aesKeyLength {
-		return "", errors.New(errSignKeyLengthInvalid)
+		return "", err
 	}
 
-	// 创建 AES cipher
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return "", fmt.Errorf(errCreateCipherFailed, err)
-	}
-
-	// 使用 GCM 模式（Galois/Counter Mode）
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", fmt.Errorf(errCreateGCMFailed, err)
-	}
-
-	// 生成随机 nonce
 	nonce := make([]byte, gcm.NonceSize())
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		return "", fmt.Errorf(errGenerateNonceFailed, err)
 	}
 
-	// 加密数据
 	ciphertext := gcm.Seal(nonce, nonce, plaintext, nil)
-
-	// 返回 base64 编码的密文
 	return Base64Encode(ciphertext), nil
 }
 
-// decryptBytes 解密函数，处理字节数据
 func decryptBytes(signKey string, ciphertext string) ([]byte, error) {
-	// 将 hex 编码的密钥转换为字节
-	key, err := hex.DecodeString(signKey)
+	gcm, err := newAESGCM(signKey)
 	if err != nil {
-		return nil, fmt.Errorf(errInvalidSignKey, err)
-	}
-	if len(key) != aesKeyLength {
-		return nil, errors.New(errSignKeyLengthInvalid)
+		return nil, err
 	}
 
-	// 解码 base64 密文
 	data, err := Base64Decode(ciphertext)
 	if err != nil {
 		return nil, fmt.Errorf(errDecodeCiphertextFailed, err)
 	}
 
-	// 创建 AES cipher
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, fmt.Errorf(errCreateCipherFailed, err)
-	}
-
-	// 使用 GCM 模式
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, fmt.Errorf(errCreateGCMFailed, err)
-	}
-
-	// 提取 nonce
 	nonceSize := gcm.NonceSize()
 	if len(data) < nonceSize {
 		return nil, errors.New(errCiphertextTooShort)
 	}
 
 	nonce, ciphertextBytes := data[:nonceSize], data[nonceSize:]
-
-	// 解密数据
 	plaintext, err := gcm.Open(nil, nonce, ciphertextBytes, nil)
 	if err != nil {
 		return nil, fmt.Errorf(errDecryptFailed, err)
@@ -148,13 +125,8 @@ func Base64Decode(encoded string) ([]byte, error) {
 // signature: 64 字节的签名（已解码的二进制格式）
 // return: 签名是否有效
 func Ed25519Verify(publicKey, message, signature []byte) bool {
-	if len(publicKey) != ed25519.PublicKeySize {
+	if len(publicKey) != ed25519.PublicKeySize || len(signature) != ed25519.SignatureSize {
 		return false
 	}
-
-	if len(signature) != ed25519.SignatureSize {
-		return false
-	}
-
 	return ed25519.Verify(publicKey, message, signature)
 }

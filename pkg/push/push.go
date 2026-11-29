@@ -6,7 +6,10 @@ package push
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -15,6 +18,7 @@ const (
 	defaultTitle             = "System notification"
 	levelInfo                = "INFO"
 	defaultHTTPClientTimeout = 10 * time.Second
+	maxUpstreamResponseBytes = 4096
 )
 
 // Config 基础通知渠道配置
@@ -64,4 +68,45 @@ func GetPusher(channelType string) (Pusher, error) {
 		return nil, fmt.Errorf("push: unknown channel type %q", channelType)
 	}
 	return pusher, nil
+}
+
+func validateHTTPURL(rawURL string, required bool, requiredMsg, prefixMsg string) error {
+	if rawURL == "" {
+		if required {
+			return errors.New(requiredMsg)
+		}
+		return nil
+	}
+	if !strings.HasPrefix(rawURL, "http://") && !strings.HasPrefix(rawURL, "https://") {
+		return errors.New(prefixMsg)
+	}
+	return nil
+}
+
+func extractMessageFields(body map[string]any, fieldFmt, joinSep string) (title, content, level string) {
+	title = defaultTitle
+	if t, ok := body["title"].(string); ok && t != "" {
+		title = t
+	}
+
+	if c, ok := body["content"].(string); ok && c != "" {
+		content = c
+	} else if len(body) > 0 {
+		keys := make([]string, 0, len(body))
+		for k := range body {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		parts := make([]string, 0, len(keys))
+		for _, k := range keys {
+			parts = append(parts, fmt.Sprintf(fieldFmt, k, body[k]))
+		}
+		content = strings.Join(parts, joinSep)
+	}
+
+	level = levelInfo
+	if l, ok := body["level"].(string); ok && l != "" {
+		level = strings.ToUpper(l)
+	}
+	return title, content, level
 }

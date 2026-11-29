@@ -9,11 +9,11 @@ import (
 )
 
 // GetIP returns the first private IPv4 address found on the local network interfaces.
-func GetIP() (ip string) {
+func GetIP() string {
 	ips, err := net.InterfaceAddrs()
 	if err != nil {
 		slog.Error("get interface addresses failed", "error", err)
-		return ip
+		return ""
 	}
 
 	for _, a := range ips {
@@ -21,25 +21,17 @@ func GetIP() (ip string) {
 			return candidate
 		}
 	}
-	return
+	return ""
 }
 
 func privateIPv4FromAddr(addr net.Addr) (string, bool) {
 	ipNet, ok := addr.(*net.IPNet)
-	if !ok || ipNet.IP.IsLoopback() || ipNet.IP.To4() == nil {
+	if !ok || ipNet.IP.IsLoopback() {
 		return "", false
 	}
-	ip := ipNet.IP.String()
-	if isPrivateIPv4(ip) {
-		return ip, true
+	ip4 := ipNet.IP.To4()
+	if ip4 == nil || !ip4.IsPrivate() {
+		return "", false
 	}
-	return "", false
-}
-
-func isPrivateIPv4(ip string) bool {
-	parsedIP := net.ParseIP(ip)
-	if parsedIP == nil {
-		return false
-	}
-	return parsedIP.IsPrivate()
+	return ip4.String(), true
 }

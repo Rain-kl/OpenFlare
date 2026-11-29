@@ -20,9 +20,6 @@ func init() {
 	Register("custom", &CustomPusher{})
 }
 
-// maxCustomResponseBytes 限制读取 Webhook 响应体的最大字节数，防止无界读取。
-const maxCustomResponseBytes = 4096
-
 // CustomPusher 自定义 Webhook 发送实现
 type CustomPusher struct{}
 
@@ -66,7 +63,7 @@ func (p *CustomPusher) Send(ctx context.Context, cfg Config, _ string, body map[
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, maxCustomResponseBytes))
+	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, maxUpstreamResponseBytes))
 	upstreamResp := strings.TrimSpace(string(bodyBytes))
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 { //nolint:mnd
@@ -88,11 +85,5 @@ func (p *CustomPusher) Send(ctx context.Context, cfg Config, _ string, body map[
 
 // ValidateConfig 校验自定义配置
 func (p *CustomPusher) ValidateConfig(cfg Config) error {
-	if cfg.URL == "" {
-		return errors.New("webhook URL is required")
-	}
-	if !strings.HasPrefix(cfg.URL, "http://") && !strings.HasPrefix(cfg.URL, "https://") {
-		return errors.New("webhook URL must start with http:// or https://")
-	}
-	return nil
+	return validateHTTPURL(cfg.URL, true, "webhook URL is required", "webhook URL must start with http:// or https://")
 }

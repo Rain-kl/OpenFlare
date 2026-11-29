@@ -6,6 +6,7 @@ package disk
 
 import (
 	"container/list"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -57,6 +58,9 @@ type Cache struct {
 	currentSize int64
 	items       map[string]*list.Element
 	evictList   *list.List
+
+	stopCh   chan struct{}
+	stopOnce sync.Once
 }
 
 type cacheItem struct {
@@ -81,6 +85,7 @@ func New(basePath string) *Cache {
 		lruEnabled: true,
 		items:      make(map[string]*list.Element),
 		evictList:  list.New(),
+		stopCh:     make(chan struct{}),
 	}
 
 	// Scan directory on startup to rebuild LRU and size tracking
@@ -381,12 +386,38 @@ func (c *Cache) loadTracker() error {
 	return nil
 }
 
-// StartCleanupWorker periodically cleans up expired cache items.
+// StartCleanupWorker periodically cleans up expired cache items until StopCleanupWorker is called.
 func (c *Cache) StartCleanupWorker(interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	for range ticker.C {
-		c.cleanExpired()
+	c.StartCleanupWorkerWithContext(context.Background(), interval)
+}
+
+// StartCleanupWorkerWithContext periodically cleans up expired cache items until ctx is canceled or StopCleanupWorker is called.
+func (c *Cache) StartCleanupWorkerWithContext(ctx context.Context, interval time.Duration) {
+	if interval <= 0 {
+		return
 	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.stopCh:
+			return
+		case <-ticker.C:
+			c.cleanExpired()
+		}
+	}
+}
+
+// StopCleanupWorker stops any running cleanup worker started on this cache.
+func (c *Cache) StopCleanupWorker() {
+	if c.stopCh == nil {
+		return
+	}
+	c.stopOnce.Do(func() {
+		close(c.stopCh)
+	})
 }
 
 // cleanExpired scans memory for expired items and removes them.

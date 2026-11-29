@@ -5,10 +5,14 @@
 package geoip
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +37,8 @@ const (
 	ProviderIPInfo   = "ipinfo"
 
 	defaultGeoCacheDuration = 48 * time.Hour
+	defaultWebGeoTimeout    = 5 * time.Second
+	maxGeoResponseBytes     = 64 << 10
 	isoCountryCodeLength    = 2
 	geoipDataDirPerm        = 0o750
 )
@@ -136,7 +142,7 @@ func InitGeoIP(provider string) {
 		slog.Info("GeoIP provider disabled")
 		return
 	}
-	slog.Info("GeoIP provider configured", "provider", CurrentProvider.Name())
+	slog.Info("GeoIP provider configured", "provider", nextProvider.Name())
 }
 
 // GetGeoInfo looks up geographic information for ip using the active provider.
@@ -246,6 +252,28 @@ func getProvider() Service {
 
 func float64Pointer(value float64) *float64 {
 	return &value
+}
+
+func fetchGeoJSON[T any](client *http.Client, providerName, apiURL string) (*T, error) {
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, apiURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request for %s: %w", providerName, err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get geo info from %s: %w", providerName, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%s returned non-200 status: %d %s", providerName, resp.StatusCode, resp.Status)
+	}
+
+	var decoded T
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxGeoResponseBytes)).Decode(&decoded); err != nil {
+		return nil, fmt.Errorf("failed to decode %s response: %w", providerName, err)
+	}
+	return &decoded, nil
 }
 
 // ProviderFactoryForTest returns the provider factory used by package helpers.
