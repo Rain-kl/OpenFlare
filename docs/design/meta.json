@@ -22,7 +22,7 @@
     "edge-cache-design",
     "pages-design",
     "edge-artifact-cache-design",
-    "ofpd-ofpc-design",
+    "ofpd-ofc-design",
     "edge-artifact-cache-framework",
     "tunnel-design",
     "origin-error-page",
