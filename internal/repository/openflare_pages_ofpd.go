@@ -58,40 +58,70 @@ func ClaimNextPagesOFPD(ctx context.Context, now, expires time.Time, token strin
 
 // SwitchPagesDeploymentTx advances the release pointer in its activation transaction.
 func SwitchPagesDeploymentTx(tx *gorm.DB, project *model.PagesProject, deployment *model.PagesDeployment, now, retainUntil time.Time) error {
-	if project.ActiveDeploymentID != nil && *project.ActiveDeploymentID != deployment.ID {
-		if err := tx.Model(&model.PagesDeployment{}).
-			Where("id = ? AND project_id = ?", *project.ActiveDeploymentID, project.ID).
-			Update("ofpd_retain_until", retainUntil).Error; err != nil {
-			return err
-		}
-	}
 	if err := tx.Model(&model.PagesDeployment{}).
 		Where("project_id = ?", project.ID).
 		Update(pagesDeploymentStatus, model.PagesDeploymentStatusUploaded).Error; err != nil {
 		return err
 	}
 	if err := tx.Model(deployment).Updates(map[string]any{
-		pagesDeploymentStatus: model.PagesDeploymentStatusActive, "activated_at": &now, "ofpd_retain_until": nil,
+		pagesDeploymentStatus: model.PagesDeploymentStatusActive, "activated_at": &now,
 	}).Error; err != nil {
 		return err
 	}
-	return tx.Model(project).Updates(map[string]any{
+	sequence := project.ReleaseSequence + 1
+	if err := tx.Model(project).Updates(map[string]any{
 		"active_deployment_id": deployment.ID,
-		"release_sequence":     gorm.Expr("release_sequence + 1"),
-	}).Error
+		"release_sequence":     sequence,
+	}).Error; err != nil {
+		return err
+	}
+	if deployment.OFPDUploadID == 0 {
+		return nil
+	}
+	return publishPagesOFPDTx(tx, project, deployment.ID, sequence, retainUntil)
 }
 
 // AttachPagesOFPD publishes a prepared artifact only for the current build claim.
-func AttachPagesOFPD(ctx context.Context, deploymentID uint, sourceID, artifactID uint64, token string, now time.Time) (bool, error) {
-	conn, err := pagesDB(ctx)
-	if err != nil {
-		return false, err
+func AttachPagesOFPD(ctx context.Context, deployment *model.PagesDeployment, artifactID uint64, token string, now, retainUntil time.Time) (bool, error) {
+	var attached bool
+	err := WithPagesTx(ctx, func(tx *gorm.DB) error {
+		project, err := LockPagesProjectByIDTx(tx, deployment.ProjectID)
+		if err != nil {
+			return err
+		}
+		update := tx.Model(&model.PagesDeployment{}).
+			Where("id = ? AND project_id = ? AND upload_id = ? AND ofpd_upload_id = 0", deployment.ID, project.ID, deployment.UploadID).
+			Where("ofpd_build_token = ? AND ofpd_build_after > ?", token, now).
+			Updates(map[string]any{"ofpd_upload_id": artifactID, pagesOFPDBuildToken: "", pagesOFPDBuildAfter: nil})
+		if update.Error != nil || update.RowsAffected != 1 {
+			return update.Error
+		}
+		attached = true
+		if project.ActiveDeploymentID != nil && *project.ActiveDeploymentID == deployment.ID {
+			return publishPagesOFPDTx(tx, project, deployment.ID, project.ReleaseSequence, retainUntil)
+		}
+		return nil
+	})
+	return attached && err == nil, err
+}
+
+func publishPagesOFPDTx(tx *gorm.DB, project *model.PagesProject, deploymentID uint, sequence int64, retainUntil time.Time) error {
+	if previous := project.OFPDDeploymentID; previous != nil && *previous != deploymentID {
+		if err := tx.Model(&model.PagesDeployment{}).
+			Where("id = ? AND project_id = ?", *previous, project.ID).
+			Update("ofpd_retain_until", retainUntil).Error; err != nil {
+			return err
+		}
 	}
-	update := conn.Model(&model.PagesDeployment{}).
-		Where("id = ? AND upload_id = ? AND ofpd_upload_id = 0", deploymentID, sourceID).
-		Where("ofpd_build_token = ? AND ofpd_build_after > ?", token, now).
-		Updates(map[string]any{"ofpd_upload_id": artifactID, pagesOFPDBuildToken: "", pagesOFPDBuildAfter: nil})
-	return update.RowsAffected == 1, update.Error
+	if err := tx.Model(&model.PagesDeployment{}).
+		Where("id = ? AND project_id = ?", deploymentID, project.ID).
+		Update("ofpd_retain_until", nil).Error; err != nil {
+		return err
+	}
+	return tx.Model(project).Updates(map[string]any{
+		"ofpd_deployment_id":    deploymentID,
+		"ofpd_release_sequence": sequence,
+	}).Error
 }
 
 // DeferPagesOFPD releases a claim without affecting a newer retry.

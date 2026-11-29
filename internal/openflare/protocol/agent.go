@@ -445,6 +445,16 @@ type PagesProjectLatestHashResponse struct {
 	ReleaseSequence int64                `json:"release_sequence"`
 	ModifiedUnix    int64                `json:"modified_unix"`
 	OFPD            *PagesOFPDDescriptor `json:"ofpd,omitempty"`
+	OFPDRelease     *PagesOFPDRelease    `json:"ofpd_release,omitempty"`
+}
+
+// PagesOFPDRelease is the last release whose authoritative OFPD was verified.
+type PagesOFPDRelease struct {
+	ProjectID       uint                `json:"project_id"`
+	DeploymentID    uint                `json:"deployment_id"`
+	ReleaseSequence int64               `json:"release_sequence"`
+	ModifiedUnix    int64               `json:"modified_unix"`
+	Descriptor      PagesOFPDDescriptor `json:"descriptor"`
 }
 
 // PagesOFPDDescriptor authenticates the root lookup for a fixed Pages deployment.

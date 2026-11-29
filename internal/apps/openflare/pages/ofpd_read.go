@@ -86,7 +86,7 @@ func OpenPinnedOFPD(ctx context.Context, projectID, deploymentID uint, validator
 }
 
 func ofpdReadable(project *model.PagesProject, deployment *model.PagesDeployment) bool {
-	active := project.ActiveDeploymentID
+	active := project.OFPDDeploymentID
 	return (active != nil && *active == deployment.ID) ||
 		(deployment.OFPDRetainUntil != nil && time.Now().Before(*deployment.OFPDRetainUntil))
 }

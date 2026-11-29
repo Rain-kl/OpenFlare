@@ -43,10 +43,20 @@ pub struct PagesLatest {
     pub modified_unix: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ofpd: Option<ofpd::Descriptor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ofpd_release: Option<ofpd::Release>,
 }
 
 impl PagesLatest {
     pub(crate) fn delivery(&self) -> Result<Option<ofpd::Release>> {
+        if let Some(release) = &self.ofpd_release {
+            anyhow::ensure!(
+                release.project_id == self.project_id,
+                "OFPD release project mismatch"
+            );
+            release.validate()?;
+            return Ok(Some(release.clone()));
+        }
         let Some(descriptor) = self.ofpd.clone() else {
             return Ok(None);
         };
@@ -601,6 +611,7 @@ mod tests {
             release_sequence: 0,
             modified_unix: 0,
             ofpd: None,
+            ofpd_release: None,
         };
         assert!(validate_latest(7, &latest).is_ok());
         assert!(validate_latest(8, &latest).is_err());
@@ -637,6 +648,7 @@ mod tests {
             release_sequence: 0,
             modified_unix: 0,
             ofpd: None,
+            ofpd_release: None,
         };
         extract_zip(&package, &destination, &latest).unwrap();
         assert_eq!(fs::read(destination.join("index.html")).unwrap(), b"site");

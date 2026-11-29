@@ -140,6 +140,24 @@ func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 	current, err := GetProjectLatestPackageMetadata(ctx, project.ID)
 	require.NoError(t, err)
 	require.Greater(t, current.ReleaseSequence, origin.ReleaseSequence)
+	require.Nil(t, current.OFPD)
+	require.Equal(t, origin.OFPDRelease, current.OFPDRelease)
+
+	// A slow conversion can outlive the old retirement timer. Its current
+	// serving version remains readable and protected from history pruning.
+	require.NoError(t, db.DB(ctx).Model(&model.PagesDeployment{}).Where("id = ?", deployment.ID).
+		Update("ofpd_retain_until", time.Now().Add(-time.Minute)).Error)
+	_, err = pruneProjectDeploymentHistoryOnce(ctx, project.ID, 1, 0)
+	require.NoError(t, err)
+	require.Error(t, DeleteDeployment(ctx, project.ID, deployment.ID))
+	verifyOFPD()
+
+	_, err = (&ofpdBackfillHandler{}).Execute(ctx, nil)
+	require.NoError(t, err)
+	current, err = GetProjectLatestPackageMetadata(ctx, project.ID)
+	require.NoError(t, err)
+	require.Equal(t, next.ID, current.OFPDRelease.DeploymentID)
+	require.Equal(t, current.ReleaseSequence, current.OFPDRelease.ReleaseSequence)
 	verifyOFPD()
 	require.NoError(t, db.DB(ctx).Model(&model.PagesDeployment{}).Where("id = ?", deployment.ID).
 		Update("ofpd_retain_until", time.Now().Add(-time.Minute)).Error)

@@ -57,8 +57,20 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.True(t, schedule.IsActive)
 	require.True(t, schedule.HideSuccessLog)
 
+	require.NoError(t, db.Exec(`INSERT INTO of_pages_projects (id,name,slug,active_deployment_id,release_sequence)
+		VALUES (901,'fixture','fixture',902,8)`).Error)
+	require.NoError(t, db.Exec(`INSERT INTO of_pages_deployments
+		(id, project_id, deployment_number, checksum, artifact_path, ofpd_upload_id, ofpd_retain_until)
+		VALUES (902,901,2,'pending','',0,NULL), (903,901,1,'ready','',10,CURRENT_TIMESTAMP)`).Error)
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202611290004))
+	var project model.PagesProject
+	require.NoError(t, db.First(&project, 901).Error)
+	require.NotNil(t, project.OFPDDeploymentID)
+	require.EqualValues(t, 903, *project.OFPDDeploymentID)
+	require.EqualValues(t, 7, project.OFPDReleaseSequence)
+
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611280004))
 	require.False(t, db.Migrator().HasColumn(&model.PagesDeployment{}, "ofpd_upload_id"))
 	require.ErrorIs(t, db.Where("task_type = ?", "of_pages_ofpd_backfill").First(&model.Schedule{}).Error, gorm.ErrRecordNotFound)
-	require.NoError(t, goose.UpTo(sqlDB, directory, 202611290002))
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202611290004))
 }

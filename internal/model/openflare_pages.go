@@ -28,6 +28,8 @@ type PagesProject struct {
 	APIProxyRewrite      string    `json:"api_proxy_rewrite" gorm:"size:255;not null;default:''"`
 	ActiveDeploymentID   *uint     `json:"active_deployment_id" gorm:"index"`
 	ReleaseSequence      int64     `json:"-" gorm:"not null;default:0"`
+	OFPDDeploymentID     *uint     `json:"-" gorm:"column:ofpd_deployment_id"`
+	OFPDReleaseSequence  int64     `json:"-" gorm:"column:ofpd_release_sequence;not null;default:0"`
 	RootDir              string    `json:"root_dir" gorm:"size:512;not null;default:''"`
 	EntryFile            string    `json:"entry_file" gorm:"size:512;not null;default:'index.html'"`
 	ContentConfigVersion int       `json:"-" gorm:"not null;default:0"`
