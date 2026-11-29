@@ -223,7 +223,7 @@ func SaveRuleGraph(ctx context.Context, id uint, input SaveRuleGraphInput) (*Rul
 	if err != nil {
 		return nil, err
 	}
-	if _, err = repository.UpdateOpenFlareWAFRuleGraph(ctx, id, input.Revision, string(raw), sortedUniqueUints(ids)...); err != nil {
+	if _, err = repository.UpdateOpenFlareWAFRuleGraph(ctx, id, input.Revision, string(raw), sortedUnique(ids)...); err != nil {
 		return nil, err
 	}
 	return GetRule(ctx, id)

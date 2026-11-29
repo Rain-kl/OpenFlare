@@ -41,6 +41,11 @@ type AttackGroupInput struct {
 	RuleOverrides map[string]string `json:"rule_overrides"`
 }
 
+// ListAttackGroups returns all selectable attack protection groups.
+func ListAttackGroups(ctx context.Context) ([]model.OpenFlareAttackGroup, error) {
+	return repository.ListOpenFlareAttackGroups(ctx, nil)
+}
+
 // SaveAttackGroup creates or updates an attack protection group.
 func SaveAttackGroup(ctx context.Context, id uint, input AttackGroupInput) (*model.OpenFlareAttackGroup, error) {
 	name := strings.TrimSpace(input.Name)
@@ -118,7 +123,7 @@ func loadAttackGroupReferences(ctx context.Context, graphs ...RuntimeRuleGraph) 
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	groups, err := repository.ListOpenFlareAttackGroups(ctx, sortedUniqueUints(ids))
+	groups, err := repository.ListOpenFlareAttackGroups(ctx, sortedUnique(ids))
 	if err != nil {
 		return nil, err
 	}

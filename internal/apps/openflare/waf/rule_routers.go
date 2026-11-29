@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
@@ -16,6 +17,10 @@ import (
 )
 
 func handleRuleError(c *gin.Context, err error) bool {
+	return handleWAFError(c, err, "WAF rule was not found")
+}
+
+func handleWAFError(c *gin.Context, err error, notFoundMessage string) bool {
 	if err == nil {
 		return false
 	}
@@ -25,11 +30,13 @@ func handleRuleError(c *gin.Context, err error) bool {
 		response.AbortBadRequest(c, validation.Error())
 	case errors.Is(err, model.ErrWAFRuleRevisionConflict):
 		response.AbortConflict(c, "Rule was updated by another operation; reload it")
+	case errors.Is(err, repository.ErrAttackGroupReferenced), errors.Is(err, errIPGroupReferenced):
+		response.AbortConflict(c, err.Error())
 	case errors.Is(err, gorm.ErrRecordNotFound):
-		response.AbortNotFound(c, "WAF rule was not found")
+		response.AbortNotFound(c, notFoundMessage)
 	default:
-		logger.ErrorF(c.Request.Context(), "[OpenFlareWAF] rule API failed: %v", err)
-		response.AbortInternal(c, "WAF rule operation failed")
+		logger.ErrorF(c.Request.Context(), "[OpenFlareWAF] API failed: %v", err)
+		response.AbortInternal(c, "WAF operation failed")
 	}
 	return true
 }

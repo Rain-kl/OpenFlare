@@ -17,14 +17,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/repository"
-	"github.com/Rain-kl/Wavelet/pkg/geoip/iputil"
-
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/websocket"
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/Wavelet/pkg/geoip/iputil"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 
 	exprlang "github.com/expr-lang/expr"
 	"github.com/expr-lang/expr/vm"
+	"gorm.io/gorm"
 )
 
 const maxWAFIPGroupSubscriptionBytes = 2 * 1024 * 1024
@@ -138,17 +139,19 @@ func SyncDueWAFIPGroups(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var syncErrs []error
 	for _, group := range groups {
 		if _, err := syncOpenFlareWAFIPGroup(ctx, group, now); err != nil {
-			continue
+			logger.WarnF(ctx, "[OpenFlareWAF] sync due IP group %d (%s) failed: %v", group.ID, group.Name, err)
+			syncErrs = append(syncErrs, fmt.Errorf("sync IP group %d (%s): %w", group.ID, group.Name, err))
 		}
 	}
-	return nil
+	return errors.Join(syncErrs...)
 }
 
 func syncOpenFlareWAFIPGroup(ctx context.Context, group *model.OpenFlareWAFIPGroup, now time.Time) (*IPGroupSyncResult, error) {
 	if group == nil {
-		return nil, errors.New("IP group was not found")
+		return nil, gorm.ErrRecordNotFound
 	}
 	switch group.Type {
 	case wafIPGroupTypeSubscription:
@@ -171,7 +174,10 @@ func syncIPGroupSubscription(ctx context.Context, group *model.OpenFlareWAFIPGro
 		recordIPGroupSyncFailure(ctx, group, now, err)
 		return nil, err
 	}
-	ipListJSON, _ := json.Marshal(ips)
+	ipListJSON, err := json.Marshal(ips)
+	if err != nil {
+		return nil, err
+	}
 	nextSyncAt := now.Add(time.Duration(group.SyncIntervalMinutes) * time.Minute)
 	group.IPList = string(ipListJSON)
 	group.LastSyncedAt = &now
@@ -181,7 +187,7 @@ func syncIPGroupSubscription(ctx context.Context, group *model.OpenFlareWAFIPGro
 	if err := repository.UpdateOpenFlareWAFIPGroupSyncResult(ctx, group); err != nil {
 		return nil, err
 	}
-	broadcastIPGroupToAgents(ctx)
+	websocket.NotifyAgentConfigChanged(ctx)
 	view, err := GetIPGroup(ctx, group.ID)
 	if err != nil {
 		return nil, err
@@ -203,9 +209,10 @@ func syncIPGroupAutomatic(ctx context.Context, group *model.OpenFlareWAFIPGroup,
 		return nil, err
 	}
 
-	var existingExtIPs []ipGroupExtIP
-	if group.ExtIPs != "" && group.ExtIPs != "[]" {
-		_ = json.Unmarshal([]byte(group.ExtIPs), &existingExtIPs)
+	existingExtIPs, err := decodeIPGroupExtIPs(group.ExtIPs)
+	if err != nil {
+		recordIPGroupSyncFailure(ctx, group, now, err)
+		return nil, err
 	}
 
 	activeExtIPs := make([]ipGroupExtIP, 0, len(existingExtIPs))
@@ -254,8 +261,14 @@ func syncIPGroupAutomatic(ctx context.Context, group *model.OpenFlareWAFIPGroup,
 		return nil, err
 	}
 
-	extIPsJSON, _ := json.Marshal(activeExtIPs)
-	ipListJSON, _ := json.Marshal(finalIPs)
+	extIPsJSON, err := json.Marshal(activeExtIPs)
+	if err != nil {
+		return nil, err
+	}
+	ipListJSON, err := json.Marshal(finalIPs)
+	if err != nil {
+		return nil, err
+	}
 
 	nextSyncAt := now.Add(time.Duration(normalizeIPGroupSyncInterval(group.SyncIntervalMinutes)) * time.Minute)
 	group.IPList = string(ipListJSON)
@@ -267,7 +280,7 @@ func syncIPGroupAutomatic(ctx context.Context, group *model.OpenFlareWAFIPGroup,
 	if err := repository.UpdateOpenFlareWAFIPGroupSyncResult(ctx, group); err != nil {
 		return nil, err
 	}
-	broadcastIPGroupToAgents(ctx)
+	websocket.NotifyAgentConfigChanged(ctx)
 	view, err := GetIPGroup(ctx, group.ID)
 	if err != nil {
 		return nil, err
@@ -288,7 +301,9 @@ func recordIPGroupSyncFailure(ctx context.Context, group *model.OpenFlareWAFIPGr
 	group.NextSyncAt = &nextSyncAt
 	group.LastSyncStatus = "failed"
 	group.LastSyncMessage = syncErr.Error()
-	_ = repository.UpdateOpenFlareWAFIPGroupSyncResult(ctx, group)
+	if err := repository.UpdateOpenFlareWAFIPGroupSyncResult(ctx, group); err != nil {
+		logger.WarnF(ctx, "[OpenFlareWAF] persist sync failure status for IP group %d failed: %v", group.ID, err)
+	}
 }
 
 func evaluateParsedIPGroupAutoConfig(ctx context.Context, config ipGroupAutoConfig, now time.Time) ([]string, error) {
@@ -524,8 +539,4 @@ func collectJSONStrings(node any, items *[]string) {
 			collectJSONStrings(item, items)
 		}
 	}
-}
-
-func broadcastIPGroupToAgents(ctx context.Context) {
-	websocket.NotifyAgentConfigChanged(ctx)
 }

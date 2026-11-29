@@ -6,11 +6,14 @@ package waf
 import (
 	"net/http"
 
-	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
 	"github.com/gin-gonic/gin"
 )
+
+func handleWhitelistError(c *gin.Context, err error) bool {
+	return handleWAFError(c, err, "WAF whitelist entry was not found")
+}
 
 // ListRequestWhitelistHandler lists the global WAF request whitelist.
 // @Summary 列出全局防护白名单
@@ -22,8 +25,8 @@ import (
 // @Failure 500 {object} response.Any
 // @Router /api/v1/d/waf/request-whitelist [get]
 func ListRequestWhitelistHandler(c *gin.Context) {
-	entries, err := repository.ListOpenFlareWAFWhitelist(c.Request.Context())
-	if !handleRuleError(c, err) {
+	entries, err := listWhitelistEntries(c.Request.Context())
+	if !handleWhitelistError(c, err) {
 		c.JSON(http.StatusOK, response.OK(entries))
 	}
 }
@@ -66,7 +69,7 @@ func saveRequestWhitelistHandler(c *gin.Context, id uint) {
 		return
 	}
 	entry, err := saveWhitelistEntry(c.Request.Context(), id, input)
-	if !handleRuleError(c, err) {
+	if !handleWhitelistError(c, err) {
 		c.JSON(http.StatusOK, response.OK(entry))
 	}
 }
@@ -87,7 +90,7 @@ func DeleteRequestWhitelistHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !handleRuleError(c, repository.DeleteOpenFlareWAFWhitelistEntry(c.Request.Context(), id)) {
+	if !handleWhitelistError(c, deleteWhitelistEntry(c.Request.Context(), id)) {
 		c.JSON(http.StatusOK, response.OKNil())
 	}
 }

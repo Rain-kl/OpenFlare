@@ -4,10 +4,10 @@
 package waf
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
-	"sort"
 )
 
 // RuntimeRuleGraph is the compact graph loaded by the request runtime.
@@ -75,17 +75,17 @@ func compileRuleNodeConfig(node RuleNode) (any, error) {
 		if err := decodeStrictConfig(node.Config, &config); err != nil {
 			return nil, err
 		}
-		config.IPs = sortedUniqueStrings(config.IPs)
-		config.CIDRs = sortedUniqueStrings(config.CIDRs)
-		config.IPGroupIDs = sortedUniqueUints(config.IPGroupIDs)
+		config.IPs = sortedUnique(config.IPs)
+		config.CIDRs = sortedUnique(config.CIDRs)
+		config.IPGroupIDs = sortedUnique(config.IPGroupIDs)
 		return config, nil
 	case RuleNodeGeoMatch:
 		var config GeoMatchConfig
 		if err := decodeStrictConfig(node.Config, &config); err != nil {
 			return nil, err
 		}
-		config.Countries = sortedUniqueStrings(config.Countries)
-		config.Regions = sortedUniqueStrings(config.Regions)
+		config.Countries = sortedUnique(config.Countries)
+		config.Regions = sortedUnique(config.Regions)
 		return config, nil
 	case RuleNodePoW:
 		var config PoWNodeConfig
@@ -95,9 +95,9 @@ func compileRuleNodeConfig(node RuleNode) (any, error) {
 		if err := decodeStrictConfig(node.Config, &config); err != nil {
 			return nil, err
 		}
-		config.Browsers = sortedUniqueStrings(config.Browsers)
-		config.OperatingSystems = sortedUniqueStrings(config.OperatingSystems)
-		config.CustomUAPatterns = sortedUniqueStrings(config.CustomUAPatterns)
+		config.Browsers = sortedUnique(config.Browsers)
+		config.OperatingSystems = sortedUnique(config.OperatingSystems)
+		config.CustomUAPatterns = sortedUnique(config.CustomUAPatterns)
 		if config.MatchMode == "" {
 			config.MatchMode = UACheckMatchModeOr
 		}
@@ -126,31 +126,11 @@ func ReferencedIPGroupIDs(graph RuleGraph) []uint {
 			ids = append(ids, config.IPGroupIDs...)
 		}
 	}
-	return sortedUniqueUints(ids)
+	return sortedUnique(ids)
 }
 
-func sortedUniqueStrings(values []string) []string {
-	result := append([]string(nil), values...)
-	sort.Strings(result)
-	write := 0
-	for _, value := range result {
-		if write == 0 || result[write-1] != value {
-			result[write] = value
-			write++
-		}
-	}
-	return result[:write]
-}
-
-func sortedUniqueUints(values []uint) []uint {
-	result := append([]uint(nil), values...)
+func sortedUnique[T cmp.Ordered](values []T) []T {
+	result := slices.Clone(values)
 	slices.Sort(result)
-	write := 0
-	for _, value := range result {
-		if write == 0 || result[write-1] != value {
-			result[write] = value
-			write++
-		}
-	}
-	return result[:write]
+	return slices.Compact(result)
 }

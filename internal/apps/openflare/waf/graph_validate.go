@@ -17,11 +17,16 @@ import (
 )
 
 const (
-	maxRuleGraphNodes       = 128
-	maxRuleGraphEdges       = 256
-	maxRuleGraphBytes       = 256 * 1024
-	maxUACustomPatterns     = 32
-	maxUACustomPatternBytes = 256
+	maxRuleGraphNodes         = 128
+	maxRuleGraphEdges         = 256
+	maxRuleGraphBytes         = 256 * 1024
+	maxUACustomPatterns       = 32
+	maxUACustomPatternBytes   = 256
+	maxWAFBlockBodyBytes      = 16 * 1024
+	minPoWSessionTTLSeconds   = 60
+	minPoWChallengeTTLSeconds = 30
+	powAlgorithmFast          = "fast"
+	powAlgorithmSlow          = "slow"
 )
 
 var (
