@@ -33,8 +33,7 @@ import {
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
+import { ErrorInline, LoadingStateWithBorder } from '@/components/common';
 import {
   NodeService,
   OptionService,

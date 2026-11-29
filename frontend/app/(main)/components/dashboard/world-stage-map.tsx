@@ -17,7 +17,7 @@ import { DottedGlobe } from './dotted-globe';
 import { buildCountryHeat, type CountryHeat } from './country-heat';
 import { useMapPalette } from './use-map-palette';
 import { Button } from '@/components/ui/button';
-import { EmptyState } from '@/components/layout/empty';
+import { EmptyState } from '@/components/common';
 import type {
   DashboardNodeHealth,
   DistributionItem,

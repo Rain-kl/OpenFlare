@@ -575,3 +575,23 @@
 ## F19 测试基建与质量门禁 (`frontend-test-infrastructure`)
 
 涉及路径：`frontend/tests`、`frontend/vitest.config.ts`、`frontend/eslint.config.mjs`、`frontend/biome.json`、`frontend/tsconfig.json`、`frontend/package.json`
+
+### 发现的问题
+
+1. **兼容层清理收尾**：全局静态排查发现仍有 3 处遗漏引用（`components/dashboard/{latency-stage-map,world-stage-map}.tsx`、`admin/settings/components/openflare-ops.tsx`）仍从 `@/components/layout/{empty,error,loading}` 导入，导致 3 个过渡兼容文件（`frontend/components/layout/{empty,error,loading}.tsx`）尚不能彻底下线。
+2. **全量验证与质量门禁收官**：需统一验证全部前端测试文件、TypeScript 类型检查、ESLint、Biome 格式化、i18n 一致性检查与 Next.js 生产构建，确保 F01–F18 全域治理无回归，同时清理无效断言测试。
+
+### 修复措施
+
+1. 将遗漏的 3 处 `@/components/layout/{empty,error,loading}` 导入（`frontend/app/(main)/components/dashboard/latency-stage-map.tsx`、`frontend/app/(main)/components/dashboard/world-stage-map.tsx`、`frontend/app/(main)/admin/settings/components/openflare-ops.tsx`）统一迁移至 `@/components/common`。
+2. 确认全库再无 `@/components/layout/{empty,error,loading}` 引用后，正式删除 3 个兼容转发文件：`frontend/components/layout/empty.tsx`、`frontend/components/layout/error.tsx`、`frontend/components/layout/loading.tsx`。
+3. 核查 `frontend/tests/` 测试用例，确认无纯配置项个数或接口返回文案类无意义断言。
+
+### 验证结果
+
+- `pnpm vitest run`：82 个测试文件全部通过，395 个测试用例全部通过（82 passed / 395 passed）。
+- `pnpm exec tsc --noEmit`：通过（0 错误）。
+- `pnpm check:i18n`：通过。
+- `pnpm lint`：ESLint 通过。
+- `pnpm format:check`：Biome 检查 727 个文件，全部符合格式规范。
+- `taskset -c 0-3 pnpm build`（清理 `.next` 后在受限 CPU 核心下避免容器 `pids.max` 限制）：Next.js 编译、TypeScript 检查与 79 个静态页面生成全部成功（exit 0）。
