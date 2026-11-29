@@ -945,8 +945,8 @@ func TestUserUploadManagement(t *testing.T) {
 		router1.ServeHTTP(w, req)
 
 		var resp struct {
-			ErrorMsg string              `json:"error_msg"`
-			Data     listMyFilesResponse `json:"data"`
+			ErrorMsg string            `json:"error_msg"`
+			Data     listFilesResponse `json:"data"`
 		}
 		_ = json.Unmarshal(w.Body.Bytes(), &resp)
 
@@ -1080,5 +1080,162 @@ func TestDeleteReservedUploadType(t *testing.T) {
 	}
 	if persisted.Status != model.UploadStatusUsed {
 		t.Fatalf("reserved upload status = %s, want used", persisted.Status)
+	}
+}
+
+func TestUploadEndpointsValidationAndReadOnlyBoundaries(t *testing.T) {
+	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
+	defer cleanup()
+	ResetAccessCaches()
+	ResetUploadMetaCacheForTest()
+
+	tempDir := t.TempDir()
+	configureLocalStorageRoot(t, dbConn, tempDir)
+
+	user1 := &model.User{ID: 1001, Username: "user1"}
+	user2 := &model.User{ID: 1002, Username: "user2"}
+	_ = dbConn.Create(user1)
+	_ = dbConn.Create(user2)
+
+	router := setupTestRouter(user1)
+
+	// Missing auth middleware user must return 401 cleanly instead of panicking.
+	unauthRouter := setupTestRouter(nil)
+	unauthW := httptest.NewRecorder()
+	unauthRouter.ServeHTTP(unauthW, httptest.NewRequest(http.MethodGet, "/api/v1/upload/my", nil))
+	if unauthW.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated ListMyFiles = %d, want 401", unauthW.Code)
+	}
+
+	// Non-image content disguised with .png extension must be rejected.
+	ct, body := createMultipartRequest(t, "file", "fake.png", []byte("plain text pretending to be png"), nil)
+	reqMismatch, _ := http.NewRequest(http.MethodPost, "/api/v1/upload", body)
+	reqMismatch.Header.Set("Content-Type", ct)
+	wMismatch := httptest.NewRecorder()
+	router.ServeHTTP(wMismatch, reqMismatch)
+	if wMismatch.Code != http.StatusBadRequest {
+		t.Fatalf("content mismatch upload = %d, want 400; body=%s", wMismatch.Code, wMismatch.Body.String())
+	}
+
+	// Invalid access_mode and invalid metadata JSON must return 400.
+	validPNG := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89")
+	for _, tc := range []struct {
+		name   string
+		fields map[string]string
+	}{
+		{"invalid access_mode", map[string]string{"access_mode": "2"}},
+		{"invalid metadata", map[string]string{"metadata": "{not-json"}},
+	} {
+		ctCase, bodyCase := createMultipartRequest(t, "file", "valid.png", validPNG, tc.fields)
+		reqCase, _ := http.NewRequest(http.MethodPost, "/api/v1/upload", bodyCase)
+		reqCase.Header.Set("Content-Type", ctCase)
+		wCase := httptest.NewRecorder()
+		router.ServeHTTP(wCase, reqCase)
+		if wCase.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400", tc.name, wCase.Code)
+		}
+	}
+
+	// Invalid / zero ID checks across endpoints.
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/api/v1/admin/uploads/download/0", ""},
+		{http.MethodDelete, "/api/v1/admin/uploads/0", ""},
+		{http.MethodDelete, "/api/v1/upload/0", ""},
+		{http.MethodPut, "/api/v1/upload/0", `{"file_name":"x.txt"}`},
+	} {
+		req, _ := http.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		if tc.body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%s %s = %d, want 400", tc.method, tc.path, w.Code)
+		}
+	}
+
+	// Seed a private file for user2 and a public/owned file for user1 to test BatchDownload & DeleteFile.
+	if err := os.WriteFile(filepath.Join(tempDir, "u1.txt"), []byte("u1"), 0o644); err != nil {
+		t.Fatalf("write u1.txt: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(tempDir, "u2.txt"), []byte("u2"), 0o644); err != nil {
+		t.Fatalf("write u2.txt: %v", err)
+	}
+	u1Upload := model.Upload{
+		ID: 5001, UserID: user1.ID, FileName: "u1.txt", FilePath: "u1.txt",
+		FileSize: 2, MimeType: "text/plain", Extension: "txt", Hash: "h1", Status: model.UploadStatusUsed,
+	}
+	u2Private := model.Upload{
+		ID: 5002, UserID: user2.ID, FileName: "u2.txt", FilePath: "u2.txt",
+		FileSize: 2, MimeType: "text/plain", Extension: "txt", Hash: "h2", Status: model.UploadStatusUsed, AccessMode: 0,
+	}
+	_ = dbConn.Create(&u1Upload)
+	_ = dbConn.Create(&u2Private)
+
+	// Batch download rejects zero IDs and skips unauthorized private files.
+	badBatchReq, _ := http.NewRequest(http.MethodPost, "/api/v1/upload/download/batch", strings.NewReader(`{"ids":["0"]}`))
+	badBatchReq.Header.Set("Content-Type", "application/json")
+	wBadBatch := httptest.NewRecorder()
+	router.ServeHTTP(wBadBatch, badBatchReq)
+	if wBadBatch.Code != http.StatusBadRequest {
+		t.Fatalf("batch with zero id = %d, want 400", wBadBatch.Code)
+	}
+
+	batchReq, _ := http.NewRequest(http.MethodPost, "/api/v1/upload/download/batch", strings.NewReader(`{"ids":["5001","5002"]}`))
+	batchReq.Header.Set("Content-Type", "application/json")
+	wBatch := httptest.NewRecorder()
+	router.ServeHTTP(wBatch, batchReq)
+	if wBatch.Code != http.StatusOK {
+		t.Fatalf("batch download = %d, want 200", wBatch.Code)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(wBatch.Body.Bytes()), int64(wBatch.Body.Len()))
+	if err != nil {
+		t.Fatalf("read zip: %v", err)
+	}
+	if len(zr.File) != 1 || zr.File[0].Name != "u1.txt" {
+		t.Fatalf("expected only authorized u1.txt in archive, got %+v", zr.File)
+	}
+
+	// Read-only storage migration blocks upload, update, and delete with 409.
+	if err := dbConn.Create(&model.TaskExecution{
+		TaskID: "mig-ro", TaskType: StorageMigrationTask, TaskName: "Migrate",
+		Status: model.TaskExecutionStatusRunning, TriggeredBy: "admin",
+	}).Error; err != nil {
+		t.Fatalf("seed migration execution: %v", err)
+	}
+	ResetAccessCaches()
+
+	delRO := httptest.NewRecorder()
+	router.ServeHTTP(delRO, httptest.NewRequest(http.MethodDelete, "/api/v1/admin/uploads/5001", nil))
+	if delRO.Code != http.StatusConflict {
+		t.Fatalf("admin delete during read-only = %d, want 409", delRO.Code)
+	}
+
+	updRO := httptest.NewRequest(http.MethodPut, "/api/v1/upload/5001", strings.NewReader(`{"file_name":"blocked.txt"}`))
+	updRO.Header.Set("Content-Type", "application/json")
+	wUpdRO := httptest.NewRecorder()
+	router.ServeHTTP(wUpdRO, updRO)
+	if wUpdRO.Code != http.StatusConflict {
+		t.Fatalf("update during read-only = %d, want 409", wUpdRO.Code)
+	}
+
+	// Complete migration and verify admin delete works and returns 404 on missing record.
+	dbConn.Model(&model.TaskExecution{}).Where("task_id = ?", "mig-ro").Update("status", model.TaskExecutionStatusSucceeded)
+	ResetAccessCaches()
+
+	wDel := httptest.NewRecorder()
+	router.ServeHTTP(wDel, httptest.NewRequest(http.MethodDelete, "/api/v1/admin/uploads/5001", nil))
+	if wDel.Code != http.StatusOK {
+		t.Fatalf("admin delete = %d, want 200; body=%s", wDel.Code, wDel.Body.String())
+	}
+
+	wNotFound := httptest.NewRecorder()
+	router.ServeHTTP(wNotFound, httptest.NewRequest(http.MethodDelete, "/api/v1/admin/uploads/99999", nil))
+	if wNotFound.Code != http.StatusNotFound {
+		t.Fatalf("delete missing upload = %d, want 404", wNotFound.Code)
 	}
 }
