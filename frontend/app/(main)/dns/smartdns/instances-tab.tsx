@@ -17,21 +17,12 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 
 import {
+  ConfirmDialog,
+  ErrorInline,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+  LoadingStateWithBorder,
+} from '@/components/common';
 import { SmartDNSInstanceForm } from './instance-form';
 import { SmartDNSUpdateDialog, canUpdateInstance } from './update-dialog';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -389,35 +380,22 @@ export function SmartDNSInstancesTab() {
           }}
         />
       )}
-      <AlertDialog
+      <ConfirmDialog
         open={rotateTarget !== null}
         onOpenChange={(open) =>
           !open && !rotateTokenMutation.isPending && setRotateTarget(null)
         }
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('rotateToken')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('rotateAccessDescription', { name: rotateTarget?.name ?? '' })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={rotateTokenMutation.isPending}>
-              {tc('cancel')}
-            </AlertDialogCancel>
-            <Button
-              variant='destructive'
-              disabled={rotateTokenMutation.isPending}
-              onClick={() =>
-                rotateTarget && rotateTokenMutation.mutate(rotateTarget.id)
-              }
-            >
-              {t('rotateToken')}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('rotateToken')}
+        description={t('rotateAccessDescription', {
+          name: rotateTarget?.name ?? '',
+        })}
+        confirmLabel={t('rotateToken')}
+        cancelLabel={tc('cancel')}
+        loading={rotateTokenMutation.isPending}
+        onConfirm={() => {
+          if (rotateTarget) rotateTokenMutation.mutate(rotateTarget.id);
+        }}
+      />
 
       <Dialog
         open={secretView !== null}
@@ -487,31 +465,18 @@ export function SmartDNSInstancesTab() {
         </DialogContent>
       </Dialog>
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleteTarget !== null}
         onOpenChange={(open) => !open && setDeleteTarget(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('deleteTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('deleteDesc', { name: deleteTarget?.name ?? '' })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{tc('cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              className='bg-destructive text-white hover:bg-destructive/90'
-              disabled={deleteMutation.isPending}
-              onClick={() =>
-                deleteTarget && deleteMutation.mutate(deleteTarget.id)
-              }
-            >
-              {t('confirmDelete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('deleteTitle')}
+        description={t('deleteDesc', { name: deleteTarget?.name ?? '' })}
+        confirmLabel={t('confirmDelete')}
+        cancelLabel={tc('cancel')}
+        loading={deleteMutation.isPending}
+        onConfirm={() => {
+          if (deleteTarget) deleteMutation.mutate(deleteTarget.id);
+        }}
+      />
     </div>
   );
 }

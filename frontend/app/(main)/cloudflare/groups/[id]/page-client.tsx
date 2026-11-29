@@ -20,15 +20,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+  ConfirmDialog,
+  ErrorInline,
+  LoadingStateWithBorder,
+} from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -39,8 +34,6 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
 import {
   CloudflareService,
   cloudflareQueryKey,
@@ -557,59 +550,41 @@ export function CloudflareGroupDetailPageClient() {
           })
         }
       />
-      <AlertDialog
+      <ConfirmDialog
         open={removeTarget !== null}
         onOpenChange={(open) =>
           !open && !removeMutation.isPending && setRemoveTarget(null)
         }
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('removeMemberTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('removeMemberDesc', { name: removeTarget?.domain ?? '' })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={removeMutation.isPending}>
-              {tCommon('cancel')}
-            </AlertDialogCancel>
-            <Button
-              variant='destructive'
-              disabled={removeMutation.isPending}
-              onClick={() =>
-                removeTarget && removeMutation.mutate(removeTarget.id)
-              }
-            >
-              {t('remove')}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('removeMemberTitle')}
+        description={t('removeMemberDesc', {
+          name: removeTarget?.domain ?? '',
+        })}
+        confirmLabel={t('remove')}
+        cancelLabel={tCommon('cancel')}
+        loading={removeMutation.isPending}
+        onConfirm={() => {
+          if (removeTarget) removeMutation.mutate(removeTarget.id);
+        }}
+      />
 
-      <AlertDialog open={batchRemoveOpen} onOpenChange={setBatchRemoveOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('batchRemoveDialog.title')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('batchRemoveDialog.desc', { count: selectedMembers.length })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{tCommon('cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={batchRemoveMutation.isPending}
-              onClick={() =>
-                batchRemoveMutation.mutate(selectedMembers.map((m) => m.id))
-              }
-            >
-              {batchRemoveMutation.isPending
-                ? t('batchRemoveDialog.removing')
-                : t('batchRemoveDialog.confirm')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={batchRemoveOpen}
+        onOpenChange={setBatchRemoveOpen}
+        title={t('batchRemoveDialog.title')}
+        description={t('batchRemoveDialog.desc', {
+          count: selectedMembers.length,
+        })}
+        confirmLabel={
+          batchRemoveMutation.isPending
+            ? t('batchRemoveDialog.removing')
+            : t('batchRemoveDialog.confirm')
+        }
+        cancelLabel={tCommon('cancel')}
+        loading={batchRemoveMutation.isPending}
+        onConfirm={() =>
+          batchRemoveMutation.mutate(selectedMembers.map((m) => m.id))
+        }
+      />
     </div>
   );
 }

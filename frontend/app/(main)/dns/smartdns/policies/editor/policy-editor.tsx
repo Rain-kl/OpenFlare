@@ -14,19 +14,12 @@ import { useTranslations } from 'next-intl';
 import { useEffect, useState, type MouseEvent } from 'react';
 import { toast } from 'sonner';
 
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
-import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+  ConfirmDialog,
+  ErrorInline,
+  LoadingStateWithBorder,
+} from '@/components/common';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Spinner } from '@/components/ui/spinner';
@@ -379,22 +372,16 @@ function PolicyForm({ policy }: { policy?: SmartDNSPolicy }) {
           </div>
         </TabsContent>
       </Tabs>
-      <AlertDialog open={exitOpen} onOpenChange={setExitOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('leaveTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('leaveDescription')}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{common('cancel')}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => router.push(policiesHref)}>
-              {t('leaveConfirm')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={exitOpen}
+        onOpenChange={setExitOpen}
+        title={t('leaveTitle')}
+        description={t('leaveDescription')}
+        confirmLabel={t('leaveConfirm')}
+        cancelLabel={common('cancel')}
+        tone='default'
+        onConfirm={() => router.push(policiesHref)}
+      />
     </div>
   );
 }

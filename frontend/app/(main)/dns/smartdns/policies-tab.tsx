@@ -7,24 +7,18 @@ import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
 import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+  ConfirmDialog,
+  ErrorInline,
+  LoadingStateWithBorder,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
   SmartDNSService,
   smartdnsQueryKey,
   type SmartDNSPolicy,
 } from '@/lib/services/openflare';
-import { getErrorMessage } from '../../websites/components/website-utils';
+import { getErrorMessage } from '@/lib/utils';
 import { SmartDNSPolicyList } from './policy-list';
 export function SmartDNSPoliciesTab({
   onSimulatePolicy,
@@ -100,64 +94,38 @@ export function SmartDNSPoliciesTab({
         />
       )}
 
-      <AlertDialog
+      <ConfirmDialog
         open={defaultTarget !== null}
         onOpenChange={(open) =>
           !open && !setDefaultMutation.isPending && setDefaultTarget(null)
         }
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('setDefault')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('setDefaultDescription', { name: defaultTarget?.name ?? '' })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={setDefaultMutation.isPending}>
-              {tc('cancel')}
-            </AlertDialogCancel>
-            <Button
-              disabled={setDefaultMutation.isPending}
-              onClick={() =>
-                defaultTarget && setDefaultMutation.mutate(defaultTarget.id)
-              }
-            >
-              {t('setDefault')}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('setDefault')}
+        description={t('setDefaultDescription', {
+          name: defaultTarget?.name ?? '',
+        })}
+        confirmLabel={t('setDefault')}
+        cancelLabel={tc('cancel')}
+        tone='default'
+        loading={setDefaultMutation.isPending}
+        onConfirm={() => {
+          if (defaultTarget) setDefaultMutation.mutate(defaultTarget.id);
+        }}
+      />
 
-      <AlertDialog
+      <ConfirmDialog
         open={deleteTarget !== null}
         onOpenChange={(open) =>
           !open && !deleteMutation.isPending && setDeleteTarget(null)
         }
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('deleteTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('deleteDesc', { name: deleteTarget?.name ?? '' })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleteMutation.isPending}>
-              {tc('cancel')}
-            </AlertDialogCancel>
-            <Button
-              variant='destructive'
-              disabled={deleteMutation.isPending}
-              onClick={() =>
-                deleteTarget && deleteMutation.mutate(deleteTarget.id)
-              }
-            >
-              {t('confirmDelete')}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={t('deleteTitle')}
+        description={t('deleteDesc', { name: deleteTarget?.name ?? '' })}
+        confirmLabel={t('confirmDelete')}
+        cancelLabel={tc('cancel')}
+        loading={deleteMutation.isPending}
+        onConfirm={() => {
+          if (deleteTarget) deleteMutation.mutate(deleteTarget.id);
+        }}
+      />
     </div>
   );
 }

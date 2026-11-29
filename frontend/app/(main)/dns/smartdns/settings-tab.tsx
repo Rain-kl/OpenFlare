@@ -15,19 +15,13 @@ import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
+import {
+  ConfirmDialog,
+  ErrorInline,
+  LoadingStateWithBorder,
+} from '@/components/common';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import {
   Card,
   CardContent,
@@ -338,39 +332,28 @@ function SmartDNSSettingsForm({ settings }: { settings: SmartDNSSettings }) {
             </Button>
           </div>
         </form>
-        <AlertDialog
+        <ConfirmDialog
           open={applyOpen}
           onOpenChange={(open) =>
             !applyMutation.isPending && setApplyOpen(open)
           }
+          title={t('applyDelegation')}
+          description={t('applyDelegationConfirm', {
+            domain: settings.delegation_domain,
+          })}
+          confirmLabel={t('applyDelegation')}
+          cancelLabel={common('cancel')}
+          tone='default'
+          loading={applyMutation.isPending}
+          disabled={!canApply}
+          onConfirm={() => applyMutation.mutate()}
         >
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>{t('applyDelegation')}</AlertDialogTitle>
-              <AlertDialogDescription>
-                {t('applyDelegationConfirm', {
-                  domain: settings.delegation_domain,
-                })}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <ul className='space-y-1 font-mono text-sm'>
-              {settings.ns_hosts?.map((host) => (
-                <li key={host}>{host}</li>
-              ))}
-            </ul>
-            <AlertDialogFooter>
-              <AlertDialogCancel disabled={applyMutation.isPending}>
-                {common('cancel')}
-              </AlertDialogCancel>
-              <Button
-                disabled={!canApply}
-                onClick={() => applyMutation.mutate()}
-              >
-                {t('applyDelegation')}
-              </Button>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+          <ul className='space-y-1 font-mono text-sm'>
+            {settings.ns_hosts?.map((host) => (
+              <li key={host}>{host}</li>
+            ))}
+          </ul>
+        </ConfirmDialog>
         {delegationDirty && (
           <p className='mt-3 text-sm text-muted-foreground'>
             {t('saveBeforeVerify')}

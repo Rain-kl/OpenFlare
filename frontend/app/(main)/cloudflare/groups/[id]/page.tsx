@@ -2,7 +2,7 @@ import { Cloud } from 'lucide-react';
 import { getTranslations } from 'next-intl/server';
 import { Suspense } from 'react';
 
-import { LoadingStateWithBorder } from '@/components/layout/loading';
+import { LoadingStateWithBorder, PageContainer } from '@/components/common';
 
 import { CloudflareGroupDetailPageClient } from './page-client';
 
@@ -16,12 +16,12 @@ export default async function CloudflareGroupDetailPage() {
   return (
     <Suspense
       fallback={
-        <div className='w-full py-6 px-1'>
+        <PageContainer>
           <LoadingStateWithBorder
             icon={Cloud}
             description={t('loadingDetail')}
           />
-        </div>
+        </PageContainer>
       }
     >
       <CloudflareGroupDetailPageClient />

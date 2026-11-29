@@ -535,6 +535,22 @@
 
 涉及路径：`frontend/app/(main)/dns`、`frontend/app/(main)/dns-accounts`、`frontend/app/(main)/cloudflare`、`frontend/app/(main)/network-tools`、`frontend/lib/services/openflare/dns-account.service.ts`、`frontend/lib/services/openflare/smartdns.service.ts`、`frontend/lib/services/openflare/cloudflare.service.ts`、`frontend/lib/services/openflare/network-tools.service.ts`
 
+### 发现的问题
+
+1. **旧组件路径与跨模块耦合（Architectural Erosion & Change Coupling）**：`dns-accounts/page.tsx`、`cloudflare/*` 与 `dns/smartdns/*` 等 11 个文件仍导入 `@/components/layout/*`；同时 `dns-accounts/page.tsx` 与 `dns/smartdns/{policies-tab,discovery-enrollment,overview-tab}.tsx` 跨业务域反向耦合导入 `websites/components/website-utils` 的 `getErrorMessage`（应当统一使用 `@/lib/utils` 的 `getErrorMessage`）。
+2. **确认弹窗、搜索框与剪贴板重复实现**：10 处手写 `AlertDialog`（`dns-accounts/page.tsx`、`cloudflare/groups/[id]/page-client.tsx` x2、`cloudflare/groups-tab.tsx`、`smartdns/policies-tab.tsx` x2、`smartdns/discovery-enrollment.tsx`、`smartdns/instances-tab.tsx` x2、`smartdns/settings-tab.tsx`、`smartdns/policies/editor/policy-editor.tsx`、`network-tools/quality/components/probe-targets-tab.tsx`）未复用 `ConfirmDialog`；`cloudflare/components/member-add-dialog.tsx` 未复用 `SearchInput`；`smartdns/deployment-commands.tsx` 未复用 `copyTextToClipboard`；`dns-accounts/page.tsx` 未接入 `PageContainer`/`PageHeader`/`DataTableFrame`。
+
+### 修复措施
+
+1. 将 `dns-accounts/page.tsx`、`cloudflare/*`、`dns/smartdns/*` 等 11 个文件中所有 `@/components/layout/*` 旧导入替换为 `@/components/common`。
+2. 解除跨业务域反向依赖：将 `dns-accounts/page.tsx` 与 `dns/smartdns/{policies-tab,discovery-enrollment,overview-tab}.tsx` 对 `websites/components/website-utils` 的导入改为直接复用 `@/lib/utils` 的 `getErrorMessage`。
+3. 统一交互原语：`dns-accounts/page.tsx`、`cloudflare/groups/[id]/page.tsx`、`cloudflare/settings/page.tsx` 接入 `PageContainer`/`PageHeader`/`DataTableFrame`；`cloudflare/components/member-add-dialog.tsx` 接入 `SearchInput`；`smartdns/deployment-commands.tsx` 复用 `copyTextToClipboard`；将全部 12 处手写 `AlertDialog` 替换为 `ConfirmDialog`。
+
+### 验证结果
+
+- `vitest run`（13 个测试文件：`group-dialog.test.tsx`、`cloudflare-overview.test.tsx`、`sync-tasks-panel.test.tsx`、`member-add-dialog.test.tsx`、`cloudflare-group-detail.test.tsx`、`cloudflare-service.test.ts`、`smartdns-install-command.test.ts`、`smartdns-instances-credentials.test.tsx`、`smartdns-delegation-settings.test.tsx`、`nettools-target-normalize.test.ts`、`nettools-node-selector.test.tsx`、`nettools-quality-tabs.test.tsx`、`nettools-asn-page.test.tsx`）：13 个测试文件、62 个用例全部通过。
+- `tsc --noEmit`、`eslint`、`biome check`：全部通过（0 errors）。
+
 ## F18 日志审计：访问日志、攻击日志与配置下发日志 (`audit-and-traffic-logs`)
 
 涉及路径：`frontend/app/(main)/access-logs`、`frontend/app/(main)/attack-logs`、`frontend/app/(main)/apply-logs`、`frontend/lib/services/openflare/access-log.service.ts`、`frontend/lib/services/openflare/apply-log.service.ts`

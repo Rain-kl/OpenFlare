@@ -7,8 +7,7 @@ import { useMemo, useState } from 'react';
 
 import { useChartThemePalette } from '@/components/data/chart-theme';
 import { TrendChart } from '@/components/data/trend-chart';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
+import { ErrorInline, LoadingStateWithBorder } from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -24,8 +23,7 @@ import {
   smartdnsQueryKey,
   type SmartDNSOverviewWindow,
 } from '@/lib/services/openflare';
-import { formatDateTime } from '@/lib/utils';
-import { getErrorMessage } from '../../websites/components/website-utils';
+import { formatDateTime, getErrorMessage } from '@/lib/utils';
 
 const WINDOWS: SmartDNSOverviewWindow[] = ['1h', '6h', '24h', '7d'];
 
