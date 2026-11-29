@@ -942,6 +942,42 @@
 
 涉及路径：`internal/apps/openflare/pages`、`internal/openflare/pagesarchive`
 
+### 发现的问题
+
+1. **Pages 错误边界不一致且存在字符串分派（Fragile Mapping / Leaky Abstraction）**
+   - `pages/routers.go` 的 `handleLogicError` 仅识别 `gorm.ErrRecordNotFound`，其余仓储/存储/压缩包错误统一由 `httpx.AbortNotFoundIfMissing` 兜底返回 `400` 并输出原始 `err.Error()`。
+   - `handleSourceLogicError` 通过 `switch err.Error()` 精确匹配 20 余个部署源错误文案决定 `400/409`，文案调整即导致状态码漂移；其余来源错误与数据库失败混在 `default` 分支。
+   - `logics.go`、`source*.go`、`github_source*.go` 中的项目/部署/包/来源校验错误均为裸 `errors.New`，无法被 Handler 稳定分类。
+
+2. **Pages 仓储层空数据库防护缺失（Reliability）**
+   - `repository/openflare_pages.go` 的 `ListPagesProjects`、`GetPagesProjectByID`、`ListPagesDeployments`、`ListPagesDeploymentFiles`、`CountPagesDeploymentsByProjectID` 等直接链式调用 `db.DB(ctx)`；数据库未初始化时触发空指针 panic，而不是返回可映射的 `500`。
+   - `openflare_pages_source.go` 的来源读取、租约抢占、到期恢复与候选查询，以及 `WithPagesTx` 同样缺少空 DB 防护；`openflare_pages_cleanup.go` 在获取方言名时直接解引用数据库。
+
+3. **巨石业务文件（Shotgun Surgery）**
+   - `pages/logics.go` 达 1,380 行，混合项目 CRUD、部署上传/清理、激活动作、快照一致性、压缩包读取与历史 Upload 迁移等六个子域，任何部署或激活流程调整都集中在同一文件产生冲突。
+
+4. **测试缺口**
+   - 缺少 Pages Handler 的 `400/404/500` 映射与空数据库脱敏测试；仓储层空 DB panic 没有回归用例。
+
+### 修复与治理措施
+
+1. **类型化 Pages 错误并统一 Handler 映射**
+   - 在 `pages/errs.go` 增加 `logicError`（`400/404/409/500`）与校验/缺失/冲突/内部构造器；将项目、部署、压缩包、部署源与 GitHub 来源路径的裸错误按语义替换。
+   - `handleLogicError` 与 `handleSourceLogicError` 统一委托 `abortPagesError`：类型化错误映射对应状态；`gorm.ErrRecordNotFound` 映射 `404`；未知错误记录 `logger.ErrorF` 后返回脱敏 `errPagesOperationFailed` / `errPagesSourceInternal`，彻底移除来源错误的字符串 `switch`。
+2. **补齐 Pages 仓储空数据库防护**
+   - 在 `repository/openflare_pages.go` 增加 `pagesDB(ctx)` 统一守卫，重写项目/部署/文件/计数查询；`HasPagesProjectsTable` 在无 DB 时返回 `false`。
+   - `WithPagesTx`、来源读取/租约/到期恢复/候选查询与孤儿上传清理全部改用 `pagesDB`，数据库不可用时返回 `errDatabaseNotInitialized` 而非 panic。
+3. **按子域拆分 Pages 业务文件**
+   - `pages/logics.go` 拆分为 `logics.go`（共享常量/类型）、`pages_projects.go`（项目 CRUD 与视图）、`pages_deployments.go`（上传、清理、删除）、`pages_activation.go`（激活事务、快照与入口校验）、`pages_package.go`（包哈希、打开与历史 Upload 迁移）。
+4. **测试治理**
+   - 新增 `pages/routers_test.go`：覆盖空名称 `400`、缺失项目 `404`、禁用数据库时列表返回脱敏 `500` 且不包含 `database`，并作为仓储空 DB 防护的回归用例。
+
+### 验证结果
+
+- `go test -count=1 ./internal/apps/openflare/pages/... ./internal/repository/...` 通过（并行运行时既有 Redis Pub/Sub 用例偶发竞争，串行复跑通过，与本次修改无关）。
+- `golangci-lint run ./internal/apps/openflare/pages/... ./internal/openflare/pagesarchive/... ./internal/repository/...`：0 issues。
+- `go build ./...` 与 `tools/lint/update_go_license.sh --check` 通过。
+
 ## M22 可观测性、看板统计、UptimeKuma 与 GeoIP (`observability-dashboard-kuma`)
 
 涉及路径：`internal/apps/openflare/observability`、`dashboard`、`uptimekuma`、`geoip`、`internal/apps/geoip`

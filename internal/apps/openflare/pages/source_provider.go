@@ -203,7 +203,7 @@ func newRemoteSourceClient(allowInsecure bool, dependencies remoteSourceDependen
 func requestRemoteSource(ctx context.Context, client *http.Client, parsed *url.URL) (*http.Response, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
 	if err != nil {
-		return nil, errors.New(errPagesSourceRemoteURLInvalid)
+		return nil, newValidationError(errPagesSourceRemoteURLInvalid)
 	}
 	applyRemoteSourceHeaders(request)
 	response, err := client.Do(request) //nolint:gosec // scheme and every dial target are validated above
@@ -238,11 +238,11 @@ func remoteSourceTraceFilter(request *http.Request) bool {
 
 func validateRemoteSourceTarget(_ context.Context, target *url.URL) error {
 	if target == nil || target.User != nil || target.Fragment != "" || target.Opaque != "" {
-		return errors.New(errPagesSourceRemoteURLInvalid)
+		return newValidationError(errPagesSourceRemoteURLInvalid)
 	}
 	scheme := strings.ToLower(strings.TrimSpace(target.Scheme))
 	if (scheme != remoteSourceSchemeHTTP && scheme != remoteSourceSchemeHTTPS) || strings.TrimSpace(target.Hostname()) == "" {
-		return errors.New(errPagesSourceRemoteURLInvalid)
+		return newValidationError(errPagesSourceRemoteURLInvalid)
 	}
 	return nil
 }

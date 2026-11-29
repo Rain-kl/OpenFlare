@@ -79,7 +79,7 @@ func startSourceLeaseHeartbeat(
 	interval time.Duration,
 ) (context.Context, *sourceLeaseHeartbeat, error) {
 	if snapshot == nil || leaseDuration <= 0 || interval <= 0 || interval >= leaseDuration {
-		return nil, nil, errors.New(errPagesSourceLeaseLost)
+		return nil, nil, newConflictError(errPagesSourceLeaseLost)
 	}
 	renewed, err := renewSourceLease(ctx, snapshot, leaseDuration)
 	if err != nil {
@@ -163,11 +163,11 @@ func syncRemoteSourceWithTrigger(
 	triggerType string,
 ) (outcome *sourceSyncOutcome, resultErr error) {
 	if snapshot == nil || snapshot.SourceType != PagesSourceTypeRemoteURL {
-		return nil, errors.New(errPagesSourceTypeUnsupported)
+		return nil, newValidationError(errPagesSourceTypeUnsupported)
 	}
 	actor = strings.TrimSpace(actor)
 	if actor == "" || !validSourceDeploymentTrigger(triggerType) {
-		return nil, errors.New(errPagesSourceActionInvalid)
+		return nil, newValidationError(errPagesSourceActionInvalid)
 	}
 	defer func() {
 		if resultErr != nil {
@@ -276,7 +276,7 @@ func prepareRemoteSource(
 		return nil, err
 	}
 	if candidate == nil || candidate.TempPath == "" || candidate.Checksum == "" || candidate.Format == "" {
-		return nil, errors.New(errPagesSourceSyncFailed)
+		return nil, newInternalError(errPagesSourceSyncFailed)
 	}
 	rootDir, err := validateAndNormalizePagesRootDir(snapshot.RootDir)
 	if err != nil {
@@ -394,10 +394,10 @@ func commitSourceDeploymentWithTrigger(
 	nextCheckNotBefore *time.Time,
 ) (*model.PagesDeployment, bool, bool, error) {
 	if snapshot == nil || manifest == nil {
-		return nil, false, false, errors.New(errPagesSourceSyncFailed)
+		return nil, false, false, newInternalError(errPagesSourceSyncFailed)
 	}
 	if !validSourceDeploymentTrigger(triggerType) {
-		return nil, false, false, errors.New(errPagesSourceActionInvalid)
+		return nil, false, false, newValidationError(errPagesSourceActionInvalid)
 	}
 	var committed model.PagesDeployment
 	reused := false

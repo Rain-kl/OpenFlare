@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
 )
 
@@ -21,7 +20,11 @@ func ListPagesOrphanUploadCandidates(
 	if input.SystemUserID == 0 || input.UploadType == "" || input.Marker == "" || input.CreatedBefore.IsZero() {
 		return nil, errors.New("invalid pages orphan upload candidate query")
 	}
-	markerPredicate, err := pagesOrphanMarkerPredicate(db.DB(ctx).Name())
+	conn, err := pagesDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	markerPredicate, err := pagesOrphanMarkerPredicate(conn.Name())
 	if err != nil {
 		return nil, err
 	}
@@ -29,7 +32,7 @@ func ListPagesOrphanUploadCandidates(
 	deploymentTable := (model.PagesDeployment{}).TableName()
 	uploadTable := (model.Upload{}).TableName()
 	var candidates []model.Upload
-	err = db.DB(ctx).
+	err = conn.
 		Model(&model.Upload{}).
 		Where(uploadTable+".status = ?", model.UploadStatusUsed).
 		Where(uploadTable+".user_id = ?", input.SystemUserID).

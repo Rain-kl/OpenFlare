@@ -10,7 +10,6 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
 )
 
@@ -18,13 +17,21 @@ const pagesRowLockStrength = "UPDATE"
 
 // WithPagesTx runs fn inside a database transaction for Pages multi-step work.
 func WithPagesTx(ctx context.Context, fn func(tx *gorm.DB) error) error {
-	return db.DB(ctx).Transaction(fn)
+	conn, err := pagesDB(ctx)
+	if err != nil {
+		return err
+	}
+	return conn.Transaction(fn)
 }
 
 // GetPagesProjectSourceByID loads a project source by primary key.
 func GetPagesProjectSourceByID(ctx context.Context, id uint) (*model.PagesProjectSource, error) {
+	conn, err := pagesDB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var source model.PagesProjectSource
-	if err := db.DB(ctx).Where("id = ?", id).First(&source).Error; err != nil {
+	if err := conn.Where("id = ?", id).First(&source).Error; err != nil {
 		return nil, err
 	}
 	return &source, nil
@@ -32,8 +39,12 @@ func GetPagesProjectSourceByID(ctx context.Context, id uint) (*model.PagesProjec
 
 // GetPagesProjectSourceByProjectID loads the unique source for a project.
 func GetPagesProjectSourceByProjectID(ctx context.Context, projectID uint) (*model.PagesProjectSource, error) {
+	conn, err := pagesDB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var source model.PagesProjectSource
-	if err := db.DB(ctx).Where("project_id = ?", projectID).First(&source).Error; err != nil {
+	if err := conn.Where("project_id = ?", projectID).First(&source).Error; err != nil {
 		return nil, err
 	}
 	return &source, nil
@@ -45,8 +56,12 @@ func GetPagesProjectSourceByIDAndConfigVersion(
 	id uint,
 	configVersion int,
 ) (*model.PagesProjectSource, error) {
+	conn, err := pagesDB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var source model.PagesProjectSource
-	if err := db.DB(ctx).Where("id = ? AND config_version = ?", id, configVersion).First(&source).Error; err != nil {
+	if err := conn.Where("id = ? AND config_version = ?", id, configVersion).First(&source).Error; err != nil {
 		return nil, err
 	}
 	return &source, nil
@@ -57,8 +72,12 @@ func GetPagesProjectSourceRuntimeBySourceID(
 	ctx context.Context,
 	sourceID uint,
 ) (*model.PagesProjectSourceRuntime, error) {
+	conn, err := pagesDB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var runtime model.PagesProjectSourceRuntime
-	if err := db.DB(ctx).Where("source_id = ?", sourceID).First(&runtime).Error; err != nil {
+	if err := conn.Where("source_id = ?", sourceID).First(&runtime).Error; err != nil {
 		return nil, err
 	}
 	return &runtime, nil
@@ -207,7 +226,11 @@ func TryAcquirePagesSourceRuntimeLease(
 	now time.Time,
 	updates map[string]any,
 ) (int64, error) {
-	result := db.DB(ctx).Model(&model.PagesProjectSourceRuntime{}).
+	conn, err := pagesDB(ctx)
+	if err != nil {
+		return 0, err
+	}
+	result := conn.Model(&model.PagesProjectSourceRuntime{}).
 		Where("source_id = ?", sourceID).
 		Where("lease_expires_at IS NULL OR lease_expires_at <= ?", now).
 		Where(
@@ -227,7 +250,11 @@ func RenewPagesSourceRuntimeLease(
 	now time.Time,
 	expiresAt time.Time,
 ) (int64, error) {
-	result := db.DB(ctx).Model(&model.PagesProjectSourceRuntime{}).
+	conn, err := pagesDB(ctx)
+	if err != nil {
+		return 0, err
+	}
+	result := conn.Model(&model.PagesProjectSourceRuntime{}).
 		Where("source_id = ? AND lease_token = ? AND lease_expires_at > ?", sourceID, token, now).
 		Updates(map[string]any{colLeaseExpiresAt: expiresAt})
 	return result.RowsAffected, result.Error
@@ -241,7 +268,11 @@ func UpdatePagesSourceRuntimeByActiveLease(
 	now time.Time,
 	updates map[string]any,
 ) (int64, error) {
-	return UpdatePagesSourceRuntimeByActiveLeaseTx(db.DB(ctx), sourceID, token, now, updates)
+	conn, err := pagesDB(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return UpdatePagesSourceRuntimeByActiveLeaseTx(conn, sourceID, token, now, updates)
 }
 
 // UpdatePagesSourceRuntimeByActiveLeaseTx updates runtime under an active lease inside a transaction.
@@ -268,7 +299,11 @@ func RecoverExpiredPagesSourceRuntimeLease(
 	now time.Time,
 	updates map[string]any,
 ) (int64, error) {
-	result := db.DB(ctx).Model(&model.PagesProjectSourceRuntime{}).
+	conn, err := pagesDB(ctx)
+	if err != nil {
+		return 0, err
+	}
+	result := conn.Model(&model.PagesProjectSourceRuntime{}).
 		Where("source_id = ?", sourceID).
 		Where("lease_token = ?", token).
 		Where("lease_expires_at = ? AND lease_expires_at <= ?", expiresAt, now).
@@ -285,7 +320,11 @@ func MarkPagesSourceInitialCheckDispatchFailed(
 	now time.Time,
 	updates map[string]any,
 ) (int64, error) {
-	result := db.DB(ctx).Model(&model.PagesProjectSourceRuntime{}).
+	conn, err := pagesDB(ctx)
+	if err != nil {
+		return 0, err
+	}
+	result := conn.Model(&model.PagesProjectSourceRuntime{}).
 		Where("source_id = ?", sourceID).
 		Where("lease_expires_at IS NULL OR lease_expires_at <= ?", now).
 		Where(
@@ -309,7 +348,11 @@ func RecordPagesSourceAutoDispatchFailure(
 	now time.Time,
 	updates map[string]any,
 ) (int64, error) {
-	result := db.DB(ctx).Model(&model.PagesProjectSourceRuntime{}).
+	conn, err := pagesDB(ctx)
+	if err != nil {
+		return 0, err
+	}
+	result := conn.Model(&model.PagesProjectSourceRuntime{}).
 		Where("source_id = ?", sourceID).
 		Where("sync_status = ? AND last_seen_revision = ?", updateAvailableStatus, revision).
 		Where("lease_expires_at IS NULL OR lease_expires_at <= ?", now).
@@ -335,8 +378,12 @@ func ListExpiredPagesSourceLeaseCandidates(
 	now time.Time,
 	syncStatuses []string,
 ) ([]model.PagesExpiredSourceLeaseCandidate, error) {
+	conn, err := pagesDB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var candidates []model.PagesExpiredSourceLeaseCandidate
-	err := db.DB(ctx).
+	err = conn.
 		Table("of_pages_project_source_runtime AS runtime").
 		Select(`runtime.source_id, runtime.lease_token, runtime.lease_expires_at,
 			runtime.sync_status, source.source_type, source.release_selector`).
@@ -391,7 +438,11 @@ func dueGitHubPagesSourceQuery(
 	sourceType string,
 	releaseSelector string,
 ) *gorm.DB {
-	return db.DB(ctx).
+	conn, err := pagesDB(ctx)
+	if err != nil {
+		return nil
+	}
+	return conn.
 		Table("of_pages_project_source_runtime AS runtime").
 		Joins("JOIN of_pages_project_sources AS source ON source.id = runtime.source_id").
 		Where("source.source_type = ?", sourceType).
@@ -406,8 +457,12 @@ func GetPagesDeploymentBySourceRevision(
 	sourceIdentity string,
 	revision string,
 ) (*model.PagesDeployment, error) {
+	conn, err := pagesDB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var deployment model.PagesDeployment
-	err := db.DB(ctx).
+	err = conn.
 		Where("project_id = ? AND source_identity = ? AND source_revision = ?", projectID, sourceIdentity, revision).
 		First(&deployment).Error
 	if err != nil {

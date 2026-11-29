@@ -147,7 +147,7 @@ func UpdateSourceAs(
 	actor string,
 ) (*SourceUpdateResult, error) {
 	if !validPagesSourceActor(actor) {
-		return nil, errors.New(errPagesSourceActionInvalid)
+		return nil, newValidationError(errPagesSourceActionInvalid)
 	}
 	if err := validateSourceUpdateInput(input); err != nil {
 		return nil, err
@@ -163,7 +163,7 @@ func UpdateSourceAs(
 		case PagesSourceTypeGitHubRelease:
 			changed, err = updateGitHubSourceTx(tx, projectID, input)
 		default:
-			err = errors.New(errPagesSourceTypeUnsupported)
+			err = newValidationError(errPagesSourceTypeUnsupported)
 		}
 		if err != nil || !changed || strings.TrimSpace(input.SourceType) != PagesSourceTypeGitHubRelease {
 			return err
@@ -232,7 +232,7 @@ func buildRemoteSourceConfig(
 ) (remoteSourceConfig, error) {
 	remoteURL := strings.TrimSpace(input.RemoteURL)
 	if remoteURL == "" {
-		return remoteSourceConfig{}, errors.New(errPagesSourceRemoteURLRequired)
+		return remoteSourceConfig{}, newValidationError(errPagesSourceRemoteURLRequired)
 	}
 	parsedURL, err := parseRemoteSourceURL(remoteURL)
 	if err != nil {
@@ -339,18 +339,18 @@ func DeleteSource(ctx context.Context, projectID uint) (*SourceView, error) {
 func validateRemoteSourceInput(input SourceUpdateInput) error {
 	sourceType := strings.TrimSpace(input.SourceType)
 	if sourceType == "" {
-		return errors.New(errPagesSourceTypeRequired)
+		return newValidationError(errPagesSourceTypeRequired)
 	}
 	if sourceType != PagesSourceTypeRemoteURL {
-		return errors.New(errPagesSourceTypeUnsupported)
+		return newValidationError(errPagesSourceTypeUnsupported)
 	}
 	if strings.TrimSpace(input.RepositoryURL) != "" || strings.TrimSpace(input.ReleaseSelector) != "" ||
 		strings.TrimSpace(input.ReleaseTag) != "" || strings.TrimSpace(input.AssetName) != "" ||
 		input.AutoUpdateEnabled || input.CheckIntervalMinutes != 0 {
-		return errors.New(errPagesSourceRemoteFields)
+		return newValidationError(errPagesSourceRemoteFields)
 	}
 	if strings.TrimSpace(input.RemoteURL) == "" {
-		return errors.New(errPagesSourceRemoteURLRequired)
+		return newValidationError(errPagesSourceRemoteURLRequired)
 	}
 	return nil
 }
@@ -362,23 +362,23 @@ func validateSourceUpdateInput(input SourceUpdateInput) error {
 	case PagesSourceTypeGitHubRelease:
 		return validateGitHubSourceInput(input)
 	case "":
-		return errors.New(errPagesSourceTypeRequired)
+		return newValidationError(errPagesSourceTypeRequired)
 	default:
-		return errors.New(errPagesSourceTypeUnsupported)
+		return newValidationError(errPagesSourceTypeUnsupported)
 	}
 }
 
 func parseRemoteSourceURL(raw string) (*url.URL, error) {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" {
-		return nil, errors.New(errPagesSourceRemoteURLInvalid)
+		return nil, newValidationError(errPagesSourceRemoteURLInvalid)
 	}
 	parsed.Scheme = strings.ToLower(parsed.Scheme)
 	if parsed.Scheme != remoteSourceSchemeHTTP && parsed.Scheme != remoteSourceSchemeHTTPS {
-		return nil, errors.New(errPagesSourceRemoteURLInvalid)
+		return nil, newValidationError(errPagesSourceRemoteURLInvalid)
 	}
 	if strings.TrimSpace(parsed.Hostname()) == "" {
-		return nil, errors.New(errPagesSourceRemoteURLInvalid)
+		return nil, newValidationError(errPagesSourceRemoteURLInvalid)
 	}
 	return parsed, nil
 }
@@ -411,7 +411,7 @@ func loadSourceByProject(ctx context.Context, projectID uint) (*model.PagesProje
 
 func buildSourceView(source *model.PagesProjectSource, runtime *model.PagesProjectSourceRuntime) (*SourceView, error) {
 	if source == nil || runtime == nil {
-		return nil, errors.New(errPagesSourceNotFound)
+		return nil, newNotFoundError(errPagesSourceNotFound)
 	}
 	view := &SourceView{
 		SourceType:   source.SourceType,
@@ -441,7 +441,7 @@ func buildSourceView(source *model.PagesProjectSource, runtime *model.PagesProje
 		view.AutoUpdateEnabled = &autoUpdateEnabled
 		view.CheckIntervalMinutes = source.CheckIntervalMinutes
 	default:
-		return nil, errors.New(errPagesSourceTypeUnsupported)
+		return nil, newValidationError(errPagesSourceTypeUnsupported)
 	}
 	return view, nil
 }
