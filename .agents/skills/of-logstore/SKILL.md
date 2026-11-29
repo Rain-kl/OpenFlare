@@ -1,11 +1,11 @@
 ---
-name: "logstore"
+name: "of-logstore"
 description: "OpenFlare / Wavelet：当新增或修改日志/分析用途表（节点访问日志、用户访问日志、可观测时序）、接入 internal/repository/logstore、切换日志主库、实现 PG/SQLite 回落，或判断一张表该走业务主库还是日志库时必须使用。"
 ---
 
 # 日志用途表开发
 
-开始前阅读根目录 `AGENTS.md`。DDL 用 `database-migration`；高频写入队列用 `clickhouse-batchwriter`；切换任务用 `new-async-task`。本技能只回答：**这张表是不是日志表，以及如何接入可切换的日志主库。**
+开始前阅读根目录 `AGENTS.md`。DDL 用 `of-database-migration`；高频写入队列用 `of-clickhouse-batchwriter`；切换任务用 `of-new-async-task`。本技能只回答：**这张表是不是日志表，以及如何接入可切换的日志主库。**
 
 设计背景见 [日志存储解耦](../../../docs/design/logstore.md)。
 

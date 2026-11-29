@@ -1,5 +1,5 @@
 ---
-name: "wv-release-guide"
+name: "of-release-guide"
 description: "项目专用：根据自上一个正式版本 Tag 以来的提交记录，整理生成中英文双语的 Version Bump Commit Message，用于发布双语 Release。"
 ---
 

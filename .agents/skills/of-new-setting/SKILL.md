@@ -1,5 +1,5 @@
 ---
-name: "new-setting"
+name: "of-new-setting"
 description: "Wavelet 项目专用：当新增或修改启动时设置、数据库系统设置、业务设置、公共可见配置、/admin/system 参数配置、/admin/settings 图形化设置界面，或前端公共配置消费逻辑时必须使用。本技能指导设置类型判定、SystemConfig 字段与 visibility、goose SQL 初始化/升级、热更新读取、公共配置暴露、shadcn 图形组件和验证流程。"
 ---
 
@@ -130,7 +130,7 @@ Wavelet 当前有两套设置入口：
 go test ./internal/repository ./internal/apps/config ./internal/apps/admin/system_config
 ```
 
-- 新增 goose 迁移后，至少用当前数据库方言跑一次迁移；如果 SQL 同时改了 PostgreSQL 和 SQLite，尽量覆盖两种方言。涉及 schema/seed 的任务还应遵循 database-migration skill。
+- 新增 goose 迁移后，至少用当前数据库方言跑一次迁移；如果 SQL 同时改了 PostgreSQL 和 SQLite，尽量覆盖两种方言。涉及 schema/seed 的任务还应遵循 of-database-migration skill。
 
 - 公共配置 API 注释或 handler 签名改动后：
 
@@ -155,7 +155,7 @@ make code-check
 ## 相关 Skills
 
 - shadcn：新增或调整 `/admin/settings` 图形化设置组件时使用。
-- database-migration：新增或修改 `system_configs` schema、默认 seed 或 goose SQL 迁移时使用。
+- of-database-migration：新增或修改 `system_configs` schema、默认 seed 或 goose SQL 迁移时使用。
 - go-error-handling：配置解析、缺失配置、非法值错误需要跨包返回时使用。
 - go-testing：为配置读取、公共配置 API 或 Admin 配置 API 添加测试时使用。
 - go-context：配置读取在请求链路或后台链路中传递取消和超时时使用。

@@ -4,16 +4,16 @@
 
 | Skill | 何时使用 |
 | :--- | :--- |
-| `new-api` | 业务 API、Handler、服务层、路由注册 |
-| `new-async-task` | Asynq 任务、定时任务、TaskHandler、任务元数据 |
-| `new-setting` | 系统/业务/公开设置、`/admin/system`、`/admin/settings` |
-| `database-migration` | 表结构、goose 迁移（PG/SQLite/ClickHouse）、seed |
-| `logstore` | 日志/分析用途表、`internal/repository/logstore`、切换日志主库、PG/SQLite 回落 |
-| `clickhouse-batchwriter` | CH 批量写入、batchwriter、分析表 flush/背压 |
-| `file-upload` | 上传/摄取、`upload.Ingest`、文件访问、`w_uploads` |
-| `cache-framework` | 业务缓存（RAM/Redis/DB）、失效、多节点同步 |
-| `push-notification` | 通知推送事件、统一触发器、带推送的业务 |
-| `release-guide` | Version Bump 双语提交信息（中英文以 `---` 分隔） |
+| `of-new-api` | 业务 API、Handler、服务层、路由注册 |
+| `of-new-async-task` | Asynq 任务、定时任务、TaskHandler、任务元数据 |
+| `of-new-setting` | 系统/业务/公开设置、`/admin/system`、`/admin/settings` |
+| `of-database-migration` | 表结构、goose 迁移（PG/SQLite/ClickHouse）、seed |
+| `of-logstore` | 日志/分析用途表、`internal/repository/logstore`、切换日志主库、PG/SQLite 回落 |
+| `of-clickhouse-batchwriter` | CH 批量写入、batchwriter、分析表 flush/背压 |
+| `of-file-upload` | 上传/摄取、`upload.Ingest`、文件访问、`w_uploads` |
+| `of-cache-framework` | 业务缓存（RAM/Redis/DB）、失效、多节点同步 |
+| `of-push-notification` | 通知推送事件、统一触发器、带推送的业务 |
+| `of-release-guide` | Version Bump 双语提交信息（中英文以 `---` 分隔） |
 | `shadcn` | 添加/修改/组合 shadcn/ui 组件 |
 | `Humanizer` | 系统文案, 文档编写, 前端提示任何文字性的增删改查 |
 
@@ -27,7 +27,7 @@
 - **分层**：`apps → repository → model`，`repository → infra/persistence`；禁止 `model → repository`。
   - `model`：实体、表名、配置 key、查询 DTO、无 IO 规则。禁止 `db.DB` / Redis / CH；禁止 `import repository`。GORM hook 仅可 mutate 自身字段，禁止在 hook 内再查 DB/缓存。
   - `repository`：唯一持久化入口。apps/logics 禁止为业务 CRUD 直调 `db.DB`（管理端 SQL 控制台、infra 内部等例外保留）。禁止新增 `model.Get/List/Create/...` 类数据访问 API。
-- 日志/分析表（节点访问日志、用户访问日志、可观测时序）走 `internal/repository/logstore`，禁止 apps 直连 ClickHouse 驱动或 `db.ChConn`/`db.ChDB`（ClickHouse 日志与分析访问已并入 `logstore`）。判定与接入步骤见 `logstore` skill。
+- 日志/分析表（节点访问日志、用户访问日志、可观测时序）走 `internal/repository/logstore`，禁止 apps 直连 ClickHouse 驱动或 `db.ChConn`/`db.ChDB`（ClickHouse 日志与分析访问已并入 `logstore`）。判定与接入步骤见 `of-logstore` skill。
 - 跨模块集成（任务 Handler、推送事件、域监听、完成钩子）禁止 `init()` 注册；经 `internal/platform/bootstrap` 在 `cmd/server/cli` 入口显式装配。
 - 核心业务（如 `oauth`、`user`）禁止直接 import push/custom_events；经 `internal/listener` 发域事件，push 在 bootstrap 订阅。
 - 依赖任务/推送注册的测试须显式 `bootstrap.RegisterTasks()` / `RegisterPushDomainEvents()` 等，不依赖 `init()`。
@@ -107,7 +107,7 @@ Swagger：`@Success 200` 用具体类型或 `response.Any`；每个可能 Abort 
 
 ### 路由与装配
 
-- `router.go` 只做高层分发，禁止直接挂业务 Handler。归属与开发步骤见 `new-api` skill。
+- `router.go` 只做高层分发，禁止直接挂业务 Handler。归属与开发步骤见 `of-new-api` skill。
 - 跨模块副作用：在 `bootstrap` 增 `Register*`，于对应 `cmd/server/cli/*.go` 调用（`RegisterAPI` / `RegisterWorker` / `RegisterAll`）。
 - API/`all` 模式：`bootstrap.Init` 须在 `RegisterPushDomainEvents()` **之后**调用，保证 `SyncEvents` 同步内置推送元数据。
 
