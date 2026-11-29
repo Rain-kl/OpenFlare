@@ -640,18 +640,7 @@ func activateSourceDeploymentTx(
 	detailJSON string,
 	nextCheckNotBefore *time.Time,
 ) error {
-	if err := tx.Model(&model.PagesDeployment{}).
-		Where("project_id = ?", state.Project.ID).
-		Update("status", model.PagesDeploymentStatusUploaded).Error; err != nil {
-		return err
-	}
-	if err := tx.Model(target).Updates(map[string]any{
-		pagesDeploymentColumnStatus: model.PagesDeploymentStatusActive,
-		"activated_at":              &state.Now,
-	}).Error; err != nil {
-		return err
-	}
-	if err := tx.Model(state.Project).Update("active_deployment_id", target.ID).Error; err != nil {
+	if err := switchActiveDeploymentTx(tx, state.Project, target, state.Now); err != nil {
 		return err
 	}
 	finishedAt := sourceCommitNow()

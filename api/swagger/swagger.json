@@ -5068,6 +5068,108 @@
                 }
             }
         },
+        "/api/v1/agent/pages/projects/{project_id}/deployments/{deployment_id}/ofpd": {
+            "get": {
+                "security": [
+                    {
+                        "AgentTokenAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/octet-stream"
+                ],
+                "tags": [
+                    "openflare-agent"
+                ],
+                "summary": "读取固定 Pages 部署的 OFPD 区间",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Pages 项目 ID",
+                        "name": "project_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "固定部署 ID",
+                        "name": "deployment_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "OFPD 文件 SHA-256 强 ETag",
+                        "name": "If-Match",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "单个明确的字节区间，最大 8 MiB",
+                        "name": "Range",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "206": {
+                        "description": "区间的原始 OFPD 字节",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "400": {
+                        "description": "参数错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "Token 无效",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "资源不在节点发布范围内",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "部署产物不可用",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "412": {
+                        "description": "OFPD 版本校验失败",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "416": {
+                        "description": "字节区间不符合约束",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "501": {
+                        "description": "存储后端不支持区间读取",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/agent/pages/projects/{project_id}/latest/hash": {
             "get": {
                 "security": [
@@ -39809,6 +39911,29 @@
                 }
             }
         },
+        "github_com_Rain-kl_Wavelet_internal_openflare_protocol.PagesOFPDDescriptor": {
+            "type": "object",
+            "properties": {
+                "root_length": {
+                    "type": "integer"
+                },
+                "root_offset": {
+                    "type": "integer"
+                },
+                "root_sha256": {
+                    "type": "string"
+                },
+                "sha256": {
+                    "type": "string"
+                },
+                "size": {
+                    "type": "integer"
+                },
+                "version": {
+                    "type": "integer"
+                }
+            }
+        },
         "github_com_Rain-kl_Wavelet_internal_openflare_protocol.PagesProjectLatestHashResponse": {
             "type": "object",
             "properties": {
@@ -39821,10 +39946,19 @@
                 "hash": {
                     "type": "string"
                 },
+                "modified_unix": {
+                    "type": "integer"
+                },
+                "ofpd": {
+                    "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.PagesOFPDDescriptor"
+                },
                 "package_size": {
                     "type": "integer"
                 },
                 "project_id": {
+                    "type": "integer"
+                },
+                "release_sequence": {
                     "type": "integer"
                 },
                 "total_size": {

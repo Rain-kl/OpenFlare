@@ -301,14 +301,10 @@ func removeDeploymentArtifact(ctx context.Context, projectID uint, deployment *m
 	if deployment == nil {
 		return
 	}
-	if deployment.UploadID == 0 {
-		return
-	}
-	if err := removePagesUploadIfUnreferenced(ctx, projectID, deployment.UploadID); err != nil {
-		logger.WarnF(ctx,
-			"[Pages] remove deployment artifact failed: deployment_id=%d upload_id=%d error=%v",
-			deployment.ID, deployment.UploadID, err,
-		)
+	for _, id := range []uint64{deployment.UploadID, deployment.OFPDUploadID} {
+		if err := removePagesUploadIfUnreferenced(ctx, projectID, id); err != nil {
+			logger.WarnF(ctx, "[Pages] remove deployment artifact failed: deployment_id=%d upload_id=%d error=%v", deployment.ID, id, err)
+		}
 	}
 }
 
@@ -342,7 +338,7 @@ func removePagesUploadIfUnreferenced(ctx context.Context, projectID uint, upload
 
 		var references int64
 		if err := tx.Model(&model.PagesDeployment{}).
-			Where("upload_id = ?", uploadID).
+			Where("upload_id = ? OR ofpd_upload_id = ?", uploadID, uploadID).
 			Count(&references).Error; err != nil {
 			return err
 		}

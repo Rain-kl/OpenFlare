@@ -12,10 +12,12 @@ import (
 	"io"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/infra/objectstore"
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/openflare/ofpd"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/stretchr/testify/require"
 )
@@ -93,6 +95,24 @@ func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 		t.Errorf("GetProjectLatestPackageMetadata(%d) content = (%d files, %d bytes), want (2 files, 0 bytes)",
 			project.ID, got.FileCount, got.TotalSize)
 	}
+	_, err = (&ofpdBackfillHandler{}).Execute(ctx, nil)
+	require.NoError(t, err)
+	origin, err := GetProjectLatestPackageMetadata(ctx, project.ID)
+	require.NoError(t, err)
+	require.NotNil(t, origin.OFPD)
+	require.Equal(t, ofpd.Version, origin.OFPD.Version)
+	ofpdETag := strconv.Quote(origin.OFPD.Hash)
+	rootRange := fmt.Sprintf("bytes=%d-%d", origin.OFPD.RootOffset, origin.OFPD.Size-1)
+	verifyOFPD := func() {
+		pinned, err := OpenPinnedOFPD(ctx, project.ID, deployment.ID, ofpdETag, rootRange)
+		require.NoError(t, err)
+		root, err := io.ReadAll(pinned.Body)
+		require.NoError(t, err)
+		require.NoError(t, pinned.Body.Close())
+		digest := sha256.Sum256(root)
+		require.Equal(t, origin.OFPD.RootDigest, hex.EncodeToString(digest[:]))
+	}
+	verifyOFPD()
 
 	etag := strconv.Quote(got.Hash)
 	span, err := OpenPinnedProjectPackage(ctx, project.ID, etag, "bytes=4-11")
@@ -117,4 +137,12 @@ func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 	require.NoError(t, err)
 	_, err = OpenPinnedProjectPackage(ctx, project.ID, etag, "bytes=4-11")
 	require.ErrorIs(t, err, ErrPackageVersionMismatch)
+	current, err := GetProjectLatestPackageMetadata(ctx, project.ID)
+	require.NoError(t, err)
+	require.Greater(t, current.ReleaseSequence, origin.ReleaseSequence)
+	verifyOFPD()
+	require.NoError(t, db.DB(ctx).Model(&model.PagesDeployment{}).Where("id = ?", deployment.ID).
+		Update("ofpd_retain_until", time.Now().Add(-time.Minute)).Error)
+	_, err = OpenPinnedOFPD(ctx, project.ID, deployment.ID, ofpdETag, rootRange)
+	require.ErrorIs(t, err, ErrOFPDUnavailable)
 }

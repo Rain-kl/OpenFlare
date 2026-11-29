@@ -8,24 +8,29 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/upload"
 )
 
 // ProjectLatestPackageMetadata describes the active package limits published to Agents.
 type ProjectLatestPackageMetadata struct {
-	DeploymentID uint
-	Hash         string
-	PackageSize  int64
-	FileCount    int
-	TotalSize    int64
+	DeploymentID    uint
+	Hash            string
+	PackageSize     int64
+	FileCount       int
+	TotalSize       int64
+	ReleaseSequence int64
+	ModifiedUnix    int64
+	OFPD            *protocol.PagesOFPDDescriptor
 }
 
 // GetProjectLatestPackageMetadata returns one coherent metadata snapshot for a
 // project's currently active deployment.
 func GetProjectLatestPackageMetadata(ctx context.Context, projectID uint) (*ProjectLatestPackageMetadata, error) {
-	deployment, err := resolveProjectActiveDeploymentForAgent(ctx, projectID)
+	project, deployment, err := resolvePagesRelease(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -53,12 +58,22 @@ func GetProjectLatestPackageMetadata(ctx context.Context, projectID uint) (*Proj
 	if hash == "" {
 		return nil, newValidationError(errPagesDeploymentHashMissing)
 	}
+	var descriptor *protocol.PagesOFPDDescriptor
+	if deployment.OFPDUploadID != 0 {
+		_, descriptor, err = openOFPDMetadata(ctx, deployment.OFPDUploadID)
+		if err != nil {
+			logger.WarnF(ctx, "[Pages] load OFPD description: deployment_id=%d error=%v", deployment.ID, err)
+		}
+	}
 
 	return &ProjectLatestPackageMetadata{
-		DeploymentID: deployment.ID,
-		Hash:         hash,
-		PackageSize:  uploadRecord.FileSize,
-		FileCount:    deployment.FileCount,
-		TotalSize:    deployment.TotalSize,
+		DeploymentID:    deployment.ID,
+		Hash:            hash,
+		PackageSize:     uploadRecord.FileSize,
+		FileCount:       deployment.FileCount,
+		TotalSize:       deployment.TotalSize,
+		ReleaseSequence: project.ReleaseSequence,
+		ModifiedUnix:    deployment.CreatedAt.Unix(),
+		OFPD:            descriptor,
 	}, nil
 }

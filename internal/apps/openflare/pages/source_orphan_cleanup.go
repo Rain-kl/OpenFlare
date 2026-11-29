@@ -243,7 +243,7 @@ func reconcileLockedPagesOrphanUpload(
 
 	var references int64
 	if err := tx.Model(&model.PagesDeployment{}).
-		Where("upload_id = ?", lockedUpload.ID).
+		Where("upload_id = ? OR ofpd_upload_id = ?", lockedUpload.ID, lockedUpload.ID).
 		Count(&references).Error; err != nil {
 		return pagesOrphanCleanupSkipped, true, err
 	}

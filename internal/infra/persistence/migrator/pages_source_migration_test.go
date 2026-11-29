@@ -246,7 +246,8 @@ func createMigrationDeployment(
 	identity *string,
 	revision *string,
 ) error {
-	return gormDB.Create(&model.PagesDeployment{
+	return gormDB.Select("ProjectID", "DeploymentNumber", "Checksum", "Status", "UploadID", "ArtifactPath",
+		"SourceType", "SourceIdentity", "SourceRevision", "TriggerType").Create(&model.PagesDeployment{
 		ProjectID:        pagesMigrationProjectID,
 		DeploymentNumber: deploymentNumber,
 		Checksum:         checksum,

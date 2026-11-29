@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -62,22 +61,7 @@ func OpenPinnedProjectPackage(ctx context.Context, projectID uint, ifMatch, rang
 		pkg, err := openDeploymentPackageFromUpload(ctx, record.ID, deployment.ID)
 		return PinnedPackage{DeploymentPackage: pkg, ETag: etag}, err
 	}
-	start, end, ok := exactPackageRange(rangeHeader, record.FileSize)
-	if !ok {
-		return PinnedPackage{ContentRange: fmt.Sprintf("bytes */%d", record.FileSize)}, ErrPackageRangeInvalid
-	}
-	opened, err := upload.OpenStoredUploadRange(ctx, record, start, end-start+1)
-	if errors.Is(err, upload.ErrUploadRangeUnsupported) {
-		return PinnedPackage{}, ErrPackageRangeUnsupported
-	}
-	if err != nil {
-		return PinnedPackage{}, err
-	}
-	return PinnedPackage{
-		DeploymentPackage: deploymentPackageFromObject(opened, deployment.ID),
-		ETag:              etag,
-		ContentRange:      fmt.Sprintf("bytes %d-%d/%d", start, end, record.FileSize),
-	}, nil
+	return openPinnedPackageRange(ctx, deployment.ID, record, etag, rangeHeader)
 }
 
 func exactPackageRange(header string, size int64) (int64, int64, bool) {

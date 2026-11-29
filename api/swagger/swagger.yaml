@@ -7674,6 +7674,21 @@ definitions:
       virtualization:
         type: string
     type: object
+  github_com_Rain-kl_Wavelet_internal_openflare_protocol.PagesOFPDDescriptor:
+    properties:
+      root_length:
+        type: integer
+      root_offset:
+        type: integer
+      root_sha256:
+        type: string
+      sha256:
+        type: string
+      size:
+        type: integer
+      version:
+        type: integer
+    type: object
   github_com_Rain-kl_Wavelet_internal_openflare_protocol.PagesProjectLatestHashResponse:
     properties:
       deployment_id:
@@ -7682,9 +7697,15 @@ definitions:
         type: integer
       hash:
         type: string
+      modified_unix:
+        type: integer
+      ofpd:
+        $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.PagesOFPDDescriptor'
       package_size:
         type: integer
       project_id:
+        type: integer
+      release_sequence:
         type: integer
       total_size:
         type: integer
@@ -12396,6 +12417,73 @@ paths:
       security:
       - AgentTokenAuth: []
       summary: 注册或发现 Agent 节点
+      tags:
+      - openflare-agent
+  /api/v1/agent/pages/projects/{project_id}/deployments/{deployment_id}/ofpd:
+    get:
+      parameters:
+      - description: Pages 项目 ID
+        in: path
+        name: project_id
+        required: true
+        type: integer
+      - description: 固定部署 ID
+        in: path
+        name: deployment_id
+        required: true
+        type: integer
+      - description: OFPD 文件 SHA-256 强 ETag
+        in: header
+        name: If-Match
+        required: true
+        type: string
+      - description: 单个明确的字节区间，最大 8 MiB
+        in: header
+        name: Range
+        required: true
+        type: string
+      produces:
+      - application/octet-stream
+      responses:
+        "206":
+          description: 区间的原始 OFPD 字节
+          schema:
+            type: file
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "401":
+          description: Token 无效
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "403":
+          description: 资源不在节点发布范围内
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: 部署产物不可用
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "412":
+          description: OFPD 版本校验失败
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "416":
+          description: 字节区间不符合约束
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "501":
+          description: 存储后端不支持区间读取
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+      security:
+      - AgentTokenAuth: []
+      summary: 读取固定 Pages 部署的 OFPD 区间
       tags:
       - openflare-agent
   /api/v1/agent/pages/projects/{project_id}/latest/hash:

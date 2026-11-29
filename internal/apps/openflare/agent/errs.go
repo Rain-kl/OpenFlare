@@ -19,6 +19,7 @@ const (
 	errPagesPackageVersionMismatch   = "pagesPackageVersionMismatch"
 	errPagesPackageRangeInvalid      = "pagesPackageRangeInvalid"
 	errPagesPackageRangeUnsupported  = "pagesPackageRangeUnsupported"
+	errPagesDeliveryUnavailable      = "pagesDeliveryUnavailable"
 	errPingoraNodeRequired           = "node engine must be OpenFlare Edge"
 	errNodeNotFound                  = "node was not found"
 	errNodeIDRequired                = "node_id must not be empty"

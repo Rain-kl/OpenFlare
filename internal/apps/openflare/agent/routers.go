@@ -183,12 +183,15 @@ func GetPagesProjectLatestHashHandler(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(protocol.PagesProjectLatestHashResponse{
-		ProjectID:    projectID,
-		DeploymentID: metadata.DeploymentID,
-		Hash:         metadata.Hash,
-		PackageSize:  metadata.PackageSize,
-		FileCount:    metadata.FileCount,
-		TotalSize:    metadata.TotalSize,
+		ProjectID:       projectID,
+		DeploymentID:    metadata.DeploymentID,
+		Hash:            metadata.Hash,
+		PackageSize:     metadata.PackageSize,
+		FileCount:       metadata.FileCount,
+		TotalSize:       metadata.TotalSize,
+		ReleaseSequence: metadata.ReleaseSequence,
+		ModifiedUnix:    metadata.ModifiedUnix,
+		OFPD:            metadata.OFPD,
 	}))
 }
 
@@ -240,7 +243,51 @@ func DownloadPagesProjectLatestPackageHandler(c *gin.Context) {
 
 func downloadPinnedPagesPackage(ctx context.Context, c *gin.Context, projectID uint, validator, span string) {
 	pkg, err := pages.OpenPinnedProjectPackage(ctx, projectID, validator, span)
+	writePinnedPagesPackage(ctx, c, pkg, err)
+}
+
+// DownloadPagesOFPDHandler streams an interval from one fixed deployment.
+// @Summary 读取固定 Pages 部署的 OFPD 区间
+// @Tags openflare-agent
+// @Produce application/octet-stream
+// @Security AgentTokenAuth
+// @Param project_id path int true "Pages 项目 ID"
+// @Param deployment_id path int true "固定部署 ID"
+// @Param If-Match header string true "OFPD 文件 SHA-256 强 ETag"
+// @Param Range header string true "单个明确的字节区间，最大 8 MiB"
+// @Success 206 {file} binary "区间的原始 OFPD 字节"
+// @Failure 400 {object} response.Any "参数错误"
+// @Failure 401 {object} response.Any "Token 无效"
+// @Failure 403 {object} response.Any "资源不在节点发布范围内"
+// @Failure 404 {object} response.Any "部署产物不可用"
+// @Failure 412 {object} response.Any "OFPD 版本校验失败"
+// @Failure 416 {object} response.Any "字节区间不符合约束"
+// @Failure 500 {object} response.Any "内部错误"
+// @Failure 501 {object} response.Any "存储后端不支持区间读取"
+// @Router /api/v1/agent/pages/projects/{project_id}/deployments/{deployment_id}/ofpd [get]
+func DownloadPagesOFPDHandler(c *gin.Context) {
+	projectID, ok := pagesUintParam(c, "project_id")
+	if !ok {
+		return
+	}
+	deploymentID, ok := pagesUintParam(c, "deployment_id")
+	if !ok {
+		return
+	}
+	ctx := db.WithPrimaryReads(c.Request.Context())
+	if !allowPagesProject(ctx, c, projectID) {
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	pkg, err := pages.OpenPinnedOFPD(ctx, projectID, deploymentID, c.GetHeader("If-Match"), c.GetHeader("Range"))
+	writePinnedPagesPackage(ctx, c, pkg, err)
+}
+
+func writePinnedPagesPackage(ctx context.Context, c *gin.Context, pkg pages.PinnedPackage, err error) {
 	switch {
+	case errors.Is(err, pages.ErrOFPDUnavailable):
+		response.AbortNotFound(c, errPagesDeliveryUnavailable)
+		return
 	case errors.Is(err, pages.ErrPackageVersionMismatch):
 		response.AbortWithError(c, http.StatusPreconditionFailed, errPagesPackageVersionMismatch)
 		return
