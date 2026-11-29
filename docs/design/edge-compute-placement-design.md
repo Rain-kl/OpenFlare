@@ -66,31 +66,37 @@ flowchart LR
 | --- | --- |
 | 部署记录 | 项目、不可变部署 ID、产物摘要、运行时版本、放置模式、资源条件、选中节点、状态与失败原因。 |
 | 调用表 `compute.v1` 和就绪状态 | 站点和函数绑定、现役部署 ID、单调递增的发布序号、已选执行节点和传输引用。就绪状态绑定部署 ID、节点 ID、执行进程实例和租约截止时间，续租用独立轻量更新。 |
-| 链路目录 `tunnel-routing.v1` | 执行节点专用 `tunnel_id` 对应的活跃 Relay Gateway 候选。私网直达地址只发给获准且可达的调用方。 |
+| 链路目录 `tunnel-routing.v1` | 执行节点的 `tunnel_id`、目标标识和已应用对应转发配置的 Relay Gateway 候选。私网直达地址只发给获准且可达的调用方。 |
 | 产物清单 | 包摘要、完整权威源和可取件范围。部署版本与包定位由同一受信描述关联。 |
 
-调用表沿用配置清单的摘要、增量拉取和本地原子切换。Edge 同时校验发布描述、执行进程就绪租约、调用授权和网络路径。隧道目标需要有效 Attachment，直达目标需要可用的授权路径。执行器重启后使用新的进程实例 ID，上一个进程的就绪状态不得恢复到新实例。就绪续租不推进部署发布序号，入口按部署版本报告已应用状态。瞬时队列和时延由 Edge 本地采样，执行器最后做资源准入。旧版本排空由发布序号和授权窗口控制。 [现有隧道路由编译](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/internal/apps/openflare/tunnel/routing.go#L36) · [计算发布设计](./edge-compute-design.md)
+调用表沿用配置清单的摘要、增量拉取和本地原子切换。Edge 同时校验发布描述、执行进程就绪租约、调用授权和网络路径。隧道目标还需要满足下述 Attachment 和转发配置条件，直达目标需要可用的授权路径。执行器重启后使用新的进程实例 ID，上一个进程的就绪状态不得恢复到新实例。就绪续租不推进部署发布序号，入口按部署版本报告已应用状态。瞬时队列和时延由 Edge 本地采样，执行器最后做资源准入。旧版本排空由发布序号和授权窗口控制。 [现有隧道路由编译](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/internal/apps/openflare/tunnel/routing.go#L36) · [计算发布设计](./edge-compute-design.md)
 
 ## 内网节点链路与时延目标
 
 ### 复用 Tunnel 的边界
 
-每个内网执行节点使用独立的执行端点身份，首期用 `tunnel_id` 将该身份映射到固定 `openflared` 目标。连接器与执行器同主机时接入回环地址，分开部署时固定为授权的内网服务。内网注册、包下载和调用各自使用单独权限。计算隧道的目录记录仅向获准的调用方下发，Relay 复用现有 Gateway 的监听、鉴权与请求路径。执行器验证绑定调用方、目标节点、部署与期限的授权，访客提供的目标和内部标头先清理。内网执行器默认隔离在内网信任组，携带敏感数据或密钥的函数由部署者明确授权。Edge 到 Relay 使用验证身份的加密通道，Relay 到内网端复用已建立的加密 Tunnel。 [内网穿透隧道设计](./tunnel-design.md)
+**常规 Tunnel 和计算共用 Relay Gateway 的通告端点及请求路径。** 现有 Gateway 直接监听 HTTP，Relay 心跳上报 `gateway_tls=false`。优先用已有反向代理为整个 Gateway 终止 TLS，明文后端只在本机可达，TLS 前置也遵守计算请求的缓冲和重试约束。控制面区分供 Edge 访问的 HTTPS 通告端点和 Relay 实际监听，避免心跳覆盖通告配置。Edge 按通告地址验证证书。已有经认证的加密私网也可承载同一个 Gateway，监听只对该网络开放。 [现有监听实现](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/relay/src/gateway.rs#L182-L217) · [现有心跳](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/relay/src/control.rs#L175-L189) · [网关目录编译](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/internal/apps/openflare/tunnel/routing.go#L191-L210)
 
-**在现有 Gateway 按隧道应用转发策略。** 通用转发目前先 `collect()` 请求体，再在连接器转发出错后尝试下一连接。Gateway 从可信的隧道配置按 `tunnel_id` 取得请求体上限和重试边界。使用 Hyper 的 `http_body_util::Limited` 约束实际读取字节，并按并发预留总缓冲。大对象走产物引用。建连失败且确认请求尚未发送时可切换连接器。请求可能已送达时结束 Relay 重试并记录调用 ID。入口只有在收到实际执行器针对本次调用返回的明确未执行结果时，才能据此切换节点。Relay 生成的 `502/503` 只表示转发结果。Edge 客户端关闭自动重试和重定向。验收注入执行完成后回包中断，核对只有一次执行。 [现有 Gateway](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/tunnel/relay/src/gateway.rs#L290) · [HTTP 有界请求体](https://docs.rs/http-body-util/0.1.3/http_body_util/struct.Limited.html) · [HTTP 重试语义](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2)
+**Relay 到 Connector 首期使用现有 Noise 传输。** 主控只对计算目标授予 Noise Attachment。Relay 只在 Noise 上注册这类服务，也只把 Noise 地址交给 Gateway。当前 Relay 会在各启用的传输上注册同一个服务，WebSocket 的 TLS 配置为 `false`。计算切备只选择满足加密条件的其他 Relay 或已授权直连路径。 [Relay 服务注册](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/relay/src/rathole_mgr.rs#L101-L153) · [各传输配置](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/relay/src/rathole_mgr.rs#L259-L283)
+
+**授权和目标按隧道确定。** 每个内网执行节点有独立的 `tunnel_id`。主控沿现有 Connector 配置下发内部目标绑定，匹配固定目标标识，同机使用回环地址，跨机器使用授权的内网地址并验证 TLS。计算分支只接受精确绑定，匹配失败即拒绝，保留已有 CIDR 校验。Edge 清理访客提供的内部标头。Relay 校验网关密钥后，在选择连接器或读取请求体前，本地验证调用方身份及其带期限的授权，范围覆盖隧道、部署和目标。执行器再次校验调用授权。注册、下载和调用各自授权。内网执行器默认归独立信任组，携带敏感数据或密钥的函数须由部署者明确授权。 [网关鉴权顺序](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/relay/src/gateway.rs#L253-L289) · [现有目标规则生成](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/internal/apps/openflare/tunnel/protocol_connector.go#L224-L247) · [现有 Connector 路由匹配](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/flared/src/ingress.rs#L107-L135)
+
+**按能力和配置确认开放路径。** 主控只给支持计算转发约束的 Relay 和 Connector 授予计算 Attachment，只向获准 Edge 下发已验证且确认应用所需配置修订的路径。配置确认复用现有心跳。Connector 用 `AppliedRevision` 确认目标映射，Relay 增加按隧道确认已应用的转发策略修订。计算用途和策略随 Attachment 生效，缺少有效策略时计算路径不可用。旧 Relay 或 Connector 即使在线也不承接计算转发，已有普通隧道迁移时先撤销旧 Attachment 并确认旧连接已退出。执行器仍需另行取得部署就绪租约。 [现有心跳字段](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/internal/openflare/protocol/tunnel.go#L81-L103) · [Connector 配置确认](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/internal/openflare/protocol/tunnel.go#L164-L179)
+
+**每一跳执行限额和切备规则。** Relay 与 Connector 当前都先 `collect()` 请求体。两处都要在读取前预留并发缓冲额度，用现有 `http_body_util::Limited` 限制实际读取的字节，额度持有到缓冲释放。复用 `Bytes` 转发，避免额外复制整份请求体。大输入走授权产物引用。计算调用只接收有界 HTTP，拒绝 Upgrade。在确认尚未发出执行请求时可以切换路径。请求可能已送达后，只有执行器认证并针对这次尝试明确回复未接受，入口才可以切备。普通 `5xx`、转发断链和超时不能证明未执行。 [Relay 转发](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/relay/src/gateway.rs#L291-L316) · [Connector 转发](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/flared/src/ingress.rs#L340-L374) · [HTTP 有界请求体](https://docs.rs/http-body-util/0.1.3/http_body_util/struct.Limited.html) · [HTTP 重试语义](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2)
 
 ### 任意入口如何选择 Relay 和执行节点
 
-1. **建立候选路径。** 内网连接器沿用现有 `ha_relays` 的就近选择、故障域分散和先建后断，通常维持两个 Attachment。每个 Edge 从当下已接通该内网执行器的 Relay 中选候选。经授权的私网直连可以参与同一决策。位于同区或同机的 Relay 用于冷启动排序。公网动态内网 IP 变更由连接器重连处理。要求全网可调用的部署在激活前检查所有授权入口至少有一条可用路径，新增入口在完成探测后加入。
+1. **建立候选路径。** 内网连接器沿用现有 `ha_relays` 的就近选择、故障域分散和先建后断，通常维持两个 Attachment。每个 Edge 从满足计算转发条件且已接通该执行器的 Relay 中选候选。经授权的私网直连可以参与同一决策。位于同区或同机的 Relay 用于冷启动排序。公网动态内网 IP 变更由连接器重连处理。要求全网可调用的部署在激活前检查所有授权入口至少有一条可用路径，新增入口在完成探测后加入。
 2. **测量完整链路。** 从入口通过指定 Relay 请求执行器的轻量探测端点，记录到达同一 runner 的验证结果、首响应耗时、丢失、超时和往返稳定性。普通业务请求补充上下行有效吞吐、执行器排队和计算时间。仅对活跃候选做低频探测并复用现有预算，避免每个 Edge 持续全量探测所有内网节点。只测 Relay 自身健康只能用于初筛。
 3. **按预测完成时间路由。** 以固定部署和授权为硬条件，从有预算的路径中按 `链路基础耗时 + 请求传输 + 排队 + 计算 + 结果传输` 排序。交互时延门槛使用相同路径与请求大小档位的端到端实测分位数，各阶段数据用于定位瓶颈。样本少、过期或近期失败时降低置信度，在预算内探测或选择健康副本。内网上行主要影响结果返回，请求上传则受内网下行限制，分别计量。前台调用、探测和后台包下载使用独立限额。出现更好的路径时经过迟滞后切换，新调用使用新路径，已有调用留在原连接上。
-4. **在每次调用设期限。** 预留网络、排队和执行预算。预计超过交互期限时切到已授权的就绪副本。明确配置为内网节点独占的部署，在节点不可用时保持失败或进入其允许的异步队列。连接可用但执行未就绪或容量不足返回 `503`，已接受的调用超时返回 `504`。两条 Relay 可以容忍中继故障，内网断电、休眠和宽带掉线需另一个独立的执行节点承担。
+4. **在每次调用设期限。** 预留网络、排队和执行预算。发出请求前发现预计超时，可以选另一个已授权的就绪副本。内网节点独占的同步部署在节点不可用时返回 `503`，调用超时返回 `504`。异步队列由调用模式预先明确。两条 Relay 可以容忍中继故障，内网断电、休眠和宽带掉线需另一个独立的执行节点承担。
 
 实际时延目标由节点对而定。例如内网上行有效 `20 Mbit/s` 时，`10 MiB` 响应仅传输就约 `4.2 s`。短请求优先满足路由期限。大输入、长任务或大结果沿用 Asynq，入口提交业务调用 ID 和受限的输入引用，执行节点后台从可用源分块获取数据。任务和结果按业务调用 ID 关联，调度尝试可以有不同的任务 ID。外部写操作是否允许重试由函数的幂等语义决定。 [Asynq 投递保证](https://github.com/hibiken/asynq) · [现有网络质量设计](./network-quality-design.md) · [产物取件设计](./edge-artifact-cache-framework.md)
 
 ## 交付顺序与验收
 
-1. **先打通指定内网节点。** 用两台不同区域的公网 Edge 调用一台 NAT 后的执行器，核查请求经实际 Tunnel 到达内网，Server 仅处理控制流量。验证内网变更出口 IP、两个 Relay 切换、主控断连后的授权期限及明确提交边界。
+1. **先打通指定内网节点。** 用两台不同区域的公网 Edge 调用一台 NAT 后的执行器，核查请求经实际 Tunnel 到达内网，Server 仅处理控制流量。验证通告的 HTTPS 及 Noise Attachment 实际承载流量。演练中断 Noise、Relay 或 Connector 版本不兼容、策略未应用、目标不匹配和授权过期。并发发送大小未知的慢请求，核对两处转发的缓冲上限。执行成功后中断回包，核对只执行一次，再验证出口 IP 变化与 Relay 切换。
 2. **引入资源与部署表。** 以 Linux amd64 服务器和 ARM64 内网设备分别跑固定基准，记录测试耗时、得分和实际运行容量。验证固定配置不越界，活动快照和容量变化不会把重型任务投给弱 Edge。验证多个入口竞争同一节点时，本地并发和内存限额生效。
 3. **再完善选路与异步。** 对代表性的公网 Edge 测两条 Relay 的端到端延迟、有效双向吞吐、丢包和 p95/p99。用内网上行拥塞、休眠、中继断开及大请求测试切备和错误范围，确认提交后断链不造成重复执行。上线门槛以每种部署的实测运行时间和链路预算设定。
 
