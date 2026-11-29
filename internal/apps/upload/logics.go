@@ -98,7 +98,7 @@ func processMultipartUpload(ctx context.Context, input multipartUploadInput) (mo
 	if uploadType == "" {
 		uploadType = defaultUploadType
 	}
-	if uploadType == ReservedPagesDeploymentType {
+	if isReservedUploadType(uploadType) {
 		return model.Upload{}, conflictError(errReservedUploadTypeMsg)
 	}
 
@@ -237,6 +237,10 @@ func updateOwnedUpload(ctx context.Context, userID, uploadID uint64, req updateM
 		return model.Upload{}, forbiddenError(errForbidden)
 	}
 
+	if upload.Type == ReservedComputeDeploymentType {
+		return model.Upload{}, conflictError(errReservedUploadTypeMsg)
+	}
+
 	updates := make(map[string]any)
 	if req.FileName != "" {
 		updates["file_name"] = req.FileName
@@ -362,6 +366,9 @@ func resolveUniqueArchiveEntryName(fileName string, usedNames map[string]int) st
 }
 
 func authorizeUploadAccess(ctx context.Context, upload *model.Upload, resolveViewer func() *model.User) error {
+	if upload.Type == ReservedComputeDeploymentType {
+		return ErrReservedUploadType
+	}
 	if upload.AccessMode == 0 {
 		viewer := resolveViewer()
 		if viewer == nil {

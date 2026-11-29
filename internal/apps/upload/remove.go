@@ -37,7 +37,7 @@ func remove(ctx context.Context, userID, uploadID uint64, owned bool) (model.Upl
 		if owned && locked.UserID != userID {
 			return ErrIngestForbidden
 		}
-		if locked.Type == ReservedPagesDeploymentType {
+		if isReservedUploadType(locked.Type) {
 			return ErrReservedUploadType
 		}
 		if _, err := RemoveLockedTx(tx, &locked); err != nil {

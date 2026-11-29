@@ -1,0 +1,62 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: Apache-2.0
+
+package model
+
+import "time"
+
+// ComputeProject holds the release intent and the active deployment pointer.
+type ComputeProject struct {
+	ID                  uint      `json:"id" gorm:"primaryKey"`
+	Name                string    `json:"name"`
+	PendingDeploymentID *uint     `json:"pending_deployment_id"`
+	ActiveDeploymentID  *uint     `json:"active_deployment_id"`
+	IntentRevision      uint64    `json:"intent_revision"`
+	ReleaseSequence     uint64    `json:"release_sequence"`
+	CreatedAt           time.Time `json:"created_at"`
+	UpdatedAt           time.Time `json:"updated_at"`
+}
+
+// TableName returns the database table.
+func (ComputeProject) TableName() string { return "of_compute_projects" }
+
+// ComputeDeployment identifies an immutable package and its initial executor.
+type ComputeDeployment struct {
+	ID             uint      `json:"id" gorm:"primaryKey"`
+	ProjectID      uint      `json:"project_id"`
+	ExecutorNodeID uint      `json:"executor_node_id"`
+	UploadID       uint64    `json:"-"`
+	Runtime        string    `json:"runtime"`
+	PackageSHA256  string    `json:"package_sha256"`
+	PackageSize    int64     `json:"package_size"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+// TableName returns the database table.
+func (ComputeDeployment) TableName() string { return "of_compute_deployments" }
+
+// ComputePreparation tracks freshness independently of the immutable package.
+type ComputePreparation struct {
+	DeploymentID   uint       `json:"deployment_id" gorm:"primaryKey;autoIncrement:false"`
+	Revision       uint64     `json:"revision"`
+	Attempt        uint64     `json:"attempt"`
+	ReportSequence uint64     `json:"-"`
+	ReadyUntil     *time.Time `json:"ready_until"`
+}
+
+// TableName returns the database table.
+func (ComputePreparation) TableName() string { return "of_compute_preparations" }
+
+// ComputeAssignment describes a node's current prepare or active assignment.
+type ComputeAssignment struct {
+	ComputeDeployment
+	Revision uint64 `json:"revision"`
+	Attempt  uint64 `json:"attempt"`
+	Active   bool   `json:"active"`
+}
+
+// ComputeDeploymentView adds the last preparation state to the deployment history.
+type ComputeDeploymentView struct {
+	ComputeDeployment
+	ComputePreparation `json:"preparation" gorm:"embedded"`
+}

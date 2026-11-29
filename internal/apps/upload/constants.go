@@ -24,4 +24,10 @@ const (
 
 	// ReservedPagesDeploymentType is managed exclusively by the Pages domain.
 	ReservedPagesDeploymentType = "openflare_pages_deployment"
+	// ReservedComputeDeploymentType is managed by the compute deployment service.
+	ReservedComputeDeploymentType = "openflare_compute_deployment"
 )
+
+func isReservedUploadType(uploadType string) bool {
+	return uploadType == ReservedPagesDeploymentType || uploadType == ReservedComputeDeploymentType
+}
