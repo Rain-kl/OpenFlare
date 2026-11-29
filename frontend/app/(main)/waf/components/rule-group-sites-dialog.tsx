@@ -7,19 +7,13 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
 import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog';
+  ConfirmDialog,
+  EmptyStateWithBorder,
+  ErrorInline,
+  LoadingStateWithBorder,
+  SearchInput,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -30,7 +24,6 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
 import type { WAFRule } from '@/lib/services/openflare';
 import {
   ruleGroupSitesQueryKey,
@@ -156,12 +149,13 @@ function RuleGroupSites({ group }: { group: WAFRule }) {
   return (
     <>
       {sites.length > 0 && (
-        <Input
+        <SearchInput
           type='search'
           aria-label={t('search')}
           placeholder={t('search')}
           value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          onValueChange={setSearch}
+          containerClassName='w-full sm:w-full'
         />
       )}
       {visible.length > 0 ? (
@@ -240,48 +234,34 @@ function RuleGroupSites({ group }: { group: WAFRule }) {
           <span className='text-sm text-muted-foreground' role='status'>
             {t('selected', { count: selectedIDs.length })}
           </span>
-          <AlertDialog
+          <Button
+            type='button'
+            variant='destructive'
+            size='sm'
+            disabled={selectedIDs.length === 0}
+            onClick={() => setConfirmIDs(selectedIDs)}
+          >
+            <Unlink data-icon='inline-start' />
+            {t('removeSelected')}
+          </Button>
+          <ConfirmDialog
             open={confirmIDs !== null}
             onOpenChange={(open) => {
               if (!removal.isPending) setConfirmIDs(open ? selectedIDs : null);
             }}
-          >
-            <AlertDialogTrigger asChild>
-              <Button
-                type='button'
-                variant='destructive'
-                size='sm'
-                disabled={selectedIDs.length === 0}
-              >
-                <Unlink data-icon='inline-start' />
-                {t('removeSelected')}
-              </Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>{t('confirmTitle')}</AlertDialogTitle>
-                <AlertDialogDescription>
-                  {t('confirmDescription', {
-                    name: group.name,
-                    count: confirmIDs?.length ?? 0,
-                  })}
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel disabled={removal.isPending}>
-                  {tc('cancel')}
-                </AlertDialogCancel>
-                <Button
-                  type='button'
-                  variant='destructive'
-                  disabled={removal.isPending || !confirmIDs?.length}
-                  onClick={() => confirmIDs && removal.mutate(confirmIDs)}
-                >
-                  {t(removal.isPending ? 'removing' : 'removeSelected')}
-                </Button>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+            title={t('confirmTitle')}
+            description={t('confirmDescription', {
+              name: group.name,
+              count: confirmIDs?.length ?? 0,
+            })}
+            confirmLabel={t(removal.isPending ? 'removing' : 'removeSelected')}
+            cancelLabel={tc('cancel')}
+            loading={removal.isPending}
+            disabled={!confirmIDs?.length}
+            onConfirm={() => {
+              if (confirmIDs?.length) removal.mutate(confirmIDs);
+            }}
+          />
         </div>
       )}
     </>

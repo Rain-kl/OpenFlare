@@ -3,16 +3,7 @@
 import { useTranslations } from 'next-intl';
 import { useEffect, useRef, useState } from 'react';
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { ConfirmDialog } from '@/components/common';
 
 import { getHistoryTransition } from './editor-behavior';
 
@@ -175,24 +166,17 @@ export function UnsavedChanges({ dirty }: { dirty: boolean }) {
   };
 
   return (
-    <AlertDialog
+    <ConfirmDialog
       open={Boolean(pendingLeave)}
       onOpenChange={(open) => {
         if (!open) setPendingLeave(null);
       }}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{t('leaveTitle')}</AlertDialogTitle>
-          <AlertDialogDescription>{t('leaveDesc')}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>{tCommon('cancel')}</AlertDialogCancel>
-          <AlertDialogAction onClick={handleConfirmLeave}>
-            {t('leaveConfirm')}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+      title={t('leaveTitle')}
+      description={t('leaveDesc')}
+      confirmLabel={t('leaveConfirm')}
+      cancelLabel={tCommon('cancel')}
+      tone='default'
+      onConfirm={handleConfirmLeave}
+    />
   );
 }

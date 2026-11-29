@@ -7,15 +7,13 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+  ConfirmDialog,
+  EmptyStateWithBorder,
+  ErrorInline,
+  LoadingStateWithBorder,
+  PageContainer,
+  PageHeader,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -24,9 +22,6 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
 import type {
   WAFIPGroup,
   WAFIPGroupAutoTestResult,
@@ -216,15 +211,11 @@ export default function WafIPGroupsPage() {
   const viewGroup = viewGroupQuery.data ?? viewingGroup;
 
   return (
-    <div className='py-6 px-1 space-y-6'>
-      <div className='flex items-center justify-between gap-3'>
-        <div className='flex items-center gap-2'>
-          <Network className='size-5 text-primary' />
-          <h1 className='text-2xl font-semibold tracking-tight'>
-            {t('title')}
-          </h1>
-        </div>
-        <div className='flex items-center gap-2'>
+    <PageContainer>
+      <PageHeader
+        icon={Network}
+        title={t('title')}
+        actions={
           <Button
             variant='secondary'
             size='sm'
@@ -234,8 +225,8 @@ export default function WafIPGroupsPage() {
             <Plus className='size-3.5 mr-1' />
             {t('create')}
           </Button>
-        </div>
-      </div>
+        }
+      />
 
       <Card className='border-dashed shadow-none'>
         <CardHeader className='pb-3'>
@@ -326,33 +317,20 @@ export default function WafIPGroupsPage() {
         onRemoveIp={handleRemoveIp}
       />
 
-      <AlertDialog
+      <ConfirmDialog
         open={Boolean(deleteTarget)}
         onOpenChange={(open) => !open && setDeleteTarget(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('deleteTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('deleteDesc', { name: deleteTarget?.name ?? '' })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleteMutation.isPending}>
-              {tCommon('cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              className='bg-destructive text-white hover:bg-destructive/90'
-              disabled={deleteMutation.isPending}
-              onClick={() =>
-                deleteTarget && deleteMutation.mutate(deleteTarget.id)
-              }
-            >
-              {deleteMutation.isPending ? t('deleting') : t('confirmDelete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
+        title={t('deleteTitle')}
+        description={t('deleteDesc', { name: deleteTarget?.name ?? '' })}
+        confirmLabel={
+          deleteMutation.isPending ? t('deleting') : t('confirmDelete')
+        }
+        cancelLabel={tCommon('cancel')}
+        loading={deleteMutation.isPending}
+        onConfirm={() => {
+          if (deleteTarget) deleteMutation.mutate(deleteTarget.id);
+        }}
+      />
+    </PageContainer>
   );
 }

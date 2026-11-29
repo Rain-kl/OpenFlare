@@ -6,13 +6,14 @@ import { useFormatter, useTranslations } from 'next-intl';
 import Link from 'next/link';
 
 import {
+  EmptyState,
+  ErrorInline,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
-
-import { EmptyState } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingState } from '@/components/layout/loading';
+  LoadingState,
+  PageContainer,
+  PageHeader,
+} from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -42,29 +43,27 @@ export default function AttackProtectionPage() {
   });
 
   return (
-    <div className='flex w-full flex-col gap-5 px-1 py-6'>
-      <div className='flex flex-wrap items-center justify-between gap-2'>
-        <div className='flex items-center gap-2'>
-          <Shield className='size-5 text-primary' />
-          <h1 className='text-2xl font-semibold tracking-tight'>
-            {t('title')}
-          </h1>
-        </div>
-        <div className='flex flex-wrap gap-2'>
-          <AttackRuleCatalog>
-            <Button variant='outline'>
-              <List data-icon='inline-start' />
-              {t('catalog.title')}
+    <PageContainer className='gap-5'>
+      <PageHeader
+        icon={Shield}
+        title={t('title')}
+        actions={
+          <>
+            <AttackRuleCatalog>
+              <Button variant='outline'>
+                <List data-icon='inline-start' />
+                {t('catalog.title')}
+              </Button>
+            </AttackRuleCatalog>
+            <Button asChild>
+              <Link href='/attack-protection/editor'>
+                <Plus data-icon='inline-start' />
+                {t('create')}
+              </Link>
             </Button>
-          </AttackRuleCatalog>
-          <Button asChild>
-            <Link href='/attack-protection/editor'>
-              <Plus data-icon='inline-start' />
-              {t('create')}
-            </Link>
-          </Button>
-        </div>
-      </div>
+          </>
+        }
+      />
       <Card className='py-1'>
         <CardContent className='px-0'>
           {groups.isPending && <LoadingState />}
@@ -154,6 +153,6 @@ export default function AttackProtectionPage() {
         </CardContent>
       </Card>
       <RequestWhitelist />
-    </div>
+    </PageContainer>
   );
 }
