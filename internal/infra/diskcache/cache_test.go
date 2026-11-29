@@ -5,7 +5,6 @@ package diskcache
 
 import (
 	"context"
-	"os"
 	"testing"
 
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
@@ -18,11 +17,7 @@ func TestDiskCacheReloadConfig(t *testing.T) {
 	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
 	defer cleanup()
 
-	testDir := "uploads/test_diskcache_reload"
-	defer func() { _ = os.RemoveAll(testDir) }()
-	_ = os.RemoveAll(testDir)
-
-	c := New(testDir)
+	c := New(t.TempDir())
 	defer func() { _ = c.Clear() }()
 
 	// Update DB config values

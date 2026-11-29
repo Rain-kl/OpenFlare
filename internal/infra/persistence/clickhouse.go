@@ -45,7 +45,7 @@ func init() {
 		log.Fatalf("[ClickHouse] database name is required (expected: openflare)\n")
 	}
 
-	opts := buildClickHouseOptions()
+	opts := NewClickHouseOptions(true)
 
 	var err error
 	ChConn, err = clickhouse.Open(opts)
@@ -60,10 +60,20 @@ func init() {
 	log.Println("[ClickHouse] connection established successfully")
 }
 
-// buildClickHouseOptions builds the runtime native client options (queries + batch inserts).
-// Migrator uses a separate clickhouse.OpenDB path without async_insert settings.
-func buildClickHouseOptions() *clickhouse.Options {
+// NewClickHouseOptions builds native ClickHouse client options from configuration.
+// Pass asyncInsert=true for batch insert writers and false for synchronous DDL/migrations.
+func NewClickHouseOptions(asyncInsert bool) *clickhouse.Options {
 	cfg := config.Config.ClickHouse
+
+	settings := clickhouse.Settings{
+		"max_execution_time": clickhouseMaxExecTime,
+	}
+	if asyncInsert {
+		settings["async_insert"] = 1
+		settings["wait_for_async_insert"] = 1
+		settings["async_insert_max_data_size"] = clickhouseAsyncInsertMaxDataSize
+		settings["async_insert_busy_timeout_ms"] = clickhouseAsyncInsertBusyTimeoutMs
+	}
 
 	return &clickhouse.Options{
 		Addr: cfg.Hosts,
@@ -72,13 +82,7 @@ func buildClickHouseOptions() *clickhouse.Options {
 			Username: cfg.Username,
 			Password: cfg.Password,
 		},
-		Settings: clickhouse.Settings{
-			"max_execution_time":           clickhouseMaxExecTime,
-			"async_insert":                 1,
-			"wait_for_async_insert":        1,
-			"async_insert_max_data_size":   clickhouseAsyncInsertMaxDataSize,
-			"async_insert_busy_timeout_ms": clickhouseAsyncInsertBusyTimeoutMs,
-		},
+		Settings: settings,
 		Compression: &clickhouse.Compression{
 			Method: clickhouse.CompressionLZ4,
 		},

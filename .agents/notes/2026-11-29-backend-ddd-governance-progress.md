@@ -150,6 +150,37 @@
 
 涉及路径：`internal/infra/persistence`（含 `idgen`、`migrator`）、`internal/infra/diskcache`、`internal/infra/objectstore`
 
+### 发现的问题
+
+1. **架构分层越界与重复持久化 (`internal/infra/objectstore/config.go`、`storage.go`)**
+   - `objectstore/config.go` 直接导入 `gorm.io/gorm` 并通过 `db.DB(ctx).Transaction` 编写 `model.SystemConfig` 读写/upsert SQL，绕过 `repository` 并重复 `repository.SaveOrUpdateSystemConfig` 职责。
+   - `LoadConfig` 与 `Active` 重复实现 5 秒缓存校验与 JSON 反序列化。
+2. **测试规范违背与覆盖缺口 (`internal/infra/diskcache`、`internal/infra/objectstore`、`internal/infra/persistence/redis_test.go`)**
+   - `internal/infra/diskcache/cache_test.go` 硬编码相对路径 `"uploads/test_diskcache_reload"`，违反 `t.TempDir()` 规范。
+   - `internal/infra/objectstore/storage_test.go` 硬编码 `"/tmp/wavelet-test"` 且用固定 `time.Sleep(100ms)` 同步 Pub/Sub 订阅失效。
+   - `internal/infra/persistence/redis_test.go` 未测试 `PrefixedKey`、`HSetJSON`、`HGetJSON`、`HDel`、`SetJSON`、`GetJSON` 等实际数据访问 helper。
+3. **重复配置构建与过程式 `log.Fatalf` 耦合 (`internal/infra/persistence`、`migrator`)**
+   - `migrator/clickhouse.go` 与 `persistence/clickhouse.go` 重复构建几乎相同的 `*clickhouse.Options`；`migrator/clickhouse.go` 在 5 处错误分支手动重复调用 `closeClickHouseDB(sqlDB)` 并直接 `log.Fatalf`。
+   - `migrator/migrator.go` 散落 7 处 `log.Fatalf` 与重复的 `dbType()` 调用，主迁移流程难以作为纯返回错误函数独立复用与测试。
+   - `persistence/postgres.go` 在 `initSQLite` 与 `initPostgres` 间重复构造 `*gorm.Config`；`postgres_logger.go` 存在重复的 `info`/`debug` switch 分支与毫秒换算表达式。
+
+### 修复与治理措施
+
+1. **修复 `objectstore` 越权持久化与重复缓存逻辑 (`internal/repository/system_config_admin.go`、`internal/infra/objectstore`)**
+   - 在 `repository` 补充 `SaveOrUpdateSystemConfigWithDescription`，`objectstore/config.go` 通过 `repository` 保存存储配置，移除对 `db.DB(ctx)` 的直接事务读写及重复的 `upsertSystemConfig`。
+   - 抽取 `parseConfigJSON` 与 `cachedConfigJSON` 共享 `LoadConfig` 和 `Active` 的 5 秒缓存校验与反序列化逻辑。
+2. **清除硬编码测试目录与固定 Sleep (`internal/infra/diskcache`、`internal/infra/objectstore`)**
+   - 将 `internal/infra/diskcache/cache_test.go` 与 `internal/infra/objectstore/storage_test.go` 的测试路径统一替换为 `t.TempDir()`，并将 `TestStorageCachePubSub` 中的固定 `time.Sleep(100ms)` 改为有界轮询验证。
+3. **收敛 ClickHouse 客户端构建与迁移错误处理 (`internal/infra/persistence`、`migrator`)**
+   - 在 `persistence/clickhouse.go` 导出 `NewClickHouseOptions(asyncInsert bool)`，消除 `migrator/clickhouse.go` 中的重复客户端配置组装；抽取 `runClickHouseMigrations` 并使用 `defer closeClickHouseDB(sqlDB)` 统一释放连接。
+   - 在 `migrator/migrator.go` 抽取返回 `(Report, error)` 的 `runRelationalMigrations`，减少过程式 `log.Fatalf` 耦合。
+   - 在 `persistence/postgres.go` 抽取 `newGORMConfig`，在 `postgres_logger.go` 合并 `"info", "debug"` 分支并抽取 `elapsedMillis`；在 `persistence/redis_test.go` 补充 `miniredis` 对 `PrefixedKey`、`SetJSON`/`GetJSON` 及 `HSetJSON`/`HGetJSON`/`HDel` 的单元测试。
+
+### 验证结果
+
+- `go test ./internal/infra/persistence/... ./internal/infra/diskcache/... ./internal/infra/objectstore/... ./internal/repository/... ./internal/apps/upload/...` 全部通过。
+- `golangci-lint run ./internal/infra/persistence/... ./internal/infra/diskcache/... ./internal/infra/objectstore/... ./internal/repository/...` 0 issues；`tools/lint/update_go_license.sh --check` 通过。
+
 ## M05 日志存储与分析批写 (`logstore-analytics`)
 
 涉及路径：`internal/repository/logstore`、`internal/infra/persistence/batchwriter`、`internal/model/analytics`、`internal/apps/openflare/logwriter`
