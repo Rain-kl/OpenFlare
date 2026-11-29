@@ -3,6 +3,8 @@
 
 package tunnel
 
+import "net/http"
+
 const (
 	errPoolNotFound               = "tunnel relay pool not found"
 	errPoolKeyRequired            = "pool_key is required"
@@ -46,4 +48,36 @@ const (
 	errTunnelServicePortConflict  = "listen_port must be between 1 and 65535"
 	errInvalidUpdateChannel       = "update channel must be stable or preview"
 	errInvalidJSONPayload         = "invalid JSON field"
+	errTunnelOperationFailed      = "tunnel operation failed"
 )
+
+// logicError carries an explicit HTTP status for handler mapping.
+type logicError struct {
+	status int
+	msg    string
+}
+
+func (e *logicError) Error() string { return e.msg }
+
+func newValidationError(msg string) error {
+	return &logicError{status: http.StatusBadRequest, msg: msg}
+}
+
+func newNotFoundError(msg string) error {
+	return &logicError{status: http.StatusNotFound, msg: msg}
+}
+
+func newConflictError(msg string) error {
+	return &logicError{status: http.StatusConflict, msg: msg}
+}
+
+// quarantineError marks a quarantined relay, tunnel, or connector.
+type quarantineError struct {
+	msg string
+}
+
+func (e *quarantineError) Error() string { return e.msg }
+
+func newQuarantineError(msg string) error {
+	return &quarantineError{msg: msg}
+}

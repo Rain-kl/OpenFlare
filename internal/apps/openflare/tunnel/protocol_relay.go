@@ -17,20 +17,24 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
+	"gorm.io/gorm"
 )
 
 // AuthenticateRelayToken verifies an openflare-relay access token.
 func AuthenticateRelayToken(ctx context.Context, rawToken string) (*model.TunnelRelay, error) {
 	token := ExtractRawToken(rawToken, bootstrapKindRelay)
 	if token == "" {
-		return nil, errors.New(errRelayTokenInvalid)
+		return nil, newValidationError(errRelayTokenInvalid)
 	}
 	relay, err := repository.GetTunnelRelayByAccessToken(ctx, token)
 	if err != nil {
-		return nil, errors.New(errRelayTokenInvalid)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, newValidationError(errRelayTokenInvalid)
+		}
+		return nil, err
 	}
 	if !constantTimeTokenEqual(relay.AccessToken, token) {
-		return nil, errors.New(errRelayTokenInvalid)
+		return nil, newValidationError(errRelayTokenInvalid)
 	}
 	return relay, nil
 }
@@ -39,14 +43,20 @@ func AuthenticateRelayToken(ctx context.Context, rawToken string) (*model.Tunnel
 func ValidateRelayDiscoveryToken(ctx context.Context, rawToken string) (string, error) {
 	token := ExtractRawToken(rawToken, bootstrapKindRelay)
 	if token == "" {
-		return "", errors.New(errRelayDiscoveryTokenInvalid)
+		return "", newValidationError(errRelayDiscoveryTokenInvalid)
 	}
 	sc, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyRelayDiscoveryToken)
-	if err != nil || strings.TrimSpace(sc.Value) == "" {
-		return "", errors.New(errRelayDiscoveryTokenInvalid)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", newValidationError(errRelayDiscoveryTokenInvalid)
+		}
+		return "", err
+	}
+	if strings.TrimSpace(sc.Value) == "" {
+		return "", newValidationError(errRelayDiscoveryTokenInvalid)
 	}
 	if !constantTimeTokenEqual(strings.TrimSpace(sc.Value), token) {
-		return "", errors.New(errRelayDiscoveryTokenInvalid)
+		return "", newValidationError(errRelayDiscoveryTokenInvalid)
 	}
 	return token, nil
 }
@@ -65,7 +75,7 @@ func RegisterRelay(ctx context.Context, authRelay *model.TunnelRelay, req protoc
 		return nil, err
 	}
 	if persisted.IsQuarantined() {
-		return nil, errors.New(errRelayQuarantined)
+		return nil, newQuarantineError(errRelayQuarantined)
 	}
 	websocket.NotifyTunnelPoolsChanged(ctx)
 	return relayRegisterResponseFromModel(persisted), nil
@@ -73,7 +83,7 @@ func RegisterRelay(ctx context.Context, authRelay *model.TunnelRelay, req protoc
 
 func reregisterExistingRelay(ctx context.Context, authRelay *model.TunnelRelay, req protocol.RelayRegisterRequest) (*protocol.RelayRegisterResponse, error) {
 	if authRelay.IsQuarantined() {
-		return nil, errors.New(errRelayQuarantined)
+		return nil, newQuarantineError(errRelayQuarantined)
 	}
 	if req.NoisePublicKey == "" && authRelay.NoisePrivateKey == "" {
 		priv, pub, err := GenerateNoiseKeypair()
@@ -92,14 +102,14 @@ func reregisterExistingRelay(ctx context.Context, authRelay *model.TunnelRelay, 
 func buildDiscoveryRelayCandidate(ctx context.Context, req protocol.RelayRegisterRequest, clientIP string) (*model.TunnelRelay, error) {
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
-		return nil, errors.New(errRelayNameRequired)
+		return nil, newValidationError(errRelayNameRequired)
 	}
 	publicAddr := strings.TrimSpace(req.PublicAddr)
 	if publicAddr == "" {
 		publicAddr = strings.TrimSpace(clientIP)
 	}
 	if publicAddr == "" {
-		return nil, errors.New(errRelayPublicAddrRequired)
+		return nil, newValidationError(errRelayPublicAddrRequired)
 	}
 	poolID, err := resolvePoolIDForMutation(ctx, 0, req.PoolKey)
 	if err != nil {
@@ -206,10 +216,10 @@ func relayRegisterResponseFromModel(relay *model.TunnelRelay) *protocol.RelayReg
 // HeartbeatRelay records relay metrics & verified Rathole sessions and refreshes attachment leases.
 func HeartbeatRelay(ctx context.Context, relay *model.TunnelRelay, payload protocol.RelayHeartbeatPayload, clientIP string) (*protocol.RelayHeartbeatResponse, error) {
 	if relay == nil {
-		return nil, errors.New(errRelayNotFound)
+		return nil, newNotFoundError(errRelayNotFound)
 	}
 	if relay.IsQuarantined() {
-		return nil, errors.New(errRelayQuarantined)
+		return nil, newQuarantineError(errRelayQuarantined)
 	}
 	now := time.Now().UTC()
 	hbMs := resolveTunnelHeartbeatMS(ctx)
@@ -341,10 +351,10 @@ func collectVerifiedAttachmentProofs(items []protocol.RelayVerifiedAttachment) [
 // GetRelayRuntimeConfig compiles the authoritative Rathole server + HTTP gateway spec for a relay PoP.
 func GetRelayRuntimeConfig(ctx context.Context, relay *model.TunnelRelay) (*protocol.RelayRuntimeConfigResponse, error) {
 	if relay == nil {
-		return nil, errors.New(errRelayNotFound)
+		return nil, newNotFoundError(errRelayNotFound)
 	}
 	if relay.IsQuarantined() {
-		return nil, errors.New(errRelayQuarantined)
+		return nil, newQuarantineError(errRelayQuarantined)
 	}
 	now := time.Now().UTC()
 	attachments, err := repository.ListRelayAuthorizedAttachments(ctx, relay.ID, now)
