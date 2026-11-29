@@ -1,0 +1,164 @@
+# OpenFlare Go 主控后端代码结构与 DDD 治理进度文档
+
+范围：仅覆盖 OpenFlare Go 主控后端（`cmd/server`、`internal/`、`pkg/`、`tests/integration/`），不包含 `edge/`、`dns/`、`tunnel/`、`frontend/`、`cmd/openflare/` 与 `shared/probe/`。
+
+## 目录
+
+1. [M01 启动装配与配置 (`platform-bootstrap-config`)](#m01-启动装配与配置-platform-bootstrap-config)
+2. [M02 路由与 HTTP 边界 (`router-http-boundary`)](#m02-路由与-http-边界-router-http-boundary)
+3. [M03 公共基础设施包 (`pkg-shared-libraries`)](#m03-公共基础设施包-pkg-shared-libraries)
+4. [M04 主库持久化、存储与迁移 (`infra-persistence-storage`)](#m04-主库持久化存储与迁移-infra-persistence-storage)
+5. [M05 日志存储与分析批写 (`logstore-analytics`)](#m05-日志存储与分析批写-logstore-analytics)
+6. [M06 异步任务调度与域事件 (`async-task-and-events`)](#m06-异步任务调度与域事件-async-task-and-events)
+7. [M07 身份认证、验证码与认证源 (`auth-and-oauth`)](#m07-身份认证验证码与认证源-auth-and-oauth)
+8. [M08 用户与令牌管理 (`user-and-access-token`)](#m08-用户与令牌管理-user-and-access-token)
+9. [M09 自动化契约与 MCP/OAuth 授权 (`automation-and-mcp`)](#m09-自动化契约与-mcpoauth-授权-automation-and-mcp)
+10. [M10 系统配置与模板管理 (`system-config-and-template`)](#m10-系统配置与模板管理-system-config-and-template)
+11. [M11 运维诊断、更新与系统监控 (`admin-ops-and-updater`)](#m11-运维诊断更新与系统监控-admin-ops-and-updater)
+12. [M12 通知推送引擎 (`push-notification`)](#m12-通知推送引擎-push-notification)
+13. [M13 文件上传与资源统计 (`upload-and-assets`)](#m13-文件上传与资源统计-upload-and-assets)
+14. [M14 站点、路由、源站与边缘配置编译 (`zone-routing-and-edgeconfig`)](#m14-站点路由源站与边缘配置编译-zone-routing-and-edgeconfig)
+15. [M15 TLS 证书与 ACME 签发 (`tls-and-acme`)](#m15-tls-证书与-acme-签发-tls-and-acme)
+16. [M16 WAF 规则编排与攻击防护 (`waf-and-security`)](#m16-waf-规则编排与攻击防护-waf-and-security)
+17. [M17 多云 DNS 账号与故障切换指向 (`dns-account-and-cloudflare`)](#m17-多云-dns-账号与故障切换指向-dns-account-and-cloudflare)
+18. [M18 SmartDNS 与网络质量探测 (`smartdns-and-network-quality`)](#m18-smartdns-与网络质量探测-smartdns-and-network-quality)
+19. [M19 边缘节点、Agent 协议与实时运维 (`node-agent-and-realtime`)](#m19-边缘节点agent-协议与实时运维-node-agent-and-realtime)
+20. [M20 内网穿透隧道与中继管理 (`tunnel-control`)](#m20-内网穿透隧道与中继管理-tunnel-control)
+21. [M21 Pages 静态托管与发布归档 (`pages-hosting`)](#m21-pages-静态托管与发布归档-pages-hosting)
+22. [M22 可观测性、看板统计、UptimeKuma 与 GeoIP (`observability-dashboard-kuma`)](#m22-可观测性看板统计uptimekuma-与-geoip-observability-dashboard-kuma)
+23. [M23 集成测试基建与跨模块契约校验 (`integration-test-suite`)](#m23-集成测试基建与跨模块契约校验-integration-test-suite)
+
+---
+
+## M01 启动装配与配置 (`platform-bootstrap-config`)
+
+涉及路径：`cmd/server`、`internal/platform/bootstrap`、`internal/platform/lifecycle`、`internal/platform/buildinfo`、`internal/infra/config`
+
+### 发现的问题
+
+1. **霰弹式修改与变更耦合 (`internal/platform/bootstrap`)**
+   - `bootstrap/tasks.go` 集中枚举并导入 10 个业务包的 18 组任务常量、Handler 结构体与 Meta 结构体（`RegisterHandler` + `RegisterTaskMeta` 成对调用），任何业务域增改异步任务都要跨模块修改 `bootstrap`。
+   - `bootstrap.go` 作为全局装配层直接依赖 21+ 个具体业务包，且内部混杂 4 类职责：缓存预热注册表、任务装配、域事件/回调接线、日志主库校验与初始化。
+2. **偶然复杂性与死代码 (`internal/platform/bootstrap/bootstrap.go`)**
+   - `CacheRegistry`、`RegisterCache`、`PreheatAllCaches`、`cacheRegistries` 与 `refreshLocks` 全库无外部调用，仅为单一 `repository.ConfigCacheType` 服务；`PreheatAllCaches` 永远返回 `nil` 却在外层做无效错误判断。
+3. **架构腐化与全局状态 (`cmd/server/cli`)**
+   - `reset_passwd.go` 作为 CLI 入口直接引入 `gorm.io/gorm`、`internal/infra/persistence`、`internal/model` 与 `internal/apps/oauth`，在命令层编写数据库事务、查询删除 `AccessToken` 并失效缓存；使用全局可变 flag 变量与 `log.Fatalf`，难以独立测试。
+   - `root.go` 在 `rootCmd.PreRun` 与 `init()` 中重复绑定迁移钩子，并维护包级全局可变状态 `latestMigrationState`。
+   - `all.go` 启动 `worker` / `scheduler` 失败仅打印日志而不返回错误或协同退出；`api`/`worker`/`scheduler`/`all` 存在重复的引导模板。
+4. **全局隐式副作用与配置加载耦合 (`internal/infra/config`)**
+   - `config.go` 在 `init()` 中执行文件系统搜索、环境变量读取、`flag.Lookup("test.v")`/`os.Args` 测试态探测、`log.Fatalf` 及全量配置 JSON 日志输出，导致任何包测试导入都会触发隐式 IO 与控制台输出。
+   - `applyDefaults` 被重复调用两次，`applyClickHouseDefaults` 内混入 `isTest()` 逻辑；`configModel` 及其子结构体未导出，难以以纯函数方式构造与验证配置加载。
+5. **脆弱/无效测试 (`bootstrap_test.go`、`reset_passwd_test.go`)**
+   - `bootstrap_test.go` 在测试内调用 `dbConn.AutoMigrate(&model.PushEvent{})`，并硬编码断言英文展示文本 `adminLogin.Name != "Administrator login"`。
+   - `reset_passwd_test.go` 通过篡改全局 `resetPasswdCmd.PreRun`、`usernameFlag`、劫持 `os.Stdin`/`os.Stdout` 测试，并依赖成功文案字符串匹配。
+
+### 修复与治理措施
+
+1. **收敛跨模块任务注册与运行期装配 (`internal/infra/task`、`internal/platform/bootstrap`)**
+   - 在 `internal/infra/task/meta.go` 新增 `Definition` 与 `RegisterAll`，为 10 个包含异步任务的业务域补充显式 `RegisterTasks()` 入口（`upload`、`user`、`admin/push`、`openflare/tasks`、`cloudflare`、`dnsaccount`、`pages`、`tls`、`netintel`、`netquality`）。
+   - `internal/platform/bootstrap/tasks.go` 改为调用各模块 `RegisterTasks()`，消除 `bootstrap` 对具体任务常量、Handler 与 Meta 结构的霰弹式依赖。
+   - 拆分 `bootstrap.go` 为 `bootstrap.go`（装配入口）、`logdb.go`（日志主库一致性校验与 `logstore` 装配）、`runtime.go`（配置缓存预热与子系统启动），并删除未被任何外部模块调用的 `CacheRegistry` / `RegisterCache` / `PreheatAllCaches` / `refreshLocks` 冗余抽象。
+2. **清除 CLI 入口层越界逻辑 (`cmd/server/cli`、`internal/apps/user`、`internal/repository`)**
+   - 在 `internal/repository/user.go` 新增事务化 `UpdateUserPasswordAndRevokeTokens`，在 `internal/apps/user/logics.go` 抽取共享 helper 与公开用例 `ResetPasswordByUsername`，复用密码修改与 AccessToken 吊销/缓存失效流程。
+   - 将 `cmd/server/cli/reset_passwd.go` 重构为基于 `newResetPasswdCommand()` 工厂和 `RunE` 的纯 CLI 适配层，移除对 `gorm`、`persistence`、`model`、`repository` 与 `oauth` 的直接依赖及全局可变 flag。
+   - 在 `cmd/server/cli/root.go`、`all.go`、`api.go`、`worker.go`、`scheduler.go` 抽出 `runAllMigrations`、`prepareServiceRuntime`、`runSingleService` 共享启动流程，去除重复 `PreRun` 绑定与全局 `latestMigrationState`，并让 `all.go` 在 `worker` / `scheduler` 启动失败时明确报错退出。
+3. **解耦配置加载的隐式全局副作用 (`internal/infra/config`)**
+   - 导出 `Model` 与子配置结构体，新增纯函数式 `Load(LoadOptions)` 与独立 `viper.New()` 实例，合并重复的 `applyDefaults` 调用，将测试模式隔离收敛至 `applyTestModeOverrides` 与纯函数 `redactConfig`；测试态不再向控制台输出全量配置 JSON。
+4. **测试治理**
+   - 重写 `internal/infra/config/config_test.go`（YAML 加载、环境变量覆盖、TestMode 隔离、解析失败、`redactConfig` 脱敏不修改原对象）。
+   - 重写 `cmd/server/cli/reset_passwd_test.go`（使用 `cmd.SetIn`/`SetOut` 隔离测试，移除全局 flag 与 stdout 劫持，补充空用户名与未知用户错误用例）。
+   - 新增 `internal/platform/lifecycle/lifecycle_test.go` 验证优雅停机钩子执行与上下文超时控制；移除 `bootstrap_test.go` 对英文 UI 展示名称的硬编码断言。
+
+### 验证结果
+
+- `go test ./cmd/server/cli/... ./internal/platform/... ./internal/infra/config/... ./internal/infra/task/... ./internal/apps/user/... ./internal/repository/...` 全部通过。
+- `golangci-lint run ./cmd/server/... ./internal/platform/... ./internal/infra/config/... ./internal/apps/user/... ./internal/infra/task/...` 0 issues。
+- `go build -o /dev/null ./cmd/server` 与 `tools/lint/update_go_license.sh --check` 通过。
+
+## M02 路由与 HTTP 边界 (`router-http-boundary`)
+
+涉及路径：`internal/router`、`internal/router/root`、`internal/router/v1`、`internal/shared/httpx`、`internal/shared/response`
+
+## M03 公共基础设施包 (`pkg-shared-libraries`)
+
+涉及路径：`pkg/cache`、`pkg/cap`、`pkg/geoip`、`pkg/httppool`、`pkg/i18n`、`pkg/logger`、`pkg/mail`、`pkg/netintel`、`pkg/push`、`pkg/trace`、`pkg/util`
+
+## M04 主库持久化、存储与迁移 (`infra-persistence-storage`)
+
+涉及路径：`internal/infra/persistence`（含 `idgen`、`migrator`）、`internal/infra/diskcache`、`internal/infra/objectstore`
+
+## M05 日志存储与分析批写 (`logstore-analytics`)
+
+涉及路径：`internal/repository/logstore`、`internal/infra/persistence/batchwriter`、`internal/model/analytics`、`internal/apps/openflare/logwriter`
+
+## M06 异步任务调度与域事件 (`async-task-and-events`)
+
+涉及路径：`internal/infra/task`（含 `scheduler`、`worker`）、`internal/apps/admin/task`、`internal/apps/openflare/tasks`、`internal/listener`
+
+## M07 身份认证、验证码与认证源 (`auth-and-oauth`)
+
+涉及路径：`internal/apps/oauth`、`internal/apps/cap`、`internal/apps/admin/auth_source`
+
+## M08 用户与令牌管理 (`user-and-access-token`)
+
+涉及路径：`internal/apps/user`、`internal/apps/admin/user`
+
+## M09 自动化契约与 MCP/OAuth 授权 (`automation-and-mcp`)
+
+涉及路径：`internal/apps/openflare/automation`、`internal/automationcontract`
+
+## M10 系统配置与模板管理 (`system-config-and-template`)
+
+涉及路径：`internal/apps/admin/system_config`、`internal/apps/config`、`internal/apps/admin/template`
+
+## M11 运维诊断、更新与系统监控 (`admin-ops-and-updater`)
+
+涉及路径：`internal/apps/admin/db_manage`、`internal/apps/admin/cache`、`internal/apps/admin/logs`、`internal/apps/admin/status`、`internal/apps/admin/updater`、`internal/apps/health`、`internal/integration/githubrelease`
+
+## M12 通知推送引擎 (`push-notification`)
+
+涉及路径：`internal/apps/admin/push`、`internal/apps/admin/push/custom_events`
+
+## M13 文件上传与资源统计 (`upload-and-assets`)
+
+涉及路径：`internal/apps/upload`、`internal/apps/upload/uploads`
+
+## M14 站点、路由、源站与边缘配置编译 (`zone-routing-and-edgeconfig`)
+
+涉及路径：`internal/apps/openflare/zone`、`origin`、`proxy_route`、`performance`、`pow`、`option`、`config_version`、`internal/openflare/{edgeconfig,performance,routeidentity}`
+
+## M15 TLS 证书与 ACME 签发 (`tls-and-acme`)
+
+涉及路径：`internal/apps/openflare/tls`、`internal/apps/openflare/tls/acme`
+
+## M16 WAF 规则编排与攻击防护 (`waf-and-security`)
+
+涉及路径：`internal/apps/openflare/waf`
+
+## M17 多云 DNS 账号与故障切换指向 (`dns-account-and-cloudflare`)
+
+涉及路径：`internal/apps/openflare/dnsaccount`、`internal/apps/openflare/cloudflare`、`internal/openflare/dnsprovider`
+
+## M18 SmartDNS 与网络质量探测 (`smartdns-and-network-quality`)
+
+涉及路径：`internal/apps/openflare/smartdns`、`netintel`、`netquality`、`nettools`、`qualityapi`、`ping`
+
+## M19 边缘节点、Agent 协议与实时运维 (`node-agent-and-realtime`)
+
+涉及路径：`internal/apps/openflare/node`、`agent`、`apply_log`、`credential`、`exec`、`websocket`、`internal/openflare/protocol`
+
+## M20 内网穿透隧道与中继管理 (`tunnel-control`)
+
+涉及路径：`internal/apps/openflare/tunnel`
+
+## M21 Pages 静态托管与发布归档 (`pages-hosting`)
+
+涉及路径：`internal/apps/openflare/pages`、`internal/openflare/pagesarchive`
+
+## M22 可观测性、看板统计、UptimeKuma 与 GeoIP (`observability-dashboard-kuma`)
+
+涉及路径：`internal/apps/openflare/observability`、`dashboard`、`uptimekuma`、`geoip`、`internal/apps/geoip`
+
+## M23 集成测试基建与跨模块契约校验 (`integration-test-suite`)
+
+涉及路径：`internal/testhelper`、`tests/integration`

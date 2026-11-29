@@ -167,3 +167,13 @@ func (h *UptimeKumaSyncHandler) Execute(ctx context.Context, _ []byte) (*task.Ta
 	task.AppendLog(ctx, "%s", msg)
 	return &task.TaskResult{Message: msg}, nil
 }
+
+// RegisterTasks registers shared OpenFlare async task handlers and metadata.
+func RegisterTasks() {
+	task.RegisterAll(
+		task.Definition{Type: SSLRenewTask, Handler: &SSLRenewHandler{}, Meta: SSLRenewMeta},
+		task.Definition{Type: WAFIPGroupSyncTask, Handler: &WAFIPGroupSyncHandler{}, Meta: WAFIPGroupSyncMeta},
+		task.Definition{Type: UptimeKumaSyncTask, Handler: &UptimeKumaSyncHandler{}, Meta: UptimeKumaSyncMeta},
+		task.Definition{Type: LogDBSwitchTask, Handler: &LogDBSwitchHandler{}, Meta: LogDBSwitchMeta},
+	)
+}

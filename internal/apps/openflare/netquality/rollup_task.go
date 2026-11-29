@@ -958,3 +958,11 @@ func encodeUint32SliceJSON(values []uint32) string {
 	}
 	return string(b)
 }
+
+// RegisterTasks registers network quality async task handlers and metadata.
+func RegisterTasks() {
+	task.RegisterAll(
+		task.Definition{Type: NetQualityRollupTask, Handler: &RollupHandler{}, Meta: NetQualityRollupMeta},
+		task.Definition{Type: NetQualityProbeTask, Handler: &ProbeHandler{}, Meta: NetQualityProbeMeta},
+	)
+}

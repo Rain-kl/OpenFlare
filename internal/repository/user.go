@@ -271,6 +271,30 @@ func UpdateUserPassword(ctx context.Context, userID uint64, passwordHash string)
 	return db.DB(ctx).Model(&model.User{}).Where("id = ?", userID).Update("password", passwordHash).Error
 }
 
+// UpdateUserPasswordAndRevokeTokens atomically updates the password hash and deletes all access tokens
+// for the user, returning the deleted token hashes so callers can invalidate caches.
+func UpdateUserPasswordAndRevokeTokens(ctx context.Context, userID uint64, passwordHash string) ([]string, error) {
+	var tokenHashes []string
+	err := db.DB(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.User{}).Where("id = ?", userID).Update("password", passwordHash).Error; err != nil {
+			return err
+		}
+		var tokens []model.AccessToken
+		if err := tx.Where("user_id = ?", userID).Find(&tokens).Error; err != nil {
+			return err
+		}
+		tokenHashes = make([]string, 0, len(tokens))
+		for _, t := range tokens {
+			tokenHashes = append(tokenHashes, t.TokenHash)
+		}
+		return tx.Where("user_id = ?", userID).Delete(&model.AccessToken{}).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return tokenHashes, nil
+}
+
 // RegisterUserWithChecks validates username/email uniqueness then creates the user.
 func RegisterUserWithChecks(ctx context.Context, user *model.User) error {
 	var count int64

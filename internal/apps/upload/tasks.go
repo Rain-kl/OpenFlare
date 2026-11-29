@@ -170,3 +170,13 @@ func (h *WarmImageCacheHandler) Execute(ctx context.Context, payload []byte) (*t
 	task.AppendLog(ctx, "%s", msg)
 	return &task.TaskResult{Message: msg}, nil
 }
+
+// RegisterTasks registers upload domain async task handlers and metadata.
+func RegisterTasks() {
+	task.RegisterAll(
+		task.Definition{Type: StorageMigrationTask, Handler: &MigrationHandler{}, Meta: StorageMigrationMeta},
+		task.Definition{Type: SystemCleanupTask, Handler: &SystemCleanupHandler{}, Meta: SystemCleanupMeta},
+		task.Definition{Type: WarmImageCacheTask, Handler: &WarmImageCacheHandler{}, Meta: WarmImageCacheMeta},
+		task.Definition{Type: RebuildUploadStatsTask, Handler: &RebuildUploadStatsHandler{}, Meta: RebuildUploadStatsMeta},
+	)
+}

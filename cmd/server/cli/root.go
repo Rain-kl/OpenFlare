@@ -11,6 +11,7 @@ import (
 
 	"github.com/Rain-kl/Wavelet/internal/infra/config"
 	"github.com/Rain-kl/Wavelet/internal/infra/persistence/migrator"
+	"github.com/Rain-kl/Wavelet/internal/platform/bootstrap"
 	"github.com/Rain-kl/Wavelet/internal/platform/buildinfo"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"github.com/Rain-kl/Wavelet/pkg/trace"
@@ -18,6 +19,11 @@ import (
 )
 
 const traceShutdownTimeout = 10 * time.Second
+
+type migrationState struct {
+	relationalDB migrator.Report
+	clickHouseDB migrator.Report
+}
 
 var rootCmd = &cobra.Command{
 	Use: "wavelet",
@@ -39,26 +45,39 @@ var rootCmd = &cobra.Command{
 			ExportProtocol: config.Config.Otel.ExportProtocol,
 		})
 	},
-	PreRun: func(_ *cobra.Command, _ []string) {
-		runMigrations()
-	},
 	PersistentPostRun: func(_ *cobra.Command, _ []string) {
 		shutdownTraceProvider()
 	},
-	Run: func(_ *cobra.Command, args []string) {
+	Run: func(cmd *cobra.Command, args []string) {
 		// 无参数时默认以融合模式启动所有服务
-		allCmd.Run(allCmd, args)
+		allCmd.Run(cmd, args)
 	},
 }
 
-var latestMigrationState struct {
-	relationalDB migrator.Report
-	clickHouseDB migrator.Report
+func runAllMigrations() migrationState {
+	return migrationState{
+		relationalDB: migrator.Migrate(),
+		clickHouseDB: migrator.MigrateClickHouse(),
+	}
 }
 
-func runMigrations() {
-	latestMigrationState.relationalDB = migrator.Migrate()
-	latestMigrationState.clickHouseDB = migrator.MigrateClickHouse()
+func prepareServiceRuntime(register func(), opts bootstrap.Options) migrationState {
+	migrations := runAllMigrations()
+	register()
+	runBootstrap(opts)
+	return migrations
+}
+
+func runSingleService(mode string, register func(), opts bootstrap.Options, start func() error) {
+	migrations := prepareServiceRuntime(register, opts)
+	printStartupBanner(startupState{
+		mode:         mode,
+		relationalDB: migrations.relationalDB,
+		clickHouseDB: migrations.clickHouseDB,
+	})
+	if err := start(); err != nil {
+		log.Fatalf("[%s] Failed to start: %v", mode, err)
+	}
 }
 
 func shutdownTraceProvider() {
@@ -70,18 +89,14 @@ func shutdownTraceProvider() {
 func init() {
 	rootCmd.Version = buildinfo.Version
 	rootCmd.CompletionOptions.DisableDefaultCmd = true
-
-	// 1. 为需要迁移的子命令动态绑定原先 rootCmd.PreRun 拥有的数据库迁移行为
-	migratePreRun := func(_ *cobra.Command, _ []string) {
-		runMigrations()
-	}
-	allCmd.PreRun = migratePreRun
-	apiCmd.PreRun = migratePreRun
-	workerCmd.PreRun = migratePreRun
-	schedulerCmd.PreRun = migratePreRun
-
-	// 2. 集中将这些命令注册为真正的子命令，以解决 Cobra 的 unknown command 校验限制
-	rootCmd.AddCommand(allCmd, apiCmd, workerCmd, schedulerCmd, newRotateCredentialsCommand())
+	rootCmd.AddCommand(
+		allCmd,
+		apiCmd,
+		workerCmd,
+		schedulerCmd,
+		newResetPasswdCommand(),
+		newRotateCredentialsCommand(),
+	)
 }
 
 // Execute 执行根命令

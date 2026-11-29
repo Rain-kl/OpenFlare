@@ -427,3 +427,11 @@ func dispatchSourceActionSnapshotWithTrigger(
 		Action:      action,
 	}, nil
 }
+
+// RegisterTasks registers Pages deployment source async task handlers and metadata.
+func RegisterTasks() {
+	task.RegisterAll(
+		task.Definition{Type: PagesSourceScanTask, Handler: &SourceScanHandler{}, Meta: PagesSourceScanMeta},
+		task.Definition{Type: PagesSourceActionTask, Handler: &SourceActionHandler{}, Meta: PagesSourceActionMeta},
+	)
+}
