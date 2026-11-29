@@ -1,4 +1,4 @@
-use super::PagesReleases;
+use super::{ofpd, PagesReleases};
 use crate::protocol::config::{PagesDeployment, Route};
 use bytes::Bytes;
 use http::{header, Method};
@@ -7,9 +7,11 @@ use pingora_error::ErrorType::InternalError;
 use pingora_http::ResponseHeader;
 use std::{
     path::{Path, PathBuf},
-    time::SystemTime,
+    sync::Arc,
+    time::{Duration, SystemTime},
 };
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::time::{timeout, timeout_at, Instant};
 use url::Url;
 
 pub(super) fn entry_file(deployment: &PagesDeployment) -> &str {
@@ -102,11 +104,15 @@ pub async fn serve_pages(
     session: &mut Session,
     route: &Route,
     releases: &PagesReleases,
+    delivery: &ofpd::Reader,
     pow_cookie: Option<&str>,
 ) -> Result<bool> {
     let Some(deployment) = route.pages.as_ref() else {
         return Ok(false);
     };
+    if let Some(release) = delivery.release(deployment.project_id) {
+        return serve_ofpd(session, route, deployment, delivery, release, pow_cookie).await;
+    }
     let req = session.req_header();
     let method = req.method.clone();
     let path = req.uri.path();
@@ -121,19 +127,7 @@ pub async fn serve_pages(
         .await
         .is_ok_and(|metadata| metadata.is_dir())
     {
-        let uri = req
-            .uri
-            .path_and_query()
-            .map_or(path, |value| value.as_str());
-        let mut location = format!("{path}/");
-        location.push_str(&uri[path.len()..]);
-        let mut response = ResponseHeader::build(301, None)?;
-        response.insert_header(header::LOCATION, location)?;
-        response.insert_header(header::CONTENT_LENGTH, 0)?;
-        session
-            .write_response_header(Box::new(response), true)
-            .await?;
-        return Ok(true);
+        return redirect_directory(session).await;
     }
     let mut file = match tokio::fs::File::open(&file_path).await {
         Ok(file) => file,
@@ -167,8 +161,79 @@ pub async fn serve_pages(
         .unwrap_or_default()
         .as_secs();
     let etag = format!("\"{modified_seconds:x}-{size:x}\"");
+    let response = file_response(
+        session,
+        route,
+        size,
+        modified,
+        &etag,
+        content_type(file_path.file_name()),
+        pow_cookie,
+    )?;
+    session
+        .write_response_header(response.headers, !response.has_body)
+        .await?;
+    if response.has_body {
+        file.seek(std::io::SeekFrom::Start(response.start))
+            .await
+            .map_err(|error| Error::because(InternalError, "seek Pages file", error))?;
+        let mut length = response.length;
+        let mut buffer = vec![0; 64 * 1024];
+        while length > 0 {
+            let count = length.min(buffer.len() as u64) as usize;
+            file.read_exact(&mut buffer[..count])
+                .await
+                .map_err(|error| Error::because(InternalError, "read Pages file", error))?;
+            length -= count as u64;
+            session
+                .write_response_body(Some(Bytes::copy_from_slice(&buffer[..count])), length == 0)
+                .await?;
+        }
+    }
+    Ok(true)
+}
+
+async fn redirect_directory(session: &mut Session) -> Result<bool> {
+    let req = session.req_header();
+    let path = req.uri.path();
+    let uri = req
+        .uri
+        .path_and_query()
+        .map_or(path, |value| value.as_str());
+    let mut location = format!("{path}/");
+    location.push_str(&uri[path.len()..]);
+    let mut response = ResponseHeader::build(301, None)?;
+    response.insert_header(header::LOCATION, location)?;
+    response.insert_header(header::CONTENT_LENGTH, 0)?;
+    session
+        .write_response_header(Box::new(response), true)
+        .await?;
+    Ok(true)
+}
+
+struct FileResponse {
+    headers: Box<ResponseHeader>,
+    start: u64,
+    length: u64,
+    has_body: bool,
+}
+
+fn file_response(
+    session: &Session,
+    route: &Route,
+    size: u64,
+    modified: SystemTime,
+    etag: &str,
+    media: &str,
+    pow_cookie: Option<&str>,
+) -> Result<FileResponse> {
     let http_date = httpdate::fmt_http_date(modified);
+    let req = session.req_header();
     let headers = &req.headers;
+    let modified_seconds = modified
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
     let header_value = |name| headers.get(name).and_then(|value| value.to_str().ok());
     let not_modified = header_value(header::IF_NONE_MATCH).map_or_else(
         || {
@@ -222,29 +287,145 @@ pub async fn serve_pages(
     }
     if status != 304 {
         response.insert_header(header::CONTENT_LENGTH, length)?;
-        response.insert_header(header::CONTENT_TYPE, content_type(file_path.file_name()))?;
+        response.insert_header(header::CONTENT_TYPE, media)?;
     }
-    let has_body = method != Method::HEAD && status != 304 && length != 0;
-    session
-        .write_response_header(Box::new(response), !has_body)
-        .await?;
-    if has_body {
-        file.seek(std::io::SeekFrom::Start(start))
-            .await
-            .map_err(|error| Error::because(InternalError, "seek Pages file", error))?;
-        let mut buffer = vec![0; 64 * 1024];
-        while length > 0 {
-            let count = length.min(buffer.len() as u64) as usize;
-            file.read_exact(&mut buffer[..count])
-                .await
-                .map_err(|error| Error::because(InternalError, "read Pages file", error))?;
-            length -= count as u64;
-            session
-                .write_response_body(Some(Bytes::copy_from_slice(&buffer[..count])), length == 0)
-                .await?;
+    let has_body = req.method != Method::HEAD && status != 304 && length != 0;
+    Ok(FileResponse {
+        headers: Box::new(response),
+        start,
+        length,
+        has_body,
+    })
+}
+
+const FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(8);
+const CLIENT_WRITE_TIMEOUT: Duration = Duration::from_secs(15);
+
+async fn serve_ofpd(
+    session: &mut Session,
+    route: &Route,
+    deployment: &PagesDeployment,
+    reader: &ofpd::Reader,
+    release: Arc<ofpd::Release>,
+    pow_cookie: Option<&str>,
+) -> Result<bool> {
+    let Some(path) = pages_resolve(deployment, Path::new(""), session.req_header().uri.path())
+    else {
+        return Ok(false);
+    };
+    let project_id = release.project_id;
+    let modified = SystemTime::UNIX_EPOCH + Duration::from_secs(release.modified_unix);
+    let deadline = Instant::now() + FIRST_BYTE_TIMEOUT;
+    let prepared = timeout_at(deadline, async {
+        let lookup = reader.open_release(release).await?;
+        let (entry, path) = lookup_entry(&lookup, deployment, &path).await?;
+        Ok::<_, anyhow::Error>((lookup, entry, path))
+    })
+    .await;
+    let (lookup, entry, path) = match prepared {
+        Ok(Ok(prepared)) => prepared,
+        Ok(Err(error)) => return ofpd_unavailable(session, project_id, error).await,
+        Err(error) => return ofpd_unavailable(session, project_id, error).await,
+    };
+    let (offset, size, digest) = match entry {
+        Some(ofpd::Entry::Directory) => return redirect_directory(session).await,
+        Some(ofpd::Entry::File {
+            offset,
+            size,
+            digest,
+        }) => (offset, size, digest),
+        None => return Ok(false),
+    };
+    if !matches!(session.req_header().method, Method::GET | Method::HEAD) {
+        session.respond_error(405).await?;
+        return Ok(true);
+    }
+    let etag = format!("\"{}\"", hex::encode(digest));
+    let response = file_response(
+        session,
+        route,
+        size,
+        modified,
+        &etag,
+        content_type(path.file_name()),
+        pow_cookie,
+    )?;
+    if !response.has_body {
+        session
+            .write_response_header(response.headers, true)
+            .await?;
+        return Ok(true);
+    }
+    let start = offset + response.start;
+    let mut remaining = response.length;
+    let mut body = lookup.body(start, start + remaining);
+    let first = match timeout_at(deadline, body.next()).await {
+        Ok(Ok(Some(bytes))) => bytes,
+        Ok(Ok(None)) => {
+            return ofpd_unavailable(session, project_id, "missing first OFPD block").await
         }
+        Ok(Err(error)) => return ofpd_unavailable(session, project_id, error).await,
+        Err(error) => return ofpd_unavailable(session, project_id, error).await,
+    };
+    session
+        .write_response_header(response.headers, false)
+        .await?;
+    remaining -= first.len() as u64;
+    write_ofpd_block(session, first, remaining == 0).await?;
+    while remaining > 0 {
+        let chunk = body
+            .next()
+            .await
+            .map_err(|error| Error::explain(InternalError, format!("read OFPD body: {error}")))?
+            .ok_or_else(|| Error::explain(InternalError, "OFPD body ended early"))?;
+        remaining -= chunk.len() as u64;
+        write_ofpd_block(session, chunk, remaining == 0).await?;
     }
     Ok(true)
+}
+
+async fn lookup_entry(
+    lookup: &ofpd::Lookup<'_>,
+    deployment: &PagesDeployment,
+    path: &Path,
+) -> anyhow::Result<(Option<ofpd::Entry>, PathBuf)> {
+    let key = path
+        .components()
+        .filter_map(|part| match part {
+            std::path::Component::Normal(part) => part.to_str(),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+    let entry = lookup.find(&key).await?;
+    if entry.is_some() || !deployment.spa_fallback_enabled {
+        return Ok((entry, path.to_owned()));
+    }
+    let fallback = pages_fallback(deployment);
+    let entry = lookup
+        .find(fallback)
+        .await?
+        .filter(|entry| matches!(entry, ofpd::Entry::File { .. }));
+    Ok((entry, PathBuf::from(fallback)))
+}
+
+async fn ofpd_unavailable(
+    session: &mut Session,
+    project_id: u64,
+    error: impl std::fmt::Display,
+) -> Result<bool> {
+    tracing::warn!(project_id, %error, "Pages OFPD could not produce a response");
+    session.respond_error(503).await?;
+    Ok(true)
+}
+
+async fn write_ofpd_block(session: &mut Session, bytes: Bytes, end: bool) -> Result<()> {
+    timeout(
+        CLIENT_WRITE_TIMEOUT,
+        session.write_response_body(Some(bytes), end),
+    )
+    .await
+    .map_err(|error| Error::because(InternalError, "Pages client write timed out", error))?
 }
 
 async fn missing_file(session: &mut Session, root: &Path, error: std::io::Error) -> Result<bool> {

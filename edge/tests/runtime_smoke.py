@@ -225,6 +225,7 @@ class Controller(http.server.BaseHTTPRequestHandler):
             self.data(metadata)
         elif self.path == "/api/v1/agent/pages/projects/10/latest/package":
             package, metadata = self.server.pages
+            self.server.legacy_pages_downloads.append(metadata["deployment_id"])
             if self.headers.get("If-Match") != '"' + metadata["hash"] + '"':
                 self.data(None, 412)
                 return
@@ -232,6 +233,8 @@ class Controller(http.server.BaseHTTPRequestHandler):
                 self.data(None, 503)
                 return
             self.answer(package)
+        elif self.path.startswith("/api/v1/agent/pages/projects/10/deployments/") and self.path.endswith("/ofpd"):
+            self.answer_ofpd(int(self.path.split("/")[-2]))
         elif self.path == "/api/v1/agent/ws":
             self.protocol_version = "HTTP/1.1"
             key = (self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()
@@ -256,6 +259,7 @@ class Controller(http.server.BaseHTTPRequestHandler):
             finally:
                 if self.server.config_ws is self.connection:
                     self.server.config_ws = None
+
         elif self.path == "/api/geoip":
             self.data({"ip": self.client_address[0]})
         elif self.path == "/origin-error":
@@ -273,6 +277,36 @@ class Controller(http.server.BaseHTTPRequestHandler):
             self.server.origins[self.path] = self.server.origins.get(self.path, 0) + 1
             self.answer(f"{self.headers['Host']} {self.path}".encode(),
                         headers=(("Content-Type", "text/plain"),))
+
+
+    def answer_ofpd(self, deployment_id):
+        assert self.headers["X-Agent-Token"] == "node-credential"
+        assert self.headers["Accept-Encoding"] == "identity"
+        package = self.server.ofpd[deployment_id]
+        etag = '"' + hashlib.sha256(package).hexdigest() + '"'
+        if self.headers.get("If-Match") != etag:
+            self.data(None, 412)
+            return
+        first, last = map(int, self.headers["Range"].removeprefix("bytes=").split("-"))
+        assert 0 <= first <= last < len(package)
+        self.server.ofpd_reads.append((deployment_id, first, last))
+        body = package[first:last + 1]
+        headers = (("Content-Range", f"bytes {first}-{last}/{len(package)}"), ("ETag", etag))
+        if self.server.ofpd_corrupt_at == first:
+            body = bytes([body[0] ^ 1]) + body[1:]
+        gate = self.server.ofpd_gate
+        if gate is None or first != gate[0]:
+            self.answer(body, 206, headers)
+            return
+        self.send_response(206)
+        self.send_header("Content-Length", str(len(body)))
+        for name, value in headers:
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body[:OFPD_BLOCK])
+        self.wfile.flush()
+        if gate[1].wait(timeout=6):
+            self.wfile.write(body[OFPD_BLOCK:])
 
 
 def route(origin, rid, host, **options):
@@ -540,6 +574,55 @@ def make_pages(deployment, contents):
     return package, metadata
 
 
+OFPD_BLOCK = 64 << 10
+OFPD_HEADER = 72
+
+
+def make_ofpd(files):
+    """A raw-frame fixture of the wire format served by the Go controller."""
+    directories = {name.rsplit("/", 1)[0] for name in files if "/" in name}
+    data = bytearray()
+    path_page = bytearray()
+    offsets = {}
+    for name in sorted(files.keys() | directories):
+        path = name.encode()
+        if name in directories:
+            path_page.extend(struct.pack("<HBBQQ32s", len(path), 1, 0, 0, 0, bytes(32)) + path)
+            continue
+        content = files[name]
+        pending = len(data) % OFPD_BLOCK
+        if pending and len(content) > OFPD_BLOCK - pending:
+            data.extend(bytes(OFPD_BLOCK - pending))
+        offsets[name] = len(data)
+        path_page.extend(struct.pack("<HBBQQ32s", len(path), 0, 0, len(data), len(content),
+                                     hashlib.sha256(content).digest()) + path)
+        data.extend(content)
+    block_table = bytearray()
+    for offset in range(0, len(data), OFPD_BLOCK):
+        block = data[offset:offset + OFPD_BLOCK]
+        block_table.extend(struct.pack("<QI32sI8s", OFPD_HEADER + offset, len(block),
+                                       hashlib.sha256(block).digest(), len(block), bytes(8)))
+    path_offset = OFPD_HEADER + len(data)
+    block_offset = path_offset + len(path_page)
+    root_offset = block_offset + len(block_table)
+
+    def span(offset, content):
+        return struct.pack("<QI32s", offset, len(content), hashlib.sha256(content).digest())
+
+    first = min(files.keys() | directories).encode()
+    root = (struct.pack("<QIII", len(data), len(block_table) // 56, 1, 1)
+            + span(path_offset, path_page) + struct.pack("<H", len(first)) + first
+            + span(block_offset, block_table))
+    root_sha = hashlib.sha256(root).digest()
+    size = root_offset + len(root)
+    header = struct.pack("<4sHHIIQQII32s", b"OFPD", 1, OFPD_HEADER, OFPD_BLOCK, 0,
+                         size, root_offset, len(root), 0, root_sha)
+    package = header + data + path_page + block_table + root
+    metadata = {"version": 1, "sha256": hashlib.sha256(package).hexdigest(), "size": size,
+                "root_offset": root_offset, "root_length": len(root), "root_sha256": root_sha.hex()}
+    return bytes(package), metadata, offsets
+
+
 def browser_proof(boot):
     nonce = 0
     while True:
@@ -570,6 +653,11 @@ def main(binary):
     server.offline = False
     server.quarantined = False
     server.cert_keys = {}
+    server.ofpd = {}
+    server.ofpd_reads = []
+    server.ofpd_gate = None
+    server.ofpd_corrupt_at = None
+    server.legacy_pages_downloads = []
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     control_url = f"http://127.0.0.1:{server.server_port}"
@@ -581,13 +669,14 @@ def main(binary):
     while tls_port == http_port:
         tls_port = unused_port()
 
-    def request(host, path="/", *, use_http2=False, headers=(), data=None):
+    def request(host, path="/", *, use_http2=False, headers=(), data=None, head=False):
         scheme = "https"
         curl = os.environ.get("CURL", shutil.which("curl"))
         args = [curl, "-kSs", "--max-time", "4", "--noproxy", "*",
                 "--resolve", f"{host}:{tls_port}:127.0.0.1",
                 "--http2" if use_http2 else "--http1.1",
-                "-w", "\n%{http_code}\n%{http_version}", "-D", "-"]
+                "-w", "\n%{http_code}\n%{http_version}"]
+        args.extend(["--head"] if head else ["-D", "-"])
         for header in headers:
             args.extend(["-H", header])
         if data is not None:
@@ -722,8 +811,62 @@ def main(binary):
                 wait_for(lambda: request("pages.edge.test", headers=basic)[3] == "first page")
                 assert request("pages.edge.test", headers=basic + ("Range: bytes=0-4",))[::3] == (206, "first")
                 assert request("pages.edge.test", "/api/users?page=1")[3].endswith(" /v1/users?page=1")
-                server.pages = make_pages(2, b"second page")
-                wait_for(lambda: request("pages.edge.test", headers=basic)[3] == "second page")
+                large = b"a" * OFPD_BLOCK + b"b" * OFPD_BLOCK + b"c" * OFPD_BLOCK + b"d" * OFPD_BLOCK + b"tail"
+                delivery, description, offsets = make_ofpd({
+                    "index.html": b"second page", "dir/index.html": b"nested", "large.txt": large,
+                })
+                archive, metadata = make_pages(2, b"second page")
+                server.ofpd[2] = delivery
+                second_release = dict(metadata, ofpd=description, release_sequence=2, modified_unix=1700000000)
+                server.pages = archive, second_release
+                active_ofpd = path / "pages" / "ofpd-releases.json"
+                wait_for(lambda: active_ofpd.is_file() and
+                         json.loads(active_ofpd.read_text())["10"]["deployment_id"] == 2)
+                page_sha = hashlib.sha256(b"second page").hexdigest()
+                assert request("pages.edge.test", headers=basic, head=True)[0] == 200
+                assert request("pages.edge.test", headers=basic + (f'If-None-Match: "{page_sha}"',))[0] == 304
+                assert request("pages.edge.test", "/missing", headers=basic)[0] == 404
+                assert request("pages.edge.test", "/dir?x=1", headers=basic)[0] == 301
+                assert all(first >= OFPD_HEADER + len(large) for _, first, _ in server.ofpd_reads)
+                assert request("pages.edge.test", "/dir/", headers=basic)[3] == "nested"
+                assert request("pages.edge.test", headers=basic)[3] == "second page"
+                assert request("pages.edge.test", "/large.txt", headers=basic + ("Range: bytes=65535-65537",))[::3] == (206, "abb")
+                assert request("pages.edge.test", "/large.txt", headers=basic + ("Range: bytes=999999-",))[0] == 416
+
+                first_offset = OFPD_HEADER + offsets["large.txt"]
+                server.ofpd_corrupt_at = first_offset
+                assert request("pages.edge.test", "/large.txt", headers=basic)[0] == 503
+                server.ofpd_corrupt_at = None
+                gate = threading.Event()
+                server.ofpd_gate = first_offset, gate
+                try:
+                    plain = socket.create_connection(("127.0.0.1", tls_port), timeout=4)
+                    with ssl._create_unverified_context().wrap_socket(plain, server_hostname="pages.edge.test") as stream:
+                        stream.sendall(("GET /large.txt HTTP/1.1\r\nHost: pages.edge.test\r\n" +
+                                        basic[0] + "\r\nConnection: close\r\n\r\n").encode())
+                        response = http.client.HTTPResponse(stream)
+                        response.begin()
+                        assert response.status == 200
+                        assert response.read(1) == large[:1]
+                        third_pack, third_description, _ = make_ofpd({"index.html": b"third page"})
+                        third_archive, third_metadata = make_pages(3, b"third page")
+                        server.ofpd[3] = third_pack
+                        server.pages = third_archive, dict(third_metadata, ofpd=third_description,
+                                                           release_sequence=3, modified_unix=1700000001)
+                        wait_for(lambda: json.loads(active_ofpd.read_text())["10"]["release_sequence"] == 3)
+                        gate.set()
+                        assert response.read() == large[1:]
+                finally:
+                    gate.set()
+                    server.ofpd_gate = None
+                assert any(version == 2 and first == first_offset + 4 * OFPD_BLOCK
+                           for version, first, _ in server.ofpd_reads)
+                assert request("pages.edge.test", headers=basic)[3] == "third page"
+                server.pages = archive, dict(second_release, release_sequence=4, modified_unix=1700000002)
+                wait_for(lambda: json.loads(active_ofpd.read_text())["10"]["release_sequence"] == 4)
+                assert request("pages.edge.test", headers=basic)[3] == "second page"
+                assert server.legacy_pages_downloads == [1]
+                assert not (path / "pages" / "projects" / "10" / "releases" / metadata["hash"]).exists()
                 assert request("waf.edge.test")[0] == 403
                 assert request("waf.edge.test", "/exempt/42?view=summary")[0] == 200
                 assert request("waf.edge.test", "/exempt/report")[0] == 403

@@ -65,6 +65,10 @@ func GetProjectLatestPackageMetadata(ctx context.Context, projectID uint) (*Proj
 			logger.WarnF(ctx, "[Pages] load OFPD description: deployment_id=%d error=%v", deployment.ID, err)
 		}
 	}
+	modified := deployment.CreatedAt
+	if deployment.ActivatedAt != nil {
+		modified = *deployment.ActivatedAt
+	}
 
 	return &ProjectLatestPackageMetadata{
 		DeploymentID:    deployment.ID,
@@ -73,7 +77,7 @@ func GetProjectLatestPackageMetadata(ctx context.Context, projectID uint) (*Proj
 		FileCount:       deployment.FileCount,
 		TotalSize:       deployment.TotalSize,
 		ReleaseSequence: project.ReleaseSequence,
-		ModifiedUnix:    deployment.CreatedAt.Unix(),
+		ModifiedUnix:    modified.Unix(),
 		OFPD:            descriptor,
 	}, nil
 }

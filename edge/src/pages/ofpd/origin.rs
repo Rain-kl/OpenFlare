@@ -1,0 +1,136 @@
+use super::{format::Span, Release};
+use anyhow::{ensure, Context, Result};
+use bytes::{Bytes, BytesMut};
+use reqwest::{header, Client, Response, StatusCode};
+use std::sync::{Arc, RwLock};
+
+pub(super) struct Origin {
+    base_url: String,
+    client: Client,
+    token: RwLock<Option<Arc<str>>>,
+}
+
+impl Origin {
+    pub(super) fn new(base_url: String, client: Client) -> Self {
+        Self {
+            base_url,
+            client,
+            token: RwLock::new(None),
+        }
+    }
+
+    pub(super) fn authorize(&self, token: &str) {
+        *self
+            .token
+            .write()
+            .expect("Pages origin token lock poisoned") = Some(Arc::from(token));
+    }
+
+    pub(super) async fn read(
+        &self,
+        release: &Release,
+        start: u64,
+        length: u32,
+    ) -> Result<RangeReader> {
+        let token = self
+            .token
+            .read()
+            .expect("Pages origin token lock poisoned")
+            .clone()
+            .context("Pages origin credentials are unavailable")?;
+        let total = release.descriptor.size;
+        let end = start
+            .checked_add(u64::from(length))
+            .context("OFPD range overflow")?;
+        ensure!(
+            length > 0 && end <= total,
+            "OFPD range exceeds its artifact"
+        );
+        let last = end - 1;
+        let etag = release.descriptor.etag();
+        let response = self
+            .client
+            .get(format!(
+                "{}/api/v1/agent/pages/projects/{}/deployments/{}/ofpd",
+                self.base_url, release.project_id, release.deployment_id
+            ))
+            .header("X-Agent-Token", token.as_ref())
+            .header(header::ACCEPT_ENCODING, "identity")
+            .header(header::IF_MATCH, &etag)
+            .header(header::RANGE, format!("bytes={start}-{last}"))
+            .send()
+            .await?;
+        ensure!(
+            response.status() == StatusCode::PARTIAL_CONTENT,
+            "OFPD origin status {}",
+            response.status()
+        );
+        let headers = response.headers();
+        let expected_range = format!("bytes {start}-{last}/{total}");
+        ensure!(
+            headers
+                .get(header::CONTENT_RANGE)
+                .and_then(|value| value.to_str().ok())
+                == Some(expected_range.as_str())
+                && headers
+                    .get(header::ETAG)
+                    .and_then(|value| value.to_str().ok())
+                    == Some(etag.as_str())
+                && response.content_length() == Some(u64::from(length))
+                && headers
+                    .get(header::CONTENT_ENCODING)
+                    .is_none_or(|value| value.as_bytes().eq_ignore_ascii_case(b"identity")),
+            "unexpected OFPD origin range headers"
+        );
+        Ok(RangeReader {
+            response,
+            pending: Bytes::new(),
+            remaining: length as usize,
+        })
+    }
+
+    pub(super) async fn metadata(&self, release: &Release, span: Span) -> Result<Bytes> {
+        let data = self
+            .read(release, span.offset, span.size)
+            .await?
+            .take(span.size as usize)
+            .await?;
+        span.verify(&data)?;
+        Ok(data)
+    }
+}
+
+pub(super) struct RangeReader {
+    response: Response,
+    pending: Bytes,
+    remaining: usize,
+}
+
+impl RangeReader {
+    pub(super) async fn take(&mut self, size: usize) -> Result<Bytes> {
+        ensure!(size <= self.remaining, "OFPD read exceeds its range");
+        let mut output = BytesMut::new();
+        while output.len() < size {
+            if self.pending.is_empty() {
+                self.pending = self
+                    .response
+                    .chunk()
+                    .await?
+                    .context("truncated OFPD origin body")?;
+                ensure!(
+                    self.pending.len() <= self.remaining,
+                    "oversized OFPD origin body"
+                );
+            }
+            let needed = size - output.len();
+            if output.is_empty() && self.pending.len() >= needed {
+                self.remaining -= needed;
+                return Ok(self.pending.split_to(needed));
+            }
+            let available = needed.min(self.pending.len());
+            output.extend_from_slice(&self.pending.split_to(available));
+            self.remaining -= available;
+        }
+        Ok(output.freeze())
+    }
+}

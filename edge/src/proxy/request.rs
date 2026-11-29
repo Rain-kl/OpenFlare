@@ -231,6 +231,7 @@ impl ProxyService {
                 session,
                 route,
                 &self.pages_releases,
+                &self.pages_ofpd,
                 ctx.pow_cookie.as_deref(),
             )
             .await?

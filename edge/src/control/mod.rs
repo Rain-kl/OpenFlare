@@ -43,6 +43,7 @@ pub struct Runtime {
     state_dir: PathBuf,
     state: SnapshotStore,
     pages_releases: PagesReleases,
+    pages_ofpd: crate::pages::ofpd::Reader,
     keys: CertificateKeyRing,
     client: Client,
     access_logs: AccessLogSpool,
@@ -181,6 +182,8 @@ impl Runtime {
             &state_dir,
             current.as_ref().map(|config| &config.pages_releases),
         );
+        let pages_ofpd =
+            crate::pages::ofpd::Reader::open(&state_dir, base_url.clone(), client.clone());
         Ok(Self {
             base_url,
             token_type,
@@ -189,6 +192,7 @@ impl Runtime {
             state_dir,
             state,
             pages_releases,
+            pages_ofpd,
             keys: CertificateKeyRing::new(),
             client,
             access_logs,
@@ -222,6 +226,10 @@ impl Runtime {
         self.pages_releases.clone()
     }
 
+    pub(crate) fn pages_ofpd(&self) -> crate::pages::ofpd::Reader {
+        self.pages_ofpd.clone()
+    }
+
     async fn run(&self) {
         let _lease = match crate::runtime::claim_control(&self.state_dir).await {
             Ok(lease) => lease,
@@ -249,6 +257,7 @@ impl Runtime {
                 token: identity.agent_token,
                 ..self.clone()
             };
+            authenticated.pages_ofpd.authorize(&authenticated.token);
             if let Some(current) = self.state.current() {
                 if let Err(error) = authenticated.fetch_missing_keys(&current).await {
                     tracing::warn!(%error, "initial TLS private key hydration failed");

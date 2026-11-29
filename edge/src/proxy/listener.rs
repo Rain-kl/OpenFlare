@@ -131,6 +131,7 @@ pub fn run_server(state: DataPlaneState, control: Runtime, upgrade: bool) -> any
             login_limiter: Default::default(),
             connections: Default::default(),
             pages_releases,
+            pages_ofpd: control.pages_ofpd(),
             pow: Default::default(),
             geo_ip,
             access_logs,
