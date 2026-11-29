@@ -982,6 +982,35 @@
 
 涉及路径：`internal/apps/openflare/observability`、`dashboard`、`uptimekuma`、`geoip`、`internal/apps/geoip`
 
+### 发现的问题
+
+1. **可观测性与看板 Handler 错误边界失效（Error Boundary / Leaky Abstraction）**
+   - `observability/routers.go` 的全部 10 个查询与清理端点均使用 `httpx.AbortBadRequestOnError`，把存储/日志库故障、SQL 错误与内部异常统一返回 `400` 并输出原始 `err.Error()`；参数校验错误（状态码、时间窗口、分桶分钟）也是裸 `errors.New` 字符串，无法与内部错误区分。
+   - `dashboard/routers.go` 的 `GetOverviewHandler` 同样将任意聚合失败映射为 `400`，且未记录服务端日志。
+
+2. **巨石文件（Shotgun Surgery）**
+   - `observability/access_log_logics.go` 达 1,184 行，混合概览、分页列表、折叠日志、IP 汇总、IP 趋势、IP 分析与清理等子域，IP 维度调整与日志列表调整频繁冲突。
+
+3. **测试缺口**
+   - 缺少 Handler 层“参数错误 `400` / 内部错误 `500` 脱敏”的测试；已有用例集中在校验函数与聚合纯函数。
+
+### 修复与治理措施
+
+1. **类型化观测错误与统一映射**
+   - 在 `observability/errs.go` 增加 `validationError`、`errObservabilityOperation` 与 `newValidationError`；将 `access_log_logics.go` 中的状态码、时间窗口、分桶分钟等校验错误改为类型化。
+   - `observability/routers.go` 新增 `abortObservabilityError`：校验错误返回 `400`，其余错误记录 `logger.ErrorF` 后返回脱敏 `500`；全部端点替换 `AbortBadRequestOnError`。
+   - `dashboard/routers.go` 改为记录日志并返回脱敏 `errDashboardLoadFailed`，不再将聚合失败伪装为参数错误。
+2. **拆分 IP 分析子域**
+   - 将 `access_log_logics.go` 中的 IP 汇总、IP 趋势、IP 分析与相关规范化函数拆至 `access_log_ip.go`，列表/概览/折叠/清理保留在原文件。
+3. **测试治理**
+   - 新增 `observability/routers_test.go`：覆盖非法状态码 `400`，验证参数校验错误不再被通用内部错误吞并。
+
+### 验证结果
+
+- `go test -count=1 ./internal/apps/openflare/observability/... ./internal/apps/openflare/dashboard/... ./internal/openflare/uptimekuma/... ./internal/apps/geoip/...` 通过。
+- `golangci-lint run ./internal/apps/openflare/observability/... ./internal/apps/openflare/dashboard/... ./internal/openflare/uptimekuma/... ./internal/apps/geoip/...`：0 issues。
+- `go build ./...` 与 `tools/lint/update_go_license.sh --check` 通过。
+
 ## M23 集成测试基建与跨模块契约校验 (`integration-test-suite`)
 
 涉及路径：`internal/testhelper`、`tests/integration`

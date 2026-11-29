@@ -6,10 +6,12 @@ package dashboard
 import (
 	"net/http"
 
-	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"github.com/gin-gonic/gin"
 )
+
+const errDashboardLoadFailed = "failed to load dashboard overview"
 
 // GetOverviewHandler 获取仪表盘概览数据。
 // @Summary 获取仪表盘概览
@@ -25,7 +27,9 @@ import (
 // @Router /api/v1/d/dashboard/overview [get]
 func GetOverviewHandler(c *gin.Context) {
 	overview, err := GetOverview(c.Request.Context())
-	if httpx.AbortBadRequestOnError(c, err) {
+	if err != nil {
+		logger.ErrorF(c.Request.Context(), "[Dashboard] load overview failed: %v", err)
+		response.AbortInternal(c, errDashboardLoadFailed)
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(overview))
