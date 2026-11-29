@@ -5,10 +5,11 @@ import { Eye } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
 import {
+  DataTableFrame,
+  EmptyStateWithBorder,
   ListActionButton,
   ListActions,
-} from '@/components/common/list-actions';
-import { EmptyStateWithBorder } from '@/components/layout/empty';
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -78,7 +79,7 @@ export function NodeHealthTable({ nodes }: { nodes: DashboardNodeHealth[] }) {
             description={t('emptyDesc')}
           />
         ) : (
-          <div className='border border-dashed rounded-lg overflow-hidden'>
+          <DataTableFrame>
             <Table>
               <TableHeader>
                 <TableRow className='border-dashed hover:bg-transparent'>
@@ -163,7 +164,7 @@ export function NodeHealthTable({ nodes }: { nodes: DashboardNodeHealth[] }) {
                 ))}
               </TableBody>
             </Table>
-          </div>
+          </DataTableFrame>
         )}
       </CardContent>
     </Card>

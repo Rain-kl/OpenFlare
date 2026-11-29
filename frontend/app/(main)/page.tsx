@@ -4,9 +4,11 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 
-import { EmptyStateWithBorder } from '@/components/layout/empty';
-import { ErrorInline } from '@/components/layout/error';
-import { LoadingStateWithBorder } from '@/components/layout/loading';
+import {
+  EmptyStateWithBorder,
+  ErrorInline,
+  LoadingStateWithBorder,
+} from '@/components/common';
 import { AccessLogService, DashboardService } from '@/lib/services/openflare';
 
 import {

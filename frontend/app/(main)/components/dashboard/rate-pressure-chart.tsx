@@ -1,5 +1,6 @@
 'use client';
 
+import { format } from 'date-fns';
 import type { EChartsOption } from 'echarts';
 import type { EChartsType } from 'echarts/core';
 import ReactECharts from 'echarts-for-react';
@@ -7,7 +8,11 @@ import { Clock } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { type ReactNode, useCallback, useMemo, useRef } from 'react';
 
-import { ErrorInline } from '@/components/layout/error';
+import { ErrorInline } from '@/components/common';
+import {
+  escapeChartHtml,
+  useChartThemePalette,
+} from '@/components/data/chart-theme';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { getFormattingLocale } from '@/i18n/format';
@@ -22,16 +27,6 @@ import {
 const DEFAULT_BUCKET_SECONDS = 180;
 const RPS_COLOR = '#38bdf8';
 const VISITS_COLOR = '#a78bfa';
-
-function formatDateTime(date: Date) {
-  const y = date.getFullYear();
-  const m = `${date.getMonth() + 1}`.padStart(2, '0');
-  const d = `${date.getDate()}`.padStart(2, '0');
-  const h = `${date.getHours()}`.padStart(2, '0');
-  const min = `${date.getMinutes()}`.padStart(2, '0');
-  const s = `${date.getSeconds()}`.padStart(2, '0');
-  return `${y}-${m}-${d} ${h}:${min}:${s}`;
-}
 
 function formatAxisTime(value: string, hours: number) {
   const date = new Date(value);
@@ -182,6 +177,7 @@ export function RatePressureChart({
 }: RatePressureChartProps) {
   const t = useTranslations('rateLimits.chart');
   const tRate = useTranslations('rateLimits');
+  const palette = useChartThemePalette();
   const requestRateLabel = t('requestRate');
   const uniqueVisitorsLabel = t('uniqueVisitors');
   const chartRef = useRef<InstanceType<typeof ReactECharts> | null>(null);
@@ -197,7 +193,7 @@ export function RatePressureChart({
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
       return '—';
     }
-    return `${formatDateTime(start)} — ${formatDateTime(end)}`;
+    return `${format(start, 'yyyy-MM-dd HH:mm:ss')} — ${format(end, 'yyyy-MM-dd HH:mm:ss')}`;
   }, [data?.generated_at, hours]);
 
   const chartModel = useMemo(() => {
@@ -291,10 +287,11 @@ export function RatePressureChart({
       },
       tooltip: {
         trigger: 'axis',
-        backgroundColor: 'rgba(15, 23, 42, 0.92)',
-        borderWidth: 0,
+        backgroundColor: palette.popover,
+        borderColor: palette.border,
+        borderWidth: 1,
         textStyle: {
-          color: '#e2e8f0',
+          color: palette.popoverForeground,
           fontSize: 12,
         },
         formatter: (params: unknown) => {
@@ -307,9 +304,11 @@ export function RatePressureChart({
           const index =
             typeof first.dataIndex === 'number' ? first.dataIndex : 0;
           const rawTime = chartModel.rawTimes[index] ?? '';
-          const header = rawTime
-            ? formatOverviewTrendLabel(rawTime, hours)
-            : (first.axisValueLabel ?? '');
+          const header = escapeChartHtml(
+            rawTime
+              ? formatOverviewTrendLabel(rawTime, hours)
+              : (first.axisValueLabel ?? ''),
+          );
           const rows = items.map((item) => {
             const row = item as {
               seriesName?: string;
@@ -321,13 +320,19 @@ export function RatePressureChart({
                 ? row.value
                 : Number(row.value ?? 0);
             const isRps = row.seriesName === requestRateLabel;
-            const formatted = isRps
-              ? `${formatRps(numeric)} req/s`
-              : formatCompactNumber(numeric);
+            const formatted = escapeChartHtml(
+              isRps
+                ? `${formatRps(numeric)} req/s`
+                : formatCompactNumber(numeric),
+            );
+            const markerColor = escapeChartHtml(
+              row.color ?? palette.mutedForeground,
+            );
+            const seriesName = escapeChartHtml(row.seriesName ?? '');
             return [
               '<span style="display:inline-flex;align-items:center;gap:8px;">',
-              `<span style="display:inline-block;width:8px;height:8px;border-radius:9999px;background:${row.color ?? '#94a3b8'};"></span>`,
-              `<span>${row.seriesName ?? ''}</span>`,
+              `<span style="display:inline-block;width:8px;height:8px;border-radius:9999px;background:${markerColor};"></span>`,
+              `<span>${seriesName}</span>`,
               `<strong style="margin-left:8px;">${formatted}</strong>`,
               '</span>',
             ].join('');
@@ -343,7 +348,7 @@ export function RatePressureChart({
         itemHeight: 10,
         icon: 'circle',
         textStyle: {
-          color: '#94a3b8',
+          color: palette.mutedForeground,
           fontSize: 12,
         },
         data: [requestRateLabel, uniqueVisitorsLabel],
@@ -355,7 +360,7 @@ export function RatePressureChart({
           top: 12,
           style: {
             text: 'RPS',
-            fill: '#94a3b8',
+            fill: palette.mutedForeground,
             fontSize: 12,
           },
         },
@@ -365,7 +370,7 @@ export function RatePressureChart({
           top: 12,
           style: {
             text: t('visitorsPerBucket'),
-            fill: '#94a3b8',
+            fill: palette.mutedForeground,
             fontSize: 12,
           },
         },
@@ -376,14 +381,14 @@ export function RatePressureChart({
         data: chartModel.labels,
         axisLine: {
           lineStyle: {
-            color: 'rgba(148, 163, 184, 0.24)',
+            color: palette.border,
           },
         },
         axisTick: {
           show: false,
         },
         axisLabel: {
-          color: '#94a3b8',
+          color: palette.mutedForeground,
           margin: 14,
           lineHeight: 16,
         },
@@ -395,12 +400,12 @@ export function RatePressureChart({
           max: rpsMax,
           splitNumber: 4,
           axisLabel: {
-            color: '#94a3b8',
+            color: palette.mutedForeground,
             formatter: (value: number) => formatRps(value),
           },
           splitLine: {
             lineStyle: {
-              color: 'rgba(148, 163, 184, 0.16)',
+              color: palette.border,
               type: 'dashed',
             },
           },
@@ -411,7 +416,7 @@ export function RatePressureChart({
           max: visitMax,
           splitNumber: 4,
           axisLabel: {
-            color: '#94a3b8',
+            color: palette.mutedForeground,
             formatter: (value: number) => formatCompactNumber(value),
           },
           splitLine: {
@@ -424,14 +429,14 @@ export function RatePressureChart({
           type: 'slider',
           height: 28,
           bottom: 8,
-          borderColor: 'rgba(148, 163, 184, 0.2)',
+          borderColor: palette.border,
           backgroundColor: 'rgba(148, 163, 184, 0.06)',
           fillerColor: 'rgba(56, 189, 248, 0.12)',
           handleStyle: {
-            color: '#94a3b8',
+            color: palette.mutedForeground,
           },
           textStyle: {
-            color: '#94a3b8',
+            color: palette.mutedForeground,
             fontSize: 10,
           },
           dataBackground: {
@@ -493,7 +498,7 @@ export function RatePressureChart({
         },
       ],
     };
-  }, [chartModel, hours, requestRateLabel, uniqueVisitorsLabel, t]);
+  }, [chartModel, hours, palette, requestRateLabel, uniqueVisitorsLabel, t]);
 
   return (
     <Card className='border-dashed shadow-none'>
