@@ -182,8 +182,16 @@ impl Runtime {
             &state_dir,
             current.as_ref().map(|config| &config.pages_releases),
         );
+        let ofc = performance
+            .current()
+            .policy
+            .settings
+            .as_ref()
+            .map_or_else(crate::ofc::Settings::default, |settings| {
+                settings.startup.ofc
+            });
         let pages_ofpd =
-            crate::pages::ofpd::Reader::open(&state_dir, base_url.clone(), client.clone());
+            crate::pages::ofpd::Reader::open(&state_dir, base_url.clone(), client.clone(), ofc);
         Ok(Self {
             base_url,
             token_type,
@@ -669,6 +677,7 @@ impl Runtime {
             token,
             ..self.clone()
         };
+        preauth.pages_ofpd.authorize(&preauth.token);
         match tokio::time::timeout(Duration::from_secs(3), preauth.fetch_missing_keys(&current))
             .await
         {

@@ -95,6 +95,7 @@ var Parameters = []Parameter{
 	integer("cache", "cache_max_object_mib", 16, 1, 1024),
 	integer("cache", "cache_lock_wait_timeout", 5, 1, 60),
 	integer("cache", "cache_max_lock_retries", 1, 0, 16),
+	integer("cache", "ofc_memory_capacity_mib", 0, 0, 512),
 }
 
 // Normalize fills omitted parameters and rejects values the runtime cannot use.

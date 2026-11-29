@@ -6,6 +6,7 @@ use tracing_subscriber::{filter::dynamic_filter_fn, prelude::*};
 mod config;
 mod control;
 mod geoip;
+mod ofc;
 mod pages;
 mod policy;
 mod protocol;

@@ -6,14 +6,15 @@ pub(crate) use format::Descriptor;
 pub(super) use format::Entry;
 use format::{Root, BLOCKS_PER_PAGE, BLOCK_SIZE};
 use metadata::Metadata;
-use origin::{Origin, RangeReader};
+use origin::Origin;
 
+use crate::ofc::{self, BlockKey, Fill, Read};
 use anyhow::{ensure, Context, Result};
 use bytes::Bytes;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, RwLock},
 };
@@ -54,10 +55,17 @@ struct ReaderState {
     origin: Origin,
     metadata: Metadata,
     admission: Arc<Semaphore>,
+    payloads: ofc::Cache,
+    origin_reads: Arc<Semaphore>,
 }
 
 impl Reader {
-    pub(crate) fn open(state_dir: &Path, base_url: String, client: Client) -> Self {
+    pub(crate) fn open(
+        state_dir: &Path,
+        base_url: String,
+        client: Client,
+        cache_settings: ofc::Settings,
+    ) -> Self {
         let state_path = state_dir.join("pages").join("ofpd-releases.json");
         let releases = match std::fs::read(&state_path) {
             Ok(data) => match serde_json::from_slice::<HashMap<u64, Arc<Release>>>(&data) {
@@ -85,6 +93,8 @@ impl Reader {
             origin: Origin::new(base_url, client),
             metadata: Metadata::default(),
             admission: Arc::new(Semaphore::new(CONCURRENT_REQUESTS)),
+            payloads: ofc::Cache::new(cache_settings),
+            origin_reads: Arc::new(Semaphore::new(CONCURRENT_REQUESTS)),
         }))
     }
 
@@ -151,7 +161,7 @@ impl Reader {
         .await?
     }
 
-    pub(super) async fn open_release(&self, release: Arc<Release>) -> Result<Lookup<'_>> {
+    pub(super) async fn open_release(&self, release: Arc<Release>) -> Result<Lookup> {
         let admission = self
             .0
             .admission
@@ -162,7 +172,7 @@ impl Reader {
         let data = self.0.metadata.read(&self.0.origin, &release, span).await?;
         let root = Root::parse(&data, &release.descriptor)?;
         Ok(Lookup {
-            reader: &self.0,
+            reader: self.0.clone(),
             release,
             root,
             _admission: admission,
@@ -170,14 +180,14 @@ impl Reader {
     }
 }
 
-pub(super) struct Lookup<'a> {
-    reader: &'a ReaderState,
+pub(super) struct Lookup {
+    reader: Arc<ReaderState>,
     release: Arc<Release>,
     root: Root,
     _admission: OwnedSemaphorePermit,
 }
 
-impl Lookup<'_> {
+impl Lookup {
     pub(super) async fn find(&self, path: &str) -> Result<Option<Entry>> {
         let Some((index, span)) = self.root.path_page(path) else {
             return Ok(None);
@@ -190,26 +200,23 @@ impl Lookup<'_> {
         self.root.find(&data, index, path)
     }
 
-    pub(super) fn body(&self, start: u64, end: u64) -> Body<'_> {
+    pub(super) fn body(&self, start: u64, end: u64, file_end: u64) -> Body<'_> {
         Body {
             lookup: self,
             next: start,
             end,
-            batch: None,
+            file_end,
+            batch: VecDeque::with_capacity(BLOCKS_PER_READ as usize),
         }
     }
 }
 
 pub(super) struct Body<'a> {
-    lookup: &'a Lookup<'a>,
+    lookup: &'a Lookup,
     next: u64,
     end: u64,
-    batch: Option<Batch>,
-}
-
-struct Batch {
-    blocks: std::vec::IntoIter<format::Block>,
-    data: RangeReader,
+    file_end: u64,
+    batch: VecDeque<Read>,
 }
 
 impl Body<'_> {
@@ -218,17 +225,11 @@ impl Body<'_> {
             return Ok(None);
         }
         let index = self.next / BLOCK_SIZE;
-        if self
-            .batch
-            .as_ref()
-            .is_none_or(|batch| batch.blocks.len() == 0)
-        {
-            self.batch = Some(self.open_batch(index).await?);
+        if self.batch.is_empty() {
+            self.open_batch(index).await?;
         }
-        let batch = self.batch.as_mut().context("OFPD batch missing")?;
-        let block = batch.blocks.next().context("OFPD batch ended early")?;
-        let encoded = batch.data.take(block.span.size as usize).await?;
-        let decoded = block.decode(encoded)?;
+        let block = self.batch.pop_front().context("OFPD batch ended early")?;
+        let decoded = block.bytes().await?;
         let first = (self.next % BLOCK_SIZE) as usize;
         let limit = (self.end - index * BLOCK_SIZE).min(decoded.len() as u64) as usize;
         let output = decoded.slice(first..limit);
@@ -236,11 +237,15 @@ impl Body<'_> {
         Ok(Some(output))
     }
 
-    async fn open_batch(&self, start: u64) -> Result<Batch> {
+    async fn open_batch(&mut self, start: u64) -> Result<()> {
         let lookup = self.lookup;
-        let end = self
-            .end
-            .div_ceil(BLOCK_SIZE)
+        let required_end = self.end.div_ceil(BLOCK_SIZE);
+        let prefetch_end = if lookup.reader.payloads.retains_blocks() {
+            self.file_end.div_ceil(BLOCK_SIZE)
+        } else {
+            required_end
+        };
+        let end = prefetch_end
             .min(start + BLOCKS_PER_READ)
             .min((start / BLOCKS_PER_PAGE + 1) * BLOCKS_PER_PAGE);
         let page = lookup.root.block_page(start)?;
@@ -249,18 +254,91 @@ impl Body<'_> {
             .metadata
             .read(&lookup.reader.origin, &lookup.release, page)
             .await?;
-        let blocks = lookup.root.blocks(&data, start, end)?;
-        let first = blocks.first().context("OFPD empty batch")?.span.offset;
-        let last = blocks.last().context("OFPD empty batch")?.end();
-        let length = u32::try_from(last - first)?;
-        let data = lookup
+        let mut blocks = lookup.root.blocks(&data, start, end)?.into_iter();
+        let first = blocks.next().context("OFPD empty batch")?;
+        let (read, fill) = lookup.reader.payloads.reserve(lookup.block_key(&first))?;
+        self.batch.push_back(read);
+        let Some(fill) = fill else {
+            return Ok(());
+        };
+        let permit = lookup
             .reader
+            .origin_reads
+            .clone()
+            .try_acquire_owned()
+            .context("OFPD origin read capacity exhausted")?;
+        let mut fills = VecDeque::with_capacity(BLOCKS_PER_READ as usize);
+        fills.push_back((first, fill));
+        for (index, block) in (start + 1..).zip(blocks) {
+            let Ok((read, Some(fill))) = lookup.reader.payloads.reserve(lookup.block_key(&block))
+            else {
+                break;
+            };
+            if index < required_end {
+                self.batch.push_back(read);
+            }
+            fills.push_back((block, fill));
+        }
+        let reader = lookup.reader.clone();
+        let release = lookup.release.clone();
+        tokio::spawn(async move {
+            let _permit = permit;
+            reader.fill_batch(&release, fills).await;
+        });
+        Ok(())
+    }
+}
+
+impl Lookup {
+    fn block_key(&self, block: &format::Block) -> BlockKey {
+        BlockKey {
+            namespace: self.release.project_id,
+            sha256: block.span.digest,
+            length: block.decoded,
+        }
+    }
+}
+
+impl ReaderState {
+    async fn fill_batch(&self, release: &Release, mut fills: VecDeque<(format::Block, Fill)>) {
+        let first = fills
+            .front()
+            .expect("OFPD fill contains a block")
+            .0
+            .span
+            .offset;
+        let last = fills.back().expect("OFPD fill contains a block").0.end();
+        // A verified extent page bounds a contiguous batch to four blocks.
+        let mut data = match self
             .origin
-            .read(&lookup.release, first, length)
-            .await?;
-        Ok(Batch {
-            blocks: blocks.into_iter(),
-            data,
-        })
+            .read(release, first, (last - first) as u32)
+            .await
+        {
+            Ok(data) => data,
+            Err(error) => {
+                let message = Arc::<str>::from(error.to_string());
+                for (_, fill) in fills {
+                    fill.fail(message.clone());
+                }
+                return;
+            }
+        };
+        while let Some((block, fill)) = fills.pop_front() {
+            let result = data
+                .take(block.span.size as usize)
+                .await
+                .and_then(|encoded| block.decode(encoded));
+            match result {
+                Ok(bytes) => fill.publish_verified(&self.payloads, bytes),
+                Err(error) => {
+                    let message = Arc::<str>::from(error.to_string());
+                    fill.fail(message.clone());
+                    for (_, fill) in fills {
+                        fill.fail(message.clone());
+                    }
+                    return;
+                }
+            }
+        }
     }
 }
