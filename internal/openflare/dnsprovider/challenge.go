@@ -43,7 +43,10 @@ func (c *recordChallenge) CleanUp(_, _, keyAuth string) error {
 	if !ok {
 		return nil
 	}
-	record := stored.(challengeRecord)
+	record, ok := stored.(challengeRecord)
+	if !ok {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	if err := c.adapter.DeleteRecord(ctx, record.zone, record.id); err != nil {

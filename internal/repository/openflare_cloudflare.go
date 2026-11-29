@@ -14,6 +14,14 @@ import (
 
 const singletonCFConnectionID uint = 1
 
+func cfDB(ctx context.Context) (*gorm.DB, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, errors.New(errDatabaseNotInitialized)
+	}
+	return conn, nil
+}
+
 // CFPointingMemberContext contains all local state needed to reconcile one member.
 type CFPointingMemberContext struct {
 	Member model.CFPointingMember
@@ -25,9 +33,9 @@ type CFPointingMemberContext struct {
 
 // GetCFConnection returns the global Cloudflare connection.
 func GetCFConnection(ctx context.Context) (*model.CFConnection, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return nil, err
 	}
 	var item model.CFConnection
 	if err := conn.First(&item, singletonCFConnectionID).Error; err != nil {
@@ -38,9 +46,9 @@ func GetCFConnection(ctx context.Context) (*model.CFConnection, error) {
 
 // UpsertCFConnection creates or replaces the global Cloudflare connection.
 func UpsertCFConnection(ctx context.Context, item *model.CFConnection) error {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return err
 	}
 	item.ID = singletonCFConnectionID
 	return conn.Save(item).Error
@@ -48,17 +56,21 @@ func UpsertCFConnection(ctx context.Context, item *model.CFConnection) error {
 
 // DeleteCFConnection clears the global Cloudflare connection.
 func DeleteCFConnection(ctx context.Context) error {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return err
 	}
 	return conn.Delete(&model.CFConnection{}, singletonCFConnectionID).Error
 }
 
 // ListCFPointingGroups lists Cloudflare pointing groups newest first.
 func ListCFPointingGroups(ctx context.Context) ([]model.CFPointingGroup, error) {
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var items []model.CFPointingGroup
-	if err := db.DB(ctx).Order("id desc").Find(&items).Error; err != nil {
+	if err := conn.Order("id desc").Find(&items).Error; err != nil {
 		return nil, err
 	}
 	return items, nil
@@ -66,13 +78,21 @@ func ListCFPointingGroups(ctx context.Context) ([]model.CFPointingGroup, error) 
 
 // UpdateCFPointingGroupTarget updates the active node or custom-record target.
 func UpdateCFPointingGroupTarget(ctx context.Context, groupID uint, changes map[string]any) error {
-	return db.DB(ctx).Model(&model.CFPointingGroup{}).Where("id = ?", groupID).Updates(changes).Error
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return err
+	}
+	return conn.Model(&model.CFPointingGroup{}).Where("id = ?", groupID).Updates(changes).Error
 }
 
 // GetCFPointingGroup returns a group by ID.
 func GetCFPointingGroup(ctx context.Context, id uint) (*model.CFPointingGroup, error) {
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var item model.CFPointingGroup
-	if err := db.DB(ctx).First(&item, id).Error; err != nil {
+	if err := conn.First(&item, id).Error; err != nil {
 		return nil, err
 	}
 	return &item, nil
@@ -80,23 +100,39 @@ func GetCFPointingGroup(ctx context.Context, id uint) (*model.CFPointingGroup, e
 
 // CreateCFPointingGroup creates a group.
 func CreateCFPointingGroup(ctx context.Context, item *model.CFPointingGroup) error {
-	return db.DB(ctx).Create(item).Error
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return err
+	}
+	return conn.Create(item).Error
 }
 
 // SaveCFPointingGroup persists a group.
 func SaveCFPointingGroup(ctx context.Context, item *model.CFPointingGroup) error {
-	return db.DB(ctx).Save(item).Error
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return err
+	}
+	return conn.Save(item).Error
 }
 
 // DeleteCFPointingGroup deletes an empty group.
 func DeleteCFPointingGroup(ctx context.Context, id uint) error {
-	return db.DB(ctx).Delete(&model.CFPointingGroup{}, id).Error
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return err
+	}
+	return conn.Delete(&model.CFPointingGroup{}, id).Error
 }
 
 // CountCFPointingMembersByGroupID counts members in a group.
 func CountCFPointingMembersByGroupID(ctx context.Context, groupID uint) (int64, error) {
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return 0, err
+	}
 	var count int64
-	err := db.DB(ctx).Table("of_cf_pointing_members AS members").
+	err = conn.Table("of_cf_pointing_members AS members").
 		Joins("JOIN of_zone_domains AS domains ON domains.id = members.zone_domain_id").
 		Where("members.group_id = ?", groupID).Count(&count).Error
 	return count, err
@@ -104,8 +140,12 @@ func CountCFPointingMembersByGroupID(ctx context.Context, groupID uint) (int64, 
 
 // ListCFPointingMembersByGroupID lists members by group.
 func ListCFPointingMembersByGroupID(ctx context.Context, groupID uint) ([]model.CFPointingMember, error) {
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var items []model.CFPointingMember
-	if err := db.DB(ctx).Where("group_id = ?", groupID).Order("id asc").Find(&items).Error; err != nil {
+	if err := conn.Where("group_id = ?", groupID).Order("id asc").Find(&items).Error; err != nil {
 		return nil, err
 	}
 	return items, nil
@@ -113,8 +153,12 @@ func ListCFPointingMembersByGroupID(ctx context.Context, groupID uint) ([]model.
 
 // ListCFPointingMembersByActiveNodeID lists members whose group currently targets a node.
 func ListCFPointingMembersByActiveNodeID(ctx context.Context, nodeID uint) ([]model.CFPointingMember, error) {
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var items []model.CFPointingMember
-	err := db.DB(ctx).Table("of_cf_pointing_members AS members").
+	err = conn.Table("of_cf_pointing_members AS members").
 		Select("members.*").
 		Joins("JOIN of_cf_pointing_groups AS groups ON groups.id = members.group_id").
 		Where("groups.active_node_id = ? AND groups.enabled = ?", nodeID, true).
@@ -124,8 +168,12 @@ func ListCFPointingMembersByActiveNodeID(ctx context.Context, nodeID uint) ([]mo
 
 // GetCFPointingMember returns a member scoped to its group.
 func GetCFPointingMember(ctx context.Context, groupID, memberID uint) (*model.CFPointingMember, error) {
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var item model.CFPointingMember
-	if err := db.DB(ctx).Where("id = ? AND group_id = ?", memberID, groupID).First(&item).Error; err != nil {
+	if err := conn.Where("id = ? AND group_id = ?", memberID, groupID).First(&item).Error; err != nil {
 		return nil, err
 	}
 	return &item, nil
@@ -133,8 +181,12 @@ func GetCFPointingMember(ctx context.Context, groupID, memberID uint) (*model.CF
 
 // GetCFPointingMemberByID returns a member by ID.
 func GetCFPointingMemberByID(ctx context.Context, id uint) (*model.CFPointingMember, error) {
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var item model.CFPointingMember
-	if err := db.DB(ctx).First(&item, id).Error; err != nil {
+	if err := conn.First(&item, id).Error; err != nil {
 		return nil, err
 	}
 	return &item, nil
@@ -142,8 +194,12 @@ func GetCFPointingMemberByID(ctx context.Context, id uint) (*model.CFPointingMem
 
 // GetCFPointingMemberByZoneDomainID returns the member managing a ZoneDomain.
 func GetCFPointingMemberByZoneDomainID(ctx context.Context, zoneDomainID uint) (*model.CFPointingMember, error) {
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var item model.CFPointingMember
-	if err := db.DB(ctx).Where("zone_domain_id = ?", zoneDomainID).First(&item).Error; err != nil {
+	if err := conn.Where("zone_domain_id = ?", zoneDomainID).First(&item).Error; err != nil {
 		return nil, err
 	}
 	return &item, nil
@@ -154,8 +210,12 @@ func ListCFPointingMembersByZoneDomainIDs(ctx context.Context, zoneDomainIDs []u
 	if len(zoneDomainIDs) == 0 {
 		return []model.CFPointingMember{}, nil
 	}
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var items []model.CFPointingMember
-	if err := db.DB(ctx).Where("zone_domain_id IN ?", zoneDomainIDs).Find(&items).Error; err != nil {
+	if err := conn.Where("zone_domain_id IN ?", zoneDomainIDs).Find(&items).Error; err != nil {
 		return nil, err
 	}
 	return items, nil
@@ -163,28 +223,48 @@ func ListCFPointingMembersByZoneDomainIDs(ctx context.Context, zoneDomainIDs []u
 
 // CreateCFPointingMember creates a member.
 func CreateCFPointingMember(ctx context.Context, item *model.CFPointingMember) error {
-	return db.DB(ctx).Create(item).Error
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return err
+	}
+	return conn.Create(item).Error
 }
 
 // SaveCFPointingMember persists a member.
 func SaveCFPointingMember(ctx context.Context, item *model.CFPointingMember) error {
-	return db.DB(ctx).Save(item).Error
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return err
+	}
+	return conn.Save(item).Error
 }
 
 // UpdateCFPointingMemberColumns updates selected member fields.
 func UpdateCFPointingMemberColumns(ctx context.Context, id uint, changes map[string]any) error {
-	return db.DB(ctx).Model(&model.CFPointingMember{}).Where("id = ?", id).Updates(changes).Error
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return err
+	}
+	return conn.Model(&model.CFPointingMember{}).Where("id = ?", id).Updates(changes).Error
 }
 
 // DeleteCFPointingMember deletes a member.
 func DeleteCFPointingMember(ctx context.Context, item *model.CFPointingMember) error {
-	return db.DB(ctx).Delete(item).Error
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return err
+	}
+	return conn.Delete(item).Error
 }
 
 // ListAvailableCFZoneDomains returns ZoneDomains not already managed by Cloudflare pointing.
 func ListAvailableCFZoneDomains(ctx context.Context) ([]model.ZoneDomain, error) {
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var items []model.ZoneDomain
-	err := db.DB(ctx).Where(`NOT EXISTS (
+	err = conn.Where(`NOT EXISTS (
 		SELECT 1 FROM of_cf_pointing_members AS members
 		WHERE members.zone_domain_id = of_zone_domains.id
 	)`).Order("domain asc").Find(&items).Error
@@ -193,6 +273,9 @@ func ListAvailableCFZoneDomains(ctx context.Context) ([]model.ZoneDomain, error)
 
 // GetCFPointingMemberContext loads one member and all referenced local objects.
 func GetCFPointingMemberContext(ctx context.Context, memberID uint) (*CFPointingMemberContext, error) {
+	if _, err := cfDB(ctx); err != nil {
+		return nil, err
+	}
 	member, err := GetCFPointingMemberByID(ctx, memberID)
 	if err != nil {
 		return nil, err
@@ -221,8 +304,12 @@ func GetCFPointingMemberContext(ctx context.Context, memberID uint) (*CFPointing
 
 // GetZoneDomainByID returns a ZoneDomain by primary key.
 func GetZoneDomainByID(ctx context.Context, id uint) (*model.ZoneDomain, error) {
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var item model.ZoneDomain
-	if err := db.DB(ctx).First(&item, id).Error; err != nil {
+	if err := conn.First(&item, id).Error; err != nil {
 		return nil, err
 	}
 	return &item, nil
@@ -230,20 +317,32 @@ func GetZoneDomainByID(ctx context.Context, id uint) (*model.ZoneDomain, error) 
 
 // MarkCFPointingGroupMembersPending resets every member after target changes.
 func MarkCFPointingGroupMembersPending(ctx context.Context, groupID uint) error {
-	return db.DB(ctx).Model(&model.CFPointingMember{}).Where("group_id = ?", groupID).
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return err
+	}
+	return conn.Model(&model.CFPointingMember{}).Where("group_id = ?", groupID).
 		Updates(map[string]any{"sync_status": model.CFMemberSyncPending, "last_error": ""}).Error
 }
 
 // UpdateCFPointingGroupMembersProxied updates proxied state for every member in a group.
 func UpdateCFPointingGroupMembersProxied(ctx context.Context, groupID uint, proxied bool) error {
-	return db.DB(ctx).Model(&model.CFPointingMember{}).Where("group_id = ?", groupID).
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return err
+	}
+	return conn.Model(&model.CFPointingMember{}).Where("group_id = ?", groupID).
 		Update("proxied", proxied).Error
 }
 
 // HasPendingCFPointingGroupMembers reports whether a group has members awaiting reconciliation.
 func HasPendingCFPointingGroupMembers(ctx context.Context, groupID uint) (bool, error) {
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return false, err
+	}
 	var count int64
-	err := db.DB(ctx).Model(&model.CFPointingMember{}).
+	err = conn.Model(&model.CFPointingMember{}).
 		Where("group_id = ? AND sync_status = ?", groupID, model.CFMemberSyncPending).
 		Count(&count).Error
 	return count > 0, err
@@ -251,7 +350,11 @@ func HasPendingCFPointingGroupMembers(ctx context.Context, groupID uint) (bool, 
 
 // DeleteCFPointingGroupAndMembers removes a group after its remote records are deleted.
 func DeleteCFPointingGroupAndMembers(ctx context.Context, groupID uint) error {
-	return db.DB(ctx).Transaction(func(tx *gorm.DB) error {
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return err
+	}
+	return conn.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("group_id = ?", groupID).Delete(&model.CFPointingMember{}).Error; err != nil {
 			return err
 		}

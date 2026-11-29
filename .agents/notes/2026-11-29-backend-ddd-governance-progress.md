@@ -717,7 +717,55 @@
 
 ## M17 多云 DNS 账号与故障切换指向 (`dns-account-and-cloudflare`)
 
-涉及路径：`internal/apps/openflare/dnsaccount`、`internal/apps/openflare/cloudflare`、`internal/openflare/dnsprovider`
+涉及路径：`internal/apps/openflare/dnsaccount`、`internal/apps/openflare/cloudflare`、`internal/openflare/dnsprovider`、`internal/repository/openflare_cloudflare.go`、`internal/repository/openflare_dns_account.go`
+
+### 发现的问题
+
+1. **错误边界泄漏内部异常与缺失状态校验（Architectural Erosion / Leaky Abstraction）**
+   - `cloudflare/routers.go` 中的 `abortLogic` 将未命中 `gorm.ErrRecordNotFound` / `errMemberExists` / `errTaskDispatchFailed` 的所有错误均通过 `default: response.AbortBadRequest(c, err.Error())` 返回：导致数据库查询失败、GORM/SQLite 驱动报错等服务端运行时异常被直接暴露为 HTTP `400`，且未用 `pkg/logger` 记日志。
+   - `SyncGroupHandler` 与 `SyncMemberHandler` 未校验分组/成员存在性（`SyncMemberHandler` 甚至丢弃路径中的 `groupID` 未校验归属），对不存在资源仍尝试入队；入队失败时也未记日志。
+   - `cloudflare/routers.go` 多处 Handler 缺失 `@Failure 401` / `@Failure 404` / `@Failure 500` Swagger 注解。
+
+2. **仓储层空 DB 防护缺失（Reliability）**
+   - `internal/repository/openflare_cloudflare.go` 仅前 3 个连接方法检查 `conn == nil`，其余 20 余个方法均直接链式调用 `db.DB(ctx)`；`internal/repository/openflare_dns_account.go` 中的 `DNSAccountHasPointingRecords` 同理直接解引用 `db.DB(ctx)`，数据库不可用时会直接 panic。
+
+3. **巨石文件膨胀、静默错误与样板重复（Accidental Complexity / Duplication）**
+   - `cloudflare/logics.go`（1117 行）混杂全局连接凭证（Connection）、指向分组 CRUD 与 SmartDNS/TTL 策略（Groups）、成员管理与批量操作（Members）、节点健康检查与故障切换（Failover）四个子域，亟待按内聚职责拆文件。
+   - `MoveMember` / `BatchMoveMembers` / `BatchRemoveMembers` 使用 `sourceGroup, _ := repository.GetCFPointingGroup(...)` 静默忽略数据库错误与源分组校验；`BatchMoveMembers` / `BatchRemoveMembers` 对批量持久化失败仅记日志不返回；`buildGroupItem` 静默忽略 `GetDNSPolicyByID` 非 NotFound 错误；`RemoveMember` / `DeleteGroup` 删除远端 DNS 记录失败后未记录原始错误日志；`SyncMemberTaskHandler.Execute` 存在 `_ = json.Unmarshal` 且与组/节点同步任务重复 `ValidatePayload` 逻辑。
+
+4. **跨模块空指针防护与 `dnsprovider` 冗余包装（Leaky Abstraction）**
+   - `dnsaccount.OpenAdapter` 与 `Route.Open` 缺少空指针检查。
+   - `dnsprovider/cloudflare.go` 存在仅测试使用的 `ListARecords` / `CreateARecord` / `UpdateARecord` 冗余方法；`dnsprovider/challenge.go` 中 `CleanUp` 未校验 `sync.Map` 类型断言结果。
+
+5. **测试覆盖缺口**
+   - `internal/apps/openflare/dnsaccount` 缺少自身单元测试；`cloudflare` 缺少服务端异常 `500` 脱敏、同步接口 `404` 与跨组归属校验、空 DB 仓储安全返回等测试；`dnsprovider` 缺少凭证校验、`Challenge` 适配器回退与 `429 Retry-After` / API 错误解包测试。
+
+### 修复与治理措施
+
+1. **统一错误边界与入队存在性/归属校验**
+   - 在 `cloudflare/errs.go` 定义显式语义错误类型 `validationError`、`conflictError` 与 `dispatchError`，并在 `cloudflare/routers.go` `abortLogic` 中收敛为 `400` / `409` / `404` / `500`：业务校验错误保留可读文案，未知数据库与系统异常统一通过 `logger.ErrorF` 记日志并对外脱敏为 `"Cloudflare operation failed"`，彻底杜绝将内部 DB/GORM 报错泄漏为 `400`。
+   - 新增 `QueueGroupSync` 与 `QueueMemberSync`（`members.go`），在 `SyncGroupHandler` / `SyncMemberHandler` 入队前校验分组存在性及成员归属（跨组同步返回 `404` 消除 IDOR 隐患）；补全 `routers.go` 缺失的 `@Failure 401/404/500` Swagger 注释并重新生成 OpenAPI 文档。
+
+2. **仓储层空 DB 防护**
+   - 在 `internal/repository/openflare_cloudflare.go` 提取 `cfDB(ctx)` 为全文件所有查询/写入/事务方法提供统一 `errDatabaseNotInitialized` 防护；在 `internal/repository/openflare_dns_account.go` `DNSAccountHasPointingRecords` 增加 `conn == nil` 检查。
+
+3. **巨石文件拆分、消除静默吞错与去重**
+   - 将 1117 行 `cloudflare/logics.go` 拆分为 4 个高内聚子模块文件：`connection.go`（凭证与令牌校验，`resolveStoredAuthorization` 扁平化 `switch`）、`groups.go`（分组 CRUD、SmartDNS 委托与 TTL/节点策略）、`members.go`（成员 CRUD、批量操作与同步队列）及 `failover.go`（节点健康检测与主备/隔离切换）。
+   - 修复 `MoveMember` / `BatchMoveMembers` / `BatchRemoveMembers` 对源分组静默丢弃错误问题及批量写入失败未传播的问题；在 `buildGroupItem` 传播 `GetDNSPolicyByID` 非 `NotFound` 数据库错误；在 `RemoveMember` / `DeleteGroup` 删除远端 DNS 失败时先用 `logger.ErrorF` 记详细根因再返回安全错误；在 `cloudflare/tasks.go` 提取泛型 `validateIDTaskPayload` 消除 3 个任务 `ValidatePayload` 样板，并补齐 `SyncMemberTaskHandler.Execute` 的 JSON 解码错误检查。
+
+4. **`dnsaccount` / `dnsprovider` 防护与去冗余**
+   - `dnsaccount.OpenAdapter` 与 `Route.Open` 增加 `nil` 防护；`dnsprovider/challenge.go` `CleanUp` 安全校验 `sync.Map` 类型断言；`dnsprovider/cloudflare.go` 移除仅测试使用的 `ListARecords` / `CreateARecord` / `UpdateARecord` 冗余包装，并更新 `client_test.go` 直接使用通用 `ListRecords` / `CreateRecord` / `UpdateRecord`。
+
+5. **测试治理**
+   - 新增 `internal/apps/openflare/dnsaccount/logics_test.go`，覆盖区域最长后缀匹配、`preferred` 去歧义、`strictParent`、空值/未就绪防护及 `Refresh`/`RefreshHandler` 失败状态持久化；
+   - 在 `internal/openflare/dnsprovider/adapters_test.go` 补充凭证/能力校验与 `429 Retry-After` 重试及错误解包测试；
+   - 在 `internal/apps/openflare/cloudflare/routers_test.go` 补充同步接口 `404`/跨组归属、空 DB 全端点 `500` 脱敏及零 panic 验证。
+
+### 验证结果
+
+- `golangci-lint run ./internal/apps/openflare/cloudflare/... ./internal/apps/openflare/dnsaccount/... ./internal/openflare/dnsprovider/... ./internal/repository/...`：0 issues。
+- `go test -count=1 -race ./internal/openflare/dnsprovider/... ./internal/apps/openflare/dnsaccount/... ./internal/apps/openflare/cloudflare/... ./internal/apps/openflare/smartdns/... ./internal/apps/openflare/tls/... ./internal/apps/openflare/zone/... ./internal/apps/openflare/agent/... ./internal/repository/... ./internal/repository/logstore/... ./tests/integration/...` 与 `go test -count=1 ./internal/apps/openflare/node/...`：全部通过。
+- `make swagger`、`go build -o /dev/null ./cmd/server`、`tools/lint/update_go_license.sh --check` 与 `go run ./tools/codegen/generate-automation-catalog -check` 全部通过。
 
 ## M18 SmartDNS 与网络质量探测 (`smartdns-and-network-quality`)
 

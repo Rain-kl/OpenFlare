@@ -25,6 +25,7 @@ const (
 	errSyncFailed                  = "Cloudflare DNS synchronization failed"
 	errDeleteRemoteFailed          = "failed to delete Cloudflare DNS record"
 	errTaskDispatchFailed          = "unable to enqueue Cloudflare synchronization task"
+	errOperationFailed             = "Cloudflare operation failed"
 	errTargetGroupSame             = "target group must differ from the current group"
 	errTargetGroupInvalid          = "target group was not found"
 	errNoMembersSelected           = "no members selected"
@@ -33,3 +34,26 @@ const (
 	errSmartDNSHostInvalid         = "SmartDNS CNAME target host must be a valid subdomain of the delegation domain"
 	errSmartDNSProxyUnsupported    = "SmartDNS pointing groups cannot enable Cloudflare proxy"
 )
+
+type validationError struct {
+	msg string
+}
+
+func (e *validationError) Error() string { return e.msg }
+
+func newValidationError(msg string) error {
+	return &validationError{msg: msg}
+}
+
+type conflictError struct {
+	msg string
+}
+
+func (e *conflictError) Error() string { return e.msg }
+
+type dispatchError struct {
+	err error
+}
+
+func (e *dispatchError) Error() string { return errTaskDispatchFailed }
+func (e *dispatchError) Unwrap() error { return e.err }

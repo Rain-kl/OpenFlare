@@ -69,16 +69,16 @@ func TestHTTPClientVerifyTokenAndManageARecord(t *testing.T) {
 	if err != nil || zone.ID != "zone-1" {
 		t.Fatalf("FindZone() = %+v, %v", zone, err)
 	}
-	records, err := client.ListARecords(ctx, zone.ID, "api.example.com")
+	records, err := client.ListRecords(ctx, zone.ID, "api.example.com", "A")
 	if err != nil || len(records) != 0 {
-		t.Fatalf("ListARecords() = %+v, %v", records, err)
+		t.Fatalf("ListRecords() = %+v, %v", records, err)
 	}
-	record, err := client.CreateARecord(ctx, zone.ID, RecordInput{Type: "A", Name: "api.example.com", Content: "203.0.113.10", Proxied: true, TTL: 1})
+	record, err := client.CreateRecord(ctx, zone.ID, RecordInput{Type: "A", Name: "api.example.com", Content: "203.0.113.10", Proxied: true, TTL: 1})
 	if err != nil || record.ID != "record-1" {
-		t.Fatalf("CreateARecord() = %+v, %v", record, err)
+		t.Fatalf("CreateRecord() = %+v, %v", record, err)
 	}
-	if _, err := client.UpdateARecord(ctx, zone.ID, record.ID, RecordInput{Type: "A", Name: record.Name, Content: "203.0.113.11", TTL: 300}); err != nil {
-		t.Fatalf("UpdateARecord() error = %v", err)
+	if _, err := client.UpdateRecord(ctx, zone.ID, record.ID, RecordInput{Type: "A", Name: record.Name, Content: "203.0.113.11", TTL: 300}); err != nil {
+		t.Fatalf("UpdateRecord() error = %v", err)
 	}
 	if err := client.DeleteRecord(ctx, zone.ID, record.ID); err != nil {
 		t.Fatalf("DeleteRecord() error = %v", err)
