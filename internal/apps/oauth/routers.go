@@ -8,11 +8,10 @@ import (
 	"net/http"
 
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/shared/response"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
-
-	"github.com/Rain-kl/Wavelet/internal/shared/response"
 )
 
 // BasicUserInfo 用户基本信息结构体
@@ -71,15 +70,6 @@ func UserInfo(c *gin.Context) {
 	)
 }
 
-// GetLoginURL 获取登录地址
-// @Summary 获取登录地址
-// @Description 生成 OAuth 登录 URL，前端跳转至该地址完成授权。返回的 URL 中包含 state 参数用于 CSRF 防护。
-// @Tags oauth
-// @Produce json
-// @Success 200 {object} response.Any{data=string} "OAuth 登录 URL"
-// @Failure 500 {object} response.Any "Redis 异常或内部错误"
-// @Router /api/v1/oauth/login [get]
-
 // Logout 退出登录
 // @Summary 退出登录
 // @Description 清除当前用户的登录会话，完成退出。清除 Cookie 中的 Session 数据。
@@ -90,23 +80,19 @@ func UserInfo(c *gin.Context) {
 // @Failure 500 {object} response.Any "Session 清除失败"
 // @Router /api/v1/oauth/logout [get]
 func Logout(c *gin.Context) {
+	ctx := c.Request.Context()
 	session := sessions.Default(c)
-	userID := session.Get(UserIDKey)
+	userID := GetUserIDFromSession(session)
 	username := session.Get(UserNameKey)
-	if userID != nil {
-		logger.InfoF(c.Request.Context(), "[LoginAudit] user logged out: %v, ID: %v, IP: %s", username, userID, c.ClientIP())
-		if id, ok := userID.(uint64); ok {
-			InvalidateCachedUser(c.Request.Context(), id)
-		} else if idFloat, ok := userID.(float64); ok {
-			InvalidateCachedUser(c.Request.Context(), uint64(idFloat))
-		} else if idInt, ok := userID.(int); ok && idInt >= 0 {
-			InvalidateCachedUser(c.Request.Context(), uint64(idInt))
-		}
+	if userID > 0 {
+		logger.InfoF(ctx, "[LoginAudit] user logged out: %v, ID: %d, IP: %s", username, userID, c.ClientIP())
+		InvalidateCachedUser(ctx, userID)
 	}
 	session.Options(GetSessionOptions(-1))
 	session.Clear()
 	if err := session.Save(); err != nil {
-		response.AbortInternal(c, err.Error())
+		logger.ErrorF(ctx, "[OAuth] Failed to clear session on logout (user=%d): %v", userID, err)
+		response.AbortInternal(c, errOAuthLogoutFailed)
 		return
 	}
 	c.JSON(http.StatusOK, response.OKNil())

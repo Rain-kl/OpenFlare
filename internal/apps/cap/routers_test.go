@@ -154,4 +154,44 @@ func TestCapEndpointsAndMiddleware(t *testing.T) {
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 Unauthorized on replayed token, got %d. Body: %s", w.Code, w.Body.String())
 	}
+
+	// 9. Invalid redeem payload should return 400
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest("POST", "/api/cap/redeem", bytes.NewBufferString(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 Bad Request for empty redeem payload, got %d. Body: %s", w.Code, w.Body.String())
+	}
+
+	// 10. Incorrect solutions should return 400
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest("POST", "/api/cap/challenge", nil)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for second challenge, got %d", w.Code)
+	}
+	secondChallenge := decodeAPIResponse[pkgcap.ChallengeResponse](t, w.Body.Bytes())
+	badBody, _ := json.Marshal(redeemRequest{
+		Token:     secondChallenge.Token,
+		Solutions: []int{-1, -2, -3},
+	})
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest("POST", "/api/cap/redeem", bytes.NewBuffer(badBody))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 Bad Request for wrong solutions, got %d. Body: %s", w.Code, w.Body.String())
+	}
+
+	// 11. Unconfigured manager (empty SessionSecret) should return 500 with safe message
+	config.Config.App.SessionSecret = ""
+	once = sync.Once{}
+	defaultManager = nil
+	w = httptest.NewRecorder()
+	req, _ = http.NewRequest("POST", "/api/cap/challenge", nil)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 when secret missing, got %d. Body: %s", w.Code, w.Body.String())
+	}
 }

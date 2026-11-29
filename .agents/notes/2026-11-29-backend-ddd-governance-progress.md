@@ -263,6 +263,43 @@
 
 涉及路径：`internal/apps/oauth`、`internal/apps/cap`、`internal/apps/admin/auth_source`
 
+### 发现的问题
+
+1. **`internal/apps/cap`（PoW 人机验证）分层、并发初始化与测试问题**
+   - **分层缺失与错误透传**：`routers.go` 直接持有业务流程，`Challenge`/`Redeem` 未经过 `logics.go` 也未用 `pkg/logger` 记录服务端错误，直接通过 `response.AbortInternal(c, err.Error())` 与 `response.AbortBadRequest(c, err.Error())` 暴露原始异常细节。
+   - **Pub/Sub `sync.Once` 守卫失效缺陷 (`runtime_settings.go`)**：`runtimeSettingsManager.get()` 在 `listenerOnce.Do(startRuntimeSettingsInvalidationListener)` 内部才判空 `db.Redis == nil`；若启动早期 Redis 未就绪，将永久消耗 `listenerOnce` 并导致后续无法建立配置失效订阅。此外缺少监听停止/重置钩子，且 `parseRuntimeSettings` 对 5 个配置项存在重复整型/布尔解析代码。
+   - **弱测试项 (`runtime_settings_test.go`)**：`TestIsRuntimeConfigKey` 仅断言两个静态 Key 的布尔返回值，缺少真实错误边界与 Redis Pub/Sub 失效验证。
+2. **`internal/apps/admin/auth_source`（管理员认证源管理）分层耦合与抽象泄漏**
+   - **Handler 过重**：`routers.go` 将参数绑定、OIDC Discovery 规范化、DB 读写及缓存失效全部耦合在一起，未拆出 `logics.go`。
+   - **Change Coupling / 抽象泄漏**：本地重复实现私有 `normalizeIssuer`（与 `oauth/auth_source_resolver.go` 一致），由调用方代为剥离 `/.well-known/...` 再传入 `oauth.InvalidateOIDCProviderCache`，且以 `_ = repository.InvalidateAuthSourceCache(...)` 静默吞错。
+   - **错误暴露**：`AbortInternal` / `AbortBadRequest` 直接透传底层 `err.Error()` 且未记录日志。
+3. **`internal/apps/oauth`（OAuth/OIDC 与会话中间件）架构与复用退化**
+   - **Handler/Logic 耦合**：`handler_authorize.go`（`GetLoginURL` 与 `Authorize` 大段重复 state 签发与 Redis 限流逻辑）、`handler_callback.go`、`handler_external_accounts.go` 与 `routers.go` 直接依赖 `*gin.Context` 完成业务逻辑并调用 `Abort*`，且直接返回内部错误字符串、静默丢弃 `db.Redis.Del` / `Expire` / `UpdateUserLastLoginAt` 错误。
+   - **缓存与 Pub/Sub 模板重复 (`cache.go`)**：Token 缓存与 User 缓存分别复制两套 L1 Otter + L2 Redis + Pub/Sub 监听与失效逻辑，且大量静默忽略 Redis 读写与发布错误。
+   - **偶然复杂性与冗余**：`routers.go` 残存无函数体的 `GetLoginURL` Swagger 注释；`Logout` 重复多分支类型断言而 `GetUserIDFromSession` 仅处理 `uint64`；`oauth_userinfo.go` 两处重复推导 `Username` 回退规则；`auth_source_resolver.go` 存在单行包装函数 `containsScope`；`oauth_test.go` 在 `init()` 直接生成 2048 位 RSA 密钥、`TestLogout` 仅发空请求断言 HTTP 200，且缺少限流/会话不匹配/登出失效缓存等关键用例。
+
+### 修复与治理措施
+
+1. **规范 `internal/apps/cap` 分层与修复动态配置订阅守卫**
+   - 新增 `internal/apps/cap/logics.go` 承接 scope 规范化、Challenge 生成与 Redeem 核销逻辑，`routers.go` 仅做参数绑定与 `abortCapError` / `response.OK` 映射；`errs.go` 补充安全客户端错误信息，通过 `logger` 记录底层失败详情。
+   - 修复 `runtime_settings.go` 中 `ensureInvalidationListener` 在 `listenerOnce.Do(...)` 内部判空 `db.Redis` 的缺陷（改为先判空再触发 `Do`），增加 `StopRuntimeSettingsListener()`（由 `ResetRuntimeSettingsForTest` 联动清理）及协程内 `defer cancel()`；抽出 `parsePositiveInt` / `parsePositiveSeconds` 消除重复配置解析。
+2. **解耦 `internal/apps/admin/auth_source` 并消除跨模块抽象泄漏**
+   - 拆分 `internal/apps/admin/auth_source/logics.go` 与 `errs.go`，将 ID/Name 解析、模型验证、CRUD 编排、冲突/缺失错误映射与多级缓存失效收拢至 logic 层；记录 `repository.InvalidateAuthSourceCache` 与数据库失败日志。
+   - 在 `oauth.InvalidateOIDCProviderCache` 内部统一调用 `NormalizeOIDCIssuer` 完成 URL 规范化，移除 `admin/auth_source` 中重复的私有 `normalizeIssuer` 实现。
+3. **重构 `internal/apps/oauth` 业务分层与通用两级缓存**
+   - 新增 `internal/apps/oauth/logics.go` 承载 `prepareOAuthAuthorize` / `createOAuthAuthorizeURL`（合并 `GetLoginURL` 与 `Authorize` 的 state 签发与限流分支）、`processOAuthCallback` / `completeCallbackBind` / `completeCallbackLogin` / `registerOAuthUser` 及外部帐号查询解绑逻辑；`handler_*.go` 保持纯粹 HTTP/Session/事件边界；`DeleteExternalAccount` 复用 `httpx.PositiveUint64Param`。
+   - 使用泛型 `oauthCache[K, V]`（`internal/apps/oauth/cache.go`）统一 Token 与 User 两套 L1 Otter + L2 Redis + Pub/Sub 失效与监听生命周期（附并发锁与 `defer cancel()`），并对 Redis 读写、状态删键、TTL 设置及 `UpdateUserLastLoginAt` 错误做可观测日志记录。
+   - 强化 `GetUserIDFromSession` 支持 `uint64`/`float64`/`int`/`int64` 消除 `Logout` 重复类型判断；抽取 `applyUserInfoFallbacks`（`oauth_userinfo.go`）；移除 `containsScope` 单行包装（直接调用 `slices.Contains`）及 `routers.go` 残存孤立 Swagger 注释。
+4. **测试治理**
+   - 移除 `cap/runtime_settings_test.go` 中微弱的常数 Key 检查 `TestIsRuntimeConfigKey`，新增 `TestRuntimeSettings_LazyRedisAndPubSubInvalidation` 验证先 nil 后挂接 Redis 的 Pub/Sub 失效链路；`cap/routers_test.go` 补全空请求体、错误解答与未配置密钥分支断言。
+   - 将 `oauth_test.go` 中的 RSA 测试密钥改为 `sync.Once` 惰性初始化，抽取 `extractSessionCookie`；把 `TestLogout` 升级为校验登出失效缓存与后续 `UserInfo` 拒访（401）的完整行为测试，并新增 `TestNormalizeOIDCIssuerAndProviderInvalidation` 与 `TestOAuthRateLimitingAndSessionMismatch`；`admin/auth_source/routers_test.go` 补充缺失 ID 安全错误边界与删除后缓存失效校验。
+
+### 验证结果
+
+- `go test -race ./internal/apps/oauth/... ./internal/apps/cap/... ./internal/apps/admin/auth_source/...` 与 `go test ./tests/integration/...` 全部通过。
+- `golangci-lint run ./internal/apps/oauth/... ./internal/apps/cap/... ./internal/apps/admin/auth_source/...` 0 issues。
+- `make swagger`、`go build -o /dev/null ./cmd/server` 与 `tools/lint/update_go_license.sh --check` 通过。
+
 ## M08 用户与令牌管理 (`user-and-access-token`)
 
 涉及路径：`internal/apps/user`、`internal/apps/admin/user`

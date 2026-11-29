@@ -5,12 +5,8 @@ package oauth
 
 import (
 	"net/http"
-	"strconv"
-	"strings"
 
-	"github.com/Rain-kl/Wavelet/internal/repository"
-
-	"github.com/Rain-kl/Wavelet/internal/shared"
+	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
 	"github.com/gin-gonic/gin"
 )
@@ -26,10 +22,9 @@ import (
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/oauth/external-accounts [get]
 func ListExternalAccounts(c *gin.Context) {
-	userID := GetUserIDFromContext(c)
-	accounts, err := repository.ListExternalAccountsByUserID(c.Request.Context(), userID)
+	accounts, err := listUserExternalAccounts(c.Request.Context(), GetUserIDFromContext(c))
 	if err != nil {
-		response.AbortInternal(c, err.Error())
+		abortOAuthError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(accounts))
@@ -47,19 +42,12 @@ func ListExternalAccounts(c *gin.Context) {
 // @Failure 401 {object} response.Any "未登录"
 // @Router /api/v1/oauth/external-accounts/{id}/delete [post]
 func DeleteExternalAccount(c *gin.Context) {
-	userID := GetUserIDFromContext(c)
-	if userID == 0 {
-		response.AbortUnauthorized(c, shared.UnAuthorized)
+	id, ok := httpx.PositiveUint64Param(c, "id", errInvalidExternalAccountBindingID)
+	if !ok {
 		return
 	}
-	rawID := strings.TrimSpace(c.Param("id"))
-	id, err := strconv.ParseUint(rawID, 10, 64)
-	if err != nil || id == 0 {
-		response.AbortBadRequest(c, errInvalidExternalAccountBindingID)
-		return
-	}
-	if err := repository.DeleteExternalAccountForUser(c.Request.Context(), id, userID); err != nil {
-		response.AbortBadRequest(c, err.Error())
+	if err := deleteUserExternalAccount(c.Request.Context(), id, GetUserIDFromContext(c)); err != nil {
+		abortOAuthError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, response.OKNil())

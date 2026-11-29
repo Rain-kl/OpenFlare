@@ -66,19 +66,7 @@ func buildOAuthUserInfo(ctx context.Context, source *model.AuthSource, code stri
 		}
 	}
 
-	if userInfo.Username == "" && userInfo.PreferredUsername != "" {
-		userInfo.Username = userInfo.PreferredUsername
-	}
-	if userInfo.Username == "" && userInfo.Email != "" {
-		userInfo.Username = strings.Split(userInfo.Email, "@")[0]
-	}
-	if userInfo.Username == "" && userInfo.Sub != "" {
-		userInfo.Username = userInfo.Sub
-	}
-	if userInfo.Name == "" {
-		userInfo.Name = userInfo.Username
-	}
-
+	applyUserInfoFallbacks(userInfo)
 	return userInfo, nil
 }
 
@@ -101,13 +89,7 @@ func verifyIDToken(ctx context.Context, verifier *oidc.IDTokenVerifier, token *o
 	return nil
 }
 
-func normalizeOAuthUserInfo(userInfo *model.OAuthUserInfo) error {
-	userInfo.Username = strings.TrimSpace(userInfo.Username)
-	userInfo.PreferredUsername = strings.TrimSpace(userInfo.PreferredUsername)
-	userInfo.Email = strings.TrimSpace(userInfo.Email)
-	userInfo.Name = strings.TrimSpace(userInfo.Name)
-	userInfo.AvatarURL = strings.TrimSpace(userInfo.AvatarURL)
-
+func applyUserInfoFallbacks(userInfo *model.OAuthUserInfo) {
 	if userInfo.Username == "" && userInfo.PreferredUsername != "" {
 		userInfo.Username = userInfo.PreferredUsername
 	}
@@ -117,11 +99,21 @@ func normalizeOAuthUserInfo(userInfo *model.OAuthUserInfo) error {
 	if userInfo.Username == "" && userInfo.Sub != "" {
 		userInfo.Username = userInfo.Sub
 	}
-	if userInfo.Username == "" {
-		return errors.New(errUsernameFromSourceFailed)
-	}
 	if userInfo.Name == "" {
 		userInfo.Name = userInfo.Username
+	}
+}
+
+func normalizeOAuthUserInfo(userInfo *model.OAuthUserInfo) error {
+	userInfo.Username = strings.TrimSpace(userInfo.Username)
+	userInfo.PreferredUsername = strings.TrimSpace(userInfo.PreferredUsername)
+	userInfo.Email = strings.TrimSpace(userInfo.Email)
+	userInfo.Name = strings.TrimSpace(userInfo.Name)
+	userInfo.AvatarURL = strings.TrimSpace(userInfo.AvatarURL)
+
+	applyUserInfoFallbacks(userInfo)
+	if userInfo.Username == "" {
+		return errors.New(errUsernameFromSourceFailed)
 	}
 	if !userInfo.Active {
 		userInfo.Active = true

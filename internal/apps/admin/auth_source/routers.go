@@ -1,41 +1,14 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Apache-2.0
 
-// Package auth_source 提供认证源管理功能
 package auth_source
 
 import (
-	"errors"
-	"fmt"
 	"net/http"
-	"strings"
-
-	"github.com/Rain-kl/Wavelet/internal/apps/admin"
-	"github.com/Rain-kl/Wavelet/internal/apps/oauth"
-	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/repository"
-	"github.com/gin-gonic/gin"
 
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/gin-gonic/gin"
 )
-
-// AuthSourceRequest 创建或更新认证源的请求参数
-type AuthSourceRequest struct {
-	Name               string `json:"name"`
-	Type               string `json:"type"`
-	DisplayName        string `json:"display_name"`
-	IsActive           bool   `json:"is_active"`
-	ClientID           string `json:"client_id"`
-	ClientSecret       string `json:"client_secret"`
-	OpenIDDiscoveryURL string `json:"openid_discovery_url"`
-	Scopes             string `json:"scopes"`
-	IconURL            string `json:"icon_url"`
-}
-
-// ToggleAuthSourceRequest 切换认证源启用状态的请求参数
-type ToggleAuthSourceRequest struct {
-	IsActive bool `json:"is_active"`
-}
 
 // ListAuthSources 获取认证源列表
 // @Summary 获取认证源列表
@@ -49,9 +22,9 @@ type ToggleAuthSourceRequest struct {
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/admin/auth-sources [get]
 func ListAuthSources(c *gin.Context) {
-	sources, err := repository.GetAuthSources(c.Request.Context())
+	sources, err := listAuthSources(c.Request.Context())
 	if err != nil {
-		response.AbortInternal(c, err.Error())
+		abortAuthSourceError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(sources))
@@ -73,27 +46,15 @@ func ListAuthSources(c *gin.Context) {
 func CreateAuthSource(c *gin.Context) {
 	var req AuthSourceRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+		response.AbortBadRequest(c, errAuthSourceInvalidParams)
 		return
 	}
 
-	source := model.AuthSource{
-		Name:               req.Name,
-		Type:               req.Type,
-		DisplayName:        req.DisplayName,
-		IsActive:           req.IsActive,
-		ClientID:           req.ClientID,
-		ClientSecret:       req.ClientSecret,
-		OpenIDDiscoveryURL: req.OpenIDDiscoveryURL,
-		Scopes:             req.Scopes,
-		IconURL:            req.IconURL,
-	}
-	if err := repository.CreateAuthSource(c.Request.Context(), &source); err != nil {
-		response.AbortBadRequest(c, err.Error())
+	source, err := createAuthSource(c.Request.Context(), req)
+	if err != nil {
+		abortAuthSourceError(c, err)
 		return
 	}
-	_ = repository.InvalidateAuthSourceCache(c.Request.Context())
-	source.Sanitize()
 	c.JSON(http.StatusOK, response.OK(source))
 }
 
@@ -113,53 +74,17 @@ func CreateAuthSource(c *gin.Context) {
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/admin/auth-sources/{id} [put]
 func UpdateAuthSource(c *gin.Context) {
-	id, err := parseSourceID(c)
-	if err != nil {
-		response.AbortBadRequest(c, err.Error())
-		return
-	}
-
 	var req AuthSourceRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+		response.AbortBadRequest(c, errAuthSourceInvalidParams)
 		return
 	}
 
-	// 记录更新前的 Discovery URL，以便更新成功后清除旧缓存条目。
-	existing, _ := repository.GetAuthSourceByID(c.Request.Context(), id)
-
-	source := model.AuthSource{
-		ID:                 id,
-		Name:               req.Name,
-		Type:               req.Type,
-		DisplayName:        req.DisplayName,
-		IsActive:           req.IsActive,
-		ClientID:           req.ClientID,
-		ClientSecret:       req.ClientSecret,
-		OpenIDDiscoveryURL: req.OpenIDDiscoveryURL,
-		Scopes:             req.Scopes,
-		IconURL:            req.IconURL,
-	}
-	keepSecret := source.ClientSecret == ""
-	if err := repository.UpdateAuthSource(c.Request.Context(), &source, keepSecret); err != nil {
-		response.AbortBadRequest(c, err.Error())
-		return
-	}
-
-	// Discovery URL 可能已变更，清除旧、新 issuer 的 provider 缓存，
-	// 确保下次登录时重新拉取最新 OIDC 元数据。
-	if existing != nil {
-		oauth.InvalidateOIDCProviderCache(normalizeIssuer(existing.OpenIDDiscoveryURL))
-	}
-	oauth.InvalidateOIDCProviderCache(normalizeIssuer(req.OpenIDDiscoveryURL))
-	_ = repository.InvalidateAuthSourceCache(c.Request.Context())
-
-	updated, err := repository.GetAuthSourceByID(c.Request.Context(), id)
+	updated, err := updateAuthSource(c.Request.Context(), c.Param("id"), req)
 	if err != nil {
-		response.AbortInternal(c, err.Error())
+		abortAuthSourceError(c, err)
 		return
 	}
-	updated.Sanitize()
 	c.JSON(http.StatusOK, response.OK(updated))
 }
 
@@ -178,23 +103,16 @@ func UpdateAuthSource(c *gin.Context) {
 // @Failure 403 {object} response.Any "无管理员权限"
 // @Router /api/v1/admin/auth-sources/{id}/toggle [put]
 func ToggleAuthSource(c *gin.Context) {
-	id, err := parseSourceID(c)
-	if err != nil {
-		response.AbortBadRequest(c, err.Error())
-		return
-	}
-
 	var req ToggleAuthSourceRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+		response.AbortBadRequest(c, errAuthSourceInvalidParams)
 		return
 	}
 
-	if err := repository.ToggleAuthSource(c.Request.Context(), id, req.IsActive); err != nil {
-		response.AbortBadRequest(c, err.Error())
+	if err := toggleAuthSource(c.Request.Context(), c.Param("id"), req.IsActive); err != nil {
+		abortAuthSourceError(c, err)
 		return
 	}
-	_ = repository.InvalidateAuthSourceCache(c.Request.Context())
 	c.JSON(http.StatusOK, response.OKNil())
 }
 
@@ -211,40 +129,9 @@ func ToggleAuthSource(c *gin.Context) {
 // @Failure 403 {object} response.Any "无管理员权限"
 // @Router /api/v1/admin/auth-sources/{id} [delete]
 func DeleteAuthSource(c *gin.Context) {
-	id, err := parseSourceID(c)
-	if err != nil {
-		response.AbortBadRequest(c, err.Error())
+	if err := deleteAuthSource(c.Request.Context(), c.Param("id")); err != nil {
+		abortAuthSourceError(c, err)
 		return
 	}
-	if err := repository.DeleteAuthSource(c.Request.Context(), id); err != nil {
-		response.AbortBadRequest(c, err.Error())
-		return
-	}
-	_ = repository.InvalidateAuthSourceCache(c.Request.Context())
 	c.JSON(http.StatusOK, response.OKNil())
-}
-
-func parseSourceID(c *gin.Context) (uint64, error) {
-	raw := c.Param("id")
-	if raw == "" {
-		return 0, errors.New(admin.InvalidAuthSourceID)
-	}
-	source, err := repository.GetAuthSourceByName(c.Request.Context(), raw)
-	if err == nil {
-		return source.ID, nil
-	}
-	var id uint64
-	if _, scanErr := fmt.Sscanf(raw, "%d", &id); scanErr != nil || id == 0 {
-		return 0, errors.New(admin.InvalidAuthSourceID)
-	}
-	return id, nil
-}
-
-// normalizeIssuer 将 Discovery URL 规范化为 issuer 基础 URL，
-// 与 oauth.buildOAuthConfig 中的规范化逻辑保持一致。
-func normalizeIssuer(discoveryURL string) string {
-	issuer := strings.TrimSuffix(strings.TrimSpace(discoveryURL), "/")
-	issuer = strings.TrimSuffix(issuer, "/.well-known/openid-configuration")
-	issuer = strings.TrimSuffix(issuer, "/.well-known/oauth-authorization-server")
-	return issuer
 }

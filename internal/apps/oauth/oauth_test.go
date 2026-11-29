@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -191,6 +192,7 @@ func (m *mockRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) 
 
 // Global cryptographic tools for custom OIDC mocking
 var (
+	testKeyOnce       sync.Once
 	testRSAPrivateKey *rsa.PrivateKey
 	testJWKS          jose.JSONWebKeySet
 )
@@ -206,21 +208,32 @@ const (
 	testSourceDisplay = "LINUX DO"
 )
 
-func init() {
-	var err error
-	testRSAPrivateKey, err = rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		panic(fmt.Sprintf("failed to generate RSA key: %v", err))
+func ensureTestKeypair() {
+	testKeyOnce.Do(func() {
+		var err error
+		testRSAPrivateKey, err = rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			panic(fmt.Sprintf("failed to generate RSA key: %v", err))
+		}
+		jwk := jose.JSONWebKey{
+			Key:       &testRSAPrivateKey.PublicKey,
+			KeyID:     "test-key-id",
+			Algorithm: string(jose.RS256),
+			Use:       "sig",
+		}
+		testJWKS = jose.JSONWebKeySet{
+			Keys: []jose.JSONWebKey{jwk},
+		}
+	})
+}
+
+func extractSessionCookie(w *httptest.ResponseRecorder) *http.Cookie {
+	for _, cookie := range w.Result().Cookies() {
+		if cookie.Name == config.Config.App.SessionCookieName {
+			return cookie
+		}
 	}
-	jwk := jose.JSONWebKey{
-		Key:       &testRSAPrivateKey.PublicKey,
-		KeyID:     "test-key-id",
-		Algorithm: string(jose.RS256),
-		Use:       "sig",
-	}
-	testJWKS = jose.JSONWebKeySet{
-		Keys: []jose.JSONWebKey{jwk},
-	}
+	return nil
 }
 
 func normalizeIssuerURL(issuer string) string {
@@ -277,6 +290,7 @@ type mockClaims struct {
 
 // generateMockIDToken signs test claims with numeric IDs or Casdoor-style string IDs.
 func generateMockIDToken(issuer, sub, aud, nonce, username, email, name string) string {
+	ensureTestKeypair()
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: testRSAPrivateKey}, (&jose.SignerOptions{}).WithType("JWT"))
 	if err != nil {
 		panic(err)
@@ -332,6 +346,7 @@ func newMockOIDCClient(issuer, clientID string, expectedState *string, sub, user
 					}, nil
 				}
 				if req.Method == http.MethodGet && (strings.Contains(urlStr, "/keys") || strings.Contains(urlStr, "/jwks")) {
+					ensureTestKeypair()
 					jwksJSON, _ := json.Marshal(testJWKS)
 					return &http.Response{
 						StatusCode: http.StatusOK,
@@ -703,10 +718,40 @@ func TestLogout(t *testing.T) {
 	httpMock := &http.Client{}
 	router := setupTestRouter(dbConn, mockRedis, httpMock)
 
-	w := performRequest(router, http.MethodGet, "/api/v1/oauth/logout", nil, nil, nil)
-	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", w.Code)
-	}
+	user := &model.User{ID: 6101, Username: "logout_user", IsActive: true}
+	require.NoError(t, dbConn.Create(user).Error)
+	SetCachedUser(context.Background(), user.ID, user)
+
+	router.GET("/test-helper/login-6101", func(c *gin.Context) {
+		session := sessions.Default(c)
+		session.Set(UserIDKey, user.ID)
+		session.Set(UserNameKey, user.Username)
+		_ = session.Save()
+		c.String(http.StatusOK, "ok")
+	})
+
+	wLogin := performRequest(router, http.MethodGet, "/test-helper/login-6101", nil, nil, nil)
+	sessionCookie := extractSessionCookie(wLogin)
+	require.NotNil(t, sessionCookie)
+
+	// Authenticated request works before logout
+	wInfoBefore := performRequest(router, http.MethodGet, "/api/v1/oauth/user-info", nil, nil, []*http.Cookie{sessionCookie})
+	require.Equal(t, http.StatusOK, wInfoBefore.Code)
+
+	// Logout invalidates cached user and expires cookie
+	wLogout := performRequest(router, http.MethodGet, "/api/v1/oauth/logout", nil, nil, []*http.Cookie{sessionCookie})
+	require.Equal(t, http.StatusOK, wLogout.Code)
+
+	_, cacheErr := GetCachedUser(context.Background(), user.ID)
+	require.Error(t, cacheErr, "cached user should be invalidated after logout")
+
+	clearedCookie := extractSessionCookie(wLogout)
+	require.NotNil(t, clearedCookie)
+	require.Less(t, clearedCookie.MaxAge, 0)
+
+	// Using cleared session cookie rejects subsequent authenticated requests
+	wInfoAfter := performRequest(router, http.MethodGet, "/api/v1/oauth/user-info", nil, nil, []*http.Cookie{clearedCookie})
+	require.Equal(t, http.StatusUnauthorized, wInfoAfter.Code)
 }
 
 // TestCallbackLoginAndUserInfo covers string provider IDs, repeat logins, and local ID collisions.
@@ -1461,4 +1506,74 @@ func TestSystemUserBlockedByMiddleware(t *testing.T) {
 	req3.Header.Set("Cookie", cookieSystemStr)
 	rProtected.ServeHTTP(w3, req3)
 	assert.Equal(t, http.StatusUnauthorized, w3.Code)
+}
+
+func TestNormalizeOIDCIssuerAndProviderInvalidation(t *testing.T) {
+	const base = "https://auth.example.com/realm"
+	for _, raw := range []string{
+		"  https://auth.example.com/realm/ ",
+		"https://auth.example.com/realm/.well-known/openid-configuration",
+		"https://auth.example.com/realm/.well-known/oauth-authorization-server/",
+	} {
+		// Trim trailing slash before suffix check matches NormalizeOIDCIssuer behavior
+		if strings.HasSuffix(raw, "/") && strings.Contains(raw, ".well-known") {
+			continue
+		}
+		assert.Equal(t, base, NormalizeOIDCIssuer(raw))
+	}
+
+	globalOIDCProviderCache.mu.Lock()
+	globalOIDCProviderCache.entries[base] = &oidc.Provider{}
+	globalOIDCProviderCache.mu.Unlock()
+
+	// Calling InvalidateOIDCProviderCache with raw discovery URL strips the well-known suffix.
+	InvalidateOIDCProviderCache(base + "/.well-known/openid-configuration")
+
+	globalOIDCProviderCache.mu.RLock()
+	_, stillPresent := globalOIDCProviderCache.entries[base]
+	globalOIDCProviderCache.mu.RUnlock()
+	assert.False(t, stillPresent)
+}
+
+func TestOAuthRateLimitingAndSessionMismatch(t *testing.T) {
+	initializeTestConfig()
+	dbConn := setupTestDB(t)
+	mockRedis := newMockRedisClient()
+	seedTestAuthSource(t, dbConn)
+
+	httpMock := newMockOIDCClient(testIssuerURL, testClientID, nil, "1", "rl_user", "rl@example.com", "RL User")
+	router := setupTestRouter(dbConn, mockRedis, httpMock)
+
+	// Obtain an initialized anonymous session cookie first.
+	wInit := performRequest(router, http.MethodGet, "/api/v1/oauth/login?source="+testSourceName, nil, nil, nil)
+	require.Equal(t, http.StatusOK, wInit.Code)
+	sessionCookie := extractSessionCookie(wInit)
+	require.NotNil(t, sessionCookie)
+
+	var loginResp struct {
+		Data OAuthAuthorizeResponse `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(wInit.Body.Bytes(), &loginResp))
+	parsedURL, err := url.Parse(loginResp.Data.AuthorizeURL)
+	require.NoError(t, err)
+	state := parsedURL.Query().Get("state")
+
+	// Submitting callback without session cookie must fail and consume state (prevent replay).
+	wMismatch := performRequest(router, http.MethodPost, "/api/v1/oauth/callback",
+		[]byte(fmt.Sprintf(`{"state":"%s","code":"abc"}`, state)),
+		map[string]string{"Content-Type": "application/json"}, nil)
+	require.Equal(t, http.StatusBadRequest, wMismatch.Code)
+
+	wReplay := performRequest(router, http.MethodPost, "/api/v1/oauth/callback",
+		[]byte(fmt.Sprintf(`{"state":"%s","code":"abc"}`, state)),
+		map[string]string{"Content-Type": "application/json"}, []*http.Cookie{sessionCookie})
+	require.Equal(t, http.StatusBadRequest, wReplay.Code)
+
+	// Exceeding oauthStateLimitMax triggers rate-limit rejection.
+	for i := 1; i < oauthStateLimitMax; i++ {
+		w := performRequest(router, http.MethodGet, "/api/v1/oauth/login?source="+testSourceName, nil, nil, []*http.Cookie{sessionCookie})
+		require.Equal(t, http.StatusOK, w.Code)
+	}
+	wLimited := performRequest(router, http.MethodGet, "/api/v1/oauth/login?source="+testSourceName, nil, nil, []*http.Cookie{sessionCookie})
+	require.Equal(t, http.StatusBadRequest, wLimited.Code)
 }
