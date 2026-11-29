@@ -4,7 +4,27 @@ use std::{
     collections::{HashMap, HashSet},
     time::Duration,
 };
-use tokio::{sync::Notify, time::Instant};
+use tokio::{
+    sync::Notify,
+    time::{timeout, Instant},
+};
+
+const LEGACY_DRAIN: Duration = Duration::from_secs(15 * 60);
+const LEGACY_RECLAIM_INTERVAL: Duration = Duration::from_secs(5);
+const LEGACY_RECLAIM_RETRY: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+struct LegacyReclaim {
+    // None means all materialized releases for the project have been reclaimed.
+    due: HashMap<u64, Option<Instant>>,
+    next: Option<Instant>,
+}
+
+enum PreparedPages {
+    Legacy(String),
+    Ofpd,
+    Retained,
+}
 
 impl Runtime {
     pub(super) async fn sync_pages(&self, wake: &Notify) {
@@ -15,9 +35,10 @@ impl Runtime {
             self.state_dir.join("pages"),
         );
         let mut retry_after = HashMap::new();
+        let mut legacy = LegacyReclaim::default();
         loop {
             if let Some(config) = self.state.current() {
-                self.sync_pages_projects(&syncer, &config, &mut retry_after)
+                self.sync_pages_projects(&syncer, &config, &mut retry_after, &mut legacy)
                     .await;
             }
             wake.notified().await;
@@ -29,6 +50,7 @@ impl Runtime {
         syncer: &PagesSyncer,
         config: &AppliedConfig,
         retry_after: &mut HashMap<u64, Instant>,
+        legacy: &mut LegacyReclaim,
     ) {
         let mut projects = HashSet::new();
         let deployments = config
@@ -42,6 +64,7 @@ impl Runtime {
             })
             .collect::<Vec<_>>();
         retry_after.retain(|project, _| projects.contains(project));
+        legacy.due.retain(|project, _| projects.contains(project));
         if let Err(error) = self.pages_ofpd.retain_projects(&projects).await {
             tracing::warn!(%error, "could not prune OFPD release pointers");
         }
@@ -69,9 +92,20 @@ impl Runtime {
             {
                 return;
             }
-            match result {
-                Ok(Some(hash)) => {
+            let prepared = match result {
+                Ok(prepared) => {
                     retry_after.remove(&project_id);
+                    prepared
+                }
+                Err(error) => {
+                    retry_after.insert(project_id, Instant::now() + Duration::from_secs(30));
+                    tracing::warn!(project_id, %error, "could not prepare Pages release");
+                    continue;
+                }
+            };
+            match prepared {
+                PreparedPages::Legacy(hash) => {
+                    legacy.due.remove(&project_id);
                     if releases.get(&project_id) != Some(&hash) {
                         releases.insert(project_id, hash);
                         dirty = true;
@@ -80,13 +114,44 @@ impl Runtime {
                         dirty = self.publish_pages_releases(&releases).await.is_err();
                     }
                 }
-                Ok(None) => {
-                    retry_after.remove(&project_id);
+                PreparedPages::Ofpd if legacy.ready(project_id, Instant::now()) => {
+                    if releases.contains_key(&project_id) {
+                        let verified = timeout(
+                            Duration::from_secs(1),
+                            self.pages_ofpd.verify_published_root(project_id),
+                        )
+                        .await
+                        .map_err(anyhow::Error::from)
+                        .and_then(|result| result);
+                        if let Err(error) = verified {
+                            tracing::warn!(project_id, %error, "Pages legacy cache retained until OFPD index is readable");
+                            legacy.defer(project_id, Instant::now(), LEGACY_RECLAIM_RETRY);
+                            continue;
+                        }
+                    }
+                    let removed = releases.remove(&project_id);
+                    if removed.is_some() && self.publish_pages_releases(&releases).await.is_err() {
+                        releases.extend(removed.map(|hash| (project_id, hash)));
+                        legacy.defer(project_id, Instant::now(), LEGACY_RECLAIM_RETRY);
+                        continue;
+                    }
+                    if removed.is_some() {
+                        dirty = false;
+                    }
+                    match syncer.reclaim_legacy_release(project_id).await {
+                        Ok(false) => {
+                            legacy.due.insert(project_id, None);
+                        }
+                        Ok(true) => {
+                            legacy.defer(project_id, Instant::now(), LEGACY_RECLAIM_INTERVAL * 2)
+                        }
+                        Err(error) => {
+                            legacy.defer(project_id, Instant::now(), LEGACY_RECLAIM_RETRY);
+                            tracing::warn!(project_id, %error, "could not reclaim a Pages legacy release");
+                        }
+                    }
                 }
-                Err(error) => {
-                    retry_after.insert(project_id, Instant::now() + Duration::from_secs(30));
-                    tracing::warn!(project_id, %error, "could not prepare Pages release");
-                }
+                PreparedPages::Ofpd | PreparedPages::Retained => (),
             }
         }
         if dirty {
@@ -99,7 +164,7 @@ impl Runtime {
         syncer: &PagesSyncer,
         deployment: &crate::protocol::config::PagesDeployment,
         site_sequence: i64,
-    ) -> anyhow::Result<Option<String>> {
+    ) -> anyhow::Result<PreparedPages> {
         let latest = syncer.fetch_latest(deployment.project_id).await?;
         if let Some(delivery) = latest.delivery()? {
             anyhow::ensure!(
@@ -109,14 +174,17 @@ impl Runtime {
                 "site changed while retrieving OFPD release"
             );
             self.pages_ofpd.publish(delivery).await?;
-            return Ok(None);
+            return Ok(PreparedPages::Ofpd);
         }
         if self.pages_ofpd.release(deployment.project_id).is_some() {
             // A new deployment can become active before the controller finishes
             // conversion. Keep the previous readable artifact during that window.
-            return Ok(None);
+            return Ok(PreparedPages::Retained);
         }
-        syncer.ensure_project(deployment, latest).await.map(Some)
+        syncer
+            .ensure_project(deployment, latest)
+            .await
+            .map(PreparedPages::Legacy)
     }
 
     async fn publish_pages_releases(&self, releases: &HashMap<u64, String>) -> anyhow::Result<()> {
@@ -125,5 +193,41 @@ impl Runtime {
             tracing::warn!(%error, "could not persist Pages release pointers");
         }
         result
+    }
+}
+
+impl LegacyReclaim {
+    fn defer(&mut self, project: u64, now: Instant, delay: Duration) {
+        self.due.insert(project, Some(now + delay));
+    }
+
+    fn ready(&mut self, project: u64, now: Instant) -> bool {
+        let due = self.due.entry(project).or_insert(Some(now + LEGACY_DRAIN));
+        if due.is_some_and(|due| due <= now) && self.next.is_none_or(|next| next <= now) {
+            self.next = Some(now + LEGACY_RECLAIM_INTERVAL);
+            return true;
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_reclamation_waits_for_drain_and_limits_removal_rate() {
+        let first = Instant::now();
+        let mut legacy = LegacyReclaim::default();
+        assert!(!legacy.ready(11, first));
+        assert!(!legacy.ready(12, first));
+        assert!(!legacy.ready(11, first + LEGACY_DRAIN - Duration::from_secs(1)));
+        assert!(legacy.ready(11, first + LEGACY_DRAIN));
+        legacy.defer(11, first + LEGACY_DRAIN, LEGACY_RECLAIM_RETRY);
+        assert!(!legacy.ready(12, first + LEGACY_DRAIN));
+        assert!(!legacy.ready(11, first + LEGACY_DRAIN + LEGACY_RECLAIM_INTERVAL));
+        assert!(legacy.ready(12, first + LEGACY_DRAIN + LEGACY_RECLAIM_INTERVAL));
+        legacy.due.insert(12, None);
+        assert!(!legacy.ready(12, first + LEGACY_DRAIN + LEGACY_RECLAIM_INTERVAL * 2));
     }
 }
