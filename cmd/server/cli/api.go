@@ -14,10 +14,14 @@ var apiCmd = &cobra.Command{
 	Use:   "api",
 	Short: "wavelet API",
 	Run: func(_ *cobra.Command, _ []string) {
-		bootstrap.RegisterAPI()
-		runBootstrap(bootstrap.Options{API: true})
+		migrations := prepareServiceRuntime(bootstrap.RegisterAPI, bootstrap.Options{API: true})
 		router.Serve(func() {
-			printStartupBanner(startupState{mode: "API", relationalDB: latestMigrationState.relationalDB, clickHouseDB: latestMigrationState.clickHouseDB, listensForHTTP: true})
+			printStartupBanner(startupState{
+				mode:           "API",
+				relationalDB:   migrations.relationalDB,
+				clickHouseDB:   migrations.clickHouseDB,
+				listensForHTTP: true,
+			})
 		})
 	},
 }

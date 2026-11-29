@@ -355,6 +355,18 @@ func registerUserLogic(ctx context.Context, u *model.User) error {
 	return nil
 }
 
+// ResetPasswordByUsername updates a user's password and revokes existing access tokens.
+func ResetPasswordByUsername(ctx context.Context, username, newPass string) (model.User, error) {
+	dbUser, err := repository.GetUserByUsername(ctx, username)
+	if err != nil {
+		return model.User{}, err
+	}
+	if err := applyNewPasswordAndRevokeTokens(ctx, &dbUser, newPass); err != nil {
+		return model.User{}, err
+	}
+	return dbUser, nil
+}
+
 func changePasswordLogic(ctx context.Context, userID uint64, oldPass, newPass string) error {
 	dbUser, err := repository.GetUserByID(ctx, userID)
 	if err != nil {
@@ -369,20 +381,27 @@ func changePasswordLogic(ctx context.Context, userID uint64, oldPass, newPass st
 		return errors.New(errPasswordEncryptFailed)
 	}
 
-	if err := repository.UpdateUserPassword(ctx, dbUser.ID, dbUser.Password); err != nil {
+	if err := revokeAndSavePassword(ctx, &dbUser); err != nil {
 		return errors.New("failed to update password; please try again later")
 	}
+	return nil
+}
 
-	// 吊销该用户所有的 Access Token
-	if tokens, err := repository.ListAccessTokensByUserID(ctx, dbUser.ID); err == nil {
-		for _, token := range tokens {
-			oauth.InvalidateCachedToken(ctx, token.TokenHash)
-		}
+func applyNewPasswordAndRevokeTokens(ctx context.Context, dbUser *model.User, newPass string) error {
+	if err := dbUser.SetEncryptedPassword(newPass); err != nil {
+		return errors.New(errPasswordEncryptFailed)
 	}
-	if err := repository.DeleteAccessTokensByUserID(ctx, dbUser.ID); err != nil {
-		return errors.New("failed to revoke access token; please try again later")
-	}
+	return revokeAndSavePassword(ctx, dbUser)
+}
 
+func revokeAndSavePassword(ctx context.Context, dbUser *model.User) error {
+	tokenHashes, err := repository.UpdateUserPasswordAndRevokeTokens(ctx, dbUser.ID, dbUser.Password)
+	if err != nil {
+		return fmt.Errorf("failed to update password and revoke access tokens: %w", err)
+	}
+	for _, hash := range tokenHashes {
+		oauth.InvalidateCachedToken(ctx, hash)
+	}
 	oauth.InvalidateCachedUser(ctx, dbUser.ID)
 	return nil
 }

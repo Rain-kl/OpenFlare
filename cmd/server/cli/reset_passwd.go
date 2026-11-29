@@ -5,27 +5,16 @@ package cli
 
 import (
 	"bufio"
-	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"log"
-	"os"
+	"io"
 	"strings"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/oauth"
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
+	"github.com/Rain-kl/Wavelet/internal/apps/user"
 	"github.com/Rain-kl/Wavelet/internal/infra/persistence/migrator"
-	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/platform/bootstrap"
-	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/spf13/cobra"
-	"gorm.io/gorm"
-)
-
-var (
-	usernameFlag string
-	passwordFlag string
 )
 
 const (
@@ -44,83 +33,69 @@ func generateRandomPassword(length int) (string, error) {
 	return string(bytes), nil
 }
 
-var resetPasswdCmd = &cobra.Command{
-	Use:   "reset-passwd",
-	Short: "Reset the password for a specified account",
-	PreRun: func(_ *cobra.Command, _ []string) {
+func newResetPasswdCommand() *cobra.Command {
+	return newResetPasswdCommandWithMigrate(func() {
 		migrator.Migrate()
-	},
-	Run: func(_ *cobra.Command, _ []string) {
-		ctx := context.Background()
-		runBootstrap(bootstrap.Options{})
+	})
+}
 
-		var username string
-		if usernameFlag != "" {
-			username = usernameFlag
-		} else {
-			fmt.Print("Enter username: ")
-			reader := bufio.NewReader(os.Stdin)
-			input, err := reader.ReadString('\n')
+func newResetPasswdCommandWithMigrate(migrateFn func()) *cobra.Command {
+	var usernameFlag string
+	var passwordFlag string
+
+	cmd := &cobra.Command{
+		Use:   "reset-passwd",
+		Short: "Reset the password for a specified account",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if migrateFn != nil {
+				migrateFn()
+			}
+			runBootstrap(bootstrap.Options{})
+
+			username, err := resolveUsernameInput(usernameFlag, cmd.InOrStdin(), cmd.OutOrStdout())
 			if err != nil {
-				log.Fatalf("Failed to read username: %v\n", err)
-			}
-			username = strings.TrimSpace(input)
-			if username == "" {
-				log.Fatal("Username must not be empty\n")
-			}
-		}
-
-		user, err := repository.GetUserByUsername(ctx, username)
-		if err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				log.Fatalf("Error: user '%s' was not found\n", username)
-			}
-			log.Fatalf("Failed to query user: %v\n", err)
-		}
-
-		var password string
-		if passwordFlag != "" {
-			password = passwordFlag
-		} else {
-			password, err = generateRandomPassword(defaultPasswordLength)
-			if err != nil {
-				log.Fatalf("Failed to generate random password: %v\n", err)
-			}
-		}
-
-		if err := user.SetEncryptedPassword(password); err != nil {
-			log.Fatalf("Failed to encrypt password: %v\n", err)
-		}
-
-		err = db.DB(ctx).Transaction(func(tx *gorm.DB) error {
-			if err := tx.Model(&user).Update("password", user.Password).Error; err != nil {
 				return err
 			}
 
-			// Invalidate existing tokens
-			var tokens []model.AccessToken
-			if err := tx.Where("user_id = ?", user.ID).Find(&tokens).Error; err == nil {
-				for _, token := range tokens {
-					oauth.InvalidateCachedToken(ctx, token.TokenHash)
+			password := passwordFlag
+			if password == "" {
+				password, err = generateRandomPassword(defaultPasswordLength)
+				if err != nil {
+					return fmt.Errorf("failed to generate random password: %w", err)
 				}
 			}
 
-			return tx.Where("user_id = ?", user.ID).Delete(&model.AccessToken{}).Error
-		})
-		if err != nil {
-			log.Fatalf("Failed to reset password: %v\n", err)
-		}
+			updatedUser, err := user.ResetPasswordByUsername(cmd.Context(), username, password)
+			if err != nil {
+				return fmt.Errorf("failed to reset password for user %q: %w", username, err)
+			}
 
-		oauth.InvalidateCachedUser(ctx, user.ID)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Password reset successfully\nUsername: %s\nNew password: %s\n", updatedUser.Username, password)
+			return err
+		},
+	}
 
-		fmt.Println("Password reset successfully")
-		fmt.Printf("Username: %s\n", user.Username)
-		fmt.Printf("New password: %s\n", password)
-	},
+	cmd.Flags().StringVar(&usernameFlag, "user", "", "Username of the account whose password will be reset")
+	cmd.Flags().StringVar(&passwordFlag, "password", "", "New password; generated randomly if omitted")
+	return cmd
 }
 
-func init() {
-	resetPasswdCmd.Flags().StringVar(&usernameFlag, "user", "", "Username of the account whose password will be reset")
-	resetPasswdCmd.Flags().StringVar(&passwordFlag, "password", "", "New password; generated randomly if omitted")
-	rootCmd.AddCommand(resetPasswdCmd)
+func resolveUsernameInput(usernameFlag string, in io.Reader, out io.Writer) (string, error) {
+	if username := strings.TrimSpace(usernameFlag); username != "" {
+		return username, nil
+	}
+	if _, err := fmt.Fprint(out, "Enter username: "); err != nil {
+		return "", err
+	}
+	reader := bufio.NewReader(in)
+	input, err := reader.ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", fmt.Errorf("failed to read username: %w", err)
+	}
+	username := strings.TrimSpace(input)
+	if username == "" {
+		return "", errors.New("username must not be empty")
+	}
+	return username, nil
 }

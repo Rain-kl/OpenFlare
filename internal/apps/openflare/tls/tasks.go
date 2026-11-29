@@ -131,3 +131,10 @@ func (h *SSLSingleRenewHandler) Execute(ctx context.Context, payload []byte) (*t
 	task.AppendLog(ctx, "%s", msg)
 	return &task.TaskResult{Message: msg}, nil
 }
+
+// RegisterTasks registers TLS async task handlers and metadata.
+func RegisterTasks() {
+	task.RegisterAll(
+		task.Definition{Type: SSLSingleRenewTask, Handler: &SSLSingleRenewHandler{}, Meta: SSLSingleRenewMeta},
+	)
+}

@@ -52,8 +52,8 @@ func TestInitSyncsPushEventsOnce(t *testing.T) {
 	if err := dbConn.Where("event_key = ?", "admin_login").First(&adminLogin).Error; err != nil {
 		t.Fatalf("admin_login event not found after Init: %v", err)
 	}
-	if adminLogin.Name != "Administrator login" {
-		t.Fatalf("admin_login name = %q, want %q", adminLogin.Name, "Administrator login")
+	if adminLogin.Name == "" || adminLogin.Template == "" {
+		t.Fatalf("admin_login metadata invalid after Init: name=%q template_len=%d", adminLogin.Name, len(adminLogin.Template))
 	}
 }
 

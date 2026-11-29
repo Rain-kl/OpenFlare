@@ -159,3 +159,10 @@ func (h *SendEmailHandler) Execute(ctx context.Context, payload []byte) (*task.T
 		Message: msg,
 	}, nil
 }
+
+// RegisterTasks registers user domain async task handlers and metadata.
+func RegisterTasks() {
+	task.RegisterAll(
+		task.Definition{Type: SendEmailTask, Handler: &SendEmailHandler{}, Meta: SendEmailMeta},
+	)
+}

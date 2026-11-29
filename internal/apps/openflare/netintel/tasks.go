@@ -92,3 +92,10 @@ func (h *SyncHandler) Execute(ctx context.Context, payload []byte) (*task.TaskRe
 		Detail:  string(detailBytes),
 	}, nil
 }
+
+// RegisterTasks registers NetIntel async task handlers and metadata.
+func RegisterTasks() {
+	task.RegisterAll(
+		task.Definition{Type: NetIntelSyncTask, Handler: &SyncHandler{}, Meta: NetIntelSyncMeta},
+	)
+}

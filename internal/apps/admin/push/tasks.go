@@ -125,3 +125,10 @@ func (h *PushHandler) recordHistory(ctx context.Context, req SendPayload, status
 		task.AppendLog(ctx, "Failed to write notification audit history: %v", dbErr)
 	}
 }
+
+// RegisterTasks registers push domain async task handlers and metadata.
+func RegisterTasks() {
+	task.RegisterAll(
+		task.Definition{Type: SendNotificationTask, Handler: &PushHandler{}, Meta: SendNotificationMeta},
+	)
+}

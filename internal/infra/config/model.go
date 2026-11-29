@@ -6,21 +6,22 @@ package config
 
 import "time"
 
-type configModel struct {
+// Model holds the immutable startup configuration loaded from YAML and environment variables.
+type Model struct {
 	EnableWebShell bool             `mapstructure:"enable_webshell"`
-	App            appConfig        `mapstructure:"app"`
-	Database       databaseConfig   `mapstructure:"database"`
-	Redis          redisConfig      `mapstructure:"redis"`
-	Log            logConfig        `mapstructure:"log"`
-	Scheduler      schedulerConfig  `mapstructure:"scheduler"`
-	Worker         workerConfig     `mapstructure:"worker"`
-	ClickHouse     clickHouseConfig `mapstructure:"clickhouse"`
-	Otel           otelConfig       `mapstructure:"otel"`
-	SmartDNS       smartDNSConfig   `mapstructure:"smartdns"`
+	App            AppConfig        `mapstructure:"app"`
+	Database       DatabaseConfig   `mapstructure:"database"`
+	Redis          RedisConfig      `mapstructure:"redis"`
+	Log            LogConfig        `mapstructure:"log"`
+	Scheduler      SchedulerConfig  `mapstructure:"scheduler"`
+	Worker         WorkerConfig     `mapstructure:"worker"`
+	ClickHouse     ClickHouseConfig `mapstructure:"clickhouse"`
+	Otel           OtelConfig       `mapstructure:"otel"`
+	SmartDNS       SmartDNSConfig   `mapstructure:"smartdns"`
 }
 
-// appConfig 应用基本配置
-type appConfig struct {
+// AppConfig 应用基本配置。
+type AppConfig struct {
 	AppName                 string `mapstructure:"app_name"`
 	Env                     string `mapstructure:"env"`
 	Addr                    string `mapstructure:"addr"`
@@ -35,13 +36,13 @@ type appConfig struct {
 	SessionSecure           bool   `mapstructure:"session_secure"`
 }
 
-// IsProduction 检查当前环境是否为生产环境
-func (a *appConfig) IsProduction() bool {
+// IsProduction 检查当前环境是否为生产环境。
+func (a *AppConfig) IsProduction() bool {
 	return a.Env == "production"
 }
 
-// databaseConfig 数据库配置
-type databaseConfig struct {
+// DatabaseConfig 数据库配置。
+type DatabaseConfig struct {
 	Enabled                bool                    `mapstructure:"enabled"`
 	SQLitePath             string                  `mapstructure:"sqlite_path"` // PostgreSQL 禁用时的 SQLite 文件路径
 	Host                   string                  `mapstructure:"host"`
@@ -61,21 +62,21 @@ type databaseConfig struct {
 	PreferSimpleProtocol   bool                    `mapstructure:"prefer_simple_protocol"`
 	StatementCacheCapacity int                     `mapstructure:"statement_cache_capacity"`
 	DefaultQueryExecMode   string                  `mapstructure:"default_query_exec_mode"`
-	Replicas               []databaseReplicaConfig `mapstructure:"replicas"`
+	Replicas               []DatabaseReplicaConfig `mapstructure:"replicas"`
 	SlowThreshold          time.Duration           `mapstructure:"slow_threshold"`
 }
 
-// databaseReplicaConfig 只读副本配置
-type databaseReplicaConfig struct {
+// DatabaseReplicaConfig 只读副本配置。
+type DatabaseReplicaConfig struct {
 	Host     string `mapstructure:"host"`
 	Port     int    `mapstructure:"port"`
 	Username string `mapstructure:"username"`
 	Password string `mapstructure:"password"`
 }
 
-// clickHouseConfig ClickHouse 原生客户端配置。
+// ClickHouseConfig ClickHouse 原生客户端配置。
 // 连接池 / block_buffer 默认值按小型控制面主机（如 3c6g）收敛，见 applyClickHouseDefaults。
-type clickHouseConfig struct {
+type ClickHouseConfig struct {
 	Enabled         bool     `mapstructure:"enabled"`
 	Hosts           []string `mapstructure:"hosts"`
 	Username        string   `mapstructure:"username"`
@@ -88,8 +89,8 @@ type clickHouseConfig struct {
 	BlockBufferSize uint8    `mapstructure:"block_buffer_size"` // 默认 32
 }
 
-// redisConfig Redis配置
-type redisConfig struct {
+// RedisConfig Redis配置。
+type RedisConfig struct {
 	Enabled            bool     `mapstructure:"enabled"`
 	Addrs              []string `mapstructure:"addrs"`
 	Username           string   `mapstructure:"username"`
@@ -109,8 +110,8 @@ type redisConfig struct {
 	MaintNotifications bool     `mapstructure:"maint_notifications"`
 }
 
-// logConfig 日志配置
-type logConfig struct {
+// LogConfig 日志配置。
+type LogConfig struct {
 	Level      string `mapstructure:"level"`
 	Format     string `mapstructure:"format"`
 	Output     string `mapstructure:"output"`
@@ -121,32 +122,31 @@ type logConfig struct {
 	Compress   bool   `mapstructure:"compress"`
 }
 
-// schedulerConfig 定时任务配置
-type schedulerConfig struct {
-}
+// SchedulerConfig 定时任务配置。
+type SchedulerConfig struct{}
 
-// workerConfig 工作配置
-type workerConfig struct {
+// WorkerConfig 工作配置。
+type WorkerConfig struct {
 	Concurrency    int           `mapstructure:"concurrency"`
 	StrictPriority bool          `mapstructure:"strict_priority"`
 	Queues         []QueueConfig `mapstructure:"queues"`
 }
 
-// QueueConfig 队列配置
+// QueueConfig 队列配置。
 type QueueConfig struct {
 	Name     string `mapstructure:"name"`
 	Priority int    `mapstructure:"priority"`
 }
 
-// otelConfig OpenTelemetry 配置
-type otelConfig struct {
+// OtelConfig OpenTelemetry 配置。
+type OtelConfig struct {
 	ExportProtocol string  `mapstructure:"export_protocol"`
 	SamplingRate   float64 `mapstructure:"sampling_rate"`
 	TracerName     string  `mapstructure:"tracer_name"`
 }
 
-// smartDNSConfig SmartDNS 内置解析服务启动配置
-type smartDNSConfig struct {
+// SmartDNSConfig SmartDNS 内置解析服务启动配置。
+type SmartDNSConfig struct {
 	Enabled      bool   `mapstructure:"enabled"`
 	ListenAddr   string `mapstructure:"listen_addr"`
 	BinaryPath   string `mapstructure:"binary_path"`

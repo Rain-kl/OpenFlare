@@ -423,3 +423,13 @@ func (handler *FailoverCheckTaskHandler) Execute(ctx context.Context, payload []
 	task.AppendLog(ctx, "%s", message)
 	return &task.TaskResult{Message: message}, nil
 }
+
+// RegisterTasks registers Cloudflare pointing async task handlers and metadata.
+func RegisterTasks() {
+	task.RegisterAll(
+		task.Definition{Type: SyncMemberTask, Handler: &SyncMemberTaskHandler{}, Meta: SyncMemberMeta},
+		task.Definition{Type: SyncGroupTask, Handler: &SyncGroupTaskHandler{}, Meta: SyncGroupMeta},
+		task.Definition{Type: SyncByNodeTask, Handler: &SyncByNodeTaskHandler{}, Meta: SyncByNodeMeta},
+		task.Definition{Type: FailoverCheckTask, Handler: &FailoverCheckTaskHandler{}, Meta: FailoverCheckMeta},
+	)
+}

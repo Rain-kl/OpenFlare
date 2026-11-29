@@ -53,3 +53,10 @@ func (*RefreshHandler) Execute(ctx context.Context, _ []byte) (*task.TaskResult,
 	}
 	return &task.TaskResult{Message: fmt.Sprintf("Refreshed %d DNS accounts", len(accounts))}, nil
 }
+
+// RegisterTasks registers DNS account async task handlers and metadata.
+func RegisterTasks() {
+	task.RegisterAll(
+		task.Definition{Type: RefreshTask, Handler: &RefreshHandler{}, Meta: RefreshMeta},
+	)
+}

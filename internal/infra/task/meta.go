@@ -40,6 +40,21 @@ var (
 	dispatchableTasks      []TaskMeta
 )
 
+// Definition bundles a task type identifier, its execution handler, and admin catalog metadata.
+type Definition struct {
+	Type    string
+	Handler TaskHandler
+	Meta    TaskMeta
+}
+
+// RegisterAll registers task handlers and their metadata together.
+func RegisterAll(defs ...Definition) {
+	for _, def := range defs {
+		RegisterHandler(def.Type, def.Handler)
+		RegisterTaskMeta(def.Meta)
+	}
+}
+
 // RegisterTaskMeta 注册任务元数据到全局列表
 func RegisterTaskMeta(meta TaskMeta) {
 	dispatchableTasksMutex.Lock()
