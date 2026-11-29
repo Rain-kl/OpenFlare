@@ -6,10 +6,21 @@
 | --- | --- |
 | Pages 先支持固定部署的区间读 | 在本地和实际配置的对象存储或 CDN 路径验证 `206`、范围与包版本。同一部署的零缓存读取不扫整包。普通站点配置生效不等待 Pages 资源。 |
 | 缓存先支持严格预算和可丢失恢复 | 512 MiB 级节点先从零磁盘、零应用热块起测。基于实际占用验证并发缓冲、在途预留、段的物理分配和缩容。OFPC 槽表首版从空开始恢复。 |
-| 内网计算调用先验证提交边界 | 任一执行请求可能已送达后，Edge、Relay、Connector 都不重放。用真实 TLS、隧道和执行器注入回包中断，核对调用次数、缓冲总量和超时。 |
+| 内网计算先验证端到端转发 | 同一个 Gateway 上验证加密接入、调用范围和目标绑定。执行状态未知时各跳停止重试。在真实隧道注入回包中断，核对调用次数、缓冲总量和超时。 |
 | 调度先保证版本就绪和准入 | 放置意图、执行器就绪租约和实时链路状态各自更新。执行器重启使旧就绪失效。所有候选均由本机最终资源准入。 |
 
 设计落点见 [计算运行时](./edge-compute-design.md) · [异构节点调度](./edge-compute-placement-design.md) · [Pages 分发](./edge-artifact-cache-design.md) · [OFPD 格式](./ofpd-ofpc-design.md) · [缓存框架](./edge-artifact-cache-framework.md)。
+
+## 二次评审发现
+
+| 优先级 | 实现缺口 | 验收条件 |
+| --- | --- | --- |
+| P0 | **计算链路的两段传输都要检查。** Gateway 当前直接收 HTTP，Relay 心跳固定报 `gateway_tls=false`。Relay 到 Connector 的同一服务会注册到各启用传输，WebSocket 未启用 TLS。 [Gateway 监听](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/relay/src/gateway.rs#L182-L217) · [主控更新网关信息](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/internal/apps/openflare/tunnel/protocol_relay.go#L282-L298) · [传输注册](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/relay/src/rathole_mgr.rs#L101-L153) | Edge 通过通告的 HTTPS 或已认证的加密私网访问同一 Gateway。计算服务只在 Noise 上注册和转发，Noise 断开后只切到满足加密要求的路径。 |
+| P0 | **现有网关鉴权与路由目录不足以隔离计算隧道。** 网关密钥按 Relay 共享，目录按普通隧道和在线 Attachment 生成。Connector 的目标仍由已启用的代理路由生成。 [Gateway 鉴权](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/relay/src/gateway.rs#L253-L275) · [目录编译](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/internal/apps/openflare/tunnel/routing.go#L38-L89) · [Connector 配置](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/internal/apps/openflare/tunnel/protocol_connector.go#L224-L247) | 未授权的 Edge 在 Gateway 被拒绝。只向支持计算策略的版本发 Attachment，确认策略和固定目标已应用后再下发路径。验证旧版本、缺少策略或目标不匹配均无法转发。 |
+| P0 | **Relay 与 Connector 都收全请求体，Relay 还会在转发出错时尝试下一连接。** Edge 的客户端重试设置对这两处行为不生效。 [Relay 转发](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/relay/src/gateway.rs#L291-L316) · [Connector 转发](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/flared/src/ingress.rs#L340-L374) | 大小未知的并发请求在两跳都受单请求和总量约束。执行成功后断开回包，该调用只执行一次。只有确知未发送或收到执行器认证的未接受结果才切备。 |
+| P1 | **发布序号只解决下发顺序。** 如果旧转换或加载任务最后完成时仍能激活，它会拿到新的发布序号并覆盖后发的更新或回滚。现有 Pages 来源发布已有提交时的版本和租约校验。 [来源提交约束](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/internal/apps/openflare/pages/source_sync.go#L405-L478) | 旧任务晚于新发布或回滚完成时只登记准备结果。仅事务读到的当前意图可切换现役。主控的旧 `latest` 与新版 Pages 资源使用同一已激活部署。 |
+
+区域缓存统一采用先查已有缓存、再由一个选定的同区节点填充的流程。函数 ZIP 首期沿用完整包校验与共享分发，待有逐块复用收益时再接 OFPC。 [区域取件与切换](./edge-artifact-cache-framework.md#请求与切换) · [函数产物的复用边界](./ofpd-ofpc-design.md#复用到边缘计算)
 
 ## OFPD 部署文件
 
@@ -71,9 +82,9 @@
 
 | 依赖或算法 | 选择 | 复用范围 |
 | --- | --- | --- |
-| Pingora、`openflared`、Relay 和内置 rathole | **复用入口和网络拓扑** | 入口继续做站点匹配与防护，内网执行器继续用已有 Attachment、就近中继和先建后断。计算隧道按调用授权过滤下发。现有 Relay Gateway 使用受信 TLS 链路，按 `tunnel_id` 读取主控下发的转发策略。 [现有 Tunnel](./tunnel-design.md) · [现有目录生成](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/internal/apps/openflare/tunnel/routing.go#L36) |
+| Pingora、`openflared`、Relay 和内置 rathole | **复用入口和网络拓扑** | 入口继续做站点匹配与防护，执行器沿用 Noise Attachment、就近中继和先建后断。网关前的 TLS 终止复用现有反向代理，Gateway 依据 `tunnel_id` 应用主控下发并确认的策略。 [现有 Tunnel](./tunnel-design.md) · [计算隧道设计](./edge-compute-placement-design.md#复用-tunnel-的边界) |
 | 已锁定 `reqwest` 0.12.28 | **复用 HTTP 客户端与连接池** | 计算调用客户端用 `retry::never()` 并禁止重定向。不可变读使用独立客户端及重试预算，可以切换同版本来源。内网 TLS 验证对端身份。 [reqwest 客户端](https://docs.rs/reqwest/0.12.28/reqwest/struct.ClientBuilder.html#method.retry) · [禁用重试](https://docs.rs/reqwest/0.12.28/reqwest/retry/fn.never.html) |
-| Relay 已有 Hyper、`http-body-util` | **复用转发和限额原语** | `Limited` 限单个输入体，有界信号量另限同时持有的缓冲。Relay 按隧道控制请求可否重试。确知尚未发送或由实际执行器确认本次调用未开始时，调用方可以切换节点。大输入走授权产物引用。 [有界 Body](https://docs.rs/http-body-util/0.1.3/http_body_util/struct.Limited.html) · [现有 Gateway 循环](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/relay/src/gateway.rs#L291-L316) |
+| Relay 与 Connector 已有 Hyper、`http-body-util`、`bytes` | **复用转发和缓冲限额** | `Limited` 限单个请求体，有界信号量限制同时持有的缓冲，`Bytes` 支持持有同一缓冲。分别约束 Relay 和 Connector 的读取与发送。大输入走授权产物引用。 [有界 Body](https://docs.rs/http-body-util/0.1.3/http_body_util/struct.Limited.html) · [Relay 依赖](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/relay/Cargo.toml#L13-L22) · [Connector 依赖](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/flared/Cargo.toml#L13-L26) |
 | HRW、现有 Agent 目录、HTTPS | **复用稳定区域候选和现有通信** | 用稳定编码的包根及节点 ID 算候选，实际命中由有限的 `GET` 或批量 `HAVE` 确认。收到的块按长度与摘要校验。按真实完成时间选源，给权威源保留期限，低命中或期限不足时跳过额外探测。 [HRW 原论文](https://www.eecs.umich.edu/techreports/cse/96/CSE-TR-316-96.pdf) · [缓存框架](./edge-artifact-cache-framework.md#定位包与查找块) |
 | IPFS Bitswap、Dragonfly | **参考缺件查询和分发阶段** | Bitswap 的 `WANT_HAVE` / `DONT_HAVE` 可作协议语义参考。Dragonfly 可作为规模增长后的分发对照。当前复用已有成员目录和私网 HTTPS，接收方按本机配额决定 Offer 是否接收。 [IPFS Bitswap](https://docs.ipfs.tech/concepts/bitswap/) · [Dragonfly](https://github.com/dragonflyoss/dragonfly) |
 
@@ -81,6 +92,6 @@
 
 ## 建议实现顺序
 
-1. **先验证两条最小链路。** Pages 做本地和对象存储的固定版本区间读。计算接一个指定节点，复用现有 Tunnel 验证限额、认证和提交边界。对照现有代理制品的体积与内存。
+1. **先验证两条最小链路。** Pages 做本地和对象存储的固定版本区间读，验证旧任务晚到及回滚。计算接一个指定节点，通过同一个 Gateway 验证 TLS、混合版本下的授权与映射、缓冲和切备。对照现有代理制品的体积与内存。
 2. **再冻结数据格式与资源边界。** 用代表性 Pages 归档决定 OFPD 编码及分块，用 512 MiB 负载决定是否加 L1，并验证 OFPC 固定槽、单写者和磁盘低水位。在实际 amd64、arm64 执行器验证 Wasmtime 构建及 CoreMark 测量。
 3. **按实测扩展缓存和放置。** 指定节点发布稳定后加入条件匹配与就绪续租。区域合作先做有界查读，再用跨区字节和前台 p95 判断是否启用整包预热与扩散。兼容运行时、AOT 和槽表持久化分别按使用场景验收。
