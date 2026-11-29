@@ -6,12 +6,12 @@ package origin
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/openflare/routeidentity"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"gorm.io/gorm"
 )
@@ -106,8 +106,8 @@ func CreateOrigin(ctx context.Context, input Input) (*model.Origin, error) {
 		return nil, err
 	}
 	if err = repository.CreateOriginRecord(ctx, origin); err != nil {
-		if isUniqueConstraintError(err) {
-			return nil, errors.New(errOriginAddressExists)
+		if repository.IsUniqueConstraintError(err) {
+			return nil, conflictError(errOriginAddressExists)
 		}
 		return nil, err
 	}
@@ -127,15 +127,15 @@ func UpdateOrigin(ctx context.Context, id uint, input Input) (*model.Origin, err
 	}
 	err = repository.WithOriginTx(ctx, func(tx *gorm.DB) error {
 		if err := repository.SaveOriginTx(tx, nextOrigin); err != nil {
-			if isUniqueConstraintError(err) {
-				return errors.New(errOriginAddressExists)
+			if repository.IsUniqueConstraintError(err) {
+				return conflictError(errOriginAddressExists)
 			}
 			return err
 		}
 		if previousAddress == nextOrigin.Address {
 			return nil
 		}
-		return updateRoutesForOriginAddress(ctx, tx, nextOrigin.ID, nextOrigin.Address)
+		return updateRoutesForOriginAddress(tx, nextOrigin.ID, nextOrigin.Address)
 	})
 	if err != nil {
 		return nil, err
@@ -150,7 +150,7 @@ func DeleteOrigin(ctx context.Context, id uint) error {
 		return err
 	}
 	if count > 0 {
-		return errors.New(errOriginDeleteReferenced)
+		return conflictError(errOriginDeleteReferenced)
 	}
 	if _, err = repository.GetOriginByID(ctx, id); err != nil {
 		return err
@@ -159,7 +159,7 @@ func DeleteOrigin(ctx context.Context, id uint) error {
 }
 
 func buildOrigin(existing *model.Origin, input Input) (*model.Origin, error) {
-	address := normalizeOriginAddress(input.Address)
+	address := routeidentity.NormalizeOriginAddress(input.Address)
 	if err := validateOriginAddress(address); err != nil {
 		return nil, err
 	}
@@ -196,10 +196,7 @@ func buildOriginViews(ctx context.Context, origins []model.Origin) ([]View, erro
 	return views, nil
 }
 
-func updateRoutesForOriginAddress(ctx context.Context, tx *gorm.DB, originID uint, address string) error {
-	if !repository.HasProxyRoutesTable(ctx) {
-		return nil
-	}
+func updateRoutesForOriginAddress(tx *gorm.DB, originID uint, address string) error {
 	routes, err := repository.ListProxyRoutesByOriginIDAscTx(tx, originID)
 	if err != nil {
 		return fmt.Errorf("query routes for origin update failed: %w", err)

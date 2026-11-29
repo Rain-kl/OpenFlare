@@ -9,10 +9,16 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"strings"
 
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/openflare/edgeconfig"
+)
+
+const (
+	maxSiteAuthCredentialBytes = 255
+	maxSiteAuthTTLHours        = 720
+	siteAuthKeyBytes           = 32
 )
 
 type proxyRouteJSONFields struct {
@@ -21,10 +27,24 @@ type proxyRouteJSONFields struct {
 	customHeadersJSON string
 }
 
+type resolvedRouteFields struct {
+	siteName           string
+	originID           *uint
+	upstreams          []string
+	originHost         string
+	cachePolicy        string
+	limitConnPerServer int
+	limitConnPerIP     int
+	limitRate          string
+	limitReqPerIP      string
+	upstreamType       string
+	jsonFields         *proxyRouteJSONFields
+}
+
 func resolveProxyRouteUpstreams(ctx context.Context, upstreamType string, input Input) (string, *uint, []string, error) {
 	switch upstreamType {
-	case proxyRouteUpstreamTypeTunnel, proxyRouteUpstreamTypePages:
-		if upstreamType == proxyRouteUpstreamTypePages {
+	case edgeconfig.UpstreamTypeTunnel, edgeconfig.UpstreamTypePages:
+		if upstreamType == edgeconfig.UpstreamTypePages {
 			if err := validatePagesRouteInput(ctx, input.PagesProjectID); err != nil {
 				return "", nil, nil, err
 			}
@@ -86,8 +106,8 @@ func applyProxyRouteAuth(route *model.ProxyRoute, input *Input) error {
 	if ttl > 0 {
 		if route.SiteAuthKey == "" || route.SiteAuthTTLHours != ttl ||
 			route.BasicAuthUsername != input.BasicAuthUsername || route.BasicAuthPassword != input.BasicAuthPassword {
-			var key [32]byte
-			rand.Read(key[:])
+			var key [siteAuthKeyBytes]byte
+			_, _ = rand.Read(key[:]) // crypto/rand.Read never fails in supported Go runtimes.
 			route.SiteAuthKey = hex.EncodeToString(key[:])
 		}
 	} else {
@@ -102,57 +122,47 @@ func applyProxyRouteAuth(route *model.ProxyRoute, input *Input) error {
 }
 
 func validateProxyRouteAuth(input *Input, ttl int) error {
-	if ttl < 0 || ttl > 720 {
-		return errors.New(errProxyRouteSiteAuthTTL)
-	}
-	if ttl > 0 && input.BasicAuthEnabled {
-		return errors.New(errProxyRouteSiteAuthMode)
+	if ttl < 0 || ttl > maxSiteAuthTTLHours {
+		return badRequestError(errProxyRouteSiteAuthTTL)
 	}
 	if ttl > 0 && !input.EnableHTTPS {
-		return errors.New(errProxyRouteSiteAuthHTTPS)
+		return badRequestError(errProxyRouteSiteAuthHTTPS)
+	}
+	if ttl > 0 && input.BasicAuthEnabled {
+		return badRequestError(errProxyRouteSiteAuthMode)
 	}
 	if ttl > 0 && (input.BasicAuthUsername == "" || input.BasicAuthPassword == "" ||
-		len(input.BasicAuthUsername) > 255 || len(input.BasicAuthPassword) > 255 ||
+		len(input.BasicAuthUsername) > maxSiteAuthCredentialBytes || len(input.BasicAuthPassword) > maxSiteAuthCredentialBytes ||
 		strings.ContainsRune(input.BasicAuthUsername, 0) || strings.ContainsRune(input.BasicAuthPassword, 0)) {
-		return errors.New(errProxyRouteSiteAuthCredentials)
+		return badRequestError(errProxyRouteSiteAuthCredentials)
 	}
 	if input.BasicAuthEnabled && (input.BasicAuthUsername == "" || input.BasicAuthPassword == "") {
-		return errors.New(errProxyRouteBasicAuth)
+		return badRequestError(errProxyRouteBasicAuth)
 	}
 	return nil
 }
 
-func populateProxyRouteFields(
-	route *model.ProxyRoute,
-	input Input,
-	siteName string,
-	jsonFields *proxyRouteJSONFields,
-	originID *uint,
-	upstreams []string,
-	originHost, cachePolicy string,
-	limitConnPerServer, limitConnPerIP int,
-	limitRate, limitReqPerIP, upstreamType string,
-) {
-	route.SiteName = siteName
-	route.OriginID = originID
-	route.OriginURL = upstreams[0]
-	route.OriginHost = originHost
-	route.Upstreams = jsonFields.upstreamsJSON
+func populateProxyRouteFields(route *model.ProxyRoute, input Input, resolved resolvedRouteFields) {
+	route.SiteName = resolved.siteName
+	route.OriginID = resolved.originID
+	route.OriginURL = resolved.upstreams[0]
+	route.OriginHost = resolved.originHost
+	route.Upstreams = resolved.jsonFields.upstreamsJSON
 	route.Enabled = input.Enabled
 	route.EnableHTTPS = input.EnableHTTPS
 	route.RedirectHTTP = input.RedirectHTTP
-	route.LimitConnPerServer = limitConnPerServer
-	route.LimitConnPerIP = limitConnPerIP
-	route.LimitRate = limitRate
-	route.LimitReqPerIP = limitReqPerIP
+	route.LimitConnPerServer = resolved.limitConnPerServer
+	route.LimitConnPerIP = resolved.limitConnPerIP
+	route.LimitRate = resolved.limitRate
+	route.LimitReqPerIP = resolved.limitReqPerIP
 	route.CacheEnabled = input.CacheEnabled
-	route.CachePolicy = normalizeCachePolicy(input.CacheEnabled, cachePolicy)
-	route.CacheRules = jsonFields.cacheRulesJSON
-	route.CustomHeaders = jsonFields.customHeadersJSON
+	route.CachePolicy = normalizeCachePolicy(input.CacheEnabled, resolved.cachePolicy)
+	route.CacheRules = resolved.jsonFields.cacheRulesJSON
+	route.CustomHeaders = resolved.jsonFields.customHeadersJSON
 	route.BasicAuthEnabled = input.BasicAuthEnabled
 	route.BasicAuthUsername = input.BasicAuthUsername
 	route.BasicAuthPassword = input.BasicAuthPassword
-	route.UpstreamType = upstreamType
+	route.UpstreamType = resolved.upstreamType
 }
 
 func applyProxyRouteHTTP2(route *model.ProxyRoute, input Input) {
@@ -165,7 +175,7 @@ func applyProxyRouteHTTP2(route *model.ProxyRoute, input Input) {
 
 func applyProxyRouteUpstreamType(ctx context.Context, route *model.ProxyRoute, upstreamType string, input Input) error {
 	switch upstreamType {
-	case proxyRouteUpstreamTypeTunnel:
+	case edgeconfig.UpstreamTypeTunnel:
 		tunnelID, err := normalizeTunnelID(input.TunnelID)
 		if err != nil {
 			return err
@@ -179,10 +189,10 @@ func applyProxyRouteUpstreamType(ctx context.Context, route *model.ProxyRoute, u
 		}
 		route.TunnelID = tunnelID
 		route.TunnelTargetAddr = strings.TrimSpace(input.TunnelTargetAddr)
-		route.TunnelTargetProtocol = normalizeTunnelTargetProtocol(input.TunnelTargetProtocol)
+		route.TunnelTargetProtocol = edgeconfig.NormalizeTunnelTargetProtocol(input.TunnelTargetProtocol)
 		route.TunnelOptionsJSON = optionsJSON
 		route.PagesProjectID = nil
-	case proxyRouteUpstreamTypePages:
+	case edgeconfig.UpstreamTypePages:
 		route.TunnelID = nil
 		route.TunnelTargetAddr = ""
 		route.TunnelTargetProtocol = ""

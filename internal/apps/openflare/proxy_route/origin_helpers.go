@@ -8,8 +8,8 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/Rain-kl/Wavelet/internal/openflare/routeidentity"
 	"github.com/Rain-kl/Wavelet/internal/repository"
-
 	"gorm.io/gorm"
 )
 
@@ -35,7 +35,10 @@ func resolveStructuredOriginInput(ctx context.Context, input Input) (string, *ui
 func resolveOriginByID(ctx context.Context, scheme, port, uri string, originID uint) (string, *uint, error) {
 	origin, err := repository.GetOriginByID(ctx, originID)
 	if err != nil {
-		return "", nil, errors.New(errProxyRouteOriginNotFound)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", nil, notFoundError(errProxyRouteOriginNotFound, err)
+		}
+		return "", nil, err
 	}
 	originURL, err := buildOriginURLFromParts(scheme, origin.Address, port, uri)
 	if err != nil {
@@ -45,7 +48,7 @@ func resolveOriginByID(ctx context.Context, scheme, port, uri string, originID u
 }
 
 func resolveOriginByAddress(ctx context.Context, scheme, port, uri, rawAddress string) (string, *uint, error) {
-	address := normalizeOriginAddress(rawAddress)
+	address := routeidentity.NormalizeOriginAddress(rawAddress)
 	if err := validateOriginAddress(address); err != nil {
 		return "", nil, err
 	}
@@ -62,7 +65,7 @@ func resolveOriginByAddress(ctx context.Context, scheme, port, uri, rawAddress s
 
 func resolveLegacyOriginInput(ctx context.Context, originURL string) (string, *uint, error) {
 	if originURL == "" {
-		return "", nil, errors.New(errProxyRouteOriginEmpty)
+		return "", nil, badRequestError(errProxyRouteOriginEmpty)
 	}
 	address, err := extractOriginAddress(originURL)
 	if err != nil {

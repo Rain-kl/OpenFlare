@@ -558,6 +558,57 @@
 
 涉及路径：`internal/apps/openflare/zone`、`origin`、`proxy_route`、`performance`、`pow`、`option`、`config_version`、`internal/openflare/{edgeconfig,performance,routeidentity}`
 
+### 发现的问题
+
+1. **HTTP 错误映射与日志边界失真（Leaky Abstraction / Silent DB Errors）**
+   - `zone/routers.go` `abort` 仅识别 `gorm.ErrRecordNotFound`（404）与 `errDomainExists` 字符串（409），其余数据库或校验错误统一走 `AbortBadRequest(c, err.Error())` 且未记录日志；同时 `zone/logics.go` 中 `Update`/`UpdateDomain` 使用 `errors.New(...)` 而非已导出的 `ErrInvalidZoneRoot`、`ErrDomainExists`、`ErrDomainOutsideZone`、`ErrCertificateNotFound` 哨兵错误。
+   - `origin/routers.go` 与 `proxy_route/routers.go` 仅调用 `httpx.AbortNotFoundIfMissing`，导致冲突错误（409）与底层 DB 错误（500）被全部映射为 400 并直接把原始驱动错误返回给客户端。
+   - `proxy_route/direct_site.go` 的 `CreateDirectSite` 通过 `switch err.Error()` 匹配文本区分 `ErrSiteConflict`、`gorm.ErrRecordNotFound` 与 `ErrInvalidDirectSite`，脆弱且受文案变动影响。
+   - `option/routers.go` 全量走 `httpx.AbortBadRequestOnError`，未区分用户输入校验失败（400）与配置库/加密/同步失败（500 + `logger.ErrorF`）；`option/logics.go` 中 `getStatus` 静默丢弃 4 个配置查询错误（`_ =`），`validate.go` 中 `validateOptionWithState` 丢弃已存密钥读取错误，且 `errOptionInitFailed` 为死常量。
+
+2. **跨模块逻辑重复与表检查泄漏（Duplication & Leaky Abstraction）**
+   - `origin/helpers.go` 与 `proxy_route/helpers.go` 各自重复实现一套源站地址规范化、校验、`JoinHostPort` 与唯一约束检测逻辑；两者完全属于共享领域包 `internal/openflare/routeidentity`。
+   - `proxy_route/helpers.go` 与 `config_version/helpers.go` 各自重复实现 upstream/tunnel/cache/custom_headers 的解析与规范化逻辑；`config_version/snapshot.go` 重复定义了与 `edgeconfig` 完全一致的 `WAFIPGroup`、`WAFBinding`、`WAFWhitelistEntry` 结构体。
+   - `origin/logics.go` 在应用层主动调用 `repository.HasProxyRoutesTable(ctx)`（而 `repository/openflare_origin.go` 内部已做表存在性兜底）；`proxy_route/helpers.go` 包含 `lookupTLSCertificateByID` / `lookupTunnelByID` / `lookupPagesProjectByID` 三枚单行包装与冗余 `normalizeCachePolicy` 分支。
+
+3. **逻辑缺陷、全表扫描与 N+1 查询（Correctness & Performance）**
+   - `proxy_route/logics.go` 的 `notifyAffectedTunnels` 在循环内先于 `prevID == nextID` 去重判断调用 `IncrementTunnelConfigRevision` 与 `websocket.NotifyTunnelChanged`，导致修改同隧道路由时重复递增版本号并发送两次变更通知，且静默忽略 `IncrementTunnelConfigRevision` 错误。
+   - `proxy_route/helpers.go` 的 `validateProxyRouteSiteNameUniqueness` 拉取 `repository.ListProxyRoutes(ctx)` 全表在内存遍历判重，而非下沉到 repository 索引条件查询；`populateProxyRouteFields` 接收 13 个位置参数；`errs.go` 中 `errProxyRouteDomainExists` 为未使用死常量。
+   - `config_version/snapshot.go` 的 `listWAFIPGroupsByIDs` 在循环中逐个调用 `GetOpenFlareWAFIPGroupByID` 形成 N+1 查询，而 `repository` 已存在批量方法 `ListOpenFlareWAFIPGroupsByIDs`。
+   - `performance/routers.go` 的 `DeleteHandler` 直接绕过 `logics.go` 调用 `repository.DeletePerformancePolicy` 与 `websocket.NotifyAgentConfigChanged`，且手写 `parsePolicyID` 重复了 `httpx.IDParam`。
+   - `option/logics.go` 中 `syncUptimeKuma` 为多余单行包装，`validateUptimeKumaRetry` 与 `validateNonNegativeIntegerOption` 逻辑重复。
+
+4. **测试覆盖缺口**
+   - 缺少针对 `zone`/`origin`/`proxy_route`/`option`/`performance` HTTP Handler 错误边界（400/404/409/500 DB 故障脱敏）的测试、`notifyAffectedTunnels` 同隧道去重测试，以及 `origin/logics_test.go` 未完整验证 `ProxyRoute` 引用删除冲突场景。
+
+### 修复与治理措施
+
+1. **统一共享领域原语与仓储约束工具 (`routeidentity`、`edgeconfig`、`repository`)**
+   - 在 `internal/openflare/routeidentity/origin.go` 新增 `NormalizeOriginAddress`、`ValidateOriginAddress`、`JoinOriginHostPort` 与哨兵错误 `ErrOriginAddressRequired`/`ErrOriginAddressInvalid`，收敛 `origin` 与 `proxy_route` 两套重复的源站地址校验/格式化实现。
+   - 在 `internal/openflare/edgeconfig/normalize.go` 收拢 `NormalizeUpstreamType`、`NormalizeTunnelTargetProtocol`、`DecodeStoredCacheRules`、`DecodeStoredUpstreams`/`DedupeUpstreams` 与 `DecodeStoredCustomHeaders`，供 `proxy_route` 与 `config_version` 共享；在 `config_version/snapshot.go` 直接复用 `edgeconfig.WAFIPGroup`、`edgeconfig.WAFBinding` 与 `edgeconfig.CustomHeader`，删去重复本地类型定义。
+   - 在 `internal/repository/errs.go` 提供 `IsUniqueConstraintError`（覆盖 `gorm.ErrDuplicatedKey` 与 unique 约束文本），收拢 `zone`、`origin`、`proxy_route` 重复判重；在 `repository/openflare_zone.go` 使 `ListZoneDomainsByIDs` 返回显式哨兵 `ErrZoneDomainNotFound`；在 `repository/openflare_proxy_route.go` 新增 `ExistsProxyRouteBySiteName` 替代应用层全表扫描；在 `repository/openflare_origin.go` 的 `ListProxyRoutesByOriginIDAscTx` 内部兜底表存在性检查，移除 `origin/logics.go` 对 `HasProxyRoutesTable` 的泄漏调用。
+
+2. **重构 HTTP 错误语义与日志边界 (`zone`、`origin`、`proxy_route`、`option`、`performance`)**
+   - 为 `zone`、`origin`、`proxy_route` 与 `option` 补全基于 `apiError`（带 `nil` 包装防护）与哨兵错误的分类体系，准确区分 `400 Bad Request`、`404 Not Found`、`409 Conflict` 与 `500 Internal Server Error`（`logger.ErrorF` 记录实错并返回静态脱敏文案），并同步补全 Swagger `@Failure` 注解与 `make swagger` 文档。
+   - 统一 `zone` 中 `Update`/`UpdateDomain`/`CreateDomain` 复用 `validateZoneRootDomain` 与 `validateZoneDomainInput`，返回导出哨兵 `ErrInvalidZoneRoot`、`ErrDomainExists`、`ErrDomainOutsideZone`、`ErrCertificateNotFound`，保持与 `automation` 错误映射一致。
+   - 重构 `proxy_route/direct_site.go` `CreateDirectSite` 摆脱脆弱的 `err.Error()` 字符串匹配，改为按 `apiError` 状态码分类；清理 `proxy_route/helpers.go` 单行 `lookup*` 包装、`normalizeCachePolicy` 冗余分支、死常量 `errProxyRouteDomainExists`，并改进 `site_settings.go` `validateSettingsTLS` 消除闭包侧通道 `lookupErr`。
+   - 重构 `option/logics.go` 与 `validate.go`：`getStatus` 移除对系统配置读取错误的 `_ =` 静默丢弃（记录 `WarnF` 降级日志），`buildOptionValidationState` 与 `validateUptimeKumaEnabled` 显式上抛非 NotFound 的 DB 故障，合并 `validateUptimeKumaRetry` 到 `validateNonNegativeIntegerOption`，移除死常量 `errOptionInitFailed` 与单行 `syncUptimeKuma` 包装，`lookupGeoIP` 预校验输入映射为 400。
+   - 在 `performance` 中将删除与节点变更通知收敛为 `logics.deletePolicy(ctx, id)`，并将 `routers.go` 手写 `parsePolicyID` 替换为 `httpx.IDParam(c)`。
+
+3. **修复并发去重、全表扫描与 N+1 查询缺陷**
+   - 修复 `proxy_route/logics.go` `notifyAffectedTunnels` 在循环内先于 `prevID == nextID` 判断执行通知导致的同隧道版本双倍自增与双份推送缺陷，补充 `IncrementTunnelConfigRevision` 失败 `WarnF` 日志；引入 `resolvedRouteFields` 结构体收拢 `populateProxyRouteFields` 的 13 个位置参数。
+   - 将 `proxy_route` 站点名唯一性校验从 `ListProxyRoutes` 全表拉取改为 `ExistsProxyRouteBySiteName` 条件计数查询；将 `config_version/snapshot.go` `buildSnapshotWAFIPGroups` 的 `listWAFIPGroupsByIDs` N+1 逐条查询切换为 `repository.ListOpenFlareWAFIPGroupsByIDs` 批量加载。
+
+4. **测试治理与回归补强**
+   - 新增共享契约测试 `routeidentity/origin_test.go` 与 `edgeconfig/normalize_test.go`。
+   - 新增 `zone/routers_test.go`、`origin/routers_test.go`、`proxy_route/routers_test.go`、`performance/routers_test.go` 与 `option/routers_test.go`，覆盖 400/404/409/500 DB 故障脱敏、源站地址变更级联更新关联路由、`notifyAffectedTunnels` 同隧道单次递增去重、`CreateDirectSite` 分类与 DB 异常穿透、Performance 默认策略删除冲突（409）及 Option 受保护配置/Uptime Kuma 密钥/空指针防护回归。
+
+### 验证结果
+
+- `golangci-lint run ./internal/apps/openflare/zone/... ./internal/apps/openflare/origin/... ./internal/apps/openflare/proxy_route/... ./internal/apps/openflare/performance/... ./internal/apps/openflare/pow/... ./internal/apps/openflare/option/... ./internal/apps/openflare/config_version/... ./internal/openflare/... ./internal/repository/...`：0 issues。
+- `go test -count=1 -race ./internal/apps/openflare/zone/... ./internal/apps/openflare/origin/... ./internal/apps/openflare/proxy_route/... ./internal/apps/openflare/performance/... ./internal/apps/openflare/pow/... ./internal/apps/openflare/option/... ./internal/apps/openflare/config_version/... ./internal/openflare/... ./internal/apps/openflare/automation/... ./internal/apps/openflare/agent/... ./internal/apps/openflare/waf/... ./internal/apps/openflare/pages/... ./internal/repository/... ./tests/integration/...`：全部通过。
+- `make swagger`、`go build -o /dev/null ./cmd/server` 与 `tools/lint/update_go_license.sh --check` 全部通过。
+
 ## M15 TLS 证书与 ACME 签发 (`tls-and-acme`)
 
 涉及路径：`internal/apps/openflare/tls`、`internal/apps/openflare/tls/acme`

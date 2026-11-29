@@ -12,7 +12,9 @@ import (
 
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/websocket"
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"gorm.io/gorm"
 )
 
@@ -181,20 +183,20 @@ func mapProxyRoutePersistError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if isUniqueConstraintError(err) {
-		return errors.New(errProxyRouteIdentityExists)
+	if repository.IsUniqueConstraintError(err) {
+		return conflictError(errProxyRouteIdentityExists)
 	}
 	if errors.Is(err, repository.ErrZoneDomainBoundToAnotherRoute) {
-		return errors.New(errProxyRouteZoneDomainBound)
+		return conflictError(errProxyRouteZoneDomainBound)
 	}
 	if errors.Is(err, repository.ErrZoneDomainNotFound) {
-		return errors.New(errProxyRouteZoneDomainNotFound)
+		return notFoundError(errProxyRouteZoneDomainNotFound, err)
 	}
 	return nil
 }
 
 func pagesProjectIDForRoute(route *model.ProxyRoute) uint {
-	if route == nil || route.UpstreamType != proxyRouteUpstreamTypePages || route.PagesProjectID == nil {
+	if route == nil || route.UpstreamType != edgeconfig.UpstreamTypePages || route.PagesProjectID == nil {
 		return 0
 	}
 	return *route.PagesProjectID
@@ -217,7 +219,7 @@ func lockPagesProjectsForRouteMutation(tx *gorm.DB, previousProjectID uint, rout
 			continue
 		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return errors.New(errProxyRoutePagesNotFound)
+			return notFoundError(errProxyRoutePagesNotFound, err)
 		}
 		if err != nil {
 			return err
@@ -233,13 +235,13 @@ func lockPagesProjectsForRouteMutation(tx *gorm.DB, previousProjectID uint, rout
 
 func validateLockedPagesRouteProject(project *model.PagesProject) error {
 	if project == nil {
-		return errors.New(errProxyRoutePagesNotFound)
+		return notFoundError(errProxyRoutePagesNotFound, nil)
 	}
 	if !project.Enabled {
-		return errors.New(errProxyRoutePagesDisabled)
+		return badRequestError(errProxyRoutePagesDisabled)
 	}
 	if project.ActiveDeploymentID == nil || *project.ActiveDeploymentID == 0 {
-		return errors.New(errProxyRoutePagesNoDeploy)
+		return badRequestError(errProxyRoutePagesNoDeploy)
 	}
 	return nil
 }
@@ -259,23 +261,28 @@ func DeleteProxyRoute(ctx context.Context, id uint) error {
 }
 
 func tunnelIDForRoute(route *model.ProxyRoute) uint {
-	if route == nil || route.UpstreamType != proxyRouteUpstreamTypeTunnel || route.TunnelID == nil {
+	if route == nil || route.UpstreamType != edgeconfig.UpstreamTypeTunnel || route.TunnelID == nil {
 		return 0
 	}
 	return *route.TunnelID
 }
 
 func notifyAffectedTunnels(ctx context.Context, prevID, nextID uint) {
-	for _, tid := range []uint{prevID, nextID} {
+	tunnelIDs := []uint{prevID, nextID}
+	seen := make(map[uint]struct{}, len(tunnelIDs))
+	for _, tid := range tunnelIDs {
 		if tid == 0 {
 			continue
 		}
-		if err := repository.IncrementTunnelConfigRevision(ctx, tid); err == nil {
-			websocket.NotifyTunnelChanged(ctx, tid)
+		if _, exists := seen[tid]; exists {
+			continue
 		}
-	}
-	if prevID > 0 && nextID > 0 && prevID == nextID {
-		return
+		seen[tid] = struct{}{}
+		if err := repository.IncrementTunnelConfigRevision(ctx, tid); err != nil {
+			logger.WarnF(ctx, "[ProxyRoute] increment tunnel %d config revision failed: %v", tid, err)
+			continue
+		}
+		websocket.NotifyTunnelChanged(ctx, tid)
 	}
 }
 
@@ -286,7 +293,7 @@ func buildProxyRoute(ctx context.Context, route *model.ProxyRoute, input Input) 
 	}
 	siteName := strings.TrimSpace(input.SiteName)
 
-	upstreamType := normalizeUpstreamType(input.UpstreamType)
+	upstreamType := edgeconfig.NormalizeUpstreamType(input.UpstreamType)
 	_, originID, upstreams, err := resolveProxyRouteUpstreams(ctx, upstreamType, input)
 	if err != nil {
 		return nil, err
@@ -335,7 +342,7 @@ func buildProxyRoute(ctx context.Context, route *model.ProxyRoute, input Input) 
 		return nil, err
 	}
 	if input.RedirectHTTP && !input.EnableHTTPS {
-		return nil, errors.New(errProxyRouteRedirectHTTP)
+		return nil, badRequestError(errProxyRouteRedirectHTTP)
 	}
 
 	if route == nil {
@@ -345,21 +352,19 @@ func buildProxyRoute(ctx context.Context, route *model.ProxyRoute, input Input) 
 		return nil, err
 	}
 	applyProxyRouteHTTP2(route, input)
-	populateProxyRouteFields(
-		route,
-		input,
-		siteName,
-		jsonFields,
-		originID,
-		upstreams,
-		originHost,
-		cachePolicy,
-		limitConnPerServer,
-		limitConnPerIP,
-		limitRate,
-		limitReqPerIP,
-		upstreamType,
-	)
+	populateProxyRouteFields(route, input, resolvedRouteFields{
+		siteName:           siteName,
+		originID:           originID,
+		upstreams:          upstreams,
+		originHost:         originHost,
+		cachePolicy:        cachePolicy,
+		limitConnPerServer: limitConnPerServer,
+		limitConnPerIP:     limitConnPerIP,
+		limitRate:          limitRate,
+		limitReqPerIP:      limitReqPerIP,
+		upstreamType:       upstreamType,
+		jsonFields:         jsonFields,
+	})
 	if err := applyProxyRouteUpstreamType(ctx, route, upstreamType, input); err != nil {
 		return nil, err
 	}
