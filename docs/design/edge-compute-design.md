@@ -117,6 +117,22 @@ flowchart LR
 
 ## 交付顺序与验收
 
+### Linux 运行时原型
+
+2026 年 11 月 29 日，在同一台 arm64 宿主上，使用 `1 vCPU / 512 MiB` 的 Linux 容器验证 Wasmtime `51.0.0` 和 workerd `1.20261129.1`。容器以非特权用户运行，根文件系统只读，网络限于容器内回环。样例返回请求路径和查询参数，由同一 HTTP 连接顺序发送 200 个请求。冷启动计时从启动进程到首次正确响应，热态延迟包含本机 TCP、HTTP 及样例执行。
+
+| 执行器 | 环境 | 二进制 | 首次响应 | 首次响应后 RSS | 200 次请求后的 RSS | 热态 p50 / p95 / p99 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Wasmtime | Linux arm64 容器 | 64.9 MiB | 78.2 ms | 29.4 MiB | 29.4 MiB | 0.050 / 0.070 / 0.142 ms |
+| Wasmtime | arm64 宿主上的 Linux amd64 容器 | 65.8 MiB | 612.1 ms | 52.0 MiB | 52.0 MiB | 0.131 / 0.180 / 0.338 ms |
+| workerd | Linux arm64 容器 | 151.4 MiB | 81.5 ms | 53.4 MiB | 55.4 MiB | 0.048 / 0.079 / 0.178 ms |
+
+Wasmtime 样例由 Rust `1.95.0` 编译至 `wasm32-wasip2`，使用 `wasip2` `1.0.4` 导出 `wasi:http/proxy`。样例携带 Rust 标准库所用的 `wasi:cli/environment` 导入，运行 `wasmtime serve` 时需显式开启 `-S cli=y`。本次关闭编译磁盘缓存、环境继承与网络继承，限制线性内存为 `16 MiB`，Wasm 执行超时为 `1` 秒。实际执行器须按导入清单提供最小权限，校验发布包时覆盖标准库所引入的接口。
+
+workerd 样例验证 `fetch`、`URL` 和 `Response`，兼容日期为 `2026-11-29`。表中两组原生 arm64 数据只用于选择原型方向，amd64 容器数据只验证二进制兼容。执行器发布仍需在原生 amd64 和代表性 Linux 节点测并发、HTTP 包体限制、实际隔离和 CoreMark 得分。生产迁移另用实际 Worker 核对服务绑定和 Node.js 依赖。 [Wasmtime 51.0.0 制品](https://github.com/bytecodealliance/wasmtime/releases/tag/v51.0.0) · [workerd ARM64 制品](https://www.npmjs.com/package/@cloudflare/workerd-linux-arm64/v/1.20261129.1)
+
+### 分阶段交付
+
 | 阶段 | 交付内容 | 验收依据 |
 | --- | --- | --- |
 | 0. 运行时验证 | 在现有 Rust 工具链验证一个 Rust HTTP Component，采用独立进程和实际 systemd 或容器配置。另选一个真实 JS Worker 测 `workerd` 兼容性，为是否优先迁移 JS 提供依据。 | 记录两种 Linux 架构的执行器与安装包大小、空闲和负载 RSS、内存峰值、冷编译与热调用延迟、临时及稳定磁盘占用。保留原始 Edge 基线。 |
