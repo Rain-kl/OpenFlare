@@ -1,0 +1,56 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: Apache-2.0
+
+package db_manage
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
+	"github.com/gin-gonic/gin"
+)
+
+const (
+	errInvalidParams       = "invalid parameters"
+	errSQLEmpty            = "SQL statement must not be empty"
+	errDatabaseUnavailable = "Database is not initialized"
+	errListTablesFailed    = "Failed to list database tables"
+	errQueryRowsFailed     = "Failed to read database rows"
+)
+
+type apiError struct {
+	status int
+	msg    string
+	err    error
+}
+
+func (e *apiError) Error() string {
+	return e.msg
+}
+
+func (e *apiError) Unwrap() error {
+	return e.err
+}
+
+func newBadRequestError(msg string) error {
+	return &apiError{status: http.StatusBadRequest, msg: msg}
+}
+
+func newInternalError(msg string, err error) error {
+	return &apiError{status: http.StatusInternalServerError, msg: msg, err: err}
+}
+
+func abortDBManageError(c *gin.Context, err error) {
+	var apiErr *apiError
+	if errors.As(err, &apiErr) {
+		if apiErr.status >= http.StatusInternalServerError && apiErr.err != nil {
+			logger.ErrorF(c.Request.Context(), "[DBManage] %s: %v", apiErr.msg, apiErr.err)
+		}
+		response.AbortWithError(c, apiErr.status, apiErr.msg)
+		return
+	}
+	logger.ErrorF(c.Request.Context(), "[DBManage] unexpected error: %v", err)
+	response.AbortInternal(c, errQueryRowsFailed)
+}

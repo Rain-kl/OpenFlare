@@ -26,7 +26,9 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/platform/buildinfo"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
+	"github.com/Rain-kl/Wavelet/pkg/util"
 	"golang.org/x/mod/semver"
+	"gorm.io/gorm"
 )
 
 const (
@@ -37,6 +39,7 @@ const (
 	windowsOS        = "windows"
 	archiveFileMode  = 0o600
 	stagedBinaryMode = 0o700
+	restartDelay     = time.Second
 )
 
 type releaseAsset struct {
@@ -105,7 +108,7 @@ func normalizeVersion(version string) string {
 func parseRepository(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return "", errors.New(errInvalidRepository)
+		return "", newBadRequestError(errInvalidRepository)
 	}
 
 	if !strings.Contains(raw, "://") {
@@ -113,46 +116,46 @@ func parseRepository(raw string) (string, error) {
 		if len(strings.Split(repo, "/")) == repositoryParts {
 			return repo, nil
 		}
-		return "", errors.New(errInvalidRepository)
+		return "", newBadRequestError(errInvalidRepository)
 	}
 
 	parsed, err := url.Parse(raw)
 	if err != nil || !strings.EqualFold(parsed.Hostname(), "github.com") {
-		return "", errors.New(errInvalidRepository)
+		return "", newBadRequestError(errInvalidRepository)
 	}
 	repo := strings.TrimSuffix(strings.Trim(parsed.Path, "/"), ".git")
 	if len(strings.Split(repo, "/")) != repositoryParts {
-		return "", errors.New(errInvalidRepository)
+		return "", newBadRequestError(errInvalidRepository)
 	}
 	return repo, nil
 }
 
-func expectedAssetName(tag string) string {
-	extension := "tar.gz"
+func archiveExtension() string {
 	if runtime.GOOS == windowsOS {
-		extension = "zip"
+		return "zip"
 	}
-	return fmt.Sprintf("wavelet_%s_%s_%s.%s", tag, runtime.GOOS, runtime.GOARCH, extension)
+	return "tar.gz"
 }
 
-func expectedAssetNames(repository, tag string) []string {
+func expectedAssetName(tag string) string {
+	return fmt.Sprintf("wavelet_%s_%s_%s.%s", tag, runtime.GOOS, runtime.GOARCH, archiveExtension())
+}
+
+func expectedAssetNames(repo, tag string) []string {
 	names := []string{expectedAssetName(tag)}
-	if parts := strings.Split(repository, "/"); len(parts) == repositoryParts {
-		repoName := parts[1]
-		if repoName != "wavelet" {
-			extension := "tar.gz"
-			if runtime.GOOS == windowsOS {
-				extension = "zip"
-			}
-			names = append(names, fmt.Sprintf("%s_%s_%s_%s.%s", repoName, tag, runtime.GOOS, runtime.GOARCH, extension))
-			names = append(names, fmt.Sprintf("%s_%s_%s_%s.%s", strings.ToLower(repoName), tag, runtime.GOOS, runtime.GOARCH, extension))
-			names = append(names, fmt.Sprintf("%s-server_%s_%s_%s.%s", strings.ToLower(repoName), tag, runtime.GOOS, runtime.GOARCH, extension))
-		}
+	if owner, repoName, ok := strings.Cut(repo, "/"); ok && owner != "" && repoName != "" && repoName != "wavelet" {
+		ext := archiveExtension()
+		lowerRepo := strings.ToLower(repoName)
+		names = append(names,
+			fmt.Sprintf("%s_%s_%s_%s.%s", repoName, tag, runtime.GOOS, runtime.GOARCH, ext),
+			fmt.Sprintf("%s_%s_%s_%s.%s", lowerRepo, tag, runtime.GOOS, runtime.GOARCH, ext),
+			fmt.Sprintf("%s-server_%s_%s_%s.%s", lowerRepo, tag, runtime.GOOS, runtime.GOARCH, ext),
+		)
 	}
 	return names
 }
 
-func selectLatestRelease(repository string, releases []githubRelease) (githubRelease, releaseAsset, error) {
+func selectLatestRelease(repo string, releases []githubRelease) (githubRelease, releaseAsset, error) {
 	var selected githubRelease
 	var selectedAsset releaseAsset
 	selectedVersion := ""
@@ -162,7 +165,7 @@ func selectLatestRelease(repository string, releases []githubRelease) (githubRel
 		if release.Draft || version == "" {
 			continue
 		}
-		expectedNames := expectedAssetNames(repository, release.TagName)
+		expectedNames := expectedAssetNames(repo, release.TagName)
 		for _, asset := range release.Assets {
 			matched := slices.Contains(expectedNames, asset.Name)
 			if !matched || asset.BrowserDownloadURL == "" || asset.State != "uploaded" {
@@ -177,20 +180,20 @@ func selectLatestRelease(repository string, releases []githubRelease) (githubRel
 	}
 
 	if selectedVersion == "" {
-		return githubRelease{}, releaseAsset{}, errors.New(errNoCompatibleRelease)
+		return githubRelease{}, releaseAsset{}, newBadRequestError(errNoCompatibleRelease)
 	}
 	return selected, selectedAsset, nil
 }
 
-func (m *manager) fetchRelease(ctx context.Context, repository string) (githubRelease, releaseAsset, error) {
+func (m *manager) fetchRelease(ctx context.Context, repo string) (githubRelease, releaseAsset, error) {
 	req, err := http.NewRequestWithContext(
 		ctx,
 		http.MethodGet,
-		fmt.Sprintf("%s/repos/%s/releases?per_page=30", githubAPIBaseURL, repository),
+		fmt.Sprintf("%s/repos/%s/releases?per_page=30", githubAPIBaseURL, repo),
 		nil,
 	)
 	if err != nil {
-		return githubRelease{}, releaseAsset{}, fmt.Errorf("%s: %w", errReleaseRequestFailed, err)
+		return githubRelease{}, releaseAsset{}, newInternalError(errReleaseRequestFailed, err)
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "OpenFlare-Updater")
@@ -198,23 +201,26 @@ func (m *manager) fetchRelease(ctx context.Context, repository string) (githubRe
 
 	resp, err := m.client.Do(req)
 	if err != nil {
-		return githubRelease{}, releaseAsset{}, fmt.Errorf("%s: %w", errReleaseRequestFailed, err)
+		return githubRelease{}, releaseAsset{}, newInternalError(errReleaseRequestFailed, err)
 	}
 	defer func() {
 		// The response body is read-only; close errors cannot affect the parsed result.
 		_ = resp.Body.Close()
 	}()
 	if resp.StatusCode != http.StatusOK {
-		return githubRelease{}, releaseAsset{}, fmt.Errorf("%s: HTTP %d", errReleaseRequestFailed, resp.StatusCode)
+		return githubRelease{}, releaseAsset{}, newInternalError(
+			errReleaseRequestFailed,
+			fmt.Errorf("upstream status HTTP %d", resp.StatusCode),
+		)
 	}
 
 	var releases []githubRelease
 	decoder := json.NewDecoder(io.LimitReader(resp.Body, maxReleaseSize))
 	if err := decoder.Decode(&releases); err != nil {
-		return githubRelease{}, releaseAsset{}, fmt.Errorf("%s: %w", errReleaseResponseInvalid, err)
+		return githubRelease{}, releaseAsset{}, newInternalError(errReleaseResponseInvalid, err)
 	}
 
-	release, asset, err := selectLatestRelease(repository, releases)
+	release, asset, err := selectLatestRelease(repo, releases)
 	if err != nil {
 		return githubRelease{}, releaseAsset{}, err
 	}
@@ -223,11 +229,14 @@ func (m *manager) fetchRelease(ctx context.Context, repository string) (githubRe
 }
 
 func loadRepository(ctx context.Context) (string, error) {
-	config, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyUpdateUpstreamRepository)
+	cfg, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyUpdateUpstreamRepository)
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", errInvalidRepository, err)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", newBadRequestError(errInvalidRepository)
+		}
+		return "", newInternalError(errReleaseRequestFailed, err)
 	}
-	return parseRepository(config.Value)
+	return parseRepository(cfg.Value)
 }
 
 func (m *manager) status(ctx context.Context) (Status, releaseAsset, error) {
@@ -308,7 +317,7 @@ func downloadArchive(ctx context.Context, client releaseClient, asset releaseAss
 
 func safeArchivePath(destination, name string) (string, error) {
 	cleanName := filepath.Clean(name)
-	if filepath.IsAbs(cleanName) || cleanName == "." || strings.HasPrefix(cleanName, ".."+string(filepath.Separator)) {
+	if filepath.IsAbs(cleanName) || cleanName == "." || cleanName == ".." || strings.HasPrefix(cleanName, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("archive contains an invalid path: %s", name)
 	}
 	target := filepath.Join(destination, cleanName)
@@ -325,18 +334,15 @@ func matchBinaryName(name string, candidates []string) bool {
 			if strings.EqualFold(name, candidate) {
 				return true
 			}
-		} else {
-			if name == candidate {
-				return true
-			}
+		} else if name == candidate {
+			return true
 		}
 	}
 	return false
 }
 
-func getCandidateBinaryNames(executable string, repository string) []string {
-	execName := filepath.Base(executable)
-	names := []string{execName}
+func getCandidateBinaryNames(executable, repo string) []string {
+	names := []string{filepath.Base(executable)}
 
 	addName := func(base string) {
 		name := base
@@ -349,8 +355,8 @@ func getCandidateBinaryNames(executable string, repository string) []string {
 		names = append(names, name)
 	}
 
-	if parts := strings.Split(repository, "/"); len(parts) == repositoryParts {
-		addName(parts[1])
+	if _, repoName, ok := strings.Cut(repo, "/"); ok && repoName != "" {
+		addName(repoName)
 	}
 	addName("wavelet")
 
@@ -362,23 +368,51 @@ func isLikelyBinary(name string, isDir bool, mode os.FileMode) bool {
 		return false
 	}
 	base := strings.ToLower(filepath.Base(name))
-
-	// Exclude typical non-binary metadata files
-	exclusions := []string{
-		"license", "licence", "copying", "notice", "readme", "changelog",
-	}
-	for _, excl := range exclusions {
+	for _, excl := range []string{"license", "licence", "copying", "notice", "readme", "changelog"} {
 		if strings.HasPrefix(base, excl) {
 			return false
 		}
 	}
-
 	if runtime.GOOS == windowsOS {
 		return filepath.Ext(base) == ".exe"
 	}
+	// On Unix, require either the executable bit set or no file extension.
+	return (mode.Perm()&0o111 != 0) || (filepath.Ext(base) == "")
+}
 
-	// On Unix, it should either have the executable permission bit set, OR have no extension
-	return (mode.Perm()&0111 != 0) || (filepath.Ext(base) == "")
+func selectBinaryCandidate(binaries, candidates []string) (string, error) {
+	if len(binaries) == 1 {
+		return binaries[0], nil
+	}
+	for _, name := range binaries {
+		if matchBinaryName(filepath.Base(name), candidates) {
+			return name, nil
+		}
+	}
+	return "", newBadRequestError(errNoCompatibleAsset)
+}
+
+func writeStagedBinary(destination, targetName string, src io.Reader) (string, error) {
+	target, err := safeArchivePath(destination, targetName)
+	if err != nil {
+		return "", err
+	}
+	output, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, stagedBinaryMode) //nolint:gosec // target is constrained by safeArchivePath.
+	if err != nil {
+		return "", err
+	}
+	written, copyErr := io.Copy(output, io.LimitReader(src, maxArchiveSize+1))
+	closeErr := output.Close()
+	if copyErr != nil {
+		return "", copyErr
+	}
+	if closeErr != nil {
+		return "", closeErr
+	}
+	if written > maxArchiveSize {
+		return "", errors.New("extracted executable exceeds the size limit")
+	}
+	return target, nil
 }
 
 func findBinaryInTarGz(archivePath string, candidates []string) (string, error) {
@@ -386,17 +420,13 @@ func findBinaryInTarGz(archivePath string, candidates []string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	defer func() {
-		_ = file.Close()
-	}()
+	defer func() { _ = file.Close() }()
 
 	gzipReader, err := gzip.NewReader(file)
 	if err != nil {
 		return "", err
 	}
-	defer func() {
-		_ = gzipReader.Close()
-	}()
+	defer func() { _ = gzipReader.Close() }()
 
 	reader := tar.NewReader(gzipReader)
 	var binaries []string
@@ -412,49 +442,7 @@ func findBinaryInTarGz(archivePath string, candidates []string) (string, error) 
 			binaries = append(binaries, header.Name)
 		}
 	}
-
-	if len(binaries) == 1 {
-		return binaries[0], nil
-	}
-
-	// Fallback to candidate match if multiple or zero likely binaries found
-	for _, name := range binaries {
-		if matchBinaryName(filepath.Base(name), candidates) {
-			return name, nil
-		}
-	}
-
-	return "", errors.New(errNoCompatibleAsset)
-}
-
-func findBinaryInZip(archivePath string, candidates []string) (string, error) {
-	reader, err := zip.OpenReader(archivePath)
-	if err != nil {
-		return "", err
-	}
-	defer func() {
-		_ = reader.Close()
-	}()
-
-	var binaries []string
-	for _, file := range reader.File {
-		if !file.FileInfo().IsDir() && isLikelyBinary(file.Name, false, file.FileInfo().Mode()) {
-			binaries = append(binaries, file.Name)
-		}
-	}
-
-	if len(binaries) == 1 {
-		return binaries[0], nil
-	}
-
-	// Fallback to candidate match if multiple or zero likely binaries found
-	for _, name := range binaries {
-		if matchBinaryName(filepath.Base(name), candidates) {
-			return name, nil
-		}
-	}
-
-	return "", errors.New(errNoCompatibleAsset)
+	return selectBinaryCandidate(binaries, candidates)
 }
 
 func extractTarGz(ctx context.Context, archivePath, destination, targetName string, candidates []string) (string, error) {
@@ -468,18 +456,13 @@ func extractTarGz(ctx context.Context, archivePath, destination, targetName stri
 	if err != nil {
 		return "", err
 	}
-	defer func() {
-		// Read-only archive close errors do not change extraction validity.
-		_ = file.Close()
-	}()
+	defer func() { _ = file.Close() }()
+
 	gzipReader, err := gzip.NewReader(file)
 	if err != nil {
 		return "", err
 	}
-	defer func() {
-		// The gzip checksum is verified while reading the selected file.
-		_ = gzipReader.Close()
-	}()
+	defer func() { _ = gzipReader.Close() }()
 
 	reader := tar.NewReader(gzipReader)
 	for {
@@ -493,150 +476,152 @@ func extractTarGz(ctx context.Context, archivePath, destination, targetName stri
 		if header.Name != binaryPathInArchive {
 			continue
 		}
-		target, err := safeArchivePath(destination, targetName)
+		target, err := writeStagedBinary(destination, targetName, reader)
 		if err != nil {
 			return "", err
-		}
-		output, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, stagedBinaryMode) //nolint:gosec // target is constrained by safeArchivePath.
-		if err != nil {
-			return "", err
-		}
-		written, copyErr := io.Copy(output, io.LimitReader(reader, maxArchiveSize+1))
-		closeErr := output.Close()
-		if copyErr != nil {
-			return "", copyErr
-		}
-		if closeErr != nil {
-			return "", closeErr
-		}
-		if written > maxArchiveSize {
-			return "", errors.New("extracted executable exceeds the size limit")
 		}
 		logger.InfoF(ctx, "[Updater] Successfully extracted binary to %s", target)
 		return target, nil
 	}
-	return "", errors.New(errNoCompatibleAsset)
+	return "", newBadRequestError(errNoCompatibleAsset)
 }
 
 func extractZip(ctx context.Context, archivePath, destination, targetName string, candidates []string) (string, error) {
-	binaryPathInArchive, err := findBinaryInZip(archivePath, candidates)
-	if err != nil {
-		return "", err
-	}
-
-	logger.InfoF(ctx, "[Updater] Extracting zip archive: %s (extracting: %s)", archivePath, binaryPathInArchive)
 	reader, err := zip.OpenReader(archivePath)
 	if err != nil {
 		return "", err
 	}
-	defer func() {
-		// Read-only archive close errors do not change extraction validity.
-		_ = reader.Close()
-	}()
+	defer func() { _ = reader.Close() }()
+
+	filesByName := make(map[string]*zip.File, len(reader.File))
+	var binaries []string
 	for _, file := range reader.File {
-		if file.Name != binaryPathInArchive {
-			continue
+		if !file.FileInfo().IsDir() && isLikelyBinary(file.Name, false, file.FileInfo().Mode()) {
+			binaries = append(binaries, file.Name)
+			filesByName[file.Name] = file
 		}
-		target, err := safeArchivePath(destination, targetName)
-		if err != nil {
-			return "", err
-		}
-		input, err := file.Open()
-		if err != nil {
-			return "", err
-		}
-		output, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, stagedBinaryMode) //nolint:gosec // target is constrained by safeArchivePath.
-		if err != nil {
-			_ = input.Close()
-			return "", err
-		}
-		written, copyErr := io.Copy(output, io.LimitReader(input, maxArchiveSize+1))
-		inputCloseErr := input.Close()
-		outputCloseErr := output.Close()
-		if copyErr != nil {
-			return "", copyErr
-		}
-		if inputCloseErr != nil {
-			return "", inputCloseErr
-		}
-		if outputCloseErr != nil {
-			return "", outputCloseErr
-		}
-		if written > maxArchiveSize {
-			return "", errors.New("extracted executable exceeds the size limit")
-		}
-		logger.InfoF(ctx, "[Updater] Successfully extracted binary to %s", target)
-		return target, nil
 	}
-	return "", errors.New(errNoCompatibleAsset)
+
+	binaryPathInArchive, err := selectBinaryCandidate(binaries, candidates)
+	if err != nil {
+		return "", err
+	}
+	zipFile := filesByName[binaryPathInArchive]
+	logger.InfoF(ctx, "[Updater] Extracting zip archive: %s (extracting: %s)", archivePath, binaryPathInArchive)
+
+	input, err := zipFile.Open()
+	if err != nil {
+		return "", err
+	}
+	target, writeErr := writeStagedBinary(destination, targetName, input)
+	closeErr := input.Close()
+	if writeErr != nil {
+		return "", writeErr
+	}
+	if closeErr != nil {
+		return "", closeErr
+	}
+	logger.InfoF(ctx, "[Updater] Successfully extracted binary to %s", target)
+	return target, nil
 }
 
-func (m *manager) prepareUpgrade(ctx context.Context) (string, string, error) {
-	if runtime.GOOS == windowsOS {
-		return "", "", errors.New(errAutomaticUpgradeBlocked)
-	}
-	if normalizeVersion(buildinfo.Version) == "" {
-		return "", "", errors.New(errDevelopmentBuild)
-	}
-
+func (m *manager) tryStartUpgrade() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.upgrading {
-		return "", "", errors.New(errUpgradeAlreadyRunning)
+		return false
 	}
-
-	status, asset, err := m.status(ctx)
-	if err != nil {
-		return "", "", err
-	}
-	if !status.UpdateAvailable {
-		return "", "", errors.New(errAlreadyUpToDate)
-	}
-
-	logger.InfoF(ctx, "[Updater] Preparing upgrade. current: %s, latest: %s", status.CurrentVersion, status.LatestVersion)
-
-	executable, err := os.Executable()
-	if err != nil {
-		return "", "", fmt.Errorf("failed to locate current executable: %w", err)
-	}
-	executable, err = filepath.EvalSymlinks(executable)
-	if err != nil {
-		return "", "", fmt.Errorf("failed to resolve current executable path: %w", err)
-	}
-
-	tempDir, err := os.MkdirTemp(filepath.Dir(executable), ".wavelet-update-*")
-	if err != nil {
-		return "", "", fmt.Errorf("failed to create update directory: %w", err)
-	}
-
-	archivePath := filepath.Join(tempDir, asset.Name)
-	if err := downloadArchive(ctx, m.client, asset, archivePath); err != nil {
-		// Cleanup is best effort because the download error is the actionable failure.
-		_ = os.RemoveAll(tempDir)
-		return "", "", err
-	}
-
-	targetName := filepath.Base(executable)
-	candidates := getCandidateBinaryNames(executable, status.UpstreamRepository)
-
-	var stagedBinary string
-	if strings.HasSuffix(asset.Name, ".zip") {
-		stagedBinary, err = extractZip(ctx, archivePath, tempDir, targetName, candidates)
-	} else {
-		stagedBinary, err = extractTarGz(ctx, archivePath, tempDir, targetName, candidates)
-	}
-	if err != nil {
-		// Cleanup is best effort because the extraction error is the actionable failure.
-		_ = os.RemoveAll(tempDir)
-		return "", "", fmt.Errorf("failed to extract update asset: %w", err)
-	}
-	logger.InfoF(ctx, "[Updater] Staged binary successfully prepared: %s", stagedBinary)
 	m.upgrading = true
-	return executable, stagedBinary, nil
+	return true
 }
 
 func (m *manager) finishUpgrade() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.upgrading = false
+}
+
+func (m *manager) prepareUpgrade(ctx context.Context) (string, string, error) {
+	if runtime.GOOS == windowsOS {
+		return "", "", newBadRequestError(errAutomaticUpgradeBlocked)
+	}
+	if normalizeVersion(buildinfo.Version) == "" {
+		return "", "", newBadRequestError(errDevelopmentBuild)
+	}
+	if !m.tryStartUpgrade() {
+		return "", "", newConflictError(errUpgradeAlreadyRunning)
+	}
+
+	resetUpgrade := true
+	defer func() {
+		if resetUpgrade {
+			m.finishUpgrade()
+		}
+	}()
+
+	status, asset, err := m.status(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	if !status.UpdateAvailable {
+		return "", "", newBadRequestError(errAlreadyUpToDate)
+	}
+
+	logger.InfoF(ctx, "[Updater] Preparing upgrade. current: %s, latest: %s", status.CurrentVersion, status.LatestVersion)
+
+	executable, err := os.Executable()
+	if err != nil {
+		return "", "", newInternalError(errUpgradePrepareFailed, fmt.Errorf("locate executable: %w", err))
+	}
+	executable, err = filepath.EvalSymlinks(executable)
+	if err != nil {
+		return "", "", newInternalError(errUpgradePrepareFailed, fmt.Errorf("resolve executable path: %w", err))
+	}
+
+	tempDir, err := os.MkdirTemp(filepath.Dir(executable), ".wavelet-update-*")
+	if err != nil {
+		return "", "", newInternalError(errUpgradePrepareFailed, fmt.Errorf("create update directory: %w", err))
+	}
+
+	archivePath := filepath.Join(tempDir, asset.Name)
+	if err := downloadArchive(ctx, m.client, asset, archivePath); err != nil {
+		// Cleanup is best effort because the download error is the actionable failure.
+		_ = os.RemoveAll(tempDir)
+		return "", "", newInternalError(errUpgradePrepareFailed, err)
+	}
+
+	stagedBinary, err := extractArchiveBinary(ctx, asset.Name, archivePath, tempDir, filepath.Base(executable), status.UpstreamRepository)
+	if err != nil {
+		// Cleanup is best effort because the extraction error is the actionable failure.
+		_ = os.RemoveAll(tempDir)
+		var apiErr *apiError
+		if errors.As(err, &apiErr) {
+			return "", "", err
+		}
+		return "", "", newInternalError(errUpgradePrepareFailed, fmt.Errorf("extract update asset: %w", err))
+	}
+
+	logger.InfoF(ctx, "[Updater] Staged binary successfully prepared: %s", stagedBinary)
+	resetUpgrade = false
+	return executable, stagedBinary, nil
+}
+
+func extractArchiveBinary(ctx context.Context, assetName, archivePath, tempDir, targetName, upstreamRepo string) (string, error) {
+	candidates := getCandidateBinaryNames(targetName, upstreamRepo)
+	if strings.HasSuffix(assetName, ".zip") {
+		return extractZip(ctx, archivePath, tempDir, targetName, candidates)
+	}
+	return extractTarGz(ctx, archivePath, tempDir, targetName, candidates)
+}
+
+func (m *manager) scheduleRestart(ctx context.Context, executable, stagedBinary string) {
+	logger.InfoF(ctx, "[Updater] upgrade prepared; restarting with %s", stagedBinary)
+	restartCtx := context.WithoutCancel(ctx)
+	util.Go(func() {
+		time.Sleep(restartDelay)
+		if err := replaceAndRestart(restartCtx, executable, stagedBinary); err != nil {
+			m.finishUpgrade()
+			logger.ErrorF(restartCtx, "[Updater] replace and restart failed: %v", err)
+		}
+	})
 }

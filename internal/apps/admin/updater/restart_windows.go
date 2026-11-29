@@ -5,8 +5,11 @@
 
 package updater
 
-import "errors"
+import (
+	"context"
+	"errors"
+)
 
-func replaceAndRestart(_, _ string) error {
+func replaceAndRestart(_ context.Context, _, _ string) error {
 	return errors.New(errAutomaticUpgradeBlocked)
 }

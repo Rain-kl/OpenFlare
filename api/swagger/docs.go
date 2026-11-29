@@ -679,7 +679,7 @@ const docTemplate = `{
                         "SessionCookie": []
                     }
                 ],
-                "description": "更改磁盘缓存最大容量限制、文件生存时间（TTL）以及是否启用 LRU 淘汰淘汰算法，并进行热更新",
+                "description": "更改磁盘缓存最大容量限制、文件生存时间（TTL）以及是否启用 LRU 淘汰算法，并进行热更新",
                 "consumes": [
                     "application/json"
                 ],
@@ -762,7 +762,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_infra_diskcache.Status"
+                                            "$ref": "#/definitions/apps_admin_cache.Status"
                                         }
                                     }
                                 }
@@ -1012,6 +1012,90 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/admin/db-manage/table-data": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "分页查询指定数据表的列名、总数及截断展示后的行数据，需要管理员权限",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "获取数据表内容",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "数据表名称",
+                        "name": "table",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "default": 1,
+                        "description": "页码",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 10,
+                        "description": "每页条数",
+                        "name": "pageSize",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "获取成功",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_admin_db_manage.TableDataResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "参数或表名错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "无管理员权限",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/admin/db-manage/tables": {
             "get": {
                 "security": [
@@ -1120,6 +1204,12 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "参数错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
                     "401": {
                         "description": "未登录",
                         "schema": {
@@ -1226,6 +1316,12 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
                         }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
                     }
                 }
             }
@@ -1278,6 +1374,12 @@ const docTemplate = `{
                     },
                     "403": {
                         "description": "无管理员权限",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
                         }
@@ -3446,6 +3548,12 @@ const docTemplate = `{
                             ]
                         }
                     },
+                    "400": {
+                        "description": "上游仓库配置无效或无可用版本",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
                     "401": {
                         "description": "未登录",
                         "schema": {
@@ -3503,6 +3611,12 @@ const docTemplate = `{
                     },
                     "403": {
                         "description": "无管理员权限",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "409": {
+                        "description": "已有升级任务正在进行",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
                         }
@@ -27011,6 +27125,29 @@ const docTemplate = `{
                 }
             }
         },
+        "apps_admin_cache.Status": {
+            "type": "object",
+            "properties": {
+                "base_path": {
+                    "type": "string"
+                },
+                "keys_count": {
+                    "type": "integer"
+                },
+                "lru_enabled": {
+                    "type": "boolean"
+                },
+                "max_size_mb": {
+                    "type": "integer"
+                },
+                "total_size": {
+                    "type": "integer"
+                },
+                "ttl_minutes": {
+                    "type": "integer"
+                }
+            }
+        },
         "apps_admin_cache.updateCacheConfigRequest": {
             "type": "object",
             "required": [
@@ -27090,6 +27227,27 @@ const docTemplate = `{
                 "type": {
                     "description": "\"select\" 或 \"exec\"",
                     "type": "string"
+                }
+            }
+        },
+        "apps_admin_db_manage.TableDataResponse": {
+            "type": "object",
+            "properties": {
+                "columns": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {}
+                    }
+                },
+                "total": {
+                    "type": "integer"
                 }
             }
         },
@@ -37375,29 +37533,6 @@ const docTemplate = `{
                 },
                 "ip": {
                     "type": "string"
-                }
-            }
-        },
-        "github_com_Rain-kl_Wavelet_internal_infra_diskcache.Status": {
-            "type": "object",
-            "properties": {
-                "base_path": {
-                    "type": "string"
-                },
-                "keys_count": {
-                    "type": "integer"
-                },
-                "lru_enabled": {
-                    "type": "boolean"
-                },
-                "max_size_mb": {
-                    "type": "integer"
-                },
-                "total_size": {
-                    "type": "integer"
-                },
-                "ttl_minutes": {
-                    "type": "integer"
                 }
             }
         },
