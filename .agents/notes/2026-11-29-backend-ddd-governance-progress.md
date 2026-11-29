@@ -404,6 +404,59 @@
 
 涉及路径：`internal/apps/admin/db_manage`、`internal/apps/admin/cache`、`internal/apps/admin/logs`、`internal/apps/admin/status`、`internal/apps/admin/updater`、`internal/apps/health`、`internal/integration/githubrelease`
 
+### 发现的问题
+
+1. **`internal/apps/admin/db_manage` 缺少逻辑分层、重复扫描代码且直接暴露底层 SQL/IO 错误**：
+   - `routers.go` 单文件承载全部 DTO、数据库概览统计、表列表查询、表数据浏览扫描与任意 SQL 执行逻辑，缺少 `logics.go` 与 `errs.go`。
+   - `scanTableRows` 与 `executeSQLQuery` 重复实现 `sql.Rows` 动态列绑定与扫描逻辑；SQLite 默认路径 `./data/openflare.db` 与 `admin/status` 及 `infra/persistence` 多处重复定义。
+   - `ListDBTables`、`GetDBTableData` 等未做日志记录即把 `err.Error()` 原文吐给客户端；`GetDBTableData` 缺少 Swagger 注释，且包内无任何测试文件。
+
+2. **`internal/apps/admin/cache` DTO 反向依赖、TTL=0 校验缺陷与错误原文泄漏**：
+   - `updateCacheConfigRequest` 定义在 `routers.go` 并被 `logics.go` 反向引用。
+   - `TTLMinutes` 字段使用非指针 `int64` + `binding:"required,min=0"`，导致传入合法值 `0`（禁用 TTL 过期，与 `diskcache.ReloadConfig` 的 `val >= 0` 语义不一致）时被 `validator` 拒绝。
+   - `UpdateCacheConfig` / `ClearCache` 未通过 `pkg/logger` 记日志，且直接将底层存储/IO 错误原文写入 `AbortInternal`；包内无任何测试文件。
+
+3. **`internal/apps/admin/logs` 逻辑混杂、用户回填逻辑重复与错误吞丢/透传**：
+   - 缺少 `logics.go` 与 `errs.go`，过滤构造、用户档案回填、`GetLogsAnalytics` 聚合以及 WebSocket 推送全部耦合在 `routers.go`。
+   - `enrichAccessLogsWithUsers` 与 `GetLogsAnalytics` 重复实现“收集 userID → `repository.ListUsersByIDs` → 回填 Username/Nickname”逻辑；非法 `start_time`/`end_time` 参数被静默忽略，底层查询失败直接拼接 `err.Error()` 返回 500 且未记日志。
+   - `HandleLogWebSocket` 使用 `_ = json.Marshal(...)` 静默丢弃序列化错误；`GetLogs`、`GetAccessLogs`、`GetLogsAnalytics` 均无测试覆盖。
+
+4. **`internal/apps/admin/status` 缺少逻辑层、混用标准库 `log.Printf` 与静默吞关闭错误**：
+   - `routers.go` 与 `clickhouse.go` 将运行态采样、DB 概览查询、SQLite 一致性快照导出、`pg_dump` 进程执行及日志库状态装配直接写在 Handler 中，缺少 `logics.go` 与 `errs.go`。
+   - `exportPostgres` 使用标准库 `log.Printf` 代替 `pkg/logger`；`exportSQLite` 将 `os.Open`/`f.Stat` 原生 `err.Error()` 拼接进 500 响应，并对 `f.Close()` 错误使用 `_ = closeErr` 静默忽略；`GetSystemStatus`、`GetDatabaseInfo`、`ExportDatabase` 缺少测试。
+
+5. **`internal/apps/admin/updater` 状态码映射错乱、大锁阻塞并发与归档解包重复打开**：
+   - `GetUpdateStatus` 将所有错误（含配置/无匹配版本等）全部按 500 返回且暴露 `err.Error()`；`ApplyUpdate` 将网络下载与解压等内部 500 故障全部按 `400 BadRequest` 返回并泄露底层路径/网络错误，缺少结构化 `apiError` 分类。
+   - `prepareUpgrade` 在持有 `m.mu.Lock()` 期间执行网络下载和解压，导致并发请求长时间阻塞而非立即快速返回“升级进行中”；`findBinaryInTarGz` 与 `extractTarGz`（以及 `zip` 对应函数）分别两次打开同一压缩包，且候选二进制挑选与安全写盘逻辑重复。
+   - `ApplyUpdate` Handler 仍持有 `util.Go` + `time.Sleep` 重启调度；测试未覆盖 HTTP 状态码映射、并发冲突与压缩包路径穿越防护。
+
+6. **`internal/integration/githubrelease` 轻量冗余分支**：
+   - 包本身安全边界与测试已较完善，仅 `IsRetryable` 中 `StatusCode == 0` 与 `StatusCode < http.StatusBadRequest` 两分支逻辑完全一致，可合并消除冗余。
+
+### 修复与治理措施
+
+1. **提取统一逻辑层与结构化错误映射（`db_manage`、`cache`、`logs`、`status`、`updater`）**：
+   - 为各包补齐 `errs.go`（`apiError` + `abort*Error`）与 `logics.go`，彻底剥离 Handler 中的业务查询、过滤、导出、解包、并发锁及日志记录职责，消除反向 DTO 依赖与底层错误原文直传客户端问题。
+   - 在 `internal/infra/persistence/postgres.go` 提炼共享辅助函数 `SQLitePath()`，供 `initSQLite`、`admin/db_manage` 与 `admin/status` 统一读取，消除 `./data/openflare.db` 多处硬编码。
+
+2. **`internal/apps/admin/db_manage` 与 `internal/apps/admin/cache` 修复**：
+   - `db_manage`：合并 `scanTableRows` 与 `executeSQLQuery` 重复扫描循环为共享 `scanDynamicRows(rows, maxStringLen)` 并补充 `rows.Err()` 检查；为 `GetDBTableData` 补充 Swagger 注释；新增 `routers_test.go` 覆盖概览、表清单、分页截断、SQL 查询/变更及错误边界。
+   - `cache`：将 `updateCacheConfigRequest` 迁回 `logics.go`，将 `TTLMinutes` 改为 `*int64` 解决传入 `0`（不限期）被 `required` 误拦的缺陷，暴露类型别名 `Status = diskcache.Status`，并抽象可注入 `getDiskCache` 以便 `routers_test.go` 在 `t.TempDir()` 下验证热更新与清理，不污染源码工作区。
+
+3. **`internal/apps/admin/logs` 与 `internal/apps/admin/status` 修复**：
+   - `logs`：修复 `parsePositiveInt` 对负数返回 `nil` 错误的真实缺陷；抽取共享用户档案回填 helper `loadUserProfiles` 供访问日志列表与 `GetLogsAnalytics` 复用；对 `start_time`/`end_time` 非法格式返回 400；为 `GlobalRingBuffer` 增加判空保护并替换 WebSocket 序列化静默丢错；新增 `routers_test.go` 覆盖系统日志分页、访问日志过滤富化及聚合分析。
+   - `status`：将 `GetLogDatabaseStatus` Handler 收拢至 `routers.go`（`clickhouse.go` 保持纯日志库状态与批写统计域逻辑），`exportPostgres` 改用 `pkg/logger.ErrorF` 替代标准库 `log.Printf`，`exportSQLite` 收拢为 `sqliteExportHandle` 并显式记录文件关闭错误；新增 `routers_test.go` 验证系统指标、数据库信息与 SQLite 一致性二进制导出。
+
+4. **`internal/apps/admin/updater` 与 `githubrelease` 修复**：
+   - `updater`：按语义准确映射 `400`（无效仓库/无兼容版/开发版/Windows/已最新）、`409`（升级任务进行中）与 `500`（上游/网络/IO 故障安全提示）；将 `prepareUpgrade` 改用短锁 `tryStartUpgrade()`，并发请求即时返回 `409 Conflict` 而非阻塞等待网络下载；提取 `archiveExtension`、`selectBinaryCandidate`、`writeStagedBinary` 消除归档检索与写盘重复，并使 `.zip` 仅打开一次；将延迟重启调度收拢至 `scheduleRestart` 并通过 `context.WithoutCancel(ctx)` 透传上下文。
+   - `githubrelease`：合并 `IsRetryable` 中完全重复的低状态码分支。
+
+### 验证结果
+
+- `go test -count=1 -race ./internal/apps/admin/db_manage/... ./internal/apps/admin/cache/... ./internal/apps/admin/logs/... ./internal/apps/admin/status/... ./internal/apps/admin/updater/... ./internal/apps/health/... ./internal/integration/githubrelease/...` 全部通过（注：`admin/health` 无独立测试文件）。
+- `golangci-lint run ./internal/infra/persistence/... ./internal/integration/githubrelease/... ./internal/apps/admin/db_manage/... ./internal/apps/admin/cache/... ./internal/apps/admin/logs/... ./internal/apps/admin/status/... ./internal/apps/admin/updater/... ./internal/apps/health/...` 0 issues。
+- `make swagger`（同步更新 `api/swagger` 文档）、`go build -o /dev/null ./cmd/server` 与 `tools/lint/update_go_license.sh --check` 全部通过。
+
 ## M12 通知推送引擎 (`push-notification`)
 
 涉及路径：`internal/apps/admin/push`、`internal/apps/admin/push/custom_events`

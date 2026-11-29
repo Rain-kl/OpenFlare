@@ -26,6 +26,21 @@ definitions:
       is_active:
         type: boolean
     type: object
+  apps_admin_cache.Status:
+    properties:
+      base_path:
+        type: string
+      keys_count:
+        type: integer
+      lru_enabled:
+        type: boolean
+      max_size_mb:
+        type: integer
+      total_size:
+        type: integer
+      ttl_minutes:
+        type: integer
+    type: object
   apps_admin_cache.updateCacheConfigRequest:
     properties:
       lru_enabled:
@@ -80,6 +95,20 @@ definitions:
       type:
         description: '"select" 或 "exec"'
         type: string
+    type: object
+  apps_admin_db_manage.TableDataResponse:
+    properties:
+      columns:
+        items:
+          type: string
+        type: array
+      results:
+        items:
+          additionalProperties: {}
+          type: object
+        type: array
+      total:
+        type: integer
     type: object
   apps_admin_logs.accessLogItem:
     properties:
@@ -6915,21 +6944,6 @@ definitions:
       ip:
         type: string
     type: object
-  github_com_Rain-kl_Wavelet_internal_infra_diskcache.Status:
-    properties:
-      base_path:
-        type: string
-      keys_count:
-        type: integer
-      lru_enabled:
-        type: boolean
-      max_size_mb:
-        type: integer
-      total_size:
-        type: integer
-      ttl_minutes:
-        type: integer
-    type: object
   github_com_Rain-kl_Wavelet_internal_infra_task.TaskMeta:
     properties:
       asynq_task:
@@ -9740,7 +9754,7 @@ paths:
     post:
       consumes:
       - application/json
-      description: 更改磁盘缓存最大容量限制、文件生存时间（TTL）以及是否启用 LRU 淘汰淘汰算法，并进行热更新
+      description: 更改磁盘缓存最大容量限制、文件生存时间（TTL）以及是否启用 LRU 淘汰算法，并进行热更新
       parameters:
       - description: 缓存配置请求体
         in: body
@@ -9789,7 +9803,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_infra_diskcache.Status'
+                  $ref: '#/definitions/apps_admin_cache.Status'
               type: object
         "401":
           description: 未登录
@@ -9940,6 +9954,58 @@ paths:
       summary: 执行 SQL 查询
       tags:
       - admin
+  /api/v1/admin/db-manage/table-data:
+    get:
+      description: 分页查询指定数据表的列名、总数及截断展示后的行数据，需要管理员权限
+      parameters:
+      - description: 数据表名称
+        in: query
+        name: table
+        required: true
+        type: string
+      - default: 1
+        description: 页码
+        in: query
+        name: page
+        type: integer
+      - default: 10
+        description: 每页条数
+        in: query
+        name: pageSize
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 获取成功
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_admin_db_manage.TableDataResponse'
+              type: object
+        "400":
+          description: 参数或表名错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "401":
+          description: 未登录
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "403":
+          description: 无管理员权限
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 获取数据表内容
+      tags:
+      - admin
   /api/v1/admin/db-manage/tables:
     get:
       description: 返回当前数据库的所有用户自定义表名称列表，需要管理员权限
@@ -10000,6 +10066,10 @@ paths:
                 data:
                   $ref: '#/definitions/apps_admin_logs.logsResponse'
               type: object
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "401":
           description: 未登录
           schema:
@@ -10067,6 +10137,10 @@ paths:
           description: 无管理员权限
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
       - SessionCookie: []
       summary: 获取用户访问日志
@@ -10097,6 +10171,10 @@ paths:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "403":
           description: 无管理员权限
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
@@ -11381,6 +11459,10 @@ paths:
                 data:
                   $ref: '#/definitions/apps_admin_updater.Status'
               type: object
+        "400":
+          description: 上游仓库配置无效或无可用版本
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "401":
           description: 未登录
           schema:
@@ -11418,6 +11500,10 @@ paths:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "403":
           description: 无管理员权限
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "409":
+          description: 已有升级任务正在进行
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "500":

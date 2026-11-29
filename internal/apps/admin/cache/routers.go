@@ -7,16 +7,10 @@ package cache
 import (
 	"net/http"
 
-	"github.com/Rain-kl/Wavelet/internal/infra/diskcache"
+	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
 	"github.com/gin-gonic/gin"
 )
-
-type updateCacheConfigRequest struct {
-	MaxSizeMB  int64 `json:"max_size_mb" binding:"required,min=1"`
-	TTLMinutes int64 `json:"ttl_minutes" binding:"required,min=0"`
-	LRUEnabled bool  `json:"lru_enabled"`
-}
 
 // GetCacheStatus 获取磁盘缓存状态与当前统计数据
 // @Summary 获取缓存状态
@@ -24,19 +18,18 @@ type updateCacheConfigRequest struct {
 // @Tags admin
 // @Produce json
 // @Security SessionCookie
-// @Success 200 {object} response.Any{data=diskcache.Status} "获取成功"
+// @Success 200 {object} response.Any{data=cache.Status} "获取成功"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 403 {object} response.Any "无管理员权限"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/admin/cache/status [get]
 func GetCacheStatus(c *gin.Context) {
-	status := diskcache.GetGlobalCache().Status()
-	c.JSON(http.StatusOK, response.OK(status))
+	c.JSON(http.StatusOK, response.OK(getCacheStatus()))
 }
 
 // UpdateCacheConfig 更新磁盘缓存策略配置
 // @Summary 更新缓存配置
-// @Description 更改磁盘缓存最大容量限制、文件生存时间（TTL）以及是否启用 LRU 淘汰淘汰算法，并进行热更新
+// @Description 更改磁盘缓存最大容量限制、文件生存时间（TTL）以及是否启用 LRU 淘汰算法，并进行热更新
 // @Tags admin
 // @Accept json
 // @Produce json
@@ -50,13 +43,12 @@ func GetCacheStatus(c *gin.Context) {
 // @Router /api/v1/admin/cache/config [post]
 func UpdateCacheConfig(c *gin.Context) {
 	var req updateCacheConfigRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+	if !httpx.BindJSON(c, &req) {
 		return
 	}
 
 	if err := applyCacheConfig(c.Request.Context(), req); err != nil {
-		response.AbortInternal(c, err.Error())
+		abortCacheError(c, err)
 		return
 	}
 
@@ -75,8 +67,8 @@ func UpdateCacheConfig(c *gin.Context) {
 // @Failure 500 {object} response.Any "服务内部错误"
 // @Router /api/v1/admin/cache/clear [post]
 func ClearCache(c *gin.Context) {
-	if err := diskcache.GetGlobalCache().Clear(); err != nil {
-		response.AbortInternal(c, err.Error())
+	if err := clearDiskCache(); err != nil {
+		abortCacheError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, response.OKNil())

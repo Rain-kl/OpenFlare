@@ -50,12 +50,19 @@ func newGORMConfig() *gorm.Config {
 	}
 }
 
+const defaultSQLitePath = "./data/openflare.db"
+
+// SQLitePath 返回当前生效的 SQLite 数据库文件路径（配置为空时回退默认路径）。
+func SQLitePath() string {
+	if config.Config.Database.SQLitePath != "" {
+		return config.Config.Database.SQLitePath
+	}
+	return defaultSQLitePath
+}
+
 // initSQLite 初始化 SQLite 数据库（PostgreSQL 禁用时的后备方案）
 func initSQLite() {
-	sqlitePath := config.Config.Database.SQLitePath
-	if sqlitePath == "" {
-		sqlitePath = "./data/openflare.db"
-	}
+	sqlitePath := SQLitePath()
 
 	var err error
 	db, err = gorm.Open(sqlite.Open(sqlitePath), newGORMConfig())

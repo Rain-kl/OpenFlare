@@ -6,7 +6,6 @@ package status
 import (
 	"context"
 	"errors"
-	"net/http"
 	"sync"
 
 	"github.com/Rain-kl/Wavelet/internal/infra/config"
@@ -15,9 +14,7 @@ import (
 	analyticsmodel "github.com/Rain-kl/Wavelet/internal/model/analytics"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/internal/repository/logstore"
-	"github.com/Rain-kl/Wavelet/internal/shared/response"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
-	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
 
@@ -58,32 +55,16 @@ type LogDatabaseStatus struct {
 	ClickHouse       *analyticsmodel.ClickHouseOperationalStats `json:"clickhouse,omitempty"`
 }
 
-// GetLogDatabaseStatus 返回当前日志库状态。
-// @Summary 获取日志数据库状态
-// @Description 返回当前日志主库、迁移状态、各库保留天数与合法迁移目标，需要管理员权限
-// @Tags admin
-// @Produce json
-// @Security SessionCookie
-// @Success 200 {object} response.Any{data=status.LogDatabaseStatus} "获取成功"
-// @Failure 401 {object} response.Any "未登录"
-// @Failure 403 {object} response.Any "无管理员权限"
-// @Failure 500 {object} response.Any "内部错误"
-// @Router /api/v1/admin/status/log-database [get]
-func GetLogDatabaseStatus(c *gin.Context) {
-	ctx := c.Request.Context()
+func getLogDatabaseStatus(ctx context.Context) (LogDatabaseStatus, error) {
 	store, err := logstore.Active(ctx)
 	if err != nil {
-		logger.ErrorF(ctx, "Failed to get log storage instance: %v", err)
-		response.AbortInternal(c, "Failed to initialize log storage")
-		return
+		return LogDatabaseStatus{}, newInternalError(errLogStorageInitFailed, err)
 	}
 
 	// 分支判定复用同一 store 实例的 ActiveDatabase，避免与 Active 解析之间出现 TOCTOU。
 	activeDB, err := store.Status.ActiveDatabase(ctx)
 	if err != nil {
-		logger.ErrorF(ctx, "Failed to get log database status: %v", err)
-		response.AbortInternal(c, "Failed to get log database status")
-		return
+		return LogDatabaseStatus{}, newInternalError(errLogDatabaseStatusFailed, err)
 	}
 	migration := "idle"
 	if logstore.Migrating(ctx) {
@@ -110,8 +91,7 @@ func GetLogDatabaseStatus(c *gin.Context) {
 			out.ClickHouse = stats
 		}
 	}
-
-	c.JSON(http.StatusOK, response.OK(out))
+	return out, nil
 }
 
 // retentionOr 读取保留天数配置，缺失或非法时返回默认值。

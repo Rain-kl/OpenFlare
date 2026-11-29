@@ -248,9 +248,6 @@ func IsRetryable(err error) bool {
 	if !errors.As(err, &providerError) {
 		return false
 	}
-	if providerError.StatusCode == 0 {
-		return errors.Is(err, ErrMetadata) || errors.Is(err, ErrDownload) || errors.Is(err, errCleanup)
-	}
 	if providerError.StatusCode < http.StatusBadRequest {
 		return errors.Is(err, ErrMetadata) || errors.Is(err, ErrDownload) || errors.Is(err, errCleanup)
 	}

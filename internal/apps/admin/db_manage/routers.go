@@ -7,152 +7,12 @@
 package db_manage
 
 import (
-	"database/sql"
 	"net/http"
-	"os"
-	"strings"
-	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/infra/config"
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
+	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
-	"github.com/Rain-kl/Wavelet/pkg/util"
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 )
-
-const maxStringLength = 200
-
-// DBOverviewResponse 数据库运行概览响应结构体
-type DBOverviewResponse struct {
-	Type        string `json:"type"`
-	Version     string `json:"version"`
-	Name        string `json:"name"`
-	Size        string `json:"size"`
-	TableCount  int64  `json:"table_count"`
-	Connections int64  `json:"connections"`
-}
-
-// GetTableDataRequest 分页拉取表数据请求结构体
-type GetTableDataRequest struct {
-	Table    string `form:"table" binding:"required"`
-	Page     int    `form:"page,default=1"`
-	PageSize int    `form:"pageSize,default=10"`
-}
-
-// TableDataResponse 动态数据表响应结构体
-type TableDataResponse struct {
-	Columns []string         `json:"columns"`
-	Total   int64            `json:"total"`
-	Results []map[string]any `json:"results"`
-}
-
-// ExecuteSQLRequest 执行自定义 SQL 请求结构体
-type ExecuteSQLRequest struct {
-	SQL string `json:"sql" binding:"required"`
-}
-
-// ExecuteSQLResponse 执行自定义 SQL 响应结构体
-type ExecuteSQLResponse struct {
-	Type            string           `json:"type"` // "select" 或 "exec"
-	Columns         []string         `json:"columns,omitempty"`
-	Results         []map[string]any `json:"results,omitempty"`
-	AffectedRows    int64            `json:"affected_rows"`
-	ExecutionTimeMs int64            `json:"execution_time_ms"`
-}
-
-// getSQLiteOverview 获取 SQLite 数据库概览信息
-func getSQLiteOverview(gormDB *gorm.DB) DBOverviewResponse {
-	name := config.Config.Database.SQLitePath
-	if name == "" {
-		name = "./data/openflare.db"
-	}
-
-	var version string
-	var ver string
-	if err := gormDB.Raw("SELECT sqlite_version()").Scan(&ver).Error; err == nil {
-		version = "SQLite " + ver
-	} else {
-		version = "SQLite"
-	}
-
-	var sizeStr string
-	if fi, err := os.Stat(name); err == nil {
-		size := max(fi.Size(), 0)
-		sizeStr = util.FormatBinaryBytes(uint64(size))
-	} else {
-		sizeStr = "0 B"
-	}
-
-	var tableCount int64
-	if err := gormDB.Raw("SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").Scan(&tableCount).Error; err != nil {
-		tableCount = 0
-	}
-
-	var connCount int64
-	if sqlDB, err := gormDB.DB(); err == nil {
-		connCount = int64(sqlDB.Stats().OpenConnections)
-	} else {
-		connCount = 1
-	}
-
-	return DBOverviewResponse{
-		Type:        "sqlite",
-		Version:     version,
-		Name:        name,
-		Size:        sizeStr,
-		TableCount:  tableCount,
-		Connections: connCount,
-	}
-}
-
-// getPostgresOverview 获取 PostgreSQL 数据库概览信息
-func getPostgresOverview(gormDB *gorm.DB) DBOverviewResponse {
-	name := config.Config.Database.Database
-
-	var version string
-	var ver string
-	if err := gormDB.Raw("SELECT version()").Scan(&ver).Error; err == nil {
-		version = ver
-	} else {
-		version = "PostgreSQL"
-	}
-
-	var sizeStr string
-	var sizeBytes sql.NullInt64
-	if err := gormDB.Raw("SELECT pg_database_size(current_database())").Scan(&sizeBytes).Error; err == nil && sizeBytes.Valid {
-		size := max(sizeBytes.Int64, 0)
-		sizeStr = util.FormatBinaryBytes(uint64(size))
-	} else {
-		sizeStr = "0 B"
-	}
-
-	var tableCount int64
-	if err := gormDB.Raw("SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema()").Scan(&tableCount).Error; err != nil {
-		tableCount = 0
-	}
-
-	var connCount int64
-	var pgc sql.NullInt64
-	if err := gormDB.Raw("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()").Scan(&pgc).Error; err == nil && pgc.Valid {
-		connCount = pgc.Int64
-	} else {
-		if sqlDB, err := gormDB.DB(); err == nil {
-			connCount = int64(sqlDB.Stats().OpenConnections)
-		} else {
-			connCount = 1
-		}
-	}
-
-	return DBOverviewResponse{
-		Type:        "postgres",
-		Version:     version,
-		Name:        name,
-		Size:        sizeStr,
-		TableCount:  tableCount,
-		Connections: connCount,
-	}
-}
 
 // GetDBOverview 获取数据库运行概览
 // @Summary 获取数据库运行概览
@@ -166,20 +26,11 @@ func getPostgresOverview(gormDB *gorm.DB) DBOverviewResponse {
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/admin/db-manage/overview [get]
 func GetDBOverview(c *gin.Context) {
-	gormDB := db.DB(c.Request.Context())
-	if gormDB == nil {
-		response.AbortInternal(c, "Database is not initialized")
+	overview, err := getDBOverview(c.Request.Context())
+	if err != nil {
+		abortDBManageError(c, err)
 		return
 	}
-
-	var overview DBOverviewResponse
-
-	if !config.Config.Database.Enabled {
-		overview = getSQLiteOverview(gormDB)
-	} else {
-		overview = getPostgresOverview(gormDB)
-	}
-
 	c.JSON(http.StatusOK, response.OK(overview))
 }
 
@@ -195,187 +46,41 @@ func GetDBOverview(c *gin.Context) {
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/admin/db-manage/tables [get]
 func ListDBTables(c *gin.Context) {
-	gormDB := db.DB(c.Request.Context())
-	if gormDB == nil {
-		response.AbortInternal(c, "Database is not initialized")
-		return
-	}
-
-	var tables []string
-	var err error
-
-	if !config.Config.Database.Enabled {
-		err = gormDB.Raw("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").Scan(&tables).Error
-	} else {
-		err = gormDB.Raw("SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() ORDER BY table_name").Scan(&tables).Error
-	}
-
+	tables, err := listDBTables(c.Request.Context())
 	if err != nil {
-		response.AbortInternal(c, err.Error())
+		abortDBManageError(c, err)
 		return
 	}
-
 	c.JSON(http.StatusOK, response.OK(tables))
 }
 
-// GetDBTableData 获取数据表 data
+// GetDBTableData 分页获取指定数据表行数据
+// @Summary 获取数据表内容
+// @Description 分页查询指定数据表的列名、总数及截断展示后的行数据，需要管理员权限
+// @Tags admin
+// @Produce json
+// @Security SessionCookie
+// @Param table query string true "数据表名称"
+// @Param page query int false "页码" default(1)
+// @Param pageSize query int false "每页条数" default(10)
+// @Success 200 {object} response.Any{data=db_manage.TableDataResponse} "获取成功"
+// @Failure 400 {object} response.Any "参数或表名错误"
+// @Failure 401 {object} response.Any "未登录"
+// @Failure 403 {object} response.Any "无管理员权限"
+// @Failure 500 {object} response.Any "内部错误"
+// @Router /api/v1/admin/db-manage/table-data [get]
 func GetDBTableData(c *gin.Context) {
 	var req GetTableDataRequest
 	if err := c.ShouldBindQuery(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+		response.AbortBadRequest(c, errInvalidParams)
 		return
 	}
-
-	gormDB := db.DB(c.Request.Context())
-	if gormDB == nil {
-		response.AbortInternal(c, "Database is not initialized")
-		return
-	}
-
-	// 安全转义表名并拼接
-	quotedTable := `"` + strings.ReplaceAll(req.Table, `"`, `""`) + `"`
-
-	var total int64
-	if err := gormDB.Raw("SELECT count(*) FROM " + quotedTable).Scan(&total).Error; err != nil {
-		response.AbortBadRequest(c, err.Error())
-		return
-	}
-
-	offset := max((req.Page-1)*req.PageSize, 0)
-	limit := req.PageSize
-	if limit <= 0 {
-		limit = 10
-	}
-
-	rows, err := gormDB.Raw("SELECT * FROM "+quotedTable+" LIMIT ? OFFSET ?", limit, offset).Rows()
+	data, err := getDBTableData(c.Request.Context(), req)
 	if err != nil {
-		response.AbortBadRequest(c, err.Error())
+		abortDBManageError(c, err)
 		return
 	}
-	defer func() {
-		_ = rows.Close()
-	}()
-
-	cols, err := rows.Columns()
-	if err != nil {
-		response.AbortInternal(c, err.Error())
-		return
-	}
-
-	results, err := scanTableRows(rows, cols)
-	if err != nil {
-		response.AbortInternal(c, err.Error())
-		return
-	}
-
-	c.JSON(http.StatusOK, response.OK(TableDataResponse{
-		Columns: cols,
-		Total:   total,
-		Results: results,
-	}))
-}
-
-// scanTableRows 扫描并提取数据表行数据，做截断处理
-func scanTableRows(rows *sql.Rows, cols []string) ([]map[string]any, error) {
-	results := make([]map[string]any, 0)
-	for rows.Next() {
-		columns := make([]any, len(cols))
-		columnPointers := make([]any, len(cols))
-		for i := range columns {
-			columnPointers[i] = &columns[i]
-		}
-
-		if err := rows.Scan(columnPointers...); err != nil {
-			return nil, err
-		}
-
-		rowMap := make(map[string]any)
-		for i, colName := range cols {
-			val := columns[i]
-			if b, ok := val.([]byte); ok {
-				strVal := string(b)
-				runes := []rune(strVal)
-				if len(runes) > maxStringLength {
-					strVal = string(runes[:maxStringLength]) + "..."
-				}
-				rowMap[colName] = strVal
-			} else if str, ok := val.(string); ok {
-				runes := []rune(str)
-				if len(runes) > maxStringLength {
-					str = string(runes[:maxStringLength]) + "..."
-				}
-				rowMap[colName] = str
-			} else {
-				rowMap[colName] = val
-			}
-		}
-		results = append(results, rowMap)
-	}
-	return results, nil
-}
-
-// executeSQLQuery 执行并解析查询类 SQL 语句
-func executeSQLQuery(gormDB *gorm.DB, sqlStr string, startTime time.Time) (ExecuteSQLResponse, error) {
-	rows, err := gormDB.Raw(sqlStr).Rows()
-	if err != nil {
-		return ExecuteSQLResponse{}, err
-	}
-	defer func() {
-		_ = rows.Close()
-	}()
-
-	cols, err := rows.Columns()
-	if err != nil {
-		return ExecuteSQLResponse{}, err
-	}
-
-	results := make([]map[string]any, 0)
-	for rows.Next() {
-		columns := make([]any, len(cols))
-		columnPointers := make([]any, len(cols))
-		for i := range columns {
-			columnPointers[i] = &columns[i]
-		}
-
-		if err := rows.Scan(columnPointers...); err != nil {
-			return ExecuteSQLResponse{}, err
-		}
-
-		rowMap := make(map[string]any)
-		for i, colName := range cols {
-			val := columns[i]
-			if b, ok := val.([]byte); ok {
-				rowMap[colName] = string(b)
-			} else {
-				rowMap[colName] = val
-			}
-		}
-		results = append(results, rowMap)
-	}
-
-	executionTime := time.Since(startTime).Milliseconds()
-	return ExecuteSQLResponse{
-		Type:            "select",
-		Columns:         cols,
-		Results:         results,
-		AffectedRows:    int64(len(results)),
-		ExecutionTimeMs: executionTime,
-	}, nil
-}
-
-// executeSQLMutation 执行修改/更新类 SQL 语句
-func executeSQLMutation(gormDB *gorm.DB, sqlStr string, startTime time.Time) (ExecuteSQLResponse, error) {
-	tx := gormDB.Exec(sqlStr)
-	if tx.Error != nil {
-		return ExecuteSQLResponse{}, tx.Error
-	}
-
-	executionTime := time.Since(startTime).Milliseconds()
-	return ExecuteSQLResponse{
-		Type:            "exec",
-		AffectedRows:    tx.RowsAffected,
-		ExecutionTimeMs: executionTime,
-	}, nil
+	c.JSON(http.StatusOK, response.OK(data))
 }
 
 // ExecuteSQL 执行 SQL 查询
@@ -394,49 +99,13 @@ func executeSQLMutation(gormDB *gorm.DB, sqlStr string, startTime time.Time) (Ex
 // @Router /api/v1/admin/db-manage/query [post]
 func ExecuteSQL(c *gin.Context) {
 	var req ExecuteSQLRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+	if !httpx.BindJSON(c, &req) {
 		return
 	}
-
-	gormDB := db.DB(c.Request.Context())
-	if gormDB == nil {
-		response.AbortInternal(c, "Database is not initialized")
-		return
-	}
-
-	trimmedSQL := strings.TrimSpace(req.SQL)
-	if trimmedSQL == "" {
-		response.AbortBadRequest(c, "SQL statement must not be empty")
-		return
-	}
-
-	startTime := time.Now()
-
-	// 识别是否是查询语句（SELECT, SHOW, EXPLAIN 等）
-	isQuery := false
-	lowerSQL := strings.ToLower(trimmedSQL)
-	queryKeywords := []string{"select", "show", "explain", "describe", "pragma"}
-	for _, kw := range queryKeywords {
-		if strings.HasPrefix(lowerSQL, kw) {
-			isQuery = true
-			break
-		}
-	}
-
-	var resp ExecuteSQLResponse
-	var err error
-
-	if isQuery {
-		resp, err = executeSQLQuery(gormDB, trimmedSQL, startTime)
-	} else {
-		resp, err = executeSQLMutation(gormDB, trimmedSQL, startTime)
-	}
-
+	resp, err := executeSQL(c.Request.Context(), req.SQL)
 	if err != nil {
-		response.AbortBadRequest(c, err.Error())
+		abortDBManageError(c, err)
 		return
 	}
-
 	c.JSON(http.StatusOK, response.OK(resp))
 }

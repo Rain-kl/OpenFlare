@@ -5,6 +5,7 @@
 package logs
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -15,6 +16,8 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 )
+
+var errNegativeInteger = errors.New("must be a non-negative integer")
 
 // getUpgrader 返回 WebSocket 升级器并执行 Origin 安全检查以防止 CSWSH 攻击
 func getUpgrader() *websocket.Upgrader {
@@ -55,8 +58,11 @@ func parsePositiveInt(s string, result *int) error {
 		return nil
 	}
 	n, err := strconv.Atoi(s)
-	if err != nil || n < 0 {
+	if err != nil {
 		return err
+	}
+	if n < 0 {
+		return errNegativeInteger
 	}
 	*result = n
 	return nil

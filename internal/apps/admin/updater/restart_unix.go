@@ -17,8 +17,7 @@ import (
 
 const installedBinaryMode = 0o755
 
-func replaceAndRestart(executable, stagedBinary string) error {
-	ctx := context.Background()
+func replaceAndRestart(ctx context.Context, executable, stagedBinary string) error {
 	logger.InfoF(ctx, "[Updater] Swapping executable: %s -> %s", executable, stagedBinary)
 	backup := executable + ".old"
 
