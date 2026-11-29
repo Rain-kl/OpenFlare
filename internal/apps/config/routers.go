@@ -2,17 +2,13 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Apache-2.0
 
-// Package config 提供公开配置查询接口
 package config
 
 import (
 	"net/http"
 
-	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/repository"
-	"github.com/gin-gonic/gin"
-
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/gin-gonic/gin"
 )
 
 // GetPublicConfig 获取公共配置
@@ -24,16 +20,10 @@ import (
 // @Success 200 {object} response.Any
 // @Router /api/v1/config/public [get]
 func GetPublicConfig(c *gin.Context) {
-	ctx := c.Request.Context()
-	configs, err := repository.ListVisibleSystemConfigs(ctx)
+	resp, err := loadPublicConfigs(c.Request.Context())
 	if err != nil {
-		response.AbortInternal(c, err.Error())
+		response.AbortInternal(c, errPublicConfigLoadFailed)
 		return
-	}
-
-	resp := make(map[string]string, len(configs))
-	for _, config := range configs {
-		resp[config.Key] = config.Value
 	}
 
 	c.JSON(http.StatusOK, response.OK(resp))
@@ -47,11 +37,6 @@ func GetPublicConfig(c *gin.Context) {
 // @Success 200 {string} string "robots.txt 内容"
 // @Router /robots.txt [get]
 func GetRobotsTXT(c *gin.Context) {
-	ctx := c.Request.Context()
-	enabled, err := repository.GetBoolByKey(ctx, model.ConfigKeySearchEngineIndexingEnabled)
-	content := "User-Agent: *\nDisallow: /\n"
-	if err == nil && enabled {
-		content = "User-Agent: *\nAllow: /\n"
-	}
+	content := buildRobotsTXT(c.Request.Context())
 	c.Data(http.StatusOK, "text/plain; charset=utf-8", []byte(content))
 }

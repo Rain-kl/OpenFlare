@@ -7,27 +7,72 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
+	"github.com/Rain-kl/Wavelet/internal/apps/cap"
+	"github.com/Rain-kl/Wavelet/internal/apps/upload"
+	"github.com/Rain-kl/Wavelet/internal/automationcontract"
 	"github.com/Rain-kl/Wavelet/internal/infra/objectstore"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
+	mail "github.com/Rain-kl/Wavelet/pkg/mail"
 	"gorm.io/gorm"
 )
 
+// protectedConfigKeys 仅允许内部（迁移任务/bootstrap）写入的 key。
+var protectedConfigKeys = map[string]bool{
+	model.ConfigKeyLogDatabase:    true,
+	model.ConfigKeyLogDBMigration: true,
+}
+
+func isProtectedConfigKey(key string) bool { return protectedConfigKeys[key] }
+
+// CreateSystemConfigRequest 创建系统配置请求
+type CreateSystemConfigRequest struct {
+	Key         string `json:"key" binding:"required,max=64"`
+	Value       string `json:"value" binding:"required"`
+	Type        string `json:"type" binding:"required,oneof=system business"`
+	Visibility  int    `json:"visibility" binding:"oneof=0 1"`
+	Description string `json:"description" binding:"max=255"`
+}
+
+// UpdateSystemConfigRequest 更新系统配置请求
+type UpdateSystemConfigRequest struct {
+	Value       string `json:"value" binding:"required"`
+	Visibility  *int   `json:"visibility" binding:"omitempty,oneof=0 1"`
+	Description string `json:"description" binding:"max=255"`
+}
+
+// TestSMTPRequest 测试 SMTP 配置请求
+type TestSMTPRequest struct {
+	SMTPHost     string `json:"smtp_host" binding:"required,max=255"`
+	SMTPPort     int    `json:"smtp_port" binding:"required"`
+	SMTPUsername string `json:"smtp_username" binding:"required,max=255"`
+	SMTPPassword string `json:"smtp_password" binding:"required,max=255"`
+	To           string `json:"to" binding:"required,email"`
+}
+
+// TestSMTPResponse 测试 SMTP 配置响应
+type TestSMTPResponse struct {
+	Success bool   `json:"success"`
+	Log     string `json:"log"`
+	Error   string `json:"error"`
+}
+
 func createSystemConfig(ctx context.Context, req CreateSystemConfigRequest) error {
-	// 防御：受保护 key（log_database / log_db_migration）仅允许内部写入，Handler 已拦截。
 	if isProtectedConfigKey(req.Key) || model.IsRetiredEdgeOption(req.Key) {
-		return errors.New(protectedConfigKeyMessage)
+		return badRequestError(protectedConfigKeyMessage)
 	}
 
 	exists, err := repository.SystemConfigExists(ctx, req.Key)
 	if err != nil {
-		return err
+		logger.ErrorF(ctx, "[SystemConfig] Failed to check existence for key %q: %v", req.Key, err)
+		return internalError(errSystemConfigCreateFailed)
 	}
 	if exists {
-		return errors.New(ConfigKeyExists)
+		return badRequestError(ConfigKeyExists)
 	}
 
 	config := model.SystemConfig{
@@ -38,7 +83,8 @@ func createSystemConfig(ctx context.Context, req CreateSystemConfigRequest) erro
 		Description: req.Description,
 	}
 	if err := repository.CreateSystemConfig(ctx, &config); err != nil {
-		return err
+		logger.ErrorF(ctx, "[SystemConfig] Failed to create config %q: %v", req.Key, err)
+		return internalError(errSystemConfigCreateFailed)
 	}
 
 	invalidateSystemConfigCaches(ctx, req.Key)
@@ -49,17 +95,54 @@ func createSystemConfig(ctx context.Context, req CreateSystemConfigRequest) erro
 }
 
 func listSystemConfigs(ctx context.Context, configType string) ([]model.SystemConfig, error) {
-	return repository.ListAdminSystemConfigs(ctx, configType)
+	configs, err := repository.ListAdminSystemConfigs(ctx, configType)
+	if err != nil {
+		logger.ErrorF(ctx, "[SystemConfig] Failed to list configs (type=%q): %v", configType, err)
+		return nil, internalError(errSystemConfigListFailed)
+	}
+	for i := range configs {
+		configs[i].Value = maskSensitiveConfig(configs[i].Key, configs[i].Value)
+	}
+	return configs, nil
 }
 
 func getSystemConfig(ctx context.Context, key string) (model.SystemConfig, error) {
-	return repository.GetAdminSystemConfigByKey(ctx, key)
+	config, err := repository.GetAdminSystemConfigByKey(ctx, key)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return model.SystemConfig{}, notFoundError(SystemConfigNotFound)
+		}
+		logger.ErrorF(ctx, "[SystemConfig] Failed to get config %q: %v", key, err)
+		return model.SystemConfig{}, internalError(errSystemConfigGetFailed)
+	}
+	config.Value = maskSensitiveConfig(config.Key, config.Value)
+	return config, nil
 }
 
 func updateSystemConfig(ctx context.Context, key string, req UpdateSystemConfigRequest) error {
+	if isProtectedConfigKey(key) {
+		return badRequestError(protectedConfigKeyMessage)
+	}
+
+	if key == model.ConfigKeyAutomationPublicURL {
+		if req.Value == "disabled" {
+			req.Value = ""
+		} else {
+			origin, err := automationcontract.HTTPOrigin(req.Value)
+			if err != nil {
+				return badRequestError(errAutomationOrigin)
+			}
+			req.Value = origin
+		}
+	}
+
 	config, err := repository.GetAdminSystemConfigByKey(ctx, key)
 	if err != nil {
-		return err
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return notFoundError(SystemConfigNotFound)
+		}
+		logger.ErrorF(ctx, "[SystemConfig] Failed to load config %q for update: %v", key, err)
+		return internalError(errSystemConfigUpdateFailed)
 	}
 
 	var originalDriver objectstore.Driver
@@ -71,7 +154,8 @@ func updateSystemConfig(ctx context.Context, key string, req UpdateSystemConfigR
 
 		validatedVal, err := validateAndMergeStorageConfig(ctx, req.Value, config.Value)
 		if err != nil {
-			return &storageConfigValidationError{err}
+			logger.WarnF(ctx, "[SystemConfig] Storage configuration validation failed: %v", err)
+			return badRequestError(err.Error())
 		}
 		req.Value = validatedVal
 	}
@@ -94,11 +178,46 @@ func updateSystemConfig(ctx context.Context, key string, req UpdateSystemConfigR
 		resolveStorageMigrationTasksOnDirectDriverUpdate(ctx, tx, key, originalDriver, req.Value)
 		return nil
 	}); err != nil {
-		return err
+		logger.ErrorF(ctx, "[SystemConfig] Failed to persist config %q update: %v", key, err)
+		return internalError(errSystemConfigUpdateFailed)
 	}
 
 	invalidateCachesAfterConfigUpdate(ctx, key)
 	return nil
+}
+
+func testSMTPConfig(ctx context.Context, req TestSMTPRequest) TestSMTPResponse {
+	password := req.SMTPPassword
+	if password == maskedConfigValue {
+		sc, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeySMTPPassword)
+		if err == nil {
+			password = sc.Value
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			logger.WarnF(ctx, "[SystemConfig] Failed to read saved SMTP password for test: %v", err)
+		}
+	}
+
+	cfg := mail.Config{
+		Host:     req.SMTPHost,
+		Port:     req.SMTPPort,
+		Username: req.SMTPUsername,
+		Password: password,
+	}
+
+	const subject = "OpenFlare SMTP Test Mail"
+	const body = `<h3>SMTP Mail Connection Test</h3>
+<p>If you received this message, your SMTP configuration is correct and mail sending is working properly.</p>
+<p>Sent from OpenFlare.</p>`
+
+	logs, err := mail.SendMailWithLog(ctx, cfg, req.To, subject, body)
+	resp := TestSMTPResponse{
+		Success: err == nil,
+		Log:     logs,
+	}
+	if err != nil {
+		resp.Error = err.Error()
+	}
+	return resp
 }
 
 func resolveStorageMigrationTasksOnDirectDriverUpdate(
@@ -128,4 +247,118 @@ func resolveStorageMigrationTasksOnDirectDriverUpdate(
 	); err != nil {
 		logger.ErrorF(ctx, "Failed to automatically update migration task status: %v", err)
 	}
+}
+
+func invalidateSystemConfigCaches(ctx context.Context, key string) {
+	if err := repository.InvalidateSystemConfigCache(ctx, key); err != nil {
+		logger.WarnF(ctx, "Failed to clear system configuration cache: %v", err)
+	}
+	if cap.IsRuntimeConfigKey(key) {
+		cap.InvalidateRuntimeSettings()
+	}
+}
+
+func invalidateCachesAfterConfigUpdate(ctx context.Context, key string) {
+	invalidateSystemConfigCaches(ctx, key)
+
+	if key == model.ConfigKeyStorageConfig {
+		upload.ResetAccessCaches()
+		upload.PublishAccessCacheInvalidation(ctx)
+		objectstore.ResetCache()
+		objectstore.PublishCacheInvalidation(ctx)
+	}
+	if key == model.ConfigKeyFileAccessWhitelist {
+		upload.ResetAccessCaches()
+		upload.PublishAccessCacheInvalidation(ctx)
+	}
+
+	if err := repository.InvalidateVisibleSystemConfigsCache(ctx); err != nil {
+		logger.WarnF(ctx, "Failed to clear public configuration list cache: %v", err)
+	}
+}
+
+func maskSensitiveConfig(key, value string) string {
+	if value == "" {
+		return value
+	}
+	switch key {
+	case model.ConfigKeySMTPPassword:
+		return maskedConfigValue
+	case model.ConfigKeyStorageConfig:
+		var cfg objectstore.Config
+		if err := json.Unmarshal([]byte(value), &cfg); err == nil {
+			masked := objectstore.MaskSecrets(cfg)
+			if val, err := json.Marshal(masked); err == nil {
+				return string(val)
+			}
+		}
+	}
+	return value
+}
+
+// validateAndMergeStorageConfig parses, merges unmasked secrets, validates parameter values,
+// and tests connectivity of the new storage configuration.
+func validateAndMergeStorageConfig(ctx context.Context, value string, currentConfig string) (string, error) {
+	var currentCfg objectstore.Config
+	if err := json.Unmarshal([]byte(currentConfig), &currentCfg); err != nil {
+		return "", fmt.Errorf("failed to parse current storage configuration: %w", err)
+	}
+
+	var newCfg objectstore.Config
+	if err := json.Unmarshal([]byte(value), &newCfg); err != nil {
+		return "", fmt.Errorf("failed to parse target storage configuration: %w", err)
+	}
+
+	// 合并被掩码屏蔽的敏感信息，获取完整的真实配置
+	targetCfg := objectstore.MergeMaskedSecrets(newCfg, currentCfg)
+	if err := validateMergedStorageConfig(ctx, currentCfg, newCfg, targetCfg); err != nil {
+		return "", err
+	}
+
+	// 序列化为最终保存的真实明文配置，防止保存屏蔽的 ****** 字符
+	unmaskedVal, err := json.Marshal(targetCfg)
+	if err != nil {
+		return "", fmt.Errorf("failed to serialize storage configuration: %w", err)
+	}
+
+	return string(unmaskedVal), nil
+}
+
+func validateMergedStorageConfig(ctx context.Context, currentCfg, newCfg, targetCfg objectstore.Config) error {
+	if newCfg.Driver != "" && newCfg.Driver != currentCfg.Driver {
+		uploadCount, err := repository.CountActiveUploads(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to check existing files: %w", err)
+		}
+		if uploadCount > 0 {
+			return errors.New(StorageDriverSwitchRequiresMigration)
+		}
+		if err := validateDriverConfig(targetCfg, newCfg.Driver); err != nil {
+			return fmt.Errorf("failed to validate target storage parameters: %w", err)
+		}
+		pendingCfg := targetCfg
+		pendingCfg.Driver = newCfg.Driver
+		return testStorageBackend(ctx, pendingCfg, newCfg.Driver)
+	}
+
+	if err := objectstore.ValidateConfig(targetCfg); err != nil {
+		return fmt.Errorf("failed to validate storage parameters: %w", err)
+	}
+	return testStorageBackend(ctx, targetCfg, targetCfg.Driver)
+}
+
+func validateDriverConfig(cfg objectstore.Config, driver objectstore.Driver) error {
+	cfg.Driver = driver
+	return objectstore.ValidateConfig(cfg)
+}
+
+func testStorageBackend(ctx context.Context, cfg objectstore.Config, driver objectstore.Driver) error {
+	testBackend, err := objectstore.NewBackend(ctx, cfg, driver)
+	if err != nil {
+		return fmt.Errorf("failed to initialize test storage instance: %w", err)
+	}
+	if err := testBackend.Test(ctx); err != nil {
+		return fmt.Errorf("storage connectivity test failed: %w", err)
+	}
+	return nil
 }

@@ -4,51 +4,11 @@
 package template
 
 import (
-	"errors"
 	"net/http"
 
-	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
-
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/gin-gonic/gin"
 )
-
-// CreateTemplateRequest 创建模板请求
-type CreateTemplateRequest struct {
-	Key         string `json:"key" binding:"required,max=80"`
-	Name        string `json:"name" binding:"required,max=100"`
-	Type        string `json:"type" binding:"required,max=20"`
-	Subject     string `json:"subject" binding:"max=255"`
-	Content     string `json:"content" binding:"required"`
-	Description string `json:"description" binding:"max=255"`
-}
-
-// UpdateTemplateRequest 更新模板请求
-type UpdateTemplateRequest struct {
-	Name        string `json:"name" binding:"required,max=100"`
-	Type        string `json:"type" binding:"required,max=20"`
-	Subject     string `json:"subject" binding:"max=255"`
-	Content     string `json:"content" binding:"required"`
-	Description string `json:"description" binding:"max=255"`
-}
-
-func abortTemplateLogicError(c *gin.Context, err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		response.AbortNotFound(c, TemplateNotFound)
-		return true
-	}
-	msg := err.Error()
-	switch msg {
-	case TemplateKeyExists, SystemTemplateCannotDelete:
-		response.AbortBadRequest(c, msg)
-		return true
-	}
-	response.AbortInternal(c, msg)
-	return true
-}
 
 // CreateTemplate 创建模板
 // @Summary 创建模板
@@ -67,12 +27,13 @@ func abortTemplateLogicError(c *gin.Context, err error) bool {
 func CreateTemplate(c *gin.Context) {
 	var req CreateTemplateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+		response.AbortBadRequest(c, errTemplateInvalidParams)
 		return
 	}
 
 	tmpl, err := createTemplate(c.Request.Context(), req)
-	if abortTemplateLogicError(c, err) {
+	if err != nil {
+		abortTemplateError(c, err)
 		return
 	}
 
@@ -93,7 +54,7 @@ func CreateTemplate(c *gin.Context) {
 func ListTemplates(c *gin.Context) {
 	templates, err := listTemplates(c.Request.Context())
 	if err != nil {
-		response.AbortInternal(c, err.Error())
+		abortTemplateError(c, err)
 		return
 	}
 
@@ -115,7 +76,8 @@ func ListTemplates(c *gin.Context) {
 // @Router /api/v1/admin/templates/{key} [get]
 func GetTemplate(c *gin.Context) {
 	tmpl, err := getTemplate(c.Request.Context(), c.Param("key"))
-	if abortTemplateLogicError(c, err) {
+	if err != nil {
+		abortTemplateError(c, err)
 		return
 	}
 
@@ -141,12 +103,13 @@ func GetTemplate(c *gin.Context) {
 func UpdateTemplate(c *gin.Context) {
 	var req UpdateTemplateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+		response.AbortBadRequest(c, errTemplateInvalidParams)
 		return
 	}
 
 	tmpl, err := updateTemplate(c.Request.Context(), c.Param("key"), req)
-	if abortTemplateLogicError(c, err) {
+	if err != nil {
+		abortTemplateError(c, err)
 		return
 	}
 
@@ -168,7 +131,8 @@ func UpdateTemplate(c *gin.Context) {
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/admin/templates/{key} [delete]
 func DeleteTemplate(c *gin.Context) {
-	if err := deleteTemplate(c.Request.Context(), c.Param("key")); abortTemplateLogicError(c, err) {
+	if err := deleteTemplate(c.Request.Context(), c.Param("key")); err != nil {
+		abortTemplateError(c, err)
 		return
 	}
 

@@ -298,6 +298,76 @@ func TestUpdateSystemConfig(t *testing.T) {
 			t.Errorf("expected 404 Not Found, got %d", w.Code)
 		}
 	})
+
+	t.Run("reject protected log database key on create and update", func(t *testing.T) {
+		createBody, _ := json.Marshal(CreateSystemConfigRequest{
+			Key:   model.ConfigKeyLogDatabase,
+			Value: "{}",
+			Type:  "system",
+		})
+		reqCreate, _ := http.NewRequest("POST", "/api/v1/admin/system-configs", bytes.NewBuffer(createBody))
+		reqCreate.Header.Set("Content-Type", "application/json")
+		wCreate := httptest.NewRecorder()
+		router.ServeHTTP(wCreate, reqCreate)
+		if wCreate.Code != http.StatusBadRequest {
+			t.Errorf("expected 400 creating protected key, got %d", wCreate.Code)
+		}
+
+		updateBody, _ := json.Marshal(UpdateSystemConfigRequest{Value: "{}"})
+		reqUpdate, _ := http.NewRequest("PUT", "/api/v1/admin/system-configs/"+model.ConfigKeyLogDBMigration, bytes.NewBuffer(updateBody))
+		reqUpdate.Header.Set("Content-Type", "application/json")
+		wUpdate := httptest.NewRecorder()
+		router.ServeHTTP(wUpdate, reqUpdate)
+		if wUpdate.Code != http.StatusBadRequest {
+			t.Errorf("expected 400 updating protected key, got %d", wUpdate.Code)
+		}
+	})
+
+	t.Run("automation_public_url normalizes valid origins and rejects invalid schemes", func(t *testing.T) {
+		if err := dbConn.Create(&model.SystemConfig{
+			Key:  model.ConfigKeyAutomationPublicURL,
+			Type: "system",
+		}).Error; err != nil {
+			t.Fatalf("seed automation_public_url failed: %v", err)
+		}
+
+		badBody, _ := json.Marshal(UpdateSystemConfigRequest{Value: "ftp://panel.example.com"})
+		reqBad, _ := http.NewRequest("PUT", "/api/v1/admin/system-configs/"+model.ConfigKeyAutomationPublicURL, bytes.NewBuffer(badBody))
+		reqBad.Header.Set("Content-Type", "application/json")
+		wBad := httptest.NewRecorder()
+		router.ServeHTTP(wBad, reqBad)
+		if wBad.Code != http.StatusBadRequest {
+			t.Errorf("expected 400 for invalid origin, got %d", wBad.Code)
+		}
+
+		goodBody, _ := json.Marshal(UpdateSystemConfigRequest{Value: "HTTPS://Panel.Example.Com:443/"})
+		reqGood, _ := http.NewRequest("PUT", "/api/v1/admin/system-configs/"+model.ConfigKeyAutomationPublicURL, bytes.NewBuffer(goodBody))
+		reqGood.Header.Set("Content-Type", "application/json")
+		wGood := httptest.NewRecorder()
+		router.ServeHTTP(wGood, reqGood)
+		if wGood.Code != http.StatusOK {
+			t.Fatalf("expected 200 for valid origin, got %d: %s", wGood.Code, wGood.Body.String())
+		}
+
+		var cfg model.SystemConfig
+		dbConn.Where("key = ?", model.ConfigKeyAutomationPublicURL).First(&cfg)
+		if cfg.Value != "https://panel.example.com" {
+			t.Errorf("expected normalized origin, got %q", cfg.Value)
+		}
+
+		disableBody, _ := json.Marshal(UpdateSystemConfigRequest{Value: "disabled"})
+		reqDisable, _ := http.NewRequest("PUT", "/api/v1/admin/system-configs/"+model.ConfigKeyAutomationPublicURL, bytes.NewBuffer(disableBody))
+		reqDisable.Header.Set("Content-Type", "application/json")
+		wDisable := httptest.NewRecorder()
+		router.ServeHTTP(wDisable, reqDisable)
+		if wDisable.Code != http.StatusOK {
+			t.Fatalf("expected 200 disabling automation url, got %d", wDisable.Code)
+		}
+		dbConn.Where("key = ?", model.ConfigKeyAutomationPublicURL).First(&cfg)
+		if cfg.Value != "" {
+			t.Errorf("expected cleared automation url on 'disabled', got %q", cfg.Value)
+		}
+	})
 }
 
 func TestTestSMTP(t *testing.T) {

@@ -17,6 +17,21 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/testhelper"
 )
 
+func waitForSystemConfigValue(t *testing.T, ctx context.Context, key, want string) model.SystemConfig {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for {
+		got, err := repository.GetSystemConfigByKey(ctx, key)
+		if err == nil && got.Value == want {
+			return got
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("timed out waiting for %s == %q (last=%+v err=%v)", key, want, got, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestSystemConfigRAMCacheServesUntilInvalidated(t *testing.T) {
 	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
 	defer cleanup()
@@ -26,7 +41,6 @@ func TestSystemConfigRAMCacheServesUntilInvalidated(t *testing.T) {
 	if err := repository.InvalidateAllSystemConfigCaches(ctx); err != nil {
 		t.Fatalf("InvalidateAllSystemConfigCaches() error = %v", err)
 	}
-	time.Sleep(50 * time.Millisecond) // Wait for async Redis broadcast to be processed
 
 	warm, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeySiteName)
 	if err != nil {
@@ -56,18 +70,7 @@ func TestSystemConfigRAMCacheServesUntilInvalidated(t *testing.T) {
 	if err := repository.InvalidateSystemConfigCache(ctx, model.ConfigKeySiteName); err != nil {
 		t.Fatalf("InvalidateSystemConfigCache(site_name) error = %v", err)
 	}
-	time.Sleep(50 * time.Millisecond) // Wait for async Redis broadcast to be processed
-
-	refreshed, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeySiteName)
-	if err != nil {
-		t.Fatalf("GetSystemConfigByKey(site_name) refreshed error = %v", err)
-	}
-	if refreshed.Value != "ram_probe_value" {
-		t.Fatalf("GetSystemConfigByKey(site_name).Value = %q, want %q", refreshed.Value, "ram_probe_value")
-	}
-
-	// Since system configs are now purely cached in process-local RAM (L1) and not written to Redis (L2),
-	// we do not verify if the Redis hash field is repopulated.
+	waitForSystemConfigValue(t, ctx, model.ConfigKeySiteName, "ram_probe_value")
 }
 
 func TestInvalidateSystemConfigCacheClearsRedisField(t *testing.T) {
@@ -84,7 +87,6 @@ func TestInvalidateSystemConfigCacheClearsRedisField(t *testing.T) {
 	if err := repository.InvalidateSystemConfigCache(ctx, model.ConfigKeySiteName); err != nil {
 		t.Fatalf("InvalidateSystemConfigCache(site_name) error = %v", err)
 	}
-	time.Sleep(50 * time.Millisecond) // Wait for async Redis broadcast to be processed
 
 	_, err = db.Redis.HGet(ctx, db.PrefixedKey(repository.SystemConfigRedisHashKey), model.ConfigKeySiteName).Result()
 	if !errors.Is(err, redis.Nil) {
@@ -97,11 +99,5 @@ func TestInvalidateSystemConfigCacheClearsRedisField(t *testing.T) {
 		t.Fatalf("Update(site_name) error = %v", err)
 	}
 
-	refreshed, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeySiteName)
-	if err != nil {
-		t.Fatalf("GetSystemConfigByKey(site_name) refreshed error = %v", err)
-	}
-	if refreshed.Value != "after_invalidate" {
-		t.Fatalf("GetSystemConfigByKey(site_name).Value = %q, want %q", refreshed.Value, "after_invalidate")
-	}
+	waitForSystemConfigValue(t, ctx, model.ConfigKeySiteName, "after_invalidate")
 }
