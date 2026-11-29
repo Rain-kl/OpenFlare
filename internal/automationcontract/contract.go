@@ -14,8 +14,10 @@ import (
 	"io"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Transport paths, headers, and schema types shared by the automation clients and server.
@@ -61,13 +63,17 @@ type Parameter struct {
 	Schema      map[string]any `json:"schema"`
 }
 
-// Operations loads the generated catalog.
-func Operations() []Operation {
+var cachedOperations = sync.OnceValue(func() []Operation {
 	var operations []Operation
 	if err := json.Unmarshal(catalogJSON, &operations); err != nil {
 		panic(err)
 	}
 	return operations
+})
+
+// Operations loads the generated catalog.
+func Operations() []Operation {
+	return slices.Clone(cachedOperations())
 }
 
 // InputSchema builds the closed object schema used by MCP.

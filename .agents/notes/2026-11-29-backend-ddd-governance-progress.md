@@ -338,6 +338,34 @@
 
 涉及路径：`internal/apps/openflare/automation`、`internal/automationcontract`
 
+### 发现的问题
+
+1. **`internal/automationcontract` 测试缺失与重复反序列化 (`contract.go`)**
+   - `Operations()` 每次调用均重新反序列化内嵌 `catalogJSON`，在高频查询或初始化路径引入不必要的重复解码开销。
+   - `internal/automationcontract` 完全缺少单元测试，核心契约校验（`Validate`、`PathAndQuery`、`JSONBody`、`JSONInput` 重复键/严格类型校验、`validateStructuredArgument` 嵌套深度限制、`HTTPOrigin`、`ShouldRedactRequestQuery`）缺少自动化守护。
+2. **`internal/apps/openflare/automation` 抽象泄漏、局部重复与隐晦错误忽略**
+   - **抽象泄漏 (`settings.go`)**：`getMCPSettings` 通过 `id[3:11]` 直接按固定切片偏移截取 `site.id()` 字符串拼接 `ClientName`，隐式依赖 `site.id()` 前缀 `"of_"` 与长度实现细节。
+   - **重复实现 (`sites.go`、`ping.go`、`settings.go`、`pages.go`)**：`createSite` 与 `reorderPingTasks` 分别手写十进制正整数 ID 切片解析；`reorderPingTasks` 复制了 `listPingTasks` 的完整结果组装逻辑；`summarizeSite` 为复用 `summarizeDomain` 构造临时 `model.ZoneDomain` 实例；`settings.go` 与 `pages.go` 重复分发 `browserAdmin(c)` 的三类鉴权错误。
+   - **细节隐患 (`auth.go`、`oauth_endpoints.go`、`ping.go`)**：`randBytes()` 未检查 `crypto/rand.Read` 返回值、`client()` 未检查 `url.Parse` 错误；`oauthServer()` 总是返回第二个返回值而大多数调用方将其丢弃；`ping.go` 存在硬编码间隔 `60` 及重复的 `TaskInput` 字段映射。
+
+### 修复与治理措施
+
+1. **修复 `internal/automationcontract` JSON 数字校验缺陷与重复解码**
+   - 修复 `structured.go` 因 `decoder.UseNumber()` 生成 `json.Number`（底层类型为 `string`）导致 `jsonschema.Validate` 将 JSON 数字误判为 `"string"` 的缺陷：在 `readJSONValue` 中显式将 `json.Number` 转换为 `int64`/`float64`，使数组与对象内的数字/字符串类型约束严格生效。
+   - 在 `contract.go` 使用 `sync.OnceValue` 缓存 `catalogJSON` 反序列化结果并通过 `slices.Clone` 返回独立切片，消除高频初始化与查询时的重复 JSON 解析。
+2. **消除 `internal/apps/openflare/automation` 抽象泄漏与重复代码**
+   - 在 `auth.go` 为 `instance` 增加 `clientName()` 方法取代 `settings.go` 对 `site.id()` 字符串偏移量 `[3:11]` 的切片截取；增加 `rand.Read` 错误检查并抽出 `resolveBrowserAdmin` / `browserAdminError` 统一处理 `settings.go` 与 `pages.go` 的浏览器管理员鉴权错误映射。
+   - 在 `oauth_endpoints.go` 补全 `url.Parse` 错误检查并提供 `oauthProvider()` 包装消除无效返回值的丢弃；在 `operations.go` 抽取 `parseRecordIDList` 与规范化 `inputInt`，合并 `sites.go`（`createSite`）与 `ping.go`（`reorderPingTasks`）的正整数 ID 列表解析；在 `sites.go` 抽取 `summarizeDomainRecord` 避免 `summarizeSite` 构造临时 `model.ZoneDomain` 模型；在 `ping.go` 抽取 `mapPingTaskInput` 与 `defaultPingIntervalSeconds`，`reorderPingTasks` 直接复用 `listPingTasks`。
+3. **测试治理**
+   - 新增 `internal/automationcontract/contract_test.go`，全面覆盖目录副本隔离、`Operation.Validate` / `PathAndQuery` / `JSONBody` / `JSONInput`（重复键/严格类型/多余尾部数据）、`validateStructuredArgument`（JSON 嵌套深度、重复键、数字与字符串类型强校验）、`HTTPOrigin` 与 `ShouldRedactRequestQuery`。
+   - 在 `internal/apps/openflare/automation/probe_test.go` 补充 `TestInstanceClientNameAndRecordIDListValidation`。
+
+### 验证结果
+
+- `go test -race ./internal/automationcontract/... ./internal/apps/openflare/automation/...` 全部通过。
+- `golangci-lint run ./internal/automationcontract/... ./internal/apps/openflare/automation/...` 0 issues。
+- `make swagger`、`go build -o /dev/null ./cmd/server` 与 `tools/lint/update_go_license.sh --check` 通过。
+
 ## M10 系统配置与模板管理 (`system-config-and-template`)
 
 涉及路径：`internal/apps/admin/system_config`、`internal/apps/config`、`internal/apps/admin/template`

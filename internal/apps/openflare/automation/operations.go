@@ -175,8 +175,28 @@ func recordID(input map[string]string, key string) (uint, error) {
 	return uint(value), nil
 }
 
+func parseRecordIDList(rawIDs []string, errMsg string) ([]uint, error) {
+	ids := make([]uint, 0, len(rawIDs))
+	for _, value := range rawIDs {
+		parsed, err := strconv.ParseUint(value, 10, 63)
+		if err != nil || parsed == 0 || uint64(uint(parsed)) != parsed || strconv.FormatUint(parsed, 10) != value {
+			return nil, errors.New(errMsg)
+		}
+		ids = append(ids, uint(parsed))
+	}
+	return ids, nil
+}
+
+// inputInt reads a pre-validated optional integer argument, returning 0 when omitted.
 func inputInt(input map[string]string, key string) int {
-	value, _ := strconv.Atoi(input[key])
+	raw, exists := input[key]
+	if !exists || raw == "" {
+		return 0
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0
+	}
 	return value
 }
 

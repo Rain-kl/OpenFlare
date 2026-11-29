@@ -129,21 +129,25 @@ const savedState = "saved_on_controller"
 
 func decimalID(id uint) string { return strconv.FormatUint(uint64(id), 10) }
 
-func summarizeDomain(item model.ZoneDomain) DomainSummary {
-	result := DomainSummary{DomainRecordID: decimalID(item.ID), ZoneID: decimalID(item.ZoneID), Hostname: item.Domain}
-	if item.ProxyRouteID != nil {
-		result.SiteID = decimalID(*item.ProxyRouteID)
+func summarizeDomainRecord(id, zoneID uint, hostname string, proxyRouteID, certID *uint) DomainSummary {
+	result := DomainSummary{DomainRecordID: decimalID(id), ZoneID: decimalID(zoneID), Hostname: hostname}
+	if proxyRouteID != nil {
+		result.SiteID = decimalID(*proxyRouteID)
 	}
-	if item.CertID != nil {
-		result.CertificateID = decimalID(*item.CertID)
+	if certID != nil {
+		result.CertificateID = decimalID(*certID)
 	}
 	return result
+}
+
+func summarizeDomain(item model.ZoneDomain) DomainSummary {
+	return summarizeDomainRecord(item.ID, item.ZoneID, item.Domain, item.ProxyRouteID, item.CertID)
 }
 
 func summarizeSite(view *proxy_route.View) SiteSummary {
 	result := SiteSummary{SiteID: decimalID(view.ID), SiteName: view.SiteName, Domains: make([]DomainSummary, 0, len(view.ZoneDomains)), UpstreamType: view.UpstreamType, HTTPSEnabled: view.EnableHTTPS, Enabled: view.Enabled}
 	for _, item := range view.ZoneDomains {
-		result.Domains = append(result.Domains, summarizeDomain(model.ZoneDomain{ID: item.ID, ZoneID: item.ZoneID, Domain: item.Domain, CertID: item.CertID, ProxyRouteID: &view.ID}))
+		result.Domains = append(result.Domains, summarizeDomainRecord(item.ID, item.ZoneID, item.Domain, &view.ID, item.CertID))
 	}
 	if view.UpstreamType == "direct" || view.UpstreamType == "" {
 		result.UpstreamType = "direct"
@@ -336,13 +340,9 @@ func createSite(ctx context.Context, _ identity, input map[string]string) (any, 
 	if err := json.Unmarshal([]byte(input["upstreams"]), &upstreams); err != nil {
 		return nil, invalidArguments(err)
 	}
-	domains := make([]uint, 0, len(ids))
-	for _, value := range ids {
-		id, err := recordID(map[string]string{"domain_record_id": value}, "domain_record_id")
-		if err != nil || value != decimalID(id) {
-			return nil, invalidArguments(errors.New("domain_record_ids must contain positive decimal record ID strings"))
-		}
-		domains = append(domains, id)
+	domains, err := parseRecordIDList(ids, "domain_record_ids must contain positive decimal record ID strings")
+	if err != nil {
+		return nil, invalidArguments(err)
 	}
 	view, err := proxy_route.CreateDirectSite(ctx, proxy_route.Input{
 		SiteName: input["site_name"], ZoneDomainIDs: domains, OriginHost: input["origin_host"], Upstreams: upstreams,

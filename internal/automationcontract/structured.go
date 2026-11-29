@@ -84,6 +84,16 @@ func readJSONValue(decoder *json.Decoder, depth int) (any, error) {
 		_, err := decoder.Token()
 		return items, err
 	default:
+		if num, ok := token.(json.Number); ok {
+			if i, err := num.Int64(); err == nil {
+				return i, nil
+			}
+			f, err := num.Float64()
+			if err != nil {
+				return nil, errors.New("invalid JSON number")
+			}
+			return f, nil
+		}
 		return token, nil
 	}
 }
