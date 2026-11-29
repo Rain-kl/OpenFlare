@@ -13,11 +13,13 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/geoip"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
+	"gorm.io/gorm"
 )
 
-var ()
-
-const optionValueTrue = "true"
+const (
+	optionValueTrue      = "true"
+	maxPagesPackageSizeM = 2048
+)
 
 // protectedConfigKeyMessage 命中受保护 key 时返回给管理员的业务错误文案。
 const protectedConfigKeyMessage = "this configuration is managed by system tasks and cannot be changed manually"
@@ -30,40 +32,33 @@ var protectedConfigKeys = map[string]bool{
 
 func isProtectedConfigKey(key string) bool { return protectedConfigKeys[key] }
 
-func buildOptionValidationState(ctx context.Context, options []model.OpenFlareOption) map[string]string {
-	// 从 SystemConfig 读取所有业务配置构建状态
+func buildOptionValidationState(ctx context.Context, options []model.OpenFlareOption) (map[string]string, error) {
 	configs, err := repository.ListAdminSystemConfigs(ctx, "business")
-	state := make(map[string]string, len(configs)+len(options))
-
-	if err == nil {
-		for _, config := range configs {
-			state[config.Key] = config.Value
-		}
+	if err != nil {
+		return nil, err
 	}
-
-	// 应用待验证的新值
+	state := make(map[string]string, len(configs)+len(options))
+	for _, config := range configs {
+		state[config.Key] = config.Value
+	}
 	for _, option := range options {
 		state[option.Key] = option.Value
 	}
-	return state
+	return state, nil
 }
 
 func validateOptionWithState(ctx context.Context, option model.OpenFlareOption, state map[string]string) error {
-
-	if err := validateEdgeOption(option.Key, option.Value); err != nil {
-		return err
+	validators := []func() error{
+		func() error { return validateEdgeOption(option.Key, option.Value) },
+		func() error { return validateGeoIPOption(option.Key, option.Value) },
+		func() error { return validateLogRetentionOption(option.Key, option.Value) },
+		func() error { return validateAgentOption(option.Key, option.Value) },
+		func() error { return validatePagesOption(option.Key, option.Value) },
 	}
-	if err := validateGeoIPOption(option.Key, option.Value); err != nil {
-		return err
-	}
-	if err := validateLogRetentionOption(option.Key, option.Value); err != nil {
-		return err
-	}
-	if err := validateAgentOption(option.Key, option.Value); err != nil {
-		return err
-	}
-	if err := validatePagesOption(option.Key, option.Value); err != nil {
-		return err
+	for _, check := range validators {
+		if err := check(); err != nil {
+			return badRequestWrap(err)
+		}
 	}
 	return validateUptimeKumaOption(ctx, option.Key, option.Value, state)
 }
@@ -126,8 +121,8 @@ func validatePagesOption(key, value string) error {
 	switch key {
 	case model.ConfigKeyPagesMaxPackageSizeMB:
 		intValue, err := strconv.Atoi(trimmed)
-		if err != nil || intValue < 1 || intValue > 2048 {
-			return fmt.Errorf("%s must be an integer between 1 and 2048 (MiB)", key)
+		if err != nil || intValue < 1 || intValue > maxPagesPackageSizeM {
+			return fmt.Errorf("%s must be an integer between 1 and %d (MiB)", key, maxPagesPackageSizeM)
 		}
 	case model.ConfigKeyPagesMaxHistoryCount:
 		intValue, err := strconv.Atoi(trimmed)
@@ -150,34 +145,33 @@ func validateUptimeKumaOption(ctx context.Context, key, value string, state map[
 	case model.ConfigKeyUptimeKumaMonitorScope:
 		return validateUptimeKumaMonitorScope(trimmed)
 	case model.ConfigKeyUptimeKumaSyncInterval, model.ConfigKeyUptimeKumaInterval, model.ConfigKeyUptimeKumaRetryInterval, model.ConfigKeyUptimeKumaTimeout:
-		return validatePositiveIntegerOption(key, trimmed)
+		return badRequestWrap(validatePositiveIntegerOption(key, trimmed))
 	case model.ConfigKeyUptimeKumaRetry:
-		return validateUptimeKumaRetry(key, trimmed)
+		return badRequestWrap(validateNonNegativeIntegerOption(key, trimmed))
 	}
 	return nil
 }
 
 func validateUptimeKumaEnabled(ctx context.Context, key, trimmed string, state map[string]string) error {
 	if err := validateBooleanOption(key, trimmed); err != nil {
-		return err
+		return badRequestWrap(err)
 	}
 	if trimmed != optionValueTrue {
 		return nil
 	}
-	url := strings.TrimSpace(state[model.ConfigKeyUptimeKumaURL])
-	username := strings.TrimSpace(state[model.ConfigKeyUptimeKumaUsername])
-	password := strings.TrimSpace(state[model.ConfigKeyUptimeKumaPassword])
-	if url == "" {
-		return errors.New("uptime Kuma address is required when the integration is enabled")
+	if strings.TrimSpace(state[model.ConfigKeyUptimeKumaURL]) == "" {
+		return badRequestError("uptime Kuma address is required when the integration is enabled")
 	}
-	if username == "" {
-		return errors.New("uptime Kuma username is required when the integration is enabled")
+	if strings.TrimSpace(state[model.ConfigKeyUptimeKumaUsername]) == "" {
+		return badRequestError("uptime Kuma username is required when the integration is enabled")
 	}
-	// 如果待验证的密码为空，且当前配置中也没有密码，则报错
-	if password == "" {
-		existingPwd, _ := repository.GetSystemConfigByKey(ctx, model.ConfigKeyUptimeKumaPassword)
+	if strings.TrimSpace(state[model.ConfigKeyUptimeKumaPassword]) == "" {
+		existingPwd, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyUptimeKumaPassword)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
 		if strings.TrimSpace(existingPwd.Value) == "" {
-			return errors.New("uptime Kuma password is required when the integration is enabled")
+			return badRequestError("uptime Kuma password is required when the integration is enabled")
 		}
 	}
 	return nil
@@ -185,45 +179,40 @@ func validateUptimeKumaEnabled(ctx context.Context, key, trimmed string, state m
 
 func validateUptimeKumaUsername(trimmed string, state map[string]string) error {
 	if trimmed == "" && state[model.ConfigKeyUptimeKumaEnabled] == optionValueTrue {
-		return errors.New("uptime Kuma username is required when the integration is enabled")
+		return badRequestError("uptime Kuma username is required when the integration is enabled")
 	}
 	return nil
 }
 
 func validateUptimeKumaURL(trimmed string) error {
 	if trimmed != "" && !strings.HasPrefix(trimmed, "http://") && !strings.HasPrefix(trimmed, "https://") {
-		return errors.New("uptime Kuma address must start with http:// or https://")
+		return badRequestError("uptime Kuma address must start with http:// or https://")
 	}
 	return nil
 }
 
 func validateUptimeKumaMonitorScope(trimmed string) error {
 	if trimmed != "all" && trimmed != "selected" {
-		return errors.New("monitor scope must be all or selected sites")
-	}
-	return nil
-}
-
-func validateUptimeKumaRetry(key, trimmed string) error {
-	intValue, err := strconv.Atoi(trimmed)
-	if err != nil || intValue < 0 {
-		return fmt.Errorf("%s must be a nonnegative integer", key)
+		return badRequestError("monitor scope must be all or selected sites")
 	}
 	return nil
 }
 
 func validateOptions(ctx context.Context, options []model.OpenFlareOption) error {
 	if len(options) == 0 {
-		return errors.New(errInvalidParams)
+		return badRequestError(errInvalidParams)
 	}
 
-	state := buildOptionValidationState(ctx, options)
+	state, err := buildOptionValidationState(ctx, options)
+	if err != nil {
+		return err
+	}
 	for _, option := range options {
 		if strings.TrimSpace(option.Key) == "" {
-			return errors.New(errInvalidParams)
+			return badRequestError(errInvalidParams)
 		}
 		if isProtectedConfigKey(option.Key) {
-			return errors.New(protectedConfigKeyMessage)
+			return badRequestError(protectedConfigKeyMessage)
 		}
 		if err := validateOptionWithState(ctx, option, state); err != nil {
 			return err

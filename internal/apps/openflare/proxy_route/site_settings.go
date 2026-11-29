@@ -140,18 +140,14 @@ func validateSettingsTLS(tx *gorm.DB, route *model.ProxyRoute, https *bool) erro
 	if len(domains) == 0 {
 		return invalidSiteSettings(errors.New(errProxyRouteZoneDomainsRequired))
 	}
-	var lookupErr error
 	if err := validateBoundCertificates(domains, func(id uint) (*model.TLSCertificate, error) {
-		certificate, err := repository.GetTLSCertificateByIDTx(tx, id)
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			lookupErr = err
-		}
-		return certificate, err
+		return repository.GetTLSCertificateByIDTx(tx, id)
 	}); err != nil {
-		if lookupErr != nil {
-			return lookupErr
+		var apiErr *apiError
+		if errors.As(err, &apiErr) {
+			return invalidSiteSettings(err)
 		}
-		return invalidSiteSettings(err)
+		return err
 	}
 	return nil
 }

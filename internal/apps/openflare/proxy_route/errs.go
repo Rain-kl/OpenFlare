@@ -3,11 +3,21 @@
 
 package proxy_route
 
+import (
+	"errors"
+	"net/http"
+
+	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
 const (
 	errProxyRouteNotFound            = "proxy route not found"
+	errProxyRouteOperationFailed     = "Failed to process proxy route request"
 	errProxyRouteIdentityExists      = "proxy route identity already exists"
 	errProxyRouteSiteNameExists      = "site_name already exists"
-	errProxyRouteDomainExists        = "domain %s already exists"
 	errProxyRouteSiteNameEmpty       = "site_name cannot be empty"
 	errProxyRouteZoneDomainsRequired = "at least one zone domain is required"
 	errProxyRouteZoneDomainNotFound  = "selected zone domain does not exist"
@@ -56,3 +66,76 @@ const (
 	errProxyRouteOriginURI           = "origin path must start with / or ?"
 	errProxyRouteOriginURIProto      = "origin path must not contain a protocol"
 )
+
+type apiError struct {
+	status int
+	msg    string
+	err    error
+}
+
+func (e *apiError) Error() string {
+	if e == nil {
+		return ""
+	}
+	if e.msg != "" {
+		return e.msg
+	}
+	if e.err != nil {
+		return e.err.Error()
+	}
+	return ""
+}
+
+func (e *apiError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.err
+}
+
+func badRequestError(msg string) error {
+	return &apiError{status: http.StatusBadRequest, msg: msg}
+}
+
+func badRequestWrap(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &apiError{status: http.StatusBadRequest, err: err}
+}
+
+func notFoundError(msg string, err error) error {
+	return &apiError{status: http.StatusNotFound, msg: msg, err: err}
+}
+
+func conflictError(msg string) error {
+	return &apiError{status: http.StatusConflict, msg: msg}
+}
+
+func handleLogicError(c *gin.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		response.AbortNotFound(c, errProxyRouteNotFound)
+		return true
+	}
+	var apiErr *apiError
+	if errors.As(err, &apiErr) {
+		switch apiErr.status {
+		case http.StatusBadRequest:
+			response.AbortBadRequest(c, apiErr.Error())
+		case http.StatusNotFound:
+			response.AbortNotFound(c, apiErr.Error())
+		case http.StatusConflict:
+			response.AbortConflict(c, apiErr.Error())
+		default:
+			logger.ErrorF(c.Request.Context(), "[ProxyRoute] operation failed: %v", err)
+			response.AbortInternal(c, errProxyRouteOperationFailed)
+		}
+		return true
+	}
+	logger.ErrorF(c.Request.Context(), "[ProxyRoute] operation failed: %v", err)
+	response.AbortInternal(c, errProxyRouteOperationFailed)
+	return true
+}

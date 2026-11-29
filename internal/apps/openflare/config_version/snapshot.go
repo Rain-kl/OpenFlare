@@ -48,7 +48,7 @@ type snapshotRoute struct {
 	CacheEnabled       bool                        `json:"cache_enabled"`
 	CachePolicy        string                      `json:"cache_policy,omitempty"`
 	CacheRules         []string                    `json:"cache_rules,omitempty"`
-	CustomHeaders      []customHeaderInput         `json:"custom_headers,omitempty"`
+	CustomHeaders      []edgeconfig.CustomHeader   `json:"custom_headers,omitempty"`
 	PoWEnabled         bool                        `json:"pow_enabled,omitempty"`
 	PoWConfig          *edgeconfig.PoWConfig       `json:"pow_config,omitempty"`
 	BasicAuthEnabled   bool                        `json:"basic_auth_enabled,omitempty"`
@@ -72,24 +72,10 @@ type snapshotWAFRuleGroup struct {
 	Graph    waf.RuntimeRuleGraph `json:"graph"`
 }
 
-type snapshotWAFIPGroup struct {
-	ID      uint     `json:"id"`
-	Name    string   `json:"name"`
-	Type    string   `json:"type"`
-	Enabled bool     `json:"enabled"`
-	IPList  []string `json:"ip_list,omitempty"`
-}
-
-type snapshotWAFBinding struct {
-	RouteID      uint   `json:"route_id"`
-	SiteName     string `json:"site_name"`
-	RuleGroupIDs []uint `json:"rule_group_ids"`
-}
-
 type snapshotWAFDocument struct {
 	RuleGroups       []snapshotWAFRuleGroup         `json:"rule_groups"`
-	IPGroups         []snapshotWAFIPGroup           `json:"ip_groups,omitempty"`
-	Bindings         []snapshotWAFBinding           `json:"bindings"`
+	IPGroups         []edgeconfig.WAFIPGroup        `json:"ip_groups,omitempty"`
+	Bindings         []edgeconfig.WAFBinding        `json:"bindings"`
 	RequestWhitelist []edgeconfig.WAFWhitelistEntry `json:"request_whitelist,omitempty"`
 }
 
@@ -177,13 +163,13 @@ func buildSnapshotRoutes(ctx context.Context, routes []*model.ProxyRoute) ([]sna
 			}
 			domainCertIDs = append(domainCertIDs, *zoneDomain.CertID)
 		}
-		customHeaders, err := decodeStoredCustomHeaders(route.CustomHeaders)
+		customHeaders, err := edgeconfig.DecodeStoredCustomHeaders(route.CustomHeaders)
 		if err != nil {
 			return nil, fmt.Errorf("invalid custom request headers for route %s", route.SiteName)
 		}
-		upstreamType := normalizeUpstreamType(route.UpstreamType)
+		upstreamType := edgeconfig.NormalizeUpstreamType(route.UpstreamType)
 		originURL := route.OriginURL
-		upstreams, err := decodeStoredUpstreams(route.Upstreams, route.OriginURL)
+		upstreams, err := edgeconfig.DecodeStoredUpstreams(route.Upstreams, route.OriginURL)
 		if err != nil {
 			return nil, fmt.Errorf("invalid upstream configuration for route %s", route.SiteName)
 		}
@@ -193,19 +179,19 @@ func buildSnapshotRoutes(ctx context.Context, routes []*model.ProxyRoute) ([]sna
 		var pagesProjectID *uint
 		var pagesDeployment *edgeconfig.PagesDeployment
 		switch upstreamType {
-		case "tunnel":
+		case edgeconfig.UpstreamTypeTunnel:
 			originURL = ""
 			upstreams = []string{}
 			tunnelID = route.TunnelID
 			tunnelTargetAddr = strings.TrimSpace(route.TunnelTargetAddr)
-			tunnelTargetProtocol = normalizeTunnelTargetProtocol(route.TunnelTargetProtocol)
-		case "pages":
+			tunnelTargetProtocol = edgeconfig.NormalizeTunnelTargetProtocol(route.TunnelTargetProtocol)
+		case edgeconfig.UpstreamTypePages:
 			originURL, upstreams, pagesProjectID, pagesDeployment, err = buildPagesRouteSnapshot(ctx, route)
 			if err != nil {
 				return nil, err
 			}
 		}
-		cacheRules, err := decodeStoredCacheRules(route.CacheRules)
+		cacheRules, err := edgeconfig.DecodeStoredCacheRules(route.CacheRules)
 		if err != nil {
 			return nil, fmt.Errorf("invalid cache rules for route %s", route.SiteName)
 		}
@@ -328,9 +314,9 @@ func buildSnapshotWAFDocument(ctx context.Context, routes []snapshotRoute) (snap
 			groupIDsByRoute[binding.ProxyRouteID] = append(groupIDsByRoute[binding.ProxyRouteID], binding.RuleGroupID)
 		}
 	}
-	bindings := make([]snapshotWAFBinding, 0, len(enabledRouteSiteNames))
+	bindings := make([]edgeconfig.WAFBinding, 0, len(enabledRouteSiteNames))
 	for routeID, siteName := range enabledRouteSiteNames {
-		bindings = append(bindings, snapshotWAFBinding{
+		bindings = append(bindings, edgeconfig.WAFBinding{
 			RouteID:      routeID,
 			SiteName:     siteName,
 			RuleGroupIDs: nonNilUintSlice(groupIDsByRoute[routeID]),
@@ -356,7 +342,7 @@ func nonNilUintSlice(values []uint) []uint {
 	return values
 }
 
-func validateSnapshotWAFIPGroupSize(groups []snapshotWAFIPGroup) error {
+func validateSnapshotWAFIPGroupSize(groups []edgeconfig.WAFIPGroup) error {
 	runtimeGroups := make(map[string]protocol.WAFIPGroup, len(groups))
 	for _, group := range groups {
 		ipList := group.IPList
@@ -375,16 +361,16 @@ func validateSnapshotWAFIPGroupSize(groups []snapshotWAFIPGroup) error {
 	return protocol.ValidateWAFIPGroupSnapshotSize(runtimeGroups)
 }
 
-func buildSnapshotWAFIPGroups(ctx context.Context, idSet map[uint]struct{}) ([]snapshotWAFIPGroup, error) {
+func buildSnapshotWAFIPGroups(ctx context.Context, idSet map[uint]struct{}) ([]edgeconfig.WAFIPGroup, error) {
 	if len(idSet) == 0 {
-		return []snapshotWAFIPGroup{}, nil
+		return []edgeconfig.WAFIPGroup{}, nil
 	}
 	ids := make([]uint, 0, len(idSet))
 	for id := range idSet {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
-	groups, err := listWAFIPGroupsByIDs(ctx, ids)
+	groups, err := repository.ListOpenFlareWAFIPGroupsByIDs(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -392,7 +378,7 @@ func buildSnapshotWAFIPGroups(ctx context.Context, idSet map[uint]struct{}) ([]s
 	for _, group := range groups {
 		groupByID[group.ID] = group
 	}
-	snapshots := make([]snapshotWAFIPGroup, 0, len(ids))
+	snapshots := make([]edgeconfig.WAFIPGroup, 0, len(ids))
 	for _, id := range ids {
 		group := groupByID[id]
 		if group == nil {
@@ -402,7 +388,7 @@ func buildSnapshotWAFIPGroups(ctx context.Context, idSet map[uint]struct{}) ([]s
 		if decodeErr != nil {
 			return nil, decodeErr
 		}
-		snapshots = append(snapshots, snapshotWAFIPGroup{
+		snapshots = append(snapshots, edgeconfig.WAFIPGroup{
 			ID:      group.ID,
 			Name:    group.Name,
 			Type:    group.Type,
