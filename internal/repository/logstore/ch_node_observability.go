@@ -54,7 +54,7 @@ ORDER BY %s%s`, columns, tableName, clause, chNodeObservabilityCapturedAtOrderCl
 func (s *clickhouseLogStore) ListMetricSnapshots(ctx context.Context, nodeID string, since time.Time, limit int) ([]*model.OpenFlareMetricSnapshot, error) {
 	return listCHNodeObservability(
 		ctx,
-		chNodeMetricSnapshotTableName(),
+		analyticsmodel.NodeMetricSnapshot{}.TableName(),
 		chNodeMetricSnapshotSelectColumns,
 		"list node metric snapshots",
 		analyticsmodel.NodeObservabilityFilter{NodeID: nodeID, Since: since, Limit: limit},
@@ -79,7 +79,7 @@ func (s *clickhouseLogStore) ListLatestMetricSnapshotsByNodeIDs(ctx context.Cont
 func listCHLatestMetricSnapshots(ctx context.Context, filter analyticsmodel.NodeObservabilityFilter) ([]*model.OpenFlareMetricSnapshot, error) {
 	return listCHNodeObservability(
 		ctx,
-		chNodeMetricSnapshotTableName(),
+		analyticsmodel.NodeMetricSnapshot{}.TableName(),
 		chNodeMetricSnapshotSelectColumns,
 		"list latest node metric snapshots",
 		filter,
@@ -162,7 +162,7 @@ func listCHPingRecords(ctx context.Context, clause, suffix string, args []any) (
 SELECT id, node_id, task_id, recorded_at, value, created_at
 FROM %s
 WHERE %s
-ORDER BY recorded_at DESC, id DESC%s`, chNodePingRecordTableName(), clause, suffix)
+ORDER BY recorded_at DESC, id DESC%s`, analyticsmodel.NodePingRecord{}.TableName(), clause, suffix)
 	rows, err := conn.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list node ping records: %w", err)
@@ -220,7 +220,7 @@ func (s *clickhouseLogStore) ListNetworkQualitySamplesPage(ctx context.Context, 
 SELECT %s
 FROM %s
 WHERE %s
-ORDER BY captured_at DESC, id DESC`, analyticsmodel.NetworkQualitySample{}.InsertColumns(), chNetworkQualitySampleTableName(), clause)
+ORDER BY captured_at DESC, id DESC`, analyticsmodel.NetworkQualitySample{}.InsertColumns(), analyticsmodel.NetworkQualitySample{}.TableName(), clause)
 	if limit > 0 {
 		sql += clickHouseLimitClause
 		args = append(args, limit)
@@ -296,7 +296,7 @@ func (s *clickhouseLogStore) ListDNSMetricSnapshots(ctx context.Context, instanc
 SELECT %s
 FROM %s
 WHERE %s
-ORDER BY captured_at DESC, id DESC`, analyticsmodel.DNSMetricSnapshot{}.InsertColumns(), chDNSMetricSnapshotTableName(), clause)
+ORDER BY captured_at DESC, id DESC`, analyticsmodel.DNSMetricSnapshot{}.InsertColumns(), analyticsmodel.DNSMetricSnapshot{}.TableName(), clause)
 	if limit > 0 {
 		sql += clickHouseLimitClause
 		args = append(args, limit)
@@ -390,7 +390,7 @@ SELECT
 FROM %s
 WHERE %s
 GROUP BY node_id, hour, host
-ORDER BY hour ASC, node_id ASC, host ASC`, chAccessLogHourlyTableName(), clause)
+ORDER BY hour ASC, node_id ASC, host ASC`, chTableAccessLogHourly, clause)
 	rows, err := conn.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list access log hourly: %w", err)
@@ -504,7 +504,7 @@ SELECT
 FROM %s
 WHERE %s
 GROUP BY hour
-ORDER BY hour ASC`, chNodeMetricCapacityHourlyTableName(), clause)
+ORDER BY hour ASC`, chTableNodeMetricCapacityHourly, clause)
 	rows, err := conn.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list node metric hourly from rollup: %w", err)
@@ -555,7 +555,7 @@ FROM (
 	WHERE %s
 )
 GROUP BY hour
-ORDER BY hour ASC`, chNodeMetricSnapshotTableName(), clause)
+ORDER BY hour ASC`, analyticsmodel.NodeMetricSnapshot{}.TableName(), clause)
 	rows, err := conn.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list node metric hourly: %w", err)

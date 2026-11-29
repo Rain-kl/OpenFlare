@@ -25,7 +25,7 @@ func (s *clickhouseLogStore) List(ctx context.Context, query model.OpenFlareAcce
 SELECT %s
 FROM %s
 WHERE %s
-ORDER BY %s`, (analyticsmodel.NodeAccessLog{}).InsertColumns(), chNodeAccessLogTableName(), clause, chNodeAccessLogOrderClause(filter.SortBy, filter.SortOrder))
+ORDER BY %s`, (analyticsmodel.NodeAccessLog{}).InsertColumns(), analyticsmodel.NodeAccessLog{}.TableName(), clause, chNodeAccessLogOrderClause(filter.SortBy, filter.SortOrder))
 	if filter.PageSize > 0 {
 		if filter.Page < 0 {
 			filter.Page = 0
@@ -91,7 +91,7 @@ SELECT
 	uniqExactIf(remote_addr, remote_addr != '') AS total_ips,
 	sum(bytes_sent) AS total_bytes
 FROM %s
-WHERE %s`, chNodeAccessLogTableName(), clause)
+WHERE %s`, analyticsmodel.NodeAccessLog{}.TableName(), clause)
 	var totalRecords, totalIPs, totalBytes uint64
 	if err := conn.QueryRow(ctx, countSQL, args...).Scan(&totalRecords, &totalIPs, &totalBytes); err != nil {
 		return 0, 0, 0, fmt.Errorf("count node access logs: %w", err)
@@ -115,7 +115,7 @@ SELECT
 FROM %s
 WHERE %s AND trim(region) != ''
 GROUP BY trimmed_region
-ORDER BY count DESC, trimmed_region ASC`, chNodeAccessLogTableName(), clause)
+ORDER BY count DESC, trimmed_region ASC`, analyticsmodel.NodeAccessLog{}.TableName(), clause)
 	if limit > 0 {
 		sql += clickHouseLimitClause
 		args = append(args, limit)
@@ -163,7 +163,7 @@ SELECT
 	sum(request_length) AS request_length,
 	uniqExactIf(node_id, node_id != '') AS node_count
 FROM %s
-WHERE %s`, chNodeAccessLogTableName(), clause)
+WHERE %s`, analyticsmodel.NodeAccessLog{}.TableName(), clause)
 	var requestCount, status4xxCount, errorCount, uniqueIPs, bytesSent, requestLength, nodeCount uint64
 	if err := conn.QueryRow(ctx, sql, args...).Scan(
 		&requestCount, &status4xxCount, &errorCount, &uniqueIPs, &bytesSent, &requestLength, &nodeCount,
@@ -201,7 +201,7 @@ SELECT %s AS value, count() AS count
 FROM %s
 WHERE %s AND %s
 GROUP BY value
-ORDER BY count DESC, value ASC`, valueExpr, chNodeAccessLogTableName(), clause, filterExpr)
+ORDER BY count DESC, value ASC`, valueExpr, analyticsmodel.NodeAccessLog{}.TableName(), clause, filterExpr)
 	if limit > 0 {
 		sql += clickHouseLimitClause
 		args = append(args, limit)
@@ -260,7 +260,7 @@ SELECT
 FROM %s
 WHERE %s AND node_id != ''
 GROUP BY node_id
-ORDER BY request_count DESC, node_id ASC`, chNodeAccessLogTableName(), clause)
+ORDER BY request_count DESC, node_id ASC`, analyticsmodel.NodeAccessLog{}.TableName(), clause)
 	rows, err := conn.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, fmt.Errorf("node aggregates node access logs: %w", err)

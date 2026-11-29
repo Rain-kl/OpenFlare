@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/model"
+	analyticsmodel "github.com/Rain-kl/Wavelet/internal/model/analytics"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
 )
 
@@ -39,7 +40,26 @@ const defaultMetricRetentionDays = 3
 const partitionLeadMonths = 2
 
 // accessLogPartitionTables 按月分区的访问日志表（分区预建/空分区清理共用）。
-var accessLogPartitionTables = []string{"of_node_access_logs", "w_user_access_logs"}
+var accessLogPartitionTables = []string{
+	analyticsmodel.NodeAccessLog{}.TableName(),
+	analyticsmodel.UserAccessLog{}.TableName(),
+}
+
+func readPositiveDaysConfig(ctx context.Context, key string, defaultDays int, label string) int {
+	v, err := getConfig(ctx, key)
+	if err != nil {
+		if !errors.Is(err, errConfigReaderNotWired) {
+			logger.ErrorF(ctx, "Failed to read %s retention configuration (key=%s); using default of %d days: %v", label, key, defaultDays, err)
+		}
+		return defaultDays
+	}
+	days, perr := strconv.Atoi(v)
+	if perr != nil || days <= 0 {
+		logger.ErrorF(ctx, "Invalid %s retention configuration (key=%s, value=%q); using default of %d days", label, key, v, defaultDays)
+		return defaultDays
+	}
+	return days
+}
 
 // retentionDaysForDatabase 按给定日志库读取保留天数（默认 90）。
 func retentionDaysForDatabase(ctx context.Context, dbName string) int {
@@ -50,36 +70,12 @@ func retentionDaysForDatabase(ctx context.Context, dbName string) int {
 	case dbNameClickHouse:
 		key = model.ConfigKeyLogRetentionDaysClickHouse
 	}
-	v, err := getConfig(ctx, key)
-	if err != nil {
-		if !errors.Is(err, errConfigReaderNotWired) {
-			logger.ErrorF(ctx, "Failed to read log retention configuration (key=%s); using default of %d days: %v", key, defaultLogRetentionDays, err)
-		}
-		return defaultLogRetentionDays
-	}
-	days, perr := strconv.Atoi(v)
-	if perr != nil || days <= 0 {
-		logger.ErrorF(ctx, "Invalid log retention configuration (key=%s, value=%q); using default of %d days", key, v, defaultLogRetentionDays)
-		return defaultLogRetentionDays
-	}
-	return days
+	return readPositiveDaysConfig(ctx, key, defaultLogRetentionDays, "log")
 }
 
 // metricRetentionDays 读取性能指标保留天数（三库共用，默认 3 天）。
 func metricRetentionDays(ctx context.Context) int {
-	v, err := getConfig(ctx, model.ConfigKeyMetricRetentionDays)
-	if err != nil {
-		if !errors.Is(err, errConfigReaderNotWired) {
-			logger.ErrorF(ctx, "Failed to read metric retention configuration (key=%s); using default of %d days: %v", model.ConfigKeyMetricRetentionDays, defaultMetricRetentionDays, err)
-		}
-		return defaultMetricRetentionDays
-	}
-	days, perr := strconv.Atoi(v)
-	if perr != nil || days <= 0 {
-		logger.ErrorF(ctx, "Invalid metric retention configuration (key=%s, value=%q); using default of %d days", model.ConfigKeyMetricRetentionDays, v, defaultMetricRetentionDays)
-		return defaultMetricRetentionDays
-	}
-	return days
+	return readPositiveDaysConfig(ctx, model.ConfigKeyMetricRetentionDays, defaultMetricRetentionDays, "metric")
 }
 
 // CleanupExpired 按当前激活库保留天数清理过期日志（每日由 system_cleanup 调用）：

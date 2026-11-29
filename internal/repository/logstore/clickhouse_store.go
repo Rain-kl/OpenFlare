@@ -32,18 +32,43 @@ var (
 	_ UserAccessLogStore = (*clickhouseUserAccessLogStore)(nil)
 )
 
-func chConnErr() error {
-	if !db.ChConnReady() {
-		return errors.New("clickhouse connection is not initialized")
-	}
-	return nil
-}
+const (
+	chTableAccessLogHourly          = "of_access_log_hourly"
+	chTableNodeMetricCapacityHourly = "of_node_metric_capacity_hourly"
+)
 
 func chConn() (driver.Conn, error) {
-	if err := chConnErr(); err != nil {
-		return nil, err
+	if !db.ChConnReady() {
+		return nil, errors.New("clickhouse connection is not initialized")
 	}
 	return db.ChConn, nil
+}
+
+func chBatchInsert(ctx context.Context, s *clickhouseLogStore, batchSQL string, count int, appendFn func(batch driver.Batch, now time.Time) error) error {
+	if count == 0 {
+		return nil
+	}
+	if err := s.ensureWritable(ctx); err != nil {
+		return err
+	}
+	conn, err := chConn()
+	if err != nil {
+		return err
+	}
+	batch, err := conn.PrepareBatch(ctx, batchSQL)
+	if err != nil {
+		return fmt.Errorf("prepare clickhouse batch: %w", err)
+	}
+	if err := appendFn(batch, time.Now().UTC()); err != nil {
+		return err
+	}
+	if batch.Rows() == 0 {
+		return nil
+	}
+	if err := batch.Send(); err != nil {
+		return fmt.Errorf("send clickhouse batch: %w", err)
+	}
+	return nil
 }
 
 // ensureWritable 迁移冻结期拒绝写入。

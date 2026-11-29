@@ -12,8 +12,6 @@ import (
 	analyticsmodel "github.com/Rain-kl/Wavelet/internal/model/analytics"
 )
 
-const hoursInDay = 24
-
 func (s *clickhouseUserAccessLogStore) GetDailyTrend(ctx context.Context, days int) ([]analyticsmodel.DailyTrend, error) {
 	if days < 1 {
 		days = 7
@@ -23,7 +21,8 @@ func (s *clickhouseUserAccessLogStore) GetDailyTrend(ctx context.Context, days i
 		return nil, err
 	}
 
-	startTime := time.Now().AddDate(0, 0, -(days - 1)).Truncate(hoursInDay * time.Hour)
+	now := time.Now()
+	startTime := now.AddDate(0, 0, -(days - 1)).Truncate(dayDuration)
 	tableName := analyticsmodel.UserAccessLog{}.TableName()
 	query := fmt.Sprintf(`
 		SELECT toDate(created_at) AS date, count() AS count
@@ -41,7 +40,7 @@ func (s *clickhouseUserAccessLogStore) GetDailyTrend(ctx context.Context, days i
 
 	trendMap := make(map[string]uint64, days)
 	for i := range days {
-		dateStr := time.Now().AddDate(0, 0, -i).Format("2006-01-02")
+		dateStr := now.AddDate(0, 0, -i).Format("2006-01-02")
 		trendMap[dateStr] = 0
 	}
 	for rows.Next() {
@@ -57,7 +56,7 @@ func (s *clickhouseUserAccessLogStore) GetDailyTrend(ctx context.Context, days i
 
 	result := make([]analyticsmodel.DailyTrend, 0, days)
 	for i := days - 1; i >= 0; i-- {
-		dateStr := time.Now().AddDate(0, 0, -i).Format("2006-01-02")
+		dateStr := now.AddDate(0, 0, -i).Format("2006-01-02")
 		result = append(result, analyticsmodel.DailyTrend{
 			Date:  dateStr,
 			Count: trendMap[dateStr],
@@ -79,10 +78,10 @@ func (s *clickhouseUserAccessLogStore) GetBrowserDistribution(ctx context.Contex
 		WHERE created_at >= ?
 		GROUP BY user_agent
 		ORDER BY count DESC
-		LIMIT 100
+		LIMIT ?
 	`, tableName)
 
-	rows, err := conn.Query(ctx, query, startTime)
+	rows, err := conn.Query(ctx, query, startTime, topUserAgents)
 	if err != nil {
 		return nil, fmt.Errorf("get browser distribution: %w", err)
 	}
@@ -115,9 +114,7 @@ func (s *clickhouseUserAccessLogStore) GetBrowserDistribution(ctx context.Contex
 }
 
 func (s *clickhouseUserAccessLogStore) GetTopActiveUsers(ctx context.Context, startTime time.Time, limit int) ([]analyticsmodel.TopUser, error) {
-	if limit < 1 {
-		limit = 10
-	}
+	limit = limitOr(limit, defaultTopN)
 	conn, err := chConn()
 	if err != nil {
 		return nil, err
