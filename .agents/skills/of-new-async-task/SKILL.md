@@ -1,5 +1,5 @@
 ---
-name: "new-async-task"
+name: "of-new-async-task"
 description: "Wavelet 项目专用：新增或修改 Asynq 异步任务、后台任务、定时任务、任务元数据、TaskHandler、TaskParam、PayloadValidator、AppendLog、任务重试、任务执行记录或 Admin 任务 API 时必须使用。"
 ---
 
@@ -103,7 +103,7 @@ description: "Wavelet 项目专用：新增或修改 Asynq 异步任务、后台
 - 默认定时任务必须通过 Goose SQL 迁移写入 `schedules`。
 - PostgreSQL 和 SQLite 迁移必须同时提供。
 - 初始化 SQL 必须幂等。
-- 涉及迁移时使用 `database-migration` skill。
+- 涉及迁移时使用 `of-database-migration` skill。
 
 ## Admin API
 
