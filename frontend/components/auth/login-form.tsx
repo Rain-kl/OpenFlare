@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'next/navigation';
 import { EyeIcon, EyeOffIcon } from 'lucide-react';
@@ -16,28 +16,16 @@ import { Spinner } from '@/components/ui/spinner';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { CapWidget } from '@/components/auth/cap-widget';
 import { AuthHeading } from '@/components/auth/auth-shell';
+import {
+  parseConfigBool,
+  persistRedirectTarget,
+  useCapChallenge,
+  useCooldown,
+} from '@/components/auth/auth-form-utils';
 import { OTPForm } from './otp-form';
+import { usePublicConfig } from '@/hooks/use-public-config';
 import { AuthService } from '@/lib/services/auth';
-import { ConfigService } from '@/lib/services/config';
 import type { LoginRequest } from '@/lib/services/auth/types';
-import { safeRedirectTarget } from '@/lib/utils';
-
-function persistRedirectTarget(
-  searchParams: ReturnType<typeof useSearchParams>,
-) {
-  const callbackUrl = searchParams.get('callbackUrl');
-  if (callbackUrl && typeof window !== 'undefined') {
-    sessionStorage.setItem(
-      'redirect_after_login',
-      safeRedirectTarget(callbackUrl),
-    );
-  }
-}
-
-function configBool(value: string | undefined, fallback: boolean) {
-  if (value === undefined) return fallback;
-  return value === 'true';
-}
 
 export function LoginForm({
   onOTPStateChange,
@@ -52,7 +40,7 @@ export function LoginForm({
   const [showPassword, setShowPassword] = useState(false);
   const [code, setCode] = useState('');
   const [showLoginCodeInput, setShowLoginCodeInput] = useState(false);
-  const [loginCooldown, setLoginCooldown] = useState(0);
+  const [loginCooldown, setLoginCooldown] = useCooldown(0);
   const [errorMessage, setErrorMessage] = useState('');
   const [loginCodeTip, setLoginCodeTip] = useState<ReactNode>(null);
 
@@ -60,49 +48,30 @@ export function LoginForm({
     onOTPStateChange?.(showLoginCodeInput);
   }, [showLoginCodeInput, onOTPStateChange]);
 
-  useEffect(() => {
-    if (loginCooldown > 0) {
-      const timer = setTimeout(() => setLoginCooldown(loginCooldown - 1), 1000);
-      return () => clearTimeout(timer);
-    }
-  }, [loginCooldown]);
+  const {
+    capReady,
+    capError,
+    capResetKey,
+    handleCapToken,
+    handleCapError,
+    consumeCapHeaders,
+    resetCap,
+  } = useCapChallenge();
 
-  // Cap token management — ref to hold latest token without triggering re-render
-  const capTokenRef = useRef<string | null>(null);
-  const [capReady, setCapReady] = useState(false);
-  const [capError, setCapError] = useState(false);
-  const [capResetKey, setCapResetKey] = useState(0);
-
-  const publicConfigQuery = useQuery({
-    queryKey: ['public-config'],
-    queryFn: () => ConfigService.getPublicConfig(),
-  });
+  const { config: publicConfig, loading: publicConfigLoading } =
+    usePublicConfig();
 
   const authSourcesQuery = useQuery({
     queryKey: ['auth-sources'],
     queryFn: () => AuthService.getAuthSources(),
   });
 
-  const capEnabled = configBool(
-    publicConfigQuery.data?.cap_login_enabled,
-    false,
-  );
-  const capAutoSolve = configBool(publicConfigQuery.data?.cap_auto_solve, true);
+  const capEnabled = parseConfigBool(publicConfig?.cap_login_enabled, false);
+  const capAutoSolve = parseConfigBool(publicConfig?.cap_auto_solve, true);
 
   const loginMutation = useMutation({
-    mutationFn: (req: LoginRequest) => {
-      const headers: Record<string, string> = {};
-      if (capEnabled && capTokenRef.current) {
-        headers['X-Cap-Token'] = capTokenRef.current;
-        // Consume the token — next login attempt will need a new one
-        capTokenRef.current = null;
-        setCapReady(false);
-      }
-      return AuthService.login(
-        req,
-        Object.keys(headers).length ? headers : undefined,
-      );
-    },
+    mutationFn: (req: LoginRequest) =>
+      AuthService.login(req, consumeCapHeaders(capEnabled)),
     onSuccess: (user) => {
       setUser(user);
       toast.success(t('success'));
@@ -115,11 +84,7 @@ export function LoginForm({
         setShowLoginCodeInput(true);
         setLoginCooldown(60);
         toast.success(t('codeSent'));
-        if (capEnabled) {
-          capTokenRef.current = null;
-          setCapReady(false);
-          setCapResetKey((key) => key + 1);
-        }
+        resetCap(capEnabled);
         return;
       }
 
@@ -129,20 +94,12 @@ export function LoginForm({
         setShowLoginCodeInput(true);
         setLoginCooldown(0);
         toast.warning(tip);
-        if (capEnabled) {
-          capTokenRef.current = null;
-          setCapReady(false);
-          setCapResetKey((key) => key + 1);
-        }
+        resetCap(capEnabled);
         return;
       }
 
       setErrorMessage(errorMsg || t('failed'));
-      if (capEnabled) {
-        capTokenRef.current = null;
-        setCapReady(false);
-        setCapResetKey((key) => key + 1);
-      }
+      resetCap(capEnabled);
     },
   });
 
@@ -177,7 +134,7 @@ export function LoginForm({
   const handleOAuthLogin = async (sourceName: string) => {
     try {
       setErrorMessage('');
-      persistRedirectTarget(searchParams);
+      persistRedirectTarget(searchParams.get('callbackUrl'));
       const { authorize_url } = await AuthService.getAuthorizeUrl(sourceName);
       window.location.href = authorize_url;
     } catch (error) {
@@ -185,28 +142,16 @@ export function LoginForm({
     }
   };
 
-  const handleCapToken = (token: string) => {
-    capTokenRef.current = token;
-    setCapReady(true);
-    setCapError(false);
-  };
-
-  const handleCapError = () => {
-    capTokenRef.current = null;
-    setCapReady(false);
-    setCapError(true);
-  };
-
   const registrationEnabled =
-    configBool(publicConfigQuery.data?.registration_enabled, false) &&
-    configBool(publicConfigQuery.data?.password_register_enabled, false);
+    parseConfigBool(publicConfig?.registration_enabled, false) &&
+    parseConfigBool(publicConfig?.password_register_enabled, false);
 
-  const passwordLoginEnabled = configBool(
-    publicConfigQuery.data?.password_login_enabled,
+  const passwordLoginEnabled = parseConfigBool(
+    publicConfig?.password_login_enabled,
     true,
   );
-  const oidcLoginEnabled = configBool(
-    publicConfigQuery.data?.oidc_login_enabled,
+  const oidcLoginEnabled = parseConfigBool(
+    publicConfig?.oidc_login_enabled,
     true,
   );
   const authSources = oidcLoginEnabled ? (authSourcesQuery.data ?? []) : [];
@@ -216,7 +161,7 @@ export function LoginForm({
     loginMutation.isPending ||
     (capEnabled && capAutoSolve && !capReady && !capError);
 
-  if (publicConfigQuery.isPending) {
+  if (publicConfigLoading) {
     return (
       <div className='flex items-center justify-center py-24'>
         <Spinner />
@@ -241,7 +186,7 @@ export function LoginForm({
   return (
     <div className='flex flex-col gap-6 [@media(max-height:700px)]:gap-4'>
       <AuthHeading
-        siteName={publicConfigQuery.data?.site_name}
+        siteName={publicConfig?.site_name}
         title={t('title')}
         description={t('description')}
       />

@@ -11,7 +11,7 @@ import { Check } from 'lucide-react';
 
 import { AuthService } from '@/lib/services/auth';
 import { useAuth } from '@/components/providers/auth-provider';
-import { safeRedirectTarget } from '@/lib/utils';
+import { consumeRedirectTarget } from '@/components/auth/auth-form-utils';
 import { useTranslations } from 'next-intl';
 
 /**
@@ -42,32 +42,24 @@ export function LoginPage() {
   const [loginSuccess, setLoginSuccess] = useState(false);
   const redirectedRef = useRef(false);
   const callbackProcessedRef = useRef(false);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const resolveRedirectTarget = useCallback(() => {
-    const callbackUrl = searchParams.get('callbackUrl');
-    const storedRedirect = sessionStorage.getItem('redirect_after_login');
-    const target = callbackUrl || storedRedirect || '/';
-
-    if (storedRedirect) {
-      sessionStorage.removeItem('redirect_after_login');
-    }
-
-    return safeRedirectTarget(target);
-  }, [searchParams]);
-
-  const resolveRedirectTargetRef = useRef(resolveRedirectTarget);
   useEffect(() => {
-    resolveRedirectTargetRef.current = resolveRedirectTarget;
-  }, [resolveRedirectTarget]);
+    return () => {
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+      }
+    };
+  }, []);
 
   const redirectAfterLogin = useCallback(() => {
-    const target = resolveRedirectTargetRef.current();
+    const target = consumeRedirectTarget(searchParams.get('callbackUrl'));
     if (target.startsWith('/oauth/automation/authorize?')) {
       window.location.replace(target);
     } else {
       router.replace(target);
     }
-  }, [router]);
+  }, [router, searchParams]);
 
   /* 登录页兜底：已登录用户直接跳转 */
   useEffect(() => {
@@ -111,7 +103,7 @@ export function LoginPage() {
             result.status === 'bound' ? t('bindSuccess') : t('success'),
           );
 
-          setTimeout(() => {
+          redirectTimerRef.current = setTimeout(() => {
             if (!redirectedRef.current) {
               redirectedRef.current = true;
               redirectAfterLogin();

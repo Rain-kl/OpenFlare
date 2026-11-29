@@ -1,11 +1,19 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MotionConfig } from 'motion/react';
 import { NextIntlClientProvider } from 'next-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { AutomationConsentPage } from '@/components/auth/automation-consent-page';
-import messages from '@/messages/fragments/automation.zh-CN.json';
+import automationMessages from '@/messages/fragments/automation.zh-CN.json';
+
+const messages = {
+  ...automationMessages,
+  runtime: {
+    ui_loadingLabel: '加载中',
+  },
+};
 
 vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(),
@@ -31,11 +39,13 @@ function renderConsent(scopes: string[]) {
   );
 
   render(
-    <NextIntlClientProvider locale='zh-CN' timeZone='UTC' messages={messages}>
-      <QueryClientProvider client={new QueryClient()}>
-        <AutomationConsentPage />
-      </QueryClientProvider>
-    </NextIntlClientProvider>,
+    <MotionConfig reducedMotion='always'>
+      <NextIntlClientProvider locale='zh-CN' timeZone='UTC' messages={messages}>
+        <QueryClientProvider client={new QueryClient()}>
+          <AutomationConsentPage />
+        </QueryClientProvider>
+      </NextIntlClientProvider>
+    </MotionConfig>,
   );
 }
 

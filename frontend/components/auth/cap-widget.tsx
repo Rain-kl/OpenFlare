@@ -39,7 +39,15 @@ export function CapWidget({
   const [status, setStatus] = useState<CapStatus>('idle');
   const [errorMsg, setErrorMsg] = useState('');
   const solving = useRef(false);
+  const mountedRef = useRef(true);
   const t = useTranslations('auth.capWidget');
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const solve = async () => {
     if (solving.current) return;
@@ -48,9 +56,11 @@ export function CapWidget({
     setErrorMsg('');
     try {
       const token = await getCapToken(scope);
+      if (!mountedRef.current) return;
       setStatus('solved');
       onToken(token);
     } catch (err) {
+      if (!mountedRef.current) return;
       const error = err instanceof Error ? err : new Error(String(err));
       setStatus('error');
       setErrorMsg(error.message);
@@ -69,7 +79,7 @@ export function CapWidget({
   }, []);
 
   return (
-    <div className='flex items-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-sm'>
+    <div className='flex items-center gap-2 rounded-lg border border-dashed border-border/60 bg-muted/30 px-3 py-2 text-sm'>
       {/* idle + autoStart=false: 手动触发按钮 */}
       {status === 'idle' && !autoStart && (
         <button
@@ -103,11 +113,9 @@ export function CapWidget({
 
       {status === 'solved' && (
         <>
-          <CheckCircle2 className='size-4 shrink-0 text-green-500' />
-          <span className='text-green-600 dark:text-green-400'>
-            {t('verificationPassed')}
-          </span>
-          <ShieldCheck className='ml-auto size-4 shrink-0 text-green-500' />
+          <CheckCircle2 className='size-4 shrink-0 text-success' />
+          <span className='text-success'>{t('verificationPassed')}</span>
+          <ShieldCheck className='ml-auto size-4 shrink-0 text-success' />
         </>
       )}
 
