@@ -4,18 +4,11 @@
 package push
 
 import (
-	"encoding/json"
-	"errors"
 	"net/http"
-	"strconv"
-	"strings"
 
-	pkgpush "github.com/Rain-kl/Wavelet/pkg/push"
-	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
-
-	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/gin-gonic/gin"
 )
 
 // ListChannelDefinitions 获取各种消息通道的表单配置定义列表
@@ -37,25 +30,15 @@ func ListChannelDefinitions(c *gin.Context) {
 // @Produce json
 // @Security SessionCookie
 // @Success 200 {object} response.Any{data=[]model.PushChannel} "消息通道列表"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/admin/push/channels [get]
 func ListChannels(c *gin.Context) {
 	channels, err := listPushChannels(c.Request.Context())
 	if err != nil {
-		response.AbortInternal(c, err.Error())
+		abortPushError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(channels))
-}
-
-// CreateChannelRequest 创建通道参数
-type CreateChannelRequest struct {
-	Name        string `json:"name" binding:"required"`
-	Description string `json:"description"`
-	Type        string `json:"type" binding:"required"`
-	Token       string `json:"token"`
-	URL         string `json:"url"`
-	Other       string `json:"other"`
-	Enabled     bool   `json:"enabled"`
 }
 
 // CreateChannel 创建消息通道
@@ -65,32 +48,23 @@ type CreateChannelRequest struct {
 // @Accept json
 // @Produce json
 // @Security SessionCookie
-// @Param request body CreateChannelRequest true "创建参数"
+// @Param request body push.CreateChannelRequest true "创建参数"
 // @Success 200 {object} response.Any{data=model.PushChannel} "创建成功"
+// @Failure 400 {object} response.Any "参数错误"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/admin/push/channels [post]
 func CreateChannel(c *gin.Context) {
 	var req CreateChannelRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+	if !httpx.BindJSON(c, &req) {
 		return
 	}
 
 	channel, err := createPushChannel(c.Request.Context(), req)
 	if err != nil {
-		response.AbortBadRequest(c, err.Error())
+		abortPushError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(channel))
-}
-
-// UpdateChannelRequest 修改通道参数
-type UpdateChannelRequest struct {
-	Description string `json:"description"`
-	Type        string `json:"type" binding:"required"`
-	Token       string `json:"token"`
-	URL         string `json:"url"`
-	Other       string `json:"other"`
-	Enabled     bool   `json:"enabled"`
 }
 
 // UpdateChannel 更新消息通道
@@ -101,29 +75,26 @@ type UpdateChannelRequest struct {
 // @Produce json
 // @Security SessionCookie
 // @Param id path uint64 true "通道ID"
-// @Param request body UpdateChannelRequest true "更新参数"
+// @Param request body push.UpdateChannelRequest true "更新参数"
 // @Success 200 {object} response.Any{data=model.PushChannel} "更新成功"
+// @Failure 400 {object} response.Any "参数错误"
+// @Failure 404 {object} response.Any "通道不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/admin/push/channels/{id} [put]
 func UpdateChannel(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		response.AbortBadRequest(c, "invalid channel id")
+	id, ok := httpx.PositiveUint64Param(c, "id", errInvalidChannelID)
+	if !ok {
 		return
 	}
 
 	var req UpdateChannelRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+	if !httpx.BindJSON(c, &req) {
 		return
 	}
 
 	channel, err := updatePushChannel(c.Request.Context(), id, req)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.AbortNotFound(c, "channel not found")
-			return
-		}
-		response.AbortInternal(c, err.Error())
+		abortPushError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(channel))
@@ -137,33 +108,21 @@ func UpdateChannel(c *gin.Context) {
 // @Security SessionCookie
 // @Param id path uint64 true "通道ID"
 // @Success 200 {object} response.Any "删除成功"
+// @Failure 400 {object} response.Any "参数错误"
+// @Failure 404 {object} response.Any "通道不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/admin/push/channels/{id} [delete]
 func DeleteChannel(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		response.AbortBadRequest(c, "invalid channel id")
+	id, ok := httpx.PositiveUint64Param(c, "id", errInvalidChannelID)
+	if !ok {
 		return
 	}
 
 	if err := deletePushChannel(c.Request.Context(), id); err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.AbortNotFound(c, "channel not found")
-			return
-		}
-		response.AbortInternal(c, err.Error())
+		abortPushError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, response.OKNil())
-}
-
-// TestChannelRequest 测试通道连通性参数
-type TestChannelRequest struct {
-	Name   string `json:"name"`
-	Type   string `json:"type"`
-	Token  string `json:"token"`
-	URL    string `json:"url"`
-	Other  string `json:"other"`
-	Target string `json:"target"`
 }
 
 // TestChannel 测试通道连通性
@@ -173,106 +132,20 @@ type TestChannelRequest struct {
 // @Accept json
 // @Produce json
 // @Security SessionCookie
-// @Param request body TestChannelRequest true "测试参数"
+// @Param request body push.TestChannelRequest true "测试参数"
 // @Success 200 {object} response.Any "测试触发成功"
+// @Failure 400 {object} response.Any "参数错误"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/admin/push/channels/test [post]
 func TestChannel(c *gin.Context) {
 	var req TestChannelRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+	if !httpx.BindJSON(c, &req) {
 		return
 	}
 
-	ctx := c.Request.Context()
-	url, token, other, channelType, err := loadChannelForTest(ctx, req)
-	if err != nil {
-		response.AbortBadRequest(c, err.Error())
-		return
-	}
-
-	if channelType == channelEmail {
-		url, token, other = resolveSMTPConfig(ctx, url, token, other)
-	}
-
-	tempChannel := model.PushChannel{
-		Name:    "test_temp",
-		URL:     url,
-		Token:   token,
-		Other:   other,
-		Type:    channelType,
-		Enabled: true,
-	}
-	if err := tempChannel.Validate(); err != nil {
-		response.AbortBadRequest(c, err.Error())
-		return
-	}
-	url = tempChannel.URL
-
-	var config pkgpush.Config
-	var renderedJSON string
-	switch channelType {
-	case channelLark:
-		config = pkgpush.Config{Channel: channelLark, URL: url, Secret: token}
-		renderedJSON = other
-	case channelEmail:
-		config = pkgpush.Config{Channel: channelEmail, URL: url, Key: token, Secret: other}
-	case channelTelegram:
-		config = pkgpush.Config{Channel: channelTelegram, URL: url, Secret: token, Key: other}
-	default:
-		config = pkgpush.Config{Channel: channelCustom, URL: url}
-		customPushReq := CustomPushRequest{
-			Title:       "Channel test notification",
-			Content:     "This is a system notification channel connectivity test.",
-			Description: "System channel test",
-			URL:         "https://example.com",
-			To:          req.Target,
-		}
-		renderedJSON = renderCustomPayload(other, customPushReq)
-	}
-
-	payload := SendPayload{
-		EventKey: "test_channel",
-		Config:   config,
-		Target:   req.Target,
-		Body: NotificationMessage{
-			Title:   "Channel test notification",
-			Content: "This is a system notification channel connectivity test.",
-			Level:   defaultLevelInfo,
-		},
-		Template: renderedJSON,
-	}
-	if err := enqueuePushTask(ctx, payload); err != nil {
-		response.AbortInternal(c, err.Error())
+	if err := testPushChannel(c.Request.Context(), req); err != nil {
+		abortPushError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, response.OKNil())
-}
-
-// CustomPushRequest 外部公开推送请求参数
-type CustomPushRequest struct {
-	Title       string `json:"title" form:"title"`
-	Description string `json:"description" form:"description"`
-	Content     string `json:"content" form:"content"`
-	URL         string `json:"url" form:"url"`
-	To          string `json:"to" form:"to"`
-	Token       string `json:"token" form:"token"`
-}
-
-func escapeJSONString(s string) string {
-	b, _ := json.Marshal(s)
-	const minJSONLen = 2
-	if len(b) >= minJSONLen {
-		return string(b[1 : len(b)-1])
-	}
-	return s
-}
-
-func renderCustomPayload(template string, req CustomPushRequest) string {
-	result := template
-	result = strings.ReplaceAll(result, "$title", escapeJSONString(req.Title))
-	result = strings.ReplaceAll(result, "$description", escapeJSONString(req.Description))
-	result = strings.ReplaceAll(result, "$content", escapeJSONString(req.Content))
-	result = strings.ReplaceAll(result, "$url", escapeJSONString(req.URL))
-	result = strings.ReplaceAll(result, "$to", escapeJSONString(req.To))
-	return result
 }

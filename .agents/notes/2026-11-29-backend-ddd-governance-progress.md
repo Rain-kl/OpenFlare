@@ -461,6 +461,49 @@
 
 涉及路径：`internal/apps/admin/push`、`internal/apps/admin/push/custom_events`
 
+### 发现的问题
+
+1. **`channels.go` 与 `routers.go` 职责越界且缺少统一错误边界**：
+   - `channels.go` 同时承担 HTTP Handler、Swagger 注释、DTO 定义、`pkgpush.Config` 组装、`renderCustomPayload`/`escapeJSONString` 模板渲染与入队逻辑。
+   - `routers.go` 内直接包含 `TestPush` 业务编排（`GetPusher`、`ValidateConfig`、SMTP 兜底、`Pusher.Send`）、`SyncEvents`/`findBuiltInEvent` 与分页查询解析；所有 Handler 直接将 `err.Error()` 原文传入 `AbortInternal`/`AbortBadRequest` 且缺少 `pkg/logger` 错误日志记录与统一的 `errs.go` 映射。
+   - `UpdateChannel`/`DeleteChannel`/`UpdateEvent`/`DeleteEvent`/`ToggleEvent` 使用原始 `strconv.ParseUint` 未校验 `id == 0`。
+
+2. **通道载荷组装与 SMTP 兜底逻辑多处重复**：
+   - `channels.go` 的 `TestChannel` 与 `events.go` 的 `enqueueSingleCustomPushChannelTask` 完整重复了按 `channelLark`、`channelEmail`、`channelTelegram`、`default(custom)` 构建 `pkgpush.Config`、渲染模板及组装 `SendPayload` 的逻辑。
+   - `logics.go` 中 `applySMTPFallbackToPushConfig` 与 `resolveSMTPConfig` 各自独立实现 `SMTPHost:SMTPPort`（默认 `587`）、用户名/密码兜底逻辑；`events.go` 中的 `enqueuePushTask` 硬编码 `"send_notification"` 字符串而非复用 `TaskTypeSendNotification` 常量，且 `buildMessage` 的第二返回值未被任何调用方消费。
+
+3. **违背 `init()` 禁用规范与并发注册幂等缺失**：
+   - `channels_definition.go` 使用包级 `init()` 向可变全局 map 注册固定内置通道定义。
+   - `push_test.go` 违反 `AGENTS.md`（测试不得依赖 `init()` 注册推送事件），在包级 `init()` 中注入硬编码中文 `adminLoginEvent` 污染 `BuiltInEvents`。
+   - `RegisterBuiltInEvent` 直接 `append` 而未按 `Key` 去重与加锁，重复注册会产生重复内置事件记录。
+
+4. **异步测试依赖脆弱 `time.Sleep` 与不安全断言**：
+   - `push_test.go`（多处 `time.Sleep(50ms)`）与 `custom_events/admin_login_test.go`（`time.Sleep(100ms)`）依赖固定休眠等待异步触发结束，且存在忽略 `json.Unmarshal` 错误、直接强制类型断言 `float64` ID 的隐患。
+
+### 修复与治理措施
+
+1. **彻底拆分 Handler 与 Logic 层及统一错误边界**：
+   - 新增 `errs.go`（`apiError`、`mapNotFoundOrInternal`、`abortPushError`），将全部通道/事件查询、校验、`TestPush`、`TestChannel` 编排与历史分页从 `channels.go` 与 `routers.go` 迁至 `logics.go`。
+   - Handler 层复用 `httpx.BindJSON` 与 `httpx.PositiveUint64Param` 拦截 `id <= 0` 与非法参数，消除 `//nolint:unused` 哑响应类型与底层 DB/IO 错误原文透传，并补充完整 Swagger 状态注解。
+
+2. **消除通道组装与 SMTP 兜底重复**：
+   - 提炼共享辅助函数 `buildChannelSendPayload`，统一 `events.go`（`enqueueSingleCustomPushChannelTask`）与 `logics.go`（`testPushChannel`）的通道载荷构建与自定义 Webhook 渲染逻辑，并用 `strings.NewReplacer` 优化 `renderCustomPayload`。
+   - 合并 `applySMTPFallbackToPushConfig` 与 `resolveSMTPConfig` 为单一的 `resolveSMTPFields`，补充非 `ErrRecordNotFound` 配置读错日志警告；在 `enqueuePushTask` 改用常量 `TaskTypeSendNotification` 并精简 `buildMessage` 未使用返回值。
+
+3. **消除 `init()` 注册副作用并保障注册并发幂等**：
+   - 移除 `channels_definition.go` 中的 `func init()`，改为声明式初始化默认通道映射；移除 `push_test.go` 中的 `func init()`，在 `setupPushTest` 中显式保存/恢复 `BuiltInEvents` 并测试态注册。
+   - 为 `BuiltInEvents` 增加互斥锁保护与 `RegisterBuiltInEvent` 按 `meta.Key` 幂等覆盖更新能力。
+
+4. **消除异步测试休眠并补齐边界用例**：
+   - 为 `EventTrigger` 增加 `sync.WaitGroup` 与 `DefaultTrigger.Wait()`，将 `push_test.go` 与 `custom_events/admin_login_test.go` 中的全部固定 `time.Sleep` 替换为确定性同步等待。
+   - 修复 `push_test.go` 中的 `float64` 强制类型断言与被吞 JSON 错误，并补充 ID=0、404 资源不存在、非法模板 JSON 等边界验证测试。
+
+### 验证结果
+
+- `go test -count=1 -race ./internal/apps/admin/push/... ./internal/platform/bootstrap/...` 全部通过。
+- `golangci-lint run ./internal/apps/admin/push/...` 0 issues。
+- `make swagger`（同步更新 `api/swagger`）、`go build -o /dev/null ./cmd/server` 与 `tools/lint/update_go_license.sh --check` 通过。
+
 ## M13 文件上传与资源统计 (`upload-and-assets`)
 
 涉及路径：`internal/apps/upload`、`internal/apps/upload/uploads`

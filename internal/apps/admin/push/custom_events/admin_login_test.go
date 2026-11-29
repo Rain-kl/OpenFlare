@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/admin/push"
 	"github.com/Rain-kl/Wavelet/internal/infra/task"
@@ -94,7 +93,7 @@ func enableAdminLoginEvent(t *testing.T, dbConn *gorm.DB, channelName string, ta
 
 func waitForAsyncTrigger(t *testing.T) {
 	t.Helper()
-	time.Sleep(100 * time.Millisecond)
+	push.DefaultTrigger.Wait()
 }
 
 func countPushTasks(t *testing.T, dbConn *gorm.DB) int64 {

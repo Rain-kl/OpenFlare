@@ -10206,6 +10206,10 @@ paths:
                     $ref: '#/definitions/model.PushChannel'
                   type: array
               type: object
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
       - SessionCookie: []
       summary: 获取所有消息通道
@@ -10234,6 +10238,14 @@ paths:
                 data:
                   $ref: '#/definitions/model.PushChannel'
               type: object
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
       - SessionCookie: []
       summary: 创建消息通道
@@ -10254,6 +10266,18 @@ paths:
       responses:
         "200":
           description: 删除成功
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: 通道不存在
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
@@ -10290,6 +10314,18 @@ paths:
                 data:
                   $ref: '#/definitions/model.PushChannel'
               type: object
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: 通道不存在
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
       - SessionCookie: []
       summary: 更新消息通道
@@ -10336,6 +10372,14 @@ paths:
           description: 测试触发成功
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
       - SessionCookie: []
       summary: 测试通道连通性
@@ -10358,6 +10402,10 @@ paths:
                     $ref: '#/definitions/model.PushEvent'
                   type: array
               type: object
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
       - SessionCookie: []
       summary: 获取所有通知事件
@@ -10386,6 +10434,14 @@ paths:
                 data:
                   $ref: '#/definitions/model.PushEvent'
               type: object
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
       - SessionCookie: []
       summary: 创建通知事件
@@ -10412,6 +10468,18 @@ paths:
                 data:
                   type: string
               type: object
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: 事件不存在
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
       - SessionCookie: []
       summary: 删除通知事件配置
@@ -10445,6 +10513,18 @@ paths:
                 data:
                   type: string
               type: object
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: 事件不存在
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
       - SessionCookie: []
       summary: 更新通知事件
@@ -10471,6 +10551,18 @@ paths:
                 data:
                   type: string
               type: object
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: 事件不存在
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
       - SessionCookie: []
       summary: 快捷切换通知事件启用状态
@@ -10530,6 +10622,10 @@ paths:
                 data:
                   $ref: '#/definitions/apps_admin_push.pushHistoriesResponse'
               type: object
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
       - SessionCookie: []
       summary: 分页获取通知推送历史
@@ -10559,6 +10655,10 @@ paths:
                 data:
                   type: string
               type: object
+        "400":
+          description: 参数或通道发送错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
       - SessionCookie: []
       summary: 测试推送通道发送

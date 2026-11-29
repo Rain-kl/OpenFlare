@@ -5,40 +5,12 @@
 package push
 
 import (
-	"context"
-	"errors"
-	"fmt"
 	"net/http"
-	"slices"
-	"strconv"
 
-	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/repository"
-	"github.com/Rain-kl/Wavelet/pkg/push"
-	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
-
+	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/gin-gonic/gin"
 )
-
-// UpdateEventRequest 更新事件请求参数
-type UpdateEventRequest struct {
-	Channels []string `json:"channels"`
-	Targets  []string `json:"targets"`
-	Template string   `json:"template" binding:"required"`
-	Enabled  bool     `json:"enabled"`
-}
-
-// TestPushRequest 测试推送通道请求参数
-type TestPushRequest struct {
-	Config push.Config `json:"config" binding:"required"`
-	Target string      `json:"target"`
-}
-
-// SyncEvents automatically registers/updates built-in events in the database.
-func SyncEvents(ctx context.Context) error {
-	return syncBuiltInEvents(ctx)
-}
 
 // ListEvents 获取通知事件列表
 // @Summary 获取所有通知事件
@@ -47,37 +19,15 @@ func SyncEvents(ctx context.Context) error {
 // @Produce json
 // @Security SessionCookie
 // @Success 200 {object} response.Any{data=[]model.PushEvent} "通知事件列表"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/admin/push/events [get]
 func ListEvents(c *gin.Context) {
-	ctx := c.Request.Context()
-	events, err := listPushEvents(ctx)
+	events, err := listLocalizedPushEvents(c.Request.Context(), response.Locale(c))
 	if err != nil {
-		response.AbortInternal(c, err.Error())
+		abortPushError(c, err)
 		return
 	}
-	for index := range events {
-		events[index] = localizePushEvent(response.Locale(c), events[index])
-	}
 	c.JSON(http.StatusOK, response.OK(events))
-}
-
-// CreateEventRequest 创建事件请求参数
-type CreateEventRequest struct {
-	EventKey string   `json:"event_key"`
-	TaskType string   `json:"task_type"` // 关联的异步任务类型
-	Channels []string `json:"channels"`
-	Targets  []string `json:"targets"`
-	Template string   `json:"template"`
-	Enabled  bool     `json:"enabled"`
-}
-
-func findBuiltInEvent(key string) (EventMetadata, bool) {
-	for _, meta := range BuiltInEvents {
-		if meta.Key == key {
-			return meta, true
-		}
-	}
-	return EventMetadata{}, false
 }
 
 // ListBuiltInEvents 获取内置通知事件列表
@@ -89,11 +39,7 @@ func findBuiltInEvent(key string) (EventMetadata, bool) {
 // @Success 200 {object} response.Any{data=[]EventMetadata} "内置通知事件列表"
 // @Router /api/v1/admin/push/events/builtin [get]
 func ListBuiltInEvents(c *gin.Context) {
-	metas := slices.Clone(BuiltInEvents)
-	for index := range metas {
-		metas[index] = localizeEventMetadata(response.Locale(c), metas[index])
-	}
-	c.JSON(http.StatusOK, response.OK(metas))
+	c.JSON(http.StatusOK, response.OK(listLocalizedBuiltInEvents(response.Locale(c))))
 }
 
 // CreateEvent 创建通知事件
@@ -103,19 +49,20 @@ func ListBuiltInEvents(c *gin.Context) {
 // @Accept json
 // @Produce json
 // @Security SessionCookie
-// @Param request body CreateEventRequest true "创建参数"
+// @Param request body push.CreateEventRequest true "创建参数"
 // @Success 200 {object} response.Any{data=model.PushEvent} "创建成功"
+// @Failure 400 {object} response.Any "参数错误"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/admin/push/events [post]
 func CreateEvent(c *gin.Context) {
 	var req CreateEventRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+	if !httpx.BindJSON(c, &req) {
 		return
 	}
 
 	event, err := createPushEvent(c.Request.Context(), req)
 	if err != nil {
-		response.AbortBadRequest(c, err.Error())
+		abortPushError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(localizePushEvent(response.Locale(c), event)))
@@ -129,20 +76,18 @@ func CreateEvent(c *gin.Context) {
 // @Security SessionCookie
 // @Param id path int true "事件 ID"
 // @Success 200 {object} response.Any{data=string} "删除成功"
+// @Failure 400 {object} response.Any "参数错误"
+// @Failure 404 {object} response.Any "事件不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/admin/push/events/{id} [delete]
 func DeleteEvent(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		response.AbortBadRequest(c, "invalid event id")
+	id, ok := httpx.PositiveUint64Param(c, "id", errInvalidEventID)
+	if !ok {
 		return
 	}
 
 	if err := deletePushEvent(c.Request.Context(), id); err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.AbortNotFound(c, "notification event not found")
-			return
-		}
-		response.AbortInternal(c, err.Error())
+		abortPushError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, response.OKNil())
@@ -158,26 +103,23 @@ func DeleteEvent(c *gin.Context) {
 // @Param id path int true "事件 ID"
 // @Param request body push.UpdateEventRequest true "更新参数"
 // @Success 200 {object} response.Any{data=string} "修改成功"
+// @Failure 400 {object} response.Any "参数错误"
+// @Failure 404 {object} response.Any "事件不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/admin/push/events/{id} [put]
 func UpdateEvent(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		response.AbortBadRequest(c, "invalid event id")
+	id, ok := httpx.PositiveUint64Param(c, "id", errInvalidEventID)
+	if !ok {
 		return
 	}
 
 	var req UpdateEventRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+	if !httpx.BindJSON(c, &req) {
 		return
 	}
 
 	if err := updatePushEvent(c.Request.Context(), id, req); err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.AbortNotFound(c, "notification event not found")
-			return
-		}
-		response.AbortBadRequest(c, err.Error())
+		abortPushError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, response.OKNil())
@@ -191,32 +133,22 @@ func UpdateEvent(c *gin.Context) {
 // @Security SessionCookie
 // @Param id path int true "事件 ID"
 // @Success 200 {object} response.Any{data=string} "切换成功"
+// @Failure 400 {object} response.Any "参数错误"
+// @Failure 404 {object} response.Any "事件不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/admin/push/events/{id}/toggle [post]
 func ToggleEvent(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		response.AbortBadRequest(c, "invalid event id")
+	id, ok := httpx.PositiveUint64Param(c, "id", errInvalidEventID)
+	if !ok {
 		return
 	}
 
 	enabled, err := togglePushEvent(c.Request.Context(), id)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.AbortNotFound(c, "notification event not found")
-			return
-		}
-		response.AbortBadRequest(c, err.Error())
+		abortPushError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(enabled))
-}
-
-// pushHistoriesResponse 推送历史分页响应
-//
-//nolint:unused
-type pushHistoriesResponse struct {
-	Total   int64               `json:"total"`
-	Results []model.PushHistory `json:"results"`
 }
 
 // ListHistories 分页获取通知推送历史
@@ -229,33 +161,23 @@ type pushHistoriesResponse struct {
 // @Param page_size query int false "分页大小"
 // @Param event_key query string false "过滤事件名称"
 // @Param status query string false "过滤发送状态"
-// @Success 200 {object} response.Any{data=pushHistoriesResponse} "推送历史列表"
+// @Success 200 {object} response.Any{data=push.pushHistoriesResponse} "推送历史列表"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/admin/push/histories [get]
 func ListHistories(c *gin.Context) {
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
-	if page < 1 {
-		page = 1
-	}
-	if pageSize < 1 {
-		pageSize = 20
-	}
-
-	total, results, err := listPushHistories(c.Request.Context(), repository.PushHistoryListFilter{
-		EventKey: c.Query("event_key"),
-		Status:   c.Query("status"),
-		Page:     page,
-		PageSize: pageSize,
-	})
+	resp, err := listPushHistories(
+		c.Request.Context(),
+		c.Query("event_key"),
+		c.Query("status"),
+		c.DefaultQuery("page", "1"),
+		c.DefaultQuery("page_size", "20"),
+	)
 	if err != nil {
-		response.AbortInternal(c, err.Error())
+		abortPushError(c, err)
 		return
 	}
 
-	c.JSON(http.StatusOK, response.OK(map[string]any{
-		"total":   total,
-		"results": results,
-	}))
+	c.JSON(http.StatusOK, response.OK(resp))
 }
 
 // TestPush 测试推送通道发送
@@ -267,33 +189,16 @@ func ListHistories(c *gin.Context) {
 // @Security SessionCookie
 // @Param request body push.TestPushRequest true "测试请求体"
 // @Success 200 {object} response.Any{data=string} "测试成功"
+// @Failure 400 {object} response.Any "参数或通道发送错误"
 // @Router /api/v1/admin/push/test [post]
 func TestPush(c *gin.Context) {
 	var req TestPushRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+	if !httpx.BindJSON(c, &req) {
 		return
 	}
 
-	pusher, err := push.GetPusher(req.Config.Channel)
-	if err != nil {
-		response.AbortBadRequest(c, err.Error())
-		return
-	}
-	if err := pusher.ValidateConfig(req.Config); err != nil {
-		response.AbortBadRequest(c, fmt.Sprintf("validation failed: %v", err))
-		return
-	}
-
-	applySMTPFallbackToPushConfig(c.Request.Context(), &req.Config)
-
-	testBody := map[string]any{
-		keyTitle:   "Notification channel test",
-		keyContent: "Receiving this message confirms that the notification channel connectivity test succeeded.",
-		keyLevel:   defaultLevelInfo,
-	}
-	if _, err := pusher.Send(c.Request.Context(), req.Config, req.Target, testBody, "", nil); err != nil {
-		response.AbortBadRequest(c, err.Error())
+	if err := testPush(c.Request.Context(), req); err != nil {
+		abortPushError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, response.OKNil())

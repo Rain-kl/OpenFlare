@@ -7,14 +7,22 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 
 	"github.com/Rain-kl/Wavelet/internal/infra/task"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 	pkgpush "github.com/Rain-kl/Wavelet/pkg/push"
 	"gorm.io/gorm"
+)
+
+const (
+	defaultPage     = 1
+	defaultPageSize = 20
+	defaultSMTPPort = "587"
 )
 
 type smtpConfig struct {
@@ -24,25 +32,142 @@ type smtpConfig struct {
 	Password string
 }
 
+// CreateEventRequest 创建事件请求参数
+type CreateEventRequest struct {
+	EventKey string   `json:"event_key"`
+	TaskType string   `json:"task_type"` // 关联的异步任务类型
+	Channels []string `json:"channels"`
+	Targets  []string `json:"targets"`
+	Template string   `json:"template"`
+	Enabled  bool     `json:"enabled"`
+}
+
+// UpdateEventRequest 更新事件请求参数
+type UpdateEventRequest struct {
+	Channels []string `json:"channels"`
+	Targets  []string `json:"targets"`
+	Template string   `json:"template" binding:"required"`
+	Enabled  bool     `json:"enabled"`
+}
+
+// TestPushRequest 测试推送通道请求参数
+type TestPushRequest struct {
+	Config pkgpush.Config `json:"config" binding:"required"`
+	Target string         `json:"target"`
+}
+
+// pushHistoriesResponse 推送历史分页响应
+type pushHistoriesResponse struct {
+	Total   int64               `json:"total"`
+	Results []model.PushHistory `json:"results"`
+}
+
+// CreateChannelRequest 创建通道参数
+type CreateChannelRequest struct {
+	Name        string `json:"name" binding:"required"`
+	Description string `json:"description"`
+	Type        string `json:"type" binding:"required"`
+	Token       string `json:"token"`
+	URL         string `json:"url"`
+	Other       string `json:"other"`
+	Enabled     bool   `json:"enabled"`
+}
+
+// UpdateChannelRequest 修改通道参数
+type UpdateChannelRequest struct {
+	Description string `json:"description"`
+	Type        string `json:"type" binding:"required"`
+	Token       string `json:"token"`
+	URL         string `json:"url"`
+	Other       string `json:"other"`
+	Enabled     bool   `json:"enabled"`
+}
+
+// TestChannelRequest 测试通道连通性参数
+type TestChannelRequest struct {
+	Name   string `json:"name"`
+	Type   string `json:"type"`
+	Token  string `json:"token"`
+	URL    string `json:"url"`
+	Other  string `json:"other"`
+	Target string `json:"target"`
+}
+
+// CustomPushRequest 外部公开推送请求参数
+type CustomPushRequest struct {
+	Title       string `json:"title" form:"title"`
+	Description string `json:"description" form:"description"`
+	Content     string `json:"content" form:"content"`
+	URL         string `json:"url" form:"url"`
+	To          string `json:"to" form:"to"`
+	Token       string `json:"token" form:"token"`
+}
+
 // This persisted recipient alias predates localization. Display translations
 // must never expand the set of reserved routing identifiers.
 const legacySystemTarget = "\u7cfb\u7edf"
 
+// SyncEvents automatically registers/updates built-in events in the database.
+func SyncEvents(ctx context.Context) error {
+	return syncBuiltInEvents(ctx)
+}
+
+func readOptionalSystemConfig(ctx context.Context, key string) string {
+	sc, err := repository.GetSystemConfigByKey(ctx, key)
+	if err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			logger.WarnF(ctx, "[Push] failed to read system config %s: %v", key, err)
+		}
+		return ""
+	}
+	return sc.Value
+}
+
 func loadSMTPConfig(ctx context.Context) smtpConfig {
-	host, _ := repository.GetSystemConfigByKey(ctx, model.ConfigKeySMTPHost)
-	port, _ := repository.GetSystemConfigByKey(ctx, model.ConfigKeySMTPPort)
-	user, _ := repository.GetSystemConfigByKey(ctx, model.ConfigKeySMTPUsername)
-	pass, _ := repository.GetSystemConfigByKey(ctx, model.ConfigKeySMTPPassword)
 	return smtpConfig{
-		Host:     host.Value,
-		Port:     port.Value,
-		Username: user.Value,
-		Password: pass.Value,
+		Host:     readOptionalSystemConfig(ctx, model.ConfigKeySMTPHost),
+		Port:     readOptionalSystemConfig(ctx, model.ConfigKeySMTPPort),
+		Username: readOptionalSystemConfig(ctx, model.ConfigKeySMTPUsername),
+		Password: readOptionalSystemConfig(ctx, model.ConfigKeySMTPPassword),
 	}
 }
 
+func resolveSMTPFields(ctx context.Context, url, token, other string) (string, string, string) {
+	if url != "" && token != "" {
+		return url, token, other
+	}
+	smtp := loadSMTPConfig(ctx)
+	if smtp.Host == "" || smtp.Username == "" {
+		return url, token, other
+	}
+	port := smtp.Port
+	if port == "" {
+		port = defaultSMTPPort
+	}
+	if url == "" {
+		url = smtp.Host + ":" + port
+	}
+	if token == "" {
+		token = smtp.Username
+	}
+	if other == "" {
+		other = smtp.Password
+	}
+	return url, token, other
+}
+
+func applySMTPFallbackToPushConfig(ctx context.Context, cfg *pkgpush.Config) {
+	if cfg.Channel != channelEmail || (cfg.URL != "" && cfg.Key != "") {
+		return
+	}
+	url, key, secret := resolveSMTPFields(ctx, cfg.URL, cfg.Key, cfg.Secret)
+	cfg.URL = url
+	cfg.Key = key
+	cfg.Secret = secret
+}
+
 func syncBuiltInEvents(ctx context.Context) error {
-	for _, meta := range BuiltInEvents {
+	for _, meta := range snapshotBuiltInEvents() {
 		_, err := repository.GetPushEventByKey(ctx, meta.Key)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			var defaultTemplateStr string
@@ -67,8 +192,23 @@ func syncBuiltInEvents(ctx context.Context) error {
 	return nil
 }
 
-func listPushEvents(ctx context.Context) ([]model.PushEvent, error) {
-	return repository.ListPushEvents(ctx)
+func listLocalizedPushEvents(ctx context.Context, locale string) ([]model.PushEvent, error) {
+	events, err := repository.ListPushEvents(ctx)
+	if err != nil {
+		return nil, newInternalError(errListEventsFailed, err)
+	}
+	for index := range events {
+		events[index] = localizePushEvent(locale, events[index])
+	}
+	return events, nil
+}
+
+func listLocalizedBuiltInEvents(locale string) []EventMetadata {
+	metas := snapshotBuiltInEvents()
+	for index := range metas {
+		metas[index] = localizeEventMetadata(locale, metas[index])
+	}
+	return metas
 }
 
 func createPushEvent(ctx context.Context, req CreateEventRequest) (model.PushEvent, error) {
@@ -79,10 +219,10 @@ func createPushEvent(ctx context.Context, req CreateEventRequest) (model.PushEve
 
 	count, err := repository.CountPushEventsByKey(ctx, eventKey)
 	if err != nil {
-		return model.PushEvent{}, err
+		return model.PushEvent{}, newInternalError(errCreateEventFailed, err)
 	}
 	if count > 0 {
-		return model.PushEvent{}, errors.New("this notification event is already configured")
+		return model.PushEvent{}, newBadRequestError(errDuplicateEvent)
 	}
 
 	templateStr := strings.TrimSpace(req.Template)
@@ -91,7 +231,7 @@ func createPushEvent(ctx context.Context, req CreateEventRequest) (model.PushEve
 	} else {
 		var tempMap map[string]any
 		if err := json.Unmarshal([]byte(templateStr), &tempMap); err != nil {
-			return model.PushEvent{}, errors.New("custom template is not a valid JSON format")
+			return model.PushEvent{}, newBadRequestError(errInvalidEventTemplate)
 		}
 	}
 
@@ -114,10 +254,10 @@ func createPushEvent(ctx context.Context, req CreateEventRequest) (model.PushEve
 		Enabled:  req.Enabled,
 	}
 	if err := event.Validate(); err != nil {
-		return model.PushEvent{}, err
+		return model.PushEvent{}, newBadRequestError(err.Error())
 	}
 	if err := repository.CreatePushEvent(ctx, &event); err != nil {
-		return model.PushEvent{}, err
+		return model.PushEvent{}, newInternalError(errCreateEventFailed, err)
 	}
 	return event, nil
 }
@@ -125,15 +265,18 @@ func createPushEvent(ctx context.Context, req CreateEventRequest) (model.PushEve
 func deletePushEvent(ctx context.Context, id uint64) error {
 	event, err := repository.GetPushEventByID(ctx, id)
 	if err != nil {
-		return err
+		return mapNotFoundOrInternal(err, errEventNotFound, errDeleteEventFailed)
 	}
-	return repository.DeletePushEvent(ctx, &event)
+	if err := repository.DeletePushEvent(ctx, &event); err != nil {
+		return newInternalError(errDeleteEventFailed, err)
+	}
+	return nil
 }
 
 func updatePushEvent(ctx context.Context, id uint64, req UpdateEventRequest) error {
 	event, err := repository.GetPushEventByID(ctx, id)
 	if err != nil {
-		return err
+		return mapNotFoundOrInternal(err, errEventNotFound, errLoadPushEventFailed)
 	}
 
 	event.Channels = req.Channels
@@ -141,59 +284,92 @@ func updatePushEvent(ctx context.Context, id uint64, req UpdateEventRequest) err
 	event.Template = req.Template
 	event.Enabled = req.Enabled
 	if err := event.Validate(); err != nil {
-		return err
+		return newBadRequestError(err.Error())
 	}
-	return repository.SavePushEvent(ctx, &event)
+	if err := repository.SavePushEvent(ctx, &event); err != nil {
+		return newInternalError(errUpdateEventFailed, err)
+	}
+	return nil
 }
 
 func togglePushEvent(ctx context.Context, id uint64) (bool, error) {
 	event, err := repository.GetPushEventByID(ctx, id)
 	if err != nil {
-		return false, err
+		return false, mapNotFoundOrInternal(err, errEventNotFound, errLoadPushEventFailed)
 	}
 
 	enabled := !event.Enabled
 	if enabled && len(event.Channels) == 0 {
-		return false, errors.New("cannot enable event without any push channels configured")
+		return false, newBadRequestError(errEnableWithoutChannels)
 	}
 	if err := repository.UpdatePushEventEnabled(ctx, &event, enabled); err != nil {
-		return false, err
+		return false, newInternalError(errToggleEventFailed, err)
 	}
 	return enabled, nil
 }
 
-func listPushHistories(ctx context.Context, filter repository.PushHistoryListFilter) (int64, []model.PushHistory, error) {
-	return repository.ListPushHistories(ctx, filter)
+func listPushHistories(ctx context.Context, eventKey, status, pageRaw, pageSizeRaw string) (pushHistoriesResponse, error) {
+	page, _ := strconv.Atoi(pageRaw)
+	if page < 1 {
+		page = defaultPage
+	}
+	pageSize, _ := strconv.Atoi(pageSizeRaw)
+	if pageSize < 1 {
+		pageSize = defaultPageSize
+	}
+
+	total, results, err := repository.ListPushHistories(ctx, repository.PushHistoryListFilter{
+		EventKey: eventKey,
+		Status:   status,
+		Page:     page,
+		PageSize: pageSize,
+	})
+	if err != nil {
+		return pushHistoriesResponse{}, newInternalError(errListHistoriesFailed, err)
+	}
+	return pushHistoriesResponse{
+		Total:   total,
+		Results: results,
+	}, nil
 }
 
-func applySMTPFallbackToPushConfig(ctx context.Context, cfg *pkgpush.Config) {
-	if cfg.Channel != channelEmail || (cfg.URL != "" && cfg.Key != "") {
-		return
+func testPush(ctx context.Context, req TestPushRequest) error {
+	pusher, err := pkgpush.GetPusher(req.Config.Channel)
+	if err != nil {
+		return newBadRequestError(err.Error())
 	}
-	smtp := loadSMTPConfig(ctx)
-	if smtp.Host == "" || smtp.Username == "" {
-		return
+	if err := pusher.ValidateConfig(req.Config); err != nil {
+		return newBadRequestError(fmt.Sprintf("validation failed: %v", err))
 	}
-	port := smtp.Port
-	if port == "" {
-		port = "587"
+
+	applySMTPFallbackToPushConfig(ctx, &req.Config)
+
+	testBody := map[string]any{
+		keyTitle:   "Notification channel test",
+		keyContent: "Receiving this message confirms that the notification channel connectivity test succeeded.",
+		keyLevel:   defaultLevelInfo,
 	}
-	cfg.URL = smtp.Host + ":" + port
-	cfg.Key = smtp.Username
-	cfg.Secret = smtp.Password
+	if _, err := pusher.Send(ctx, req.Config, req.Target, testBody, "", nil); err != nil {
+		return newBadRequestError(err.Error())
+	}
+	return nil
 }
 
 func listPushChannels(ctx context.Context) ([]model.PushChannel, error) {
-	return repository.ListPushChannels(ctx)
+	channels, err := repository.ListPushChannels(ctx)
+	if err != nil {
+		return nil, newInternalError(errListChannelsFailed, err)
+	}
+	return channels, nil
 }
 
 func createPushChannel(ctx context.Context, req CreateChannelRequest) (model.PushChannel, error) {
 	count, err := repository.CountPushChannelsByName(ctx, req.Name)
 	if err != nil {
-		return model.PushChannel{}, err
+		return model.PushChannel{}, newInternalError(errCreateChannelFailed, err)
 	}
 	if count > 0 {
-		return model.PushChannel{}, errors.New("channel name already exists")
+		return model.PushChannel{}, newBadRequestError(errDuplicateChannel)
 	}
 
 	channel := model.PushChannel{
@@ -206,10 +382,10 @@ func createPushChannel(ctx context.Context, req CreateChannelRequest) (model.Pus
 		Enabled:     req.Enabled,
 	}
 	if err := channel.Validate(); err != nil {
-		return model.PushChannel{}, err
+		return model.PushChannel{}, newBadRequestError(err.Error())
 	}
 	if err := repository.CreatePushChannel(ctx, &channel); err != nil {
-		return model.PushChannel{}, err
+		return model.PushChannel{}, newInternalError(errCreateChannelFailed, err)
 	}
 	return channel, nil
 }
@@ -217,7 +393,7 @@ func createPushChannel(ctx context.Context, req CreateChannelRequest) (model.Pus
 func updatePushChannel(ctx context.Context, id uint64, req UpdateChannelRequest) (model.PushChannel, error) {
 	channel, err := repository.GetPushChannelByID(ctx, id)
 	if err != nil {
-		return model.PushChannel{}, err
+		return model.PushChannel{}, mapNotFoundOrInternal(err, errChannelNotFound, errUpdateChannelFailed)
 	}
 
 	channel.Description = req.Description
@@ -227,10 +403,10 @@ func updatePushChannel(ctx context.Context, id uint64, req UpdateChannelRequest)
 	channel.Other = req.Other
 	channel.Enabled = req.Enabled
 	if err := channel.Validate(); err != nil {
-		return model.PushChannel{}, err
+		return model.PushChannel{}, newBadRequestError(err.Error())
 	}
 	if err := repository.SavePushChannel(ctx, &channel); err != nil {
-		return model.PushChannel{}, err
+		return model.PushChannel{}, newInternalError(errUpdateChannelFailed, err)
 	}
 	return channel, nil
 }
@@ -238,20 +414,114 @@ func updatePushChannel(ctx context.Context, id uint64, req UpdateChannelRequest)
 func deletePushChannel(ctx context.Context, id uint64) error {
 	channel, err := repository.GetPushChannelByID(ctx, id)
 	if err != nil {
-		return err
+		return mapNotFoundOrInternal(err, errChannelNotFound, errDeleteChannelFailed)
 	}
-	return repository.DeletePushChannel(ctx, &channel)
+	if err := repository.DeletePushChannel(ctx, &channel); err != nil {
+		return newInternalError(errDeleteChannelFailed, err)
+	}
+	return nil
 }
 
-func loadChannelForTest(ctx context.Context, req TestChannelRequest) (string, string, string, string, error) {
+func loadChannelForTest(ctx context.Context, req TestChannelRequest) (model.PushChannel, error) {
+	var channel model.PushChannel
 	if req.Name != "" {
-		channel, err := repository.GetPushChannelByName(ctx, req.Name)
+		loaded, err := repository.GetPushChannelByName(ctx, req.Name)
 		if err != nil {
-			return "", "", "", "", errors.New("channel not found")
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return model.PushChannel{}, newBadRequestError(errChannelNotFound)
+			}
+			return model.PushChannel{}, newInternalError(errListChannelsFailed, err)
 		}
-		return channel.URL, channel.Token, channel.Other, channel.Type, nil
+		channel = *loaded
+	} else {
+		channel = model.PushChannel{
+			Name:    "test_temp",
+			URL:     req.URL,
+			Token:   req.Token,
+			Other:   req.Other,
+			Type:    req.Type,
+			Enabled: true,
+		}
 	}
-	return req.URL, req.Token, req.Other, req.Type, nil
+
+	if channel.Type == channelEmail {
+		channel.URL, channel.Token, channel.Other = resolveSMTPFields(ctx, channel.URL, channel.Token, channel.Other)
+	}
+	if err := channel.Validate(); err != nil {
+		return model.PushChannel{}, newBadRequestError(err.Error())
+	}
+	return channel, nil
+}
+
+func testPushChannel(ctx context.Context, req TestChannelRequest) error {
+	channel, err := loadChannelForTest(ctx, req)
+	if err != nil {
+		return err
+	}
+
+	msg := NotificationMessage{
+		Title:   "Channel test notification",
+		Content: "This is a system notification channel connectivity test.",
+		Level:   defaultLevelInfo,
+	}
+	payload := buildChannelSendPayload(ctx, "test_channel", &channel, req.Target, msg, "System channel test", "https://example.com")
+	if err := enqueuePushTask(ctx, payload); err != nil {
+		return newInternalError(errEnqueuePushFailed, err)
+	}
+	return nil
+}
+
+func buildChannelSendPayload(ctx context.Context, eventKey string, channel *model.PushChannel, target string, msg NotificationMessage, description, customURL string) SendPayload {
+	var cfg pkgpush.Config
+	var renderedTemplate string
+
+	switch channel.Type {
+	case channelLark:
+		cfg = pkgpush.Config{Channel: channelLark, URL: channel.URL, Secret: channel.Token}
+		renderedTemplate = channel.Other
+	case channelEmail:
+		url, token, other := resolveSMTPFields(ctx, channel.URL, channel.Token, channel.Other)
+		cfg = pkgpush.Config{Channel: channelEmail, URL: url, Key: token, Secret: other}
+	case channelTelegram:
+		cfg = pkgpush.Config{Channel: channelTelegram, URL: channel.URL, Secret: channel.Token, Key: channel.Other}
+	default:
+		cfg = pkgpush.Config{Channel: channelCustom, URL: channel.URL}
+		renderedTemplate = renderCustomPayload(channel.Other, CustomPushRequest{
+			Title:       msg.Title,
+			Content:     msg.Content,
+			Description: description,
+			URL:         customURL,
+			To:          target,
+		})
+	}
+
+	return SendPayload{
+		EventKey: eventKey,
+		Config:   cfg,
+		Target:   target,
+		Body:     msg,
+		Template: renderedTemplate,
+	}
+}
+
+func escapeJSONString(s string) string {
+	b, err := json.Marshal(s)
+	const minJSONLen = 2
+	if err == nil && len(b) >= minJSONLen {
+		return string(b[1 : len(b)-1])
+	}
+	return s
+}
+
+func renderCustomPayload(template string, req CustomPushRequest) string {
+	replacer := strings.NewReplacer(
+		"$title", escapeJSONString(req.Title),
+		"$description", escapeJSONString(req.Description),
+		"$content", escapeJSONString(req.Content),
+		"$url", escapeJSONString(req.URL),
+		"$to", escapeJSONString(req.To),
+	)
+	return replacer.Replace(template)
 }
 
 func listActivePushEventsByTaskType(ctx context.Context, taskType string) ([]model.PushEvent, error) {
@@ -315,7 +585,7 @@ func recordPushHistory(ctx context.Context, req SendPayload, status, errMsg stri
 	return repository.CreatePushHistory(ctx, &history)
 }
 
-func resolveTargetUser(ctx context.Context, resolved string, _ string) (model.User, bool) {
+func resolveTargetUser(ctx context.Context, resolved, _ string) (model.User, bool) {
 	found := false
 	var user model.User
 
@@ -334,7 +604,7 @@ func resolveTargetUser(ctx context.Context, resolved string, _ string) (model.Us
 	return user, found
 }
 
-func resolveSystemTarget(ctx context.Context, resolved string, channel string) (string, bool) {
+func resolveSystemTarget(ctx context.Context, resolved, channel string) (string, bool) {
 	if resolved != legacySystemTarget && resolved != "system" && resolved != "0" {
 		return "", false
 	}
@@ -351,30 +621,6 @@ func resolveSystemTarget(ctx context.Context, resolved string, channel string) (
 	return resolved, true
 }
 
-func resolveSMTPConfig(ctx context.Context, url, token, other string) (string, string, string) {
-	if url != "" && token != "" {
-		return url, token, other
-	}
-	smtp := loadSMTPConfig(ctx)
-	if smtp.Host == "" || smtp.Username == "" {
-		return url, token, other
-	}
-	port := smtp.Port
-	if port == "" {
-		port = "587"
-	}
-	if url == "" {
-		url = smtp.Host + ":" + port
-	}
-	if token == "" {
-		token = smtp.Username
-	}
-	if other == "" {
-		other = smtp.Password
-	}
-	return url, token, other
-}
-
 func getSystemUser(ctx context.Context) *model.User {
 	user := repository.GetSystemUser(ctx)
 	return &user
@@ -384,7 +630,7 @@ func getEventInfo(req CreateEventRequest) (string, string, []byte, error) {
 	if req.TaskType != "" {
 		meta := task.GetTaskMetaByAsynqTask(req.TaskType)
 		if meta == nil {
-			return "", "", nil, errors.New("unsupported task type")
+			return "", "", nil, newBadRequestError(errUnsupportedTaskType)
 		}
 		eventKey := "task_completed:" + req.TaskType
 		eventName := "Task completed: " + meta.Name
@@ -395,23 +641,23 @@ func getEventInfo(req CreateEventRequest) (string, string, []byte, error) {
 		}
 		defaultTemplateBytes, err := json.Marshal(defaultTemplate)
 		if err != nil {
-			return "", "", nil, err
+			return "", "", nil, newInternalError(errCreateEventFailed, err)
 		}
 		return eventKey, eventName, defaultTemplateBytes, nil
 	}
 
 	if req.EventKey == "" {
-		return "", "", nil, errors.New("either event_key or task_type must be provided")
+		return "", "", nil, newBadRequestError(errMissingEventTarget)
 	}
 
 	meta, found := findBuiltInEvent(req.EventKey)
 	if !found {
-		return "", "", nil, errors.New("unsupported built-in event key")
+		return "", "", nil, newBadRequestError(errUnsupportedEventKey)
 	}
 
 	defaultTemplateBytes, err := json.Marshal(meta.DefaultTemplate)
 	if err != nil {
-		return "", "", nil, err
+		return "", "", nil, newInternalError(errCreateEventFailed, err)
 	}
 	return req.EventKey, meta.Name, defaultTemplateBytes, nil
 }
