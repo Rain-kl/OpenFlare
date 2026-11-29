@@ -10,6 +10,8 @@ OFPC 作为 Edge 的不可变产物缓存，供 Pages 和函数产物复用。�
 
 节点可在额度内后台保留完整 `.ofpd`。完整副本按块读取，也可向近邻提供整包。接收方先决定准入，再从本区拉取。 [整包预热与区域扩散](./edge-artifact-cache-framework.md#整包预热与区域扩散)
 
+原型先对照现有 ZIP 和 eStargz 的随机读，再冻结 `.ofpd` 版本及 64 KiB 默认值。部署标识、授权、索引校验和应用块布局由 OpenFlare 维护，编解码复用上游库。 [归档与缓存库评审](./edge-implementation-review.md)
+
 | 候选逻辑块 | 1 GiB 缓存的槽位数 | 取舍 |
 | --- | ---: | --- |
 | 16 KiB | 65,536 | 小范围读取的放大较低，槽位、索引与独立压缩帧增加。适合用大量小文件的轨迹对照。 |
@@ -31,18 +33,18 @@ OFPD
 └─ 数据区          连续存放独立的 raw 或 Zstd frame
 ```
 
-- **路径索引。** 按规范化路径排序，显式记录目录、文件长度、媒体类型、稳定修改时间和内容摘要。常见部署可读取完整的小索引，过大时根据根索引读取相关页。请求通过索引执行现有入口文件、SPA fallback、条件请求和 `Range` 语义。
+- **路径索引。** 按规范化路径排序，显式记录目录、文件长度、媒体类型、稳定修改时间和内容摘要。索引根、每页字节和条目数，以及查找深度均设上限，过大时用分级目录读取相关页。先用上级摘要验证页，再解析映射和偏移，检查越界、溢出及重复路径。请求通过索引执行现有入口文件、SPA fallback、条件请求和 `Range` 语义。
 - **逻辑地址。** 文件内容占用一段逻辑字节流。小文件按路径组确定性打包，可共用一个块，尽量避免小文件跨块。大文件从块边界开始连续布局，尾部空闲可供小文件使用。除逻辑流的末块外，其余块解码后均为 64 KiB，未使用的字节填零。打包不跨部署，缓存复用依据实际块摘要和有效长度。稳定的排序可减少重新构建时的块变化。
-- **物理地址。** 块表列出每块在 `.ofpd` 中的真实偏移与存储长度，数据区不为压缩后的块补到 64 KiB。文本等可压缩块使用独立 Zstd 帧，压缩收益不足时使用 raw。每块解码不依赖前一块或外部字典。解析器校验格式、偏移和长度，并限制帧的窗口及解码输出。 [Zstandard 帧格式](https://www.rfc-editor.org/rfc/rfc8878.html#name-frames)
+- **物理地址。** 块表列出每块在 `.ofpd` 中的真实偏移与存储长度，数据区不为压缩后的块补到逻辑块长度。Go 复用 `klauspost/compress/zstd` 写单帧，Rust 复用 `zstd` 解码，压缩收益不足时使用 raw。解码只接受落在索引指定范围内的一个完整帧。分别限制帧窗口、输入字节、解码缓冲和元数据字节，结果还须精确匹配预期长度及摘要。即使做范围批量获取，也按帧消费、校验和释放缓冲。 [Go Zstd](https://pkg.go.dev/github.com/klauspost/compress/zstd) · [Rust Zstd 解码](https://docs.rs/zstd/latest/zstd/stream/read/struct.Decoder.html) · [Zstandard 帧格式](https://www.rfc-editor.org/rfc/rfc8878.html#name-frames)
 - **不可变发布。** 控制面将域名所在路由绑定到 `project_id`，再以发布序号切换到 `deployment_id`。受信任的发布描述固定包摘要、包长、块大小、根索引位置与摘要。Edge 验证这一描述并逐级验证索引页和数据块。回滚切换指针，读取中的请求继续使用已固定版本。历史上已经提供原始 ZIP 下载的部署保留对应记录，存量产物可在后台转换。
 
 例如，`/assets/app.js` 的逻辑起点为 `196608`。用户请求其文件内的 `[10000, 20000)` 时，绝对逻辑区间是 `[206608, 216608)`，全部落在从零开始的 **第 3 块**。Edge 从块表获取第 3 块在 `.ofpd` 内的物理区间，读取并校验后，向客户端返回块内的 `[10000, 20000)`。用户 HTTP Range 与内部部署文件的物理 Range 各自计算。 [HTTP Range](https://www.rfc-editor.org/rfc/rfc9110.html#name-range-requests)
 
 ### 主控的区间读取
 
-原包摄取、引用和清理沿用 `upload.Ingest` 和上传平台。新增 `.ofpd` 区间读取能力放在上传与存储层。当前 `Backend.Get` 和 `OpenStoredUpload` 对外只有流式 `Body`。本地存储可用 `ReadAt`，S3 兼容存储通过能力检查后用 Range GET。没有可靠区间读的后端，在授权资源源站准备一份 `.ofpd` 文件供随机读取。不能在每个缺页请求中完整下载后端对象。 [存储接口](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/internal/infra/objectstore/storage.go#L30) · [S3 GetObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html) · [Linux `pread`](https://www.man7.org/linux/man-pages/man2/pread.2.html)
+原包摄取、引用和清理沿用 `upload.Ingest` 和上传平台。新增 `.ofpd` 区间读取能力放在上传与存储层。当前 `Backend.Get` 和 `OpenStoredUpload` 对外只有流式 `Body`。本地存储用 `io.NewSectionReader` 限定 `ReadAt` 区间。S3 兼容存储使用现有 SDK 的 `GetObject` Range，经能力校验覆盖实际使用的直连或 CDN 路径。每次只发送一个连续 Range。没有可靠随机读的后端，在授权源站准备一份已验证本地 `.ofpd`，准备完成后才允许发布。 [存储接口](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/internal/infra/objectstore/storage.go#L30) · [Go SectionReader](https://pkg.go.dev/io#NewSectionReader) · [S3 GetObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)
 
-主控的权威端点为已授权的固定部署提供索引页和块区间。前台区间请求收到意外的 `200` 全文件时，终止本次读取并切换到支持随机读的源站。后台整包任务在预留空间后显式请求完整版本，同样可以按确切的编码字节范围续传。
+权威端点按固定部署提供索引页和块区间，并用整包 SHA-256 构造强 ETag。内部请求使用 `Range`、`If-Match` 及 `Accept-Encoding: identity`，接收端核对 `206`、准确的 `Content-Range`、预期总长和实际字节数。`200` 整包、`412`、`416` 或不匹配的范围会结束该次取件。关闭自动解压与重定向，以 `.ofpd` 的原始编码字节寻址。对象存储的 ETag 用于存储层条件读取，OpenFlare 的包身份使用上传后生成的 SHA-256。后台整包任务在预留空间后显式请求完整版本，续传也固定同一包身份和字节表示。 [HTTP 条件请求](https://www.rfc-editor.org/rfc/rfc9110.html#name-if-match) · [HTTP 范围请求](https://www.rfc-editor.org/rfc/rfc9110.html#name-range-requests)
 
 ## `.ofpc` 连续文件缓存
 
@@ -56,7 +58,7 @@ OFPD
 | 内存热块 | 只保留重复访问、已验证的热点完整块。小节点可从 `0` 或 `4 MiB` 起测，`4 MiB` 可容纳 64 个满块。内核文件页缓存与应用热块可能占用同一批内容，按实测的 cgroup 内存决定是否开启。 |
 | OFPC 磁盘块 | 沿用按字节计费的分段 LRU。缓存准入按整槽及相关开销计费，复访块进入保护区。先复用已分配槽，再扩段。 |
 
-缓存写入先预留槽位和实际物理容量。已有读者持有旧槽位代次的引用，待引用结束再复用。新块完整写入并校验后才发布索引，供本地读和同区节点取件。读盘验证摘要，旧代次、短读或校验失败即视为缺页。进程崩溃后允许损失未完成的缓存写入，重建或验证完成之前不对外报告该块可读。
+缓存写入先预留槽位及实际物理容量，每个缓存卷只有一个管理槽表和写入的所有者。已有读者持有旧槽位代次的引用，待引用结束再复用。新块完整写入并校验后才发布索引。复用标准 `FileExt` 做定点 I/O，读盘遇到短读或 SHA-256 不符即视为缺页。首版允许进程重启后 `.ofpc` 冷启动，槽表留在内存。完整 `.ofpd` 可在重启后复核并恢复，旧缓存文件仅由新所有者在确认旧读者退出后回收或复用。 [Rust FileExt](https://doc.rust-lang.org/std/os/unix/fs/trait.FileExt.html)
 
 置换释放逻辑槽位。磁盘进入保留区或管理员下调额度时，还要释放真实分配空间。首版关闭并删除可回收的冷段，等活跃读者结束后核对已释放字节。文件系统支持时可另评估回收空闲区间。段及元数据文件都计入配额。若没有可回收的槽位或物理空间，仍可用受限缓冲校验并流式返回。 [Linux `fallocate` 空洞回收](https://www.man7.org/linux/man-pages/man2/fallocate.2.html)
 
@@ -96,8 +98,8 @@ Pages 端点凭已验证的当前块接流量。函数调用端点凭**指定版
 
 ## 验证与迁移
 
-1. **先落地 OFPD 直通。** 在主控或授权源站转换 ZIP，验证按域名、路径和部署版本读取。对比静态路由、目录跳转、SPA、条件请求、跨块 Range 与回滚。小节点在 `0` 磁盘缓存下完成整站访问。旧节点继续通过旧协议服务，待升级后清理旧展开目录。
-2. **加入 OFPC 与热块。** 在真实访问轨迹对比 `16 / 64 / 256 KiB`，记录 OFPD 大小、索引体积、网络读放大、单块解码 CPU、内存峰值、盘占用和 p95/p99。至少比较小文件冷读、连续大文件和反复扫描三类负载。验证崩溃中断写入、旧代次、磁盘不足与物理段回收。
+1. **先验证格式和区间读。** 用现有 ZIP、eStargz 和 OFPD 原型对照，实测索引读放大、随机 Range 和 512 MiB 节点的内存。先在本地和实际 S3 兼容后端打通 `0` 缓存以及更新、回滚，再冻结格式。核对静态路由、目录跳转、SPA、条件请求和跨块 Range。旧节点继续通过旧协议服务，待升级后清理旧展开目录。
+2. **加入 OFPC 与热块。** 在真实访问轨迹对比 `16 / 64 / 256 KiB`，记录 OFPD 大小、索引体积、网络读放大、单块解码 CPU、内存峰值、盘占用和 p95/p99。至少比较小文件冷读、连续大文件和反复扫描三类负载。验证崩溃后冷启动、旧代次、磁盘不足与物理段回收。根据实测再决定是否持久化 OFPC 槽表。
 3. **验证区域复用。** 固定部署到 JP，首次从 US-A 冷读并确认只取所需索引和块。随后从尚未加载该部署索引的 US-B 请求相同资源，检查索引和数据都来自 US-A，JP 资源读取计数没有增加。再测试 US-A 淘汰、离线、冷启动并发和区域网络绕路。
 4. **接入运行时。** 分别验证同区复用 Wasm 产物和同区执行可用性，确保缓存命中不会被误认为函数已就绪。比较函数准备开销与 HTTP 调用延迟。
 
