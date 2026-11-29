@@ -162,3 +162,11 @@ func assignPolicy(ctx context.Context, id uint, nodeIDs []string) error {
 	websocket.NotifyAgentConfigChanged(ctx)
 	return nil
 }
+
+func deletePolicy(ctx context.Context, id uint) error {
+	if err := repository.DeletePerformancePolicy(ctx, id); err != nil {
+		return err
+	}
+	websocket.NotifyAgentConfigChanged(ctx)
+	return nil
+}

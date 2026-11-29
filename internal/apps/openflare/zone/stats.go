@@ -69,7 +69,7 @@ func parseStatsRange(raw string) (StatsRange, time.Duration, int, error) {
 	case StatsRange30d:
 		return StatsRange30d, daysPerMonth * hoursPerDay * time.Hour, bucketMinutes30d, nil
 	default:
-		return "", 0, 0, errors.New(errStatsRangeInvalid)
+		return "", 0, 0, badRequestErr(errStatsRangeInvalidErr)
 	}
 }
 

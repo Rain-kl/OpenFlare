@@ -3,6 +3,21 @@
 
 package repository
 
+import (
+	"errors"
+	"strings"
+
+	"gorm.io/gorm"
+)
+
+// IsUniqueConstraintError reports whether err reflects a database unique-constraint violation.
+func IsUniqueConstraintError(err error) bool {
+	if err == nil {
+		return false
+	}
+	return errors.Is(err, gorm.ErrDuplicatedKey) || strings.Contains(strings.ToLower(err.Error()), "unique")
+}
+
 // Persistence and repository-layer parameter messages live here (unexported).
 // Domain field validation used by model.Validate stays in internal/model/errs.go;
 // repository may call model.Validate and return those errors as-is.

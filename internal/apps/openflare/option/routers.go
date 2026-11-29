@@ -6,6 +6,7 @@ package option
 import (
 	"net/http"
 
+	"github.com/Rain-kl/Wavelet/internal/apps/openflare/uptimekuma"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
@@ -40,7 +41,7 @@ func GetStatusHandler(c *gin.Context) {
 // @Router /api/v1/d/option [get]
 func ListOptionsHandler(c *gin.Context) {
 	options, err := listOptions(c.Request.Context())
-	if httpx.AbortBadRequestOnError(c, err) {
+	if handleLogicError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(options))
@@ -65,7 +66,7 @@ func UpdateOptionHandler(c *gin.Context) {
 	if !httpx.BindJSON(c, &option) {
 		return
 	}
-	if httpx.AbortBadRequestOnError(c, updateOption(c.Request.Context(), option)) {
+	if handleLogicError(c, updateOption(c.Request.Context(), option)) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OKNil())
@@ -90,7 +91,7 @@ func UpdateOptionsBatchHandler(c *gin.Context) {
 	if !httpx.BindJSON(c, &payload) {
 		return
 	}
-	if httpx.AbortBadRequestOnError(c, updateOptionsBatch(c.Request.Context(), payload)) {
+	if handleLogicError(c, updateOptionsBatch(c.Request.Context(), payload)) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OKNil())
@@ -116,7 +117,7 @@ func LookupGeoIPHandler(c *gin.Context) {
 		return
 	}
 	view, err := lookupGeoIP(c.Request.Context(), request.Provider, request.IP)
-	if httpx.AbortBadRequestOnError(c, err) {
+	if handleLogicError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(view))
@@ -136,7 +137,7 @@ func LookupGeoIPHandler(c *gin.Context) {
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/uptimekuma/sync [post]
 func SyncUptimeKumaHandler(c *gin.Context) {
-	if httpx.AbortBadRequestOnError(c, syncUptimeKuma(c.Request.Context())) {
+	if handleLogicError(c, uptimekuma.SyncToUptimeKuma(c.Request.Context())) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK("Synchronization succeeded"))

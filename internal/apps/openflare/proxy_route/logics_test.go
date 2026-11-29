@@ -9,6 +9,7 @@ import (
 
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -107,7 +108,7 @@ func TestPagesRouteLocksAndRevalidatesTargetProject(t *testing.T) {
 	view, err := CreateProxyRoute(ctx, Input{
 		SiteName:       "pages",
 		ZoneDomainIDs:  []uint{domain.ID},
-		UpstreamType:   proxyRouteUpstreamTypePages,
+		UpstreamType:   edgeconfig.UpstreamTypePages,
 		PagesProjectID: &project.ID,
 		Enabled:        true,
 	})
@@ -116,7 +117,7 @@ func TestPagesRouteLocksAndRevalidatesTargetProject(t *testing.T) {
 	assert.Equal(t, project.ID, *view.PagesProjectID)
 
 	require.NoError(t, db.DB(ctx).Delete(&model.PagesProject{}, project.ID).Error)
-	route := &model.ProxyRoute{UpstreamType: proxyRouteUpstreamTypePages, PagesProjectID: &project.ID}
+	route := &model.ProxyRoute{UpstreamType: edgeconfig.UpstreamTypePages, PagesProjectID: &project.ID}
 	err = repository.WithProxyRouteTx(ctx, func(tx *gorm.DB) error {
 		return lockPagesProjectsForRouteMutation(tx, 0, route)
 	})

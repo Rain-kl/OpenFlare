@@ -5,29 +5,55 @@ package upload
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/Wavelet/internal/infra/objectstore"
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/internal/testhelper"
 )
 
-func TestLoadMigrationAccessStateCachesResult(t *testing.T) {
-	_, _, cleanup := testhelper.SetupTestEnvironment(t)
+func TestLoadMigrationAccessStateTracksActiveMigrationAndInvalidation(t *testing.T) {
+	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
 	defer cleanup()
 	ResetAccessCaches()
 
 	ctx := context.Background()
-	first := LoadMigrationAccessState(ctx)
-	second := LoadMigrationAccessState(ctx)
-
-	if first.ReadOnly != second.ReadOnly {
-		t.Fatalf("readOnly mismatch: first=%v second=%v", first.ReadOnly, second.ReadOnly)
+	initial := loadMigrationAccessState(ctx)
+	if initial.ReadOnly || initial.HasTarget {
+		t.Fatalf("expected non-readonly state without migration tasks, got %+v", initial)
 	}
-	if first.HasTarget != second.HasTarget {
-		t.Fatalf("hasTarget mismatch: first=%v second=%v", first.HasTarget, second.HasTarget)
+
+	targetCfg := objectstore.DefaultConfig()
+	payload, err := json.Marshal(struct {
+		Target objectstore.Config `json:"target"`
+	}{Target: targetCfg})
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+	if err := dbConn.Create(&model.TaskExecution{
+		TaskID:      "mig-1",
+		TaskType:    StorageMigrationTask,
+		TaskName:    "Migrate",
+		Status:      model.TaskExecutionStatusRunning,
+		Payload:     string(payload),
+		TriggeredBy: "admin",
+	}).Error; err != nil {
+		t.Fatalf("seed migration execution: %v", err)
+	}
+
+	// Still cached until reset.
+	if cached := loadMigrationAccessState(ctx); cached.ReadOnly {
+		t.Fatalf("expected cached non-readonly state before reset, got %+v", cached)
+	}
+
+	ResetAccessCaches()
+	active := loadMigrationAccessState(ctx)
+	if !active.ReadOnly || !active.HasTarget {
+		t.Fatalf("expected readonly=true and hasTarget=true after reset, got %+v", active)
 	}
 }
 
@@ -37,13 +63,13 @@ func TestIsFilePublicUsesCachedWhitelist(t *testing.T) {
 	ResetAccessCaches()
 
 	ctx := context.Background()
-	if !IsFilePublic(ctx, "avatar") {
+	if !isFilePublic(ctx, "avatar") {
 		t.Fatal("expected avatar to be public by default")
 	}
-	if IsFilePublic(ctx, "attachment") {
+	if isFilePublic(ctx, "attachment") {
 		t.Fatal("expected attachment to be private by default")
 	}
-	if !IsFilePublic(ctx, "AVATAR") {
+	if !isFilePublic(ctx, "AVATAR") {
 		t.Fatal("expected whitelist lookup to be case-insensitive")
 	}
 }
@@ -54,7 +80,7 @@ func TestResetAccessCachesRefreshesWhitelist(t *testing.T) {
 	ResetAccessCaches()
 
 	ctx := context.Background()
-	if !IsFilePublic(ctx, "avatar") {
+	if !isFilePublic(ctx, "avatar") {
 		t.Fatal("expected seeded avatar whitelist before reset")
 	}
 
@@ -72,10 +98,10 @@ func TestResetAccessCachesRefreshesWhitelist(t *testing.T) {
 	repository.ResetSystemConfigRAMCacheForTest()
 
 	ResetAccessCaches()
-	if !IsFilePublic(ctx, "attachment") {
+	if !isFilePublic(ctx, "attachment") {
 		t.Fatal("expected attachment to be public after whitelist refresh")
 	}
-	if IsFilePublic(ctx, "avatar") {
+	if isFilePublic(ctx, "avatar") {
 		t.Fatal("expected avatar to be private after whitelist refresh")
 	}
 }
@@ -88,12 +114,60 @@ func TestAccessCacheTTLExpires(t *testing.T) {
 	ctx := context.Background()
 	_ = loadFileAccessWhitelist(ctx)
 
-	fileAccessWhitelistMu.Lock()
-	fileAccessWhitelistCheckedAt = time.Now().Add(-time.Duration(AccessCacheTTL)*time.Second - time.Second)
-	fileAccessWhitelistMu.Unlock()
+	fileAccessWhitelistCache.mu.Lock()
+	fileAccessWhitelistCache.checkedAt = time.Now().Add(-accessCacheTTL - time.Second)
+	fileAccessWhitelistCache.mu.Unlock()
 
 	// Should still work after TTL by reloading from config.
-	if !IsFilePublic(ctx, "avatar") {
+	if !isFilePublic(ctx, "avatar") {
 		t.Fatal("expected whitelist reload after TTL expiration")
 	}
+}
+
+func TestAccessCacheLazyRedisAttachmentAndPubSubInvalidation(t *testing.T) {
+	StopAccessCacheListener()
+	defer StopAccessCacheListener()
+
+	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
+	defer cleanup()
+	ResetAccessCaches()
+
+	ctx := context.Background()
+	savedRedis := db.Redis
+	db.Redis = nil
+
+	// Calling before Redis is attached must not consume accessListenerOnce.
+	if !isFilePublic(ctx, "avatar") {
+		t.Fatal("expected avatar to be public without Redis")
+	}
+
+	db.Redis = savedRedis
+	// Now attach listener by loading again.
+	_ = loadFileAccessWhitelist(ctx)
+	time.Sleep(50 * time.Millisecond)
+
+	var sc model.SystemConfig
+	if err := dbConn.Where("key = ?", model.ConfigKeyFileAccessWhitelist).First(&sc).Error; err != nil {
+		t.Fatalf("load whitelist config: %v", err)
+	}
+	sc.Value = `["doc"]`
+	if err := dbConn.Save(&sc).Error; err != nil {
+		t.Fatalf("save whitelist config: %v", err)
+	}
+	if err := db.HSetJSON(ctx, repository.SystemConfigRedisHashKey, model.ConfigKeyFileAccessWhitelist, &sc); err != nil {
+		t.Fatalf("refresh whitelist redis cache: %v", err)
+	}
+	repository.ResetSystemConfigRAMCacheForTest()
+
+	// Publish invalidation via Redis and poll for local cache eviction.
+	PublishAccessCacheInvalidation(ctx)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if isFilePublic(ctx, "doc") && !isFilePublic(ctx, "avatar") {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("expected pub/sub invalidation to evict file access whitelist after lazy Redis attach")
 }

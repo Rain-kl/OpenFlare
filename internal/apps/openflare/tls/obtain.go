@@ -82,7 +82,7 @@ func obtainCertificate(ctx context.Context, cert *model.TLSCertificate) error {
 	task.AppendLog(ctx, "[Renewal] Requested domains: %v", domains)
 
 	task.AppendLog(ctx, "[Renewal] Requesting SSL certificate issuance through the ACME DNS-01 challenge; please wait...")
-	newAccountURL, newPrivateKeyPEM, result, err := acme.ObtainSSL(
+	newAccountURL, newPrivateKeyPEM, result, obtainErr := acme.ObtainSSL(
 		acmeAccount.Email,
 		acmePrivateKey,
 		acmeAccount.URL,
@@ -97,12 +97,12 @@ func obtainCertificate(ctx context.Context, cert *model.TLSCertificate) error {
 	)
 
 	task.AppendLog(ctx, "[Renewal] Saving ACME account changes...")
-	if err := persistAcmeAccountUpdates(ctx, cert, acmeAccount, newAccountURL, newPrivateKeyPEM, acmePrivateKey); err != nil {
-		return updateCertError(ctx, cert, err.Error())
+	if persistErr := persistAcmeAccountUpdates(ctx, cert, acmeAccount, newAccountURL, newPrivateKeyPEM, acmePrivateKey); persistErr != nil {
+		return updateCertError(ctx, cert, persistErr.Error())
 	}
 
-	if err != nil {
-		return updateCertError(ctx, cert, err.Error())
+	if obtainErr != nil {
+		return updateCertError(ctx, cert, obtainErr.Error())
 	}
 
 	task.AppendLog(ctx, "[Renewal] Certificate issued; securely storing certificate and private key in the database...")

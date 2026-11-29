@@ -37,16 +37,3 @@ type TLSCertificate struct {
 func (TLSCertificate) TableName() string {
 	return "of_tls_certificates"
 }
-
-// TLSProxyRouteRef 删除证书时检查代理规则引用的最小字段集。
-type TLSProxyRouteRef struct {
-	ID            uint   `gorm:"column:id;primaryKey"`
-	CertID        *uint  `gorm:"column:cert_id"`
-	CertIDs       string `gorm:"column:cert_ids"`
-	DomainCertIDs string `gorm:"column:domain_cert_ids"`
-}
-
-// TableName 表名。
-func (TLSProxyRouteRef) TableName() string {
-	return tableOfProxyRoutes
-}

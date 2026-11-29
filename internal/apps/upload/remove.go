@@ -14,23 +14,19 @@ import (
 
 // Remove soft-deletes an ordinary upload and decrements incremental stats once.
 func Remove(ctx context.Context, uploadID uint64) (model.Upload, error) {
-	upload, err := remove(ctx, 0, uploadID, false)
-	if err != nil {
-		return model.Upload{}, err
-	}
-	return upload, nil
+	return remove(ctx, 0, uploadID, false)
 }
 
 // RemoveOwned soft-deletes an ordinary upload owned by userID and decrements incremental stats once.
 func RemoveOwned(ctx context.Context, userID, uploadID uint64) (model.Upload, error) {
-	upload, err := remove(ctx, userID, uploadID, true)
-	if err != nil {
-		return model.Upload{}, err
-	}
-	return upload, nil
+	return remove(ctx, userID, uploadID, true)
 }
 
 func remove(ctx context.Context, userID, uploadID uint64, owned bool) (model.Upload, error) {
+	if readOnly(ctx) {
+		return model.Upload{}, ErrIngestStorageReadOnly
+	}
+
 	var upload model.Upload
 	// Multi-step: FOR UPDATE lock + ownership/type checks + soft-delete + stats delta.
 	if err := repository.RunInTransaction(ctx, func(tx *gorm.DB) error {
@@ -68,7 +64,7 @@ func RemoveLockedTx(tx *gorm.DB, upload *model.Upload) (bool, error) {
 	if rowsAffected == 0 {
 		return false, nil
 	}
-	if err := ApplyUploadStatsDeltaTx(tx, upload, -1); err != nil {
+	if err := applyUploadStatsDeltaTx(tx, upload, -1); err != nil {
 		return false, err
 	}
 	upload.Status = model.UploadStatusDeleted

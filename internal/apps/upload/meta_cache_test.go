@@ -17,7 +17,9 @@ import (
 
 func init() {
 	testhelper.RegisterCleanup(func() {
+		StopAccessCacheListener()
 		StopUploadMetaCacheListener()
+		ResetAccessCaches()
 		ResetUploadMetaCacheForTest()
 	})
 }

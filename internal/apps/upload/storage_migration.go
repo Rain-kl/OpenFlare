@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,17 +17,23 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
+	"gorm.io/gorm"
 
 	"github.com/Rain-kl/Wavelet/internal/infra/objectstore"
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/infra/task"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"github.com/Rain-kl/Wavelet/pkg/util"
 )
 
-// TaskTypeStorageMigration is the task metadata type for storage migration.
-const TaskTypeStorageMigration = "storage_migration"
+const (
+	// StorageMigrationTask is the Asynq task name for storage migration.
+	StorageMigrationTask = "storage:migrate"
+	// TaskTypeStorageMigration is the task metadata type for storage migration.
+	TaskTypeStorageMigration = "storage_migration"
+)
 
 // StorageMigrationMeta describes the manually dispatchable migration task.
 var StorageMigrationMeta = task.TaskMeta{
@@ -53,9 +60,14 @@ var StorageMigrationMeta = task.TaskMeta{
 // MigrationHandler copies stored objects and activates the target backend.
 type MigrationHandler struct{}
 
+var (
+	_ task.TaskHandler      = (*MigrationHandler)(nil)
+	_ task.PayloadValidator = (*MigrationHandler)(nil)
+)
+
 // ValidatePayload rejects duplicate active migrations through the task framework.
 func (h *MigrationHandler) ValidatePayload(payload []byte) ([]byte, error) {
-	normalized, _, err := NormalizeMigrationPayload(context.Background(), payload)
+	normalized, _, err := normalizeMigrationPayload(context.Background(), payload)
 	if err != nil {
 		return payload, err
 	}
@@ -71,54 +83,17 @@ func (h *MigrationHandler) ValidatePayload(payload []byte) ([]byte, error) {
 
 // Execute migrates all unique active-storage objects to the pending backend.
 func (h *MigrationHandler) Execute(ctx context.Context, payload []byte) (*task.TaskResult, error) {
-	if db.Redis != nil {
-		const (
-			cleanupTimeout  = 5 * time.Second
-			renewalInterval = 10 * time.Minute
-		)
-
-		lockKey := db.PrefixedKey("lock:storage:migrate")
-		ok, err := db.Redis.SetNX(ctx, lockKey, "locked", time.Hour).Result()
-		if err != nil {
-			return nil, fmt.Errorf("acquire migration lock: %w", err)
-		}
-		if !ok {
-			return nil, errors.New("another storage migration task is already running")
-		}
-
-		stopRenewal := make(chan struct{})
-		//nolint:contextcheck
-		defer func() {
-			close(stopRenewal)
-			cleanupCtx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
-			defer cancel()
-			_ = db.Redis.Del(cleanupCtx, lockKey)
-		}()
-
-		//nolint:contextcheck,gosec
-		util.Go(func() {
-			ticker := time.NewTicker(renewalInterval)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ticker.C:
-					renewCtx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
-					_ = db.Redis.Expire(renewCtx, lockKey, time.Hour).Err()
-					cancel()
-				case <-stopRenewal:
-					return
-				case <-ctx.Done():
-					return
-				}
-			}
-		})
+	releaseLock, err := acquireMigrationLock(ctx)
+	if err != nil {
+		return nil, err
 	}
+	defer releaseLock()
 
 	active, err := objectstore.LoadConfig(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("load active storage config: %w", err)
 	}
-	target, err := ParseMigrationTargetConfig(ctx, payload)
+	target, err := parseMigrationTargetConfig(ctx, payload)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +106,7 @@ func (h *MigrationHandler) Execute(ctx context.Context, payload []byte) (*task.T
 		return &task.TaskResult{Message: message}, nil
 	}
 
-	total, err := countStorageObjects(ctx)
+	total, err := repository.CountDistinctActiveFilePaths(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("count source objects: %w", err)
 	}
@@ -167,12 +142,114 @@ func (h *MigrationHandler) Execute(ctx context.Context, payload []byte) (*task.T
 	return &task.TaskResult{Message: message}, nil
 }
 
-func countStorageObjects(ctx context.Context) (int64, error) {
-	return repository.CountDistinctActiveFilePaths(ctx)
+func acquireMigrationLock(ctx context.Context) (func(), error) {
+	if db.Redis == nil {
+		return func() {}, nil
+	}
+	const (
+		cleanupTimeout  = 5 * time.Second
+		renewalInterval = 10 * time.Minute
+	)
+
+	lockKey := db.PrefixedKey("lock:storage:migrate")
+	ok, err := db.Redis.SetNX(ctx, lockKey, "locked", time.Hour).Result()
+	if err != nil {
+		return nil, fmt.Errorf("acquire migration lock: %w", err)
+	}
+	if !ok {
+		return nil, errors.New("another storage migration task is already running")
+	}
+
+	stopRenewal := make(chan struct{})
+	//nolint:contextcheck,gosec
+	util.Go(func() {
+		ticker := time.NewTicker(renewalInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				renewCtx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+				if err := db.Redis.Expire(renewCtx, lockKey, time.Hour).Err(); err != nil {
+					logger.WarnF(renewCtx, "Failed to renew storage migration lock: %v", err)
+				}
+				cancel()
+			case <-stopRenewal:
+				return
+			case <-ctx.Done():
+				return
+			}
+		}
+	})
+
+	//nolint:contextcheck
+	return func() {
+		close(stopRenewal)
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+		defer cancel()
+		if err := db.Redis.Del(cleanupCtx, lockKey).Err(); err != nil {
+			logger.WarnF(cleanupCtx, "Failed to release storage migration lock: %v", err)
+		}
+	}, nil
+}
+
+func latestMigrationExecution(ctx context.Context) (*model.TaskExecution, bool, error) {
+	return repository.GetLatestTaskExecutionByTaskType(ctx, StorageMigrationTask)
+}
+
+func parseMigrationTargetConfig(ctx context.Context, payload []byte) (objectstore.Config, error) {
+	if strings.TrimSpace(string(payload)) == "" {
+		return objectstore.Config{}, errors.New("storage migration target payload is required")
+	}
+
+	var raw struct {
+		Target json.RawMessage `json:"target"`
+	}
+	if err := json.Unmarshal(payload, &raw); err != nil {
+		return objectstore.Config{}, fmt.Errorf("parse storage migration payload envelope: %w", err)
+	}
+	if len(raw.Target) == 0 {
+		return objectstore.Config{}, errors.New("storage migration target payload is required")
+	}
+
+	targetBytes := raw.Target
+	var targetStr string
+	if err := json.Unmarshal(raw.Target, &targetStr); err == nil {
+		targetBytes = []byte(targetStr)
+	}
+
+	var target objectstore.Config
+	if err := json.Unmarshal(targetBytes, &target); err != nil {
+		return objectstore.Config{}, fmt.Errorf("parse target storage config: %w", err)
+	}
+
+	current, err := objectstore.LoadConfig(ctx)
+	if err != nil {
+		return objectstore.Config{}, fmt.Errorf("load active storage config: %w", err)
+	}
+	target = objectstore.MergeMaskedSecrets(target, current)
+	if err := objectstore.ValidateConfig(target); err != nil {
+		return objectstore.Config{}, fmt.Errorf("validate target storage config: %w", err)
+	}
+	return target, nil
+}
+
+func normalizeMigrationPayload(ctx context.Context, payload []byte) ([]byte, objectstore.Config, error) {
+	target, err := parseMigrationTargetConfig(ctx, payload)
+	if err != nil {
+		return nil, objectstore.Config{}, err
+	}
+	type storageMigrationPayload struct {
+		Target objectstore.Config `json:"target"`
+	}
+	normalized, err := json.Marshal(storageMigrationPayload{Target: target})
+	if err != nil {
+		return nil, objectstore.Config{}, fmt.Errorf("marshal storage migration payload: %w", err)
+	}
+	return normalized, target, nil
 }
 
 func hasUnresolvedMigrationTask(ctx context.Context) (bool, error) {
-	execution, ok, err := LatestMigrationExecution(ctx)
+	execution, ok, err := latestMigrationExecution(ctx)
 	if err != nil || !ok {
 		return false, err
 	}
@@ -263,34 +340,50 @@ func migrateSingleObject(
 	}
 
 	if len(obj.Hash) == sha256HexLength {
-		task.AppendLog(ctx, "[Verification] Checking target file consistency (SHA-256): %s", targetResult.Key)
-		targetObj, getErr := targetBackend.Get(ctx, targetResult.Key)
-		if getErr != nil {
-			return fmt.Errorf("retrieve target object for verification %q: %w", obj.FilePath, getErr)
+		if err := verifyMigratedObjectHash(ctx, targetBackend, targetResult.Key, obj); err != nil {
+			return err
 		}
-		if targetObj == nil || targetObj.Body == nil {
-			return fmt.Errorf("retrieve target object for verification %q: object or body is nil", obj.FilePath)
-		}
-		h := sha256.New()
-		if _, copyErr := io.Copy(h, targetObj.Body); copyErr != nil {
-			_ = targetObj.Body.Close()
-			return fmt.Errorf("read target object for verification %q: %w", obj.FilePath, copyErr)
-		}
-		_ = targetObj.Body.Close()
-		computedHash := hex.EncodeToString(h.Sum(nil))
-		if computedHash != obj.Hash {
-			return fmt.Errorf("integrity check failed for %q: got hash %s, want %s", obj.FilePath, computedHash, obj.Hash)
-		}
-		task.AppendLog(ctx, "[Verified] File consistency check succeeded: %s", targetResult.Key)
 	}
 
 	if targetResult.Key != obj.FilePath {
 		task.AppendLog(ctx, "[Database update] Updating file path: %s -> %s", obj.FilePath, targetResult.Key)
-		if err := repository.UpdateActiveUploadsFilePath(ctx, obj.FilePath, targetResult.Key); err != nil {
+		updatedIDs, err := repository.UpdateActiveUploadsFilePath(ctx, obj.FilePath, targetResult.Key)
+		if err != nil {
 			return fmt.Errorf("update migrated object %q: %w", obj.FilePath, err)
+		}
+		for _, id := range updatedIDs {
+			InvalidateUploadMetaCache(ctx, id)
 		}
 	}
 	task.AppendLog(ctx, "[Migration succeeded] File migration completed: %s", targetResult.Key)
+	return nil
+}
+
+func verifyMigratedObjectHash(
+	ctx context.Context,
+	targetBackend objectstore.Backend,
+	targetKey string,
+	obj repository.UploadStorageObject,
+) error {
+	task.AppendLog(ctx, "[Verification] Checking target file consistency (SHA-256): %s", targetKey)
+	targetObj, err := targetBackend.Get(ctx, targetKey)
+	if err != nil {
+		return fmt.Errorf("retrieve target object for verification %q: %w", obj.FilePath, err)
+	}
+	if targetObj == nil || targetObj.Body == nil {
+		return fmt.Errorf("retrieve target object for verification %q: object or body is nil", obj.FilePath)
+	}
+	defer func() { _ = targetObj.Body.Close() }()
+
+	h := sha256.New()
+	if _, copyErr := io.Copy(h, targetObj.Body); copyErr != nil {
+		return fmt.Errorf("read target object for verification %q: %w", obj.FilePath, copyErr)
+	}
+	computedHash := hex.EncodeToString(h.Sum(nil))
+	if computedHash != obj.Hash {
+		return fmt.Errorf("integrity check failed for %q: got hash %s, want %s", obj.FilePath, computedHash, obj.Hash)
+	}
+	task.AppendLog(ctx, "[Verified] File consistency check succeeded: %s", targetKey)
 	return nil
 }
 
@@ -317,12 +410,28 @@ func markMissingMigrationObjectDeleted(
 ) error {
 	task.AppendLog(ctx, "Warning: source file is missing; marking it deleted and skipping: %s (error: %v)", filePath, sourceErr)
 
-	affectedUploads, err := repository.MarkActiveUploadsDeletedByFilePath(ctx, filePath)
+	var affectedIDs []uint64
+	err := repository.RunInTransaction(ctx, func(tx *gorm.DB) error {
+		uploads, listErr := repository.ListActiveUploadsByFilePathForUpdateTx(tx, filePath)
+		if listErr != nil {
+			return listErr
+		}
+		for i := range uploads {
+			transitioned, removeErr := RemoveLockedTx(tx, &uploads[i])
+			if removeErr != nil {
+				return removeErr
+			}
+			if transitioned {
+				affectedIDs = append(affectedIDs, uploads[i].ID)
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return fmt.Errorf("mark missing object deleted %q: %w", filePath, err)
 	}
-	for i := range affectedUploads {
-		RecordUploadStatsRemove(ctx, &affectedUploads[i])
+	for _, id := range affectedIDs {
+		InvalidateUploadMetaCache(ctx, id)
 	}
 	return nil
 }

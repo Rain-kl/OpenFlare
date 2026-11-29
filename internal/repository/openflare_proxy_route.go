@@ -54,6 +54,19 @@ func GetProxyRouteByID(ctx context.Context, id uint) (*model.ProxyRoute, error) 
 	return &route, nil
 }
 
+// ExistsProxyRouteBySiteName reports whether another proxy route already uses siteName.
+func ExistsProxyRouteBySiteName(ctx context.Context, siteName string, excludeID uint) (bool, error) {
+	var count int64
+	query := db.DB(ctx).Model(&model.ProxyRoute{}).Where("site_name = ?", siteName)
+	if excludeID != 0 {
+		query = query.Where("id <> ?", excludeID)
+	}
+	if err := query.Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
 // LockProxyRouteTx loads a route with its row lock held for the transaction.
 func LockProxyRouteTx(tx *gorm.DB, id uint) (*model.ProxyRoute, error) {
 	var route model.ProxyRoute

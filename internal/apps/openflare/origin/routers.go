@@ -11,13 +11,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func handleLogicError(c *gin.Context, err error) bool {
-	if err == nil {
-		return false
-	}
-	return httpx.AbortNotFoundIfMissing(c, err, errOriginNotFound)
-}
-
 // GetOrigins 列出全部源站。
 // @Summary 获取源站列表
 // @Description 返回所有源站及关联代理规则数量，需要管理员权限
@@ -28,6 +21,7 @@ func handleLogicError(c *gin.Context, err error) bool {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/origins [get]
 func GetOrigins(c *gin.Context) {
 	origins, err := ListOrigins(c.Request.Context())
@@ -48,6 +42,7 @@ func GetOrigins(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或源站不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/origins/{id} [get]
 func GetOrigin(c *gin.Context) {
 	id, ok := httpx.IDParam(c)
@@ -73,6 +68,8 @@ func GetOrigin(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或不存在"
+// @Failure 409 {object} response.Any "源站地址冲突"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/origins [post]
 func CreateOriginHandler(c *gin.Context) {
 	var input Input
@@ -99,6 +96,8 @@ func CreateOriginHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或源站不存在"
+// @Failure 409 {object} response.Any "源站地址冲突"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/origins/{id}/update [post]
 func UpdateOriginHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)
@@ -127,6 +126,8 @@ func UpdateOriginHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或源站不存在"
+// @Failure 409 {object} response.Any "源站仍被代理规则引用"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/origins/{id}/delete [post]
 func DeleteOriginHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)

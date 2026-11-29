@@ -6,10 +6,9 @@ package performance
 import (
 	"errors"
 	"net/http"
-	"strconv"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/websocket"
 	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"github.com/gin-gonic/gin"
@@ -60,7 +59,7 @@ func CreateHandler(c *gin.Context) {
 // @Failure 500 {object} response.Any
 // @Router /d/performance-policies/{id}/update [post]
 func UpdateHandler(c *gin.Context) {
-	if id := parsePolicyID(c); id != 0 {
+	if id, ok := httpx.IDParam(c); ok {
 		savePolicyHandler(c, id)
 	}
 }
@@ -78,8 +77,8 @@ func UpdateHandler(c *gin.Context) {
 // @Failure 500 {object} response.Any
 // @Router /d/performance-policies/{id}/assign [post]
 func AssignHandler(c *gin.Context) {
-	id := parsePolicyID(c)
-	if id == 0 {
+	id, ok := httpx.IDParam(c)
+	if !ok {
 		return
 	}
 	var request assignmentRequest
@@ -106,15 +105,14 @@ func AssignHandler(c *gin.Context) {
 // @Failure 500 {object} response.Any
 // @Router /d/performance-policies/{id}/delete [post]
 func DeleteHandler(c *gin.Context) {
-	id := parsePolicyID(c)
-	if id == 0 {
+	id, ok := httpx.IDParam(c)
+	if !ok {
 		return
 	}
-	if err := repository.DeletePerformancePolicy(c.Request.Context(), id); err != nil {
+	if err := deletePolicy(c.Request.Context(), id); err != nil {
 		abortPolicyError(c, err)
 		return
 	}
-	websocket.NotifyAgentConfigChanged(c.Request.Context())
 	c.JSON(http.StatusOK, response.OKNil())
 }
 
@@ -130,15 +128,6 @@ func savePolicyHandler(c *gin.Context, id uint) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(result))
-}
-
-func parsePolicyID(c *gin.Context) uint {
-	id, err := strconv.ParseUint(c.Param("id"), 10, strconv.IntSize)
-	if err != nil || id == 0 {
-		response.AbortBadRequest(c, errInvalidParams)
-		return 0
-	}
-	return uint(id)
 }
 
 func abortPolicyError(c *gin.Context, err error) {

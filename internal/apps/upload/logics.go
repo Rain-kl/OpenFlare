@@ -4,64 +4,253 @@
 package upload
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"path/filepath"
 	"sort"
+	"strconv"
+	"strings"
 
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
+	appshared "github.com/Rain-kl/Wavelet/internal/shared"
+	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"gorm.io/gorm"
 )
 
-func listUploadFiles(ctx context.Context, filter repository.UploadListFilter) (int64, []model.Upload, error) {
-	return repository.ListUploads(ctx, filter)
+type listFilesRequest struct {
+	Page      int    `form:"page"`
+	PageSize  int    `form:"page_size"`
+	Keyword   string `form:"keyword"`
+	Type      string `form:"type"`
+	Extension string `form:"extension"`
+	UserID    uint64 `form:"user_id"`
 }
 
-func listMyUploadFiles(ctx context.Context, userID uint64, filter repository.UploadListFilter) (int64, []model.Upload, error) {
-	filter.UserID = userID
-	return repository.ListUploads(ctx, filter)
+type listFilesResponse struct {
+	Total    int64          `json:"total"`
+	Page     int            `json:"page"`
+	PageSize int            `json:"page_size"`
+	Items    []model.Upload `json:"items"`
 }
 
-func softDeleteUpload(ctx context.Context, uploadID uint64) (model.Upload, error) {
-	return Remove(ctx, uploadID)
+type updateMyFileRequest struct {
+	FileName   string `json:"file_name" binding:"max=255"`
+	AccessMode *int   `json:"access_mode" binding:"omitempty,oneof=0 1"`
 }
 
-func softDeleteOwnedUpload(ctx context.Context, userID, uploadID uint64) (model.Upload, error) {
-	return RemoveOwned(ctx, userID, uploadID)
+type batchDownloadRequest struct {
+	IDs []string `json:"ids" binding:"required,min=1"`
 }
 
-func listDistinctUploadTypes(ctx context.Context) ([]string, error) {
-	types, err := repository.ListDistinctUploadTypes(ctx)
-	if err != nil {
-		return nil, err
+type multipartUploadInput struct {
+	UserID        uint64
+	FileName      string
+	ReportedSize  int64
+	HeaderMIME    string
+	Reader        io.Reader
+	UploadType    string
+	AccessModeRaw string
+	MetadataRaw   string
+	UserAgent     string
+	ClientIP      string
+}
+
+type batchArchiveEntry struct {
+	Upload      model.Upload
+	ArchiveName string
+}
+
+func processMultipartUpload(ctx context.Context, input multipartUploadInput) (model.Upload, error) {
+	if input.ReportedSize > maxUploadSize {
+		return model.Upload{}, badRequestError(errGenericFileTooLarge)
 	}
-	sort.Strings(types)
-	return types, nil
-}
 
-type updateMyUploadInput struct {
-	FileName   string
-	AccessMode *int
-}
+	origName := input.FileName
+	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(origName), "."))
+	if ext == "" {
+		ext = "bin"
+	}
 
-func updateOwnedUpload(ctx context.Context, userID, uploadID uint64, input updateMyUploadInput) (model.Upload, error) {
-	upload, err := repository.GetActiveUploadByID(ctx, uploadID)
+	hashWriter := sha256.New()
+	var buf bytes.Buffer
+	size, err := io.Copy(&buf, io.TeeReader(input.Reader, hashWriter))
+	if err != nil {
+		return model.Upload{}, badRequestError(errProcessFileFailed)
+	}
+
+	fileHash := hex.EncodeToString(hashWriter.Sum(nil))
+	mimeType := detectMimeType(&buf, input.HeaderMIME, size)
+
+	if isImageExtension(ext) && !strings.HasPrefix(strings.ToLower(mimeType), "image/") {
+		return model.Upload{}, badRequestError(errFileContentExtensionMismatch)
+	}
+
+	uploadType := input.UploadType
+	if uploadType == "" {
+		uploadType = defaultUploadType
+	}
+	if uploadType == ReservedPagesDeploymentType {
+		return model.Upload{}, conflictError(errReservedUploadTypeMsg)
+	}
+
+	accessMode, err := parseUploadAccessMode(uploadType, input.AccessModeRaw)
 	if err != nil {
 		return model.Upload{}, err
 	}
+
+	meta, err := parseUploadMetadata(input.MetadataRaw, mimeType, input.UserAgent, input.ClientIP)
+	if err != nil {
+		return model.Upload{}, err
+	}
+
+	result, err := Ingest(ctx, IngestRequest{
+		UserID:     input.UserID,
+		Reader:     bytes.NewReader(buf.Bytes()),
+		Size:       size,
+		FileName:   origName,
+		MimeType:   mimeType,
+		Extension:  ext,
+		Hash:       fileHash,
+		Type:       uploadType,
+		AccessMode: &accessMode,
+		Metadata:   meta,
+		Policy:     PolicyDedupNewRecord,
+	})
+	if err != nil {
+		return model.Upload{}, mapIngestError(ctx, err)
+	}
+
+	return result.Upload, nil
+}
+
+func mapIngestError(ctx context.Context, err error) error {
+	switch {
+	case errors.Is(err, ErrIngestStorageReadOnly):
+		return conflictError(errStorageReadOnly)
+	case errors.Is(err, errUnsupportedFormat):
+		return badRequestError(ErrUnsupportedFormat)
+	case errors.Is(err, errSaveFileFailed):
+		return badRequestError(errSaveFileFailedMsg)
+	default:
+		logger.ErrorF(ctx, "Failed to save upload record: %v", err)
+		return internalError(errSaveUploadRecordFailed, err)
+	}
+}
+
+func parseUploadAccessMode(uploadType, raw string) (int, error) {
+	if raw == "" {
+		if uploadType == defaultPublicUploadType {
+			return 1, nil
+		}
+		return 0, nil
+	}
+	accessMode, err := strconv.Atoi(raw)
+	if err != nil || (accessMode != 0 && accessMode != 1) {
+		return 0, badRequestError(errInvalidAccessMode)
+	}
+	return accessMode, nil
+}
+
+func parseUploadMetadata(raw, mimeType, userAgent, clientIP string) (model.UploadMetadata, error) {
+	var meta model.UploadMetadata
+	if raw != "" {
+		if err := json.Unmarshal([]byte(raw), &meta); err != nil {
+			return meta, badRequestError(errInvalidMetadataJSON)
+		}
+	}
+	meta.OriginalMime = mimeType
+	meta.UserAgent = userAgent
+	meta.ClientIP = clientIP
+	return meta, nil
+}
+
+func detectMimeType(buf *bytes.Buffer, headerContentType string, size int64) string {
+	mimeType := http.DetectContentType(buf.Bytes()[:min(detectContentBytes, int(size))])
+	if mimeType == "application/octet-stream" && headerContentType != "" {
+		mimeType = headerContentType
+	}
+	return mimeType
+}
+
+func listUploadFiles(ctx context.Context, req listFilesRequest) (listFilesResponse, error) {
+	if req.Page <= 0 {
+		req.Page = defaultListPage
+	}
+	if req.PageSize <= 0 || req.PageSize > maxListPageSize {
+		req.PageSize = defaultListPageSize
+	}
+
+	total, items, err := repository.ListUploads(ctx, repository.UploadListFilter{
+		UserID:    req.UserID,
+		Keyword:   req.Keyword,
+		Type:      req.Type,
+		Extension: req.Extension,
+		Page:      req.Page,
+		PageSize:  req.PageSize,
+	})
+	if err != nil {
+		logger.ErrorF(ctx, "Failed to query upload files: %v", err)
+		return listFilesResponse{}, internalError(errQueryFileListFailed, err)
+	}
+
+	return listFilesResponse{
+		Total:    total,
+		Page:     req.Page,
+		PageSize: req.PageSize,
+		Items:    items,
+	}, nil
+}
+
+func deleteUpload(ctx context.Context, uploadID uint64) error {
+	if _, err := Remove(ctx, uploadID); err != nil {
+		return mapMutationError(ctx, err, errDeleteFileFailed)
+	}
+	return nil
+}
+
+func deleteOwnedUpload(ctx context.Context, userID, uploadID uint64) error {
+	if _, err := RemoveOwned(ctx, userID, uploadID); err != nil {
+		return mapMutationError(ctx, err, errDeleteFileFailed)
+	}
+	return nil
+}
+
+func updateOwnedUpload(ctx context.Context, userID, uploadID uint64, req updateMyFileRequest) (model.Upload, error) {
+	if readOnly(ctx) {
+		return model.Upload{}, conflictError(errStorageReadOnly)
+	}
+
+	upload, err := repository.GetActiveUploadByID(ctx, uploadID)
+	if err != nil {
+		return model.Upload{}, mapMutationError(ctx, err, errUpdateFileFailed)
+	}
 	if upload.UserID != userID {
-		return model.Upload{}, ErrIngestForbidden
+		return model.Upload{}, forbiddenError(errForbidden)
 	}
 
 	updates := make(map[string]any)
-	if input.FileName != "" {
-		updates["file_name"] = input.FileName
+	if req.FileName != "" {
+		updates["file_name"] = req.FileName
 	}
-	if input.AccessMode != nil {
-		updates["access_mode"] = *input.AccessMode
+	if req.AccessMode != nil {
+		updates["access_mode"] = *req.AccessMode
 	}
+	if len(updates) == 0 {
+		return upload, nil
+	}
+
 	if err := repository.UpdateUpload(ctx, &upload, updates); err != nil {
-		return model.Upload{}, err
+		logger.ErrorF(ctx, "Failed to update upload record %d: %v", uploadID, err)
+		return model.Upload{}, internalError(errUpdateFileFailed, err)
 	}
 	if name, ok := updates["file_name"].(string); ok {
 		upload.FileName = name
@@ -69,17 +258,123 @@ func updateOwnedUpload(ctx context.Context, userID, uploadID uint64, input updat
 	if mode, ok := updates["access_mode"].(int); ok {
 		upload.AccessMode = mode
 	}
+	InvalidateUploadMetaCache(ctx, uploadID)
 	return upload, nil
 }
 
-func listUploadsForBatchDownload(ctx context.Context, ids []uint64) ([]model.Upload, error) {
-	return repository.ListUploadsByIDs(ctx, ids)
+func mapMutationError(ctx context.Context, err error, fallbackMsg string) error {
+	switch {
+	case errors.Is(err, ErrIngestStorageReadOnly):
+		return conflictError(errStorageReadOnly)
+	case errors.Is(err, ErrReservedUploadType):
+		return conflictError(errReservedUploadTypeMsg)
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return notFoundError(errFileNotFound)
+	case errors.Is(err, ErrIngestForbidden):
+		return forbiddenError(errForbidden)
+	default:
+		logger.ErrorF(ctx, "%s: %v", fallbackMsg, err)
+		return internalError(fallbackMsg, err)
+	}
 }
 
-func loadUploadStats(ctx context.Context) ([]model.UploadStat, error) {
-	return repository.ListUploadStats(ctx)
+func listDistinctUploadTypes(ctx context.Context) ([]string, error) {
+	types, err := repository.ListDistinctUploadTypes(ctx)
+	if err != nil {
+		logger.ErrorF(ctx, "Failed to query distinct upload types: %v", err)
+		return nil, internalError(errQueryUploadTypesFailed, err)
+	}
+	sort.Strings(types)
+	return types, nil
 }
 
-func isRecordNotFound(err error) bool {
-	return errors.Is(err, gorm.ErrRecordNotFound)
+func resolveUploadForServe(ctx context.Context, uploadID uint64, resolveViewer func() *model.User) (model.Upload, error) {
+	upload, err := GetUploadByID(ctx, uploadID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return model.Upload{}, notFoundError(errFileNotFound)
+		}
+		logger.ErrorF(ctx, "Failed to load upload record %d: %v", uploadID, err)
+		return model.Upload{}, internalError(errQueryUploadRecordFailed, err)
+	}
+
+	if err := authorizeUploadAccess(ctx, &upload, resolveViewer); err != nil {
+		return model.Upload{}, unauthorizedError(appshared.UnAuthorized)
+	}
+	return upload, nil
+}
+
+func resolveDownloadFileName(upload *model.Upload, quality string) string {
+	fileName := upload.FileName
+	if quality != imageQualityOrigin && isImageFile(upload.MimeType, upload.Extension) {
+		ext := filepath.Ext(fileName)
+		if ext != "" {
+			return strings.TrimSuffix(fileName, ext) + ".webp"
+		}
+		return fileName + ".webp"
+	}
+	return fileName
+}
+
+func prepareBatchDownloadEntries(ctx context.Context, rawIDs []string, resolveViewer func() *model.User) ([]batchArchiveEntry, error) {
+	ids := make([]uint64, 0, len(rawIDs))
+	for _, idStr := range rawIDs {
+		id, err := httpx.ParseUint64(idStr)
+		if err != nil || id == 0 {
+			return nil, badRequestError(fmt.Sprintf(errInvalidIDValueFormat, idStr))
+		}
+		ids = append(ids, id)
+	}
+
+	uploads, err := repository.ListUploadsByIDs(ctx, ids)
+	if err != nil {
+		logger.ErrorF(ctx, "Failed to retrieve uploads for batch download: %v", err)
+		return nil, internalError(errRetrieveUploadRecordsFailed, err)
+	}
+	if len(uploads) == 0 {
+		return nil, badRequestError(errNoValidFilesForArchive)
+	}
+
+	usedNames := make(map[string]int, len(uploads))
+	entries := make([]batchArchiveEntry, 0, len(uploads))
+	for _, upload := range uploads {
+		if err := authorizeUploadAccess(ctx, &upload, resolveViewer); err != nil {
+			logger.WarnF(ctx, "Batch download: skip file %d due to permission denied: %v", upload.ID, err)
+			continue
+		}
+		entries = append(entries, batchArchiveEntry{
+			Upload:      upload,
+			ArchiveName: resolveUniqueArchiveEntryName(upload.FileName, usedNames),
+		})
+	}
+	return entries, nil
+}
+
+func resolveUniqueArchiveEntryName(fileName string, usedNames map[string]int) string {
+	if count, exists := usedNames[fileName]; exists {
+		usedNames[fileName] = count + 1
+		ext := filepath.Ext(fileName)
+		base := strings.TrimSuffix(fileName, ext)
+		return fmt.Sprintf("%s_%d%s", base, count, ext)
+	}
+	usedNames[fileName] = 1
+	return fileName
+}
+
+func authorizeUploadAccess(ctx context.Context, upload *model.Upload, resolveViewer func() *model.User) error {
+	if upload.AccessMode == 0 {
+		viewer := resolveViewer()
+		if viewer == nil {
+			return errors.New("unauthorized: authentication required")
+		}
+		if viewer.IsAdmin || viewer.ID == upload.UserID {
+			return nil
+		}
+		return errors.New("forbidden: cross-user access denied")
+	}
+
+	if !isFilePublic(ctx, upload.Type) && resolveViewer() == nil {
+		return errors.New("unauthorized: authentication required")
+	}
+	return nil
 }
