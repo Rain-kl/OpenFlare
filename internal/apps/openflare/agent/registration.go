@@ -7,7 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"errors"
+	"net/http"
 )
 
 const registrationKeyBytes = 32
@@ -17,7 +17,7 @@ const registrationKeyBytes = 32
 func discoveryIdentity(key string) (string, string, error) {
 	decoded, err := hex.DecodeString(key)
 	if err != nil || len(decoded) != registrationKeyBytes {
-		return "", "", errors.New(errRegistrationKeyInvalid)
+		return "", "", newAgentError(http.StatusUnauthorized, errRegistrationKeyInvalid)
 	}
 	nodeHash := sha256.Sum256(append([]byte("openflare:discovery:node:v1:"), decoded...))
 	tokenHash := sha256.Sum256(append([]byte("openflare:discovery:token:v1:"), decoded...))

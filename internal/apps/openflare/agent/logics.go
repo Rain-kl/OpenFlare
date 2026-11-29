@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"net/http"
 	"strings"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 
 	ofgeoip "github.com/Rain-kl/Wavelet/internal/apps/openflare/geoip"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/node"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/ping"
+	"github.com/Rain-kl/Wavelet/internal/listener"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"gorm.io/gorm"
@@ -28,7 +29,7 @@ func RegisterWithAccessToken(ctx context.Context, authNode *model.OpenFlareNode,
 	_ = ofgeoip.EnsureRuntimeProvider(ctx)
 	payload = normalizeNodePayload(payload)
 	if authNode == nil {
-		return nil, errors.New(errNodeNotFound)
+		return nil, newAgentError(http.StatusNotFound, errNodeNotFound)
 	}
 	if err := validateNodePayload(payload); err != nil {
 		return nil, err
@@ -38,23 +39,23 @@ func RegisterWithAccessToken(ctx context.Context, authNode *model.OpenFlareNode,
 		return nil, err
 	}
 	if record.IsQuarantined() {
-		return nil, errors.New(errNodeQuarantined)
+		return nil, newAgentError(http.StatusForbidden, errNodeQuarantined)
 	}
 	if payload.Engine == enginePingora && record.NodeType != nodeTypeEdge {
-		return nil, errors.New(errNodeEngineChanged)
+		return nil, newAgentConflictError(errNodeEngineChanged)
 	}
 	previous := *record
 	migrating := previous.LastSeenAt != nil && previous.Engine != payload.Engine
 	if migrating {
 		if previous.Engine != engineOpenResty || payload.Engine != enginePingora {
-			return nil, errors.New(errNodeEngineChanged)
+			return nil, newAgentConflictError(errNodeEngineChanged)
 		}
 		release, releaseErr := repository.GetActivePingoraConfigVersion(ctx)
 		if releaseErr != nil && !isActiveConfigNotFound(releaseErr) {
 			return nil, releaseErr
 		}
 		if release == nil || release.PayloadChecksum == "" {
-			return nil, errors.New(errPingoraReleaseRequired)
+			return nil, newAgentConflictError(errPingoraReleaseRequired)
 		}
 	}
 	applyNodeRuntime(ctx, record, payload, true)
@@ -73,7 +74,7 @@ func persistNodeRuntime(ctx context.Context, previous, current *model.OpenFlareN
 	if len(changes) > 0 {
 		err := repository.UpdateOpenFlareNodeRuntime(ctx, current, previous.Engine, changes)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return errors.New(errNodeEngineChanged)
+			return newAgentConflictError(errNodeEngineChanged)
 		}
 		if err != nil {
 			return err
@@ -117,19 +118,19 @@ func RegisterWithDiscovery(ctx context.Context, payload protocol.NodePayload, re
 	if registrationKey != "" {
 		record, err = repository.CreateOrGetOpenFlareDiscoveryNode(ctx, record)
 		if err == nil && (record.NodeType != nodeTypeEdge || subtle.ConstantTimeCompare([]byte(record.AccessToken), []byte(accessToken)) != 1) {
-			return nil, errors.New(errRegistrationCredentialChanged)
+			return nil, newAgentConflictError(errRegistrationCredentialChanged)
 		}
 	} else {
 		err = repository.CreateOpenFlareNode(ctx, record)
 	}
 	if err != nil {
 		if isUniqueConstraintError(err) {
-			return nil, errors.New(errNodeIDConflict)
+			return nil, newAgentConflictError(errNodeIDConflict)
 		}
 		return nil, err
 	}
 	RefreshAccessTokenCache(ctx, record)
-	ping.AttachNewNode(ctx, record.NodeID)
+	listener.EmitNodeRegistered(ctx, record.NodeID)
 	return &protocol.RegisterNodeResponse{
 		NodeID:      record.NodeID,
 		AccessToken: record.AccessToken,
@@ -153,7 +154,7 @@ func newDiscoveryIdentity(registrationKey string) (string, string, error) {
 func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload protocol.NodePayload) (*HeartbeatResponse, error) {
 	_ = ofgeoip.EnsureRuntimeProvider(ctx)
 	if authNode == nil {
-		return nil, errors.New(errNodeNotFound)
+		return nil, newAgentError(http.StatusNotFound, errNodeNotFound)
 	}
 	payload.NodeID = authNode.NodeID
 	payload = normalizeNodePayload(payload)
@@ -168,10 +169,10 @@ func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload p
 		return nil, err
 	}
 	if authNode.IsQuarantined() {
-		return nil, errors.New(errNodeQuarantined)
+		return nil, newAgentError(http.StatusForbidden, errNodeQuarantined)
 	}
 	if payload.Engine != normalizeEngine(authNode.Engine) {
-		return nil, errors.New(errNodeEngineChanged)
+		return nil, newAgentConflictError(errNodeEngineChanged)
 	}
 	previous := *authNode
 	restartEdgeNow := authNode.RestartOpenrestyRequested
@@ -234,13 +235,13 @@ func ReportApplyLog(ctx context.Context, payload protocol.ApplyLogPayload) (*mod
 	now := time.Now()
 	payload = normalizeApplyLogPayload(payload)
 	if payload.NodeID == "" {
-		return nil, errors.New(errNodeIDRequired)
+		return nil, newAgentValidationError(errNodeIDRequired)
 	}
 	if payload.Version == "" {
-		return nil, errors.New(errVersionRequired)
+		return nil, newAgentValidationError(errVersionRequired)
 	}
 	if payload.Result != applyResultOK && payload.Result != applyResultWarn && payload.Result != applyResultFailed {
-		return nil, errors.New(errInvalidApplyResult)
+		return nil, newAgentValidationError(errInvalidApplyResult)
 	}
 
 	latest, err := repository.GetLatestOpenFlareApplyLogByNodeID(ctx, payload.NodeID)
@@ -276,7 +277,15 @@ func ReportApplyLog(ctx context.Context, payload protocol.ApplyLogPayload) (*mod
 	return log, nil
 }
 
-// ValidateDiscoveryToken delegates to the node package discovery token helper.
+// ValidateDiscoveryToken delegates to the node package discovery token helper
+// and translates client-correctable failures into agent error semantics.
 func ValidateDiscoveryToken(ctx context.Context, token string) error {
-	return node.ValidateDiscoveryToken(ctx, token)
+	err := node.ValidateDiscoveryToken(ctx, token)
+	if err == nil {
+		return nil
+	}
+	if node.IsValidationError(err) {
+		return newAgentValidationError(err.Error())
+	}
+	return err
 }

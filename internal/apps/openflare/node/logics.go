@@ -6,7 +6,6 @@ package node
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -14,8 +13,8 @@ import (
 	ofgeoip "github.com/Rain-kl/Wavelet/internal/apps/openflare/geoip"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/observability"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/ping"
 	ofws "github.com/Rain-kl/Wavelet/internal/apps/openflare/websocket"
+	"github.com/Rain-kl/Wavelet/internal/listener"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
@@ -184,7 +183,7 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 		return nil, err
 	}
 	if name == "" {
-		return nil, errors.New(errNodeNameRequired)
+		return nil, newValidationError(errNodeNameRequired)
 	}
 	tagSpecs, err := validateNodeCapacityAndTags(ctx, input)
 	if err != nil {
@@ -236,7 +235,7 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 	netintel.EnrichNodeASN(node)
 	if err = repository.CreateOpenFlareNode(ctx, node); err != nil {
 		if isUniqueConstraintError(err) {
-			return nil, errors.New(errNodeIDConflict)
+			return nil, newConflictError(errNodeIDConflict)
 		}
 		return nil, err
 	}
@@ -245,7 +244,7 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 			return nil, err
 		}
 	}
-	ping.AttachNewNode(ctx, node.NodeID)
+	listener.EmitNodeRegistered(ctx, node.NodeID)
 	view := buildNodeView(node)
 	attachNodeTagsToViews(ctx, []*View{view})
 	return view, nil
@@ -258,7 +257,7 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 		return nil, err
 	}
 	if name == "" {
-		return nil, errors.New(errNodeNameRequired)
+		return nil, newValidationError(errNodeNameRequired)
 	}
 	tagSpecs, err := validateNodeCapacityAndTags(ctx, input)
 	if err != nil {
@@ -341,7 +340,7 @@ func DeleteNode(ctx context.Context, id uint) error {
 	if err := repository.ReplaceOpenFlareNodeTagBindings(ctx, target.NodeID, nil); err != nil {
 		logger.WarnF(ctx, "failed to cleanup tag bindings for deleted node %s: %v", target.NodeID, err)
 	}
-	ping.DetachDeletedNode(ctx, target.NodeID)
+	listener.EmitNodeDeleted(ctx, target.NodeID)
 	return nil
 }
 
@@ -392,7 +391,7 @@ func RequestAgentUpdate(ctx context.Context, id uint, input AgentUpdateInput) (*
 		return nil, err
 	}
 	if node.IsQuarantined() {
-		return nil, errors.New(errNodeQuarantined)
+		return nil, newConflictError(errNodeQuarantined)
 	}
 	channel := normalizeReleaseChannel(input.Channel)
 	tagName := strings.TrimSpace(input.TagName)
@@ -415,31 +414,31 @@ func RequestAgentUpdate(ctx context.Context, id uint, input AgentUpdateInput) (*
 
 func resolveEdgeUpdateTag(ctx context.Context, node *model.OpenFlareNode, channel releaseChannel, tag string) (string, error) {
 	if !node.HasCapability(model.EdgeUpdateCapability) {
-		return "", errors.New(errEdgeUpdateUnsupported)
+		return "", newValidationError(errEdgeUpdateUnsupported)
 	}
 	release, err := fetchEdgeRelease(ctx, AgentUpdateRepo(ctx), channel, tag)
 	if err != nil {
 		return "", err
 	}
 	if release == nil || !isNewerEdgeRelease(node.Version, release.TagName) {
-		return "", errors.New(errEdgeUpdateUnavailable)
+		return "", newValidationError(errEdgeUpdateUnavailable)
 	}
 	return release.TagName, nil
 }
 
 func validateAgentReleaseTag(ctx context.Context, channel releaseChannel, tag string) error {
 	if strings.HasPrefix(tag, "edge-v") {
-		return errors.New(errEdgeUpdateUnsupported)
+		return newValidationError(errEdgeUpdateUnsupported)
 	}
 	release, err := fetchGitHubReleaseByTag(ctx, AgentUpdateRepo(ctx), tag)
 	if err != nil {
 		return err
 	}
 	if channel == releaseChannelPreview && !release.Prerelease {
-		return errors.New(errAgentPreviewTagInvalid)
+		return newValidationError(errAgentPreviewTagInvalid)
 	}
 	if channel == releaseChannelStable && release.Prerelease {
-		return errors.New(errAgentStableTagInvalid)
+		return newValidationError(errAgentStableTagInvalid)
 	}
 	return nil
 }
@@ -451,7 +450,7 @@ func RequestEdgeRestart(ctx context.Context, id uint) (*View, error) {
 		return nil, err
 	}
 	if node.IsQuarantined() {
-		return nil, errors.New(errNodeQuarantined)
+		return nil, newConflictError(errNodeQuarantined)
 	}
 	node.RestartOpenrestyRequested = true
 	if err = repository.UpdateOpenFlareNodeFields(ctx, node, "restart_openresty_requested"); err != nil {
@@ -467,21 +466,21 @@ func RequestForceSync(ctx context.Context, id uint) (*View, error) {
 		return nil, err
 	}
 	if node.IsQuarantined() {
-		return nil, errors.New(errNodeQuarantined)
+		return nil, newConflictError(errNodeQuarantined)
 	}
 	engine := node.Engine
 	if engine != enginePingora {
-		return nil, errors.New(errNodeForceSyncFailed)
+		return nil, newConflictError(errNodeForceSyncFailed)
 	}
 	_, err = repository.GetActivePingoraConfigMetadata(ctx)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("unable to get the currently active configuration version: %s", errNoActiveConfigVersion)
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			logger.WarnF(ctx, "[Node] load active configuration for force sync failed: %v", err)
 		}
-		return nil, fmt.Errorf("unable to get the currently active configuration version: %w", err)
+		return nil, newConflictError(errNoActiveConfigVersion)
 	}
 	if !ofws.SendForceSyncConfig(node.NodeID) {
-		return nil, errors.New(errNodeForceSyncFailed)
+		return nil, newConflictError(errNodeForceSyncFailed)
 	}
 	return buildNodeView(node), nil
 }
@@ -524,14 +523,14 @@ func ensureGlobalDiscoveryToken(ctx context.Context) (string, error) {
 func ValidateDiscoveryToken(ctx context.Context, token string) error {
 	token = strings.TrimSpace(token)
 	if token == "" {
-		return errors.New("missing discovery token")
+		return newValidationError("missing discovery token")
 	}
 	discoveryToken, err := ensureGlobalDiscoveryToken(ctx)
 	if err != nil {
 		return err
 	}
 	if !tokenEqual(token, discoveryToken) {
-		return errors.New("invalid discovery token") // error 消息首字母小写
+		return newValidationError("invalid discovery token") // error 消息首字母小写
 	}
 	return nil
 }

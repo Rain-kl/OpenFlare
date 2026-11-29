@@ -5,7 +5,6 @@ package apply_log
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
@@ -96,7 +95,7 @@ func Cleanup(ctx context.Context, input CleanupInput) (*CleanupResult, error) {
 	}
 
 	if input.RetentionDays <= 0 || input.RetentionDays > maxApplyLogRetentionDays {
-		return nil, errors.New(errRetentionDaysOutOfRange)
+		return nil, newValidationError(errRetentionDaysOutOfRange)
 	}
 
 	cutoff := time.Now().UTC().Add(-time.Duration(input.RetentionDays) * 24 * time.Hour)

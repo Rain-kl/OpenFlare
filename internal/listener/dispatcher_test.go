@@ -40,6 +40,33 @@ func TestEventDispatcherConcurrentSubscribeAndEmit(t *testing.T) {
 	wg.Wait()
 }
 
+func TestNodeLifecycleEventsSkipEmptyIDs(t *testing.T) {
+	nodeRegisteredDispatcher = eventDispatcher[NodeRegistered]{}
+	nodeDeletedDispatcher = eventDispatcher[NodeDeleted]{}
+	t.Cleanup(func() {
+		nodeRegisteredDispatcher = eventDispatcher[NodeRegistered]{}
+		nodeDeletedDispatcher = eventDispatcher[NodeDeleted]{}
+	})
+
+	var registered, deleted []string
+	OnNodeRegistered(func(_ context.Context, event NodeRegistered) {
+		registered = append(registered, event.NodeID)
+	})
+	OnNodeDeleted(func(_ context.Context, event NodeDeleted) {
+		deleted = append(deleted, event.NodeID)
+	})
+
+	EmitNodeRegistered(context.Background(), "")
+	EmitNodeDeleted(context.Background(), "")
+	assert.Empty(t, registered)
+	assert.Empty(t, deleted)
+
+	EmitNodeRegistered(context.Background(), "edge-1")
+	EmitNodeDeleted(context.Background(), "edge-1")
+	assert.Equal(t, []string{"edge-1"}, registered)
+	assert.Equal(t, []string{"edge-1"}, deleted)
+}
+
 func TestEmitAdminLoggedInFiltersNonAdminAndNilUser(t *testing.T) {
 	adminLoggedInDispatcher = eventDispatcher[AdminLoggedIn]{}
 	t.Cleanup(func() { adminLoggedInDispatcher = eventDispatcher[AdminLoggedIn]{} })

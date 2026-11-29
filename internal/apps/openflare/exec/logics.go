@@ -6,7 +6,6 @@ package exec
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
@@ -97,7 +96,7 @@ func RunCommand(ctx context.Context, userID uint, input RunInput) (*RunResponse,
 		}
 	}
 	if len(validClients) == 0 {
-		return nil, errors.New(errExecNoValidClients)
+		return nil, newValidationError(errExecNoValidClients)
 	}
 
 	now := time.Now().UTC()
@@ -213,7 +212,7 @@ func RecordResult(ctx context.Context, nodeID string, payload protocol.RemoteExe
 	nodeID = strings.TrimSpace(nodeID)
 	taskID := strings.TrimSpace(payload.TaskID)
 	if nodeID == "" || taskID == "" {
-		return errors.New(errExecResultInvalid)
+		return newValidationError(errExecResultInvalid)
 	}
 	output := payload.Result
 	if len(output) > maxExecOutputLength {
@@ -256,7 +255,7 @@ func ListTasks(ctx context.Context, limit int) ([]*TaskView, error) {
 func GetTask(ctx context.Context, taskID string) (*TaskView, error) {
 	taskID = strings.TrimSpace(taskID)
 	if taskID == "" {
-		return nil, errors.New(errExecTaskIDRequired)
+		return nil, newValidationError(errExecTaskIDRequired)
 	}
 	task, err := repository.GetOpenFlareExecTaskByID(ctx, taskID)
 	if err != nil {
@@ -277,7 +276,7 @@ func GetTask(ctx context.Context, taskID string) (*TaskView, error) {
 func DeleteTask(ctx context.Context, taskID string) error {
 	taskID = strings.TrimSpace(taskID)
 	if taskID == "" {
-		return errors.New(errExecTaskIDRequired)
+		return newValidationError(errExecTaskIDRequired)
 	}
 	return repository.DeleteOpenFlareExecTask(ctx, taskID)
 }
@@ -348,14 +347,14 @@ func isNodeReachable(n *model.OpenFlareNode, now time.Time) bool {
 
 func validateRunInput(input RunInput) ([]string, error) {
 	if strings.TrimSpace(input.Command) == "" {
-		return nil, errors.New(errExecCommandRequired)
+		return nil, newValidationError(errExecCommandRequired)
 	}
 	if len(input.Command) > maxExecCommandLength {
-		return nil, errors.New(errExecCommandTooLong)
+		return nil, newValidationError(errExecCommandTooLong)
 	}
 	clients := dedupeStrings(input.Clients)
 	if len(clients) == 0 {
-		return nil, errors.New(errExecClientsRequired)
+		return nil, newValidationError(errExecClientsRequired)
 	}
 	return clients, nil
 }

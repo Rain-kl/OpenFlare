@@ -11,14 +11,27 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/apps/oauth"
 	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func handleLogicError(c *gin.Context, err error) bool {
 	if err == nil {
 		return false
 	}
-	return httpx.AbortNotFoundIfMissing(c, err, errExecTaskNotFound)
+	var ve *validationError
+	if errors.As(err, &ve) {
+		response.AbortBadRequest(c, ve.Error())
+		return true
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		response.AbortNotFound(c, errExecTaskNotFound)
+		return true
+	}
+	logger.ErrorF(c.Request.Context(), "[Exec] API failed: %v", err)
+	response.AbortInternal(c, errExecOperationFailed)
+	return true
 }
 
 // ExecuteHandler dispatches a remote command to one or more edge nodes.
@@ -34,6 +47,7 @@ func handleLogicError(c *gin.Context, err error) bool {
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 403 {object} response.Any "启动配置未启用远程执行"
 // @Failure 404 {object} response.Any "无权限"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/remote-exec [post]
 func ExecuteHandler(c *gin.Context) {
 	var input RunInput
@@ -62,6 +76,7 @@ func ExecuteHandler(c *gin.Context) {
 // @Success 200 {object} response.Any{data=[]exec.TaskView} "远程执行任务列表"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/remote-exec/tasks [get]
 func ListTasksHandler(c *gin.Context) {
 	limit := 0
@@ -91,6 +106,7 @@ func ListTasksHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或任务不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/remote-exec/tasks/{task_id} [get]
 func GetTaskHandler(c *gin.Context) {
 	taskID := c.Param("task_id")
@@ -112,6 +128,7 @@ func GetTaskHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或任务不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/remote-exec/tasks/{task_id}/delete [post]
 func DeleteTaskHandler(c *gin.Context) {
 	taskID := c.Param("task_id")

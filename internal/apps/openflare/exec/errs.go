@@ -8,6 +8,17 @@ import "errors"
 // ErrWebShellDisabled is returned when startup configuration disables command dispatch.
 var ErrWebShellDisabled = errors.New(errExecDisabled)
 
+// validationError marks client-correctable input problems.
+type validationError struct {
+	msg string
+}
+
+func (e *validationError) Error() string { return e.msg }
+
+func newValidationError(msg string) error {
+	return &validationError{msg: msg}
+}
+
 const (
 	errExecDisabled         = "remote execution is disabled on this server"
 	errExecCommandRequired  = "command must not be empty"
@@ -20,4 +31,5 @@ const (
 	errExecNodeQuarantined  = "node is quarantined"
 	errExecNodeOffline      = "node is offline"
 	errExecNodeDisconnected = "node is not connected via WebSocket"
+	errExecOperationFailed  = "remote execution operation failed"
 )

@@ -836,7 +836,61 @@
 
 ## M19 边缘节点、Agent 协议与实时运维 (`node-agent-and-realtime`)
 
-涉及路径：`internal/apps/openflare/node`、`agent`、`apply_log`、`credential`、`exec`、`websocket`、`internal/openflare/protocol`
+涉及路径：`internal/apps/openflare/node`、`agent`、`apply_log`、`credential`、`exec`、`websocket`、`internal/openflare/protocol`、`internal/listener`
+
+### 发现的问题
+
+1. **节点管理错误边界失效与重复映射（Leaky Abstraction / Error Boundary）**
+   - `node/routers.go` 的 `handleLogicError` 仅识别 `gorm.ErrRecordNotFound`，其余任何错误统一走 `httpx.AbortNotFoundIfMissing` 的兜底分支返回 `400` 并直接输出 `err.Error()`；数据库不可用、唯一键冲突、GitHub 释放查询失败等内部异常会被误报为客户端参数错误，且不记录服务端日志。
+   - `GetNodeHandler` 单独重复编写 `gorm.ErrRecordNotFound`/内部错误分支，与其他 handler 语义不一致；节点校验、冲突、隔离、离线同步等业务错误均为裸 `errors.New`，无法稳定映射为 `400/404/409`。
+   - 大量节点接口缺少 `@Failure 500` Swagger 注解，与实际错误行为不符。
+
+2. **Agent 注册/心跳错误语义与鉴权中间件缺陷（Change Coupling / Fragile Matching）**
+   - `agent/routers.go` 使用 `err.Error() == errNodeQuarantined` 精确字符串比较判断隔离状态，文案调整即导致 `403` 退化为 `400`；其余 DB/仓库异常统一经 `httpx.AbortBadRequestOnError` 返回 `400` 并泄漏底层错误。
+   - `agent/middleware.go` 的 `Auth`/`RegisterAuth` 将 access token 查询失败（含数据库故障）一律映射为 `401`；`RegisterAuth` 还会吞掉 discovery token 校验的持久化错误，使服务端故障伪装成凭证无效。
+
+3. **配置下发日志与远程执行模块同类错误边界问题**
+   - `apply_log/routers.go` 与 `exec/routers.go` 均把任意 logic 错误交给 `AbortBadRequestOnError` 或仅识别 NotFound 的 helper，`ListPage`/`Cleanup`/`ListTasks` 等查询失败会以 `400` 返回并暴露 SQL/存储错误。
+   - `exec/logics.go` 的输入校验错误（空命令、超长命令、无有效节点、任务 ID 为空、结果载荷非法）均为裸错误，缺少可判定的类型。
+
+4. **核心域对运维模块的反向硬依赖（Shotgun Surgery）**
+   - `node.CreateNode`、`node.DeleteNode` 与 `agent.RegisterWithDiscovery` 直接导入并调用 `ping.AttachNewNode` / `ping.DetachDeletedNode`；节点域与 Agent 注册流程因此与延迟探测域强耦合，任何节点生命周期扩展都需要跨三个包修改。
+
+5. **测试覆盖缺口**
+   - 缺少节点/Agent/配置下发日志/远程执行的 HTTP 错误映射与空 DB 脱敏测试；节点删除/Agent 注册与 ping 任务联动的行为没有通过领域事件契约验证。
+
+### 修复与治理措施
+
+1. **重塑节点管理错误类型与 Handler 映射**
+   - 在 `node/errs.go` 引入带 HTTP 状态的 `logicError` 以及 `newValidationError` / `newConflictError`；`normalizeNodeInput`、`CreateNode`、`UpdateNode`、Edge 更新、隔离与强同步等路径改用类型化错误。
+   - `node/routers.go` 的 `handleLogicError` 统一映射 `400/404/409`，未知错误记录 `logger.ErrorF` 后返回安全的 `errNodeOperationFailed`；`GetNodeHandler` 复用统一 helper，删除重复分支。
+   - 为全部节点接口补齐 `@Failure 500` 注解并重新生成 Swagger。
+
+2. **统一 Agent 错误语义与鉴权失败分类**
+   - 在 `agent/errs.go` 引入 `agentError` 与校验/冲突构造器；注册、心跳、应用日志、TLS 等路径的隔离（`403`）、节点缺失（`404`）、引擎/凭证冲突（`409`）、输入非法（`400`）全部类型化。
+   - `agent/routers.go` 新增 `abortAgentError` / `abortAgentErrorWithContext`，按状态映射响应并在隔离场景自动写 `X-OpenFlare-Quarantined`，移除字符串比较；`ReportApplyLogHandler` 等不再向客户端泄漏仓库错误。
+   - `agent/middleware.go` 区分 `gorm.ErrRecordNotFound`（`401`）与数据库/系统故障（记录日志后 `500`）；`RegisterAuth` 不再吞掉 discovery token 校验的持久化错误；`agent.ValidateDiscoveryToken` 将节点域的校验错误转换为 Agent 错误语义。
+   - 为全部 Agent 接口补齐 `@Failure 500` 注解。
+
+3. **修复配置下发日志与远程执行的错误边界**
+   - `apply_log/errs.go` 新增 `validationError` 与 `errApplyLogOperation`，`Cleanup` 保留天数越界改为类型化 `400`；`routers.go` 新增 `abortApplyLogError`，仓储失败记录日志并返回脱敏 `500`，补齐 `@Failure 500`。
+   - `exec/errs.go` 新增 `validationError`，命令/节点/任务 ID/结果载荷校验全部类型化；`exec/routers.go` 的 `handleLogicError` 映射 `400`、`404`（含 `gorm.ErrRecordNotFound`）与脱敏 `500`，补齐 `@Failure 500`。
+
+4. **以领域事件解除节点/Agent 对 ping 的硬依赖**
+   - 新增 `internal/listener/node_lifecycle.go`，定义 `NodeRegistered` / `NodeDeleted` 事件与 `OnNodeRegistered` / `OnNodeDeleted` / `Emit*`。
+   - `node.CreateNode`、`node.DeleteNode` 与 `agent.RegisterWithDiscovery` 改为发出领域事件，移除对 `apps/openflare/ping` 的直接导入；`bootstrap.RegisterSecurityDomainEvents` 订阅事件并调用 `ping.AttachNewNode` / `ping.DetachDeletedNode`，跨模块副作用回到装配层。
+
+5. **测试治理**
+   - 新增 `node/routers_test.go`：覆盖空名称 `400`、缺失节点 `404`、禁用数据库时列表/详情/创建均返回脱敏 `500` 且不包含 `database`。
+   - 新增 `agent/routers_test.go`：覆盖应用日志版本缺失/结果非法的 `400`、正常 `200` 与禁用数据库后的脱敏 `500`。
+   - 新增 `apply_log/routers_test.go`：覆盖保留天数越界 `400` 与空 DB 列表 `500` 脱敏。
+   - 新增 `listener/dispatcher_test.go` 节点生命周期事件用例，验证空 NodeID 不派发、注册/删除事件按序送达。
+
+### 验证结果
+
+- `go test -count=1 -race ./internal/apps/openflare/node/... ./internal/apps/openflare/agent/... ./internal/apps/openflare/apply_log/... ./internal/apps/openflare/exec/... ./internal/apps/openflare/websocket/... ./internal/apps/openflare/credential/... ./internal/listener/... ./internal/platform/bootstrap/... ./internal/openflare/protocol/...` 全部通过。
+- `golangci-lint run` 覆盖 M19 相关包：0 issues。
+- `make swagger`、`go build ./...` 与 `tools/lint/update_go_license.sh --check` 通过。
 
 ## M20 内网穿透隧道与中继管理 (`tunnel-control`)
 
