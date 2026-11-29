@@ -155,6 +155,32 @@
 
 涉及路径：`frontend/lib/theme`、`frontend/scripts/generate-themes.js`
 
+### 发现的问题
+
+1. **DOM CSS 变量泄漏与不必要的异步加载 (`lib/theme/context.tsx`、`parser.ts`)**
+   - `themes.json` 已随模块静态打包，`getAvailableThemes()` 却包装成异步函数并在 `useEffect` 中触发二次渲染与加载态闪烁。
+   - 切换主题时 `applyThemeColors` 仅对新主题色值调用 `style.setProperty`，未清理上一主题遗留的额外 CSS 变量，可能导致不同主题间变量串色。
+   - `ThemeContext.Provider` 的 `value` 未做 `useMemo` 稳定化，`currentTheme` 每次渲染重新检索数组。
+2. **本地存储异常未兜底 (`lib/theme/storage.ts`)**
+   - `getStoredThemeId`、`setStoredThemeId`、`removeStoredThemeId` 直接调用 `localStorage` 而未捕获潜在的 `SecurityError`/`QuotaExceededError`（在受限隐私模式或非标准运行时中会抛错）。
+3. **测试覆盖缺口**
+   - `lib/theme` 缺少针对主题切换、CSS 变量清理与存储异常兜底的单元测试。
+
+### 修复与治理措施
+
+1. **同步初始化主题列表与 CSS 变量清理 (`lib/theme/parser.ts`、`context.tsx`、`index.ts`)**
+   - 新增 `getAvailableThemesSync()` 并通过 [index.ts](file:///root/Code/OpenFlare/frontend/lib/theme/index.ts) 导出，`CustomThemeProvider` 同步初始化 `themes`，消除无谓的异步加载态闪烁。
+   - 在 [context.tsx](file:///root/Code/OpenFlare/frontend/lib/theme/context.tsx) 中使用 `appliedKeysRef` 追踪已写入的 CSS 变量名，切换主题或卸载时自动调用 `removeProperty` 清理残留变量；使用 `useMemo` 稳定 `currentTheme` 与 context value。
+2. **存储异常防护 (`lib/theme/storage.ts`)**
+   - 为 [storage.ts](file:///root/Code/OpenFlare/frontend/lib/theme/storage.ts) 的 `localStorage` 读写与删除操作补全 `try/catch` 兜底，避免受限存储环境抛出异常。
+3. **测试治理**
+   - 新增 [theme-system.test.tsx](file:///root/Code/OpenFlare/frontend/tests/unit/theme-system.test.tsx)，验证主题切换、DOM CSS 变量写入及旧变量/卸载清理逻辑。
+
+### 验证结果
+
+- `pnpm vitest run tests/unit/theme-system.test.tsx tests/openflare/chart-theme.test.ts`：2 个测试文件、5 个测试用例全部通过。
+- `pnpm exec tsc --noEmit` 与受影响文件 `eslint` / `biome format` 检查通过。
+
 ## F05 国际化与运行时文案契约 (`i18n-and-messages`)
 
 涉及路径：`frontend/i18n`、`frontend/messages`、`frontend/proxy.ts`、`frontend/scripts/check-i18n-keys.mjs`、`frontend/scripts/check-runtime-language.mjs`、`frontend/scripts/merge-i18n-fragments.mjs`、`frontend/scripts/message-contract.mjs`

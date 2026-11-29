@@ -1,39 +1,29 @@
 'use client';
 
+import { useTheme as useNextTheme } from 'next-themes';
 import React, {
   createContext,
   useCallback,
   useContext,
   useEffect,
+  useMemo,
+  useRef,
   useState,
 } from 'react';
-import { useTheme as useNextTheme } from 'next-themes';
-import type { Theme } from './types';
+import { getAvailableThemesSync } from './parser';
 import { getStoredThemeId, setStoredThemeId } from './storage';
-import { getAvailableThemes } from './parser';
+import type { Theme } from './types';
 
-/**
- * 主题上下文类型定义
- */
 interface ThemeContextValue {
-  /** 所有可用主题列表 */
   themes: Theme[];
-  /** 当前激活的主题对象 */
   currentTheme: Theme | null;
-  /** 当前激活的主题 ID */
   currentThemeId: string | null;
-  /** 设置主题的方法 */
   setTheme: (themeId: string) => void;
-  /** 是否正在加载主题 */
   isLoading: boolean;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
-/**
- * 自定义主题 Hook
- * 必须在 CustomThemeProvider 内部使用
- */
 export function useCustomTheme() {
   const context = useContext(ThemeContext);
   if (!context) {
@@ -42,16 +32,11 @@ export function useCustomTheme() {
   return context;
 }
 
-/**
- * 可选自定义主题 Hook
- * 在 CustomThemeProvider 外部调用时安全返回 null，供共享图表主题工具使用
- */
 export function useOptionalCustomTheme() {
   return useContext(ThemeContext);
 }
 
 /**
- * 自定义主题提供者
  * 管理用户选择的界面外观主题（配色方案），独立于明暗模式
  */
 export function CustomThemeProvider({
@@ -59,64 +44,55 @@ export function CustomThemeProvider({
 }: {
   children: React.ReactNode;
 }) {
-  const [themes, setThemes] = useState<Theme[]>([]);
+  const themes = useMemo(() => getAvailableThemesSync(), []);
   const [currentThemeId, setCurrentThemeId] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
   const [mounted, setMounted] = useState(false);
   const { resolvedTheme } = useNextTheme();
+  const appliedKeysRef = useRef<string[]>([]);
 
-  /* 加载所有可用主题 */
   useEffect(() => {
-    async function loadThemes() {
-      const availableThemes = await getAvailableThemes();
-      const storedId = getStoredThemeId();
-
-      setThemes(availableThemes);
-      setCurrentThemeId(storedId);
-      setIsLoading(false);
-    }
-
-    loadThemes();
-  }, []);
-
-  /* 确保组件已挂载，避免水合不一致 */
-  useEffect(() => {
+    setCurrentThemeId(getStoredThemeId());
     setMounted(true);
   }, []);
 
-  /**
-   * 将主题颜色应用到 DOM
-   * @param theme - 要应用的主题
-   * @param isDark - 是否为暗色模式
-   */
-  const applyThemeColors = useCallback((theme: Theme, isDark: boolean) => {
-    if (typeof window === 'undefined') return;
-
+  const clearAppliedThemeColors = useCallback(() => {
+    if (typeof document === 'undefined') return;
     const root = document.documentElement;
-    const colors = isDark ? theme.colors.dark : theme.colors.light;
-
-    /* 应用所有 CSS 变量到根元素 */
-    Object.entries(colors).forEach(([key, value]) => {
-      root.style.setProperty(`--${key}`, value);
-    });
+    for (const key of appliedKeysRef.current) {
+      root.style.removeProperty(`--${key}`);
+    }
+    appliedKeysRef.current = [];
   }, []);
 
-  /* 当主题 ID 或模式改变时，重新应用颜色 */
+  const applyThemeColors = useCallback(
+    (theme: Theme, isDark: boolean) => {
+      if (typeof document === 'undefined') return;
+
+      clearAppliedThemeColors();
+      const root = document.documentElement;
+      const colors = isDark ? theme.colors.dark : theme.colors.light;
+      const nextKeys: string[] = [];
+
+      for (const [key, value] of Object.entries(colors)) {
+        root.style.setProperty(`--${key}`, value);
+        nextKeys.push(key);
+      }
+      appliedKeysRef.current = nextKeys;
+    },
+    [clearAppliedThemeColors],
+  );
+
   useEffect(() => {
     if (!mounted || !currentThemeId || themes.length === 0) return;
 
     const theme = themes.find((t) => t.id === currentThemeId);
     if (!theme) return;
 
-    /* 使用 next-themes 的 resolvedTheme，它会自动处理系统偏好 */
-    const isDark = resolvedTheme === 'dark';
-    applyThemeColors(theme, isDark);
+    applyThemeColors(theme, resolvedTheme === 'dark');
   }, [currentThemeId, resolvedTheme, themes, mounted, applyThemeColors]);
 
-  /**
-   * 设置主题
-   * @param themeId - 要设置的主题 ID
-   */
+  useEffect(() => clearAppliedThemeColors, [clearAppliedThemeColors]);
+
   const setTheme = useCallback(
     (themeId: string) => {
       const theme = themes.find((t) => t.id === themeId);
@@ -124,27 +100,28 @@ export function CustomThemeProvider({
 
       setCurrentThemeId(themeId);
       setStoredThemeId(themeId);
-
-      /* 根据当前解析的主题模式计算是否为暗色 */
-      const isDark = resolvedTheme === 'dark';
-      applyThemeColors(theme, isDark);
+      applyThemeColors(theme, resolvedTheme === 'dark');
     },
     [themes, resolvedTheme, applyThemeColors],
   );
 
-  const currentTheme = themes.find((t) => t.id === currentThemeId) || null;
+  const currentTheme = useMemo(
+    () => themes.find((t) => t.id === currentThemeId) || null,
+    [themes, currentThemeId],
+  );
+
+  const value = useMemo<ThemeContextValue>(
+    () => ({
+      themes,
+      currentTheme,
+      currentThemeId,
+      setTheme,
+      isLoading: !mounted,
+    }),
+    [themes, currentTheme, currentThemeId, setTheme, mounted],
+  );
 
   return (
-    <ThemeContext.Provider
-      value={{
-        themes,
-        currentTheme,
-        currentThemeId,
-        setTheme,
-        isLoading,
-      }}
-    >
-      {children}
-    </ThemeContext.Provider>
+    <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>
   );
 }

@@ -3,16 +3,15 @@
 import { THEME_CONFIG } from './config';
 
 /**
- * 客户端主题存储工具
- * 用于在 localStorage 中保存和读取用户的主题偏好
- */
-
-/**
  * 获取存储的主题 ID
  */
 export function getStoredThemeId(): string | null {
   if (typeof window === 'undefined') return null;
-  return localStorage.getItem(THEME_CONFIG.storageKey);
+  try {
+    return window.localStorage?.getItem(THEME_CONFIG.storageKey) ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -20,7 +19,11 @@ export function getStoredThemeId(): string | null {
  */
 export function setStoredThemeId(themeId: string): void {
   if (typeof window === 'undefined') return;
-  localStorage.setItem(THEME_CONFIG.storageKey, themeId);
+  try {
+    window.localStorage?.setItem(THEME_CONFIG.storageKey, themeId);
+  } catch {
+    // Ignore storage write errors (e.g. private browsing quota).
+  }
 }
 
 /**
@@ -28,5 +31,9 @@ export function setStoredThemeId(themeId: string): void {
  */
 export function removeStoredThemeId(): void {
   if (typeof window === 'undefined') return;
-  localStorage.removeItem(THEME_CONFIG.storageKey);
+  try {
+    window.localStorage?.removeItem(THEME_CONFIG.storageKey);
+  } catch {
+    // Ignore storage removal errors.
+  }
 }
