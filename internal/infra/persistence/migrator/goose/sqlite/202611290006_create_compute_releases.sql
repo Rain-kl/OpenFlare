@@ -17,6 +17,8 @@ CREATE TABLE of_compute_deployments (
     runtime VARCHAR(64) NOT NULL,
     package_sha256 VARCHAR(64) NOT NULL,
     package_size BIGINT NOT NULL,
+    source VARCHAR(32) NOT NULL DEFAULT '',
+    source_ref TEXT NOT NULL DEFAULT '',
     created_at DATETIME NOT NULL
 );
 CREATE INDEX idx_of_compute_deployments_project ON of_compute_deployments (project_id, id);

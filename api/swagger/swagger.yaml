@@ -8740,6 +8740,10 @@ definitions:
         type: integer
       runtime:
         type: string
+      source:
+        type: string
+      source_ref:
+        type: string
     type: object
   model.ComputeBenchmark:
     properties:
@@ -8811,6 +8815,10 @@ definitions:
         type: integer
       runtime:
         type: string
+      source:
+        type: string
+      source_ref:
+        type: string
     type: object
   model.ComputeDeploymentView:
     properties:
@@ -8835,6 +8843,10 @@ definitions:
           $ref: '#/definitions/model.ComputePreparation'
         type: array
       runtime:
+        type: string
+      source:
+        type: string
+      source_ref:
         type: string
     type: object
   model.ComputePlacement:
@@ -17614,11 +17626,30 @@ paths:
         in: formData
         name: placement
         type: string
-      - description: OpenFlare 函数部署包，最多 8 MiB
+      - description: 部署来源，可选 upload、url 或 github_release，默认 upload
+        in: formData
+        name: source
+        type: string
+      - description: upload 来源的 WASI HTTP 组件或部署包，最多 8 MiB
         in: formData
         name: file
-        required: true
         type: file
+      - description: url 来源的公网 HTTPS 下载地址
+        in: formData
+        name: url
+        type: string
+      - description: github_release 来源的 owner/repo
+        in: formData
+        name: repository
+        type: string
+      - description: GitHub Release 标签，留空时选择最新发布
+        in: formData
+        name: tag
+        type: string
+      - description: GitHub Release 中的精确资产名
+        in: formData
+        name: asset
+        type: string
       produces:
       - application/json
       responses:
@@ -17654,7 +17685,7 @@ paths:
       security:
       - SessionCookie: []
       - AccessTokenAuth: []
-      summary: 上传边缘计算部署包
+      summary: 导入边缘计算部署
       tags:
       - openflare-compute
   /api/v1/d/compute/{id}/prepare:

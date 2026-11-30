@@ -6,6 +6,7 @@ package compute
 import (
 	"encoding/json"
 	"errors"
+	"mime/multipart"
 	"net/http"
 	"strings"
 
@@ -118,7 +119,7 @@ func ListDeploymentsHandler(c *gin.Context) {
 }
 
 // UploadDeploymentHandler ingests an immutable deployment package.
-// @Summary 上传边缘计算部署包
+// @Summary 导入边缘计算部署
 // @Tags openflare-compute
 // @Accept multipart/form-data
 // @Produce json
@@ -127,7 +128,12 @@ func ListDeploymentsHandler(c *gin.Context) {
 // @Param id path int true "项目 ID"
 // @Param executor_node_id formData int false "执行节点的数字 ID，与 placement 二选一"
 // @Param placement formData string false "ComputePlacement JSON，与 executor_node_id 二选一"
-// @Param file formData file true "OpenFlare 函数部署包，最多 8 MiB"
+// @Param source formData string false "部署来源，可选 upload、url 或 github_release，默认 upload"
+// @Param file formData file false "upload 来源的 WASI HTTP 组件或部署包，最多 8 MiB"
+// @Param url formData string false "url 来源的公网 HTTPS 下载地址"
+// @Param repository formData string false "github_release 来源的 owner/repo"
+// @Param tag formData string false "GitHub Release 标签，留空时选择最新发布"
+// @Param asset formData string false "GitHub Release 中的精确资产名"
 // @Success 200 {object} response.Any{data=model.ComputeDeployment}
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any
@@ -152,29 +158,75 @@ func UploadDeploymentHandler(c *gin.Context) {
 			logger.WarnF(c.Request.Context(), "remove temporary compute upload: %v", err)
 		}
 	}()
-	files := c.Request.MultipartForm.File["file"]
-	if len(files) != 1 || len(c.Request.MultipartForm.File) != 1 {
-		response.AbortBadRequest(c, errInvalidPackage.Error())
-		return
-	}
 	nodeID, placement, err := bindExecutorSelection(c.Request.MultipartForm.Value)
 	if err != nil {
 		respond(c, nil, err)
 		return
 	}
-	file, err := files[0].Open()
-	if err != nil {
-		respond(c, nil, err)
-		return
-	}
-	defer func() { _ = file.Close() }()
 	user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
 	if !ok || user == nil {
 		response.AbortUnauthorized(c, "computeOperatorRequired")
 		return
 	}
-	deployment, err := ingestDeployment(c.Request.Context(), id, nodeID, placement, user.ID, file, files[0].Size)
+	source, file, err := bindDeploymentSource(c.Request.MultipartForm)
+	if err != nil {
+		respond(c, nil, err)
+		return
+	}
+	if file != nil {
+		defer func() { _ = file.Close() }()
+	}
+	deployment, err := ingestDeployment(c.Request.Context(), id, nodeID, placement, user.ID, source)
 	respond(c, deployment, err)
+}
+
+func bindDeploymentSource(form *multipart.Form) (deploymentSource, multipart.File, error) {
+	keys := [...]string{"source", "url", "repository", "tag", "asset"}
+	values := make(map[string]string, len(keys))
+	for _, key := range keys {
+		if field := form.Value[key]; len(field) == 1 {
+			values[key] = field[0]
+		} else if len(field) > 1 {
+			return deploymentSource{}, nil, errInvalidSource
+		}
+	}
+	source := deploymentSource{
+		Kind: values["source"], URL: strings.TrimSpace(values["url"]), Repository: strings.TrimSpace(values["repository"]),
+		Tag: values["tag"], Asset: values["asset"],
+	}
+	switch source.Kind {
+	case "", sourceUpload:
+		return bindUploadedArtifact(form, source)
+	case sourceURL:
+		if len(form.File) == 0 && source.URL != "" && len(source.URL) <= 4096 &&
+			source.Repository == "" && source.Tag == "" && source.Asset == "" {
+			return source, nil, nil
+		}
+	case sourceGitHub:
+		if len(form.File) == 0 && source.URL == "" && source.Repository != "" && source.Asset != "" {
+			return source, nil, nil
+		}
+	}
+	return deploymentSource{}, nil, errInvalidSource
+}
+
+func bindUploadedArtifact(form *multipart.Form, source deploymentSource) (deploymentSource, multipart.File, error) {
+	files := form.File["file"]
+	if len(files) != 1 || len(form.File) != 1 || source.URL != "" ||
+		source.Repository != "" || source.Tag != "" || source.Asset != "" {
+		return deploymentSource{}, nil, errInvalidSource
+	}
+	const maxSourceLabelBytes = 255
+	header := files[0]
+	if len(header.Filename) > maxSourceLabelBytes {
+		return deploymentSource{}, nil, errInvalidSource
+	}
+	file, err := header.Open()
+	if err != nil {
+		return deploymentSource{}, nil, err
+	}
+	source.Kind, source.File, source.Size, source.Filename = sourceUpload, file, header.Size, header.Filename
+	return source, file, nil
 }
 
 func bindExecutorSelection(values map[string][]string) (uint, *model.ComputePlacement, error) {
@@ -289,6 +341,13 @@ func respond(c *gin.Context, data any, err error) {
 		response.AbortBadRequest(c, err.Error())
 	case errors.Is(err, errInvalidPackage):
 		response.AbortBadRequest(c, errInvalidPackage.Error())
+	case errors.Is(err, errInvalidSource):
+		response.AbortBadRequest(c, errInvalidSource.Error())
+	case errors.Is(err, errSourceAsset):
+		response.AbortNotFound(c, errSourceAsset.Error())
+	case errors.Is(err, errSourceFetch):
+		logger.WarnF(c.Request.Context(), "import Compute deployment: %v", err)
+		response.AbortBadRequest(c, errSourceFetch.Error())
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		response.AbortNotFound(c, "computeResourceNotFound")
 	case errors.Is(err, repository.ErrComputeIntentChanged):

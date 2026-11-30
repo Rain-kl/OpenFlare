@@ -30,6 +30,8 @@ type ComputeDeployment struct {
 	Runtime        string            `json:"runtime"`
 	PackageSHA256  string            `json:"package_sha256"`
 	PackageSize    int64             `json:"package_size"`
+	Source         string            `json:"source"`
+	SourceRef      string            `json:"source_ref"`
 	CreatedAt      time.Time         `json:"created_at"`
 }
 
