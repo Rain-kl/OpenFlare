@@ -6,7 +6,7 @@ description = "OpenFlare Pingora edge node"
 license = "Apache-2.0"
 
 [features]
-compute-executor = ["dep:http-body-util", "dep:hyper", "dep:wasmtime", "dep:wasmtime-wasi", "dep:wasmtime-wasi-http"]
+compute-executor = ["dep:http-body-util", "dep:hyper", "dep:openflare-compute-call", "dep:wasmtime", "dep:wasmtime-wasi", "dep:wasmtime-wasi-http"]
 
 [[bin]]
 name = "openflare-compute"
@@ -69,6 +69,7 @@ zentinel-modsec = { git = "https://github.com/zentinelproxy/zentinel-modsec.git"
 # The executor is built separately from the default Edge proxy.
 http-body-util = { version = "0.1", optional = true }
 hyper = { version = "1", features = ["server", "http1"], optional = true }
+openflare-compute-call = { path = "../shared/compute-call", optional = true }
 wasmtime = { version = "=48.0.10", default-features = false, features = ["anyhow", "async", "component-model", "cranelift", "runtime"], optional = true }
 wasmtime-wasi = { version = "=48.0.10", default-features = false, features = ["p2"], optional = true }
 wasmtime-wasi-http = { version = "=48.0.10", default-features = false, features = ["p2"], optional = true }

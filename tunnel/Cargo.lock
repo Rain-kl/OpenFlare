@@ -1384,6 +1384,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 
 [[package]]
+name = "openflare-compute-call"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "http 1.5.0",
+ "ring",
+]
+
+[[package]]
 name = "openflare-relay"
 version = "0.1.0"
 dependencies = [
@@ -1412,11 +1421,16 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "bytes",
  "flate2",
  "futures-util",
  "http 1.5.0",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "ipnet",
  "libc",
+ "openflare-compute-call",
  "rand 0.8.8",
  "reqwest",
  "same-file",
@@ -1439,6 +1453,7 @@ name = "openflared"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "bytes",
  "clap 4.6.9",
  "http 1.5.0",
@@ -1449,6 +1464,7 @@ dependencies = [
  "openflare-tunnel-common",
  "rathole",
  "reqwest",
+ "ring",
  "rustls 0.23.46",
  "serde",
  "serde_json",

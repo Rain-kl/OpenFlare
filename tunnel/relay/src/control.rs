@@ -178,6 +178,7 @@ async fn send_heartbeat(
             "websocket".into(),
             "tcp".into(),
             "http-gateway".into(),
+            openflare_tunnel_common::compute::CAPABILITY.into(),
             "hot-reload".into(),
         ],
         public_addr,

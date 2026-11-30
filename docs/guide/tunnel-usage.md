@@ -15,6 +15,8 @@
 1. 进入 **隧道管理** > **中继节点** 点击 **添加中继** 或复制自动发现注册命令，可设置 **Zone Tag** 与同机共置的 **Co-located Edge Node ID**。
 2. 按 [部署 Relay](../deployment/relay.md) 在公网主机启动 `openflare-relay`，确认状态变为 **在线**。
 
+在同机 HTTPS 代理后运行 Relay 时，可用 `--gateway-bind-ip 127.0.0.1` 将现有 Gateway 限制在回环接口。HTTPS 代理和 Gateway 的监听端口分别配置。
+
 ## 3. 创建隧道并启动连接器
 
 1. 进入 **内网穿透** > **隧道列表** 点击 **创建隧道**，关联中继池、传输偏好及隧道级 **Allowed / Blocked Target CIDRs**。

@@ -22,6 +22,7 @@ http = "1.1"
 http-body-util = "0.1"
 hyper = { version = "1.4", features = ["http1", "server", "client"] }
 hyper-util = { version = "0.1", features = ["tokio", "http1", "client-legacy", "server-auto"] }
+openflare-compute-call = { path = "../shared/compute-call" }
 ipnet = "2.10"
 libc = "0.2"
 rand = "0.8"

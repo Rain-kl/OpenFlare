@@ -31,5 +31,7 @@ url.workspace = true
 webpki-roots.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
 openflare-relay = { path = "../relay" }
+ring = "0.17"
 tempfile.workspace = true

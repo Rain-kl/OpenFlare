@@ -1,4 +1,5 @@
 use anyhow::Result;
+use openflare_tunnel_common::compute::{Verifier, SERVICE_TYPE};
 use openflare_tunnel_common::hardening::write_file_in_place_0600;
 use openflare_tunnel_common::protocol::RelayRuntimeConfigResponse;
 use serde::Serialize;
@@ -102,9 +103,31 @@ impl RatholeRelayManager {
             if svc.state == "stale" {
                 continue;
             }
+            let compute = if svc.service_type == SERVICE_TYPE {
+                let Some(verifier) = Verifier::new(svc.tunnel_id, &svc.compute_call_key) else {
+                    tracing::warn!(
+                        tunnel_id = svc.tunnel_id,
+                        "skipping compute service with invalid call key"
+                    );
+                    continue;
+                };
+                if svc.transport != "noise" || svc.listen_port != 0 {
+                    tracing::warn!(
+                        tunnel_id = svc.tunnel_id,
+                        "skipping invalid compute attachment"
+                    );
+                    continue;
+                }
+                Some(verifier)
+            } else {
+                None
+            };
             let is_l4 = matches!(svc.service_type.as_str(), "tcp" | "udp") && svc.listen_port > 0;
             let mut candidate_addrs = Vec::new();
             for (kind, _) in &transports {
+                if compute.is_some() && kind != "noise" {
+                    continue;
+                }
                 let bind_addr = if is_l4 {
                     format!("0.0.0.0:{}", svc.listen_port)
                 } else {
@@ -141,22 +164,20 @@ impl RatholeRelayManager {
                     );
             }
 
-            if !is_l4 {
+            if !is_l4 && !candidate_addrs.is_empty() {
+                let mut entry = ConnectorEntry::new(
+                    svc.connector_id.clone(),
+                    svc.service_name.clone(),
+                    100,
+                    candidate_addrs,
+                );
+                entry.compute = compute;
                 connector_endpoints
                     .entry(svc.tunnel_id)
                     .or_default()
-                    .push(Arc::new(ConnectorEntry::new(
-                        svc.connector_id.clone(),
-                        svc.service_name.clone(),
-                        100,
-                        candidate_addrs,
-                    )));
+                    .push(Arc::new(entry));
             }
         }
-
-        self.gateway_state
-            .replace_connectors(connector_endpoints)
-            .await;
 
         // Shut down transports that are no longer active.
         let active_keys: std::collections::HashSet<String> =
@@ -203,6 +224,9 @@ impl RatholeRelayManager {
             }
         }
 
+        self.gateway_state
+            .replace_connectors(connector_endpoints)
+            .await;
         Ok(())
     }
 
