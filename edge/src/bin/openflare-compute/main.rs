@@ -2,6 +2,7 @@ mod benchmark;
 mod engine;
 mod managed;
 mod package;
+mod resources;
 
 use anyhow::{bail, ensure, Context, Result};
 use bytes::Bytes;

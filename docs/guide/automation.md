@@ -124,6 +124,8 @@ openflare-edge compute-agent \
 
 Agent 上报主机资源、领取和校验部署包、续租就绪状态。它无需监听公网端口。
 
+在 Linux cgroup v2 下，`GET /api/v1/d/nodes/{id}` 的 `compute_capacity` 和 `compute_capacity_at` 返回执行器的容量与主控收报时间。`effective_cpu_millis: 500` 表示半个逻辑 CPU 的有效配额。`memory_available_bytes` 取主机可用内存和各级 cgroup 内存余量的最小值。调用与版本槽位分别统计，磁盘空间取执行器临时卷。样本在 `30` 秒后过期，缺少报告的心跳立即清除旧值。带本地执行器的公网 Edge 同样上报这些字段。
+
 ### 将内网计算节点接入公网 Edge
 
 1. 在 Relay 主机上为已有 Gateway 配置 HTTPS 反向代理。Relay 可用 `--gateway-bind-ip 127.0.0.1` 监听本机，HTTPS 前置按原路径转发，关闭请求重试。通过 `POST /api/v1/d/tunnel-relays` 或 `/api/v1/d/tunnel-relays/{id}/update` 设置 `compute_gateway_url`，例如 `https://relay.example.com:443`。该字段是对外通告地址，本机 Gateway 端口仍由 Relay 的 `--gateway-port` 指定。

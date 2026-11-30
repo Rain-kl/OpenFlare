@@ -89,6 +89,8 @@ struct NodePayload<'a> {
     compute_executor_supported: bool,
     compute_routing_supported: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    compute_capacity: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     ofc_peer: Option<crate::ofc::peer::Advertisement>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     access_logs: Vec<NodeAccessLog>,
@@ -591,6 +593,7 @@ impl Runtime {
             edge_update_ready: false,
             compute_executor_supported: self.compute_executor.is_some(),
             compute_routing_supported: false,
+            compute_capacity: None,
             ofc_peer: None,
             access_logs: Vec::new(),
             last_error: "",
@@ -644,6 +647,10 @@ impl Runtime {
             ("unknown", "Waiting for configuration")
         };
         let node_ip = self.node_ip.current();
+        let compute_capacity = match &self.compute_executor {
+            Some(executor) => executor.capacity().await,
+            None => None,
+        };
         let payload = NodePayload {
             schema_version: 2,
             node_id,
@@ -662,6 +669,7 @@ impl Runtime {
             edge_update_ready: self.ready.load(Ordering::Acquire),
             compute_executor_supported: self.compute_executor.is_some(),
             compute_routing_supported: true,
+            compute_capacity,
             ofc_peer: self
                 .pages_ofpd
                 .regional()

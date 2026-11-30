@@ -166,6 +166,33 @@ impl Executor {
         self.ingress.clone()
     }
 
+    pub(super) async fn capacity(&self) -> Option<serde_json::Value> {
+        let result = timeout(Duration::from_millis(250), async {
+            let response = self
+                .local
+                .get("http://localhost/v1/capacity")
+                .send()
+                .await?;
+            if matches!(
+                response.status(),
+                StatusCode::NOT_FOUND | StatusCode::NO_CONTENT
+            ) {
+                return Ok::<_, anyhow::Error>(None);
+            }
+            let body = super::read_control_body(response.error_for_status()?, 4096).await?;
+            Ok(Some(serde_json::from_slice(&body)?))
+        })
+        .await;
+        match result {
+            Ok(Ok(capacity)) => capacity,
+            Ok(Err(error)) => {
+                tracing::debug!(%error, "could not read local executor capacity");
+                None
+            }
+            Err(_) => None,
+        }
+    }
+
     pub(super) fn offer(&self, manifest: &Manifest) {
         let Some(resource) = manifest.resources.get(KEY) else {
             return;
@@ -485,13 +512,19 @@ async fn read_assignments(
     runtime: &Controller,
     resource: &Resource,
 ) -> Result<BTreeMap<u64, Assignment>> {
-    let path = if runtime.private_node { "compute/assignments" } else { "config/pull" };
-    let request = runtime.client
+    let path = if runtime.private_node {
+        "compute/assignments"
+    } else {
+        "config/pull"
+    };
+    let request = runtime
+        .client
         .get(format!("{}/api/v1/agent/{path}", runtime.base_url))
         .header("X-Agent-Token", &runtime.token)
         .query(&[("key", KEY), ("sha256", resource.sha256.as_str())]);
     let contents = timeout(CONTROL_TIMEOUT, resource.body_from(request, KEY, 1 << 20))
-        .await.context("compute assignment read deadline exceeded")??;
+        .await
+        .context("compute assignment read deadline exceeded")??;
     let incoming: Vec<Assignment> = serde_json::from_str(&contents)?;
     let mut assignments = BTreeMap::new();
     for assignment in incoming {

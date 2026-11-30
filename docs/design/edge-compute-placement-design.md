@@ -35,6 +35,8 @@ flowchart LR
 
 现有 Agent 上报 CPU 型号、核心数、架构、内存和磁盘容量。宿主信息复用 `sysinfo`，执行器另报**自身资源上限和当前余量**。Linux 下以进程亲和性、有效 cpuset 和各层 `cpu.max` 的最小值估算 CPU 容量上限。共享的父组额度仍会被其他进程消耗，在线准入参考本机余量和节流状态。内存容量参考执行服务及父组限制，磁盘则检查产物卷和临时卷的实际可用块及 inode。物理核心数、小数 CPU 配额和当前空闲程度分别记录。 [现有 Agent 指标](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/internal/openflare/protocol/agent.go#L274) · [Linux cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html)
 
+Linux cgroup v2 下，本地执行器从控制 socket 提供容量样本。公网 Edge 和内网计算 Agent 在心跳中附带架构、有效 CPU 毫核、内存限额及剩余字节、临时卷余量、调用槽位和驻留版本槽位。控制面用收报时间记账，节点管理接口返回最近 `30` 秒内的有效样本。无样本的心跳清除上一次报告。临时卷余量只用于判断 I/O 空间，当前部署包和已编译版本在执行器内存中驻留。
+
 | 数据 | 用途 |
 | --- | --- |
 | 单线程 Wasm 基准分、测试版本、Wasmtime 执行后端和测量时间 | 当任务有最低单核性能要求时用于准入。以同基准配置的代表节点测出项目阈值。 |
@@ -47,7 +49,7 @@ flowchart LR
 
 基准分用于初始筛选。内存带宽、数据压缩或大量宿主 I/O 等任务，仍需用该部署的真实样本估计运行时间。执行器上线后的计算耗时和排队指标用于在线选路，日常路由无需触发跑分。控制台展示得分的比较范围，避免将不同基准件、引擎配置或执行后端结果混在同一门槛下。
 
-执行器提供本地 `benchmark` 子命令。基准件固定为 CoreMark v1.01、WASI SDK 34.0 和 `wasm32-wasip2`，使用执行器已锁定的 Wasmtime 48.0.10 与 Cranelift。基准进程独立于在线函数，只运行摘要固定的 Component，分开记录编译和两组种子计时。将结果纳入放置前，还需由执行器上报实际资源条件，并验证同一基准配置在代表性节点上的结果。 [构建和运行](../guide/automation.md#测量计算节点的单线程性能)
+执行器提供本地 `benchmark` 子命令。基准件固定为 CoreMark v1.01、WASI SDK 34.0 和 `wasm32-wasip2`，使用执行器已锁定的 Wasmtime 48.0.10 与 Cranelift。基准进程独立于在线函数，只运行摘要固定的 Component，分开记录编译和两组种子计时。基准结果仍需接入控制面，并在代表性节点上验证同一配置后用于放置。 [构建和运行](../guide/automation.md#测量计算节点的单线程性能)
 
 ## 部署条件与执行位置
 

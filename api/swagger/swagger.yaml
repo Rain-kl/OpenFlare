@@ -903,6 +903,8 @@ definitions:
     type: object
   apps_openflare_agent.computeHeartbeatInput:
     properties:
+      compute_capacity:
+        $ref: '#/definitions/model.ComputeCapacity'
       config_sync_version:
         type: integer
       host_metrics:
@@ -3259,6 +3261,10 @@ definitions:
         type: integer
       capacity_weight:
         type: integer
+      compute_capacity:
+        $ref: '#/definitions/model.ComputeCapacity'
+      compute_capacity_at:
+        type: string
       created_at:
         type: string
       current_version:
@@ -7700,6 +7706,8 @@ definitions:
         items:
           $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.BufferedObservabilityRecord'
         type: array
+      compute_capacity:
+        $ref: '#/definitions/model.ComputeCapacity'
       compute_executor_supported:
         type: boolean
       compute_routing_supported:
@@ -7907,6 +7915,8 @@ definitions:
         items:
           $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.BufferedObservabilityRecord'
         type: array
+      compute_capacity:
+        $ref: '#/definitions/model.ComputeCapacity'
       compute_executor_supported:
         type: boolean
       compute_routing_supported:
@@ -8675,6 +8685,33 @@ definitions:
         type: integer
       runtime:
         type: string
+    type: object
+  model.ComputeCapacity:
+    properties:
+      affinity_cores:
+        type: integer
+      architecture:
+        type: string
+      deployment_slots:
+        type: integer
+      effective_cpu_millis:
+        type: integer
+      free_deployment_slots:
+        type: integer
+      free_invocation_slots:
+        type: integer
+      invocation_slots:
+        type: integer
+      memory_available_bytes:
+        type: integer
+      memory_limit_bytes:
+        type: integer
+      runtime:
+        type: string
+      temporary_free_bytes:
+        type: integer
+      temporary_free_inodes:
+        type: integer
     type: object
   model.ComputeDeployment:
     properties:
@@ -12489,7 +12526,7 @@ paths:
       consumes:
       - application/json
       parameters:
-      - description: Agent 版本与节点资源指标
+      - description: Agent 版本、节点资源指标与可选执行器容量
         in: body
         name: body
         required: true
@@ -12834,7 +12871,7 @@ paths:
     post:
       consumes:
       - application/json
-      description: 上报节点状态、指标与健康事件，返回远程控制配置与活跃配置元信息
+      description: 上报节点状态、指标、健康事件与可选执行器容量，返回远程控制配置与活跃配置元信息
       parameters:
       - description: 心跳数据
         in: body

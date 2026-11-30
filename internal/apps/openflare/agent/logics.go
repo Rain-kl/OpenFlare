@@ -28,6 +28,7 @@ import (
 // RegisterWithAccessToken registers an agent on a reserved node token.
 func RegisterWithAccessToken(ctx context.Context, authNode *model.OpenFlareNode, payload protocol.NodePayload) (*protocol.RegisterNodeResponse, error) {
 	_ = ofgeoip.EnsureRuntimeProvider(ctx)
+	payload.ComputeCapacity = nil
 	payload = normalizeNodePayload(payload)
 	if authNode == nil {
 		return nil, newAgentError(http.StatusNotFound, errNodeNotFound)
@@ -88,6 +89,7 @@ func persistNodeRuntime(ctx context.Context, previous, current *model.OpenFlareN
 // RegisterWithDiscovery registers a new node using the global discovery token.
 func RegisterWithDiscovery(ctx context.Context, payload protocol.NodePayload, registrationKey string) (*protocol.RegisterNodeResponse, error) {
 	_ = ofgeoip.EnsureRuntimeProvider(ctx)
+	payload.ComputeCapacity = nil
 	payload = normalizeNodePayload(payload)
 	if err := validateNodePayload(payload); err != nil {
 		return nil, err

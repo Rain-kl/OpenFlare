@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"github.com/Rain-kl/Wavelet/internal/model"
 )
 
 // APIResponse is a generic API response wrapper.
@@ -260,6 +262,7 @@ type NodePayload struct {
 	ConfigSyncVersion        int                           `json:"config_sync_version"`
 	EdgeUpdateSupported      bool                          `json:"edge_update_supported,omitempty"`
 	ComputeExecutorSupported bool                          `json:"compute_executor_supported,omitempty"`
+	ComputeCapacity          *model.ComputeCapacity        `json:"compute_capacity,omitempty"`
 	ComputeRoutingSupported  bool                          `json:"compute_routing_supported,omitempty"`
 	EdgeUpdateReady          bool                          `json:"edge_update_ready,omitempty"`
 	OFCPeer                  *OFCPeerAdvertisement         `json:"ofc_peer,omitempty"`

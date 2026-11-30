@@ -124,6 +124,8 @@ type View struct {
 	QuarantineReason          string                 `json:"quarantine_reason"`
 	IsQuarantined             bool                   `json:"is_quarantined"`
 	Monitoring                *MonitoringView        `json:"monitoring,omitempty"`
+	ComputeCapacity           *model.ComputeCapacity `json:"compute_capacity,omitempty"`
+	ComputeCapacityAt         *time.Time             `json:"compute_capacity_at,omitempty"`
 }
 
 // ObservabilityQuery filters node observability data.
