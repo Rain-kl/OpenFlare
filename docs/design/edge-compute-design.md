@@ -90,7 +90,7 @@ flowchart LR
 
 ## 配置同步与发布
 
-首版发布控制面提供项目、不可变部署和准备记录。管理员上传私有部署包并指定一个现有 Edge 节点。`compute.v1` 当前只提供该节点的准备与现役分配。主控检查固定版本取件权限和就绪租约后更新现役指针。站点绑定、执行器自动准备及公网调用接入后启用业务流量。 [发布接口与操作顺序](../guide/automation.md#6-准备和激活边缘函数部署)
+首版控制面提供项目、不可变部署和准备记录。管理员上传私有部署包并指定现有 Edge 节点。启用执行器的节点从 `compute.v1` 接收候选及现役分配。Agent 领取尝试编号后将有界的部署 ZIP 交给独立执行器，按部署 ID 和摘要检查已加载版本并上报就绪。候选版本准备期间继续为现役版本续租。主控检查当前准备意图及就绪租约后更新现役指针。站点绑定和公网调用接入后启用业务流量。 [发布接口与操作顺序](../guide/automation.md#6-准备和激活边缘函数部署)
 
 `sites.v1` 继续下发共享站点快照。计算采用独立的 `compute.v1` 清单资源，通过现有 Agent 下发基于站点 ID 的绑定、节点对应的模式及部署版本。纯转发节点只收到路由和执行位置。指定执行节点额外收到已分配产物的摘要和授权下载引用，二进制文件走单独的流式接口。保留现有站点快照和配置应用状态，在节点遥测中增加计算代理能力、本机执行器能力和计算部署就绪状态。 [配置资源提供器](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/internal/apps/openflare/agent/config_sync.go) · [Edge 站点应用链路](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/edge/src/control/site_sync.rs)
 

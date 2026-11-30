@@ -88,6 +88,10 @@ func TestComputeReleaseAPI(t *testing.T) {
 	packageResponse := node.send(http.MethodGet, firstPath+"/package?revision=1", "", nil, http.StatusOK)
 	require.Equal(t, archive.Bytes(), packageResponse.rec.Body.Bytes())
 	require.Equal(t, "private, no-store", packageResponse.rec.Header().Get("Cache-Control"))
+	// Another controller may still have a positive agent token cache entry after a capability change.
+	require.NoError(t, conn.Model(&executor).UpdateColumn("capabilities_json", "[]").Error)
+	node.send(http.MethodGet, firstPath+"/package?revision=1", "", nil, http.StatusForbidden)
+	require.NoError(t, conn.Model(&executor).UpdateColumn("capabilities_json", fmt.Sprintf("[%q]", protocol.ComputeExecutorCapability)).Error)
 	admin.release(basePath, "activate", first.ID, 1, http.StatusConflict)
 	node.post(firstPath+"/claim", `{"revision":1,"previous_attempt":0}`, http.StatusOK)
 	node.post(firstPath+"/claim", `{"revision":1,"previous_attempt":1}`, http.StatusOK)

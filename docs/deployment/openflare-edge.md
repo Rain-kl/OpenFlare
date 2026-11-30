@@ -119,7 +119,7 @@ edge/target/release/openflare-compute \
 curl --unix-socket "$run_dir/function.sock" http://localhost/hello
 ```
 
-执行器在实例化成功后创建 socket，进程正常退出时清理 socket。此命令用于本机验证部署包。主控自动准备、站点路由和内网调用需要后续接入。
+执行器在实例化成功后创建 socket，进程正常退出时清理 socket。此命令用于本机验证部署包。
 
 ### 在同一执行进程准备多个版本
 
@@ -143,3 +143,7 @@ curl --unix-socket "$run_dir/function.sock" \
 ```
 
 管理 socket 的 `GET /v1/deployments` 返回已加载的部署 ID。`GET /v1/deployments/{id}` 返回该版本的摘要，`DELETE /v1/deployments/{id}` 停止接收该版本的新调用，已开始的请求可在原期限内完成。默认最多驻留四个版本，同一时刻准备一个。
+
+### 由 Edge Agent 自动准备版本
+
+指定计算节点上的 `openflare-edge run` 可以追加 `--compute-control-socket /绝对路径/control.sock`，与版本管理模式的执行器使用同一服务账户。主控登记准备意图后，Agent 领取任务并按授权下载部署包，执行器完成编译和实例化后由 Agent 上报就绪。Agent 定期查询已加载版本并续租，执行器重启后重新领取和加载。主控撤销分配后，Agent 回收相应版本。默认代理节点无需配置执行器。公网请求的站点绑定和内网调用仍需接入。

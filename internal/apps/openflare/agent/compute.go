@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/compute"
+	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
@@ -23,13 +24,12 @@ import (
 const computeKey = "compute.v1"
 
 func describeComputeAssignments(ctx context.Context, node *model.OpenFlareNode) (map[string]configResource, error) {
-	assignments := []model.ComputeAssignment{}
-	if node.HasCapability(protocol.ComputeExecutorCapability) {
-		var err error
-		assignments, err = repository.ListComputeAssignments(ctx, node)
-		if err != nil {
-			return nil, err
-		}
+	if !node.HasCapability(protocol.ComputeExecutorCapability) {
+		return nil, nil
+	}
+	assignments, err := repository.ListComputeAssignments(ctx, node)
+	if err != nil {
+		return nil, err
 	}
 	resource, err := inlineResource(assignments, "")
 	return map[string]configResource{computeKey: resource}, err
@@ -155,10 +155,6 @@ func bindComputeEndpoint(c *gin.Context) (computeEndpoint, bool) {
 		response.AbortUnauthorized(c, errInvalidAgentToken)
 		return computeEndpoint{}, false
 	}
-	if !node.HasCapability(protocol.ComputeExecutorCapability) {
-		response.AbortForbidden(c, "computeExecutorRequired")
-		return computeEndpoint{}, false
-	}
 	projectID, ok := httpx.NamedIDParam(c, "project_id")
 	if !ok {
 		return computeEndpoint{}, false
@@ -167,7 +163,25 @@ func bindComputeEndpoint(c *gin.Context) (computeEndpoint, bool) {
 	if !ok {
 		return computeEndpoint{}, false
 	}
-	return computeEndpoint{node: node, projectID: projectID, deploymentID: deploymentID}, true
+	node, ok = requireComputeExecutor(c, node)
+	return computeEndpoint{node: node, projectID: projectID, deploymentID: deploymentID}, ok
+}
+
+func requireComputeExecutor(c *gin.Context, authenticated *model.OpenFlareNode) (*model.OpenFlareNode, bool) {
+	// Capability changes can arrive on a different controller instance than the preparation call.
+	current, err := LoadHeartbeatNode(db.WithPrimaryReads(c.Request.Context()), authenticated)
+	if abortAgentError(c, err) {
+		return nil, false
+	}
+	if current.IsQuarantined() {
+		abortAgentError(c, newAgentError(http.StatusForbidden, errNodeQuarantined))
+		return nil, false
+	}
+	if current.Engine != enginePingora || !current.HasCapability(protocol.ComputeExecutorCapability) {
+		response.AbortForbidden(c, "computeExecutorRequired")
+		return nil, false
+	}
+	return current, true
 }
 
 func abortComputeOperation(c *gin.Context, err error) {

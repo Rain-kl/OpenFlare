@@ -40736,6 +40736,9 @@ const docTemplate = `{
                         "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.BufferedObservabilityRecord"
                     }
                 },
+                "compute_executor_supported": {
+                    "type": "boolean"
+                },
                 "config_sync_version": {
                     "type": "integer"
                 },
@@ -41044,6 +41047,9 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.BufferedObservabilityRecord"
                     }
+                },
+                "compute_executor_supported": {
+                    "type": "boolean"
                 },
                 "config_sync_version": {
                     "type": "integer"

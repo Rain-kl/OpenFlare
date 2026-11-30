@@ -44,6 +44,12 @@ func PullConfigHandler(c *gin.Context) {
 		response.AbortBadRequest(c, "Invalid configuration resource key or SHA-256")
 		return
 	}
+	if key == computeKey {
+		node, ok = requireComputeExecutor(c, node)
+		if !ok {
+			return
+		}
+	}
 	body, err := pullConfigResource(c.Request.Context(), node, key, hash)
 	switch {
 	case errors.Is(err, errConfigResourceNotFound):

@@ -59,6 +59,9 @@ enum Command {
         http_listen: String,
         #[arg(long)]
         tls_listen: Option<String>,
+        /// Local compute executor control socket. Unset on proxy-only nodes.
+        #[arg(long)]
+        compute_control_socket: Option<PathBuf>,
     },
 }
 
@@ -125,6 +128,7 @@ fn main() -> Result<()> {
             state_dir,
             http_listen,
             tls_listen,
+            compute_control_socket,
         } => {
             #[cfg(target_os = "linux")]
             harden_process();
@@ -146,7 +150,8 @@ fn main() -> Result<()> {
                 spool.clone(),
                 listeners.clone(),
             )?
-            .with_key_ring(keys.clone());
+            .with_key_ring(keys.clone())
+            .with_compute_executor(compute_control_socket)?;
             let (access_logs, log_writer) = telemetry::AccessLogBuffer::start(spool)?;
             let reload = proxy::run_server(
                 proxy::DataPlaneState {
