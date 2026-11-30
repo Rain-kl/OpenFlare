@@ -3,10 +3,10 @@
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import type { ReactNode } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, type LucideIcon } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
-import { PageContainer } from '@/components/common';
+import { PageContainer, PageHeader } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
@@ -36,6 +36,7 @@ function resolveTab(value: string | null): NodeDetailTabId | null {
 }
 
 export function NodeDetailShell({
+  icon,
   title,
   typeLabel,
   typeTone = 'info',
@@ -45,6 +46,7 @@ export function NodeDetailShell({
   backLabel,
   panels,
 }: {
+  icon: LucideIcon;
   title: string;
   typeLabel: string;
   typeTone?: StatusTone;
@@ -74,22 +76,19 @@ export function NodeDetailShell({
 
   return (
     <PageContainer>
-      <header className='flex flex-wrap items-start justify-between gap-4'>
-        <div className='flex min-w-0 items-start gap-3'>
-          <Button variant='ghost' size='icon-sm' className='shrink-0' asChild>
-            <Link href={backHref} aria-label={backLabel ?? t('backToList')}>
-              <ArrowLeft className='size-4' />
-            </Link>
-          </Button>
-
-          <div className='min-w-0 space-y-2'>
+      <header className='flex flex-col gap-4'>
+        <Button variant='ghost' size='sm' className='self-start' asChild>
+          <Link href={backHref}>
+            <ArrowLeft data-icon='inline-start' />
+            {backLabel ?? t('backToList')}
+          </Link>
+        </Button>
+        <PageHeader
+          icon={icon}
+          title={<span title={title}>{title}</span>}
+          badge={
             <div className='flex flex-wrap items-center gap-2'>
-              <h1 className='min-w-0 text-2xl font-semibold tracking-tight wrap-anywhere'>
-                {title}
-              </h1>
               <NodeStatusBadge label={typeLabel} tone={typeTone} />
-            </div>
-            <div className='flex flex-wrap items-center gap-2'>
               {statusBadges.map((badge) => (
                 <NodeStatusBadge
                   key={badge.label}
@@ -98,25 +97,26 @@ export function NodeDetailShell({
                 />
               ))}
             </div>
-          </div>
-        </div>
-        {actions}
+          }
+          actions={actions}
+          className='sm:flex-col sm:items-start lg:flex-row'
+        />
       </header>
 
       <Tabs
         value={activeTab}
         onValueChange={handleTabChange}
-        className='w-full gap-0'
+        className='w-full'
       >
         <TabsList
           variant='line'
-          className='h-auto w-full flex-wrap justify-start gap-x-4 gap-y-1 bg-transparent p-0 sm:gap-x-6'
+          className='mb-6 max-w-full flex-wrap justify-start gap-x-6 gap-y-2 group-data-[orientation=horizontal]/tabs:h-auto sm:gap-x-8'
         >
           {tabs.map((tabId) => (
             <TabsTrigger
               key={tabId}
               value={tabId}
-              className='h-auto flex-none rounded-none px-0 pb-3 pt-1 text-sm font-semibold data-[state=active]:text-foreground data-[state=inactive]:text-muted-foreground'
+              className='h-auto flex-none px-0 pb-2 text-xs font-semibold'
             >
               {t(TAB_LABELS[tabId])}
             </TabsTrigger>
@@ -124,7 +124,7 @@ export function NodeDetailShell({
         </TabsList>
 
         {tabs.map((tab) => (
-          <TabsContent key={tab} value={tab} className='mt-6 outline-none'>
+          <TabsContent key={tab} value={tab}>
             {activeTab === tab ? panels[tab] : null}
           </TabsContent>
         ))}

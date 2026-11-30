@@ -84,8 +84,8 @@ export function InstallCommand({ node }: { node: NodeItem }) {
 
   return (
     <Card className='border-dashed shadow-none'>
-      <CardHeader className='flex-row items-start justify-between space-y-0 gap-4'>
-        <div>
+      <CardHeader className='flex flex-wrap items-start justify-between gap-4 pb-3'>
+        <div className='flex min-w-0 flex-col gap-1'>
           <CardTitle className='text-base font-semibold'>
             {t(isCompute ? 'computeTitle' : 'edgeTitle')}
           </CardTitle>
@@ -101,7 +101,7 @@ export function InstallCommand({ node }: { node: NodeItem }) {
               className='h-7 text-xs'
               onClick={() => void handleCopy(scriptCommand, t('copiedScript'))}
             >
-              <Copy className='size-3.5 mr-1' />
+              <Copy data-icon='inline-start' />
               {t('copyScript')}
             </Button>
           ) : null}
@@ -112,23 +112,25 @@ export function InstallCommand({ node }: { node: NodeItem }) {
               className='h-7 text-xs'
               onClick={() => void handleCopy(dockerCommand, t('copiedDocker'))}
             >
-              <Copy className='size-3.5 mr-1' />
+              <Copy data-icon='inline-start' />
               {t('copyDocker')}
             </Button>
           ) : null}
         </div>
       </CardHeader>
-      <CardContent className='space-y-4'>
-        <div className='grid gap-4 md:grid-cols-2'>
-          <div className='rounded-lg border px-3 py-3'>
-            <p className='text-xs text-muted-foreground'>{t('nodeId')}</p>
-            <p className='mt-1 text-sm break-all font-medium'>{node.node_id}</p>
+      <CardContent className='flex flex-col gap-4'>
+        <dl className='grid gap-4 border-b border-dashed pb-4 sm:grid-cols-2'>
+          <div className='min-w-0'>
+            <dt className='flex h-8 items-center text-xs text-muted-foreground'>
+              {t('nodeId')}
+            </dt>
+            <dd className='mt-1 text-sm font-medium wrap-anywhere'>
+              {node.node_id}
+            </dd>
           </div>
-          <div className='rounded-lg border px-3 py-3'>
-            <div className='flex items-center justify-between gap-2'>
-              <p className='text-xs text-muted-foreground'>
-                {t(isCompute ? 'computeToken' : 'agentToken')}
-              </p>
+          <div className='min-w-0'>
+            <dt className='flex items-center gap-2 text-xs text-muted-foreground'>
+              {t(isCompute ? 'computeToken' : 'agentToken')}
               <Button
                 type='button'
                 variant='ghost'
@@ -139,25 +141,29 @@ export function InstallCommand({ node }: { node: NodeItem }) {
               >
                 {showSecrets ? <EyeOff /> : <Eye />}
               </Button>
-            </div>
-            <p
-              className={`mt-1 text-sm break-all font-medium transition-[filter] ${showSecrets ? '' : 'blur-sm select-none'}`}
+            </dt>
+            <dd
+              className={`mt-1 text-sm font-medium wrap-anywhere transition-[filter] ${showSecrets ? '' : 'blur-sm select-none'}`}
             >
               {node.access_token || tn('na')}
+            </dd>
+          </div>
+        </dl>
+
+        <div className='grid gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]'>
+          <div className='flex min-w-0 flex-col gap-2'>
+            <Label htmlFor='node-install-server-url'>{t('serverUrl')}</Label>
+            <Input
+              id='node-install-server-url'
+              value={serverUrl}
+              onChange={(event) => setServerUrl(event.target.value)}
+              placeholder='https://openflare.example.com'
+            />
+            <p className='text-xs text-muted-foreground'>
+              {t('serverUrlHint')}
             </p>
           </div>
-        </div>
-
-        <div className='space-y-2'>
-          <Label htmlFor='node-install-server-url'>{t('serverUrl')}</Label>
-          <Input
-            id='node-install-server-url'
-            value={serverUrl}
-            onChange={(event) => setServerUrl(event.target.value)}
-            placeholder='https://openflare.example.com'
-          />
-          <p className='text-xs text-muted-foreground'>{t('serverUrlHint')}</p>
-          <div className='flex flex-col gap-2 pt-1'>
+          <div className='flex min-w-0 flex-col gap-2'>
             <Label htmlFor='node-install-version'>
               {t('deploymentVersion')}
             </Label>
@@ -187,7 +193,7 @@ export function InstallCommand({ node }: { node: NodeItem }) {
         ) : (
           <>
             {scriptCommand ? (
-              <div className='space-y-2'>
+              <div className='flex min-w-0 flex-col gap-2'>
                 <p className='text-sm font-medium'>
                   {t(isCompute ? 'computeScriptLabel' : 'edgeScriptLabel')}
                 </p>
@@ -195,20 +201,20 @@ export function InstallCommand({ node }: { node: NodeItem }) {
                   {t(isCompute ? 'computeScriptHint' : 'edgeScriptHint')}
                 </p>
                 <pre
-                  className={`overflow-x-auto rounded-lg border bg-muted/40 p-3 text-xs whitespace-pre-wrap transition-[filter] ${showSecrets ? '' : 'blur-sm select-none'}`}
+                  className={`overflow-x-auto rounded-lg border border-dashed bg-muted/20 p-3 text-xs whitespace-pre-wrap transition-[filter] ${showSecrets ? '' : 'blur-sm select-none'}`}
                 >
                   {scriptCommand}
                 </pre>
               </div>
             ) : null}
             {dockerCommand ? (
-              <div className='flex flex-col gap-2'>
+              <div className='flex min-w-0 flex-col gap-2'>
                 <p className='text-sm font-medium'>{t('dockerLabel')}</p>
                 <p className='text-xs text-muted-foreground'>
                   {t('edgeDockerHint')}
                 </p>
                 <pre
-                  className={`overflow-x-auto rounded-lg border bg-muted/40 p-3 text-xs whitespace-pre-wrap transition-[filter] ${showSecrets ? '' : 'blur-sm select-none'}`}
+                  className={`overflow-x-auto rounded-lg border border-dashed bg-muted/20 p-3 text-xs whitespace-pre-wrap transition-[filter] ${showSecrets ? '' : 'blur-sm select-none'}`}
                 >
                   {dockerCommand}
                 </pre>

@@ -126,7 +126,7 @@ export function NodeSecuritySection({ node }: { node: NodeItem }) {
       )}
 
       <Card>
-        <CardHeader className='flex flex-row items-start justify-between gap-3 space-y-0'>
+        <CardHeader className='flex flex-wrap items-start justify-between gap-3 pb-3'>
           <div className='space-y-1'>
             <CardTitle className='flex items-center gap-2 text-base'>
               <KeyRound className='size-4 text-primary' />

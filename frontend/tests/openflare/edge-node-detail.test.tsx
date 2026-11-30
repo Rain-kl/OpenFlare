@@ -204,13 +204,24 @@ describe('Edge node detail tabs', () => {
     expect(panel.getByTestId('mock-install-command')).toBeInTheDocument();
     expect(panel.getByTestId('mock-security-section')).toBeInTheDocument();
     expect(panel.getByText(en.nodes.edge.runtimeMessages)).toBeInTheDocument();
+    const actions = within(
+      panel.getByRole('region', { name: en.nodes.edge.actionsTitle }),
+    );
     for (const name of [
       en.nodes.forceSync,
-      en.nodes.edge.restartEdge,
       en.nodes.security.quarantineAction,
       en.nodes.delete,
     ]) {
-      expect(panel.getByRole('button', { name })).toBeInTheDocument();
+      expect(actions.getByRole('button', { name })).toBeInTheDocument();
+    }
+    const header = within(screen.getByRole('banner'));
+    for (const name of [
+      en.nodes.edit,
+      en.nodes.edge.upgrade,
+      en.nodes.edge.restartEdge,
+    ]) {
+      expect(header.getByRole('button', { name })).toBeInTheDocument();
+      expect(panel.queryByRole('button', { name })).not.toBeInTheDocument();
     }
   });
 });
