@@ -40,5 +40,6 @@ type ComputeRelayPath struct {
 	GatewayURL    string `json:"gateway_url"`
 	GatewaySecret string `json:"gateway_secret"`
 	Grant         string `json:"grant"`
+	ProbeGrant    string `json:"probe_grant,omitempty"`
 	ExpiresAt     int64  `json:"expires_at"`
 }

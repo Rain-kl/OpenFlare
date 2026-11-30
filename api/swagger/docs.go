@@ -40402,6 +40402,9 @@ const docTemplate = `{
                 "grant": {
                     "type": "string"
                 },
+                "probe_grant": {
+                    "type": "string"
+                },
                 "relay_id": {
                     "type": "integer"
                 }

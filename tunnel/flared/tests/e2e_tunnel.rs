@@ -236,7 +236,10 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert!(succeeded, "E2E HTTP request over in-process Noise Rathole tunnel did not succeed in time");
+    assert!(
+        succeeded,
+        "E2E HTTP request over in-process Noise Rathole tunnel did not succeed in time"
+    );
 
     // 6. Verify gateway auth rejection
     let unauth = http_client
@@ -281,6 +284,15 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
                                 let calls = calls.clone();
                                 let verifier = verifier.clone();
                                 async move {
+                                    if verifier.authorize_probe(&req) == Some(42) {
+                                        let mut reply = Response::new(Full::new(Bytes::new()));
+                                        *reply.status_mut() = StatusCode::NO_CONTENT;
+                                        reply.headers_mut().insert(
+                                            openflare_tunnel_common::compute::PROBE_REPLY_HEADER,
+                                            "ready".parse().unwrap(),
+                                        );
+                                        return Ok(reply);
+                                    }
                                     assert_eq!(verifier.authorize(req.headers()), Some(42));
                                     assert!(!req
                                         .headers()
@@ -319,6 +331,30 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
         .unwrap()
         .as_secs();
     let grant = sign_grant(&key, now + 60);
+    let probe_message = format!("of-compute-probe-v1:7:42:1:{}", now + 60);
+    let probe_grant = format!(
+        "{probe_message}.{}",
+        URL_SAFE_NO_PAD.encode(key.sign(probe_message.as_bytes()))
+    );
+    let before = calls.load(Ordering::Relaxed);
+    let probe = http_client
+        .head(format!(
+            "http://{gw_addr}{}",
+            openflare_tunnel_common::compute::PROBE_PATH
+        ))
+        .header(HEADER_OPENFLARE_TUNNEL_ID, "7")
+        .header(HEADER_OPENFLARE_RELAY_AUTH, &gw_secret)
+        .header(DEPLOYMENT_HEADER, "42")
+        .header(GRANT_HEADER, &probe_grant)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(probe.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        probe.headers()[openflare_tunnel_common::compute::PROBE_REPLY_HEADER],
+        "ready"
+    );
+    assert_eq!(calls.load(Ordering::Relaxed), before);
     let expired = sign_grant(&key, now - 1);
     let post = || {
         http_client
@@ -326,7 +362,7 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
             .header(HEADER_OPENFLARE_TUNNEL_ID, "7")
             .header(HEADER_OPENFLARE_RELAY_AUTH, &gw_secret)
     };
-    for (deployment, signature) in [("43", &grant), ("42", &expired)] {
+    for (deployment, signature) in [("43", &grant), ("42", &expired), ("42", &probe_grant)] {
         let response = post()
             .header(DEPLOYMENT_HEADER, deployment)
             .header(GRANT_HEADER, signature)

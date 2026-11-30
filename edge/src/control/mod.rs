@@ -1,6 +1,7 @@
 use crate::config::SnapshotStore;
 pub(crate) mod compute;
 pub(crate) mod compute_agent;
+mod compute_probe;
 pub(crate) mod compute_routing;
 pub(crate) mod config_sync;
 mod node_ip;
@@ -61,6 +62,7 @@ pub struct Runtime {
     heartbeat_received: Arc<Notify>,
     compute_executor: Option<compute::Executor>,
     compute_routes: compute_routing::RemoteRoutes,
+    compute_paths: crate::proxy::compute_paths::PathQuality,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,6 +219,7 @@ impl Runtime {
             heartbeat_received: Arc::default(),
             compute_executor: None,
             compute_routes: Default::default(),
+            compute_paths: Default::default(),
         })
     }
 
@@ -273,6 +276,10 @@ impl Runtime {
         cache: &'static dyn crate::ofc::peer::http_cache::Source,
     ) {
         self.http_cache = Some(cache);
+    }
+
+    pub(crate) fn compute_paths(&self) -> crate::proxy::compute_paths::PathQuality {
+        self.compute_paths.clone()
     }
 
     async fn run(&self) {
@@ -341,6 +348,7 @@ impl Runtime {
                     authenticated.pages_ofpd.regional(),
                 ),
                 authenticated.pages_ofpd.run_regional(),
+                compute_probe::run(&authenticated.compute_routes, &authenticated.compute_paths),
                 async {
                     if let Some(executor) = &authenticated.compute_executor {
                         executor
