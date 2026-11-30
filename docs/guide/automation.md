@@ -72,6 +72,26 @@ openflare compute verify deployment.zip
 
 `pack` 生成包含 `openflare.json` 和 `handler.wasm` 的部署包，目标文件已存在时返回错误。`verify` 检查 ZIP 成员、组件大小和 SHA-256。可调用状态由执行器加载、链接和探测后确认。
 
+### 测量计算节点的单线程性能
+
+使用 WASI SDK 34.0 的 `clang` 在 CoreMark `v1.01` 源码目录构建固定基准件。该源码标签对应提交 `cfa9ab377835911f23d9b0831c7be302ed1f58de`。 [CoreMark 源码](https://github.com/eembc/coremark/tree/v1.01) · [WASI SDK 34.0](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-34)
+
+```sh
+"$WASI_SDK_PATH/bin/clang" --target=wasm32-wasip2 -O3 \
+  -DSEED_METHOD=SEED_ARG -DITERATIONS=0 -DMULTITHREAD=1 \
+  -DFLAGS_STR='"-O3 --target=wasm32-wasip2"' -I. -Ilinux \
+  core_list_join.c core_main.c core_matrix.c core_state.c core_util.c \
+  linux/core_portme.c -Wl,--strip-all -o coremark.wasm
+```
+
+将生成的 `coremark.wasm` 复制到计算节点，在执行器使用的 CPU 配额与亲和性约束下运行。选择节点空闲时测量，避免其他负载占用测试 CPU。
+
+```sh
+openflare-compute benchmark --component ./coremark.wasm
+```
+
+命令验证基准件 SHA-256，运行 CoreMark 的两组标准种子并验证正确性，每组计时至少 10 秒。输出 JSON 包含 `profile`、`iterations_per_second`、编译耗时和测量时间。比较节点时使用相同的 `profile`。结果目前供管理员核对所选节点，控制面尚未按跑分自动放置部署。
+
 ## 6. 准备和激活边缘函数部署
 
 发布接口沿用控制台管理员会话，也接受具备管理员权限的 `X-Access-Token`。以下路径以 `/api/v1/d/compute` 为前缀。
