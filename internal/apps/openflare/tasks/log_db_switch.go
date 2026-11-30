@@ -215,6 +215,7 @@ func clearTargetLogTables(ctx context.Context, dst *logstore.Store) error {
 		dst.Observability.DeleteAllPingRecords,
 		dst.Observability.DeleteAllNetworkQualitySamples,
 		dst.Observability.DeleteAllDNSMetricSnapshots,
+		dst.Observability.DeleteAllComputeMetricSnapshots,
 	} {
 		if _, err := fn(ctx); err != nil {
 			return err
@@ -308,10 +309,16 @@ func copyObservability(ctx context.Context, src, dst *logstore.Store) error {
 		func(row analyticsmodel.NetworkQualitySample) uint64 { return row.ID }); err != nil {
 		return err
 	}
-	return copyAnalyticsTable(ctx, "dns_metric_snapshots",
+	if err := copyAnalyticsTable(ctx, "dns_metric_snapshots",
 		src.Observability.ListDNSMetricSnapshotsForMigration,
 		dst.Observability.BatchInsertDNSMetricSnapshots,
-		func(row analyticsmodel.DNSMetricSnapshot) uint64 { return row.ID })
+		func(row analyticsmodel.DNSMetricSnapshot) uint64 { return row.ID }); err != nil {
+		return err
+	}
+	return copyAnalyticsTable(ctx, "compute_metric_snapshots",
+		src.Observability.ListComputeMetricSnapshotsForMigration,
+		dst.Observability.BatchInsertComputeMetricSnapshots,
+		func(row analyticsmodel.ComputeMetricSnapshot) uint64 { return row.ID })
 }
 
 // copyAnalyticsTable 按 id 升序分批复制单张日志/分析表；rowID 返回单行主键值。

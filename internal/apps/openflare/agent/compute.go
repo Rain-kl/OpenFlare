@@ -13,6 +13,7 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/compute"
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/model/analytics"
 	"github.com/Rain-kl/Wavelet/internal/openflare/computepackage"
 	"github.com/Rain-kl/Wavelet/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
@@ -27,12 +28,13 @@ import (
 const computeKey = "compute.v1"
 
 type computeHeartbeatInput struct {
-	Version           string                       `json:"version" binding:"required"`
-	ConfigSyncVersion int                          `json:"config_sync_version" binding:"required"`
-	Profile           *protocol.NodeSystemProfile  `json:"profile,omitempty"`
-	HostMetrics       *protocol.NodeMetricSnapshot `json:"host_metrics,omitempty"`
-	ComputeCapacity   *model.ComputeCapacity       `json:"compute_capacity,omitempty"`
-	DirectIngress     bool                         `json:"direct_ingress,omitempty"`
+	Version           string                             `json:"version" binding:"required"`
+	ConfigSyncVersion int                                `json:"config_sync_version" binding:"required"`
+	Profile           *protocol.NodeSystemProfile        `json:"profile,omitempty"`
+	HostMetrics       *protocol.NodeMetricSnapshot       `json:"host_metrics,omitempty"`
+	ComputeCapacity   *model.ComputeCapacity             `json:"compute_capacity,omitempty"`
+	ComputeMetrics    []analytics.ComputeExecutionSample `json:"compute_metrics,omitempty"`
+	DirectIngress     bool                               `json:"direct_ingress,omitempty"`
 }
 
 // applyComputeCapacity clears the previous sample whenever the executor stops reporting.
@@ -81,6 +83,7 @@ func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, payloa
 		return nil, err
 	}
 	PersistHeartbeatObservability(ctx, node.NodeID, payload, *node.LastSeenAt)
+	recordComputeMetrics(ctx, node, payload.ComputeMetrics, *node.LastSeenAt)
 	resources, err := describeComputeAssignments(ctx, node)
 	if err != nil {
 		return nil, err
@@ -121,7 +124,7 @@ func ComputeHeartbeatHandler(c *gin.Context) {
 		IP: resolveReportedNodeIP("", requestClientIP(c)), Engine: enginePingora,
 		ContractVersion: edgeconfig.ContractVersion, ConfigSyncVersion: input.ConfigSyncVersion,
 		Version: input.Version, Profile: input.Profile, HostMetrics: input.HostMetrics,
-		ComputeCapacity: input.ComputeCapacity,
+		ComputeCapacity: input.ComputeCapacity, ComputeMetrics: input.ComputeMetrics,
 	}
 	manifest, err := computeHeartbeat(c.Request.Context(), node, payload, input.DirectIngress)
 	if abortAgentError(c, err) {

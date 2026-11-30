@@ -3,7 +3,11 @@ import type { InternalAxiosRequestConfig } from 'axios';
 import { apiConfig } from '@/lib/services/core/config';
 
 import { OpenFlareBaseService } from '../base.service';
-import type { ComputeDeployment, ComputeProject } from './types';
+import type {
+  ComputeDeployment,
+  ComputeMetricBucket,
+  ComputeProject,
+} from './types';
 
 export const computeQueryKey = ['openflare', 'compute'] as const;
 export const computeProjectKey = (id: number) =>
@@ -23,6 +27,19 @@ export class ComputeService extends OpenFlareBaseService {
 
   static getProject(id: number) {
     return this.get<ComputeProject>(`/${id}`);
+  }
+
+  static getMetrics(
+    id: number,
+    hours: number,
+    deployment: number,
+    node: string,
+  ) {
+    return this.get<ComputeMetricBucket[]>(`/${id}/metrics`, {
+      hours,
+      deployment_id: deployment || undefined,
+      node_id: node || undefined,
+    });
   }
 
   static createProject(name: string) {

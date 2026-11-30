@@ -85,6 +85,17 @@
     "noExecutors": "No Compute nodes are available.",
     "registeredNodes": "Manage nodes",
     "topStatusCodes": "Most common HTTP status codes",
-    "statusCode": "HTTP status"
+    "statusCode": "HTTP status",
+    "executionMetrics": "Execution metrics",
+    "executionCount": "Executions",
+    "executionErrors": "Runtime failures",
+    "executionCancelled": "Cancellations",
+    "meanCPU": "Mean CPU time",
+    "meanElapsed": "Mean execution time",
+    "allVersions": "All versions",
+    "allExecutors": "All executors",
+    "moreVersions": "Load more versions",
+    "metricsFiltersFailed": "Could not load versions or executors.",
+    "noExecutions": "No executions in the selected range."
   }
 }

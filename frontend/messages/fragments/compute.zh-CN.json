@@ -85,6 +85,17 @@
     "noExecutors": "暂无可选的计算节点。",
     "registeredNodes": "管理节点",
     "topStatusCodes": "常见 HTTP 状态码",
-    "statusCode": "HTTP 状态码"
+    "statusCode": "HTTP 状态码",
+    "executionMetrics": "执行指标",
+    "executionCount": "执行次数",
+    "executionErrors": "运行时失败",
+    "executionCancelled": "取消次数",
+    "meanCPU": "平均 CPU 时间",
+    "meanElapsed": "平均执行耗时",
+    "allVersions": "所有版本",
+    "allExecutors": "所有执行节点",
+    "moreVersions": "加载更多版本",
+    "metricsFiltersFailed": "版本或节点列表加载失败。",
+    "noExecutions": "所选范围暂无执行数据。"
   }
 }

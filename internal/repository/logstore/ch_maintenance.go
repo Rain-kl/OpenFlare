@@ -18,12 +18,13 @@ const (
 
 // DDL TTL days for ClickHouse tables (must match goose ClickHouse migrations).
 const (
-	chTableTTLDaysNodeAccessLogs        = 90
-	chTableTTLDaysNodeMetricSnapshots   = 30
-	chTableTTLDaysNodePingRecords       = 30
-	chTableTTLDaysUserAccessLogs        = 180
-	chTableTTLDaysNetworkQualitySamples = 30
-	chTableTTLDaysDNSMetricSnapshots    = 30
+	chTableTTLDaysNodeAccessLogs         = 90
+	chTableTTLDaysNodeMetricSnapshots    = 30
+	chTableTTLDaysNodePingRecords        = 30
+	chTableTTLDaysUserAccessLogs         = 180
+	chTableTTLDaysNetworkQualitySamples  = 30
+	chTableTTLDaysDNSMetricSnapshots     = 30
+	chTableTTLDaysComputeMetricSnapshots = 30
 )
 
 func countClickHouseRows(ctx context.Context, conn driver.Conn, countSQL string, countArgs []any) (int64, error) {

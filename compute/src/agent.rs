@@ -63,6 +63,10 @@ async fn heartbeats(
         if let Some(capacity) = executor.capacity().await {
             payload["compute_capacity"] = capacity;
         }
+        let metrics = executor.take_metrics().await;
+        if !metrics.is_empty() {
+            payload["compute_metrics"] = metrics.into();
+        }
         match controller.heartbeat::<Manifest>(payload).await {
             Ok(Some(manifest)) => {
                 ensure!(

@@ -15,6 +15,7 @@ func registerOpenFlareComputeRoutes(group *gin.RouterGroup) {
 	httpx.RegisterCollection(routes, "GET", compute.ListProjectsHandler)
 	httpx.RegisterCollection(routes, "POST", compute.CreateProjectHandler)
 	routes.GET("/:id", compute.GetProjectHandler)
+	routes.GET("/:id/metrics", compute.MetricsHandler)
 	routes.GET("/:id/deployments", compute.ListDeploymentsHandler)
 	routes.GET("/:id/deployments/:deployment_id", compute.GetDeploymentHandler)
 	routes.POST("/:id/deployments", compute.UploadDeploymentHandler)

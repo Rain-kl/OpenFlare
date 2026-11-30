@@ -3,6 +3,7 @@ mod benchmark;
 mod direct;
 mod engine;
 mod managed;
+mod metrics;
 mod package;
 mod resources;
 
@@ -221,7 +222,7 @@ async fn run(options: Options) -> Result<()> {
             serve(listener, CONNECTION_TIMEOUT, move |request| {
                 let function = function.clone();
                 let slots = slots.clone();
-                async move { invoke(request, &function, slots).await }
+                async move { invoke(request, &function, slots, None).await }
             })
             .await
         }
@@ -274,7 +275,12 @@ where
     }
 }
 
-async fn invoke(request: Request<Incoming>, function: &Function, slots: Arc<Semaphore>) -> Reply {
+async fn invoke(
+    request: Request<Incoming>,
+    function: &Function,
+    slots: Arc<Semaphore>,
+    metrics: Option<(&metrics::Metrics, u64)>,
+) -> Reply {
     if request.method() == Method::CONNECT || request.headers().contains_key(header::UPGRADE) {
         return reject(StatusCode::BAD_REQUEST);
     }
@@ -286,7 +292,7 @@ async fn invoke(request: Request<Incoming>, function: &Function, slots: Arc<Sema
         return reject(StatusCode::SERVICE_UNAVAILABLE);
     };
     let deadline = Instant::now() + EXECUTION_TIMEOUT;
-    match tokio::time::timeout_at(deadline, function.invoke(request, deadline)).await {
+    match tokio::time::timeout_at(deadline, function.invoke(request, deadline, metrics)).await {
         Ok(Ok(engine::StreamingResponse { response, guest })) => {
             let (mut parts, body) = response.into_parts();
             let headers_len = parts
