@@ -1,5 +1,13 @@
 {
   "compute": {
+    "instanceManagement": "Instances",
+    "applicationManagement": "Applications",
+    "createInstance": "Add instance",
+    "instanceList": "Instance list",
+    "emptyInstances": "No compute instances yet.",
+    "instanceEditorDescription": "Set the instance name, network group, and connection address.",
+    "backToInstances": "Back to instances",
+    "instanceVersion": "Compute version",
     "title": "Compute",
     "application": "Application name",
     "create": "Create application",

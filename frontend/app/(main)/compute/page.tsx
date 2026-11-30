@@ -68,7 +68,7 @@ export default function ComputePage() {
     <PageContainer>
       <PageHeader
         icon={Cpu}
-        title={t('title')}
+        title={t('applicationManagement')}
         actions={
           <Button
             size='sm'

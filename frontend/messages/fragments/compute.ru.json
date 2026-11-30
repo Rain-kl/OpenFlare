@@ -1,5 +1,13 @@
 {
   "compute": {
+    "instanceManagement": "Экземпляры",
+    "applicationManagement": "Приложения",
+    "createInstance": "Добавить экземпляр",
+    "instanceList": "Список экземпляров",
+    "emptyInstances": "Вычислительных экземпляров пока нет.",
+    "instanceEditorDescription": "Укажите имя экземпляра, сетевую группу и адрес подключения.",
+    "backToInstances": "К списку экземпляров",
+    "instanceVersion": "Версия Compute",
     "title": "Вычисления",
     "application": "Имя приложения",
     "create": "Создать приложение",

@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FileText, Plus, Server, Tags } from 'lucide-react';
+import { Cpu, FileText, Plus, Server, Tags } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
@@ -23,6 +23,7 @@ import type {
   NodeListQuery,
   NodeMutationPayload,
   NodeStatus,
+  NodeType,
 } from '@/lib/services/openflare';
 import { NodeService } from '@/lib/services/openflare';
 
@@ -38,13 +39,17 @@ import { getErrorMessage } from './components/node-utils';
 const nodesQueryKey = ['openflare', 'nodes'];
 const pageSize = 50;
 
-export function NodesPageClient() {
-  return <NodesPage />;
-}
-
-function NodesPage() {
+export function NodesPageClient({
+  nodeType = 'edge_node',
+}: {
+  nodeType?: NodeType;
+} = {}) {
   const t = useTranslations('nodes');
+  const compute = useTranslations('compute');
   const tc = useTranslations('common');
+  const isCompute = nodeType === 'compute_node';
+  const Icon = isCompute ? Cpu : Server;
+  const createLabel = isCompute ? compute('createInstance') : t('create');
   const queryClient = useQueryClient();
   const [editorOpen, setEditorOpen] = useState(false);
   const [tagsOpen, setTagsOpen] = useState(false);
@@ -76,7 +81,7 @@ function NodesPage() {
     page_size: pageSize,
     search: debouncedSearch,
     status,
-    node_type: '' as const,
+    node_type: nodeType,
     include_monitoring: true,
   };
   const nodesQuery = useQuery({
@@ -145,34 +150,38 @@ function NodesPage() {
   return (
     <PageContainer>
       <PageHeader
-        icon={Server}
-        title={t('title')}
+        icon={Icon}
+        title={isCompute ? compute('instanceManagement') : t('title')}
         actions={
           <>
-            <Button
-              type='button'
-              variant='outline'
-              size='sm'
-              onClick={() => setTagsOpen(true)}
-            >
-              <Tags data-icon='inline-start' />
-              {t('manageTags')}
-            </Button>
-            <Button variant='outline' size='icon-sm' asChild>
-              <Link
-                href='/apply-logs'
-                aria-label={t('applyLogs')}
-                title={t('applyLogs')}
-              >
-                <FileText />
-              </Link>
-            </Button>
+            {!isCompute && (
+              <>
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  onClick={() => setTagsOpen(true)}
+                >
+                  <Tags data-icon='inline-start' />
+                  {t('manageTags')}
+                </Button>
+                <Button variant='outline' size='icon-sm' asChild>
+                  <Link
+                    href='/apply-logs'
+                    aria-label={t('applyLogs')}
+                    title={t('applyLogs')}
+                  >
+                    <FileText />
+                  </Link>
+                </Button>
+              </>
+            )}
             <Button
               type='button'
               variant='secondary'
               size='icon-sm'
-              aria-label={t('create')}
-              title={t('create')}
+              aria-label={createLabel}
+              title={createLabel}
               onClick={() => setEditorOpen(true)}
             >
               <Plus />
@@ -184,7 +193,7 @@ function NodesPage() {
       <Card className='gap-2'>
         <CardHeader className='flex flex-wrap items-start justify-between gap-3 px-4'>
           <CardTitle className='flex min-h-8 items-center text-base font-semibold'>
-            {t('listTitle')}
+            {isCompute ? compute('instanceList') : t('listTitle')}
           </CardTitle>
           <NodeListControls
             view={view}
@@ -210,7 +219,7 @@ function NodesPage() {
           )}
           {nodesQuery.isLoading ? (
             <LoadingStateWithBorder
-              icon={Server}
+              icon={Icon}
               description={t('loadingList')}
             />
           ) : nodesQuery.isError ? (
@@ -223,9 +232,13 @@ function NodesPage() {
             </div>
           ) : nodes.length === 0 ? (
             <EmptyStateWithBorder
-              icon={Server}
+              icon={Icon}
               description={
-                debouncedSearch || status ? t('emptyFilter') : t('emptyAll')
+                debouncedSearch || status
+                  ? t('emptyFilter')
+                  : isCompute
+                    ? compute('emptyInstances')
+                    : t('emptyAll')
               }
             />
           ) : (
@@ -259,6 +272,7 @@ function NodesPage() {
       <NodeEditorDialog
         open={editorOpen}
         node={null}
+        nodeType={nodeType}
         submitting={createMutation.isPending}
         onClose={() => setEditorOpen(false)}
         onSubmit={async (payload) => {
@@ -266,7 +280,9 @@ function NodesPage() {
         }}
       />
 
-      <NodeTagsDialog open={tagsOpen} onOpenChange={setTagsOpen} />
+      {!isCompute && (
+        <NodeTagsDialog open={tagsOpen} onOpenChange={setTagsOpen} />
+      )}
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}

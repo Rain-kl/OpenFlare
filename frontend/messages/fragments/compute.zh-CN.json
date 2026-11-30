@@ -1,5 +1,13 @@
 {
   "compute": {
+    "instanceManagement": "实例管理",
+    "applicationManagement": "应用管理",
+    "createInstance": "新增实例",
+    "instanceList": "实例列表",
+    "emptyInstances": "暂无计算实例。",
+    "instanceEditorDescription": "设置实例名称、线路组和连接地址。",
+    "backToInstances": "返回实例列表",
+    "instanceVersion": "Compute 版本",
     "title": "边缘计算",
     "application": "应用名称",
     "create": "创建应用",

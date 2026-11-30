@@ -46,7 +46,9 @@ export type OpenFlareSidebarNavEntry =
   | ({ kind: 'item' } & OpenFlareNavItem)
   | ({ kind: 'group' } & OpenFlareNavGroup);
 
-/** 节点管理折叠组 */
+export const computeInstancesPath = '/nodes/compute';
+
+/** 边缘节点折叠组 */
 export const openflareNodeNavGroup: OpenFlareNavGroup = {
   titleKey: 'nodes',
   icon: Server,
@@ -59,6 +61,20 @@ export const openflareNodeNavGroup: OpenFlareNavGroup = {
     },
     { titleKey: 'nodePing', url: '/nodes/ping' },
     { titleKey: 'nodeExec', url: '/nodes/exec' },
+  ],
+};
+
+export const openflareComputeNavGroup: OpenFlareNavGroup = {
+  titleKey: 'compute',
+  icon: Cpu,
+  items: [
+    { titleKey: 'computeInstances', url: computeInstancesPath },
+    {
+      titleKey: 'computeApplications',
+      url: '/compute',
+      exact: true,
+      childUrls: ['/compute/detail'],
+    },
   ],
 };
 
@@ -159,13 +175,7 @@ export const openflareSidebarNav: OpenFlareSidebarNavEntry[] = [
     icon: FileText,
     childUrls: ['/pages/detail'],
   },
-  {
-    kind: 'item',
-    titleKey: 'compute',
-    url: '/compute',
-    icon: Cpu,
-    childUrls: ['/compute/detail'],
-  },
+  { kind: 'group', ...openflareComputeNavGroup },
   {
     kind: 'item',
     titleKey: 'attackLogs',

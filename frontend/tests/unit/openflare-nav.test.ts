@@ -4,6 +4,8 @@ import {
   isNavGroupActive,
   isOpenFlareConsoleRoute,
   matchesNavPath,
+  openflareComputeNavGroup,
+  openflareNodeNavGroup,
   openflareWebsiteNavGroup,
   parseMenuDisplayConfig,
 } from '@/lib/navigation/openflare-nav';
@@ -47,5 +49,15 @@ describe('openflare-nav', () => {
       '/nodes': false,
       '/waf': true,
     });
+  });
+
+  it('highlights the compute group for instance and application details', () => {
+    const instance = '/nodes/compute/detail';
+    expect(isNavGroupActive(instance, openflareComputeNavGroup)).toBe(true);
+    expect(isNavGroupActive(instance, openflareNodeNavGroup)).toBe(false);
+    expect(isNavGroupActive('/compute/detail', openflareComputeNavGroup)).toBe(
+      true,
+    );
+    expect(isOpenFlareConsoleRoute(instance)).toBe(true);
   });
 });

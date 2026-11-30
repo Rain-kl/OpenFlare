@@ -175,7 +175,7 @@
       "previous": "Previous",
       "next": "Next"
     },
-    "title": "Nodes",
+    "title": "Edge nodes",
     "manageTags": "Manage Tags",
     "tags": {
       "title": "Node Routing Tags",
@@ -379,6 +379,12 @@
       "errVhostPort": "Enter a valid VHost port"
     },
     "install": {
+      "computeTitle": "Compute instance deployment",
+      "computeDesc": "Connect OpenFlare Compute to the controller with this instance token.",
+      "computeToken": "Instance token",
+      "computeScriptLabel": "Linux installation script",
+      "computeScriptHint": "This command connects the instance to the controller. Use authenticated HTTPS or a compute tunnel for application traffic.",
+      "canaryVersion": "Canary",
       "edgeTitle": "Edge node deploy",
       "edgeDesc": "Use the Agent Token to join an edge node to the control plane.",
       "edgeScriptLabel": "Local deployment (OpenFlare Edge / Linux)",
