@@ -79,7 +79,8 @@ function buildFormValues(node: NodeItem | null): NodeFormValues {
   if (!node) return defaultForm;
 
   return {
-    compute_direct_url: node.compute_direct_url ?? '',
+    compute_direct_url:
+      node.node_type === 'compute_node' ? (node.compute_direct_url ?? '') : '',
     name: node.name,
     ip: node.ip,
     ip_manual_override: node.ip_manual_override,
@@ -124,7 +125,9 @@ function toPayload(
 
   return {
     node_type: nodeType,
-    compute_direct_url: form.compute_direct_url,
+    ...(nodeType === 'compute_node' && {
+      compute_direct_url: form.compute_direct_url,
+    }),
     name: form.name.trim(),
     ip: form.ip.trim(),
     ip_manual_override: form.ip_manual_override,
@@ -238,20 +241,22 @@ export function NodeEditorDialog({
             ) : null}
           </div>
 
-          <div className='flex flex-col gap-2'>
-            <Label htmlFor='compute-direct-url'>
-              {compute('directEndpoint')}
-            </Label>
-            <Input
-              id='compute-direct-url'
-              type='url'
-              placeholder='https://'
-              {...form.register('compute_direct_url')}
-            />
-            <p className='text-xs text-muted-foreground'>
-              {compute('directEndpointHint')}
-            </p>
-          </div>
+          {isCompute && (
+            <div className='flex flex-col gap-2'>
+              <Label htmlFor='compute-direct-url'>
+                {compute('directEndpoint')}
+              </Label>
+              <Input
+                id='compute-direct-url'
+                type='url'
+                placeholder='https://'
+                {...form.register('compute_direct_url')}
+              />
+              <p className='text-xs text-muted-foreground'>
+                {compute('directEndpointHint')}
+              </p>
+            </div>
+          )}
 
           <div className='space-y-2'>
             <Label htmlFor='node-ip'>{t('editor.ip')}</Label>
