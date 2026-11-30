@@ -3,7 +3,7 @@ name = "openflare-compute"
 version = "0.1.0"
 edition = "2021"
 description = "OpenFlare Wasmtime HTTP application runtime"
-license = "Apache-2.0"
+license = "Elastic-2.0"
 
 [dependencies]
 anyhow = "1"

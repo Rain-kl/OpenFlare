@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 // Package batchwriter provides a reusable buffered batch writer for high-throughput
 // append-only sinks such as ClickHouse. Each business domain should own an independent

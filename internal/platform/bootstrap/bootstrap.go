@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 // Package bootstrap wires cross-module integrations and process-level subsystem initialization.
 // All registrations use sync.Once so entry points can call them safely without import-order side effects.

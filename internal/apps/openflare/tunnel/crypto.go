@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 // Package tunnel implements control-plane management, authentication, routing, and deployment for OpenFlare tunnels and relays.
 package tunnel

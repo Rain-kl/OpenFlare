@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 // Package routeidentity resolves proxy route site names and normalized domains
 // for OpenFlare control-plane, migration, and edge rendering.
