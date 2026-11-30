@@ -24,12 +24,43 @@ import { formatBytes } from '@/lib/utils/metrics';
 import { getErrorMessage } from '@/lib/utils';
 
 import { useComputeRoutes } from './domains-tab';
+import { ExecutionMetrics } from './execution-metrics';
 
 export function MetricsTab({ projectId }: { projectId: number }) {
   const t = useTranslations('compute');
+  const [hours, setHours] = useState(24);
+  return (
+    <section className='flex flex-col gap-5'>
+      <label className='flex flex-wrap items-center gap-2 self-end text-sm'>
+        {t('range')}
+        <select
+          className='h-9 rounded-md border bg-background px-2'
+          value={hours}
+          onChange={(event) => setHours(Number(event.target.value))}
+        >
+          {[1, 24, 168].map((count) => (
+            <option key={count} value={count}>
+              {t('hours', { count })}
+            </option>
+          ))}
+        </select>
+      </label>
+      <ExecutionMetrics projectId={projectId} hours={hours} />
+      <EdgeTrafficMetrics projectId={projectId} hours={hours} />
+    </section>
+  );
+}
+
+function EdgeTrafficMetrics({
+  projectId,
+  hours,
+}: {
+  projectId: number;
+  hours: number;
+}) {
+  const t = useTranslations('compute');
   const common = useTranslations('common');
   const locale = useLocale();
-  const [hours, setHours] = useState(24);
   const { query: routeQuery, routes } = useComputeRoutes(projectId);
   const hosts = [
     ...new Set(
@@ -77,21 +108,7 @@ export function MetricsTab({ projectId }: { projectId: number }) {
 
   return (
     <section className='flex flex-col gap-4'>
-      <div className='flex flex-wrap items-center justify-between gap-3'>
-        <h2 className='text-sm font-semibold'>{t('edgeTraffic')}</h2>
-        <label className='flex items-center gap-2 text-sm'>
-          {t('range')}
-          <select
-            className='h-8 rounded-md border bg-background px-2'
-            value={hours}
-            onChange={(event) => setHours(Number(event.target.value))}
-          >
-            <option value={1}>{t('hours', { count: 1 })}</option>
-            <option value={24}>{t('hours', { count: 24 })}</option>
-            <option value={168}>{t('hours', { count: 168 })}</option>
-          </select>
-        </label>
-      </div>
+      <h2 className='text-sm font-semibold'>{t('edgeTraffic')}</h2>
       <div className='grid gap-4 rounded-lg border border-dashed p-4 sm:grid-cols-2'>
         <div>
           <p className='text-xs text-muted-foreground'>{t('requests')}</p>

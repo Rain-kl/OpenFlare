@@ -85,6 +85,17 @@
     "noExecutors": "Нет доступных вычислительных узлов.",
     "registeredNodes": "Управлять узлами",
     "topStatusCodes": "Наиболее частые коды HTTP",
-    "statusCode": "Код HTTP"
+    "statusCode": "Код HTTP",
+    "executionMetrics": "Показатели выполнения",
+    "executionCount": "Выполнения",
+    "executionErrors": "Сбои среды выполнения",
+    "executionCancelled": "Отмены",
+    "meanCPU": "Среднее время ЦП",
+    "meanElapsed": "Среднее время выполнения",
+    "allVersions": "Все версии",
+    "allExecutors": "Все узлы выполнения",
+    "moreVersions": "Загрузить ещё версии",
+    "metricsFiltersFailed": "Не удалось загрузить версии или узлы выполнения.",
+    "noExecutions": "За выбранный период нет данных о выполнении."
   }
 }

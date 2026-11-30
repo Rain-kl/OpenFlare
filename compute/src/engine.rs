@@ -86,6 +86,7 @@ impl Function {
         &self,
         request: Request<Incoming>,
         deadline: Instant,
+        metrics: Option<(&crate::metrics::Metrics, u64)>,
     ) -> Result<StreamingResponse> {
         let mut store = self.store()?;
         let (sender, receiver) = oneshot::channel();
@@ -118,6 +119,7 @@ impl Function {
             .new_incoming_request(scheme, request)?;
         let response = store.data_mut().http().new_response_outparam(sender)?;
         let pre = self.pre.clone();
+        let metrics = metrics.map(|(metrics, id)| metrics.start(id));
         let guest = AbortOnDropHandle::new(tokio::spawn(async move {
             let run = async {
                 let proxy = pre.instantiate_async(&mut store).await?;
@@ -127,7 +129,11 @@ impl Function {
                     .await?;
                 Ok::<(), anyhow::Error>(())
             };
-            tokio::time::timeout_at(deadline, run).await?
+            let run = async { tokio::time::timeout_at(deadline, run).await? };
+            match metrics {
+                Some(mut execution) => execution.measure(run).await,
+                None => run.await,
+            }
         }));
         let response = match receiver.await {
             Ok(response) => {

@@ -15,7 +15,7 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["server", "http1"] }
 openflare-compute-call = { path = "../shared/compute-call", features = ["control", "stream"] }
 openflare-probe = { path = "../shared/probe" }
-rustix = { version = "1.1", features = ["fs"] }
+rustix = { version = "1.1", features = ["fs", "time"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

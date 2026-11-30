@@ -1,0 +1,53 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: Apache-2.0
+
+package agent
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/model/analytics"
+	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/Wavelet/internal/repository/logstore"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
+)
+
+func recordComputeMetrics(ctx context.Context, node *model.OpenFlareNode, samples []analytics.ComputeExecutionSample, reportedAt time.Time) {
+	if len(samples) == 0 || len(samples) > 64 {
+		return
+	}
+	ids := make([]uint, 0, len(samples))
+	for _, sample := range samples {
+		ids = append(ids, sample.DeploymentID)
+	}
+	projects, err := repository.ComputeMetricProjects(ctx, node.ID, ids)
+	if err != nil {
+		logger.WarnF(ctx, "compute metrics assignments for %s: %v", node.NodeID, err)
+		return
+	}
+	store, err := logstore.Active(ctx)
+	if err != nil {
+		logger.WarnF(ctx, "compute metrics storage for %s: %v", node.NodeID, err)
+		return
+	}
+	for _, sample := range samples {
+		projectID, assigned := projects[sample.DeploymentID]
+		if !assigned || sample.Executions == 0 || sample.Executions > 1_000_000_000 ||
+			sample.Failures > sample.Executions || sample.Cancelled > sample.Executions-sample.Failures ||
+			sample.ElapsedMicros > sample.Executions*2_000_000 || sample.CPUMicros > sample.ElapsedMicros {
+			continue
+		}
+		delete(projects, sample.DeploymentID)
+		if err := store.Observability.InsertComputeMetricSnapshot(ctx, analytics.ComputeMetricSnapshot{
+			ProjectID: projectID, NodeID: node.NodeID, CapturedAt: reportedAt.UTC(), ComputeExecutionSample: sample,
+		}); err != nil {
+			if !errors.Is(err, logstore.ErrMigrating) {
+				logger.WarnF(ctx, "queue compute metrics from %s: %v", node.NodeID, err)
+			}
+			return
+		}
+	}
+}

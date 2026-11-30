@@ -19,6 +19,7 @@ const DEPLOYMENTS_PATH: &str = "/v1/deployments";
 const DEPLOYMENT_PREFIX: &str = "/v1/deployments/";
 const PACKAGE_DIGEST_HEADER: &str = "x-openflare-package-sha256";
 const CAPACITY_PATH: &str = "/v1/capacity";
+const METRICS_PATH: &str = "/v1/metrics";
 const PACKAGE_INPUT_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(crate) struct Managed {
@@ -26,6 +27,7 @@ pub(crate) struct Managed {
     deployments: RwLock<HashMap<u64, Deployment>>,
     changing: Arc<Mutex<()>>,
     calls: Arc<Semaphore>,
+    metrics: crate::metrics::Metrics,
     concurrency: usize,
     max_deployments: usize,
     benchmark_report: Option<Arc<PathBuf>>,
@@ -48,6 +50,7 @@ impl Managed {
             deployments: RwLock::default(),
             changing: Arc::default(),
             calls: Arc::new(Semaphore::new(concurrency)),
+            metrics: crate::metrics::Metrics::default(),
             concurrency,
             max_deployments,
             benchmark_report,
@@ -101,7 +104,15 @@ impl Managed {
             .get(&id)
             .map(|deployment| deployment.function.clone());
         match function {
-            Some(function) => invoke(request, &function, self.calls.clone()).await,
+            Some(function) => {
+                invoke(
+                    request,
+                    &function,
+                    self.calls.clone(),
+                    Some((&self.metrics, id)),
+                )
+                .await
+            }
             None => reject(StatusCode::SERVICE_UNAVAILABLE),
         }
     }
@@ -112,6 +123,9 @@ impl Managed {
         }
         if request.uri().path() == DEPLOYMENTS_PATH && request.method() == Method::GET {
             return self.inventory().await;
+        }
+        if request.uri().path() == METRICS_PATH && request.method() == Method::POST {
+            return json_response(&self.metrics.take());
         }
         if request.uri().path() == CAPACITY_PATH && request.method() == Method::GET {
             let invocations = (self.concurrency, self.calls.available_permits());

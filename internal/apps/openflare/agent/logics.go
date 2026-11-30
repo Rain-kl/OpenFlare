@@ -196,6 +196,7 @@ func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload p
 		reportedAt = *authNode.LastSeenAt
 	}
 	PersistHeartbeatObservability(ctx, authNode.NodeID, payload, reportedAt)
+	recordComputeMetrics(ctx, authNode, payload.ComputeMetrics, reportedAt)
 
 	settings := buildAgentSettings(ctx, restartEdgeNow)
 	if err := reconcileHeartbeatEdgeUpdate(ctx, authNode, payload, settings); err != nil {

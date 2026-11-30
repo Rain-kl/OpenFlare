@@ -54,3 +54,12 @@ export interface ComputeDeployment {
   replicas?: ComputeReplica[];
   created_at: string;
 }
+
+export interface ComputeMetricBucket {
+  bucket_epoch: number;
+  executions: number;
+  failures: number;
+  cancelled: number;
+  cpu_micros: number;
+  elapsed_micros: number;
+}

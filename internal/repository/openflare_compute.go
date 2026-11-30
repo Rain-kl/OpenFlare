@@ -383,3 +383,16 @@ func changeComputePreparation(ctx context.Context, node *model.OpenFlareNode, pr
 		return change(tx, assignment)
 	})
 }
+
+// ComputeMetricProjects attributes samples only to deployments placed on this reporter.
+func ComputeMetricProjects(ctx context.Context, nodeID uint, deployments []uint) (map[uint]uint, error) {
+	var rows []struct{ DeploymentID, ProjectID uint }
+	err := db.DB(db.WithPrimaryReads(ctx)).Table("of_compute_replicas AS r").
+		Select("r.deployment_id, d.project_id").Joins("JOIN of_compute_deployments AS d ON d.id = r.deployment_id").
+		Where("r.executor_node_id = ? AND r.deployment_id IN ?", nodeID, deployments).Scan(&rows).Error
+	projects := make(map[uint]uint, len(rows))
+	for _, row := range rows {
+		projects[row.DeploymentID] = row.ProjectID
+	}
+	return projects, err
+}

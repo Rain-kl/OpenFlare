@@ -12882,6 +12882,99 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/d/compute/{id}/metrics": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    },
+                    {
+                        "AccessTokenAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-compute"
+                ],
+                "summary": "查询计算应用的执行指标",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "项目 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "查询小时数，支持 1、24、168，默认 24",
+                        "name": "hours",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "部署版本 ID",
+                        "name": "deployment_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "执行节点标识",
+                        "name": "node_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_model_analytics.ComputeMetricBucket"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/d/compute/{id}/prepare": {
             "post": {
                 "security": [
@@ -31056,6 +31149,12 @@ const docTemplate = `{
                 "compute_capacity": {
                     "$ref": "#/definitions/model.ComputeCapacity"
                 },
+                "compute_metrics": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_model_analytics.ComputeExecutionSample"
+                    }
+                },
                 "config_sync_version": {
                     "type": "integer"
                 },
@@ -40232,6 +40331,52 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Rain-kl_Wavelet_internal_model_analytics.ComputeExecutionSample": {
+            "type": "object",
+            "properties": {
+                "cancelled": {
+                    "type": "integer"
+                },
+                "cpu_micros": {
+                    "type": "integer"
+                },
+                "deployment_id": {
+                    "type": "integer"
+                },
+                "elapsed_micros": {
+                    "type": "integer"
+                },
+                "executions": {
+                    "type": "integer"
+                },
+                "failures": {
+                    "type": "integer"
+                }
+            }
+        },
+        "github_com_Rain-kl_Wavelet_internal_model_analytics.ComputeMetricBucket": {
+            "type": "object",
+            "properties": {
+                "bucket_epoch": {
+                    "type": "integer"
+                },
+                "cancelled": {
+                    "type": "integer"
+                },
+                "cpu_micros": {
+                    "type": "integer"
+                },
+                "elapsed_micros": {
+                    "type": "integer"
+                },
+                "executions": {
+                    "type": "integer"
+                },
+                "failures": {
+                    "type": "integer"
+                }
+            }
+        },
         "github_com_Rain-kl_Wavelet_internal_openflare_edgeconfig.PoWConfig": {
             "type": "object",
             "properties": {
@@ -41338,6 +41483,12 @@ const docTemplate = `{
                 "compute_executor_supported": {
                     "type": "boolean"
                 },
+                "compute_metrics": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_model_analytics.ComputeExecutionSample"
+                    }
+                },
                 "compute_routing_supported": {
                     "type": "boolean"
                 },
@@ -41705,6 +41856,12 @@ const docTemplate = `{
                 },
                 "compute_executor_supported": {
                     "type": "boolean"
+                },
+                "compute_metrics": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_model_analytics.ComputeExecutionSample"
+                    }
                 },
                 "compute_routing_supported": {
                     "type": "boolean"

@@ -218,6 +218,22 @@ impl Executor {
         }
     }
 
+    pub async fn take_metrics(&self) -> Vec<serde_json::Value> {
+        let result = timeout(Duration::from_millis(250), async {
+            let response = self.local.post("http://localhost/v1/metrics").send().await?;
+            let body = read_control_body(response.error_for_status()?, 16 << 10).await?;
+            Ok::<_, anyhow::Error>(serde_json::from_slice(&body)?)
+        }).await;
+        match result {
+            Ok(Ok(metrics)) => metrics,
+            Ok(Err(error)) => {
+                tracing::debug!(%error, "could not read executor metrics");
+                Vec::new()
+            }
+            Err(_) => Vec::new(),
+        }
+    }
+
     pub fn offer(&self, sha256: &str, inline_json: &str) {
         self.config.send_if_modified(|previous| {
             if previous

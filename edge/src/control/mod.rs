@@ -94,6 +94,8 @@ struct NodePayload<'a> {
     compute_routing_supported: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     compute_capacity: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    compute_metrics: Vec<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ofc_peer: Option<crate::ofc::peer::Advertisement>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
@@ -703,6 +705,7 @@ impl Runtime {
             compute_executor_supported: self.compute_executor.is_some(),
             compute_routing_supported: false,
             compute_capacity: None,
+            compute_metrics: Vec::new(),
             ofc_peer: None,
             access_logs: Vec::new(),
             last_error: "",
@@ -756,9 +759,9 @@ impl Runtime {
             ("unknown", "Waiting for configuration")
         };
         let node_ip = self.node_ip.current();
-        let compute_capacity = match &self.compute_executor {
-            Some(executor) => executor.capacity().await,
-            None => None,
+        let (compute_capacity, compute_metrics) = match &self.compute_executor {
+            Some(executor) => tokio::join!(executor.capacity(), executor.take_metrics()),
+            None => (None, Vec::new()),
         };
         let payload = NodePayload {
             schema_version: 2,
@@ -779,6 +782,7 @@ impl Runtime {
             compute_executor_supported: self.compute_executor.is_some(),
             compute_routing_supported: true,
             compute_capacity,
+            compute_metrics,
             ofc_peer: self
                 .pages_ofpd
                 .regional()
