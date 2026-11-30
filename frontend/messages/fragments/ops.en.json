@@ -251,7 +251,8 @@
     "dispatching": "Dispatching...",
     "viewUpgrade": "View upgrade",
     "tabOverview": "Overview",
-    "tabManage": "Status & deploy",
+    "tabProxy": "Proxy",
+    "tabDeploymentSettings": "Deployment & settings",
     "tabLogs": "Logs",
     "runtimeLogs": {
       "title": "Node runtime logs",
@@ -458,6 +459,7 @@
       "agentVersion": "Agent version",
       "nginxVersion": "Nginx version",
       "autoUpdate": "Auto update",
+      "actionsTitle": "Node actions",
       "runtimeMessages": "Runtime messages",
       "runtimeMessagesDesc": "Status notes reported by OpenFlare Edge and Agent",
       "openrestyMessage": "OpenFlare Edge status message",
@@ -627,8 +629,8 @@
       "unknownLabel": "Unknown"
     },
     "networkTrend": {
-      "title": "24-hour network trend",
-      "description": "Hourly data served / received from access logs; summary is the last-24h total.",
+      "title": "Proxy traffic trend",
+      "description": "Hourly request and response bytes from HTTP access logs over the past 24 hours.",
       "summaryHint": "Last 24 hours",
       "received": "Data received",
       "provided": "Data served"

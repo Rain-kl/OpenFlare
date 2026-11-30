@@ -7,7 +7,6 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldAlert,
-  ShieldCheck,
 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
@@ -59,19 +58,10 @@ import { formatDateTime } from '@/lib/utils';
 
 import { getErrorMessage } from './node-utils';
 
-interface NodeSecuritySectionProps {
-  node: NodeItem;
-  onNodeUpdated?: () => void;
-}
-
-export function NodeSecuritySection({
-  node,
-  onNodeUpdated,
-}: NodeSecuritySectionProps) {
+export function NodeSecuritySection({ node }: { node: NodeItem }) {
   const t = useTranslations('nodes');
   const tc = useTranslations('common');
   const queryClient = useQueryClient();
-  const [unquarantineOpen, setUnquarantineOpen] = useState(false);
   const [rotateTarget, setRotateTarget] =
     useState<NodeCertificateDelivery | null>(null);
 
@@ -79,17 +69,6 @@ export function NodeSecuritySection({
     queryKey: ['openflare', 'nodes', node.id, 'certificate-deliveries'],
     queryFn: () => NodeService.getCertificateDeliveries(node.id),
     enabled: node.id > 0,
-  });
-
-  const unquarantineMutation = useMutation({
-    mutationFn: (nodeId: number) => NodeService.unquarantine(nodeId),
-    onSuccess: async () => {
-      toast.success(t('security.unquarantineSuccess'));
-      setUnquarantineOpen(false);
-      await queryClient.invalidateQueries({ queryKey: ['openflare', 'nodes'] });
-      onNodeUpdated?.();
-    },
-    onError: (error) => toast.error(getErrorMessage(error, t('requestFailed'))),
   });
 
   const rotateMutation = useMutation({
@@ -142,18 +121,6 @@ export function NodeSecuritySection({
               })}
             </p>
             <p>{t('security.quarantinedBannerDesc')}</p>
-            <div className='pt-1'>
-              <Button
-                type='button'
-                variant='outline'
-                size='sm'
-                onClick={() => setUnquarantineOpen(true)}
-                disabled={unquarantineMutation.isPending}
-              >
-                <ShieldCheck className='mr-1.5 size-4' />
-                {t('security.unquarantineAction')}
-              </Button>
-            </div>
           </AlertDescription>
         </Alert>
       )}
@@ -287,18 +254,6 @@ export function NodeSecuritySection({
           )}
         </CardContent>
       </Card>
-
-      <ConfirmDialog
-        open={unquarantineOpen}
-        onOpenChange={setUnquarantineOpen}
-        title={t('security.unquarantineTitle')}
-        description={t('security.unquarantineDesc', { name: node.name })}
-        confirmLabel={t('security.unquarantineConfirm')}
-        cancelLabel={tc('cancel')}
-        tone='default'
-        loading={unquarantineMutation.isPending}
-        onConfirm={() => unquarantineMutation.mutate(node.id)}
-      />
 
       <ConfirmDialog
         open={rotateTarget !== null}
