@@ -74,6 +74,7 @@ func RelayHeartbeatHandler(c *gin.Context) {
 // @Tags openflare-relay
 // @Produce json
 // @Param X-Relay-Token header string true "中继访问令牌"
+// @Param capability query string false "计算转发能力标识 compute-ingress-v1"
 // @Success 200 {object} response.Any{data=protocol.RelayRuntimeConfigResponse} "中继运行时配置"
 // @Failure 401 {object} response.Any "Token 无效"
 // @Failure 403 {object} response.Any "中继已隔离"
@@ -85,7 +86,7 @@ func RelayConfigHandler(c *gin.Context) {
 		response.AbortUnauthorized(c, errRelayTokenInvalid)
 		return
 	}
-	resp, err := GetRelayRuntimeConfig(c.Request.Context(), relay)
+	resp, err := GetRelayRuntimeConfig(c.Request.Context(), relay, c.Query("capability") == protocol.ComputeIngressCapability)
 	if handleTunnelLogicError(c, err, errRelayNotFound) {
 		return
 	}

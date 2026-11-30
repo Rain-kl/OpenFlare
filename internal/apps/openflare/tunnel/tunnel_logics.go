@@ -5,6 +5,7 @@ package tunnel
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -34,6 +35,7 @@ type TunnelInput struct {
 	UpdateChannel      string         `json:"update_channel"`
 	UpdateTag          string         `json:"update_tag"`
 	Metadata           map[string]any `json:"metadata"`
+	ComputeNodeID      *uint          `json:"compute_node_id"`
 }
 
 // TunnelServiceInput creates or updates an L4 TCP/UDP exposed service on a tunnel.
@@ -162,6 +164,7 @@ type TunnelView struct {
 	QuarantinedAt      *time.Time     `json:"quarantined_at"`
 	QuarantineReason   string         `json:"quarantine_reason"`
 	Metadata           map[string]any `json:"metadata"`
+	ComputeNodeID      *uint          `json:"compute_node_id,omitempty"`
 	CreatedAt          time.Time      `json:"created_at"`
 	UpdatedAt          time.Time      `json:"updated_at"`
 }
@@ -175,6 +178,7 @@ type TunnelDeployView struct {
 	BootstrapToken string     `json:"bootstrap_token"`
 	ServerURL      string     `json:"server_url"`
 	DeployCommand  string     `json:"deploy_command"`
+	ComputeCallKey string     `json:"compute_call_key,omitempty"`
 }
 
 // TunnelDetailView expands full topology, replicas, leases, L4 services, and bound HTTP routes for a tunnel.
@@ -328,7 +332,7 @@ func GetTunnelDeploy(ctx context.Context, id uint) (*TunnelDeployView, error) {
 	if err != nil {
 		return nil, err
 	}
-	return buildTunnelDeployView(ctx, tunnel), nil
+	return buildTunnelDeployView(ctx, tunnel)
 }
 
 // CreateTunnel provisions a logical tunnel with an auto-generated access token.
@@ -336,6 +340,10 @@ func CreateTunnel(ctx context.Context, input TunnelInput) (*TunnelDeployView, er
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
 		return nil, newValidationError(errTunnelNameRequired)
+	}
+	computeSeed, err := prepareComputeTunnel(ctx, input.ComputeNodeID)
+	if err != nil {
+		return nil, err
 	}
 	poolID, err := resolvePoolIDForMutation(ctx, input.PoolID, input.PoolKey)
 	if err != nil {
@@ -405,22 +413,31 @@ func CreateTunnel(ctx context.Context, input TunnelInput) (*TunnelDeployView, er
 		MaxConnectors:          input.MaxConnectors,
 		Enabled:                enabled,
 		ConfigRevision:         1,
+		ComputeNodeID:          input.ComputeNodeID,
+		ComputeCallSeed:        computeSeed,
 		AutoUpdateEnabled:      input.AutoUpdateEnabled,
 		UpdateChannel:          channel,
 		UpdateTag:              strings.TrimSpace(input.UpdateTag),
 		MetadataJSON:           metaJSON,
 	}
+	applyComputeTunnelTransport(tunnel)
 
 	if err := repository.CreateTunnel(ctx, tunnel); err != nil {
+		if errors.Is(err, repository.ErrComputeTunnelNodeBound) {
+			return nil, newConflictError(errComputeTunnelNodeBound)
+		}
 		return nil, err
 	}
-	return buildTunnelDeployView(ctx, tunnel), nil
+	return buildTunnelDeployView(ctx, tunnel)
 }
 
 // UpdateTunnel updates tunnel configuration, increments config_revision, and wakes live connectors.
 func UpdateTunnel(ctx context.Context, id uint, input TunnelInput) (*TunnelView, error) {
 	tunnel, err := repository.GetTunnelByID(ctx, id)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateComputeTunnelUpdate(tunnel, input.ComputeNodeID); err != nil {
 		return nil, err
 	}
 	name := strings.TrimSpace(input.Name)
@@ -450,14 +467,9 @@ func UpdateTunnel(ctx context.Context, id uint, input TunnelInput) (*TunnelView,
 	if err != nil {
 		return nil, err
 	}
-	var blockedCIDRs []string
-	if input.BlockedTargetCIDRs != nil {
-		blockedCIDRs, err = normalizeCIDRList(input.BlockedTargetCIDRs)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		blockedCIDRs = decodeJSONStringSlice(ctx, tunnel.BlockedTargetCIDRsJSON)
+	blockedCIDRs, err := updatedTunnelBlockedCIDRs(ctx, tunnel, input.BlockedTargetCIDRs)
+	if err != nil {
+		return nil, err
 	}
 	if input.MaxConnectors < 0 {
 		return nil, newValidationError(errTunnelMaxConnectorsInvalid)
@@ -477,6 +489,7 @@ func UpdateTunnel(ctx context.Context, id uint, input TunnelInput) (*TunnelView,
 	tunnel.AllowedTargetCIDRsJSON = encodeJSONStringSlice(allowedCIDRs)
 	tunnel.BlockedTargetCIDRsJSON = encodeJSONStringSlice(blockedCIDRs)
 	tunnel.MaxConnectors = input.MaxConnectors
+	applyComputeTunnelTransport(tunnel)
 	if input.Enabled != nil {
 		tunnel.Enabled = *input.Enabled
 	}
@@ -510,6 +523,13 @@ func UpdateTunnel(ctx context.Context, id uint, input TunnelInput) (*TunnelView,
 		return nil, err
 	}
 	return &detail.Tunnel, nil
+}
+
+func updatedTunnelBlockedCIDRs(ctx context.Context, tun *model.Tunnel, input []string) ([]string, error) {
+	if input == nil {
+		return decodeJSONStringSlice(ctx, tun.BlockedTargetCIDRsJSON), nil
+	}
+	return normalizeCIDRList(input)
 }
 
 // DeleteTunnel removes an unbound logical tunnel and disconnects all active connectors.
@@ -548,7 +568,7 @@ func RotateTunnelToken(ctx context.Context, id uint) (*TunnelDeployView, error) 
 	}
 	tunnel.AccessToken = newToken
 	websocket.DisconnectTunnel(ctx, tunnel.ID, "tunnel access token rotated")
-	return buildTunnelDeployView(ctx, tunnel), nil
+	return buildTunnelDeployView(ctx, tunnel)
 }
 
 // QuarantineTunnel isolates a tunnel, rotates its token, drops connectors, and updates Edge routing.
@@ -605,7 +625,7 @@ func UnquarantineTunnel(ctx context.Context, id uint) (*TunnelDeployView, error)
 	tunnel.QuarantinedAt = nil
 	tunnel.QuarantineReason = ""
 	websocket.NotifyAgentConfigChanged(ctx)
-	return buildTunnelDeployView(ctx, tunnel), nil
+	return buildTunnelDeployView(ctx, tunnel)
 }
 
 // RevokeConnector permanently revokes a specific connector replica and tears down its attachments.

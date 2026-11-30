@@ -102,7 +102,16 @@ openflare-edge compute-agent \
   --compute-control-socket /run/openflare-compute/control.sock
 ```
 
-Agent 上报主机资源、领取和校验部署包、续租就绪状态。它无需监听公网端口。内网节点目前可完成版本准备和控制面激活，站点经 Tunnel 选择和授权远程部署需要后续接入。
+Agent 上报主机资源、领取和校验部署包、续租就绪状态。它无需监听公网端口。
+
+### 将内网计算节点接入公网 Edge
+
+1. 在 Relay 主机上为已有 Gateway 配置 HTTPS 反向代理。Relay 可用 `--gateway-bind-ip 127.0.0.1` 监听本机，HTTPS 前置按原路径转发，关闭请求重试。通过 `POST /api/v1/d/tunnel-relays` 或 `/api/v1/d/tunnel-relays/{id}/update` 设置 `compute_gateway_url`，例如 `https://relay.example.com:443`。该字段是对外通告地址，本机 Gateway 端口仍由 Relay 的 `--gateway-port` 指定。
+2. 在 `POST /api/v1/d/tunnels` 创建隧道时传入 `name` 和 `compute_node_id`。每个内网节点可绑定一条隧道。记录响应中的 `tunnel.id`、`compute_call_key` 和 `bootstrap_token`。
+3. 在内网节点上运行 `openflare-compute`，配置其控制与调用 Unix socket，并传入 `--tunnel-id` 与 `--tunnel-call-key`。用独立令牌文件启动 `openflare-edge compute-agent`，让它使用控制 socket。用隧道令牌启动 `openflared --token-file … --compute-invoke-socket …`，指向调用 socket。
+4. 准备并激活分配到该内网节点的部署，再将公网 Edge 的站点绑定到计算项目。控制面收到 Connector 配置确认、Relay 的 Noise 会话验证和执行器就绪租约后，下发固定版本的调用路径。
+
+普通站点代理和 TCP/UDP 服务使用常规隧道。计算隧道只签发 Noise Attachment。Edge 验证 Relay 的 HTTPS 证书，连接失败时可尝试另一个获准 Relay。提交请求后，超时或断链直接返回给调用方。已获准路径最多保留到执行租约或 Attachment 租约到期，单次授权最长 25 秒。
 
 ### 将站点绑定到计算项目
 

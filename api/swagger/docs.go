@@ -23251,6 +23251,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
                         }
                     },
+                    "409": {
+                        "description": "计算节点已绑定隧道",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
                     "500": {
                         "description": "内部错误",
                         "schema": {
@@ -24064,6 +24070,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "隧道不存在",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "409": {
+                        "description": "计算节点绑定不可变更",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
                         }
@@ -27578,6 +27590,12 @@ const docTemplate = `{
                         "name": "X-Relay-Token",
                         "in": "header",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "计算转发能力标识 compute-ingress-v1",
+                        "name": "capability",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -30702,6 +30720,12 @@ const docTemplate = `{
             "properties": {
                 "agent_settings": {
                     "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.AgentSettings"
+                },
+                "compute_routes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRemoteRoute"
+                    }
                 },
                 "config": {
                     "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ConfigManifest"
@@ -37207,6 +37231,9 @@ const docTemplate = `{
                 "colocated_edge_node_id": {
                     "type": "string"
                 },
+                "compute_gateway_url": {
+                    "type": "string"
+                },
                 "gateway_addr": {
                     "type": "string"
                 },
@@ -37303,6 +37330,9 @@ const docTemplate = `{
                     }
                 },
                 "colocated_edge_node_id": {
+                    "type": "string"
+                },
+                "compute_gateway_url": {
                     "type": "string"
                 },
                 "contract_version": {
@@ -37590,6 +37620,9 @@ const docTemplate = `{
                 "bootstrap_token": {
                     "type": "string"
                 },
+                "compute_call_key": {
+                    "type": "string"
+                },
                 "deploy_command": {
                     "type": "string"
                 },
@@ -37653,6 +37686,9 @@ const docTemplate = `{
                 },
                 "client_proxy_url": {
                     "type": "string"
+                },
+                "compute_node_id": {
+                    "type": "integer"
                 },
                 "description": {
                     "type": "string"
@@ -37860,6 +37896,9 @@ const docTemplate = `{
                 },
                 "client_proxy_url": {
                     "type": "string"
+                },
+                "compute_node_id": {
+                    "type": "integer"
                 },
                 "config_revision": {
                     "type": "integer"
@@ -40231,6 +40270,49 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRelayPath": {
+            "type": "object",
+            "properties": {
+                "expires_at": {
+                    "type": "integer"
+                },
+                "gateway_secret": {
+                    "type": "string"
+                },
+                "gateway_url": {
+                    "type": "string"
+                },
+                "grant": {
+                    "type": "string"
+                },
+                "relay_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRemoteRoute": {
+            "type": "object",
+            "properties": {
+                "deployment_id": {
+                    "type": "integer"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "relays": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRelayPath"
+                    }
+                },
+                "release_sequence": {
+                    "type": "integer"
+                },
+                "tunnel_id": {
+                    "type": "integer"
+                }
+            }
+        },
         "github_com_Rain-kl_Wavelet_internal_openflare_protocol.ConfigManifest": {
             "type": "object",
             "properties": {
@@ -40924,6 +41006,9 @@ const docTemplate = `{
                 "compute_executor_supported": {
                     "type": "boolean"
                 },
+                "compute_routing_supported": {
+                    "type": "boolean"
+                },
                 "config_sync_version": {
                     "type": "integer"
                 },
@@ -41234,6 +41319,9 @@ const docTemplate = `{
                     }
                 },
                 "compute_executor_supported": {
+                    "type": "boolean"
+                },
+                "compute_routing_supported": {
                     "type": "boolean"
                 },
                 "config_sync_version": {
@@ -41588,6 +41676,9 @@ const docTemplate = `{
         "github_com_Rain-kl_Wavelet_internal_openflare_protocol.RelayServiceSpec": {
             "type": "object",
             "properties": {
+                "compute_call_key": {
+                    "type": "string"
+                },
                 "connector_id": {
                     "type": "string"
                 },
@@ -41832,6 +41923,9 @@ const docTemplate = `{
                     }
                 },
                 "client_proxy_url": {
+                    "type": "string"
+                },
+                "compute_call_key": {
                     "type": "string"
                 },
                 "config_revision": {

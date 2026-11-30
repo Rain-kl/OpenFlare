@@ -66,7 +66,7 @@ func BuildEdgeTunnelRouting(ctx context.Context, edgeNode *model.OpenFlareNode) 
 	entries := make([]protocol.TunnelEdgeRoutingEntry, 0, len(tunnels))
 	var maxStructuralUnix int64
 	for _, tun := range tunnels {
-		if !tun.Enabled || tun.IsQuarantined() {
+		if !tun.Enabled || tun.IsQuarantined() || tun.ComputeNodeID != nil {
 			continue
 		}
 		if ts := tun.UpdatedAt.Unix(); ts > maxStructuralUnix {

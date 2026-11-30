@@ -158,7 +158,7 @@ func OpenDeploymentPackage(ctx context.Context, node *model.OpenFlareNode, proje
 func ReportReadiness(ctx context.Context, node *model.OpenFlareNode, projectID, deploymentID uint, revision, attempt, sequence uint64, ready bool) error {
 	var until *time.Time
 	if ready {
-		expiry := time.Now().Add(readinessLease)
+		expiry := time.Now().UTC().Add(readinessLease)
 		until = &expiry
 	}
 	return repository.SetComputeReadiness(ctx, node, projectID, deploymentID, revision, attempt, sequence, until)

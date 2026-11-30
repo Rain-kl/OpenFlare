@@ -123,6 +123,7 @@ func HeartbeatHandler(c *gin.Context) {
 	if abortAgentError(c, err) {
 		return
 	}
+	c.Header("Cache-Control", "private, no-store")
 	c.JSON(http.StatusOK, response.OK(heartbeat))
 }
 

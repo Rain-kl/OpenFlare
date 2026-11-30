@@ -1,6 +1,7 @@
 use crate::config::SnapshotStore;
 pub(crate) mod compute;
 pub(crate) mod compute_agent;
+pub(crate) mod compute_routing;
 pub(crate) mod config_sync;
 mod node_ip;
 mod pages_sync;
@@ -57,6 +58,7 @@ pub struct Runtime {
     ready: Arc<AtomicBool>,
     heartbeat_received: Arc<Notify>,
     compute_executor: Option<compute::Executor>,
+    compute_routes: compute_routing::RemoteRoutes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +86,7 @@ struct NodePayload<'a> {
     edge_update_ready: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     compute_executor_supported: bool,
+    compute_routing_supported: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     ofc_peer: Option<crate::ofc::peer::Advertisement>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
@@ -114,11 +117,12 @@ struct PersistedIdentity {
     registration_key: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 struct Heartbeat {
     config: Manifest,
     #[serde(default)]
     agent_settings: Option<AgentSettings>,
+    compute_routes: Option<Vec<compute_routing::RemoteRoute>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -200,6 +204,7 @@ impl Runtime {
             ready: Arc::default(),
             heartbeat_received: Arc::default(),
             compute_executor: None,
+            compute_routes: Default::default(),
         })
     }
 
@@ -221,6 +226,10 @@ impl Runtime {
 
     pub(crate) fn compute_ingress(&self) -> Option<compute::Ingress> {
         self.compute_executor.as_ref()?.ingress()
+    }
+
+    pub(crate) fn compute_routes(&self) -> compute_routing::RemoteRoutes {
+        self.compute_routes.clone()
     }
 
     pub fn performance(&self) -> LivePolicy {
@@ -308,7 +317,9 @@ impl Runtime {
                 authenticated.pages_ofpd.run_regional(),
                 async {
                     if let Some(executor) = &authenticated.compute_executor {
-                        executor.run(&compute::Controller::from(&authenticated)).await;
+                        executor
+                            .run(&compute::Controller::from(&authenticated))
+                            .await;
                     }
                 },
                 update::run(&self.state_dir, updates, update_errors),
@@ -391,6 +402,9 @@ impl Runtime {
                 );
                 retry.wait().await;
                 continue;
+            }
+            if let Some(routes) = response.compute_routes {
+                self.compute_routes.replace(routes);
             }
             let performance_policy = match manifest.resources.get(PERFORMANCE_KEY) {
                 Some(resource) => match resource.read(self, PERFORMANCE_KEY).await {
@@ -564,6 +578,7 @@ impl Runtime {
             edge_update_supported: update::supported(),
             edge_update_ready: false,
             compute_executor_supported: self.compute_executor.is_some(),
+            compute_routing_supported: false,
             ofc_peer: None,
             access_logs: Vec::new(),
             last_error: "",
@@ -634,6 +649,7 @@ impl Runtime {
             edge_update_supported: update::supported(),
             edge_update_ready: self.ready.load(Ordering::Acquire),
             compute_executor_supported: self.compute_executor.is_some(),
+            compute_routing_supported: true,
             ofc_peer: self
                 .pages_ofpd
                 .regional()
@@ -711,6 +727,7 @@ impl Runtime {
                 "control plane revoked node credentials; wiping in-memory TLS keys"
             );
             self.keys.clear();
+            self.compute_routes.replace(Vec::new());
             if let Some(regional) = self.pages_ofpd.regional() {
                 regional.revoke();
             }
@@ -849,8 +866,18 @@ impl Runtime {
 fn controller_client(server_url: &str) -> Result<(String, Client)> {
     let url = url::Url::parse(server_url).context("invalid control plane URL")?;
     let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    anyhow::ensure!(url.scheme() == "https" || (loopback && url.scheme() == "http"), "control plane URL requires HTTPS");
-    anyhow::ensure!(url.username().is_empty() && url.password().is_none() && url.query().is_none() && url.fragment().is_none() && url.host().is_some(), "invalid control plane URL components");
+    anyhow::ensure!(
+        url.scheme() == "https" || (loopback && url.scheme() == "http"),
+        "control plane URL requires HTTPS"
+    );
+    anyhow::ensure!(
+        url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none()
+            && url.host().is_some(),
+        "invalid control plane URL components"
+    );
     let base_url = url.as_str().trim_end_matches('/').to_owned();
     let client = Client::builder()
         .timeout(Duration::from_secs(15))
@@ -882,7 +909,10 @@ async fn decode_response<T: for<'de> Deserialize<'de>>(response: reqwest::Respon
     decode_bounded_response(response, 128 * 1024 * 1024).await
 }
 
-async fn decode_bounded_response<T: for<'de> Deserialize<'de>>(response: reqwest::Response, limit: usize) -> Result<T> {
+async fn decode_bounded_response<T: for<'de> Deserialize<'de>>(
+    response: reqwest::Response,
+    limit: usize,
+) -> Result<T> {
     let body = read_control_body(response.error_for_status()?, limit).await?;
     let decoded: ApiResponse<T> = serde_json::from_slice(&body)?;
     if !decoded.error_msg.is_empty() {
