@@ -12614,7 +12614,7 @@
                 "tags": [
                     "openflare-compute"
                 ],
-                "summary": "上传边缘计算部署包",
+                "summary": "导入边缘计算部署",
                 "parameters": [
                     {
                         "type": "integer",
@@ -12636,11 +12636,40 @@
                         "in": "formData"
                     },
                     {
+                        "type": "string",
+                        "description": "部署来源，可选 upload、url 或 github_release，默认 upload",
+                        "name": "source",
+                        "in": "formData"
+                    },
+                    {
                         "type": "file",
-                        "description": "OpenFlare 函数部署包，最多 8 MiB",
+                        "description": "upload 来源的 WASI HTTP 组件或部署包，最多 8 MiB",
                         "name": "file",
-                        "in": "formData",
-                        "required": true
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "url 来源的公网 HTTPS 下载地址",
+                        "name": "url",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "github_release 来源的 owner/repo",
+                        "name": "repository",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "GitHub Release 标签，留空时选择最新发布",
+                        "name": "tag",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "GitHub Release 中的精确资产名",
+                        "name": "asset",
+                        "in": "formData"
                     }
                 ],
                 "responses": {
@@ -42675,6 +42704,12 @@
                 },
                 "runtime": {
                     "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "source_ref": {
+                    "type": "string"
                 }
             }
         },
@@ -42783,6 +42818,12 @@
                 },
                 "runtime": {
                     "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "source_ref": {
+                    "type": "string"
                 }
             }
         },
@@ -42820,6 +42861,12 @@
                     }
                 },
                 "runtime": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "source_ref": {
                     "type": "string"
                 }
             }

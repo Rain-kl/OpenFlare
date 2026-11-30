@@ -102,13 +102,19 @@ openflare-compute benchmark --component ./coremark.wasm
 | --- | --- | --- |
 | 新建项目 | `POST /` | JSON `name` |
 | 查询项目 | `GET /` | 可选 `limit`、`before`，按 ID 降序 |
-| 上传部署 | `POST /{id}/deployments` | multipart `file`，另选 `executor_node_id` 或 `placement` |
+| 导入部署 | `POST /{id}/deployments` | multipart 来源字段，另选 `executor_node_id` 或 `placement` |
 | 查询历史与租约 | `GET /{id}/deployments` | 可选 `limit`、`before`，按部署 ID 降序 |
 | 准备版本或回滚目标 | `POST /{id}/prepare` | JSON `deployment_id` 和当前 `intent_revision` |
 | 激活已就绪版本 | `POST /{id}/activate` | JSON `deployment_id` 和准备操作返回的 `intent_revision` |
 | 撤销项目部署 | `POST /{id}/revoke` | JSON `intent_revision`，同时清除候选和现役部署 |
 
-上传只创建历史记录。项目的初始 `intent_revision` 为 `0`。准备指定版本后，获准的节点从 Agent 配置清单读取任务，按项目、部署及 `revision` 下载部署包。执行进程先领取 `attempt`，校验、加载并探测成功后上报 `ready` 和递增的 `sequence`。主控为最新就绪报告续租 30 秒。激活时若准备意图已更新或租约已过期，接口返回 `409`。重新准备历史部署后沿同一流程完成回滚。
+| `source` | 来源字段 |
+| --- | --- |
+| `upload`（默认） | `file` 为 WASI HTTP Component 或 OpenFlare 部署 ZIP。 |
+| `url` | `url` 为可直接获取产物的公网 HTTPS 地址。部署历史只保存来源协议和主机。 |
+| `github_release` | `repository` 为公开仓库的 `owner/repo`，`asset` 为完整资产名。`tag` 留空时选择最新发布。 |
+
+导入只创建历史记录。三个入口都保存同一种部署包，后续准备和回滚使用已保存的字节。项目的初始 `intent_revision` 为 `0`。准备指定版本后，获准的节点从 Agent 配置清单读取任务，按项目、部署及 `revision` 下载部署包。执行进程先领取 `attempt`，校验、加载并探测成功后上报 `ready` 和递增的 `sequence`。主控为最新就绪报告续租 30 秒。激活时若准备意图已更新或租约已过期，接口返回 `409`。重新准备历史部署后沿同一流程完成回滚。
 
 可为 [指定节点配置自动准备](../deployment/openflare-edge.md#由-edge-agent-自动准备版本)。`GET /{id}/deployments` 的 `preparation.ready_until` 表示当前租约截止时间。
 

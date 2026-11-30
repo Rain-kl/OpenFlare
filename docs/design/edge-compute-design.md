@@ -41,7 +41,7 @@ flowchart LR
 
 ## 部署与发布
 
-用户可上传 `.wasm`、输入 HTTPS 直链，或从 GitHub Release 选择资产。三种入口共用文件摄取和校验。部署记录保存来源和产物摘要，发布和回滚读取已经保存的不可变产物。现有接口已支持上传部署 ZIP，原始 Wasm 和远程来源按统一导入流程接入。
+部署接口接受上传的 `.wasm`、公网 HTTPS 直链或 GitHub Release 资产。三种入口共用文件摄取和校验。原始 Wasm 封装成部署 ZIP，已有 ZIP 可直接导入。部署记录保存来源和产物摘要，发布和回滚读取已经保存的不可变产物。 [部署接口](../guide/automation.md#6-准备和激活边缘函数部署)
 
 部署 ZIP 由 `openflare.json` 和一个 `handler.wasm` 组成。清单固定运行时 `wasi-http@0.2`，记录组件入口、字节数和 SHA-256。现有 ZIP 和组件上限各为 `8 MiB`。节点先校验再编译和准备。已驻留的 Wasm 是执行器资源，生命周期由部署分配管理。 [打包与上传](../guide/automation.md#5-生成边缘函数部署包)
 

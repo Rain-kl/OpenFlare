@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime/multipart"
 	"strings"
 	"time"
 	"unicode"
@@ -49,7 +48,7 @@ func createProject(ctx context.Context, name string) (model.ComputeProject, erro
 	return project, err
 }
 
-func ingestDeployment(ctx context.Context, projectID, executorID uint, placement *model.ComputePlacement, userID uint64, src multipart.File, size int64) (model.ComputeDeployment, error) {
+func ingestDeployment(ctx context.Context, projectID, executorID uint, placement *model.ComputePlacement, userID uint64, source deploymentSource) (model.ComputeDeployment, error) {
 	ctx = db.WithPrimaryReads(ctx)
 	if _, err := repository.GetComputeProject(ctx, projectID); err != nil {
 		return model.ComputeDeployment{}, err
@@ -58,6 +57,14 @@ func ingestDeployment(ctx context.Context, projectID, executorID uint, placement
 		if err := validateFixedExecutor(ctx, executorID); err != nil {
 			return model.ComputeDeployment{}, err
 		}
+	}
+	src, size, ref, err := source.artifact(ctx)
+	if err != nil {
+		return model.ComputeDeployment{}, err
+	}
+	src, size, err = normalizeDeploymentArtifact(src, size)
+	if err != nil {
+		return model.ComputeDeployment{}, err
 	}
 	manifest, err := computepackage.Inspect(src, size)
 	if err != nil {
@@ -70,7 +77,7 @@ func ingestDeployment(ctx context.Context, projectID, executorID uint, placement
 	}
 	deployment := model.ComputeDeployment{
 		ProjectID: projectID, ExecutorNodeID: executorID, Placement: placement, Runtime: manifest.Runtime,
-		PackageSHA256: hex.EncodeToString(hash.Sum(nil)), PackageSize: size,
+		PackageSHA256: hex.EncodeToString(hash.Sum(nil)), PackageSize: size, Source: source.Kind, SourceRef: ref,
 	}
 	result, err := upload.Ingest(ctx, upload.IngestRequest{
 		UserID: userID, Reader: io.NewSectionReader(src, 0, size), Size: size, Hash: deployment.PackageSHA256,

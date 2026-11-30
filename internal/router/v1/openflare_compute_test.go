@@ -62,17 +62,21 @@ func TestComputeReleaseAPI(t *testing.T) {
 	require.NotZero(t, project.ID)
 	basePath := fmt.Sprintf("/d/compute/%d", project.ID)
 
+	const component = "\x00asm\x0d\x00\x01\x00"
 	var archive bytes.Buffer
-	_, err = computepackage.Build(&archive, bytes.NewBufferString("\x00asm\x0d\x00\x01\x00"))
+	_, err = computepackage.Build(&archive, bytes.NewBufferString(component))
 	require.NoError(t, err)
 	admin.upload(basePath, executor.ID, []byte("invalid"), http.StatusBadRequest)
 	var first, second model.ComputeDeployment
-	admin.upload(basePath, executor.ID, archive.Bytes(), http.StatusOK).decode(&first)
+	admin.upload(basePath, executor.ID, []byte(component), http.StatusOK).decode(&first)
 	admin.upload(basePath, executor.ID, archive.Bytes(), http.StatusOK).decode(&second)
+	require.Equal(t, "upload", first.Source)
+	require.Equal(t, second.PackageSHA256, first.PackageSHA256)
 	var history []model.ComputeDeploymentView
 	admin.send(http.MethodGet, basePath+"/deployments", "", nil, http.StatusOK).decode(&history)
 	require.Len(t, history, 2)
 	require.Equal(t, second.ID, history[0].ID)
+	require.Equal(t, first.SourceRef, history[1].SourceRef)
 	require.Nil(t, history[0].Preparation.ReadyUntil)
 	var stored model.Upload
 	require.NoError(t, conn.Where("type = ?", upload.ReservedComputeDeploymentType).First(&stored).Error)
