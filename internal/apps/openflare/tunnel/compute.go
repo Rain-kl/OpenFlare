@@ -147,6 +147,7 @@ func BuildComputeRoutes(ctx context.Context, edge *model.OpenFlareNode) ([]proto
 	if err != nil {
 		return nil, err
 	}
+	// Releases arrive grouped by project with the preferred executor first.
 	for _, release := range releases {
 		paths := active[release.TunnelID]
 		if len(paths) == 0 {
@@ -158,8 +159,14 @@ func BuildComputeRoutes(ctx context.Context, edge *model.OpenFlareNode) ([]proto
 			return nil, err
 		}
 		route := buildComputeRoute(edge, release, paths, byRelay, key, now)
-		if len(route.Relays) != 0 {
+		if len(route.Relays) == 0 {
+			continue
+		}
+		if len(routes) == 0 || routes[len(routes)-1].ProjectID != route.ProjectID {
 			routes = append(routes, route)
+		} else {
+			last := &routes[len(routes)-1]
+			last.Alternates = append(last.Alternates, protocol.ComputeReplicaPaths{TunnelID: route.TunnelID, Relays: route.Relays})
 		}
 	}
 	return routes, nil

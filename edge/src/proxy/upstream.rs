@@ -159,45 +159,14 @@ impl ProxyService {
         };
         while !remote.remaining().is_zero() {
             if remote.addresses.is_empty() {
-                let Some(index) = remote.candidates.pop_front() else {
+                if let Some(index) = remote.candidates.pop_front() {
+                    self.resolve_compute_gateway(remote, index).await;
+                } else if let Some((index, addresses)) = remote.deferred_addresses.pop_front() {
+                    remote.active_relay = Some(index);
+                    remote.addresses = addresses;
+                } else {
                     break;
-                };
-                let relay = &remote.route.relays[index];
-                if !relay.valid() {
-                    continue;
                 }
-                let Ok(endpoint) = normalize_upstream(&relay.gateway_url) else {
-                    continue;
-                };
-                if endpoint.scheme != "https" {
-                    continue;
-                }
-                let lookup = tokio::net::lookup_host((endpoint.host.as_str(), endpoint.port));
-                let timeout = remote.remaining().min(COMPUTE_CONNECT_TIMEOUT);
-                let Ok(Ok(addresses)) = tokio::time::timeout(timeout, lookup).await else {
-                    self.compute_paths.failed(&remote.route, relay, None, true);
-                    tracing::debug!(relay = relay.relay_id, "compute gateway DNS lookup failed");
-                    continue;
-                };
-                let mut ipv4 = false;
-                let mut ipv6 = false;
-                for address in addresses {
-                    let seen = if address.is_ipv4() {
-                        &mut ipv4
-                    } else {
-                        &mut ipv6
-                    };
-                    if !std::mem::replace(seen, true) {
-                        remote.addresses.push_back(address);
-                    }
-                }
-                if remote.addresses.is_empty() {
-                    self.compute_paths.failed(&remote.route, relay, None, true);
-                    continue;
-                }
-                self.compute_paths
-                    .order_addresses(&remote.route, relay, &mut remote.addresses);
-                remote.active_relay = Some(index);
             }
             let Some(address) = remote.addresses.pop_front() else {
                 continue;
@@ -230,6 +199,49 @@ impl ProxyService {
             HTTPStatus(503),
             "no eligible compute gateway is reachable",
         ))
+    }
+
+    async fn resolve_compute_gateway(
+        &self,
+        remote: &mut compute_paths::RemoteRequest,
+        index: usize,
+    ) {
+        let relay = &remote.route.relays[index];
+        if !relay.valid() {
+            return;
+        }
+        let Ok(endpoint) = normalize_upstream(&relay.gateway_url) else {
+            return;
+        };
+        if endpoint.scheme != "https" {
+            return;
+        }
+        let lookup = tokio::net::lookup_host((endpoint.host.as_str(), endpoint.port));
+        let timeout = remote.remaining().min(COMPUTE_CONNECT_TIMEOUT);
+        let Ok(Ok(addresses)) = tokio::time::timeout(timeout, lookup).await else {
+            self.compute_paths.failed(&remote.route, relay, None, true);
+            tracing::debug!(relay = relay.relay_id, "compute gateway DNS lookup failed");
+            return;
+        };
+        let mut ipv4 = false;
+        let mut ipv6 = false;
+        for address in addresses {
+            let seen = if address.is_ipv4() {
+                &mut ipv4
+            } else {
+                &mut ipv6
+            };
+            if !std::mem::replace(seen, true) {
+                remote.addresses.push_back(address);
+            }
+        }
+        if remote.addresses.is_empty() {
+            self.compute_paths.failed(&remote.route, relay, None, true);
+            return;
+        }
+        self.compute_paths
+            .order_addresses(&remote.route, relay, &mut remote.addresses);
+        remote.active_relay = Some(index);
     }
 
     async fn select_tunnel_upstream(
@@ -319,6 +331,7 @@ impl ProxyService {
                         );
                     }
                 }
+                remote.defer_address_fallback();
                 remote.has_fallback()
             });
             let mut failure =
@@ -443,10 +456,10 @@ impl ProxyService {
                 if ctx.https { "https" } else { "http" },
             )?;
             upstream_request.insert_header(COMPUTE_DEPLOYMENT_HEADER, deployment.to_string())?;
-            if let Some((remote, relay)) = ctx
+            if let Some(relay) = ctx
                 .remote_compute
                 .as_ref()
-                .and_then(|remote| Some((remote, remote.relay()?)))
+                .and_then(compute_paths::RemoteRequest::relay)
             {
                 if !relay.valid() {
                     return Err(Error::explain(
@@ -461,7 +474,7 @@ impl ProxyService {
                 upstream_request.insert_header("host", authority)?;
                 upstream_request.insert_header("x-forwarded-host", ctx.host.as_str())?;
                 upstream_request
-                    .insert_header("x-openflare-tunnel-id", remote.route.tunnel_id.to_string())?;
+                    .insert_header("x-openflare-tunnel-id", relay.tunnel_id.to_string())?;
                 upstream_request
                     .insert_header("x-openflare-relay-auth", relay.gateway_secret.as_str())?;
                 upstream_request.insert_header(COMPUTE_GRANT_HEADER, relay.grant.as_str())?;

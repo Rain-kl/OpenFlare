@@ -39,7 +39,7 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 		project := model.ComputeProject{ID: node.ID, Name: node.Name, PendingDeploymentID: &deployment.ID, IntentRevision: 1}
 		require.NoError(t, conn.Create(&project).Error)
 		require.NoError(t, conn.Create(&deployment).Error)
-		require.NoError(t, conn.Create(&model.ComputePreparation{DeploymentID: deployment.ID, Revision: 1}).Error)
+		require.NoError(t, conn.Create(&model.ComputePreparation{DeploymentID: deployment.ID, ExecutorNodeID: node.ID, Revision: 1}).Error)
 	}
 	router := testhelper.NewTestGinEngine()
 	router.POST("/compute/heartbeat", ComputeAuth(), ComputeHeartbeatHandler)

@@ -16,30 +16,59 @@ import (
 )
 
 type computePlacementCandidate struct {
-	nodeID uint
-	memory uint64
+	nodeID       uint
+	memory       uint64
+	networkGroup string
 }
 
-func reserveComputeExecutor(tx *gorm.DB, deployment *model.ComputeDeployment) error {
+const computePreparationTTL = 2 * time.Minute
+
+func reserveComputeExecutors(tx *gorm.DB, deployment *model.ComputeDeployment, now time.Time) ([]uint, error) {
 	if deployment.Placement == nil {
-		return computeExecutorExists(tx, deployment.ExecutorNodeID)
+		return []uint{deployment.ExecutorNodeID}, reserveFixedComputeExecutor(tx, deployment)
 	}
-	candidates, err := matchingComputeExecutors(tx, deployment)
+	candidates, err := matchingComputeExecutors(tx, deployment, now)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, candidate := range candidates {
+	selected := make([]uint, 0, deployment.Placement.ReplicaCount())
+	seenGroups := make(map[string]bool)
+	for len(candidates) != 0 {
+		index := 0
+		if len(deployment.Placement.ExecutorNodeIDs) == 0 {
+			if diverse := slices.IndexFunc(candidates, func(item computePlacementCandidate) bool {
+				return !seenGroups[item.networkGroup]
+			}); diverse >= 0 {
+				index = diverse
+			}
+		}
+		candidate := candidates[index]
+		candidates = slices.Delete(candidates, index, index+1)
 		reserved, err := reserveComputeCandidate(tx, deployment, candidate.nodeID)
-		if err != nil || reserved {
-			return err
+		if err != nil {
+			return nil, err
+		}
+		if reserved {
+			selected = append(selected, candidate.nodeID)
+			seenGroups[candidate.networkGroup] = true
+			if len(selected) == cap(selected) {
+				return selected, nil
+			}
 		}
 	}
-	return ErrComputeCapacityUnavailable
+	return nil, ErrComputeCapacityUnavailable
 }
 
-func matchingComputeExecutors(tx *gorm.DB, deployment *model.ComputeDeployment) ([]computePlacementCandidate, error) {
-	policy, now := deployment.Placement, time.Now().UTC()
-	query := tx.Model(&model.OpenFlareNode{}).Select("id", "engine", "node_type", "compute_capacity_at", "compute_capacity_json").
+func matchingComputeExecutors(tx *gorm.DB, deployment *model.ComputeDeployment, now time.Time) ([]computePlacementCandidate, error) {
+	policy := deployment.Placement
+	if len(policy.ExecutorNodeIDs) != 0 {
+		candidates := make([]computePlacementCandidate, 0, len(policy.ExecutorNodeIDs))
+		for _, id := range policy.ExecutorNodeIDs {
+			candidates = append(candidates, computePlacementCandidate{nodeID: id})
+		}
+		return candidates, nil
+	}
+	query := tx.Model(&model.OpenFlareNode{}).Select("id", "engine", "node_type", "network_group", "compute_capacity_at", "compute_capacity_json").
 		Where("node_type = ? AND engine = 'pingora' AND quarantined_at IS NULL AND compute_capacity_at >= ?", policy.NodeType, now.Add(-model.ComputeCapacityMaxAge))
 	if policy.NetworkGroup != "" {
 		query = query.Where("network_group = ?", policy.NetworkGroup)
@@ -56,7 +85,7 @@ func matchingComputeExecutors(tx *gorm.DB, deployment *model.ComputeDeployment) 
 	for _, node := range nodes {
 		capacity := node.CurrentComputeCapacity(now)
 		if policy.Matches(capacity, deployment.Runtime) {
-			candidates = append(candidates, computePlacementCandidate{nodeID: node.ID, memory: capacity.MemoryAvailableBytes})
+			candidates = append(candidates, computePlacementCandidate{nodeID: node.ID, memory: capacity.MemoryAvailableBytes, networkGroup: node.NetworkGroup})
 		}
 	}
 	slices.SortFunc(candidates, func(a, b computePlacementCandidate) int {
@@ -78,21 +107,53 @@ func reserveComputeCandidate(tx *gorm.DB, deployment *model.ComputeDeployment, n
 		return false, err
 	}
 	policy := deployment.Placement
-	capacity := node.CurrentComputeCapacity(time.Now().UTC())
+	now := time.Now().UTC()
+	capacity := node.CurrentComputeCapacity(now)
 	if node.NodeType != policy.NodeType || !node.HasCapability(protocol.ComputeExecutorCapability) ||
 		(policy.NetworkGroup != "" && node.NetworkGroup != policy.NetworkGroup) ||
 		!policy.Matches(capacity, deployment.Runtime) {
 		return false, nil
 	}
+	if policy.NodeType == model.OpenFlareComputeNodeType {
+		var tunnel model.Tunnel
+		err := tx.Select("id").Where("compute_node_id = ? AND enabled = ? AND quarantined_at IS NULL", nodeID, true).Take(&tunnel).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	return computeSlotAvailable(tx, deployment.ID, nodeID, capacity, now)
+}
+
+func reserveFixedComputeExecutor(tx *gorm.DB, deployment *model.ComputeDeployment) error {
+	var node model.OpenFlareNode
+	if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+		Where("node_type IN ('edge_node', ?) AND engine = 'pingora' AND quarantined_at IS NULL", model.OpenFlareComputeNodeType).
+		First(&node, deployment.ExecutorNodeID).Error; err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	if capacity := node.CurrentComputeCapacity(now); capacity != nil {
+		available, err := computeSlotAvailable(tx, deployment.ID, node.ID, capacity, now)
+		if err != nil {
+			return err
+		}
+		if !available {
+			return ErrComputeCapacityUnavailable
+		}
+	}
+	return nil
+}
+
+func computeSlotAvailable(tx *gorm.DB, deploymentID, nodeID uint, capacity *model.ComputeCapacity, now time.Time) (bool, error) {
 	var assigned int64
-	if err := tx.Table("of_compute_deployments AS d").
-		Joins("JOIN of_compute_projects AS p ON p.id = d.project_id AND d.id IN (p.active_deployment_id, p.pending_deployment_id)").
-		Where("d.executor_node_id = ? AND d.id <> ?", nodeID, deployment.ID).Count(&assigned).Error; err != nil {
-		return false, err
-	}
-	if assigned >= int64(capacity.DeploymentSlots) {
-		return false, nil
-	}
-	deployment.ExecutorNodeID = nodeID
-	return true, tx.Model(deployment).Update("executor_node_id", nodeID).Error
+	err := tx.Table("of_compute_replicas AS r").
+		Joins("JOIN of_compute_deployments AS d ON d.id = r.deployment_id").
+		Joins("JOIN of_compute_projects AS p ON p.id = d.project_id").
+		Where("r.executor_node_id = ? AND r.deployment_id <> ?", nodeID, deploymentID).
+		Where("(p.active_deployment_id = r.deployment_id OR (p.pending_deployment_id = r.deployment_id AND "+computeReservationAvailable+"))", now).
+		Count(&assigned).Error
+	return assigned < int64(capacity.DeploymentSlots), err
 }

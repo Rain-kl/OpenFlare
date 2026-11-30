@@ -197,6 +197,10 @@ func bindExecutorSelection(values map[string][]string) (uint, *model.ComputePlac
 		return 0, nil, errInvalidPlacement
 	}
 	policy.NetworkGroup = strings.TrimSpace(policy.NetworkGroup)
+	if policy.RequiredReady() > policy.ReplicaCount() || (policy.ReplicaCount() > 1 && policy.NodeType != model.OpenFlareComputeNodeType) ||
+		(len(policy.ExecutorNodeIDs) != 0 && policy.Replicas != 0 && int(policy.Replicas) != len(policy.ExecutorNodeIDs)) {
+		return 0, nil, errInvalidPlacement
+	}
 	return 0, &policy, nil
 }
 

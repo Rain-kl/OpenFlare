@@ -1,11 +1,13 @@
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Deserialize)]
 pub(crate) struct RelayPath {
+    #[serde(skip)]
+    pub(crate) tunnel_id: u64,
     pub(crate) relay_id: u64,
     pub(crate) gateway_url: Arc<str>,
     pub(crate) gateway_secret: String,
@@ -29,8 +31,16 @@ pub(crate) struct RemoteRoute {
     project_id: u64,
     pub(crate) deployment_id: u64,
     release_sequence: u64,
-    pub(crate) tunnel_id: u64,
+    tunnel_id: u64,
     pub(crate) relays: Vec<RelayPath>,
+    #[serde(default)]
+    alternates: Vec<ReplicaPaths>,
+}
+
+#[derive(Deserialize)]
+struct ReplicaPaths {
+    tunnel_id: u64,
+    relays: Vec<RelayPath>,
 }
 
 impl fmt::Debug for RemoteRoute {
@@ -46,6 +56,31 @@ impl fmt::Debug for RemoteRoute {
 impl RemoteRoute {
     pub(super) fn project_id(&self) -> u64 {
         self.project_id
+    }
+
+    fn distribute_paths(mut self) -> Self {
+        let primary = ReplicaPaths {
+            tunnel_id: self.tunnel_id,
+            relays: std::mem::take(&mut self.relays),
+        };
+        let mut executors = VecDeque::from([(primary.tunnel_id, primary.relays.into_iter())]);
+        for paths in std::mem::take(&mut self.alternates).into_iter().take(3) {
+            if paths.tunnel_id != 0
+                && (1..=5).contains(&paths.relays.len())
+                && !executors.iter().any(|(id, _)| *id == paths.tunnel_id)
+            {
+                executors.push_back((paths.tunnel_id, paths.relays.into_iter()));
+            }
+        }
+        // Give each replica a connection attempt before exhausting one executor's Relays.
+        while let Some((tunnel_id, mut paths)) = executors.pop_front() {
+            if let Some(mut path) = paths.next() {
+                path.tunnel_id = tunnel_id;
+                self.relays.push(path);
+                executors.push_back((tunnel_id, paths));
+            }
+        }
+        self
     }
 }
 
@@ -76,7 +111,7 @@ impl RemoteRoutes {
         None
     }
 
-    pub(super) fn replace(&self, routes: Vec<RemoteRoute>) {
+    pub(crate) fn replace(&self, routes: Vec<RemoteRoute>) {
         let mut current = self.0.write().expect("compute routing lock poisoned");
         let next = routes
             .into_iter()
@@ -92,7 +127,7 @@ impl RemoteRoutes {
                     .get(&route.project_id)
                     .is_none_or(|previous| previous.release_sequence <= route.release_sequence)
             })
-            .map(|route| (route.project_id, Arc::new(route)))
+            .map(|route| (route.project_id, Arc::new(route.distribute_paths())))
             .collect();
         *current = next;
     }

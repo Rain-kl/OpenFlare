@@ -319,7 +319,7 @@ func TestComputeTunnelPublishesOnlyVerifiedActiveRelease(t *testing.T) {
 	require.NoError(t, db.Create(&deployment).Error)
 	require.NoError(t, db.Model(&project).Update("active_deployment_id", deployment.ID).Error)
 	readyUntil := time.Now().Add(20 * time.Second)
-	require.NoError(t, db.Create(&model.ComputePreparation{DeploymentID: deployment.ID, ReadyUntil: &readyUntil}).Error)
+	require.NoError(t, db.Create(&model.ComputePreparation{DeploymentID: deployment.ID, ExecutorNodeID: node.ID, ReadyUntil: &readyUntil}).Error)
 	require.NoError(t, db.Create(&model.ProxyRoute{UpstreamType: "compute", ComputeProjectID: &project.ID}).Error)
 	proof := protocol.RelayVerifiedAttachment{ConnectorID: req.ConnectorID, ServiceName: grant.Attachments[0].ServiceName}
 	connectorHeartbeat := protocol.TunnelConnectorHeartbeatPayload{ConnectorID: req.ConnectorID, Capabilities: caps, AppliedRevision: tun.ConfigRevision}
@@ -362,9 +362,47 @@ func TestComputeTunnelPublishesOnlyVerifiedActiveRelease(t *testing.T) {
 	ordinary, err := BuildEdgeTunnelRouting(ctx, &edge)
 	require.NoError(t, err)
 	require.Empty(t, ordinary.Tunnels)
+	backup := model.OpenFlareNode{NodeID: "private-backup", NodeType: model.OpenFlareComputeNodeType, Engine: "pingora"}
+	require.NoError(t, db.Create(&backup).Error)
+	backupBound, err := CreateTunnel(ctx, TunnelInput{Name: "Backup", ComputeNodeID: &backup.ID})
+	require.NoError(t, err)
+	backupTunnel, err := AuthenticateTunnelToken(ctx, backupBound.AccessToken)
+	require.NoError(t, err)
+	req.ConnectorID = "backup-connector"
+	backupGrant, err := NegotiateConnectorAttachments(ctx, backupTunnel, req, "")
+	require.NoError(t, err)
+	_, err = HeartbeatConnector(ctx, backupTunnel, protocol.TunnelConnectorHeartbeatPayload{
+		ConnectorID: req.ConnectorID, Capabilities: caps, AppliedRevision: backupTunnel.ConfigRevision,
+	}, "")
+	require.NoError(t, err)
+	hb.VerifiedAttachments = append(hb.VerifiedAttachments, protocol.RelayVerifiedAttachment{
+		ConnectorID: req.ConnectorID, ServiceName: backupGrant.Attachments[0].ServiceName,
+	})
+	_, err = HeartbeatRelay(ctx, relay, hb, "127.0.0.1")
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&model.ComputePreparation{DeploymentID: deployment.ID, ExecutorNodeID: backup.ID, ReadyUntil: &readyUntil}).Error)
+	route = requireRoutes(1)[0]
+	require.Equal(t, tun.ID, route.TunnelID)
+	require.Len(t, route.Alternates, 1)
+	alternate := route.Alternates[0]
+	require.Equal(t, backupTunnel.ID, alternate.TunnelID)
+	require.Len(t, alternate.Relays, 1)
+	backupPath := alternate.Relays[0]
+	require.Equal(t, path.RelayID, backupPath.RelayID)
+	msg, encodedSignature, ok = strings.Cut(backupPath.Grant, ".")
+	require.True(t, ok)
+	require.Equal(t, fmt.Sprintf("of-compute-v1:%d:%d:%d:%d", backupTunnel.ID, deployment.ID, edge.ID, backupPath.ExpiresAt), msg)
+	backupKey, err := base64.RawURLEncoding.DecodeString(backupBound.ComputeCallKey)
+	require.NoError(t, err)
+	signature, err = base64.RawURLEncoding.DecodeString(encodedSignature)
+	require.NoError(t, err)
+	require.True(t, ed25519.Verify(backupKey, []byte(msg), signature))
+	require.False(t, ed25519.Verify(publicKey, []byte(msg), signature))
 	_, err = UpdateTunnel(ctx, tun.ID, TunnelInput{Name: tun.Name})
 	require.NoError(t, err)
-	requireRoutes(0)
+	route = requireRoutes(1)[0]
+	require.Equal(t, backupTunnel.ID, route.TunnelID)
+	require.Empty(t, route.Alternates)
 }
 
 func TestGetLatestTunnelReleaseFiltering(t *testing.T) {
