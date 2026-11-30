@@ -117,7 +117,8 @@ impl Request {
 pub(crate) trait Source: Send + Sync + 'static {
     async fn read_local(&self, object: Object, parts: &[Part], output: mpsc::Sender<Option<Bytes>>);
     fn receive_archive_offer(&self, archive: archive::Archive, connection: Connection);
-    async fn read_cached_archive(&self, archive: archive::Archive) -> Option<Bytes>;
+    fn allow_archive_transfer(&self, archive: archive::Archive) -> bool;
+    fn open_cached_archive(&self, archive: archive::Archive) -> Option<super::ArchiveReader>;
 }
 
 pub(crate) struct Regional {

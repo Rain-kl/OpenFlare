@@ -1,14 +1,32 @@
-use super::Source;
-use anyhow::{ensure, Result};
+use super::{
+    super::{ArchiveWriter, BLOCK_SIZE},
+    Source,
+};
+use anyhow::{ensure, Context, Result};
 use bytes::Bytes;
 use quinn::{Connection, RecvStream, SendStream};
 use serde::{Deserialize, Serialize};
 use std::{sync::Arc, time::Duration};
 use tokio::{sync::Semaphore, time::timeout};
 
-pub(crate) const MAX_BYTES: u32 = 1 << 20;
-const TRANSFER_BUDGET: Duration = Duration::from_secs(2);
+pub(crate) const SMALL_BYTES: u32 = 1 << 20;
+pub(crate) const MAX_BYTES: u32 = 16 << 20;
 const OFFER_BUDGET: Duration = Duration::from_millis(150);
+const BACKGROUND_BYTES_PER_SECOND: u32 = 4 << 20;
+
+pub(crate) fn transfer_budget(size: u32) -> Duration {
+    if size <= SMALL_BYTES {
+        Duration::from_secs(2)
+    } else {
+        Duration::from_secs(8)
+    }
+}
+
+pub(crate) async fn pace(started: tokio::time::Instant, bytes: u32) {
+    let elapsed =
+        Duration::from_secs_f64(f64::from(bytes) / f64::from(BACKGROUND_BYTES_PER_SECOND));
+    tokio::time::sleep_until(started + elapsed).await;
+}
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 pub(crate) struct Archive {
@@ -49,21 +67,34 @@ pub(super) async fn offer(connection: &Connection, archive: Archive) {
     }
 }
 
-pub(crate) async fn pull(connection: Connection, archive: Archive) -> Result<Bytes> {
-    timeout(TRANSFER_BUDGET, async {
+pub(crate) async fn pull(
+    connection: Connection,
+    archive: Archive,
+    mut writer: ArchiveWriter,
+    admit: impl Fn() -> bool,
+) -> Result<ArchiveWriter> {
+    timeout(transfer_budget(archive.size), async {
         let request = Request {
             op: Operation::Pull,
             archive,
         };
-        let data = round_trip(&connection, &request)
-            .await?
-            .read_to_end(archive.size as usize)
-            .await?;
+        let mut receive = round_trip(&connection, &request).await?;
+        let started = tokio::time::Instant::now();
+        let mut remaining = archive.size as usize;
+        while remaining != 0 {
+            ensure!(admit(), "OFC archive receiver became busy");
+            let size = remaining.min(BLOCK_SIZE);
+            let mut chunk = vec![0; size];
+            receive.read_exact(&mut chunk).await?;
+            writer = writer.append(Bytes::from(chunk)).await?;
+            remaining -= size;
+            pace(started, archive.size - remaining as u32).await;
+        }
         ensure!(
-            data.len() == archive.size as usize,
-            "incomplete OFC archive transfer"
+            receive.read(&mut [0]).await?.is_none(),
+            "oversized OFC archive transfer"
         );
-        Ok(Bytes::from(data))
+        Ok(writer)
     })
     .await?
 }
@@ -92,11 +123,26 @@ pub(super) async fn serve(
         Operation::Pull => {
             if let Ok(_permit) = uploads.try_acquire_owned() {
                 send.set_priority(-1)?;
-                timeout(TRANSFER_BUDGET, async {
-                    if let Some(data) = source.read_cached_archive(archive).await {
-                        send.write_chunk(data).await?;
+                timeout(transfer_budget(archive.size), async {
+                    if let Some(reader) = source.open_cached_archive(archive) {
+                        let started = tokio::time::Instant::now();
+                        let mut offset = 0;
+                        while offset < archive.size {
+                            ensure!(
+                                source.allow_archive_transfer(archive),
+                                "OFC archive sender became busy or lost the release"
+                            );
+                            let size = (archive.size - offset).min(BLOCK_SIZE as u32);
+                            let data = reader
+                                .read(u64::from(offset), size)
+                                .await
+                                .context("OFC archive read unavailable")?;
+                            send.write_chunk(data).await?;
+                            offset += size;
+                            pace(started, offset).await;
+                        }
                     }
-                    Ok::<_, quinn::WriteError>(())
+                    Ok::<_, anyhow::Error>(())
                 })
                 .await??;
             }
