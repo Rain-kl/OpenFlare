@@ -349,7 +349,7 @@ func collectVerifiedAttachmentProofs(items []protocol.RelayVerifiedAttachment) [
 }
 
 // GetRelayRuntimeConfig compiles the authoritative Rathole server + HTTP gateway spec for a relay PoP.
-func GetRelayRuntimeConfig(ctx context.Context, relay *model.TunnelRelay) (*protocol.RelayRuntimeConfigResponse, error) {
+func GetRelayRuntimeConfig(ctx context.Context, relay *model.TunnelRelay, computeSupported bool) (*protocol.RelayRuntimeConfigResponse, error) {
 	if relay == nil {
 		return nil, newNotFoundError(errRelayNotFound)
 	}
@@ -361,7 +361,14 @@ func GetRelayRuntimeConfig(ctx context.Context, relay *model.TunnelRelay) (*prot
 	if err != nil {
 		return nil, err
 	}
-	tunnels := loadTunnelMap(ctx)
+	rows, err := repository.ListTunnels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tunnels := make(map[uint]model.Tunnel, len(rows))
+	for _, tun := range rows {
+		tunnels[tun.ID] = tun
+	}
 	services := make([]protocol.RelayServiceSpec, 0, len(attachments))
 	attachedTunnels := make(map[uint]struct{})
 
@@ -370,8 +377,7 @@ func GetRelayRuntimeConfig(ctx context.Context, relay *model.TunnelRelay) (*prot
 		if !ok || !tun.Enabled || tun.IsQuarantined() {
 			continue
 		}
-		attachedTunnels[tun.ID] = struct{}{}
-		services = append(services, protocol.RelayServiceSpec{
+		spec := protocol.RelayServiceSpec{
 			ServiceName:    att.ServiceName,
 			ServiceType:    "http_ingress",
 			TunnelID:       tun.ID,
@@ -380,7 +386,20 @@ func GetRelayRuntimeConfig(ctx context.Context, relay *model.TunnelRelay) (*prot
 			Token:          att.SessionToken,
 			Transport:      att.Transport,
 			State:          att.State,
-		})
+		}
+		if tun.ComputeNodeID != nil {
+			if !computeSupported || !computeRelayEligible(ctx, relay, &tun) || att.Transport != model.TunnelTransportNoise || !computeAttachmentCurrent(&tun, &att) {
+				continue
+			}
+			spec.ServiceType = protocol.ComputeIngressService
+			spec.ComputeCallKey, err = computePublicKey(&tun)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			attachedTunnels[tun.ID] = struct{}{}
+		}
+		services = append(services, spec)
 	}
 
 	// Include enabled L4 TCP/UDP services assigned explicitly to this relay, or floating (relay_id == 0)
@@ -420,7 +439,7 @@ func collectRelayL4Services(ctx context.Context, relayID uint, tunnels map[uint]
 			continue
 		}
 		tun, ok := tunnels[svc.TunnelID]
-		if !ok || !tun.Enabled || tun.IsQuarantined() {
+		if !ok || !tun.Enabled || tun.IsQuarantined() || tun.ComputeNodeID != nil {
 			continue
 		}
 		if !relayServesTunnelL4(svc.RelayID, relayID, svc.TunnelID, attachedTunnels) {
@@ -449,18 +468,6 @@ func relayServesTunnelL4(svcRelayID, relayID, tunnelID uint, attachedTunnels map
 	}
 	_, attached := attachedTunnels[tunnelID]
 	return attached
-}
-
-func loadTunnelMap(ctx context.Context) map[uint]model.Tunnel {
-	tunnels, err := repository.ListTunnels(ctx)
-	if err != nil {
-		return map[uint]model.Tunnel{}
-	}
-	out := make(map[uint]model.Tunnel, len(tunnels))
-	for _, item := range tunnels {
-		out[item.ID] = item
-	}
-	return out
 }
 
 func l4ServiceName(serviceID, tunnelID uint) string {

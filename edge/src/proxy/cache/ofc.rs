@@ -103,7 +103,12 @@ impl Index {
 }
 
 impl HttpStorage {
-    pub(super) fn new(memory_mib: usize, disk: &DiskCacheSettings, reserve_mib: u64) -> Self {
+    pub(super) fn new(
+        memory_mib: usize,
+        disk: &DiskCacheSettings,
+        reserve_mib: u64,
+        volume: ofc::VolumeLedger,
+    ) -> Self {
         Self {
             blocks: ofc::Cache::with_disk_limits(
                 ofc::Settings {
@@ -114,6 +119,7 @@ impl HttpStorage {
                 },
                 disk.cache_disk_reading_max as usize,
                 disk.cache_disk_writing_max as usize,
+                volume,
             ),
             index: Mutex::new(Index {
                 entries: LruCache::unbounded(),
@@ -522,7 +528,7 @@ mod tests {
     #[tokio::test]
     async fn invalidation_fences_in_flight_fills_and_revalidation() {
         let disk: DiskCacheSettings = serde_json::from_str("{}").unwrap();
-        let storage = Box::leak(Box::new(HttpStorage::new(1, &disk, 0)));
+        let storage = Box::leak(Box::new(HttpStorage::new(1, &disk, 0, Default::default())));
         let trace = Span::inactive().handle();
         let key = CacheKey::new("test", "");
         let compact = key.to_compact();

@@ -84,7 +84,10 @@ func newServerNodeID() (string, error) {
 	return "node-" + token, nil
 }
 
-func normalizeNodeType(_ string) string {
+func normalizeNodeType(value string) string {
+	if value == model.OpenFlareComputeNodeType {
+		return model.OpenFlareComputeNodeType
+	}
 	return nodeTypeEdgeNode
 }
 
@@ -267,6 +270,10 @@ func buildNodeView(node *model.OpenFlareNode) *View {
 		QuarantinedAt:             node.QuarantinedAt,
 		QuarantineReason:          strings.TrimSpace(node.QuarantineReason),
 		IsQuarantined:             node.IsQuarantined(),
+	}
+	if capacity := node.CurrentComputeCapacity(time.Now()); capacity != nil {
+		view.ComputeCapacity = capacity
+		view.ComputeCapacityAt = node.ComputeCapacityAt
 	}
 	if view.IsQuarantined {
 		view.AccessToken = ""

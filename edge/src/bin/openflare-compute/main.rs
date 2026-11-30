@@ -1,10 +1,12 @@
+mod benchmark;
 mod engine;
 mod managed;
 mod package;
+mod resources;
 
 use anyhow::{bail, ensure, Context, Result};
 use bytes::Bytes;
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use engine::{Function, EXECUTION_TIMEOUT, MAX_BODY_BYTES};
 use http::{header, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
@@ -30,8 +32,16 @@ const CONNECTION_TIMEOUT: Duration = Duration::from_secs(10);
 const INPUT_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Parser)]
-#[command(about = "Serve verified WASI HTTP components on private Unix sockets")]
+#[command(
+    name = "openflare-compute",
+    about = "Serve verified WASI HTTP components on private Unix sockets",
+    args_conflicts_with_subcommands = true,
+    subcommand_negates_reqs = true
+)]
 struct Options {
+    #[command(subcommand)]
+    command: Option<Command>,
+
     /// Deployment package created by openflare compute pack.
     #[arg(
         long,
@@ -44,12 +54,15 @@ struct Options {
     sha256: Option<[u8; 32]>,
     /// Absolute socket path under an existing private directory.
     #[arg(long)]
-    socket: PathBuf,
+    socket: Option<PathBuf>,
     #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u8).range(1..=16))]
     concurrency: u8,
     /// Separate authorized control socket for a managed set of deployments.
     #[arg(long)]
     control_socket: Option<PathBuf>,
+    /// Local CoreMark report to include in capacity samples.
+    #[arg(long, requires = "control_socket")]
+    benchmark_report: Option<PathBuf>,
     /// Dedicated tunnel using this managed invocation socket.
     #[arg(long, requires_all = ["control_socket", "tunnel_call_key"])]
     tunnel_id: Option<u64>,
@@ -60,6 +73,18 @@ struct Options {
     max_deployments: u8,
 }
 
+#[derive(Subcommand)]
+enum Command {
+    /// Measure the fixed single-threaded Wasm CPU workload on this node.
+    Benchmark {
+        #[arg(long)]
+        component: PathBuf,
+        /// Atomically save a capacity-bound report for the managed executor.
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
+}
+
 type Reply = Response<Full<Bytes>>;
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
@@ -67,10 +92,16 @@ async fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .init();
-    let options = Options::parse();
+    let mut options = Options::parse();
+    let command = options.command.take();
     let mut terminate = signal(SignalKind::terminate())?;
     tokio::select! {
-        result = run(options) => result,
+        result = async {
+            match command {
+                Some(Command::Benchmark { component, output }) => benchmark::run(&component, output.as_deref()).await,
+                None => run(options).await,
+            }
+        } => result,
         _ = terminate.recv() => Ok(()),
         result = tokio::signal::ctrl_c() => result.context("wait for interrupt"),
     }
@@ -78,20 +109,26 @@ async fn main() -> Result<()> {
 
 async fn run(options: Options) -> Result<()> {
     let concurrency = usize::from(options.concurrency);
-    let tunnel_verifier = options.tunnel_id.zip(options.tunnel_call_key)
+    let socket_path = options
+        .socket
+        .context("compute executor socket is required")?;
+    let tunnel_verifier = options
+        .tunnel_id
+        .zip(options.tunnel_call_key)
         .map(|(id, key)| Verifier::new(id, &key).context("invalid compute tunnel ID or public key"))
         .transpose()?;
     match options.control_socket {
         Some(control_path) => {
             let (control, _control_socket) = bind_socket(&control_path)?;
-            let (listener, _socket) = bind_socket(&options.socket)?;
+            let (listener, _socket) = bind_socket(&socket_path)?;
             let state = Arc::new(Managed::new(
                 concurrency,
                 usize::from(options.max_deployments),
                 tunnel_verifier,
+                options.benchmark_report.map(Arc::new),
             ));
             let control_state = state.clone();
-            tracing::info!(socket = %options.socket.display(), "compute executor listening");
+            tracing::info!(socket = %socket_path.display(), "compute executor listening");
             tokio::try_join!(
                 serve(control, PREPARATION_TIMEOUT, move |request| {
                     let state = control_state.clone();
@@ -112,10 +149,10 @@ async fn run(options: Options) -> Result<()> {
             })
             .await??;
             function.verify_instance().await?;
-            let (listener, _socket) = bind_socket(&options.socket)?;
+            let (listener, _socket) = bind_socket(&socket_path)?;
             let function = Arc::new(function);
             let slots = Arc::new(Semaphore::new(concurrency));
-            tracing::info!(socket = %options.socket.display(), "WASI HTTP component loaded");
+            tracing::info!(socket = %socket_path.display(), "WASI HTTP component loaded");
             serve(listener, CONNECTION_TIMEOUT, move |request| {
                 let function = function.clone();
                 let slots = slots.clone();

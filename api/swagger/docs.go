@@ -4729,6 +4729,164 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/agent/compute/assignments": {
+            "get": {
+                "security": [
+                    {
+                        "AgentTokenAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-agent"
+                ],
+                "summary": "拉取内网计算节点的部署任务",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "计算任务目录 SHA-256",
+                        "name": "sha256",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/model.ComputeAssignment"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/agent/compute/heartbeat": {
+            "post": {
+                "security": [
+                    {
+                        "AgentTokenAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-agent"
+                ],
+                "summary": "内网计算节点心跳",
+                "parameters": [
+                    {
+                        "description": "Agent 版本、节点资源指标与可选执行器容量",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_agent.computeHeartbeatInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ConfigManifest"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/agent/compute/projects/{project_id}/deployments/{deployment_id}/claim": {
             "post": {
                 "security": [
@@ -5197,7 +5355,7 @@ const docTemplate = `{
                         "AgentTokenAuth": []
                     }
                 ],
-                "description": "上报节点状态、指标与健康事件，返回远程控制配置与活跃配置元信息",
+                "description": "上报节点状态、指标、健康事件与可选执行器容量，返回远程控制配置与活跃配置元信息",
                 "consumes": [
                     "application/json"
                 ],
@@ -12379,10 +12537,15 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
-                        "description": "执行节点的数字 ID",
+                        "description": "执行节点的数字 ID，与 placement 二选一",
                         "name": "executor_node_id",
-                        "in": "formData",
-                        "required": true
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "ComputePlacement JSON，与 executor_node_id 二选一",
+                        "name": "placement",
+                        "in": "formData"
                     },
                     {
                         "type": "file",
@@ -15073,7 +15236,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "节点类型（edge_node）",
+                        "description": "节点类型（edge_node 或 compute_node）",
                         "name": "node_type",
                         "in": "query"
                     },
@@ -23093,6 +23256,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
                         }
                     },
+                    "409": {
+                        "description": "计算节点已绑定隧道",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
                     "500": {
                         "description": "内部错误",
                         "schema": {
@@ -23906,6 +24075,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "隧道不存在",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "409": {
+                        "description": "计算节点绑定不可变更",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
                         }
@@ -27420,6 +27595,12 @@ const docTemplate = `{
                         "name": "X-Relay-Token",
                         "in": "header",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "计算转发能力标识 compute-ingress-v1",
+                        "name": "capability",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -30545,6 +30726,12 @@ const docTemplate = `{
                 "agent_settings": {
                     "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.AgentSettings"
                 },
+                "compute_routes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRemoteRoute"
+                    }
+                },
                 "config": {
                     "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ConfigManifest"
                 },
@@ -30566,6 +30753,30 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "node_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "apps_openflare_agent.computeHeartbeatInput": {
+            "type": "object",
+            "required": [
+                "config_sync_version",
+                "version"
+            ],
+            "properties": {
+                "compute_capacity": {
+                    "$ref": "#/definitions/model.ComputeCapacity"
+                },
+                "config_sync_version": {
+                    "type": "integer"
+                },
+                "host_metrics": {
+                    "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.NodeMetricSnapshot"
+                },
+                "profile": {
+                    "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.NodeSystemProfile"
+                },
+                "version": {
                     "type": "string"
                 }
             }
@@ -34087,6 +34298,12 @@ const docTemplate = `{
                 "capacity_weight": {
                     "type": "integer"
                 },
+                "compute_capacity": {
+                    "$ref": "#/definitions/model.ComputeCapacity"
+                },
+                "compute_capacity_at": {
+                    "type": "string"
+                },
                 "created_at": {
                     "type": "string"
                 },
@@ -37028,6 +37245,9 @@ const docTemplate = `{
                 "colocated_edge_node_id": {
                     "type": "string"
                 },
+                "compute_gateway_url": {
+                    "type": "string"
+                },
                 "gateway_addr": {
                     "type": "string"
                 },
@@ -37124,6 +37344,9 @@ const docTemplate = `{
                     }
                 },
                 "colocated_edge_node_id": {
+                    "type": "string"
+                },
+                "compute_gateway_url": {
                     "type": "string"
                 },
                 "contract_version": {
@@ -37411,6 +37634,9 @@ const docTemplate = `{
                 "bootstrap_token": {
                     "type": "string"
                 },
+                "compute_call_key": {
+                    "type": "string"
+                },
                 "deploy_command": {
                     "type": "string"
                 },
@@ -37474,6 +37700,9 @@ const docTemplate = `{
                 },
                 "client_proxy_url": {
                     "type": "string"
+                },
+                "compute_node_id": {
+                    "type": "integer"
                 },
                 "description": {
                     "type": "string"
@@ -37681,6 +37910,9 @@ const docTemplate = `{
                 },
                 "client_proxy_url": {
                     "type": "string"
+                },
+                "compute_node_id": {
+                    "type": "integer"
                 },
                 "config_revision": {
                     "type": "integer"
@@ -40052,6 +40284,49 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRelayPath": {
+            "type": "object",
+            "properties": {
+                "expires_at": {
+                    "type": "integer"
+                },
+                "gateway_secret": {
+                    "type": "string"
+                },
+                "gateway_url": {
+                    "type": "string"
+                },
+                "grant": {
+                    "type": "string"
+                },
+                "relay_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRemoteRoute": {
+            "type": "object",
+            "properties": {
+                "deployment_id": {
+                    "type": "integer"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "relays": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRelayPath"
+                    }
+                },
+                "release_sequence": {
+                    "type": "integer"
+                },
+                "tunnel_id": {
+                    "type": "integer"
+                }
+            }
+        },
         "github_com_Rain-kl_Wavelet_internal_openflare_protocol.ConfigManifest": {
             "type": "object",
             "properties": {
@@ -40742,7 +41017,13 @@ const docTemplate = `{
                         "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.BufferedObservabilityRecord"
                     }
                 },
+                "compute_capacity": {
+                    "$ref": "#/definitions/model.ComputeCapacity"
+                },
                 "compute_executor_supported": {
+                    "type": "boolean"
+                },
+                "compute_routing_supported": {
                     "type": "boolean"
                 },
                 "config_sync_version": {
@@ -41054,7 +41335,13 @@ const docTemplate = `{
                         "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.BufferedObservabilityRecord"
                     }
                 },
+                "compute_capacity": {
+                    "$ref": "#/definitions/model.ComputeCapacity"
+                },
                 "compute_executor_supported": {
+                    "type": "boolean"
+                },
+                "compute_routing_supported": {
                     "type": "boolean"
                 },
                 "config_sync_version": {
@@ -41409,6 +41696,9 @@ const docTemplate = `{
         "github_com_Rain-kl_Wavelet_internal_openflare_protocol.RelayServiceSpec": {
             "type": "object",
             "properties": {
+                "compute_call_key": {
+                    "type": "string"
+                },
                 "connector_id": {
                     "type": "string"
                 },
@@ -41653,6 +41943,9 @@ const docTemplate = `{
                     }
                 },
                 "client_proxy_url": {
+                    "type": "string"
+                },
+                "compute_call_key": {
                     "type": "string"
                 },
                 "config_revision": {
@@ -42178,6 +42471,123 @@ const docTemplate = `{
                 }
             }
         },
+        "model.ComputeAssignment": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "type": "boolean"
+                },
+                "attempt": {
+                    "type": "integer"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "executor_node_id": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "package_sha256": {
+                    "type": "string"
+                },
+                "package_size": {
+                    "type": "integer"
+                },
+                "placement": {
+                    "$ref": "#/definitions/model.ComputePlacement"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "revision": {
+                    "type": "integer"
+                },
+                "runtime": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.ComputeBenchmark": {
+            "type": "object",
+            "properties": {
+                "affinity_cores": {
+                    "type": "integer"
+                },
+                "architecture": {
+                    "type": "string"
+                },
+                "compile_ms": {
+                    "type": "integer"
+                },
+                "component_sha256": {
+                    "type": "string"
+                },
+                "effective_cpu_millis": {
+                    "type": "integer"
+                },
+                "iterations_per_second": {
+                    "type": "number"
+                },
+                "measured_at_unix": {
+                    "type": "integer"
+                },
+                "performance_seconds": {
+                    "type": "number"
+                },
+                "profile": {
+                    "type": "string"
+                },
+                "validation_seconds": {
+                    "type": "number"
+                }
+            }
+        },
+        "model.ComputeCapacity": {
+            "type": "object",
+            "properties": {
+                "affinity_cores": {
+                    "type": "integer"
+                },
+                "architecture": {
+                    "type": "string"
+                },
+                "benchmark": {
+                    "$ref": "#/definitions/model.ComputeBenchmark"
+                },
+                "deployment_slots": {
+                    "type": "integer"
+                },
+                "effective_cpu_millis": {
+                    "type": "integer"
+                },
+                "free_deployment_slots": {
+                    "type": "integer"
+                },
+                "free_invocation_slots": {
+                    "type": "integer"
+                },
+                "invocation_slots": {
+                    "type": "integer"
+                },
+                "memory_available_bytes": {
+                    "type": "integer"
+                },
+                "memory_limit_bytes": {
+                    "type": "integer"
+                },
+                "runtime": {
+                    "type": "string"
+                },
+                "temporary_free_bytes": {
+                    "type": "integer"
+                },
+                "temporary_free_inodes": {
+                    "type": "integer"
+                }
+            }
+        },
         "model.ComputeDeployment": {
             "type": "object",
             "properties": {
@@ -42195,6 +42605,9 @@ const docTemplate = `{
                 },
                 "package_size": {
                     "type": "integer"
+                },
+                "placement": {
+                    "$ref": "#/definitions/model.ComputePlacement"
                 },
                 "project_id": {
                     "type": "integer"
@@ -42222,6 +42635,9 @@ const docTemplate = `{
                 "package_size": {
                     "type": "integer"
                 },
+                "placement": {
+                    "$ref": "#/definitions/model.ComputePlacement"
+                },
                 "preparation": {
                     "$ref": "#/definitions/model.ComputePreparation"
                 },
@@ -42230,6 +42646,45 @@ const docTemplate = `{
                 },
                 "runtime": {
                     "type": "string"
+                }
+            }
+        },
+        "model.ComputePlacement": {
+            "type": "object",
+            "required": [
+                "node_type"
+            ],
+            "properties": {
+                "min_affinity_cores": {
+                    "type": "integer"
+                },
+                "min_coremark_score": {
+                    "type": "number",
+                    "maximum": 1000000000,
+                    "minimum": 0
+                },
+                "min_effective_cpu_millis": {
+                    "type": "integer"
+                },
+                "min_memory_available_bytes": {
+                    "type": "integer"
+                },
+                "min_temporary_free_bytes": {
+                    "type": "integer"
+                },
+                "min_temporary_free_inodes": {
+                    "type": "integer"
+                },
+                "network_group": {
+                    "type": "string",
+                    "maxLength": 64
+                },
+                "node_type": {
+                    "type": "string",
+                    "enum": [
+                        "edge_node",
+                        "compute_node"
+                    ]
                 }
             }
         },

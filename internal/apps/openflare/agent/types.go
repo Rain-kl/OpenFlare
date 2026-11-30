@@ -39,7 +39,8 @@ type PingoraConfigResponse struct {
 
 // HeartbeatResponse is the heartbeat handler result.
 type HeartbeatResponse struct {
-	Config        *protocol.ConfigManifest `json:"config"`
-	Node          *model.OpenFlareNode     `json:"node"`
-	AgentSettings *protocol.AgentSettings  `json:"agent_settings"`
+	Config        *protocol.ConfigManifest       `json:"config"`
+	Node          *model.OpenFlareNode           `json:"node"`
+	AgentSettings *protocol.AgentSettings        `json:"agent_settings"`
+	ComputeRoutes *[]protocol.ComputeRemoteRoute `json:"compute_routes,omitempty"`
 }

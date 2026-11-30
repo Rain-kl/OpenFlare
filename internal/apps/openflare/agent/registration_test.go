@@ -5,6 +5,9 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -12,10 +15,102 @@ import (
 
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/openflare/computepackage"
 	"github.com/Rain-kl/Wavelet/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/Wavelet/internal/testhelper"
+	"github.com/stretchr/testify/require"
 )
+
+func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
+	t.Cleanup(setupAgentAuthTestDB(t))
+	ctx := context.Background()
+	conn := db.DB(ctx)
+	require.NoError(t, conn.AutoMigrate(&model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{}))
+	executor := model.OpenFlareNode{NodeID: "private-executor", Name: "private", Engine: enginePingora,
+		NodeType: model.OpenFlareComputeNodeType, AccessToken: "fixture-private-agent"}
+	edge := model.OpenFlareNode{NodeID: "public-edge", Name: "public", Engine: enginePingora,
+		NodeType: nodeTypeEdge, AccessToken: "fixture-public-agent"}
+	require.NoError(t, repository.CreateOpenFlareNode(ctx, &executor))
+	require.NoError(t, repository.CreateOpenFlareNode(ctx, &edge))
+	for _, node := range []model.OpenFlareNode{executor, edge} {
+		deployment := model.ComputeDeployment{ID: node.ID, ProjectID: node.ID, ExecutorNodeID: node.ID}
+		project := model.ComputeProject{ID: node.ID, Name: node.Name, PendingDeploymentID: &deployment.ID, IntentRevision: 1}
+		require.NoError(t, conn.Create(&project).Error)
+		require.NoError(t, conn.Create(&deployment).Error)
+		require.NoError(t, conn.Create(&model.ComputePreparation{DeploymentID: deployment.ID, Revision: 1}).Error)
+	}
+	router := testhelper.NewTestGinEngine()
+	router.POST("/compute/heartbeat", ComputeAuth(), ComputeHeartbeatHandler)
+	router.GET("/compute/assignments", ComputeAuth(), PullComputeAssignmentsHandler)
+	router.GET("/config/pull", Auth(), PullConfigHandler)
+	request := func(method, path, token, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(agentTokenHeader, token)
+		out := httptest.NewRecorder()
+		router.ServeHTTP(out, req)
+		return out
+	}
+	capacity := model.ComputeCapacity{
+		Architecture: "aarch64", Runtime: computepackage.RuntimeWASIHTTP,
+		AffinityCores: 4, EffectiveCPUMillis: 500,
+		MemoryLimitBytes: 512 << 20, MemoryAvailableBytes: 384 << 20,
+		InvocationSlots: 4, FreeInvocationSlots: 3, DeploymentSlots: 4, FreeDeploymentSlots: 2,
+		Benchmark: &model.ComputeBenchmark{
+			Profile:         "coremark-v1.01-wasi-sdk34-wasmtime48.0.10-cranelift-fuel-v1",
+			ComponentSHA256: "6bd5c7841a17844a35a95b17726c49999bd200b53e94a72b9054840fbfc4caf0",
+			Architecture:    "aarch64", AffinityCores: 4, EffectiveCPUMillis: 500,
+			IterationsPerSecond: 12345, PerformanceSeconds: 10.5, ValidationSeconds: 14.3,
+			CompileMillis: 123, MeasuredAtUnix: time.Now().Unix(),
+		},
+	}
+	withCapacity := func(sample model.ComputeCapacity) string {
+		body, err := json.Marshal(computeHeartbeatInput{Version: "test", ConfigSyncVersion: 1, ComputeCapacity: &sample})
+		require.NoError(t, err)
+		return string(body)
+	}
+	heartbeat := request(http.MethodPost, "/compute/heartbeat", executor.AccessToken, withCapacity(capacity))
+	require.Equal(t, http.StatusOK, heartbeat.Code, heartbeat.Body.String())
+	var envelope struct{ Data protocol.ConfigManifest }
+	require.NoError(t, json.Unmarshal(heartbeat.Body.Bytes(), &envelope))
+	resource := envelope.Data.Resources[computeKey]
+	var assigned []model.ComputeAssignment
+	require.NoError(t, json.Unmarshal([]byte(resource.InlineJSON), &assigned))
+	require.Len(t, assigned, 1)
+	require.Equal(t, executor.ID, assigned[0].ID)
+	require.NotContains(t, envelope.Data.Resources, snapshotKey)
+	require.NotContains(t, envelope.Data.Resources, ofcNeighborsKey)
+	pull := request(http.MethodGet, "/compute/assignments?sha256="+resource.SHA256, executor.AccessToken, "")
+	require.Equal(t, http.StatusOK, pull.Code, pull.Body.String())
+	require.Equal(t, resource.InlineJSON, pull.Body.String())
+	require.Equal(t, http.StatusForbidden, request(http.MethodGet, "/config/pull?key="+snapshotKey+"&sha256="+resource.SHA256, executor.AccessToken, "").Code)
+	require.Equal(t, http.StatusForbidden, request(http.MethodPost, "/compute/heartbeat", edge.AccessToken, `{"version":"test","config_sync_version":1}`).Code)
+	stored, err := repository.GetOpenFlareNodeByID(ctx, executor.ID)
+	require.NoError(t, err)
+	require.Equal(t, &capacity, stored.CurrentComputeCapacity(time.Now()))
+	require.Nil(t, stored.CurrentComputeCapacity(stored.ComputeCapacityAt.Add(model.ComputeCapacityMaxAge)))
+	stale := capacity
+	benchmark := *stale.Benchmark
+	benchmark.MeasuredAtUnix = time.Now().Add(-8 * 24 * time.Hour).Unix()
+	stale.Benchmark = &benchmark
+	require.Equal(t, http.StatusOK, request(http.MethodPost, "/compute/heartbeat", executor.AccessToken, withCapacity(stale)).Code)
+	stored, err = repository.GetOpenFlareNodeByID(ctx, executor.ID)
+	require.NoError(t, err)
+	current := stored.CurrentComputeCapacity(time.Now())
+	require.NotNil(t, current)
+	require.Nil(t, current.Benchmark)
+	invalid := capacity
+	invalid.MemoryAvailableBytes = capacity.MemoryLimitBytes + 1
+	for _, body := range []string{withCapacity(invalid), `{"version":"legacy","config_sync_version":1}`} {
+		require.Equal(t, http.StatusOK, request(http.MethodPost, "/compute/heartbeat", executor.AccessToken, body).Code)
+		stored, err = repository.GetOpenFlareNodeByID(ctx, executor.ID)
+		require.NoError(t, err)
+		require.Nil(t, stored.ComputeCapacityAt)
+		require.Empty(t, stored.ComputeCapacityJSON)
+	}
+}
 
 func TestRegisterWithAccessTokenMigratesAnExistingEdge(t *testing.T) {
 	t.Cleanup(setupAgentAuthTestDB(t))

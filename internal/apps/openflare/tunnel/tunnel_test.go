@@ -5,10 +5,12 @@ package tunnel
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -186,10 +188,10 @@ func TestRelayRegistrationNegotiationHeartbeatAndDeterministicEdgeRouting(t *tes
 	relay2Model, err := AuthenticateRelayToken(ctx, reg2.AccessToken)
 	require.NoError(t, err)
 
-	relay1Cfg, err := GetRelayRuntimeConfig(ctx, relay1Model)
+	relay1Cfg, err := GetRelayRuntimeConfig(ctx, relay1Model, false)
 	require.NoError(t, err)
 	assert.Len(t, relay1Cfg.Services, 1)
-	relay2Cfg, err := GetRelayRuntimeConfig(ctx, relay2Model)
+	relay2Cfg, err := GetRelayRuntimeConfig(ctx, relay2Model, false)
 	require.NoError(t, err)
 	assert.Len(t, relay2Cfg.Services, 2) // 1 http_ingress + 1 L4 tcp service bound to relay2
 
@@ -261,6 +263,102 @@ func TestRelayRegistrationNegotiationHeartbeatAndDeterministicEdgeRouting(t *tes
 	}, "203.0.113.5")
 	require.NoError(t, err)
 	assert.True(t, hbConn.Revoked)
+}
+
+func TestComputeTunnelPublishesOnlyVerifiedActiveRelease(t *testing.T) {
+	ctx, db := setupTunnelTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{}))
+	node := model.OpenFlareNode{NodeID: "private", NodeType: model.OpenFlareComputeNodeType, Engine: "pingora"}
+	require.NoError(t, db.Create(&node).Error)
+	edge := model.OpenFlareNode{ID: 9, NodeID: "edge-9", NodeType: "edge_node"}
+	bound, err := CreateTunnel(ctx, TunnelInput{Name: "Compute", ComputeNodeID: &node.ID})
+	require.NoError(t, err)
+	_, err = CreateTunnel(ctx, TunnelInput{Name: "Duplicate", ComputeNodeID: &node.ID})
+	require.ErrorContains(t, err, errComputeTunnelNodeBound)
+	_, err = CreateTunnelService(ctx, bound.Tunnel.ID, TunnelServiceInput{})
+	require.ErrorContains(t, err, errComputeTunnelOnly)
+	tun, err := AuthenticateTunnelToken(ctx, bound.AccessToken)
+	require.NoError(t, err)
+	endpoint := "https://relay.example.test:9443"
+	registered, err := CreateRelay(ctx, RelayInput{Name: "Relay", PublicAddr: "127.0.0.1", ComputeGatewayURL: &endpoint})
+	require.NoError(t, err)
+	relay, err := AuthenticateRelayToken(ctx, registered.AccessToken)
+	require.NoError(t, err)
+	caps := []string{protocol.ComputeIngressCapability}
+	hb := protocol.RelayHeartbeatPayload{Capabilities: caps}
+	_, err = HeartbeatRelay(ctx, relay, hb, "127.0.0.1")
+	require.NoError(t, err)
+	relay, err = AuthenticateRelayToken(ctx, registered.AccessToken)
+	require.NoError(t, err)
+	config, err := GetConnectorConfig(ctx, tun, "compute-connector")
+	require.NoError(t, err)
+	require.Equal(t, bound.ComputeCallKey, config.ComputeCallKey)
+	require.Len(t, config.CandidateRelays, 1)
+	require.Equal(t, 9443, config.CandidateRelays[0].GatewayPort)
+	require.True(t, config.CandidateRelays[0].GatewayTLS)
+	req := protocol.TunnelNegotiateAttachmentsRequest{
+		ConnectorID: "compute-connector",
+		Desired:     []protocol.TunnelDesiredAttachment{{RelayID: relay.ID, Transport: "noise"}},
+	}
+	_, err = NegotiateConnectorAttachments(ctx, tun, req, "")
+	require.ErrorContains(t, err, errComputeTunnelCapability)
+	req.Capabilities = caps
+	grant, err := NegotiateConnectorAttachments(ctx, tun, req, "")
+	require.NoError(t, err)
+	relayConfig, err := GetRelayRuntimeConfig(ctx, relay, false)
+	require.NoError(t, err)
+	require.Empty(t, relayConfig.Services)
+	relayConfig, err = GetRelayRuntimeConfig(ctx, relay, true)
+	require.NoError(t, err)
+	require.Len(t, relayConfig.Services, 1)
+	require.Equal(t, protocol.ComputeIngressService, relayConfig.Services[0].ServiceType)
+	require.Equal(t, bound.ComputeCallKey, relayConfig.Services[0].ComputeCallKey)
+	project := model.ComputeProject{Name: "Function", ReleaseSequence: 1}
+	require.NoError(t, db.Create(&project).Error)
+	deployment := model.ComputeDeployment{ProjectID: project.ID, ExecutorNodeID: node.ID}
+	require.NoError(t, db.Create(&deployment).Error)
+	require.NoError(t, db.Model(&project).Update("active_deployment_id", deployment.ID).Error)
+	readyUntil := time.Now().Add(20 * time.Second)
+	require.NoError(t, db.Create(&model.ComputePreparation{DeploymentID: deployment.ID, ReadyUntil: &readyUntil}).Error)
+	require.NoError(t, db.Create(&model.ProxyRoute{UpstreamType: "compute", ComputeProjectID: &project.ID}).Error)
+	proof := protocol.RelayVerifiedAttachment{ConnectorID: req.ConnectorID, ServiceName: grant.Attachments[0].ServiceName}
+	connectorHeartbeat := protocol.TunnelConnectorHeartbeatPayload{ConnectorID: req.ConnectorID, Capabilities: caps, AppliedRevision: tun.ConfigRevision}
+	requireRoutes := func(count int) []protocol.ComputeRemoteRoute {
+		t.Helper()
+		routes, routeErr := BuildComputeRoutes(ctx, &edge)
+		require.NoError(t, routeErr)
+		require.Len(t, routes, count)
+		return routes
+	}
+	hb.VerifiedAttachments = []protocol.RelayVerifiedAttachment{{ConnectorID: proof.ConnectorID, ServiceName: "stale-service"}}
+	_, err = HeartbeatRelay(ctx, relay, hb, "127.0.0.1")
+	require.NoError(t, err)
+	_, err = HeartbeatConnector(ctx, tun, connectorHeartbeat, "")
+	require.NoError(t, err)
+	requireRoutes(0)
+	hb.VerifiedAttachments = []protocol.RelayVerifiedAttachment{proof}
+	_, err = HeartbeatRelay(ctx, relay, hb, "127.0.0.1")
+	require.NoError(t, err)
+	route := requireRoutes(1)[0]
+	require.Equal(t, deployment.ID, route.DeploymentID)
+	require.Len(t, route.Relays, 1)
+	path := route.Relays[0]
+	require.Equal(t, endpoint, path.GatewayURL)
+	require.LessOrEqual(t, path.ExpiresAt, readyUntil.Unix())
+	msg, encodedSignature, ok := strings.Cut(path.Grant, ".")
+	require.True(t, ok)
+	require.Equal(t, fmt.Sprintf("of-compute-v1:%d:%d:%d:%d", tun.ID, deployment.ID, edge.ID, path.ExpiresAt), msg)
+	publicKey, err := base64.RawURLEncoding.DecodeString(bound.ComputeCallKey)
+	require.NoError(t, err)
+	signature, err := base64.RawURLEncoding.DecodeString(encodedSignature)
+	require.NoError(t, err)
+	require.True(t, ed25519.Verify(publicKey, []byte(msg), signature))
+	ordinary, err := BuildEdgeTunnelRouting(ctx, &edge)
+	require.NoError(t, err)
+	require.Empty(t, ordinary.Tunnels)
+	_, err = UpdateTunnel(ctx, tun.ID, TunnelInput{Name: tun.Name})
+	require.NoError(t, err)
+	requireRoutes(0)
 }
 
 func TestGetLatestTunnelReleaseFiltering(t *testing.T) {

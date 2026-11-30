@@ -16,7 +16,9 @@ const (
 	HeaderEdgeRouteID  = "X-OpenFlare-Route-ID"
 	HeaderRelayAuth    = "X-OpenFlare-Relay-Auth"
 
-	RelayHealthPath = "/_openflare/health"
+	RelayHealthPath          = "/_openflare/health"
+	ComputeIngressCapability = "compute-ingress-v1"
+	ComputeIngressService    = "compute_ingress"
 
 	TunnelWSMessageTypeConfigChanged = "config_changed"
 	TunnelWSMessageTypeForceSync     = "force_sync"
@@ -126,6 +128,7 @@ type RelayServiceSpec struct {
 	Transport      string `json:"transport"`
 	ListenPort     int    `json:"listen_port,omitempty"`
 	State          string `json:"state"`
+	ComputeCallKey string `json:"compute_call_key,omitempty"`
 }
 
 // RelayRuntimeConfigResponse returns full Rathole server & HTTP/WS gateway configuration for openflare-relay.
@@ -267,6 +270,7 @@ type TunnelConnectorConfigResponse struct {
 	Attachments        []TunnelConnectorAttachmentGrant `json:"attachments"`
 	Routes             []TunnelHTTPRouteRule            `json:"routes"`
 	Services           []TunnelL4ServiceRule            `json:"services,omitempty"`
+	ComputeCallKey     string                           `json:"compute_call_key,omitempty"`
 }
 
 // TunnelDesiredAttachment specifies one relay selected by openflared after local probing.

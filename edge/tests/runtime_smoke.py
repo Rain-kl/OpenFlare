@@ -271,6 +271,8 @@ class Controller(http.server.BaseHTTPRequestHandler):
             self.data({"ip": self.client_address[0]})
         elif self.path == "/origin-error":
             self.answer(b"original", 503)
+        elif self.path == "/empty-origin-error":
+            self.answer(b"", 503)
         elif self.path == "/disk-too-large":
             self.server.origins[self.path] = self.server.origins.get(self.path, 0) + 1
             self.answer(b"x" * (1024 * 1024 + 1))
@@ -686,9 +688,9 @@ def start_controller(version):
     return server
 
 
-def regional(binary, *, archive_only=False, diffusion=False, benchmark=False):
+def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, large_archive=False):
     version = binary_version(binary)
-    block_count = 129 if benchmark else 6
+    block_count = 129 if benchmark else 24 if large_archive else 6
     body = b"".join(bytes([byte]) * OFPD_BLOCK for byte in range(1, block_count + 1))
     package, descriptor, _ = make_ofpd({"asset.bin": body})
     path_offset = OFPD_HEADER + len(body)
@@ -739,8 +741,9 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False):
             node.performance.update(threads=1, ofc_memory_capacity_mib=16 if benchmark else 1,
                                     ofc_peer_port=unused_port(socket.SOCK_DGRAM))
             if prewarm:
-                node.performance.update(ofc_memory_capacity_mib=0, ofc_disk_capacity_mib=2,
-                                        ofc_archive_capacity_mib=2, ofc_disk_reserve_mib=0)
+                capacity = 4 if large_archive else 2
+                node.performance.update(ofc_memory_capacity_mib=0, ofc_disk_capacity_mib=capacity,
+                                        ofc_archive_capacity_mib=capacity, ofc_disk_reserve_mib=0)
             (directory / "performance-policy.json").write_text(json.dumps({"settings": node.performance}))
             node.cert_keys = {"1": (cert_hash, key_pem)}
             node.active = active
@@ -860,6 +863,16 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False):
                 wait_for(lambda: all("OFC peer connected" in log.read_text() for log in logs))
                 wait_for(lambda: (root / "fixture-b" / "pages" / "ofpd-releases.json").is_file())
                 assert wait_for(lambda: request(a_port, 0, 0) == (206, body[:1]))
+                if large_archive:
+                    full = (0, len(package) - 1)
+                    for _ in range(3):
+                        assert request(a_port, 0, 0) == (206, body[:1])
+                    assert request(a_port, 0, 8 * OFPD_BLOCK - 1) == (206, body[:8 * OFPD_BLOCK])
+                    assert full not in spans(a)
+                    begin = 8 * OFPD_BLOCK
+                    end = 9 * OFPD_BLOCK
+                    assert request(a_port, begin, end - 1) == (206, body[begin:end])
+                    wait_for(lambda: full in spans(a))
                 wait_for(lambda: "OFPD archive replicated from OFC peer" in logs[1].read_text())
                 stop(a_edge)
                 untouched = len(body) - OFPD_BLOCK
@@ -1038,6 +1051,7 @@ def main(binary, *, http_ofc=False):
                 assert request("edge.test", use_http2=True)[1] == "2"
                 assert request("h1.edge.test", use_http2=True)[1].startswith("1")
                 assert request("edge.test", "/origin-error")[::3] == (503, "<h1>edge.test 503</h1>")
+                assert request("edge.test", "/empty-origin-error")[::3] == (503, "")
                 assert request("login.edge.test", "/private")[0] == 303
                 assert "fixture sign-in" in request("login.edge.test", "/.openflare/site-auth")[3]
                 result = request("login.edge.test", "/.openflare/site-auth?next=%2Fprivate",
@@ -1543,6 +1557,8 @@ if __name__ == "__main__":
     binary = str(Path(sys.argv[1]).resolve())
     if "--archive" in sys.argv[2:]:
         regional(binary, archive_only=True)
+    elif "--large-archive" in sys.argv[2:]:
+        regional(binary, diffusion=True, large_archive=True)
     elif "--diffusion" in sys.argv[2:]:
         regional(binary, diffusion=True)
     elif "--regional-benchmark" in sys.argv[2:]:

@@ -43,7 +43,11 @@ pub(super) struct EdgeCache {
 }
 
 impl EdgeCache {
-    pub(super) fn open(state_dir: &Path, startup: Option<&Startup>) -> Result<Self> {
+    pub(super) fn open(
+        state_dir: &Path,
+        startup: Option<&Startup>,
+        volume: crate::ofc::VolumeLedger,
+    ) -> Result<Self> {
         let capacity = startup.map_or(DEFAULT_CAPACITY_MIB, |settings| settings.cache_capacity_mib);
         let memory_limit = node_memory_limit();
         if let Some(settings) = startup.filter(|settings| settings.cache_ofc_enabled) {
@@ -54,6 +58,7 @@ impl EdgeCache {
                 memory_mib,
                 disk,
                 settings.ofc.ofc_disk_reserve_mib,
+                volume,
             )));
             return Ok(Self {
                 storage,
@@ -369,7 +374,7 @@ mod tests {
         assert_eq!(settings.startup.disk_cache.cache_disk_capacity_mib, 0);
         assert_eq!(settings.startup.disk_cache.cache_disk_reading_max, 32);
         settings.startup.disk_cache.cache_disk_capacity_mib = 64;
-        let cache = EdgeCache::open(state.path(), Some(&settings.startup)).unwrap();
+        let cache = EdgeCache::open(state.path(), Some(&settings.startup), Default::default()).unwrap();
         assert!(cache.disk_cleanup().is_none());
         assert_eq!(std::fs::read(path).unwrap(), b"not a cache directory");
     }

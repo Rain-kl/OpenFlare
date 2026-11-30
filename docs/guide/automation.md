@@ -72,6 +72,28 @@ openflare compute verify deployment.zip
 
 `pack` 生成包含 `openflare.json` 和 `handler.wasm` 的部署包，目标文件已存在时返回错误。`verify` 检查 ZIP 成员、组件大小和 SHA-256。可调用状态由执行器加载、链接和探测后确认。
 
+### 测量计算节点的单线程性能
+
+使用 WASI SDK 34.0 的 `clang` 在 CoreMark `v1.01` 源码目录构建固定基准件。该源码标签对应提交 `cfa9ab377835911f23d9b0831c7be302ed1f58de`。 [CoreMark 源码](https://github.com/eembc/coremark/tree/v1.01) · [WASI SDK 34.0](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-34)
+
+```sh
+"$WASI_SDK_PATH/bin/clang" --target=wasm32-wasip2 -O3 \
+  -DSEED_METHOD=SEED_ARG -DITERATIONS=0 -DMULTITHREAD=1 \
+  -DFLAGS_STR='"-O3 --target=wasm32-wasip2"' -I. -Ilinux \
+  core_list_join.c core_main.c core_matrix.c core_state.c core_util.c \
+  linux/core_portme.c -Wl,--strip-all -o coremark.wasm
+```
+
+将生成的 `coremark.wasm` 复制到计算节点，在执行器使用的 CPU 配额与亲和性约束下运行。选择节点空闲时测量，避免其他负载占用测试 CPU。
+
+```sh
+openflare-compute benchmark --component ./coremark.wasm
+```
+
+命令验证基准件 SHA-256，运行 CoreMark 的两组标准种子并验证正确性，每组计时至少 10 秒。输出 JSON 包含 `profile`、`iterations_per_second`、编译耗时和测量时间。比较节点时使用相同的 `profile`。
+
+在执行器账户下使用 `--output /var/lib/openflare-compute/benchmark.json` 保存结果，确保该目录已存在并仅允许受信账户写入。启动受管执行器时传入 `--benchmark-report /var/lib/openflare-compute/benchmark.json`，后续心跳自动加载该文件。基准进程和执行器须在同一台机器上使用相同的亲和性和 CPU 配额。结果超过 7 天，或架构、基准配置、有效毫核和亲和性核数发生变化时，心跳只上报容量。管理员可从节点详情的 `compute_capacity.benchmark` 读取当前有效结果。
+
 ## 6. 准备和激活边缘函数部署
 
 发布接口沿用控制台管理员会话，也接受具备管理员权限的 `X-Access-Token`。以下路径以 `/api/v1/d/compute` 为前缀。
@@ -80,7 +102,7 @@ openflare compute verify deployment.zip
 | --- | --- | --- |
 | 新建项目 | `POST /` | JSON `name` |
 | 查询项目 | `GET /` | 可选 `limit`、`before`，按 ID 降序 |
-| 上传部署 | `POST /{id}/deployments` | multipart `file` 和节点的数字 `executor_node_id` |
+| 上传部署 | `POST /{id}/deployments` | multipart `file`，另选 `executor_node_id` 或 `placement` |
 | 查询历史与租约 | `GET /{id}/deployments` | 可选 `limit`、`before`，按部署 ID 降序 |
 | 准备版本或回滚目标 | `POST /{id}/prepare` | JSON `deployment_id` 和当前 `intent_revision` |
 | 激活已就绪版本 | `POST /{id}/activate` | JSON `deployment_id` 和准备操作返回的 `intent_revision` |
@@ -89,6 +111,46 @@ openflare compute verify deployment.zip
 上传只创建历史记录。项目的初始 `intent_revision` 为 `0`。准备指定版本后，获准的节点从 Agent 配置清单读取任务，按项目、部署及 `revision` 下载部署包。执行进程先领取 `attempt`，校验、加载并探测成功后上报 `ready` 和递增的 `sequence`。主控为最新就绪报告续租 30 秒。激活时若准备意图已更新或租约已过期，接口返回 `409`。重新准备历史部署后沿同一流程完成回滚。
 
 可为 [指定节点配置自动准备](../deployment/openflare-edge.md#由-edge-agent-自动准备版本)。`GET /{id}/deployments` 的 `preparation.ready_until` 表示当前租约截止时间。
+
+### 按资源条件选择计算节点
+
+上传时把 JSON 写入 multipart 的 `placement` 字段。以下条件从 `compute_node` 中选一台，要求有效 CPU 至少 `1000` 毫核，可用内存至少 `256 MiB`，CoreMark 至少 `12000` 次迭代每秒。
+
+```json
+{
+  "node_type": "compute_node",
+  "min_effective_cpu_millis": 1000,
+  "min_memory_available_bytes": 268435456,
+  "min_coremark_score": 12000
+}
+```
+
+`node_type` 可为 `compute_node` 或 `edge_node`。还可设置 `network_group`、`min_affinity_cores`、`min_temporary_free_bytes` 和 `min_temporary_free_inodes`。资源下限省略时为 `0`。内网候选须绑定已启用的计算 Tunnel。`prepare` 从容量样本有效且有空余版本槽的候选中优先选择可用内存较多的节点。已有准备和现役部署占用其版本槽。暂时没有合格容量时返回 `409 computeCapacityUnavailable`，发布意图不推进，可用同一修订号重试。部署历史的 `executor_node_id` 在选定后更新，激活仍需指定节点回报有效就绪租约。
+
+### 让内网计算节点准备部署
+
+用管理接口 `POST /api/v1/d/nodes` 创建节点，请求包含 `name` 与 `node_type: "compute_node"`。将响应中的节点令牌写入权限为 `0600` 的文件。上传部署时，`executor_node_id` 使用该节点的数字 `id`。在内网节点启动 `openflare-compute` 和只出站的 Agent，两者使用同一私有控制 socket：
+
+```bash
+openflare-edge compute-agent \
+  --server-url https://control.example.com \
+  --token-file /etc/openflare/compute-node.token \
+  --state-dir /var/lib/openflare-compute \
+  --compute-control-socket /run/openflare-compute/control.sock
+```
+
+Agent 上报主机资源、领取和校验部署包、续租就绪状态。它无需监听公网端口。
+
+在 Linux cgroup v2 下，`GET /api/v1/d/nodes/{id}` 的 `compute_capacity` 和 `compute_capacity_at` 返回执行器的容量与主控收报时间。`effective_cpu_millis: 500` 表示半个逻辑 CPU 的有效配额。`memory_available_bytes` 取主机可用内存和各级 cgroup 内存余量的最小值。调用与版本槽位分别统计，磁盘空间取执行器临时卷。样本在 `30` 秒后过期，缺少报告的心跳立即清除旧值。带本地执行器的公网 Edge 同样上报这些字段。
+
+### 将内网计算节点接入公网 Edge
+
+1. 在 Relay 主机上为已有 Gateway 配置 HTTPS 反向代理。Relay 可用 `--gateway-bind-ip 127.0.0.1` 监听本机，HTTPS 前置按原路径转发，关闭请求重试。通过 `POST /api/v1/d/tunnel-relays` 或 `/api/v1/d/tunnel-relays/{id}/update` 设置 `compute_gateway_url`，例如 `https://relay.example.com:443`。该字段是对外通告地址，本机 Gateway 端口仍由 Relay 的 `--gateway-port` 指定。
+2. 在 `POST /api/v1/d/tunnels` 创建隧道时传入 `name` 和 `compute_node_id`。每个内网节点可绑定一条隧道。记录响应中的 `tunnel.id`、`compute_call_key` 和 `bootstrap_token`。
+3. 在内网节点上运行 `openflare-compute`，配置其控制与调用 Unix socket，并传入 `--tunnel-id` 与 `--tunnel-call-key`。用独立令牌文件启动 `openflare-edge compute-agent`，让它使用控制 socket。用隧道令牌启动 `openflared --token-file … --compute-invoke-socket …`，指向调用 socket。
+4. 准备并激活分配到该内网节点的部署，再将公网 Edge 的站点绑定到计算项目。控制面收到 Connector 配置确认、Relay 的 Noise 会话验证和执行器就绪租约后，下发固定版本的调用路径。
+
+普通站点代理和 TCP/UDP 服务使用常规隧道。计算隧道只签发 Noise Attachment。Edge 验证 Relay 的 HTTPS 证书，连接失败时可尝试另一个获准 Relay。提交请求后，超时或断链直接返回给调用方。已获准路径最多保留到执行租约或 Attachment 租约到期，单次授权最长 25 秒。
 
 ### 将站点绑定到计算项目
 

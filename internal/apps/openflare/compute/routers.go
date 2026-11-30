@@ -4,8 +4,10 @@
 package compute
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/oauth"
 	"github.com/Rain-kl/Wavelet/internal/apps/upload"
@@ -17,6 +19,7 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 	"gorm.io/gorm"
 )
 
@@ -122,7 +125,8 @@ func ListDeploymentsHandler(c *gin.Context) {
 // @Security SessionCookie
 // @Security AccessTokenAuth
 // @Param id path int true "项目 ID"
-// @Param executor_node_id formData int true "执行节点的数字 ID"
+// @Param executor_node_id formData int false "执行节点的数字 ID，与 placement 二选一"
+// @Param placement formData string false "ComputePlacement JSON，与 executor_node_id 二选一"
 // @Param file formData file true "OpenFlare 函数部署包，最多 8 MiB"
 // @Success 200 {object} response.Any{data=model.ComputeDeployment}
 // @Failure 400 {object} response.Any
@@ -153,14 +157,9 @@ func UploadDeploymentHandler(c *gin.Context) {
 		response.AbortBadRequest(c, errInvalidPackage.Error())
 		return
 	}
-	nodes := c.Request.MultipartForm.Value["executor_node_id"]
-	if len(nodes) != 1 {
-		response.AbortBadRequest(c, errInvalidNode.Error())
-		return
-	}
-	nodeID, err := httpx.ParseUint(nodes[0])
-	if err != nil || nodeID == 0 {
-		response.AbortBadRequest(c, errInvalidNode.Error())
+	nodeID, placement, err := bindExecutorSelection(c.Request.MultipartForm.Value)
+	if err != nil {
+		respond(c, nil, err)
 		return
 	}
 	file, err := files[0].Open()
@@ -174,8 +173,31 @@ func UploadDeploymentHandler(c *gin.Context) {
 		response.AbortUnauthorized(c, "computeOperatorRequired")
 		return
 	}
-	deployment, err := ingestDeployment(c.Request.Context(), id, nodeID, user.ID, file, files[0].Size)
+	deployment, err := ingestDeployment(c.Request.Context(), id, nodeID, placement, user.ID, file, files[0].Size)
 	respond(c, deployment, err)
+}
+
+func bindExecutorSelection(values map[string][]string) (uint, *model.ComputePlacement, error) {
+	nodes, policies := values["executor_node_id"], values["placement"]
+	if len(nodes) == 1 && len(policies) == 0 {
+		nodeID, err := httpx.ParseUint(nodes[0])
+		if err != nil || nodeID == 0 {
+			return 0, nil, errInvalidNode
+		}
+		return nodeID, nil, nil
+	}
+	const maxPolicyBytes = 2048
+	if len(nodes) != 0 || len(policies) != 1 || len(policies[0]) > maxPolicyBytes || !json.Valid([]byte(policies[0])) {
+		return 0, nil, errInvalidPlacement
+	}
+	var policy model.ComputePlacement
+	decoder := json.NewDecoder(strings.NewReader(policies[0]))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&policy); err != nil || binding.Validator.ValidateStruct(&policy) != nil {
+		return 0, nil, errInvalidPlacement
+	}
+	policy.NetworkGroup = strings.TrimSpace(policy.NetworkGroup)
+	return 0, &policy, nil
 }
 
 // PrepareHandler starts a new preparation or returns the existing pending intent.
@@ -259,7 +281,7 @@ func respond(c *gin.Context, data any, err error) {
 	switch {
 	case err == nil:
 		c.JSON(http.StatusOK, response.OK(data))
-	case errors.Is(err, errInvalidName), errors.Is(err, errInvalidNode):
+	case errors.Is(err, errInvalidName), errors.Is(err, errInvalidNode), errors.Is(err, errInvalidPlacement):
 		response.AbortBadRequest(c, err.Error())
 	case errors.Is(err, errInvalidPackage):
 		response.AbortBadRequest(c, errInvalidPackage.Error())
@@ -269,6 +291,8 @@ func respond(c *gin.Context, data any, err error) {
 		response.AbortConflict(c, "computeIntentChanged")
 	case errors.Is(err, repository.ErrComputeNotReady):
 		response.AbortConflict(c, "computeDeploymentNotReady")
+	case errors.Is(err, repository.ErrComputeCapacityUnavailable):
+		response.AbortConflict(c, "computeCapacityUnavailable")
 	case errors.Is(err, upload.ErrIngestStorageReadOnly):
 		response.AbortConflict(c, "computeStorageReadOnly")
 	default:
