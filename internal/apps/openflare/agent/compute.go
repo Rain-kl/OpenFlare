@@ -41,11 +41,14 @@ type computeHeartbeatInput struct {
 func applyComputeCapacity(ctx context.Context, node *model.OpenFlareNode, payload protocol.NodePayload) {
 	node.ComputeCapacityJSON, node.ComputeCapacityAt = "", nil
 	sample := payload.ComputeCapacity
-	if sample == nil || !payload.ComputeExecutorSupported {
-		return
-	}
-	if sample.Runtime != computepackage.RuntimeWASIHTTP || !sample.Valid() {
+	if sample != nil && (sample.Runtime != computepackage.RuntimeWASIHTTP || !sample.Valid()) {
 		logger.WarnF(ctx, "ignored invalid compute capacity from node %s", node.NodeID)
+		sample = nil
+	}
+	if node.NodeType == nodeTypeEdge {
+		updateNodeCapability(ctx, node, protocol.ComputeDirectCapability, payload.ComputeExecutorSupported && sample != nil && sample.DirectIngress)
+	}
+	if sample == nil || !payload.ComputeExecutorSupported {
 		return
 	}
 	report := *sample

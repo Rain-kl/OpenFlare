@@ -148,3 +148,5 @@ curl --unix-socket "$run_dir/function.sock" \
 指定计算节点上的 `openflare-edge run` 可以追加 `--compute-control-socket /绝对路径/control.sock`，与版本管理模式的执行器使用同一服务账户。主控登记准备意图后，Agent 领取任务并按授权下载部署包，执行器完成编译和实例化后由 Agent 上报就绪。Agent 定期查询已加载版本并续租，执行器重启后重新领取和加载。主控撤销分配后，Agent 回收相应版本。默认代理节点无需配置执行器。
 
 入口与执行器在同一节点时，另加 `--compute-invoke-socket /绝对路径/function.sock`，再将站点绑定到计算项目。两条路径分别对应执行器的 `--control-socket` 与 `--socket`。站点请求经 Pingora 校验后，使用本机调用 socket 访问处于现役且租约有效的部署。 [站点绑定与请求限制](../guide/automation.md#将站点绑定到计算项目)
+
+如需其他 Edge 调用此节点上的版本，在节点设置中填写 Compute 直连地址，再为 `openflare-compute` 配置 `--token-file`、`--direct-listen`、`--tls-cert` 和 `--tls-key`。令牌使用本机 Edge 的节点专属令牌，保存在仅运行账户可读的文件中。部署继续由 Edge Agent 管理。关闭 HTTPS 监听后，Edge 的下一次容量报告会撤下直连能力。 [直连参数](../guide/automation.md#接入可直连的计算节点)

@@ -14,7 +14,7 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(3);
 #[derive(clap::Args)]
 pub(crate) struct DirectOptions {
     /// HTTPS address for authorized Edge requests.
-    #[arg(long, requires_all = ["tls_cert", "tls_key", "server_url"])]
+    #[arg(long, requires_all = ["tls_cert", "tls_key", "token_file"])]
     direct_listen: Option<SocketAddr>,
     /// PEM certificate chain for the configured HTTPS endpoint.
     #[arg(long, requires = "direct_listen")]

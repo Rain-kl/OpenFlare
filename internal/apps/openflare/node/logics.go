@@ -350,7 +350,7 @@ func setComputeDirectURL(node *model.OpenFlareNode, input *string) error {
 		return nil
 	}
 	endpoint, err := protocol.ParseComputeEndpoint(value)
-	if err != nil || node.NodeType != model.OpenFlareComputeNodeType {
+	if err != nil {
 		return newValidationError(errComputeDirectURL)
 	}
 	// Pingora verifies DNS names on its HTTPS upstream connections.
