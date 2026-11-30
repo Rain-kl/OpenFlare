@@ -1,7 +1,7 @@
-use super::compute_routing::{RelayPath, RemoteRoute, RemoteRoutes};
+use super::compute_routing::{RemotePath, RemoteRoute, RemoteRoutes};
 use crate::proxy::compute_paths::PathQuality;
 use openflare_compute_call::{
-    DEPLOYMENT_HEADER, GRANT_HEADER, PROBE_PATH, PROBE_REPLY_HEADER, TUNNEL_HEADER,
+    DEPLOYMENT_HEADER, GRANT_HEADER, NODE_HEADER, PROBE_PATH, PROBE_REPLY_HEADER, TUNNEL_HEADER,
 };
 use reqwest::{Client, StatusCode, Url};
 use std::time::{Duration, Instant};
@@ -32,7 +32,7 @@ pub(super) async fn run(routes: &RemoteRoutes, quality: &PathQuality) {
         let Some((route, index)) = routes.probe_next(quality, &mut cursor, PROBE_INTERVAL) else {
             continue;
         };
-        let relay = &route.relays[index];
+        let relay = &route.paths[index];
         let started = Instant::now();
         let outcome = probe(&client, &route, relay).await;
         let elapsed = started.elapsed();
@@ -42,10 +42,11 @@ pub(super) async fn run(routes: &RemoteRoutes, quality: &PathQuality) {
                 .and_then(|release| release.remote)
                 .is_some_and(|current| {
                     current.deployment_id == route.deployment_id
-                        && current.relays.iter().any(|path| {
-                            path.tunnel_id == relay.tunnel_id
+                        && current.paths.iter().any(|path| {
+                            path.node_id == relay.node_id
+                                && path.tunnel_id == relay.tunnel_id
                                 && path.relay_id == relay.relay_id
-                                && path.gateway_url == relay.gateway_url
+                                && path.url == relay.url
                                 && path.valid()
                         })
                 })
@@ -54,6 +55,7 @@ pub(super) async fn run(routes: &RemoteRoutes, quality: &PathQuality) {
         }
         tracing::debug!(
             deployment = route.deployment_id,
+            node = relay.node_id,
             relay = relay.relay_id,
             elapsed_ms = elapsed.as_millis(),
             ready = ?outcome,
@@ -62,8 +64,8 @@ pub(super) async fn run(routes: &RemoteRoutes, quality: &PathQuality) {
     }
 }
 
-async fn probe(client: &Client, route: &RemoteRoute, relay: &RelayPath) -> Option<bool> {
-    let mut endpoint = Url::parse(&relay.gateway_url).ok()?;
+async fn probe(client: &Client, route: &RemoteRoute, relay: &RemotePath) -> Option<bool> {
+    let mut endpoint = Url::parse(&relay.url).ok()?;
     if endpoint.scheme() != "https"
         || !endpoint.username().is_empty()
         || endpoint.password().is_some()
@@ -73,14 +75,18 @@ async fn probe(client: &Client, route: &RemoteRoute, relay: &RelayPath) -> Optio
     endpoint.set_path(PROBE_PATH);
     endpoint.set_query(None);
     endpoint.set_fragment(None);
-    let reply = client
+    let request = client
         .head(endpoint)
         .header(DEPLOYMENT_HEADER, route.deployment_id)
-        .header(TUNNEL_HEADER, relay.tunnel_id)
-        .header(GRANT_HEADER, &relay.probe_grant)
-        .header("x-openflare-relay-auth", &relay.gateway_secret)
-        .send()
-        .await;
+        .header(GRANT_HEADER, &relay.probe_grant);
+    let request = if relay.tunnel_id == 0 {
+        request.header(NODE_HEADER, relay.node_id)
+    } else {
+        request
+            .header(TUNNEL_HEADER, relay.tunnel_id)
+            .header("x-openflare-relay-auth", &relay.relay_secret)
+    };
+    let reply = request.send().await;
     let Ok(reply) = reply else {
         return Some(false);
     };
@@ -96,7 +102,7 @@ async fn probe(client: &Client, route: &RemoteRoute, relay: &RelayPath) -> Optio
         StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT => {
             Some(false)
         }
-        // Older Gateways can reject the probe while still accepting calls.
+        // A response without the readiness marker is not a successful probe.
         _ => None,
     }
 }

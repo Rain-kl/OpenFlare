@@ -19,13 +19,22 @@ struct Manifest {
     resources: BTreeMap<String, AssignmentOffer>,
 }
 
-pub(crate) async fn run(server_url: &str, token_file: &Path, socket: PathBuf) -> Result<()> {
-    let (base_url, client) =
-        controller_client(server_url, &format!("openflare-compute/{}", crate::VERSION))?;
+pub(crate) fn read_token(token_file: &Path) -> Result<String> {
     let token = std::fs::read_to_string(token_file).context("read compute node token")?;
     let token = token.trim();
     ensure!(!token.is_empty(), "compute node token is empty");
-    let controller = Controller::new(base_url, client, token.to_owned(), true);
+    Ok(token.to_owned())
+}
+
+pub(crate) async fn run(
+    server_url: &str,
+    token: String,
+    socket: PathBuf,
+    direct: bool,
+) -> Result<()> {
+    let (base_url, client) =
+        controller_client(server_url, &format!("openflare-compute/{}", crate::VERSION))?;
+    let controller = Controller::new(base_url, client, token, true);
     let collector = ProbeCollector::new(ProbeCollectorConfig {
         fallback_disk_path: socket.parent().map(Path::to_path_buf),
         excluded_nic_keywords: Vec::new(),
@@ -33,7 +42,7 @@ pub(crate) async fn run(server_url: &str, token_file: &Path, socket: PathBuf) ->
     let executor = Executor::open(socket, None)?;
     tokio::select! {
         () = executor.run(&controller) => Ok(()),
-        result = heartbeats(&controller, &executor, collector) => result,
+        result = heartbeats(&controller, &executor, collector, direct) => result,
     }
 }
 
@@ -41,6 +50,7 @@ async fn heartbeats(
     controller: &Controller,
     executor: &Executor,
     mut collector: ProbeCollector,
+    direct: bool,
 ) -> Result<()> {
     let mut retry = RetryDelay::default();
     loop {
@@ -49,6 +59,7 @@ async fn heartbeats(
         let mut payload = serde_json::to_value(HostSample::new(basic, &metrics))?;
         payload["config_sync_version"] = CONFIG_SYNC_VERSION.into();
         payload["version"] = crate::VERSION.into();
+        payload["direct_ingress"] = direct.into();
         if let Some(capacity) = executor.capacity().await {
             payload["compute_capacity"] = capacity;
         }

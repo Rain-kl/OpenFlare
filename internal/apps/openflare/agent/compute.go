@@ -32,6 +32,7 @@ type computeHeartbeatInput struct {
 	Profile           *protocol.NodeSystemProfile  `json:"profile,omitempty"`
 	HostMetrics       *protocol.NodeMetricSnapshot `json:"host_metrics,omitempty"`
 	ComputeCapacity   *model.ComputeCapacity       `json:"compute_capacity,omitempty"`
+	DirectIngress     bool                         `json:"direct_ingress,omitempty"`
 }
 
 // applyComputeCapacity clears the previous sample whenever the executor stops reporting.
@@ -56,7 +57,7 @@ func applyComputeCapacity(ctx context.Context, node *model.OpenFlareNode, payloa
 	node.ComputeCapacityJSON, node.ComputeCapacityAt = string(encoded), &receivedAt
 }
 
-func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, payload protocol.NodePayload) (*protocol.ConfigManifest, error) {
+func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, payload protocol.NodePayload, directIngress bool) (*protocol.ConfigManifest, error) {
 	ctx = db.WithPrimaryReads(ctx)
 	if authNode.NodeType != model.OpenFlareComputeNodeType {
 		return nil, newAgentError(http.StatusForbidden, errComputeNodeRequired)
@@ -75,6 +76,7 @@ func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, payloa
 	previous := *node
 	payload.ComputeExecutorSupported = true
 	applyNodeRuntime(ctx, node, payload, true)
+	updateNodeCapability(ctx, node, protocol.ComputeDirectCapability, directIngress)
 	if err := persistNodeRuntime(ctx, &previous, node); err != nil {
 		return nil, err
 	}
@@ -90,13 +92,13 @@ func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, payloa
 	}, nil
 }
 
-// ComputeHeartbeatHandler returns only the private node's compute assignments.
-// @Summary 内网计算节点心跳
+// ComputeHeartbeatHandler returns only the standalone node's compute assignments.
+// @Summary 独立计算节点心跳
 // @Tags openflare-agent
 // @Accept json
 // @Produce json
 // @Security AgentTokenAuth
-// @Param body body agent.computeHeartbeatInput true "Agent 版本、节点资源指标与可选执行器容量"
+// @Param body body agent.computeHeartbeatInput true "Agent 版本、节点资源、执行器容量与直连监听状态"
 // @Success 200 {object} response.Any{data=protocol.ConfigManifest}
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any
@@ -121,7 +123,7 @@ func ComputeHeartbeatHandler(c *gin.Context) {
 		Version: input.Version, Profile: input.Profile, HostMetrics: input.HostMetrics,
 		ComputeCapacity: input.ComputeCapacity,
 	}
-	manifest, err := computeHeartbeat(c.Request.Context(), node, payload)
+	manifest, err := computeHeartbeat(c.Request.Context(), node, payload, input.DirectIngress)
 	if abortAgentError(c, err) {
 		return
 	}

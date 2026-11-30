@@ -264,35 +264,40 @@ func ListComputeAssignments(ctx context.Context, node *model.OpenFlareNode) ([]m
 	return assignments, err
 }
 
-// ReadyRemoteComputeRelease joins the live execution lease to its active release and dedicated tunnel.
-type ReadyRemoteComputeRelease struct {
+// ReadyComputeReplica describes the current execution lease and authorized remote endpoints.
+type ReadyComputeReplica struct {
 	ProjectID       uint
 	DeploymentID    uint
-	TunnelID        uint
 	ReleaseSequence uint64
+	NodeID          uint
+	TunnelID        uint
 	ReadyUntil      time.Time
+	DirectURL       string
+	Capabilities    string
+	NodeToken       string `json:"-"`
 }
 
-// ListReadyRemoteComputeReleases returns active deployments referenced by enabled compute sites.
-func ListReadyRemoteComputeReleases(ctx context.Context, now time.Time) ([]ReadyRemoteComputeRelease, error) {
+// ListReadyComputeReplicas returns active deployments referenced by enabled compute sites.
+func ListReadyComputeReplicas(ctx context.Context, now time.Time) ([]ReadyComputeReplica, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, errors.New(errDatabaseNotInitialized)
 	}
-	var releases []ReadyRemoteComputeRelease
+	var releases []ReadyComputeReplica
 	err := eligibleComputeReplicas(conn.Table("of_compute_projects AS p").
-		Select("p.id AS project_id, d.id AS deployment_id, t.id AS tunnel_id, p.release_sequence, r.ready_until").
+		Select(`p.id AS project_id, d.id AS deployment_id, p.release_sequence, r.ready_until, n.id AS node_id,
+			COALESCE(t.id, 0) AS tunnel_id, n.compute_direct_url AS direct_url,
+			n.capabilities_json AS capabilities, n.access_token AS node_token`).
 		Joins("JOIN of_compute_deployments AS d ON d.id = p.active_deployment_id AND d.project_id = p.id").
 		Joins("JOIN of_compute_replicas AS r ON r.deployment_id = d.id AND r.ready_until IS NOT NULL")).
-		Joins("JOIN of_tunnels AS t ON t.compute_node_id = r.executor_node_id AND t.enabled = ? AND t.quarantined_at IS NULL", true).
-		Where("n.node_type = ?", model.OpenFlareComputeNodeType).
+		Joins("LEFT JOIN of_tunnels AS t ON t.compute_node_id = r.executor_node_id AND t.enabled = ? AND t.quarantined_at IS NULL", true).
+		Where("n.node_type = ? AND (t.id IS NOT NULL OR n.compute_direct_url <> '')", model.OpenFlareComputeNodeType).
 		Where("EXISTS (SELECT 1 FROM of_proxy_routes AS site WHERE site.compute_project_id = p.id AND site.upstream_type = ? AND site.enabled = ?)", "compute", true).
 		Order("p.id, CASE WHEN d.executor_node_id = r.executor_node_id THEN 0 ELSE 1 END, r.executor_node_id").Scan(&releases).Error
 	if err != nil {
 		return nil, err
 	}
-	// SQLite can contain leases written in the controller's local time zone by older releases.
-	return slices.DeleteFunc(releases, func(release ReadyRemoteComputeRelease) bool { return !release.ReadyUntil.After(now) }), nil
+	return slices.DeleteFunc(releases, func(release ReadyComputeReplica) bool { return !release.ReadyUntil.After(now) }), nil
 }
 
 // GetComputeAssignment limits access to an exact assigned version and revision.

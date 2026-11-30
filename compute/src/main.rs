@@ -1,5 +1,6 @@
 mod agent;
 mod benchmark;
+mod direct;
 mod engine;
 mod managed;
 mod package;
@@ -21,6 +22,7 @@ use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::UnixListener;
 use tokio::signal::unix::{signal, SignalKind};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -40,7 +42,7 @@ const VERSION: &str = match option_env!("OPENFLARE_COMPUTE_VERSION") {
 #[command(
     name = "openflare-compute",
     version = VERSION,
-    about = "Serve verified WASI HTTP components on private Unix sockets",
+    about = "Host verified WASI HTTP applications",
     args_conflicts_with_subcommands = true,
     subcommand_negates_reqs = true
 )]
@@ -76,13 +78,15 @@ struct Options {
     #[arg(long, requires = "control_socket")]
     benchmark_report: Option<PathBuf>,
     /// Dedicated tunnel using this managed invocation socket.
-    #[arg(long, requires_all = ["control_socket", "tunnel_call_key"])]
+    #[arg(long, requires_all = ["control_socket", "socket", "tunnel_call_key"])]
     tunnel_id: Option<u64>,
     /// Unpadded base64url public key for validating tunnel invocation grants.
     #[arg(long, requires = "tunnel_id")]
     tunnel_call_key: Option<String>,
     #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u8).range(2..=16))]
     max_deployments: u8,
+    #[command(flatten)]
+    direct: direct::DirectOptions,
 }
 
 #[derive(Subcommand)]
@@ -121,9 +125,6 @@ async fn main() -> Result<()> {
 
 async fn run(options: Options) -> Result<()> {
     let concurrency = usize::from(options.concurrency);
-    let socket_path = options
-        .socket
-        .context("compute executor socket is required")?;
     let tunnel_verifier = options
         .tunnel_id
         .zip(options.tunnel_call_key)
@@ -132,31 +133,64 @@ async fn run(options: Options) -> Result<()> {
     let runtime = Arc::new(Runtime::new()?);
     match options.control_socket {
         Some(control_path) => {
+            let direct = direct::Listener::bind(options.direct).await?;
+            let direct_enabled = direct.is_some();
+            ensure!(
+                options.socket.is_some() || direct_enabled,
+                "configure a Compute Unix socket or HTTPS listener"
+            );
+            let agent = options
+                .server_url
+                .zip(options.token_file)
+                .map(|(url, file)| agent::read_token(&file).map(|token| (url, token)))
+                .transpose()?;
+            let direct = match direct {
+                Some(listener) => {
+                    let (_, token) = agent
+                        .as_ref()
+                        .context("Compute HTTPS requires a node token")?;
+                    let verifier =
+                        Verifier::direct(token).context("set up Compute HTTPS authorization")?;
+                    Some((listener, verifier))
+                }
+                None => None,
+            };
             let (control, _control_socket) = bind_socket(&control_path)?;
-            let (listener, _socket) = bind_socket(&socket_path)?;
+            let unix = options.socket.as_deref().map(bind_socket).transpose()?;
             let state = Arc::new(Managed::new(
                 runtime,
                 concurrency,
                 usize::from(options.max_deployments),
-                tunnel_verifier,
                 options.benchmark_report.map(Arc::new),
             ));
             let control_state = state.clone();
-            tracing::info!(socket = %socket_path.display(), "compute executor listening");
+            let unix_state = state.clone();
+            let tunnel_verifier = Arc::new(tunnel_verifier);
             tokio::try_join!(
                 serve(control, PREPARATION_TIMEOUT, move |request| {
                     let state = control_state.clone();
                     async move { state.control(request).await }
                 }),
-                serve(listener, CONNECTION_TIMEOUT, move |request| {
-                    let state = state.clone();
-                    async move { state.dispatch(request).await }
-                }),
                 async {
-                    if let Some((server_url, token_file)) =
-                        options.server_url.zip(options.token_file)
-                    {
-                        agent::run(&server_url, &token_file, control_path).await
+                    if let Some((listener, _socket)) = unix {
+                        serve(listener, CONNECTION_TIMEOUT, move |request| {
+                            let (state, verifier) = (unix_state.clone(), tunnel_verifier.clone());
+                            async move { state.dispatch(request, verifier.as_ref().as_ref()).await }
+                        }).await
+                    } else {
+                        std::future::pending().await
+                    }
+                },
+                async {
+                    if let Some((listener, verifier)) = direct {
+                        listener.run(state, verifier).await
+                    } else {
+                        std::future::pending().await
+                    }
+                },
+                async {
+                    if let Some((url, token)) = agent {
+                        agent::run(&url, token, control_path, direct_enabled).await
                     } else {
                         std::future::pending().await
                     }
@@ -165,6 +199,7 @@ async fn run(options: Options) -> Result<()> {
             Ok(())
         }
         None => {
+            let socket_path = options.socket.context("compute executor socket is required")?;
             let package = options.package.context("deployment package is required")?;
             let sha256 = options.sha256.context("deployment SHA-256 is required")?;
             let compiler = runtime.clone();
@@ -204,23 +239,32 @@ where
         let handle = handle.clone();
         tokio::spawn(async move {
             let _permit = permit;
-            let conn = http1::Builder::new()
-                .keep_alive(true)
-                // Keep leased response bytes in the write queue until they reach the socket.
-                .writev(true)
-                .header_read_timeout(None)
-                .max_buf_size(MAX_HEADER_BYTES)
-                .serve_connection(
-                    TokioIo::new(client),
-                    service_fn(move |request| {
-                        let result = handle(request);
-                        async move { Ok::<_, Infallible>(result.await) }
-                    }),
-                );
-            if let Ok(Err(error)) = tokio::time::timeout(timeout, conn).await {
-                tracing::debug!(%error, "compute connection closed");
-            }
+            serve_connection(client, timeout, handle).await;
         });
+    }
+}
+
+async fn serve_connection<I, F, R>(client: I, timeout: Duration, handle: F)
+where
+    I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    F: Fn(Request<Incoming>) -> R + Send + 'static,
+    R: Future<Output = Reply> + Send + 'static,
+{
+    let conn = http1::Builder::new()
+        .keep_alive(true)
+        // Keep leased response bytes in the write queue until they reach the socket.
+        .writev(true)
+        .header_read_timeout(None)
+        .max_buf_size(MAX_HEADER_BYTES)
+        .serve_connection(
+            TokioIo::new(client),
+            service_fn(move |request| {
+                let result = handle(request);
+                async move { Ok::<_, Infallible>(result.await) }
+            }),
+        );
+    if let Ok(Err(error)) = tokio::time::timeout(timeout, conn).await {
+        tracing::debug!(%error, "compute connection closed");
     }
 }
 

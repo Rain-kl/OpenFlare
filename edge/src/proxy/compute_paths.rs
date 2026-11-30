@@ -1,5 +1,5 @@
 use super::{ProxyService, RequestLogContext};
-use crate::control::compute_routing::{RelayPath, RemoteRoute};
+use crate::control::compute_routing::{RemotePath, RemoteRoute};
 use http::{Method, StatusCode};
 use lru::LruCache;
 use pingora::{proxy::Session, Error};
@@ -18,7 +18,7 @@ const SAMPLE_TTL: Duration = Duration::from_secs(120);
 const FAILURE_COOLDOWN: Duration = Duration::from_secs(10);
 const CONNECT_BUDGET: Duration = Duration::from_secs(2);
 
-type PathKey = (u64, u64, u64, Arc<str>);
+type PathKey = (u64, u64, u64, u64, Arc<str>);
 
 #[derive(Clone)]
 pub(crate) struct PathQuality(Arc<Mutex<LruCache<PathKey, Health>>>);
@@ -74,23 +74,24 @@ fn in_cooldown(at: Option<Instant>, now: Instant) -> bool {
     at.is_some_and(|at| now.duration_since(at) < FAILURE_COOLDOWN)
 }
 
-fn path_key(route: &RemoteRoute, relay: &RelayPath) -> PathKey {
+fn path_key(route: &RemoteRoute, relay: &RemotePath) -> PathKey {
     (
         route.deployment_id,
+        relay.node_id,
         relay.tunnel_id,
         relay.relay_id,
-        relay.gateway_url.clone(),
+        relay.url.clone(),
     )
 }
 
 impl PathQuality {
     pub(super) fn start(&self, route: Arc<RemoteRoute>, explore: bool) -> RemoteRequest {
         let now = Instant::now();
-        let mut ready = Vec::with_capacity(route.relays.len());
+        let mut ready = Vec::with_capacity(route.paths.len());
         let mut cooling = Vec::new();
         let mut samples = self.0.try_lock().ok();
         for (index, relay) in route
-            .relays
+            .paths
             .iter()
             .enumerate()
             .filter(|(_, relay)| relay.valid())
@@ -155,7 +156,7 @@ impl PathQuality {
             candidates,
             addresses: VecDeque::new(),
             deferred_addresses: VecDeque::new(),
-            active_relay: None,
+            active_path: None,
             attempt: None,
             deadline: now + CONNECT_BUDGET,
         }
@@ -164,7 +165,7 @@ impl PathQuality {
     pub(crate) fn reserve_probe(
         &self,
         route: &RemoteRoute,
-        relay: &RelayPath,
+        relay: &RemotePath,
         interval: Duration,
     ) -> bool {
         let Ok(mut samples) = self.0.try_lock() else {
@@ -190,7 +191,7 @@ impl PathQuality {
     pub(crate) fn observed_probe(
         &self,
         route: &RemoteRoute,
-        relay: &RelayPath,
+        relay: &RemotePath,
         observed: Option<Duration>,
     ) {
         let Ok(mut samples) = self.0.try_lock() else {
@@ -213,7 +214,7 @@ impl PathQuality {
     pub(super) fn order_addresses(
         &self,
         route: &RemoteRoute,
-        relay: &RelayPath,
+        relay: &RemotePath,
         addresses: &mut VecDeque<SocketAddr>,
     ) {
         let Ok(samples) = self.0.try_lock() else {
@@ -237,7 +238,7 @@ impl PathQuality {
     pub(super) fn failed(
         &self,
         route: &RemoteRoute,
-        relay: &RelayPath,
+        relay: &RemotePath,
         address: Option<SocketAddr>,
         path_exhausted: bool,
     ) {
@@ -265,7 +266,7 @@ impl PathQuality {
     pub(super) fn completed(
         &self,
         route: &RemoteRoute,
-        relay: &RelayPath,
+        relay: &RemotePath,
         address: SocketAddr,
         latency: Option<Duration>,
     ) {
@@ -311,9 +312,9 @@ mod tests {
             .unwrap()
             .as_secs()
             + 60;
-        let relay = |id| {
-            json!({"relay_id": id, "gateway_url": format!("https://relay-{id}.example"),
-            "gateway_secret": "fixture", "grant": "call", "probe_grant": "probe", "expires_at": expiry})
+        let relay = |tunnel, id| {
+            json!({"tunnel_id": tunnel, "relay_id": id, "url": format!("https://relay-{id}.example"),
+            "relay_secret": "fixture", "grant": "call", "probe_grant": "probe", "expires_at": expiry})
         };
         let routes = crate::control::compute_routing::RemoteRoutes::default();
         let release = serde_json::from_value(
@@ -322,32 +323,34 @@ mod tests {
         .unwrap();
         let path = serde_json::from_value(
             json!({"project_id": 1, "deployment_id": 2, "release_sequence": 1,
-            "tunnel_id": 3, "relays": [relay(1), relay(2)],
-            "alternates": [{"tunnel_id": 4, "relays": [relay(1)]}]}),
+            "replicas": [
+                {"node_id": 3, "paths": [relay(3, 1), relay(3, 2)]},
+                {"node_id": 4, "paths": [relay(4, 1)]}
+            ]}),
         )
         .unwrap();
         routes.replace(vec![release], Some(vec![path]));
         let route = routes.get(1).unwrap().remote.unwrap();
         assert_eq!(
             route
-                .relays
+                .paths
                 .iter()
-                .map(|path| (path.tunnel_id, path.relay_id))
+                .map(|path| (path.node_id, path.relay_id))
                 .collect::<Vec<_>>(),
             vec![(3, 1), (4, 1), (3, 2)]
         );
         let quality = PathQuality::default();
         let interval = Duration::from_secs(15);
-        assert!(!quality.reserve_probe(&route, &route.relays[0], interval));
+        assert!(!quality.reserve_probe(&route, &route.paths[0], interval));
         assert_eq!(
             quality.start(route.clone(), false).candidates.front(),
             Some(&0)
         );
-        assert!(quality.reserve_probe(&route, &route.relays[0], interval));
-        assert!(!quality.reserve_probe(&route, &route.relays[0], interval));
+        assert!(quality.reserve_probe(&route, &route.paths[0], interval));
+        assert!(!quality.reserve_probe(&route, &route.paths[0], interval));
         for _ in 0..3 {
-            quality.observed_probe(&route, &route.relays[0], Some(Duration::from_millis(90)));
-            quality.observed_probe(&route, &route.relays[1], Some(Duration::from_millis(15)));
+            quality.observed_probe(&route, &route.paths[0], Some(Duration::from_millis(90)));
+            quality.observed_probe(&route, &route.paths[1], Some(Duration::from_millis(15)));
         }
         assert_eq!(
             quality.start(route.clone(), false).candidates.front(),
@@ -357,13 +360,13 @@ mod tests {
         for _ in 0..3 {
             quality.completed(
                 &route,
-                &route.relays[0],
+                &route.paths[0],
                 local,
                 Some(Duration::from_millis(25)),
             );
             quality.completed(
                 &route,
-                &route.relays[1],
+                &route.paths[1],
                 local,
                 Some(Duration::from_millis(40)),
             );
@@ -372,7 +375,7 @@ mod tests {
             quality.start(route.clone(), false).candidates.front(),
             Some(&0)
         );
-        quality.observed_probe(&route, &route.relays[0], None);
+        quality.observed_probe(&route, &route.paths[0], None);
         assert_eq!(quality.start(route, false).candidates.front(), Some(&1));
     }
 }
@@ -383,14 +386,14 @@ pub(super) struct RemoteRequest {
     pub(super) candidates: VecDeque<usize>,
     pub(super) addresses: VecDeque<SocketAddr>,
     pub(super) deferred_addresses: VecDeque<(usize, VecDeque<SocketAddr>)>,
-    pub(super) active_relay: Option<usize>,
+    pub(super) active_path: Option<usize>,
     pub(super) attempt: Option<Attempt>,
     deadline: Instant,
 }
 
 impl RemoteRequest {
-    pub(super) fn relay(&self) -> Option<&RelayPath> {
-        self.active_relay.map(|index| &self.route.relays[index])
+    pub(super) fn path(&self) -> Option<&RemotePath> {
+        self.active_path.map(|index| &self.route.paths[index])
     }
 
     pub(super) fn remaining(&self) -> Duration {
@@ -399,15 +402,15 @@ impl RemoteRequest {
 
     pub(super) fn has_fallback(&self) -> bool {
         !self.remaining().is_zero()
-            && ((!self.addresses.is_empty() && self.relay().is_some_and(RelayPath::valid))
+            && ((!self.addresses.is_empty() && self.path().is_some_and(RemotePath::valid))
                 || self
                     .candidates
                     .iter()
-                    .any(|&index| self.route.relays[index].valid())
+                    .any(|&index| self.route.paths[index].valid())
                 || self
                     .deferred_addresses
                     .iter()
-                    .any(|(index, _)| self.route.relays[*index].valid()))
+                    .any(|(index, _)| self.route.paths[*index].valid()))
     }
 
     pub(super) fn defer_address_fallback(&mut self) {
@@ -415,11 +418,11 @@ impl RemoteRequest {
             || !self
                 .candidates
                 .iter()
-                .any(|&index| self.route.relays[index].valid())
+                .any(|&index| self.route.paths[index].valid())
         {
             return;
         }
-        if let Some(index) = self.active_relay.take() {
+        if let Some(index) = self.active_path.take() {
             self.deferred_addresses
                 .push_back((index, std::mem::take(&mut self.addresses)));
         }
@@ -463,7 +466,7 @@ impl ProxyService {
         let Some(remote) = &ctx.remote_compute else {
             return;
         };
-        let Some((relay, attempt)) = remote.relay().zip(remote.attempt.as_ref()) else {
+        let Some((relay, attempt)) = remote.path().zip(remote.attempt.as_ref()) else {
             return;
         };
         let total = attempt.started.elapsed();
@@ -483,6 +486,7 @@ impl ProxyService {
         }
         tracing::debug!(
             deployment = remote.route.deployment_id,
+            node = relay.node_id,
             relay = relay.relay_id,
             address = %attempt.address,
             connect_ms = ?attempt.connected.map(|elapsed| elapsed.as_millis()),

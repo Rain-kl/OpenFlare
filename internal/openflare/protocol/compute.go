@@ -3,8 +3,29 @@
 
 package protocol
 
+import (
+	"crypto/ed25519"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
 // ComputeExecutorCapability opts a registered Edge into compute assignments.
 const ComputeExecutorCapability = "compute_executor_v1"
+
+// ComputeDirectCapability indicates that the standalone HTTPS listener is serving.
+const ComputeDirectCapability = "compute_direct_v1"
+
+// ComputeGrantTTL bounds grants issued to Edge.
+const ComputeGrantTTL = 25 * time.Second
+
+const directComputeKeyContext = "openflare:compute-direct:v1"
 
 // ComputePreparationClaim starts a new executor attempt, fencing the previous one.
 type ComputePreparationClaim struct {
@@ -25,28 +46,66 @@ type ComputeReadiness struct {
 	Ready    *bool  `json:"ready" binding:"required"`
 }
 
-// ComputeRemoteRoute pins a published project to its active deployment and certified Relay paths.
+// ComputeRemoteRoute pins certified execution paths to a published version.
 type ComputeRemoteRoute struct {
 	ProjectID       uint                  `json:"project_id"`
 	DeploymentID    uint                  `json:"deployment_id"`
 	ReleaseSequence uint64                `json:"release_sequence"`
-	TunnelID        uint                  `json:"tunnel_id"`
-	Relays          []ComputeRelayPath    `json:"relays"`
-	Alternates      []ComputeReplicaPaths `json:"alternates,omitempty"`
+	Replicas        []ComputeReplicaPaths `json:"replicas"`
 }
 
-// ComputeReplicaPaths carries a different executor's paths for the same release.
+// ComputeReplicaPaths groups the direct and Tunnel paths to one executor.
 type ComputeReplicaPaths struct {
-	TunnelID uint               `json:"tunnel_id"`
-	Relays   []ComputeRelayPath `json:"relays"`
+	NodeID uint          `json:"node_id"`
+	Paths  []ComputePath `json:"paths"`
 }
 
-// ComputeRelayPath carries a short-lived grant for one existing Relay Gateway.
-type ComputeRelayPath struct {
-	RelayID       uint   `json:"relay_id"`
-	GatewayURL    string `json:"gateway_url"`
-	GatewaySecret string `json:"gateway_secret"`
-	Grant         string `json:"grant"`
-	ProbeGrant    string `json:"probe_grant,omitempty"`
-	ExpiresAt     int64  `json:"expires_at"`
+// ComputePath carries a short-lived grant for an HTTPS execution endpoint.
+type ComputePath struct {
+	URL         string `json:"url"`
+	Grant       string `json:"grant"`
+	ProbeGrant  string `json:"probe_grant"`
+	ExpiresAt   int64  `json:"expires_at"`
+	TunnelID    uint   `json:"tunnel_id,omitempty"`
+	RelayID     uint   `json:"relay_id,omitempty"`
+	RelaySecret string `json:"relay_secret,omitempty"`
+}
+
+// ParseComputeEndpoint normalizes the HTTPS origin used by a Compute listener or Relay.
+func ParseComputeEndpoint(raw string) (*url.URL, error) {
+	const maxEndpointLength = 512
+	endpoint, err := url.Parse(raw)
+	if err != nil || len(raw) > maxEndpointLength || endpoint.Scheme != "https" || endpoint.Hostname() == "" ||
+		endpoint.User != nil || endpoint.Opaque != "" || (endpoint.EscapedPath() != "" && endpoint.EscapedPath() != "/") ||
+		endpoint.ForceQuery || endpoint.RawQuery != "" || strings.Contains(raw, "#") {
+		return nil, errors.New("invalid Compute HTTPS endpoint")
+	}
+	if port := endpoint.Port(); port != "" {
+		value, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || value == 0 {
+			return nil, errors.New("invalid Compute HTTPS endpoint port")
+		}
+	}
+	endpoint.Path = ""
+	return endpoint, nil
+}
+
+// DirectComputeSigningKey derives a per-node key, separate from the raw agent credential.
+func DirectComputeSigningKey(token string) ed25519.PrivateKey {
+	mac := hmac.New(sha256.New, []byte(token))
+	_, _ = mac.Write([]byte(directComputeKeyContext)) // hash.Hash.Write always succeeds
+	return ed25519.NewKeyFromSeed(mac.Sum(nil))
+}
+
+// SignComputePath signs the call and readiness probe for the chosen transport.
+func SignComputePath(path *ComputePath, key ed25519.PrivateKey, nodeID, deploymentID, edgeID uint) {
+	audience, call, probe := nodeID, "of-compute-direct-v1", "of-compute-direct-probe-v1"
+	if path.TunnelID != 0 {
+		audience, call, probe = path.TunnelID, "of-compute-v1", "of-compute-probe-v1"
+	}
+	sign := func(purpose string) string {
+		message := fmt.Sprintf("%s:%d:%d:%d:%d", purpose, audience, deploymentID, edgeID, path.ExpiresAt)
+		return message + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(key, []byte(message)))
+	}
+	path.Grant, path.ProbeGrant = sign(call), sign(probe)
 }

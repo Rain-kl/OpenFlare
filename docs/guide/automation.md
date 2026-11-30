@@ -131,7 +131,7 @@ openflare-compute benchmark --component ./coremark.wasm
 }
 ```
 
-`node_type` 可为 `compute_node` 或 `edge_node`。还可设置 `network_group`、`min_affinity_cores`、`min_temporary_free_bytes` 和 `min_temporary_free_inodes`。资源下限省略时为 `0`。内网候选须绑定已启用的计算 Tunnel。`prepare` 从容量样本有效且有空余版本槽的候选中优先选择可用内存较多的节点。现役部署和有效的准备预留共同占用版本槽。暂时没有合格容量时返回 `409 computeCapacityUnavailable`，发布意图保持原修订号，可直接重试。
+`node_type` 可为 `compute_node` 或 `edge_node`。还可设置 `network_group`、`min_affinity_cores`、`min_temporary_free_bytes` 和 `min_temporary_free_inodes`。资源下限省略时为 `0`。独立计算候选须有已启用的计算 Tunnel，或配置直连地址并已上报监听状态。`prepare` 从容量样本有效且有空余版本槽的候选中优先选择可用内存较多的节点。现役部署和有效的准备预留共同占用版本槽。暂时没有合格容量时返回 `409 computeCapacityUnavailable`，发布意图保持原修订号，可直接重试。
 
 对内网节点可设置 `replicas`（`1` 至 `4`），并用 `min_ready` 指定激活所需的就绪副本数。省略 `min_ready` 时须等全部副本就绪。自动放置优先跨线路分组，也可用 `executor_node_ids` 指定有序名单。指定名单时，副本数默认为名单长度，显式填写 `replicas` 时须与名单长度一致。`prepare` 必须一次为全部副本预留成功。预留有效期为 `2` 分钟，过期后再次 `prepare` 会生成新的准备修订。部署历史通过 `replicas` 显示各节点的修订、准备尝试及租约，`executor_node_id` 和 `preparation` 继续显示首选节点及其状态。
 
@@ -150,6 +150,22 @@ openflare-compute \
 Compute 内置 Agent 上报主机资源、领取和校验部署包、续租就绪状态。主控连接由 Compute 主动建立。
 
 在 Linux cgroup v2 下，`GET /api/v1/d/nodes/{id}` 的 `compute_capacity` 和 `compute_capacity_at` 返回执行器的容量与主控收报时间。`effective_cpu_millis: 500` 表示半个逻辑 CPU 的有效配额。`memory_available_bytes` 取主机可用内存和各级 cgroup 内存余量的最小值。调用与版本槽位分别统计，磁盘空间取执行器临时卷。样本在 `30` 秒后过期，缺少报告的心跳立即清除旧值。带本地执行器的公网 Edge 同样上报这些字段。
+
+### 接入可直连的计算节点
+
+创建或更新 `compute_node` 时设置 `compute_direct_url`，例如 `https://compute-us.example.com:9443`。使用域名指向公网，或指向 Edge 已能访问的私网。TLS 证书须覆盖该域名，签发机构须受 Edge 信任。
+
+```bash
+openflare-compute \
+  --server-url https://control.example.com \
+  --token-file /etc/openflare/compute-node.token \
+  --control-socket /run/openflare-compute/control.sock \
+  --direct-listen 0.0.0.0:9443 \
+  --tls-cert /etc/openflare/compute-fullchain.pem \
+  --tls-key /etc/openflare/compute-key.pem
+```
+
+Compute 上报 HTTPS 监听状态并准备版本后，Edge 收到短期调用授权。直连仅提供应用请求和就绪探测。控制 socket 留在本机。如同一节点也经 Tunnel 提供服务，可同时配置调用 socket 与 Tunnel 参数。更新节点时将 `compute_direct_url` 设为空字符串可撤下直连入口。
 
 ### 将内网计算节点接入公网 Edge
 

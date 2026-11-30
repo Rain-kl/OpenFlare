@@ -916,6 +916,8 @@ definitions:
         $ref: '#/definitions/model.ComputeCapacity'
       config_sync_version:
         type: integer
+      direct_ingress:
+        type: boolean
       host_metrics:
         $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.NodeMetricSnapshot'
       profile:
@@ -3074,6 +3076,8 @@ definitions:
         type: integer
       capacity_weight:
         type: integer
+      compute_direct_url:
+        type: string
       geo_latitude:
         type: number
       geo_longitude:
@@ -3273,6 +3277,8 @@ definitions:
       compute_capacity:
         $ref: '#/definitions/model.ComputeCapacity'
       compute_capacity_at:
+        type: string
+      compute_direct_url:
         type: string
       created_at:
         type: string
@@ -7201,6 +7207,23 @@ definitions:
       schema_version:
         type: integer
     type: object
+  github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputePath:
+    properties:
+      expires_at:
+        type: integer
+      grant:
+        type: string
+      probe_grant:
+        type: string
+      relay_id:
+        type: integer
+      relay_secret:
+        type: string
+      tunnel_id:
+        type: integer
+      url:
+        type: string
+    type: object
   github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputePreparationAttempt:
     properties:
       attempt:
@@ -7233,48 +7256,27 @@ definitions:
     - revision
     - sequence
     type: object
-  github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRelayPath:
-    properties:
-      expires_at:
-        type: integer
-      gateway_secret:
-        type: string
-      gateway_url:
-        type: string
-      grant:
-        type: string
-      probe_grant:
-        type: string
-      relay_id:
-        type: integer
-    type: object
   github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRemoteRoute:
     properties:
-      alternates:
-        items:
-          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeReplicaPaths'
-        type: array
       deployment_id:
         type: integer
       project_id:
         type: integer
-      relays:
-        items:
-          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRelayPath'
-        type: array
       release_sequence:
         type: integer
-      tunnel_id:
-        type: integer
+      replicas:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeReplicaPaths'
+        type: array
     type: object
   github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeReplicaPaths:
     properties:
-      relays:
-        items:
-          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRelayPath'
-        type: array
-      tunnel_id:
+      node_id:
         type: integer
+      paths:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputePath'
+        type: array
     type: object
   github_com_Rain-kl_Wavelet_internal_openflare_protocol.ConfigManifest:
     properties:
@@ -9107,6 +9109,8 @@ definitions:
         type: integer
       capacity_weight:
         type: integer
+      compute_direct_url:
+        type: string
       contract_version:
         type: integer
       created_at:
@@ -12684,7 +12688,7 @@ paths:
       consumes:
       - application/json
       parameters:
-      - description: Agent 版本、节点资源指标与可选执行器容量
+      - description: Agent 版本、节点资源、执行器容量与直连监听状态
         in: body
         name: body
         required: true
@@ -12728,7 +12732,7 @@ paths:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
       - AgentTokenAuth: []
-      summary: 内网计算节点心跳
+      summary: 独立计算节点心跳
       tags:
       - openflare-agent
   /api/v1/agent/compute/projects/{project_id}/deployments/{deployment_id}/claim:

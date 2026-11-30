@@ -156,9 +156,9 @@ impl ProxyService {
         while !remote.remaining().is_zero() {
             if remote.addresses.is_empty() {
                 if let Some(index) = remote.candidates.pop_front() {
-                    self.resolve_compute_gateway(remote, index).await;
+                    self.resolve_compute_path(remote, index).await;
                 } else if let Some((index, addresses)) = remote.deferred_addresses.pop_front() {
-                    remote.active_relay = Some(index);
+                    remote.active_path = Some(index);
                     remote.addresses = addresses;
                 } else {
                     break;
@@ -167,12 +167,14 @@ impl ProxyService {
             let Some(address) = remote.addresses.pop_front() else {
                 continue;
             };
-            let relay = remote.relay().expect("resolved addresses have a relay");
+            let relay = remote
+                .path()
+                .expect("resolved addresses belong to a Compute path");
             if !relay.valid() {
                 remote.addresses.clear();
                 continue;
             }
-            let Ok(endpoint) = normalize_upstream(&relay.gateway_url) else {
+            let Ok(endpoint) = normalize_upstream(&relay.url) else {
                 continue;
             };
             let mut peer = HttpPeer::new(address, true, endpoint.host);
@@ -193,20 +195,16 @@ impl ProxyService {
         }
         Err(Error::explain(
             HTTPStatus(503),
-            "no eligible compute gateway is reachable",
+            "no eligible Compute endpoint is reachable",
         ))
     }
 
-    async fn resolve_compute_gateway(
-        &self,
-        remote: &mut compute_paths::RemoteRequest,
-        index: usize,
-    ) {
-        let relay = &remote.route.relays[index];
+    async fn resolve_compute_path(&self, remote: &mut compute_paths::RemoteRequest, index: usize) {
+        let relay = &remote.route.paths[index];
         if !relay.valid() {
             return;
         }
-        let Ok(endpoint) = normalize_upstream(&relay.gateway_url) else {
+        let Ok(endpoint) = normalize_upstream(&relay.url) else {
             return;
         };
         if endpoint.scheme != "https" {
@@ -216,7 +214,11 @@ impl ProxyService {
         let timeout = remote.remaining().min(COMPUTE_CONNECT_TIMEOUT);
         let Ok(Ok(addresses)) = tokio::time::timeout(timeout, lookup).await else {
             self.compute_paths.failed(&remote.route, relay, None, true);
-            tracing::debug!(relay = relay.relay_id, "compute gateway DNS lookup failed");
+            tracing::debug!(
+                node = relay.node_id,
+                relay = relay.relay_id,
+                "Compute endpoint DNS lookup failed"
+            );
             return;
         };
         let mut ipv4 = false;
@@ -237,7 +239,7 @@ impl ProxyService {
         }
         self.compute_paths
             .order_addresses(&remote.route, relay, &mut remote.addresses);
-        remote.active_relay = Some(index);
+        remote.active_path = Some(index);
     }
 
     async fn select_tunnel_upstream(
@@ -311,7 +313,7 @@ impl ProxyService {
         if ctx.compute_deployment.is_some() {
             let can_try_another_path = ctx.remote_compute.as_mut().is_some_and(|remote| {
                 if let Some(attempt) = remote.attempt.take() {
-                    if let Some(relay) = remote.relay() {
+                    if let Some(relay) = remote.path() {
                         self.compute_paths.failed(
                             &remote.route,
                             relay,
@@ -320,10 +322,11 @@ impl ProxyService {
                         );
                         tracing::debug!(
                             deployment = remote.route.deployment_id,
+                            node = relay.node_id,
                             relay = relay.relay_id,
                             address = %attempt.address,
                             elapsed_ms = attempt.started.elapsed().as_millis(),
-                            "compute gateway connection failed"
+                            "Compute endpoint connection failed"
                         );
                     }
                 }
@@ -428,6 +431,7 @@ impl ProxyService {
                 "x-openflare-route-id",
                 "x-openflare-relay-auth",
                 "x-openflare-package-sha256",
+                openflare_compute_call::NODE_HEADER,
                 "x-forwarded-host",
                 COMPUTE_GRANT_HEADER,
             ] {
@@ -455,7 +459,7 @@ impl ProxyService {
             if let Some(relay) = ctx
                 .remote_compute
                 .as_ref()
-                .and_then(compute_paths::RemoteRequest::relay)
+                .and_then(compute_paths::RemoteRequest::path)
             {
                 if !relay.valid() {
                     return Err(Error::explain(
@@ -463,16 +467,25 @@ impl ProxyService {
                         "compute authorization expired",
                     ));
                 }
-                let gateway = Url::parse(&relay.gateway_url).map_err(|error| {
-                    Error::because(InternalError, "invalid compute gateway URL", error)
-                })?;
-                let authority = &gateway[url::Position::BeforeHost..url::Position::AfterPort];
-                upstream_request.insert_header("host", authority)?;
                 upstream_request.insert_header("x-forwarded-host", ctx.host.as_str())?;
-                upstream_request
-                    .insert_header("x-openflare-tunnel-id", relay.tunnel_id.to_string())?;
-                upstream_request
-                    .insert_header("x-openflare-relay-auth", relay.gateway_secret.as_str())?;
+                if relay.tunnel_id == 0 {
+                    upstream_request.insert_header(
+                        openflare_compute_call::NODE_HEADER,
+                        relay.node_id.to_string(),
+                    )?;
+                } else {
+                    let gateway = Url::parse(&relay.url).map_err(|error| {
+                        Error::because(InternalError, "invalid compute gateway URL", error)
+                    })?;
+                    let authority = &gateway[url::Position::BeforeHost..url::Position::AfterPort];
+                    upstream_request.insert_header("host", authority)?;
+                    upstream_request.insert_header(
+                        openflare_compute_call::TUNNEL_HEADER,
+                        relay.tunnel_id.to_string(),
+                    )?;
+                    upstream_request
+                        .insert_header("x-openflare-relay-auth", relay.relay_secret.as_str())?;
+                }
                 upstream_request.insert_header(COMPUTE_GRANT_HEADER, relay.grant.as_str())?;
             }
             return Ok(());
