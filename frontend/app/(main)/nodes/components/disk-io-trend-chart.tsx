@@ -1,81 +1,101 @@
 'use client';
 
+import type { EChartsOption } from 'echarts';
 import { useTranslations } from 'next-intl';
 
-import { TrendChart } from '@/components/data/trend-chart';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
+import { useChartThemePalette } from '@/components/data/chart-theme';
 import type { DiskIOTrendPoint } from '@/lib/services/openflare';
 import { formatBytesPerSecond } from '@/lib/utils/metrics';
 
 import { formatTrendHour } from '../../components/dashboard/dashboard-utils';
+import { LoadMetricChartCard, loadMetricChartBase } from './load-metric-chart';
 
-/** Backend disk points are per-hour totals; chart displays bytes/s within each hour. */
+// Each point contains the total bytes transferred in one hour.
 const DISK_BUCKET_SECONDS = 3600;
 
 function diskBytesToRate(bytes: number) {
   return bytes > 0 ? bytes / DISK_BUCKET_SECONDS : 0;
 }
 
-function formatDiskRate(bytesPerSecond: number) {
-  return formatBytesPerSecond(bytesPerSecond, 1, { zeroText: '0 B' });
+function average(values: number[]) {
+  return values.reduce((total, value) => total + value, 0) / values.length;
 }
 
-export function DiskIOTrendChart({
-  points,
-  title,
-  description,
-}: {
-  points: DiskIOTrendPoint[];
-  title?: string;
-  description?: string;
-}) {
-  const t = useTranslations('nodes.diskIo');
+export function DiskIOTrendChart({ points }: { points: DiskIOTrendPoint[] }) {
+  const t = useTranslations('nodes');
+  const palette = useChartThemePalette();
+  const hasData = points.length > 0;
+  const labels = points.map((point) =>
+    formatTrendHour(point.bucket_started_at),
+  );
+  const readRates = points.map((point) =>
+    diskBytesToRate(point.disk_read_bytes),
+  );
+  const writeRates = points.map((point) =>
+    diskBytesToRate(point.disk_write_bytes),
+  );
+  const base = loadMetricChartBase(labels, palette);
+  const option: EChartsOption = {
+    ...base,
+    tooltip: {
+      ...base.tooltip,
+      valueFormatter: (value) => formatBytesPerSecond(Number(value)),
+    },
+    yAxis: {
+      type: 'value',
+      min: 0,
+      splitNumber: 4,
+      axisLabel: {
+        color: palette.mutedForeground,
+        fontSize: 10,
+        formatter: (value: number) => formatBytesPerSecond(value),
+      },
+      splitLine: { lineStyle: { color: palette.border, type: 'dashed' } },
+    },
+    series: [
+      {
+        name: t('diskIo.read'),
+        type: 'line',
+        smooth: true,
+        showSymbol: points.length === 1,
+        lineStyle: { width: 2, color: palette.series[2] },
+        itemStyle: { color: palette.series[2] },
+        data: readRates,
+      },
+      {
+        name: t('diskIo.write'),
+        type: 'line',
+        smooth: true,
+        showSymbol: points.length === 1,
+        lineStyle: { width: 2, color: palette.series[3] },
+        itemStyle: { color: palette.series[3] },
+        data: writeRates,
+      },
+    ],
+  };
+
   return (
-    <Card className='border-dashed shadow-none'>
-      <CardHeader>
-        <CardTitle className='text-sm font-semibold'>
-          {title ?? t('title')}
-        </CardTitle>
-        <CardDescription className='text-xs'>
-          {description ?? t('description')}
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <TrendChart
-          labels={points.map((point) =>
-            formatTrendHour(point.bucket_started_at),
-          )}
-          summaryScope='average'
-          summaryHint={t('summaryHint')}
-          yAxisValueFormatter={formatDiskRate}
-          series={[
-            {
-              label: t('read'),
-              color: '#a78bfa',
-              fillColor: 'rgba(167, 139, 250, 0.14)',
-              variant: 'area',
-              values: points.map((point) =>
-                diskBytesToRate(point.disk_read_bytes),
-              ),
-              valueFormatter: formatDiskRate,
-            },
-            {
-              label: t('write'),
-              color: '#fb7185',
-              values: points.map((point) =>
-                diskBytesToRate(point.disk_write_bytes),
-              ),
-              valueFormatter: formatDiskRate,
-            },
-          ]}
-        />
-      </CardContent>
-    </Card>
+    <LoadMetricChartCard
+      title={t('diskIo.title')}
+      description={t('diskIo.description')}
+      readout={
+        hasData ? (
+          <div className='flex flex-wrap items-center gap-x-3 gap-y-1'>
+            <span>{t('diskIo.summaryHint')}</span>
+            <span>
+              {t('diskIo.read')} {formatBytesPerSecond(average(readRates))}
+            </span>
+            <span>
+              {t('diskIo.write')} {formatBytesPerSecond(average(writeRates))}
+            </span>
+          </div>
+        ) : (
+          '—'
+        )
+      }
+      option={option}
+      emptyText={t('overview.noLoadData')}
+      hasData={hasData}
+    />
   );
 }

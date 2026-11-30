@@ -3,7 +3,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { EChartsOption } from 'echarts';
-import ReactECharts from 'echarts-for-react';
 import {
   ArrowDown,
   ArrowDownUp,
@@ -17,7 +16,6 @@ import { useTranslations } from 'next-intl';
 
 import { useChartThemePalette } from '@/components/data/chart-theme';
 import { ResourceGauge } from '@/components/data/resource-gauge';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type {
   NodeMetricSnapshot,
@@ -25,6 +23,7 @@ import type {
 } from '@/lib/services/openflare';
 import { NodeService } from '@/lib/services/openflare';
 
+import { LoadMetricChartCard, loadMetricChartBase } from './load-metric-chart';
 import {
   formatBytes,
   formatBytesPerSecond,
@@ -57,45 +56,6 @@ function formatAxisTimestamp(iso: string, range: LoadRangeKey) {
     }`;
   }
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-function LoadMetricChartCard({
-  title,
-  readout,
-  option,
-  emptyText,
-  hasData,
-}: {
-  title: string;
-  readout: React.ReactNode;
-  option: EChartsOption;
-  emptyText: string;
-  hasData: boolean;
-}) {
-  return (
-    <Card>
-      <CardHeader className='flex-row items-center justify-between space-y-0 pb-2'>
-        <CardTitle className='text-sm font-semibold'>{title}</CardTitle>
-        <div className='text-xs font-medium tabular-nums text-muted-foreground'>
-          {readout}
-        </div>
-      </CardHeader>
-      <CardContent className='pt-1'>
-        {hasData ? (
-          <ReactECharts
-            option={option}
-            notMerge
-            lazyUpdate
-            style={{ height: 192, width: '100%' }}
-          />
-        ) : (
-          <div className='flex h-48 items-center justify-center rounded-lg border border-dashed text-xs text-muted-foreground'>
-            {emptyText}
-          </div>
-        )}
-      </CardContent>
-    </Card>
-  );
 }
 
 export function NodeLoadDashboard({
@@ -152,31 +112,7 @@ export function NodeLoadDashboard({
   const diskPct = formatUsageRatio(latest?.storage_used_bytes, diskTotal);
 
   const baseAxisAndGrid = useMemo(
-    () => ({
-      animationDuration: 350,
-      grid: { left: 10, right: 12, top: 14, bottom: 24, containLabel: true },
-      tooltip: {
-        trigger: 'axis' as const,
-        backgroundColor: palette.popover,
-        borderColor: palette.border,
-        borderWidth: 1,
-        textStyle: { color: palette.popoverForeground, fontSize: 12 },
-      },
-      xAxis: {
-        type: 'category' as const,
-        boundaryGap: false,
-        data: labels,
-        axisLine: { lineStyle: { color: palette.border } },
-        axisTick: { show: false },
-        axisLabel: { color: palette.mutedForeground, fontSize: 10 },
-      },
-      legend: {
-        bottom: 0,
-        itemWidth: 10,
-        itemHeight: 6,
-        textStyle: { color: palette.mutedForeground, fontSize: 11 },
-      },
-    }),
+    () => loadMetricChartBase(labels, palette),
     [labels, palette],
   );
 

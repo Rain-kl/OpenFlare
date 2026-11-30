@@ -641,8 +641,8 @@
     },
     "diskIo": {
       "title": "24 小时磁盘 IO 趋势",
-      "description": "按小时展示磁盘读写速率（B/s），辅助判断日志放大、缓存抖动或磁盘压力。",
-      "summaryHint": "近 24 小时 · 平均速率",
+      "description": "按小时展示磁盘读写速率。",
+      "summaryHint": "24 小时平均",
       "read": "磁盘读",
       "write": "磁盘写"
     },

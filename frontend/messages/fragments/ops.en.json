@@ -641,8 +641,8 @@
     },
     "diskIo": {
       "title": "24-hour disk IO trend",
-      "description": "Hourly disk read/write rate (B/s) to spot log amplification, cache jitter, or disk pressure.",
-      "summaryHint": "Last 24 hours · average rate",
+      "description": "Hourly disk read and write rates.",
+      "summaryHint": "24-hour average",
       "read": "Disk read",
       "write": "Disk write"
     },
