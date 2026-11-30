@@ -24,15 +24,19 @@ CREATE TABLE of_compute_deployments (
 CREATE INDEX idx_of_compute_deployments_project ON of_compute_deployments (project_id, id);
 CREATE INDEX idx_of_compute_deployments_executor ON of_compute_deployments (executor_node_id, id);
 CREATE UNIQUE INDEX idx_of_compute_deployments_upload ON of_compute_deployments (upload_id);
-CREATE TABLE of_compute_preparations (
-    deployment_id BIGINT PRIMARY KEY,
+CREATE TABLE of_compute_replicas (
+    deployment_id BIGINT NOT NULL,
+    executor_node_id BIGINT NOT NULL,
     revision BIGINT NOT NULL,
     attempt BIGINT NOT NULL DEFAULT 0,
     report_sequence BIGINT NOT NULL DEFAULT 0,
-    ready_until TIMESTAMPTZ
+    ready_until TIMESTAMPTZ,
+    reserved_until TIMESTAMPTZ,
+    PRIMARY KEY (deployment_id, executor_node_id)
 );
+CREATE INDEX idx_of_compute_replicas_executor ON of_compute_replicas (executor_node_id, deployment_id);
 
 -- +goose Down
-DROP TABLE of_compute_preparations;
+DROP TABLE of_compute_replicas;
 DROP TABLE of_compute_deployments;
 DROP TABLE of_compute_projects;

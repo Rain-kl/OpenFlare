@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/model/analytics"
 	"github.com/glebarez/sqlite"
 	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/require"
@@ -77,9 +78,9 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.NoError(t, db.Create(&projectCompute).Error)
 	deployment := model.ComputeDeployment{ProjectID: projectCompute.ID, ExecutorNodeID: 1, UploadID: 10, Runtime: "fixture", PackageSHA256: strings.Repeat("a", 64), PackageSize: 123}
 	require.NoError(t, db.Omit("Placement").Create(&deployment).Error)
-	readyUntil := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
-	require.NoError(t, db.Exec(`INSERT INTO of_compute_preparations (deployment_id, revision, attempt, report_sequence, ready_until)
-		VALUES (?, 1, 2, 3, ?)`, deployment.ID, readyUntil).Error)
+	require.NoError(t, db.Create(&model.ComputePreparation{
+		DeploymentID: deployment.ID, ExecutorNodeID: deployment.ExecutorNodeID, Revision: 1, Attempt: 2,
+	}).Error)
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300001))
 	require.True(t, db.Migrator().HasColumn(&model.ProxyRoute{}, "compute_project_id"))
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300002))
@@ -100,20 +101,16 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_links_json"))
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300006))
 	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_links_at"))
-	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300008))
-	var replica model.ComputePreparation
-	require.NoError(t, db.Where("deployment_id = ? AND executor_node_id = ?", deployment.ID, deployment.ExecutorNodeID).Take(&replica).Error)
-	require.EqualValues(t, 1, replica.Revision)
-	require.EqualValues(t, 2, replica.Attempt)
-	require.EqualValues(t, 3, replica.ReportSequence)
-	require.True(t, readyUntil.Equal(*replica.ReadyUntil))
-	require.NoError(t, db.Model(&replica).Update("report_sequence", 4).Error)
-	require.NoError(t, db.Create(&model.ComputePreparation{DeploymentID: deployment.ID, ExecutorNodeID: 2, Revision: 1, ReportSequence: 5}).Error)
+	require.NoError(t, db.Create(&model.ComputePreparation{
+		DeploymentID: deployment.ID, ExecutorNodeID: 2, Revision: 1,
+	}).Error)
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300012))
+	require.NoError(t, db.Create(&analytics.ComputeMetricSnapshot{
+		ID: 1, ProjectID: projectCompute.ID, NodeID: "executor", CapturedAt: time.Now().UTC(),
+		ComputeExecutionSample: analytics.ComputeExecutionSample{DeploymentID: deployment.ID, Executions: 1},
+	}).Error)
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611300006))
-	var sequence uint64
-	require.NoError(t, db.Table("of_compute_preparations").Select("report_sequence").Where("deployment_id = ?", deployment.ID).Scan(&sequence).Error)
-	require.EqualValues(t, 4, sequence)
-	require.False(t, db.Migrator().HasTable(&model.ComputePreparation{}))
+	require.False(t, db.Migrator().HasTable(&analytics.ComputeMetricSnapshot{}))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611300005))
 	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_links_at"))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611300004))
