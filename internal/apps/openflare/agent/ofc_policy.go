@@ -1,0 +1,30 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: Apache-2.0
+
+package agent
+
+import (
+	"context"
+
+	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
+)
+
+type ofcPolicyKey struct{}
+
+func withOFCPolicy(ctx context.Context, node *model.OpenFlareNode) context.Context {
+	if _, loaded := ctx.Value(ofcPolicyKey{}).(model.OFCPolicy); loaded || node.OFCPeerPort == 0 || !ofcEligible(node) {
+		return ctx
+	}
+	policy, err := repository.GetOFCPolicy(ctx)
+	if err != nil {
+		logger.WarnF(ctx, "load OFC policy: %v", err)
+	}
+	return context.WithValue(ctx, ofcPolicyKey{}, policy)
+}
+
+func ofcPolicy(ctx context.Context) model.OFCPolicy {
+	policy, _ := ctx.Value(ofcPolicyKey{}).(model.OFCPolicy)
+	return policy
+}

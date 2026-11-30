@@ -6,12 +6,10 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"maps"
 	"slices"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/infra/config"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
@@ -21,36 +19,14 @@ const (
 	ofcBackboneKey        = "ofc-backbone.v1"
 	ofcBackboneCapability = ofcBackboneKey
 	ofcBackboneRevision   = "backbone.v1"
-	ofcMaxBackbones       = 128
-	ofcBackbonesPerGroup  = 2
-	ofcEndsPerBackbone    = 2
 )
 
-func configuredOFCBackbones(node *model.OpenFlareNode) ([]config.OFCBackboneLink, error) {
+func configuredOFCBackbones(ctx context.Context, node *model.OpenFlareNode) []model.OFCLink {
 	if !node.HasCapability(ofcBackboneCapability) || !node.HasCapability(ofcThreeHopRevision) {
-		return nil, nil
+		return nil
 	}
-	links := config.Config.OFCBackboneLinks
-	if len(links) > ofcMaxBackbones {
-		return nil, errors.New("too many OFC backbone pairs")
-	}
-	byNode := make(map[string]bool, len(links)*ofcEndsPerBackbone)
-	byGroup := make(map[string]int)
-	var selected []config.OFCBackboneLink
-	for _, link := range links {
-		if link.Left.NetworkGroup == link.Right.NetworkGroup {
-			return nil, errors.New("OFC backbone pair must span different network groups")
-		}
-		for _, end := range []config.OFCBackboneEndpoint{link.Left, link.Right} {
-			if end.NodeID == "" || len(end.NodeID) > 64 || end.NetworkGroup == "" || byNode[end.NodeID] {
-				return nil, errors.New("invalid or duplicate OFC backbone endpoint")
-			}
-			byNode[end.NodeID] = true
-			byGroup[end.NetworkGroup]++
-			if byGroup[end.NetworkGroup] > ofcBackbonesPerGroup {
-				return nil, errors.New("too many OFC backbone endpoints in one group")
-			}
-		}
+	var selected []model.OFCLink
+	for _, link := range ofcPolicy(ctx).BackboneLinks {
 		if link.Right.NetworkGroup == node.NetworkGroup {
 			link.Left, link.Right = link.Right, link.Left
 		}
@@ -58,22 +34,19 @@ func configuredOFCBackbones(node *model.OpenFlareNode) ([]config.OFCBackboneLink
 			selected = append(selected, link)
 		}
 	}
-	return selected, nil
+	return selected
 }
 
 func describeOFCBackbone(ctx context.Context, node *model.OpenFlareNode) (map[string]configResource, error) {
 	if node.OFCPeerPort == 0 || !ofcEligible(node) {
 		return nil, nil
 	}
-	links, err := configuredOFCBackbones(node)
-	if err != nil {
-		return nil, err
-	}
+	links := configuredOFCBackbones(ctx, node)
 	for _, link := range links {
 		if link.Left.NodeID != node.NodeID {
 			continue
 		}
-		members, err := loadOFCBackboneEndpoints(ctx, time.Now().Add(-ofcPeerLifetime), []config.OFCBackboneLink{link})
+		members, err := loadOFCBackboneEndpoints(ctx, time.Now().Add(-ofcPeerLifetime), []model.OFCLink{link})
 		if err != nil {
 			return nil, err
 		}
@@ -86,7 +59,7 @@ func describeOFCBackbone(ctx context.Context, node *model.OpenFlareNode) (map[st
 	return nil, nil
 }
 
-func loadOFCBackboneEndpoints(ctx context.Context, since time.Time, links []config.OFCBackboneLink) (map[config.OFCBackboneEndpoint]model.OpenFlareNode, error) {
+func loadOFCBackboneEndpoints(ctx context.Context, since time.Time, links []model.OFCLink) (map[model.OFCEndpoint]model.OpenFlareNode, error) {
 	var ids []string
 	for _, link := range links {
 		ids = append(ids, link.Left.NodeID, link.Right.NodeID)
@@ -95,16 +68,16 @@ func loadOFCBackboneEndpoints(ctx context.Context, since time.Time, links []conf
 	if err != nil {
 		return nil, err
 	}
-	endpoints := make(map[config.OFCBackboneEndpoint]model.OpenFlareNode, len(members))
+	endpoints := make(map[model.OFCEndpoint]model.OpenFlareNode, len(members))
 	for _, member := range members {
 		if ofcEligible(&member) && member.HasCapability(ofcBackboneCapability) && member.HasCapability(ofcThreeHopRevision) {
-			endpoints[config.OFCBackboneEndpoint{NodeID: member.NodeID, NetworkGroup: member.NetworkGroup}] = member
+			endpoints[model.OFCEndpoint{NodeID: member.NodeID, NetworkGroup: member.NetworkGroup}] = member
 		}
 	}
 	return endpoints, nil
 }
 
-func describeOFCBackboneGraph(ctx context.Context, node *model.OpenFlareNode, since time.Time, links []config.OFCBackboneLink) (map[string]configResource, error) {
+func describeOFCBackboneGraph(ctx context.Context, node *model.OpenFlareNode, since time.Time, links []model.OFCLink) (map[string]configResource, error) {
 	edges, err := ofcGroupGraph(ctx, node, since, ofcThreeHopLimit)
 	if err != nil {
 		return nil, err
@@ -138,12 +111,12 @@ func describeOFCBackboneGraph(ctx context.Context, node *model.OpenFlareNode, si
 		return nil, nil
 	}
 	neighborhood := ofcThreeHopNeighborhood(node.NodeID, edges)
-	sources := ofcBackboneSources(neighborhood, remotes)
+	sources := ofcBackboneSources(ofcPolicy(ctx), neighborhood, remotes)
 	resource, err := inlineResource(protocol.OFCBackboneGraph{Edges: neighborhood, Sources: sources}, ofcBackboneRevision)
 	return map[string]configResource{ofcGraphKey: resource}, err
 }
 
-func ofcBackboneSources(neighborhood []protocol.OFCGraphEdge, remotes []model.OpenFlareNode) []string {
+func ofcBackboneSources(policy model.OFCPolicy, neighborhood []protocol.OFCGraphEdge, remotes []model.OpenFlareNode) []string {
 	reachable := make(map[string]bool, len(neighborhood))
 	for _, edge := range neighborhood {
 		reachable[edge.A], reachable[edge.B] = true, true
@@ -151,14 +124,9 @@ func ofcBackboneSources(neighborhood []protocol.OFCGraphEdge, remotes []model.Op
 	sources := make([]string, 0, len(remotes))
 	for _, remote := range remotes {
 		before := len(sources)
-		index := slices.IndexFunc(config.Config.OFCFillGroups, func(group config.OFCFillGroupConfig) bool {
-			return group.NetworkGroup == remote.NetworkGroup
-		})
-		if index >= 0 && len(config.Config.OFCFillGroups[index].Owners) <= maxOFCFillOwners {
-			for _, id := range config.Config.OFCFillGroups[index].Owners {
-				if reachable[id] {
-					sources = append(sources, id)
-				}
+		for _, id := range policy.FillOwners(remote.NetworkGroup) {
+			if reachable[id] {
+				sources = append(sources, id)
 			}
 		}
 		if len(sources) == before && reachable[remote.NodeID] {

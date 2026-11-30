@@ -10,7 +10,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/infra/config"
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
@@ -26,13 +25,14 @@ const (
 	ofcTopologyWorkBudget = 150 * time.Millisecond
 )
 
-func adaptiveOFC(node *model.OpenFlareNode) bool {
-	return config.Config.OFCAdaptiveTopology && config.Config.OFCProbeGroup == node.NetworkGroup &&
+func adaptiveOFC(ctx context.Context, node *model.OpenFlareNode) bool {
+	policy := ofcPolicy(ctx)
+	return policy.AdaptiveTopology && policy.ProbeGroup == node.NetworkGroup &&
 		ofcEligible(node) && node.OFCPeerPort != 0 && node.HasCapability(ofcTopologyCapability)
 }
 
 func refreshOFCTopology(ctx context.Context, node *model.OpenFlareNode) {
-	if !adaptiveOFC(node) {
+	if !adaptiveOFC(ctx, node) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(db.WithPrimaryReads(ctx), ofcTopologyWorkBudget)
@@ -79,7 +79,7 @@ func parseOFCSwaps(raw string) ([]ofcSwap, error) {
 }
 
 func describeOFCTopology(ctx context.Context, node *model.OpenFlareNode) (map[string]configResource, error) {
-	if !adaptiveOFC(node) {
+	if !adaptiveOFC(ctx, node) {
 		return nil, nil
 	}
 	swaps, err := loadOFCSwaps(ctx, node.NetworkGroup)
@@ -110,7 +110,7 @@ type ofcSwapSnapshot struct {
 
 // Neighbor authorization and the routing graph in a manifest use one plan.
 func withOFCSwapSnapshot(ctx context.Context, node *model.OpenFlareNode) context.Context {
-	if !adaptiveOFC(node) {
+	if !adaptiveOFC(ctx, node) {
 		return ctx
 	}
 	swaps, err := loadOFCSwaps(ctx, node.NetworkGroup)

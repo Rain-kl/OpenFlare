@@ -32,7 +32,7 @@ func ofcGroupGraph(ctx context.Context, node *model.OpenFlareNode, since time.Ti
 	}
 	window = sortedOFCGraphWindow(window, node)
 	var swaps []ofcSwap
-	if adaptiveOFC(node) {
+	if adaptiveOFC(ctx, node) {
 		swaps, err = loadOFCSwaps(ctx, node.NetworkGroup)
 		if err != nil {
 			return nil, err

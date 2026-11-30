@@ -39,6 +39,8 @@ const (
 	ConfigKeyUpdateUpstreamRepository         = "update_upstream_repository"          // GitHub Actions Release 上游仓库
 	ConfigKeyStorageConfig                    = "storage_config"                      // 文件存储配置 (JSON)
 
+	ConfigKeyOFCPolicy = "ofc_policy"
+
 	// 隧道与中继配置
 	ConfigKeyRelayDiscoveryToken     = "relay_discovery_token"     //nolint:gosec // false positive: config key name. 中继节点自动发现注册令牌
 	ConfigKeyTunnelUpdateRepo        = "tunnel_update_repo"        // 隧道组件（openflare-relay / openflared）更新仓库

@@ -69,7 +69,7 @@ var configProviders = []configProvider{
 
 func configManifest(ctx context.Context, node *model.OpenFlareNode, latestSiteRevision string) *protocol.ConfigManifest {
 	ctx = db.WithPrimaryReads(ctx)
-	ctx = withOFCSwapSnapshot(ctx, node)
+	ctx = withOFCSwapSnapshot(withOFCPolicy(ctx, node), node)
 	manifest := &protocol.ConfigManifest{Version: protocol.EdgeConfigSyncVersion, Resources: make(map[string]protocol.ConfigResource)}
 	remaining := maxManifestInlineBytes
 	for _, provider := range configProviders {
@@ -98,6 +98,9 @@ func pullConfigResource(ctx context.Context, node *model.OpenFlareNode, key, dig
 	for _, provider := range configProviders {
 		if provider.key != key && (!provider.prefix || !strings.HasPrefix(key, provider.key)) {
 			continue
+		}
+		if strings.HasPrefix(key, "ofc-") {
+			ctx = withOFCSwapSnapshot(withOFCPolicy(ctx, node), node)
 		}
 		resources, err := provider.describe(ctx, node)
 		if err != nil {

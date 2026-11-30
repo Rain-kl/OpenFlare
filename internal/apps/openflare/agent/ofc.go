@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/infra/config"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/openflare/performance"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
@@ -27,7 +26,6 @@ import (
 const (
 	ofcNeighborsKey  = "ofc-neighbors.v1"
 	ofcFillOwnersKey = "ofc-fill-owners.v1"
-	maxOFCFillOwners = 16
 	ofcPeerLifetime  = 30 * time.Second
 	maxOFCLinks      = 4
 	maxOFCProbes     = 1
@@ -185,16 +183,9 @@ func describeOFCFillOwners(ctx context.Context, node *model.OpenFlareNode) (map[
 	if node.OFCPeerPort == 0 || !ofcEligible(node) {
 		return nil, nil
 	}
-	groups := config.Config.OFCFillGroups
-	index := slices.IndexFunc(groups, func(group config.OFCFillGroupConfig) bool {
-		return group.NetworkGroup == node.NetworkGroup
-	})
-	if index < 0 || len(groups[index].Owners) == 0 {
+	configured := ofcPolicy(ctx).FillOwners(node.NetworkGroup)
+	if len(configured) == 0 {
 		return nil, nil
-	}
-	configured := groups[index].Owners
-	if len(configured) > maxOFCFillOwners {
-		return nil, errors.New("too many OFC fill owners")
 	}
 	candidates, err := repository.ListOpenFlareOFCFillCandidates(ctx, node.NetworkGroup, configured, time.Now().Add(-ofcPeerLifetime))
 	if err != nil {
