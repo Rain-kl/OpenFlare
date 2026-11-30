@@ -17,6 +17,11 @@ ofc_three_hop_group: ""
 #     right: {node_id: "edge-b", network_group: "us-central"}
 ofc_backbone_links: []
 
+# 公共 HTTP 缓存共享试点。仅允许表示等价的站点，增加 generation 切换缓存代次。
+# ofc_http_groups:
+#   - {network_group: "us-east", route_ids: [42], generation: 1}
+ofc_http_groups: []
+
 # OFC 链路探测试点线路组。每台 Edge 额外保留一个探测槽。
 ofc_probe_group: ""
 

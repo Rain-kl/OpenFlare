@@ -129,6 +129,8 @@ class Controller(http.server.BaseHTTPRequestHandler):
             add("ofc-topology.v1", self.server.ofc_topology)
         if getattr(self.server, "ofc_backbone", None) is not None:
             add("ofc-backbone.v1", self.server.ofc_backbone)
+        if getattr(self.server, "ofc_http", None) is not None:
+            add("ofc-http.v1", self.server.ofc_http)
         if hasattr(self.server, "ofc_graph"):
             add("ofc-graph.v1", self.server.ofc_graph, getattr(self.server, "ofc_graph_revision", None))
         if hasattr(self.server, "ofc_fill_owners"):
@@ -709,7 +711,7 @@ def start_controller(version):
 
 def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, large_archive=False,
              two_hop=False, three_hop=False, origin_join=False, owner_fill=False, probe=False, handover=False,
-             backbone=False):
+             backbone=False, http_sharing=False):
     version = binary_version(binary)
     routed = two_hop or three_hop or backbone
     block_count = 129 if benchmark or large_archive else 16 if routed or owner_fill or handover else 9 if origin_join else 6
@@ -739,7 +741,28 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                         "-keyout", str(key)], check=True, capture_output=True)
         cert, key_pem = certificate.read_text(), key.read_text()
         cert_hash = hashlib.sha256((cert.strip() + "\n").encode()).hexdigest()
-        active = release(1, "http://127.0.0.1:1", "https://127.0.0.1:1", cert, key_pem)
+        if http_sharing:
+            class PublicOrigin(Controller):
+                def do_GET(self):
+                    language = self.headers.get("Accept-Language", "en")
+                    calls = self.server.calls
+                    calls[self.path] = calls.get(self.path, 0) + 1
+                    cache_control = {
+                        "/private": "private, max-age=120",
+                        "/old": "public, s-maxage=10",
+                    }.get(self.path, "public, s-maxage=120")
+                    age = "11" if self.path == "/old" else "5"
+                    self.answer(f"{language}:{calls[self.path]}".encode(), headers=(
+                        ("Cache-Control", cache_control), ("Vary", "Accept-Language"), ("Age", age),
+                    ))
+
+            origin = http.server.ThreadingHTTPServer(("127.0.0.1", 0), PublicOrigin)
+            origin.calls = {}
+            threading.Thread(target=origin.serve_forever, daemon=True).start()
+            cleanup.callback(origin.server_close)
+            cleanup.callback(origin.shutdown)
+        origin_port = origin.server_port if http_sharing else 1
+        active = release(1, f"http://127.0.0.1:{origin_port}", "https://127.0.0.1:1", cert, key_pem)
         pages_route = next(item for item in json.loads(active["payload_json"])["snapshot"]["routes"]
                            if item.get("upstream_type") == "pages")
         credentials = f"{pages_route['basic_auth_username']}:{pages_route['basic_auth_password']}"
@@ -780,6 +803,9 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
             node.performance = json.loads(Path(__file__).with_name("performance_policy.json").read_text())
             node.performance.update(threads=1, ofc_memory_capacity_mib=16 if benchmark else 1,
                                     ofc_peer_port=unused_port(socket.SOCK_DGRAM))
+            if http_sharing:
+                node.performance.update(cache_ofc_enabled=True, cache_capacity_mib=16)
+                node.ofc_http = {"group": "fixture-us", "routes": [6], "generation": 1}
             if prewarm:
                 capacity = 12 if large_archive else 2
                 node.performance.update(ofc_memory_capacity_mib=0, ofc_disk_capacity_mib=capacity,
@@ -800,7 +826,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                      "--token-file", str(token), "--state-dir", str(directory),
                      "--http-listen", f"127.0.0.1:{http_port}", "--tls-listen", f"127.0.0.1:{tls_port}"],
                     env={**os.environ, "NO_COLOR": "1",
-                         "RUST_LOG": "info,openflare_edge::ofc=debug,openflare_edge::pages::ofpd=debug"},
+                         "RUST_LOG": "info,openflare_edge::ofc=debug,openflare_edge::pages::ofpd=debug,openflare_edge::proxy::cache=debug"},
                     stdout=log, stderr=subprocess.STDOUT,
                 )
             cleanup.callback(stop, edge)
@@ -855,6 +881,43 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
         try:
             a, a_port, a_edge = start_node("fixture-a", prewarm=archive_only or diffusion)
             b, b_port, b_edge = start_node("fixture-b", prewarm=diffusion)
+            if http_sharing:
+                a.ofc_neighbors, b.ofc_neighbors = [advertise(b)], [advertise(a)]
+                wait_for(lambda: reported_link(a, b) & reported_link(b, a), seconds=20)
+
+                def get(port, path, language="en", headers=()):
+                    with socket.create_connection(("127.0.0.1", port), 4) as raw:
+                        client = http.client.HTTPSConnection("127.0.0.1", port, timeout=4,
+                                                             context=ssl._create_unverified_context())
+                        client.sock = client._context.wrap_socket(raw, server_hostname="cache.edge.test")
+                        try:
+                            client.request("GET", path, headers={"Host": "cache.edge.test", "Accept-Language": language, **dict(headers)})
+                            response = client.getresponse()
+                            assert response.status == 200, response.status
+                            return response.read(), response.getheader("Age")
+                        finally:
+                            client.close()
+
+                assert get(a_port, "/shared")[0] == b"en:1"
+                value, age = get(b_port, "/shared")
+                assert value == b"en:1" and int(age) >= 5, (value, age, origin.calls)
+                assert get(b_port, "/shared", "fr")[0] == b"fr:2"
+                cookie = "=".join(("fixture", "viewer"))
+                assert get(b_port, "/shared", headers=(("Cookie", cookie),))[0] == b"en:3"
+
+                for path in ("/private", "/old"):
+                    assert get(a_port, path)[0] == b"en:1"
+                    assert get(b_port, path)[0] == b"en:2"
+
+                assert get(a_port, "/invalidate")[0] == b"en:1"
+                b.ofc_http = {**b.ofc_http, "generation": 2}
+                wait_for(lambda: "OFC HTTP cache directory applied generation=2" in logs[1].read_text())
+                assert get(b_port, "/invalidate")[0] == b"en:2"
+                a.ofc_http = {**a.ofc_http, "generation": 2}
+                wait_for(lambda: "OFC HTTP cache directory applied generation=2" in logs[0].read_text())
+                assert get(a_port, "/invalidate")[0] == b"en:2"
+                print("OFC HTTP cache shared a fresh variant and honored cookie, expiry and generation boundaries")
+                return
             if three_hop or backbone:
                 c, c_port, _ = start_node("fixture-c")
                 d, d_port, _ = start_node("fixture-d")
@@ -2001,6 +2064,8 @@ if __name__ == "__main__":
         regional(binary, three_hop=True)
     elif "--backbone" in sys.argv[2:]:
         regional(binary, backbone=True)
+    elif "--http-sharing" in sys.argv[2:]:
+        regional(binary, http_sharing=True)
     elif "--origin-join" in sys.argv[2:]:
         regional(binary, origin_join=True)
     elif "--owner-fill" in sys.argv[2:]:

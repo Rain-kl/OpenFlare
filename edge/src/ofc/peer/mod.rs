@@ -1,6 +1,7 @@
 pub(crate) mod archive;
 pub(crate) mod fill;
 pub(crate) mod graph;
+pub(crate) mod http_cache;
 mod identity;
 mod route;
 
@@ -18,7 +19,7 @@ use std::{
     collections::HashMap,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     num::NonZeroUsize,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 use tokio::{
@@ -171,6 +172,7 @@ impl Candidate {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Message {
+    HttpCache(http_cache::Request),
     Routed(route::Envelope),
     BatchRead(Request),
     Fill(fill::FillRequest<Request>),
@@ -236,6 +238,8 @@ pub(crate) struct Regional {
     archive_uploads: Arc<Semaphore>,
     forwards: Semaphore,
     origin_joins: Semaphore,
+    http_source: OnceLock<&'static dyn http_cache::Source>,
+    http_exports: Semaphore,
 }
 
 struct State {
@@ -393,6 +397,8 @@ impl Regional {
             archive_uploads: Arc::new(Semaphore::new(1)),
             forwards: Semaphore::new(2),
             origin_joins: Semaphore::new(4),
+            http_source: OnceLock::new(),
+            http_exports: Semaphore::new(4),
         }))
     }
 
@@ -624,6 +630,10 @@ impl Regional {
         let accepting = self.accept_loop(source);
         let expiring = self.expire_loop();
         tokio::join!(dialing, probing, backbone, accepting, expiring);
+    }
+
+    pub(crate) fn attach_http_cache(&self, cache: &'static dyn http_cache::Source) {
+        let _ = self.http_source.set(cache);
     }
 
     async fn expire_loop(&self) {
@@ -1362,6 +1372,14 @@ impl Regional {
             session.backbone
         };
         match serde_json::from_slice(&message)? {
+            Message::HttpCache(request) => {
+                ensure!(!backbone, "OFC HTTP cache is scoped to its network group");
+                let permit = self.http_exports.try_acquire().ok();
+                let source = permit
+                    .as_ref()
+                    .and_then(|_| self.http_source.get().copied());
+                http_cache::serve(request, source, send).await
+            }
             Message::Routed(envelope) => {
                 self.serve_route(peer, &connection, source, send, &message, envelope)
                     .await

@@ -25,6 +25,14 @@ type Model struct {
 	OFCAdaptiveTopology bool                 `mapstructure:"ofc_adaptive_topology"`
 	OFCFillGroups       []OFCFillGroupConfig `mapstructure:"ofc_fill_groups"`
 	OFCBackboneLinks    []OFCBackboneLink    `mapstructure:"ofc_backbone_links"`
+	OFCHTTPGroups       []OFCHTTPGroupConfig `mapstructure:"ofc_http_groups"`
+}
+
+// OFCHTTPGroupConfig authorizes public HTTP cache sharing for selected sites.
+type OFCHTTPGroupConfig struct {
+	NetworkGroup string   `mapstructure:"network_group"`
+	RouteIDs     []uint64 `mapstructure:"route_ids"`
+	Generation   uint64   `mapstructure:"generation"`
 }
 
 // OFCBackboneLink explicitly authorizes one pair of public Edge endpoints.
