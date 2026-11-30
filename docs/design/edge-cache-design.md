@@ -98,7 +98,7 @@ Pingora 的重验证路径会把命中条目的扩展字段保留到 `update_met
 
 ### HTTP 区域共享条件
 
-启用 `cache_ofc_enabled` 和 OFC QUIC 监听后，可在主控 `ofc_http_groups` 中按线路组填写 `route_ids` 和正整数 `generation`。每组最多 128 个站点。只给不同 Edge 获取到等价源站表示的站点开启共享。共享键覆盖线路组、站点、代次、配置快照摘要、协议、Host、完整 URI 及 Pingora `Vary` 变体。站点配置更新切换快照命名空间，独立的失效操作可以递增组内 `generation`。每个节点收到新代次后只读新命名空间，新旧代次并存期间不会互相命中。
+启用 `cache_ofc_enabled` 和 OFC QUIC 监听后，在主控系统参数 `ofc_policy` 的 `http_groups` 中按线路组填写 `route_ids` 和正整数 `generation`。每组最多 128 个站点。只给不同 Edge 获取到等价源站表示的站点开启共享。共享键覆盖线路组、站点、代次、配置快照摘要、协议、Host、完整 URI 及 Pingora `Vary` 变体。站点配置更新切换快照命名空间，独立的失效操作可以递增组内 `generation`。每个节点收到新代次后只读新命名空间，新旧代次并存期间不会互相命中。
 
 共享适用于无 Cookie、Authorization 和请求缓存控制指令的普通 GET。只发送完整的 `200` 响应，源站须显式提供 `public` 和 `s-maxage` 或 `max-age`，且响应不得带 `Set-Cookie`、`private`、`no-store` 或 `no-cache`。共享支持 `Vary: Accept, Accept-Encoding, Accept-Language` 的组合，仍由 Pingora 计算与核验变体。接收方核验正文摘要、字节数、原过期时间和缓存年龄。远端返回仍新鲜的完整响应时直接交给 Pingora，陈旧响应进入本机既有的源站流程。 [HTTP 新鲜度、年龄与验证](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.2)
 

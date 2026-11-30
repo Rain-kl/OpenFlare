@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/infra/config"
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
@@ -404,8 +403,9 @@ func TestOFCBackboneRequiresMutualAuthorizationAndReports(t *testing.T) {
 		FillGroups: []model.OFCFillGroup{{NetworkGroup: "us-central", Owners: []string{"d", "not-reachable"}}},
 	}
 	t.Cleanup(repository.ResetSystemConfigRAMCacheForTest)
-	require.NoError(t, repository.CreateSystemConfig(ctx, &model.SystemConfig{Key: model.ConfigKeyOFCPolicy}))
-	require.NoError(t, repository.ImportLegacyOFCPolicy(ctx, policy))
+	value, err := json.Marshal(policy)
+	require.NoError(t, err)
+	require.NoError(t, repository.CreateSystemConfig(ctx, &model.SystemConfig{Key: model.ConfigKeyOFCPolicy, Value: string(value)}))
 	policyCtx := withOFCPolicy(ctx, &nodes[0])
 	for i, target := range []string{"", "c", "b", ""} {
 		resources, err := describeOFCBackbone(policyCtx, &nodes[i])
@@ -439,7 +439,6 @@ func TestOFCBackboneRequiresMutualAuthorizationAndReports(t *testing.T) {
 	}
 
 	require.NoError(t, repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyOFCPolicy, "{}"))
-	require.NoError(t, repository.ImportLegacyOFCPolicy(ctx, policy))
 	manifest := configManifest(ctx, &nodes[1], "")
 	require.NotContains(t, manifest.Resources, ofcBackboneKey)
 	require.NotContains(t, manifest.Resources, ofcFillOwnersKey)
@@ -457,31 +456,30 @@ func TestOFCBackboneRequiresMutualAuthorizationAndReports(t *testing.T) {
 }
 
 func TestOFCHTTPDirectoryIsScopedToPublicEdgeGroup(t *testing.T) {
-	previous := config.Config.OFCHTTPGroups
-	t.Cleanup(func() { config.Config.OFCHTTPGroups = previous })
-	config.Config.OFCHTTPGroups = []config.OFCHTTPGroupConfig{
+	policy := model.OFCPolicy{HTTPGroups: []model.OFCHTTPGroup{
 		{NetworkGroup: "east", RouteIDs: []uint64{42, 3, 42}, Generation: 2},
-	}
+	}}
+	require.NoError(t, policy.Validate())
+	ctx := context.WithValue(t.Context(), ofcPolicyKey{}, policy)
 	node := model.OpenFlareNode{
 		NodeType: nodeTypeEdge, Engine: enginePingora, NetworkGroup: "east",
 		IP: "8.8.8.8", IPManualOverride: true, OFCPeerPort: 9443,
 	}
-	resources, err := describeOFCHTTP(t.Context(), &node)
+	resources, err := describeOFCHTTP(ctx, &node)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"group":"east","routes":[3,42],"generation":2}`, resources[ofcHTTPKey].InlineJSON)
 	other := node
 	other.NetworkGroup = "west"
-	resources, err = describeOFCHTTP(t.Context(), &other)
+	resources, err = describeOFCHTTP(ctx, &other)
 	require.NoError(t, err)
 	require.Empty(t, resources)
 	other = node
 	other.NodeType = "relay"
-	resources, err = describeOFCHTTP(t.Context(), &other)
+	resources, err = describeOFCHTTP(ctx, &other)
 	require.NoError(t, err)
 	require.Empty(t, resources)
-	config.Config.OFCHTTPGroups[0].Generation = 0
-	_, err = describeOFCHTTP(t.Context(), &node)
-	require.Error(t, err)
+	policy.HTTPGroups[0].Generation = 0
+	require.Error(t, policy.Validate())
 }
 
 func TestOFCProbeMatchingUsesBoundedSymmetricWindows(t *testing.T) {

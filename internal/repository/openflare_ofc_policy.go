@@ -17,7 +17,7 @@ import (
 func GetOFCPolicy(ctx context.Context) (model.OFCPolicy, error) {
 	var policy model.OFCPolicy
 	config, err := GetSystemConfigByKey(db.WithPrimaryReads(ctx), model.ConfigKeyOFCPolicy)
-	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && config.Value == "") {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return policy, nil
 	}
 	if err != nil {
@@ -27,25 +27,4 @@ func GetOFCPolicy(ctx context.Context) (model.OFCPolicy, error) {
 		return model.OFCPolicy{}, err
 	}
 	return policy, nil
-}
-
-// ImportLegacyOFCPolicy replaces the unset migration value once, preserving edits on restart.
-func ImportLegacyOFCPolicy(ctx context.Context, policy model.OFCPolicy) error {
-	key := model.ConfigKeyOFCPolicy
-	current, err := GetAdminSystemConfigByKey(db.WithPrimaryReads(ctx), key)
-	if err != nil || current.Value != "" {
-		return err
-	}
-	if err := policy.Validate(); err != nil {
-		return err
-	}
-	value, err := json.Marshal(policy)
-	if err != nil {
-		return err
-	}
-	result := db.DB(ctx).Model(&model.SystemConfig{}).Where("key = ? AND value = ''", key).Update("value", string(value))
-	if result.Error != nil || result.RowsAffected == 0 {
-		return result.Error
-	}
-	return InvalidateSystemConfigCache(ctx, key)
 }

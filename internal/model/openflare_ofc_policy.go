@@ -8,32 +8,40 @@ import (
 	"slices"
 )
 
-// OFCPolicy defines the controller's OFC routing and cold-fill permissions.
+// OFCPolicy defines the controller's OFC routing and cache sharing permissions.
 type OFCPolicy struct {
-	TwoHopGroup      string         `json:"two_hop_group,omitempty" mapstructure:"ofc_two_hop_group"`
-	ThreeHopGroup    string         `json:"three_hop_group,omitempty" mapstructure:"ofc_three_hop_group"`
-	ProbeGroup       string         `json:"probe_group,omitempty" mapstructure:"ofc_probe_group"`
-	AdaptiveTopology bool           `json:"adaptive_topology,omitempty" mapstructure:"ofc_adaptive_topology"`
-	FillGroups       []OFCFillGroup `json:"fill_groups,omitempty" mapstructure:"ofc_fill_groups"`
-	BackboneLinks    []OFCLink      `json:"backbone_links,omitempty" mapstructure:"ofc_backbone_links"`
+	TwoHopGroup      string         `json:"two_hop_group,omitempty"`
+	ThreeHopGroup    string         `json:"three_hop_group,omitempty"`
+	ProbeGroup       string         `json:"probe_group,omitempty"`
+	AdaptiveTopology bool           `json:"adaptive_topology,omitempty"`
+	FillGroups       []OFCFillGroup `json:"fill_groups,omitempty"`
+	BackboneLinks    []OFCLink      `json:"backbone_links,omitempty"`
+	HTTPGroups       []OFCHTTPGroup `json:"http_groups,omitempty"`
+}
+
+// OFCHTTPGroup grants a network group permission to share public site responses.
+type OFCHTTPGroup struct {
+	NetworkGroup string   `json:"network_group"`
+	RouteIDs     []uint64 `json:"route_ids"`
+	Generation   uint64   `json:"generation"`
 }
 
 // OFCFillGroup lists eligible owner candidates in one Edge network group.
 type OFCFillGroup struct {
-	NetworkGroup string   `json:"network_group" mapstructure:"network_group"`
-	Owners       []string `json:"owners" mapstructure:"owners"`
+	NetworkGroup string   `json:"network_group"`
+	Owners       []string `json:"owners"`
 }
 
 // OFCLink explicitly authorizes one pair of public Edge endpoints.
 type OFCLink struct {
-	Left  OFCEndpoint `json:"left" mapstructure:"left"`
-	Right OFCEndpoint `json:"right" mapstructure:"right"`
+	Left  OFCEndpoint `json:"left"`
+	Right OFCEndpoint `json:"right"`
 }
 
 // OFCEndpoint pins an Edge identity to its authorized network group.
 type OFCEndpoint struct {
-	NodeID       string `json:"node_id" mapstructure:"node_id"`
-	NetworkGroup string `json:"network_group" mapstructure:"network_group"`
+	NodeID       string `json:"node_id"`
+	NetworkGroup string `json:"network_group"`
 }
 
 // FillOwners returns the configured owner candidates for a network group.
@@ -70,6 +78,14 @@ func (policy OFCPolicy) Validate() error {
 		if len(group.Owners) > maxFillOwners {
 			return errors.New("too many OFC fill owners")
 		}
+	}
+	httpGroups := make(map[string]bool, len(policy.HTTPGroups))
+	for _, group := range policy.HTTPGroups {
+		if group.NetworkGroup == "" || httpGroups[group.NetworkGroup] ||
+			group.Generation == 0 || len(group.RouteIDs) > 128 || slices.Contains(group.RouteIDs, 0) {
+			return errors.New("invalid or duplicate OFC HTTP network group")
+		}
+		httpGroups[group.NetworkGroup] = true
 	}
 	return nil
 }
