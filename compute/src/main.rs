@@ -11,10 +11,13 @@ use bytes::Bytes;
 use clap::{Parser, Subcommand};
 use engine::{Function, Runtime, EXECUTION_TIMEOUT, MAX_BODY_BYTES};
 use http::{header, Method, Request, Response, StatusCode};
-use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
+use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Full};
 use hyper::{body::Incoming, server::conn::http1, service::service_fn};
 use managed::Managed;
-use openflare_compute_call::Verifier;
+use openflare_compute_call::{
+    stream::{declared_body_too_large, BodyError, Stream},
+    Verifier,
+};
 use std::convert::Infallible;
 use std::fs;
 use std::future::Future;
@@ -25,14 +28,14 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::UnixListener;
 use tokio::signal::unix::{signal, SignalKind};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::Semaphore;
+use tokio::time::Instant;
 use wasmtime_wasi_http::io::TokioIo;
 
 const MAX_CONNECTIONS: usize = 32;
 const MAX_HEADER_BYTES: usize = 16 << 10;
 const PREPARATION_TIMEOUT: Duration = Duration::from_secs(45);
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(10);
-const INPUT_TIMEOUT: Duration = Duration::from_secs(2);
 const VERSION: &str = match option_env!("OPENFLARE_COMPUTE_VERSION") {
     Some(version) => version,
     None => env!("CARGO_PKG_VERSION"),
@@ -101,7 +104,7 @@ enum Command {
     },
 }
 
-type Reply = Response<Full<Bytes>>;
+type Reply = Response<UnsyncBoxBody<Bytes, BodyError>>;
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> Result<()> {
@@ -176,7 +179,8 @@ async fn run(options: Options) -> Result<()> {
                         serve(listener, CONNECTION_TIMEOUT, move |request| {
                             let (state, verifier) = (unix_state.clone(), tunnel_verifier.clone());
                             async move { state.dispatch(request, verifier.as_ref().as_ref()).await }
-                        }).await
+                        })
+                        .await
                     } else {
                         std::future::pending().await
                     }
@@ -199,7 +203,9 @@ async fn run(options: Options) -> Result<()> {
             Ok(())
         }
         None => {
-            let socket_path = options.socket.context("compute executor socket is required")?;
+            let socket_path = options
+                .socket
+                .context("compute executor socket is required")?;
             let package = options.package.context("deployment package is required")?;
             let sha256 = options.sha256.context("deployment SHA-256 is required")?;
             let compiler = runtime.clone();
@@ -272,69 +278,91 @@ async fn invoke(request: Request<Incoming>, function: &Function, slots: Arc<Sema
     if request.method() == Method::CONNECT || request.headers().contains_key(header::UPGRADE) {
         return reject(StatusCode::BAD_REQUEST);
     }
+    if declared_body_too_large(request.headers(), MAX_BODY_BYTES) {
+        return reject(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    let head = request.method() == Method::HEAD;
     let Ok(permit) = slots.try_acquire_owned() else {
         return reject(StatusCode::SERVICE_UNAVAILABLE);
     };
-    let (parts, body) = request.into_parts();
-    let body =
-        match tokio::time::timeout(INPUT_TIMEOUT, Limited::new(body, MAX_BODY_BYTES).collect())
-            .await
-        {
-            Ok(Ok(body)) => body.to_bytes(),
-            Ok(Err(error)) if error.is::<LengthLimitError>() => {
-                return reject(StatusCode::PAYLOAD_TOO_LARGE)
-            }
-            Ok(Err(_)) => return reject(StatusCode::BAD_REQUEST),
-            Err(_) => return reject(StatusCode::REQUEST_TIMEOUT),
-        };
-    let request = Request::from_parts(parts, Full::new(body));
-    match tokio::time::timeout(EXECUTION_TIMEOUT, function.invoke(request)).await {
-        Ok(Ok(response)) => {
-            let headers_len = response
-                .headers()
+    let deadline = Instant::now() + EXECUTION_TIMEOUT;
+    match tokio::time::timeout_at(deadline, function.invoke(request, deadline)).await {
+        Ok(Ok(engine::StreamingResponse { response, guest })) => {
+            let (mut parts, body) = response.into_parts();
+            let headers_len = parts
+                .headers
                 .iter()
-                .map(|(key, value)| key.as_str().len() + value.len() + 4)
+                .map(|(name, value)| name.as_str().len() + value.as_bytes().len() + 4)
                 .sum::<usize>();
-            if headers_len > MAX_HEADER_BYTES || response.status().is_informational() {
+            if headers_len > MAX_HEADER_BYTES || parts.status.is_informational() {
                 return reject(StatusCode::BAD_GATEWAY);
             }
-            response.map(|bytes| {
-                Full::new(Bytes::from_owner(InvocationOutput {
-                    bytes,
-                    _permit: permit,
-                }))
-            })
-        }
-        Ok(Err(error)) => {
-            tracing::debug!(%error, "compute invocation failed");
-            match error.downcast_ref::<wasmtime::Trap>() {
-                Some(wasmtime::Trap::Interrupt | wasmtime::Trap::OutOfFuel) => {
-                    reject(StatusCode::GATEWAY_TIMEOUT)
-                }
-                _ => reject(StatusCode::BAD_GATEWAY),
+            // Send the final HTTP frame only after the handler returns successfully.
+            let body = body
+                .map_err(|error| -> BodyError { Box::new(error) })
+                .with_trailers(finish_guest(guest));
+            let body = Stream::new(body, MAX_BODY_BYTES, deadline, permit).boxed_unsync();
+            if head
+                || matches!(
+                    parts.status,
+                    StatusCode::NO_CONTENT | StatusCode::RESET_CONTENT | StatusCode::NOT_MODIFIED
+                )
+            {
+                return match body.collect().await {
+                    Ok(_) => Response::from_parts(parts, full_body(Bytes::new())),
+                    Err(error) => invocation_failure(anyhow::Error::from_boxed(error)),
+                };
             }
+            if declared_body_too_large(&parts.headers, MAX_BODY_BYTES) {
+                return reject(StatusCode::BAD_GATEWAY);
+            }
+            // Chunked framing lets an interrupted handler terminate without a success marker.
+            parts.headers.remove(header::CONTENT_LENGTH);
+            Response::from_parts(parts, body)
         }
-        Err(_) => reject(StatusCode::GATEWAY_TIMEOUT),
+        Ok(Err(error)) => invocation_failure(error),
+        Err(error) => invocation_failure(error.into()),
     }
 }
 
-struct InvocationOutput {
-    bytes: Bytes,
-    _permit: OwnedSemaphorePermit,
-}
-
-impl AsRef<[u8]> for InvocationOutput {
-    fn as_ref(&self) -> &[u8] {
-        self.bytes.as_ref()
+async fn finish_guest(
+    guest: tokio_util::task::AbortOnDropHandle<anyhow::Result<()>>,
+) -> Option<Result<http::HeaderMap, BodyError>> {
+    match guest.await {
+        Ok(Ok(())) => None,
+        Ok(Err(error)) => Some(Err(error.into_boxed_dyn_error())),
+        Err(error) => Some(Err(Box::new(error))),
     }
 }
 
-fn reject(status: StatusCode) -> Response<Full<Bytes>> {
+fn invocation_failure(error: anyhow::Error) -> Reply {
+    tracing::debug!(%error, "compute invocation failed");
+    let timeout = matches!(
+        error.downcast_ref::<wasmtime::Trap>(),
+        Some(wasmtime::Trap::Interrupt | wasmtime::Trap::OutOfFuel)
+    ) || error.is::<tokio::time::error::Elapsed>()
+        || error
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::TimedOut);
+    reject(if timeout {
+        StatusCode::GATEWAY_TIMEOUT
+    } else {
+        StatusCode::BAD_GATEWAY
+    })
+}
+
+fn full_body(bytes: Bytes) -> UnsyncBoxBody<Bytes, BodyError> {
+    Full::new(bytes)
+        .map_err(|never| match never {})
+        .boxed_unsync()
+}
+
+fn reject(status: StatusCode) -> Reply {
     Response::builder()
         .status(status)
         .header(header::CONNECTION, "close")
         .header(header::CACHE_CONTROL, "no-store")
-        .body(Full::new(Bytes::new()))
+        .body(full_body(Bytes::new()))
         .expect("static response headers are valid")
 }
 

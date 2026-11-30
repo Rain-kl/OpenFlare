@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, Notify};
 
 const TEST_NOISE_PRIV: &str = "dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=";
 const TEST_NOISE_PUB: &str = "hSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo=";
@@ -270,12 +270,18 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
     let verifier = openflare_tunnel_common::compute::Verifier::new(7, &public_key).unwrap();
     let executor = UnixListener::bind(compute_socket).unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
+    let uploaded = Arc::new(Notify::new());
+    let finish_response = Arc::new(Notify::new());
     let acceptor = tokio::spawn({
         let calls = calls.clone();
+        let uploaded = uploaded.clone();
+        let finish_response = finish_response.clone();
         async move {
             while let Ok((stream, _)) = executor.accept().await {
                 let calls = calls.clone();
                 let verifier = verifier.clone();
+                let uploaded = uploaded.clone();
+                let finish_response = finish_response.clone();
                 tokio::spawn(async move {
                     let _ = hyper::server::conn::http1::Builder::new()
                         .serve_connection(
@@ -283,9 +289,12 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
                             service_fn(move |req: Request<Incoming>| {
                                 let calls = calls.clone();
                                 let verifier = verifier.clone();
+                                let uploaded = uploaded.clone();
+                                let finish_response = finish_response.clone();
                                 async move {
                                     if verifier.authorize_probe(&req) == Some(42) {
-                                        let mut reply = Response::new(Full::new(Bytes::new()));
+                                        let mut reply =
+                                            Response::new(Full::new(Bytes::new()).boxed());
                                         *reply.status_mut() = StatusCode::NO_CONTENT;
                                         reply.headers_mut().insert(
                                             openflare_tunnel_common::compute::PROBE_REPLY_HEADER,
@@ -298,14 +307,47 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
                                         .headers()
                                         .contains_key(HEADER_OPENFLARE_RELAY_AUTH));
                                     let path = req.uri().to_string();
-                                    let body = req.into_body().collect().await.unwrap().to_bytes();
+                                    let mut body = req.into_body();
+                                    if path == "/stream" {
+                                        assert_eq!(
+                                            body.frame()
+                                                .await
+                                                .unwrap()
+                                                .unwrap()
+                                                .into_data()
+                                                .unwrap(),
+                                            "upload"
+                                        );
+                                        uploaded.notify_one();
+                                        assert!(body
+                                            .collect()
+                                            .await
+                                            .unwrap()
+                                            .to_bytes()
+                                            .is_empty());
+                                        let body = Full::new(Bytes::from_static(b"download"))
+                                            .with_trailers(async move {
+                                                finish_response.notified().await;
+                                                None
+                                            })
+                                            .boxed();
+                                        return Ok(Response::builder()
+                                            .header(http::header::TRANSFER_ENCODING, "chunked")
+                                            .body(body)
+                                            .unwrap());
+                                    }
+                                    let body = body
+                                        .collect()
+                                        .await
+                                        .map_err(std::io::Error::other)?
+                                        .to_bytes();
                                     calls.fetch_add(1, Ordering::Relaxed);
                                     if path == "/drop" {
                                         return Err(std::io::Error::other(
                                             "response lost after execution",
                                         ));
                                     }
-                                    let mut response = Response::new(Full::new(body));
+                                    let mut response = Response::new(Full::new(body).boxed());
                                     response
                                         .headers_mut()
                                         .insert("x-test-path", path.parse().unwrap());
@@ -389,41 +431,15 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
     for addr in [gw_addr, ingress_addr] {
         let mut stream = TcpStream::connect(addr).await.unwrap();
         let request = format!(
-            "POST /app HTTP/1.1\r\nHost: example.test\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n{HEADER_OPENFLARE_TUNNEL_ID}: 7\r\n{DEPLOYMENT_HEADER}: 42\r\n{GRANT_HEADER}: {grant}\r\n{HEADER_OPENFLARE_RELAY_AUTH}: {gw_secret}\r\n\r\n100001\r\n"
+            "POST /app HTTP/1.1\r\nHost: example.test\r\nConnection: close\r\nContent-Length: 1048577\r\n{HEADER_OPENFLARE_TUNNEL_ID}: 7\r\n{DEPLOYMENT_HEADER}: 42\r\n{GRANT_HEADER}: {grant}\r\n{HEADER_OPENFLARE_RELAY_AUTH}: {gw_secret}\r\n\r\n"
         );
         stream.write_all(request.as_bytes()).await.unwrap();
-        let mut upload = vec![b'a'; (1 << 20) + 1];
-        upload.extend_from_slice(b"\r\n0\r\n\r\n");
-        stream.write_all(&upload).await.unwrap();
         let mut status = [0; 12];
         tokio::time::timeout(Duration::from_secs(3), stream.read_exact(&mut status))
             .await
             .unwrap()
             .unwrap();
         assert_eq!(&status, b"HTTP/1.1 413");
-
-        let stalled = format!(
-            "POST /app HTTP/1.1\r\nHost: example.test\r\nConnection: close\r\nExpect: 100-continue\r\nTransfer-Encoding: chunked\r\n{HEADER_OPENFLARE_TUNNEL_ID}: 7\r\n{DEPLOYMENT_HEADER}: 42\r\n{GRANT_HEADER}: {grant}\r\n{HEADER_OPENFLARE_RELAY_AUTH}: {gw_secret}\r\n\r\n"
-        );
-        let mut uploads = Vec::new();
-        for _ in 0..openflare_tunnel_common::compute::MAX_BUFFERED_CALLS {
-            let mut client = TcpStream::connect(addr).await.unwrap();
-            client.write_all(stalled.as_bytes()).await.unwrap();
-            tokio::time::timeout(Duration::from_secs(1), client.read_exact(&mut status))
-                .await
-                .unwrap()
-                .unwrap();
-            assert_eq!(&status, b"HTTP/1.1 100");
-            uploads.push(client);
-        }
-        let mut overflow = TcpStream::connect(addr).await.unwrap();
-        overflow.write_all(stalled.as_bytes()).await.unwrap();
-        tokio::time::timeout(Duration::from_secs(1), overflow.read_exact(&mut status))
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(&status, b"HTTP/1.1 503");
-        drop(uploads);
     }
     assert_eq!(calls.load(Ordering::Relaxed), 0);
 
@@ -449,6 +465,52 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
         .unwrap();
     assert_eq!(lost.status(), StatusCode::BAD_GATEWAY);
     assert_eq!(calls.load(Ordering::Relaxed), 2);
+    let mut client = TcpStream::connect(gw_addr).await.unwrap();
+    let request = format!(
+        "POST /stream HTTP/1.1\r\nHost: example.test\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n{HEADER_OPENFLARE_TUNNEL_ID}: 7\r\n{DEPLOYMENT_HEADER}: 42\r\n{GRANT_HEADER}: {grant}\r\n{HEADER_OPENFLARE_RELAY_AUTH}: {gw_secret}\r\n\r\n6\r\nupload\r\n"
+    );
+    client.write_all(request.as_bytes()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(1), uploaded.notified())
+        .await
+        .unwrap();
+    client.write_all(b"0\r\n\r\n").await.unwrap();
+    let mut response = Vec::new();
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while !response.windows(8).any(|chunk| chunk == b"download") {
+            assert_ne!(client.read_buf(&mut response).await.unwrap(), 0);
+        }
+    })
+    .await
+    .unwrap();
+    assert!(response.starts_with(b"HTTP/1.1 200"));
+    finish_response.notify_one();
+    client.read_to_end(&mut response).await.unwrap();
+    assert!(response.ends_with(b"0\r\n\r\n"));
+
+    let addr = gw_addr;
+    let mut status = [0; 12];
+    let stalled = format!(
+        "POST /app HTTP/1.1\r\nHost: example.test\r\nConnection: close\r\nExpect: 100-continue\r\nTransfer-Encoding: chunked\r\n{HEADER_OPENFLARE_TUNNEL_ID}: 7\r\n{DEPLOYMENT_HEADER}: 42\r\n{GRANT_HEADER}: {grant}\r\n{HEADER_OPENFLARE_RELAY_AUTH}: {gw_secret}\r\n\r\n"
+    );
+    let mut uploads = Vec::new();
+    for _ in 0..openflare_tunnel_common::compute::MAX_CALLS {
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        client.write_all(stalled.as_bytes()).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(1), client.read_exact(&mut status))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&status, b"HTTP/1.1 100");
+        uploads.push(client);
+    }
+    let mut overflow = TcpStream::connect(addr).await.unwrap();
+    overflow.write_all(stalled.as_bytes()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(1), overflow.read_exact(&mut status))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&status, b"HTTP/1.1 503");
+    drop(uploads);
     acceptor.abort();
 
     let _ = shutdown_tx.send(true);
