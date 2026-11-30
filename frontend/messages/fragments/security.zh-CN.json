@@ -1044,6 +1044,13 @@
       "query": "查询归属",
       "country": "国家/地区"
     },
+    "networkQuality": {
+      "title": "网络质量分析与情报数据集",
+      "description": "控制网络质量矩阵聚合、本地情报数据库（GeoIP / ASN / bgp.tools / CAIDA）加载及 SmartDNS 延迟预测。",
+      "enabled": "启用网络质量分析与情报数据集",
+      "enabledDesc": "开启后将常驻加载网络情报数据集，并运行被动采集、矩阵聚合与主动探测，控制面内存占用会上升。",
+      "hint": "关闭状态下将不加载情报数据集且不执行质量聚合，SmartDNS 仅依据节点负载与地理位置调度；多点 Ping、路由追踪、ASN 情报查询和 DNS 诊断查询仍可正常使用。"
+    },
     "pages": {
       "title": "Pages 静态托管",
       "description": "配置部署包上传体积上限与每个项目的历史部署保留数量。",

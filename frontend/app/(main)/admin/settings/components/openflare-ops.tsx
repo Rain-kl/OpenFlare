@@ -48,6 +48,7 @@ import {
   formatDurationLabel,
   getBrowserOrigin,
   mapOptionsToOpsFields,
+  networkQualityOptionEntries,
   type OpenFlareOpsFields,
   optionsToMap,
   pagesOptionEntries,
@@ -117,7 +118,13 @@ export function OpenFlareOpsSettings() {
     },
     onSuccess: async () => {
       toast.success(t('saved'));
-      await queryClient.invalidateQueries({ queryKey: optionsQueryKey });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: optionsQueryKey }),
+        queryClient.invalidateQueries({ queryKey: ['public-config'] }),
+        queryClient.invalidateQueries({
+          queryKey: ['openflare', 'network-tools'],
+        }),
+      ]);
       setSavingSection(null);
     },
     onError: (error) => {
@@ -199,6 +206,13 @@ export function OpenFlareOpsSettings() {
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('invalidParams'));
     }
+  };
+
+  const saveNetworkQualitySettings = () => {
+    saveMutation.mutate({
+      section: 'networkQuality',
+      entries: networkQualityOptionEntries(fields),
+    });
   };
 
   if (optionsQuery.isLoading) {
@@ -355,6 +369,40 @@ export function OpenFlareOpsSettings() {
           </CardContent>
         </Card>
       </div>
+
+      <Card className='border-dashed shadow-none'>
+        <CardHeader className='flex flex-row items-center justify-between gap-4'>
+          <div>
+            <CardTitle className='text-base'>
+              {t('networkQuality.title')}
+            </CardTitle>
+            <CardDescription>{t('networkQuality.description')}</CardDescription>
+          </div>
+          <Button
+            size='sm'
+            disabled={savingSection === 'networkQuality'}
+            onClick={saveNetworkQualitySettings}
+          >
+            {savingSection === 'networkQuality' ? (
+              <Loader2 className='size-4 animate-spin mr-1' />
+            ) : (
+              <Save className='size-3.5 mr-1' />
+            )}
+            {t('save')}
+          </Button>
+        </CardHeader>
+        <CardContent className='space-y-3'>
+          <ToggleRow
+            label={t('networkQuality.enabled')}
+            description={t('networkQuality.enabledDesc')}
+            checked={fields.network_quality_enabled}
+            onChange={(value) => updateField('network_quality_enabled', value)}
+          />
+          <p className='text-xs text-muted-foreground'>
+            {t('networkQuality.hint')}
+          </p>
+        </CardContent>
+      </Card>
 
       <Card className='border-dashed shadow-none'>
         <CardHeader className='flex flex-row items-center justify-between gap-4'>

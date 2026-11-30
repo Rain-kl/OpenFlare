@@ -7,8 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
-	pkgnetintel "github.com/Rain-kl/Wavelet/pkg/netintel"
 	"io"
 	"net/http"
 	"net/url"
@@ -18,8 +16,10 @@ import (
 	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
+	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
+	pkgnetintel "github.com/Rain-kl/Wavelet/pkg/netintel"
 )
 
 func resolveUpstreamEdges(ctx context.Context, asn uint32, sampledPrefix string) (map[edgePair]int, int, string) {
@@ -59,7 +59,7 @@ func resolveUpstreamEdges(ctx context.Context, asn uint32, sampledPrefix string)
 		}
 	}
 
-	if db.DB(ctx) != nil {
+	if repository.IsNetworkQualityEnabled(ctx) && db.DB(ctx) != nil {
 		if obsEdges := collectObservedDirectUpstreams(ctx, asn); len(obsEdges) > 0 {
 			for peer, hits := range obsEdges {
 				edges[edgePair{from: asn, to: peer}] += hits
@@ -324,7 +324,7 @@ func collectObservedDirectUpstreams(ctx context.Context, originASN uint32) map[u
 
 func loadObservedEdgeLookup(ctx context.Context) map[edgePair]observedEdgeStats {
 	lookup := make(map[edgePair]observedEdgeStats)
-	if db.DB(ctx) == nil {
+	if !repository.IsNetworkQualityEnabled(ctx) || db.DB(ctx) == nil {
 		return lookup
 	}
 	rows, err := repository.ListOpenFlareASTopologyEdges(ctx, upstreamObservedEdgeLimit)

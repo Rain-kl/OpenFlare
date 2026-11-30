@@ -7,6 +7,7 @@ export type OpenFlareOpsFields = {
   agent_update_repo: string;
   geoip_provider: string;
   server_address: string;
+  network_quality_enabled: boolean;
   uptime_kuma_enabled: boolean;
   uptime_kuma_url: string;
   uptime_kuma_username: string;
@@ -29,6 +30,7 @@ export const defaultOpenFlareOpsFields: OpenFlareOpsFields = {
   agent_update_repo: 'Rain-kl/OpenFlare',
   geoip_provider: 'ipinfo',
   server_address: '',
+  network_quality_enabled: false,
   uptime_kuma_enabled: false,
   uptime_kuma_url: '',
   uptime_kuma_username: '',
@@ -73,6 +75,10 @@ export function mapOptionsToOpsFields(
     agent_update_repo: optionMap.agent_update_repo ?? 'Rain-kl/OpenFlare',
     geoip_provider: optionMap.geoip_provider ?? 'ipinfo',
     server_address: optionMap.server_address || serverAddress,
+    network_quality_enabled: toBoolean(
+      optionMap.network_quality_enabled,
+      false,
+    ),
     uptime_kuma_enabled: toBoolean(optionMap.uptime_kuma_enabled, false),
     uptime_kuma_url: optionMap.uptime_kuma_url ?? '',
     uptime_kuma_username: optionMap.uptime_kuma_username ?? '',
@@ -236,6 +242,17 @@ export function pagesOptionEntries(
     {
       key: 'pages_max_history_count',
       value: String(Number.parseInt(fields.pages_max_history_count, 10)),
+    },
+  ];
+}
+
+export function networkQualityOptionEntries(
+  fields: OpenFlareOpsFields,
+): OptionItem[] {
+  return [
+    {
+      key: 'network_quality_enabled',
+      value: String(fields.network_quality_enabled),
     },
   ];
 }

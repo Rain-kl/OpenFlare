@@ -1,17 +1,28 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   Calculator,
   Crosshair,
   Database,
   Gauge,
   RefreshCw,
+  Settings,
 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
+import {
+  EmptyStateWithBorder,
+  ErrorDisplay,
+  LoadingStateWithBorder,
+  PageContainer,
+  PageHeader,
+} from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { usePublicConfig } from '@/hooks/use-public-config';
 import { cn } from '@/lib/utils';
 
 import { DatasetsTab } from './components/datasets-tab';
@@ -23,33 +34,78 @@ type QualityTabValue = 'matrix' | 'predictor' | 'targets' | 'datasets';
 
 export function NetworkToolsQualityPageClient() {
   const t = useTranslations('networkTools');
+  const queryClient = useQueryClient();
+  const { config, loading, error } = usePublicConfig();
 
   const [tab, setTab] = useState<QualityTabValue>('matrix');
   const [refreshNonce, setRefreshNonce] = useState(0);
 
-  return (
-    <div className='w-full py-6 px-1 space-y-6'>
-      <div className='flex flex-wrap items-center justify-between gap-4'>
-        <div className='flex items-center gap-2'>
-          <Gauge className='size-5 text-primary' />
-          <h1 className='text-2xl font-semibold tracking-tight'>
-            {t('quality.title')}
-          </h1>
-        </div>
-        <Button
-          type='button'
-          variant='outline'
-          size='sm'
-          onClick={() => setRefreshNonce((n) => n + 1)}
-        >
-          <RefreshCw className='mr-1.5 size-3.5' />
-          {t('common.refresh')}
-        </Button>
-      </div>
+  if (loading) {
+    return (
+      <PageContainer>
+        <PageHeader icon={Gauge} title={t('quality.title')} />
+        <LoadingStateWithBorder
+          icon={Gauge}
+          description={t('common.loading')}
+        />
+      </PageContainer>
+    );
+  }
 
-      <p className='text-sm text-muted-foreground'>
-        {t('quality.description')}
-      </p>
+  if (error && !config) {
+    return (
+      <PageContainer>
+        <PageHeader icon={Gauge} title={t('quality.title')} />
+        <ErrorDisplay
+          error={error}
+          onRetry={() =>
+            void queryClient.invalidateQueries({ queryKey: ['public-config'] })
+          }
+        />
+      </PageContainer>
+    );
+  }
+
+  const isQualityEnabled = config?.network_quality_enabled === 'true';
+  if (!isQualityEnabled) {
+    return (
+      <PageContainer>
+        <PageHeader icon={Gauge} title={t('quality.title')} />
+        <EmptyStateWithBorder
+          icon={Gauge}
+          title={t('quality.disabled.title')}
+          description={t('quality.disabled.description')}
+          action={
+            <Button asChild variant='outline' size='sm'>
+              <Link href='/admin/settings?tab=openflare-ops'>
+                <Settings className='mr-1.5 size-3.5' />
+                {t('quality.disabled.goSettings')}
+              </Link>
+            </Button>
+          }
+        />
+      </PageContainer>
+    );
+  }
+
+  return (
+    <PageContainer>
+      <PageHeader
+        icon={Gauge}
+        title={t('quality.title')}
+        description={t('quality.description')}
+        actions={
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            onClick={() => setRefreshNonce((n) => n + 1)}
+          >
+            <RefreshCw className='mr-1.5 size-3.5' />
+            {t('common.refresh')}
+          </Button>
+        }
+      />
 
       <Tabs
         value={tab}
@@ -117,6 +173,6 @@ export function NetworkToolsQualityPageClient() {
           <DatasetsTab refreshNonce={refreshNonce} />
         </TabsContent>
       </Tabs>
-    </div>
+    </PageContainer>
   );
 }

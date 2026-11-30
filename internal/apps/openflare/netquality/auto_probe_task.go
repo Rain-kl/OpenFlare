@@ -169,6 +169,9 @@ func RunAutoProbe(ctx context.Context) (*AutoProbeSummary, error) {
 	if !repository.Available(ctx) {
 		return nil, fmt.Errorf("database not initialized")
 	}
+	if !repository.IsNetworkQualityEnabled(ctx) {
+		return &AutoProbeSummary{Enabled: false}, nil
+	}
 	cfg, cfgErr := repository.GetSystemConfigByKey(ctx, model.ConfigKeyNetIntelAutoProbeEnabled)
 	if cfgErr == nil && strings.EqualFold(strings.TrimSpace(cfg.Value), "false") {
 		return &AutoProbeSummary{Enabled: false}, nil
@@ -488,7 +491,7 @@ func buildAutoProbeDispatch(probeID string, target *model.OpenFlareProbeTarget) 
 		intervalMs := autoProbePingIntervalMs
 		return protocol.NetProbeTaskDispatch{
 			ProbeID: probeID,
-			Kind:    "ping_batch",
+			Kind:    probeKindPingBatch,
 			Ping: &protocol.PingBatchRequest{
 				Protocol:   proto,
 				Target:     target.IP,
@@ -506,7 +509,7 @@ func buildAutoProbeDispatch(probeID string, target *model.OpenFlareProbeTarget) 
 	}
 	return protocol.NetProbeTaskDispatch{
 		ProbeID: probeID,
-		Kind:    "traceroute",
+		Kind:    probeKindTraceroute,
 		Traceroute: &protocol.TracerouteRequest{
 			Target:       target.IP,
 			Protocol:     traceProto,

@@ -84,6 +84,14 @@ func (h *RollupHandler) Execute(ctx context.Context, _ []byte) (*task.TaskResult
 		return nil, err
 	}
 	detailBytes, _ := json.Marshal(summary)
+	if summary.Skipped {
+		msg := "Network quality analysis is disabled; skipped quality matrix rollup"
+		task.AppendLog(ctx, "%s", msg)
+		return &task.TaskResult{
+			Message: msg,
+			Detail:  string(detailBytes),
+		}, nil
+	}
 	msg := fmt.Sprintf(
 		"Network quality rollup finished: samples=%d measured_rows=%d pruned=%d (%dms)",
 		summary.SamplesRead,
@@ -100,6 +108,7 @@ func (h *RollupHandler) Execute(ctx context.Context, _ []byte) (*task.TaskResult
 
 // RollupSummary reports counts from one matrix rollup cycle.
 type RollupSummary struct {
+	Skipped       bool  `json:"skipped,omitempty"`
 	SamplesRead   int   `json:"samples_read"`
 	MeasuredRows  int   `json:"measured_rows"`
 	PredictedRows int   `json:"predicted_rows"`

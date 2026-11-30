@@ -7,15 +7,23 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"net"
 	"strings"
 	"time"
 
+	ofgeoip "github.com/Rain-kl/Wavelet/internal/apps/openflare/geoip"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/Wavelet/pkg/geoip/iputil"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
 	pkgnetintel "github.com/Rain-kl/Wavelet/pkg/netintel"
+)
+
+const (
+	probeKindTraceroute = "traceroute"
+	probeKindPingBatch  = "ping_batch"
 )
 
 // EnrichedTracerouteHop represents a traceroute hop enriched with geolocation, ASN, and bgp.tools tags.
@@ -43,18 +51,29 @@ func IngestProbeResult(ctx context.Context, nodeID string, payload protocol.NetP
 		return
 	}
 
-	switch payload.Kind {
-	case "traceroute":
-		if payload.Traceroute != nil {
-			ingestTracerouteResult(ctx, trimmedNode, payload.ProbeID, payload.Traceroute)
-		} else {
-			consumeAutoProbeMeta(strings.TrimSpace(payload.ProbeID))
+	qualityEnabled := repository.IsNetworkQualityEnabled(ctx)
+	cleanProbeID := strings.TrimSpace(payload.ProbeID)
+	if !qualityEnabled {
+		consumeAutoProbeMeta(cleanProbeID)
+		if payload.Kind == probeKindTraceroute && payload.Traceroute != nil &&
+			!strings.HasPrefix(cleanProbeID, autoProbeIDPrefix) {
+			ingestTracerouteResult(ctx, trimmedNode, cleanProbeID, payload.Traceroute, false)
 		}
-	case "ping_batch":
-		if payload.Ping != nil {
-			ingestPingBatchResult(ctx, trimmedNode, payload.ProbeID, payload.Ping)
+		return
+	}
+
+	switch payload.Kind {
+	case probeKindTraceroute:
+		if payload.Traceroute != nil {
+			ingestTracerouteResult(ctx, trimmedNode, cleanProbeID, payload.Traceroute, true)
 		} else {
-			consumeAutoProbeMeta(strings.TrimSpace(payload.ProbeID))
+			consumeAutoProbeMeta(cleanProbeID)
+		}
+	case probeKindPingBatch:
+		if payload.Ping != nil {
+			ingestPingBatchResult(ctx, trimmedNode, cleanProbeID, payload.Ping)
+		} else {
+			consumeAutoProbeMeta(cleanProbeID)
 		}
 	}
 }
@@ -107,13 +126,20 @@ func extractTracerouteASPathAndEdges(hops []EnrichedTracerouteHop, seenAt time.T
 	return asPath, edges
 }
 
-func ingestTracerouteResult(ctx context.Context, nodeID, probeID string, tr *protocol.TracerouteResult) {
+func ingestTracerouteResult(ctx context.Context, nodeID, probeID string, tr *protocol.TracerouteResult, qualityEnabled bool) {
 	cleanProbeID := strings.TrimSpace(probeID)
-	meta, _ := consumeAutoProbeMeta(cleanProbeID)
+	var meta autoProbeTargetMeta
+	if qualityEnabled {
+		meta, _ = consumeAutoProbeMeta(cleanProbeID)
+	}
 
 	enrichedHops := EnrichTracerouteHops(tr.Hops)
 	seenAt := time.Now().UTC()
-	asPath, edges := extractTracerouteASPathAndEdges(enrichedHops, seenAt)
+	var asPath []uint32
+	var edges []repository.ObservedASEdge
+	if qualityEnabled {
+		asPath, edges = extractTracerouteASPathAndEdges(enrichedHops, seenAt)
+	}
 
 	lookupIP := strings.TrimSpace(tr.ResolvedIP)
 	if lookupIP == "" {
@@ -121,22 +147,28 @@ func ingestTracerouteResult(ctx context.Context, nodeID, probeID string, tr *pro
 	}
 	ipFamily := pkgnetintel.DetectIPFamily(lookupIP)
 	var geoRes *pkgnetintel.IPLookupResult
-	if lookupIP != "" {
+	if qualityEnabled && lookupIP != "" {
 		geoRes = netintel.LookupIP(lookupIP)
 	}
 	targetMeta := extractTracerouteTargetGeo(geoRes)
-	effectiveAnycast := resolveEffectiveAnycastStatus(ctx, lookupIP, targetMeta.anycastStatus, meta.anycastStatus)
+	if targetMeta.country == "" {
+		targetMeta.country = lookupCountryFromGeoIP(lookupIP)
+	}
 
-	if len(edges) > 0 && effectiveAnycast != pkgnetintel.AnycastStatusConfirmed {
-		if err := repository.UpsertOpenFlareASTopologyEdges(ctx, edges); err != nil {
-			logger.WarnF(ctx, "[NetQuality] upsert AS topology edges failed (node=%s): %v", nodeID, err)
+	var effectiveAnycast string
+	if qualityEnabled {
+		effectiveAnycast = resolveEffectiveAnycastStatus(ctx, lookupIP, targetMeta.anycastStatus, meta.anycastStatus)
+		if len(edges) > 0 && effectiveAnycast != pkgnetintel.AnycastStatusConfirmed {
+			if err := repository.UpsertOpenFlareASTopologyEdges(ctx, edges); err != nil {
+				logger.WarnF(ctx, "[NetQuality] upsert AS topology edges failed (node=%s): %v", nodeID, err)
+			}
 		}
 	}
 
-	persistTracerouteRecordAndOutcome(ctx, nodeID, cleanProbeID, meta, tr, lookupIP, ipFamily, targetMeta, enrichedHops, asPath, seenAt)
+	persistTracerouteRecordAndOutcome(ctx, nodeID, cleanProbeID, meta, tr, lookupIP, ipFamily, targetMeta, enrichedHops, asPath, seenAt, qualityEnabled)
 
 	trSuccess := tr.Reached && tr.TotalRTTMs > 0
-	if targetMeta.asn > 0 && trSuccess && effectiveAnycast != pkgnetintel.AnycastStatusConfirmed {
+	if qualityEnabled && targetMeta.asn > 0 && trSuccess && effectiveAnycast != pkgnetintel.AnycastStatusConfirmed {
 		persistTracerouteQualitySample(ctx, nodeID, tr, lookupIP, ipFamily, targetMeta, seenAt)
 	}
 }
@@ -180,6 +212,7 @@ func persistTracerouteRecordAndOutcome(
 	enrichedHops []EnrichedTracerouteHop,
 	asPath []uint32,
 	seenAt time.Time,
+	qualityEnabled bool,
 ) {
 	triggerType := model.TracerouteTriggerManual
 	if strings.HasPrefix(cleanProbeID, autoProbeIDPrefix) {
@@ -206,6 +239,9 @@ func persistTracerouteRecordAndOutcome(
 	}
 	if err := repository.CreateOpenFlareTracerouteRecord(ctx, record); err != nil {
 		logger.WarnF(ctx, "[NetQuality] persist traceroute record failed (node=%s): %v", nodeID, err)
+	}
+	if !qualityEnabled {
+		return
 	}
 
 	trSuccess := tr.Reached && tr.TotalRTTMs > 0
@@ -367,8 +403,23 @@ func EnrichTracerouteHops(hops []protocol.TracerouteHop) []EnrichedTracerouteHop
 				enriched.ASNName = res.ASNName
 				enriched.ASNTags = res.ASNTags
 			}
+			if enriched.CountryISO == "" {
+				enriched.CountryISO = lookupCountryFromGeoIP(ip)
+			}
 		}
 		out[i] = enriched
 	}
 	return out
+}
+
+func lookupCountryFromGeoIP(rawIP string) string {
+	parsed := net.ParseIP(strings.TrimSpace(rawIP))
+	if parsed == nil || !iputil.IsPublic(parsed) {
+		return ""
+	}
+	info, err := ofgeoip.GeoInfoFromIP(parsed)
+	if err != nil || info == nil {
+		return ""
+	}
+	return strings.ToUpper(strings.TrimSpace(info.ISOCode))
 }

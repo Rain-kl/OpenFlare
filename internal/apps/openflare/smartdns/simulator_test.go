@@ -242,3 +242,56 @@ func TestInstanceRemoteUpdateBatchAndHeartbeatReceipts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, model.DNSUpdateSucceeded, instance.UpdateStatus, "a terminal receipt is immutable")
 }
+
+func TestUniformFallbackQualityRanksByLoadAndGeoOnly(t *testing.T) {
+	cleanup := setupSmartDNSTestDB(t)
+	defer cleanup()
+	qualityapi.RegisterDefault(qualityapi.FallbackProvider{})
+
+	ctx := context.Background()
+	now := time.Now().UTC()
+	hkLat, hkLon := 22.3193, 114.1694
+	usLat, usLon := 37.7749, -122.4194
+	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+		NodeID: "hk-near", Name: "HK Near", IP: "203.0.113.10", Status: "online", NodeType: "edge_node",
+		LastSeenAt: &now, CapacityWeight: 120, GeoLatitude: &hkLat, GeoLongitude: &hkLon,
+	}))
+	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+		NodeID: "edge-fast", Name: "US Fast RTT Loaded", IP: "198.51.100.20", Status: "online", NodeType: "edge_node",
+		LastSeenAt: &now, CapacityWeight: 80, GeoLatitude: &usLat, GeoLongitude: &usLon, OpenrestyConnections: 250,
+	}))
+	require.NoError(t, db.DB(ctx).Create(&model.OpenFlareMetricSnapshot{
+		NodeID: "edge-fast", CPUUsagePercent: 88, CapturedAt: now,
+	}).Error)
+
+	_, err := CreatePolicy(ctx, PolicyInput{
+		Name:             "Smart Default Fallback",
+		StrategyType:     model.DNSPolicyStrategySmart,
+		ScopeType:        model.DNSPolicyScopeAll,
+		FallbackStrategy: model.DNSPolicyFallbackLoadBalance,
+		TTL:              60,
+		MaxAnswers:       1,
+		IsDefault:        boolPtr(true),
+		Config:           defaultPolicyConfig(model.DNSPolicyStrategySmart),
+	})
+	require.NoError(t, err)
+
+	bundle, err := DefaultSnapshotManager().Build(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, bundle.Envelope.Quality)
+	assert.Empty(t, bundle.Envelope.Quality.Entries)
+	assert.Empty(t, bundle.Envelope.Quality.NodeDefaults)
+
+	sim, err := SimulateResolution(ctx, SimulateInput{
+		Domain:   "web.example.com",
+		QType:    "A",
+		ClientIP: "113.108.10.5",
+	})
+	require.NoError(t, err)
+	require.Len(t, sim.Selection.Answers, 1)
+	assert.Equal(t, "hk-near", sim.Selection.Answers[0].NodeID)
+	for _, cand := range sim.Selection.Candidates {
+		assert.InDelta(t, 0.4, cand.LatencyScore, 1e-6)
+		assert.InDelta(t, qualityapi.DefaultUnknownRTTMs, cand.EffectiveRTTMs, 1e-6)
+	}
+}

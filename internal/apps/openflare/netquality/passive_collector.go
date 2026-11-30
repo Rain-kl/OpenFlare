@@ -128,6 +128,24 @@ func ResetCollectorForTest() {
 	defaultCollector.flushInFlight.Store(false)
 	defaultCollector.lastWarnUnix.Store(0)
 	resetAutoProbeTracking()
+	predictionCache.InvalidateAll()
+	clearLiveQualityProviders()
+}
+
+// ReleaseMemory drops all in-memory passive buckets, cached node ASNs, prediction cache entries,
+// auto-probe tracking state, and cached live predictor snapshots.
+func ReleaseMemory() {
+	defaultCollector.flushWG.Wait()
+	defaultCollector.mu.Lock()
+	defaultCollector.buckets = make(map[passiveBucketKey]*passiveBucket)
+	defaultCollector.mu.Unlock()
+	defaultCollector.nodeASNsMu.Lock()
+	defaultCollector.nodeASNs = make(map[string]uint32)
+	defaultCollector.nodeASNAt = time.Time{}
+	defaultCollector.nodeASNsMu.Unlock()
+	resetAutoProbeTracking()
+	predictionCache.InvalidateAll()
+	clearLiveQualityProviders()
 }
 
 // GetPassiveCollectorStats returns current buffered bucket count and drop/eviction counters.
@@ -175,6 +193,10 @@ func RecordPassiveSampleInput(ctx context.Context, input PassiveSampleInput) {
 			logger.ErrorF(ctx, "[NetQuality] RecordPassiveSampleInput panic recovered: %v", r)
 		}
 	}()
+
+	if !repository.IsNetworkQualityEnabled(ctx) {
+		return
+	}
 
 	key, effectiveMinUs, ok := normalizePassiveBucketKey(input)
 	if !ok {
@@ -403,6 +425,14 @@ func StartPassiveCollector(ctx context.Context) {
 // FlushNow drains all active 1-minute passive buckets and persists aggregated samples to logstore.
 func FlushNow(ctx context.Context) error {
 	if !repository.Available(ctx) {
+		return nil
+	}
+	if !repository.IsNetworkQualityEnabled(ctx) {
+		defaultCollector.mu.Lock()
+		if len(defaultCollector.buckets) > 0 {
+			defaultCollector.buckets = make(map[passiveBucketKey]*passiveBucket)
+		}
+		defaultCollector.mu.Unlock()
 		return nil
 	}
 	defaultCollector.mu.Lock()

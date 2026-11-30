@@ -5,9 +5,11 @@ package option
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
+	"github.com/Rain-kl/Wavelet/internal/listener"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/glebarez/sqlite"
@@ -141,4 +143,68 @@ func TestUpdatePoWPagePersistsAsBusinessOptionWhenMissing(t *testing.T) {
 		keys[opt.Key] = opt.Value
 	}
 	assert.Equal(t, payload, keys[model.ConfigKeyPoWPage])
+}
+
+func TestUpdateNetworkQualityEnabledValidationVisibilityAndEvent(t *testing.T) {
+	cleanup := setupOptionTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+	t.Cleanup(func() {
+		_ = repository.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyNetworkQualityEnabled)
+	})
+
+	var active atomic.Bool
+	active.Store(true)
+	defer active.Store(false)
+
+	var eventCount atomic.Int32
+	var lastEnabled atomic.Bool
+	listener.OnNetworkQualityToggled(func(_ context.Context, ev listener.NetworkQualityToggled) {
+		if !active.Load() {
+			return
+		}
+		lastEnabled.Store(ev.Enabled)
+		eventCount.Add(1)
+	})
+
+	err := updateOption(ctx, model.OpenFlareOption{
+		Key:   model.ConfigKeyNetworkQualityEnabled,
+		Value: "invalid",
+	})
+	require.Error(t, err)
+	assert.Zero(t, eventCount.Load())
+
+	err = updateOption(ctx, model.OpenFlareOption{
+		Key:   model.ConfigKeyNetworkQualityEnabled,
+		Value: "true",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), eventCount.Load())
+	assert.True(t, lastEnabled.Load())
+	assert.True(t, repository.IsNetworkQualityEnabled(ctx))
+
+	stored, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyNetworkQualityEnabled)
+	require.NoError(t, err)
+	assert.Equal(t, "business", stored.Type)
+	assert.Equal(t, model.ConfigVisibilityVisible, stored.Visibility)
+
+	visible, err := repository.ListVisibleSystemConfigs(ctx)
+	require.NoError(t, err)
+	foundVisible := false
+	for _, cfg := range visible {
+		if cfg.Key == model.ConfigKeyNetworkQualityEnabled && cfg.Value == "true" {
+			foundVisible = true
+			break
+		}
+	}
+	assert.True(t, foundVisible, "network_quality_enabled should appear in visible system configs")
+
+	err = updateOption(ctx, model.OpenFlareOption{
+		Key:   model.ConfigKeyNetworkQualityEnabled,
+		Value: "false",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), eventCount.Load())
+	assert.False(t, lastEnabled.Load())
+	assert.False(t, repository.IsNetworkQualityEnabled(ctx))
 }

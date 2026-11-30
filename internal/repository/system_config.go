@@ -239,6 +239,19 @@ func GetBoolByKey(ctx context.Context, key string) (bool, error) {
 	return value, nil
 }
 
+// IsNetworkQualityEnabled reports whether global network quality matrix and intelligence dataset processing is enabled.
+// Defaults to false when unconfigured or unavailable so control-plane memory stays minimal.
+func IsNetworkQualityEnabled(ctx context.Context) bool {
+	if !Available(ctx) {
+		return false
+	}
+	enabled, err := GetBoolByKey(ctx, model.ConfigKeyNetworkQualityEnabled)
+	if err != nil {
+		return false
+	}
+	return enabled
+}
+
 // GetMenuDisplayConfig queries and parses menu config.
 func GetMenuDisplayConfig(ctx context.Context) (map[string]bool, error) {
 	sc, err := GetSystemConfigByKey(ctx, model.ConfigKeyMenuDisplayConfig)

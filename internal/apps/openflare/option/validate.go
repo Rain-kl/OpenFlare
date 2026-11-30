@@ -54,6 +54,7 @@ func validateOptionWithState(ctx context.Context, option model.OpenFlareOption, 
 		func() error { return validateLogRetentionOption(option.Key, option.Value) },
 		func() error { return validateAgentOption(option.Key, option.Value) },
 		func() error { return validatePagesOption(option.Key, option.Value) },
+		func() error { return validateNetworkQualityOption(option.Key, option.Value) },
 	}
 	for _, check := range validators {
 		if err := check(); err != nil {
@@ -111,6 +112,13 @@ func validateLogRetentionOption(key, value string) error {
 
 func validateAgentOption(key, value string) error {
 	if key == model.ConfigKeyAgentWebsocketUpgradeEnabled {
+		return validateBooleanOption(key, strings.TrimSpace(value))
+	}
+	return nil
+}
+
+func validateNetworkQualityOption(key, value string) error {
+	if key == model.ConfigKeyNetworkQualityEnabled {
 		return validateBooleanOption(key, strings.TrimSpace(value))
 	}
 	return nil

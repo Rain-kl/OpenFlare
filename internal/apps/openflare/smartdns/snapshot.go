@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	ofgeoip "github.com/Rain-kl/Wavelet/internal/apps/openflare/geoip"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/qualityapi"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/websocket"
@@ -355,11 +356,17 @@ func resolveSnapshotNodeStatus(n model.OpenFlareNode, now time.Time) string {
 }
 
 func lookupNodeCountry(ip string) string {
-	if strings.TrimSpace(ip) == "" {
+	trimmed := strings.TrimSpace(ip)
+	if trimmed == "" {
 		return ""
 	}
-	if lookup := netintel.LookupIP(ip); lookup != nil {
+	if lookup := netintel.LookupIP(trimmed); lookup != nil && strings.TrimSpace(lookup.CountryISO) != "" {
 		return lookup.CountryISO
+	}
+	if parsed := net.ParseIP(trimmed); parsed != nil {
+		if info, err := ofgeoip.GeoInfoFromIP(parsed); err == nil && info != nil {
+			return strings.ToUpper(strings.TrimSpace(info.ISOCode))
+		}
 	}
 	return ""
 }

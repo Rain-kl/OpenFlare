@@ -88,6 +88,14 @@ func (h *SyncHandler) Execute(ctx context.Context, payload []byte) (*task.TaskRe
 	if err != nil {
 		return nil, err
 	}
+	if summary.Skipped {
+		msg := "Network quality analysis is disabled; skipped NetIntel dataset sync"
+		task.AppendLog(ctx, "%s", msg)
+		return &task.TaskResult{
+			Message: msg,
+			Detail:  string(detailBytes),
+		}, nil
+	}
 	msg := fmt.Sprintf(
 		"NetIntel sync finished: updated=%d skipped=%d errors=%d backfilled_nodes=%d (%dms)",
 		len(summary.UpdatedFiles),

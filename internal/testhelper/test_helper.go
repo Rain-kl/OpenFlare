@@ -350,6 +350,12 @@ func getSeedConfigsPart2() []model.SystemConfig {
 			Description: "ClickHouse 日志保留天数",
 		},
 		{
+			Key:         model.ConfigKeyNetworkQualityEnabled,
+			Value:       configValueFalse,
+			Type:        configTypeBusiness,
+			Description: "是否启用网络质量矩阵、情报数据集与 SmartDNS 延迟质量分析",
+		},
+		{
 			Key:         model.ConfigKeyNetIntelDataDir,
 			Value:       "data/netintel",
 			Type:        configTypeSystem,
@@ -455,6 +461,7 @@ func seedDefaultConfigs(t *testing.T, tx *gorm.DB) {
 		model.ConfigKeyMenuDisplayConfig:                {},
 		model.ConfigKeySearchEngineIndexingEnabled:      {},
 		model.ConfigKeyFileAccessWhitelist:              {},
+		model.ConfigKeyNetworkQualityEnabled:            {},
 	}
 	keys := make([]string, 0, len(publicKeys))
 	for key := range publicKeys {

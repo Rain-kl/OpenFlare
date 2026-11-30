@@ -112,3 +112,17 @@ BGP 的 IP 最长前缀匹配和 ASN 分页引用同一份前缀记录。IP 查�
 
 * **内核与权限隔离**：Linux 下 `probe-worker` 启动即设置 `PR_SET_PDEATHSIG(SIGTERM)`（父进程崩溃时内核自动清理孤儿）、`PR_SET_DUMPABLE=0`、`RLIMIT_CORE=0` 与 `nice +10` 低调度优先级，仅在执行 ICMP/Traceroute 会话时调用 `trippy_privilege` 启用 `CAP_NET_RAW`，随后完成原始套接字收发；
 * **本地发包预算守卫**：即使上游指令异常突发，`probe-worker` 仍强制执行 60 秒滑动窗口上限——全局最多 `180` 次调度 / `2,400` 个探测包，单个目标最多 `16` 次调度 / `600` 个探测包（跟踪槽位上限 `2048`），防止边缘节点被滥用为探测放大源。
+
+---
+
+## 5. 全局功能开关与内存控制 (`network_quality_enabled`)
+
+主控常驻加载 GeoIP/ASN MMDB、`bgp.tools` 路由表与可选 CAIDA 数据集以及运行质量矩阵聚合会显著增加控制面内存占用。系统通过可见业务配置 `network_quality_enabled`（默认 `"false"`）控制整套网络质量矩阵与情报数据集子系统的启停：
+
+* **启动与定时门控（默认关闭）**：`bootstrap` 在 `network_quality_enabled` 为 `false` 时跳过 `netintel.Init` 数据集加载，也不启动 `netquality` 被动采集器；`RecordPassiveSampleInput`、`FlushNow`、`RunRollup`、`RunAutoProbe` 与 `QualityProvider`（`EvaluateNode` / `EvaluateNodes` / `ExportSnapshot`）直接短路，节点访问日志和节点同步亦跳过 `netintel.LookupIP` 富化与采样入桶。
+* **运行时热切换与内存释放**：通过 `/admin/settings`（OpenFlare 设置分页，位于 `Pages 静态托管` 卡片上方）或系统配置接口更新开关时，触发 `listener.NetworkQualityToggled`：
+  * 开启时重载 `netintel` 数据集并启动被动采集协程；
+  * 关闭时调用 `netintel.Unload`（交换为空快照、通过 Redis `netintel:reloaded` `:unload` 通知其他副本同步卸载，并调用 `debug.FreeOSMemory()` 归还内存）和 `netquality.ReleaseMemory()`（清空被动桶、节点 ASN 缓存、预测器缓存及 `QualityProvider` 快照），同时通知 SmartDNS 重建快照。
+* **保留诊断能力与 403 边界**：
+  * `/api/v1/d/network-tools` 中涉及质量矩阵、探测靶点管理、数据集状态/同步及多节点 AS 路径对比的 9 个路由统一挂载 `RequireNetworkQualityEnabledMiddleware`，在关闭状态下返回 `403 Forbidden`；前端 `/network-tools/quality` 依据 `usePublicConfig()` 渲染功能已关闭提示页（不再挂载子 Tab 与发起质量接口请求）。
+  * **多点 Ping**、**路由追踪**（含手动 Traceroute 历史留存，跳过 `of_as_topology_edges` 和质量样本写入）、**ASN 情报查询**与 **DNS 诊断查询** 保持可用；当本地 `netintel` 未加载时，IP/ASN 详情、前缀分页及邻居查询按需回落到 RIPEstat 与已配置的 GeoIP 提供方，不在主控常驻内存。

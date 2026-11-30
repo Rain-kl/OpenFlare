@@ -170,7 +170,9 @@ func applyNodeRuntime(ctx context.Context, node *model.OpenFlareNode, payload pr
 	if !node.GeoManualOverride {
 		ofgeoip.ApplyNodeGeoFromIP(ctx, node, node.IP)
 	}
-	netintel.EnrichNodeASN(node)
+	if repository.IsNetworkQualityEnabled(ctx) {
+		netintel.EnrichNodeASN(node)
+	}
 }
 
 func truncateForDatabase(value string, maxVal int) string {

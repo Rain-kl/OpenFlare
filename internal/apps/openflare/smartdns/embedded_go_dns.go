@@ -561,6 +561,7 @@ func buildEmbeddedClientProfile(clientIP net.IP, qtypeName string, fromECS bool)
 		profile.GeoSource = lookup.GeoSource
 		profile.AnycastStatus = lookup.AnycastStatus
 	}
+	fillClientGeoFallback(clientIP, &profile, nil)
 	return profile
 }
 

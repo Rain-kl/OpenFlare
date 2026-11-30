@@ -104,6 +104,8 @@ func currentEndpoints() SyncEndpoints {
 
 // SyncSummary summarizes one run of NetIntel database synchronization.
 type SyncSummary struct {
+	Skipped         bool              `json:"skipped,omitempty"`
+	SkipReason      string            `json:"skip_reason,omitempty"`
 	DataDir         string            `json:"data_dir"`
 	GeoIPSource     string            `json:"geoip_source"`
 	CAIDAEnabled    bool              `json:"caida_enabled"`
@@ -157,6 +159,16 @@ func readSyncOptions(ctx context.Context) syncOptions {
 // writes manifest.json, atomically reloads the in-memory NetIntel manager, and backfills nodes missing ASN.
 func SyncDatasets(ctx context.Context, force bool) (*SyncSummary, error) {
 	started := time.Now()
+	if !repository.IsNetworkQualityEnabled(ctx) {
+		Unload(ctx)
+		return &SyncSummary{
+			Skipped:      true,
+			SkipReason:   "network_quality_disabled",
+			UpdatedFiles: []string{},
+			SkippedFiles: []string{},
+			DurationMs:   time.Since(started).Milliseconds(),
+		}, nil
+	}
 	opts := readSyncOptions(ctx)
 	ep := currentEndpoints()
 

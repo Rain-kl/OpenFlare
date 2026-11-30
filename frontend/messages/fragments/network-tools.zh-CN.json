@@ -218,6 +218,11 @@
     "quality": {
       "title": "网络质量矩阵与情报数据集",
       "description": "融合边缘节点被动 TCP 握手首包 RTT 与受控主动探测指标，构建分国家、分地区与分 IP 地址族的精确网络质量矩阵与 5 级延迟预测模型。",
+      "disabled": {
+        "title": "网络质量分析功能已关闭",
+        "description": "当前已关闭网络质量矩阵、情报数据集与 SmartDNS 延迟预测以减少主控内存占用；多点 Ping、路由追踪、ASN 情报查询与 DNS 诊断查询可继续使用。如需启用，请前往 OpenFlare 系统设置。",
+        "goSettings": "前往系统设置"
+      },
       "tabs": {
         "matrix": "质量融合矩阵",
         "predictor": "质量模拟预测",

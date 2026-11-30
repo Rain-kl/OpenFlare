@@ -12,11 +12,14 @@ import (
 	admin_push "github.com/Rain-kl/Wavelet/internal/apps/admin/push"
 	"github.com/Rain-kl/Wavelet/internal/apps/admin/push/custom_events"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/agent"
+	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
+	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netquality"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/ping"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/smartdns"
 	"github.com/Rain-kl/Wavelet/internal/infra/task"
 	"github.com/Rain-kl/Wavelet/internal/listener"
 	"github.com/Rain-kl/Wavelet/internal/platform/lifecycle"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 )
 
 // Options selects role-specific runtime bootstrap steps for the current process.
@@ -60,6 +63,18 @@ func RegisterSecurityDomainEvents() {
 		})
 		listener.OnNodeDeleted(func(ctx context.Context, event listener.NodeDeleted) {
 			ping.DetachDeletedNode(ctx, event.NodeID)
+		})
+		listener.OnNetworkQualityToggled(func(ctx context.Context, event listener.NetworkQualityToggled) {
+			if event.Enabled {
+				if err := netintel.Reload(ctx); err != nil {
+					logger.WarnF(ctx, "[Bootstrap] reload NetIntel on enable failed: %v", err)
+				}
+				netquality.StartPassiveCollector(ctx)
+			} else {
+				netintel.Unload(ctx)
+				netquality.ReleaseMemory()
+			}
+			smartdns.NotifySnapshotDirty(ctx)
 		})
 	})
 }
