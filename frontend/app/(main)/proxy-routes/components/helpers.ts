@@ -4,10 +4,10 @@ import type {
   ProxyRouteCustomHeader,
   ProxyRouteItem,
   ProxyRouteMutationPayload,
-  ZoneDomainItem,
 } from '@/lib/services/openflare';
-import { ZoneService } from '@/lib/services/openflare';
 import { getErrorMessage as resolveErrorMessage } from '@/lib/utils';
+
+export { listAllZoneDomains } from '@/lib/services/openflare/zone.service';
 
 export type TranslateFn = (
   key: string,
@@ -121,6 +121,9 @@ export function getUpstreamLabels(
   route: ProxyRouteItem,
   t: TranslateFn,
 ): string[] {
+  if (route.upstream_type === 'compute') {
+    return [t('computeProjectId', { id: route.compute_project_id ?? '—' })];
+  }
   if (route.upstream_type === 'pages') {
     return [
       route.pages_project_id
@@ -419,15 +422,9 @@ export function buildPayloadFromRoute(
     tunnel_target_protocol: route.tunnel_target_protocol || '',
     tunnel_options_json: route.tunnel_options_json || '{}',
     pages_project_id: route.pages_project_id ?? null,
+    compute_project_id: route.compute_project_id ?? null,
     ...overrides,
   };
 }
 
 /** Load all Zone domains across registered Zones for route binding selectors. */
-export async function listAllZoneDomains(): Promise<ZoneDomainItem[]> {
-  const zones = await ZoneService.list();
-  const overviews = await Promise.all(
-    zones.map((zone) => ZoneService.getOverview(zone.id)),
-  );
-  return overviews.flatMap((overview) => overview.domains ?? []);
-}

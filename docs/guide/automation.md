@@ -102,8 +102,10 @@ openflare-compute benchmark --component ./coremark.wasm
 | --- | --- | --- |
 | 新建项目 | `POST /` | JSON `name` |
 | 查询项目 | `GET /` | 可选 `limit`、`before`，按 ID 降序 |
+| 查看项目 | `GET /{id}` | 返回现役与待发布版本 |
 | 导入部署 | `POST /{id}/deployments` | multipart 来源字段，另选 `executor_node_id` 或 `placement` |
 | 查询历史与租约 | `GET /{id}/deployments` | 可选 `limit`、`before`，按部署 ID 降序 |
+| 查看版本与副本 | `GET /{id}/deployments/{deployment_id}` | 返回产物来源及节点准备状态 |
 | 准备版本或回滚目标 | `POST /{id}/prepare` | JSON `deployment_id` 和当前 `intent_revision` |
 | 激活已就绪版本 | `POST /{id}/activate` | JSON `deployment_id` 和准备操作返回的 `intent_revision` |
 | 撤销项目部署 | `POST /{id}/revoke` | JSON `intent_revision`，同时清除候选和现役部署 |

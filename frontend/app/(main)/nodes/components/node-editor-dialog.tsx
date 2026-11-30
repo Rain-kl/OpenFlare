@@ -31,7 +31,8 @@ import { NodeTagService, nodeTagQueryKey } from '@/lib/services/openflare';
 function buildNodeSchema(t: (key: string) => string) {
   return z
     .object({
-      node_type: z.literal('edge_node'),
+      node_type: z.enum(['edge_node', 'compute_node']),
+      compute_direct_url: z.string().trim().max(512),
       name: z.string().trim().min(1, t('editor.errName')).max(255),
       ip: z.string(),
       ip_manual_override: z.boolean(),
@@ -60,6 +61,7 @@ type NodeFormValues = z.infer<ReturnType<typeof buildNodeSchema>>;
 
 const defaultForm: NodeFormValues = {
   node_type: 'edge_node',
+  compute_direct_url: '',
   name: '',
   ip: '',
   ip_manual_override: false,
@@ -78,7 +80,8 @@ function buildFormValues(node?: NodeItem | null): NodeFormValues {
   if (!node) return defaultForm;
 
   return {
-    node_type: 'edge_node',
+    node_type: node.node_type,
+    compute_direct_url: node.compute_direct_url ?? '',
     name: node.name,
     ip: node.ip,
     ip_manual_override: node.ip_manual_override,
@@ -122,6 +125,8 @@ function toPayload(
 
   return {
     node_type: form.node_type,
+    compute_direct_url:
+      form.node_type === 'compute_node' ? form.compute_direct_url : undefined,
     name: form.name.trim(),
     ip: form.ip.trim(),
     ip_manual_override: form.ip_manual_override,
@@ -158,6 +163,7 @@ export function NodeEditorDialog({
   onSubmit: (payload: NodeMutationPayload) => Promise<void>;
 }) {
   const t = useTranslations('nodes');
+  const compute = useTranslations('compute');
   const tc = useTranslations('common');
   const nodeSchema = buildNodeSchema(t);
   const form = useForm<NodeFormValues>({
@@ -188,6 +194,7 @@ export function NodeEditorDialog({
   }, [form, node, open]);
 
   const ipManualOverride = form.watch('ip_manual_override');
+  const nodeType = form.watch('node_type');
   const geoManualOverride = form.watch('geo_manual_override');
 
   const submitForm = async (values: NodeFormValues) => {
@@ -222,6 +229,36 @@ export function NodeEditorDialog({
               </p>
             ) : null}
           </div>
+
+          {!node && (
+            <div className='flex flex-col gap-2'>
+              <Label htmlFor='node-type'>{compute('nodeType')}</Label>
+              <select
+                id='node-type'
+                className='h-9 rounded-md border bg-background px-2 text-sm'
+                {...form.register('node_type')}
+              >
+                <option value='edge_node'>Edge</option>
+                <option value='compute_node'>{compute('standalone')}</option>
+              </select>
+            </div>
+          )}
+          {nodeType === 'compute_node' && (
+            <div className='flex flex-col gap-2'>
+              <Label htmlFor='compute-direct-url'>
+                {compute('directEndpoint')}
+              </Label>
+              <Input
+                id='compute-direct-url'
+                type='url'
+                placeholder='https://'
+                {...form.register('compute_direct_url')}
+              />
+              <p className='text-xs text-muted-foreground'>
+                {compute('directEndpointHint')}
+              </p>
+            </div>
+          )}
 
           <div className='space-y-2'>
             <Label htmlFor='node-ip'>{t('editor.ip')}</Label>

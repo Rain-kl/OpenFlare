@@ -366,6 +366,8 @@
     "upstreamDirect": "直连上游",
     "upstreamTunnel": "内网穿透 (Tunnel)",
     "upstreamPages": "Pages 静态站点",
+    "upstreamCompute": "边缘计算",
+    "computeProjectId": "计算应用 #{id}",
     "upstreamAddresses": "上游地址",
     "upstreamUrlsHint": "每行一个完整 URL。第一行作为主回源，多上游模式下须保持协议一致且不得包含路径或查询参数。",
     "selectTunnel": "选择内网穿透隧道",

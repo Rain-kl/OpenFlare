@@ -61,6 +61,9 @@ func TestComputeReleaseAPI(t *testing.T) {
 	admin.send(http.MethodPost, "/d/compute", "application/json", bytes.NewBufferString(`{"name":"function"}`), http.StatusOK).decode(&project)
 	require.NotZero(t, project.ID)
 	basePath := fmt.Sprintf("/d/compute/%d", project.ID)
+	var loadedProject model.ComputeProject
+	admin.send(http.MethodGet, basePath, "", nil, http.StatusOK).decode(&loadedProject)
+	require.Equal(t, project.ID, loadedProject.ID)
 
 	const component = "\x00asm\x0d\x00\x01\x00"
 	var archive bytes.Buffer
@@ -78,6 +81,9 @@ func TestComputeReleaseAPI(t *testing.T) {
 	require.Equal(t, second.ID, history[0].ID)
 	require.Equal(t, first.SourceRef, history[1].SourceRef)
 	require.Nil(t, history[0].Preparation.ReadyUntil)
+	var loadedDeployment model.ComputeDeploymentView
+	admin.send(http.MethodGet, fmt.Sprintf("%s/deployments/%d", basePath, first.ID), "", nil, http.StatusOK).decode(&loadedDeployment)
+	require.Equal(t, first.PackageSHA256, loadedDeployment.PackageSHA256)
 	var stored model.Upload
 	require.NoError(t, conn.Where("type = ?", upload.ReservedComputeDeploymentType).First(&stored).Error)
 	_, err = upload.Remove(t.Context(), stored.ID)
