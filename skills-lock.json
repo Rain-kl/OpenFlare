@@ -225,6 +225,13 @@
       "skillPath": "plugins/database-design/skills/postgresql-table-design/SKILL.md",
       "computedHash": "c2d9f4b5037b4320be0cc2489eeb287d3147477ae1f48b33f5f897e2c562ed06"
     },
+    "product-design": {
+      "source": "mblode/agent-skills",
+      "commit": "56bf97e8f6078bfada4c91c23fcf7c14b6e84a07",
+      "sourceType": "github",
+      "skillPath": "skills/product-design/SKILL.md",
+      "computedHash": "1618cf0177745d8cf9777c42e45aa6beaf685ac75feb7053729923e586a806a6"
+    },
     "prometheus-configuration": {
       "source": "wshobson/agents",
       "commit": "c96b5f6552dba32e4492307493ee613581430715",
@@ -323,13 +330,6 @@
       "skillPath": "plugins/security-scanning/skills/stride-analysis-patterns/SKILL.md",
       "computedHash": "1c5c27af1b36ddd478ba37e5429ad176aec0cac52eeb8fec8df2bb8c504772c6"
     },
-    "tailwind-design-system": {
-      "source": "wshobson/agents",
-      "commit": "c96b5f6552dba32e4492307493ee613581430715",
-      "sourceType": "github",
-      "skillPath": "plugins/frontend-mobile-development/skills/tailwind-design-system/SKILL.md",
-      "computedHash": "c807f0c9619e8c389879f55846c2e395956f1073ab6d01a93fbb30b340015ab1"
-    },
     "tdd": {
       "source": "mattpocock/skills",
       "commit": "bbadaa631c37af594e5a05c9cefacd9956136b18",
@@ -364,6 +364,20 @@
       "sourceType": "github",
       "skillPath": "plugins/javascript-typescript/skills/typescript-advanced-types/SKILL.md",
       "computedHash": "34c5b3863fde1fc85981ac583ecaf0140471b374d0b7002ac5bc0bea2cf38b24"
+    },
+    "ui-animation": {
+      "source": "mblode/agent-skills",
+      "commit": "56bf97e8f6078bfada4c91c23fcf7c14b6e84a07",
+      "sourceType": "github",
+      "skillPath": "skills/ui-animation/SKILL.md",
+      "computedHash": "53e20944288bc39a34889705508218839edc4c5cb5d685dc3521991286261f85"
+    },
+    "ui-design": {
+      "source": "mblode/agent-skills",
+      "commit": "56bf97e8f6078bfada4c91c23fcf7c14b6e84a07",
+      "sourceType": "github",
+      "skillPath": "skills/ui-design/SKILL.md",
+      "computedHash": "49eec7e10afb39169889e54d347afc4c59eaa2856d4601f5e55f5c56dc9b7803"
     },
     "wayfinder": {
       "source": "mattpocock/skills",
