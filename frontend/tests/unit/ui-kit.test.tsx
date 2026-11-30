@@ -17,6 +17,11 @@ import {
   StatusBadge,
 } from '@/components/common';
 import { CodeBlock } from '@/components/ui/code-block';
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarProvider,
+} from '@/components/ui/sidebar';
 
 const messages = {
   common: {
@@ -31,6 +36,9 @@ const messages = {
   },
   runtime: {
     ui_loadingLabel: 'Loading',
+    ui_sidebarLabel: 'Sidebar',
+    ui_mobileSidebarDescription: 'Navigation menu',
+    ui_toggleSidebar: 'Toggle sidebar',
   },
 };
 
@@ -186,5 +194,48 @@ describe('Project UI component library', () => {
 
     await user.click(screen.getByRole('button', { name: 'Copied' }));
     expect(writeText).toHaveBeenCalledWith('pnpm test');
+  });
+
+  it('keeps SidebarContent scrollable with hidden scrollbar and no ScrollArea scrollbar element', () => {
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    try {
+      const { container } = renderWithIntl(
+        <SidebarProvider>
+          <Sidebar collapsible='icon'>
+            <SidebarContent>
+              <div>Navigation items</div>
+            </SidebarContent>
+          </Sidebar>
+        </SidebarProvider>,
+      );
+
+      const content = container.querySelector('[data-slot="sidebar-content"]');
+      expect(content).not.toBeNull();
+      expect(content).toHaveClass('overflow-y-auto', 'hide-scrollbar');
+      expect(
+        container.querySelector('[data-slot="scroll-area-scrollbar"]'),
+      ).toBeNull();
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
+    }
   });
 });
