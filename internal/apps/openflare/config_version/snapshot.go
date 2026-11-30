@@ -61,6 +61,7 @@ type snapshotRoute struct {
 	TunnelTargetAddr   string                      `json:"tunnel_target_addr,omitempty"`
 	TunnelTargetProto  string                      `json:"tunnel_target_protocol,omitempty"`
 	PagesProjectID     *uint                       `json:"pages_project_id,omitempty"`
+	ComputeProjectID   *uint                       `json:"compute_project_id,omitempty"`
 	PagesDeployment    *edgeconfig.PagesDeployment `json:"pages_deployment,omitempty"`
 }
 
@@ -177,6 +178,7 @@ func buildSnapshotRoutes(ctx context.Context, routes []*model.ProxyRoute) ([]sna
 		var tunnelTargetAddr string
 		var tunnelTargetProtocol string
 		var pagesProjectID *uint
+		var computeProjectID *uint
 		var pagesDeployment *edgeconfig.PagesDeployment
 		switch upstreamType {
 		case edgeconfig.UpstreamTypeTunnel:
@@ -185,6 +187,13 @@ func buildSnapshotRoutes(ctx context.Context, routes []*model.ProxyRoute) ([]sna
 			tunnelID = route.TunnelID
 			tunnelTargetAddr = strings.TrimSpace(route.TunnelTargetAddr)
 			tunnelTargetProtocol = edgeconfig.NormalizeTunnelTargetProtocol(route.TunnelTargetProtocol)
+		case edgeconfig.UpstreamTypeCompute:
+			if route.ComputeProjectID == nil || *route.ComputeProjectID == 0 {
+				return nil, fmt.Errorf("missing compute project for route %s", route.SiteName)
+			}
+			computeProjectID = route.ComputeProjectID
+			originURL = edgeconfig.ComputeCompatibilityOrigin
+			upstreams = []string{originURL}
 		case edgeconfig.UpstreamTypePages:
 			originURL, upstreams, pagesProjectID, pagesDeployment, err = buildPagesRouteSnapshot(ctx, route)
 			if err != nil {
@@ -225,6 +234,7 @@ func buildSnapshotRoutes(ctx context.Context, routes []*model.ProxyRoute) ([]sna
 			TunnelTargetAddr:   tunnelTargetAddr,
 			TunnelTargetProto:  tunnelTargetProtocol,
 			PagesProjectID:     pagesProjectID,
+			ComputeProjectID:   computeProjectID,
 			PagesDeployment:    pagesDeployment,
 		})
 	}

@@ -4181,6 +4181,8 @@ definitions:
         items:
           type: string
         type: array
+      compute_project_id:
+        type: integer
       custom_headers:
         items:
           $ref: '#/definitions/apps_openflare_proxy_route.CustomHeaderInput'
@@ -4258,6 +4260,8 @@ definitions:
         type: array
       cache_rules:
         type: string
+      compute_project_id:
+        type: integer
       created_at:
         type: string
       custom_header_list:

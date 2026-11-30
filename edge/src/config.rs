@@ -319,6 +319,9 @@ fn validate(config: &Config) -> Result<()> {
             http::header::HeaderName::from_bytes(header.key.as_bytes())?;
             http::header::HeaderValue::from_str(&header.value)?;
         }
+        if route.is_compute() && !route.compute_project_id.is_some_and(|id| id != 0) {
+            bail!("site {} has no compute project", route.display_name());
+        }
         if let Some(deployment) = &route.pages {
             crate::pages::validate(deployment)?;
         } else if !route.is_pages() && !route.is_tunnel() {
@@ -460,6 +463,10 @@ impl Route {
 
     pub fn is_pages(&self) -> bool {
         self.upstream_type == "pages" && self.pages.is_some()
+    }
+
+    pub fn is_compute(&self) -> bool {
+        self.upstream_type == "compute"
     }
 
     pub fn is_tunnel(&self) -> bool {

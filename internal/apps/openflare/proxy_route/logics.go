@@ -58,6 +58,7 @@ type Input struct {
 	TunnelTargetProtocol string              `json:"tunnel_target_protocol"`
 	TunnelOptionsJSON    string              `json:"tunnel_options_json"`
 	PagesProjectID       *uint               `json:"pages_project_id"`
+	ComputeProjectID     *uint               `json:"compute_project_id"`
 }
 
 // View 代理规则视图。
@@ -95,6 +96,7 @@ type View struct {
 	TunnelTargetProtocol string              `json:"tunnel_target_protocol"`
 	TunnelOptionsJSON    string              `json:"tunnel_options_json"`
 	PagesProjectID       *uint               `json:"pages_project_id"`
+	ComputeProjectID     *uint               `json:"compute_project_id"`
 	CreatedAt            time.Time           `json:"created_at"`
 	UpdatedAt            time.Time           `json:"updated_at"`
 }
@@ -447,6 +449,7 @@ func proxyRouteViewWithDomains(route *model.ProxyRoute, domains []model.ZoneDoma
 		TunnelTargetProtocol: route.TunnelTargetProtocol,
 		TunnelOptionsJSON:    route.TunnelOptionsJSON,
 		PagesProjectID:       route.PagesProjectID,
+		ComputeProjectID:     route.ComputeProjectID,
 		CreatedAt:            route.CreatedAt,
 		UpdatedAt:            route.UpdatedAt,
 	}, nil

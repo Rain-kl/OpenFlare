@@ -78,6 +78,10 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	deployment := model.ComputeDeployment{ProjectID: projectCompute.ID, ExecutorNodeID: 1, UploadID: 10, Runtime: "fixture", PackageSHA256: strings.Repeat("a", 64), PackageSize: 123}
 	require.NoError(t, db.Create(&deployment).Error)
 	require.NoError(t, db.Create(&model.ComputePreparation{DeploymentID: deployment.ID, Revision: 1, ReportSequence: 1}).Error)
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300001))
+	require.True(t, db.Migrator().HasColumn(&model.ProxyRoute{}, "compute_project_id"))
+	require.NoError(t, goose.DownTo(sqlDB, directory, 202611290006))
+	require.False(t, db.Migrator().HasColumn(&model.ProxyRoute{}, "compute_project_id"))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611290005))
 	require.False(t, db.Migrator().HasTable(&model.ComputePreparation{}))
 	require.False(t, db.Migrator().HasTable(&model.ComputeDeployment{}))

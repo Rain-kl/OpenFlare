@@ -4,10 +4,14 @@ use anyhow::Result as AnyhowResult;
 use http::Uri;
 use pingora::{protocols::tls::ALPN, proxy::Session, upstreams::peer::HttpPeer, Error, Result};
 use pingora_error::ErrorType::{HTTPStatus, InternalError};
-use std::net::{IpAddr, SocketAddr};
+use std::{
+    net::{IpAddr, SocketAddr},
+    time::Duration,
+};
 use url::Url;
 
 const WEBSOCKET_PEER_GROUP_BIT: u64 = 1 << 63;
+const COMPUTE_DEPLOYMENT_HEADER: &str = "x-openflare-compute-deployment";
 
 fn is_websocket_upgrade_header(req: &pingora_http::RequestHeader) -> bool {
     req.version == http::Version::HTTP_11
@@ -44,6 +48,28 @@ impl ProxyService {
             .and_then(|config| config.route_for_host(&ctx.host))
             .ok_or_else(|| Error::explain(HTTPStatus(503), "configuration is not ready"))?;
         let websocket_upgrade = is_websocket_upgrade_header(session.req_header());
+        if route.is_compute() {
+            let (ingress, deployment) = self
+                .compute_ingress
+                .as_ref()
+                .and_then(|ingress| {
+                    route
+                        .compute_project_id
+                        .and_then(|id| ingress.deployment(id))
+                        .map(|deployment| (ingress, deployment))
+                })
+                .ok_or_else(|| {
+                    Error::explain(HTTPStatus(503), "compute deployment is unavailable")
+                })?;
+            let mut peer = HttpPeer::new_uds(&ingress.socket, false, String::new())?;
+            peer.options.alpn = ALPN::H1;
+            peer.options.connection_timeout = Some(Duration::from_millis(250));
+            peer.options.read_timeout = Some(Duration::from_secs(4));
+            peer.options.write_timeout = Some(Duration::from_secs(3));
+            peer.options.idle_timeout = Some(Duration::from_secs(5));
+            ctx.compute_deployment = Some(deployment);
+            return Ok(Box::new(peer));
+        }
         if let Some(tunnel_id) = route.tunnel_id.filter(|_| route.is_tunnel()) {
             return self
                 .select_tunnel_upstream(tunnel_id, websocket_upgrade, ctx)
@@ -169,6 +195,10 @@ impl ProxyService {
         ctx: &mut RequestLogContext,
         mut error: Box<Error>,
     ) -> Box<Error> {
+        if ctx.compute_deployment.is_some() {
+            error.set_retry(false);
+            return Error::because(HTTPStatus(503), "compute executor is unreachable", error);
+        }
         let has_fallback = ctx
             .snapshot
             .as_ref()
@@ -218,7 +248,7 @@ impl ProxyService {
                         .and_then(|value| value.to_str().ok())
                 })
                 .unwrap_or(&ctx.host)
-        } else if route.origin_host.is_empty() {
+        } else if route.origin_host.is_empty() || route.is_compute() {
             &ctx.host
         } else {
             &route.origin_host
@@ -254,6 +284,37 @@ impl ProxyService {
                     Error::because(InternalError, "invalid configured header name", error)
                 })?;
             upstream_request.insert_header(name, header.value.as_str())?;
+        }
+        if let Some(deployment) = ctx.compute_deployment {
+            for name in [
+                "x-agent-token",
+                "x-openflare-tunnel-id",
+                "x-openflare-route-id",
+                "x-openflare-relay-auth",
+                "x-openflare-package-sha256",
+            ] {
+                upstream_request.remove_header(name);
+            }
+            if route.basic_auth_enabled {
+                upstream_request.remove_header(&http::header::AUTHORIZATION);
+            }
+            if upstream_request.headers.contains_key(http::header::COOKIE) {
+                let cookies = upstream_request.headers.get_all(http::header::COOKIE);
+                let filtered = crate::policy::strip_compute_credentials(
+                    cookies.iter().filter_map(|value| value.to_str().ok()),
+                );
+                upstream_request.remove_header(&http::header::COOKIE);
+                if !filtered.is_empty() {
+                    upstream_request.insert_header(http::header::COOKIE, filtered)?;
+                }
+            }
+            upstream_request.insert_header("x-forwarded-for", ctx.remote_ip.as_str())?;
+            upstream_request.insert_header(
+                "x-forwarded-proto",
+                if ctx.https { "https" } else { "http" },
+            )?;
+            upstream_request.insert_header(COMPUTE_DEPLOYMENT_HEADER, deployment.to_string())?;
+            return Ok(());
         }
         let request_uri = &session.req_header().uri;
         let Some(path_and_query) = rewrite_upstream_uri(route, request_uri)? else {

@@ -11,22 +11,29 @@ import (
 
 // Upstream and tunnel target protocol values shared between control-plane storage and compiled snapshots.
 const (
-	UpstreamTypeDirect = "direct"
-	UpstreamTypeTunnel = "tunnel"
-	UpstreamTypePages  = "pages"
+	UpstreamTypeDirect  = "direct"
+	UpstreamTypeTunnel  = "tunnel"
+	UpstreamTypePages   = "pages"
+	UpstreamTypeCompute = "compute"
+
+	// ComputeCompatibilityOrigin lets older Edge builds apply the shared snapshot
+	// while directing a compute site to an unusable local TCP port.
+	ComputeCompatibilityOrigin = "http://127.0.0.1:0"
 
 	TunnelTargetProtocolHTTP  = "http"
 	TunnelTargetProtocolHTTPS = "https"
 	TunnelTargetProtocolTCP   = "tcp"
 )
 
-// NormalizeUpstreamType maps raw upstream_type values to direct, tunnel, or pages.
+// NormalizeUpstreamType maps raw upstream types to supported route modes.
 func NormalizeUpstreamType(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case UpstreamTypeTunnel:
 		return UpstreamTypeTunnel
 	case UpstreamTypePages:
 		return UpstreamTypePages
+	case UpstreamTypeCompute:
+		return UpstreamTypeCompute
 	default:
 		return UpstreamTypeDirect
 	}

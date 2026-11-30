@@ -40,6 +40,7 @@ pub struct RequestLogContext {
     upstream_start: usize,
     tunnel_relays: Vec<TunnelEdgeRelayEndpoint>,
     active_tunnel_relay: Option<TunnelEdgeRelayEndpoint>,
+    compute_deployment: Option<u64>,
     remote_ip: String,
     https: bool,
     request_header_bytes: usize,
@@ -67,6 +68,7 @@ impl Default for RequestLogContext {
             upstream_start: 0,
             tunnel_relays: Vec::new(),
             active_tunnel_relay: None,
+            compute_deployment: None,
             remote_ip: String::new(),
             https: false,
             request_header_bytes: 0,
@@ -138,6 +140,7 @@ pub struct ProxyService {
     access_logs: AccessLogBuffer,
     performance: LivePolicy,
     tunnel_routing: LiveTunnelRouting,
+    compute_ingress: Option<crate::control::compute::Ingress>,
 }
 
 #[async_trait]
@@ -164,6 +167,26 @@ impl ProxyHttp for ProxyService {
         error: Box<Error>,
     ) -> Box<Error> {
         self.retry_upstream(session, peer, ctx, error)
+    }
+
+    fn error_while_proxy(
+        &self,
+        peer: &HttpPeer,
+        session: &mut Session,
+        error: Box<Error>,
+        ctx: &mut Self::CTX,
+        client_reused: bool,
+    ) -> Box<Error> {
+        let mut error = error.more_context(format!("Peer: {peer}"));
+        if ctx.compute_deployment.is_some()
+            || !session.req_header().method.is_idempotent()
+            || session.as_ref().retry_buffer_truncated()
+        {
+            error.set_retry(false);
+        } else {
+            error.retry.decide_reuse(client_reused);
+        }
+        error
     }
 
     async fn request_filter(&self, session: &mut Session, ctx: &mut Self::CTX) -> Result<bool> {
@@ -225,7 +248,7 @@ impl ProxyHttp for ProxyService {
             if let Some(policy) = snapshot.config.cache.as_ref() {
                 if let Some(route) = snapshot
                     .route_for_host(&ctx.host)
-                    .filter(|route| !route.is_pages())
+                    .filter(|route| !route.is_pages() && !route.is_compute())
                 {
                     if let Some(route_cache) = route.cache.as_ref() {
                         if route.site_auth_ttl_hours == 0 && !route.basic_auth_enabled {

@@ -39,6 +39,7 @@ type ProxyRoute struct {
 	TunnelTargetProtocol string       `json:"tunnel_target_protocol" gorm:"size:16"`
 	TunnelOptionsJSON    string       `json:"tunnel_options_json" gorm:"type:text;not null;default:'{}'"`
 	PagesProjectID       *uint        `json:"pages_project_id" gorm:"index"`
+	ComputeProjectID     *uint        `json:"compute_project_id" gorm:"index"`
 	CreatedAt            time.Time    `json:"created_at" gorm:"autoCreateTime"`
 	UpdatedAt            time.Time    `json:"updated_at" gorm:"autoUpdateTime"`
 	ZoneDomains          []ZoneDomain `json:"zone_domains,omitempty" gorm:"foreignKey:ProxyRouteID"`

@@ -43,6 +43,12 @@ type resolvedRouteFields struct {
 
 func resolveProxyRouteUpstreams(ctx context.Context, upstreamType string, input Input) (string, *uint, []string, error) {
 	switch upstreamType {
+	case edgeconfig.UpstreamTypeCompute:
+		if err := validateComputeRouteInput(ctx, input.ComputeProjectID); err != nil {
+			return "", nil, nil, err
+		}
+		originURL := edgeconfig.ComputeCompatibilityOrigin
+		return originURL, nil, []string{originURL}, nil
 	case edgeconfig.UpstreamTypeTunnel, edgeconfig.UpstreamTypePages:
 		if upstreamType == edgeconfig.UpstreamTypePages {
 			if err := validatePagesRouteInput(ctx, input.PagesProjectID); err != nil {
@@ -174,6 +180,14 @@ func applyProxyRouteHTTP2(route *model.ProxyRoute, input Input) {
 }
 
 func applyProxyRouteUpstreamType(ctx context.Context, route *model.ProxyRoute, upstreamType string, input Input) error {
+	route.PagesProjectID = nil
+	route.ComputeProjectID = nil
+	if upstreamType != edgeconfig.UpstreamTypeTunnel {
+		route.TunnelID = nil
+		route.TunnelTargetAddr = ""
+		route.TunnelTargetProtocol = ""
+		route.TunnelOptionsJSON = "{}"
+	}
 	switch upstreamType {
 	case edgeconfig.UpstreamTypeTunnel:
 		tunnelID, err := normalizeTunnelID(input.TunnelID)
@@ -191,19 +205,10 @@ func applyProxyRouteUpstreamType(ctx context.Context, route *model.ProxyRoute, u
 		route.TunnelTargetAddr = strings.TrimSpace(input.TunnelTargetAddr)
 		route.TunnelTargetProtocol = edgeconfig.NormalizeTunnelTargetProtocol(input.TunnelTargetProtocol)
 		route.TunnelOptionsJSON = optionsJSON
-		route.PagesProjectID = nil
 	case edgeconfig.UpstreamTypePages:
-		route.TunnelID = nil
-		route.TunnelTargetAddr = ""
-		route.TunnelTargetProtocol = ""
-		route.TunnelOptionsJSON = "{}"
 		route.PagesProjectID = input.PagesProjectID
-	default:
-		route.TunnelID = nil
-		route.TunnelTargetAddr = ""
-		route.TunnelTargetProtocol = ""
-		route.TunnelOptionsJSON = "{}"
-		route.PagesProjectID = nil
+	case edgeconfig.UpstreamTypeCompute:
+		route.ComputeProjectID = input.ComputeProjectID
 	}
 	return nil
 }
