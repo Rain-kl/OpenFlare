@@ -1,26 +1,29 @@
 use bytes::Bytes;
 use http::{header, HeaderMap, HeaderName, Method, Request, Response, StatusCode, Uri};
-use http_body_util::{combinators::BoxBody, BodyExt, Full, LengthLimitError, Limited};
+use http_body_util::{combinators::BoxBody, BodyExt, Full};
 use hyper::{body::Incoming, client::conn::http1};
 use hyper_util::rt::TokioIo;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::OwnedSemaphorePermit;
+use tokio::time::{timeout_at, Instant};
+use tokio_util::task::AbortOnDropHandle;
+
+pub use openflare_compute_call::stream::BodyError;
+use openflare_compute_call::stream::{declared_body_too_large, Stream};
 
 pub use openflare_compute_call::{
     has_call_headers, is_probe, Verifier, CAPABILITY, DEPLOYMENT_HEADER, GRANT_HEADER, PROBE_PATH,
     PROBE_REPLY_HEADER, SERVICE_TYPE,
 };
 
-pub const MAX_BUFFERED_CALLS: usize = 8;
-pub const MAX_BUFFERED_PROBES: usize = 2;
+pub const MAX_CALLS: usize = 8;
+pub const MAX_PROBES: usize = 2;
 pub const CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
 pub const CONNECTOR_TIMEOUT: Duration = Duration::from_secs(4);
 pub const RELAY_TIMEOUT: Duration = Duration::from_secs(5);
-const INPUT_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_BODY_BYTES: usize = openflare_compute_call::MAX_BODY_BYTES;
 
-type Reply = Response<BoxBody<Bytes, hyper::Error>>;
+type Reply = Response<BoxBody<Bytes, BodyError>>;
 
 pub fn accepts(request: &Request<Incoming>) -> bool {
     request.method() != Method::CONNECT
@@ -29,22 +32,11 @@ pub fn accepts(request: &Request<Incoming>) -> bool {
         && !connection_names(request.headers()).any(|name| name.eq_ignore_ascii_case("upgrade"))
 }
 
-pub async fn read_request(request: Request<Incoming>) -> Result<Request<Full<Bytes>>, StatusCode> {
+pub fn prepare_request(request: Request<Incoming>) -> Result<Request<Incoming>, StatusCode> {
+    if declared_body_too_large(request.headers(), MAX_BODY_BYTES) {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
     let (mut parts, body) = request.into_parts();
-    let bytes =
-        match tokio::time::timeout(INPUT_TIMEOUT, Limited::new(body, MAX_BODY_BYTES).collect())
-            .await
-        {
-            Ok(Ok(body)) => body.to_bytes(),
-            Ok(Err(error)) if error.is::<LengthLimitError>() => {
-                return Err(StatusCode::PAYLOAD_TOO_LARGE)
-            }
-            Ok(Err(error)) => {
-                tracing::debug!(%error, "invalid compute request body");
-                return Err(StatusCode::BAD_REQUEST);
-            }
-            Err(_) => return Err(StatusCode::REQUEST_TIMEOUT),
-        };
     parts.uri = Uri::builder()
         .path_and_query(
             parts
@@ -57,7 +49,6 @@ pub async fn read_request(request: Request<Incoming>) -> Result<Request<Full<Byt
         .map_err(|_| StatusCode::BAD_REQUEST)?;
     parts.version = http::Version::HTTP_11;
     parts.headers = end_to_end_headers(&parts.headers);
-    parts.headers.remove(header::CONTENT_LENGTH);
     parts.headers.remove(header::EXPECT);
     parts
         .headers
@@ -65,20 +56,22 @@ pub async fn read_request(request: Request<Incoming>) -> Result<Request<Full<Byt
     parts
         .headers
         .insert(header::CONNECTION, http::HeaderValue::from_static("close"));
-    Ok(Request::from_parts(parts, Full::new(bytes)))
+    Ok(Request::from_parts(parts, body))
 }
 
 /// Once called, the request may have reached the executor. Callers must not retry.
-pub async fn forward_once<S>(
+pub async fn forward_once<S, G>(
     stream: S,
-    request: Request<Full<Bytes>>,
-    deadline: Duration,
-    permit: OwnedSemaphorePermit,
+    request: Request<Incoming>,
+    budget: Duration,
+    guard: G,
 ) -> Reply
 where
-    S: AsyncRead + AsyncWrite + Unpin,
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    G: Send + Sync + Unpin + 'static,
 {
-    match tokio::time::timeout(deadline, exchange(stream, request, permit)).await {
+    let deadline = Instant::now() + budget;
+    match timeout_at(deadline, exchange(stream, request, deadline, guard)).await {
         Ok(Ok(reply)) => reply,
         Ok(Err(error)) => {
             tracing::debug!(%error, "compute forwarding failed");
@@ -88,60 +81,39 @@ where
     }
 }
 
-async fn exchange<S>(
+async fn exchange<S, G>(
     stream: S,
-    request: Request<Full<Bytes>>,
-    permit: OwnedSemaphorePermit,
+    request: Request<Incoming>,
+    deadline: Instant,
+    guard: G,
 ) -> anyhow::Result<Reply>
 where
-    S: AsyncRead + AsyncWrite + Unpin,
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    G: Send + Sync + Unpin + 'static,
 {
     let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
-    let response = async {
-        let (mut parts, body) = sender.send_request(request).await?.into_parts();
-        anyhow::ensure!(
-            !parts.status.is_informational(),
-            "invalid compute response status"
-        );
-        parts.headers = end_to_end_headers(&parts.headers);
-        for name in [
-            DEPLOYMENT_HEADER,
-            GRANT_HEADER,
-            crate::protocol::HEADER_OPENFLARE_TUNNEL_ID,
-            crate::protocol::HEADER_OPENFLARE_RELAY_AUTH,
-        ] {
-            parts.headers.remove(name);
+    let connection = AbortOnDropHandle::new(tokio::spawn(async move {
+        if let Err(error) = connection.await {
+            tracing::debug!(%error, "compute connection closed with an error");
         }
-        let bytes = Limited::new(body, MAX_BODY_BYTES)
-            .collect()
-            .await
-            .map_err(|error| anyhow::anyhow!(error))?
-            .to_bytes();
-        let bytes = Bytes::from_owner(BufferedReply {
-            bytes,
-            _permit: permit,
-        });
-        Ok(Response::from_parts(parts, full_body(bytes)))
-    };
-    tokio::pin!(response);
-    tokio::select! {
-        result = &mut response => result,
-        result = connection => {
-            result?;
-            response.await
-        }
+    }));
+    let request = request.map(|body| Stream::new(body, MAX_BODY_BYTES, deadline, ()));
+    let (mut parts, body) = sender.send_request(request).await?.into_parts();
+    anyhow::ensure!(
+        !parts.status.is_informational(),
+        "invalid compute response status"
+    );
+    parts.headers = end_to_end_headers(&parts.headers);
+    for name in [
+        DEPLOYMENT_HEADER,
+        GRANT_HEADER,
+        crate::protocol::HEADER_OPENFLARE_TUNNEL_ID,
+        crate::protocol::HEADER_OPENFLARE_RELAY_AUTH,
+    ] {
+        parts.headers.remove(name);
     }
-}
-
-struct BufferedReply {
-    bytes: Bytes,
-    _permit: OwnedSemaphorePermit,
-}
-
-impl AsRef<[u8]> for BufferedReply {
-    fn as_ref(&self) -> &[u8] {
-        &self.bytes
-    }
+    let body = Stream::new(body, MAX_BODY_BYTES, deadline, (guard, connection));
+    Ok(Response::from_parts(parts, body.boxed()))
 }
 
 fn end_to_end_headers(headers: &HeaderMap) -> HeaderMap {
@@ -186,6 +158,6 @@ pub fn reject(status: StatusCode) -> Reply {
         .expect("valid static response")
 }
 
-fn full_body(body: Bytes) -> BoxBody<Bytes, hyper::Error> {
+fn full_body(body: Bytes) -> BoxBody<Bytes, BodyError> {
     Full::new(body).map_err(|never| match never {}).boxed()
 }

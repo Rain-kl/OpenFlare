@@ -87,7 +87,7 @@ Linux cgroup v2 下，本地执行器从控制 socket 提供容量样本。公�
 
 控制面在创建 Tunnel 时以 `compute_node_id` 绑定内网节点。Relay 沿用现有 Gateway，通过管理协议接收 `compute_ingress` 服务与验证公钥。Connector 接收同一公钥，并由 `--compute-invoke-socket` 指定同机目标。执行器使用 `--tunnel-id` 和 `--tunnel-call-key` 绑定调用 socket。Edge 通过心跳接收当前上线版本及短期调用授权，热路径直接访问已获准 Relay。 [接入步骤](../guide/automation.md#将内网计算节点接入公网-edge)
 
-三处校验同一份 Ed25519 授权，覆盖隧道 ID、固定部署 ID、入口节点 ID 和 Unix 秒级过期时间。校验时剩余有效期至多 120 秒。一个计算隧道绑定一个执行目标，Connector 直接访问该 Unix socket。验证通过的请求沿 Noise Attachment 传输。Relay 和 Connector 各自最多并发缓冲 8 次调用，按实际字节将请求和结果限制为 1 MiB，读取请求体的期限为 2 秒。连接目标失败时可以在发送前选择其他已授权连接，开始 HTTP 转发后连接断开、超时或普通 `5xx` 均结束本次调用。
+三处校验同一份 Ed25519 授权，覆盖隧道 ID、固定部署 ID、入口节点 ID 和 Unix 秒级过期时间。校验时剩余有效期至多 120 秒。一个计算隧道绑定一个执行目标，Connector 直接访问该 Unix socket。验证通过的请求沿 Noise Attachment 传输。Relay 和 Connector 各自最多并发转发 8 次调用，按实际传输字节将请求体和响应体各限为 1 MiB。Relay 和 Connector 分别在 5 秒和 4 秒内完成转发。连接目标失败时可以在发送前选择其他已授权连接，开始 HTTP 转发后连接断开、超时或普通 `5xx` 均结束本次调用。
 
 **计算复用 Relay Gateway。** Gateway 可在回环地址监听 HTTP，由已有反向代理终止 TLS。计算路径使用管理员配置的 `compute_gateway_url`，Relay 心跳继续报告实际监听信息。Edge 按通告地址验证证书，Connector 用同一地址探测 Gateway。TLS 前置保留原请求路径并关闭重试。
 
@@ -97,7 +97,7 @@ Linux cgroup v2 下，本地执行器从控制 socket 提供容量样本。公�
 
 **按能力和配置确认开放路径。** Relay 和 Connector 均须声明 `compute-ingress-v1`。Relay 在每次拉取配置时声明能力，防止版本回退后继续接收计算服务。Connector 心跳确认已应用的隧道修订，Relay 心跳验证同一修订的 Attachment 服务。主控同时检查执行器就绪租约，按 Edge 签发最长 25 秒的授权，且授权截止时间不得晚于两项租约。普通隧道和计算隧道在创建时确定用途。
 
-**每一跳执行限额和切备规则。** Relay 与 Connector 当前都先 `collect()` 请求体。两处都要在读取前预留并发缓冲额度，用现有 `http_body_util::Limited` 限制实际读取的字节，额度持有到缓冲释放。复用 `Bytes` 转发，避免额外复制整份请求体。大输入走授权产物引用。计算调用只接收有界 HTTP，拒绝 Upgrade。在确认尚未发出执行请求时可以切换路径。请求可能已送达后，只有执行器认证并针对这次尝试明确回复未接受，入口才可以切备。普通 `5xx`、转发断链和超时不能证明未执行。 [Relay 转发](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/relay/src/gateway.rs#L291-L316) · [Connector 转发](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/flared/src/ingress.rs#L340-L374) · [HTTP 有界请求体](https://docs.rs/http-body-util/0.1.3/http_body_util/struct.Limited.html) · [HTTP 重试语义](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2)
+**每一跳执行限额和切备规则。** Relay 和 Connector 在读取请求体前取得转发槽位。两处使用 Hyper 流式转发，并按实际字节计入上限。槽位持有到响应体结束或连接中断。计算只接收有界 HTTP 请求，拒绝 Upgrade。连接建立失败时可以在发送前切换路径。发送后遇到断链、超时或 `5xx` 时结束本次转发。 [Relay 转发](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/relay/src/gateway.rs#L291-L316) · [Connector 转发](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/flared/src/ingress.rs#L340-L374) · [HTTP 有界请求体](https://docs.rs/http-body-util/0.1.3/http_body_util/struct.Limited.html) · [HTTP 重试语义](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2)
 
 ### 任意入口如何选择 Relay 和执行节点
 
@@ -124,7 +124,7 @@ DNS、TCP 或 TLS 失败可在发送前切换地址或路径。DNS 与建连合�
 
 ## 交付顺序与验收
 
-1. **先打通指定内网节点。** 用两台不同区域的公网 Edge 调用一台 NAT 后的执行器，核查请求经实际 Tunnel 到达内网，Server 仅处理控制流量。验证通告的 HTTPS 及 Noise Attachment 实际承载流量。演练中断 Noise、Relay 或 Connector 版本不兼容、策略未应用、目标不匹配和授权过期。并发发送大小未知的慢请求，核对两处转发的缓冲上限。执行成功后中断回包，核对只执行一次，再验证出口 IP 变化与 Relay 切换。
+1. **先打通指定内网节点。** 用两台不同区域的公网 Edge 调用一台 NAT 后的执行器，核查请求经实际 Tunnel 到达内网，Server 仅处理控制流量。验证通告的 HTTPS 及 Noise Attachment 实际承载流量。演练中断 Noise、Relay 或 Connector 版本不兼容、策略未应用、目标不匹配和授权过期。并发发送大小未知的慢请求，核对两处转发的槽位和字节上限。执行成功后中断回包，核对只执行一次，再验证出口 IP 变化与 Relay 切换。
 2. **引入资源与部署表。** 以 Linux amd64 服务器和 ARM64 内网设备分别跑固定基准，记录测试耗时、得分和实际运行容量。验证固定配置不越界，活动快照和容量变化不会把重型任务投给弱 Edge。验证多个入口竞争同一节点时，本地并发和内存限额生效。
 3. **再完善选路与流式传输。** 对代表性的公网 Edge 测两条 Relay 的端到端延迟、有效双向吞吐、丢包和 p95/p99。用内网上行拥塞、休眠、中继断开及大请求测试切备和错误范围，确认提交后断链不造成重复执行。上线门槛以每种部署的实测运行时间和链路预算设定。
 

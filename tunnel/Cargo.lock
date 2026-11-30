@@ -1399,8 +1399,12 @@ name = "openflare-compute-call"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "bytes",
  "http 1.5.0",
+ "http-body",
+ "http-body-util",
  "ring",
+ "tokio",
 ]
 
 [[package]]
@@ -1454,6 +1458,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite 0.24.0",
+ "tokio-util",
  "tracing",
  "url",
  "uuid",
@@ -2597,6 +2602,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "futures-util",
  "libc",
  "pin-project-lite",
  "tokio",

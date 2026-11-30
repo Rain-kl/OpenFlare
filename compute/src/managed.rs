@@ -1,10 +1,10 @@
 use super::{
     engine::{Function, Runtime},
-    invoke, package, parse_digest, reject, Reply, INPUT_TIMEOUT,
+    full_body, invoke, package, parse_digest, reject, Reply,
 };
 use bytes::Bytes;
 use http::{header, Method, Request, Response, StatusCode};
-use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
+use http_body_util::{BodyExt, LengthLimitError, Limited};
 use hyper::body::Incoming;
 use openflare_compute_call::{
     Verifier, DEPLOYMENT_HEADER, GRANT_HEADER, NODE_HEADER, PROBE_REPLY_HEADER, TUNNEL_HEADER,
@@ -12,12 +12,14 @@ use openflare_compute_call::{
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::{Mutex, RwLock, Semaphore};
 
 const DEPLOYMENTS_PATH: &str = "/v1/deployments";
 const DEPLOYMENT_PREFIX: &str = "/v1/deployments/";
 const PACKAGE_DIGEST_HEADER: &str = "x-openflare-package-sha256";
 const CAPACITY_PATH: &str = "/v1/capacity";
+const PACKAGE_INPUT_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(crate) struct Managed {
     runtime: Arc<Runtime>,
@@ -194,7 +196,7 @@ impl Managed {
             }
         }
         let body = match tokio::time::timeout(
-            INPUT_TIMEOUT,
+            PACKAGE_INPUT_TIMEOUT,
             Limited::new(body, package::MAX_PACKAGE_BYTES).collect(),
         )
         .await
@@ -246,7 +248,7 @@ fn parse_id(value: &str) -> Option<u64> {
 }
 
 fn empty_response(status: StatusCode) -> Reply {
-    let mut response = Response::new(Full::new(Bytes::new()));
+    let mut response = Response::new(full_body(Bytes::new()));
     *response.status_mut() = status;
     response
 }
@@ -255,7 +257,7 @@ fn json_response(value: &impl serde::Serialize) -> Reply {
     let body = serde_json::to_vec(value).expect("capacity and deployment fields serialize to JSON");
     Response::builder()
         .header(header::CONTENT_TYPE, "application/json")
-        .body(Full::new(Bytes::from(body)))
+        .body(full_body(Bytes::from(body)))
         .expect("static capacity response headers are valid")
 }
 
@@ -263,6 +265,6 @@ fn version_response(digest: &[u8; 32]) -> Reply {
     Response::builder()
         .status(StatusCode::NO_CONTENT)
         .header(header::ETAG, format!("\"{}\"", hex::encode(digest)))
-        .body(Full::new(Bytes::new()))
+        .body(full_body(Bytes::new()))
         .expect("SHA-256 fits in an ETag")
 }

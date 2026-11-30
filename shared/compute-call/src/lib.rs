@@ -184,3 +184,5 @@ fn single_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a HeaderVal
 }
 #[cfg(feature = "control")]
 pub mod control;
+#[cfg(feature = "stream")]
+pub mod stream;

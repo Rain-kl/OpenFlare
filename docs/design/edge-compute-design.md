@@ -55,7 +55,7 @@ flowchart LR
 
 ## 运行资源与隔离
 
-Compute 在权限为 `0700` 的目录提供独立的控制和调用 Unix socket。执行进程复用 Wasmtime Engine 及已编译的组件，每次请求创建独立 Store。当前默认并发为 `4`，最多同时驻留四个版本，请求和响应各限 `1 MiB`。现有版本使用有界缓冲，流式传输需把背压从客户端传到执行器和 Tunnel。执行超限由 fuel、epoch 和宿主期限约束，进程总量由部署环境限制。默认关闭宿主文件系统映射和应用 HTTP 出站，所需的出站与密钥通过应用授权提供。 [Wasmtime 实例化](https://docs.wasmtime.dev/examples-fast-instantiation.html) · [Linux cgroup](https://docs.kernel.org/admin-guide/cgroup-v2.html)
+Compute 在权限为 `0700` 的目录提供独立的控制和调用 Unix socket。执行进程复用 Wasmtime Engine 及已编译的组件，每次请求创建独立 Store。当前默认并发为 `4`，最多同时驻留四个版本，请求和响应各限 `1 MiB`。请求体和响应体分块流过 Edge、Tunnel 与执行器。执行器从收到请求到完成响应流的期限为 `1` 秒。发送响应头后如果执行中断，响应流以错误结束。Wasm 指令和执行时间由 fuel 与 epoch 约束，进程总量由部署环境限制。默认关闭宿主文件系统映射和应用 HTTP 出站，所需的出站与密钥通过应用授权提供。 [Wasmtime 实例化](https://docs.wasmtime.dev/examples-fast-instantiation.html) · [Linux cgroup](https://docs.kernel.org/admin-guide/cgroup-v2.html)
 
 ## 开发主线与验收
 
