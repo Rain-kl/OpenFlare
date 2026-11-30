@@ -17,19 +17,21 @@ import { NodeService, type NodeItem } from '@/lib/services/openflare';
 import en from '@/messages/en.json';
 
 let params = new URLSearchParams();
-vi.mock('next/navigation', () => ({ useSearchParams: () => params }));
+const replaceRoute = vi.fn();
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => params,
+  useRouter: () => ({ replace: replaceRoute }),
+}));
 vi.mock('@/lib/services/openflare', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/services/openflare')>()),
   NodeService: {
     listNodePage: vi.fn(),
     listNodes: vi.fn(),
     getNode: vi.fn(),
+    createNode: vi.fn(),
     getPingRecords: vi.fn(),
     deleteNode: vi.fn(),
   },
-}));
-vi.mock('@/app/(main)/nodes/components/node-editor-dialog', () => ({
-  NodeEditorDialog: () => null,
 }));
 vi.mock('@/app/(main)/nodes/components/edge-node-detail', () => ({
   EdgeNodeDetail: ({ node }: { node: NodeItem }) => (
@@ -40,14 +42,18 @@ vi.mock('@/app/(main)/nodes/components/edge-node-detail', () => ({
 function node(id: number): NodeItem {
   return { id, name: `Edge ${id}`, node_type: 'edge_node' } as NodeItem;
 }
-function renderPage(detail = false) {
+function renderPage(detail = false, nodeType?: NodeItem['node_type']) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
   const result = render(
     <NextIntlClientProvider locale='en' messages={en} timeZone='UTC'>
       <QueryClientProvider client={client}>
-        {detail ? <NodeDetailPageClient /> : <NodesPageClient />}
+        {detail ? (
+          <NodeDetailPageClient nodeType={nodeType} />
+        ) : (
+          <NodesPageClient nodeType={nodeType} />
+        )}
       </QueryClientProvider>
     </NextIntlClientProvider>,
   );
@@ -79,6 +85,7 @@ it('fetches only visible pages and debounces server search while resetting the p
     expect.objectContaining({
       page: 2,
       page_size: 50,
+      node_type: 'edge_node',
       include_monitoring: true,
     }),
   );
@@ -147,6 +154,61 @@ it('fetches one detail and refetches it on shared node invalidation', async () =
     await client.invalidateQueries({ queryKey: ['openflare', 'nodes'] });
   });
   expect(NodeService.getNode).toHaveBeenCalledTimes(2);
+});
+
+it('creates a compute instance from its list and links to the Compute installer', async () => {
+  const instance = {
+    ...node(42),
+    name: 'Wasm runtime',
+    node_type: 'compute_node',
+    status: 'pending',
+    access_token: 'fixture-compute-token',
+  } satisfies NodeItem;
+  vi.mocked(NodeService.listNodePage)
+    .mockResolvedValueOnce({ page: 1, page_size: 50, total: 0, results: [] })
+    .mockResolvedValue({
+      page: 1,
+      page_size: 50,
+      total: 1,
+      results: [instance],
+    });
+  vi.mocked(NodeService.createNode).mockResolvedValue(instance);
+  vi.mocked(NodeService.getNode).mockResolvedValue(instance);
+
+  const list = renderPage(false, 'compute_node');
+  fireEvent.click(
+    screen.getByRole('button', { name: en.compute.createInstance }),
+  );
+  const editor = screen.getByRole('dialog');
+  fireEvent.change(within(editor).getByLabelText(en.nodes.editor.name), {
+    target: { value: instance.name },
+  });
+  fireEvent.click(
+    within(editor).getByRole('button', { name: en.compute.createInstance }),
+  );
+  await screen.findByText(instance.name);
+  expect(NodeService.createNode).toHaveBeenCalledWith(
+    expect.objectContaining({ name: instance.name, node_type: 'compute_node' }),
+  );
+  expect(NodeService.listNodePage).toHaveBeenLastCalledWith(
+    expect.objectContaining({ node_type: 'compute_node' }),
+  );
+  expect(screen.getByRole('link', { name: en.nodes.detail })).toHaveAttribute(
+    'href',
+    '/nodes/compute/detail?id=42',
+  );
+  list.unmount();
+
+  params = new URLSearchParams('id=42');
+  const detail = renderPage(true, 'compute_node');
+  await screen.findByText(/install-openflare-compute\.sh/);
+  expect(screen.queryByText('Node detail 42')).not.toBeInTheDocument();
+  detail.unmount();
+
+  renderPage(true);
+  await waitFor(() =>
+    expect(replaceRoute).toHaveBeenCalledWith('/nodes/compute/detail?id=42'),
+  );
 });
 
 function deferred<T>() {

@@ -25,13 +25,13 @@ import type {
   NodeItem,
   NodeMutationPayload,
   NodeTagBindingInput,
+  NodeType,
 } from '@/lib/services/openflare';
 import { NodeTagService, nodeTagQueryKey } from '@/lib/services/openflare';
 
 function buildNodeSchema(t: (key: string) => string) {
   return z
     .object({
-      node_type: z.enum(['edge_node', 'compute_node']),
       compute_direct_url: z.string().trim().max(512),
       name: z.string().trim().min(1, t('editor.errName')).max(255),
       ip: z.string(),
@@ -60,7 +60,6 @@ function buildNodeSchema(t: (key: string) => string) {
 type NodeFormValues = z.infer<ReturnType<typeof buildNodeSchema>>;
 
 const defaultForm: NodeFormValues = {
-  node_type: 'edge_node',
   compute_direct_url: '',
   name: '',
   ip: '',
@@ -76,11 +75,10 @@ const defaultForm: NodeFormValues = {
   geo_longitude: '',
 };
 
-function buildFormValues(node?: NodeItem | null): NodeFormValues {
+function buildFormValues(node: NodeItem | null): NodeFormValues {
   if (!node) return defaultForm;
 
   return {
-    node_type: node.node_type,
     compute_direct_url: node.compute_direct_url ?? '',
     name: node.name,
     ip: node.ip,
@@ -109,6 +107,7 @@ function parseNonNegInt(raw: string, fallback: number): number {
 }
 
 function toPayload(
+  nodeType: NodeType,
   form: NodeFormValues,
   tagState: Record<string, string | undefined>,
 ): NodeMutationPayload {
@@ -124,7 +123,7 @@ function toPayload(
     });
 
   return {
-    node_type: form.node_type,
+    node_type: nodeType,
     compute_direct_url: form.compute_direct_url,
     name: form.name.trim(),
     ip: form.ip.trim(),
@@ -151,12 +150,14 @@ function toPayload(
 export function NodeEditorDialog({
   open,
   node,
+  nodeType = node?.node_type ?? 'edge_node',
   submitting,
   onClose,
   onSubmit,
 }: {
   open: boolean;
   node: NodeItem | null;
+  nodeType?: NodeType;
   submitting: boolean;
   onClose: () => void;
   onSubmit: (payload: NodeMutationPayload) => Promise<void>;
@@ -164,6 +165,7 @@ export function NodeEditorDialog({
   const t = useTranslations('nodes');
   const compute = useTranslations('compute');
   const tc = useTranslations('common');
+  const isCompute = nodeType === 'compute_node';
   const nodeSchema = buildNodeSchema(t);
   const form = useForm<NodeFormValues>({
     resolver: zodResolver(nodeSchema),
@@ -176,7 +178,7 @@ export function NodeEditorDialog({
   const tagsQuery = useQuery({
     queryKey: nodeTagQueryKey,
     queryFn: () => NodeTagService.list(),
-    enabled: open,
+    enabled: open && !isCompute,
   });
 
   useEffect(() => {
@@ -196,7 +198,7 @@ export function NodeEditorDialog({
   const geoManualOverride = form.watch('geo_manual_override');
 
   const submitForm = async (values: NodeFormValues) => {
-    await onSubmit(toPayload(values, tagState));
+    await onSubmit(toPayload(nodeType, values, tagState));
   };
 
   return (
@@ -204,9 +206,17 @@ export function NodeEditorDialog({
       <DialogContent className='max-h-[90vh] overflow-y-auto'>
         <DialogHeader>
           <DialogTitle>
-            {node ? t('editor.editTitle') : t('editor.createTitle')}
+            {node
+              ? t('editor.editTitle')
+              : isCompute
+                ? compute('createInstance')
+                : t('editor.createTitle')}
           </DialogTitle>
-          <DialogDescription>{t('editor.description')}</DialogDescription>
+          <DialogDescription>
+            {isCompute
+              ? compute('instanceEditorDescription')
+              : t('editor.description')}
+          </DialogDescription>
         </DialogHeader>
 
         <form
@@ -228,19 +238,6 @@ export function NodeEditorDialog({
             ) : null}
           </div>
 
-          {!node && (
-            <div className='flex flex-col gap-2'>
-              <Label htmlFor='node-type'>{compute('nodeType')}</Label>
-              <select
-                id='node-type'
-                className='h-9 rounded-md border bg-background px-2 text-sm'
-                {...form.register('node_type')}
-              >
-                <option value='edge_node'>Edge</option>
-                <option value='compute_node'>{compute('standalone')}</option>
-              </select>
-            </div>
-          )}
           <div className='flex flex-col gap-2'>
             <Label htmlFor='compute-direct-url'>
               {compute('directEndpoint')}
@@ -284,105 +281,109 @@ export function NodeEditorDialog({
             </p>
           </div>
 
-          <div className='grid gap-3 sm:grid-cols-3'>
-            <div className='space-y-1.5'>
-              <Label htmlFor='node-cap-bw'>{t('editor.capBandwidth')}</Label>
-              <Input
-                id='node-cap-bw'
-                type='number'
-                min={0}
-                step={100}
-                {...form.register('capacity_bandwidth_mbps')}
-              />
-            </div>
-            <div className='space-y-1.5'>
-              <Label htmlFor='node-cap-conn'>{t('editor.capConns')}</Label>
-              <Input
-                id='node-cap-conn'
-                type='number'
-                min={0}
-                step={1000}
-                {...form.register('capacity_connections')}
-              />
-            </div>
-            <div className='space-y-1.5'>
-              <Label htmlFor='node-cap-weight'>{t('editor.capWeight')}</Label>
-              <Input
-                id='node-cap-weight'
-                type='number'
-                min={0}
-                step={10}
-                {...form.register('capacity_weight')}
-              />
-            </div>
-          </div>
-
-          <div className='space-y-2 rounded-lg border border-dashed p-3'>
-            <div>
-              <p className='text-sm font-medium'>{t('editor.routingTags')}</p>
-              <p className='text-xs text-muted-foreground'>
-                {t('editor.routingTagsDesc')}
-              </p>
-            </div>
-            {(tagsQuery.data ?? []).length === 0 ? (
-              <p className='text-xs text-muted-foreground'>
-                {t('editor.noRoutingTags')}
-              </p>
-            ) : (
-              <div className='space-y-2'>
-                {(tagsQuery.data ?? []).map((tag) => {
-                  const selected = tagState[tag.slug] !== undefined;
-                  return (
-                    <div
-                      key={tag.id}
-                      className='flex items-center justify-between gap-2 rounded-md border border-dashed px-2.5 py-1.5'
-                    >
-                      <label className='flex cursor-pointer items-center gap-2 text-sm'>
-                        <Checkbox
-                          checked={selected}
-                          onCheckedChange={(checked) => {
-                            setTagState((prev) => {
-                              const next = { ...prev };
-                              if (checked) {
-                                next[tag.slug] = prev[tag.slug] ?? '';
-                              } else {
-                                delete next[tag.slug];
-                              }
-                              return next;
-                            });
-                          }}
-                        />
-                        <span>{tag.name}</span>
-                        <Badge
-                          variant='outline'
-                          className='font-mono text-[10px]'
-                        >
-                          {tag.slug}
-                        </Badge>
-                      </label>
-                      {selected ? (
-                        <Input
-                          type='number'
-                          step='0.1'
-                          min='0.01'
-                          max='100'
-                          className='h-7 w-28 text-xs'
-                          placeholder={String(tag.default_weight)}
-                          value={tagState[tag.slug] ?? ''}
-                          onChange={(e) =>
-                            setTagState((prev) => ({
-                              ...prev,
-                              [tag.slug]: e.target.value,
-                            }))
-                          }
-                        />
-                      ) : null}
-                    </div>
-                  );
-                })}
+          {!isCompute && (
+            <div className='grid gap-3 sm:grid-cols-3'>
+              <div className='space-y-1.5'>
+                <Label htmlFor='node-cap-bw'>{t('editor.capBandwidth')}</Label>
+                <Input
+                  id='node-cap-bw'
+                  type='number'
+                  min={0}
+                  step={100}
+                  {...form.register('capacity_bandwidth_mbps')}
+                />
               </div>
-            )}
-          </div>
+              <div className='space-y-1.5'>
+                <Label htmlFor='node-cap-conn'>{t('editor.capConns')}</Label>
+                <Input
+                  id='node-cap-conn'
+                  type='number'
+                  min={0}
+                  step={1000}
+                  {...form.register('capacity_connections')}
+                />
+              </div>
+              <div className='space-y-1.5'>
+                <Label htmlFor='node-cap-weight'>{t('editor.capWeight')}</Label>
+                <Input
+                  id='node-cap-weight'
+                  type='number'
+                  min={0}
+                  step={10}
+                  {...form.register('capacity_weight')}
+                />
+              </div>
+            </div>
+          )}
+
+          {!isCompute && (
+            <div className='space-y-2 rounded-lg border border-dashed p-3'>
+              <div>
+                <p className='text-sm font-medium'>{t('editor.routingTags')}</p>
+                <p className='text-xs text-muted-foreground'>
+                  {t('editor.routingTagsDesc')}
+                </p>
+              </div>
+              {(tagsQuery.data ?? []).length === 0 ? (
+                <p className='text-xs text-muted-foreground'>
+                  {t('editor.noRoutingTags')}
+                </p>
+              ) : (
+                <div className='space-y-2'>
+                  {(tagsQuery.data ?? []).map((tag) => {
+                    const selected = tagState[tag.slug] !== undefined;
+                    return (
+                      <div
+                        key={tag.id}
+                        className='flex items-center justify-between gap-2 rounded-md border border-dashed px-2.5 py-1.5'
+                      >
+                        <label className='flex cursor-pointer items-center gap-2 text-sm'>
+                          <Checkbox
+                            checked={selected}
+                            onCheckedChange={(checked) => {
+                              setTagState((prev) => {
+                                const next = { ...prev };
+                                if (checked) {
+                                  next[tag.slug] = prev[tag.slug] ?? '';
+                                } else {
+                                  delete next[tag.slug];
+                                }
+                                return next;
+                              });
+                            }}
+                          />
+                          <span>{tag.name}</span>
+                          <Badge
+                            variant='outline'
+                            className='font-mono text-[10px]'
+                          >
+                            {tag.slug}
+                          </Badge>
+                        </label>
+                        {selected ? (
+                          <Input
+                            type='number'
+                            step='0.1'
+                            min='0.01'
+                            max='100'
+                            className='h-7 w-28 text-xs'
+                            placeholder={String(tag.default_weight)}
+                            value={tagState[tag.slug] ?? ''}
+                            onChange={(e) =>
+                              setTagState((prev) => ({
+                                ...prev,
+                                [tag.slug]: e.target.value,
+                              }))
+                            }
+                          />
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className='flex items-center justify-between rounded-lg border px-3 py-2'>
             <div>
@@ -399,25 +400,27 @@ export function NodeEditorDialog({
             />
           </div>
 
-          <div className='flex items-center justify-between rounded-lg border px-3 py-2'>
-            <div>
-              <p className='text-sm font-medium'>{t('editor.autoUpdate')}</p>
-              <p className='text-xs text-muted-foreground'>
-                {t(
-                  node && !node.edge_update_supported
-                    ? 'edge.updateUnsupported'
-                    : 'editor.autoUpdateDesc',
-                )}
-              </p>
+          {!isCompute && (
+            <div className='flex items-center justify-between rounded-lg border px-3 py-2'>
+              <div>
+                <p className='text-sm font-medium'>{t('editor.autoUpdate')}</p>
+                <p className='text-xs text-muted-foreground'>
+                  {t(
+                    node && !node.edge_update_supported
+                      ? 'edge.updateUnsupported'
+                      : 'editor.autoUpdateDesc',
+                  )}
+                </p>
+              </div>
+              <Switch
+                aria-label={t('editor.autoUpdate')}
+                checked={form.watch('auto_update_enabled')}
+                onCheckedChange={(checked) =>
+                  form.setValue('auto_update_enabled', checked)
+                }
+              />
             </div>
-            <Switch
-              aria-label={t('editor.autoUpdate')}
-              checked={form.watch('auto_update_enabled')}
-              onCheckedChange={(checked) =>
-                form.setValue('auto_update_enabled', checked)
-              }
-            />
-          </div>
+          )}
 
           <div className='flex items-center justify-between rounded-lg border px-3 py-2'>
             <div>
@@ -465,7 +468,9 @@ export function NodeEditorDialog({
                 ? t('editor.saving')
                 : node
                   ? t('editor.saveEdit')
-                  : t('editor.createAction')}
+                  : isCompute
+                    ? compute('createInstance')
+                    : t('editor.createAction')}
             </Button>
           </DialogFooter>
         </form>

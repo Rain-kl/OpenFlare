@@ -442,7 +442,7 @@ export function EdgeNodeDetail({ node }: { node: NodeItem }) {
           {t('security.quarantinedNoInstall')}
         </div>
       ) : (
-        <InstallCommand node={node} variant='edge' />
+        <InstallCommand node={node} />
       )}
       <NodeSecuritySection
         node={node}

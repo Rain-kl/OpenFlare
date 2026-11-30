@@ -29,6 +29,7 @@ import {
 import { NodeStatusBadge } from './node-status-badge';
 import {
   formatUsageRatio,
+  getNodeDetailHref,
   getNodeStatusLabel,
   getNodeStatusTone,
   getOpenrestyStatusLabel,
@@ -55,7 +56,7 @@ function NodeActions({
       <ListActionButton
         icon={Eye}
         label={t('detail')}
-        href={`/nodes/detail?id=${node.id}`}
+        href={getNodeDetailHref(node)}
         disabled={actionsDisabled}
       />
       <ListActionButton
@@ -134,17 +135,18 @@ function NodeIdentity({ node }: { node: NodeItem }) {
 
 function NodeHealth({ node }: { node: NodeItem }) {
   const t = useTranslations('nodes');
-  const online = node.status === 'online';
+  const showProxyHealth =
+    node.node_type === 'edge_node' && node.status === 'online';
   return (
     <NodeStatusBadge
       className='max-w-full justify-start border-0 bg-transparent p-0 text-xs whitespace-normal'
       label={
-        online
+        showProxyHealth
           ? getOpenrestyStatusLabel(node.openresty_status, t)
           : getNodeStatusLabel(node.status, t)
       }
       tone={
-        online
+        showProxyHealth
           ? getOpenrestyStatusTone(node.openresty_status)
           : getNodeStatusTone(node.status)
       }
@@ -162,10 +164,14 @@ function NodeVersions({ node }: { node: NodeItem }) {
       <dd className='truncate tabular-nums' title={node.version}>
         {node.version || <MissingMetric />}
       </dd>
-      <dt className='sr-only'>{t('table.currentVersion')}</dt>
-      <dd className='truncate tabular-nums' title={currentVersion}>
-        {currentVersion}
-      </dd>
+      {node.node_type === 'edge_node' && (
+        <>
+          <dt className='sr-only'>{t('table.currentVersion')}</dt>
+          <dd className='truncate tabular-nums' title={currentVersion}>
+            {currentVersion}
+          </dd>
+        </>
+      )}
     </dl>
   );
 }

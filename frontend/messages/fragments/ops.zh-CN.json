@@ -175,7 +175,7 @@
       "previous": "上一页",
       "next": "下一页"
     },
-    "title": "节点管理",
+    "title": "边缘节点",
     "manageTags": "标签管理",
     "tags": {
       "title": "节点路由标签",
@@ -379,6 +379,12 @@
       "errVhostPort": "请输入有效的 VHost 端口"
     },
     "install": {
+      "computeTitle": "计算实例部署",
+      "computeDesc": "使用实例专属令牌将 OpenFlare Compute 接入主控。",
+      "computeToken": "实例令牌",
+      "computeScriptLabel": "一键安装（Linux）",
+      "computeScriptHint": "此命令负责接入主控。应用流量可通过认证 HTTPS 或计算 Tunnel 访问实例。",
+      "canaryVersion": "Canary",
       "edgeTitle": "边缘节点部署",
       "edgeDesc": "使用 Agent Token 将边缘节点接入控制端。",
       "edgeScriptLabel": "本地部署（OpenFlare Edge / Linux）",

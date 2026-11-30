@@ -16,7 +16,7 @@
       "apiDocs": "API Docs",
       "usageDocs": "User Guide",
       "dashboard": "Dashboard",
-      "nodes": "Nodes",
+      "nodes": "Edge nodes",
       "nodeList": "Node List",
       "nodePing": "Latency Monitoring",
       "nodeExec": "Remote Execution",
@@ -42,6 +42,8 @@
       "securitySettings": "Global Settings",
       "pages": "Pages",
       "compute": "Compute",
+      "computeInstances": "Instances",
+      "computeApplications": "Applications",
       "accessLogs": "Access Logs",
       "performance": "Performance policies",
       "applyLogs": "Apply Logs"
@@ -49,7 +51,8 @@
     "groups": {
       "admin": "Admin",
       "docs": "Docs",
-      "nodes": "Nodes",
+      "nodes": "Edge nodes",
+      "compute": "Edge compute",
       "networkTools": "Network Tools",
       "security": "Security",
       "websites": "Websites",

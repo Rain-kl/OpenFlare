@@ -1,10 +1,11 @@
 'use client';
 
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Server } from 'lucide-react';
+import { ArrowLeft, Cpu, Server } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { useEffect } from 'react';
 
 import {
   EmptyStateWithBorder,
@@ -13,15 +14,34 @@ import {
   PageContainer,
 } from '@/components/common';
 import { Button } from '@/components/ui/button';
-import { NodeService } from '@/lib/services/openflare';
+import { computeInstancesPath } from '@/lib/navigation/openflare-nav';
+import { NodeService, type NodeType } from '@/lib/services/openflare';
 
 import { EdgeNodeDetail } from '../components/edge-node-detail';
-import { getErrorMessage } from '../components/node-utils';
+import { getErrorMessage, getNodeDetailHref } from '../components/node-utils';
+import { ComputeInstanceDetail } from '../compute/components/compute-instance-detail';
 
 const nodesQueryKey = ['openflare', 'nodes'];
 
-export function NodeDetailPageClient() {
+function NodeDetailRedirect({ href }: { href: string }) {
+  const router = useRouter();
+
+  useEffect(() => {
+    router.replace(href);
+  }, [href, router]);
+
+  return <LoadingStateWithBorder />;
+}
+
+export function NodeDetailPageClient({
+  nodeType = 'edge_node',
+}: {
+  nodeType?: NodeType;
+} = {}) {
   const t = useTranslations('nodes');
+  const compute = useTranslations('compute');
+  const isCompute = nodeType === 'compute_node';
+  const Icon = isCompute ? Cpu : Server;
   const searchParams = useSearchParams();
   const nodeId = searchParams.get('id')?.trim() ?? '';
 
@@ -41,7 +61,7 @@ export function NodeDetailPageClient() {
   if (!validNodeId) {
     return (
       <PageContainer>
-        <EmptyStateWithBorder icon={Server} description={t('missingId')} />
+        <EmptyStateWithBorder icon={Icon} description={t('missingId')} />
       </PageContainer>
     );
   }
@@ -49,10 +69,7 @@ export function NodeDetailPageClient() {
   if (nodesQuery.isLoading) {
     return (
       <PageContainer>
-        <LoadingStateWithBorder
-          icon={Server}
-          description={t('loadingDetail')}
-        />
+        <LoadingStateWithBorder icon={Icon} description={t('loadingDetail')} />
       </PageContainer>
     );
   }
@@ -75,15 +92,23 @@ export function NodeDetailPageClient() {
     return (
       <PageContainer className='gap-4'>
         <Button variant='ghost' size='sm' className='h-8 w-fit px-2' asChild>
-          <Link href='/nodes'>
+          <Link href={isCompute ? computeInstancesPath : '/nodes'}>
             <ArrowLeft className='size-4 mr-1' />
-            {t('backToList')}
+            {isCompute ? compute('backToInstances') : t('backToList')}
           </Link>
         </Button>
-        <EmptyStateWithBorder icon={Server} description={t('notFound')} />
+        <EmptyStateWithBorder icon={Icon} description={t('notFound')} />
       </PageContainer>
     );
   }
 
-  return <EdgeNodeDetail node={node} />;
+  if ((node.node_type === 'compute_node') !== isCompute) {
+    return <NodeDetailRedirect href={getNodeDetailHref(node)} />;
+  }
+
+  return isCompute ? (
+    <ComputeInstanceDetail node={node} />
+  ) : (
+    <EdgeNodeDetail node={node} />
+  );
 }

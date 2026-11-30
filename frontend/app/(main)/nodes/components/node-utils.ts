@@ -1,5 +1,5 @@
 import { getFormattingLocale } from '@/i18n/format';
-import { runtimeText } from '@/i18n/runtime';
+import { computeInstancesPath } from '@/lib/navigation/openflare-nav';
 import type {
   ApplyResult,
   NodeItem,
@@ -95,9 +95,10 @@ export function getOpenrestyStatusLabel(
   return t('health.unknown');
 }
 
-export function getNodeTypeLabel(nodeType: NodeItem['node_type']) {
-  void nodeType;
-  return runtimeText('node_type_edge');
+export function getNodeDetailHref(node: Pick<NodeItem, 'id' | 'node_type'>) {
+  const base =
+    node.node_type === 'compute_node' ? computeInstancesPath : '/nodes';
+  return `${base}/detail?id=${node.id}`;
 }
 
 export function getServerUrl(value: string) {
@@ -134,6 +135,24 @@ export function buildEdgeInstallCommand(serverUrl: string, agentToken: string) {
     `  --server-url ${quoteShellArgument(serverUrl)} \\`,
     '  --token-type node \\',
     `  --token ${quoteShellArgument(agentToken)}`,
+  ].join('\n');
+}
+
+export function buildComputeInstallCommand(
+  serverUrl: string,
+  agentToken: string,
+  canary: boolean,
+) {
+  return [
+    '(',
+    '  set -e',
+    '  umask 077',
+    '  workdir=$(mktemp -d)',
+    '  trap \'rm -rf -- "$workdir"\' EXIT',
+    `  printf '%s\\n' ${quoteShellArgument(agentToken)} > "$workdir/node.token"`,
+    '  curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/install-openflare-compute.sh -o "$workdir/install.sh"',
+    `  sudo bash "$workdir/install.sh"${canary ? ' canary' : ''} --server-url ${quoteShellArgument(serverUrl)} --token-file "$workdir/node.token"`,
+    ')',
   ].join('\n');
 }
 

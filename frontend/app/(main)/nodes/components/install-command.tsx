@@ -26,20 +26,13 @@ import { copyTextToClipboard } from '@/lib/utils';
 import type { NodeItem } from '@/lib/services/openflare';
 
 import {
+  buildComputeInstallCommand,
   buildEdgeDockerInstallCommand,
   buildEdgeInstallCommand,
   getServerUrl,
 } from './node-utils';
 
-type InstallVariant = 'edge';
-
-export function InstallCommand({
-  node,
-  variant = 'edge',
-}: {
-  node: NodeItem;
-  variant?: InstallVariant;
-}) {
+export function InstallCommand({ node }: { node: NodeItem }) {
   const t = useTranslations('nodes.install');
   const tn = useTranslations('nodes');
   const [serverUrl, setServerUrl] = useState('');
@@ -47,13 +40,7 @@ export function InstallCommand({
     'stable' | 'development'
   >('stable');
   const [showSecrets, setShowSecrets] = useState(false);
-  const meta = {
-    title: t('edgeTitle'),
-    description: t('edgeDesc'),
-    tokenLabel: t('agentToken'),
-    scriptLabel: t('edgeScriptLabel'),
-    dockerLabel: t('dockerLabel'),
-  };
+  const isCompute = node.node_type === 'compute_node';
 
   useEffect(() => {
     if (typeof window !== 'undefined' && !serverUrl) {
@@ -66,11 +53,17 @@ export function InstallCommand({
     if (!normalizedServerUrl || !node.access_token) {
       return '';
     }
-    return buildEdgeInstallCommand(normalizedServerUrl, node.access_token);
-  }, [normalizedServerUrl, node.access_token]);
+    return isCompute
+      ? buildComputeInstallCommand(
+          normalizedServerUrl,
+          node.access_token,
+          deploymentVersion === 'development',
+        )
+      : buildEdgeInstallCommand(normalizedServerUrl, node.access_token);
+  }, [isCompute, normalizedServerUrl, node.access_token, deploymentVersion]);
 
   const dockerCommand = useMemo(() => {
-    if (!normalizedServerUrl || !node.access_token) {
+    if (isCompute || !normalizedServerUrl || !node.access_token) {
       return '';
     }
     return buildEdgeDockerInstallCommand(
@@ -78,7 +71,7 @@ export function InstallCommand({
       node.access_token,
       deploymentVersion,
     );
-  }, [normalizedServerUrl, node.access_token, deploymentVersion]);
+  }, [isCompute, normalizedServerUrl, node.access_token, deploymentVersion]);
 
   const handleCopy = async (value: string, message: string) => {
     const ok = await copyTextToClipboard(value);
@@ -94,9 +87,11 @@ export function InstallCommand({
       <CardHeader className='flex-row items-start justify-between space-y-0 gap-4'>
         <div>
           <CardTitle className='text-base font-semibold'>
-            {meta.title}
+            {t(isCompute ? 'computeTitle' : 'edgeTitle')}
           </CardTitle>
-          <CardDescription>{meta.description}</CardDescription>
+          <CardDescription>
+            {t(isCompute ? 'computeDesc' : 'edgeDesc')}
+          </CardDescription>
         </div>
         <div className='flex flex-wrap gap-2'>
           {scriptCommand ? (
@@ -131,7 +126,9 @@ export function InstallCommand({
           </div>
           <div className='rounded-lg border px-3 py-3'>
             <div className='flex items-center justify-between gap-2'>
-              <p className='text-xs text-muted-foreground'>{meta.tokenLabel}</p>
+              <p className='text-xs text-muted-foreground'>
+                {t(isCompute ? 'computeToken' : 'agentToken')}
+              </p>
               <Button
                 type='button'
                 variant='ghost'
@@ -152,37 +149,35 @@ export function InstallCommand({
         </div>
 
         <div className='space-y-2'>
-          <Label htmlFor={`server-url-${variant}`}>{t('serverUrl')}</Label>
+          <Label htmlFor='node-install-server-url'>{t('serverUrl')}</Label>
           <Input
-            id={`server-url-${variant}`}
+            id='node-install-server-url'
             value={serverUrl}
             onChange={(event) => setServerUrl(event.target.value)}
             placeholder='https://openflare.example.com'
           />
           <p className='text-xs text-muted-foreground'>{t('serverUrlHint')}</p>
-          {variant === 'edge' ? (
-            <div className='flex flex-col gap-2 pt-1'>
-              <Label htmlFor='edge-deployment-version'>
-                {t('deploymentVersion')}
-              </Label>
-              <Select
-                value={deploymentVersion}
-                onValueChange={(value) =>
-                  setDeploymentVersion(value as 'stable' | 'development')
-                }
-              >
-                <SelectTrigger id='edge-deployment-version' className='w-full'>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value='stable'>{t('stableVersion')}</SelectItem>
-                  <SelectItem value='development'>
-                    {t('developmentVersion')}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          ) : null}
+          <div className='flex flex-col gap-2 pt-1'>
+            <Label htmlFor='node-install-version'>
+              {t('deploymentVersion')}
+            </Label>
+            <Select
+              value={deploymentVersion}
+              onValueChange={(value) =>
+                setDeploymentVersion(value as 'stable' | 'development')
+              }
+            >
+              <SelectTrigger id='node-install-version' className='w-full'>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value='stable'>{t('stableVersion')}</SelectItem>
+                <SelectItem value='development'>
+                  {t(isCompute ? 'canaryVersion' : 'developmentVersion')}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
         </div>
 
         {!node.access_token ? (
@@ -191,14 +186,14 @@ export function InstallCommand({
           <p className='text-sm text-muted-foreground'>{t('needServerUrl')}</p>
         ) : (
           <>
-            {scriptCommand && meta.scriptLabel ? (
+            {scriptCommand ? (
               <div className='space-y-2'>
-                <p className='text-sm font-medium'>{meta.scriptLabel}</p>
-                {variant === 'edge' ? (
-                  <p className='text-xs text-muted-foreground'>
-                    {t('edgeScriptHint')}
-                  </p>
-                ) : null}
+                <p className='text-sm font-medium'>
+                  {t(isCompute ? 'computeScriptLabel' : 'edgeScriptLabel')}
+                </p>
+                <p className='text-xs text-muted-foreground'>
+                  {t(isCompute ? 'computeScriptHint' : 'edgeScriptHint')}
+                </p>
                 <pre
                   className={`overflow-x-auto rounded-lg border bg-muted/40 p-3 text-xs whitespace-pre-wrap transition-[filter] ${showSecrets ? '' : 'blur-sm select-none'}`}
                 >
@@ -206,14 +201,12 @@ export function InstallCommand({
                 </pre>
               </div>
             ) : null}
-            {dockerCommand && meta.dockerLabel ? (
+            {dockerCommand ? (
               <div className='flex flex-col gap-2'>
-                <p className='text-sm font-medium'>{meta.dockerLabel}</p>
-                {variant === 'edge' ? (
-                  <p className='text-xs text-muted-foreground'>
-                    {t('edgeDockerHint')}
-                  </p>
-                ) : null}
+                <p className='text-sm font-medium'>{t('dockerLabel')}</p>
+                <p className='text-xs text-muted-foreground'>
+                  {t('edgeDockerHint')}
+                </p>
                 <pre
                   className={`overflow-x-auto rounded-lg border bg-muted/40 p-3 text-xs whitespace-pre-wrap transition-[filter] ${showSecrets ? '' : 'blur-sm select-none'}`}
                 >

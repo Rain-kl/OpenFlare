@@ -1,6 +1,6 @@
 # 部署 OpenFlare Compute
 
-`openflare-compute` 从主控领取部署，在 Wasmtime 中运行 WASI HTTP 应用。先在 **节点管理** 中创建独立计算节点，将该节点的专属令牌保存到本地文件。节点需要能访问主控，公网 Edge 通过认证 HTTPS 或现有 Tunnel 访问执行器。
+`openflare-compute` 从主控领取部署，在 Wasmtime 中运行 WASI HTTP 应用。在控制台依次选择 **边缘计算 → 实例管理 → 新增实例**。打开实例详情可复制 Linux 安装命令，或查看专属令牌并将其保存到本地文件。节点需要能访问主控，公网 Edge 通过认证 HTTPS 或现有 Tunnel 访问执行器。Wasm 应用和部署版本在 **边缘计算 → 应用管理** 中维护。
 
 ## Linux 主机安装
 

@@ -16,7 +16,7 @@
       "apiDocs": "接口文档",
       "usageDocs": "使用文档",
       "dashboard": "数据看板",
-      "nodes": "节点管理",
+      "nodes": "边缘节点",
       "nodeList": "节点列表",
       "nodePing": "延迟检测",
       "nodeExec": "远程执行",
@@ -42,6 +42,8 @@
       "securitySettings": "全局设置",
       "pages": "Pages",
       "compute": "边缘计算",
+      "computeInstances": "实例管理",
+      "computeApplications": "应用管理",
       "accessLogs": "访问日志",
       "performance": "性能策略",
       "applyLogs": "应用日志"
@@ -49,7 +51,8 @@
     "groups": {
       "admin": "管理",
       "docs": "文档库",
-      "nodes": "节点管理",
+      "nodes": "边缘节点",
+      "compute": "边缘计算",
       "networkTools": "网络工具",
       "security": "安全性",
       "websites": "网站管理",

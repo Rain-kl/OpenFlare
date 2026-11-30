@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { computeInstancesPath } from '@/lib/navigation/openflare-nav';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 
@@ -376,7 +377,14 @@ export function DeploymentDialog({
                 0 && (
                 <p className='text-xs text-muted-foreground'>
                   {t('noExecutors')}{' '}
-                  <Link href='/nodes' className='underline'>
+                  <Link
+                    href={
+                      nodeType === 'compute_node'
+                        ? computeInstancesPath
+                        : '/nodes'
+                    }
+                    className='underline'
+                  >
                     {t('registeredNodes')}
                   </Link>
                 </p>
