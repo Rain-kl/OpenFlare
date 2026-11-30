@@ -1,3 +1,4 @@
+mod agent;
 mod benchmark;
 mod engine;
 mod managed;
@@ -30,10 +31,15 @@ const MAX_HEADER_BYTES: usize = 16 << 10;
 const PREPARATION_TIMEOUT: Duration = Duration::from_secs(45);
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(10);
 const INPUT_TIMEOUT: Duration = Duration::from_secs(2);
+const VERSION: &str = match option_env!("OPENFLARE_COMPUTE_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 #[derive(Parser)]
 #[command(
     name = "openflare-compute",
+    version = VERSION,
     about = "Serve verified WASI HTTP components on private Unix sockets",
     args_conflicts_with_subcommands = true,
     subcommand_negates_reqs = true
@@ -60,6 +66,12 @@ struct Options {
     /// Separate authorized control socket for a managed set of deployments.
     #[arg(long)]
     control_socket: Option<PathBuf>,
+    /// Master URL for standalone nodes. Omit when a local Edge Agent manages deployments.
+    #[arg(long, requires_all = ["control_socket", "token_file"])]
+    server_url: Option<String>,
+    /// Path to this Compute node's Agent token.
+    #[arg(long, requires = "server_url")]
+    token_file: Option<PathBuf>,
     /// Local CoreMark report to include in capacity samples.
     #[arg(long, requires = "control_socket")]
     benchmark_report: Option<PathBuf>,
@@ -139,7 +151,16 @@ async fn run(options: Options) -> Result<()> {
                 serve(listener, CONNECTION_TIMEOUT, move |request| {
                     let state = state.clone();
                     async move { state.dispatch(request).await }
-                })
+                }),
+                async {
+                    if let Some((server_url, token_file)) =
+                        options.server_url.zip(options.token_file)
+                    {
+                        agent::run(&server_url, &token_file, control_path).await
+                    } else {
+                        std::future::pending().await
+                    }
+                },
             )?;
             Ok(())
         }

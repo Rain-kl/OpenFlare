@@ -131,17 +131,17 @@ openflare-compute benchmark --component ./coremark.wasm
 
 ### 让内网计算节点准备部署
 
-用管理接口 `POST /api/v1/d/nodes` 创建节点，请求包含 `name` 与 `node_type: "compute_node"`。将响应中的节点令牌写入权限为 `0600` 的文件。上传部署时，`executor_node_id` 使用该节点的数字 `id`。在内网节点启动 `openflare-compute` 和只出站的 Agent，两者使用同一私有控制 socket：
+用管理接口 `POST /api/v1/d/nodes` 创建节点，请求包含 `name` 与 `node_type: "compute_node"`。将响应中的节点令牌写入权限为 `0600` 的文件。上传部署时，`executor_node_id` 使用该节点的数字 `id`。在内网节点启动 `openflare-compute`。先创建仅允许执行器账户访问的 socket 目录。
 
 ```bash
-openflare-edge compute-agent \
+openflare-compute \
   --server-url https://control.example.com \
   --token-file /etc/openflare/compute-node.token \
-  --state-dir /var/lib/openflare-compute \
-  --compute-control-socket /run/openflare-compute/control.sock
+  --control-socket /run/openflare-compute/control.sock \
+  --socket /run/openflare-compute/function.sock
 ```
 
-Agent 上报主机资源、领取和校验部署包、续租就绪状态。它无需监听公网端口。
+Compute 内置 Agent 上报主机资源、领取和校验部署包、续租就绪状态。主控连接由 Compute 主动建立。
 
 在 Linux cgroup v2 下，`GET /api/v1/d/nodes/{id}` 的 `compute_capacity` 和 `compute_capacity_at` 返回执行器的容量与主控收报时间。`effective_cpu_millis: 500` 表示半个逻辑 CPU 的有效配额。`memory_available_bytes` 取主机可用内存和各级 cgroup 内存余量的最小值。调用与版本槽位分别统计，磁盘空间取执行器临时卷。样本在 `30` 秒后过期，缺少报告的心跳立即清除旧值。带本地执行器的公网 Edge 同样上报这些字段。
 
@@ -149,7 +149,7 @@ Agent 上报主机资源、领取和校验部署包、续租就绪状态。它�
 
 1. 在 Relay 主机上为已有 Gateway 配置 HTTPS 反向代理。Relay 可用 `--gateway-bind-ip 127.0.0.1` 监听本机，HTTPS 前置按原路径转发，关闭请求重试。通过 `POST /api/v1/d/tunnel-relays` 或 `/api/v1/d/tunnel-relays/{id}/update` 设置 `compute_gateway_url`，例如 `https://relay.example.com:443`。该字段是对外通告地址，本机 Gateway 端口仍由 Relay 的 `--gateway-port` 指定。
 2. 在 `POST /api/v1/d/tunnels` 创建隧道时传入 `name` 和 `compute_node_id`。每个内网节点可绑定一条隧道。记录响应中的 `tunnel.id`、`compute_call_key` 和 `bootstrap_token`。
-3. 在内网节点上运行 `openflare-compute`，配置其控制与调用 Unix socket，并传入 `--tunnel-id` 与 `--tunnel-call-key`。用独立令牌文件启动 `openflare-edge compute-agent`，让它使用控制 socket。用隧道令牌启动 `openflared --token-file … --compute-invoke-socket …`，指向调用 socket。
+3. 在内网节点上运行 `openflare-compute`，配置其控制与调用 Unix socket，并传入 `--tunnel-id` 与 `--tunnel-call-key`。使用上一节的 `--server-url` 和计算节点令牌启用部署同步。用隧道令牌启动 `openflared --token-file … --compute-invoke-socket …`，指向调用 socket。
 4. 准备并激活分配到该内网节点的部署，再将公网 Edge 的站点绑定到计算项目。控制面收到 Connector 配置确认、Relay 的 Noise 会话验证和执行器就绪租约后，下发固定版本的调用路径。
 
 普通站点代理和 TCP/UDP 服务使用常规隧道。计算隧道只签发 Noise Attachment。Edge 验证 Relay 的 HTTPS 证书，建连失败时可尝试同版本另一副本的获准路径。已确认的探测失败会降低路径优先级。提交请求后，超时或断链直接返回给调用方。已获准路径最多保留到执行租约或 Attachment 租约到期，单次授权最长 25 秒。

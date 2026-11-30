@@ -1,0 +1,33 @@
+[package]
+name = "openflare-compute"
+version = "0.1.0"
+edition = "2021"
+description = "OpenFlare Wasmtime HTTP application runtime"
+license = "Apache-2.0"
+
+[dependencies]
+anyhow = "1"
+bytes = "1"
+clap = { version = "4", features = ["derive"] }
+hex = "0.4"
+http = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "http1"] }
+openflare-compute-call = { path = "../shared/compute-call", features = ["control"] }
+openflare-probe = { path = "../shared/probe" }
+rustix = { version = "1.1", features = ["fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+sysinfo = "0.37"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+wasmtime = { version = "=48.0.10", default-features = false, features = ["anyhow", "async", "component-model", "cranelift", "runtime"] }
+wasmtime-wasi = { version = "=48.0.10", default-features = false, features = ["p2"] }
+wasmtime-wasi-http = { version = "=48.0.10", default-features = false, features = ["p2"] }
+zip = { version = "9.2.3", default-features = false, features = ["deflate"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

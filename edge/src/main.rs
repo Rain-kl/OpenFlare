@@ -43,17 +43,6 @@ enum Command {
         #[arg(long, default_value_t = 300)]
         idle_timeout_secs: u64,
     },
-    /// Reconcile deployments on a private compute node without starting the proxy.
-    ComputeAgent {
-        #[arg(long)]
-        server_url: String,
-        #[arg(long)]
-        token_file: PathBuf,
-        #[arg(long)]
-        state_dir: PathBuf,
-        #[arg(long)]
-        compute_control_socket: PathBuf,
-    },
     Run {
         #[arg(long)]
         upgrade: bool,
@@ -126,11 +115,6 @@ fn main() -> Result<()> {
         Command::SelfUpdateVersion => {
             println!("{}", control::update::VERSION);
             Ok(())
-        }
-        Command::ComputeAgent { server_url, token_file, state_dir, compute_control_socket } => {
-            #[cfg(target_os = "linux")]
-            harden_process();
-            control::compute_agent::run(server_url, token_file, state_dir, compute_control_socket)
         }
         Command::AttackRuleCatalog => {
             println!(

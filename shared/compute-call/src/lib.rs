@@ -121,3 +121,5 @@ fn single_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a HeaderVal
     let value = values.next()?;
     values.next().is_none().then_some(value)
 }
+#[cfg(feature = "control")]
+pub mod control;
