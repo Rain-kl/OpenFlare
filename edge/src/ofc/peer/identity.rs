@@ -3,7 +3,8 @@ use openssl::{
     asn1::Asn1Time,
     bn::{BigNum, MsbOption},
     hash::MessageDigest,
-    pkey::PKey,
+    pkey::{PKey, Private},
+    sign::{Signer, Verifier},
     x509::{
         extension::{BasicConstraints, ExtendedKeyUsage, KeyUsage, SubjectAlternativeName},
         X509NameBuilder, X509,
@@ -19,10 +20,12 @@ use rustls::{
 use std::sync::Arc;
 
 const ALPN: &[u8] = b"openflare-ofc/1";
+const PROBE_ALPN: &[u8] = b"openflare-ofc-probe/1";
 pub(super) const SERVER_NAME: &str = "ofc.openflare.internal";
 
 pub(super) struct Identity {
     pub(super) certificate: CertificateDer<'static>,
+    signing_key: PKey<Private>,
     key: PrivateKeyDer<'static>,
 }
 
@@ -62,7 +65,22 @@ impl Identity {
             certificate: certificate.build().to_der()?.into(),
             key: PrivateKeyDer::try_from(key.private_key_to_pkcs8()?)
                 .map_err(anyhow::Error::msg)?,
+            signing_key: key,
         })
+    }
+
+    pub(super) fn sign_route(&self, message: &[u8]) -> Result<Vec<u8>> {
+        Ok(Signer::new_without_digest(&self.signing_key)?.sign_oneshot_to_vec(message)?)
+    }
+
+    pub(super) fn verify_route(
+        certificate: &[u8],
+        message: &[u8],
+        signature: &[u8],
+    ) -> Result<bool> {
+        let key = X509::from_der(certificate)?.public_key()?;
+        let mut verifier = Verifier::new_without_digest(&key)?;
+        Ok(verifier.verify_oneshot(signature, message)?)
     }
 
     fn transport() -> Arc<quinn::TransportConfig> {
@@ -80,6 +98,7 @@ impl Identity {
     pub(super) fn server(
         &self,
         certificates: impl Iterator<Item = CertificateDer<'static>>,
+        probe: bool,
     ) -> Result<quinn::ServerConfig> {
         let mut roots = RootCertStore::empty();
         for certificate in certificates {
@@ -95,6 +114,9 @@ impl Identity {
             .with_client_cert_verifier(verifier)
             .with_single_cert(vec![self.certificate.clone()], self.key.clone_key())?;
         tls.alpn_protocols = vec![ALPN.to_vec()];
+        if probe {
+            tls.alpn_protocols.push(PROBE_ALPN.to_vec());
+        }
         tls.send_tls13_tickets = 0;
         let mut config =
             quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(tls)?));
@@ -105,6 +127,7 @@ impl Identity {
     pub(super) fn client(
         &self,
         certificate: CertificateDer<'static>,
+        probe: bool,
     ) -> Result<quinn::ClientConfig> {
         let mut roots = RootCertStore::empty();
         roots.add(certificate)?;
@@ -113,10 +136,22 @@ impl Identity {
                 .with_safe_default_protocol_versions()?
                 .with_root_certificates(roots)
                 .with_client_auth_cert(vec![self.certificate.clone()], self.key.clone_key())?;
-        tls.alpn_protocols = vec![ALPN.to_vec()];
+        tls.alpn_protocols = vec![if probe { PROBE_ALPN } else { ALPN }.to_vec()];
         tls.resumption = rustls::client::Resumption::disabled();
         let mut config = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls)?));
         config.transport_config(Self::transport());
         Ok(config)
+    }
+}
+
+pub(super) fn is_probe(connection: &quinn::Connection) -> Option<bool> {
+    let handshake = connection
+        .handshake_data()?
+        .downcast::<quinn::crypto::rustls::HandshakeData>()
+        .ok()?;
+    match handshake.protocol.as_deref()? {
+        ALPN => Some(false),
+        PROBE_ALPN => Some(true),
+        _ => None,
     }
 }

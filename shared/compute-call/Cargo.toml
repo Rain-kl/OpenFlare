@@ -4,7 +4,23 @@ version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
 
+[features]
+control = ["dep:anyhow", "dep:bytes", "dep:rand", "dep:reqwest", "dep:serde", "dep:serde_json", "dep:sha2", "dep:tokio", "dep:tracing", "dep:url"]
+stream = ["dep:bytes", "dep:http-body", "dep:http-body-util", "dep:tokio"]
+
 [dependencies]
+anyhow = { version = "1", optional = true }
 base64 = "0.22"
+bytes = { version = "1", optional = true }
 http = "1"
+http-body = { version = "1", optional = true }
+http-body-util = { version = "0.1", optional = true }
+rand = { version = "0.8", optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"], optional = true }
 ring = "0.17"
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+sha2 = { version = "0.10", optional = true }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"], optional = true }
+tracing = { version = "0.1", optional = true }
+url = { version = "2", optional = true }

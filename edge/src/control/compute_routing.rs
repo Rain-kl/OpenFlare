@@ -1,24 +1,46 @@
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Deserialize)]
-pub(crate) struct RelayPath {
+pub(crate) struct RemotePath {
+    #[serde(skip)]
+    pub(crate) node_id: u64,
+    #[serde(skip)]
+    busy_until: u64,
+    #[serde(default)]
+    pub(crate) tunnel_id: u64,
+    #[serde(default)]
     pub(crate) relay_id: u64,
-    pub(crate) gateway_url: String,
-    pub(crate) gateway_secret: String,
+    pub(crate) url: Arc<str>,
+    #[serde(default)]
+    pub(crate) relay_secret: String,
     pub(crate) grant: String,
+    #[serde(default)]
+    pub(crate) probe_grant: String,
     expires_at: u64,
 }
 
-impl RelayPath {
+impl RemotePath {
+    pub(crate) fn busy(&self) -> bool {
+        self.busy_until != 0
+            && SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .is_ok_and(|now| now.as_secs() < self.busy_until)
+    }
+
     pub(crate) fn valid(&self) -> bool {
+        let valid_transport = if self.tunnel_id == 0 {
+            self.relay_id == 0 && self.relay_secret.is_empty()
+        } else {
+            self.relay_id != 0 && !self.relay_secret.is_empty()
+        };
         let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
             return false;
         };
-        self.expires_at.saturating_sub(now.as_secs()) > 1
+        valid_transport && self.expires_at.saturating_sub(now.as_secs()) > 1
     }
 }
 
@@ -27,8 +49,17 @@ pub(crate) struct RemoteRoute {
     project_id: u64,
     pub(crate) deployment_id: u64,
     release_sequence: u64,
-    pub(crate) tunnel_id: u64,
-    pub(crate) relays: Vec<RelayPath>,
+    replicas: Vec<ReplicaPaths>,
+    #[serde(skip)]
+    pub(crate) paths: Vec<RemotePath>,
+}
+
+#[derive(Deserialize)]
+struct ReplicaPaths {
+    node_id: u64,
+    #[serde(default)]
+    busy_until: u64,
+    paths: Vec<RemotePath>,
 }
 
 impl fmt::Debug for RemoteRoute {
@@ -36,37 +67,121 @@ impl fmt::Debug for RemoteRoute {
         f.debug_struct("RemoteRoute")
             .field("project_id", &self.project_id)
             .field("deployment_id", &self.deployment_id)
-            .field("tunnel_id", &self.tunnel_id)
             .finish_non_exhaustive()
     }
 }
 
+impl RemoteRoute {
+    pub(super) fn project_id(&self) -> u64 {
+        self.project_id
+    }
+
+    fn distribute_paths(mut self) -> Option<Self> {
+        if !(1..=4).contains(&self.replicas.len()) {
+            return None;
+        }
+        let mut executors = VecDeque::new();
+        for replica in std::mem::take(&mut self.replicas) {
+            if replica.node_id != 0
+                && (1..=6).contains(&replica.paths.len())
+                && !executors.iter().any(|(id, _, _)| *id == replica.node_id)
+            {
+                executors.push_back((
+                    replica.node_id,
+                    replica.busy_until,
+                    replica.paths.into_iter(),
+                ));
+            }
+        }
+        // Give each replica an attempt before exhausting paths to one instance.
+        while let Some((node_id, busy_until, mut paths)) = executors.pop_front() {
+            if let Some(mut path) = paths.next() {
+                path.node_id = node_id;
+                path.busy_until = busy_until;
+                self.paths.push(path);
+                executors.push_back((node_id, busy_until, paths));
+            }
+        }
+        (!self.paths.is_empty()).then_some(self)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct ActiveRelease {
+    pub(crate) project_id: u64,
+    pub(crate) deployment_id: u64,
+    pub(crate) release_sequence: u64,
+    #[serde(skip)]
+    pub(crate) remote: Option<Arc<RemoteRoute>>,
+}
+
 #[derive(Clone, Default)]
-pub(crate) struct RemoteRoutes(Arc<RwLock<BTreeMap<u64, Arc<RemoteRoute>>>>);
+pub(crate) struct RemoteRoutes(Arc<RwLock<BTreeMap<u64, ActiveRelease>>>);
 
 impl RemoteRoutes {
-    pub(super) fn replace(&self, routes: Vec<RemoteRoute>) {
+    pub(super) fn probe_next(
+        &self,
+        quality: &crate::proxy::compute_paths::PathQuality,
+        after: &mut (u64, usize),
+        interval: std::time::Duration,
+    ) -> Option<(Arc<RemoteRoute>, usize)> {
+        let routes = self.0.read().expect("compute routing lock poisoned");
+        for (project, release) in routes.range(after.0..) {
+            let Some(route) = &release.remote else {
+                continue;
+            };
+            let start = if *project == after.0 { after.1 } else { 0 };
+            for (index, relay) in route.paths.iter().enumerate().skip(start) {
+                if relay.valid()
+                    && !relay.probe_grant.is_empty()
+                    && quality.reserve_probe(route, relay, interval)
+                {
+                    *after = (*project, index + 1);
+                    return Some((route.clone(), index));
+                }
+            }
+        }
+        *after = (0, 0);
+        None
+    }
+
+    pub(crate) fn replace(&self, releases: Vec<ActiveRelease>, routes: Option<Vec<RemoteRoute>>) {
         let mut current = self.0.write().expect("compute routing lock poisoned");
-        let next = routes
+        let mut next: BTreeMap<_, _> = releases
             .into_iter()
-            .filter(|route| {
-                route.project_id != 0
-                    && route.deployment_id != 0
-                    && route.release_sequence != 0
-                    && route.tunnel_id != 0
-                    && (1..=5).contains(&route.relays.len())
+            .filter(|release| {
+                release.project_id != 0
+                    && release.deployment_id != 0
+                    && release.release_sequence != 0
             })
-            .filter(|route| {
-                current
-                    .get(&route.project_id)
-                    .is_none_or(|previous| previous.release_sequence <= route.release_sequence)
-            })
-            .map(|route| (route.project_id, Arc::new(route)))
+            .map(|release| (release.project_id, release))
             .collect();
+        if let Some(routes) = routes {
+            for route in routes {
+                let Some(release) = next.get_mut(&route.project_id) else {
+                    continue;
+                };
+                if release.deployment_id == route.deployment_id
+                    && release.release_sequence == route.release_sequence
+                {
+                    release.remote = route.distribute_paths().map(Arc::new);
+                }
+            }
+        } else {
+            for release in next.values_mut() {
+                release.remote = current
+                    .get(&release.project_id)
+                    .filter(|previous| {
+                        previous.deployment_id == release.deployment_id
+                            && previous.release_sequence == release.release_sequence
+                    })
+                    .and_then(|previous| previous.remote.clone());
+            }
+        }
         *current = next;
     }
 
-    pub(crate) fn get(&self, project_id: u64) -> Option<Arc<RemoteRoute>> {
+    pub(crate) fn get(&self, project_id: u64) -> Option<ActiveRelease> {
         self.0
             .read()
             .expect("compute routing lock poisoned")

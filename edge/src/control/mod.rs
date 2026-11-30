@@ -1,6 +1,8 @@
 use crate::config::SnapshotStore;
-pub(crate) mod compute;
-pub(crate) mod compute_agent;
+pub(crate) use openflare_compute_call::control as compute;
+pub(crate) use compute::read_control_body;
+use compute::{decode_bounded_response, ApiResponse, RetryDelay};
+mod compute_probe;
 pub(crate) mod compute_routing;
 pub(crate) mod config_sync;
 mod node_ip;
@@ -48,6 +50,7 @@ pub struct Runtime {
     pages_releases: PagesReleases,
     pages_ofpd: crate::pages::ofpd::Reader,
     ofc_volume: crate::ofc::VolumeLedger,
+    http_cache: Option<&'static dyn crate::ofc::peer::http_cache::Source>,
     keys: CertificateKeyRing,
     client: Client,
     access_logs: AccessLogSpool,
@@ -60,6 +63,7 @@ pub struct Runtime {
     heartbeat_received: Arc<Notify>,
     compute_executor: Option<compute::Executor>,
     compute_routes: compute_routing::RemoteRoutes,
+    compute_paths: crate::proxy::compute_paths::PathQuality,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +94,8 @@ struct NodePayload<'a> {
     compute_routing_supported: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     compute_capacity: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    compute_metrics: Vec<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ofc_peer: Option<crate::ofc::peer::Advertisement>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
@@ -100,12 +106,6 @@ struct NodePayload<'a> {
     telemetry: Option<HostTelemetry>,
 }
 
-#[derive(Debug, Deserialize)]
-struct ApiResponse<T> {
-    #[serde(default)]
-    error_msg: String,
-    data: Option<T>,
-}
 
 #[derive(Debug, Deserialize)]
 struct Registration {
@@ -126,6 +126,7 @@ struct Heartbeat {
     #[serde(default)]
     agent_settings: Option<AgentSettings>,
     compute_routes: Option<Vec<compute_routing::RemoteRoute>>,
+    compute_releases: Option<Vec<compute_routing::ActiveRelease>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -204,6 +205,7 @@ impl Runtime {
             pages_releases,
             pages_ofpd,
             ofc_volume,
+            http_cache: None,
             keys: CertificateKeyRing::new(),
             client,
             access_logs,
@@ -215,6 +217,7 @@ impl Runtime {
             heartbeat_received: Arc::default(),
             compute_executor: None,
             compute_routes: Default::default(),
+            compute_paths: Default::default(),
         })
     }
 
@@ -266,6 +269,17 @@ impl Runtime {
         self.ofc_volume.clone()
     }
 
+    pub(crate) fn attach_http_cache(
+        &mut self,
+        cache: &'static dyn crate::ofc::peer::http_cache::Source,
+    ) {
+        self.http_cache = Some(cache);
+    }
+
+    pub(crate) fn compute_paths(&self) -> crate::proxy::compute_paths::PathQuality {
+        self.compute_paths.clone()
+    }
+
     async fn run(&self) {
         let _lease = match crate::runtime::claim_control(&self.state_dir).await {
             Ok(lease) => lease,
@@ -308,6 +322,9 @@ impl Runtime {
             if let Err(error) = self.pages_ofpd.start_regional(&identity.node_id, peer_port) {
                 tracing::warn!(%error, "OFC regional endpoint unavailable");
             }
+            if let Some((regional, cache)) = self.pages_ofpd.regional().zip(self.http_cache) {
+                regional.attach_http_cache(cache);
+            }
             if let Some(current) = self.state.current() {
                 if let Err(error) = authenticated.fetch_missing_keys(&current).await {
                     tracing::warn!(%error, "initial TLS private key hydration failed");
@@ -329,10 +346,14 @@ impl Runtime {
                     authenticated.pages_ofpd.regional(),
                 ),
                 authenticated.pages_ofpd.run_regional(),
+                compute_probe::run(&authenticated.compute_routes, &authenticated.compute_paths),
                 async {
                     if let Some(executor) = &authenticated.compute_executor {
                         executor
-                            .run(&compute::Controller::from(&authenticated))
+                            .run(&compute::Controller::new(
+                                authenticated.base_url.clone(), authenticated.client.clone(),
+                                authenticated.token.clone(), false,
+                            ))
                             .await;
                     }
                 },
@@ -417,8 +438,8 @@ impl Runtime {
                 retry.wait().await;
                 continue;
             }
-            if let Some(routes) = response.compute_routes {
-                self.compute_routes.replace(routes);
+            if let Some(releases) = response.compute_releases {
+                self.compute_routes.replace(releases, response.compute_routes);
             }
             let performance_policy = match manifest.resources.get(PERFORMANCE_KEY) {
                 Some(resource) => match resource.read(self, PERFORMANCE_KEY).await {
@@ -439,10 +460,21 @@ impl Runtime {
             if let Some(epoch) = ofc_epoch {
                 self.reconcile_ofc_neighbors(epoch, &manifest).await;
             }
-            if let Some(executor) = &self.compute_executor {
-                executor.offer(&manifest);
+            if let (Some(executor), Some(resource)) = (
+                &self.compute_executor,
+                manifest.resources.get(compute::ASSIGNMENTS_KEY),
+            ) {
+                executor.offer(&resource.sha256, &resource.inline_json);
             }
             site.reconcile(self, node_id, &manifest, wake).await;
+            if let Some(cache) = self.http_cache {
+                let snapshot = self.state.current();
+                cache.set_http_snapshot(
+                    snapshot
+                        .as_ref()
+                        .map(|snapshot| snapshot.payload_checksum.as_str()),
+                );
+            }
             pages_wake.notify_one();
             if current.is_none() && self.reconcile_performance(performance_policy) {
                 return;
@@ -461,17 +493,96 @@ impl Runtime {
 
     async fn reconcile_ofc_neighbors(&self, epoch: u64, manifest: &Manifest) {
         const KEY: &str = "ofc-neighbors.v1";
+        const BACKBONE_KEY: &str = "ofc-backbone.v1";
+        const TOPOLOGY_KEY: &str = "ofc-topology.v1";
+        const PROBE_KEY: &str = "ofc-probe.v1";
+        const GRAPH_KEY: &str = "ofc-graph.v1";
+        const OWNERS_KEY: &str = "ofc-fill-owners.v1";
+        const HTTP_KEY: &str = "ofc-http.v1";
         let Some(regional) = self.pages_ofpd.regional() else {
             return;
         };
-        let result = match manifest.resources.get(KEY) {
-            Some(resource) => resource.read(self, KEY).await,
-            None => Ok(Vec::new()),
+        let probe = match manifest.resources.get(PROBE_KEY) {
+            Some(resource) => match resource.read(self, PROBE_KEY).await {
+                Ok(probe) => Some(probe),
+                Err(error) => {
+                    tracing::warn!(%error, "could not apply OFC probe assignment");
+                    None
+                }
+            },
+            None => None,
+        };
+        let backbone = match manifest.resources.get(BACKBONE_KEY) {
+            Some(resource) => match resource.read_bounded(self, BACKBONE_KEY, 4096).await {
+                Ok(peer) => Some(peer),
+                Err(error) => {
+                    tracing::warn!(%error, "could not apply OFC backbone authorization");
+                    None
+                }
+            },
+            None => None,
+        };
+        let result = match (
+            manifest.resources.get(TOPOLOGY_KEY),
+            manifest.resources.get(KEY),
+        ) {
+            (Some(resource), _) => resource.read(self, TOPOLOGY_KEY).await,
+            (None, Some(resource)) => resource.read::<Vec<_>>(self, KEY).await.map(Into::into),
+            (None, None) => Ok(crate::ofc::peer::TopologyDirectory::default()),
         }
-        .and_then(|neighbors| regional.reconcile(epoch, neighbors));
+        .and_then(|directory| regional.reconcile(epoch, directory, probe, backbone));
         if let Err(error) = result {
             tracing::warn!(%error, "could not apply OFC neighbor directory");
+            return;
         }
+        if let Some(cache) = self.http_cache {
+            let directory = match manifest.resources.get(HTTP_KEY) {
+                Some(resource) => match resource.read_bounded(self, HTTP_KEY, 4096).await {
+                    Ok(directory) => Some(directory),
+                    Err(error) => {
+                        tracing::warn!(%error, "could not apply OFC HTTP cache directory");
+                        None
+                    }
+                },
+                None => None,
+            };
+            cache.set_http_directory(directory);
+        }
+        use crate::ofc::peer::graph::{Graph, MAX_GRAPH_BYTES};
+        let result = match manifest.resources.get(GRAPH_KEY) {
+            Some(resource) if resource.revision == "backbone.v1" => resource
+                .read_bounded(self, GRAPH_KEY, MAX_GRAPH_BYTES)
+                .await
+                .and_then(|graph| Graph::backbone(graph, regional.node_id())),
+            Some(resource) => resource
+                .read_bounded(self, GRAPH_KEY, MAX_GRAPH_BYTES)
+                .await
+                .and_then(|edges| Graph::new(edges, &resource.revision, regional.node_id())),
+            None => Ok(Graph::default()),
+        };
+        let graph = result.unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not apply OFC graph");
+            crate::ofc::peer::graph::Graph::default()
+        });
+        regional.reconcile_graph(epoch, graph);
+        let owners = match manifest.resources.get(OWNERS_KEY) {
+            Some(resource) => {
+                resource
+                    .read(self, OWNERS_KEY)
+                    .await
+                    .and_then(|members| {
+                        crate::ofc::peer::fill::Owners::new(members, resource.sha256.clone()).map(Some)
+                    })
+            }
+            None => Ok(None),
+        };
+        regional.reconcile_fill_owners(
+            epoch,
+            owners.unwrap_or_else(|error| {
+                tracing::warn!(%error, "could not apply OFC fill owner directory");
+                None
+            }),
+        );
     }
 
     async fn reconcile_tunnel_routing(&self, resource: &config_sync::Resource) {
@@ -594,6 +705,7 @@ impl Runtime {
             compute_executor_supported: self.compute_executor.is_some(),
             compute_routing_supported: false,
             compute_capacity: None,
+            compute_metrics: Vec::new(),
             ofc_peer: None,
             access_logs: Vec::new(),
             last_error: "",
@@ -647,9 +759,9 @@ impl Runtime {
             ("unknown", "Waiting for configuration")
         };
         let node_ip = self.node_ip.current();
-        let compute_capacity = match &self.compute_executor {
-            Some(executor) => executor.capacity().await,
-            None => None,
+        let (compute_capacity, compute_metrics) = match &self.compute_executor {
+            Some(executor) => tokio::join!(executor.capacity(), executor.take_metrics()),
+            None => (None, Vec::new()),
         };
         let payload = NodePayload {
             schema_version: 2,
@@ -670,6 +782,7 @@ impl Runtime {
             compute_executor_supported: self.compute_executor.is_some(),
             compute_routing_supported: true,
             compute_capacity,
+            compute_metrics,
             ofc_peer: self
                 .pages_ofpd
                 .regional()
@@ -747,7 +860,10 @@ impl Runtime {
                 "control plane revoked node credentials; wiping in-memory TLS keys"
             );
             self.keys.clear();
-            self.compute_routes.replace(Vec::new());
+            self.compute_routes.replace(Vec::new(), None);
+            if let Some(cache) = self.http_cache {
+                cache.set_http_directory(None);
+            }
             if let Some(regional) = self.pages_ofpd.regional() {
                 regional.revoke();
             }
@@ -884,63 +1000,11 @@ impl Runtime {
 }
 
 fn controller_client(server_url: &str) -> Result<(String, Client)> {
-    let url = url::Url::parse(server_url).context("invalid control plane URL")?;
-    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    anyhow::ensure!(
-        url.scheme() == "https" || (loopback && url.scheme() == "http"),
-        "control plane URL requires HTTPS"
-    );
-    anyhow::ensure!(
-        url.username().is_empty()
-            && url.password().is_none()
-            && url.query().is_none()
-            && url.fragment().is_none()
-            && url.host().is_some(),
-        "invalid control plane URL components"
-    );
-    let base_url = url.as_str().trim_end_matches('/').to_owned();
-    let client = Client::builder()
-        .timeout(Duration::from_secs(15))
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent(edge_user_agent())
-        .build()?;
-    Ok((base_url, client))
-}
-
-async fn read_control_body(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
-    if response
-        .content_length()
-        .is_some_and(|length| length > limit as u64)
-    {
-        anyhow::bail!("controller response exceeds the size limit");
-    }
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
-        anyhow::ensure!(
-            body.len().saturating_add(chunk.len()) <= limit,
-            "controller response exceeds the size limit"
-        );
-        body.extend_from_slice(&chunk);
-    }
-    Ok(body)
+    compute::controller_client(server_url, &edge_user_agent())
 }
 
 async fn decode_response<T: for<'de> Deserialize<'de>>(response: reqwest::Response) -> Result<T> {
     decode_bounded_response(response, 128 * 1024 * 1024).await
-}
-
-async fn decode_bounded_response<T: for<'de> Deserialize<'de>>(
-    response: reqwest::Response,
-    limit: usize,
-) -> Result<T> {
-    let body = read_control_body(response.error_for_status()?, limit).await?;
-    let decoded: ApiResponse<T> = serde_json::from_slice(&body)?;
-    if !decoded.error_msg.is_empty() {
-        anyhow::bail!("server returned error: {}", decoded.error_msg);
-    }
-    decoded
-        .data
-        .ok_or_else(|| anyhow::anyhow!("server response has no data"))
 }
 
 #[async_trait]
@@ -965,19 +1029,6 @@ impl BackgroundService for Runtime {
     }
 }
 
-#[derive(Default)]
-struct RetryDelay {
-    attempts: u32,
-}
-
-impl RetryDelay {
-    async fn wait(&mut self) {
-        let seconds = 1_u64 << self.attempts.min(6);
-        let millis = rand::random::<u64>() % (seconds * 500);
-        self.attempts = self.attempts.saturating_add(1);
-        tokio::time::sleep(Duration::from_millis(seconds * 500 + millis)).await;
-    }
-}
 
 fn identity_path(state_dir: &Path) -> PathBuf {
     state_dir.join("identity.json")

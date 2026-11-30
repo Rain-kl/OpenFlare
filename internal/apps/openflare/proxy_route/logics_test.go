@@ -137,7 +137,7 @@ func TestRouteCanMoveAwayFromAlreadyMissingPagesProject(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestComputeRouteUsesProjectAndFailsClosedOnLegacyIngress(t *testing.T) {
+func TestComputeRouteBindsProjectWithoutOrigin(t *testing.T) {
 	t.Cleanup(setupProxyRouteTestDB(t))
 	ctx := t.Context()
 	require.NoError(t, db.DB(ctx).AutoMigrate(&model.ComputeProject{}))
@@ -153,7 +153,8 @@ func TestComputeRouteUsesProjectAndFailsClosedOnLegacyIngress(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, view.ComputeProjectID)
 	require.Equal(t, project.ID, *view.ComputeProjectID)
-	require.Equal(t, edgeconfig.ComputeCompatibilityOrigin, view.OriginURL)
+	require.Empty(t, view.OriginURL)
+	require.Empty(t, view.UpstreamList)
 	input.UpstreamType = edgeconfig.UpstreamTypeDirect
 	view, err = UpdateProxyRoute(ctx, view.ID, input)
 	require.NoError(t, err)

@@ -881,6 +881,10 @@ definitions:
     properties:
       agent_settings:
         $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.AgentSettings'
+      compute_releases:
+        items:
+          $ref: '#/definitions/model.ComputeRelease'
+        type: array
       compute_routes:
         items:
           $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRemoteRoute'
@@ -901,12 +905,23 @@ definitions:
       node_id:
         type: string
     type: object
+  apps_openflare_agent.archiveSeedResponse:
+    properties:
+      granted:
+        type: boolean
+    type: object
   apps_openflare_agent.computeHeartbeatInput:
     properties:
       compute_capacity:
         $ref: '#/definitions/model.ComputeCapacity'
+      compute_metrics:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_model_analytics.ComputeExecutionSample'
+        type: array
       config_sync_version:
         type: integer
+      direct_ingress:
+        type: boolean
       host_metrics:
         $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.NodeMetricSnapshot'
       profile:
@@ -3065,6 +3080,8 @@ definitions:
         type: integer
       capacity_weight:
         type: integer
+      compute_direct_url:
+        type: string
       geo_latitude:
         type: number
       geo_longitude:
@@ -3264,6 +3281,8 @@ definitions:
       compute_capacity:
         $ref: '#/definitions/model.ComputeCapacity'
       compute_capacity_at:
+        type: string
+      compute_direct_url:
         type: string
       created_at:
         type: string
@@ -6997,6 +7016,36 @@ definitions:
       total_rows:
         type: integer
     type: object
+  github_com_Rain-kl_Wavelet_internal_model_analytics.ComputeExecutionSample:
+    properties:
+      cancelled:
+        type: integer
+      cpu_micros:
+        type: integer
+      deployment_id:
+        type: integer
+      elapsed_micros:
+        type: integer
+      executions:
+        type: integer
+      failures:
+        type: integer
+    type: object
+  github_com_Rain-kl_Wavelet_internal_model_analytics.ComputeMetricBucket:
+    properties:
+      bucket_epoch:
+        type: integer
+      cancelled:
+        type: integer
+      cpu_micros:
+        type: integer
+      elapsed_micros:
+        type: integer
+      executions:
+        type: integer
+      failures:
+        type: integer
+    type: object
   github_com_Rain-kl_Wavelet_internal_openflare_edgeconfig.PoWConfig:
     properties:
       algorithm:
@@ -7196,6 +7245,23 @@ definitions:
       schema_version:
         type: integer
     type: object
+  github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputePath:
+    properties:
+      expires_at:
+        type: integer
+      grant:
+        type: string
+      probe_grant:
+        type: string
+      relay_id:
+        type: integer
+      relay_secret:
+        type: string
+      tunnel_id:
+        type: integer
+      url:
+        type: string
+    type: object
   github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputePreparationAttempt:
     properties:
       attempt:
@@ -7228,33 +7294,29 @@ definitions:
     - revision
     - sequence
     type: object
-  github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRelayPath:
-    properties:
-      expires_at:
-        type: integer
-      gateway_secret:
-        type: string
-      gateway_url:
-        type: string
-      grant:
-        type: string
-      relay_id:
-        type: integer
-    type: object
   github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRemoteRoute:
     properties:
       deployment_id:
         type: integer
       project_id:
         type: integer
-      relays:
-        items:
-          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRelayPath'
-        type: array
       release_sequence:
         type: integer
-      tunnel_id:
+      replicas:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeReplicaPaths'
+        type: array
+    type: object
+  github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeReplicaPaths:
+    properties:
+      busy_until:
         type: integer
+      node_id:
+        type: integer
+      paths:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputePath'
+        type: array
     type: object
   github_com_Rain-kl_Wavelet_internal_openflare_protocol.ConfigManifest:
     properties:
@@ -7714,6 +7776,10 @@ definitions:
         $ref: '#/definitions/model.ComputeCapacity'
       compute_executor_supported:
         type: boolean
+      compute_metrics:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_model_analytics.ComputeExecutionSample'
+        type: array
       compute_routing_supported:
         type: boolean
       config_sync_version:
@@ -7800,12 +7866,45 @@ definitions:
       virtualization:
         type: string
     type: object
+  github_com_Rain-kl_Wavelet_internal_openflare_protocol.OFCLinkObservation:
+    properties:
+      backbone:
+        type: boolean
+      connection_id:
+        type: string
+      lost_packets:
+        type: integer
+      node_id:
+        type: string
+      probe:
+        type: boolean
+      rtt_micros:
+        type: integer
+      sent_packets:
+        type: integer
+      staging:
+        type: boolean
+    type: object
   github_com_Rain-kl_Wavelet_internal_openflare_protocol.OFCPeerAdvertisement:
     properties:
+      backbone_supported:
+        type: boolean
       certificate:
         type: string
+      links:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.OFCLinkObservation'
+        type: array
       port:
         type: integer
+      probe_supported:
+        type: boolean
+      three_hop_supported:
+        type: boolean
+      topology_graph_supported:
+        type: boolean
+      topology_supported:
+        type: boolean
     type: object
   github_com_Rain-kl_Wavelet_internal_openflare_protocol.PagesOFPDDescriptor:
     properties:
@@ -7923,6 +8022,10 @@ definitions:
         $ref: '#/definitions/model.ComputeCapacity'
       compute_executor_supported:
         type: boolean
+      compute_metrics:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_model_analytics.ComputeExecutionSample'
+        type: array
       compute_routing_supported:
         type: boolean
       config_sync_version:
@@ -8691,6 +8794,10 @@ definitions:
         type: integer
       runtime:
         type: string
+      source:
+        type: string
+      source_ref:
+        type: string
     type: object
   model.ComputeBenchmark:
     properties:
@@ -8725,6 +8832,8 @@ definitions:
         $ref: '#/definitions/model.ComputeBenchmark'
       deployment_slots:
         type: integer
+      direct_ingress:
+        type: boolean
       effective_cpu_millis:
         type: integer
       free_deployment_slots:
@@ -8762,6 +8871,10 @@ definitions:
         type: integer
       runtime:
         type: string
+      source:
+        type: string
+      source_ref:
+        type: string
     type: object
   model.ComputeDeploymentView:
     properties:
@@ -8781,11 +8894,25 @@ definitions:
         $ref: '#/definitions/model.ComputePreparation'
       project_id:
         type: integer
+      replicas:
+        items:
+          $ref: '#/definitions/model.ComputePreparation'
+        type: array
       runtime:
+        type: string
+      source:
+        type: string
+      source_ref:
         type: string
     type: object
   model.ComputePlacement:
     properties:
+      executor_node_ids:
+        items:
+          type: integer
+        maxItems: 4
+        type: array
+        uniqueItems: true
       min_affinity_cores:
         type: integer
       min_coremark_score:
@@ -8795,6 +8922,10 @@ definitions:
       min_effective_cpu_millis:
         type: integer
       min_memory_available_bytes:
+        type: integer
+      min_ready:
+        maximum: 4
+        minimum: 1
         type: integer
       min_temporary_free_bytes:
         type: integer
@@ -8808,6 +8939,10 @@ definitions:
         - edge_node
         - compute_node
         type: string
+      replicas:
+        maximum: 4
+        minimum: 1
+        type: integer
     required:
     - node_type
     type: object
@@ -8817,7 +8952,11 @@ definitions:
         type: integer
       deployment_id:
         type: integer
+      executor_node_id:
+        type: integer
       ready_until:
+        type: string
+      reserved_until:
         type: string
       revision:
         type: integer
@@ -8840,6 +8979,15 @@ definitions:
         type: integer
       updated_at:
         type: string
+    type: object
+  model.ComputeRelease:
+    properties:
+      deployment_id:
+        type: integer
+      project_id:
+        type: integer
+      release_sequence:
+        type: integer
     type: object
   model.DNSAccount:
     properties:
@@ -9011,6 +9159,8 @@ definitions:
         type: integer
       capacity_weight:
         type: integer
+      compute_direct_url:
+        type: string
       contract_version:
         type: integer
       created_at:
@@ -12588,7 +12738,7 @@ paths:
       consumes:
       - application/json
       parameters:
-      - description: Agent 版本、节点资源指标与可选执行器容量
+      - description: Agent 版本、节点资源、执行器容量与直连监听状态
         in: body
         name: body
         required: true
@@ -12632,7 +12782,7 @@ paths:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
       - AgentTokenAuth: []
-      summary: 内网计算节点心跳
+      summary: 独立计算节点心跳
       tags:
       - openflare-agent
   /api/v1/agent/compute/projects/{project_id}/deployments/{deployment_id}/claim:
@@ -13085,6 +13235,65 @@ paths:
       security:
       - AgentTokenAuth: []
       summary: 读取固定 Pages 部署的 OFPD 区间
+      tags:
+      - openflare-agent
+  /api/v1/agent/pages/projects/{project_id}/deployments/{deployment_id}/ofpd/seed-lease:
+    post:
+      parameters:
+      - description: Pages 项目 ID
+        in: path
+        name: project_id
+        required: true
+        type: integer
+      - description: 当前部署 ID
+        in: path
+        name: deployment_id
+        required: true
+        type: integer
+      - description: OFPD 文件 SHA-256 强 ETag
+        in: header
+        name: If-Match
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 是否获得整包预热租约
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_openflare_agent.archiveSeedResponse'
+              type: object
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "401":
+          description: Token 无效
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "403":
+          description: 节点或项目不在授权范围
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: 部署产物不可用
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "412":
+          description: 版本校验失败
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+      security:
+      - AgentTokenAuth: []
+      summary: 申请 Pages 整包区域预热租约
       tags:
       - openflare-agent
   /api/v1/agent/pages/projects/{project_id}/latest/hash:
@@ -17361,6 +17570,48 @@ paths:
       summary: 创建边缘计算项目
       tags:
       - openflare-compute
+  /api/v1/d/compute/{id}:
+    get:
+      parameters:
+      - description: 项目 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.ComputeProject'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      - AccessTokenAuth: []
+      summary: 查看边缘计算项目
+      tags:
+      - openflare-compute
   /api/v1/d/compute/{id}/activate:
     post:
       consumes:
@@ -17484,11 +17735,30 @@ paths:
         in: formData
         name: placement
         type: string
-      - description: OpenFlare 函数部署包，最多 8 MiB
+      - description: 部署来源，可选 upload、url 或 github_release，默认 upload
+        in: formData
+        name: source
+        type: string
+      - description: upload 来源的 WASI HTTP 组件或部署包，最多 8 MiB
         in: formData
         name: file
-        required: true
         type: file
+      - description: url 来源的公网 HTTPS 下载地址
+        in: formData
+        name: url
+        type: string
+      - description: github_release 来源的 owner/repo
+        in: formData
+        name: repository
+        type: string
+      - description: GitHub Release 标签，留空时选择最新发布
+        in: formData
+        name: tag
+        type: string
+      - description: GitHub Release 中的精确资产名
+        in: formData
+        name: asset
+        type: string
       produces:
       - application/json
       responses:
@@ -17524,7 +17794,110 @@ paths:
       security:
       - SessionCookie: []
       - AccessTokenAuth: []
-      summary: 上传边缘计算部署包
+      summary: 导入边缘计算部署
+      tags:
+      - openflare-compute
+  /api/v1/d/compute/{id}/deployments/{deployment_id}:
+    get:
+      parameters:
+      - description: 项目 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 部署 ID
+        in: path
+        name: deployment_id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.ComputeDeploymentView'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      - AccessTokenAuth: []
+      summary: 查看边缘计算部署版本
+      tags:
+      - openflare-compute
+  /api/v1/d/compute/{id}/metrics:
+    get:
+      parameters:
+      - description: 项目 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 查询小时数，支持 1、24、168，默认 24
+        in: query
+        name: hours
+        type: integer
+      - description: 部署版本 ID
+        in: query
+        name: deployment_id
+        type: integer
+      - description: 执行节点标识
+        in: query
+        name: node_id
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_model_analytics.ComputeMetricBucket'
+                  type: array
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      - AccessTokenAuth: []
+      summary: 查询计算应用的执行指标
       tags:
       - openflare-compute
   /api/v1/d/compute/{id}/prepare:

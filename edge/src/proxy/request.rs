@@ -37,6 +37,11 @@ impl ProxyService {
             return Ok(true);
         };
         ctx.snapshot = Some(Arc::clone(&config));
+        if route.is_compute() {
+            ctx.compute_release = route
+                .compute_project_id
+                .and_then(|project| self.compute_routes.get(project));
+        }
         ctx.upstream_start = config.upstream_start(route.id);
         let has_tls = route.enable_https && route.certificate_id_for_host(&host).is_some();
         if !ctx.https && has_tls && (route.redirect_http || route.site_auth_ttl_hours > 0) {

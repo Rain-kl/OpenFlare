@@ -47,8 +47,7 @@ func resolveProxyRouteUpstreams(ctx context.Context, upstreamType string, input 
 		if err := validateComputeRouteInput(ctx, input.ComputeProjectID); err != nil {
 			return "", nil, nil, err
 		}
-		originURL := edgeconfig.ComputeCompatibilityOrigin
-		return originURL, nil, []string{originURL}, nil
+		return "", nil, []string{}, nil
 	case edgeconfig.UpstreamTypeTunnel, edgeconfig.UpstreamTypePages:
 		if upstreamType == edgeconfig.UpstreamTypePages {
 			if err := validatePagesRouteInput(ctx, input.PagesProjectID); err != nil {
@@ -151,7 +150,10 @@ func validateProxyRouteAuth(input *Input, ttl int) error {
 func populateProxyRouteFields(route *model.ProxyRoute, input Input, resolved resolvedRouteFields) {
 	route.SiteName = resolved.siteName
 	route.OriginID = resolved.originID
-	route.OriginURL = resolved.upstreams[0]
+	route.OriginURL = ""
+	if len(resolved.upstreams) != 0 {
+		route.OriginURL = resolved.upstreams[0]
+	}
 	route.OriginHost = resolved.originHost
 	route.Upstreams = resolved.jsonFields.upstreamsJSON
 	route.Enabled = input.Enabled

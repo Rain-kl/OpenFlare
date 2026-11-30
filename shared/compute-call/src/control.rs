@@ -1,5 +1,3 @@
-use super::config_sync::{Manifest, Resource};
-use super::{decode_response, Runtime};
 use anyhow::{ensure, Context, Result};
 use bytes::BytesMut;
 use reqwest::{header, Client, StatusCode};
@@ -13,7 +11,7 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::{interval, timeout, Instant, MissedTickBehavior};
 
-const KEY: &str = "compute.v1";
+pub const ASSIGNMENTS_KEY: &str = "compute.v1";
 const LOCAL_CONTROL: &str = "http://localhost/v1/deployments";
 const MAX_PACKAGE_BYTES: usize = 8 << 20;
 const MAX_RESIDENT_VERSIONS: usize = 16;
@@ -24,35 +22,63 @@ const INVOCATION_LEASE: Duration = Duration::from_secs(25);
 const PREPARE_RETRY: Duration = Duration::from_secs(20);
 
 #[derive(Clone)]
-pub(super) struct Executor {
+pub struct Executor {
     local: Client,
-    config: watch::Sender<Option<Resource>>,
+    config: watch::Sender<Option<AssignmentOffer>>,
     ingress: Option<Ingress>,
 }
 
 #[derive(Clone)]
-pub(super) struct Controller {
-    pub(super) base_url: String,
-    pub(super) token: String,
-    pub(super) client: Client,
-    pub(super) private_node: bool,
+pub struct Controller {
+    base_url: String,
+    token: String,
+    client: Client,
+    private_node: bool,
 }
 
-impl From<&Runtime> for Controller {
-    fn from(runtime: &Runtime) -> Self {
+impl Controller {
+    pub fn new(base_url: String, client: Client, token: String, private_node: bool) -> Self {
         Self {
-            base_url: runtime.base_url.clone(),
-            token: runtime.token.clone(),
-            client: runtime.client.clone(),
-            private_node: false,
+            base_url,
+            token,
+            client,
+            private_node,
         }
+    }
+
+    pub async fn heartbeat<T: for<'de> Deserialize<'de>>(
+        &self,
+        payload: serde_json::Value,
+    ) -> Result<Option<T>> {
+        let response = self
+            .client
+            .post(format!("{}/api/v1/agent/compute/heartbeat", self.base_url))
+            .header("X-Agent-Token", &self.token)
+            .json(&payload)
+            .send()
+            .await?;
+        if matches!(
+            response.status(),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+        ) {
+            return Ok(None);
+        }
+        decode_bounded_response(response, 64 << 10).await.map(Some)
     }
 }
 
+#[derive(Clone, Deserialize)]
+pub struct AssignmentOffer {
+    pub sha256: String,
+    #[serde(default)]
+    pub inline_json: String,
+}
+
 #[derive(Clone)]
-pub(crate) struct Ingress {
-    pub(crate) socket: Arc<str>,
+pub struct Ingress {
+    pub socket: Arc<str>,
     targets: Arc<RwLock<BTreeMap<u64, (u64, Instant)>>>,
+    busy_until: Arc<RwLock<Option<Instant>>>,
 }
 
 impl Ingress {
@@ -67,10 +93,18 @@ impl Ingress {
         Ok(Self {
             socket: Arc::from(socket),
             targets: Arc::default(),
+            busy_until: Arc::default(),
         })
     }
 
-    pub(crate) fn deployment(&self, project_id: u64) -> Option<u64> {
+    pub fn busy(&self) -> bool {
+        self.busy_until
+            .read()
+            .expect("compute capacity lock")
+            .is_some_and(|until| Instant::now() < until)
+    }
+
+    pub fn deployment(&self, project_id: u64) -> Option<u64> {
         let targets = self
             .targets
             .read()
@@ -138,7 +172,7 @@ struct Lease {
 }
 
 impl Executor {
-    pub(super) fn open(socket: PathBuf, invoke_socket: Option<PathBuf>) -> Result<Self> {
+    pub fn open(socket: PathBuf, invoke_socket: Option<PathBuf>) -> Result<Self> {
         ensure!(
             socket.is_absolute(),
             "compute control socket must be absolute"
@@ -162,11 +196,11 @@ impl Executor {
         })
     }
 
-    pub(super) fn ingress(&self) -> Option<Ingress> {
+    pub fn ingress(&self) -> Option<Ingress> {
         self.ingress.clone()
     }
 
-    pub(super) async fn capacity(&self) -> Option<serde_json::Value> {
+    pub async fn capacity(&self) -> Option<serde_json::Value> {
         let result = timeout(Duration::from_millis(250), async {
             let response = self
                 .local
@@ -179,34 +213,68 @@ impl Executor {
             ) {
                 return Ok::<_, anyhow::Error>(None);
             }
-            let body = super::read_control_body(response.error_for_status()?, 4096).await?;
+            let body = read_control_body(response.error_for_status()?, 4096).await?;
             Ok(Some(serde_json::from_slice(&body)?))
         })
         .await;
-        match result {
+        let capacity = match result {
             Ok(Ok(capacity)) => capacity,
             Ok(Err(error)) => {
                 tracing::debug!(%error, "could not read local executor capacity");
                 None
             }
             Err(_) => None,
+        };
+        if let Some(ingress) = &self.ingress {
+            let slots = capacity
+                .as_ref()
+                .and_then(|value: &serde_json::Value| value.get("free_invocation_slots"))
+                .and_then(serde_json::Value::as_u64);
+            *ingress.busy_until.write().expect("compute capacity lock") =
+                (slots == Some(0)).then(|| Instant::now() + Duration::from_secs(10));
+        }
+        capacity
+    }
+
+    pub async fn take_metrics(&self) -> Vec<serde_json::Value> {
+        let result = timeout(Duration::from_millis(250), async {
+            let response = self
+                .local
+                .post("http://localhost/v1/metrics")
+                .send()
+                .await?;
+            let body = read_control_body(response.error_for_status()?, 16 << 10).await?;
+            Ok::<_, anyhow::Error>(serde_json::from_slice(&body)?)
+        })
+        .await;
+        match result {
+            Ok(Ok(metrics)) => metrics,
+            Ok(Err(error)) => {
+                tracing::debug!(%error, "could not read executor metrics");
+                Vec::new()
+            }
+            Err(_) => Vec::new(),
         }
     }
 
-    pub(super) fn offer(&self, manifest: &Manifest) {
-        let Some(resource) = manifest.resources.get(KEY) else {
-            return;
-        };
-        self.publish(resource);
+    pub fn offer(&self, sha256: &str, inline_json: &str) {
+        self.config.send_if_modified(|previous| {
+            if previous
+                .as_ref()
+                .is_some_and(|previous| previous.sha256 == sha256)
+            {
+                return false;
+            }
+            *previous = Some(AssignmentOffer {
+                sha256: sha256.to_owned(),
+                inline_json: inline_json.to_owned(),
+            });
+            true
+        });
     }
 
-    pub(super) fn revoke(&self) {
-        self.publish(&Resource {
-            sha256: hex::encode(Sha256::digest(b"[]")),
-            inline_json: "[]".into(),
-            metadata: None,
-            revision: String::new(),
-        });
+    pub fn revoke(&self) {
+        self.offer(&format!("{:x}", Sha256::digest(b"[]")), "[]");
         if let Some(ingress) = &self.ingress {
             ingress
                 .targets
@@ -216,20 +284,7 @@ impl Executor {
         }
     }
 
-    fn publish(&self, resource: &Resource) {
-        self.config.send_if_modified(|previous| {
-            if previous
-                .as_ref()
-                .is_some_and(|previous| previous.sha256 == resource.sha256)
-            {
-                return false;
-            }
-            *previous = Some(resource.clone());
-            true
-        });
-    }
-
-    pub(super) async fn run(&self, runtime: &Controller) {
+    pub async fn run(&self, runtime: &Controller) {
         let mut updates = self.config.subscribe();
         let mut digest = String::new();
         let mut assignments = BTreeMap::<u64, Assignment>::new();
@@ -355,7 +410,7 @@ impl Executor {
             .timeout(CONTROL_TIMEOUT)
             .json(&serde_json::json!({"revision": assignment.revision, "previous_attempt": assignment.attempt}))
             .send().await?;
-        let claim: Claim = decode_response(response).await?;
+        let claim: Claim = decode_bounded_response(response, 4096).await?;
         ensure!(
             claim.attempt > assignment.attempt,
             "invalid compute preparation attempt"
@@ -510,7 +565,7 @@ impl Executor {
 
 async fn read_assignments(
     runtime: &Controller,
-    resource: &Resource,
+    resource: &AssignmentOffer,
 ) -> Result<BTreeMap<u64, Assignment>> {
     let path = if runtime.private_node {
         "compute/assignments"
@@ -521,11 +576,29 @@ async fn read_assignments(
         .client
         .get(format!("{}/api/v1/agent/{path}", runtime.base_url))
         .header("X-Agent-Token", &runtime.token)
-        .query(&[("key", KEY), ("sha256", resource.sha256.as_str())]);
-    let contents = timeout(CONTROL_TIMEOUT, resource.body_from(request, KEY, 1 << 20))
-        .await
-        .context("compute assignment read deadline exceeded")??;
-    let incoming: Vec<Assignment> = serde_json::from_str(&contents)?;
+        .query(&[
+            ("key", ASSIGNMENTS_KEY),
+            ("sha256", resource.sha256.as_str()),
+        ]);
+    let contents = if resource.inline_json.is_empty() {
+        let response = request
+            .timeout(CONTROL_TIMEOUT)
+            .send()
+            .await?
+            .error_for_status()?;
+        read_control_body(response, 1 << 20).await?
+    } else {
+        ensure!(
+            resource.inline_json.len() <= 1 << 20,
+            "compute assignment resource exceeds the size limit"
+        );
+        resource.inline_json.as_bytes().to_vec()
+    };
+    ensure!(
+        format!("{:x}", Sha256::digest(&contents)) == resource.sha256,
+        "compute assignment checksum mismatch"
+    );
+    let incoming: Vec<Assignment> = serde_json::from_slice(&contents)?;
     let mut assignments = BTreeMap::new();
     for assignment in incoming {
         ensure!(
@@ -538,4 +611,81 @@ async fn read_assignments(
         );
     }
     Ok(assignments)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ApiResponse<T> {
+    #[serde(default)]
+    pub error_msg: String,
+    pub data: Option<T>,
+}
+
+pub fn controller_client(server_url: &str, user_agent: &str) -> Result<(String, Client)> {
+    let url = url::Url::parse(server_url).context("invalid control plane URL")?;
+    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    anyhow::ensure!(
+        url.scheme() == "https" || (loopback && url.scheme() == "http"),
+        "control plane URL requires HTTPS"
+    );
+    anyhow::ensure!(
+        url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none()
+            && url.host().is_some(),
+        "invalid control plane URL components"
+    );
+    let base_url = url.as_str().trim_end_matches('/').to_owned();
+    let client = Client::builder()
+        .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(user_agent)
+        .build()?;
+    Ok((base_url, client))
+}
+
+pub async fn read_control_body(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > limit as u64)
+    {
+        anyhow::bail!("controller response exceeds the size limit");
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        anyhow::ensure!(
+            body.len().saturating_add(chunk.len()) <= limit,
+            "controller response exceeds the size limit"
+        );
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+pub async fn decode_bounded_response<T: for<'de> Deserialize<'de>>(
+    response: reqwest::Response,
+    limit: usize,
+) -> Result<T> {
+    let body = read_control_body(response.error_for_status()?, limit).await?;
+    let decoded: ApiResponse<T> = serde_json::from_slice(&body)?;
+    if !decoded.error_msg.is_empty() {
+        anyhow::bail!("server returned error: {}", decoded.error_msg);
+    }
+    decoded
+        .data
+        .ok_or_else(|| anyhow::anyhow!("server response has no data"))
+}
+
+#[derive(Default)]
+pub struct RetryDelay {
+    attempts: u32,
+}
+
+impl RetryDelay {
+    pub async fn wait(&mut self) {
+        let seconds = 1_u64 << self.attempts.min(6);
+        let millis = rand::random::<u64>() % (seconds * 500);
+        self.attempts = self.attempts.saturating_add(1);
+        tokio::time::sleep(Duration::from_millis(seconds * 500 + millis)).await;
+    }
 }

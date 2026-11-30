@@ -17,6 +17,7 @@ import (
 const (
 	openFlareNodeStatusOnline   = "online"
 	openFlareApplyResultSuccess = "success"
+	ofcEndpointColumns          = "node_id, ip, ofc_peer_port, ofc_peer_certificate"
 )
 
 // ListOpenFlareNodes returns all nodes ordered by id desc.
@@ -50,22 +51,67 @@ func ListOpenFlareNodesByNodeIDs(ctx context.Context, nodeIDs []string) ([]model
 
 // ListOpenFlareOFCNeighbors returns the live members on either side of a node's ID.
 func ListOpenFlareOFCNeighbors(ctx context.Context, node *model.OpenFlareNode, since time.Time) ([]model.OpenFlareNode, error) {
-	const neighborsPerSide = 2
+	return listOpenFlareOFCWindow(ctx, node, since, OFCNeighborsPerSide, ofcEndpointColumns)
+}
+
+// OFCNeighborsPerSide is the degree allowance on each side of an ordered OFC member.
+const OFCNeighborsPerSide = 2
+
+// ListOpenFlareOFCGraphWindow includes the nearest members reachable within two hops.
+func ListOpenFlareOFCGraphWindow(ctx context.Context, node *model.OpenFlareNode, since time.Time) ([]model.OpenFlareNode, error) {
+	const maxGraphHops = 2
+	return listOpenFlareOFCWindow(ctx, node, since, maxGraphHops*OFCNeighborsPerSide,
+		ofcGraphColumns)
+}
+
+// ListOpenFlareOFCGraphNeighbors includes link reports for a remote first-hop neighbor.
+func ListOpenFlareOFCGraphNeighbors(ctx context.Context, node *model.OpenFlareNode, since time.Time) ([]model.OpenFlareNode, error) {
+	return listOpenFlareOFCWindow(ctx, node, since, OFCNeighborsPerSide, ofcGraphColumns)
+}
+
+// ListOpenFlareOFCThreeHopWindow bounds the candidates for extended graph construction.
+func ListOpenFlareOFCThreeHopWindow(ctx context.Context, node *model.OpenFlareNode, since time.Time, radius int) ([]model.OpenFlareNode, error) {
+	return listOpenFlareOFCWindow(ctx, node, since, radius, ofcGraphColumns)
+}
+
+// ListOpenFlareOFCProbeWindow includes each candidate and its own candidate window.
+func ListOpenFlareOFCProbeWindow(ctx context.Context, node *model.OpenFlareNode, since time.Time, candidateRadius int) ([]model.OpenFlareNode, error) {
+	const maxCandidateHops = 2
+	return listOpenFlareOFCWindow(ctx, node, since, maxCandidateHops*candidateRadius,
+		ofcEndpointColumns+", capabilities_json")
+}
+
+func listOpenFlareOFCWindow(ctx context.Context, node *model.OpenFlareNode, since time.Time, perSide int, columns string) ([]model.OpenFlareNode, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, errors.New(errDatabaseNotInitialized)
 	}
-	query := conn.Model(&model.OpenFlareNode{}).Select("node_id", "ip", "ofc_peer_port", "ofc_peer_certificate").
-		Where("network_group = ? AND ofc_peer_port > 0 AND node_type = 'edge_node' AND engine = 'pingora' AND ip_manual_override = TRUE AND quarantined_at IS NULL", node.NetworkGroup).
-		Where("last_seen_at >= ?", since)
+	query := liveOFCMembers(conn, node.NetworkGroup, since).Select(columns)
 	var lower, upper []model.OpenFlareNode
-	if err := query.Session(&gorm.Session{}).Where("node_id < ?", node.NodeID).Order("node_id DESC").Limit(neighborsPerSide).Find(&lower).Error; err != nil {
+	if err := query.Session(&gorm.Session{}).Where("node_id < ?", node.NodeID).Order("node_id DESC").Limit(perSide).Find(&lower).Error; err != nil {
 		return nil, err
 	}
-	if err := query.Session(&gorm.Session{}).Where("node_id > ?", node.NodeID).Order("node_id ASC").Limit(neighborsPerSide).Find(&upper).Error; err != nil {
+	if err := query.Session(&gorm.Session{}).Where("node_id > ?", node.NodeID).Order("node_id ASC").Limit(perSide).Find(&upper).Error; err != nil {
 		return nil, err
 	}
 	return append(lower, upper...), nil
+}
+
+// ListOpenFlareOFCFillCandidates filters configured owners to live members of their group.
+func ListOpenFlareOFCFillCandidates(ctx context.Context, group string, ids []string, since time.Time) ([]model.OpenFlareNode, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, errors.New(errDatabaseNotInitialized)
+	}
+	var nodes []model.OpenFlareNode
+	err := liveOFCMembers(conn, group, since).Select("node_id", "ip").Where("node_id IN ?", ids).Find(&nodes).Error
+	return nodes, err
+}
+
+func liveOFCMembers(conn *gorm.DB, group string, since time.Time) *gorm.DB {
+	return conn.Model(&model.OpenFlareNode{}).
+		Where("network_group = ? AND ofc_peer_port > 0 AND node_type = 'edge_node' AND engine = 'pingora' AND ip_manual_override = TRUE AND quarantined_at IS NULL", group).
+		Where("last_seen_at >= ?", since)
 }
 
 // GetOpenFlareNodeByID returns a node by primary key.

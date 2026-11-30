@@ -15,10 +15,12 @@ import (
 
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/model/analytics"
 	"github.com/Rain-kl/Wavelet/internal/openflare/computepackage"
 	"github.com/Rain-kl/Wavelet/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/Wavelet/internal/repository/logstore"
 	"github.com/Rain-kl/Wavelet/internal/testhelper"
 	"github.com/stretchr/testify/require"
 )
@@ -27,7 +29,7 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 	t.Cleanup(setupAgentAuthTestDB(t))
 	ctx := context.Background()
 	conn := db.DB(ctx)
-	require.NoError(t, conn.AutoMigrate(&model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{}))
+	require.NoError(t, conn.AutoMigrate(&model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{}, &analytics.ComputeMetricSnapshot{}))
 	executor := model.OpenFlareNode{NodeID: "private-executor", Name: "private", Engine: enginePingora,
 		NodeType: model.OpenFlareComputeNodeType, AccessToken: "fixture-private-agent"}
 	edge := model.OpenFlareNode{NodeID: "public-edge", Name: "public", Engine: enginePingora,
@@ -39,7 +41,7 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 		project := model.ComputeProject{ID: node.ID, Name: node.Name, PendingDeploymentID: &deployment.ID, IntentRevision: 1}
 		require.NoError(t, conn.Create(&project).Error)
 		require.NoError(t, conn.Create(&deployment).Error)
-		require.NoError(t, conn.Create(&model.ComputePreparation{DeploymentID: deployment.ID, Revision: 1}).Error)
+		require.NoError(t, conn.Create(&model.ComputePreparation{DeploymentID: deployment.ID, ExecutorNodeID: node.ID, Revision: 1}).Error)
 	}
 	router := testhelper.NewTestGinEngine()
 	router.POST("/compute/heartbeat", ComputeAuth(), ComputeHeartbeatHandler)
@@ -66,8 +68,37 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 			CompileMillis: 123, MeasuredAtUnix: time.Now().Unix(),
 		},
 	}
+	var recorded []analytics.ComputeMetricSnapshot
+	logstore.SetObservabilityHooks(logstore.ObservabilityHooks{
+		QueueComputeMetricSnapshot: func(row analytics.ComputeMetricSnapshot) { recorded = append(recorded, row) },
+	})
+	t.Cleanup(func() { logstore.SetObservabilityHooks(logstore.ObservabilityHooks{}) })
+	metricsBody := computeHeartbeatInput{Version: "test", ConfigSyncVersion: 1, ComputeCapacity: &capacity, DirectIngress: true,
+		ComputeMetrics: []analytics.ComputeExecutionSample{
+			{DeploymentID: executor.ID, Executions: 3, Failures: 1, CPUMicros: 500, ElapsedMicros: 2500},
+			{DeploymentID: edge.ID, Executions: 100, ElapsedMicros: 100_000},
+		},
+	}
+	report, err := json.Marshal(metricsBody)
+	require.NoError(t, err)
+	metricHeartbeat := request(http.MethodPost, "/compute/heartbeat", executor.AccessToken, string(report))
+	require.Equal(t, http.StatusOK, metricHeartbeat.Code, metricHeartbeat.Body.String())
+	require.Len(t, recorded, 1)
+	require.Equal(t, executor.ID, recorded[0].ProjectID)
+	require.Equal(t, executor.NodeID, recorded[0].NodeID)
+	store, err := logstore.Active(ctx)
+	require.NoError(t, err)
+	require.NoError(t, store.Observability.BatchInsertComputeMetricSnapshots(ctx, recorded))
+	buckets, err := store.Observability.ComputeMetricBuckets(ctx, analytics.ComputeMetricQuery{
+		ProjectID: executor.ID, DeploymentID: executor.ID, NodeID: executor.NodeID,
+		Since: time.Now().Add(-time.Hour), BucketSeconds: 300,
+	})
+	require.NoError(t, err)
+	require.Len(t, buckets, 1)
+	require.EqualValues(t, 3, buckets[0].Executions)
+	require.EqualValues(t, 500, buckets[0].CPUMicros)
 	withCapacity := func(sample model.ComputeCapacity) string {
-		body, err := json.Marshal(computeHeartbeatInput{Version: "test", ConfigSyncVersion: 1, ComputeCapacity: &sample})
+		body, err := json.Marshal(computeHeartbeatInput{Version: "test", ConfigSyncVersion: 1, ComputeCapacity: &sample, DirectIngress: true})
 		require.NoError(t, err)
 		return string(body)
 	}
@@ -89,6 +120,7 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, request(http.MethodPost, "/compute/heartbeat", edge.AccessToken, `{"version":"test","config_sync_version":1}`).Code)
 	stored, err := repository.GetOpenFlareNodeByID(ctx, executor.ID)
 	require.NoError(t, err)
+	require.True(t, stored.HasCapability(protocol.ComputeDirectCapability))
 	require.Equal(t, &capacity, stored.CurrentComputeCapacity(time.Now()))
 	require.Nil(t, stored.CurrentComputeCapacity(stored.ComputeCapacityAt.Add(model.ComputeCapacityMaxAge)))
 	stale := capacity
@@ -110,6 +142,7 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 		require.Nil(t, stored.ComputeCapacityAt)
 		require.Empty(t, stored.ComputeCapacityJSON)
 	}
+	require.False(t, stored.HasCapability(protocol.ComputeDirectCapability))
 }
 
 func TestRegisterWithAccessTokenMigratesAnExistingEdge(t *testing.T) {

@@ -78,7 +78,7 @@ impl Metadata {
                         digest: span.digest,
                     };
                     regional
-                        .fetch(object, &[part], |_, bytes| cached = Some(bytes))
+                        .fetch(object, &[part], 1, |_, bytes| cached = Some(bytes))
                         .await;
                 }
                 let bytes = match cached {

@@ -6,6 +6,7 @@ package node
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	ofws "github.com/Rain-kl/Wavelet/internal/apps/openflare/websocket"
 	"github.com/Rain-kl/Wavelet/internal/listener"
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
 	pkgnetintel "github.com/Rain-kl/Wavelet/pkg/netintel"
@@ -43,6 +45,7 @@ type Input struct {
 	GeoManualOverride     bool              `json:"geo_manual_override"`
 	NetworkGroup          string            `json:"network_group"`
 	NodeType              string            `json:"node_type"`
+	ComputeDirectURL      *string           `json:"compute_direct_url"`
 	CapacityBandwidthMbps int               `json:"capacity_bandwidth_mbps"`
 	CapacityConnections   int               `json:"capacity_connections"`
 	CapacityWeight        int               `json:"capacity_weight"`
@@ -126,6 +129,7 @@ type View struct {
 	Monitoring                *MonitoringView        `json:"monitoring,omitempty"`
 	ComputeCapacity           *model.ComputeCapacity `json:"compute_capacity,omitempty"`
 	ComputeCapacityAt         *time.Time             `json:"compute_capacity_at,omitempty"`
+	ComputeDirectURL          string                 `json:"compute_direct_url,omitempty"`
 }
 
 // ObservabilityQuery filters node observability data.
@@ -220,6 +224,9 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 		NodeType:              normalizeNodeType(input.NodeType),
 		CapabilitiesJSON:      "[]",
 	}
+	if err := setComputeDirectURL(node, input.ComputeDirectURL); err != nil {
+		return nil, err
+	}
 	node.NodeID, err = newServerNodeID()
 	if err != nil {
 		return nil, err
@@ -269,6 +276,9 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := setComputeDirectURL(node, input.ComputeDirectURL); err != nil {
+		return nil, err
+	}
 	ipManualOverride := resolveNodeIPManualOverride(input, node, ip)
 	previousIP := node.IP
 	node.Name = name
@@ -301,7 +311,7 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 		"name", "ip", "ip_manual_override", "asn", "asn_org",
 		"geo_name", "geo_latitude", "geo_longitude", "geo_manual_override",
 		"geo_source", "network_group", "capacity_bandwidth_mbps", "capacity_connections", "capacity_weight",
-		"auto_update_enabled",
+		"auto_update_enabled", "compute_direct_url",
 	}
 	if err = repository.UpdateOpenFlareNodeFields(ctx, node, fields...); err != nil {
 		return nil, err
@@ -328,6 +338,27 @@ func normalizeNodeNetworkGroup(raw string) string {
 		return trimmed[:maxNetworkGroupLen]
 	}
 	return trimmed
+}
+
+func setComputeDirectURL(node *model.OpenFlareNode, input *string) error {
+	if input == nil {
+		return nil
+	}
+	value := strings.TrimSpace(*input)
+	if value == "" {
+		node.ComputeDirectURL = ""
+		return nil
+	}
+	endpoint, err := protocol.ParseComputeEndpoint(value)
+	if err != nil {
+		return newValidationError(errComputeDirectURL)
+	}
+	// Pingora verifies DNS names on its HTTPS upstream connections.
+	if _, err := netip.ParseAddr(endpoint.Hostname()); err == nil {
+		return newValidationError(errComputeDirectURL)
+	}
+	node.ComputeDirectURL = endpoint.String()
+	return nil
 }
 
 // DeleteNode removes a node by id.

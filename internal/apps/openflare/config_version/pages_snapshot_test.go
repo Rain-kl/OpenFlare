@@ -108,8 +108,8 @@ func TestComputeRouteSnapshotContainsBindingAndClosedFallback(t *testing.T) {
 	ref := bundle.SnapshotRoutes[0]
 	require.Equal(t, &projectID, ref.ComputeProjectID)
 	require.Equal(t, edgeconfig.UpstreamTypeCompute, ref.UpstreamType)
-	require.Equal(t, edgeconfig.ComputeCompatibilityOrigin, ref.OriginURL)
-	require.Equal(t, []string{edgeconfig.ComputeCompatibilityOrigin}, ref.Upstreams)
+	require.Empty(t, ref.OriginURL)
+	require.Empty(t, ref.Upstreams)
 }
 
 func requireDB(t *testing.T, ctx context.Context) *gorm.DB {

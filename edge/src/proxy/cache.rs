@@ -1,4 +1,5 @@
 mod ofc;
+mod sharing;
 
 use crate::protocol::config::{CachePolicy, RouteCache};
 use crate::runtime::performance::{node_memory_limit, Cache, DiskCacheSettings, Startup};
@@ -108,6 +109,38 @@ impl EdgeCache {
         self.cleanup.clone()
     }
 
+    pub(super) fn ofc_storage(&self) -> Option<&'static HttpStorage> {
+        match self.cleanup.as_ref()? {
+            DiskCleanup::Ofc { storage, .. } => Some(*storage),
+            DiskCleanup::Pingap { .. } => None,
+        }
+    }
+
+    pub(super) fn sharing_key(
+        &self,
+        key: &mut CacheKey,
+        request: &RequestHeader,
+        snapshot: &crate::config::AppliedConfig,
+        host: &str,
+        max_object: usize,
+        pages: &crate::pages::ofpd::Reader,
+    ) {
+        let Some((storage, route)) = self.ofc_storage().zip(snapshot.route_for_host(host)) else {
+            return;
+        };
+        if route.cache.is_none()
+            || route.is_pages()
+            || route.tunnel_id.is_some()
+            || route.basic_auth_enabled
+            || route.site_auth_ttl_hours != 0
+        {
+            return;
+        }
+        if sharing::allowed_request(request) {
+            storage.scope_key(key, route.id, snapshot, max_object, pages);
+        }
+    }
+
     pub(super) fn enable(
         &self,
         session: &mut Session,
@@ -140,6 +173,10 @@ impl EdgeCache {
             .cache
             .set_max_file_size_bytes((max_object * MIB).min(self.max_object_bytes as usize));
     }
+}
+
+pub(super) fn allows_compute_request(request: &RequestHeader) -> bool {
+    sharing::allowed_request(request)
 }
 
 fn disk_storage(
@@ -268,8 +305,10 @@ pub(super) fn response(
     session: &Session,
     response: &ResponseHeader,
     policy: &CachePolicy,
+    compute: bool,
 ) -> RespCacheable {
-    if response.headers.contains_key("set-cookie")
+    if (compute && !sharing::allows_public_response(response))
+        || response.headers.contains_key("set-cookie")
         || response.headers.get_all("vary").iter().any(|value| {
             value.to_str().map_or(true, |value| {
                 value.split(',').any(|name| name.trim() == "*")
@@ -281,8 +320,8 @@ pub(super) fn response(
     let controls = CacheControl::from_resp_headers(response);
     let defaults = CacheMetaDefaults::new(
         default_ttl,
-        if policy.stale_updating { 60 } else { 0 },
-        if policy.stale_on_error { 60 } else { 0 },
+        if !compute && policy.stale_updating { 60 } else { 0 },
+        if !compute && policy.stale_on_error { 60 } else { 0 },
     );
     filters::resp_cacheable(
         controls.as_ref(),
@@ -374,7 +413,8 @@ mod tests {
         assert_eq!(settings.startup.disk_cache.cache_disk_capacity_mib, 0);
         assert_eq!(settings.startup.disk_cache.cache_disk_reading_max, 32);
         settings.startup.disk_cache.cache_disk_capacity_mib = 64;
-        let cache = EdgeCache::open(state.path(), Some(&settings.startup), Default::default()).unwrap();
+        let cache =
+            EdgeCache::open(state.path(), Some(&settings.startup), Default::default()).unwrap();
         assert!(cache.disk_cleanup().is_none());
         assert_eq!(std::fs::read(path).unwrap(), b"not a cache directory");
     }

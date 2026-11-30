@@ -1,6 +1,7 @@
 import type { LucideIcon } from 'lucide-react';
 import {
   Bell,
+  Cpu,
   Database,
   FileText,
   FolderOpen,
@@ -157,6 +158,13 @@ export const openflareSidebarNav: OpenFlareSidebarNavEntry[] = [
     url: '/pages',
     icon: FileText,
     childUrls: ['/pages/detail'],
+  },
+  {
+    kind: 'item',
+    titleKey: 'compute',
+    url: '/compute',
+    icon: Cpu,
+    childUrls: ['/compute/detail'],
   },
   {
     kind: 'item',

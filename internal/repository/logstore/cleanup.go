@@ -141,6 +141,11 @@ func CleanupExpired(ctx context.Context) (*CleanupSummary, error) {
 	}, summary); err != nil {
 		return nil, err
 	}
+	if err := cleanupTable("compute_metric_snapshots", func() (int64, error) {
+		return s.Observability.DeleteComputeMetricSnapshotsBefore(ctx, metricCutoff)
+	}, summary); err != nil {
+		return nil, err
+	}
 	return summary, nil
 }
 

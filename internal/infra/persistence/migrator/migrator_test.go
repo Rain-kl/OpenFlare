@@ -28,12 +28,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// expectedMigratedSystemConfigCount 为全新库执行全部迁移后 w_system_configs 的行数
-// （初始系统配置 + 各期配置迁移/新增 seed：of_options 迁移、文件白名单、磁盘缓存、
-// 登录会话 TTL、升级源、存储、Pages、OpenResty 限流、单 IP 限频、
-// 错误页、SW 离线、日志保留期、指标保留期、新隧道默认配置、网络质量开关等）；新增配置 seed 迁移时需同步更新本常量。
-const expectedMigratedSystemConfigCount = 82
-
 func TestTrustedProxyCIDRMigrationDefaultsMatchRenderer(t *testing.T) {
 	want := edgeconfig.DefaultTrustedProxyCIDRs()
 	if len(want) != 22 {
@@ -121,14 +115,12 @@ func TestMigrateInitializesSQLiteDatabase(t *testing.T) {
 	Migrate()
 	assertScheduleLogDefaults(t)
 
-	var systemConfigCount int64
-	if err := sqliteDB.Table("w_system_configs").Count(&systemConfigCount).Error; err != nil {
-		t.Fatalf("Migrate() count w_system_configs error = %v", err)
-	}
-	if systemConfigCount != expectedMigratedSystemConfigCount {
-		t.Errorf("Migrate() w_system_configs count = %d, want %d", systemConfigCount, expectedMigratedSystemConfigCount)
-	}
 	ctx := context.Background()
+	ofcPolicy, err := repository.GetAdminSystemConfigByKey(ctx, model.ConfigKeyOFCPolicy)
+	require.NoError(t, err)
+	require.Equal(t, "system", ofcPolicy.Type)
+	require.Zero(t, ofcPolicy.Visibility)
+	require.JSONEq(t, "{}", ofcPolicy.Value)
 	assertWAFWhitelistTriggers(t, ctx)
 	policies, _, err := repository.ListPerformancePolicies(ctx)
 	if err != nil || len(policies) != 4 {

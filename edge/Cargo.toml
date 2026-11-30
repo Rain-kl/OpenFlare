@@ -5,14 +5,6 @@ edition = "2021"
 description = "OpenFlare Pingora edge node"
 license = "Apache-2.0"
 
-[features]
-compute-executor = ["dep:http-body-util", "dep:hyper", "dep:openflare-compute-call", "dep:wasmtime", "dep:wasmtime-wasi", "dep:wasmtime-wasi-http"]
-
-[[bin]]
-name = "openflare-compute"
-path = "src/bin/openflare-compute/main.rs"
-required-features = ["compute-executor"]
-
 [dependencies]
 anyhow = "1"
 async-trait = "0.1"
@@ -34,6 +26,7 @@ lru = "0.18"
 tinyufo = { package = "TinyUFO", version = "0.9.1" }
 rustix = { version = "1.1", features = ["fs"] }
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+petgraph = { version = "0.7.1", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 openssl = "0.10"
 zstd = "0.14"
@@ -65,14 +58,7 @@ openflare-probe = { path = "../shared/probe" }
 sysinfo = "0.37"
 zeroize = "1"
 zentinel-modsec = { git = "https://github.com/zentinelproxy/zentinel-modsec.git", rev = "f85a24022ca85eec0e1e502623f963e91eca07bc" }
-
-# The executor is built separately from the default Edge proxy.
-http-body-util = { version = "0.1", optional = true }
-hyper = { version = "1", features = ["server", "http1"], optional = true }
-openflare-compute-call = { path = "../shared/compute-call", optional = true }
-wasmtime = { version = "=48.0.10", default-features = false, features = ["anyhow", "async", "component-model", "cranelift", "runtime"], optional = true }
-wasmtime-wasi = { version = "=48.0.10", default-features = false, features = ["p2"], optional = true }
-wasmtime-wasi-http = { version = "=48.0.10", default-features = false, features = ["p2"], optional = true }
+openflare-compute-call = { path = "../shared/compute-call", features = ["control"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"

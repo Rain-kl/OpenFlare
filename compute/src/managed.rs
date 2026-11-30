@@ -1,26 +1,35 @@
-use super::{engine::Function, invoke, package, parse_digest, reject, Reply, INPUT_TIMEOUT};
-use anyhow::Result;
+use super::{
+    engine::{Function, Runtime},
+    full_body, invoke, package, parse_digest, reject, Reply,
+};
 use bytes::Bytes;
 use http::{header, Method, Request, Response, StatusCode};
-use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
+use http_body_util::{BodyExt, LengthLimitError, Limited};
 use hyper::body::Incoming;
-use openflare_compute_call::{Verifier, DEPLOYMENT_HEADER, GRANT_HEADER, TUNNEL_HEADER};
+use openflare_compute_call::{
+    Verifier, DEPLOYMENT_HEADER, GRANT_HEADER, NODE_HEADER, PROBE_REPLY_HEADER, TUNNEL_HEADER,
+};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::{Mutex, RwLock, Semaphore};
 
 const DEPLOYMENTS_PATH: &str = "/v1/deployments";
 const DEPLOYMENT_PREFIX: &str = "/v1/deployments/";
 const PACKAGE_DIGEST_HEADER: &str = "x-openflare-package-sha256";
 const CAPACITY_PATH: &str = "/v1/capacity";
+const METRICS_PATH: &str = "/v1/metrics";
+const PACKAGE_INPUT_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(crate) struct Managed {
-    tunnel_verifier: Option<Verifier>,
+    runtime: Arc<Runtime>,
     deployments: RwLock<HashMap<u64, Deployment>>,
     changing: Arc<Mutex<()>>,
-    calls: Semaphore,
+    calls: Arc<Semaphore>,
+    metrics: crate::metrics::Metrics,
     concurrency: usize,
+    direct_ingress: bool,
     max_deployments: usize,
     benchmark_report: Option<Arc<PathBuf>>,
 }
@@ -32,33 +41,52 @@ struct Deployment {
 
 impl Managed {
     pub(crate) fn new(
+        runtime: Arc<Runtime>,
         concurrency: usize,
         max_deployments: usize,
-        tunnel_verifier: Option<Verifier>,
         benchmark_report: Option<Arc<PathBuf>>,
+        direct_ingress: bool,
     ) -> Self {
         Self {
-            tunnel_verifier,
+            runtime,
             deployments: RwLock::default(),
             changing: Arc::default(),
-            calls: Semaphore::new(concurrency),
+            calls: Arc::new(Semaphore::new(concurrency)),
+            metrics: crate::metrics::Metrics::default(),
             concurrency,
+            direct_ingress,
             max_deployments,
             benchmark_report,
         }
     }
 
-    pub(crate) async fn dispatch(&self, mut request: Request<Incoming>) -> Reply {
-        let id = if let Some(verifier) = &self.tunnel_verifier {
+    pub(crate) async fn dispatch(
+        &self,
+        mut request: Request<Incoming>,
+        verifier: Option<&Verifier>,
+    ) -> Reply {
+        let id = if let Some(verifier) = verifier {
+            if let Some(id) = verifier.authorize_probe(&request) {
+                if !self.deployments.read().await.contains_key(&id) {
+                    return reject(StatusCode::SERVICE_UNAVAILABLE);
+                }
+                let mut response = reject(StatusCode::NO_CONTENT);
+                response
+                    .headers_mut()
+                    .insert(PROBE_REPLY_HEADER, http::HeaderValue::from_static("ready"));
+                return response;
+            }
             let Some(id) = verifier.authorize(request.headers()) else {
                 return reject(StatusCode::FORBIDDEN);
             };
             request.headers_mut().remove(DEPLOYMENT_HEADER);
             request.headers_mut().remove(GRANT_HEADER);
+            request.headers_mut().remove(NODE_HEADER);
             request.headers_mut().remove(TUNNEL_HEADER);
             id
         } else {
             if request.headers().contains_key(GRANT_HEADER)
+                || request.headers().contains_key(NODE_HEADER)
                 || request.headers().contains_key(TUNNEL_HEADER)
             {
                 return reject(StatusCode::FORBIDDEN);
@@ -79,7 +107,15 @@ impl Managed {
             .get(&id)
             .map(|deployment| deployment.function.clone());
         match function {
-            Some(function) => invoke(request, &function, &self.calls).await,
+            Some(function) => {
+                invoke(
+                    request,
+                    &function,
+                    self.calls.clone(),
+                    Some((&self.metrics, id)),
+                )
+                .await
+            }
             None => reject(StatusCode::SERVICE_UNAVAILABLE),
         }
     }
@@ -91,6 +127,9 @@ impl Managed {
         if request.uri().path() == DEPLOYMENTS_PATH && request.method() == Method::GET {
             return self.inventory().await;
         }
+        if request.uri().path() == METRICS_PATH && request.method() == Method::POST {
+            return json_response(&self.metrics.take());
+        }
         if request.uri().path() == CAPACITY_PATH && request.method() == Method::GET {
             let invocations = (self.concurrency, self.calls.available_permits());
             let loaded = self.deployments.read().await.len();
@@ -99,9 +138,10 @@ impl Managed {
                 self.max_deployments.saturating_sub(loaded),
             );
             let report = self.benchmark_report.clone();
+            let direct_ingress = self.direct_ingress;
             return match tokio::task::spawn_blocking(move || {
                 let report = report.as_deref().map(PathBuf::as_path);
-                super::resources::Capacity::sample(invocations, deployments, report)
+                super::resources::Capacity::sample(invocations, deployments, report, direct_ingress)
             })
             .await
             {
@@ -174,7 +214,7 @@ impl Managed {
             }
         }
         let body = match tokio::time::timeout(
-            INPUT_TIMEOUT,
+            PACKAGE_INPUT_TIMEOUT,
             Limited::new(body, package::MAX_PACKAGE_BYTES).collect(),
         )
         .await
@@ -188,8 +228,10 @@ impl Managed {
         };
 
         // The compile gate must remain held if the caller disconnects during a blocking compile.
+        let runtime = self.runtime.clone();
         let compile = tokio::task::spawn_blocking(move || {
-            let result = compile_package(body, &digest);
+            let result =
+                package::decode(body.into(), &digest).and_then(|wasm| runtime.compile(&wasm));
             (changing, result)
         });
         let (_changing, function) = match compile.await {
@@ -218,18 +260,13 @@ impl Managed {
     }
 }
 
-fn compile_package(body: Bytes, digest: &[u8; 32]) -> Result<Function> {
-    let wasm = package::decode(body.into(), digest)?;
-    Function::compile(&wasm)
-}
-
 fn parse_id(value: &str) -> Option<u64> {
     let id = value.parse().ok()?;
     (id != 0).then_some(id)
 }
 
 fn empty_response(status: StatusCode) -> Reply {
-    let mut response = Response::new(Full::new(Bytes::new()));
+    let mut response = Response::new(full_body(Bytes::new()));
     *response.status_mut() = status;
     response
 }
@@ -238,7 +275,7 @@ fn json_response(value: &impl serde::Serialize) -> Reply {
     let body = serde_json::to_vec(value).expect("capacity and deployment fields serialize to JSON");
     Response::builder()
         .header(header::CONTENT_TYPE, "application/json")
-        .body(Full::new(Bytes::from(body)))
+        .body(full_body(Bytes::from(body)))
         .expect("static capacity response headers are valid")
 }
 
@@ -246,6 +283,6 @@ fn version_response(digest: &[u8; 32]) -> Reply {
     Response::builder()
         .status(StatusCode::NO_CONTENT)
         .header(header::ETAG, format!("\"{}\"", hex::encode(digest)))
-        .body(Full::new(Bytes::new()))
+        .body(full_body(Bytes::new()))
         .expect("SHA-256 fits in an ETag")
 }
