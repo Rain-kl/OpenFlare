@@ -5,6 +5,8 @@
 | Skill | 何时使用 |
 | :--- | :--- |
 | `of-new-api` | 业务 API、Handler、服务层、路由注册 |
+| `of-api-design-principles` | API 契约设计、命名/分页/错误语义、Edge/Automation 兼容性与版本演进 |
+| `of-code-simplifier` | 在遵守项目边界的前提下精简近期修改代码、降嵌套与去重 |
 | `of-new-async-task` | Asynq 任务、定时任务、TaskHandler、任务元数据 |
 | `of-new-setting` | 系统/业务/公开设置、`/admin/system`、`/admin/settings` |
 | `of-database-migration` | 表结构、goose 迁移（PG/SQLite/ClickHouse）、seed |
@@ -63,25 +65,13 @@
 
 ### API 响应
 
-信封：`{ "error_msg": "", "data": ... }`。成功 `error_msg` 空、`data` 为载荷；失败 `data` 为 `null`。分页：`data: { total, results }`。
+详见 `of-api-design-principles` skill（契约与演进原则）与 `of-new-api` skill（路由落地）。硬性底线：
 
-**成功**（始终 HTTP 200）：
-
-```go
-c.JSON(http.StatusOK, response.OK(data))
-c.JSON(http.StatusOK, response.OKNil())
-```
-
-**失败**：仅用 `response.Abort*`（挂 `c.Errors` 并 `Abort`，由 `ErrorHandlerMiddleware` 统一写出并记 OTel）,阅读/internal/shared/response/abort.go使用已有函数
-
-中间件同规则（`oauth.LoginRequired` → Unauthorized；`admin.LoginAdminRequired` → NotFound；`cap.VerifyMiddleware` → Unauthorized）。
-
-- 用户可见错误：模块内 `errs.go` 的 camelCase 字符串常量；禁止向客户端暴露驱动错误/堆栈。
-- `response.Err` 仅供中间件构造 JSON，业务禁止用于 `c.JSON`。
-
-**禁止**：`c.JSON(200, response.Err(...))`；Handler 直接 `c.JSON(4xx/5xx, response.Err(...))`；手写 `gin.H` 错误体；在 `logics.go` 里 `Abort*`。
-
-Swagger：`@Success 200` 用具体类型或 `response.Any`；每个可能 Abort 状态声明 `@Failure`。
+- 统一信封 `{ "error_msg": "", "data": ... }`，分页 `{ total, results }`（超大数据集可按需用游标分页）。
+- 成功始终 HTTP 200（`response.OK(data)` / `response.OKNil()`）；失败仅用 `response.Abort*`（阅读 `/internal/shared/response/abort.go`）+ `errs.go` camelCase 常量，禁止暴露驱动错误/堆栈。
+- 中间件同规则（`oauth.LoginRequired` → Unauthorized；`admin.LoginAdminRequired` → NotFound；`cap.VerifyMiddleware` → Unauthorized）。
+- **禁止**：`c.JSON(200, response.Err(...))`；Handler 直接 `c.JSON(4xx/5xx, response.Err(...))`；手写 `gin.H` 错误体；在 `logics.go` 里 `Abort*`。
+- Swagger：`@Success 200` 用具体类型或 `response.Any`；每个可能 Abort 状态声明 `@Failure`。
 
 ### 日志
 
