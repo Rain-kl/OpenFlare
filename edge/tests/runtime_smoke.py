@@ -833,6 +833,8 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False):
                     body_reads = spans(b)[before:]
                     records = {"mode": name, "requests": len(samples), "origin_reads": len(body_reads),
                                "origin_body_bytes": sum(end - start + 1 for start, end in body_reads)}
+                    records["first_batch_ttfb_p50_ms"] = round(
+                        percentile([sample[0] for sample in samples[:len(clients)]], 0.5), 2)
                     for i, key in enumerate(("ttfb", "complete")):
                         grouped = [s[i] for s in samples]
                         for f in (0.5, 0.95, 0.99):
@@ -845,8 +847,12 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False):
                     a.ofc_neighbors, b.ofc_neighbors = [advertise(b)], [advertise(a)]
                     wait_for(lambda: all("OFC peer connected" in log.read_text() for log in logs))
                     measure(workers, "regional peer", 12, 24)
-                    stop(a_edge)
-                    measure(workers, "peer stopped", 24, 29)
+                    # A blackholed path leaves the local QUIC connection established.
+                    a_edge.send_signal(signal.SIGSTOP)
+                    try:
+                        measure(workers, "peer unresponsive", 24, 29)
+                    finally:
+                        a_edge.send_signal(signal.SIGCONT)
                 return
             if diffusion:
                 b.ofpd_block_data_before = path_offset
