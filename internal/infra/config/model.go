@@ -4,11 +4,7 @@
 
 package config
 
-import (
-	"time"
-
-	"github.com/Rain-kl/Wavelet/internal/model"
-)
+import "time"
 
 // Model holds the immutable startup configuration loaded from YAML and environment variables.
 type Model struct {
@@ -22,17 +18,6 @@ type Model struct {
 	ClickHouse     ClickHouseConfig `mapstructure:"clickhouse"`
 	Otel           OtelConfig       `mapstructure:"otel"`
 	SmartDNS       SmartDNSConfig   `mapstructure:"smartdns"`
-
-	// OFCPolicy decodes legacy YAML for one-time import into system settings.
-	model.OFCPolicy `mapstructure:",squash"`
-	OFCHTTPGroups   []OFCHTTPGroupConfig `mapstructure:"ofc_http_groups"`
-}
-
-// OFCHTTPGroupConfig authorizes public HTTP cache sharing for selected sites.
-type OFCHTTPGroupConfig struct {
-	NetworkGroup string   `mapstructure:"network_group"`
-	RouteIDs     []uint64 `mapstructure:"route_ids"`
-	Generation   uint64   `mapstructure:"generation"`
 }
 
 // AppConfig 应用基本配置。

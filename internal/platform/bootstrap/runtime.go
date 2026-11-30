@@ -18,7 +18,6 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/qualityapi"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/smartdns"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/websocket"
-	"github.com/Rain-kl/Wavelet/internal/infra/config"
 	"github.com/Rain-kl/Wavelet/internal/platform/lifecycle"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/pkg/cache/ram"
@@ -45,9 +44,6 @@ func initSharedSubsystems(ctx context.Context) {
 }
 
 func initAPISubsystems(ctx context.Context) {
-	if err := repository.ImportLegacyOFCPolicy(ctx, config.Config.OFCPolicy); err != nil {
-		logger.ErrorF(ctx, "[Bootstrap] import legacy OFC policy: %v", err)
-	}
 	websocket.SetPingResultHandler(ping.RecordResult)
 	websocket.SetPingScheduleReloadHandler(ping.ReloadSchedule)
 	websocket.SetNetProbeResultHandler(nettools.HandleNetProbeResult)

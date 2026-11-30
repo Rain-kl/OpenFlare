@@ -5,11 +5,6 @@
 # Enable remote shell commands from this Server. Startup only (ENABLE_WEBSHELL).
 enable_webshell: false
 
-# 公共 HTTP 缓存共享试点。仅允许表示等价的站点，增加 generation 切换缓存代次。
-# ofc_http_groups:
-#   - {network_group: "us-east", route_ids: [42], generation: 1}
-ofc_http_groups: []
-
 # ─── Application ────────────────────────────────────────────────────────────────
 app:
   app_name: "openflare"
