@@ -60,6 +60,9 @@ struct Options {
     /// Separate authorized control socket for a managed set of deployments.
     #[arg(long)]
     control_socket: Option<PathBuf>,
+    /// Local CoreMark report to include in capacity samples.
+    #[arg(long, requires = "control_socket")]
+    benchmark_report: Option<PathBuf>,
     /// Dedicated tunnel using this managed invocation socket.
     #[arg(long, requires_all = ["control_socket", "tunnel_call_key"])]
     tunnel_id: Option<u64>,
@@ -76,6 +79,9 @@ enum Command {
     Benchmark {
         #[arg(long)]
         component: PathBuf,
+        /// Atomically save a capacity-bound report for the managed executor.
+        #[arg(long)]
+        output: Option<PathBuf>,
     },
 }
 
@@ -92,7 +98,7 @@ async fn main() -> Result<()> {
     tokio::select! {
         result = async {
             match command {
-                Some(Command::Benchmark { component }) => benchmark::run(&component).await,
+                Some(Command::Benchmark { component, output }) => benchmark::run(&component, output.as_deref()).await,
                 None => run(options).await,
             }
         } => result,
@@ -103,8 +109,12 @@ async fn main() -> Result<()> {
 
 async fn run(options: Options) -> Result<()> {
     let concurrency = usize::from(options.concurrency);
-    let socket_path = options.socket.context("compute executor socket is required")?;
-    let tunnel_verifier = options.tunnel_id.zip(options.tunnel_call_key)
+    let socket_path = options
+        .socket
+        .context("compute executor socket is required")?;
+    let tunnel_verifier = options
+        .tunnel_id
+        .zip(options.tunnel_call_key)
         .map(|(id, key)| Verifier::new(id, &key).context("invalid compute tunnel ID or public key"))
         .transpose()?;
     match options.control_socket {
@@ -115,6 +125,7 @@ async fn run(options: Options) -> Result<()> {
                 concurrency,
                 usize::from(options.max_deployments),
                 tunnel_verifier,
+                options.benchmark_report.map(Arc::new),
             ));
             let control_state = state.clone();
             tracing::info!(socket = %socket_path.display(), "compute executor listening");

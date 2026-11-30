@@ -45,7 +45,9 @@ func applyComputeCapacity(ctx context.Context, node *model.OpenFlareNode, payloa
 		logger.WarnF(ctx, "ignored invalid compute capacity from node %s", node.NodeID)
 		return
 	}
-	encoded, err := json.Marshal(sample)
+	report := *sample
+	report.Benchmark = sample.CurrentBenchmark(*node.LastSeenAt)
+	encoded, err := json.Marshal(report)
 	if err != nil {
 		logger.ErrorF(ctx, "encode compute capacity for node %s: %v", node.NodeID, err)
 		return

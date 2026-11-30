@@ -1,9 +1,11 @@
 use super::engine::EpochTicker;
+use super::resources::CpuLimit;
 use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,
-    io::Read,
+    io::{Read, Write},
     path::Path,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -16,6 +18,60 @@ const COMPONENT_SHA256: &str = "6bd5c7841a17844a35a95b17726c49999bd200b53e94a72b
 const PROFILE: &str = "coremark-v1.01-wasi-sdk34-wasmtime48.0.10-cranelift-fuel-v1";
 const COMPONENT_BYTES: u64 = 128 << 10;
 const DEADLINE: Duration = Duration::from_secs(120);
+#[cfg(target_os = "linux")]
+const MAX_REPORT_BYTES: u64 = 2048;
+#[cfg(target_os = "linux")]
+const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct Measurement {
+    profile: String,
+    component_sha256: String,
+    architecture: String,
+    #[serde(flatten)]
+    cpu: Option<CpuLimit>,
+    iterations_per_second: f64,
+    performance_seconds: f64,
+    validation_seconds: f64,
+    compile_ms: u64,
+    measured_at_unix: u64,
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn load_report(path: &Path, cpu: &CpuLimit) -> Option<Measurement> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    // A misplaced pipe or device must never block subsequent heartbeats.
+    let file = File::options()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_REPORT_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_REPORT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_REPORT_BYTES {
+        return None;
+    }
+    let report: Measurement = serde_json::from_slice(&bytes).ok()?;
+    let age = unix_time().ok()?.checked_sub(report.measured_at_unix)?;
+    (age < MAX_AGE.as_secs()
+        && report.profile == PROFILE
+        && report.component_sha256 == COMPONENT_SHA256
+        && report.architecture == std::env::consts::ARCH
+        && report.cpu.as_ref() == Some(cpu)
+        && report.iterations_per_second.is_finite()
+        && report.iterations_per_second > 0.0
+        && report.iterations_per_second <= 1e9
+        && (10.0..=121.0).contains(&report.performance_seconds)
+        && (10.0..=121.0).contains(&report.validation_seconds))
+    .then_some(report)
+}
 
 struct State {
     ctx: WasiCtx,
@@ -32,7 +88,12 @@ impl WasiView for State {
     }
 }
 
-pub(crate) async fn run(path: &Path) -> Result<()> {
+pub(crate) async fn run(path: &Path, output: Option<&Path>) -> Result<()> {
+    let cpu = match (CpuLimit::current(), output) {
+        (Ok(cpu), _) => Some(cpu),
+        (Err(error), Some(_)) => return Err(error),
+        (Err(_), None) => None,
+    };
     let file = File::open(path).context("open benchmark component")?;
     ensure!(
         file.metadata()?.is_file(),
@@ -57,23 +118,44 @@ pub(crate) async fn run(path: &Path) -> Result<()> {
         Ok::<_, anyhow::Error>((engine, pre))
     })
     .await??;
-    let compile_ms = start.elapsed().as_millis();
+    let compile_ms = start.elapsed().as_millis().try_into()?;
     let _ticker = EpochTicker::start(engine.clone())?;
     let performance = sample(&engine, &pre, "0", "0xe9f5").await?;
     let validation = sample(&engine, &pre, "0x3415", "0x18f2").await?;
-    println!(
-        "{}",
-        serde_json::json!({
-            "profile": PROFILE,
-            "component_sha256": COMPONENT_SHA256,
-            "iterations_per_second": performance.0,
-            "performance_seconds": performance.1,
-            "validation_seconds": validation.1,
-            "compile_ms": compile_ms,
-            "measured_at_unix": SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
-        })
-    );
+    if let Some(before) = &cpu {
+        ensure!(
+            before == &CpuLimit::current()?,
+            "CPU limits changed during the benchmark"
+        );
+    }
+    let report = Measurement {
+        profile: PROFILE.to_owned(),
+        component_sha256: COMPONENT_SHA256.to_owned(),
+        architecture: std::env::consts::ARCH.to_owned(),
+        cpu,
+        iterations_per_second: performance.0,
+        performance_seconds: performance.1,
+        validation_seconds: validation.1,
+        compile_ms,
+        measured_at_unix: unix_time()?,
+    };
+    let json = serde_json::to_string(&report)?;
+    if let Some(path) = output {
+        let directory = path
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let mut temp = tempfile::NamedTempFile::new_in(directory)?;
+        writeln!(temp, "{json}")?;
+        temp.as_file().sync_all()?;
+        temp.persist(path).context("publish benchmark report")?;
+    }
+    println!("{json}");
     Ok(())
+}
+
+fn unix_time() -> Result<u64> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
 }
 
 async fn sample(
