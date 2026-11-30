@@ -1,5 +1,6 @@
 'use client';
 
+import { Cpu } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
 import { KeyValueGrid, SectionCard } from '@/components/common';
@@ -23,6 +24,7 @@ export function ComputeInstanceDetail({ node }: { node: NodeItem }) {
 
   return (
     <NodeDetailShell
+      icon={Cpu}
       title={node.name}
       typeLabel={compute('standalone')}
       statusBadges={[

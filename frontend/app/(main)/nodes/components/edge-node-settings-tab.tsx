@@ -2,25 +2,23 @@
 
 import { useRouter } from 'next/navigation';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   Activity,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
   Trash2,
-  Upload,
 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
 import { ConfirmDialog } from '@/components/common';
 import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { NodeService, type NodeItem } from '@/lib/services/openflare';
 
-import { AgentUpdateDialog } from './agent-update-dialog';
 import { InstallCommand } from './install-command';
-import { NodeEditorDialog } from './node-editor-dialog';
 import { NodeSectionCard } from './node-detail-primitives';
 import {
   NodeQuarantineDialog,
@@ -30,54 +28,40 @@ import { getErrorMessage } from './node-utils';
 
 const nodesQueryKey = ['openflare', 'nodes'];
 
+function NodeActionRow({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className='flex flex-col items-start gap-3 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between'>
+      <div className='flex min-w-0 flex-col gap-1'>
+        <p className='text-sm font-medium'>{title}</p>
+        <p className='text-xs text-muted-foreground'>{description}</p>
+      </div>
+      <div className='shrink-0'>{children}</div>
+    </div>
+  );
+}
+
 export function EdgeNodeSettingsTab({ node }: { node: NodeItem }) {
   const t = useTranslations('nodes');
   const tc = useTranslations('common');
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [editorOpen, setEditorOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [quarantineOpen, setQuarantineOpen] = useState(false);
   const [unquarantineOpen, setUnquarantineOpen] = useState(false);
   const isQuarantined = node.status === 'quarantined';
-
-  const saveMutation = useMutation({
-    mutationFn: (payload: Parameters<typeof NodeService.updateNode>[1]) =>
-      NodeService.updateNode(node.id, payload),
-    onSuccess: async () => {
-      toast.success(t('edge.toastUpdated'));
-      setEditorOpen(false);
-      await queryClient.invalidateQueries({ queryKey: nodesQueryKey });
-    },
-    onError: (error) => toast.error(getErrorMessage(error, t('requestFailed'))),
-  });
 
   const forceSyncMutation = useMutation({
     mutationFn: () => NodeService.requestForceSync(node.id),
     onSuccess: async (updated) => {
       toast.success(t('edge.toastForceSync', { name: updated.name }));
-      await queryClient.invalidateQueries({ queryKey: nodesQueryKey });
-    },
-    onError: (error) => toast.error(getErrorMessage(error, t('requestFailed'))),
-  });
-
-  const restartMutation = useMutation({
-    mutationFn: () => NodeService.requestEdgeRestart(node.id),
-    onSuccess: async (updated) => {
-      toast.success(t('edge.toastRestart', { name: updated.name }));
-      await queryClient.invalidateQueries({ queryKey: nodesQueryKey });
-    },
-    onError: (error) => toast.error(getErrorMessage(error, t('requestFailed'))),
-  });
-
-  const upgradeMutation = useMutation({
-    mutationFn: (
-      payload: Parameters<typeof NodeService.requestAgentUpdate>[1],
-    ) => NodeService.requestAgentUpdate(node.id, payload),
-    onSuccess: async (updated) => {
-      toast.success(t('edge.toastUpgrade', { tag: updated.update_tag }));
-      setUpgradeOpen(false);
       await queryClient.invalidateQueries({ queryKey: nodesQueryKey });
     },
     onError: (error) => toast.error(getErrorMessage(error, t('requestFailed'))),
@@ -104,81 +88,32 @@ export function EdgeNodeSettingsTab({ node }: { node: NodeItem }) {
   });
 
   return (
-    <div className='space-y-6'>
-      <NodeSectionCard title={t('edge.actionsTitle')}>
-        <div className='flex flex-wrap items-center gap-2'>
-          <Button
-            variant='outline'
-            size='sm'
-            className='h-8'
-            onClick={() => setEditorOpen(true)}
-          >
-            {t('edit')}
-          </Button>
-          <Button
-            variant='outline'
-            size='sm'
-            className='h-8'
-            disabled={forceSyncMutation.isPending || isQuarantined}
-            onClick={() => forceSyncMutation.mutate()}
-          >
-            <RotateCcw className='size-3.5 mr-1.5' />
-            {forceSyncMutation.isPending ? t('syncing') : t('forceSync')}
-          </Button>
-          <Button
-            variant='outline'
-            size='sm'
-            className='h-8'
-            disabled={isQuarantined}
-            onClick={() => setUpgradeOpen(true)}
-          >
-            <Upload data-icon='inline-start' />
-            {t('edge.upgrade')}
-          </Button>
-          <Button
-            variant='outline'
-            size='sm'
-            className='h-8'
-            disabled={restartMutation.isPending || isQuarantined}
-            onClick={() => restartMutation.mutate()}
-          >
-            {restartMutation.isPending
-              ? t('dispatching')
-              : t('edge.restartEdge')}
-          </Button>
-          {isQuarantined ? (
-            <Button
-              variant='outline'
-              size='sm'
-              className='h-8'
-              disabled={unquarantineMutation.isPending}
-              onClick={() => setUnquarantineOpen(true)}
-            >
-              <ShieldCheck className='size-3.5 mr-1.5' />
-              {t('security.unquarantineAction')}
-            </Button>
+    <div className='flex flex-col gap-6'>
+      <NodeSecuritySection node={node} />
+
+      <NodeSectionCard
+        title={t('edge.runtimeMessages')}
+        description={t('edge.runtimeMessagesDesc')}
+      >
+        <div className='flex flex-col gap-3'>
+          {node.openresty_message ? (
+            <p className='text-sm leading-6 wrap-anywhere whitespace-pre-wrap'>
+              {node.openresty_message}
+            </p>
           ) : (
-            <Button
-              variant='outline'
-              size='sm'
-              className='h-8 text-destructive hover:text-destructive'
-              onClick={() => setQuarantineOpen(true)}
-            >
-              <ShieldAlert className='size-3.5 mr-1.5' />
-              {t('security.quarantineAction')}
-            </Button>
+            <p className='text-sm text-muted-foreground'>
+              {t('edge.noExtraError')}
+            </p>
           )}
-          <Button
-            variant='outline'
-            size='sm'
-            className='h-8 text-destructive hover:text-destructive'
-            onClick={() => setDeleteOpen(true)}
-          >
-            <Trash2 className='size-3.5 mr-1.5' />
-            {t('delete')}
-          </Button>
+          {node.restart_openresty_requested ? (
+            <p className='flex items-start gap-2 text-sm text-warning'>
+              <Activity className='size-4 shrink-0' />
+              {t('edge.restartPending')}
+            </p>
+          ) : null}
         </div>
       </NodeSectionCard>
+
       {isQuarantined ? (
         <div className='rounded-md border border-dashed p-6 text-sm text-muted-foreground'>
           {t('security.quarantinedNoInstall')}
@@ -186,54 +121,75 @@ export function EdgeNodeSettingsTab({ node }: { node: NodeItem }) {
       ) : (
         <InstallCommand node={node} />
       )}
-      <NodeSecuritySection node={node} />
 
-      <NodeSectionCard
-        title={t('edge.runtimeMessages')}
-        description={t('edge.runtimeMessagesDesc')}
+      <Card
+        className='border-destructive/30 bg-destructive/5'
+        role='region'
+        aria-labelledby='edge-node-actions'
       >
-        <div className='space-y-4 text-sm'>
-          <div>
-            <p className='mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground'>
-              {t('edge.openrestyMessage')}
-            </p>
-            <p className='rounded-lg border border-dashed bg-muted/30 px-3 py-3 leading-6 break-words whitespace-pre-wrap'>
-              {node.openresty_message || t('edge.noExtraError')}
-            </p>
-          </div>
-          {node.restart_openresty_requested ? (
-            <div className='flex items-center gap-2 text-sm text-warning'>
-              <Activity className='size-4' />
-              {t('edge.restartPending')}
-            </div>
-          ) : null}
-        </div>
-      </NodeSectionCard>
-
-      <NodeEditorDialog
-        open={editorOpen}
-        node={node}
-        submitting={saveMutation.isPending}
-        onClose={() => setEditorOpen(false)}
-        onSubmit={async (payload) => {
-          await saveMutation.mutateAsync(payload);
-        }}
-      />
-
-      <AgentUpdateDialog
-        open={upgradeOpen}
-        node={node}
-        submitting={upgradeMutation.isPending}
-        onClose={() => setUpgradeOpen(false)}
-        onConfirm={(release, channel) => {
-          if (release?.tag_name) {
-            upgradeMutation.mutate({
-              channel,
-              tag_name: release.tag_name,
-            });
-          }
-        }}
-      />
+        <CardHeader className='pb-3'>
+          <CardTitle className='text-base text-destructive'>
+            <h2 id='edge-node-actions'>{t('edge.actionsTitle')}</h2>
+          </CardTitle>
+        </CardHeader>
+        <CardContent className='divide-y divide-dashed divide-destructive/20'>
+          <NodeActionRow
+            title={t('forceSync')}
+            description={t('edge.forceSyncHint')}
+          >
+            <Button
+              variant='outline'
+              size='sm'
+              disabled={forceSyncMutation.isPending || isQuarantined}
+              onClick={() => forceSyncMutation.mutate()}
+            >
+              <RotateCcw data-icon='inline-start' />
+              {forceSyncMutation.isPending ? t('syncing') : t('forceSync')}
+            </Button>
+          </NodeActionRow>
+          {isQuarantined ? (
+            <NodeActionRow
+              title={t('security.unquarantineAction')}
+              description={t('edge.unquarantineHint')}
+            >
+              <Button
+                variant='outline'
+                size='sm'
+                disabled={unquarantineMutation.isPending}
+                onClick={() => setUnquarantineOpen(true)}
+              >
+                <ShieldCheck data-icon='inline-start' />
+                {t('security.unquarantineAction')}
+              </Button>
+            </NodeActionRow>
+          ) : (
+            <NodeActionRow
+              title={t('security.quarantineAction')}
+              description={t('edge.quarantineHint')}
+            >
+              <Button
+                variant='outline'
+                size='sm'
+                className='text-destructive hover:text-destructive'
+                onClick={() => setQuarantineOpen(true)}
+              >
+                <ShieldAlert data-icon='inline-start' />
+                {t('security.quarantineAction')}
+              </Button>
+            </NodeActionRow>
+          )}
+          <NodeActionRow title={t('delete')} description={t('edge.deleteHint')}>
+            <Button
+              variant='destructive'
+              size='sm'
+              onClick={() => setDeleteOpen(true)}
+            >
+              <Trash2 data-icon='inline-start' />
+              {t('delete')}
+            </Button>
+          </NodeActionRow>
+        </CardContent>
+      </Card>
 
       <NodeQuarantineDialog
         node={node}
