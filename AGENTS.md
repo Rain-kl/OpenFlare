@@ -37,6 +37,8 @@
 - 依赖任务/推送注册的测试须显式 `bootstrap.RegisterTasks()` / `RegisterPushDomainEvents()` 等，不依赖 `init()`。
 - API 错误必须 `response.Abort*` + `ErrorHandlerMiddleware`；禁止 Handler 直接 `c.JSON(..., response.Err(...))` 或用 HTTP 200 表示失败。
 - **前端界面开发强制流程**：任何新增或调整前端界面的功能，编码前必须先调用 `product-design`（`shape`/`spec`/`action`/`harden`）完成页面结构、容器选型、操作范围与状态矩阵决策，再调用 `ui-design`（`Build`/`Audit`/`Break`，配合 `product-ui`）完成编码、审计与边界压测；视觉令牌、虚线无阴影与公共组件规范以本文件约定为准。
+- 除非用户主动要求, 禁止在config.yaml/.env增加配置.
+- 禁止大量编写重复代码, 优先考虑抽取复用,使用设计模式进行优化代码结构. 必须保证代码的可维护性, 可扩展性.
 
 ### 文档与 Changelog
 
