@@ -22,14 +22,15 @@ func (ComputeProject) TableName() string { return "of_compute_projects" }
 
 // ComputeDeployment identifies an immutable package and its initial executor.
 type ComputeDeployment struct {
-	ID             uint      `json:"id" gorm:"primaryKey"`
-	ProjectID      uint      `json:"project_id"`
-	ExecutorNodeID uint      `json:"executor_node_id"`
-	UploadID       uint64    `json:"-"`
-	Runtime        string    `json:"runtime"`
-	PackageSHA256  string    `json:"package_sha256"`
-	PackageSize    int64     `json:"package_size"`
-	CreatedAt      time.Time `json:"created_at"`
+	ID             uint              `json:"id" gorm:"primaryKey"`
+	ProjectID      uint              `json:"project_id"`
+	ExecutorNodeID uint              `json:"executor_node_id"`
+	Placement      *ComputePlacement `json:"placement,omitempty" gorm:"serializer:json;type:text"`
+	UploadID       uint64            `json:"-"`
+	Runtime        string            `json:"runtime"`
+	PackageSHA256  string            `json:"package_sha256"`
+	PackageSize    int64             `json:"package_size"`
+	CreatedAt      time.Time         `json:"created_at"`
 }
 
 // TableName returns the database table.
