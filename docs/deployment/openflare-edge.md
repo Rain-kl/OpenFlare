@@ -120,6 +120,13 @@ curl --unix-socket "$run_dir/function.sock" http://localhost/hello
 
 执行器在实例化成功后创建 socket，进程正常退出时清理 socket。此命令用于本机验证部署包。
 
+如需复制到其他同架构 Linux 主机，在构建机运行 `make package-compute VERSION=0.1.0`。归档位于 `dist/openflare-compute_0.1.0_linux_<arch>.tar.gz`，包含执行器、版本文件与 `SHA256SUMS`。在目标机解压后校验并安装。
+
+```bash
+sha256sum -c SHA256SUMS
+sudo install -m 0755 openflare-compute /usr/local/bin/openflare-compute
+```
+
 ### 在同一执行进程准备多个版本
 
 使用 `--control-socket` 启动版本管理模式。`--socket` 接收调用，`--control-socket` 接收准备与回收指令。两个 socket 只供同一部署服务账户在本机访问。
