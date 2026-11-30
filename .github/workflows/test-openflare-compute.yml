@@ -1,0 +1,52 @@
+name: Test OpenFlare Compute
+
+on:
+  pull_request:
+    paths:
+      - compute/**
+      - shared/compute-call/**
+      - shared/probe/**
+      - scripts/*-openflare-compute.sh
+      - docker/Dockerfile.compute
+      - Makefile
+      - .github/workflows/*-openflare-compute.yml
+  push:
+    branches: [main]
+    paths:
+      - compute/**
+      - shared/compute-call/**
+      - shared/probe/**
+      - scripts/*-openflare-compute.sh
+      - docker/Dockerfile.compute
+      - Makefile
+      - .github/workflows/*-openflare-compute.yml
+  workflow_dispatch:
+
+concurrency:
+  group: compute-test-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate deployment scripts
+        run: |
+          bash -n scripts/install-openflare-compute.sh
+          bash -n scripts/package-openflare-compute.sh
+      - uses: dtolnay/rust-toolchain@1.95.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: compute
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test --locked --manifest-path compute/Cargo.toml

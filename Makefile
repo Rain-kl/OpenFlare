@@ -61,26 +61,12 @@ build-edge:
 	cargo build --manifest-path edge/Cargo.toml --release --locked
 
 build-compute:
-	OPENFLARE_COMPUTE_VERSION="$(VERSION)" CARGO_PROFILE_RELEASE_STRIP=symbols \
+	OPENFLARE_COMPUTE_VERSION="$(patsubst compute-v%,%,$(VERSION))" CARGO_PROFILE_RELEASE_STRIP=symbols \
 		cargo build --manifest-path compute/Cargo.toml --release --locked
 	install -D -m 0755 "$${CARGO_TARGET_DIR:-compute/target}/release/openflare-compute" bin/openflare-compute
 
 package-compute: build-compute
-	@set -eu; \
-	case "$$(uname -s):$$(uname -m)" in \
-		Linux:x86_64) arch=amd64 ;; \
-		Linux:aarch64) arch=arm64 ;; \
-		*) echo 'Compute packaging requires an amd64 or arm64 Linux build host' >&2; exit 1 ;; \
-	esac; \
-	package="openflare-compute_$(VERSION)_linux_$$arch"; \
-	stage=$$(mktemp -d); \
-	trap 'rm -rf "$$stage"' EXIT; \
-	mkdir -p "$$stage/$$package" dist; \
-	install -m 0755 bin/openflare-compute "$$stage/$$package/openflare-compute"; \
-	cp LICENSE "$$stage/$$package/"; \
-	printf '%s\n' "$(VERSION)" > "$$stage/$$package/VERSION"; \
-	(cd "$$stage/$$package" && sha256sum openflare-compute > SHA256SUMS); \
-	tar -C "$$stage" -czf "dist/$$package.tar.gz" "$$package"
+	bash scripts/package-openflare-compute.sh "$(VERSION)"
 
 build-relay:
 	@echo "==> Building relay version=$(VERSION)..."
