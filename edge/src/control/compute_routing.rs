@@ -5,24 +5,33 @@ use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Deserialize)]
-pub(crate) struct RelayPath {
+pub(crate) struct RemotePath {
     #[serde(skip)]
+    pub(crate) node_id: u64,
+    #[serde(default)]
     pub(crate) tunnel_id: u64,
+    #[serde(default)]
     pub(crate) relay_id: u64,
-    pub(crate) gateway_url: Arc<str>,
-    pub(crate) gateway_secret: String,
+    pub(crate) url: Arc<str>,
+    #[serde(default)]
+    pub(crate) relay_secret: String,
     pub(crate) grant: String,
     #[serde(default)]
     pub(crate) probe_grant: String,
     expires_at: u64,
 }
 
-impl RelayPath {
+impl RemotePath {
     pub(crate) fn valid(&self) -> bool {
+        let valid_transport = if self.tunnel_id == 0 {
+            self.relay_id == 0 && self.relay_secret.is_empty()
+        } else {
+            self.relay_id != 0 && !self.relay_secret.is_empty()
+        };
         let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
             return false;
         };
-        self.expires_at.saturating_sub(now.as_secs()) > 1
+        valid_transport && self.expires_at.saturating_sub(now.as_secs()) > 1
     }
 }
 
@@ -31,16 +40,15 @@ pub(crate) struct RemoteRoute {
     project_id: u64,
     pub(crate) deployment_id: u64,
     release_sequence: u64,
-    tunnel_id: u64,
-    pub(crate) relays: Vec<RelayPath>,
-    #[serde(default)]
-    alternates: Vec<ReplicaPaths>,
+    replicas: Vec<ReplicaPaths>,
+    #[serde(skip)]
+    pub(crate) paths: Vec<RemotePath>,
 }
 
 #[derive(Deserialize)]
 struct ReplicaPaths {
-    tunnel_id: u64,
-    relays: Vec<RelayPath>,
+    node_id: u64,
+    paths: Vec<RemotePath>,
 }
 
 impl fmt::Debug for RemoteRoute {
@@ -48,7 +56,6 @@ impl fmt::Debug for RemoteRoute {
         f.debug_struct("RemoteRoute")
             .field("project_id", &self.project_id)
             .field("deployment_id", &self.deployment_id)
-            .field("tunnel_id", &self.tunnel_id)
             .finish_non_exhaustive()
     }
 }
@@ -58,29 +65,28 @@ impl RemoteRoute {
         self.project_id
     }
 
-    fn distribute_paths(mut self) -> Self {
-        let primary = ReplicaPaths {
-            tunnel_id: self.tunnel_id,
-            relays: std::mem::take(&mut self.relays),
-        };
-        let mut executors = VecDeque::from([(primary.tunnel_id, primary.relays.into_iter())]);
-        for paths in std::mem::take(&mut self.alternates).into_iter().take(3) {
-            if paths.tunnel_id != 0
-                && (1..=5).contains(&paths.relays.len())
-                && !executors.iter().any(|(id, _)| *id == paths.tunnel_id)
+    fn distribute_paths(mut self) -> Option<Self> {
+        if !(1..=4).contains(&self.replicas.len()) {
+            return None;
+        }
+        let mut executors = VecDeque::new();
+        for replica in std::mem::take(&mut self.replicas) {
+            if replica.node_id != 0
+                && (1..=6).contains(&replica.paths.len())
+                && !executors.iter().any(|(id, _)| *id == replica.node_id)
             {
-                executors.push_back((paths.tunnel_id, paths.relays.into_iter()));
+                executors.push_back((replica.node_id, replica.paths.into_iter()));
             }
         }
-        // Give each replica a connection attempt before exhausting one executor's Relays.
-        while let Some((tunnel_id, mut paths)) = executors.pop_front() {
+        // Give each replica an attempt before exhausting paths to one instance.
+        while let Some((node_id, mut paths)) = executors.pop_front() {
             if let Some(mut path) = paths.next() {
-                path.tunnel_id = tunnel_id;
-                self.relays.push(path);
-                executors.push_back((tunnel_id, paths));
+                path.node_id = node_id;
+                self.paths.push(path);
+                executors.push_back((node_id, paths));
             }
         }
-        self
+        (!self.paths.is_empty()).then_some(self)
     }
 }
 
@@ -109,7 +115,7 @@ impl RemoteRoutes {
                 continue;
             };
             let start = if *project == after.0 { after.1 } else { 0 };
-            for (index, relay) in route.relays.iter().enumerate().skip(start) {
+            for (index, relay) in route.paths.iter().enumerate().skip(start) {
                 if relay.valid()
                     && !relay.probe_grant.is_empty()
                     && quality.reserve_probe(route, relay, interval)
@@ -141,10 +147,8 @@ impl RemoteRoutes {
                 };
                 if release.deployment_id == route.deployment_id
                     && release.release_sequence == route.release_sequence
-                    && route.tunnel_id != 0
-                    && (1..=5).contains(&route.relays.len())
                 {
-                    release.remote = Some(Arc::new(route.distribute_paths()));
+                    release.remote = route.distribute_paths().map(Arc::new);
                 }
             }
         } else {

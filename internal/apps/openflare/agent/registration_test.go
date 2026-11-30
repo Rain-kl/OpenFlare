@@ -67,7 +67,7 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 		},
 	}
 	withCapacity := func(sample model.ComputeCapacity) string {
-		body, err := json.Marshal(computeHeartbeatInput{Version: "test", ConfigSyncVersion: 1, ComputeCapacity: &sample})
+		body, err := json.Marshal(computeHeartbeatInput{Version: "test", ConfigSyncVersion: 1, ComputeCapacity: &sample, DirectIngress: true})
 		require.NoError(t, err)
 		return string(body)
 	}
@@ -89,6 +89,7 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, request(http.MethodPost, "/compute/heartbeat", edge.AccessToken, `{"version":"test","config_sync_version":1}`).Code)
 	stored, err := repository.GetOpenFlareNodeByID(ctx, executor.ID)
 	require.NoError(t, err)
+	require.True(t, stored.HasCapability(protocol.ComputeDirectCapability))
 	require.Equal(t, &capacity, stored.CurrentComputeCapacity(time.Now()))
 	require.Nil(t, stored.CurrentComputeCapacity(stored.ComputeCapacityAt.Add(model.ComputeCapacityMaxAge)))
 	stale := capacity
@@ -110,6 +111,7 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 		require.Nil(t, stored.ComputeCapacityAt)
 		require.Empty(t, stored.ComputeCapacityJSON)
 	}
+	require.False(t, stored.HasCapability(protocol.ComputeDirectCapability))
 }
 
 func TestRegisterWithAccessTokenMigratesAnExistingEdge(t *testing.T) {

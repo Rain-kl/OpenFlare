@@ -341,9 +341,10 @@ func TestComputeTunnelPublishesOnlyVerifiedActiveRelease(t *testing.T) {
 	require.NoError(t, err)
 	route := requireRoutes(1)[0]
 	require.Equal(t, deployment.ID, route.DeploymentID)
-	require.Len(t, route.Relays, 1)
-	path := route.Relays[0]
-	require.Equal(t, endpoint, path.GatewayURL)
+	require.Len(t, route.Replicas, 1)
+	require.Len(t, route.Replicas[0].Paths, 1)
+	path := route.Replicas[0].Paths[0]
+	require.Equal(t, endpoint, path.URL)
 	require.LessOrEqual(t, path.ExpiresAt, readyUntil.Unix())
 	msg, encodedSignature, ok := strings.Cut(path.Grant, ".")
 	require.True(t, ok)
@@ -382,12 +383,13 @@ func TestComputeTunnelPublishesOnlyVerifiedActiveRelease(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.Create(&model.ComputePreparation{DeploymentID: deployment.ID, ExecutorNodeID: backup.ID, ReadyUntil: &readyUntil}).Error)
 	route = requireRoutes(1)[0]
-	require.Equal(t, tun.ID, route.TunnelID)
-	require.Len(t, route.Alternates, 1)
-	alternate := route.Alternates[0]
-	require.Equal(t, backupTunnel.ID, alternate.TunnelID)
-	require.Len(t, alternate.Relays, 1)
-	backupPath := alternate.Relays[0]
+	require.Len(t, route.Replicas, 2)
+	require.Equal(t, tun.ID, route.Replicas[0].Paths[0].TunnelID)
+	alternate := route.Replicas[1]
+	require.Equal(t, backup.ID, alternate.NodeID)
+	require.Len(t, alternate.Paths, 1)
+	backupPath := alternate.Paths[0]
+	require.Equal(t, backupTunnel.ID, backupPath.TunnelID)
 	require.Equal(t, path.RelayID, backupPath.RelayID)
 	msg, encodedSignature, ok = strings.Cut(backupPath.Grant, ".")
 	require.True(t, ok)
@@ -401,8 +403,30 @@ func TestComputeTunnelPublishesOnlyVerifiedActiveRelease(t *testing.T) {
 	_, err = UpdateTunnel(ctx, tun.ID, TunnelInput{Name: tun.Name})
 	require.NoError(t, err)
 	route = requireRoutes(1)[0]
-	require.Equal(t, backupTunnel.ID, route.TunnelID)
-	require.Empty(t, route.Alternates)
+	require.Len(t, route.Replicas, 1)
+	require.Equal(t, backupTunnel.ID, route.Replicas[0].Paths[0].TunnelID)
+
+	direct := model.OpenFlareNode{
+		NodeID: "standalone-direct", NodeType: model.OpenFlareComputeNodeType, Engine: "pingora",
+		ComputeDirectURL: "https://direct.example.com", CapabilitiesJSON: `["compute_direct_v1"]`,
+		AccessToken: "direct-compute-test-token",
+	}
+	require.NoError(t, db.Create(&direct).Error)
+	require.NoError(t, db.Create(&model.ComputePreparation{DeploymentID: deployment.ID, ExecutorNodeID: direct.ID, ReadyUntil: &readyUntil}).Error)
+	route = requireRoutes(1)[0]
+	require.Len(t, route.Replicas, 2)
+	directPath := route.Replicas[1].Paths[0]
+	require.Equal(t, direct.ID, route.Replicas[1].NodeID)
+	require.Equal(t, direct.ComputeDirectURL, directPath.URL)
+	require.Zero(t, directPath.TunnelID)
+	require.Empty(t, directPath.RelaySecret)
+	message, signed, ok := strings.Cut(directPath.Grant, ".")
+	require.True(t, ok)
+	require.Equal(t, fmt.Sprintf("of-compute-direct-v1:%d:%d:%d:%d", direct.ID, deployment.ID, edge.ID, directPath.ExpiresAt), message)
+	signature, err = base64.RawURLEncoding.DecodeString(signed)
+	require.NoError(t, err)
+	directKey := protocol.DirectComputeSigningKey(direct.AccessToken).Public().(ed25519.PublicKey)
+	require.True(t, ed25519.Verify(directKey, []byte(message), signature))
 }
 
 func TestGetLatestTunnelReleaseFiltering(t *testing.T) {

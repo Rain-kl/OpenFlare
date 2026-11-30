@@ -37,7 +37,9 @@ flowchart LR
 
 统一服务访问层复用 Pingora 上游机制。每条路径都定位到确定的部署和实例。Tunnel 根据主控授权将服务 ID 指向对应的本地服务，沿用现有 Relay 和 Noise 链路。转发授权针对服务和版本，独立于产物下载权限。Pages 正文取块使用现有 QUIC 公网 Edge 图谱。Relay、Connector 和内网 Compute 不属于该缓存图谱。 [计算放置与内网链路](./edge-compute-placement-design.md) · [OFC 选路](./edge-artifact-cache-framework.md#dijkstra-选路)
 
-已实现的计算访问路径为同机 socket 和内网 Tunnel。私网及公网认证直连属于后续实施。现役部署与就绪实例分开同步。站点显式开启缓存后，Edge 使用完整 URI、站点、现役部署、发布序号和 `Vary` 查询缓存。只保存应用明确标为公开且有效期为正的响应。当前版本存在新鲜命中时，执行器下线期间仍可响应。 [HTTP 缓存设计](./edge-cache-design.md)
+同机 socket、认证 HTTPS 直连和内网 Tunnel 共用现役版本和副本目录。Edge 认证直连节点的 TLS 证书，Compute 校验绑定目标节点、部署和有效期的授权。直连证书可以由 Edge 信任的公共或私有 CA 签发。主控为同时接入直连与 Tunnel 的副本发布两类路径，Edge 在远端路径间复用探测、选择与发送前切备。 [配置直连](../guide/automation.md#接入可直连的计算节点)
+
+现役部署与就绪实例分开同步。站点显式开启缓存后，Edge 使用完整 URI、站点、现役部署、发布序号和 `Vary` 查询缓存。只保存应用明确标为公开且有效期为正的响应。当前版本存在新鲜命中时，执行器下线期间仍可响应。 [HTTP 缓存设计](./edge-cache-design.md)
 
 ## 部署与发布
 

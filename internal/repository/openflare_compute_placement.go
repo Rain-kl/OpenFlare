@@ -74,7 +74,7 @@ func matchingComputeExecutors(tx *gorm.DB, deployment *model.ComputeDeployment, 
 		query = query.Where("network_group = ?", policy.NetworkGroup)
 	}
 	if policy.NodeType == model.OpenFlareComputeNodeType {
-		query = query.Where(`EXISTS (SELECT 1 FROM of_tunnels AS t
+		query = query.Where(`compute_direct_url <> '' OR EXISTS (SELECT 1 FROM of_tunnels AS t
 			WHERE t.compute_node_id = of_nodes.id AND t.enabled = ? AND t.quarantined_at IS NULL)`, true)
 	}
 	var nodes []model.OpenFlareNode
@@ -114,7 +114,8 @@ func reserveComputeCandidate(tx *gorm.DB, deployment *model.ComputeDeployment, n
 		!policy.Matches(capacity, deployment.Runtime) {
 		return false, nil
 	}
-	if policy.NodeType == model.OpenFlareComputeNodeType {
+	if policy.NodeType == model.OpenFlareComputeNodeType &&
+		(node.ComputeDirectURL == "" || !node.HasCapability(protocol.ComputeDirectCapability)) {
 		var tunnel model.Tunnel
 		err := tx.Select("id").Where("compute_node_id = ? AND enabled = ? AND quarantined_at IS NULL", nodeID, true).Take(&tunnel).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {

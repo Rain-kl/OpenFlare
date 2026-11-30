@@ -7,7 +7,7 @@ use http::{header, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::Incoming;
 use openflare_compute_call::{
-    Verifier, DEPLOYMENT_HEADER, GRANT_HEADER, PROBE_REPLY_HEADER, TUNNEL_HEADER,
+    Verifier, DEPLOYMENT_HEADER, GRANT_HEADER, NODE_HEADER, PROBE_REPLY_HEADER, TUNNEL_HEADER,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -21,7 +21,6 @@ const CAPACITY_PATH: &str = "/v1/capacity";
 
 pub(crate) struct Managed {
     runtime: Arc<Runtime>,
-    tunnel_verifier: Option<Verifier>,
     deployments: RwLock<HashMap<u64, Deployment>>,
     changing: Arc<Mutex<()>>,
     calls: Arc<Semaphore>,
@@ -40,12 +39,10 @@ impl Managed {
         runtime: Arc<Runtime>,
         concurrency: usize,
         max_deployments: usize,
-        tunnel_verifier: Option<Verifier>,
         benchmark_report: Option<Arc<PathBuf>>,
     ) -> Self {
         Self {
             runtime,
-            tunnel_verifier,
             deployments: RwLock::default(),
             changing: Arc::default(),
             calls: Arc::new(Semaphore::new(concurrency)),
@@ -55,8 +52,12 @@ impl Managed {
         }
     }
 
-    pub(crate) async fn dispatch(&self, mut request: Request<Incoming>) -> Reply {
-        let id = if let Some(verifier) = &self.tunnel_verifier {
+    pub(crate) async fn dispatch(
+        &self,
+        mut request: Request<Incoming>,
+        verifier: Option<&Verifier>,
+    ) -> Reply {
+        let id = if let Some(verifier) = verifier {
             if let Some(id) = verifier.authorize_probe(&request) {
                 if !self.deployments.read().await.contains_key(&id) {
                     return reject(StatusCode::SERVICE_UNAVAILABLE);
@@ -72,10 +73,12 @@ impl Managed {
             };
             request.headers_mut().remove(DEPLOYMENT_HEADER);
             request.headers_mut().remove(GRANT_HEADER);
+            request.headers_mut().remove(NODE_HEADER);
             request.headers_mut().remove(TUNNEL_HEADER);
             id
         } else {
             if request.headers().contains_key(GRANT_HEADER)
+                || request.headers().contains_key(NODE_HEADER)
                 || request.headers().contains_key(TUNNEL_HEADER)
             {
                 return reject(StatusCode::FORBIDDEN);
