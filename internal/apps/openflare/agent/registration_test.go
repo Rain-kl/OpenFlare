@@ -177,6 +177,9 @@ func TestDiscoveryConcurrentRetriesAndRevokedCredential(t *testing.T) {
 func TestEdgeHeartbeatDeliversAndAcknowledgesUpdates(t *testing.T) {
 	t.Cleanup(setupAgentAuthTestDB(t))
 	ctx := context.Background()
+	if err := db.DB(ctx).AutoMigrate(&model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{}); err != nil {
+		t.Fatal(err)
+	}
 	record := &model.OpenFlareNode{
 		NodeID: "update-edge", Name: "edge", Engine: enginePingora, AccessToken: "update-token",
 	}
@@ -204,6 +207,7 @@ func TestEdgeHeartbeatDeliversAndAcknowledgesUpdates(t *testing.T) {
 	} {
 		payload.Version = step.version
 		payload.EdgeUpdateReady = step.ready
+		payload.ComputeExecutorSupported = step.version == "0.1.0"
 		result, err := HeartbeatNode(ctx, &stale, payload)
 		if err != nil {
 			t.Fatal(err)
@@ -211,6 +215,10 @@ func TestEdgeHeartbeatDeliversAndAcknowledgesUpdates(t *testing.T) {
 		settings := result.AgentSettings.EdgeUpdate
 		if settings == nil || !settings.AutoUpdate || settings.Tag != step.tag {
 			t.Fatalf("version %s, ready %t: unexpected settings %+v", step.version, step.ready, settings)
+		}
+		_, described := result.Config.Resources[computeKey]
+		if result.Node.HasCapability(protocol.ComputeExecutorCapability) != payload.ComputeExecutorSupported || described != payload.ComputeExecutorSupported {
+			t.Fatalf("unexpected compute capability or manifest resource for version %s", step.version)
 		}
 	}
 	stored, err := repository.GetOpenFlareNodeByID(ctx, record.ID)

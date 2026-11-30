@@ -153,7 +153,8 @@ func applyNodeRuntime(ctx context.Context, node *model.OpenFlareNode, payload pr
 	node.ExtVersion = strings.TrimSpace(payload.ExtVersion)
 	node.Engine = normalizeEngine(payload.Engine)
 	node.ContractVersion = payload.ContractVersion
-	updateEdgeCapability(ctx, node, payload.EdgeUpdateSupported)
+	updateNodeCapability(ctx, node, model.EdgeUpdateCapability, payload.EdgeUpdateSupported)
+	updateNodeCapability(ctx, node, protocol.ComputeExecutorCapability, payload.ComputeExecutorSupported)
 	applyOFCPeer(ctx, node, payload.OFCPeer)
 	node.OpenrestyStatus = normalizeOpenrestyStatus(payload.OpenrestyStatus)
 	node.OpenrestyMessage = truncateForDatabase(payload.OpenrestyMessage, maxDatabaseTextLength)
@@ -229,8 +230,8 @@ func isPublicNodeIP(raw string) bool {
 	return iputil.IsPublicRoutableString(raw)
 }
 
-func updateEdgeCapability(ctx context.Context, node *model.OpenFlareNode, supported bool) {
-	if node.HasCapability(model.EdgeUpdateCapability) == supported {
+func updateNodeCapability(ctx context.Context, node *model.OpenFlareNode, capability string, supported bool) {
+	if node.HasCapability(capability) == supported {
 		return
 	}
 	var capabilities []string
@@ -241,9 +242,9 @@ func updateEdgeCapability(ctx context.Context, node *model.OpenFlareNode, suppor
 		}
 	}
 	if supported {
-		capabilities = append(capabilities, model.EdgeUpdateCapability)
+		capabilities = append(capabilities, capability)
 	} else {
-		capabilities = slices.DeleteFunc(capabilities, func(value string) bool { return value == model.EdgeUpdateCapability })
+		capabilities = slices.DeleteFunc(capabilities, func(value string) bool { return value == capability })
 	}
 	encoded, err := json.Marshal(capabilities)
 	if err != nil {

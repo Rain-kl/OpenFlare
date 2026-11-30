@@ -17,7 +17,7 @@ pub(super) struct Manifest {
     pub resources: BTreeMap<String, Resource>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub(super) struct Resource {
     pub sha256: String,
     pub metadata: Option<serde_json::Value>,

@@ -1,4 +1,5 @@
 use crate::config::SnapshotStore;
+mod compute;
 pub(crate) mod config_sync;
 mod node_ip;
 mod pages_sync;
@@ -54,6 +55,7 @@ pub struct Runtime {
     node_ip: node_ip::NodeIpResolver,
     ready: Arc<AtomicBool>,
     heartbeat_received: Arc<Notify>,
+    compute_executor: Option<compute::Executor>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +81,8 @@ struct NodePayload<'a> {
     config_sync_version: u8,
     edge_update_supported: bool,
     edge_update_ready: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    compute_executor_supported: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     ofc_peer: Option<crate::ofc::peer::Advertisement>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
@@ -212,12 +216,18 @@ impl Runtime {
             node_ip,
             ready: Arc::default(),
             heartbeat_received: Arc::default(),
+            compute_executor: None,
         })
     }
 
     pub fn with_key_ring(mut self, keys: CertificateKeyRing) -> Self {
         self.keys = keys;
         self
+    }
+
+    pub(crate) fn with_compute_executor(mut self, socket: Option<PathBuf>) -> Result<Self> {
+        self.compute_executor = socket.map(compute::Executor::open).transpose()?;
+        Ok(self)
     }
 
     pub fn performance(&self) -> LivePolicy {
@@ -303,6 +313,11 @@ impl Runtime {
                     authenticated.pages_ofpd.regional(),
                 ),
                 authenticated.pages_ofpd.run_regional(),
+                async {
+                    if let Some(executor) = &authenticated.compute_executor {
+                        executor.run(&authenticated).await;
+                    }
+                },
                 update::run(&self.state_dir, updates, update_errors),
             );
         };
@@ -402,6 +417,9 @@ impl Runtime {
             }
             if let Some(epoch) = ofc_epoch {
                 self.reconcile_ofc_neighbors(epoch, &manifest).await;
+            }
+            if let Some(executor) = &self.compute_executor {
+                executor.offer(&manifest);
             }
             site.reconcile(self, node_id, &manifest, wake).await;
             pages_wake.notify_one();
@@ -552,6 +570,7 @@ impl Runtime {
             config_sync_version: config_sync::VERSION,
             edge_update_supported: update::supported(),
             edge_update_ready: false,
+            compute_executor_supported: self.compute_executor.is_some(),
             ofc_peer: None,
             access_logs: Vec::new(),
             last_error: "",
@@ -621,6 +640,7 @@ impl Runtime {
             config_sync_version: config_sync::VERSION,
             edge_update_supported: update::supported(),
             edge_update_ready: self.ready.load(Ordering::Acquire),
+            compute_executor_supported: self.compute_executor.is_some(),
             ofc_peer: self
                 .pages_ofpd
                 .regional()
@@ -700,6 +720,9 @@ impl Runtime {
             self.keys.clear();
             if let Some(regional) = self.pages_ofpd.regional() {
                 regional.revoke();
+            }
+            if let Some(executor) = &self.compute_executor {
+                executor.revoke();
             }
             return true;
         }

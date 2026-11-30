@@ -88,4 +88,4 @@ openflare compute verify deployment.zip
 
 上传只创建历史记录。项目的初始 `intent_revision` 为 `0`。准备指定版本后，获准的节点从 Agent 配置清单读取任务，按项目、部署及 `revision` 下载部署包。执行进程先领取 `attempt`，校验、加载并探测成功后上报 `ready` 和递增的 `sequence`。主控为最新就绪报告续租 30 秒。激活时若准备意图已更新或租约已过期，接口返回 `409`。重新准备历史部署后沿同一流程完成回滚。
 
-当前交付覆盖发布、节点取件和租约协议。部署就绪由接入该协议的执行器上报，公网 HTTP 调用仍需接入站点路由。
+可为 [指定节点配置自动准备](../deployment/openflare-edge.md#由-edge-agent-自动准备版本)。`GET /{id}/deployments` 的 `preparation.ready_until` 表示当前租约截止时间。公网 HTTP 调用仍需接入站点路由。
