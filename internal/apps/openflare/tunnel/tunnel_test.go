@@ -407,7 +407,7 @@ func TestComputeTunnelPublishesOnlyVerifiedActiveRelease(t *testing.T) {
 	require.Equal(t, backupTunnel.ID, route.Replicas[0].Paths[0].TunnelID)
 
 	direct := model.OpenFlareNode{
-		NodeID: "standalone-direct", NodeType: model.OpenFlareComputeNodeType, Engine: "pingora",
+		NodeID: "edge-with-compute", NodeType: "edge_node", Engine: "pingora",
 		ComputeDirectURL: "https://direct.example.com", CapabilitiesJSON: `["compute_direct_v1"]`,
 		AccessToken: "direct-compute-test-token",
 	}

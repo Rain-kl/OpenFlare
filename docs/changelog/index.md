@@ -29,6 +29,8 @@ sidebar: false
 
 ### ⚡️ 优化与改进
 
+- Edge 与 Compute 同机部署时可对其他 Edge 提供认证 HTTPS 调用，本机仍直接使用 Unix socket。
+
 - 边缘计算指标页可按部署版本和执行节点查看执行次数、运行时失败、取消、平均 CPU 时间和执行耗时。
 
 - Compute 通过本机、HTTPS 或 Tunnel 接入时均流式传输请求和响应，减少首字节等待及中继节点内存占用。

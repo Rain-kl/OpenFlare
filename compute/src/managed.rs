@@ -29,6 +29,7 @@ pub(crate) struct Managed {
     calls: Arc<Semaphore>,
     metrics: crate::metrics::Metrics,
     concurrency: usize,
+    direct_ingress: bool,
     max_deployments: usize,
     benchmark_report: Option<Arc<PathBuf>>,
 }
@@ -44,6 +45,7 @@ impl Managed {
         concurrency: usize,
         max_deployments: usize,
         benchmark_report: Option<Arc<PathBuf>>,
+        direct_ingress: bool,
     ) -> Self {
         Self {
             runtime,
@@ -52,6 +54,7 @@ impl Managed {
             calls: Arc::new(Semaphore::new(concurrency)),
             metrics: crate::metrics::Metrics::default(),
             concurrency,
+            direct_ingress,
             max_deployments,
             benchmark_report,
         }
@@ -135,9 +138,10 @@ impl Managed {
                 self.max_deployments.saturating_sub(loaded),
             );
             let report = self.benchmark_report.clone();
+            let direct_ingress = self.direct_ingress;
             return match tokio::task::spawn_blocking(move || {
                 let report = report.as_deref().map(PathBuf::as_path);
-                super::resources::Capacity::sample(invocations, deployments, report)
+                super::resources::Capacity::sample(invocations, deployments, report, direct_ingress)
             })
             .await
             {

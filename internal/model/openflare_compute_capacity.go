@@ -25,6 +25,7 @@ const (
 
 // ComputeCapacity is a point-in-time sample of the managed executor's limits and headroom.
 type ComputeCapacity struct {
+	DirectIngress        bool              `json:"direct_ingress,omitempty"`
 	Architecture         string            `json:"architecture"`
 	Runtime              string            `json:"runtime"`
 	AffinityCores        uint32            `json:"affinity_cores"`

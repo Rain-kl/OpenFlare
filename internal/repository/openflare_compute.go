@@ -309,7 +309,7 @@ func ListReadyComputeReplicas(ctx context.Context, now time.Time) ([]ReadyComput
 		Joins("JOIN of_compute_deployments AS d ON d.id = p.active_deployment_id AND d.project_id = p.id").
 		Joins("JOIN of_compute_replicas AS r ON r.deployment_id = d.id AND r.ready_until IS NOT NULL")).
 		Joins("LEFT JOIN of_tunnels AS t ON t.compute_node_id = r.executor_node_id AND t.enabled = ? AND t.quarantined_at IS NULL", true).
-		Where("n.node_type = ? AND (t.id IS NOT NULL OR n.compute_direct_url <> '')", model.OpenFlareComputeNodeType).
+		Where("t.id IS NOT NULL OR n.compute_direct_url <> ''").
 		Where("EXISTS (SELECT 1 FROM of_proxy_routes AS site WHERE site.compute_project_id = p.id AND site.upstream_type = ? AND site.enabled = ?)", "compute", true).
 		Order("p.id, CASE WHEN d.executor_node_id = r.executor_node_id THEN 0 ELSE 1 END, r.executor_node_id").Scan(&releases).Error
 	if err != nil {

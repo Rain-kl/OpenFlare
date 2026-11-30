@@ -105,6 +105,7 @@ openflare-compute benchmark --component ./coremark.wasm
 | 查看项目 | `GET /{id}` | 返回现役与待发布版本 |
 | 导入部署 | `POST /{id}/deployments` | multipart 来源字段，另选 `executor_node_id` 或 `placement` |
 | 查询历史与租约 | `GET /{id}/deployments` | 可选 `limit`、`before`，按部署 ID 降序 |
+| 查看执行指标 | `GET /{id}/metrics` | 可选 `hours`、`deployment_id`、`node_id` |
 | 查看版本与副本 | `GET /{id}/deployments/{deployment_id}` | 返回产物来源及节点准备状态 |
 | 准备版本或回滚目标 | `POST /{id}/prepare` | JSON `deployment_id` 和当前 `intent_revision` |
 | 激活已就绪版本 | `POST /{id}/activate` | JSON `deployment_id` 和准备操作返回的 `intent_revision` |
@@ -155,7 +156,7 @@ Compute 内置 Agent 上报主机资源、领取和校验部署包、续租就�
 
 ### 接入可直连的计算节点
 
-创建或更新 `compute_node` 时设置 `compute_direct_url`，例如 `https://compute-us.example.com:9443`。使用域名指向公网，或指向 Edge 已能访问的私网。TLS 证书须覆盖该域名，签发机构须受 Edge 信任。
+在独立计算节点或带 Compute 的 Edge 上设置 `compute_direct_url`，例如 `https://compute-us.example.com:9443`。使用域名指向公网，或指向 Edge 已能访问的私网。TLS 证书须覆盖该域名，签发机构须受 Edge 信任。
 
 ```bash
 openflare-compute \
@@ -167,7 +168,7 @@ openflare-compute \
   --tls-key /etc/openflare/compute-key.pem
 ```
 
-Compute 上报 HTTPS 监听状态并准备版本后，Edge 收到短期调用授权。直连仅提供应用请求和就绪探测。控制 socket 留在本机。如同一节点也经 Tunnel 提供服务，可同时配置调用 socket 与 Tunnel 参数。更新节点时将 `compute_direct_url` 设为空字符串可撤下直连入口。
+以上命令用于独立计算节点。由同机 Edge Agent 管理时，省略 `--server-url`，使用该 Edge 的节点专属令牌，并在 Edge 上指定同一个控制 socket。Compute 上报 HTTPS 监听状态并准备版本后，调用方 Edge 收到短期调用授权。直连仅提供应用请求和就绪探测。控制 socket 留在本机。如同一节点也经 Tunnel 提供服务，可同时配置调用 socket 与 Tunnel 参数。更新节点时将 `compute_direct_url` 设为空字符串可撤下直连入口。
 
 ### 将内网计算节点接入公网 Edge
 

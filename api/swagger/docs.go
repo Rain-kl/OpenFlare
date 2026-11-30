@@ -43087,6 +43087,9 @@ const docTemplate = `{
                 "deployment_slots": {
                     "type": "integer"
                 },
+                "direct_ingress": {
+                    "type": "boolean"
+                },
                 "effective_cpu_millis": {
                     "type": "integer"
                 },

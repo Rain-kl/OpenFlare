@@ -75,8 +75,8 @@ struct Options {
     /// Master URL for standalone nodes. Omit when a local Edge Agent manages deployments.
     #[arg(long, requires_all = ["control_socket", "token_file"])]
     server_url: Option<String>,
-    /// Path to this Compute node's Agent token.
-    #[arg(long, requires = "server_url")]
+    /// Registered node token for deployment sync or direct HTTPS.
+    #[arg(long, requires = "control_socket")]
     token_file: Option<PathBuf>,
     /// Local CoreMark report to include in capacity samples.
     #[arg(long, requires = "control_socket")]
@@ -143,22 +143,22 @@ async fn run(options: Options) -> Result<()> {
                 options.socket.is_some() || direct_enabled,
                 "configure a Compute Unix socket or HTTPS listener"
             );
-            let agent = options
-                .server_url
-                .zip(options.token_file)
-                .map(|(url, file)| agent::read_token(&file).map(|token| (url, token)))
+            let token = options
+                .token_file
+                .as_deref()
+                .map(agent::read_token)
                 .transpose()?;
             let direct = match direct {
                 Some(listener) => {
-                    let (_, token) = agent
-                        .as_ref()
-                        .context("Compute HTTPS requires a node token")?;
-                    let verifier =
-                        Verifier::direct(token).context("set up Compute HTTPS authorization")?;
+                    let verifier = token
+                        .as_deref()
+                        .and_then(Verifier::direct)
+                        .context("Compute HTTPS requires a valid node token")?;
                     Some((listener, verifier))
                 }
                 None => None,
             };
+            let agent = options.server_url.zip(token);
             let (control, _control_socket) = bind_socket(&control_path)?;
             let unix = options.socket.as_deref().map(bind_socket).transpose()?;
             let state = Arc::new(Managed::new(
@@ -166,6 +166,7 @@ async fn run(options: Options) -> Result<()> {
                 concurrency,
                 usize::from(options.max_deployments),
                 options.benchmark_report.map(Arc::new),
+                direct_enabled,
             ));
             let control_state = state.clone();
             let unix_state = state.clone();
