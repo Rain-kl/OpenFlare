@@ -7305,6 +7305,8 @@ definitions:
     type: object
   github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeReplicaPaths:
     properties:
+      busy_until:
+        type: integer
       node_id:
         type: integer
       paths:

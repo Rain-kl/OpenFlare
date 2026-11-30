@@ -56,8 +56,9 @@ type ComputeRemoteRoute struct {
 
 // ComputeReplicaPaths groups the direct and Tunnel paths to one executor.
 type ComputeReplicaPaths struct {
-	NodeID uint          `json:"node_id"`
-	Paths  []ComputePath `json:"paths"`
+	NodeID    uint          `json:"node_id"`
+	BusyUntil int64         `json:"busy_until,omitempty"`
+	Paths     []ComputePath `json:"paths"`
 }
 
 // ComputePath carries a short-lived grant for an HTTPS execution endpoint.

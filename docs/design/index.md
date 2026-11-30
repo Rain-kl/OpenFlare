@@ -8,7 +8,7 @@ OpenFlare 适用于需要集中管理多台 OpenFlare Edge 代理节点与 OpenF
 
 * **控制与执行分离**：Server 控制面不通过 SSH 操作节点，边缘与 DNS 节点主动通过心跳与 WebSocket 拉取配置快照。
 * **零重载动态同步**：`openflare-edge` 通过内存快照原子替换与增量清单同步生效，避免进程重载导致的连接中断。
-* **一体化安全与调度**：同一控制面集成反向代理、SmartDNS 智能权威解析、多服务商 DNS 账号管理、TLS 证书自动续期、WAF 防护、PoW 人机验证、内网穿透与 Pages 静态托管。
+* **一体化安全与调度**：同一控制面集成反向代理、SmartDNS 智能权威解析、多服务商 DNS 账号管理、TLS 证书自动续期、WAF 防护、PoW 人机验证、内网穿透、Pages 静态托管与 Wasm 应用托管。
 * **双重部署模式**：可作为独立私有边缘网关运行，也可部署在 Cloudflare 等 CDN 之后作为源站防护网关（Origin Shield）。
 
 **非本产品定位**：多租户公有云平台、Kubernetes Ingress Controller、服务网格或通用日志分析平台。
@@ -19,14 +19,15 @@ OpenFlare 适用于需要集中管理多台 OpenFlare Edge 代理节点与 OpenF
 | --- | --- | --- |
 | **反向代理管理** | 以代理路由（`of_proxy_routes`）为聚合边界，支持多域名与多上游负载均衡 | [配置反向代理](../guide/proxy-config.md) |
 | **源站错误页** | 源站或网关命中指定状态码时返回内置或自定义 HTML，保持原始 HTTP 状态码 | [源站错误页设计](./origin-error-page.md) |
-| **边缘缓存** | 节点级 TinyUFO 内存/磁盘缓存，支持默认静态扩展名与源站头闸门 | [边缘缓存策略设计](./edge-cache-design.md) |
+| **边缘缓存** | 内存热层和磁盘段共用 OFC 配额，可在获准的公网 Edge 之间共享 Pages 正文和公开 HTTP 响应 | [边缘缓存策略设计](./edge-cache-design.md) |
 | **Zone 与域名管理** | 以可注册根域为管理入口，统一关联域名、TLS 证书与反代路由 | [Zone 与域名资源设计](./zone-design.md) |
 | **多云 DNS 指向与 SmartDNS** | 统一管理 Cloudflare、阿里云 DNS 与腾讯云 DNSPod 账号，支持节点故障切换与独立 `openflare-dns` 智能解析 | [多云 DNS 指向与故障切换设计](./cloudflare-pointing.md) / [SmartDNS 系统架构设计](./smartdns-design.md) |
 | **网络质量与主动探测** | 融合多源网络情报、被动 `TCP_INFO`、受控探测、自适应质量矩阵与 5 级预测器 | [网络情报与链路质量感知架构](./network-quality-design.md) |
 | **边缘配置同步** | 保存即编译版本化快照，节点校验后原子切换并保留最后一份健康快照 | [OpenFlare Edge 架构设计](./pingora-edge-design.md) |
 | **WAF 与 PoW 防护** | 可视化 DAG 规则、OWASP CRS 攻击检测、多种 IP 组、GeoIP 匹配与客户端 PoW 验证 | [WAF 可编排规则设计](./waf-orchestration-design.md) / [PoW 防护设计](./pow-design.md) |
 | **内网穿透** | 原生 Rust 中继（`openflare-relay`）与连接器（`openflared`），支持跨可用区调度与 L4/L7 转发 | [内网穿透隧道设计](./tunnel-design.md) |
-| **Pages 静态托管** | 导入或从 Remote URL / GitHub Release 同步预构建归档，在边缘提供静态服务与 API 反代 | [Pages 静态托管设计](./pages-design.md) |
+| **Pages 静态托管** | 导入预构建归档并生成 OFPD，Edge 按块读取和缓存 | [OFPD 与区域取件](./ofpd-ofc-design.md) |
+| **边缘计算** | 导入 WASI HTTP 应用，选择执行节点并发布版本。通过本机、认证 HTTPS 或 Tunnel 接入 | [边缘计算设计](./edge-compute-design.md) |
 | **观测与日志存储** | 访问日志为业务流量唯一真相，可观测数据经 `logstore` 落盘（PostgreSQL / SQLite / ClickHouse） | [边缘可观测性与流量统计架构](./observability-design.md) / [日志存储解耦](./logstore.md) |
 | **运行语言与国际化** | 前端支持 `zh-CN` / `en` / `ru`（`NEXT_LOCALE` 优先），后端运维日志固定英文 | [运行时语言与国际化](./log-language.md) |
 
@@ -36,7 +37,7 @@ OpenFlare 适用于需要集中管理多台 OpenFlare Edge 代理节点与 OpenF
 
 ### 1. 网站配置与上游约束
 * **单站点共享策略**：一条路由规则对应一个站点，其下所有域名共享上游、限流与缓存配置，不支持单规则内按域名差异化配置。
-* **上游类型互斥**：路由上游只能选择直连上游（`direct`）、内网穿透（`tunnel`）或 Pages 静态托管（`pages`）之一。
+* **上游类型互斥**：路由上游只能选择直连上游（`direct`）、内网穿透（`tunnel`）、Pages 静态托管（`pages`）或边缘计算（`compute`）之一。
 * **直连地址限制**：直连上游仅支持 `http://` 或 `https://` 地址，多上游仅支持纯 `scheme://host[:port]`。
 
 ### 2. WAF 安全边界
@@ -61,15 +62,16 @@ OpenFlare 适用于需要集中管理多台 OpenFlare Edge 代理节点与 OpenF
 
 ## 仓库结构
 
-OpenFlare 采用单 monorepo（Go 模块 `github.com/Rain-kl/Wavelet`，边缘网关在 `edge/`，SmartDNS 在 `dns/`，内网穿透工作区在 `tunnel/`）：
+OpenFlare 采用单 monorepo（Go 模块 `github.com/Rain-kl/Wavelet`，边缘网关在 `edge/`，SmartDNS 在 `dns/`，内网穿透工作区在 `tunnel/`，独立 Wasmtime 执行器在 `compute/`）：
 
 | 路径 | 职责 |
 | --- | --- |
 | `cmd/server/`、`cmd/openflare/` | Server 控制面启动入口（`main.go` + `cli/`）与 `openflare` 管理 CLI |
 | `edge/` | Rust OpenFlare Edge 网关源码与集成测试 |
+| `compute/` | Rust OpenFlare Compute 执行器与内置部署 Agent |
 | `dns/` | Rust OpenFlare DNS 权威解析节点源码 |
 | `tunnel/` | Rust 内网穿透工作区（`common/`、`relay/`、`flared/`） |
-| `shared/` | 跨 Rust 组件共享的探测隔离库（`probe/`）与静态页面模板（`edgeassets/`） |
+| `shared/` | 跨 Rust 组件共享的计算协议（`compute-call/`）、探测库（`probe/`）与静态页面模板（`edgeassets/`） |
 | `internal/` | 控制面业务域、持久化仓库与跨端协议 |
 | `frontend/` | Next.js 管理端，构建后嵌入 Go Server |
 | `pkg/` | 通用基础设施库（`cache/`、`cap/`、`geoip/`、`httppool/`、`i18n/`、`logger/`、`mail/`、`netintel/`、`push/`、`trace/`、`util/`） |

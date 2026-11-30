@@ -89,6 +89,7 @@ impl PathQuality {
         let now = Instant::now();
         let mut ready = Vec::with_capacity(route.paths.len());
         let mut cooling = Vec::new();
+        let mut busy = Vec::new();
         let mut samples = self.0.try_lock().ok();
         for (index, relay) in route
             .paths
@@ -110,6 +111,10 @@ impl PathQuality {
                         .is_some_and(|at| now.duration_since(at) < SAMPLE_TTL)
             }) {
                 cooling.push(index);
+                continue;
+            }
+            if relay.busy() {
+                busy.push(index);
                 continue;
             }
             let measured = |latency: Option<&Latency>| {
@@ -150,10 +155,13 @@ impl PathQuality {
                 candidates.push_front(index);
             }
         }
+        let has_available_path = !candidates.is_empty();
+        candidates.extend(busy);
         candidates.extend(cooling);
         RemoteRequest {
             route,
             candidates,
+            has_available_path,
             addresses: VecDeque::new(),
             deferred_addresses: VecDeque::new(),
             active_path: None,
@@ -375,6 +383,24 @@ mod tests {
             quality.start(route.clone(), false).candidates.front(),
             Some(&0)
         );
+        let saturated = serde_json::from_value(
+            json!({"project_id": 1, "deployment_id": 2, "release_sequence": 1,
+            "replicas": [
+                {"node_id": 3, "busy_until": expiry, "paths": [relay(3, 1), relay(3, 2)]},
+                {"node_id": 4, "paths": [relay(4, 1)]}
+            ]}),
+        )
+        .unwrap();
+        let release = serde_json::from_value(
+            json!({"project_id": 1, "deployment_id": 2, "release_sequence": 1}),
+        )
+        .unwrap();
+        routes.replace(vec![release], Some(vec![saturated]));
+        let busy_route = routes.get(1).unwrap().remote.unwrap();
+        assert_eq!(
+            quality.start(busy_route, false).candidates.front(),
+            Some(&1)
+        );
         quality.observed_probe(&route, &route.paths[0], None);
         assert_eq!(quality.start(route, false).candidates.front(), Some(&1));
     }
@@ -384,6 +410,7 @@ mod tests {
 pub(super) struct RemoteRequest {
     pub(super) route: Arc<RemoteRoute>,
     pub(super) candidates: VecDeque<usize>,
+    pub(super) has_available_path: bool,
     pub(super) addresses: VecDeque<SocketAddr>,
     pub(super) deferred_addresses: VecDeque<(usize, VecDeque<SocketAddr>)>,
     pub(super) active_path: Option<usize>,

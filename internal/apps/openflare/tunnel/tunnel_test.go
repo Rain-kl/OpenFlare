@@ -7,6 +7,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/json"
+
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -427,6 +429,15 @@ func TestComputeTunnelPublishesOnlyVerifiedActiveRelease(t *testing.T) {
 	require.NoError(t, err)
 	directKey := protocol.DirectComputeSigningKey(direct.AccessToken).Public().(ed25519.PublicKey)
 	require.True(t, ed25519.Verify(directKey, []byte(message), signature))
+	capacity, err := json.Marshal(model.ComputeCapacity{
+		Architecture: "aarch64", AffinityCores: 1, EffectiveCPUMillis: 1000,
+		MemoryLimitBytes: 128 << 20, InvocationSlots: 1, DeploymentSlots: 2,
+	})
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&direct).Updates(map[string]any{"compute_capacity_at": time.Now().UTC(), "compute_capacity_json": string(capacity)}).Error)
+	require.Greater(t, requireRoutes(1)[0].Replicas[1].BusyUntil, time.Now().Unix())
+	require.NoError(t, db.Model(&direct).Update("compute_capacity_at", time.Now().Add(-time.Minute)).Error)
+	require.Zero(t, requireRoutes(1)[0].Replicas[1].BusyUntil)
 }
 
 func TestGetLatestTunnelReleaseFiltering(t *testing.T) {

@@ -293,6 +293,8 @@ type ReadyComputeReplica struct {
 	DirectURL       string
 	Capabilities    string
 	NodeToken       string `json:"-"`
+	LoadSampleAt    *time.Time
+	Capacity        string
 }
 
 // ListReadyComputeReplicas returns active deployments referenced by enabled compute sites.
@@ -305,7 +307,7 @@ func ListReadyComputeReplicas(ctx context.Context, now time.Time) ([]ReadyComput
 	err := eligibleComputeReplicas(conn.Table("of_compute_projects AS p").
 		Select(`p.id AS project_id, d.id AS deployment_id, p.release_sequence, r.ready_until, n.id AS node_id,
 			COALESCE(t.id, 0) AS tunnel_id, n.compute_direct_url AS direct_url,
-			n.capabilities_json AS capabilities, n.access_token AS node_token`).
+			n.capabilities_json AS capabilities, n.access_token AS node_token, n.compute_capacity_at AS load_sample_at, n.compute_capacity_json AS capacity`).
 		Joins("JOIN of_compute_deployments AS d ON d.id = p.active_deployment_id AND d.project_id = p.id").
 		Joins("JOIN of_compute_replicas AS r ON r.deployment_id = d.id AND r.ready_until IS NOT NULL")).
 		Joins("LEFT JOIN of_tunnels AS t ON t.compute_node_id = r.executor_node_id AND t.enabled = ? AND t.quarantined_at IS NULL", true).

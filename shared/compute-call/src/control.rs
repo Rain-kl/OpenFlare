@@ -78,6 +78,7 @@ pub struct AssignmentOffer {
 pub struct Ingress {
     pub socket: Arc<str>,
     targets: Arc<RwLock<BTreeMap<u64, (u64, Instant)>>>,
+    busy_until: Arc<RwLock<Option<Instant>>>,
 }
 
 impl Ingress {
@@ -92,7 +93,15 @@ impl Ingress {
         Ok(Self {
             socket: Arc::from(socket),
             targets: Arc::default(),
+            busy_until: Arc::default(),
         })
+    }
+
+    pub fn busy(&self) -> bool {
+        self.busy_until
+            .read()
+            .expect("compute capacity lock")
+            .is_some_and(|until| Instant::now() < until)
     }
 
     pub fn deployment(&self, project_id: u64) -> Option<u64> {
@@ -208,22 +217,36 @@ impl Executor {
             Ok(Some(serde_json::from_slice(&body)?))
         })
         .await;
-        match result {
+        let capacity = match result {
             Ok(Ok(capacity)) => capacity,
             Ok(Err(error)) => {
                 tracing::debug!(%error, "could not read local executor capacity");
                 None
             }
             Err(_) => None,
+        };
+        if let Some(ingress) = &self.ingress {
+            let slots = capacity
+                .as_ref()
+                .and_then(|value: &serde_json::Value| value.get("free_invocation_slots"))
+                .and_then(serde_json::Value::as_u64);
+            *ingress.busy_until.write().expect("compute capacity lock") =
+                (slots == Some(0)).then(|| Instant::now() + Duration::from_secs(10));
         }
+        capacity
     }
 
     pub async fn take_metrics(&self) -> Vec<serde_json::Value> {
         let result = timeout(Duration::from_millis(250), async {
-            let response = self.local.post("http://localhost/v1/metrics").send().await?;
+            let response = self
+                .local
+                .post("http://localhost/v1/metrics")
+                .send()
+                .await?;
             let body = read_control_body(response.error_for_status()?, 16 << 10).await?;
             Ok::<_, anyhow::Error>(serde_json::from_slice(&body)?)
-        }).await;
+        })
+        .await;
         match result {
             Ok(Ok(metrics)) => metrics,
             Ok(Err(error)) => {

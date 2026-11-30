@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -159,7 +160,16 @@ func BuildComputeRoutes(ctx context.Context, edge *model.OpenFlareNode) ([]proto
 			})
 		}
 		last := &routes[len(routes)-1]
-		last.Replicas = append(last.Replicas, protocol.ComputeReplicaPaths{NodeID: release.NodeID, Paths: paths})
+		replica := protocol.ComputeReplicaPaths{NodeID: release.NodeID, Paths: paths}
+		const loadMaxAge = 10 * time.Second
+		if release.LoadSampleAt != nil {
+			var capacity model.ComputeCapacity
+			until := release.LoadSampleAt.Add(loadMaxAge)
+			if until.After(now) && json.Unmarshal([]byte(release.Capacity), &capacity) == nil && capacity.Valid() && capacity.FreeInvocationSlots == 0 {
+				replica.BusyUntil = until.Unix()
+			}
+		}
+		last.Replicas = append(last.Replicas, replica)
 	}
 	return routes, nil
 }
