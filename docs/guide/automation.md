@@ -125,7 +125,9 @@ openflare-compute benchmark --component ./coremark.wasm
 }
 ```
 
-`node_type` 可为 `compute_node` 或 `edge_node`。还可设置 `network_group`、`min_affinity_cores`、`min_temporary_free_bytes` 和 `min_temporary_free_inodes`。资源下限省略时为 `0`。内网候选须绑定已启用的计算 Tunnel。`prepare` 从容量样本有效且有空余版本槽的候选中优先选择可用内存较多的节点。已有准备和现役部署占用其版本槽。暂时没有合格容量时返回 `409 computeCapacityUnavailable`，发布意图不推进，可用同一修订号重试。部署历史的 `executor_node_id` 在选定后更新，激活仍需指定节点回报有效就绪租约。
+`node_type` 可为 `compute_node` 或 `edge_node`。还可设置 `network_group`、`min_affinity_cores`、`min_temporary_free_bytes` 和 `min_temporary_free_inodes`。资源下限省略时为 `0`。内网候选须绑定已启用的计算 Tunnel。`prepare` 从容量样本有效且有空余版本槽的候选中优先选择可用内存较多的节点。现役部署和有效的准备预留共同占用版本槽。暂时没有合格容量时返回 `409 computeCapacityUnavailable`，发布意图保持原修订号，可直接重试。
+
+对内网节点可设置 `replicas`（`1` 至 `4`），并用 `min_ready` 指定激活所需的就绪副本数。省略 `min_ready` 时须等全部副本就绪。自动放置优先跨线路分组，也可用 `executor_node_ids` 指定有序名单。指定名单时，副本数默认为名单长度，显式填写 `replicas` 时须与名单长度一致。`prepare` 必须一次为全部副本预留成功。预留有效期为 `2` 分钟，过期后再次 `prepare` 会生成新的准备修订。部署历史通过 `replicas` 显示各节点的修订、准备尝试及租约，`executor_node_id` 和 `preparation` 继续显示首选节点及其状态。
 
 ### 让内网计算节点准备部署
 
@@ -150,7 +152,7 @@ Agent 上报主机资源、领取和校验部署包、续租就绪状态。它�
 3. 在内网节点上运行 `openflare-compute`，配置其控制与调用 Unix socket，并传入 `--tunnel-id` 与 `--tunnel-call-key`。用独立令牌文件启动 `openflare-edge compute-agent`，让它使用控制 socket。用隧道令牌启动 `openflared --token-file … --compute-invoke-socket …`，指向调用 socket。
 4. 准备并激活分配到该内网节点的部署，再将公网 Edge 的站点绑定到计算项目。控制面收到 Connector 配置确认、Relay 的 Noise 会话验证和执行器就绪租约后，下发固定版本的调用路径。
 
-普通站点代理和 TCP/UDP 服务使用常规隧道。计算隧道只签发 Noise Attachment。Edge 验证 Relay 的 HTTPS 证书，连接失败时可尝试另一个获准 Relay。提交请求后，超时或断链直接返回给调用方。已获准路径最多保留到执行租约或 Attachment 租约到期，单次授权最长 25 秒。
+普通站点代理和 TCP/UDP 服务使用常规隧道。计算隧道只签发 Noise Attachment。Edge 验证 Relay 的 HTTPS 证书，建连失败时可尝试同版本另一副本的获准路径。已确认的探测失败会降低路径优先级。提交请求后，超时或断链直接返回给调用方。已获准路径最多保留到执行租约或 Attachment 租约到期，单次授权最长 25 秒。
 
 ### 将站点绑定到计算项目
 
@@ -167,4 +169,4 @@ Agent 上报主机资源、领取和校验部署包、续租就绪状态。它�
 }
 ```
 
-将该域名的流量送往同时运行 Edge 和执行器的指定节点。Edge 从 Agent 的分配与就绪状态确定现役部署版本。待发布版本完成准备后，使用前面的激活接口切换。部署不可用时入口返回 `503`。函数请求与响应各限 `1 MiB`，站点配置的更小请求上限仍然生效。当前调用路径适用于同机执行器，共享 HTTP 缓存和内网远程执行需要后续接入。
+将该域名的流量送往公网 Edge。Edge 根据现役部署的本机准备状态或已获准的 Tunnel 路径调用执行器。待发布版本完成准备后，使用前面的激活接口切换。部署不可用时入口返回 `503`。函数请求与响应各限 `1 MiB`，站点配置的更小请求上限仍然生效。

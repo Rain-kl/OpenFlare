@@ -7246,6 +7246,10 @@ definitions:
     type: object
   github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRemoteRoute:
     properties:
+      alternates:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeReplicaPaths'
+        type: array
       deployment_id:
         type: integer
       project_id:
@@ -7256,6 +7260,15 @@ definitions:
         type: array
       release_sequence:
         type: integer
+      tunnel_id:
+        type: integer
+    type: object
+  github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeReplicaPaths:
+    properties:
+      relays:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRelayPath'
+        type: array
       tunnel_id:
         type: integer
     type: object
@@ -8817,11 +8830,21 @@ definitions:
         $ref: '#/definitions/model.ComputePreparation'
       project_id:
         type: integer
+      replicas:
+        items:
+          $ref: '#/definitions/model.ComputePreparation'
+        type: array
       runtime:
         type: string
     type: object
   model.ComputePlacement:
     properties:
+      executor_node_ids:
+        items:
+          type: integer
+        maxItems: 4
+        type: array
+        uniqueItems: true
       min_affinity_cores:
         type: integer
       min_coremark_score:
@@ -8831,6 +8854,10 @@ definitions:
       min_effective_cpu_millis:
         type: integer
       min_memory_available_bytes:
+        type: integer
+      min_ready:
+        maximum: 4
+        minimum: 1
         type: integer
       min_temporary_free_bytes:
         type: integer
@@ -8844,6 +8871,10 @@ definitions:
         - edge_node
         - compute_node
         type: string
+      replicas:
+        maximum: 4
+        minimum: 1
+        type: integer
     required:
     - node_type
     type: object
@@ -8853,7 +8884,11 @@ definitions:
         type: integer
       deployment_id:
         type: integer
+      executor_node_id:
+        type: integer
       ready_until:
+        type: string
+      reserved_until:
         type: string
       revision:
         type: integer

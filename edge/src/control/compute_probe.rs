@@ -36,36 +36,36 @@ pub(super) async fn run(routes: &RemoteRoutes, quality: &PathQuality) {
         let started = Instant::now();
         let outcome = probe(&client, &route, relay).await;
         let elapsed = started.elapsed();
-        if routes.get(route.project_id()).is_some_and(|current| {
-            current.deployment_id == route.deployment_id
-                && current.tunnel_id == route.tunnel_id
-                && current.relays.iter().any(|path| {
-                    path.relay_id == relay.relay_id
-                        && path.gateway_url == relay.gateway_url
-                        && path.valid()
-                })
+        if let Some(ready) = outcome.filter(|_| {
+            routes.get(route.project_id()).is_some_and(|current| {
+                current.deployment_id == route.deployment_id
+                    && current.relays.iter().any(|path| {
+                        path.tunnel_id == relay.tunnel_id
+                            && path.relay_id == relay.relay_id
+                            && path.gateway_url == relay.gateway_url
+                            && path.valid()
+                    })
+            })
         }) {
-            quality.observed_probe(&route, relay, outcome.then_some(elapsed));
+            quality.observed_probe(&route, relay, ready.then_some(elapsed));
         }
         tracing::debug!(
             deployment = route.deployment_id,
             relay = relay.relay_id,
             elapsed_ms = elapsed.as_millis(),
-            ready = outcome,
+            ready = ?outcome,
             "observed remote compute probe"
         );
     }
 }
 
-async fn probe(client: &Client, route: &RemoteRoute, relay: &RelayPath) -> bool {
-    let Ok(mut endpoint) = Url::parse(&relay.gateway_url) else {
-        return false;
-    };
+async fn probe(client: &Client, route: &RemoteRoute, relay: &RelayPath) -> Option<bool> {
+    let mut endpoint = Url::parse(&relay.gateway_url).ok()?;
     if endpoint.scheme() != "https"
         || !endpoint.username().is_empty()
         || endpoint.password().is_some()
     {
-        return false;
+        return None;
     }
     endpoint.set_path(PROBE_PATH);
     endpoint.set_query(None);
@@ -73,16 +73,27 @@ async fn probe(client: &Client, route: &RemoteRoute, relay: &RelayPath) -> bool 
     let reply = client
         .head(endpoint)
         .header(DEPLOYMENT_HEADER, route.deployment_id)
-        .header(TUNNEL_HEADER, route.tunnel_id)
+        .header(TUNNEL_HEADER, relay.tunnel_id)
         .header(GRANT_HEADER, &relay.probe_grant)
         .header("x-openflare-relay-auth", &relay.gateway_secret)
         .send()
         .await;
-    reply.is_ok_and(|reply| {
-        reply.status() == StatusCode::NO_CONTENT
-            && reply
+    let Ok(reply) = reply else {
+        return Some(false);
+    };
+    match reply.status() {
+        StatusCode::NO_CONTENT
+            if reply
                 .headers()
                 .get(PROBE_REPLY_HEADER)
-                .is_some_and(|value| value == "ready")
-    })
+                .is_some_and(|value| value == "ready") =>
+        {
+            Some(true)
+        }
+        StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT => {
+            Some(false)
+        }
+        // Older Gateways can reject the probe while still accepting calls.
+        _ => None,
+    }
 }

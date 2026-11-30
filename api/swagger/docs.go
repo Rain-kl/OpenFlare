@@ -40413,6 +40413,12 @@ const docTemplate = `{
         "github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRemoteRoute": {
             "type": "object",
             "properties": {
+                "alternates": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeReplicaPaths"
+                    }
+                },
                 "deployment_id": {
                     "type": "integer"
                 },
@@ -40427,6 +40433,20 @@ const docTemplate = `{
                 },
                 "release_sequence": {
                     "type": "integer"
+                },
+                "tunnel_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeReplicaPaths": {
+            "type": "object",
+            "properties": {
+                "relays": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRelayPath"
+                    }
                 },
                 "tunnel_id": {
                     "type": "integer"
@@ -42800,6 +42820,12 @@ const docTemplate = `{
                 "project_id": {
                     "type": "integer"
                 },
+                "replicas": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.ComputePreparation"
+                    }
+                },
                 "runtime": {
                     "type": "string"
                 }
@@ -42811,6 +42837,14 @@ const docTemplate = `{
                 "node_type"
             ],
             "properties": {
+                "executor_node_ids": {
+                    "type": "array",
+                    "maxItems": 4,
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "integer"
+                    }
+                },
                 "min_affinity_cores": {
                     "type": "integer"
                 },
@@ -42824,6 +42858,11 @@ const docTemplate = `{
                 },
                 "min_memory_available_bytes": {
                     "type": "integer"
+                },
+                "min_ready": {
+                    "type": "integer",
+                    "maximum": 4,
+                    "minimum": 1
                 },
                 "min_temporary_free_bytes": {
                     "type": "integer"
@@ -42841,6 +42880,11 @@ const docTemplate = `{
                         "edge_node",
                         "compute_node"
                     ]
+                },
+                "replicas": {
+                    "type": "integer",
+                    "maximum": 4,
+                    "minimum": 1
                 }
             }
         },
@@ -42853,7 +42897,13 @@ const docTemplate = `{
                 "deployment_id": {
                     "type": "integer"
                 },
+                "executor_node_id": {
+                    "type": "integer"
+                },
                 "ready_until": {
+                    "type": "string"
+                },
+                "reserved_until": {
                     "type": "string"
                 },
                 "revision": {

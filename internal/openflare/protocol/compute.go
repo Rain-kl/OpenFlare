@@ -27,11 +27,18 @@ type ComputeReadiness struct {
 
 // ComputeRemoteRoute pins a published project to its active deployment and certified Relay paths.
 type ComputeRemoteRoute struct {
-	ProjectID       uint               `json:"project_id"`
-	DeploymentID    uint               `json:"deployment_id"`
-	ReleaseSequence uint64             `json:"release_sequence"`
-	TunnelID        uint               `json:"tunnel_id"`
-	Relays          []ComputeRelayPath `json:"relays"`
+	ProjectID       uint                  `json:"project_id"`
+	DeploymentID    uint                  `json:"deployment_id"`
+	ReleaseSequence uint64                `json:"release_sequence"`
+	TunnelID        uint                  `json:"tunnel_id"`
+	Relays          []ComputeRelayPath    `json:"relays"`
+	Alternates      []ComputeReplicaPaths `json:"alternates,omitempty"`
+}
+
+// ComputeReplicaPaths carries a different executor's paths for the same release.
+type ComputeReplicaPaths struct {
+	TunnelID uint               `json:"tunnel_id"`
+	Relays   []ComputeRelayPath `json:"relays"`
 }
 
 // ComputeRelayPath carries a short-lived grant for one existing Relay Gateway.
