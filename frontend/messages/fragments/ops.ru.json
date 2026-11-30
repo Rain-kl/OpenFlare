@@ -251,7 +251,8 @@
     "dispatching": "Отправка...",
     "viewUpgrade": "Посмотреть обновление",
     "tabOverview": "Обзор",
-    "tabManage": "Статус и развертывание",
+    "tabProxy": "Прокси",
+    "tabDeploymentSettings": "Развёртывание и настройки",
     "tabLogs": "Журналы",
     "runtimeLogs": {
       "title": "Журналы работы узла",
@@ -458,6 +459,7 @@
       "agentVersion": "Версия агента",
       "nginxVersion": "Версия Nginx",
       "autoUpdate": "Автоматическое обновление",
+      "actionsTitle": "Действия с узлом",
       "runtimeMessages": "Сообщения времени выполнения",
       "runtimeMessagesDesc": "Примечания о состоянии, переданные OpenFlare Edge и агентом",
       "openrestyMessage": "Сообщение о состоянии OpenFlare Edge",
@@ -627,8 +629,8 @@
       "unknownLabel": "Неизвестно"
     },
     "networkTrend": {
-      "title": "24-часовой сетевой тренд",
-      "description": "Почасовые данные, обслуживаемые/полученные из журналов доступа; сводка — это итоговые данные за последние 24 часа.",
+      "title": "Трафик прокси",
+      "description": "Почасовой объём запросов и ответов в байтах по журналам HTTP за последние 24 часа.",
       "summaryHint": "Последние 24 часа",
       "received": "Полученные данные",
       "provided": "Данные переданы"

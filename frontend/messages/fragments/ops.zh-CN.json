@@ -251,7 +251,8 @@
     "dispatching": "下发中...",
     "viewUpgrade": "查看升级",
     "tabOverview": "概览",
-    "tabManage": "状态与部署",
+    "tabProxy": "代理",
+    "tabDeploymentSettings": "部署与设置",
     "tabLogs": "日志",
     "runtimeLogs": {
       "title": "节点运行日志",
@@ -458,6 +459,7 @@
       "agentVersion": "Agent 版本",
       "nginxVersion": "Nginx 版本",
       "autoUpdate": "自动更新",
+      "actionsTitle": "节点操作",
       "runtimeMessages": "运行消息",
       "runtimeMessagesDesc": "OpenFlare Edge 与 Agent 上报的状态说明",
       "openrestyMessage": "OpenFlare Edge 状态消息",
@@ -627,8 +629,8 @@
       "unknownLabel": "未知"
     },
     "networkTrend": {
-      "title": "24 小时网络趋势",
-      "description": "按小时展示已提供/接收数据（访问日志）；摘要为近 24 小时总量。",
+      "title": "代理流量趋势",
+      "description": "根据 HTTP 访问日志，按小时汇总近 24 小时的请求和响应字节数。",
       "summaryHint": "近 24 小时",
       "received": "接收数据",
       "provided": "已提供数据"

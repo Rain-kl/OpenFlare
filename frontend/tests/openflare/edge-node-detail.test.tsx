@@ -141,7 +141,9 @@ function makeObservability(): NodeObservabilityData {
   } as unknown as NodeObservabilityData;
 }
 
-function renderDetail(tab: 'overview' | 'manage' | 'logs' = 'overview') {
+function renderDetail(
+  tab: 'overview' | 'manage' | 'settings' | 'logs' = 'overview',
+) {
   mockSearchParams = new URLSearchParams(
     tab === 'overview' ? 'id=1' : `id=1&tab=${tab}`,
   );
@@ -168,59 +170,48 @@ afterEach(() => {
   cleanup();
 });
 
-describe('EdgeNodeDetail card layout swap', () => {
-  it('shows the 4 diagnostic cards in the top hero and omits them from the overview tab body', async () => {
-    const { container } = renderDetail('overview');
+describe('Edge node detail tabs', () => {
+  it('shows host resources and ping in the overview', async () => {
+    renderDetail();
 
-    const hero = container.querySelector('section');
-    expect(hero).not.toBeNull();
-    const heroScope = within(hero as HTMLElement);
-
-    await heroScope.findByText('435');
-    expect(heroScope.getByText('Runtime diagnosis')).toBeInTheDocument();
-    expect(heroScope.getByText('Stable')).toBeInTheDocument();
-    expect(heroScope.getByText('No active health events')).toBeInTheDocument();
-    expect(heroScope.getByText('Window requests')).toBeInTheDocument();
-    expect(heroScope.getByText('Capacity pressure')).toBeInTheDocument();
-    expect(heroScope.getByText('Normal')).toBeInTheDocument();
-    expect(heroScope.getByText('Source signal')).toBeInTheDocument();
-    expect(heroScope.getByText('Romania')).toBeInTheDocument();
-
-    expect(heroScope.queryByText('Node ID')).not.toBeInTheDocument();
-    expect(heroScope.queryByText('Agent version')).not.toBeInTheDocument();
-    expect(heroScope.queryByText('Current config')).not.toBeInTheDocument();
-    expect(heroScope.queryByText('Last heartbeat')).not.toBeInTheDocument();
-
-    expect(screen.getAllByText('Runtime diagnosis')).toHaveLength(1);
-    expect(screen.getAllByText('Window requests')).toHaveLength(1);
-    expect(screen.getAllByText('Capacity pressure')).toHaveLength(1);
-    expect(screen.getAllByText('Source signal')).toHaveLength(1);
+    const panel = within(screen.getByRole('tabpanel'));
+    expect(await panel.findByTestId('mock-hardware')).toBeInTheDocument();
+    expect(panel.getByTestId('mock-load-dashboard')).toBeInTheDocument();
+    expect(panel.getByTestId('mock-disk-trend')).toBeInTheDocument();
+    expect(panel.getByTestId('mock-ping-panel')).toBeInTheDocument();
+    expect(panel.queryByTestId('mock-network-trend')).not.toBeInTheDocument();
+    expect(panel.queryByTestId('mock-install-command')).not.toBeInTheDocument();
   });
 
-  it('places the 4 identity and deployment KPI cards inside the Status & Deployment tab', async () => {
-    const { container } = renderDetail('manage');
+  it('opens proxy diagnostics when following an existing manage link', async () => {
+    renderDetail('manage');
 
-    const hero = container.querySelector('section');
-    expect(hero).not.toBeNull();
-    await within(hero as HTMLElement).findByText('435');
-
-    const managePanel = screen.getByRole('tabpanel');
-    const kpiGrid = managePanel.querySelector(
-      'div.grid.gap-3.sm\\:grid-cols-2.xl\\:grid-cols-4',
-    );
-    expect(kpiGrid).not.toBeNull();
-    const kpiScope = within(kpiGrid as HTMLElement);
-
-    expect(kpiScope.getByText('Node ID')).toBeInTheDocument();
     expect(
-      kpiScope.getByText('node-4a04009084c915cb51211f3908704867'),
-    ).toBeInTheDocument();
-    expect(kpiScope.getByText('Agent version')).toBeInTheDocument();
-    expect(kpiScope.getByText('1.0.3-canary.88')).toBeInTheDocument();
-    expect(kpiScope.getByText('Current config')).toBeInTheDocument();
-    expect(kpiScope.getByText('edge-live-r34')).toBeInTheDocument();
-    expect(kpiScope.getByText('Last heartbeat')).toBeInTheDocument();
-    expect(kpiScope.getByText('N/A')).toBeInTheDocument();
+      screen.getByRole('tab', { name: en.nodes.tabProxy }),
+    ).toHaveAttribute('aria-selected', 'true');
+    const panel = within(screen.getByRole('tabpanel'));
+    expect(await panel.findByTestId('mock-traffic-trend')).toBeInTheDocument();
+    expect(panel.getByTestId('mock-network-trend')).toBeInTheDocument();
+    expect(panel.getByText(en.nodes.obs.structureTitle)).toBeInTheDocument();
+    expect(panel.getByText(en.nodes.obs.eventsTitle)).toBeInTheDocument();
+    expect(panel.queryByTestId('mock-hardware')).not.toBeInTheDocument();
+  });
+
+  it('groups installation, audit and node actions under deployment and settings', () => {
+    renderDetail('settings');
+
+    const panel = within(screen.getByRole('tabpanel'));
+    expect(panel.getByTestId('mock-install-command')).toBeInTheDocument();
+    expect(panel.getByTestId('mock-security-section')).toBeInTheDocument();
+    expect(panel.getByText(en.nodes.edge.runtimeMessages)).toBeInTheDocument();
+    for (const name of [
+      en.nodes.forceSync,
+      en.nodes.edge.restartEdge,
+      en.nodes.security.quarantineAction,
+      en.nodes.delete,
+    ]) {
+      expect(panel.getByRole('button', { name })).toBeInTheDocument();
+    }
   });
 });
 

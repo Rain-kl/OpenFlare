@@ -20,6 +20,7 @@ let params = new URLSearchParams();
 const replaceRoute = vi.fn();
 vi.mock('next/navigation', () => ({
   useSearchParams: () => params,
+  usePathname: () => '/nodes/compute/detail',
   useRouter: () => ({ replace: replaceRoute }),
 }));
 vi.mock('@/lib/services/openflare', async (importOriginal) => ({
@@ -28,6 +29,7 @@ vi.mock('@/lib/services/openflare', async (importOriginal) => ({
     listNodePage: vi.fn(),
     listNodes: vi.fn(),
     getNode: vi.fn(),
+    getObservability: vi.fn(),
     createNode: vi.fn(),
     getPingRecords: vi.fn(),
     deleteNode: vi.fn(),
@@ -156,12 +158,35 @@ it('fetches one detail and refetches it on shared node invalidation', async () =
   expect(NodeService.getNode).toHaveBeenCalledTimes(2);
 });
 
+it('creates an Edge without a Compute direct endpoint', async () => {
+  const edge = node(16);
+  vi.mocked(NodeService.createNode).mockResolvedValue(edge);
+  renderPage();
+  await screen.findByText('Edge 1');
+  fireEvent.click(screen.getByRole('button', { name: en.nodes.create }));
+  const editor = within(screen.getByRole('dialog'));
+  expect(
+    editor.queryByLabelText(en.compute.directEndpoint),
+  ).not.toBeInTheDocument();
+  fireEvent.change(editor.getByLabelText(en.nodes.editor.name), {
+    target: { value: edge.name },
+  });
+  fireEvent.click(
+    editor.getByRole('button', { name: en.nodes.editor.createAction }),
+  );
+  await waitFor(() => expect(NodeService.createNode).toHaveBeenCalledOnce());
+  expect(
+    vi.mocked(NodeService.createNode).mock.calls[0]?.[0],
+  ).not.toHaveProperty('compute_direct_url');
+});
+
 it('creates a compute instance from its list and links to the Compute installer', async () => {
   const instance = {
     ...node(42),
     name: 'Wasm runtime',
     node_type: 'compute_node',
     status: 'pending',
+    compute_direct_url: 'https://compute.example.com:9443',
     access_token: 'fixture-compute-token',
   } satisfies NodeItem;
   vi.mocked(NodeService.listNodePage)
@@ -174,6 +199,12 @@ it('creates a compute instance from its list and links to the Compute installer'
     });
   vi.mocked(NodeService.createNode).mockResolvedValue(instance);
   vi.mocked(NodeService.getNode).mockResolvedValue(instance);
+  vi.mocked(NodeService.getObservability).mockResolvedValue({
+    node_id: instance.node_id,
+    profile: null,
+    metric_snapshots: [],
+    health_events: [],
+  });
 
   const list = renderPage(false, 'compute_node');
   fireEvent.click(
@@ -183,12 +214,19 @@ it('creates a compute instance from its list and links to the Compute installer'
   fireEvent.change(within(editor).getByLabelText(en.nodes.editor.name), {
     target: { value: instance.name },
   });
+  fireEvent.change(within(editor).getByLabelText(en.compute.directEndpoint), {
+    target: { value: instance.compute_direct_url },
+  });
   fireEvent.click(
     within(editor).getByRole('button', { name: en.compute.createInstance }),
   );
   await screen.findByText(instance.name);
   expect(NodeService.createNode).toHaveBeenCalledWith(
-    expect.objectContaining({ name: instance.name, node_type: 'compute_node' }),
+    expect.objectContaining({
+      name: instance.name,
+      node_type: 'compute_node',
+      compute_direct_url: instance.compute_direct_url,
+    }),
   );
   expect(NodeService.listNodePage).toHaveBeenLastCalledWith(
     expect.objectContaining({ node_type: 'compute_node' }),
@@ -200,11 +238,24 @@ it('creates a compute instance from its list and links to the Compute installer'
   list.unmount();
 
   params = new URLSearchParams('id=42');
+  const overview = renderPage(true, 'compute_node');
+  await screen.findByText(en.nodes.overview.hardwareTitle);
+  expect(NodeService.getObservability).toHaveBeenCalledWith(42, {
+    hours: 24,
+    limit: 48,
+  });
+  expect(
+    screen.queryByRole('tab', { name: en.nodes.tabProxy }),
+  ).not.toBeInTheDocument();
+  overview.unmount();
+
+  params = new URLSearchParams('id=42&tab=settings');
   const detail = renderPage(true, 'compute_node');
   await screen.findByText(/install-openflare-compute\.sh/);
   expect(screen.queryByText('Node detail 42')).not.toBeInTheDocument();
   detail.unmount();
 
+  params = new URLSearchParams('id=42');
   renderPage(true);
   await waitFor(() =>
     expect(replaceRoute).toHaveBeenCalledWith('/nodes/compute/detail?id=42'),
