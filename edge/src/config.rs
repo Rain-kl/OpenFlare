@@ -324,7 +324,7 @@ fn validate(config: &Config) -> Result<()> {
         }
         if let Some(deployment) = &route.pages {
             crate::pages::validate(deployment)?;
-        } else if !route.is_pages() && !route.is_tunnel() {
+        } else if !route.is_pages() && !route.is_tunnel() && !route.is_compute() {
             for upstream in route.upstreams() {
                 let url = url::Url::parse(&upstream).context("invalid upstream URL")?;
                 if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
@@ -337,6 +337,7 @@ fn validate(config: &Config) -> Result<()> {
         }
         if !route.is_pages()
             && !route.is_tunnel()
+            && !route.is_compute()
             && route.upstreams.is_empty()
             && route.origin_url.is_empty()
         {

@@ -37,15 +37,18 @@ pub(super) async fn run(routes: &RemoteRoutes, quality: &PathQuality) {
         let outcome = probe(&client, &route, relay).await;
         let elapsed = started.elapsed();
         if let Some(ready) = outcome.filter(|_| {
-            routes.get(route.project_id()).is_some_and(|current| {
-                current.deployment_id == route.deployment_id
-                    && current.relays.iter().any(|path| {
-                        path.tunnel_id == relay.tunnel_id
-                            && path.relay_id == relay.relay_id
-                            && path.gateway_url == relay.gateway_url
-                            && path.valid()
-                    })
-            })
+            routes
+                .get(route.project_id())
+                .and_then(|release| release.remote)
+                .is_some_and(|current| {
+                    current.deployment_id == route.deployment_id
+                        && current.relays.iter().any(|path| {
+                            path.tunnel_id == relay.tunnel_id
+                                && path.relay_id == relay.relay_id
+                                && path.gateway_url == relay.gateway_url
+                                && path.valid()
+                        })
+                })
         }) {
             quality.observed_probe(&route, relay, ready.then_some(elapsed));
         }

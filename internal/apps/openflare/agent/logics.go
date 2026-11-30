@@ -209,6 +209,12 @@ func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload p
 		AgentSettings: settings,
 	}
 	if payload.ComputeRoutingSupported {
+		releases, releaseErr := repository.ListActiveComputeReleases(ctx)
+		if releaseErr != nil {
+			logger.ErrorF(ctx, "describe active Compute releases for edge %s: %v", authNode.NodeID, releaseErr)
+		} else {
+			result.ComputeReleases = &releases
+		}
 		routes, routeErr := tunnel.BuildComputeRoutes(ctx, authNode)
 		if routeErr != nil {
 			logger.ErrorF(ctx, "describe remote compute routes for edge %s: %v", authNode.NodeID, routeErr)

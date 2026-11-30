@@ -41,6 +41,7 @@ pub struct RequestLogContext {
     upstream_start: usize,
     tunnel_relays: Vec<TunnelEdgeRelayEndpoint>,
     active_tunnel_relay: Option<TunnelEdgeRelayEndpoint>,
+    compute_release: Option<crate::control::compute_routing::ActiveRelease>,
     compute_deployment: Option<u64>,
     remote_compute: Option<compute_paths::RemoteRequest>,
     remote_ip: String,
@@ -70,6 +71,7 @@ impl Default for RequestLogContext {
             upstream_start: 0,
             tunnel_relays: Vec::new(),
             active_tunnel_relay: None,
+            compute_release: None,
             compute_deployment: None,
             remote_compute: None,
             remote_ip: String::new(),
@@ -308,8 +310,14 @@ impl ProxyHttp for ProxyService {
             if let Some(policy) = snapshot.config.cache.as_ref() {
                 if let Some(route) = snapshot
                     .route_for_host(&ctx.host)
-                    .filter(|route| !route.is_pages() && !route.is_compute())
+                    .filter(|route| !route.is_pages())
                 {
+                    if route.is_compute()
+                        && (ctx.compute_release.is_none()
+                            || !cache::allows_compute_request(session.req_header()))
+                    {
+                        return Ok(());
+                    }
                     if let Some(route_cache) = route.cache.as_ref() {
                         if route.site_auth_ttl_hours == 0 && !route.basic_auth_enabled {
                             let performance = self.performance.current();
@@ -337,11 +345,17 @@ impl ProxyHttp for ProxyService {
             .as_ref()
             .ok_or_else(|| Error::explain(InternalError, "cache snapshot disappeared"))?;
         let max_object = session.cache.max_file_size_bytes().unwrap_or_default();
+        let release_namespace = ctx.compute_release.as_ref().map(|release| {
+            format!(
+                "{}/compute/{}/{}",
+                snapshot.payload_checksum, release.deployment_id, release.release_sequence
+            )
+        });
         let mut key = cache::key(
             session.req_header(),
             if ctx.https { "https" } else { "http" },
             &ctx.host,
-            &snapshot.payload_checksum,
+            release_namespace.as_deref().unwrap_or(&snapshot.payload_checksum),
             max_object,
         );
         self.cache.sharing_key(
@@ -377,7 +391,12 @@ impl ProxyHttp for ProxyService {
         else {
             return Err(Error::explain(InternalError, "cache policy disappeared"));
         };
-        Ok(cache::response(session, response, policy))
+        Ok(cache::response(
+            session,
+            response,
+            policy,
+            ctx.compute_release.is_some(),
+        ))
     }
 
     async fn upstream_request_filter(

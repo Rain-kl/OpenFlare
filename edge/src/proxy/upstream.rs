@@ -51,10 +51,7 @@ impl ProxyService {
             .ok_or_else(|| Error::explain(HTTPStatus(503), "configuration is not ready"))?;
         let websocket_upgrade = is_websocket_upgrade_header(session.req_header());
         if route.is_compute() {
-            let project_id = route.compute_project_id.ok_or_else(|| {
-                Error::explain(HTTPStatus(503), "compute site has no assigned project")
-            })?;
-            return self.select_compute_upstream(project_id, session, ctx).await;
+            return self.select_compute_upstream(session, ctx).await;
         }
         if let Some(tunnel_id) = route.tunnel_id.filter(|_| route.is_tunnel()) {
             return self
@@ -115,30 +112,18 @@ impl ProxyService {
 
     async fn select_compute_upstream(
         &self,
-        project_id: u64,
         session: &Session,
         ctx: &mut RequestLogContext,
     ) -> Result<Box<HttpPeer>> {
         if ctx.compute_deployment.is_none() {
-            let route = self.compute_routes.get(project_id);
-            if let Some(ingress) = &self.compute_ingress {
-                if let Some(deployment) = ingress.deployment(project_id).filter(|deployment| {
-                    route
-                        .as_ref()
-                        .is_none_or(|remote| remote.deployment_id == *deployment)
-                }) {
-                    let mut peer = HttpPeer::new_uds(&ingress.socket, false, String::new())?;
-                    peer.options.alpn = ALPN::H1;
-                    peer.options.connection_timeout = Some(Duration::from_millis(250));
-                    peer.options.read_timeout = Some(Duration::from_secs(4));
-                    peer.options.write_timeout = Some(Duration::from_secs(3));
-                    peer.options.idle_timeout = Some(Duration::from_secs(5));
-                    ctx.compute_deployment = Some(deployment);
-                    return Ok(Box::new(peer));
-                }
-            }
-            if let Some(route) = route {
-                ctx.compute_deployment = Some(route.deployment_id);
+            let release = ctx.compute_release.as_ref().ok_or_else(|| {
+                Error::explain(
+                    HTTPStatus(503),
+                    "Compute application has no active deployment",
+                )
+            })?;
+            ctx.compute_deployment = Some(release.deployment_id);
+            if let Some(route) = &release.remote {
                 let request = session.req_header();
                 let explore = compute_paths::latency_sample(&request.method)
                     && !request
@@ -148,7 +133,18 @@ impl ProxyService {
                         .headers
                         .get(http::header::CONTENT_LENGTH)
                         .is_none_or(|length| length.as_bytes() == b"0");
-                ctx.remote_compute = Some(self.compute_paths.start(route, explore));
+                ctx.remote_compute = Some(self.compute_paths.start(route.clone(), explore));
+            }
+            if let Some(ingress) = &self.compute_ingress {
+                if ingress.deployment(release.project_id) == Some(release.deployment_id) {
+                    let mut peer = HttpPeer::new_uds(&ingress.socket, false, String::new())?;
+                    peer.options.alpn = ALPN::H1;
+                    peer.options.connection_timeout = Some(Duration::from_millis(250));
+                    peer.options.read_timeout = Some(Duration::from_secs(4));
+                    peer.options.write_timeout = Some(Duration::from_secs(3));
+                    peer.options.idle_timeout = Some(Duration::from_secs(5));
+                    return Ok(Box::new(peer));
+                }
             }
         }
         let Some(remote) = &mut ctx.remote_compute else {

@@ -170,10 +170,7 @@ func buildSnapshotRoutes(ctx context.Context, routes []*model.ProxyRoute) ([]sna
 		}
 		upstreamType := edgeconfig.NormalizeUpstreamType(route.UpstreamType)
 		originURL := route.OriginURL
-		upstreams, err := edgeconfig.DecodeStoredUpstreams(route.Upstreams, route.OriginURL)
-		if err != nil {
-			return nil, fmt.Errorf("invalid upstream configuration for route %s", route.SiteName)
-		}
+		upstreams := []string{}
 		var tunnelID *uint
 		var tunnelTargetAddr string
 		var tunnelTargetProtocol string
@@ -183,7 +180,6 @@ func buildSnapshotRoutes(ctx context.Context, routes []*model.ProxyRoute) ([]sna
 		switch upstreamType {
 		case edgeconfig.UpstreamTypeTunnel:
 			originURL = ""
-			upstreams = []string{}
 			tunnelID = route.TunnelID
 			tunnelTargetAddr = strings.TrimSpace(route.TunnelTargetAddr)
 			tunnelTargetProtocol = edgeconfig.NormalizeTunnelTargetProtocol(route.TunnelTargetProtocol)
@@ -192,12 +188,16 @@ func buildSnapshotRoutes(ctx context.Context, routes []*model.ProxyRoute) ([]sna
 				return nil, fmt.Errorf("missing compute project for route %s", route.SiteName)
 			}
 			computeProjectID = route.ComputeProjectID
-			originURL = edgeconfig.ComputeCompatibilityOrigin
-			upstreams = []string{originURL}
+			originURL = ""
 		case edgeconfig.UpstreamTypePages:
 			originURL, upstreams, pagesProjectID, pagesDeployment, err = buildPagesRouteSnapshot(ctx, route)
 			if err != nil {
 				return nil, err
+			}
+		default:
+			upstreams, err = edgeconfig.DecodeStoredUpstreams(route.Upstreams, route.OriginURL)
+			if err != nil {
+				return nil, fmt.Errorf("invalid upstream configuration for route %s", route.SiteName)
 			}
 		}
 		cacheRules, err := edgeconfig.DecodeStoredCacheRules(route.CacheRules)

@@ -53,6 +53,15 @@ func GetComputeProject(ctx context.Context, projectID uint) (model.ComputeProjec
 	return project, err
 }
 
+// ListActiveComputeReleases loads the published pointer even if every executor is offline.
+func ListActiveComputeReleases(ctx context.Context) ([]model.ComputeRelease, error) {
+	releases := make([]model.ComputeRelease, 0)
+	err := db.DB(db.WithPrimaryReads(ctx)).Model(&model.ComputeProject{}).
+		Select("id AS project_id, active_deployment_id AS deployment_id, release_sequence").
+		Where("active_deployment_id IS NOT NULL").Scan(&releases).Error
+	return releases, err
+}
+
 // ListComputeDeployments returns the immutable deployment history with preparation status.
 func ListComputeDeployments(ctx context.Context, projectID, before uint, limit int) ([]model.ComputeDeploymentView, error) {
 	conn := db.DB(ctx).Session(&gorm.Session{})
