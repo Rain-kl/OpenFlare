@@ -62,6 +62,9 @@ enum Command {
         /// Local compute executor control socket. Unset on proxy-only nodes.
         #[arg(long)]
         compute_control_socket: Option<PathBuf>,
+        /// Local compute executor invocation socket for compute site traffic.
+        #[arg(long, requires = "compute_control_socket")]
+        compute_invoke_socket: Option<PathBuf>,
     },
 }
 
@@ -129,6 +132,7 @@ fn main() -> Result<()> {
             http_listen,
             tls_listen,
             compute_control_socket,
+            compute_invoke_socket,
         } => {
             #[cfg(target_os = "linux")]
             harden_process();
@@ -151,7 +155,7 @@ fn main() -> Result<()> {
                 listeners.clone(),
             )?
             .with_key_ring(keys.clone())
-            .with_compute_executor(compute_control_socket)?;
+            .with_compute_executor(compute_control_socket, compute_invoke_socket)?;
             let (access_logs, log_writer) = telemetry::AccessLogBuffer::start(spool)?;
             let reload = proxy::run_server(
                 proxy::DataPlaneState {

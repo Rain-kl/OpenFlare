@@ -64,10 +64,19 @@ impl Function {
     pub(crate) async fn invoke(&self, request: Request<Full<Bytes>>) -> Result<Response<Bytes>> {
         let mut store = self.store()?;
         let (sender, receiver) = oneshot::channel();
+        let scheme = if request
+            .headers()
+            .get("x-forwarded-proto")
+            .is_some_and(|value| value.as_bytes() == b"https")
+        {
+            Scheme::Https
+        } else {
+            Scheme::Http
+        };
         let incoming = store
             .data_mut()
             .http()
-            .new_incoming_request(Scheme::Http, request)?;
+            .new_incoming_request(scheme, request)?;
         let response = store.data_mut().http().new_response_outparam(sender)?;
         let invoke = async {
             let proxy = self.pre.instantiate_async(&mut store).await?;

@@ -137,6 +137,30 @@ func TestRouteCanMoveAwayFromAlreadyMissingPagesProject(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestComputeRouteUsesProjectAndFailsClosedOnLegacyIngress(t *testing.T) {
+	t.Cleanup(setupProxyRouteTestDB(t))
+	ctx := t.Context()
+	require.NoError(t, db.DB(ctx).AutoMigrate(&model.ComputeProject{}))
+	project := &model.ComputeProject{Name: "compute"}
+	require.NoError(t, repository.CreateComputeProject(ctx, project))
+	domain := createZoneDomain(t, ctx, "function.example.com", nil)
+	input := Input{SiteName: "function", ZoneDomainIDs: []uint{domain.ID}, Enabled: true,
+		UpstreamType: edgeconfig.UpstreamTypeCompute, OriginURL: "http://origin.example.com"}
+	_, err := CreateProxyRoute(ctx, input)
+	require.EqualError(t, err, errProxyRouteComputeProjectRequired)
+	input.ComputeProjectID = &project.ID
+	view, err := CreateProxyRoute(ctx, input)
+	require.NoError(t, err)
+	require.NotNil(t, view.ComputeProjectID)
+	require.Equal(t, project.ID, *view.ComputeProjectID)
+	require.Equal(t, edgeconfig.ComputeCompatibilityOrigin, view.OriginURL)
+	input.UpstreamType = edgeconfig.UpstreamTypeDirect
+	view, err = UpdateProxyRoute(ctx, view.ID, input)
+	require.NoError(t, err)
+	require.Nil(t, view.ComputeProjectID)
+	require.Equal(t, "http://origin.example.com", view.OriginURL)
+}
+
 func TestNormalizeCachePolicyDefaultsAndLegacy(t *testing.T) {
 	assert.Empty(t, normalizeCachePolicy(false, "static"))
 	// Empty/url on write = legacy all (compat); UI sends static explicitly for new default.

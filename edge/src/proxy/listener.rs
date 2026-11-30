@@ -137,6 +137,7 @@ pub fn run_server(state: DataPlaneState, control: Runtime, upgrade: bool) -> any
             access_logs,
             performance: performance.clone(),
             tunnel_routing,
+            compute_ingress: control.compute_ingress(),
         },
     );
     if let Some(startup) = startup {

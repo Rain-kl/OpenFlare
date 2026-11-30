@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -18,12 +19,46 @@ const MAX_PACKAGE_BYTES: usize = 8 << 20;
 const MAX_RESIDENT_VERSIONS: usize = 16;
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
 const RENEW_INTERVAL: Duration = Duration::from_secs(8);
+// Keep routing authorization inside the controller's 30-second lease.
+const INVOCATION_LEASE: Duration = Duration::from_secs(25);
 const PREPARE_RETRY: Duration = Duration::from_secs(20);
 
 #[derive(Clone)]
 pub(super) struct Executor {
     local: Client,
     config: watch::Sender<Option<Resource>>,
+    ingress: Option<Ingress>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Ingress {
+    pub(crate) socket: Arc<str>,
+    targets: Arc<RwLock<BTreeMap<u64, (u64, Instant)>>>,
+}
+
+impl Ingress {
+    fn new(socket: PathBuf) -> Result<Self> {
+        ensure!(
+            socket.is_absolute(),
+            "compute invocation socket must be absolute"
+        );
+        let socket = socket
+            .to_str()
+            .context("compute invocation socket must be UTF-8")?;
+        Ok(Self {
+            socket: Arc::from(socket),
+            targets: Arc::default(),
+        })
+    }
+
+    pub(crate) fn deployment(&self, project_id: u64) -> Option<u64> {
+        let targets = self
+            .targets
+            .read()
+            .expect("compute ingress state lock poisoned");
+        let (deployment_id, deadline) = targets.get(&project_id)?;
+        (*deadline > Instant::now()).then_some(*deployment_id)
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -80,14 +115,20 @@ struct Lease {
     attempt: u64,
     sequence: u64,
     renew_at: Instant,
+    invoke_until: Option<Instant>,
 }
 
 impl Executor {
-    pub(super) fn open(socket: PathBuf) -> Result<Self> {
+    pub(super) fn open(socket: PathBuf, invoke_socket: Option<PathBuf>) -> Result<Self> {
         ensure!(
             socket.is_absolute(),
             "compute control socket must be absolute"
         );
+        ensure!(
+            invoke_socket.as_ref() != Some(&socket),
+            "compute control and invocation sockets must differ"
+        );
+        let ingress = invoke_socket.map(Ingress::new).transpose()?;
         let local = Client::builder()
             .unix_socket(socket)
             .no_proxy()
@@ -98,7 +139,12 @@ impl Executor {
         Ok(Self {
             local,
             config: watch::channel(None).0,
+            ingress,
         })
+    }
+
+    pub(super) fn ingress(&self) -> Option<Ingress> {
+        self.ingress.clone()
     }
 
     pub(super) fn offer(&self, manifest: &Manifest) {
@@ -115,6 +161,13 @@ impl Executor {
             metadata: None,
             revision: String::new(),
         });
+        if let Some(ingress) = &self.ingress {
+            ingress
+                .targets
+                .write()
+                .expect("compute ingress state lock poisoned")
+                .clear();
+        }
     }
 
     fn publish(&self, resource: &Resource) {
@@ -182,7 +235,9 @@ impl Executor {
                         && assignment.attempt <= lease.attempt
                 })
             });
+            self.publish_ready_routes(&digest, &assignments, &leases);
             self.renew_leases(runtime, &mut leases).await;
+            self.publish_ready_routes(&digest, &assignments, &leases);
             if digest.is_empty() || !preparation.is_empty() {
                 continue;
             }
@@ -213,6 +268,38 @@ impl Executor {
                 });
             }
         }
+    }
+
+    fn publish_ready_routes(
+        &self,
+        digest: &str,
+        assignments: &BTreeMap<u64, Assignment>,
+        leases: &BTreeMap<u64, Lease>,
+    ) {
+        let Some(ingress) = &self.ingress else {
+            return;
+        };
+        // Hold the resource guard through the swap so a revoke cannot race with an
+        // older set of readiness results.
+        let current = self.config.borrow();
+        if current
+            .as_ref()
+            .is_none_or(|resource| resource.sha256 != digest)
+        {
+            return;
+        }
+        let targets = assignments
+            .values()
+            .filter(|assignment| assignment.active)
+            .filter_map(|assignment| {
+                let expiry = leases.get(&assignment.id)?.invoke_until?;
+                Some((assignment.project_id, (assignment.id, expiry)))
+            })
+            .collect();
+        *ingress
+            .targets
+            .write()
+            .expect("compute ingress state lock poisoned") = targets;
     }
 
     async fn prepare(&self, runtime: &Runtime, assignment: &Assignment) -> Result<Lease> {
@@ -265,6 +352,7 @@ impl Executor {
             attempt: claim.attempt,
             sequence: 0,
             renew_at: Instant::now(),
+            invoke_until: None,
         })
     }
 
@@ -348,6 +436,7 @@ impl Executor {
     async fn renew(&self, runtime: &Runtime, lease: &mut Lease) -> Result<bool> {
         let ready = self.loaded(&lease.assignment).await?;
         lease.sequence += 1;
+        let started = Instant::now();
         let response = runtime
             .client
             .post(lease.assignment.agent_endpoint(runtime, "readiness"))
@@ -366,6 +455,7 @@ impl Executor {
             _ => {
                 response.error_for_status()?;
                 lease.renew_at = Instant::now() + RENEW_INTERVAL;
+                lease.invoke_until = ready.then_some(started + INVOCATION_LEASE);
                 Ok(ready)
             }
         }

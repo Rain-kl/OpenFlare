@@ -27,6 +27,19 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+pub(crate) fn strip_compute_credentials<'a>(cookies: impl Iterator<Item = &'a str>) -> String {
+    cookies
+        .flat_map(|value| value.split(';'))
+        .map(str::trim)
+        .filter(|part| {
+            part.split_once('=').is_some_and(|(name, _)| {
+                !matches!(name.trim(), auth::SITE_AUTH_COOKIE | pow::POW_COOKIE)
+            })
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct RequestContext {
     pub method: String,
@@ -217,6 +230,7 @@ mod tests {
             site_auth_key: "32bytes".into(),
             upstream_type: String::new(),
             tunnel_id: None,
+            compute_project_id: None,
             pages: None,
         }
     }

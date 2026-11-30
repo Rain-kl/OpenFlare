@@ -600,3 +600,14 @@ func validatePagesRouteInput(ctx context.Context, projectID *uint) error {
 	}
 	return nil
 }
+
+func validateComputeRouteInput(ctx context.Context, projectID *uint) error {
+	if projectID == nil || *projectID == 0 {
+		return badRequestError(errProxyRouteComputeProjectRequired)
+	}
+	_, err := repository.GetComputeProject(ctx, *projectID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return notFoundError(errProxyRouteComputeProjectNotFound, err)
+	}
+	return err
+}

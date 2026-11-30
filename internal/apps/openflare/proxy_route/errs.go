@@ -14,6 +14,11 @@ import (
 )
 
 const (
+	errProxyRouteComputeProjectRequired = "computeProjectRequired"
+	errProxyRouteComputeProjectNotFound = "computeProjectNotFound"
+)
+
+const (
 	errProxyRouteNotFound            = "proxy route not found"
 	errProxyRouteOperationFailed     = "Failed to process proxy route request"
 	errProxyRouteIdentityExists      = "proxy route identity already exists"

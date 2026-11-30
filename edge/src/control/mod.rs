@@ -1,5 +1,5 @@
 use crate::config::SnapshotStore;
-mod compute;
+pub(crate) mod compute;
 pub(crate) mod config_sync;
 mod node_ip;
 mod pages_sync;
@@ -225,9 +225,19 @@ impl Runtime {
         self
     }
 
-    pub(crate) fn with_compute_executor(mut self, socket: Option<PathBuf>) -> Result<Self> {
-        self.compute_executor = socket.map(compute::Executor::open).transpose()?;
+    pub(crate) fn with_compute_executor(
+        mut self,
+        control_socket: Option<PathBuf>,
+        invoke_socket: Option<PathBuf>,
+    ) -> Result<Self> {
+        self.compute_executor = control_socket
+            .map(|control_socket| compute::Executor::open(control_socket, invoke_socket))
+            .transpose()?;
         Ok(self)
+    }
+
+    pub(crate) fn compute_ingress(&self) -> Option<compute::Ingress> {
+        self.compute_executor.as_ref()?.ingress()
     }
 
     pub fn performance(&self) -> LivePolicy {

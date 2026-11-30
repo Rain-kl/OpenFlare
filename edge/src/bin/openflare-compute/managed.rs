@@ -56,6 +56,9 @@ impl Managed {
     }
 
     pub(crate) async fn control(&self, request: Request<Incoming>) -> Reply {
+        if request.headers().contains_key(DEPLOYMENT_HEADER) {
+            return reject(StatusCode::BAD_REQUEST);
+        }
         if request.uri().path() == DEPLOYMENTS_PATH && request.method() == Method::GET {
             return self.inventory().await;
         }

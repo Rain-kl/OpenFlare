@@ -92,6 +92,26 @@ func TestBuildSnapshotPagesDeploymentRejectsUnsafeStoredPaths(t *testing.T) {
 	}
 }
 
+func TestComputeRouteSnapshotContainsBindingAndClosedFallback(t *testing.T) {
+	t.Cleanup(setupConfigVersionTestDB(t))
+	ctx := t.Context()
+	projectID := uint(23)
+	route := &model.ProxyRoute{
+		SiteName: "function", OriginURL: "http://previous.example.com", Enabled: true,
+		UpstreamType: edgeconfig.UpstreamTypeCompute, ComputeProjectID: &projectID,
+	}
+	require.NoError(t, repository.CreateProxyRouteRecord(ctx, route))
+	createSnapshotZoneDomains(t, ctx, route, "function.arctel.net")
+	bundle, err := buildCurrentConfigBundle(ctx)
+	require.NoError(t, err)
+	require.Len(t, bundle.SnapshotRoutes, 1)
+	ref := bundle.SnapshotRoutes[0]
+	require.Equal(t, &projectID, ref.ComputeProjectID)
+	require.Equal(t, edgeconfig.UpstreamTypeCompute, ref.UpstreamType)
+	require.Equal(t, edgeconfig.ComputeCompatibilityOrigin, ref.OriginURL)
+	require.Equal(t, []string{edgeconfig.ComputeCompatibilityOrigin}, ref.Upstreams)
+}
+
 func requireDB(t *testing.T, ctx context.Context) *gorm.DB {
 	t.Helper()
 	conn := db.DB(ctx)

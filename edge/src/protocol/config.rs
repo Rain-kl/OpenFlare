@@ -158,6 +158,8 @@ pub struct Route {
     pub upstream_type: String,
     #[serde(default)]
     pub tunnel_id: Option<u64>,
+    #[serde(default)]
+    pub compute_project_id: Option<u64>,
     #[serde(default, rename = "pages_deployment")]
     pub pages: Option<PagesDeployment>,
 }

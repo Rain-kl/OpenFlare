@@ -35522,6 +35522,9 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "compute_project_id": {
+                    "type": "integer"
+                },
                 "custom_headers": {
                     "type": "array",
                     "items": {
@@ -35637,6 +35640,9 @@ const docTemplate = `{
                 },
                 "cache_rules": {
                     "type": "string"
+                },
+                "compute_project_id": {
+                    "type": "integer"
                 },
                 "created_at": {
                     "type": "string"

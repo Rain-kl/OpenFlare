@@ -152,6 +152,7 @@ func proxyRouteUpdateMap(route *model.ProxyRoute) map[string]any {
 		"tunnel_target_protocol": route.TunnelTargetProtocol,
 		"tunnel_options_json":    route.TunnelOptionsJSON,
 		"pages_project_id":       route.PagesProjectID,
+		"compute_project_id":     route.ComputeProjectID,
 	}
 }
 

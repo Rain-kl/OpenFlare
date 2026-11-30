@@ -88,4 +88,21 @@ openflare compute verify deployment.zip
 
 上传只创建历史记录。项目的初始 `intent_revision` 为 `0`。准备指定版本后，获准的节点从 Agent 配置清单读取任务，按项目、部署及 `revision` 下载部署包。执行进程先领取 `attempt`，校验、加载并探测成功后上报 `ready` 和递增的 `sequence`。主控为最新就绪报告续租 30 秒。激活时若准备意图已更新或租约已过期，接口返回 `409`。重新准备历史部署后沿同一流程完成回滚。
 
-可为 [指定节点配置自动准备](../deployment/openflare-edge.md#由-edge-agent-自动准备版本)。`GET /{id}/deployments` 的 `preparation.ready_until` 表示当前租约截止时间。公网 HTTP 调用仍需接入站点路由。
+可为 [指定节点配置自动准备](../deployment/openflare-edge.md#由-edge-agent-自动准备版本)。`GET /{id}/deployments` 的 `preparation.ready_until` 表示当前租约截止时间。
+
+### 将站点绑定到计算项目
+
+通过管理员会话在 `POST /api/v1/d/proxy-routes` 新建站点，或用 `POST /api/v1/d/proxy-routes/{id}/update` 更新现有站点。向站点配置加入 `upstream_type: "compute"` 和 `compute_project_id`，并按现有流程发布站点配置。域名、证书和访问控制沿用站点设置。无需填写外部源站。
+
+```json
+{
+  "site_name": "my-function",
+  "zone_domain_ids": [12],
+  "enabled": true,
+  "enable_https": true,
+  "upstream_type": "compute",
+  "compute_project_id": 42
+}
+```
+
+将该域名的流量送往同时运行 Edge 和执行器的指定节点。Edge 从 Agent 的分配与就绪状态确定现役部署版本。待发布版本完成准备后，使用前面的激活接口切换。部署不可用时入口返回 `503`。函数请求与响应各限 `1 MiB`，站点配置的更小请求上限仍然生效。当前调用路径适用于同机执行器，共享 HTTP 缓存和内网远程执行需要后续接入。
