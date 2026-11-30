@@ -11,7 +11,7 @@ pub(crate) const MAX_PACKAGE_BYTES: usize = 8 << 20;
 const MAX_COMPONENT_BYTES: u64 = 8 << 20;
 const MAX_MANIFEST_BYTES: u64 = 16 << 10;
 const COMPONENT_HEADER: &[u8] = b"\0asm\x0d\0\x01\0";
-const RUNTIME: &str = "wasi-http@0.2";
+pub(crate) const RUNTIME: &str = "wasi-http@0.2";
 const MANIFEST: &str = "openflare.json";
 
 #[derive(Deserialize)]

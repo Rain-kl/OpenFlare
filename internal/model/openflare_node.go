@@ -59,6 +59,8 @@ type OpenFlareNode struct {
 	QuarantineReason          string     `json:"quarantine_reason" gorm:"size:255;not null;default:''"`
 	OFCPeerPort               uint16     `json:"-" gorm:"column:ofc_peer_port;not null;default:0"`
 	OFCPeerCertificate        string     `json:"-" gorm:"column:ofc_peer_certificate;size:1024;not null;default:''"`
+	ComputeCapacityJSON       string     `json:"-" gorm:"type:text;not null;default:''"`
+	ComputeCapacityAt         *time.Time `json:"-"`
 }
 
 // TableName returns the GORM table name.

@@ -20,7 +20,12 @@ pub(crate) async fn run(
     let token = std::fs::read_to_string(&token_file).context("read private compute node token")?;
     let token = token.trim();
     ensure!(!token.is_empty(), "private compute node token is empty");
-    let controller = Controller { base_url, client, token: token.to_owned(), private_node: true };
+    let controller = Controller {
+        base_url,
+        client,
+        token: token.to_owned(),
+        private_node: true,
+    };
     let executor = Executor::open(socket, None)?;
     std::fs::create_dir_all(&state_dir)?;
     let host = HostCollector::new(state_dir);
@@ -33,10 +38,14 @@ pub(crate) async fn run(
     }
 }
 
-async fn heartbeats(controller: &Controller, executor: &Executor, mut host: HostCollector) -> Result<()> {
+async fn heartbeats(
+    controller: &Controller,
+    executor: &Executor,
+    mut host: HostCollector,
+) -> Result<()> {
     let mut retry = RetryDelay::default();
     loop {
-        let result = heartbeat(controller, &mut host).await;
+        let result = heartbeat(controller, executor, &mut host).await;
         match result {
             Ok(Some(manifest)) => {
                 executor.offer(&manifest);
@@ -56,19 +65,38 @@ async fn heartbeats(controller: &Controller, executor: &Executor, mut host: Host
     }
 }
 
-async fn heartbeat(controller: &Controller, host: &mut HostCollector) -> Result<Option<Manifest>> {
-    let mut payload = serde_json::to_value(host.sample("unknown", "Compute agent online", "", "0.0.0.0"))?;
+async fn heartbeat(
+    controller: &Controller,
+    executor: &Executor,
+    host: &mut HostCollector,
+) -> Result<Option<Manifest>> {
+    let mut payload =
+        serde_json::to_value(host.sample("unknown", "Compute agent online", "", "0.0.0.0"))?;
     payload["config_sync_version"] = VERSION.into();
     payload["version"] = crate::EDGE_VERSION.into();
-    let response = controller.client
-        .post(format!("{}/api/v1/agent/compute/heartbeat", controller.base_url))
+    if let Some(capacity) = executor.capacity().await {
+        payload["compute_capacity"] = capacity;
+    }
+    let response = controller
+        .client
+        .post(format!(
+            "{}/api/v1/agent/compute/heartbeat",
+            controller.base_url
+        ))
         .header("X-Agent-Token", &controller.token)
         .json(&payload)
-        .send().await?;
-    if matches!(response.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+        .send()
+        .await?;
+    if matches!(
+        response.status(),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+    ) {
         return Ok(None);
     }
     let manifest: Manifest = decode_bounded_response(response, 64 << 10).await?;
-    ensure!(manifest.version == VERSION, "unsupported compute configuration protocol");
+    ensure!(
+        manifest.version == VERSION,
+        "unsupported compute configuration protocol"
+    );
     Ok(Some(manifest))
 }

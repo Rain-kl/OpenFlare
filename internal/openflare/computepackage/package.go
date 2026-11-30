@@ -19,9 +19,10 @@ import (
 )
 
 const (
-	manifestName      = "openflare.json"
-	defaultEntry      = "handler.wasm"
-	runtimeWASIHTTP   = "wasi-http@0.2"
+	manifestName = "openflare.json"
+	defaultEntry = "handler.wasm"
+	// RuntimeWASIHTTP identifies a WASI HTTP Component deployment.
+	RuntimeWASIHTTP   = "wasi-http@0.2"
 	schemaVersion     = 1
 	maxManifestBytes  = 16 << 10
 	maxComponentBytes = 8 << 20
@@ -57,7 +58,7 @@ func Build(dst io.Writer, component io.Reader) (Manifest, error) {
 	sum := sha256.Sum256(data)
 	manifest := Manifest{
 		SchemaVersion: schemaVersion,
-		Runtime:       runtimeWASIHTTP,
+		Runtime:       RuntimeWASIHTTP,
 		Entry:         defaultEntry,
 		Files:         map[string]FileInfo{defaultEntry: {Size: uint64(len(data)), SHA256: hex.EncodeToString(sum[:])}},
 	}
@@ -118,7 +119,7 @@ func Inspect(src io.ReaderAt, size int64) (Manifest, error) {
 		return Manifest{}, err
 	}
 	entry, present := manifest.Files[component.Name]
-	if manifest.SchemaVersion != schemaVersion || manifest.Runtime != runtimeWASIHTTP ||
+	if manifest.SchemaVersion != schemaVersion || manifest.Runtime != RuntimeWASIHTTP ||
 		manifest.Entry != component.Name || len(manifest.Files) != 1 || !present {
 		return Manifest{}, errors.New("manifest does not describe the WASI HTTP Component")
 	}

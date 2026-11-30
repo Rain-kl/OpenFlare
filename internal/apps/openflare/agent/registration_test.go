@@ -15,6 +15,7 @@ import (
 
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/openflare/computepackage"
 	"github.com/Rain-kl/Wavelet/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
@@ -52,7 +53,18 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 		router.ServeHTTP(out, req)
 		return out
 	}
-	heartbeat := request(http.MethodPost, "/compute/heartbeat", executor.AccessToken, `{"version":"test","config_sync_version":1}`)
+	capacity := model.ComputeCapacity{
+		Architecture: "aarch64", Runtime: computepackage.RuntimeWASIHTTP,
+		AffinityCores: 4, EffectiveCPUMillis: 500,
+		MemoryLimitBytes: 512 << 20, MemoryAvailableBytes: 384 << 20,
+		InvocationSlots: 4, FreeInvocationSlots: 3, DeploymentSlots: 4, FreeDeploymentSlots: 2,
+	}
+	withCapacity := func(sample model.ComputeCapacity) string {
+		body, err := json.Marshal(computeHeartbeatInput{Version: "test", ConfigSyncVersion: 1, ComputeCapacity: &sample})
+		require.NoError(t, err)
+		return string(body)
+	}
+	heartbeat := request(http.MethodPost, "/compute/heartbeat", executor.AccessToken, withCapacity(capacity))
 	require.Equal(t, http.StatusOK, heartbeat.Code, heartbeat.Body.String())
 	var envelope struct{ Data protocol.ConfigManifest }
 	require.NoError(t, json.Unmarshal(heartbeat.Body.Bytes(), &envelope))
@@ -68,6 +80,19 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 	require.Equal(t, resource.InlineJSON, pull.Body.String())
 	require.Equal(t, http.StatusForbidden, request(http.MethodGet, "/config/pull?key="+snapshotKey+"&sha256="+resource.SHA256, executor.AccessToken, "").Code)
 	require.Equal(t, http.StatusForbidden, request(http.MethodPost, "/compute/heartbeat", edge.AccessToken, `{"version":"test","config_sync_version":1}`).Code)
+	stored, err := repository.GetOpenFlareNodeByID(ctx, executor.ID)
+	require.NoError(t, err)
+	require.Equal(t, &capacity, stored.CurrentComputeCapacity(time.Now()))
+	require.Nil(t, stored.CurrentComputeCapacity(stored.ComputeCapacityAt.Add(model.ComputeCapacityMaxAge)))
+	invalid := capacity
+	invalid.MemoryAvailableBytes = capacity.MemoryLimitBytes + 1
+	for _, body := range []string{withCapacity(invalid), `{"version":"legacy","config_sync_version":1}`} {
+		require.Equal(t, http.StatusOK, request(http.MethodPost, "/compute/heartbeat", executor.AccessToken, body).Code)
+		stored, err = repository.GetOpenFlareNodeByID(ctx, executor.ID)
+		require.NoError(t, err)
+		require.Nil(t, stored.ComputeCapacityAt)
+		require.Empty(t, stored.ComputeCapacityJSON)
+	}
 }
 
 func TestRegisterWithAccessTokenMigratesAnExistingEdge(t *testing.T) {

@@ -4820,7 +4820,7 @@ const docTemplate = `{
                 "summary": "内网计算节点心跳",
                 "parameters": [
                     {
-                        "description": "Agent 版本与节点资源指标",
+                        "description": "Agent 版本、节点资源指标与可选执行器容量",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -5355,7 +5355,7 @@ const docTemplate = `{
                         "AgentTokenAuth": []
                     }
                 ],
-                "description": "上报节点状态、指标与健康事件，返回远程控制配置与活跃配置元信息",
+                "description": "上报节点状态、指标、健康事件与可选执行器容量，返回远程控制配置与活跃配置元信息",
                 "consumes": [
                     "application/json"
                 ],
@@ -30759,6 +30759,9 @@ const docTemplate = `{
                 "version"
             ],
             "properties": {
+                "compute_capacity": {
+                    "$ref": "#/definitions/model.ComputeCapacity"
+                },
                 "config_sync_version": {
                     "type": "integer"
                 },
@@ -34289,6 +34292,12 @@ const docTemplate = `{
                 },
                 "capacity_weight": {
                     "type": "integer"
+                },
+                "compute_capacity": {
+                    "$ref": "#/definitions/model.ComputeCapacity"
+                },
+                "compute_capacity_at": {
+                    "type": "string"
                 },
                 "created_at": {
                     "type": "string"
@@ -41003,6 +41012,9 @@ const docTemplate = `{
                         "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.BufferedObservabilityRecord"
                     }
                 },
+                "compute_capacity": {
+                    "$ref": "#/definitions/model.ComputeCapacity"
+                },
                 "compute_executor_supported": {
                     "type": "boolean"
                 },
@@ -41317,6 +41329,9 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.BufferedObservabilityRecord"
                     }
+                },
+                "compute_capacity": {
+                    "$ref": "#/definitions/model.ComputeCapacity"
                 },
                 "compute_executor_supported": {
                     "type": "boolean"
@@ -42483,6 +42498,47 @@ const docTemplate = `{
                 },
                 "runtime": {
                     "type": "string"
+                }
+            }
+        },
+        "model.ComputeCapacity": {
+            "type": "object",
+            "properties": {
+                "affinity_cores": {
+                    "type": "integer"
+                },
+                "architecture": {
+                    "type": "string"
+                },
+                "deployment_slots": {
+                    "type": "integer"
+                },
+                "effective_cpu_millis": {
+                    "type": "integer"
+                },
+                "free_deployment_slots": {
+                    "type": "integer"
+                },
+                "free_invocation_slots": {
+                    "type": "integer"
+                },
+                "invocation_slots": {
+                    "type": "integer"
+                },
+                "memory_available_bytes": {
+                    "type": "integer"
+                },
+                "memory_limit_bytes": {
+                    "type": "integer"
+                },
+                "runtime": {
+                    "type": "string"
+                },
+                "temporary_free_bytes": {
+                    "type": "integer"
+                },
+                "temporary_free_inodes": {
+                    "type": "integer"
                 }
             }
         },

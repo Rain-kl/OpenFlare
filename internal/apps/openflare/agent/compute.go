@@ -5,6 +5,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/compute"
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/openflare/computepackage"
 	"github.com/Rain-kl/Wavelet/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
@@ -29,6 +31,26 @@ type computeHeartbeatInput struct {
 	ConfigSyncVersion int                          `json:"config_sync_version" binding:"required"`
 	Profile           *protocol.NodeSystemProfile  `json:"profile,omitempty"`
 	HostMetrics       *protocol.NodeMetricSnapshot `json:"host_metrics,omitempty"`
+	ComputeCapacity   *model.ComputeCapacity       `json:"compute_capacity,omitempty"`
+}
+
+// applyComputeCapacity clears the previous sample whenever the executor stops reporting.
+func applyComputeCapacity(ctx context.Context, node *model.OpenFlareNode, payload protocol.NodePayload) {
+	node.ComputeCapacityJSON, node.ComputeCapacityAt = "", nil
+	sample := payload.ComputeCapacity
+	if sample == nil || !payload.ComputeExecutorSupported {
+		return
+	}
+	if sample.Runtime != computepackage.RuntimeWASIHTTP || !sample.Valid() {
+		logger.WarnF(ctx, "ignored invalid compute capacity from node %s", node.NodeID)
+		return
+	}
+	encoded, err := json.Marshal(sample)
+	if err != nil {
+		logger.ErrorF(ctx, "encode compute capacity for node %s: %v", node.NodeID, err)
+		return
+	}
+	node.ComputeCapacityJSON, node.ComputeCapacityAt = string(encoded), node.LastSeenAt
 }
 
 func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, payload protocol.NodePayload) (*protocol.ConfigManifest, error) {
@@ -71,7 +93,7 @@ func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, payloa
 // @Accept json
 // @Produce json
 // @Security AgentTokenAuth
-// @Param body body agent.computeHeartbeatInput true "Agent 版本与节点资源指标"
+// @Param body body agent.computeHeartbeatInput true "Agent 版本、节点资源指标与可选执行器容量"
 // @Success 200 {object} response.Any{data=protocol.ConfigManifest}
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any
@@ -94,6 +116,7 @@ func ComputeHeartbeatHandler(c *gin.Context) {
 		IP: resolveReportedNodeIP("", requestClientIP(c)), Engine: enginePingora,
 		ContractVersion: edgeconfig.ContractVersion, ConfigSyncVersion: input.ConfigSyncVersion,
 		Version: input.Version, Profile: input.Profile, HostMetrics: input.HostMetrics,
+		ComputeCapacity: input.ComputeCapacity,
 	}
 	manifest, err := computeHeartbeat(c.Request.Context(), node, payload)
 	if abortAgentError(c, err) {

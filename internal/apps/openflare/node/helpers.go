@@ -271,6 +271,10 @@ func buildNodeView(node *model.OpenFlareNode) *View {
 		QuarantineReason:          strings.TrimSpace(node.QuarantineReason),
 		IsQuarantined:             node.IsQuarantined(),
 	}
+	if capacity := node.CurrentComputeCapacity(time.Now()); capacity != nil {
+		view.ComputeCapacity = capacity
+		view.ComputeCapacityAt = node.ComputeCapacityAt
+	}
 	if view.IsQuarantined {
 		view.AccessToken = ""
 	}
