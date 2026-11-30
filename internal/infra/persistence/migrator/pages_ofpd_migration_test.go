@@ -76,7 +76,7 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	projectCompute := model.ComputeProject{Name: "fixture"}
 	require.NoError(t, db.Create(&projectCompute).Error)
 	deployment := model.ComputeDeployment{ProjectID: projectCompute.ID, ExecutorNodeID: 1, UploadID: 10, Runtime: "fixture", PackageSHA256: strings.Repeat("a", 64), PackageSize: 123}
-	require.NoError(t, db.Create(&deployment).Error)
+	require.NoError(t, db.Omit("Placement").Create(&deployment).Error)
 	require.NoError(t, db.Create(&model.ComputePreparation{DeploymentID: deployment.ID, Revision: 1, ReportSequence: 1}).Error)
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300001))
 	require.True(t, db.Migrator().HasColumn(&model.ProxyRoute{}, "compute_project_id"))
@@ -84,6 +84,16 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.True(t, db.Migrator().HasColumn(&model.Tunnel{}, "compute_call_seed"))
 	require.True(t, db.Migrator().HasColumn(&model.TunnelRelay{}, "compute_gateway_url"))
 	require.True(t, db.Migrator().HasIndex(&model.Tunnel{}, "idx_of_tunnels_compute_node_id"))
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300004))
+	var upgraded model.ComputeDeployment
+	require.NoError(t, db.First(&upgraded, deployment.ID).Error)
+	require.Nil(t, upgraded.Placement)
+	require.Equal(t, deployment.ExecutorNodeID, upgraded.ExecutorNodeID)
+	require.NoError(t, goose.DownTo(sqlDB, directory, 202611300003))
+	require.False(t, db.Migrator().HasColumn(&model.ComputeDeployment{}, "placement"))
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300004))
+	require.NoError(t, db.First(&upgraded, deployment.ID).Error)
+	require.Equal(t, deployment.ExecutorNodeID, upgraded.ExecutorNodeID)
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611290006))
 	require.False(t, db.Migrator().HasColumn(&model.Tunnel{}, "compute_node_id"))
 	require.False(t, db.Migrator().HasColumn(&model.ProxyRoute{}, "compute_project_id"))

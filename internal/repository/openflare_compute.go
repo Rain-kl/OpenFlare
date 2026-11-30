@@ -29,6 +29,8 @@ var (
 	ErrComputeAttemptChanged = errors.New("compute preparation attempt changed")
 	// ErrComputeReportSuperseded indicates a newer report already arrived.
 	ErrComputeReportSuperseded = errors.New("compute readiness report superseded")
+	// ErrComputeCapacityUnavailable indicates that no executor can reserve a slot for placement.
+	ErrComputeCapacityUnavailable = errors.New("compute capacity unavailable")
 )
 
 // CreateComputeProject creates the project with no current assignment.
@@ -104,7 +106,7 @@ func PrepareComputeDeployment(ctx context.Context, projectID, deploymentID uint,
 		if err := tx.Where("id = ? AND project_id = ?", deploymentID, project.ID).Take(&deployment).Error; err != nil {
 			return err
 		}
-		if err := computeExecutorExists(tx, deployment.ExecutorNodeID); err != nil {
+		if err := reserveComputeExecutor(tx, &deployment); err != nil {
 			return err
 		}
 		project.IntentRevision++
@@ -167,6 +169,13 @@ func RevokeComputeProject(ctx context.Context, projectID uint, revision uint64) 
 func updateComputeIntent(ctx context.Context, projectID uint, revision uint64, update func(*gorm.DB, *model.ComputeProject) error) (model.ComputeProject, error) {
 	var project model.ComputeProject
 	err := RunInTransaction(ctx, func(tx *gorm.DB) error {
+		if tx.Name() == "sqlite" {
+			// SQLite has no row lock. Acquire its write lock before reading capacity and assignments.
+			if err := tx.Model(&model.ComputeProject{}).Where("id = ?", projectID).
+				UpdateColumn("intent_revision", gorm.Expr("intent_revision")).Error; err != nil {
+				return err
+			}
+		}
 		if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).First(&project, projectID).Error; err != nil {
 			return err
 		}
@@ -240,7 +249,8 @@ func getComputeAssignment(conn *gorm.DB, node *model.OpenFlareNode, projectID, d
 
 func computeAssignments(conn *gorm.DB, node *model.OpenFlareNode) *gorm.DB {
 	return conn.Table("of_compute_deployments AS d").
-		Select("d.*, r.revision, r.attempt, CASE WHEN p.active_deployment_id = d.id THEN TRUE ELSE FALSE END AS active").
+		Select(`d.id, d.project_id, d.executor_node_id, d.upload_id, d.runtime, d.package_sha256, d.package_size, d.created_at,
+			r.revision, r.attempt, CASE WHEN p.active_deployment_id = d.id THEN TRUE ELSE FALSE END AS active`).
 		Joins("JOIN of_compute_projects AS p ON p.id = d.project_id AND (d.id = p.active_deployment_id OR d.id = p.pending_deployment_id)").
 		Joins("JOIN of_compute_preparations AS r ON r.deployment_id = d.id").
 		Joins("JOIN of_nodes AS n ON n.id = d.executor_node_id AND n.node_type IN ('edge_node', ?) AND n.engine = 'pingora' AND n.quarantined_at IS NULL", model.OpenFlareComputeNodeType).

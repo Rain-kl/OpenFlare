@@ -52,7 +52,8 @@ func applyComputeCapacity(ctx context.Context, node *model.OpenFlareNode, payloa
 		logger.ErrorF(ctx, "encode compute capacity for node %s: %v", node.NodeID, err)
 		return
 	}
-	node.ComputeCapacityJSON, node.ComputeCapacityAt = string(encoded), node.LastSeenAt
+	receivedAt := node.LastSeenAt.UTC()
+	node.ComputeCapacityJSON, node.ComputeCapacityAt = string(encoded), &receivedAt
 }
 
 func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, payload protocol.NodePayload) (*protocol.ConfigManifest, error) {

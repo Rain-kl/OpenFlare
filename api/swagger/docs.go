@@ -12537,10 +12537,15 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
-                        "description": "执行节点的数字 ID",
+                        "description": "执行节点的数字 ID，与 placement 二选一",
                         "name": "executor_node_id",
-                        "in": "formData",
-                        "required": true
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "ComputePlacement JSON，与 executor_node_id 二选一",
+                        "name": "placement",
+                        "in": "formData"
                     },
                     {
                         "type": "file",
@@ -42490,6 +42495,9 @@ const docTemplate = `{
                 "package_size": {
                     "type": "integer"
                 },
+                "placement": {
+                    "$ref": "#/definitions/model.ComputePlacement"
+                },
                 "project_id": {
                     "type": "integer"
                 },
@@ -42598,6 +42606,9 @@ const docTemplate = `{
                 "package_size": {
                     "type": "integer"
                 },
+                "placement": {
+                    "$ref": "#/definitions/model.ComputePlacement"
+                },
                 "project_id": {
                     "type": "integer"
                 },
@@ -42624,6 +42635,9 @@ const docTemplate = `{
                 "package_size": {
                     "type": "integer"
                 },
+                "placement": {
+                    "$ref": "#/definitions/model.ComputePlacement"
+                },
                 "preparation": {
                     "$ref": "#/definitions/model.ComputePreparation"
                 },
@@ -42632,6 +42646,45 @@ const docTemplate = `{
                 },
                 "runtime": {
                     "type": "string"
+                }
+            }
+        },
+        "model.ComputePlacement": {
+            "type": "object",
+            "required": [
+                "node_type"
+            ],
+            "properties": {
+                "min_affinity_cores": {
+                    "type": "integer"
+                },
+                "min_coremark_score": {
+                    "type": "number",
+                    "maximum": 1000000000,
+                    "minimum": 0
+                },
+                "min_effective_cpu_millis": {
+                    "type": "integer"
+                },
+                "min_memory_available_bytes": {
+                    "type": "integer"
+                },
+                "min_temporary_free_bytes": {
+                    "type": "integer"
+                },
+                "min_temporary_free_inodes": {
+                    "type": "integer"
+                },
+                "network_group": {
+                    "type": "string",
+                    "maxLength": 64
+                },
+                "node_type": {
+                    "type": "string",
+                    "enum": [
+                        "edge_node",
+                        "compute_node"
+                    ]
                 }
             }
         },
