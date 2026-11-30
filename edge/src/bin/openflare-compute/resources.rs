@@ -1,14 +1,19 @@
-use anyhow::{ensure, Context, Result};
-use serde::Serialize;
+use anyhow::Result;
 #[cfg(target_os = "linux")]
+use anyhow::{ensure, Context};
+use serde::{Deserialize, Serialize};
 use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
 
 #[derive(Serialize)]
 pub(crate) struct Capacity {
     architecture: &'static str,
     runtime: &'static str,
-    affinity_cores: u32,
-    effective_cpu_millis: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    benchmark: Option<super::benchmark::Measurement>,
+    #[serde(flatten)]
+    cpu: CpuLimit,
     memory_limit_bytes: u64,
     memory_available_bytes: u64,
     temporary_free_bytes: u64,
@@ -19,16 +24,28 @@ pub(crate) struct Capacity {
     free_deployment_slots: usize,
 }
 
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) struct CpuLimit {
+    affinity_cores: u32,
+    effective_cpu_millis: u64,
+}
+
 impl Capacity {
-    pub(crate) fn sample(invocations: (usize, usize), deployments: (usize, usize)) -> Result<Self> {
-        let affinity_cores = affinity();
+    #[cfg(target_os = "linux")]
+    pub(crate) fn sample(
+        invocations: (usize, usize),
+        deployments: (usize, usize),
+        report: Option<&Path>,
+    ) -> Result<Self> {
+        let group = cgroup_v2_directory()?;
+        let cpu = CpuLimit::sample(&group);
         let mut system = sysinfo::System::new();
         system.refresh_memory();
         let mut capacity = Self {
             architecture: std::env::consts::ARCH,
             runtime: super::package::RUNTIME,
-            affinity_cores,
-            effective_cpu_millis: u64::from(affinity_cores) * 1000,
+            benchmark: report.and_then(|path| super::benchmark::load_report(path, &cpu)),
+            cpu,
             memory_limit_bytes: system.total_memory(),
             memory_available_bytes: system.available_memory(),
             temporary_free_bytes: 0,
@@ -42,50 +59,53 @@ impl Capacity {
             capacity.temporary_free_bytes = volume.f_bavail.saturating_mul(volume.f_frsize);
             capacity.temporary_free_inodes = volume.f_favail;
         }
-        #[cfg(target_os = "linux")]
-        {
-            let mount = Path::new("/sys/fs/cgroup");
-            let directory = cgroup_v2_directory().context("find executor cgroup v2 path")?;
-            ensure!(
-                mount.join(&directory).join("cgroup.controllers").is_file(),
-                "executor cgroup v2 mount is unavailable"
-            );
-            capacity.apply_cgroup(mount, &directory);
+        for group in cgroup_ancestors(&group) {
+            if let Some(limit) = read_bytes(group.join("memory.max")) {
+                capacity.memory_limit_bytes = capacity.memory_limit_bytes.min(limit);
+                let available = read_bytes(group.join("memory.current"))
+                    .map_or(0, |usage| limit.saturating_sub(usage));
+                capacity.memory_available_bytes = capacity.memory_available_bytes.min(available);
+            }
         }
-        #[cfg(not(target_os = "linux"))]
+        ensure!(
+            capacity.memory_limit_bytes > 0,
+            "executor memory limit is unavailable"
+        );
+        capacity.memory_available_bytes = capacity
+            .memory_available_bytes
+            .min(capacity.memory_limit_bytes);
+        Ok(capacity)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn sample(_: (usize, usize), _: (usize, usize), _: Option<&Path>) -> Result<Self> {
         anyhow::bail!("executor limits require Linux cgroup v2");
+    }
+}
+
+impl CpuLimit {
+    pub(crate) fn current() -> Result<Self> {
         #[cfg(target_os = "linux")]
-        {
-            ensure!(
-                capacity.memory_limit_bytes > 0,
-                "executor memory limit is unavailable"
-            );
-            capacity.memory_available_bytes = capacity
-                .memory_available_bytes
-                .min(capacity.memory_limit_bytes);
-            Ok(capacity)
-        }
+        return Ok(Self::sample(&cgroup_v2_directory()?));
+        #[cfg(not(target_os = "linux"))]
+        anyhow::bail!("benchmark reports require Linux cgroup v2");
     }
 
     #[cfg(target_os = "linux")]
-    fn apply_cgroup(&mut self, mount: &Path, directory: &Path) {
-        for ancestor in directory.ancestors() {
-            let group = mount.join(ancestor);
-            if let Some(quota) = read_cpu_limit(&group) {
-                self.effective_cpu_millis = self.effective_cpu_millis.min(quota);
-            }
-            if let Some(limit) = read_bytes(group.join("memory.max")) {
-                self.memory_limit_bytes = self.memory_limit_bytes.min(limit);
-                let available = read_bytes(group.join("memory.current"))
-                    .map_or(0, |usage| limit.saturating_sub(usage));
-                self.memory_available_bytes = self.memory_available_bytes.min(available);
-            }
+    fn sample(directory: &Path) -> Self {
+        let affinity_cores = affinity();
+        let effective_cpu_millis = cgroup_ancestors(directory)
+            .filter_map(read_cpu_limit)
+            .fold(u64::from(affinity_cores) * 1000, u64::min);
+        Self {
+            affinity_cores,
+            effective_cpu_millis,
         }
     }
 }
 
+#[cfg(target_os = "linux")]
 fn affinity() -> u32 {
-    #[cfg(target_os = "linux")]
     if let Some(count) = std::fs::read_to_string("/proc/thread-self/status")
         .ok()
         .as_deref()
@@ -107,13 +127,35 @@ fn affinity() -> u32 {
 }
 
 #[cfg(target_os = "linux")]
-fn cgroup_v2_directory() -> Option<std::path::PathBuf> {
-    let groups = std::fs::read_to_string("/proc/self/cgroup").ok()?;
-    let path = Path::new(groups.lines().find_map(|line| line.strip_prefix("0::"))?);
-    let path = path.strip_prefix("/").ok()?;
-    path.components()
-        .all(|item| matches!(item, std::path::Component::Normal(_)))
-        .then(|| path.to_path_buf())
+const CGROUP_MOUNT: &str = "/sys/fs/cgroup";
+
+#[cfg(target_os = "linux")]
+fn cgroup_v2_directory() -> Result<PathBuf> {
+    let groups = std::fs::read_to_string("/proc/self/cgroup")?;
+    let directory = groups
+        .lines()
+        .find_map(|line| line.strip_prefix("0::/"))
+        .context("find executor cgroup v2 path")?;
+    let relative = Path::new(directory);
+    ensure!(
+        relative
+            .components()
+            .all(|item| matches!(item, std::path::Component::Normal(_))),
+        "invalid cgroup v2 path"
+    );
+    let path = Path::new(CGROUP_MOUNT).join(relative);
+    ensure!(
+        path.join("cgroup.controllers").is_file(),
+        "executor cgroup v2 mount is unavailable"
+    );
+    Ok(path)
+}
+
+#[cfg(target_os = "linux")]
+fn cgroup_ancestors(group: &Path) -> impl Iterator<Item = &Path> {
+    group
+        .ancestors()
+        .take_while(|path| path.starts_with(CGROUP_MOUNT))
 }
 
 #[cfg(target_os = "linux")]

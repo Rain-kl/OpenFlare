@@ -58,6 +58,13 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 		AffinityCores: 4, EffectiveCPUMillis: 500,
 		MemoryLimitBytes: 512 << 20, MemoryAvailableBytes: 384 << 20,
 		InvocationSlots: 4, FreeInvocationSlots: 3, DeploymentSlots: 4, FreeDeploymentSlots: 2,
+		Benchmark: &model.ComputeBenchmark{
+			Profile:         "coremark-v1.01-wasi-sdk34-wasmtime48.0.10-cranelift-fuel-v1",
+			ComponentSHA256: "6bd5c7841a17844a35a95b17726c49999bd200b53e94a72b9054840fbfc4caf0",
+			Architecture:    "aarch64", AffinityCores: 4, EffectiveCPUMillis: 500,
+			IterationsPerSecond: 12345, PerformanceSeconds: 10.5, ValidationSeconds: 14.3,
+			CompileMillis: 123, MeasuredAtUnix: time.Now().Unix(),
+		},
 	}
 	withCapacity := func(sample model.ComputeCapacity) string {
 		body, err := json.Marshal(computeHeartbeatInput{Version: "test", ConfigSyncVersion: 1, ComputeCapacity: &sample})
@@ -84,6 +91,16 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, &capacity, stored.CurrentComputeCapacity(time.Now()))
 	require.Nil(t, stored.CurrentComputeCapacity(stored.ComputeCapacityAt.Add(model.ComputeCapacityMaxAge)))
+	stale := capacity
+	benchmark := *stale.Benchmark
+	benchmark.MeasuredAtUnix = time.Now().Add(-8 * 24 * time.Hour).Unix()
+	stale.Benchmark = &benchmark
+	require.Equal(t, http.StatusOK, request(http.MethodPost, "/compute/heartbeat", executor.AccessToken, withCapacity(stale)).Code)
+	stored, err = repository.GetOpenFlareNodeByID(ctx, executor.ID)
+	require.NoError(t, err)
+	current := stored.CurrentComputeCapacity(time.Now())
+	require.NotNil(t, current)
+	require.Nil(t, current.Benchmark)
 	invalid := capacity
 	invalid.MemoryAvailableBytes = capacity.MemoryLimitBytes + 1
 	for _, body := range []string{withCapacity(invalid), `{"version":"legacy","config_sync_version":1}`} {

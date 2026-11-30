@@ -42501,6 +42501,41 @@ const docTemplate = `{
                 }
             }
         },
+        "model.ComputeBenchmark": {
+            "type": "object",
+            "properties": {
+                "affinity_cores": {
+                    "type": "integer"
+                },
+                "architecture": {
+                    "type": "string"
+                },
+                "compile_ms": {
+                    "type": "integer"
+                },
+                "component_sha256": {
+                    "type": "string"
+                },
+                "effective_cpu_millis": {
+                    "type": "integer"
+                },
+                "iterations_per_second": {
+                    "type": "number"
+                },
+                "measured_at_unix": {
+                    "type": "integer"
+                },
+                "performance_seconds": {
+                    "type": "number"
+                },
+                "profile": {
+                    "type": "string"
+                },
+                "validation_seconds": {
+                    "type": "number"
+                }
+            }
+        },
         "model.ComputeCapacity": {
             "type": "object",
             "properties": {
@@ -42509,6 +42544,9 @@ const docTemplate = `{
                 },
                 "architecture": {
                     "type": "string"
+                },
+                "benchmark": {
+                    "$ref": "#/definitions/model.ComputeBenchmark"
                 },
                 "deployment_slots": {
                     "type": "integer"

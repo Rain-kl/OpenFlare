@@ -90,7 +90,9 @@ openflare compute verify deployment.zip
 openflare-compute benchmark --component ./coremark.wasm
 ```
 
-命令验证基准件 SHA-256，运行 CoreMark 的两组标准种子并验证正确性，每组计时至少 10 秒。输出 JSON 包含 `profile`、`iterations_per_second`、编译耗时和测量时间。比较节点时使用相同的 `profile`。结果目前供管理员核对所选节点，控制面尚未按跑分自动放置部署。
+命令验证基准件 SHA-256，运行 CoreMark 的两组标准种子并验证正确性，每组计时至少 10 秒。输出 JSON 包含 `profile`、`iterations_per_second`、编译耗时和测量时间。比较节点时使用相同的 `profile`。
+
+在执行器账户下使用 `--output /var/lib/openflare-compute/benchmark.json` 保存结果，确保该目录已存在并仅允许受信账户写入。启动受管执行器时传入 `--benchmark-report /var/lib/openflare-compute/benchmark.json`，后续心跳自动加载该文件。基准进程和执行器须在同一台机器上使用相同的亲和性和 CPU 配额。结果超过 7 天，或架构、基准配置、有效毫核和亲和性核数发生变化时，心跳只上报容量。管理员可从节点详情的 `compute_capacity.benchmark` 读取当前有效结果。
 
 ## 6. 准备和激活边缘函数部署
 

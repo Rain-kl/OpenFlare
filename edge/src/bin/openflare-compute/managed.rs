@@ -6,6 +6,7 @@ use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::Incoming;
 use openflare_compute_call::{Verifier, DEPLOYMENT_HEADER, GRANT_HEADER, TUNNEL_HEADER};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock, Semaphore};
 
@@ -21,6 +22,7 @@ pub(crate) struct Managed {
     calls: Semaphore,
     concurrency: usize,
     max_deployments: usize,
+    benchmark_report: Option<Arc<PathBuf>>,
 }
 
 struct Deployment {
@@ -33,6 +35,7 @@ impl Managed {
         concurrency: usize,
         max_deployments: usize,
         tunnel_verifier: Option<Verifier>,
+        benchmark_report: Option<Arc<PathBuf>>,
     ) -> Self {
         Self {
             tunnel_verifier,
@@ -41,6 +44,7 @@ impl Managed {
             calls: Semaphore::new(concurrency),
             concurrency,
             max_deployments,
+            benchmark_report,
         }
     }
 
@@ -94,8 +98,10 @@ impl Managed {
                 self.max_deployments,
                 self.max_deployments.saturating_sub(loaded),
             );
+            let report = self.benchmark_report.clone();
             return match tokio::task::spawn_blocking(move || {
-                super::resources::Capacity::sample(invocations, deployments)
+                let report = report.as_deref().map(PathBuf::as_path);
+                super::resources::Capacity::sample(invocations, deployments, report)
             })
             .await
             {
