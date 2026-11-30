@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 // Package githubrelease resolves and downloads public GitHub Release assets.
 // It deliberately does not know about Pages projects, deployments or runtime

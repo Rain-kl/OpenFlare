@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 // Package tasks hosts shared OpenFlare background job logic, metadata, and Asynq handlers.
 package tasks

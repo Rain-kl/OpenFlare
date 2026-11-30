@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 // Package logwriter queues OpenFlare ClickHouse writes and flushes them through
 // internal/infra/persistence/batchwriter with per-table writer instances.

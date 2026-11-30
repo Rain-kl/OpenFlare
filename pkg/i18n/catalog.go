@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 // Package i18n translates built-in server text at presentation boundaries.
 // Runtime diagnostics and stored task text remain English.

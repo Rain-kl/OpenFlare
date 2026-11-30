@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 // Package listener provides domain event dispatch for cross-module integration.
 // Core domains emit events here; operational modules (push, webhooks, etc.)

@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 // Package netintel manages runtime loading, hot reload, synchronization, and queries
 // for OpenFlare's network intelligence databases (GeoIP/ASN MMDB, bgp.tools, optional CAIDA).
