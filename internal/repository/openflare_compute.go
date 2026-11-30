@@ -69,6 +69,24 @@ func ListComputeDeployments(ctx context.Context, projectID, before uint, limit i
 	if err := computeList(conn.Where("project_id = ?", projectID), before, limit).Find(&deployments).Error; err != nil {
 		return nil, err
 	}
+	return describeComputeDeployments(conn, deployments)
+}
+
+// GetComputeDeploymentView loads one version belonging to the requested application.
+func GetComputeDeploymentView(ctx context.Context, projectID, deploymentID uint) (model.ComputeDeploymentView, error) {
+	conn := db.DB(ctx).Session(&gorm.Session{})
+	var deployment model.ComputeDeployment
+	if err := conn.Where("project_id = ?", projectID).First(&deployment, deploymentID).Error; err != nil {
+		return model.ComputeDeploymentView{}, err
+	}
+	items, err := describeComputeDeployments(conn, []model.ComputeDeployment{deployment})
+	if err != nil {
+		return model.ComputeDeploymentView{}, err
+	}
+	return items[0], nil
+}
+
+func describeComputeDeployments(conn *gorm.DB, deployments []model.ComputeDeployment) ([]model.ComputeDeploymentView, error) {
 	items := make([]model.ComputeDeploymentView, len(deployments))
 	if len(deployments) == 0 {
 		return items, nil

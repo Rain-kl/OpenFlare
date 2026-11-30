@@ -366,6 +366,8 @@
     "upstreamDirect": "Direct upstream",
     "upstreamTunnel": "Tunnel",
     "upstreamPages": "Pages static site",
+    "upstreamCompute": "Compute",
+    "computeProjectId": "Compute application #{id}",
     "upstreamAddresses": "Upstream addresses",
     "upstreamUrlsHint": "One full URL per line. The first line is the primary origin. In multi-upstream mode, keep the same protocol and do not include a path or query.",
     "selectTunnel": "Select a tunnel",

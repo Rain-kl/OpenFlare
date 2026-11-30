@@ -1,0 +1,60 @@
+import type { InternalAxiosRequestConfig } from 'axios';
+
+import { apiConfig } from '@/lib/services/core/config';
+
+import { OpenFlareBaseService } from '../base.service';
+import type { ComputeDeployment, ComputeProject } from './types';
+
+export const computeQueryKey = ['openflare', 'compute'] as const;
+export const computeProjectKey = (id: number) =>
+  [...computeQueryKey, id] as const;
+export const computeDeploymentsKey = (id: number) =>
+  [...computeProjectKey(id), 'deployments'] as const;
+export const computeDeploymentKey = (id: number, version: number | null) =>
+  [...computeDeploymentsKey(id), version] as const;
+export const computePageSize = 50;
+
+export class ComputeService extends OpenFlareBaseService {
+  protected static override readonly basePath = '/api/v1/d/compute';
+
+  static listProjects(before = 0) {
+    return this.get<ComputeProject[]>('/', { before, limit: computePageSize });
+  }
+
+  static getProject(id: number) {
+    return this.get<ComputeProject>(`/${id}`);
+  }
+
+  static createProject(name: string) {
+    return this.post<ComputeProject>('/', { name });
+  }
+
+  static listDeployments(projectId: number, before = 0) {
+    return this.get<ComputeDeployment[]>(`/${projectId}/deployments`, {
+      before,
+      limit: computePageSize,
+    });
+  }
+
+  static getDeployment(projectId: number, version: number) {
+    return this.get<ComputeDeployment>(`/${projectId}/deployments/${version}`);
+  }
+
+  static importDeployment(projectId: number, form: FormData) {
+    return this.post<ComputeDeployment>(`/${projectId}/deployments`, form, {
+      timeout: apiConfig.uploadTimeout,
+      headers: { 'Content-Type': 'multipart/form-data' },
+    } as InternalAxiosRequestConfig);
+  }
+
+  static changeRelease(
+    project: ComputeProject,
+    action: 'prepare' | 'activate',
+    deploymentId: number,
+  ) {
+    return this.post<ComputeProject>(`/${project.id}/${action}`, {
+      deployment_id: deploymentId,
+      intent_revision: project.intent_revision,
+    });
+  }
+}

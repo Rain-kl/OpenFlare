@@ -85,6 +85,28 @@ func ListProjectsHandler(c *gin.Context) {
 	respond(c, projects, err)
 }
 
+// GetProjectHandler returns an application's current release pointers.
+// @Summary 查看边缘计算项目
+// @Tags openflare-compute
+// @Produce json
+// @Security SessionCookie
+// @Security AccessTokenAuth
+// @Param id path int true "项目 ID"
+// @Success 200 {object} response.Any{data=model.ComputeProject}
+// @Failure 400 {object} response.Any
+// @Failure 401 {object} response.Any
+// @Failure 404 {object} response.Any
+// @Failure 500 {object} response.Any
+// @Router /api/v1/d/compute/{id} [get]
+func GetProjectHandler(c *gin.Context) {
+	id, ok := httpx.IDParam(c)
+	if !ok {
+		return
+	}
+	project, err := repository.GetComputeProject(db.WithPrimaryReads(c.Request.Context()), id)
+	respond(c, project, err)
+}
+
 // ListDeploymentsHandler lists immutable deployment history and preparation status.
 // @Summary 列出项目部署及准备状态
 // @Tags openflare-compute
@@ -116,6 +138,33 @@ func ListDeploymentsHandler(c *gin.Context) {
 	}
 	deployments, err := repository.ListComputeDeployments(ctx, id, query.Before, query.Limit)
 	respond(c, deployments, err)
+}
+
+// GetDeploymentHandler returns one version and its current replicas.
+// @Summary 查看边缘计算部署版本
+// @Tags openflare-compute
+// @Produce json
+// @Security SessionCookie
+// @Security AccessTokenAuth
+// @Param id path int true "项目 ID"
+// @Param deployment_id path int true "部署 ID"
+// @Success 200 {object} response.Any{data=model.ComputeDeploymentView}
+// @Failure 400 {object} response.Any
+// @Failure 401 {object} response.Any
+// @Failure 404 {object} response.Any
+// @Failure 500 {object} response.Any
+// @Router /api/v1/d/compute/{id}/deployments/{deployment_id} [get]
+func GetDeploymentHandler(c *gin.Context) {
+	projectID, ok := httpx.IDParam(c)
+	if !ok {
+		return
+	}
+	deploymentID, ok := httpx.NamedIDParam(c, "deployment_id")
+	if !ok {
+		return
+	}
+	deployment, err := repository.GetComputeDeploymentView(db.WithPrimaryReads(c.Request.Context()), projectID, deploymentID)
+	respond(c, deployment, err)
 }
 
 // UploadDeploymentHandler ingests an immutable deployment package.

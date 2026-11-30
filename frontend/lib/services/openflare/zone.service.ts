@@ -12,6 +12,14 @@ import type {
 
 export const zoneQueryKey = ['openflare', 'zones'] as const;
 
+export async function listAllZoneDomains(): Promise<ZoneDomainItem[]> {
+  const zones = await ZoneService.list();
+  const overviews = await Promise.all(
+    zones.map((zone) => ZoneService.getOverview(zone.id)),
+  );
+  return overviews.flatMap((overview) => overview.domains ?? []);
+}
+
 export class ZoneService extends OpenFlareBaseService {
   protected static override readonly basePath = '/api/v1/d/zones';
 
