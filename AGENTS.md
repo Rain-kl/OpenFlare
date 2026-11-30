@@ -5,20 +5,18 @@
 | Skill | 何时使用 |
 | :--- | :--- |
 | `of-new-api` | 业务 API、Handler、服务层、路由注册 |
-| `of-api-design-principles` | API 契约设计、命名/分页/错误语义、Edge/Automation 兼容性与版本演进 |
-| `of-code-simplifier` | 在遵守项目边界的前提下精简近期修改代码、降嵌套与去重 |
+| `of-api-design-principles` | API 契约设计、命名/分页/错误语义 |
 | `of-new-async-task` | Asynq 任务、定时任务、TaskHandler、任务元数据 |
 | `of-new-setting` | 系统/业务/公开设置、`/admin/system`、`/admin/settings` |
-| `of-database-migration` | 表结构、goose 迁移（PG/SQLite/ClickHouse）、seed |
-| `of-logstore` | 日志/分析用途表、`internal/repository/logstore`、切换日志主库、PG/SQLite 回落 |
+| `of-database-migration` | 表结构、goose 迁移|
+| `of-logstore` | 日志/分析用途表|
 | `of-clickhouse-batchwriter` | CH 批量写入、batchwriter、分析表 flush/背压 |
-| `of-file-upload` | 上传/摄取、`upload.Ingest`、文件访问、`w_uploads` |
+| `of-file-upload` | 上传/摄取、文件访问|
 | `of-cache-framework` | 业务缓存（RAM/Redis/DB）、失效、多节点同步 |
 | `of-push-notification` | 通知推送事件、统一触发器、带推送的业务 |
-| `of-release-guide` | Version Bump 双语提交信息（中英文以 `---` 分隔） |
-| `product-design` | **所有带前端界面功能必读**：页面结构、交互容器选型、信息层级、操作流程、权限与可达状态决策 |
-| `ui-design` | **所有带前端界面功能必读**：信息密度控制（`product-ui`）、代码构建（Build）、视觉与交互审计（Audit）及边界压测（Break） |
-| `shadcn` | 添加/修改/组合 shadcn/ui 组件 |
+| `of-release-guide` | Version Bump|
+| `product-design` | 开发前端界面必读|
+| `ui-design` | 开发前端界面必读 |
 | `Humanizer` | 系统文案, 文档编写, 前端提示任何文字性的增删改查 |
 
 ## 硬性约束
