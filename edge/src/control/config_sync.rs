@@ -29,12 +29,16 @@ pub(super) struct Resource {
 
 impl Resource {
     pub async fn body(&self, runtime: &Runtime, key: &str) -> Result<String> {
+        self.bounded_body(runtime, key, usize::MAX).await
+    }
+
+    async fn bounded_body(&self, runtime: &Runtime, key: &str, limit: usize) -> Result<String> {
         let request = runtime
             .client
             .get(format!("{}/api/v1/agent/config/pull", runtime.base_url))
             .header("X-Agent-Token", &runtime.token)
             .query(&[("key", key), ("sha256", self.sha256.as_str())]);
-        self.body_from(request, key, usize::MAX).await
+        self.body_from(request, key, limit).await
     }
 
     pub(super) async fn body_from(
@@ -63,7 +67,16 @@ impl Resource {
     }
 
     pub async fn read<T: DeserializeOwned>(&self, runtime: &Runtime, key: &str) -> Result<T> {
-        let contents = self.body(runtime, key).await?;
+        self.read_bounded(runtime, key, usize::MAX).await
+    }
+
+    pub async fn read_bounded<T: DeserializeOwned>(
+        &self,
+        runtime: &Runtime,
+        key: &str,
+        limit: usize,
+    ) -> Result<T> {
+        let contents = self.bounded_body(runtime, key, limit).await?;
         serde_json::from_str(&contents)
             .with_context(|| format!("decode configuration resource {key}"))
     }

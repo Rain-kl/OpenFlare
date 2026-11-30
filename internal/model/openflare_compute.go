@@ -20,6 +20,13 @@ type ComputeProject struct {
 // TableName returns the database table.
 func (ComputeProject) TableName() string { return "of_compute_projects" }
 
+// ComputeRelease identifies a published deployment independently of executor readiness.
+type ComputeRelease struct {
+	ProjectID       uint   `json:"project_id"`
+	DeploymentID    uint   `json:"deployment_id"`
+	ReleaseSequence uint64 `json:"release_sequence"`
+}
+
 // ComputeDeployment identifies an immutable package and its initial executor.
 type ComputeDeployment struct {
 	ID             uint              `json:"id" gorm:"primaryKey"`
@@ -30,6 +37,8 @@ type ComputeDeployment struct {
 	Runtime        string            `json:"runtime"`
 	PackageSHA256  string            `json:"package_sha256"`
 	PackageSize    int64             `json:"package_size"`
+	Source         string            `json:"source"`
+	SourceRef      string            `json:"source_ref"`
 	CreatedAt      time.Time         `json:"created_at"`
 }
 
@@ -39,14 +48,16 @@ func (ComputeDeployment) TableName() string { return "of_compute_deployments" }
 // ComputePreparation tracks freshness independently of the immutable package.
 type ComputePreparation struct {
 	DeploymentID   uint       `json:"deployment_id" gorm:"primaryKey;autoIncrement:false"`
+	ExecutorNodeID uint       `json:"executor_node_id,omitempty" gorm:"column:executor_node_id;primaryKey;autoIncrement:false"`
 	Revision       uint64     `json:"revision"`
 	Attempt        uint64     `json:"attempt"`
 	ReportSequence uint64     `json:"-"`
 	ReadyUntil     *time.Time `json:"ready_until"`
+	ReservedUntil  *time.Time `json:"reserved_until,omitempty"`
 }
 
 // TableName returns the database table.
-func (ComputePreparation) TableName() string { return "of_compute_preparations" }
+func (ComputePreparation) TableName() string { return "of_compute_replicas" }
 
 // ComputeAssignment describes a node's current prepare or active assignment.
 type ComputeAssignment struct {
@@ -59,5 +70,6 @@ type ComputeAssignment struct {
 // ComputeDeploymentView adds the last preparation state to the deployment history.
 type ComputeDeploymentView struct {
 	ComputeDeployment
-	ComputePreparation `json:"preparation" gorm:"embedded"`
+	Preparation ComputePreparation   `json:"preparation" gorm:"-"`
+	Replicas    []ComputePreparation `json:"replicas,omitempty" gorm:"-"`
 }

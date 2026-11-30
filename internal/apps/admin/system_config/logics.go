@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/cap"
+	"github.com/Rain-kl/Wavelet/internal/apps/openflare/websocket"
 	"github.com/Rain-kl/Wavelet/internal/apps/upload"
 	"github.com/Rain-kl/Wavelet/internal/automationcontract"
 	"github.com/Rain-kl/Wavelet/internal/infra/objectstore"
@@ -125,6 +126,17 @@ func updateSystemConfig(ctx context.Context, key string, req UpdateSystemConfigR
 	if isProtectedConfigKey(key) {
 		return badRequestError(protectedConfigKeyMessage)
 	}
+	if key == model.ConfigKeyOFCPolicy {
+		var policy model.OFCPolicy
+		if err := json.Unmarshal([]byte(req.Value), &policy); err != nil {
+			return badRequestError("invalidOFCCachePolicy")
+		}
+		if err := policy.Validate(); err != nil {
+			return badRequestError(err.Error())
+		}
+		visibility := model.ConfigVisibilityHidden
+		req.Visibility = &visibility
+	}
 
 	if key == model.ConfigKeyAutomationPublicURL {
 		if req.Value == "disabled" {
@@ -197,6 +209,9 @@ func updateSystemConfig(ctx context.Context, key string, req UpdateSystemConfigR
 		listener.EmitNetworkQualityToggled(ctx, listener.NetworkQualityToggled{
 			Enabled: req.Value == "true",
 		})
+	}
+	if key == model.ConfigKeyOFCPolicy {
+		websocket.NotifyAgentConfigChanged(ctx)
 	}
 	return nil
 }

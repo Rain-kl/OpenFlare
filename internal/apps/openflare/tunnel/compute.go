@@ -9,11 +9,11 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -24,10 +24,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const (
-	computeGrantTTL      = 25 * time.Second
-	maxComputeRelayPaths = 5
-)
+const maxComputeRelayPaths = 5
 
 func applyComputeTunnelTransport(tun *model.Tunnel) {
 	if tun.ComputeNodeID != nil {
@@ -85,19 +82,10 @@ func computePublicKey(tun *model.Tunnel) (string, error) {
 }
 
 func parseComputeGatewayURL(raw string) (*url.URL, error) {
-	endpoint, err := url.Parse(raw)
-	if err != nil || len(raw) > 512 || endpoint.Scheme != "https" || endpoint.Hostname() == "" ||
-		endpoint.User != nil || endpoint.Opaque != "" || (endpoint.EscapedPath() != "" && endpoint.EscapedPath() != "/") ||
-		endpoint.ForceQuery || endpoint.RawQuery != "" || strings.Contains(raw, "#") {
+	endpoint, err := protocol.ParseComputeEndpoint(raw)
+	if err != nil {
 		return nil, newValidationError(errComputeGatewayURL)
 	}
-	if port := endpoint.Port(); port != "" {
-		value, err := strconv.Atoi(port)
-		if err != nil || value < 1 || value > maxTCPUDPPort {
-			return nil, newValidationError(errComputeGatewayURL)
-		}
-	}
-	endpoint.Path = ""
 	return endpoint, nil
 }
 
@@ -139,30 +127,65 @@ func BuildComputeRoutes(ctx context.Context, edge *model.OpenFlareNode) ([]proto
 	}
 	ctx = db.WithPrimaryReads(ctx)
 	now := time.Now().UTC()
-	releases, err := repository.ListReadyRemoteComputeReleases(ctx, now)
+	releases, err := repository.ListReadyComputeReplicas(ctx, now)
 	if err != nil || len(releases) == 0 {
 		return routes, err
 	}
-	active, byTunnel, byRelay, err := verifiedComputePaths(ctx, now)
-	if err != nil {
-		return nil, err
-	}
-	for _, release := range releases {
-		paths := active[release.TunnelID]
-		if len(paths) == 0 {
-			continue
-		}
-		tun := byTunnel[release.TunnelID]
-		key, err := computeSigningKey(&tun)
+	var active map[uint][]model.TunnelAttachment
+	var byTunnel map[uint]model.Tunnel
+	var byRelay map[uint]model.TunnelRelay
+	if slices.ContainsFunc(releases, func(replica repository.ReadyComputeReplica) bool { return replica.TunnelID != 0 }) {
+		active, byTunnel, byRelay, err = verifiedComputePaths(ctx, now)
 		if err != nil {
 			return nil, err
 		}
-		route := buildComputeRoute(edge, release, paths, byRelay, key, now)
-		if len(route.Relays) != 0 {
-			routes = append(routes, route)
+	}
+	// Releases arrive grouped by project with the preferred executor first.
+	for _, release := range releases {
+		paths := buildDirectComputePath(edge.ID, release, now)
+		if attachments := active[release.TunnelID]; len(attachments) != 0 {
+			tun := byTunnel[release.TunnelID]
+			key, err := computeSigningKey(&tun)
+			if err != nil {
+				return nil, err
+			}
+			paths = append(paths, buildTunnelComputePaths(edge, release, attachments, byRelay, key, now)...)
 		}
+		if len(paths) == 0 {
+			continue
+		}
+		if len(routes) == 0 || routes[len(routes)-1].ProjectID != release.ProjectID {
+			routes = append(routes, protocol.ComputeRemoteRoute{
+				ProjectID: release.ProjectID, DeploymentID: release.DeploymentID, ReleaseSequence: release.ReleaseSequence,
+			})
+		}
+		last := &routes[len(routes)-1]
+		replica := protocol.ComputeReplicaPaths{NodeID: release.NodeID, Paths: paths}
+		const loadMaxAge = 10 * time.Second
+		if release.LoadSampleAt != nil {
+			var capacity model.ComputeCapacity
+			until := release.LoadSampleAt.Add(loadMaxAge)
+			if until.After(now) && json.Unmarshal([]byte(release.Capacity), &capacity) == nil && capacity.Valid() && capacity.FreeInvocationSlots == 0 {
+				replica.BusyUntil = until.Unix()
+			}
+		}
+		last.Replicas = append(last.Replicas, replica)
 	}
 	return routes, nil
+}
+
+func buildDirectComputePath(edgeID uint, release repository.ReadyComputeReplica, now time.Time) []protocol.ComputePath {
+	node := model.OpenFlareNode{CapabilitiesJSON: release.Capabilities}
+	if release.DirectURL == "" || release.NodeToken == "" || !node.HasCapability(protocol.ComputeDirectCapability) {
+		return nil
+	}
+	expiry := min(release.ReadyUntil.Unix(), now.Add(protocol.ComputeGrantTTL).Unix())
+	if expiry <= now.Unix()+2 {
+		return nil
+	}
+	path := protocol.ComputePath{URL: release.DirectURL, ExpiresAt: expiry}
+	protocol.SignComputePath(&path, protocol.DirectComputeSigningKey(release.NodeToken), release.NodeID, release.DeploymentID, edgeID)
+	return []protocol.ComputePath{path}
 }
 
 func verifiedComputePaths(ctx context.Context, now time.Time) (map[uint][]model.TunnelAttachment, map[uint]model.Tunnel, map[uint]model.TunnelRelay, error) {
@@ -202,36 +225,33 @@ func verifiedComputePaths(ctx context.Context, now time.Time) (map[uint][]model.
 	return active, byTunnel, byRelay, nil
 }
 
-func buildComputeRoute(edge *model.OpenFlareNode, release repository.ReadyRemoteComputeRelease, paths []model.TunnelAttachment,
+func buildTunnelComputePaths(edge *model.OpenFlareNode, release repository.ReadyComputeReplica, attachments []model.TunnelAttachment,
 	relays map[uint]model.TunnelRelay, key ed25519.PrivateKey, now time.Time,
-) protocol.ComputeRemoteRoute {
-	route := protocol.ComputeRemoteRoute{
-		ProjectID: release.ProjectID, DeploymentID: release.DeploymentID,
-		ReleaseSequence: release.ReleaseSequence, TunnelID: release.TunnelID,
-	}
+) []protocol.ComputePath {
+	paths := make([]protocol.ComputePath, 0, min(len(attachments), maxComputeRelayPaths))
 	seen := make(map[uint]bool)
 	// Prefer a co-located Gateway while preserving Connector RTT ordering within each group.
 	for _, colocated := range []bool{true, false} {
-		for _, path := range paths {
-			relay := relays[path.RelayID]
-			if (relay.ColocatedEdgeNodeID != "" && relay.ColocatedEdgeNodeID == edge.NodeID) != colocated || seen[path.RelayID] {
+		for _, attachment := range attachments {
+			relay := relays[attachment.RelayID]
+			if (relay.ColocatedEdgeNodeID != "" && relay.ColocatedEdgeNodeID == edge.NodeID) != colocated || seen[attachment.RelayID] {
 				continue
 			}
-			expiry := min(release.ReadyUntil.Unix(), path.LeaseExpiresAt.Unix(), now.Add(computeGrantTTL).Unix())
+			expiry := min(release.ReadyUntil.Unix(), attachment.LeaseExpiresAt.Unix(), now.Add(protocol.ComputeGrantTTL).Unix())
 			if expiry <= now.Unix()+2 || relay.GatewaySecret == "" {
 				continue
 			}
-			message := fmt.Sprintf("of-compute-v1:%d:%d:%d:%d", release.TunnelID, release.DeploymentID, edge.ID, expiry)
-			signature := ed25519.Sign(key, []byte(message))
-			route.Relays = append(route.Relays, protocol.ComputeRelayPath{
-				RelayID: relay.ID, GatewayURL: relay.ComputeGatewayURL, GatewaySecret: relay.GatewaySecret,
-				Grant: message + "." + base64.RawURLEncoding.EncodeToString(signature), ExpiresAt: expiry,
-			})
-			seen[path.RelayID] = true
-			if len(route.Relays) == maxComputeRelayPaths {
-				return route
+			path := protocol.ComputePath{
+				URL: relay.ComputeGatewayURL, ExpiresAt: expiry,
+				TunnelID: release.TunnelID, RelayID: relay.ID, RelaySecret: relay.GatewaySecret,
+			}
+			protocol.SignComputePath(&path, key, release.NodeID, release.DeploymentID, edge.ID)
+			paths = append(paths, path)
+			seen[attachment.RelayID] = true
+			if len(paths) == maxComputeRelayPaths {
+				return paths
 			}
 		}
 	}
-	return route
+	return paths
 }

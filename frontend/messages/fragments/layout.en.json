@@ -41,6 +41,7 @@
       "ipGroups": "IP Groups",
       "securitySettings": "Global Settings",
       "pages": "Pages",
+      "compute": "Compute",
       "accessLogs": "Access Logs",
       "performance": "Performance policies",
       "applyLogs": "Apply Logs"

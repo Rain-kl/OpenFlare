@@ -13,6 +13,7 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/compute"
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/model/analytics"
 	"github.com/Rain-kl/Wavelet/internal/openflare/computepackage"
 	"github.com/Rain-kl/Wavelet/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
@@ -27,22 +28,27 @@ import (
 const computeKey = "compute.v1"
 
 type computeHeartbeatInput struct {
-	Version           string                       `json:"version" binding:"required"`
-	ConfigSyncVersion int                          `json:"config_sync_version" binding:"required"`
-	Profile           *protocol.NodeSystemProfile  `json:"profile,omitempty"`
-	HostMetrics       *protocol.NodeMetricSnapshot `json:"host_metrics,omitempty"`
-	ComputeCapacity   *model.ComputeCapacity       `json:"compute_capacity,omitempty"`
+	Version           string                             `json:"version" binding:"required"`
+	ConfigSyncVersion int                                `json:"config_sync_version" binding:"required"`
+	Profile           *protocol.NodeSystemProfile        `json:"profile,omitempty"`
+	HostMetrics       *protocol.NodeMetricSnapshot       `json:"host_metrics,omitempty"`
+	ComputeCapacity   *model.ComputeCapacity             `json:"compute_capacity,omitempty"`
+	ComputeMetrics    []analytics.ComputeExecutionSample `json:"compute_metrics,omitempty"`
+	DirectIngress     bool                               `json:"direct_ingress,omitempty"`
 }
 
 // applyComputeCapacity clears the previous sample whenever the executor stops reporting.
 func applyComputeCapacity(ctx context.Context, node *model.OpenFlareNode, payload protocol.NodePayload) {
 	node.ComputeCapacityJSON, node.ComputeCapacityAt = "", nil
 	sample := payload.ComputeCapacity
-	if sample == nil || !payload.ComputeExecutorSupported {
-		return
-	}
-	if sample.Runtime != computepackage.RuntimeWASIHTTP || !sample.Valid() {
+	if sample != nil && (sample.Runtime != computepackage.RuntimeWASIHTTP || !sample.Valid()) {
 		logger.WarnF(ctx, "ignored invalid compute capacity from node %s", node.NodeID)
+		sample = nil
+	}
+	if node.NodeType == nodeTypeEdge {
+		updateNodeCapability(ctx, node, protocol.ComputeDirectCapability, payload.ComputeExecutorSupported && sample != nil && sample.DirectIngress)
+	}
+	if sample == nil || !payload.ComputeExecutorSupported {
 		return
 	}
 	report := *sample
@@ -56,7 +62,7 @@ func applyComputeCapacity(ctx context.Context, node *model.OpenFlareNode, payloa
 	node.ComputeCapacityJSON, node.ComputeCapacityAt = string(encoded), &receivedAt
 }
 
-func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, payload protocol.NodePayload) (*protocol.ConfigManifest, error) {
+func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, payload protocol.NodePayload, directIngress bool) (*protocol.ConfigManifest, error) {
 	ctx = db.WithPrimaryReads(ctx)
 	if authNode.NodeType != model.OpenFlareComputeNodeType {
 		return nil, newAgentError(http.StatusForbidden, errComputeNodeRequired)
@@ -75,10 +81,12 @@ func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, payloa
 	previous := *node
 	payload.ComputeExecutorSupported = true
 	applyNodeRuntime(ctx, node, payload, true)
+	updateNodeCapability(ctx, node, protocol.ComputeDirectCapability, directIngress)
 	if err := persistNodeRuntime(ctx, &previous, node); err != nil {
 		return nil, err
 	}
 	PersistHeartbeatObservability(ctx, node.NodeID, payload, *node.LastSeenAt)
+	recordComputeMetrics(ctx, node, payload.ComputeMetrics, *node.LastSeenAt)
 	resources, err := describeComputeAssignments(ctx, node)
 	if err != nil {
 		return nil, err
@@ -90,13 +98,13 @@ func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, payloa
 	}, nil
 }
 
-// ComputeHeartbeatHandler returns only the private node's compute assignments.
-// @Summary 内网计算节点心跳
+// ComputeHeartbeatHandler returns only the standalone node's compute assignments.
+// @Summary 独立计算节点心跳
 // @Tags openflare-agent
 // @Accept json
 // @Produce json
 // @Security AgentTokenAuth
-// @Param body body agent.computeHeartbeatInput true "Agent 版本、节点资源指标与可选执行器容量"
+// @Param body body agent.computeHeartbeatInput true "Agent 版本、节点资源、执行器容量与直连监听状态"
 // @Success 200 {object} response.Any{data=protocol.ConfigManifest}
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any
@@ -119,9 +127,9 @@ func ComputeHeartbeatHandler(c *gin.Context) {
 		IP: resolveReportedNodeIP("", requestClientIP(c)), Engine: enginePingora,
 		ContractVersion: edgeconfig.ContractVersion, ConfigSyncVersion: input.ConfigSyncVersion,
 		Version: input.Version, Profile: input.Profile, HostMetrics: input.HostMetrics,
-		ComputeCapacity: input.ComputeCapacity,
+		ComputeCapacity: input.ComputeCapacity, ComputeMetrics: input.ComputeMetrics,
 	}
-	manifest, err := computeHeartbeat(c.Request.Context(), node, payload)
+	manifest, err := computeHeartbeat(c.Request.Context(), node, payload, input.DirectIngress)
 	if abortAgentError(c, err) {
 		return
 	}

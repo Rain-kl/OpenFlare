@@ -1,8 +1,8 @@
-.PHONY: swagger license license-check format build-embedded build-test cross-build code-check build-backend build-frontend build-edge build-relay build-flared build-dns test-tunnel test-dns build-all
+.PHONY: swagger license license-check format build-embedded build-test cross-build code-check build-backend build-frontend build-edge build-compute package-compute build-relay build-flared build-dns test-tunnel test-dns build-all
 
 VERSION ?= dev
 BUILD_DATE ?= $(shell date -u +'%Y-%m-%dT%H:%M:%SZ')
-MODULE := $(shell go list -m)
+MODULE = $(shell go list -m)
 
 swagger:
 	tools/codegen/swagger.sh
@@ -60,6 +60,28 @@ build-backend:
 build-edge:
 	cargo build --manifest-path edge/Cargo.toml --release --locked
 
+build-compute:
+	OPENFLARE_COMPUTE_VERSION="$(VERSION)" CARGO_PROFILE_RELEASE_STRIP=symbols \
+		cargo build --manifest-path compute/Cargo.toml --release --locked
+	install -D -m 0755 "$${CARGO_TARGET_DIR:-compute/target}/release/openflare-compute" bin/openflare-compute
+
+package-compute: build-compute
+	@set -eu; \
+	case "$$(uname -s):$$(uname -m)" in \
+		Linux:x86_64) arch=amd64 ;; \
+		Linux:aarch64) arch=arm64 ;; \
+		*) echo 'Compute packaging requires an amd64 or arm64 Linux build host' >&2; exit 1 ;; \
+	esac; \
+	package="openflare-compute_$(VERSION)_linux_$$arch"; \
+	stage=$$(mktemp -d); \
+	trap 'rm -rf "$$stage"' EXIT; \
+	mkdir -p "$$stage/$$package" dist; \
+	install -m 0755 bin/openflare-compute "$$stage/$$package/openflare-compute"; \
+	cp LICENSE "$$stage/$$package/"; \
+	printf '%s\n' "$(VERSION)" > "$$stage/$$package/VERSION"; \
+	(cd "$$stage/$$package" && sha256sum openflare-compute > SHA256SUMS); \
+	tar -C "$$stage" -czf "dist/$$package.tar.gz" "$$package"
+
 build-relay:
 	@echo "==> Building relay version=$(VERSION)..."
 	OPENFLARE_TUNNEL_VERSION="$(VERSION)" cargo build --manifest-path tunnel/Cargo.toml --release --locked -p openflare-relay
@@ -81,7 +103,7 @@ build-dns:
 test-dns:
 	cargo test --manifest-path dns/Cargo.toml --locked
 
-build-all: build-backend build-edge build-relay build-flared build-dns
+build-all: build-backend build-edge build-compute build-relay build-flared build-dns
 
 build-frontend:
 	@echo "==> Building frontend version=$(VERSION) build_date=$(BUILD_DATE)..."

@@ -123,12 +123,31 @@ class Controller(http.server.BaseHTTPRequestHandler):
         add("performance.v1", {"settings": self.server.performance})
         if hasattr(self.server, "ofc_neighbors"):
             add("ofc-neighbors.v1", self.server.ofc_neighbors)
+        if getattr(self.server, "ofc_probe", None) is not None:
+            add("ofc-probe.v1", self.server.ofc_probe)
+        if getattr(self.server, "ofc_topology", None) is not None:
+            add("ofc-topology.v1", self.server.ofc_topology)
+        if getattr(self.server, "ofc_backbone", None) is not None:
+            add("ofc-backbone.v1", self.server.ofc_backbone)
+        if getattr(self.server, "ofc_http", None) is not None:
+            add("ofc-http.v1", self.server.ofc_http)
+        if hasattr(self.server, "ofc_graph"):
+            add("ofc-graph.v1", self.server.ofc_graph, getattr(self.server, "ofc_graph_revision", None))
+        if hasattr(self.server, "ofc_fill_owners"):
+            add("ofc-fill-owners.v1", self.server.ofc_fill_owners)
         for group in self.server.ip_groups:
             add(f"waf.ip-group.v1/{group['id']}", group, group["checksum"], inline=False)
         return resources
 
     def do_POST(self):
-        body = self.rfile.read(int(self.headers["Content-Length"]))
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.path.endswith("/ofpd/seed-lease"):
+            assert self.headers["X-Agent-Token"] == "node-credential"
+            if not hasattr(self.server, "seed_lease"):
+                self.data(None, 404)
+            else:
+                self.data({"granted": self.server.seed_lease(self.headers["If-Match"])})
+            return
         if urllib.parse.urlsplit(self.path).path in ("/waf-body-fixture", "/waf-body-fixture/exempt"):
             self.answer(body)
             return
@@ -305,6 +324,8 @@ class Controller(http.server.BaseHTTPRequestHandler):
         first, last = map(int, self.headers["Range"].removeprefix("bytes=").split("-"))
         assert 0 <= first <= last < len(package)
         self.server.ofpd_reads.append((deployment_id, first, last))
+        if (observer := getattr(self.server, "observe_ofpd_read", None)) is not None:
+            observer(first, last)
         if first < getattr(self.server, "benchmark_body_end", 0):
             time.sleep(self.server.benchmark_origin_delay)
         if first < getattr(self.server, "ofpd_block_data_before", 0):
@@ -688,9 +709,12 @@ def start_controller(version):
     return server
 
 
-def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, large_archive=False):
+def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, large_archive=False,
+             two_hop=False, three_hop=False, origin_join=False, owner_fill=False, probe=False, handover=False,
+             backbone=False, http_sharing=False):
     version = binary_version(binary)
-    block_count = 129 if benchmark else 24 if large_archive else 6
+    routed = two_hop or three_hop or backbone
+    block_count = 129 if benchmark or large_archive else 16 if routed or owner_fill or handover else 9 if origin_join else 6
     body = b"".join(bytes([byte]) * OFPD_BLOCK for byte in range(1, block_count + 1))
     package, descriptor, _ = make_ofpd({"asset.bin": body})
     path_offset = OFPD_HEADER + len(body)
@@ -717,12 +741,50 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                         "-keyout", str(key)], check=True, capture_output=True)
         cert, key_pem = certificate.read_text(), key.read_text()
         cert_hash = hashlib.sha256((cert.strip() + "\n").encode()).hexdigest()
-        active = release(1, "http://127.0.0.1:1", "https://127.0.0.1:1", cert, key_pem)
+        if http_sharing:
+            class PublicOrigin(Controller):
+                def do_GET(self):
+                    language = self.headers.get("Accept-Language", "en")
+                    calls = self.server.calls
+                    calls[self.path] = calls.get(self.path, 0) + 1
+                    cache_control = {
+                        "/private": "private, max-age=120",
+                        "/old": "public, s-maxage=10",
+                    }.get(self.path, "public, s-maxage=120")
+                    age = "11" if self.path == "/old" else "5"
+                    self.answer(f"{language}:{calls[self.path]}".encode(), headers=(
+                        ("Cache-Control", cache_control), ("Vary", "Accept-Language"), ("Age", age),
+                    ))
+
+            origin = http.server.ThreadingHTTPServer(("127.0.0.1", 0), PublicOrigin)
+            origin.calls = {}
+            threading.Thread(target=origin.serve_forever, daemon=True).start()
+            cleanup.callback(origin.server_close)
+            cleanup.callback(origin.shutdown)
+        origin_port = origin.server_port if http_sharing else 1
+        active = release(1, f"http://127.0.0.1:{origin_port}", "https://127.0.0.1:1", cert, key_pem)
         pages_route = next(item for item in json.loads(active["payload_json"])["snapshot"]["routes"]
                            if item.get("upstream_type") == "pages")
         credentials = f"{pages_route['basic_auth_username']}:{pages_route['basic_auth_password']}"
         basic = "Basic " + base64.b64encode(credentials.encode()).decode()
         logs = []
+        seed_winners = set()
+        seed_attempts = []
+        seed_lock = threading.Lock()
+        second_seed_attempt = threading.Event()
+
+        def claim_seed(node_id, digest):
+            with seed_lock:
+                assert digest == '"' + descriptor["sha256"] + '"'
+                seed_attempts.append(node_id)
+                granted = digest not in seed_winners
+                seed_winners.add(digest)
+            if diffusion and not large_archive:
+                if granted:
+                    assert second_seed_attempt.wait(2)
+                else:
+                    second_seed_attempt.set()
+            return granted
 
         def start_node(name, prewarm=False):
             node = start_controller(version)
@@ -730,6 +792,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
             cleanup.callback(node.shutdown)
             node.node_id = name
             node.ofc_neighbors = []
+            node.seed_lease = lambda digest: claim_seed(name, digest)
             directory = root / name
             directory.mkdir()
             token = directory / "bootstrap"
@@ -740,15 +803,18 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
             node.performance = json.loads(Path(__file__).with_name("performance_policy.json").read_text())
             node.performance.update(threads=1, ofc_memory_capacity_mib=16 if benchmark else 1,
                                     ofc_peer_port=unused_port(socket.SOCK_DGRAM))
+            if http_sharing:
+                node.performance.update(cache_ofc_enabled=True, cache_capacity_mib=16)
+                node.ofc_http = {"group": "fixture-us", "routes": [6], "generation": 1}
             if prewarm:
-                capacity = 4 if large_archive else 2
+                capacity = 12 if large_archive else 2
                 node.performance.update(ofc_memory_capacity_mib=0, ofc_disk_capacity_mib=capacity,
                                         ofc_archive_capacity_mib=capacity, ofc_disk_reserve_mib=0)
             (directory / "performance-policy.json").write_text(json.dumps({"settings": node.performance}))
             node.cert_keys = {"1": (cert_hash, key_pem)}
             node.active = active
             node.pages, node.ofpd = pages, {1: package}
-            if benchmark:
+            if benchmark or origin_join or owner_fill:
                 node.benchmark_digest = descriptor["sha256"]
                 node.benchmark_body_end = path_offset
                 node.benchmark_origin_delay = 0.0
@@ -759,7 +825,8 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                     [binary, "run", "--server-url", f"http://127.0.0.1:{node.server_port}",
                      "--token-file", str(token), "--state-dir", str(directory),
                      "--http-listen", f"127.0.0.1:{http_port}", "--tls-listen", f"127.0.0.1:{tls_port}"],
-                    env={**os.environ, "RUST_LOG": "info,openflare_edge::ofc=debug,openflare_edge::pages::ofpd=debug"},
+                    env={**os.environ, "NO_COLOR": "1",
+                         "RUST_LOG": "info,openflare_edge::ofc=debug,openflare_edge::pages::ofpd=debug,openflare_edge::proxy::cache=debug"},
                     stdout=log, stderr=subprocess.STDOUT,
                 )
             cleanup.callback(stop, edge)
@@ -787,9 +854,428 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
         def spans(node):
             return [(start, end) for _, start, end in node.ofpd_reads if start < path_offset]
 
+        def reported_link(node, peer, *, probe=False, staging=False, backbone=False):
+            return {link["connection_id"] for heartbeat in node.heartbeats
+                    for link in heartbeat.get("ofc_peer", {}).get("links", [])
+                    if link["node_id"] == peer.node_id and link["rtt_micros"] > 0
+                    and link["sent_packets"] >= link["lost_packets"]
+                    and link.get("probe", False) == probe
+                    and link.get("staging", False) == staging
+                    and link.get("backbone", False) == backbone}
+
+        def wait_for_graph(edge_count, participants=None):
+            wait_for(lambda: all(any("OFC link graph applied" in line and f"edges={edge_count}" in line
+                                     for line in log.read_text().splitlines())
+                                 for log in (logs if participants is None else participants)))
+
+        def graph_edge(left, right, left_peer, right_peer, **extra):
+            crossing = extra.get("backbone", False)
+            [connection_id] = wait_for(lambda: reported_link(left, right, backbone=crossing)
+                                       & reported_link(right, left, backbone=crossing))
+            return dict(a=left.node_id, b=right.node_id, connection_id=connection_id, rtt_micros=1000,
+                        valid_until_unix=int(time.time()) + 25,
+                        a_certificate_sha256=hashlib.sha256(left_peer["certificate"].encode()).hexdigest(),
+                        b_certificate_sha256=hashlib.sha256(right_peer["certificate"].encode()).hexdigest(),
+                        **extra)
+
         try:
             a, a_port, a_edge = start_node("fixture-a", prewarm=archive_only or diffusion)
-            b, b_port, _ = start_node("fixture-b", prewarm=diffusion)
+            b, b_port, b_edge = start_node("fixture-b", prewarm=diffusion)
+            if http_sharing:
+                a.ofc_neighbors, b.ofc_neighbors = [advertise(b)], [advertise(a)]
+                wait_for(lambda: reported_link(a, b) & reported_link(b, a), seconds=20)
+
+                def get(port, path, language="en", headers=()):
+                    with socket.create_connection(("127.0.0.1", port), 4) as raw:
+                        client = http.client.HTTPSConnection("127.0.0.1", port, timeout=4,
+                                                             context=ssl._create_unverified_context())
+                        client.sock = client._context.wrap_socket(raw, server_hostname="cache.edge.test")
+                        try:
+                            client.request("GET", path, headers={"Host": "cache.edge.test", "Accept-Language": language, **dict(headers)})
+                            response = client.getresponse()
+                            assert response.status == 200, response.status
+                            return response.read(), response.getheader("Age")
+                        finally:
+                            client.close()
+
+                assert get(a_port, "/shared")[0] == b"en:1"
+                value, age = get(b_port, "/shared")
+                assert value == b"en:1" and int(age) >= 5, (value, age, origin.calls)
+                assert get(b_port, "/shared", "fr")[0] == b"fr:2"
+                cookie = "=".join(("fixture", "viewer"))
+                assert get(b_port, "/shared", headers=(("Cookie", cookie),))[0] == b"en:3"
+
+                for path in ("/private", "/old"):
+                    assert get(a_port, path)[0] == b"en:1"
+                    assert get(b_port, path)[0] == b"en:2"
+
+                assert get(a_port, "/invalidate")[0] == b"en:1"
+                b.ofc_http = {**b.ofc_http, "generation": 2}
+                wait_for(lambda: "OFC HTTP cache directory applied generation=2" in logs[1].read_text())
+                assert get(b_port, "/invalidate")[0] == b"en:2"
+                a.ofc_http = {**a.ofc_http, "generation": 2}
+                wait_for(lambda: "OFC HTTP cache directory applied generation=2" in logs[0].read_text())
+                assert get(a_port, "/invalidate")[0] == b"en:2"
+                print("OFC HTTP cache shared a fresh variant and honored cookie, expiry and generation boundaries")
+                return
+            if three_hop or backbone:
+                c, c_port, _ = start_node("fixture-c")
+                d, d_port, _ = start_node("fixture-d")
+                warm, untouched = 15 * OFPD_BLOCK, 15 * OFPD_BLOCK - 1
+                for node, port in ((a, a_port), (b, b_port), (c, c_port), (d, d_port)):
+                    assert wait_for(lambda: request(port, warm, warm) == (206, body[warm:warm + 1]))
+                    node.ofpd_reads.clear()
+                assert request(d_port, 0, 4 * OFPD_BLOCK - 1) == (206, body[:4 * OFPD_BLOCK])
+                assert request(d_port, untouched, untouched) == (206, body[untouched:untouched + 1])
+                a_peer, b_peer, c_peer, d_peer = map(advertise, (a, b, c, d))
+                a.ofc_neighbors = [b_peer]
+                b.ofc_neighbors = [a_peer] if backbone else [a_peer, c_peer]
+                c.ofc_neighbors = [d_peer] if backbone else [b_peer, d_peer]
+                d.ofc_neighbors = [c_peer]
+                if backbone:
+                    b.ofc_backbone, c.ofc_backbone = c_peer, b_peer
+                graph = [graph_edge(a, b, a_peer, b_peer, three_hop=True, backbone_route=backbone),
+                         graph_edge(b, c, b_peer, c_peer, three_hop=True, backbone=backbone, backbone_route=backbone),
+                         graph_edge(c, d, c_peer, d_peer, three_hop=True, backbone_route=backbone)]
+                for node in (a, b, c, d):
+                    if backbone:
+                        node.ofc_graph_revision = "backbone.v1"
+                        node.ofc_graph = {"edges": graph, "sources": [d.node_id]}
+                    else:
+                        node.ofc_fill_owners = [d.node_id]
+                        node.ofc_graph_revision = "three-hop.v1"
+                        node.ofc_graph = graph
+                wait_for_graph(3)
+                if not backbone:
+                    wait_for(lambda: all("OFC fill owner directory updated" in log.read_text() for log in logs))
+
+                first, last = 2 * OFPD_BLOCK, 6 * OFPD_BLOCK - 1
+                ready = threading.Barrier(8, timeout=4)
+
+                def routed_read(_):
+                    client = http.client.HTTPSConnection("127.0.0.1", a_port, timeout=4,
+                                                         context=ssl._create_unverified_context())
+                    with socket.create_connection(("127.0.0.1", a_port), 4) as tcp:
+                        client.sock = client._context.wrap_socket(tcp, server_hostname="pages.edge.test")
+                        try:
+                            ready.wait()
+                            client.request("GET", "/asset.bin", headers={
+                                "Host": "pages.edge.test", "Authorization": basic,
+                                "Range": f"bytes={first}-{last}",
+                            })
+                            response = client.getresponse()
+                            return response.status, response.read()
+                        finally:
+                            client.close()
+
+                with ThreadPoolExecutor(max_workers=8) as workers:
+                    results = list(workers.map(routed_read, range(8)))
+                assert results == [(206, body[first:last + 1])] * 8
+                assert spans(a) == [(OFPD_HEADER + 4 * OFPD_BLOCK, OFPD_HEADER + last)], spans(a)
+                for log in logs[1:3]:
+                    wait_for(lambda: "OFC routed batch forwarded" in log.read_text())
+                assert not spans(b) and not spans(c)
+
+                # Revoke the cross-group neighbor, or disable the last link in the local graph.
+                applied = [log.read_text().count("OFC link graph applied") for log in logs]
+                if backbone:
+                    b.ofc_backbone = c.ofc_backbone = None
+                for node in (a, b, c, d):
+                    node.ofc_graph = ({"edges": [graph[0], graph[2]], "sources": []} if backbone
+                                      else graph[:2] + [dict(graph[2], three_hop=False)])
+                wait_for(lambda: all(log.read_text().count("OFC link graph applied") > count
+                                     for log, count in zip(logs, applied)))
+                assert request(a_port, untouched, untouched) == (206, body[untouched:untouched + 1])
+                assert spans(a)[-1] == (OFPD_HEADER + 14 * OFPD_BLOCK, OFPD_HEADER + untouched), spans(a)
+                scope = "Cross-group" if backbone else "Three-hop"
+                print(f"{scope} OFC received two cached blocks, sent one origin range and honored revocation")
+                return
+            if handover:
+                c, _, _ = start_node("fixture-c")
+                d, _, _ = start_node("fixture-d")
+                e, e_port, _ = start_node("fixture-e")
+                f, f_port, _ = start_node("fixture-f")
+                old_offset, new_offset = 0, 15 * OFPD_BLOCK
+                assert wait_for(lambda: request(e_port, old_offset, old_offset)
+                                == (206, body[old_offset:old_offset + 1]))
+                first, last = 4 * OFPD_BLOCK, 12 * OFPD_BLOCK - 1
+                assert request(e_port, first, last) == (206, body[first:last + 1])
+                assert wait_for(lambda: request(f_port, new_offset, new_offset)
+                                == (206, body[new_offset:new_offset + 1]))
+                a_peer, e_peer, f_peer = map(advertise, (a, e, f))
+                old_peers = [advertise(node) for node in (b, c, d, e)]
+                for node in (b, c, d, e):
+                    node.ofc_neighbors = [a_peer]
+                a.ofc_neighbors = old_peers
+                wait_for(lambda: all(reported_link(a, node) & reported_link(node, a)
+                                     for node in (b, c, d, e)), seconds=35)
+                [old_link] = reported_link(a, e) & reported_link(e, a)
+                a.ofc_graph = [dict(graph_edge(a, node, a_peer, peer),
+                                    rtt_micros=1_000 if node is e else 40_000)
+                               for node, peer in zip((b, c, d, e), old_peers)]
+                wait_for_graph(4, [logs[0]])
+                a.ofpd_block_data_before = path_offset
+                a.ofc_topology = {"neighbors": old_peers, "staging": f_peer}
+                f.ofc_topology = {"neighbors": [], "staging": a_peer}
+                [staged] = wait_for(lambda: reported_link(a, f, staging=True)
+                                    & reported_link(f, a, staging=True), seconds=30)
+                assert request(a_port, old_offset, old_offset) == (206, body[old_offset:old_offset + 1])
+                assert request(a_port, new_offset, new_offset)[0] >= 500
+                assert not reported_link(a, f) and not reported_link(f, a)
+
+                a.ofc_topology = {"neighbors": old_peers[:3] + [f_peer], "drain_link": old_link}
+                f.ofc_topology = {"neighbors": [a_peer, e_peer]}
+                e.ofc_topology = {"neighbors": [f_peer], "drain_link": old_link}
+                wait_for(lambda: staged in reported_link(a, f) & reported_link(f, a), seconds=30)
+                assert request(a_port, new_offset, new_offset) == (206, body[new_offset:new_offset + 1])
+                assert not any(link["connection_id"] == old_link
+                               for link in a.heartbeats[-1]["ofc_peer"]["links"])
+                a.ofc_topology = {"neighbors": [f_peer]}
+                graph = [graph_edge(a, f, a_peer, f_peer, adaptive=True, topology_graph=True),
+                         graph_edge(e, f, e_peer, f_peer, topology_graph=True)]
+                graph_logs = [logs[index] for index in (0, 4, 5)]
+                a.ofpd_block_data_before = 0
+                a.ofpd_reads.clear()
+                for node in (a, e, f):
+                    node.ofc_graph = [graph[0], dict(graph[1], topology_graph=False)]
+                    node.ofc_graph_revision = "two-hop.v1"
+                wait_for_graph(2, graph_logs)
+                first, last = 4 * OFPD_BLOCK, 8 * OFPD_BLOCK - 1
+                assert request(a_port, first, last) == (206, body[first:last + 1])
+                assert spans(a) == [(OFPD_HEADER + first, OFPD_HEADER + last)], spans(a)
+
+                applied = [log.read_text().count("OFC link graph applied") for log in graph_logs]
+                for node in (a, e, f):
+                    node.ofc_graph = graph
+                wait_for(lambda: all(log.read_text().count("OFC link graph applied") > count
+                                     for log, count in zip(graph_logs, applied)))
+                # Only E holds blocks 10 and 11, so a working route via F avoids fetching them.
+                a.ofpd_reads.clear()
+                first, last = 10 * OFPD_BLOCK, 14 * OFPD_BLOCK - 1
+                ready = threading.Barrier(8, timeout=4)
+
+                def read_after_handover(_):
+                    ready.wait()
+                    return request(a_port, first, last)
+
+                with ThreadPoolExecutor(max_workers=8) as workers:
+                    results = list(workers.map(read_after_handover, range(8)))
+                assert results == [(206, body[first:last + 1])] * 8
+                assert spans(a) == [(OFPD_HEADER + 12 * OFPD_BLOCK, OFPD_HEADER + last)], spans(a)
+                wait_for(lambda: "OFC routed batch forwarded" in logs[5].read_text())
+
+                # The old graph loses its lease even though E still has these blocks.
+                for node in (a, e, f):
+                    node.ofc_graph = [dict(edge, valid_until_unix=int(time.time()) - 1) for edge in graph]
+                time.sleep(0.6)  # Allow two fixture heartbeats.
+                first, last = 8 * OFPD_BLOCK, 10 * OFPD_BLOCK - 1
+                assert request(a_port, first, last) == (206, body[first:last + 1])
+                assert spans(a)[-1] == (OFPD_HEADER + first, OFPD_HEADER + last), spans(a)
+                print("OFC handover, mixed-version fallback, routed suffix refill and expiration passed")
+                return
+            if probe:
+                c, c_port, _ = start_node("fixture-c")
+                cold = 4 * OFPD_BLOCK
+                assert wait_for(lambda: request(b_port, 0, 0) == (206, body[:1]))
+                assert wait_for(lambda: request(c_port, cold, cold) == (206, body[cold:cold + 1]))
+                a_peer, b_peer, c_peer = advertise(a), advertise(b), advertise(c)
+                a.ofc_neighbors, b.ofc_neighbors = [b_peer], [a_peer]
+                a.ofc_probe = c_peer
+                [stable] = wait_for(lambda: reported_link(a, b) & reported_link(b, a), seconds=25)
+                wait_for(lambda: "OFC peer connection failed" in logs[0].read_text(), seconds=20)
+                assert not reported_link(a, c, probe=True)
+                c.ofc_probe = a_peer
+                wait_for(lambda: reported_link(a, c, probe=True) & reported_link(c, a, probe=True),
+                         seconds=35)
+                assert not reported_link(a, c) and not reported_link(c, a)
+                assert request(a_port, cold, cold) == (206, body[cold:cold + 1])
+                assert any(first <= OFPD_HEADER + cold <= last for first, last in spans(a)), spans(a)
+
+                def has_latest_probe(node):
+                    links = node.heartbeats[-1].get("ofc_peer", {}).get("links", [])
+                    return any(link.get("probe") for link in links)
+
+                a.ofc_probe = None
+                wait_for(lambda: not has_latest_probe(a) and not has_latest_probe(c), seconds=30)
+                a.ofpd_block_data_before = path_offset
+                assert request(a_port, 0, 0) == (206, body[:1])
+                assert reported_link(a, b) & reported_link(b, a) == {stable}
+                print("OFC probe authorization, cache isolation and revocation passed")
+                return
+            if owner_fill:
+                c, c_port, _ = start_node("fixture-c")
+                last = len(body) - 1
+                for port in (a_port, b_port, c_port):
+                    assert wait_for(lambda: request(port, last, last) == (206, body[-1:]))
+                a_neighbor = advertise(a)
+                a.ofc_neighbors = [advertise(b), advertise(c)]
+                b.ofc_neighbors = c.ofc_neighbors = [a_neighbor]
+                for node in (a, b, c):
+                    node.ofc_fill_owners = [a.node_id]
+                    node.ofpd_reads.clear()
+                wait_for(lambda: reported_link(a, b) & reported_link(b, a)
+                         and reported_link(a, c) & reported_link(c, a))
+                wait_for(lambda: all("OFC fill owner directory updated" in log.read_text() for log in logs))
+                a.benchmark_origin_delay = 0.01
+                end = 4 * OFPD_BLOCK
+                ready = threading.Barrier(8, timeout=4)
+
+                def request_cold(port):
+                    context = ssl._create_unverified_context()
+                    client = http.client.HTTPSConnection("127.0.0.1", port, timeout=4, context=context)
+                    with socket.create_connection(("127.0.0.1", port), 4) as tcp:
+                        client.sock = context.wrap_socket(tcp, server_hostname="pages.edge.test")
+                        try:
+                            ready.wait()
+                            client.request("GET", "/asset.bin", headers={
+                                "Host": "pages.edge.test", "Authorization": basic,
+                                "Range": f"bytes=0-{end - 1}",
+                            })
+                            response = client.getresponse()
+                            return response.status, response.read()
+                        finally:
+                            client.close()
+
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    results = list(pool.map(request_cold, [b_port, c_port] * 4))
+                assert results == [(206, body[:end])] * 8, [status for status, _ in results]
+                assert spans(a) == [(OFPD_HEADER, OFPD_HEADER + end - 1)], spans(a)
+                assert not spans(b) and not spans(c), (spans(b), spans(c))
+                print("OFC owner collapsed 8 cold requests on 2 nodes into one origin range", flush=True)
+
+                # Stall the owner after one block. The entry resumes at the next block.
+                a.benchmark_origin_delay = 0
+                after = end + 4 * OFPD_BLOCK
+                release_body = threading.Event()
+                a.ofpd_gate = (OFPD_HEADER + end, release_body)
+                try:
+                    assert request(b_port, end, after - 1) == (206, body[end:after])
+                finally:
+                    release_body.set()
+                    a.ofpd_gate = None
+                assert spans(b) == [(OFPD_HEADER + end + OFPD_BLOCK, OFPD_HEADER + after - 1)], spans(b)
+
+                # Different owner revisions cannot authorize an old owner to execute the fill.
+                a.ofc_fill_owners = [b.node_id]
+                wait_for(lambda: logs[0].read_text().count("OFC fill owner directory updated") == 2, seconds=20)
+                a.benchmark_origin_delay = 0
+                a.ofpd_reads.clear()
+                c.ofpd_reads.clear()
+                previous = after
+                after += 4 * OFPD_BLOCK
+                assert request(c_port, previous, after - 1) == (206, body[previous:after])
+                assert not spans(a), spans(a)
+                assert spans(c) == [(OFPD_HEADER + previous, OFPD_HEADER + after - 1)], spans(c)
+                print("OFC owner timeout and owner revision mismatch fall back to origin", flush=True)
+                return
+            if origin_join:
+                end = len(body) - 1
+                for port in (a_port, b_port):
+                    assert wait_for(lambda: request(port, end, end) == (206, body[-1:]))
+                a.ofc_neighbors, b.ofc_neighbors = [advertise(b)], [advertise(a)]
+                wait_for(lambda: reported_link(a, b) & reported_link(b, a))
+                a.benchmark_origin_delay = 0
+                a.ofpd_reads.clear()
+                b.ofpd_reads.clear()
+                started = threading.Event()
+                ready = threading.Event()
+
+                def hold_origin(first, _):
+                    if first == OFPD_HEADER:
+                        started.set()
+                        time.sleep(0.012)
+
+                a.observe_ofpd_read = hold_origin
+                first_range = {"Authorization": basic, "Range": f"bytes=0-{OFPD_BLOCK - 1}"}
+                with ThreadPoolExecutor(max_workers=2) as workers:
+                    def join_pending():
+                        # Complete the TLS handshake before A starts its cold read.
+                        connection = http.client.HTTPSConnection("127.0.0.1", b_port, timeout=4,
+                                                                context=ssl._create_unverified_context())
+                        with socket.create_connection(("127.0.0.1", b_port), 4) as client:
+                            connection.sock = connection._context.wrap_socket(client, server_hostname="pages.edge.test")
+                            try:
+                                ready.set()
+                                assert started.wait(4)
+                                connection.request("GET", "/asset.bin", headers=dict(first_range, Host="pages.edge.test"))
+                                response = connection.getresponse()
+                                return response.status, response.read()
+                            finally:
+                                connection.close()
+
+                    joining = workers.submit(join_pending)
+                    assert ready.wait(4)
+                    a_result = request(a_port, 0, OFPD_BLOCK - 1)
+                    assert a_result == joining.result() == (206, body[:OFPD_BLOCK])
+                assert spans(a) == [(OFPD_HEADER, OFPD_HEADER + 4 * OFPD_BLOCK - 1)], spans(a)
+                assert all(first >= OFPD_HEADER + OFPD_BLOCK for first, _ in spans(b)), spans(b)
+                assert "OFPD joined in-flight OFC origin block" in logs[0].read_text()
+
+                # The remaining uncached block is filled slowly enough that the joiner must bypass.
+                begin = 4 * OFPD_BLOCK
+                started.clear()
+                ready.clear()
+                first_range["Range"] = f"bytes={begin}-{begin + OFPD_BLOCK - 1}"
+
+                def hold_slow_origin(first, _):
+                    if first == OFPD_HEADER + begin:
+                        started.set()
+                        time.sleep(0.06)
+
+                a.observe_ofpd_read = hold_slow_origin
+                with ThreadPoolExecutor(max_workers=2) as workers:
+                    joining = workers.submit(join_pending)
+                    assert ready.wait(4)
+                    a_result = request(a_port, begin, begin + OFPD_BLOCK - 1)
+                    assert a_result == joining.result() == (206, body[begin:begin + OFPD_BLOCK])
+                assert [(first, last) for first, last in spans(b) if first >= OFPD_HEADER + begin] == [
+                    (OFPD_HEADER + begin, path_offset - OFPD_BLOCK - 1)
+                ], spans(b)
+                print("Regional OFC in-flight origin sharing passed")
+                return
+            if two_hop:
+                c, c_port, _ = start_node("fixture-c")
+                for node, port in ((a, a_port), (b, b_port), (c, c_port)):
+                    first = 15 * OFPD_BLOCK if node != c else 0
+                    last = first + (4 * OFPD_BLOCK if node == c else OFPD_BLOCK) - 1
+                    assert wait_for(lambda: request(port, first, last) == (206, body[first:last + 1]))
+                    node.ofpd_reads.clear()
+
+                a_peer, b_peer, c_peer = map(advertise, (a, b, c))
+                a.ofc_neighbors, b.ofc_neighbors, c.ofc_neighbors = [b_peer], [a_peer, c_peer], [b_peer]
+
+                graph = [graph_edge(a, b, a_peer, b_peer), graph_edge(b, c, b_peer, c_peer)]
+                for node in (a, b, c):
+                    node.ofc_graph = graph
+                    node.ofc_graph_revision = "two-hop.v1"
+                wait_for_graph(2)
+                # C has the first two requested blocks. A reads only the remaining suffix at the origin.
+                begin, last = OFPD_BLOCK * 2, OFPD_BLOCK * 6 - 1
+                assert request(a_port, begin, last) == (206, body[begin:last + 1])
+                assert spans(a) == [(OFPD_HEADER + OFPD_BLOCK * 4, OFPD_HEADER + last)], spans(a)
+                assert not spans(b), spans(b)
+                assert not spans(c), spans(c)
+                wait_for(lambda: "OFC routed batch forwarded" in logs[1].read_text())
+
+                # B's process pauses while its established connections remain known to A.
+                begin, last = OFPD_BLOCK * 6, OFPD_BLOCK * 10 - 1
+                b_edge.send_signal(signal.SIGSTOP)
+                try:
+                    assert request(a_port, begin, last) == (206, body[begin:last + 1])
+                    assert spans(a)[-1] == (OFPD_HEADER + begin, OFPD_HEADER + last), spans(a)
+                finally:
+                    b_edge.send_signal(signal.SIGCONT)
+
+                # Stale link leases stay unusable even while B and C have the requested version locally.
+                begin, last = OFPD_BLOCK * 10, OFPD_BLOCK * 14 - 1
+                assert request(c_port, begin, last) == (206, body[begin:last + 1])
+                for node in (a, b, c):
+                    node.ofc_graph = [dict(link, valid_until_unix=int(time.time()) - 1) for link in graph]
+                time.sleep(0.6)  # The fixture runs a 250 ms heartbeat.
+                assert request(a_port, begin, last) == (206, body[begin:last + 1])
+                assert spans(a)[-1] == (OFPD_HEADER + begin, OFPD_HEADER + last), spans(a)
+                print("Two-hop OFC partial hit, timeout fallback and expiration passed")
+                return
             if benchmark:
                 b.benchmark_origin_delay = 0.04
                 assert wait_for(lambda: request(a_port, 0, len(body) - 1) == (206, body), seconds=20)
@@ -849,6 +1335,10 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                     measure(workers, "direct origin", 0, 12)
                     a.ofc_neighbors, b.ofc_neighbors = [advertise(b)], [advertise(a)]
                     wait_for(lambda: all("OFC peer connected" in log.read_text() for log in logs))
+                    [connection_id] = wait_for(lambda: reported_link(a, b) & reported_link(b, a))
+                    a.ofc_graph = b.ofc_graph = [dict(a=a.node_id, b=b.node_id,
+                                                     connection_id=connection_id, rtt_micros=1000)]
+                    wait_for_graph(1)
                     measure(workers, "regional peer", 12, 24)
                     # A blackholed path leaves the local QUIC connection established.
                     a_edge.send_signal(signal.SIGSTOP)
@@ -858,26 +1348,31 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                         a_edge.send_signal(signal.SIGCONT)
                 return
             if diffusion:
-                b.ofpd_block_data_before = path_offset
                 a.ofc_neighbors, b.ofc_neighbors = [advertise(b)], [advertise(a)]
                 wait_for(lambda: all("OFC peer connected" in log.read_text() for log in logs))
                 wait_for(lambda: (root / "fixture-b" / "pages" / "ofpd-releases.json").is_file())
                 assert wait_for(lambda: request(a_port, 0, 0) == (206, body[:1]))
                 if large_archive:
-                    full = (0, len(package) - 1)
+                    ranges = [(0, (8 << 20) - 1), (8 << 20, len(package) - 1)]
                     for _ in range(3):
                         assert request(a_port, 0, 0) == (206, body[:1])
-                    assert request(a_port, 0, 8 * OFPD_BLOCK - 1) == (206, body[:8 * OFPD_BLOCK])
-                    assert full not in spans(a)
-                    begin = 8 * OFPD_BLOCK
-                    end = 9 * OFPD_BLOCK
+                    assert request(a_port, 0, 32 * OFPD_BLOCK - 1) == (206, body[:32 * OFPD_BLOCK])
+                    assert ranges[0] not in spans(a)
+                    begin = 32 * OFPD_BLOCK
+                    end = 33 * OFPD_BLOCK
                     assert request(a_port, begin, end - 1) == (206, body[begin:end])
-                    wait_for(lambda: full in spans(a))
-                wait_for(lambda: "OFPD archive replicated from OFC peer" in logs[1].read_text())
+                    wait_for(lambda: all(item in spans(a) for item in ranges))
+                else:
+                    wait_for(lambda: seed_attempts == [a.node_id])
+                    assert request(b_port, 0, 0) == (206, body[:1])
+                    wait_for(lambda: seed_attempts == [a.node_id, b.node_id])
+                    assert (0, len(package) - 1) not in spans(b), spans(b)
+                wait_for(lambda: "OFPD archive replicated from OFC peer" in logs[1].read_text(), seconds=20)
                 stop(a_edge)
+                baseline = spans(b)
                 untouched = len(body) - OFPD_BLOCK
                 assert request(b_port, untouched, len(body) - 1) == (206, body[untouched:])
-                assert not spans(b)
+                assert spans(b) == baseline, spans(b)
                 print("OFPD archive diffusion smoke passed")
                 return
             if archive_only:
@@ -1563,6 +2058,22 @@ if __name__ == "__main__":
         regional(binary, diffusion=True)
     elif "--regional-benchmark" in sys.argv[2:]:
         regional(binary, benchmark=True)
+    elif "--two-hop" in sys.argv[2:]:
+        regional(binary, two_hop=True)
+    elif "--three-hop" in sys.argv[2:]:
+        regional(binary, three_hop=True)
+    elif "--backbone" in sys.argv[2:]:
+        regional(binary, backbone=True)
+    elif "--http-sharing" in sys.argv[2:]:
+        regional(binary, http_sharing=True)
+    elif "--origin-join" in sys.argv[2:]:
+        regional(binary, origin_join=True)
+    elif "--owner-fill" in sys.argv[2:]:
+        regional(binary, owner_fill=True)
+    elif "--probe" in sys.argv[2:]:
+        regional(binary, probe=True)
+    elif "--handover" in sys.argv[2:]:
+        regional(binary, handover=True)
     elif "--regional" in sys.argv[2:]:
         regional(binary)
     else:

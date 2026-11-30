@@ -103,11 +103,10 @@ curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/unin
 在 Linux 上构建独立的 WASI HTTP 执行器。使用 [OpenFlare CLI](../guide/automation.md#5-生成边缘函数部署包) 生成 `deployment.zip`，用部署记录的 `package_sha256` 指定获准运行的 ZIP 摘要。
 
 ```bash
-cargo build --locked --release --manifest-path edge/Cargo.toml \
-  --features compute-executor --bin openflare-compute
+make build-compute
 
 run_dir="$(mktemp -d)"
-edge/target/release/openflare-compute \
+bin/openflare-compute \
   --package ./deployment.zip \
   --sha256 "$PACKAGE_SHA256" \
   --socket "$run_dir/function.sock"
@@ -121,12 +120,19 @@ curl --unix-socket "$run_dir/function.sock" http://localhost/hello
 
 执行器在实例化成功后创建 socket，进程正常退出时清理 socket。此命令用于本机验证部署包。
 
+如需复制到其他同架构 Linux 主机，在构建机运行 `make package-compute VERSION=0.1.0`。归档位于 `dist/openflare-compute_0.1.0_linux_<arch>.tar.gz`，包含执行器、版本文件与 `SHA256SUMS`。在目标机解压后校验并安装。
+
+```bash
+sha256sum -c SHA256SUMS
+sudo install -m 0755 openflare-compute /usr/local/bin/openflare-compute
+```
+
 ### 在同一执行进程准备多个版本
 
 使用 `--control-socket` 启动版本管理模式。`--socket` 接收调用，`--control-socket` 接收准备与回收指令。两个 socket 只供同一部署服务账户在本机访问。
 
 ```bash
-edge/target/release/openflare-compute \
+bin/openflare-compute \
   --control-socket "$run_dir/control.sock" \
   --socket "$run_dir/function.sock"
 ```
@@ -149,3 +155,5 @@ curl --unix-socket "$run_dir/function.sock" \
 指定计算节点上的 `openflare-edge run` 可以追加 `--compute-control-socket /绝对路径/control.sock`，与版本管理模式的执行器使用同一服务账户。主控登记准备意图后，Agent 领取任务并按授权下载部署包，执行器完成编译和实例化后由 Agent 上报就绪。Agent 定期查询已加载版本并续租，执行器重启后重新领取和加载。主控撤销分配后，Agent 回收相应版本。默认代理节点无需配置执行器。
 
 入口与执行器在同一节点时，另加 `--compute-invoke-socket /绝对路径/function.sock`，再将站点绑定到计算项目。两条路径分别对应执行器的 `--control-socket` 与 `--socket`。站点请求经 Pingora 校验后，使用本机调用 socket 访问处于现役且租约有效的部署。 [站点绑定与请求限制](../guide/automation.md#将站点绑定到计算项目)
+
+如需其他 Edge 调用此节点上的版本，在节点设置中填写 Compute 直连地址，再为 `openflare-compute` 配置 `--token-file`、`--direct-listen`、`--tls-cert` 和 `--tls-key`。令牌使用本机 Edge 的节点专属令牌，保存在仅运行账户可读的文件中。部署继续由 Edge Agent 管理。关闭 HTTPS 监听后，Edge 的下一次容量报告会撤下直连能力。 [直连参数](../guide/automation.md#接入可直连的计算节点)

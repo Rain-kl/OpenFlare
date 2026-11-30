@@ -25,7 +25,7 @@ use tokio::net::{TcpListener, UnixStream};
 use tokio::sync::{broadcast, RwLock, Semaphore};
 use tokio_rustls::TlsConnector;
 
-pub type RespBody = BoxBody<Bytes, hyper::Error>;
+pub type RespBody = BoxBody<Bytes, compute::BodyError>;
 
 #[derive(Debug, Default, Deserialize)]
 struct RouteOptions {
@@ -55,6 +55,7 @@ pub struct IngressState {
     config: RwLock<Arc<IngressConfig>>,
     compute_socket: Option<PathBuf>,
     compute_slots: Arc<Semaphore>,
+    compute_probes: Arc<Semaphore>,
     tls_verified: TlsConnector,
     tls_insecure: TlsConnector,
 }
@@ -92,7 +93,8 @@ impl IngressState {
         Ok(Self {
             config: RwLock::new(Arc::default()),
             compute_socket,
-            compute_slots: Arc::new(Semaphore::new(compute::MAX_BUFFERED_CALLS)),
+            compute_slots: Arc::new(Semaphore::new(compute::MAX_CALLS)),
+            compute_probes: Arc::new(Semaphore::new(compute::MAX_PROBES)),
             tls_verified: TlsConnector::from(Arc::new(verified_cfg)),
             tls_insecure: TlsConnector::from(Arc::new(insecure_cfg)),
         })
@@ -324,13 +326,18 @@ async fn forward_compute(
     else {
         return compute::reject(StatusCode::FORBIDDEN);
     };
-    if verifier.authorize(request.headers()).is_none() {
+    if verifier.authorize_request(&request).is_none() {
         return compute::reject(StatusCode::FORBIDDEN);
     }
-    let Ok(permit) = state.compute_slots.clone().try_acquire_owned() else {
+    let slots = if compute::is_probe(&request) {
+        &state.compute_probes
+    } else {
+        &state.compute_slots
+    };
+    let Ok(permit) = slots.clone().try_acquire_owned() else {
         return compute::reject(StatusCode::SERVICE_UNAVAILABLE);
     };
-    let mut request = match compute::read_request(request).await {
+    let mut request = match compute::prepare_request(request) {
         Ok(request) => request,
         Err(status) => return compute::reject(status),
     };
@@ -421,7 +428,7 @@ where
             return resp;
         }
         let (parts, body) = upstream_resp.into_parts();
-        return Response::from_parts(parts, body.boxed());
+        return Response::from_parts(parts, body.map_err(Into::into).boxed());
     }
 
     tokio::spawn(async move {
@@ -459,7 +466,7 @@ where
     match tokio::time::timeout(request_timeout, sender.send_request(upstream_req)).await {
         Ok(Ok(resp)) => {
             let (resp_parts, resp_body) = resp.into_parts();
-            Response::from_parts(resp_parts, resp_body.boxed())
+            Response::from_parts(resp_parts, resp_body.map_err(Into::into).boxed())
         }
         Ok(Err(err)) => {
             tracing::debug!(%err, "origin request failed");

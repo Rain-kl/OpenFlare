@@ -41,6 +41,7 @@
       "ipGroups": "IP 组",
       "securitySettings": "全局设置",
       "pages": "Pages",
+      "compute": "边缘计算",
       "accessLogs": "访问日志",
       "performance": "性能策略",
       "applyLogs": "应用日志"

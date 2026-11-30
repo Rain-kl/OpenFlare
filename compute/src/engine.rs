@@ -1,12 +1,14 @@
 use anyhow::{anyhow, Context, Result};
-use bytes::Bytes;
 use http::{Request, Response};
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::BodyExt;
+use hyper::body::Incoming;
+use openflare_compute_call::stream::Stream;
 use std::future::Future;
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
-use tokio::sync::oneshot;
+use tokio::{sync::oneshot, time::Instant};
+use tokio_util::task::AbortOnDropHandle;
 use wasmtime::component::{Component, Linker, ResourceTable};
 use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
 use wasmtime_wasi::cli::{WasiCli, WasiCliView};
@@ -27,32 +29,51 @@ const MAX_BODY_WRITE_BYTES: usize = 64 << 10;
 pub(crate) use openflare_compute_call::MAX_BODY_BYTES;
 pub(crate) const EXECUTION_TIMEOUT: Duration = Duration::from_secs(1);
 
-pub(crate) struct Function {
-    pre: ProxyPre<Invocation>,
+pub(crate) struct Runtime {
+    engine: Engine,
+    linker: Linker<Invocation>,
     _ticker: EpochTicker,
 }
 
-impl Function {
-    pub(crate) fn compile(wasm: &[u8]) -> Result<Self> {
+impl Runtime {
+    pub(crate) fn new() -> Result<Self> {
         let mut config = Config::new();
         config.consume_fuel(true).epoch_interruption(true);
         let engine = Engine::new(&config)?;
         let mut linker = Linker::new(&engine);
         wasmtime_wasi_http::p2::add_to_linker_async(&mut linker)?;
         add_cli_interfaces(&mut linker)?;
-        let component = Component::from_binary(&engine, wasm)
+        let ticker = EpochTicker::start(engine.clone())?;
+        Ok(Self {
+            engine,
+            linker,
+            _ticker: ticker,
+        })
+    }
+
+    pub(crate) fn compile(&self, wasm: &[u8]) -> Result<Function> {
+        let component = Component::from_binary(&self.engine, wasm)
             .map_err(|error| error.context("compile WASI component"))?;
-        let instance = linker
+        let instance = self
+            .linker
             .instantiate_pre(&component)
             .map_err(|error| error.context("resolve WASI HTTP imports"))?;
         let pre =
             ProxyPre::new(instance).map_err(|error| error.context("link WASI HTTP export"))?;
-        Ok(Self {
-            pre,
-            _ticker: EpochTicker::start(engine)?,
-        })
+        Ok(Function { pre })
     }
+}
 
+pub(crate) struct Function {
+    pre: ProxyPre<Invocation>,
+}
+
+pub(crate) struct StreamingResponse {
+    pub(crate) response: Response<wasmtime_wasi_http::p2::body::HyperOutgoingBody>,
+    pub(crate) guest: AbortOnDropHandle<Result<()>>,
+}
+
+impl Function {
     pub(crate) async fn verify_instance(&self) -> Result<()> {
         let mut store = self.store()?;
         tokio::time::timeout(EXECUTION_TIMEOUT, self.pre.instantiate_async(&mut store))
@@ -61,7 +82,12 @@ impl Function {
         Ok(())
     }
 
-    pub(crate) async fn invoke(&self, request: Request<Full<Bytes>>) -> Result<Response<Bytes>> {
+    pub(crate) async fn invoke(
+        &self,
+        request: Request<Incoming>,
+        deadline: Instant,
+        metrics: Option<(&crate::metrics::Metrics, u64)>,
+    ) -> Result<StreamingResponse> {
         let mut store = self.store()?;
         let (sender, receiver) = oneshot::channel();
         let scheme = if request
@@ -73,36 +99,52 @@ impl Function {
         } else {
             Scheme::Http
         };
+        let request = request.map(|body| {
+            Stream::new(body, MAX_BODY_BYTES, deadline, ()).map_err(|error| {
+                if error.is::<http_body_util::LengthLimitError>() {
+                    WasiHttpError::HttpRequestBodySize(Some(MAX_BODY_BYTES as u64))
+                } else if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|io| io.kind() == std::io::ErrorKind::TimedOut)
+                {
+                    WasiHttpError::ConnectionReadTimeout
+                } else {
+                    WasiHttpError::ConnectionTerminated
+                }
+            })
+        });
         let incoming = store
             .data_mut()
             .http()
             .new_incoming_request(scheme, request)?;
         let response = store.data_mut().http().new_response_outparam(sender)?;
-        let invoke = async {
-            let proxy = self.pre.instantiate_async(&mut store).await?;
-            proxy
-                .wasi_http_incoming_handler()
-                .call_handle(store, incoming, response)
-                .await?;
-            Ok::<(), anyhow::Error>(())
+        let pre = self.pre.clone();
+        let metrics = metrics.map(|(metrics, id)| metrics.start(id));
+        let guest = AbortOnDropHandle::new(tokio::spawn(async move {
+            let run = async {
+                let proxy = pre.instantiate_async(&mut store).await?;
+                proxy
+                    .wasi_http_incoming_handler()
+                    .call_handle(store, incoming, response)
+                    .await?;
+                Ok::<(), anyhow::Error>(())
+            };
+            let run = async { tokio::time::timeout_at(deadline, run).await? };
+            match metrics {
+                Some(mut execution) => execution.measure(run).await,
+                None => run.await,
+            }
+        }));
+        let response = match receiver.await {
+            Ok(response) => {
+                response.map_err(|code| anyhow!("function returned WASI HTTP error: {code:?}"))?
+            }
+            Err(_) => {
+                guest.await??;
+                anyhow::bail!("function returned without an HTTP response");
+            }
         };
-        let read = async {
-            let response = receiver
-                .await
-                .context("function returned without an HTTP response")?
-                .map_err(|code| anyhow!("function returned WASI HTTP error: {code:?}"))?;
-            let (parts, body) = response.into_parts();
-            let body = Limited::new(body, MAX_BODY_BYTES)
-                .collect()
-                .await
-                .map_err(|error| anyhow!("read function response body: {error}"))?
-                .to_bytes();
-            Ok(Response::from_parts(parts, body))
-        };
-        // Read the body concurrently with the guest so writes can make progress. Both futures
-        // are dropped on error or timeout, including the store and its host resources.
-        let (_, response) = tokio::try_join!(invoke, read)?;
-        Ok(response)
+        Ok(StreamingResponse { response, guest })
     }
 
     fn store(&self) -> Result<Store<Invocation>> {

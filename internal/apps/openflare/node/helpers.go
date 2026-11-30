@@ -267,6 +267,7 @@ func buildNodeView(node *model.OpenFlareNode) *View {
 		EdgeUpdateSupported:       node.HasCapability(model.EdgeUpdateCapability),
 		UpdateRequested:           node.UpdateRequested,
 		NodeType:                  node.NodeType,
+		ComputeDirectURL:          node.ComputeDirectURL,
 		QuarantinedAt:             node.QuarantinedAt,
 		QuarantineReason:          strings.TrimSpace(node.QuarantineReason),
 		IsQuarantined:             node.IsQuarantined(),

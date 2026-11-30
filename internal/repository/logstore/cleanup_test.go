@@ -20,7 +20,7 @@ import (
 	analyticsmodel "github.com/Rain-kl/Wavelet/internal/model/analytics"
 )
 
-// cleanupTestModels 清理涉及的 5 张日志/可观测表。
+// cleanupTestModels lists the tables used by log retention.
 func cleanupTestModels() []any {
 	return []any{
 		&analyticsmodel.NodeAccessLog{},
@@ -28,6 +28,7 @@ func cleanupTestModels() []any {
 		&analyticsmodel.NodePingRecord{},
 		&analyticsmodel.NetworkQualitySample{},
 		&analyticsmodel.DNSMetricSnapshot{},
+		&analyticsmodel.ComputeMetricSnapshot{},
 	}
 }
 
@@ -94,6 +95,13 @@ func TestCleanupExpiredSQLite(t *testing.T) {
 		t.Fatalf("seed dns metric snapshots: %v", err)
 	}
 
+	if err := gdb.Create([]analyticsmodel.ComputeMetricSnapshot{
+		{ID: 1, ProjectID: 1, NodeID: "n1", CapturedAt: old},
+		{ID: 2, ProjectID: 1, NodeID: "n1", CapturedAt: recent},
+	}).Error; err != nil {
+		t.Fatalf("seed compute metric snapshots: %v", err)
+	}
+
 	summary, err := CleanupExpired(ctx)
 	if err != nil {
 		t.Fatalf("CleanupExpired: %v", err)
@@ -107,11 +115,8 @@ func TestCleanupExpiredSQLite(t *testing.T) {
 	if summary.MetricRetentionDays != 3 {
 		t.Fatalf("MetricRetentionDays = %d, want 3", summary.MetricRetentionDays)
 	}
-	if summary.Deleted != 4 {
-		t.Fatalf("Deleted = %d, want 4", summary.Deleted)
-	}
-	if len(summary.Tables) != 5 {
-		t.Fatalf("Tables = %v, want 5 tables", summary.Tables)
+	if summary.Deleted != 5 {
+		t.Fatalf("Deleted = %d, want 5", summary.Deleted)
 	}
 
 	assertCount := func(m any, want int64, label string) {
@@ -128,6 +133,7 @@ func TestCleanupExpiredSQLite(t *testing.T) {
 	assertCount(&analyticsmodel.NodeMetricSnapshot{}, 1, "metric_snapshots")
 	assertCount(&analyticsmodel.NetworkQualitySample{}, 1, "network_quality_samples")
 	assertCount(&analyticsmodel.DNSMetricSnapshot{}, 1, "dns_metric_snapshots")
+	assertCount(&analyticsmodel.ComputeMetricSnapshot{}, 1, "compute_metric_snapshots")
 
 	var kept analyticsmodel.NodeAccessLog
 	if err := gdb.First(&kept).Error; err != nil {

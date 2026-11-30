@@ -1,8 +1,9 @@
 import type { XYPosition } from '@xyflow/react';
+import type { ComputeCapacity } from './compute/types';
 
 export type ReleaseChannel = 'stable' | 'preview';
 
-export type NodeType = 'edge_node';
+export type NodeType = 'edge_node' | 'compute_node';
 
 export type NodeStatus = 'online' | 'offline' | 'pending' | 'quarantined';
 
@@ -56,6 +57,9 @@ export interface NodeItem {
   created_at: string;
   updated_at: string;
   monitoring?: NodeMonitoring;
+  compute_direct_url?: string;
+  compute_capacity?: ComputeCapacity;
+  compute_capacity_at?: string;
 }
 
 export interface NodeMonitoring {
@@ -134,6 +138,7 @@ export interface NodeBootstrapToken {
 
 export interface NodeMutationPayload {
   node_type: NodeType;
+  compute_direct_url?: string;
   name: string;
   ip: string;
   ip_manual_override: boolean;
@@ -438,12 +443,13 @@ export interface ProxyRouteItem {
   site_auth_ttl_hours?: number;
   basic_auth_username: string;
   basic_auth_password: string;
-  upstream_type: 'direct' | 'tunnel' | 'pages';
+  upstream_type: 'direct' | 'tunnel' | 'pages' | 'compute';
   tunnel_id?: number | null;
   tunnel_target_addr?: string;
   tunnel_target_protocol?: string;
   tunnel_options_json?: string;
   pages_project_id?: number | null;
+  compute_project_id?: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -475,12 +481,13 @@ export interface ProxyRouteMutationPayload {
   site_auth_ttl_hours?: number;
   basic_auth_username?: string;
   basic_auth_password?: string;
-  upstream_type?: 'direct' | 'tunnel' | 'pages';
+  upstream_type?: 'direct' | 'tunnel' | 'pages' | 'compute';
   tunnel_id?: number | null;
   tunnel_target_addr?: string;
   tunnel_target_protocol?: string;
   tunnel_options_json?: string;
   pages_project_id?: number | null;
+  compute_project_id?: number | null;
 }
 
 export interface ApplyLogItem {

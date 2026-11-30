@@ -16,10 +16,6 @@ const (
 	UpstreamTypePages   = "pages"
 	UpstreamTypeCompute = "compute"
 
-	// ComputeCompatibilityOrigin lets older Edge builds apply the shared snapshot
-	// while directing a compute site to an unusable local TCP port.
-	ComputeCompatibilityOrigin = "http://127.0.0.1:0"
-
 	TunnelTargetProtocolHTTP  = "http"
 	TunnelTargetProtocolHTTPS = "https"
 	TunnelTargetProtocolTCP   = "tcp"

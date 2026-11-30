@@ -24,13 +24,14 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestComputeReleaseAPI(t *testing.T) {
 	router, conn, cleanup := setupAdminMiddlewareTest(t)
 	t.Cleanup(cleanup)
 	require.NoError(t, conn.AutoMigrate(&model.SystemConfig{}, &model.TaskExecution{}, &model.Upload{}, &model.UploadStat{},
-		&model.OpenFlareNode{}, &model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{}))
+		&model.OpenFlareNode{}, &model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{}, &model.Tunnel{}))
 	storage := objectstore.DefaultConfig()
 	storage.Local.Root = t.TempDir()
 	configJSON, err := json.Marshal(storage)
@@ -60,19 +61,29 @@ func TestComputeReleaseAPI(t *testing.T) {
 	admin.send(http.MethodPost, "/d/compute", "application/json", bytes.NewBufferString(`{"name":"function"}`), http.StatusOK).decode(&project)
 	require.NotZero(t, project.ID)
 	basePath := fmt.Sprintf("/d/compute/%d", project.ID)
+	var loadedProject model.ComputeProject
+	admin.send(http.MethodGet, basePath, "", nil, http.StatusOK).decode(&loadedProject)
+	require.Equal(t, project.ID, loadedProject.ID)
 
+	const component = "\x00asm\x0d\x00\x01\x00"
 	var archive bytes.Buffer
-	_, err = computepackage.Build(&archive, bytes.NewBufferString("\x00asm\x0d\x00\x01\x00"))
+	_, err = computepackage.Build(&archive, bytes.NewBufferString(component))
 	require.NoError(t, err)
 	admin.upload(basePath, executor.ID, []byte("invalid"), http.StatusBadRequest)
 	var first, second model.ComputeDeployment
-	admin.upload(basePath, executor.ID, archive.Bytes(), http.StatusOK).decode(&first)
+	admin.upload(basePath, executor.ID, []byte(component), http.StatusOK).decode(&first)
 	admin.upload(basePath, executor.ID, archive.Bytes(), http.StatusOK).decode(&second)
+	require.Equal(t, "upload", first.Source)
+	require.Equal(t, second.PackageSHA256, first.PackageSHA256)
 	var history []model.ComputeDeploymentView
 	admin.send(http.MethodGet, basePath+"/deployments", "", nil, http.StatusOK).decode(&history)
 	require.Len(t, history, 2)
 	require.Equal(t, second.ID, history[0].ID)
-	require.Nil(t, history[0].ReadyUntil)
+	require.Equal(t, first.SourceRef, history[1].SourceRef)
+	require.Nil(t, history[0].Preparation.ReadyUntil)
+	var loadedDeployment model.ComputeDeploymentView
+	admin.send(http.MethodGet, fmt.Sprintf("%s/deployments/%d", basePath, first.ID), "", nil, http.StatusOK).decode(&loadedDeployment)
+	require.Equal(t, first.PackageSHA256, loadedDeployment.PackageSHA256)
 	var stored model.Upload
 	require.NoError(t, conn.Where("type = ?", upload.ReservedComputeDeploymentType).First(&stored).Error)
 	_, err = upload.Remove(t.Context(), stored.ID)
@@ -129,11 +140,89 @@ func TestComputeReleaseAPI(t *testing.T) {
 	node.expectAssignments(executor)
 	node.send(http.MethodGet, firstPath+"/package?revision=4", "", nil, http.StatusNotFound)
 	t.Run("conditional placement", func(t *testing.T) {
-		testComputePlacement(t, admin, node, outsider, executor, other, archive.Bytes())
+		testComputePlacement(t, conn, admin, node, outsider, executor, other, archive.Bytes())
+	})
+	t.Run("private replicas", func(t *testing.T) {
+		testComputeReplicas(t, conn, admin, archive.Bytes())
 	})
 }
 
-func testComputePlacement(t *testing.T, admin, node, outsider computeTestClient, executor, other model.OpenFlareNode, archive []byte) {
+func testComputeReplicas(t *testing.T, conn *gorm.DB, admin computeTestClient, archive []byte) {
+	t.Helper()
+	admin.t = t
+	createExecutor := func(name, group string) (model.OpenFlareNode, computeTestClient) {
+		node := computeTestNode(t, name)
+		node.NodeType, node.NetworkGroup = model.OpenFlareComputeNodeType, group
+		require.NoError(t, conn.Create(&node).Error)
+		t.Cleanup(func() { agent.InvalidateNodeAccessTokenCache(node.NodeID) })
+		require.NoError(t, conn.Create(&model.Tunnel{TunnelID: name, Name: name, ComputeNodeID: &node.ID}).Error)
+		client := computeTestClient{t: t, router: admin.router, header: "X-Agent-Token", token: node.AccessToken}
+		client.post("/agent/compute/heartbeat", fmt.Sprintf(`{"version":"test","config_sync_version":%d,
+			"compute_capacity":{"architecture":"aarch64","runtime":%q,"affinity_cores":2,"effective_cpu_millis":1000,
+			"memory_limit_bytes":536870912,"memory_available_bytes":402653184,"invocation_slots":1,
+			"free_invocation_slots":1,"deployment_slots":2,"free_deployment_slots":2}}`, protocol.EdgeConfigSyncVersion, computepackage.RuntimeWASIHTTP), http.StatusOK)
+		return node, client
+	}
+	first, primary := createExecutor("private-a", "west")
+	second, spare := createExecutor("private-b", "west")
+	third, backup := createExecutor("private-c", "east")
+	newProject := func(name string) (model.ComputeProject, string) {
+		var project model.ComputeProject
+		admin.post("/d/compute", fmt.Sprintf(`{"name":%q}`, name), http.StatusOK).decode(&project)
+		return project, fmt.Sprintf("/d/compute/%d", project.ID)
+	}
+	project, path := newProject("replicated")
+	var release model.ComputeDeployment
+	admin.uploadWithSelection(path, "placement", `{"node_type":"compute_node","replicas":2}`, archive, http.StatusOK).decode(&release)
+	admin.release(path, "prepare", release.ID, 0, http.StatusOK).decode(&project)
+	var history []model.ComputeDeploymentView
+	admin.send(http.MethodGet, path+"/deployments", "", nil, http.StatusOK).decode(&history)
+	require.Len(t, history, 1)
+	require.Equal(t, first.ID, history[0].ExecutorNodeID)
+	require.Len(t, history[0].Replicas, 2)
+	require.Equal(t, third.ID, history[0].Replicas[1].ExecutorNodeID)
+	require.NotNil(t, history[0].Replicas[1].ReservedUntil)
+	endpoint := fmt.Sprintf("/agent/compute/projects/%d/deployments/%d", project.ID, release.ID)
+	spare.send(http.MethodGet, endpoint+"/package?revision=1", "", nil, http.StatusNotFound)
+	backup.send(http.MethodGet, endpoint+"/package?revision=1", "", nil, http.StatusOK)
+	primary.post(endpoint+"/claim", `{"revision":1,"previous_attempt":0}`, http.StatusOK)
+	primary.post(endpoint+"/claim", `{"revision":1,"previous_attempt":1}`, http.StatusOK)
+	primary.post(endpoint+"/readiness", `{"revision":1,"attempt":2,"sequence":9,"ready":true}`, http.StatusOK)
+	admin.release(path, "activate", release.ID, 1, http.StatusConflict)
+	backup.post(endpoint+"/claim", `{"revision":1,"previous_attempt":0}`, http.StatusOK)
+	backup.post(endpoint+"/readiness", `{"revision":1,"attempt":1,"sequence":1,"ready":true}`, http.StatusOK)
+	admin.release(path, "activate", release.ID, 1, http.StatusOK).decode(&project)
+
+	var next, competing model.ComputeDeployment
+	selection := fmt.Sprintf(`{"node_type":"compute_node","executor_node_ids":[%d,%d],"min_ready":1}`, second.ID, first.ID)
+	admin.uploadWithSelection(path, "placement", selection, archive, http.StatusOK).decode(&next)
+	admin.release(path, "prepare", next.ID, 2, http.StatusOK).decode(&project)
+	other, otherPath := newProject("competing")
+	admin.uploadWithSelection(otherPath, "placement", selection, archive, http.StatusOK).decode(&competing)
+	admin.release(otherPath, "prepare", competing.ID, 0, http.StatusConflict)
+	unchanged, err := repository.GetComputeProject(t.Context(), other.ID)
+	require.NoError(t, err)
+	require.Zero(t, unchanged.IntentRevision)
+	require.Nil(t, unchanged.PendingDeploymentID)
+	history = nil
+	admin.send(http.MethodGet, otherPath+"/deployments", "", nil, http.StatusOK).decode(&history)
+	require.Empty(t, history[0].Replicas)
+
+	require.NoError(t, conn.Model(&model.ComputePreparation{}).Where("deployment_id = ?", next.ID).
+		Update("reserved_until", time.Now().UTC().Add(-time.Second)).Error)
+	nextEndpoint := fmt.Sprintf("/agent/compute/projects/%d/deployments/%d", project.ID, next.ID)
+	primary.send(http.MethodGet, nextEndpoint+"/package?revision=3", "", nil, http.StatusNotFound)
+	admin.release(path, "prepare", next.ID, 3, http.StatusOK).decode(&project)
+	require.EqualValues(t, 4, project.IntentRevision)
+	primary.post(nextEndpoint+"/claim", `{"revision":3,"previous_attempt":0}`, http.StatusNotFound)
+	primary.post(nextEndpoint+"/claim", `{"revision":4,"previous_attempt":0}`, http.StatusOK)
+	primary.post(nextEndpoint+"/readiness", `{"revision":4,"attempt":1,"sequence":1,"ready":true}`, http.StatusOK)
+	admin.release(path, "activate", next.ID, 4, http.StatusOK).decode(&project)
+	require.Equal(t, next.ID, *project.ActiveDeploymentID)
+	require.EqualValues(t, 2, project.ReleaseSequence)
+}
+
+func testComputePlacement(t *testing.T, conn *gorm.DB, admin, node, outsider computeTestClient, executor, other model.OpenFlareNode, archive []byte) {
 	t.Helper()
 	admin.t, node.t, outsider.t = t, t, t
 	newProject := func(name string) (model.ComputeProject, string) {
@@ -149,16 +238,16 @@ func testComputePlacement(t *testing.T, admin, node, outsider computeTestClient,
 	require.NotNil(t, deployment.Placement)
 	admin.release(path, "prepare", deployment.ID, 0, http.StatusConflict)
 
-	report := func(client computeTestClient, cpu int) {
+	report := func(client computeTestClient, cpu int, direct bool) {
 		body := fmt.Sprintf(`{"ip":"192.0.2.12","version":"test","engine":"pingora","contract_version":%d,"config_sync_version":%d,
-			"compute_executor_supported":true,"compute_capacity":{"architecture":"aarch64","runtime":%q,"affinity_cores":4,
+			"compute_executor_supported":true,"compute_capacity":{"architecture":"aarch64","runtime":%q,"direct_ingress":%t,"affinity_cores":4,
 			"effective_cpu_millis":%d,"memory_limit_bytes":536870912,"memory_available_bytes":402653184,
 			"invocation_slots":1,"free_invocation_slots":1,"deployment_slots":2,"free_deployment_slots":2}}`,
-			edgeconfig.ContractVersion, protocol.EdgeConfigSyncVersion, computepackage.RuntimeWASIHTTP, cpu)
+			edgeconfig.ContractVersion, protocol.EdgeConfigSyncVersion, computepackage.RuntimeWASIHTTP, direct, cpu)
 		client.post("/agent/nodes/heartbeat", body, http.StatusOK)
 	}
-	report(node, 1000)
-	report(outsider, 500)
+	report(node, 1000, false)
+	report(outsider, 500, false)
 	admin.release(path, "prepare", deployment.ID, 0, http.StatusOK).decode(&project)
 	node.expectAssignments(executor, deployment.ID)
 	outsider.expectAssignments(other)
@@ -179,6 +268,24 @@ func testComputePlacement(t *testing.T, admin, node, outsider computeTestClient,
 	admin.release(path, "revoke", 0, project.IntentRevision, http.StatusOK)
 	admin.release(thirdPath, "prepare", third.ID, 0, http.StatusOK)
 	node.expectAssignments(executor, next.ID, third.ID)
+	admin.release(nextPath, "revoke", 0, 1, http.StatusOK)
+	multi, multiPath := newProject("two-edge-executors")
+	var replicated model.ComputeDeployment
+	placement := fmt.Sprintf(`{"node_type":"edge_node","executor_node_ids":[%d,%d]}`, executor.ID, other.ID)
+	admin.uploadWithSelection(multiPath, "placement", placement, archive, http.StatusOK).decode(&replicated)
+	admin.release(multiPath, "prepare", replicated.ID, 0, http.StatusConflict)
+	for _, endpoint := range []struct {
+		node   model.OpenFlareNode
+		client computeTestClient
+	}{{executor, node}, {other, outsider}} {
+		url := fmt.Sprintf("https://%s.example.test", endpoint.node.NodeID)
+		require.NoError(t, conn.Model(&endpoint.node).Update("compute_direct_url", url).Error)
+		report(endpoint.client, 1000, true)
+	}
+	admin.release(multiPath, "prepare", replicated.ID, multi.IntentRevision, http.StatusOK)
+	var placed model.ComputeDeploymentView
+	admin.send(http.MethodGet, fmt.Sprintf("%s/deployments/%d", multiPath, replicated.ID), "", nil, http.StatusOK).decode(&placed)
+	require.Len(t, placed.Replicas, 2)
 }
 
 func computeTestNode(t *testing.T, name string) model.OpenFlareNode {

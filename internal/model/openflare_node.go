@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// OpenFlareComputeNodeType identifies an outbound-only function executor.
+// OpenFlareComputeNodeType identifies a standalone application executor.
 const OpenFlareComputeNodeType = "compute_node"
 
 // EdgeUpdateCapability identifies nodes that support managed binary updates.
@@ -59,8 +59,11 @@ type OpenFlareNode struct {
 	QuarantineReason          string     `json:"quarantine_reason" gorm:"size:255;not null;default:''"`
 	OFCPeerPort               uint16     `json:"-" gorm:"column:ofc_peer_port;not null;default:0"`
 	OFCPeerCertificate        string     `json:"-" gorm:"column:ofc_peer_certificate;size:1024;not null;default:''"`
+	OFCPeerLinksJSON          string     `json:"-" gorm:"column:ofc_peer_links_json;type:text;not null;default:''"`
+	OFCPeerLinksAt            *time.Time `json:"-" gorm:"column:ofc_peer_links_at"`
 	ComputeCapacityJSON       string     `json:"-" gorm:"type:text;not null;default:''"`
 	ComputeCapacityAt         *time.Time `json:"-"`
+	ComputeDirectURL          string     `json:"compute_direct_url,omitempty" gorm:"size:512;not null;default:''"`
 }
 
 // TableName returns the GORM table name.

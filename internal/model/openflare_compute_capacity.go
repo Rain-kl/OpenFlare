@@ -25,6 +25,7 @@ const (
 
 // ComputeCapacity is a point-in-time sample of the managed executor's limits and headroom.
 type ComputeCapacity struct {
+	DirectIngress        bool              `json:"direct_ingress,omitempty"`
 	Architecture         string            `json:"architecture"`
 	Runtime              string            `json:"runtime"`
 	AffinityCores        uint32            `json:"affinity_cores"`
@@ -54,7 +55,7 @@ type ComputeBenchmark struct {
 	MeasuredAtUnix      int64   `json:"measured_at_unix"`
 }
 
-// ComputePlacement constrains the single executor selected when preparing a deployment.
+// ComputePlacement constrains the executors selected when preparing a deployment.
 type ComputePlacement struct {
 	NodeType                string  `json:"node_type" binding:"required,oneof=edge_node compute_node"`
 	NetworkGroup            string  `json:"network_group,omitempty" binding:"max=64"`
@@ -64,6 +65,28 @@ type ComputePlacement struct {
 	MinTemporaryFreeBytes   uint64  `json:"min_temporary_free_bytes,omitempty"`
 	MinTemporaryFreeInodes  uint64  `json:"min_temporary_free_inodes,omitempty"`
 	MinCoreMarkScore        float64 `json:"min_coremark_score,omitempty" binding:"gte=0,lte=1000000000"`
+	Replicas                uint8   `json:"replicas,omitempty" binding:"omitempty,min=1,max=4"`
+	MinReady                uint8   `json:"min_ready,omitempty" binding:"omitempty,min=1,max=4"`
+	ExecutorNodeIDs         []uint  `json:"executor_node_ids,omitempty" binding:"max=4,unique,dive,gt=0"`
+}
+
+// ReplicaCount defaults legacy placements to a single executor.
+func (placement *ComputePlacement) ReplicaCount() int {
+	if placement == nil {
+		return 1
+	}
+	if len(placement.ExecutorNodeIDs) > 0 {
+		return len(placement.ExecutorNodeIDs)
+	}
+	return max(1, int(placement.Replicas))
+}
+
+// RequiredReady returns the activation threshold, defaulting to all selected replicas.
+func (placement *ComputePlacement) RequiredReady() int {
+	if placement != nil && placement.MinReady != 0 {
+		return int(placement.MinReady)
+	}
+	return placement.ReplicaCount()
 }
 
 // Matches checks placement conditions against a current sample for the package runtime.

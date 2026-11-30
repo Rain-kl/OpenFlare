@@ -41,6 +41,7 @@
       "ipGroups": "IP-группы",
       "securitySettings": "Глобальные настройки",
       "pages": "Страницы",
+      "compute": "Вычисления",
       "accessLogs": "Журнал запросов",
       "performance": "Политики производительности",
       "applyLogs": "Журнал применения"

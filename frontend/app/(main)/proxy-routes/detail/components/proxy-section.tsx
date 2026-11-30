@@ -43,7 +43,7 @@ import { useRouteSectionSave } from '../hooks/use-route-section-save';
 import { SectionShell } from './section-shell';
 
 type ReverseProxyValues = {
-  upstream_type: 'direct' | 'tunnel' | 'pages';
+  upstream_type: ProxyRouteItem['upstream_type'];
   origin_urls_text: string;
   origin_host: string;
   tunnel_id?: string;
@@ -81,7 +81,7 @@ export function ProxySection({
   const t = useTranslations('proxyRoutes');
   const reverseProxySchema = z
     .object({
-      upstream_type: z.enum(['direct', 'tunnel', 'pages']),
+      upstream_type: z.enum(['direct', 'tunnel', 'pages', 'compute']),
       origin_urls_text: z.string().trim(),
       origin_host: z.string(),
       tunnel_id: z.string().optional(),
@@ -125,7 +125,7 @@ export function ProxySection({
             message: t('validation.enterTunnelTarget'),
           });
         }
-      } else if (!value.pages_project_id) {
+      } else if (value.upstream_type === 'pages' && !value.pages_project_id) {
         context.addIssue({
           code: z.ZodIssueCode.custom,
           path: ['pages_project_id'],
@@ -251,7 +251,7 @@ export function ProxySection({
               originUrl = `${values.tunnel_target_protocol}://${values.tunnel_target_addr}`;
               originScheme = values.tunnel_target_protocol as 'http' | 'https';
               originAddress = values.tunnel_target_addr || '';
-            } else {
+            } else if (values.upstream_type === 'pages') {
               originUrl = 'http://127.0.0.1';
               originScheme = 'http';
               originAddress = '127.0.0.1';
@@ -299,6 +299,10 @@ export function ProxySection({
                   values.upstream_type === 'pages' && values.pages_project_id
                     ? Number(values.pages_project_id)
                     : null,
+                compute_project_id:
+                  values.upstream_type === 'compute'
+                    ? route.compute_project_id
+                    : null,
                 enable_http2: values.enable_http2,
               },
               t('proxySaved'),
@@ -317,6 +321,9 @@ export function ProxySection({
                       ['direct', t('upstreamDirect')],
                       ['tunnel', t('upstreamTunnel')],
                       ['pages', t('upstreamPages')],
+                      ...(route.upstream_type === 'compute'
+                        ? [['compute', t('upstreamCompute')] as const]
+                        : []),
                     ] as const
                   ).map(([value, label]) => (
                     <label

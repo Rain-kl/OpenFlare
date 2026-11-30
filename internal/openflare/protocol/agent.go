@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/model/analytics"
 )
 
 // APIResponse is a generic API response wrapper.
@@ -240,38 +241,57 @@ const (
 // schema_version 2: host_metrics + edge_health + access_logs facts only (no business pre-aggregation).
 // Agents are destroy/rebuild upgraded; no wire-level compatibility aliases.
 type NodePayload struct {
-	SchemaVersion            int                           `json:"schema_version,omitempty"`
-	NodeID                   string                        `json:"node_id"`
-	Name                     string                        `json:"name"`
-	IP                       string                        `json:"ip"`
-	Version                  string                        `json:"version"`
-	ExtVersion               string                        `json:"ext_version"`
-	CurrentVersion           string                        `json:"current_version"`
-	LatestConfigVersion      string                        `json:"latest_config_version,omitempty"`
-	LastError                string                        `json:"last_error"`
-	OpenrestyStatus          string                        `json:"openresty_status"`
-	OpenrestyMessage         string                        `json:"openresty_message"`
-	Profile                  *NodeSystemProfile            `json:"profile,omitempty"`
-	HostMetrics              *NodeMetricSnapshot           `json:"host_metrics,omitempty"`
-	EdgeHealth               *NodeEdgeHealth               `json:"edge_health,omitempty"`
-	AccessLogs               []NodeAccessLog               `json:"access_logs,omitempty"`
-	Buffered                 []BufferedObservabilityRecord `json:"buffered,omitempty"`
-	HealthEvents             []NodeHealthEvent             `json:"health_events"`
-	Engine                   string                        `json:"engine,omitempty"`
-	ContractVersion          int                           `json:"contract_version,omitempty"`
-	ConfigSyncVersion        int                           `json:"config_sync_version"`
-	EdgeUpdateSupported      bool                          `json:"edge_update_supported,omitempty"`
-	ComputeExecutorSupported bool                          `json:"compute_executor_supported,omitempty"`
-	ComputeCapacity          *model.ComputeCapacity        `json:"compute_capacity,omitempty"`
-	ComputeRoutingSupported  bool                          `json:"compute_routing_supported,omitempty"`
-	EdgeUpdateReady          bool                          `json:"edge_update_ready,omitempty"`
-	OFCPeer                  *OFCPeerAdvertisement         `json:"ofc_peer,omitempty"`
+	SchemaVersion            int                                `json:"schema_version,omitempty"`
+	NodeID                   string                             `json:"node_id"`
+	Name                     string                             `json:"name"`
+	IP                       string                             `json:"ip"`
+	Version                  string                             `json:"version"`
+	ExtVersion               string                             `json:"ext_version"`
+	CurrentVersion           string                             `json:"current_version"`
+	LatestConfigVersion      string                             `json:"latest_config_version,omitempty"`
+	LastError                string                             `json:"last_error"`
+	OpenrestyStatus          string                             `json:"openresty_status"`
+	OpenrestyMessage         string                             `json:"openresty_message"`
+	Profile                  *NodeSystemProfile                 `json:"profile,omitempty"`
+	HostMetrics              *NodeMetricSnapshot                `json:"host_metrics,omitempty"`
+	EdgeHealth               *NodeEdgeHealth                    `json:"edge_health,omitempty"`
+	AccessLogs               []NodeAccessLog                    `json:"access_logs,omitempty"`
+	Buffered                 []BufferedObservabilityRecord      `json:"buffered,omitempty"`
+	HealthEvents             []NodeHealthEvent                  `json:"health_events"`
+	Engine                   string                             `json:"engine,omitempty"`
+	ContractVersion          int                                `json:"contract_version,omitempty"`
+	ConfigSyncVersion        int                                `json:"config_sync_version"`
+	EdgeUpdateSupported      bool                               `json:"edge_update_supported,omitempty"`
+	ComputeExecutorSupported bool                               `json:"compute_executor_supported,omitempty"`
+	ComputeCapacity          *model.ComputeCapacity             `json:"compute_capacity,omitempty"`
+	ComputeMetrics           []analytics.ComputeExecutionSample `json:"compute_metrics,omitempty"`
+	ComputeRoutingSupported  bool                               `json:"compute_routing_supported,omitempty"`
+	EdgeUpdateReady          bool                               `json:"edge_update_ready,omitempty"`
+	OFCPeer                  *OFCPeerAdvertisement              `json:"ofc_peer,omitempty"`
 }
 
 // OFCPeerAdvertisement describes the node's local QUIC endpoint and public identity.
 type OFCPeerAdvertisement struct {
-	Port        uint16 `json:"port"`
-	Certificate string `json:"certificate"`
+	Port                   uint16               `json:"port"`
+	Certificate            string               `json:"certificate"`
+	ProbeSupported         bool                 `json:"probe_supported,omitempty"`
+	TopologySupported      bool                 `json:"topology_supported,omitempty"`
+	TopologyGraphSupported bool                 `json:"topology_graph_supported,omitempty"`
+	ThreeHopSupported      bool                 `json:"three_hop_supported,omitempty"`
+	BackboneSupported      bool                 `json:"backbone_supported,omitempty"`
+	Links                  []OFCLinkObservation `json:"links,omitempty"`
+}
+
+// OFCLinkObservation reports an established QUIC connection and its path counters.
+type OFCLinkObservation struct {
+	NodeID       string `json:"node_id"`
+	ConnectionID string `json:"connection_id"`
+	RTTMicros    uint64 `json:"rtt_micros"`
+	SentPackets  uint64 `json:"sent_packets"`
+	LostPackets  uint64 `json:"lost_packets"`
+	Probe        bool   `json:"probe,omitempty"`
+	Staging      bool   `json:"staging,omitempty"`
+	Backbone     bool   `json:"backbone,omitempty"`
 }
 
 // OFCNeighbor identifies a node authorized for direct OFC reads.
@@ -279,6 +299,35 @@ type OFCNeighbor struct {
 	NodeID      string `json:"node_id"`
 	Address     string `json:"address"`
 	Certificate string `json:"certificate"`
+}
+
+// OFCTopologyDirectory carries the data neighbors and an optional handover.
+type OFCTopologyDirectory struct {
+	Neighbors []OFCNeighbor `json:"neighbors"`
+	Staging   *OFCNeighbor  `json:"staging,omitempty"`
+	DrainLink string        `json:"drain_link,omitempty"`
+}
+
+// OFCGraphEdge connects two authorized nodes that reported the same live QUIC session.
+type OFCGraphEdge struct {
+	A              string `json:"a"`
+	B              string `json:"b"`
+	ConnectionID   string `json:"connection_id"`
+	RTTMicros      uint64 `json:"rtt_micros"`
+	ValidUntilUnix int64  `json:"valid_until_unix"`
+	ACertificate   string `json:"a_certificate_sha256,omitempty"`
+	BCertificate   string `json:"b_certificate_sha256,omitempty"`
+	Adaptive       bool   `json:"adaptive,omitempty"`
+	TopologyGraph  bool   `json:"topology_graph,omitempty"`
+	ThreeHop       bool   `json:"three_hop,omitempty"`
+	Backbone       bool   `json:"backbone,omitempty"`
+	BackboneRoute  bool   `json:"backbone_route,omitempty"`
+}
+
+// OFCBackboneGraph carries authenticated link observations and possible cache sources.
+type OFCBackboneGraph struct {
+	Edges   []OFCGraphEdge `json:"edges"`
+	Sources []string       `json:"sources"`
 }
 
 // NodeEdgeHealth is an instantaneous OpenResty health snapshot (L2).

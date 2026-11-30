@@ -55,6 +55,28 @@ func isOFPDHash(value string) bool {
 	return err == nil
 }
 
+// ActiveOFPDDescriptor validates that an immutable artifact is the current Pages release.
+func ActiveOFPDDescriptor(ctx context.Context, projectID, deploymentID uint) (*protocol.PagesOFPDDescriptor, error) {
+	project, err := repository.GetPagesProjectByID(ctx, projectID)
+	if errors.Is(err, gorm.ErrRecordNotFound) ||
+		(err == nil && (!project.Enabled || project.OFPDDeploymentID == nil || *project.OFPDDeploymentID != deploymentID)) {
+		return nil, ErrOFPDUnavailable
+	}
+	if err != nil {
+		return nil, err
+	}
+	deployment, err := repository.GetPagesDeploymentByID(ctx, deploymentID)
+	if errors.Is(err, gorm.ErrRecordNotFound) ||
+		(err == nil && (deployment.ProjectID != projectID || deployment.OFPDUploadID == 0)) {
+		return nil, ErrOFPDUnavailable
+	}
+	if err != nil {
+		return nil, err
+	}
+	_, descriptor, err := openOFPDMetadata(ctx, deployment.OFPDUploadID)
+	return descriptor, err
+}
+
 // OpenPinnedOFPD reads one interval from an active or recently retired deployment.
 func OpenPinnedOFPD(ctx context.Context, projectID, deploymentID uint, validator, span string) (PinnedPackage, error) {
 	project, err := repository.GetPagesProjectByID(ctx, projectID)

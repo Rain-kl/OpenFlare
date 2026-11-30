@@ -41,6 +41,7 @@ func newLogDBSwitchDB(t *testing.T) *gorm.DB {
 		&analyticsmodel.NodePingRecord{},
 		&analyticsmodel.NetworkQualitySample{},
 		&analyticsmodel.DNSMetricSnapshot{},
+		&analyticsmodel.ComputeMetricSnapshot{},
 		&analyticsmodel.UserAccessLog{},
 	))
 	return gdb
