@@ -7,7 +7,7 @@ use std::io::{Cursor, Read};
 use std::path::Path;
 use zip::{CompressionMethod, ZipArchive};
 
-const MAX_PACKAGE_BYTES: u64 = 8 << 20;
+pub(crate) const MAX_PACKAGE_BYTES: usize = 8 << 20;
 const MAX_COMPONENT_BYTES: u64 = 8 << 20;
 const MAX_MANIFEST_BYTES: u64 = 16 << 10;
 const COMPONENT_HEADER: &[u8] = b"\0asm\x0d\0\x01\0";
@@ -36,7 +36,14 @@ pub(crate) fn load(path: &Path, expected: &[u8; 32]) -> Result<Vec<u8>> {
         file.metadata()?.is_file(),
         "expected a regular deployment package"
     );
-    let data = read_bounded(file, MAX_PACKAGE_BYTES)?;
+    decode(read_bounded(file, MAX_PACKAGE_BYTES as u64)?, expected)
+}
+
+pub(crate) fn decode(data: Vec<u8>, expected: &[u8; 32]) -> Result<Vec<u8>> {
+    ensure!(
+        data.len() <= MAX_PACKAGE_BYTES,
+        "deployment ZIP exceeds 8 MiB"
+    );
     let actual: [u8; 32] = Sha256::digest(&data).into();
     ensure!(&actual == expected, "deployment package SHA-256 mismatch");
 

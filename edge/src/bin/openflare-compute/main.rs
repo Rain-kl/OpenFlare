@@ -1,4 +1,5 @@
 mod engine;
+mod managed;
 mod package;
 
 use anyhow::{bail, ensure, Context, Result};
@@ -8,8 +9,10 @@ use engine::{Function, EXECUTION_TIMEOUT, MAX_BODY_BYTES};
 use http::{header, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::{body::Incoming, server::conn::http1, service::service_fn};
+use managed::Managed;
 use std::convert::Infallible;
 use std::fs;
+use std::future::Future;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,29 +24,36 @@ use wasmtime_wasi_http::io::TokioIo;
 
 const MAX_CONNECTIONS: usize = 32;
 const MAX_HEADER_BYTES: usize = 16 << 10;
+const PREPARATION_TIMEOUT: Duration = Duration::from_secs(45);
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(10);
 const INPUT_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Parser)]
-#[command(about = "Serve one verified WASI HTTP component on a private Unix socket")]
+#[command(about = "Serve verified WASI HTTP components on private Unix sockets")]
 struct Options {
     /// Deployment package created by openflare compute pack.
-    #[arg(long)]
-    package: PathBuf,
+    #[arg(
+        long,
+        required_unless_present = "control_socket",
+        conflicts_with = "control_socket"
+    )]
+    package: Option<PathBuf>,
     /// SHA-256 of the exact authorized package bytes.
-    #[arg(long, value_parser = parse_digest)]
-    sha256: [u8; 32],
+    #[arg(long, value_parser = parse_digest, requires = "package", required_unless_present = "control_socket")]
+    sha256: Option<[u8; 32]>,
     /// Absolute socket path under an existing private directory.
     #[arg(long)]
     socket: PathBuf,
     #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u8).range(1..=16))]
     concurrency: u8,
+    /// Separate authorized control socket for a managed set of deployments.
+    #[arg(long)]
+    control_socket: Option<PathBuf>,
+    #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u8).range(2..=16))]
+    max_deployments: u8,
 }
 
-struct Server {
-    function: Function,
-    slots: Semaphore,
-}
+type Reply = Response<Full<Bytes>>;
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> Result<()> {
@@ -51,27 +61,75 @@ async fn main() -> Result<()> {
         .with_writer(std::io::stderr)
         .init();
     let options = Options::parse();
-    let wasm = package::load(&options.package, &options.sha256)?;
-    let function = Function::compile(&wasm)?;
-    function.verify_instance().await?;
-    let server = Arc::new(Server {
-        function,
-        slots: Semaphore::new(usize::from(options.concurrency)),
-    });
     let mut terminate = signal(SignalKind::terminate())?;
-    let (listener, _socket) = bind_socket(&options.socket)?;
+    tokio::select! {
+        result = run(options) => result,
+        _ = terminate.recv() => Ok(()),
+        result = tokio::signal::ctrl_c() => result.context("wait for interrupt"),
+    }
+}
+
+async fn run(options: Options) -> Result<()> {
+    let concurrency = usize::from(options.concurrency);
+    match options.control_socket {
+        Some(control_path) => {
+            let (control, _control_socket) = bind_socket(&control_path)?;
+            let (listener, _socket) = bind_socket(&options.socket)?;
+            let state = Arc::new(Managed::new(
+                concurrency,
+                usize::from(options.max_deployments),
+            ));
+            let control_state = state.clone();
+            tracing::info!(socket = %options.socket.display(), "compute executor listening");
+            tokio::try_join!(
+                serve(control, PREPARATION_TIMEOUT, move |request| {
+                    let state = control_state.clone();
+                    async move { state.control(request).await }
+                }),
+                serve(listener, CONNECTION_TIMEOUT, move |request| {
+                    let state = state.clone();
+                    async move { state.dispatch(request).await }
+                })
+            )?;
+            Ok(())
+        }
+        None => {
+            let package = options.package.context("deployment package is required")?;
+            let sha256 = options.sha256.context("deployment SHA-256 is required")?;
+            let function = tokio::task::spawn_blocking(move || {
+                Function::compile(&package::load(&package, &sha256)?)
+            })
+            .await??;
+            function.verify_instance().await?;
+            let (listener, _socket) = bind_socket(&options.socket)?;
+            let function = Arc::new(function);
+            let slots = Arc::new(Semaphore::new(concurrency));
+            tracing::info!(socket = %options.socket.display(), "WASI HTTP component loaded");
+            serve(listener, CONNECTION_TIMEOUT, move |request| {
+                let function = function.clone();
+                let slots = slots.clone();
+                async move { invoke(request, &function, &slots).await }
+            })
+            .await
+        }
+    }
+}
+
+async fn serve<F, R>(listener: UnixListener, timeout: Duration, handle: F) -> Result<()>
+where
+    F: Fn(Request<Incoming>) -> R + Send + Clone + 'static,
+    R: Future<Output = Reply> + Send + 'static,
+{
     let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
-    tracing::info!(socket = %options.socket.display(), "WASI HTTP component loaded");
     loop {
-        let (client, _) = tokio::select! {
-            result = listener.accept() => result.context("accept compute connection")?,
-            _ = terminate.recv() => return Ok(()),
-            result = tokio::signal::ctrl_c() => return result.context("wait for interrupt"),
-        };
+        let (client, _) = listener
+            .accept()
+            .await
+            .context("accept compute connection")?;
         let Ok(permit) = connections.clone().try_acquire_owned() else {
             continue;
         };
-        let server = server.clone();
+        let handle = handle.clone();
         tokio::spawn(async move {
             let _permit = permit;
             let conn = http1::Builder::new()
@@ -81,61 +139,59 @@ async fn main() -> Result<()> {
                 .serve_connection(
                     TokioIo::new(client),
                     service_fn(move |request| {
-                        let server = server.clone();
-                        async move { Ok::<_, Infallible>(server.serve(request).await) }
+                        let result = handle(request);
+                        async move { Ok::<_, Infallible>(result.await) }
                     }),
                 );
-            if let Ok(Err(error)) = tokio::time::timeout(CONNECTION_TIMEOUT, conn).await {
+            if let Ok(Err(error)) = tokio::time::timeout(timeout, conn).await {
                 tracing::debug!(%error, "compute connection closed");
             }
         });
     }
 }
 
-impl Server {
-    async fn serve(&self, request: Request<Incoming>) -> Response<Full<Bytes>> {
-        if request.method() == Method::CONNECT || request.headers().contains_key(header::UPGRADE) {
-            return reject(StatusCode::BAD_REQUEST);
-        }
-        let Ok(_permit) = self.slots.try_acquire() else {
-            return reject(StatusCode::SERVICE_UNAVAILABLE);
+async fn invoke(request: Request<Incoming>, function: &Function, slots: &Semaphore) -> Reply {
+    if request.method() == Method::CONNECT || request.headers().contains_key(header::UPGRADE) {
+        return reject(StatusCode::BAD_REQUEST);
+    }
+    let Ok(_permit) = slots.try_acquire() else {
+        return reject(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let (parts, body) = request.into_parts();
+    let body =
+        match tokio::time::timeout(INPUT_TIMEOUT, Limited::new(body, MAX_BODY_BYTES).collect())
+            .await
+        {
+            Ok(Ok(body)) => body.to_bytes(),
+            Ok(Err(error)) if error.is::<LengthLimitError>() => {
+                return reject(StatusCode::PAYLOAD_TOO_LARGE)
+            }
+            Ok(Err(_)) => return reject(StatusCode::BAD_REQUEST),
+            Err(_) => return reject(StatusCode::REQUEST_TIMEOUT),
         };
-        let (parts, body) = request.into_parts();
-        let body =
-            match tokio::time::timeout(INPUT_TIMEOUT, Limited::new(body, MAX_BODY_BYTES).collect())
-                .await
-            {
-                Ok(Ok(body)) => body.to_bytes(),
-                Ok(Err(error)) if error.is::<LengthLimitError>() => {
-                    return reject(StatusCode::PAYLOAD_TOO_LARGE)
-                }
-                Ok(Err(_)) => return reject(StatusCode::BAD_REQUEST),
-                Err(_) => return reject(StatusCode::REQUEST_TIMEOUT),
-            };
-        let request = Request::from_parts(parts, Full::new(body));
-        match tokio::time::timeout(EXECUTION_TIMEOUT, self.function.invoke(request)).await {
-            Ok(Ok(response)) => {
-                let headers_len = response
-                    .headers()
-                    .iter()
-                    .map(|(key, value)| key.as_str().len() + value.len() + 4)
-                    .sum::<usize>();
-                if headers_len > MAX_HEADER_BYTES || response.status().is_informational() {
-                    return reject(StatusCode::BAD_GATEWAY);
-                }
-                response.map(Full::new)
+    let request = Request::from_parts(parts, Full::new(body));
+    match tokio::time::timeout(EXECUTION_TIMEOUT, function.invoke(request)).await {
+        Ok(Ok(response)) => {
+            let headers_len = response
+                .headers()
+                .iter()
+                .map(|(key, value)| key.as_str().len() + value.len() + 4)
+                .sum::<usize>();
+            if headers_len > MAX_HEADER_BYTES || response.status().is_informational() {
+                return reject(StatusCode::BAD_GATEWAY);
             }
-            Ok(Err(error)) => {
-                tracing::debug!(%error, "compute invocation failed");
-                match error.downcast_ref::<wasmtime::Trap>() {
-                    Some(wasmtime::Trap::Interrupt | wasmtime::Trap::OutOfFuel) => {
-                        reject(StatusCode::GATEWAY_TIMEOUT)
-                    }
-                    _ => reject(StatusCode::BAD_GATEWAY),
-                }
-            }
-            Err(_) => reject(StatusCode::GATEWAY_TIMEOUT),
+            response.map(Full::new)
         }
+        Ok(Err(error)) => {
+            tracing::debug!(%error, "compute invocation failed");
+            match error.downcast_ref::<wasmtime::Trap>() {
+                Some(wasmtime::Trap::Interrupt | wasmtime::Trap::OutOfFuel) => {
+                    reject(StatusCode::GATEWAY_TIMEOUT)
+                }
+                _ => reject(StatusCode::BAD_GATEWAY),
+            }
+        }
+        Err(_) => reject(StatusCode::GATEWAY_TIMEOUT),
     }
 }
 
