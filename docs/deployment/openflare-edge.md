@@ -103,11 +103,10 @@ curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/unin
 在 Linux 上构建独立的 WASI HTTP 执行器。使用 [OpenFlare CLI](../guide/automation.md#5-生成边缘函数部署包) 生成 `deployment.zip`，用部署记录的 `package_sha256` 指定获准运行的 ZIP 摘要。
 
 ```bash
-cargo build --locked --release --manifest-path edge/Cargo.toml \
-  --features compute-executor --bin openflare-compute
+make build-compute
 
 run_dir="$(mktemp -d)"
-edge/target/release/openflare-compute \
+bin/openflare-compute \
   --package ./deployment.zip \
   --sha256 "$PACKAGE_SHA256" \
   --socket "$run_dir/function.sock"
@@ -126,7 +125,7 @@ curl --unix-socket "$run_dir/function.sock" http://localhost/hello
 使用 `--control-socket` 启动版本管理模式。`--socket` 接收调用，`--control-socket` 接收准备与回收指令。两个 socket 只供同一部署服务账户在本机访问。
 
 ```bash
-edge/target/release/openflare-compute \
+bin/openflare-compute \
   --control-socket "$run_dir/control.sock" \
   --socket "$run_dir/function.sock"
 ```

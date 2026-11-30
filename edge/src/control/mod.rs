@@ -1,6 +1,7 @@
 use crate::config::SnapshotStore;
-pub(crate) mod compute;
-pub(crate) mod compute_agent;
+pub(crate) use openflare_compute_call::control as compute;
+pub(crate) use compute::read_control_body;
+use compute::{decode_bounded_response, ApiResponse, RetryDelay};
 mod compute_probe;
 pub(crate) mod compute_routing;
 pub(crate) mod config_sync;
@@ -103,12 +104,6 @@ struct NodePayload<'a> {
     telemetry: Option<HostTelemetry>,
 }
 
-#[derive(Debug, Deserialize)]
-struct ApiResponse<T> {
-    #[serde(default)]
-    error_msg: String,
-    data: Option<T>,
-}
 
 #[derive(Debug, Deserialize)]
 struct Registration {
@@ -352,7 +347,10 @@ impl Runtime {
                 async {
                     if let Some(executor) = &authenticated.compute_executor {
                         executor
-                            .run(&compute::Controller::from(&authenticated))
+                            .run(&compute::Controller::new(
+                                authenticated.base_url.clone(), authenticated.client.clone(),
+                                authenticated.token.clone(), false,
+                            ))
                             .await;
                     }
                 },
@@ -459,8 +457,11 @@ impl Runtime {
             if let Some(epoch) = ofc_epoch {
                 self.reconcile_ofc_neighbors(epoch, &manifest).await;
             }
-            if let Some(executor) = &self.compute_executor {
-                executor.offer(&manifest);
+            if let (Some(executor), Some(resource)) = (
+                &self.compute_executor,
+                manifest.resources.get(compute::ASSIGNMENTS_KEY),
+            ) {
+                executor.offer(&resource.sha256, &resource.inline_json);
             }
             site.reconcile(self, node_id, &manifest, wake).await;
             if let Some(cache) = self.http_cache {
@@ -994,63 +995,11 @@ impl Runtime {
 }
 
 fn controller_client(server_url: &str) -> Result<(String, Client)> {
-    let url = url::Url::parse(server_url).context("invalid control plane URL")?;
-    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    anyhow::ensure!(
-        url.scheme() == "https" || (loopback && url.scheme() == "http"),
-        "control plane URL requires HTTPS"
-    );
-    anyhow::ensure!(
-        url.username().is_empty()
-            && url.password().is_none()
-            && url.query().is_none()
-            && url.fragment().is_none()
-            && url.host().is_some(),
-        "invalid control plane URL components"
-    );
-    let base_url = url.as_str().trim_end_matches('/').to_owned();
-    let client = Client::builder()
-        .timeout(Duration::from_secs(15))
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent(edge_user_agent())
-        .build()?;
-    Ok((base_url, client))
-}
-
-pub(crate) async fn read_control_body(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
-    if response
-        .content_length()
-        .is_some_and(|length| length > limit as u64)
-    {
-        anyhow::bail!("controller response exceeds the size limit");
-    }
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
-        anyhow::ensure!(
-            body.len().saturating_add(chunk.len()) <= limit,
-            "controller response exceeds the size limit"
-        );
-        body.extend_from_slice(&chunk);
-    }
-    Ok(body)
+    compute::controller_client(server_url, &edge_user_agent())
 }
 
 async fn decode_response<T: for<'de> Deserialize<'de>>(response: reqwest::Response) -> Result<T> {
     decode_bounded_response(response, 128 * 1024 * 1024).await
-}
-
-async fn decode_bounded_response<T: for<'de> Deserialize<'de>>(
-    response: reqwest::Response,
-    limit: usize,
-) -> Result<T> {
-    let body = read_control_body(response.error_for_status()?, limit).await?;
-    let decoded: ApiResponse<T> = serde_json::from_slice(&body)?;
-    if !decoded.error_msg.is_empty() {
-        anyhow::bail!("server returned error: {}", decoded.error_msg);
-    }
-    decoded
-        .data
-        .ok_or_else(|| anyhow::anyhow!("server response has no data"))
 }
 
 #[async_trait]
@@ -1075,19 +1024,6 @@ impl BackgroundService for Runtime {
     }
 }
 
-#[derive(Default)]
-struct RetryDelay {
-    attempts: u32,
-}
-
-impl RetryDelay {
-    async fn wait(&mut self) {
-        let seconds = 1_u64 << self.attempts.min(6);
-        let millis = rand::random::<u64>() % (seconds * 500);
-        self.attempts = self.attempts.saturating_add(1);
-        tokio::time::sleep(Duration::from_millis(seconds * 500 + millis)).await;
-    }
-}
 
 fn identity_path(state_dir: &Path) -> PathBuf {
     state_dir.join("identity.json")

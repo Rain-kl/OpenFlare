@@ -1,4 +1,4 @@
-.PHONY: swagger license license-check format build-embedded build-test cross-build code-check build-backend build-frontend build-edge build-relay build-flared build-dns test-tunnel test-dns build-all
+.PHONY: swagger license license-check format build-embedded build-test cross-build code-check build-backend build-frontend build-edge build-compute build-relay build-flared build-dns test-tunnel test-dns build-all
 
 VERSION ?= dev
 BUILD_DATE ?= $(shell date -u +'%Y-%m-%dT%H:%M:%SZ')
@@ -60,6 +60,10 @@ build-backend:
 build-edge:
 	cargo build --manifest-path edge/Cargo.toml --release --locked
 
+build-compute:
+	cargo build --manifest-path compute/Cargo.toml --release --locked
+	install -D -m 0755 compute/target/release/openflare-compute bin/openflare-compute
+
 build-relay:
 	@echo "==> Building relay version=$(VERSION)..."
 	OPENFLARE_TUNNEL_VERSION="$(VERSION)" cargo build --manifest-path tunnel/Cargo.toml --release --locked -p openflare-relay
@@ -81,7 +85,7 @@ build-dns:
 test-dns:
 	cargo test --manifest-path dns/Cargo.toml --locked
 
-build-all: build-backend build-edge build-relay build-flared build-dns
+build-all: build-backend build-edge build-compute build-relay build-flared build-dns
 
 build-frontend:
 	@echo "==> Building frontend version=$(VERSION) build_date=$(BUILD_DATE)..."
