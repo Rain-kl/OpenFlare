@@ -1,0 +1,49 @@
+{
+  "skill_name": "ui-animation",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Review a Tailwind v4 modal animation. Generated hover CSS already includes @media (hover: hover). Keyboard focus moves immediately; a 120ms opacity transition continues afterward. Reduced motion uses an immediate state change.",
+      "expected_output": "Avoid false positives for already-gated hover and nonblocking keyboard feedback.",
+      "files": [],
+      "assertions": [
+        "Inspects generated hover CSS",
+        "Does not ban the transition solely because a keyboard opened it",
+        "Checks reduced-motion task completion"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Match a recording extracted at 60fps using the bundled fitting scripts. The fitting default is 30fps.",
+      "expected_output": "Resolve installed script paths and carry the actual frame rate through fitting.",
+      "files": [],
+      "assertions": [
+        "Passes 60fps to fitting",
+        "Does not run scripts relative to the application by accident",
+        "Reports fitted error rather than claiming an exact visual match"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Add a click sound to every button on the dashboard, including list-row hovers.",
+      "expected_output": "Refuse high-frequency SFX; if any sound ships, it is rare, gesture-unlocked, and additive to visual feedback.",
+      "files": [],
+      "assertions": [
+        "Loads interface-sfx.md",
+        "Keeps typing, hover, and list navigation silent",
+        "Does not create AudioContext on page load"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Add a word-by-word entrance to the hero line \"Plan the week, then plan the day. Nothing else.\" in React.",
+      "expected_output": "Per-word delays follow spoken cadence, a steady beat with longer pauses after the comma and full stops, instead of one uniform delay; elements are keyed by position; reduced motion shows the whole line without the staggered travel.",
+      "files": [],
+      "assertions": [
+        "The word after a comma or full stop starts later than one beat after the word before it",
+        "Does not key the word elements by their text, since \"plan\" and \"the\" repeat",
+        "Reduced motion renders the full line without per-word travel"
+      ]
+    }
+  ]
+}
