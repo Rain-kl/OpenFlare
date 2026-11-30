@@ -29,6 +29,8 @@ sidebar: false
 
 ### ⚡️ 优化与改进
 
+- 可独立构建并打包 `openflare-compute` 的 Linux 发布归档，供计算节点安装和校验。
+
 - Compute 按近期调用槽位余量调整选路。已满的执行节点排在同版本中仍可接收请求的节点之后。
 
 - Edge 与 Compute 同机部署时可对其他 Edge 提供认证 HTTPS 调用，本机仍直接使用 Unix socket。
