@@ -156,7 +156,7 @@ Compute 内置 Agent 上报主机资源、领取和校验部署包、续租就�
 
 ### 接入可直连的计算节点
 
-在独立计算节点或带 Compute 的 Edge 上设置 `compute_direct_url`，例如 `https://compute-us.example.com:9443`。使用域名指向公网，或指向 Edge 已能访问的私网。TLS 证书须覆盖该域名，签发机构须受 Edge 信任。
+在「边缘计算 → 实例管理」的新增或编辑表单中设置计算服务直连地址，例如 `https://compute-us.example.com:9443`。如果通过 API 管理带 Compute 的 Edge，可用 `compute_direct_url` 设置同一地址。使用域名指向公网，或指向 Edge 已能访问的私网。TLS 证书须覆盖该域名，签发机构须受 Edge 信任。
 
 ```bash
 openflare-compute \
