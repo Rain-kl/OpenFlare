@@ -1,5 +1,5 @@
 pub(crate) mod cache;
-mod compute_paths;
+pub(crate) mod compute_paths;
 mod listener;
 mod request;
 mod request_preview;

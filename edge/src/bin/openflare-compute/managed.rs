@@ -6,7 +6,9 @@ use bytes::Bytes;
 use http::{header, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::Incoming;
-use openflare_compute_call::{Verifier, DEPLOYMENT_HEADER, GRANT_HEADER, TUNNEL_HEADER};
+use openflare_compute_call::{
+    Verifier, DEPLOYMENT_HEADER, GRANT_HEADER, PROBE_REPLY_HEADER, TUNNEL_HEADER,
+};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -55,6 +57,16 @@ impl Managed {
 
     pub(crate) async fn dispatch(&self, mut request: Request<Incoming>) -> Reply {
         let id = if let Some(verifier) = &self.tunnel_verifier {
+            if let Some(id) = verifier.authorize_probe(&request) {
+                if !self.deployments.read().await.contains_key(&id) {
+                    return reject(StatusCode::SERVICE_UNAVAILABLE);
+                }
+                let mut response = reject(StatusCode::NO_CONTENT);
+                response
+                    .headers_mut()
+                    .insert(PROBE_REPLY_HEADER, http::HeaderValue::from_static("ready"));
+                return response;
+            }
             let Some(id) = verifier.authorize(request.headers()) else {
                 return reject(StatusCode::FORBIDDEN);
             };

@@ -223,9 +223,12 @@ func buildComputeRoute(edge *model.OpenFlareNode, release repository.ReadyRemote
 			}
 			message := fmt.Sprintf("of-compute-v1:%d:%d:%d:%d", release.TunnelID, release.DeploymentID, edge.ID, expiry)
 			signature := ed25519.Sign(key, []byte(message))
+			probe := fmt.Sprintf("of-compute-probe-v1:%d:%d:%d:%d", release.TunnelID, release.DeploymentID, edge.ID, expiry)
+			probeSignature := ed25519.Sign(key, []byte(probe))
 			route.Relays = append(route.Relays, protocol.ComputeRelayPath{
 				RelayID: relay.ID, GatewayURL: relay.ComputeGatewayURL, GatewaySecret: relay.GatewaySecret,
 				Grant: message + "." + base64.RawURLEncoding.EncodeToString(signature), ExpiresAt: expiry,
+				ProbeGrant: probe + "." + base64.RawURLEncoding.EncodeToString(probeSignature),
 			})
 			seen[path.RelayID] = true
 			if len(route.Relays) == maxComputeRelayPaths {

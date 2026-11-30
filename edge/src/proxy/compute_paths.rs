@@ -20,13 +20,14 @@ const CONNECT_BUDGET: Duration = Duration::from_secs(2);
 
 type PathKey = (u64, u64, u64, Arc<str>);
 
-pub(super) struct PathQuality(Mutex<LruCache<PathKey, Health>>);
+#[derive(Clone)]
+pub(crate) struct PathQuality(Arc<Mutex<LruCache<PathKey, Health>>>);
 
 impl Default for PathQuality {
     fn default() -> Self {
-        Self(Mutex::new(LruCache::new(
+        Self(Arc::new(Mutex::new(LruCache::new(
             NonZeroUsize::new(MAX_PATHS).unwrap(),
-        )))
+        ))))
     }
 }
 
@@ -36,6 +37,9 @@ struct Health {
     failed_addresses: VecDeque<(SocketAddr, Instant)>,
     last_success: Option<(SocketAddr, Instant)>,
     latency: Option<Latency>,
+    probe: Option<Latency>,
+    last_probe: Option<Instant>,
+    last_demand: Option<Instant>,
 }
 
 struct Latency {
@@ -47,6 +51,21 @@ struct Latency {
 impl Latency {
     fn current(&self, now: Instant) -> bool {
         now.duration_since(self.at) < SAMPLE_TTL
+    }
+
+    fn update(previous: Option<&Self>, sample: Duration, now: Instant) -> Self {
+        match previous.filter(|previous| previous.current(now)) {
+            Some(previous) => Self {
+                at: now,
+                average: (previous.average * 3 + sample) / 4,
+                count: previous.count.saturating_add(1),
+            },
+            None => Self {
+                at: now,
+                average: sample,
+                count: 1,
+            },
+        }
     }
 }
 
@@ -77,21 +96,42 @@ impl PathQuality {
         {
             let health = samples
                 .as_mut()
-                .and_then(|samples| samples.get(&path_key(&route, relay)));
+                .map(|samples| samples.get_or_insert_mut(path_key(&route, relay), Health::default));
+            let health = health.map(|health| {
+                health.last_demand = Some(now);
+                &*health
+            });
             if health.is_some_and(|health| in_cooldown(health.failed_at, now)) {
                 cooling.push(index);
                 continue;
             }
-            let latency = health
-                .and_then(|health| health.latency.as_ref())
-                .filter(|latency| latency.count >= 3 && latency.current(now))
-                .map(|latency| latency.average);
-            ready.push((index, latency));
+            let measured = |latency: Option<&Latency>| {
+                latency
+                    .filter(|latency| latency.count >= 3 && latency.current(now))
+                    .map(|latency| latency.average)
+            };
+            ready.push((
+                index,
+                health.and_then(|health| measured(health.latency.as_ref())),
+                health.and_then(|health| measured(health.probe.as_ref())),
+            ));
         }
         drop(samples);
 
-        let preferred = preferred_path(&ready);
-        let mut candidates: VecDeque<_> = ready.into_iter().map(|(index, _)| index).collect();
+        let preferred = if ready
+            .iter()
+            .filter(|(_, latency, _)| latency.is_some())
+            .count()
+            >= 2
+            && ready
+                .first()
+                .is_some_and(|(_, latency, _)| latency.is_some())
+        {
+            preferred_path(ready.iter().map(|(_, call, _)| *call))
+        } else {
+            preferred_path(ready.iter().map(|(_, _, probe)| *probe))
+        };
+        let mut candidates: VecDeque<_> = ready.into_iter().map(|(index, _, _)| index).collect();
         if let Some(offset) = preferred {
             if let Some(index) = candidates.remove(offset) {
                 candidates.push_front(index);
@@ -111,6 +151,53 @@ impl PathQuality {
             active_relay: None,
             attempt: None,
             deadline: now + CONNECT_BUDGET,
+        }
+    }
+
+    pub(crate) fn reserve_probe(
+        &self,
+        route: &RemoteRoute,
+        relay: &RelayPath,
+        interval: Duration,
+    ) -> bool {
+        let Ok(mut samples) = self.0.try_lock() else {
+            return false;
+        };
+        let Some(health) = samples.get_mut(&path_key(route, relay)) else {
+            return false;
+        };
+        let now = Instant::now();
+        if !health
+            .last_demand
+            .is_some_and(|demand| now.duration_since(demand) < SAMPLE_TTL)
+            || health
+                .last_probe
+                .is_some_and(|last| now.duration_since(last) < interval)
+        {
+            return false;
+        }
+        health.last_probe = Some(now);
+        true
+    }
+
+    pub(crate) fn observed_probe(
+        &self,
+        route: &RemoteRoute,
+        relay: &RelayPath,
+        observed: Option<Duration>,
+    ) {
+        let Ok(mut samples) = self.0.try_lock() else {
+            return;
+        };
+        let Some(health) = samples.get_mut(&path_key(route, relay)) else {
+            return;
+        };
+        let now = Instant::now();
+        if let Some(elapsed) = observed {
+            health.probe = Some(Latency::update(health.probe.as_ref(), elapsed, now));
+            health.failed_at = None;
+        } else {
+            health.probe = None;
         }
     }
 
@@ -153,6 +240,7 @@ impl PathQuality {
         if path_exhausted {
             health.failed_at = Some(now);
             health.latency = None;
+            health.probe = None;
         }
         if let Some(address) = address {
             health
@@ -183,37 +271,79 @@ impl PathQuality {
             .failed_addresses
             .retain(|(known, _)| *known != address);
         if let Some(observed) = latency {
-            health.latency = Some(
-                match health.latency.as_ref().filter(|sample| sample.current(now)) {
-                    Some(sample) => Latency {
-                        at: now,
-                        average: (sample.average * 3 + observed) / 4,
-                        count: sample.count.saturating_add(1),
-                    },
-                    None => Latency {
-                        at: now,
-                        average: observed,
-                        count: 1,
-                    },
-                },
-            );
+            health.latency = Some(Latency::update(health.latency.as_ref(), observed, now));
         }
     }
 }
 
-fn preferred_path(ready: &[(usize, Option<Duration>)]) -> Option<usize> {
-    let baseline = ready.first()?.1?;
+fn preferred_path(mut ready: impl Iterator<Item = Option<Duration>>) -> Option<usize> {
+    let baseline = ready.next()??;
     let threshold = (baseline / 8).max(Duration::from_millis(10));
     ready
-        .iter()
         .enumerate()
-        .skip(1)
-        .filter_map(|(offset, (_, latency))| {
-            let latency = (*latency)?;
-            (latency + threshold < baseline).then_some((offset, latency))
+        .filter_map(|(offset, latency)| {
+            let latency = latency?;
+            (latency + threshold < baseline).then_some((offset + 1, latency))
         })
         .min_by_key(|(_, latency)| *latency)
         .map(|(offset, _)| offset)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn active_probes_select_a_faster_path_without_mixing_call_latency() {
+        let expiry = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 60;
+        let relay = |id| {
+            json!({"relay_id": id, "gateway_url": format!("https://relay-{id}.example"),
+            "gateway_secret": "fixture", "grant": "call", "probe_grant": "probe", "expires_at": expiry})
+        };
+        let route = Arc::new(
+            serde_json::from_value::<RemoteRoute>(json!({"project_id": 1, "deployment_id": 2,
+            "release_sequence": 1, "tunnel_id": 3, "relays": [relay(1), relay(2)]}))
+            .unwrap(),
+        );
+        let quality = PathQuality::default();
+        let interval = Duration::from_secs(15);
+        assert!(!quality.reserve_probe(&route, &route.relays[0], interval));
+        assert_eq!(
+            quality.start(route.clone(), false).candidates.front(),
+            Some(&0)
+        );
+        assert!(quality.reserve_probe(&route, &route.relays[0], interval));
+        assert!(!quality.reserve_probe(&route, &route.relays[0], interval));
+        for _ in 0..3 {
+            quality.observed_probe(&route, &route.relays[0], Some(Duration::from_millis(90)));
+            quality.observed_probe(&route, &route.relays[1], Some(Duration::from_millis(15)));
+        }
+        assert_eq!(
+            quality.start(route.clone(), false).candidates.front(),
+            Some(&1)
+        );
+        let local = "127.0.0.1:443".parse().unwrap();
+        for _ in 0..3 {
+            quality.completed(
+                &route,
+                &route.relays[0],
+                local,
+                Some(Duration::from_millis(25)),
+            );
+            quality.completed(
+                &route,
+                &route.relays[1],
+                local,
+                Some(Duration::from_millis(40)),
+            );
+        }
+        assert_eq!(quality.start(route, false).candidates.front(), Some(&0));
+    }
 }
 
 #[derive(Debug)]

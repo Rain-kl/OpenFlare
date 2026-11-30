@@ -8,10 +8,12 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::OwnedSemaphorePermit;
 
 pub use openflare_compute_call::{
-    has_call_headers, Verifier, CAPABILITY, DEPLOYMENT_HEADER, GRANT_HEADER, SERVICE_TYPE,
+    has_call_headers, is_probe, Verifier, CAPABILITY, DEPLOYMENT_HEADER, GRANT_HEADER, PROBE_PATH,
+    PROBE_REPLY_HEADER, SERVICE_TYPE,
 };
 
 pub const MAX_BUFFERED_CALLS: usize = 8;
+pub const MAX_BUFFERED_PROBES: usize = 2;
 pub const CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
 pub const CONNECTOR_TIMEOUT: Duration = Duration::from_secs(4);
 pub const RELAY_TIMEOUT: Duration = Duration::from_secs(5);

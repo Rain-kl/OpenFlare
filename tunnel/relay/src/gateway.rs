@@ -74,6 +74,7 @@ pub struct RelayGatewayState {
     rr_cursor: AtomicUsize,
     connectors: RwLock<HashMap<u64, Vec<Arc<ConnectorEntry>>>>,
     compute_slots: Arc<Semaphore>,
+    compute_probes: Arc<Semaphore>,
 }
 
 impl RelayGatewayState {
@@ -85,6 +86,7 @@ impl RelayGatewayState {
             rr_cursor: AtomicUsize::new(0),
             connectors: RwLock::new(HashMap::new()),
             compute_slots: Arc::new(Semaphore::new(compute::MAX_BUFFERED_CALLS)),
+            compute_probes: Arc::new(Semaphore::new(compute::MAX_BUFFERED_PROBES)),
         }
     }
 
@@ -349,7 +351,7 @@ async fn forward_compute(
             entry
                 .compute
                 .as_ref()
-                .is_some_and(|verifier| verifier.authorize(request.headers()).is_some())
+                .is_some_and(|verifier| verifier.authorize_request(&request).is_some())
         })
         .await;
     if candidates.is_empty() {
@@ -358,7 +360,12 @@ async fn forward_compute(
     if state.is_draining() {
         return compute::reject(StatusCode::SERVICE_UNAVAILABLE);
     }
-    let Ok(permit) = state.compute_slots.clone().try_acquire_owned() else {
+    let slots = if compute::is_probe(&request) {
+        &state.compute_probes
+    } else {
+        &state.compute_slots
+    };
+    let Ok(permit) = slots.clone().try_acquire_owned() else {
         return compute::reject(StatusCode::SERVICE_UNAVAILABLE);
     };
     let request = match compute::read_request(request).await {

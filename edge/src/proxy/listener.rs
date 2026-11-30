@@ -146,7 +146,7 @@ pub fn run_server(
             tunnel_routing,
             compute_ingress: control.compute_ingress(),
             compute_routes: control.compute_routes(),
-            compute_paths: Default::default(),
+            compute_paths: control.compute_paths(),
         },
     );
     if let Some(startup) = startup {

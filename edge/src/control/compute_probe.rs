@@ -1,0 +1,88 @@
+use super::compute_routing::{RelayPath, RemoteRoute, RemoteRoutes};
+use crate::proxy::compute_paths::PathQuality;
+use openflare_compute_call::{
+    DEPLOYMENT_HEADER, GRANT_HEADER, PROBE_PATH, PROBE_REPLY_HEADER, TUNNEL_HEADER,
+};
+use reqwest::{Client, StatusCode, Url};
+use std::time::{Duration, Instant};
+
+const PROBE_INTERVAL: Duration = Duration::from_secs(15);
+const PROBE_TIMEOUT: Duration = Duration::from_millis(750);
+
+pub(super) async fn run(routes: &RemoteRoutes, quality: &PathQuality) {
+    let client = match Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .no_proxy()
+        .http1_only()
+        .pool_max_idle_per_host(0)
+        .timeout(PROBE_TIMEOUT)
+        .build()
+    {
+        Ok(client) => client,
+        Err(error) => {
+            tracing::warn!(%error, "could not start compute path probes");
+            return;
+        }
+    };
+    let mut cursor = (0, 0);
+    loop {
+        let jitter = u64::from(rand::random::<u16>() % 500);
+        tokio::time::sleep(Duration::from_millis(1500 + jitter)).await;
+        let Some((route, index)) = routes.probe_next(quality, &mut cursor, PROBE_INTERVAL) else {
+            continue;
+        };
+        let relay = &route.relays[index];
+        let started = Instant::now();
+        let outcome = probe(&client, &route, relay).await;
+        let elapsed = started.elapsed();
+        if routes.get(route.project_id()).is_some_and(|current| {
+            current.deployment_id == route.deployment_id
+                && current.tunnel_id == route.tunnel_id
+                && current.relays.iter().any(|path| {
+                    path.relay_id == relay.relay_id
+                        && path.gateway_url == relay.gateway_url
+                        && path.valid()
+                })
+        }) {
+            quality.observed_probe(&route, relay, outcome.then_some(elapsed));
+        }
+        tracing::debug!(
+            deployment = route.deployment_id,
+            relay = relay.relay_id,
+            elapsed_ms = elapsed.as_millis(),
+            ready = outcome,
+            "observed remote compute probe"
+        );
+    }
+}
+
+async fn probe(client: &Client, route: &RemoteRoute, relay: &RelayPath) -> bool {
+    let Ok(mut endpoint) = Url::parse(&relay.gateway_url) else {
+        return false;
+    };
+    if endpoint.scheme() != "https"
+        || !endpoint.username().is_empty()
+        || endpoint.password().is_some()
+    {
+        return false;
+    }
+    endpoint.set_path(PROBE_PATH);
+    endpoint.set_query(None);
+    endpoint.set_fragment(None);
+    let reply = client
+        .head(endpoint)
+        .header(DEPLOYMENT_HEADER, route.deployment_id)
+        .header(TUNNEL_HEADER, route.tunnel_id)
+        .header(GRANT_HEADER, &relay.probe_grant)
+        .header("x-openflare-relay-auth", &relay.gateway_secret)
+        .send()
+        .await;
+    reply.is_ok_and(|reply| {
+        reply.status() == StatusCode::NO_CONTENT
+            && reply
+                .headers()
+                .get(PROBE_REPLY_HEADER)
+                .is_some_and(|value| value == "ready")
+    })
+}
