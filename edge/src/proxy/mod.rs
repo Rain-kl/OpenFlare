@@ -23,6 +23,8 @@ use pingora::{
 use pingora_error::ErrorType::{HTTPStatus, InternalError};
 use pingora_http::ResponseHeader;
 use std::{
+    collections::VecDeque,
+    net::SocketAddr,
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -41,6 +43,9 @@ pub struct RequestLogContext {
     tunnel_relays: Vec<TunnelEdgeRelayEndpoint>,
     active_tunnel_relay: Option<TunnelEdgeRelayEndpoint>,
     compute_deployment: Option<u64>,
+    remote_compute: Option<Arc<crate::control::compute_routing::RemoteRoute>>,
+    compute_relay: Option<usize>,
+    compute_addresses: VecDeque<SocketAddr>,
     remote_ip: String,
     https: bool,
     request_header_bytes: usize,
@@ -69,6 +74,9 @@ impl Default for RequestLogContext {
             tunnel_relays: Vec::new(),
             active_tunnel_relay: None,
             compute_deployment: None,
+            remote_compute: None,
+            compute_relay: None,
+            compute_addresses: VecDeque::new(),
             remote_ip: String::new(),
             https: false,
             request_header_bytes: 0,
@@ -141,6 +149,7 @@ pub struct ProxyService {
     performance: LivePolicy,
     tunnel_routing: LiveTunnelRouting,
     compute_ingress: Option<crate::control::compute::Ingress>,
+    compute_routes: crate::control::compute_routing::RemoteRoutes,
 }
 
 #[async_trait]
@@ -178,8 +187,15 @@ impl ProxyHttp for ProxyService {
         client_reused: bool,
     ) -> Box<Error> {
         let mut error = error.more_context(format!("Peer: {peer}"));
-        if ctx.compute_deployment.is_some()
-            || !session.req_header().method.is_idempotent()
+        if ctx.compute_deployment.is_some() {
+            if matches!(
+                error.etype(),
+                pingora_error::ErrorType::ReadTimedout | pingora_error::ErrorType::WriteTimedout
+            ) {
+                error = Error::because(HTTPStatus(504), "compute invocation timed out", error);
+            }
+            error.set_retry(false);
+        } else if !session.req_header().method.is_idempotent()
             || session.as_ref().retry_buffer_truncated()
         {
             error.set_retry(false);

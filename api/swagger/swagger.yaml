@@ -881,6 +881,10 @@ definitions:
     properties:
       agent_settings:
         $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.AgentSettings'
+      compute_routes:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRemoteRoute'
+        type: array
       config:
         $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ConfigManifest'
       node:
@@ -5185,6 +5189,8 @@ definitions:
         type: boolean
       colocated_edge_node_id:
         type: string
+      compute_gateway_url:
+        type: string
       gateway_addr:
         type: string
       gateway_port:
@@ -5249,6 +5255,8 @@ definitions:
           type: string
         type: array
       colocated_edge_node_id:
+        type: string
+      compute_gateway_url:
         type: string
       contract_version:
         type: integer
@@ -5439,6 +5447,8 @@ definitions:
         type: string
       bootstrap_token:
         type: string
+      compute_call_key:
+        type: string
       deploy_command:
         type: string
       server_url:
@@ -5481,6 +5491,8 @@ definitions:
         type: array
       client_proxy_url:
         type: string
+      compute_node_id:
+        type: integer
       description:
         type: string
       enabled:
@@ -5618,6 +5630,8 @@ definitions:
         type: integer
       client_proxy_url:
         type: string
+      compute_node_id:
+        type: integer
       config_revision:
         type: integer
       created_at:
@@ -7204,6 +7218,34 @@ definitions:
     - revision
     - sequence
     type: object
+  github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRelayPath:
+    properties:
+      expires_at:
+        type: integer
+      gateway_secret:
+        type: string
+      gateway_url:
+        type: string
+      grant:
+        type: string
+      relay_id:
+        type: integer
+    type: object
+  github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRemoteRoute:
+    properties:
+      deployment_id:
+        type: integer
+      project_id:
+        type: integer
+      relays:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRelayPath'
+        type: array
+      release_sequence:
+        type: integer
+      tunnel_id:
+        type: integer
+    type: object
   github_com_Rain-kl_Wavelet_internal_openflare_protocol.ConfigManifest:
     properties:
       resources:
@@ -7660,6 +7702,8 @@ definitions:
         type: array
       compute_executor_supported:
         type: boolean
+      compute_routing_supported:
+        type: boolean
       config_sync_version:
         type: integer
       contract_version:
@@ -7864,6 +7908,8 @@ definitions:
           $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.BufferedObservabilityRecord'
         type: array
       compute_executor_supported:
+        type: boolean
+      compute_routing_supported:
         type: boolean
       config_sync_version:
         type: integer
@@ -8098,6 +8144,8 @@ definitions:
     type: object
   github_com_Rain-kl_Wavelet_internal_openflare_protocol.RelayServiceSpec:
     properties:
+      compute_call_key:
+        type: string
       connector_id:
         type: string
       listen_port:
@@ -8258,6 +8306,8 @@ definitions:
           $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.TunnelRelayCandidate'
         type: array
       client_proxy_url:
+        type: string
+      compute_call_key:
         type: string
       config_revision:
         type: integer
@@ -23802,6 +23852,10 @@ paths:
           description: 参数错误
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "409":
+          description: 计算节点已绑定隧道
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "500":
           description: 内部错误
           schema:
@@ -24225,6 +24279,10 @@ paths:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "404":
           description: 隧道不存在
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "409":
+          description: 计算节点绑定不可变更
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "500":
@@ -26410,6 +26468,10 @@ paths:
         in: header
         name: X-Relay-Token
         required: true
+        type: string
+      - description: 计算转发能力标识 compute-ingress-v1
+        in: query
+        name: capability
         type: string
       produces:
       - application/json

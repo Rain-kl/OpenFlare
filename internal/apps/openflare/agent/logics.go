@@ -18,6 +18,7 @@ import (
 
 	ofgeoip "github.com/Rain-kl/Wavelet/internal/apps/openflare/geoip"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/node"
+	"github.com/Rain-kl/Wavelet/internal/apps/openflare/tunnel"
 	"github.com/Rain-kl/Wavelet/internal/listener"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
@@ -198,11 +199,20 @@ func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload p
 	if err := reconcileHeartbeatEdgeUpdate(ctx, authNode, payload, settings); err != nil {
 		return nil, err
 	}
-	return &HeartbeatResponse{
+	result := &HeartbeatResponse{
 		Config:        configManifest(ctx, authNode, payload.LatestConfigVersion),
 		Node:          authNode,
 		AgentSettings: settings,
-	}, nil
+	}
+	if payload.ComputeRoutingSupported {
+		routes, routeErr := tunnel.BuildComputeRoutes(ctx, authNode)
+		if routeErr != nil {
+			logger.ErrorF(ctx, "describe remote compute routes for edge %s: %v", authNode.NodeID, routeErr)
+		} else {
+			result.ComputeRoutes = &routes
+		}
+	}
+	return result, nil
 }
 
 func reconcileHeartbeatEdgeUpdate(ctx context.Context, authNode *model.OpenFlareNode, payload protocol.NodePayload, settings *protocol.AgentSettings) error {

@@ -271,6 +271,8 @@ class Controller(http.server.BaseHTTPRequestHandler):
             self.data({"ip": self.client_address[0]})
         elif self.path == "/origin-error":
             self.answer(b"original", 503)
+        elif self.path == "/empty-origin-error":
+            self.answer(b"", 503)
         elif self.path == "/disk-too-large":
             self.server.origins[self.path] = self.server.origins.get(self.path, 0) + 1
             self.answer(b"x" * (1024 * 1024 + 1))
@@ -1038,6 +1040,7 @@ def main(binary, *, http_ofc=False):
                 assert request("edge.test", use_http2=True)[1] == "2"
                 assert request("h1.edge.test", use_http2=True)[1].startswith("1")
                 assert request("edge.test", "/origin-error")[::3] == (503, "<h1>edge.test 503</h1>")
+                assert request("edge.test", "/empty-origin-error")[::3] == (503, "")
                 assert request("login.edge.test", "/private")[0] == 303
                 assert "fixture sign-in" in request("login.edge.test", "/.openflare/site-auth")[3]
                 result = request("login.edge.test", "/.openflare/site-auth?next=%2Fprivate",

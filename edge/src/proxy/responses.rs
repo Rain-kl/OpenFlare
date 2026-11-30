@@ -30,7 +30,14 @@ impl ProxyService {
         if route.site_auth_ttl_hours != 0 {
             response.insert_header("cache-control", "private, no-store")?;
         }
-        if !route.is_pages() {
+        // A zero-length origin response can end on the header, without a body callback.
+        let declares_empty_body = response
+            .headers
+            .get(http::header::CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<u64>().ok())
+            == Some(0);
+        if !route.is_pages() && !declares_empty_body {
             if let Some(page) = snapshot.config.origin_error_page.as_ref() {
                 if let Some(body) = origin_error_body(
                     page,

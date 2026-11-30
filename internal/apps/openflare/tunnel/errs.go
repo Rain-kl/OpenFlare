@@ -49,6 +49,12 @@ const (
 	errInvalidUpdateChannel       = "update channel must be stable or preview"
 	errInvalidJSONPayload         = "invalid JSON field"
 	errTunnelOperationFailed      = "tunnel operation failed"
+	errComputeTunnelNode          = "invalidComputeTunnelNode"
+	errComputeTunnelNodeBound     = "computeTunnelNodeAlreadyBound"
+	errComputeTunnelImmutable     = "computeTunnelBindingImmutable"
+	errComputeTunnelCapability    = "computeTunnelCapabilityRequired"
+	errComputeTunnelOnly          = "computeTunnelOnly"
+	errComputeGatewayURL          = "invalidComputeGatewayURL"
 )
 
 // logicError carries an explicit HTTP status for handler mapping.
