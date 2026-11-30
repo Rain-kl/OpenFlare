@@ -9,6 +9,9 @@ import (
 	"time"
 )
 
+// OpenFlareComputeNodeType identifies an outbound-only function executor.
+const OpenFlareComputeNodeType = "compute_node"
+
 // EdgeUpdateCapability identifies nodes that support managed binary updates.
 const EdgeUpdateCapability = "edge_self_update_v1"
 

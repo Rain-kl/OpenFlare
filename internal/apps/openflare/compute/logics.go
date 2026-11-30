@@ -57,7 +57,7 @@ func ingestDeployment(ctx context.Context, projectID, executorID uint, userID ui
 	if err != nil {
 		return model.ComputeDeployment{}, err
 	}
-	if node.NodeType != "edge_node" || node.Engine != "pingora" || node.IsQuarantined() {
+	if (node.NodeType != "edge_node" && node.NodeType != model.OpenFlareComputeNodeType) || node.Engine != "pingora" || node.IsQuarantined() {
 		return model.ComputeDeployment{}, errInvalidNode
 	}
 	manifest, err := computepackage.Inspect(src, size)

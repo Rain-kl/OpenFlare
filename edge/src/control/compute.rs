@@ -31,6 +31,25 @@ pub(super) struct Executor {
 }
 
 #[derive(Clone)]
+pub(super) struct Controller {
+    pub(super) base_url: String,
+    pub(super) token: String,
+    pub(super) client: Client,
+    pub(super) private_node: bool,
+}
+
+impl From<&Runtime> for Controller {
+    fn from(runtime: &Runtime) -> Self {
+        Self {
+            base_url: runtime.base_url.clone(),
+            token: runtime.token.clone(),
+            client: runtime.client.clone(),
+            private_node: false,
+        }
+    }
+}
+
+#[derive(Clone)]
 pub(crate) struct Ingress {
     pub(crate) socket: Arc<str>,
     targets: Arc<RwLock<BTreeMap<u64, (u64, Instant)>>>,
@@ -73,7 +92,7 @@ struct Assignment {
 }
 
 impl Assignment {
-    fn agent_endpoint(&self, runtime: &Runtime, path: &str) -> String {
+    fn agent_endpoint(&self, runtime: &Controller, path: &str) -> String {
         format!(
             "{}/api/v1/agent/compute/projects/{}/deployments/{}/{}",
             runtime.base_url, self.project_id, self.id, path
@@ -183,7 +202,7 @@ impl Executor {
         });
     }
 
-    pub(super) async fn run(&self, runtime: &Runtime) {
+    pub(super) async fn run(&self, runtime: &Controller) {
         let mut updates = self.config.subscribe();
         let mut digest = String::new();
         let mut assignments = BTreeMap::<u64, Assignment>::new();
@@ -302,7 +321,7 @@ impl Executor {
             .expect("compute ingress state lock poisoned") = targets;
     }
 
-    async fn prepare(&self, runtime: &Runtime, assignment: &Assignment) -> Result<Lease> {
+    async fn prepare(&self, runtime: &Controller, assignment: &Assignment) -> Result<Lease> {
         let response = runtime.client
             .post(assignment.agent_endpoint(runtime, "claim"))
             .header("X-Agent-Token", &runtime.token)
@@ -398,7 +417,7 @@ impl Executor {
         Ok(())
     }
 
-    async fn renew_leases(&self, runtime: &Runtime, leases: &mut BTreeMap<u64, Lease>) {
+    async fn renew_leases(&self, runtime: &Controller, leases: &mut BTreeMap<u64, Lease>) {
         let now = Instant::now();
         let due: Vec<_> = leases
             .iter()
@@ -433,7 +452,7 @@ impl Executor {
         }
     }
 
-    async fn renew(&self, runtime: &Runtime, lease: &mut Lease) -> Result<bool> {
+    async fn renew(&self, runtime: &Controller, lease: &mut Lease) -> Result<bool> {
         let ready = self.loaded(&lease.assignment).await?;
         lease.sequence += 1;
         let started = Instant::now();
@@ -463,12 +482,17 @@ impl Executor {
 }
 
 async fn read_assignments(
-    runtime: &Runtime,
+    runtime: &Controller,
     resource: &Resource,
 ) -> Result<BTreeMap<u64, Assignment>> {
-    let incoming: Vec<Assignment> = timeout(CONTROL_TIMEOUT, resource.read(runtime, KEY))
-        .await
-        .context("compute assignment read deadline exceeded")??;
+    let path = if runtime.private_node { "compute/assignments" } else { "config/pull" };
+    let request = runtime.client
+        .get(format!("{}/api/v1/agent/{path}", runtime.base_url))
+        .header("X-Agent-Token", &runtime.token)
+        .query(&[("key", KEY), ("sha256", resource.sha256.as_str())]);
+    let contents = timeout(CONTROL_TIMEOUT, resource.body_from(request, KEY, 1 << 20))
+        .await.context("compute assignment read deadline exceeded")??;
+    let incoming: Vec<Assignment> = serde_json::from_str(&contents)?;
     let mut assignments = BTreeMap::new();
     for assignment in incoming {
         ensure!(

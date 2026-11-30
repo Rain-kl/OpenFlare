@@ -84,7 +84,10 @@ func newServerNodeID() (string, error) {
 	return "node-" + token, nil
 }
 
-func normalizeNodeType(_ string) string {
+func normalizeNodeType(value string) string {
+	if value == model.OpenFlareComputeNodeType {
+		return model.OpenFlareComputeNodeType
+	}
 	return nodeTypeEdgeNode
 }
 

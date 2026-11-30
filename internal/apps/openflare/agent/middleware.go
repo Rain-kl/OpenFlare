@@ -25,6 +25,15 @@ const (
 
 // Auth validates X-Agent-Token against of_nodes.access_token.
 func Auth() gin.HandlerFunc {
+	return authenticateAgent(false)
+}
+
+// ComputeAuth authorizes public Edge agents and private compute agents for compute operations.
+func ComputeAuth() gin.HandlerFunc {
+	return authenticateAgent(true)
+}
+
+func authenticateAgent(allowCompute bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token := strings.TrimSpace(c.GetHeader(agentTokenHeader))
 		if token == "" {
@@ -43,7 +52,8 @@ func Auth() gin.HandlerFunc {
 			response.AbortUnauthorized(c, errInvalidAgentToken)
 			return
 		}
-		if node.Engine != enginePingora || node.NodeType != nodeTypeEdge {
+		computeNode := allowCompute && node.NodeType == model.OpenFlareComputeNodeType
+		if node.Engine != enginePingora || (node.NodeType != nodeTypeEdge && !computeNode) {
 			response.AbortForbidden(c, errPingoraNodeRequired)
 			return
 		}

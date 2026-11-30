@@ -29,6 +29,8 @@ flowchart LR
 
 内网节点沿用现有仓库、发布和注册体系。安装可选执行器、仅出站的 Agent 能力和 `openflared`，内网路由器无需开放入站端口。首版支持现有制品矩阵中的 Linux amd64 和 arm64。内网主机可按用户管理的可用时段或维护状态停止接收新任务；已下线节点保留部署配置。Relay 走网络传输，Server 负责配置、登记和发布。函数产物及较大输入复用授权取件，绕开调用热路径。 [现有隧道设计](./tunnel-design.md) · [产物缓存框架](./edge-artifact-cache-framework.md)
 
+节点管理可创建 `compute_node`，由 `openflare-edge compute-agent` 用该节点的专属令牌出站同步。控制面只向这类节点返回已分配的计算部署，同一套准备、下载和续租协议继续服务同机执行器。普通 Edge 的站点配置、TLS 私钥和 Pages 取件接口保留 Edge 节点鉴权。 [内网 Agent 配置](../guide/automation.md#让内网计算节点准备部署)
+
 ## 节点能力与 CPU 基准
 
 现有 Agent 上报 CPU 型号、核心数、架构、内存和磁盘容量。宿主信息复用 `sysinfo`，执行器另报**自身资源上限和当前余量**。Linux 下以进程亲和性、有效 cpuset 和各层 `cpu.max` 的最小值估算 CPU 容量上限。共享的父组额度仍会被其他进程消耗，在线准入参考本机余量和节流状态。内存容量参考执行服务及父组限制，磁盘则检查产物卷和临时卷的实际可用块及 inode。物理核心数、小数 CPU 配额和当前空闲程度分别记录。 [现有 Agent 指标](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/internal/openflare/protocol/agent.go#L274) · [Linux cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html)

@@ -897,6 +897,20 @@ definitions:
       node_id:
         type: string
     type: object
+  apps_openflare_agent.computeHeartbeatInput:
+    properties:
+      config_sync_version:
+        type: integer
+      host_metrics:
+        $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.NodeMetricSnapshot'
+      profile:
+        $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.NodeSystemProfile'
+      version:
+        type: string
+    required:
+    - config_sync_version
+    - version
+    type: object
   apps_openflare_apply_log.CleanupInput:
     properties:
       delete_all:
@@ -8589,6 +8603,29 @@ definitions:
       updated_at:
         type: string
     type: object
+  model.ComputeAssignment:
+    properties:
+      active:
+        type: boolean
+      attempt:
+        type: integer
+      created_at:
+        type: string
+      executor_node_id:
+        type: integer
+      id:
+        type: integer
+      package_sha256:
+        type: string
+      package_size:
+        type: integer
+      project_id:
+        type: integer
+      revision:
+        type: integer
+      runtime:
+        type: string
+    type: object
   model.ComputeDeployment:
     properties:
       created_at:
@@ -12349,6 +12386,104 @@ paths:
       security:
       - AgentTokenAuth: []
       summary: 上报配置应用日志
+      tags:
+      - openflare-agent
+  /api/v1/agent/compute/assignments:
+    get:
+      parameters:
+      - description: 计算任务目录 SHA-256
+        in: query
+        name: sha256
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/model.ComputeAssignment'
+            type: array
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+      security:
+      - AgentTokenAuth: []
+      summary: 拉取内网计算节点的部署任务
+      tags:
+      - openflare-agent
+  /api/v1/agent/compute/heartbeat:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Agent 版本与节点资源指标
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/apps_openflare_agent.computeHeartbeatInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ConfigManifest'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+      security:
+      - AgentTokenAuth: []
+      summary: 内网计算节点心跳
       tags:
       - openflare-agent
   /api/v1/agent/compute/projects/{project_id}/deployments/{deployment_id}/claim:
@@ -19471,7 +19606,7 @@ paths:
         in: query
         name: status
         type: string
-      - description: 节点类型（edge_node）
+      - description: 节点类型（edge_node 或 compute_node）
         in: query
         name: node_type
         type: string

@@ -183,7 +183,7 @@ func pointsToDeployment(pointer *uint, deploymentID uint) bool {
 
 func computeExecutorExists(tx *gorm.DB, nodeID uint) error {
 	var node model.OpenFlareNode
-	return tx.Select("id").Where("id = ? AND node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL", nodeID).Take(&node).Error
+	return tx.Select("id").Where("id = ? AND node_type IN ('edge_node', ?) AND engine = 'pingora' AND quarantined_at IS NULL", nodeID, model.OpenFlareComputeNodeType).Take(&node).Error
 }
 
 // ListComputeAssignments lists current work for the authenticated execution node.
@@ -211,7 +211,7 @@ func computeAssignments(conn *gorm.DB, node *model.OpenFlareNode) *gorm.DB {
 		Select("d.*, r.revision, r.attempt, CASE WHEN p.active_deployment_id = d.id THEN TRUE ELSE FALSE END AS active").
 		Joins("JOIN of_compute_projects AS p ON p.id = d.project_id AND (d.id = p.active_deployment_id OR d.id = p.pending_deployment_id)").
 		Joins("JOIN of_compute_preparations AS r ON r.deployment_id = d.id").
-		Joins("JOIN of_nodes AS n ON n.id = d.executor_node_id AND n.node_type = 'edge_node' AND n.engine = 'pingora' AND n.quarantined_at IS NULL").
+		Joins("JOIN of_nodes AS n ON n.id = d.executor_node_id AND n.node_type IN ('edge_node', ?) AND n.engine = 'pingora' AND n.quarantined_at IS NULL", model.OpenFlareComputeNodeType).
 		Where("d.executor_node_id = ? AND n.access_token = ?", node.ID, node.AccessToken)
 }
 
