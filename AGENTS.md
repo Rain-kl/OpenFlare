@@ -16,6 +16,8 @@
 | `of-cache-framework` | 业务缓存（RAM/Redis/DB）、失效、多节点同步 |
 | `of-push-notification` | 通知推送事件、统一触发器、带推送的业务 |
 | `of-release-guide` | Version Bump 双语提交信息（中英文以 `---` 分隔） |
+| `product-design` | **所有带前端界面功能必读**：页面结构、交互容器选型、信息层级、操作流程、权限与可达状态决策 |
+| `ui-design` | **所有带前端界面功能必读**：信息密度控制（`product-ui`）、代码构建（Build）、视觉与交互审计（Audit）及边界压测（Break） |
 | `shadcn` | 添加/修改/组合 shadcn/ui 组件 |
 | `Humanizer` | 系统文案, 文档编写, 前端提示任何文字性的增删改查 |
 
@@ -34,6 +36,7 @@
 - 核心业务（如 `oauth`、`user`）禁止直接 import push/custom_events；经 `internal/listener` 发域事件，push 在 bootstrap 订阅。
 - 依赖任务/推送注册的测试须显式 `bootstrap.RegisterTasks()` / `RegisterPushDomainEvents()` 等，不依赖 `init()`。
 - API 错误必须 `response.Abort*` + `ErrorHandlerMiddleware`；禁止 Handler 直接 `c.JSON(..., response.Err(...))` 或用 HTTP 200 表示失败。
+- **前端界面开发强制流程**：任何新增或调整前端界面的功能，编码前必须先调用 `product-design`（`shape`/`spec`/`action`/`harden`）完成页面结构、容器选型、操作范围与状态矩阵决策，再调用 `ui-design`（`Build`/`Audit`/`Break`，配合 `product-ui`）完成编码、审计与边界压测；视觉令牌、虚线无阴影与公共组件规范以本文件约定为准。
 
 ### 文档与 Changelog
 
@@ -110,6 +113,39 @@
 
 - Next.js：以 `node_modules/next/dist/docs/` 为准（训练数据可能过时）。
 - 示例与视觉基准：`frontend/app/(main)/admin/demo`、`frontend/app/(main)/pages`。
+
+### 界面设计与交互决策（必须使用 `product-design` + `ui-design`）
+
+开发任何带前端界面的功能，**必须**按「先 `product-design` 定结构与交互 → 再 `ui-design`（`product-ui` / `Build` / `Audit` / `Break`）落地与验证」两阶段执行，重点解决以下六类问题（若与 `ui-design` 通用规则有差异，视觉令牌、虚线无阴影及组件复用以本节后续规则为准）：
+
+1. **页面结构（独立页面 vs Tab vs 二级页面）**
+   - **独立一级页面**：具备独立导航入口、独立核心任务目标、且需要稳定可分享 URL 的顶层资源列表或工作台（如 `/nodes`、`/websites`、`/waf`、`/admin/users`）。
+   - **Tab 页签**：同一路由、同一核心实体或工作区内的并行视角切换与平级分类（如详情页内的概览/配置/监控/日志，或同域设置的分组）；切换 Tab 不得丢失当前实体上下文，且每个 Tab 须独立拆文件。
+   - **二级页面（`detail` / `editor` / `preview` / `[id]`）**：承载单实体的深度详情、多区块复杂配置、规则/代码/模板编辑器或独立预览页（如 `nodes/detail`、`waf/rules/editor`、`responses/*/edit`）；须支持刷新直达与明确返回路径。
+2. **交互容器（行内编辑 vs 弹窗 vs 抽屉 vs 独立编辑页）**
+   - 遵循 `product-design` `inline-before-modal`（先内联、后浮层）与 `no-nested-modals`（严禁弹窗套弹窗）：
+   - **行内编辑 / 开关**：列表中高频、单字段、即时生效的轻量操作（如 `ListActionSwitch` 启停、内联筛选栏、局部展开详情）。
+   - **弹窗（`Dialog` / `ConfirmDialog`）**：需要立即聚焦的短决策——不可逆或高风险操作确认（统一使用 `ConfirmDialog`；可逆常规操作优先直接执行并提供反馈，不滥用确认弹窗），或字段很少（通常不超过 5 项）的快速新建/重命名/绑定。
+   - **抽屉（`Sheet`）**：需要在**保留背后列表或主视图上下文**的同时查看中等复杂度详情、侧边筛选或局部编辑的场景。
+   - **独立编辑页**：多区块表单、脚本/JSON/规则编排、含实时预览与分步校验，或需要浏览器历史与独立 URL 承载的重量级编辑任务。
+3. **信息层级（首屏突出 vs 详情收口）**
+   - 遵循 `product-design` `one-primary-action` 与 `ui-design` 信息清晰原则：每个视图只突出一个主行动（CTA）。
+   - **列表/首屏突出**：仅展示识别标志（名称/域名/IP）、运行与健康状态（`StatusBadge`）、关键指标/配额及高频操作，通过主次字重与 `foreground`/`muted-foreground` 拉开层级。
+   - **收进详情/抽屉/次级区块**：长文本、完整 ID 与审计时间、原始 JSON/日志载荷、低频高级参数与诊断字段；用 `KeyValueGrid` 或二级详情展示，避免撑高列表行或干扰主视线。
+4. **信息密度（表格、紧凑列表、趋势图优先，拒绝卡片墙）**
+   - 遵循 `ui-design` `product-ui` 原则，优先保证数据扫描效率与克制留白，**禁止**为凑布局把数据拆成满屏大卡片网格（仅当卡片本身是独立交互单元或逻辑分区时使用 `<Card>` / `<SectionCard>`）：
+   - **表格（`DataTableFrame`）**：多字段结构化对比、分页检索、排序与行内操作的首选；数字与 ID 列使用 `tabular-nums` 或 `font-mono`。
+   - **紧凑列表**：字段较少、结构略异构或只需单行摘要加右侧操作区的集合，采用紧凑列表项。
+   - **趋势图（ECharts + `useChartThemePalette`）**：流量、延迟、命中率、拦截量等随时间变化的连续观测数据优先用时序趋势图；汇总数值用精简指标条承接。
+5. **操作流程（降步骤与三类操作分层）**
+   - 遵循 `product-design` `smallest-intervention` 与 `no-redundant-entry`：能由系统推导或使用安全默认值的，不要求用户重复输入或增加多余中间步骤。
+   - **日常操作**（启停、刷新、重试、检索、日志排查）：紧贴数据行或视图顶部工具栏，一步直达、即时反馈。
+   - **资源管理**（资源增删改查、分组与绑定）：保持「列表检索 → 详情/编辑 → 危险删除（`ConfirmDialog`）」的稳定闭环，不丢失筛选与分页上下文。
+   - **系统配置**（全局开关、阈值策略、集成凭据）：归入 `/admin/settings`、`/admin/system` 或各域 `settings` 页面，采用显式保存/重置与变更影响提示，不与日常高频操作混杂。
+6. **设计一致性（统一模式与闭环验证）**
+   - 同类功能必须复用同一套页面骨架、工具栏槽位顺序（左标题/搜索筛选、右主创建按钮；操作列统一 `ListActions`）、状态展示（`StatusBadge`）及加载/空/错反馈（`LoadingState`、`EmptyState`、`ErrorDisplay`，且区分「尚无数据」与「筛选无结果」两种空状态）。
+   - 新增界面前须先对齐基准页面（`admin/demo`、`admin/users`、`pages`、`admin/database`）与 `@/components/common`，禁止为同类场景另起炉灶。
+   - 编码完成后须按 `ui-design` `Audit`（核查 `loading`/`empty`/`error`/`disabled` 全状态）与 `Break`（长文本、空数据、单条数据、超大数值、窄屏与暗色模式）完成自检。
 
 ### 组件库与目录放置
 
