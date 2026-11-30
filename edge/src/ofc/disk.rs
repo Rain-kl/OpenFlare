@@ -1,4 +1,7 @@
-use super::{BlockKey, BLOCK_SIZE};
+use super::{
+    volume::{Admission, Reservation, Volume},
+    BlockKey, VolumeLedger, BLOCK_SIZE,
+};
 use anyhow::{ensure, Context, Result};
 use bytes::Bytes;
 use lru::LruCache;
@@ -36,6 +39,7 @@ pub(super) struct Disk {
 
 struct Store {
     directory: PathBuf,
+    volume: Volume,
     segments: BTreeMap<u64, Segment>,
     next_segment: u64,
     probation: LruCache<BlockKey, Arc<Slot>>,
@@ -49,7 +53,6 @@ struct Store {
     archive_capacity: usize,
     archive_used: usize,
     archive_reserved: usize,
-    archive_unwritten: usize,
     archives: LruCache<[u8; 32], Arc<Archive>>,
 }
 
@@ -74,6 +77,7 @@ pub(crate) struct ArchiveWriter {
     written: usize,
     cost: usize,
     _permit: OwnedSemaphorePermit,
+    reservation: Reservation,
 }
 
 struct Segment {
@@ -94,6 +98,7 @@ impl Disk {
         archive_capacity: usize,
         reserve: u64,
         limits: (usize, usize),
+        volumes: &VolumeLedger,
     ) -> Result<Option<Arc<Self>>> {
         let directory = state.join("ofc");
         if capacity == 0 && !directory.try_exists()? {
@@ -136,6 +141,7 @@ impl Disk {
         let probation_limit = (slots / 5).max(1).min(slots);
         Ok(Some(Arc::new(Self {
             store: Mutex::new(Store {
+                volume: volumes.volume(&directory)?,
                 directory,
                 segments: BTreeMap::new(),
                 next_segment: 0,
@@ -150,7 +156,6 @@ impl Disk {
                 archive_capacity,
                 archive_used: 0,
                 archive_reserved: 0,
-                archive_unwritten: 0,
                 archives: LruCache::unbounded(),
             }),
             reads: Arc::new(Semaphore::new(limits.0)),
@@ -184,23 +189,20 @@ impl Disk {
         let disk = self.clone();
         tokio::task::spawn_blocking(move || {
             let cost = archive_cost(size);
-            let staging = {
-                // The waterline must include any concurrent block allocation.
-                let Ok(_writer) = disk.write_retry.try_lock() else {
+            let (staging, reservation) = {
+                let mut store = disk.store.lock().expect("OFC disk index lock poisoned");
+                if size == 0 || store.archives.contains(&digest) {
+                    return Ok(None);
+                }
+                let Admission::Reserved(reservation) = store.reserve_space(cost)? else {
                     return Ok(None);
                 };
-                let mut store = disk.store.lock().expect("OFC disk index lock poisoned");
-                if size == 0
-                    || store.archives.contains(&digest)
-                    || !store.has_space_for(cost)?
-                    || !store.reserve_archive(cost)?
-                {
+                if !store.reserve_archive(cost) {
                     return Ok(None);
                 }
                 let file = tempfile::tempfile_in(&store.directory)?;
                 store.archive_reserved += cost;
-                store.archive_unwritten += cost;
-                file
+                (file, reservation)
             };
             Ok(Some(ArchiveWriter {
                 file: Some(staging),
@@ -211,6 +213,7 @@ impl Disk {
                 written: 0,
                 cost,
                 _permit: permit,
+                reservation,
             }))
         })
         .await?
@@ -350,20 +353,17 @@ impl Disk {
     }
 
     fn write_block(&self, key: BlockKey, data: &[u8]) -> Result<Option<Arc<Slot>>> {
-        let slot = {
+        let (slot, _reservation) = {
             let mut store = self.store.lock().expect("OFC disk index lock poisoned");
             if let Some(slot) = store.locate(&key) {
                 return Ok(Some(slot.clone()));
             }
-            if !store.has_space()? {
-                store.trim()?;
-                if !store.has_space()? {
-                    self.pressure.store(true, Ordering::Relaxed);
-                    return Ok(None);
-                }
-            }
+            let Some(reservation) = store.reserve_block()? else {
+                self.pressure.store(true, Ordering::Relaxed);
+                return Ok(None);
+            };
             self.pressure.store(false, Ordering::Relaxed);
-            store.reserve_slot()?
+            (store.reserve_slot()?, reservation)
         };
         let Some(slot) = slot else {
             return Ok(None);
@@ -380,19 +380,19 @@ impl Disk {
 }
 
 impl Store {
-    fn reserve_archive(&mut self, cost: usize) -> Result<bool> {
+    fn reserve_archive(&mut self, cost: usize) -> bool {
         if cost > self.archive_capacity {
-            return Ok(false);
+            return false;
         }
         // Avoid evicting the block tier to admit background archive traffic.
         while self.archive_used + self.archive_reserved + cost > self.archive_capacity
             || self.archives.len() >= MAX_ARCHIVES
         {
             if !self.evict_archive() {
-                return Ok(false);
+                return false;
             }
         }
-        Ok(true)
+        true
     }
 
     fn evict_archive(&mut self) -> bool {
@@ -444,14 +444,27 @@ impl Store {
         self.free.push(slot.expect("OFC invalidated slot exists"));
     }
 
-    fn has_space(&self) -> Result<bool> {
-        self.has_space_for(BLOCK_SIZE + HEADER_SIZE + self.archive_unwritten)
+    fn reserve_block(&mut self) -> Result<Option<Reservation>> {
+        let cost = BLOCK_SIZE + HEADER_SIZE;
+        loop {
+            match self.reserve_space(cost)? {
+                Admission::Reserved(reservation) => return Ok(Some(reservation)),
+                Admission::Busy => return Ok(None),
+                Admission::LowSpace => (),
+            }
+            if !self.evict_archive() {
+                break;
+            }
+        }
+        self.trim_segment()?;
+        Ok(match self.reserve_space(cost)? {
+            Admission::Reserved(reservation) => Some(reservation),
+            _ => None,
+        })
     }
 
-    fn has_space_for(&self, cost: usize) -> Result<bool> {
-        let stats = rustix::fs::statvfs(&self.directory)?;
-        let available = stats.f_bavail.saturating_mul(stats.f_frsize);
-        Ok(available >= self.reserve.saturating_add(cost as u64))
+    fn reserve_space(&self, cost: usize) -> Result<Admission> {
+        Ok(self.volume.reserve(&self.directory, self.reserve, cost)?)
     }
 
     fn reserve_slot(&mut self) -> Result<Option<Arc<Slot>>> {
@@ -535,12 +548,7 @@ impl Store {
         Ok(id)
     }
 
-    fn trim(&mut self) -> Result<()> {
-        while self.evict_archive() {
-            if self.has_space()? {
-                return Ok(());
-            }
-        }
+    fn trim_segment(&mut self) -> Result<()> {
         let in_use: HashSet<_> = self
             .probation
             .iter()
@@ -644,12 +652,7 @@ impl ArchiveWriter {
             file.write_all(&bytes)?;
             writer.hash.update(&bytes);
             writer.written += bytes.len();
-            writer
-                .disk
-                .store
-                .lock()
-                .expect("OFC disk index lock poisoned")
-                .archive_unwritten -= bytes.len();
+            writer.reservation.consume(bytes.len() as u64);
             Ok(writer)
         })
         .await?
@@ -672,7 +675,6 @@ impl ArchiveWriter {
         store.archive_used += self.cost;
         store.archives.put(digest, archive);
         store.archive_reserved -= self.cost;
-        store.archive_unwritten -= self.cost - self.written;
         Ok(())
     }
 }
@@ -687,7 +689,6 @@ impl Drop for ArchiveWriter {
                 .lock()
                 .expect("OFC disk index lock poisoned");
             store.archive_reserved -= self.cost;
-            store.archive_unwritten -= self.cost - self.written;
         }
     }
 }
@@ -702,9 +703,16 @@ mod tests {
         let good = Bytes::from(vec![7; BLOCK_SIZE]);
         let digest = Sha256::digest(&good).into();
         let capacity = archive_cost(good.len());
-        let disk = Disk::open(state.path(), capacity, capacity, 0, (8, 4))
-            .unwrap()
-            .unwrap();
+        let disk = Disk::open(
+            state.path(),
+            capacity,
+            capacity,
+            0,
+            (8, 4),
+            &VolumeLedger::default(),
+        )
+        .unwrap()
+        .unwrap();
         let begin = || disk.begin_archive(digest, good.len());
         let writer = begin().await.unwrap().unwrap();
         let partial = writer.append(good.slice(..BLOCK_SIZE / 2)).await.unwrap();
@@ -738,10 +746,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn archive_reservation_counts_against_other_ofc_stores_on_the_volume() {
+        let state = tempfile::tempdir().unwrap();
+        let http = state.path().join("http");
+        let stats = rustix::fs::statvfs(state.path()).unwrap();
+        let available = stats.f_bavail * stats.f_frsize;
+        let limit = available - (128 << 20);
+        let archive_capacity = 64 << 20;
+        let ledger = VolumeLedger::default();
+        let pages = Disk::open(
+            state.path(),
+            archive_capacity,
+            archive_capacity,
+            limit,
+            (2, 1),
+            &ledger,
+        )
+        .unwrap()
+        .unwrap();
+        let http = Disk::open(&http, 8 << 20, 0, limit, (2, 1), &ledger)
+            .unwrap()
+            .unwrap();
+        let volume = pages.store.lock().unwrap().volume.clone();
+        let stats = rustix::fs::statvfs(state.path()).unwrap();
+        let available = stats.f_bavail * stats.f_frsize;
+        // Constrain available allocation deterministically without filling the filesystem.
+        let Admission::Reserved(previous) = volume
+            .reserve(
+                state.path(),
+                limit,
+                (available - limit - (64 << 20)) as usize,
+            )
+            .unwrap()
+        else {
+            panic!("initial volume reservation failed");
+        };
+        let writer = pages
+            .begin_archive([1; 32], 48 << 20)
+            .await
+            .unwrap()
+            .unwrap();
+        let store = http.store.lock().unwrap();
+        assert!(matches!(
+            store.reserve_space(32 << 20).unwrap(),
+            Admission::Busy
+        ));
+        drop(writer);
+        assert!(matches!(
+            store.reserve_space(32 << 20).unwrap(),
+            Admission::Reserved(_)
+        ));
+        drop(previous);
+    }
+
+    #[tokio::test]
     async fn protects_readers_and_reuses_slots_under_the_disk_quota() {
         let state = tempfile::tempdir().unwrap();
         let quota = HEADER_SIZE + BLOCK_SIZE * 5;
-        let disk = Disk::open(state.path(), quota, 0, 0, (8, 4))
+        let volumes = VolumeLedger::default();
+        let disk = Disk::open(state.path(), quota, 0, 0, (8, 4), &volumes)
             .unwrap()
             .unwrap();
         let block = |number| {
@@ -779,10 +842,12 @@ mod tests {
 
         let segment = state.path().join("ofc/0000000000000000.ofc");
         assert_eq!(segment.metadata().unwrap().len(), quota as u64);
-        assert!(Disk::open(state.path(), quota, 0, 0, (8, 4)).is_err());
+        assert!(Disk::open(state.path(), quota, 0, 0, (8, 4), &volumes).is_err());
         assert!(segment.is_file());
         drop(disk);
-        assert!(Disk::open(state.path(), 0, 0, 0, (8, 4)).unwrap().is_none());
+        assert!(Disk::open(state.path(), 0, 0, 0, (8, 4), &volumes)
+            .unwrap()
+            .is_none());
         assert!(!segment.exists());
     }
 }

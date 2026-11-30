@@ -98,6 +98,7 @@ impl Reader {
         base_url: String,
         client: Client,
         cache_settings: ofc::Settings,
+        volume: ofc::VolumeLedger,
     ) -> Self {
         let state_path = state_dir.join("pages").join("ofpd-releases.json");
         let releases = match std::fs::read(&state_path) {
@@ -126,7 +127,7 @@ impl Reader {
             origin: Origin::new(base_url, client),
             metadata: Metadata::default(),
             admission: Arc::new(Semaphore::new(CONCURRENT_REQUESTS)),
-            payloads: ofc::Cache::new(cache_settings),
+            payloads: ofc::Cache::new(cache_settings, volume),
             origin_reads: Arc::new(Semaphore::new(CONCURRENT_REQUESTS)),
             regional: OnceLock::new(),
             warm: Arc::new(Semaphore::new(1)),

@@ -28,7 +28,7 @@
 1. **晋升。** 磁盘命中先交付需要的块。独立请求复访、逐出后很快再次缺件，或少量关键索引有明确收益时，再晋升 L1。合并一次取件的等待者只算一次访问。L1 复用已锁定的 TinyUFO，采用 TinyLFU 准入和 S3-FIFO 置换。另用字节许可计入仍被请求持有的旧块和在途缓冲。内核页缓存已能承接的热点，从关闭应用热块的基线衡量增益。 [TinyUFO](https://docs.rs/crate/TinyUFO/0.9.1/source/) · [Linux Multi-Gen LRU](https://kernel.org/doc/html/v6.15/mm/multigen_lru.html)
 2. **降级。** L1 淘汰时直接释放热数据引用，L2 已有的副本继续可读。内存独有的条目可直接回收，磁盘准入独立执行，不在 L1 淘汰时同步写盘。读者持有的数据在最后一个引用释放后才归还内存额度。内存紧张时先停预读、降热块额度，保留服务请求所需的索引和在途缓冲。 [CacheLib HybridCache 的层间迁移](https://cachelib.org/docs/Cache_Library_User_Guides/HybridCache/) · [Linux cgroup 内存记账](https://docs.kernel.org/admin-guide/cgroup-v2.html#memory-interface-files)
 3. **磁盘准入与置换。** 磁盘使用按字节计费的分段 LRU，试用区和保护区可从 `20% / 80%` 起测。首次合格读进入试用区，后续独立复访才提升，保护区满时将最久未访问的记录降回试用区。一次性顺序扫读只用传输缓冲或少量试用额度。写入速率、暂存和后台任务分别限额，优先保护前台。用近期逐出键的有界记录观察再次缺件，按实测决定是否调节冷热比例。 [2Q 原论文](https://www.vldb.org/conf/1994/P439.PDF) · [CacheLib 磁盘准入与回收](https://cachelib.org/docs/Cache_Library_User_Guides/Configure_HybridCache/) · [缓存库与配额评审](./edge-implementation-review.md#ofc-缓存与配额)
-4. **回收物理空间。** 优先复用已分配槽位。达到磁盘保留水位时，由后台退役可释放的冷段，等待旧读者结束，核对实际释放字节。前台拿不到所需预留时直通。按同一个卷账本核算段、索引、整包、暂存和已删除但仍被引用的空间。HTTP 小对象使用小记录布局，OFPD 逻辑块仍可用 64 KiB 固定槽。 [OFC 连续文件缓存](./ofpd-ofc-design.md#ofc-连续文件缓存)
+4. **回收物理空间。** Pages 与 Pingora HTTP 的 OFC 存储按文件系统设备共享空间预留。分配前从系统报告的实际可用空间扣除两边尚未落盘的预留量，再检查保留水位。若只是预留额度占满，本次写入跳过。实际空间不足时按该存储的置换顺序回收整包或冷段，读者持有期间保留文件。逻辑配额仍分别管理。后续可压缩 HTTP 小对象的磁盘记录。 [OFC 连续文件缓存](./ofpd-ofc-design.md#ofc-连续文件缓存)
 
 **弱节点可关闭 L1 和 L2。** 有界索引和数据缓冲仍能从区域或源站服务。首轮用 `1 vCPU / 512 MiB` 比较零缓存、只用磁盘与内核页缓存、再开启小额 L1。额度涵盖对象元数据、在途读写、等待者和发送中的共享缓冲。取件、校验和磁盘 I/O 的许可随任务或缓冲持有，直到实际结束。 [Linux 内存接口](https://docs.kernel.org/admin-guide/cgroup-v2.html#memory-interface-files) · [Tokio `spawn_blocking`](https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html)
 

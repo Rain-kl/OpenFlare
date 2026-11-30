@@ -26,7 +26,7 @@
 
 磁盘缓存初始化异常时自动回退至内存缓存，底层机制见 [OpenFlare Edge 架构设计](../design/pingora-edge-design.md)。
 
-在同一页签开启 **HTTP 缓存使用 OFC** 可切换 HTTP 缓存存储。内存、磁盘、对象上限和读写并发继续使用本页的 HTTP 缓存配置。HTTP 缓存的磁盘额度与下方 Pages 的额度分别计费，两者使用同一个磁盘保留水位。切换存储会重载工作线程，OFC 的 HTTP 缓存从空缓存开始。 [OFC HTTP 缓存后端](../design/edge-cache-design.md#4-ofc-存储后端设计)
+在同一页签开启 **HTTP 缓存使用 OFC** 可切换 HTTP 缓存存储。内存、磁盘、对象上限和读写并发继续使用本页的 HTTP 缓存配置。HTTP 与 Pages 各用配置的磁盘额度。同一文件系统上的两类 OFC 存储共享保留水位和未完成的写入预留。切换存储会重载工作线程，OFC 的 HTTP 缓存从空缓存开始。 [OFC HTTP 缓存后端](../design/edge-cache-design.md#4-ofc-存储后端设计)
 
 ### Pages OFC 缓存
 

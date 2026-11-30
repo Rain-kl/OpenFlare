@@ -1,6 +1,7 @@
 mod disk;
 mod memory;
 pub(crate) mod peer;
+mod volume;
 
 use anyhow::{ensure, Context, Result};
 use bytes::Bytes;
@@ -16,6 +17,7 @@ use std::{
 use tokio::sync::watch;
 
 pub(crate) use disk::{ArchiveReader, ArchiveWriter};
+pub(crate) use volume::VolumeLedger;
 
 pub(crate) const BLOCK_SIZE: usize = 64 << 10;
 const MAX_PENDING: usize = 512;
@@ -71,6 +73,7 @@ pub(crate) struct Cache {
     disk: OnceLock<Arc<Disk>>,
     settings: Settings,
     disk_limits: (usize, usize),
+    volume: VolumeLedger,
     pending: Mutex<HashMap<BlockKey, Weak<Receiver>>>,
 }
 
@@ -122,16 +125,22 @@ pub(crate) struct Fill {
 }
 
 impl Cache {
-    pub(crate) fn new(settings: Settings) -> Self {
-        Self::with_disk_limits(settings, 8, 4)
+    pub(crate) fn new(settings: Settings, volume: VolumeLedger) -> Self {
+        Self::with_disk_limits(settings, 8, 4, volume)
     }
 
-    pub(crate) fn with_disk_limits(settings: Settings, reads: usize, writes: usize) -> Self {
+    pub(crate) fn with_disk_limits(
+        settings: Settings,
+        reads: usize,
+        writes: usize,
+        volume: VolumeLedger,
+    ) -> Self {
         Self {
             memory: Memory::new(settings.ofc_memory_capacity_mib << 20),
             disk: OnceLock::new(),
             settings,
             disk_limits: (reads, writes),
+            volume,
             pending: Mutex::new(HashMap::new()),
         }
     }
@@ -143,8 +152,16 @@ impl Cache {
         let limits = self.disk_limits;
         for attempt in 0..16 {
             let state_dir = state_dir.to_owned();
+            let volume = self.volume.clone();
             let opened = tokio::task::spawn_blocking(move || {
-                Disk::open(&state_dir, capacity, archive_capacity, reserve, limits)
+                Disk::open(
+                    &state_dir,
+                    capacity,
+                    archive_capacity,
+                    reserve,
+                    limits,
+                    &volume,
+                )
             })
             .await
             .context("join OFC disk initialization")

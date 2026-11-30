@@ -47,6 +47,7 @@ pub struct Runtime {
     state: SnapshotStore,
     pages_releases: PagesReleases,
     pages_ofpd: crate::pages::ofpd::Reader,
+    ofc_volume: crate::ofc::VolumeLedger,
     keys: CertificateKeyRing,
     client: Client,
     access_logs: AccessLogSpool,
@@ -183,8 +184,14 @@ impl Runtime {
             .map_or_else(crate::ofc::Settings::default, |settings| {
                 settings.startup.ofc
             });
-        let pages_ofpd =
-            crate::pages::ofpd::Reader::open(&state_dir, base_url.clone(), client.clone(), ofc);
+        let ofc_volume = crate::ofc::VolumeLedger::default();
+        let pages_ofpd = crate::pages::ofpd::Reader::open(
+            &state_dir,
+            base_url.clone(),
+            client.clone(),
+            ofc,
+            ofc_volume.clone(),
+        );
         Ok(Self {
             base_url,
             token_type,
@@ -194,6 +201,7 @@ impl Runtime {
             state,
             pages_releases,
             pages_ofpd,
+            ofc_volume,
             keys: CertificateKeyRing::new(),
             client,
             access_logs,
@@ -250,6 +258,10 @@ impl Runtime {
 
     pub(crate) fn pages_ofpd(&self) -> crate::pages::ofpd::Reader {
         self.pages_ofpd.clone()
+    }
+
+    pub(crate) fn ofc_volume(&self) -> crate::ofc::VolumeLedger {
+        self.ofc_volume.clone()
     }
 
     async fn run(&self) {
