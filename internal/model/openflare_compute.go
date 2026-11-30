@@ -20,6 +20,13 @@ type ComputeProject struct {
 // TableName returns the database table.
 func (ComputeProject) TableName() string { return "of_compute_projects" }
 
+// ComputeRelease identifies a published deployment independently of executor readiness.
+type ComputeRelease struct {
+	ProjectID       uint   `json:"project_id"`
+	DeploymentID    uint   `json:"deployment_id"`
+	ReleaseSequence uint64 `json:"release_sequence"`
+}
+
 // ComputeDeployment identifies an immutable package and its initial executor.
 type ComputeDeployment struct {
 	ID             uint              `json:"id" gorm:"primaryKey"`

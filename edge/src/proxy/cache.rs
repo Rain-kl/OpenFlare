@@ -130,7 +130,6 @@ impl EdgeCache {
         };
         if route.cache.is_none()
             || route.is_pages()
-            || route.is_compute()
             || route.tunnel_id.is_some()
             || route.basic_auth_enabled
             || route.site_auth_ttl_hours != 0
@@ -174,6 +173,10 @@ impl EdgeCache {
             .cache
             .set_max_file_size_bytes((max_object * MIB).min(self.max_object_bytes as usize));
     }
+}
+
+pub(super) fn allows_compute_request(request: &RequestHeader) -> bool {
+    sharing::allowed_request(request)
 }
 
 fn disk_storage(
@@ -302,8 +305,10 @@ pub(super) fn response(
     session: &Session,
     response: &ResponseHeader,
     policy: &CachePolicy,
+    compute: bool,
 ) -> RespCacheable {
-    if response.headers.contains_key("set-cookie")
+    if (compute && !sharing::allows_public_response(response))
+        || response.headers.contains_key("set-cookie")
         || response.headers.get_all("vary").iter().any(|value| {
             value.to_str().map_or(true, |value| {
                 value.split(',').any(|name| name.trim() == "*")
@@ -315,8 +320,8 @@ pub(super) fn response(
     let controls = CacheControl::from_resp_headers(response);
     let defaults = CacheMetaDefaults::new(
         default_ttl,
-        if policy.stale_updating { 60 } else { 0 },
-        if policy.stale_on_error { 60 } else { 0 },
+        if !compute && policy.stale_updating { 60 } else { 0 },
+        if !compute && policy.stale_on_error { 60 } else { 0 },
     );
     filters::resp_cacheable(
         controls.as_ref(),

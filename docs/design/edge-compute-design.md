@@ -37,7 +37,7 @@ flowchart LR
 
 统一服务访问层复用 Pingora 上游机制。每条路径都定位到确定的部署和实例。Tunnel 根据主控授权将服务 ID 指向对应的本地服务，沿用现有 Relay 和 Noise 链路。转发授权针对服务和版本，独立于产物下载权限。Pages 正文取块使用现有 QUIC 公网 Edge 图谱。Relay、Connector 和内网 Compute 不属于该缓存图谱。 [计算放置与内网链路](./edge-compute-placement-design.md) · [OFC 选路](./edge-artifact-cache-framework.md#dijkstra-选路)
 
-已实现的计算访问路径为同机 socket 和内网 Tunnel。认证直连、统一路径选择，以及计算响应的 Pingora 缓存属于后续实施。接入缓存时，现役部署与就绪实例分开同步。站点显式开启后，使用完整 URI、站点、现役版本和 `Vary` 校验新鲜的公开响应。存在新鲜命中时，执行器是否在线不影响该响应。 [HTTP 缓存设计](./edge-cache-design.md)
+已实现的计算访问路径为同机 socket 和内网 Tunnel。私网及公网认证直连属于后续实施。现役部署与就绪实例分开同步。站点显式开启缓存后，Edge 使用完整 URI、站点、现役部署、发布序号和 `Vary` 查询缓存。只保存应用明确标为公开且有效期为正的响应。当前版本存在新鲜命中时，执行器下线期间仍可响应。 [HTTP 缓存设计](./edge-cache-design.md)
 
 ## 部署与发布
 

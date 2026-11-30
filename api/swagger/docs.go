@@ -30850,6 +30850,12 @@ const docTemplate = `{
                 "agent_settings": {
                     "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.AgentSettings"
                 },
+                "compute_releases": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.ComputeRelease"
+                    }
+                },
                 "compute_routes": {
                     "type": "array",
                     "items": {
@@ -42984,6 +42990,20 @@ const docTemplate = `{
                 },
                 "updated_at": {
                     "type": "string"
+                }
+            }
+        },
+        "model.ComputeRelease": {
+            "type": "object",
+            "properties": {
+                "deployment_id": {
+                    "type": "integer"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "release_sequence": {
+                    "type": "integer"
                 }
             }
         },

@@ -316,13 +316,18 @@ mod tests {
             "gateway_secret": "fixture", "grant": "call", "probe_grant": "probe", "expires_at": expiry})
         };
         let routes = crate::control::compute_routing::RemoteRoutes::default();
-        routes.replace(vec![serde_json::from_value(
-            json!({"project_id": 1, "deployment_id": 2,
-            "release_sequence": 1, "tunnel_id": 3, "relays": [relay(1), relay(2)],
+        let release = serde_json::from_value(
+            json!({"project_id": 1, "deployment_id": 2, "release_sequence": 1}),
+        )
+        .unwrap();
+        let path = serde_json::from_value(
+            json!({"project_id": 1, "deployment_id": 2, "release_sequence": 1,
+            "tunnel_id": 3, "relays": [relay(1), relay(2)],
             "alternates": [{"tunnel_id": 4, "relays": [relay(1)]}]}),
         )
-        .unwrap()]);
-        let route = routes.get(1).unwrap();
+        .unwrap();
+        routes.replace(vec![release], Some(vec![path]));
+        let route = routes.get(1).unwrap().remote.unwrap();
         assert_eq!(
             route
                 .relays

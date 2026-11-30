@@ -881,6 +881,10 @@ definitions:
     properties:
       agent_settings:
         $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.AgentSettings'
+      compute_releases:
+        items:
+          $ref: '#/definitions/model.ComputeRelease'
+        type: array
       compute_routes:
         items:
           $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRemoteRoute'
@@ -8923,6 +8927,15 @@ definitions:
         type: integer
       updated_at:
         type: string
+    type: object
+  model.ComputeRelease:
+    properties:
+      deployment_id:
+        type: integer
+      project_id:
+        type: integer
+      release_sequence:
+        type: integer
     type: object
   model.DNSAccount:
     properties:

@@ -124,6 +124,7 @@ struct Heartbeat {
     #[serde(default)]
     agent_settings: Option<AgentSettings>,
     compute_routes: Option<Vec<compute_routing::RemoteRoute>>,
+    compute_releases: Option<Vec<compute_routing::ActiveRelease>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -435,8 +436,8 @@ impl Runtime {
                 retry.wait().await;
                 continue;
             }
-            if let Some(routes) = response.compute_routes {
-                self.compute_routes.replace(routes);
+            if let Some(releases) = response.compute_releases {
+                self.compute_routes.replace(releases, response.compute_routes);
             }
             let performance_policy = match manifest.resources.get(PERFORMANCE_KEY) {
                 Some(resource) => match resource.read(self, PERFORMANCE_KEY).await {
@@ -855,7 +856,7 @@ impl Runtime {
                 "control plane revoked node credentials; wiping in-memory TLS keys"
             );
             self.keys.clear();
-            self.compute_routes.replace(Vec::new());
+            self.compute_routes.replace(Vec::new(), None);
             if let Some(cache) = self.http_cache {
                 cache.set_http_directory(None);
             }
