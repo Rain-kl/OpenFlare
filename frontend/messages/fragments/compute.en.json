@@ -81,7 +81,7 @@
     "noTraffic": "No request data in this period.",
     "directEndpoint": "Compute HTTPS endpoint",
     "directEndpointHint": "Set this when Compute runs on this node and accepts HTTPS. Use a hostname reachable by Edge with a trusted certificate.",
-    "selectExecutors": "Select standalone executors",
+    "selectExecutors": "Select several executors",
     "noExecutors": "No Compute nodes are available.",
     "registeredNodes": "Manage nodes",
     "topStatusCodes": "Most common HTTP status codes",

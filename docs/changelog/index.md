@@ -29,6 +29,8 @@ sidebar: false
 
 ### ⚡️ 优化与改进
 
+- 可为同一版本选择多台启用 Compute HTTPS 的 Edge，按就绪门槛发布并提供跨节点访问。
+
 - 可独立构建并打包 `openflare-compute` 的 Linux 发布归档，供计算节点安装和校验。
 
 - Compute 按近期调用槽位余量调整选路。已满的执行节点排在同版本中仍可接收请求的节点之后。

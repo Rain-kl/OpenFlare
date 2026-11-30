@@ -136,7 +136,7 @@ openflare-compute benchmark --component ./coremark.wasm
 
 `node_type` 可为 `compute_node` 或 `edge_node`。还可设置 `network_group`、`min_affinity_cores`、`min_temporary_free_bytes` 和 `min_temporary_free_inodes`。资源下限省略时为 `0`。独立计算候选须有已启用的计算 Tunnel，或配置直连地址并已上报监听状态。`prepare` 从容量样本有效且有空余版本槽的候选中优先选择可用内存较多的节点。现役部署和有效的准备预留共同占用版本槽。暂时没有合格容量时返回 `409 computeCapacityUnavailable`，发布意图保持原修订号，可直接重试。
 
-对内网节点可设置 `replicas`（`1` 至 `4`），并用 `min_ready` 指定激活所需的就绪副本数。省略 `min_ready` 时须等全部副本就绪。自动放置优先跨线路分组，也可用 `executor_node_ids` 指定有序名单。指定名单时，副本数默认为名单长度，显式填写 `replicas` 时须与名单长度一致。`prepare` 必须一次为全部副本预留成功。预留有效期为 `2` 分钟，过期后再次 `prepare` 会生成新的准备修订。部署历史通过 `replicas` 显示各节点的修订、准备尝试及租约，`executor_node_id` 和 `preparation` 继续显示首选节点及其状态。
+两类节点均可设置 `replicas`（`1` 至 `4`），并用 `min_ready` 指定激活所需的就绪副本数。多个 Edge 副本须各自提供已启用的 Compute HTTPS 入口。省略 `min_ready` 时须等全部副本就绪。自动放置优先跨线路分组，也可用 `executor_node_ids` 指定有序名单。指定名单时，副本数默认为名单长度，显式填写 `replicas` 时须与名单长度一致。`prepare` 必须一次为全部副本预留成功。预留有效期为 `2` 分钟，过期后再次 `prepare` 会生成新的准备修订。部署历史通过 `replicas` 显示各节点的修订、准备尝试及租约，`executor_node_id` 和 `preparation` 继续显示首选节点及其状态。
 
 ### 让内网计算节点准备部署
 
