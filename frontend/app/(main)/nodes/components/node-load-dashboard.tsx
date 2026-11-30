@@ -15,6 +15,10 @@ import {
 import { useTranslations } from 'next-intl';
 
 import { useChartThemePalette } from '@/components/data/chart-theme';
+import {
+  MetricTrendCard,
+  metricTrendBase,
+} from '@/components/data/metric-trend-chart';
 import { ResourceGauge } from '@/components/data/resource-gauge';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type {
@@ -23,7 +27,6 @@ import type {
 } from '@/lib/services/openflare';
 import { NodeService } from '@/lib/services/openflare';
 
-import { LoadMetricChartCard, loadMetricChartBase } from './load-metric-chart';
 import {
   formatBytes,
   formatBytesPerSecond,
@@ -112,7 +115,7 @@ export function NodeLoadDashboard({
   const diskPct = formatUsageRatio(latest?.storage_used_bytes, diskTotal);
 
   const baseAxisAndGrid = useMemo(
-    () => loadMetricChartBase(labels, palette),
+    () => metricTrendBase(labels, palette),
     [labels, palette],
   );
 
@@ -464,7 +467,7 @@ export function NodeLoadDashboard({
 
       {/* 6-Card Performance Charts Grid (emerald-insights layout) */}
       <div className='grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3'>
-        <LoadMetricChartCard
+        <MetricTrendCard
           title={t('obs.cpu')}
           readout={
             latest ? (
@@ -480,7 +483,7 @@ export function NodeLoadDashboard({
           emptyText={t('overview.noLoadData')}
           hasData={hasData}
         />
-        <LoadMetricChartCard
+        <MetricTrendCard
           title={t('obs.memory')}
           readout={
             latest
@@ -491,7 +494,7 @@ export function NodeLoadDashboard({
           emptyText={t('overview.noLoadData')}
           hasData={hasData}
         />
-        <LoadMetricChartCard
+        <MetricTrendCard
           title={t('overview.disk')}
           readout={
             latest
@@ -502,7 +505,7 @@ export function NodeLoadDashboard({
           emptyText={t('overview.noLoadData')}
           hasData={hasData}
         />
-        <LoadMetricChartCard
+        <MetricTrendCard
           title={t('overview.networkChart')}
           readout={
             latest ? (
@@ -524,7 +527,7 @@ export function NodeLoadDashboard({
           emptyText={t('overview.noLoadData')}
           hasData={hasData}
         />
-        <LoadMetricChartCard
+        <MetricTrendCard
           title={t('obs.connections')}
           readout={
             latest
@@ -535,7 +538,7 @@ export function NodeLoadDashboard({
           emptyText={t('overview.noLoadData')}
           hasData={hasData}
         />
-        <LoadMetricChartCard
+        <MetricTrendCard
           title={t('overview.processes')}
           readout={latest ? String(latest.process_count ?? 0) : '—'}
           option={processOption}

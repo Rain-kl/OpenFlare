@@ -13,10 +13,11 @@ import {
   resolveChartColor,
   useChartThemePalette,
 } from './chart-theme';
+import { metricTrendBase, MetricTrendPlot } from './metric-trend-chart';
 
 type TrendChartSeries = {
   label: string;
-  color: string;
+  color?: string;
   fillColor?: string;
   values: (number | null)[];
   variant?: 'line' | 'area';
@@ -34,6 +35,7 @@ type TrendChartProps = {
   summaryScope?: TrendChartSummaryScope;
   summaryHint?: string;
   compactSummary?: boolean;
+  metricStyle?: boolean;
 };
 
 type TooltipParam = {
@@ -68,35 +70,41 @@ export function TrendChart({
   summaryScope = 'last-point',
   summaryHint,
   compactSummary = false,
+  metricStyle = false,
 }: TrendChartProps) {
   const t = useTranslations('dataComponents');
   const palette = useChartThemePalette();
+  const hasData = labels.length > 0 && series.length > 0;
 
   const option = useMemo<EChartsOption>(() => {
     const axisFormatter = yAxisValueFormatter ?? defaultFormatter;
     const maxValue = calculateNiceAxisMax(
       series.flatMap((item) => item.values.filter((value) => value !== null)),
     );
+    const base = metricTrendBase(labels, palette);
 
     return {
-      animationDuration: 500,
-      animationEasing: 'cubicOut',
-      grid: {
-        left: 16,
-        right: 16,
-        top: 20,
-        bottom: 20,
-        containLabel: true,
-      },
+      ...base,
+      ...(metricStyle
+        ? { legend: { ...base.legend, type: 'scroll' } }
+        : {
+            animationDuration: 500,
+            animationEasing: 'cubicOut',
+            grid: {
+              left: 16,
+              right: 16,
+              top: 20,
+              bottom: 20,
+              containLabel: true,
+            },
+            legend: { show: false },
+            xAxis: {
+              ...base.xAxis,
+              axisLabel: { color: palette.mutedForeground, margin: 14 },
+            },
+          }),
       tooltip: {
-        trigger: 'axis',
-        backgroundColor: palette.popover,
-        borderColor: palette.border,
-        borderWidth: 1,
-        textStyle: {
-          color: palette.popoverForeground,
-          fontSize: 12,
-        },
+        ...base.tooltip,
         formatter: (params: unknown) => {
           const items = Array.isArray(params) ? (params as TooltipParam[]) : [];
           if (items.length === 0) {
@@ -136,26 +144,6 @@ export function TrendChart({
           return [header, ...rows].join('<br/>');
         },
       },
-      legend: {
-        show: false,
-      },
-      xAxis: {
-        type: 'category',
-        boundaryGap: false,
-        data: labels,
-        axisLine: {
-          lineStyle: {
-            color: palette.border,
-          },
-        },
-        axisTick: {
-          show: false,
-        },
-        axisLabel: {
-          color: palette.mutedForeground,
-          margin: 14,
-        },
-      },
       yAxis: {
         type: 'value',
         min: 0,
@@ -163,6 +151,7 @@ export function TrendChart({
         splitNumber: 4,
         axisLabel: {
           color: palette.mutedForeground,
+          fontSize: metricStyle ? 10 : undefined,
           formatter: (value: number) => axisFormatter(value),
         },
         splitLine: {
@@ -172,8 +161,10 @@ export function TrendChart({
           },
         },
       },
-      series: series.map((item) => {
-        const strokeColor = resolveChartColor(item.color, palette.primary);
+      series: series.map((item, index) => {
+        const strokeColor = metricStyle
+          ? palette.series[index % palette.series.length]
+          : resolveChartColor(item.color ?? '', palette.primary);
         const areaColor = item.fillColor
           ? resolveChartColor(item.fillColor, `${strokeColor}33`)
           : `${strokeColor}33`;
@@ -186,13 +177,13 @@ export function TrendChart({
           symbolSize: 8,
           lineStyle: {
             color: strokeColor,
-            width: 3,
+            width: metricStyle ? 2 : 3,
           },
           itemStyle: {
             color: strokeColor,
           },
           areaStyle:
-            item.variant === 'area'
+            !metricStyle && item.variant === 'area'
               ? {
                   color: areaColor,
                 }
@@ -205,9 +196,37 @@ export function TrendChart({
         };
       }),
     };
-  }, [labels, palette, series, yAxisValueFormatter]);
+  }, [labels, metricStyle, palette, series, yAxisValueFormatter]);
 
-  if (labels.length === 0 || series.length === 0) {
+  if (metricStyle) {
+    return (
+      <div className='flex min-w-0 flex-col gap-3'>
+        {showSummary && hasData ? (
+          <div className='flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-muted-foreground tabular-nums'>
+            {summaryHint ? <span>{summaryHint}</span> : null}
+            {series.map(({ label, values, valueFormatter }) => {
+              const value = resolveSummaryValue(
+                values.filter((point) => point !== null),
+                summaryScope,
+              );
+              return (
+                <span key={label}>
+                  {label} {(valueFormatter ?? defaultFormatter)(value)}
+                </span>
+              );
+            })}
+          </div>
+        ) : null}
+        <MetricTrendPlot
+          option={option}
+          emptyText={t('noTrend')}
+          hasData={hasData}
+        />
+      </div>
+    );
+  }
+
+  if (!hasData) {
     return (
       <div
         className={cn(

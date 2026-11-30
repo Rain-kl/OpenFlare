@@ -19,11 +19,13 @@ export function TrafficTrendChart({
   title,
   description,
   compactSummary,
+  metricStyle,
 }: {
   points: TrafficTrendPoint[];
   title?: string;
   description?: string;
   compactSummary?: boolean;
+  metricStyle?: boolean;
 }) {
   const t = useTranslations('dashboard.trafficTrend');
   return (
@@ -44,6 +46,7 @@ export function TrafficTrendChart({
           summaryScope='total'
           summaryHint={t('summaryHint')}
           compactSummary={compactSummary}
+          metricStyle={metricStyle}
           series={[
             {
               label: t('requests'),

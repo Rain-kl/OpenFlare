@@ -91,7 +91,10 @@ export default function OpenFlareDashboardPage() {
           <LatencyStage countryLatencies={overview.country_latencies} />
 
           <div className='grid gap-6'>
-            <TrafficTrendChart points={overview.trends.traffic_24h} />
+            <TrafficTrendChart
+              points={overview.trends.traffic_24h}
+              metricStyle
+            />
           </div>
 
           <div className='grid gap-6'>
