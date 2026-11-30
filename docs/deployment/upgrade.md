@@ -61,6 +61,11 @@ Server 启动时自动执行未运行的 goose 迁移并重编站点快照。
 
 - **Docker 更新**：保留 `openflare-edge-data` 数据卷，拉取 `:latest`（或 `:canary`）并重建容器。
 
+## OpenFlare Compute 更新
+
+- **主机脚本更新**：运行 `sudo /opt/openflare-compute/install-openflare-compute.sh --update`。追加 `canary` 可切换到预览版，追加 `--version compute-vX.Y.Z` 可指定版本。
+- **Docker 更新**：保留配置文件挂载，拉取对应标签并重建容器。命令与参数见 [Compute 部署指南](./openflare-compute.md#docker-部署)。
+
 ## OpenFlare DNS 更新
 
 - **控制台远程更新**：已启用 `openflare-dns-update.path` 的 systemd 主机可在 **DNS 管理** > **SmartDNS** > **权威实例** 执行单台或批量更新（启动失败时自动回滚）。

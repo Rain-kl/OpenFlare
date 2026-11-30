@@ -1,0 +1,19 @@
+FROM debian:bookworm-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 openflare-compute \
+    && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin openflare-compute \
+    && install -d -m 0700 -o 10001 -g 10001 /run/openflare-compute
+
+ARG TARGETARCH
+COPY --chmod=0755 ${TARGETARCH}/openflare-compute /usr/local/bin/openflare-compute
+
+ARG VERSION=dev
+ARG SOURCE_URL=https://github.com/Rain-kl/OpenFlare
+LABEL org.opencontainers.image.source=$SOURCE_URL \
+      org.opencontainers.image.version=$VERSION
+
+USER 10001:10001
+ENTRYPOINT ["/usr/local/bin/openflare-compute"]

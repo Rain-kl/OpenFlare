@@ -7,6 +7,7 @@
     "---组件部署---",
     "server",
     "openflare-edge",
+    "openflare-compute",
     "openflare-dns",
     "---隧道基础设施---",
     "relay",

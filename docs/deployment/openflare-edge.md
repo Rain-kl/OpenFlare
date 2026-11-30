@@ -120,7 +120,7 @@ curl --unix-socket "$run_dir/function.sock" http://localhost/hello
 
 执行器在实例化成功后创建 socket，进程正常退出时清理 socket。此命令用于本机验证部署包。
 
-如需复制到其他同架构 Linux 主机，在构建机运行 `make package-compute VERSION=0.1.0`。归档位于 `dist/openflare-compute_0.1.0_linux_<arch>.tar.gz`，包含执行器、版本文件与 `SHA256SUMS`。在目标机解压后校验并安装。
+如需从源码生成 Linux 归档，在同架构 Linux 构建机运行 `make package-compute VERSION=compute-v0.1.0`。归档位于 `dist/openflare-compute_compute-v0.1.0_linux_<arch>.tar.gz`，包含执行器、安装脚本、版本文件与 `SHA256SUMS`。正式版和 Canary 的安装方式见 [Compute 部署指南](./openflare-compute.md)。
 
 ```bash
 sha256sum -c SHA256SUMS
