@@ -13,10 +13,7 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 
-export function loadMetricChartBase(
-  labels: string[],
-  palette: ChartThemePalette,
-) {
+export function metricTrendBase(labels: string[], palette: ChartThemePalette) {
   return {
     animationDuration: 350,
     grid: { left: 10, right: 12, top: 14, bottom: 24, containLabel: true },
@@ -44,7 +41,7 @@ export function loadMetricChartBase(
   } satisfies EChartsOption;
 }
 
-export function LoadMetricChartCard({
+export function MetricTrendCard({
   title,
   description,
   readout,
@@ -75,19 +72,35 @@ export function LoadMetricChartCard({
         </div>
       </CardHeader>
       <CardContent className='pt-1'>
-        {hasData ? (
-          <ReactECharts
-            option={option}
-            notMerge
-            lazyUpdate
-            style={{ height: 192, width: '100%' }}
-          />
-        ) : (
-          <div className='flex h-48 items-center justify-center rounded-lg border border-dashed text-xs text-muted-foreground'>
-            {emptyText}
-          </div>
-        )}
+        <MetricTrendPlot
+          option={option}
+          emptyText={emptyText}
+          hasData={hasData}
+        />
       </CardContent>
     </Card>
+  );
+}
+
+export function MetricTrendPlot({
+  option,
+  emptyText,
+  hasData,
+}: {
+  option: EChartsOption;
+  emptyText: string;
+  hasData: boolean;
+}) {
+  return hasData ? (
+    <ReactECharts
+      option={option}
+      notMerge
+      lazyUpdate
+      style={{ height: 192, width: '100%' }}
+    />
+  ) : (
+    <div className='flex h-48 items-center justify-center rounded-lg border border-dashed text-xs text-muted-foreground'>
+      {emptyText}
+    </div>
   );
 }

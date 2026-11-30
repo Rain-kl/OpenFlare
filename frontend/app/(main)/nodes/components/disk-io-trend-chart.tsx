@@ -4,11 +4,14 @@ import type { EChartsOption } from 'echarts';
 import { useTranslations } from 'next-intl';
 
 import { useChartThemePalette } from '@/components/data/chart-theme';
+import {
+  MetricTrendCard,
+  metricTrendBase,
+} from '@/components/data/metric-trend-chart';
 import type { DiskIOTrendPoint } from '@/lib/services/openflare';
 import { formatBytesPerSecond } from '@/lib/utils/metrics';
 
 import { formatTrendHour } from '../../components/dashboard/dashboard-utils';
-import { LoadMetricChartCard, loadMetricChartBase } from './load-metric-chart';
 
 // Each point contains the total bytes transferred in one hour.
 const DISK_BUCKET_SECONDS = 3600;
@@ -34,7 +37,7 @@ export function DiskIOTrendChart({ points }: { points: DiskIOTrendPoint[] }) {
   const writeRates = points.map((point) =>
     diskBytesToRate(point.disk_write_bytes),
   );
-  const base = loadMetricChartBase(labels, palette);
+  const base = metricTrendBase(labels, palette);
   const option: EChartsOption = {
     ...base,
     tooltip: {
@@ -75,7 +78,7 @@ export function DiskIOTrendChart({ points }: { points: DiskIOTrendPoint[] }) {
   };
 
   return (
-    <LoadMetricChartCard
+    <MetricTrendCard
       title={t('diskIo.title')}
       description={t('diskIo.description')}
       readout={

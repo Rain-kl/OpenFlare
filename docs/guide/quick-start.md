@@ -75,6 +75,6 @@ sudo bash install-openflare-edge.sh \
 
 ![节点列表中的在线 Edge 节点](../assets/images/node-list.png)
 
-站点接入流量后，可在 **数据看板** 查看全集群请求量、独立 IP、状态码分布与来源地域统计：
+站点接入流量后，可在 **数据看板** 查看全集群请求量、独立 IP、状态码分布与来源地域统计。两张 24 小时趋势图分别展示请求量、收发流量与宿主机 CPU 和内存使用率，汇总值列在图表上方。
 
 ![OpenFlare 数据看板总览](../assets/images/dashboard-overview.png)

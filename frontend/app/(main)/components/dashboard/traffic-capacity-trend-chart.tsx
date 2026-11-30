@@ -22,31 +22,27 @@ export function TrafficCapacityTrendChart({
   const t = useTranslations('dashboard.trafficCapacity');
   const tc = useTranslations('dashboard.capacityTrend');
   return (
-    <Card className='border-dashed shadow-none'>
+    <Card className='min-w-0'>
       <CardHeader>
         <CardTitle className='text-sm font-semibold'>{t('title')}</CardTitle>
       </CardHeader>
-      <CardContent className='space-y-6'>
+      <CardContent className='flex flex-col gap-6'>
         <TrendChart
           labels={networkPoints.map((point) =>
             formatTrendHour(point.bucket_started_at),
           )}
-          height={180}
+          metricStyle
           summaryScope='total'
           summaryHint={t('networkHint')}
           yAxisValueFormatter={formatBytes}
           series={[
             {
               label: t('received'),
-              color: '#22c55e',
-              fillColor: 'rgba(34, 197, 94, 0.14)',
-              variant: 'area',
               values: networkPoints.map((point) => point.bytes_received),
               valueFormatter: formatBytes,
             },
             {
               label: t('provided'),
-              color: '#38bdf8',
               values: networkPoints.map((point) => point.bytes_provided),
               valueFormatter: formatBytes,
             },
@@ -57,16 +53,13 @@ export function TrafficCapacityTrendChart({
           labels={capacityPoints.map((point) =>
             formatTrendHour(point.bucket_started_at),
           )}
-          height={180}
+          metricStyle
           summaryScope='average'
           summaryHint={t('capacityHint')}
           yAxisValueFormatter={formatPercent}
           series={[
             {
               label: tc('avgCpu'),
-              color: '#0f766e',
-              fillColor: 'rgba(15, 118, 110, 0.15)',
-              variant: 'area',
               values: capacityPoints.map(
                 (point) => point.average_cpu_usage_percent,
               ),
@@ -74,7 +67,6 @@ export function TrafficCapacityTrendChart({
             },
             {
               label: tc('avgMemory'),
-              color: '#2563eb',
               values: capacityPoints.map(
                 (point) => point.average_memory_usage_percent,
               ),
