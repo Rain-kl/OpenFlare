@@ -9,6 +9,7 @@ import http.server
 import io
 import ipaddress
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -294,13 +295,16 @@ class Controller(http.server.BaseHTTPRequestHandler):
         assert self.headers["X-Agent-Token"] == "node-credential"
         assert self.headers["Accept-Encoding"] == "identity"
         package = self.server.ofpd[deployment_id]
-        etag = '"' + hashlib.sha256(package).hexdigest() + '"'
+        digest = getattr(self.server, "benchmark_digest", None) or hashlib.sha256(package).hexdigest()
+        etag = '"' + digest + '"'
         if self.headers.get("If-Match") != etag:
             self.data(None, 412)
             return
         first, last = map(int, self.headers["Range"].removeprefix("bytes=").split("-"))
         assert 0 <= first <= last < len(package)
         self.server.ofpd_reads.append((deployment_id, first, last))
+        if first < getattr(self.server, "benchmark_body_end", 0):
+            time.sleep(self.server.benchmark_origin_delay)
         if first < getattr(self.server, "ofpd_block_data_before", 0):
             self.data(None, 503)
             return
@@ -682,9 +686,10 @@ def start_controller(version):
     return server
 
 
-def regional(binary, *, archive_only=False, diffusion=False):
+def regional(binary, *, archive_only=False, diffusion=False, benchmark=False):
     version = binary_version(binary)
-    body = b"".join(bytes([byte]) * OFPD_BLOCK for byte in range(1, 7))
+    block_count = 129 if benchmark else 6
+    body = b"".join(bytes([byte]) * OFPD_BLOCK for byte in range(1, block_count + 1))
     package, descriptor, _ = make_ofpd({"asset.bin": body})
     path_offset = OFPD_HEADER + len(body)
     archive, metadata = make_pages(1, b"unused")
@@ -731,7 +736,7 @@ def regional(binary, *, archive_only=False, diffusion=False):
             while http_port == tls_port:
                 tls_port = unused_port()
             node.performance = json.loads(Path(__file__).with_name("performance_policy.json").read_text())
-            node.performance.update(threads=1, ofc_memory_capacity_mib=1,
+            node.performance.update(threads=1, ofc_memory_capacity_mib=16 if benchmark else 1,
                                     ofc_peer_port=unused_port(socket.SOCK_DGRAM))
             if prewarm:
                 node.performance.update(ofc_memory_capacity_mib=0, ofc_disk_capacity_mib=2,
@@ -740,6 +745,10 @@ def regional(binary, *, archive_only=False, diffusion=False):
             node.cert_keys = {"1": (cert_hash, key_pem)}
             node.active = active
             node.pages, node.ofpd = pages, {1: package}
+            if benchmark:
+                node.benchmark_digest = descriptor["sha256"]
+                node.benchmark_body_end = path_offset
+                node.benchmark_origin_delay = 0.0
             log_path = directory / "edge.log"
             logs.append(log_path)
             with log_path.open("w") as log:
@@ -778,6 +787,67 @@ def regional(binary, *, archive_only=False, diffusion=False):
         try:
             a, a_port, a_edge = start_node("fixture-a", prewarm=archive_only or diffusion)
             b, b_port, _ = start_node("fixture-b", prewarm=diffusion)
+            if benchmark:
+                b.benchmark_origin_delay = 0.04
+                assert wait_for(lambda: request(a_port, 0, len(body) - 1) == (206, body), seconds=20)
+                assert wait_for(lambda: request(b_port, len(body) - 1, len(body) - 1) == (206, body[-1:]))
+
+                class TLSConnection(http.client.HTTPSConnection):
+                    def __init__(self):
+                        super().__init__("pages.edge.test", b_port, timeout=4, context=ssl._create_unverified_context())
+
+                    def connect(self):
+                        connection = socket.create_connection(("127.0.0.1", b_port), self.timeout)
+                        self.sock = self._context.wrap_socket(connection, server_hostname=self.host)
+
+                clients = [TLSConnection() for _ in range(8)]
+                for client in clients:
+                    cleanup.callback(client.close)
+
+                def burst(workers, begin):
+                    barrier = threading.Barrier(len(clients))
+                    stop_at = begin + 4 * OFPD_BLOCK - 1
+
+                    def one(client):
+                        barrier.wait(4)
+                        before = time.perf_counter()
+                        client.request("GET", "/asset.bin", headers={"Authorization": basic,
+                                       "Range": f"bytes={begin}-{stop_at}"})
+                        response = client.getresponse()
+                        first = response.read(1)
+                        ttfb = time.perf_counter() - before
+                        payload = first + response.read()
+                        assert response.status == 206 and payload == body[begin:stop_at + 1], response.status
+                        return ttfb * 1000, (time.perf_counter() - before) * 1000
+
+                    return list(workers.map(one, clients))
+
+                def percentile(samples, fraction):
+                    return sorted(samples)[math.ceil(len(samples) * fraction) - 1]
+
+                def measure(workers, name, first, last):
+                    before = len(spans(b))
+                    samples = []
+                    for index in range(first, last):
+                        samples.extend(burst(workers, index * 4 * OFPD_BLOCK))
+                    body_reads = spans(b)[before:]
+                    records = {"mode": name, "requests": len(samples), "origin_reads": len(body_reads),
+                               "origin_body_bytes": sum(end - start + 1 for start, end in body_reads)}
+                    for i, key in enumerate(("ttfb", "complete")):
+                        grouped = [s[i] for s in samples]
+                        for f in (0.5, 0.95, 0.99):
+                            records[f"{key}_p{int(f * 100)}_ms"] = round(percentile(grouped, f), 2)
+                    print(json.dumps(records), flush=True)
+
+                with ThreadPoolExecutor(max_workers=8) as workers:
+                    burst(workers, 31 * 4 * OFPD_BLOCK)
+                    measure(workers, "direct origin", 0, 12)
+                    a.ofc_neighbors, b.ofc_neighbors = [advertise(b)], [advertise(a)]
+                    wait_for(lambda: all("OFC peer connected" in log.read_text() for log in logs))
+                    measure(workers, "regional peer", 12, 24)
+                    stop(a_edge)
+                    measure(workers, "peer stopped", 24, 29)
+                return
             if diffusion:
                 b.ofpd_block_data_before = path_offset
                 a.ofc_neighbors, b.ofc_neighbors = [advertise(b)], [advertise(a)]
@@ -1469,6 +1539,8 @@ if __name__ == "__main__":
         regional(binary, archive_only=True)
     elif "--diffusion" in sys.argv[2:]:
         regional(binary, diffusion=True)
+    elif "--regional-benchmark" in sys.argv[2:]:
+        regional(binary, benchmark=True)
     elif "--regional" in sys.argv[2:]:
         regional(binary)
     else:

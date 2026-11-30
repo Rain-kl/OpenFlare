@@ -624,7 +624,10 @@ mod tests {
         for number in 0..4 {
             let (key, body) = block(number);
             disk.write_block(key, &body).unwrap();
-            assert_eq!(disk.read(key).await.unwrap().as_ref(), &body);
+            let slot = disk
+                .pin(key)
+                .expect("written block can be pinned and promoted");
+            assert_eq!(disk.read_pinned(key, slot).await.unwrap().as_ref(), &body);
         }
         let (cold, body) = block(4);
         disk.write_block(cold, &body).unwrap();
@@ -637,7 +640,8 @@ mod tests {
 
         let (tail, body) = block(6);
         disk.write_block(tail, &body).unwrap();
-        assert_eq!(disk.read(tail).await.unwrap()[0], 6);
+        let slot = disk.pin(tail).expect("new block reuses the freed slot");
+        assert_eq!(disk.read_pinned(tail, slot).await.unwrap()[0], 6);
         assert!(disk.contains(&block(3).0));
         assert!(!disk.contains(&block(0).0));
 
