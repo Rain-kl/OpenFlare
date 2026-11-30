@@ -21,6 +21,8 @@ sidebar: false
 
 ### 🛠 修复
 
+- Compute 安装器直接读取 GitHub Release 信息选择正式版或 Canary，无需在计算节点额外安装 `jq`。
+- Edge 和 Compute 可通过 HTTP 或 HTTPS 连接 OpenFlare Server 控制端。
 - 计算服务直连地址只在计算实例的新增和编辑表单中显示。编辑边缘节点时会保留该节点已配置的地址。
 - 修复 Relay 和 OpenFlared 在关闭自更新能力的运行环境中误判收到重启通知并退出的问题。
 - 修复 Linux 上 Edge 自更新完成后，定时延迟检测和主动网络探测因子进程启动失败而无法执行的问题。

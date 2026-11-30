@@ -17,7 +17,6 @@ service_user=openflare-compute
 runtime_args=()
 stable_pattern='^compute-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 release_pattern="${stable_pattern%?}(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$"
-canary_pattern="${stable_pattern%?}-canary\.[0-9]+$"
 
 log() { printf '[openflare-compute] %s\n' "$*"; }
 die() { printf '[openflare-compute] %s\n' "$*" >&2; exit 1; }
@@ -51,6 +50,36 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+compute_release_candidates() {
+  awk -F '"' -v arch="$arch" '
+    /^  \{$/ { tag = draft = prerelease = published = ""; in_assets = has_asset = 0; next }
+    /^    "tag_name": / { tag = $4 }
+    /^    "draft": false,?$/ { draft = "false" }
+    /^    "prerelease": true,?$/ { prerelease = "true" }
+    /^    "prerelease": false,?$/ { prerelease = "false" }
+    /^    "published_at": / { published = $4 }
+    /^    "assets": \[$/ { in_assets = 1; next }
+    in_assets && /^      \{$/ { asset_name = asset_state = ""; next }
+    in_assets && /^        "name": / { asset_name = $4; next }
+    in_assets && /^        "state": / { asset_state = $4; next }
+    in_assets && /^      \},?$/ {
+      expected = "openflare-compute_" tag "_linux_" arch ".tar.gz"
+      if (asset_name == expected && asset_state == "uploaded") has_asset = 1
+      next
+    }
+    in_assets && /^    \],?$/ { in_assets = 0; next }
+    /^  \},?$/ {
+      if (draft == "false" && published != "" && has_asset) {
+        if (prerelease == "true" && tag ~ /^compute-v[0-9]+\.[0-9]+\.[0-9]+-canary\.[0-9]+$/) {
+          print published, tag, prerelease
+        } else if (prerelease == "false" && tag ~ /^compute-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/) {
+          print published, tag, prerelease
+        }
+      }
+    }
+  '
+}
+
 if [[ -n "$version" ]]; then
   [[ "$version" =~ $release_pattern ]] || die "invalid Compute release tag: $version"
   [[ "$channel" == stable ]] || die "use either canary or --version"
@@ -75,34 +104,23 @@ for dependency in curl flock sha256sum systemctl tar; do
 done
 
 resolve_version() {
-  local page=1 json candidates pattern="$stable_pattern" prerelease=false
-  if [[ "$channel" == canary ]]; then
-    pattern="$canary_pattern"
-    prerelease=true
-  fi
+  local page=1 json candidates release_tags
   while :; do
     json="$(curl -fsSL "https://api.github.com/repos/$repo/releases?per_page=100&page=$page")" || return
-    candidates="$(jq -r --arg pattern "$pattern" --arg arch "$arch" --argjson prerelease "$prerelease" '
-      .[] | select(.draft == false and .prerelease == $prerelease and .published_at)
-      | select(.tag_name | test($pattern))
-      | .tag_name as $tag
-      | select(any(.assets[]; .state == "uploaded" and
-          .name == "openflare-compute_\($tag)_linux_\($arch).tar.gz"))
-      | "\(.published_at) \($tag)"
-    ' <<< "$json")" || return
+    candidates="$(printf '%s' "$json" | compute_release_candidates)"
     if [[ -n "$candidates" ]]; then printf '%s\n' "$candidates"; fi
-    if (( $(jq 'length' <<< "$json") < 100 )); then break; fi
+    mapfile -t release_tags < <(printf '%s' "$json" | sed -nE 's/^[[:space:]]*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p')
+    if (( ${#release_tags[@]} < 100 )); then break; fi
     page=$((page + 1))
   done
 }
 
 if [[ -z "$version" ]]; then
-  command -v jq >/dev/null || die "jq is required to resolve the release channel"
   candidates="$(resolve_version)"
   if [[ "$channel" == canary ]]; then
     version="$(LC_ALL=C sort -r <<< "$candidates" | awk 'NR == 1 { print $2 }')"
   else
-    version="$(awk '{ print $2 }' <<< "$candidates" | LC_ALL=C sort -Vr | sed -n '1p')"
+    version="$(awk '$3 == "false" { print $2 }' <<< "$candidates" | LC_ALL=C sort -Vr | sed -n '1p')"
   fi
   [[ -n "$version" ]] || die "no $channel Compute release found for $arch"
 fi
@@ -128,6 +146,13 @@ trap 'exit 1' INT TERM
 
 package="openflare-compute_${version}_linux_${arch}"
 log "downloading $package"
+release_json="$(curl -fsSL "https://api.github.com/repos/$repo/releases/tags/$version")"
+release_tag="$(printf '%s' "$release_json" | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/')"
+[[ "$release_tag" == "$version" ]] || die "Compute release tag mismatch: $version"
+asset="$package.tar.gz"
+if ! printf '%s' "$release_json" | grep -Fq "\"name\": \"$asset\""; then
+  die "release archive not found for $arch: $asset"
+fi
 curl -fsSL "https://github.com/$repo/releases/download/$version/$package.tar.gz" -o "$download/release.tar.gz"
 tar -xzf "$download/release.tar.gz" -C "$download" \
   "$package/openflare-compute" "$package/VERSION" "$package/SHA256SUMS" "$package/scripts/install-openflare-compute.sh"
