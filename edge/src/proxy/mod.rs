@@ -336,13 +336,23 @@ impl ProxyHttp for ProxyService {
             .snapshot
             .as_ref()
             .ok_or_else(|| Error::explain(InternalError, "cache snapshot disappeared"))?;
-        Ok(cache::key(
+        let max_object = session.cache.max_file_size_bytes().unwrap_or_default();
+        let mut key = cache::key(
             session.req_header(),
             if ctx.https { "https" } else { "http" },
             &ctx.host,
             &snapshot.payload_checksum,
-            session.cache.max_file_size_bytes().unwrap_or_default(),
-        ))
+            max_object,
+        );
+        self.cache.sharing_key(
+            &mut key,
+            session.req_header(),
+            snapshot,
+            &ctx.host,
+            max_object,
+            &self.pages_ofpd,
+        );
+        Ok(key)
     }
 
     fn cache_vary_filter(

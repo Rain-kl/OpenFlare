@@ -48,6 +48,7 @@ pub struct Runtime {
     pages_releases: PagesReleases,
     pages_ofpd: crate::pages::ofpd::Reader,
     ofc_volume: crate::ofc::VolumeLedger,
+    http_cache: Option<&'static dyn crate::ofc::peer::http_cache::Source>,
     keys: CertificateKeyRing,
     client: Client,
     access_logs: AccessLogSpool,
@@ -204,6 +205,7 @@ impl Runtime {
             pages_releases,
             pages_ofpd,
             ofc_volume,
+            http_cache: None,
             keys: CertificateKeyRing::new(),
             client,
             access_logs,
@@ -266,6 +268,13 @@ impl Runtime {
         self.ofc_volume.clone()
     }
 
+    pub(crate) fn attach_http_cache(
+        &mut self,
+        cache: &'static dyn crate::ofc::peer::http_cache::Source,
+    ) {
+        self.http_cache = Some(cache);
+    }
+
     async fn run(&self) {
         let _lease = match crate::runtime::claim_control(&self.state_dir).await {
             Ok(lease) => lease,
@@ -307,6 +316,9 @@ impl Runtime {
                 .map_or(0, |settings| settings.startup.ofc.ofc_peer_port);
             if let Err(error) = self.pages_ofpd.start_regional(&identity.node_id, peer_port) {
                 tracing::warn!(%error, "OFC regional endpoint unavailable");
+            }
+            if let Some((regional, cache)) = self.pages_ofpd.regional().zip(self.http_cache) {
+                regional.attach_http_cache(cache);
             }
             if let Some(current) = self.state.current() {
                 if let Err(error) = authenticated.fetch_missing_keys(&current).await {
@@ -443,6 +455,14 @@ impl Runtime {
                 executor.offer(&manifest);
             }
             site.reconcile(self, node_id, &manifest, wake).await;
+            if let Some(cache) = self.http_cache {
+                let snapshot = self.state.current();
+                cache.set_http_snapshot(
+                    snapshot
+                        .as_ref()
+                        .map(|snapshot| snapshot.payload_checksum.as_str()),
+                );
+            }
             pages_wake.notify_one();
             if current.is_none() && self.reconcile_performance(performance_policy) {
                 return;
@@ -466,6 +486,7 @@ impl Runtime {
         const PROBE_KEY: &str = "ofc-probe.v1";
         const GRAPH_KEY: &str = "ofc-graph.v1";
         const OWNERS_KEY: &str = "ofc-fill-owners.v1";
+        const HTTP_KEY: &str = "ofc-http.v1";
         let Some(regional) = self.pages_ofpd.regional() else {
             return;
         };
@@ -501,6 +522,19 @@ impl Runtime {
         if let Err(error) = result {
             tracing::warn!(%error, "could not apply OFC neighbor directory");
             return;
+        }
+        if let Some(cache) = self.http_cache {
+            let directory = match manifest.resources.get(HTTP_KEY) {
+                Some(resource) => match resource.read_bounded(self, HTTP_KEY, 4096).await {
+                    Ok(directory) => Some(directory),
+                    Err(error) => {
+                        tracing::warn!(%error, "could not apply OFC HTTP cache directory");
+                        None
+                    }
+                },
+                None => None,
+            };
+            cache.set_http_directory(directory);
         }
         use crate::ofc::peer::graph::{Graph, MAX_GRAPH_BYTES};
         let result = match manifest.resources.get(GRAPH_KEY) {
@@ -813,6 +847,9 @@ impl Runtime {
             );
             self.keys.clear();
             self.compute_routes.replace(Vec::new());
+            if let Some(cache) = self.http_cache {
+                cache.set_http_directory(None);
+            }
             if let Some(regional) = self.pages_ofpd.regional() {
                 regional.revoke();
             }

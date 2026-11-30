@@ -62,6 +62,7 @@ var configProviders = []configProvider{
 	{key: ofcProbeKey, describe: describeOFCProbe},
 	{key: ofcGraphKey, describe: describeOFCGraph},
 	{key: ofcFillOwnersKey, describe: describeOFCFillOwners},
+	{key: ofcHTTPKey, describe: describeOFCHTTP},
 	{key: computeKey, describe: describeComputeAssignments},
 	{key: ipGroupPrefix, prefix: true, describe: describeIPGroups},
 }

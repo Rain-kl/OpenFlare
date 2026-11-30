@@ -1,4 +1,5 @@
 mod ofc;
+mod sharing;
 
 use crate::protocol::config::{CachePolicy, RouteCache};
 use crate::runtime::performance::{node_memory_limit, Cache, DiskCacheSettings, Startup};
@@ -106,6 +107,39 @@ impl EdgeCache {
 
     pub(super) fn disk_cleanup(&self) -> Option<DiskCleanup> {
         self.cleanup.clone()
+    }
+
+    pub(super) fn ofc_storage(&self) -> Option<&'static HttpStorage> {
+        match self.cleanup.as_ref()? {
+            DiskCleanup::Ofc { storage, .. } => Some(*storage),
+            DiskCleanup::Pingap { .. } => None,
+        }
+    }
+
+    pub(super) fn sharing_key(
+        &self,
+        key: &mut CacheKey,
+        request: &RequestHeader,
+        snapshot: &crate::config::AppliedConfig,
+        host: &str,
+        max_object: usize,
+        pages: &crate::pages::ofpd::Reader,
+    ) {
+        let Some((storage, route)) = self.ofc_storage().zip(snapshot.route_for_host(host)) else {
+            return;
+        };
+        if route.cache.is_none()
+            || route.is_pages()
+            || route.is_compute()
+            || route.tunnel_id.is_some()
+            || route.basic_auth_enabled
+            || route.site_auth_ttl_hours != 0
+        {
+            return;
+        }
+        if sharing::allowed_request(request) {
+            storage.scope_key(key, route.id, snapshot, max_object, pages);
+        }
     }
 
     pub(super) fn enable(
@@ -374,7 +408,8 @@ mod tests {
         assert_eq!(settings.startup.disk_cache.cache_disk_capacity_mib, 0);
         assert_eq!(settings.startup.disk_cache.cache_disk_reading_max, 32);
         settings.startup.disk_cache.cache_disk_capacity_mib = 64;
-        let cache = EdgeCache::open(state.path(), Some(&settings.startup), Default::default()).unwrap();
+        let cache =
+            EdgeCache::open(state.path(), Some(&settings.startup), Default::default()).unwrap();
         assert!(cache.disk_cleanup().is_none());
         assert_eq!(std::fs::read(path).unwrap(), b"not a cache directory");
     }
