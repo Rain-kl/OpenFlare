@@ -15,6 +15,8 @@ use std::{
 };
 use tokio::sync::watch;
 
+pub(crate) use disk::{ArchiveReader, ArchiveWriter};
+
 pub(crate) const BLOCK_SIZE: usize = 64 << 10;
 const MAX_PENDING: usize = 512;
 
@@ -240,18 +242,15 @@ impl Cache {
                 .is_some_and(|disk| disk.wants_archive(digest, size))
     }
 
-    pub(crate) async fn archive_has_space(&self, size: usize) -> bool {
-        if let Some(disk) = self.disk.get() {
-            return disk.archive_has_space(size).await;
+    pub(crate) async fn begin_archive(&self, digest: [u8; 32], size: usize) -> Result<Option<ArchiveWriter>> {
+        match self.disk.get() {
+            Some(disk) => disk.begin_archive(digest, size).await,
+            None => Ok(None),
         }
-        false
     }
 
-    pub(crate) async fn store_archive(&self, digest: [u8; 32], bytes: Bytes) -> bool {
-        if let Some(disk) = self.disk.get() {
-            return disk.store_archive(digest, bytes).await;
-        }
-        false
+    pub(crate) fn archive_reader(&self, digest: &[u8; 32]) -> Option<ArchiveReader> {
+        self.disk.get()?.archive_reader(digest)
     }
 
     pub(crate) async fn read_archive(
