@@ -210,6 +210,8 @@ pub struct RelayServiceSpec {
     pub listen_port: u16,
     #[serde(default)]
     pub state: String,
+    #[serde(default)]
+    pub compute_call_key: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -422,6 +424,8 @@ pub struct TunnelConnectorConfigResponse {
     pub config_revision: i64,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    #[serde(default)]
+    pub compute_call_key: Option<String>,
     #[serde(default)]
     pub pool_id: u64,
     #[serde(default = "default_ha_relay_count")]

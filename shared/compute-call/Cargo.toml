@@ -1,0 +1,10 @@
+[package]
+name = "openflare-compute-call"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[dependencies]
+base64 = "0.22"
+http = "1"
+ring = "0.17"

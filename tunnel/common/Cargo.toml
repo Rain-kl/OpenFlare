@@ -7,11 +7,16 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 base64.workspace = true
+bytes.workspace = true
 flate2.workspace = true
 futures-util.workspace = true
 http.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
 ipnet.workspace = true
 libc.workspace = true
+openflare-compute-call.workspace = true
 rand.workspace = true
 reqwest.workspace = true
 same-file.workspace = true

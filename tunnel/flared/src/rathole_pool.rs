@@ -93,8 +93,9 @@ impl RatholeClientPool {
             cfg.candidate_relays.iter().map(|r| (r.id, r)).collect();
 
         let mut desired_relays = HashMap::new();
+        let compute_only = cfg.compute_call_key.is_some();
         for att in &cfg.attachments {
-            if att.state == "stale" {
+            if att.state == "stale" || (compute_only && att.transport != "noise") {
                 continue;
             }
             if let Some(&relay) = relay_by_id.get(&att.relay_id) {
@@ -135,7 +136,7 @@ impl RatholeClientPool {
                 },
             );
 
-            for svc in &cfg.services {
+            for svc in cfg.services.iter().filter(|_| !compute_only) {
                 if svc.relay_id != 0 && svc.relay_id != relay_id {
                     continue;
                 }

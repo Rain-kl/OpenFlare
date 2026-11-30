@@ -83,6 +83,7 @@ jobs:
             docker/Dockerfile.edge
             edge
             shared/probe
+            shared/compute-call
             shared/edgeassets
             docker/entrypoints/edge-entrypoint.sh
           sparse-checkout-cone-mode: false

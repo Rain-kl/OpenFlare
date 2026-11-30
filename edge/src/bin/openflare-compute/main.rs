@@ -10,6 +10,7 @@ use http::{header, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::{body::Incoming, server::conn::http1, service::service_fn};
 use managed::Managed;
+use openflare_compute_call::Verifier;
 use std::convert::Infallible;
 use std::fs;
 use std::future::Future;
@@ -49,6 +50,12 @@ struct Options {
     /// Separate authorized control socket for a managed set of deployments.
     #[arg(long)]
     control_socket: Option<PathBuf>,
+    /// Dedicated tunnel using this managed invocation socket.
+    #[arg(long, requires_all = ["control_socket", "tunnel_call_key"])]
+    tunnel_id: Option<u64>,
+    /// Unpadded base64url public key for validating tunnel invocation grants.
+    #[arg(long, requires = "tunnel_id")]
+    tunnel_call_key: Option<String>,
     #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u8).range(2..=16))]
     max_deployments: u8,
 }
@@ -71,6 +78,9 @@ async fn main() -> Result<()> {
 
 async fn run(options: Options) -> Result<()> {
     let concurrency = usize::from(options.concurrency);
+    let tunnel_verifier = options.tunnel_id.zip(options.tunnel_call_key)
+        .map(|(id, key)| Verifier::new(id, &key).context("invalid compute tunnel ID or public key"))
+        .transpose()?;
     match options.control_socket {
         Some(control_path) => {
             let (control, _control_socket) = bind_socket(&control_path)?;
@@ -78,6 +88,7 @@ async fn run(options: Options) -> Result<()> {
             let state = Arc::new(Managed::new(
                 concurrency,
                 usize::from(options.max_deployments),
+                tunnel_verifier,
             ));
             let control_state = state.clone();
             tracing::info!(socket = %options.socket.display(), "compute executor listening");

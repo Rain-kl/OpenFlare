@@ -75,6 +75,10 @@ flowchart LR
 
 ### 复用 Tunnel 的边界
 
+当前 Relay、Connector 和执行器已实现专用隧道绑定。Relay 沿用现有 Gateway，通过管理协议接收 `compute_ingress` 服务与验证公钥。Connector 通过既有配置接收同一公钥，并由 `--compute-invoke-socket` 指定同机目标。执行器使用 `--tunnel-id` 和 `--tunnel-call-key` 绑定调用 socket。主控发放绑定、签发授权及入口发现远程部署仍需接入。
+
+三处校验同一份 Ed25519 授权，覆盖隧道 ID、固定部署 ID、入口节点 ID 和 Unix 秒级过期时间。校验时剩余有效期至多 120 秒。一个计算隧道绑定一个执行目标，Connector 直接访问该 Unix socket。验证通过的请求沿 Noise Attachment 传输。Relay 和 Connector 各自最多并发缓冲 8 次调用，按实际字节将请求和结果限制为 1 MiB，读取请求体的期限为 2 秒。连接目标失败时可以在发送前选择其他已授权连接，开始 HTTP 转发后连接断开、超时或普通 `5xx` 均结束本次调用。
+
 **常规 Tunnel 和计算共用 Relay Gateway 的通告端点及请求路径。** 现有 Gateway 直接监听 HTTP，Relay 心跳上报 `gateway_tls=false`。优先用已有反向代理为整个 Gateway 终止 TLS，明文后端只在本机可达，TLS 前置也遵守计算请求的缓冲和重试约束。控制面区分供 Edge 访问的 HTTPS 通告端点和 Relay 实际监听，避免心跳覆盖通告配置。Edge 按通告地址验证证书。已有经认证的加密私网也可承载同一个 Gateway，监听只对该网络开放。 [现有监听实现](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/relay/src/gateway.rs#L182-L217) · [现有心跳](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/relay/src/control.rs#L175-L189) · [网关目录编译](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/internal/apps/openflare/tunnel/routing.go#L191-L210)
 
 **Relay 到 Connector 首期使用现有 Noise 传输。** 主控只对计算目标授予 Noise Attachment。Relay 只在 Noise 上注册这类服务，也只把 Noise 地址交给 Gateway。当前 Relay 会在各启用的传输上注册同一个服务，WebSocket 的 TLS 配置为 `false`。计算切备只选择满足加密条件的其他 Relay 或已授权直连路径。 [Relay 服务注册](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/relay/src/rathole_mgr.rs#L101-L153) · [各传输配置](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/relay/src/rathole_mgr.rs#L259-L283)

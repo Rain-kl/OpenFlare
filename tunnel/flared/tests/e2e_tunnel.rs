@@ -1,3 +1,4 @@
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use bytes::Bytes;
 use http::{Request, StatusCode};
 use http_body_util::{BodyExt, Full};
@@ -7,6 +8,7 @@ use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder as ServerBuilder;
 use openflare_relay::gateway::{handle_request, RelayGatewayState};
 use openflare_relay::rathole_mgr::RatholeRelayManager;
+use openflare_tunnel_common::compute::{DEPLOYMENT_HEADER, GRANT_HEADER, SERVICE_TYPE};
 use openflare_tunnel_common::protocol::{
     RelayRuntimeConfigResponse, RelayServiceSpec, TunnelConnectorAttachmentGrant,
     TunnelConnectorConfigResponse, TunnelHTTPRouteRule, TunnelRelayCandidate,
@@ -14,10 +16,13 @@ use openflare_tunnel_common::protocol::{
 };
 use openflared::ingress::spawn_ingress_server;
 use openflared::rathole_pool::RatholeClientPool;
+use ring::signature::{Ed25519KeyPair, KeyPair};
 use std::net::TcpListener as StdTcpListener;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
-use tokio::net::TcpListener;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream, UnixListener};
 use tokio::sync::broadcast;
 
 const TEST_NOISE_PRIV: &str = "dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=";
@@ -53,9 +58,7 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
                                     io,
                                     service_fn(|_req: Request<Incoming>| async move {
                                         Ok::<_, hyper::Error>(Response::new(
-                                            Full::new(Bytes::from_static(b"hello-through-noise-rathole"))
-                                                .map_err(|never| match never {})
-                                                .boxed(),
+                                            Full::new(Bytes::from_static(b"hello-through-noise-rathole")),
                                         ))
                                     }),
                                 )
@@ -68,9 +71,11 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
     });
 
     // 2. Embedded openflared HTTP ingress
-    let (ingress_state, ingress_addr) = spawn_ingress_server(shutdown_tx.subscribe())
-        .await
-        .unwrap();
+    let compute_socket = temp.path().join("invoke.sock");
+    let (ingress_state, ingress_addr) =
+        spawn_ingress_server(Some(compute_socket.clone()), shutdown_tx.subscribe())
+            .await
+            .unwrap();
     let route = TunnelHTTPRouteRule {
         route_id: 77,
         site_name: "private-app".into(),
@@ -80,10 +85,6 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
         origin_host: String::new(),
         options_json: "{}".into(),
     };
-    ingress_state
-        .update_config(std::slice::from_ref(&route), &[], &["169.254.0.0/16".into()])
-        .await
-        .unwrap();
 
     // 3. OpenFlare Relay (Rathole Noise server + HTTP Gateway)
     let transport_port = free_port();
@@ -97,7 +98,7 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
         gw_state.clone(),
     ));
 
-    let relay_cfg = RelayRuntimeConfigResponse {
+    let mut relay_cfg = RelayRuntimeConfigResponse {
         id: 1,
         relay_id: "relay-e2e".into(),
         pool_id: 1,
@@ -125,6 +126,7 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
             transport: "noise".into(),
             listen_port: 0,
             state: "active".into(),
+            compute_call_key: String::new(),
         }],
     };
     relay_mgr.apply_config(&relay_cfg).await.unwrap();
@@ -164,12 +166,13 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
         ingress_addr,
         "tun_e2e_access".into(),
     ));
-    let conn_cfg = TunnelConnectorConfigResponse {
+    let mut conn_cfg = TunnelConnectorConfigResponse {
         tunnel_id: 7,
         tunnel_public_id: "tun-e2e".into(),
         name: "e2e-tun".into(),
         config_revision: 1,
         enabled: true,
+        compute_call_key: None,
         pool_id: 1,
         ha_relay_count: 1,
         preferred_transport: "noise".into(),
@@ -207,9 +210,10 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
             state: "active".into(),
             lease_expires_at_unix: 9999999999,
         }],
-        routes: vec![route.clone()],
+        routes: vec![route],
         services: Vec::new(),
     };
+    ingress_state.update_config(&conn_cfg).await.unwrap();
     client_pool.reconcile(&conn_cfg).await.unwrap();
 
     // 5. Wait for in-process Rathole Noise handshake and assert E2E response
@@ -246,10 +250,8 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
     assert_eq!(unauth.status(), StatusCode::FORBIDDEN);
 
     // 7. Verify dynamic CIDR policy block takes effect across live tunnel
-    ingress_state
-        .update_config(&[route], &[], &["127.0.0.0/8".into()])
-        .await
-        .unwrap();
+    conn_cfg.blocked_target_cidrs = vec!["127.0.0.0/8".into()];
+    ingress_state.update_config(&conn_cfg).await.unwrap();
     let blocked = http_client
         .get(format!("http://{gw_addr}/ping"))
         .header(HEADER_OPENFLARE_TUNNEL_ID, "7")
@@ -260,9 +262,170 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
         .unwrap();
     assert_eq!(blocked.status(), StatusCode::FORBIDDEN);
 
+    let key = Ed25519KeyPair::from_seed_unchecked(&[29; 32]).unwrap();
+    let public_key = URL_SAFE_NO_PAD.encode(key.public_key());
+    let verifier = openflare_tunnel_common::compute::Verifier::new(7, &public_key).unwrap();
+    let executor = UnixListener::bind(compute_socket).unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let acceptor = tokio::spawn({
+        let calls = calls.clone();
+        async move {
+            while let Ok((stream, _)) = executor.accept().await {
+                let calls = calls.clone();
+                let verifier = verifier.clone();
+                tokio::spawn(async move {
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .serve_connection(
+                            TokioIo::new(stream),
+                            service_fn(move |req: Request<Incoming>| {
+                                let calls = calls.clone();
+                                let verifier = verifier.clone();
+                                async move {
+                                    assert_eq!(verifier.authorize(req.headers()), Some(42));
+                                    assert!(!req
+                                        .headers()
+                                        .contains_key(HEADER_OPENFLARE_RELAY_AUTH));
+                                    let path = req.uri().to_string();
+                                    let body = req.into_body().collect().await.unwrap().to_bytes();
+                                    calls.fetch_add(1, Ordering::Relaxed);
+                                    if path == "/drop" {
+                                        return Err(std::io::Error::other(
+                                            "response lost after execution",
+                                        ));
+                                    }
+                                    let mut response = Response::new(Full::new(body));
+                                    response
+                                        .headers_mut()
+                                        .insert("x-test-path", path.parse().unwrap());
+                                    Ok(response)
+                                }
+                            }),
+                        )
+                        .await;
+                });
+            }
+        }
+    });
+
+    // A dedicated service uses the same Gateway and carries only signed compute calls.
+    conn_cfg.compute_call_key = Some(public_key.clone());
+    ingress_state.update_config(&conn_cfg).await.unwrap();
+    relay_cfg.services[0].service_type = SERVICE_TYPE.into();
+    relay_cfg.services[0].compute_call_key = public_key;
+    relay_mgr.apply_config(&relay_cfg).await.unwrap();
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let grant = sign_grant(&key, now + 60);
+    let expired = sign_grant(&key, now - 1);
+    let post = || {
+        http_client
+            .post(format!("http://{gw_addr}/app?q=1"))
+            .header(HEADER_OPENFLARE_TUNNEL_ID, "7")
+            .header(HEADER_OPENFLARE_RELAY_AUTH, &gw_secret)
+    };
+    for (deployment, signature) in [("43", &grant), ("42", &expired)] {
+        let response = post()
+            .header(DEPLOYMENT_HEADER, deployment)
+            .header(GRANT_HEADER, signature)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+    assert_eq!(
+        post().send().await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    let response = http_client
+        .post(format!("http://{ingress_addr}/app?q=1"))
+        .header(HEADER_OPENFLARE_TUNNEL_ID, "8")
+        .header(DEPLOYMENT_HEADER, "42")
+        .header(GRANT_HEADER, &grant)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+    for addr in [gw_addr, ingress_addr] {
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        let request = format!(
+            "POST /app HTTP/1.1\r\nHost: example.test\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n{HEADER_OPENFLARE_TUNNEL_ID}: 7\r\n{DEPLOYMENT_HEADER}: 42\r\n{GRANT_HEADER}: {grant}\r\n{HEADER_OPENFLARE_RELAY_AUTH}: {gw_secret}\r\n\r\n100001\r\n"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut upload = vec![b'a'; (1 << 20) + 1];
+        upload.extend_from_slice(b"\r\n0\r\n\r\n");
+        stream.write_all(&upload).await.unwrap();
+        let mut status = [0; 12];
+        tokio::time::timeout(Duration::from_secs(3), stream.read_exact(&mut status))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&status, b"HTTP/1.1 413");
+
+        let stalled = format!(
+            "POST /app HTTP/1.1\r\nHost: example.test\r\nConnection: close\r\nExpect: 100-continue\r\nTransfer-Encoding: chunked\r\n{HEADER_OPENFLARE_TUNNEL_ID}: 7\r\n{DEPLOYMENT_HEADER}: 42\r\n{GRANT_HEADER}: {grant}\r\n{HEADER_OPENFLARE_RELAY_AUTH}: {gw_secret}\r\n\r\n"
+        );
+        let mut uploads = Vec::new();
+        for _ in 0..openflare_tunnel_common::compute::MAX_BUFFERED_CALLS {
+            let mut client = TcpStream::connect(addr).await.unwrap();
+            client.write_all(stalled.as_bytes()).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(1), client.read_exact(&mut status))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(&status, b"HTTP/1.1 100");
+            uploads.push(client);
+        }
+        let mut overflow = TcpStream::connect(addr).await.unwrap();
+        overflow.write_all(stalled.as_bytes()).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(1), overflow.read_exact(&mut status))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&status, b"HTTP/1.1 503");
+        drop(uploads);
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+    let response = post()
+        .header(DEPLOYMENT_HEADER, "42")
+        .header(GRANT_HEADER, &grant)
+        .body("body preserved")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["x-test-path"], "/app?q=1");
+    assert_eq!(response.text().await.unwrap(), "body preserved");
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    let lost = http_client
+        .post(format!("http://{gw_addr}/drop"))
+        .header(HEADER_OPENFLARE_TUNNEL_ID, "7")
+        .header(HEADER_OPENFLARE_RELAY_AUTH, &gw_secret)
+        .header(DEPLOYMENT_HEADER, "42")
+        .header(GRANT_HEADER, &grant)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(lost.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    acceptor.abort();
+
     let _ = shutdown_tx.send(true);
     client_pool.shutdown_all().await;
     relay_mgr.shutdown().await;
+}
+
+fn sign_grant(key: &Ed25519KeyPair, expiry: u64) -> String {
+    let payload = format!("of-compute-v1:7:42:10:{expiry}");
+    format!(
+        "{payload}.{}",
+        URL_SAFE_NO_PAD.encode(key.sign(payload.as_bytes()))
+    )
 }
 
 use hyper::Response;

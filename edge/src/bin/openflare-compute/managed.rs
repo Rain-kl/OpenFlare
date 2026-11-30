@@ -4,16 +4,17 @@ use bytes::Bytes;
 use http::{header, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::Incoming;
+use openflare_compute_call::{Verifier, DEPLOYMENT_HEADER, GRANT_HEADER, TUNNEL_HEADER};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock, Semaphore};
 
 const DEPLOYMENTS_PATH: &str = "/v1/deployments";
 const DEPLOYMENT_PREFIX: &str = "/v1/deployments/";
-const DEPLOYMENT_HEADER: &str = "x-openflare-compute-deployment";
 const PACKAGE_DIGEST_HEADER: &str = "x-openflare-package-sha256";
 
 pub(crate) struct Managed {
+    tunnel_verifier: Option<Verifier>,
     deployments: RwLock<HashMap<u64, Deployment>>,
     changing: Arc<Mutex<()>>,
     calls: Semaphore,
@@ -26,8 +27,13 @@ struct Deployment {
 }
 
 impl Managed {
-    pub(crate) fn new(concurrency: usize, max_deployments: usize) -> Self {
+    pub(crate) fn new(
+        concurrency: usize,
+        max_deployments: usize,
+        tunnel_verifier: Option<Verifier>,
+    ) -> Self {
         Self {
+            tunnel_verifier,
             deployments: RwLock::default(),
             changing: Arc::default(),
             calls: Semaphore::new(concurrency),
@@ -36,12 +42,28 @@ impl Managed {
     }
 
     pub(crate) async fn dispatch(&self, mut request: Request<Incoming>) -> Reply {
-        let Some(id) = request
-            .headers_mut()
-            .remove(DEPLOYMENT_HEADER)
-            .and_then(|value| parse_id(value.to_str().ok()?))
-        else {
-            return reject(StatusCode::BAD_REQUEST);
+        let id = if let Some(verifier) = &self.tunnel_verifier {
+            let Some(id) = verifier.authorize(request.headers()) else {
+                return reject(StatusCode::FORBIDDEN);
+            };
+            request.headers_mut().remove(DEPLOYMENT_HEADER);
+            request.headers_mut().remove(GRANT_HEADER);
+            request.headers_mut().remove(TUNNEL_HEADER);
+            id
+        } else {
+            if request.headers().contains_key(GRANT_HEADER)
+                || request.headers().contains_key(TUNNEL_HEADER)
+            {
+                return reject(StatusCode::FORBIDDEN);
+            }
+            let Some(id) = request
+                .headers_mut()
+                .remove(DEPLOYMENT_HEADER)
+                .and_then(|value| parse_id(value.to_str().ok()?))
+            else {
+                return reject(StatusCode::BAD_REQUEST);
+            };
+            id
         };
         let function = self
             .deployments

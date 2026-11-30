@@ -65,6 +65,10 @@ struct Args {
     #[arg(long, env = "OPENFLARE_RELAY_GATEWAY_PORT", default_value_t = 8443)]
     gateway_port: u16,
 
+    /// Bind the existing Gateway on this IP. Use loopback behind a same-host TLS proxy.
+    #[arg(long, default_value = "0.0.0.0")]
+    gateway_bind_ip: std::net::IpAddr,
+
     #[arg(long)]
     version: bool,
 }
@@ -121,7 +125,7 @@ async fn main() -> Result<()> {
     );
 
     gateway::spawn_gateway_server(
-        format!("0.0.0.0:{}", args.gateway_port),
+        std::net::SocketAddr::new(args.gateway_bind_ip, args.gateway_port).to_string(),
         gateway_state.clone(),
         shutdown_tx.subscribe(),
     );
@@ -164,7 +168,7 @@ async fn main() -> Result<()> {
                 return Err(err);
             }
         }
-        _ = restart_rx.recv() => {
+        Some(()) = restart_rx.recv() => {
             tracing::info!("restarting relay process for staged update");
         }
         _ = shutdown_signal() => {
@@ -329,6 +333,7 @@ async fn register_relay(
             "websocket".into(),
             "tcp".into(),
             "http-gateway".into(),
+            openflare_tunnel_common::compute::CAPABILITY.into(),
             "hot-reload".into(),
         ],
     };

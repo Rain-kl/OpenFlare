@@ -24,7 +24,7 @@ const FUEL_PER_CALL: u64 = 100_000_000;
 const EPOCH_INTERVAL: Duration = Duration::from_millis(10);
 const MAX_BODY_WRITE_BYTES: usize = 64 << 10;
 
-pub(crate) const MAX_BODY_BYTES: usize = 1 << 20;
+pub(crate) use openflare_compute_call::MAX_BODY_BYTES;
 pub(crate) const EXECUTION_TIMEOUT: Duration = Duration::from_secs(1);
 
 pub(crate) struct Function {

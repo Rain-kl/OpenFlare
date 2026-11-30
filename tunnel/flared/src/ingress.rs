@@ -7,9 +7,10 @@ use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder as ServerBuilder;
 use openflare_tunnel_common::cidr::{connect_validated_tcp, CidrPolicy, ConnectTargetError};
+use openflare_tunnel_common::compute;
 use openflare_tunnel_common::protocol::{
-    HealthCheckResponse, TunnelHTTPRouteRule, HEADER_OPENFLARE_ROUTE_ID,
-    HEADER_OPENFLARE_TUNNEL_ID, PATH_CONNECTOR_HEALTH,
+    HealthCheckResponse, TunnelConnectorConfigResponse, TunnelHTTPRouteRule,
+    HEADER_OPENFLARE_ROUTE_ID, HEADER_OPENFLARE_TUNNEL_ID, PATH_CONNECTOR_HEALTH,
 };
 use openflare_tunnel_common::TUNNEL_VERSION;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -17,10 +18,11 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
 use serde::Deserialize;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::net::TcpListener;
-use tokio::sync::{broadcast, RwLock};
+use tokio::net::{TcpListener, UnixStream};
+use tokio::sync::{broadcast, RwLock, Semaphore};
 use tokio_rustls::TlsConnector;
 
 pub type RespBody = BoxBody<Bytes, hyper::Error>;
@@ -50,14 +52,28 @@ pub struct CompiledRoute {
 }
 
 pub struct IngressState {
-    routes: RwLock<Vec<CompiledRoute>>,
-    policy: RwLock<Arc<CidrPolicy>>,
+    config: RwLock<Arc<IngressConfig>>,
+    compute_socket: Option<PathBuf>,
+    compute_slots: Arc<Semaphore>,
     tls_verified: TlsConnector,
     tls_insecure: TlsConnector,
 }
 
+#[derive(Default)]
+struct IngressConfig {
+    routes: Vec<CompiledRoute>,
+    policy: CidrPolicy,
+    compute: Option<compute::Verifier>,
+}
+
 impl IngressState {
-    pub fn new() -> Result<Self> {
+    pub fn new(compute_socket: Option<PathBuf>) -> Result<Self> {
+        if compute_socket
+            .as_ref()
+            .is_some_and(|socket| !socket.is_absolute())
+        {
+            bail!("compute invocation socket must be absolute");
+        }
         let mut roots = RootCertStore::empty();
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         let verified_cfg = ClientConfig::builder_with_provider(Arc::new(
@@ -76,22 +92,39 @@ impl IngressState {
         .with_no_client_auth();
 
         Ok(Self {
-            routes: RwLock::new(Vec::new()),
-            policy: RwLock::new(Arc::new(CidrPolicy::default())),
+            config: RwLock::new(Arc::default()),
+            compute_socket,
+            compute_slots: Arc::new(Semaphore::new(compute::MAX_BUFFERED_CALLS)),
             tls_verified: TlsConnector::from(Arc::new(verified_cfg)),
             tls_insecure: TlsConnector::from(Arc::new(insecure_cfg)),
         })
     }
 
-    pub async fn update_config(
-        &self,
-        rules: &[TunnelHTTPRouteRule],
-        allowed_cidrs: &[String],
-        blocked_cidrs: &[String],
-    ) -> Result<()> {
-        let policy = Arc::new(CidrPolicy::parse(allowed_cidrs, blocked_cidrs)?);
-        let mut compiled = Vec::with_capacity(rules.len());
-        for rule in rules {
+    pub fn supports_compute(&self) -> bool {
+        self.compute_socket.is_some()
+    }
+
+    pub async fn update_config(&self, cfg: &TunnelConnectorConfigResponse) -> Result<()> {
+        if !cfg.enabled || cfg.compute_call_key.is_some() {
+            let mut next = IngressConfig::default();
+            if cfg.enabled {
+                next.compute = cfg.compute_call_key.as_deref().and_then(|key| {
+                    self.compute_socket.as_ref()?;
+                    compute::Verifier::new(cfg.tunnel_id, key)
+                });
+            }
+            let usable = !cfg.enabled || next.compute.is_some();
+            *self.config.write().await = Arc::new(next);
+            anyhow::ensure!(
+                usable,
+                "compute tunnel requires a valid call key and invocation socket"
+            );
+            return Ok(());
+        }
+
+        let policy = CidrPolicy::parse(&cfg.allowed_target_cidrs, &cfg.blocked_target_cidrs)?;
+        let mut compiled = Vec::with_capacity(cfg.routes.len());
+        for rule in &cfg.routes {
             match compile_route(rule) {
                 Ok(c) => compiled.push(c),
                 Err(err) => {
@@ -99,20 +132,24 @@ impl IngressState {
                 }
             }
         }
-        *self.policy.write().await = policy;
-        *self.routes.write().await = compiled;
+        *self.config.write().await = Arc::new(IngressConfig {
+            routes: compiled,
+            policy,
+            compute: None,
+        });
         Ok(())
     }
+}
 
-    async fn match_route(&self, headers: &HeaderMap, path: &str) -> Option<CompiledRoute> {
-        let guard = self.routes.read().await;
+impl IngressConfig {
+    fn match_route(&self, headers: &HeaderMap, path: &str) -> Option<&CompiledRoute> {
         if let Some(route_id) = headers
             .get(HEADER_OPENFLARE_ROUTE_ID)
             .and_then(|v| v.to_str().ok())
             .and_then(|s| s.parse::<u64>().ok())
         {
-            if let Some(found) = guard.iter().find(|r| r.rule.route_id == route_id) {
-                return Some(found.clone());
+            if let Some(found) = self.routes.iter().find(|r| r.rule.route_id == route_id) {
+                return Some(found);
             }
         }
 
@@ -122,7 +159,7 @@ impl IngressState {
             .map(strip_port)
             .unwrap_or_default();
 
-        guard
+        self.routes
             .iter()
             .filter(|r| {
                 let host_ok = r.rule.domains.is_empty()
@@ -132,14 +169,14 @@ impl IngressState {
                 host_ok && path_ok
             })
             .max_by_key(|r| r.path_prefix.len())
-            .cloned()
     }
 }
 
 pub async fn spawn_ingress_server(
+    compute_socket: Option<PathBuf>,
     mut shutdown: broadcast::Receiver<bool>,
 ) -> Result<(Arc<IngressState>, SocketAddr)> {
-    let state = Arc::new(IngressState::new()?);
+    let state = Arc::new(IngressState::new(compute_socket)?);
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
     let state_clone = state.clone();
@@ -183,7 +220,10 @@ pub async fn handle_request(
     state: Arc<IngressState>,
     mut req: Request<Incoming>,
 ) -> Response<RespBody> {
-    if req.uri().path() == PATH_CONNECTOR_HEALTH && req.method() == Method::GET {
+    if req.uri().path() == PATH_CONNECTOR_HEALTH
+        && req.method() == Method::GET
+        && !compute::has_call_headers(req.headers())
+    {
         let payload = HealthCheckResponse {
             status: "ok".to_owned(),
             version: TUNNEL_VERSION.to_owned(),
@@ -199,16 +239,18 @@ pub async fn handle_request(
             .unwrap();
     }
 
-    let path = req.uri().path().to_owned();
-    let Some(route) = state.match_route(req.headers(), &path).await else {
+    let config = state.config.read().await.clone();
+    if compute::has_call_headers(req.headers()) || config.compute.is_some() {
+        return forward_compute(&state, &config, req).await;
+    }
+    let Some(route) = config.match_route(req.headers(), req.uri().path()) else {
         return text_response(StatusCode::NOT_FOUND, "tunnel route not found");
     };
 
-    let policy = state.policy.read().await.clone();
     let (stream, _) = match connect_validated_tcp(
         &route.target_host,
         route.target_port,
-        &policy,
+        &config.policy,
         route.connect_timeout,
     )
     .await
@@ -266,6 +308,40 @@ pub async fn handle_request(
         forward_http_stream(TokioIo::new(tls_stream), req, route.request_timeout).await
     } else {
         forward_http_stream(TokioIo::new(stream), req, route.request_timeout).await
+    }
+}
+
+async fn forward_compute(
+    state: &IngressState,
+    config: &IngressConfig,
+    request: Request<Incoming>,
+) -> Response<RespBody> {
+    if !compute::accepts(&request) || request.headers().contains_key(HEADER_OPENFLARE_ROUTE_ID) {
+        return compute::reject(StatusCode::BAD_REQUEST);
+    }
+    let Some((socket, verifier)) = state.compute_socket.as_ref().zip(config.compute.as_ref())
+    else {
+        return compute::reject(StatusCode::FORBIDDEN);
+    };
+    if verifier.authorize(request.headers()).is_none() {
+        return compute::reject(StatusCode::FORBIDDEN);
+    }
+    let Ok(permit) = state.compute_slots.clone().try_acquire_owned() else {
+        return compute::reject(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let request = match compute::read_request(request).await {
+        Ok(request) => request,
+        Err(status) => return compute::reject(status),
+    };
+    match tokio::time::timeout(compute::CONNECT_TIMEOUT, UnixStream::connect(socket)).await {
+        Ok(Ok(stream)) => {
+            compute::forward_once(stream, request, compute::CONNECTOR_TIMEOUT, permit).await
+        }
+        Ok(Err(error)) => {
+            tracing::debug!(%error, "could not connect compute invocation socket");
+            compute::reject(StatusCode::SERVICE_UNAVAILABLE)
+        }
+        Err(_) => compute::reject(StatusCode::SERVICE_UNAVAILABLE),
     }
 }
 
@@ -550,7 +626,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let target_addr = listener.local_addr().unwrap();
 
-        let state = Arc::new(IngressState::new().unwrap());
+        let state = Arc::new(IngressState::new(None).unwrap());
         let rules = vec![TunnelHTTPRouteRule {
             route_id: 9,
             site_name: "app".into(),
@@ -561,7 +637,12 @@ mod tests {
             options_json: "{}".into(),
         }];
         state
-            .update_config(&rules, &[], &["127.0.0.0/8".into()])
+            .update_config(&TunnelConnectorConfigResponse {
+                enabled: true,
+                routes: rules,
+                blocked_target_cidrs: vec!["127.0.0.0/8".into()],
+                ..Default::default()
+            })
             .await
             .unwrap();
 
