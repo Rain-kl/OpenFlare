@@ -127,13 +127,13 @@ Swagger：`@Success 200` 用具体类型或 `response.Any`；每个可能 Abort 
   - 页面壳层：`PageContainer`、`PageHeader`、`SectionCard`
   - 状态反馈：`LoadingState`、`LoadingStateWithBorder`、`EmptyState`、`EmptyStateWithBorder`、`EmptyInline`、`ErrorDisplay`、`ErrorInline`、`ErrorPage`
   - 交互与数据：`ConfirmDialog`、`DataTableFrame`、`SearchInput`、`StatusBadge`、`KeyValueGrid`、`ListActions`、`ListActionButton`、`ListActionSwitch`、`FileMimeIcon`、`FileImagePreview`、`BrandMark`、`LanguageSwitcher`
-- **禁止**导入已废弃路径 `@/components/layout/{empty,error,loading}`。
 - **禁止**在业务页重复手写 `<AlertDialog>` 确认弹窗模板（统一用 `ConfirmDialog`）、带清除按钮的搜索框（统一用 `SearchInput`）或手写带圆点/硬编码色值状态标签（统一用 `StatusBadge`）。
-- **禁止**将单路由或单一业务域的页面组件/Tab 放入 `frontend/components/common/`；也不得保留零引用的模板/占位死代码（如未使用的 `ui/` 原语或 `"comingSoon"` 占位区块）。
+- **禁止**将单路由或单一业务域的页面组件/Tab 放入 `frontend/components/common/`，或将通用状态/业务组件放入 `frontend/components/layout/`；也不得保留零引用的模板/占位死代码（如未使用的 `ui/` 原语或 `"comingSoon"` 占位区块）。
 
 | 类型 | 路径 |
 |------|------|
-| 跨页业务组件 | `frontend/components/common/` |
+| 跨页业务与状态组件 | `frontend/components/common/` |
+| 应用壳层与全局导航 | `frontend/components/layout/` |
 | shadcn 原语 | `frontend/components/ui/` |
 | 图表与数据可视化 | `frontend/components/data/` |
 | 路由专属组件 | 邻近 feature 目录下的 `components/` |
