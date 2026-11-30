@@ -10,9 +10,11 @@ import (
 	"strings"
 	"time"
 
+	ofgeoip "github.com/Rain-kl/Wavelet/internal/apps/openflare/geoip"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/qualityapi"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
+	pkggeoip "github.com/Rain-kl/Wavelet/pkg/geoip"
 	pkgnetintel "github.com/Rain-kl/Wavelet/pkg/netintel"
 )
 
@@ -153,7 +155,61 @@ func buildClientProfileFromIP(ip net.IP, answerFamily string) (qualityapi.Client
 		simClient.GeoSource = lookup.GeoSource
 		simClient.AnycastStatus = lookup.AnycastStatus
 	}
+	fillClientGeoFallback(ip, &profile, &simClient)
 	return profile, simClient
+}
+
+func fillClientGeoFallback(ip net.IP, profile *qualityapi.ClientProfile, simClient *SimulatorClientContext) {
+	if ip == nil || profile == nil {
+		return
+	}
+	if profile.CountryISO == "" || profile.Latitude == nil || profile.Longitude == nil {
+		applyGeoInfoFallback(ip, profile)
+	}
+	if (profile.Latitude == nil || profile.Longitude == nil) && profile.CountryISO != "" {
+		if lat, lon, ok := pkggeoip.CountryCentroidByISO(profile.CountryISO); ok {
+			profile.Latitude = &lat
+			profile.Longitude = &lon
+			profile.GeoSource = pkgnetintel.GeoSourceCountry
+		}
+	}
+	syncSimClientGeo(profile, simClient)
+}
+
+func applyGeoInfoFallback(ip net.IP, profile *qualityapi.ClientProfile) {
+	info, err := ofgeoip.GeoInfoFromIP(ip)
+	if err != nil || info == nil {
+		return
+	}
+	if profile.CountryISO == "" && strings.TrimSpace(info.ISOCode) != "" {
+		profile.CountryISO = strings.ToUpper(strings.TrimSpace(info.ISOCode))
+	}
+	if (profile.Latitude == nil || profile.Longitude == nil) && info.Latitude != nil && info.Longitude != nil {
+		lat, lon := *info.Latitude, *info.Longitude
+		profile.Latitude = &lat
+		profile.Longitude = &lon
+		profile.GeoSource = pkgnetintel.GeoSourceCity
+	}
+}
+
+func syncSimClientGeo(profile *qualityapi.ClientProfile, simClient *SimulatorClientContext) {
+	if simClient == nil {
+		return
+	}
+	if simClient.CountryISO == "" && profile.CountryISO != "" {
+		simClient.CountryISO = profile.CountryISO
+	}
+	if simClient.Latitude == nil && profile.Latitude != nil {
+		lat := *profile.Latitude
+		simClient.Latitude = &lat
+	}
+	if simClient.Longitude == nil && profile.Longitude != nil {
+		lon := *profile.Longitude
+		simClient.Longitude = &lon
+	}
+	if (simClient.GeoSource == "" || simClient.GeoSource == pkgnetintel.GeoSourceUnknown) && profile.GeoSource != "" {
+		simClient.GeoSource = profile.GeoSource
+	}
 }
 
 func resolveSimulatorPolicy(

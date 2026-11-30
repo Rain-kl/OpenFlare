@@ -65,6 +65,7 @@
       "cap_token_ttl_seconds": "CAPTCHA Срок действия токена подтверждения (секунды)",
       "server_address": "URL сервера для ограничения источников запросов (Origin). Пустое значение разрешает любой источник.",
       "pow_page": "Шаблон страницы PoW, стиль виджета и пользовательский HTML",
+      "network_quality_enabled": "Включить матрицу качества сети, базы данных разведки и оценку задержек в SmartDNS (по умолчанию отключено)",
       "netintel_data_dir": "Локальный каталог баз данных сетевой разведки (GeoIP, ASN, bgp.tools)",
       "netintel_geoip_source": "Источник загрузки GeoIP/ASN (fyralabs или sapics)",
       "netintel_bgptools_user_agent": "Заголовок User-Agent при загрузке наборов данных bgp.tools",

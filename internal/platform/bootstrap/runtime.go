@@ -52,7 +52,9 @@ func initAPISubsystems(ctx context.Context) {
 	lifecycle.OnBeginShutdown(websocket.StopRuntimeLogStreams)
 	lifecycle.OnShutdown("live edge snapshot", config_version.StartRefreshLoop(ctx))
 	logwriter.Init(ctx)
-	netquality.StartPassiveCollector(ctx)
+	if repository.IsNetworkQualityEnabled(ctx) {
+		netquality.StartPassiveCollector(ctx)
+	}
 	smartdns.StartSnapshotLoop(ctx)
 	smartdns.StartEmbeddedRunner(ctx)
 	admin_status.RegisterBatchWriterStatsProvider(logwriter.WriterStats)

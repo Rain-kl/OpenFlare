@@ -1044,6 +1044,13 @@
       "query": "Look up",
       "country": "Country / region"
     },
+    "networkQuality": {
+      "title": "Network Quality & Intelligence Datasets",
+      "description": "Controls network quality matrix aggregation, local intelligence dataset loading (GeoIP, ASN, bgp.tools, CAIDA), and SmartDNS latency scoring.",
+      "enabled": "Enable network quality analysis and intelligence datasets",
+      "enabledDesc": "Loads intelligence datasets into controller memory and runs passive collection, matrix rollups, and automated probing.",
+      "hint": "When disabled, no intelligence datasets are loaded into memory and SmartDNS routes using only node load and geolocation. Multi-location Ping, Traceroute, ASN Lookup, and DNS Diagnostics remain available."
+    },
     "pages": {
       "title": "Pages static hosting",
       "description": "Configure the upload size limit and how many historical deployments each project keeps.",

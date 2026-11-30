@@ -40,11 +40,38 @@ type QualityProvider struct {
 	loader   func(ctx context.Context) (*Predictor, error)
 }
 
+var (
+	liveProvidersMu sync.Mutex
+	liveProviders   []*QualityProvider
+)
+
+func registerLiveQualityProvider(p *QualityProvider) {
+	if p == nil {
+		return
+	}
+	liveProvidersMu.Lock()
+	liveProviders = append(liveProviders, p)
+	liveProvidersMu.Unlock()
+}
+
+func clearLiveQualityProviders() {
+	liveProvidersMu.Lock()
+	providers := append([]*QualityProvider(nil), liveProviders...)
+	liveProvidersMu.Unlock()
+	for _, p := range providers {
+		if p != nil {
+			p.snapshot.Store(nil)
+		}
+	}
+}
+
 // NewQualityProvider constructs a QualityProvider backed by live database state.
 func NewQualityProvider() *QualityProvider {
-	return &QualityProvider{
+	p := &QualityProvider{
 		loader: LoadLivePredictor,
 	}
+	registerLiveQualityProvider(p)
+	return p
 }
 
 // NewStaticQualityProvider constructs a QualityProvider pinned to an in-memory Predictor (for tests/backtests).
@@ -79,6 +106,10 @@ func (p *QualityProvider) EvaluateNode(ctx context.Context, nodeID string, clien
 	if trimmedID == "" {
 		return qualityapi.DefaultFallbackQuality("")
 	}
+	if p.loader != nil && !repository.IsNetworkQualityEnabled(ctx) {
+		p.snapshot.Store(nil)
+		return qualityapi.DefaultFallbackQuality(trimmedID)
+	}
 	predictor := p.getPredictor(ctx)
 	if predictor == nil {
 		return qualityapi.DefaultFallbackQuality(trimmedID)
@@ -90,6 +121,13 @@ func (p *QualityProvider) EvaluateNode(ctx context.Context, nodeID string, clien
 func (p *QualityProvider) EvaluateNodes(ctx context.Context, nodeIDs []string, client qualityapi.ClientProfile) map[string]qualityapi.NodeLinkQuality {
 	out := make(map[string]qualityapi.NodeLinkQuality, len(nodeIDs))
 	if len(nodeIDs) == 0 {
+		return out
+	}
+	if p.loader != nil && !repository.IsNetworkQualityEnabled(ctx) {
+		p.snapshot.Store(nil)
+		for _, id := range nodeIDs {
+			out[id] = qualityapi.DefaultFallbackQuality(strings.TrimSpace(id))
+		}
 		return out
 	}
 	predictor := p.getPredictor(ctx)
@@ -114,6 +152,10 @@ func (p *QualityProvider) EvaluateNodes(ctx context.Context, nodeIDs []string, c
 
 // ExportSnapshot exports measured matrix rows and per-node priors in CompactQualitySnapshot v1 format.
 func (p *QualityProvider) ExportSnapshot(ctx context.Context, nodeIDs []string) (*qualityapi.CompactQualitySnapshot, error) {
+	if p.loader != nil && !repository.IsNetworkQualityEnabled(ctx) {
+		p.snapshot.Store(nil)
+		return qualityapi.FallbackProvider{}.ExportSnapshot(ctx, nodeIDs)
+	}
 	nodes, measuredRows, fallback, err := p.loadSnapshotInputs(ctx, nodeIDs)
 	if err != nil {
 		return nil, err
@@ -273,6 +315,10 @@ func buildCompactNodePriors(
 }
 
 func (p *QualityProvider) getPredictor(ctx context.Context) *Predictor {
+	if p.loader != nil && !repository.IsNetworkQualityEnabled(ctx) {
+		p.snapshot.Store(nil)
+		return nil
+	}
 	curGen := CurrentRollupGeneration()
 	now := time.Now().UTC()
 	if snap := p.snapshot.Load(); snap != nil && snap.predictor != nil {

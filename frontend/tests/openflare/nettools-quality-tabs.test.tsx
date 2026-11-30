@@ -9,6 +9,14 @@ import { NetworkToolsQualityPageClient } from '@/app/(main)/network-tools/qualit
 import { NetworkToolsService } from '@/lib/services/openflare';
 import zhCN from '@/messages/zh-CN.json';
 
+const { usePublicConfigMock } = vi.hoisted(() => ({
+  usePublicConfigMock: vi.fn(),
+}));
+
+vi.mock('@/hooks/use-public-config', () => ({
+  usePublicConfig: () => usePublicConfigMock(),
+}));
+
 vi.mock('@/lib/services/openflare', async (importOriginal) => {
   const actual =
     await importOriginal<typeof import('@/lib/services/openflare')>();
@@ -42,6 +50,11 @@ function renderWithProviders(ui: ReactNode) {
 describe('NetworkToolsQualityPageClient tabs', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    usePublicConfigMock.mockReturnValue({
+      config: { network_quality_enabled: 'true' },
+      loading: false,
+      error: null,
+    });
     vi.mocked(NetworkToolsService.listQualityMatrix).mockResolvedValue({
       total: 1,
       results: [
@@ -146,5 +159,36 @@ describe('NetworkToolsQualityPageClient tabs', () => {
 
     expect(screen.getByText('L1 精确区域')).toBeInTheDocument();
     expect(screen.getByText('94.2')).toBeInTheDocument();
+  });
+
+  it('renders disabled empty state and avoids quality API requests when switch is off or unset', () => {
+    for (const config of [
+      { network_quality_enabled: 'false' },
+      {} as Record<string, string>,
+    ]) {
+      vi.clearAllMocks();
+      usePublicConfigMock.mockReturnValue({
+        config,
+        loading: false,
+        error: null,
+      });
+
+      const { unmount } = renderWithProviders(
+        <NetworkToolsQualityPageClient />,
+      );
+      expect(
+        screen.getByText(zhCN.networkTools.quality.disabled.title),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole('link', {
+          name: zhCN.networkTools.quality.disabled.goSettings,
+        }),
+      ).toHaveAttribute('href', '/admin/settings?tab=openflare-ops');
+      expect(NetworkToolsService.listQualityMatrix).not.toHaveBeenCalled();
+      expect(NetworkToolsService.predictQualityMatrix).not.toHaveBeenCalled();
+      expect(NetworkToolsService.listProbeTargets).not.toHaveBeenCalled();
+      expect(NetworkToolsService.getNetIntelStatus).not.toHaveBeenCalled();
+      unmount();
+    }
   });
 });

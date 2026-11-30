@@ -218,6 +218,11 @@
     "quality": {
       "title": "Network Quality Matrix & Datasets",
       "description": "Inspect the country/region/IP-family precision quality matrix and simulate the five-level latency predictor alongside controlled probe targets.",
+      "disabled": {
+        "title": "Network Quality Analysis Disabled",
+        "description": "Network quality matrix aggregation, intelligence datasets, and SmartDNS latency scoring are currently disabled to reduce controller memory usage. Multi-location Ping, Traceroute, ASN Lookup, and DNS Diagnostics remain active.",
+        "goSettings": "Open System Settings"
+      },
       "tabs": {
         "matrix": "Quality Matrix",
         "predictor": "Quality Predictor",

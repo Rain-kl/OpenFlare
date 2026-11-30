@@ -31,8 +31,8 @@ import (
 // expectedMigratedSystemConfigCount 为全新库执行全部迁移后 w_system_configs 的行数
 // （初始系统配置 + 各期配置迁移/新增 seed：of_options 迁移、文件白名单、磁盘缓存、
 // 登录会话 TTL、升级源、存储、Pages、OpenResty 限流、单 IP 限频、
-// 错误页、SW 离线、日志保留期、指标保留期、新隧道默认配置等）；新增配置 seed 迁移时需同步更新本常量。
-const expectedMigratedSystemConfigCount = 81
+// 错误页、SW 离线、日志保留期、指标保留期、新隧道默认配置、网络质量开关等）；新增配置 seed 迁移时需同步更新本常量。
+const expectedMigratedSystemConfigCount = 82
 
 func TestTrustedProxyCIDRMigrationDefaultsMatchRenderer(t *testing.T) {
 	want := edgeconfig.DefaultTrustedProxyCIDRs()
@@ -192,6 +192,14 @@ func TestMigrateInitializesSQLiteDatabase(t *testing.T) {
 	}
 	if logMigrationConfig.Value != "" || logMigrationConfig.Type != "system" || logMigrationConfig.Visibility != model.ConfigVisibilityHidden {
 		t.Errorf("Migrate() log migration config = %+v, want an empty hidden system config", logMigrationConfig)
+	}
+
+	var networkQualityConfig model.SystemConfig
+	if err := sqliteDB.Where("key = ?", model.ConfigKeyNetworkQualityEnabled).First(&networkQualityConfig).Error; err != nil {
+		t.Fatalf("Migrate() network quality config error = %v", err)
+	}
+	if networkQualityConfig.Value != "false" || networkQualityConfig.Type != "business" || networkQualityConfig.Visibility != model.ConfigVisibilityVisible {
+		t.Errorf("Migrate() network quality config = %+v, want default false visible business config", networkQualityConfig)
 	}
 
 	var adminCount int64

@@ -93,6 +93,7 @@ const (
 	ConfigKeySWOfflineDomains = "sw_offline_domains" // 离线兜底生效域名列表（JSON 数组，空则仅总开关无效）
 
 	// 网络情报库与网络质量探测配置
+	ConfigKeyNetworkQualityEnabled    = "network_quality_enabled"      // 是否启用网络质量矩阵、情报数据集与 SmartDNS 延迟质量分析
 	ConfigKeyNetIntelDataDir          = "netintel_data_dir"            // 网络情报数据库本地存储目录
 	ConfigKeyNetIntelGeoIPSource      = "netintel_geoip_source"        // GeoIP/ASN 数据库下载源（fyralabs 或 sapics）
 	ConfigKeyNetIntelBGPToolsUA       = "netintel_bgptools_user_agent" // 请求 bgp.tools 公开数据接口的 User-Agent

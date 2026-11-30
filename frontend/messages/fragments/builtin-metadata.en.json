@@ -65,6 +65,7 @@
       "cap_token_ttl_seconds": "CAPTCHA verification token lifetime (seconds)",
       "server_address": "Server URL used to restrict allowed origins; leave empty to allow any origin",
       "pow_page": "PoW page template, widget style and custom HTML",
+      "network_quality_enabled": "Enable network quality matrix aggregation, intelligence datasets, and SmartDNS latency scoring (disabled by default)",
       "netintel_data_dir": "Local directory storing network intelligence databases (GeoIP, ASN, bgp.tools)",
       "netintel_geoip_source": "GeoIP/ASN download source (fyralabs or sapics)",
       "netintel_bgptools_user_agent": "Custom User-Agent header used when syncing datasets from bgp.tools",

@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/platform/lifecycle"
 	"github.com/Rain-kl/Wavelet/pkg/cache/ram"
@@ -213,7 +212,7 @@ func GetASNUpstreamGraph(
 	}
 	ensureUpstreamCacheInvalidationListener(ctx)
 
-	sampledPrefix := pickUpstreamSamplePrefix(asn, preferredPrefix)
+	sampledPrefix := pickUpstreamSamplePrefix(ctx, asn, preferredPrefix)
 	cacheKey := buildUpstreamCacheKey(asn, sampledPrefix)
 
 	if !forceRefresh {
@@ -328,7 +327,7 @@ func cloneUpstreamResponse(src *ASNUpstreamGraphResponse) *ASNUpstreamGraphRespo
 	return &copied
 }
 
-func pickUpstreamSamplePrefix(asn uint32, preferredPrefix string) string {
+func pickUpstreamSamplePrefix(ctx context.Context, asn uint32, preferredPrefix string) string {
 	trimmed := strings.TrimSpace(preferredPrefix)
 	if trimmed != "" {
 		if parsed, err := netip.ParsePrefix(trimmed); err == nil {
@@ -336,7 +335,7 @@ func pickUpstreamSamplePrefix(asn uint32, preferredPrefix string) string {
 		}
 	}
 	for _, fam := range []string{prefixFamilyIPv4, prefixFamilyIPv6} {
-		records, _ := netintel.ListASNPrefixes(asn, fam, 1, upstreamPrefixScanLimit)
+		records, _ := listASNPrefixesWithFallback(ctx, asn, fam, 1, upstreamPrefixScanLimit)
 		if len(records) == 0 {
 			continue
 		}

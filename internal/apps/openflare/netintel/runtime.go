@@ -8,6 +8,7 @@ package netintel
 import (
 	"context"
 	"io/fs"
+	"runtime/debug"
 	"strings"
 	"sync"
 
@@ -24,6 +25,8 @@ import (
 const (
 	defaultDataDir      = "data/netintel"
 	reloadPubSubChannel = "netintel:reloaded"
+	pubsubActionReload  = "reload"
+	pubsubActionUnload  = "unload"
 )
 
 var (
@@ -79,9 +82,14 @@ func readFallbackCountryMMDB() []byte {
 }
 
 // Init loads NetIntel databases from the configured directory (with embedded GeoIP fallback)
-// and subscribes to Redis hot-reload notifications across controller replicas.
+// when network quality analysis is enabled, and subscribes to Redis hot-reload notifications across replicas.
 func Init(ctx context.Context) error {
 	initOnce.Do(func() {
+		startReloadSubscriber(ctx)
+		if !repository.IsNetworkQualityEnabled(ctx) {
+			logger.InfoF(ctx, "[NetIntel] skipped initial dataset load because network quality analysis is disabled")
+			return
+		}
 		dir := resolveDataDir(ctx)
 		if err := currentManager().LoadFromDir(dir, readFallbackCountryMMDB()); err != nil {
 			lastInitErr = err
@@ -89,22 +97,45 @@ func Init(ctx context.Context) error {
 		} else {
 			logger.InfoF(ctx, "[NetIntel] loaded datasets from %q (%d entries tracked)", dir, len(Statuses()))
 		}
-		startReloadSubscriber(ctx)
 	})
 	return lastInitErr
 }
 
 // Reload reloads the active NetIntel databases from disk and broadcasts the update over Redis.
+// When network quality analysis is disabled, it unloads any in-memory datasets instead.
 func Reload(ctx context.Context) error {
+	if !repository.IsNetworkQualityEnabled(ctx) {
+		Unload(ctx)
+		return nil
+	}
 	if err := reloadLocal(ctx, resolveDataDir(ctx)); err != nil {
 		return err
 	}
-	if db.Redis != nil {
-		if err := db.Redis.Publish(ctx, db.PrefixedKey(reloadPubSubChannel), instancePubID).Err(); err != nil {
-			logger.WarnF(ctx, "[NetIntel] failed to publish reload notification: %v", err)
-		}
-	}
+	publishReloadNotification(ctx, pubsubActionReload)
 	return nil
+}
+
+// Unload drops any loaded in-memory NetIntel datasets locally and broadcasts unload to controller replicas.
+func Unload(ctx context.Context) {
+	unloadLocal(ctx)
+	publishReloadNotification(ctx, pubsubActionUnload)
+}
+
+func unloadLocal(ctx context.Context) {
+	if currentManager().Unload() {
+		debug.FreeOSMemory()
+		logger.InfoF(ctx, "[NetIntel] unloaded datasets and released memory")
+	}
+}
+
+func publishReloadNotification(ctx context.Context, action string) {
+	if db.Redis == nil {
+		return
+	}
+	payload := instancePubID + ":" + action
+	if err := db.Redis.Publish(ctx, db.PrefixedKey(reloadPubSubChannel), payload).Err(); err != nil {
+		logger.WarnF(ctx, "[NetIntel] failed to publish %s notification: %v", action, err)
+	}
 }
 
 // ReloadFromDir reloads datasets from an explicit directory without broadcasting over Redis.
@@ -145,7 +176,16 @@ func startReloadSubscriber(ctx context.Context) {
 				}
 			}()
 			for msg := range sub.Channel() {
-				if strings.TrimSpace(msg.Payload) == instancePubID {
+				sender, action, hasAction := strings.Cut(strings.TrimSpace(msg.Payload), ":")
+				if sender == instancePubID {
+					continue
+				}
+				if hasAction && action == pubsubActionUnload {
+					unloadLocal(subCtx)
+					continue
+				}
+				if !repository.IsNetworkQualityEnabled(subCtx) {
+					unloadLocal(subCtx)
 					continue
 				}
 				_ = reloadLocal(subCtx, resolveDataDir(subCtx))

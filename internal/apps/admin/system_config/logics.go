@@ -8,12 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/cap"
 	"github.com/Rain-kl/Wavelet/internal/apps/upload"
 	"github.com/Rain-kl/Wavelet/internal/automationcontract"
 	"github.com/Rain-kl/Wavelet/internal/infra/objectstore"
+	"github.com/Rain-kl/Wavelet/internal/listener"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
@@ -136,6 +138,14 @@ func updateSystemConfig(ctx context.Context, key string, req UpdateSystemConfigR
 		}
 	}
 
+	if key == model.ConfigKeyNetworkQualityEnabled {
+		trimmed := strings.TrimSpace(req.Value)
+		if trimmed != "true" && trimmed != "false" {
+			return badRequestError("network_quality_enabled must be true or false")
+		}
+		req.Value = trimmed
+	}
+
 	config, err := repository.GetAdminSystemConfigByKey(ctx, key)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -183,6 +193,11 @@ func updateSystemConfig(ctx context.Context, key string, req UpdateSystemConfigR
 	}
 
 	invalidateCachesAfterConfigUpdate(ctx, key)
+	if key == model.ConfigKeyNetworkQualityEnabled {
+		listener.EmitNetworkQualityToggled(ctx, listener.NetworkQualityToggled{
+			Enabled: req.Value == "true",
+		})
+	}
 	return nil
 }
 

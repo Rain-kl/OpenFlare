@@ -236,7 +236,7 @@ func selectDispatchNodes(ctx context.Context, requestedIDs []string) ([]model.Op
 		if len(cleanIDs) == 0 && n.Status != "online" && (n.LastSeenAt == nil || now.Sub(*n.LastSeenAt) > onlineNodeWindow) {
 			continue
 		}
-		if n.ASN == 0 && strings.TrimSpace(n.IP) != "" {
+		if repository.IsNetworkQualityEnabled(ctx) && n.ASN == 0 && strings.TrimSpace(n.IP) != "" {
 			netintel.EnrichNodeASN(&n)
 		}
 		selected = append(selected, n)

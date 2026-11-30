@@ -26,6 +26,12 @@ func RunRollup(ctx context.Context) (*RollupSummary, error) {
 	if !repository.Available(ctx) {
 		return nil, fmt.Errorf("database not initialized")
 	}
+	if !repository.IsNetworkQualityEnabled(ctx) {
+		return &RollupSummary{
+			Skipped:    true,
+			DurationMs: time.Since(started).Milliseconds(),
+		}, nil
+	}
 	if err := FlushNow(ctx); err != nil {
 		logger.WarnF(ctx, "[NetQuality] pre-rollup passive flush warning: %v", err)
 	}

@@ -14,11 +14,13 @@ import (
 	"net/http/httptest"
 	"net/textproto"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/oauth"
 	"github.com/Rain-kl/Wavelet/internal/infra/objectstore"
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
+	"github.com/Rain-kl/Wavelet/internal/listener"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/internal/testhelper"
@@ -628,4 +630,64 @@ func TestUpdateStorageConfigValidation(t *testing.T) {
 			t.Fatalf("staged local root = %q, want %q", savedCfg.Local.Root, tempDir)
 		}
 	})
+}
+
+func TestUpdateNetworkQualityEnabledConfigValidationAndEvent(t *testing.T) {
+	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
+	defer cleanup()
+	t.Cleanup(func() {
+		_ = repository.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyNetworkQualityEnabled)
+	})
+
+	if err := repository.SaveOrUpdateBusinessSystemConfig(context.Background(), model.ConfigKeyNetworkQualityEnabled, "false"); err != nil {
+		t.Fatalf("seed network_quality_enabled failed: %v", err)
+	}
+
+	var active atomic.Bool
+	active.Store(true)
+	defer active.Store(false)
+
+	var events atomic.Int32
+	var lastEnabled atomic.Bool
+	listener.OnNetworkQualityToggled(func(_ context.Context, ev listener.NetworkQualityToggled) {
+		if !active.Load() {
+			return
+		}
+		lastEnabled.Store(ev.Enabled)
+		events.Add(1)
+	})
+
+	router := setupTestRouter(&model.User{ID: 1001, Username: "admin", IsAdmin: true})
+
+	invalidBody, _ := json.Marshal(UpdateSystemConfigRequest{Value: "not-a-bool"})
+	invalidReq, _ := http.NewRequest(http.MethodPut, "/api/v1/admin/system-configs/network_quality_enabled", bytes.NewBuffer(invalidBody))
+	invalidReq.Header.Set("Content-Type", "application/json")
+	invalidW := httptest.NewRecorder()
+	router.ServeHTTP(invalidW, invalidReq)
+	if invalidW.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on invalid bool value, got %d: %s", invalidW.Code, invalidW.Body.String())
+	}
+	if events.Load() != 0 {
+		t.Fatalf("expected no toggle event on rejected update")
+	}
+
+	okBody, _ := json.Marshal(UpdateSystemConfigRequest{Value: "true"})
+	okReq, _ := http.NewRequest(http.MethodPut, "/api/v1/admin/system-configs/network_quality_enabled", bytes.NewBuffer(okBody))
+	okReq.Header.Set("Content-Type", "application/json")
+	okW := httptest.NewRecorder()
+	router.ServeHTTP(okW, okReq)
+	if okW.Code != http.StatusOK {
+		t.Fatalf("expected 200 on valid bool update, got %d: %s", okW.Code, okW.Body.String())
+	}
+	if events.Load() != 1 || !lastEnabled.Load() {
+		t.Fatalf("expected toggle event Enabled=true, got count=%d enabled=%t", events.Load(), lastEnabled.Load())
+	}
+
+	var cfg model.SystemConfig
+	if err := dbConn.Where("key = ?", model.ConfigKeyNetworkQualityEnabled).First(&cfg).Error; err != nil {
+		t.Fatalf("load saved config failed: %v", err)
+	}
+	if cfg.Value != "true" {
+		t.Fatalf("saved value = %q, want true", cfg.Value)
+	}
 }

@@ -4,8 +4,9 @@
 package nettools
 
 import (
-	pkgnetintel "github.com/Rain-kl/Wavelet/pkg/netintel"
 	"sort"
+
+	pkgnetintel "github.com/Rain-kl/Wavelet/pkg/netintel"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
 )

@@ -49,6 +49,7 @@ func setupNetQualityTestDB(t *testing.T) func() {
 	))
 	db.SetDB(sqliteDB)
 	testhelper.SetupLogStoresForTest(t)
+	require.NoError(t, repository.SaveOrUpdateBusinessSystemConfig(context.Background(), model.ConfigKeyNetworkQualityEnabled, "true"))
 
 	return func() {
 		ResetCollectorForTest()

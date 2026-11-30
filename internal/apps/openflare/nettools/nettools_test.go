@@ -56,6 +56,7 @@ func setupNetToolsTestEnv(t *testing.T) func() {
 	))
 	db.SetDB(sqliteDB)
 	testhelper.SetupLogStoresForTest(t)
+	require.NoError(t, repository.SaveOrUpdateBusinessSystemConfig(context.Background(), model.ConfigKeyNetworkQualityEnabled, "true"))
 
 	restoreMgr := netintel.SetManagerForTest(pkgnetintel.NewManager())
 	dir := t.TempDir()
@@ -699,4 +700,152 @@ func TestASNQueryParameterValidationPreventsUint32Truncation(t *testing.T) {
 	prefixW := httptest.NewRecorder()
 	r.ServeHTTP(prefixW, prefixReq)
 	require.Equal(t, http.StatusOK, prefixW.Code)
+}
+
+func TestNetworkQualityDisabledMiddlewareAndPreservedTools(t *testing.T) {
+	cleanup := setupNetToolsTestEnv(t)
+	defer cleanup()
+	t.Cleanup(func() {
+		_ = repository.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyNetworkQualityEnabled)
+	})
+
+	ctx := context.Background()
+	require.NoError(t, repository.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "false"))
+	netintel.Unload(ctx)
+
+	// 1. All 9 quality/netintel endpoints behind RequireNetworkQualityEnabledMiddleware must return 403.
+	r := testhelper.NewTestGinEngine()
+	qualityGroup := r.Group("/api/v1/d/network-tools")
+	qualityGroup.Use(RequireNetworkQualityEnabledMiddleware())
+	{
+		qualityGroup.POST("/as-path", TraceASPathHandler)
+		qualityGroup.GET("/quality-matrix", ListQualityMatrixHandler)
+		qualityGroup.POST("/quality-matrix/predict", PredictQualityMatrixHandler)
+		qualityGroup.GET("/probe-targets", ListProbeTargetsHandler)
+		qualityGroup.POST("/probe-targets", CreateProbeTargetHandler)
+		qualityGroup.PUT("/probe-targets/:id", UpdateProbeTargetHandler)
+		qualityGroup.DELETE("/probe-targets/:id", DeleteProbeTargetHandler)
+		qualityGroup.GET("/netintel/status", GetNetIntelStatusHandler)
+		qualityGroup.POST("/netintel/sync", TriggerNetIntelSyncHandler)
+	}
+
+	gatedRequests := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{method: http.MethodPost, path: "/api/v1/d/network-tools/as-path", body: `{"target_asn":4134}`},
+		{method: http.MethodGet, path: "/api/v1/d/network-tools/quality-matrix"},
+		{method: http.MethodPost, path: "/api/v1/d/network-tools/quality-matrix/predict", body: `{"target_country":"CN"}`},
+		{method: http.MethodGet, path: "/api/v1/d/network-tools/probe-targets"},
+		{method: http.MethodPost, path: "/api/v1/d/network-tools/probe-targets", body: `{"name":"t","ip":"8.8.8.8","probe_proto":"icmp"}`},
+		{method: http.MethodPut, path: "/api/v1/d/network-tools/probe-targets/1", body: `{"name":"t2"}`},
+		{method: http.MethodDelete, path: "/api/v1/d/network-tools/probe-targets/1"},
+		{method: http.MethodGet, path: "/api/v1/d/network-tools/netintel/status"},
+		{method: http.MethodPost, path: "/api/v1/d/network-tools/netintel/sync", body: `{}`},
+	}
+	for _, tc := range gatedRequests {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		if tc.body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		require.Equal(t, http.StatusForbidden, w.Code, "expected 403 for %s %s, got %s", tc.method, tc.path, w.Body.String())
+		require.Contains(t, w.Body.String(), errNetworkQualityDisabled)
+	}
+
+	// 2. Preserved ASN/IP/Prefix/Upstream and Direct DNS tools continue to work with unloaded NetIntel via RIPEstat + GeoIP.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(r.URL.Path, "network-info"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"asns":   []any{13335},
+					"prefix": "1.1.1.0/24",
+				},
+			})
+		case strings.Contains(r.URL.Path, "as-overview"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"holder":    "CLOUDFLARENET",
+					"announced": true,
+				},
+			})
+		case strings.Contains(r.URL.Path, "announced-prefixes"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"prefixes": []map[string]any{
+						{"prefix": "1.1.1.0/24"},
+						{"prefix": "2606:4700:4700::/48"},
+					},
+				},
+			})
+		case strings.Contains(r.URL.Path, "asn-neighbours"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"neighbours": []map[string]any{
+						{"asn": 174, "type": "left", "power": 50},
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	restoreBase := SetRIPEStatBaseURLForTest(srv.URL)
+	defer restoreBase()
+
+	ipResp, err := LookupIP(ctx, "1.1.1.1")
+	require.NoError(t, err)
+	require.NotNil(t, ipResp.Primary)
+	require.Equal(t, uint32(13335), ipResp.Primary.ASN)
+	require.Equal(t, "CLOUDFLARENET", ipResp.Primary.ASNName)
+	require.Equal(t, "1.1.1.0/24", ipResp.Primary.Prefix)
+	require.Equal(t, attributionRIPEStatOnly, ipResp.Attribution)
+
+	asnResp, err := LookupASN(ctx, 13335)
+	require.NoError(t, err)
+	require.Equal(t, "CLOUDFLARENET", asnResp.ASNInfo.Name)
+	require.Equal(t, 1, asnResp.ASNInfo.IPv4Prefixes)
+	require.Equal(t, 1, asnResp.ASNInfo.IPv6Prefixes)
+	require.Equal(t, attributionRIPEStatOnly, asnResp.Attribution)
+
+	prefixesResp, err := ListASNPrefixes(ctx, 13335, "ipv4", 1, 10)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, prefixesResp.Total)
+	require.Equal(t, "1.1.1.0/24", prefixesResp.Results[0].CIDR)
+
+	graphResp, err := GetASNUpstreamGraph(ctx, 13335, "", false)
+	require.NoError(t, err)
+	require.NotEmpty(t, graphResp.Nodes)
+
+	// Direct DNS diagnostic query still resolves A record cleanly.
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = pc.Close() }()
+	mux := dns.NewServeMux()
+	mux.HandleFunc("example.com.", func(w dns.ResponseWriter, r *dns.Msg) {
+		resp := new(dns.Msg)
+		resp.SetReply(r)
+		resp.Authoritative = true
+		resp.Answer = append(resp.Answer, &dns.A{
+			Hdr: dns.RR_Header{Name: r.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+			A:   net.ParseIP("1.1.1.1").To4(),
+		})
+		_ = w.WriteMsg(resp)
+	})
+	dnsSrv := &dns.Server{PacketConn: pc, Handler: mux}
+	ready := make(chan struct{})
+	dnsSrv.NotifyStartedFunc = func() { close(ready) }
+	go func() { _ = dnsSrv.ActivateAndServe() }()
+	defer func() { _ = dnsSrv.Shutdown() }()
+	<-ready
+
+	dnsRes, err := executeDirectDNSQuery(ctx, "example.com", "A", pc.LocalAddr().String(), "", 2*time.Second)
+	require.NoError(t, err)
+	require.Len(t, dnsRes.Records, 1)
+	require.Equal(t, "1.1.1.1", dnsRes.Records[0].Value)
 }

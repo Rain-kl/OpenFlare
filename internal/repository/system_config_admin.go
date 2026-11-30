@@ -78,6 +78,13 @@ func SaveOrUpdateBusinessSystemConfig(ctx context.Context, key, value string) er
 	return saveOrUpdateSystemConfig(ctx, key, value, configTypeBusiness, "")
 }
 
+func defaultConfigVisibility(key string) int {
+	if key == model.ConfigKeyNetworkQualityEnabled {
+		return model.ConfigVisibilityVisible
+	}
+	return model.ConfigVisibilityHidden
+}
+
 func saveOrUpdateSystemConfig(ctx context.Context, key, value, configType, description string) error {
 	var sc model.SystemConfig
 	err := db.DB(ctx).Where("key = ?", key).First(&sc).Error
@@ -90,7 +97,7 @@ func saveOrUpdateSystemConfig(ctx context.Context, key, value, configType, descr
 			Key:         key,
 			Value:       value,
 			Type:        configType,
-			Visibility:  model.ConfigVisibilityHidden,
+			Visibility:  defaultConfigVisibility(key),
 			Description: description,
 		}
 		if err := db.DB(ctx).Create(&sc).Error; err != nil {

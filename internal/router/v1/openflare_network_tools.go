@@ -21,14 +21,19 @@ func registerOpenFlareNetworkToolsRoutes(apiGroup *gin.RouterGroup) {
 		toolsRoute.GET("/lookup/asn/:asn", nettools.LookupASNHandler)
 		toolsRoute.GET("/lookup/asn/:asn/prefixes", nettools.ListASNPrefixesHandler)
 		toolsRoute.GET("/lookup/asn/:asn/upstream-graph", nettools.GetASNUpstreamGraphHandler)
-		toolsRoute.POST("/as-path", nettools.TraceASPathHandler)
-		toolsRoute.GET("/quality-matrix", nettools.ListQualityMatrixHandler)
-		toolsRoute.POST("/quality-matrix/predict", nettools.PredictQualityMatrixHandler)
-		toolsRoute.GET("/probe-targets", nettools.ListProbeTargetsHandler)
-		toolsRoute.POST("/probe-targets", nettools.CreateProbeTargetHandler)
-		toolsRoute.PUT("/probe-targets/:id", nettools.UpdateProbeTargetHandler)
-		toolsRoute.DELETE("/probe-targets/:id", nettools.DeleteProbeTargetHandler)
-		toolsRoute.GET("/netintel/status", nettools.GetNetIntelStatusHandler)
-		toolsRoute.POST("/netintel/sync", nettools.TriggerNetIntelSyncHandler)
+
+		qualityRoute := toolsRoute.Group("")
+		qualityRoute.Use(nettools.RequireNetworkQualityEnabledMiddleware())
+		{
+			qualityRoute.POST("/as-path", nettools.TraceASPathHandler)
+			qualityRoute.GET("/quality-matrix", nettools.ListQualityMatrixHandler)
+			qualityRoute.POST("/quality-matrix/predict", nettools.PredictQualityMatrixHandler)
+			qualityRoute.GET("/probe-targets", nettools.ListProbeTargetsHandler)
+			qualityRoute.POST("/probe-targets", nettools.CreateProbeTargetHandler)
+			qualityRoute.PUT("/probe-targets/:id", nettools.UpdateProbeTargetHandler)
+			qualityRoute.DELETE("/probe-targets/:id", nettools.DeleteProbeTargetHandler)
+			qualityRoute.GET("/netintel/status", nettools.GetNetIntelStatusHandler)
+			qualityRoute.POST("/netintel/sync", nettools.TriggerNetIntelSyncHandler)
+		}
 	}
 }
