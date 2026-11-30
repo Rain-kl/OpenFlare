@@ -20,6 +20,7 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/infra/objectstore"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/openflare/computepackage"
+	"github.com/Rain-kl/Wavelet/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/stretchr/testify/require"
@@ -127,6 +128,57 @@ func TestComputeReleaseAPI(t *testing.T) {
 	require.Nil(t, project.PendingDeploymentID)
 	node.expectAssignments(executor)
 	node.send(http.MethodGet, firstPath+"/package?revision=4", "", nil, http.StatusNotFound)
+	t.Run("conditional placement", func(t *testing.T) {
+		testComputePlacement(t, admin, node, outsider, executor, other, archive.Bytes())
+	})
+}
+
+func testComputePlacement(t *testing.T, admin, node, outsider computeTestClient, executor, other model.OpenFlareNode, archive []byte) {
+	t.Helper()
+	admin.t, node.t, outsider.t = t, t, t
+	newProject := func(name string) (model.ComputeProject, string) {
+		var project model.ComputeProject
+		admin.post("/d/compute", fmt.Sprintf(`{"name":%q}`, name), http.StatusOK).decode(&project)
+		return project, fmt.Sprintf("/d/compute/%d", project.ID)
+	}
+	project, path := newProject("conditional")
+	const policy = `{"node_type":"edge_node","min_effective_cpu_millis":800,"min_memory_available_bytes":268435456}`
+	var deployment model.ComputeDeployment
+	admin.uploadWithSelection(path, "placement", policy, archive, http.StatusOK).decode(&deployment)
+	require.Zero(t, deployment.ExecutorNodeID)
+	require.NotNil(t, deployment.Placement)
+	admin.release(path, "prepare", deployment.ID, 0, http.StatusConflict)
+
+	report := func(client computeTestClient, cpu int) {
+		body := fmt.Sprintf(`{"ip":"192.0.2.12","version":"test","engine":"pingora","contract_version":%d,"config_sync_version":%d,
+			"compute_executor_supported":true,"compute_capacity":{"architecture":"aarch64","runtime":%q,"affinity_cores":4,
+			"effective_cpu_millis":%d,"memory_limit_bytes":536870912,"memory_available_bytes":402653184,
+			"invocation_slots":1,"free_invocation_slots":1,"deployment_slots":2,"free_deployment_slots":2}}`,
+			edgeconfig.ContractVersion, protocol.EdgeConfigSyncVersion, computepackage.RuntimeWASIHTTP, cpu)
+		client.post("/agent/nodes/heartbeat", body, http.StatusOK)
+	}
+	report(node, 1000)
+	report(outsider, 500)
+	admin.release(path, "prepare", deployment.ID, 0, http.StatusOK).decode(&project)
+	node.expectAssignments(executor, deployment.ID)
+	outsider.expectAssignments(other)
+	var history []model.ComputeDeploymentView
+	admin.send(http.MethodGet, path+"/deployments", "", nil, http.StatusOK).decode(&history)
+	require.Len(t, history, 1)
+	require.Equal(t, executor.ID, history[0].ExecutorNodeID)
+	require.Equal(t, deployment.Placement, history[0].Placement)
+
+	_, nextPath := newProject("second claim")
+	var next model.ComputeDeployment
+	admin.uploadWithSelection(nextPath, "placement", policy, archive, http.StatusOK).decode(&next)
+	admin.release(nextPath, "prepare", next.ID, 0, http.StatusOK)
+	_, thirdPath := newProject("full node")
+	var third model.ComputeDeployment
+	admin.uploadWithSelection(thirdPath, "placement", policy, archive, http.StatusOK).decode(&third)
+	admin.release(thirdPath, "prepare", third.ID, 0, http.StatusConflict)
+	admin.release(path, "revoke", 0, project.IntentRevision, http.StatusOK)
+	admin.release(thirdPath, "prepare", third.ID, 0, http.StatusOK)
+	node.expectAssignments(executor, next.ID, third.ID)
 }
 
 func computeTestNode(t *testing.T, name string) model.OpenFlareNode {
@@ -178,9 +230,14 @@ func (client computeTestClient) release(basePath, operation string, id uint, rev
 
 func (client computeTestClient) upload(basePath string, executorID uint, content []byte, status int) computeTestResponse {
 	client.t.Helper()
+	return client.uploadWithSelection(basePath, "executor_node_id", fmt.Sprint(executorID), content, status)
+}
+
+func (client computeTestClient) uploadWithSelection(basePath, field, selection string, content []byte, status int) computeTestResponse {
+	client.t.Helper()
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
-	require.NoError(client.t, form.WriteField("executor_node_id", fmt.Sprint(executorID)))
+	require.NoError(client.t, form.WriteField(field, selection))
 	file, err := form.CreateFormFile("file", "function.zip")
 	require.NoError(client.t, err)
 	_, err = file.Write(content)

@@ -94,7 +94,7 @@ func RegisterHandler(c *gin.Context) {
 
 // HeartbeatHandler records agent heartbeat state.
 // @Summary Agent 心跳上报
-// @Description 上报节点状态、指标与健康事件，返回远程控制配置与活跃配置元信息
+// @Description 上报节点状态、指标、健康事件与可选执行器容量，返回远程控制配置与活跃配置元信息
 // @Tags openflare-agent
 // @Accept json
 // @Produce json
@@ -123,6 +123,7 @@ func HeartbeatHandler(c *gin.Context) {
 	if abortAgentError(c, err) {
 		return
 	}
+	c.Header("Cache-Control", "private, no-store")
 	c.JSON(http.StatusOK, response.OK(heartbeat))
 }
 

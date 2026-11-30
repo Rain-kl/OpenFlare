@@ -6,19 +6,23 @@ use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::Incoming;
 use openflare_compute_call::{Verifier, DEPLOYMENT_HEADER, GRANT_HEADER, TUNNEL_HEADER};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock, Semaphore};
 
 const DEPLOYMENTS_PATH: &str = "/v1/deployments";
 const DEPLOYMENT_PREFIX: &str = "/v1/deployments/";
 const PACKAGE_DIGEST_HEADER: &str = "x-openflare-package-sha256";
+const CAPACITY_PATH: &str = "/v1/capacity";
 
 pub(crate) struct Managed {
     tunnel_verifier: Option<Verifier>,
     deployments: RwLock<HashMap<u64, Deployment>>,
     changing: Arc<Mutex<()>>,
     calls: Semaphore,
+    concurrency: usize,
     max_deployments: usize,
+    benchmark_report: Option<Arc<PathBuf>>,
 }
 
 struct Deployment {
@@ -31,13 +35,16 @@ impl Managed {
         concurrency: usize,
         max_deployments: usize,
         tunnel_verifier: Option<Verifier>,
+        benchmark_report: Option<Arc<PathBuf>>,
     ) -> Self {
         Self {
             tunnel_verifier,
             deployments: RwLock::default(),
             changing: Arc::default(),
             calls: Semaphore::new(concurrency),
+            concurrency,
             max_deployments,
+            benchmark_report,
         }
     }
 
@@ -84,6 +91,31 @@ impl Managed {
         if request.uri().path() == DEPLOYMENTS_PATH && request.method() == Method::GET {
             return self.inventory().await;
         }
+        if request.uri().path() == CAPACITY_PATH && request.method() == Method::GET {
+            let invocations = (self.concurrency, self.calls.available_permits());
+            let loaded = self.deployments.read().await.len();
+            let deployments = (
+                self.max_deployments,
+                self.max_deployments.saturating_sub(loaded),
+            );
+            let report = self.benchmark_report.clone();
+            return match tokio::task::spawn_blocking(move || {
+                let report = report.as_deref().map(PathBuf::as_path);
+                super::resources::Capacity::sample(invocations, deployments, report)
+            })
+            .await
+            {
+                Ok(Ok(capacity)) => json_response(&capacity),
+                Ok(Err(error)) => {
+                    tracing::debug!(%error, "could not sample executor capacity");
+                    empty_response(StatusCode::NO_CONTENT)
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "executor capacity sampler stopped");
+                    empty_response(StatusCode::SERVICE_UNAVAILABLE)
+                }
+            };
+        }
         let Some(id) = request
             .uri()
             .path()
@@ -121,13 +153,7 @@ impl Managed {
     async fn inventory(&self) -> Reply {
         let mut ids: Vec<_> = self.deployments.read().await.keys().copied().collect();
         ids.sort_unstable();
-        let body = serde_json::to_vec(&ids).expect("integer deployment IDs serialize to JSON");
-        let mut response = Response::new(Full::new(Bytes::from(body)));
-        response.headers_mut().insert(
-            header::CONTENT_TYPE,
-            header::HeaderValue::from_static("application/json"),
-        );
-        response
+        json_response(&ids)
     }
 
     async fn prepare(&self, id: u64, digest: [u8; 32], body: Incoming) -> Reply {
@@ -206,6 +232,14 @@ fn empty_response(status: StatusCode) -> Reply {
     let mut response = Response::new(Full::new(Bytes::new()));
     *response.status_mut() = status;
     response
+}
+
+fn json_response(value: &impl serde::Serialize) -> Reply {
+    let body = serde_json::to_vec(value).expect("capacity and deployment fields serialize to JSON");
+    Response::builder()
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Full::new(Bytes::from(body)))
+        .expect("static capacity response headers are valid")
 }
 
 fn version_response(digest: &[u8; 32]) -> Reply {

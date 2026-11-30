@@ -6,6 +6,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
@@ -28,6 +29,8 @@ var (
 	ErrComputeAttemptChanged = errors.New("compute preparation attempt changed")
 	// ErrComputeReportSuperseded indicates a newer report already arrived.
 	ErrComputeReportSuperseded = errors.New("compute readiness report superseded")
+	// ErrComputeCapacityUnavailable indicates that no executor can reserve a slot for placement.
+	ErrComputeCapacityUnavailable = errors.New("compute capacity unavailable")
 )
 
 // CreateComputeProject creates the project with no current assignment.
@@ -103,7 +106,7 @@ func PrepareComputeDeployment(ctx context.Context, projectID, deploymentID uint,
 		if err := tx.Where("id = ? AND project_id = ?", deploymentID, project.ID).Take(&deployment).Error; err != nil {
 			return err
 		}
-		if err := computeExecutorExists(tx, deployment.ExecutorNodeID); err != nil {
+		if err := reserveComputeExecutor(tx, &deployment); err != nil {
 			return err
 		}
 		project.IntentRevision++
@@ -166,6 +169,13 @@ func RevokeComputeProject(ctx context.Context, projectID uint, revision uint64) 
 func updateComputeIntent(ctx context.Context, projectID uint, revision uint64, update func(*gorm.DB, *model.ComputeProject) error) (model.ComputeProject, error) {
 	var project model.ComputeProject
 	err := RunInTransaction(ctx, func(tx *gorm.DB) error {
+		if tx.Name() == "sqlite" {
+			// SQLite has no row lock. Acquire its write lock before reading capacity and assignments.
+			if err := tx.Model(&model.ComputeProject{}).Where("id = ?", projectID).
+				UpdateColumn("intent_revision", gorm.Expr("intent_revision")).Error; err != nil {
+				return err
+			}
+		}
 		if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).First(&project, projectID).Error; err != nil {
 			return err
 		}
@@ -183,7 +193,7 @@ func pointsToDeployment(pointer *uint, deploymentID uint) bool {
 
 func computeExecutorExists(tx *gorm.DB, nodeID uint) error {
 	var node model.OpenFlareNode
-	return tx.Select("id").Where("id = ? AND node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL", nodeID).Take(&node).Error
+	return tx.Select("id").Where("id = ? AND node_type IN ('edge_node', ?) AND engine = 'pingora' AND quarantined_at IS NULL", nodeID, model.OpenFlareComputeNodeType).Take(&node).Error
 }
 
 // ListComputeAssignments lists current work for the authenticated execution node.
@@ -191,6 +201,37 @@ func ListComputeAssignments(ctx context.Context, node *model.OpenFlareNode) ([]m
 	assignments := make([]model.ComputeAssignment, 0)
 	err := computeAssignments(db.DB(ctx), node).Order("d.id ASC").Find(&assignments).Error
 	return assignments, err
+}
+
+// ReadyRemoteComputeRelease joins the live execution lease to its active release and dedicated tunnel.
+type ReadyRemoteComputeRelease struct {
+	ProjectID       uint
+	DeploymentID    uint
+	TunnelID        uint
+	ReleaseSequence uint64
+	ReadyUntil      time.Time
+}
+
+// ListReadyRemoteComputeReleases returns active deployments referenced by enabled compute sites.
+func ListReadyRemoteComputeReleases(ctx context.Context, now time.Time) ([]ReadyRemoteComputeRelease, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, errors.New(errDatabaseNotInitialized)
+	}
+	var releases []ReadyRemoteComputeRelease
+	err := conn.Table("of_compute_projects AS p").
+		Select("p.id AS project_id, d.id AS deployment_id, t.id AS tunnel_id, p.release_sequence, r.ready_until").
+		Joins("JOIN of_compute_deployments AS d ON d.id = p.active_deployment_id AND d.project_id = p.id").
+		Joins("JOIN of_compute_preparations AS r ON r.deployment_id = d.id AND r.ready_until IS NOT NULL").
+		Joins("JOIN of_tunnels AS t ON t.compute_node_id = d.executor_node_id AND t.enabled = ? AND t.quarantined_at IS NULL", true).
+		Joins("JOIN of_nodes AS n ON n.id = d.executor_node_id AND n.node_type = ? AND n.quarantined_at IS NULL", model.OpenFlareComputeNodeType).
+		Where("EXISTS (SELECT 1 FROM of_proxy_routes AS site WHERE site.compute_project_id = p.id AND site.upstream_type = ? AND site.enabled = ?)", "compute", true).
+		Order("p.id").Scan(&releases).Error
+	if err != nil {
+		return nil, err
+	}
+	// SQLite can contain leases written in the controller's local time zone by older releases.
+	return slices.DeleteFunc(releases, func(release ReadyRemoteComputeRelease) bool { return !release.ReadyUntil.After(now) }), nil
 }
 
 // GetComputeAssignment limits access to an exact assigned version and revision.
@@ -208,10 +249,11 @@ func getComputeAssignment(conn *gorm.DB, node *model.OpenFlareNode, projectID, d
 
 func computeAssignments(conn *gorm.DB, node *model.OpenFlareNode) *gorm.DB {
 	return conn.Table("of_compute_deployments AS d").
-		Select("d.*, r.revision, r.attempt, CASE WHEN p.active_deployment_id = d.id THEN TRUE ELSE FALSE END AS active").
+		Select(`d.id, d.project_id, d.executor_node_id, d.upload_id, d.runtime, d.package_sha256, d.package_size, d.created_at,
+			r.revision, r.attempt, CASE WHEN p.active_deployment_id = d.id THEN TRUE ELSE FALSE END AS active`).
 		Joins("JOIN of_compute_projects AS p ON p.id = d.project_id AND (d.id = p.active_deployment_id OR d.id = p.pending_deployment_id)").
 		Joins("JOIN of_compute_preparations AS r ON r.deployment_id = d.id").
-		Joins("JOIN of_nodes AS n ON n.id = d.executor_node_id AND n.node_type = 'edge_node' AND n.engine = 'pingora' AND n.quarantined_at IS NULL").
+		Joins("JOIN of_nodes AS n ON n.id = d.executor_node_id AND n.node_type IN ('edge_node', ?) AND n.engine = 'pingora' AND n.quarantined_at IS NULL", model.OpenFlareComputeNodeType).
 		Where("d.executor_node_id = ? AND n.access_token = ?", node.ID, node.AccessToken)
 }
 

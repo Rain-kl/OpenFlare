@@ -109,9 +109,7 @@ impl Function {
         let mut store = Store::new(self.pre.engine(), Invocation::new());
         store.limiter(|state| &mut state.limits);
         store.set_fuel(FUEL_PER_CALL)?;
-        store.set_epoch_deadline(
-            (EXECUTION_TIMEOUT.as_millis() / EPOCH_INTERVAL.as_millis()) as u64 + 1,
-        );
+        store.set_epoch_deadline(EpochTicker::ticks_for(EXECUTION_TIMEOUT));
         Ok(store)
     }
 }
@@ -195,13 +193,13 @@ impl WasiHttpHooks for PrivateHttp {
     }
 }
 
-struct EpochTicker {
+pub(crate) struct EpochTicker {
     stop: mpsc::Sender<()>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl EpochTicker {
-    fn start(engine: Engine) -> Result<Self> {
+    pub(crate) fn start(engine: Engine) -> Result<Self> {
         let (stop, receiver) = mpsc::channel();
         let thread = thread::Builder::new()
             .name("compute-wasm-epoch".into())
@@ -215,6 +213,10 @@ impl EpochTicker {
             stop,
             thread: Some(thread),
         })
+    }
+
+    pub(crate) fn ticks_for(duration: Duration) -> u64 {
+        (duration.as_millis() / EPOCH_INTERVAL.as_millis()) as u64 + 1
     }
 }
 

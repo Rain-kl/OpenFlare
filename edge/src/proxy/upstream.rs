@@ -12,6 +12,8 @@ use url::Url;
 
 const WEBSOCKET_PEER_GROUP_BIT: u64 = 1 << 63;
 const COMPUTE_DEPLOYMENT_HEADER: &str = "x-openflare-compute-deployment";
+const COMPUTE_GRANT_HEADER: &str = "x-openflare-compute-grant";
+const COMPUTE_CONNECT_TIMEOUT: Duration = Duration::from_millis(750);
 
 fn is_websocket_upgrade_header(req: &pingora_http::RequestHeader) -> bool {
     req.version == http::Version::HTTP_11
@@ -49,26 +51,10 @@ impl ProxyService {
             .ok_or_else(|| Error::explain(HTTPStatus(503), "configuration is not ready"))?;
         let websocket_upgrade = is_websocket_upgrade_header(session.req_header());
         if route.is_compute() {
-            let (ingress, deployment) = self
-                .compute_ingress
-                .as_ref()
-                .and_then(|ingress| {
-                    route
-                        .compute_project_id
-                        .and_then(|id| ingress.deployment(id))
-                        .map(|deployment| (ingress, deployment))
-                })
-                .ok_or_else(|| {
-                    Error::explain(HTTPStatus(503), "compute deployment is unavailable")
-                })?;
-            let mut peer = HttpPeer::new_uds(&ingress.socket, false, String::new())?;
-            peer.options.alpn = ALPN::H1;
-            peer.options.connection_timeout = Some(Duration::from_millis(250));
-            peer.options.read_timeout = Some(Duration::from_secs(4));
-            peer.options.write_timeout = Some(Duration::from_secs(3));
-            peer.options.idle_timeout = Some(Duration::from_secs(5));
-            ctx.compute_deployment = Some(deployment);
-            return Ok(Box::new(peer));
+            let project_id = route.compute_project_id.ok_or_else(|| {
+                Error::explain(HTTPStatus(503), "compute site has no assigned project")
+            })?;
+            return self.select_compute_upstream(project_id, ctx).await;
         }
         if let Some(tunnel_id) = route.tunnel_id.filter(|_| route.is_tunnel()) {
             return self
@@ -124,6 +110,96 @@ impl ProxyService {
         Err(Error::explain(
             HTTPStatus(502),
             "route has no available upstream",
+        ))
+    }
+
+    async fn select_compute_upstream(
+        &self,
+        project_id: u64,
+        ctx: &mut RequestLogContext,
+    ) -> Result<Box<HttpPeer>> {
+        if ctx.compute_deployment.is_none() {
+            ctx.remote_compute = self.compute_routes.get(project_id);
+            if let Some(ingress) = &self.compute_ingress {
+                if let Some(deployment) = ingress.deployment(project_id).filter(|deployment| {
+                    ctx.remote_compute
+                        .as_ref()
+                        .is_none_or(|remote| remote.deployment_id == *deployment)
+                }) {
+                    let mut peer = HttpPeer::new_uds(&ingress.socket, false, String::new())?;
+                    peer.options.alpn = ALPN::H1;
+                    peer.options.connection_timeout = Some(Duration::from_millis(250));
+                    peer.options.read_timeout = Some(Duration::from_secs(4));
+                    peer.options.write_timeout = Some(Duration::from_secs(3));
+                    peer.options.idle_timeout = Some(Duration::from_secs(5));
+                    ctx.compute_deployment = Some(deployment);
+                    return Ok(Box::new(peer));
+                }
+            }
+        }
+        let Some(route) = &ctx.remote_compute else {
+            return Err(Error::explain(
+                HTTPStatus(503),
+                "compute deployment is unavailable",
+            ));
+        };
+        ctx.compute_deployment = Some(route.deployment_id);
+        loop {
+            if ctx.compute_addresses.is_empty() {
+                let index = ctx.upstream_index;
+                let Some(relay) = route.relays.get(index) else {
+                    break;
+                };
+                ctx.upstream_index += 1;
+                if !relay.valid() {
+                    continue;
+                }
+                let Ok(endpoint) = normalize_upstream(&relay.gateway_url) else {
+                    continue;
+                };
+                if endpoint.scheme != "https" {
+                    continue;
+                }
+                let lookup = tokio::net::lookup_host((endpoint.host.as_str(), endpoint.port));
+                let Ok(Ok(addresses)) = tokio::time::timeout(COMPUTE_CONNECT_TIMEOUT, lookup).await else {
+                    tracing::debug!(relay = relay.relay_id, "compute gateway DNS lookup failed");
+                    continue;
+                };
+                let mut ipv4 = false;
+                let mut ipv6 = false;
+                for address in addresses {
+                    let seen = if address.is_ipv4() { &mut ipv4 } else { &mut ipv6 };
+                    if !std::mem::replace(seen, true) {
+                        ctx.compute_addresses.push_back(address);
+                    }
+                }
+                ctx.compute_relay = Some(index);
+            }
+            let Some(address) = ctx.compute_addresses.pop_front() else {
+                continue;
+            };
+            let relay = &route.relays[ctx.upstream_index - 1];
+            if !relay.valid() {
+                ctx.compute_addresses.clear();
+                continue;
+            }
+            let Ok(endpoint) = normalize_upstream(&relay.gateway_url) else {
+                continue;
+            };
+            let mut peer = HttpPeer::new(address, true, endpoint.host);
+            peer.options.verify_cert = true;
+            peer.options.verify_hostname = true;
+            peer.options.alpn = ALPN::H1;
+            peer.options.connection_timeout = Some(COMPUTE_CONNECT_TIMEOUT);
+            peer.options.total_connection_timeout = Some(COMPUTE_CONNECT_TIMEOUT);
+            peer.options.read_timeout = Some(Duration::from_secs(9));
+            peer.options.write_timeout = Some(Duration::from_secs(3));
+            peer.options.idle_timeout = Some(Duration::from_secs(15));
+            return Ok(Box::new(peer));
+        }
+        Err(Error::explain(
+            HTTPStatus(503),
+            "no eligible compute gateway is reachable",
         ))
     }
 
@@ -196,8 +272,15 @@ impl ProxyService {
         mut error: Box<Error>,
     ) -> Box<Error> {
         if ctx.compute_deployment.is_some() {
-            error.set_retry(false);
-            return Error::because(HTTPStatus(503), "compute executor is unreachable", error);
+            let can_try_another_path = ctx.compute_relay.is_some()
+                && (!ctx.compute_addresses.is_empty()
+                    || ctx.remote_compute.as_ref().is_some_and(|route| {
+                        route.relays[ctx.upstream_index..].iter().any(|relay| relay.valid())
+                    }));
+            let mut failure =
+                Error::because(HTTPStatus(503), "compute executor is unreachable", error);
+            failure.set_retry(can_try_another_path);
+            return failure;
         }
         let has_fallback = ctx
             .snapshot
@@ -292,6 +375,8 @@ impl ProxyService {
                 "x-openflare-route-id",
                 "x-openflare-relay-auth",
                 "x-openflare-package-sha256",
+                "x-forwarded-host",
+                COMPUTE_GRANT_HEADER,
             ] {
                 upstream_request.remove_header(name);
             }
@@ -314,6 +399,26 @@ impl ProxyService {
                 if ctx.https { "https" } else { "http" },
             )?;
             upstream_request.insert_header(COMPUTE_DEPLOYMENT_HEADER, deployment.to_string())?;
+            if let Some((remote, index)) = ctx.remote_compute.as_ref().zip(ctx.compute_relay) {
+                let relay = &remote.relays[index];
+                if !relay.valid() {
+                    return Err(Error::explain(
+                        HTTPStatus(503),
+                        "compute authorization expired",
+                    ));
+                }
+                let gateway = Url::parse(&relay.gateway_url).map_err(|error| {
+                    Error::because(InternalError, "invalid compute gateway URL", error)
+                })?;
+                let authority = &gateway[url::Position::BeforeHost..url::Position::AfterPort];
+                upstream_request.insert_header("host", authority)?;
+                upstream_request.insert_header("x-forwarded-host", ctx.host.as_str())?;
+                upstream_request
+                    .insert_header("x-openflare-tunnel-id", remote.tunnel_id.to_string())?;
+                upstream_request
+                    .insert_header("x-openflare-relay-auth", relay.gateway_secret.as_str())?;
+                upstream_request.insert_header(COMPUTE_GRANT_HEADER, relay.grant.as_str())?;
+            }
             return Ok(());
         }
         let request_uri = &session.req_header().uri;

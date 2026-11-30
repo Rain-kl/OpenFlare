@@ -215,11 +215,13 @@ func UnquarantineNode(ctx context.Context, id uint) (*View, error) {
 	}
 
 	changes := map[string]any{
-		"access_token":      newToken,
-		"quarantined_at":    nil,
-		"quarantine_reason": "",
-		"status":            nodeStatusPending,
-		"last_seen_at":      nil,
+		"access_token":          newToken,
+		"quarantined_at":        nil,
+		"quarantine_reason":     "",
+		"status":                nodeStatusPending,
+		"last_seen_at":          nil,
+		"compute_capacity_json": "",
+		"compute_capacity_at":   nil,
 	}
 	if err = repository.UpdateOpenFlareNodeColumns(ctx, node, changes); err != nil {
 		return nil, err
@@ -230,6 +232,7 @@ func UnquarantineNode(ctx context.Context, id uint) (*View, error) {
 	node.QuarantineReason = ""
 	node.Status = nodeStatusPending
 	node.LastSeenAt = nil
+	node.ComputeCapacityJSON, node.ComputeCapacityAt = "", nil
 
 	listener.EmitNodeTokenRevoked(ctx, listener.NodeTokenRevoked{
 		NodeID:   node.NodeID,

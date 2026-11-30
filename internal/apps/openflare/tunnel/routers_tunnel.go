@@ -97,6 +97,7 @@ func GetTunnelDeployHandler(c *gin.Context) {
 // @Param body body tunnel.TunnelInput true "隧道参数"
 // @Success 200 {object} response.Any{data=tunnel.TunnelDeployView} "创建成功及部署命令"
 // @Failure 400 {object} response.Any "参数错误"
+// @Failure 409 {object} response.Any "计算节点已绑定隧道"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/tunnels [post]
 func CreateTunnelHandler(c *gin.Context) {
@@ -122,6 +123,7 @@ func CreateTunnelHandler(c *gin.Context) {
 // @Success 200 {object} response.Any{data=tunnel.TunnelView} "更新成功"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 404 {object} response.Any "隧道不存在"
+// @Failure 409 {object} response.Any "计算节点绑定不可变更"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/tunnels/{id}/update [post]
 func UpdateTunnelHandler(c *gin.Context) {

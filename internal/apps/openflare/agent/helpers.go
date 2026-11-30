@@ -165,6 +165,7 @@ func applyNodeRuntime(ctx context.Context, node *model.OpenFlareNode, payload pr
 	node.CurrentVersion = strings.TrimSpace(payload.CurrentVersion)
 	now := time.Now()
 	node.LastSeenAt = &now
+	applyComputeCapacity(ctx, node, payload)
 	node.LastError = truncateForDatabase(payload.LastError, maxDatabaseTextLength)
 	if !node.GeoManualOverride {
 		ofgeoip.ApplyNodeGeoFromIP(ctx, node, node.IP)
@@ -304,6 +305,8 @@ func collectHeartbeatChanges(previous *model.OpenFlareNode, current *model.OpenF
 	}
 	if !lastSeenAtEqual(previous.LastSeenAt, current.LastSeenAt) {
 		changes["last_seen_at"] = current.LastSeenAt
+		changes["compute_capacity_json"] = current.ComputeCapacityJSON
+		changes["compute_capacity_at"] = current.ComputeCapacityAt
 	}
 	return changes
 }

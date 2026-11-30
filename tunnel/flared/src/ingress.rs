@@ -76,20 +76,18 @@ impl IngressState {
         }
         let mut roots = RootCertStore::empty();
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let verified_cfg = ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+        let verified_cfg =
+            ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .with_safe_default_protocol_versions()?
+                .with_root_certificates(roots)
+                .with_no_client_auth();
 
-        let insecure_cfg = ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()?
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(NoCertificateVerification))
-        .with_no_client_auth();
+        let insecure_cfg =
+            ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .with_safe_default_protocol_versions()?
+                .dangerous()
+                .with_custom_certificate_verifier(Arc::new(NoCertificateVerification))
+                .with_no_client_auth();
 
         Ok(Self {
             config: RwLock::new(Arc::default()),
@@ -302,7 +300,10 @@ pub async fn handle_request(
                 return text_response(StatusCode::BAD_GATEWAY, "origin TLS handshake failed");
             }
             Err(_) => {
-                return text_response(StatusCode::GATEWAY_TIMEOUT, "origin TLS handshake timed out");
+                return text_response(
+                    StatusCode::GATEWAY_TIMEOUT,
+                    "origin TLS handshake timed out",
+                );
             }
         };
         forward_http_stream(TokioIo::new(tls_stream), req, route.request_timeout).await
@@ -329,10 +330,21 @@ async fn forward_compute(
     let Ok(permit) = state.compute_slots.clone().try_acquire_owned() else {
         return compute::reject(StatusCode::SERVICE_UNAVAILABLE);
     };
-    let request = match compute::read_request(request).await {
+    let mut request = match compute::read_request(request).await {
         Ok(request) => request,
         Err(status) => return compute::reject(status),
     };
+    if let Some(host) = request.headers_mut().remove("x-forwarded-host") {
+        if host
+            .to_str()
+            .ok()
+            .and_then(|value| value.parse::<http::uri::Authority>().ok())
+            .is_none()
+        {
+            return compute::reject(StatusCode::BAD_REQUEST);
+        }
+        request.headers_mut().insert(http::header::HOST, host);
+    }
     match tokio::time::timeout(compute::CONNECT_TIMEOUT, UnixStream::connect(socket)).await {
         Ok(Ok(stream)) => {
             compute::forward_once(stream, request, compute::CONNECTOR_TIMEOUT, permit).await
@@ -401,7 +413,10 @@ where
                     let _ = tokio::io::copy_bidirectional(&mut c_io, &mut s_io).await;
                 }
             });
-            let mut resp = Response::builder().status(status).body(empty_body()).unwrap();
+            let mut resp = Response::builder()
+                .status(status)
+                .body(empty_body())
+                .unwrap();
             *resp.headers_mut() = headers;
             return resp;
         }
@@ -435,7 +450,10 @@ where
         }
     }
     let Ok(upstream_req) = upstream_req.body(full_body(body_bytes.to_vec())) else {
-        return text_response(StatusCode::INTERNAL_SERVER_ERROR, "build origin request failed");
+        return text_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "build origin request failed",
+        );
     };
 
     match tokio::time::timeout(request_timeout, sender.send_request(upstream_req)).await {
@@ -488,9 +506,7 @@ fn compile_route(rule: &TunnelHTTPRouteRule) -> Result<CompiledRoute> {
         (trimmed_host, port)
     } else {
         (
-            raw.trim_start_matches('[')
-                .trim_end_matches(']')
-                .to_owned(),
+            raw.trim_start_matches('[').trim_end_matches(']').to_owned(),
             if target_tls { 443 } else { 80 },
         )
     };
@@ -655,15 +671,18 @@ mod tests {
                     let st = st.clone();
                     tokio::spawn(async move {
                         let io = TokioIo::new(stream);
-                        let _ = ServerBuilder::new(TokioExecutor::new())
-                            .serve_connection(
-                                io,
-                                service_fn(move |req| {
-                                    let st = st.clone();
-                                    async move { Ok::<_, hyper::Error>(handle_request(st, req).await) }
-                                }),
-                            )
-                            .await;
+                        let _ =
+                            ServerBuilder::new(TokioExecutor::new())
+                                .serve_connection(
+                                    io,
+                                    service_fn(move |req| {
+                                        let st = st.clone();
+                                        async move {
+                                            Ok::<_, hyper::Error>(handle_request(st, req).await)
+                                        }
+                                    }),
+                                )
+                                .await;
                     });
                 }
             }

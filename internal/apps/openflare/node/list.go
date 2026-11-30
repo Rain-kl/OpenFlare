@@ -72,7 +72,7 @@ func normalizeListQuery(query ListQuery) (ListQuery, error) {
 		return query, errBadListQuery
 	}
 	switch query.NodeType {
-	case "", nodeTypeEdgeNode:
+	case "", nodeTypeEdgeNode, model.OpenFlareComputeNodeType:
 	default:
 		return query, errBadListQuery
 	}

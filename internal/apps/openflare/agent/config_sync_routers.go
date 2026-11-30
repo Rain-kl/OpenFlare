@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
 	"github.com/gin-gonic/gin"
@@ -38,13 +39,18 @@ func PullConfigHandler(c *gin.Context) {
 		response.AbortForbidden(c, errPingoraNodeRequired)
 		return
 	}
-	key, hash := c.Query("key"), c.Query("sha256")
+	pullConfigResponse(c, node, c.Query("key"))
+}
+
+func pullConfigResponse(c *gin.Context, node *model.OpenFlareNode, key string) {
+	hash := c.Query("sha256")
 	digest, digestErr := hex.DecodeString(hash)
 	if key == "" || len(key) > 128 || digestErr != nil || len(digest) != 32 {
 		response.AbortBadRequest(c, "Invalid configuration resource key or SHA-256")
 		return
 	}
 	if key == computeKey {
+		var ok bool
 		node, ok = requireComputeExecutor(c, node)
 		if !ok {
 			return

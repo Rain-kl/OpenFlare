@@ -10,9 +10,13 @@ import (
 
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+// ErrComputeTunnelNodeBound indicates that a private node already has a dedicated tunnel.
+var ErrComputeTunnelNodeBound = errors.New("compute node already has a tunnel")
 
 // ListTunnelRelayPools returns all relay pools ordered by default first then id asc.
 func ListTunnelRelayPools(ctx context.Context) ([]model.TunnelRelayPool, error) {
@@ -329,7 +333,17 @@ func CreateTunnel(ctx context.Context, tunnel *model.Tunnel) error {
 	if conn == nil {
 		return errors.New(errDatabaseNotInitialized)
 	}
-	return conn.Create(tunnel).Error
+	if tunnel.ComputeNodeID == nil {
+		return conn.Create(tunnel).Error
+	}
+	result := conn.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "compute_node_id"}},
+		DoNothing: true,
+	}).Create(tunnel)
+	if result.Error == nil && result.RowsAffected == 0 {
+		return ErrComputeTunnelNodeBound
+	}
+	return result.Error
 }
 
 // UpdateTunnelFields updates selected fields of a tunnel.
@@ -447,30 +461,28 @@ func GetTunnelConnectorByConnectorID(ctx context.Context, connectorID string) (*
 }
 
 // UpsertTunnelConnector inserts or updates a connector record by connector_id.
-func UpsertTunnelConnector(ctx context.Context, connector *model.TunnelConnector) error {
+func UpsertTunnelConnector(ctx context.Context, connector *model.TunnelConnector, heartbeat bool) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return errors.New(errDatabaseNotInitialized)
 	}
-	return conn.Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "connector_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{
-			colTunnelID,
-			"hostname",
-			"os_arch",
-			"public_ip",
-			"version",
-			"engine_version",
-			"contract_version",
-			"capabilities_json",
-			"applied_revision",
-			"status",
-			"last_error",
-			"connected_relays_json",
-			"last_seen_at",
-			colUpdatedAt,
-		}),
-	}).Create(connector).Error
+	columns := []string{"hostname", "os_arch", "public_ip", "version", "engine_version", "contract_version",
+		"capabilities_json", "last_seen_at", colUpdatedAt}
+	if heartbeat {
+		columns = append(columns, "applied_revision", "status", "last_error", "connected_relays_json", "draining")
+	}
+	result := conn.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "connector_id"}},
+		DoUpdates: clause.AssignmentColumns(columns),
+		Where: clause.Where{Exprs: []clause.Expression{
+			clause.Eq{Column: clause.Column{Table: connector.TableName(), Name: colTunnelID}, Value: connector.TunnelID},
+			clause.Eq{Column: clause.Column{Table: connector.TableName(), Name: "revoked_at"}, Value: nil},
+		}},
+	}).Create(connector)
+	if result.Error == nil && result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return result.Error
 }
 
 // UpdateTunnelConnectorColumns updates connector columns by ID.
@@ -543,6 +555,23 @@ func ListActiveVerifiedAttachments(ctx context.Context, now time.Time) ([]model.
 	return attachments, nil
 }
 
+// ListVerifiedComputeAttachments requires a current Connector acknowledgment and a Relay liveness proof.
+func ListVerifiedComputeAttachments(ctx context.Context, now, minSeenAt time.Time) ([]model.TunnelAttachment, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, errors.New(errDatabaseNotInitialized)
+	}
+	var attachments []model.TunnelAttachment
+	err := conn.Table("of_tunnel_attachments AS a").Select("a.*").
+		Joins("JOIN of_tunnels AS t ON t.id = a.tunnel_id AND t.compute_node_id IS NOT NULL").
+		Joins("JOIN of_tunnel_connectors AS c ON c.connector_id = a.connector_id AND c.tunnel_id = t.id AND c.applied_revision = t.config_revision").
+		Where("a.state = ? AND a.transport = ? AND a.lease_expires_at > ? AND a.relay_verified_at >= ?", model.TunnelAttachmentStateActive, model.TunnelTransportNoise, now, minSeenAt).
+		Where("c.status = ? AND c.revoked_at IS NULL AND c.last_seen_at >= ?", model.TunnelNodeStatusOnline, minSeenAt).
+		Where("c.capabilities_json LIKE ?", `%"`+protocol.ComputeIngressCapability+`"%`).
+		Order("a.tunnel_id, a.rtt_ms, a.relay_id").Scan(&attachments).Error
+	return attachments, err
+}
+
 // ListRelayAuthorizedAttachments returns non-stale, non-expired attachments for a specific relay.
 func ListRelayAuthorizedAttachments(ctx context.Context, relayID uint, now time.Time) ([]model.TunnelAttachment, error) {
 	conn := db.DB(ctx)
@@ -587,6 +616,7 @@ func ReconcileConnectorAttachments(ctx context.Context, connectorID string, desi
 					"transport",
 					colState,
 					"rtt_ms",
+					"relay_verified_at",
 					colLeaseExpiresAt,
 					colUpdatedAt,
 				}),
@@ -641,11 +671,11 @@ func ReconcileRelayVerifiedAttachments(
 		expiresAt := now.Add(leaseTTL)
 		verifiedConnectors := make(map[string]struct{}, len(proofs))
 		for _, proof := range proofs {
-			verifiedConnectors[proof.ConnectorID] = struct{}{}
 			att, ok := byConnector[proof.ConnectorID]
-			if !ok {
+			if !ok || att.ServiceName != proof.ServiceName {
 				continue
 			}
+			verifiedConnectors[proof.ConnectorID] = struct{}{}
 			if att.State != model.TunnelAttachmentStateActive {
 				changed = true
 			}
@@ -653,7 +683,7 @@ func ReconcileRelayVerifiedAttachments(
 			if nextState == model.TunnelAttachmentStateConnecting || nextState == model.TunnelAttachmentStateStale {
 				nextState = model.TunnelAttachmentStateActive
 			}
-			if err := tx.Model(&model.TunnelAttachment{}).Where("id = ?", att.ID).Updates(map[string]any{
+			if err := tx.Model(&model.TunnelAttachment{}).Where("id = ? AND service_name = ?", att.ID, att.ServiceName).Updates(map[string]any{
 				colState:            nextState,
 				"rtt_ms":            proof.RTTMs,
 				"active_streams":    proof.ActiveStreams,
@@ -671,7 +701,7 @@ func ReconcileRelayVerifiedAttachments(
 			}
 			if att.State == model.TunnelAttachmentStateActive || att.State == model.TunnelAttachmentStateDraining {
 				changed = true
-				if err := tx.Model(&model.TunnelAttachment{}).Where("id = ?", att.ID).Updates(map[string]any{
+				if err := tx.Model(&model.TunnelAttachment{}).Where("id = ? AND service_name = ?", att.ID, att.ServiceName).Updates(map[string]any{
 					colState:     model.TunnelAttachmentStateStale,
 					colUpdatedAt: now,
 				}).Error; err != nil {

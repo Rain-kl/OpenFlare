@@ -24,3 +24,21 @@ type ComputeReadiness struct {
 	Sequence uint64 `json:"sequence" binding:"required,max=9223372036854775807"`
 	Ready    *bool  `json:"ready" binding:"required"`
 }
+
+// ComputeRemoteRoute pins a published project to its active deployment and certified Relay paths.
+type ComputeRemoteRoute struct {
+	ProjectID       uint               `json:"project_id"`
+	DeploymentID    uint               `json:"deployment_id"`
+	ReleaseSequence uint64             `json:"release_sequence"`
+	TunnelID        uint               `json:"tunnel_id"`
+	Relays          []ComputeRelayPath `json:"relays"`
+}
+
+// ComputeRelayPath carries a short-lived grant for one existing Relay Gateway.
+type ComputeRelayPath struct {
+	RelayID       uint   `json:"relay_id"`
+	GatewayURL    string `json:"gateway_url"`
+	GatewaySecret string `json:"gateway_secret"`
+	Grant         string `json:"grant"`
+	ExpiresAt     int64  `json:"expires_at"`
+}

@@ -22,6 +22,7 @@ const (
 	errPagesDeliveryUnavailable      = "pagesDeliveryUnavailable"
 	errPingoraNodeRequired           = "node engine must be OpenFlare Edge"
 	errNodeNotFound                  = "node was not found"
+	errComputeNodeRequired           = "computeNodeRequired"
 	errNodeIDRequired                = "node_id must not be empty"
 	errVersionRequired               = "version must not be empty"
 	errInvalidApplyResult            = "result must be success, warning or failed"

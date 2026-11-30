@@ -5,6 +5,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -12,6 +13,8 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/compute"
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/openflare/computepackage"
+	"github.com/Rain-kl/Wavelet/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
@@ -22,6 +25,136 @@ import (
 )
 
 const computeKey = "compute.v1"
+
+type computeHeartbeatInput struct {
+	Version           string                       `json:"version" binding:"required"`
+	ConfigSyncVersion int                          `json:"config_sync_version" binding:"required"`
+	Profile           *protocol.NodeSystemProfile  `json:"profile,omitempty"`
+	HostMetrics       *protocol.NodeMetricSnapshot `json:"host_metrics,omitempty"`
+	ComputeCapacity   *model.ComputeCapacity       `json:"compute_capacity,omitempty"`
+}
+
+// applyComputeCapacity clears the previous sample whenever the executor stops reporting.
+func applyComputeCapacity(ctx context.Context, node *model.OpenFlareNode, payload protocol.NodePayload) {
+	node.ComputeCapacityJSON, node.ComputeCapacityAt = "", nil
+	sample := payload.ComputeCapacity
+	if sample == nil || !payload.ComputeExecutorSupported {
+		return
+	}
+	if sample.Runtime != computepackage.RuntimeWASIHTTP || !sample.Valid() {
+		logger.WarnF(ctx, "ignored invalid compute capacity from node %s", node.NodeID)
+		return
+	}
+	report := *sample
+	report.Benchmark = sample.CurrentBenchmark(*node.LastSeenAt)
+	encoded, err := json.Marshal(report)
+	if err != nil {
+		logger.ErrorF(ctx, "encode compute capacity for node %s: %v", node.NodeID, err)
+		return
+	}
+	receivedAt := node.LastSeenAt.UTC()
+	node.ComputeCapacityJSON, node.ComputeCapacityAt = string(encoded), &receivedAt
+}
+
+func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, payload protocol.NodePayload) (*protocol.ConfigManifest, error) {
+	ctx = db.WithPrimaryReads(ctx)
+	if authNode.NodeType != model.OpenFlareComputeNodeType {
+		return nil, newAgentError(http.StatusForbidden, errComputeNodeRequired)
+	}
+	payload = normalizeNodePayload(payload)
+	if err := validateNodePayload(payload); err != nil {
+		return nil, newAgentValidationError(err.Error())
+	}
+	node, err := LoadHeartbeatNode(ctx, authNode)
+	if err != nil {
+		return nil, err
+	}
+	if node.IsQuarantined() {
+		return nil, newAgentError(http.StatusForbidden, errNodeQuarantined)
+	}
+	previous := *node
+	payload.ComputeExecutorSupported = true
+	applyNodeRuntime(ctx, node, payload, true)
+	if err := persistNodeRuntime(ctx, &previous, node); err != nil {
+		return nil, err
+	}
+	PersistHeartbeatObservability(ctx, node.NodeID, payload, *node.LastSeenAt)
+	resources, err := describeComputeAssignments(ctx, node)
+	if err != nil {
+		return nil, err
+	}
+	resource := resources[computeKey].ConfigResource
+	return &protocol.ConfigManifest{
+		Version:   protocol.EdgeConfigSyncVersion,
+		Resources: map[string]protocol.ConfigResource{computeKey: resource},
+	}, nil
+}
+
+// ComputeHeartbeatHandler returns only the private node's compute assignments.
+// @Summary 内网计算节点心跳
+// @Tags openflare-agent
+// @Accept json
+// @Produce json
+// @Security AgentTokenAuth
+// @Param body body agent.computeHeartbeatInput true "Agent 版本、节点资源指标与可选执行器容量"
+// @Success 200 {object} response.Any{data=protocol.ConfigManifest}
+// @Failure 400 {object} response.Any
+// @Failure 401 {object} response.Any
+// @Failure 403 {object} response.Any
+// @Failure 404 {object} response.Any
+// @Failure 409 {object} response.Any
+// @Failure 500 {object} response.Any
+// @Router /api/v1/agent/compute/heartbeat [post]
+func ComputeHeartbeatHandler(c *gin.Context) {
+	var input computeHeartbeatInput
+	if !httpx.BindJSON(c, &input) {
+		return
+	}
+	node, ok := NodeFromContext(c)
+	if !ok {
+		response.AbortUnauthorized(c, errInvalidAgentToken)
+		return
+	}
+	payload := protocol.NodePayload{
+		IP: resolveReportedNodeIP("", requestClientIP(c)), Engine: enginePingora,
+		ContractVersion: edgeconfig.ContractVersion, ConfigSyncVersion: input.ConfigSyncVersion,
+		Version: input.Version, Profile: input.Profile, HostMetrics: input.HostMetrics,
+		ComputeCapacity: input.ComputeCapacity,
+	}
+	manifest, err := computeHeartbeat(c.Request.Context(), node, payload)
+	if abortAgentError(c, err) {
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.JSON(http.StatusOK, response.OK(manifest))
+}
+
+// PullComputeAssignmentsHandler reads a private node's assignments by checksum.
+// @Summary 拉取内网计算节点的部署任务
+// @Tags openflare-agent
+// @Produce json
+// @Security AgentTokenAuth
+// @Param sha256 query string true "计算任务目录 SHA-256"
+// @Success 200 {array} model.ComputeAssignment
+// @Failure 400 {object} response.Any
+// @Failure 401 {object} response.Any
+// @Failure 403 {object} response.Any
+// @Failure 404 {object} response.Any
+// @Failure 409 {object} response.Any
+// @Failure 500 {object} response.Any
+// @Router /api/v1/agent/compute/assignments [get]
+func PullComputeAssignmentsHandler(c *gin.Context) {
+	node, ok := NodeFromContext(c)
+	if !ok {
+		response.AbortUnauthorized(c, errInvalidAgentToken)
+		return
+	}
+	if node.NodeType != model.OpenFlareComputeNodeType {
+		response.AbortForbidden(c, errComputeNodeRequired)
+		return
+	}
+	pullConfigResponse(c, node, computeKey)
+}
 
 func describeComputeAssignments(ctx context.Context, node *model.OpenFlareNode) (map[string]configResource, error) {
 	if !node.HasCapability(protocol.ComputeExecutorCapability) {
@@ -177,7 +310,8 @@ func requireComputeExecutor(c *gin.Context, authenticated *model.OpenFlareNode) 
 		abortAgentError(c, newAgentError(http.StatusForbidden, errNodeQuarantined))
 		return nil, false
 	}
-	if current.Engine != enginePingora || !current.HasCapability(protocol.ComputeExecutorCapability) {
+	if current.Engine != enginePingora || !current.HasCapability(protocol.ComputeExecutorCapability) ||
+		(current.NodeType != nodeTypeEdge && current.NodeType != model.OpenFlareComputeNodeType) {
 		response.AbortForbidden(c, "computeExecutorRequired")
 		return nil, false
 	}

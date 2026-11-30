@@ -33,9 +33,10 @@ const (
 )
 
 var (
-	errInvalidName    = errors.New("invalidComputeProjectName")
-	errInvalidPackage = errors.New("invalidComputePackage")
-	errInvalidNode    = errors.New("invalidComputeExecutorNode")
+	errInvalidName      = errors.New("invalidComputeProjectName")
+	errInvalidPackage   = errors.New("invalidComputePackage")
+	errInvalidNode      = errors.New("invalidComputeExecutorNode")
+	errInvalidPlacement = errors.New("invalidComputePlacement")
 )
 
 func createProject(ctx context.Context, name string) (model.ComputeProject, error) {
@@ -48,17 +49,15 @@ func createProject(ctx context.Context, name string) (model.ComputeProject, erro
 	return project, err
 }
 
-func ingestDeployment(ctx context.Context, projectID, executorID uint, userID uint64, src multipart.File, size int64) (model.ComputeDeployment, error) {
+func ingestDeployment(ctx context.Context, projectID, executorID uint, placement *model.ComputePlacement, userID uint64, src multipart.File, size int64) (model.ComputeDeployment, error) {
 	ctx = db.WithPrimaryReads(ctx)
 	if _, err := repository.GetComputeProject(ctx, projectID); err != nil {
 		return model.ComputeDeployment{}, err
 	}
-	node, err := repository.GetOpenFlareNodeByID(ctx, executorID)
-	if err != nil {
-		return model.ComputeDeployment{}, err
-	}
-	if node.NodeType != "edge_node" || node.Engine != "pingora" || node.IsQuarantined() {
-		return model.ComputeDeployment{}, errInvalidNode
+	if executorID != 0 {
+		if err := validateFixedExecutor(ctx, executorID); err != nil {
+			return model.ComputeDeployment{}, err
+		}
 	}
 	manifest, err := computepackage.Inspect(src, size)
 	if err != nil {
@@ -70,7 +69,7 @@ func ingestDeployment(ctx context.Context, projectID, executorID uint, userID ui
 		return model.ComputeDeployment{}, errInvalidPackage
 	}
 	deployment := model.ComputeDeployment{
-		ProjectID: projectID, ExecutorNodeID: executorID, Runtime: manifest.Runtime,
+		ProjectID: projectID, ExecutorNodeID: executorID, Placement: placement, Runtime: manifest.Runtime,
 		PackageSHA256: hex.EncodeToString(hash.Sum(nil)), PackageSize: size,
 	}
 	result, err := upload.Ingest(ctx, upload.IngestRequest{
@@ -91,6 +90,17 @@ func ingestDeployment(ctx context.Context, projectID, executorID uint, userID ui
 		return model.ComputeDeployment{}, err
 	}
 	return deployment, nil
+}
+
+func validateFixedExecutor(ctx context.Context, id uint) error {
+	node, err := repository.GetOpenFlareNodeByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if (node.NodeType != "edge_node" && node.NodeType != model.OpenFlareComputeNodeType) || node.Engine != "pingora" || node.IsQuarantined() {
+		return errInvalidNode
+	}
+	return nil
 }
 
 func removeUnattachedPackage(ctx context.Context, uploadID uint64) error {
@@ -158,7 +168,7 @@ func OpenDeploymentPackage(ctx context.Context, node *model.OpenFlareNode, proje
 func ReportReadiness(ctx context.Context, node *model.OpenFlareNode, projectID, deploymentID uint, revision, attempt, sequence uint64, ready bool) error {
 	var until *time.Time
 	if ready {
-		expiry := time.Now().Add(readinessLease)
+		expiry := time.Now().UTC().Add(readinessLease)
 		until = &expiry
 	}
 	return repository.SetComputeReadiness(ctx, node, projectID, deploymentID, revision, attempt, sequence, until)

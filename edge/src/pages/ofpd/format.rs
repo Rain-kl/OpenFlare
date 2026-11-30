@@ -105,6 +105,10 @@ pub(in crate::pages) enum Entry {
 }
 
 impl Root {
+    pub(super) fn logical_size(&self) -> u64 {
+        self.logical_size
+    }
+
     pub(super) fn contains_index(&self, span: Span) -> bool {
         self.paths
             .binary_search_by_key(&span.offset, |page| page.span.offset)
