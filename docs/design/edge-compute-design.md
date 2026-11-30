@@ -105,7 +105,7 @@ flowchart LR
 
 ## 资源与隔离
 
-`openflare-compute` 可用 `compute-executor` 构建特性单独生成。当前为单版本执行进程，在权限为 `0700` 的目录内开放 `0600` Unix socket。每次请求使用独立的 Wasmtime Store，最多分配一个 `32 MiB` 线性内存。请求和响应各限 `1 MiB`，由 fuel、epoch 和宿主异步超时共同限制执行。并发默认 `4`，容量用完时立即返回 `503`。默认 Edge 构建的依赖树不包含 Wasmtime。 [本地构建与试跑](../deployment/openflare-edge.md#本地验证边缘函数执行器)
+`openflare-compute` 可用 `compute-executor` 构建特性单独生成。在权限为 `0700` 的目录内开放 `0600` Unix socket。版本管理模式用独立 socket 准备、查询和回收版本，调用按明确的部署 ID 固定已加载组件。默认最多驻留四个版本，串行编译候选版，现役版可以同时处理请求。每次请求使用独立的 Wasmtime Store，最多分配一个 `32 MiB` 线性内存。请求和响应各限 `1 MiB`，由 fuel、epoch 和宿主异步超时共同限制执行。并发默认 `4`，容量用完时立即返回 `503`。默认 Edge 构建的依赖树不包含 Wasmtime。 [本地构建与试跑](../deployment/openflare-edge.md#本地验证边缘函数执行器)
 
 | 节点模式 | 磁盘与内存开销 | 部署条件 |
 | --- | --- | --- |

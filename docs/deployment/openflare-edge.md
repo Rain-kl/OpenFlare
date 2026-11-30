@@ -120,3 +120,26 @@ curl --unix-socket "$run_dir/function.sock" http://localhost/hello
 ```
 
 执行器在实例化成功后创建 socket，进程正常退出时清理 socket。此命令用于本机验证部署包。主控自动准备、站点路由和内网调用需要后续接入。
+
+### 在同一执行进程准备多个版本
+
+使用 `--control-socket` 启动版本管理模式。`--socket` 接收调用，`--control-socket` 接收准备与回收指令。两个 socket 只供同一部署服务账户在本机访问。
+
+```bash
+edge/target/release/openflare-compute \
+  --control-socket "$run_dir/control.sock" \
+  --socket "$run_dir/function.sock"
+```
+
+用管理 socket 为部署 ID `42` 加载指定部署包，然后用调用 socket 向该版本发起请求。
+
+```bash
+curl --fail-with-body --unix-socket "$run_dir/control.sock" \
+  -H "X-OpenFlare-Package-SHA256: $PACKAGE_SHA256" \
+  --upload-file deployment.zip http://localhost/v1/deployments/42
+
+curl --unix-socket "$run_dir/function.sock" \
+  -H 'X-OpenFlare-Compute-Deployment: 42' http://localhost/hello
+```
+
+管理 socket 的 `GET /v1/deployments` 返回已加载的部署 ID。`GET /v1/deployments/{id}` 返回该版本的摘要，`DELETE /v1/deployments/{id}` 停止接收该版本的新调用，已开始的请求可在原期限内完成。默认最多驻留四个版本，同一时刻准备一个。
