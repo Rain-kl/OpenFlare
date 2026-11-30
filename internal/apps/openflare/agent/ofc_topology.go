@@ -26,8 +26,7 @@ const (
 )
 
 func adaptiveOFC(ctx context.Context, node *model.OpenFlareNode) bool {
-	policy := ofcPolicy(ctx)
-	return policy.AdaptiveTopology && policy.ProbeGroup == node.NetworkGroup &&
+	return ofcPolicy(ctx).AdaptiveTopology &&
 		ofcEligible(node) && node.OFCPeerPort != 0 && node.HasCapability(ofcTopologyCapability)
 }
 

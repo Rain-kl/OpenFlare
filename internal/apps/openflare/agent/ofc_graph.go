@@ -33,8 +33,7 @@ func describeOFCGraph(ctx context.Context, node *model.OpenFlareNode) (map[strin
 			return resources, err
 		}
 	}
-	policy := ofcPolicy(ctx)
-	if policy.ThreeHopGroup == node.NetworkGroup && node.HasCapability(ofcThreeHopRevision) {
+	if node.HasCapability(ofcThreeHopRevision) {
 		return describeOFCThreeHopGraph(ctx, node, since)
 	}
 	window, err := repository.ListOpenFlareOFCGraphWindow(ctx, node, since)
@@ -42,7 +41,7 @@ func describeOFCGraph(ctx context.Context, node *model.OpenFlareNode) (map[strin
 		return nil, err
 	}
 	window = sortedOFCGraphWindow(window, node)
-	twoHop := policy.TwoHopGroup == node.NetworkGroup || policy.ThreeHopGroup == node.NetworkGroup
+	twoHop := node.HasCapability(ofcTopologyGraphCapability)
 	revision := ""
 	if twoHop {
 		revision = ofcTwoHopRevision

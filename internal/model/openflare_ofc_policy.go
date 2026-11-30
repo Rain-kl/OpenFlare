@@ -10,9 +10,6 @@ import (
 
 // OFCPolicy defines the controller's OFC routing and cache sharing permissions.
 type OFCPolicy struct {
-	TwoHopGroup      string         `json:"two_hop_group,omitempty"`
-	ThreeHopGroup    string         `json:"three_hop_group,omitempty"`
-	ProbeGroup       string         `json:"probe_group,omitempty"`
 	AdaptiveTopology bool           `json:"adaptive_topology,omitempty"`
 	FillGroups       []OFCFillGroup `json:"fill_groups,omitempty"`
 	BackboneLinks    []OFCLink      `json:"backbone_links,omitempty"`

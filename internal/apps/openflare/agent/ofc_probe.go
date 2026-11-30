@@ -24,8 +24,7 @@ const (
 )
 
 func describeOFCProbe(ctx context.Context, node *model.OpenFlareNode) (map[string]configResource, error) {
-	if node.OFCPeerPort == 0 || !ofcEligible(node) || !node.HasCapability(ofcProbeCapability) ||
-		ofcPolicy(ctx).ProbeGroup != node.NetworkGroup {
+	if node.OFCPeerPort == 0 || !ofcEligible(node) || !node.HasCapability(ofcProbeCapability) {
 		return nil, nil
 	}
 	now := time.Now()

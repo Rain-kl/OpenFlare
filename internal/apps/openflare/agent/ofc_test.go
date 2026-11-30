@@ -118,8 +118,7 @@ func TestOFCHeartbeatDirectory(t *testing.T) {
 		ids = append(ids, neighbor.NodeID)
 	}
 	require.Equal(t, []string{"n30", "n20", "n60", "n70"}, ids)
-	policy := model.OFCPolicy{ProbeGroup: target.NetworkGroup}
-	ctx = context.WithValue(ctx, ofcPolicyKey{}, policy)
+	policy := model.OFCPolicy{}
 	probeResources, err := describeOFCProbe(ctx, target)
 	require.NoError(t, err)
 	var probe protocol.OFCNeighbor
@@ -163,8 +162,7 @@ func TestOFCHeartbeatDirectory(t *testing.T) {
 		ValidUntilUnix: expires.Unix(),
 	}}, edges)
 	require.Empty(t, graph[ofcGraphKey].Revision)
-	policy.TwoHopGroup = target.NetworkGroup
-	ctx = context.WithValue(ctx, ofcPolicyKey{}, policy)
+	updateNodeCapability(ctx, target, ofcTopologyGraphCapability, true)
 	graph, err = describeOFCGraph(ctx, target)
 	require.NoError(t, err)
 	require.Equal(t, ofcTwoHopRevision, graph[ofcGraphKey].Revision)
@@ -194,7 +192,7 @@ func TestOFCAdaptiveTopologyHandover(t *testing.T) {
 		require.NoError(t, client.Close())
 	})
 
-	policy := model.OFCPolicy{ProbeGroup: "adaptive", TwoHopGroup: "adaptive", AdaptiveTopology: true}
+	policy := model.OFCPolicy{AdaptiveTopology: true}
 	ctx, now := context.WithValue(t.Context(), ofcPolicyKey{}, policy), time.Now()
 	nodes := make([]model.OpenFlareNode, 11)
 	reports := make([][]protocol.OFCLinkObservation, len(nodes))
@@ -331,8 +329,6 @@ func TestOFCAdaptiveTopologyHandover(t *testing.T) {
 	require.True(t, seen)
 	require.False(t, mixed.TopologyGraph, "the route must avoid a destination on the legacy graph")
 
-	policy.ThreeHopGroup = "adaptive"
-	ctx = context.WithValue(t.Context(), ofcPolicyKey{}, policy)
 	for _, id := range []int{0, 2, 3, 7} {
 		nodes[id].CapabilitiesJSON = `["ofc-topology.v1","ofc-topology-graph.v1","three-hop.v1"]`
 		require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, &nodes[id], "capabilities_json"))
@@ -442,7 +438,7 @@ func TestOFCBackboneRequiresMutualAuthorizationAndReports(t *testing.T) {
 	manifest := configManifest(ctx, &nodes[1], "")
 	require.NotContains(t, manifest.Resources, ofcBackboneKey)
 	require.NotContains(t, manifest.Resources, ofcFillOwnersKey)
-	require.Empty(t, manifest.Resources[ofcGraphKey].Revision)
+	require.Equal(t, ofcThreeHopRevision, manifest.Resources[ofcGraphKey].Revision)
 
 	nodes[2].OFCPeerLinksJSON = observations(sample("d", 3, false), sample("b", 4, true))
 	require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, &nodes[2], "ofc_peer_links_json"))
