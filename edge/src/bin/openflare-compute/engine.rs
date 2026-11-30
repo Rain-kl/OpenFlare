@@ -1,0 +1,219 @@
+use anyhow::{anyhow, Context, Result};
+use bytes::Bytes;
+use http::{Request, Response};
+use http_body_util::{BodyExt, Full, Limited};
+use std::future::Future;
+use std::sync::mpsc;
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+use tokio::sync::oneshot;
+use wasmtime::component::{Component, Linker, ResourceTable};
+use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
+use wasmtime_wasi::cli::{WasiCli, WasiCliView};
+use wasmtime_wasi::p2::bindings::cli;
+use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
+use wasmtime_wasi_http::p2::bindings::http::types::{ErrorCode, Scheme};
+use wasmtime_wasi_http::p2::bindings::ProxyPre;
+use wasmtime_wasi_http::{
+    Error as WasiHttpError, RequestOptions, WasiBody, WasiHttpCtx, WasiHttpCtxView, WasiHttpHooks,
+    WasiHttpView,
+};
+
+const LINEAR_MEMORY_BYTES: usize = 32 << 20;
+const FUEL_PER_CALL: u64 = 100_000_000;
+const EPOCH_INTERVAL: Duration = Duration::from_millis(10);
+const MAX_BODY_WRITE_BYTES: usize = 64 << 10;
+
+pub(crate) const MAX_BODY_BYTES: usize = 1 << 20;
+pub(crate) const EXECUTION_TIMEOUT: Duration = Duration::from_secs(1);
+
+pub(crate) struct Function {
+    pre: ProxyPre<Invocation>,
+    _ticker: EpochTicker,
+}
+
+impl Function {
+    pub(crate) fn compile(wasm: &[u8]) -> Result<Self> {
+        let mut config = Config::new();
+        config.consume_fuel(true).epoch_interruption(true);
+        let engine = Engine::new(&config)?;
+        let mut linker = Linker::new(&engine);
+        wasmtime_wasi_http::p2::add_to_linker_async(&mut linker)?;
+        add_cli_interfaces(&mut linker)?;
+        let component = Component::from_binary(&engine, wasm)
+            .map_err(|error| error.context("compile WASI component"))?;
+        let instance = linker
+            .instantiate_pre(&component)
+            .map_err(|error| error.context("resolve WASI HTTP imports"))?;
+        let pre =
+            ProxyPre::new(instance).map_err(|error| error.context("link WASI HTTP export"))?;
+        Ok(Self {
+            pre,
+            _ticker: EpochTicker::start(engine)?,
+        })
+    }
+
+    pub(crate) async fn verify_instance(&self) -> Result<()> {
+        let mut store = self.store()?;
+        tokio::time::timeout(EXECUTION_TIMEOUT, self.pre.instantiate_async(&mut store))
+            .await
+            .context("initialize WASI instance within its deadline")??;
+        Ok(())
+    }
+
+    pub(crate) async fn invoke(&self, request: Request<Full<Bytes>>) -> Result<Response<Bytes>> {
+        let mut store = self.store()?;
+        let (sender, receiver) = oneshot::channel();
+        let incoming = store
+            .data_mut()
+            .http()
+            .new_incoming_request(Scheme::Http, request)?;
+        let response = store.data_mut().http().new_response_outparam(sender)?;
+        let invoke = async {
+            let proxy = self.pre.instantiate_async(&mut store).await?;
+            proxy
+                .wasi_http_incoming_handler()
+                .call_handle(store, incoming, response)
+                .await?;
+            Ok::<(), anyhow::Error>(())
+        };
+        let read = async {
+            let response = receiver
+                .await
+                .context("function returned without an HTTP response")?
+                .map_err(|code| anyhow!("function returned WASI HTTP error: {code:?}"))?;
+            let (parts, body) = response.into_parts();
+            let body = Limited::new(body, MAX_BODY_BYTES)
+                .collect()
+                .await
+                .map_err(|error| anyhow!("read function response body: {error}"))?
+                .to_bytes();
+            Ok(Response::from_parts(parts, body))
+        };
+        // Read the body concurrently with the guest so writes can make progress. Both futures
+        // are dropped on error or timeout, including the store and its host resources.
+        let (_, response) = tokio::try_join!(invoke, read)?;
+        Ok(response)
+    }
+
+    fn store(&self) -> Result<Store<Invocation>> {
+        let mut store = Store::new(self.pre.engine(), Invocation::new());
+        store.limiter(|state| &mut state.limits);
+        store.set_fuel(FUEL_PER_CALL)?;
+        store.set_epoch_deadline(
+            (EXECUTION_TIMEOUT.as_millis() / EPOCH_INTERVAL.as_millis()) as u64 + 1,
+        );
+        Ok(store)
+    }
+}
+
+fn add_cli_interfaces(linker: &mut Linker<Invocation>) -> wasmtime::Result<()> {
+    // The Rust standard library imports these interfaces. The store starts with
+    // empty environment and terminal state, and an exit traps the current call.
+    let cli_context = Invocation::cli;
+    cli::environment::add_to_linker::<_, WasiCli>(linker, cli_context)?;
+    cli::exit::add_to_linker::<_, WasiCli>(linker, cli_context)?;
+    cli::terminal_input::add_to_linker::<_, WasiCli>(linker, cli_context)?;
+    cli::terminal_output::add_to_linker::<_, WasiCli>(linker, cli_context)?;
+    cli::terminal_stdin::add_to_linker::<_, WasiCli>(linker, cli_context)?;
+    cli::terminal_stdout::add_to_linker::<_, WasiCli>(linker, cli_context)?;
+    cli::terminal_stderr::add_to_linker::<_, WasiCli>(linker, cli_context)
+}
+
+struct Invocation {
+    wasi: WasiCtx,
+    http: WasiHttpCtx,
+    table: ResourceTable,
+    hooks: PrivateHttp,
+    limits: StoreLimits,
+}
+
+impl Invocation {
+    fn new() -> Self {
+        Self {
+            wasi: WasiCtx::builder().build(),
+            http: WasiHttpCtx::new(),
+            table: ResourceTable::new(),
+            hooks: PrivateHttp,
+            limits: StoreLimitsBuilder::new()
+                .memory_size(LINEAR_MEMORY_BYTES)
+                .memories(1)
+                .instances(16)
+                .tables(16)
+                .table_elements(16_384)
+                .build(),
+        }
+    }
+}
+
+impl WasiView for Invocation {
+    fn ctx(&mut self) -> WasiCtxView<'_> {
+        WasiCtxView {
+            ctx: &mut self.wasi,
+            table: &mut self.table,
+        }
+    }
+}
+
+impl WasiHttpView for Invocation {
+    fn http(&mut self) -> WasiHttpCtxView<'_> {
+        WasiHttpCtxView {
+            ctx: &mut self.http,
+            table: &mut self.table,
+            hooks: &mut self.hooks,
+        }
+    }
+}
+
+struct PrivateHttp;
+
+type HttpCompletion = Box<dyn Future<Output = Result<(), WasiHttpError>> + Send>;
+type OutgoingHttp =
+    Box<dyn Future<Output = Result<(Response<WasiBody>, HttpCompletion), WasiHttpError>> + Send>;
+
+impl WasiHttpHooks for PrivateHttp {
+    fn send_request(
+        &mut self,
+        _request: Request<WasiBody>,
+        _options: Option<RequestOptions>,
+        _completed: HttpCompletion,
+    ) -> OutgoingHttp {
+        Box::new(async { Err(ErrorCode::HttpRequestDenied.into()) })
+    }
+
+    fn p2_outgoing_body_chunk_size(&mut self) -> usize {
+        MAX_BODY_WRITE_BYTES
+    }
+}
+
+struct EpochTicker {
+    stop: mpsc::Sender<()>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl EpochTicker {
+    fn start(engine: Engine) -> Result<Self> {
+        let (stop, receiver) = mpsc::channel();
+        let thread = thread::Builder::new()
+            .name("compute-wasm-epoch".into())
+            .spawn(move || {
+                while receiver.recv_timeout(EPOCH_INTERVAL) == Err(mpsc::RecvTimeoutError::Timeout)
+                {
+                    engine.increment_epoch();
+                }
+            })?;
+        Ok(Self {
+            stop,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for EpochTicker {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}

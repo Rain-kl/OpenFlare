@@ -97,3 +97,26 @@ curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/unin
 ```
 
 节点升级与回滚流程见 [升级与维护](./upgrade.md)。
+
+## 本地验证边缘函数执行器
+
+在 Linux 上构建独立的 WASI HTTP 执行器。使用 [OpenFlare CLI](../guide/automation.md#5-生成边缘函数部署包) 生成 `deployment.zip`，用部署记录的 `package_sha256` 指定获准运行的 ZIP 摘要。
+
+```bash
+cargo build --locked --release --manifest-path edge/Cargo.toml \
+  --features compute-executor --bin openflare-compute
+
+run_dir="$(mktemp -d)"
+edge/target/release/openflare-compute \
+  --package ./deployment.zip \
+  --sha256 "$PACKAGE_SHA256" \
+  --socket "$run_dir/function.sock"
+```
+
+从同一用户的另一终端向该 socket 发送请求，将 `run_dir` 设为上一条命令使用的目录。
+
+```bash
+curl --unix-socket "$run_dir/function.sock" http://localhost/hello
+```
+
+执行器在实例化成功后创建 socket，进程正常退出时清理 socket。此命令用于本机验证部署包。主控自动准备、站点路由和内网调用需要后续接入。
