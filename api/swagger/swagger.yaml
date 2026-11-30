@@ -901,6 +901,11 @@ definitions:
       node_id:
         type: string
     type: object
+  apps_openflare_agent.archiveSeedResponse:
+    properties:
+      granted:
+        type: boolean
+    type: object
   apps_openflare_agent.computeHeartbeatInput:
     properties:
       compute_capacity:
@@ -7796,12 +7801,45 @@ definitions:
       virtualization:
         type: string
     type: object
+  github_com_Rain-kl_Wavelet_internal_openflare_protocol.OFCLinkObservation:
+    properties:
+      backbone:
+        type: boolean
+      connection_id:
+        type: string
+      lost_packets:
+        type: integer
+      node_id:
+        type: string
+      probe:
+        type: boolean
+      rtt_micros:
+        type: integer
+      sent_packets:
+        type: integer
+      staging:
+        type: boolean
+    type: object
   github_com_Rain-kl_Wavelet_internal_openflare_protocol.OFCPeerAdvertisement:
     properties:
+      backbone_supported:
+        type: boolean
       certificate:
         type: string
+      links:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.OFCLinkObservation'
+        type: array
       port:
         type: integer
+      probe_supported:
+        type: boolean
+      three_hop_supported:
+        type: boolean
+      topology_graph_supported:
+        type: boolean
+      topology_supported:
+        type: boolean
     type: object
   github_com_Rain-kl_Wavelet_internal_openflare_protocol.PagesOFPDDescriptor:
     properties:
@@ -13081,6 +13119,65 @@ paths:
       security:
       - AgentTokenAuth: []
       summary: 读取固定 Pages 部署的 OFPD 区间
+      tags:
+      - openflare-agent
+  /api/v1/agent/pages/projects/{project_id}/deployments/{deployment_id}/ofpd/seed-lease:
+    post:
+      parameters:
+      - description: Pages 项目 ID
+        in: path
+        name: project_id
+        required: true
+        type: integer
+      - description: 当前部署 ID
+        in: path
+        name: deployment_id
+        required: true
+        type: integer
+      - description: OFPD 文件 SHA-256 强 ETag
+        in: header
+        name: If-Match
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 是否获得整包预热租约
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_openflare_agent.archiveSeedResponse'
+              type: object
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "401":
+          description: Token 无效
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "403":
+          description: 节点或项目不在授权范围
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: 部署产物不可用
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "412":
+          description: 版本校验失败
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+      security:
+      - AgentTokenAuth: []
+      summary: 申请 Pages 整包区域预热租约
       tags:
       - openflare-agent
   /api/v1/agent/pages/projects/{project_id}/latest/hash:

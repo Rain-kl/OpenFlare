@@ -139,6 +139,7 @@ pub fn run_server(state: DataPlaneState, control: Runtime, upgrade: bool) -> any
             tunnel_routing,
             compute_ingress: control.compute_ingress(),
             compute_routes: control.compute_routes(),
+            compute_paths: Default::default(),
         },
     );
     if let Some(startup) = startup {

@@ -2,7 +2,23 @@ use super::{format::Span, Release};
 use anyhow::{ensure, Context, Result};
 use bytes::{Bytes, BytesMut};
 use reqwest::{header, Client, Response, StatusCode};
-use std::sync::{Arc, RwLock};
+use serde::Deserialize;
+use std::{
+    sync::{Arc, RwLock},
+    time::Duration,
+};
+
+pub(super) const MAX_RANGE_BYTES: u32 = 8 << 20;
+
+#[derive(Deserialize)]
+struct SeedLease {
+    granted: bool,
+}
+
+#[derive(Deserialize)]
+struct SeedEnvelope {
+    data: SeedLease,
+}
 
 pub(super) struct Origin {
     base_url: String,
@@ -26,34 +42,59 @@ impl Origin {
             .expect("Pages origin token lock poisoned") = Some(Arc::from(token));
     }
 
+    fn token(&self) -> Result<Arc<str>> {
+        self.token
+            .read()
+            .expect("Pages origin token lock poisoned")
+            .clone()
+            .context("Pages origin credentials are unavailable")
+    }
+
+    fn endpoint(&self, release: &Release) -> String {
+        format!(
+            "{}/api/v1/agent/pages/projects/{}/deployments/{}/ofpd",
+            self.base_url, release.project_id, release.deployment_id
+        )
+    }
+
+    pub(super) async fn claim_archive_seed(&self, release: &Release) -> Result<bool> {
+        let token = self.token()?;
+        let response = self
+            .client
+            .post(format!("{}/seed-lease", self.endpoint(release)))
+            .header("X-Agent-Token", token.as_ref())
+            .header(header::IF_MATCH, release.descriptor.etag())
+            .timeout(Duration::from_secs(1))
+            .send()
+            .await?;
+        if response.status() == StatusCode::NOT_FOUND {
+            // Pre-lease controllers have no coordination endpoint.
+            return Ok(false);
+        }
+        let data = crate::control::read_control_body(response.error_for_status()?, 1024).await?;
+        Ok(serde_json::from_slice::<SeedEnvelope>(&data)?.data.granted)
+    }
+
     pub(super) async fn read(
         &self,
         release: &Release,
         start: u64,
         length: u32,
     ) -> Result<RangeReader> {
-        let token = self
-            .token
-            .read()
-            .expect("Pages origin token lock poisoned")
-            .clone()
-            .context("Pages origin credentials are unavailable")?;
+        let token = self.token()?;
         let total = release.descriptor.size;
         let end = start
             .checked_add(u64::from(length))
             .context("OFPD range overflow")?;
         ensure!(
-            length > 0 && end <= total,
+            (1..=MAX_RANGE_BYTES).contains(&length) && end <= total,
             "OFPD range exceeds its artifact"
         );
         let last = end - 1;
         let etag = release.descriptor.etag();
         let response = self
             .client
-            .get(format!(
-                "{}/api/v1/agent/pages/projects/{}/deployments/{}/ofpd",
-                self.base_url, release.project_id, release.deployment_id
-            ))
+            .get(self.endpoint(release))
             .header("X-Agent-Token", token.as_ref())
             .header(header::ACCEPT_ENCODING, "identity")
             .header(header::IF_MATCH, &etag)

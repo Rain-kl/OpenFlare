@@ -7,7 +7,7 @@ mod resources;
 use anyhow::{bail, ensure, Context, Result};
 use bytes::Bytes;
 use clap::{Parser, Subcommand};
-use engine::{Function, EXECUTION_TIMEOUT, MAX_BODY_BYTES};
+use engine::{Function, Runtime, EXECUTION_TIMEOUT, MAX_BODY_BYTES};
 use http::{header, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::{body::Incoming, server::conn::http1, service::service_fn};
@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::UnixListener;
 use tokio::signal::unix::{signal, SignalKind};
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use wasmtime_wasi_http::io::TokioIo;
 
 const MAX_CONNECTIONS: usize = 32;
@@ -117,11 +117,13 @@ async fn run(options: Options) -> Result<()> {
         .zip(options.tunnel_call_key)
         .map(|(id, key)| Verifier::new(id, &key).context("invalid compute tunnel ID or public key"))
         .transpose()?;
+    let runtime = Arc::new(Runtime::new()?);
     match options.control_socket {
         Some(control_path) => {
             let (control, _control_socket) = bind_socket(&control_path)?;
             let (listener, _socket) = bind_socket(&socket_path)?;
             let state = Arc::new(Managed::new(
+                runtime,
                 concurrency,
                 usize::from(options.max_deployments),
                 tunnel_verifier,
@@ -144,8 +146,9 @@ async fn run(options: Options) -> Result<()> {
         None => {
             let package = options.package.context("deployment package is required")?;
             let sha256 = options.sha256.context("deployment SHA-256 is required")?;
+            let compiler = runtime.clone();
             let function = tokio::task::spawn_blocking(move || {
-                Function::compile(&package::load(&package, &sha256)?)
+                compiler.compile(&package::load(&package, &sha256)?)
             })
             .await??;
             function.verify_instance().await?;
@@ -156,7 +159,7 @@ async fn run(options: Options) -> Result<()> {
             serve(listener, CONNECTION_TIMEOUT, move |request| {
                 let function = function.clone();
                 let slots = slots.clone();
-                async move { invoke(request, &function, &slots).await }
+                async move { invoke(request, &function, slots).await }
             })
             .await
         }
@@ -182,6 +185,8 @@ where
             let _permit = permit;
             let conn = http1::Builder::new()
                 .keep_alive(true)
+                // Keep leased response bytes in the write queue until they reach the socket.
+                .writev(true)
                 .header_read_timeout(None)
                 .max_buf_size(MAX_HEADER_BYTES)
                 .serve_connection(
@@ -198,11 +203,11 @@ where
     }
 }
 
-async fn invoke(request: Request<Incoming>, function: &Function, slots: &Semaphore) -> Reply {
+async fn invoke(request: Request<Incoming>, function: &Function, slots: Arc<Semaphore>) -> Reply {
     if request.method() == Method::CONNECT || request.headers().contains_key(header::UPGRADE) {
         return reject(StatusCode::BAD_REQUEST);
     }
-    let Ok(_permit) = slots.try_acquire() else {
+    let Ok(permit) = slots.try_acquire_owned() else {
         return reject(StatusCode::SERVICE_UNAVAILABLE);
     };
     let (parts, body) = request.into_parts();
@@ -228,7 +233,12 @@ async fn invoke(request: Request<Incoming>, function: &Function, slots: &Semapho
             if headers_len > MAX_HEADER_BYTES || response.status().is_informational() {
                 return reject(StatusCode::BAD_GATEWAY);
             }
-            response.map(Full::new)
+            response.map(|bytes| {
+                Full::new(Bytes::from_owner(InvocationOutput {
+                    bytes,
+                    _permit: permit,
+                }))
+            })
         }
         Ok(Err(error)) => {
             tracing::debug!(%error, "compute invocation failed");
@@ -240,6 +250,17 @@ async fn invoke(request: Request<Incoming>, function: &Function, slots: &Semapho
             }
         }
         Err(_) => reject(StatusCode::GATEWAY_TIMEOUT),
+    }
+}
+
+struct InvocationOutput {
+    bytes: Bytes,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl AsRef<[u8]> for InvocationOutput {
+    fn as_ref(&self) -> &[u8] {
+        self.bytes.as_ref()
     }
 }
 

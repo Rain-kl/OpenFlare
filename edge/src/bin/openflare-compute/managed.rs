@@ -1,5 +1,7 @@
-use super::{engine::Function, invoke, package, parse_digest, reject, Reply, INPUT_TIMEOUT};
-use anyhow::Result;
+use super::{
+    engine::{Function, Runtime},
+    invoke, package, parse_digest, reject, Reply, INPUT_TIMEOUT,
+};
 use bytes::Bytes;
 use http::{header, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
@@ -16,10 +18,11 @@ const PACKAGE_DIGEST_HEADER: &str = "x-openflare-package-sha256";
 const CAPACITY_PATH: &str = "/v1/capacity";
 
 pub(crate) struct Managed {
+    runtime: Arc<Runtime>,
     tunnel_verifier: Option<Verifier>,
     deployments: RwLock<HashMap<u64, Deployment>>,
     changing: Arc<Mutex<()>>,
-    calls: Semaphore,
+    calls: Arc<Semaphore>,
     concurrency: usize,
     max_deployments: usize,
     benchmark_report: Option<Arc<PathBuf>>,
@@ -32,16 +35,18 @@ struct Deployment {
 
 impl Managed {
     pub(crate) fn new(
+        runtime: Arc<Runtime>,
         concurrency: usize,
         max_deployments: usize,
         tunnel_verifier: Option<Verifier>,
         benchmark_report: Option<Arc<PathBuf>>,
     ) -> Self {
         Self {
+            runtime,
             tunnel_verifier,
             deployments: RwLock::default(),
             changing: Arc::default(),
-            calls: Semaphore::new(concurrency),
+            calls: Arc::new(Semaphore::new(concurrency)),
             concurrency,
             max_deployments,
             benchmark_report,
@@ -79,7 +84,7 @@ impl Managed {
             .get(&id)
             .map(|deployment| deployment.function.clone());
         match function {
-            Some(function) => invoke(request, &function, &self.calls).await,
+            Some(function) => invoke(request, &function, self.calls.clone()).await,
             None => reject(StatusCode::SERVICE_UNAVAILABLE),
         }
     }
@@ -188,8 +193,10 @@ impl Managed {
         };
 
         // The compile gate must remain held if the caller disconnects during a blocking compile.
+        let runtime = self.runtime.clone();
         let compile = tokio::task::spawn_blocking(move || {
-            let result = compile_package(body, &digest);
+            let result =
+                package::decode(body.into(), &digest).and_then(|wasm| runtime.compile(&wasm));
             (changing, result)
         });
         let (_changing, function) = match compile.await {
@@ -216,11 +223,6 @@ impl Managed {
         );
         version_response(&digest)
     }
-}
-
-fn compile_package(body: Bytes, digest: &[u8; 32]) -> Result<Function> {
-    let wasm = package::decode(body.into(), digest)?;
-    Function::compile(&wasm)
 }
 
 fn parse_id(value: &str) -> Option<u64> {

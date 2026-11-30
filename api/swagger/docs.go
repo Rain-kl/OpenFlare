@@ -5600,6 +5600,101 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/agent/pages/projects/{project_id}/deployments/{deployment_id}/ofpd/seed-lease": {
+            "post": {
+                "security": [
+                    {
+                        "AgentTokenAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-agent"
+                ],
+                "summary": "申请 Pages 整包区域预热租约",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Pages 项目 ID",
+                        "name": "project_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "当前部署 ID",
+                        "name": "deployment_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "OFPD 文件 SHA-256 强 ETag",
+                        "name": "If-Match",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "是否获得整包预热租约",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_openflare_agent.archiveSeedResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "参数错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "Token 无效",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "节点或项目不在授权范围",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "部署产物不可用",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "412": {
+                        "description": "版本校验失败",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "内部错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/agent/pages/projects/{project_id}/latest/hash": {
             "get": {
                 "security": [
@@ -30757,6 +30852,14 @@ const docTemplate = `{
                 }
             }
         },
+        "apps_openflare_agent.archiveSeedResponse": {
+            "type": "object",
+            "properties": {
+                "granted": {
+                    "type": "boolean"
+                }
+            }
+        },
         "apps_openflare_agent.computeHeartbeatInput": {
             "type": "object",
             "required": [
@@ -41153,14 +41256,64 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Rain-kl_Wavelet_internal_openflare_protocol.OFCLinkObservation": {
+            "type": "object",
+            "properties": {
+                "backbone": {
+                    "type": "boolean"
+                },
+                "connection_id": {
+                    "type": "string"
+                },
+                "lost_packets": {
+                    "type": "integer"
+                },
+                "node_id": {
+                    "type": "string"
+                },
+                "probe": {
+                    "type": "boolean"
+                },
+                "rtt_micros": {
+                    "type": "integer"
+                },
+                "sent_packets": {
+                    "type": "integer"
+                },
+                "staging": {
+                    "type": "boolean"
+                }
+            }
+        },
         "github_com_Rain-kl_Wavelet_internal_openflare_protocol.OFCPeerAdvertisement": {
             "type": "object",
             "properties": {
+                "backbone_supported": {
+                    "type": "boolean"
+                },
                 "certificate": {
                     "type": "string"
                 },
+                "links": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.OFCLinkObservation"
+                    }
+                },
                 "port": {
                     "type": "integer"
+                },
+                "probe_supported": {
+                    "type": "boolean"
+                },
+                "three_hop_supported": {
+                    "type": "boolean"
+                },
+                "topology_graph_supported": {
+                    "type": "boolean"
+                },
+                "topology_supported": {
+                    "type": "boolean"
                 }
             }
         },

@@ -11,7 +11,10 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     path::Path,
-    sync::{Arc, Mutex, OnceLock, Weak},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock, Weak,
+    },
     time::Duration,
 };
 use tokio::sync::watch;
@@ -74,7 +77,7 @@ pub(crate) struct Cache {
     settings: Settings,
     disk_limits: (usize, usize),
     volume: VolumeLedger,
-    pending: Mutex<HashMap<BlockKey, Weak<Receiver>>>,
+    pending: Mutex<HashMap<BlockKey, Weak<Flight>>>,
 }
 
 pub(crate) struct BlockRef {
@@ -110,18 +113,22 @@ impl BlockRef {
 }
 
 type FlightResult = Option<Result<Bytes, Arc<str>>>;
-type Receiver = watch::Receiver<FlightResult>;
+
+pub(crate) struct Flight {
+    receiver: watch::Receiver<FlightResult>,
+    reading_origin: AtomicBool,
+}
 
 pub(crate) enum Read {
     Ready(Bytes),
-    Pending(Arc<Receiver>),
+    Pending(Arc<Flight>),
 }
 
 pub(crate) struct Fill {
     key: BlockKey,
     result: watch::Sender<FlightResult>,
     // The pending lookup must stay joinable even if the first client disconnects.
-    _receiver: Arc<Receiver>,
+    flight: Arc<Flight>,
 }
 
 impl Cache {
@@ -251,6 +258,19 @@ impl Cache {
         self.disk.get()?.read(key).await
     }
 
+    pub(crate) fn join_origin(&self, key: BlockKey) -> Option<Read> {
+        let flight = self
+            .pending
+            .lock()
+            .expect("OFC pending lock poisoned")
+            .get(&key)?
+            .upgrade()?;
+        flight
+            .reading_origin
+            .load(Ordering::Acquire)
+            .then_some(Read::Pending(flight))
+    }
+
     pub(crate) fn wants_archive(&self, digest: &[u8; 32], size: usize) -> bool {
         self.settings.ofc_archive_capacity_mib > 0
             && self
@@ -298,14 +318,17 @@ impl Cache {
             "OFC block read capacity exhausted"
         );
         let (result, receiver) = watch::channel(None);
-        let receiver = Arc::new(receiver);
-        pending.insert(key, Arc::downgrade(&receiver));
+        let flight = Arc::new(Flight {
+            receiver,
+            reading_origin: AtomicBool::new(false),
+        });
+        pending.insert(key, Arc::downgrade(&flight));
         let fill = Fill {
             key,
             result,
-            _receiver: receiver.clone(),
+            flight: flight.clone(),
         };
-        Ok((Read::Pending(receiver), Some(fill)))
+        Ok((Read::Pending(flight), Some(fill)))
     }
 }
 
@@ -313,8 +336,8 @@ impl Read {
     pub(crate) async fn bytes(self) -> Result<Bytes> {
         match self {
             Self::Ready(bytes) => Ok(bytes),
-            Self::Pending(receiver) => {
-                let mut receiver = (*receiver).clone();
+            Self::Pending(flight) => {
+                let mut receiver = flight.receiver.clone();
                 let result = receiver
                     .wait_for(Option::is_some)
                     .await
@@ -329,6 +352,10 @@ impl Read {
 }
 
 impl Fill {
+    pub(crate) fn mark_origin(&self) {
+        self.flight.reading_origin.store(true, Ordering::Release);
+    }
+
     pub(crate) async fn read_disk(&self, cache: &Cache) -> Option<Bytes> {
         cache.disk.get()?.read(self.key).await
     }
