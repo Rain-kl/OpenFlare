@@ -622,10 +622,9 @@ pub struct ApiResponse<T> {
 
 pub fn controller_client(server_url: &str, user_agent: &str) -> Result<(String, Client)> {
     let url = url::Url::parse(server_url).context("invalid control plane URL")?;
-    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     anyhow::ensure!(
-        url.scheme() == "https" || (loopback && url.scheme() == "http"),
-        "control plane URL requires HTTPS"
+        matches!(url.scheme(), "http" | "https"),
+        "control plane URL requires HTTP or HTTPS"
     );
     anyhow::ensure!(
         url.username().is_empty()
@@ -642,6 +641,27 @@ pub fn controller_client(server_url: &str, user_agent: &str) -> Result<(String, 
         .user_agent(user_agent)
         .build()?;
     Ok((base_url, client))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::controller_client;
+
+    #[test]
+    fn controller_client_accepts_http_and_https_urls() {
+        for server_url in [
+            "http://control.example.test",
+            "https://control.example.test",
+        ] {
+            let (base_url, _) = controller_client(server_url, "openflare-test/0.1.0").unwrap();
+            assert_eq!(base_url, server_url);
+        }
+    }
+
+    #[test]
+    fn controller_client_rejects_non_http_schemes() {
+        assert!(controller_client("ftp://control.example.test", "openflare-test/0.1.0").is_err());
+    }
 }
 
 pub async fn read_control_body(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>> {

@@ -1,10 +1,10 @@
 # 部署 OpenFlare Compute
 
-`openflare-compute` 从主控领取部署，在 Wasmtime 中运行 WASI HTTP 应用。在控制台依次选择 **边缘计算 → 实例管理 → 新增实例**。实例详情的 **概览** 可查看执行器容量和主机资源，**部署与设置** 可复制 Linux 安装命令，或查看专属令牌并将其保存到本地文件。节点需要能访问主控，公网 Edge 通过认证 HTTPS 或现有 Tunnel 访问执行器。Wasm 应用和部署版本在 **边缘计算 → 应用管理** 中维护。
+`openflare-compute` 从主控领取部署，在 Wasmtime 中运行 WASI HTTP 应用。在控制台依次选择 **边缘计算 → 实例管理 → 新增实例**。实例详情的 **概览** 可查看执行器容量和主机资源，**部署与设置** 可复制 Linux 安装命令，或查看专属令牌并将其保存到本地文件。节点使用 HTTP 或 HTTPS 连接主控，公网 Edge 通过认证 HTTPS 或现有 Tunnel 访问执行器。Wasm 应用和部署版本在 **边缘计算 → 应用管理** 中维护。
 
 ## Linux 主机安装
 
-安装包适用于 Debian 12、Ubuntu 24.04 或使用兼容 glibc 的 amd64、arm64 Linux 主机。系统需运行 systemd，并提供 `curl`、`tar`、`flock` 和 `sha256sum`。按通道自动选版还需 `jq`。
+安装包适用于 Debian 12、Ubuntu 24.04 或使用兼容 glibc 的 amd64、arm64 Linux 主机。系统需运行 systemd，并提供 `curl`、`tar`、`flock`、`sha256sum`、`awk`、`sed` 和 `sort`。Canary 和正式版选择直接读取 GitHub Release API，无需安装 JSON 工具。
 
 公网或可直达私网节点可使用下列命令安装。TLS 证书须覆盖节点地址并受调用方 Edge 信任，PEM 证书和私钥须允许服务账户 `openflare-compute` 读取。
 
