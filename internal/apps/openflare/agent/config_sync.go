@@ -57,12 +57,18 @@ var configProviders = []configProvider{
 	{key: snapshotKey, describe: describeSiteSnapshot},
 	{key: tunnelRoutingKey, describe: describeTunnelRouting},
 	{key: ofcNeighborsKey, describe: describeOFCNeighbors},
+	{key: ofcBackboneKey, describe: describeOFCBackbone},
+	{key: ofcTopologyKey, describe: describeOFCTopology},
+	{key: ofcProbeKey, describe: describeOFCProbe},
+	{key: ofcGraphKey, describe: describeOFCGraph},
+	{key: ofcFillOwnersKey, describe: describeOFCFillOwners},
 	{key: computeKey, describe: describeComputeAssignments},
 	{key: ipGroupPrefix, prefix: true, describe: describeIPGroups},
 }
 
 func configManifest(ctx context.Context, node *model.OpenFlareNode, latestSiteRevision string) *protocol.ConfigManifest {
 	ctx = db.WithPrimaryReads(ctx)
+	ctx = withOFCSwapSnapshot(ctx, node)
 	manifest := &protocol.ConfigManifest{Version: protocol.EdgeConfigSyncVersion, Resources: make(map[string]protocol.ConfigResource)}
 	remaining := maxManifestInlineBytes
 	for _, provider := range configProviders {

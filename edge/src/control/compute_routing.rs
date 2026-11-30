@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[derive(Deserialize)]
 pub(crate) struct RelayPath {
     pub(crate) relay_id: u64,
-    pub(crate) gateway_url: String,
+    pub(crate) gateway_url: Arc<str>,
     pub(crate) gateway_secret: String,
     pub(crate) grant: String,
     expires_at: u64,

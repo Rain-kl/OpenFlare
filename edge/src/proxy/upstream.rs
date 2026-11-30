@@ -1,4 +1,4 @@
-use super::{ProxyService, RequestLogContext};
+use super::{compute_paths, ProxyService, RequestLogContext};
 use crate::runtime::performance::AppliedPolicy;
 use anyhow::Result as AnyhowResult;
 use http::Uri;
@@ -54,7 +54,7 @@ impl ProxyService {
             let project_id = route.compute_project_id.ok_or_else(|| {
                 Error::explain(HTTPStatus(503), "compute site has no assigned project")
             })?;
-            return self.select_compute_upstream(project_id, ctx).await;
+            return self.select_compute_upstream(project_id, session, ctx).await;
         }
         if let Some(tunnel_id) = route.tunnel_id.filter(|_| route.is_tunnel()) {
             return self
@@ -116,13 +116,14 @@ impl ProxyService {
     async fn select_compute_upstream(
         &self,
         project_id: u64,
+        session: &Session,
         ctx: &mut RequestLogContext,
     ) -> Result<Box<HttpPeer>> {
         if ctx.compute_deployment.is_none() {
-            ctx.remote_compute = self.compute_routes.get(project_id);
+            let route = self.compute_routes.get(project_id);
             if let Some(ingress) = &self.compute_ingress {
                 if let Some(deployment) = ingress.deployment(project_id).filter(|deployment| {
-                    ctx.remote_compute
+                    route
                         .as_ref()
                         .is_none_or(|remote| remote.deployment_id == *deployment)
                 }) {
@@ -136,21 +137,32 @@ impl ProxyService {
                     return Ok(Box::new(peer));
                 }
             }
+            if let Some(route) = route {
+                ctx.compute_deployment = Some(route.deployment_id);
+                let request = session.req_header();
+                let explore = compute_paths::latency_sample(&request.method)
+                    && !request
+                        .headers
+                        .contains_key(http::header::TRANSFER_ENCODING)
+                    && request
+                        .headers
+                        .get(http::header::CONTENT_LENGTH)
+                        .is_none_or(|length| length.as_bytes() == b"0");
+                ctx.remote_compute = Some(self.compute_paths.start(route, explore));
+            }
         }
-        let Some(route) = &ctx.remote_compute else {
+        let Some(remote) = &mut ctx.remote_compute else {
             return Err(Error::explain(
                 HTTPStatus(503),
                 "compute deployment is unavailable",
             ));
         };
-        ctx.compute_deployment = Some(route.deployment_id);
-        loop {
-            if ctx.compute_addresses.is_empty() {
-                let index = ctx.upstream_index;
-                let Some(relay) = route.relays.get(index) else {
+        while !remote.remaining().is_zero() {
+            if remote.addresses.is_empty() {
+                let Some(index) = remote.candidates.pop_front() else {
                     break;
                 };
-                ctx.upstream_index += 1;
+                let relay = &remote.route.relays[index];
                 if !relay.valid() {
                     continue;
                 }
@@ -161,26 +173,38 @@ impl ProxyService {
                     continue;
                 }
                 let lookup = tokio::net::lookup_host((endpoint.host.as_str(), endpoint.port));
-                let Ok(Ok(addresses)) = tokio::time::timeout(COMPUTE_CONNECT_TIMEOUT, lookup).await else {
+                let timeout = remote.remaining().min(COMPUTE_CONNECT_TIMEOUT);
+                let Ok(Ok(addresses)) = tokio::time::timeout(timeout, lookup).await else {
+                    self.compute_paths.failed(&remote.route, relay, None, true);
                     tracing::debug!(relay = relay.relay_id, "compute gateway DNS lookup failed");
                     continue;
                 };
                 let mut ipv4 = false;
                 let mut ipv6 = false;
                 for address in addresses {
-                    let seen = if address.is_ipv4() { &mut ipv4 } else { &mut ipv6 };
+                    let seen = if address.is_ipv4() {
+                        &mut ipv4
+                    } else {
+                        &mut ipv6
+                    };
                     if !std::mem::replace(seen, true) {
-                        ctx.compute_addresses.push_back(address);
+                        remote.addresses.push_back(address);
                     }
                 }
-                ctx.compute_relay = Some(index);
+                if remote.addresses.is_empty() {
+                    self.compute_paths.failed(&remote.route, relay, None, true);
+                    continue;
+                }
+                self.compute_paths
+                    .order_addresses(&remote.route, relay, &mut remote.addresses);
+                remote.active_relay = Some(index);
             }
-            let Some(address) = ctx.compute_addresses.pop_front() else {
+            let Some(address) = remote.addresses.pop_front() else {
                 continue;
             };
-            let relay = &route.relays[ctx.upstream_index - 1];
+            let relay = remote.relay().expect("resolved addresses have a relay");
             if !relay.valid() {
-                ctx.compute_addresses.clear();
+                remote.addresses.clear();
                 continue;
             }
             let Ok(endpoint) = normalize_upstream(&relay.gateway_url) else {
@@ -190,11 +214,16 @@ impl ProxyService {
             peer.options.verify_cert = true;
             peer.options.verify_hostname = true;
             peer.options.alpn = ALPN::H1;
-            peer.options.connection_timeout = Some(COMPUTE_CONNECT_TIMEOUT);
-            peer.options.total_connection_timeout = Some(COMPUTE_CONNECT_TIMEOUT);
+            let timeout = remote.remaining().min(COMPUTE_CONNECT_TIMEOUT);
+            if timeout.is_zero() {
+                break;
+            }
+            peer.options.connection_timeout = Some(timeout);
+            peer.options.total_connection_timeout = Some(timeout);
             peer.options.read_timeout = Some(Duration::from_secs(9));
             peer.options.write_timeout = Some(Duration::from_secs(3));
             peer.options.idle_timeout = Some(Duration::from_secs(15));
+            remote.attempt = Some(compute_paths::Attempt::new(address));
             return Ok(Box::new(peer));
         }
         Err(Error::explain(
@@ -272,11 +301,26 @@ impl ProxyService {
         mut error: Box<Error>,
     ) -> Box<Error> {
         if ctx.compute_deployment.is_some() {
-            let can_try_another_path = ctx.compute_relay.is_some()
-                && (!ctx.compute_addresses.is_empty()
-                    || ctx.remote_compute.as_ref().is_some_and(|route| {
-                        route.relays[ctx.upstream_index..].iter().any(|relay| relay.valid())
-                    }));
+            let can_try_another_path = ctx.remote_compute.as_mut().is_some_and(|remote| {
+                if let Some(attempt) = remote.attempt.take() {
+                    if let Some(relay) = remote.relay() {
+                        self.compute_paths.failed(
+                            &remote.route,
+                            relay,
+                            Some(attempt.address),
+                            remote.addresses.is_empty(),
+                        );
+                        tracing::debug!(
+                            deployment = remote.route.deployment_id,
+                            relay = relay.relay_id,
+                            address = %attempt.address,
+                            elapsed_ms = attempt.started.elapsed().as_millis(),
+                            "compute gateway connection failed"
+                        );
+                    }
+                }
+                remote.has_fallback()
+            });
             let mut failure =
                 Error::because(HTTPStatus(503), "compute executor is unreachable", error);
             failure.set_retry(can_try_another_path);
@@ -399,8 +443,11 @@ impl ProxyService {
                 if ctx.https { "https" } else { "http" },
             )?;
             upstream_request.insert_header(COMPUTE_DEPLOYMENT_HEADER, deployment.to_string())?;
-            if let Some((remote, index)) = ctx.remote_compute.as_ref().zip(ctx.compute_relay) {
-                let relay = &remote.relays[index];
+            if let Some((remote, relay)) = ctx
+                .remote_compute
+                .as_ref()
+                .and_then(|remote| Some((remote, remote.relay()?)))
+            {
                 if !relay.valid() {
                     return Err(Error::explain(
                         HTTPStatus(503),
@@ -414,7 +461,7 @@ impl ProxyService {
                 upstream_request.insert_header("host", authority)?;
                 upstream_request.insert_header("x-forwarded-host", ctx.host.as_str())?;
                 upstream_request
-                    .insert_header("x-openflare-tunnel-id", remote.tunnel_id.to_string())?;
+                    .insert_header("x-openflare-tunnel-id", remote.route.tunnel_id.to_string())?;
                 upstream_request
                     .insert_header("x-openflare-relay-auth", relay.gateway_secret.as_str())?;
                 upstream_request.insert_header(COMPUTE_GRANT_HEADER, relay.grant.as_str())?;

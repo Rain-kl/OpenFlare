@@ -27,32 +27,46 @@ const MAX_BODY_WRITE_BYTES: usize = 64 << 10;
 pub(crate) use openflare_compute_call::MAX_BODY_BYTES;
 pub(crate) const EXECUTION_TIMEOUT: Duration = Duration::from_secs(1);
 
-pub(crate) struct Function {
-    pre: ProxyPre<Invocation>,
+pub(crate) struct Runtime {
+    engine: Engine,
+    linker: Linker<Invocation>,
     _ticker: EpochTicker,
 }
 
-impl Function {
-    pub(crate) fn compile(wasm: &[u8]) -> Result<Self> {
+impl Runtime {
+    pub(crate) fn new() -> Result<Self> {
         let mut config = Config::new();
         config.consume_fuel(true).epoch_interruption(true);
         let engine = Engine::new(&config)?;
         let mut linker = Linker::new(&engine);
         wasmtime_wasi_http::p2::add_to_linker_async(&mut linker)?;
         add_cli_interfaces(&mut linker)?;
-        let component = Component::from_binary(&engine, wasm)
+        let ticker = EpochTicker::start(engine.clone())?;
+        Ok(Self {
+            engine,
+            linker,
+            _ticker: ticker,
+        })
+    }
+
+    pub(crate) fn compile(&self, wasm: &[u8]) -> Result<Function> {
+        let component = Component::from_binary(&self.engine, wasm)
             .map_err(|error| error.context("compile WASI component"))?;
-        let instance = linker
+        let instance = self
+            .linker
             .instantiate_pre(&component)
             .map_err(|error| error.context("resolve WASI HTTP imports"))?;
         let pre =
             ProxyPre::new(instance).map_err(|error| error.context("link WASI HTTP export"))?;
-        Ok(Self {
-            pre,
-            _ticker: EpochTicker::start(engine)?,
-        })
+        Ok(Function { pre })
     }
+}
 
+pub(crate) struct Function {
+    pre: ProxyPre<Invocation>,
+}
+
+impl Function {
     pub(crate) async fn verify_instance(&self) -> Result<()> {
         let mut store = self.store()?;
         tokio::time::timeout(EXECUTION_TIMEOUT, self.pre.instantiate_async(&mut store))

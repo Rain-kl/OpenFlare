@@ -5,6 +5,30 @@
 # Enable remote shell commands from this Server. Startup only (ENABLE_WEBSHELL).
 enable_webshell: false
 
+# OFC 两跳试点使用的公网 Edge 线路分组。留空时只允许直连取块。
+ofc_two_hop_group: ""
+
+# 允许指定公网 Edge 线路组按图谱走至多三跳，路径节点须支持三跳。
+ofc_three_hop_group: ""
+
+# 显式授权跨线路组的公网 Edge，单节点可配置一个跨组对端。
+# ofc_backbone_links:
+#   - left: {node_id: "edge-a", network_group: "us-east"}
+#     right: {node_id: "edge-b", network_group: "us-central"}
+ofc_backbone_links: []
+
+# OFC 链路探测试点线路组。每台 Edge 额外保留一个探测槽。
+ofc_probe_group: ""
+
+# 允许探测试点按双端测量替换数据连接，需启用 Redis。
+ofc_adaptive_topology: false
+
+# Pages 正文代填按线路分组配置候选公网 Edge 的 node_id，每组最多 16 台。
+# 留空时，各节点可查读邻居缓存或复用邻居正在进行的回源。
+# - network_group: "us-east"
+#   owners: ["edge-node-id-a", "edge-node-id-b"]
+ofc_fill_groups: []
+
 # ─── Application ────────────────────────────────────────────────────────────────
 app:
   app_name: "openflare"

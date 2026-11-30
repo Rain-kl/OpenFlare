@@ -2112,6 +2112,7 @@ dependencies = [
  "openflare-compute-call",
  "openflare-probe",
  "openssl",
+ "petgraph",
  "pingap-cache",
  "pingora",
  "pingora-error",

@@ -461,17 +461,82 @@ impl Runtime {
 
     async fn reconcile_ofc_neighbors(&self, epoch: u64, manifest: &Manifest) {
         const KEY: &str = "ofc-neighbors.v1";
+        const BACKBONE_KEY: &str = "ofc-backbone.v1";
+        const TOPOLOGY_KEY: &str = "ofc-topology.v1";
+        const PROBE_KEY: &str = "ofc-probe.v1";
+        const GRAPH_KEY: &str = "ofc-graph.v1";
+        const OWNERS_KEY: &str = "ofc-fill-owners.v1";
         let Some(regional) = self.pages_ofpd.regional() else {
             return;
         };
-        let result = match manifest.resources.get(KEY) {
-            Some(resource) => resource.read(self, KEY).await,
-            None => Ok(Vec::new()),
+        let probe = match manifest.resources.get(PROBE_KEY) {
+            Some(resource) => match resource.read(self, PROBE_KEY).await {
+                Ok(probe) => Some(probe),
+                Err(error) => {
+                    tracing::warn!(%error, "could not apply OFC probe assignment");
+                    None
+                }
+            },
+            None => None,
+        };
+        let backbone = match manifest.resources.get(BACKBONE_KEY) {
+            Some(resource) => match resource.read_bounded(self, BACKBONE_KEY, 4096).await {
+                Ok(peer) => Some(peer),
+                Err(error) => {
+                    tracing::warn!(%error, "could not apply OFC backbone authorization");
+                    None
+                }
+            },
+            None => None,
+        };
+        let result = match (
+            manifest.resources.get(TOPOLOGY_KEY),
+            manifest.resources.get(KEY),
+        ) {
+            (Some(resource), _) => resource.read(self, TOPOLOGY_KEY).await,
+            (None, Some(resource)) => resource.read::<Vec<_>>(self, KEY).await.map(Into::into),
+            (None, None) => Ok(crate::ofc::peer::TopologyDirectory::default()),
         }
-        .and_then(|neighbors| regional.reconcile(epoch, neighbors));
+        .and_then(|directory| regional.reconcile(epoch, directory, probe, backbone));
         if let Err(error) = result {
             tracing::warn!(%error, "could not apply OFC neighbor directory");
+            return;
         }
+        use crate::ofc::peer::graph::{Graph, MAX_GRAPH_BYTES};
+        let result = match manifest.resources.get(GRAPH_KEY) {
+            Some(resource) if resource.revision == "backbone.v1" => resource
+                .read_bounded(self, GRAPH_KEY, MAX_GRAPH_BYTES)
+                .await
+                .and_then(|graph| Graph::backbone(graph, regional.node_id())),
+            Some(resource) => resource
+                .read_bounded(self, GRAPH_KEY, MAX_GRAPH_BYTES)
+                .await
+                .and_then(|edges| Graph::new(edges, &resource.revision, regional.node_id())),
+            None => Ok(Graph::default()),
+        };
+        let graph = result.unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not apply OFC graph");
+            crate::ofc::peer::graph::Graph::default()
+        });
+        regional.reconcile_graph(epoch, graph);
+        let owners = match manifest.resources.get(OWNERS_KEY) {
+            Some(resource) => {
+                resource
+                    .read(self, OWNERS_KEY)
+                    .await
+                    .and_then(|members| {
+                        crate::ofc::peer::fill::Owners::new(members, resource.sha256.clone()).map(Some)
+                    })
+            }
+            None => Ok(None),
+        };
+        regional.reconcile_fill_owners(
+            epoch,
+            owners.unwrap_or_else(|error| {
+                tracing::warn!(%error, "could not apply OFC fill owner directory");
+                None
+            }),
+        );
     }
 
     async fn reconcile_tunnel_routing(&self, resource: &config_sync::Resource) {
@@ -907,7 +972,7 @@ fn controller_client(server_url: &str) -> Result<(String, Client)> {
     Ok((base_url, client))
 }
 
-async fn read_control_body(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
+pub(crate) async fn read_control_body(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
     if response
         .content_length()
         .is_some_and(|length| length > limit as u64)

@@ -201,6 +201,7 @@ func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload p
 	if err := reconcileHeartbeatEdgeUpdate(ctx, authNode, payload, settings); err != nil {
 		return nil, err
 	}
+	refreshOFCTopology(ctx, authNode)
 	result := &HeartbeatResponse{
 		Config:        configManifest(ctx, authNode, payload.LatestConfigVersion),
 		Node:          authNode,

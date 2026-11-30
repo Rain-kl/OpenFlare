@@ -156,6 +156,16 @@ func applyNodeRuntime(ctx context.Context, node *model.OpenFlareNode, payload pr
 	updateNodeCapability(ctx, node, model.EdgeUpdateCapability, payload.EdgeUpdateSupported)
 	updateNodeCapability(ctx, node, protocol.ComputeExecutorCapability, payload.ComputeExecutorSupported)
 	applyOFCPeer(ctx, node, payload.OFCPeer)
+	updateNodeCapability(ctx, node, ofcProbeCapability,
+		node.OFCPeerPort != 0 && payload.OFCPeer != nil && payload.OFCPeer.ProbeSupported)
+	updateNodeCapability(ctx, node, ofcTopologyCapability,
+		node.OFCPeerPort != 0 && payload.OFCPeer != nil && payload.OFCPeer.TopologySupported)
+	updateNodeCapability(ctx, node, ofcTopologyGraphCapability,
+		node.OFCPeerPort != 0 && payload.OFCPeer != nil && payload.OFCPeer.TopologyGraphSupported)
+	updateNodeCapability(ctx, node, ofcThreeHopRevision,
+		node.OFCPeerPort != 0 && payload.OFCPeer != nil && payload.OFCPeer.ThreeHopSupported)
+	updateNodeCapability(ctx, node, ofcBackboneCapability,
+		node.OFCPeerPort != 0 && payload.OFCPeer != nil && payload.OFCPeer.BackboneSupported)
 	node.OpenrestyStatus = normalizeOpenrestyStatus(payload.OpenrestyStatus)
 	node.OpenrestyMessage = truncateForDatabase(payload.OpenrestyMessage, maxDatabaseTextLength)
 	if payload.EdgeHealth != nil {
@@ -287,6 +297,10 @@ func collectHeartbeatChanges(previous *model.OpenFlareNode, current *model.OpenF
 	appendIfChanged("capabilities_json", previous.CapabilitiesJSON, current.CapabilitiesJSON)
 	appendIfChanged("ofc_peer_port", previous.OFCPeerPort, current.OFCPeerPort)
 	appendIfChanged("ofc_peer_certificate", previous.OFCPeerCertificate, current.OFCPeerCertificate)
+	appendIfChanged("ofc_peer_links_json", previous.OFCPeerLinksJSON, current.OFCPeerLinksJSON)
+	if !lastSeenAtEqual(previous.OFCPeerLinksAt, current.OFCPeerLinksAt) {
+		changes["ofc_peer_links_at"] = current.OFCPeerLinksAt
+	}
 	appendIfChanged("openresty_status", previous.OpenrestyStatus, current.OpenrestyStatus)
 	appendIfChanged("openresty_message", previous.OpenrestyMessage, current.OpenrestyMessage)
 	appendIfChanged("openresty_connections", previous.OpenrestyConnections, current.OpenrestyConnections)
