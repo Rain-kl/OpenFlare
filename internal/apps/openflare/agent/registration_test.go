@@ -5,6 +5,9 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -15,7 +18,57 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/Wavelet/internal/testhelper"
+	"github.com/stretchr/testify/require"
 )
+
+func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
+	t.Cleanup(setupAgentAuthTestDB(t))
+	ctx := context.Background()
+	conn := db.DB(ctx)
+	require.NoError(t, conn.AutoMigrate(&model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{}))
+	executor := model.OpenFlareNode{NodeID: "private-executor", Name: "private", Engine: enginePingora,
+		NodeType: model.OpenFlareComputeNodeType, AccessToken: "fixture-private-agent"}
+	edge := model.OpenFlareNode{NodeID: "public-edge", Name: "public", Engine: enginePingora,
+		NodeType: nodeTypeEdge, AccessToken: "fixture-public-agent"}
+	require.NoError(t, repository.CreateOpenFlareNode(ctx, &executor))
+	require.NoError(t, repository.CreateOpenFlareNode(ctx, &edge))
+	for _, node := range []model.OpenFlareNode{executor, edge} {
+		deployment := model.ComputeDeployment{ID: node.ID, ProjectID: node.ID, ExecutorNodeID: node.ID}
+		project := model.ComputeProject{ID: node.ID, Name: node.Name, PendingDeploymentID: &deployment.ID, IntentRevision: 1}
+		require.NoError(t, conn.Create(&project).Error)
+		require.NoError(t, conn.Create(&deployment).Error)
+		require.NoError(t, conn.Create(&model.ComputePreparation{DeploymentID: deployment.ID, Revision: 1}).Error)
+	}
+	router := testhelper.NewTestGinEngine()
+	router.POST("/compute/heartbeat", ComputeAuth(), ComputeHeartbeatHandler)
+	router.GET("/compute/assignments", ComputeAuth(), PullComputeAssignmentsHandler)
+	router.GET("/config/pull", Auth(), PullConfigHandler)
+	request := func(method, path, token, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(agentTokenHeader, token)
+		out := httptest.NewRecorder()
+		router.ServeHTTP(out, req)
+		return out
+	}
+	heartbeat := request(http.MethodPost, "/compute/heartbeat", executor.AccessToken, `{"version":"test","config_sync_version":1}`)
+	require.Equal(t, http.StatusOK, heartbeat.Code, heartbeat.Body.String())
+	var envelope struct{ Data protocol.ConfigManifest }
+	require.NoError(t, json.Unmarshal(heartbeat.Body.Bytes(), &envelope))
+	resource := envelope.Data.Resources[computeKey]
+	var assigned []model.ComputeAssignment
+	require.NoError(t, json.Unmarshal([]byte(resource.InlineJSON), &assigned))
+	require.Len(t, assigned, 1)
+	require.Equal(t, executor.ID, assigned[0].ID)
+	require.NotContains(t, envelope.Data.Resources, snapshotKey)
+	require.NotContains(t, envelope.Data.Resources, ofcNeighborsKey)
+	pull := request(http.MethodGet, "/compute/assignments?sha256="+resource.SHA256, executor.AccessToken, "")
+	require.Equal(t, http.StatusOK, pull.Code, pull.Body.String())
+	require.Equal(t, resource.InlineJSON, pull.Body.String())
+	require.Equal(t, http.StatusForbidden, request(http.MethodGet, "/config/pull?key="+snapshotKey+"&sha256="+resource.SHA256, executor.AccessToken, "").Code)
+	require.Equal(t, http.StatusForbidden, request(http.MethodPost, "/compute/heartbeat", edge.AccessToken, `{"version":"test","config_sync_version":1}`).Code)
+}
 
 func TestRegisterWithAccessTokenMigratesAnExistingEdge(t *testing.T) {
 	t.Cleanup(setupAgentAuthTestDB(t))

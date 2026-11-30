@@ -90,6 +90,20 @@ openflare compute verify deployment.zip
 
 可为 [指定节点配置自动准备](../deployment/openflare-edge.md#由-edge-agent-自动准备版本)。`GET /{id}/deployments` 的 `preparation.ready_until` 表示当前租约截止时间。
 
+### 让内网计算节点准备部署
+
+用管理接口 `POST /api/v1/d/nodes` 创建节点，请求包含 `name` 与 `node_type: "compute_node"`。将响应中的节点令牌写入权限为 `0600` 的文件。上传部署时，`executor_node_id` 使用该节点的数字 `id`。在内网节点启动 `openflare-compute` 和只出站的 Agent，两者使用同一私有控制 socket：
+
+```bash
+openflare-edge compute-agent \
+  --server-url https://control.example.com \
+  --token-file /etc/openflare/compute-node.token \
+  --state-dir /var/lib/openflare-compute \
+  --compute-control-socket /run/openflare-compute/control.sock
+```
+
+Agent 上报主机资源、领取和校验部署包、续租就绪状态。它无需监听公网端口。内网节点目前可完成版本准备和控制面激活，站点经 Tunnel 选择和授权远程部署需要后续接入。
+
 ### 将站点绑定到计算项目
 
 通过管理员会话在 `POST /api/v1/d/proxy-routes` 新建站点，或用 `POST /api/v1/d/proxy-routes/{id}/update` 更新现有站点。向站点配置加入 `upstream_type: "compute"` 和 `compute_project_id`，并按现有流程发布站点配置。域名、证书和访问控制沿用站点设置。无需填写外部源站。

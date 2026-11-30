@@ -226,9 +226,7 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
-	if node.NodeType == "edge_node" {
-		node.Engine = enginePingora
-	}
+	node.Engine = enginePingora
 	if !geoManualOverride && ip != "" {
 		ofgeoip.ApplyNodeGeoFromIP(ctx, node, ip)
 	}
@@ -244,7 +242,9 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 			return nil, err
 		}
 	}
-	listener.EmitNodeRegistered(ctx, node.NodeID)
+	if node.NodeType == nodeTypeEdgeNode {
+		listener.EmitNodeRegistered(ctx, node.NodeID)
+	}
 	view := buildNodeView(node)
 	attachNodeTagsToViews(ctx, []*View{view})
 	return view, nil
