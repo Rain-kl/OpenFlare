@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/infra/config"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
@@ -27,17 +26,15 @@ func describeOFCGraph(ctx context.Context, node *model.OpenFlareNode) (map[strin
 		node.OFCPeerLinksAt == nil || node.OFCPeerLinksAt.Before(since) {
 		return nil, nil
 	}
-	links, err := configuredOFCBackbones(node)
-	if err != nil {
-		return nil, err
-	}
+	links := configuredOFCBackbones(ctx, node)
 	if len(links) != 0 {
 		resources, err := describeOFCBackboneGraph(ctx, node, since, links)
 		if err != nil || resources != nil {
 			return resources, err
 		}
 	}
-	if config.Config.OFCThreeHopGroup == node.NetworkGroup && node.HasCapability(ofcThreeHopRevision) {
+	policy := ofcPolicy(ctx)
+	if policy.ThreeHopGroup == node.NetworkGroup && node.HasCapability(ofcThreeHopRevision) {
 		return describeOFCThreeHopGraph(ctx, node, since)
 	}
 	window, err := repository.ListOpenFlareOFCGraphWindow(ctx, node, since)
@@ -45,13 +42,13 @@ func describeOFCGraph(ctx context.Context, node *model.OpenFlareNode) (map[strin
 		return nil, err
 	}
 	window = sortedOFCGraphWindow(window, node)
-	twoHop := config.Config.OFCTwoHopGroup == node.NetworkGroup || config.Config.OFCThreeHopGroup == node.NetworkGroup
+	twoHop := policy.TwoHopGroup == node.NetworkGroup || policy.ThreeHopGroup == node.NetworkGroup
 	revision := ""
 	if twoHop {
 		revision = ofcTwoHopRevision
 	}
 	edges := confirmedOFCEdges(window, since, twoHop)
-	if adaptiveOFC(node) && node.HasCapability(ofcTopologyGraphCapability) {
+	if adaptiveOFC(ctx, node) && node.HasCapability(ofcTopologyGraphCapability) {
 		edges, err = adaptiveOFCGraph(ctx, node, window, edges, since, twoHop)
 		if err != nil {
 			return nil, err

@@ -4,7 +4,11 @@
 
 package config
 
-import "time"
+import (
+	"time"
+
+	"github.com/Rain-kl/Wavelet/internal/model"
+)
 
 // Model holds the immutable startup configuration loaded from YAML and environment variables.
 type Model struct {
@@ -19,13 +23,9 @@ type Model struct {
 	Otel           OtelConfig       `mapstructure:"otel"`
 	SmartDNS       SmartDNSConfig   `mapstructure:"smartdns"`
 
-	OFCTwoHopGroup      string               `mapstructure:"ofc_two_hop_group"`
-	OFCThreeHopGroup    string               `mapstructure:"ofc_three_hop_group"`
-	OFCProbeGroup       string               `mapstructure:"ofc_probe_group"`
-	OFCAdaptiveTopology bool                 `mapstructure:"ofc_adaptive_topology"`
-	OFCFillGroups       []OFCFillGroupConfig `mapstructure:"ofc_fill_groups"`
-	OFCBackboneLinks    []OFCBackboneLink    `mapstructure:"ofc_backbone_links"`
-	OFCHTTPGroups       []OFCHTTPGroupConfig `mapstructure:"ofc_http_groups"`
+	// OFCPolicy decodes legacy YAML for one-time import into system settings.
+	model.OFCPolicy `mapstructure:",squash"`
+	OFCHTTPGroups   []OFCHTTPGroupConfig `mapstructure:"ofc_http_groups"`
 }
 
 // OFCHTTPGroupConfig authorizes public HTTP cache sharing for selected sites.
@@ -33,24 +33,6 @@ type OFCHTTPGroupConfig struct {
 	NetworkGroup string   `mapstructure:"network_group"`
 	RouteIDs     []uint64 `mapstructure:"route_ids"`
 	Generation   uint64   `mapstructure:"generation"`
-}
-
-// OFCBackboneLink explicitly authorizes one pair of public Edge endpoints.
-type OFCBackboneLink struct {
-	Left  OFCBackboneEndpoint `mapstructure:"left"`
-	Right OFCBackboneEndpoint `mapstructure:"right"`
-}
-
-// OFCBackboneEndpoint pins an Edge identity to its authorized network group.
-type OFCBackboneEndpoint struct {
-	NodeID       string `mapstructure:"node_id"`
-	NetworkGroup string `mapstructure:"network_group"`
-}
-
-// OFCFillGroupConfig lists eligible owner candidates in one Edge network group.
-type OFCFillGroupConfig struct {
-	NetworkGroup string   `mapstructure:"network_group"`
-	Owners       []string `mapstructure:"owners"`
 }
 
 // AppConfig 应用基本配置。

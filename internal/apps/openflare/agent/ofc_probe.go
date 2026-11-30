@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/infra/config"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 )
@@ -26,7 +25,7 @@ const (
 
 func describeOFCProbe(ctx context.Context, node *model.OpenFlareNode) (map[string]configResource, error) {
 	if node.OFCPeerPort == 0 || !ofcEligible(node) || !node.HasCapability(ofcProbeCapability) ||
-		config.Config.OFCProbeGroup != node.NetworkGroup {
+		ofcPolicy(ctx).ProbeGroup != node.NetworkGroup {
 		return nil, nil
 	}
 	now := time.Now()

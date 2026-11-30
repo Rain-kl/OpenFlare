@@ -68,9 +68,9 @@ ofc_fill_groups:
 	if len(cfg.Worker.Queues) != 3 {
 		t.Fatalf("default Worker.Queues len = %d, want 3", len(cfg.Worker.Queues))
 	}
-	if len(cfg.OFCFillGroups) != 1 || cfg.OFCFillGroups[0].NetworkGroup != "US-East" ||
-		!slices.Equal(cfg.OFCFillGroups[0].Owners, []string{"edge-a", "edge-b"}) {
-		t.Fatalf("unexpected OFC fill group configuration: %+v", cfg.OFCFillGroups)
+	if len(cfg.FillGroups) != 1 || cfg.FillGroups[0].NetworkGroup != "US-East" ||
+		!slices.Equal(cfg.FillGroups[0].Owners, []string{"edge-a", "edge-b"}) {
+		t.Fatalf("unexpected OFC fill group configuration: %+v", cfg.FillGroups)
 	}
 }
 

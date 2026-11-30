@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
+	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/pkg/cache/ram"
 	"github.com/Rain-kl/Wavelet/pkg/util"
 )
@@ -151,7 +152,11 @@ func StopSystemConfigCacheListener() {
 	systemConfigListenerOnce = sync.Once{}
 }
 
-func determineTTL(_ string) time.Duration {
+func determineTTL(key string) time.Duration {
+	if key == model.ConfigKeyOFCPolicy {
+		const policyTTL = 10 * time.Second
+		return policyTTL
+	}
 	// Program-determined TTL: -1 means never expire for all configs by default
 	return -1
 }
