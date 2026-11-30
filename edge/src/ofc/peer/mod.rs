@@ -1,7 +1,7 @@
 pub(crate) mod archive;
 mod identity;
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use bytes::Bytes;
@@ -28,6 +28,8 @@ const MAX_CERTIFICATE_BYTES: usize = 768;
 const MAX_PARTS: usize = 4;
 const MAX_REQUEST: usize = 4096;
 const PEER_BUDGET: Duration = Duration::from_millis(75);
+const MIN_FIRST_RESPONSE_BUDGET: Duration = Duration::from_millis(20);
+const FIRST_RESPONSE_MARGIN: Duration = Duration::from_millis(12);
 const SERVER_BUDGET: Duration = Duration::from_millis(300);
 const DIRECTORY_LEASE: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -137,8 +139,24 @@ struct State {
 
 struct PeerConnection {
     connection: Connection,
+    first_response: Option<Duration>,
     first_byte: Option<Duration>,
     retry_after: Option<Instant>,
+}
+
+fn first_response_budget(rtt: Duration, observed: Option<Duration>) -> Duration {
+    let estimate = rtt.saturating_mul(3).saturating_add(FIRST_RESPONSE_MARGIN);
+    estimate
+        .max(observed.unwrap_or_default().saturating_mul(2))
+        .clamp(MIN_FIRST_RESPONSE_BUDGET, PEER_BUDGET)
+}
+
+#[derive(Default)]
+struct FetchObservation {
+    hits: [bool; MAX_PARTS],
+    first_response: Option<Duration>,
+    first_byte: Option<Duration>,
+    complete: bool,
 }
 
 struct Hint {
@@ -371,6 +389,7 @@ impl Regional {
             PeerConnection {
                 connection: connection.clone(),
                 first_byte: None,
+                first_response: None,
                 retry_after: None,
             },
         );
@@ -468,16 +487,19 @@ impl Regional {
                             connection.clone(),
                             !known,
                             peer.first_byte.unwrap_or_else(|| connection.rtt()),
+                            first_response_budget(connection.rtt(), peer.first_response),
                         )
                     })
                 })
                 .collect::<Vec<_>>()
         };
-        connections.sort_by_key(|(_, _, unknown, cost)| (*unknown, *cost));
+        connections.sort_by_key(|(_, _, unknown, cost, _)| (*unknown, *cost));
         let two_candidates = connections.len() > 1;
         let mut needed = parts.iter().copied().enumerate().collect::<Vec<_>>();
         let budget = Instant::now() + PEER_BUDGET;
-        for (attempt, (node, connection, _, _)) in connections.into_iter().take(2).enumerate() {
+        for (attempt, (node, connection, _, _, first_response_budget)) in
+            connections.into_iter().take(2).enumerate()
+        {
             let deadline = if attempt == 0 && two_candidates {
                 budget
                     .saturating_duration_since(Instant::now())
@@ -492,26 +514,33 @@ impl Regional {
                 object,
                 parts: needed.iter().map(|(_, part)| *part).collect(),
             };
-            let mut hits = [false; MAX_PARTS];
             let started = Instant::now();
-            let mut first_byte = None;
+            let mut observation = FetchObservation::default();
             let result = timeout(
                 deadline,
-                read_request(&connection, &request, |position, bytes| {
-                    first_byte.get_or_insert_with(|| started.elapsed());
-                    hits[position] = true;
-                    publish(needed[position].0, bytes);
-                }),
+                read_request(
+                    &connection,
+                    &request,
+                    first_response_budget,
+                    || observation.first_response = Some(started.elapsed()),
+                    |position, bytes| {
+                        observation
+                            .first_byte
+                            .get_or_insert_with(|| started.elapsed());
+                        observation.hits[position] = true;
+                        publish(needed[position].0, bytes);
+                    },
+                ),
             )
             .await;
             if let Ok(Err(error)) = &result {
                 tracing::debug!(%error, "OFC peer read failed");
             }
-            let complete = matches!(result, Ok(Ok(())));
-            self.record(&node, &connection, &request, &hits, complete, first_byte);
+            observation.complete = matches!(result, Ok(Ok(())));
+            self.record(&node, &connection, &request, &observation);
             let mut index = 0;
             needed.retain(|_| {
-                let missed = !hits[index];
+                let missed = !observation.hits[index];
                 index += 1;
                 missed
             });
@@ -523,9 +552,7 @@ impl Regional {
         node: &str,
         connection: &Connection,
         request: &Request,
-        hits: &[bool],
-        complete: bool,
-        first_byte: Option<Duration>,
+        observation: &FetchObservation,
     ) {
         let now = Instant::now();
         let mut state = self.state.lock().expect("OFC regional state lock poisoned");
@@ -536,17 +563,13 @@ impl Regional {
         else {
             return;
         };
-        if let Some(sample) = first_byte {
-            peer.first_byte = Some(
-                peer.first_byte
-                    .map_or(sample, |previous| previous * 3 / 4 + sample / 4),
-            );
-        }
-        if !complete && first_byte.is_none() {
+        update_latency(&mut peer.first_response, observation.first_response);
+        update_latency(&mut peer.first_byte, observation.first_byte);
+        if !observation.complete && observation.first_byte.is_none() {
             peer.retry_after = Some(now + Duration::from_millis(500));
         }
-        for (part, hit) in request.parts.iter().zip(hits) {
-            if complete || *hit {
+        for (part, hit) in request.parts.iter().zip(&observation.hits) {
+            if observation.complete || *hit {
                 let lifetime = if *hit { HIT_LIFETIME } else { MISS_LIFETIME };
                 state.hints.put(
                     (connection.stable_id(), request.object, *part),
@@ -557,6 +580,12 @@ impl Regional {
                 );
             }
         }
+    }
+}
+
+fn update_latency(latency: &mut Option<Duration>, sample: Option<Duration>) {
+    if let Some(sample) = sample {
+        *latency = Some(latency.map_or(sample, |previous| previous * 3 / 4 + sample / 4));
     }
 }
 
@@ -638,15 +667,31 @@ async fn serve_batch(
 async fn read_request(
     connection: &Connection,
     request: &Request,
+    first_response_budget: Duration,
+    first_response: impl FnOnce(),
     mut publish: impl FnMut(usize, Bytes),
 ) -> Result<()> {
     request.validate()?;
-    let (mut send, mut receive) = connection.open_bi().await?;
-    send.write_all(&serde_json::to_vec(request)?).await?;
-    send.finish()?;
-    for (index, part) in request.parts.iter().enumerate() {
+    let (mut receive, first_marker) = timeout(first_response_budget, async {
+        let (mut send, mut receive) = connection.open_bi().await?;
+        send.write_all(&serde_json::to_vec(request)?).await?;
+        send.finish()?;
         let mut marker = [0];
         receive.read_exact(&mut marker).await?;
+        Ok::<_, anyhow::Error>((receive, marker))
+    })
+    .await
+    .context("OFC peer did not start a response within its budget")??;
+    ensure!(first_marker[0] <= 1, "invalid OFC response");
+    first_response();
+    for (index, part) in request.parts.iter().enumerate() {
+        let marker = if index == 0 {
+            first_marker
+        } else {
+            let mut marker = [0];
+            receive.read_exact(&mut marker).await?;
+            marker
+        };
         match marker[0] {
             0 => (),
             1 => {
