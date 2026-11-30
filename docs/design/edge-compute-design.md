@@ -82,7 +82,7 @@ flowchart LR
 }
 ```
 
-构建在开发机或现有 CI 完成。Server 在接收阶段校验归档边界、唯一文件名、压缩与解压大小、摘要和运行时字段，使用文件平台 `upload.Ingest` 的 `PolicyDedupNewRecord` 持久化，创建保存 `upload_id` 的不可变候选部署。执行器在预加载阶段验证 Component 世界、导入和调用限制。Pages 的归档校验与授权下载是复用起点，函数有独立的包上限和部署记录。首期计算节点保存校验后的入口及必要元数据，及时清理上传 ZIP 的本地副本。 [Pages 摄取实现](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/internal/apps/openflare/pages/helpers.go) · [归档检查](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/internal/openflare/pagesarchive/inspect.go)
+构建在开发机或现有 CI 完成。Server 校验归档边界、文件名、压缩及解压大小、摘要和运行时，再通过 `upload.Ingest` 的 `PolicyCreate` 创建私有产物和不可变部署记录。本机执行器按授权的 ZIP 摘要读取并校验部署包，编译 Component 并实例化成功后才开放调用 socket。计算节点自动取件后，将使用有界的临时空间暂存 ZIP，加载完成后回收。 [Pages 摄取实现](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/internal/apps/openflare/pages/helpers.go) · [归档检查](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/internal/openflare/pagesarchive/inspect.go)
 
 现有 `openflare` CLI 提供离线打包和检查。输出 ZIP 根目录仅包含 `openflare.json` 和一个 `.wasm` 文件，整个 ZIP 与解压后的组件各限 `8 MiB`。CLI 复用函数包解析器验证清单、成员字节数、Component 格式头和 SHA-256。部署就绪由执行器实际加载并探测确认。 [CLI 打包命令](../guide/automation.md#5-生成边缘函数部署包)
 
@@ -104,6 +104,8 @@ flowchart LR
 `compute.v1` 独立于站点快照，旧 Edge 也可能继续接收同一域名的请求。开通计算路由前，要核对所有能承接该域名的入口均支持计算协议，或先将旧节点移出入口。专用函数域名的默认上游配置为拒绝服务，同域名的计算子路径也要验证在旧节点或绑定未应用时不会落入能处理该路径的现有源站。这两项检查应成为激活条件，尤其是鉴权和写入类路径。
 
 ## 资源与隔离
+
+`openflare-compute` 可用 `compute-executor` 构建特性单独生成。当前为单版本执行进程，在权限为 `0700` 的目录内开放 `0600` Unix socket。每次请求使用独立的 Wasmtime Store，最多分配一个 `32 MiB` 线性内存。请求和响应各限 `1 MiB`，由 fuel、epoch 和宿主异步超时共同限制执行。并发默认 `4`，容量用完时立即返回 `503`。默认 Edge 构建的依赖树不包含 Wasmtime。 [本地构建与试跑](../deployment/openflare-edge.md#本地验证边缘函数执行器)
 
 | 节点模式 | 磁盘与内存开销 | 部署条件 |
 | --- | --- | --- |
