@@ -136,7 +136,13 @@ impl ProxyService {
                 ctx.remote_compute = Some(self.compute_paths.start(route.clone(), explore));
             }
             if let Some(ingress) = &self.compute_ingress {
-                if ingress.deployment(release.project_id) == Some(release.deployment_id) {
+                if ingress.deployment(release.project_id) == Some(release.deployment_id)
+                    && !(ingress.busy()
+                        && ctx
+                            .remote_compute
+                            .as_ref()
+                            .is_some_and(|remote| remote.has_available_path))
+                {
                     let mut peer = HttpPeer::new_uds(&ingress.socket, false, String::new())?;
                     peer.options.alpn = ALPN::H1;
                     peer.options.connection_timeout = Some(Duration::from_millis(250));

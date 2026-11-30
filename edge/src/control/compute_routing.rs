@@ -8,6 +8,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub(crate) struct RemotePath {
     #[serde(skip)]
     pub(crate) node_id: u64,
+    #[serde(skip)]
+    busy_until: u64,
     #[serde(default)]
     pub(crate) tunnel_id: u64,
     #[serde(default)]
@@ -22,6 +24,13 @@ pub(crate) struct RemotePath {
 }
 
 impl RemotePath {
+    pub(crate) fn busy(&self) -> bool {
+        self.busy_until != 0
+            && SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .is_ok_and(|now| now.as_secs() < self.busy_until)
+    }
+
     pub(crate) fn valid(&self) -> bool {
         let valid_transport = if self.tunnel_id == 0 {
             self.relay_id == 0 && self.relay_secret.is_empty()
@@ -48,6 +57,8 @@ pub(crate) struct RemoteRoute {
 #[derive(Deserialize)]
 struct ReplicaPaths {
     node_id: u64,
+    #[serde(default)]
+    busy_until: u64,
     paths: Vec<RemotePath>,
 }
 
@@ -73,17 +84,22 @@ impl RemoteRoute {
         for replica in std::mem::take(&mut self.replicas) {
             if replica.node_id != 0
                 && (1..=6).contains(&replica.paths.len())
-                && !executors.iter().any(|(id, _)| *id == replica.node_id)
+                && !executors.iter().any(|(id, _, _)| *id == replica.node_id)
             {
-                executors.push_back((replica.node_id, replica.paths.into_iter()));
+                executors.push_back((
+                    replica.node_id,
+                    replica.busy_until,
+                    replica.paths.into_iter(),
+                ));
             }
         }
         // Give each replica an attempt before exhausting paths to one instance.
-        while let Some((node_id, mut paths)) = executors.pop_front() {
+        while let Some((node_id, busy_until, mut paths)) = executors.pop_front() {
             if let Some(mut path) = paths.next() {
                 path.node_id = node_id;
+                path.busy_until = busy_until;
                 self.paths.push(path);
-                executors.push_back((node_id, paths));
+                executors.push_back((node_id, busy_until, paths));
             }
         }
         (!self.paths.is_empty()).then_some(self)

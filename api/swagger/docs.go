@@ -40776,6 +40776,9 @@ const docTemplate = `{
         "github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeReplicaPaths": {
             "type": "object",
             "properties": {
+                "busy_until": {
+                    "type": "integer"
+                },
                 "node_id": {
                     "type": "integer"
                 },
