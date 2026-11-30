@@ -81,7 +81,7 @@
     "noTraffic": "所选时段暂无请求数据。",
     "directEndpoint": "计算服务直连地址",
     "directEndpointHint": "仅在本机运行 Compute 并开放 HTTPS 时填写。域名须可由 Edge 访问，证书须受 Edge 信任。",
-    "selectExecutors": "指定独立计算节点",
+    "selectExecutors": "指定多个节点",
     "noExecutors": "暂无可选的计算节点。",
     "registeredNodes": "管理节点",
     "topStatusCodes": "常见 HTTP 状态码",

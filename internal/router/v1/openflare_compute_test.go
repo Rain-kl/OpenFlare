@@ -140,7 +140,7 @@ func TestComputeReleaseAPI(t *testing.T) {
 	node.expectAssignments(executor)
 	node.send(http.MethodGet, firstPath+"/package?revision=4", "", nil, http.StatusNotFound)
 	t.Run("conditional placement", func(t *testing.T) {
-		testComputePlacement(t, admin, node, outsider, executor, other, archive.Bytes())
+		testComputePlacement(t, conn, admin, node, outsider, executor, other, archive.Bytes())
 	})
 	t.Run("private replicas", func(t *testing.T) {
 		testComputeReplicas(t, conn, admin, archive.Bytes())
@@ -222,7 +222,7 @@ func testComputeReplicas(t *testing.T, conn *gorm.DB, admin computeTestClient, a
 	require.EqualValues(t, 2, project.ReleaseSequence)
 }
 
-func testComputePlacement(t *testing.T, admin, node, outsider computeTestClient, executor, other model.OpenFlareNode, archive []byte) {
+func testComputePlacement(t *testing.T, conn *gorm.DB, admin, node, outsider computeTestClient, executor, other model.OpenFlareNode, archive []byte) {
 	t.Helper()
 	admin.t, node.t, outsider.t = t, t, t
 	newProject := func(name string) (model.ComputeProject, string) {
@@ -238,16 +238,16 @@ func testComputePlacement(t *testing.T, admin, node, outsider computeTestClient,
 	require.NotNil(t, deployment.Placement)
 	admin.release(path, "prepare", deployment.ID, 0, http.StatusConflict)
 
-	report := func(client computeTestClient, cpu int) {
+	report := func(client computeTestClient, cpu int, direct bool) {
 		body := fmt.Sprintf(`{"ip":"192.0.2.12","version":"test","engine":"pingora","contract_version":%d,"config_sync_version":%d,
-			"compute_executor_supported":true,"compute_capacity":{"architecture":"aarch64","runtime":%q,"affinity_cores":4,
+			"compute_executor_supported":true,"compute_capacity":{"architecture":"aarch64","runtime":%q,"direct_ingress":%t,"affinity_cores":4,
 			"effective_cpu_millis":%d,"memory_limit_bytes":536870912,"memory_available_bytes":402653184,
 			"invocation_slots":1,"free_invocation_slots":1,"deployment_slots":2,"free_deployment_slots":2}}`,
-			edgeconfig.ContractVersion, protocol.EdgeConfigSyncVersion, computepackage.RuntimeWASIHTTP, cpu)
+			edgeconfig.ContractVersion, protocol.EdgeConfigSyncVersion, computepackage.RuntimeWASIHTTP, direct, cpu)
 		client.post("/agent/nodes/heartbeat", body, http.StatusOK)
 	}
-	report(node, 1000)
-	report(outsider, 500)
+	report(node, 1000, false)
+	report(outsider, 500, false)
 	admin.release(path, "prepare", deployment.ID, 0, http.StatusOK).decode(&project)
 	node.expectAssignments(executor, deployment.ID)
 	outsider.expectAssignments(other)
@@ -268,6 +268,24 @@ func testComputePlacement(t *testing.T, admin, node, outsider computeTestClient,
 	admin.release(path, "revoke", 0, project.IntentRevision, http.StatusOK)
 	admin.release(thirdPath, "prepare", third.ID, 0, http.StatusOK)
 	node.expectAssignments(executor, next.ID, third.ID)
+	admin.release(nextPath, "revoke", 0, 1, http.StatusOK)
+	multi, multiPath := newProject("two-edge-executors")
+	var replicated model.ComputeDeployment
+	placement := fmt.Sprintf(`{"node_type":"edge_node","executor_node_ids":[%d,%d]}`, executor.ID, other.ID)
+	admin.uploadWithSelection(multiPath, "placement", placement, archive, http.StatusOK).decode(&replicated)
+	admin.release(multiPath, "prepare", replicated.ID, 0, http.StatusConflict)
+	for _, endpoint := range []struct {
+		node   model.OpenFlareNode
+		client computeTestClient
+	}{{executor, node}, {other, outsider}} {
+		url := fmt.Sprintf("https://%s.example.test", endpoint.node.NodeID)
+		require.NoError(t, conn.Model(&endpoint.node).Update("compute_direct_url", url).Error)
+		report(endpoint.client, 1000, true)
+	}
+	admin.release(multiPath, "prepare", replicated.ID, multi.IntentRevision, http.StatusOK)
+	var placed model.ComputeDeploymentView
+	admin.send(http.MethodGet, fmt.Sprintf("%s/deployments/%d", multiPath, replicated.ID), "", nil, http.StatusOK).decode(&placed)
+	require.Len(t, placed.Replicas, 2)
 }
 
 func computeTestNode(t *testing.T, name string) model.OpenFlareNode {

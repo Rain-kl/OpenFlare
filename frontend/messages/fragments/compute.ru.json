@@ -81,7 +81,7 @@
     "noTraffic": "За выбранный период запросов нет.",
     "directEndpoint": "HTTPS-адрес Compute",
     "directEndpointHint": "Укажите адрес, если Compute работает на этом узле и принимает HTTPS. Используйте имя хоста, доступное Edge, и доверенный сертификат.",
-    "selectExecutors": "Выбрать автономные узлы",
+    "selectExecutors": "Выбрать несколько узлов",
     "noExecutors": "Нет доступных вычислительных узлов.",
     "registeredNodes": "Управлять узлами",
     "topStatusCodes": "Наиболее частые коды HTTP",

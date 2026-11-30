@@ -71,6 +71,11 @@ export function DeploymentDialog({
         node.status !== 'quarantined' &&
         (node.compute_capacity || node.node_type === 'compute_node'),
     ) ?? [];
+  const replicaNodes = executors.filter(
+    (node) =>
+      node.node_type === nodeType &&
+      (nodeType !== 'edge_node' || Boolean(node.compute_direct_url)),
+  );
   const deploy = useMutation({
     mutationFn: (form: FormData) =>
       ComputeService.importDeployment(project.id, form),
@@ -112,15 +117,13 @@ export function DeploymentDialog({
               const network = String(form.get('network_group') ?? '').trim();
               if (network) policy.network_group = network;
               form.delete('network_group');
-              if (nodeType === 'compute_node') {
-                policy.replicas = replicas;
-                policy.min_ready = minReady;
-              }
+              policy.replicas = replicas;
+              policy.min_ready = minReady;
               form.set('placement', JSON.stringify(policy));
             }
             if (placement === 'replicas') {
               const policy: ComputePlacement = {
-                node_type: 'compute_node',
+                node_type: nodeType,
                 executor_node_ids: selected,
               };
               form.set('placement', JSON.stringify(policy));
@@ -222,6 +225,29 @@ export function DeploymentDialog({
                 </label>
               ))}
             </div>
+            {placement !== 'fixed' && (
+              <Field>
+                <FieldLabel htmlFor='compute-node-type'>
+                  {t('nodeType')}
+                </FieldLabel>
+                <select
+                  id='compute-node-type'
+                  className='h-9 rounded-md border bg-background px-2 text-sm'
+                  value={nodeType}
+                  onChange={(event) => {
+                    setNodeType(
+                      event.target.value === 'edge_node'
+                        ? 'edge_node'
+                        : 'compute_node',
+                    );
+                    setSelected([]);
+                  }}
+                >
+                  <option value='compute_node'>{t('standalone')}</option>
+                  <option value='edge_node'>{t('edge')}</option>
+                </select>
+              </Field>
+            )}
             {placement === 'fixed' ? (
               <Field>
                 <FieldLabel htmlFor='compute-executor'>
@@ -247,55 +273,33 @@ export function DeploymentDialog({
             ) : placement === 'replicas' ? (
               <Field>
                 <div className='flex max-h-44 flex-col gap-2 overflow-y-auto rounded-lg border border-dashed p-3'>
-                  {executors
-                    .filter((node) => node.node_type === 'compute_node')
-                    .map((node) => (
-                      <label
-                        key={node.id}
-                        className='flex items-center gap-2 break-all text-sm'
-                      >
-                        <input
-                          type='checkbox'
-                          checked={selected.includes(node.id)}
-                          disabled={
-                            selected.length === 4 && !selected.includes(node.id)
-                          }
-                          onChange={(event) =>
-                            setSelected(
-                              event.target.checked
-                                ? [...selected, node.id]
-                                : selected.filter((id) => id !== node.id),
-                            )
-                          }
-                        />
-                        {node.name}
-                      </label>
-                    ))}
+                  {replicaNodes.map((node) => (
+                    <label
+                      key={node.id}
+                      className='flex items-center gap-2 break-all text-sm'
+                    >
+                      <input
+                        type='checkbox'
+                        checked={selected.includes(node.id)}
+                        disabled={
+                          selected.length === 4 && !selected.includes(node.id)
+                        }
+                        onChange={(event) =>
+                          setSelected(
+                            event.target.checked
+                              ? [...selected, node.id]
+                              : selected.filter((id) => id !== node.id),
+                          )
+                        }
+                      />
+                      {node.name}
+                    </label>
+                  ))}
                 </div>
               </Field>
             ) : (
               <FieldGroup>
                 <div className='grid gap-4 sm:grid-cols-2'>
-                  <Field>
-                    <FieldLabel htmlFor='compute-node-type'>
-                      {t('nodeType')}
-                    </FieldLabel>
-                    <select
-                      id='compute-node-type'
-                      className='h-9 rounded-md border bg-background px-2 text-sm'
-                      value={nodeType}
-                      onChange={(event) =>
-                        setNodeType(
-                          event.target.value === 'edge_node'
-                            ? 'edge_node'
-                            : 'compute_node',
-                        )
-                      }
-                    >
-                      <option value='compute_node'>{t('standalone')}</option>
-                      <option value='edge_node'>{t('edge')}</option>
-                    </select>
-                  </Field>
                   <Field>
                     <FieldLabel htmlFor='compute-network'>
                       {t('networkGroup')}
@@ -318,44 +322,40 @@ export function DeploymentDialog({
                       />
                     </Field>
                   ))}
-                  {nodeType === 'compute_node' && (
-                    <>
-                      <Field>
-                        <FieldLabel htmlFor='compute-replicas'>
-                          {t('replicas')}
-                        </FieldLabel>
-                        <Input
-                          id='compute-replicas'
-                          type='number'
-                          min={1}
-                          max={4}
-                          required
-                          value={replicas || ''}
-                          onChange={(event) => {
-                            const count = Number(event.target.value);
-                            setReplicas(count);
-                            setMinReady(Math.max(1, Math.min(minReady, count)));
-                          }}
-                        />
-                      </Field>
-                      <Field>
-                        <FieldLabel htmlFor='compute-min-ready'>
-                          {t('minReady')}
-                        </FieldLabel>
-                        <Input
-                          id='compute-min-ready'
-                          type='number'
-                          min={1}
-                          max={replicas || 1}
-                          required
-                          value={minReady || ''}
-                          onChange={(event) =>
-                            setMinReady(Number(event.target.value))
-                          }
-                        />
-                      </Field>
-                    </>
-                  )}
+                  <Field>
+                    <FieldLabel htmlFor='compute-replicas'>
+                      {t('replicas')}
+                    </FieldLabel>
+                    <Input
+                      id='compute-replicas'
+                      type='number'
+                      min={1}
+                      max={4}
+                      required
+                      value={replicas || ''}
+                      onChange={(event) => {
+                        const count = Number(event.target.value);
+                        setReplicas(count);
+                        setMinReady(Math.max(1, Math.min(minReady, count)));
+                      }}
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor='compute-min-ready'>
+                      {t('minReady')}
+                    </FieldLabel>
+                    <Input
+                      id='compute-min-ready'
+                      type='number'
+                      min={1}
+                      max={replicas || 1}
+                      required
+                      value={minReady || ''}
+                      onChange={(event) =>
+                        setMinReady(Number(event.target.value))
+                      }
+                    />
+                  </Field>
                 </div>
               </FieldGroup>
             )}
@@ -372,10 +372,8 @@ export function DeploymentDialog({
             )}
             {placement !== 'conditions' &&
               nodes.isSuccess &&
-              !executors.some(
-                (node) =>
-                  placement === 'fixed' || node.node_type === 'compute_node',
-              ) && (
+              (placement === 'fixed' ? executors : replicaNodes).length ===
+                0 && (
                 <p className='text-xs text-muted-foreground'>
                   {t('noExecutors')}{' '}
                   <Link href='/nodes' className='underline'>
