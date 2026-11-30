@@ -112,7 +112,7 @@ pub fn run_server(state: DataPlaneState, control: Runtime, upgrade: bool) -> any
         upstream_keepalive_pool_size = conf.upstream_keepalive_pool_size,
         "starting Pingora workers"
     );
-    let cache = super::cache::EdgeCache::open(&state_dir, startup)?;
+    let cache = super::cache::EdgeCache::open(&state_dir, startup, control.ofc_volume())?;
     let disk_cleanup = cache.disk_cleanup();
     let mut server = Server::new_with_opt_and_conf(
         Some(Opt {
