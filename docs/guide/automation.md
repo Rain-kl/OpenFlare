@@ -154,30 +154,37 @@ Compute 内置 Agent 上报主机资源、领取和校验部署包、续租就�
 
 在 Linux cgroup v2 下，`GET /api/v1/d/nodes/{id}` 的 `compute_capacity` 和 `compute_capacity_at` 返回执行器的容量与主控收报时间。`effective_cpu_millis: 500` 表示半个逻辑 CPU 的有效配额。`memory_available_bytes` 取主机可用内存和各级 cgroup 内存余量的最小值。调用与版本槽位分别统计，磁盘空间取执行器临时卷。样本在 `30` 秒后过期，缺少报告的心跳立即清除旧值。带本地执行器的公网 Edge 同样上报这些字段。
 
-### 接入可直连的计算节点
+### 接入可直连或同机调用的计算节点
 
-在「边缘计算 → 实例管理」的新增或编辑表单中设置计算服务直连地址，例如 `https://compute-us.example.com:9443`。如果通过 API 管理带 Compute 的 Edge，可用 `compute_direct_url` 设置同一地址。使用域名指向公网，或指向 Edge 已能访问的私网。TLS 证书须覆盖该域名，签发机构须受 Edge 信任。
+`openflare-compute` 启动后会主动自检可用路径，并按 **本机 Unix Socket（优先级最高）→ 直连 HTTP(S) → 中继内网穿透（兜底）** 的顺序接入：
+
+1. **同机 Unix Socket（优先级最高）**：当 Compute 与 Edge 处于同一主机（主机指纹 `host_fingerprint` 一致，可通过 `--host-fingerprint` 覆盖）且 Compute 通过 `--socket`（或 `--invoke-socket`）提供调用 socket 时，Compute 自检通过后上报主控。主控向同机 Edge 下发 `local_unix` 签名路径。
+2. **直连 HTTP(S)（次优先级）**：在「边缘计算 → 实例管理」的新增或编辑表单中填写 `compute_direct_url`（支持 HTTP 或 HTTPS），或在启动 `openflare-compute` 时传入 `--direct-listen` 与 `--direct-url`。若使用 HTTPS，可同时配置 `--tls-cert` 与 `--tls-key`（证书须覆盖节点地址并受 Edge 信任）；若使用明文 HTTP，控制台会提示传输加密风险，是否采用由部署环境决定。
 
 ```bash
 openflare-compute \
   --server-url https://control.example.com \
   --token-file /etc/openflare/compute-node.token \
   --control-socket /run/openflare-compute/control.sock \
+  --socket /run/openflare-compute/function.sock \
   --direct-listen 0.0.0.0:9443 \
+  --direct-url https://compute-us.example.com:9443 \
   --tls-cert /etc/openflare/compute-fullchain.pem \
   --tls-key /etc/openflare/compute-key.pem
 ```
 
-以上命令用于独立计算节点。由同机 Edge Agent 管理时，省略 `--server-url`，使用该 Edge 的节点专属令牌，并在 Edge 上指定同一个控制 socket。Compute 上报 HTTPS 监听状态并准备版本后，调用方 Edge 收到短期调用授权。直连仅提供应用请求和就绪探测。控制 socket 留在本机。如同一节点也经 Tunnel 提供服务，可同时配置调用 socket 与 Tunnel 参数。更新节点时将 `compute_direct_url` 设为空字符串可撤下直连入口。
+以上命令用于独立计算节点。由同机 Edge Agent 管理时，省略 `--server-url`，使用该 Edge 的节点专属令牌，并在 Edge 上指定同一个控制 socket。Compute 上报自检结果并准备版本后，调用方 Edge 收到短期调用授权。控制 socket 仅留在本机。更新节点时将 `compute_direct_url` 设为空字符串并停止 `--direct-listen` 可撤下直连入口。
 
 ### 将内网计算节点接入公网 Edge
 
-1. 在 Relay 主机上为已有 Gateway 配置 HTTPS 反向代理。Relay 可用 `--gateway-bind-ip 127.0.0.1` 监听本机，HTTPS 前置按原路径转发，关闭请求重试。通过 `POST /api/v1/d/tunnel-relays` 或 `/api/v1/d/tunnel-relays/{id}/update` 设置 `compute_gateway_url`，例如 `https://relay.example.com:443`。该字段是对外通告地址，本机 Gateway 端口仍由 Relay 的 `--gateway-port` 指定。
-2. 在 `POST /api/v1/d/tunnels` 创建隧道时传入 `name` 和 `compute_node_id`。每个内网节点可绑定一条隧道。记录响应中的 `tunnel.id`、`compute_call_key` 和 `bootstrap_token`。
-3. 在内网节点上运行 `openflare-compute`，配置其控制与调用 Unix socket，并传入 `--tunnel-id` 与 `--tunnel-call-key`。使用上一节的 `--server-url` 和计算节点令牌启用部署同步。用隧道令牌启动 `openflared --token-file … --compute-invoke-socket …`，指向调用 socket。
-4. 准备并激活分配到该内网节点的部署，再将公网 Edge 的站点绑定到计算项目。控制面收到 Connector 配置确认、Relay 的 Noise 会话验证和执行器就绪租约后，下发固定版本的调用路径。
+当存在在线公网 Edge 无法通过同机 Unix Socket 或直连 HTTP(S) 访问该 Compute 实例时（例如未开放直连端口、位于 NAT 后方，或 Edge 实测直连失败），Compute 会自动启用中继内网穿透路径，无需绑定常规 Tunnel 或部署 `openflared`：
 
-普通站点代理和 TCP/UDP 服务使用常规隧道。计算隧道只签发 Noise Attachment。Edge 验证 Relay 的 HTTPS 证书，建连失败时可尝试同版本另一副本的获准路径。已确认的探测失败会降低路径优先级。提交请求后，超时或断链直接返回给调用方。已获准路径最多保留到执行租约或 Attachment 租约到期，单次授权最长 25 秒。
+1. 在 Relay 主机上为已有 Gateway 配置反代或监听地址。Relay 可用 `--gateway-bind-ip 127.0.0.1` 监听本机，通过 `POST /api/v1/d/tunnel-relays` 或 `/api/v1/d/tunnel-relays/{id}/update` 设置 `compute_gateway_url`（如 `https://relay.example.com:443` 或内网 HTTP 地址）。该字段是对外通告地址，本机 Gateway 端口仍由 Relay 的 `--gateway-port` 指定。
+2. 启动内网节点上的 `openflare-compute`，配置 `--control-socket`、`--server-url` 和 `--token-file`（同机需要 Unix socket 时可加 `--socket`）。
+3. 主控在心跳中通知 Compute 当前需要中继兜底，并下发具备 `compute-ingress-v1` 能力的候选 Relay 列表。Compute 并发探测各 Relay 的 Noise 传输端口与 Gateway 健康端点后，调用 `POST /api/v1/agent/compute/relays/negotiate` 协商租约，并直接建立到 Relay 的 Rathole Noise 会话。
+4. 准备并激活分配到该内网节点的部署，将站点绑定到计算项目。控制面收到 Relay 对该 Noise 会话的存活确认及执行器就绪租约后，向 Edge 下发排序后的可用路径。当后续存在同机 Unix Socket 或直连恢复覆盖全部在线 Edge 时，Compute 会自动停止多余的中继会话。
+
+普通站点代理和 TCP/UDP 服务继续使用常规 `openflared` 隧道。Compute 的每条路径均签发最长 25 秒的独立 Ed25519 调用授权与探测授权，Edge 按健康观测与优先级自动选择路径。
 
 ### 将站点绑定到计算项目
 
@@ -194,6 +201,6 @@ openflare-compute \
 }
 ```
 
-将该域名的流量送往公网 Edge。Edge 根据现役部署的就绪状态，通过本机 socket、认证 HTTPS 或 Tunnel 调用执行器。待发布版本完成准备后，使用前面的激活接口切换。部署不可用时入口返回 `503`。请求体和响应体使用流式转发，各限 `1 MiB`。站点可配置更小的请求上限。声明长度超过上限时返回 `413`，传输中发现超限时中断该流。
+将该域名的流量送往公网 Edge。Edge 根据现役部署的就绪状态，按本机 Unix Socket、直连 HTTP(S)、中继内网穿透顺序调用执行器。待发布版本完成准备后，使用前面的激活接口切换。部署不可用时入口返回 `503`。请求体和响应体使用流式转发，各限 `1 MiB`。站点可配置更小的请求上限。声明长度超过上限时返回 `413`，传输中发现超限时中断该流。
 
 可为计算站点启用现有的 HTTP 缓存策略。应用返回 `Cache-Control: public, s-maxage=60` 等明确的公开缓存指令后，无身份凭据的匹配请求可命中新鲜响应。OFC 后端和公开响应组共享沿用站点授权。发布或回滚会切换缓存代次。

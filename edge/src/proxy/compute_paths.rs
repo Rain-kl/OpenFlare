@@ -1,4 +1,5 @@
 use super::{ProxyService, RequestLogContext};
+use crate::control::compute_probe::{classify_http_reply, PathObservationReport};
 use crate::control::compute_routing::{RemotePath, RemoteRoute};
 use http::{Method, StatusCode};
 use lru::LruCache;
@@ -6,10 +7,12 @@ use pingora::{proxy::Session, Error};
 use rand::Rng;
 use std::{
     collections::VecDeque,
+    fmt,
     net::SocketAddr,
     num::NonZeroUsize,
+    path::PathBuf,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const MAX_PATHS: usize = 1024;
@@ -18,7 +21,22 @@ const SAMPLE_TTL: Duration = Duration::from_secs(120);
 const FAILURE_COOLDOWN: Duration = Duration::from_secs(10);
 const CONNECT_BUDGET: Duration = Duration::from_secs(2);
 
-type PathKey = (u64, u64, u64, u64, Arc<str>);
+type PathKey = (u64, u64, u8, u64, Arc<str>, Arc<str>);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) enum ComputeTargetAddr {
+    Socket(SocketAddr),
+    Unix(PathBuf),
+}
+
+impl fmt::Display for ComputeTargetAddr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Socket(addr) => write!(f, "{addr}"),
+            Self::Unix(path) => write!(f, "unix:{}", path.display()),
+        }
+    }
+}
 
 #[derive(Clone)]
 pub(crate) struct PathQuality(Arc<Mutex<LruCache<PathKey, Health>>>);
@@ -35,8 +53,8 @@ impl Default for PathQuality {
 struct Health {
     failed_at: Option<Instant>,
     probe_failed_at: Option<Instant>,
-    failed_addresses: VecDeque<(SocketAddr, Instant)>,
-    last_success: Option<(SocketAddr, Instant)>,
+    failed_addresses: VecDeque<(ComputeTargetAddr, Instant)>,
+    last_success: Option<(ComputeTargetAddr, Instant)>,
     latency: Option<Latency>,
     probe: Option<Latency>,
     last_probe: Option<Instant>,
@@ -74,32 +92,40 @@ fn in_cooldown(at: Option<Instant>, now: Instant) -> bool {
     at.is_some_and(|at| now.duration_since(at) < FAILURE_COOLDOWN)
 }
 
-fn path_key(route: &RemoteRoute, relay: &RemotePath) -> PathKey {
+fn path_key(route: &RemoteRoute, path: &RemotePath) -> PathKey {
     (
         route.deployment_id,
-        relay.node_id,
-        relay.tunnel_id,
-        relay.relay_id,
-        relay.url.clone(),
+        path.node_id,
+        path.effective_priority(),
+        path.relay_id,
+        path.socket_path.clone(),
+        path.url.clone(),
     )
 }
 
 impl PathQuality {
     pub(super) fn start(&self, route: Arc<RemoteRoute>, explore: bool) -> RemoteRequest {
         let now = Instant::now();
-        let mut ready = Vec::with_capacity(route.paths.len());
-        let mut cooling = Vec::new();
-        let mut busy = Vec::new();
+        struct ReadyCandidate {
+            index: usize,
+            priority: u8,
+            call: Option<Duration>,
+            probe: Option<Duration>,
+        }
+        let mut ready: Vec<ReadyCandidate> = Vec::with_capacity(route.paths.len());
+        let mut cooling: Vec<(u8, usize)> = Vec::new();
+        let mut busy: Vec<(u8, usize)> = Vec::new();
         let mut samples = self.0.try_lock().ok();
-        for (index, relay) in route
+        for (index, path) in route
             .paths
             .iter()
             .enumerate()
-            .filter(|(_, relay)| relay.valid())
+            .filter(|(_, path)| path.valid())
         {
+            let priority = path.effective_priority();
             let health = samples
                 .as_mut()
-                .map(|samples| samples.get_or_insert_mut(path_key(&route, relay), Health::default));
+                .map(|samples| samples.get_or_insert_mut(path_key(&route, path), Health::default));
             let health = health.map(|health| {
                 health.last_demand = Some(now);
                 &*health
@@ -110,11 +136,11 @@ impl PathQuality {
                         .probe_failed_at
                         .is_some_and(|at| now.duration_since(at) < SAMPLE_TTL)
             }) {
-                cooling.push(index);
+                cooling.push((priority, index));
                 continue;
             }
-            if relay.busy() {
-                busy.push(index);
+            if path.busy() {
+                busy.push((priority, index));
                 continue;
             }
             let measured = |latency: Option<&Latency>| {
@@ -122,42 +148,47 @@ impl PathQuality {
                     .filter(|latency| latency.count >= 3 && latency.current(now))
                     .map(|latency| latency.average)
             };
-            ready.push((
+            ready.push(ReadyCandidate {
                 index,
-                health.and_then(|health| measured(health.latency.as_ref())),
-                health.and_then(|health| measured(health.probe.as_ref())),
-            ));
+                priority,
+                call: health.and_then(|health| measured(health.latency.as_ref())),
+                probe: health.and_then(|health| measured(health.probe.as_ref())),
+            });
         }
         drop(samples);
 
-        let preferred = if ready
-            .iter()
-            .filter(|(_, latency, _)| latency.is_some())
-            .count()
-            >= 2
-            && ready
-                .first()
-                .is_some_and(|(_, latency, _)| latency.is_some())
-        {
-            preferred_path(ready.iter().map(|(_, call, _)| *call))
-        } else {
-            preferred_path(ready.iter().map(|(_, _, probe)| *probe))
-        };
-        let mut candidates: VecDeque<_> = ready.into_iter().map(|(index, _, _)| index).collect();
-        if let Some(offset) = preferred {
-            if let Some(index) = candidates.remove(offset) {
-                candidates.push_front(index);
+        ready.sort_by_key(|candidate| (candidate.priority, candidate.index));
+        busy.sort_by_key(|item| item.0);
+        cooling.sort_by_key(|item| item.0);
+
+        if let Some(best_priority) = ready.first().map(|item| item.priority) {
+            let tier_len = ready
+                .iter()
+                .take_while(|item| item.priority == best_priority)
+                .count();
+            if tier_len > 1 {
+                let tier = &ready[..tier_len];
+                let preferred = if tier.iter().filter(|item| item.call.is_some()).count() >= 2
+                    && tier.first().is_some_and(|item| item.call.is_some())
+                {
+                    preferred_path(tier.iter().map(|item| item.call))
+                } else {
+                    preferred_path(tier.iter().map(|item| item.probe))
+                };
+                if let Some(offset) = preferred {
+                    ready[..=offset].rotate_right(1);
+                }
+                if explore && rand::random::<u8>() < 16 {
+                    let offset = rand::thread_rng().gen_range(1..tier_len);
+                    ready[..=offset].rotate_right(1);
+                }
             }
         }
-        if explore && candidates.len() > 1 && rand::random::<u8>() < 16 {
-            let offset = rand::thread_rng().gen_range(1..candidates.len());
-            if let Some(index) = candidates.remove(offset) {
-                candidates.push_front(index);
-            }
-        }
+
+        let mut candidates: VecDeque<_> = ready.into_iter().map(|item| item.index).collect();
         let has_available_path = !candidates.is_empty();
-        candidates.extend(busy);
-        candidates.extend(cooling);
+        candidates.extend(busy.into_iter().map(|(_, index)| index));
+        candidates.extend(cooling.into_iter().map(|(_, index)| index));
         RemoteRequest {
             route,
             candidates,
@@ -223,7 +254,7 @@ impl PathQuality {
         &self,
         route: &RemoteRoute,
         relay: &RemotePath,
-        addresses: &mut VecDeque<SocketAddr>,
+        addresses: &mut VecDeque<ComputeTargetAddr>,
     ) {
         let Ok(samples) = self.0.try_lock() else {
             return;
@@ -235,8 +266,8 @@ impl PathQuality {
                     .failed_addresses
                     .iter()
                     .any(|(failed, at)| failed == address && in_cooldown(Some(*at), now));
-                let succeeded = health.last_success.is_some_and(|(known, at)| {
-                    known == *address && now.duration_since(at) < SAMPLE_TTL
+                let succeeded = health.last_success.as_ref().is_some_and(|(known, at)| {
+                    known == address && now.duration_since(*at) < SAMPLE_TTL
                 });
                 (failed, !succeeded)
             });
@@ -247,7 +278,7 @@ impl PathQuality {
         &self,
         route: &RemoteRoute,
         relay: &RemotePath,
-        address: Option<SocketAddr>,
+        address: Option<ComputeTargetAddr>,
         path_exhausted: bool,
     ) {
         let Ok(mut samples) = self.0.try_lock() else {
@@ -263,7 +294,7 @@ impl PathQuality {
         if let Some(address) = address {
             health
                 .failed_addresses
-                .retain(|(known, _)| *known != address);
+                .retain(|(known, _)| known != &address);
             if health.failed_addresses.len() == MAX_FAILED_ADDRESSES {
                 health.failed_addresses.pop_front();
             }
@@ -275,7 +306,7 @@ impl PathQuality {
         &self,
         route: &RemoteRoute,
         relay: &RemotePath,
-        address: SocketAddr,
+        address: ComputeTargetAddr,
         latency: Option<Duration>,
     ) {
         let Ok(mut samples) = self.0.try_lock() else {
@@ -285,10 +316,10 @@ impl PathQuality {
         let now = Instant::now();
         health.failed_at = None;
         health.probe_failed_at = None;
-        health.last_success = Some((address, now));
+        health.last_success = Some((address.clone(), now));
         health
             .failed_addresses
-            .retain(|(known, _)| *known != address);
+            .retain(|(known, _)| known != &address);
         if let Some(observed) = latency {
             health.latency = Some(Latency::update(health.latency.as_ref(), observed, now));
         }
@@ -314,95 +345,103 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn active_probes_select_a_faster_path_without_mixing_call_latency() {
+    fn active_probes_select_faster_same_tier_and_strictly_prefer_higher_priority_tiers() {
         let expiry = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs()
             + 60;
-        let relay = |tunnel, id| {
-            json!({"tunnel_id": tunnel, "relay_id": id, "url": format!("https://relay-{id}.example"),
-            "relay_secret": "fixture", "grant": "call", "probe_grant": "probe", "expires_at": expiry})
+        let relay = |id| {
+            json!({
+                "kind": "relay",
+                "priority": 3,
+                "relay_id": id,
+                "url": format!("https://relay-{id}.example"),
+                "relay_secret": "fixture",
+                "grant": "call",
+                "probe_grant": "probe",
+                "expires_at": expiry
+            })
         };
+        let direct = |node| {
+            json!({
+                "kind": "direct",
+                "priority": 2,
+                "relay_id": 0,
+                "url": format!("http://direct-{node}.example:8443"),
+                "grant": "call",
+                "probe_grant": "probe",
+                "expires_at": expiry
+            })
+        };
+        let local_unix = json!({
+            "kind": "local_unix",
+            "priority": 1,
+            "relay_id": 0,
+            "socket_path": "/run/openflare/compute-invoke.sock",
+            "grant": "call",
+            "probe_grant": "probe",
+            "expires_at": expiry
+        });
+
         let routes = crate::control::compute_routing::RemoteRoutes::default();
-        let release = serde_json::from_value(
+        let release: crate::control::compute_routing::ActiveRelease = serde_json::from_value(
             json!({"project_id": 1, "deployment_id": 2, "release_sequence": 1}),
         )
         .unwrap();
-        let path = serde_json::from_value(
+        let route_json: RemoteRoute = serde_json::from_value(
             json!({"project_id": 1, "deployment_id": 2, "release_sequence": 1,
             "replicas": [
-                {"node_id": 3, "paths": [relay(3, 1), relay(3, 2)]},
-                {"node_id": 4, "paths": [relay(4, 1)]}
+                {"node_id": 3, "paths": [relay(1), relay(2)]},
+                {"node_id": 4, "paths": [direct(4), relay(1)]}
             ]}),
         )
         .unwrap();
-        routes.replace(vec![release], Some(vec![path]));
+        routes.replace(vec![release.clone()], Some(vec![route_json]));
         let route = routes.get(1).unwrap().remote.unwrap();
-        assert_eq!(
-            route
-                .paths
-                .iter()
-                .map(|path| (path.node_id, path.relay_id))
-                .collect::<Vec<_>>(),
-            vec![(3, 1), (4, 1), (3, 2)]
-        );
         let quality = PathQuality::default();
-        let interval = Duration::from_secs(15);
-        assert!(!quality.reserve_probe(&route, &route.paths[0], interval));
-        assert_eq!(
-            quality.start(route.clone(), false).candidates.front(),
-            Some(&0)
-        );
-        assert!(quality.reserve_probe(&route, &route.paths[0], interval));
-        assert!(!quality.reserve_probe(&route, &route.paths[0], interval));
+        // Priority 2 direct (node 4) must win over Priority 3 relay even if relay probe is faster.
+        assert_eq!(route.paths[1].path_kind(), "direct");
         for _ in 0..3 {
-            quality.observed_probe(&route, &route.paths[0], Some(Duration::from_millis(90)));
-            quality.observed_probe(&route, &route.paths[1], Some(Duration::from_millis(15)));
+            quality.observed_probe(&route, &route.paths[0], Some(Duration::from_millis(5)));
+            quality.observed_probe(&route, &route.paths[1], Some(Duration::from_millis(40)));
         }
         assert_eq!(
             quality.start(route.clone(), false).candidates.front(),
             Some(&1)
         );
-        let local = "127.0.0.1:443".parse().unwrap();
-        for _ in 0..3 {
-            quality.completed(
-                &route,
-                &route.paths[0],
-                local,
-                Some(Duration::from_millis(25)),
-            );
-            quality.completed(
-                &route,
-                &route.paths[1],
-                local,
-                Some(Duration::from_millis(40)),
-            );
-        }
+
+        // Once direct enters cooldown, faster relay within priority 3 wins.
+        quality.failed(&route, &route.paths[1], None, true);
         assert_eq!(
             quality.start(route.clone(), false).candidates.front(),
             Some(&0)
         );
-        let saturated = serde_json::from_value(
-            json!({"project_id": 1, "deployment_id": 2, "release_sequence": 1,
+
+        // When local_unix is also present, priority 1 local_unix strictly wins over both direct and relay.
+        let unix_route: RemoteRoute = serde_json::from_value(
+            json!({"project_id": 1, "deployment_id": 3, "release_sequence": 1,
             "replicas": [
-                {"node_id": 3, "busy_until": expiry, "paths": [relay(3, 1), relay(3, 2)]},
-                {"node_id": 4, "paths": [relay(4, 1)]}
+                {"node_id": 5, "paths": [local_unix, direct(5), relay(1)]}
             ]}),
         )
         .unwrap();
-        let release = serde_json::from_value(
-            json!({"project_id": 1, "deployment_id": 2, "release_sequence": 1}),
+        let release_unix: crate::control::compute_routing::ActiveRelease = serde_json::from_value(
+            json!({"project_id": 1, "deployment_id": 3, "release_sequence": 1}),
         )
         .unwrap();
-        routes.replace(vec![release], Some(vec![saturated]));
-        let busy_route = routes.get(1).unwrap().remote.unwrap();
+        routes.replace(vec![release_unix], Some(vec![unix_route]));
+        let unix_active = routes.get(1).unwrap().remote.unwrap();
+        assert_eq!(unix_active.paths[0].path_kind(), "local_unix");
         assert_eq!(
-            quality.start(busy_route, false).candidates.front(),
+            quality.start(unix_active.clone(), false).candidates.front(),
+            Some(&0)
+        );
+        quality.failed(&unix_active, &unix_active.paths[0], None, true);
+        assert_eq!(
+            quality.start(unix_active, false).candidates.front(),
             Some(&1)
         );
-        quality.observed_probe(&route, &route.paths[0], None);
-        assert_eq!(quality.start(route, false).candidates.front(), Some(&1));
     }
 }
 
@@ -411,8 +450,8 @@ pub(super) struct RemoteRequest {
     pub(super) route: Arc<RemoteRoute>,
     pub(super) candidates: VecDeque<usize>,
     pub(super) has_available_path: bool,
-    pub(super) addresses: VecDeque<SocketAddr>,
-    pub(super) deferred_addresses: VecDeque<(usize, VecDeque<SocketAddr>)>,
+    pub(super) addresses: VecDeque<ComputeTargetAddr>,
+    pub(super) deferred_addresses: VecDeque<(usize, VecDeque<ComputeTargetAddr>)>,
     pub(super) active_path: Option<usize>,
     pub(super) attempt: Option<Attempt>,
     deadline: Instant,
@@ -458,22 +497,26 @@ impl RemoteRequest {
 
 #[derive(Debug)]
 pub(super) struct Attempt {
-    pub(super) address: SocketAddr,
+    pub(super) address: ComputeTargetAddr,
     pub(super) started: Instant,
     pub(super) connected: Option<Duration>,
     pub(super) reused: bool,
     pub(super) first_response: Option<(Duration, StatusCode)>,
+    pub(super) probe_reply: Option<String>,
+    pub(super) relay_error: Option<String>,
     pub(super) transport_error: bool,
 }
 
 impl Attempt {
-    pub(super) fn new(address: SocketAddr) -> Self {
+    pub(super) fn new(address: ComputeTargetAddr) -> Self {
         Self {
             address,
             started: Instant::now(),
             connected: None,
             reused: false,
             first_response: None,
+            probe_reply: None,
+            relay_error: None,
             transport_error: false,
         }
     }
@@ -483,7 +526,31 @@ pub(super) fn latency_sample(method: &Method) -> bool {
     matches!(*method, Method::GET | Method::HEAD)
 }
 
+fn unix_now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
+}
+
 impl ProxyService {
+    pub(super) fn record_compute_connect_failure(&self, path: &RemotePath, detail: String) {
+        if path.node_id == 0 {
+            return;
+        }
+        self.compute_observations.record(PathObservationReport {
+            compute_node_id: path.node_id,
+            path_kind: path.path_kind().to_owned(),
+            relay_id: path.relay_id,
+            source: "call".to_owned(),
+            outcome: "unreachable".to_owned(),
+            diagnostic_code: "connection_failed".to_owned(),
+            rtt_ms: 0.0,
+            http_code: 0,
+            detail,
+            observed_at_unix: unix_now_secs(),
+        });
+    }
+
     pub(super) fn observe_compute_call(
         &self,
         session: &Session,
@@ -493,28 +560,85 @@ impl ProxyService {
         let Some(remote) = &ctx.remote_compute else {
             return;
         };
-        let Some((relay, attempt)) = remote.path().zip(remote.attempt.as_ref()) else {
+        let Some((path, attempt)) = remote.path().zip(remote.attempt.as_ref()) else {
             return;
         };
         let total = attempt.started.elapsed();
         if let Some((first, status)) = attempt.first_response {
+            let status_u16 = status.as_u16();
             if error.is_none() && (status.is_success() || status.is_redirection()) {
                 let sample = (latency_sample(&session.req_header().method)
                     && session.upstream_body_bytes_sent() == Some(0)
                     && total < SAMPLE_TTL)
                     .then_some(first);
                 self.compute_paths
-                    .completed(&remote.route, relay, attempt.address, sample);
+                    .completed(&remote.route, path, attempt.address.clone(), sample);
+                if path.node_id != 0 {
+                    self.compute_observations.record(PathObservationReport {
+                        compute_node_id: path.node_id,
+                        path_kind: path.path_kind().to_owned(),
+                        relay_id: path.relay_id,
+                        source: "call".to_owned(),
+                        outcome: "connected".to_owned(),
+                        diagnostic_code: String::new(),
+                        rtt_ms: first.as_secs_f64() * 1000.0,
+                        http_code: status_u16,
+                        detail: String::new(),
+                        observed_at_unix: unix_now_secs(),
+                    });
+                }
+            } else if status == StatusCode::BAD_GATEWAY
+                || status == StatusCode::GATEWAY_TIMEOUT
+                || (status == StatusCode::SERVICE_UNAVAILABLE
+                    && (attempt.relay_error.is_some()
+                        || attempt.probe_reply.as_deref() == Some("not-ready")))
+            {
+                let (outcome, diag, detail) = classify_http_reply(
+                    status_u16,
+                    attempt.probe_reply.as_deref(),
+                    attempt.relay_error.as_deref(),
+                );
+                self.compute_paths
+                    .failed(&remote.route, path, Some(attempt.address.clone()), true);
+                if path.node_id != 0 {
+                    self.compute_observations.record(PathObservationReport {
+                        compute_node_id: path.node_id,
+                        path_kind: path.path_kind().to_owned(),
+                        relay_id: path.relay_id,
+                        source: "call".to_owned(),
+                        outcome: outcome.to_owned(),
+                        diagnostic_code: diag.to_owned(),
+                        rtt_ms: 0.0,
+                        http_code: status_u16,
+                        detail,
+                        observed_at_unix: unix_now_secs(),
+                    });
+                }
             }
         } else if attempt.transport_error {
             // This only affects future calls. Pingora must never replay this invocation.
             self.compute_paths
-                .failed(&remote.route, relay, Some(attempt.address), true);
+                .failed(&remote.route, path, Some(attempt.address.clone()), true);
+            if path.node_id != 0 {
+                self.compute_observations.record(PathObservationReport {
+                    compute_node_id: path.node_id,
+                    path_kind: path.path_kind().to_owned(),
+                    relay_id: path.relay_id,
+                    source: "call".to_owned(),
+                    outcome: "unreachable".to_owned(),
+                    diagnostic_code: "connection_failed".to_owned(),
+                    rtt_ms: 0.0,
+                    http_code: 0,
+                    detail: error.map_or_else(String::new, ToString::to_string),
+                    observed_at_unix: unix_now_secs(),
+                });
+            }
         }
         tracing::debug!(
             deployment = remote.route.deployment_id,
-            node = relay.node_id,
-            relay = relay.relay_id,
+            node = path.node_id,
+            path_kind = path.path_kind(),
+            relay = path.relay_id,
             address = %attempt.address,
             connect_ms = ?attempt.connected.map(|elapsed| elapsed.as_millis()),
             reused = attempt.reused,

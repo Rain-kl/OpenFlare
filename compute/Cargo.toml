@@ -15,6 +15,8 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["server", "http1"] }
 openflare-compute-call = { path = "../shared/compute-call", features = ["control", "stream"] }
 openflare-probe = { path = "../shared/probe" }
+openflare-rathole-client = { path = "../shared/rathole-client" }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
 rustix = { version = "1.1", features = ["fs", "time"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
@@ -22,7 +24,7 @@ serde_json = "1"
 sha2 = "0.10"
 sysinfo = "0.37"
 tempfile = "3"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 tracing = "0.1"

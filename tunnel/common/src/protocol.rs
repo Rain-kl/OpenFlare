@@ -201,6 +201,8 @@ pub struct RelayServiceSpec {
     #[serde(default)]
     pub tunnel_public_id: String,
     #[serde(default)]
+    pub compute_node_id: u64,
+    #[serde(default)]
     pub connector_id: String,
     #[serde(default)]
     pub token: String,
@@ -424,8 +426,6 @@ pub struct TunnelConnectorConfigResponse {
     pub config_revision: i64,
     #[serde(default = "default_true")]
     pub enabled: bool,
-    #[serde(default)]
-    pub compute_call_key: Option<String>,
     #[serde(default)]
     pub pool_id: u64,
     #[serde(default = "default_ha_relay_count")]

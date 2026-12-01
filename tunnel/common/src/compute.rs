@@ -12,8 +12,9 @@ pub use openflare_compute_call::stream::BodyError;
 use openflare_compute_call::stream::{declared_body_too_large, Stream};
 
 pub use openflare_compute_call::{
-    has_call_headers, is_probe, Verifier, CAPABILITY, DEPLOYMENT_HEADER, GRANT_HEADER, PROBE_PATH,
-    PROBE_REPLY_HEADER, SERVICE_TYPE,
+    has_call_headers, is_probe, Verifier, CAPABILITY, DEPLOYMENT_HEADER, GRANT_HEADER,
+    NODE_HEADER, PROBE_NOT_READY, PROBE_PATH, PROBE_READY, PROBE_REPLY_HEADER, RELAY_ERROR_HEADER,
+    RELAY_ERR_UPSTREAM_CONNECT, SERVICE_TYPE,
 };
 
 pub const MAX_CALLS: usize = 8;
@@ -49,6 +50,17 @@ pub fn prepare_request(request: Request<Incoming>) -> Result<Request<Incoming>, 
         .map_err(|_| StatusCode::BAD_REQUEST)?;
     parts.version = http::Version::HTTP_11;
     parts.headers = end_to_end_headers(&parts.headers);
+    if let Some(host) = parts.headers.remove("x-forwarded-host") {
+        let valid_host = host
+            .to_str()
+            .ok()
+            .and_then(|value| value.parse::<http::uri::Authority>().ok())
+            .is_some();
+        if !valid_host {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        parts.headers.insert(header::HOST, host);
+    }
     parts.headers.remove(header::EXPECT);
     parts
         .headers
@@ -75,9 +87,9 @@ where
         Ok(Ok(reply)) => reply,
         Ok(Err(error)) => {
             tracing::debug!(%error, "compute forwarding failed");
-            reject(StatusCode::BAD_GATEWAY)
+            reject_with_relay_error(StatusCode::BAD_GATEWAY, RELAY_ERR_UPSTREAM_CONNECT)
         }
-        Err(_) => reject(StatusCode::GATEWAY_TIMEOUT),
+        Err(_) => reject_with_relay_error(StatusCode::GATEWAY_TIMEOUT, RELAY_ERR_UPSTREAM_CONNECT),
     }
 }
 
@@ -107,6 +119,7 @@ where
     for name in [
         DEPLOYMENT_HEADER,
         GRANT_HEADER,
+        NODE_HEADER,
         crate::protocol::HEADER_OPENFLARE_TUNNEL_ID,
         crate::protocol::HEADER_OPENFLARE_RELAY_AUTH,
     ] {
@@ -154,6 +167,15 @@ pub fn reject(status: StatusCode) -> Reply {
     Response::builder()
         .status(status)
         .header(header::CACHE_CONTROL, "no-store")
+        .body(full_body(Bytes::new()))
+        .expect("valid static response")
+}
+
+pub fn reject_with_relay_error(status: StatusCode, relay_error: &str) -> Reply {
+    Response::builder()
+        .status(status)
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(RELAY_ERROR_HEADER, relay_error)
         .body(full_body(Bytes::new()))
         .expect("valid static response")
 }

@@ -1408,6 +1408,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "openflare-rathole-client"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rathole",
+ "serde",
+ "tokio",
+ "toml 0.8.23",
+ "tracing",
+]
+
+[[package]]
 name = "openflare-relay"
 version = "0.1.0"
 dependencies = [
@@ -1476,9 +1488,9 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "openflare-rathole-client",
  "openflare-relay",
  "openflare-tunnel-common",
- "rathole",
  "reqwest",
  "ring",
  "rustls 0.23.46",

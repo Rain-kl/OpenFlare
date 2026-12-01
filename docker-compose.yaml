@@ -4,7 +4,7 @@ services:
       context: .
       dockerfile: docker/Dockerfile
       args:
-        VERSION: canary
+        VERSION: v0.9.9
 #    image: ghcr.io/rain-kl/openflare:latest
     restart: unless-stopped
     env_file: .env
@@ -112,7 +112,7 @@ services:
     environment:
       OPENFLARE_EDGE_SERVER_URL: ${OPENFLARE_EDGE_SERVER_URL:-http://host.docker.internal:3000}
       OPENFLARE_EDGE_TOKEN_TYPE: ${OPENFLARE_EDGE_TOKEN_TYPE:-discovery}
-      OPENFLARE_EDGE_TOKEN: ${OPENFLARE_EDGE_TOKEN:-ce5720ca47a184334bafcf7d5ae31b09}
+      OPENFLARE_EDGE_TOKEN: ${OPENFLARE_EDGE_TOKEN:-}
       RUST_LOG: ${OPENFLARE_EDGE_LOG_LEVEL:-info}
     extra_hosts:
       - "host.docker.internal:host-gateway"

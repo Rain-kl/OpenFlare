@@ -235,6 +235,7 @@ export type {
   NetToolsProbeTargetUpdateInput,
   NetToolsProbeTaskState,
   NetworkTopologySnapshot,
+  TopologyComputeAccess,
   TopologyNode,
   TopologyNodeKind,
   TopologyLink,

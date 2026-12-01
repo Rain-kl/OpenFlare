@@ -232,13 +232,18 @@ func HeartbeatRelay(ctx context.Context, relay *model.TunnelRelay, payload proto
 		return nil, err
 	}
 
-	proofs := collectVerifiedAttachmentProofs(payload.VerifiedAttachments)
+	proofs, computeProofs := collectVerifiedAttachmentProofs(payload.VerifiedAttachments)
 	routingChanged, err := repository.ReconcileRelayVerifiedAttachments(ctx, relay.ID, proofs, now, leaseTTL)
 	if err != nil {
 		logger.ErrorF(ctx, "reconcile relay verified attachments failed: relay_id=%s err=%v", relay.RelayID, err)
 		return nil, err
 	}
-	if routingChanged {
+	computeChanged, err := repository.UpdateRelayHeartbeatComputeStates(ctx, relay.ID, now, computeProofs)
+	if err != nil {
+		logger.ErrorF(ctx, "reconcile compute relay attachments failed: relay_id=%s err=%v", relay.RelayID, err)
+		return nil, err
+	}
+	if routingChanged || computeChanged {
 		websocket.NotifyAgentConfigChanged(ctx)
 	}
 
@@ -250,7 +255,7 @@ func HeartbeatRelay(ctx context.Context, relay *model.TunnelRelay, payload proto
 		Draining:          relay.Draining,
 		Quarantined:       relay.IsQuarantined(),
 		QuarantineReason:  relay.QuarantineReason,
-		ForceSync:         routingChanged,
+		ForceSync:         routingChanged || computeChanged,
 		UpdateSettings:    buildTunnelUpdateSettings(ctx, relay.AutoUpdateEnabled, relay.UpdateRequested, relay.UpdateChannel, relay.UpdateTag),
 	}, nil
 }
@@ -332,20 +337,32 @@ func resolveAutoPublicAddr(ctx context.Context, relay *model.TunnelRelay, payloa
 	changes["geo_longitude"] = relay.GeoLongitude
 }
 
-func collectVerifiedAttachmentProofs(items []protocol.RelayVerifiedAttachment) []repository.VerifiedAttachmentProof {
+func collectVerifiedAttachmentProofs(items []protocol.RelayVerifiedAttachment) ([]repository.VerifiedAttachmentProof, map[string]struct{ RTTMs, ActiveStreams int64 }) {
 	proofs := make([]repository.VerifiedAttachmentProof, 0, len(items))
+	computeProofs := make(map[string]struct{ RTTMs, ActiveStreams int64 })
 	for _, item := range items {
-		if strings.TrimSpace(item.ConnectorID) == "" {
+		serviceName := strings.TrimSpace(item.ServiceName)
+		connectorID := strings.TrimSpace(item.ConnectorID)
+		if strings.HasPrefix(serviceName, model.ComputeRelayServicePrefix) || strings.HasPrefix(connectorID, "compute:") {
+			if serviceName != "" {
+				computeProofs[serviceName] = struct{ RTTMs, ActiveStreams int64 }{
+					RTTMs:         int64(item.RTTMs),
+					ActiveStreams: int64(item.ActiveStreams),
+				}
+			}
+			continue
+		}
+		if connectorID == "" {
 			continue
 		}
 		proofs = append(proofs, repository.VerifiedAttachmentProof{
-			ConnectorID:   strings.TrimSpace(item.ConnectorID),
-			ServiceName:   strings.TrimSpace(item.ServiceName),
+			ConnectorID:   connectorID,
+			ServiceName:   serviceName,
 			RTTMs:         item.RTTMs,
 			ActiveStreams: item.ActiveStreams,
 		})
 	}
-	return proofs
+	return proofs, computeProofs
 }
 
 // GetRelayRuntimeConfig compiles the authoritative Rathole server + HTTP gateway spec for a relay PoP.
@@ -387,21 +404,11 @@ func GetRelayRuntimeConfig(ctx context.Context, relay *model.TunnelRelay, comput
 			Transport:      att.Transport,
 			State:          att.State,
 		}
-		if tun.ComputeNodeID != nil {
-			if !computeSupported || !computeRelayEligible(ctx, relay, &tun) || att.Transport != model.TunnelTransportNoise || !computeAttachmentCurrent(&tun, &att) {
-				continue
-			}
-			spec.ServiceType = protocol.ComputeIngressService
-			spec.ComputeCallKey, err = computePublicKey(&tun)
-			if err != nil {
-				return nil, err
-			}
-		} else {
-			attachedTunnels[tun.ID] = struct{}{}
-		}
+		attachedTunnels[tun.ID] = struct{}{}
 		services = append(services, spec)
 	}
 
+	services = append(services, collectRelayComputeServices(ctx, relay, computeSupported, now)...)
 	// Include enabled L4 TCP/UDP services assigned explicitly to this relay, or floating (relay_id == 0)
 	// for tunnels currently attached to this relay.
 	services = append(services, collectRelayL4Services(ctx, relay.ID, tunnels, attachedTunnels)...)
@@ -428,6 +435,37 @@ func GetRelayRuntimeConfig(ctx context.Context, relay *model.TunnelRelay, comput
 	}, nil
 }
 
+func collectRelayComputeServices(ctx context.Context, relay *model.TunnelRelay, computeSupported bool, now time.Time) []protocol.RelayServiceSpec {
+	if !computeSupported || relay == nil || relay.Draining || relay.ComputeGatewayURL == "" {
+		return nil
+	}
+	if _, err := parseComputeGatewayURL(relay.ComputeGatewayURL); err != nil {
+		return nil
+	}
+	attachments, err := repository.ListActiveComputeRelayAttachmentsForRelay(ctx, relay.ID, now)
+	if err != nil {
+		logger.ErrorF(ctx, "list compute relay attachments failed: relay_id=%s err=%v", relay.RelayID, err)
+		return nil
+	}
+	out := make([]protocol.RelayServiceSpec, 0, len(attachments))
+	for _, att := range attachments {
+		if att.SessionToken == "" || att.NodeToken == "" {
+			continue
+		}
+		out = append(out, protocol.RelayServiceSpec{
+			ServiceName:    att.ServiceName,
+			ServiceType:    protocol.ComputeIngressService,
+			ComputeNodeID:  att.ComputeNodeID,
+			ConnectorID:    fmt.Sprintf("compute:%d", att.ComputeNodeID),
+			Token:          att.SessionToken,
+			Transport:      model.TunnelTransportNoise,
+			State:          model.TunnelAttachmentStateActive,
+			ComputeCallKey: protocol.DirectComputePublicKey(att.NodeToken),
+		})
+	}
+	return out
+}
+
 func collectRelayL4Services(ctx context.Context, relayID uint, tunnels map[uint]model.Tunnel, attachedTunnels map[uint]struct{}) []protocol.RelayServiceSpec {
 	allL4, err := repository.ListTunnelServices(ctx, 0, 0)
 	if err != nil {
@@ -439,7 +477,7 @@ func collectRelayL4Services(ctx context.Context, relayID uint, tunnels map[uint]
 			continue
 		}
 		tun, ok := tunnels[svc.TunnelID]
-		if !ok || !tun.Enabled || tun.IsQuarantined() || tun.ComputeNodeID != nil {
+		if !ok || !tun.Enabled || tun.IsQuarantined() {
 			continue
 		}
 		if !relayServesTunnelL4(svc.RelayID, relayID, svc.TunnelID, attachedTunnels) {

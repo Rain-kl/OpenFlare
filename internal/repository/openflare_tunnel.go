@@ -10,13 +10,9 @@ import (
 
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
-
-// ErrComputeTunnelNodeBound indicates that a private node already has a dedicated tunnel.
-var ErrComputeTunnelNodeBound = errors.New("compute node already has a tunnel")
 
 // ListTunnelRelayPools returns all relay pools ordered by default first then id asc.
 func ListTunnelRelayPools(ctx context.Context) ([]model.TunnelRelayPool, error) {
@@ -208,7 +204,7 @@ func CreateOrGetDiscoveryTunnelRelay(ctx context.Context, relay *model.TunnelRel
 		return nil, errors.New(errDatabaseNotInitialized)
 	}
 	if err := conn.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "relay_id"}},
+		Columns:   []clause.Column{{Name: colRelayID}},
 		DoNothing: true,
 	}).Create(relay).Error; err != nil {
 		return nil, err
@@ -333,17 +329,7 @@ func CreateTunnel(ctx context.Context, tunnel *model.Tunnel) error {
 	if conn == nil {
 		return errors.New(errDatabaseNotInitialized)
 	}
-	if tunnel.ComputeNodeID == nil {
-		return conn.Create(tunnel).Error
-	}
-	result := conn.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "compute_node_id"}},
-		DoNothing: true,
-	}).Create(tunnel)
-	if result.Error == nil && result.RowsAffected == 0 {
-		return ErrComputeTunnelNodeBound
-	}
-	return result.Error
+	return conn.Create(tunnel).Error
 }
 
 // UpdateTunnelFields updates selected fields of a tunnel.
@@ -555,23 +541,6 @@ func ListActiveVerifiedAttachments(ctx context.Context, now time.Time) ([]model.
 	return attachments, nil
 }
 
-// ListVerifiedComputeAttachments requires a current Connector acknowledgment and a Relay liveness proof.
-func ListVerifiedComputeAttachments(ctx context.Context, now, minSeenAt time.Time) ([]model.TunnelAttachment, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
-	}
-	var attachments []model.TunnelAttachment
-	err := conn.Table("of_tunnel_attachments AS a").Select("a.*").
-		Joins("JOIN of_tunnels AS t ON t.id = a.tunnel_id AND t.compute_node_id IS NOT NULL").
-		Joins("JOIN of_tunnel_connectors AS c ON c.connector_id = a.connector_id AND c.tunnel_id = t.id AND c.applied_revision = t.config_revision").
-		Where("a.state = ? AND a.transport = ? AND a.lease_expires_at > ? AND a.relay_verified_at >= ?", model.TunnelAttachmentStateActive, model.TunnelTransportNoise, now, minSeenAt).
-		Where("c.status = ? AND c.revoked_at IS NULL AND c.last_seen_at >= ?", model.TunnelNodeStatusOnline, minSeenAt).
-		Where("c.capabilities_json LIKE ?", `%"`+protocol.ComputeIngressCapability+`"%`).
-		Order("a.tunnel_id, a.rtt_ms, a.relay_id").Scan(&attachments).Error
-	return attachments, err
-}
-
 // ListRelayAuthorizedAttachments returns non-stale, non-expired attachments for a specific relay.
 func ListRelayAuthorizedAttachments(ctx context.Context, relayID uint, now time.Time) ([]model.TunnelAttachment, error) {
 	conn := db.DB(ctx)
@@ -608,14 +577,14 @@ func ReconcileConnectorAttachments(ctx context.Context, connectorID string, desi
 			item := &desired[i]
 			keepRelayIDs = append(keepRelayIDs, item.RelayID)
 			if err := tx.Clauses(clause.OnConflict{
-				Columns: []clause.Column{{Name: "connector_id"}, {Name: "relay_id"}},
+				Columns: []clause.Column{{Name: "connector_id"}, {Name: colRelayID}},
 				DoUpdates: clause.AssignmentColumns([]string{
 					colTunnelID,
 					"service_name",
 					"session_token",
 					"transport",
 					colState,
-					"rtt_ms",
+					colRelayRTTMs,
 					"relay_verified_at",
 					colLeaseExpiresAt,
 					colUpdatedAt,

@@ -10,9 +10,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Rain-kl/Wavelet/internal/apps/openflare/compute"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netquality"
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
+	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
 )
 
@@ -73,6 +75,7 @@ type ProbeTaskState struct {
 	TaskID         string             `json:"task_id"`
 	Kind           string             `json:"kind"`
 	Target         string             `json:"target"`
+	ExecutorID     uint               `json:"executor_id,omitempty"`
 	CreatedAt      time.Time          `json:"created_at"`
 	ExpiresAt      time.Time          `json:"expires_at"`
 	TotalNodes     int                `json:"total_nodes"`
@@ -299,6 +302,10 @@ func HandleNetProbeResult(ctx context.Context, nodeID string, payload protocol.N
 	storeTaskLocked(snapshot)
 	defaultTaskStore.mu.Unlock()
 
+	if snapshot.Kind == computeConnectivityKind && snapshot.ExecutorID != 0 && len(payload.Compute) > 0 {
+		persistComputeConnectivitySamples(ctx, trimmedNode, snapshot.ExecutorID, payload.Compute)
+	}
+
 	if db.Redis != nil {
 		if encoded, mErr := json.Marshal(snapshot); mErr == nil {
 			key := db.PrefixedKey(taskRedisKeyPrefix + snapshot.TaskID)
@@ -306,6 +313,32 @@ func HandleNetProbeResult(ctx context.Context, nodeID string, payload protocol.N
 				logger.WarnF(ctx, "[NetTools] update task %s in Redis failed: %v", snapshot.TaskID, sErr)
 			}
 		}
+	}
+}
+
+func persistComputeConnectivitySamples(ctx context.Context, edgeNodeID string, computeNodeID uint, samples []protocol.ComputeConnectivitySample) {
+	edge, err := repository.GetOpenFlareNodeByNodeID(ctx, edgeNodeID)
+	if err != nil || edge == nil || edge.ID == 0 || edge.ID == computeNodeID {
+		return
+	}
+	now := time.Now().UTC()
+	reports := make([]protocol.ComputePathObservationReport, 0, len(samples))
+	for _, sample := range samples {
+		reports = append(reports, protocol.ComputePathObservationReport{
+			ComputeNodeID:  computeNodeID,
+			PathKind:       sample.PathKind,
+			RelayID:        sample.RelayID,
+			Source:         "probe",
+			Outcome:        sample.Outcome,
+			DiagnosticCode: sample.DiagnosticCode,
+			RTTMs:          sample.RTTMs,
+			HTTPCode:       sample.HTTPCode,
+			Detail:         sample.Detail,
+			ObservedAtUnix: now.Unix(),
+		})
+	}
+	if err := compute.PersistEdgeComputeObservations(ctx, edge, reports, now); err != nil {
+		logger.ErrorF(ctx, "[NetTools] persist compute connectivity samples: %v", err)
 	}
 }
 

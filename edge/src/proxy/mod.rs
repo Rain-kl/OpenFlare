@@ -148,6 +148,7 @@ pub struct ProxyService {
     compute_ingress: Option<crate::control::compute::Ingress>,
     compute_routes: crate::control::compute_routing::RemoteRoutes,
     compute_paths: compute_paths::PathQuality,
+    compute_observations: crate::control::compute_probe::ObservationRecorder,
 }
 
 #[async_trait]
@@ -246,6 +247,16 @@ impl ProxyHttp for ProxyService {
                 attempt
                     .first_response
                     .get_or_insert_with(|| (attempt.started.elapsed(), response.status));
+                attempt.probe_reply = response
+                    .headers
+                    .get(openflare_compute_call::PROBE_REPLY_HEADER)
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_owned);
+                attempt.relay_error = response
+                    .headers
+                    .get(openflare_compute_call::RELAY_ERROR_HEADER)
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_owned);
             }
         }
         Ok(())

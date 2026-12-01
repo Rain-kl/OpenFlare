@@ -10,17 +10,23 @@ pub const CAPABILITY: &str = "compute-ingress-v1";
 pub const SERVICE_TYPE: &str = "compute_ingress";
 pub const GRANT_HEADER: &str = "x-openflare-compute-grant";
 pub const DEPLOYMENT_HEADER: &str = "x-openflare-compute-deployment";
-pub const TUNNEL_HEADER: &str = "x-openflare-tunnel-id";
 pub const NODE_HEADER: &str = "x-openflare-compute-node";
 pub const MAX_BODY_BYTES: usize = 1 << 20;
 pub const PROBE_PATH: &str = "/.well-known/openflare/compute-probe";
 pub const PROBE_REPLY_HEADER: &str = "x-openflare-compute-probe";
+pub const PROBE_READY: &str = "ready";
+pub const PROBE_NOT_READY: &str = "not-ready";
+pub const RELAY_ERROR_HEADER: &str = "x-openflare-relay-error";
+pub const RELAY_ERR_UPSTREAM_CONNECT: &str = "upstream_connect_failed";
+pub const PATH_KIND_LOCAL_UNIX: &str = "local_unix";
+pub const PATH_KIND_DIRECT: &str = "direct";
+pub const PATH_KIND_RELAY: &str = "relay";
 const MAX_GRANT_LIFETIME: u64 = 120;
 const DIRECT_KEY_CONTEXT: &[u8] = b"openflare:compute-direct:v1";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Audience {
-    Tunnel(u64),
+    Node(u64),
     Direct,
 }
 
@@ -31,24 +37,43 @@ pub struct Verifier {
 }
 
 impl Verifier {
-    pub fn new(tunnel_id: u64, encoded_key: &str) -> Option<Self> {
-        if tunnel_id == 0 || encoded_key.len() != 43 {
+    pub fn for_node(node_id: u64, encoded_key: &str) -> Option<Self> {
+        if node_id == 0 || encoded_key.len() != 43 {
             return None;
         }
         Some(Self {
-            audience: Audience::Tunnel(tunnel_id),
+            audience: Audience::Node(node_id),
             public_key: URL_SAFE_NO_PAD.decode(encoded_key).ok()?.try_into().ok()?,
         })
     }
 
-    pub fn direct(token: &str) -> Option<Self> {
+    fn direct_keypair(token: &str) -> Option<Ed25519KeyPair> {
         let key = hmac::Key::new(hmac::HMAC_SHA256, token.as_bytes());
         let seed = hmac::sign(&key, DIRECT_KEY_CONTEXT);
-        let signer = Ed25519KeyPair::from_seed_unchecked(seed.as_ref()).ok()?;
+        Ed25519KeyPair::from_seed_unchecked(seed.as_ref()).ok()
+    }
+
+    pub fn direct(token: &str) -> Option<Self> {
+        let signer = Self::direct_keypair(token)?;
         Some(Self {
             audience: Audience::Direct,
             public_key: signer.public_key().as_ref().try_into().ok()?,
         })
+    }
+
+    pub fn public_key_b64(token: &str) -> Option<String> {
+        let signer = Self::direct_keypair(token)?;
+        Some(URL_SAFE_NO_PAD.encode(signer.public_key().as_ref()))
+    }
+
+    pub fn sign_self_probe_grant(token: &str, node_id: u64, expires_at: u64) -> Option<String> {
+        if node_id == 0 {
+            return None;
+        }
+        let signer = Self::direct_keypair(token)?;
+        let msg = format!("of-compute-direct-probe-v1:{node_id}:0:{node_id}:{expires_at}");
+        let sig = signer.sign(msg.as_bytes());
+        Some(format!("{msg}.{}", URL_SAFE_NO_PAD.encode(sig.as_ref())))
     }
 
     pub fn authorize(&self, headers: &HeaderMap) -> Option<u64> {
@@ -78,45 +103,25 @@ impl Verifier {
     }
 
     fn authorize_for(&self, headers: &HeaderMap, probe: bool) -> Option<u64> {
-        let (audience, purpose) = match self.audience {
-            Audience::Tunnel(expected) => {
-                let actual = single_header(headers, TUNNEL_HEADER)?
-                    .to_str()
-                    .ok()?
-                    .parse::<u64>()
-                    .ok()?;
-                if actual != expected {
-                    return None;
-                }
-                (
-                    expected,
-                    if probe {
-                        "of-compute-probe-v1"
-                    } else {
-                        "of-compute-v1"
-                    },
-                )
+        let actual_node = single_header(headers, NODE_HEADER)?
+            .to_str()
+            .ok()?
+            .parse::<u64>()
+            .ok()?;
+        if let Audience::Node(expected) = self.audience {
+            if actual_node != expected {
+                return None;
             }
-            Audience::Direct => {
-                let node = single_header(headers, NODE_HEADER)?
-                    .to_str()
-                    .ok()?
-                    .parse()
-                    .ok()?;
-                (
-                    node,
-                    if probe {
-                        "of-compute-direct-probe-v1"
-                    } else {
-                        "of-compute-direct-v1"
-                    },
-                )
-            }
+        }
+        let purpose = if probe {
+            "of-compute-direct-probe-v1"
+        } else {
+            "of-compute-direct-v1"
         };
         let deployment = single_header(headers, DEPLOYMENT_HEADER)?.to_str().ok()?;
         let grant = single_header(headers, GRANT_HEADER)?.to_str().ok()?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
-        self.verify(audience, deployment, grant, now, purpose, probe)
+        self.verify(actual_node, deployment, grant, now, purpose, probe)
     }
 
     fn verify(
@@ -172,10 +177,31 @@ pub fn is_probe<B>(request: &Request<B>) -> bool {
             .uri()
             .path_and_query()
             .is_some_and(|uri| uri.as_str() == PROBE_PATH)
-        && single_header(request.headers(), GRANT_HEADER).is_some_and(|value| {
-            value.as_bytes().starts_with(b"of-compute-probe-v1:")
-                || value.as_bytes().starts_with(b"of-compute-direct-probe-v1:")
-        })
+        && single_header(request.headers(), GRANT_HEADER)
+            .is_some_and(|value| value.as_bytes().starts_with(b"of-compute-direct-probe-v1:"))
+}
+
+/// Computes a deterministic host fingerprint shared by Edge and Compute processes on the same machine.
+pub fn host_fingerprint() -> Option<String> {
+    for path in ["/etc/machine-id", "/var/lib/dbus/machine-id"] {
+        if let Ok(raw) = std::fs::read_to_string(path) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                let digest = ring::digest::digest(&ring::digest::SHA256, trimmed.as_bytes());
+                return Some(encode_lower_hex(digest.as_ref()));
+            }
+        }
+    }
+    None
+}
+
+fn encode_lower_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
 }
 
 fn single_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a HeaderValue> {

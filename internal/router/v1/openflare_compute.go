@@ -28,6 +28,7 @@ func registerComputeAgentRoutes(group *gin.RouterGroup) {
 	routes := group.Group("/compute", agent.ComputeAuth())
 	routes.POST("/heartbeat", agent.ComputeHeartbeatHandler)
 	routes.GET("/assignments", agent.PullComputeAssignmentsHandler)
+	routes.POST("/relays/negotiate", agent.NegotiateComputeRelaysHandler)
 	deployments := routes.Group("/projects/:project_id/deployments/:deployment_id")
 	deployments.GET("/package", agent.DownloadComputePackageHandler)
 	deployments.POST("/claim", agent.ClaimComputePreparationHandler)
