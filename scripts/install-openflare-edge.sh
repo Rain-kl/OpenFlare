@@ -43,6 +43,59 @@ Options:
 EOF
 }
 
+render_service() {
+  local state_dir="$1" exec_start="$2"
+  cat <<SERVICE_EOF
+[Unit]
+Description=OpenFlare Edge
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=openflare
+Group=openflare
+AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_RAW
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictNamespaces=true
+SystemCallFilter=@system-service
+LimitCORE=0
+UMask=0077
+ReadWritePaths=$state_dir
+ExecStart=$exec_start
+WorkingDirectory=$state_dir
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStartSec=90
+TimeoutStartFailureMode=kill
+TimeoutStopSec=300
+
+[Install]
+WantedBy=multi-user.target
+SERVICE_EOF
+}
+
+# Used by the root updater with the settings from the installed unit.
+if [[ "${1:-}" == --render-systemd-unit ]]; then
+  [[ $# == 3 && "$2" == /* && "$2" != / && -n "$3" ]] || die "invalid systemd unit arguments"
+  render_service "$2" "$3"
+  exit
+fi
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --server-url) SERVER_URL="$2"; shift 2 ;;
@@ -205,48 +258,7 @@ if [[ "$CREATE_SERVICE" == true ]]; then
   SERVICE_PATH="/etc/systemd/system/openflare-edge.service"
   log "writing openflare-edge.service"
   exec_args="${RUN_ARGS[*]}"
-  cat > "${SERVICE_PATH}.tmp" <<SERVICE_EOF
-[Unit]
-Description=OpenFlare Edge
-After=network-online.target
-Wants=network-online.target
-StartLimitIntervalSec=60
-StartLimitBurst=5
-
-[Service]
-Type=notify
-NotifyAccess=main
-User=openflare
-Group=openflare
-AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_RAW
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_RAW
-NoNewPrivileges=true
-PrivateTmp=true
-ProtectSystem=strict
-ProtectHome=true
-ProtectKernelTunables=true
-ProtectKernelModules=true
-ProtectControlGroups=true
-RestrictSUIDSGID=true
-LockPersonality=true
-MemoryDenyWriteExecute=true
-RestrictNamespaces=true
-SystemCallFilter=@system-service
-LimitCORE=0
-UMask=0077
-ReadWritePaths=$STATE_DIR
-ExecStart=$BIN $exec_args
-WorkingDirectory=$STATE_DIR
-Restart=always
-RestartSec=5
-KillSignal=SIGTERM
-TimeoutStartSec=90
-TimeoutStartFailureMode=kill
-TimeoutStopSec=300
-
-[Install]
-WantedBy=multi-user.target
-SERVICE_EOF
+  render_service "$STATE_DIR" "$BIN $exec_args" > "${SERVICE_PATH}.tmp"
   chmod 0644 "${SERVICE_PATH}.tmp"
   mv -Tf -- "${SERVICE_PATH}.tmp" "$SERVICE_PATH"
   systemctl daemon-reload 9>&-
