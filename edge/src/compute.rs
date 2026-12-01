@@ -17,6 +17,7 @@ use pingora_error::ErrorType::ConnectError;
 use quinn::{Connection, RecvStream, SendStream};
 use serde::{Deserialize, Serialize};
 use std::{
+    future::Future,
     io,
     pin::Pin,
     task::{Context as TaskContext, Poll},
@@ -26,7 +27,7 @@ use tokio::{
     io::{self as aio, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
     net::UnixStream,
     sync::Semaphore,
-    time::timeout,
+    time::{timeout, timeout_at, Instant, Sleep},
 };
 
 pub(crate) const STREAM_PREFIX: u8 = 0;
@@ -178,59 +179,49 @@ impl Ingress {
         let next = mesh.route_next(&peer, &connection, &intent.path, &signed, |edge| {
             edge.compute
         })?;
-        let incoming = QuicStream(aio::join(receive, send));
-        if let Some(next) = next {
-            let outgoing = timeout(budget.min(OPEN_TIMEOUT), open(&next, &message)).await??;
-            return bridge(incoming, outgoing).await;
-        }
-        let (socket, verifier) = self
-            .routes
-            .mesh_export(intent.project, intent.deployment, intent.node)
-            .context("Edge Compute deployment is unavailable on this Edge")?;
-        let mut headers = http::HeaderMap::new();
-        headers.insert(NODE_HEADER, intent.node.into());
-        headers.insert(DEPLOYMENT_HEADER, intent.deployment.into());
-        headers.insert(GRANT_HEADER, intent.grant.parse()?);
-        ensure!(
-            verifier.authorize(&headers) == Some(intent.deployment),
-            "Edge Compute grant is invalid"
-        );
-        let local = timeout(
-            budget.min(OPEN_TIMEOUT),
-            UnixStream::connect(socket.as_ref()),
-        )
-        .await??;
-        bridge(incoming, local).await
+        let budget = budget.min(OPEN_TIMEOUT);
+        let mut incoming = aio::join(receive, send);
+        timeout(CALL_TIMEOUT, async {
+            if let Some(next) = next {
+                // Forward the terminal hop's acknowledgement in the response stream.
+                let mut outgoing = timeout(budget, open(&next, &message)).await??;
+                aio::copy_bidirectional(&mut incoming, &mut outgoing).await?;
+                return Ok(());
+            }
+            let (socket, verifier) = self
+                .routes
+                .mesh_export(intent.project, intent.deployment, intent.node)
+                .context("Edge Compute deployment is unavailable on this Edge")?;
+            let mut headers = http::HeaderMap::new();
+            headers.insert(NODE_HEADER, intent.node.into());
+            headers.insert(DEPLOYMENT_HEADER, intent.deployment.into());
+            headers.insert(GRANT_HEADER, intent.grant.parse()?);
+            ensure!(
+                verifier.authorize(&headers) == Some(intent.deployment),
+                "Edge Compute grant is invalid"
+            );
+            let mut local = timeout(budget, UnixStream::connect(socket.as_ref())).await??;
+            incoming.write_u8(ACCEPTED).await?;
+            aio::copy_bidirectional(&mut incoming, &mut local).await?;
+            Ok(())
+        })
+        .await?
     }
 }
 
-async fn bridge(
-    mut incoming: QuicStream,
-    mut outgoing: impl AsyncRead + AsyncWrite + Unpin,
-) -> Result<()> {
-    incoming.write_u8(ACCEPTED).await?;
-    timeout(
-        CALL_TIMEOUT,
-        aio::copy_bidirectional(&mut incoming, &mut outgoing),
-    )
-    .await??;
-    Ok(())
-}
-
-async fn open(connection: &Connection, message: &[u8]) -> Result<QuicStream> {
+async fn open(
+    connection: &Connection,
+    message: &[u8],
+) -> Result<aio::Join<RecvStream, SendStream>> {
     ensure!(
         (1..=MAX_INTENT).contains(&message.len()),
         "invalid Edge Compute intent length"
     );
-    let (mut send, mut receive) = connection.open_bi().await?;
+    let (mut send, receive) = connection.open_bi().await?;
     send.write_u8(STREAM_PREFIX).await?;
     send.write_u16(message.len() as u16).await?;
     send.write_all(message).await?;
-    ensure!(
-        receive.read_u8().await? == ACCEPTED,
-        "Edge Compute stream was rejected"
-    );
-    Ok(QuicStream(aio::join(receive, send)))
+    Ok(aio::join(receive, send))
 }
 
 struct Connector {
@@ -249,17 +240,50 @@ impl std::fmt::Debug for Connector {
 #[async_trait::async_trait]
 impl L4Connect for Connector {
     async fn connect(&self, _: &SocketAddr) -> pingora::Result<Stream> {
-        let stream = timeout(self.budget, open(&self.connection, &self.message))
+        let deadline = Instant::now() + self.budget;
+        let stream = timeout_at(deadline, open(&self.connection, &self.message))
             .await
             .context("Edge Compute connection timed out")
             .and_then(|result| result)
-            .map_err(|error| Error::because(ConnectError, "connect to Compute over OFC", error))?;
+            .map_err(|error| {
+                Error::because(ConnectError, "connect to Compute over Edge mesh", error)
+            })?;
+        let stream = QuicStream {
+            io: stream,
+            acceptance_deadline: Some(Box::pin(tokio::time::sleep_until(deadline))),
+        };
         Ok(VirtualSocketStream::new(Box::new(stream)).into())
     }
 }
 
 #[derive(Debug)]
-struct QuicStream(aio::Join<RecvStream, SendStream>);
+struct QuicStream {
+    io: aio::Join<RecvStream, SendStream>,
+    acceptance_deadline: Option<Pin<Box<Sleep>>>,
+}
+
+#[derive(Debug)]
+struct AcceptanceError(io::Error);
+
+impl std::fmt::Display for AcceptanceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Edge Compute stream was not accepted: {}", self.0)
+    }
+}
+
+impl std::error::Error for AcceptanceError {}
+
+fn acceptance_error(error: io::Error) -> io::Error {
+    io::Error::new(error.kind(), AcceptanceError(error))
+}
+
+pub(crate) fn admission_failed(error: &Error) -> bool {
+    error
+        .root_cause()
+        .downcast_ref::<io::Error>()
+        .and_then(io::Error::get_ref)
+        .is_some_and(|cause| cause.is::<AcceptanceError>())
+}
 
 impl AsyncRead for QuicStream {
     fn poll_read(
@@ -267,7 +291,29 @@ impl AsyncRead for QuicStream {
         cx: &mut TaskContext<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.get_mut().0).poll_read(cx, buf)
+        if buf.remaining() == 0 {
+            return Poll::Ready(Ok(()));
+        }
+        let stream = self.get_mut();
+        if let Some(deadline) = &mut stream.acceptance_deadline {
+            // HTTP writes can proceed while this read waits for the terminal hop.
+            let mut byte = [0];
+            let mut ack = ReadBuf::new(&mut byte);
+            match Pin::new(&mut stream.io).poll_read(cx, &mut ack) {
+                Poll::Pending if deadline.as_mut().poll(cx).is_pending() => return Poll::Pending,
+                Poll::Pending => {
+                    return Poll::Ready(Err(acceptance_error(io::ErrorKind::TimedOut.into())))
+                }
+                Poll::Ready(Err(error)) => return Poll::Ready(Err(acceptance_error(error))),
+                Poll::Ready(Ok(())) if ack.filled() != [ACCEPTED] => {
+                    return Poll::Ready(Err(acceptance_error(
+                        io::ErrorKind::ConnectionRefused.into(),
+                    )))
+                }
+                Poll::Ready(Ok(())) => stream.acceptance_deadline = None,
+            }
+        }
+        Pin::new(&mut stream.io).poll_read(cx, buf)
     }
 }
 
@@ -277,15 +323,20 @@ impl AsyncWrite for QuicStream {
         cx: &mut TaskContext<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.get_mut().0).poll_write(cx, buf)
+        let stream = self.get_mut();
+        let result = Pin::new(&mut stream.io).poll_write(cx, buf);
+        if stream.acceptance_deadline.is_some() {
+            return result.map_err(acceptance_error);
+        }
+        result
     }
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.get_mut().0).poll_flush(cx)
+        Pin::new(&mut self.get_mut().io).poll_flush(cx)
     }
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.get_mut().0).poll_shutdown(cx)
+        Pin::new(&mut self.get_mut().io).poll_shutdown(cx)
     }
 }
 
@@ -304,7 +355,10 @@ mod tests {
     use pingora::{connectors::http::v1, upstreams::peer::HttpPeer};
     use serde_json::json;
     use sha2::{Digest, Sha256};
-    use std::sync::Arc;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
     use tokio::net::UnixListener;
 
     #[tokio::test]
@@ -316,14 +370,30 @@ mod tests {
         let a = Mesh::bind("a", 0)?;
         let b = Mesh::bind("b", 0)?;
         let c = Mesh::bind("c", 0)?;
-        struct ComputeHandler(Ingress);
+        let wait_for_request = Arc::new(AtomicBool::new(false));
+        struct ComputeHandler(Ingress, Arc<AtomicBool>);
         #[async_trait::async_trait]
         impl crate::mesh::Handler for ComputeHandler {
-            async fn handle(&self, mesh: &Mesh, incoming: Incoming) -> Result<()> {
+            async fn handle(&self, mesh: &Mesh, mut incoming: Incoming) -> Result<()> {
                 ensure!(incoming.prefix == STREAM_PREFIX, "unexpected stream");
+                if mesh.node_id() == "c" && self.1.load(Ordering::Relaxed) {
+                    let len = incoming.receive.read_u16().await?;
+                    let mut message = vec![0; len.into()];
+                    incoming.receive.read_exact(&mut message).await?;
+                    let mut request = Vec::new();
+                    while !request.ends_with(b"\r\n\r\nhello") {
+                        request.push(incoming.receive.read_u8().await?);
+                    }
+                    ensure!(request.starts_with(b"POST /compute?test=1 HTTP/1.1\r\n"));
+                    incoming.send.write_u8(ACCEPTED).await?;
+                    incoming.send.write_all(RESPONSE).await?;
+                    return Ok(());
+                }
                 self.0.serve(mesh, incoming).await
             }
         }
+        const RESPONSE: &[u8] =
+            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nworld";
         let mut running = tokio::task::JoinSet::new();
         for (node, neighbors) in [(&a, [&b, &c]), (&b, [&a, &c]), (&c, [&a, &b])] {
             let neighbors = neighbors.into_iter().map(|peer| {
@@ -333,7 +403,10 @@ mod tests {
             }).collect::<Vec<_>>();
             node.reconcile(0, neighbors.into(), None, None)?;
             let node = node.clone();
-            let handler = Arc::new(ComputeHandler(Ingress::new(routes.clone())));
+            let handler = Arc::new(ComputeHandler(
+                Ingress::new(routes.clone()),
+                wait_for_request.clone(),
+            ));
             running.spawn(node.run(handler));
         }
         let mut edges = Vec::new();
@@ -404,9 +477,24 @@ mod tests {
         let connect = || self::connector(&a, &hops[0], &route, target, OPEN_TIMEOUT);
         let mut peer = HttpPeer::new("127.0.0.1:0", false, String::new());
         let http_connector = v1::Connector::new(None);
+        let invoke = async |peer: &HttpPeer| -> pingora::Result<_> {
+            let (mut session, reused) = http_connector.get_http_session(peer).await?;
+            assert!(!reused);
+            let mut request = pingora_http::RequestHeader::build("POST", b"/compute?test=1", None)?;
+            request.insert_header("host", "app.example")?;
+            request.insert_header("content-length", "5")?;
+            request.insert_header("connection", "close")?;
+            session.write_request_header(Box::new(request)).await?;
+            session.write_body(b"hello").await?;
+            session.finish_body().await?;
+            session.read_response().await?;
+            Ok(session)
+        };
         peer.options.custom_l4 = Some(Arc::new(connect()?));
         assert!(
-            http_connector.get_http_session(&peer).await.is_err(),
+            invoke(&peer)
+                .await
+                .is_err_and(|error| admission_failed(&error)),
             "deployment has no export"
         );
 
@@ -424,7 +512,9 @@ mod tests {
             OPEN_TIMEOUT,
         )?));
         assert!(
-            http_connector.get_http_session(&peer).await.is_err(),
+            invoke(&peer)
+                .await
+                .is_err_and(|error| admission_failed(&error)),
             "invalid grant"
         );
 
@@ -435,27 +525,23 @@ mod tests {
                 request.push(client.read_u8().await.unwrap());
             }
             assert!(request.starts_with(b"POST /compute?test=1 HTTP/1.1\r\n"));
-            client
-                .write_all(
-                    b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nworld",
-                )
-                .await
-                .unwrap();
+            client.write_all(RESPONSE).await.unwrap();
         });
         peer.options.custom_l4 = Some(Arc::new(connect()?));
-        let (mut session, reused) = http_connector.get_http_session(&peer).await?;
-        assert!(!reused);
-        let mut request = pingora_http::RequestHeader::build("POST", b"/compute?test=1", None)?;
-        request.insert_header("host", "app.example")?;
-        request.insert_header("content-length", "5")?;
-        request.insert_header("connection", "close")?;
-        session.write_request_header(Box::new(request)).await?;
-        session.write_body(b"hello").await?;
-        session.finish_body().await?;
-        session.read_response().await?;
+        let mut session = invoke(&peer).await?;
         assert_eq!(session.get_status(), Some(http::StatusCode::OK));
         assert_eq!(session.read_body_bytes().await?.unwrap(), &b"world"[..]);
         executor.await?;
+
+        // Delay the acknowledgement until the terminal hop has received the request.
+        // Both the connector and the intermediate hop must forward before the ACK.
+        wait_for_request.store(true, Ordering::Relaxed);
+        peer.options.custom_l4 = Some(Arc::new(connect()?));
+        let mut session = timeout(OPEN_TIMEOUT + Duration::from_secs(1), invoke(&peer))
+            .await?
+            .context("HTTP must reach the terminal hop before the acknowledgement")?;
+        assert_eq!(session.get_status(), Some(http::StatusCode::OK));
+        assert_eq!(session.read_body_bytes().await?.unwrap(), &b"world"[..]);
         Ok(())
     }
 }

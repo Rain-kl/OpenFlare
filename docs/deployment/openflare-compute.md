@@ -12,6 +12,8 @@
 
 跨 Edge 调用要求主控和路径上的 Edge 均支持 Compute 转发，各跳 QUIC 链路已建立且获得授权。已配置的骨干链路可承载获准的跨组调用。Compute 继续使用本机 Socket，沿用现有安装参数。
 
+入口在同一 QUIC 流上发送调用授权与 HTTP 请求，目标 Edge 验证授权并接通本机 Socket 后才转交请求。入口一旦开始发送 HTTP 请求，遇到连接中断也不会自动重放此次调用。
+
 ## Linux 主机安装
 
 安装包适用于 Debian 12、Ubuntu 24.04 或使用兼容 glibc 的 amd64、arm64 Linux 主机。系统需运行 systemd，并提供 `curl`、`tar`、`flock`、`sha256sum`、`awk`、`sed` 和 `sort`。Canary 和正式版选择直接读取 GitHub Release API，无需安装 JSON 工具。

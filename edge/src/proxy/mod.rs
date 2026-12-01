@@ -195,7 +195,9 @@ impl ProxyHttp for ProxyService {
             {
                 attempt.transport_error = error.esource() == &pingora_error::ErrorSource::Upstream;
             }
-            if matches!(
+            if crate::compute::admission_failed(&error) {
+                error = Error::because(HTTPStatus(503), "compute executor is unreachable", error);
+            } else if matches!(
                 error.etype(),
                 pingora_error::ErrorType::ReadTimedout | pingora_error::ErrorType::WriteTimedout
             ) {
