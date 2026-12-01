@@ -55,16 +55,17 @@ type EnrichedTracerouteResult struct {
 
 // ProbeNodeResult stores the outcome from a single edge node within an active multi-node probe task.
 type ProbeNodeResult struct {
-	NodeID     string                    `json:"node_id"`
-	NodeName   string                    `json:"node_name"`
-	NodeGeo    string                    `json:"node_geo"`
-	NodeASN    uint32                    `json:"node_asn"`
-	Status     string                    `json:"status"`
-	Ping       *protocol.PingBatchResult `json:"ping,omitempty"`
-	Traceroute *EnrichedTracerouteResult `json:"traceroute,omitempty"`
-	DNS        *protocol.DNSQueryResult  `json:"dns,omitempty"`
-	Error      string                    `json:"error,omitempty"`
-	FinishedAt string                    `json:"finished_at,omitempty"`
+	NodeID     string                               `json:"node_id"`
+	NodeName   string                               `json:"node_name"`
+	NodeGeo    string                               `json:"node_geo"`
+	NodeASN    uint32                               `json:"node_asn"`
+	Status     string                               `json:"status"`
+	Ping       *protocol.PingBatchResult            `json:"ping,omitempty"`
+	Traceroute *EnrichedTracerouteResult            `json:"traceroute,omitempty"`
+	DNS        *protocol.DNSQueryResult             `json:"dns,omitempty"`
+	Compute    []protocol.ComputeConnectivitySample `json:"compute,omitempty"`
+	Error      string                               `json:"error,omitempty"`
+	FinishedAt string                               `json:"finished_at,omitempty"`
 }
 
 // ProbeTaskState tracks execution state and per-node results for one multi-node diagnostic run.
@@ -200,7 +201,11 @@ func recomputeTaskCounters(state *ProbeTaskState, now time.Time) {
 	state.TotalNodes = len(state.Nodes)
 	completed := 0
 	finishedOrOffline := 0
-	pendingTimedOut := !state.CreatedAt.IsZero() && now.Sub(state.CreatedAt) > taskPendingTimeout
+	timeout := taskPendingTimeout
+	if state.Kind == computeConnectivityKind {
+		timeout = 12 * time.Second
+	}
+	pendingTimedOut := !state.CreatedAt.IsZero() && now.Sub(state.CreatedAt) > timeout
 	for _, n := range state.Nodes {
 		if n == nil {
 			continue
@@ -252,20 +257,17 @@ func HandleNetProbeResult(ctx context.Context, nodeID string, payload protocol.N
 		return
 	}
 
-	var matched *ProbeNodeResult
-	for _, n := range state.Nodes {
-		if n != nil && n.NodeID == trimmedNode {
-			matched = n
-			break
-		}
-	}
+	matched := matchProbeResult(state, trimmedNode, payload.Kind)
 	if matched == nil {
-		matched = &ProbeNodeResult{NodeID: trimmedNode}
-		state.Nodes = append(state.Nodes, matched)
+		defaultTaskStore.mu.Unlock()
+		return
 	}
 
 	matched.Ping = payload.Ping
 	matched.DNS = payload.DNS
+	if state.Kind == computeConnectivityKind {
+		matched.Compute = payload.Compute[:min(len(payload.Compute), maxComputeProbeSamples)]
+	}
 	matched.Error = strings.TrimSpace(payload.Error)
 	matched.FinishedAt = strings.TrimSpace(payload.FinishedAt)
 	if matched.FinishedAt == "" {
@@ -305,6 +307,23 @@ func HandleNetProbeResult(ctx context.Context, nodeID string, payload protocol.N
 			}
 		}
 	}
+}
+
+func matchProbeResult(state *ProbeTaskState, nodeID, kind string) *ProbeNodeResult {
+	if state.Kind == computeConnectivityKind && kind != state.Kind {
+		return nil
+	}
+	for _, node := range state.Nodes {
+		if node != nil && node.NodeID == nodeID {
+			return node
+		}
+	}
+	if state.Kind == computeConnectivityKind {
+		return nil
+	}
+	result := &ProbeNodeResult{NodeID: nodeID}
+	state.Nodes = append(state.Nodes, result)
+	return result
 }
 
 func loadTaskStateForUpdateLocked(ctx context.Context, probeID string) (*ProbeTaskState, error) {

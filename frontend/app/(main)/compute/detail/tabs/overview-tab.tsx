@@ -26,6 +26,7 @@ import { useComputeRoutes } from './domains-tab';
 
 export function OverviewTab({ project }: { project: ComputeProject }) {
   const t = useTranslations('compute');
+  const topology = useTranslations('networkTopology');
   const version = project.active_deployment_id;
   const deployment = useQuery({
     queryKey: computeDeploymentKey(project.id, version),
@@ -114,11 +115,21 @@ export function OverviewTab({ project }: { project: ComputeProject }) {
                   return (
                     <TableRow key={replica.executor_node_id}>
                       <TableCell className='break-all'>
-                        {node?.name ?? `#${replica.executor_node_id}`}
+                        {node?.node_type === 'compute_node' ? (
+                          <Link
+                            href={`/network-topology?node=compute%3A${node.id}`}
+                            className='font-medium text-primary underline-offset-4 hover:underline'
+                            title={topology('diagnoseLink')}
+                          >
+                            {node.name}
+                          </Link>
+                        ) : (
+                          (node?.name ?? `#${replica.executor_node_id}`)
+                        )}
                       </TableCell>
                       <TableCell>
                         <StatusBadge tone={ready ? 'success' : 'warning'}>
-                          {t(ready ? 'ready' : 'unavailable')}
+                          {ready ? topology('versionLoaded') : t('unavailable')}
                         </StatusBadge>
                       </TableCell>
                       <TableCell>

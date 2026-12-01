@@ -25,6 +25,7 @@
       "netToolsAsn": "ASN Lookup",
       "netToolsDns": "DNS Diagnostics",
       "netToolsQuality": "Quality Matrix",
+      "networkTopology": "Network topology",
       "tunnels": "Tunnels",
       "proxyRoutes": "Proxy Routes",
       "websites": "Domains",

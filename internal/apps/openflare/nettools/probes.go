@@ -230,7 +230,7 @@ func selectDispatchNodes(ctx context.Context, requestedIDs []string) ([]model.Op
 		if n.IsQuarantined() {
 			continue
 		}
-		if n.NodeType != "" && n.NodeType != "edge_node" {
+		if n.NodeType != "" && n.NodeType != edgeNodeType {
 			continue
 		}
 		if len(cleanIDs) == 0 && n.Status != "online" && (n.LastSeenAt == nil || now.Sub(*n.LastSeenAt) > onlineNodeWindow) {

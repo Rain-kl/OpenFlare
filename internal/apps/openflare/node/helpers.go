@@ -212,6 +212,11 @@ func computeNodeStatusAt(node *model.OpenFlareNode, now time.Time) string {
 	return nodeStatusOnline
 }
 
+// StatusAt reports whether the node is registered, online, offline, or quarantined.
+func StatusAt(node *model.OpenFlareNode, now time.Time) string {
+	return computeNodeStatusAt(node, now)
+}
+
 func nodeViewLastSeenAt(node *model.OpenFlareNode) any {
 	if node == nil {
 		return time.Time{}

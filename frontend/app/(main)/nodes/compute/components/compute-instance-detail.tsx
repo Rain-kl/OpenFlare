@@ -1,9 +1,11 @@
 'use client';
 
-import { Cpu } from 'lucide-react';
+import Link from 'next/link';
+import { Cpu, Workflow } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
 import { KeyValueGrid, SectionCard } from '@/components/common';
+import { Button } from '@/components/ui/button';
 import { computeInstancesPath } from '@/lib/navigation/openflare-nav';
 import type { NodeItem } from '@/lib/services/openflare';
 
@@ -20,6 +22,7 @@ import { ComputeInstanceSettingsTab } from './compute-instance-settings-tab';
 export function ComputeInstanceDetail({ node }: { node: NodeItem }) {
   const t = useTranslations('nodes');
   const compute = useTranslations('compute');
+  const topology = useTranslations('networkTopology');
   const capacity = node.compute_capacity;
 
   return (
@@ -35,6 +38,14 @@ export function ComputeInstanceDetail({ node }: { node: NodeItem }) {
       ]}
       backHref={computeInstancesPath}
       backLabel={compute('backToInstances')}
+      actions={
+        <Button asChild size='sm' variant='outline'>
+          <Link href={`/network-topology?node=compute%3A${node.id}`}>
+            <Workflow data-icon='inline-start' />
+            {topology('diagnoseLink')}
+          </Link>
+        </Button>
+      }
       panels={{
         overview: (
           <div className='space-y-6'>

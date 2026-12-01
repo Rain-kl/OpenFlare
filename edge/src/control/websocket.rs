@@ -20,6 +20,8 @@ use tokio_tungstenite::{
     tungstenite::{client::IntoClientRequest, Message},
 };
 
+use super::compute_probe::{self, ConnectivityTask, CONNECTIVITY_KIND};
+
 const MAX_CONCURRENT_PINGS: usize = 16;
 const MAX_CONCURRENT_NET_PROBES: usize = 8;
 const MAX_CONCURRENT_EXECS: usize = 4;
@@ -245,6 +247,19 @@ async fn connect(
                             }
                             "net_probe_task" => {
                                 if let Some(payload) = message.payload {
+                                    if payload.get("kind").and_then(serde_json::Value::as_str) == Some(CONNECTIVITY_KIND) {
+                                        if let Ok(task) = serde_json::from_value::<ConnectivityTask>(payload) {
+                                            spawn_compute_probe(
+                                                task,
+                                                base_url.to_owned(),
+                                                token.to_owned(),
+                                                http_client.clone(),
+                                                outbound_tx.clone(),
+                                                Arc::clone(&net_probe_limiter),
+                                            );
+                                        }
+                                        continue;
+                                    }
                                     match serde_json::from_value::<NetProbeRequest>(payload) {
                                         Ok(req) => {
                                             spawn_net_probe_task(
@@ -409,25 +424,78 @@ fn spawn_net_probe_task(
                 finished_at: String::new(),
             },
         };
-        let frame = serde_json::to_string(&OutboundMessage {
-            kind: "net_probe_result",
-            payload: &result,
-        });
-        if let Ok(text) = frame {
-            if outbound_tx.send(text).await.is_ok() {
-                return;
-            }
-        }
-        if let Err(error) = http_client
-            .post(format!("{base_url}/api/v1/agent/net-probe/result"))
-            .header("X-Agent-Token", &token)
-            .json(&result)
-            .send()
-            .await
-        {
-            tracing::warn!(probe_id = %probe_id, %error, "failed to report net probe result via HTTP fallback");
-        }
+        report_net_probe(
+            &base_url,
+            &token,
+            &http_client,
+            outbound_tx,
+            &result,
+            &probe_id,
+        )
+        .await;
     });
+}
+
+fn spawn_compute_probe(
+    task: ConnectivityTask,
+    base_url: String,
+    token: String,
+    http_client: Client,
+    outbound_tx: mpsc::Sender<String>,
+    limiter: Arc<Semaphore>,
+) {
+    tokio::spawn(async move {
+        let probe_id = task.probe_id.clone();
+        let result = match limiter.try_acquire_owned() {
+            Ok(_permit) => compute_probe::diagnose(task).await,
+            Err(_) => Err("computeProbeBusy"),
+        };
+        let payload = match result {
+            Ok(samples) => serde_json::json!({
+                "probe_id": probe_id, "kind": CONNECTIVITY_KIND, "compute": samples,
+            }),
+            Err(error) => serde_json::json!({
+                "probe_id": probe_id, "kind": CONNECTIVITY_KIND, "error": error,
+            }),
+        };
+        report_net_probe(
+            &base_url,
+            &token,
+            &http_client,
+            outbound_tx,
+            &payload,
+            &probe_id,
+        )
+        .await;
+    });
+}
+
+async fn report_net_probe(
+    base_url: &str,
+    token: &str,
+    http_client: &Client,
+    outbound_tx: mpsc::Sender<String>,
+    result: &impl Serialize,
+    probe_id: &str,
+) {
+    let frame = serde_json::to_string(&OutboundMessage {
+        kind: "net_probe_result",
+        payload: result,
+    });
+    if let Ok(text) = frame {
+        if outbound_tx.send(text).await.is_ok() {
+            return;
+        }
+    }
+    if let Err(error) = http_client
+        .post(format!("{base_url}/api/v1/agent/net-probe/result"))
+        .header("X-Agent-Token", token)
+        .json(result)
+        .send()
+        .await
+    {
+        tracing::warn!(%probe_id, %error, "failed to report net probe result via HTTP fallback");
+    }
 }
 
 fn spawn_exec_task(

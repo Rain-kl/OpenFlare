@@ -3,22 +3,15 @@ use crate::proxy::compute_paths::PathQuality;
 use openflare_compute_call::{
     DEPLOYMENT_HEADER, GRANT_HEADER, NODE_HEADER, PROBE_PATH, PROBE_REPLY_HEADER, TUNNEL_HEADER,
 };
-use reqwest::{Client, StatusCode, Url};
+use reqwest::{Client, RequestBuilder, StatusCode, Url};
+use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
 const PROBE_INTERVAL: Duration = Duration::from_secs(15);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(750);
 
 pub(super) async fn run(routes: &RemoteRoutes, quality: &PathQuality) {
-    let client = match Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .retry(reqwest::retry::never())
-        .no_proxy()
-        .http1_only()
-        .pool_max_idle_per_host(0)
-        .timeout(PROBE_TIMEOUT)
-        .build()
-    {
+    let client = match probe_client(PROBE_TIMEOUT) {
         Ok(client) => client,
         Err(error) => {
             tracing::warn!(%error, "could not start compute path probes");
@@ -65,6 +58,38 @@ pub(super) async fn run(routes: &RemoteRoutes, quality: &PathQuality) {
 }
 
 async fn probe(client: &Client, route: &RemoteRoute, relay: &RemotePath) -> Option<bool> {
+    let reply = request(client, relay, relay.node_id, route.deployment_id)?
+        .send()
+        .await;
+    let Ok(reply) = reply else {
+        return Some(false);
+    };
+    match reply.status() {
+        StatusCode::NO_CONTENT if verified_reply(&reply) => Some(true),
+        StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT => {
+            Some(false)
+        }
+        _ => None,
+    }
+}
+
+fn probe_client(timeout: Duration) -> Result<Client, reqwest::Error> {
+    Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .no_proxy()
+        .http1_only()
+        .pool_max_idle_per_host(0)
+        .timeout(timeout)
+        .build()
+}
+
+fn request(
+    client: &Client,
+    relay: &RemotePath,
+    node_id: u64,
+    deployment_id: u64,
+) -> Option<RequestBuilder> {
     let mut endpoint = Url::parse(&relay.url).ok()?;
     if endpoint.scheme() != "https"
         || !endpoint.username().is_empty()
@@ -77,32 +102,102 @@ async fn probe(client: &Client, route: &RemoteRoute, relay: &RemotePath) -> Opti
     endpoint.set_fragment(None);
     let request = client
         .head(endpoint)
-        .header(DEPLOYMENT_HEADER, route.deployment_id)
+        .header(DEPLOYMENT_HEADER, deployment_id)
         .header(GRANT_HEADER, &relay.probe_grant);
-    let request = if relay.tunnel_id == 0 {
-        request.header(NODE_HEADER, relay.node_id)
+    Some(if relay.tunnel_id == 0 {
+        request.header(NODE_HEADER, node_id)
     } else {
         request
             .header(TUNNEL_HEADER, relay.tunnel_id)
             .header("x-openflare-relay-auth", &relay.relay_secret)
+    })
+}
+
+fn verified_reply(reply: &reqwest::Response) -> bool {
+    reply.status() == StatusCode::NO_CONTENT
+        && reply
+            .headers()
+            .get(PROBE_REPLY_HEADER)
+            .is_some_and(|value| value == "ready")
+}
+
+pub(super) const CONNECTIVITY_KIND: &str = "compute_connectivity";
+
+#[derive(Deserialize)]
+pub(super) struct ConnectivityTask {
+    pub probe_id: String,
+    compute: ConnectivityTarget,
+}
+
+#[derive(Deserialize)]
+struct ConnectivityTarget {
+    node_id: u64,
+    paths: Vec<RemotePath>,
+}
+
+#[derive(Serialize)]
+pub(super) struct ConnectivitySample {
+    tunnel_id: u64,
+    relay_id: u64,
+    outcome: &'static str,
+    rtt_ms: f64,
+    http_code: u16,
+}
+
+pub(super) async fn diagnose(
+    task: ConnectivityTask,
+) -> Result<Vec<ConnectivitySample>, &'static str> {
+    let client =
+        probe_client(Duration::from_secs(3)).map_err(|_| "computeProbeClientUnavailable")?;
+    let target = task.compute;
+    Ok(futures_util::future::join_all(
+        target
+            .paths
+            .iter()
+            .take(6)
+            .map(|path| measure(&client, path, target.node_id)),
+    )
+    .await)
+}
+
+async fn measure(client: &Client, path: &RemotePath, node_id: u64) -> ConnectivitySample {
+    let mut sample = ConnectivitySample {
+        tunnel_id: path.tunnel_id,
+        relay_id: path.relay_id,
+        outcome: "invalid_path",
+        rtt_ms: 0.0,
+        http_code: 0,
     };
-    let reply = request.send().await;
-    let Ok(reply) = reply else {
-        return Some(false);
-    };
-    match reply.status() {
-        StatusCode::NO_CONTENT
-            if reply
-                .headers()
-                .get(PROBE_REPLY_HEADER)
-                .is_some_and(|value| value == "ready") =>
-        {
-            Some(true)
-        }
-        StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT => {
-            Some(false)
-        }
-        // A response without the readiness marker is not a successful probe.
-        _ => None,
+    if !path.valid() {
+        sample.outcome = "expired";
+        return sample;
     }
+    let Some(probe) = request(client, path, node_id, 0) else {
+        return sample;
+    };
+    let started = Instant::now();
+    match probe.send().await {
+        Ok(reply) => {
+            sample.http_code = reply.status().as_u16();
+            sample.outcome = match reply.status() {
+                StatusCode::NO_CONTENT if verified_reply(&reply) => {
+                    sample.rtt_ms = started.elapsed().as_secs_f64() * 1000.0;
+                    "connected"
+                }
+                StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED => "rejected",
+                StatusCode::BAD_GATEWAY
+                | StatusCode::SERVICE_UNAVAILABLE
+                | StatusCode::GATEWAY_TIMEOUT => "upstream_unavailable",
+                _ => "unexpected_reply",
+            };
+        }
+        Err(error) => {
+            sample.outcome = if error.is_timeout() {
+                "timeout"
+            } else {
+                "unreachable"
+            };
+        }
+    }
+    sample
 }

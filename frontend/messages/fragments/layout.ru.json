@@ -25,6 +25,7 @@
       "netToolsAsn": "Разведка ASN",
       "netToolsDns": "Диагностика DNS",
       "netToolsQuality": "Матрица качества",
+      "networkTopology": "Топология сети",
       "tunnels": "Туннели",
       "proxyRoutes": "Маршруты прокси",
       "websites": "Домены",

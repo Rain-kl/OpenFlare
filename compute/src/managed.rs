@@ -67,7 +67,7 @@ impl Managed {
     ) -> Reply {
         let id = if let Some(verifier) = verifier {
             if let Some(id) = verifier.authorize_probe(&request) {
-                if !self.deployments.read().await.contains_key(&id) {
+                if id != 0 && !self.deployments.read().await.contains_key(&id) {
                     return reject(StatusCode::SERVICE_UNAVAILABLE);
                 }
                 let mut response = reject(StatusCode::NO_CONTENT);

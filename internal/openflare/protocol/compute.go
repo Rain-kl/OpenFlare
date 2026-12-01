@@ -72,6 +72,21 @@ type ComputePath struct {
 	RelaySecret string `json:"relay_secret,omitempty"`
 }
 
+// ComputeConnectivityProbe is a probe-only route to a registered Compute node.
+type ComputeConnectivityProbe struct {
+	NodeID uint          `json:"node_id"`
+	Paths  []ComputePath `json:"paths"`
+}
+
+// ComputeConnectivitySample is a measurement taken by the selected Edge.
+type ComputeConnectivitySample struct {
+	TunnelID uint    `json:"tunnel_id,omitempty"`
+	RelayID  uint    `json:"relay_id,omitempty"`
+	Outcome  string  `json:"outcome"`
+	RTTMs    float64 `json:"rtt_ms,omitempty"`
+	HTTPCode uint16  `json:"http_code,omitempty"`
+}
+
 // ParseComputeEndpoint normalizes the HTTPS origin used by a Compute listener or Relay.
 func ParseComputeEndpoint(raw string) (*url.URL, error) {
 	const maxEndpointLength = 512
@@ -108,5 +123,8 @@ func SignComputePath(path *ComputePath, key ed25519.PrivateKey, nodeID, deployme
 		message := fmt.Sprintf("%s:%d:%d:%d:%d", purpose, audience, deploymentID, edgeID, path.ExpiresAt)
 		return message + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(key, []byte(message)))
 	}
-	path.Grant, path.ProbeGrant = sign(call), sign(probe)
+	if deploymentID != 0 {
+		path.Grant = sign(call)
+	}
+	path.ProbeGrant = sign(probe)
 }

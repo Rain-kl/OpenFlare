@@ -191,22 +191,24 @@ type DNSQueryResult struct {
 
 // NetProbeTaskDispatch instructs an edge node to run a network diagnostic probe in its isolated worker.
 type NetProbeTaskDispatch struct {
-	ProbeID    string             `json:"probe_id"`
-	Kind       string             `json:"kind"`
-	Ping       *PingBatchRequest  `json:"ping,omitempty"`
-	Traceroute *TracerouteRequest `json:"traceroute,omitempty"`
-	DNS        *DNSQueryRequest   `json:"dns,omitempty"`
+	ProbeID    string                    `json:"probe_id"`
+	Kind       string                    `json:"kind"`
+	Ping       *PingBatchRequest         `json:"ping,omitempty"`
+	Traceroute *TracerouteRequest        `json:"traceroute,omitempty"`
+	DNS        *DNSQueryRequest          `json:"dns,omitempty"`
+	Compute    *ComputeConnectivityProbe `json:"compute,omitempty"`
 }
 
 // NetProbeResultPayload carries a completed network diagnostic probe result from an edge node.
 type NetProbeResultPayload struct {
-	ProbeID    string            `json:"probe_id"`
-	Kind       string            `json:"kind"`
-	Ping       *PingBatchResult  `json:"ping,omitempty"`
-	Traceroute *TracerouteResult `json:"traceroute,omitempty"`
-	DNS        *DNSQueryResult   `json:"dns,omitempty"`
-	Error      string            `json:"error,omitempty"`
-	FinishedAt string            `json:"finished_at"`
+	ProbeID    string                      `json:"probe_id"`
+	Kind       string                      `json:"kind"`
+	Ping       *PingBatchResult            `json:"ping,omitempty"`
+	Traceroute *TracerouteResult           `json:"traceroute,omitempty"`
+	DNS        *DNSQueryResult             `json:"dns,omitempty"`
+	Compute    []ComputeConnectivitySample `json:"compute,omitempty"`
+	Error      string                      `json:"error,omitempty"`
+	FinishedAt string                      `json:"finished_at"`
 }
 
 // WSMessage represents a WebSocket message.

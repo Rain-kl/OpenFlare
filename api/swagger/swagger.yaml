@@ -2326,6 +2326,16 @@ definitions:
           type: string
         type: array
     type: object
+  apps_openflare_nettools.ComputeProbeInput:
+    properties:
+      edge_id:
+        type: integer
+      executor_id:
+        type: integer
+    required:
+    - edge_id
+    - executor_id
+    type: object
   apps_openflare_nettools.DNSQueryInput:
     properties:
       domain:
@@ -2585,6 +2595,10 @@ definitions:
     type: object
   apps_openflare_nettools.ProbeNodeResult:
     properties:
+      compute:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeConnectivitySample'
+        type: array
       dns:
         $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.DNSQueryResult'
       error:
@@ -5130,6 +5144,65 @@ definitions:
       type:
         type: string
     type: object
+  apps_openflare_topology.Link:
+    properties:
+      id:
+        type: string
+      observed_at:
+        type: string
+      protocol:
+        type: string
+      rtt_ms:
+        type: number
+      source:
+        type: string
+      status:
+        type: string
+      target:
+        type: string
+      tunnel_id:
+        type: integer
+    type: object
+  apps_openflare_topology.Node:
+    properties:
+      access:
+        type: string
+      address:
+        type: string
+      group:
+        type: string
+      id:
+        type: string
+      kind:
+        type: string
+      last_seen_at:
+        type: string
+      name:
+        type: string
+      node_id:
+        type: string
+      port:
+        type: integer
+      ref_id:
+        type: integer
+      region:
+        type: string
+      status:
+        type: string
+    type: object
+  apps_openflare_topology.Snapshot:
+    properties:
+      captured_at:
+        type: string
+      links:
+        items:
+          $ref: '#/definitions/apps_openflare_topology.Link'
+        type: array
+      nodes:
+        items:
+          $ref: '#/definitions/apps_openflare_topology.Node'
+        type: array
+    type: object
   apps_openflare_tunnel.BinaryUpdateInput:
     properties:
       channel:
@@ -7245,6 +7318,19 @@ definitions:
       schema_version:
         type: integer
     type: object
+  github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeConnectivitySample:
+    properties:
+      http_code:
+        type: integer
+      outcome:
+        type: string
+      relay_id:
+        type: integer
+      rtt_ms:
+        type: number
+      tunnel_id:
+        type: integer
+    type: object
   github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputePath:
     properties:
       expires_at:
@@ -7631,6 +7717,10 @@ definitions:
     type: object
   github_com_Rain-kl_Wavelet_internal_openflare_protocol.NetProbeResultPayload:
     properties:
+      compute:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeConnectivitySample'
+        type: array
       dns:
         $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.DNSQueryResult'
       error:
@@ -18307,6 +18397,50 @@ paths:
       summary: 多节点 AS 路径与质量对比
       tags:
       - openflare-network-tools
+  /api/v1/d/network-tools/compute-probes:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 入口 Edge 和计算实例
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/apps_openflare_nettools.ComputeProbeInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_openflare_nettools.ProbeTaskState'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 诊断 Edge 到 Compute 的调用路径
+      tags:
+      - openflare-network-tools
   /api/v1/d/network-tools/dns:
     post:
       consumes:
@@ -19072,6 +19206,37 @@ paths:
       security:
       - SessionCookie: []
       summary: 查询网络探测任务状态与结果
+      tags:
+      - openflare-network-tools
+  /api/v1/d/network-tools/topology:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_openflare_topology.Snapshot'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 查看节点网络拓扑
       tags:
       - openflare-network-tools
   /api/v1/d/network-tools/traceroute:

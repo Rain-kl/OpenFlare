@@ -1,5 +1,6 @@
 import { OpenFlareBaseService } from './base.service';
 import type {
+  NetworkTopologySnapshot,
   NetToolsASNDetailResponse,
   NetToolsASNPrefixesResponse,
   NetToolsASNUpstreamGraphResponse,
@@ -29,6 +30,20 @@ import type {
 export class NetworkToolsService extends OpenFlareBaseService {
   protected static override readonly basePath: string =
     '/api/v1/d/network-tools';
+
+  static async getTopology(): Promise<NetworkTopologySnapshot> {
+    return this.get<NetworkTopologySnapshot>('/topology');
+  }
+
+  static async diagnoseCompute(
+    edgeId: number,
+    executorId: number,
+  ): Promise<NetToolsProbeTaskState> {
+    return this.post<NetToolsProbeTaskState>('/compute-probes', {
+      edge_id: edgeId,
+      executor_id: executorId,
+    });
+  }
 
   static async dispatchPing(
     payload: NetToolsPingPayload,

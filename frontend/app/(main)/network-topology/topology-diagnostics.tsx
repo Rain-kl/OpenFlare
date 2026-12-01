@@ -1,0 +1,256 @@
+'use client';
+
+import { useState } from 'react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { Activity, LoaderCircle } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+
+import { ErrorInline, StatusBadge } from '@/components/common';
+import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  NetworkToolsService,
+  type NetToolsProbeTaskState,
+  type TopologyNode,
+} from '@/lib/services/openflare';
+import { formatDateTime, getErrorMessage } from '@/lib/utils';
+
+export function TopologyDiagnostics({
+  target,
+  nodes,
+  onMeasured,
+}: {
+  target: TopologyNode;
+  nodes: TopologyNode[];
+  onMeasured: (
+    source: TopologyNode,
+    target: TopologyNode,
+    task: NetToolsProbeTaskState,
+  ) => void;
+}) {
+  const t = useTranslations('networkTopology');
+  const [sourceId, setSourceId] = useState('');
+  const [started, setStarted] = useState<{
+    task: NetToolsProbeTaskState;
+    source: TopologyNode;
+  }>();
+  const sources = nodes.filter(
+    (node) =>
+      node.kind === 'edge' && node.status === 'online' && node.id !== target.id,
+  );
+  const source = sources.find((node) => node.id === sourceId) ?? sources[0];
+  const probe = useMutation({
+    mutationFn: async (origin: TopologyNode) => ({
+      source: origin,
+      task:
+        target.kind === 'compute'
+          ? await NetworkToolsService.diagnoseCompute(
+              origin.ref_id,
+              target.ref_id,
+            )
+          : await NetworkToolsService.dispatchPing({
+              target: target.address ?? '',
+              node_ids: [origin.node_id ?? ''],
+              protocol: target.port ? 'tcp' : 'icmp',
+              port: target.port,
+              count: 3,
+              interval_ms: 250,
+              timeout_ms: 2000,
+            }),
+    }),
+    onSuccess: (result) => {
+      setStarted(result);
+      if (result.task.status !== 'running') {
+        onMeasured(result.source, target, result.task);
+      }
+    },
+  });
+  const taskQuery = useQuery({
+    queryKey: ['openflare', 'net-tools', 'task', started?.task.task_id],
+    queryFn: () => NetworkToolsService.getTask(started?.task.task_id ?? ''),
+    enabled: started?.task.status === 'running',
+    refetchInterval: (query) =>
+      query.state.status === 'error' || query.state.data?.status === 'completed'
+        ? false
+        : 800,
+    refetchIntervalInBackground: false,
+  });
+  const task = taskQuery.data ?? started?.task;
+  const result = task?.nodes[0];
+  const running =
+    probe.isPending || (task?.status === 'running' && !taskQuery.isError);
+  const canProbe =
+    target.kind === 'compute' ||
+    (target.kind !== 'connector' && Boolean(target.address));
+  const resultLabels: Record<string, string> = {
+    computePathUnavailable: t('noComputePath'),
+    computeProbeBusy: t('probeBusy'),
+    computeProbeClientUnavailable: t('probeFailed'),
+  };
+
+  return (
+    <section className='space-y-3 border-t border-dashed pt-4'>
+      <h3 className='text-sm font-semibold'>{t('diagnostics')}</h3>
+      {canProbe ? (
+        <>
+          <div className='space-y-1.5'>
+            <Label htmlFor='topology-probe-edge'>{t('probeSource')}</Label>
+            <Select
+              value={source?.id ?? ''}
+              onValueChange={setSourceId}
+              disabled={!sources.length || running}
+            >
+              <SelectTrigger
+                id='topology-probe-edge'
+                className='w-full min-w-0'
+              >
+                <SelectValue placeholder={t('noOnlineEdge')} />
+              </SelectTrigger>
+              <SelectContent>
+                {sources.map((node) => (
+                  <SelectItem key={node.id} value={node.id}>
+                    {node.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <p className='text-xs leading-relaxed text-muted-foreground'>
+            {t(
+              target.kind === 'compute'
+                ? 'computeProbeHint'
+                : target.port
+                  ? 'tcpProbeHint'
+                  : 'icmpProbeHint',
+            )}
+          </p>
+          <Button
+            size='sm'
+            className='w-full'
+            disabled={!source || running}
+            onClick={() => {
+              if (!source) return;
+              setStarted(undefined);
+              probe.mutate(source);
+            }}
+          >
+            {running ? (
+              <LoaderCircle data-icon='inline-start' className='animate-spin' />
+            ) : (
+              <Activity data-icon='inline-start' />
+            )}
+            {t(running ? 'probeRunning' : 'probe')}
+          </Button>
+        </>
+      ) : (
+        <p className='text-sm text-muted-foreground'>
+          {t(
+            target.kind === 'connector'
+              ? 'connectorProbeHint'
+              : 'noProbeAddress',
+          )}
+        </p>
+      )}
+      {probe.isError && (
+        <ErrorInline message={getErrorMessage(probe.error, t('probeFailed'))} />
+      )}
+      {taskQuery.isError && (
+        <ErrorInline
+          message={t('probeResultFailed')}
+          onRetry={() => void taskQuery.refetch()}
+        />
+      )}
+      {task?.status === 'completed' && result && (
+        <div
+          className='space-y-2.5 rounded-lg border border-dashed p-3'
+          aria-live='polite'
+        >
+          <p className='text-xs font-medium wrap-anywhere'>
+            {started?.source.name} → {target.name}
+          </p>
+          {result.finished_at && (
+            <p className='text-xs text-muted-foreground'>
+              {formatDateTime(result.finished_at)}
+            </p>
+          )}
+          {result.error && (
+            <p className='text-sm text-destructive'>
+              {resultLabels[result.error] ??
+                (result.status === 'offline'
+                  ? t('edgeDisconnected')
+                  : result.status === 'timeout'
+                    ? t('edgeProbeTimeout')
+                    : t('probeFailed'))}
+            </p>
+          )}
+          {result.compute?.map((path) => (
+            <div
+              key={`${path.tunnel_id ?? 0}:${path.relay_id ?? 0}`}
+              className='flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-dashed pt-2 text-xs'
+            >
+              <span className='min-w-0 font-medium wrap-anywhere'>
+                {path.relay_id
+                  ? (nodes.find(
+                      (node) =>
+                        node.kind === 'relay' && node.ref_id === path.relay_id,
+                    )?.name ?? t('kind.relay'))
+                  : t('direct')}
+              </span>
+              <StatusBadge tone={path.outcome === 'connected' ? 'success' : 'destructive'}>
+                {t.has(`outcome.${path.outcome}`)
+                  ? t(`outcome.${path.outcome}`)
+                  : t('probeFailed')}
+              </StatusBadge>
+              <span className='w-full tabular-nums text-muted-foreground'>
+                {path.rtt_ms !== undefined
+                  ? t('milliseconds', { value: Number(path.rtt_ms.toFixed(1)) })
+                  : path.http_code
+                    ? `HTTP ${path.http_code}`
+                    : '—'}
+              </span>
+            </div>
+          ))}
+          {result.ping && (
+            <div className='flex flex-wrap items-center justify-between gap-2 text-xs'>
+              <StatusBadge tone={result.ping.received ? 'success' : 'destructive'}>
+                {t(result.ping.received ? 'status.connected' : 'status.failed')}
+              </StatusBadge>
+              <span className='tabular-nums'>
+                {result.ping.received
+                  ? t('milliseconds', {
+                      value: Number(result.ping.avg_ms.toFixed(1)),
+                    })
+                  : '—'}
+              </span>
+              <span className='text-muted-foreground'>
+                {t('probeReplies', {
+                  received: result.ping.received,
+                  sent: result.ping.sent,
+                })}
+              </span>
+            </div>
+          )}
+          {!result.error && (result.compute?.length || result.ping) ? (
+            <Button
+              variant='outline'
+              size='sm'
+              className='w-full'
+              onClick={() => {
+                if (started) onMeasured(started.source, target, task);
+              }}
+            >
+              {t('showMeasurement')}
+            </Button>
+          ) : null}
+        </div>
+      )}
+    </section>
+  );
+}

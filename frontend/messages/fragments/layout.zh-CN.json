@@ -25,6 +25,7 @@
       "netToolsAsn": "ASN 情报查询",
       "netToolsDns": "DNS 诊断查询",
       "netToolsQuality": "网络质量矩阵",
+      "networkTopology": "网络拓扑",
       "tunnels": "内网穿透",
       "proxyRoutes": "规则管理",
       "websites": "域名列表",
