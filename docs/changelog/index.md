@@ -25,6 +25,7 @@ sidebar: false
 - 修复网络拓扑错误渲染未实测候选链路的问题：拓扑视图与连通性诊断仅展示真实观测到的链路状态与延迟，并能准确区分无候选路径、连接失败、认证失败与执行器未就绪。
 - 计算应用概览分别展示版本加载状态和调用路径诊断入口。
 - Compute 安装器直接读取 GitHub Release 信息选择正式版或 Canary，无需在计算节点额外安装 `jq`。
+- Edge 和 Compute 的 Linux 更新脚本会应用新版 systemd unit，保留现有启动参数、drop-in 和令牌。旧版服务在更新时同步使用 `openflare` 账号。
 - Edge 和 Compute 可通过 HTTP 或 HTTPS 连接 OpenFlare Server 控制端。
 - 计算服务直连地址只在计算实例的新增和编辑表单中显示。编辑边缘节点时会保留该节点已配置的地址。
 - 修复 Relay 和 OpenFlared 在关闭自更新能力的运行环境中误判收到重启通知并退出的问题。

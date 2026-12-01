@@ -33,7 +33,7 @@ Usage:
 The default channel is stable. Pass runtime options such as --direct-listen,
 --direct-url, --tls-cert, --tls-key, or --host-fingerprint after --.
 --install-or-update uses the installation arguments only on a new host.
-Update preserves the service configuration and node token.
+Update refreshes the managed systemd unit and preserves its startup arguments and node token.
 EOF
 }
 
@@ -130,11 +130,16 @@ stage=
 restore=false
 cleanup() {
   if [[ "$restore" == true ]]; then
-    log "restoring the previous Compute binary"
-    if mv -Tf "$stage/previous" "$binary"; then
-      systemctl restart "$service" 9>&- || log "could not restart the restored binary"
+    log "restoring the previous Compute binary and systemd unit"
+    if systemctl stop "$service" 9>&- &&
+      { [[ "$stage/previous" -ef "$binary" ]] || mv -Tf "$stage/previous" "$binary"; } &&
+      cp -a --remove-destination "$stage/previous.service" "$unit" &&
+      chgrp "$previous_config_group" "$config_dir" &&
+      chown "$previous_token_owner" "$config_dir/node.token" &&
+      systemctl daemon-reload 9>&-; then
+      systemctl restart "$service" 9>&- || log "could not restart the restored service"
     else
-      log "previous binary retained in $stage/previous"
+      log "could not restore the previous Compute installation; remaining backup in $stage"
       stage=
     fi
   fi
@@ -176,18 +181,18 @@ fi
 stage="$(mktemp -d "$install_dir/.install.XXXXXX")"
 install -m 0755 "$source_dir/openflare-compute" "$stage/openflare-compute"
 
-write_service() {
-  if ! id "$service_user" >/dev/null 2>&1; then
-    useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$service_user" 9>&-
-  fi
-  local uid gid argument
-  uid="$(id -u "$service_user")"
-  gid="$(id -g "$service_user")"
-  [[ "$uid" != 0 ]] || die "Compute requires an unprivileged service account"
+if ! id "$service_user" >/dev/null 2>&1; then
+  useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$service_user" 9>&-
+fi
+uid="$(id -u "$service_user")"
+gid="$(id -g "$service_user")"
+[[ "$uid" != 0 ]] || die "Compute requires an unprivileged service account"
 
+install_credentials() {
   # The ':' prefix disables environment substitution in ExecStart. Quote
   # each argument independently and keep systemd specifiers literal.
-  local exec_start=":$binary --control-socket $run_dir/control.sock --socket $run_dir/function.sock --token-file $config_dir/node.token"
+  local argument
+  exec_start=":$binary --control-socket $run_dir/control.sock --socket $run_dir/function.sock --token-file $config_dir/node.token"
   for argument in --server-url "$server_url" "${runtime_args[@]}"; do
     [[ "$argument" != *[[:cntrl:]]* ]] || die "Compute arguments cannot contain control characters"
     argument="${argument//\\/\\\\}"
@@ -203,7 +208,11 @@ write_service() {
   else
     install -m 0600 -o "$uid" -g "$gid" "$token_file" "$config_dir/node.token"
   fi
-  cat > "$download/compute.service" <<EOF
+}
+
+write_service() {
+  local exec_start="$1"
+  cat > "$stage/compute.service" <<EOF
 [Unit]
 Description=OpenFlare Compute
 Wants=network-online.target
@@ -228,8 +237,12 @@ ProtectSystem=strict
 [Install]
 WantedBy=multi-user.target
 EOF
-  install -m 0644 "$download/compute.service" "$unit"
+  install -m 0644 "$stage/compute.service" "${unit}.tmp"
+  mv -Tf "${unit}.tmp" "$unit"
   systemctl daemon-reload 9>&-
+  [[ "$(systemctl show "$service" -p User --value)" == "$service_user" &&
+    "$(systemctl show "$service" -p Group --value)" == "$service_user" ]] ||
+    die "a systemd override sets a different Compute service account"
 }
 
 wait_for_compute() {
@@ -243,14 +256,25 @@ wait_for_compute() {
 
 if [[ "$mode" == install ]]; then
   [[ ! -e "$unit" ]] || die "Compute is already installed. Use --update."
-  write_service
+  install_credentials
 else
   [[ -f "$unit" && -x "$binary" ]] || die "install the Compute systemd service first"
+  mapfile -t exec_starts < <(sed -n 's/^ExecStart=//p' "$unit")
+  [[ ${#exec_starts[@]} == 1 && -n "${exec_starts[0]}" && "${exec_starts[0]}" != *\\ ]] || die "expected one ExecStart line in $unit"
+  exec_start="${exec_starts[0]}"
+  [[ -d "$config_dir" && ! -L "$config_dir" && -f "$config_dir/node.token" && ! -L "$config_dir/node.token" ]] ||
+    die "the existing Compute configuration directory and token file are required"
+  previous_config_group="$(stat -c %g "$config_dir")"
+  previous_token_owner="$(stat -c '%u:%g' "$config_dir/node.token")"
   ln "$binary" "$stage/previous"
+  cp -a "$unit" "$stage/previous.service"
   systemctl stop "$service" 9>&-
   restore=true
+  chgrp "$gid" "$config_dir"
+  chown "$uid:$gid" "$config_dir/node.token"
 fi
 
+write_service "$exec_start"
 mv -Tf "$stage/openflare-compute" "$binary"
 if ! systemctl start "$service" 9>&- || ! wait_for_compute; then
   if [[ "$mode" == install ]]; then

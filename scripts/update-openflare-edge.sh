@@ -39,9 +39,9 @@ OpenFlare Edge Updater
 Usage:
   update-openflare-edge.sh [canary] [OPTIONS]
 
-Updates the installed openflare-edge binary and synchronizes required systemd service
-capabilities (such as CAP_NET_RAW) without modifying other service configuration,
-tokens, snapshots, or GeoIP databases. No arguments are required for standard installations.
+Updates the installed openflare-edge binary and refreshes its managed systemd unit.
+Existing startup arguments, tokens, snapshots, and GeoIP databases are preserved.
+No arguments are required for standard installations.
 
 Options:
   canary              Update to the most recently published Edge prerelease
@@ -132,11 +132,25 @@ DOWNLOAD_URL="$(printf '%s' "$RELEASE_JSON" | grep '"browser_download_url"' | gr
 
 TMP_DIR="$(mktemp -d "/tmp/openflare-edge-update.XXXXXX")"
 STAGED_BIN=""
+RESTORE_SERVICE=false
 cleanup() {
+  if [[ "$RESTORE_SERVICE" == true ]]; then
+    log "restoring ${SERVICE_NAME}.service"
+    if [[ -f "$TMP_DIR/service-owned-files" ]]; then
+      xargs -0 -r chown -h -- "$old_uid" < "$TMP_DIR/service-owned-files" || log "could not restore service file ownership"
+    fi
+    if cp -a --remove-destination "$TMP_DIR/previous.service" "$SERVICE_PATH" && systemctl daemon-reload 9>&-; then
+      systemctl start "$SERVICE_NAME" 9>&- || log "could not restart the restored service"
+    else
+      log "could not restore ${SERVICE_NAME}.service; backup retained at $TMP_DIR/previous.service"
+      return
+    fi
+  fi
   if [[ -n "$STAGED_BIN" ]]; then rm -f -- "$STAGED_BIN"; fi
   rm -rf -- "$TMP_DIR"
 }
 trap cleanup EXIT
+trap 'exit 1' INT TERM
 
 log "downloading ${ASSET}"
 curl -fsSL -o "$TMP_DIR/$ASSET" "$DOWNLOAD_URL"
@@ -154,12 +168,42 @@ STAGED_BIN="$INSTALL_DIR/.openflare-edge.new"
 install -m 0755 "$PACKAGE_DIR/openflare-edge" "$STAGED_BIN"
 
 if [[ "$HAS_SYSTEMD_SERVICE" == true ]]; then
+  [[ "$EUID" == 0 ]] || die "run the systemd update as root"
+  [[ "$STATE_DIR" == /* && "$STATE_DIR" != / && -d "$STATE_DIR" && ! -L "$STATE_DIR" ]] || die "invalid Edge state directory"
+  mapfile -t exec_starts < <(sed -n 's/^ExecStart=//p' "$SERVICE_PATH")
+  [[ ${#exec_starts[@]} == 1 && -n "${exec_starts[0]}" && "${exec_starts[0]}" != *\\ ]] || die "expected one ExecStart line in $SERVICE_PATH"
+  installer="$PACKAGE_DIR/scripts/install-openflare-edge.sh"
+  if ! grep -Eq '^[[:xdigit:]]{64}[[:space:]]+\*?scripts/install-openflare-edge\.sh$' "$PACKAGE_DIR/SHA256SUMS"; then
+    installer="$TMP_DIR/install-openflare-edge.sh"
+    curl -fsSL -o "$installer" "https://raw.githubusercontent.com/${REPO}/main/scripts/install-openflare-edge.sh"
+  fi
+  bash "$installer" --render-systemd-unit "$STATE_DIR" "${exec_starts[0]}" > "$TMP_DIR/openflare-edge.service" 9>&-
+  old_user="$(systemctl show "$SERVICE_NAME" -p User --value)"
+  old_uid="$(id -u "${old_user:-root}")"
+  if ! id openflare >/dev/null 2>&1; then
+    useradd --system --user-group --no-create-home --shell /usr/sbin/nologin openflare 9>&-
+  fi
+  service_uid="$(id -u openflare)"
+  [[ "$service_uid" != 0 && "$old_uid" != 0 ]] || die "Edge requires an unprivileged service account"
+  cp -a -- "$SERVICE_PATH" "$TMP_DIR/previous.service"
   log "stopping ${SERVICE_NAME}"
   systemctl stop "$SERVICE_NAME" 9>&- || die "could not stop ${SERVICE_NAME}"
+  RESTORE_SERVICE=true
+  install -m 0644 "$TMP_DIR/openflare-edge.service" "${SERVICE_PATH}.tmp"
+  mv -Tf -- "${SERVICE_PATH}.tmp" "$SERVICE_PATH"
+  systemctl daemon-reload 9>&-
+  [[ "$(systemctl show "$SERVICE_NAME" -p User --value)" == openflare &&
+    "$(systemctl show "$SERVICE_NAME" -p Group --value)" == openflare ]] ||
+    die "a systemd override sets a different Edge service account"
+  if [[ "$old_uid" != "$service_uid" ]]; then
+    find -P "$STATE_DIR" -xdev -uid "$old_uid" -print0 > "$TMP_DIR/service-owned-files"
+    xargs -0 -r chown -h -- openflare < "$TMP_DIR/service-owned-files"
+  fi
 fi
 
 log "replacing ${BIN} with ${VERSION}"
 mv -Tf -- "$STAGED_BIN" "$BIN"
+RESTORE_SERVICE=false
 rm -f -- "$STATE_DIR/edge-update-next" "$STATE_DIR/edge-update-trial" "$STATE_DIR/edge-update-active"
 
 # Migrate installations that stored each release in its own directory.
@@ -172,37 +216,7 @@ if [[ -d "$INSTALL_DIR/releases" && ! -L "$INSTALL_DIR/releases" ]]; then
 fi
 rm -f -- "$INSTALL_DIR/verified-releases" "$INSTALL_DIR/verified-releases.tmp" "$INSTALL_DIR/.current.tmp"
 
-ensure_service_capabilities() {
-  local service_path="$1"
-  [[ -f "$service_path" ]] || return 0
-  local tmp_file="${service_path}.tmp"
-  local changed=false
-  local line
-  : > "$tmp_file"
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    if [[ "$line" == AmbientCapabilities=* || "$line" == CapabilityBoundingSet=* ]]; then
-      if [[ "$line" == AmbientCapabilities= || "$line" == CapabilityBoundingSet= ]]; then
-        line="${line}CAP_NET_RAW"
-        changed=true
-      elif [[ ! "$line" =~ (^|[[:space:]=])CAP_NET_RAW([[:space:]]|$) ]]; then
-        line="${line} CAP_NET_RAW"
-        changed=true
-      fi
-    fi
-    printf '%s\n' "$line" >> "$tmp_file"
-  done < "$service_path"
-  if [[ "$changed" == true ]]; then
-    chmod 0644 "$tmp_file"
-    mv -Tf -- "$tmp_file" "$service_path"
-    log "adding CAP_NET_RAW to ${SERVICE_NAME}.service"
-    systemctl daemon-reload 9>&-
-  else
-    rm -f -- "$tmp_file"
-  fi
-}
-
 if [[ "$HAS_SYSTEMD_SERVICE" == true ]]; then
-  ensure_service_capabilities "$SERVICE_PATH"
   log "starting ${SERVICE_NAME}"
   if ! systemctl start "$SERVICE_NAME" 9>&-; then
     journalctl -u "$SERVICE_NAME" -n 50 --no-pager 9>&- || true

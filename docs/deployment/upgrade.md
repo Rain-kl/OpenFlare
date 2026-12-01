@@ -52,7 +52,7 @@ Server 启动时自动执行未运行的 goose 迁移并重编站点快照。
 ## OpenFlare Edge 更新
 
 - **控制台远程更新**：在 **节点管理** 节点详情点击 **更新边缘节点** 选择稳定版或 Canary 标签，或开启 **自动更新节点**（每 6 小时自动检测稳定版）。
-- **主机脚本更新**：自动保留令牌、快照与 GeoIP 库，并在缺失时补充 `CAP_NET_RAW` 能力：
+- **主机脚本更新**：更新程序并按安装模板重写主 unit。脚本保留现有启动参数、systemd drop-in、令牌、快照与 GeoIP 库。
 
   ```bash
   curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/update-openflare-edge.sh | sudo bash
@@ -61,10 +61,12 @@ Server 启动时自动执行未运行的 goose 迁移并重编站点快照。
 
 - **Docker 更新**：保留 `openflare-edge-data` 数据卷，拉取 `:latest`（或 `:canary`）并重建容器。
 
+主机脚本以 root 运行，可应用 systemd 配置变更。控制台的 Edge 自更新由服务进程运行，只更新程序。需要同步 unit 时，使用主机脚本。
+
 ## OpenFlare Compute 更新
 
-- **控制台命令更新**：在计算实例的 **部署与设置** 中选择部署版本，点击 **复制脚本**，然后在已安装的主机上执行这条命令。更新沿用现有主控地址和节点令牌。
-- **主机脚本更新**：运行 `sudo /opt/openflare-compute/install-openflare-compute.sh --update`。追加 `canary` 可切换到预览版，追加 `--version compute-vX.Y.Z` 可指定版本。
+- **控制台命令更新**：在计算实例的 **部署与设置** 中选择部署版本，点击 **复制脚本**，然后在已安装的主机上执行这条命令。脚本同步主 unit，沿用现有主控地址和节点令牌。
+- **主机脚本更新**：使用 [Compute 更新命令](./openflare-compute.md#更新与回滚) 下载当前安装脚本并执行 `--update`。追加 `canary` 可切换到预览版，追加 `--version compute-vX.Y.Z` 可指定版本。
 - **Docker 更新**：保留配置文件挂载，拉取对应标签并重建容器。命令与参数见 [Compute 部署指南](./openflare-compute.md#docker-部署)。
 
 ## OpenFlare DNS 更新

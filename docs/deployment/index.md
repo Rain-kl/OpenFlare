@@ -48,7 +48,7 @@ flowchart TD
 
 新版 Linux 安装脚本让 Edge、Compute、Relay、连接器和 SmartDNS 使用同一系统账号 `openflare`。同机 Edge 可以通过 Compute 私有的 Unix Socket 调用执行器。各服务仍使用原有节点凭证。
 
-原生安装的现有节点可在维护窗口执行一次账号迁移。脚本保留节点令牌和状态，逐个迁移服务并恢复原先运行的服务。SmartDNS 已启用远程更新时，先安装新版 SmartDNS 更新脚本，以便它按 systemd 中的实际账号读取更新请求。
+已有 Edge 和 Compute 使用新版[主机更新脚本](./upgrade.md#openflare-edge-更新)时会应用新的服务账号。其他原生安装的节点可在维护窗口执行账号迁移。脚本保留节点令牌和状态，逐个更新服务并恢复原先运行的服务。SmartDNS 已启用远程更新时，先安装新版 SmartDNS 更新脚本，以便它按 systemd 中的实际账号读取更新请求。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/migrate-openflare-runtime-user.sh -o migrate-openflare-runtime-user.sh
