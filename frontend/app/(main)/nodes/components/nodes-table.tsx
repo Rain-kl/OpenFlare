@@ -1,6 +1,6 @@
 'use client';
 
-import { Eye, Trash2 } from 'lucide-react';
+import { Eye, Pencil, Trash2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
 import {
@@ -41,6 +41,7 @@ export type NodeListView = 'list' | 'grid';
 type NodeActionsProps = {
   deletingId: number | null;
   actionsDisabled?: boolean;
+  onEdit: (node: NodeItem) => void;
   onDelete: (node: NodeItem) => void;
 };
 
@@ -48,6 +49,7 @@ function NodeActions({
   node,
   deletingId,
   actionsDisabled,
+  onEdit,
   onDelete,
 }: NodeActionsProps & { node: NodeItem }) {
   const t = useTranslations('nodes');
@@ -58,6 +60,12 @@ function NodeActions({
         label={t('detail')}
         href={getNodeDetailHref(node)}
         disabled={actionsDisabled}
+      />
+      <ListActionButton
+        icon={Pencil}
+        label={t('edit')}
+        disabled={actionsDisabled}
+        onClick={() => onEdit(node)}
       />
       <ListActionButton
         icon={Trash2}
@@ -276,7 +284,7 @@ export function NodesTable({
 
   return (
     <div aria-busy={actions.actionsDisabled}>
-      <Table className='min-w-[59.25rem] table-fixed border-separate border-spacing-y-2'>
+      <Table className='min-w-[60.25rem] table-fixed border-separate border-spacing-y-2'>
         <colgroup>
           <col />
           <col className='w-28' />
@@ -286,7 +294,7 @@ export function NodesTable({
           <col className='w-20' />
           <col className='w-24' />
           <col className='w-37' />
-          <col className='w-20' />
+          <col className='w-24' />
         </colgroup>
         <TableHeader>
           <TableRow className='hover:bg-transparent [&>th]:h-8 [&>th]:text-xs [&>th]:whitespace-normal [&>th]:text-muted-foreground [&>th:first-child]:pl-3'>
