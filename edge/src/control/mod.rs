@@ -1,7 +1,7 @@
-use crate::config::SnapshotStore;
-pub(crate) use openflare_compute_call::control as compute;
+use crate::{config::SnapshotStore, mesh::Mesh, ofc::peer::CachePeers};
 pub(crate) use compute::read_control_body;
 use compute::{decode_bounded_response, ApiResponse, RetryDelay};
+pub(crate) use openflare_compute_call::control as compute;
 pub(crate) mod compute_probe;
 pub(crate) mod compute_routing;
 pub(crate) mod config_sync;
@@ -35,7 +35,7 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc,
+    Arc, OnceLock,
 };
 use std::time::Duration;
 use tokio::sync::{watch, Notify};
@@ -49,6 +49,9 @@ pub struct Runtime {
     state: SnapshotStore,
     pages_releases: PagesReleases,
     pages_ofpd: crate::pages::ofpd::Reader,
+    mesh: Arc<OnceLock<Arc<Mesh>>>,
+    cache_peers: CachePeers,
+    block_cache: Arc<crate::ofc::Cache>,
     http_cache: Option<&'static dyn crate::ofc::peer::http_cache::Source>,
     keys: CertificateKeyRing,
     client: Client,
@@ -68,6 +71,23 @@ pub struct Runtime {
     compute_probes: compute_probe::ProbeTargets,
     compute_paths: crate::proxy::compute_paths::PathQuality,
     compute_observations: compute_probe::ObservationRecorder,
+}
+
+struct PeerStreams {
+    cache: Arc<crate::ofc::peer::RegionalCache>,
+    pages: Arc<crate::pages::ofpd::Reader>,
+    compute: crate::compute::Ingress,
+}
+
+#[async_trait]
+impl crate::mesh::Handler for PeerStreams {
+    async fn handle(&self, mesh: &Mesh, stream: crate::mesh::Incoming) -> Result<()> {
+        if stream.prefix == crate::compute::STREAM_PREFIX {
+            self.compute.serve(mesh, stream).await
+        } else {
+            self.cache.serve(self.pages.clone(), stream).await
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,7 +127,7 @@ struct NodePayload<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     compute_path_observations: Vec<compute_probe::PathObservationReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    ofc_peer: Option<crate::ofc::peer::Advertisement>,
+    ofc_peer: Option<crate::mesh::Advertisement>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     access_logs: Vec<NodeAccessLog>,
     #[serde(skip_serializing_if = "str::is_empty")]
@@ -198,12 +218,14 @@ impl Runtime {
             .map_or_else(crate::ofc::Settings::default, |settings| {
                 settings.startup.ofc
             });
+        let cache_peers = CachePeers::default();
+        let block_cache = Arc::new(crate::ofc::Cache::new(ofc, Default::default()));
         let pages_ofpd = crate::pages::ofpd::Reader::open(
             &state_dir,
             base_url.clone(),
             client.clone(),
-            ofc,
-            crate::ofc::VolumeLedger::default(),
+            block_cache.clone(),
+            cache_peers.clone(),
         );
         Ok(Self {
             base_url,
@@ -214,6 +236,9 @@ impl Runtime {
             state,
             pages_releases,
             pages_ofpd,
+            mesh: Arc::default(),
+            cache_peers,
+            block_cache,
             http_cache: None,
             keys: CertificateKeyRing::new(),
             client,
@@ -294,6 +319,18 @@ impl Runtime {
         self.pages_releases.clone()
     }
 
+    pub(crate) fn mesh(&self) -> Arc<OnceLock<Arc<Mesh>>> {
+        self.mesh.clone()
+    }
+
+    pub(crate) fn block_cache(&self) -> Arc<crate::ofc::Cache> {
+        self.block_cache.clone()
+    }
+
+    pub(crate) fn cache_peers(&self) -> CachePeers {
+        self.cache_peers.clone()
+    }
+
     pub(crate) fn pages_ofpd(&self) -> crate::pages::ofpd::Reader {
         self.pages_ofpd.clone()
     }
@@ -354,16 +391,38 @@ impl Runtime {
                 .map_or(self.initial_ofc_port, |settings| {
                     settings.startup.ofc.ofc_peer_port
                 });
-            if let Err(error) = self.pages_ofpd.start_regional(
-                &identity.node_id,
-                peer_port,
-                self.compute_routes.clone(),
-            ) {
-                tracing::warn!(%error, "OFC regional endpoint unavailable");
-            }
-            if let Some((regional, cache)) = self.pages_ofpd.regional().zip(self.http_cache) {
-                regional.attach_http_cache(cache);
-            }
+            let mesh = if peer_port == 0 {
+                None
+            } else {
+                match Mesh::bind(&identity.node_id, peer_port) {
+                    Ok(mesh) => {
+                        let peers = Arc::new(crate::ofc::peer::RegionalCache::new(
+                            mesh.clone(),
+                            self.http_cache,
+                        ));
+                        assert!(
+                            self.cache_peers.set(peers.clone()).is_ok(),
+                            "OFC peers already initialized"
+                        );
+                        assert!(
+                            self.mesh.set(mesh.clone()).is_ok(),
+                            "Edge mesh already initialized"
+                        );
+                        Some((
+                            mesh,
+                            Arc::new(PeerStreams {
+                                cache: peers,
+                                pages: Arc::new(self.pages_ofpd.clone()),
+                                compute: crate::compute::Ingress::new(self.compute_routes.clone()),
+                            }),
+                        ))
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "Edge mesh endpoint unavailable");
+                        None
+                    }
+                }
+            };
             if let Some(current) = self.state.current() {
                 if let Err(error) = authenticated.fetch_missing_keys(&current).await {
                     tracing::warn!(%error, "initial TLS private key hydration failed");
@@ -382,9 +441,13 @@ impl Runtime {
                     &authenticated.client,
                     &wake,
                     &authenticated.keys,
-                    authenticated.pages_ofpd.regional(),
+                    authenticated.mesh.get().map(Arc::as_ref),
                 ),
-                authenticated.pages_ofpd.run_regional(),
+                async {
+                    if let Some((mesh, streams)) = mesh {
+                        mesh.run(streams).await;
+                    }
+                },
                 compute_probe::run(
                     &authenticated.compute_routes,
                     &authenticated.compute_probes,
@@ -429,10 +492,7 @@ impl Runtime {
                 ("", Some(update_error)) => update_error,
                 (config_error, _) => config_error.to_owned(),
             };
-            let ofc_epoch = self
-                .pages_ofpd
-                .regional()
-                .map(|peer| peer.directory_epoch());
+            let mesh_epoch = self.mesh.get().map(|mesh| mesh.directory_epoch());
             let response = self
                 .heartbeat(
                     node_id,
@@ -504,8 +564,8 @@ impl Runtime {
             if let Some(resource) = manifest.resources.get(TUNNEL_ROUTING_KEY) {
                 self.reconcile_tunnel_routing(resource).await;
             }
-            if let Some(epoch) = ofc_epoch {
-                self.reconcile_ofc_neighbors(epoch, &manifest).await;
+            if let Some(epoch) = mesh_epoch {
+                self.reconcile_mesh(epoch, &manifest).await;
             }
             if let (Some(executor), Some(resource)) = (
                 &self.compute_executor,
@@ -526,7 +586,7 @@ impl Runtime {
             if current.is_none() && self.reconcile_performance(performance_policy) {
                 return;
             }
-            let sleep = if ofc_epoch.is_some() {
+            let sleep = if mesh_epoch.is_some() {
                 interval.min(Duration::from_secs(10))
             } else {
                 interval
@@ -538,7 +598,7 @@ impl Runtime {
         }
     }
 
-    async fn reconcile_ofc_neighbors(&self, epoch: u64, manifest: &Manifest) {
+    async fn reconcile_mesh(&self, epoch: u64, manifest: &Manifest) {
         const KEY: &str = "ofc-neighbors.v1";
         const BACKBONE_KEY: &str = "ofc-backbone.v1";
         const TOPOLOGY_KEY: &str = "ofc-topology.v1";
@@ -546,7 +606,7 @@ impl Runtime {
         const GRAPH_KEY: &str = "ofc-graph.v1";
         const OWNERS_KEY: &str = "ofc-fill-owners.v1";
         const HTTP_KEY: &str = "ofc-http.v1";
-        let Some(regional) = self.pages_ofpd.regional() else {
+        let Some(mesh) = self.mesh.get() else {
             return;
         };
         let probe = match manifest.resources.get(PROBE_KEY) {
@@ -575,9 +635,9 @@ impl Runtime {
         ) {
             (Some(resource), _) => resource.read(self, TOPOLOGY_KEY).await,
             (None, Some(resource)) => resource.read::<Vec<_>>(self, KEY).await.map(Into::into),
-            (None, None) => Ok(crate::ofc::peer::TopologyDirectory::default()),
+            (None, None) => Ok(crate::mesh::TopologyDirectory::default()),
         }
-        .and_then(|directory| regional.reconcile(epoch, directory, probe, backbone));
+        .and_then(|directory| mesh.reconcile(epoch, directory, probe, backbone));
         if let Err(error) = result {
             tracing::warn!(%error, "could not apply OFC neighbor directory");
             return;
@@ -595,40 +655,44 @@ impl Runtime {
             };
             cache.set_http_directory(directory);
         }
-        use crate::ofc::peer::graph::{Graph, MAX_GRAPH_BYTES};
+        use crate::mesh::graph::{BackboneGraph, Graph, MAX_GRAPH_BYTES};
         let result = match manifest.resources.get(GRAPH_KEY) {
             Some(resource) if resource.revision == "backbone.v1" => resource
-                .read_bounded(self, GRAPH_KEY, MAX_GRAPH_BYTES)
+                .read_bounded::<BackboneGraph>(self, GRAPH_KEY, MAX_GRAPH_BYTES)
                 .await
-                .and_then(|graph| Graph::backbone(graph, regional.node_id())),
+                .and_then(|resource| {
+                    resource.validate_sources()?;
+                    Graph::new(resource.edges, "backbone.v1", mesh.node_id())
+                        .map(|graph| (graph, resource.sources))
+                }),
             Some(resource) => resource
                 .read_bounded(self, GRAPH_KEY, MAX_GRAPH_BYTES)
                 .await
-                .and_then(|edges| Graph::new(edges, &resource.revision, regional.node_id())),
-            None => Ok(Graph::default()),
+                .and_then(|edges| Graph::new(edges, &resource.revision, mesh.node_id()))
+                .map(|graph| (graph, Vec::new())),
+            None => Ok((Graph::default(), Vec::new())),
         };
-        let graph = result.unwrap_or_else(|error| {
+        let (graph, backbone_sources) = result.unwrap_or_else(|error| {
             tracing::warn!(%error, "could not apply OFC graph");
-            crate::ofc::peer::graph::Graph::default()
+            (Graph::default(), Vec::new())
         });
-        regional.reconcile_graph(epoch, graph);
+        mesh.reconcile_graph(epoch, graph);
         let owners = match manifest.resources.get(OWNERS_KEY) {
-            Some(resource) => {
-                resource
-                    .read(self, OWNERS_KEY)
-                    .await
-                    .and_then(|members| {
-                        crate::ofc::peer::fill::Owners::new(members, resource.sha256.clone()).map(Some)
-                    })
-            }
+            Some(resource) => resource.read(self, OWNERS_KEY).await.and_then(|members| {
+                crate::ofc::peer::fill::Owners::new(members, resource.sha256.clone()).map(Some)
+            }),
             None => Ok(None),
         };
-        regional.reconcile_fill_owners(
+        let Some(cache) = self.cache_peers.get() else {
+            return;
+        };
+        cache.reconcile_directory(
             epoch,
             owners.unwrap_or_else(|error| {
                 tracing::warn!(%error, "could not apply OFC fill owner directory");
                 None
             }),
+            backbone_sources,
         );
     }
 
@@ -837,10 +901,10 @@ impl Runtime {
             compute_capacity,
             compute_metrics,
             compute_path_observations: pending_observations.clone(),
-            ofc_peer: self
-                .pages_ofpd
-                .regional()
-                .and_then(crate::ofc::peer::Regional::advertisement),
+            ofc_peer: self.mesh.get().and_then(|mesh| mesh.advertisement()).map(|mut report| {
+                report.compute_supported = true;
+                report
+            }),
             access_logs,
             last_error,
             telemetry: Some(collector.sample(status, message, last_error, &node_ip)),
@@ -933,8 +997,8 @@ impl Runtime {
             if let Some(cache) = self.http_cache {
                 cache.set_http_directory(None);
             }
-            if let Some(regional) = self.pages_ofpd.regional() {
-                regional.revoke();
+            if let Some(mesh) = self.mesh.get() {
+                mesh.revoke();
             }
             if let Some(executor) = &self.compute_executor {
                 executor.revoke();

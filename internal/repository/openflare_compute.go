@@ -323,8 +323,8 @@ func ListReadyComputeReplicas(ctx context.Context, now time.Time) ([]ReadyComput
 	return slices.DeleteFunc(releases, func(release ReadyComputeReplica) bool { return !release.ReadyUntil.After(now) }), nil
 }
 
-// ListComputeOFCEdges locates live Edge nodes on the requested executor hosts.
-func ListComputeOFCEdges(ctx context.Context, hosts []string, since time.Time) ([]model.OpenFlareNode, error) {
+// ListComputeMeshEdges locates live Edge nodes on the requested executor hosts.
+func ListComputeMeshEdges(ctx context.Context, hosts []string, since time.Time) ([]model.OpenFlareNode, error) {
 	if len(hosts) == 0 {
 		return nil, nil
 	}

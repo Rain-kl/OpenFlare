@@ -140,6 +140,7 @@ pub struct ProxyService {
     connections: policy::ConcurrencyLimiter,
     pages_releases: crate::pages::PagesReleases,
     pages_ofpd: crate::pages::ofpd::Reader,
+    mesh: Arc<std::sync::OnceLock<Arc<crate::mesh::Mesh>>>,
     geo_ip: crate::geoip::GeoIpStore,
     pow: policy::PowState,
     access_logs: AccessLogBuffer,
@@ -375,7 +376,6 @@ impl ProxyHttp for ProxyService {
             snapshot,
             &ctx.host,
             max_object,
-            &self.pages_ofpd,
         );
         Ok(key)
     }

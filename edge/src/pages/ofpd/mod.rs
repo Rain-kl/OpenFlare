@@ -13,7 +13,7 @@ use origin::Origin;
 use crate::ofc::peer::{
     self,
     archive::{self, Archive},
-    Kind, Object, Part, Regional,
+    CachePeers, Kind, Object, Part,
 };
 use crate::ofc::{self, BlockKey, Fill, Read};
 use anyhow::{ensure, Context, Result};
@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock, RwLock},
+    sync::{Arc, Mutex, RwLock},
     time::{Duration, Instant},
 };
 use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
@@ -88,7 +88,7 @@ struct ReaderState {
     payloads: Arc<ofc::Cache>,
     origin_reads: Arc<Semaphore>,
     peer_fills: Arc<Semaphore>,
-    regional: OnceLock<Arc<Regional>>,
+    cache_peers: CachePeers,
     warm: Arc<Semaphore>,
     next_warm: Mutex<Instant>,
     next_replica: Mutex<Instant>,
@@ -100,8 +100,8 @@ impl Reader {
         state_dir: &Path,
         base_url: String,
         client: Client,
-        cache_settings: ofc::Settings,
-        volume: ofc::VolumeLedger,
+        payloads: Arc<ofc::Cache>,
+        cache_peers: CachePeers,
     ) -> Self {
         let state_path = state_dir.join("pages").join("ofpd-releases.json");
         let releases = match std::fs::read(&state_path) {
@@ -130,10 +130,10 @@ impl Reader {
             origin: Origin::new(base_url, client),
             metadata: Metadata::default(),
             admission: Arc::new(Semaphore::new(CONCURRENT_REQUESTS)),
-            payloads: Arc::new(ofc::Cache::new(cache_settings, volume)),
+            payloads,
             origin_reads: Arc::new(Semaphore::new(CONCURRENT_REQUESTS)),
             peer_fills: Arc::new(Semaphore::new(2)),
-            regional: OnceLock::new(),
+            cache_peers,
             warm: Arc::new(Semaphore::new(1)),
             next_warm: Mutex::new(Instant::now()),
             next_replica: Mutex::new(Instant::now()),
@@ -145,39 +145,8 @@ impl Reader {
         self.0.origin.authorize(token);
     }
 
-    pub(crate) fn block_cache(&self) -> Arc<ofc::Cache> {
-        self.0.payloads.clone()
-    }
-
     pub(crate) async fn initialize_disk(&self, state_dir: &Path) {
         self.0.payloads.initialize_disk(state_dir).await;
-    }
-
-    pub(crate) fn start_regional(
-        &self,
-        node_id: &str,
-        port: u16,
-        compute_routes: crate::control::compute_routing::RemoteRoutes,
-    ) -> Result<()> {
-        if port == 0 {
-            return Ok(());
-        }
-        let regional = Regional::bind(node_id, port, compute_routes)?;
-        ensure!(
-            self.0.regional.set(regional.clone()).is_ok(),
-            "OFC regional endpoint already started"
-        );
-        Ok(())
-    }
-
-    pub(crate) async fn run_regional(&self) {
-        if let Some(regional) = self.0.regional.get() {
-            regional.clone().run(Arc::new(self.clone())).await;
-        }
-    }
-
-    pub(crate) fn regional(&self) -> Option<&Regional> {
-        self.0.regional.get().map(Arc::as_ref)
     }
 
     pub(crate) async fn verify_published_root(&self, project: u64) -> Result<()> {
@@ -302,7 +271,7 @@ impl Lookup {
                 let Some(mut writer) = reader.payloads.begin_archive(archive.digest, archive.size as usize).await? else {
                     return Ok(false);
                 };
-                if reader.regional.get().is_some() && !reader.origin.claim_archive_seed(&release).await? {
+                if reader.cache_peers.get().is_some() && !reader.origin.claim_archive_seed(&release).await? {
                     return Ok(false);
                 }
                 let started = tokio::time::Instant::now();
@@ -328,7 +297,7 @@ impl Lookup {
             };
             match tokio::time::timeout(archive::transfer_budget(archive.size), download).await {
                 Ok(Ok(true)) => {
-                    if let Some(regional) = reader.regional.get() {
+                    if let Some(regional) = reader.cache_peers.get() {
                         regional.offer_archive(archive).await;
                     }
                 }
@@ -487,7 +456,7 @@ impl ReaderState {
                 &self.origin,
                 release,
                 span,
-                self.regional.get().map(Arc::as_ref),
+                self.cache_peers.get().map(Arc::as_ref),
                 &self.payloads,
             )
             .await
@@ -524,7 +493,7 @@ impl ReaderState {
             return;
         }
         if let Some((regional, object)) = self
-            .regional
+            .cache_peers
             .get()
             .zip(release.peer_object(Kind::Data).ok())
         {

@@ -242,21 +242,21 @@ func TestComputeConnectionModesAndRelayPool(t *testing.T) {
 	for _, edge := range []*model.OpenFlareNode{&localEdge, &remoteEdge} {
 		edge.OFCPeerPort = 19943
 		edge.NetworkGroup = "compute-ofc"
-		edge.CapabilitiesJSON = fmt.Sprintf("[%q]", protocol.OFCComputeCapability)
+		edge.CapabilitiesJSON = fmt.Sprintf("[%q]", protocol.EdgeMeshComputeCapability)
 		require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, edge, "ofc_peer_port", "network_group", "capabilities_json"))
 	}
 	localRoutes, err = BuildComputeRoutes(ctx, &localEdge)
 	require.NoError(t, err)
 	localPath := localRoutes[0].Replicas[0].Paths[0]
-	require.Equal(t, protocol.DirectComputePublicKey(executor.AccessToken), localPath.OFCKey)
+	require.Equal(t, protocol.DirectComputePublicKey(executor.AccessToken), localPath.MeshKey)
 	remoteRoutes, err = BuildComputeRoutes(ctx, &remoteEdge)
 	require.NoError(t, err)
 	require.Len(t, remoteRoutes, 1)
 	meshPath := remoteRoutes[0].Replicas[0].Paths[0]
-	require.Equal(t, model.ComputePathKindOFC, meshPath.Kind)
-	require.Equal(t, []string{localEdge.NodeID}, meshPath.OFCPeers)
+	require.Equal(t, model.ComputePathKindEdgeMesh, meshPath.Kind)
+	require.Equal(t, []string{localEdge.NodeID}, meshPath.MeshPeers)
 	require.Empty(t, meshPath.SocketPath)
-	require.Empty(t, meshPath.OFCKey)
+	require.Empty(t, meshPath.MeshKey)
 	require.NotEmpty(t, meshPath.Grant)
 
 	// A quarantined colocated Edge cannot receive new OFC calls.

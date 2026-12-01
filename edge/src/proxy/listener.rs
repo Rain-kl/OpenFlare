@@ -116,7 +116,7 @@ pub fn run_server(
         upstream_keepalive_pool_size = conf.upstream_keepalive_pool_size,
         "starting Pingora workers"
     );
-    let cache = super::cache::EdgeCache::new(control.pages_ofpd().block_cache());
+    let cache = super::cache::EdgeCache::new(control.block_cache(), control.cache_peers());
     control.attach_http_cache(cache.ofc_storage());
     let index_cleanup = cache.index_cleanup();
     let mut server = Server::new_with_opt_and_conf(
@@ -137,6 +137,7 @@ pub fn run_server(
             connections: Default::default(),
             pages_releases,
             pages_ofpd: control.pages_ofpd(),
+            mesh: control.mesh(),
             pow: Default::default(),
             geo_ip,
             access_logs,

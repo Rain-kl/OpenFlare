@@ -184,7 +184,7 @@ func applyOFCPeerAndCapabilities(ctx context.Context, node *model.OpenFlareNode,
 	updateNodeCapability(ctx, node, ofcTopologyGraphCapability, hasPeer && peer.TopologyGraphSupported)
 	updateNodeCapability(ctx, node, ofcThreeHopRevision, hasPeer && peer.ThreeHopSupported)
 	updateNodeCapability(ctx, node, ofcBackboneCapability, hasPeer && peer.BackboneSupported)
-	updateNodeCapability(ctx, node, protocol.OFCComputeCapability, hasPeer && peer.ComputeSupported)
+	updateNodeCapability(ctx, node, protocol.EdgeMeshComputeCapability, hasPeer && peer.ComputeSupported)
 }
 
 func applyComputeHostOnboarding(node *model.OpenFlareNode, payload protocol.NodePayload, preserveName bool) {

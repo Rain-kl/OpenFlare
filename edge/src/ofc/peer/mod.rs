@@ -1,37 +1,26 @@
 pub(crate) mod archive;
-pub(crate) mod compute;
 pub(crate) mod fill;
-pub(crate) mod graph;
 pub(crate) mod http_cache;
-mod identity;
 mod route;
 
+use crate::mesh::{route::Path, Incoming, Mesh, Topology, DIRECTORY_LEASE};
 use anyhow::{ensure, Context, Result};
 use async_trait::async_trait;
-use base64::{engine::general_purpose::STANDARD, Engine};
 use bytes::Bytes;
-use identity::{Identity, SERVER_NAME};
 use lru::LruCache;
-use quinn::{Connection, Endpoint};
-use rustls::pki_types::CertificateDer;
+use quinn::Connection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
-    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     num::NonZeroUsize,
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 use tokio::{
-    io::AsyncReadExt,
     sync::{mpsc, Semaphore},
-    time::timeout,
+    time::{timeout, timeout_at},
 };
 
-const MAX_NEIGHBORS: usize = 4;
-const MAX_INBOUND_HANDSHAKES: usize = MAX_NEIGHBORS + 1;
-const MAX_CERTIFICATE_BYTES: usize = 768;
 const MAX_PARTS: usize = 4;
 const MAX_REQUEST: usize = 8192;
 const PEER_BUDGET: Duration = Duration::from_millis(75);
@@ -41,79 +30,9 @@ const THREE_HOP_ATTEMPT_BUDGET: Duration = Duration::from_millis(60);
 const BACKBONE_ATTEMPT_BUDGET: Duration = Duration::from_millis(70);
 const BACKBONE_MAX_RTT: Duration = Duration::from_millis(55);
 const SERVER_BUDGET: Duration = Duration::from_millis(300);
-const DRAIN_BUDGET: Duration = SERVER_BUDGET;
-const DIRECTORY_LEASE: Duration = Duration::from_secs(30);
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
-const MAX_DIAL_BACKOFF: Duration = Duration::from_secs(30);
 const MISS_LIFETIME: Duration = Duration::from_secs(2);
 const HIT_LIFETIME: Duration = Duration::from_secs(30);
 pub(crate) const ORIGIN_JOIN_BUDGET: Duration = Duration::from_millis(25);
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub(crate) struct Neighbor {
-    node_id: String,
-    address: SocketAddr,
-    certificate: String,
-    #[serde(skip)]
-    probe: bool,
-    #[serde(skip)]
-    staging: bool,
-    #[serde(skip)]
-    backbone: bool,
-}
-
-#[derive(Default, Deserialize)]
-pub(crate) struct TopologyDirectory {
-    neighbors: Vec<Neighbor>,
-    staging: Option<Neighbor>,
-    #[serde(default)]
-    drain_link: String,
-}
-
-impl From<Vec<Neighbor>> for TopologyDirectory {
-    fn from(neighbors: Vec<Neighbor>) -> Self {
-        Self {
-            neighbors,
-            ..Self::default()
-        }
-    }
-}
-
-#[derive(Serialize)]
-pub(crate) struct Advertisement {
-    port: u16,
-    certificate: String,
-    probe_supported: bool,
-    topology_supported: bool,
-    topology_graph_supported: bool,
-    three_hop_supported: bool,
-    backbone_supported: bool,
-    compute_supported: bool,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    links: Vec<LinkObservation>,
-}
-
-#[derive(Serialize)]
-struct LinkObservation {
-    node_id: String,
-    connection_id: String,
-    rtt_micros: u64,
-    sent_packets: u64,
-    lost_packets: u64,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    probe: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    staging: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    backbone: bool,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum LinkRole {
-    Regional,
-    Probe,
-    Backbone,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -157,7 +76,7 @@ struct Candidate {
     node: String,
     connection: Connection,
     key: PathKey,
-    route: Option<route::Path>,
+    route: Option<Path>,
     owners: Option<String>,
     source_priority: SourcePriority,
     unknown: bool,
@@ -168,7 +87,7 @@ struct Candidate {
 
 impl Candidate {
     fn is_three_hop(&self) -> bool {
-        self.route.as_ref().is_some_and(route::Path::is_three_hop)
+        self.route.as_ref().is_some_and(Path::is_three_hop)
     }
 }
 
@@ -232,33 +151,24 @@ pub(crate) trait Source: Send + Sync + 'static {
     fn open_cached_archive(&self, archive: archive::Archive) -> Option<super::ArchiveReader>;
 }
 
-pub(crate) struct Regional {
-    node_id: String,
-    identity: Identity,
-    endpoint: Endpoint,
+pub(crate) type CachePeers = Arc<OnceLock<Arc<RegionalCache>>>;
+
+pub(crate) struct RegionalCache {
+    mesh: Arc<Mesh>,
     state: Mutex<State>,
-    requests: Arc<Semaphore>,
     archive_uploads: Arc<Semaphore>,
     forwards: Semaphore,
     origin_joins: Semaphore,
-    http_source: OnceLock<&'static dyn http_cache::Source>,
+    http_source: Option<&'static dyn http_cache::Source>,
     http_exports: Semaphore,
-    compute_routes: crate::control::compute_routing::RemoteRoutes,
-    compute_streams: Semaphore,
 }
 
 struct State {
-    neighbors: Vec<Neighbor>,
-    connections: HashMap<String, PeerConnection>,
-    probe: Option<PeerConnection>,
-    draining: Option<PeerConnection>,
-    dial_failures: HashMap<String, DialFailure>,
-    graph: graph::Graph,
     owners: Option<fill::Owners>,
-    expires: Option<Instant>,
+    backbone_sources: Vec<String>,
     epoch: u64,
     hints: LruCache<(PathKey, Object, Part), Hint>,
-    routed_reads: LruCache<PathKey, ReadQuality>,
+    reads: LruCache<PathKey, ReadQuality>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -268,17 +178,14 @@ struct PathKey {
     fill: bool,
 }
 
-struct DialFailure {
-    delay: Duration,
-    retry_at: Instant,
-}
-
-struct PeerConnection {
-    connection: Connection,
-    connection_id: String,
-    quality: ReadQuality,
-    staging: bool,
-    backbone: bool,
+impl PathKey {
+    fn direct(first: usize) -> Self {
+        Self {
+            first,
+            downstream: Vec::new(),
+            fill: false,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -367,262 +274,53 @@ struct Hint {
 impl Default for State {
     fn default() -> Self {
         Self {
-            neighbors: Vec::new(),
-            connections: HashMap::new(),
-            probe: None,
-            draining: None,
-            dial_failures: HashMap::new(),
-            graph: graph::Graph::default(),
             owners: None,
-            expires: None,
+            backbone_sources: Vec::new(),
             epoch: 0,
             hints: LruCache::new(NonZeroUsize::new(1024).expect("positive OFC hint capacity")),
-            routed_reads: LruCache::new(
-                NonZeroUsize::new(32).expect("positive OFC route capacity"),
-            ),
+            reads: LruCache::new(NonZeroUsize::new(32).expect("positive OFC route capacity")),
         }
     }
 }
 
-impl Regional {
-    pub(crate) fn node_id(&self) -> &str {
-        &self.node_id
-    }
-
-    pub(crate) fn bind(
-        node_id: &str,
-        port: u16,
-        compute_routes: crate::control::compute_routing::RemoteRoutes,
-    ) -> Result<Arc<Self>> {
-        let identity = Identity::new(node_id)?;
-        let endpoint = Endpoint::client(SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)))
-            .or_else(|_| Endpoint::client(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))))?;
-        Ok(Arc::new(Self {
-            node_id: node_id.to_owned(),
-            identity,
-            endpoint,
+impl RegionalCache {
+    pub(crate) fn new(
+        mesh: Arc<Mesh>,
+        http_source: Option<&'static dyn http_cache::Source>,
+    ) -> Self {
+        Self {
+            mesh,
             state: Mutex::default(),
-            requests: Arc::new(Semaphore::new(16)),
             archive_uploads: Arc::new(Semaphore::new(1)),
             forwards: Semaphore::new(2),
             origin_joins: Semaphore::new(4),
-            http_source: OnceLock::new(),
+            http_source,
             http_exports: Semaphore::new(4),
-            compute_routes,
-            compute_streams: Semaphore::new(compute::MAX_STREAMS),
-        }))
-    }
-
-    pub(crate) fn advertisement(&self) -> Option<Advertisement> {
-        let state = self.state.lock().expect("OFC regional state lock poisoned");
-        let mut links = Vec::new();
-        if state.active() {
-            let probe = state.neighbors.iter().find(|neighbor| neighbor.probe);
-            let probe = probe
-                .zip(state.probe.as_ref())
-                .map(|(neighbor, connection)| (&neighbor.node_id, connection, true));
-            for (id, peer, probe) in state
-                .connections
-                .iter()
-                .map(|(id, peer)| (id, peer, false))
-                .chain(probe)
-            {
-                if peer.connection.close_reason().is_none() {
-                    let stats = peer.connection.stats().path;
-                    links.push(LinkObservation {
-                        node_id: id.clone(),
-                        connection_id: peer.connection_id.clone(),
-                        rtt_micros: stats.rtt.as_micros().try_into().unwrap_or(u64::MAX),
-                        sent_packets: stats.sent_packets,
-                        lost_packets: stats.lost_packets,
-                        probe,
-                        staging: peer.staging,
-                        backbone: peer.backbone,
-                    });
-                }
-            }
-            links.sort_unstable_by(|a, b| a.node_id.cmp(&b.node_id));
         }
-        Some(Advertisement {
-            port: self.endpoint.local_addr().ok()?.port(),
-            certificate: STANDARD.encode(self.identity.certificate.as_ref()),
-            probe_supported: true,
-            topology_supported: true,
-            topology_graph_supported: true,
-            three_hop_supported: true,
-            backbone_supported: true,
-            compute_supported: true,
-            links,
-        })
     }
 
-    pub(crate) fn directory_epoch(&self) -> u64 {
-        self.state
-            .lock()
-            .expect("OFC regional state lock poisoned")
-            .epoch
+    fn state_at(&self, epoch: u64) -> std::sync::MutexGuard<'_, State> {
+        let mut state = self.state.lock().expect("OFC cache peer lock poisoned");
+        if state.epoch != epoch {
+            *state = State {
+                epoch,
+                ..State::default()
+            };
+        }
+        state
     }
 
-    pub(crate) fn reconcile(
+    pub(crate) fn reconcile_directory(
         &self,
         epoch: u64,
-        directory: TopologyDirectory,
-        probe: Option<Neighbor>,
-        backbone: Option<Neighbor>,
-    ) -> Result<()> {
-        let TopologyDirectory {
-            mut neighbors,
-            staging,
-            drain_link,
-        } = directory;
-        ensure!(neighbors.len() <= MAX_NEIGHBORS, "too many OFC neighbors");
-        let extra = if let Some(mut staging) = staging {
-            staging.staging = true;
-            Some(staging)
-        } else {
-            probe.map(|mut neighbor| {
-                neighbor.probe = true;
-                neighbor
-            })
-        };
-        if let Some(extra) = extra.filter(|extra| {
-            neighbors.iter().all(|neighbor| {
-                extra.node_id != neighbor.node_id && extra.certificate != neighbor.certificate
-            })
-        }) {
-            neighbors.push(extra);
-        }
-        if let Some(mut backbone) = backbone {
-            backbone.backbone = true;
-            neighbors.push(backbone);
-        }
-        for (index, neighbor) in neighbors.iter().enumerate() {
-            ensure!(
-                neighbor.node_id != self.node_id
-                    && neighbor.address.port() != 0
-                    && !neighbor.address.ip().is_unspecified()
-                    && !neighbor.address.ip().is_multicast()
-                    && neighbors[..index].iter().all(|previous| {
-                        previous.node_id != neighbor.node_id
-                            && previous.certificate != neighbor.certificate
-                    }),
-                "invalid OFC neighbor"
-            );
-        }
-        let mut state = self.state.lock().expect("OFC regional state lock poisoned");
-        if state.epoch != epoch {
-            return Ok(());
-        }
-        if state.draining.as_ref().is_some_and(|peer| {
-            peer.connection_id != drain_link || peer.connection.close_reason().is_some()
-        }) {
-            state.close_drain(b"OFC drain authorization ended");
-        }
-        if state.neighbors != neighbors {
-            let config = if neighbors.is_empty() {
-                None
-            } else {
-                let certificates = neighbors
-                    .iter()
-                    .map(Neighbor::certificate)
-                    .collect::<Result<Vec<_>>>()?;
-                Some(self.identity.server(
-                    certificates.into_iter(),
-                    neighbors.iter().any(|neighbor| neighbor.probe),
-                )?)
-            };
-            self.endpoint.set_server_config(config);
-            let previous = std::mem::replace(&mut state.neighbors, neighbors);
-            let State {
-                connections,
-                dial_failures,
-                neighbors,
-                probe,
-                draining,
-                ..
-            } = &mut *state;
-            connections.retain(|id, peer| {
-                let next = neighbors
-                    .iter()
-                    .find(|peer| !peer.probe && &peer.node_id == id)
-                    .filter(|next| previous.iter().any(|old| old.same_endpoint(next)));
-                if let Some(next) = next {
-                    peer.staging = next.staging;
-                    return true;
-                }
-                if peer.connection_id == drain_link && draining.is_none() {
-                    let connection = peer.connection.clone();
-                    let close = connection.clone();
-                    tokio::spawn(async move {
-                        tokio::time::sleep(DRAIN_BUDGET).await;
-                        close.close(0u32.into(), b"OFC link drained");
-                    });
-                    *draining = Some(PeerConnection {
-                        connection,
-                        connection_id: peer.connection_id.clone(),
-                        quality: ReadQuality::default(),
-                        staging: false,
-                        backbone: peer.backbone,
-                    });
-                } else {
-                    peer.connection
-                        .close(0u32.into(), b"OFC membership changed");
-                }
-                false
-            });
-            dial_failures.retain(|id, _| {
-                neighbors
-                    .iter()
-                    .any(|peer| &peer.node_id == id && previous.contains(peer))
-            });
-            if !neighbors
-                .iter()
-                .any(|candidate| candidate.probe && previous.contains(candidate))
-            {
-                if let Some(peer) = probe.take() {
-                    peer.connection.close(0u32.into(), b"OFC probe changed");
-                }
+        owners: Option<fill::Owners>,
+        backbone_sources: Vec<String>,
+    ) {
+        self.mesh.topology(|topology| {
+            if topology.epoch != epoch {
+                return;
             }
-        }
-        state.expires = Some(Instant::now() + DIRECTORY_LEASE);
-        Ok(())
-    }
-
-    pub(crate) fn revoke(&self) {
-        let mut state = self.state.lock().expect("OFC regional state lock poisoned");
-        self.endpoint.set_server_config(None);
-        state.neighbors.clear();
-        state.expires = None;
-        state.epoch += 1;
-        for (_, peer) in state.connections.drain() {
-            peer.connection
-                .close(0u32.into(), b"OFC membership revoked");
-        }
-        if let Some(peer) = state.probe.take() {
-            peer.connection
-                .close(0u32.into(), b"OFC membership revoked");
-        }
-        state.close_drain(b"OFC membership revoked");
-        state.hints.clear();
-        state.routed_reads.clear();
-        state.dial_failures.clear();
-        state.graph = graph::Graph::default();
-        state.owners = None;
-    }
-
-    pub(crate) fn reconcile_graph(&self, epoch: u64, graph: graph::Graph) {
-        let mut state = self.state.lock().expect("OFC regional state lock poisoned");
-        if state.epoch == epoch && state.active() {
-            if !graph.same_topology(&state.graph) {
-                tracing::debug!(edges = graph.len(), "OFC link graph applied");
-            }
-            state.graph = graph;
-        }
-    }
-
-    pub(crate) fn reconcile_fill_owners(&self, epoch: u64, owners: Option<fill::Owners>) {
-        let mut state = self.state.lock().expect("OFC regional state lock poisoned");
-        if state.epoch == epoch && state.active() {
+            let mut state = self.state_at(epoch);
             if state.owners.as_ref().map(fill::Owners::revision)
                 != owners.as_ref().map(fill::Owners::revision)
             {
@@ -632,297 +330,29 @@ impl Regional {
                 );
             }
             state.owners = owners;
-        }
-    }
-
-    pub(crate) async fn run(self: Arc<Self>, source: Arc<dyn Source>) {
-        let dialing = self.dial_loop(source.clone(), LinkRole::Regional);
-        let probing = self.dial_loop(source.clone(), LinkRole::Probe);
-        let backbone = self.dial_loop(source.clone(), LinkRole::Backbone);
-        let accepting = self.accept_loop(source);
-        let expiring = self.expire_loop();
-        tokio::join!(dialing, probing, backbone, accepting, expiring);
-    }
-
-    pub(crate) fn attach_http_cache(&self, cache: &'static dyn http_cache::Source) {
-        let _ = self.http_source.set(cache);
-    }
-
-    async fn expire_loop(&self) {
-        loop {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            let mut state = self.state.lock().expect("OFC regional state lock poisoned");
-            if !state.active() && !state.neighbors.is_empty() {
-                self.endpoint.set_server_config(None);
-                state.neighbors.clear();
-                state.dial_failures.clear();
-                state.graph = graph::Graph::default();
-                state.owners = None;
-                for (_, peer) in state.connections.drain() {
-                    peer.connection
-                        .close(0u32.into(), b"OFC membership expired");
-                }
-                if let Some(peer) = state.probe.take() {
-                    peer.connection
-                        .close(0u32.into(), b"OFC membership expired");
-                }
-                state.close_drain(b"OFC membership expired");
-            }
-        }
-    }
-
-    async fn accept_loop(self: &Arc<Self>, source: Arc<dyn Source>) {
-        let handshakes = Arc::new(Semaphore::new(MAX_INBOUND_HANDSHAKES));
-        while let Some(incoming) = self.endpoint.accept().await {
-            if !incoming.remote_address_validated() {
-                if let Err(error) = incoming.retry() {
-                    tracing::debug!(%error, "could not validate OFC address");
-                }
-                continue;
-            }
-            let Ok(permit) = handshakes.clone().try_acquire_owned() else {
-                incoming.refuse();
-                continue;
-            };
-            let regional = self.clone();
-            let source = source.clone();
-            tokio::spawn(async move {
-                if let Ok(Ok(connection)) = timeout(CONNECT_TIMEOUT, incoming).await {
-                    regional.establish(connection, None, source);
-                }
-                drop(permit);
-            });
-        }
-    }
-
-    async fn dial_loop(self: &Arc<Self>, source: Arc<dyn Source>, role: LinkRole) {
-        loop {
-            let pending = {
-                let mut state = self.state.lock().expect("OFC regional state lock poisoned");
-                state
-                    .connections
-                    .retain(|_, peer| peer.connection.close_reason().is_none());
-                if state
-                    .probe
-                    .as_ref()
-                    .is_some_and(|peer| peer.connection.close_reason().is_some())
-                {
-                    state.probe = None;
-                }
-                if state
-                    .draining
-                    .as_ref()
-                    .is_some_and(|peer| peer.connection.close_reason().is_some())
-                {
-                    state.draining = None;
-                }
-                let now = Instant::now();
-                state
-                    .neighbors
-                    .iter()
-                    .filter(|peer| {
-                        let available = if peer.probe {
-                            state.probe.is_none()
-                        } else {
-                            !state.connections.contains_key(&peer.node_id)
-                        };
-                        peer.role() == role
-                            && self.node_id < peer.node_id
-                            && (!(peer.probe || peer.staging) || state.draining.is_none())
-                            && available
-                            && state
-                                .dial_failures
-                                .get(&peer.node_id)
-                                .is_none_or(|failure| failure.retry_at <= now)
-                    })
-                    .cloned()
-                    .collect::<Vec<_>>()
-            };
-            for peer in pending {
-                let still_allowed = {
-                    let state = self.state.lock().expect("OFC regional state lock poisoned");
-                    state.active() && state.neighbors.contains(&peer)
-                };
-                if !still_allowed {
-                    continue;
-                }
-                if let Err(error) = self.dial(&peer, source.clone()).await {
-                    self.record_dial_failure(&peer);
-                    tracing::debug!(node_id = %peer.node_id, %error, "OFC peer connection failed");
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(rand::random::<u64>() % 500 + 500)).await;
-        }
-    }
-
-    async fn dial(self: &Arc<Self>, peer: &Neighbor, source: Arc<dyn Source>) -> Result<()> {
-        let config = self.identity.client(peer.certificate()?, peer.probe)?;
-        let handshake = self
-            .endpoint
-            .connect_with(config, peer.address, SERVER_NAME)?;
-        let connection = timeout(CONNECT_TIMEOUT, handshake).await??;
-        self.establish(connection.clone(), Some(peer), source);
-        if peer.probe {
-            // The remote directory can change while TLS is in flight.
-            if let Ok(reason) = timeout(CONNECT_TIMEOUT, connection.closed()).await {
-                return Err(reason.into());
-            }
-            self.state
-                .lock()
-                .expect("OFC regional state lock poisoned")
-                .dial_failures
-                .remove(&peer.node_id);
-        }
-        Ok(())
-    }
-
-    fn record_dial_failure(&self, peer: &Neighbor) {
-        let mut state = self.state.lock().expect("OFC regional state lock poisoned");
-        if !state.active() || !state.neighbors.contains(peer) {
-            return;
-        }
-        let delay = state
-            .dial_failures
-            .get(&peer.node_id)
-            .map_or(Duration::from_secs(1), |failure| {
-                failure.delay.saturating_mul(2)
-            })
-            .min(MAX_DIAL_BACKOFF);
-        let jitter = Duration::from_millis(rand::random::<u64>() % 500);
-        state.dial_failures.insert(
-            peer.node_id.clone(),
-            DialFailure {
-                delay,
-                retry_at: Instant::now() + delay + jitter,
-            },
-        );
-    }
-
-    fn establish(
-        self: &Arc<Self>,
-        connection: Connection,
-        target: Option<&Neighbor>,
-        source: Arc<dyn Source>,
-    ) {
-        let certificate = connection
-            .peer_identity()
-            .and_then(|identity| identity.downcast::<Vec<CertificateDer<'static>>>().ok())
-            .and_then(|certificates| certificates.first().cloned());
-        let mut state = self.state.lock().expect("OFC regional state lock poisoned");
-        let probe = identity::is_probe(&connection);
-        let peer = certificate
-            .and_then(|certificate| {
-                let certificate = STANDARD.encode(certificate.as_ref());
-                state
-                    .neighbors
-                    .iter()
-                    .find(|peer| peer.certificate == certificate)
-            })
-            .filter(|peer| {
-                state.active()
-                    && probe == Some(peer.probe)
-                    && (!(peer.probe || peer.staging) || state.draining.is_none())
-                    && match target {
-                        Some(target) => target == *peer && self.node_id < peer.node_id,
-                        None => peer.node_id < self.node_id,
-                    }
-            });
-        let Some(peer) = peer else {
-            connection.close(0u32.into(), b"OFC peer not authorized");
-            return;
-        };
-        let id = peer.node_id.clone();
-        let probe = peer.probe;
-        let previous = if probe {
-            state.probe.as_ref()
-        } else {
-            state.connections.get(&id)
-        };
-        if previous.is_some_and(|previous| previous.connection.close_reason().is_none()) {
-            connection.close(0u32.into(), b"OFC duplicate connection");
-            return;
-        }
-        let mut session = [0; 16];
-        if connection
-            .export_keying_material(&mut session, b"openflare-ofc-link-id-v1", b"")
-            .is_err()
-        {
-            connection.close(0u32.into(), b"OFC connection identity unavailable");
-            return;
-        }
-        let peer = PeerConnection {
-            connection: connection.clone(),
-            connection_id: hex::encode(session),
-            quality: ReadQuality::default(),
-            staging: peer.staging,
-            backbone: peer.backbone,
-        };
-        if probe {
-            tracing::debug!(node_id = %id, "OFC probe connected");
-            connection.set_max_concurrent_bi_streams(0u32.into());
-            state.probe = Some(peer);
-            return;
-        }
-        tracing::debug!(node_id = %id, "OFC peer connected");
-        state.dial_failures.remove(&id);
-        state.connections.insert(id.clone(), peer);
-        drop(state);
-        let regional = self.clone();
-        tokio::spawn(async move {
-            regional.serve(id, connection, source).await;
+            state.backbone_sources = backbone_sources;
         });
     }
 
-    async fn serve(self: Arc<Self>, peer: String, connection: Connection, source: Arc<dyn Source>) {
-        while let Ok((send, receive)) = connection.accept_bi().await {
-            let allowed = {
-                let state = self.state.lock().expect("OFC regional state lock poisoned");
-                state.active()
-                    && state
-                        .connection(&peer)
-                        .is_some_and(|peer| peer.connection.stable_id() == connection.stable_id())
-            };
-            if !allowed {
-                drop((send, receive));
-                continue;
-            }
-            let Ok(permit) = self.requests.clone().try_acquire_owned() else {
-                drop((send, receive));
-                continue;
-            };
-            let source = source.clone();
-            let connection = connection.clone();
-            let regional = self.clone();
-            let peer = peer.clone();
-            tokio::spawn(async move {
-                let _permit = permit;
-                if let Err(error) = regional
-                    .serve_request(&peer, connection, source, send, receive)
-                    .await
-                {
-                    tracing::debug!(%error, "OFC peer request failed");
-                }
-            });
-        }
-    }
-
     pub(crate) async fn offer_archive(&self, archive: archive::Archive) {
-        let connection = {
-            let state = self.state.lock().expect("OFC regional state lock poisoned");
-            if !state.active() {
-                return;
-            }
-            state
-                .connections
-                .values()
-                .filter(|peer| peer.usable() && !peer.backbone)
-                .min_by_key(|peer| {
-                    peer.quality
-                        .first_byte
-                        .unwrap_or_else(|| peer.connection.rtt())
-                })
-                .map(|peer| peer.connection.clone())
-        };
+        let connection = self
+            .mesh
+            .topology(|topology| {
+                let state = self.state_at(topology.epoch);
+                topology
+                    .peers()
+                    .map(|(_, peer)| peer)
+                    .filter(|peer| !peer.backbone)
+                    .min_by_key(|peer| {
+                        state
+                            .reads
+                            .peek(&PathKey::direct(peer.connection.stable_id()))
+                            .and_then(|quality| quality.first_byte)
+                            .unwrap_or_else(|| peer.connection.rtt())
+                    })
+                    .map(|peer| peer.connection.clone())
+            })
+            .flatten();
         if let Some(connection) = connection {
             archive::offer(&connection, archive).await;
         }
@@ -936,15 +366,15 @@ impl Regional {
         mut publish: impl FnMut(usize, Bytes) + Send,
     ) {
         let now = Instant::now();
-        let mut connections = {
-            let state = self.state.lock().expect("OFC regional state lock poisoned");
-            if !state.active() {
-                return;
-            }
+        let Some(mut connections) = self.mesh.topology(|topology| {
+            let state = self.state_at(topology.epoch);
+            let node = self.mesh.node_id();
             let demand = &parts[..required.max(1).min(parts.len())];
-            let mut candidates = state.candidates(&self.node_id, object, demand, now);
-            candidates.extend(state.fill_candidate(&self.node_id, object, now));
+            let mut candidates = state.candidates(topology, node, object, demand, now);
+            candidates.extend(state.fill_candidate(topology, node, object, now));
             candidates
+        }) else {
+            return;
         };
         connections.sort_by_key(|path| {
             (
@@ -1000,7 +430,7 @@ impl Regional {
                     && object.kind == Kind::Data,
             };
             let message = match path.route.as_ref() {
-                Some(route) => route.encode(&self.identity, &request, deadline),
+                Some(path) => route::encode(&self.mesh, path, &request, deadline),
                 None => match path.owners.as_ref() {
                     Some(owners) => serde_json::to_vec(&fill::FillRequest {
                         fill: &request,
@@ -1069,41 +499,39 @@ impl Regional {
 
     fn record(&self, path: &Candidate, request: &Request, observation: &FetchObservation) {
         let now = Instant::now();
-        let mut state = self.state.lock().expect("OFC regional state lock poisoned");
-        let Some(peer) = state
-            .connections
-            .get_mut(&path.node)
-            .filter(|peer| peer.connection.stable_id() == path.key.first)
-        else {
-            return;
-        };
-        let quality = if path.route.is_some() || path.owners.is_some() {
-            state
-                .routed_reads
-                .get_or_insert_mut(path.key.clone(), ReadQuality::default)
-        } else {
-            &mut peer.quality
-        };
-        update_latency(&mut quality.first_response, observation.first_response);
-        update_latency(&mut quality.first_byte, observation.first_byte);
-        if request.object.kind == Kind::Data {
-            quality.observe_tail(observation, now);
-        }
-        if (!observation.complete || path.owners.is_some()) && observation.first_byte.is_none() {
-            quality.retry_after = Some(now + Duration::from_millis(500));
-        }
-        for (part, hit) in request.parts.iter().zip(&observation.hits) {
-            if observation.complete || *hit {
-                let lifetime = if *hit { HIT_LIFETIME } else { MISS_LIFETIME };
-                state.hints.put(
-                    (path.key.clone(), request.object, *part),
-                    Hint {
-                        hit: *hit,
-                        expires: now + lifetime,
-                    },
-                );
+        self.mesh.topology(|topology| {
+            if !topology
+                .connection(&path.node)
+                .is_some_and(|peer| peer.connection.stable_id() == path.key.first)
+            {
+                return;
             }
-        }
+            let mut state = self.state_at(topology.epoch);
+            let quality = state
+                .reads
+                .get_or_insert_mut(path.key.clone(), ReadQuality::default);
+            update_latency(&mut quality.first_response, observation.first_response);
+            update_latency(&mut quality.first_byte, observation.first_byte);
+            if request.object.kind == Kind::Data {
+                quality.observe_tail(observation, now);
+            }
+            if (!observation.complete || path.owners.is_some()) && observation.first_byte.is_none()
+            {
+                quality.retry_after = Some(now + Duration::from_millis(500));
+            }
+            for (part, hit) in request.parts.iter().zip(&observation.hits) {
+                if observation.complete || *hit {
+                    let lifetime = if *hit { HIT_LIFETIME } else { MISS_LIFETIME };
+                    state.hints.put(
+                        (path.key.clone(), request.object, *part),
+                        Hint {
+                            hit: *hit,
+                            expires: now + lifetime,
+                        },
+                    );
+                }
+            }
+        });
     }
 }
 
@@ -1113,63 +541,10 @@ fn update_latency(latency: &mut Option<Duration>, sample: Option<Duration>) {
     }
 }
 
-impl Drop for Regional {
-    fn drop(&mut self) {
-        self.endpoint.close(0u32.into(), b"OFC endpoint closed");
-    }
-}
-
-impl Neighbor {
-    fn role(&self) -> LinkRole {
-        if self.backbone {
-            LinkRole::Backbone
-        } else if self.probe {
-            LinkRole::Probe
-        } else {
-            LinkRole::Regional
-        }
-    }
-
-    fn same_endpoint(&self, other: &Self) -> bool {
-        self.node_id == other.node_id
-            && self.address == other.address
-            && self.certificate == other.certificate
-            && self.probe == other.probe
-            && self.backbone == other.backbone
-    }
-
-    fn certificate(&self) -> Result<CertificateDer<'static>> {
-        ensure!(
-            self.certificate.len() <= MAX_CERTIFICATE_BYTES.div_ceil(3) * 4,
-            "oversized OFC certificate"
-        );
-        Ok(STANDARD.decode(&self.certificate)?.into())
-    }
-}
-
-impl PeerConnection {
-    fn usable(&self) -> bool {
-        !self.staging && self.connection.close_reason().is_none()
-    }
-}
-
 impl State {
-    fn close_drain(&mut self, reason: &[u8]) {
-        if let Some(peer) = self.draining.take() {
-            peer.connection.close(0u32.into(), reason);
-        }
-    }
-
-    fn active(&self) -> bool {
-        self.expires.is_some_and(|until| Instant::now() < until)
-    }
-
-    fn connection(&self, node: &str) -> Option<&PeerConnection> {
-        self.connections.get(node).filter(|peer| peer.usable())
-    }
-
     fn candidates(
         &self,
+        topology: &Topology,
         origin: &str,
         object: Object,
         parts: &[Part],
@@ -1180,16 +555,13 @@ impl State {
             .owners
             .as_ref()
             .and_then(|owners| owners.owner(object, now));
-        for (node, peer) in &self.connections {
-            if !peer.usable() {
-                continue;
-            }
+        for (node, peer) in topology.peers() {
             let first = peer.connection.stable_id();
             let rtt = peer.connection.rtt();
-            let edge = self.graph.edge(origin, node, &peer.connection_id);
+            let edge = topology.graph.edge(origin, node, &peer.connection_id);
             let cost = edge.map_or(rtt, |edge| edge.cost().max(rtt));
             let mut add = |key: PathKey,
-                           route: Option<route::Path>,
+                           route: Option<Path>,
                            rtt,
                            backbone,
                            quality: Option<&ReadQuality>| {
@@ -1224,18 +596,23 @@ impl State {
                     .as_ref()
                     .and_then(|path| path.nodes.last())
                     .unwrap_or(node);
-                let source_priority =
-                    if backbone || route.as_ref().is_some_and(route::Path::is_three_hop) {
-                        if backbone && self.graph.knows_source(destination) {
-                            SourcePriority::Backbone
-                        } else if owner == Some(destination.as_str()) {
-                            SourcePriority::Located
-                        } else {
-                            SourcePriority::Unlocated
-                        }
+                let source_priority = if backbone || route.as_ref().is_some_and(Path::is_three_hop)
+                {
+                    if backbone
+                        && self
+                            .backbone_sources
+                            .binary_search_by(|id| id.as_str().cmp(destination))
+                            .is_ok()
+                    {
+                        SourcePriority::Backbone
+                    } else if owner == Some(destination.as_str()) {
+                        SourcePriority::Located
                     } else {
-                        SourcePriority::Nearby
-                    };
+                        SourcePriority::Unlocated
+                    }
+                } else {
+                    SourcePriority::Nearby
+                };
                 candidates.push(Candidate {
                     node: node.clone(),
                     connection: peer.connection.clone(),
@@ -1259,25 +636,22 @@ impl State {
                     && cost < BACKBONE_MAX_RTT
                     && edge.is_some_and(|edge| edge.backbone))
             {
+                let key = PathKey::direct(first);
                 add(
-                    PathKey {
-                        first,
-                        downstream: Vec::new(),
-                        fill: false,
-                    },
+                    key.clone(),
                     None,
                     cost,
                     peer.backbone,
-                    Some(&peer.quality),
+                    self.reads.peek(&key),
                 );
             }
-            if !self.graph.two_hop || object.kind != Kind::Data {
+            if !topology.graph.two_hop || object.kind != Kind::Data {
                 continue;
             }
             let Some(edge) = edge.filter(|edge| edge.backbone == peer.backbone) else {
                 continue;
             };
-            for (target, downstream) in self.graph.adjacent(node) {
+            for (target, downstream) in topology.graph.adjacent(node) {
                 if target == origin
                     || !edge.can_route_with(downstream)
                     || (edge.backbone && downstream.backbone)
@@ -1300,7 +674,7 @@ impl State {
                     downstream: vec![downstream.connection_id.clone()],
                     fill: false,
                 };
-                let path = route::Path::new(
+                let path = Path::new(
                     origin,
                     node,
                     target,
@@ -1312,16 +686,16 @@ impl State {
                     Some(path),
                     cost,
                     backbone,
-                    self.routed_reads.peek(&key),
+                    self.reads.peek(&key),
                 );
             }
-            for path in self
+            for path in topology
                 .graph
                 .extended
                 .iter()
                 .filter(|path| path.links[0] == peer.connection_id)
             {
-                let Ok(edges) = self.graph.authorized_path(path) else {
+                let Ok(edges) = topology.graph.authorized_path(path) else {
                     continue;
                 };
                 let estimate = cost + edges[1].cost() + edges[2].cost();
@@ -1345,7 +719,7 @@ impl State {
                     Some(path.clone()),
                     estimate,
                     backbone,
-                    self.routed_reads.peek(&key),
+                    self.reads.peek(&key),
                 );
             }
         }
@@ -1353,54 +727,28 @@ impl State {
     }
 }
 
-impl Regional {
-    async fn serve_request(
-        &self,
-        peer: &str,
-        connection: Connection,
-        source: Arc<dyn Source>,
-        send: quinn::SendStream,
-        mut receive: quinn::RecvStream,
-    ) -> Result<()> {
-        let deadline = tokio::time::Instant::now() + SERVER_BUDGET;
-        let prefix = tokio::time::timeout_at(deadline, receive.read_u8()).await??;
-        if prefix == compute::STREAM_PREFIX {
-            return self.serve_compute(peer, &connection, send, receive).await;
-        }
-        let mut message =
-            tokio::time::timeout_at(deadline, receive.read_to_end(MAX_REQUEST - 1)).await??;
+impl RegionalCache {
+    pub(crate) async fn serve(&self, source: Arc<dyn Source>, incoming: Incoming) -> Result<()> {
+        let Incoming {
+            peer,
+            connection,
+            send,
+            mut receive,
+            prefix,
+            deadline,
+        } = incoming;
+        let mut message = timeout_at(deadline, receive.read_to_end(MAX_REQUEST - 1)).await??;
         message.insert(0, prefix);
-        let backbone = {
-            let state = self.state.lock().expect("OFC regional state lock poisoned");
-            let session = state
-                .connection(peer)
-                .into_iter()
-                .chain(state.draining.as_ref())
-                .find(|known| known.connection.stable_id() == connection.stable_id())
-                .context("OFC session is no longer authorized")?;
-            ensure!(state.active(), "OFC membership expired");
-            if session.backbone {
-                ensure!(
-                    state
-                        .graph
-                        .edge(&self.node_id, peer, &session.connection_id)
-                        .is_some_and(|edge| edge.backbone),
-                    "OFC backbone session has no confirmed link"
-                );
-            }
-            session.backbone
-        };
+        let backbone = self.mesh.session_backbone(&peer, &connection)?;
         match serde_json::from_slice(&message)? {
             Message::HttpCache(request) => {
                 ensure!(!backbone, "OFC HTTP cache is scoped to its network group");
                 let permit = self.http_exports.try_acquire().ok();
-                let source = permit
-                    .as_ref()
-                    .and_then(|_| self.http_source.get().copied());
+                let source = permit.as_ref().and(self.http_source);
                 http_cache::serve(request, source, send).await
             }
             Message::Routed(envelope) => {
-                self.serve_route(peer, &connection, source, send, &message, envelope)
+                self.serve_route(&peer, &connection, source, send, &message, envelope)
                     .await
             }
             Message::BatchRead(mut request) => {
@@ -1417,17 +765,18 @@ impl Regional {
             }
             Message::Fill(fill) => {
                 ensure!(!backbone, "OFC backbone cannot fill origin blocks");
-                let authorized = {
-                    let state = self.state.lock().expect("OFC regional state lock poisoned");
-                    state.active()
-                        && state.connection(peer).is_some_and(|known| {
+                let authorized = self
+                    .mesh
+                    .topology(|topology| {
+                        topology.connection(&peer).is_some_and(|known| {
                             known.connection.stable_id() == connection.stable_id()
-                        })
-                        && state
+                        }) && self
+                            .state_at(topology.epoch)
                             .owners
                             .as_ref()
-                            .is_some_and(|owners| owners.authorizes(&self.node_id, &fill))
-                };
+                            .is_some_and(|owners| owners.authorizes(self.mesh.node_id(), &fill))
+                    })
+                    .unwrap_or_default();
                 ensure!(
                     authorized && !fill.fill.join_origin,
                     "OFC fill owner authorization does not match"

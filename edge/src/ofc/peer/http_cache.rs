@@ -1,4 +1,4 @@
-use super::{open_request, Regional};
+use super::{open_request, RegionalCache};
 use anyhow::{ensure, Context, Result};
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -89,23 +89,19 @@ pub(super) async fn serve(
     .await?
 }
 
-impl Regional {
+impl RegionalCache {
     pub(crate) async fn fetch_http(&self, key: Key) -> Option<Response> {
-        let peer = {
-            let state = self.state.lock().expect("OFC regional state lock poisoned");
-            if !state.active() {
-                return None;
-            }
-            state
-                .connections
-                .values()
-                .filter(|peer| {
-                    peer.usable() && !peer.backbone && peer.connection.rtt() < BUDGET / 2
-                })
-                .min_by_key(|peer| peer.connection.rtt())?
-                .connection
-                .clone()
-        };
+        let peer = self
+            .mesh
+            .topology(|topology| {
+                topology
+                    .peers()
+                    .map(|(_, peer)| peer)
+                    .filter(|peer| !peer.backbone && peer.connection.rtt() < BUDGET / 2)
+                    .min_by_key(|peer| peer.connection.rtt())
+                    .map(|peer| peer.connection.clone())
+            })
+            .flatten()?;
         let response = timeout(BUDGET, async {
             let message = serde_json::to_vec(&Request { http_cache: key })?;
             let mut stream = open_request(&peer, &message).await?;

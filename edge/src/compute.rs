@@ -1,4 +1,7 @@
-use super::{route, Regional};
+use crate::{
+    control::compute_routing::{RemotePath, RemoteRoute, RemoteRoutes},
+    mesh::{route, Incoming, Mesh},
+};
 use anyhow::{ensure, Context, Result};
 use openflare_compute_call::{DEPLOYMENT_HEADER, GRANT_HEADER, NODE_HEADER};
 use pingora::{
@@ -22,11 +25,12 @@ use std::{
 use tokio::{
     io::{self as aio, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
     net::UnixStream,
+    sync::Semaphore,
     time::timeout,
 };
 
-pub(super) const STREAM_PREFIX: u8 = 0;
-pub(super) const MAX_STREAMS: usize = 4;
+pub(crate) const STREAM_PREFIX: u8 = 0;
+const MAX_STREAMS: usize = 4;
 const OPEN_TIMEOUT: Duration = Duration::from_millis(750);
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_INTENT: usize = 4096;
@@ -65,87 +69,99 @@ impl Eq for Hop {}
 
 impl std::fmt::Display for Hop {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "OFC {}", self.path.nodes.join(" -> "))
+        write!(f, "Edge {}", self.path.nodes.join(" -> "))
     }
 }
 
-impl Regional {
-    pub(crate) fn compute_hops(&self, targets: &[String]) -> Vec<Hop> {
-        let state = self.state.lock().expect("OFC regional state lock poisoned");
-        if !state.active() || !state.graph.two_hop {
-            return Vec::new();
-        }
-        let mut hops = Vec::new();
-        for (first, peer) in &state.connections {
-            if !peer.usable() {
-                continue;
+pub(crate) fn paths(mesh: &Mesh, targets: &[String]) -> Vec<Hop> {
+    let mut hops = mesh
+        .topology(|state| {
+            if !state.graph.two_hop {
+                return Vec::new();
             }
-            for (cost, path) in state.graph.compute_paths(
-                &self.node_id,
-                first,
-                &peer.connection_id,
-                targets,
-                peer.connection.rtt(),
-            ) {
-                hops.push(Hop { cost, path });
-            }
-        }
-        hops.sort_unstable_by(|a, b| (a.cost, &a.path.nodes).cmp(&(b.cost, &b.path.nodes)));
-        hops
-    }
-
-    pub(crate) fn compute_connector(
-        &self,
-        hop: &Hop,
-        route: &crate::control::compute_routing::RemoteRoute,
-        target: &crate::control::compute_routing::RemotePath,
-        budget: Duration,
-    ) -> Result<impl L4Connect + Send + Sync + use<>> {
-        let budget = budget.min(OPEN_TIMEOUT);
-        let state = self.state.lock().expect("OFC regional state lock poisoned");
-        ensure!(state.active(), "OFC membership expired");
-        let connection = state
-            .connection(&hop.path.nodes[1])
-            .filter(|peer| peer.connection_id == hop.path.links[0])
-            .context("OFC Compute first hop is unavailable")?
-            .connection
-            .clone();
-        drop(state);
-        let intent = route::Signed::new(
-            &self.identity,
-            Intent {
-                purpose: Purpose::Compute,
-                path: hop.path.clone(),
-                project: route.project_id(),
-                deployment: route.deployment_id,
-                node: target.node_id,
-                grant: target.grant.clone(),
-                expires_ms: route::now_millis() + budget.as_millis() as u64,
-            },
-        )?;
-        Ok(Connector {
-            connection,
-            message: serde_json::to_vec(&intent)?,
-            budget,
+            state
+                .peers()
+                .flat_map(|(first, peer)| {
+                    state.graph.paths_to(
+                        mesh.node_id(),
+                        first,
+                        &peer.connection_id,
+                        targets,
+                        peer.connection.rtt(),
+                        |edge| edge.compute,
+                    )
+                })
+                .map(|(cost, path)| Hop { cost, path })
+                .collect::<Vec<_>>()
         })
+        .unwrap_or_default();
+    hops.sort_unstable_by(|a, b| (a.cost, &a.path.nodes).cmp(&(b.cost, &b.path.nodes)));
+    hops
+}
+
+pub(crate) fn connector(
+    mesh: &Mesh,
+    hop: &Hop,
+    route: &RemoteRoute,
+    target: &RemotePath,
+    budget: Duration,
+) -> Result<impl L4Connect + Send + Sync + use<>> {
+    let budget = budget.min(OPEN_TIMEOUT);
+    let connection = mesh
+        .topology(|state| {
+            state
+                .connection(&hop.path.nodes[1])
+                .filter(|peer| peer.connection_id == hop.path.links[0])
+                .map(|peer| peer.connection.clone())
+        })
+        .flatten()
+        .context("Compute first hop is unavailable")?;
+    let intent = mesh.sign(Intent {
+        purpose: Purpose::Compute,
+        path: hop.path.clone(),
+        project: route.project_id(),
+        deployment: route.deployment_id,
+        node: target.node_id,
+        grant: target.grant.clone(),
+        expires_ms: route::now_millis() + budget.as_millis() as u64,
+    })?;
+    Ok(Connector {
+        connection,
+        message: serde_json::to_vec(&intent)?,
+        budget,
+    })
+}
+
+pub(crate) struct Ingress {
+    routes: RemoteRoutes,
+    streams: Semaphore,
+}
+
+impl Ingress {
+    pub(crate) fn new(routes: RemoteRoutes) -> Self {
+        Self {
+            routes,
+            streams: Semaphore::new(MAX_STREAMS),
+        }
     }
 
-    pub(super) async fn serve_compute(
-        &self,
-        peer: &str,
-        connection: &Connection,
-        send: SendStream,
-        mut receive: RecvStream,
-    ) -> Result<()> {
+    pub(crate) async fn serve(&self, mesh: &Mesh, incoming: Incoming) -> Result<()> {
+        let Incoming {
+            peer,
+            connection,
+            send,
+            mut receive,
+            ..
+        } = incoming;
         let _permit = self
-            .compute_streams
+            .streams
             .try_acquire()
-            .context("OFC Compute capacity exhausted")?;
+            .context("Edge Compute capacity exhausted")?;
         let message = timeout(OPEN_TIMEOUT, async {
             let len = usize::from(receive.read_u16().await?);
             ensure!(
                 (1..=MAX_INTENT).contains(&len),
-                "invalid OFC Compute intent length"
+                "invalid Edge Compute intent length"
             );
             let mut message = vec![0; len];
             receive.read_exact(&mut message).await?;
@@ -157,25 +173,27 @@ impl Regional {
         let budget = Duration::from_millis(intent.expires_ms.saturating_sub(route::now_millis()));
         ensure!(
             !budget.is_zero() && budget <= OPEN_TIMEOUT + Duration::from_millis(500),
-            "OFC Compute intent expired or has an invalid deadline"
+            "Edge Compute intent expired or has an invalid deadline"
         );
-        let next = self.route_next(peer, connection, &intent.path, &signed, true)?;
+        let next = mesh.route_next(&peer, &connection, &intent.path, &signed, |edge| {
+            edge.compute
+        })?;
         let incoming = QuicStream(aio::join(receive, send));
         if let Some(next) = next {
             let outgoing = timeout(budget.min(OPEN_TIMEOUT), open(&next, &message)).await??;
             return bridge(incoming, outgoing).await;
         }
         let (socket, verifier) = self
-            .compute_routes
-            .ofc_export(intent.project, intent.deployment, intent.node)
-            .context("OFC Compute deployment is unavailable on this Edge")?;
+            .routes
+            .mesh_export(intent.project, intent.deployment, intent.node)
+            .context("Edge Compute deployment is unavailable on this Edge")?;
         let mut headers = http::HeaderMap::new();
         headers.insert(NODE_HEADER, intent.node.into());
         headers.insert(DEPLOYMENT_HEADER, intent.deployment.into());
         headers.insert(GRANT_HEADER, intent.grant.parse()?);
         ensure!(
             verifier.authorize(&headers) == Some(intent.deployment),
-            "OFC Compute grant is invalid"
+            "Edge Compute grant is invalid"
         );
         let local = timeout(
             budget.min(OPEN_TIMEOUT),
@@ -202,7 +220,7 @@ async fn bridge(
 async fn open(connection: &Connection, message: &[u8]) -> Result<QuicStream> {
     ensure!(
         (1..=MAX_INTENT).contains(&message.len()),
-        "invalid OFC Compute intent length"
+        "invalid Edge Compute intent length"
     );
     let (mut send, mut receive) = connection.open_bi().await?;
     send.write_u8(STREAM_PREFIX).await?;
@@ -210,7 +228,7 @@ async fn open(connection: &Connection, message: &[u8]) -> Result<QuicStream> {
     send.write_all(message).await?;
     ensure!(
         receive.read_u8().await? == ACCEPTED,
-        "OFC Compute stream was rejected"
+        "Edge Compute stream was rejected"
     );
     Ok(QuicStream(aio::join(receive, send)))
 }
@@ -223,7 +241,7 @@ struct Connector {
 
 impl std::fmt::Debug for Connector {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OFC Compute connector")
+        f.debug_struct("Edge Compute connector")
             .finish_non_exhaustive()
     }
 }
@@ -233,7 +251,7 @@ impl L4Connect for Connector {
     async fn connect(&self, _: &SocketAddr) -> pingora::Result<Stream> {
         let stream = timeout(self.budget, open(&self.connection, &self.message))
             .await
-            .context("OFC Compute connection timed out")
+            .context("Edge Compute connection timed out")
             .and_then(|result| result)
             .map_err(|error| Error::because(ConnectError, "connect to Compute over OFC", error))?;
         Ok(VirtualSocketStream::new(Box::new(stream)).into())
@@ -281,10 +299,7 @@ impl VirtualSocket for QuicStream {
 mod tests {
     use super::*;
     use crate::control::compute_routing::{RemoteRoute, RemoteRoutes};
-    use base64::{
-        engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
-        Engine,
-    };
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
     use openssl::{pkey::PKey, sign::Signer};
     use pingora::{connectors::http::v1, upstreams::peer::HttpPeer};
     use serde_json::json;
@@ -293,70 +308,61 @@ mod tests {
     use tokio::net::UnixListener;
 
     #[tokio::test]
-    async fn ofc_compute_reaches_a_unix_executor_via_the_shortest_route() -> Result<()> {
+    async fn mesh_compute_reaches_a_unix_executor_via_the_shortest_route() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let socket = dir.path().join("exec.sock");
         let listener = UnixListener::bind(&socket)?;
         let routes = RemoteRoutes::default();
-        let a = Regional::bind("a", 0, RemoteRoutes::default())?;
-        let b = Regional::bind("b", 0, RemoteRoutes::default())?;
-        let c = Regional::bind("c", 0, routes.clone())?;
-        let source = Arc::new(crate::pages::ofpd::Reader::open(
-            dir.path(),
-            String::new(),
-            reqwest::Client::new(),
-            Default::default(),
-            Default::default(),
-        ));
-        let mut accepting = tokio::task::JoinSet::new();
+        let a = Mesh::bind("a", 0)?;
+        let b = Mesh::bind("b", 0)?;
+        let c = Mesh::bind("c", 0)?;
+        struct ComputeHandler(Ingress);
+        #[async_trait::async_trait]
+        impl crate::mesh::Handler for ComputeHandler {
+            async fn handle(&self, mesh: &Mesh, incoming: Incoming) -> Result<()> {
+                ensure!(incoming.prefix == STREAM_PREFIX, "unexpected stream");
+                self.0.serve(mesh, incoming).await
+            }
+        }
+        let mut running = tokio::task::JoinSet::new();
         for (node, neighbors) in [(&a, [&b, &c]), (&b, [&a, &c]), (&c, [&a, &b])] {
-            let neighbors = neighbors
-                .into_iter()
-                .map(|peer| super::super::Neighbor {
-                    node_id: peer.node_id.clone(),
-                    address: std::net::SocketAddr::new(
-                        "::1".parse().unwrap(),
-                        peer.endpoint.local_addr().unwrap().port(),
-                    ),
-                    certificate: STANDARD.encode(peer.identity.certificate.as_ref()),
-                    probe: false,
-                    staging: false,
-                    backbone: false,
-                })
-                .collect::<Vec<_>>();
+            let neighbors = neighbors.into_iter().map(|peer| {
+                let report = peer.advertisement().unwrap();
+                serde_json::from_value(json!({"node_id": peer.node_id(),
+                    "address": format!("[::1]:{}", report.port), "certificate": report.certificate})).unwrap()
+            }).collect::<Vec<_>>();
             node.reconcile(0, neighbors.into(), None, None)?;
             let node = node.clone();
-            let source = source.clone();
-            accepting.spawn(async move { node.accept_loop(source).await });
+            let handler = Arc::new(ComputeHandler(Ingress::new(routes.clone())));
+            running.spawn(node.run(handler));
         }
         let mut edges = Vec::new();
         for (from, to, cost) in [(&a, &b, 5_000), (&a, &c, 100_000), (&b, &c, 5_000)] {
-            let neighbor = from
-                .state
-                .lock()
-                .unwrap()
-                .neighbors
-                .iter()
-                .find(|peer| peer.node_id == to.node_id)
-                .unwrap()
-                .clone();
-            from.dial(&neighbor, source.clone()).await?;
-            timeout(OPEN_TIMEOUT, async {
-                while to.state.lock().unwrap().connection(&from.node_id).is_none() {
-                    tokio::task::yield_now().await;
+            let link = timeout(Duration::from_secs(4), async {
+                loop {
+                    let link = from
+                        .topology(|topology| {
+                            topology
+                                .connection(to.node_id())
+                                .map(|peer| peer.connection_id.clone())
+                        })
+                        .flatten();
+                    let connected = to
+                        .topology(|topology| topology.connection(from.node_id()).is_some())
+                        .unwrap_or_default();
+                    if let Some(link) = link.filter(|_| connected) {
+                        break link;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
                 }
             })
             .await?;
-            let state = from.state.lock().unwrap();
-            let connection = state.connection(&to.node_id).unwrap();
-            let hash = |peer: &Regional| {
-                hex::encode(Sha256::digest(
-                    STANDARD.encode(peer.identity.certificate.as_ref()),
-                ))
+            let hash = |peer: &Mesh| {
+                hex::encode(Sha256::digest(peer.advertisement().unwrap().certificate))
             };
             edges.push(json!({
-                "a": from.node_id, "b": to.node_id, "connection_id": connection.connection_id,
-                "rtt_micros": cost, "valid_until_unix": super::super::graph::unix_time() + 25,
+                "a": from.node_id(), "b": to.node_id(), "connection_id": link,
+                "rtt_micros": cost, "valid_until_unix": crate::mesh::graph::unix_time() + 25,
                 "a_certificate_sha256": hash(from), "b_certificate_sha256": hash(to),
                 "topology_graph": true, "three_hop": true, "compute": true,
             }));
@@ -364,15 +370,15 @@ mod tests {
         for node in [&a, &b, &c] {
             node.reconcile_graph(
                 0,
-                super::super::graph::Graph::new(
+                crate::mesh::graph::Graph::new(
                     serde_json::from_value(json!(edges))?,
                     "three-hop.v1",
-                    &node.node_id,
+                    node.node_id(),
                 )?,
             );
         }
         let key = PKey::generate_ed25519()?;
-        let expires = super::super::graph::unix_time() + 25;
+        let expires = crate::mesh::graph::unix_time() + 25;
         let message = format!("of-compute-direct-v1:3:2:1:{expires}");
         let signature =
             Signer::new_without_digest(&key)?.sign_oneshot_to_vec(message.as_bytes())?;
@@ -392,15 +398,15 @@ mod tests {
         );
         let route = ingress.get(1).unwrap().remote.unwrap();
         let target = &route.paths[0];
-        let hops = a.compute_hops(&target.ofc_peers);
+        let hops = paths(&a, &target.mesh_peers);
         assert_eq!(hops[0].path.nodes, ["a", "b", "c"]);
         assert_eq!(hops[1].path.nodes, ["a", "c"]);
-        let connect = || a.compute_connector(&hops[0], &route, target, OPEN_TIMEOUT);
+        let connect = || self::connector(&a, &hops[0], &route, target, OPEN_TIMEOUT);
         let mut peer = HttpPeer::new("127.0.0.1:0", false, String::new());
-        let connector = v1::Connector::new(None);
+        let http_connector = v1::Connector::new(None);
         peer.options.custom_l4 = Some(Arc::new(connect()?));
         assert!(
-            connector.get_http_session(&peer).await.is_err(),
+            http_connector.get_http_session(&peer).await.is_err(),
             "deployment has no export"
         );
 
@@ -410,14 +416,15 @@ mod tests {
         }]))?]));
         let mut invalid = target.clone();
         invalid.grant.push('x');
-        peer.options.custom_l4 = Some(Arc::new(a.compute_connector(
+        peer.options.custom_l4 = Some(Arc::new(self::connector(
+            &a,
             &hops[0],
             &route,
             &invalid,
             OPEN_TIMEOUT,
         )?));
         assert!(
-            connector.get_http_session(&peer).await.is_err(),
+            http_connector.get_http_session(&peer).await.is_err(),
             "invalid grant"
         );
 
@@ -436,7 +443,7 @@ mod tests {
                 .unwrap();
         });
         peer.options.custom_l4 = Some(Arc::new(connect()?));
-        let (mut session, reused) = connector.get_http_session(&peer).await?;
+        let (mut session, reused) = http_connector.get_http_session(&peer).await?;
         assert!(!reused);
         let mut request = pingora_http::RequestHeader::build("POST", b"/compute?test=1", None)?;
         request.insert_header("host", "app.example")?;

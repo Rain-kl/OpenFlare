@@ -108,7 +108,7 @@ impl Identity {
         let verifier =
             WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone())
                 .build()
-                .context("configure OFC client authentication")?;
+                .context("configure Edge mesh client authentication")?;
         let mut tls = rustls::ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()?
             .with_client_cert_verifier(verifier)

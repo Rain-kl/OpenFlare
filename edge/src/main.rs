@@ -3,9 +3,11 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use tracing_subscriber::{filter::dynamic_filter_fn, prelude::*};
 
+mod compute;
 mod config;
 mod control;
 mod geoip;
+mod mesh;
 mod ofc;
 mod pages;
 mod policy;
@@ -59,7 +61,7 @@ enum Command {
         http_listen: String,
         #[arg(long)]
         tls_listen: Option<String>,
-        /// Initial OFC UDP port before the controller sends the node policy.
+        /// Initial Edge mesh UDP port before the controller sends the node policy.
         #[arg(long, default_value_t = 19943)]
         ofc_peer_port: u16,
         /// Local compute executor control socket. Unset on proxy-only nodes.

@@ -28,8 +28,8 @@ const (
 	ComputePathKindDirect = "direct"
 	// ComputePathKindRelay connects an Edge node to a Compute executor via a Relay Noise attachment.
 	ComputePathKindRelay = "relay"
-	// ComputePathKindOFC reaches a colocated executor through an authorized Edge QUIC path.
-	ComputePathKindOFC = "ofc"
+	// ComputePathKindEdgeMesh reaches a colocated executor through an authorized Edge QUIC path.
+	ComputePathKindEdgeMesh = "ofc"
 
 	ComputePathPriorityLocalUnix = 1
 	ComputePathPriorityDirect    = 2
