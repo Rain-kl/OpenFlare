@@ -199,6 +199,7 @@ export function NodeEditorDialog({
 
   const ipManualOverride = form.watch('ip_manual_override');
   const geoManualOverride = form.watch('geo_manual_override');
+  const computeDirectUrl = form.watch('compute_direct_url');
 
   const submitForm = async (values: NodeFormValues) => {
     await onSubmit(toPayload(nodeType, values, tagState));
@@ -249,12 +250,17 @@ export function NodeEditorDialog({
               <Input
                 id='compute-direct-url'
                 type='url'
-                placeholder='https://'
+                placeholder='https://compute.example.com:8443'
                 {...form.register('compute_direct_url')}
               />
               <p className='text-xs text-muted-foreground'>
                 {compute('directEndpointHint')}
               </p>
+              {computeDirectUrl.trim().toLowerCase().startsWith('http://') && (
+                <p className='text-xs text-warning'>
+                  {compute('directEndpointHttpWarning')}
+                </p>
+              )}
             </div>
           )}
 

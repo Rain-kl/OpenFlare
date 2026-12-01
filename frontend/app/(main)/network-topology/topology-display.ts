@@ -22,6 +22,35 @@ export function statusTone(status: string) {
   return 'neutral';
 }
 
+export function accessTone(access?: string) {
+  if (
+    access === 'verified_unix' ||
+    access === 'verified_direct' ||
+    access === 'verified_relay'
+  ) {
+    return 'success';
+  }
+  if (access === 'candidate') return 'info';
+  if (access === 'executor_not_ready') return 'warning';
+  if (
+    access === 'no_candidate_paths' ||
+    access === 'connection_failed' ||
+    access === 'auth_failed'
+  ) {
+    return 'destructive';
+  }
+  return 'neutral';
+}
+
+export function isComputeUnhealthyAccess(access?: string) {
+  return (
+    access === 'no_candidate_paths' ||
+    access === 'connection_failed' ||
+    access === 'auth_failed' ||
+    access === 'executor_not_ready'
+  );
+}
+
 export function nodeDetailHref(node: TopologyNode) {
   const base = {
     edge: '/nodes/detail',
