@@ -293,15 +293,23 @@ export function NodeEditorDialog({
 
           <div className='space-y-2'>
             <Label htmlFor='node-network-group'>
-              {t('editor.networkGroup')}
+              {isCompute ? compute('networkGroup') : t('editor.networkGroup')}
             </Label>
             <Input
               id='node-network-group'
-              placeholder={t('editor.networkGroupPlaceholder')}
+              aria-describedby='node-network-group-description'
+              placeholder={
+                isCompute ? undefined : t('editor.networkGroupPlaceholder')
+              }
               {...form.register('network_group')}
             />
-            <p className='text-xs text-muted-foreground'>
-              {t('editor.networkGroupDesc')}
+            <p
+              id='node-network-group-description'
+              className='text-xs text-muted-foreground'
+            >
+              {isCompute
+                ? compute('networkGroupDescription')
+                : t('editor.networkGroupDesc')}
             </p>
           </div>
 
