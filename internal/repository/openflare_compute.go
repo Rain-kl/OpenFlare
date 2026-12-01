@@ -288,6 +288,7 @@ type ReadyComputeReplica struct {
 	DeploymentID        uint
 	ReleaseSequence     uint64
 	NodeID              uint
+	NodeType            string
 	ReadyUntil          time.Time
 	ConnectionMode      model.ComputeConnectionMode
 	HostFingerprint     string
@@ -308,7 +309,7 @@ func ListReadyComputeReplicas(ctx context.Context, now time.Time) ([]ReadyComput
 	}
 	var releases []ReadyComputeReplica
 	err := eligibleComputeReplicas(conn.Table("of_compute_projects AS p").
-		Select(`p.id AS project_id, d.id AS deployment_id, p.release_sequence, r.ready_until, n.id AS node_id,
+		Select(`p.id AS project_id, d.id AS deployment_id, p.release_sequence, r.ready_until, n.id AS node_id, n.node_type,
 			n.compute_connection_mode AS connection_mode, n.host_fingerprint AS host_fingerprint, n.compute_invoke_socket AS invoke_socket,
 			n.compute_direct_url AS direct_url, n.compute_advertised_direct_url AS advertised_direct_url,
 			n.capabilities_json AS capabilities, n.access_token AS node_token, n.compute_capacity_at AS load_sample_at, n.compute_capacity_json AS capacity`).
@@ -320,6 +321,23 @@ func ListReadyComputeReplicas(ctx context.Context, now time.Time) ([]ReadyComput
 		return nil, err
 	}
 	return slices.DeleteFunc(releases, func(release ReadyComputeReplica) bool { return !release.ReadyUntil.After(now) }), nil
+}
+
+// ListComputeOFCEdges locates live Edge nodes on the requested executor hosts.
+func ListComputeOFCEdges(ctx context.Context, hosts []string, since time.Time) ([]model.OpenFlareNode, error) {
+	if len(hosts) == 0 {
+		return nil, nil
+	}
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, errors.New(errDatabaseNotInitialized)
+	}
+	var edges []model.OpenFlareNode
+	err := conn.Select("node_id, host_fingerprint, capabilities_json").
+		Where("node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL AND ofc_peer_port > 0 AND network_group <> ''").
+		Where("host_fingerprint IN ? AND last_seen_at >= ?", hosts, since).
+		Order("node_id").Find(&edges).Error
+	return edges, err
 }
 
 // GetComputeAssignment limits access to an exact assigned version and revision.

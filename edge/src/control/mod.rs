@@ -354,7 +354,11 @@ impl Runtime {
                 .map_or(self.initial_ofc_port, |settings| {
                     settings.startup.ofc.ofc_peer_port
                 });
-            if let Err(error) = self.pages_ofpd.start_regional(&identity.node_id, peer_port) {
+            if let Err(error) = self.pages_ofpd.start_regional(
+                &identity.node_id,
+                peer_port,
+                self.compute_routes.clone(),
+            ) {
                 tracing::warn!(%error, "OFC regional endpoint unavailable");
             }
             if let Some((regional, cache)) = self.pages_ofpd.regional().zip(self.http_cache) {

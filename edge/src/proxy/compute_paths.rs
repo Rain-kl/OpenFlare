@@ -1,12 +1,13 @@
 use super::{ProxyService, RequestLogContext};
 use crate::control::compute_probe::{classify_http_reply, PathObservationReport};
-use crate::control::compute_routing::{RemotePath, RemoteRoute};
+use crate::control::compute_routing::{RemotePath, RemoteRoute, PATH_KIND_OFC};
+use crate::ofc::peer::{compute::Hop, Regional};
 use http::{Method, StatusCode};
 use lru::LruCache;
 use pingora::{proxy::Session, Error};
 use rand::Rng;
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     fmt,
     net::SocketAddr,
     num::NonZeroUsize,
@@ -23,10 +24,11 @@ const CONNECT_BUDGET: Duration = Duration::from_secs(2);
 
 type PathKey = (u64, u64, u8, u64, Arc<str>, Arc<str>);
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ComputeTargetAddr {
     Socket(SocketAddr),
     Unix(PathBuf),
+    Ofc(Arc<Hop>),
 }
 
 impl fmt::Display for ComputeTargetAddr {
@@ -34,6 +36,7 @@ impl fmt::Display for ComputeTargetAddr {
         match self {
             Self::Socket(addr) => write!(f, "{addr}"),
             Self::Unix(path) => write!(f, "unix:{}", path.display()),
+            Self::Ofc(hop) => write!(f, "{hop}"),
         }
     }
 }
@@ -104,17 +107,24 @@ fn path_key(route: &RemoteRoute, path: &RemotePath) -> PathKey {
 }
 
 impl PathQuality {
-    pub(super) fn start(&self, route: Arc<RemoteRoute>, explore: bool) -> RemoteRequest {
+    pub(super) fn start(
+        &self,
+        route: Arc<RemoteRoute>,
+        explore: bool,
+        regional: Option<&Regional>,
+    ) -> RemoteRequest {
         let now = Instant::now();
         struct ReadyCandidate {
             index: usize,
             priority: u8,
             call: Option<Duration>,
             probe: Option<Duration>,
+            ofc_cost: Option<Duration>,
         }
         let mut ready: Vec<ReadyCandidate> = Vec::with_capacity(route.paths.len());
-        let mut cooling: Vec<(u8, usize)> = Vec::new();
-        let mut busy: Vec<(u8, usize)> = Vec::new();
+        let mut cooling = Vec::new();
+        let mut busy = Vec::new();
+        let mut ofc_addresses = HashMap::new();
         let mut samples = self.0.try_lock().ok();
         for (index, path) in route
             .paths
@@ -123,6 +133,21 @@ impl PathQuality {
             .filter(|(_, path)| path.valid())
         {
             let priority = path.effective_priority();
+            let mut ofc_cost = None;
+            if path.path_kind() == PATH_KIND_OFC {
+                let Some(regional) = regional else { continue };
+                let hops = regional.compute_hops(&path.ofc_peers);
+                let Some(shortest) = hops.first() else {
+                    continue;
+                };
+                ofc_cost = Some(shortest.cost);
+                ofc_addresses.insert(
+                    index,
+                    hops.into_iter()
+                        .map(|hop| ComputeTargetAddr::Ofc(Arc::new(hop)))
+                        .collect(),
+                );
+            }
             let health = samples
                 .as_mut()
                 .map(|samples| samples.get_or_insert_mut(path_key(&route, path), Health::default));
@@ -136,11 +161,11 @@ impl PathQuality {
                         .probe_failed_at
                         .is_some_and(|at| now.duration_since(at) < SAMPLE_TTL)
             }) {
-                cooling.push((priority, index));
+                cooling.push((priority, ofc_cost, index));
                 continue;
             }
             if path.busy() {
-                busy.push((priority, index));
+                busy.push((priority, ofc_cost, index));
                 continue;
             }
             let measured = |latency: Option<&Latency>| {
@@ -153,20 +178,21 @@ impl PathQuality {
                 priority,
                 call: health.and_then(|health| measured(health.latency.as_ref())),
                 probe: health.and_then(|health| measured(health.probe.as_ref())),
+                ofc_cost,
             });
         }
         drop(samples);
 
-        ready.sort_by_key(|candidate| (candidate.priority, candidate.index));
-        busy.sort_by_key(|item| item.0);
-        cooling.sort_by_key(|item| item.0);
+        ready.sort_by_key(|candidate| (candidate.priority, candidate.ofc_cost, candidate.index));
+        busy.sort_unstable();
+        cooling.sort_unstable();
 
         if let Some(best_priority) = ready.first().map(|item| item.priority) {
             let tier_len = ready
                 .iter()
                 .take_while(|item| item.priority == best_priority)
                 .count();
-            if tier_len > 1 {
+            if tier_len > 1 && ready[0].ofc_cost.is_none() {
                 let tier = &ready[..tier_len];
                 let preferred = if tier.iter().filter(|item| item.call.is_some()).count() >= 2
                     && tier.first().is_some_and(|item| item.call.is_some())
@@ -187,14 +213,15 @@ impl PathQuality {
 
         let mut candidates: VecDeque<_> = ready.into_iter().map(|item| item.index).collect();
         let has_available_path = !candidates.is_empty();
-        candidates.extend(busy.into_iter().map(|(_, index)| index));
-        candidates.extend(cooling.into_iter().map(|(_, index)| index));
+        candidates.extend(busy.into_iter().map(|(_, _, index)| index));
+        candidates.extend(cooling.into_iter().map(|(_, _, index)| index));
         RemoteRequest {
             route,
             candidates,
             has_available_path,
             addresses: VecDeque::new(),
             deferred_addresses: VecDeque::new(),
+            ofc_addresses,
             active_path: None,
             attempt: None,
             deadline: now + CONNECT_BUDGET,
@@ -269,7 +296,7 @@ impl PathQuality {
                 let succeeded = health.last_success.as_ref().is_some_and(|(known, at)| {
                     known == address && now.duration_since(*at) < SAMPLE_TTL
                 });
-                (failed, !succeeded)
+                (failed, relay.path_kind() != PATH_KIND_OFC && !succeeded)
             });
         }
     }
@@ -407,14 +434,14 @@ mod tests {
             quality.observed_probe(&route, &route.paths[1], Some(Duration::from_millis(40)));
         }
         assert_eq!(
-            quality.start(route.clone(), false).candidates.front(),
+            quality.start(route.clone(), false, None).candidates.front(),
             Some(&1)
         );
 
         // Once direct enters cooldown, faster relay within priority 3 wins.
         quality.failed(&route, &route.paths[1], None, true);
         assert_eq!(
-            quality.start(route.clone(), false).candidates.front(),
+            quality.start(route.clone(), false, None).candidates.front(),
             Some(&0)
         );
 
@@ -434,12 +461,15 @@ mod tests {
         let unix_active = routes.get(1).unwrap().remote.unwrap();
         assert_eq!(unix_active.paths[0].path_kind(), "local_unix");
         assert_eq!(
-            quality.start(unix_active.clone(), false).candidates.front(),
+            quality
+                .start(unix_active.clone(), false, None)
+                .candidates
+                .front(),
             Some(&0)
         );
         quality.failed(&unix_active, &unix_active.paths[0], None, true);
         assert_eq!(
-            quality.start(unix_active, false).candidates.front(),
+            quality.start(unix_active, false, None).candidates.front(),
             Some(&1)
         );
     }
@@ -452,6 +482,7 @@ pub(super) struct RemoteRequest {
     pub(super) has_available_path: bool,
     pub(super) addresses: VecDeque<ComputeTargetAddr>,
     pub(super) deferred_addresses: VecDeque<(usize, VecDeque<ComputeTargetAddr>)>,
+    pub(super) ofc_addresses: HashMap<usize, VecDeque<ComputeTargetAddr>>,
     pub(super) active_path: Option<usize>,
     pub(super) attempt: Option<Attempt>,
     deadline: Instant,
@@ -534,7 +565,7 @@ fn unix_now_secs() -> i64 {
 
 impl ProxyService {
     pub(super) fn record_compute_connect_failure(&self, path: &RemotePath, detail: String) {
-        if path.node_id == 0 {
+        if !report_transport(path) {
             return;
         }
         self.compute_observations.record(PathObservationReport {
@@ -573,7 +604,7 @@ impl ProxyService {
                     .then_some(first);
                 self.compute_paths
                     .completed(&remote.route, path, attempt.address.clone(), sample);
-                if path.node_id != 0 {
+                if report_transport(path) {
                     self.compute_observations.record(PathObservationReport {
                         compute_node_id: path.node_id,
                         path_kind: path.path_kind().to_owned(),
@@ -600,7 +631,7 @@ impl ProxyService {
                 );
                 self.compute_paths
                     .failed(&remote.route, path, Some(attempt.address.clone()), true);
-                if path.node_id != 0 {
+                if report_transport(path) {
                     self.compute_observations.record(PathObservationReport {
                         compute_node_id: path.node_id,
                         path_kind: path.path_kind().to_owned(),
@@ -619,7 +650,7 @@ impl ProxyService {
             // This only affects future calls. Pingora must never replay this invocation.
             self.compute_paths
                 .failed(&remote.route, path, Some(attempt.address.clone()), true);
-            if path.node_id != 0 {
+            if report_transport(path) {
                 self.compute_observations.record(PathObservationReport {
                     compute_node_id: path.node_id,
                     path_kind: path.path_kind().to_owned(),
@@ -650,4 +681,9 @@ impl ProxyService {
             "observed remote compute invocation"
         );
     }
+}
+
+fn report_transport(path: &RemotePath) -> bool {
+    // OFC links and the final Unix hop already have their own topology observations.
+    path.node_id != 0 && path.path_kind() != PATH_KIND_OFC
 }

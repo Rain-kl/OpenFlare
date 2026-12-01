@@ -153,11 +153,16 @@ impl Reader {
         self.0.payloads.initialize_disk(state_dir).await;
     }
 
-    pub(crate) fn start_regional(&self, node_id: &str, port: u16) -> Result<()> {
+    pub(crate) fn start_regional(
+        &self,
+        node_id: &str,
+        port: u16,
+        compute_routes: crate::control::compute_routing::RemoteRoutes,
+    ) -> Result<()> {
         if port == 0 {
             return Ok(());
         }
-        let regional = Regional::bind(node_id, port)?;
+        let regional = Regional::bind(node_id, port, compute_routes)?;
         ensure!(
             self.0.regional.set(regional.clone()).is_ok(),
             "OFC regional endpoint already started"

@@ -87,7 +87,7 @@ Linux cgroup v2 下，本地执行器从控制 socket 提供容量样本。公�
 
 Compute 使用实例配置的连接方式。已有实例保留本机 Unix Socket 和直连 HTTP(S) 的自动选择，中继转发需指定中继组。
 
-1. **同机 Unix Socket**：Compute 对 `--socket` 发起带签名 `HEAD` 自检，并将 `host_fingerprint` 与 `invoke_socket_path` 上报控制面。只有与 Edge 主机指纹完全一致的同机节点才会收到 `local_unix` 路径，避免跨主机错误下发。
+1. **同机 Unix Socket**：Compute 对 `--socket` 发起带签名 `HEAD` 自检，并将 `host_fingerprint` 与 `invoke_socket_path` 上报控制面。主控只向主机指纹一致的 Edge 下发 `local_unix` 路径。远端 Edge 根据就绪部署的同机 Edge 候选，按已确认的 OFC 链路代价选择最多三跳的路径。目标 Edge 验证部署、执行器和短期调用授权后连接 Unix Socket。入口收到连接确认后才发送 HTTP 请求，已经发出的调用不会重试。
 2. **直连 HTTP(S)**：Compute 对 `--direct-listen` 发起本地回环探测并上报可访问的 `direct_url`（亦可在节点管理中设置 `compute_direct_url`）。支持 HTTP 与 HTTPS，其中明文 HTTP 仅在界面提示风险，不强制拦截。
 3. **Relay Noise 穿透**：显式选择中继转发时，主控通过 Compute 心跳下发所选中继组的候选 Relay。Compute 并发探测 Relay 的 Noise 端口与网关健康端点，通过 `POST /api/v1/agent/compute/relays/negotiate` 领取短期租约并主动建立 Rathole Noise 会话。Relay 网关使用 `compute_node_id` 匹配会话并校验 Ed25519 调用授权。
 

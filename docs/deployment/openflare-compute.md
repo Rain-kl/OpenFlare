@@ -4,11 +4,13 @@
 
 | 连接方式 | 使用条件 |
 | --- | --- |
-| 接入本机 Edge（默认） | Edge 与 Compute 运行在同一主机，通过本机 Unix Socket 调用。 |
+| 接入本机 Edge（默认） | Compute 通过 Unix Socket 接入同机 Edge。其他获准接入的 Edge 可通过 OFC QUIC 转发到该 Edge，入口在最多三跳的已授权链路中选择可用的低时延路径。 |
 | 直连 | 启用 Compute 的 HTTP(S) 监听。可在控制台指定 Edge 可达的地址，留空时使用实例上报的直连地址。 |
 | 中继转发 | 选择与 Tunnel 共用的中继组。Compute 主动向组内支持 Compute 接入的在线 Relay 建立 Noise 会话。Edge 使用 Relay 的 Tunnel 网关转发。 |
 
 升级前创建的实例继续在本机和直连路径之间自动选择。已有中继实例需在实例设置中选择「中继转发」并指定中继组。
+
+跨 Edge 调用要求主控和路径上的 Edge 均支持 `ofc-compute.v1`，并已建立且确认 OFC 链路。已配置的 OFC 骨干可承载获准的跨组调用。Compute 继续使用本机 Socket，沿用现有安装参数。
 
 ## Linux 主机安装
 

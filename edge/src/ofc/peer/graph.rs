@@ -38,6 +38,8 @@ pub(crate) struct Edge {
     pub(super) backbone: bool,
     #[serde(default)]
     backbone_route: bool,
+    #[serde(default)]
+    pub(super) compute: bool,
 }
 
 #[derive(Default)]
@@ -94,6 +96,7 @@ impl Graph {
                     && left.three_hop == right.three_hop
                     && left.backbone == right.backbone
                     && left.backbone_route == right.backbone_route
+                    && left.compute == right.compute
             })
     }
 
@@ -175,7 +178,7 @@ impl Graph {
             "OFC route uses an incompatible topology graph"
         );
         ensure!(
-            edges.len() == 2 || (self.three_hop && edges.iter().all(|edge| edge.three_hop)),
+            edges.len() <= 2 || (self.three_hop && edges.iter().all(|edge| edge.three_hop)),
             "OFC three-hop routing is disabled"
         );
         ensure!(
@@ -261,6 +264,57 @@ impl Graph {
                 .map(|to| (to, edge))
         })
     }
+
+    pub(super) fn compute_paths(
+        &self,
+        origin: &str,
+        first: &str,
+        link: &str,
+        targets: &[String],
+        rtt: Duration,
+    ) -> Vec<(Duration, super::route::Path)> {
+        let Some(edge) = self.edge(origin, first, link).filter(|edge| edge.compute) else {
+            return Vec::new();
+        };
+        let mut candidates = Vec::new();
+        let mut path = super::route::Path {
+            nodes: vec![origin.into(), first.into()],
+            links: vec![link.into()],
+        };
+        // Enumerate the bounded OFC graph. With at most three hops, each valid
+        // alternate can be tried before sending a request to the executor.
+        self.extend_compute_paths(&mut path, targets, edge.cost().max(rtt), &mut candidates);
+        candidates
+    }
+
+    fn extend_compute_paths(
+        &self,
+        path: &mut super::route::Path,
+        targets: &[String],
+        cost: Duration,
+        candidates: &mut Vec<(Duration, super::route::Path)>,
+    ) {
+        let node = path.nodes.last().expect("Compute path has a first hop");
+        if targets.contains(node) {
+            candidates.push((cost, path.clone()));
+        }
+        if path.links.len() >= if self.three_hop { 3 } else { 2 } {
+            return;
+        }
+        let node = node.clone();
+        for (next, edge) in self.adjacent(&node).filter(|(_, edge)| edge.compute) {
+            if path.nodes.iter().any(|visited| visited == next) {
+                continue;
+            }
+            path.nodes.push(next.into());
+            path.links.push(edge.connection_id.clone());
+            if self.authorized_path(path).is_ok() {
+                self.extend_compute_paths(path, targets, cost + edge.cost(), candidates);
+            }
+            path.nodes.pop();
+            path.links.pop();
+        }
+    }
 }
 
 impl Edge {
@@ -337,6 +391,7 @@ mod tests {
             three_hop,
             backbone: false,
             backbone_route: false,
+            compute: true,
         };
         let graph = Graph::new(
             vec![
