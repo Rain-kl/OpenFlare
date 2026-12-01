@@ -296,12 +296,12 @@ class Controller(http.server.BaseHTTPRequestHandler):
             self.answer(b"", 503)
         elif self.path == "/disk-too-large":
             self.server.origins[self.path] = self.server.origins.get(self.path, 0) + 1
-            self.answer(b"x" * (1024 * 1024 + 1))
+            self.answer(b"x" * (1024 * 1024 + 1), headers=(("Cache-Control", "public, max-age=60"),))
         elif self.path == "/disk-stream":
             self.server.origins[self.path] = self.server.origins.get(self.path, 0) + 1
             language = self.headers.get("Accept-Language", "en")
             self.answer((language.encode() + b"\n") * (OFPD_BLOCK + 17),
-                        headers=(("Vary", "Accept-Language"),))
+                        headers=(("Vary", "Accept-Language"), ("Cache-Control", "public, max-age=60")))
         elif self.path == "/slow-origin":
             time.sleep(1.3)
             try:
@@ -310,8 +310,10 @@ class Controller(http.server.BaseHTTPRequestHandler):
                 pass
         else:
             self.server.origins[self.path] = self.server.origins.get(self.path, 0) + 1
-            self.answer(f"{self.headers['Host']} {self.path}".encode(),
-                        headers=(("Content-Type", "text/plain"),))
+            headers = [("Content-Type", "text/plain")]
+            if self.path in ("/cache-test", "/disk-restart"):
+                headers.append(("Cache-Control", "public, max-age=60"))
+            self.answer(f"{self.headers['Host']} {self.path}".encode(), headers=headers)
 
 
     def answer_ofpd(self, deployment_id):
@@ -594,6 +596,7 @@ def release(seq, origin, tls_origin, certificate, key, *, empty=False, ws_origin
         "assets": {
             "certificates": {"1": {"cert_pem": certificate, "cert_sha256": cert_sha256}},
             "origin_error_html": "<h1>{{host}} {{status}}</h1>",
+            "static_cache_extensions": ["css"],
         },
     })
     return {
@@ -749,6 +752,29 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                     language = self.headers.get("Accept-Language", "en")
                     calls = self.server.calls
                     calls[self.path] = calls.get(self.path, 0) + 1
+                    count = calls[self.path]
+                    if self.path == "/must-validate":
+                        if count > 1:
+                            return self.answer(b"origin failed", status=503)
+                        return self.answer(b"initial", headers=(("Cache-Control", "no-cache"),))
+                    if self.path == "/background-refresh":
+                        if count > 1 and self.server.refresh_allowed.wait(3):
+                            return self.answer(b"new", headers=(("Cache-Control", "max-age=60"),))
+                        return self.answer(b"old", headers=(("Cache-Control", "max-age=0, stale-while-revalidate=60"),))
+                    if self.path == "/revalidate":
+                        if self.headers.get("If-None-Match") == '"initial"':
+                            return self.answer(b"", status=304, headers=(("Cache-Control", "s-maxage=60"),))
+                        return self.answer(b"version", headers=(
+                            ("Cache-Control", "s-maxage=0"), ("ETag", '"initial"'), ("Age", "90"),
+                        ))
+                    if self.path in ("/dynamic", "/redirect", "/asset.css", "/fallback.css"):
+                        status = 302 if self.path == "/redirect" else 200
+                        content_type = "text/css" if self.path == "/asset.css" else "text/html"
+                        return self.answer(str(count).encode(), status=status, headers=(("Content-Type", content_type),))
+                    if self.path == "/unexpected-partial":
+                        return self.answer(str(count).encode(), status=206, headers=(
+                            ("Cache-Control", "public, s-maxage=120"), ("Content-Range", "bytes 0-0/2"),
+                        ))
                     if self.path == "/stream-origin":
                         self.send_response(200)
                         self.send_header("Cache-Control", "public, s-maxage=120")
@@ -771,6 +797,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
             origin = http.server.ThreadingHTTPServer(("127.0.0.1", 0), PublicOrigin)
             origin.calls = {}
             origin.received_first = threading.Event()
+            origin.refresh_allowed = threading.Event()
             threading.Thread(target=origin.serve_forever, daemon=True).start()
             cleanup.callback(origin.server_close)
             cleanup.callback(origin.shutdown)
@@ -981,7 +1008,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 a.ofc_neighbors, b.ofc_neighbors = [advertise(b)], [advertise(a)]
                 wait_for(lambda: reported_link(a, b) & reported_link(b, a), seconds=20)
 
-                def get(port, path, language="en", headers=(), on_first=None):
+                def get(port, path, language="en", headers=(), on_first=None, status=200):
                     with socket.create_connection(("127.0.0.1", port), 4) as raw:
                         client = http.client.HTTPSConnection("127.0.0.1", port, timeout=4,
                                                              context=ssl._create_unverified_context())
@@ -989,13 +1016,15 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                         try:
                             client.request("GET", path, headers={"Host": "cache.edge.test", "Accept-Language": language, **dict(headers)})
                             response = client.getresponse()
-                            assert response.status == 200, response.status
+                            assert response.status == status, response.status
                             first = on_first(response) if on_first is not None else b""
                             return first + response.read(), response.getheader("Age")
                         finally:
                             client.close()
 
                 assert get(a_port, "/shared")[0] == b"en:1"
+                local_value, local_age = get(a_port, "/shared")
+                assert local_value == b"en:1" and int(local_age) >= 5
                 value, age = get(b_port, "/shared")
                 assert value == b"en:1" and int(age) >= 5, (value, age, origin.calls)
                 wait_for(lambda: logs[1].read_text().count("OFC HTTP cache peer copy stored") == 1)
@@ -1025,9 +1054,36 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 cookie = "=".join(("fixture", "viewer"))
                 assert get(b_port, "/shared", headers=(("Cookie", cookie),))[0] == b"en:3"
 
-                for path in ("/private", "/old"):
-                    assert get(a_port, path)[0] == b"en:1"
-                    assert get(b_port, path)[0] == b"en:2"
+                assert get(a_port, "/private")[0] == b"en:1"
+                assert get(b_port, "/private")[0] == b"en:2"
+                assert get(a_port, "/old")[0] == b"en:1"
+                assert get(a_port, "/old")[0] == b"en:2", "Age already exceeds s-maxage"
+                assert get(b_port, "/old")[0] == b"en:3"
+
+                assert get(a_port, "/must-validate")[0] == b"initial"
+                get(a_port, "/must-validate", status=503)
+                assert get(a_port, "/background-refresh")[0] == b"old"
+                assert get(a_port, "/background-refresh")[0] == b"old"
+                origin.refresh_allowed.set()
+                wait_for(lambda: get(a_port, "/background-refresh")[0] == b"new")
+                assert origin.calls["/background-refresh"] == 2
+                assert get(a_port, "/revalidate")[0] == b"version"
+                assert get(a_port, "/revalidate")[0] == b"version"
+                version, age = get(a_port, "/revalidate")
+                assert version == b"version" and int(age) < 5 and origin.calls["/revalidate"] == 2
+                for path, status in (("/dynamic", 200), ("/redirect", 302), ("/fallback.css", 200)):
+                    assert get(a_port, path, status=status)[0] == b"1"
+                    assert get(a_port, path, status=status)[0] == b"2"
+                assert get(a_port, "/asset.css")[0] == b"1"
+                assert get(a_port, "/asset.css")[0] == b"1"
+                assert get(a_port, "/unexpected-partial", status=206)[0] == b"1"
+                assert get(a_port, "/unexpected-partial", status=206)[0] == b"2"
+
+                no_store = (("Cache-Control", "no-store"),)
+                no_cache = (("Cache-Control", "no-cache"),)
+                assert get(a_port, "/request-directives", headers=no_store)[0] == b"en:1"
+                assert get(a_port, "/request-directives", headers=no_cache)[0] == b"en:2"
+                assert get(a_port, "/request-directives", headers=no_cache)[0] == b"en:3"
 
                 assert get(a_port, "/invalidate")[0] == b"en:1"
                 b.ofc_http = {**b.ofc_http, "generation": 2}

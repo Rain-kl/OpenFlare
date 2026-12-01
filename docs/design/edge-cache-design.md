@@ -48,18 +48,19 @@ zip 7z gz tar
 
 ### 2.2 响应侧可缓存性与默认 TTL（Stage B）
 
-请求准入后，回源响应在 `EdgeCache::response` 经过严格检验才写入 TinyUFO：
+请求通过准入后，Edge 检查回源响应并把符合条件的对象保存到 OFC。
 
-* **禁止入库条件**：响应包含 `Set-Cookie`、包含 `Vary: *` 或源站声明 `Cache-Control: private` / `no-store` / `no-cache` 等不可共享指令时，直接透传响应但不写入缓存（防止会话泄露）。
+* 带 `Set-Cookie`、`Vary: *`、`private` 或 `no-store` 的响应，以及 `206` 和带 `Content-Range` 的响应，跳过缓存。客户端的 `no-store` 请求绕过本机和邻居缓存。源站的 `no-cache` 响应可保存供条件验证，每次复用前都必须成功验证。
 * **缓存键隔离与 `Vary` 维度**：主缓存键对 `{snapshot_digest}|{max_object_bytes}|{scheme}|{host}|{request_uri}` 执行哈希（含查询串，日志与存储路径只留不透明哈希 ID），并通过 `Vary` 头列举请求头参与二次变体维度区分。
 * **回源并发锁**：通过全局 `CacheLock`（60 秒超时、配合性能策略 `cache_lock_wait_timeout` 与 `cache_max_lock_retries`）合并回源，抑制缓存击穿；单对象上限同时受性能策略 `cache_max_object_mib` 与存储容量限制（磁盘模式下受节点内存预算 1/4 上限约束）。
-* **状态码默认 Edge TTL**：当源站未返回显式 freshness 头（`Cache-Control` / `Expires`）时，网关应用以下默认 TTL，并可选支持 `stale_updating` / `stale_on_error`（默认 60 秒陈旧服务窗口）：
+* 本机和邻居使用同一份缓存年龄。Edge 按上游 `Age`、`Date` 和响应时间计算剩余寿命。源站返回 `304` 时，用本次验证的 `Age` 和 `Date` 重新计算。允许使用陈旧响应时，普通站点的后台刷新和回源错误窗口默认各为 60 秒，可由源站指令调整。`no-cache`、`must-revalidate`、`proxy-revalidate` 和 `s-maxage` 响应到期后必须成功验证。
+
+源站没有提供显式有效期时，默认 TTL 仅适用于后缀匹配的静态资源。HTML 响应和临时跳转需要源站声明有效期。
 
 | 响应状态码 | 默认 Edge TTL |
 | :--- | :--- |
-| `200`, `206`, `301` | `7200s`（120 分钟） |
-| `302`, `303` | `1200s`（20 分钟） |
-| `404`, `410` | `180s`（3 分钟） |
+| `200`, `301` | `7200s`（120 分钟） |
+| `404`, `410` | `30s` |
 
 ---
 
