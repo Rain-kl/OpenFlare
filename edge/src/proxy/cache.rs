@@ -75,7 +75,8 @@ impl EdgeCache {
             return;
         }
         if sharing::allowed_request(request) {
-            self.storage.scope_key(key, route.id, snapshot, max_object);
+            self.storage
+                .scope_key(key, route.id, snapshot, max_object, request);
         }
     }
 
@@ -224,6 +225,10 @@ fn default_ttl(status: http::StatusCode) -> Option<Duration> {
 }
 
 pub(super) fn variance(meta: &CacheMeta, request: &RequestHeader) -> Option<HashBinary> {
+    variance_with(meta, |name| sharing::vary_values(request, name))
+}
+
+fn variance_with(meta: &CacheMeta, values: impl Fn(&str) -> Vec<u8>) -> Option<HashBinary> {
     let mut builder = VarianceBuilder::new();
     for value in meta
         .response_header()
@@ -237,13 +242,7 @@ pub(super) fn variance(meta: &CacheMeta, request: &RequestHeader) -> Option<Hash
             .map(str::trim)
             .filter(|name| !name.is_empty())
         {
-            let joined = request
-                .headers
-                .get_all(name)
-                .iter()
-                .flat_map(|value| value.as_bytes().iter().copied().chain([0]))
-                .collect();
-            builder.add_owned_name_value(name.to_ascii_lowercase(), joined);
+            builder.add_owned_name_value(name.to_ascii_lowercase(), values(name));
         }
     }
     builder.finalize()

@@ -749,6 +749,16 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                     language = self.headers.get("Accept-Language", "en")
                     calls = self.server.calls
                     calls[self.path] = calls.get(self.path, 0) + 1
+                    if self.path == "/stream-origin":
+                        self.send_response(200)
+                        self.send_header("Cache-Control", "public, s-maxage=120")
+                        self.send_header("Content-Length", str(2 * OFPD_BLOCK))
+                        self.end_headers()
+                        self.wfile.write(b"a" * OFPD_BLOCK)
+                        self.wfile.flush()
+                        if self.server.received_first.wait(3):
+                            self.wfile.write(b"b" * OFPD_BLOCK)
+                        return
                     cache_control = {
                         "/private": "private, max-age=120",
                         "/old": "public, s-maxage=10",
@@ -760,6 +770,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
 
             origin = http.server.ThreadingHTTPServer(("127.0.0.1", 0), PublicOrigin)
             origin.calls = {}
+            origin.received_first = threading.Event()
             threading.Thread(target=origin.serve_forever, daemon=True).start()
             cleanup.callback(origin.server_close)
             cleanup.callback(origin.shutdown)
@@ -970,7 +981,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 a.ofc_neighbors, b.ofc_neighbors = [advertise(b)], [advertise(a)]
                 wait_for(lambda: reported_link(a, b) & reported_link(b, a), seconds=20)
 
-                def get(port, path, language="en", headers=()):
+                def get(port, path, language="en", headers=(), on_first=None):
                     with socket.create_connection(("127.0.0.1", port), 4) as raw:
                         client = http.client.HTTPSConnection("127.0.0.1", port, timeout=4,
                                                              context=ssl._create_unverified_context())
@@ -979,13 +990,37 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                             client.request("GET", path, headers={"Host": "cache.edge.test", "Accept-Language": language, **dict(headers)})
                             response = client.getresponse()
                             assert response.status == 200, response.status
-                            return response.read(), response.getheader("Age")
+                            first = on_first(response) if on_first is not None else b""
+                            return first + response.read(), response.getheader("Age")
                         finally:
                             client.close()
 
                 assert get(a_port, "/shared")[0] == b"en:1"
                 value, age = get(b_port, "/shared")
                 assert value == b"en:1" and int(age) >= 5, (value, age, origin.calls)
+                wait_for(lambda: logs[1].read_text().count("OFC HTTP cache peer copy stored") == 1)
+                before_hits = logs[1].read_text().count("OFC HTTP cache peer hit")
+                assert get(a_port, "/variant", "en")[0] == b"en:1"
+                assert get(a_port, "/variant", "fr")[0] == b"fr:2"
+                assert get(b_port, "/variant", "fr")[0] == b"fr:2"
+                assert logs[1].read_text().count("OFC HTTP cache peer hit") == before_hits + 1
+                wait_for(lambda: logs[1].read_text().count("OFC HTTP cache peer copy stored") == 2)
+                before_hits = logs[1].read_text().count("OFC HTTP cache peer hit")
+                assert get(b_port, "/variant", "fr")[0] == b"fr:2"
+                assert logs[1].read_text().count("OFC HTTP cache peer hit") == before_hits
+                assert get(b_port, "/variant", "en")[0] == b"en:1"
+                assert origin.calls["/variant"] == 2
+
+                def release_origin(response):
+                    first = response.read(1)
+                    assert first == b"a"
+                    origin.received_first.set()
+                    return first
+
+                payload, _ = get(a_port, "/stream-origin", on_first=release_origin)
+                assert payload == b"a" * OFPD_BLOCK + b"b" * OFPD_BLOCK
+                assert get(b_port, "/stream-origin")[0] == payload
+                assert origin.calls["/stream-origin"] == 1
                 assert get(b_port, "/shared", "fr")[0] == b"fr:2"
                 cookie = "=".join(("fixture", "viewer"))
                 assert get(b_port, "/shared", headers=(("Cookie", cookie),))[0] == b"en:3"
@@ -1001,7 +1036,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 a.ofc_http = {**a.ofc_http, "generation": 2}
                 wait_for(lambda: "OFC HTTP cache directory applied generation=2" in logs[0].read_text())
                 assert get(a_port, "/invalidate")[0] == b"en:2"
-                print("OFC HTTP cache shared a fresh variant and honored cookie, expiry and generation boundaries")
+                print("OFC HTTP cache streamed the response, retained the peer hit and selected Vary in one lookup")
                 return
             if three_hop or backbone:
                 c, c_port, _ = start_node("fixture-c")

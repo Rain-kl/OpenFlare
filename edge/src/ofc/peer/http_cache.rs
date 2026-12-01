@@ -1,17 +1,22 @@
 use super::{open_request, RegionalCache};
+use crate::ofc::{BlockRef, Cache};
 use anyhow::{ensure, Context, Result};
-use async_trait::async_trait;
 use bytes::Bytes;
-use quinn::SendStream;
+use quinn::{RecvStream, SendStream};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tokio::time::timeout;
 
 pub(crate) const MAX_BODY: usize = 256 << 10;
 pub(crate) const MAX_HEADER: usize = 8 << 10;
 pub(crate) const LEASE: Duration = super::DIRECTORY_LEASE;
 pub(crate) const BUDGET: Duration = Duration::from_millis(50);
+const BODY_TIMEOUT: Duration = Duration::from_secs(2);
+const FRAME_BYTES: usize = 8 << 10;
+const STREAM_FLAG: u32 = 1 << 31;
+pub(crate) const VARY_NAMES: [&str; 3] = ["accept", "accept-encoding", "accept-language"];
+pub(crate) type VariantHeaders = [Vec<u8>; VARY_NAMES.len()];
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub(crate) struct Directory {
@@ -41,16 +46,55 @@ pub(crate) struct Key {
 #[derive(Deserialize, Serialize)]
 pub(super) struct Request {
     http_cache: Key,
+    // Older peers ignore this optional field and reply with their original framing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    variant: Option<VariantHeaders>,
+}
+
+pub(crate) struct Export {
+    pub(crate) metadata: Arc<[u8]>,
+    pub(crate) length: usize,
+    pub(crate) cache: Arc<Cache>,
+    pub(crate) blocks: Vec<BlockRef>,
 }
 
 pub(crate) struct Response {
     pub(crate) metadata: Vec<u8>,
-    pub(crate) body: Bytes,
+    pub(crate) length: usize,
+    pub(crate) streamed: bool,
+    pub(crate) first: Option<Bytes>,
+    stream: RecvStream,
+    remaining: usize,
 }
 
-#[async_trait]
+impl Response {
+    pub(crate) fn complete(&self) -> bool {
+        self.remaining == 0 && self.first.is_none()
+    }
+
+    pub(crate) async fn read_body(&mut self) -> Result<Option<Bytes>> {
+        if let Some(first) = self.first.take() {
+            return Ok(Some(first));
+        }
+        if self.complete() {
+            return Ok(None);
+        }
+        Ok(Some(timeout(BODY_TIMEOUT, self.read_frame()).await??))
+    }
+
+    async fn read_frame(&mut self) -> Result<Bytes> {
+        let size = self.remaining.min(FRAME_BYTES);
+        let bytes = read_verified(&mut self.stream, size).await?;
+        if self.remaining == size {
+            ensure_eof(&mut self.stream).await?;
+        }
+        self.remaining -= size;
+        Ok(bytes)
+    }
+}
+
 pub(crate) trait Source: Send + Sync {
-    async fn fresh_http(&self, key: Key) -> Option<Response>;
+    fn fresh_http(&self, key: Key, variant: Option<&VariantHeaders>) -> Option<Export>;
     fn set_http_directory(&self, directory: Option<Directory>);
     fn set_http_snapshot(&self, snapshot: Option<&str>);
 }
@@ -60,28 +104,47 @@ pub(super) async fn serve(
     source: Option<&dyn Source>,
     mut send: SendStream,
 ) -> Result<()> {
-    timeout(BUDGET, async {
-        let response = match source {
-            Some(source) => source.fresh_http(request.http_cache).await,
-            None => None,
+    let streamed = request.variant.is_some();
+    let export =
+        source.and_then(|source| source.fresh_http(request.http_cache, request.variant.as_ref()));
+    timeout(if streamed { BODY_TIMEOUT } else { BUDGET }, async {
+        let Some(export) = export else {
+            send.write_all(&0u32.to_be_bytes()).await?;
+            send.finish()?;
+            return Ok(());
         };
-        if let Some(response) = response {
-            ensure!(
-                (1..=MAX_HEADER).contains(&response.metadata.len())
-                    && response.body.len() <= MAX_BODY,
-                "invalid OFC HTTP cache response size"
-            );
-            send.write_all(&(response.metadata.len() as u32).to_be_bytes())
-                .await?;
-            send.write_all(&(response.body.len() as u32).to_be_bytes())
-                .await?;
-            send.write_all(&Sha256::digest(&response.body)).await?;
-            send.write_all(&response.metadata).await?;
-            if !response.body.is_empty() {
-                send.write_chunk(response.body).await?;
+        ensure!(
+            (1..=MAX_HEADER).contains(&export.metadata.len()) && export.length <= MAX_BODY,
+            "invalid OFC HTTP cache response size"
+        );
+        let header = export.metadata.len() as u32 | if streamed { STREAM_FLAG } else { 0 };
+        send.write_all(&header.to_be_bytes()).await?;
+        send.write_all(&(export.length as u32).to_be_bytes())
+            .await?;
+        if streamed {
+            send.write_all(&export.metadata).await?;
+            for block in &export.blocks {
+                let bytes = block
+                    .read(&export.cache)
+                    .await
+                    .context("OFC HTTP cache block is unreadable")?;
+                for chunk in bytes.chunks(FRAME_BYTES) {
+                    send.write_all(&Sha256::digest(chunk)).await?;
+                    send.write_all(chunk).await?;
+                }
             }
         } else {
-            send.write_all(&0u32.to_be_bytes()).await?;
+            let mut body = Vec::with_capacity(export.length);
+            for block in &export.blocks {
+                let bytes = block
+                    .read(&export.cache)
+                    .await
+                    .context("OFC HTTP cache block is unreadable")?;
+                body.extend_from_slice(&bytes);
+            }
+            send.write_all(&Sha256::digest(&body)).await?;
+            send.write_all(&export.metadata).await?;
+            send.write_all(&body).await?;
         }
         send.finish()?;
         Ok(())
@@ -89,8 +152,33 @@ pub(super) async fn serve(
     .await?
 }
 
+async fn read_verified(stream: &mut RecvStream, length: usize) -> Result<Bytes> {
+    let mut digest = [0; 32];
+    stream.read_exact(&mut digest).await?;
+    let mut bytes = vec![0; length];
+    stream.read_exact(&mut bytes).await?;
+    ensure!(
+        Sha256::digest(&bytes)[..] == digest,
+        "invalid OFC HTTP cache digest"
+    );
+    Ok(bytes.into())
+}
+
+async fn ensure_eof(stream: &mut RecvStream) -> Result<()> {
+    ensure!(
+        stream.read(&mut [0]).await?.is_none(),
+        "unexpected OFC HTTP cache data"
+    );
+    Ok(())
+}
+
 impl RegionalCache {
-    pub(crate) async fn fetch_http(&self, key: Key) -> Option<Response> {
+    pub(crate) async fn fetch_http(
+        &self,
+        key: Key,
+        variant: VariantHeaders,
+        budget: Duration,
+    ) -> Option<Response> {
         let peer = self
             .mesh
             .topology(|topology| {
@@ -102,35 +190,56 @@ impl RegionalCache {
                     .map(|peer| peer.connection.clone())
             })
             .flatten()?;
-        let response = timeout(BUDGET, async {
-            let message = serde_json::to_vec(&Request { http_cache: key })?;
+        let response = timeout(budget, async {
+            let message = serde_json::to_vec(&Request {
+                http_cache: key,
+                variant: Some(variant),
+            })?;
             let mut stream = open_request(&peer, &message).await?;
             let mut len = [0; 4];
             stream.read_exact(&mut len).await?;
-            let header = u32::from_be_bytes(len) as usize;
+            let header = u32::from_be_bytes(len);
             if header == 0 {
                 return Ok(None);
             }
+            let streamed = header & STREAM_FLAG != 0;
+            let header = (header & !STREAM_FLAG) as usize;
             stream.read_exact(&mut len).await?;
-            let body = u32::from_be_bytes(len) as usize;
+            let length = u32::from_be_bytes(len) as usize;
             ensure!(
-                header <= MAX_HEADER && body <= MAX_BODY,
+                (1..=MAX_HEADER).contains(&header) && length <= MAX_BODY,
                 "oversized OFC HTTP cache reply"
             );
-            let mut digest = [0; 32];
-            stream.read_exact(&mut digest).await?;
+            let mut legacy_digest = [0; 32];
+            if !streamed {
+                stream.read_exact(&mut legacy_digest).await?;
+            }
             let mut metadata = vec![0; header];
-            let mut bytes = vec![0; body];
             stream.read_exact(&mut metadata).await?;
-            stream.read_exact(&mut bytes).await?;
-            ensure!(
-                Sha256::digest(&bytes)[..] == digest && stream.read(&mut [0]).await?.is_none(),
-                "invalid OFC HTTP cache reply"
-            );
-            Ok::<_, anyhow::Error>(Some(Response {
+            let mut response = Response {
                 metadata,
-                body: Bytes::from(bytes),
-            }))
+                length,
+                streamed,
+                first: None,
+                stream,
+                remaining: length,
+            };
+            if streamed && length != 0 {
+                response.first = Some(response.read_frame().await?);
+            } else {
+                if !streamed {
+                    let mut bytes = vec![0; length];
+                    response.stream.read_exact(&mut bytes).await?;
+                    ensure!(
+                        Sha256::digest(&bytes)[..] == legacy_digest,
+                        "invalid OFC HTTP cache digest"
+                    );
+                    response.first = (!bytes.is_empty()).then(|| bytes.into());
+                    response.remaining = 0;
+                }
+                ensure_eof(&mut response.stream).await?;
+            }
+            Ok::<_, anyhow::Error>(Some(response))
         })
         .await;
         match response
