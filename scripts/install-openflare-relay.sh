@@ -162,11 +162,11 @@ flock -n 9 || die "another Relay installation or update holds $INSTALL_DIR/.inst
 STAGED_BIN="$INSTALL_DIR/.openflare-relay.new"
 
 ensure_runtime_user() {
-  if id openflare-relay >/dev/null 2>&1; then return; fi
+  if id openflare >/dev/null 2>&1; then return; fi
   if command -v useradd >/dev/null 2>&1; then
-    useradd --system --home-dir "$STATE_DIR" --shell /usr/sbin/nologin openflare-relay
+    useradd --system --user-group --no-create-home --shell /usr/sbin/nologin openflare 9>&-
   else
-    die "useradd is required to create the openflare-relay service account"
+    die "useradd is required to create the openflare service account"
   fi
 }
 if [[ "$CREATE_SERVICE" == true ]]; then ensure_runtime_user; fi
@@ -182,7 +182,6 @@ else
   printf '%s' "$TOKEN" > "$INSTALL_TOKEN_FILE"
   chmod 600 "$INSTALL_TOKEN_FILE"
 fi
-chown -R openflare-relay:openflare-relay "$STATE_DIR" 2>/dev/null || true
 chmod 0750 "$STATE_DIR" 2>/dev/null || true
 
 BIN="$INSTALL_DIR/current"
@@ -206,6 +205,7 @@ install -m 0755 "$PACKAGE_DIR/openflare-relay" "$STAGED_BIN"
 if [[ "$CREATE_SERVICE" == true && -f /etc/systemd/system/openflare-relay.service ]]; then
   systemctl stop openflare-relay 9>&- || die "could not stop openflare-relay"
 fi
+if [[ "$CREATE_SERVICE" == true ]]; then chown -hR openflare:openflare "$STATE_DIR"; fi
 mv -Tf -- "$STAGED_BIN" "$BIN"
 rm -f -- "$STATE_DIR/openflare-relay-next" "$STATE_DIR/openflare-relay-trial" "$STATE_DIR/openflare-relay-active"
 
@@ -224,8 +224,8 @@ StartLimitBurst=5
 [Service]
 Type=notify
 NotifyAccess=main
-User=openflare-relay
-Group=openflare-relay
+User=openflare
+Group=openflare
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true

@@ -49,7 +49,6 @@ pub struct Runtime {
     state: SnapshotStore,
     pages_releases: PagesReleases,
     pages_ofpd: crate::pages::ofpd::Reader,
-    ofc_volume: crate::ofc::VolumeLedger,
     http_cache: Option<&'static dyn crate::ofc::peer::http_cache::Source>,
     keys: CertificateKeyRing,
     client: Client,
@@ -57,6 +56,7 @@ pub struct Runtime {
     listeners: Listeners,
     geo_ip: crate::geoip::GeoIpStore,
     performance: LivePolicy,
+    initial_ofc_port: u16,
     tunnel_routing: LiveTunnelRouting,
     node_ip: node_ip::NodeIpResolver,
     ready: Arc<AtomicBool>,
@@ -198,13 +198,12 @@ impl Runtime {
             .map_or_else(crate::ofc::Settings::default, |settings| {
                 settings.startup.ofc
             });
-        let ofc_volume = crate::ofc::VolumeLedger::default();
         let pages_ofpd = crate::pages::ofpd::Reader::open(
             &state_dir,
             base_url.clone(),
             client.clone(),
             ofc,
-            ofc_volume.clone(),
+            crate::ofc::VolumeLedger::default(),
         );
         Ok(Self {
             base_url,
@@ -215,13 +214,13 @@ impl Runtime {
             state,
             pages_releases,
             pages_ofpd,
-            ofc_volume,
             http_cache: None,
             keys: CertificateKeyRing::new(),
             client,
             access_logs,
             listeners,
             performance,
+            initial_ofc_port: 0,
             tunnel_routing,
             node_ip,
             ready: Arc::default(),
@@ -241,8 +240,16 @@ impl Runtime {
         self
     }
 
+    pub(crate) fn with_initial_ofc_port(mut self, port: u16) -> Self {
+        self.initial_ofc_port = port;
+        self
+    }
+
     pub fn with_host_fingerprint(mut self, fingerprint: Option<String>) -> Self {
-        if let Some(value) = fingerprint.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()) {
+        if let Some(value) = fingerprint
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+        {
             self.host_fingerprint = value;
         }
         self
@@ -289,10 +296,6 @@ impl Runtime {
 
     pub(crate) fn pages_ofpd(&self) -> crate::pages::ofpd::Reader {
         self.pages_ofpd.clone()
-    }
-
-    pub(crate) fn ofc_volume(&self) -> crate::ofc::VolumeLedger {
-        self.ofc_volume.clone()
     }
 
     pub(crate) fn attach_http_cache(
@@ -348,7 +351,9 @@ impl Runtime {
                 .policy
                 .settings
                 .as_ref()
-                .map_or(0, |settings| settings.startup.ofc.ofc_peer_port);
+                .map_or(self.initial_ofc_port, |settings| {
+                    settings.startup.ofc.ofc_peer_port
+                });
             if let Err(error) = self.pages_ofpd.start_regional(&identity.node_id, peer_port) {
                 tracing::warn!(%error, "OFC regional endpoint unavailable");
             }
@@ -395,7 +400,7 @@ impl Runtime {
                 update::run(&self.state_dir, updates, update_errors),
             );
         };
-        tokio::join!(control_loop, node_ip_refresher.refresh_loop_if_needed());
+        tokio::join!(control_loop, node_ip_refresher.refresh_loop());
     }
 
     async fn run_heartbeats(

@@ -5,7 +5,7 @@ OpenFlare Edge（`openflare-edge`）是 OpenFlare 的边缘代理与安全网关
 ## 接入条件
 
 - **控制端连通**：节点须能通过 HTTP 或 HTTPS 访问 OpenFlare Server 地址。
-- **入站端口**：Linux 主机开放 `80/tcp` 与 `443/tcp`；Docker 容器内默认监听 `8080` 与 `8443`，需映射到宿主机 `80` 与 `443`。
+- **入站端口**：Linux 主机开放 `80/tcp` 与 `443/tcp`；Docker 容器内默认监听 `8080` 与 `8443`，需映射到宿主机 `80` 与 `443`。启用 Edge 互联时开放节点配置指定的 UDP 端口，默认 `19943`。控制台生成的 Docker 命令包含对应端口映射。
 - **认证令牌**（在控制台 **边缘节点** 打开节点详情，在 **部署与设置** 的 **节点操作** 上方找到 **边缘节点部署**，可复制预填命令）：
   - **专属令牌（`node`）**：在 **边缘节点 → 节点列表** 新增节点后获取，绑定特定节点配置，推荐生产使用。
   - **发现令牌（`discovery`）**：在 **系统设置** > **OpenFlare** 获取，首次启动时自动登记为新节点。
@@ -23,6 +23,7 @@ curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/inst
 sudo bash install-openflare-edge.sh \
   --server-url https://control.example.com \
   --token-type node \
+  --ofc-peer-port 19943 \
   --token '<NODE_TOKEN>' \
   --http-listen 0.0.0.0:80 \
   --tls-listen 0.0.0.0:443

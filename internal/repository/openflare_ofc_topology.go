@@ -98,7 +98,7 @@ func ListOpenFlareOFCBackboneEndpoints(ctx context.Context, since time.Time, ids
 		return nil, errors.New(errDatabaseNotInitialized)
 	}
 	var nodes []model.OpenFlareNode
-	err := conn.Model(&model.OpenFlareNode{}).Select(ofcGraphColumns+", node_type, engine, ip_manual_override").
+	err := conn.Model(&model.OpenFlareNode{}).Select(ofcGraphColumns+", node_type, engine").
 		Where("node_id IN ? AND last_seen_at >= ? AND ofc_peer_port > 0 AND quarantined_at IS NULL", ids, since).
 		Find(&nodes).Error
 	return nodes, err

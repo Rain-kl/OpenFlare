@@ -21,6 +21,7 @@ export interface NodeItem {
   asn?: number;
   asn_org?: string;
   network_group?: string;
+  ofc_peer_listen_port?: number;
   capacity_bandwidth_mbps?: number;
   capacity_connections?: number;
   capacity_weight?: number;
@@ -147,6 +148,7 @@ export interface NodeMutationPayload {
   ip_manual_override: boolean;
   auto_update_enabled: boolean;
   network_group?: string;
+  ofc_peer_listen_port?: number;
   capacity_bandwidth_mbps?: number;
   capacity_connections?: number;
   capacity_weight?: number;

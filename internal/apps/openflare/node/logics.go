@@ -37,6 +37,7 @@ func AgentUpdateRepo(ctx context.Context) string {
 type Input struct {
 	Name                  string            `json:"name"`
 	IP                    string            `json:"ip"`
+	OFCPeerListenPort     *uint16           `json:"ofc_peer_listen_port"`
 	IPManualOverride      *bool             `json:"ip_manual_override"`
 	AutoUpdateEnabled     bool              `json:"auto_update_enabled"`
 	GeoName               string            `json:"geo_name"`
@@ -84,6 +85,7 @@ type View struct {
 	NodeID                     string                 `json:"node_id"`
 	Name                       string                 `json:"name"`
 	IP                         string                 `json:"ip"`
+	OFCPeerListenPort          uint16                 `json:"ofc_peer_listen_port,omitempty"`
 	IPManualOverride           bool                   `json:"ip_manual_override"`
 	ASN                        uint32                 `json:"asn"`
 	ASNOrg                     string                 `json:"asn_org"`
@@ -216,6 +218,7 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 		GeoLongitude:          geoLongitude,
 		GeoManualOverride:     geoManualOverride,
 		GeoSource:             geoSource,
+		OFCPeerListenPort:     model.DefaultOFCPeerPort,
 		NetworkGroup:          normalizeNodeNetworkGroup(input.NetworkGroup),
 		CapacityBandwidthMbps: input.CapacityBandwidthMbps,
 		CapacityConnections:   input.CapacityConnections,
@@ -226,6 +229,9 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 		AutoUpdateEnabled:     input.AutoUpdateEnabled,
 		NodeType:              normalizeNodeType(input.NodeType),
 		CapabilitiesJSON:      "[]",
+	}
+	if err := setOFCPeerListenPort(node, input.OFCPeerListenPort); err != nil {
+		return nil, err
 	}
 	if err := setComputeDirectURL(node, input.ComputeDirectURL); err != nil {
 		return nil, err
@@ -279,6 +285,10 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
+	previousPort, previousGroup := node.OFCPeerListenPort, node.NetworkGroup
+	if err := setOFCPeerListenPort(node, input.OFCPeerListenPort); err != nil {
+		return nil, err
+	}
 	if err := setComputeDirectURL(node, input.ComputeDirectURL); err != nil {
 		return nil, err
 	}
@@ -316,15 +326,25 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 		"geo_source", "network_group", "capacity_bandwidth_mbps", "capacity_connections", "capacity_weight",
 		"auto_update_enabled", "compute_direct_url",
 	}
+	portChanged := previousPort != node.OFCPeerListenPort
+	ipChanged := strings.TrimSpace(previousIP) != strings.TrimSpace(node.IP)
+	topologyChanged := portChanged || previousGroup != node.NetworkGroup || ipChanged
+	if portChanged {
+		node.OFCPeerPort, node.OFCPeerCertificate, node.OFCPeerLinksJSON, node.OFCPeerLinksAt = 0, "", "", nil
+		fields = append(fields, "ofc_peer_listen_port", "ofc_peer_port", "ofc_peer_certificate", "ofc_peer_links_json", "ofc_peer_links_at")
+	}
 	if err = repository.UpdateOpenFlareNodeFields(ctx, node, fields...); err != nil {
 		return nil, err
+	}
+	if topologyChanged && node.NodeType == nodeTypeEdgeNode {
+		ofws.NotifyAgentConfigChanged(ctx)
 	}
 	if input.Tags != nil {
 		if err = repository.ReplaceOpenFlareNodeTagBindings(ctx, node.NodeID, tagSpecs); err != nil {
 			return nil, err
 		}
 	}
-	if strings.TrimSpace(previousIP) != strings.TrimSpace(node.IP) {
+	if ipChanged {
 		if _, dispatchErr := cf.DispatchNodeSync(ctx, node.ID, "cloudflare_node_ip_update"); dispatchErr != nil {
 			logger.ErrorF(ctx, "[Cloudflare] enqueue node sync failed: node_id=%d error=%v", node.ID, dispatchErr)
 		}

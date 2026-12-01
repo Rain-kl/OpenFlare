@@ -30,15 +30,10 @@ import (
 func TestOFCHeartbeatDirectory(t *testing.T) {
 	t.Cleanup(setupAgentAuthTestDB(t))
 	ctx := context.Background()
-	require.NoError(t, db.DB(ctx).AutoMigrate(&model.OpenFlarePerformancePolicy{}))
-	defaultKey := model.DefaultPerformancePolicyKey
-	require.NoError(t, repository.CreatePerformancePolicy(ctx, &model.OpenFlarePerformancePolicy{
-		Name: "OFC", PresetKey: &defaultKey, SettingsJSON: `{"ofc_peer_port":9443}`,
-	}))
 	now := time.Now()
 	makeNode := func(id string) model.OpenFlareNode {
 		return model.OpenFlareNode{
-			NodeID: id, AccessToken: "test-" + id, IP: "8.8.8.8", IPManualOverride: true,
+			NodeID: id, AccessToken: "test-" + id, IP: "8.8.8.8", OFCPeerListenPort: 9443,
 			Engine: enginePingora, NodeType: nodeTypeEdge, NetworkGroup: "test-group", LastSeenAt: &now,
 		}
 	}
@@ -182,6 +177,15 @@ func TestOFCHeartbeatDirectory(t *testing.T) {
 	stored, err := repository.GetOpenFlareNodeByNodeID(ctx, target.NodeID)
 	require.NoError(t, err)
 	require.Empty(t, stored.OFCPeerLinksJSON)
+
+	previousPeer := *peer
+	applyNodeRuntime(ctx, peer, protocol.NodePayload{IP: "1.1.1.1", Engine: enginePingora, OFCPeer: ad(peer.NodeID, 9443)}, true)
+	require.NoError(t, persistNodeRuntime(ctx, &previousPeer, peer))
+	neighbors, err = listOFCNeighbors(ctx, target, time.Now().Add(-ofcPeerLifetime))
+	require.NoError(t, err)
+	require.True(t, slices.ContainsFunc(neighbors, func(neighbor protocol.OFCNeighbor) bool {
+		return neighbor.NodeID == peer.NodeID && neighbor.Address == "1.1.1.1:9443"
+	}))
 }
 
 func TestOFCAdaptiveTopologyHandover(t *testing.T) {

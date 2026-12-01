@@ -85,7 +85,7 @@ struct ReaderState {
     origin: Origin,
     metadata: Metadata,
     admission: Arc<Semaphore>,
-    payloads: ofc::Cache,
+    payloads: Arc<ofc::Cache>,
     origin_reads: Arc<Semaphore>,
     peer_fills: Arc<Semaphore>,
     regional: OnceLock<Arc<Regional>>,
@@ -130,7 +130,7 @@ impl Reader {
             origin: Origin::new(base_url, client),
             metadata: Metadata::default(),
             admission: Arc::new(Semaphore::new(CONCURRENT_REQUESTS)),
-            payloads: ofc::Cache::new(cache_settings, volume),
+            payloads: Arc::new(ofc::Cache::new(cache_settings, volume)),
             origin_reads: Arc::new(Semaphore::new(CONCURRENT_REQUESTS)),
             peer_fills: Arc::new(Semaphore::new(2)),
             regional: OnceLock::new(),
@@ -143,6 +143,10 @@ impl Reader {
 
     pub(crate) fn authorize(&self, token: &str) {
         self.0.origin.authorize(token);
+    }
+
+    pub(crate) fn block_cache(&self) -> Arc<ofc::Cache> {
+        self.0.payloads.clone()
     }
 
     pub(crate) async fn initialize_disk(&self, state_dir: &Path) {

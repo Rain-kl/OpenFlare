@@ -9,18 +9,15 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"net"
 	"slices"
 	"strconv"
 	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/openflare/performance"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
-	"gorm.io/gorm"
 )
 
 const (
@@ -37,29 +34,14 @@ const (
 
 func ofcEligible(node *model.OpenFlareNode) bool {
 	return node.NodeType == nodeTypeEdge && node.Engine == enginePingora &&
-		node.NetworkGroup != "" && node.IPManualOverride && isPublicNodeIP(node.IP) && !node.IsQuarantined()
+		node.NetworkGroup != "" && isPublicNodeIP(node.IP) && !node.IsQuarantined()
 }
 
 func applyOFCPeer(ctx context.Context, node *model.OpenFlareNode, report *protocol.OFCPeerAdvertisement) {
 	node.OFCPeerPort, node.OFCPeerCertificate = 0, ""
 	node.OFCPeerLinksJSON = ""
 	node.OFCPeerLinksAt = nil
-	if report == nil || report.Port == 0 || !ofcEligible(node) {
-		return
-	}
-	encoded, err := repository.GetNodePerformancePolicy(ctx, node.NodeID)
-	if err != nil {
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			logger.WarnF(ctx, "resolve OFC policy for node %s: %v", node.NodeID, err)
-		}
-		return
-	}
-	settings, err := performance.Decode(encoded)
-	if err != nil {
-		logger.WarnF(ctx, "decode OFC policy for node %s: %v", node.NodeID, err)
-		return
-	}
-	if port, ok := settings[performance.OFCPeerPortKey].(int); !ok || port != int(report.Port) {
+	if report == nil || report.Port == 0 || report.Port != node.OFCPeerListenPort || !ofcEligible(node) {
 		return
 	}
 	if validateOFCCertificate(node.NodeID, report.Certificate, time.Now()) {

@@ -213,11 +213,11 @@ if [[ "$SKIP_GEOIP" != true && -x "$PACKAGE_DIR/scripts/fetch-netintel-dbs.sh" ]
 fi
 
 ensure_runtime_user() {
-  if id openflare-dns >/dev/null 2>&1; then return; fi
+  if id openflare >/dev/null 2>&1; then return; fi
   if command -v useradd >/dev/null 2>&1; then
-    useradd --system --home-dir "$STATE_DIR" --shell /usr/sbin/nologin openflare-dns
+    useradd --system --user-group --no-create-home --shell /usr/sbin/nologin openflare 9>&-
   else
-    die "useradd is required to create the openflare-dns service account"
+    die "useradd is required to create the openflare service account"
   fi
 }
 if [[ "$CREATE_SERVICE" == true ]]; then ensure_runtime_user; fi
@@ -233,7 +233,6 @@ else
   printf '%s' "$TOKEN" > "$INSTALL_TOKEN_FILE"
   chmod 600 "$INSTALL_TOKEN_FILE"
 fi
-chown -R openflare-dns:openflare-dns "$STATE_DIR" "$GEOIP_DIR" 2>/dev/null || true
 chmod 0750 "$STATE_DIR" "$GEOIP_DIR" 2>/dev/null || true
 
 BIN="$INSTALL_DIR/current"
@@ -273,6 +272,7 @@ install -m 0755 "$PACKAGE_DIR/openflare-dns" "$STAGED_BIN"
 if [[ "$CREATE_SERVICE" == true && -f /etc/systemd/system/openflare-dns.service ]]; then
   systemctl stop openflare-dns 9>&- || die "could not stop openflare-dns"
 fi
+if [[ "$CREATE_SERVICE" == true ]]; then chown -hR openflare:openflare "$STATE_DIR" "$GEOIP_DIR"; fi
 mv -Tf -- "$STAGED_BIN" "$BIN"
 rm -f -- "$STATE_DIR/ready.json"
 
@@ -294,8 +294,8 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
-User=openflare-dns
-Group=openflare-dns
+User=openflare
+Group=openflare
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true

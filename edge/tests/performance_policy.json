@@ -44,7 +44,6 @@
   "ipv6_only": false,
   "dscp": 0,
   "cache_enabled": true,
-  "cache_capacity_mib": 128,
   "cache_max_object_mib": 16,
   "cache_lock_wait_timeout": 5,
   "cache_max_lock_retries": 1

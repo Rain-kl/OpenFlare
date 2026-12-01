@@ -34829,6 +34829,9 @@ const docTemplate = `{
                 "node_type": {
                     "type": "string"
                 },
+                "ofc_peer_listen_port": {
+                    "type": "integer"
+                },
                 "tags": {
                     "type": "array",
                     "items": {
@@ -35198,6 +35201,9 @@ const docTemplate = `{
                 },
                 "node_type": {
                     "type": "string"
+                },
+                "ofc_peer_listen_port": {
+                    "type": "integer"
                 },
                 "openresty_message": {
                     "type": "string"
@@ -44375,6 +44381,9 @@ const docTemplate = `{
                 },
                 "node_type": {
                     "type": "string"
+                },
+                "ofc_peer_listen_port": {
+                    "type": "integer"
                 },
                 "openresty_connections": {
                     "type": "integer"

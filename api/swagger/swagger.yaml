@@ -3136,6 +3136,8 @@ definitions:
         type: string
       node_type:
         type: string
+      ofc_peer_listen_port:
+        type: integer
       tags:
         items:
           $ref: '#/definitions/apps_openflare_node.TagBindingInput'
@@ -3379,6 +3381,8 @@ definitions:
         type: string
       node_type:
         type: string
+      ofc_peer_listen_port:
+        type: integer
       openresty_message:
         type: string
       openresty_status:
@@ -9443,6 +9447,8 @@ definitions:
         type: string
       node_type:
         type: string
+      ofc_peer_listen_port:
+        type: integer
       openresty_connections:
         type: integer
       openresty_message:

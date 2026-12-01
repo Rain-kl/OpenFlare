@@ -5,10 +5,7 @@ use serde::Deserialize;
 use std::{
     ffi::CStr,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, RwLock,
-    },
+    sync::{Arc, RwLock},
     time::Duration,
 };
 
@@ -24,7 +21,6 @@ const CURL_COMPAT_USER_AGENT: &str = "curl/8.5.0";
 #[derive(Clone)]
 pub(crate) struct NodeIpResolver {
     current: Arc<RwLock<String>>,
-    periodic_refresh: Arc<AtomicBool>,
     endpoints: ProbeEndpoints,
     v4_client: Client,
     v6_client: Client,
@@ -89,7 +85,6 @@ impl NodeIpResolver {
             .build()?;
         Ok(Self {
             current: Arc::new(RwLock::new(UNSPECIFIED_IP.to_owned())),
-            periodic_refresh: Arc::new(AtomicBool::new(false)),
             endpoints: ProbeEndpoints::for_controller(base_url),
             v4_client,
             v6_client,
@@ -106,7 +101,6 @@ impl NodeIpResolver {
         let probe = select_interface_ip(&read_interface_addrs());
         match probe {
             InterfaceResolution::Found(ip) => {
-                self.periodic_refresh.store(false, Ordering::Release);
                 let resolved = ip.to_string();
                 self.store_ip(&resolved);
                 tracing::info!(ip = %resolved, source = "interface", "resolved edge node IP");
@@ -115,7 +109,6 @@ impl NodeIpResolver {
                 has_global_v6,
                 fallback_v6,
             } => {
-                self.periodic_refresh.store(true, Ordering::Release);
                 let (resolved, source) = self.resolve_http(has_global_v6, fallback_v6).await;
                 self.store_ip(&resolved);
                 if resolved == UNSPECIFIED_IP {
@@ -131,11 +124,7 @@ impl NodeIpResolver {
         }
     }
 
-    pub(crate) async fn refresh_loop_if_needed(&self) {
-        if !self.periodic_refresh.load(Ordering::Acquire) {
-            std::future::pending::<()>().await;
-            return;
-        }
+    pub(crate) async fn refresh_loop(&self) {
         let start = tokio::time::Instant::now() + REFRESH_INTERVAL;
         let mut ticker = tokio::time::interval_at(start, REFRESH_INTERVAL);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

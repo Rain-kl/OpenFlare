@@ -132,9 +132,11 @@ write_update_status() {
 
 run_remote_update() {
   local request="$STATE_DIR/remote-update.request"
-  local data id channel
+  local data id channel service_user
+  service_user="$(systemctl show "$SERVICE_NAME" -p User --value)"
+  [[ -n "$service_user" && "$(id -u "$service_user")" != 0 ]] || die "SmartDNS must use an unprivileged service account"
   # Only the unprivileged service account reads files from the service's state directory.
-  data="$(timeout 5s runuser -u openflare-dns -- head -c 128 -- "$request" || true)"
+  data="$(timeout 5s runuser -u "$service_user" -- head -c 128 -- "$request" || true)"
   rm -f -- "$request"
   if [[ ! "$data" =~ ^([A-Z2-7]{26})[[:blank:]](stable|canary)$ ]]; then
     log "discarded invalid remote update request"

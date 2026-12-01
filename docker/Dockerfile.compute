@@ -3,8 +3,8 @@ FROM debian:bookworm-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && groupadd --gid 10001 openflare-compute \
-    && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin openflare-compute \
+    && groupadd --gid 10001 openflare \
+    && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin openflare \
     && install -d -m 0700 -o 10001 -g 10001 /run/openflare-compute
 
 ARG TARGETARCH

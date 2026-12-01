@@ -13,7 +13,7 @@ version=
 mode=install
 server_url=
 token_file=
-service_user=openflare-compute
+service_user=openflare
 runtime_args=()
 stable_pattern='^compute-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 release_pattern="${stable_pattern%?}(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$"
@@ -27,7 +27,7 @@ Install or update the OpenFlare Compute systemd service (Linux amd64/arm64).
 
 Usage:
   install-openflare-compute.sh [--install-or-update] [canary | --version TAG] \
-    --server-url URL --token-file PATH [--user ACCOUNT] [-- COMPUTE_ARGS...]
+    --server-url URL --token-file PATH [-- COMPUTE_ARGS...]
   install-openflare-compute.sh --update [canary | --version TAG]
 
 The default channel is stable. Pass runtime options such as --direct-listen,
@@ -45,7 +45,6 @@ while [[ $# -gt 0 ]]; do
     --version) version="${2:?--version requires a release tag}"; shift 2 ;;
     --server-url) server_url="${2:?--server-url requires a URL}"; shift 2 ;;
     --token-file) token_file="${2:?--token-file requires a path}"; shift 2 ;;
-    --user) service_user="${2:?--user requires an account}"; shift 2 ;;
     --) shift; runtime_args=("$@"); break ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option: $1" ;;
@@ -89,9 +88,8 @@ fi
 if [[ "$mode" != update ]]; then
   [[ "$server_url" == https://* || "$server_url" == http://* ]] || die "--server-url must be an HTTP or HTTPS URL"
   [[ -f "$token_file" && -s "$token_file" ]] || die "--token-file must point to a nonempty node token file"
-  [[ "$service_user" =~ ^[a-z_][a-z0-9_-]*$ ]] || die "invalid service account"
 else
-  [[ -z "$server_url" && -z "$token_file" && "$service_user" == openflare-compute && ${#runtime_args[@]} == 0 ]] ||
+  [[ -z "$server_url" && -z "$token_file" && ${#runtime_args[@]} == 0 ]] ||
     die "update uses the existing node configuration"
 fi
 
@@ -179,8 +177,8 @@ stage="$(mktemp -d "$install_dir/.install.XXXXXX")"
 install -m 0755 "$source_dir/openflare-compute" "$stage/openflare-compute"
 
 write_service() {
-  if [[ "$service_user" == openflare-compute ]] && ! id "$service_user" >/dev/null 2>&1; then
-    useradd --system --no-create-home --shell /usr/sbin/nologin "$service_user" 9>&-
+  if ! id "$service_user" >/dev/null 2>&1; then
+    useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$service_user" 9>&-
   fi
   local uid gid argument
   uid="$(id -u "$service_user")"
@@ -214,6 +212,7 @@ After=network-online.target
 [Service]
 Type=exec
 User=$service_user
+Group=$service_user
 RuntimeDirectory=openflare-compute
 RuntimeDirectoryMode=0700
 WorkingDirectory=$run_dir
