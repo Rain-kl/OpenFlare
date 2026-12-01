@@ -6,8 +6,9 @@ use http::{header, Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
 use openflare_compute_call::{has_call_headers, Verifier};
 use openflare_rathole_client::{
-    RatholeClientPool, RatholeClientServiceSpec, RatholeRelaySpec,
+    format_host_port, RatholeClientPool, RatholeClientServiceSpec, RatholeRelaySpec,
 };
+use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -16,7 +17,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, Semaphore};
-use reqwest::Url;
 
 const PROBE_TIMEOUT: Duration = Duration::from_millis(2500);
 const DEFAULT_MAX_RELAYS: usize = 3;
@@ -257,19 +257,12 @@ impl RelayAgent {
 
         let specs: Vec<RatholeRelaySpec> = grants
             .iter()
-            .filter(|grant| grant.transport_port > 0 && !grant.public_addr.trim().is_empty())
-            .map(|grant| {
-                let host = if grant.public_addr.contains(':')
-                    && !grant.public_addr.starts_with('[')
-                {
-                    format!("[{}]", grant.public_addr.trim())
-                } else {
-                    grant.public_addr.trim().to_owned()
-                };
-                RatholeRelaySpec {
+            .filter_map(|grant| {
+                let remote_addr = format_host_port(&grant.public_addr, grant.transport_port)?;
+                Some(RatholeRelaySpec {
                     relay_id: grant.relay_id,
                     relay_public_id: grant.relay_public_id.clone(),
-                    remote_addr: format!("{host}:{}", grant.transport_port),
+                    remote_addr,
                     transport: if grant.transport.is_empty() {
                         "noise".to_owned()
                     } else {
@@ -285,7 +278,7 @@ impl RelayAgent {
                         token: grant.token.clone(),
                         nodelay: true,
                     }],
-                }
+                })
             })
             .collect();
 
@@ -442,10 +435,7 @@ async fn handle_relay_request(
     managed.dispatch(request, Some(&verifier)).await
 }
 
-async fn probe_relays(
-    client: &reqwest::Client,
-    candidates: &[RelayCandidate],
-) -> Vec<(u64, i64)> {
+async fn probe_relays(client: &reqwest::Client, candidates: &[RelayCandidate]) -> Vec<(u64, i64)> {
     let mut set = tokio::task::JoinSet::new();
     for relay in candidates.iter().cloned() {
         let client = client.clone();
@@ -479,17 +469,16 @@ async fn probe_relays(
             healthy.push(item);
         }
     }
-    healthy.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| b.1.cmp(&a.1)).then_with(|| a.0.cmp(&b.0)));
+    healthy.sort_by(|a, b| {
+        a.2.cmp(&b.2)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.0.cmp(&b.0))
+    });
     healthy.into_iter().map(|(id, _, rtt)| (id, rtt)).collect()
 }
 
 async fn probe_noise_port(addr: &str, port: u16) -> Option<i64> {
-    let host = if addr.contains(':') && !addr.starts_with('[') {
-        format!("[{}]", addr.trim())
-    } else {
-        addr.trim().to_owned()
-    };
-    let target = format!("{host}:{port}");
+    let target = format_host_port(addr, port)?;
     let started = Instant::now();
     match tokio::time::timeout(PROBE_TIMEOUT, TcpStream::connect(&target)).await {
         Ok(Ok(_)) => Some(started.elapsed().as_millis().max(1) as i64),
@@ -498,29 +487,19 @@ async fn probe_noise_port(addr: &str, port: u16) -> Option<i64> {
 }
 
 async fn probe_gateway_health(client: &reqwest::Client, relay: &RelayCandidate) -> Option<i64> {
-    if relay.gateway_port == 0 {
-        return None;
-    }
-    let host = if relay.gateway_addr.trim().is_empty() {
-        relay.public_addr.trim()
+    let raw_host = if relay.gateway_addr.trim().is_empty() {
+        &relay.public_addr
     } else {
-        relay.gateway_addr.trim()
+        &relay.gateway_addr
     };
-    if host.is_empty() {
-        return None;
-    }
-    let host = if host.contains(':') && !host.starts_with('[') {
-        format!("[{host}]")
-    } else {
-        host.to_owned()
-    };
+    let authority = format_host_port(raw_host, relay.gateway_port)?;
     let scheme = if relay.gateway_tls { "https" } else { "http" };
     let path = if relay.health_path.starts_with('/') {
         relay.health_path.as_str()
     } else {
         "/_openflare/health"
     };
-    let url = format!("{scheme}://{host}:{}{path}", relay.gateway_port);
+    let url = format!("{scheme}://{authority}{path}");
     let started = Instant::now();
     let resp = tokio::time::timeout(PROBE_TIMEOUT, client.get(&url).send())
         .await

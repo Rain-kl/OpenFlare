@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,16 +37,25 @@ var (
 // EvaluateComputeOnboarding computes whether a Compute node needs Relay fallback
 // (only when at least one online Edge lacks both a usable same-host Unix socket and a usable public Direct HTTPS path).
 func EvaluateComputeOnboarding(ctx context.Context, executor *model.OpenFlareNode, now time.Time) (*protocol.ComputeOnboardingDirective, error) {
+	directive, _, _, err := evaluateComputeOnboardingState(ctx, executor, now)
+	return directive, err
+}
+
+func evaluateComputeOnboardingState(
+	ctx context.Context,
+	executor *model.OpenFlareNode,
+	now time.Time,
+) (*protocol.ComputeOnboardingDirective, map[uint]model.TunnelRelay, []model.ComputeRelayAttachment, error) {
 	if executor == nil || executor.ID == 0 {
-		return nil, errInvalidNode
+		return nil, nil, nil, errInvalidNode
 	}
 	nodes, err := repository.ListOpenFlareNodes(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	obsRows, err := repository.ListComputePathObservationsForNode(ctx, executor.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	obsByKey := make(map[computeObsKey]model.ComputePathObservation, len(obsRows))
 	for _, row := range obsRows {
@@ -68,23 +78,23 @@ func EvaluateComputeOnboarding(ctx context.Context, executor *model.OpenFlareNod
 	if !relayRequired {
 		clearedRelays, err := repository.ClearComputeRelayAttachments(ctx, executor.ID)
 		if err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 		if len(clearedRelays) > 0 {
-			notifyComputeRelayTopologyChanged(ctx, clearedRelays)
+			notifyComputeRelayTopologyChanged(ctx, clearedRelays, nil)
 		}
-		return directive, nil
+		return directive, nil, nil, nil
 	}
 
 	candidates, relaysByID, err := listEligibleComputeRelays(ctx, now)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	directive.CandidateRelays = candidates
 
 	attachments, err := repository.ListComputeRelayAttachmentsForNode(ctx, executor.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	for _, att := range attachments {
 		if att.LeaseExpiresAt.Before(now) {
@@ -96,7 +106,7 @@ func EvaluateComputeOnboarding(ctx context.Context, executor *model.OpenFlareNod
 		}
 		directive.Attachments = append(directive.Attachments, grantFromAttachment(att, relay))
 	}
-	return directive, nil
+	return directive, relaysByID, attachments, nil
 }
 
 // NegotiateComputeRelays grants or updates Noise attachment leases directly between Compute and Relays.
@@ -109,7 +119,7 @@ func NegotiateComputeRelays(
 		return nil, errInvalidNode
 	}
 	now := time.Now().UTC()
-	directive, err := EvaluateComputeOnboarding(ctx, executor, now)
+	directive, relaysByID, existing, err := evaluateComputeOnboardingState(ctx, executor, now)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +130,7 @@ func NegotiateComputeRelays(
 			return nil, err
 		}
 		if len(clearedRelays) > 0 {
-			notifyComputeRelayTopologyChanged(ctx, clearedRelays)
+			notifyComputeRelayTopologyChanged(ctx, clearedRelays, relaysByID)
 		}
 		return &protocol.ComputeRelayNegotiateResponse{
 			LeaseTTLSeconds: int64(leaseTTLSeconds),
@@ -131,14 +141,6 @@ func NegotiateComputeRelays(
 		return nil, ErrInvalidRelayRequest
 	}
 
-	_, relaysByID, err := listEligibleComputeRelays(ctx, now)
-	if err != nil {
-		return nil, err
-	}
-	existing, err := repository.ListComputeRelayAttachmentsForNode(ctx, executor.ID)
-	if err != nil {
-		return nil, err
-	}
 	rows, grants, affectedRelays, err := buildNegotiatedRelayAttachments(executor.ID, req.Desired, existing, relaysByID, now, leaseTTLSeconds)
 	if err != nil {
 		return nil, err
@@ -146,7 +148,7 @@ func NegotiateComputeRelays(
 	if err := repository.ReplaceComputeRelayAttachments(ctx, executor.ID, rows); err != nil {
 		return nil, err
 	}
-	notifyComputeRelayTopologyChanged(ctx, affectedRelays)
+	notifyComputeRelayTopologyChanged(ctx, affectedRelays, relaysByID)
 	return &protocol.ComputeRelayNegotiateResponse{
 		LeaseTTLSeconds: int64(leaseTTLSeconds),
 		Attachments:     grants,
@@ -404,7 +406,9 @@ func listEligibleComputeRelays(ctx context.Context, now time.Time) ([]protocol.T
 		}
 		var supported []string
 		_ = json.Unmarshal([]byte(r.SupportedTransportsJSON), &supported)
-		if len(supported) > 0 && !containsString(supported, model.TunnelTransportNoise) {
+		if len(supported) > 0 && !slices.ContainsFunc(supported, func(t string) bool {
+			return strings.EqualFold(strings.TrimSpace(t), model.TunnelTransportNoise)
+		}) {
 			continue
 		}
 		byID[r.ID] = r
@@ -481,7 +485,7 @@ func generateRandomComputeRelayToken() (string, error) {
 	return "cmp_" + base64.RawURLEncoding.EncodeToString(buf), nil
 }
 
-func notifyComputeRelayTopologyChanged(ctx context.Context, relayIDs []uint) {
+func notifyComputeRelayTopologyChanged(ctx context.Context, relayIDs []uint, relaysByID map[uint]model.TunnelRelay) {
 	seen := make(map[uint]struct{}, len(relayIDs))
 	for _, relayID := range relayIDs {
 		if relayID == 0 {
@@ -491,6 +495,10 @@ func notifyComputeRelayTopologyChanged(ctx context.Context, relayIDs []uint) {
 			continue
 		}
 		seen[relayID] = struct{}{}
+		if relay, ok := relaysByID[relayID]; ok {
+			websocket.NotifyTunnelRelayChanged(ctx, relay.RelayID)
+			continue
+		}
 		if relay, err := repository.GetTunnelRelayByID(ctx, relayID); err == nil && relay != nil {
 			websocket.NotifyTunnelRelayChanged(ctx, relay.RelayID)
 		}
@@ -504,13 +512,4 @@ func cloneRelayCoord(src *float64) *float64 {
 	}
 	v := *src
 	return &v
-}
-
-func containsString(items []string, target string) bool {
-	for _, item := range items {
-		if strings.EqualFold(strings.TrimSpace(item), target) {
-			return true
-		}
-	}
-	return false
 }

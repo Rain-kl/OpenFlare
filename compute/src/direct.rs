@@ -6,7 +6,11 @@ use rustls::{
     ServerConfig,
 };
 use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
-use tokio::{net::TcpListener, sync::Semaphore};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    net::TcpListener,
+    sync::Semaphore,
+};
 use tokio_rustls::TlsAcceptor;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -99,21 +103,24 @@ impl Listener {
                         else {
                             return;
                         };
-                        serve_connection(stream, CONNECTION_TIMEOUT, move |request| {
-                            let (state, verifier) = (state.clone(), verifier.clone());
-                            async move { state.dispatch(request, Some(&verifier)).await }
-                        })
-                        .await;
+                        serve_direct(stream, state, verifier).await;
                     }
                     None => {
-                        serve_connection(client, CONNECTION_TIMEOUT, move |request| {
-                            let (state, verifier) = (state.clone(), verifier.clone());
-                            async move { state.dispatch(request, Some(&verifier)).await }
-                        })
-                        .await;
+                        serve_direct(client, state, verifier).await;
                     }
                 }
             });
         }
     }
+}
+
+async fn serve_direct<S>(stream: S, state: Arc<Managed>, verifier: Arc<Verifier>)
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    serve_connection(stream, CONNECTION_TIMEOUT, move |request| {
+        let (state, verifier) = (state.clone(), verifier.clone());
+        async move { state.dispatch(request, Some(&verifier)).await }
+    })
+    .await;
 }

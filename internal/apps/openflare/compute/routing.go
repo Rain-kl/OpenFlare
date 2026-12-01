@@ -69,7 +69,7 @@ func BuildComputeRoutes(ctx context.Context, edge *model.OpenFlareNode) ([]proto
 			NodeID:              release.NodeID,
 			HostFingerprint:     strings.TrimSpace(release.HostFingerprint),
 			InvokeSocket:        strings.TrimSpace(release.InvokeSocket),
-			DirectURL:           effectiveDirectURL(release.DirectURL, release.AdvertisedDirectURL),
+			DirectURL:           model.EffectiveComputeDirectURL(release.DirectURL, release.AdvertisedDirectURL),
 			HasDirectCapability: jsonCapabilitiesContain(release.Capabilities, protocol.ComputeDirectCapability),
 			SigningKey:          signingKeyForToken(release.NodeToken),
 		}
@@ -318,13 +318,6 @@ func loadComputeObservationMap(ctx context.Context) (map[computeObsKey]model.Com
 		}
 	}
 	return out, nil
-}
-
-func effectiveDirectURL(primary, advertised string) string {
-	if trimmed := strings.TrimSpace(primary); trimmed != "" {
-		return trimmed
-	}
-	return strings.TrimSpace(advertised)
 }
 
 func signingKeyForToken(token string) ed25519.PrivateKey {

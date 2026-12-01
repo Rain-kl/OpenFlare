@@ -127,9 +127,7 @@ impl RatholeClientPool {
                 transport
             };
             if transport == "noise" && spec.noise_public_key.trim().is_empty() {
-                bail!(
-                    "noise transport selected for relay {relay_id} without remote public key"
-                );
+                bail!("noise transport selected for relay {relay_id} without remote public key");
             }
             let proxy_url = spec
                 .proxy_url
@@ -233,6 +231,19 @@ impl RatholeClientPool {
             let _ = old.shutdown_tx.send(true);
             old.handle.abort();
         }
+    }
+}
+
+/// Formats `host:port`, bracketing bare IPv6 addresses when needed.
+pub fn format_host_port(host: &str, port: u16) -> Option<String> {
+    let trimmed = host.trim();
+    if trimmed.is_empty() || port == 0 {
+        return None;
+    }
+    if trimmed.contains(':') && !trimmed.starts_with('[') {
+        Some(format!("[{trimmed}]:{port}"))
+    } else {
+        Some(format!("{trimmed}:{port}"))
     }
 }
 
@@ -356,5 +367,20 @@ mod tests {
         assert!(rendered.contains("type = \"noise\""));
         assert!(rendered.contains("remote_public_key = \"pubkey==\""));
         assert!(rendered.contains("proxy = \"socks5://127.0.0.1:1080\""));
+    }
+
+    #[test]
+    fn formats_ipv4_hostname_and_ipv6_endpoints() {
+        assert_eq!(format_host_port("", 7443), None);
+        assert_eq!(format_host_port("127.0.0.1", 0), None);
+        assert_eq!(
+            format_host_port(" 198.51.100.10 ", 7443).as_deref(),
+            Some("198.51.100.10:7443")
+        );
+        assert_eq!(format_host_port("::1", 7443).as_deref(), Some("[::1]:7443"));
+        assert_eq!(
+            format_host_port("[::1]", 7443).as_deref(),
+            Some("[::1]:7443")
+        );
     }
 }

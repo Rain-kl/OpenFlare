@@ -6,6 +6,7 @@ package model
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -86,15 +87,20 @@ func (node *OpenFlareNode) HasCapability(name string) bool {
 	return json.Unmarshal([]byte(node.CapabilitiesJSON), &capabilities) == nil && slices.Contains(capabilities, name)
 }
 
-// EffectiveComputeDirectURL returns the admin-configured direct HTTPS endpoint, falling back to the node's self-advertised URL.
+// EffectiveComputeDirectURL returns primary when non-blank, falling back to advertised.
+func EffectiveComputeDirectURL(primary, advertised string) string {
+	if trimmed := strings.TrimSpace(primary); trimmed != "" {
+		return trimmed
+	}
+	return strings.TrimSpace(advertised)
+}
+
+// EffectiveComputeDirectURL returns the admin-configured direct HTTP(S) endpoint, falling back to the node's self-advertised URL.
 func (node *OpenFlareNode) EffectiveComputeDirectURL() string {
 	if node == nil {
 		return ""
 	}
-	if node.ComputeDirectURL != "" {
-		return node.ComputeDirectURL
-	}
-	return node.ComputeAdvertisedDirectURL
+	return EffectiveComputeDirectURL(node.ComputeDirectURL, node.ComputeAdvertisedDirectURL)
 }
 
 // OpenFlareNodeListQuery describes a bounded node query.

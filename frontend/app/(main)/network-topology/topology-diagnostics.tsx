@@ -91,7 +91,6 @@ export function TopologyDiagnostics({
     (target.kind !== 'connector' && Boolean(target.address));
   const resultLabels: Record<string, string> = {
     noCandidatePaths: t('noComputePath'),
-    computePathUnavailable: t('noComputePath'),
     computeProbeBusy: t('probeBusy'),
     computeProbeClientUnavailable: t('probeFailed'),
   };

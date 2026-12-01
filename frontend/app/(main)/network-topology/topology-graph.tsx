@@ -21,8 +21,7 @@ import type { TopologyLink, TopologyNode } from '@/lib/services/openflare';
 import { cn } from '@/lib/utils';
 
 import {
-  accessTone,
-  isComputeUnhealthyAccess,
+  accessToneClass,
   nodeIcons,
   nodeKinds,
   statusTone,
@@ -62,13 +61,7 @@ function TopologyGraphNode({ data, selected }: NodeProps<GraphNode>) {
         <p
           className={cn(
             'mt-1.5 truncate text-xs',
-            isComputeUnhealthyAccess(item.access)
-              ? accessTone(item.access) === 'warning'
-                ? 'text-warning'
-                : 'text-destructive'
-              : accessTone(item.access) === 'success'
-                ? 'text-success'
-                : 'text-muted-foreground',
+            accessToneClass(item.access),
           )}
           title={
             t.has(`access.${item.access}`)

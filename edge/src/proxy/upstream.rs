@@ -188,23 +188,15 @@ impl ProxyService {
                 remote.addresses.clear();
                 continue;
             }
-            let mut peer = match &address {
+            let (mut peer, max_connect) = match &address {
                 compute_paths::ComputeTargetAddr::Unix(socket_path) => {
                     let sock_str = socket_path.to_str().ok_or_else(|| {
                         Error::explain(HTTPStatus(503), "non-UTF-8 compute unix socket path")
                     })?;
-                    let mut peer = HttpPeer::new_uds(sock_str, false, String::new())?;
-                    let timeout = remote.remaining().min(Duration::from_millis(250));
-                    if timeout.is_zero() {
-                        break;
-                    }
-                    peer.options.alpn = ALPN::H1;
-                    peer.options.connection_timeout = Some(timeout);
-                    peer.options.total_connection_timeout = Some(timeout);
-                    peer.options.read_timeout = Some(Duration::from_secs(9));
-                    peer.options.write_timeout = Some(Duration::from_secs(3));
-                    peer.options.idle_timeout = Some(Duration::from_secs(15));
-                    peer
+                    (
+                        HttpPeer::new_uds(sock_str, false, String::new())?,
+                        Duration::from_millis(250),
+                    )
                 }
                 compute_paths::ComputeTargetAddr::Socket(sock_addr) => {
                     let Ok(endpoint) = normalize_upstream(&relay.url) else {
@@ -216,20 +208,19 @@ impl ProxyService {
                         peer.options.verify_cert = true;
                         peer.options.verify_hostname = true;
                     }
-                    peer.options.alpn = ALPN::H1;
-                    let timeout = remote.remaining().min(COMPUTE_CONNECT_TIMEOUT);
-                    if timeout.is_zero() {
-                        break;
-                    }
-                    peer.options.connection_timeout = Some(timeout);
-                    peer.options.total_connection_timeout = Some(timeout);
-                    peer.options.read_timeout = Some(Duration::from_secs(9));
-                    peer.options.write_timeout = Some(Duration::from_secs(3));
-                    peer.options.idle_timeout = Some(Duration::from_secs(15));
-                    peer
+                    (peer, COMPUTE_CONNECT_TIMEOUT)
                 }
             };
-            let _ = &mut peer;
+            let timeout = remote.remaining().min(max_connect);
+            if timeout.is_zero() {
+                break;
+            }
+            peer.options.alpn = ALPN::H1;
+            peer.options.connection_timeout = Some(timeout);
+            peer.options.total_connection_timeout = Some(timeout);
+            peer.options.read_timeout = Some(Duration::from_secs(9));
+            peer.options.write_timeout = Some(Duration::from_secs(3));
+            peer.options.idle_timeout = Some(Duration::from_secs(15));
             remote.attempt = Some(compute_paths::Attempt::new(address));
             return Ok(Box::new(peer));
         }

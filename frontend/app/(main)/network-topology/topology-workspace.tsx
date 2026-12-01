@@ -89,6 +89,9 @@ export function TopologyWorkspace() {
   }, [snapshot, measured]);
   const selected = inventory.find((node) => node.id === selectedId);
   const selectedLink = links.find((link) => link.id === selectedLinkId);
+  const firstUnhealthyCompute = inventory.find(
+    (node) => node.kind === 'compute' && isComputeUnhealthyAccess(node.access),
+  );
   const filter = search.trim().toLocaleLowerCase();
   const visible = useMemo(
     () =>
@@ -461,24 +464,12 @@ export function TopologyWorkspace() {
                 <p className='text-sm leading-relaxed text-muted-foreground'>
                   {t('inspectHint')}
                 </p>
-                {inventory.some(
-                  (node) =>
-                    node.kind === 'compute' &&
-                    isComputeUnhealthyAccess(node.access),
-                ) && (
+                {firstUnhealthyCompute && (
                   <Button
                     variant='outline'
                     size='sm'
                     className='w-full'
-                    onClick={() =>
-                      selectNode(
-                        inventory.find(
-                          (node) =>
-                            node.kind === 'compute' &&
-                            isComputeUnhealthyAccess(node.access),
-                        )?.id,
-                      )
-                    }
+                    onClick={() => selectNode(firstUnhealthyCompute.id)}
                   >
                     {t('inspectUnconnectedCompute')}
                   </Button>
