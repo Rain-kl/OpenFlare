@@ -37,7 +37,7 @@ pub(in crate::proxy) struct HttpStorage {
     index: Mutex<Index>,
     hits: Arc<Semaphore>,
     fills: Arc<Semaphore>,
-    imports: Semaphore,
+    imports: Arc<Semaphore>,
 }
 
 struct Index {
@@ -162,7 +162,7 @@ impl HttpStorage {
             }),
             hits: Arc::new(Semaphore::new(64)),
             fills: Arc::new(Semaphore::new(8)),
-            imports: Semaphore::new(4),
+            imports: Arc::new(Semaphore::new(4)),
         }
     }
 
@@ -172,6 +172,7 @@ impl HttpStorage {
         route: u64,
         snapshot: &AppliedConfig,
         max_object: usize,
+        request: &pingora_http::RequestHeader,
     ) {
         let index = self
             .index
@@ -185,7 +186,7 @@ impl HttpStorage {
             .as_ref()
             .and_then(|directory| sharing::scope(directory, route, &snapshot.payload_checksum))
         {
-            sharing::set_key(key, scope, route, max_object);
+            sharing::set_key(key, scope, route, max_object, request);
         }
     }
 
@@ -199,42 +200,48 @@ impl HttpStorage {
     }
 
     async fn lookup_peer(
-        &self,
+        &'static self,
         key: &CacheKey,
-        compact: &CompactCacheKey,
-    ) -> Option<(CacheMeta, Bytes)> {
+        compact: CompactCacheKey,
+        permit: OwnedSemaphorePermit,
+    ) -> Option<(CacheMeta, HitHandler)> {
         let lookup = key.extensions.get::<SharedLookup>()?;
         let remaining = lookup.deadline.checked_duration_since(Instant::now())?;
         let regional = self.peers.get()?;
-        let _permit = self.imports.try_acquire().ok()?;
+        let import = self.imports.clone().try_acquire_owned().ok()?;
+        let variant = lookup.variant.as_ref()?;
         let fence = {
             let index = self
                 .index
                 .lock()
                 .expect("OFC HTTP cache index lock poisoned");
             if !Self::peer_lookup_allowed(&index, lookup)
-                || index.pending.contains_key(compact)
+                || index.pending.contains_key(&compact)
                 || index.peer_invalidated(&lookup.primary)
             {
                 return None;
             }
             index.peer_fence
         };
-        let response = tokio::time::timeout(
-            remaining,
-            regional.fetch_http(http_cache::Key {
-                route: lookup.route,
-                scope: lookup.scope,
-                primary: lookup.primary,
-                variance: compact.variance.as_deref().copied(),
-            }),
-        )
-        .await
-        .ok()??;
-        if response.body.len() > lookup.max_object {
+        let response = regional
+            .fetch_http(
+                http_cache::Key {
+                    route: lookup.route,
+                    scope: lookup.scope,
+                    primary: lookup.primary,
+                    variance: compact.variance.as_deref().copied(),
+                },
+                variant.clone(),
+                remaining,
+            )
+            .await?;
+        if response.length > lookup.max_object {
             return None;
         }
-        let (meta, bytes) = sharing::decode(&response.metadata, response.body).ok()?;
+        let meta = sharing::decode(&response.metadata, response.length).ok()?;
+        if response.streamed && sharing::peer_variance(&meta, variant) != meta.variance() {
+            return None;
+        }
         let index = self
             .index
             .lock()
@@ -242,8 +249,8 @@ impl HttpStorage {
         if index.peer_fence != fence
             || !Self::peer_lookup_allowed(&index, lookup)
             || !meta.is_fresh(SystemTime::now())
-            || index.entries.contains(compact)
-            || index.pending.contains_key(compact)
+            || index.entries.contains(&compact)
+            || index.pending.contains_key(&compact)
             || compact
                 .variance
                 .as_ref()
@@ -252,7 +259,62 @@ impl HttpStorage {
             return None;
         }
         tracing::debug!(route = lookup.route, "OFC HTTP cache peer hit");
-        Some((meta, bytes))
+        drop(index);
+        let copy = meta.serialize().ok().map(|metadata| PeerCopy {
+            key: compact,
+            fence: PeerFence {
+                route: lookup.route,
+                scope: lookup.scope,
+                fence,
+                expires: meta.fresh_until(),
+            },
+            metadata,
+            chunks: Vec::new(),
+        });
+        Some((
+            meta,
+            Box::new(PeerHit {
+                storage: self,
+                response,
+                copy,
+                _import: import,
+                _hit: permit,
+            }),
+        ))
+    }
+
+    fn reserve_fill(
+        &self,
+        key: CompactCacheKey,
+        metadata: (Vec<u8>, Vec<u8>),
+        scope: Option<[u8; 32]>,
+        declared_length: Option<usize>,
+        peer: Option<PeerFence>,
+    ) -> Option<Admission> {
+        let permit = self.fills.clone().try_acquire_owned().ok()?;
+        let mut index = self
+            .index
+            .lock()
+            .expect("OFC HTTP cache index lock poisoned");
+        if let Some(peer) = &peer {
+            if !peer.current(&index)
+                || index.pending.contains_key(&key)
+                || index.entries.contains(&key)
+            {
+                return None;
+            }
+        }
+        index.next += 1;
+        let id = CacheEntryId::new(index.next);
+        index.pending.insert(key, id);
+        Some(Admission {
+            id,
+            metadata,
+            scope,
+            declared_length,
+            peer,
+            _permit: permit,
+        })
     }
 
     pub(super) fn max_object_bytes(memory_mib: usize, disk_mib: usize) -> usize {
@@ -283,7 +345,6 @@ impl HttpStorage {
     }
 }
 
-#[async_trait]
 impl http_cache::Source for HttpStorage {
     fn set_http_directory(&self, directory: Option<http_cache::Directory>) {
         let incoming = directory.filter(http_cache::Directory::valid);
@@ -325,41 +386,16 @@ impl http_cache::Source for HttpStorage {
         }
     }
 
-    async fn fresh_http(&self, key: http_cache::Key) -> Option<http_cache::Response> {
-        let compact = CompactCacheKey {
+    fn fresh_http(
+        &self,
+        key: http_cache::Key,
+        variant: Option<&http_cache::VariantHeaders>,
+    ) -> Option<http_cache::Export> {
+        let mut compact = CompactCacheKey {
             primary: key.primary,
             variance: key.variance.map(Box::new),
             user_tag: "".into(),
         };
-        let (fence, record) = {
-            let index = self
-                .index
-                .lock()
-                .expect("OFC HTTP cache index lock poisoned");
-            let scope = sharing::scope(
-                index.directory.as_ref()?,
-                key.route,
-                index.snapshot.as_deref()?,
-            )?;
-            let record = index.entries.peek(&compact)?;
-            if scope != key.scope
-                || record.scope != Some(scope)
-                || record.length > http_cache::MAX_BODY
-                || index.peer_invalidated(&key.primary)
-            {
-                return None;
-            }
-            (index.peer_fence, record.clone())
-        };
-        let metadata = record.share_header.as_ref()?;
-        if !metadata.fresh() {
-            return None;
-        }
-        let mut body = BytesMut::with_capacity(record.length);
-        for key in record.blocks.iter() {
-            let block = self.blocks.pin(*key)?.read(&self.blocks).await?;
-            body.extend_from_slice(&block);
-        }
         let index = self
             .index
             .lock()
@@ -369,20 +405,41 @@ impl http_cache::Source for HttpStorage {
             key.route,
             index.snapshot.as_deref()?,
         )?;
-        if body.len() != record.length
-            || index.peer_fence != fence
-            || key.scope != scope
-            || !index
-                .entries
-                .peek(&compact)
-                .is_some_and(|entry| entry.revision() == record.revision())
-            || !metadata.fresh()
-        {
+        if scope != key.scope || index.peer_invalidated(&key.primary) {
             return None;
         }
-        Some(http_cache::Response {
-            metadata: metadata.bytes.to_vec(),
-            body: body.freeze(),
+        let mut record = index.entries.peek(&compact);
+        if let Some(variant) = variant.filter(|_| compact.variance.is_none() || record.is_none()) {
+            // The primary entry carries the origin's Vary rules for this URL.
+            let exact = compact.variance.take();
+            let primary = index.entries.peek(&compact)?;
+            let meta = primary.decode().ok()?;
+            let desired = sharing::peer_variance(&meta, variant);
+            if exact.is_some() && desired.as_ref() != exact.as_deref() {
+                return None;
+            }
+            record = if desired == meta.variance() {
+                Some(primary)
+            } else {
+                compact.variance = Some(Box::new(desired?));
+                index.entries.peek(&compact)
+            };
+        }
+        let record = record?;
+        let metadata = record.share_header.as_ref()?;
+        if record.scope != Some(scope) || !metadata.fresh() {
+            return None;
+        }
+        let blocks = record
+            .blocks
+            .iter()
+            .map(|key| self.blocks.pin(*key))
+            .collect::<Option<Vec<_>>>()?;
+        Some(http_cache::Export {
+            metadata: metadata.bytes.clone(),
+            length: record.length,
+            blocks,
+            cache: self.blocks.clone(),
         })
     }
 }
@@ -418,7 +475,6 @@ impl Storage for HttpStorage {
                 let hit = Hit {
                     storage: self,
                     blocks,
-                    bytes: None,
                     offset: 0,
                     end: record.length,
                     length: record.length,
@@ -439,21 +495,7 @@ impl Storage for HttpStorage {
                 index.remove(&compact);
             }
         }
-        let Some((meta, bytes)) = self.lookup_peer(key, &compact).await else {
-            return Ok(None);
-        };
-        let length = bytes.len();
-        let hit = Hit {
-            storage: self,
-            blocks: Vec::new(),
-            bytes: Some(bytes),
-            offset: 0,
-            end: length,
-            length,
-            id: None,
-            _permit: permit,
-        };
-        Ok(Some((meta, Box::new(hit))))
+        Ok(self.lookup_peer(key, compact, permit).await)
     }
 
     async fn get_miss_handler(
@@ -468,36 +510,16 @@ impl Storage for HttpStorage {
             .filter(|_| sharing::explicit_public(meta))
             .map(|lookup| lookup.scope);
         let key = key.to_compact();
-        let admission = if let Ok(permit) = self.fills.clone().try_acquire_owned() {
-            let metadata = meta.serialize()?;
-            let mut index = self
-                .index
-                .lock()
-                .expect("OFC HTTP cache index lock poisoned");
-            index.next += 1;
-            let id = CacheEntryId::new(index.next);
-            index.pending.insert(key.clone(), id);
-            Some(Admission {
-                id,
-                metadata,
-                scope,
-                declared_length: meta
-                    .headers()
-                    .get(http::header::CONTENT_LENGTH)
-                    .and_then(|value| value.to_str().ok()?.parse().ok()),
-                _permit: permit,
-            })
-        } else {
-            None
-        };
-        Ok(Box::new(Miss {
-            storage: self,
-            key,
-            admission,
-            blocks: Vec::new(),
-            pending: BytesMut::new(),
-            length: 0,
-        }))
+        let admission = self.reserve_fill(
+            key.clone(),
+            meta.serialize()?,
+            scope,
+            meta.headers()
+                .get(http::header::CONTENT_LENGTH)
+                .and_then(|value| value.to_str().ok()?.parse().ok()),
+            None,
+        );
+        Ok(Box::new(Miss::new(self, key, admission)))
     }
 
     async fn purge(
@@ -606,6 +628,7 @@ struct Admission {
     metadata: (Vec<u8>, Vec<u8>),
     scope: Option<[u8; 32]>,
     declared_length: Option<usize>,
+    peer: Option<PeerFence>,
     _permit: OwnedSemaphorePermit,
 }
 
@@ -619,6 +642,21 @@ struct Miss {
 }
 
 impl Miss {
+    fn new(
+        storage: &'static HttpStorage,
+        key: CompactCacheKey,
+        admission: Option<Admission>,
+    ) -> Self {
+        Self {
+            storage,
+            key,
+            admission,
+            blocks: Vec::new(),
+            pending: BytesMut::new(),
+            length: 0,
+        }
+    }
+
     fn cancel(&mut self) {
         if let Some(admission) = self.admission.take() {
             let mut index = self
@@ -648,19 +686,10 @@ impl Miss {
             self.cancel();
         }
     }
-}
 
-impl Drop for Miss {
-    fn drop(&mut self) {
-        self.cancel();
-    }
-}
-
-#[async_trait]
-impl HandleMiss for Miss {
-    async fn write_body(&mut self, mut data: Bytes, _eof: bool) -> Result<()> {
+    async fn append(&mut self, mut data: Bytes) {
         if self.admission.is_none() {
-            return Ok(());
+            return;
         }
         self.length += data.len();
         while !data.is_empty() && self.admission.is_some() {
@@ -672,6 +701,19 @@ impl HandleMiss for Miss {
                 self.stage(block).await;
             }
         }
+    }
+}
+
+impl Drop for Miss {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+#[async_trait]
+impl HandleMiss for Miss {
+    async fn write_body(&mut self, data: Bytes, _eof: bool) -> Result<()> {
+        self.append(data).await;
         Ok(())
     }
 
@@ -703,8 +745,12 @@ impl HandleMiss for Miss {
         }
         index.pending.remove(&self.key);
         if admission
-            .declared_length
-            .is_some_and(|length| length != self.length)
+            .peer
+            .as_ref()
+            .is_some_and(|peer| !peer.current(&index))
+            || admission
+                .declared_length
+                .is_some_and(|length| length != self.length)
             || !index.insert(
                 self.key.clone(),
                 Record {
@@ -732,10 +778,110 @@ impl HandleMiss for Miss {
     }
 }
 
+struct PeerFence {
+    route: u64,
+    scope: [u8; 32],
+    fence: u64,
+    expires: SystemTime,
+}
+
+impl PeerFence {
+    fn current(&self, index: &Index) -> bool {
+        index.peer_fence == self.fence
+            && self.expires > SystemTime::now()
+            && index
+                .directory
+                .as_ref()
+                .zip(index.snapshot.as_ref())
+                .and_then(|(directory, snapshot)| sharing::scope(directory, self.route, snapshot))
+                == Some(self.scope)
+    }
+}
+
+struct PeerCopy {
+    key: CompactCacheKey,
+    fence: PeerFence,
+    metadata: (Vec<u8>, Vec<u8>),
+    chunks: Vec<Bytes>,
+}
+
+struct PeerHit {
+    storage: &'static HttpStorage,
+    response: http_cache::Response,
+    copy: Option<PeerCopy>,
+    _import: OwnedSemaphorePermit,
+    _hit: OwnedSemaphorePermit,
+}
+
+impl PeerHit {
+    fn store_copy(&mut self) {
+        let Some(copy) = self.copy.take() else {
+            return;
+        };
+        let route = copy.fence.route;
+        let admission = self.storage.reserve_fill(
+            copy.key.clone(),
+            copy.metadata,
+            None,
+            Some(self.response.length),
+            Some(copy.fence),
+        );
+        if admission.is_none() {
+            return;
+        }
+        let mut miss = Box::new(Miss::new(self.storage, copy.key, admission));
+        tokio::spawn(async move {
+            for chunk in copy.chunks {
+                miss.append(chunk).await;
+            }
+            match miss.finish().await {
+                Ok(_) => tracing::debug!(route, "OFC HTTP cache peer copy stored"),
+                Err(error) => tracing::debug!(%error, route, "OFC HTTP cache peer copy failed"),
+            }
+        });
+    }
+}
+
+#[async_trait]
+impl HandleHit for PeerHit {
+    async fn read_body(&mut self) -> Result<Option<Bytes>> {
+        let bytes =
+            self.response.read_body().await.map_err(|error| {
+                Error::because(InternalError, "OFC HTTP peer stream failed", error)
+            })?;
+        if let (Some(copy), Some(chunk)) = (self.copy.as_mut(), bytes.as_ref()) {
+            copy.chunks.push(chunk.clone());
+        }
+        if self.response.complete() {
+            self.store_copy();
+        }
+        Ok(bytes)
+    }
+
+    async fn finish(
+        mut self: Box<Self>,
+        _: &'static (dyn Storage + Sync),
+        _: &CacheKey,
+        _: &SpanHandle,
+    ) -> Result<()> {
+        if self.response.complete() {
+            self.store_copy();
+        }
+        Ok(())
+    }
+
+    fn as_any(&self) -> &(dyn Any + Send + Sync) {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut (dyn Any + Send + Sync) {
+        self
+    }
+}
+
 struct Hit {
     storage: &'static HttpStorage,
     blocks: Vec<BlockRef>,
-    bytes: Option<Bytes>,
     offset: usize,
     end: usize,
     length: usize,
@@ -748,11 +894,6 @@ impl HandleHit for Hit {
     async fn read_body(&mut self) -> Result<Option<Bytes>> {
         if self.offset == self.end {
             return Ok(None);
-        }
-        if let Some(bytes) = self.bytes.as_ref() {
-            let chunk = bytes.slice(self.offset..self.end);
-            self.offset = self.end;
-            return Ok(Some(chunk));
         }
         let block = &self.blocks[self.offset / BLOCK_SIZE];
         let bytes = block

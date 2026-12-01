@@ -1,6 +1,5 @@
 use crate::ofc::peer::http_cache;
 use anyhow::{ensure, Context, Result};
-use bytes::Bytes;
 use http::header;
 use pingora::cache::{cache_control::CacheControl, key::CacheHashKey, CacheKey, CacheMeta};
 use pingora_http::{RequestHeader, ResponseHeader};
@@ -23,6 +22,7 @@ pub(super) struct SharedLookup {
     pub(super) primary: [u8; 16],
     pub(super) max_object: usize,
     pub(super) deadline: std::time::Instant,
+    pub(super) variant: Option<http_cache::VariantHeaders>,
 }
 
 pub(super) fn allowed_request(request: &RequestHeader) -> bool {
@@ -53,18 +53,49 @@ pub(super) fn scope(directory: &Directory, route: u64, snapshot: &str) -> Option
     })
 }
 
-pub(super) fn set_key(key: &mut CacheKey, scope: [u8; 32], route: u64, max_object: usize) {
+pub(super) fn vary_values(request: &RequestHeader, name: &str) -> Vec<u8> {
+    request
+        .headers
+        .get_all(name)
+        .iter()
+        .flat_map(|value| value.as_bytes().iter().copied().chain([0]))
+        .collect()
+}
+
+pub(super) fn peer_variance(
+    meta: &CacheMeta,
+    headers: &http_cache::VariantHeaders,
+) -> Option<[u8; 16]> {
+    super::variance_with(meta, |name| {
+        http_cache::VARY_NAMES
+            .iter()
+            .position(|header| name.eq_ignore_ascii_case(header))
+            .map_or_else(Vec::new, |index| headers[index].clone())
+    })
+}
+
+pub(super) fn set_key(
+    key: &mut CacheKey,
+    scope: [u8; 32],
+    route: u64,
+    max_object: usize,
+    request: &RequestHeader,
+) {
     let mut hash = Sha256::new();
     hash.update(scope);
     hash.update(key.primary_bin());
     let primary: [u8; 16] = hash.finalize()[..16].try_into().expect("fixed hash prefix");
     key.set_primary_bin_override(primary);
+    let variant = http_cache::VARY_NAMES.map(|name| vary_values(request, name));
+    // Bound the wire request even when all values use four-byte JSON integer encodings.
+    let variant = (variant.iter().map(Vec::len).sum::<usize>() <= 1024).then_some(variant);
     key.extensions.insert(SharedLookup {
         route,
         scope,
         primary,
         max_object,
         deadline: std::time::Instant::now() + http_cache::BUDGET,
+        variant,
     });
 }
 
@@ -184,7 +215,7 @@ pub(super) fn encode(meta: &CacheMeta, length: usize) -> Result<PublishedHeaders
     })
 }
 
-pub(super) fn decode(metadata: &[u8], body: Bytes) -> Result<(CacheMeta, Bytes)> {
+pub(super) fn decode(metadata: &[u8], length: usize) -> Result<CacheMeta> {
     let metadata: Metadata = serde_json::from_slice(metadata)?;
     ensure!(metadata.headers.len() <= 64, "too many OFC HTTP headers");
     let mut response = ResponseHeader::build(200, Some(metadata.headers.len()))?;
@@ -195,7 +226,7 @@ pub(super) fn decode(metadata: &[u8], body: Bytes) -> Result<(CacheMeta, Bytes)>
         )?;
     }
     ensure!(
-        valid_headers(&response, body.len()),
+        valid_headers(&response, length),
         "OFC HTTP cache header mismatch"
     );
     let ttl = ttl(&response).context("OFC HTTP cache response is not public")?;
@@ -219,7 +250,7 @@ pub(super) fn decode(metadata: &[u8], body: Bytes) -> Result<(CacheMeta, Bytes)>
     if let Some(variance) = metadata.variance {
         meta.set_variance(variance);
     }
-    Ok((meta, body))
+    Ok(meta)
 }
 
 fn valid_headers(response: &ResponseHeader, length: usize) -> bool {
