@@ -641,6 +641,9 @@ mod tests {
 
         let client = probe_client(Duration::from_secs(2)).unwrap();
         let path = RemotePath {
+            ofc_peers: Vec::new(),
+            ofc_key: String::new(),
+            ofc_ready_until: 0,
             node_id: 9,
             busy_until: 0,
             kind: "local_unix".to_owned(),

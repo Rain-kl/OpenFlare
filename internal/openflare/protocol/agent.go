@@ -284,6 +284,7 @@ type OFCPeerAdvertisement struct {
 	TopologyGraphSupported bool                 `json:"topology_graph_supported,omitempty"`
 	ThreeHopSupported      bool                 `json:"three_hop_supported,omitempty"`
 	BackboneSupported      bool                 `json:"backbone_supported,omitempty"`
+	ComputeSupported       bool                 `json:"compute_supported,omitempty"`
 	Links                  []OFCLinkObservation `json:"links,omitempty"`
 }
 
@@ -327,6 +328,7 @@ type OFCGraphEdge struct {
 	ThreeHop       bool   `json:"three_hop,omitempty"`
 	Backbone       bool   `json:"backbone,omitempty"`
 	BackboneRoute  bool   `json:"backbone_route,omitempty"`
+	Compute        bool   `json:"compute,omitempty"`
 }
 
 // OFCBackboneGraph carries authenticated link observations and possible cache sources.

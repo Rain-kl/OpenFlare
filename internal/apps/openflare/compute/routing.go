@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/Wavelet/pkg/logger"
 )
 
 const (
@@ -41,7 +43,7 @@ type computePathTarget struct {
 }
 
 // BuildComputeRoutes compiles signed active execution paths for an authenticated Edge node,
-// ordered by health and canonical priority (local_unix > direct > relay).
+// ordered by health and transport priority. OFC extends the reach of a local Unix attachment.
 func BuildComputeRoutes(ctx context.Context, edge *model.OpenFlareNode) ([]protocol.ComputeRemoteRoute, error) {
 	now := time.Now().UTC()
 	releases, err := repository.ListReadyComputeReplicas(ctx, now)
@@ -58,6 +60,10 @@ func BuildComputeRoutes(ctx context.Context, edge *model.OpenFlareNode) ([]proto
 	obsMap, err := loadComputeObservationMap(ctx)
 	if err != nil {
 		return nil, err
+	}
+	peersByHost, err := computeOFCPeers(ctx, edge, releases, now)
+	if err != nil {
+		logger.ErrorF(ctx, "locate OFC Compute peers for Edge %s: %v", edge.NodeID, err)
 	}
 
 	routesByProject := make(map[uint]*protocol.ComputeRemoteRoute)
@@ -76,6 +82,9 @@ func BuildComputeRoutes(ctx context.Context, edge *model.OpenFlareNode) ([]proto
 			SigningKey:          signingKeyForToken(release.NodeToken),
 		}
 		paths := buildComputePathsForEdge(edge, target, release.DeploymentID, relsByCompute[release.NodeID], obsMap, now, true)
+		if peers, eligible := peersByHost[target.HostFingerprint]; eligible {
+			paths = addComputeOFCPaths(paths, edge.ID, release, target.SigningKey, peers, now)
+		}
 		if len(paths) == 0 {
 			continue
 		}
@@ -102,6 +111,58 @@ func BuildComputeRoutes(ctx context.Context, edge *model.OpenFlareNode) ([]proto
 		out = append(out, *routesByProject[id])
 	}
 	return out, nil
+}
+
+func addComputeOFCPaths(paths []protocol.ComputePath, edgeID uint, release repository.ReadyComputeReplica, key ed25519.PrivateKey, peers []string, now time.Time) []protocol.ComputePath {
+	if !canAttachComputeViaOFC(release) || len(key) == 0 || release.ReadyUntil.Unix() <= now.Unix()+1 {
+		return paths
+	}
+	for i := range paths {
+		if paths[i].Kind == model.ComputePathKindLocalUnix {
+			paths[i].OFCKey = protocol.DirectComputePublicKey(release.NodeToken)
+			paths[i].OFCReadyUntil = release.ReadyUntil.Unix()
+		}
+	}
+	if len(peers) == 0 {
+		return paths
+	}
+	path := protocol.ComputePath{
+		Kind:      model.ComputePathKindOFC,
+		NodeID:    release.NodeID,
+		OFCPeers:  peers,
+		ExpiresAt: min(release.ReadyUntil.Unix(), now.Add(protocol.ComputeGrantTTL).Unix()),
+	}
+	protocol.SignComputePath(&path, key, release.NodeID, release.DeploymentID, edgeID)
+	path.ProbeGrant = "" // QUIC reachability and deployment readiness are tracked separately.
+	return append(paths, path)
+}
+
+func canAttachComputeViaOFC(release repository.ReadyComputeReplica) bool {
+	return release.NodeType == model.OpenFlareComputeNodeType && release.ConnectionMode.AllowsPath(model.ComputePathKindLocalUnix) &&
+		strings.TrimSpace(release.InvokeSocket) != "" && strings.TrimSpace(release.HostFingerprint) != ""
+}
+
+func computeOFCPeers(ctx context.Context, edge *model.OpenFlareNode, releases []repository.ReadyComputeReplica, now time.Time) (map[string][]string, error) {
+	if edge == nil || edge.OFCPeerPort == 0 || !edge.HasCapability(protocol.OFCComputeCapability) {
+		return nil, nil
+	}
+	hosts := make(map[string][]string)
+	for _, release := range releases {
+		if canAttachComputeViaOFC(release) {
+			hosts[strings.TrimSpace(release.HostFingerprint)] = nil
+		}
+	}
+	edges, err := repository.ListComputeOFCEdges(ctx, slices.Sorted(maps.Keys(hosts)), now.Add(-onlineNodeWindow))
+	if err != nil {
+		return nil, err
+	}
+	for i := range edges {
+		peer := &edges[i]
+		if peer.NodeID != edge.NodeID && peer.HasCapability(protocol.OFCComputeCapability) {
+			hosts[peer.HostFingerprint] = append(hosts[peer.HostFingerprint], peer.NodeID)
+		}
+	}
+	return hosts, nil
 }
 
 // BuildComputeEdgeProbes builds lightweight signed background probe targets for online Compute executors.

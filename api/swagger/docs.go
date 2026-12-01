@@ -41291,6 +41291,18 @@ const docTemplate = `{
                 "node_id": {
                     "type": "integer"
                 },
+                "ofc_key": {
+                    "type": "string"
+                },
+                "ofc_peers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "ofc_ready_until": {
+                    "type": "integer"
+                },
                 "priority": {
                     "type": "integer"
                 },
@@ -42377,6 +42389,9 @@ const docTemplate = `{
                 },
                 "certificate": {
                     "type": "string"
+                },
+                "compute_supported": {
+                    "type": "boolean"
                 },
                 "links": {
                     "type": "array",

@@ -6,6 +6,8 @@ use std::path::Path;
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub(crate) const PATH_KIND_OFC: &str = "ofc";
+
 #[derive(Clone, Deserialize)]
 pub(crate) struct RemotePath {
     #[serde(default)]
@@ -29,12 +31,20 @@ pub(crate) struct RemotePath {
     #[serde(default)]
     pub(crate) probe_grant: String,
     pub(crate) expires_at: u64,
+    #[serde(default)]
+    pub(crate) ofc_peers: Vec<String>,
+    #[serde(default)]
+    pub(super) ofc_key: String,
+    #[serde(default)]
+    pub(super) ofc_ready_until: u64,
 }
 
 impl RemotePath {
     pub(crate) fn path_kind(&self) -> &str {
         match self.kind.trim() {
-            PATH_KIND_LOCAL_UNIX | PATH_KIND_DIRECT | PATH_KIND_RELAY => self.kind.trim(),
+            PATH_KIND_LOCAL_UNIX | PATH_KIND_DIRECT | PATH_KIND_RELAY | PATH_KIND_OFC => {
+                self.kind.trim()
+            }
             _ if !self.socket_path.trim().is_empty() => PATH_KIND_LOCAL_UNIX,
             _ if self.relay_id != 0 => PATH_KIND_RELAY,
             _ => PATH_KIND_DIRECT,
@@ -49,6 +59,7 @@ impl RemotePath {
             PATH_KIND_LOCAL_UNIX => 1,
             PATH_KIND_DIRECT => 2,
             PATH_KIND_RELAY => 3,
+            PATH_KIND_OFC => 4,
             _ => 255,
         }
     }
@@ -79,6 +90,7 @@ impl RemotePath {
                     && self.relay_id != 0
                     && !self.relay_secret.is_empty()
             }
+            PATH_KIND_OFC => !self.ofc_peers.is_empty() && !self.grant.is_empty(),
             _ => false,
         };
         let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
@@ -125,7 +137,7 @@ impl fmt::Debug for RemoteRoute {
 }
 
 impl RemoteRoute {
-    pub(super) fn project_id(&self) -> u64 {
+    pub(crate) fn project_id(&self) -> u64 {
         self.project_id
     }
 
@@ -240,5 +252,30 @@ impl RemoteRoutes {
             .expect("compute routing lock poisoned")
             .get(&project_id)
             .cloned()
+    }
+
+    pub(crate) fn ofc_export(
+        &self,
+        project: u64,
+        deployment: u64,
+        node: u64,
+    ) -> Option<(Arc<str>, openflare_compute_call::Verifier)> {
+        let active = self.get(project)?;
+        if active.deployment_id != deployment {
+            return None;
+        }
+        let route = active.remote?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+        route.paths.iter().find_map(|path| {
+            if path.node_id != node
+                || path.path_kind() != PATH_KIND_LOCAL_UNIX
+                || path.ofc_ready_until <= now
+                || !path.valid()
+            {
+                return None;
+            }
+            let verifier = openflare_compute_call::Verifier::for_node(node, &path.ofc_key)?;
+            Some((path.socket_path.clone(), verifier))
+        })
     }
 }

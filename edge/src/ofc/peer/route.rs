@@ -14,7 +14,7 @@ use std::{
 };
 use tokio::time::timeout;
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub(super) struct Path {
     pub(super) nodes: Vec<String>,
     pub(super) links: Vec<String>,
@@ -26,10 +26,41 @@ pub(super) struct Envelope {
 }
 
 #[derive(Deserialize, Serialize)]
-struct Signed<T> {
-    intent: T,
+pub(super) struct Signed<T> {
+    pub(super) intent: T,
     certificate: String,
     signature: String,
+}
+
+impl<T: Serialize> Signed<T> {
+    pub(super) fn new(identity: &Identity, intent: T) -> Result<Self> {
+        let signature = identity.sign_route(&serde_json::to_vec(&intent)?)?;
+        Ok(Self {
+            intent,
+            certificate: STANDARD.encode(identity.certificate.as_ref()),
+            signature: STANDARD.encode(signature),
+        })
+    }
+
+    pub(super) fn certificate_hash(&self) -> Result<String> {
+        ensure!(
+            self.certificate.len() <= MAX_CERTIFICATE_BYTES.div_ceil(3) * 4,
+            "oversized OFC route certificate"
+        );
+        Ok(hex::encode(Sha256::digest(self.certificate.as_bytes())))
+    }
+
+    pub(super) fn verify(&self) -> Result<()> {
+        ensure!(
+            Identity::verify_route(
+                &STANDARD.decode(&self.certificate)?,
+                &serde_json::to_vec(&self.intent)?,
+                &STANDARD.decode(&self.signature)?,
+            )?,
+            "OFC route signature is invalid"
+        );
+        Ok(())
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -87,25 +118,16 @@ impl Path {
             batch,
             expires_ms: now_millis() + budget.as_millis() as u64,
         };
-        let signature = identity.sign_route(&serde_json::to_vec(&intent)?)?;
         Ok(serde_json::to_vec(&Outgoing {
-            routed: Signed {
-                intent,
-                certificate: STANDARD.encode(identity.certificate.as_ref()),
-                signature: STANDARD.encode(signature),
-            },
+            routed: Signed::new(identity, intent)?,
         })?)
     }
 }
 
 impl Path {
-    fn position(&self, purpose: Purpose, node: &str, peer: &str) -> Result<usize> {
-        let hops = match purpose {
-            Purpose::Batch => 2,
-            Purpose::MultiHop => 3,
-        };
+    fn position(&self, node: &str, peer: &str) -> Result<usize> {
         ensure!(
-            self.nodes.len() == hops + 1 && self.links.len() == hops,
+            (1..=3).contains(&self.links.len()) && self.nodes.len() == self.links.len() + 1,
             "invalid OFC route length"
         );
         ensure!(
@@ -131,74 +153,30 @@ impl Regional {
         envelope: Envelope,
     ) -> Result<()> {
         let signed = envelope.routed;
-        let intent = signed.intent;
-        let request = intent.batch;
-        let path = intent.path;
+        let intent = &signed.intent;
+        let request = &intent.batch;
+        let path = &intent.path;
         request.validate()?;
         ensure!(
             request.object.kind == Kind::Data && !request.join_origin,
             "OFC routes only carry body blocks"
         );
-        let position = path.position(intent.purpose, &self.node_id, peer)?;
-        let origin = path.nodes[0].as_str();
-        let destination = path.nodes.last().expect("validated OFC path").as_str();
+        let hops = match intent.purpose {
+            Purpose::Batch => 2,
+            Purpose::MultiHop => 3,
+        };
+        ensure!(path.links.len() == hops, "invalid OFC batch route length");
         let remaining = Duration::from_millis(intent.expires_ms.saturating_sub(now_millis()));
         ensure!(
             !remaining.is_zero() && remaining <= PEER_BUDGET + Duration::from_millis(20),
             "OFC route deadline is outside the acceptable clock window"
         );
-        ensure!(
-            signed.certificate.len() <= MAX_CERTIFICATE_BYTES.div_ceil(3) * 4,
-            "oversized OFC route certificate"
-        );
-        let certificate_hash = hex::encode(Sha256::digest(signed.certificate.as_bytes()));
-        let outbound = {
-            let state = self.state.lock().expect("OFC regional state lock poisoned");
-            ensure!(
-                state.active() && state.graph.two_hop,
-                "OFC forwarding is disabled"
-            );
-            let edges = state.graph.authorized_path(&path)?;
-            ensure!(
-                edges[0].certificate(origin) == certificate_hash,
-                "OFC route certificate is not authorized"
-            );
-            let incoming = state
-                .connection(peer)
-                .context("OFC incoming connection is unavailable")?;
-            ensure!(
-                incoming.connection.stable_id() == connection.stable_id()
-                    && incoming.connection_id == path.links[position - 1]
-                    && incoming.backbone == edges[position - 1].backbone,
-                "OFC route has a stale incoming connection"
-            );
-            if let Some(next) = path.nodes.get(position + 1) {
-                let outgoing = state
-                    .connection(next)
-                    .context("OFC outgoing connection is unavailable")?;
-                ensure!(
-                    outgoing.connection_id == path.links[position]
-                        && outgoing.backbone == edges[position].backbone,
-                    "OFC route has a stale outgoing connection"
-                );
-                Some(outgoing.connection.clone())
-            } else {
-                None
-            }
-        };
-        ensure!(
-            Identity::verify_route(
-                &STANDARD.decode(signed.certificate)?,
-                &serde_json::to_vec(&Intent {
-                    purpose: intent.purpose,
-                    path: &path,
-                    batch: &request,
-                    expires_ms: intent.expires_ms,
-                })?,
-                &STANDARD.decode(signed.signature)?,
-            )?,
-            "OFC route signature is invalid"
-        );
+        let outbound = self.route_next(peer, connection, path, &signed, false)?;
+        let intent = signed.intent;
+        let path = intent.path;
+        let request = intent.batch;
+        let origin = path.nodes[0].as_str();
+        let destination = path.nodes.last().expect("validated OFC path").as_str();
         let budget =
             Duration::from_millis(intent.expires_ms.saturating_sub(now_millis())).min(PEER_BUDGET);
         let canceled = send.stopped();
@@ -226,9 +204,61 @@ impl Regional {
             _ = canceled => Ok(()),
         }
     }
+
+    pub(super) fn route_next<T: Serialize>(
+        &self,
+        peer: &str,
+        connection: &Connection,
+        path: &Path,
+        signed: &Signed<T>,
+        compute: bool,
+    ) -> Result<Option<Connection>> {
+        let position = path.position(&self.node_id, peer)?;
+        let certificate_hash = signed.certificate_hash()?;
+        let outbound = {
+            let state = self.state.lock().expect("OFC regional state lock poisoned");
+            ensure!(
+                state.active() && state.graph.two_hop,
+                "OFC forwarding is disabled"
+            );
+            let edges = state.graph.authorized_path(path)?;
+            ensure!(
+                !compute || edges.iter().all(|edge| edge.compute),
+                "OFC route does not authorize Compute"
+            );
+            ensure!(
+                edges[0].certificate(&path.nodes[0]) == certificate_hash,
+                "OFC route certificate is not authorized"
+            );
+            let incoming = state
+                .connection(peer)
+                .context("OFC incoming connection is unavailable")?;
+            ensure!(
+                incoming.connection.stable_id() == connection.stable_id()
+                    && incoming.connection_id == path.links[position - 1]
+                    && incoming.backbone == edges[position - 1].backbone,
+                "OFC route has a stale incoming connection"
+            );
+            if let Some(next) = path.nodes.get(position + 1) {
+                let outgoing = state
+                    .connection(next)
+                    .context("OFC outgoing connection is unavailable")?;
+                ensure!(
+                    outgoing.connection_id == path.links[position]
+                        && outgoing.backbone == edges[position].backbone,
+                    "OFC route has a stale outgoing connection"
+                );
+                Some(outgoing.connection.clone())
+            } else {
+                None
+            }
+        };
+        signed.verify()?;
+        Ok(outbound)
+    }
 }
 
-fn now_millis() -> u64 {
+pub(super) fn now_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

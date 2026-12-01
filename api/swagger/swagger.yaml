@@ -7409,6 +7409,14 @@ definitions:
         type: string
       node_id:
         type: integer
+      ofc_key:
+        type: string
+      ofc_peers:
+        items:
+          type: string
+        type: array
+      ofc_ready_until:
+        type: integer
       priority:
         type: integer
       probe_grant:
@@ -8125,6 +8133,8 @@ definitions:
         type: boolean
       certificate:
         type: string
+      compute_supported:
+        type: boolean
       links:
         items:
           $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.OFCLinkObservation'

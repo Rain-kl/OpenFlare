@@ -1,4 +1,5 @@
 pub(crate) mod archive;
+pub(crate) mod compute;
 pub(crate) mod fill;
 pub(crate) mod graph;
 pub(crate) mod http_cache;
@@ -23,6 +24,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
+    io::AsyncReadExt,
     sync::{mpsc, Semaphore},
     time::timeout,
 };
@@ -86,6 +88,7 @@ pub(crate) struct Advertisement {
     topology_graph_supported: bool,
     three_hop_supported: bool,
     backbone_supported: bool,
+    compute_supported: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     links: Vec<LinkObservation>,
 }
@@ -240,6 +243,8 @@ pub(crate) struct Regional {
     origin_joins: Semaphore,
     http_source: OnceLock<&'static dyn http_cache::Source>,
     http_exports: Semaphore,
+    compute_routes: crate::control::compute_routing::RemoteRoutes,
+    compute_streams: Semaphore,
 }
 
 struct State {
@@ -384,7 +389,11 @@ impl Regional {
         &self.node_id
     }
 
-    pub(crate) fn bind(node_id: &str, port: u16) -> Result<Arc<Self>> {
+    pub(crate) fn bind(
+        node_id: &str,
+        port: u16,
+        compute_routes: crate::control::compute_routing::RemoteRoutes,
+    ) -> Result<Arc<Self>> {
         let identity = Identity::new(node_id)?;
         let endpoint = Endpoint::client(SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)))
             .or_else(|_| Endpoint::client(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))))?;
@@ -399,6 +408,8 @@ impl Regional {
             origin_joins: Semaphore::new(4),
             http_source: OnceLock::new(),
             http_exports: Semaphore::new(4),
+            compute_routes,
+            compute_streams: Semaphore::new(compute::MAX_STREAMS),
         }))
     }
 
@@ -440,6 +451,7 @@ impl Regional {
             topology_graph_supported: true,
             three_hop_supported: true,
             backbone_supported: true,
+            compute_supported: true,
             links,
         })
     }
@@ -1350,7 +1362,14 @@ impl Regional {
         send: quinn::SendStream,
         mut receive: quinn::RecvStream,
     ) -> Result<()> {
-        let message = timeout(SERVER_BUDGET, receive.read_to_end(MAX_REQUEST)).await??;
+        let deadline = tokio::time::Instant::now() + SERVER_BUDGET;
+        let prefix = tokio::time::timeout_at(deadline, receive.read_u8()).await??;
+        if prefix == compute::STREAM_PREFIX {
+            return self.serve_compute(peer, &connection, send, receive).await;
+        }
+        let mut message =
+            tokio::time::timeout_at(deadline, receive.read_to_end(MAX_REQUEST - 1)).await??;
+        message.insert(0, prefix);
         let backbone = {
             let state = self.state.lock().expect("OFC regional state lock poisoned");
             let session = state

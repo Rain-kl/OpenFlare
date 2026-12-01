@@ -1,5 +1,5 @@
 use super::{compute_paths, ProxyService, RequestLogContext};
-use crate::control::compute_routing::{PATH_KIND_LOCAL_UNIX, PATH_KIND_RELAY};
+use crate::control::compute_routing::{PATH_KIND_LOCAL_UNIX, PATH_KIND_OFC, PATH_KIND_RELAY};
 use crate::runtime::performance::AppliedPolicy;
 use anyhow::Result as AnyhowResult;
 use http::Uri;
@@ -8,6 +8,7 @@ use pingora_error::ErrorType::{HTTPStatus, InternalError};
 use std::{
     net::{IpAddr, SocketAddr},
     path::PathBuf,
+    sync::Arc,
     time::Duration,
 };
 use url::Url;
@@ -135,7 +136,11 @@ impl ProxyService {
                         .headers
                         .get(http::header::CONTENT_LENGTH)
                         .is_none_or(|length| length.as_bytes() == b"0");
-                ctx.remote_compute = Some(self.compute_paths.start(route.clone(), explore));
+                ctx.remote_compute = Some(self.compute_paths.start(
+                    route.clone(),
+                    explore,
+                    self.pages_ofpd.regional(),
+                ));
             }
             let has_signed_local_unix = release.remote.as_ref().is_some_and(|r| {
                 r.paths
@@ -182,12 +187,14 @@ impl ProxyService {
                 continue;
             };
             let relay = remote
-                .path()
+                .active_path
+                .map(|index| &remote.route.paths[index])
                 .expect("resolved addresses belong to a Compute path");
             if !relay.valid() {
                 remote.addresses.clear();
                 continue;
             }
+            let budget = remote.remaining();
             let (mut peer, max_connect) = match &address {
                 compute_paths::ComputeTargetAddr::Unix(socket_path) => {
                     let sock_str = socket_path.to_str().ok_or_else(|| {
@@ -208,6 +215,29 @@ impl ProxyService {
                         peer.options.verify_cert = true;
                         peer.options.verify_hostname = true;
                     }
+                    (peer, COMPUTE_CONNECT_TIMEOUT)
+                }
+                compute_paths::ComputeTargetAddr::Ofc(hop) => {
+                    let Some(regional) = self.pages_ofpd.regional() else {
+                        continue;
+                    };
+                    let connector = match regional.compute_connector(
+                        hop,
+                        &remote.route,
+                        relay,
+                        budget,
+                    ) {
+                        Ok(connector) => connector,
+                        Err(error) => {
+                            tracing::debug!(%error, %hop, "OFC Compute path changed before connection");
+                            continue;
+                        }
+                    };
+                    let mut peer =
+                        HttpPeer::new(SocketAddr::from(([127, 0, 0, 1], 0)), false, String::new());
+                    // A scoped stream must never be reused for another invocation.
+                    peer.group_key = rand::random();
+                    peer.options.custom_l4 = Some(Arc::new(connector));
                     (peer, COMPUTE_CONNECT_TIMEOUT)
                 }
             };
@@ -248,6 +278,15 @@ impl ProxyService {
             self.compute_paths
                 .order_addresses(&remote.route, relay, &mut remote.addresses);
             remote.active_path = Some(index);
+            return;
+        }
+        if relay.path_kind() == PATH_KIND_OFC {
+            if let Some(addresses) = remote.ofc_addresses.remove(&index) {
+                remote.addresses = addresses;
+                self.compute_paths
+                    .order_addresses(&remote.route, relay, &mut remote.addresses);
+                remote.active_path = Some(index);
+            }
             return;
         }
         let Ok(endpoint) = normalize_upstream(&relay.url) else {
@@ -531,6 +570,10 @@ impl ProxyService {
                     upstream_request.insert_header("host", authority)?;
                     upstream_request
                         .insert_header("x-openflare-relay-auth", relay.relay_secret.as_str())?;
+                }
+                if relay.path_kind() == PATH_KIND_OFC {
+                    // Each OFC stream carries a single authorized invocation.
+                    upstream_request.insert_header(http::header::CONNECTION, "close")?;
                 }
                 upstream_request.insert_header(COMPUTE_GRANT_HEADER, relay.grant.as_str())?;
             }
