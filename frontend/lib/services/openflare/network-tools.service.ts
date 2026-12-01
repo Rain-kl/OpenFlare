@@ -1,6 +1,7 @@
+import { getApiBaseUrl } from '@/lib/services/core/config';
+
 import { OpenFlareBaseService } from './base.service';
 import type {
-  NetworkTopologySnapshot,
   NetToolsASNDetailResponse,
   NetToolsASNPrefixesResponse,
   NetToolsASNUpstreamGraphResponse,
@@ -31,8 +32,19 @@ export class NetworkToolsService extends OpenFlareBaseService {
   protected static override readonly basePath: string =
     '/api/v1/d/network-tools';
 
-  static async getTopology(): Promise<NetworkTopologySnapshot> {
-    return this.get<NetworkTopologySnapshot>('/topology');
+  static openTopology(): EventSource {
+    return this.openEvents('/topology/events');
+  }
+
+  static openProbe(taskId: string): EventSource {
+    return this.openEvents(`/tasks/${encodeURIComponent(taskId)}/events`);
+  }
+
+  private static openEvents(path: string): EventSource {
+    const origin = getApiBaseUrl().replace(/\/$/, '');
+    return new EventSource(`${origin}${this.basePath}${path}`, {
+      withCredentials: true,
+    });
   }
 
   static async diagnoseCompute(

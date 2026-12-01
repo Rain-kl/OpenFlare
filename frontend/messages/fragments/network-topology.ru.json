@@ -2,7 +2,6 @@
   "networkTopology": {
     "title": "Сетевая топология",
     "snapshotTime": "Снимок от {time}",
-    "refresh": "Обновить",
     "loading": "Загрузка узлов и наблюдаемых связей...",
     "loadFailed": "Не удалось загрузить сетевую топологию.",
     "search": "Поиск по узлу, группе или адресу",
@@ -14,6 +13,7 @@
     "nodeState": "Статус узла",
     "accessPath": "Доступность Compute",
     "kind": {
+      "controller": "Контроллер",
       "edge": "Узел Edge",
       "relay": "Ретранслятор",
       "connector": "Коннектор туннеля",
@@ -105,6 +105,8 @@
     "diagnoseLink": "Проверить маршрут вызова",
     "versionLoaded": "Версия загружена",
     "openTunnel": "Открыть туннель",
-    "heartbeatTime": "Сигнал {time}"
+    "heartbeatTime": "Сигнал {time}",
+    "heartbeat": "Сигнал активности",
+    "streamDisconnected": "Поток наблюдений отключён. Выполняется повторное подключение."
   }
 }

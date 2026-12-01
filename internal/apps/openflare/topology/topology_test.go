@@ -4,14 +4,20 @@
 package topology
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/internal/testhelper"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -68,10 +74,17 @@ func TestTopologyProjectsOnlyRealComputeObservationsAndDiagnosticStates(t *testi
 		ConnectorID: "conn-1", TunnelID: tun.ID, Hostname: "intranet-box", Status: model.TunnelNodeStatusOnline, LastSeenAt: &now,
 	}).Error)
 
-	// 1. Before any probe or relay verification happens: zero links, candidate vs no_candidate_paths distinguished.
+	// Before probes or relay verification, only control heartbeats are visible.
 	snap, err := read(ctx)
 	require.NoError(t, err)
-	require.Empty(t, snap.Links)
+	require.Contains(t, snap.Nodes, Node{ID: controllerID, Kind: "controller", Name: "OpenFlare", Status: "online"})
+	require.NotEmpty(t, snap.Links)
+	for _, link := range snap.Links {
+		require.Equal(t, controllerID, link.Source)
+		require.Equal(t, "heartbeat", link.Protocol)
+		require.Equal(t, linkStatusConnected, link.Status)
+		require.Nil(t, link.RTTMs)
+	}
 
 	byName := make(map[string]Node, len(snap.Nodes))
 	for _, n := range snap.Nodes {
@@ -114,7 +127,7 @@ func TestTopologyProjectsOnlyRealComputeObservationsAndDiagnosticStates(t *testi
 	require.Equal(t, model.ComputeDiagnosticExecutorNotReady, byName["Isolated Compute"].Access)
 	require.Equal(t, model.ComputeDiagnosticExecutorNotReady, byName["Isolated Compute"].DiagnosticCode)
 
-	require.Len(t, snap.Links, 3)
+	require.Greater(t, len(snap.Links), 3)
 	byProto := make(map[string]Link, len(snap.Links))
 	for _, l := range snap.Links {
 		byProto[l.Protocol] = l
@@ -142,4 +155,36 @@ func TestTopologyProjectsOnlyRealComputeObservationsAndDiagnosticStates(t *testi
 	for _, l := range snap.Links {
 		require.NotEqual(t, "unix", l.Protocol)
 	}
+}
+
+func TestTopologyStreamSendsObservedSnapshot(t *testing.T) {
+	ctx, db := setupTopologyTestDB(t)
+	now := time.Now().UTC()
+	require.NoError(t, db.WithContext(ctx).Create(&model.OpenFlareNode{
+		NodeID: "stream-edge", Name: "Stream Edge", LastSeenAt: &now,
+	}).Error)
+	router := gin.New()
+	router.GET("/events", StreamHandler)
+	server := httptest.NewServer(router)
+	t.Cleanup(server.Close)
+
+	client := &http.Client{Timeout: 3 * time.Second}
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/events", nil)
+	require.NoError(t, err)
+	result, err := client.Do(request)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, result.Body.Close()) }()
+	require.Equal(t, http.StatusOK, result.StatusCode)
+	require.Contains(t, result.Header.Get("Content-Type"), "text/event-stream")
+	require.Equal(t, "no-store, no-transform", result.Header.Get("Cache-Control"))
+	frame := bufio.NewScanner(result.Body)
+	require.True(t, frame.Scan())
+	require.Equal(t, "event:topology", frame.Text())
+	require.True(t, frame.Scan())
+	var snapshot Snapshot
+	require.NoError(t, json.Unmarshal([]byte(strings.TrimPrefix(frame.Text(), "data:")), &snapshot))
+	require.Contains(t, snapshot.Nodes, Node{ID: controllerID, Kind: "controller", Name: "OpenFlare", Status: nodeStatusOnline})
+	require.NotEmpty(t, snapshot.Links)
+	require.Equal(t, "heartbeat", snapshot.Links[0].Protocol)
+	require.Equal(t, controllerID, snapshot.Links[0].Source)
 }

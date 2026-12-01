@@ -2,7 +2,6 @@
   "networkTopology": {
     "title": "Network Topology",
     "snapshotTime": "Captured {time}",
-    "refresh": "Refresh",
     "loading": "Loading nodes and observed links...",
     "loadFailed": "Unable to load network topology.",
     "search": "Search node, group, or address",
@@ -14,6 +13,7 @@
     "nodeState": "Node status",
     "accessPath": "Compute reachability",
     "kind": {
+      "controller": "Controller",
       "edge": "Edge node",
       "relay": "Relay node",
       "connector": "Tunnel connector",
@@ -105,6 +105,8 @@
     "diagnoseLink": "Diagnose call path",
     "versionLoaded": "Version loaded",
     "openTunnel": "Open tunnel",
-    "heartbeatTime": "Heartbeat {time}"
+    "heartbeatTime": "Heartbeat {time}",
+    "heartbeat": "Heartbeat",
+    "streamDisconnected": "Live observations disconnected. Reconnecting."
   }
 }

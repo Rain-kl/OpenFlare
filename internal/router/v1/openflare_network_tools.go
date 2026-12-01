@@ -15,9 +15,11 @@ func registerOpenFlareNetworkToolsRoutes(apiGroup *gin.RouterGroup) {
 	{
 		toolsRoute.POST("/ping", nettools.DispatchPingHandler)
 		toolsRoute.GET("/topology", topology.ReadHandler)
+		toolsRoute.GET("/topology/events", topology.StreamHandler)
 		toolsRoute.POST("/compute-probes", nettools.DispatchComputeProbeHandler)
 		toolsRoute.POST("/traceroute", nettools.DispatchTracerouteHandler)
 		toolsRoute.GET("/tasks/:task_id", nettools.GetTaskHandler)
+		toolsRoute.GET("/tasks/:task_id/events", nettools.TaskEventsHandler)
 		toolsRoute.GET("/traceroute/history", nettools.ListTracerouteHistoryHandler)
 		toolsRoute.POST("/dns", nettools.QueryDNSHandler)
 		toolsRoute.GET("/lookup/ip", nettools.LookupIPHandler)

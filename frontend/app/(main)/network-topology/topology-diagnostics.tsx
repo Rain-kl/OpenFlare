@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
 import { Activity, LoaderCircle } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
@@ -66,26 +66,46 @@ export function TopologyDiagnostics({
             }),
     }),
     onSuccess: (result) => {
+      setStreamFailed(false);
       setStarted(result);
       if (result.task.status !== 'running') {
         onMeasured(result.source, target, result.task);
       }
     },
   });
-  const taskQuery = useQuery({
-    queryKey: ['openflare', 'net-tools', 'task', started?.task.task_id],
-    queryFn: () => NetworkToolsService.getTask(started?.task.task_id ?? ''),
-    enabled: started?.task.status === 'running',
-    refetchInterval: (query) =>
-      query.state.status === 'error' || query.state.data?.status === 'completed'
-        ? false
-        : 800,
-    refetchIntervalInBackground: false,
-  });
-  const task = taskQuery.data ?? started?.task;
+  const [streamVersion, setStreamVersion] = useState(0);
+  const [streamFailed, setStreamFailed] = useState(false);
+  const runningTaskId =
+    started?.task.status === 'running' ? started.task.task_id : undefined;
+  useEffect(() => {
+    if (!runningTaskId) return;
+    const stream = NetworkToolsService.openProbe(runningTaskId);
+    stream.addEventListener('probe', (event: MessageEvent<string>) => {
+      try {
+        const next = JSON.parse(event.data) as NetToolsProbeTaskState;
+        setStreamFailed(false);
+        if (next.status === 'running') return;
+        stream.close();
+        setStarted((current) =>
+          current?.task.task_id === runningTaskId
+            ? { ...current, task: next }
+            : current,
+        );
+      } catch {
+        failed();
+      }
+    });
+    const failed = () => {
+      stream.close();
+      setStreamFailed(true);
+    };
+    stream.onerror = failed;
+    stream.addEventListener('probe-unavailable', failed);
+    return () => stream.close();
+  }, [runningTaskId, streamVersion]);
+  const task = started?.task;
   const result = task?.nodes[0];
-  const running =
-    probe.isPending || (task?.status === 'running' && !taskQuery.isError);
+  const running = probe.isPending || (!!runningTaskId && !streamFailed);
   const canProbe =
     target.kind === 'compute' ||
     (target.kind !== 'connector' && Boolean(target.address));
@@ -161,13 +181,16 @@ export function TopologyDiagnostics({
       {probe.isError && (
         <ErrorInline message={getErrorMessage(probe.error, t('probeFailed'))} />
       )}
-      {taskQuery.isError && (
+      {streamFailed && (
         <ErrorInline
           message={t('probeResultFailed')}
-          onRetry={() => void taskQuery.refetch()}
+          onRetry={() => {
+            setStreamFailed(false);
+            setStreamVersion((current) => current + 1);
+          }}
         />
       )}
-      {task?.status === 'completed' && result && (
+      {task && task.status !== 'running' && result && (
         <div
           className='space-y-2.5 rounded-lg border border-dashed p-3'
           aria-live='polite'

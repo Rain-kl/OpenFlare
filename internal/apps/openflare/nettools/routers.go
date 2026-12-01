@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/repository"
@@ -127,6 +128,50 @@ func GetTaskHandler(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(state))
+}
+
+// TaskEventsHandler streams the current state and final result of an active probe.
+// @Summary 订阅网络探测结果
+// @Tags openflare-network-tools
+// @Produce text/event-stream
+// @Security SessionCookie
+// @Param task_id path string true "探测任务 ID"
+// @Success 200 {string} string "SSE 探测任务流"
+// @Failure 401 {object} response.Any
+// @Failure 404 {object} response.Any
+// @Failure 500 {object} response.Any
+// @Router /api/v1/d/network-tools/tasks/{task_id}/events [get]
+func TaskEventsHandler(c *gin.Context) {
+	ctx := c.Request.Context()
+	taskID := c.Param("task_id")
+	state, err := GetTask(ctx, taskID)
+	if abortNetToolsError(c, err) {
+		return
+	}
+	send, closeStream := httpx.EventStream(c)
+	defer closeStream()
+	if !send("probe", state) || state.Status != TaskStatusRunning {
+		return
+	}
+	const taskRefreshInterval = 800 * time.Millisecond
+	ticker := time.NewTicker(taskRefreshInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			state, err = GetTask(ctx, taskID)
+			if err != nil {
+				send("probe-unavailable", struct{}{})
+				return
+			}
+			if state.Status != TaskStatusRunning {
+				send("probe", state)
+				return
+			}
+		}
+	}
 }
 
 // ListTracerouteHistoryHandler returns paginated historical traceroute records.
