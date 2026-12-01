@@ -5152,6 +5152,86 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/agent/compute/relays/negotiate": {
+            "post": {
+                "security": [
+                    {
+                        "AgentTokenAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-agent"
+                ],
+                "summary": "协商计算节点到 Relay 的穿透会话",
+                "parameters": [
+                    {
+                        "description": "计算节点探测到的可用 Relay 列表",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRelayNegotiateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRelayNegotiateResponse"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/agent/config/pull": {
             "get": {
                 "security": [
@@ -31276,6 +31356,12 @@ const docTemplate = `{
                 "agent_settings": {
                     "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.AgentSettings"
                 },
+                "compute_probes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeConnectivityProbe"
+                    }
+                },
                 "compute_releases": {
                     "type": "array",
                     "items": {
@@ -31340,11 +31426,35 @@ const docTemplate = `{
                 "config_sync_version": {
                     "type": "integer"
                 },
+                "connected_relays": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeConnectedRelayReport"
+                    }
+                },
                 "direct_ingress": {
                     "type": "boolean"
                 },
+                "direct_listen": {
+                    "type": "string"
+                },
+                "direct_self_probe_ok": {
+                    "type": "boolean"
+                },
+                "direct_url": {
+                    "type": "string"
+                },
+                "host_fingerprint": {
+                    "type": "string"
+                },
                 "host_metrics": {
                     "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.NodeMetricSnapshot"
+                },
+                "invoke_socket_path": {
+                    "type": "string"
+                },
+                "invoke_socket_ready": {
+                    "type": "boolean"
                 },
                 "profile": {
                     "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.NodeSystemProfile"
@@ -34070,6 +34180,9 @@ const docTemplate = `{
                 "created_at": {
                     "type": "string"
                 },
+                "executor_id": {
+                    "type": "integer"
+                },
                 "expires_at": {
                     "type": "string"
                 },
@@ -34895,6 +35008,9 @@ const docTemplate = `{
                 "capacity_weight": {
                     "type": "integer"
                 },
+                "compute_advertised_direct_url": {
+                    "type": "string"
+                },
                 "compute_capacity": {
                     "$ref": "#/definitions/model.ComputeCapacity"
                 },
@@ -34902,6 +35018,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "compute_direct_url": {
+                    "type": "string"
+                },
+                "compute_invoke_socket": {
                     "type": "string"
                 },
                 "created_at": {
@@ -34929,6 +35048,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "geo_source": {
+                    "type": "string"
+                },
+                "host_fingerprint": {
                     "type": "string"
                 },
                 "id": {
@@ -37720,6 +37842,12 @@ const docTemplate = `{
         "apps_openflare_topology.Link": {
             "type": "object",
             "properties": {
+                "detail": {
+                    "type": "string"
+                },
+                "diagnostic_code": {
+                    "type": "string"
+                },
                 "id": {
                     "type": "string"
                 },
@@ -37743,6 +37871,9 @@ const docTemplate = `{
                 },
                 "tunnel_id": {
                     "type": "integer"
+                },
+                "via": {
+                    "type": "string"
                 }
             }
         },
@@ -37753,6 +37884,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "address": {
+                    "type": "string"
+                },
+                "diagnostic_code": {
                     "type": "string"
                 },
                 "group": {
@@ -38324,9 +38458,6 @@ const docTemplate = `{
                 "bootstrap_token": {
                     "type": "string"
                 },
-                "compute_call_key": {
-                    "type": "string"
-                },
                 "deploy_command": {
                     "type": "string"
                 },
@@ -38390,9 +38521,6 @@ const docTemplate = `{
                 },
                 "client_proxy_url": {
                     "type": "string"
-                },
-                "compute_node_id": {
-                    "type": "integer"
                 },
                 "description": {
                     "type": "string"
@@ -38600,9 +38728,6 @@ const docTemplate = `{
                 },
                 "client_proxy_url": {
                     "type": "string"
-                },
-                "compute_node_id": {
-                    "type": "integer"
                 },
                 "config_revision": {
                     "type": "integer"
@@ -40979,13 +41104,62 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeConnectedRelayReport": {
+            "type": "object",
+            "properties": {
+                "active_streams": {
+                    "type": "integer"
+                },
+                "last_error": {
+                    "type": "string"
+                },
+                "relay_id": {
+                    "type": "integer"
+                },
+                "rtt_ms": {
+                    "type": "integer"
+                },
+                "service_name": {
+                    "type": "string"
+                },
+                "state": {
+                    "type": "string"
+                },
+                "transport": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeConnectivityProbe": {
+            "type": "object",
+            "properties": {
+                "node_id": {
+                    "type": "integer"
+                },
+                "paths": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputePath"
+                    }
+                }
+            }
+        },
         "github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeConnectivitySample": {
             "type": "object",
             "properties": {
+                "detail": {
+                    "type": "string"
+                },
+                "diagnostic_code": {
+                    "type": "string"
+                },
                 "http_code": {
                     "type": "integer"
                 },
                 "outcome": {
+                    "type": "string"
+                },
+                "path_kind": {
                     "type": "string"
                 },
                 "relay_id": {
@@ -40993,9 +41167,6 @@ const docTemplate = `{
                 },
                 "rtt_ms": {
                     "type": "number"
-                },
-                "tunnel_id": {
-                    "type": "integer"
                 }
             }
         },
@@ -41008,6 +41179,15 @@ const docTemplate = `{
                 "grant": {
                     "type": "string"
                 },
+                "kind": {
+                    "type": "string"
+                },
+                "node_id": {
+                    "type": "integer"
+                },
+                "priority": {
+                    "type": "integer"
+                },
                 "probe_grant": {
                     "type": "string"
                 },
@@ -41017,10 +41197,45 @@ const docTemplate = `{
                 "relay_secret": {
                     "type": "string"
                 },
-                "tunnel_id": {
-                    "type": "integer"
+                "socket_path": {
+                    "type": "string"
                 },
                 "url": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputePathObservationReport": {
+            "type": "object",
+            "properties": {
+                "compute_node_id": {
+                    "type": "integer"
+                },
+                "detail": {
+                    "type": "string"
+                },
+                "diagnostic_code": {
+                    "type": "string"
+                },
+                "http_code": {
+                    "type": "integer"
+                },
+                "observed_at_unix": {
+                    "type": "integer"
+                },
+                "outcome": {
+                    "type": "string"
+                },
+                "path_kind": {
+                    "type": "string"
+                },
+                "relay_id": {
+                    "type": "integer"
+                },
+                "rtt_ms": {
+                    "type": "number"
+                },
+                "source": {
                     "type": "string"
                 }
             }
@@ -41069,6 +41284,69 @@ const docTemplate = `{
                 "sequence": {
                     "type": "integer",
                     "maximum": 9223372036854776000
+                }
+            }
+        },
+        "github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRelayAttachmentGrant": {
+            "type": "object",
+            "properties": {
+                "expires_at_unix": {
+                    "type": "integer"
+                },
+                "gateway_url": {
+                    "type": "string"
+                },
+                "noise_public_key": {
+                    "type": "string"
+                },
+                "public_addr": {
+                    "type": "string"
+                },
+                "relay_id": {
+                    "type": "integer"
+                },
+                "relay_name": {
+                    "type": "string"
+                },
+                "relay_public_id": {
+                    "type": "string"
+                },
+                "service_name": {
+                    "type": "string"
+                },
+                "token": {
+                    "type": "string"
+                },
+                "transport": {
+                    "type": "string"
+                },
+                "transport_port": {
+                    "type": "integer"
+                }
+            }
+        },
+        "github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRelayNegotiateRequest": {
+            "type": "object",
+            "properties": {
+                "desired": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.TunnelDesiredAttachment"
+                    }
+                }
+            }
+        },
+        "github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRelayNegotiateResponse": {
+            "type": "object",
+            "properties": {
+                "attachments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRelayAttachmentGrant"
+                    }
+                },
+                "lease_ttl_seconds": {
+                    "type": "integer"
                 }
             }
         },
@@ -41811,10 +42089,19 @@ const docTemplate = `{
                 "compute_executor_supported": {
                     "type": "boolean"
                 },
+                "compute_invoke_socket": {
+                    "type": "string"
+                },
                 "compute_metrics": {
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_model_analytics.ComputeExecutionSample"
+                    }
+                },
+                "compute_path_observations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputePathObservationReport"
                     }
                 },
                 "compute_routing_supported": {
@@ -41849,6 +42136,9 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.NodeHealthEvent"
                     }
+                },
+                "host_fingerprint": {
+                    "type": "string"
                 },
                 "host_metrics": {
                     "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.NodeMetricSnapshot"
@@ -42185,10 +42475,19 @@ const docTemplate = `{
                 "compute_executor_supported": {
                     "type": "boolean"
                 },
+                "compute_invoke_socket": {
+                    "type": "string"
+                },
                 "compute_metrics": {
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_model_analytics.ComputeExecutionSample"
+                    }
+                },
+                "compute_path_observations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputePathObservationReport"
                     }
                 },
                 "compute_routing_supported": {
@@ -42223,6 +42522,9 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.NodeHealthEvent"
                     }
+                },
+                "host_fingerprint": {
+                    "type": "string"
                 },
                 "host_metrics": {
                     "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.NodeMetricSnapshot"
@@ -42549,6 +42851,9 @@ const docTemplate = `{
                 "compute_call_key": {
                     "type": "string"
                 },
+                "compute_node_id": {
+                    "type": "integer"
+                },
                 "connector_id": {
                     "type": "string"
                 },
@@ -42793,9 +43098,6 @@ const docTemplate = `{
                     }
                 },
                 "client_proxy_url": {
-                    "type": "string"
-                },
-                "compute_call_key": {
                     "type": "string"
                 },
                 "config_revision": {
@@ -43908,7 +44210,16 @@ const docTemplate = `{
                 "capacity_weight": {
                     "type": "integer"
                 },
+                "compute_advertised_direct_url": {
+                    "type": "string"
+                },
+                "compute_direct_listen": {
+                    "type": "string"
+                },
                 "compute_direct_url": {
+                    "type": "string"
+                },
+                "compute_invoke_socket": {
                     "type": "string"
                 },
                 "contract_version": {
@@ -43939,6 +44250,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "geo_source": {
+                    "type": "string"
+                },
+                "host_fingerprint": {
                     "type": "string"
                 },
                 "id": {

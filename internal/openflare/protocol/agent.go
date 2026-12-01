@@ -269,6 +269,9 @@ type NodePayload struct {
 	ComputeMetrics           []analytics.ComputeExecutionSample `json:"compute_metrics,omitempty"`
 	ComputeRoutingSupported  bool                               `json:"compute_routing_supported,omitempty"`
 	EdgeUpdateReady          bool                               `json:"edge_update_ready,omitempty"`
+	HostFingerprint          string                             `json:"host_fingerprint,omitempty"`
+	ComputeInvokeSocket      string                             `json:"compute_invoke_socket,omitempty"`
+	ComputePathObservations  []ComputePathObservationReport     `json:"compute_path_observations,omitempty"`
 	OFCPeer                  *OFCPeerAdvertisement              `json:"ofc_peer,omitempty"`
 }
 

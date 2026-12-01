@@ -42,10 +42,6 @@ struct Args {
     #[arg(long, env = "OPENFLARE_CONNECTOR_ID")]
     connector_id: Option<String>,
 
-    /// Absolute path of the same-host compute invocation socket.
-    #[arg(long)]
-    compute_invoke_socket: Option<PathBuf>,
-
     #[arg(long)]
     version: bool,
 }
@@ -82,7 +78,7 @@ async fn main() -> Result<()> {
     );
 
     let (ingress_state, ingress_addr) =
-        ingress::spawn_ingress_server(args.compute_invoke_socket, shutdown_tx.subscribe()).await?;
+        ingress::spawn_ingress_server(shutdown_tx.subscribe()).await?;
     tracing::info!(%ingress_addr, connector_id = %identity.connector_id, "embedded tunnel HTTP/WS ingress listening");
 
     let rathole_pool = Arc::new(rathole_pool::RatholeClientPool::new(

@@ -9,6 +9,8 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/compute"
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
@@ -25,16 +27,26 @@ import (
 	"gorm.io/gorm"
 )
 
-const computeKey = "compute.v1"
+const (
+	computeKey           = "compute.v1"
+	computeOnboardingKey = "compute_onboarding.v1"
+)
 
 type computeHeartbeatInput struct {
-	Version           string                             `json:"version" binding:"required"`
-	ConfigSyncVersion int                                `json:"config_sync_version" binding:"required"`
-	Profile           *protocol.NodeSystemProfile        `json:"profile,omitempty"`
-	HostMetrics       *protocol.NodeMetricSnapshot       `json:"host_metrics,omitempty"`
-	ComputeCapacity   *model.ComputeCapacity             `json:"compute_capacity,omitempty"`
-	ComputeMetrics    []analytics.ComputeExecutionSample `json:"compute_metrics,omitempty"`
-	DirectIngress     bool                               `json:"direct_ingress,omitempty"`
+	Version           string                                 `json:"version" binding:"required"`
+	ConfigSyncVersion int                                    `json:"config_sync_version" binding:"required"`
+	Profile           *protocol.NodeSystemProfile            `json:"profile,omitempty"`
+	HostMetrics       *protocol.NodeMetricSnapshot           `json:"host_metrics,omitempty"`
+	ComputeCapacity   *model.ComputeCapacity                 `json:"compute_capacity,omitempty"`
+	ComputeMetrics    []analytics.ComputeExecutionSample     `json:"compute_metrics,omitempty"`
+	DirectIngress     bool                                   `json:"direct_ingress,omitempty"`
+	HostFingerprint   string                                 `json:"host_fingerprint,omitempty"`
+	InvokeSocketPath  string                                 `json:"invoke_socket_path,omitempty"`
+	InvokeSocketReady *bool                                  `json:"invoke_socket_ready,omitempty"`
+	DirectListen      string                                 `json:"direct_listen,omitempty"`
+	DirectURL         string                                 `json:"direct_url,omitempty"`
+	DirectSelfProbeOK bool                                   `json:"direct_self_probe_ok,omitempty"`
+	ConnectedRelays   []protocol.ComputeConnectedRelayReport `json:"connected_relays,omitempty"`
 }
 
 // applyComputeCapacity clears the previous sample whenever the executor stops reporting.
@@ -62,12 +74,24 @@ func applyComputeCapacity(ctx context.Context, node *model.OpenFlareNode, payloa
 	node.ComputeCapacityJSON, node.ComputeCapacityAt = string(encoded), &receivedAt
 }
 
-func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, payload protocol.NodePayload, directIngress bool) (*protocol.ConfigManifest, error) {
+func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, input computeHeartbeatInput, clientIP string) (*protocol.ConfigManifest, error) {
 	ctx = db.WithPrimaryReads(ctx)
 	if authNode.NodeType != model.OpenFlareComputeNodeType {
 		return nil, newAgentError(http.StatusForbidden, errComputeNodeRequired)
 	}
-	payload = normalizeNodePayload(payload)
+	invokeSocketPath := strings.TrimSpace(input.InvokeSocketPath)
+	if input.InvokeSocketReady != nil && !*input.InvokeSocketReady {
+		invokeSocketPath = ""
+	}
+	payload := normalizeNodePayload(protocol.NodePayload{
+		IP: resolveReportedNodeIP("", clientIP), Engine: enginePingora,
+		ContractVersion: edgeconfig.ContractVersion, ConfigSyncVersion: input.ConfigSyncVersion,
+		Version: input.Version, Profile: input.Profile, HostMetrics: input.HostMetrics,
+		ComputeCapacity: input.ComputeCapacity, ComputeMetrics: input.ComputeMetrics,
+		ComputeExecutorSupported: true,
+		HostFingerprint:          input.HostFingerprint,
+		ComputeInvokeSocket:      invokeSocketPath,
+	})
 	if err := validateNodePayload(payload); err != nil {
 		return nil, newAgentValidationError(err.Error())
 	}
@@ -79,26 +103,65 @@ func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, payloa
 		return nil, newAgentError(http.StatusForbidden, errNodeQuarantined)
 	}
 	previous := *node
-	payload.ComputeExecutorSupported = true
 	applyNodeRuntime(ctx, node, payload, true)
-	updateNodeCapability(ctx, node, protocol.ComputeDirectCapability, directIngress)
+	directReady := input.DirectIngress || input.DirectSelfProbeOK
+	updateNodeCapability(ctx, node, protocol.ComputeDirectCapability, directReady)
+	node.ComputeDirectListen = strings.TrimSpace(input.DirectListen)
+	advertisedDirect := ""
+	if trimmedDirect := strings.TrimSpace(input.DirectURL); trimmedDirect != "" {
+		if endpoint, parseErr := protocol.ParseComputeEndpoint(trimmedDirect); parseErr == nil {
+			advertisedDirect = endpoint.String()
+		}
+	}
+	node.ComputeAdvertisedDirectURL = advertisedDirect
+
 	if err := persistNodeRuntime(ctx, &previous, node); err != nil {
 		return nil, err
 	}
 	PersistHeartbeatObservability(ctx, node.NodeID, payload, *node.LastSeenAt)
 	recordComputeMetrics(ctx, node, payload.ComputeMetrics, *node.LastSeenAt)
+	if err := persistComputeConnectedRelays(ctx, node.ID, input.ConnectedRelays, *node.LastSeenAt); err != nil {
+		logger.ErrorF(ctx, "persist compute relay heartbeat for node %s: %v", node.NodeID, err)
+	}
+
 	resources, err := describeComputeAssignments(ctx, node)
 	if err != nil {
 		return nil, err
 	}
-	resource := resources[computeKey].ConfigResource
+	manifestResources := map[string]protocol.ConfigResource{computeKey: resources[computeKey].ConfigResource}
+	if directive, err := compute.EvaluateComputeOnboarding(ctx, node, *node.LastSeenAt); err != nil {
+		logger.ErrorF(ctx, "evaluate compute onboarding for node %s: %v", node.NodeID, err)
+	} else if onboardingRes, encErr := inlineResource(directive, ""); encErr == nil {
+		manifestResources[computeOnboardingKey] = onboardingRes.ConfigResource
+	}
 	return &protocol.ConfigManifest{
 		Version:   protocol.EdgeConfigSyncVersion,
-		Resources: map[string]protocol.ConfigResource{computeKey: resource},
+		Resources: manifestResources,
 	}, nil
 }
 
-// ComputeHeartbeatHandler returns only the standalone node's compute assignments.
+func persistComputeConnectedRelays(ctx context.Context, computeNodeID uint, items []protocol.ComputeConnectedRelayReport, now time.Time) error {
+	rttByRelay := make(map[uint]int64, len(items))
+	streamsByRelay := make(map[uint]int64, len(items))
+	errorsByRelay := make(map[uint]string, len(items))
+	for _, item := range items {
+		if item.RelayID == 0 {
+			continue
+		}
+		if strings.TrimSpace(item.LastError) != "" && strings.EqualFold(strings.TrimSpace(item.State), "failed") {
+			errorsByRelay[item.RelayID] = strings.TrimSpace(item.LastError)
+			continue
+		}
+		rttByRelay[item.RelayID] = max(0, item.RTTMs)
+		streamsByRelay[item.RelayID] = max(0, item.ActiveStreams)
+		if errText := strings.TrimSpace(item.LastError); errText != "" {
+			errorsByRelay[item.RelayID] = errText
+		}
+	}
+	return repository.UpdateComputeHeartbeatRelayStates(ctx, computeNodeID, now, rttByRelay, streamsByRelay, errorsByRelay)
+}
+
+// ComputeHeartbeatHandler returns only the standalone node's compute assignments and onboarding directives.
 // @Summary 独立计算节点心跳
 // @Tags openflare-agent
 // @Accept json
@@ -123,18 +186,62 @@ func ComputeHeartbeatHandler(c *gin.Context) {
 		response.AbortUnauthorized(c, errInvalidAgentToken)
 		return
 	}
-	payload := protocol.NodePayload{
-		IP: resolveReportedNodeIP("", requestClientIP(c)), Engine: enginePingora,
-		ContractVersion: edgeconfig.ContractVersion, ConfigSyncVersion: input.ConfigSyncVersion,
-		Version: input.Version, Profile: input.Profile, HostMetrics: input.HostMetrics,
-		ComputeCapacity: input.ComputeCapacity, ComputeMetrics: input.ComputeMetrics,
-	}
-	manifest, err := computeHeartbeat(c.Request.Context(), node, payload, input.DirectIngress)
+	manifest, err := computeHeartbeat(c.Request.Context(), node, input, requestClientIP(c))
 	if abortAgentError(c, err) {
 		return
 	}
 	c.Header("Cache-Control", "private, no-store")
 	c.JSON(http.StatusOK, response.OK(manifest))
+}
+
+// NegotiateComputeRelaysHandler issues direct Noise attachment grants between a Compute node and healthy Relays.
+// @Summary 协商计算节点到 Relay 的穿透会话
+// @Tags openflare-agent
+// @Accept json
+// @Produce json
+// @Security AgentTokenAuth
+// @Param body body protocol.ComputeRelayNegotiateRequest true "计算节点探测到的可用 Relay 列表"
+// @Success 200 {object} response.Any{data=protocol.ComputeRelayNegotiateResponse}
+// @Failure 400 {object} response.Any
+// @Failure 401 {object} response.Any
+// @Failure 403 {object} response.Any
+// @Failure 404 {object} response.Any
+// @Failure 500 {object} response.Any
+// @Router /api/v1/agent/compute/relays/negotiate [post]
+func NegotiateComputeRelaysHandler(c *gin.Context) {
+	var input protocol.ComputeRelayNegotiateRequest
+	if !httpx.BindJSON(c, &input) {
+		return
+	}
+	authNode, ok := NodeFromContext(c)
+	if !ok {
+		response.AbortUnauthorized(c, errInvalidAgentToken)
+		return
+	}
+	if authNode.NodeType != model.OpenFlareComputeNodeType {
+		response.AbortForbidden(c, errComputeNodeRequired)
+		return
+	}
+	current, err := LoadHeartbeatNode(db.WithPrimaryReads(c.Request.Context()), authNode)
+	if abortAgentError(c, err) {
+		return
+	}
+	if current.IsQuarantined() {
+		response.AbortForbidden(c, errNodeQuarantined)
+		return
+	}
+	resp, err := compute.NegotiateComputeRelays(c.Request.Context(), current, input)
+	if err != nil {
+		if errors.Is(err, compute.ErrInvalidRelayRequest) {
+			response.AbortBadRequest(c, compute.ErrInvalidRelayRequest.Error())
+			return
+		}
+		logger.ErrorF(c.Request.Context(), "negotiate compute relays for node %s: %v", current.NodeID, err)
+		response.AbortInternal(c, errAgentOperationFailed)
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.JSON(http.StatusOK, response.OK(resp))
 }
 
 // PullComputeAssignmentsHandler reads a private node's assignments by checksum.

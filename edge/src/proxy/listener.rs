@@ -147,6 +147,7 @@ pub fn run_server(
             compute_ingress: control.compute_ingress(),
             compute_routes: control.compute_routes(),
             compute_paths: control.compute_paths(),
+            compute_observations: control.compute_observations(),
         },
     );
     if let Some(startup) = startup {

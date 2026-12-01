@@ -121,8 +121,9 @@ type RelayHeartbeatResponse struct {
 type RelayServiceSpec struct {
 	ServiceName    string `json:"service_name"`
 	ServiceType    string `json:"service_type"`
-	TunnelID       uint   `json:"tunnel_id"`
-	TunnelPublicID string `json:"tunnel_public_id"`
+	TunnelID       uint   `json:"tunnel_id,omitempty"`
+	TunnelPublicID string `json:"tunnel_public_id,omitempty"`
+	ComputeNodeID  uint   `json:"compute_node_id,omitempty"`
 	ConnectorID    string `json:"connector_id,omitempty"`
 	Token          string `json:"token"`
 	Transport      string `json:"transport"`
@@ -270,7 +271,6 @@ type TunnelConnectorConfigResponse struct {
 	Attachments        []TunnelConnectorAttachmentGrant `json:"attachments"`
 	Routes             []TunnelHTTPRouteRule            `json:"routes"`
 	Services           []TunnelL4ServiceRule            `json:"services,omitempty"`
-	ComputeCallKey     string                           `json:"compute_call_key,omitempty"`
 }
 
 // TunnelDesiredAttachment specifies one relay selected by openflared after local probing.

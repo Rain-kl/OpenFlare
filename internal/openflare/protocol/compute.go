@@ -54,20 +54,23 @@ type ComputeRemoteRoute struct {
 	Replicas        []ComputeReplicaPaths `json:"replicas"`
 }
 
-// ComputeReplicaPaths groups the direct and Tunnel paths to one executor.
+// ComputeReplicaPaths groups the candidate paths to one executor.
 type ComputeReplicaPaths struct {
 	NodeID    uint          `json:"node_id"`
 	BusyUntil int64         `json:"busy_until,omitempty"`
 	Paths     []ComputePath `json:"paths"`
 }
 
-// ComputePath carries a short-lived grant for an HTTPS execution endpoint.
+// ComputePath carries a short-lived grant and metadata for a single execution transport.
 type ComputePath struct {
-	URL         string `json:"url"`
-	Grant       string `json:"grant"`
+	Kind        string `json:"kind"`
+	Priority    int    `json:"priority,omitempty"`
+	NodeID      uint   `json:"node_id,omitempty"`
+	URL         string `json:"url,omitempty"`
+	SocketPath  string `json:"socket_path,omitempty"`
+	Grant       string `json:"grant,omitempty"`
 	ProbeGrant  string `json:"probe_grant"`
 	ExpiresAt   int64  `json:"expires_at"`
-	TunnelID    uint   `json:"tunnel_id,omitempty"`
 	RelayID     uint   `json:"relay_id,omitempty"`
 	RelaySecret string `json:"relay_secret,omitempty"`
 }
@@ -80,26 +83,89 @@ type ComputeConnectivityProbe struct {
 
 // ComputeConnectivitySample is a measurement taken by the selected Edge.
 type ComputeConnectivitySample struct {
-	TunnelID uint    `json:"tunnel_id,omitempty"`
-	RelayID  uint    `json:"relay_id,omitempty"`
-	Outcome  string  `json:"outcome"`
-	RTTMs    float64 `json:"rtt_ms,omitempty"`
-	HTTPCode uint16  `json:"http_code,omitempty"`
+	PathKind       string  `json:"path_kind,omitempty"`
+	RelayID        uint    `json:"relay_id,omitempty"`
+	Outcome        string  `json:"outcome"`
+	DiagnosticCode string  `json:"diagnostic_code,omitempty"`
+	Detail         string  `json:"detail,omitempty"`
+	RTTMs          float64 `json:"rtt_ms,omitempty"`
+	HTTPCode       uint16  `json:"http_code,omitempty"`
 }
 
-// ParseComputeEndpoint normalizes the HTTPS origin used by a Compute listener or Relay.
+// ComputePathObservationReport carries a batched probe or live invocation observation reported by an Edge node.
+type ComputePathObservationReport struct {
+	ComputeNodeID  uint    `json:"compute_node_id"`
+	PathKind       string  `json:"path_kind"`
+	RelayID        uint    `json:"relay_id,omitempty"`
+	Source         string  `json:"source,omitempty"`
+	Outcome        string  `json:"outcome"`
+	DiagnosticCode string  `json:"diagnostic_code,omitempty"`
+	RTTMs          float64 `json:"rtt_ms,omitempty"`
+	HTTPCode       uint16  `json:"http_code,omitempty"`
+	Detail         string  `json:"detail,omitempty"`
+	ObservedAtUnix int64   `json:"observed_at_unix,omitempty"`
+}
+
+// ComputeConnectedRelayReport reports an active Compute-to-Relay Noise session on a Compute heartbeat.
+type ComputeConnectedRelayReport struct {
+	RelayID       uint   `json:"relay_id"`
+	ServiceName   string `json:"service_name"`
+	Transport     string `json:"transport,omitempty"`
+	State         string `json:"state,omitempty"`
+	RTTMs         int64  `json:"rtt_ms,omitempty"`
+	ActiveStreams int64  `json:"active_streams,omitempty"`
+	LastError     string `json:"last_error,omitempty"`
+}
+
+// ComputeRelayAttachmentGrant authorizes openflare-compute to establish a Noise session with a Relay.
+type ComputeRelayAttachmentGrant struct {
+	RelayID        uint   `json:"relay_id"`
+	RelayPublicID  string `json:"relay_public_id,omitempty"`
+	RelayName      string `json:"relay_name,omitempty"`
+	ServiceName    string `json:"service_name"`
+	Transport      string `json:"transport"`
+	Token          string `json:"token"`
+	NoisePublicKey string `json:"noise_public_key,omitempty"`
+	PublicAddr     string `json:"public_addr"`
+	TransportPort  int    `json:"transport_port"`
+	GatewayURL     string `json:"gateway_url,omitempty"`
+	ExpiresAtUnix  int64  `json:"expires_at_unix"`
+}
+
+// ComputeOnboardingDirective instructs openflare-compute whether Relay fallback is currently needed.
+type ComputeOnboardingDirective struct {
+	NodeID          uint                          `json:"node_id"`
+	RelayRequired   bool                          `json:"relay_required"`
+	RelayReason     string                        `json:"relay_reason,omitempty"`
+	MaxRelayPaths   int                           `json:"max_relay_paths,omitempty"`
+	CandidateRelays []TunnelRelayCandidate        `json:"candidate_relays,omitempty"`
+	Attachments     []ComputeRelayAttachmentGrant `json:"attachments,omitempty"`
+}
+
+// ComputeRelayNegotiateRequest submits probed healthy Relays from openflare-compute.
+type ComputeRelayNegotiateRequest struct {
+	Desired []TunnelDesiredAttachment `json:"desired"`
+}
+
+// ComputeRelayNegotiateResponse returns issued Noise attachment grants for openflare-compute.
+type ComputeRelayNegotiateResponse struct {
+	LeaseTTLSeconds int64                         `json:"lease_ttl_seconds"`
+	Attachments     []ComputeRelayAttachmentGrant `json:"attachments"`
+}
+
+// ParseComputeEndpoint normalizes the HTTP(S) origin used by a Compute listener or Relay.
 func ParseComputeEndpoint(raw string) (*url.URL, error) {
 	const maxEndpointLength = 512
 	endpoint, err := url.Parse(raw)
-	if err != nil || len(raw) > maxEndpointLength || endpoint.Scheme != "https" || endpoint.Hostname() == "" ||
+	if err != nil || len(raw) > maxEndpointLength || (endpoint.Scheme != "https" && endpoint.Scheme != "http") || endpoint.Hostname() == "" ||
 		endpoint.User != nil || endpoint.Opaque != "" || (endpoint.EscapedPath() != "" && endpoint.EscapedPath() != "/") ||
 		endpoint.ForceQuery || endpoint.RawQuery != "" || strings.Contains(raw, "#") {
-		return nil, errors.New("invalid Compute HTTPS endpoint")
+		return nil, errors.New("invalid Compute HTTP(S) endpoint")
 	}
 	if port := endpoint.Port(); port != "" {
 		value, err := strconv.ParseUint(port, 10, 16)
 		if err != nil || value == 0 {
-			return nil, errors.New("invalid Compute HTTPS endpoint port")
+			return nil, errors.New("invalid Compute HTTP(S) endpoint port")
 		}
 	}
 	endpoint.Path = ""
@@ -113,18 +179,25 @@ func DirectComputeSigningKey(token string) ed25519.PrivateKey {
 	return ed25519.NewKeyFromSeed(mac.Sum(nil))
 }
 
-// SignComputePath signs the call and readiness probe for the chosen transport.
+// DirectComputePublicKey returns the base64url-encoded Ed25519 verifying key derived from a node token.
+func DirectComputePublicKey(token string) string {
+	key := DirectComputeSigningKey(token)
+	pub, _ := key.Public().(ed25519.PublicKey)
+	return base64.RawURLEncoding.EncodeToString(pub)
+}
+
+// SignComputePath signs the call and readiness probe grants for the target Compute node.
 func SignComputePath(path *ComputePath, key ed25519.PrivateKey, nodeID, deploymentID, edgeID uint) {
-	audience, call, probe := nodeID, "of-compute-direct-v1", "of-compute-direct-probe-v1"
-	if path.TunnelID != 0 {
-		audience, call, probe = path.TunnelID, "of-compute-v1", "of-compute-probe-v1"
-	}
+	const (
+		callPurpose  = "of-compute-direct-v1"
+		probePurpose = "of-compute-direct-probe-v1"
+	)
 	sign := func(purpose string) string {
-		message := fmt.Sprintf("%s:%d:%d:%d:%d", purpose, audience, deploymentID, edgeID, path.ExpiresAt)
+		message := fmt.Sprintf("%s:%d:%d:%d:%d", purpose, nodeID, deploymentID, edgeID, path.ExpiresAt)
 		return message + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(key, []byte(message)))
 	}
 	if deploymentID != 0 {
-		path.Grant = sign(call)
+		path.Grant = sign(callPurpose)
 	}
-	path.ProbeGrant = sign(probe)
+	path.ProbeGrant = sign(probePurpose)
 }

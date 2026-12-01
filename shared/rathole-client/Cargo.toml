@@ -1,0 +1,13 @@
+[package]
+name = "openflare-rathole-client"
+version = "0.1.0"
+edition = "2021"
+license = "Elastic-2.0"
+
+[dependencies]
+anyhow = "1"
+rathole = { git = "https://github.com/rathole-org/rathole", rev = "a292f7ed5402f840415fc6a53827da2f34337856", default-features = false, features = ["client", "noise", "rustls", "websocket-rustls", "hot-reload"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+toml = "0.8"
+tracing = "0.1"

@@ -7,7 +7,8 @@ use http::{header, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use hyper::body::Incoming;
 use openflare_compute_call::{
-    Verifier, DEPLOYMENT_HEADER, GRANT_HEADER, NODE_HEADER, PROBE_REPLY_HEADER, TUNNEL_HEADER,
+    Verifier, DEPLOYMENT_HEADER, GRANT_HEADER, NODE_HEADER, PROBE_NOT_READY, PROBE_READY,
+    PROBE_REPLY_HEADER,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -68,12 +69,12 @@ impl Managed {
         let id = if let Some(verifier) = verifier {
             if let Some(id) = verifier.authorize_probe(&request) {
                 if id != 0 && !self.deployments.read().await.contains_key(&id) {
-                    return reject(StatusCode::SERVICE_UNAVAILABLE);
+                    return not_ready_response();
                 }
                 let mut response = reject(StatusCode::NO_CONTENT);
                 response
                     .headers_mut()
-                    .insert(PROBE_REPLY_HEADER, http::HeaderValue::from_static("ready"));
+                    .insert(PROBE_REPLY_HEADER, http::HeaderValue::from_static(PROBE_READY));
                 return response;
             }
             let Some(id) = verifier.authorize(request.headers()) else {
@@ -82,12 +83,10 @@ impl Managed {
             request.headers_mut().remove(DEPLOYMENT_HEADER);
             request.headers_mut().remove(GRANT_HEADER);
             request.headers_mut().remove(NODE_HEADER);
-            request.headers_mut().remove(TUNNEL_HEADER);
             id
         } else {
             if request.headers().contains_key(GRANT_HEADER)
                 || request.headers().contains_key(NODE_HEADER)
-                || request.headers().contains_key(TUNNEL_HEADER)
             {
                 return reject(StatusCode::FORBIDDEN);
             }
@@ -116,7 +115,7 @@ impl Managed {
                 )
                 .await
             }
-            None => reject(StatusCode::SERVICE_UNAVAILABLE),
+            None => not_ready_response(),
         }
     }
 
@@ -279,10 +278,68 @@ fn json_response(value: &impl serde::Serialize) -> Reply {
         .expect("static capacity response headers are valid")
 }
 
+fn not_ready_response() -> Reply {
+    let mut response = reject(StatusCode::SERVICE_UNAVAILABLE);
+    response.headers_mut().insert(
+        PROBE_REPLY_HEADER,
+        http::HeaderValue::from_static(PROBE_NOT_READY),
+    );
+    response
+}
+
 fn version_response(digest: &[u8; 32]) -> Reply {
     Response::builder()
         .status(StatusCode::NO_CONTENT)
         .header(header::ETAG, format!("\"{}\"", hex::encode(digest)))
         .body(full_body(Bytes::new()))
         .expect("SHA-256 fits in an ETag")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openflare_compute_call::{Verifier, DEPLOYMENT_HEADER, GRANT_HEADER, NODE_HEADER, PROBE_PATH};
+
+    #[test]
+    fn not_ready_response_marks_service_unavailable_with_probe_header() {
+        let reply = not_ready_response();
+        assert_eq!(reply.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            reply.headers().get(PROBE_REPLY_HEADER).and_then(|v| v.to_str().ok()),
+            Some(PROBE_NOT_READY)
+        );
+    }
+
+    #[test]
+    fn self_probe_grant_verifies_for_node_and_distinguishes_deployments() {
+        let pub_key = Verifier::public_key_b64("agent-secret-token").expect("public key");
+        let verifier = Verifier::for_node(42, &pub_key).expect("verifier for node");
+        let expiry = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 60;
+
+        let grant_zero = Verifier::sign_self_probe_grant("agent-secret-token", 42, expiry)
+            .expect("sign self probe grant 0");
+        let req_zero = Request::builder()
+            .method(Method::HEAD)
+            .uri(PROBE_PATH)
+            .header(NODE_HEADER, "42")
+            .header(DEPLOYMENT_HEADER, "0")
+            .header(GRANT_HEADER, &grant_zero)
+            .body(())
+            .unwrap();
+        assert_eq!(verifier.authorize_probe(&req_zero), Some(0));
+
+        let req_wrong_node = Request::builder()
+            .method(Method::HEAD)
+            .uri(PROBE_PATH)
+            .header(NODE_HEADER, "43")
+            .header(DEPLOYMENT_HEADER, "0")
+            .header(GRANT_HEADER, &grant_zero)
+            .body(())
+            .unwrap();
+        assert_eq!(verifier.authorize_probe(&req_wrong_node), None);
+    }
 }

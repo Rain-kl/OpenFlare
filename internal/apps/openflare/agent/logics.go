@@ -16,9 +16,9 @@ import (
 	cf "github.com/Rain-kl/Wavelet/internal/apps/openflare/cloudflare"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 
+	"github.com/Rain-kl/Wavelet/internal/apps/openflare/compute"
 	ofgeoip "github.com/Rain-kl/Wavelet/internal/apps/openflare/geoip"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/node"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/tunnel"
 	"github.com/Rain-kl/Wavelet/internal/listener"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
@@ -197,6 +197,11 @@ func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload p
 	}
 	PersistHeartbeatObservability(ctx, authNode.NodeID, payload, reportedAt)
 	recordComputeMetrics(ctx, authNode, payload.ComputeMetrics, reportedAt)
+	if len(payload.ComputePathObservations) > 0 {
+		if obsErr := compute.PersistEdgeComputeObservations(ctx, authNode, payload.ComputePathObservations, reportedAt); obsErr != nil {
+			logger.ErrorF(ctx, "persist compute path observations for edge %s: %v", authNode.NodeID, obsErr)
+		}
+	}
 
 	settings := buildAgentSettings(ctx, restartEdgeNow)
 	if err := reconcileHeartbeatEdgeUpdate(ctx, authNode, payload, settings); err != nil {
@@ -210,20 +215,27 @@ func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload p
 		AgentSettings: settings,
 	}
 	if payload.ComputeRoutingSupported {
-		releases, releaseErr := repository.ListActiveComputeReleases(ctx)
-		if releaseErr != nil {
-			logger.ErrorF(ctx, "describe active Compute releases for edge %s: %v", authNode.NodeID, releaseErr)
-		} else {
-			result.ComputeReleases = &releases
-		}
-		routes, routeErr := tunnel.BuildComputeRoutes(ctx, authNode)
-		if routeErr != nil {
-			logger.ErrorF(ctx, "describe remote compute routes for edge %s: %v", authNode.NodeID, routeErr)
-		} else {
-			result.ComputeRoutes = &routes
-		}
+		populateEdgeComputeRouting(ctx, authNode, result)
 	}
 	return result, nil
+}
+
+func populateEdgeComputeRouting(ctx context.Context, authNode *model.OpenFlareNode, result *HeartbeatResponse) {
+	if releases, err := repository.ListActiveComputeReleases(ctx); err != nil {
+		logger.ErrorF(ctx, "describe active Compute releases for edge %s: %v", authNode.NodeID, err)
+	} else {
+		result.ComputeReleases = &releases
+	}
+	if routes, err := compute.BuildComputeRoutes(ctx, authNode); err != nil {
+		logger.ErrorF(ctx, "describe remote compute routes for edge %s: %v", authNode.NodeID, err)
+	} else {
+		result.ComputeRoutes = &routes
+	}
+	if probes, err := compute.BuildComputeEdgeProbes(ctx, authNode); err != nil {
+		logger.ErrorF(ctx, "describe compute probes for edge %s: %v", authNode.NodeID, err)
+	} else {
+		result.ComputeProbes = &probes
+	}
 }
 
 func reconcileHeartbeatEdgeUpdate(ctx context.Context, authNode *model.OpenFlareNode, payload protocol.NodePayload, settings *protocol.AgentSettings) error {

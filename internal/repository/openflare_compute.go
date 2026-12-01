@@ -282,19 +282,21 @@ func ListComputeAssignments(ctx context.Context, node *model.OpenFlareNode) ([]m
 	return assignments, err
 }
 
-// ReadyComputeReplica describes the current execution lease and authorized remote endpoints.
+// ReadyComputeReplica describes the current execution lease and executor onboarding metadata.
 type ReadyComputeReplica struct {
-	ProjectID       uint
-	DeploymentID    uint
-	ReleaseSequence uint64
-	NodeID          uint
-	TunnelID        uint
-	ReadyUntil      time.Time
-	DirectURL       string
-	Capabilities    string
-	NodeToken       string `json:"-"`
-	LoadSampleAt    *time.Time
-	Capacity        string
+	ProjectID           uint
+	DeploymentID        uint
+	ReleaseSequence     uint64
+	NodeID              uint
+	ReadyUntil          time.Time
+	HostFingerprint     string
+	InvokeSocket        string
+	DirectURL           string
+	AdvertisedDirectURL string
+	Capabilities        string
+	NodeToken           string `json:"-"`
+	LoadSampleAt        *time.Time
+	Capacity            string
 }
 
 // ListReadyComputeReplicas returns active deployments referenced by enabled compute sites.
@@ -306,12 +308,11 @@ func ListReadyComputeReplicas(ctx context.Context, now time.Time) ([]ReadyComput
 	var releases []ReadyComputeReplica
 	err := eligibleComputeReplicas(conn.Table("of_compute_projects AS p").
 		Select(`p.id AS project_id, d.id AS deployment_id, p.release_sequence, r.ready_until, n.id AS node_id,
-			COALESCE(t.id, 0) AS tunnel_id, n.compute_direct_url AS direct_url,
+			n.host_fingerprint AS host_fingerprint, n.compute_invoke_socket AS invoke_socket,
+			n.compute_direct_url AS direct_url, n.compute_advertised_direct_url AS advertised_direct_url,
 			n.capabilities_json AS capabilities, n.access_token AS node_token, n.compute_capacity_at AS load_sample_at, n.compute_capacity_json AS capacity`).
 		Joins("JOIN of_compute_deployments AS d ON d.id = p.active_deployment_id AND d.project_id = p.id").
 		Joins("JOIN of_compute_replicas AS r ON r.deployment_id = d.id AND r.ready_until IS NOT NULL")).
-		Joins("LEFT JOIN of_tunnels AS t ON t.compute_node_id = r.executor_node_id AND t.enabled = ? AND t.quarantined_at IS NULL", true).
-		Where("t.id IS NOT NULL OR n.compute_direct_url <> ''").
 		Where("EXISTS (SELECT 1 FROM of_proxy_routes AS site WHERE site.compute_project_id = p.id AND site.upstream_type = ? AND site.enabled = ?)", "compute", true).
 		Order("p.id, CASE WHEN d.executor_node_id = r.executor_node_id THEN 0 ELSE 1 END, r.executor_node_id").Scan(&releases).Error
 	if err != nil {
