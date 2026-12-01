@@ -31,7 +31,7 @@ Usage:
   install-openflare-compute.sh --update [canary | --version TAG]
 
 The default channel is stable. Pass runtime options such as --direct-listen,
---tls-cert, --tls-key, --tunnel-id, or --tunnel-call-key after --.
+--direct-url, --tls-cert, --tls-key, or --host-fingerprint after --.
 Update preserves the service configuration and node token.
 EOF
 }

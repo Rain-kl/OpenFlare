@@ -1,0 +1,534 @@
+use crate::managed::Managed;
+use crate::{full_body, reject, serve_connection, CONNECTION_TIMEOUT, MAX_CONNECTIONS, VERSION};
+use anyhow::{Context, Result};
+use bytes::Bytes;
+use http::{header, Method, Request, Response, StatusCode};
+use hyper::body::Incoming;
+use openflare_compute_call::{has_call_headers, Verifier};
+use openflare_rathole_client::{
+    RatholeClientPool, RatholeClientServiceSpec, RatholeRelaySpec,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{Mutex, Semaphore};
+use reqwest::Url;
+
+const PROBE_TIMEOUT: Duration = Duration::from_millis(2500);
+const DEFAULT_MAX_RELAYS: usize = 3;
+const PATH_CONNECTOR_HEALTH: &str = "/_openflare/connector/health";
+const PATH_NEGOTIATE_RELAYS: &str = "api/v1/agent/compute/relays/negotiate";
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct OnboardingDirective {
+    #[serde(default)]
+    pub(crate) node_id: u64,
+    #[serde(default)]
+    pub(crate) relay_required: bool,
+    #[serde(default)]
+    pub(crate) relay_reason: String,
+    #[serde(default)]
+    pub(crate) max_relay_paths: usize,
+    #[serde(default)]
+    pub(crate) candidate_relays: Vec<RelayCandidate>,
+    #[serde(default)]
+    pub(crate) attachments: Vec<RelayAttachmentGrant>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct RelayCandidate {
+    pub(crate) id: u64,
+    #[serde(default)]
+    pub(crate) public_addr: String,
+    #[serde(default)]
+    pub(crate) transport_port: u16,
+    #[serde(default)]
+    pub(crate) gateway_addr: String,
+    #[serde(default)]
+    pub(crate) gateway_port: u16,
+    #[serde(default)]
+    pub(crate) gateway_tls: bool,
+    #[serde(default = "default_health_path")]
+    pub(crate) health_path: String,
+    #[serde(default)]
+    pub(crate) supported_transports: Vec<String>,
+    #[serde(default)]
+    pub(crate) noise_public_key: String,
+    #[serde(default)]
+    pub(crate) weight: i32,
+    #[serde(default)]
+    pub(crate) draining: bool,
+}
+
+fn default_health_path() -> String {
+    "/_openflare/health".to_owned()
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct RelayAttachmentGrant {
+    pub(crate) relay_id: u64,
+    #[serde(default)]
+    pub(crate) relay_public_id: String,
+    pub(crate) service_name: String,
+    #[serde(default)]
+    pub(crate) transport: String,
+    pub(crate) token: String,
+    #[serde(default)]
+    pub(crate) noise_public_key: String,
+    pub(crate) public_addr: String,
+    pub(crate) transport_port: u16,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct ConnectedRelayReport {
+    pub(crate) relay_id: u64,
+    pub(crate) service_name: String,
+    pub(crate) transport: String,
+    pub(crate) state: String,
+    pub(crate) rtt_ms: i64,
+    pub(crate) active_streams: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) last_error: Option<String>,
+}
+
+#[derive(Serialize)]
+struct NegotiateRequest {
+    desired: Vec<DesiredRelay>,
+}
+
+#[derive(Serialize)]
+struct DesiredRelay {
+    relay_id: u64,
+    transport: &'static str,
+    rtt_ms: i64,
+}
+
+#[derive(Deserialize)]
+struct ApiEnvelope<T> {
+    #[serde(default)]
+    error_msg: String,
+    data: Option<T>,
+}
+
+#[derive(Deserialize)]
+struct NegotiateResponse {
+    #[serde(default)]
+    lease_ttl_seconds: i64,
+    #[serde(default)]
+    attachments: Vec<RelayAttachmentGrant>,
+}
+
+#[derive(Serialize)]
+struct RelayHealthPayload<'a> {
+    status: &'static str,
+    version: &'a str,
+    role: &'static str,
+}
+
+pub(crate) struct RelayAgent {
+    base_url: Url,
+    client: reqwest::Client,
+    token: String,
+    managed: Arc<Managed>,
+    verifier: Arc<Verifier>,
+    pool: RatholeClientPool,
+    ingress: Mutex<Option<(SocketAddr, tokio::task::JoinHandle<()>)>>,
+    state: Mutex<RelayRuntimeState>,
+}
+
+struct RelayRuntimeState {
+    rtts: HashMap<u64, i64>,
+    grants: Vec<RelayAttachmentGrant>,
+    lease_ttl_secs: i64,
+    last_negotiate_at: Option<Instant>,
+    last_reason: String,
+    active: bool,
+}
+
+impl RelayAgent {
+    pub(crate) fn new(
+        base_url: Url,
+        client: reqwest::Client,
+        token: String,
+        managed: Arc<Managed>,
+        verifier: Verifier,
+        state_dir: PathBuf,
+    ) -> Self {
+        Self {
+            base_url,
+            client,
+            token,
+            managed,
+            verifier: Arc::new(verifier),
+            pool: RatholeClientPool::new(state_dir),
+            ingress: Mutex::new(None),
+            state: Mutex::new(RelayRuntimeState {
+                rtts: HashMap::new(),
+                grants: Vec::new(),
+                lease_ttl_secs: 180,
+                last_negotiate_at: None,
+                last_reason: String::new(),
+                active: false,
+            }),
+        }
+    }
+
+    pub(crate) async fn is_active(&self) -> bool {
+        self.state.lock().await.active
+    }
+
+    pub(crate) async fn connected_reports(&self) -> Vec<ConnectedRelayReport> {
+        let statuses = self.pool.statuses().await;
+        let rtts = self.state.lock().await.rtts.clone();
+        statuses
+            .into_iter()
+            .map(|status| ConnectedRelayReport {
+                relay_id: status.relay_id,
+                service_name: status.service_name,
+                transport: status.transport,
+                state: if status.active {
+                    "active".to_owned()
+                } else {
+                    "connecting".to_owned()
+                },
+                rtt_ms: rtts.get(&status.relay_id).copied().unwrap_or(0),
+                active_streams: 0,
+                last_error: None,
+            })
+            .collect()
+    }
+
+    pub(crate) async fn reconcile(&self, directive: OnboardingDirective) -> Result<bool> {
+        if !directive.relay_required {
+            self.pool.shutdown_all().await;
+            self.stop_ingress().await;
+            let mut state = self.state.lock().await;
+            if state.active || state.last_reason != directive.relay_reason {
+                tracing::info!(
+                    node_id = directive.node_id,
+                    reason = %directive.relay_reason,
+                    "Compute direct or same-host Unix path covers Edges; Relay standby inactive"
+                );
+            }
+            state.active = false;
+            state.grants.clear();
+            state.last_negotiate_at = None;
+            state.last_reason = directive.relay_reason;
+            return Ok(false);
+        }
+
+        let ingress_addr = self.ensure_ingress().await?;
+        let probed = probe_relays(&self.client, &directive.candidate_relays).await;
+        {
+            let mut state = self.state.lock().await;
+            if !state.active || state.last_reason != directive.relay_reason {
+                tracing::info!(
+                    node_id = directive.node_id,
+                    reason = %directive.relay_reason,
+                    candidates = directive.candidate_relays.len(),
+                    "Activating direct Compute-to-Relay fallback"
+                );
+            }
+            state.last_reason = directive.relay_reason.clone();
+            state.active = true;
+            for (relay_id, rtt) in &probed {
+                state.rtts.insert(*relay_id, *rtt);
+            }
+        }
+
+        let max_relays = directive.max_relay_paths.clamp(1, DEFAULT_MAX_RELAYS);
+        let desired_relays: Vec<DesiredRelay> = probed
+            .iter()
+            .take(max_relays)
+            .map(|(relay_id, rtt_ms)| DesiredRelay {
+                relay_id: *relay_id,
+                transport: "noise",
+                rtt_ms: *rtt_ms,
+            })
+            .collect();
+
+        let grants = self
+            .refresh_grants(directive.attachments, desired_relays)
+            .await?;
+
+        let specs: Vec<RatholeRelaySpec> = grants
+            .iter()
+            .filter(|grant| grant.transport_port > 0 && !grant.public_addr.trim().is_empty())
+            .map(|grant| {
+                let host = if grant.public_addr.contains(':')
+                    && !grant.public_addr.starts_with('[')
+                {
+                    format!("[{}]", grant.public_addr.trim())
+                } else {
+                    grant.public_addr.trim().to_owned()
+                };
+                RatholeRelaySpec {
+                    relay_id: grant.relay_id,
+                    relay_public_id: grant.relay_public_id.clone(),
+                    remote_addr: format!("{host}:{}", grant.transport_port),
+                    transport: if grant.transport.is_empty() {
+                        "noise".to_owned()
+                    } else {
+                        grant.transport.clone()
+                    },
+                    noise_public_key: grant.noise_public_key.clone(),
+                    proxy_url: None,
+                    primary_service_name: grant.service_name.clone(),
+                    services: vec![RatholeClientServiceSpec {
+                        service_name: grant.service_name.clone(),
+                        service_type: "tcp".to_owned(),
+                        local_addr: ingress_addr.to_string(),
+                        token: grant.token.clone(),
+                        nodelay: true,
+                    }],
+                }
+            })
+            .collect();
+
+        let connected_any = !specs.is_empty();
+        self.pool.reconcile(specs).await?;
+        Ok(connected_any)
+    }
+
+    async fn refresh_grants(
+        &self,
+        from_directive: Vec<RelayAttachmentGrant>,
+        desired: Vec<DesiredRelay>,
+    ) -> Result<Vec<RelayAttachmentGrant>> {
+        if desired.is_empty() {
+            return Ok(from_directive);
+        }
+
+        let need_negotiate = {
+            let state = self.state.lock().await;
+            let existing = if from_directive.is_empty() {
+                &state.grants
+            } else {
+                &from_directive
+            };
+            let current_ids: Vec<u64> = existing.iter().map(|g| g.relay_id).collect();
+            let desired_ids: Vec<u64> = desired.iter().map(|d| d.relay_id).collect();
+            let set_changed = current_ids != desired_ids;
+            let due = state.last_negotiate_at.is_none_or(|at| {
+                at.elapsed().as_secs() >= (state.lease_ttl_secs.max(20) as u64 / 2)
+            });
+            existing.is_empty() || set_changed || due
+        };
+
+        if !need_negotiate {
+            if !from_directive.is_empty() {
+                self.state.lock().await.grants = from_directive.clone();
+                return Ok(from_directive);
+            }
+            return Ok(self.state.lock().await.grants.clone());
+        }
+
+        let url = self
+            .base_url
+            .join(PATH_NEGOTIATE_RELAYS)
+            .context("resolve negotiate compute relays URL")?;
+        let response = self
+            .client
+            .post(url)
+            .header("X-Agent-Token", &self.token)
+            .json(&NegotiateRequest { desired })
+            .send()
+            .await
+            .context("negotiate compute relays")?
+            .error_for_status()
+            .context("negotiate compute relays HTTP status")?;
+        let envelope: ApiEnvelope<NegotiateResponse> = response.json().await?;
+        if !envelope.error_msg.is_empty() {
+            anyhow::bail!("negotiate compute relays failed: {}", envelope.error_msg);
+        }
+        let payload = envelope.data.unwrap_or(NegotiateResponse {
+            lease_ttl_seconds: 180,
+            attachments: Vec::new(),
+        });
+
+        let mut state = self.state.lock().await;
+        state.lease_ttl_secs = payload.lease_ttl_seconds.max(20);
+        state.grants = payload.attachments.clone();
+        state.last_negotiate_at = Some(Instant::now());
+        Ok(payload.attachments)
+    }
+
+    async fn ensure_ingress(&self) -> Result<SocketAddr> {
+        let mut guard = self.ingress.lock().await;
+        if let Some((addr, handle)) = guard.as_ref() {
+            if !handle.is_finished() {
+                return Ok(*addr);
+            }
+        }
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .context("bind loopback Relay ingress listener")?;
+        let addr = listener.local_addr()?;
+        let managed = self.managed.clone();
+        let verifier = self.verifier.clone();
+        let handle = tokio::spawn(async move {
+            let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let _ = stream.set_nodelay(true);
+                let Ok(permit) = connections.clone().try_acquire_owned() else {
+                    continue;
+                };
+                let managed = managed.clone();
+                let verifier = verifier.clone();
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    serve_connection(stream, CONNECTION_TIMEOUT, move |req| {
+                        let managed = managed.clone();
+                        let verifier = verifier.clone();
+                        async move { handle_relay_request(req, managed, verifier).await }
+                    })
+                    .await;
+                });
+            }
+        });
+        tracing::info!(%addr, "Compute loopback Relay ingress listening");
+        *guard = Some((addr, handle));
+        Ok(addr)
+    }
+
+    async fn stop_ingress(&self) {
+        if let Some((_, handle)) = self.ingress.lock().await.take() {
+            handle.abort();
+        }
+    }
+}
+
+async fn handle_relay_request(
+    mut request: Request<Incoming>,
+    managed: Arc<Managed>,
+    verifier: Arc<Verifier>,
+) -> crate::Reply {
+    if request.uri().path() == PATH_CONNECTOR_HEALTH
+        && request.method() == Method::GET
+        && !has_call_headers(request.headers())
+    {
+        let payload = RelayHealthPayload {
+            status: "ok",
+            version: VERSION,
+            role: "compute",
+        };
+        let bytes = serde_json::to_vec(&payload).unwrap_or_else(|_| b"{}".to_vec());
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(full_body(Bytes::from(bytes)))
+            .expect("valid static response");
+    }
+
+    if let Some(host) = request.headers_mut().remove("x-forwarded-host") {
+        let valid = host
+            .to_str()
+            .ok()
+            .and_then(|value| value.parse::<http::uri::Authority>().ok())
+            .is_some();
+        if !valid {
+            return reject(StatusCode::BAD_REQUEST);
+        }
+        request.headers_mut().insert(header::HOST, host);
+    }
+
+    managed.dispatch(request, Some(&verifier)).await
+}
+
+async fn probe_relays(
+    client: &reqwest::Client,
+    candidates: &[RelayCandidate],
+) -> Vec<(u64, i64)> {
+    let mut set = tokio::task::JoinSet::new();
+    for relay in candidates.iter().cloned() {
+        let client = client.clone();
+        set.spawn(async move {
+            if relay.draining
+                || relay.transport_port == 0
+                || relay.public_addr.trim().is_empty()
+                || relay.noise_public_key.trim().is_empty()
+            {
+                return None;
+            }
+            if !relay.supported_transports.is_empty()
+                && !relay
+                    .supported_transports
+                    .iter()
+                    .any(|t| t.eq_ignore_ascii_case("noise"))
+            {
+                return None;
+            }
+            let tcp_ok = probe_noise_port(&relay.public_addr, relay.transport_port).await;
+            let rtt = tcp_ok?;
+            // Also sanity check gateway health if configured (ignore errors only if unreachable? No: Relay must be reachable).
+            let gw_rtt = probe_gateway_health(&client, &relay).await;
+            gw_rtt.map(|gw| (relay.id, relay.weight, (rtt + gw) / 2))
+        });
+    }
+
+    let mut healthy = Vec::new();
+    while let Some(res) = set.join_next().await {
+        if let Ok(Some(item)) = res {
+            healthy.push(item);
+        }
+    }
+    healthy.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| b.1.cmp(&a.1)).then_with(|| a.0.cmp(&b.0)));
+    healthy.into_iter().map(|(id, _, rtt)| (id, rtt)).collect()
+}
+
+async fn probe_noise_port(addr: &str, port: u16) -> Option<i64> {
+    let host = if addr.contains(':') && !addr.starts_with('[') {
+        format!("[{}]", addr.trim())
+    } else {
+        addr.trim().to_owned()
+    };
+    let target = format!("{host}:{port}");
+    let started = Instant::now();
+    match tokio::time::timeout(PROBE_TIMEOUT, TcpStream::connect(&target)).await {
+        Ok(Ok(_)) => Some(started.elapsed().as_millis().max(1) as i64),
+        _ => None,
+    }
+}
+
+async fn probe_gateway_health(client: &reqwest::Client, relay: &RelayCandidate) -> Option<i64> {
+    if relay.gateway_port == 0 {
+        return None;
+    }
+    let host = if relay.gateway_addr.trim().is_empty() {
+        relay.public_addr.trim()
+    } else {
+        relay.gateway_addr.trim()
+    };
+    if host.is_empty() {
+        return None;
+    }
+    let host = if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    };
+    let scheme = if relay.gateway_tls { "https" } else { "http" };
+    let path = if relay.health_path.starts_with('/') {
+        relay.health_path.as_str()
+    } else {
+        "/_openflare/health"
+    };
+    let url = format!("{scheme}://{host}:{}{path}", relay.gateway_port);
+    let started = Instant::now();
+    let resp = tokio::time::timeout(PROBE_TIMEOUT, client.get(&url).send())
+        .await
+        .ok()?
+        .ok()?;
+    if resp.status().is_success() {
+        Some(started.elapsed().as_millis().max(1) as i64)
+    } else {
+        None
+    }
+}

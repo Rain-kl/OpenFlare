@@ -5,11 +5,13 @@ package tunnel
 
 import (
 	"context"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/websocket"
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 )
 
@@ -527,4 +529,27 @@ func RequestRelayBinaryUpdate(ctx context.Context, id uint, input BinaryUpdateIn
 	poolKeys := loadPoolKeyMap(ctx)
 	view := buildRelayView(ctx, relay, poolKeys[relay.PoolID], time.Now().UTC(), resolveRelayOfflineWindow(ctx))
 	return &view, nil
+}
+
+func parseComputeGatewayURL(raw string) (*url.URL, error) {
+	endpoint, err := protocol.ParseComputeEndpoint(strings.TrimSpace(raw))
+	if err != nil {
+		return nil, newValidationError(errComputeGatewayURL)
+	}
+	return endpoint, nil
+}
+
+func normalizeComputeGatewayURL(input *string, previous string) (string, error) {
+	if input == nil {
+		return previous, nil
+	}
+	value := strings.TrimSpace(*input)
+	if value == "" {
+		return "", nil
+	}
+	endpoint, err := parseComputeGatewayURL(value)
+	if err != nil {
+		return "", err
+	}
+	return endpoint.String(), nil
 }

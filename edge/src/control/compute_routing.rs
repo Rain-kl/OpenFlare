@@ -1,29 +1,61 @@
 use serde::Deserialize;
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
+use std::path::Path;
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[derive(Deserialize)]
+pub(crate) const PATH_KIND_LOCAL_UNIX: &str = "local_unix";
+pub(crate) const PATH_KIND_DIRECT: &str = "direct";
+pub(crate) const PATH_KIND_RELAY: &str = "relay";
+
+#[derive(Clone, Deserialize)]
 pub(crate) struct RemotePath {
-    #[serde(skip)]
+    #[serde(default)]
     pub(crate) node_id: u64,
     #[serde(skip)]
-    busy_until: u64,
+    pub(crate) busy_until: u64,
     #[serde(default)]
-    pub(crate) tunnel_id: u64,
+    pub(crate) kind: String,
+    #[serde(default)]
+    pub(crate) priority: u8,
     #[serde(default)]
     pub(crate) relay_id: u64,
+    #[serde(default)]
     pub(crate) url: Arc<str>,
     #[serde(default)]
+    pub(crate) socket_path: Arc<str>,
+    #[serde(default)]
     pub(crate) relay_secret: String,
+    #[serde(default)]
     pub(crate) grant: String,
     #[serde(default)]
     pub(crate) probe_grant: String,
-    expires_at: u64,
+    pub(crate) expires_at: u64,
 }
 
 impl RemotePath {
+    pub(crate) fn path_kind(&self) -> &str {
+        match self.kind.trim() {
+            PATH_KIND_LOCAL_UNIX | PATH_KIND_DIRECT | PATH_KIND_RELAY => self.kind.trim(),
+            _ if !self.socket_path.trim().is_empty() => PATH_KIND_LOCAL_UNIX,
+            _ if self.relay_id != 0 => PATH_KIND_RELAY,
+            _ => PATH_KIND_DIRECT,
+        }
+    }
+
+    pub(crate) fn effective_priority(&self) -> u8 {
+        if self.priority != 0 {
+            return self.priority;
+        }
+        match self.path_kind() {
+            PATH_KIND_LOCAL_UNIX => 1,
+            PATH_KIND_DIRECT => 2,
+            PATH_KIND_RELAY => 3,
+            _ => 255,
+        }
+    }
+
     pub(crate) fn busy(&self) -> bool {
         self.busy_until != 0
             && SystemTime::now()
@@ -32,16 +64,41 @@ impl RemotePath {
     }
 
     pub(crate) fn valid(&self) -> bool {
-        let valid_transport = if self.tunnel_id == 0 {
-            self.relay_id == 0 && self.relay_secret.is_empty()
-        } else {
-            self.relay_id != 0 && !self.relay_secret.is_empty()
+        let valid_transport = match self.path_kind() {
+            PATH_KIND_LOCAL_UNIX => {
+                let socket = self.socket_path.trim();
+                !socket.is_empty()
+                    && Path::new(socket).is_absolute()
+                    && self.relay_id == 0
+                    && self.relay_secret.is_empty()
+            }
+            PATH_KIND_DIRECT => {
+                valid_http_endpoint(&self.url)
+                    && self.relay_id == 0
+                    && self.relay_secret.is_empty()
+            }
+            PATH_KIND_RELAY => {
+                valid_http_endpoint(&self.url)
+                    && self.relay_id != 0
+                    && !self.relay_secret.is_empty()
+            }
+            _ => false,
         };
         let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
             return false;
         };
         valid_transport && self.expires_at.saturating_sub(now.as_secs()) > 1
     }
+}
+
+fn valid_http_endpoint(raw: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(raw.trim()) else {
+        return false;
+    };
+    matches!(parsed.scheme(), "http" | "https")
+        && parsed.has_host()
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
 }
 
 #[derive(Deserialize)]

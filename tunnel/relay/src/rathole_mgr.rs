@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::{broadcast, Mutex};
 
-use crate::gateway::{ConnectorEntry, RelayGatewayState};
+use crate::gateway::{ConnectorEntry, ConnectorKey, RelayGatewayState};
 
 pub struct RatholeRelayManager {
     dir: PathBuf,
@@ -86,7 +86,8 @@ impl RatholeRelayManager {
     pub async fn apply_config(&self, cfg: &RelayRuntimeConfigResponse) -> Result<()> {
         let mut guard = self.state.lock().await;
         let transports = resolve_active_server_transports(cfg);
-        let mut connector_endpoints: HashMap<u64, Vec<Arc<ConnectorEntry>>> = HashMap::new();
+        let mut connector_endpoints: HashMap<ConnectorKey, Vec<Arc<ConnectorEntry>>> =
+            HashMap::new();
 
         // Remove stale allocations for services no longer present.
         guard.port_allocations.retain(|(svc, _), _| {
@@ -104,16 +105,17 @@ impl RatholeRelayManager {
                 continue;
             }
             let compute = if svc.service_type == SERVICE_TYPE {
-                let Some(verifier) = Verifier::new(svc.tunnel_id, &svc.compute_call_key) else {
+                let Some(verifier) = Verifier::for_node(svc.compute_node_id, &svc.compute_call_key)
+                else {
                     tracing::warn!(
-                        tunnel_id = svc.tunnel_id,
+                        compute_node_id = svc.compute_node_id,
                         "skipping compute service with invalid call key"
                     );
                     continue;
                 };
                 if svc.transport != "noise" || svc.listen_port != 0 {
                     tracing::warn!(
-                        tunnel_id = svc.tunnel_id,
+                        compute_node_id = svc.compute_node_id,
                         "skipping invalid compute attachment"
                     );
                     continue;
@@ -165,6 +167,11 @@ impl RatholeRelayManager {
             }
 
             if !is_l4 && !candidate_addrs.is_empty() {
+                let key = if compute.is_some() {
+                    ConnectorKey::Compute(svc.compute_node_id)
+                } else {
+                    ConnectorKey::Tunnel(svc.tunnel_id)
+                };
                 let mut entry = ConnectorEntry::new(
                     svc.connector_id.clone(),
                     svc.service_name.clone(),
@@ -173,7 +180,7 @@ impl RatholeRelayManager {
                 );
                 entry.compute = compute;
                 connector_endpoints
-                    .entry(svc.tunnel_id)
+                    .entry(key)
                     .or_default()
                     .push(Arc::new(entry));
             }

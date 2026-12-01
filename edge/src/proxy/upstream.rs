@@ -1,4 +1,5 @@
 use super::{compute_paths, ProxyService, RequestLogContext};
+use crate::control::compute_routing::{PATH_KIND_LOCAL_UNIX, PATH_KIND_RELAY};
 use crate::runtime::performance::AppliedPolicy;
 use anyhow::Result as AnyhowResult;
 use http::Uri;
@@ -6,6 +7,7 @@ use pingora::{protocols::tls::ALPN, proxy::Session, upstreams::peer::HttpPeer, E
 use pingora_error::ErrorType::{HTTPStatus, InternalError};
 use std::{
     net::{IpAddr, SocketAddr},
+    path::PathBuf,
     time::Duration,
 };
 use url::Url;
@@ -135,8 +137,14 @@ impl ProxyService {
                         .is_none_or(|length| length.as_bytes() == b"0");
                 ctx.remote_compute = Some(self.compute_paths.start(route.clone(), explore));
             }
+            let has_signed_local_unix = release.remote.as_ref().is_some_and(|r| {
+                r.paths
+                    .iter()
+                    .any(|p| p.valid() && p.path_kind() == PATH_KIND_LOCAL_UNIX)
+            });
             if let Some(ingress) = &self.compute_ingress {
-                if ingress.deployment(release.project_id) == Some(release.deployment_id)
+                if !has_signed_local_unix
+                    && ingress.deployment(release.project_id) == Some(release.deployment_id)
                     && !(ingress.busy()
                         && ctx
                             .remote_compute
@@ -180,22 +188,48 @@ impl ProxyService {
                 remote.addresses.clear();
                 continue;
             }
-            let Ok(endpoint) = normalize_upstream(&relay.url) else {
-                continue;
+            let mut peer = match &address {
+                compute_paths::ComputeTargetAddr::Unix(socket_path) => {
+                    let sock_str = socket_path.to_str().ok_or_else(|| {
+                        Error::explain(HTTPStatus(503), "non-UTF-8 compute unix socket path")
+                    })?;
+                    let mut peer = HttpPeer::new_uds(sock_str, false, String::new())?;
+                    let timeout = remote.remaining().min(Duration::from_millis(250));
+                    if timeout.is_zero() {
+                        break;
+                    }
+                    peer.options.alpn = ALPN::H1;
+                    peer.options.connection_timeout = Some(timeout);
+                    peer.options.total_connection_timeout = Some(timeout);
+                    peer.options.read_timeout = Some(Duration::from_secs(9));
+                    peer.options.write_timeout = Some(Duration::from_secs(3));
+                    peer.options.idle_timeout = Some(Duration::from_secs(15));
+                    peer
+                }
+                compute_paths::ComputeTargetAddr::Socket(sock_addr) => {
+                    let Ok(endpoint) = normalize_upstream(&relay.url) else {
+                        continue;
+                    };
+                    let tls = endpoint.scheme == "https";
+                    let mut peer = HttpPeer::new(*sock_addr, tls, endpoint.host);
+                    if tls {
+                        peer.options.verify_cert = true;
+                        peer.options.verify_hostname = true;
+                    }
+                    peer.options.alpn = ALPN::H1;
+                    let timeout = remote.remaining().min(COMPUTE_CONNECT_TIMEOUT);
+                    if timeout.is_zero() {
+                        break;
+                    }
+                    peer.options.connection_timeout = Some(timeout);
+                    peer.options.total_connection_timeout = Some(timeout);
+                    peer.options.read_timeout = Some(Duration::from_secs(9));
+                    peer.options.write_timeout = Some(Duration::from_secs(3));
+                    peer.options.idle_timeout = Some(Duration::from_secs(15));
+                    peer
+                }
             };
-            let mut peer = HttpPeer::new(address, true, endpoint.host);
-            peer.options.verify_cert = true;
-            peer.options.verify_hostname = true;
-            peer.options.alpn = ALPN::H1;
-            let timeout = remote.remaining().min(COMPUTE_CONNECT_TIMEOUT);
-            if timeout.is_zero() {
-                break;
-            }
-            peer.options.connection_timeout = Some(timeout);
-            peer.options.total_connection_timeout = Some(timeout);
-            peer.options.read_timeout = Some(Duration::from_secs(9));
-            peer.options.write_timeout = Some(Duration::from_secs(3));
-            peer.options.idle_timeout = Some(Duration::from_secs(15));
+            let _ = &mut peer;
             remote.attempt = Some(compute_paths::Attempt::new(address));
             return Ok(Box::new(peer));
         }
@@ -210,10 +244,25 @@ impl ProxyService {
         if !relay.valid() {
             return;
         }
+        if relay.path_kind() == PATH_KIND_LOCAL_UNIX {
+            let socket_path = relay.socket_path.trim();
+            if socket_path.is_empty() {
+                return;
+            }
+            remote
+                .addresses
+                .push_back(compute_paths::ComputeTargetAddr::Unix(PathBuf::from(
+                    socket_path,
+                )));
+            self.compute_paths
+                .order_addresses(&remote.route, relay, &mut remote.addresses);
+            remote.active_path = Some(index);
+            return;
+        }
         let Ok(endpoint) = normalize_upstream(&relay.url) else {
             return;
         };
-        if endpoint.scheme != "https" {
+        if !matches!(endpoint.scheme.as_str(), "http" | "https") {
             return;
         }
         let lookup = tokio::net::lookup_host((endpoint.host.as_str(), endpoint.port));
@@ -222,6 +271,7 @@ impl ProxyService {
             self.compute_paths.failed(&remote.route, relay, None, true);
             tracing::debug!(
                 node = relay.node_id,
+                path_kind = relay.path_kind(),
                 relay = relay.relay_id,
                 "Compute endpoint DNS lookup failed"
             );
@@ -236,7 +286,9 @@ impl ProxyService {
                 &mut ipv6
             };
             if !std::mem::replace(seen, true) {
-                remote.addresses.push_back(address);
+                remote
+                    .addresses
+                    .push_back(compute_paths::ComputeTargetAddr::Socket(address));
             }
         }
         if remote.addresses.is_empty() {
@@ -323,12 +375,14 @@ impl ProxyService {
                         self.compute_paths.failed(
                             &remote.route,
                             relay,
-                            Some(attempt.address),
+                            Some(attempt.address.clone()),
                             remote.addresses.is_empty(),
                         );
+                        self.record_compute_connect_failure(relay, error.to_string());
                         tracing::debug!(
                             deployment = remote.route.deployment_id,
                             node = relay.node_id,
+                            path_kind = relay.path_kind(),
                             relay = relay.relay_id,
                             address = %attempt.address,
                             elapsed_ms = attempt.started.elapsed().as_millis(),
@@ -474,21 +528,16 @@ impl ProxyService {
                     ));
                 }
                 upstream_request.insert_header("x-forwarded-host", ctx.host.as_str())?;
-                if relay.tunnel_id == 0 {
-                    upstream_request.insert_header(
-                        openflare_compute_call::NODE_HEADER,
-                        relay.node_id.to_string(),
-                    )?;
-                } else {
+                upstream_request.insert_header(
+                    openflare_compute_call::NODE_HEADER,
+                    relay.node_id.to_string(),
+                )?;
+                if relay.path_kind() == PATH_KIND_RELAY {
                     let gateway = Url::parse(&relay.url).map_err(|error| {
                         Error::because(InternalError, "invalid compute gateway URL", error)
                     })?;
                     let authority = &gateway[url::Position::BeforeHost..url::Position::AfterPort];
                     upstream_request.insert_header("host", authority)?;
-                    upstream_request.insert_header(
-                        openflare_compute_call::TUNNEL_HEADER,
-                        relay.tunnel_id.to_string(),
-                    )?;
                     upstream_request
                         .insert_header("x-openflare-relay-auth", relay.relay_secret.as_str())?;
                 }

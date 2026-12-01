@@ -29,7 +29,8 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 	t.Cleanup(setupAgentAuthTestDB(t))
 	ctx := context.Background()
 	conn := db.DB(ctx)
-	require.NoError(t, conn.AutoMigrate(&model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{}, &analytics.ComputeMetricSnapshot{}))
+	require.NoError(t, conn.AutoMigrate(&model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{},
+		&model.ComputeRelayAttachment{}, &model.ComputePathObservation{}, &analytics.ComputeMetricSnapshot{}))
 	executor := model.OpenFlareNode{NodeID: "private-executor", Name: "private", Engine: enginePingora,
 		NodeType: model.OpenFlareComputeNodeType, AccessToken: "fixture-private-agent"}
 	edge := model.OpenFlareNode{NodeID: "public-edge", Name: "public", Engine: enginePingora,
@@ -142,7 +143,29 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 		require.Nil(t, stored.ComputeCapacityAt)
 		require.Empty(t, stored.ComputeCapacityJSON)
 	}
+	stored, err = repository.GetOpenFlareNodeByID(ctx, executor.ID)
+	require.NoError(t, err)
 	require.False(t, stored.HasCapability(protocol.ComputeDirectCapability))
+
+	readyFalse := false
+	readyTrue := true
+	for _, tc := range []struct {
+		ready    *bool
+		expected string
+	}{
+		{ready: &readyTrue, expected: "/run/openflare/function.sock"},
+		{ready: &readyFalse, expected: ""},
+	} {
+		sockBody, err := json.Marshal(computeHeartbeatInput{
+			Version: "test", ConfigSyncVersion: 1,
+			HostFingerprint: "fp-1", InvokeSocketPath: "/run/openflare/function.sock", InvokeSocketReady: tc.ready,
+		})
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, request(http.MethodPost, "/compute/heartbeat", executor.AccessToken, string(sockBody)).Code)
+		stored, err = repository.GetOpenFlareNodeByID(ctx, executor.ID)
+		require.NoError(t, err)
+		require.Equal(t, tc.expected, stored.ComputeInvokeSocket)
+	}
 }
 
 func TestRegisterWithAccessTokenMigratesAnExistingEdge(t *testing.T) {

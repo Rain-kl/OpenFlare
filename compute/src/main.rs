@@ -5,6 +5,7 @@ mod engine;
 mod managed;
 mod metrics;
 mod package;
+mod relay;
 mod resources;
 
 use anyhow::{bail, ensure, Context, Result};
@@ -64,8 +65,8 @@ struct Options {
     /// SHA-256 of the exact authorized package bytes.
     #[arg(long, value_parser = parse_digest, requires = "package", required_unless_present = "control_socket")]
     sha256: Option<[u8; 32]>,
-    /// Absolute socket path under an existing private directory.
-    #[arg(long)]
+    /// Absolute invocation socket path under an existing private directory.
+    #[arg(long, alias = "invoke-socket")]
     socket: Option<PathBuf>,
     #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u8).range(1..=16))]
     concurrency: u8,
@@ -75,18 +76,15 @@ struct Options {
     /// Master URL for standalone nodes. Omit when a local Edge Agent manages deployments.
     #[arg(long, requires_all = ["control_socket", "token_file"])]
     server_url: Option<String>,
-    /// Registered node token for deployment sync or direct HTTPS.
+    /// Registered node token for deployment sync, UDS auth, direct listener, or Relay onboarding.
     #[arg(long, requires = "control_socket")]
     token_file: Option<PathBuf>,
     /// Local CoreMark report to include in capacity samples.
     #[arg(long, requires = "control_socket")]
     benchmark_report: Option<PathBuf>,
-    /// Dedicated tunnel using this managed invocation socket.
-    #[arg(long, requires_all = ["control_socket", "socket", "tunnel_call_key"])]
-    tunnel_id: Option<u64>,
-    /// Unpadded base64url public key for validating tunnel invocation grants.
-    #[arg(long, requires = "tunnel_id")]
-    tunnel_call_key: Option<String>,
+    /// Optional host fingerprint override matching an Edge on the same machine.
+    #[arg(long)]
+    host_fingerprint: Option<String>,
     #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u8).range(2..=16))]
     max_deployments: u8,
     #[command(flatten)]
@@ -129,38 +127,40 @@ async fn main() -> Result<()> {
 
 async fn run(options: Options) -> Result<()> {
     let concurrency = usize::from(options.concurrency);
-    let tunnel_verifier = options
-        .tunnel_id
-        .zip(options.tunnel_call_key)
-        .map(|(id, key)| Verifier::new(id, &key).context("invalid compute tunnel ID or public key"))
-        .transpose()?;
     let runtime = Arc::new(Runtime::new()?);
     match options.control_socket {
         Some(control_path) => {
-            let direct = direct::Listener::bind(options.direct).await?;
+            let direct_url = options.direct.direct_url.clone();
+            let direct = direct::Listener::bind(&options.direct).await?;
             let direct_enabled = direct.is_some();
-            ensure!(
-                options.socket.is_some() || direct_enabled,
-                "configure a Compute Unix socket or HTTPS listener"
-            );
+            let direct_listen = direct.as_ref().map(|d| d.local_addr());
+            let direct_tls = direct.as_ref().is_some_and(|d| d.is_tls());
             let token = options
                 .token_file
                 .as_deref()
                 .map(agent::read_token)
                 .transpose()?;
+            let node_verifier = token
+                .as_deref()
+                .map(|raw| Verifier::direct(raw).context("Compute token did not produce a valid verifier"))
+                .transpose()?;
+            ensure!(
+                options.socket.is_some() || direct_enabled || options.server_url.is_some(),
+                "configure a Compute Unix socket, direct listener, or server URL"
+            );
             let direct = match direct {
                 Some(listener) => {
-                    let verifier = token
-                        .as_deref()
-                        .and_then(Verifier::direct)
-                        .context("Compute HTTPS requires a valid node token")?;
+                    let verifier = node_verifier
+                        .clone()
+                        .context("Compute direct listener requires a valid node token")?;
                     Some((listener, verifier))
                 }
                 None => None,
             };
-            let agent = options.server_url.zip(token);
+            let agent = options.server_url.zip(token).zip(node_verifier.clone());
             let (control, _control_socket) = bind_socket(&control_path)?;
-            let unix = options.socket.as_deref().map(bind_socket).transpose()?;
+            let invoke_socket = options.socket.clone();
+            let unix = invoke_socket.as_deref().map(bind_socket).transpose()?;
             let state = Arc::new(Managed::new(
                 runtime,
                 concurrency,
@@ -170,7 +170,9 @@ async fn run(options: Options) -> Result<()> {
             ));
             let control_state = state.clone();
             let unix_state = state.clone();
-            let tunnel_verifier = Arc::new(tunnel_verifier);
+            let unix_verifier = Arc::new(node_verifier);
+            let agent_state = state.clone();
+            let host_fingerprint_override = options.host_fingerprint;
             tokio::try_join!(
                 serve(control, PREPARATION_TIMEOUT, move |request| {
                     let state = control_state.clone();
@@ -179,7 +181,7 @@ async fn run(options: Options) -> Result<()> {
                 async {
                     if let Some((listener, _socket)) = unix {
                         serve(listener, CONNECTION_TIMEOUT, move |request| {
-                            let (state, verifier) = (unix_state.clone(), tunnel_verifier.clone());
+                            let (state, verifier) = (unix_state.clone(), unix_verifier.clone());
                             async move { state.dispatch(request, verifier.as_ref().as_ref()).await }
                         })
                         .await
@@ -195,8 +197,20 @@ async fn run(options: Options) -> Result<()> {
                     }
                 },
                 async {
-                    if let Some((url, token)) = agent {
-                        agent::run(&url, token, control_path, direct_enabled).await
+                    if let Some(((url, token), verifier)) = agent {
+                        agent::run(agent::OnboardingConfig {
+                            server_url: url,
+                            token,
+                            control_socket: control_path,
+                            invoke_socket,
+                            direct_listen,
+                            direct_url,
+                            direct_tls,
+                            host_fingerprint_override,
+                            managed: agent_state,
+                            verifier,
+                        })
+                        .await
                     } else {
                         std::future::pending().await
                     }

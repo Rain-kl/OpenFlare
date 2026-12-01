@@ -150,8 +150,6 @@ type Tunnel struct {
 	MaxConnectors          int        `json:"max_connectors" gorm:"not null;default:0"`
 	Enabled                bool       `json:"enabled" gorm:"not null;default:true"`
 	ConfigRevision         int64      `json:"config_revision" gorm:"not null;default:1"`
-	ComputeNodeID          *uint      `json:"compute_node_id" gorm:"uniqueIndex"`
-	ComputeCallSeed        string     `json:"-" gorm:"size:43;not null;default:''"`
 	AutoUpdateEnabled      bool       `json:"auto_update_enabled" gorm:"not null;default:false"`
 	UpdateRequested        bool       `json:"update_requested" gorm:"not null;default:false"`
 	UpdateChannel          string     `json:"update_channel" gorm:"size:16;not null;default:'stable'"`
