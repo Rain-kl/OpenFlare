@@ -20,7 +20,13 @@ import { StatusBadge } from '@/components/common';
 import type { TopologyLink, TopologyNode } from '@/lib/services/openflare';
 import { cn } from '@/lib/utils';
 
-import { nodeIcons, nodeKinds, statusTone } from './topology-display';
+import {
+  accessTone,
+  isComputeUnhealthyAccess,
+  nodeIcons,
+  nodeKinds,
+  statusTone,
+} from './topology-display';
 
 type GraphNode = Node<{ item: TopologyNode }, 'topologyNode'>;
 
@@ -52,12 +58,27 @@ function TopologyGraphNode({ data, selected }: NodeProps<GraphNode>) {
             : item.status}
         </StatusBadge>
       </div>
-      {item.access === 'unconfigured' && (
+      {item.access && (
         <p
-          className='mt-1.5 truncate text-xs text-destructive'
-          title={t('access.unconfigured')}
+          className={cn(
+            'mt-1.5 truncate text-xs',
+            isComputeUnhealthyAccess(item.access)
+              ? accessTone(item.access) === 'warning'
+                ? 'text-warning'
+                : 'text-destructive'
+              : accessTone(item.access) === 'success'
+                ? 'text-success'
+                : 'text-muted-foreground',
+          )}
+          title={
+            t.has(`access.${item.access}`)
+              ? t(`access.${item.access}`)
+              : item.access
+          }
         >
-          {t('access.unconfigured')}
+          {t.has(`access.${item.access}`)
+            ? t(`access.${item.access}`)
+            : item.access}
         </p>
       )}
       <Handle type='source' position={Position.Right} className='invisible' />
@@ -131,9 +152,13 @@ export function TopologyGraph({
             ? 'var(--color-destructive)'
             : 'var(--color-muted-foreground)';
       const label =
-        link.rtt_ms == null
-          ? t(`status.${link.status}`)
-          : t('milliseconds', { value: Number(link.rtt_ms.toFixed(1)) });
+        link.rtt_ms != null
+          ? `${link.protocol.toUpperCase()} · ${t('milliseconds', { value: Number(link.rtt_ms.toFixed(1)) })}`
+          : link.status === 'failed' &&
+              link.diagnostic_code &&
+              t.has(`diagnostic.${link.diagnostic_code}`)
+            ? t(`diagnostic.${link.diagnostic_code}`)
+            : t(`status.${link.status}`);
       return [
         {
           id: link.id,

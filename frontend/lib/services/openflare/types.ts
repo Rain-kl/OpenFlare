@@ -58,6 +58,9 @@ export interface NodeItem {
   updated_at: string;
   monitoring?: NodeMonitoring;
   compute_direct_url?: string;
+  compute_advertised_direct_url?: string;
+  compute_invoke_socket?: string;
+  host_fingerprint?: string;
   compute_capacity?: ComputeCapacity;
   compute_capacity_at?: string;
 }
@@ -2147,6 +2150,16 @@ export interface NetToolsProbeNodeResult {
 
 export type TopologyNodeKind = 'edge' | 'compute' | 'relay' | 'connector';
 
+export type TopologyComputeAccess =
+  | 'verified_unix'
+  | 'verified_direct'
+  | 'verified_relay'
+  | 'candidate'
+  | 'no_candidate_paths'
+  | 'connection_failed'
+  | 'auth_failed'
+  | 'executor_not_ready';
+
 export interface TopologyNode {
   id: string;
   ref_id: number;
@@ -2159,7 +2172,8 @@ export interface TopologyNode {
   last_seen_at?: string;
   address?: string;
   port?: number;
-  access?: 'candidate' | 'waiting_tunnel' | 'waiting_direct' | 'unconfigured';
+  access?: TopologyComputeAccess | string;
+  diagnostic_code?: string;
 }
 
 export interface TopologyLink {
@@ -2172,6 +2186,8 @@ export interface TopologyLink {
   observed_at?: string;
   tunnel_id?: number;
   via?: string;
+  diagnostic_code?: string;
+  detail?: string;
 }
 
 export interface NetworkTopologySnapshot {
@@ -2181,9 +2197,11 @@ export interface NetworkTopologySnapshot {
 }
 
 export interface ComputeConnectivitySample {
-  tunnel_id?: number;
+  path_kind?: 'local_unix' | 'direct' | 'relay' | string;
   relay_id?: number;
   outcome: string;
+  diagnostic_code?: string;
+  detail?: string;
   rtt_ms?: number;
   http_code?: number;
 }
