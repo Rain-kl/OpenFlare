@@ -63,6 +63,7 @@ Server 启动时自动执行未运行的 goose 迁移并重编站点快照。
 
 ## OpenFlare Compute 更新
 
+- **控制台命令更新**：在计算实例的 **部署与设置** 中选择部署版本，点击 **复制脚本**，然后在已安装的主机上执行这条命令。更新沿用现有主控地址和节点令牌。
 - **主机脚本更新**：运行 `sudo /opt/openflare-compute/install-openflare-compute.sh --update`。追加 `canary` 可切换到预览版，追加 `--version compute-vX.Y.Z` 可指定版本。
 - **Docker 更新**：保留配置文件挂载，拉取对应标签并重建容器。命令与参数见 [Compute 部署指南](./openflare-compute.md#docker-部署)。
 

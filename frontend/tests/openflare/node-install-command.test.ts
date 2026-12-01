@@ -1,6 +1,24 @@
 import { expect, it } from 'vitest';
 
-import { buildEdgeDockerInstallCommand } from '@/app/(main)/nodes/components/node-utils';
+import {
+  buildComputeInstallCommand,
+  buildEdgeDockerInstallCommand,
+} from '@/app/(main)/nodes/components/node-utils';
+
+it('builds one shell line for installing or updating Compute on either channel', () => {
+  const server = 'https://control.example.test';
+  const token = "fixture'token";
+  const stable = buildComputeInstallCommand(server, token, false);
+
+  expect(stable).not.toMatch(/[\r\n]/);
+  expect(stable).toContain("'fixture'\\''token' > \"$workdir/node.token\"");
+  expect(stable).toContain(
+    `--install-or-update --server-url '${server}' --token-file "$workdir/node.token"`,
+  );
+  expect(buildComputeInstallCommand(server, token, true)).toBe(
+    stable.replace('--install-or-update ', '--install-or-update canary '),
+  );
+});
 
 it('uses the Edge image channel and includes the ports, volume and node credentials', () => {
   const server = 'https://control.example.test';
