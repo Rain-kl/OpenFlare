@@ -126,36 +126,8 @@ func updateSystemConfig(ctx context.Context, key string, req UpdateSystemConfigR
 	if isProtectedConfigKey(key) {
 		return badRequestError(protectedConfigKeyMessage)
 	}
-	if key == model.ConfigKeyOFCPolicy {
-		var policy model.OFCPolicy
-		if err := json.Unmarshal([]byte(req.Value), &policy); err != nil {
-			return badRequestError("invalidOFCCachePolicy")
-		}
-		if err := policy.Validate(); err != nil {
-			return badRequestError(err.Error())
-		}
-		visibility := model.ConfigVisibilityHidden
-		req.Visibility = &visibility
-	}
-
-	if key == model.ConfigKeyAutomationPublicURL {
-		if req.Value == "disabled" {
-			req.Value = ""
-		} else {
-			origin, err := automationcontract.HTTPOrigin(req.Value)
-			if err != nil {
-				return badRequestError(errAutomationOrigin)
-			}
-			req.Value = origin
-		}
-	}
-
-	if key == model.ConfigKeyNetworkQualityEnabled {
-		trimmed := strings.TrimSpace(req.Value)
-		if trimmed != "true" && trimmed != "false" {
-			return badRequestError("network_quality_enabled must be true or false")
-		}
-		req.Value = trimmed
+	if err := normalizeSystemConfigUpdate(key, &req); err != nil {
+		return err
 	}
 
 	config, err := repository.GetAdminSystemConfigByKey(ctx, key)
@@ -212,6 +184,37 @@ func updateSystemConfig(ctx context.Context, key string, req UpdateSystemConfigR
 	}
 	if key == model.ConfigKeyOFCPolicy {
 		websocket.NotifyAgentConfigChanged(ctx)
+	}
+	return nil
+}
+
+func normalizeSystemConfigUpdate(key string, req *UpdateSystemConfigRequest) error {
+	switch key {
+	case model.ConfigKeyOFCPolicy:
+		var policy model.OFCPolicy
+		if err := json.Unmarshal([]byte(req.Value), &policy); err != nil {
+			return badRequestError("invalidOFCCachePolicy")
+		}
+		if err := policy.Validate(); err != nil {
+			return badRequestError(err.Error())
+		}
+		visibility := model.ConfigVisibilityHidden
+		req.Visibility = &visibility
+	case model.ConfigKeyAutomationPublicURL:
+		if req.Value == "disabled" {
+			req.Value = ""
+			return nil
+		}
+		origin, err := automationcontract.HTTPOrigin(req.Value)
+		if err != nil {
+			return badRequestError(errAutomationOrigin)
+		}
+		req.Value = origin
+	case model.ConfigKeyNetworkQualityEnabled:
+		req.Value = strings.TrimSpace(req.Value)
+		if req.Value != "true" && req.Value != "false" {
+			return badRequestError("network_quality_enabled must be true or false")
+		}
 	}
 	return nil
 }
