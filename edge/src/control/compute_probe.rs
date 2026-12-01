@@ -1,10 +1,10 @@
-use super::compute_routing::{RemotePath, RemoteRoutes, PATH_KIND_LOCAL_UNIX};
+use super::compute_routing::{parse_http_endpoint, RemotePath, RemoteRoutes, PATH_KIND_LOCAL_UNIX};
 use crate::proxy::compute_paths::PathQuality;
 use openflare_compute_call::{
     DEPLOYMENT_HEADER, GRANT_HEADER, NODE_HEADER, PROBE_NOT_READY, PROBE_PATH, PROBE_READY,
     PROBE_REPLY_HEADER, RELAY_ERROR_HEADER,
 };
-use reqwest::{Client, RequestBuilder, StatusCode, Url};
+use reqwest::{Client, RequestBuilder, StatusCode};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -23,31 +23,23 @@ const MAX_OBSERVATIONS_PER_BATCH: usize = 64;
 pub(crate) struct PathObservationReport {
     pub(crate) compute_node_id: u64,
     pub(crate) path_kind: String,
-    #[serde(skip_serializing_if = "is_zero_u64")]
+    #[serde(skip_serializing_if = "is_zero")]
     pub(crate) relay_id: u64,
     pub(crate) source: String,
     pub(crate) outcome: String,
     #[serde(skip_serializing_if = "str::is_empty")]
     pub(crate) diagnostic_code: String,
-    #[serde(skip_serializing_if = "is_zero_f64")]
+    #[serde(skip_serializing_if = "is_zero")]
     pub(crate) rtt_ms: f64,
-    #[serde(skip_serializing_if = "is_zero_u16")]
+    #[serde(skip_serializing_if = "is_zero")]
     pub(crate) http_code: u16,
     #[serde(skip_serializing_if = "str::is_empty")]
     pub(crate) detail: String,
     pub(crate) observed_at_unix: i64,
 }
 
-fn is_zero_u64(v: &u64) -> bool {
-    *v == 0
-}
-
-fn is_zero_u16(v: &u16) -> bool {
-    *v == 0
-}
-
-fn is_zero_f64(v: &f64) -> bool {
-    *v == 0.0
+fn is_zero<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
 }
 
 type ObservationKey = (u64, String, u64);
@@ -117,11 +109,15 @@ pub(crate) struct ProbeTargets {
 impl ProbeTargets {
     pub(crate) fn replace(&self, next: Vec<ConnectivityTarget>) {
         let changed = {
-            let mut guard = self.targets.write().expect("compute probe targets poisoned");
+            let mut guard = self
+                .targets
+                .write()
+                .expect("compute probe targets poisoned");
             let differs = guard.len() != next.len()
-                || guard.iter().zip(next.iter()).any(|(a, b)| {
-                    a.node_id != b.node_id || a.paths.len() != b.paths.len()
-                });
+                || guard
+                    .iter()
+                    .zip(next.iter())
+                    .any(|(a, b)| a.node_id != b.node_id || a.paths.len() != b.paths.len());
             *guard = next;
             differs
         };
@@ -169,30 +165,28 @@ pub(super) async fn run(
         // 1. Active probes for deployed routes that are experiencing traffic or cooldown.
         if let Some((route, index)) = routes.probe_next(quality, &mut cursor, PROBE_INTERVAL) {
             let path = &route.paths[index];
-            let sample = measure(&client, path, path.node_id, route.deployment_id, PROBE_TIMEOUT).await;
+            let sample = measure(
+                &client,
+                path,
+                path.node_id,
+                route.deployment_id,
+                PROBE_TIMEOUT,
+            )
+            .await;
             let ready = match sample.outcome {
                 "connected" => Some(true),
-                "upstream_unavailable" | "timeout" | "unreachable" | "executor_not_ready" => Some(false),
+                "upstream_unavailable" | "timeout" | "unreachable" | "executor_not_ready" => {
+                    Some(false)
+                }
                 _ => None,
             };
             if let Some(ready) = ready.filter(|_| {
-                routes
-                    .get(route.project_id())
-                    .and_then(|release| release.remote)
-                    .is_some_and(|current| {
-                        current.deployment_id == route.deployment_id
-                            && current.paths.iter().any(|candidate| {
-                                candidate.node_id == path.node_id
-                                    && candidate.path_kind() == path.path_kind()
-                                    && candidate.relay_id == path.relay_id
-                                    && candidate.url == path.url
-                                    && candidate.socket_path == path.socket_path
-                                    && candidate.valid()
-                            })
-                    })
+                route_contains_path(routes, route.project_id(), route.deployment_id, path)
             }) {
                 let elapsed = if ready {
-                    Some(Duration::from_secs_f64((sample.rtt_ms / 1000.0).max(0.0001)))
+                    Some(Duration::from_secs_f64(
+                        (sample.rtt_ms / 1000.0).max(0.0001),
+                    ))
                 } else {
                     None
                 };
@@ -238,6 +232,28 @@ pub(super) async fn run(
     }
 }
 
+fn route_contains_path(
+    routes: &RemoteRoutes,
+    project_id: u64,
+    deployment_id: u64,
+    path: &RemotePath,
+) -> bool {
+    routes
+        .get(project_id)
+        .and_then(|release| release.remote)
+        .is_some_and(|current| {
+            current.deployment_id == deployment_id
+                && current.paths.iter().any(|candidate| {
+                    candidate.node_id == path.node_id
+                        && candidate.path_kind() == path.path_kind()
+                        && candidate.relay_id == path.relay_id
+                        && candidate.url == path.url
+                        && candidate.socket_path == path.socket_path
+                        && candidate.valid()
+                })
+        })
+}
+
 fn sample_to_observation(
     compute_node_id: u64,
     sample: &ConnectivitySample,
@@ -274,13 +290,7 @@ fn http_request(
     node_id: u64,
     deployment_id: u64,
 ) -> Option<RequestBuilder> {
-    let mut endpoint = Url::parse(&path.url).ok()?;
-    if !matches!(endpoint.scheme(), "http" | "https")
-        || !endpoint.username().is_empty()
-        || endpoint.password().is_some()
-    {
-        return None;
-    }
+    let mut endpoint = parse_http_endpoint(&path.url)?;
     endpoint.set_path(PROBE_PATH);
     endpoint.set_query(None);
     endpoint.set_fragment(None);
@@ -595,10 +605,7 @@ mod tests {
             classify_http_reply(204, Some(PROBE_READY), None),
             ("connected", "", String::new())
         );
-        assert_eq!(
-            classify_http_reply(403, None, None).1,
-            "auth_failed"
-        );
+        assert_eq!(classify_http_reply(403, None, None).1, "auth_failed");
         assert_eq!(
             classify_http_reply(503, Some(PROBE_NOT_READY), None),
             (

@@ -40,7 +40,6 @@ const (
 	ComputeOutcomeExpired             = "expired"
 
 	ComputeRelayServicePrefix     = "compute_node_"
-	ComputeRelayLeaseDuration     = 180 * time.Second
 	ComputeObservationFreshWindow = 90 * time.Second
 	ComputeObservationStaleWindow = 10 * time.Minute
 )

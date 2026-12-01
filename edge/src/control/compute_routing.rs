@@ -1,13 +1,10 @@
+pub(crate) use openflare_compute_call::{PATH_KIND_DIRECT, PATH_KIND_LOCAL_UNIX, PATH_KIND_RELAY};
 use serde::Deserialize;
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
-
-pub(crate) const PATH_KIND_LOCAL_UNIX: &str = "local_unix";
-pub(crate) const PATH_KIND_DIRECT: &str = "direct";
-pub(crate) const PATH_KIND_RELAY: &str = "relay";
 
 #[derive(Clone, Deserialize)]
 pub(crate) struct RemotePath {
@@ -73,12 +70,12 @@ impl RemotePath {
                     && self.relay_secret.is_empty()
             }
             PATH_KIND_DIRECT => {
-                valid_http_endpoint(&self.url)
+                parse_http_endpoint(&self.url).is_some()
                     && self.relay_id == 0
                     && self.relay_secret.is_empty()
             }
             PATH_KIND_RELAY => {
-                valid_http_endpoint(&self.url)
+                parse_http_endpoint(&self.url).is_some()
                     && self.relay_id != 0
                     && !self.relay_secret.is_empty()
             }
@@ -91,14 +88,13 @@ impl RemotePath {
     }
 }
 
-fn valid_http_endpoint(raw: &str) -> bool {
-    let Ok(parsed) = reqwest::Url::parse(raw.trim()) else {
-        return false;
-    };
-    matches!(parsed.scheme(), "http" | "https")
+pub(crate) fn parse_http_endpoint(raw: &str) -> Option<reqwest::Url> {
+    let parsed = reqwest::Url::parse(raw.trim()).ok()?;
+    (matches!(parsed.scheme(), "http" | "https")
         && parsed.has_host()
         && parsed.username().is_empty()
-        && parsed.password().is_none()
+        && parsed.password().is_none())
+    .then_some(parsed)
 }
 
 #[derive(Deserialize)]

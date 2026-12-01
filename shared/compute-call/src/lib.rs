@@ -47,10 +47,14 @@ impl Verifier {
         })
     }
 
-    pub fn direct(token: &str) -> Option<Self> {
+    fn direct_keypair(token: &str) -> Option<Ed25519KeyPair> {
         let key = hmac::Key::new(hmac::HMAC_SHA256, token.as_bytes());
         let seed = hmac::sign(&key, DIRECT_KEY_CONTEXT);
-        let signer = Ed25519KeyPair::from_seed_unchecked(seed.as_ref()).ok()?;
+        Ed25519KeyPair::from_seed_unchecked(seed.as_ref()).ok()
+    }
+
+    pub fn direct(token: &str) -> Option<Self> {
+        let signer = Self::direct_keypair(token)?;
         Some(Self {
             audience: Audience::Direct,
             public_key: signer.public_key().as_ref().try_into().ok()?,
@@ -58,9 +62,7 @@ impl Verifier {
     }
 
     pub fn public_key_b64(token: &str) -> Option<String> {
-        let key = hmac::Key::new(hmac::HMAC_SHA256, token.as_bytes());
-        let seed = hmac::sign(&key, DIRECT_KEY_CONTEXT);
-        let signer = Ed25519KeyPair::from_seed_unchecked(seed.as_ref()).ok()?;
+        let signer = Self::direct_keypair(token)?;
         Some(URL_SAFE_NO_PAD.encode(signer.public_key().as_ref()))
     }
 
@@ -68,9 +70,7 @@ impl Verifier {
         if node_id == 0 {
             return None;
         }
-        let key = hmac::Key::new(hmac::HMAC_SHA256, token.as_bytes());
-        let seed = hmac::sign(&key, DIRECT_KEY_CONTEXT);
-        let signer = Ed25519KeyPair::from_seed_unchecked(seed.as_ref()).ok()?;
+        let signer = Self::direct_keypair(token)?;
         let msg = format!("of-compute-direct-probe-v1:{node_id}:0:{node_id}:{expires_at}");
         let sig = signer.sign(msg.as_bytes());
         Some(format!("{msg}.{}", URL_SAFE_NO_PAD.encode(sig.as_ref())))

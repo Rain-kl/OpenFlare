@@ -42,6 +42,14 @@ export function accessTone(access?: string) {
   return 'neutral';
 }
 
+export function accessToneClass(access?: string) {
+  const tone = accessTone(access);
+  if (tone === 'success') return 'text-success';
+  if (tone === 'warning') return 'text-warning';
+  if (tone === 'destructive') return 'text-destructive';
+  return 'text-muted-foreground';
+}
+
 export function isComputeUnhealthyAccess(access?: string) {
   return (
     access === 'no_candidate_paths' ||

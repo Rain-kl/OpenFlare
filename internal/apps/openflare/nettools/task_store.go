@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Rain-kl/Wavelet/internal/apps/openflare/compute"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netquality"
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
-	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
@@ -322,35 +322,22 @@ func persistComputeConnectivitySamples(ctx context.Context, edgeNodeID string, c
 		return
 	}
 	now := time.Now().UTC()
-	rows := make([]model.ComputePathObservation, 0, len(samples))
+	reports := make([]protocol.ComputePathObservationReport, 0, len(samples))
 	for _, sample := range samples {
-		kind := strings.TrimSpace(sample.PathKind)
-		if kind != model.ComputePathKindLocalUnix && kind != model.ComputePathKindDirect && kind != model.ComputePathKindRelay {
-			continue
-		}
-		relayID := sample.RelayID
-		if kind != model.ComputePathKindRelay {
-			relayID = 0
-		}
-		diag := strings.TrimSpace(sample.DiagnosticCode)
-		if diag == "" {
-			diag = model.ClassifyComputeDiagnosticCode(sample.Outcome, int(sample.HTTPCode))
-		}
-		rows = append(rows, model.ComputePathObservation{
-			EdgeNodeID:     edge.ID,
+		reports = append(reports, protocol.ComputePathObservationReport{
 			ComputeNodeID:  computeNodeID,
-			PathKind:       kind,
-			RelayID:        relayID,
+			PathKind:       sample.PathKind,
+			RelayID:        sample.RelayID,
 			Source:         "probe",
 			Outcome:        sample.Outcome,
-			DiagnosticCode: diag,
+			DiagnosticCode: sample.DiagnosticCode,
 			RTTMs:          sample.RTTMs,
-			HTTPCode:       int(sample.HTTPCode),
-			Detail:         strings.TrimSpace(sample.Detail),
-			ObservedAt:     now,
+			HTTPCode:       sample.HTTPCode,
+			Detail:         sample.Detail,
+			ObservedAtUnix: now.Unix(),
 		})
 	}
-	if err := repository.UpsertComputePathObservations(ctx, rows); err != nil {
+	if err := compute.PersistEdgeComputeObservations(ctx, edge, reports, now); err != nil {
 		logger.ErrorF(ctx, "[NetTools] persist compute connectivity samples: %v", err)
 	}
 }

@@ -45,32 +45,6 @@ type VerifiedComputeRelayAttachment struct {
 	NodeDirectURL     string
 }
 
-// UpdateNodeOnboardingState stores a node's runtime host fingerprint and Compute path advertisement fields.
-func UpdateNodeOnboardingState(ctx context.Context, nodeID uint, hostFingerprint, invokeSocket, directListen, advertisedDirectURL string) error {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
-	}
-	return conn.Model(&model.OpenFlareNode{}).Where("id = ?", nodeID).Updates(map[string]any{
-		"host_fingerprint":              hostFingerprint,
-		"compute_invoke_socket":         invokeSocket,
-		"compute_direct_listen":         directListen,
-		"compute_advertised_direct_url": advertisedDirectURL,
-	}).Error
-}
-
-// UpdateEdgeHostState updates an Edge node's runtime host fingerprint and optional compute invocation socket override.
-func UpdateEdgeHostState(ctx context.Context, nodeID uint, hostFingerprint, invokeSocket string) error {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
-	}
-	return conn.Model(&model.OpenFlareNode{}).Where("id = ?", nodeID).Updates(map[string]any{
-		"host_fingerprint":      hostFingerprint,
-		"compute_invoke_socket": invokeSocket,
-	}).Error
-}
-
 // ReplaceComputeRelayAttachments upserts negotiated Relay leases for a Compute node and removes deselected ones.
 func ReplaceComputeRelayAttachments(ctx context.Context, computeNodeID uint, attachments []model.ComputeRelayAttachment) error {
 	conn := db.DB(ctx)

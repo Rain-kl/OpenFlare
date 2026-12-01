@@ -1,6 +1,7 @@
 use anyhow::Result;
 use openflare_rathole_client::{
-    RatholeClientPool as SharedRatholeClientPool, RatholeClientServiceSpec, RatholeRelaySpec,
+    format_host_port, RatholeClientPool as SharedRatholeClientPool, RatholeClientServiceSpec,
+    RatholeRelaySpec,
 };
 use openflare_tunnel_common::protocol::{
     derive_l4_service_name, derive_l4_service_token, TunnelConnectedRelayReport,
@@ -47,16 +48,9 @@ impl RatholeClientPool {
             } else {
                 relay.transport_port
             };
-            if port == 0 || relay.public_addr.trim().is_empty() {
+            let Some(remote_addr) = format_host_port(&relay.public_addr, port) else {
                 continue;
-            }
-            let remote_host =
-                if relay.public_addr.contains(':') && !relay.public_addr.starts_with('[') {
-                    format!("[{}]", relay.public_addr.trim())
-                } else {
-                    relay.public_addr.trim().to_owned()
-                };
-            let remote_addr = format!("{remote_host}:{port}");
+            };
 
             let mut services = vec![RatholeClientServiceSpec {
                 service_name: att.service_name.clone(),
