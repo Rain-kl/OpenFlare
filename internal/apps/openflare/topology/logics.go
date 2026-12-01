@@ -131,6 +131,9 @@ func isComputeObservationEligible(
 	edgeNode, computeNode *model.OpenFlareNode,
 	relays map[uint]bool,
 ) bool {
+	if !computeNode.ComputeConnectionMode.AllowsPath(obs.PathKind) {
+		return false
+	}
 	switch obs.PathKind {
 	case model.ComputePathKindLocalUnix:
 		edgeHost := strings.TrimSpace(edgeNode.HostFingerprint)
@@ -261,10 +264,10 @@ func computeAccess(
 		return latestFailDiag, latestFailDiag
 	}
 
-	hasSameHostUnix := strings.TrimSpace(item.HostFingerprint) != "" &&
+	hasSameHostUnix := item.ComputeConnectionMode.AllowsPath(model.ComputePathKindLocalUnix) && strings.TrimSpace(item.HostFingerprint) != "" &&
 		onlineEdgeHosts[strings.TrimSpace(item.HostFingerprint)] &&
 		strings.TrimSpace(item.ComputeInvokeSocket) != ""
-	hasDirect := strings.TrimSpace(item.EffectiveComputeDirectURL()) != ""
+	hasDirect := item.ComputeConnectionMode.AllowsPath(model.ComputePathKindDirect) && item.EffectiveComputeDirectURL() != ""
 	hasRelay := len(relayAttachments) > 0
 	if hasSameHostUnix || hasDirect || hasRelay {
 		return candidateStatus, ""

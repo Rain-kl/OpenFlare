@@ -32,7 +32,7 @@ func TestComputeReleaseAPI(t *testing.T) {
 	t.Cleanup(cleanup)
 	require.NoError(t, conn.AutoMigrate(&model.SystemConfig{}, &model.TaskExecution{}, &model.Upload{}, &model.UploadStat{},
 		&model.OpenFlareNode{}, &model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{},
-		&model.ComputeRelayAttachment{}, &model.ComputePathObservation{}, &model.Tunnel{}))
+		&model.ComputeRelayAttachment{}, &model.ComputePathObservation{}, &model.Tunnel{}, &model.TunnelRelayPool{}, &model.TunnelRelay{}))
 	storage := objectstore.DefaultConfig()
 	storage.Local.Root = t.TempDir()
 	configJSON, err := json.Marshal(storage)
@@ -151,15 +151,20 @@ func TestComputeReleaseAPI(t *testing.T) {
 func testComputeReplicas(t *testing.T, conn *gorm.DB, admin computeTestClient, archive []byte) {
 	t.Helper()
 	admin.t = t
+	pool := model.TunnelRelayPool{PoolKey: "private-replicas", Name: "Private replicas"}
+	require.NoError(t, conn.Create(&pool).Error)
+	relay := model.TunnelRelay{RelayID: "private-replicas-relay", PoolID: pool.ID, Name: "Private Relay", PublicAddr: "198.51.100.20"}
+	require.NoError(t, conn.Create(&relay).Error)
 	createExecutor := func(name, group string) (model.OpenFlareNode, computeTestClient) {
 		node := computeTestNode(t, name)
 		node.NodeType, node.NetworkGroup = model.OpenFlareComputeNodeType, group
+		node.ComputeConnectionMode, node.ComputeRelayPoolID = model.ComputePathKindRelay, pool.ID
 		node.ComputeInvokeSocket = "/run/openflare-compute/" + name + ".sock"
 		require.NoError(t, conn.Create(&node).Error)
 		t.Cleanup(func() { agent.InvalidateNodeAccessTokenCache(node.NodeID) })
 		require.NoError(t, conn.Create(&model.ComputeRelayAttachment{
 			ComputeNodeID:  node.ID,
-			RelayID:        1,
+			RelayID:        relay.ID,
 			ServiceName:    fmt.Sprintf("compute_node_%d", node.ID),
 			Transport:      model.TunnelTransportNoise,
 			SessionToken:   "cmp_test_" + name,

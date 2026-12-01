@@ -73,6 +73,9 @@ type OpenFlareNode struct {
 	ComputeInvokeSocket        string     `json:"compute_invoke_socket,omitempty" gorm:"size:512;not null;default:''"`
 	ComputeDirectListen        string     `json:"compute_direct_listen,omitempty" gorm:"size:128;not null;default:''"`
 	ComputeAdvertisedDirectURL string     `json:"compute_advertised_direct_url,omitempty" gorm:"size:512;not null;default:''"`
+
+	ComputeConnectionMode ComputeConnectionMode `json:"compute_connection_mode,omitempty" gorm:"size:16;not null;default:''"`
+	ComputeRelayPoolID    uint                  `json:"compute_relay_pool_id,omitempty" gorm:"not null;default:0"`
 }
 
 // TableName returns the GORM table name.

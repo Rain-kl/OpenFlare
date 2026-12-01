@@ -1,6 +1,14 @@
 # 部署 OpenFlare Compute
 
-`openflare-compute` 从主控领取部署，在 Wasmtime 中运行 WASI HTTP 应用。在控制台依次选择 **边缘计算 → 实例管理 → 新增实例**。实例详情的 **概览** 可查看执行器容量和主机资源，**部署与设置** 可复制 Linux 安装命令、查看直连端点与本地 Unix Socket 状态，或查看专属令牌。节点使用 HTTP 或 HTTPS 连接主控，启动后按 **同机 Unix Socket → 直连 HTTP(S) → 中继内网穿透** 的顺序自动建立 Edge 调用路径。Wasm 应用和部署版本在 **边缘计算 → 应用管理** 中维护。
+`openflare-compute` 从主控领取部署，在 Wasmtime 中运行 WASI HTTP 应用。进入 **边缘计算 → 实例管理 → 新增实例** 并选择连接方式。实例详情的 **部署与设置** 可修改连接方式、复制 Linux 安装命令和查看实例凭证。
+
+| 连接方式 | 使用条件 |
+| --- | --- |
+| 接入本机 Edge（默认） | Edge 与 Compute 运行在同一主机，通过本机 Unix Socket 调用。 |
+| 直连 | 启用 Compute 的 HTTP(S) 监听。可在控制台指定 Edge 可达的地址，留空时使用实例上报的直连地址。 |
+| 中继转发 | 选择与 Tunnel 共用的中继组。Compute 主动向组内支持 Compute 接入的在线 Relay 建立 Noise 会话。Edge 使用 Relay 的 Tunnel 网关转发。 |
+
+升级前创建的实例继续在本机和直连路径之间自动选择。已有中继实例需在实例设置中选择「中继转发」并指定中继组。
 
 ## Linux 主机安装
 
@@ -20,9 +28,9 @@ curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/inst
     --tls-key /etc/openflare-tls/privkey.pem
 ```
 
-也可以在控制台节点编辑页补充或覆盖 `compute_direct_url`。安装脚本默认选正式版，执行器参数放在 `--` 之后。安装 Canary 时在 `--` 之前加 `canary`，安装指定版本时加 `--version compute-v0.1.0`。
+选择「直连」后，可以在实例编辑界面补充或覆盖上报地址。安装脚本默认选正式版，执行器参数放在 `--` 之后。安装 Canary 时在 `--` 之前加 `canary`，安装指定版本时加 `--version compute-v0.1.0`。
 
-节点位于 NAT 后方且没有可直达的公网或内网端点时，无需额外配置隧道或启动 `openflared`：只要控制端存在已配置 `compute_gateway_url` 的在线 Relay，`openflare-compute` 会在需要兜底时自动探测 Relay 并建立 Noise 内网穿透会话。若只需内网穿透兜底，可省略 `--direct-listen` 参数：
+使用「中继转发」时，请确保所选组内的 Relay 已上线，且 Edge 能访问该 Relay 的 Tunnel 网关。主控使用 Relay 的网关地址、端口和协议下发路径，网关地址留空时使用 Relay 当前的公网地址。Compute 安装时可直接使用控制台的命令：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/install-openflare-compute.sh |

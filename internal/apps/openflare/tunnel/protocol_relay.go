@@ -436,10 +436,7 @@ func GetRelayRuntimeConfig(ctx context.Context, relay *model.TunnelRelay, comput
 }
 
 func collectRelayComputeServices(ctx context.Context, relay *model.TunnelRelay, computeSupported bool, now time.Time) []protocol.RelayServiceSpec {
-	if !computeSupported || relay == nil || relay.Draining || relay.ComputeGatewayURL == "" {
-		return nil
-	}
-	if _, err := parseComputeGatewayURL(relay.ComputeGatewayURL); err != nil {
+	if !computeSupported || relay.Draining {
 		return nil
 	}
 	attachments, err := repository.ListActiveComputeRelayAttachmentsForRelay(ctx, relay.ID, now)

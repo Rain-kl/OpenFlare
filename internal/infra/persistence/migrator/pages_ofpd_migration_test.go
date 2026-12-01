@@ -131,6 +131,19 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	var policySettings string
 	require.NoError(t, db.Raw("SELECT settings_json FROM of_performance_policies WHERE preset_key = 'default'").Scan(&policySettings).Error)
 	require.JSONEq(t, "{}", policySettings)
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202612010006))
+	require.False(t, db.Migrator().HasColumn(&model.TunnelRelay{}, "compute_gateway_url"))
+	var legacyConnection model.OpenFlareNode
+	require.NoError(t, db.Select("compute_connection_mode", "compute_relay_pool_id").
+		Where("node_id = ?", "ofc-legacy").Take(&legacyConnection).Error)
+	require.Empty(t, legacyConnection.ComputeConnectionMode)
+	require.Zero(t, legacyConnection.ComputeRelayPoolID)
+	require.Error(t, db.Exec(`UPDATE of_nodes SET compute_connection_mode = 'relay' WHERE node_id = 'ofc-legacy'`).Error)
+	require.NoError(t, db.Exec(`UPDATE of_nodes SET compute_connection_mode = 'relay', compute_relay_pool_id = 1 WHERE node_id = 'ofc-legacy'`).Error)
+	require.NoError(t, goose.DownTo(sqlDB, directory, 202612010005))
+	require.True(t, db.Migrator().HasColumn(&model.TunnelRelay{}, "compute_gateway_url"))
+	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "compute_relay_pool_id"))
+	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "compute_connection_mode"))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611300012))
 	require.False(t, db.Migrator().HasTable(&model.ComputePathObservation{}))
 	require.False(t, db.Migrator().HasTable(&model.ComputeRelayAttachment{}))

@@ -34799,8 +34799,14 @@ const docTemplate = `{
                 "capacity_weight": {
                     "type": "integer"
                 },
+                "compute_connection_mode": {
+                    "type": "string"
+                },
                 "compute_direct_url": {
                     "type": "string"
+                },
+                "compute_relay_pool_id": {
+                    "type": "integer"
                 },
                 "geo_latitude": {
                     "type": "number"
@@ -35114,11 +35120,17 @@ const docTemplate = `{
                 "compute_capacity_at": {
                     "type": "string"
                 },
+                "compute_connection_mode": {
+                    "type": "string"
+                },
                 "compute_direct_url": {
                     "type": "string"
                 },
                 "compute_invoke_socket": {
                     "type": "string"
+                },
+                "compute_relay_pool_id": {
+                    "type": "integer"
                 },
                 "created_at": {
                     "type": "string"
@@ -38169,9 +38181,6 @@ const docTemplate = `{
                 "colocated_edge_node_id": {
                     "type": "string"
                 },
-                "compute_gateway_url": {
-                    "type": "string"
-                },
                 "gateway_addr": {
                     "type": "string"
                 },
@@ -38268,9 +38277,6 @@ const docTemplate = `{
                     }
                 },
                 "colocated_edge_node_id": {
-                    "type": "string"
-                },
-                "compute_gateway_url": {
                     "type": "string"
                 },
                 "contract_version": {
@@ -41393,9 +41399,6 @@ const docTemplate = `{
                 "expires_at_unix": {
                     "type": "integer"
                 },
-                "gateway_url": {
-                    "type": "string"
-                },
                 "noise_public_key": {
                     "type": "string"
                 },
@@ -44313,6 +44316,9 @@ const docTemplate = `{
                 "compute_advertised_direct_url": {
                     "type": "string"
                 },
+                "compute_connection_mode": {
+                    "type": "string"
+                },
                 "compute_direct_listen": {
                     "type": "string"
                 },
@@ -44321,6 +44327,9 @@ const docTemplate = `{
                 },
                 "compute_invoke_socket": {
                     "type": "string"
+                },
+                "compute_relay_pool_id": {
+                    "type": "integer"
                 },
                 "contract_version": {
                     "type": "integer"

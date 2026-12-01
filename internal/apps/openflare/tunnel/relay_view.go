@@ -234,7 +234,6 @@ func buildRelayView(ctx context.Context, relay *model.TunnelRelay, poolKey strin
 		GatewayAddr:         relay.GatewayAddr,
 		GatewayPort:         relay.GatewayPort,
 		GatewayTLS:          relay.GatewayTLS,
-		ComputeGatewayURL:   relay.ComputeGatewayURL,
 		SupportedTransports: decodeJSONStringSlice(ctx, relay.SupportedTransportsJSON),
 		NoisePublicKey:      relay.NoisePublicKey,
 		GeoName:             relay.GeoName,

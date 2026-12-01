@@ -9,6 +9,17 @@ import (
 	"time"
 )
 
+// ComputeConnectionMode limits which path type an instance can use.
+type ComputeConnectionMode string
+
+// AllowsPath preserves local and direct routing on existing instances. Relay requires a selected pool.
+func (mode ComputeConnectionMode) AllowsPath(kind string) bool {
+	if mode == "" {
+		return kind == ComputePathKindLocalUnix || kind == ComputePathKindDirect
+	}
+	return string(mode) == kind
+}
+
 // Compute path selection priorities, diagnostic codes, outcomes, and relay observation windows.
 const (
 	// ComputePathKindLocalUnix connects an Edge node to a colocated Compute executor via Unix domain socket.

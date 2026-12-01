@@ -12,6 +12,7 @@ const (
 	errPoolNameRequired           = "name is required"
 	errPoolKeyExists              = "pool_key already exists"
 	errPoolDefaultCannotDelete    = "default relay pool cannot be deleted"
+	errPoolHasComputeInstances    = "relay pool still contains Compute instances"
 	errPoolHasRelaysOrTunnels     = "relay pool still contains relays or tunnels"
 	errPoolPolicyInvalid          = "routing_policy_json must be valid JSON"
 	errRelayNotFound              = "tunnel relay not found"
@@ -49,7 +50,6 @@ const (
 	errInvalidUpdateChannel       = "update channel must be stable or preview"
 	errInvalidJSONPayload         = "invalid JSON field"
 	errTunnelOperationFailed      = "tunnel operation failed"
-	errComputeGatewayURL          = "invalidComputeGatewayURL"
 )
 
 // logicError carries an explicit HTTP status for handler mapping.

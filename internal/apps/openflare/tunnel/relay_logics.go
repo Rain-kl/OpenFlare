@@ -5,13 +5,11 @@ package tunnel
 
 import (
 	"context"
-	"net/url"
 	"strings"
 	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/websocket"
 	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
 )
 
@@ -40,7 +38,6 @@ type RelayInput struct {
 	GatewayAddr         string         `json:"gateway_addr"`
 	GatewayPort         int            `json:"gateway_port"`
 	GatewayTLS          bool           `json:"gateway_tls"`
-	ComputeGatewayURL   *string        `json:"compute_gateway_url"`
 	SupportedTransports []string       `json:"supported_transports"`
 	GeoName             string         `json:"geo_name"`
 	GeoLatitude         *float64       `json:"geo_latitude"`
@@ -97,7 +94,6 @@ type RelayView struct {
 	GatewayAddr         string         `json:"gateway_addr"`
 	GatewayPort         int            `json:"gateway_port"`
 	GatewayTLS          bool           `json:"gateway_tls"`
-	ComputeGatewayURL   string         `json:"compute_gateway_url,omitempty"`
 	SupportedTransports []string       `json:"supported_transports"`
 	NoisePublicKey      string         `json:"noise_public_key"`
 	GeoName             string         `json:"geo_name"`
@@ -183,10 +179,6 @@ func CreateRelay(ctx context.Context, input RelayInput) (*RelayDeployView, error
 	if publicAddr == "" {
 		return nil, newValidationError(errRelayPublicAddrRequired)
 	}
-	computeGatewayURL, err := normalizeComputeGatewayURL(input.ComputeGatewayURL, "")
-	if err != nil {
-		return nil, err
-	}
 	poolID, err := resolvePoolIDForMutation(ctx, input.PoolID, input.PoolKey)
 	if err != nil {
 		return nil, err
@@ -246,7 +238,6 @@ func CreateRelay(ctx context.Context, input RelayInput) (*RelayDeployView, error
 		GatewayAddr:             strings.TrimSpace(input.GatewayAddr),
 		GatewayPort:             gatewayPort,
 		GatewayTLS:              input.GatewayTLS,
-		ComputeGatewayURL:       computeGatewayURL,
 		GatewaySecret:           gatewaySecret,
 		SupportedTransportsJSON: encodeJSONStringSlice(transports),
 		NoisePrivateKey:         privKey,
@@ -282,10 +273,6 @@ func CreateRelay(ctx context.Context, input RelayInput) (*RelayDeployView, error
 // UpdateRelay updates relay PoP configuration and wakes the relay + tunnels if needed.
 func UpdateRelay(ctx context.Context, id uint, input RelayInput) (*RelayView, error) {
 	relay, err := repository.GetTunnelRelayByID(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	computeGatewayURL, err := normalizeComputeGatewayURL(input.ComputeGatewayURL, relay.ComputeGatewayURL)
 	if err != nil {
 		return nil, err
 	}
@@ -325,7 +312,6 @@ func UpdateRelay(ctx context.Context, id uint, input RelayInput) (*RelayView, er
 	relay.GatewayAddr = strings.TrimSpace(input.GatewayAddr)
 	relay.GatewayPort = gatewayPort
 	relay.GatewayTLS = input.GatewayTLS
-	relay.ComputeGatewayURL = computeGatewayURL
 	relay.SupportedTransportsJSON = encodeJSONStringSlice(transports)
 	relay.GeoManualOverride = input.GeoManualOverride
 	if input.GeoManualOverride {
@@ -354,7 +340,7 @@ func UpdateRelay(ctx context.Context, id uint, input RelayInput) (*RelayView, er
 
 	if err := repository.UpdateTunnelRelayFields(ctx, relay,
 		"pool_id", "name", "public_addr", "ip_manual_override",
-		"transport_port", "ws_port", "gateway_addr", "gateway_port", "gateway_tls", "compute_gateway_url",
+		"transport_port", "ws_port", "gateway_addr", "gateway_port", "gateway_tls",
 		"supported_transports_json", "geo_name", "geo_latitude", "geo_longitude",
 		"geo_manual_override", "zone_tag", "colocated_edge_node_id", "weight",
 		"max_tunnels", "auto_update_enabled", "update_channel", "update_tag", "metadata_json",
@@ -529,27 +515,4 @@ func RequestRelayBinaryUpdate(ctx context.Context, id uint, input BinaryUpdateIn
 	poolKeys := loadPoolKeyMap(ctx)
 	view := buildRelayView(ctx, relay, poolKeys[relay.PoolID], time.Now().UTC(), resolveRelayOfflineWindow(ctx))
 	return &view, nil
-}
-
-func parseComputeGatewayURL(raw string) (*url.URL, error) {
-	endpoint, err := protocol.ParseComputeEndpoint(strings.TrimSpace(raw))
-	if err != nil {
-		return nil, newValidationError(errComputeGatewayURL)
-	}
-	return endpoint, nil
-}
-
-func normalizeComputeGatewayURL(input *string, previous string) (string, error) {
-	if input == nil {
-		return previous, nil
-	}
-	value := strings.TrimSpace(*input)
-	if value == "" {
-		return "", nil
-	}
-	endpoint, err := parseComputeGatewayURL(value)
-	if err != nil {
-		return "", err
-	}
-	return endpoint.String(), nil
 }

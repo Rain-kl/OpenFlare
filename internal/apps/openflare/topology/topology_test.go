@@ -61,7 +61,7 @@ func TestTopologyProjectsOnlyRealComputeObservationsAndDiagnosticStates(t *testi
 	relay := model.TunnelRelay{
 		RelayID: "relay-1", Name: "Relay-1", AccessToken: "relay-tok", GatewaySecret: "gw-sec",
 		PublicAddr: "198.51.100.2", TransportPort: 7443, GatewayPort: 8443,
-		ComputeGatewayURL: "https://relay.example.test:8443", Status: model.TunnelNodeStatusOnline, LastSeenAt: &now,
+		GatewayAddr: "relay.example.test", GatewayTLS: true, Status: model.TunnelNodeStatusOnline, LastSeenAt: &now,
 	}
 	// Normal intranet Tunnel + connector must never generate a fake unix link to Compute.
 	tun := model.Tunnel{TunnelID: "tun-1", Name: "IntranetApp", AccessToken: "tun-tok", Enabled: true}
@@ -95,6 +95,12 @@ func TestTopologyProjectsOnlyRealComputeObservationsAndDiagnosticStates(t *testi
 	require.Equal(t, model.ComputeDiagnosticNoCandidatePaths, byName["Isolated Compute"].DiagnosticCode)
 
 	// 2. Real same-host unix probe succeeds, and real relay attachment + relay probe are observed.
+	pool := model.TunnelRelayPool{PoolKey: "compute", Name: "Compute"}
+	require.NoError(t, db.Create(&pool).Error)
+	require.NoError(t, db.Model(&relay).Update("pool_id", pool.ID).Error)
+	require.NoError(t, db.Model(&isolatedCompute).Updates(map[string]any{
+		"compute_connection_mode": model.ComputePathKindRelay, "compute_relay_pool_id": pool.ID,
+	}).Error)
 	require.NoError(t, repository.UpsertComputePathObservations(ctx, []model.ComputePathObservation{
 		{
 			EdgeNodeID: edge.ID, ComputeNodeID: unprobedCompute.ID, PathKind: model.ComputePathKindLocalUnix,

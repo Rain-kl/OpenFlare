@@ -43,14 +43,15 @@ func setupComputeOnboardingTestDB(t *testing.T) (context.Context, *gorm.DB) {
 	return context.Background(), gdb
 }
 
-func TestComputeAutoOnboardingPriorityAndRelayFallback(t *testing.T) {
+func TestComputeConnectionModesAndRelayPool(t *testing.T) {
 	ctx, db := setupComputeOnboardingTestDB(t)
 	now := time.Now().UTC()
 
 	// Seed an online Relay capable of Compute forwarding.
-	gatewayURL := "https://relay.example.test:9443"
+	selectedPool := model.TunnelRelayPool{PoolKey: "compute-selected", Name: "Selected"}
+	require.NoError(t, db.Create(&selectedPool).Error)
 	regRelay, err := tunnel.CreateRelay(ctx, tunnel.RelayInput{
-		Name: "Relay-1", PublicAddr: "198.51.100.10", ComputeGatewayURL: &gatewayURL,
+		Name: "Relay-1", PublicAddr: "198.51.100.10", PoolID: selectedPool.ID,
 	})
 	require.NoError(t, err)
 	relayModel, err := tunnel.AuthenticateRelayToken(ctx, regRelay.AccessToken)
@@ -78,12 +79,6 @@ func TestComputeAutoOnboardingPriorityAndRelayFallback(t *testing.T) {
 	}
 	require.NoError(t, db.Create(&executor).Error)
 
-	// 1. Only same-host Edge exists -> covered by local_unix, so Relay is NOT required.
-	directive, err := EvaluateComputeOnboarding(ctx, &executor, now)
-	require.NoError(t, err)
-	require.False(t, directive.RelayRequired)
-	require.Equal(t, "covered_by_local_unix", directive.RelayReason)
-
 	// Deploy an active project & ready replica to inspect priority order for localEdge.
 	project := model.ComputeProject{Name: "App", ReleaseSequence: 1}
 	require.NoError(t, db.Create(&project).Error)
@@ -109,17 +104,12 @@ func TestComputeAutoOnboardingPriorityAndRelayFallback(t *testing.T) {
 	require.Equal(t, model.ComputePathKindDirect, paths[1].Kind)
 	require.Equal(t, "https://compute-1.example.test:9444", paths[1].URL)
 
-	// 2. Add a remote Edge (host-b). Public Direct still looks reachable -> Relay still NOT required.
+	// Legacy instances can use local or direct paths. A remote Edge only receives Direct.
 	remoteEdge := model.OpenFlareNode{
 		NodeID: "edge-remote", Name: "Remote Edge", NodeType: "edge_node", Engine: "pingora",
 		HostFingerprint: "host-b", LastSeenAt: &now,
 	}
 	require.NoError(t, db.Create(&remoteEdge).Error)
-
-	directive, err = EvaluateComputeOnboarding(ctx, &executor, now)
-	require.NoError(t, err)
-	require.False(t, directive.RelayRequired)
-	require.Equal(t, "covered_by_direct", directive.RelayReason)
 
 	// Remote Edge MUST NOT receive local_unix socket path.
 	remoteRoutes, err := BuildComputeRoutes(ctx, &remoteEdge)
@@ -127,7 +117,7 @@ func TestComputeAutoOnboardingPriorityAndRelayFallback(t *testing.T) {
 	require.Len(t, remoteRoutes[0].Replicas[0].Paths, 1)
 	require.Equal(t, model.ComputePathKindDirect, remoteRoutes[0].Replicas[0].Paths[0].Kind)
 
-	// 3. Remote Edge observes direct HTTPS failing (`connection_failed`) -> Relay MUST activate automatically!
+	// A failed Direct probe cannot enable Relay without selecting a pool.
 	require.NoError(t, PersistEdgeComputeObservations(ctx, &remoteEdge, []protocol.ComputePathObservationReport{{
 		ComputeNodeID:  executor.ID,
 		PathKind:       model.ComputePathKindDirect,
@@ -136,12 +126,35 @@ func TestComputeAutoOnboardingPriorityAndRelayFallback(t *testing.T) {
 		ObservedAtUnix: now.Unix(),
 	}}, now))
 
+	directive, err := EvaluateComputeOnboarding(ctx, &executor, now)
+	require.NoError(t, err)
+	require.False(t, directive.RelayRequired)
+	require.Empty(t, directive.CandidateRelays)
+
+	// Explicit Relay mode limits candidates and leases to the selected pool.
+	selectedPoolID := relayModel.PoolID
+	otherPool := model.TunnelRelayPool{PoolKey: "compute-other", Name: "Other"}
+	require.NoError(t, db.Create(&otherPool).Error)
+	otherRelay := model.TunnelRelay{
+		RelayID: "compute-other-relay", Name: "Other Relay", PoolID: otherPool.ID,
+		PublicAddr: "198.51.100.11", LastSeenAt: &now,
+		CapabilitiesJSON: fmt.Sprintf("[%q]", protocol.ComputeIngressCapability),
+	}
+	require.NoError(t, db.Create(&otherRelay).Error)
+	executor.ComputeConnectionMode = model.ComputePathKindRelay
+	executor.ComputeRelayPoolID = selectedPoolID
+	require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, &executor, "compute_connection_mode", "compute_relay_pool_id"))
 	directive, err = EvaluateComputeOnboarding(ctx, &executor, now)
 	require.NoError(t, err)
 	require.True(t, directive.RelayRequired)
-	require.Equal(t, "direct_and_unix_unavailable", directive.RelayReason)
 	require.Len(t, directive.CandidateRelays, 1)
 	require.Equal(t, relayModel.ID, directive.CandidateRelays[0].ID)
+	require.Equal(t, relayModel.PublicAddr, directive.CandidateRelays[0].GatewayAddr)
+	require.Equal(t, relayModel.GatewayPort, directive.CandidateRelays[0].GatewayPort)
+	_, err = NegotiateComputeRelays(ctx, &executor, protocol.ComputeRelayNegotiateRequest{
+		Desired: []protocol.TunnelDesiredAttachment{{RelayID: otherRelay.ID, Transport: "noise"}},
+	})
+	require.ErrorIs(t, err, ErrInvalidRelayRequest)
 
 	// Negotiate direct Compute <-> Relay attachment (no of_tunnels involved).
 	negResp, err := NegotiateComputeRelays(ctx, &executor, protocol.ComputeRelayNegotiateRequest{
@@ -162,8 +175,12 @@ func TestComputeAutoOnboardingPriorityAndRelayFallback(t *testing.T) {
 	require.Equal(t, protocol.DirectComputePublicKey(executor.AccessToken), relayRuntime.Services[0].ComputeCallKey)
 
 	// Relay heartbeat verifies the Compute Noise session.
+	useTLS := true
 	_, err = tunnel.HeartbeatRelay(ctx, relayModel, protocol.RelayHeartbeatPayload{
 		Capabilities: []string{protocol.ComputeIngressCapability},
+		GatewayAddr:  "relay.example.test",
+		GatewayPort:  9443,
+		GatewayTLS:   &useTLS,
 		VerifiedAttachments: []protocol.RelayVerifiedAttachment{{
 			ConnectorID: fmt.Sprintf("compute:%d", executor.ID),
 			ServiceName: serviceName,
@@ -172,14 +189,14 @@ func TestComputeAutoOnboardingPriorityAndRelayFallback(t *testing.T) {
 	}, "198.51.100.10")
 	require.NoError(t, err)
 
-	// Remote Edge now receives Relay (healthy) ranked before penalized failed Direct, with valid Ed25519 grant.
+	// Remote Edge receives only the selected Relay path and a valid Ed25519 grant.
 	remoteRoutes, err = BuildComputeRoutes(ctx, &remoteEdge)
 	require.NoError(t, err)
 	remotePaths := remoteRoutes[0].Replicas[0].Paths
-	require.Len(t, remotePaths, 2)
+	require.Len(t, remotePaths, 1)
 	require.Equal(t, model.ComputePathKindRelay, remotePaths[0].Kind)
 	require.Equal(t, relayModel.ID, remotePaths[0].RelayID)
-	require.Equal(t, model.ComputePathKindDirect, remotePaths[1].Kind)
+	require.Equal(t, "https://relay.example.test:9443", remotePaths[0].URL)
 
 	msg, encSig, ok := strings.Cut(remotePaths[0].Grant, ".")
 	require.True(t, ok)
@@ -189,29 +206,43 @@ func TestComputeAutoOnboardingPriorityAndRelayFallback(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ed25519.Verify(pubRaw, []byte(msg), sigRaw))
 
-	// Local Edge still prioritizes local_unix highest!
+	probe, err := BuildComputeConnectivityProbe(ctx, &localEdge, &executor)
+	require.NoError(t, err)
+	require.Len(t, probe.Paths, 1)
+	require.Equal(t, model.ComputePathKindRelay, probe.Paths[0].Kind)
+
+	// Changing the pool immediately excludes its former attachment from the Edge and Relay manifests.
+	executor.ComputeRelayPoolID = otherPool.ID
+	require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, &executor, "compute_relay_pool_id"))
+	probe, err = BuildComputeConnectivityProbe(ctx, &localEdge, &executor)
+	require.NoError(t, err)
+	require.Empty(t, probe.Paths)
+	relayRuntime, err = tunnel.GetRelayRuntimeConfig(ctx, relayModel, true)
+	require.NoError(t, err)
+	require.Empty(t, relayRuntime.Services)
+
+	executor.ComputeRelayPoolID = 0
+	executor.ComputeConnectionMode = model.ComputePathKindDirect
+	require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, &executor, "compute_connection_mode", "compute_relay_pool_id"))
 	localRoutes, err := BuildComputeRoutes(ctx, &localEdge)
 	require.NoError(t, err)
+	require.Len(t, localRoutes[0].Replicas[0].Paths, 1)
+	require.Equal(t, model.ComputePathKindDirect, localRoutes[0].Replicas[0].Paths[0].Kind)
+
+	executor.ComputeConnectionMode = model.ComputePathKindLocalUnix
+	require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, &executor, "compute_connection_mode"))
+	localRoutes, err = BuildComputeRoutes(ctx, &localEdge)
+	require.NoError(t, err)
+	require.Len(t, localRoutes[0].Replicas[0].Paths, 1)
 	require.Equal(t, model.ComputePathKindLocalUnix, localRoutes[0].Replicas[0].Paths[0].Kind)
+	remoteRoutes, err = BuildComputeRoutes(ctx, &remoteEdge)
+	require.NoError(t, err)
+	require.Empty(t, remoteRoutes)
 
-	// 4. Once Remote Edge observes direct recovering, Relay attachment is automatically torn down!
-	later := now.Add(5 * time.Second)
-	require.NoError(t, PersistEdgeComputeObservations(ctx, &remoteEdge, []protocol.ComputePathObservationReport{{
-		ComputeNodeID:  executor.ID,
-		PathKind:       model.ComputePathKindDirect,
-		Source:         "probe",
-		Outcome:        model.ComputeOutcomeConnected,
-		RTTMs:          8.4,
-		HTTPCode:       204,
-		ObservedAtUnix: later.Unix(),
-	}}, later))
-
-	directive, err = EvaluateComputeOnboarding(ctx, &executor, later)
+	directive, err = EvaluateComputeOnboarding(ctx, &executor, now)
 	require.NoError(t, err)
 	require.False(t, directive.RelayRequired)
-	require.Equal(t, "covered_by_direct", directive.RelayReason)
-
-	atts, err := repository.ListComputeRelayAttachmentsForNode(ctx, executor.ID)
+	attachments, err := repository.ListComputeRelayAttachmentsForNode(ctx, executor.ID)
 	require.NoError(t, err)
-	require.Empty(t, atts)
+	require.Empty(t, attachments)
 }

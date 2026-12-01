@@ -11,8 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -34,8 +32,7 @@ var (
 	ErrInvalidRelayRequest = errors.New("invalidComputeRelayRequest")
 )
 
-// EvaluateComputeOnboarding computes whether a Compute node needs Relay fallback
-// (only when at least one online Edge lacks both a usable same-host Unix socket and a usable public Direct HTTPS path).
+// EvaluateComputeOnboarding advertises Relays from the Compute node’s selected pool.
 func EvaluateComputeOnboarding(ctx context.Context, executor *model.OpenFlareNode, now time.Time) (*protocol.ComputeOnboardingDirective, error) {
 	directive, _, _, err := evaluateComputeOnboardingState(ctx, executor, now)
 	return directive, err
@@ -49,25 +46,11 @@ func evaluateComputeOnboardingState(
 	if executor == nil || executor.ID == 0 {
 		return nil, nil, nil, errInvalidNode
 	}
-	nodes, err := repository.ListOpenFlareNodes(ctx)
-	if err != nil {
-		return nil, nil, nil, err
+	relayRequired := executor.ComputeConnectionMode == model.ComputePathKindRelay && executor.ComputeRelayPoolID > 0
+	relayReason := "relay_pool_not_selected"
+	if relayRequired {
+		relayReason = "relay_selected"
 	}
-	obsRows, err := repository.ListComputePathObservationsForNode(ctx, executor.ID)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	obsByKey := make(map[computeObsKey]model.ComputePathObservation, len(obsRows))
-	for _, row := range obsRows {
-		obsByKey[computeObsKey{
-			EdgeNodeID:    row.EdgeNodeID,
-			ComputeNodeID: row.ComputeNodeID,
-			PathKind:      row.PathKind,
-			RelayID:       row.RelayID,
-		}] = row
-	}
-
-	relayRequired, relayReason := evaluateRelayNeed(executor, nodes, obsByKey, now)
 	directive := &protocol.ComputeOnboardingDirective{
 		NodeID:        executor.ID,
 		RelayRequired: relayRequired,
@@ -86,7 +69,7 @@ func evaluateComputeOnboardingState(
 		return directive, nil, nil, nil
 	}
 
-	candidates, relaysByID, err := listEligibleComputeRelays(ctx, now)
+	candidates, relaysByID, err := listEligibleComputeRelays(ctx, executor.ComputeRelayPoolID, now)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -284,101 +267,8 @@ func PersistEdgeComputeObservations(
 	return repository.UpsertComputePathObservations(ctx, rows)
 }
 
-func evaluateRelayNeed(
-	executor *model.OpenFlareNode,
-	nodes []model.OpenFlareNode,
-	obsByKey map[computeObsKey]model.ComputePathObservation,
-	now time.Time,
-) (bool, string) {
-	onlineEdges := 0
-	coveredLocalUnix := 0
-	coveredDirect := 0
-	uncoveredAfterFailure := false
-	executorHost := strings.TrimSpace(executor.HostFingerprint)
-	hasDirect := strings.TrimSpace(executor.EffectiveComputeDirectURL()) != "" &&
-		executor.HasCapability(protocol.ComputeDirectCapability)
-
-	for i := range nodes {
-		candidate := &nodes[i]
-		if !isOnlineEdgeCandidate(candidate, executor.ID, now) {
-			continue
-		}
-		onlineEdges++
-
-		coveredKind, sawFailure := classifyEdgeCoverage(candidate, executor, executorHost, hasDirect, obsByKey, now)
-		switch coveredKind {
-		case model.ComputePathKindLocalUnix:
-			coveredLocalUnix++
-		case model.ComputePathKindDirect:
-			coveredDirect++
-		default:
-			if sawFailure {
-				uncoveredAfterFailure = true
-			}
-		}
-	}
-
-	if onlineEdges == 0 {
-		return false, "no_online_edges"
-	}
-	if coveredLocalUnix+coveredDirect == onlineEdges {
-		if coveredDirect == 0 && coveredLocalUnix > 0 {
-			return false, "covered_by_local_unix"
-		}
-		return false, "covered_by_direct"
-	}
-	if uncoveredAfterFailure {
-		return true, "direct_and_unix_unavailable"
-	}
-	return true, "remote_edge_requires_relay"
-}
-
-func isOnlineEdgeCandidate(candidate *model.OpenFlareNode, executorID uint, now time.Time) bool {
-	if candidate == nil || candidate.ID == executorID || candidate.IsQuarantined() {
-		return false
-	}
-	if candidate.NodeType != "" && candidate.NodeType != "edge_node" {
-		return false
-	}
-	return candidate.LastSeenAt != nil && now.Sub(*candidate.LastSeenAt) <= onlineNodeWindow
-}
-
-func classifyEdgeCoverage(
-	edge, executor *model.OpenFlareNode,
-	executorHost string,
-	hasDirect bool,
-	obsByKey map[computeObsKey]model.ComputePathObservation,
-	now time.Time,
-) (coveredKind string, sawFailure bool) {
-	edgeHost := strings.TrimSpace(edge.HostFingerprint)
-	sameHostUnixCandidate := executorHost != "" && edgeHost == executorHost && strings.TrimSpace(executor.ComputeInvokeSocket) != ""
-	unixBroken := isFreshPathFailure(obsByKey[computeObsKey{
-		EdgeNodeID: edge.ID, ComputeNodeID: executor.ID, PathKind: model.ComputePathKindLocalUnix,
-	}], now)
-	if sameHostUnixCandidate && !unixBroken {
-		return model.ComputePathKindLocalUnix, false
-	}
-
-	directBroken := isFreshPathFailure(obsByKey[computeObsKey{
-		EdgeNodeID: edge.ID, ComputeNodeID: executor.ID, PathKind: model.ComputePathKindDirect,
-	}], now)
-	if hasDirect && !directBroken {
-		return model.ComputePathKindDirect, false
-	}
-	return "", unixBroken || directBroken
-}
-
-func isFreshPathFailure(obs model.ComputePathObservation, now time.Time) bool {
-	if obs.ID == 0 && obs.ObservedAt.IsZero() {
-		return false
-	}
-	return now.Sub(obs.ObservedAt) <= model.ComputeObservationFreshWindow &&
-		obs.DiagnosticCode != model.ComputeDiagnosticOK &&
-		obs.DiagnosticCode != model.ComputeDiagnosticExecutorNotReady
-}
-
-func listEligibleComputeRelays(ctx context.Context, now time.Time) ([]protocol.TunnelRelayCandidate, map[uint]model.TunnelRelay, error) {
-	relays, err := repository.ListTunnelRelays(ctx)
+func listEligibleComputeRelays(ctx context.Context, poolID uint, now time.Time) ([]protocol.TunnelRelayCandidate, map[uint]model.TunnelRelay, error) {
+	relays, err := repository.ListAvailableRelaysByPool(ctx, poolID, now.Add(-onlineNodeWindow))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -386,23 +276,12 @@ func listEligibleComputeRelays(ctx context.Context, now time.Time) ([]protocol.T
 	byID := make(map[uint]model.TunnelRelay, len(relays))
 	for i := range relays {
 		r := relays[i]
-		if !isComputeRelayEligible(&r, now) {
+		if !r.HasCapability(protocol.ComputeIngressCapability) {
 			continue
 		}
-		endpoint, err := protocol.ParseComputeEndpoint(r.ComputeGatewayURL)
-		if err != nil {
+		gateway := protocol.RelayGatewayEndpoint(r.GatewayAddr, r.PublicAddr, r.GatewayPort, r.GatewayTLS)
+		if gateway == nil {
 			continue
-		}
-		port := 443
-		if endpoint.Scheme == "http" {
-			port = 80
-		}
-		if rawPort := endpoint.Port(); rawPort != "" {
-			parsed, err := strconv.Atoi(rawPort)
-			if err != nil || parsed <= 0 {
-				continue
-			}
-			port = parsed
 		}
 		var supported []string
 		_ = json.Unmarshal([]byte(r.SupportedTransportsJSON), &supported)
@@ -420,9 +299,9 @@ func listEligibleComputeRelays(ctx context.Context, now time.Time) ([]protocol.T
 			PublicAddr:          r.PublicAddr,
 			TransportPort:       r.TransportPort,
 			WSPort:              r.WSPort,
-			GatewayAddr:         endpoint.Hostname(),
-			GatewayPort:         port,
-			GatewayTLS:          endpoint.Scheme == "https",
+			GatewayAddr:         gateway.Hostname(),
+			GatewayPort:         r.GatewayPort,
+			GatewayTLS:          r.GatewayTLS,
 			HealthPath:          protocol.RelayHealthPath,
 			SupportedTransports: []string{model.TunnelTransportNoise},
 			NoisePublicKey:      r.NoisePublicKey,
@@ -434,23 +313,7 @@ func listEligibleComputeRelays(ctx context.Context, now time.Time) ([]protocol.T
 			Draining:            r.Draining,
 		})
 	}
-	sort.Slice(candidates, func(i, j int) bool {
-		if candidates[i].Weight != candidates[j].Weight {
-			return candidates[i].Weight > candidates[j].Weight
-		}
-		return candidates[i].ID < candidates[j].ID
-	})
 	return candidates, byID, nil
-}
-
-func isComputeRelayEligible(relay *model.TunnelRelay, now time.Time) bool {
-	if relay == nil || relay.Draining || relay.IsQuarantined() || strings.TrimSpace(relay.ComputeGatewayURL) == "" {
-		return false
-	}
-	if !relay.HasCapability(protocol.ComputeIngressCapability) {
-		return false
-	}
-	return relay.LastSeenAt != nil && now.Sub(*relay.LastSeenAt) <= onlineNodeWindow
 }
 
 func grantFromAttachment(att model.ComputeRelayAttachment, relay model.TunnelRelay) protocol.ComputeRelayAttachmentGrant {
@@ -464,7 +327,6 @@ func grantFromAttachment(att model.ComputeRelayAttachment, relay model.TunnelRel
 		NoisePublicKey: relay.NoisePublicKey,
 		PublicAddr:     relay.PublicAddr,
 		TransportPort:  relay.TransportPort,
-		GatewayURL:     relay.ComputeGatewayURL,
 		ExpiresAtUnix:  att.LeaseExpiresAt.Unix(),
 	}
 }

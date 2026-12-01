@@ -128,11 +128,10 @@ type ComputeRelayAttachmentGrant struct {
 	NoisePublicKey string `json:"noise_public_key,omitempty"`
 	PublicAddr     string `json:"public_addr"`
 	TransportPort  int    `json:"transport_port"`
-	GatewayURL     string `json:"gateway_url,omitempty"`
 	ExpiresAtUnix  int64  `json:"expires_at_unix"`
 }
 
-// ComputeOnboardingDirective instructs openflare-compute whether Relay fallback is currently needed.
+// ComputeOnboardingDirective instructs openflare-compute to attach to its selected Relay pool.
 type ComputeOnboardingDirective struct {
 	NodeID          uint                          `json:"node_id"`
 	RelayRequired   bool                          `json:"relay_required"`

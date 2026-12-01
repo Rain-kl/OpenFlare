@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pencil } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
@@ -10,6 +10,8 @@ import { KeyValueGrid, SectionCard } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import {
   NodeService,
+  TunnelService,
+  tunnelQueryKey,
   type NodeItem,
   type NodeMutationPayload,
 } from '@/lib/services/openflare';
@@ -24,6 +26,18 @@ export function ComputeInstanceSettingsTab({ node }: { node: NodeItem }) {
   const compute = useTranslations('compute');
   const queryClient = useQueryClient();
   const [editorOpen, setEditorOpen] = useState(false);
+  const mode = node.compute_connection_mode ?? 'auto';
+  const endpoint =
+    node.compute_direct_url || node.compute_advertised_direct_url;
+  const showsDirect = mode === 'direct' || mode === 'auto';
+  const pools = useQuery({
+    queryKey: [...tunnelQueryKey, 'pools'],
+    queryFn: () => TunnelService.listPools(),
+    enabled: mode === 'relay',
+  });
+  const relayPool = pools.data?.find(
+    (pool) => pool.id === node.compute_relay_pool_id,
+  );
   const update = useMutation({
     mutationFn: (payload: NodeMutationPayload) =>
       NodeService.updateNode(node.id, payload),
@@ -65,22 +79,41 @@ export function ComputeInstanceSettingsTab({ node }: { node: NodeItem }) {
               value: node.network_group || '—',
             },
             {
-              label: compute('directEndpoint'),
-              value:
-                node.compute_direct_url ||
-                node.compute_advertised_direct_url ||
-                t('notConfigured'),
+              label: compute('connectionMode'),
+              value: compute(`connectionModes.${mode}`),
             },
-            {
-              label: compute('invokeSocket'),
-              value: node.compute_invoke_socket ? (
-                <span className='font-mono text-xs wrap-anywhere'>
-                  {node.compute_invoke_socket}
-                </span>
-              ) : (
-                '—'
-              ),
-            },
+            ...(mode === 'relay'
+              ? [
+                  {
+                    label: compute('relayPool'),
+                    value:
+                      relayPool?.name ??
+                      (pools.isPending ? compute('relayPoolsLoading') : '—'),
+                  },
+                ]
+              : []),
+            ...(showsDirect
+              ? [
+                  {
+                    label: compute('directEndpoint'),
+                    value: endpoint || t('notConfigured'),
+                  },
+                ]
+              : []),
+            ...(mode === 'local_unix' || mode === 'auto'
+              ? [
+                  {
+                    label: compute('invokeSocket'),
+                    value: node.compute_invoke_socket ? (
+                      <span className='font-mono text-xs wrap-anywhere'>
+                        {node.compute_invoke_socket}
+                      </span>
+                    ) : (
+                      '—'
+                    ),
+                  },
+                ]
+              : []),
             {
               label: compute('hostFingerprint'),
               value: node.host_fingerprint ? (
@@ -93,14 +126,12 @@ export function ComputeInstanceSettingsTab({ node }: { node: NodeItem }) {
             },
           ]}
         />
-        {(node.compute_direct_url || node.compute_advertised_direct_url)
-          ?.trim()
-          .toLowerCase()
-          .startsWith('http://') && (
-          <p className='mt-3 text-xs text-warning'>
-            {compute('directEndpointHttpWarning')}
-          </p>
-        )}
+        {showsDirect &&
+          endpoint?.trim().toLowerCase().startsWith('http://') && (
+            <p className='mt-3 text-xs text-warning'>
+              {compute('directEndpointHttpWarning')}
+            </p>
+          )}
       </SectionCard>
       {node.status === 'quarantined' ? (
         <p className='text-sm text-muted-foreground'>

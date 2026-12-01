@@ -241,6 +241,29 @@ func setOFCPeerListenPort(node *model.OpenFlareNode, port *uint16) error {
 	return nil
 }
 
+type routingSettings struct {
+	computeMode model.ComputeConnectionMode
+	relayPoolID uint
+	directURL   string
+	peerPort    uint16
+	peerIP      string
+	peerGroup   string
+}
+
+func nodeRoutingSettings(node *model.OpenFlareNode) routingSettings {
+	settings := routingSettings{
+		computeMode: node.ComputeConnectionMode,
+		relayPoolID: node.ComputeRelayPoolID,
+		directURL:   node.ComputeDirectURL,
+	}
+	if node.NodeType == nodeTypeEdgeNode {
+		settings.peerPort = node.OFCPeerListenPort
+		settings.peerIP = strings.TrimSpace(node.IP)
+		settings.peerGroup = node.NetworkGroup
+	}
+	return settings
+}
+
 func buildNodeView(node *model.OpenFlareNode) *View {
 	if node == nil {
 		return nil
@@ -283,6 +306,8 @@ func buildNodeView(node *model.OpenFlareNode) *View {
 		EdgeUpdateSupported:        node.HasCapability(model.EdgeUpdateCapability),
 		UpdateRequested:            node.UpdateRequested,
 		NodeType:                   node.NodeType,
+		ComputeConnectionMode:      string(node.ComputeConnectionMode),
+		ComputeRelayPoolID:         node.ComputeRelayPoolID,
 		ComputeDirectURL:           node.ComputeDirectURL,
 		ComputeAdvertisedDirectURL: node.ComputeAdvertisedDirectURL,
 		ComputeInvokeSocket:        node.ComputeInvokeSocket,

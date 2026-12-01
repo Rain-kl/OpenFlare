@@ -77,7 +77,6 @@ type TunnelRelay struct {
 	GatewayAddr             string     `json:"gateway_addr" gorm:"size:255;not null;default:''"`
 	GatewayPort             int        `json:"gateway_port" gorm:"not null;default:8443"`
 	GatewayTLS              bool       `json:"gateway_tls" gorm:"not null;default:false"`
-	ComputeGatewayURL       string     `json:"compute_gateway_url" gorm:"size:512;not null;default:''"`
 	GatewaySecret           string     `json:"-" gorm:"size:128;not null;default:''"`
 	SupportedTransportsJSON string     `json:"supported_transports_json" gorm:"type:text;not null;default:'[\"noise\",\"tcp\"]'"`
 	NoisePrivateKey         string     `json:"-" gorm:"size:128;not null;default:''"`
