@@ -1,7 +1,7 @@
 use super::{ProxyService, RequestLogContext};
 use crate::control::compute_probe::{classify_http_reply, PathObservationReport};
-use crate::control::compute_routing::{RemotePath, RemoteRoute, PATH_KIND_OFC};
-use crate::ofc::peer::{compute::Hop, Regional};
+use crate::control::compute_routing::{RemotePath, RemoteRoute, PATH_KIND_EDGE_MESH};
+use crate::{compute::Hop, mesh::Mesh};
 use http::{Method, StatusCode};
 use lru::LruCache;
 use pingora::{proxy::Session, Error};
@@ -28,7 +28,7 @@ type PathKey = (u64, u64, u8, u64, Arc<str>, Arc<str>);
 pub(super) enum ComputeTargetAddr {
     Socket(SocketAddr),
     Unix(PathBuf),
-    Ofc(Arc<Hop>),
+    Mesh(Arc<Hop>),
 }
 
 impl fmt::Display for ComputeTargetAddr {
@@ -36,7 +36,7 @@ impl fmt::Display for ComputeTargetAddr {
         match self {
             Self::Socket(addr) => write!(f, "{addr}"),
             Self::Unix(path) => write!(f, "unix:{}", path.display()),
-            Self::Ofc(hop) => write!(f, "{hop}"),
+            Self::Mesh(hop) => write!(f, "{hop}"),
         }
     }
 }
@@ -111,7 +111,7 @@ impl PathQuality {
         &self,
         route: Arc<RemoteRoute>,
         explore: bool,
-        regional: Option<&Regional>,
+        mesh: Option<&Mesh>,
     ) -> RemoteRequest {
         let now = Instant::now();
         struct ReadyCandidate {
@@ -119,12 +119,12 @@ impl PathQuality {
             priority: u8,
             call: Option<Duration>,
             probe: Option<Duration>,
-            ofc_cost: Option<Duration>,
+            mesh_cost: Option<Duration>,
         }
         let mut ready: Vec<ReadyCandidate> = Vec::with_capacity(route.paths.len());
         let mut cooling = Vec::new();
         let mut busy = Vec::new();
-        let mut ofc_addresses = HashMap::new();
+        let mut mesh_addresses = HashMap::new();
         let mut samples = self.0.try_lock().ok();
         for (index, path) in route
             .paths
@@ -133,18 +133,18 @@ impl PathQuality {
             .filter(|(_, path)| path.valid())
         {
             let priority = path.effective_priority();
-            let mut ofc_cost = None;
-            if path.path_kind() == PATH_KIND_OFC {
-                let Some(regional) = regional else { continue };
-                let hops = regional.compute_hops(&path.ofc_peers);
+            let mut mesh_cost = None;
+            if path.path_kind() == PATH_KIND_EDGE_MESH {
+                let Some(mesh) = mesh else { continue };
+                let hops = crate::compute::paths(mesh, &path.mesh_peers);
                 let Some(shortest) = hops.first() else {
                     continue;
                 };
-                ofc_cost = Some(shortest.cost);
-                ofc_addresses.insert(
+                mesh_cost = Some(shortest.cost);
+                mesh_addresses.insert(
                     index,
                     hops.into_iter()
-                        .map(|hop| ComputeTargetAddr::Ofc(Arc::new(hop)))
+                        .map(|hop| ComputeTargetAddr::Mesh(Arc::new(hop)))
                         .collect(),
                 );
             }
@@ -161,11 +161,11 @@ impl PathQuality {
                         .probe_failed_at
                         .is_some_and(|at| now.duration_since(at) < SAMPLE_TTL)
             }) {
-                cooling.push((priority, ofc_cost, index));
+                cooling.push((priority, mesh_cost, index));
                 continue;
             }
             if path.busy() {
-                busy.push((priority, ofc_cost, index));
+                busy.push((priority, mesh_cost, index));
                 continue;
             }
             let measured = |latency: Option<&Latency>| {
@@ -178,12 +178,12 @@ impl PathQuality {
                 priority,
                 call: health.and_then(|health| measured(health.latency.as_ref())),
                 probe: health.and_then(|health| measured(health.probe.as_ref())),
-                ofc_cost,
+                mesh_cost,
             });
         }
         drop(samples);
 
-        ready.sort_by_key(|candidate| (candidate.priority, candidate.ofc_cost, candidate.index));
+        ready.sort_by_key(|candidate| (candidate.priority, candidate.mesh_cost, candidate.index));
         busy.sort_unstable();
         cooling.sort_unstable();
 
@@ -192,7 +192,7 @@ impl PathQuality {
                 .iter()
                 .take_while(|item| item.priority == best_priority)
                 .count();
-            if tier_len > 1 && ready[0].ofc_cost.is_none() {
+            if tier_len > 1 && ready[0].mesh_cost.is_none() {
                 let tier = &ready[..tier_len];
                 let preferred = if tier.iter().filter(|item| item.call.is_some()).count() >= 2
                     && tier.first().is_some_and(|item| item.call.is_some())
@@ -221,7 +221,7 @@ impl PathQuality {
             has_available_path,
             addresses: VecDeque::new(),
             deferred_addresses: VecDeque::new(),
-            ofc_addresses,
+            mesh_addresses,
             active_path: None,
             attempt: None,
             deadline: now + CONNECT_BUDGET,
@@ -296,7 +296,10 @@ impl PathQuality {
                 let succeeded = health.last_success.as_ref().is_some_and(|(known, at)| {
                     known == address && now.duration_since(*at) < SAMPLE_TTL
                 });
-                (failed, relay.path_kind() != PATH_KIND_OFC && !succeeded)
+                (
+                    failed,
+                    relay.path_kind() != PATH_KIND_EDGE_MESH && !succeeded,
+                )
             });
         }
     }
@@ -482,7 +485,7 @@ pub(super) struct RemoteRequest {
     pub(super) has_available_path: bool,
     pub(super) addresses: VecDeque<ComputeTargetAddr>,
     pub(super) deferred_addresses: VecDeque<(usize, VecDeque<ComputeTargetAddr>)>,
-    pub(super) ofc_addresses: HashMap<usize, VecDeque<ComputeTargetAddr>>,
+    pub(super) mesh_addresses: HashMap<usize, VecDeque<ComputeTargetAddr>>,
     pub(super) active_path: Option<usize>,
     pub(super) attempt: Option<Attempt>,
     deadline: Instant,
@@ -685,5 +688,5 @@ impl ProxyService {
 
 fn report_transport(path: &RemotePath) -> bool {
     // OFC links and the final Unix hop already have their own topology observations.
-    path.node_id != 0 && path.path_kind() != PATH_KIND_OFC
+    path.node_id != 0 && path.path_kind() != PATH_KIND_EDGE_MESH
 }

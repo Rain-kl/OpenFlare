@@ -1,4 +1,4 @@
-use crate::{ofc::peer::http_cache, pages::ofpd::Reader};
+use crate::ofc::peer::http_cache;
 use anyhow::{ensure, Context, Result};
 use bytes::Bytes;
 use http::header;
@@ -18,7 +18,6 @@ pub(super) struct Directory {
 
 #[derive(Clone)]
 pub(super) struct SharedLookup {
-    pub(super) pages: Reader,
     pub(super) route: u64,
     pub(super) scope: [u8; 32],
     pub(super) primary: [u8; 16],
@@ -54,20 +53,13 @@ pub(super) fn scope(directory: &Directory, route: u64, snapshot: &str) -> Option
     })
 }
 
-pub(super) fn set_key(
-    key: &mut CacheKey,
-    scope: [u8; 32],
-    route: u64,
-    max_object: usize,
-    pages: &Reader,
-) {
+pub(super) fn set_key(key: &mut CacheKey, scope: [u8; 32], route: u64, max_object: usize) {
     let mut hash = Sha256::new();
     hash.update(scope);
     hash.update(key.primary_bin());
     let primary: [u8; 16] = hash.finalize()[..16].try_into().expect("fixed hash prefix");
     key.set_primary_bin_override(primary);
     key.extensions.insert(SharedLookup {
-        pages: pages.clone(),
         route,
         scope,
         primary,

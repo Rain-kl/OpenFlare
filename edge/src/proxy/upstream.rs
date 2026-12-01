@@ -1,5 +1,5 @@
 use super::{compute_paths, ProxyService, RequestLogContext};
-use crate::control::compute_routing::{PATH_KIND_LOCAL_UNIX, PATH_KIND_OFC, PATH_KIND_RELAY};
+use crate::control::compute_routing::{PATH_KIND_EDGE_MESH, PATH_KIND_LOCAL_UNIX, PATH_KIND_RELAY};
 use crate::runtime::performance::AppliedPolicy;
 use anyhow::Result as AnyhowResult;
 use http::Uri;
@@ -139,7 +139,7 @@ impl ProxyService {
                 ctx.remote_compute = Some(self.compute_paths.start(
                     route.clone(),
                     explore,
-                    self.pages_ofpd.regional(),
+                    self.mesh.get().map(Arc::as_ref),
                 ));
             }
             let has_signed_local_unix = release.remote.as_ref().is_some_and(|r| {
@@ -217,11 +217,12 @@ impl ProxyService {
                     }
                     (peer, COMPUTE_CONNECT_TIMEOUT)
                 }
-                compute_paths::ComputeTargetAddr::Ofc(hop) => {
-                    let Some(regional) = self.pages_ofpd.regional() else {
+                compute_paths::ComputeTargetAddr::Mesh(hop) => {
+                    let Some(mesh) = self.mesh.get() else {
                         continue;
                     };
-                    let connector = match regional.compute_connector(
+                    let connector = match crate::compute::connector(
+                        mesh,
                         hop,
                         &remote.route,
                         relay,
@@ -229,7 +230,7 @@ impl ProxyService {
                     ) {
                         Ok(connector) => connector,
                         Err(error) => {
-                            tracing::debug!(%error, %hop, "OFC Compute path changed before connection");
+                            tracing::debug!(%error, %hop, "Edge Compute path changed before connection");
                             continue;
                         }
                     };
@@ -280,8 +281,8 @@ impl ProxyService {
             remote.active_path = Some(index);
             return;
         }
-        if relay.path_kind() == PATH_KIND_OFC {
-            if let Some(addresses) = remote.ofc_addresses.remove(&index) {
+        if relay.path_kind() == PATH_KIND_EDGE_MESH {
+            if let Some(addresses) = remote.mesh_addresses.remove(&index) {
                 remote.addresses = addresses;
                 self.compute_paths
                     .order_addresses(&remote.route, relay, &mut remote.addresses);
@@ -571,8 +572,8 @@ impl ProxyService {
                     upstream_request
                         .insert_header("x-openflare-relay-auth", relay.relay_secret.as_str())?;
                 }
-                if relay.path_kind() == PATH_KIND_OFC {
-                    // Each OFC stream carries a single authorized invocation.
+                if relay.path_kind() == PATH_KIND_EDGE_MESH {
+                    // Each Compute stream carries a single authorized invocation.
                     upstream_request.insert_header(http::header::CONNECTION, "close")?;
                 }
                 upstream_request.insert_header(COMPUTE_GRANT_HEADER, relay.grant.as_str())?;

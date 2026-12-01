@@ -15,6 +15,7 @@ from pathlib import Path
 import shutil
 import signal
 import socket
+import socketserver
 import ssl
 import struct
 import re
@@ -196,7 +197,8 @@ class Controller(http.server.BaseHTTPRequestHandler):
             assert_valid_reported_ip(payload.get("ip"))
             self.server.heartbeats.append(payload)
             self.data({"config": {"version": 1, "resources": self.manifest(payload.get("latest_config_version"))},
-                       "agent_settings": {"heartbeat_interval": self.server.heartbeat_interval}})
+                       "agent_settings": {"heartbeat_interval": self.server.heartbeat_interval},
+                       **getattr(self.server, "compute_routes", {})})
         elif self.path.endswith("/tls/keys"):
             keys = {}
             for item in payload.get("certificates", []):
@@ -711,7 +713,7 @@ def start_controller(version):
 
 def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, large_archive=False,
              two_hop=False, three_hop=False, origin_join=False, owner_fill=False, probe=False, handover=False,
-             backbone=False, http_sharing=False):
+             backbone=False, http_sharing=False, compute_mesh=False):
     version = binary_version(binary)
     routed = two_hop or three_hop or backbone
     block_count = 129 if benchmark or large_archive else 16 if routed or owner_fill or handover else 9 if origin_join else 6
@@ -765,6 +767,13 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
         active = release(1, f"http://127.0.0.1:{origin_port}", "https://127.0.0.1:1", cert, key_pem)
         pages_route = next(item for item in json.loads(active["payload_json"])["snapshot"]["routes"]
                            if item.get("upstream_type") == "pages")
+        if compute_mesh:
+            snapshot = json.loads(active["payload_json"])
+            snapshot["snapshot"]["routes"] = [route("", 20, "compute.edge.test", upstreams=[],
+                                                    upstream_type="compute", compute_project_id=1)]
+            snapshot["snapshot"]["waf"]["bindings"] = []
+            active["payload_json"] = json.dumps(snapshot)
+            active["payload_checksum"] = hashlib.sha256(active["payload_json"].encode()).hexdigest()
         credentials = f"{pages_route['basic_auth_username']}:{pages_route['basic_auth_password']}"
         basic = "Basic " + base64.b64encode(credentials.encode()).decode()
         logs = []
@@ -825,7 +834,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                      "--token-file", str(token), "--state-dir", str(directory),
                      "--http-listen", f"127.0.0.1:{http_port}", "--tls-listen", f"127.0.0.1:{tls_port}"],
                     env={**os.environ, "NO_COLOR": "1",
-                         "RUST_LOG": "info,openflare_edge::ofc=debug,openflare_edge::pages::ofpd=debug,openflare_edge::proxy::cache=debug"},
+                         "RUST_LOG": "info,openflare_edge::mesh=debug,openflare_edge::ofc=debug,openflare_edge::pages::ofpd=debug,openflare_edge::proxy::cache=debug"},
                     stdout=log, stderr=subprocess.STDOUT,
                 )
             cleanup.callback(stop, edge)
@@ -863,7 +872,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                     and link.get("backbone", False) == backbone}
 
         def wait_for_graph(edge_count, participants=None):
-            wait_for(lambda: all(any("OFC link graph applied" in line and f"edges={edge_count}" in line
+            wait_for(lambda: all(any("Edge mesh link graph applied" in line and f"edges={edge_count}" in line
                                      for line in log.read_text().splitlines())
                                  for log in (logs if participants is None else participants)))
 
@@ -880,6 +889,74 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
         try:
             a, a_port, a_edge = start_node("fixture-a", prewarm=archive_only or diffusion)
             b, b_port, b_edge = start_node("fixture-b", prewarm=diffusion)
+            if compute_mesh:
+                calls = []
+
+                class Executor(Controller):
+                    def do_POST(self):
+                        body = self.rfile.read(int(self.headers["Content-Length"]))
+                        calls.append((self.path, self.headers["X-OpenFlare-Compute-Grant"], body))
+                        self.answer(body)
+
+                socket_path = root / "compute.sock"
+                executor = socketserver.ThreadingUnixStreamServer(str(socket_path), Executor)
+                threading.Thread(target=executor.serve_forever, daemon=True).start()
+                cleanup.callback(executor.server_close)
+                cleanup.callback(executor.shutdown)
+                sign_key, intent = root / "sign.pem", root / "grant.txt"
+                subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(sign_key)], check=True)
+                public_key = subprocess.check_output(
+                    ["openssl", "pkey", "-in", str(sign_key), "-pubout", "-outform", "DER"])[-32:]
+                expires = int(time.time()) + 25
+
+                def wire_bytes(data):
+                    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+                def grant(caller):
+                    value = f"of-compute-direct-v1:3:2:{caller}:{expires}"
+                    intent.write_text(value)
+                    signature = subprocess.check_output(
+                        ["openssl", "pkeyutl", "-sign", "-inkey", str(sign_key), "-rawin", "-in", str(intent)])
+                    return f"{value}.{wire_bytes(signature)}"
+
+                def routes(*paths):
+                    release = dict(project_id=1, deployment_id=2, release_sequence=1)
+                    return dict(compute_releases=[release], compute_routes=[
+                        dict(release, replicas=[dict(node_id=3, paths=paths)])] if paths else [])
+
+                def call(port):
+                    client = http.client.HTTPSConnection("127.0.0.1", port, timeout=4,
+                                                        context=ssl._create_unverified_context())
+                    with socket.create_connection(("127.0.0.1", port), 4) as raw:
+                        client.sock = client._context.wrap_socket(raw, server_hostname="compute.edge.test")
+                        client.request("POST", "/echo?q=1", b"hello", headers={"Host": "compute.edge.test"})
+                        response = client.getresponse()
+                        return response.status, response.read()
+
+                a.compute_routes = routes()
+                b.compute_routes = routes(dict(kind="local_unix", socket_path=str(socket_path),
+                                               ofc_key=wire_bytes(public_key), ofc_ready_until=expires,
+                                               expires_at=expires, grant=grant(2)))
+                assert wait_for(lambda: call(b_port) == (200, b"hello"))
+                assert wait_for(lambda: call(a_port)[0] == 503)
+                a_peer, b_peer = advertise(a), advertise(b)
+                a.ofc_neighbors, b.ofc_neighbors = [b_peer], [a_peer]
+                graph = [graph_edge(a, b, a_peer, b_peer, three_hop=True, compute=True)]
+                for node in (a, b):
+                    node.ofc_graph_revision, node.ofc_graph = "three-hop.v1", graph
+                call_grant = grant(1)
+                a.compute_routes = routes(dict(kind="ofc", ofc_peers=[b.node_id],
+                                               expires_at=expires, grant=call_grant))
+                wait_for_graph(1)
+                before = len(calls)
+                assert call(a_port) == (200, b"hello")
+                assert calls[before:] == [("/echo?q=1", call_grant, b"hello")]
+                a.ofc_graph = []
+                wait_for_graph(0, logs[:1])
+                assert call(a_port)[0] == 503 and len(calls) == before + 1
+                assert call(b_port) == (200, b"hello")
+                print("Edge mesh Compute uses the Unix executor and honors link revocation")
+                return
             if http_sharing:
                 a.ofc_neighbors, b.ofc_neighbors = [advertise(b)], [advertise(a)]
                 wait_for(lambda: reported_link(a, b) & reported_link(b, a), seconds=20)
@@ -976,13 +1053,13 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 assert not spans(b) and not spans(c)
 
                 # Revoke the cross-group neighbor, or disable the last link in the local graph.
-                applied = [log.read_text().count("OFC link graph applied") for log in logs]
+                applied = [log.read_text().count("Edge mesh link graph applied") for log in logs]
                 if backbone:
                     b.ofc_backbone = c.ofc_backbone = None
                 for node in (a, b, c, d):
                     node.ofc_graph = ({"edges": [graph[0], graph[2]], "sources": []} if backbone
                                       else graph[:2] + [dict(graph[2], three_hop=False)])
-                wait_for(lambda: all(log.read_text().count("OFC link graph applied") > count
+                wait_for(lambda: all(log.read_text().count("Edge mesh link graph applied") > count
                                      for log, count in zip(logs, applied)))
                 assert request(a_port, untouched, untouched) == (206, body[untouched:untouched + 1])
                 assert spans(a)[-1] == (OFPD_HEADER + 14 * OFPD_BLOCK, OFPD_HEADER + untouched), spans(a)
@@ -1043,10 +1120,10 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 assert request(a_port, first, last) == (206, body[first:last + 1])
                 assert spans(a) == [(OFPD_HEADER + first, OFPD_HEADER + last)], spans(a)
 
-                applied = [log.read_text().count("OFC link graph applied") for log in graph_logs]
+                applied = [log.read_text().count("Edge mesh link graph applied") for log in graph_logs]
                 for node in (a, e, f):
                     node.ofc_graph = graph
-                wait_for(lambda: all(log.read_text().count("OFC link graph applied") > count
+                wait_for(lambda: all(log.read_text().count("Edge mesh link graph applied") > count
                                      for log, count in zip(graph_logs, applied)))
                 # Only E holds blocks 10 and 11, so a working route via F avoids fetching them.
                 a.ofpd_reads.clear()
@@ -1333,7 +1410,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                     burst(workers, 31 * 4 * OFPD_BLOCK)
                     measure(workers, "direct origin", 0, 12)
                     a.ofc_neighbors, b.ofc_neighbors = [advertise(b)], [advertise(a)]
-                    wait_for(lambda: all("OFC peer connected" in log.read_text() for log in logs))
+                    wait_for(lambda: all("Edge mesh peer connected" in log.read_text() for log in logs))
                     [connection_id] = wait_for(lambda: reported_link(a, b) & reported_link(b, a))
                     a.ofc_graph = b.ofc_graph = [dict(a=a.node_id, b=b.node_id,
                                                      connection_id=connection_id, rtt_micros=1000)]
@@ -1348,7 +1425,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 return
             if diffusion:
                 a.ofc_neighbors, b.ofc_neighbors = [advertise(b)], [advertise(a)]
-                wait_for(lambda: all("OFC peer connected" in log.read_text() for log in logs))
+                wait_for(lambda: all("Edge mesh peer connected" in log.read_text() for log in logs))
                 wait_for(lambda: (root / "fixture-b" / "pages" / "ofpd-releases.json").is_file())
                 assert wait_for(lambda: request(a_port, 0, 0) == (206, body[:1]))
                 if large_archive:
@@ -2049,6 +2126,8 @@ if __name__ == "__main__":
         regional(binary, backbone=True)
     elif "--http-sharing" in sys.argv[2:]:
         regional(binary, http_sharing=True)
+    elif "--compute-mesh" in sys.argv[2:]:
+        regional(binary, compute_mesh=True)
     elif "--origin-join" in sys.argv[2:]:
         regional(binary, origin_join=True)
     elif "--owner-fill" in sys.argv[2:]:

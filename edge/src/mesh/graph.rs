@@ -20,7 +20,7 @@ const MAX_GRAPH_AGE_SECONDS: u64 = 30;
 pub(crate) struct Edge {
     a: String,
     b: String,
-    pub(super) connection_id: String,
+    pub(crate) connection_id: String,
     rtt_micros: u64,
     #[serde(default)]
     valid_until_unix: u64,
@@ -35,55 +35,45 @@ pub(crate) struct Edge {
     #[serde(default)]
     three_hop: bool,
     #[serde(default)]
-    pub(super) backbone: bool,
+    pub(crate) backbone: bool,
     #[serde(default)]
     backbone_route: bool,
     #[serde(default)]
-    pub(super) compute: bool,
+    pub(crate) compute: bool,
 }
 
 #[derive(Default)]
 pub(crate) struct Graph {
     edges: Vec<Edge>,
-    pub(super) two_hop: bool,
+    pub(crate) two_hop: bool,
     three_hop: bool,
-    pub(super) extended: Vec<super::route::Path>,
-    sources: Vec<String>,
+    pub(crate) extended: Vec<super::route::Path>,
 }
 
 #[derive(Deserialize)]
 pub(crate) struct BackboneGraph {
-    edges: Vec<Edge>,
-    sources: Vec<String>,
+    pub(crate) edges: Vec<Edge>,
+    pub(crate) sources: Vec<String>,
+}
+
+impl BackboneGraph {
+    pub(crate) fn validate_sources(&self) -> Result<()> {
+        ensure!(
+            self.sources.len() <= MAX_BACKBONE_SOURCES
+                && self.sources.iter().all(|id| (1..=64).contains(&id.len()))
+                && self.sources.windows(2).all(|pair| pair[0] < pair[1]),
+            "invalid OFC backbone sources"
+        );
+        Ok(())
+    }
 }
 
 impl Graph {
-    pub(crate) fn backbone(resource: BackboneGraph, origin: &str) -> Result<Self> {
-        ensure!(
-            resource.sources.len() <= MAX_BACKBONE_SOURCES
-                && resource
-                    .sources
-                    .iter()
-                    .all(|id| (1..=64).contains(&id.len()))
-                && resource.sources.windows(2).all(|pair| pair[0] < pair[1]),
-            "invalid OFC backbone sources"
-        );
-        let mut graph = Self::new(resource.edges, "backbone.v1", origin)?;
-        graph.sources = resource.sources;
-        Ok(graph)
-    }
-
-    pub(super) fn knows_source(&self, node: &str) -> bool {
-        self.sources
-            .binary_search_by(|id| id.as_str().cmp(node))
-            .is_ok()
-    }
-
-    pub(super) fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.edges.len()
     }
 
-    pub(super) fn same_topology(&self, other: &Self) -> bool {
+    pub(crate) fn same_topology(&self, other: &Self) -> bool {
         self.two_hop == other.two_hop
             && self.three_hop == other.three_hop
             && self.edges.len() == other.edges.len()
@@ -111,7 +101,10 @@ impl Graph {
         } else {
             MAX_TWO_HOP_EDGES
         };
-        ensure!(edges.len() <= limit, "OFC graph exceeds its edge limit");
+        ensure!(
+            edges.len() <= limit,
+            "Edge mesh graph exceeds its edge limit"
+        );
         let mut seen = HashSet::with_capacity(edges.len());
         let mut degree = HashMap::new();
         let mut backbone_nodes = HashSet::new();
@@ -127,9 +120,12 @@ impl Graph {
                             && is_hex(&edge.a_certificate_sha256, 64)
                             && is_hex(&edge.b_certificate_sha256, 64)))
                     && (1..=MAX_RTT_MICROS).contains(&edge.rtt_micros),
-                "invalid OFC graph edge"
+                "invalid Edge mesh graph edge"
             );
-            ensure!(seen.insert((&edge.a, &edge.b)), "duplicate OFC graph edge");
+            ensure!(
+                seen.insert((&edge.a, &edge.b)),
+                "duplicate Edge mesh graph edge"
+            );
             if edge.backbone {
                 ensure!(
                     backbone
@@ -137,7 +133,7 @@ impl Graph {
                         && edge.three_hop
                         && backbone_nodes.insert(&edge.a)
                         && backbone_nodes.insert(&edge.b),
-                    "invalid OFC backbone edge"
+                    "invalid Edge mesh backbone edge"
                 );
             } else if three_hop {
                 for node in [&edge.a, &edge.b] {
@@ -145,7 +141,7 @@ impl Graph {
                     *count += 1;
                     ensure!(
                         *count <= super::MAX_NEIGHBORS,
-                        "OFC graph exceeds its node degree limit"
+                        "Edge mesh graph exceeds its node degree limit"
                     );
                 }
             }
@@ -155,7 +151,6 @@ impl Graph {
             two_hop,
             three_hop,
             extended: Vec::new(),
-            sources: Vec::new(),
         };
         if three_hop {
             graph.extended = graph.three_hop_paths(origin);
@@ -163,27 +158,27 @@ impl Graph {
         Ok(graph)
     }
 
-    pub(super) fn authorized_path(&self, path: &super::route::Path) -> Result<Vec<&Edge>> {
+    pub(crate) fn authorized_path(&self, path: &super::route::Path) -> Result<Vec<&Edge>> {
         let edges = path
             .nodes
             .windows(2)
             .zip(&path.links)
             .map(|(pair, link)| {
                 self.edge(&pair[0], &pair[1], link)
-                    .ok_or_else(|| anyhow::anyhow!("OFC route link expired"))
+                    .ok_or_else(|| anyhow::anyhow!("Edge mesh route link expired"))
             })
             .collect::<Result<Vec<_>>>()?;
         ensure!(
             edges.windows(2).all(|pair| pair[0].can_route_with(pair[1])),
-            "OFC route uses an incompatible topology graph"
+            "Edge mesh route uses an incompatible topology graph"
         );
         ensure!(
             edges.len() <= 2 || (self.three_hop && edges.iter().all(|edge| edge.three_hop)),
-            "OFC three-hop routing is disabled"
+            "Edge mesh three-hop routing is disabled"
         );
         ensure!(
             allows_backbone_path(edges.iter().copied()),
-            "OFC backbone route is not authorized"
+            "Edge mesh backbone route is not authorized"
         );
         Ok(edges)
     }
@@ -229,7 +224,7 @@ impl Graph {
                 let middle = graph
                     .edges_directed(via, Incoming)
                     .next()
-                    .expect("OFC route has one middle edge");
+                    .expect("Edge mesh route has one middle edge");
                 paths.push(super::route::Path {
                     nodes: [origin, first, graph[via], target]
                         .map(str::to_owned)
@@ -245,14 +240,14 @@ impl Graph {
         paths
     }
 
-    pub(super) fn edge(&self, from: &str, to: &str, connection_id: &str) -> Option<&Edge> {
+    pub(crate) fn edge(&self, from: &str, to: &str, connection_id: &str) -> Option<&Edge> {
         let now = unix_time();
         self.edges.iter().find(|edge| {
             edge.active(now) && edge.other(from) == Some(to) && edge.connection_id == connection_id
         })
     }
 
-    pub(super) fn adjacent<'a>(
+    pub(crate) fn adjacent<'a>(
         &'a self,
         node: &'a str,
     ) -> impl Iterator<Item = (&'a str, &'a Edge)> {
@@ -265,15 +260,16 @@ impl Graph {
         })
     }
 
-    pub(super) fn compute_paths(
+    pub(crate) fn paths_to(
         &self,
         origin: &str,
         first: &str,
         link: &str,
         targets: &[String],
         rtt: Duration,
+        allow: impl Fn(&Edge) -> bool,
     ) -> Vec<(Duration, super::route::Path)> {
-        let Some(edge) = self.edge(origin, first, link).filter(|edge| edge.compute) else {
+        let Some(edge) = self.edge(origin, first, link).filter(|edge| allow(edge)) else {
             return Vec::new();
         };
         let mut candidates = Vec::new();
@@ -281,20 +277,27 @@ impl Graph {
             nodes: vec![origin.into(), first.into()],
             links: vec![link.into()],
         };
-        // Enumerate the bounded OFC graph. With at most three hops, each valid
+        // Enumerate the bounded Edge graph. With at most three hops, each valid
         // alternate can be tried before sending a request to the executor.
-        self.extend_compute_paths(&mut path, targets, edge.cost().max(rtt), &mut candidates);
+        self.extend_paths(
+            &mut path,
+            targets,
+            edge.cost().max(rtt),
+            &allow,
+            &mut candidates,
+        );
         candidates
     }
 
-    fn extend_compute_paths(
+    fn extend_paths(
         &self,
         path: &mut super::route::Path,
         targets: &[String],
         cost: Duration,
+        allow: &impl Fn(&Edge) -> bool,
         candidates: &mut Vec<(Duration, super::route::Path)>,
     ) {
-        let node = path.nodes.last().expect("Compute path has a first hop");
+        let node = path.nodes.last().expect("Edge path has a first hop");
         if targets.contains(node) {
             candidates.push((cost, path.clone()));
         }
@@ -302,14 +305,14 @@ impl Graph {
             return;
         }
         let node = node.clone();
-        for (next, edge) in self.adjacent(&node).filter(|(_, edge)| edge.compute) {
+        for (next, edge) in self.adjacent(&node).filter(|(_, edge)| allow(edge)) {
             if path.nodes.iter().any(|visited| visited == next) {
                 continue;
             }
             path.nodes.push(next.into());
             path.links.push(edge.connection_id.clone());
             if self.authorized_path(path).is_ok() {
-                self.extend_compute_paths(path, targets, cost + edge.cost(), candidates);
+                self.extend_paths(path, targets, cost + edge.cost(), allow, candidates);
             }
             path.nodes.pop();
             path.links.pop();
@@ -318,16 +321,16 @@ impl Graph {
 }
 
 impl Edge {
-    pub(super) fn can_route_with(&self, next: &Self) -> bool {
+    pub(crate) fn can_route_with(&self, next: &Self) -> bool {
         ((!self.adaptive && !next.adaptive) || (self.topology_graph && next.topology_graph))
             && allows_backbone_path([self, next])
     }
 
-    pub(super) fn cost(&self) -> Duration {
+    pub(crate) fn cost(&self) -> Duration {
         Duration::from_micros(self.rtt_micros)
     }
 
-    pub(super) fn certificate(&self, node: &str) -> &str {
+    pub(crate) fn certificate(&self, node: &str) -> &str {
         if node == self.a {
             &self.a_certificate_sha256
         } else {
@@ -361,7 +364,7 @@ fn allows_backbone_path<'a>(edges: impl IntoIterator<Item = &'a Edge>) -> bool {
     crossings == 0 || (crossings == 1 && authorized)
 }
 
-pub(super) fn unix_time() -> u64 {
+pub(crate) fn unix_time() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

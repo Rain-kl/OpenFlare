@@ -94,7 +94,7 @@ func confirmedOFCGraphEdge(from, to ofcGraphMember, twoHop bool) (protocol.OFCGr
 	if twoHop {
 		edge.ACertificate = resourceDigest(from.node.OFCPeerCertificate)
 		edge.BCertificate = resourceDigest(to.node.OFCPeerCertificate)
-		edge.Compute = pairSupportsOFC(from.node, to.node, protocol.OFCComputeCapability)
+		edge.Compute = pairSupportsOFC(from.node, to.node, protocol.EdgeMeshComputeCapability)
 	}
 	return edge, true
 }

@@ -56,7 +56,7 @@ pub(super) async fn run(
     client: &Client,
     wake: &Wake,
     keys: &crate::config::CertificateKeyRing,
-    regional: Option<&crate::ofc::peer::Regional>,
+    mesh: Option<&crate::mesh::Mesh>,
 ) {
     let mut retry = super::RetryDelay::default();
     let ping_limiter = Arc::new(Semaphore::new(MAX_CONCURRENT_PINGS));
@@ -74,7 +74,7 @@ pub(super) async fn run(
             client,
             wake,
             keys,
-            regional,
+            mesh,
             &mut retry,
             Arc::clone(&ping_limiter),
             Arc::clone(&net_probe_limiter),
@@ -166,7 +166,7 @@ async fn connect(
     http_client: &Client,
     wake: &Wake,
     keys: &crate::config::CertificateKeyRing,
-    regional: Option<&crate::ofc::peer::Regional>,
+    mesh: Option<&crate::mesh::Mesh>,
     retry: &mut super::RetryDelay,
     ping_limiter: Arc<Semaphore>,
     net_probe_limiter: Arc<Semaphore>,
@@ -216,8 +216,8 @@ async fn connect(
                             "quarantined" => {
                                 tracing::warn!("received node quarantine notification over websocket; wiping memory TLS keys");
                                 keys.clear();
-                                if let Some(regional) = regional {
-                                    regional.revoke();
+                                if let Some(mesh) = mesh {
+                                    mesh.revoke();
                                 }
                                 wake.notify.notify_one();
                                 return Ok(());

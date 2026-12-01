@@ -22,8 +22,8 @@ const ComputeExecutorCapability = "compute_executor_v1"
 // ComputeDirectCapability indicates that the standalone HTTPS listener is serving.
 const ComputeDirectCapability = "compute_direct_v1"
 
-// OFCComputeCapability identifies Edge nodes that can carry Compute calls over OFC.
-const OFCComputeCapability = "ofc-compute.v1"
+// EdgeMeshComputeCapability identifies Edge nodes that can carry Compute calls over the Edge mesh.
+const EdgeMeshComputeCapability = "ofc-compute.v1"
 
 // ComputeGrantTTL bounds grants issued to Edge.
 const ComputeGrantTTL = 25 * time.Second
@@ -66,19 +66,19 @@ type ComputeReplicaPaths struct {
 
 // ComputePath carries a short-lived grant and metadata for a single execution transport.
 type ComputePath struct {
-	Kind          string   `json:"kind"`
-	Priority      int      `json:"priority,omitempty"`
-	NodeID        uint     `json:"node_id,omitempty"`
-	URL           string   `json:"url,omitempty"`
-	SocketPath    string   `json:"socket_path,omitempty"`
-	Grant         string   `json:"grant,omitempty"`
-	ProbeGrant    string   `json:"probe_grant"`
-	ExpiresAt     int64    `json:"expires_at"`
-	RelayID       uint     `json:"relay_id,omitempty"`
-	RelaySecret   string   `json:"relay_secret,omitempty"`
-	OFCPeers      []string `json:"ofc_peers,omitempty"`
-	OFCKey        string   `json:"ofc_key,omitempty"`
-	OFCReadyUntil int64    `json:"ofc_ready_until,omitempty"`
+	Kind           string   `json:"kind"`
+	Priority       int      `json:"priority,omitempty"`
+	NodeID         uint     `json:"node_id,omitempty"`
+	URL            string   `json:"url,omitempty"`
+	SocketPath     string   `json:"socket_path,omitempty"`
+	Grant          string   `json:"grant,omitempty"`
+	ProbeGrant     string   `json:"probe_grant"`
+	ExpiresAt      int64    `json:"expires_at"`
+	RelayID        uint     `json:"relay_id,omitempty"`
+	RelaySecret    string   `json:"relay_secret,omitempty"`
+	MeshPeers      []string `json:"ofc_peers,omitempty"`
+	MeshKey        string   `json:"ofc_key,omitempty"`
+	MeshReadyUntil int64    `json:"ofc_ready_until,omitempty"`
 }
 
 // ComputeConnectivityProbe is a probe-only route to a registered Compute node.

@@ -1,4 +1,6 @@
-use super::{Candidate, Kind, Object, PathKey, Request, SourcePriority, State, DIRECTORY_LEASE};
+use super::{
+    Candidate, Kind, Object, PathKey, Request, SourcePriority, State, Topology, DIRECTORY_LEASE,
+};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -67,6 +69,7 @@ pub(super) struct FillRequest<T> {
 impl State {
     pub(super) fn fill_candidate(
         &self,
+        topology: &Topology,
         node: &str,
         object: Object,
         now: Instant,
@@ -76,7 +79,7 @@ impl State {
         if owner == node {
             return None;
         }
-        let peer = self.connection(owner)?;
+        let peer = topology.connection(owner)?;
         if peer.backbone {
             return None;
         }
@@ -90,7 +93,7 @@ impl State {
             fill: true,
         };
         if self
-            .routed_reads
+            .reads
             .peek(&key)
             .and_then(|quality| quality.retry_after)
             .is_some_and(|until| until > now)

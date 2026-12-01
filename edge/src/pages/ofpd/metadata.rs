@@ -4,7 +4,7 @@ use super::{
     Release,
 };
 use crate::ofc;
-use crate::ofc::peer::{Kind, Part, Regional};
+use crate::ofc::peer::{Kind, Part, RegionalCache};
 use anyhow::Result;
 use bytes::Bytes;
 use lru::LruCache;
@@ -52,7 +52,7 @@ impl Metadata {
         origin: &Origin,
         release: &Release,
         span: Span,
-        regional: Option<&Regional>,
+        regional: Option<&RegionalCache>,
         cache: &ofc::Cache,
     ) -> Result<Bytes> {
         let key = Key(release.project_id, span.digest, span.offset, span.size);

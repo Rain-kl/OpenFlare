@@ -1,6 +1,9 @@
 use super::sharing::{self, SharedLookup};
 use crate::ofc::{self, BlockKey, BlockRef, BLOCK_SIZE};
-use crate::{config::AppliedConfig, ofc::peer::http_cache, pages::ofpd::Reader};
+use crate::{
+    config::AppliedConfig,
+    ofc::peer::{http_cache, CachePeers},
+};
 use async_trait::async_trait;
 use bytes::{Buf, Bytes, BytesMut};
 use lru::LruCache;
@@ -30,6 +33,7 @@ const MIB: usize = 1 << 20;
 
 pub(in crate::proxy) struct HttpStorage {
     blocks: Arc<ofc::Cache>,
+    peers: CachePeers,
     index: Mutex<Index>,
     hits: Arc<Semaphore>,
     fills: Arc<Semaphore>,
@@ -138,9 +142,10 @@ impl Index {
 }
 
 impl HttpStorage {
-    pub(super) fn new(blocks: Arc<ofc::Cache>) -> Self {
+    pub(super) fn new(blocks: Arc<ofc::Cache>, peers: CachePeers) -> Self {
         Self {
             blocks,
+            peers,
             index: Mutex::new(Index {
                 entries: LruCache::unbounded(),
                 used: 0,
@@ -167,7 +172,6 @@ impl HttpStorage {
         route: u64,
         snapshot: &AppliedConfig,
         max_object: usize,
-        pages: &Reader,
     ) {
         let index = self
             .index
@@ -181,7 +185,7 @@ impl HttpStorage {
             .as_ref()
             .and_then(|directory| sharing::scope(directory, route, &snapshot.payload_checksum))
         {
-            sharing::set_key(key, scope, route, max_object, pages);
+            sharing::set_key(key, scope, route, max_object);
         }
     }
 
@@ -201,7 +205,7 @@ impl HttpStorage {
     ) -> Option<(CacheMeta, Bytes)> {
         let lookup = key.extensions.get::<SharedLookup>()?;
         let remaining = lookup.deadline.checked_duration_since(Instant::now())?;
-        let regional = lookup.pages.regional()?;
+        let regional = self.peers.get()?;
         let _permit = self.imports.try_acquire().ok()?;
         let fence = {
             let index = self
@@ -816,7 +820,7 @@ mod tests {
             },
             Default::default(),
         ));
-        let storage = Box::leak(Box::new(HttpStorage::new(blocks)));
+        let storage = Box::leak(Box::new(HttpStorage::new(blocks, Default::default())));
         let trace = Span::inactive().handle();
         let key = CacheKey::new("test", "");
         let compact = key.to_compact();
