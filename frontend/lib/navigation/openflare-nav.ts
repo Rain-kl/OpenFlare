@@ -19,6 +19,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   UserRound,
+  Workflow,
 } from 'lucide-react';
 
 export interface OpenFlareNavItem {
@@ -150,6 +151,12 @@ export const openflareDNSNavGroup: OpenFlareNavGroup = {
 export const openflareSidebarNav: OpenFlareSidebarNavEntry[] = [
   { kind: 'item', titleKey: 'dashboard', url: '/', icon: LayoutDashboard },
   { kind: 'group', ...openflareNodeNavGroup },
+  {
+    kind: 'item',
+    titleKey: 'networkTopology',
+    url: '/network-topology',
+    icon: Workflow,
+  },
   {
     kind: 'item',
     titleKey: 'tunnels',

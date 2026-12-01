@@ -119,6 +119,35 @@ func computeAttachmentCurrent(tun *model.Tunnel, att *model.TunnelAttachment) bo
 	return att.SessionToken != "" && att.ServiceName == computeServiceName(tun, att.SessionToken)
 }
 
+// BuildComputeConnectivityProbe signs instance-level probes through the same
+// direct and verified Tunnel routes used for application traffic.
+func BuildComputeConnectivityProbe(ctx context.Context, edge, executor *model.OpenFlareNode) (*protocol.ComputeConnectivityProbe, error) {
+	ctx = db.WithPrimaryReads(ctx)
+	now := time.Now().UTC()
+	target := repository.ReadyComputeReplica{
+		NodeID: executor.ID, NodeToken: executor.AccessToken, Capabilities: executor.CapabilitiesJSON,
+		DirectURL: executor.ComputeDirectURL, ReadyUntil: now.Add(protocol.ComputeGrantTTL),
+	}
+	probe := &protocol.ComputeConnectivityProbe{NodeID: executor.ID, Paths: buildDirectComputePath(edge.ID, target, now)}
+	active, tunnels, relays, err := verifiedComputePaths(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	for id, tun := range tunnels {
+		if *tun.ComputeNodeID != executor.ID || len(active[id]) == 0 {
+			continue
+		}
+		key, err := computeSigningKey(&tun)
+		if err != nil {
+			return nil, err
+		}
+		target.TunnelID = id
+		probe.Paths = append(probe.Paths, buildTunnelComputePaths(edge, target, active[id], relays, key, now)...)
+		break
+	}
+	return probe, nil
+}
+
 // BuildComputeRoutes signs only live fixed-version paths for an authenticated public Edge.
 func BuildComputeRoutes(ctx context.Context, edge *model.OpenFlareNode) ([]protocol.ComputeRemoteRoute, error) {
 	routes := make([]protocol.ComputeRemoteRoute, 0)

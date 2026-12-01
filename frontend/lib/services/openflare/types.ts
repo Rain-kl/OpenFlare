@@ -2140,13 +2140,57 @@ export interface NetToolsProbeNodeResult {
   ping?: NetToolsPingBatchResult;
   traceroute?: NetToolsTracerouteResult;
   dns?: NetToolsEdgeDNSResult;
+  compute?: ComputeConnectivitySample[];
   error?: string;
   finished_at?: string;
 }
 
+export type TopologyNodeKind = 'edge' | 'compute' | 'relay' | 'connector';
+
+export interface TopologyNode {
+  id: string;
+  ref_id: number;
+  node_id?: string;
+  kind: TopologyNodeKind;
+  name: string;
+  region?: string;
+  group?: string;
+  status: string;
+  last_seen_at?: string;
+  address?: string;
+  port?: number;
+  access?: 'candidate' | 'waiting_tunnel' | 'waiting_direct' | 'unconfigured';
+}
+
+export interface TopologyLink {
+  id: string;
+  source: string;
+  target: string;
+  protocol: string;
+  status: 'connected' | 'candidate' | 'stale' | 'failed';
+  rtt_ms?: number;
+  observed_at?: string;
+  tunnel_id?: number;
+  via?: string;
+}
+
+export interface NetworkTopologySnapshot {
+  captured_at: string;
+  nodes: TopologyNode[];
+  links: TopologyLink[];
+}
+
+export interface ComputeConnectivitySample {
+  tunnel_id?: number;
+  relay_id?: number;
+  outcome: string;
+  rtt_ms?: number;
+  http_code?: number;
+}
+
 export interface NetToolsProbeTaskState {
   task_id: string;
-  kind: 'ping_batch' | 'traceroute' | 'dns_query';
+  kind: 'ping_batch' | 'traceroute' | 'dns_query' | 'compute_connectivity';
   target: string;
   created_at: string;
   expires_at: string;

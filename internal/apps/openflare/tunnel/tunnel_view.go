@@ -74,7 +74,7 @@ func buildTunnelDeployView(ctx context.Context, tunnel *model.Tunnel) (*TunnelDe
 	}
 	var callKey string
 	if tunnel.ComputeNodeID != nil {
-		cmd += " --compute-invoke-socket /run/openflare-compute/invoke.sock"
+		cmd += " --compute-invoke-socket /run/openflare-compute/function.sock"
 		callKey, err = computePublicKey(tunnel)
 		if err != nil {
 			return nil, err

@@ -344,7 +344,7 @@ func selectComparisonNodes(ctx context.Context, requestedIDs []string) ([]model.
 	}
 	out := make([]model.OpenFlareNode, 0, len(all))
 	for i := range all {
-		if all[i].NodeType == "" || all[i].NodeType == "edge_node" {
+		if all[i].NodeType == "" || all[i].NodeType == edgeNodeType {
 			out = append(out, all[i])
 		}
 	}

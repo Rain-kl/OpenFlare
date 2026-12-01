@@ -116,7 +116,7 @@ impl Verifier {
         let deployment = single_header(headers, DEPLOYMENT_HEADER)?.to_str().ok()?;
         let grant = single_header(headers, GRANT_HEADER)?.to_str().ok()?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
-        self.verify(audience, deployment, grant, now, purpose)
+        self.verify(audience, deployment, grant, now, purpose, probe)
     }
 
     fn verify(
@@ -126,6 +126,7 @@ impl Verifier {
         grant: &str,
         now: u64,
         purpose: &str,
+        probe: bool,
     ) -> Option<u64> {
         if grant.len() > 208 || audience == 0 {
             return None;
@@ -143,7 +144,7 @@ impl Verifier {
         if fields.next().is_some()
             || recipient != audience
             || deployment != deployment_header
-            || deployment_id == 0
+            || (deployment_id == 0 && !probe)
             || caller_id == 0
             || expiry <= now
             || expiry - now > MAX_GRANT_LIFETIME

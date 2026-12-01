@@ -128,3 +128,43 @@ func observedOFCLinks(node model.OpenFlareNode) map[string]protocol.OFCLinkObser
 	}
 	return result
 }
+
+// ObservedOFCGraph returns live QUIC data links acknowledged by both peers.
+// This is an inventory projection. It does not change forwarding authorization.
+func ObservedOFCGraph(nodes []model.OpenFlareNode, now time.Time) []protocol.OFCGraphEdge {
+	members := make(map[string]ofcGraphMember, len(nodes))
+	for _, node := range nodes {
+		if node.NodeType != nodeTypeEdge || node.IsQuarantined() ||
+			node.OFCPeerLinksAt == nil || !node.OFCPeerLinksAt.After(now.Add(-ofcPeerLifetime)) {
+			continue
+		}
+		var samples []protocol.OFCLinkObservation
+		if json.Unmarshal([]byte(node.OFCPeerLinksJSON), &samples) != nil || len(samples) > maxOFCReports {
+			continue
+		}
+		member := ofcGraphMember{node: node, links: make(map[string]protocol.OFCLinkObservation, len(samples))}
+		for _, sample := range samples {
+			if !sample.Probe && !sample.Staging && validOFCLinkObservation(node.NodeID, sample) {
+				member.links[sample.NodeID] = sample
+			}
+		}
+		members[node.NodeID] = member
+	}
+	var edges []protocol.OFCGraphEdge
+	for from, member := range members {
+		for to := range member.links {
+			if from < to {
+				if edge, ok := confirmedOFCGraphEdge(member, members[to], false); ok {
+					edges = append(edges, edge)
+				}
+			}
+		}
+	}
+	slices.SortFunc(edges, func(a, b protocol.OFCGraphEdge) int {
+		if a.A == b.A {
+			return strings.Compare(a.B, b.B)
+		}
+		return strings.Compare(a.A, b.A)
+	})
+	return edges
+}

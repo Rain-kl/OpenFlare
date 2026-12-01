@@ -292,7 +292,7 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
                                 let uploaded = uploaded.clone();
                                 let finish_response = finish_response.clone();
                                 async move {
-                                    if verifier.authorize_probe(&req) == Some(42) {
+                                    if matches!(verifier.authorize_probe(&req), Some(0 | 42)) {
                                         let mut reply =
                                             Response::new(Full::new(Bytes::new()).boxed());
                                         *reply.status_mut() = StatusCode::NO_CONTENT;
@@ -397,6 +397,25 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
         "ready"
     );
     assert_eq!(calls.load(Ordering::Relaxed), before);
+    let node_probe_message = format!("of-compute-probe-v1:7:0:1:{}", now + 60);
+    let node_probe_grant = format!(
+        "{node_probe_message}.{}",
+        URL_SAFE_NO_PAD.encode(key.sign(node_probe_message.as_bytes()))
+    );
+    let node_probe = http_client
+        .head(format!(
+            "http://{gw_addr}{}",
+            openflare_tunnel_common::compute::PROBE_PATH
+        ))
+        .header(HEADER_OPENFLARE_TUNNEL_ID, "7")
+        .header(HEADER_OPENFLARE_RELAY_AUTH, &gw_secret)
+        .header(DEPLOYMENT_HEADER, "0")
+        .header(GRANT_HEADER, &node_probe_grant)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(node_probe.status(), StatusCode::NO_CONTENT);
+    assert_eq!(calls.load(Ordering::Relaxed), before);
     let expired = sign_grant(&key, now - 1);
     let post = || {
         http_client
@@ -404,7 +423,12 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
             .header(HEADER_OPENFLARE_TUNNEL_ID, "7")
             .header(HEADER_OPENFLARE_RELAY_AUTH, &gw_secret)
     };
-    for (deployment, signature) in [("43", &grant), ("42", &expired), ("42", &probe_grant)] {
+    for (deployment, signature) in [
+        ("43", &grant),
+        ("42", &expired),
+        ("42", &probe_grant),
+        ("0", &node_probe_grant),
+    ] {
         let response = post()
             .header(DEPLOYMENT_HEADER, deployment)
             .header(GRANT_HEADER, signature)

@@ -5,6 +5,7 @@ package v1
 
 import (
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/nettools"
+	"github.com/Rain-kl/Wavelet/internal/apps/openflare/topology"
 	"github.com/gin-gonic/gin"
 )
 
@@ -13,6 +14,8 @@ func registerOpenFlareNetworkToolsRoutes(apiGroup *gin.RouterGroup) {
 	toolsRoute.Use(openFlareAdminMiddlewares()...)
 	{
 		toolsRoute.POST("/ping", nettools.DispatchPingHandler)
+		toolsRoute.GET("/topology", topology.ReadHandler)
+		toolsRoute.POST("/compute-probes", nettools.DispatchComputeProbeHandler)
 		toolsRoute.POST("/traceroute", nettools.DispatchTracerouteHandler)
 		toolsRoute.GET("/tasks/:task_id", nettools.GetTaskHandler)
 		toolsRoute.GET("/traceroute/history", nettools.ListTracerouteHistoryHandler)
