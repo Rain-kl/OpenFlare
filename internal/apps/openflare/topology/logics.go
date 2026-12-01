@@ -20,6 +20,8 @@ import (
 )
 
 const (
+	controllerID        = "controller"
+	nodeStatusOnline    = "online"
 	candidateStatus     = "candidate"
 	linkStatusConnected = "connected"
 	linkStatusStale     = "stale"
@@ -84,7 +86,11 @@ func read(ctx context.Context) (*Snapshot, error) {
 		return nil, err
 	}
 
-	snapshot := &Snapshot{CapturedAt: now, Nodes: []Node{}, Links: []Link{}}
+	snapshot := &Snapshot{
+		CapturedAt: now,
+		Nodes:      []Node{{ID: controllerID, Kind: "controller", Name: "OpenFlare", Status: nodeStatusOnline}},
+		Links:      []Link{},
+	}
 	activeObs := filterEligibleComputeObservations(nodes, pathObs, computeRelays)
 	snapshot.addNodes(nodes, tunnels, activeObs, computeRelays, now)
 	snapshot.addLinks(nodes, tunnels, activeObs, computeRelays, now)
@@ -158,7 +164,7 @@ func (s *Snapshot) addNodes(
 	edgeHosts := make(map[string]bool)
 	for _, item := range nodes {
 		if (item.NodeType == "edge_node" || item.NodeType == "") &&
-			node.StatusAt(&item, now) == "online" &&
+			node.StatusAt(&item, now) == nodeStatusOnline &&
 			strings.TrimSpace(item.HostFingerprint) != "" {
 			edgeHosts[strings.TrimSpace(item.HostFingerprint)] = true
 		}
@@ -278,6 +284,18 @@ func (s *Snapshot) addLinks(
 	known := make(map[string]bool, len(s.Nodes))
 	for _, item := range s.Nodes {
 		known[item.ID] = true
+		// Connectors report their sessions through a relay. Their data link is
+		// projected below from the verified lease.
+		if item.LastSeenAt != nil && item.Kind != "connector" {
+			status := linkStatusStale
+			if item.Status == nodeStatusOnline || item.Status == "draining" {
+				status = linkStatusConnected
+			}
+			s.Links = append(s.Links, Link{
+				ID: controllerID + "-" + item.ID, Source: controllerID, Target: item.ID,
+				Protocol: "heartbeat", Status: status, ObservedAt: item.LastSeenAt,
+			})
+		}
 		if item.Kind == "edge" {
 			edgeIDs[item.NodeID] = item.ID
 		}

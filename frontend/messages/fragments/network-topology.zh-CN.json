@@ -2,7 +2,6 @@
   "networkTopology": {
     "title": "网络拓扑",
     "snapshotTime": "采集于 {time}",
-    "refresh": "刷新",
     "loading": "正在加载节点与实测链路…",
     "loadFailed": "无法加载网络拓扑。",
     "search": "搜索节点、线路组或地址",
@@ -14,6 +13,7 @@
     "nodeState": "节点状态",
     "accessPath": "接入观测",
     "kind": {
+      "controller": "主控",
       "edge": "边缘节点",
       "relay": "中继节点",
       "connector": "隧道连接器",
@@ -105,6 +105,8 @@
     "diagnoseLink": "诊断调用路径",
     "versionLoaded": "版本已加载",
     "openTunnel": "查看隧道",
-    "heartbeatTime": "心跳 {time}"
+    "heartbeatTime": "心跳 {time}",
+    "heartbeat": "心跳",
+    "streamDisconnected": "实时观测已断开，正在尝试重新连接。"
   }
 }

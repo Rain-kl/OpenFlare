@@ -1,16 +1,9 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
-import {
-  ArrowUpRight,
-  Link2,
-  Network,
-  RefreshCw,
-  Workflow,
-} from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
+import { ArrowUpRight, Link2, Network, Workflow } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
 import {
@@ -42,11 +35,12 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   NetworkToolsService,
+  type NetworkTopologySnapshot,
   type NetToolsProbeTaskState,
   type TopologyLink,
   type TopologyNode,
 } from '@/lib/services/openflare';
-import { formatDateTime, getErrorMessage } from '@/lib/utils';
+import { formatDateTime } from '@/lib/utils';
 
 import { TopologyDiagnostics } from './topology-diagnostics';
 import {
@@ -60,20 +54,27 @@ import { TopologyGraph } from './topology-graph';
 
 export function TopologyWorkspace() {
   const t = useTranslations('networkTopology');
-  const router = useRouter();
-  const pathname = usePathname();
   const selectedId = useSearchParams().get('node') ?? undefined;
   const [selectedLinkId, setSelectedLinkId] = useState<string>();
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState('all');
   const [measured, setMeasured] = useState<TopologyLink[]>([]);
-  const topology = useQuery({
-    queryKey: ['openflare', 'network-topology'],
-    queryFn: () => NetworkToolsService.getTopology(),
-    refetchInterval: 15000,
-    refetchIntervalInBackground: false,
-  });
-  const snapshot = topology.data;
+  const [snapshot, setSnapshot] = useState<NetworkTopologySnapshot>();
+  const [disconnected, setDisconnected] = useState(false);
+  const [streamVersion, setStreamVersion] = useState(0);
+  useEffect(() => {
+    const stream = NetworkToolsService.openTopology();
+    stream.addEventListener('topology', (event: MessageEvent<string>) => {
+      try {
+        setSnapshot(JSON.parse(event.data) as NetworkTopologySnapshot);
+        setDisconnected(false);
+      } catch {
+        setDisconnected(true);
+      }
+    });
+    stream.onerror = () => setDisconnected(true);
+    return () => stream.close();
+  }, [streamVersion]);
   const inventory = useMemo(() => snapshot?.nodes ?? [], [snapshot]);
   const links = useMemo(() => {
     const capturedAt = snapshot ? Date.parse(snapshot.captured_at) : 0;
@@ -88,6 +89,7 @@ export function TopologyWorkspace() {
     ];
   }, [snapshot, measured]);
   const selected = inventory.find((node) => node.id === selectedId);
+  const detailHref = selected && nodeDetailHref(selected);
   const selectedLink = links.find((link) => link.id === selectedLinkId);
   const firstUnhealthyCompute = inventory.find(
     (node) => node.kind === 'compute' && isComputeUnhealthyAccess(node.access),
@@ -106,10 +108,11 @@ export function TopologyWorkspace() {
   );
   const selectNode = (id?: string) => {
     setSelectedLinkId(undefined);
-    router.replace(
-      id ? `${pathname}?node=${encodeURIComponent(id)}` : pathname,
-      { scroll: false },
-    );
+    const url = new URL(window.location.href);
+    if ((url.searchParams.get('node') ?? undefined) === id) return;
+    if (id) url.searchParams.set('node', id);
+    else url.searchParams.delete('node');
+    window.history.replaceState(null, '', url);
   };
   const selectLink = (id: string) => {
     selectNode();
@@ -168,36 +171,22 @@ export function TopologyWorkspace() {
         title={t('title')}
         icon={Workflow}
         actions={
-          <>
-            {snapshot && (
-              <span className='text-xs text-muted-foreground'>
-                {t('snapshotTime', {
-                  time: formatDateTime(snapshot.captured_at),
-                })}
-              </span>
-            )}
-            <Button
-              size='sm'
-              variant='outline'
-              disabled={topology.isFetching}
-              onClick={() => void topology.refetch()}
-            >
-              <RefreshCw
-                data-icon='inline-start'
-                className={topology.isFetching ? 'animate-spin' : undefined}
-              />
-              {t('refresh')}
-            </Button>
-          </>
+          snapshot && (
+            <span className='text-xs text-muted-foreground'>
+              {t('snapshotTime', {
+                time: formatDateTime(snapshot.captured_at),
+              })}
+            </span>
+          )
         }
       />
-      {topology.isPending && (
+      {!snapshot && !disconnected && (
         <LoadingStateWithBorder description={t('loading')} />
       )}
-      {topology.isError && (
+      {disconnected && (
         <ErrorInline
-          message={getErrorMessage(topology.error, t('loadFailed'))}
-          onRetry={() => void topology.refetch()}
+          message={t(snapshot ? 'streamDisconnected' : 'loadFailed')}
+          onRetry={() => setStreamVersion((current) => current + 1)}
         />
       )}
       {snapshot && (
@@ -241,6 +230,7 @@ export function TopologyWorkspace() {
                     links={links}
                     selectedId={selected?.id}
                     selectedLinkId={selectedLink?.id}
+                    onClearSelection={() => selectNode()}
                     onSelectNode={selectNode}
                     onSelectLink={selectLink}
                   />
@@ -258,6 +248,13 @@ export function TopologyWorkspace() {
                         aria-hidden='true'
                       />
                       {t('unverifiedLinks')}
+                    </span>
+                    <span className='inline-flex items-center gap-1.5'>
+                      <span
+                        className='w-5 border-t border-muted-foreground'
+                        aria-hidden='true'
+                      />
+                      {t('heartbeat')}
                     </span>
                     <span className='ml-auto tabular-nums'>
                       {t('nodeCount', { count: visible.length })}
@@ -342,7 +339,19 @@ export function TopologyWorkspace() {
                   <NodeStatus status={selectedLink.status} />
                 </div>
                 <p className='text-sm wrap-anywhere'>
-                  {[selectedLink.source, selectedLink.via, selectedLink.target]
+                  {(selectedLink.target.startsWith('relay:') &&
+                  selectedLink.protocol === 'relay'
+                    ? [
+                        selectedLink.source,
+                        selectedLink.target,
+                        selectedLink.via,
+                      ]
+                    : [
+                        selectedLink.source,
+                        selectedLink.via,
+                        selectedLink.target,
+                      ]
+                  )
                     .flatMap(
                       (id) =>
                         inventory.find((node) => node.id === id)?.name ?? [],
@@ -350,7 +359,9 @@ export function TopologyWorkspace() {
                     .join(' → ')}
                 </p>
                 <p className='text-xs tabular-nums text-muted-foreground'>
-                  {selectedLink.protocol.toUpperCase()}
+                  {selectedLink.protocol === 'heartbeat'
+                    ? t('heartbeat')
+                    : selectedLink.protocol.toUpperCase()}
                   {selectedLink.rtt_ms != null &&
                     ` · ${t('milliseconds', { value: Number(selectedLink.rtt_ms.toFixed(1)) })}`}
                 </p>
@@ -389,6 +400,7 @@ export function TopologyWorkspace() {
                     <Button variant='link' size='sm' asChild>
                       <Link
                         href={`/tunnels/detail?id=${selectedLink.tunnel_id}`}
+                        prefetch={false}
                       >
                         {t('openTunnel')}
                       </Link>
@@ -439,20 +451,25 @@ export function TopologyWorkspace() {
                         )}
                     </div>
                   )}
-                  <Link
-                    href={nodeDetailHref(selected)}
-                    className='inline-flex items-center gap-1 text-xs text-primary underline-offset-4 hover:underline'
-                  >
-                    {t('openNode')}{' '}
-                    <ArrowUpRight className='size-3' aria-hidden='true' />
-                  </Link>
+                  {detailHref && (
+                    <Link
+                      href={detailHref}
+                      prefetch={false}
+                      className='inline-flex items-center gap-1 text-xs text-primary underline-offset-4 hover:underline'
+                    >
+                      {t('openNode')}{' '}
+                      <ArrowUpRight className='size-3' aria-hidden='true' />
+                    </Link>
+                  )}
                 </div>
-                <TopologyDiagnostics
-                  key={selected.id}
-                  target={selected}
-                  nodes={inventory}
-                  onMeasured={selectMeasurement}
-                />
+                {selected.kind !== 'controller' && (
+                  <TopologyDiagnostics
+                    key={selected.id}
+                    target={selected}
+                    nodes={inventory}
+                    onMeasured={selectMeasurement}
+                  />
+                )}
               </>
             ) : (
               <div className='space-y-2'>

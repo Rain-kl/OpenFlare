@@ -2,17 +2,21 @@
 
 import '@xyflow/react/dist/style.css';
 
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import {
   Background,
+  BaseEdge,
   Controls,
   Handle,
   Position,
   ReactFlow,
   type Edge,
+  type EdgeProps,
   type Node,
   type NodeProps,
+  type OnNodesChange,
+  type XYPosition,
 } from '@xyflow/react';
 import { useTheme } from 'next-themes';
 
@@ -20,14 +24,66 @@ import { StatusBadge } from '@/components/common';
 import type { TopologyLink, TopologyNode } from '@/lib/services/openflare';
 import { cn } from '@/lib/utils';
 
+import { accessToneClass, nodeIcons, statusTone } from './topology-display';
 import {
-  accessToneClass,
-  nodeIcons,
-  nodeKinds,
-  statusTone,
-} from './topology-display';
+  type NodeBox,
+  routeTopologyLink,
+  topologyLinkLabel,
+} from './topology-link-path';
 
 type GraphNode = Node<{ item: TopologyNode }, 'topologyNode'>;
+type GraphEdge = Edge<{ points: XYPosition[] }, 'topologyLink'>;
+type Positions = Record<string, XYPosition>;
+const positionKey = 'openflare:network-topology:positions';
+const nodeWidth = 192;
+
+function loadPositions(): Positions {
+  try {
+    const values: unknown = JSON.parse(
+      localStorage.getItem(positionKey) ?? '{}',
+    );
+    if (!values || typeof values !== 'object') return {};
+    return Object.fromEntries(
+      Object.entries(values).filter(
+        ([, value]) => Number.isFinite(value?.x) && Number.isFinite(value?.y),
+      ),
+    );
+  } catch {
+    return {};
+  }
+}
+
+function TopologyGraphEdge({
+  id,
+  data,
+  style,
+  label,
+  labelStyle,
+  labelBgStyle,
+  labelBgPadding,
+  labelBgBorderRadius,
+}: EdgeProps<GraphEdge>) {
+  const points = data?.points;
+  if (!points?.length) return null;
+  const path = points
+    .map(({ x, y }, i) => `${i === 0 ? 'M' : 'L'} ${x} ${y}`)
+    .join(' ');
+  const { x, y } = topologyLinkLabel(points);
+  return (
+    <BaseEdge
+      id={id}
+      path={path}
+      style={style}
+      label={label}
+      labelX={x}
+      labelY={y}
+      labelStyle={labelStyle}
+      labelBgStyle={labelBgStyle}
+      labelBgPadding={labelBgPadding}
+      labelBgBorderRadius={labelBgBorderRadius}
+    />
+  );
+}
 
 function TopologyGraphNode({ data, selected }: NodeProps<GraphNode>) {
   const t = useTranslations('networkTopology');
@@ -36,7 +92,7 @@ function TopologyGraphNode({ data, selected }: NodeProps<GraphNode>) {
   return (
     <div
       className={cn(
-        'w-48 rounded-lg border border-dashed bg-card px-3 py-2 text-card-foreground transition-colors',
+        'h-full w-full rounded-lg border border-dashed bg-card px-3 py-2 text-card-foreground transition-colors',
         selected && 'border-primary bg-accent',
       )}
     >
@@ -80,6 +136,7 @@ function TopologyGraphNode({ data, selected }: NodeProps<GraphNode>) {
 }
 
 const nodeTypes = { topologyNode: TopologyGraphNode };
+const edgeTypes = { topologyLink: TopologyGraphEdge };
 const fitViewOptions = { maxZoom: 1, padding: 0.2 };
 
 export function TopologyGraph({
@@ -87,6 +144,7 @@ export function TopologyGraph({
   links,
   selectedId,
   selectedLinkId,
+  onClearSelection,
   onSelectNode,
   onSelectLink,
 }: {
@@ -94,11 +152,40 @@ export function TopologyGraph({
   links: TopologyLink[];
   selectedId?: string;
   selectedLinkId?: string;
+  onClearSelection: () => void;
   onSelectNode: (id: string) => void;
   onSelectLink: (id: string) => void;
 }) {
   const t = useTranslations('networkTopology');
   const { resolvedTheme } = useTheme();
+  const [layout, setLayout] = useState(() => ({
+    positions: loadPositions(),
+    dragging: false,
+  }));
+  useEffect(() => {
+    if (layout.dragging) return;
+    try {
+      localStorage.setItem(positionKey, JSON.stringify(layout.positions));
+    } catch {
+      // The layout remains usable when browser storage is unavailable.
+    }
+  }, [layout]);
+  const onNodesChange: OnNodesChange<GraphNode> = (changes) => {
+    const selected = changes.find(
+      (change) => change.type === 'select' && change.selected,
+    );
+    if (selected?.type === 'select' && selected.id !== selectedId)
+      onSelectNode(selected.id);
+    const moves = changes.filter((change) => change.type === 'position');
+    if (!moves.length) return;
+    setLayout(({ positions }) => {
+      const next = { ...positions };
+      for (const move of moves) {
+        if (move.position) next[move.id] = move.position;
+      }
+      return { positions: next, dragging: moves.some((move) => move.dragging) };
+    });
+  };
   const linked = useMemo(() => {
     const neighbors = new Set<string>();
     for (const link of links) {
@@ -108,17 +195,29 @@ export function TopologyGraph({
     return neighbors;
   }, [links, selectedId]);
   const nodes = useMemo(() => {
-    const offsets = new Map<string, number>();
-    const columns = nodeKinds.filter((kind) =>
-      inventory.some((node) => node.kind === kind),
-    );
+    const rows = { controller: 0, edge: 0, relay: 0, connector: 0, compute: 0 };
+    const columns = {
+      controller: 1,
+      edge: 0,
+      relay: 1,
+      connector: 2,
+      compute: 2,
+    };
+    const connectorCount = inventory.filter(
+      (item) => item.kind === 'connector',
+    ).length;
     return inventory.map((item): GraphNode => {
-      const offset = offsets.get(item.kind) ?? 0;
-      offsets.set(item.kind, offset + 1);
+      const row = rows[item.kind]++;
+      const offset = item.kind === 'compute' ? connectorCount : 0;
       return {
         id: item.id,
         type: 'topologyNode',
-        position: { x: columns.indexOf(item.kind) * 286, y: offset * 108 },
+        position: layout.positions[item.id] ?? {
+          x: columns[item.kind] * 264,
+          y: item.kind === 'controller' ? 0 : 136 + (row + offset) * 116,
+        },
+        width: nodeWidth,
+        height: item.access ? 88 : 68,
         data: { item },
         selected: item.id === selectedId,
         ariaLabel: `${item.name} · ${t(`kind.${item.kind}`)}`,
@@ -130,22 +229,40 @@ export function TopologyGraph({
         },
       };
     });
-  }, [inventory, linked, selectedId, t]);
+  }, [inventory, layout.positions, linked, selectedId, t]);
   const edges = useMemo(() => {
     const names = new Map(inventory.map((item) => [item.id, item.name]));
-    return links.flatMap((link): Edge[] => {
-      if (!names.has(link.source) || !names.has(link.target)) return [];
+    const boxes = new Map(
+      nodes.map(({ id, position, height }) => [
+        id,
+        {
+          left: position.x,
+          top: position.y,
+          right: position.x + nodeWidth,
+          bottom: position.y + (height ?? 68),
+        } satisfies NodeBox,
+      ]),
+    );
+    const obstacles = [...boxes.values()];
+    return links.flatMap((link): GraphEdge[] => {
+      const source = boxes.get(link.source);
+      const target = boxes.get(link.target);
+      if (!source || !target) return [];
+      const points = routeTopologyLink(source, target, obstacles);
+      if (!points.length) return [];
       const selected = link.id === selectedLinkId;
       const focused =
         selected || link.source === selectedId || link.target === selectedId;
+      const heartbeat = link.protocol === 'heartbeat';
       const color =
-        link.status === 'connected'
+        link.status === 'connected' && !heartbeat
           ? 'var(--color-success)'
           : link.status === 'failed'
             ? 'var(--color-destructive)'
             : 'var(--color-muted-foreground)';
-      const label =
-        link.rtt_ms != null
+      const label = heartbeat
+        ? t('heartbeat')
+        : link.rtt_ms != null
           ? `${link.protocol.toUpperCase()} · ${t('milliseconds', { value: Number(link.rtt_ms.toFixed(1)) })}`
           : link.status === 'failed' &&
               link.diagnostic_code &&
@@ -157,17 +274,19 @@ export function TopologyGraph({
           id: link.id,
           source: link.source,
           target: link.target,
-          type: 'smoothstep',
+          type: 'topologyLink',
+          data: { points },
           selected,
           ariaLabel: `${names.get(link.source)} → ${names.get(link.target)} · ${link.protocol.toUpperCase()} · ${label}`,
           style: {
             stroke: color,
-            strokeWidth: focused ? 2.4 : 1.4,
-            opacity: selectedId && !focused ? 0.24 : 1,
+            strokeWidth: focused ? 2.4 : heartbeat ? 1 : 1.4,
+            opacity:
+              selectedId && !focused ? 0.24 : heartbeat && !focused ? 0.45 : 1,
             strokeDasharray: link.status === 'connected' ? undefined : '5 4',
           },
           label:
-            focused || (!selectedId && inventory.length <= 30)
+            focused || (!heartbeat && !selectedId && inventory.length <= 30)
               ? label
               : undefined,
           labelStyle: { fill: 'var(--foreground)', fontSize: 11 },
@@ -177,13 +296,19 @@ export function TopologyGraph({
         },
       ];
     });
-  }, [inventory, links, selectedId, selectedLinkId, t]);
+  }, [inventory, links, nodes, selectedId, selectedLinkId, t]);
 
   return (
-    <div className='h-[min(63vh,720px)] min-h-80 w-full overflow-hidden rounded-lg border border-dashed bg-muted/20'>
+    <div
+      className='h-[min(63vh,720px)] min-h-80 w-full overflow-hidden rounded-lg border border-dashed bg-muted/20'
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') onClearSelection();
+      }}
+    >
       <ReactFlow
         aria-label={t('graph')}
         nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
         nodes={nodes}
         edges={edges}
         colorMode={resolvedTheme === 'dark' ? 'dark' : 'light'}
@@ -191,15 +316,23 @@ export function TopologyGraph({
         fitViewOptions={fitViewOptions}
         minZoom={0.16}
         maxZoom={1.6}
-        nodesDraggable={false}
+        nodesDraggable
+        selectNodesOnDrag={false}
+        nodeDragThreshold={4}
         nodesConnectable={false}
         connectOnClick={false}
         zoomOnDoubleClick={false}
         zoomOnScroll={false}
         deleteKeyCode={null}
-        onlyRenderVisibleElements
-        onNodeClick={(_, node) => onSelectNode(node.id)}
-        onEdgeClick={(_, edge) => onSelectLink(edge.id)}
+        onNodesChange={onNodesChange}
+        onPaneClick={onClearSelection}
+        onEdgesChange={(changes) => {
+          const selected = changes.find(
+            (change) => change.type === 'select' && change.selected,
+          );
+          if (selected?.type === 'select' && selected.id !== selectedLinkId)
+            onSelectLink(selected.id);
+        }}
         ariaLabelConfig={{
           'controls.ariaLabel': t('graph'),
           'controls.zoomIn.ariaLabel': t('zoomIn'),

@@ -2148,7 +2148,12 @@ export interface NetToolsProbeNodeResult {
   finished_at?: string;
 }
 
-export type TopologyNodeKind = 'edge' | 'compute' | 'relay' | 'connector';
+export type TopologyNodeKind =
+  | 'controller'
+  | 'edge'
+  | 'compute'
+  | 'relay'
+  | 'connector';
 
 export type TopologyComputeAccess =
   | 'verified_unix'
