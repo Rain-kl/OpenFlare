@@ -51,6 +51,7 @@ export function NodesPageClient({
   const Icon = isCompute ? Cpu : Server;
   const createLabel = isCompute ? compute('createInstance') : t('create');
   const queryClient = useQueryClient();
+  const [editingNode, setEditingNode] = useState<NodeItem | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [tagsOpen, setTagsOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<NodeItem | null>(null);
@@ -61,10 +62,21 @@ export function NodesPageClient({
   const [status, setStatus] = useState<NodeStatus | ''>('');
   const searchTooLong = new TextEncoder().encode(search.trim()).length > 256;
 
-  const resetNodeActions = useCallback(() => {
+  const closeEditor = useCallback(() => {
+    setEditingNode(null);
     setEditorOpen(false);
-    setDeleteTarget(null);
   }, []);
+
+  const resetNodeActions = useCallback(() => {
+    closeEditor();
+    setDeleteTarget(null);
+  }, [closeEditor]);
+
+  const openEditor = (node: NodeItem | null = null) => {
+    if (node && nodesQuery.isPlaceholderData) return;
+    setEditingNode(node);
+    setEditorOpen(true);
+  };
 
   useEffect(() => {
     if (searchTooLong || search.trim() === debouncedSearch) return;
@@ -118,12 +130,20 @@ export function NodesPageClient({
     resetNodeActions();
   }
 
-  const createMutation = useMutation({
-    mutationFn: (payload: NodeMutationPayload) =>
-      NodeService.createNode(payload),
-    onSuccess: async () => {
-      toast.success(t('created'));
-      setEditorOpen(false);
+  const saveMutation = useMutation({
+    mutationFn: ({
+      id,
+      payload,
+    }: {
+      id?: number;
+      payload: NodeMutationPayload;
+    }) =>
+      id !== undefined
+        ? NodeService.updateNode(id, payload)
+        : NodeService.createNode(payload),
+    onSuccess: async (_data, variables) => {
+      toast.success(variables.id !== undefined ? t('updated') : t('created'));
+      closeEditor();
       await queryClient.invalidateQueries({ queryKey: nodesQueryKey });
     },
     onError: (error) => {
@@ -182,7 +202,7 @@ export function NodesPageClient({
               size='icon-sm'
               aria-label={createLabel}
               title={createLabel}
-              onClick={() => setEditorOpen(true)}
+              onClick={() => openEditor()}
             >
               <Plus />
             </Button>
@@ -248,6 +268,7 @@ export function NodesPageClient({
               deletingId={
                 deleteMutation.isPending ? (deleteTarget?.id ?? null) : null
               }
+              onEdit={openEditor}
               onDelete={(node) => {
                 if (!nodesQuery.isPlaceholderData) setDeleteTarget(node);
               }}
@@ -271,12 +292,23 @@ export function NodesPageClient({
 
       <NodeEditorDialog
         open={editorOpen}
-        node={null}
+        node={editingNode}
         nodeType={nodeType}
-        submitting={createMutation.isPending}
-        onClose={() => setEditorOpen(false)}
+        submitting={
+          saveMutation.isPending ||
+          (Boolean(editingNode) && nodesQuery.isPlaceholderData)
+        }
+        onClose={closeEditor}
         onSubmit={async (payload) => {
-          await createMutation.mutateAsync(payload);
+          if (editingNode && nodesQuery.isPlaceholderData) return;
+          try {
+            await saveMutation.mutateAsync({
+              id: editingNode?.id,
+              payload,
+            });
+          } catch {
+            // saveMutation.onError surfaces the error toast and keeps the dialog open.
+          }
         }}
       />
 
