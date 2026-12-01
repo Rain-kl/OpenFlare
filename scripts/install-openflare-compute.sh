@@ -26,12 +26,13 @@ usage() {
 Install or update the OpenFlare Compute systemd service (Linux amd64/arm64).
 
 Usage:
-  install-openflare-compute.sh [canary | --version TAG] \
+  install-openflare-compute.sh [--install-or-update] [canary | --version TAG] \
     --server-url URL --token-file PATH [--user ACCOUNT] [-- COMPUTE_ARGS...]
   install-openflare-compute.sh --update [canary | --version TAG]
 
 The default channel is stable. Pass runtime options such as --direct-listen,
 --direct-url, --tls-cert, --tls-key, or --host-fingerprint after --.
+--install-or-update uses the installation arguments only on a new host.
 Update preserves the service configuration and node token.
 EOF
 }
@@ -39,6 +40,7 @@ EOF
 while [[ $# -gt 0 ]]; do
   case "$1" in
     canary|--canary) channel=canary; shift ;;
+    --install-or-update) mode=auto; shift ;;
     --update) mode=update; shift ;;
     --version) version="${2:?--version requires a release tag}"; shift 2 ;;
     --server-url) server_url="${2:?--server-url requires a URL}"; shift 2 ;;
@@ -84,7 +86,7 @@ if [[ -n "$version" ]]; then
   [[ "$version" =~ $release_pattern ]] || die "invalid Compute release tag: $version"
   [[ "$channel" == stable ]] || die "use either canary or --version"
 fi
-if [[ "$mode" == install ]]; then
+if [[ "$mode" != update ]]; then
   [[ "$server_url" == https://* || "$server_url" == http://* ]] || die "--server-url must be an HTTP or HTTPS URL"
   [[ -f "$token_file" && -s "$token_file" ]] || die "--token-file must point to a nonempty node token file"
   [[ "$service_user" =~ ^[a-z_][a-z0-9_-]*$ ]] || die "invalid service account"
@@ -165,6 +167,14 @@ source_dir="$download/$package"
 install -d -m 0755 "$install_dir"
 exec 9>"$install_dir/.install.lock"
 flock -n 9 || die "another Compute installation or update is in progress"
+if [[ "$mode" == auto ]]; then
+  if [[ -e "$unit" || -L "$unit" ]]; then
+    mode=update
+    log "updating Compute with the existing node configuration"
+  else
+    mode=install
+  fi
+fi
 stage="$(mktemp -d "$install_dir/.install.XXXXXX")"
 install -m 0755 "$source_dir/openflare-compute" "$stage/openflare-compute"
 

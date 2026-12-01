@@ -143,17 +143,16 @@ export function buildComputeInstallCommand(
   agentToken: string,
   canary: boolean,
 ) {
-  return [
-    '(',
-    '  set -e',
-    '  umask 077',
-    '  workdir=$(mktemp -d)',
-    '  trap \'rm -rf -- "$workdir"\' EXIT',
-    `  printf '%s\\n' ${quoteShellArgument(agentToken)} > "$workdir/node.token"`,
-    '  curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/install-openflare-compute.sh -o "$workdir/install.sh"',
-    `  sudo bash "$workdir/install.sh"${canary ? ' canary' : ''} --server-url ${quoteShellArgument(serverUrl)} --token-file "$workdir/node.token"`,
-    ')',
-  ].join('\n');
+  const steps = [
+    'set -e',
+    'umask 077',
+    'workdir=$(mktemp -d)',
+    'trap \'rm -rf -- "$workdir"\' EXIT',
+    `printf '%s\\n' ${quoteShellArgument(agentToken)} > "$workdir/node.token"`,
+    'curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/install-openflare-compute.sh -o "$workdir/install.sh"',
+    `sudo bash "$workdir/install.sh" --install-or-update${canary ? ' canary' : ''} --server-url ${quoteShellArgument(serverUrl)} --token-file "$workdir/node.token"`,
+  ];
+  return `(${steps.join('; ')})`;
 }
 
 export function buildEdgeDockerInstallCommand(
