@@ -896,6 +896,9 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                     def do_POST(self):
                         body = self.rfile.read(int(self.headers["Content-Length"]))
                         calls.append((self.path, self.headers["X-OpenFlare-Compute-Grant"], body))
+                        if self.path == "/drop":
+                            self.close_connection = True
+                            return
                         self.answer(body)
 
                 socket_path = root / "compute.sock"
@@ -924,12 +927,12 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                     return dict(compute_releases=[release], compute_routes=[
                         dict(release, replicas=[dict(node_id=3, paths=paths)])] if paths else [])
 
-                def call(port):
+                def call(port, path="/echo?q=1"):
                     client = http.client.HTTPSConnection("127.0.0.1", port, timeout=4,
                                                         context=ssl._create_unverified_context())
                     with socket.create_connection(("127.0.0.1", port), 4) as raw:
                         client.sock = client._context.wrap_socket(raw, server_hostname="compute.edge.test")
-                        client.request("POST", "/echo?q=1", b"hello", headers={"Host": "compute.edge.test"})
+                        client.request("POST", path, b"hello", headers={"Host": "compute.edge.test"})
                         response = client.getresponse()
                         return response.status, response.read()
 
@@ -945,17 +948,23 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 for node in (a, b):
                     node.ofc_graph_revision, node.ofc_graph = "three-hop.v1", graph
                 call_grant = grant(1)
-                a.compute_routes = routes(dict(kind="ofc", ofc_peers=[b.node_id],
-                                               expires_at=expires, grant=call_grant))
+                mesh_path = dict(kind="ofc", ofc_peers=[b.node_id], expires_at=expires, grant=call_grant)
+                a.compute_routes = routes(mesh_path, dict(mesh_path, priority=5))
                 wait_for_graph(1)
                 before = len(calls)
                 assert call(a_port) == (200, b"hello")
                 assert calls[before:] == [("/echo?q=1", call_grant, b"hello")]
+                assert call(a_port, "/drop")[0] >= 500
+                assert calls[before + 1:] == [("/drop", call_grant, b"hello")]
+
+                b.ofc_graph = []
+                wait_for_graph(0, logs[1:])
+                assert call(a_port)[0] == 503 and len(calls) == before + 2
                 a.ofc_graph = []
                 wait_for_graph(0, logs[:1])
-                assert call(a_port)[0] == 503 and len(calls) == before + 1
+                assert call(a_port)[0] == 503 and len(calls) == before + 2
                 assert call(b_port) == (200, b"hello")
-                print("Edge mesh Compute uses the Unix executor and honors link revocation")
+                print("Edge mesh Compute uses the Unix executor, honors link revocation, and does not replay POST")
                 return
             if http_sharing:
                 a.ofc_neighbors, b.ofc_neighbors = [advertise(b)], [advertise(a)]
