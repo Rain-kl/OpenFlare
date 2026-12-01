@@ -22,6 +22,43 @@ export function statusTone(status: string) {
   return 'neutral';
 }
 
+export function accessTone(access?: string) {
+  if (
+    access === 'verified_unix' ||
+    access === 'verified_direct' ||
+    access === 'verified_relay'
+  ) {
+    return 'success';
+  }
+  if (access === 'candidate') return 'info';
+  if (access === 'executor_not_ready') return 'warning';
+  if (
+    access === 'no_candidate_paths' ||
+    access === 'connection_failed' ||
+    access === 'auth_failed'
+  ) {
+    return 'destructive';
+  }
+  return 'neutral';
+}
+
+export function accessToneClass(access?: string) {
+  const tone = accessTone(access);
+  if (tone === 'success') return 'text-success';
+  if (tone === 'warning') return 'text-warning';
+  if (tone === 'destructive') return 'text-destructive';
+  return 'text-muted-foreground';
+}
+
+export function isComputeUnhealthyAccess(access?: string) {
+  return (
+    access === 'no_candidate_paths' ||
+    access === 'connection_failed' ||
+    access === 'auth_failed' ||
+    access === 'executor_not_ready'
+  );
+}
+
 export function nodeDetailHref(node: TopologyNode) {
   const base = {
     edge: '/nodes/detail',

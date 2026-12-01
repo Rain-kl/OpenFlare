@@ -1,34 +1,32 @@
 # 部署 OpenFlare Compute
 
-`openflare-compute` 从主控领取部署，在 Wasmtime 中运行 WASI HTTP 应用。在控制台依次选择 **边缘计算 → 实例管理 → 新增实例**。实例详情的 **概览** 可查看执行器容量和主机资源，**部署与设置** 可复制 Linux 安装命令，或查看专属令牌并将其保存到本地文件。节点使用 HTTP 或 HTTPS 连接主控，公网 Edge 通过认证 HTTPS 或现有 Tunnel 访问执行器。Wasm 应用和部署版本在 **边缘计算 → 应用管理** 中维护。
+`openflare-compute` 从主控领取部署，在 Wasmtime 中运行 WASI HTTP 应用。在控制台依次选择 **边缘计算 → 实例管理 → 新增实例**。实例详情的 **概览** 可查看执行器容量和主机资源，**部署与设置** 可复制 Linux 安装命令、查看直连端点与本地 Unix Socket 状态，或查看专属令牌。节点使用 HTTP 或 HTTPS 连接主控，启动后按 **同机 Unix Socket → 直连 HTTP(S) → 中继内网穿透** 的顺序自动建立 Edge 调用路径。Wasm 应用和部署版本在 **边缘计算 → 应用管理** 中维护。
 
 ## Linux 主机安装
 
 安装包适用于 Debian 12、Ubuntu 24.04 或使用兼容 glibc 的 amd64、arm64 Linux 主机。系统需运行 systemd，并提供 `curl`、`tar`、`flock`、`sha256sum`、`awk`、`sed` 和 `sort`。Canary 和正式版选择直接读取 GitHub Release API，无需安装 JSON 工具。
 
-公网或可直达私网节点可使用下列命令安装。TLS 证书须覆盖节点地址并受调用方 Edge 信任，PEM 证书和私钥须允许服务账户 `openflare-compute` 读取。
+安装脚本默认在 `/run/openflare-compute/function.sock` 监听同机调用 socket；当同主机存在主机指纹一致的 Edge 时，Compute 自检通过后自动使用本机 Unix Socket 建连。如需开放跨节点直连，可在 `--` 之后传入 `--direct-listen` 和 `--direct-url`（使用 HTTPS 时一并传入 `--tls-cert` 与 `--tls-key`）。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/install-openflare-compute.sh |
   sudo bash -s -- --server-url https://control.example.com \
     --token-file ./compute-node.token -- \
     --direct-listen 0.0.0.0:9443 \
+    --direct-url https://compute.example.com:9443 \
     --tls-cert /etc/openflare-tls/fullchain.pem \
     --tls-key /etc/openflare-tls/privkey.pem
 ```
 
-在同一节点的配置中填写直连地址，例如 `https://compute.example.com:9443`。安装脚本默认选正式版，执行器参数放在 `--` 之后。安装 Canary 时在 `--` 之前加 `canary`，安装指定版本时加 `--version compute-v0.1.0`。
+也可以在控制台节点编辑页补充或覆盖 `compute_direct_url`。安装脚本默认选正式版，执行器参数放在 `--` 之后。安装 Canary 时在 `--` 之前加 `canary`，安装指定版本时加 `--version compute-v0.1.0`。
 
-节点位于 NAT 后方时，按[内网计算接入流程](../guide/automation.md#将内网计算节点接入公网-edge)绑定计算 Tunnel。使用 systemd 安装的 OpenFlared 时，让两个服务使用同一个 `openflared` 账户，并将以下执行器参数传给安装脚本。
+节点位于 NAT 后方且没有可直达的公网或内网端点时，无需额外配置隧道或启动 `openflared`：只要控制端存在已配置 `compute_gateway_url` 的在线 Relay，`openflare-compute` 会在需要兜底时自动探测 Relay 并建立 Noise 内网穿透会话。若只需内网穿透兜底，可省略 `--direct-listen` 参数：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/install-openflare-compute.sh |
   sudo bash -s -- --server-url https://control.example.com \
-    --token-file ./compute-node.token --user openflared -- \
-    --tunnel-id 42 --tunnel-call-key '<COMPUTE_CALL_KEY>'
+    --token-file ./compute-node.token
 ```
-
-在 `openflared.service` 的现有启动参数后添加 `--compute-invoke-socket /run/openflare-compute/function.sock`，再重启 `openflared`。计算节点令牌与 Tunnel 引导令牌分别提供给两个服务。
 
 脚本安装并启用 `openflare-compute.service`。节点令牌保存在 `/etc/openflare-compute/node.token`，执行器位于 `/opt/openflare-compute/openflare-compute`。用 `systemctl status openflare-compute` 检查服务，随后在主控确认节点上线并上报资源。
 

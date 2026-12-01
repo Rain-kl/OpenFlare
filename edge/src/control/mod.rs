@@ -2,7 +2,7 @@ use crate::config::SnapshotStore;
 pub(crate) use openflare_compute_call::control as compute;
 pub(crate) use compute::read_control_body;
 use compute::{decode_bounded_response, ApiResponse, RetryDelay};
-mod compute_probe;
+pub(crate) mod compute_probe;
 pub(crate) mod compute_routing;
 pub(crate) mod config_sync;
 mod node_ip;
@@ -62,8 +62,12 @@ pub struct Runtime {
     ready: Arc<AtomicBool>,
     heartbeat_received: Arc<Notify>,
     compute_executor: Option<compute::Executor>,
+    compute_invoke_socket: Option<String>,
+    host_fingerprint: String,
     compute_routes: compute_routing::RemoteRoutes,
+    compute_probes: compute_probe::ProbeTargets,
     compute_paths: crate::proxy::compute_paths::PathQuality,
+    compute_observations: compute_probe::ObservationRecorder,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +93,10 @@ struct NodePayload<'a> {
     config_sync_version: u8,
     edge_update_supported: bool,
     edge_update_ready: bool,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    host_fingerprint: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    compute_invoke_socket: &'a str,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     compute_executor_supported: bool,
     compute_routing_supported: bool,
@@ -96,6 +104,8 @@ struct NodePayload<'a> {
     compute_capacity: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     compute_metrics: Vec<serde_json::Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    compute_path_observations: Vec<compute_probe::PathObservationReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ofc_peer: Option<crate::ofc::peer::Advertisement>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
@@ -127,6 +137,7 @@ struct Heartbeat {
     agent_settings: Option<AgentSettings>,
     compute_routes: Option<Vec<compute_routing::RemoteRoute>>,
     compute_releases: Option<Vec<compute_routing::ActiveRelease>>,
+    compute_probes: Option<Vec<compute_probe::ConnectivityTarget>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -216,8 +227,12 @@ impl Runtime {
             ready: Arc::default(),
             heartbeat_received: Arc::default(),
             compute_executor: None,
+            compute_invoke_socket: None,
+            host_fingerprint: openflare_compute_call::host_fingerprint().unwrap_or_default(),
             compute_routes: Default::default(),
+            compute_probes: Default::default(),
             compute_paths: Default::default(),
+            compute_observations: Default::default(),
         })
     }
 
@@ -226,11 +241,22 @@ impl Runtime {
         self
     }
 
+    pub fn with_host_fingerprint(mut self, fingerprint: Option<String>) -> Self {
+        if let Some(value) = fingerprint.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()) {
+            self.host_fingerprint = value;
+        }
+        self
+    }
+
     pub(crate) fn with_compute_executor(
         mut self,
         control_socket: Option<PathBuf>,
         invoke_socket: Option<PathBuf>,
     ) -> Result<Self> {
+        if let Some(path) = invoke_socket.as_ref() {
+            anyhow::ensure!(path.is_absolute(), "compute invoke socket must be absolute");
+            self.compute_invoke_socket = Some(path.to_string_lossy().into_owned());
+        }
         self.compute_executor = control_socket
             .map(|control_socket| compute::Executor::open(control_socket, invoke_socket))
             .transpose()?;
@@ -278,6 +304,10 @@ impl Runtime {
 
     pub(crate) fn compute_paths(&self) -> crate::proxy::compute_paths::PathQuality {
         self.compute_paths.clone()
+    }
+
+    pub(crate) fn compute_observations(&self) -> compute_probe::ObservationRecorder {
+        self.compute_observations.clone()
     }
 
     async fn run(&self) {
@@ -346,7 +376,12 @@ impl Runtime {
                     authenticated.pages_ofpd.regional(),
                 ),
                 authenticated.pages_ofpd.run_regional(),
-                compute_probe::run(&authenticated.compute_routes, &authenticated.compute_paths),
+                compute_probe::run(
+                    &authenticated.compute_routes,
+                    &authenticated.compute_probes,
+                    &authenticated.compute_paths,
+                    &authenticated.compute_observations,
+                ),
                 async {
                     if let Some(executor) = &authenticated.compute_executor {
                         executor
@@ -440,6 +475,9 @@ impl Runtime {
             }
             if let Some(releases) = response.compute_releases {
                 self.compute_routes.replace(releases, response.compute_routes);
+            }
+            if let Some(probes) = response.compute_probes {
+                self.compute_probes.replace(probes);
             }
             let performance_policy = match manifest.resources.get(PERFORMANCE_KEY) {
                 Some(resource) => match resource.read(self, PERFORMANCE_KEY).await {
@@ -702,10 +740,13 @@ impl Runtime {
             config_sync_version: config_sync::VERSION,
             edge_update_supported: update::supported(),
             edge_update_ready: false,
+            host_fingerprint: &self.host_fingerprint,
+            compute_invoke_socket: self.compute_invoke_socket.as_deref().unwrap_or(""),
             compute_executor_supported: self.compute_executor.is_some(),
             compute_routing_supported: false,
             compute_capacity: None,
             compute_metrics: Vec::new(),
+            compute_path_observations: Vec::new(),
             ofc_peer: None,
             access_logs: Vec::new(),
             last_error: "",
@@ -763,6 +804,7 @@ impl Runtime {
             Some(executor) => tokio::join!(executor.capacity(), executor.take_metrics()),
             None => (None, Vec::new()),
         };
+        let pending_observations = self.compute_observations.take_batch();
         let payload = NodePayload {
             schema_version: 2,
             node_id,
@@ -779,10 +821,13 @@ impl Runtime {
             config_sync_version: config_sync::VERSION,
             edge_update_supported: update::supported(),
             edge_update_ready: self.ready.load(Ordering::Acquire),
+            host_fingerprint: &self.host_fingerprint,
+            compute_invoke_socket: self.compute_invoke_socket.as_deref().unwrap_or(""),
             compute_executor_supported: self.compute_executor.is_some(),
             compute_routing_supported: true,
             compute_capacity,
             compute_metrics,
+            compute_path_observations: pending_observations.clone(),
             ofc_peer: self
                 .pages_ofpd
                 .regional()
@@ -791,15 +836,30 @@ impl Runtime {
             last_error,
             telemetry: Some(collector.sample(status, message, last_error, &node_ip)),
         };
-        let response = self
+        let response = match self
             .client
             .post(format!("{}/api/v1/agent/nodes/heartbeat", self.base_url))
             .header("X-Agent-Token", &self.token)
             .json(&payload)
             .send()
-            .await?;
+            .await
+        {
+            Ok(response) => response,
+            Err(error) => {
+                self.compute_observations
+                    .restore_batch(pending_observations);
+                return Err(error.into());
+            }
+        };
         self.clear_keys_if_revoked(&response);
-        let decoded = decode_response(response).await?;
+        let decoded = match decode_response(response).await {
+            Ok(decoded) => decoded,
+            Err(error) => {
+                self.compute_observations
+                    .restore_batch(pending_observations);
+                return Err(error);
+            }
+        };
         if !acknowledged.is_empty() {
             let spool = self.access_logs.clone();
             if let Err(error) = tokio::task::spawn_blocking(move || spool.commit(acknowledged))

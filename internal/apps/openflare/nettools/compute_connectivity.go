@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/tunnel"
+	"github.com/Rain-kl/Wavelet/internal/apps/openflare/compute"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/websocket"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
@@ -41,7 +41,7 @@ func dispatchComputeProbe(ctx context.Context, input ComputeProbeInput) (*ProbeT
 	if err != nil {
 		return nil, err
 	}
-	if edge.NodeType != edgeNodeType || edge.IsQuarantined() {
+	if (edge.NodeType != "" && edge.NodeType != edgeNodeType) || edge.IsQuarantined() {
 		return nil, newValidationError("topologyEdgeRequired")
 	}
 	executor, err := repository.GetOpenFlareNodeByID(ctx, input.ExecutorID)
@@ -54,7 +54,7 @@ func dispatchComputeProbe(ctx context.Context, input ComputeProbeInput) (*ProbeT
 	if executor.NodeType != model.OpenFlareComputeNodeType || executor.IsQuarantined() {
 		return nil, newValidationError("topologyComputeRequired")
 	}
-	probe, err := tunnel.BuildComputeConnectivityProbe(ctx, edge, executor)
+	probe, err := compute.BuildComputeConnectivityProbe(ctx, edge, executor)
 	if err != nil {
 		return nil, err
 	}
@@ -62,14 +62,21 @@ func dispatchComputeProbe(ctx context.Context, input ComputeProbeInput) (*ProbeT
 	result := &ProbeNodeResult{NodeID: edge.NodeID, NodeName: edge.Name, Status: NodeResultStatusPending}
 	state := &ProbeTaskState{
 		TaskID: "compute-" + uuid.NewString(), Kind: computeConnectivityKind, Target: executor.Name,
-		CreatedAt: now, ExpiresAt: now.Add(taskTTL), Nodes: []*ProbeNodeResult{result},
+		ExecutorID: executor.ID, CreatedAt: now, ExpiresAt: now.Add(taskTTL), Nodes: []*ProbeNodeResult{result},
 	}
 	if len(probe.Paths) == 0 {
 		result.Status = NodeResultStatusFailed
-		result.Error = "computePathUnavailable"
+		result.Error = "noCandidatePaths"
+		result.Compute = []protocol.ComputeConnectivitySample{{
+			Outcome:        model.ComputeDiagnosticNoCandidatePaths,
+			DiagnosticCode: model.ComputeDiagnosticNoCandidatePaths,
+		}}
+		result.FinishedAt = now.Format(time.RFC3339)
+		recomputeTaskCounters(state, now)
 		saveTaskState(ctx, state)
 		return state, nil
 	}
+	recomputeTaskCounters(state, now)
 	saveTaskState(ctx, state)
 	if !websocket.DispatchNetProbeTask(ctx, edge.NodeID, protocol.NetProbeTaskDispatch{
 		ProbeID: state.TaskID, Kind: computeConnectivityKind, Compute: probe,

@@ -384,7 +384,7 @@
       "computeDesc": "Connect OpenFlare Compute to the controller with this instance token.",
       "computeToken": "Instance token",
       "computeScriptLabel": "Linux installation script",
-      "computeScriptHint": "This command connects the instance to the controller. Use authenticated HTTPS or a compute tunnel for application traffic.",
+      "computeScriptHint": "This command connects the instance to the controller. At startup, Compute automatically establishes connectivity via same-host Unix socket, direct HTTP(S), or Relay fallback.",
       "canaryVersion": "Canary",
       "edgeTitle": "Edge node deploy",
       "edgeDesc": "Use the Agent Token to join an edge node to the control plane.",

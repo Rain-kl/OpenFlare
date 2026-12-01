@@ -31,7 +31,8 @@ func TestComputeReleaseAPI(t *testing.T) {
 	router, conn, cleanup := setupAdminMiddlewareTest(t)
 	t.Cleanup(cleanup)
 	require.NoError(t, conn.AutoMigrate(&model.SystemConfig{}, &model.TaskExecution{}, &model.Upload{}, &model.UploadStat{},
-		&model.OpenFlareNode{}, &model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{}, &model.Tunnel{}))
+		&model.OpenFlareNode{}, &model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{},
+		&model.ComputeRelayAttachment{}, &model.ComputePathObservation{}, &model.Tunnel{}))
 	storage := objectstore.DefaultConfig()
 	storage.Local.Root = t.TempDir()
 	configJSON, err := json.Marshal(storage)
@@ -153,9 +154,17 @@ func testComputeReplicas(t *testing.T, conn *gorm.DB, admin computeTestClient, a
 	createExecutor := func(name, group string) (model.OpenFlareNode, computeTestClient) {
 		node := computeTestNode(t, name)
 		node.NodeType, node.NetworkGroup = model.OpenFlareComputeNodeType, group
+		node.ComputeInvokeSocket = "/run/openflare-compute/" + name + ".sock"
 		require.NoError(t, conn.Create(&node).Error)
 		t.Cleanup(func() { agent.InvalidateNodeAccessTokenCache(node.NodeID) })
-		require.NoError(t, conn.Create(&model.Tunnel{TunnelID: name, Name: name, ComputeNodeID: &node.ID}).Error)
+		require.NoError(t, conn.Create(&model.ComputeRelayAttachment{
+			ComputeNodeID:  node.ID,
+			RelayID:        1,
+			ServiceName:    fmt.Sprintf("compute_node_%d", node.ID),
+			Transport:      model.TunnelTransportNoise,
+			SessionToken:   "cmp_test_" + name,
+			LeaseExpiresAt: time.Now().UTC().Add(3 * time.Minute),
+		}).Error)
 		client := computeTestClient{t: t, router: admin.router, header: "X-Agent-Token", token: node.AccessToken}
 		client.post("/agent/compute/heartbeat", fmt.Sprintf(`{"version":"test","config_sync_version":%d,
 			"compute_capacity":{"architecture":"aarch64","runtime":%q,"affinity_cores":2,"effective_cpu_millis":1000,

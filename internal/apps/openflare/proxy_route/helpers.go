@@ -564,15 +564,11 @@ func validateTunnelRouteInput(ctx context.Context, tunnelID *uint, targetAddr, t
 	if tunnelID == nil || *tunnelID == 0 {
 		return badRequestError(errProxyRouteTunnelIDReq)
 	}
-	tun, err := repository.GetTunnelByID(ctx, *tunnelID)
-	if err != nil {
+	if _, err := repository.GetTunnelByID(ctx, *tunnelID); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return notFoundError(errProxyRouteTunnelMissing, err)
 		}
 		return err
-	}
-	if tun.ComputeNodeID != nil {
-		return badRequestError(errProxyRouteComputeTunnel)
 	}
 	if strings.TrimSpace(targetAddr) == "" {
 		return badRequestError(errProxyRouteTunnelAddrReq)

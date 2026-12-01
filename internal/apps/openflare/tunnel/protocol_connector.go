@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -186,27 +185,11 @@ func connectorRelayCandidates(ctx context.Context, tun *model.Tunnel) ([]protoco
 	relayByID := make(map[uint]model.TunnelRelay, len(candidates))
 	for i := range candidates {
 		r := candidates[i]
-		if tun.ComputeNodeID != nil && !computeRelayEligible(ctx, &r, tun) {
-			continue
-		}
 		gatewayAddr := strings.TrimSpace(r.GatewayAddr)
 		if gatewayAddr == "" {
 			gatewayAddr = r.PublicAddr
 		}
 		gatewayPort, gatewayTLS := r.GatewayPort, r.GatewayTLS
-		if tun.ComputeNodeID != nil {
-			endpoint, err := parseComputeGatewayURL(r.ComputeGatewayURL)
-			if err != nil {
-				continue
-			}
-			gatewayAddr, gatewayPort, gatewayTLS = endpoint.Hostname(), 443, true
-			if port := endpoint.Port(); port != "" {
-				gatewayPort, err = strconv.Atoi(port)
-				if err != nil {
-					continue
-				}
-			}
-		}
 		relayByID[r.ID] = r
 		candidateViews = append(candidateViews, protocol.TunnelRelayCandidate{
 			ID:                  r.ID,
@@ -242,9 +225,7 @@ func connectorAttachmentGrants(ctx context.Context, tun *model.Tunnel, connector
 			return nil, err
 		}
 		for _, att := range existing {
-			if att.State == model.TunnelAttachmentStateStale ||
-				(tun.ComputeNodeID != nil && (relayByID[att.RelayID].ID == 0 ||
-					att.Transport != model.TunnelTransportNoise || !computeAttachmentCurrent(tun, &att))) {
+			if att.State == model.TunnelAttachmentStateStale {
 				continue
 			}
 			var expiresUnix int64
@@ -266,20 +247,6 @@ func connectorAttachmentGrants(ctx context.Context, tun *model.Tunnel, connector
 }
 
 func buildConnectorConfig(ctx context.Context, tun *model.Tunnel, candidateViews []protocol.TunnelRelayCandidate, grantViews []protocol.TunnelConnectorAttachmentGrant) (*protocol.TunnelConnectorConfigResponse, error) {
-	if tun.ComputeNodeID != nil {
-		key, err := computePublicKey(tun)
-		if err != nil {
-			return nil, err
-		}
-		return &protocol.TunnelConnectorConfigResponse{
-			TunnelID: tun.ID, TunnelPublicID: tun.TunnelID, Name: tun.Name, ConfigRevision: tun.ConfigRevision,
-			Enabled: tun.Enabled, PoolID: tun.PoolID, HARelayCount: tun.HARelayCount,
-			PreferredTransport: model.TunnelTransportNoise, FallbackTransports: []string{model.TunnelTransportNoise},
-			ClientProxyURL: tun.ClientProxyURL, CandidateRelays: candidateViews, Attachments: grantViews,
-			Routes: []protocol.TunnelHTTPRouteRule{}, ComputeCallKey: key,
-		}, nil
-	}
-
 	routes, err := repository.ListEnabledProxyRoutesByTunnelID(ctx, tun.ID)
 	if err != nil {
 		return nil, err
@@ -429,9 +396,6 @@ func validateNegotiateAttachmentsInput(
 	if !tun.Enabled {
 		return "", newValidationError(errTunnelDisabled)
 	}
-	if tun.ComputeNodeID != nil && !slices.Contains(req.Capabilities, protocol.ComputeIngressCapability) {
-		return "", newValidationError(errComputeTunnelCapability)
-	}
 	connectorID := strings.TrimSpace(req.ConnectorID)
 	if connectorID == "" {
 		return "", newValidationError(errTunnelConnectorRequired)
@@ -444,9 +408,6 @@ func validateNegotiateAttachmentsInput(
 		return "", newQuarantineError(errTunnelConnectorRevoked)
 	}
 	if len(req.Desired) == 0 {
-		return "", newValidationError(errTunnelDesiredRelaysInvalid)
-	}
-	if tun.ComputeNodeID != nil && len(req.Desired) > min(tun.HARelayCount, maxComputeRelayPaths) {
 		return "", newValidationError(errTunnelDesiredRelaysInvalid)
 	}
 	return connectorID, nil
@@ -504,23 +465,13 @@ func negotiateSingleRelayAttachment(
 	if !slices.Contains(supported, transport) {
 		return model.TunnelAttachment{}, protocol.TunnelConnectorAttachmentGrant{}, "", newValidationError(errRelayTransportsInvalid)
 	}
-	if tun.ComputeNodeID != nil && (transport != model.TunnelTransportNoise || !computeRelayEligible(ctx, relay, tun) ||
-		relay.LastSeenAt == nil || time.Since(*relay.LastSeenAt) > resolveRelayOfflineWindow(ctx)) {
-		return model.TunnelAttachment{}, protocol.TunnelConnectorAttachmentGrant{}, "", newValidationError(errComputeTunnelCapability)
-	}
 
 	prev, hasPrev := existingByRelay[relay.ID]
-	if tun.ComputeNodeID != nil {
-		hasPrev = hasPrev && computeAttachmentCurrent(tun, &prev)
-	}
 	sessionToken, state, err := resolveAttachmentSession(prev, hasPrev)
 	if err != nil {
 		return model.TunnelAttachment{}, protocol.TunnelConnectorAttachmentGrant{}, "", err
 	}
 	serviceName := fmt.Sprintf("http_t%d_%s", tun.ID, sanitizeConnectorToken(connectorID))
-	if tun.ComputeNodeID != nil {
-		serviceName = computeServiceName(tun, sessionToken)
-	}
 
 	row := model.TunnelAttachment{
 		TunnelID:       tun.ID,

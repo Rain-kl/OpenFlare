@@ -109,6 +109,18 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 		ID: 1, ProjectID: projectCompute.ID, NodeID: "executor", CapturedAt: time.Now().UTC(),
 		ComputeExecutionSample: analytics.ComputeExecutionSample{DeploymentID: deployment.ID, Executions: 1},
 	}).Error)
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202612010002))
+	require.False(t, db.Migrator().HasColumn(&model.Tunnel{}, "compute_node_id"))
+	require.False(t, db.Migrator().HasColumn(&model.Tunnel{}, "compute_call_seed"))
+	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "host_fingerprint"))
+	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "compute_invoke_socket"))
+	require.True(t, db.Migrator().HasTable(&model.ComputeRelayAttachment{}))
+	require.True(t, db.Migrator().HasTable(&model.ComputePathObservation{}))
+	require.NoError(t, goose.DownTo(sqlDB, directory, 202611300012))
+	require.False(t, db.Migrator().HasTable(&model.ComputePathObservation{}))
+	require.False(t, db.Migrator().HasTable(&model.ComputeRelayAttachment{}))
+	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "host_fingerprint"))
+	require.True(t, db.Migrator().HasColumn(&model.Tunnel{}, "compute_node_id"))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611300006))
 	require.False(t, db.Migrator().HasTable(&analytics.ComputeMetricSnapshot{}))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611300005))

@@ -90,7 +90,7 @@ export function TopologyDiagnostics({
     target.kind === 'compute' ||
     (target.kind !== 'connector' && Boolean(target.address));
   const resultLabels: Record<string, string> = {
-    computePathUnavailable: t('noComputePath'),
+    noCandidatePaths: t('noComputePath'),
     computeProbeBusy: t('probeBusy'),
     computeProbeClientUnavailable: t('probeFailed'),
   };
@@ -190,36 +190,71 @@ export function TopologyDiagnostics({
                     : t('probeFailed'))}
             </p>
           )}
-          {result.compute?.map((path) => (
-            <div
-              key={`${path.tunnel_id ?? 0}:${path.relay_id ?? 0}`}
-              className='flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-dashed pt-2 text-xs'
-            >
-              <span className='min-w-0 font-medium wrap-anywhere'>
-                {path.relay_id
-                  ? (nodes.find(
-                      (node) =>
-                        node.kind === 'relay' && node.ref_id === path.relay_id,
-                    )?.name ?? t('kind.relay'))
-                  : t('direct')}
-              </span>
-              <StatusBadge tone={path.outcome === 'connected' ? 'success' : 'destructive'}>
-                {t.has(`outcome.${path.outcome}`)
-                  ? t(`outcome.${path.outcome}`)
-                  : t('probeFailed')}
-              </StatusBadge>
-              <span className='w-full tabular-nums text-muted-foreground'>
-                {path.rtt_ms !== undefined
-                  ? t('milliseconds', { value: Number(path.rtt_ms.toFixed(1)) })
-                  : path.http_code
-                    ? `HTTP ${path.http_code}`
-                    : '—'}
-              </span>
-            </div>
-          ))}
+          {result.compute?.map((path, index) => {
+            const relayNode = path.relay_id
+              ? nodes.find(
+                  (node) =>
+                    node.kind === 'relay' && node.ref_id === path.relay_id,
+                )
+              : undefined;
+            const pathKind =
+              path.path_kind ?? (path.relay_id ? 'relay' : 'direct');
+            const pathLabel =
+              pathKind === 'local_unix'
+                ? t('pathKind.local_unix')
+                : pathKind === 'relay'
+                  ? `${relayNode?.name ?? t('kind.relay')} · ${t('pathKind.relay')}`
+                  : t('pathKind.direct');
+            const outcomeTone =
+              path.outcome === 'connected'
+                ? 'success'
+                : path.diagnostic_code === 'executor_not_ready' ||
+                    path.outcome === 'executor_not_ready'
+                  ? 'warning'
+                  : 'destructive';
+            return (
+              <div
+                key={`${pathKind}:${path.relay_id ?? 0}:${index}`}
+                className='flex flex-col gap-1 border-t border-dashed pt-2 text-xs'
+              >
+                <div className='flex flex-wrap items-center justify-between gap-2'>
+                  <span className='min-w-0 font-medium wrap-anywhere'>
+                    {pathLabel}
+                  </span>
+                  <StatusBadge tone={outcomeTone}>
+                    {t.has(`outcome.${path.outcome}`)
+                      ? t(`outcome.${path.outcome}`)
+                      : t('probeFailed')}
+                  </StatusBadge>
+                </div>
+                <div className='flex flex-wrap items-center justify-between gap-2 text-muted-foreground tabular-nums'>
+                  <span>
+                    {path.rtt_ms !== undefined && path.rtt_ms > 0
+                      ? t('milliseconds', {
+                          value: Number(path.rtt_ms.toFixed(1)),
+                        })
+                      : path.http_code
+                        ? `HTTP ${path.http_code}`
+                        : '—'}
+                  </span>
+                  {path.diagnostic_code &&
+                    t.has(`diagnostic.${path.diagnostic_code}`) && (
+                      <span>{t(`diagnostic.${path.diagnostic_code}`)}</span>
+                    )}
+                </div>
+                {path.detail && (
+                  <p className='text-[11px] text-muted-foreground wrap-anywhere'>
+                    {path.detail}
+                  </p>
+                )}
+              </div>
+            );
+          })}
           {result.ping && (
             <div className='flex flex-wrap items-center justify-between gap-2 text-xs'>
-              <StatusBadge tone={result.ping.received ? 'success' : 'destructive'}>
+              <StatusBadge
+                tone={result.ping.received ? 'success' : 'destructive'}
+              >
                 {t(result.ping.received ? 'status.connected' : 'status.failed')}
               </StatusBadge>
               <span className='tabular-nums'>

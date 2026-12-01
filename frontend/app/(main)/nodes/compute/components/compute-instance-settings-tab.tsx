@@ -66,11 +66,41 @@ export function ComputeInstanceSettingsTab({ node }: { node: NodeItem }) {
             },
             {
               label: compute('directEndpoint'),
-              value: node.compute_direct_url || t('notConfigured'),
-              fullWidth: true,
+              value:
+                node.compute_direct_url ||
+                node.compute_advertised_direct_url ||
+                t('notConfigured'),
+            },
+            {
+              label: compute('invokeSocket'),
+              value: node.compute_invoke_socket ? (
+                <span className='font-mono text-xs wrap-anywhere'>
+                  {node.compute_invoke_socket}
+                </span>
+              ) : (
+                '—'
+              ),
+            },
+            {
+              label: compute('hostFingerprint'),
+              value: node.host_fingerprint ? (
+                <span className='font-mono text-xs wrap-anywhere'>
+                  {node.host_fingerprint}
+                </span>
+              ) : (
+                '—'
+              ),
             },
           ]}
         />
+        {(node.compute_direct_url || node.compute_advertised_direct_url)
+          ?.trim()
+          .toLowerCase()
+          .startsWith('http://') && (
+          <p className='mt-3 text-xs text-warning'>
+            {compute('directEndpointHttpWarning')}
+          </p>
+        )}
       </SectionCard>
       {node.status === 'quarantined' ? (
         <p className='text-sm text-muted-foreground'>

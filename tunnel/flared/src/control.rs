@@ -1,5 +1,4 @@
 use anyhow::{Context, Result};
-use openflare_tunnel_common::compute::CAPABILITY as COMPUTE_CAPABILITY;
 use openflare_tunnel_common::hardening::http_to_ws_url;
 use openflare_tunnel_common::identity::ConnectorIdentity;
 use openflare_tunnel_common::node_ip::{NodeIpResolver, UNSPECIFIED_IP};
@@ -130,7 +129,6 @@ pub async fn run_control_loop(
                     applied_revision,
                     &last_error,
                     connected_relays,
-                    ingress_state.supports_compute(),
                 ).await {
                     Ok(hb) => {
                         if hb.revoked {
@@ -226,10 +224,6 @@ async fn sync_and_reconcile(
         return Ok(());
     }
 
-    if cfg.compute_call_key.is_some() {
-        cfg.preferred_transport = "noise".to_owned();
-        cfg.fallback_transports = vec!["noise".to_owned()];
-    }
     if !cfg.candidate_relays.is_empty() {
         let proxy_opt = (!cfg.client_proxy_url.trim().is_empty()).then_some(cfg.client_proxy_url.as_str());
         let probed = probe_candidates(
@@ -261,13 +255,7 @@ async fn sync_and_reconcile(
         if !final_desired.is_empty()
             && (set_changed || lease_renew_due || cfg.attachments.is_empty())
         {
-            let negotiated = negotiate_attachments(
-                client,
-                identity,
-                final_desired,
-                ingress_state.supports_compute(),
-            )
-            .await?;
+            let negotiated = negotiate_attachments(client, identity, final_desired).await?;
             *lease_ttl_secs = negotiated.lease_ttl_seconds.max(20);
             cfg.attachments = negotiated.attachments;
             *last_negotiate_at = Instant::now();
@@ -338,7 +326,6 @@ async fn negotiate_attachments(
     client: &reqwest::Client,
     identity: &ConnectorIdentity,
     desired: Vec<TunnelDesiredAttachment>,
-    supports_compute: bool,
 ) -> Result<TunnelNegotiateAttachmentsResponse> {
     let url = format!(
         "{}{PATH_TUNNEL_ATTACHMENTS}",
@@ -352,7 +339,7 @@ async fn negotiate_attachments(
         version: Some(TUNNEL_VERSION.to_owned()),
         engine_version: Some("rathole-0.5".to_owned()),
         contract_version: CONTRACT_VERSION,
-        capabilities: connector_capabilities(supports_compute),
+        capabilities: connector_capabilities(),
         desired,
         ..Default::default()
     };
@@ -376,7 +363,6 @@ async fn send_heartbeat(
     applied_revision: i64,
     last_error: &str,
     connected_relays: Vec<openflare_tunnel_common::protocol::TunnelConnectedRelayReport>,
-    supports_compute: bool,
 ) -> Result<TunnelConnectorHeartbeatResponse> {
     let url = format!(
         "{}{PATH_TUNNEL_HEARTBEAT}",
@@ -391,7 +377,7 @@ async fn send_heartbeat(
         version: TUNNEL_VERSION.to_owned(),
         engine_version: Some("rathole-0.5".to_owned()),
         contract_version: CONTRACT_VERSION,
-        capabilities: connector_capabilities(supports_compute),
+        capabilities: connector_capabilities(),
         applied_revision,
         draining: false,
         last_error: (!last_error.is_empty()).then(|| last_error.to_owned()),
@@ -411,15 +397,11 @@ async fn send_heartbeat(
     api_resp.into_result()
 }
 
-fn connector_capabilities(supports_compute: bool) -> Vec<String> {
-    let mut capabilities = vec![
+fn connector_capabilities() -> Vec<String> {
+    vec![
         "noise".into(),
         "websocket".into(),
         "tcp".into(),
         "http-ingress".into(),
-    ];
-    if supports_compute {
-        capabilities.push(COMPUTE_CAPABILITY.into());
-    }
-    capabilities
+    ]
 }

@@ -72,14 +72,6 @@ func buildTunnelDeployView(ctx context.Context, tunnel *model.Tunnel) (*TunnelDe
 	if serverURL == "" {
 		cmd = fmt.Sprintf("openflared --server-url <SERVER_URL> --token %s", tunnel.AccessToken)
 	}
-	var callKey string
-	if tunnel.ComputeNodeID != nil {
-		cmd += " --compute-invoke-socket /run/openflare-compute/function.sock"
-		callKey, err = computePublicKey(tunnel)
-		if err != nil {
-			return nil, err
-		}
-	}
 	boundCount, _ := repository.CountProxyRoutesByTunnelID(ctx, tunnel.ID)
 	view := buildTunnelView(ctx, tunnel, poolKey, 0, 0, boundCount)
 	return &TunnelDeployView{
@@ -88,7 +80,6 @@ func buildTunnelDeployView(ctx context.Context, tunnel *model.Tunnel) (*TunnelDe
 		BootstrapToken: wrapped,
 		ServerURL:      serverURL,
 		DeployCommand:  cmd,
-		ComputeCallKey: callKey,
 	}, nil
 }
 
@@ -138,7 +129,6 @@ func buildTunnelView(
 		QuarantinedAt:      tunnel.QuarantinedAt,
 		QuarantineReason:   tunnel.QuarantineReason,
 		Metadata:           decodeJSONObject(ctx, tunnel.MetadataJSON),
-		ComputeNodeID:      tunnel.ComputeNodeID,
 		CreatedAt:          tunnel.CreatedAt,
 		UpdatedAt:          tunnel.UpdatedAt,
 	}

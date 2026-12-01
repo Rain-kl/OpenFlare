@@ -5,7 +5,6 @@ package tunnel
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
@@ -35,7 +34,6 @@ type TunnelInput struct {
 	UpdateChannel      string         `json:"update_channel"`
 	UpdateTag          string         `json:"update_tag"`
 	Metadata           map[string]any `json:"metadata"`
-	ComputeNodeID      *uint          `json:"compute_node_id"`
 }
 
 // TunnelServiceInput creates or updates an L4 TCP/UDP exposed service on a tunnel.
@@ -164,7 +162,6 @@ type TunnelView struct {
 	QuarantinedAt      *time.Time     `json:"quarantined_at"`
 	QuarantineReason   string         `json:"quarantine_reason"`
 	Metadata           map[string]any `json:"metadata"`
-	ComputeNodeID      *uint          `json:"compute_node_id,omitempty"`
 	CreatedAt          time.Time      `json:"created_at"`
 	UpdatedAt          time.Time      `json:"updated_at"`
 }
@@ -178,7 +175,6 @@ type TunnelDeployView struct {
 	BootstrapToken string     `json:"bootstrap_token"`
 	ServerURL      string     `json:"server_url"`
 	DeployCommand  string     `json:"deploy_command"`
-	ComputeCallKey string     `json:"compute_call_key,omitempty"`
 }
 
 // TunnelDetailView expands full topology, replicas, leases, L4 services, and bound HTTP routes for a tunnel.
@@ -341,10 +337,6 @@ func CreateTunnel(ctx context.Context, input TunnelInput) (*TunnelDeployView, er
 	if name == "" {
 		return nil, newValidationError(errTunnelNameRequired)
 	}
-	computeSeed, err := prepareComputeTunnel(ctx, input.ComputeNodeID)
-	if err != nil {
-		return nil, err
-	}
 	poolID, err := resolvePoolIDForMutation(ctx, input.PoolID, input.PoolKey)
 	if err != nil {
 		return nil, err
@@ -413,19 +405,13 @@ func CreateTunnel(ctx context.Context, input TunnelInput) (*TunnelDeployView, er
 		MaxConnectors:          input.MaxConnectors,
 		Enabled:                enabled,
 		ConfigRevision:         1,
-		ComputeNodeID:          input.ComputeNodeID,
-		ComputeCallSeed:        computeSeed,
 		AutoUpdateEnabled:      input.AutoUpdateEnabled,
 		UpdateChannel:          channel,
 		UpdateTag:              strings.TrimSpace(input.UpdateTag),
 		MetadataJSON:           metaJSON,
 	}
-	applyComputeTunnelTransport(tunnel)
 
 	if err := repository.CreateTunnel(ctx, tunnel); err != nil {
-		if errors.Is(err, repository.ErrComputeTunnelNodeBound) {
-			return nil, newConflictError(errComputeTunnelNodeBound)
-		}
 		return nil, err
 	}
 	return buildTunnelDeployView(ctx, tunnel)
@@ -435,9 +421,6 @@ func CreateTunnel(ctx context.Context, input TunnelInput) (*TunnelDeployView, er
 func UpdateTunnel(ctx context.Context, id uint, input TunnelInput) (*TunnelView, error) {
 	tunnel, err := repository.GetTunnelByID(ctx, id)
 	if err != nil {
-		return nil, err
-	}
-	if err := validateComputeTunnelUpdate(tunnel, input.ComputeNodeID); err != nil {
 		return nil, err
 	}
 	name := strings.TrimSpace(input.Name)
@@ -489,7 +472,6 @@ func UpdateTunnel(ctx context.Context, id uint, input TunnelInput) (*TunnelView,
 	tunnel.AllowedTargetCIDRsJSON = encodeJSONStringSlice(allowedCIDRs)
 	tunnel.BlockedTargetCIDRsJSON = encodeJSONStringSlice(blockedCIDRs)
 	tunnel.MaxConnectors = input.MaxConnectors
-	applyComputeTunnelTransport(tunnel)
 	if input.Enabled != nil {
 		tunnel.Enabled = *input.Enabled
 	}

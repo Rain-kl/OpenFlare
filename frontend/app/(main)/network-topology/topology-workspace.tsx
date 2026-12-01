@@ -50,8 +50,9 @@ import { formatDateTime, getErrorMessage } from '@/lib/utils';
 
 import { TopologyDiagnostics } from './topology-diagnostics';
 import {
+  accessTone,
+  isComputeUnhealthyAccess,
   nodeDetailHref,
-  nodeIcons,
   nodeKinds,
   statusTone,
 } from './topology-display';
@@ -88,6 +89,9 @@ export function TopologyWorkspace() {
   }, [snapshot, measured]);
   const selected = inventory.find((node) => node.id === selectedId);
   const selectedLink = links.find((link) => link.id === selectedLinkId);
+  const firstUnhealthyCompute = inventory.find(
+    (node) => node.kind === 'compute' && isComputeUnhealthyAccess(node.access),
+  );
   const filter = search.trim().toLocaleLowerCase();
   const visible = useMemo(
     () =>
@@ -119,17 +123,25 @@ export function TopologyWorkspace() {
     const outcome = task.nodes[0];
     if (!outcome) return;
     const observedAt = outcome.finished_at ?? task.created_at;
-    const samples: TopologyLink[] = (outcome.compute ?? []).map((sample) => ({
-      id: `${task.task_id}:${sample.relay_id ?? 0}`,
-      source: source.id,
-      target: target.id,
-      protocol: sample.relay_id ? 'relay' : 'https',
-      status: sample.outcome === 'connected' ? 'connected' : 'failed',
-      rtt_ms: sample.rtt_ms,
-      observed_at: observedAt,
-      tunnel_id: sample.tunnel_id,
-      via: sample.relay_id ? `relay:${sample.relay_id}` : undefined,
-    }));
+    const samples: TopologyLink[] = (outcome.compute ?? []).map(
+      (sample, index) => ({
+        id: `${task.task_id}:${sample.path_kind ?? 'direct'}:${sample.relay_id ?? 0}:${index}`,
+        source: source.id,
+        target: target.id,
+        protocol:
+          sample.path_kind === 'local_unix'
+            ? 'unix'
+            : sample.path_kind === 'relay' || sample.relay_id
+              ? 'relay'
+              : 'direct',
+        status: sample.outcome === 'connected' ? 'connected' : 'failed',
+        rtt_ms: sample.rtt_ms,
+        observed_at: observedAt,
+        via: sample.relay_id ? `relay:${sample.relay_id}` : undefined,
+        diagnostic_code: sample.diagnostic_code,
+        detail: sample.detail,
+      }),
+    );
     if (outcome.ping) {
       samples.push({
         id: task.task_id,
@@ -294,7 +306,15 @@ export function TopologyWorkspace() {
                             <NodeStatus status={item.status} />
                           </TableCell>
                           <TableCell>
-                            {item.access ? t(`access.${item.access}`) : '—'}
+                            {item.access ? (
+                              <StatusBadge tone={accessTone(item.access)}>
+                                {t.has(`access.${item.access}`)
+                                  ? t(`access.${item.access}`)
+                                  : item.access}
+                              </StatusBadge>
+                            ) : (
+                              '—'
+                            )}
                           </TableCell>
                         </TableRow>
                       ))}
@@ -334,6 +354,24 @@ export function TopologyWorkspace() {
                   {selectedLink.rtt_ms != null &&
                     ` · ${t('milliseconds', { value: Number(selectedLink.rtt_ms.toFixed(1)) })}`}
                 </p>
+                {selectedLink.diagnostic_code &&
+                  selectedLink.diagnostic_code !== 'ok' &&
+                  t.has(`diagnostic.${selectedLink.diagnostic_code}`) && (
+                    <p
+                      className={
+                        selectedLink.diagnostic_code === 'executor_not_ready'
+                          ? 'text-xs text-warning'
+                          : 'text-xs text-destructive'
+                      }
+                    >
+                      {t(`diagnostic.${selectedLink.diagnostic_code}`)}
+                    </p>
+                  )}
+                {selectedLink.detail && (
+                  <p className='text-xs text-muted-foreground wrap-anywhere'>
+                    {selectedLink.detail}
+                  </p>
+                )}
                 {selectedLink.observed_at && (
                   <p className='text-xs text-muted-foreground'>
                     {formatDateTime(selectedLink.observed_at)}
@@ -383,13 +421,22 @@ export function TopologyWorkspace() {
                     </p>
                   )}
                   {selected.access && (
-                    <div className='border-t border-dashed pt-3'>
+                    <div className='space-y-1.5 border-t border-dashed pt-3'>
                       <p className='text-xs text-muted-foreground'>
                         {t('accessPath')}
                       </p>
-                      <p className='mt-1 text-sm font-medium'>
-                        {t(`access.${selected.access}`)}
-                      </p>
+                      <StatusBadge tone={accessTone(selected.access)}>
+                        {t.has(`access.${selected.access}`)
+                          ? t(`access.${selected.access}`)
+                          : selected.access}
+                      </StatusBadge>
+                      {selected.diagnostic_code &&
+                        selected.diagnostic_code !== 'ok' &&
+                        t.has(`diagnosticHint.${selected.diagnostic_code}`) && (
+                          <p className='text-xs leading-relaxed text-muted-foreground'>
+                            {t(`diagnosticHint.${selected.diagnostic_code}`)}
+                          </p>
+                        )}
                     </div>
                   )}
                   <Link
@@ -417,23 +464,12 @@ export function TopologyWorkspace() {
                 <p className='text-sm leading-relaxed text-muted-foreground'>
                   {t('inspectHint')}
                 </p>
-                {inventory.some(
-                  (node) =>
-                    node.kind === 'compute' && node.access === 'unconfigured',
-                ) && (
+                {firstUnhealthyCompute && (
                   <Button
                     variant='outline'
                     size='sm'
                     className='w-full'
-                    onClick={() =>
-                      selectNode(
-                        inventory.find(
-                          (node) =>
-                            node.kind === 'compute' &&
-                            node.access === 'unconfigured',
-                        )?.id,
-                      )
-                    }
+                    onClick={() => selectNode(firstUnhealthyCompute.id)}
                   >
                     {t('inspectUnconnectedCompute')}
                   </Button>

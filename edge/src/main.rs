@@ -63,8 +63,11 @@ enum Command {
         #[arg(long)]
         compute_control_socket: Option<PathBuf>,
         /// Local compute executor invocation socket for compute site traffic.
-        #[arg(long, requires = "compute_control_socket")]
+        #[arg(long)]
         compute_invoke_socket: Option<PathBuf>,
+        /// Optional host fingerprint override matching a local Compute daemon on this machine.
+        #[arg(long)]
+        host_fingerprint: Option<String>,
     },
 }
 
@@ -133,6 +136,7 @@ fn main() -> Result<()> {
             tls_listen,
             compute_control_socket,
             compute_invoke_socket,
+            host_fingerprint,
         } => {
             #[cfg(target_os = "linux")]
             harden_process();
@@ -155,6 +159,7 @@ fn main() -> Result<()> {
                 listeners.clone(),
             )?
             .with_key_ring(keys.clone())
+            .with_host_fingerprint(host_fingerprint)
             .with_compute_executor(compute_control_socket, compute_invoke_socket)?;
             let (access_logs, log_writer) = telemetry::AccessLogBuffer::start(spool)?;
             let reload = proxy::run_server(

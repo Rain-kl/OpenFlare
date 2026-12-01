@@ -15,12 +15,8 @@ import (
 
 // CreateTunnelService creates an L4 TCP/UDP exposed service under a tunnel.
 func CreateTunnelService(ctx context.Context, tunnelID uint, input TunnelServiceInput) (*TunnelServiceView, error) {
-	tun, err := repository.GetTunnelByID(ctx, tunnelID)
-	if err != nil {
+	if _, err := repository.GetTunnelByID(ctx, tunnelID); err != nil {
 		return nil, err
-	}
-	if tun.ComputeNodeID != nil {
-		return nil, newValidationError(errComputeTunnelOnly)
 	}
 	svc, err := buildTunnelServiceModel(ctx, nil, tunnelID, input)
 	if err != nil {
