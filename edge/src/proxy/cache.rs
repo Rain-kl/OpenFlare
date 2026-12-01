@@ -4,10 +4,11 @@ mod sharing;
 use crate::protocol::config::{CachePolicy, RouteCache};
 use crate::runtime::performance::Cache;
 use async_trait::async_trait;
+use http::header;
 use ofc::HttpStorage;
 use pingora::{
     cache::{
-        cache_control::CacheControl,
+        cache_control::{CacheControl, InterpretCacheControl},
         filters,
         key::{hash_key, HashBinary},
         lock::CacheLock,
@@ -21,7 +22,7 @@ use pingora::{
 use pingora_http::{RequestHeader, ResponseHeader};
 use std::{
     sync::{Arc, LazyLock},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::time::{interval, MissedTickBehavior};
 
@@ -94,6 +95,7 @@ impl EdgeCache {
             || req.headers.contains_key("authorization")
             || req.headers.contains_key("upgrade")
             || req.headers.contains_key("range")
+            || CacheControl::from_req_headers(req).is_some_and(|control| control.no_store())
             || !path_matches(route, &policy.static_extensions, req.uri.path())
         {
             return;
@@ -136,21 +138,24 @@ impl BackgroundService for IndexCleanup {
     }
 }
 
-fn path_matches(route: &RouteCache, static_extensions: &[String], path: &str) -> bool {
-    let suffix = |rules: &[String]| {
-        let extension = path.rsplit_once('.').map(|(_, extension)| extension);
-        extension.is_some_and(|extension| {
+fn suffix_matches(path: &str, rules: &[String]) -> bool {
+    path.rsplit('/')
+        .next()
+        .and_then(|name| name.rsplit_once('.'))
+        .is_some_and(|(_, extension)| {
             rules
                 .iter()
                 .any(|rule| extension.eq_ignore_ascii_case(rule.trim_start_matches('.')))
         })
-    };
+}
+
+fn path_matches(route: &RouteCache, static_extensions: &[String], path: &str) -> bool {
     match route.policy.as_str() {
         "all" | "url" => true,
         "path_exact" => route.rules.iter().any(|rule| path == rule),
         "path_prefix" => route.rules.iter().any(|rule| path.starts_with(rule)),
-        "suffix" => suffix(&route.rules),
-        _ => suffix(static_extensions),
+        "suffix" => suffix_matches(path, &route.rules),
+        _ => suffix_matches(path, static_extensions),
     }
 }
 
@@ -181,8 +186,12 @@ pub(super) fn response(
     response: &ResponseHeader,
     policy: &CachePolicy,
     compute: bool,
+    validation: Option<ResponseHeader>,
+    response_delay: Duration,
 ) -> RespCacheable {
     if (compute && !sharing::allows_public_response(response))
+        || response.status == http::StatusCode::PARTIAL_CONTENT
+        || response.headers.contains_key(header::CONTENT_RANGE)
         || response.headers.contains_key("set-cookie")
         || response.headers.get_all("vary").iter().any(|value| {
             value.to_str().map_or(true, |value| {
@@ -192,9 +201,44 @@ pub(super) fn response(
     {
         return RespCacheable::Uncacheable(NoCacheReason::OriginNotCache);
     }
-    let controls = CacheControl::from_resp_headers(response);
+    let static_response =
+        suffix_matches(session.req_header().uri.path(), &policy.static_extensions)
+            && !response
+                .headers
+                .get(header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|value| {
+                    let media_type = value.split(';').next().unwrap_or_default().trim();
+                    media_type.eq_ignore_ascii_case("text/html")
+                        || media_type.eq_ignore_ascii_case("application/xhtml+xml")
+                });
+    let mut response = response.clone();
+    if let Some(validation) = validation {
+        // Pingora merges the policy and validators from a 304. Age and Date
+        // must also describe this validation, rather than the previous response.
+        for name in [header::AGE, header::DATE] {
+            response.remove_header(&name);
+            for value in validation.headers.get_all(&name) {
+                if response.append_header(name.clone(), value).is_err() {
+                    return RespCacheable::Uncacheable(NoCacheReason::OriginNotCache);
+                }
+            }
+        }
+        if !response.headers.contains_key(header::DATE)
+            && response
+                .insert_header(header::DATE, httpdate::fmt_http_date(SystemTime::now()))
+                .is_err()
+        {
+            return RespCacheable::Uncacheable(NoCacheReason::OriginNotCache);
+        }
+    }
+    let controls = CacheControl::from_resp_headers(&response);
     let defaults = CacheMetaDefaults::new(
-        default_ttl,
+        if static_response {
+            static_ttl
+        } else {
+            |_| None
+        },
         if !compute && policy.stale_updating {
             60
         } else {
@@ -206,19 +250,84 @@ pub(super) fn response(
             0
         },
     );
-    filters::resp_cacheable(
+    let result = filters::resp_cacheable(
         controls.as_ref(),
-        response.clone(),
+        response,
         session.req_header().headers.contains_key("authorization"),
         &defaults,
-    )
+    );
+    let RespCacheable::Cacheable(mut meta) = result else {
+        return result;
+    };
+    if apply_response_age(&mut meta, controls.as_ref(), response_delay).is_none() {
+        return RespCacheable::Uncacheable(NoCacheReason::OriginNotCache);
+    }
+    RespCacheable::Cacheable(meta)
 }
 
-fn default_ttl(status: http::StatusCode) -> Option<Duration> {
+fn apply_response_age(
+    meta: &mut CacheMeta,
+    controls: Option<&CacheControl>,
+    response_delay: Duration,
+) -> Option<()> {
+    let receipt = meta.updated();
+    let response = meta.response_header();
+    let mut ages = response.headers.get_all(header::AGE).iter();
+    let upstream_age = match ages.next() {
+        Some(value) => Duration::from_secs(value.to_str().ok()?.parse().ok()?),
+        None => Duration::ZERO,
+    };
+    if ages.next().is_some() {
+        return None;
+    }
+    let date = response
+        .headers
+        .get(header::DATE)
+        .and_then(|value| httpdate::parse_http_date(value.to_str().ok()?).ok());
+    let apparent_age = date
+        .and_then(|date| receipt.duration_since(date).ok())
+        .unwrap_or_default();
+    let age = apparent_age.max(upstream_age.saturating_add(response_delay));
+    let epoch = receipt
+        .checked_sub(age)
+        .unwrap_or(UNIX_EPOCH)
+        .max(UNIX_EPOCH);
+    let lifetime_start = if controls
+        .and_then(InterpretCacheControl::fresh_duration)
+        .is_none()
+        && filters::calculate_expires_header_time(response).is_some()
+    {
+        date.unwrap_or(receipt)
+    } else {
+        receipt
+    };
+    let lifetime = meta
+        .fresh_until()
+        .duration_since(lifetime_start)
+        .unwrap_or_default();
+    meta.expire_at(epoch.checked_add(lifetime)?);
+    meta.set_epoch_override(epoch);
+    if controls.is_some_and(CacheControl::no_cache) {
+        meta.disable_serve_stale();
+    }
+    Some(())
+}
+
+pub(super) fn request_requires_revalidation(request: &RequestHeader, meta: &CacheMeta) -> bool {
+    let control = CacheControl::from_req_headers(request)
+        .or_else(|| CacheControl::from_req_headers_named("pragma", request));
+    control.is_some_and(|control| {
+        control.no_cache()
+            || control.max_age().ok().flatten().is_some_and(|seconds| {
+                seconds == 0 || meta.age() > Duration::from_secs(seconds.into())
+            })
+    })
+}
+
+fn static_ttl(status: http::StatusCode) -> Option<Duration> {
     let seconds = match status.as_u16() {
-        200 | 206 | 301 => 7200,
-        302 | 303 => 1200,
-        404 | 410 => 180,
+        200 | 301 => 7200,
+        404 | 410 => 30,
         _ => return None,
     };
     Some(Duration::from_secs(seconds))

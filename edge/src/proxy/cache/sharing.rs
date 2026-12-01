@@ -160,24 +160,7 @@ pub(super) fn encode(meta: &CacheMeta, length: usize) -> Result<PublishedHeaders
     );
     let response = meta.response_header();
     let ttl = ttl(response).context("response is not explicitly publicly cacheable")?;
-    let upstream_age = response
-        .headers
-        .get(header::AGE)
-        .map(|value| -> Option<Duration> {
-            Some(Duration::from_secs(value.to_str().ok()?.parse().ok()?))
-        })
-        .unwrap_or(Some(Duration::ZERO))
-        .context("invalid origin Age")?;
-    let apparent_age = response
-        .headers
-        .get(header::DATE)
-        .and_then(|value| httpdate::parse_http_date(value.to_str().ok()?).ok())
-        .and_then(|date| meta.epoch().duration_since(date).ok())
-        .unwrap_or_default();
-    let epoch = meta
-        .epoch()
-        .checked_sub(upstream_age.max(apparent_age))
-        .context("invalid cache age")?;
+    let epoch = meta.epoch();
     let expiry = meta
         .fresh_until()
         .min(epoch.checked_add(ttl).context("invalid cache ttl")?);

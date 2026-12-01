@@ -17,6 +17,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use pingora::{
+    cache::{storage::HitHandler, CacheMeta, ForcedFreshness},
     proxy::{ProxyHttp, Session},
     upstreams::peer::HttpPeer,
     Error, Result,
@@ -51,6 +52,8 @@ pub struct RequestLogContext {
     request_bytes: u64,
     response_rate: u64,
     next_response_write: Option<Instant>,
+    cache_request_sent_at: Option<Instant>,
+    cache_validation: Option<ResponseHeader>,
     origin_error_body: Option<bytes::Bytes>,
     origin_error_replaced: bool,
     permit: Option<policy::RequestPermit>,
@@ -81,6 +84,8 @@ impl Default for RequestLogContext {
             request_bytes: 0,
             response_rate: 0,
             next_response_write: None,
+            cache_request_sent_at: None,
+            cache_validation: None,
             origin_error_body: None,
             origin_error_replaced: false,
             permit: None,
@@ -237,10 +242,13 @@ impl ProxyHttp for ProxyService {
 
     async fn upstream_response_filter(
         &self,
-        _: &mut Session,
+        session: &mut Session,
         response: &mut ResponseHeader,
         ctx: &mut Self::CTX,
     ) -> Result<()> {
+        if session.cache.enabled() && response.status == http::StatusCode::NOT_MODIFIED {
+            ctx.cache_validation = Some(response.clone());
+        }
         if let Some(attempt) = ctx
             .remote_compute
             .as_mut()
@@ -391,6 +399,30 @@ impl ProxyHttp for ProxyService {
         cache::variance(meta, request)
     }
 
+    async fn cache_hit_filter(
+        &self,
+        session: &mut Session,
+        meta: &CacheMeta,
+        _: &mut HitHandler,
+        _: bool,
+        _: &mut Self::CTX,
+    ) -> Result<Option<ForcedFreshness>> {
+        Ok(
+            cache::request_requires_revalidation(session.req_header(), meta)
+                .then_some(ForcedFreshness::ForceExpired),
+        )
+    }
+
+    fn should_serve_stale(
+        &self,
+        _: &mut Session,
+        _: &mut Self::CTX,
+        error: Option<&Error>,
+    ) -> bool {
+        // Pingora checks the response's stale window before calling this hook.
+        error.is_none_or(|error| error.esource() == &pingora_error::ErrorSource::Upstream)
+    }
+
     fn response_cache_filter(
         &self,
         session: &Session,
@@ -409,6 +441,9 @@ impl ProxyHttp for ProxyService {
             response,
             policy,
             ctx.compute_release.is_some(),
+            ctx.cache_validation.take(),
+            ctx.cache_request_sent_at
+                .map_or(Duration::ZERO, |sent| sent.elapsed()),
         ))
     }
 
@@ -418,7 +453,10 @@ impl ProxyHttp for ProxyService {
         request: &mut pingora_http::RequestHeader,
         ctx: &mut Self::CTX,
     ) -> Result<()> {
-        self.prepare_upstream_request(session, request, ctx).await
+        self.prepare_upstream_request(session, request, ctx).await?;
+        ctx.cache_validation = None;
+        ctx.cache_request_sent_at = session.cache.enabled().then(Instant::now);
+        Ok(())
     }
 
     async fn logging(&self, session: &mut Session, error: Option<&Error>, ctx: &mut Self::CTX)
