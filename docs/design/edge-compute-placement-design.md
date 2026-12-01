@@ -81,11 +81,17 @@ Linux cgroup v2 下，本地执行器从控制 socket 提供容量样本。公�
 
 调用表沿用配置清单的摘要、增量拉取和本地原子切换。Edge 同时校验发布描述、执行进程就绪租约、调用授权和网络路径。隧道目标还需要满足下述 Attachment 和转发配置条件，直达目标需要可用的授权路径。执行器重启后使用新的进程实例 ID，上一个进程的就绪状态不得恢复到新实例。就绪续租不推进部署发布序号，入口按部署版本报告已应用状态。瞬时队列和时延由 Edge 本地采样，执行器最后做资源准入。旧版本排空由发布序号和授权窗口控制。 [现有隧道路由编译](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/internal/apps/openflare/tunnel/routing.go#L36) · [计算发布设计](./edge-compute-design.md)
 
-## 内网节点链路与时延目标
+## 内网节点链路与自动接入
 
-### 复用 Tunnel 的边界
+### 剥离常规 Tunnel 的边界
 
-控制面在创建 Tunnel 时以 `compute_node_id` 绑定内网节点。Relay 沿用现有 Gateway，通过管理协议接收 `compute_ingress` 服务与验证公钥。Connector 接收同一公钥，并由 `--compute-invoke-socket` 指定同机目标。执行器使用 `--tunnel-id` 和 `--tunnel-call-key` 绑定调用 socket。Edge 通过心跳接收当前上线版本及短期调用授权，热路径直接访问已获准 Relay。 [接入步骤](../guide/automation.md#将内网计算节点接入公网-edge)
+Compute 不再通过 `of_tunnels` 绑定或启动 `openflared`。Compute 启动后按 **本机 Unix Socket（优先级 1）→ 直连 HTTP(S)（优先级 2）→ 中继内网穿透（优先级 3）** 的顺序主动探测并上报可用路径：
+
+1. **同机 Unix Socket**：Compute 对 `--socket` 发起带签名 `HEAD` 自检，并将 `host_fingerprint` 与 `invoke_socket_path` 上报控制面。只有与 Edge 主机指纹完全一致的同机节点才会收到 `local_unix` 路径，避免跨主机错误下发。
+2. **直连 HTTP(S)**：Compute 对 `--direct-listen` 发起本地回环探测并上报可访问的 `direct_url`（亦可在节点管理中设置 `compute_direct_url`）。支持 HTTP 与 HTTPS，其中明文 HTTP 仅在界面提示风险，不强制拦截。
+3. **条件启用 Relay Noise 穿透**：仅当至少一台在线 Edge 既无法通过同机 Unix Socket 覆盖、也没有健康的直连 HTTP(S) 路径时，控制面才在 Compute 心跳下发 `relay_required: true` 及候选 Relay 列表。Compute 并发探测 Relay Noise 端口与 Gateway 健康端点，通过 `POST /api/v1/agent/compute/relays/negotiate` 领取短期租约，直接建立到 Relay 的 Rathole Noise 会话；Relay 网关使用 `compute_node_id` 索引会话并直接校验 Ed25519 调用授权。当同机 Unix Socket 或直连覆盖全部在线 Edge 时，多余的 Compute-Relay 会话自动回收进入待机状态。
+
+Edge 与 Compute 的真实探测和调用结果会汇总上报至 `of_compute_path_observations`，驱动控制面的路径排序、Relay 自动启用与回收决策，以及网络拓扑中的真实连线与四类诊断状态（`no_candidate_paths`、`connection_failed`、`auth_failed`、`executor_not_ready`）。 [接入步骤](../guide/automation.md#将内网计算节点接入公网-edge)
 
 三处校验同一份 Ed25519 授权，覆盖隧道 ID、固定部署 ID、入口节点 ID 和 Unix 秒级过期时间。校验时剩余有效期至多 120 秒。一个计算隧道绑定一个执行目标，Connector 直接访问该 Unix socket。验证通过的请求沿 Noise Attachment 传输。Relay 和 Connector 各自最多并发转发 8 次调用，按实际传输字节将请求体和响应体各限为 1 MiB。Relay 和 Connector 分别在 5 秒和 4 秒内完成转发。连接目标失败时可以在发送前选择其他已授权连接，开始 HTTP 转发后连接断开、超时或普通 `5xx` 均结束本次调用。
 

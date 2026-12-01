@@ -9,9 +9,9 @@
 | Master | 管理项目、部署产物、域名绑定和副本分配。同步现役版本、可达实例及运行指标。 |
 | Edge | 接入、TLS、站点规则、WAF、限流和 HTTP 缓存。根据本地快照和链路观测选择同版本的执行路径。 |
 | Compute | 独立的 `openflare-compute` 进程和 Cargo 包。拉取、验证和准备分配给本机的部署。由 Wasmtime 执行 WASI HTTP 0.2 Component，上报资源和就绪状态。 |
-| Relay / Tunnel | 复用现有连接为内网 Compute 提供可达性。Relay 转发入口流量，Connector 主动建立出站连接并访问本机调用 socket。 |
+| Relay | 复用已有 Relay Gateway 与 Rathole Noise 传输为需要兜底的内网 Compute 提供可达性。Compute 直接与 Relay 建立 Noise 会话，不经由常规 `openflared` Tunnel。 |
 
-Compute 负责 HTTP 应用托管。应用自行决定怎么处理业务请求、排队、重试、返回结果和持久化数据。独立包复用现有 Agent 协议，内网节点运行 `openflare-compute` 和 `openflared` 即可。同机模式由现有 Edge Agent 管理本机的 Compute。纯代理 Edge 的构建和安装无需 Wasmtime。 [本机构建](../deployment/openflare-edge.md#本地验证边缘函数执行器) · [内网部署](../guide/automation.md#让内网计算节点准备部署)
+Compute 负责 HTTP 应用托管。应用自行决定怎么处理业务请求、排队、重试、返回结果和持久化数据。独立包复用独立 Compute 心跳与中继协商协议，内网节点只需运行 `openflare-compute`。同机模式支持两种方式：由 `openflare-compute` 上报同机 Unix socket 供主机指纹一致的 Edge 自动调用，或由 Edge Agent 管理本机的 Compute。纯代理 Edge 的构建和安装无需 Wasmtime。 [本机构建](../deployment/openflare-edge.md#本地验证边缘函数执行器) · [内网部署](../guide/automation.md#让内网计算节点准备部署)
 
 ## 用户请求路线
 
@@ -26,11 +26,10 @@ flowchart LR
     OFPD --> OFC[本机 OFC / 近邻 Edge / 权威源]
     Version --> Cache[站点启用时查询版本化 HTTP 缓存]
     Cache -->|未命中或旁路| Access[统一服务访问]
-    Access -->|Unix socket| Local[本机 Compute]
-    Access -->|认证直连| Direct[私网或公网 Compute]
-    Access --> Relay
-    Relay --> Tunnel
-    Tunnel -->|Unix socket| Private[内网 Compute]
+    Access -->|优先级1 Unix socket| Local[同机 Compute]
+    Access -->|优先级2 直连 HTTP/HTTPS| Direct[公网/私网 Compute]
+    Access -->|优先级3 中继穿透| Relay
+    Relay -->|Noise 会话| Private[内网 Compute]
 ```
 
 站点绑定逻辑服务 ID。Edge 从本地快照确定现役部署，再从该部署的就绪实例中选择路径。路径取决于实例可达性、近期首字节延迟、在途负载及链路质量。Master 负责分配和授权，从用户的逐请求链路移除。发送前连接失败可以选择同版本的备用路径。请求一旦送出，超时或断链直接结束本次转发。应用正常返回的 HTTP 状态码透传。
