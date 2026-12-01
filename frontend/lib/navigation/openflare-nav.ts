@@ -172,9 +172,7 @@ export const openflareSidebarNav: OpenFlareSidebarNavEntry[] = [
     childUrls: ['/proxy-routes/detail'],
   },
   { kind: 'group', ...openflareWebsiteNavGroup },
-  { kind: 'group', ...openflareDNSNavGroup },
-  { kind: 'group', ...openflareNetworkToolsNavGroup },
-  { kind: 'group', ...openflareSecurityNavGroup },
+  { kind: 'group', ...openflareComputeNavGroup },
   {
     kind: 'item',
     titleKey: 'pages',
@@ -182,7 +180,9 @@ export const openflareSidebarNav: OpenFlareSidebarNavEntry[] = [
     icon: FileText,
     childUrls: ['/pages/detail'],
   },
-  { kind: 'group', ...openflareComputeNavGroup },
+  { kind: 'group', ...openflareDNSNavGroup },
+  { kind: 'group', ...openflareNetworkToolsNavGroup },
+  { kind: 'group', ...openflareSecurityNavGroup },
   {
     kind: 'item',
     titleKey: 'attackLogs',
