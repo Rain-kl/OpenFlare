@@ -16,6 +16,9 @@ const OpenFlareComputeNodeType = "compute_node"
 // EdgeUpdateCapability identifies nodes that support managed binary updates.
 const EdgeUpdateCapability = "edge_self_update_v1"
 
+// DefaultOFCPeerPort is the UDP listening port assigned to new Edge nodes.
+const DefaultOFCPeerPort = 19943
+
 // OpenFlareNode stores an edge, relay, or tunnel client node.
 type OpenFlareNode struct {
 	PerformancePolicyID        *uint      `json:"-" gorm:"->;index:idx_of_nodes_performance_policy_id"`
@@ -58,6 +61,7 @@ type OpenFlareNode struct {
 	CapabilitiesJSON           string     `json:"capabilities_json" gorm:"type:text;not null;default:'[]'"`
 	QuarantinedAt              *time.Time `json:"quarantined_at" gorm:"index:idx_of_nodes_quarantined_at"`
 	QuarantineReason           string     `json:"quarantine_reason" gorm:"size:255;not null;default:''"`
+	OFCPeerListenPort          uint16     `json:"ofc_peer_listen_port,omitempty" gorm:"column:ofc_peer_listen_port;not null;default:19943"`
 	OFCPeerPort                uint16     `json:"-" gorm:"column:ofc_peer_port;not null;default:0"`
 	OFCPeerCertificate         string     `json:"-" gorm:"column:ofc_peer_certificate;size:1024;not null;default:''"`
 	OFCPeerLinksJSON           string     `json:"-" gorm:"column:ofc_peer_links_json;type:text;not null;default:''"`

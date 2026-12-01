@@ -8,7 +8,7 @@
 
 在实例详情的 **部署与设置** 中选择部署版本，点击 **复制脚本**，然后在目标主机执行复制的单行命令。首次安装使用控制台提供的主控地址和实例令牌。已安装的主机会按所选版本更新并重启服务，沿用现有配置。
 
-安装脚本默认在 `/run/openflare-compute/function.sock` 监听同机调用 socket；当同主机存在主机指纹一致的 Edge 时，Compute 自检通过后自动使用本机 Unix Socket 建连。如需开放跨节点直连，可在 `--` 之后传入 `--direct-listen` 和 `--direct-url`（使用 HTTPS 时一并传入 `--tls-cert` 与 `--tls-key`）。
+安装脚本默认在 `/run/openflare-compute/function.sock` 监听同机调用 socket；同机的 Edge 和 Compute 以 Linux 账号 `openflare` 运行。主控匹配主机指纹后，由 Edge 探测并确认本机调用 Socket。旧部署先按 [节点服务账号迁移](./index.md#节点服务账号) 统一账号。如需开放跨节点直连，可在 `--` 之后传入 `--direct-listen` 和 `--direct-url`（使用 HTTPS 时一并传入 `--tls-cert` 与 `--tls-key`）。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/install-openflare-compute.sh |

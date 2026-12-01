@@ -110,7 +110,7 @@ func ListOpenFlareOFCFillCandidates(ctx context.Context, group string, ids []str
 
 func liveOFCMembers(conn *gorm.DB, group string, since time.Time) *gorm.DB {
 	return conn.Model(&model.OpenFlareNode{}).
-		Where("network_group = ? AND ofc_peer_port > 0 AND node_type = 'edge_node' AND engine = 'pingora' AND ip_manual_override = TRUE AND quarantined_at IS NULL", group).
+		Where("network_group = ? AND ofc_peer_port > 0 AND node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL", group).
 		Where("last_seen_at >= ?", since)
 }
 

@@ -50,11 +50,8 @@ func TestPerformancePolicyAssignmentAndResourceSync(t *testing.T) {
 	newPolicy := performJSONRequest(t, engine, http.MethodPost, create, map[string]any{
 		"name": "High performance",
 		"settings": map[string]any{
-			"threads":                     4,
-			"cache_disk_capacity_mib":     512,
-			"cache_disk_inactive_seconds": 300,
-			"cache_disk_reading_max":      8,
-			"cache_disk_writing_max":      4,
+			"threads":               4,
+			"ofc_disk_capacity_mib": 512,
 		},
 	}, adminHeaders)
 	require.Equal(t, http.StatusOK, newPolicy.Code, newPolicy.Body.String())
@@ -85,13 +82,13 @@ func TestPerformancePolicyAssignmentAndResourceSync(t *testing.T) {
 	}
 	target := heartbeat(first.AccessToken)
 	require.Contains(t, target.InlineJSON, `"threads":4`)
-	require.Contains(t, target.InlineJSON, `"cache_disk_capacity_mib":512`)
-	require.Contains(t, target.InlineJSON, `"cache_disk_inactive_seconds":300`)
-	require.Contains(t, target.InlineJSON, `"cache_disk_reading_max":8`)
-	require.Contains(t, target.InlineJSON, `"cache_disk_writing_max":4`)
+	require.Contains(t, target.InlineJSON, `"ofc_disk_capacity_mib":512`)
+	require.Contains(t, target.InlineJSON, `"ofc_peer_port":19943`)
+	require.NotContains(t, target.InlineJSON, "cache_disk_capacity_mib")
 	require.Equal(t, target.SHA256, heartbeat(second.AccessToken).SHA256)
 	unassigned := heartbeat(third.AccessToken)
 	require.Contains(t, unassigned.InlineJSON, `"threads_auto":true`)
+	require.Contains(t, unassigned.InlineJSON, `"ofc_disk_capacity_mib":500`)
 	require.Contains(t, target.InlineJSON, `"threads_auto":false`)
 	pull := "/api/v1/agent/config/pull?" + url.Values{
 		"key": {"performance.v1"}, "sha256": {target.SHA256},

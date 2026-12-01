@@ -63,7 +63,7 @@ const policyFixture: PerformancePolicy = {
     work_stealing: true,
     upstream_keepalive_pool_size: 128,
     cache_enabled: true,
-    cache_capacity_mib: 64,
+    ofc_disk_capacity_mib: 500,
   },
 };
 
@@ -85,10 +85,10 @@ const listFixture: PerformancePolicies = {
     },
     { key: 'cache_enabled', group: 'cache', default: true },
     {
-      key: 'cache_capacity_mib',
+      key: 'ofc_disk_capacity_mib',
       group: 'cache',
-      default: 128,
-      min: 16,
+      default: 500,
+      min: 0,
       max: 4096,
     },
   ],
@@ -214,57 +214,21 @@ describe('Performance policy editor secondary page', () => {
           work_stealing: true,
           upstream_keepalive_pool_size: 128,
           cache_enabled: true,
-          cache_capacity_mib: 128,
+          ofc_disk_capacity_mib: 500,
         },
       }),
     );
     expect(pushMock).toHaveBeenCalledWith('/performance');
   });
 
-  it('lets operators edit disk cache parameters in the cache tab', async () => {
+  it('edits the shared OFC cache capacity', async () => {
     const user = userEvent.setup();
-    const diskFields = [
-      {
-        key: 'cache_disk_capacity_mib',
-        group: 'cache',
-        default: 0,
-        min: 0,
-        max: 1048576,
-      },
-      {
-        key: 'cache_disk_inactive_seconds',
-        group: 'cache',
-        default: 172800,
-        min: 60,
-        max: 2592000,
-      },
-      {
-        key: 'cache_disk_reading_max',
-        group: 'cache',
-        default: 32,
-        min: 1,
-        max: 1024,
-      },
-      {
-        key: 'cache_disk_writing_max',
-        group: 'cache',
-        default: 16,
-        min: 1,
-        max: 256,
-      },
-    ];
-    vi.mocked(PerformanceService.list).mockResolvedValue({
-      ...listFixture,
-      parameters: [...listFixture.parameters, ...diskFields],
-    });
     searchParamsMock.current = new URLSearchParams('id=2');
     renderWithProviders(<PolicyEditorPageClient />);
 
     await user.click(await screen.findByRole('tab', { name: '缓存' }));
-    expect(screen.getByLabelText('磁盘缓存清理时间')).toHaveValue(172800);
-    expect(screen.getByLabelText('磁盘并发读取上限')).toHaveValue(32);
-    expect(screen.getByLabelText('磁盘并发写入上限')).toHaveValue(16);
-    const capacity = screen.getByLabelText('磁盘缓存容量');
+    const capacity = screen.getByLabelText('OFC 缓存容量');
+    expect(capacity).toHaveValue(500);
     await user.clear(capacity);
     await user.type(capacity, '512');
     await user.click(screen.getByRole('button', { name: '保存策略' }));
@@ -273,12 +237,7 @@ describe('Performance policy editor secondary page', () => {
       expect(PerformanceService.save).toHaveBeenCalledWith(
         2,
         expect.objectContaining({
-          settings: expect.objectContaining({
-            cache_disk_capacity_mib: 512,
-            cache_disk_inactive_seconds: 172800,
-            cache_disk_reading_max: 32,
-            cache_disk_writing_max: 16,
-          }),
+          settings: expect.objectContaining({ ofc_disk_capacity_mib: 512 }),
         }),
       ),
     );
@@ -291,17 +250,17 @@ describe('Performance policy editor secondary page', () => {
 
     await screen.findByDisplayValue('2C2G');
     await user.click(screen.getByRole('tab', { name: '缓存' }));
-    const capacityInput = screen.getByLabelText('内存缓存容量');
+    const capacityInput = screen.getByLabelText('OFC 缓存容量');
     await user.clear(capacityInput);
-    await user.type(capacityInput, '8');
+    await user.type(capacityInput, '4097');
 
     await user.click(screen.getByRole('tab', { name: '运行时' }));
     await user.click(screen.getByRole('button', { name: '保存策略' }));
 
     expect(PerformanceService.save).not.toHaveBeenCalled();
-    const invalidCapacity = await screen.findByLabelText('内存缓存容量');
+    const invalidCapacity = await screen.findByLabelText('OFC 缓存容量');
     expect(invalidCapacity).toHaveAttribute('aria-invalid', 'true');
-    expect(screen.getByText('允许范围为 16 至 4096。')).toBeInTheDocument();
+    expect(screen.getByText('允许范围为 0 至 4096。')).toBeInTheDocument();
   });
 
   it('updates an existing policy when id query parameter is provided', async () => {

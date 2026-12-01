@@ -15,13 +15,16 @@ Upstream timeouts, TLS verification, upstream HTTP/2, and cache toggles hot-relo
 
 ## Cache storage
 
-Enable **Node Cache** on the policy's **Cache** tab (site routes must also enable caching individually):
+HTTP responses and Pages blocks share one OFC cache per node. An HTTP route can cache responses when both its own cache rule and the policy's **Node Cache** setting are enabled.
 
 | Setting | Default | Description |
 | --- | ---: | --- |
-| Memory cache capacity | `128 MiB` | TinyUFO memory limit; acts as hot tier when disk cache is enabled |
-| Disk cache capacity | `0 MiB` | Positive values enable disk cache under `$STATE_DIR/http-cache` |
-| Disk cleanup interval | `172800` s | Removes disk objects inactive beyond this window |
-| Disk read / write concurrency | `32` / `16` | Misses bypass to origin on read saturation; responses skip disk write on write saturation |
+| OFC cache capacity | `500 MiB` | Persistent capacity under `$STATE_DIR/ofc`, including the Pages archive reserve. Set to 0 to disable persistent storage. |
+| OFC memory capacity | `0 MiB` | Optional in-memory tier for data blocks. |
+| OFC archive capacity | `0 MiB` | Space reserved within the persistent capacity for complete Pages deployments. |
+| OFC disk reserve | `128 MiB` | Free space to retain on the cache filesystem. |
+| Maximum cacheable object | `16 MiB` | Upper limit for one HTTP response, subject to the available OFC capacity. |
 
-Disk cache initialization failures automatically fall back to memory caching; see [OpenFlare Edge Architecture Design](../design/pingora-edge-design.md).
+### Edge peering
+
+Create or edit a node to set its OFC UDP port. The default is `19943`. Nodes in the same network group connect using the current public address from the node list. Agents refresh that address periodically and report changes through their heartbeat. A node with a locked IP uses its configured address.

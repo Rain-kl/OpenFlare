@@ -1,6 +1,5 @@
 use super::sharing::{self, SharedLookup};
 use crate::ofc::{self, BlockKey, BlockRef, BLOCK_SIZE};
-use crate::runtime::performance::DiskCacheSettings;
 use crate::{config::AppliedConfig, ofc::peer::http_cache, pages::ofpd::Reader};
 use async_trait::async_trait;
 use bytes::{Buf, Bytes, BytesMut};
@@ -30,7 +29,7 @@ const HEAP_RECORD_OVERHEAD: usize = 256;
 const MIB: usize = 1 << 20;
 
 pub(in crate::proxy) struct HttpStorage {
-    pub(super) blocks: ofc::Cache,
+    blocks: Arc<ofc::Cache>,
     index: Mutex<Index>,
     hits: Arc<Semaphore>,
     fills: Arc<Semaphore>,
@@ -139,24 +138,9 @@ impl Index {
 }
 
 impl HttpStorage {
-    pub(super) fn new(
-        memory_mib: usize,
-        disk: &DiskCacheSettings,
-        reserve_mib: u64,
-        volume: ofc::VolumeLedger,
-    ) -> Self {
+    pub(super) fn new(blocks: Arc<ofc::Cache>) -> Self {
         Self {
-            blocks: ofc::Cache::with_disk_limits(
-                ofc::Settings {
-                    ofc_memory_capacity_mib: memory_mib,
-                    ofc_disk_capacity_mib: disk.cache_disk_capacity_mib as usize,
-                    ofc_disk_reserve_mib: reserve_mib,
-                    ..Default::default()
-                },
-                disk.cache_disk_reading_max as usize,
-                disk.cache_disk_writing_max as usize,
-                volume,
-            ),
+            blocks,
             index: Mutex::new(Index {
                 entries: LruCache::unbounded(),
                 used: 0,
@@ -652,6 +636,8 @@ impl Miss {
                 .try_into()
                 .expect("fixed-size HTTP cache key"),
         );
+        // Page project IDs are positive signed database identifiers.
+        let namespace = namespace | (1 << 63);
         if let Some(block) = self.storage.blocks.stage(namespace, bytes).await {
             self.blocks.push(block);
         } else {
@@ -822,8 +808,15 @@ mod tests {
 
     #[tokio::test]
     async fn invalidation_fences_in_flight_fills_and_revalidation() {
-        let disk: DiskCacheSettings = serde_json::from_str("{}").unwrap();
-        let storage = Box::leak(Box::new(HttpStorage::new(1, &disk, 0, Default::default())));
+        let blocks = Arc::new(ofc::Cache::new(
+            ofc::Settings {
+                ofc_memory_capacity_mib: 1,
+                ofc_disk_capacity_mib: 0,
+                ..Default::default()
+            },
+            Default::default(),
+        ));
+        let storage = Box::leak(Box::new(HttpStorage::new(blocks)));
         let trace = Span::inactive().handle();
         let key = CacheKey::new("test", "");
         let compact = key.to_compact();

@@ -29,6 +29,8 @@ import type {
 } from '@/lib/services/openflare';
 import { NodeTagService, nodeTagQueryKey } from '@/lib/services/openflare';
 
+import { defaultOFCPeerListenPort } from './node-utils';
+
 function buildNodeSchema(t: (key: string) => string) {
   return z
     .object({
@@ -38,6 +40,13 @@ function buildNodeSchema(t: (key: string) => string) {
       ip_manual_override: z.boolean(),
       auto_update_enabled: z.boolean(),
       network_group: z.string().max(64),
+      ofc_peer_listen_port: z
+        .string()
+        .refine(
+          (value) =>
+            /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 65535,
+          t('editor.errOFCPeerListenPort'),
+        ),
       capacity_bandwidth_mbps: z.string(),
       capacity_connections: z.string(),
       capacity_weight: z.string(),
@@ -66,6 +75,7 @@ const defaultForm: NodeFormValues = {
   ip_manual_override: false,
   auto_update_enabled: false,
   network_group: '',
+  ofc_peer_listen_port: String(defaultOFCPeerListenPort),
   capacity_bandwidth_mbps: '0',
   capacity_connections: '0',
   capacity_weight: '100',
@@ -86,6 +96,9 @@ function buildFormValues(node: NodeItem | null): NodeFormValues {
     ip_manual_override: node.ip_manual_override,
     auto_update_enabled: node.auto_update_enabled,
     network_group: node.network_group ?? '',
+    ofc_peer_listen_port: String(
+      node.ofc_peer_listen_port ?? defaultOFCPeerListenPort,
+    ),
     capacity_bandwidth_mbps: String(node.capacity_bandwidth_mbps ?? 0),
     capacity_connections: String(node.capacity_connections ?? 0),
     capacity_weight: String(node.capacity_weight ?? 100),
@@ -125,9 +138,9 @@ function toPayload(
 
   return {
     node_type: nodeType,
-    ...(nodeType === 'compute_node' && {
-      compute_direct_url: form.compute_direct_url,
-    }),
+    ...(nodeType === 'compute_node'
+      ? { compute_direct_url: form.compute_direct_url }
+      : { ofc_peer_listen_port: Number(form.ofc_peer_listen_port) }),
     name: form.name.trim(),
     ip: form.ip.trim(),
     ip_manual_override: form.ip_manual_override,
@@ -291,6 +304,35 @@ export function NodeEditorDialog({
               {t('editor.networkGroupDesc')}
             </p>
           </div>
+
+          {!isCompute && (
+            <div className='space-y-1.5'>
+              <Label htmlFor='node-ofc-port'>
+                {t('editor.ofcPeerListenPort')}
+              </Label>
+              <Input
+                id='node-ofc-port'
+                type='number'
+                min={1}
+                max={65535}
+                step={1}
+                aria-describedby='node-ofc-port-detail'
+                aria-invalid={!!form.formState.errors.ofc_peer_listen_port}
+                {...form.register('ofc_peer_listen_port')}
+              />
+              <p
+                id='node-ofc-port-detail'
+                className={
+                  form.formState.errors.ofc_peer_listen_port
+                    ? 'text-xs text-destructive'
+                    : 'text-xs text-muted-foreground'
+                }
+              >
+                {form.formState.errors.ofc_peer_listen_port?.message ??
+                  t('editor.ofcPeerListenPortDesc')}
+              </p>
+            </div>
+          )}
 
           {!isCompute && (
             <div className='grid gap-3 sm:grid-cols-3'>

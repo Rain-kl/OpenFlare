@@ -128,11 +128,18 @@ function quoteShellArgument(value: string) {
   return "'" + value.replaceAll("'", "'\\''") + "'";
 }
 
-export function buildEdgeInstallCommand(serverUrl: string, agentToken: string) {
+export const defaultOFCPeerListenPort = 19943;
+
+export function buildEdgeInstallCommand(
+  serverUrl: string,
+  agentToken: string,
+  ofcPeerPort = defaultOFCPeerListenPort,
+) {
   return [
     'curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/install-openflare-edge.sh -o install-openflare-edge.sh && \\',
     'sudo bash install-openflare-edge.sh \\',
     `  --server-url ${quoteShellArgument(serverUrl)} \\`,
+    `  --ofc-peer-port ${ofcPeerPort} \\`,
     '  --token-type node \\',
     `  --token ${quoteShellArgument(agentToken)}`,
   ].join('\n');
@@ -159,6 +166,7 @@ export function buildEdgeDockerInstallCommand(
   serverUrl: string,
   agentToken: string,
   deploymentVersion?: string,
+  ofcPeerPort = defaultOFCPeerListenPort,
 ) {
   const tag =
     deploymentVersion?.trim().toLowerCase() === 'development' ||
@@ -171,6 +179,7 @@ export function buildEdgeDockerInstallCommand(
     'docker rm -f openflare-edge 2>/dev/null || true',
     'docker run -d --name openflare-edge --restart unless-stopped \\',
     '  --cap-add=NET_RAW \\',
+    `  -p ${ofcPeerPort}:${ofcPeerPort}/udp \\`,
     '  -p 80:8080 -p 443:8443 \\',
     '  -v openflare-edge-data:/var/lib/openflare-edge \\',
     `  -e OPENFLARE_EDGE_SERVER_URL=${quoteShellArgument(serverUrl)} \\`,

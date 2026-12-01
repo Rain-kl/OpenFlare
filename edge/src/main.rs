@@ -59,6 +59,9 @@ enum Command {
         http_listen: String,
         #[arg(long)]
         tls_listen: Option<String>,
+        /// Initial OFC UDP port before the controller sends the node policy.
+        #[arg(long, default_value_t = 19943)]
+        ofc_peer_port: u16,
         /// Local compute executor control socket. Unset on proxy-only nodes.
         #[arg(long)]
         compute_control_socket: Option<PathBuf>,
@@ -134,6 +137,7 @@ fn main() -> Result<()> {
             state_dir,
             http_listen,
             tls_listen,
+            ofc_peer_port,
             compute_control_socket,
             compute_invoke_socket,
             host_fingerprint,
@@ -159,6 +163,7 @@ fn main() -> Result<()> {
                 listeners.clone(),
             )?
             .with_key_ring(keys.clone())
+            .with_initial_ofc_port(ofc_peer_port)
             .with_host_fingerprint(host_fingerprint)
             .with_compute_executor(compute_control_socket, compute_invoke_socket)?;
             let (access_logs, log_writer) = telemetry::AccessLogBuffer::start(spool)?;

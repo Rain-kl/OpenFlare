@@ -42,3 +42,15 @@ flowchart TD
 4. **部署隧道组件（可选）**：在公网主机部署 [OpenFlare Relay](./relay.md)，在内网主机部署 [OpenFlared](./openflared.md)。
 5. **部署边缘计算（可选）**：按 [Compute 部署指南](./openflare-compute.md) 安装节点，再[导入 Wasm 并绑定域名](../guide/automation.md#6-准备和激活边缘函数部署)。
 6. **规划与维护**：端口与资源规划见 [部署规划与基线](./deployment.md)，更新与回滚见 [升级与维护](./upgrade.md)。
+
+
+## 节点服务账号
+
+新版 Linux 安装脚本让 Edge、Compute、Relay、连接器和 SmartDNS 使用同一系统账号 `openflare`。同机 Edge 可以通过 Compute 私有的 Unix Socket 调用执行器。各服务仍使用原有节点凭证。
+
+原生安装的现有节点可在维护窗口执行一次账号迁移。脚本保留节点令牌和状态，逐个迁移服务并恢复原先运行的服务。SmartDNS 已启用远程更新时，先安装新版 SmartDNS 更新脚本，以便它按 systemd 中的实际账号读取更新请求。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/migrate-openflare-runtime-user.sh -o migrate-openflare-runtime-user.sh
+sudo bash migrate-openflare-runtime-user.sh
+```

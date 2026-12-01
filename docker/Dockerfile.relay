@@ -25,8 +25,8 @@ FROM alpine:3.23 AS runtime
 
 RUN apk add --no-cache ca-certificates \
     && test -s /etc/ssl/certs/ca-certificates.crt \
-    && addgroup -S -g 10001 openflare-relay \
-    && adduser -S -D -H -u 10001 -G openflare-relay -s /sbin/nologin openflare-relay \
+    && addgroup -S -g 10001 openflare \
+    && adduser -S -D -H -u 10001 -G openflare -s /sbin/nologin openflare \
     && install -d -m 0750 -o openflare-relay -g openflare-relay /var/lib/openflare-relay
 
 COPY --from=builder /out/openflare-relay /usr/local/bin/openflare-relay

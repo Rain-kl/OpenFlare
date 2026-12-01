@@ -182,6 +182,18 @@ func describePerformancePolicy(ctx context.Context, node *model.OpenFlareNode) (
 	if err != nil {
 		return nil, err
 	}
+	if node.NodeType == nodeTypeEdge && node.Engine == enginePingora {
+		if policy.Settings == nil {
+			policy.Settings, err = performance.Normalize(nil)
+			if err != nil {
+				return nil, err
+			}
+		}
+		policy.Settings[performance.OFCPeerPortKey] = node.OFCPeerListenPort
+		// Older Edge binaries require this field to deserialize performance.v1.
+		const legacyDefaultCacheCapacityMiB = 128
+		policy.Settings["cache_capacity_mib"] = max(legacyDefaultCacheCapacityMiB, policy.Settings["cache_max_object_mib"].(int))
+	}
 	resource, err := inlineResource(policy, "")
 	return map[string]configResource{performanceKey: resource}, err
 }

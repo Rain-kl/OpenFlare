@@ -77,7 +77,7 @@ zip 7z gz tar
 
 **OFC 直接实现当前锁定的 Pingora 0.9.1 `pingora::cache::storage::Storage`。** Edge 的 `EdgeCache::open` 选择存储实现，再沿用 `session.cache.enable(...)`。现有 OpenFlare 规则与 Pingora 继续处理请求和响应准入、缓存键及 `Vary`、回源合并、条件验证和陈旧响应。OFC 负责存储、分层、配额和记录代次。节点启用 OFC 后，由它管理该命名空间的容量和淘汰，沿用现有站点开关、对象上限和日志状态。 [现有 Edge 接入](https://github.com/Rain-kl/OpenFlare/blob/8314d81b61a2db210e958c43094434c0876b7335/edge/src/proxy/cache.rs#L35-L110) · [Pingora 0.9.1 存储接口](https://github.com/cloudflare/pingora/blob/f86ffda5d3ae5c3baf5125682138b33b26c01b08/pingora-cache/src/storage.rs#L144-L252) · [OFC 缓存框架](./edge-artifact-cache-framework.md)
 
-性能策略中的 **HTTP 缓存使用 OFC** 默认关闭。启用后，HTTP 正文复用 OFC 的 `64 KiB` 块、TinyUFO 热层和连续磁盘段，独立使用 `http-cache-ofc/ofc` 和 HTTP 的既有容量配置。对象目录和在途填充有限额。填充按块写入，容量不足、存储繁忙或内容未收全时放弃此次缓存，已发往用户的回源响应继续交付。整条响应完成后才发布对象目录。命中的读者固定一组块引用，按块读取，淘汰不会复用仍被读者持有的槽。
+HTTP 正文和 Pages 使用同一套 OFC 存储，共享 `64 KiB` 分块、内存热层和连续磁盘段。HTTP 与 Pages 各自使用独立的块命名空间。默认持久存储容量为 `500 MiB`。对象目录和在途填充有限额。填充按块写入，容量不足、存储繁忙或内容未收全时放弃此次缓存，已发往用户的回源响应继续交付。整条响应完成后才发布对象目录。命中的读者固定一组块引用，按块读取，淘汰不会复用仍被读者持有的槽。
 
 主动删除、过期及 `304` 更新使用对象代次和元数据修订校验。失效时撤销在途填充的提交资格，旧的重验证结果无法覆盖新条目。OFC 的 HTTP 对象目录常驻内存，重启后重新建缓存。原 Pingap 存储可继续作为默认后端，按节点选择切换。
 
@@ -98,7 +98,7 @@ Pingora 的重验证路径会把命中条目的扩展字段保留到 `update_met
 
 ### HTTP 区域共享条件
 
-启用 `cache_ofc_enabled` 和 OFC QUIC 监听后，在主控系统参数 `ofc_policy` 的 `http_groups` 中按线路组填写 `route_ids` 和正整数 `generation`。每组最多 128 个站点。只给不同 Edge 获取到等价源站表示的站点开启共享。共享键覆盖线路组、站点、代次、配置快照摘要、协议、Host、完整 URI 及 Pingora `Vary` 变体。站点配置更新切换快照命名空间，独立的失效操作可以递增组内 `generation`。每个节点收到新代次后只读新命名空间，新旧代次并存期间不会互相命中。
+在站点启用 HTTP 缓存并建立 OFC QUIC 会话后，在主控系统参数 `ofc_policy` 的 `http_groups` 中按线路组填写 `route_ids` 和正整数 `generation`。每组最多 128 个站点。只给不同 Edge 获取到等价源站表示的站点开启共享。共享键覆盖线路组、站点、代次、配置快照摘要、协议、Host、完整 URI 及 Pingora `Vary` 变体。站点配置更新切换快照命名空间，独立的失效操作可以递增组内 `generation`。每个节点收到新代次后只读新命名空间，新旧代次并存期间不会互相命中。
 
 共享适用于无 Cookie、Authorization 和请求缓存控制指令的普通 GET。只发送完整的 `200` 响应，源站须显式提供 `public` 和 `s-maxage` 或 `max-age`，且响应不得带 `Set-Cookie`、`private`、`no-store` 或 `no-cache`。共享支持 `Vary: Accept, Accept-Encoding, Accept-Language` 的组合，仍由 Pingora 计算与核验变体。接收方核验正文摘要、字节数、原过期时间和缓存年龄。远端返回仍新鲜的完整响应时直接交给 Pingora，陈旧响应进入本机既有的源站流程。 [HTTP 新鲜度、年龄与验证](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.2)
 

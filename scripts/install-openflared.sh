@@ -141,11 +141,11 @@ flock -n 9 || die "another OpenFlared installation or update holds $INSTALL_DIR/
 STAGED_BIN="$INSTALL_DIR/.openflared.new"
 
 ensure_runtime_user() {
-  if id openflared >/dev/null 2>&1; then return; fi
+  if id openflare >/dev/null 2>&1; then return; fi
   if command -v useradd >/dev/null 2>&1; then
-    useradd --system --home-dir "$STATE_DIR" --shell /usr/sbin/nologin openflared
+    useradd --system --user-group --no-create-home --shell /usr/sbin/nologin openflare 9>&-
   else
-    die "useradd is required to create the openflared service account"
+    die "useradd is required to create the openflare service account"
   fi
 }
 if [[ "$CREATE_SERVICE" == true ]]; then ensure_runtime_user; fi
@@ -161,7 +161,6 @@ else
   printf '%s' "$TOKEN" > "$INSTALL_TOKEN_FILE"
   chmod 600 "$INSTALL_TOKEN_FILE"
 fi
-chown -R openflared:openflared "$STATE_DIR" 2>/dev/null || true
 chmod 0750 "$STATE_DIR" 2>/dev/null || true
 
 BIN="$INSTALL_DIR/current"
@@ -178,6 +177,7 @@ install -m 0755 "$PACKAGE_DIR/openflared" "$STAGED_BIN"
 if [[ "$CREATE_SERVICE" == true && -f /etc/systemd/system/openflared.service ]]; then
   systemctl stop openflared 9>&- || die "could not stop openflared"
 fi
+if [[ "$CREATE_SERVICE" == true ]]; then chown -hR openflare:openflare "$STATE_DIR"; fi
 mv -Tf -- "$STAGED_BIN" "$BIN"
 rm -f -- "$STATE_DIR/openflared-next" "$STATE_DIR/openflared-trial" "$STATE_DIR/openflared-active"
 
@@ -196,8 +196,8 @@ StartLimitBurst=5
 [Service]
 Type=notify
 NotifyAccess=main
-User=openflared
-Group=openflared
+User=openflare
+Group=openflare
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

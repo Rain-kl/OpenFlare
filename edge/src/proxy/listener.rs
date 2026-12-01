@@ -116,11 +116,9 @@ pub fn run_server(
         upstream_keepalive_pool_size = conf.upstream_keepalive_pool_size,
         "starting Pingora workers"
     );
-    let cache = super::cache::EdgeCache::open(&state_dir, startup, control.ofc_volume())?;
-    if let Some(storage) = cache.ofc_storage() {
-        control.attach_http_cache(storage);
-    }
-    let disk_cleanup = cache.disk_cleanup();
+    let cache = super::cache::EdgeCache::new(control.pages_ofpd().block_cache());
+    control.attach_http_cache(cache.ofc_storage());
+    let index_cleanup = cache.index_cleanup();
     let mut server = Server::new_with_opt_and_conf(
         Some(Opt {
             upgrade,
@@ -205,12 +203,10 @@ pub fn run_server(
             settings,
         );
     }
-    if let Some(cleanup) = disk_cleanup {
-        server.add_service(pingora::services::background::background_service(
-            "disk-cache-cleanup",
-            cleanup,
-        ));
-    }
+    server.add_service(pingora::services::background::background_service(
+        "http-cache-index-cleanup",
+        index_cleanup,
+    ));
     let proxy = server.add_service(service);
     proxy.add_dependency(&bootstrap);
     let control = server.add_service(pingora::services::background::background_service(

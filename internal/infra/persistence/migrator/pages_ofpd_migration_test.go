@@ -116,6 +116,21 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "compute_invoke_socket"))
 	require.True(t, db.Migrator().HasTable(&model.ComputeRelayAttachment{}))
 	require.True(t, db.Migrator().HasTable(&model.ComputePathObservation{}))
+	require.NoError(t, db.Exec(`UPDATE of_performance_policies SET settings_json = ?
+		WHERE preset_key = 'default'`, `{"ofc_peer_port":9443,"cache_disk_capacity_mib":256,"ofc_disk_capacity_mib":0}`).Error)
+	require.NoError(t, db.Exec(`INSERT INTO of_nodes (node_id, name, access_token) VALUES ('ofc-legacy', 'OFC legacy', 'fixture-ofc-legacy')`).Error)
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202612010005))
+	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_listen_port"))
+	var legacyPort int
+	require.NoError(t, db.Raw("SELECT ofc_peer_listen_port FROM of_nodes WHERE node_id = 'ofc-legacy'").Scan(&legacyPort).Error)
+	require.Equal(t, 9443, legacyPort)
+	require.NoError(t, db.Exec(`INSERT INTO of_nodes (node_id, name, access_token) VALUES ('ofc-new', 'OFC new', 'fixture-ofc-new')`).Error)
+	var newPort int
+	require.NoError(t, db.Raw("SELECT ofc_peer_listen_port FROM of_nodes WHERE node_id = 'ofc-new'").Scan(&newPort).Error)
+	require.Equal(t, model.DefaultOFCPeerPort, newPort)
+	var policySettings string
+	require.NoError(t, db.Raw("SELECT settings_json FROM of_performance_policies WHERE preset_key = 'default'").Scan(&policySettings).Error)
+	require.JSONEq(t, "{}", policySettings)
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611300012))
 	require.False(t, db.Migrator().HasTable(&model.ComputePathObservation{}))
 	require.False(t, db.Migrator().HasTable(&model.ComputeRelayAttachment{}))

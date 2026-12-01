@@ -230,6 +230,17 @@ func nodeViewLastSeenAt(node *model.OpenFlareNode) any {
 	return *node.LastSeenAt
 }
 
+func setOFCPeerListenPort(node *model.OpenFlareNode, port *uint16) error {
+	if port == nil {
+		return nil
+	}
+	if node.NodeType != nodeTypeEdgeNode || *port == 0 {
+		return newValidationError(errOFCPeerListenPort)
+	}
+	node.OFCPeerListenPort = *port
+	return nil
+}
+
 func buildNodeView(node *model.OpenFlareNode) *View {
 	if node == nil {
 		return nil
@@ -292,6 +303,9 @@ func buildNodeView(node *model.OpenFlareNode) *View {
 	}
 	if view.NodeType == "" {
 		view.NodeType = nodeTypeEdgeNode
+	}
+	if node.NodeType == nodeTypeEdgeNode {
+		view.OFCPeerListenPort = node.OFCPeerListenPort
 	}
 	return view
 }

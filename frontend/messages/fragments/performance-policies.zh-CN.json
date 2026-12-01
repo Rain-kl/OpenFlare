@@ -233,33 +233,9 @@
         "label": "节点缓存",
         "help": "开启后，站点级缓存规则可以在该节点生效。"
       },
-      "cache_ofc_enabled": {
-        "label": "HTTP 缓存使用 OFC",
-        "help": "使用 OFC 的分块存储与冷热分层。启用时从空缓存开始。"
-      },
-      "cache_capacity_mib": {
-        "label": "内存缓存容量",
-        "help": "单位为 MiB。启用磁盘缓存后，此值控制内存热缓存容量。"
-      },
-      "cache_disk_capacity_mib": {
-        "label": "磁盘缓存容量",
-        "help": "单位为 MiB。填 0 时使用内存缓存，填正数时启用磁盘缓存。"
-      },
-      "cache_disk_inactive_seconds": {
-        "label": "磁盘缓存清理时间",
-        "help": "磁盘对象连续未访问超过此秒数后，可被定期清理。"
-      },
-      "cache_disk_reading_max": {
-        "label": "磁盘并发读取上限",
-        "help": "磁盘读取达到并发上限时，需要从磁盘读取对象的请求将回源。"
-      },
-      "cache_disk_writing_max": {
-        "label": "磁盘并发写入上限",
-        "help": "同时进行的磁盘写入达到上限时，跳过本次磁盘写入。"
-      },
       "cache_max_object_mib": {
         "label": "最大缓存对象",
-        "help": "单个缓存对象的大小上限，单位为 MiB，须在所选存储容量以内。"
+        "help": "单个响应允许缓存的大小上限，单位为 MiB，实际可缓存大小受 OFC 容量限制。"
       },
       "cache_lock_wait_timeout": {
         "label": "缓存锁等待超时",
@@ -267,11 +243,11 @@
       },
       "ofc_memory_capacity_mib": {
         "label": "OFC 内存容量",
-        "help": "单位为 MiB。设为 0 时关闭 Pages 数据块的内存缓存，仍会合并并发缺页请求。"
+        "help": "单位为 MiB。设为 0 时关闭 OFC 内存层。"
       },
       "ofc_disk_capacity_mib": {
-        "label": "OFC 磁盘容量",
-        "help": "单位为 MiB，含数据块和完整部署包。设为 0 时关闭 OFC 磁盘缓存。"
+        "label": "OFC 缓存容量",
+        "help": "单位为 MiB。HTTP 响应和 Pages 资源共用该配额，其中整包容量单独预留。设为 0 时关闭 OFC 持久存储。"
       },
       "ofc_archive_capacity_mib": {
         "label": "OFC 整包容量",
@@ -280,10 +256,6 @@
       "ofc_disk_reserve_mib": {
         "label": "OFC 磁盘保留空间",
         "help": "单位为 MiB。缓存卷可用空间不足时，OFC 会尝试释放缓存段并暂停无法容纳的写入。"
-      },
-      "ofc_peer_port": {
-        "label": "OFC 同区取件端口",
-        "help": "QUIC 使用的 UDP 端口。设为 0 时关闭同区取件。参与节点须配置网络分组和手动指定的公网 IP。"
       },
       "cache_max_lock_retries": {
         "label": "缓存锁重试上限",

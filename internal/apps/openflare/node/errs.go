@@ -15,6 +15,7 @@ const (
 	errNodeNameRequired          = "node name must not be empty"
 	errNodeIPTooLong             = "Node IP must not exceed 64 characters"
 	errNodeIPInvalid             = "Invalid node IP address format"
+	errOFCPeerListenPort         = "invalidOFCPeerListenPort"
 	errComputeDirectURL          = "invalidComputeDirectURL"
 	errNodeIPManualRequired      = "A node IP is required when IP locking is enabled"
 	errNodeGeoNameTooLong        = "Node location name must not exceed 128 characters"

@@ -13,7 +13,7 @@ import (
 // Settings holds resolved Pingora tuning values for a node.
 type Settings map[string]any
 
-// OFCPeerPortKey identifies the UDP port for regional OFC reads.
+// OFCPeerPortKey is the existing Edge wire key for the node-level UDP setting.
 const OFCPeerPortKey = "ofc_peer_port"
 
 // NodePolicy is sent only to Pingora nodes that support performance policies.
@@ -90,20 +90,13 @@ var Parameters = []Parameter{
 	toggle("listener", "ipv6_only", false),
 	integer("listener", "dscp", 0, 0, 63),
 	toggle("cache", "cache_enabled", true),
-	toggle("cache", "cache_ofc_enabled", false),
-	integer("cache", "cache_capacity_mib", 128, 16, 4096),
-	integer("cache", "cache_disk_capacity_mib", 0, 0, 1048576),
-	integer("cache", "cache_disk_inactive_seconds", 172800, 60, 2592000),
-	integer("cache", "cache_disk_reading_max", 32, 1, 1024),
-	integer("cache", "cache_disk_writing_max", 16, 1, 256),
 	integer("cache", "cache_max_object_mib", 16, 1, 1024),
 	integer("cache", "cache_lock_wait_timeout", 5, 1, 60),
 	integer("cache", "cache_max_lock_retries", 1, 0, 16),
 	integer("cache", "ofc_memory_capacity_mib", 0, 0, 512),
-	integer("cache", "ofc_disk_capacity_mib", 0, 0, 4096),
+	integer("cache", "ofc_disk_capacity_mib", 500, 0, 4096),
 	integer("cache", "ofc_archive_capacity_mib", 0, 0, 4096),
 	integer("cache", "ofc_disk_reserve_mib", 128, 0, 1048576),
-	integer("cache", OFCPeerPortKey, 0, 0, 65535),
 }
 
 // Normalize fills omitted parameters and rejects values the runtime cannot use.
@@ -134,13 +127,6 @@ func Normalize(input map[string]json.RawMessage) (Settings, error) {
 	}
 	if total, connect := settings["total_connection_timeout"].(int), settings["connection_timeout"].(int); total > 0 && total < connect {
 		return nil, fmt.Errorf("total_connection_timeout must be at least connection_timeout")
-	}
-	capacityKey := "cache_capacity_mib"
-	if settings["cache_disk_capacity_mib"].(int) > 0 {
-		capacityKey = "cache_disk_capacity_mib"
-	}
-	if settings["cache_max_object_mib"].(int) > settings[capacityKey].(int) {
-		return nil, fmt.Errorf("cache_max_object_mib must be at most %s", capacityKey)
 	}
 	if settings["ofc_archive_capacity_mib"].(int) > settings["ofc_disk_capacity_mib"].(int) {
 		return nil, fmt.Errorf("ofc_archive_capacity_mib must be at most ofc_disk_capacity_mib")

@@ -25,8 +25,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM alpine:3.23 AS runtime
 
 RUN test -s /etc/ssl/certs/ca-certificates.crt \
-    && addgroup -S -g 10001 openflare-edge \
-    && adduser -S -D -H -u 10001 -G openflare-edge -s /sbin/nologin openflare-edge \
+    && addgroup -S -g 10001 openflare \
+    && adduser -S -D -H -u 10001 -G openflare -s /sbin/nologin openflare \
     && install -d -m 0750 -o openflare-edge -g openflare-edge /var/lib/openflare-edge
 
 COPY --chmod=0755 docker/entrypoints/edge-entrypoint.sh /usr/local/bin/edge-entrypoint
@@ -41,7 +41,7 @@ LABEL org.opencontainers.image.source=$SOURCE_URL \
       org.opencontainers.image.version=$VERSION
 
 VOLUME ["/var/lib/openflare-edge"]
-EXPOSE 8080/tcp 8443/tcp
+EXPOSE 8080/tcp 8443/tcp 19943/udp
 USER 10001:10001
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=10s --start-period=30s --timeout=3s CMD test -s "${OPENFLARE_EDGE_STATE_DIR:-/var/lib/openflare-edge}/ready.json"

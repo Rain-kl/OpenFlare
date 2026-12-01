@@ -80,7 +80,7 @@ systemd (Type=notify, Restart=always, RestartSec=5)
 
 `edge/src/proxy/cache.rs` 通过 [pingap-cache](https://github.com/vicanso/pingap) 接入 TinyUFO 存储后端：
 
-* **内存与可选磁盘模式**：默认启用内存存储（`memory://openflare?max_size={capacity}MiB&mode=compact`，默认容量 `128 MiB`、单对象上限 `16 MiB`）；启用磁盘缓存时写入 `$STATE_DIR/http-cache`（目录权限 `0700`、`levels=2:2`），复用 TinyUFO 作为热页层，后台 `DiskCleanup` 任务按 `cache_disk_inactive_seconds`（默认 48 小时）定期清理失活缓存文件；磁盘初始化异常时自动回退内存模式（磁盘与内存配置参数详见[性能策略指南](../guide/performance-policies.md#缓存存储设置)）。
+* **OFC 存储**：HTTP 响应与 Pages 共享节点的数据块缓存，默认持久存储容量为 `500 MiB`，目录为 `$STATE_DIR/ofc`。HTTP 缓存保留站点规则和响应 TTL，默认对象上限为 `16 MiB`。 [性能策略](../guide/performance-policies.md#缓存存储设置)
 * **缓存键隔离与隐私**：缓存主键由站点快照摘要、单对象大小上限、协议、Host 与完整请求 URI 哈希生成，确保存储文件名与写入日志仅保留不可逆散列 ID，不同快照或限额之间互不串扰。
 
 ### 5.3 访问日志缓冲与磁盘 Spool

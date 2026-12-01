@@ -59,8 +59,18 @@ export function InstallCommand({ node }: { node: NodeItem }) {
           node.access_token,
           deploymentVersion === 'development',
         )
-      : buildEdgeInstallCommand(normalizedServerUrl, node.access_token);
-  }, [isCompute, normalizedServerUrl, node.access_token, deploymentVersion]);
+      : buildEdgeInstallCommand(
+          normalizedServerUrl,
+          node.access_token,
+          node.ofc_peer_listen_port,
+        );
+  }, [
+    isCompute,
+    normalizedServerUrl,
+    node.access_token,
+    node.ofc_peer_listen_port,
+    deploymentVersion,
+  ]);
 
   const dockerCommand = useMemo(() => {
     if (isCompute || !normalizedServerUrl || !node.access_token) {
@@ -70,8 +80,15 @@ export function InstallCommand({ node }: { node: NodeItem }) {
       normalizedServerUrl,
       node.access_token,
       deploymentVersion,
+      node.ofc_peer_listen_port,
     );
-  }, [isCompute, normalizedServerUrl, node.access_token, deploymentVersion]);
+  }, [
+    isCompute,
+    normalizedServerUrl,
+    node.access_token,
+    node.ofc_peer_listen_port,
+    deploymentVersion,
+  ]);
 
   const handleCopy = async (value: string, message: string) => {
     const ok = await copyTextToClipboard(value);
