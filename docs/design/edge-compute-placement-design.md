@@ -85,17 +85,17 @@ Linux cgroup v2 下，本地执行器从控制 socket 提供容量样本。公�
 
 ### 剥离常规 Tunnel 的边界
 
-Compute 不再通过 `of_tunnels` 绑定或启动 `openflared`。Compute 启动后按 **本机 Unix Socket（优先级 1）→ 直连 HTTP(S)（优先级 2）→ 中继内网穿透（优先级 3）** 的顺序主动探测并上报可用路径：
+Compute 使用实例配置的连接方式。已有实例保留本机 Unix Socket 和直连 HTTP(S) 的自动选择，中继转发需指定中继组。
 
 1. **同机 Unix Socket**：Compute 对 `--socket` 发起带签名 `HEAD` 自检，并将 `host_fingerprint` 与 `invoke_socket_path` 上报控制面。只有与 Edge 主机指纹完全一致的同机节点才会收到 `local_unix` 路径，避免跨主机错误下发。
 2. **直连 HTTP(S)**：Compute 对 `--direct-listen` 发起本地回环探测并上报可访问的 `direct_url`（亦可在节点管理中设置 `compute_direct_url`）。支持 HTTP 与 HTTPS，其中明文 HTTP 仅在界面提示风险，不强制拦截。
-3. **条件启用 Relay Noise 穿透**：仅当至少一台在线 Edge 既无法通过同机 Unix Socket 覆盖、也没有健康的直连 HTTP(S) 路径时，控制面才在 Compute 心跳下发 `relay_required: true` 及候选 Relay 列表。Compute 并发探测 Relay Noise 端口与 Gateway 健康端点，通过 `POST /api/v1/agent/compute/relays/negotiate` 领取短期租约，直接建立到 Relay 的 Rathole Noise 会话；Relay 网关使用 `compute_node_id` 索引会话并直接校验 Ed25519 调用授权。当同机 Unix Socket 或直连覆盖全部在线 Edge 时，多余的 Compute-Relay 会话自动回收进入待机状态。
+3. **Relay Noise 穿透**：显式选择中继转发时，主控通过 Compute 心跳下发所选中继组的候选 Relay。Compute 并发探测 Relay 的 Noise 端口与网关健康端点，通过 `POST /api/v1/agent/compute/relays/negotiate` 领取短期租约并主动建立 Rathole Noise 会话。Relay 网关使用 `compute_node_id` 匹配会话并校验 Ed25519 调用授权。
 
-Edge 与 Compute 的真实探测和调用结果会汇总上报至 `of_compute_path_observations`，驱动控制面的路径排序、Relay 自动启用与回收决策，以及网络拓扑中的真实连线与四类诊断状态（`no_candidate_paths`、`connection_failed`、`auth_failed`、`executor_not_ready`）。 [接入步骤](../guide/automation.md#将内网计算节点接入公网-edge)
+Edge 与 Compute 的真实探测和调用结果会汇总上报至 `of_compute_path_observations`，用于路径排序和网络拓扑诊断。诊断状态包括 `no_candidate_paths`、`connection_failed`、`auth_failed` 和 `executor_not_ready`。 [接入步骤](../guide/automation.md#将内网计算节点接入公网-edge)
 
 三处校验同一份 Ed25519 授权，覆盖隧道 ID、固定部署 ID、入口节点 ID 和 Unix 秒级过期时间。校验时剩余有效期至多 120 秒。一个计算隧道绑定一个执行目标，Connector 直接访问该 Unix socket。验证通过的请求沿 Noise Attachment 传输。Relay 和 Connector 各自最多并发转发 8 次调用，按实际传输字节将请求体和响应体各限为 1 MiB。Relay 和 Connector 分别在 5 秒和 4 秒内完成转发。连接目标失败时可以在发送前选择其他已授权连接，开始 HTTP 转发后连接断开、超时或普通 `5xx` 均结束本次调用。
 
-**计算复用 Relay Gateway。** Gateway 可在回环地址监听 HTTP，由已有反向代理终止 TLS。计算路径使用管理员配置的 `compute_gateway_url`，Relay 心跳继续报告实际监听信息。Edge 按通告地址验证证书，Connector 用同一地址探测 Gateway。TLS 前置保留原请求路径并关闭重试。
+**计算与 Tunnel 共用 Relay Gateway。** 主控根据 Relay 的网关地址、端口和协议下发路径，网关地址留空时使用 Relay 当前的公网地址。Edge 用该地址调用计算实例，Compute 用该地址探测网关健康状态。
 
 **Relay 到 Connector 首期使用现有 Noise 传输。** 主控只对计算目标授予 Noise Attachment。Relay 只在 Noise 上注册这类服务，也只把 Noise 地址交给 Gateway。当前 Relay 会在各启用的传输上注册同一个服务，WebSocket 的 TLS 配置为 `false`。计算切备只选择满足加密条件的其他 Relay 或已授权直连路径。 [Relay 服务注册](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/relay/src/rathole_mgr.rs#L101-L153) · [各传输配置](https://github.com/Rain-kl/OpenFlare/blob/e024c7f0b97613dc20a37c19832a52f83b5dd9b0/tunnel/relay/src/rathole_mgr.rs#L259-L283)
 

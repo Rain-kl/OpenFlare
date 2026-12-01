@@ -3,6 +3,13 @@
 
 package protocol
 
+import (
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
 // Tunnel wire protocol constants and headers shared across control plane, relay, connector, and edge.
 const (
 	TunnelContractVersion = 1
@@ -25,6 +32,32 @@ const (
 	TunnelWSMessageTypeRevoked       = "revoked"
 	TunnelWSMessageTypeDrain         = "drain"
 )
+
+// RelayGatewayEndpoint resolves the shared HTTP(S) Gateway for Tunnel and Compute.
+func RelayGatewayEndpoint(gatewayAddr, publicAddr string, port int, tls bool) *url.URL {
+	const maxPort = 65535
+	if port < 1 || port > maxPort {
+		return nil
+	}
+	host := strings.TrimSpace(gatewayAddr)
+	if host == "" {
+		host = strings.TrimSpace(publicAddr)
+	}
+	scheme := "http"
+	if tls {
+		scheme = "https"
+	}
+	host = strings.TrimPrefix(strings.TrimPrefix(host, "https://"), "http://")
+	host = strings.Trim(strings.TrimRight(host, "/"), "[]")
+	if host == "" || strings.ContainsAny(host, "/?#@") {
+		return nil
+	}
+	endpoint, err := url.Parse(scheme + "://" + net.JoinHostPort(host, strconv.Itoa(port)))
+	if err != nil {
+		return nil
+	}
+	return endpoint
+}
 
 // TunnelUpdateSettings controls binary self-update policy for openflare-relay and openflared.
 type TunnelUpdateSettings struct {

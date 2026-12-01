@@ -46,6 +46,8 @@ type Input struct {
 	GeoManualOverride     bool              `json:"geo_manual_override"`
 	NetworkGroup          string            `json:"network_group"`
 	NodeType              string            `json:"node_type"`
+	ComputeConnectionMode *string           `json:"compute_connection_mode"`
+	ComputeRelayPoolID    *uint             `json:"compute_relay_pool_id"`
 	ComputeDirectURL      *string           `json:"compute_direct_url"`
 	CapacityBandwidthMbps int               `json:"capacity_bandwidth_mbps"`
 	CapacityConnections   int               `json:"capacity_connections"`
@@ -131,6 +133,8 @@ type View struct {
 	Monitoring                 *MonitoringView        `json:"monitoring,omitempty"`
 	ComputeCapacity            *model.ComputeCapacity `json:"compute_capacity,omitempty"`
 	ComputeCapacityAt          *time.Time             `json:"compute_capacity_at,omitempty"`
+	ComputeConnectionMode      string                 `json:"compute_connection_mode,omitempty"`
+	ComputeRelayPoolID         uint                   `json:"compute_relay_pool_id,omitempty"`
 	ComputeDirectURL           string                 `json:"compute_direct_url,omitempty"`
 	ComputeAdvertisedDirectURL string                 `json:"compute_advertised_direct_url,omitempty"`
 	ComputeInvokeSocket        string                 `json:"compute_invoke_socket,omitempty"`
@@ -233,7 +237,7 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 	if err := setOFCPeerListenPort(node, input.OFCPeerListenPort); err != nil {
 		return nil, err
 	}
-	if err := setComputeDirectURL(node, input.ComputeDirectURL); err != nil {
+	if err := applyComputeConnection(ctx, node, input); err != nil {
 		return nil, err
 	}
 	node.NodeID, err = newServerNodeID()
@@ -285,19 +289,20 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
-	previousPort, previousGroup := node.OFCPeerListenPort, node.NetworkGroup
+	previousRouting := nodeRoutingSettings(node)
+	previousPort := node.OFCPeerListenPort
 	if err := setOFCPeerListenPort(node, input.OFCPeerListenPort); err != nil {
 		return nil, err
 	}
-	if err := setComputeDirectURL(node, input.ComputeDirectURL); err != nil {
+	if err := applyComputeConnection(ctx, node, input); err != nil {
 		return nil, err
 	}
 	ipManualOverride := resolveNodeIPManualOverride(input, node, ip)
-	previousIP := node.IP
+	ipChanged := strings.TrimSpace(node.IP) != strings.TrimSpace(ip)
 	node.Name = name
 	node.IP = ip
 	node.IPManualOverride = ipManualOverride
-	if strings.TrimSpace(previousIP) != strings.TrimSpace(ip) {
+	if ipChanged {
 		node.ASN = 0
 		node.ASNOrg = ""
 	}
@@ -324,19 +329,17 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 		"name", "ip", "ip_manual_override", "asn", "asn_org",
 		"geo_name", "geo_latitude", "geo_longitude", "geo_manual_override",
 		"geo_source", "network_group", "capacity_bandwidth_mbps", "capacity_connections", "capacity_weight",
-		"auto_update_enabled", "compute_direct_url",
+		"auto_update_enabled",
 	}
-	portChanged := previousPort != node.OFCPeerListenPort
-	ipChanged := strings.TrimSpace(previousIP) != strings.TrimSpace(node.IP)
-	topologyChanged := portChanged || previousGroup != node.NetworkGroup || ipChanged
-	if portChanged {
+	fields = append(fields, input.computeConnectionFields()...)
+	if previousPort != node.OFCPeerListenPort {
 		node.OFCPeerPort, node.OFCPeerCertificate, node.OFCPeerLinksJSON, node.OFCPeerLinksAt = 0, "", "", nil
 		fields = append(fields, "ofc_peer_listen_port", "ofc_peer_port", "ofc_peer_certificate", "ofc_peer_links_json", "ofc_peer_links_at")
 	}
 	if err = repository.UpdateOpenFlareNodeFields(ctx, node, fields...); err != nil {
 		return nil, err
 	}
-	if topologyChanged && node.NodeType == nodeTypeEdgeNode {
+	if previousRouting != nodeRoutingSettings(node) {
 		ofws.NotifyAgentConfigChanged(ctx)
 	}
 	if input.Tags != nil {
@@ -361,6 +364,56 @@ func normalizeNodeNetworkGroup(raw string) string {
 		return trimmed[:maxNetworkGroupLen]
 	}
 	return trimmed
+}
+
+func (input Input) computeConnectionFields() []string {
+	if input.ComputeConnectionMode != nil {
+		return []string{"compute_connection_mode", "compute_relay_pool_id", "compute_direct_url"}
+	}
+	if input.ComputeDirectURL != nil {
+		return []string{"compute_direct_url"}
+	}
+	return nil
+}
+
+func applyComputeConnection(ctx context.Context, node *model.OpenFlareNode, input Input) error {
+	if input.ComputeConnectionMode == nil {
+		if input.ComputeRelayPoolID != nil {
+			return newValidationError(errComputeConnectionMode)
+		}
+		return setComputeDirectURL(node, input.ComputeDirectURL)
+	}
+	if node.NodeType != model.OpenFlareComputeNodeType {
+		return newValidationError(errComputeConnectionMode)
+	}
+	mode := model.ComputeConnectionMode(*input.ComputeConnectionMode)
+	poolID := uint(0)
+	switch string(mode) {
+	case model.ComputePathKindLocalUnix, model.ComputePathKindDirect:
+	case model.ComputePathKindRelay:
+		if input.ComputeRelayPoolID == nil || *input.ComputeRelayPoolID == 0 {
+			return newValidationError(errComputeRelayPoolRequired)
+		}
+		poolID = *input.ComputeRelayPoolID
+		if _, err := repository.GetTunnelRelayPoolByID(ctx, poolID); err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return newValidationError(errComputeRelayPoolInvalid)
+			}
+			return err
+		}
+	default:
+		return newValidationError(errComputeConnectionMode)
+	}
+	if string(mode) == model.ComputePathKindDirect {
+		if err := setComputeDirectURL(node, input.ComputeDirectURL); err != nil {
+			return err
+		}
+	} else {
+		node.ComputeDirectURL = ""
+	}
+	node.ComputeConnectionMode = mode
+	node.ComputeRelayPoolID = poolID
+	return nil
 }
 
 func setComputeDirectURL(node *model.OpenFlareNode, input *string) error {

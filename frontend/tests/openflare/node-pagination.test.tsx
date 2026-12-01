@@ -186,7 +186,7 @@ it('creates a compute instance from its list and links to the Compute installer'
     name: 'Wasm runtime',
     node_type: 'compute_node',
     status: 'pending',
-    compute_direct_url: 'https://compute.example.com:9443',
+    compute_connection_mode: 'local_unix',
     access_token: 'fixture-compute-token',
   } satisfies NodeItem;
   vi.mocked(NodeService.listNodePage)
@@ -214,9 +214,10 @@ it('creates a compute instance from its list and links to the Compute installer'
   fireEvent.change(within(editor).getByLabelText(en.nodes.editor.name), {
     target: { value: instance.name },
   });
-  fireEvent.change(within(editor).getByLabelText(en.compute.directEndpoint), {
-    target: { value: instance.compute_direct_url },
-  });
+  expect(
+    within(editor).getByRole('combobox', { name: en.compute.connectionMode }),
+  ).toHaveTextContent(en.compute.connectionModes.local_unix);
+  expect(within(editor).queryByLabelText(en.compute.directEndpoint)).toBeNull();
   fireEvent.click(
     within(editor).getByRole('button', { name: en.compute.createInstance }),
   );
@@ -225,7 +226,7 @@ it('creates a compute instance from its list and links to the Compute installer'
     expect.objectContaining({
       name: instance.name,
       node_type: 'compute_node',
-      compute_direct_url: instance.compute_direct_url,
+      compute_connection_mode: 'local_unix',
     }),
   );
   expect(NodeService.listNodePage).toHaveBeenLastCalledWith(

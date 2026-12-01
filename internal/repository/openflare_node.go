@@ -20,6 +20,18 @@ const (
 	ofcEndpointColumns          = "node_id, ip, ofc_peer_port, ofc_peer_certificate"
 )
 
+// CountComputeInstancesInRelayPool counts instances configured to use a relay pool.
+func CountComputeInstancesInRelayPool(ctx context.Context, poolID uint) (int64, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return 0, errors.New(errDatabaseNotInitialized)
+	}
+	var count int64
+	err := conn.Model(&model.OpenFlareNode{}).
+		Where("compute_relay_pool_id = ?", poolID).Count(&count).Error
+	return count, err
+}
+
 // ListOpenFlareNodes returns all nodes ordered by id desc.
 func ListOpenFlareNodes(ctx context.Context) ([]model.OpenFlareNode, error) {
 	conn := db.DB(ctx)

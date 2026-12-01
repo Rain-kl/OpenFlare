@@ -178,6 +178,13 @@ func DeletePool(ctx context.Context, id uint) error {
 	if relayCount > 0 || tunnelCount > 0 {
 		return newConflictError(errPoolHasRelaysOrTunnels)
 	}
+	computeCount, err := repository.CountComputeInstancesInRelayPool(ctx, id)
+	if err != nil {
+		return err
+	}
+	if computeCount > 0 {
+		return newConflictError(errPoolHasComputeInstances)
+	}
 	return repository.DeleteTunnelRelayPool(ctx, id)
 }
 

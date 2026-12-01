@@ -130,7 +130,8 @@ func reserveComputeCandidate(tx *gorm.DB, deployment *model.ComputeDeployment, n
 		!policy.Matches(capacity, deployment.Runtime) {
 		return false, nil
 	}
-	direct := node.EffectiveComputeDirectURL() != "" && node.HasCapability(protocol.ComputeDirectCapability)
+	direct := node.ComputeConnectionMode.AllowsPath(model.ComputePathKindDirect) &&
+		node.EffectiveComputeDirectURL() != "" && node.HasCapability(protocol.ComputeDirectCapability)
 	if policy.ReplicaCount() > 1 && node.NodeType != model.OpenFlareComputeNodeType && !direct {
 		return false, nil
 	}
@@ -147,34 +148,23 @@ func reserveComputeCandidate(tx *gorm.DB, deployment *model.ComputeDeployment, n
 }
 
 func computeNodeHasReachablePath(tx *gorm.DB, node *model.OpenFlareNode, now time.Time) (bool, error) {
-	var attachmentCount int64
-	if err := tx.Model(&model.ComputeRelayAttachment{}).
-		Where("compute_node_id = ? AND lease_expires_at > ?", node.ID, now).
-		Count(&attachmentCount).Error; err != nil {
-		return false, err
+	if node.ComputeConnectionMode == model.ComputePathKindRelay {
+		var count int64
+		err := tx.Table("of_compute_relay_attachments AS a").
+			Joins(computeRelayGatewayJoin).
+			Where("a.compute_node_id = ? AND r.pool_id = ?", node.ID, node.ComputeRelayPoolID).
+			Where(availableComputeGateway, now).Count(&count).Error
+		return count > 0, err
 	}
-	if attachmentCount > 0 {
-		return true, nil
+	if !node.ComputeConnectionMode.AllowsPath(model.ComputePathKindLocalUnix) || node.ComputeInvokeSocket == "" || node.HostFingerprint == "" {
+		return false, nil
 	}
-	if node.ComputeInvokeSocket != "" && node.HostFingerprint != "" {
-		var colocatedCount int64
-		if err := tx.Model(&model.OpenFlareNode{}).
-			Where("host_fingerprint = ? AND id <> ? AND node_type <> ? AND quarantined_at IS NULL AND last_seen_at >= ?",
-				node.HostFingerprint, node.ID, model.OpenFlareComputeNodeType, now.Add(-60*time.Second)).
-			Count(&colocatedCount).Error; err != nil {
-			return false, err
-		}
-		if colocatedCount > 0 {
-			return true, nil
-		}
-	}
-	var verifiedObs int64
-	if err := tx.Model(&model.ComputePathObservation{}).
-		Where("compute_node_id = ? AND diagnostic_code = ?", node.ID, model.ComputeDiagnosticOK).
-		Count(&verifiedObs).Error; err != nil {
-		return false, err
-	}
-	return verifiedObs > 0, nil
+	var colocatedCount int64
+	err := tx.Model(&model.OpenFlareNode{}).
+		Where("host_fingerprint = ? AND id <> ? AND node_type <> ? AND quarantined_at IS NULL AND last_seen_at >= ?",
+			node.HostFingerprint, node.ID, model.OpenFlareComputeNodeType, now.Add(-60*time.Second)).
+		Count(&colocatedCount).Error
+	return colocatedCount > 0, err
 }
 
 func reserveFixedComputeExecutor(tx *gorm.DB, deployment *model.ComputeDeployment) error {

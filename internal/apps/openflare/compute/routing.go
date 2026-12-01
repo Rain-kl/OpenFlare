@@ -31,6 +31,7 @@ type computeObsKey struct {
 }
 
 type computePathTarget struct {
+	Mode                model.ComputeConnectionMode
 	NodeID              uint
 	HostFingerprint     string
 	InvokeSocket        string
@@ -66,6 +67,7 @@ func BuildComputeRoutes(ctx context.Context, edge *model.OpenFlareNode) ([]proto
 			continue
 		}
 		target := computePathTarget{
+			Mode:                release.ConnectionMode,
 			NodeID:              release.NodeID,
 			HostFingerprint:     strings.TrimSpace(release.HostFingerprint),
 			InvokeSocket:        strings.TrimSpace(release.InvokeSocket),
@@ -178,6 +180,9 @@ func buildComputePathsForEdge(
 	if target.NodeID == 0 || len(target.SigningKey) == 0 {
 		return nil
 	}
+	if !target.Mode.AllowsPath(model.ComputePathKindRelay) {
+		relayAttachments = nil
+	}
 	var edgeID uint
 	var edgeHost string
 	if edge != nil {
@@ -188,7 +193,7 @@ func buildComputePathsForEdge(
 	paths := make([]protocol.ComputePath, 0, baseDirectAndUnixPathCap+len(relayAttachments))
 
 	// Priority 1 (highest): same-host Unix domain socket when both Edge and Compute share the host fingerprint.
-	if edgeHost != "" && edgeHost == target.HostFingerprint && target.InvokeSocket != "" {
+	if target.Mode.AllowsPath(model.ComputePathKindLocalUnix) && edgeHost != "" && edgeHost == target.HostFingerprint && target.InvokeSocket != "" {
 		path := protocol.ComputePath{
 			Kind:       model.ComputePathKindLocalUnix,
 			Priority:   model.ComputePathPriorityLocalUnix,
@@ -201,7 +206,7 @@ func buildComputePathsForEdge(
 	}
 
 	// Priority 2: public direct HTTPS endpoint.
-	if target.DirectURL != "" && (!liveOnly || target.HasDirectCapability) {
+	if target.Mode.AllowsPath(model.ComputePathKindDirect) && target.DirectURL != "" && (!liveOnly || target.HasDirectCapability) {
 		if endpoint, err := protocol.ParseComputeEndpoint(target.DirectURL); err == nil {
 			path := protocol.ComputePath{
 				Kind:      model.ComputePathKindDirect,
@@ -220,15 +225,15 @@ func buildComputePathsForEdge(
 		if liveOnly && !att.RelayVerified {
 			continue
 		}
-		endpoint, err := protocol.ParseComputeEndpoint(att.ComputeGatewayURL)
-		if err != nil {
+		gateway := protocol.RelayGatewayEndpoint(att.GatewayAddr, att.PublicAddr, att.GatewayPort, att.GatewayTLS)
+		if gateway == nil {
 			continue
 		}
 		path := protocol.ComputePath{
 			Kind:        model.ComputePathKindRelay,
 			Priority:    model.ComputePathPriorityRelay,
 			NodeID:      target.NodeID,
-			URL:         endpoint.String(),
+			URL:         gateway.String(),
 			ExpiresAt:   expiry,
 			RelayID:     att.RelayID,
 			RelaySecret: att.GatewaySecret,
@@ -279,6 +284,7 @@ func observedSortRTT(obs model.ComputePathObservation, ok bool, now time.Time) f
 
 func computePathTargetFromNode(node *model.OpenFlareNode) computePathTarget {
 	return computePathTarget{
+		Mode:                node.ComputeConnectionMode,
 		NodeID:              node.ID,
 		HostFingerprint:     strings.TrimSpace(node.HostFingerprint),
 		InvokeSocket:        strings.TrimSpace(node.ComputeInvokeSocket),

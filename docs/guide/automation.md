@@ -179,12 +179,12 @@ openflare-compute \
 
 ### 将内网计算节点接入公网 Edge
 
-当存在在线公网 Edge 无法通过同机 Unix Socket 或直连 HTTP(S) 访问该 Compute 实例时（例如未开放直连端口、位于 NAT 后方，或 Edge 实测直连失败），Compute 会自动启用中继内网穿透路径，无需绑定常规 Tunnel 或部署 `openflared`：
+内网实例可选「中继转发」，通过现有 Relay 与公网 Edge 通信。Compute 直接建立 Noise 会话，实例主机无需安装 `openflared`。
 
-1. 在 Relay 主机上为已有 Gateway 配置反代或监听地址。Relay 可用 `--gateway-bind-ip 127.0.0.1` 监听本机，通过 `POST /api/v1/d/tunnel-relays` 或 `/api/v1/d/tunnel-relays/{id}/update` 设置 `compute_gateway_url`（如 `https://relay.example.com:443` 或内网 HTTP 地址）。该字段是对外通告地址，本机 Gateway 端口仍由 Relay 的 `--gateway-port` 指定。
+1. 创建或更新 Compute 实例时，将 `compute_connection_mode` 设为 `relay`，并将 `compute_relay_pool_id` 设为目标 Tunnel 中继组 ID。Edge 通过组内 Relay 的 Tunnel 网关转发，网关地址留空时使用 Relay 当前的公网地址。
 2. 启动内网节点上的 `openflare-compute`，配置 `--control-socket`、`--server-url` 和 `--token-file`（同机需要 Unix socket 时可加 `--socket`）。
-3. 主控在心跳中通知 Compute 当前需要中继兜底，并下发具备 `compute-ingress-v1` 能力的候选 Relay 列表。Compute 并发探测各 Relay 的 Noise 传输端口与 Gateway 健康端点后，调用 `POST /api/v1/agent/compute/relays/negotiate` 协商租约，并直接建立到 Relay 的 Rathole Noise 会话。
-4. 准备并激活分配到该内网节点的部署，将站点绑定到计算项目。控制面收到 Relay 对该 Noise 会话的存活确认及执行器就绪租约后，向 Edge 下发排序后的可用路径。当后续存在同机 Unix Socket 或直连恢复覆盖全部在线 Edge 时，Compute 会自动停止多余的中继会话。
+3. 主控在心跳中下发组内支持 `compute-ingress-v1` 的候选 Relay。Compute 并发探测各 Relay 的 Noise 端口和网关健康端点，再调用 `POST /api/v1/agent/compute/relays/negotiate` 协商租约，并建立 Rathole Noise 会话。
+4. 准备并激活分配到该内网实例的部署，将站点绑定到计算项目。控制面收到 Relay 对该 Noise 会话的存活确认及执行器就绪租约后，向 Edge 下发所选组内可用的中继路径。
 
 普通站点代理和 TCP/UDP 服务继续使用常规 `openflared` 隧道。Compute 的每条路径均签发最长 25 秒的独立 Ed25519 调用授权与探测授权，Edge 按健康观测与优先级自动选择路径。
 
@@ -203,6 +203,6 @@ openflare-compute \
 }
 ```
 
-将该域名的流量送往公网 Edge。Edge 根据现役部署的就绪状态，按本机 Unix Socket、直连 HTTP(S)、中继内网穿透顺序调用执行器。待发布版本完成准备后，使用前面的激活接口切换。部署不可用时入口返回 `503`。请求体和响应体使用流式转发，各限 `1 MiB`。站点可配置更小的请求上限。声明长度超过上限时返回 `413`，传输中发现超限时中断该流。
+将该域名的流量送往公网 Edge。Edge 根据活跃部署的就绪状态和实例配置的连接方式调用执行器。待发布版本完成准备后，使用前面的激活接口切换。部署不可用时入口返回 `503`。请求体和响应体使用流式转发，各限 `1 MiB`。站点可配置更小的请求上限。声明长度超过上限时返回 `413`，传输中发现超限时中断该流。
 
 可为计算站点启用现有的 HTTP 缓存策略。应用返回 `Cache-Control: public, s-maxage=60` 等明确的公开缓存指令后，无身份凭据的匹配请求可命中新鲜响应。OFC 后端和公开响应组共享沿用站点授权。发布或回滚会切换缓存代次。

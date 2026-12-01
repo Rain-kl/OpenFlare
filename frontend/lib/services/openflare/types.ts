@@ -4,6 +4,7 @@ import type { ComputeCapacity } from './compute/types';
 export type ReleaseChannel = 'stable' | 'preview';
 
 export type NodeType = 'edge_node' | 'compute_node';
+export type ComputeConnectionMode = 'local_unix' | 'direct' | 'relay';
 
 export type NodeStatus = 'online' | 'offline' | 'pending' | 'quarantined';
 
@@ -58,6 +59,8 @@ export interface NodeItem {
   created_at: string;
   updated_at: string;
   monitoring?: NodeMonitoring;
+  compute_connection_mode?: ComputeConnectionMode;
+  compute_relay_pool_id?: number;
   compute_direct_url?: string;
   compute_advertised_direct_url?: string;
   compute_invoke_socket?: string;
@@ -142,6 +145,8 @@ export interface NodeBootstrapToken {
 
 export interface NodeMutationPayload {
   node_type: NodeType;
+  compute_connection_mode?: ComputeConnectionMode;
+  compute_relay_pool_id?: number;
   compute_direct_url?: string;
   name: string;
   ip: string;

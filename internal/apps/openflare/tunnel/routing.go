@@ -5,10 +5,7 @@ package tunnel
 
 import (
 	"context"
-	"fmt"
-	"net"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -137,8 +134,8 @@ func rankTunnelRelayEndpoints(byRelay map[uint]*relayAggregate, relayByID map[ui
 	scored := make([]scoredRelayEndpoint, 0, len(byRelay))
 	for relayID, agg := range byRelay {
 		relay := relayByID[relayID]
-		gatewayURL := buildRelayGatewayURL(&relay)
-		if gatewayURL == "" {
+		gateway := protocol.RelayGatewayEndpoint(relay.GatewayAddr, relay.PublicAddr, relay.GatewayPort, relay.GatewayTLS)
+		if gateway == nil {
 			continue
 		}
 		isColocated := edgeNodeID != "" && relay.ColocatedEdgeNodeID != "" && relay.ColocatedEdgeNodeID == edgeNodeID
@@ -152,7 +149,7 @@ func rankTunnelRelayEndpoints(byRelay map[uint]*relayAggregate, relayByID map[ui
 			endpoint: protocol.TunnelEdgeRelayEndpoint{
 				RelayID:             relay.ID,
 				RelayPublicID:       relay.RelayID,
-				GatewayURL:          gatewayURL,
+				GatewayURL:          gateway.String(),
 				GatewaySecret:       relay.GatewaySecret,
 				ZoneTag:             relay.ZoneTag,
 				ColocatedEdgeNodeID: relay.ColocatedEdgeNodeID,
@@ -186,28 +183,6 @@ func rankTunnelRelayEndpoints(byRelay map[uint]*relayAggregate, relayByID map[ui
 		endpoints[i] = scored[i].endpoint
 	}
 	return endpoints
-}
-
-func buildRelayGatewayURL(relay *model.TunnelRelay) string {
-	if relay == nil {
-		return ""
-	}
-	host := strings.TrimSpace(relay.GatewayAddr)
-	if host == "" {
-		host = strings.TrimSpace(relay.PublicAddr)
-	}
-	if host == "" || relay.GatewayPort <= 0 {
-		return ""
-	}
-	scheme := "http"
-	if relay.GatewayTLS {
-		scheme = "https"
-	}
-	// Strip accidental scheme if stored in GatewayAddr.
-	host = strings.TrimPrefix(host, "https://")
-	host = strings.TrimPrefix(host, "http://")
-	host = strings.TrimRight(host, "/")
-	return fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(relay.GatewayPort)))
 }
 
 func quantizeRTT(rtt int) int {
