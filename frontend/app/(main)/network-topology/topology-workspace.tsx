@@ -1,22 +1,19 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { ArrowUpRight, Link2, Network, Workflow } from 'lucide-react';
+import { Network, Workflow } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
 import {
-  DataTableFrame,
   EmptyStateWithBorder,
   ErrorInline,
   LoadingStateWithBorder,
   PageContainer,
   PageHeader,
   SearchInput,
-  StatusBadge,
 } from '@/components/common';
-import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
 import {
   Select,
   SelectContent,
@@ -24,14 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   NetworkToolsService,
@@ -40,17 +30,12 @@ import {
   type TopologyLink,
   type TopologyNode,
 } from '@/lib/services/openflare';
-import { formatDateTime } from '@/lib/utils';
+import { cn, formatDateTime } from '@/lib/utils';
 
-import { TopologyDiagnostics } from './topology-diagnostics';
-import {
-  accessTone,
-  isComputeUnhealthyAccess,
-  nodeDetailHref,
-  nodeKinds,
-  statusTone,
-} from './topology-display';
+import { nodeKinds, topologyLinkNodes } from './topology-display';
 import { TopologyGraph } from './topology-graph';
+import { TopologyInspector } from './topology-inspector';
+import { TopologyLinkTable, TopologyNodeTable } from './topology-tables';
 
 export function TopologyWorkspace() {
   const t = useTranslations('networkTopology');
@@ -58,6 +43,11 @@ export function TopologyWorkspace() {
   const [selectedLinkId, setSelectedLinkId] = useState<string>();
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState('all');
+  const [view, setView] = useState('graph');
+  const [showHeartbeats, setShowHeartbeats] = useState(false);
+  const inspector = useRef<HTMLElement>(null);
+  const tabs = useRef<HTMLDivElement>(null);
+  const inspectionTrigger = useRef<HTMLElement | SVGElement>(null);
   const [measured, setMeasured] = useState<TopologyLink[]>([]);
   const [snapshot, setSnapshot] = useState<NetworkTopologySnapshot>();
   const [disconnected, setDisconnected] = useState(false);
@@ -89,34 +79,83 @@ export function TopologyWorkspace() {
     ];
   }, [snapshot, measured]);
   const selected = inventory.find((node) => node.id === selectedId);
-  const detailHref = selected && nodeDetailHref(selected);
   const selectedLink = links.find((link) => link.id === selectedLinkId);
-  const firstUnhealthyCompute = inventory.find(
-    (node) => node.kind === 'compute' && isComputeUnhealthyAccess(node.access),
+  const inspectionId = selectedLink?.id ?? selected?.id;
+  useEffect(() => {
+    if (inspectionId && window.innerWidth < 1024) {
+      inspector.current?.focus();
+    }
+  }, [inspectionId]);
+
+  const names = useMemo(
+    () => new Map(inventory.map((node) => [node.id, node.name])),
+    [inventory],
   );
   const filter = search.trim().toLocaleLowerCase();
-  const visible = useMemo(
-    () =>
-      inventory.filter(
-        (node) =>
-          (kind === 'all' || node.kind === kind) &&
-          [node.name, node.group, node.region, node.address, node.node_id].some(
-            (value) => value?.toLocaleLowerCase().includes(filter),
-          ),
-      ),
-    [inventory, filter, kind],
-  );
-  const selectNode = (id?: string) => {
-    setSelectedLinkId(undefined);
+  const scope = useMemo(() => {
+    const matches = inventory.filter(
+      (node) =>
+        (kind === 'all' || node.kind === kind) &&
+        [node.name, node.group, node.region, node.address, node.node_id].some(
+          (value) => value?.toLocaleLowerCase().includes(filter),
+        ),
+    );
+    const matchedIds = new Set(matches.map((node) => node.id));
+    const graphIds = new Set(matchedIds);
+    const scopedLinks = links.filter((link) => {
+      if (!showHeartbeats && link.protocol === 'heartbeat') return false;
+      const related = topologyLinkNodes(link);
+      if (!related.some((id) => matchedIds.has(id))) return false;
+      for (const id of related) {
+        if (names.has(id)) graphIds.add(id);
+      }
+      return true;
+    });
+    return { matches, graphIds, links: scopedLinks };
+  }, [inventory, links, names, filter, kind, showHeartbeats]);
+
+  const setNodeInUrl = (id?: string) => {
     const url = new URL(window.location.href);
     if ((url.searchParams.get('node') ?? undefined) === id) return;
     if (id) url.searchParams.set('node', id);
     else url.searchParams.delete('node');
     window.history.replaceState(null, '', url);
   };
+  const rememberInspectionTrigger = () => {
+    const active = document.activeElement;
+    if (
+      (active instanceof HTMLElement || active instanceof SVGElement) &&
+      active !== document.body &&
+      !inspector.current?.contains(active)
+    ) {
+      inspectionTrigger.current = active;
+    }
+  };
+  const selectNode = (id: string) => {
+    rememberInspectionTrigger();
+    setSelectedLinkId(undefined);
+    setNodeInUrl(id);
+  };
   const selectLink = (id: string) => {
-    selectNode();
+    rememberInspectionTrigger();
+    setNodeInUrl();
     setSelectedLinkId(id);
+  };
+  const clearSelection = () => {
+    setNodeInUrl();
+    setSelectedLinkId(undefined);
+  };
+  const closeInspection = () => {
+    clearSelection();
+    const trigger = inspectionTrigger.current;
+    if (trigger?.isConnected) {
+      trigger.focus();
+    } else {
+      tabs.current
+        ?.querySelector<HTMLElement>('[role=tab][aria-selected=true]')
+        ?.focus();
+    }
+    inspectionTrigger.current = null;
   };
   const selectMeasurement = (
     source: TopologyNode,
@@ -153,24 +192,42 @@ export function TopologyWorkspace() {
     if (!samples.length) return;
     setKind('all');
     setSearch('');
+    setView('graph');
     setMeasured(samples);
     selectLink(
       samples.find((link) => link.status === 'connected')?.id ?? samples[0].id,
     );
   };
 
+  const resetFilters = () => {
+    setSearch('');
+    setKind('all');
+  };
+  const empty = (
+    <EmptyStateWithBorder
+      compact
+      icon={Network}
+      description={t(inventory.length ? 'noMatches' : 'empty')}
+      actionText={inventory.length ? t('resetFilters') : undefined}
+      onAction={resetFilters}
+    />
+  );
+
   return (
-    <PageContainer>
+    <PageContainer className='gap-4'>
       <PageHeader
         title={t('title')}
         icon={Workflow}
         actions={
           snapshot && (
-            <span className='text-xs text-muted-foreground'>
+            <time
+              dateTime={snapshot.captured_at}
+              className='text-xs tabular-nums text-muted-foreground'
+            >
               {t('snapshotTime', {
                 time: formatDateTime(snapshot.captured_at),
               })}
-            </span>
+            </time>
           )
         }
       />
@@ -184,15 +241,28 @@ export function TopologyWorkspace() {
         />
       )}
       {snapshot && (
-        <div className='grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_19rem]'>
-          <Tabs defaultValue='graph' className='min-w-0 gap-3'>
-            <div className='flex flex-wrap items-center justify-between gap-2'>
-              <div className='flex min-w-0 flex-wrap items-center gap-2'>
+        <>
+          <Tabs value={view} onValueChange={setView} className='min-w-0 gap-3'>
+            <div className='min-w-0 border-b border-dashed'>
+              <TabsList
+                ref={tabs}
+                variant='line'
+                aria-label={t('views')}
+                className='max-w-full justify-start gap-1 px-0 sm:gap-3'
+              >
+                <TabsTrigger value='graph'>{t('graph')}</TabsTrigger>
+                <TabsTrigger value='nodes'>{t('list')}</TabsTrigger>
+                <TabsTrigger value='links'>{t('links')}</TabsTrigger>
+              </TabsList>
+            </div>
+            <div className='flex min-w-0 flex-wrap items-center justify-between gap-3'>
+              <div className='flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto'>
                 <SearchInput
                   value={search}
                   onValueChange={setSearch}
                   aria-label={t('search')}
                   placeholder={t('search')}
+                  className='w-full sm:w-64'
                 />
                 <Select value={kind} onValueChange={setKind}>
                   <SelectTrigger
@@ -211,284 +281,131 @@ export function TopologyWorkspace() {
                   </SelectContent>
                 </Select>
               </div>
-              <TabsList>
-                <TabsTrigger value='graph'>{t('graph')}</TabsTrigger>
-                <TabsTrigger value='list'>{t('list')}</TabsTrigger>
-              </TabsList>
+              {view !== 'nodes' && (
+                <div className='flex items-center gap-2'>
+                  <Switch
+                    id='topology-heartbeats'
+                    checked={showHeartbeats}
+                    onCheckedChange={setShowHeartbeats}
+                  />
+                  <Label htmlFor='topology-heartbeats'>
+                    {t('showHeartbeats')}
+                  </Label>
+                </div>
+              )}
             </div>
-            <TabsContent value='graph' className='space-y-2'>
-              {visible.length ? (
-                <>
-                  <TopologyGraph
-                    inventory={visible}
-                    links={links}
-                    selectedId={selected?.id}
-                    selectedLinkId={selectedLink?.id}
-                    onClearSelection={() => selectNode()}
-                    onSelectNode={selectNode}
-                    onSelectLink={selectLink}
-                  />
-                  <div className='flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-xs text-muted-foreground'>
-                    <span className='inline-flex items-center gap-1.5'>
-                      <span
-                        className='w-5 border-t-2 border-success'
-                        aria-hidden='true'
-                      />
-                      {t('status.connected')}
-                    </span>
-                    <span className='inline-flex items-center gap-1.5'>
-                      <span
-                        className='w-5 border-t-2 border-dashed border-muted-foreground'
-                        aria-hidden='true'
-                      />
-                      {t('unverifiedLinks')}
-                    </span>
-                    <span className='inline-flex items-center gap-1.5'>
-                      <span
-                        className='w-5 border-t border-muted-foreground'
-                        aria-hidden='true'
-                      />
-                      {t('heartbeat')}
-                    </span>
-                    <span className='ml-auto tabular-nums'>
-                      {t('nodeCount', { count: visible.length })}
-                    </span>
-                  </div>
-                </>
-              ) : (
-                <EmptyStateWithBorder
-                  icon={Network}
-                  description={t(inventory.length ? 'noMatches' : 'empty')}
-                />
+            <div
+              className={cn(
+                'grid min-w-0 items-start gap-3',
+                inspectionId &&
+                  'lg:grid-cols-[minmax(0,1fr)_minmax(17rem,20rem)]',
               )}
-            </TabsContent>
-            <TabsContent value='list'>
-              {visible.length ? (
-                <DataTableFrame>
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>{t('node')}</TableHead>
-                        <TableHead>{t('filterKind')}</TableHead>
-                        <TableHead>{t('nodeState')}</TableHead>
-                        <TableHead>{t('accessPath')}</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {visible.map((item) => (
-                        <TableRow
-                          key={item.id}
-                          data-state={
-                            item.id === selected?.id ? 'selected' : undefined
-                          }
-                        >
-                          <TableCell>
-                            <Button
-                              variant='link'
-                              size='sm'
-                              className='h-auto p-0'
-                              onClick={() => selectNode(item.id)}
-                            >
-                              {item.name}
-                            </Button>
-                          </TableCell>
-                          <TableCell>{t(`kind.${item.kind}`)}</TableCell>
-                          <TableCell>
-                            <NodeStatus status={item.status} />
-                          </TableCell>
-                          <TableCell>
-                            {item.access ? (
-                              <StatusBadge tone={accessTone(item.access)}>
-                                {t.has(`access.${item.access}`)
-                                  ? t(`access.${item.access}`)
-                                  : item.access}
-                              </StatusBadge>
-                            ) : (
-                              '—'
-                            )}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </DataTableFrame>
-              ) : (
-                <EmptyStateWithBorder
-                  icon={Network}
-                  description={t(inventory.length ? 'noMatches' : 'empty')}
-                />
-              )}
-            </TabsContent>
-          </Tabs>
-          <aside
-            className='min-w-0 space-y-4 rounded-lg border border-dashed p-4'
-            aria-label={t('inspect')}
-          >
-            {selectedLink ? (
-              <div className='space-y-3'>
-                <div className='flex flex-wrap items-center justify-between gap-2'>
-                  <h2 className='text-sm font-semibold'>
-                    {t('linkObservation')}
-                  </h2>
-                  <NodeStatus status={selectedLink.status} />
-                </div>
-                <p className='text-sm wrap-anywhere'>
-                  {[selectedLink.source, selectedLink.via, selectedLink.target]
-                    .flatMap(
-                      (id) =>
-                        inventory.find((node) => node.id === id)?.name ?? [],
-                    )
-                    .join(' → ')}
-                </p>
-                <p className='text-xs tabular-nums text-muted-foreground'>
-                  {selectedLink.protocol === 'heartbeat'
-                    ? t('heartbeat')
-                    : t.has(`pathKind.${selectedLink.protocol}`)
-                      ? t(`pathKind.${selectedLink.protocol}`)
-                      : selectedLink.protocol.toUpperCase()}
-                  {selectedLink.rtt_ms != null &&
-                    ` · ${t('milliseconds', { value: Number(selectedLink.rtt_ms.toFixed(1)) })}`}
-                </p>
-                {selectedLink.diagnostic_code &&
-                  selectedLink.diagnostic_code !== 'ok' &&
-                  t.has(`diagnostic.${selectedLink.diagnostic_code}`) && (
-                    <p
-                      className={
-                        selectedLink.diagnostic_code === 'executor_not_ready'
-                          ? 'text-xs text-warning'
-                          : 'text-xs text-destructive'
-                      }
-                    >
-                      {t(`diagnostic.${selectedLink.diagnostic_code}`)}
-                    </p>
-                  )}
-                {selectedLink.detail && (
-                  <p className='text-xs text-muted-foreground wrap-anywhere'>
-                    {selectedLink.detail}
-                  </p>
-                )}
-                {selectedLink.observed_at && (
-                  <p className='text-xs text-muted-foreground'>
-                    {formatDateTime(selectedLink.observed_at)}
-                  </p>
-                )}
-                <div className='flex flex-wrap gap-2'>
-                  <Button
-                    variant='outline'
-                    size='sm'
-                    onClick={() => selectNode(selectedLink.target)}
-                  >
-                    {t('inspectTarget')}
-                  </Button>
-                  {selectedLink.tunnel_id && (
-                    <Button variant='link' size='sm' asChild>
-                      <Link
-                        href={`/tunnels/detail?id=${selectedLink.tunnel_id}`}
-                        prefetch={false}
-                      >
-                        {t('openTunnel')}
-                      </Link>
-                    </Button>
-                  )}
-                </div>
-              </div>
-            ) : selected ? (
-              <>
-                <div className='space-y-2'>
-                  <p className='text-xs text-muted-foreground'>
-                    {t(`kind.${selected.kind}`)}
-                  </p>
-                  <h2 className='text-lg font-semibold wrap-anywhere'>
-                    {selected.name}
-                  </h2>
-                  <NodeStatus status={selected.status} />
-                  {(selected.region || selected.group) && (
-                    <p className='text-xs text-muted-foreground wrap-anywhere'>
-                      {[selected.region, selected.group]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </p>
-                  )}
-                  {selected.last_seen_at && (
-                    <p className='text-xs text-muted-foreground'>
-                      {t('heartbeatTime', {
-                        time: formatDateTime(selected.last_seen_at),
-                      })}
-                    </p>
-                  )}
-                  {selected.access && (
-                    <div className='space-y-1.5 border-t border-dashed pt-3'>
-                      <p className='text-xs text-muted-foreground'>
-                        {t('accessPath')}
-                      </p>
-                      <StatusBadge tone={accessTone(selected.access)}>
-                        {t.has(`access.${selected.access}`)
-                          ? t(`access.${selected.access}`)
-                          : selected.access}
-                      </StatusBadge>
-                      {selected.diagnostic_code &&
-                        selected.diagnostic_code !== 'ok' &&
-                        t.has(`diagnosticHint.${selected.diagnostic_code}`) && (
-                          <p className='text-xs leading-relaxed text-muted-foreground'>
-                            {t(`diagnosticHint.${selected.diagnostic_code}`)}
-                          </p>
-                        )}
+            >
+              <div className='min-w-0'>
+                <TabsContent value='graph'>
+                  {scope.matches.length ? (
+                    <div className='overflow-hidden rounded-lg border border-dashed bg-card'>
+                      <TopologyGraph
+                        inventory={inventory}
+                        visibleIds={scope.graphIds}
+                        links={scope.links}
+                        names={names}
+                        selectedId={selected?.id}
+                        selectedLinkId={selectedLink?.id}
+                        onClearSelection={clearSelection}
+                        onSelectNode={selectNode}
+                        onSelectLink={selectLink}
+                      />
+                      <div className='flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-dashed px-3 py-2.5 text-xs text-muted-foreground'>
+                        {[
+                          ['border-t-2 border-success', t('status.connected')],
+                          [
+                            'border-t-2 border-dashed border-destructive',
+                            t('status.failed'),
+                          ],
+                          [
+                            'border-t-2 border-dotted border-warning',
+                            t('unverifiedLinks'),
+                          ],
+                          ...(showHeartbeats
+                            ? [
+                                [
+                                  'border-t border-muted-foreground',
+                                  t('heartbeat'),
+                                ],
+                              ]
+                            : []),
+                        ].map(([style, label]) => (
+                          <span
+                            key={label}
+                            className='inline-flex items-center gap-1.5'
+                          >
+                            <span
+                              className={cn('w-5', style)}
+                              aria-hidden='true'
+                            />
+                            {label}
+                          </span>
+                        ))}
+                        <span className='ml-auto tabular-nums'>
+                          {t('nodeCount', { count: scope.graphIds.size })}
+                        </span>
+                      </div>
                     </div>
+                  ) : (
+                    empty
                   )}
-                  {detailHref && (
-                    <Link
-                      href={detailHref}
-                      prefetch={false}
-                      className='inline-flex items-center gap-1 text-xs text-primary underline-offset-4 hover:underline'
-                    >
-                      {t('openNode')}{' '}
-                      <ArrowUpRight className='size-3' aria-hidden='true' />
-                    </Link>
+                </TabsContent>
+                <TabsContent value='nodes'>
+                  {scope.matches.length ? (
+                    <TopologyNodeTable
+                      items={scope.matches}
+                      selectedId={selected?.id}
+                      onSelect={selectNode}
+                    />
+                  ) : (
+                    empty
                   )}
-                </div>
-                {selected.kind !== 'controller' && (
-                  <TopologyDiagnostics
-                    key={selected.id}
-                    target={selected}
-                    nodes={inventory}
-                    onMeasured={selectMeasurement}
-                  />
-                )}
-              </>
-            ) : (
-              <div className='space-y-2'>
-                <Link2
-                  className='size-4 text-muted-foreground'
-                  aria-hidden='true'
-                />
-                <h2 className='text-sm font-semibold'>{t('inspect')}</h2>
-                <p className='text-sm leading-relaxed text-muted-foreground'>
-                  {t('inspectHint')}
-                </p>
-                {firstUnhealthyCompute && (
-                  <Button
-                    variant='outline'
-                    size='sm'
-                    className='w-full'
-                    onClick={() => selectNode(firstUnhealthyCompute.id)}
-                  >
-                    {t('inspectUnconnectedCompute')}
-                  </Button>
-                )}
+                </TabsContent>
+                <TabsContent value='links'>
+                  {scope.matches.length ? (
+                    <TopologyLinkTable
+                      links={scope.links}
+                      names={names}
+                      selectedId={selectedLink?.id}
+                      onSelect={selectLink}
+                    />
+                  ) : (
+                    empty
+                  )}
+                </TabsContent>
               </div>
-            )}
-          </aside>
-        </div>
+              {inspectionId && (
+                <aside
+                  ref={inspector}
+                  aria-label={t('inspect')}
+                  tabIndex={-1}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape' && !event.defaultPrevented)
+                      closeInspection();
+                  }}
+                  className='min-w-0 scroll-mt-5 rounded-lg border border-dashed bg-card focus-visible:outline-2 focus-visible:outline-ring'
+                >
+                  <TopologyInspector
+                    node={selected}
+                    link={selectedLink}
+                    names={names}
+                    nodes={inventory}
+                    onSelectNode={selectNode}
+                    onMeasured={selectMeasurement}
+                    onClose={closeInspection}
+                  />
+                </aside>
+              )}
+            </div>
+          </Tabs>
+        </>
       )}
     </PageContainer>
-  );
-}
-
-function NodeStatus({ status }: { status: string }) {
-  const t = useTranslations('networkTopology');
-  return (
-    <StatusBadge tone={statusTone(status)}>
-      {t.has(`status.${status}`) ? t(`status.${status}`) : status}
-    </StatusBadge>
   );
 }

@@ -1,6 +1,11 @@
 import { Binary, Cpu, Server, Workflow } from 'lucide-react';
 
-import type { TopologyNode } from '@/lib/services/openflare';
+import { useTranslations } from 'next-intl';
+
+import { StatusBadge } from '@/components/common';
+import type { TopologyLink, TopologyNode } from '@/lib/services/openflare';
+
+type Translate = ReturnType<typeof useTranslations<'networkTopology'>>;
 
 export const nodeKinds = [
   'controller',
@@ -51,13 +56,50 @@ export function accessToneClass(access?: string) {
   return 'text-muted-foreground';
 }
 
-export function isComputeUnhealthyAccess(access?: string) {
+export function TopologyStatus({ status }: { status: string }) {
+  const t = useTranslations('networkTopology');
   return (
-    access === 'no_candidate_paths' ||
-    access === 'connection_failed' ||
-    access === 'auth_failed' ||
-    access === 'executor_not_ready'
+    <StatusBadge tone={statusTone(status)}>
+      {t.has(`status.${status}`) ? t(`status.${status}`) : status}
+    </StatusBadge>
   );
+}
+
+export function TopologyAccess({ access }: { access: string }) {
+  const t = useTranslations('networkTopology');
+  return (
+    <StatusBadge tone={accessTone(access)}>
+      {t.has(`access.${access}`) ? t(`access.${access}`) : access}
+    </StatusBadge>
+  );
+}
+
+export function topologyLinkNodes(link: TopologyLink) {
+  return link.via
+    ? [link.source, link.via, link.target]
+    : [link.source, link.target];
+}
+
+export function topologyPath(
+  link: TopologyLink,
+  names: ReadonlyMap<string, string>,
+) {
+  return topologyLinkNodes(link)
+    .map((id) => names.get(id) ?? id)
+    .join(' → ');
+}
+
+export function topologyProtocol(t: Translate, protocol: string) {
+  if (protocol === 'heartbeat') return t('heartbeat');
+  return t.has(`pathKind.${protocol}`)
+    ? t(`pathKind.${protocol}`)
+    : protocol.toUpperCase();
+}
+
+export function topologyRtt(t: Translate, rtt?: number) {
+  return rtt != null
+    ? t('milliseconds', { value: Number(rtt.toFixed(1)) })
+    : '—';
 }
 
 export function nodeDetailHref(node: TopologyNode) {
