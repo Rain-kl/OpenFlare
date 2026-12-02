@@ -6,7 +6,7 @@
 
 ## 设计背景与架构演进
 
-内网源站通常部署于局域网、私有 VPC 或无公网 IP 的环境，无法直接对外暴露入站端口。OpenFlare 彻底废除早期基于外部 `frps`/`frpc` 进程的包装方案，改以原生 Rust 工作区 `tunnel/`（内嵌 `rathole` 引擎）构建新一代高可用穿透体系：
+内网源站通常部署于局域网、私有 VPC 或无公网 IP 的环境，无法直接对外暴露入站端口。OpenFlare 彻底废除早期基于外部 `frps`/`frpc` 进程的包装方案，改以原生 Rust 工作区 `components/tunnel/`（内嵌 `rathole` 引擎）构建新一代高可用穿透体系：
 
 1. **进程内嵌与零外部二进制依赖**：`openflare-relay` 与 `openflared` 直接通过库形式链接 `rathole`，通过内存管理配置与运行时生命周期，消除第三方可执行文件路径依赖及子进程孤儿残留风险。
 2. **中继池与可用区容灾（Closest-K）**：引入 `Pool → Relay → Tunnel → Connector → Attachment` 多对多调度模型，支持按 `zone_tag` 故障域分散接入多台健康中继，结合 RTT 探测与迟滞切换（Make-Before-Break）实现跨中继高可用。

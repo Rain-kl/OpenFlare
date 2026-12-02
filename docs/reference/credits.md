@@ -12,7 +12,7 @@ OpenFlare 基于众多开源项目与公开数据集构建，在此向所有上�
 | **[ZEN Engine (GoRules Zen)](https://github.com/gorules/zen)** | MIT | 内嵌于 `openflare-dns` 的 Rust 业务规则引擎，用于评估 SmartDNS JDM 调度策略 |
 | **[Trippy](https://github.com/fujiapple852/trippy)** | Apache-2.0 | `openflare-probe` 的多协议（ICMP/UDP/TCP）Traceroute 探测与原始套接字权限隔离核心（`trippy-core` / `trippy-privilege`） |
 | **[Komari](https://github.com/komari-monitor/komari)** | MIT | 节点主机监控指标、延迟探测（`PingTask` / `PingRecord`）与远程任务模型参考 |
-| **[komari-monitor-rs](https://github.com/GenshinMinecraft/komari-monitor-rs)** | WTFPL | 纯 Rust 探针库 `openflare-probe`（`shared/probe`）的衍生基础 |
+| **[komari-monitor-rs](https://github.com/GenshinMinecraft/komari-monitor-rs)** | WTFPL | 纯 Rust 探针库 `openflare-probe`（`components/shared/probe`）的衍生基础 |
 | **[OWASP Core Rule Set (CRS)](https://github.com/coreruleset/coreruleset) & [zentinel-modsec](https://github.com/zentinelproxy/zentinel-modsec)** | Apache-2.0 | 边缘 WAF 内置 CRS v4.30.0 规则子集与纯 Rust ModSecurity 规则引擎 |
 | **[Anubis](https://github.com/TecharoHQ/anubis)** | MIT | 网关无感 PoW（Proof of Work）防 CC 人机挑战机制参考 |
 

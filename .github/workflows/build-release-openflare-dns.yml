@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 env:
-  CARGO_MANIFEST: dns/Cargo.toml
+  CARGO_MANIFEST: components/dns/Cargo.toml
   CARGO_INCREMENTAL: "0"
 
 jobs:
@@ -48,8 +48,8 @@ jobs:
           source_sha="$(git rev-parse HEAD)"
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
             if git diff --quiet "$BEFORE" "$source_sha" -- \
-              dns/Cargo.toml dns/Cargo.lock dns/.cargo \
-              .cargo rust-toolchain rust-toolchain.toml dns/rust-toolchain.toml \
+              components/dns/Cargo.toml components/dns/Cargo.lock components/dns/.cargo \
+              .cargo rust-toolchain rust-toolchain.toml components/dns/rust-toolchain.toml \
               .github/workflows/build-release-openflare-dns.yml; then
               exit 0
             fi
@@ -77,8 +77,8 @@ jobs:
             version="$input_version"
           elif [[ "$GITHUB_REF" == refs/heads/canary ]]; then
             if [[ -n "${BEFORE:-}" && "$BEFORE" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
-              if git diff --quiet "$BEFORE" "$source_sha" -- dns/ docker/Dockerfile.dns docker/entrypoints/dns-entrypoint.sh scripts/install-openflare-dns.sh scripts/update-openflare-dns.sh scripts/uninstall-openflare-dns.sh; then
-                echo "No changes under dns/ between $BEFORE and $source_sha; skipping DNS canary build."
+              if git diff --quiet "$BEFORE" "$source_sha" -- components/dns/ docker/Dockerfile.dns docker/entrypoints/dns-entrypoint.sh scripts/install-openflare-dns.sh scripts/update-openflare-dns.sh scripts/uninstall-openflare-dns.sh; then
+                echo "No changes under components/dns/ between $BEFORE and $source_sha; skipping DNS canary build."
                 exit 0
               fi
             fi
@@ -156,7 +156,7 @@ jobs:
         id: cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: dns
+          workspaces: components/dns
           shared-key: openflare-dns-release-${{ matrix.target }}
           cache-bin: false
           save-if: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
@@ -172,7 +172,7 @@ jobs:
           version="${VERSION:-dev}"
           export OPENFLARE_DNS_VERSION="${version#dns-v}"
           cargo build --locked --release --manifest-path "$CARGO_MANIFEST" --target "$TARGET"
-          binary="dns/target/${TARGET}/release/openflare-dns"
+          binary="components/dns/target/${TARGET}/release/openflare-dns"
           actual_version="$("$binary" --version)"
           [[ "$actual_version" == "openflare-dns $OPENFLARE_DNS_VERSION" ]] || {
             echo "unexpected binary version: $actual_version" >&2

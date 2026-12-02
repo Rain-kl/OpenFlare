@@ -19,7 +19,7 @@ OpenFlare WAF 基于可视化有向无环图（DAG）编排规则，控制面校
 ### 地域解析与共享 IP 匹配
 
 * **GeoIP 弱依赖原则**：`openflare-edge` 在 `$STATE_DIR` 加载并按 24 小时周期（失败 15 分钟重试、单文件上限 `128 MiB`）更新 `GeoLite2-City.mmdb` 与 `GeoLite2-Country.mmdb`（优先 City 库解析国家与 ISO-3166-2 行政区，缺失时回落 Country 库）。当本地 MMDB 不可用或客户端 IP 无匹配记录时，地域匹配节点按未命中处理，不中断 IP 匹配与反向代理主链路。
-* **共享 IP / CIDR 匹配器**：WAF 与 PoW 共享 `edge/src/policy/mod.rs::ip_in_cidr`，统一支持 IPv4、IPv6 及多种文本表达形式的掩码比对。
+* **共享 IP / CIDR 匹配器**：WAF 与 PoW 共享 `components/edge/src/policy/mod.rs::ip_in_cidr`，统一支持 IPv4、IPv6 及多种文本表达形式的掩码比对。
 
 ---
 

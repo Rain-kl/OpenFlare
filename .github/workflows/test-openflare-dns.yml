@@ -3,7 +3,7 @@ name: Test OpenFlare DNS
 on:
   pull_request:
     paths:
-      - dns/**
+      - components/dns/**
       - scripts/*-openflare-dns.sh
       - docker/Dockerfile.dns
       - docker/entrypoints/dns-entrypoint.sh
@@ -12,7 +12,7 @@ on:
     branches: [main, canary]
     tags: ["dns-v*"]
     paths:
-      - dns/**
+      - components/dns/**
       - scripts/*-openflare-dns.sh
       - docker/Dockerfile.dns
       - docker/entrypoints/dns-entrypoint.sh
@@ -27,7 +27,7 @@ permissions:
   contents: read
 
 env:
-  CARGO_MANIFEST: dns/Cargo.toml
+  CARGO_MANIFEST: components/dns/Cargo.toml
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
@@ -65,7 +65,7 @@ jobs:
       - name: Cache test dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: dns
+          workspaces: components/dns
           shared-key: openflare-dns-test-${{ matrix.target }}
           cache-bin: false
           save-if: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
@@ -81,7 +81,7 @@ jobs:
           OPENFLARE_DNS_VERSION: "0.0.0-ci"
         run: |
           cargo build --locked --manifest-path "$CARGO_MANIFEST" --target "$TARGET"
-          binary="dns/target/${TARGET}/debug/openflare-dns"
+          binary="components/dns/target/${TARGET}/debug/openflare-dns"
           actual_version="$("$binary" --version)"
           [[ "$actual_version" == "openflare-dns 0.0.0-ci" ]] || {
             echo "unexpected binary version: $actual_version" >&2

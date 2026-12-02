@@ -11,7 +11,7 @@ The Proof-of-Work (PoW) module combines per-site policies, challenge page templa
   * `algorithm`: `fast` or `slow`; `difficulty`: `1–16`;
   * `session_ttl`: `60–604800` seconds; `challenge_ttl`: `30–3600` seconds;
   * `path_rules`: `mode` is `all` or `blacklist` (requiring at least one blacklist entry when `blacklist` is chosen). Allow/block rule lists accept up to `100` entries using `exact`, `prefix`, `wildcard` (all prefixed with `/`), or `regex`. Omitting `path_rules` applies PoW site-wide.
-* **Single source of HTML assets**: Built-in challenge templates and scripts reside in `shared/edgeassets/pow_templates/` and `pow_static/`. Frontend preview assets sync via `node frontend/scripts/generate-pow-assets.mjs` and are enforced in `make code-check`.
+* **Single source of HTML assets**: Built-in challenge templates and scripts reside in `components/shared/edgeassets/pow_templates/` and `pow_static/`. Frontend preview assets sync via `node frontend/scripts/generate-pow-assets.mjs` and are enforced in `make code-check`.
 
 ---
 

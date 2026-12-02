@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 env:
-  CARGO_MANIFEST: edge/Cargo.toml
+  CARGO_MANIFEST: components/edge/Cargo.toml
   CARGO_INCREMENTAL: "0"
 
 jobs:
@@ -48,9 +48,9 @@ jobs:
           source_sha="$(git rev-parse HEAD)"
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
             if git diff --quiet "$BEFORE" "$source_sha" -- \
-              edge/Cargo.toml edge/Cargo.lock edge/.cargo \
-              shared/probe/Cargo.toml \
-              .cargo rust-toolchain rust-toolchain.toml edge/rust-toolchain.toml \
+              components/edge/Cargo.toml components/edge/Cargo.lock components/edge/.cargo \
+              components/shared/probe/Cargo.toml components/shared/compute-call/Cargo.toml \
+              .cargo rust-toolchain rust-toolchain.toml components/edge/rust-toolchain.toml \
               .github/workflows/build-release-openflare-edge.yml; then
               exit 0
             fi
@@ -78,8 +78,18 @@ jobs:
             version="$input_version"
           elif [[ "$GITHUB_REF" == refs/heads/canary ]]; then
             if [[ -n "${BEFORE:-}" && "$BEFORE" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
-              if git diff --quiet "$BEFORE" "$source_sha" -- edge/ shared/ docker/Dockerfile.edge docker/entrypoints/edge-entrypoint.sh; then
-                echo "No changes under edge/ between $BEFORE and $source_sha; skipping Edge canary build."
+              if git diff --quiet "$BEFORE" "$source_sha" -- \
+                components/edge/ \
+                components/shared/probe/ \
+                components/shared/compute-call/ \
+                components/shared/edgeassets/ \
+                docker/Dockerfile.edge \
+                docker/entrypoints/edge-entrypoint.sh \
+                scripts/install-openflare-edge.sh \
+                scripts/update-openflare-edge.sh \
+                scripts/uninstall-openflare-edge.sh \
+                scripts/fetch-agent-geoip-mmdb.sh; then
+                echo "No changes under Edge paths between $BEFORE and $source_sha; skipping Edge canary build."
                 exit 0
               fi
             fi
@@ -157,7 +167,7 @@ jobs:
         id: cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: edge
+          workspaces: components/edge
           shared-key: openflare-edge-release-${{ matrix.target }}
           cache-bin: false
           save-if: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
@@ -173,7 +183,7 @@ jobs:
           version="${VERSION:-dev}"
           export OPENFLARE_EDGE_VERSION="${version#edge-v}"
           cargo build --locked --release --manifest-path "$CARGO_MANIFEST" --target "$TARGET"
-          binary="edge/target/${TARGET}/release/openflare-edge"
+          binary="components/edge/target/${TARGET}/release/openflare-edge"
           actual_version="$("$binary" --version)"
           [[ "$actual_version" == "openflare-edge $OPENFLARE_EDGE_VERSION" ]] || {
             echo "unexpected binary version: $actual_version" >&2

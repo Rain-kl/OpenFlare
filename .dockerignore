@@ -34,7 +34,4 @@ frontend/package-lock.json
 internal/router/dist/
 internal/router/root/dist/
 
-edge/target/
-shared/probe/target/
-tunnel/target/
-dns/target/
+**/target/

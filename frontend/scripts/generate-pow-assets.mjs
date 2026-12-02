@@ -2,7 +2,10 @@ import { readFileSync, writeFileSync } from 'node:fs';
 
 const root = new URL('../../', import.meta.url);
 const brandMark = readFileSync(
-  new URL('shared/edgeassets/pow_static/img/openflare-mark.svg', root),
+  new URL(
+    'components/shared/edgeassets/pow_static/img/openflare-mark.svg',
+    root,
+  ),
   'utf8',
 ).trim();
 
@@ -29,23 +32,25 @@ function syncAsset(filename, value) {
 const templates = Object.fromEntries(
   ['classic', 'shield'].map((id) => [
     id,
-    readBrandedTemplate(`shared/edgeassets/pow_templates/${id}.html`),
+    readBrandedTemplate(
+      `components/shared/edgeassets/pow_templates/${id}.html`,
+    ),
   ]),
 );
 const widget = readFileSync(
-  new URL('shared/edgeassets/pow_static/js/widget.mjs', root),
+  new URL('components/shared/edgeassets/pow_static/js/widget.mjs', root),
   'utf8',
 );
 const css = readFileSync(
-  new URL('shared/edgeassets/pow_static/css/xess.css', root),
+  new URL('components/shared/edgeassets/pow_static/css/xess.css', root),
   'utf8',
 );
 const image = readFileSync(
-  new URL('shared/edgeassets/pow_static/img/pensive.webp', root),
+  new URL('components/shared/edgeassets/pow_static/img/pensive.webp', root),
 ).toString('base64');
 syncAsset('pow-assets.generated.json', { templates, widget, css, image });
 syncAsset(
   'site-auth-page.generated.json',
-  readBrandedTemplate('shared/edgeassets/site_auth.html'),
+  readBrandedTemplate('components/shared/edgeassets/site_auth.html'),
 );
 syncAsset('brand-mark.generated.json', brandMark);

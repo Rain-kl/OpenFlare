@@ -62,20 +62,21 @@ OpenFlare 适用于需要集中管理多台 OpenFlare Edge 代理节点与 OpenF
 
 ## 仓库结构
 
-OpenFlare 采用单 monorepo（Go 模块 `github.com/Rain-kl/Wavelet`，边缘网关在 `edge/`，SmartDNS 在 `dns/`，内网穿透工作区在 `tunnel/`，独立 Wasmtime 执行器在 `compute/`）：
+OpenFlare 采用单 monorepo（Go 控制面模块锚定在根目录 `github.com/Rain-kl/Wavelet`，独立数据面与运行组件统一收口在 `components/` 目录下）：
 
 | 路径 | 职责 |
 | --- | --- |
 | `cmd/server/`、`cmd/openflare/` | Server 控制面启动入口（`main.go` + `cli/`）与 `openflare` 管理 CLI |
-| `edge/` | Rust OpenFlare Edge 网关源码与集成测试 |
-| `compute/` | Rust OpenFlare Compute 执行器与内置部署 Agent |
-| `dns/` | Rust OpenFlare DNS 权威解析节点源码 |
-| `tunnel/` | Rust 内网穿透工作区（`common/`、`relay/`、`flared/`） |
-| `shared/` | 跨 Rust 组件共享的计算协议（`compute-call/`）、探测库（`probe/`）与静态页面模板（`edgeassets/`） |
+| `components/edge/` | Rust OpenFlare Edge 网关源码与集成测试 |
+| `components/compute/` | Rust OpenFlare Compute 执行器与内置部署 Agent |
+| `components/dns/` | Rust OpenFlare DNS 权威解析节点源码 |
+| `components/tunnel/` | Rust 内网穿透工作区（`common/`、`relay/`、`flared/`） |
+| `components/shared/` | 跨组件共享 crate（`compute-call/`、`probe/`、`rathole-client/`）与共享静态页面模板（`edgeassets/`） |
 | `internal/` | 控制面业务域、持久化仓库与跨端协议 |
 | `frontend/` | Next.js 管理端，构建后嵌入 Go Server |
 | `pkg/` | 通用基础设施库（`cache/`、`cap/`、`geoip/`、`httppool/`、`i18n/`、`logger/`、`mail/`、`netintel/`、`push/`、`trace/`、`util/`） |
-| `scripts/` | Swagger 生成及各组件安装、更新与卸载脚本 |
+| `scripts/` | 各组件公开安装、更新、卸载与数据库拉取脚本 |
+| `tools/` | Swagger 生成、静态检查与内部打包工具 |
 | `docs/` | Fumadocs 文档站与设计文档 |
 | `docker/` | 各组件 Dockerfile 与入口脚本 |
 | `tests/integration/` | 跨模块集成测试 |

@@ -3,20 +3,24 @@ name: Test OpenFlare Compute
 on:
   pull_request:
     paths:
-      - compute/**
-      - shared/compute-call/**
-      - shared/probe/**
+      - components/compute/**
+      - components/shared/compute-call/**
+      - components/shared/probe/**
+      - components/shared/rathole-client/**
       - scripts/*-openflare-compute.sh
+      - tools/packaging/package-openflare-compute.sh
       - docker/Dockerfile.compute
       - Makefile
       - .github/workflows/*-openflare-compute.yml
   push:
     branches: [main]
     paths:
-      - compute/**
-      - shared/compute-call/**
-      - shared/probe/**
+      - components/compute/**
+      - components/shared/compute-call/**
+      - components/shared/probe/**
+      - components/shared/rathole-client/**
       - scripts/*-openflare-compute.sh
+      - tools/packaging/package-openflare-compute.sh
       - docker/Dockerfile.compute
       - Makefile
       - .github/workflows/*-openflare-compute.yml
@@ -42,11 +46,11 @@ jobs:
       - name: Validate deployment scripts
         run: |
           bash -n scripts/install-openflare-compute.sh
-          bash -n scripts/package-openflare-compute.sh
+          bash -n tools/packaging/package-openflare-compute.sh
       - uses: dtolnay/rust-toolchain@1.95.0
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: compute
+          workspaces: components/compute
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --locked --manifest-path compute/Cargo.toml
+      - run: cargo test --locked --manifest-path components/compute/Cargo.toml

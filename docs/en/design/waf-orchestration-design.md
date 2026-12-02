@@ -19,7 +19,7 @@ Before proxying upstream or serving static Pages assets, `openflare-edge` evalua
 ### GeoIP Resilience and Shared IP Matching
 
 * **Weak GeoIP dependency**: `openflare-edge` loads `GeoLite2-City.mmdb` and `GeoLite2-Country.mmdb` from `$STATE_DIR` with 24-hour background refresh (15-minute retry on failure, `128 MiB` file cap), preferring City for country + ISO 3166-2 subdivisions and falling back to Country. If MMDB files are unavailable or an IP has no geo record, `geo_match` evaluates to non-matching without disrupting IP matching or proxying.
-* **Shared IP / CIDR matcher**: Both WAF and PoW reuse `edge/src/policy/mod.rs::ip_in_cidr` supporting IPv4, IPv6, and normalized CIDR formats.
+* **Shared IP / CIDR matcher**: Both WAF and PoW reuse `components/edge/src/policy/mod.rs::ip_in_cidr` supporting IPv4, IPv6, and normalized CIDR formats.
 
 ---
 

@@ -61,11 +61,11 @@ flowchart TD
 * **安全防御**：拒绝任何软链接（symlink）、`..` 路径逃逸与绝对路径，自动剥离打包产生的单一公共根目录前缀，并校验配置的入口文件确实存在于解包目录。
 * **历史版本裁剪**：`pages_max_history_count`（默认 `20`，`0` 表示不限制）在部署后自动裁剪超出上限的非激活部署，并通过 `upload.Remove` 幂等清理关联上传记录（`history_count=1` 时保留当前激活与最新候选版本）。
 
-### 3.2 边缘节点同步与服务（`edge/src/pages/`）
+### 3.2 边缘节点同步与服务（`components/edge/src/pages/`）
 
 1. **同步发布指针。** Edge 核对目录的站点修订、摘要和内容索引，将最后就绪的 OFPD 与静态路径设置一起持久化。新包准备期间，旧包在许可期限内继续服务。请求固定指针，并校验所用索引页和数据块。
 2. **兼容原始归档。** 项目尚无 OFPD 时，用强 `If-Match` 流式下载 `/latest/package`。节点校验整包 SHA-256，隔离解压、复核文件数及入口后发布本地目录，再核对当前版本未在下载期间被替换。后台一次准备一个归档，失败项目独立退避重试。
-3. **请求执行路径（`edge/src/pages/serving.rs`）**：
+3. **请求执行路径（`components/edge/src/pages/serving.rs`）**：
    * 在 Pingora 请求管线完成 Site Auth、WAF 与 PoW 校验后，优先判定 `pages_api_target`；若命中 `api_proxy_path`，按 `api_proxy_rewrite` 改写 URI 与查询串并转发至 `api_proxy_pass` 上游（兼容 WebSocket 升级）；
    * 静态请求先过滤 `..`、`\`、`\0` 与 `.openflare-pages.json` 等非法片段；命中目录且缺少末尾 `/` 时响应 `301` 补全斜杠；文件不存在且启用 `spa_fallback_enabled` 时回退渲染 `spa_fallback_path`（默认 `index.html`）；非 `GET`/`HEAD` 请求返回 `405`；
    * OFPD 使用文件 SHA-256 生成强 `ETag`，旧展开目录使用修改时间和文件长度。支持 `Last-Modified`、条件请求、`If-Range` 与单段 `Range`，按最多 64 KiB 的块流式写出。开启站点认证时强制附加 `Cache-Control: private, no-store`。

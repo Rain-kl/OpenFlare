@@ -107,6 +107,6 @@ services:
 | 推送 `compute-vX.Y.Z` | GitHub 正式发布，镜像更新 `:latest` |
 | 在 `main` 或 `canary` 手动运行发布流程 | 留空生成 Canary，填写已有 `compute-v*` 标签重建该版本 |
 
-两个架构分别构建安装包，镜像使用相同的二进制。Compute 发布不会替换仓库的 Server Latest Release。正式标签决定二进制、归档和镜像的版本，无需修改 Cargo 版本。首次 Canary 基于 `compute/Cargo.toml` 中的初始版本，后续以当前提交可达的最高正式标签递增补丁号。
+两个架构分别构建安装包，镜像使用相同的二进制。Compute 发布不会替换仓库的 Server Latest Release。正式标签决定二进制、归档和镜像的版本，无需修改 Cargo 版本。首次 Canary 基于 `components/compute/Cargo.toml` 中的初始版本，后续以当前提交可达的最高正式标签递增补丁号。
 
 首次发布镜像后，在 GitHub Packages 将 `openflare-compute` 包设为 Public，公开节点才能匿名拉取。

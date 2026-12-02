@@ -6,7 +6,7 @@ OpenFlare Edge (`openflare-edge`) is an edge proxy and security gateway built on
 
 ## 1. Dual-Process Model and Supervision
 
-A single `openflare-edge` binary coordinates a control-plane supervisor and a Pingora data-plane worker (`edge/src/main.rs`, `edge/src/control/`, `edge/src/proxy/`):
+A single `openflare-edge` binary coordinates a control-plane supervisor and a Pingora data-plane worker (`components/edge/src/main.rs`, `components/edge/src/control/`, `components/edge/src/proxy/`):
 
 ```text
 systemd (Type=notify, Restart=always, RestartSec=5)
@@ -29,7 +29,7 @@ systemd (Type=notify, Restart=always, RestartSec=5)
 
 ## 2. Process Hardening and Least-Privilege Model
 
-* **Kernel dump and trace hardening**: On Linux, `edge/src/main.rs` runs `harden_process()` at startup, calling `prctl(PR_SET_DUMPABLE, 0)` and `setrlimit(RLIMIT_CORE, 0)` to disable core dumps and block unauthorized `ptrace` memory inspection.
+* **Kernel dump and trace hardening**: On Linux, `components/edge/src/main.rs` runs `harden_process()` at startup, calling `prctl(PR_SET_DUMPABLE, 0)` and `setrlimit(RLIMIT_CORE, 0)` to disable core dumps and block unauthorized `ptrace` memory inspection.
 * **systemd sandboxing (`scripts/install-openflare-edge.sh`)**: The host installer creates an unprivileged `openflare-edge` service user/group and grants only `CAP_NET_BIND_SERVICE` and `CAP_NET_RAW` (consumed strictly by the isolated `probe-worker` subprocess). The unit enforces `NoNewPrivileges=true`, `PrivateTmp=true`, `ProtectSystem=strict`, `ProtectHome=true`, `ProtectKernelTunables=true`, `ProtectKernelModules=true`, `ProtectControlGroups=true`, `RestrictSUIDSGID=true`, `LockPersonality=true`, `MemoryDenyWriteExecute=true`, `RestrictNamespaces=true`, `SystemCallFilter=@system-service`, `LimitCORE=0`, and `UMask=0077`.
 * **Restricted writable footprint**: Only `/var/lib/openflare-edge` (`0750`, owned by `openflare-edge:openflare-edge`) is writable, storing `identity.json` (`0600`), `snapshot.json` (`0600`), `performance-policy.json` (`0600`), `tunnel-routing.json` (`0600`), GeoIP MMDB files, Pages releases, and `access-logs.jsonl`.
 * **Static musl container runtime (`docker/Dockerfile.edge`)**: The multi-arch Alpine image bundles a static musl binary verified free of dynamic `INTERP` or `NEEDED` headers, runs as non-root `10001:10001`, and applies `setcap cap_net_raw+p /usr/local/bin/openflare-edge`. Combined with `--cap-add=NET_RAW`, only active ICMP/traceroute probing threads inside `probe-worker` raise `CAP_NET_RAW`.
@@ -78,7 +78,7 @@ Each node can attach to an explicit performance policy (falling back to built-in
 
 ### 5.2 TinyUFO HTTP Response Caching
 
-`edge/src/proxy/cache.rs` integrates TinyUFO storage through [pingap-cache](https://github.com/vicanso/pingap):
+`components/edge/src/proxy/cache.rs` integrates TinyUFO storage through [pingap-cache](https://github.com/vicanso/pingap):
 
 * **OFC storage**: HTTP responses and Pages share a block cache under `$STATE_DIR/ofc`, with a default persistent capacity of `500 MiB`. HTTP cache rules and response TTLs still apply. The default object size limit is `16 MiB`. [Performance policies](../guide/performance-policies.md#cache-storage)
 * **Opaque key hashing**: Cache keys hash `{digest}|{max_object_bytes}|{scheme}|{host}|{request_uri}` before passing keys to `pingap-cache`, preventing raw URLs or query parameters from appearing in cache logs or filenames and isolating entries across snapshot revisions and object size limits.
@@ -89,8 +89,8 @@ Request logs queue into a bounded `AccessLogBuffer` (`QUEUE_CAPACITY = 2048`, `1
 
 ### 5.4 Public IP Detection and Three-Slot Self-Update
 
-* **Public IP resolution (`edge/src/control/node_ip.rs`)**: Scans local network interfaces at startup and every 60 seconds, excluding private/reserved CIDRs (`0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.0.2.0/24`, `192.88.99.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `224.0.0.0/4`, `240.0.0.0/4`, and reserved IPv6 prefixes). When no routable public interface address is present, it queries `https://api.ip.sb/ip`, `https://ip.me`, `https://api.ip2location.io/`, and controller `GET /api/geoip`, falling back to `0.0.0.0` if all probes fail.
-* **Three-slot self-update (`edge/src/control/update/mod.rs`)**: Non-root Linux (`x86_64` / `aarch64`) services managed by systemd (`NOTIFY_SOCKET` and `INVOCATION_ID` set) check GitHub `edge-v*` releases every 6 hours (or execute operator-dispatched commands). Downloads enforce HTTPS host allowlists, package bounds (128 MiB compressed / 256 MiB expanded), SHA-256 verification, and compatibility subcommands (`config-sync-version`, `self-update-version`), progressing through `edge-update-next → edge-update-trial → edge-update-active` with automatic rollback if readiness fails within 15 minutes.
+* **Public IP resolution (`components/edge/src/control/node_ip.rs`)**: Scans local network interfaces at startup and every 60 seconds, excluding private/reserved CIDRs (`0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.0.2.0/24`, `192.88.99.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `224.0.0.0/4`, `240.0.0.0/4`, and reserved IPv6 prefixes). When no routable public interface address is present, it queries `https://api.ip.sb/ip`, `https://ip.me`, `https://api.ip2location.io/`, and controller `GET /api/geoip`, falling back to `0.0.0.0` if all probes fail.
+* **Three-slot self-update (`components/edge/src/control/update/mod.rs`)**: Non-root Linux (`x86_64` / `aarch64`) services managed by systemd (`NOTIFY_SOCKET` and `INVOCATION_ID` set) check GitHub `edge-v*` releases every 6 hours (or execute operator-dispatched commands). Downloads enforce HTTPS host allowlists, package bounds (128 MiB compressed / 256 MiB expanded), SHA-256 verification, and compatibility subcommands (`config-sync-version`, `self-update-version`), progressing through `edge-update-next → edge-update-trial → edge-update-active` with automatic rollback if readiness fails within 15 minutes.
 
 ---
 
@@ -107,12 +107,12 @@ OpenFlare Edge releases independently under `edge-v*` tags, decoupled from Serve
 
 | Module | Responsibility |
 | :--- | :--- |
-| `edge/src/main.rs`, `runtime/` | CLI subcommands (`run`, `probe-worker`, `config-sync-version`, `self-update-version`, `attack-rule-catalog`), Linux hardening, listener readiness, and policy/tunnel runtime state |
-| `edge/src/protocol/` | Control-plane contract decoding (`CONTRACT_VERSION = 4`) and runtime schemas |
-| `edge/src/control/` | Enrollment, `identity.json` persistence, heartbeats, WebSocket wakes, `config_sync`, `node_ip` probing, and three-slot self-update |
-| `edge/src/config.rs` | Snapshot validation, cold-start recovery, in-memory `CertificateKeyRing`, and atomic swap |
-| `edge/src/proxy/` | Pingora listeners (2s graceful period), TLS SNI/ALPN, request pipeline, direct and `tunnel-routing.v1` proxying, TinyUFO cache, and origin error page replacement |
-| `edge/src/policy/` | Site auth, Basic auth, PoW, WAF DAG + `zentinel-modsec` CRS execution, rate limiting, and Service Worker |
-| `edge/src/pages/`, `geoip.rs`, `telemetry/` | Pages package sync & Range/ETag serving, GeoIP MMDB auto-refresh, `AccessLogBuffer`/`AccessLogSpool`, `HostCollector`, and live log streaming |
-| `shared/probe/` | `ProbeSupervisor`, isolated `probe-worker` subprocess execution, bidirectional SSRF checks, and dispatch packet budgets |
+| `components/edge/src/main.rs`, `runtime/` | CLI subcommands (`run`, `probe-worker`, `config-sync-version`, `self-update-version`, `attack-rule-catalog`), Linux hardening, listener readiness, and policy/tunnel runtime state |
+| `components/edge/src/protocol/` | Control-plane contract decoding (`CONTRACT_VERSION = 4`) and runtime schemas |
+| `components/edge/src/control/` | Enrollment, `identity.json` persistence, heartbeats, WebSocket wakes, `config_sync`, `node_ip` probing, and three-slot self-update |
+| `components/edge/src/config.rs` | Snapshot validation, cold-start recovery, in-memory `CertificateKeyRing`, and atomic swap |
+| `components/edge/src/proxy/` | Pingora listeners (2s graceful period), TLS SNI/ALPN, request pipeline, direct and `tunnel-routing.v1` proxying, TinyUFO cache, and origin error page replacement |
+| `components/edge/src/policy/` | Site auth, Basic auth, PoW, WAF DAG + `zentinel-modsec` CRS execution, rate limiting, and Service Worker |
+| `components/edge/src/pages/`, `geoip.rs`, `telemetry/` | Pages package sync & Range/ETag serving, GeoIP MMDB auto-refresh, `AccessLogBuffer`/`AccessLogSpool`, `HostCollector`, and live log streaming |
+| `components/shared/probe/` | `ProbeSupervisor`, isolated `probe-worker` subprocess execution, bidirectional SSRF checks, and dispatch packet budgets |
 | `internal/openflare/edgeconfig/`, `internal/apps/openflare/agent/` | Control-plane snapshot compilation, `/tls/keys` endpoint, and `config_sync v1` resource providers |

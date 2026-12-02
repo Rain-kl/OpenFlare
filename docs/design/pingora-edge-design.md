@@ -6,7 +6,7 @@ OpenFlare Edge（`openflare-edge`）是基于 Pingora 构建的边缘代理与�
 
 ## 1. 双进程模型与守护容灾
 
-`openflare-edge` 在单个二进制内采用控制面监督线程与 Pingora 数据面协同运行的双进程架构（`edge/src/main.rs`、`edge/src/control/`、`edge/src/proxy/`）：
+`openflare-edge` 在单个二进制内采用控制面监督线程与 Pingora 数据面协同运行的双进程架构（`components/edge/src/main.rs`、`components/edge/src/control/`、`components/edge/src/proxy/`）：
 
 ```text
 systemd (Type=notify, Restart=always, RestartSec=5)
@@ -29,7 +29,7 @@ systemd (Type=notify, Restart=always, RestartSec=5)
 
 ## 2. 进程加固与最小权限模型
 
-* **Linux 内核与进程级加固**：`edge/src/main.rs` 启动执行体在 Linux 平台调用 `prctl(PR_SET_DUMPABLE, 0)` 与 `setrlimit(RLIMIT_CORE, 0)`，禁止调试附加（`ptrace`）与核心转储文件生成，阻断从内存转储提取敏感凭据。
+* **Linux 内核与进程级加固**：`components/edge/src/main.rs` 启动执行体在 Linux 平台调用 `prctl(PR_SET_DUMPABLE, 0)` 与 `setrlimit(RLIMIT_CORE, 0)`，禁止调试附加（`ptrace`）与核心转储文件生成，阻断从内存转储提取敏感凭据。
 * **systemd 服务沙箱（`scripts/install-openflare-edge.sh`）**：安装脚本创建专用非特权系统账号 `openflare-edge` 运行服务，仅授予低端口绑定能力 `CAP_NET_BIND_SERVICE` 与主动探测所需的 `CAP_NET_RAW`（仅限隔离的 `probe-worker` 子进程使用），并强制启用 `NoNewPrivileges=true`、`PrivateTmp=true`、`ProtectSystem=strict`、`ProtectHome=true`、`ProtectKernelTunables=true`、`ProtectKernelModules=true`、`ProtectControlGroups=true`、`RestrictSUIDSGID=true`、`LockPersonality=true`、`MemoryDenyWriteExecute=true`、`RestrictNamespaces=true`、`SystemCallFilter=@system-service`、`LimitCORE=0` 与 `UMask=0077`。
 * **状态目录最小读写面**：状态目录 `/var/lib/openflare-edge` 收紧为 `0750` 属主 `openflare-edge:openflare-edge`，作为运行时唯一可写路径存放 `identity.json`（`0600`）、`snapshot.json`（`0600`）、`performance-policy.json`（`0600`）、`tunnel-routing.json`（`0600`）、GeoIP 数据库、Pages 发布目录及 `access-logs.jsonl` 缓冲文件。
 * **静态 musl 容器镜像（`docker/Dockerfile.edge`）**：基于 Alpine 构建零动态库依赖的静态可执行文件，默认以非 root 用户 `10001:10001` 运行，仅对可执行文件授予 `cap_net_raw+p` 文件能力；配合容器运行时 `--cap-add=NET_RAW` 后，仅主动探测子进程按需提权，代理主线程始终保持最小权限。
@@ -78,7 +78,7 @@ systemd (Type=notify, Restart=always, RestartSec=5)
 
 ### 5.2 基于 TinyUFO 的 HTTP 响应缓存
 
-`edge/src/proxy/cache.rs` 通过 [pingap-cache](https://github.com/vicanso/pingap) 接入 TinyUFO 存储后端：
+`components/edge/src/proxy/cache.rs` 通过 [pingap-cache](https://github.com/vicanso/pingap) 接入 TinyUFO 存储后端：
 
 * **OFC 存储**：HTTP 响应与 Pages 共享节点的数据块缓存，默认持久存储容量为 `500 MiB`，目录为 `$STATE_DIR/ofc`。HTTP 缓存保留站点规则和响应 TTL，默认对象上限为 `16 MiB`。 [性能策略](../guide/performance-policies.md#缓存存储设置)
 * **缓存键隔离与隐私**：缓存主键由站点快照摘要、单对象大小上限、协议、Host 与完整请求 URI 哈希生成，确保存储文件名与写入日志仅保留不可逆散列 ID，不同快照或限额之间互不串扰。
@@ -89,8 +89,8 @@ systemd (Type=notify, Restart=always, RestartSec=5)
 
 ### 5.4 公网 IP 探测与自更新通道
 
-* **公网 IP 识别（`edge/src/control/node_ip.rs`）**：启动时及每 60 秒优先扫描本地网卡地址，过滤全部内网及保留 CIDR（`0.0.0.0/8`、`10.0.0.0/8`、`100.64.0.0/10`、`127.0.0.0/8`、`169.254.0.0/16`、`172.16.0.0/12`、`192.0.0.0/24`、`192.0.2.0/24`、`192.88.99.0/24`、`192.168.0.0/16`、`198.18.0.0/15`、`198.51.100.0/24`、`203.0.113.0/24`、`224.0.0.0/4`、`240.0.0.0/4` 及对应 IPv6 保留前缀）；网卡无公网地址时依次向 `https://api.ip.sb/ip`、`https://ip.me`、`https://api.ip2location.io/` 与控制端 `GET /api/geoip` 探测并校验公网可达性，全部不可达时回退上报 `0.0.0.0`。
-* **三槽位安全自更新（`edge/src/control/update/mod.rs`）**：在受 systemd 托管（存在 `NOTIFY_SOCKET` 与 `INVOCATION_ID`）的非 root Linux（`x86_64` / `aarch64`）环境上，支持以 6 小时间隔检查 GitHub `edge-v*` 发行版或响应控制台手动下发的更新指令。下载包须通过 HTTPS 白名单重定向、大小限制（压缩包 128 MiB / 解压 256 MiB）、SHA-256 摘要校验与协议版本探测（`config-sync-version` / `self-update-version`），随后沿 `edge-update-next → edge-update-trial → edge-update-active` 完成试运行与提交；试运行超时（15 分钟）自动回滚至稳定版本。Linux 上的探测子进程通过 `/proc/self/exe` 启动，试运行文件提交后仍可执行定时延迟检测和主动网络探测。
+* **公网 IP 识别（`components/edge/src/control/node_ip.rs`）**：启动时及每 60 秒优先扫描本地网卡地址，过滤全部内网及保留 CIDR（`0.0.0.0/8`、`10.0.0.0/8`、`100.64.0.0/10`、`127.0.0.0/8`、`169.254.0.0/16`、`172.16.0.0/12`、`192.0.0.0/24`、`192.0.2.0/24`、`192.88.99.0/24`、`192.168.0.0/16`、`198.18.0.0/15`、`198.51.100.0/24`、`203.0.113.0/24`、`224.0.0.0/4`、`240.0.0.0/4` 及对应 IPv6 保留前缀）；网卡无公网地址时依次向 `https://api.ip.sb/ip`、`https://ip.me`、`https://api.ip2location.io/` 与控制端 `GET /api/geoip` 探测并校验公网可达性，全部不可达时回退上报 `0.0.0.0`。
+* **三槽位安全自更新（`components/edge/src/control/update/mod.rs`）**：在受 systemd 托管（存在 `NOTIFY_SOCKET` 与 `INVOCATION_ID`）的非 root Linux（`x86_64` / `aarch64`）环境上，支持以 6 小时间隔检查 GitHub `edge-v*` 发行版或响应控制台手动下发的更新指令。下载包须通过 HTTPS 白名单重定向、大小限制（压缩包 128 MiB / 解压 256 MiB）、SHA-256 摘要校验与协议版本探测（`config-sync-version` / `self-update-version`），随后沿 `edge-update-next → edge-update-trial → edge-update-active` 完成试运行与提交；试运行超时（15 分钟）自动回滚至稳定版本。Linux 上的探测子进程通过 `/proc/self/exe` 启动，试运行文件提交后仍可执行定时延迟检测和主动网络探测。
 
 ---
 
@@ -107,12 +107,12 @@ OpenFlare Edge 采用与 Server、Relay 及 DNS 解耦的独立发布线（`edge
 
 | 模块 | 职责 |
 | :--- | :--- |
-| `edge/src/main.rs`、`runtime/` | CLI 子命令（`run`、`probe-worker`、`config-sync-version`、`self-update-version`、`attack-rule-catalog`）、Linux 进程加固、监听就绪与性能/隧道路由状态管理 |
-| `edge/src/protocol/` | 控制面快照契约解码（`CONTRACT_VERSION = 4`）与配置类型 |
-| `edge/src/control/` | 节点注册与 `identity.json` 持久化、心跳、WebSocket 事件消费、`config_sync`、`node_ip` 探测与三槽位自更新 |
-| `edge/src/config.rs` | 候选快照校验、本地冷恢复、`CertificateKeyRing` 全内存私钥管理与原子切换 |
-| `edge/src/proxy/` | Pingora 监听与 2s 优雅退出、TLS SNI/ALPN、请求管线、直连与 `tunnel-routing.v1` 回源、TinyUFO 缓存与源站错误页 |
-| `edge/src/policy/` | 站点认证、Basic Auth、PoW 校验、WAF DAG 与 `zentinel-modsec` CRS 执行、限流与 Service Worker |
-| `edge/src/pages/`、`geoip.rs`、`telemetry/` | Pages 拉取校验与 Range/ETag 服务、GeoIP MMDB 自动更新、`AccessLogBuffer`/`AccessLogSpool`、`HostCollector` 与实时日志流 |
-| `shared/probe/` | `ProbeSupervisor` 与 `probe-worker` 隔离探测执行器、双向 SSRF 校验及发包预算 |
+| `components/edge/src/main.rs`、`runtime/` | CLI 子命令（`run`、`probe-worker`、`config-sync-version`、`self-update-version`、`attack-rule-catalog`）、Linux 进程加固、监听就绪与性能/隧道路由状态管理 |
+| `components/edge/src/protocol/` | 控制面快照契约解码（`CONTRACT_VERSION = 4`）与配置类型 |
+| `components/edge/src/control/` | 节点注册与 `identity.json` 持久化、心跳、WebSocket 事件消费、`config_sync`、`node_ip` 探测与三槽位自更新 |
+| `components/edge/src/config.rs` | 候选快照校验、本地冷恢复、`CertificateKeyRing` 全内存私钥管理与原子切换 |
+| `components/edge/src/proxy/` | Pingora 监听与 2s 优雅退出、TLS SNI/ALPN、请求管线、直连与 `tunnel-routing.v1` 回源、TinyUFO 缓存与源站错误页 |
+| `components/edge/src/policy/` | 站点认证、Basic Auth、PoW 校验、WAF DAG 与 `zentinel-modsec` CRS 执行、限流与 Service Worker |
+| `components/edge/src/pages/`、`geoip.rs`、`telemetry/` | Pages 拉取校验与 Range/ETag 服务、GeoIP MMDB 自动更新、`AccessLogBuffer`/`AccessLogSpool`、`HostCollector` 与实时日志流 |
+| `components/shared/probe/` | `ProbeSupervisor` 与 `probe-worker` 隔离探测执行器、双向 SSRF 校验及发包预算 |
 | `internal/openflare/edgeconfig/`、`internal/apps/openflare/agent/` | 控制面快照编译、`/tls/keys` 私钥下发与 `config_sync v1` 资源提供者 |

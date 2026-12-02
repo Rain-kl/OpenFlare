@@ -3,14 +3,14 @@ FROM rust:1.95-alpine3.23 AS builder
 
 WORKDIR /build/edge
 RUN apk add --no-cache build-base ca-certificates cmake git perl pkgconf
-COPY edge/Cargo.toml edge/Cargo.lock ./
-COPY edge/src/ src/
-COPY edge/vendor/ vendor/
-COPY shared/probe/ /build/shared/probe/
-COPY shared/compute-call/ /build/shared/compute-call/
-COPY shared/edgeassets/pow_static/ /build/shared/edgeassets/pow_static/
-COPY shared/edgeassets/pow_templates/ /build/shared/edgeassets/pow_templates/
-COPY shared/edgeassets/site_auth.html /build/shared/edgeassets/
+COPY components/edge/Cargo.toml components/edge/Cargo.lock ./
+COPY components/edge/src/ src/
+COPY components/edge/vendor/ vendor/
+COPY components/shared/probe/ /build/shared/probe/
+COPY components/shared/compute-call/ /build/shared/compute-call/
+COPY components/shared/edgeassets/pow_static/ /build/shared/edgeassets/pow_static/
+COPY components/shared/edgeassets/pow_templates/ /build/shared/edgeassets/pow_templates/
+COPY components/shared/edgeassets/site_auth.html /build/shared/edgeassets/
 ARG VERSION=dev
 ARG TARGETARCH
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
