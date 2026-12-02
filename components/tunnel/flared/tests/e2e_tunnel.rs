@@ -678,3 +678,424 @@ fn sign_node_probe_grant(
         URL_SAFE_NO_PAD.encode(key.sign(payload.as_bytes()))
     )
 }
+
+#[tokio::test]
+async fn end_to_end_three_edge_noise_single_port_n2_m1_l4_and_failover() {
+    use openflare_tunnel_common::protocol::{TunnelL4ServiceRule, EDGE_TARGET_BASE};
+    use openflared::discovery::{select_closest_k_with_required, RebalanceTracker};
+    use std::collections::{HashMap, HashSet};
+    use tokio::net::UdpSocket;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (shutdown_tx, _) = broadcast::channel(8);
+
+    // 1. Private HTTP, TCP, and UDP origins behind openflared.
+    let http_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let http_origin_addr = http_listener.local_addr().unwrap();
+    let mut http_shutdown = shutdown_tx.subscribe();
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = http_shutdown.recv() => break,
+                res = http_listener.accept() => {
+                    if let Ok((stream, _)) = res {
+                        tokio::spawn(async move {
+                            let _ = ServerBuilder::new(TokioExecutor::new())
+                                .serve_connection(
+                                    TokioIo::new(stream),
+                                    service_fn(|_req: Request<Incoming>| async move {
+                                        Ok::<_, hyper::Error>(Response::new(
+                                            Full::new(Bytes::from_static(b"three-edge-http-ok")),
+                                        ))
+                                    }),
+                                )
+                                .await;
+                        });
+                    }
+                }
+            }
+        }
+    });
+
+    let tcp_origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let tcp_origin_addr = tcp_origin.local_addr().unwrap();
+    let mut tcp_shutdown = shutdown_tx.subscribe();
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = tcp_shutdown.recv() => break,
+                res = tcp_origin.accept() => {
+                    if let Ok((mut s, _)) = res {
+                        tokio::spawn(async move {
+                            let mut buf = [0u8; 64];
+                            if let Ok(n) = s.read(&mut buf).await {
+                                let _ = s.write_all(&buf[..n]).await;
+                            }
+                        });
+                    }
+                }
+            }
+        }
+    });
+
+    let udp_origin = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let udp_origin_addr = udp_origin.local_addr().unwrap();
+    let mut udp_shutdown = shutdown_tx.subscribe();
+    tokio::spawn(async move {
+        let mut buf = [0u8; 256];
+        loop {
+            tokio::select! {
+                _ = udp_shutdown.recv() => break,
+                res = udp_origin.recv_from(&mut buf) => {
+                    if let Ok((n, peer)) = res {
+                        let _ = udp_origin.send_to(&buf[..n], peer).await;
+                    }
+                }
+            }
+        }
+    });
+
+    let (ingress_state, ingress_addr) = spawn_ingress_server(shutdown_tx.subscribe())
+        .await
+        .unwrap();
+
+    // 2. Spin up 3 Edge Noise single-port ingresses (gateway_port = 0).
+    let l4_tcp_port = free_port();
+    let l4_udp_port = UdpSocket::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+    let mut edge_ports = Vec::new();
+    let mut edge_gws = Vec::new();
+    let mut edge_mgrs = Vec::new();
+    for idx in 1..=3u64 {
+        let port = free_port();
+        let gw = Arc::new(RelayGatewayState::new(format!("edge-{idx}"), String::new()));
+        let mgr = Arc::new(RatholeRelayManager::new(
+            temp.path().join(format!("edge-{idx}-state")),
+            gw.clone(),
+        ));
+        let mut services = vec![RelayServiceSpec {
+            service_name: format!("http_t9_e{idx}"),
+            service_type: "http_ingress".into(),
+            tunnel_id: 9,
+            tunnel_public_id: "tun-3edge".into(),
+            compute_node_id: 0,
+            connector_id: "conn-3edge".into(),
+            token: format!("ses_edge_{idx}"),
+            transport: "noise".into(),
+            listen_port: 0,
+            state: "active".into(),
+            compute_call_key: String::new(),
+        }];
+        if idx == 3 {
+            services.push(RelayServiceSpec {
+                service_name: openflare_tunnel_common::protocol::derive_l4_service_name(9, 31),
+                service_type: "tcp".into(),
+                tunnel_id: 9,
+                tunnel_public_id: "tun-3edge".into(),
+                compute_node_id: 0,
+                connector_id: String::new(),
+                token: openflare_tunnel_common::protocol::derive_l4_service_token("tun_3edge", 9, 31),
+                transport: "noise".into(),
+                listen_port: l4_tcp_port,
+                state: "active".into(),
+                compute_call_key: String::new(),
+            });
+            services.push(RelayServiceSpec {
+                service_name: openflare_tunnel_common::protocol::derive_l4_service_name(9, 32),
+                service_type: "udp".into(),
+                tunnel_id: 9,
+                tunnel_public_id: "tun-3edge".into(),
+                compute_node_id: 0,
+                connector_id: String::new(),
+                token: openflare_tunnel_common::protocol::derive_l4_service_token("tun_3edge", 9, 32),
+                transport: "noise".into(),
+                listen_port: l4_udp_port,
+                state: "active".into(),
+                compute_call_key: String::new(),
+            });
+        }
+        mgr.apply_config(&RelayRuntimeConfigResponse {
+            id: EDGE_TARGET_BASE + idx,
+            relay_id: format!("edge-{idx}"),
+            public_addr: "127.0.0.1".into(),
+            transport_port: port,
+            supported_transports: vec!["noise".into()],
+            noise_private_key: TEST_NOISE_PRIV.into(),
+            noise_public_key: TEST_NOISE_PUB.into(),
+            services,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        edge_ports.push(port);
+        edge_gws.push(gw);
+        edge_mgrs.push(mgr);
+    }
+
+    let candidates: Vec<TunnelRelayCandidate> = (1..=3u64)
+        .map(|idx| TunnelRelayCandidate {
+            id: EDGE_TARGET_BASE + idx,
+            relay_id: format!("edge-{idx}"),
+            pool_id: 0,
+            name: format!("Edge {idx}"),
+            public_addr: "127.0.0.1".into(),
+            transport_port: edge_ports[(idx - 1) as usize],
+            ws_port: 0,
+            gateway_addr: String::new(),
+            gateway_port: 0,
+            gateway_tls: false,
+            health_path: "/_openflare/health".into(),
+            supported_transports: vec!["noise".into()],
+            noise_public_key: TEST_NOISE_PUB.into(),
+            geo_name: String::new(),
+            geo_latitude: None,
+            geo_longitude: None,
+            zone_tag: String::new(),
+            weight: 100,
+            draining: false,
+        })
+        .collect();
+
+    // 3. Probe all 3 Noise single-port Edges (short handshake only, no gateway_port).
+    let probe_client = reqwest::Client::new();
+    let mut probed = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let res = probe_candidates(&probe_client, &candidates, "noise", &[], None).await;
+            if res.iter().all(|p| p.healthy) {
+                break res;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("all 3 Edge Noise ports accept probes without gateway");
+
+    // Simulate Edge 1 fastest (10ms), Edge 2 medium (20ms), Edge 3 slowest (90ms) but pinned by L4!
+    for sample in &mut probed {
+        sample.rtt_ms = Some(match sample.relay.id - EDGE_TARGET_BASE {
+            1 => 10,
+            2 => 20,
+            _ => 90,
+        });
+    }
+    let required = HashSet::from([EDGE_TARGET_BASE + 3]);
+    let mut tracker = RebalanceTracker::default();
+    let closest = select_closest_k_with_required(&probed, 2, &required);
+    let mut desired = tracker.decide_with_required(&probed, &HashMap::new(), &closest, 2, &required);
+    let t0 = std::time::Instant::now();
+    tracker.order_primary(&mut desired, |_| true, t0);
+    assert_eq!(desired[0].relay_id, EDGE_TARGET_BASE + 1);
+    let selected_ids: HashSet<u64> = desired.iter().map(|d| d.relay_id).collect();
+    assert_eq!(selected_ids.len(), 2);
+    assert!(selected_ids.contains(&(EDGE_TARGET_BASE + 3)), "pinned L4 Edge 3 must not be excluded by RTT Top-K");
+    assert!(selected_ids.contains(&(EDGE_TARGET_BASE + 1)));
+    assert!(!selected_ids.contains(&(EDGE_TARGET_BASE + 2)));
+
+    let grants: Vec<TunnelConnectorAttachmentGrant> = desired
+        .iter()
+        .map(|d| {
+            let idx = d.relay_id - EDGE_TARGET_BASE;
+            TunnelConnectorAttachmentGrant {
+                relay_id: d.relay_id,
+                relay_public_id: format!("edge-{idx}"),
+                service_name: format!("http_t9_e{idx}"),
+                session_token: format!("ses_edge_{idx}"),
+                transport: "noise".into(),
+                state: "active".into(),
+                lease_expires_at_unix: 9999999999,
+            }
+        })
+        .collect();
+
+    let cfg = TunnelConnectorConfigResponse {
+        edge_ingress: true,
+        tunnel_id: 9,
+        tunnel_public_id: "tun-3edge".into(),
+        name: "tun-3edge".into(),
+        config_revision: 1,
+        enabled: true,
+        pool_id: 0,
+        ha_relay_count: 2,
+        preferred_transport: "noise".into(),
+        fallback_transports: vec!["noise".into()],
+        client_proxy_url: String::new(),
+        allowed_target_cidrs: Vec::new(),
+        blocked_target_cidrs: Vec::new(),
+        candidate_relays: candidates.clone(),
+        attachments: grants,
+        routes: vec![TunnelHTTPRouteRule {
+            route_id: 77,
+            site_name: "app".into(),
+            domains: vec!["private.example.com".into()],
+            target_addr: http_origin_addr.to_string(),
+            target_protocol: "http".into(),
+            origin_host: String::new(),
+            options_json: "{}".into(),
+        }],
+        services: vec![
+            TunnelL4ServiceRule {
+                id: 31,
+                name: "l4-tcp".into(),
+                service_type: "tcp".into(),
+                relay_id: EDGE_TARGET_BASE + 3,
+                listen_port: l4_tcp_port,
+                target_addr: tcp_origin_addr.to_string(),
+                options_json: "{}".into(),
+            },
+            TunnelL4ServiceRule {
+                id: 32,
+                name: "l4-udp".into(),
+                service_type: "udp".into(),
+                relay_id: EDGE_TARGET_BASE + 3,
+                listen_port: l4_udp_port,
+                target_addr: udp_origin_addr.to_string(),
+                options_json: "{}".into(),
+            },
+        ],
+    };
+
+    // 4. Start openflared ingress & client pool; verify Edge 1 HTTP and Edge 3 L4 TCP/UDP without gateway.
+    let client_pool = Arc::new(RatholeClientPool::new(
+        temp.path().join("flared-3edge"),
+        ingress_addr,
+        "tun_3edge".into(),
+    ));
+    ingress_state.update_config(&cfg).await.unwrap();
+    client_pool.reconcile(&cfg).await.unwrap();
+
+    // Verify HTTP works through Edge 1's TunnelIngress loopback address without gateway listener.
+    let mut http_ok = false;
+    for _ in 0..40 {
+        openflare_relay::prober::probe_connectors(&edge_gws[0]).await;
+        if let Some(addr) = edge_gws[0].tunnel_addresses(9).await.into_iter().next() {
+            if let Ok(mut tcp) = TcpStream::connect(addr).await {
+                let _ = tcp
+                    .write_all(b"GET / HTTP/1.1\r\nHost: private.example.com\r\nConnection: close\r\n\r\n")
+                    .await;
+                let mut resp = Vec::new();
+                let _ = tcp.read_to_end(&mut resp).await;
+                if String::from_utf8_lossy(&resp).contains("three-edge-http-ok") {
+                    http_ok = true;
+                    break;
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(http_ok, "Edge 1 did not serve HTTP over single Noise ingress");
+
+    // Verify L4 TCP and UDP work through pinned slower Edge 3.
+    let mut tcp_ok = false;
+    for _ in 0..40 {
+        if let Ok(mut stream) = TcpStream::connect(("127.0.0.1", l4_tcp_port)).await {
+            if stream.write_all(b"ping-l4-tcp").await.is_ok() {
+                let mut buf = [0u8; 32];
+                if let Ok(Ok(n)) = tokio::time::timeout(Duration::from_millis(500), stream.read(&mut buf)).await {
+                    if &buf[..n] == b"ping-l4-tcp" {
+                        tcp_ok = true;
+                        break;
+                    }
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(tcp_ok, "Edge 3 L4 TCP takeover port did not forward traffic");
+
+    let udp_client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let mut udp_ok = false;
+    for _ in 0..40 {
+        let _ = udp_client.send_to(b"ping-l4-udp", ("127.0.0.1", l4_udp_port)).await;
+        let mut buf = [0u8; 32];
+        if let Ok(Ok((n, _))) = tokio::time::timeout(Duration::from_millis(300), udp_client.recv_from(&mut buf)).await {
+            if &buf[..n] == b"ping-l4-udp" {
+                udp_ok = true;
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(udp_ok, "Edge 3 L4 UDP takeover port did not forward traffic");
+
+    // Verify Edge 2 (not in desired set) has NO verified connector session (m=1 probe is handshake-only).
+    openflare_relay::prober::probe_connectors(&edge_gws[1]).await;
+    assert!(edge_gws[1].tunnel_addresses(9).await.is_empty());
+
+    // 5. Simulate primary Edge 1 shutdown -> immediate failover to Edge 2 (unblocked) in n=2 without 60s wait.
+    edge_mgrs[0].shutdown().await;
+    let dead_probe = tokio::time::timeout(
+        Duration::from_secs(2),
+        probe_candidates(&probe_client, &candidates[0..1], "noise", &[], None),
+    )
+    .await
+    .unwrap();
+    assert!(!dead_probe[0].healthy);
+
+    let mut probed_after_loss = vec![dead_probe[0].clone()];
+    probed_after_loss.extend(
+        probed
+            .iter()
+            .filter(|p| p.relay.id != EDGE_TARGET_BASE + 1)
+            .cloned(),
+    );
+    let current_attached = HashMap::from([
+        (EDGE_TARGET_BASE + 1, "noise".to_owned()),
+        (EDGE_TARGET_BASE + 3, "noise".to_owned()),
+    ]);
+    let closest_after = select_closest_k_with_required(&probed_after_loss, 2, &required);
+    let mut desired_after = tracker.decide_with_required(&probed_after_loss, &current_attached, &closest_after, 2, &required);
+    // Before Edge 2 session finishes establishing, immediate failover uses already-verified backup Edge 3 within <60s.
+    let changed_immediately = tracker.order_primary(
+        &mut desired_after,
+        |id| id == EDGE_TARGET_BASE + 3,
+        t0 + Duration::from_secs(5),
+    );
+    assert!(changed_immediately);
+    assert_eq!(desired_after[0].relay_id, EDGE_TARGET_BASE + 3);
+    assert!(desired_after.iter().any(|d| d.relay_id == EDGE_TARGET_BASE + 2));
+
+    let failover_cfg = TunnelConnectorConfigResponse {
+        attachments: desired_after
+            .iter()
+            .map(|d| {
+                let idx = d.relay_id - EDGE_TARGET_BASE;
+                TunnelConnectorAttachmentGrant {
+                    relay_id: d.relay_id,
+                    relay_public_id: format!("edge-{idx}"),
+                    service_name: format!("http_t9_e{idx}"),
+                    session_token: format!("ses_edge_{idx}"),
+                    transport: "noise".into(),
+                    state: "active".into(),
+                    lease_expires_at_unix: 9999999999,
+                }
+            })
+            .collect(),
+        ..cfg
+    };
+    client_pool.reconcile(&failover_cfg).await.unwrap();
+
+    let mut failover_http_ok = false;
+    for _ in 0..40 {
+        openflare_relay::prober::probe_connectors(&edge_gws[1]).await;
+        if let Some(addr) = edge_gws[1].tunnel_addresses(9).await.into_iter().next() {
+            if let Ok(mut tcp) = TcpStream::connect(addr).await {
+                let _ = tcp
+                    .write_all(b"GET / HTTP/1.1\r\nHost: private.example.com\r\nConnection: close\r\n\r\n")
+                    .await;
+                let mut resp = Vec::new();
+                let _ = tcp.read_to_end(&mut resp).await;
+                if String::from_utf8_lossy(&resp).contains("three-edge-http-ok") {
+                    failover_http_ok = true;
+                    break;
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(failover_http_ok, "backup Edge 2 did not take over HTTP forwarding after primary Edge 1 failed");
+
+    let _ = shutdown_tx.send(true);
+    client_pool.shutdown_all().await;
+    for mgr in edge_mgrs {
+        mgr.shutdown().await;
+    }
+}
