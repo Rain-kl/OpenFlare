@@ -38,7 +38,7 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 	require.NoError(t, repository.CreateOpenFlareNode(ctx, &executor))
 	require.NoError(t, repository.CreateOpenFlareNode(ctx, &edge))
 	for _, node := range []model.OpenFlareNode{executor, edge} {
-		deployment := model.ComputeDeployment{ID: node.ID, ProjectID: node.ID, ExecutorNodeID: node.ID}
+		deployment := model.ComputeDeployment{ID: node.ID, ProjectID: node.ID, ExecutorNodeID: node.ID, UploadID: uint64(node.ID)}
 		project := model.ComputeProject{ID: node.ID, Name: node.Name, PendingDeploymentID: &deployment.ID, IntentRevision: 1}
 		require.NoError(t, conn.Create(&project).Error)
 		require.NoError(t, conn.Create(&deployment).Error)

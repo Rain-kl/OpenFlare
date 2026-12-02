@@ -22,6 +22,8 @@ const computeRegionTags = `SELECT t.id FROM of_node_tag_bindings AS b
 
 const computeNodeRegion = `COALESCE((` + computeRegionTags + ` ORDER BY t.id LIMIT 1), 0)`
 
+const computeTargetedAtColumn = "last_targeted_at"
+
 // LockComputeRegionForRouteTx validates a site route against its application's region catalog.
 func LockComputeRegionForRouteTx(tx *gorm.DB, projectID, regionID uint) error {
 	var project model.ComputeProject
@@ -75,23 +77,76 @@ func DeployComputeTarget(ctx context.Context, ownerID uint64, projectID, deploym
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		if target.DeploymentID != deploymentID {
-			if project.IntentRevision != revision {
-				return ErrComputeIntentChanged
-			}
-			project.IntentRevision++
-			target = model.ComputeTarget{ProjectID: projectID, RegionID: regionID, DeploymentID: deploymentID, Revision: project.IntentRevision}
-			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&target).Error; err != nil {
-				return err
-			}
-			project.PendingDeploymentID = nil
-			if err := tx.Select("intent_revision", "pending_deployment_id", "updated_at").Updates(&project).Error; err != nil {
-				return err
-			}
+		if target.DeploymentID == deploymentID {
+			return tx.Where("project_id = ?", projectID).Order("region_id").Find(&project.Targets).Error
+		}
+		if project.IntentRevision != revision {
+			return ErrComputeIntentChanged
+		}
+		project.IntentRevision++
+		now := time.Now().UTC()
+		previous := target.DeploymentID
+		if previous == 0 && regionID == 0 && project.ActiveDeploymentID != nil {
+			previous = *project.ActiveDeploymentID
+		}
+		if err := tx.Model(&model.ComputeDeployment{}).Where("project_id = ? AND id IN ?", projectID, []uint{previous, deploymentID}).
+			UpdateColumn(computeTargetedAtColumn, now).Error; err != nil {
+			return err
+		}
+		target = model.ComputeTarget{ProjectID: projectID, RegionID: regionID, DeploymentID: deploymentID, Revision: project.IntentRevision}
+		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&target).Error; err != nil {
+			return err
+		}
+		project.PendingDeploymentID = nil
+		if err := tx.Select("intent_revision", "pending_deployment_id", "updated_at").Updates(&project).Error; err != nil {
+			return err
 		}
 		return tx.Where("project_id = ?", projectID).Order("region_id").Find(&project.Targets).Error
 	})
 	return project, err
+}
+
+const obsoleteComputePackages = `d.upload_id > 0 AND d.last_targeted_at < ?
+	AND (p.active_deployment_id IS NULL OR p.active_deployment_id <> d.id OR EXISTS (
+		SELECT 1 FROM of_compute_targets AS target WHERE target.project_id = p.id AND target.region_id = 0))
+	AND (p.pending_deployment_id IS NULL OR p.pending_deployment_id <> d.id)
+	AND (d.draining_until IS NULL OR d.draining_until <= ?)
+	AND NOT EXISTS (SELECT 1 FROM of_compute_targets AS target WHERE target.deployment_id = d.id)
+	AND NOT EXISTS (SELECT 1 FROM of_compute_replicas AS r WHERE r.deployment_id = d.id AND (
+		r.retire_at > ? OR (r.retire_at IS NULL AND r.ready_until > ?
+		AND (r.serving OR (r.region_id IS NULL AND p.active_deployment_id = d.id)))))`
+
+// ListObsoleteComputePackages finds targeted packages whose deployment and invocation leases have drained.
+func ListObsoleteComputePackages(ctx context.Context, now, cutoff time.Time, after uint, limit int) ([]model.ComputeDeployment, error) {
+	var items []model.ComputeDeployment
+	err := db.DB(db.WithPrimaryReads(ctx)).Table("of_compute_deployments AS d").Select("d.id, d.project_id").
+		Joins("JOIN of_compute_projects AS p ON p.id = d.project_id").
+		Where("d.id > ?", after).Where(obsoleteComputePackages, cutoff, now, now, cutoff).
+		Order("d.id").Limit(limit).Scan(&items).Error
+	return items, err
+}
+
+// DetachObsoleteComputePackageTx fences redeployment and retires the storage reference while retaining its history.
+func DetachObsoleteComputePackageTx(tx *gorm.DB, projectID, deploymentID uint, now, cutoff time.Time) (uint64, error) {
+	var project model.ComputeProject
+	if err := lockComputeProject(tx, projectID, &project); err != nil {
+		return 0, err
+	}
+	var uploadID uint64
+	err := tx.Table("of_compute_deployments AS d").Select("d.upload_id").
+		Joins("JOIN of_compute_projects AS p ON p.id = d.project_id").
+		Where("d.id = ? AND d.project_id = ?", deploymentID, projectID).
+		Where(obsoleteComputePackages, cutoff, now, now, cutoff).Scan(&uploadID).Error
+	if err != nil || uploadID == 0 {
+		return 0, err
+	}
+	if pointsToDeployment(project.ActiveDeploymentID, deploymentID) {
+		if err := tx.Model(&project).UpdateColumn("active_deployment_id", nil).Error; err != nil {
+			return 0, err
+		}
+	}
+	err = tx.Model(&model.ComputeDeployment{}).Where("id = ?", deploymentID).UpdateColumn("upload_id", 0).Error
+	return uploadID, err
 }
 
 // ReconcileComputeTargets assigns an executor the current targets for its region.
@@ -192,7 +247,7 @@ func ListRollingComputeRouting(ctx context.Context, ownerID uint64, now time.Tim
 			n.compute_direct_url AS direct_url, n.compute_advertised_direct_url AS advertised_direct_url,
 			n.capabilities_json AS capabilities, n.access_token AS node_token,
 			n.compute_capacity_at AS load_sample_at, n.compute_capacity_json AS capacity`).
-		Joins("JOIN of_compute_deployments AS d ON d.id = r.deployment_id").
+		Joins("JOIN of_compute_deployments AS d ON d.id = r.deployment_id AND d.upload_id > 0").
 		Joins(`JOIN of_nodes AS n ON n.id = r.executor_node_id AND n.owner_user_id = ?
 			AND n.quarantined_at IS NULL AND n.engine = 'pingora' AND n.node_type IN ('edge_node', ?)`, ownerID, model.OpenFlareComputeNodeType).
 		Where("r.ready_until > ? AND r.retire_at IS NULL", now)

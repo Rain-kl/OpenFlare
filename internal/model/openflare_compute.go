@@ -56,6 +56,7 @@ type ComputeDeployment struct {
 	SourceRef      string            `json:"source_ref"`
 	CreatedAt      time.Time         `json:"created_at"`
 	DrainingUntil  *time.Time        `json:"-"`
+	LastTargetedAt *time.Time        `json:"-"`
 }
 
 // TableName returns the database table.
@@ -90,6 +91,7 @@ type ComputeAssignment struct {
 // ComputeDeploymentView adds the last preparation state to the deployment history.
 type ComputeDeploymentView struct {
 	ComputeDeployment
-	Preparation ComputePreparation   `json:"preparation" gorm:"-"`
-	Replicas    []ComputePreparation `json:"replicas,omitempty" gorm:"-"`
+	Preparation    ComputePreparation   `json:"preparation" gorm:"-"`
+	Replicas       []ComputePreparation `json:"replicas,omitempty" gorm:"-"`
+	PackageRetired bool                 `json:"package_retired" gorm:"-"`
 }

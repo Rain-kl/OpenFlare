@@ -138,7 +138,7 @@ func TestComputeConnectionModesAndRelayPool(t *testing.T) {
 	// Deploy an active project & ready replica to inspect priority order for localEdge.
 	project := model.ComputeProject{Name: "App", ReleaseSequence: 1}
 	require.NoError(t, db.Create(&project).Error)
-	dep := model.ComputeDeployment{ProjectID: project.ID, ExecutorNodeID: executor.ID}
+	dep := model.ComputeDeployment{ProjectID: project.ID, ExecutorNodeID: executor.ID, UploadID: 1}
 	require.NoError(t, db.Create(&dep).Error)
 	require.NoError(t, db.Model(&project).Update("active_deployment_id", dep.ID).Error)
 	readyUntil := now.Add(30 * time.Second)
