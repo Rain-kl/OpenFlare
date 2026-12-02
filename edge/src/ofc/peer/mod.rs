@@ -1,6 +1,5 @@
 pub(crate) mod archive;
 pub(crate) mod fill;
-pub(crate) mod http_cache;
 mod route;
 
 use crate::mesh::{route::Path, Incoming, Mesh, Topology, DIRECTORY_LEASE};
@@ -94,8 +93,6 @@ impl Candidate {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Message {
-    HttpCache(http_cache::Request),
-    HttpInvalidate(http_cache::InvalidateRequest),
     Routed(route::Envelope),
     BatchRead(Request),
     Fill(fill::FillRequest<Request>),
@@ -160,8 +157,6 @@ pub(crate) struct RegionalCache {
     archive_uploads: Arc<Semaphore>,
     forwards: Semaphore,
     origin_joins: Semaphore,
-    http_source: Option<&'static dyn http_cache::Source>,
-    http_exports: Semaphore,
 }
 
 struct State {
@@ -285,18 +280,13 @@ impl Default for State {
 }
 
 impl RegionalCache {
-    pub(crate) fn new(
-        mesh: Arc<Mesh>,
-        http_source: Option<&'static dyn http_cache::Source>,
-    ) -> Self {
+    pub(crate) fn new(mesh: Arc<Mesh>) -> Self {
         Self {
             mesh,
             state: Mutex::default(),
             archive_uploads: Arc::new(Semaphore::new(1)),
             forwards: Semaphore::new(2),
             origin_joins: Semaphore::new(4),
-            http_source,
-            http_exports: Semaphore::new(4),
         }
     }
 
@@ -742,35 +732,6 @@ impl RegionalCache {
         message.insert(0, prefix);
         let backbone = self.mesh.session_backbone(&peer, &connection)?;
         match serde_json::from_slice(&message)? {
-            Message::HttpCache(request) => {
-                ensure!(!backbone, "OFC HTTP cache is scoped to its network group");
-                let permit = self.http_exports.try_acquire().ok();
-                let source = permit.as_ref().and(self.http_source);
-                http_cache::serve(request, source, send).await
-            }
-            Message::HttpInvalidate(request) => {
-                ensure!(
-                    !backbone,
-                    "OFC HTTP invalidation is scoped to its network group"
-                );
-                let invalidation = request.http_invalidate;
-                ensure!(
-                    invalidation.remaining_hops < http_cache::INVALIDATION_HOPS
-                        && invalidation.version != [0; 16],
-                    "invalid HTTP cache invalidation"
-                );
-                let relay = self
-                    .http_source
-                    .and_then(|source| source.invalidate_http(&invalidation))
-                    .context("HTTP cache invalidation is not authorized")?;
-                if relay {
-                    self.notify_http_write(invalidation, Some(&peer)).await;
-                }
-                let mut send = send;
-                send.write_all(&[1]).await?;
-                send.finish()?;
-                Ok(())
-            }
             Message::Routed(envelope) => {
                 self.serve_route(&peer, &connection, source, send, &message, envelope)
                     .await

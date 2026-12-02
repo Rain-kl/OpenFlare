@@ -13,14 +13,6 @@ type OFCPolicy struct {
 	AdaptiveTopology bool           `json:"adaptive_topology,omitempty"`
 	FillGroups       []OFCFillGroup `json:"fill_groups,omitempty"`
 	BackboneLinks    []OFCLink      `json:"backbone_links,omitempty"`
-	HTTPGroups       []OFCHTTPGroup `json:"http_groups,omitempty"`
-}
-
-// OFCHTTPGroup grants a network group permission to share public site responses.
-type OFCHTTPGroup struct {
-	NetworkGroup string   `json:"network_group"`
-	RouteIDs     []uint64 `json:"route_ids"`
-	Generation   uint64   `json:"generation"`
 }
 
 // OFCFillGroup lists eligible owner candidates in one Edge network group.
@@ -75,14 +67,6 @@ func (policy OFCPolicy) Validate() error {
 		if len(group.Owners) > maxFillOwners {
 			return errors.New("too many OFC fill owners")
 		}
-	}
-	httpGroups := make(map[string]bool, len(policy.HTTPGroups))
-	for _, group := range policy.HTTPGroups {
-		if group.NetworkGroup == "" || httpGroups[group.NetworkGroup] ||
-			group.Generation == 0 || len(group.RouteIDs) > 128 || slices.Contains(group.RouteIDs, 0) {
-			return errors.New("invalid or duplicate OFC HTTP network group")
-		}
-		httpGroups[group.NetworkGroup] = true
 	}
 	return nil
 }

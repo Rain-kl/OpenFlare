@@ -458,33 +458,6 @@ func TestOFCBackboneRequiresMutualAuthorizationAndReports(t *testing.T) {
 	require.Empty(t, resources, "configured relays must not be admitted as OFC backbone peers")
 }
 
-func TestOFCHTTPDirectoryIsScopedToPublicEdgeGroup(t *testing.T) {
-	policy := model.OFCPolicy{HTTPGroups: []model.OFCHTTPGroup{
-		{NetworkGroup: "east", RouteIDs: []uint64{42, 3, 42}, Generation: 2},
-	}}
-	require.NoError(t, policy.Validate())
-	ctx := context.WithValue(t.Context(), ofcPolicyKey{}, policy)
-	node := model.OpenFlareNode{
-		NodeType: nodeTypeEdge, Engine: enginePingora, NetworkGroup: "east",
-		IP: "8.8.8.8", IPManualOverride: true, OFCPeerPort: 9443,
-	}
-	resources, err := describeOFCHTTP(ctx, &node)
-	require.NoError(t, err)
-	require.JSONEq(t, `{"group":"east","routes":[3,42],"generation":2}`, resources[ofcHTTPKey].InlineJSON)
-	other := node
-	other.NetworkGroup = "west"
-	resources, err = describeOFCHTTP(ctx, &other)
-	require.NoError(t, err)
-	require.Empty(t, resources)
-	other = node
-	other.NodeType = "relay"
-	resources, err = describeOFCHTTP(ctx, &other)
-	require.NoError(t, err)
-	require.Empty(t, resources)
-	policy.HTTPGroups[0].Generation = 0
-	require.Error(t, policy.Validate())
-}
-
 func TestOFCProbeMatchingUsesBoundedSymmetricWindows(t *testing.T) {
 	window := make([]model.OpenFlareNode, 1000)
 	for i := range window {

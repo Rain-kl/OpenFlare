@@ -1,5 +1,4 @@
 mod ofc;
-mod sharing;
 
 use crate::protocol::config::{CachePolicy, RouteCache};
 use crate::runtime::performance::Cache;
@@ -39,10 +38,10 @@ pub(super) struct EdgeCache {
 }
 
 impl EdgeCache {
-    pub(super) fn new(blocks: Arc<crate::ofc::Cache>, peers: crate::ofc::peer::CachePeers) -> Self {
+    pub(super) fn new(blocks: Arc<crate::ofc::Cache>) -> Self {
         let settings = blocks.settings();
         Self {
-            storage: Box::leak(Box::new(HttpStorage::new(blocks, peers))),
+            storage: Box::leak(Box::new(HttpStorage::new(blocks))),
             max_object_bytes: HttpStorage::max_object_bytes(
                 settings.ofc_memory_capacity_mib,
                 settings.ofc_disk_capacity_mib - settings.ofc_archive_capacity_mib,
@@ -52,10 +51,6 @@ impl EdgeCache {
 
     pub(super) fn index_cleanup(&self) -> IndexCleanup {
         IndexCleanup(self.storage)
-    }
-
-    pub(super) fn ofc_storage(&self) -> &'static HttpStorage {
-        self.storage
     }
 
     pub(super) fn bind_resource(
@@ -69,35 +64,9 @@ impl EdgeCache {
             .bind_resource(key, route, resource_id(route, host, request));
     }
 
-    pub(super) async fn notify_write(&self, route: u64, host: &str, request: &RequestHeader) {
+    pub(super) fn notify_write(&self, route: u64, host: &str, request: &RequestHeader) {
         self.storage
-            .notify_write(route, resource_id(route, host, request))
-            .await;
-    }
-
-    pub(super) fn sharing_key(
-        &self,
-        key: &mut CacheKey,
-        request: &RequestHeader,
-        snapshot: &crate::config::AppliedConfig,
-        host: &str,
-        max_object: usize,
-    ) {
-        let Some(route) = snapshot.route_for_host(host) else {
-            return;
-        };
-        if route.cache.is_none()
-            || route.is_pages()
-            || route.tunnel_id.is_some()
-            || route.basic_auth_enabled
-            || route.site_auth_ttl_hours != 0
-        {
-            return;
-        }
-        if sharing::group_request(request) {
-            self.storage
-                .scope_key(key, route.id, snapshot, max_object, request);
-        }
+            .notify_write(route, resource_id(route, host, request));
     }
 
     pub(super) fn enable(
@@ -136,18 +105,64 @@ impl EdgeCache {
     }
 }
 
+fn group_request(request: &RequestHeader) -> bool {
+    request.method == http::Method::GET
+        && [
+            header::COOKIE,
+            header::AUTHORIZATION,
+            header::PROXY_AUTHORIZATION,
+        ]
+        .iter()
+        .all(|name| !request.headers.contains_key(name))
+}
+
 pub(super) fn allows_compute_request(request: &RequestHeader) -> bool {
-    sharing::allowed_request(request)
+    group_request(request)
+        && !request.headers.contains_key(header::PRAGMA)
+        && (!request.headers.contains_key(header::CACHE_CONTROL) || only_if_cached(request))
+}
+
+fn vary_values(request: &RequestHeader, name: &str) -> Vec<u8> {
+    request
+        .headers
+        .get_all(name)
+        .iter()
+        .flat_map(|value| value.as_bytes().iter().copied().chain([0]))
+        .collect()
+}
+
+fn allows_public_response(response: &ResponseHeader) -> bool {
+    ttl(response).is_some()
+}
+
+fn ttl(response: &ResponseHeader) -> Option<Duration> {
+    if response.status != http::StatusCode::OK
+        || [
+            header::SET_COOKIE,
+            header::CONTENT_RANGE,
+            header::TRANSFER_ENCODING,
+            header::TRAILER,
+        ]
+        .iter()
+        .any(|name| response.headers.contains_key(name))
+    {
+        return None;
+    }
+    let controls = CacheControl::from_resp_headers(response)?;
+    if !controls.public()
+        || ["private", "no-store", "no-cache"]
+            .iter()
+            .any(|name| controls.has_key(name))
+    {
+        return None;
+    }
+    let lifetime = controls.s_maxage().ok()?.or(controls.max_age().ok()?)?;
+    let ttl = Duration::from_secs(lifetime.into());
+    (!ttl.is_zero()).then_some(ttl)
 }
 
 pub(super) fn only_if_cached(request: &RequestHeader) -> bool {
     CacheControl::from_req_headers(request).is_some_and(|control| control.only_if_cached())
-}
-
-fn has_refresh_directive(request: &RequestHeader) -> bool {
-    CacheControl::from_req_headers(request).is_some_and(|control| {
-        control.no_cache() || control.no_store() || control.has_key("max-age")
-    })
 }
 
 pub(super) struct IndexCleanup(&'static HttpStorage);
@@ -210,11 +225,7 @@ pub(super) fn key(
     )
 }
 
-fn resource_id(
-    route: u64,
-    host: &str,
-    request: &RequestHeader,
-) -> crate::ofc::peer::http_cache::ResourceId {
+fn resource_id(route: u64, host: &str, request: &RequestHeader) -> ofc::ResourceId {
     let mut digest = Sha256::new();
     digest.update(route.to_be_bytes());
     digest.update(host.as_bytes());
@@ -271,7 +282,7 @@ pub(super) fn response(
     validation: Option<&ResponseHeader>,
     response_delay: Duration,
 ) -> RespCacheable {
-    if (compute && !sharing::allows_public_response(response))
+    if (compute && !allows_public_response(response))
         || response.status == http::StatusCode::PARTIAL_CONTENT
         || response.headers.contains_key(header::CONTENT_RANGE)
         || response.headers.contains_key("set-cookie")
@@ -416,7 +427,7 @@ fn static_ttl(status: http::StatusCode) -> Option<Duration> {
 }
 
 pub(super) fn variance(meta: &CacheMeta, request: &RequestHeader) -> Option<HashBinary> {
-    variance_with(meta, |name| sharing::vary_values(request, name))
+    variance_with(meta, |name| vary_values(request, name))
 }
 
 fn variance_with(meta: &CacheMeta, values: impl Fn(&str) -> Vec<u8>) -> Option<HashBinary> {
@@ -481,7 +492,7 @@ mod tests {
         std::fs::write(&path, b"legacy").unwrap();
         let settings = crate::ofc::Settings::default();
         let blocks = Arc::new(crate::ofc::Cache::new(settings, Default::default()));
-        let cache = EdgeCache::new(blocks, Default::default());
+        let cache = EdgeCache::new(blocks);
         assert!(cache.max_object_bytes > DEFAULT_MAX_OBJECT_MIB * MIB);
         assert_eq!(std::fs::read(path).unwrap(), b"legacy");
     }

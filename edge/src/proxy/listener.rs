@@ -73,7 +73,7 @@ impl TlsAccept for DynamicCertificateCallback {
 
 pub fn run_server(
     state: DataPlaneState,
-    mut control: Runtime,
+    control: Runtime,
     upgrade: bool,
 ) -> anyhow::Result<bool> {
     let DataPlaneState {
@@ -116,8 +116,7 @@ pub fn run_server(
         upstream_keepalive_pool_size = conf.upstream_keepalive_pool_size,
         "starting Pingora workers"
     );
-    let cache = super::cache::EdgeCache::new(control.block_cache(), control.cache_peers());
-    control.attach_http_cache(cache.ofc_storage());
+    let cache = super::cache::EdgeCache::new(control.block_cache());
     let index_cleanup = cache.index_cleanup();
     let mut server = Server::new_with_opt_and_conf(
         Some(Opt {

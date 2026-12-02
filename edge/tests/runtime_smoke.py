@@ -130,8 +130,6 @@ class Controller(http.server.BaseHTTPRequestHandler):
             add("ofc-topology.v1", self.server.ofc_topology)
         if getattr(self.server, "ofc_backbone", None) is not None:
             add("ofc-backbone.v1", self.server.ofc_backbone)
-        if getattr(self.server, "ofc_http", None) is not None:
-            add("ofc-http.v1", self.server.ofc_http)
         if hasattr(self.server, "ofc_graph"):
             add("ofc-graph.v1", self.server.ofc_graph, getattr(self.server, "ofc_graph_revision", None))
         if hasattr(self.server, "ofc_fill_owners"):
@@ -719,7 +717,7 @@ def start_controller(version):
 
 def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, large_archive=False,
              two_hop=False, three_hop=False, origin_join=False, owner_fill=False, probe=False, handover=False,
-             backbone=False, http_sharing=False, compute_mesh=False):
+             backbone=False, http_cache=False, compute_mesh=False):
     version = binary_version(binary)
     routed = two_hop or three_hop or backbone
     block_count = 129 if benchmark or large_archive else 16 if routed or owner_fill or handover else 9 if origin_join else 6
@@ -749,11 +747,11 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                         "-keyout", str(key)], check=True, capture_output=True)
         cert, key_pem = certificate.read_text(), key.read_text()
         cert_hash = hashlib.sha256((cert.strip() + "\n").encode()).hexdigest()
-        if http_sharing:
+        if http_cache:
             class PublicOrigin(Controller):
                 def do_POST(self):
                     assert self.path == "/resource"
-                    self.server.resource = b"after-partition" if getattr(self.server, "resource", b"old") == b"new" else b"new"
+                    self.server.resource = b"new"
                     self.answer(b"updated")
 
                 def do_GET(self):
@@ -825,7 +823,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
             threading.Thread(target=origin.serve_forever, daemon=True).start()
             cleanup.callback(origin.server_close)
             cleanup.callback(origin.shutdown)
-        origin_port = origin.server_port if http_sharing else 1
+        origin_port = origin.server_port if http_cache else 1
         active = release(1, f"http://127.0.0.1:{origin_port}", "https://127.0.0.1:1", cert, key_pem)
         snapshot = json.loads(active["payload_json"])
         pages_route = next(item for item in snapshot["snapshot"]["routes"]
@@ -875,8 +873,6 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
             node.performance = json.loads(Path(__file__).with_name("performance_policy.json").read_text())
             node.performance.update(threads=1, ofc_memory_capacity_mib=16 if benchmark else 1,
                                     ofc_peer_port=unused_port(socket.SOCK_DGRAM))
-            if http_sharing:
-                node.ofc_http = {"group": "fixture-us", "routes": [6], "generation": 1}
             if prewarm:
                 capacity = 12 if large_archive else 2
                 node.performance.update(ofc_memory_capacity_mib=0, ofc_disk_capacity_mib=capacity,
@@ -1034,10 +1030,10 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 assert call(b_port) == (200, b"hello")
                 print("Edge mesh Compute uses the Unix executor, honors link revocation, and does not replay POST")
                 return
-            if http_sharing:
+            if http_cache:
                 a_peer, b_peer = advertise(a), advertise(b)
                 a.ofc_neighbors, b.ofc_neighbors = [b_peer], [a_peer]
-                first_session = wait_for(lambda: reported_link(a, b) & reported_link(b, a), seconds=20)
+                wait_for(lambda: reported_link(a, b) & reported_link(b, a), seconds=20)
 
                 def get(port, path, language="en", headers=(), on_first=None, status=200, method="GET"):
                     with socket.create_connection(("127.0.0.1", port), 4) as raw:
@@ -1053,23 +1049,16 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                         finally:
                             client.close()
 
-                assert get(a_port, "/shared")[0] == b"en:1"
-                local_value, local_age = get(a_port, "/shared")
+                assert get(a_port, "/cached")[0] == b"en:1"
+                local_value, local_age = get(a_port, "/cached")
                 assert local_value == b"en:1" and int(local_age) >= 5
-                value, age = get(b_port, "/shared")
-                assert value == b"en:1" and int(age) >= 5, (value, age, origin.calls)
-                wait_for(lambda: logs[1].read_text().count("OFC HTTP cache peer copy stored") == 1)
-                before_hits = logs[1].read_text().count("OFC HTTP cache peer hit")
+                value, age = get(b_port, "/cached")
+                assert value == b"en:2" and int(age) >= 5
+                assert get(b_port, "/cached")[0] == b"en:2"
                 assert get(a_port, "/variant", "en")[0] == b"en:1"
                 assert get(a_port, "/variant", "fr")[0] == b"fr:2"
-                assert get(b_port, "/variant", "fr")[0] == b"fr:2"
-                assert logs[1].read_text().count("OFC HTTP cache peer hit") == before_hits + 1
-                wait_for(lambda: logs[1].read_text().count("OFC HTTP cache peer copy stored") == 2)
-                before_hits = logs[1].read_text().count("OFC HTTP cache peer hit")
-                assert get(b_port, "/variant", "fr")[0] == b"fr:2"
-                assert logs[1].read_text().count("OFC HTTP cache peer hit") == before_hits
-                assert get(b_port, "/variant", "en")[0] == b"en:1"
-                assert origin.calls["/variant"] == 2
+                assert get(a_port, "/variant", "en")[0] == b"en:1"
+                assert get(a_port, "/variant", "fr")[0] == b"fr:2"
 
                 def release_origin(response):
                     first = response.read(1)
@@ -1079,11 +1068,11 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
 
                 payload, _ = get(a_port, "/stream-origin", on_first=release_origin)
                 assert payload == b"a" * OFPD_BLOCK + b"b" * OFPD_BLOCK
-                assert get(b_port, "/stream-origin")[0] == payload
+                assert get(a_port, "/stream-origin")[0] == payload
                 assert origin.calls["/stream-origin"] == 1
-                assert get(b_port, "/shared", "fr")[0] == b"fr:2"
+                assert get(b_port, "/cached", "fr")[0] == b"fr:3"
                 cookie = "=".join(("fixture", "viewer"))
-                assert get(b_port, "/shared", headers=(("Cookie", cookie),))[0] == b"en:3"
+                assert get(b_port, "/cached", headers=(("Cookie", cookie),))[0] == b"en:4"
 
                 assert get(a_port, "/private")[0] == b"en:1"
                 assert get(b_port, "/private")[0] == b"en:2"
@@ -1121,10 +1110,12 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 assert "/cold" not in origin.calls
                 assert get(a_port, "/resource")[0] == b"old:en"
                 assert get(a_port, "/resource", "fr")[0] == b"old:fr"
-                assert get(b_port, "/resource", headers=only_cached)[0] == b"old:en"
+                assert get(a_port, "/resource", headers=only_cached)[0] == b"old:en"
+                get(b_port, "/resource", headers=only_cached, status=504)
                 assert get(b_port, "/resource", "fr")[0] == b"old:fr"
                 assert get(a_port, "/resource", method="POST")[0] == b"updated"
-                assert get(b_port, "/resource")[0] == b"new:en"
+                assert get(a_port, "/resource")[0] == b"new:en"
+                assert get(b_port, "/resource", "fr")[0] == b"old:fr"
                 assert get(a_port, "/resource", "fr")[0] == b"new:fr"
 
                 def expect_updated_vary(response):
@@ -1145,28 +1136,9 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 wait_for(lambda: any(heartbeat.get("current_version") == a.active["version"]
                                      for heartbeat in a.heartbeats), seconds=20)
                 assert get(a_port, "/route-revision")[0] == b"en:1"
-                assert get(b_port, "/route-revision")[0] == b"en:1"
-
-                assert get(a_port, "/invalidate")[0] == b"en:1"
-                b.ofc_http = {**b.ofc_http, "generation": 2}
-                wait_for(lambda: "OFC HTTP cache directory applied generation=2" in logs[1].read_text())
-                assert get(b_port, "/invalidate")[0] == b"en:2"
-                a.ofc_http = {**a.ofc_http, "generation": 2}
-                wait_for(lambda: "OFC HTTP cache directory applied generation=2" in logs[0].read_text())
-                assert get(a_port, "/invalidate")[0] == b"en:2"
-                a.ofc_http = {**a.ofc_http, "generation": 3}
-                b.ofc_http = {**b.ofc_http, "generation": 3}
-                for log in logs:
-                    wait_for(lambda: "OFC HTTP cache directory applied generation=3" in log.read_text())
-                before_copy = logs[1].read_text().count("OFC HTTP cache peer copy stored")
-                assert get(a_port, "/resource")[0] == b"new:en"
-                assert get(b_port, "/resource")[0] == b"new:en"
-                wait_for(lambda: logs[1].read_text().count("OFC HTTP cache peer copy stored") > before_copy)
-
-                a.ofc_neighbors, b.ofc_neighbors = [], []
-                before_a, before_b = len(a.heartbeats), len(b.heartbeats)
-                def disconnected(node, after):
-                    return len(node.heartbeats) >= after + 2 and all(
+                assert get(b_port, "/route-revision")[0] == b"en:2"
+                print("OFC HTTP cache keeps variants and invalidation local with QUIC connected")
+                return len(node.heartbeats) >= after + 2 and all(
                         not heartbeat.get("ofc_peer", {}).get("links")
                         for heartbeat in node.heartbeats[-2:])
                 wait_for(lambda: disconnected(a, before_a) and disconnected(b, before_b), seconds=20)
@@ -2317,8 +2289,8 @@ if __name__ == "__main__":
         regional(binary, three_hop=True)
     elif "--backbone" in sys.argv[2:]:
         regional(binary, backbone=True)
-    elif "--http-sharing" in sys.argv[2:]:
-        regional(binary, http_sharing=True)
+    elif "--http-cache" in sys.argv[2:]:
+        regional(binary, http_cache=True)
     elif "--compute-mesh" in sys.argv[2:]:
         regional(binary, compute_mesh=True)
     elif "--origin-join" in sys.argv[2:]:
