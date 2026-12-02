@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MotionConfig } from 'motion/react';
 import { NextIntlClientProvider } from 'next-intl';
@@ -106,7 +106,9 @@ it('selects only the requested scopes in each enabled permission group', async (
 
 it('only displays groups with requested permissions', async () => {
   renderConsent(['nodes:read']);
-  expect(await screen.findByRole('switch', { name: '读取权限' })).toBeVisible();
+  await waitFor(() => {
+    expect(screen.getByRole('switch', { name: '读取权限' })).toBeVisible();
+  });
   expect(
     screen.queryByRole('switch', { name: '写入权限' }),
   ).not.toBeInTheDocument();

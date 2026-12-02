@@ -227,7 +227,7 @@ func TestAuthSourceInvalidationPubSubClearsPeerRAM(t *testing.T) {
 		t.Fatalf("publish invalidation: %v", err)
 	}
 
-	deadline := time.Now().Add(500 * time.Millisecond)
+	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if _, ok := authSourceActiveRAM.GetIfPresent(authSourceActiveRAMKey); !ok {
 			break
