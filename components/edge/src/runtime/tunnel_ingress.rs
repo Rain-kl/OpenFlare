@@ -1,16 +1,9 @@
 use anyhow::{ensure, Result};
 use openflare_rathole_client::probe_noise;
-use openflare_relay::{gateway::RelayGatewayState, prober, rathole_mgr::RatholeRelayManager};
-use openflare_tunnel_common::protocol::{
-    RelayRuntimeConfigResponse, RelayServiceSpec, RelayVerifiedAttachment,
-};
+use openflare_relay::{attachments::Attachments, prober, rathole_mgr::RatholeRelayManager};
+use openflare_tunnel_common::protocol::{RelayServiceSpec, RelayVerifiedAttachment};
 use serde::{Deserialize, Serialize};
-use std::{
-    net::SocketAddr,
-    path::PathBuf,
-    sync::{atomic::Ordering, Arc},
-    time::Duration,
-};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{sync::Mutex, time::Instant};
 
 pub(crate) const KEY: &str = "tunnel-ingress.v1";
@@ -44,17 +37,17 @@ struct Applied {
 }
 
 pub(crate) struct TunnelIngress {
-    gateway: Arc<RelayGatewayState>,
+    attachments: Arc<Attachments>,
     manager: RatholeRelayManager,
     applied: Mutex<Option<Applied>>,
 }
 
 impl TunnelIngress {
     pub(crate) fn new(state_dir: PathBuf) -> Self {
-        let gateway = Arc::new(RelayGatewayState::new(String::new(), String::new()));
-        let manager = RatholeRelayManager::new(state_dir, gateway.clone());
+        let attachments = Arc::new(Attachments::default());
+        let manager = RatholeRelayManager::new(state_dir, attachments.clone());
         Self {
-            gateway,
+            attachments,
             manager,
             applied: Mutex::default(),
         }
@@ -80,22 +73,18 @@ impl TunnelIngress {
             "invalid Tunnel ingress configuration"
         );
         let mut applied = self.applied.lock().await;
-        let config = RelayRuntimeConfigResponse {
-            transport_port: config.port,
-            supported_transports: vec!["noise".into()],
-            noise_public_key: config.noise_public_key,
-            noise_private_key: config.noise_private_key,
-            services: config.services,
-            ..Default::default()
-        };
-        if let Err(error) = self.manager.apply_config(&config).await {
+        if let Err(error) = self
+            .manager
+            .apply_config(config.port, &config.noise_private_key, &config.services)
+            .await
+        {
             self.manager.shutdown().await;
             *applied = None;
             return Err(error);
         }
         let listening = probe_noise(
             "127.0.0.1",
-            config.transport_port,
+            config.port,
             &config.noise_public_key,
             None,
             LISTEN_CHECK,
@@ -103,7 +92,7 @@ impl TunnelIngress {
         .await
         .is_some();
         *applied = Some(Applied {
-            port: config.transport_port,
+            port: config.port,
             public_key: config.noise_public_key,
             digest: digest.into(),
             renewed: Instant::now(),
@@ -116,7 +105,6 @@ impl TunnelIngress {
         let mut applied = self.applied.lock().await;
         if applied.take().is_some() {
             self.manager.shutdown().await;
-            self.gateway.replace_connectors(Default::default()).await;
         }
     }
 
@@ -131,7 +119,7 @@ impl TunnelIngress {
                 ..Report::default()
             };
         };
-        let mut verified_attachments = self.gateway.verified_attachments().await;
+        let mut verified_attachments = self.attachments.verified_attachments().await;
         verified_attachments.sort_unstable_by(|a, b| a.service_name.cmp(&b.service_name));
         Report {
             compute_supported: true,
@@ -149,16 +137,7 @@ impl TunnelIngress {
         applied
             .as_ref()
             .filter(|active| active.listening && active.renewed.elapsed() < CONFIG_LEASE)?;
-        for entry in self.gateway.select_compute_connectors(node_id).await {
-            if entry.healthy.load(Ordering::Acquire) {
-                if let (Some(address), Some(verifier)) =
-                    (*entry.active_addr.read().await, &entry.compute)
-                {
-                    return Some((address, verifier.clone()));
-                }
-            }
-        }
-        None
+        self.attachments.compute_endpoint(node_id).await
     }
 
     pub(crate) async fn addresses(&self, tunnel_id: u64) -> Vec<SocketAddr> {
@@ -167,7 +146,7 @@ impl TunnelIngress {
             .as_ref()
             .is_some_and(|active| active.listening && active.renewed.elapsed() < CONFIG_LEASE)
         {
-            return self.gateway.tunnel_addresses(tunnel_id).await;
+            return self.attachments.tunnel_addresses(tunnel_id).await;
         }
         Vec::new()
     }
@@ -179,7 +158,6 @@ impl TunnelIngress {
         };
         if active.renewed.elapsed() >= CONFIG_LEASE {
             self.manager.shutdown().await;
-            self.gateway.replace_connectors(Default::default()).await;
             *applied = None;
             return false;
         }
@@ -205,7 +183,7 @@ impl TunnelIngress {
             },
             async {
                 loop {
-                    prober::probe_connectors(&self.gateway).await;
+                    prober::probe_connectors(&self.attachments).await;
                     tokio::time::sleep(CHECK_INTERVAL).await;
                 }
             },

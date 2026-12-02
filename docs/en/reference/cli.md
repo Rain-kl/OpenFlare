@@ -1,6 +1,6 @@
 # Commands & Scripts
 
-Command-line flags, subcommands, build targets, and quality gate commands for `openflare-server`, `openflare` CLI, `openflare-edge`, `openflare-dns`, `openflare-relay`, `openflared`, the frontend, Swagger, and the documentation site.
+Command-line flags, subcommands, build targets, and quality gate commands for `openflare-server`, `openflare` CLI, `openflare-edge`, `openflare-dns`, `openflared`, the frontend, Swagger, and the documentation site.
 
 > All commands run at the **repository root** unless noted otherwise.
 
@@ -165,40 +165,9 @@ make test-dns
 
 ---
 
-## Traffic Relay (`openflare-relay`)
-
-`openflare-relay` is the Rust public tunnel relay server implemented under `components/tunnel/relay`.
-
-### 1. Execution and Flags
-
-```bash
-openflare-relay \
-  --server-url "https://panel.example.com" \
-  --bootstrap-token "<RELAY_TOKEN>" \
-  --state-dir "/var/lib/openflare-relay" \
-  --public-addr "203.0.113.10" \
-  --transport-port 7443 \
-  --ws-port 7444 \
-  --gateway-port 8443
-```
-
-See [Configuration Reference](./configuration.md#relay-flags--env-vars) for all CLI flags and `OPENFLARE_RELAY_*` environment variables.
-
-### 2. Build and Test Targets
-
-```bash
-# Output: bin/openflare-relay
-make build-relay
-
-# Run tunnel workspace tests (shared with openflared)
-make test-tunnel
-```
-
----
-
 ## Tunnel Client (`openflared`)
 
-`openflared` is the Rust private-network connector daemon implemented under `components/tunnel/flared`.
+`openflared` runs on a private host and connects to an Edge in the tunnel’s region.
 
 ### 1. Execution and Flags
 

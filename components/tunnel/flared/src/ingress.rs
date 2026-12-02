@@ -7,7 +7,6 @@ use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder as ServerBuilder;
 use openflare_tunnel_common::cidr::{connect_validated_tcp, CidrPolicy, ConnectTargetError};
-use openflare_tunnel_common::compute::BodyError;
 use openflare_tunnel_common::protocol::{
     HealthCheckResponse, TunnelConnectorConfigResponse, TunnelHTTPRouteRule,
     HEADER_OPENFLARE_ROUTE_ID, HEADER_OPENFLARE_TUNNEL_ID, PATH_CONNECTOR_HEALTH,
@@ -24,7 +23,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{broadcast, RwLock};
 use tokio_rustls::TlsConnector;
 
-pub type RespBody = BoxBody<Bytes, BodyError>;
+pub type RespBody = BoxBody<Bytes, Box<dyn std::error::Error + Send + Sync>>;
 
 #[derive(Debug, Default, Deserialize)]
 struct RouteOptions {

@@ -1,6 +1,6 @@
 # 命令与脚本
 
-`openflare-server`、`openflare` CLI、`openflare-edge`、`openflare-dns`、`openflare-relay`、`openflared`、控制台前端、Swagger 与文档站的命令行参数、构建与质量检查指令。
+`openflare-server`、`openflare` CLI、`openflare-edge`、`openflare-dns`、`openflared`、控制台前端、Swagger 与文档站的命令行参数、构建与质量检查指令。
 
 > 除非另有说明，所有构建与校验命令均在**代码仓库根目录**执行。
 
@@ -165,40 +165,9 @@ make test-dns
 
 ---
 
-## 流量中继端 (`openflare-relay`)
-
-`openflare-relay` 基于 Rust 实现于 `components/tunnel/relay`，负责公网隧道中继与 L4/L7 流量转发。
-
-### 1. 运行与参数
-
-```bash
-openflare-relay \
-  --server-url "https://panel.example.com" \
-  --bootstrap-token "<RELAY_TOKEN>" \
-  --state-dir "/var/lib/openflare-relay" \
-  --public-addr "203.0.113.10" \
-  --transport-port 7443 \
-  --ws-port 7444 \
-  --gateway-port 8443
-```
-
-完整启动参数与 `OPENFLARE_RELAY_*` 环境变量参见 [配置项清单](./configuration.md#relay-参数与环境变量)。
-
-### 2. 编译与测试指令
-
-```bash
-# 产物：bin/openflare-relay
-make build-relay
-
-# 运行隧道工作区单元测试（与 openflared 共用）
-make test-tunnel
-```
-
----
-
 ## 穿透客户端 (`openflared`)
 
-`openflared` 基于 Rust 实现于 `components/tunnel/flared`，部署在受保护的内网主机主动连接公共中继。
+`openflared` 基于 Rust 实现于 `components/tunnel/flared`，运行在内网主机，通过隧道所属区域的 Edge 接入。
 
 ### 1. 运行与参数
 
