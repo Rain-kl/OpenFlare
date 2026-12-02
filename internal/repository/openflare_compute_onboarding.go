@@ -267,3 +267,14 @@ func ListComputePathObservations(ctx context.Context) ([]model.ComputePathObserv
 	err := conn.Order("observed_at DESC, id DESC").Find(&rows).Error
 	return rows, err
 }
+
+// ListRecentComputePathObservations reads only the reporting Edge's current routing inputs.
+func ListRecentComputePathObservations(ctx context.Context, edgeID uint, since time.Time) ([]model.ComputePathObservation, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, errors.New(errDatabaseNotInitialized)
+	}
+	var rows []model.ComputePathObservation
+	err := conn.Where("edge_node_id = ? AND observed_at >= ?", edgeID, since).Find(&rows).Error
+	return rows, err
+}

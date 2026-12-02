@@ -53,15 +53,6 @@ func GetComputeProject(ctx context.Context, projectID uint) (model.ComputeProjec
 	return project, err
 }
 
-// ListActiveComputeReleases loads the published pointer even if every executor is offline.
-func ListActiveComputeReleases(ctx context.Context) ([]model.ComputeRelease, error) {
-	releases := make([]model.ComputeRelease, 0)
-	err := db.DB(db.WithPrimaryReads(ctx)).Model(&model.ComputeProject{}).
-		Select("id AS project_id, active_deployment_id AS deployment_id, release_sequence").
-		Where("active_deployment_id IS NOT NULL").Scan(&releases).Error
-	return releases, err
-}
-
 // ListComputeDeployments returns the immutable deployment history with preparation status.
 func ListComputeDeployments(ctx context.Context, projectID, before uint, limit int) ([]model.ComputeDeploymentView, error) {
 	conn := db.DB(ctx).Session(&gorm.Session{})
@@ -211,14 +202,17 @@ func ActivateComputeDeployment(ctx context.Context, projectID, deploymentID uint
 			Where("r.reserved_until IS NULL OR r.reserved_until > ?", now).Find(&leases).Error; err != nil {
 			return err
 		}
-		ready := 0
+		ready := make([]uint, 0, len(leases))
 		for _, lease := range leases {
 			if lease.ReadyUntil.After(now) {
-				ready++
+				ready = append(ready, lease.ExecutorNodeID)
 			}
 		}
-		if ready < deployment.Placement.RequiredReady() {
+		if len(ready) < deployment.Placement.RequiredReady() {
 			return ErrComputeNotReady
+		}
+		if err := ensureComputeIngress(tx, project.ID, ready, now); err != nil {
+			return err
 		}
 		project.ActiveDeploymentID = &deploymentID
 		project.PendingDeploymentID = nil
@@ -301,26 +295,38 @@ type ReadyComputeReplica struct {
 	Capacity            string
 }
 
-// ListReadyComputeReplicas returns active deployments referenced by enabled compute sites.
-func ListReadyComputeReplicas(ctx context.Context, now time.Time) ([]ReadyComputeReplica, error) {
-	conn := db.DB(ctx)
+// ListComputeRoutingSnapshot reads published releases and their eligible replicas in one statement.
+func ListComputeRoutingSnapshot(ctx context.Context, now time.Time) ([]model.ComputeRelease, []ReadyComputeReplica, error) {
+	conn := db.DB(db.WithPrimaryReads(ctx))
 	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
+		return nil, nil, errors.New(errDatabaseNotInitialized)
 	}
-	var releases []ReadyComputeReplica
-	err := eligibleComputeReplicas(conn.Table("of_compute_projects AS p").
-		Select(`p.id AS project_id, d.id AS deployment_id, p.release_sequence, r.ready_until, n.id AS node_id, n.node_type,
+	var rows []ReadyComputeReplica
+	err := conn.Table("of_compute_projects AS p").
+		Select(`p.id AS project_id, p.active_deployment_id AS deployment_id, p.release_sequence, r.ready_until, n.id AS node_id, n.node_type,
 			n.compute_connection_mode AS connection_mode, n.host_fingerprint AS host_fingerprint, n.compute_invoke_socket AS invoke_socket,
 			n.compute_direct_url AS direct_url, n.compute_advertised_direct_url AS advertised_direct_url,
 			n.capabilities_json AS capabilities, n.access_token AS node_token, n.compute_capacity_at AS load_sample_at, n.compute_capacity_json AS capacity`).
-		Joins("JOIN of_compute_deployments AS d ON d.id = p.active_deployment_id AND d.project_id = p.id").
-		Joins("JOIN of_compute_replicas AS r ON r.deployment_id = d.id AND r.ready_until IS NOT NULL")).
-		Where("EXISTS (SELECT 1 FROM of_proxy_routes AS site WHERE site.compute_project_id = p.id AND site.upstream_type = ? AND site.enabled = ?)", "compute", true).
-		Order("p.id, CASE WHEN d.executor_node_id = r.executor_node_id THEN 0 ELSE 1 END, r.executor_node_id").Scan(&releases).Error
+		Joins("LEFT JOIN of_compute_deployments AS d ON d.id = p.active_deployment_id AND d.project_id = p.id").
+		Joins(`LEFT JOIN of_compute_replicas AS r ON r.deployment_id = d.id AND r.ready_until > ?
+			AND EXISTS (SELECT 1 FROM of_proxy_routes AS site WHERE site.compute_project_id = p.id AND site.upstream_type = ? AND site.enabled = ?)`, now, "compute", true).
+		Joins(`LEFT JOIN of_nodes AS n ON n.id = r.executor_node_id AND n.node_type IN ('edge_node', ?)
+			AND n.engine = 'pingora' AND n.quarantined_at IS NULL`, model.OpenFlareComputeNodeType).
+		Where("p.active_deployment_id IS NOT NULL").
+		Order("p.id, CASE WHEN d.executor_node_id = r.executor_node_id THEN 0 ELSE 1 END, r.executor_node_id").Scan(&rows).Error
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return slices.DeleteFunc(releases, func(release ReadyComputeReplica) bool { return !release.ReadyUntil.After(now) }), nil
+
+	releases := make([]model.ComputeRelease, 0)
+	for _, row := range rows {
+		if len(releases) == 0 || releases[len(releases)-1].ProjectID != row.ProjectID {
+			releases = append(releases, model.ComputeRelease{
+				ProjectID: row.ProjectID, DeploymentID: row.DeploymentID, ReleaseSequence: row.ReleaseSequence,
+			})
+		}
+	}
+	return releases, slices.DeleteFunc(rows, func(row ReadyComputeReplica) bool { return row.NodeID == 0 }), nil
 }
 
 // ListComputeMeshEdges locates live Edge nodes on the requested executor hosts.

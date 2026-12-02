@@ -77,7 +77,7 @@ pub struct AssignmentOffer {
 #[derive(Clone)]
 pub struct Ingress {
     pub socket: Arc<str>,
-    targets: Arc<RwLock<BTreeMap<u64, (u64, Instant)>>>,
+    targets: Arc<RwLock<BTreeMap<(u64, u64), Instant>>>,
     busy_until: Arc<RwLock<Option<Instant>>>,
 }
 
@@ -104,13 +104,14 @@ impl Ingress {
             .is_some_and(|until| Instant::now() < until)
     }
 
-    pub fn deployment(&self, project_id: u64) -> Option<u64> {
+    pub fn ready(&self, project_id: u64, deployment_id: u64) -> bool {
         let targets = self
             .targets
             .read()
             .expect("compute ingress state lock poisoned");
-        let (deployment_id, deadline) = targets.get(&project_id)?;
-        (*deadline > Instant::now()).then_some(*deployment_id)
+        targets
+            .get(&(project_id, deployment_id))
+            .is_some_and(|deadline| *deadline > Instant::now())
     }
 }
 
@@ -391,10 +392,10 @@ impl Executor {
         }
         let targets = assignments
             .values()
-            .filter(|assignment| assignment.active)
+            // The Edge checks the published pointer before choosing any loaded local version.
             .filter_map(|assignment| {
                 let expiry = leases.get(&assignment.id)?.invoke_until?;
-                Some((assignment.project_id, (assignment.id, expiry)))
+                Some(((assignment.project_id, assignment.id), expiry))
             })
             .collect();
         *ingress

@@ -42,22 +42,34 @@ type computePathTarget struct {
 	SigningKey          ed25519.PrivateKey
 }
 
-// BuildComputeRoutes compiles signed active execution paths for an authenticated Edge node,
-// ordered by health and transport priority. The Edge mesh extends the reach of a local Unix attachment.
-func BuildComputeRoutes(ctx context.Context, edge *model.OpenFlareNode) ([]protocol.ComputeRemoteRoute, error) {
+// BuildComputeRouting compiles a heartbeat from one published release snapshot
+// and the reporting Edge's recent observations.
+func BuildComputeRouting(ctx context.Context, edge *model.OpenFlareNode) ([]model.ComputeRelease, []protocol.ComputeRemoteRoute, []protocol.ComputeConnectivityProbe, error) {
 	now := time.Now().UTC()
-	releases, err := repository.ListReadyComputeReplicas(ctx, now)
+	active, replicas, err := repository.ListComputeRoutingSnapshot(ctx, now)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
+	observations, err := loadComputeObservationMap(ctx, edge.ID, now)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	routes, err := buildComputeRoutes(ctx, edge, replicas, observations, now)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	probes, err := buildComputeEdgeProbes(ctx, edge, observations, now)
+	if err != nil {
+		logger.ErrorF(ctx, "describe compute probes for edge %s: %v", edge.NodeID, err)
+	}
+	return active, routes, probes, nil
+}
+
+func buildComputeRoutes(ctx context.Context, edge *model.OpenFlareNode, releases []repository.ReadyComputeReplica, obsMap map[computeObsKey]model.ComputePathObservation, now time.Time) ([]protocol.ComputeRemoteRoute, error) {
 	if len(releases) == 0 {
 		return []protocol.ComputeRemoteRoute{}, nil
 	}
 	relsByCompute, err := loadVerifiedComputeRelaysByNode(ctx, now, true)
-	if err != nil {
-		return nil, err
-	}
-	obsMap, err := loadComputeObservationMap(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -165,21 +177,12 @@ func computeMeshPeers(ctx context.Context, edge *model.OpenFlareNode, releases [
 	return hosts, nil
 }
 
-// BuildComputeEdgeProbes builds lightweight signed background probe targets for online Compute executors.
-func BuildComputeEdgeProbes(ctx context.Context, edge *model.OpenFlareNode) ([]protocol.ComputeConnectivityProbe, error) {
-	if edge == nil {
-		return []protocol.ComputeConnectivityProbe{}, nil
-	}
-	now := time.Now().UTC()
+func buildComputeEdgeProbes(ctx context.Context, edge *model.OpenFlareNode, obsMap map[computeObsKey]model.ComputePathObservation, now time.Time) ([]protocol.ComputeConnectivityProbe, error) {
 	nodes, err := repository.ListOpenFlareNodes(ctx)
 	if err != nil {
 		return nil, err
 	}
 	relsByCompute, err := loadVerifiedComputeRelaysByNode(ctx, now, false)
-	if err != nil {
-		return nil, err
-	}
-	obsMap, err := loadComputeObservationMap(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +220,7 @@ func BuildComputeConnectivityProbe(ctx context.Context, edge, executor *model.Op
 	if err != nil {
 		return nil, err
 	}
-	obsMap, err := loadComputeObservationMap(ctx)
+	obsMap, err := loadComputeObservationMap(ctx, edge.ID, now)
 	if err != nil {
 		return nil, err
 	}
@@ -367,8 +370,8 @@ func loadVerifiedComputeRelaysByNode(ctx context.Context, now time.Time, require
 	return grouped, nil
 }
 
-func loadComputeObservationMap(ctx context.Context) (map[computeObsKey]model.ComputePathObservation, error) {
-	rows, err := repository.ListComputePathObservations(ctx)
+func loadComputeObservationMap(ctx context.Context, edgeID uint, now time.Time) (map[computeObsKey]model.ComputePathObservation, error) {
+	rows, err := repository.ListRecentComputePathObservations(ctx, edgeID, now.Add(-model.ComputeObservationStaleWindow))
 	if err != nil {
 		return nil, err
 	}

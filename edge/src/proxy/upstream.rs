@@ -149,7 +149,7 @@ impl ProxyService {
             });
             if let Some(ingress) = &self.compute_ingress {
                 if !has_signed_local_unix
-                    && ingress.deployment(release.project_id) == Some(release.deployment_id)
+                    && ingress.ready(release.project_id, release.deployment_id)
                     && !(ingress.busy()
                         && ctx
                             .remote_compute
@@ -227,6 +227,7 @@ impl ProxyService {
                         &remote.route,
                         relay,
                         budget,
+                        remote.has_fallback(),
                     ) {
                         Ok(connector) => connector,
                         Err(error) => {

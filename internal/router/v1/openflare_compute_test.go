@@ -31,7 +31,7 @@ func TestComputeReleaseAPI(t *testing.T) {
 	router, conn, cleanup := setupAdminMiddlewareTest(t)
 	t.Cleanup(cleanup)
 	require.NoError(t, conn.AutoMigrate(&model.SystemConfig{}, &model.TaskExecution{}, &model.Upload{}, &model.UploadStat{},
-		&model.OpenFlareNode{}, &model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{},
+		&model.OpenFlareNode{}, &model.ProxyRoute{}, &model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{},
 		&model.ComputeRelayAttachment{}, &model.ComputePathObservation{}, &model.Tunnel{}, &model.TunnelRelayPool{}, &model.TunnelRelay{}))
 	storage := objectstore.DefaultConfig()
 	storage.Local.Root = t.TempDir()
@@ -122,6 +122,10 @@ func TestComputeReleaseAPI(t *testing.T) {
 	require.NoError(t, conn.Model(&model.ComputePreparation{}).Where("deployment_id = ?", second.ID).Update("ready_until", time.Now().Add(-time.Second)).Error)
 	admin.release(basePath, "activate", second.ID, 2, http.StatusConflict)
 	node.post(secondPath+"/readiness", `{"revision":2,"attempt":1,"sequence":2,"ready":true}`, http.StatusOK)
+	boundSite := model.ProxyRoute{SiteName: "compute.example", UpstreamType: "compute", ComputeProjectID: &project.ID, Enabled: true}
+	require.NoError(t, conn.Create(&boundSite).Error)
+	admin.release(basePath, "activate", second.ID, 2, http.StatusConflict)
+	require.NoError(t, conn.Model(&executor).Update("last_seen_at", time.Now().UTC()).Error)
 	admin.release(basePath, "activate", second.ID, 2, http.StatusOK).decode(&project)
 	require.Equal(t, second.ID, *project.ActiveDeploymentID)
 	require.EqualValues(t, 1, project.ReleaseSequence)
