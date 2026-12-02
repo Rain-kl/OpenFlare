@@ -20,6 +20,21 @@ const (
 	ofcEndpointColumns          = "node_id, ip, ofc_peer_port, ofc_peer_certificate"
 )
 
+// SingleOpenFlareOwner returns the only active administrator, when there is one.
+func SingleOpenFlareOwner(ctx context.Context) (uint64, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return 0, errors.New(errDatabaseNotInitialized)
+	}
+	var ids []uint64
+	err := conn.Model(&model.User{}).Where("is_active = ? AND is_admin = ? AND username <> ?", true, true, "system").
+		Limit(2).Pluck("id", &ids).Error
+	if err != nil || len(ids) != 1 {
+		return 0, err
+	}
+	return ids[0], nil
+}
+
 // CountComputeInstancesInRelayPool counts instances configured to use a relay pool.
 func CountComputeInstancesInRelayPool(ctx context.Context, poolID uint) (int64, error) {
 	conn := db.DB(ctx)

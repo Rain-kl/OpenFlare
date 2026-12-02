@@ -31,7 +31,7 @@ type PagesDeliveryRow struct {
 }
 
 // ListPagesDelivery reads the active ZIP and published OFPD from one database snapshot.
-func ListPagesDelivery(ctx context.Context, projects []uint) ([]PagesDeliveryRow, error) {
+func ListPagesDelivery(ctx context.Context, ownerID uint64, projects []uint) ([]PagesDeliveryRow, error) {
 	if len(projects) == 0 {
 		return nil, nil
 	}
@@ -49,7 +49,7 @@ func ListPagesDelivery(ctx context.Context, projects []uint) ([]PagesDeliveryRow
 		Joins("JOIN w_uploads AS z ON z.id = d.upload_id AND z.status IN ?", []model.UploadStatus{model.UploadStatusPending, model.UploadStatusUsed}).
 		Joins("LEFT JOIN of_pages_deployments AS o ON o.id = p.ofpd_deployment_id AND o.project_id = p.id").
 		Joins("LEFT JOIN w_uploads AS u ON u.id = o.ofpd_upload_id AND u.status IN ?", []model.UploadStatus{model.UploadStatusPending, model.UploadStatusUsed}).
-		Where("p.enabled = ? AND p.id IN ?", true, projects).Order("p.id").Scan(&rows).Error
+		Where("p.enabled = ? AND p.owner_user_id = ? AND p.id IN ?", true, ownerID, projects).Order("p.id").Scan(&rows).Error
 	return rows, err
 }
 
@@ -60,7 +60,7 @@ type PagesReadWindow struct {
 }
 
 // ListPagesReadWindows returns the unexpired read windows of published projects.
-func ListPagesReadWindows(ctx context.Context, projects []uint, now time.Time) ([]PagesReadWindow, error) {
+func ListPagesReadWindows(ctx context.Context, ownerID uint64, projects []uint, now time.Time) ([]PagesReadWindow, error) {
 	if len(projects) == 0 {
 		return nil, nil
 	}
@@ -72,10 +72,23 @@ func ListPagesReadWindows(ctx context.Context, projects []uint, now time.Time) (
 	err = conn.Table("of_pages_deployments AS d").
 		Select("d.project_id, d.id AS deployment_id, d.ofpd_retain_until AS retain_until").
 		Joins("JOIN of_pages_projects AS p ON p.id = d.project_id AND p.enabled = ?", true).
-		Where("d.project_id IN ? AND d.ofpd_upload_id <> 0", projects).
+		Where("p.owner_user_id = ? AND d.project_id IN ? AND d.ofpd_upload_id <> 0", ownerID, projects).
 		Where(afterPagesDeadline(conn.Name()), now).
 		Order("d.project_id, d.id").Scan(&rows).Error
 	return rows, err
+}
+
+// PagesProjectOwnedBy is the lightweight owner check on the agent artifact path.
+func PagesProjectOwnedBy(ctx context.Context, ownerID uint64, projectID uint) (bool, error) {
+	conn, err := pagesDB(ctx)
+	if err != nil {
+		return false, err
+	}
+	var count int64
+	err = conn.Model(&model.PagesProject{}).
+		Where("id = ? AND owner_user_id = ? AND enabled = ?", projectID, ownerID, true).
+		Count(&count).Error
+	return count != 0, err
 }
 
 // PagesArtifactAccess binds a fixed artifact to its active or retiring state.

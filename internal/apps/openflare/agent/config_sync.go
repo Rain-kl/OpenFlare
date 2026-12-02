@@ -190,7 +190,7 @@ func describePagesDelivery(ctx context.Context, node *model.OpenFlareNode) (map[
 	if err != nil {
 		return nil, err
 	}
-	catalog, err := pages.DescribePagesDelivery(ctx, meta.Version, slices.Sorted(maps.Keys(projects)))
+	catalog, err := pages.DescribePagesDelivery(ctx, node.OwnerUserID, meta.Version, slices.Sorted(maps.Keys(projects)))
 	if err != nil {
 		return nil, err
 	}

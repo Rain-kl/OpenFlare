@@ -39,10 +39,11 @@ func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 	})
 
 	project, err := CreateProject(ctx, Input{
-		Name:      "Empty Files",
-		Slug:      "empty-files",
-		Enabled:   true,
-		EntryFile: "index.html",
+		OwnerUserID: 101,
+		Name:        "Empty Files",
+		Slug:        "empty-files",
+		Enabled:     true,
+		EntryFile:   "index.html",
 	})
 	if err != nil {
 		t.Fatalf("CreateProject() error = %v", err)
@@ -102,12 +103,18 @@ func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 	require.NotNil(t, origin.OFPD)
 	require.Equal(t, ofpd.Version, origin.OFPD.Version)
 	ofpdETag := strconv.Quote(origin.OFPD.Hash)
-	catalog, err := DescribePagesDelivery(ctx, "v-package-metadata", []uint{project.ID, project.ID + 1})
+	catalog, err := DescribePagesDelivery(ctx, 101, "v-package-metadata", []uint{project.ID, project.ID + 1})
 	require.NoError(t, err)
 	require.Equal(t, "v-package-metadata", catalog.SiteRevision)
 	require.Len(t, catalog.Projects, 1)
 	require.Equal(t, origin.OFPDRelease, catalog.Projects[0].OFPDRelease)
 	require.Zero(t, catalog.Projects[0].TotalSize)
+	foreignCatalog, err := DescribePagesDelivery(ctx, 202, "v-package-metadata", []uint{project.ID})
+	require.NoError(t, err)
+	require.Empty(t, foreignCatalog.Projects)
+	allowed, err := repository.PagesProjectOwnedBy(ctx, 202, project.ID)
+	require.NoError(t, err)
+	require.False(t, allowed)
 	grant, err := PresignPinnedOFPD(ctx, project.ID, deployment.ID, ofpdETag)
 	require.NoError(t, err)
 	require.Empty(t, grant.URL, "local storage retains controller range reads")
@@ -167,7 +174,7 @@ func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, next.ID, current.OFPDRelease.DeploymentID)
 	require.Equal(t, current.ReleaseSequence, current.OFPDRelease.ReleaseSequence)
-	catalog, err = DescribePagesDelivery(ctx, "v-package-metadata", []uint{project.ID})
+	catalog, err = DescribePagesDelivery(ctx, 101, "v-package-metadata", []uint{project.ID})
 	require.NoError(t, err)
 	require.Len(t, catalog.Retiring, 1)
 	require.Equal(t, deployment.ID, catalog.Retiring[0].DeploymentID)
