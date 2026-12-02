@@ -182,7 +182,13 @@ pub(crate) struct ActiveRelease {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct RemoteRoutes(Arc<RwLock<BTreeMap<u64, ActiveRelease>>>);
+pub(crate) struct RemoteRoutes(Arc<RwLock<RoutingView>>);
+
+#[derive(Default)]
+struct RoutingView {
+    active: BTreeMap<u64, ActiveRelease>,
+    draining: BTreeMap<(u64, u64), Arc<RemoteRoute>>,
+}
 
 impl RemoteRoutes {
     pub(super) fn probe_next(
@@ -192,7 +198,7 @@ impl RemoteRoutes {
         interval: std::time::Duration,
     ) -> Option<(Arc<RemoteRoute>, usize)> {
         let routes = self.0.read().expect("compute routing lock poisoned");
-        for (project, release) in routes.range(after.0..) {
+        for (project, release) in routes.active.range(after.0..) {
             let Some(route) = &release.remote else {
                 continue;
             };
@@ -236,6 +242,7 @@ impl RemoteRoutes {
         } else {
             for release in next.values_mut() {
                 release.remote = current
+                    .active
                     .get(&release.project_id)
                     .filter(|previous| {
                         previous.deployment_id == release.deployment_id
@@ -244,13 +251,32 @@ impl RemoteRoutes {
                     .and_then(|previous| previous.remote.clone());
             }
         }
-        *current = next;
+        let now = unix_seconds();
+        current.draining.retain(|(project, deployment), route| {
+            next.get(project)
+                .is_some_and(|release| release.deployment_id != *deployment)
+                && has_live_exports(route, now)
+        });
+        for (project, previous) in std::mem::take(&mut current.active) {
+            if next
+                .get(&project)
+                .is_some_and(|release| release.deployment_id != previous.deployment_id)
+            {
+                if let Some(route) = previous.remote.filter(|route| has_live_exports(route, now)) {
+                    current
+                        .draining
+                        .insert((project, previous.deployment_id), route);
+                }
+            }
+        }
+        current.active = next;
     }
 
     pub(crate) fn get(&self, project_id: u64) -> Option<ActiveRelease> {
         self.0
             .read()
             .expect("compute routing lock poisoned")
+            .active
             .get(&project_id)
             .cloned()
     }
@@ -261,12 +287,14 @@ impl RemoteRoutes {
         deployment: u64,
         node: u64,
     ) -> Option<(Arc<str>, openflare_compute_call::Verifier)> {
-        let active = self.get(project)?;
-        if active.deployment_id != deployment {
-            return None;
-        }
-        let route = active.remote?;
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+        let view = self.0.read().expect("compute routing lock poisoned");
+        let active = view.active.get(&project)?;
+        let route = if active.deployment_id == deployment {
+            active.remote.as_ref()?
+        } else {
+            view.draining.get(&(project, deployment))?
+        };
+        let now = unix_seconds();
         route.paths.iter().find_map(|path| {
             if path.node_id != node
                 || path.path_kind() != PATH_KIND_LOCAL_UNIX
@@ -279,4 +307,18 @@ impl RemoteRoutes {
             Some((path.socket_path.clone(), verifier))
         })
     }
+}
+
+fn unix_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn has_live_exports(route: &RemoteRoute, now: u64) -> bool {
+    route
+        .paths
+        .iter()
+        .any(|path| path.mesh_ready_until > now && path.valid())
 }

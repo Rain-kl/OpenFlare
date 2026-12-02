@@ -125,7 +125,17 @@ func TestComputeReleaseAPI(t *testing.T) {
 	boundSite := model.ProxyRoute{SiteName: "compute.example", UpstreamType: "compute", ComputeProjectID: &project.ID, Enabled: true}
 	require.NoError(t, conn.Create(&boundSite).Error)
 	admin.release(basePath, "activate", second.ID, 2, http.StatusConflict)
-	require.NoError(t, conn.Model(&executor).Update("last_seen_at", time.Now().UTC()).Error)
+	now := time.Now().UTC()
+	require.NoError(t, conn.Model(&executor).Updates(map[string]any{
+		"last_seen_at": now, "compute_direct_url": "http://executor.example.test:8040",
+		"capabilities_json": fmt.Sprintf("[%q,%q]", protocol.ComputeExecutorCapability, protocol.ComputeDirectCapability),
+	}).Error)
+	require.NoError(t, conn.Model(&other).Update("last_seen_at", now).Error)
+	admin.release(basePath, "activate", second.ID, 2, http.StatusConflict)
+	require.NoError(t, conn.Create(&model.ComputePathObservation{
+		ComputeNodeID: executor.ID, EdgeNodeID: other.ID, PathKind: model.ComputePathKindDirect,
+		DiagnosticCode: model.ComputeDiagnosticOK, ObservedAt: now,
+	}).Error)
 	admin.release(basePath, "activate", second.ID, 2, http.StatusOK).decode(&project)
 	require.Equal(t, second.ID, *project.ActiveDeploymentID)
 	require.EqualValues(t, 1, project.ReleaseSequence)
@@ -139,6 +149,10 @@ func TestComputeReleaseAPI(t *testing.T) {
 	admin.release(basePath, "activate", first.ID, 4, http.StatusOK).decode(&project)
 	require.Equal(t, first.ID, *project.ActiveDeploymentID)
 	require.EqualValues(t, 2, project.ReleaseSequence)
+	node.expectAssignments(executor, first.ID, second.ID)
+	node.send(http.MethodGet, secondPath+"/package?revision=2", "", nil, http.StatusOK)
+	require.NoError(t, conn.Model(&second).UpdateColumn("draining_until", time.Now().UTC().Add(-time.Second)).Error)
+	node.expectAssignments(executor, first.ID)
 	admin.release(basePath, "revoke", 0, project.IntentRevision, http.StatusOK).decode(&project)
 	require.Nil(t, project.ActiveDeploymentID)
 	require.Nil(t, project.PendingDeploymentID)
@@ -182,7 +196,7 @@ func testComputeReplicas(t *testing.T, conn *gorm.DB, admin computeTestClient, a
 		return node, client
 	}
 	first, primary := createExecutor("private-a", "west")
-	second, spare := createExecutor("private-b", "west")
+	_, spare := createExecutor("private-b", "west")
 	third, backup := createExecutor("private-c", "east")
 	newProject := func(name string) (model.ComputeProject, string) {
 		var project model.ComputeProject
@@ -211,10 +225,20 @@ func testComputeReplicas(t *testing.T, conn *gorm.DB, admin computeTestClient, a
 	backup.post(endpoint+"/readiness", `{"revision":1,"attempt":1,"sequence":1,"ready":true}`, http.StatusOK)
 	admin.release(path, "activate", release.ID, 1, http.StatusOK).decode(&project)
 
+	// A current replica must not be recreated while an expired one is replaced.
+	require.NoError(t, conn.Model(&model.ComputePreparation{}).Where("deployment_id = ? AND executor_node_id = ?", release.ID, third.ID).
+		Updates(map[string]any{"ready_until": nil, "reserved_until": time.Now().UTC().Add(-time.Second)}).Error)
+	admin.release(path, "prepare", release.ID, 2, http.StatusOK).decode(&project)
+	require.EqualValues(t, 1, project.ReleaseSequence)
+	require.Equal(t, release.ID, *project.ActiveDeploymentID)
+	primary.send(http.MethodGet, endpoint+"/package?revision=1", "", nil, http.StatusOK)
+	spare.send(http.MethodGet, endpoint+"/package?revision=3", "", nil, http.StatusOK)
+	backup.send(http.MethodGet, endpoint+"/package?revision=1", "", nil, http.StatusNotFound)
+
 	var next, competing model.ComputeDeployment
-	selection := fmt.Sprintf(`{"node_type":"compute_node","executor_node_ids":[%d,%d],"min_ready":1}`, second.ID, first.ID)
+	selection := fmt.Sprintf(`{"node_type":"compute_node","executor_node_ids":[%d,%d],"min_ready":1}`, third.ID, first.ID)
 	admin.uploadWithSelection(path, "placement", selection, archive, http.StatusOK).decode(&next)
-	admin.release(path, "prepare", next.ID, 2, http.StatusOK).decode(&project)
+	admin.release(path, "prepare", next.ID, 3, http.StatusOK).decode(&project)
 	other, otherPath := newProject("competing")
 	admin.uploadWithSelection(otherPath, "placement", selection, archive, http.StatusOK).decode(&competing)
 	admin.release(otherPath, "prepare", competing.ID, 0, http.StatusConflict)
@@ -229,13 +253,13 @@ func testComputeReplicas(t *testing.T, conn *gorm.DB, admin computeTestClient, a
 	require.NoError(t, conn.Model(&model.ComputePreparation{}).Where("deployment_id = ?", next.ID).
 		Update("reserved_until", time.Now().UTC().Add(-time.Second)).Error)
 	nextEndpoint := fmt.Sprintf("/agent/compute/projects/%d/deployments/%d", project.ID, next.ID)
-	primary.send(http.MethodGet, nextEndpoint+"/package?revision=3", "", nil, http.StatusNotFound)
-	admin.release(path, "prepare", next.ID, 3, http.StatusOK).decode(&project)
-	require.EqualValues(t, 4, project.IntentRevision)
-	primary.post(nextEndpoint+"/claim", `{"revision":3,"previous_attempt":0}`, http.StatusNotFound)
-	primary.post(nextEndpoint+"/claim", `{"revision":4,"previous_attempt":0}`, http.StatusOK)
-	primary.post(nextEndpoint+"/readiness", `{"revision":4,"attempt":1,"sequence":1,"ready":true}`, http.StatusOK)
-	admin.release(path, "activate", next.ID, 4, http.StatusOK).decode(&project)
+	primary.send(http.MethodGet, nextEndpoint+"/package?revision=4", "", nil, http.StatusNotFound)
+	admin.release(path, "prepare", next.ID, 4, http.StatusOK).decode(&project)
+	require.EqualValues(t, 5, project.IntentRevision)
+	primary.post(nextEndpoint+"/claim", `{"revision":4,"previous_attempt":0}`, http.StatusNotFound)
+	primary.post(nextEndpoint+"/claim", `{"revision":5,"previous_attempt":0}`, http.StatusOK)
+	primary.post(nextEndpoint+"/readiness", `{"revision":5,"attempt":1,"sequence":1,"ready":true}`, http.StatusOK)
+	admin.release(path, "activate", next.ID, 5, http.StatusOK).decode(&project)
 	require.Equal(t, next.ID, *project.ActiveDeploymentID)
 	require.EqualValues(t, 2, project.ReleaseSequence)
 }

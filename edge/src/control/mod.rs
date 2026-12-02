@@ -38,7 +38,7 @@ use std::sync::{
     Arc, OnceLock,
 };
 use std::time::Duration;
-use tokio::sync::{watch, Notify};
+use tokio::sync::{watch, Notify, Semaphore};
 
 #[derive(Clone)]
 pub struct Runtime {
@@ -74,6 +74,7 @@ pub struct Runtime {
 
 struct PeerStreams {
     cache: Arc<crate::ofc::peer::RegionalCache>,
+    cache_streams: Semaphore,
     pages: Arc<crate::pages::ofpd::Reader>,
     compute: crate::compute::Ingress,
 }
@@ -84,6 +85,10 @@ impl crate::mesh::Handler for PeerStreams {
         if stream.prefix == crate::compute::STREAM_PREFIX {
             self.compute.serve(mesh, stream).await
         } else {
+            let _permit = self
+                .cache_streams
+                .try_acquire()
+                .context("OFC cache capacity exhausted")?;
             self.cache.serve(self.pages.clone(), stream).await
         }
     }
@@ -396,6 +401,7 @@ impl Runtime {
                             mesh,
                             Arc::new(PeerStreams {
                                 cache: peers,
+                                cache_streams: Semaphore::new(16),
                                 pages: Arc::new(self.pages_ofpd.clone()),
                                 compute: crate::compute::Ingress::new(self.compute_routes.clone()),
                             }),

@@ -11,6 +11,7 @@ import (
 
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -142,12 +143,18 @@ func PrepareComputeDeployment(ctx context.Context, projectID, deploymentID uint,
 				return err
 			}
 		}
-		if pointsToDeployment(project.ActiveDeploymentID, deploymentID) {
-			return ErrComputeIntentChanged
-		}
 		var deployment model.ComputeDeployment
 		if err := tx.Where("id = ? AND project_id = ?", deploymentID, project.ID).Take(&deployment).Error; err != nil {
 			return err
+		}
+		if pointsToDeployment(project.ActiveDeploymentID, deploymentID) {
+			if project.PendingDeploymentID != nil {
+				return ErrComputeIntentChanged
+			}
+			return restoreComputeReplicas(tx, project, &deployment, now)
+		}
+		if deployment.DrainingUntil != nil && deployment.DrainingUntil.After(now) {
+			return ErrComputeIntentChanged
 		}
 		nodes, err := reserveComputeExecutors(tx, &deployment, now)
 		if err != nil {
@@ -214,6 +221,14 @@ func ActivateComputeDeployment(ctx context.Context, projectID, deploymentID uint
 		if err := ensureComputeIngress(tx, project.ID, ready, now); err != nil {
 			return err
 		}
+		if project.ActiveDeploymentID != nil {
+			// Existing grants remain usable while the old ingress view drains.
+			until := now.Add(protocol.ComputeGrantTTL + 15*time.Second)
+			if err := tx.Model(&model.ComputeDeployment{}).Where("id = ?", *project.ActiveDeploymentID).
+				UpdateColumn("draining_until", until).Error; err != nil {
+				return err
+			}
+		}
 		project.ActiveDeploymentID = &deploymentID
 		project.PendingDeploymentID = nil
 		project.IntentRevision++
@@ -225,6 +240,10 @@ func ActivateComputeDeployment(ctx context.Context, projectID, deploymentID uint
 // RevokeComputeProject clears both assignments and fences previous intent revisions.
 func RevokeComputeProject(ctx context.Context, projectID uint, revision uint64) (model.ComputeProject, error) {
 	return updateComputeIntent(ctx, projectID, revision, func(tx *gorm.DB, project *model.ComputeProject) error {
+		if err := tx.Model(&model.ComputeDeployment{}).Where("project_id = ? AND draining_until IS NOT NULL", projectID).
+			UpdateColumn("draining_until", nil).Error; err != nil {
+			return err
+		}
 		if project.ActiveDeploymentID == nil && project.PendingDeploymentID == nil {
 			return nil
 		}
@@ -250,7 +269,7 @@ func updateComputeIntent(ctx context.Context, projectID uint, revision uint64, u
 }
 
 func lockComputeProject(tx *gorm.DB, projectID uint, project *model.ComputeProject) error {
-	if tx.Name() == "sqlite" {
+	if tx.Name() == sqliteDialect {
 		// SQLite has no row lock. Take the write lock before reading an intent or capacity.
 		if err := tx.Model(&model.ComputeProject{}).Where("id = ?", projectID).
 			UpdateColumn("intent_revision", gorm.Expr("intent_revision")).Error; err != nil {
@@ -363,10 +382,11 @@ func computeAssignments(conn *gorm.DB, node *model.OpenFlareNode) *gorm.DB {
 	return eligibleComputeReplicas(conn.Table("of_compute_deployments AS d").
 		Select(`d.id, d.project_id, r.executor_node_id, d.upload_id, d.runtime, d.package_sha256, d.package_size, d.created_at,
 			r.revision, r.attempt, CASE WHEN p.active_deployment_id = d.id THEN TRUE ELSE FALSE END AS active`).
-		Joins("JOIN of_compute_projects AS p ON p.id = d.project_id AND (d.id = p.active_deployment_id OR d.id = p.pending_deployment_id)").
+		Joins("JOIN of_compute_projects AS p ON p.id = d.project_id").
 		Joins("JOIN of_compute_replicas AS r ON r.deployment_id = d.id")).
 		Where("r.executor_node_id = ? AND n.access_token = ?", node.ID, node.AccessToken).
-		Where("(p.active_deployment_id = d.id OR "+computeReservationAvailable+")", time.Now().UTC())
+		Where(`(p.active_deployment_id = d.id OR d.draining_until > ? OR
+			(p.pending_deployment_id = d.id AND `+computeReservationAvailable+`))`, time.Now().UTC(), time.Now().UTC())
 }
 
 // ClaimComputePreparation fences an older executor before a new process starts loading.
