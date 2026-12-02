@@ -13,6 +13,8 @@
 
 Compute 负责 HTTP 应用托管。应用自行决定怎么处理业务请求、排队、重试、返回结果和持久化数据。独立包复用独立 Compute 心跳与中继协商协议，内网节点只需运行 `openflare-compute`。同机模式支持两种方式：由 `openflare-compute` 上报同机 Unix socket 供主机指纹一致的 Edge 自动调用，或由 Edge Agent 管理本机的 Compute。纯代理 Edge 的构建和安装无需 Wasmtime。 [本机构建](../deployment/openflare-edge.md#本地验证边缘函数执行器) · [内网部署](../guide/automation.md#让内网计算节点准备部署)
 
+应用、执行节点以及接收计算路由的 Edge 使用同一所属用户。不同区域的同用户 Edge 可通过已验证的 Mesh 路径转发。固定执行节点、自动放置、包下载许可和路由发布均核对归属。
+
 ## 用户请求路线
 
 ```mermaid

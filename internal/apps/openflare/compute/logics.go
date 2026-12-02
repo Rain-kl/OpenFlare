@@ -38,23 +38,24 @@ var (
 	errInvalidPlacement = errors.New("invalidComputePlacement")
 )
 
-func createProject(ctx context.Context, name string) (model.ComputeProject, error) {
+func createProject(ctx context.Context, ownerID uint64, name string) (model.ComputeProject, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || utf8.RuneCountInString(name) > 128 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		return model.ComputeProject{}, errInvalidName
 	}
-	project := model.ComputeProject{Name: name}
+	project := model.ComputeProject{Name: name, OwnerUserID: ownerID}
 	err := repository.CreateComputeProject(ctx, &project)
 	return project, err
 }
 
 func ingestDeployment(ctx context.Context, projectID, executorID uint, placement *model.ComputePlacement, userID uint64, source deploymentSource) (model.ComputeDeployment, error) {
 	ctx = db.WithPrimaryReads(ctx)
-	if _, err := repository.GetComputeProject(ctx, projectID); err != nil {
+	project, err := repository.GetComputeProject(ctx, projectID)
+	if err != nil {
 		return model.ComputeDeployment{}, err
 	}
 	if executorID != 0 {
-		if err := validateFixedExecutor(ctx, executorID); err != nil {
+		if err := validateFixedExecutor(ctx, project.OwnerUserID, executorID); err != nil {
 			return model.ComputeDeployment{}, err
 		}
 	}
@@ -99,12 +100,13 @@ func ingestDeployment(ctx context.Context, projectID, executorID uint, placement
 	return deployment, nil
 }
 
-func validateFixedExecutor(ctx context.Context, id uint) error {
+func validateFixedExecutor(ctx context.Context, ownerID uint64, id uint) error {
 	node, err := repository.GetOpenFlareNodeByID(ctx, id)
 	if err != nil {
 		return err
 	}
-	if (node.NodeType != "edge_node" && node.NodeType != model.OpenFlareComputeNodeType) || node.Engine != "pingora" || node.IsQuarantined() {
+	if node.OwnerUserID != ownerID || (node.NodeType != "edge_node" && node.NodeType != model.OpenFlareComputeNodeType) ||
+		node.Engine != "pingora" || node.IsQuarantined() {
 		return errInvalidNode
 	}
 	return nil

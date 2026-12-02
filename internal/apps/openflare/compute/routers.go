@@ -58,7 +58,12 @@ func CreateProjectHandler(c *gin.Context) {
 		response.AbortBadRequest(c, errInvalidName.Error())
 		return
 	}
-	project, err := createProject(c.Request.Context(), input.Name)
+	user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
+	if !ok || user == nil {
+		response.AbortUnauthorized(c, "computeOperatorRequired")
+		return
+	}
+	project, err := createProject(c.Request.Context(), user.ID, input.Name)
 	respond(c, project, err)
 }
 

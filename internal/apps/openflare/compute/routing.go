@@ -46,7 +46,7 @@ type computePathTarget struct {
 // and the reporting Edge's recent observations.
 func BuildComputeRouting(ctx context.Context, edge *model.OpenFlareNode) ([]model.ComputeRelease, []protocol.ComputeRemoteRoute, []protocol.ComputeConnectivityProbe, error) {
 	now := time.Now().UTC()
-	active, replicas, err := repository.ListComputeRoutingSnapshot(ctx, now)
+	active, replicas, err := repository.ListComputeRoutingSnapshot(ctx, edge.OwnerUserID, now)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -164,7 +164,7 @@ func computeMeshPeers(ctx context.Context, edge *model.OpenFlareNode, releases [
 			hosts[strings.TrimSpace(release.HostFingerprint)] = nil
 		}
 	}
-	edges, err := repository.ListComputeMeshEdges(ctx, slices.Sorted(maps.Keys(hosts)), now.Add(-onlineNodeWindow))
+	edges, err := repository.ListComputeMeshEdges(ctx, edge.OwnerUserID, slices.Sorted(maps.Keys(hosts)), now.Add(-onlineNodeWindow))
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +190,8 @@ func buildComputeEdgeProbes(ctx context.Context, edge *model.OpenFlareNode, obsM
 	probes := make([]protocol.ComputeConnectivityProbe, 0)
 	for i := range nodes {
 		item := nodes[i]
-		if item.ID == edge.ID || item.IsQuarantined() || item.LastSeenAt == nil || now.Sub(*item.LastSeenAt) > onlineNodeWindow {
+		if item.OwnerUserID != edge.OwnerUserID || item.ID == edge.ID || item.IsQuarantined() ||
+			item.LastSeenAt == nil || now.Sub(*item.LastSeenAt) > onlineNodeWindow {
 			continue
 		}
 		if item.NodeType != model.OpenFlareComputeNodeType && item.EffectiveComputeDirectURL() == "" {
@@ -212,7 +213,7 @@ func buildComputeEdgeProbes(ctx context.Context, edge *model.OpenFlareNode, obsM
 
 // BuildComputeConnectivityProbe signs instance-level probe paths from an Edge node to a Compute executor.
 func BuildComputeConnectivityProbe(ctx context.Context, edge, executor *model.OpenFlareNode) (*protocol.ComputeConnectivityProbe, error) {
-	if edge == nil || executor == nil {
+	if edge == nil || executor == nil || edge.OwnerUserID != executor.OwnerUserID {
 		return &protocol.ComputeConnectivityProbe{}, nil
 	}
 	now := time.Now().UTC()

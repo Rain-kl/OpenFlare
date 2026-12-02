@@ -156,7 +156,7 @@ func PrepareComputeDeployment(ctx context.Context, projectID, deploymentID uint,
 		if deployment.DrainingUntil != nil && deployment.DrainingUntil.After(now) {
 			return ErrComputeIntentChanged
 		}
-		nodes, err := reserveComputeExecutors(tx, &deployment, now)
+		nodes, err := reserveComputeExecutors(tx, project.OwnerUserID, &deployment, now)
 		if err != nil {
 			return err
 		}
@@ -205,7 +205,7 @@ func ActivateComputeDeployment(ctx context.Context, projectID, deploymentID uint
 		now := time.Now().UTC()
 		var leases []model.ComputePreparation
 		if err := eligibleComputeReplicas(tx.Model(&model.ComputePreparation{}).Table("of_compute_replicas AS r")).
-			Select("r.*").Where("r.deployment_id = ? AND r.revision = ? AND r.ready_until IS NOT NULL", deploymentID, revision).
+			Select("r.*").Where("n.owner_user_id = ? AND r.deployment_id = ? AND r.revision = ? AND r.ready_until IS NOT NULL", project.OwnerUserID, deploymentID, revision).
 			Where("r.reserved_until IS NULL OR r.reserved_until > ?", now).Find(&leases).Error; err != nil {
 			return err
 		}
@@ -218,7 +218,7 @@ func ActivateComputeDeployment(ctx context.Context, projectID, deploymentID uint
 		if len(ready) < deployment.Placement.RequiredReady() {
 			return ErrComputeNotReady
 		}
-		if err := ensureComputeIngress(tx, project.ID, ready, now); err != nil {
+		if err := ensureComputeIngress(tx, project, ready, now); err != nil {
 			return err
 		}
 		if project.ActiveDeploymentID != nil {
@@ -315,7 +315,7 @@ type ReadyComputeReplica struct {
 }
 
 // ListComputeRoutingSnapshot reads published releases and their eligible replicas in one statement.
-func ListComputeRoutingSnapshot(ctx context.Context, now time.Time) ([]model.ComputeRelease, []ReadyComputeReplica, error) {
+func ListComputeRoutingSnapshot(ctx context.Context, ownerID uint64, now time.Time) ([]model.ComputeRelease, []ReadyComputeReplica, error) {
 	conn := db.DB(db.WithPrimaryReads(ctx))
 	if conn == nil {
 		return nil, nil, errors.New(errDatabaseNotInitialized)
@@ -330,8 +330,8 @@ func ListComputeRoutingSnapshot(ctx context.Context, now time.Time) ([]model.Com
 		Joins(`LEFT JOIN of_compute_replicas AS r ON r.deployment_id = d.id AND r.ready_until > ?
 			AND EXISTS (SELECT 1 FROM of_proxy_routes AS site WHERE site.compute_project_id = p.id AND site.upstream_type = ? AND site.enabled = ?)`, now, "compute", true).
 		Joins(`LEFT JOIN of_nodes AS n ON n.id = r.executor_node_id AND n.node_type IN ('edge_node', ?)
-			AND n.engine = 'pingora' AND n.quarantined_at IS NULL`, model.OpenFlareComputeNodeType).
-		Where("p.active_deployment_id IS NOT NULL").
+			AND n.engine = 'pingora' AND n.quarantined_at IS NULL AND n.owner_user_id = p.owner_user_id`, model.OpenFlareComputeNodeType).
+		Where("p.owner_user_id = ? AND p.active_deployment_id IS NOT NULL", ownerID).
 		Order("p.id, CASE WHEN d.executor_node_id = r.executor_node_id THEN 0 ELSE 1 END, r.executor_node_id").Scan(&rows).Error
 	if err != nil {
 		return nil, nil, err
@@ -349,7 +349,7 @@ func ListComputeRoutingSnapshot(ctx context.Context, now time.Time) ([]model.Com
 }
 
 // ListComputeMeshEdges locates live Edge nodes on the requested executor hosts.
-func ListComputeMeshEdges(ctx context.Context, hosts []string, since time.Time) ([]model.OpenFlareNode, error) {
+func ListComputeMeshEdges(ctx context.Context, ownerID uint64, hosts []string, since time.Time) ([]model.OpenFlareNode, error) {
 	if len(hosts) == 0 {
 		return nil, nil
 	}
@@ -359,8 +359,8 @@ func ListComputeMeshEdges(ctx context.Context, hosts []string, since time.Time) 
 	}
 	var edges []model.OpenFlareNode
 	err := conn.Select("node_id, host_fingerprint, capabilities_json").
-		Where("node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL AND ofc_peer_port > 0 AND network_group <> ''").
-		Where("host_fingerprint IN ? AND last_seen_at >= ?", hosts, since).
+		Where("owner_user_id = ? AND node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL AND ofc_peer_port > 0", ownerID).
+		Where("(owner_user_id <> 0 OR network_group <> '') AND host_fingerprint IN ? AND last_seen_at >= ?", hosts, since).
 		Order("node_id").Find(&edges).Error
 	return edges, err
 }
@@ -384,7 +384,7 @@ func computeAssignments(conn *gorm.DB, node *model.OpenFlareNode) *gorm.DB {
 			r.revision, r.attempt, CASE WHEN p.active_deployment_id = d.id THEN TRUE ELSE FALSE END AS active`).
 		Joins("JOIN of_compute_projects AS p ON p.id = d.project_id").
 		Joins("JOIN of_compute_replicas AS r ON r.deployment_id = d.id")).
-		Where("r.executor_node_id = ? AND n.access_token = ?", node.ID, node.AccessToken).
+		Where("r.executor_node_id = ? AND n.access_token = ? AND n.owner_user_id = p.owner_user_id", node.ID, node.AccessToken).
 		Where(`(p.active_deployment_id = d.id OR d.draining_until > ? OR
 			(p.pending_deployment_id = d.id AND `+computeReservationAvailable+`))`, time.Now().UTC(), time.Now().UTC())
 }
