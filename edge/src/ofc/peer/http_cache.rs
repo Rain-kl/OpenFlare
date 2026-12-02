@@ -5,7 +5,7 @@ use bytes::Bytes;
 use quinn::{RecvStream, SendStream};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::time::timeout;
 
 pub(crate) const MAX_BODY: usize = 256 << 10;
@@ -17,6 +17,10 @@ const FRAME_BYTES: usize = 8 << 10;
 const STREAM_FLAG: u32 = 1 << 31;
 pub(crate) const VARY_NAMES: [&str; 3] = ["accept", "accept-encoding", "accept-language"];
 pub(crate) type VariantHeaders = [Vec<u8>; VARY_NAMES.len()];
+pub(crate) type ResourceId = [u8; 16];
+pub(crate) type WriteVersion = [u8; 16];
+pub(crate) const INVALIDATION_HOPS: u8 = 8;
+const INVALIDATION_BUDGET: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub(crate) struct Directory {
@@ -41,6 +45,22 @@ pub(crate) struct Key {
     pub(crate) scope: [u8; 32],
     pub(crate) primary: [u8; 16],
     pub(crate) variance: Option<[u8; 16]>,
+    #[serde(default)]
+    pub(crate) write_version: WriteVersion,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub(crate) struct Invalidation {
+    pub(crate) scope: [u8; 32],
+    pub(crate) route: u64,
+    pub(crate) resource: ResourceId,
+    pub(crate) version: WriteVersion,
+    pub(crate) remaining_hops: u8,
+}
+
+#[derive(Deserialize, Serialize)]
+pub(super) struct InvalidateRequest {
+    pub(super) http_invalidate: Invalidation,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -96,7 +116,8 @@ impl Response {
 pub(crate) trait Source: Send + Sync {
     fn fresh_http(&self, key: Key, variant: Option<&VariantHeaders>) -> Option<Export>;
     fn set_http_directory(&self, directory: Option<Directory>);
-    fn set_http_snapshot(&self, snapshot: Option<&str>);
+    fn set_http_routes(&self, routes: Option<Arc<HashMap<u64, String>>>);
+    fn invalidate_http(&self, invalidation: &Invalidation) -> Option<bool>;
 }
 
 pub(super) async fn serve(
@@ -173,6 +194,52 @@ async fn ensure_eof(stream: &mut RecvStream) -> Result<()> {
 }
 
 impl RegionalCache {
+    pub(crate) async fn notify_http_write(&self, invalidation: Invalidation, sender: Option<&str>) {
+        if invalidation.remaining_hops == 0 {
+            return;
+        }
+        let connections = self
+            .mesh
+            .topology(|topology| {
+                topology
+                    .peers()
+                    .filter(|(id, peer)| !peer.backbone && sender != Some(id.as_str()))
+                    .map(|(id, peer)| (id.clone(), peer.connection.clone()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let mut message = invalidation;
+        message.remaining_hops -= 1;
+        let Ok(message) = serde_json::to_vec(&InvalidateRequest {
+            http_invalidate: message,
+        }) else {
+            return;
+        };
+        let message: Arc<[u8]> = message.into();
+        let mut deliveries = tokio::task::JoinSet::new();
+        for (node, connection) in connections {
+            let message = message.clone();
+            deliveries.spawn(async move {
+                let result = timeout(INVALIDATION_BUDGET, async {
+                    let mut response = open_request(&connection, &message).await?;
+                    let mut ack = [0];
+                    response.read_exact(&mut ack).await?;
+                    ensure!(ack == [1], "OFC HTTP invalidation was rejected");
+                    Ok::<_, anyhow::Error>(())
+                })
+                .await;
+                if !matches!(result, Ok(Ok(()))) {
+                    tracing::debug!(%node, "OFC HTTP invalidation was not confirmed");
+                }
+            });
+        }
+        while let Some(result) = deliveries.join_next().await {
+            if let Err(error) = result {
+                tracing::debug!(%error, "OFC HTTP invalidation delivery failed");
+            }
+        }
+    }
+
     pub(crate) async fn fetch_http(
         &self,
         key: Key,

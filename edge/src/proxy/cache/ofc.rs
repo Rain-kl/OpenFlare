@@ -20,7 +20,7 @@ use pingora::cache::{
 use pingora_error::{Error, ErrorType::InternalError, Result};
 use std::{
     any::Any,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     mem::size_of,
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime},
@@ -29,7 +29,10 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 const INDEX_BYTES: usize = 4 << 20;
 const HEAP_RECORD_OVERHEAD: usize = 256;
+const RESOURCE_INDEX_OVERHEAD: usize = 128;
 const MIB: usize = 1 << 20;
+const WRITE_TRACKING: usize = 4096;
+const FIRST_BLOCK_BUDGET: Duration = Duration::from_millis(20);
 
 pub(in crate::proxy) struct HttpStorage {
     blocks: Arc<ofc::Cache>,
@@ -43,12 +46,17 @@ pub(in crate::proxy) struct HttpStorage {
 struct Index {
     entries: LruCache<CompactCacheKey, Record>,
     used: usize,
-    pending: HashMap<CompactCacheKey, CacheEntryId>,
+    pending: HashMap<CompactCacheKey, Pending>,
+    resources: HashMap<ResourceKey, HashSet<CompactCacheKey>>,
+    writes: LruCache<ResourceKey, WriteMark>,
+    seen_writes: LruCache<(ResourceKey, http_cache::WriteVersion), ()>,
+    write_epoch: u64,
+    peer_cooldowns: HashMap<u64, Instant>,
     next: u64,
     peer_fence: u64,
     directory: Option<sharing::Directory>,
     generation: Option<http_cache::Directory>,
-    snapshot: Option<String>,
+    routes: Option<Arc<HashMap<u64, String>>>,
     invalidated: LruCache<[u8; 16], ()>,
     sharing_suspended: bool,
 }
@@ -61,6 +69,7 @@ struct Record {
     blocks: Arc<[BlockKey]>,
     length: usize,
     touched: Instant,
+    resource: Option<ResourceKey>,
     scope: Option<[u8; 32]>,
     share_header: Option<sharing::PublishedHeaders>,
 }
@@ -74,6 +83,7 @@ struct Revision {
 impl Record {
     fn cost(&self) -> usize {
         HEAP_RECORD_OVERHEAD
+            + self.resource.map_or(0, |_| RESOURCE_INDEX_OVERHEAD)
             + self.metadata.0.len()
             + self.metadata.1.len()
             + self.blocks.len() * size_of::<BlockKey>()
@@ -97,7 +107,83 @@ impl Record {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct ResourceKey {
+    route: u64,
+    target: http_cache::ResourceId,
+}
+
+#[derive(Clone, Copy)]
+struct ResourceStamp {
+    id: ResourceKey,
+    version: http_cache::WriteVersion,
+    epoch: u64,
+}
+
+struct WriteMark {
+    version: http_cache::WriteVersion,
+    at: Instant,
+    shared: bool,
+}
+
+struct Pending {
+    id: CacheEntryId,
+    resource: Option<ResourceKey>,
+}
+
 impl Index {
+    fn http_scope(&self, route: u64) -> Option<[u8; 32]> {
+        sharing::scope(
+            self.directory.as_ref()?,
+            route,
+            self.routes.as_ref()?.get(&route)?,
+        )
+    }
+
+    fn stamp(&self, id: ResourceKey) -> ResourceStamp {
+        ResourceStamp {
+            id,
+            version: self.writes.peek(&id).map_or([0; 16], |mark| mark.version),
+            epoch: self.write_epoch,
+        }
+    }
+
+    fn stamp_current(&self, stamp: ResourceStamp) -> bool {
+        let current = self.stamp(stamp.id);
+        current.epoch == stamp.epoch && current.version == stamp.version
+    }
+
+    fn invalidate_resource(&mut self, id: ResourceKey, version: http_cache::WriteVersion) -> bool {
+        if self.seen_writes.put((id, version), ()).is_some() {
+            return false;
+        }
+        let now = Instant::now();
+        let mark = WriteMark {
+            version,
+            at: now,
+            shared: self.http_scope(id.route).is_some(),
+        };
+        if let Some((previous, mark)) = self.writes.push(id, mark) {
+            if previous != id {
+                self.write_epoch = self.write_epoch.wrapping_add(1);
+                // During overflow, a forgotten write cannot make a still-fresh older peer copy reusable.
+                let until = mark.at + sharing::MAX_TTL;
+                if mark.shared && until > now {
+                    let entry = self.peer_cooldowns.entry(previous.route).or_insert(until);
+                    *entry = (*entry).max(until);
+                }
+            }
+        }
+        if let Some(keys) = self.resources.remove(&id) {
+            for key in keys {
+                self.remove(&key);
+            }
+        }
+        self.pending
+            .retain(|_, pending| pending.resource != Some(id));
+        true
+    }
+
     fn peer_invalidated(&self, key: &[u8; 16]) -> bool {
         self.sharing_suspended || self.invalidated.contains(key)
     }
@@ -121,8 +207,20 @@ impl Index {
 
     fn remove(&mut self, key: &CompactCacheKey) -> Option<Record> {
         let record = self.entries.pop(key)?;
-        self.used -= record.cost();
+        self.forget(key, &record);
         Some(record)
+    }
+
+    fn forget(&mut self, key: &CompactCacheKey, record: &Record) {
+        self.used -= record.cost();
+        if let Some(id) = record.resource {
+            if let Some(keys) = self.resources.get_mut(&id) {
+                keys.remove(key);
+                if keys.is_empty() {
+                    self.resources.remove(&id);
+                }
+            }
+        }
     }
 
     fn insert(&mut self, key: CompactCacheKey, record: Record) -> bool {
@@ -132,10 +230,13 @@ impl Index {
         }
         self.remove(&key);
         while self.used + cost > INDEX_BYTES {
-            let (_, oldest) = self.entries.pop_lru().expect("live OFC HTTP cache record");
-            self.used -= oldest.cost();
+            let (key, oldest) = self.entries.pop_lru().expect("live OFC HTTP cache record");
+            self.forget(&key, &oldest);
         }
         self.used += cost;
+        if let Some(id) = record.resource {
+            self.resources.entry(id).or_default().insert(key.clone());
+        }
         self.entries.put(key, record);
         true
     }
@@ -150,11 +251,20 @@ impl HttpStorage {
                 entries: LruCache::unbounded(),
                 used: 0,
                 pending: HashMap::new(),
+                resources: HashMap::new(),
+                writes: LruCache::new(
+                    std::num::NonZeroUsize::new(WRITE_TRACKING).expect("nonzero write capacity"),
+                ),
+                seen_writes: LruCache::new(
+                    std::num::NonZeroUsize::new(WRITE_TRACKING).expect("nonzero write capacity"),
+                ),
+                write_epoch: 0,
+                peer_cooldowns: HashMap::new(),
                 next: 0,
                 peer_fence: 0,
                 directory: None,
                 generation: None,
-                snapshot: None,
+                routes: None,
                 invalidated: LruCache::new(
                     std::num::NonZeroUsize::new(1024).expect("nonzero cache tombstone capacity"),
                 ),
@@ -163,6 +273,55 @@ impl HttpStorage {
             hits: Arc::new(Semaphore::new(64)),
             fills: Arc::new(Semaphore::new(8)),
             imports: Arc::new(Semaphore::new(4)),
+        }
+    }
+
+    pub(super) fn bind_resource(
+        &self,
+        key: &mut CacheKey,
+        route: u64,
+        resource: http_cache::ResourceId,
+    ) {
+        let index = self
+            .index
+            .lock()
+            .expect("OFC HTTP cache index lock poisoned");
+        key.extensions.insert(index.stamp(ResourceKey {
+            route,
+            target: resource,
+        }));
+    }
+
+    pub(super) async fn notify_write(&self, route: u64, resource: http_cache::ResourceId) {
+        let invalidation = {
+            let mut index = self
+                .index
+                .lock()
+                .expect("OFC HTTP cache index lock poisoned");
+            let version = rand::random();
+            index.invalidate_resource(
+                ResourceKey {
+                    route,
+                    target: resource,
+                },
+                version,
+            );
+            index
+                .http_scope(route)
+                .map(|scope| http_cache::Invalidation {
+                    scope,
+                    route,
+                    resource,
+                    version,
+                    remaining_hops: http_cache::INVALIDATION_HOPS,
+                })
+        };
+        if let (Some(peers), Some(invalidation)) = (self.peers.get().cloned(), invalidation) {
+            if let Err(error) =
+                tokio::spawn(async move { peers.notify_http_write(invalidation, None).await }).await
+            {
+                tracing::debug!(%error, route, "OFC HTTP invalidation delivery failed");
+            }
         }
     }
 
@@ -178,25 +337,14 @@ impl HttpStorage {
             .index
             .lock()
             .expect("OFC HTTP cache index lock poisoned");
-        if index.snapshot.as_deref() != Some(snapshot.payload_checksum.as_str()) {
+        if snapshot.cache_routes.get(&route)
+            != index.routes.as_ref().and_then(|routes| routes.get(&route))
+        {
             return;
         }
-        if let Some(scope) = index
-            .directory
-            .as_ref()
-            .and_then(|directory| sharing::scope(directory, route, &snapshot.payload_checksum))
-        {
+        if let Some(scope) = index.http_scope(route) {
             sharing::set_key(key, scope, route, max_object, request);
         }
-    }
-
-    fn peer_lookup_allowed(index: &Index, lookup: &SharedLookup) -> bool {
-        index
-            .directory
-            .as_ref()
-            .zip(index.snapshot.as_ref())
-            .and_then(|(directory, snapshot)| sharing::scope(directory, lookup.route, snapshot))
-            == Some(lookup.scope)
     }
 
     async fn lookup_peer(
@@ -207,6 +355,7 @@ impl HttpStorage {
     ) -> Option<(CacheMeta, HitHandler)> {
         let lookup = key.extensions.get::<SharedLookup>()?;
         let remaining = lookup.deadline.checked_duration_since(Instant::now())?;
+        let resource = *key.extensions.get::<ResourceStamp>()?;
         let regional = self.peers.get()?;
         let import = self.imports.clone().try_acquire_owned().ok()?;
         let variant = lookup.variant.as_ref()?;
@@ -215,7 +364,12 @@ impl HttpStorage {
                 .index
                 .lock()
                 .expect("OFC HTTP cache index lock poisoned");
-            if !Self::peer_lookup_allowed(&index, lookup)
+            if index.http_scope(lookup.route) != Some(lookup.scope)
+                || !index.stamp_current(resource)
+                || index
+                    .peer_cooldowns
+                    .get(&lookup.route)
+                    .is_some_and(|until| *until > Instant::now())
                 || index.pending.contains_key(&compact)
                 || index.peer_invalidated(&lookup.primary)
             {
@@ -230,6 +384,7 @@ impl HttpStorage {
                     scope: lookup.scope,
                     primary: lookup.primary,
                     variance: compact.variance.as_deref().copied(),
+                    write_version: resource.version,
                 },
                 variant.clone(),
                 remaining,
@@ -247,7 +402,8 @@ impl HttpStorage {
             .lock()
             .expect("OFC HTTP cache index lock poisoned");
         if index.peer_fence != fence
-            || !Self::peer_lookup_allowed(&index, lookup)
+            || !index.stamp_current(resource)
+            || index.http_scope(lookup.route) != Some(lookup.scope)
             || !meta.is_fresh(SystemTime::now())
             || index.entries.contains(&compact)
             || index.pending.contains_key(&compact)
@@ -262,6 +418,7 @@ impl HttpStorage {
         drop(index);
         let copy = meta.serialize().ok().map(|metadata| PeerCopy {
             key: compact,
+            resource,
             fence: PeerFence {
                 route: lookup.route,
                 scope: lookup.scope,
@@ -290,6 +447,7 @@ impl HttpStorage {
         scope: Option<[u8; 32]>,
         declared_length: Option<usize>,
         peer: Option<PeerFence>,
+        resource: Option<ResourceStamp>,
     ) -> Option<Admission> {
         let permit = self.fills.clone().try_acquire_owned().ok()?;
         let mut index = self
@@ -304,15 +462,25 @@ impl HttpStorage {
                 return None;
             }
         }
+        if resource.is_some_and(|stamp| !index.stamp_current(stamp)) {
+            return None;
+        }
         index.next += 1;
         let id = CacheEntryId::new(index.next);
-        index.pending.insert(key, id);
+        index.pending.insert(
+            key,
+            Pending {
+                id,
+                resource: resource.map(|stamp| stamp.id),
+            },
+        );
         Some(Admission {
             id,
             metadata,
             scope,
             declared_length,
             peer,
+            resource,
             _permit: permit,
         })
     }
@@ -332,15 +500,17 @@ impl HttpStorage {
             .index
             .lock()
             .expect("OFC HTTP cache index lock poisoned");
+        let now = Instant::now();
+        index.peer_cooldowns.retain(|_, until| *until > now);
         while let Some((_, record)) = index.entries.peek_lru() {
             if record.touched.elapsed() < inactive {
                 break;
             }
-            let (_, record) = index
+            let (key, record) = index
                 .entries
                 .pop_lru()
                 .expect("OFC HTTP cache record exists");
-            index.used -= record.cost();
+            index.forget(&key, &record);
         }
     }
 }
@@ -375,15 +545,27 @@ impl http_cache::Source for HttpStorage {
         });
     }
 
-    fn set_http_snapshot(&self, snapshot: Option<&str>) {
+    fn set_http_routes(&self, routes: Option<Arc<HashMap<u64, String>>>) {
+        self.index
+            .lock()
+            .expect("OFC HTTP cache index lock poisoned")
+            .routes = routes;
+    }
+
+    fn invalidate_http(&self, invalidation: &http_cache::Invalidation) -> Option<bool> {
         let mut index = self
             .index
             .lock()
             .expect("OFC HTTP cache index lock poisoned");
-        if index.snapshot.as_deref() != snapshot {
-            index.namespace_changed();
-            index.snapshot = snapshot.map(str::to_owned);
-        }
+        (index.http_scope(invalidation.route) == Some(invalidation.scope)).then(|| {
+            index.invalidate_resource(
+                ResourceKey {
+                    route: invalidation.route,
+                    target: invalidation.resource,
+                },
+                invalidation.version,
+            )
+        })
     }
 
     fn fresh_http(
@@ -400,11 +582,7 @@ impl http_cache::Source for HttpStorage {
             .index
             .lock()
             .expect("OFC HTTP cache index lock poisoned");
-        let scope = sharing::scope(
-            index.directory.as_ref()?,
-            key.route,
-            index.snapshot.as_deref()?,
-        )?;
+        let scope = index.http_scope(key.route)?;
         if scope != key.scope || index.peer_invalidated(&key.primary) {
             return None;
         }
@@ -426,6 +604,10 @@ impl http_cache::Source for HttpStorage {
             };
         }
         let record = record?;
+        let id = record.resource?;
+        if id.route != key.route || index.stamp(id).version != key.write_version {
+            return None;
+        }
         let metadata = record.share_header.as_ref()?;
         if record.scope != Some(scope) || !metadata.fresh() {
             return None;
@@ -471,18 +653,25 @@ impl Storage for HttpStorage {
                 .iter()
                 .map(|key| self.blocks.pin(*key))
                 .collect::<Option<Vec<_>>>();
-            if let Some(blocks) = blocks {
-                let hit = Hit {
-                    storage: self,
-                    blocks,
-                    offset: 0,
-                    end: record.length,
-                    length: record.length,
-                    id: Some(record.id),
-                    _permit: permit,
-                };
-                return Ok(Some((record.decode()?, Box::new(hit))));
-            }
+            let prepared = match (blocks, record.decode()) {
+                (Some(blocks), Ok(meta)) => {
+                    let first = match blocks.first() {
+                        Some(block) => {
+                            tokio::time::timeout(FIRST_BLOCK_BUDGET, block.read(&self.blocks))
+                                .await
+                                .ok()
+                                .flatten()
+                        }
+                        None => Some(Bytes::new()),
+                    };
+                    first.map(|first| (meta, blocks, first))
+                }
+                (_, Err(error)) => {
+                    tracing::debug!(%error, "OFC HTTP cached metadata is unreadable");
+                    None
+                }
+                (None, Ok(_)) => None,
+            };
             let mut index = self
                 .index
                 .lock()
@@ -492,6 +681,19 @@ impl Storage for HttpStorage {
                 .peek(&compact)
                 .is_some_and(|entry| entry.revision() == record.revision())
             {
+                if let Some((meta, blocks, first)) = prepared {
+                    let hit = Hit {
+                        storage: self,
+                        blocks,
+                        first,
+                        offset: 0,
+                        end: record.length,
+                        length: record.length,
+                        id: record.id,
+                        _permit: permit,
+                    };
+                    return Ok(Some((meta, Box::new(hit))));
+                }
                 index.remove(&compact);
             }
         }
@@ -509,6 +711,7 @@ impl Storage for HttpStorage {
             .get::<SharedLookup>()
             .filter(|_| sharing::explicit_public(meta))
             .map(|lookup| lookup.scope);
+        let resource = key.extensions.get::<ResourceStamp>().copied();
         let key = key.to_compact();
         let admission = self.reserve_fill(
             key.clone(),
@@ -518,6 +721,7 @@ impl Storage for HttpStorage {
                 .get(http::header::CONTENT_LENGTH)
                 .and_then(|value| value.to_str().ok()?.parse().ok()),
             None,
+            resource,
         );
         Ok(Box::new(Miss::new(self, key, admission)))
     }
@@ -629,6 +833,7 @@ struct Admission {
     scope: Option<[u8; 32]>,
     declared_length: Option<usize>,
     peer: Option<PeerFence>,
+    resource: Option<ResourceStamp>,
     _permit: OwnedSemaphorePermit,
 }
 
@@ -664,7 +869,11 @@ impl Miss {
                 .index
                 .lock()
                 .expect("OFC HTTP cache index lock poisoned");
-            if index.pending.get(&self.key) == Some(&admission.id) {
+            if index
+                .pending
+                .get(&self.key)
+                .is_some_and(|pending| pending.id == admission.id)
+            {
                 index.pending.remove(&self.key);
             }
         }
@@ -737,7 +946,11 @@ impl HandleMiss for Miss {
             .index
             .lock()
             .expect("OFC HTTP cache index lock poisoned");
-        if index.pending.get(&self.key) != Some(&admission.id) {
+        if index
+            .pending
+            .get(&self.key)
+            .is_none_or(|pending| pending.id != admission.id)
+        {
             return Err(Error::explain(
                 InternalError,
                 "OFC HTTP cache admission was superseded",
@@ -748,6 +961,9 @@ impl HandleMiss for Miss {
             .peer
             .as_ref()
             .is_some_and(|peer| !peer.current(&index))
+            || admission
+                .resource
+                .is_some_and(|stamp| !index.stamp_current(stamp))
             || admission
                 .declared_length
                 .is_some_and(|length| length != self.length)
@@ -760,6 +976,7 @@ impl HandleMiss for Miss {
                     blocks: self.blocks.iter().map(BlockRef::key).collect(),
                     length: self.length,
                     touched: Instant::now(),
+                    resource: admission.resource.map(|stamp| stamp.id),
                     scope: admission.scope,
                     share_header,
                 },
@@ -789,17 +1006,13 @@ impl PeerFence {
     fn current(&self, index: &Index) -> bool {
         index.peer_fence == self.fence
             && self.expires > SystemTime::now()
-            && index
-                .directory
-                .as_ref()
-                .zip(index.snapshot.as_ref())
-                .and_then(|(directory, snapshot)| sharing::scope(directory, self.route, snapshot))
-                == Some(self.scope)
+            && index.http_scope(self.route) == Some(self.scope)
     }
 }
 
 struct PeerCopy {
     key: CompactCacheKey,
+    resource: ResourceStamp,
     fence: PeerFence,
     metadata: (Vec<u8>, Vec<u8>),
     chunks: Vec<Bytes>,
@@ -825,6 +1038,7 @@ impl PeerHit {
             None,
             Some(self.response.length),
             Some(copy.fence),
+            Some(copy.resource),
         );
         if admission.is_none() {
             return;
@@ -882,10 +1096,11 @@ impl HandleHit for PeerHit {
 struct Hit {
     storage: &'static HttpStorage,
     blocks: Vec<BlockRef>,
+    first: Bytes,
     offset: usize,
     end: usize,
     length: usize,
-    id: Option<CacheEntryId>,
+    id: CacheEntryId,
     _permit: OwnedSemaphorePermit,
 }
 
@@ -895,11 +1110,17 @@ impl HandleHit for Hit {
         if self.offset == self.end {
             return Ok(None);
         }
-        let block = &self.blocks[self.offset / BLOCK_SIZE];
-        let bytes = block
-            .read(&self.storage.blocks)
-            .await
-            .ok_or_else(|| Error::explain(InternalError, "OFC HTTP cache block is unreadable"))?;
+        let index = self.offset / BLOCK_SIZE;
+        let bytes = if index == 0 {
+            self.first.clone()
+        } else {
+            self.blocks[index]
+                .read(&self.storage.blocks)
+                .await
+                .ok_or_else(|| {
+                    Error::explain(InternalError, "OFC HTTP cache block is unreadable")
+                })?
+        };
         let start = self.offset % BLOCK_SIZE;
         let count = (self.end - self.offset).min(bytes.len() - start);
         self.offset += count;
@@ -933,7 +1154,7 @@ impl HandleHit for Hit {
     }
 
     fn entry_id(&self) -> Option<CacheEntryId> {
-        self.id
+        Some(self.id)
     }
 
     fn as_any(&self) -> &(dyn Any + Send + Sync) {
@@ -1005,5 +1226,97 @@ mod tests {
 
         let index = storage.index.lock().unwrap();
         assert!(index.peer_invalidated(&compact.primary));
+    }
+
+    #[tokio::test]
+    async fn write_invalidates_all_resource_variants_and_fences_older_reads() {
+        let blocks = Arc::new(ofc::Cache::new(
+            ofc::Settings {
+                ofc_memory_capacity_mib: 1,
+                ofc_disk_capacity_mib: 0,
+                ..Default::default()
+            },
+            Default::default(),
+        ));
+        let storage = Box::leak(Box::new(HttpStorage::new(blocks, Default::default())));
+        let trace = Span::inactive().handle();
+        let now = SystemTime::now();
+        let meta = CacheMeta::new(
+            now + Duration::from_secs(60),
+            now,
+            0,
+            0,
+            ResponseHeader::build(200, None).unwrap(),
+        );
+        let id = [1; 16];
+        let mut local = CacheKey::new("local", "");
+        let mut peer = CacheKey::new("group", "");
+        let mut other = CacheKey::new("other site", "");
+        for (key, route) in [(&mut local, 1), (&mut peer, 1), (&mut other, 2)] {
+            storage.bind_resource(key, route, id);
+            let mut fill = storage.get_miss_handler(key, &meta, &trace).await.unwrap();
+            fill.write_body(Bytes::from_static(b"old"), true)
+                .await
+                .unwrap();
+            fill.finish().await.unwrap();
+        }
+        let mut older = CacheKey::new("older request", "");
+        storage.bind_resource(&mut older, 1, id);
+        storage.notify_write(1, id).await;
+        assert!(storage.lookup(&local, &trace).await.unwrap().is_none());
+        assert!(storage.lookup(&peer, &trace).await.unwrap().is_none());
+        assert!(storage.lookup(&other, &trace).await.unwrap().is_some());
+        let mut delayed = storage
+            .get_miss_handler(&older, &meta, &trace)
+            .await
+            .unwrap();
+        delayed
+            .write_body(Bytes::from_static(b"old"), true)
+            .await
+            .unwrap();
+        assert!(delayed.finish().await.is_err());
+        assert!(storage.lookup(&older, &trace).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn corrupt_first_disk_block_is_a_cache_miss() {
+        let directory = tempfile::tempdir().unwrap();
+        let blocks = Arc::new(ofc::Cache::new(
+            ofc::Settings {
+                ofc_memory_capacity_mib: 0,
+                ofc_disk_capacity_mib: 4,
+                ofc_archive_capacity_mib: 0,
+                ofc_disk_reserve_mib: 0,
+                ..Default::default()
+            },
+            Default::default(),
+        ));
+        blocks.initialize_disk(directory.path()).await;
+        let storage = Box::leak(Box::new(HttpStorage::new(blocks, Default::default())));
+        let trace = Span::inactive().handle();
+        let key = CacheKey::new("test", "");
+        let now = SystemTime::now();
+        let meta = CacheMeta::new(
+            now + Duration::from_secs(60),
+            now,
+            0,
+            0,
+            ResponseHeader::build(200, None).unwrap(),
+        );
+        let mut fill = storage.get_miss_handler(&key, &meta, &trace).await.unwrap();
+        fill.write_body(Bytes::from_static(b"disk data"), true)
+            .await
+            .unwrap();
+        fill.finish().await.unwrap();
+        assert!(storage.lookup(&key, &trace).await.unwrap().is_some());
+        let segment = directory.path().join("ofc/0000000000000000.ofc");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(segment)
+            .unwrap()
+            .set_len(0)
+            .unwrap();
+        assert!(storage.lookup(&key, &trace).await.unwrap().is_none());
+        assert!(storage.index.lock().unwrap().entries.is_empty());
     }
 }

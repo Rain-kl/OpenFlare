@@ -21,6 +21,8 @@ sidebar: false
 
 ### 🛠 修复
 
+- Edge 在写请求成功后清除对应 URL 的缓存变体，并通知可达的 OFC 共享节点。`304` 更新 `Vary` 时淘汰旧变体，`only-if-cached` 未命中返回 `504`。
+- 本机缓存会在发送响应头前检查首块，损坏或慢读时继续尝试其他缓存或回源。其他站点的配置更新可保留当前站点的缓存。
 - Edge 计算 HTTP 缓存有效期时计入上游缓存年龄，条件验证使用本次响应的时间。`no-cache` 响应只有在成功验证后才会复用，允许使用陈旧内容的请求可后台刷新。
 - 选择「接入本机 Edge」的 Compute 站点可经已授权的 Edge 互联路径访问。远端入口按链路时延转发，由 Compute 所在主机的 Edge 通过 Unix Socket 调用。
 - 将边缘计算接入路径从常规内网穿透 Tunnel 中剥离，`openflare-compute` 现启动后按同机 Unix Socket、直连 HTTP(S)、中继内网穿透顺序自动探测并向主控上报可用路径，避免跨主机误判 Unix Socket 可达或依赖额外的 `openflared` 隧道配置。

@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const CLOCK_SKEW: Duration = Duration::from_secs(2);
-const MAX_TTL: Duration = Duration::from_secs(3600);
+pub(super) const MAX_TTL: Duration = Duration::from_secs(3600);
 
 pub(super) struct Directory {
     pub(super) policy: http_cache::Directory,
@@ -25,30 +25,34 @@ pub(super) struct SharedLookup {
     pub(super) variant: Option<http_cache::VariantHeaders>,
 }
 
-pub(super) fn allowed_request(request: &RequestHeader) -> bool {
+pub(super) fn group_request(request: &RequestHeader) -> bool {
     request.method == http::Method::GET
         && [
             header::COOKIE,
             header::AUTHORIZATION,
             header::PROXY_AUTHORIZATION,
-            header::CACHE_CONTROL,
-            header::PRAGMA,
         ]
         .iter()
         .all(|name| !request.headers.contains_key(name))
 }
 
-pub(super) fn scope(directory: &Directory, route: u64, snapshot: &str) -> Option<[u8; 32]> {
+pub(super) fn allowed_request(request: &RequestHeader) -> bool {
+    group_request(request)
+        && !request.headers.contains_key(header::PRAGMA)
+        && (!request.headers.contains_key(header::CACHE_CONTROL) || super::only_if_cached(request))
+}
+
+pub(super) fn scope(directory: &Directory, route: u64, revision: &str) -> Option<[u8; 32]> {
     (directory.expires > std::time::Instant::now()
         && directory.policy.routes.binary_search(&route).is_ok())
     .then(|| {
         let mut digest = Sha256::new();
-        digest.update(b"openflare-ofc-http-v1");
+        digest.update(b"openflare-ofc-http-route-v1");
         digest.update(directory.policy.generation.to_be_bytes());
         digest.update(route.to_be_bytes());
         digest.update([directory.policy.group.len() as u8]);
         digest.update(directory.policy.group.as_bytes());
-        digest.update(snapshot.as_bytes());
+        digest.update(revision.as_bytes());
         digest.finalize().into()
     })
 }
@@ -86,9 +90,10 @@ pub(super) fn set_key(
     hash.update(key.primary_bin());
     let primary: [u8; 16] = hash.finalize()[..16].try_into().expect("fixed hash prefix");
     key.set_primary_bin_override(primary);
-    let variant = http_cache::VARY_NAMES.map(|name| vary_values(request, name));
-    // Bound the wire request even when all values use four-byte JSON integer encodings.
-    let variant = (variant.iter().map(Vec::len).sum::<usize>() <= 1024).then_some(variant);
+    let variant = (allowed_request(request) && !super::has_refresh_directive(request))
+        .then(|| http_cache::VARY_NAMES.map(|name| vary_values(request, name)))
+        // Bound the wire request even with four-byte JSON integer encodings.
+        .filter(|variant| variant.iter().map(Vec::len).sum::<usize>() <= 1024);
     key.extensions.insert(SharedLookup {
         route,
         scope,

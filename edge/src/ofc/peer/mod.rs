@@ -95,6 +95,7 @@ impl Candidate {
 #[serde(untagged)]
 enum Message {
     HttpCache(http_cache::Request),
+    HttpInvalidate(http_cache::InvalidateRequest),
     Routed(route::Envelope),
     BatchRead(Request),
     Fill(fill::FillRequest<Request>),
@@ -746,6 +747,29 @@ impl RegionalCache {
                 let permit = self.http_exports.try_acquire().ok();
                 let source = permit.as_ref().and(self.http_source);
                 http_cache::serve(request, source, send).await
+            }
+            Message::HttpInvalidate(request) => {
+                ensure!(
+                    !backbone,
+                    "OFC HTTP invalidation is scoped to its network group"
+                );
+                let invalidation = request.http_invalidate;
+                ensure!(
+                    invalidation.remaining_hops < http_cache::INVALIDATION_HOPS
+                        && invalidation.version != [0; 16],
+                    "invalid HTTP cache invalidation"
+                );
+                let relay = self
+                    .http_source
+                    .and_then(|source| source.invalidate_http(&invalidation))
+                    .context("HTTP cache invalidation is not authorized")?;
+                if relay {
+                    self.notify_http_write(invalidation, Some(&peer)).await;
+                }
+                let mut send = send;
+                send.write_all(&[1]).await?;
+                send.finish()?;
+                Ok(())
             }
             Message::Routed(envelope) => {
                 self.serve_route(&peer, &connection, source, send, &message, envelope)

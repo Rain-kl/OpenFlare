@@ -54,6 +54,7 @@ pub struct RequestLogContext {
     next_response_write: Option<Instant>,
     cache_request_sent_at: Option<Instant>,
     cache_validation: Option<ResponseHeader>,
+    cache_validation_changed_vary: bool,
     origin_error_body: Option<bytes::Bytes>,
     origin_error_replaced: bool,
     permit: Option<policy::RequestPermit>,
@@ -86,6 +87,7 @@ impl Default for RequestLogContext {
             next_response_write: None,
             cache_request_sent_at: None,
             cache_validation: None,
+            cache_validation_changed_vary: false,
             origin_error_body: None,
             origin_error_replaced: false,
             permit: None,
@@ -247,7 +249,25 @@ impl ProxyHttp for ProxyService {
         ctx: &mut Self::CTX,
     ) -> Result<()> {
         if session.cache.enabled() && response.status == http::StatusCode::NOT_MODIFIED {
+            ctx.cache_validation_changed_vary =
+                session.cache.maybe_cache_meta().is_some_and(|meta| {
+                    cache::validation_changes_vary(meta.response_header(), response)
+                });
             ctx.cache_validation = Some(response.clone());
+        }
+        let write_succeeded = !session.req_header().method.is_safe()
+            && (response.status.is_success() || response.status.is_redirection());
+        if write_succeeded || ctx.cache_validation_changed_vary {
+            if let Some(route) = ctx
+                .snapshot
+                .as_ref()
+                .and_then(|config| config.route_for_host(&ctx.host))
+                .filter(|route| route.cache.is_some() && !route.is_pages())
+            {
+                self.cache
+                    .notify_write(route.id, &ctx.host, session.req_header())
+                    .await;
+            }
         }
         if let Some(attempt) = ctx
             .remote_compute
@@ -305,6 +325,11 @@ impl ProxyHttp for ProxyService {
         response: &mut ResponseHeader,
         ctx: &mut Self::CTX,
     ) -> Result<()> {
+        if ctx.cache_validation_changed_vary {
+            if let Some(validation) = ctx.cache_validation.as_ref() {
+                cache::use_validation_vary(response, validation)?;
+            }
+        }
         self.filter_response(session, response, ctx).await
     }
 
@@ -367,19 +392,28 @@ impl ProxyHttp for ProxyService {
             .as_ref()
             .ok_or_else(|| Error::explain(InternalError, "cache snapshot disappeared"))?;
         let max_object = session.cache.max_file_size_bytes().unwrap_or_default();
+        let route = snapshot
+            .route_for_host(&ctx.host)
+            .ok_or_else(|| Error::explain(InternalError, "cache route disappeared"))?;
+        let route_revision = snapshot
+            .cache_routes
+            .get(&route.id)
+            .ok_or_else(|| Error::explain(InternalError, "cache route revision disappeared"))?;
         let release_namespace = ctx.compute_release.as_ref().map(|release| {
             format!(
                 "{}/compute/{}/{}",
-                snapshot.payload_checksum, release.deployment_id, release.release_sequence
+                route_revision, release.deployment_id, release.release_sequence
             )
         });
         let mut key = cache::key(
             session.req_header(),
             if ctx.https { "https" } else { "http" },
             &ctx.host,
-            release_namespace.as_deref().unwrap_or(&snapshot.payload_checksum),
+            release_namespace.as_deref().unwrap_or(route_revision),
             max_object,
         );
+        self.cache
+            .bind_resource(&mut key, route.id, &ctx.host, session.req_header());
         self.cache.sharing_key(
             &mut key,
             session.req_header(),
@@ -388,6 +422,20 @@ impl ProxyHttp for ProxyService {
             max_object,
         );
         Ok(key)
+    }
+
+    async fn proxy_upstream_filter(
+        &self,
+        session: &mut Session,
+        _: &mut Self::CTX,
+    ) -> Result<bool> {
+        if cache::only_if_cached(session.req_header()) {
+            return Err(Error::explain(
+                HTTPStatus(504),
+                "only-if-cached request has no usable cached response",
+            ));
+        }
+        Ok(true)
     }
 
     fn cache_vary_filter(
@@ -415,12 +463,13 @@ impl ProxyHttp for ProxyService {
 
     fn should_serve_stale(
         &self,
-        _: &mut Session,
+        session: &mut Session,
         _: &mut Self::CTX,
         error: Option<&Error>,
     ) -> bool {
         // Pingora checks the response's stale window before calling this hook.
-        error.is_none_or(|error| error.esource() == &pingora_error::ErrorSource::Upstream)
+        !cache::only_if_cached(session.req_header())
+            && error.is_none_or(|error| error.esource() == &pingora_error::ErrorSource::Upstream)
     }
 
     fn response_cache_filter(
@@ -441,7 +490,7 @@ impl ProxyHttp for ProxyService {
             response,
             policy,
             ctx.compute_release.is_some(),
-            ctx.cache_validation.take(),
+            ctx.cache_validation.as_ref(),
             ctx.cache_request_sent_at
                 .map_or(Duration::ZERO, |sent| sent.elapsed()),
         ))
@@ -455,6 +504,7 @@ impl ProxyHttp for ProxyService {
     ) -> Result<()> {
         self.prepare_upstream_request(session, request, ctx).await?;
         ctx.cache_validation = None;
+        ctx.cache_validation_changed_vary = false;
         ctx.cache_request_sent_at = session.cache.enabled().then(Instant::now);
         Ok(())
     }

@@ -137,6 +137,7 @@ pub struct AppliedConfig {
     pub waf: crate::policy::CompiledWaf,
     pub certificates: HashMap<u64, LoadedCertificate>,
     pub pages_releases: HashMap<u64, String>,
+    pub(crate) cache_routes: Arc<HashMap<u64, String>>,
     upstream_cursors: Arc<HashMap<u64, std::sync::atomic::AtomicUsize>>,
 }
 
@@ -235,6 +236,16 @@ pub fn decode(
     validate(&config)?;
     let waf = crate::policy::compile_waf(&config.waf)?;
     let certificates = load_certificates(&config)?;
+    let cache_routes = config
+        .routes
+        .iter()
+        .filter(|route| route.enabled && route.cache.is_some())
+        .map(|route| {
+            // RouteCache is omitted by Route's wire representation.
+            let encoded = serde_json::to_vec(&(route, &route.cache))?;
+            Ok((route.id, hex::encode(Sha256::digest(encoded))))
+        })
+        .collect::<Result<HashMap<_, _>>>()?;
     let upstream_cursors = Arc::new(
         config
             .routes
@@ -253,6 +264,7 @@ pub fn decode(
         waf,
         certificates,
         pages_releases: HashMap::new(),
+        cache_routes: Arc::new(cache_routes),
         upstream_cursors,
     })
 }

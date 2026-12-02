@@ -576,10 +576,10 @@ impl Runtime {
             site.reconcile(self, node_id, &manifest, wake).await;
             if let Some(cache) = self.http_cache {
                 let snapshot = self.state.current();
-                cache.set_http_snapshot(
+                cache.set_http_routes(
                     snapshot
                         .as_ref()
-                        .map(|snapshot| snapshot.payload_checksum.as_str()),
+                        .map(|snapshot| snapshot.cache_routes.clone()),
                 );
             }
             pages_wake.notify_one();
