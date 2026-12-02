@@ -2,7 +2,7 @@
 
 import base64
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
-from contextlib import ExitStack
+from contextlib import contextmanager, ExitStack
 import hashlib
 import hmac
 import http.client
@@ -508,7 +508,7 @@ def start_ws_origin(cert_path=None, key_path=None):
                     f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
                 ).encode()
             )
-            conn.settimeout(5)
+            conn.settimeout(15)
             while True:
                 opcode, payload = read_ws_frame(conn)
                 if opcode == 8:
@@ -539,6 +539,32 @@ def start_ws_origin(cert_path=None, key_path=None):
     return listener, state
 
 
+@contextmanager
+def websocket(tls_port, host):
+    client_ctx = ssl.create_default_context()
+    client_ctx.check_hostname = False
+    client_ctx.verify_mode = ssl.CERT_NONE
+    key = base64.b64encode(os.urandom(16)).decode()
+    with socket.create_connection(("127.0.0.1", tls_port), timeout=5) as raw:
+        with client_ctx.wrap_socket(raw, server_hostname=host) as conn:
+            conn.sendall(
+                (
+                    f"GET /ws HTTP/1.1\r\nHost: {host}\r\n"
+                    "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                    f"Sec-WebSocket-Key: {key}\r\n"
+                    "Sec-WebSocket-Version: 13\r\n\r\n"
+                ).encode()
+            )
+            response = b""
+            while b"\r\n\r\n" not in response:
+                chunk = conn.recv(4096)
+                assert chunk, response
+                response += chunk
+            status_line = response.split(b"\r\n", 1)[0]
+            assert b"101 Switching Protocols" in status_line, response
+            yield conn
+
+
 def assert_ws_echo(tls_port, host):
     def recv_exact(conn, size):
         buf = bytearray()
@@ -562,26 +588,7 @@ def assert_ws_echo(tls_port, host):
             length = struct.unpack("!H", recv_exact(conn, 2))[0]
         return b0 & 0x0F, recv_exact(conn, length)
 
-    client_ctx = ssl.create_default_context()
-    client_ctx.check_hostname = False
-    client_ctx.verify_mode = ssl.CERT_NONE
-    raw = socket.create_connection(("127.0.0.1", tls_port), timeout=5)
-    with client_ctx.wrap_socket(raw, server_hostname=host) as conn:
-        conn.sendall(
-            (
-                f"GET /ws HTTP/1.1\r\nHost: {host}\r\n"
-                "Upgrade: websocket\r\nConnection: Upgrade\r\n"
-                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
-                "Sec-WebSocket-Version: 13\r\n\r\n"
-            ).encode()
-        )
-        response = b""
-        while b"\r\n\r\n" not in response:
-            chunk = conn.recv(4096)
-            assert chunk, response
-            response += chunk
-        status_line = response.split(b"\r\n", 1)[0]
-        assert b"101 Switching Protocols" in status_line, response
+    with websocket(tls_port, host) as conn:
         send_masked(conn, b"ping")
         assert read_unmasked(conn) == (1, b"echo:ping")
         send_masked(conn, b"slow")
@@ -944,6 +951,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
             snapshot["snapshot"]["waf"]["bindings"] = []
         if tunnel_connector:
             snapshot["snapshot"]["routes"] = [
+                pages_route,
                 route("", 20, "tunnel.edge.test", upstreams=[], upstream_type="tunnel", tunnel_id=7),
                 route("", 21, "tunnel-ws.edge.test", upstreams=[], upstream_type="tunnel", tunnel_id=7),
             ]
@@ -1140,7 +1148,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                     wait_for(lambda: any(hb.get("tunnel_ingress", {}).get("verified_attachments") for hb in b.heartbeats), seconds=20)
                     a_peer, b_peer = advertise(a), advertise(b)
                     a.ofc_neighbors, b.ofc_neighbors = [b_peer], [a_peer]
-                    graph = [graph_edge(a, b, a_peer, b_peer, three_hop=True, tunnel=True)]
+                    graph = [graph_edge(a, b, a_peer, b_peer, three_hop=True, tunnel=True, ofpd=True)]
                     for node in (a, b):
                         node.ofc_graph_revision, node.ofc_graph = "three-hop.v1", graph
                         node.tunnel_routing = dict(schema_version=1, generated_at_unix=int(time.time()), tunnels=[dict(tunnel_id=7,
@@ -1158,6 +1166,16 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                     assert wait_for(lambda: tunnel_request(b_port) == expected)
                     assert wait_for(lambda: tunnel_request(a_port) == expected)
                     assert_ws_echo(a_port, "tunnel-ws.edge.test")
+                    assert request(b_port, 0, OFPD_BLOCK - 1) == (206, body[:OFPD_BLOCK])
+                    tail = (block_count - 1) * OFPD_BLOCK
+                    assert request(a_port, tail, tail) == (206, body[tail:tail + 1])
+                    for node in (a, b):
+                        node.ofpd_reads.clear()
+                    with ExitStack() as held_streams:
+                        for _ in range(32):
+                            held_streams.enter_context(websocket(a_port, "tunnel-ws.edge.test"))
+                        assert request(a_port, 0, OFPD_BLOCK - 1) == (206, body[:OFPD_BLOCK])
+                        assert not spans(a) and not spans(b), (spans(a), spans(b))
                     with socket.create_connection(("127.0.0.1", user_tcp_port), 3) as tcp:
                         tcp.sendall(b"tcp through edge")
                         assert tcp.recv(128) == b"tcp through edge"
@@ -1793,6 +1811,8 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                         if err_rows:
                             rec["error_samples"] = [(r[0], r[4]) for r in err_rows[:5]]
                         print(json.dumps(rec), flush=True)
+                        if expect_status is not None and not name.startswith("_probe_"):
+                            assert all(row[0] == expect_status for row in results), (name, rec)
                         return rec
                     finally:
                         for c_item in conns:
@@ -2052,7 +2072,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                     "stream16m_2hop_c1_ratio": round(m2_t1["throughput_mib_s"] / d_t1["throughput_mib_s"], 4) if d_t1["throughput_mib_s"] else 0.0,
                 }
                 print(json.dumps({"summary": summary}), flush=True)
-                print("5B Compute + Pages benchmark passed")
+                print("5B Compute + Pages benchmark completed")
                 return
             if compute_mesh:
                 calls = []
