@@ -30,8 +30,7 @@ Usage:
     --server-url URL --token-file PATH [-- COMPUTE_ARGS...]
   install-openflare-compute.sh --update [canary | --version TAG]
 
-The default channel is stable. Pass runtime options such as --direct-listen,
---direct-url, --tls-cert, --tls-key, or --host-fingerprint after --.
+The default channel is stable. Pass runtime options such as --host-fingerprint after --.
 --install-or-update uses the installation arguments only on a new host.
 Update refreshes the managed systemd unit and preserves its startup arguments and node token.
 EOF

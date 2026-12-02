@@ -1168,14 +1168,18 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 work.mkdir(mode=0o700)
                 token_path = work / "token"
                 token_path.write_text(compute_token)
+                retired_port = unused_port()
                 with (work / "compute.log").open("w") as log:
                     worker = subprocess.Popen([compute_binary, "--server-url", f"http://127.0.0.1:{a.server_port}",
                                                "--token-file", str(token_path), "--control-socket", str(work / "controller.sock"),
-                                               "--socket", str(work / "invoke.sock"), "--host-fingerprint", "separate-host"],
+                                               "--socket", str(work / "invoke.sock"), "--host-fingerprint", "separate-host",
+                                               "--direct-listen", f"127.0.0.1:{retired_port}"],
                                               stdout=log, stderr=subprocess.STDOUT)
                 cleanup.callback(stop, worker)
                 try:
                     wait_for(lambda: a.compute_fixture["ready"].is_set() and any(hb.get("tunnel_ingress", {}).get("verified_attachments") for hb in b.heartbeats), seconds=25)
+                    with socket.socket() as direct:
+                        assert direct.connect_ex(("127.0.0.1", retired_port)) != 0
                     a_peer, b_peer = advertise(a), advertise(b)
                     a.ofc_neighbors, b.ofc_neighbors = [b_peer], [a_peer]
                     graph = [graph_edge(a, b, a_peer, b_peer, compute=True, three_hop=True)]

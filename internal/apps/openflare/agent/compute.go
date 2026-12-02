@@ -106,11 +106,11 @@ func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, input 
 	previous := *node
 	applyNodeRuntime(ctx, node, payload, true)
 	updateNodeCapability(ctx, node, protocol.ComputeEdgeIngressCapability, input.EdgeIngress)
-	directReady := input.DirectIngress || input.DirectSelfProbeOK
+	directReady := !input.EdgeIngress && (input.DirectIngress || input.DirectSelfProbeOK)
 	updateNodeCapability(ctx, node, protocol.ComputeDirectCapability, directReady)
 	node.ComputeDirectListen = strings.TrimSpace(input.DirectListen)
 	advertisedDirect := ""
-	if trimmedDirect := strings.TrimSpace(input.DirectURL); trimmedDirect != "" {
+	if trimmedDirect := strings.TrimSpace(input.DirectURL); !input.EdgeIngress && trimmedDirect != "" {
 		if endpoint, parseErr := protocol.ParseComputeEndpoint(trimmedDirect); parseErr == nil {
 			advertisedDirect = endpoint.String()
 		}

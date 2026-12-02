@@ -351,7 +351,7 @@ func buildComputePathsForEdge(
 	}
 
 	// Priority 2: public direct HTTPS endpoint.
-	if target.Mode.AllowsPath(model.ComputePathKindDirect) && target.DirectURL != "" && (!liveOnly || target.HasDirectCapability) {
+	if !target.AutomaticIngress && target.Mode.AllowsPath(model.ComputePathKindDirect) && target.DirectURL != "" && (!liveOnly || target.HasDirectCapability) {
 		if endpoint, err := protocol.ParseComputeEndpoint(target.DirectURL); err == nil {
 			path := protocol.ComputePath{
 				Kind:      model.ComputePathKindDirect,
@@ -435,6 +435,7 @@ func computePathTargetFromNode(node *model.OpenFlareNode) computePathTarget {
 		InvokeSocket:        strings.TrimSpace(node.ComputeInvokeSocket),
 		DirectURL:           strings.TrimSpace(node.EffectiveComputeDirectURL()),
 		HasDirectCapability: node.HasCapability(protocol.ComputeDirectCapability),
+		AutomaticIngress:    node.HasCapability(protocol.ComputeEdgeIngressCapability),
 		SigningKey:          signingKeyForToken(node.AccessToken),
 	}
 }

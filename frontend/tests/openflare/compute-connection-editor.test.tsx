@@ -1,17 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { NextIntlClientProvider } from 'next-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { NodeEditorDialog } from '@/app/(main)/nodes/components/node-editor-dialog';
-import { TunnelService } from '@/lib/services/openflare';
+import { NodeTagService } from '@/lib/services/openflare';
 import en from '@/messages/en.json';
 
 afterEach(() => {
@@ -19,27 +13,20 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('defaults to the local Edge and saves a relay pool only in relay mode', async () => {
-  HTMLElement.prototype.hasPointerCapture = vi.fn(() => false);
-  HTMLElement.prototype.setPointerCapture = vi.fn();
-  HTMLElement.prototype.releasePointerCapture = vi.fn();
-  HTMLElement.prototype.scrollIntoView = vi.fn();
+it('saves a Compute instance with a region and multiple ordinary tags', async () => {
   const user = userEvent.setup();
   const onSubmit = vi.fn().mockResolvedValue(undefined);
-  const pools = vi.spyOn(TunnelService, 'listPools').mockResolvedValue([
-    {
-      id: 10,
-      pool_key: 'tokyo',
-      name: 'Tokyo',
-      is_default: false,
-      description: '',
-      region: '',
-      routing_policy: {},
-      relay_count: 1,
-      tunnel_count: 0,
-      created_at: '',
-      updated_at: '',
-    },
+  const tag = {
+    color: 'blue',
+    description: '',
+    default_weight: 100,
+    created_at: '',
+    updated_at: '',
+  } as const;
+  vi.spyOn(NodeTagService, 'list').mockResolvedValue([
+    { ...tag, id: 1, name: 'Tokyo', slug: 'tokyo', kind: 'region' },
+    { ...tag, id: 2, name: 'Fast', slug: 'fast', kind: 'ordinary' },
+    { ...tag, id: 3, name: 'Stable', slug: 'stable', kind: 'ordinary' },
   ]);
 
   render(
@@ -57,68 +44,23 @@ it('defaults to the local Edge and saves a relay pool only in relay mode', async
     </NextIntlClientProvider>,
   );
 
-  const labels = en.compute;
-  const mode = screen.getByRole('combobox', { name: labels.connectionMode });
-  expect(mode).toHaveTextContent(labels.connectionModes.local_unix);
-  expect(
-    screen.queryByLabelText(labels.directEndpoint),
-  ).not.toBeInTheDocument();
-  expect(pools).not.toHaveBeenCalled();
-  fireEvent.change(screen.getByLabelText(en.nodes.editor.name), {
-    target: { value: 'Build Worker' },
-  });
-  const save = screen.getByRole('button', { name: labels.createInstance });
-  await user.click(save);
-  await waitFor(() =>
-    expect(onSubmit).toHaveBeenLastCalledWith(
-      expect.objectContaining({ compute_connection_mode: 'local_unix' }),
-    ),
-  );
-  expect(onSubmit.mock.lastCall?.[0]).not.toHaveProperty(
-    'compute_relay_pool_id',
-  );
-
-  await user.click(mode);
+  await user.type(screen.getByLabelText(en.nodes.editor.name), 'Build Worker');
+  for (const name of ['Tokyo', 'Fast', 'Stable']) {
+    await user.click(await screen.findByRole('checkbox', { name }));
+  }
   await user.click(
-    screen.getByRole('option', { name: labels.connectionModes.relay }),
+    screen.getByRole('button', { name: en.compute.createInstance }),
   );
-  const pool = await screen.findByRole('combobox', { name: labels.relayPool });
-  await waitFor(() => expect(pool).toBeEnabled());
-  await user.click(save);
-  expect(await screen.findByText(labels.relayPoolRequired)).toBeInTheDocument();
-  expect(onSubmit).toHaveBeenCalledTimes(1);
-  await user.click(pool);
-  await user.click(screen.getByRole('option', { name: 'Tokyo (tokyo)' }));
-  await user.click(save);
   await waitFor(() =>
-    expect(onSubmit).toHaveBeenLastCalledWith(
+    expect(onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({
-        compute_connection_mode: 'relay',
-        compute_relay_pool_id: 10,
+        node_type: 'compute_node',
+        tags: [{ tag_id: 1 }, { tag_id: 2 }, { tag_id: 3 }],
       }),
     ),
   );
-
-  await user.click(mode);
-  await user.click(
-    screen.getByRole('option', { name: labels.connectionModes.direct }),
-  );
-  expect(
-    screen.queryByRole('combobox', { name: labels.relayPool }),
-  ).not.toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText(labels.directEndpoint), {
-    target: { value: 'https://compute.example.test' },
-  });
-  await user.click(save);
-  await waitFor(() =>
-    expect(onSubmit).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        compute_connection_mode: 'direct',
-        compute_direct_url: 'https://compute.example.test',
-      }),
-    ),
-  );
+  expect(onSubmit.mock.lastCall?.[0]).not.toHaveProperty('network_group');
   expect(onSubmit.mock.lastCall?.[0]).not.toHaveProperty(
-    'compute_relay_pool_id',
+    'compute_connection_mode',
   );
 });

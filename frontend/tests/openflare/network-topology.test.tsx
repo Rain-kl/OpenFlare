@@ -230,7 +230,7 @@ describe('compute topology display and diagnostics', () => {
     ).toBeInTheDocument();
   });
 
-  it('shows compute invoke socket, host fingerprint, and non-blocking HTTP warning', () => {
+  it('shows the compute invoke socket, host fingerprint, and execution region', () => {
     const baseNode = {
       id: 9,
       node_id: 'cmp-9',
@@ -262,7 +262,6 @@ describe('compute topology display and diagnostics', () => {
       latest_support_file_count: 0,
       created_at: '2026-12-01T00:00:00Z',
       updated_at: '2026-12-01T00:00:00Z',
-      compute_direct_url: 'http://10.0.0.5:8443',
       compute_invoke_socket: '/run/openflare/compute-invoke.sock',
       host_fingerprint: 'abcd1234hostfp',
     } as unknown as NodeItem;
@@ -272,21 +271,6 @@ describe('compute topology display and diagnostics', () => {
       screen.getByText('/run/openflare/compute-invoke.sock'),
     ).toBeInTheDocument();
     expect(screen.getByText('abcd1234hostfp')).toBeInTheDocument();
-    expect(
-      screen.getByText(en.compute.directEndpointHttpWarning),
-    ).toBeInTheDocument();
-
-    cleanup();
-    renderWithIntl(
-      <ComputeInstanceSettingsTab
-        node={{
-          ...baseNode,
-          compute_direct_url: 'https://compute.example.com:8443',
-        }}
-      />,
-    );
-    expect(
-      screen.queryByText(en.compute.directEndpointHttpWarning),
-    ).not.toBeInTheDocument();
+    expect(screen.getByText(en.compute.mainRegion)).toBeInTheDocument();
   });
 });

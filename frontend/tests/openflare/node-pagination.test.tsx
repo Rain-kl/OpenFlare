@@ -175,7 +175,7 @@ it('creates an Edge without a Compute direct endpoint', async () => {
   fireEvent.click(screen.getByRole('button', { name: en.nodes.create }));
   const editor = within(screen.getByRole('dialog'));
   expect(
-    editor.queryByLabelText(en.compute.directEndpoint),
+    editor.queryByRole('combobox', { name: 'Connection method' }),
   ).not.toBeInTheDocument();
   fireEvent.change(editor.getByLabelText(en.nodes.editor.name), {
     target: { value: edge.name },
@@ -223,10 +223,6 @@ it('creates a compute instance from its list and links to the Compute installer'
   fireEvent.change(within(editor).getByLabelText(en.nodes.editor.name), {
     target: { value: instance.name },
   });
-  expect(
-    within(editor).getByRole('combobox', { name: en.compute.connectionMode }),
-  ).toHaveTextContent(en.compute.connectionModes.local_unix);
-  expect(within(editor).queryByLabelText(en.compute.directEndpoint)).toBeNull();
   fireEvent.click(
     within(editor).getByRole('button', { name: en.compute.createInstance }),
   );
@@ -235,7 +231,6 @@ it('creates a compute instance from its list and links to the Compute installer'
     expect.objectContaining({
       name: instance.name,
       node_type: 'compute_node',
-      compute_connection_mode: 'local_unix',
     }),
   );
   expect(NodeService.listNodePage).toHaveBeenLastCalledWith(
@@ -639,7 +634,6 @@ it('edits a node from list actions and preserves input on save error', async () 
         name: 'US-DMIT-Updated',
         node_type: 'edge_node',
         ip: '154.17.25.134',
-        network_group: 'cn2',
       }),
     ),
   );
@@ -703,8 +697,6 @@ it('edits a compute instance from card view', async () => {
       expect.objectContaining({
         name: 'Compute Tokyo 2',
         node_type: 'compute_node',
-        compute_connection_mode: 'direct',
-        compute_direct_url: 'https://compute.example.test',
       }),
     ),
   );

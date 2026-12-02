@@ -9,7 +9,6 @@ use openflare_compute_call::{
 };
 use openflare_probe::{telemetry::HostSample, ProbeCollector, ProbeCollectorConfig};
 use serde::Deserialize;
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::{
     collections::BTreeMap,
@@ -17,7 +16,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::{TcpStream, UnixStream};
+use tokio::net::UnixStream;
 
 const CONFIG_SYNC_VERSION: u8 = 1;
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
@@ -36,9 +35,6 @@ pub(crate) struct OnboardingConfig {
     pub(crate) token: String,
     pub(crate) control_socket: PathBuf,
     pub(crate) invoke_socket: Option<PathBuf>,
-    pub(crate) direct_listen: Option<SocketAddr>,
-    pub(crate) direct_url: Option<String>,
-    pub(crate) direct_tls: bool,
     pub(crate) host_fingerprint_override: Option<String>,
     pub(crate) managed: Arc<Managed>,
     pub(crate) verifier: Verifier,
@@ -104,19 +100,13 @@ async fn heartbeats(
     let mut startup_logged = false;
 
     loop {
-        // Probe local path listeners in priority order: Unix socket first, then Direct HTTP(S).
         let invoke_socket_ready = match &cfg.invoke_socket {
             Some(path) => probe_self_unix(path, &cfg.token).await,
-            None => false,
-        };
-        let direct_self_probe_ok = match cfg.direct_listen {
-            Some(addr) => probe_self_direct(addr, cfg.direct_tls, &cfg.token).await,
             None => false,
         };
         if !startup_logged {
             tracing::info!(
                 invoke_socket_ready,
-                direct_self_probe_ok,
                 host_fingerprint = fingerprint.as_deref().unwrap_or("none"),
                 "Compute startup local path discovery completed"
             );
@@ -130,20 +120,12 @@ async fn heartbeats(
         payload["config_sync_version"] = CONFIG_SYNC_VERSION.into();
         payload["version"] = crate::VERSION.into();
         payload["edge_ingress_supported"] = true.into();
-        payload["direct_ingress"] = direct_self_probe_ok.into();
-        payload["direct_self_probe_ok"] = direct_self_probe_ok.into();
         payload["invoke_socket_ready"] = invoke_socket_ready.into();
         if let Some(fp) = &fingerprint {
             payload["host_fingerprint"] = fp.as_str().into();
         }
         if let Some(sock) = &invoke_socket_str {
             payload["invoke_socket_path"] = sock.as_str().into();
-        }
-        if let Some(addr) = cfg.direct_listen {
-            payload["direct_listen"] = addr.to_string().into();
-        }
-        if let Some(url) = &cfg.direct_url {
-            payload["direct_url"] = url.as_str().into();
         }
         if !connected_relays.is_empty() {
             payload["connected_relays"] = serde_json::to_value(&connected_relays)?;
@@ -211,41 +193,6 @@ async fn probe_self_unix(path: &Path, token: &str) -> bool {
     send_self_probe_http(stream, token).await
 }
 
-async fn probe_self_direct(addr: SocketAddr, tls: bool, token: &str) -> bool {
-    let port = addr.port();
-    let target = SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(Ok(stream)) = tokio::time::timeout(SELF_PROBE_TIMEOUT, TcpStream::connect(target)).await
-    else {
-        return false;
-    };
-    if !tls {
-        return send_self_probe_http(stream, token).await;
-    }
-    // Loopback TLS listener self-check accepts its own configured server certificate regardless of SAN.
-    let verifier = Arc::new(LoopbackSelfCertVerifier);
-    let Ok(cfg) = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .map(|b| {
-        b.dangerous()
-            .with_custom_certificate_verifier(verifier)
-            .with_no_client_auth()
-    }) else {
-        return false;
-    };
-    let Ok(server_name) = rustls::pki_types::ServerName::try_from("localhost") else {
-        return false;
-    };
-    let connector = tokio_rustls::TlsConnector::from(Arc::new(cfg));
-    let Ok(Ok(tls_stream)) =
-        tokio::time::timeout(SELF_PROBE_TIMEOUT, connector.connect(server_name, stream)).await
-    else {
-        return false;
-    };
-    send_self_probe_http(tls_stream, token).await
-}
-
 async fn send_self_probe_http<S: AsyncRead + AsyncWrite + Unpin>(
     mut stream: S,
     token: &str,
@@ -283,47 +230,4 @@ async fn send_self_probe_http<S: AsyncRead + AsyncWrite + Unpin>(
         .ok()
         .flatten()
         .unwrap_or(false)
-}
-
-#[derive(Debug)]
-struct LoopbackSelfCertVerifier;
-
-impl rustls::client::danger::ServerCertVerifier for LoopbackSelfCertVerifier {
-    fn verify_server_cert(
-        &self,
-        _end_entity: &rustls::pki_types::CertificateDer<'_>,
-        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
-        _server_name: &rustls::pki_types::ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: rustls::pki_types::UnixTime,
-    ) -> std::result::Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-        Ok(rustls::client::danger::ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        _message: &[u8],
-        _cert: &rustls::pki_types::CertificateDer<'_>,
-        _dss: &rustls::DigitallySignedStruct,
-    ) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        _message: &[u8],
-        _cert: &rustls::pki_types::CertificateDer<'_>,
-        _dss: &rustls::DigitallySignedStruct,
-    ) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        vec![
-            rustls::SignatureScheme::RSA_PKCS1_SHA256,
-            rustls::SignatureScheme::ECDSA_NISTP256_SHA256,
-            rustls::SignatureScheme::ED25519,
-            rustls::SignatureScheme::RSA_PSS_SHA256,
-        ]
-    }
 }

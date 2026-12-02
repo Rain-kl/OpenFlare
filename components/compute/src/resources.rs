@@ -9,7 +9,6 @@ use std::path::PathBuf;
 #[derive(Serialize)]
 pub(crate) struct Capacity {
     architecture: &'static str,
-    direct_ingress: bool,
     runtime: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     benchmark: Option<super::benchmark::Measurement>,
@@ -37,7 +36,6 @@ impl Capacity {
         invocations: (usize, usize),
         deployments: (usize, usize),
         report: Option<&Path>,
-        direct_ingress: bool,
     ) -> Result<Self> {
         let group = cgroup_v2_directory()?;
         let cpu = CpuLimit::sample(&group);
@@ -45,7 +43,6 @@ impl Capacity {
         system.refresh_memory();
         let mut capacity = Self {
             architecture: std::env::consts::ARCH,
-            direct_ingress,
             runtime: super::package::RUNTIME,
             benchmark: report.and_then(|path| super::benchmark::load_report(path, &cpu)),
             cpu,
@@ -81,12 +78,7 @@ impl Capacity {
     }
 
     #[cfg(not(target_os = "linux"))]
-    pub(crate) fn sample(
-        _: (usize, usize),
-        _: (usize, usize),
-        _: Option<&Path>,
-        _: bool,
-    ) -> Result<Self> {
+    pub(crate) fn sample(_: (usize, usize), _: (usize, usize), _: Option<&Path>) -> Result<Self> {
         anyhow::bail!("executor limits require Linux cgroup v2");
     }
 }

@@ -316,7 +316,9 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 	} else {
 		ofgeoip.ApplyNodeGeoFromIP(ctx, node, node.IP)
 	}
-	node.NetworkGroup = normalizeNodeNetworkGroup(input.NetworkGroup)
+	if input.NetworkGroup != "" {
+		node.NetworkGroup = normalizeNodeNetworkGroup(input.NetworkGroup)
+	}
 	node.CapacityBandwidthMbps = input.CapacityBandwidthMbps
 	node.CapacityConnections = input.CapacityConnections
 	if input.CapacityWeight > 0 {

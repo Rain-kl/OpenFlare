@@ -30,7 +30,6 @@ pub(crate) struct Managed {
     calls: Arc<Semaphore>,
     metrics: crate::metrics::Metrics,
     concurrency: usize,
-    direct_ingress: bool,
     max_deployments: usize,
     benchmark_report: Option<Arc<PathBuf>>,
 }
@@ -46,7 +45,6 @@ impl Managed {
         concurrency: usize,
         max_deployments: usize,
         benchmark_report: Option<Arc<PathBuf>>,
-        direct_ingress: bool,
     ) -> Self {
         Self {
             runtime,
@@ -55,7 +53,6 @@ impl Managed {
             calls: Arc::new(Semaphore::new(concurrency)),
             metrics: crate::metrics::Metrics::default(),
             concurrency,
-            direct_ingress,
             max_deployments,
             benchmark_report,
         }
@@ -72,9 +69,10 @@ impl Managed {
                     return not_ready_response();
                 }
                 let mut response = reject(StatusCode::NO_CONTENT);
-                response
-                    .headers_mut()
-                    .insert(PROBE_REPLY_HEADER, http::HeaderValue::from_static(PROBE_READY));
+                response.headers_mut().insert(
+                    PROBE_REPLY_HEADER,
+                    http::HeaderValue::from_static(PROBE_READY),
+                );
                 return response;
             }
             let Some(id) = verifier.authorize(request.headers()) else {
@@ -137,10 +135,9 @@ impl Managed {
                 self.max_deployments.saturating_sub(loaded),
             );
             let report = self.benchmark_report.clone();
-            let direct_ingress = self.direct_ingress;
             return match tokio::task::spawn_blocking(move || {
                 let report = report.as_deref().map(PathBuf::as_path);
-                super::resources::Capacity::sample(invocations, deployments, report, direct_ingress)
+                super::resources::Capacity::sample(invocations, deployments, report)
             })
             .await
             {
@@ -298,14 +295,19 @@ fn version_response(digest: &[u8; 32]) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openflare_compute_call::{Verifier, DEPLOYMENT_HEADER, GRANT_HEADER, NODE_HEADER, PROBE_PATH};
+    use openflare_compute_call::{
+        Verifier, DEPLOYMENT_HEADER, GRANT_HEADER, NODE_HEADER, PROBE_PATH,
+    };
 
     #[test]
     fn not_ready_response_marks_service_unavailable_with_probe_header() {
         let reply = not_ready_response();
         assert_eq!(reply.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(
-            reply.headers().get(PROBE_REPLY_HEADER).and_then(|v| v.to_str().ok()),
+            reply
+                .headers()
+                .get(PROBE_REPLY_HEADER)
+                .and_then(|v| v.to_str().ok()),
             Some(PROBE_NOT_READY)
         );
     }
