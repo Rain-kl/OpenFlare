@@ -25,6 +25,9 @@ const ComputeDirectCapability = "compute_direct_v1"
 // EdgeMeshComputeCapability identifies Edge nodes that can carry Compute calls over the Edge mesh.
 const EdgeMeshComputeCapability = "ofc-compute.v1"
 
+// ComputeEdgeIngressCapability advertises support for Compute sessions on the Edge listener.
+const ComputeEdgeIngressCapability = "compute-edge-ingress-v1"
+
 // ComputeGrantTTL bounds grants issued to Edge.
 const ComputeGrantTTL = 25 * time.Second
 
@@ -138,6 +141,8 @@ type ComputeRelayAttachmentGrant struct {
 	PublicAddr     string `json:"public_addr"`
 	TransportPort  int    `json:"transport_port"`
 	ExpiresAtUnix  int64  `json:"expires_at_unix"`
+	Verified       bool   `json:"verified,omitempty"`
+	RTTMs          int64  `json:"rtt_ms,omitempty"`
 }
 
 // ComputeOnboardingDirective instructs openflare-compute to attach to its selected Relay pool.

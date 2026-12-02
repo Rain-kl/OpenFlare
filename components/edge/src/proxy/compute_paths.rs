@@ -1,6 +1,6 @@
 use super::{ProxyService, RequestLogContext};
 use crate::control::compute_probe::{classify_http_reply, PathObservationReport};
-use crate::control::compute_routing::{RemotePath, RemoteRoute, PATH_KIND_EDGE_MESH};
+use crate::control::compute_routing::{RemotePath, RemoteRoute, PATH_KIND_EDGE_INGRESS, PATH_KIND_EDGE_MESH};
 use crate::{compute::Hop, mesh::Mesh};
 use http::{Method, StatusCode};
 use lru::LruCache;
@@ -675,5 +675,5 @@ impl ProxyService {
 
 fn report_transport(path: &RemotePath) -> bool {
     // OFC links and the final Unix hop already have their own topology observations.
-    path.node_id != 0 && path.path_kind() != PATH_KIND_EDGE_MESH
+    path.node_id != 0 && !matches!(path.path_kind(), PATH_KIND_EDGE_INGRESS | PATH_KIND_EDGE_MESH)
 }

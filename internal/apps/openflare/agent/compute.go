@@ -40,6 +40,7 @@ type computeHeartbeatInput struct {
 	ComputeCapacity   *model.ComputeCapacity                 `json:"compute_capacity,omitempty"`
 	ComputeMetrics    []analytics.ComputeExecutionSample     `json:"compute_metrics,omitempty"`
 	DirectIngress     bool                                   `json:"direct_ingress,omitempty"`
+	EdgeIngress       bool                                   `json:"edge_ingress_supported,omitempty"`
 	HostFingerprint   string                                 `json:"host_fingerprint,omitempty"`
 	InvokeSocketPath  string                                 `json:"invoke_socket_path,omitempty"`
 	InvokeSocketReady *bool                                  `json:"invoke_socket_ready,omitempty"`
@@ -104,6 +105,7 @@ func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, input 
 	}
 	previous := *node
 	applyNodeRuntime(ctx, node, payload, true)
+	updateNodeCapability(ctx, node, protocol.ComputeEdgeIngressCapability, input.EdgeIngress)
 	directReady := input.DirectIngress || input.DirectSelfProbeOK
 	updateNodeCapability(ctx, node, protocol.ComputeDirectCapability, directReady)
 	node.ComputeDirectListen = strings.TrimSpace(input.DirectListen)

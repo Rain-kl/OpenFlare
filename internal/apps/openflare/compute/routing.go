@@ -39,6 +39,7 @@ type computePathTarget struct {
 	InvokeSocket        string
 	DirectURL           string
 	HasDirectCapability bool
+	AutomaticIngress    bool
 	SigningKey          ed25519.PrivateKey
 }
 
@@ -100,6 +101,16 @@ func buildComputeRoutes(ctx context.Context, edge *model.OpenFlareNode, releases
 	if err != nil {
 		logger.ErrorF(ctx, "locate Edge mesh Compute peers for Edge %s: %v", edge.NodeID, err)
 	}
+	attachmentsByNode := make(map[uint][]repository.VerifiedComputeRelayAttachment)
+	if edge.HasCapability(protocol.ComputeEdgeIngressCapability) {
+		attachments, err := repository.ListComputeEdgeAttachments(ctx, edge.OwnerUserID, 0, now, now.Add(-onlineNodeWindow))
+		if err != nil {
+			return nil, err
+		}
+		for _, attached := range attachments {
+			attachmentsByNode[attached.ComputeNodeID] = append(attachmentsByNode[attached.ComputeNodeID], attached)
+		}
+	}
 
 	type routeKey struct{ project, region uint }
 	routesByProject := make(map[routeKey]*protocol.ComputeRemoteRoute)
@@ -127,12 +138,14 @@ func buildComputeRoutes(ctx context.Context, edge *model.OpenFlareNode, releases
 			InvokeSocket:        strings.TrimSpace(release.InvokeSocket),
 			DirectURL:           model.EffectiveComputeDirectURL(release.DirectURL, release.AdvertisedDirectURL),
 			HasDirectCapability: jsonCapabilitiesContain(release.Capabilities, protocol.ComputeDirectCapability),
+			AutomaticIngress:    jsonCapabilitiesContain(release.Capabilities, protocol.ComputeEdgeIngressCapability),
 			SigningKey:          signingKeyForToken(release.NodeToken),
 		}
 		paths := buildComputePathsForEdge(edge, target, release.DeploymentID, relsByCompute[release.NodeID], obsMap, now, true)
 		if peers, eligible := peersByHost[target.HostFingerprint]; eligible {
 			paths = addComputeMeshPaths(paths, edge.ID, release, target.SigningKey, peers, now)
 		}
+		paths = addComputeAttachmentPaths(paths, edge, release, target.SigningKey, attachmentsByNode[release.NodeID], now)
 		if len(paths) == 0 {
 			continue
 		}
@@ -157,6 +170,38 @@ func buildComputeRoutes(ctx context.Context, edge *model.OpenFlareNode, releases
 		return cmp.Compare(a.RegionID, b.RegionID)
 	})
 	return out, nil
+}
+
+func addComputeAttachmentPaths(paths []protocol.ComputePath, edge *model.OpenFlareNode, release repository.ReadyComputeReplica, key ed25519.PrivateKey, attachments []repository.VerifiedComputeRelayAttachment, now time.Time) []protocol.ComputePath {
+	if len(attachments) == 0 || len(key) == 0 {
+		return paths
+	}
+	expires := min(release.ReadyUntil.Unix(), now.Add(protocol.ComputeGrantTTL).Unix())
+	var peers []string
+	for _, attachment := range attachments {
+		if attachment.EdgeNodeID == edge.NodeID {
+			local := protocol.ComputePath{Kind: model.ComputePathKindEdgeIngress, Priority: model.ComputePathPriorityEdgeIngress, NodeID: release.NodeID,
+				ExpiresAt: min(expires, attachment.LeaseExpiresAt.Unix())}
+			protocol.SignComputePath(&local, key, release.NodeID, release.DeploymentID, edge.ID)
+			local.ProbeGrant = "" // The attachment's own health probe already checks this endpoint.
+			paths = append(paths, local)
+		} else {
+			peers = append(peers, attachment.EdgeNodeID)
+		}
+	}
+	if len(peers) > 0 && edge.OFCPeerPort != 0 && edge.HasCapability(protocol.EdgeMeshComputeCapability) {
+		for i := range paths {
+			if paths[i].Kind == model.ComputePathKindEdgeMesh {
+				paths[i].MeshPeers = slices.Compact(slices.Sorted(slices.Values(append(paths[i].MeshPeers, peers...))))
+				return paths
+			}
+		}
+		remote := protocol.ComputePath{Kind: model.ComputePathKindEdgeMesh, NodeID: release.NodeID, MeshPeers: peers, ExpiresAt: expires}
+		protocol.SignComputePath(&remote, key, release.NodeID, release.DeploymentID, edge.ID)
+		remote.ProbeGrant = ""
+		paths = append(paths, remote)
+	}
+	return paths
 }
 
 func addComputeMeshPaths(paths []protocol.ComputePath, edgeID uint, release repository.ReadyComputeReplica, key ed25519.PrivateKey, peers []string, now time.Time) []protocol.ComputePath {
@@ -184,7 +229,8 @@ func addComputeMeshPaths(paths []protocol.ComputePath, edgeID uint, release repo
 }
 
 func canAttachComputeViaMesh(release repository.ReadyComputeReplica) bool {
-	return release.NodeType == model.OpenFlareComputeNodeType && release.ConnectionMode.AllowsPath(model.ComputePathKindLocalUnix) &&
+	return release.NodeType == model.OpenFlareComputeNodeType && (release.ConnectionMode.AllowsPath(model.ComputePathKindLocalUnix) ||
+		jsonCapabilitiesContain(release.Capabilities, protocol.ComputeEdgeIngressCapability)) &&
 		strings.TrimSpace(release.InvokeSocket) != "" && strings.TrimSpace(release.HostFingerprint) != ""
 }
 
@@ -292,7 +338,7 @@ func buildComputePathsForEdge(
 	paths := make([]protocol.ComputePath, 0, baseDirectAndUnixPathCap+len(relayAttachments))
 
 	// Priority 1 (highest): same-host Unix domain socket when both Edge and Compute share the host fingerprint.
-	if target.Mode.AllowsPath(model.ComputePathKindLocalUnix) && edgeHost != "" && edgeHost == target.HostFingerprint && target.InvokeSocket != "" {
+	if (target.AutomaticIngress || target.Mode.AllowsPath(model.ComputePathKindLocalUnix)) && edgeHost != "" && edgeHost == target.HostFingerprint && target.InvokeSocket != "" {
 		path := protocol.ComputePath{
 			Kind:       model.ComputePathKindLocalUnix,
 			Priority:   model.ComputePathPriorityLocalUnix,

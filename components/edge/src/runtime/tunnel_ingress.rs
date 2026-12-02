@@ -5,7 +5,12 @@ use openflare_tunnel_common::protocol::{
     RelayRuntimeConfigResponse, RelayServiceSpec, RelayVerifiedAttachment,
 };
 use serde::{Deserialize, Serialize};
-use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    net::SocketAddr,
+    path::PathBuf,
+    sync::{atomic::Ordering, Arc},
+    time::Duration,
+};
 use tokio::{sync::Mutex, time::Instant};
 
 pub(crate) const KEY: &str = "tunnel-ingress.v1";
@@ -24,6 +29,7 @@ pub(crate) struct Config {
 
 #[derive(Default, Serialize)]
 pub(crate) struct Report {
+    pub(crate) compute_supported: bool,
     pub(crate) port: u16,
     pub(crate) digest: String,
     pub(crate) verified_attachments: Vec<RelayVerifiedAttachment>,
@@ -120,15 +126,39 @@ impl TunnelIngress {
             .as_ref()
             .filter(|active| active.listening && active.renewed.elapsed() < CONFIG_LEASE)
         else {
-            return Report::default();
+            return Report {
+                compute_supported: true,
+                ..Report::default()
+            };
         };
         let mut verified_attachments = self.gateway.verified_attachments().await;
         verified_attachments.sort_unstable_by(|a, b| a.service_name.cmp(&b.service_name));
         Report {
+            compute_supported: true,
             port: active.port,
             digest: active.digest.clone(),
             verified_attachments,
         }
+    }
+
+    pub(crate) async fn compute_endpoint(
+        &self,
+        node_id: u64,
+    ) -> Option<(SocketAddr, openflare_compute_call::Verifier)> {
+        let applied = self.applied.lock().await;
+        applied
+            .as_ref()
+            .filter(|active| active.listening && active.renewed.elapsed() < CONFIG_LEASE)?;
+        for entry in self.gateway.select_compute_connectors(node_id).await {
+            if entry.healthy.load(Ordering::Acquire) {
+                if let (Some(address), Some(verifier)) =
+                    (*entry.active_addr.read().await, &entry.compute)
+                {
+                    return Some((address, verifier.clone()));
+                }
+            }
+        }
+        None
     }
 
     pub(crate) async fn addresses(&self, tunnel_id: u64) -> Vec<SocketAddr> {

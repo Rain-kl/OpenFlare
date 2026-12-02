@@ -416,7 +416,7 @@ impl Runtime {
                                 cache: peers,
                                 cache_streams: Semaphore::new(16),
                                 pages: Arc::new(self.pages_ofpd.clone()),
-                                compute: crate::compute::Ingress::new(self.compute_routes.clone()),
+                                compute: crate::compute::Ingress::new(self.compute_routes.clone(), Some(self.tunnel_ingress.clone())),
                                 tunnel: crate::tunnel::Ingress::new(self.tunnel_ingress.clone()),
                             }),
                         ))

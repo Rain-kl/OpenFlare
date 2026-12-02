@@ -116,8 +116,12 @@ type RelayVerifiedAttachment struct {
 // TunnelIngressCapability identifies an Edge with the single-port Tunnel runtime.
 const TunnelIngressCapability = "tunnel-ingress-v1"
 
+// EdgeAttachmentTargetBase keeps Edge and legacy Relay IDs distinct on the connector wire.
+const EdgeAttachmentTargetBase = 1 << 31
+
 // TunnelIngressReport carries listener and lease proofs from an authenticated Edge.
 type TunnelIngressReport struct {
+	ComputeSupported    bool                      `json:"compute_supported,omitempty"`
 	Port                uint16                    `json:"port"`
 	VerifiedAttachments []RelayVerifiedAttachment `json:"verified_attachments"`
 }

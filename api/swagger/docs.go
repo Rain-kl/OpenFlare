@@ -31745,6 +31745,9 @@ const docTemplate = `{
                 "direct_url": {
                     "type": "string"
                 },
+                "edge_ingress_supported": {
+                    "type": "boolean"
+                },
                 "host_fingerprint": {
                     "type": "string"
                 },
@@ -41702,6 +41705,9 @@ const docTemplate = `{
                 "relay_public_id": {
                     "type": "string"
                 },
+                "rtt_ms": {
+                    "type": "integer"
+                },
                 "service_name": {
                     "type": "string"
                 },
@@ -41713,6 +41719,9 @@ const docTemplate = `{
                 },
                 "transport_port": {
                     "type": "integer"
+                },
+                "verified": {
+                    "type": "boolean"
                 }
             }
         },
@@ -43710,6 +43719,9 @@ const docTemplate = `{
         "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.TunnelIngressReport": {
             "type": "object",
             "properties": {
+                "compute_supported": {
+                    "type": "boolean"
+                },
                 "port": {
                     "type": "integer"
                 },

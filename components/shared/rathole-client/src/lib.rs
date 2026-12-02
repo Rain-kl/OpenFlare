@@ -10,6 +10,61 @@ use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
 use tokio::sync::{broadcast, Mutex};
 
+/// Keeps the current primary through brief RTT changes and promotes a verified backup on failure.
+#[derive(Debug, Default)]
+pub struct PrimarySelection {
+    current: Option<u64>,
+    reviewed_at: Option<Instant>,
+}
+
+impl PrimarySelection {
+    pub fn select(
+        &mut self,
+        links: impl Iterator<Item = (u64, i64, bool)>,
+        now: Instant,
+    ) -> Option<(u64, bool)> {
+        let mut best = None;
+        let mut current = None;
+        for (id, rtt, verified) in links {
+            let rank = (!verified, rtt, id);
+            if best.is_none_or(|best| rank < best) {
+                best = Some(rank);
+            }
+            if self.current == Some(id) {
+                current = Some(rank);
+            }
+        }
+        let Some(best) = best else {
+            *self = Self::default();
+            return None;
+        };
+        let selected = if let Some(current) = current.filter(|current| !current.0 || best.0) {
+            let due = self
+                .reviewed_at
+                .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(60));
+            if due {
+                self.reviewed_at = Some(now);
+            }
+            if due && materially_faster(best.1, current.1) {
+                best
+            } else {
+                current
+            }
+        } else {
+            self.reviewed_at = Some(now);
+            best
+        };
+        let previous = self.current.replace(selected.2);
+        Some((selected.2, previous != self.current))
+    }
+}
+
+pub fn materially_faster(candidate_ms: i64, current_ms: i64) -> bool {
+    candidate_ms > 0
+        && current_ms.saturating_sub(candidate_ms) >= 15
+        && candidate_ms.saturating_mul(4) <= current_ms.saturating_mul(3)
+}
+
 #[derive(Debug, Clone)]
 pub struct RatholeClientServiceSpec {
     pub service_name: String,
@@ -51,6 +106,7 @@ struct RunningClientTask {
     transport: String,
     signature: String,
     toml_path: PathBuf,
+    applied: String,
     shutdown_tx: broadcast::Sender<bool>,
     handle: tokio::task::JoinHandle<()>,
 }
@@ -175,17 +231,21 @@ impl RatholeClientPool {
                 }
                 let path = self.dir.join(format!("client-relay-{relay_id}.toml"));
                 write_file_0600(&path, &toml_text)?;
-                let running = spawn_rathole_client(
+                let mut running = spawn_rathole_client(
                     spec.relay_public_id.clone(),
                     spec.primary_service_name.clone(),
                     transport,
                     path,
                     signature,
                 );
+                running.applied = toml_text;
                 guard.insert(relay_id, running);
             } else if let Some(existing) = guard.get_mut(&relay_id) {
+                if existing.applied != toml_text {
+                    write_file_0600(&existing.toml_path, &toml_text)?;
+                    existing.applied = toml_text;
+                }
                 existing.service_name = spec.primary_service_name.clone();
-                write_file_0600(&existing.toml_path, &toml_text)?;
             }
         }
 
@@ -337,6 +397,7 @@ fn spawn_rathole_client(
         transport,
         signature,
         toml_path,
+        applied: String::new(),
         shutdown_tx,
         handle,
     }

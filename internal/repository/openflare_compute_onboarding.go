@@ -11,6 +11,7 @@ import (
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -49,6 +50,7 @@ type VerifiedComputeRelayAttachment struct {
 	NoisePublicKey  string
 	NodeToken       string `json:"-"`
 	NodeDirectURL   string
+	EdgeNodeID      string
 }
 
 // ReplaceComputeRelayAttachments upserts negotiated Relay leases for a Compute node and removes deselected ones.
@@ -70,17 +72,26 @@ func ReplaceComputeRelayAttachments(ctx context.Context, computeNodeID uint, att
 		var existing model.ComputeRelayAttachment
 		err := tx.Where("compute_node_id = ? AND relay_id = ?", computeNodeID, item.RelayID).Take(&existing).Error
 		if err == nil {
-			if err := tx.Model(&existing).Updates(map[string]any{
+			changes := map[string]any{
 				"service_name":     item.ServiceName,
 				"transport":        item.Transport,
 				"session_token":    item.SessionToken,
 				colRelayRTTMs:      item.RTTMs,
 				"lease_expires_at": item.LeaseExpiresAt,
 				colLastError:       "",
-			}).Error; err != nil {
+			}
+			if existing.SessionToken != item.SessionToken {
+				changes["relay_verified"] = false
+				changes["compute_verified"] = false
+				changes["observed_at"] = nil
+			}
+			if err := tx.Model(&existing).Updates(changes).Error; err != nil {
 				return err
 			}
 			continue
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
 		}
 		if err := tx.Create(&item).Error; err != nil {
 			return err
@@ -95,6 +106,30 @@ func ReplaceComputeRelayAttachments(ctx context.Context, computeNodeID uint, att
 		return err
 	}
 	return tx.Commit().Error
+}
+
+// ListComputeEdgeAttachments reads sessions on current listeners in the executor's owner scope.
+// For runtime configuration edgeID is set. For routing only verified, fresh sessions are returned.
+func ListComputeEdgeAttachments(ctx context.Context, ownerID uint64, edgeID uint, now, freshSince time.Time) ([]VerifiedComputeRelayAttachment, error) {
+	if ownerID == 0 {
+		return nil, nil
+	}
+	query := db.DB(db.WithPrimaryReads(ctx)).Table("of_compute_relay_attachments AS a").
+		Select(`a.compute_node_id, a.relay_id, a.service_name, a.session_token, a.transport, a.rtt_ms,
+			a.relay_verified, a.lease_expires_at, n.access_token AS node_token, e.node_id AS edge_node_id`).
+		Joins("JOIN of_nodes AS n ON n.id = a.compute_node_id AND n.node_type = ? AND n.quarantined_at IS NULL", model.OpenFlareComputeNodeType).
+		Joins(`JOIN of_nodes AS e ON a.relay_id = e.id + ? AND e.owner_user_id = n.owner_user_id
+			AND e.node_type = 'edge_node' AND e.engine = 'pingora' AND e.quarantined_at IS NULL`, protocol.EdgeAttachmentTargetBase).
+		Where("e.owner_user_id = ? AND e.tunnel_ingress_port > 0 AND a.lease_expires_at > ?", ownerID, now)
+	if edgeID != 0 {
+		query = query.Where("e.id = ?", edgeID)
+	} else {
+		query = query.Where(`e.last_seen_at >= ? AND e.tunnel_ingress_live_port = e.tunnel_ingress_port
+			AND a.relay_verified AND a.observed_at >= ?`, freshSince, freshSince)
+	}
+	var items []VerifiedComputeRelayAttachment
+	err := query.Order("a.compute_node_id, a.rtt_ms, a.relay_id").Scan(&items).Error
+	return items, err
 }
 
 // ClearComputeRelayAttachments deletes the Relay leases for a Compute node.
