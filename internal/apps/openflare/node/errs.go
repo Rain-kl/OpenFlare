@@ -16,6 +16,7 @@ const (
 	errNodeIPTooLong             = "Node IP must not exceed 64 characters"
 	errNodeIPInvalid             = "Invalid node IP address format"
 	errOFCPeerListenPort         = "invalidOFCPeerListenPort"
+	errTunnelIngressPortConflict = "tunnelServicePortInUse"
 	errComputeConnectionMode     = "invalidComputeConnectionMode"
 	errComputeRelayPoolRequired  = "computeRelayPoolRequired"
 	errComputeRelayPoolInvalid   = "computeRelayPoolNotFound"

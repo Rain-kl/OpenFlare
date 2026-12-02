@@ -467,3 +467,29 @@ func TestFetchLatestEdgeReleaseFindsStableAfterCanaryPage(t *testing.T) {
 	assert.Equal(t, "edge-v0.1.6", release.TagName)
 	assert.Equal(t, []string{"", "2"}, pages)
 }
+
+func TestSetTunnelIngressPortRejectsL4Conflict(t *testing.T) {
+	t.Cleanup(setupNodeTestDB(t))
+	ctx := context.Background()
+	conn := db.DB(ctx)
+	require.NotNil(t, conn)
+	require.NoError(t, conn.AutoMigrate(&model.Tunnel{}, &model.TunnelService{}))
+
+	node := model.OpenFlareNode{
+		NodeID: "edge-l4-port", Name: "edge-l4-port", OwnerUserID: 7,
+		NodeType: "edge_node", Engine: "pingora", TunnelIngressPort: 7443,
+	}
+	require.NoError(t, conn.Create(&node).Error)
+	tun := model.Tunnel{OwnerUserID: 7, TunnelID: "tun-port", Name: "tun-port", Enabled: true}
+	require.NoError(t, conn.Create(&tun).Error)
+	svc := model.TunnelService{
+		TunnelID: tun.ID, Name: "ssh", ServiceType: model.TunnelTransportTCP,
+		EdgeNodeID: node.ID, ListenPort: 2222, TargetAddr: "127.0.0.1:22", Enabled: true,
+	}
+	require.NoError(t, conn.Create(&svc).Error)
+
+	err := SetTunnelIngressPort(ctx, 7, node.ID, 2222)
+	require.ErrorContains(t, err, errTunnelIngressPortConflict)
+
+	require.NoError(t, SetTunnelIngressPort(ctx, 7, node.ID, 17443))
+}

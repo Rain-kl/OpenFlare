@@ -12,17 +12,22 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
 const (
 	edgeTunnelTargetBase = protocol.EdgeAttachmentTargetBase
 	tunnelEdgeFreshness  = time.Minute
 	tunnelEdgeNodeType   = "edge_node"
+	tunnelEdgeEngine     = "pingora"
+	tunnelTransportUDP   = "udp"
 )
 
 func edgeTunnelKeys(node *model.OpenFlareNode) (string, string, error) {
@@ -37,7 +42,7 @@ func edgeTunnelKeys(node *model.OpenFlareNode) (string, string, error) {
 
 // DescribeEdgeTunnelIngress returns the single-port server configuration for one Edge.
 func DescribeEdgeTunnelIngress(ctx context.Context, node *model.OpenFlareNode) (*protocol.TunnelIngressConfig, error) {
-	if node == nil || node.OwnerUserID == 0 || node.NodeType != tunnelEdgeNodeType || node.Engine != "pingora" ||
+	if node == nil || node.OwnerUserID == 0 || node.NodeType != tunnelEdgeNodeType || node.Engine != tunnelEdgeEngine ||
 		node.IsQuarantined() || node.TunnelIngressPort == 0 || !node.HasCapability(protocol.TunnelIngressCapability) {
 		return nil, nil
 	}
@@ -69,10 +74,15 @@ func DescribeEdgeTunnelIngress(ctx context.Context, node *model.OpenFlareNode) (
 		port     int
 	}
 	used := map[listener]bool{{model.TunnelTransportTCP, int(node.TunnelIngressPort)}: true}
+	if node.OFCPeerListenPort != 0 {
+		used[listener{tunnelTransportUDP, int(node.OFCPeerListenPort)}] = true
+	}
 	for i := range l4 {
 		svc := &l4[i]
 		key := listener{svc.ServiceType, svc.ListenPort}
 		if used[key] {
+			logger.ErrorF(ctx, "[Tunnel] edge L4 service port conflict skipped: node=%s tunnel_id=%d service_id=%d service_type=%s listen_port=%d",
+				node.NodeID, svc.TunnelID, svc.ID, svc.ServiceType, svc.ListenPort)
 			continue
 		}
 		used[key] = true
@@ -101,11 +111,36 @@ func VerifyEdgeTunnelReport(ctx context.Context, node *model.OpenFlareNode, repo
 	}
 	ttl := time.Duration(resolveTunnelLeaseTTLSeconds(ctx)) * time.Second
 	changed, err := repository.ReconcileEdgeTunnelAttachments(ctx, node.ID, proofs, now, ttl)
-	if err != nil || !node.HasCapability(protocol.ComputeEdgeIngressCapability) {
-		return changed, err
+	if err != nil {
+		return false, err
+	}
+	if changed {
+		notifyVerifiedEdgeAttachmentChange(ctx, node.ID)
+	}
+	if !node.HasCapability(protocol.ComputeEdgeIngressCapability) {
+		return changed, nil
 	}
 	computeChanged, err := repository.UpdateRelayHeartbeatComputeStates(ctx, edgeTunnelTargetBase+node.ID, now, computeProofs)
 	return changed || computeChanged, err
+}
+
+func notifyVerifiedEdgeAttachmentChange(ctx context.Context, edgeNodeID uint) {
+	websocket.NotifyTunnelRelayChanged(ctx, "")
+	attachments, err := repository.ListTunnelAttachments(ctx, 0, 0, "")
+	if err != nil {
+		return
+	}
+	notified := make(map[uint]struct{})
+	for _, att := range attachments {
+		if att.EdgeNodeID != edgeNodeID {
+			continue
+		}
+		if _, seen := notified[att.TunnelID]; seen {
+			continue
+		}
+		notified[att.TunnelID] = struct{}{}
+		websocket.NotifyTunnelChanged(ctx, att.TunnelID)
+	}
 }
 
 func listeningTunnelEdges(ctx context.Context, ownerID uint64, now time.Time) ([]model.OpenFlareNode, map[string][]model.NodeTagSummary, error) {
@@ -127,6 +162,58 @@ func listeningTunnelEdges(ctx context.Context, ownerID uint64, now time.Time) ([
 func usableIngressAddress(node *model.OpenFlareNode) bool {
 	ip, err := netip.ParseAddr(node.IP)
 	return err == nil && !ip.IsUnspecified() && !ip.IsMulticast() && node.ID < edgeTunnelTargetBase
+}
+
+func isEdgeIngressReady(node *model.OpenFlareNode, now time.Time) bool {
+	return node != nil &&
+		node.NodeType == tunnelEdgeNodeType &&
+		node.Engine == tunnelEdgeEngine &&
+		!node.IsQuarantined() &&
+		usableIngressAddress(node) &&
+		node.HasCapability(protocol.TunnelIngressCapability) &&
+		node.TunnelIngressPort != 0 &&
+		node.TunnelIngressLivePort == node.TunnelIngressPort &&
+		node.LastSeenAt != nil &&
+		now.Sub(*node.LastSeenAt) <= tunnelEdgeFreshness
+}
+
+func normalizeHostAddr(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	unbracketed := strings.Trim(trimmed, "[]")
+	if addr, err := netip.ParseAddr(unbracketed); err == nil {
+		return addr.Unmap().String()
+	}
+	return strings.ToLower(unbracketed)
+}
+
+func sameRelayAndEdgeHost(relay *model.TunnelRelay, edge *model.OpenFlareNode) bool {
+	if relay == nil || edge == nil {
+		return false
+	}
+	if strings.TrimSpace(relay.ColocatedEdgeNodeID) != "" &&
+		strings.TrimSpace(relay.ColocatedEdgeNodeID) == strings.TrimSpace(edge.NodeID) {
+		return true
+	}
+	rIP := normalizeHostAddr(relay.PublicAddr)
+	eIP := normalizeHostAddr(edge.IP)
+	return rIP != "" && eIP != "" && rIP == eIP
+}
+
+func loadActiveVerifiedEdgeAttachments(ctx context.Context, now time.Time) (map[[2]uint]struct{}, error) {
+	rows, err := repository.ListActiveVerifiedAttachments(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	verified := make(map[[2]uint]struct{}, len(rows))
+	for _, att := range rows {
+		if att.EdgeNodeID != 0 && att.State == model.TunnelAttachmentStateActive && att.RelayVerifiedAt != nil {
+			verified[[2]uint{att.TunnelID, att.EdgeNodeID}] = struct{}{}
+		}
+	}
+	return verified, nil
 }
 
 func edgeInTunnelRegion(tun *model.Tunnel, node *model.OpenFlareNode, tags []model.NodeTagSummary) bool {

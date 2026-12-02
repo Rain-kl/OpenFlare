@@ -145,6 +145,237 @@ func TestEdgeIngressCandidatesAndVerifiedRoutes(t *testing.T) {
 	require.Empty(t, foreignRoutes.Tunnels)
 }
 
+func TestL4ServiceEdgeValidationAndPortConflicts(t *testing.T) {
+	ctx, db := setupTunnelTestDB(t)
+	now := time.Now().UTC()
+	region := model.OpenFlareNodeTag{OwnerUserID: 1, Kind: model.NodeTagRegion, Name: "East", Slug: "east"}
+	require.NoError(t, db.Create(&region).Error)
+
+	mkEdge := func(id, ip string, ingress, live, ofc uint16, seen time.Time) model.OpenFlareNode {
+		node := model.OpenFlareNode{
+			NodeID: id, Name: id, OwnerUserID: 1, Engine: "pingora", IP: ip,
+			NodeType: "edge_node", TunnelIngressPort: ingress, TunnelIngressLivePort: live,
+			OFCPeerListenPort: ofc, AccessToken: "tok-" + id,
+			CapabilitiesJSON: `["tunnel-ingress-v1"]`, LastSeenAt: &seen,
+		}
+		require.NoError(t, db.Create(&node).Error)
+		require.NoError(t, db.Create(&model.OpenFlareNodeTagBinding{NodeID: node.NodeID, TagID: region.ID}).Error)
+		return node
+	}
+
+	ready := mkEdge("edge-ready", "198.51.100.11", 7443, 7443, 7444, now)
+	badIP := mkEdge("edge-bad-ip", "0.0.0.0", 7443, 7443, 7444, now)
+	notLive := mkEdge("edge-not-live", "198.51.100.12", 7443, 0, 7444, now)
+	stale := mkEdge("edge-stale", "198.51.100.13", 7443, 7443, 7444, now.Add(-5*time.Minute))
+
+	created, err := CreateTunnel(ctx, TunnelInput{Name: "l4-check-1", ownerID: 1, RegionID: &region.ID})
+	require.NoError(t, err)
+	second, err := CreateTunnel(ctx, TunnelInput{Name: "l4-check-2", ownerID: 1, RegionID: &region.ID})
+	require.NoError(t, err)
+
+	_, err = CreateTunnelService(ctx, created.Tunnel.ID, TunnelServiceInput{
+		Name: "bad-ip", ServiceType: "tcp", EdgeNodeID: badIP.ID, ListenPort: 2201, TargetAddr: "127.0.0.1:22",
+	})
+	require.ErrorContains(t, err, errTunnelEdgeAddressInvalid)
+
+	_, err = CreateTunnelService(ctx, created.Tunnel.ID, TunnelServiceInput{
+		Name: "not-live", ServiceType: "tcp", EdgeNodeID: notLive.ID, ListenPort: 2202, TargetAddr: "127.0.0.1:22",
+	})
+	require.ErrorContains(t, err, errTunnelEdgeNotListening)
+
+	_, err = CreateTunnelService(ctx, created.Tunnel.ID, TunnelServiceInput{
+		Name: "stale", ServiceType: "tcp", EdgeNodeID: stale.ID, ListenPort: 2203, TargetAddr: "127.0.0.1:22",
+	})
+	require.ErrorContains(t, err, errTunnelEdgeNotListening)
+
+	_, err = CreateTunnelService(ctx, created.Tunnel.ID, TunnelServiceInput{
+		Name: "ingress-conflict", ServiceType: "tcp", EdgeNodeID: ready.ID, ListenPort: 7443, TargetAddr: "127.0.0.1:22",
+	})
+	require.ErrorContains(t, err, errTunnelServicePortInUse)
+
+	_, err = CreateTunnelService(ctx, created.Tunnel.ID, TunnelServiceInput{
+		Name: "ofc-udp-conflict", ServiceType: "udp", EdgeNodeID: ready.ID, ListenPort: 7444, TargetAddr: "127.0.0.1:5353",
+	})
+	require.ErrorContains(t, err, errTunnelServicePortInUse)
+
+	svc1, err := CreateTunnelService(ctx, created.Tunnel.ID, TunnelServiceInput{
+		Name: "ssh-1", ServiceType: "tcp", EdgeNodeID: ready.ID, ListenPort: 2222, TargetAddr: "127.0.0.1:22",
+	})
+	require.NoError(t, err)
+
+	// Same edge + protocol + port across tunnels must conflict instead of silently skipping.
+	_, err = CreateTunnelService(ctx, second.Tunnel.ID, TunnelServiceInput{
+		Name: "ssh-2", ServiceType: "tcp", EdgeNodeID: ready.ID, ListenPort: 2222, TargetAddr: "127.0.0.1:222",
+	})
+	require.ErrorContains(t, err, errTunnelServicePortInUse)
+
+	// Floating regional service colliding with an Edge-bound service port must conflict.
+	_, err = CreateTunnelService(ctx, second.Tunnel.ID, TunnelServiceInput{
+		Name: "floating-conflict", ServiceType: "tcp", ListenPort: 2222, TargetAddr: "127.0.0.1:222",
+	})
+	require.ErrorContains(t, err, errTunnelServicePortInUse)
+
+	// Updating the same service without changing its port succeeds.
+	_, err = UpdateTunnelService(ctx, created.Tunnel.ID, svc1.ID, TunnelServiceInput{
+		Name: "ssh-1-renamed", ServiceType: "tcp", EdgeNodeID: ready.ID, ListenPort: 2222, TargetAddr: "127.0.0.1:22",
+	})
+	require.NoError(t, err)
+
+	// Region cutover rejects unready Edge on legacy tunnel until Edge is listening.
+	legacy, err := CreateTunnel(ctx, TunnelInput{Name: "legacy-cutover", ownerID: 1})
+	require.NoError(t, err)
+	legacyEdge := mkEdge("edge-cutover", "198.51.100.14", 7443, 7443, 7444, now)
+	legacySvc, err := CreateTunnelService(ctx, legacy.Tunnel.ID, TunnelServiceInput{
+		Name: "legacy-tcp", ServiceType: "tcp", EdgeNodeID: legacyEdge.ID, ListenPort: 2300, TargetAddr: "127.0.0.1:23",
+	})
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&model.OpenFlareNode{}).Where("id = ?", legacyEdge.ID).Update("tunnel_ingress_live_port", 0).Error)
+	_, err = UpdateTunnel(ctx, legacy.Tunnel.ID, TunnelInput{Name: "legacy-cutover", ownerID: 1, RegionID: &region.ID})
+	require.ErrorContains(t, err, errTunnelEdgeNotListening)
+
+	require.NoError(t, db.Model(&model.OpenFlareNode{}).Where("id = ?", legacyEdge.ID).Update("tunnel_ingress_live_port", 7443).Error)
+	_, err = UpdateTunnel(ctx, legacy.Tunnel.ID, TunnelInput{Name: "legacy-cutover", ownerID: 1, RegionID: &region.ID})
+	require.NoError(t, err)
+	assert.Equal(t, legacyEdge.ID, legacySvc.EdgeNodeID)
+}
+
+func TestRegionalL4TakeoverParallelAndSameIPCutover(t *testing.T) {
+	ctx, db := setupTunnelTestDB(t)
+	now := time.Now().UTC()
+
+	// Parallel (different IP) relay vs same-IP colocated relay.
+	regParallel, err := RegisterRelay(ctx, nil, protocol.RelayRegisterRequest{
+		RelayID: "relay-parallel", Name: "Relay Parallel", PublicAddr: "198.51.100.10",
+		TransportPort: 7443, GatewayPort: 8443,
+	}, "198.51.100.10")
+	require.NoError(t, err)
+	regSameIP, err := RegisterRelay(ctx, nil, protocol.RelayRegisterRequest{
+		RelayID: "relay-sameip", Name: "Relay SameIP", PublicAddr: "198.51.100.30",
+		TransportPort: 7443, GatewayPort: 8443, ColocatedEdgeNodeID: "edge-sameip",
+	}, "198.51.100.30")
+	require.NoError(t, err)
+
+	mkEdge := func(id, ip string) model.OpenFlareNode {
+		node := model.OpenFlareNode{
+			NodeID: id, Name: id, OwnerUserID: 1, Engine: "pingora", IP: ip,
+			NodeType: "edge_node", TunnelIngressPort: 17443, TunnelIngressLivePort: 17443,
+			AccessToken: "tok-" + id, CapabilitiesJSON: `["tunnel-ingress-v1"]`, LastSeenAt: &now,
+		}
+		require.NoError(t, db.Create(&node).Error)
+		return node
+	}
+	edgeParallel := mkEdge("edge-parallel", "198.51.100.20")
+	edgeSameIP := mkEdge("edge-sameip", "198.51.100.30")
+
+	tunDeploy, err := CreateTunnel(ctx, TunnelInput{Name: "takeover-tun", HARelayCount: 1})
+	require.NoError(t, err)
+	tunID := tunDeploy.Tunnel.ID
+
+	svcParallel, err := CreateTunnelService(ctx, tunID, TunnelServiceInput{
+		Name: "tcp-parallel", ServiceType: "tcp", RelayID: regParallel.ID, EdgeNodeID: edgeParallel.ID,
+		ListenPort: 2201, TargetAddr: "10.0.0.2:22",
+	})
+	require.NoError(t, err)
+	svcSameIP, err := CreateTunnelService(ctx, tunID, TunnelServiceInput{
+		Name: "tcp-sameip", ServiceType: "tcp", RelayID: regSameIP.ID, EdgeNodeID: edgeSameIP.ID,
+		ListenPort: 2202, TargetAddr: "10.0.0.3:22",
+	})
+	require.NoError(t, err)
+
+	tun, err := AuthenticateTunnelToken(ctx, tunDeploy.AccessToken)
+	require.NoError(t, err)
+	_, err = NegotiateConnectorAttachments(ctx, tun, protocol.TunnelNegotiateAttachmentsRequest{
+		ConnectorID: "conn-takeover",
+		Desired: []protocol.TunnelDesiredAttachment{
+			{RelayID: regParallel.ID, Transport: "noise", RTTMs: 20},
+			{RelayID: regSameIP.ID, Transport: "noise", RTTMs: 25},
+		},
+	}, "203.0.113.1")
+	require.NoError(t, err)
+
+	mainRegion := uint(0)
+	_, err = UpdateTunnel(ctx, tunID, TunnelInput{Name: "takeover-tun", ownerID: 1, RegionID: &mainRegion, HARelayCount: 1})
+	require.NoError(t, err)
+	tun, err = AuthenticateTunnelToken(ctx, tunDeploy.AccessToken)
+	require.NoError(t, err)
+
+	// Connector negotiates both pinned Edge targets even though HARelayCount == 1.
+	negEdge, err := NegotiateConnectorAttachments(ctx, tun, protocol.TunnelNegotiateAttachmentsRequest{
+		ConnectorID:  "conn-takeover",
+		Capabilities: []string{protocol.TunnelIngressCapability},
+		Desired: []protocol.TunnelDesiredAttachment{
+			{RelayID: edgeTunnelTargetBase + edgeParallel.ID, Transport: "noise", RTTMs: 15},
+			{RelayID: edgeTunnelTargetBase + edgeSameIP.ID, Transport: "noise", RTTMs: 30},
+		},
+	}, "203.0.113.1")
+	require.NoError(t, err)
+	require.Len(t, negEdge.Attachments, 2)
+
+	// Before Edge attachments are verified, BOTH old relays must continue serving their L4 ports.
+	rParallel, err := AuthenticateRelayToken(ctx, regParallel.AccessToken)
+	require.NoError(t, err)
+	rSameIP, err := AuthenticateRelayToken(ctx, regSameIP.AccessToken)
+	require.NoError(t, err)
+
+	l4Ports := func(services []protocol.RelayServiceSpec) []int {
+		var ports []int
+		for _, svc := range services {
+			if svc.ServiceType == "tcp" || svc.ServiceType == "udp" {
+				ports = append(ports, svc.ListenPort)
+			}
+		}
+		return ports
+	}
+
+	rParallelCfg, err := GetRelayRuntimeConfig(ctx, rParallel, false)
+	require.NoError(t, err)
+	require.Equal(t, []int{svcParallel.ListenPort}, l4Ports(rParallelCfg.Services))
+
+	rSameIPCfgBefore, err := GetRelayRuntimeConfig(ctx, rSameIP, false)
+	require.NoError(t, err)
+	require.Equal(t, []int{svcSameIP.ListenPort}, l4Ports(rSameIPCfgBefore.Services))
+
+	// Connector config keeps both legacy relays and emits both Edge & legacy L4 rules.
+	connCfg, err := GetConnectorConfig(ctx, tun, "conn-takeover", true)
+	require.NoError(t, err)
+	require.Len(t, connCfg.Services, 4)
+
+	// Verify both Edges via heartbeat proof.
+	_, err = VerifyEdgeTunnelReport(ctx, &edgeParallel, &protocol.TunnelIngressReport{
+		Port: 17443,
+		VerifiedAttachments: []protocol.RelayVerifiedAttachment{{
+			ConnectorID: "conn-takeover", ServiceName: negEdge.Attachments[0].ServiceName, RTTMs: 15,
+		}},
+	}, time.Now().UTC())
+	require.NoError(t, err)
+	_, err = VerifyEdgeTunnelReport(ctx, &edgeSameIP, &protocol.TunnelIngressReport{
+		Port: 17443,
+		VerifiedAttachments: []protocol.RelayVerifiedAttachment{{
+			ConnectorID: "conn-takeover", ServiceName: negEdge.Attachments[1].ServiceName, RTTMs: 30,
+		}},
+	}, time.Now().UTC())
+	require.NoError(t, err)
+
+	// Same-IP relay must withdraw its L4 port immediately once Edge attachment is verified.
+	rSameIPCfgAfter, err := GetRelayRuntimeConfig(ctx, rSameIP, false)
+	require.NoError(t, err)
+	require.Empty(t, l4Ports(rSameIPCfgAfter.Services))
+
+	// Parallel (different-IP) relay keeps serving its L4 port until operator clears relay_id = 0.
+	rParallelCfgAfterVerify, err := GetRelayRuntimeConfig(ctx, rParallel, false)
+	require.NoError(t, err)
+	require.Equal(t, []int{svcParallel.ListenPort}, l4Ports(rParallelCfgAfterVerify.Services))
+
+	_, err = UpdateTunnelService(ctx, tunID, svcParallel.ID, TunnelServiceInput{
+		Name: svcParallel.Name, ServiceType: svcParallel.ServiceType, RelayID: 0, EdgeNodeID: edgeParallel.ID,
+		ListenPort: svcParallel.ListenPort, TargetAddr: svcParallel.TargetAddr,
+	})
+	require.NoError(t, err)
+	rParallelCfgFinal, err := GetRelayRuntimeConfig(ctx, rParallel, false)
+	require.NoError(t, err)
+	require.Empty(t, l4Ports(rParallelCfgFinal.Services))
+}
+
 func TestGenerateNoiseKeypairAndBootstrapCodec(t *testing.T) {
 	priv, pub, err := GenerateNoiseKeypair()
 	require.NoError(t, err)

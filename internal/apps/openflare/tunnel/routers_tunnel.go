@@ -317,6 +317,7 @@ func RevokeConnectorHandler(c *gin.Context) {
 // @Success 200 {object} response.Any{data=tunnel.TunnelServiceView} "创建成功"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 404 {object} response.Any "隧道不存在"
+// @Failure 409 {object} response.Any "端口冲突"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/tunnels/{id}/services [post]
 func CreateTunnelServiceHandler(c *gin.Context) {
@@ -347,6 +348,7 @@ func CreateTunnelServiceHandler(c *gin.Context) {
 // @Success 200 {object} response.Any{data=tunnel.TunnelServiceView} "更新成功"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 404 {object} response.Any "服务不存在"
+// @Failure 409 {object} response.Any "端口冲突"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/tunnels/{id}/services/{service_id}/update [post]
 func UpdateTunnelServiceHandler(c *gin.Context) {

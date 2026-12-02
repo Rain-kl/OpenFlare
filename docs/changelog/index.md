@@ -31,6 +31,8 @@ sidebar: false
 
 ### 🛠 修复
 
+- 内网穿透 L4 服务接管改为校验目标 Edge 在线监听就绪、可用接入地址及与 Noise 接入端口、OFC Peer 端口及其他 L4 服务的端口冲突；同 IP 迁移在 Edge 验证附着后经 WebSocket 通知旧中继撤除旧端口并按退避重绑，异 IP 迁移保留并行监听直到清理旧中继。
+- 修复 `openflared` 连接器在 `n` 条稳定连接、每轮 `m=1` 短握手探测及 RTT Top-K 选路中可能排除 L4 服务指定 Edge 的问题，固定将服务绑定 Edge 纳入探测、附着与配额保留，并修正主连接失败后的重试同步与 60 秒复核期间失联即时切换。
 - 修复 Edge、SmartDNS、Relay 与 OpenFlared 容器镜像在创建数据目录时仍引用旧服务账号导致构建失败的问题。
 - OFC 的 HTTP 缓存改由各 Edge 独立管理，旧版 `http_groups` 授权停止生效。Pages 继续通过节点间互联共享不可变内容块。
 - Compute 实例切换后短暂保留旧版已签发调用，Pages 取块和 Compute 调用分别限制并发。
