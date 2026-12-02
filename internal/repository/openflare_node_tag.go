@@ -29,6 +29,7 @@ var (
 type nodeTagBindingSummaryRow struct {
 	NodeID         string   `gorm:"column:node_id"`
 	TagID          uint     `gorm:"column:tag_id"`
+	OwnerUserID    uint64   `gorm:"column:owner_user_id"`
 	Kind           string   `gorm:"column:kind"`
 	Slug           string   `gorm:"column:slug"`
 	Name           string   `gorm:"column:name"`
@@ -164,7 +165,7 @@ func ListNodeTagSummariesByNodeIDs(ctx context.Context, nodeIDs []string) (map[s
 	var rows []nodeTagBindingSummaryRow
 	err := db.DB(ctx).
 		Table("of_node_tag_bindings AS b").
-		Select("b.node_id, b.tag_id, t.kind, t.slug, t.name, t.color, t.default_weight, b.weight_override").
+		Select("b.node_id, b.tag_id, t.owner_user_id, t.kind, t.slug, t.name, t.color, t.default_weight, b.weight_override").
 		Joins("JOIN of_node_tags AS t ON t.id = b.tag_id").
 		Where("b.node_id IN ?", nodeIDs).
 		Order("b.id ASC").
@@ -191,6 +192,7 @@ func ListNodeTagSummariesByNodeIDs(ctx context.Context, nodeIDs []string) (map[s
 		}
 		result[row.NodeID] = append(result[row.NodeID], model.NodeTagSummary{
 			TagID:           row.TagID,
+			OwnerUserID:     row.OwnerUserID,
 			Kind:            row.Kind,
 			Slug:            row.Slug,
 			Name:            row.Name,

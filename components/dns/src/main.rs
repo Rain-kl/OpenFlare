@@ -187,6 +187,23 @@ mod tests {
         assert_eq!(res1.answers[0].node_id, "node-good-1");
         assert_ne!(res1.answers[0].node_id, "node-hot");
 
+        let mut unmatched = compiled.raw.nodes.clone();
+        unmatched.iter_mut().for_each(|node| node.tags.clear());
+        let excluded = evaluate_and_select(
+            &compiled.oracle,
+            &unmatched,
+            policy,
+            &client_us,
+            "bench.sdns.example.com",
+            "A",
+            None,
+            now,
+            1_700_000_000,
+        )
+        .await
+        .expect("tag-filtered selection");
+        assert!(excluded.answers.is_empty());
+
         // CN client hits switchNode `c_cn` -> `expressionNode` filters `filters.countries = ["CN"]`.
         let client_cn = ClientProfile {
             client_ip: "223.5.5.5".to_string(),

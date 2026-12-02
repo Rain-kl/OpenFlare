@@ -353,6 +353,16 @@ pub async fn evaluate_and_select(
         let Some(ip) = pick_node_ip(node, is_v6) else {
             continue;
         };
+        if !params.filter_tags.is_empty()
+            && !node.tags.iter().any(|tag| {
+                params
+                    .filter_tags
+                    .iter()
+                    .any(|requested| requested.eq_ignore_ascii_case(&tag.slug))
+            })
+        {
+            continue;
+        }
         let scored = score_candidate(oracle, node, ip, &params, client, &clean_domain);
         any_non_quarantined.push(scored.clone());
 
@@ -715,17 +725,6 @@ fn passes_filters(node: &SnapshotNode, params: &PolicyParams) -> bool {
             .any(|g| g.eq_ignore_ascii_case(&node.network_group))
     {
         return false;
-    }
-    if !params.filter_tags.is_empty() {
-        let matched = node.tags.iter().any(|nt| {
-            params
-                .filter_tags
-                .iter()
-                .any(|req| req.eq_ignore_ascii_case(&nt.slug))
-        });
-        if !matched {
-            return false;
-        }
     }
     true
 }

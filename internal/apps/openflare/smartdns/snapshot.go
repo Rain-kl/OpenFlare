@@ -309,8 +309,16 @@ func buildSnapshotNode(
 	country := lookupNodeCountry(n.IP)
 	snapTags := make([]protocol.DNSSnapshotTag, 0, len(tags))
 	for _, t := range tags {
+		key := t.Slug
+		if t.OwnerUserID != 0 {
+			if t.OwnerUserID != n.OwnerUserID {
+				continue
+			}
+			// Keep the existing DNS wire field while keying new tag rules by stable ID.
+			key = "tag:" + strconv.FormatUint(uint64(t.TagID), 10)
+		}
 		snapTags = append(snapTags, protocol.DNSSnapshotTag{
-			Slug:            t.Slug,
+			Slug:            key,
 			Name:            t.Name,
 			EffectiveWeight: t.EffectiveWeight,
 		})

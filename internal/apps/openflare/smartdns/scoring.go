@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"math"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -277,6 +278,13 @@ func evaluateCandidatePools(in SelectInput, qtype, domainNorm string, decision P
 		}
 		if ip == "" {
 			trace.ExclusionReason = "missing_" + strings.ToLower(qtype)
+			pools.traces = append(pools.traces, trace)
+			continue
+		}
+		if len(decision.Filters.Tags) != 0 && !slices.ContainsFunc(node.Tags, func(tag protocol.DNSSnapshotTag) bool {
+			return containsIgnoreCase(decision.Filters.Tags, tag.Slug)
+		}) {
+			trace.ExclusionReason = "filtered_tag"
 			pools.traces = append(pools.traces, trace)
 			continue
 		}
@@ -620,18 +628,6 @@ func checkFilters(node protocol.DNSSnapshotNode, filters PolicyFilters) string {
 	}
 	if len(filters.NetworkGroups) > 0 && !containsIgnoreCase(filters.NetworkGroups, node.NetworkGroup) {
 		return "filtered_network_group"
-	}
-	if len(filters.Tags) > 0 {
-		matched := false
-		for _, nt := range node.Tags {
-			if containsIgnoreCase(filters.Tags, nt.Slug) {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			return "filtered_tag"
-		}
 	}
 	return ""
 }
