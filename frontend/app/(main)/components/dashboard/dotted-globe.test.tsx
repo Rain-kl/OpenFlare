@@ -21,33 +21,36 @@ vi.mock('next/link', () => ({
   }),
 }));
 
-vi.mock('./use-map-palette', () => ({
-  useMapPalette: () => ({
+vi.mock('./use-map-palette', () => {
+  const palette = {
     background: '#ffffff',
     surface: '#f4f4f5',
     border: '#e4e4e7',
     land: '#a1a1aa',
     source: '#c2410c',
     label: '#18181b',
-  }),
-}));
+  };
+  return {
+    useMapPalette: () => palette,
+  };
+});
 
 function createCanvasContextMock() {
   return {
-    arc: vi.fn(),
-    beginPath: vi.fn(),
-    clearRect: vi.fn(),
-    createRadialGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
-    fill: vi.fn(),
-    lineTo: vi.fn(),
-    moveTo: vi.fn(),
-    restore: vi.fn(),
-    rotate: vi.fn(),
-    save: vi.fn(),
-    setLineDash: vi.fn(),
-    setTransform: vi.fn(),
-    stroke: vi.fn(),
-    translate: vi.fn(),
+    arc: () => {},
+    beginPath: () => {},
+    clearRect: () => {},
+    createRadialGradient: () => ({ addColorStop: () => {} }),
+    fill: () => {},
+    lineTo: () => {},
+    moveTo: () => {},
+    restore: () => {},
+    rotate: () => {},
+    save: () => {},
+    setLineDash: () => {},
+    setTransform: () => {},
+    stroke: () => {},
+    translate: () => {},
     fillStyle: '',
     globalAlpha: 1,
     lineWidth: 1,
@@ -122,11 +125,6 @@ describe('DottedGlobe', () => {
         mock.fill = () => {
           fillStyles.add(String(mock.fillStyle));
         };
-        mock.arc = () => {};
-        mock.beginPath = () => {};
-        mock.lineTo = () => {};
-        mock.moveTo = () => {};
-        mock.stroke = () => {};
         lastCtx = mock;
         return mock as unknown as ReturnType<HTMLCanvasElement['getContext']>;
       },

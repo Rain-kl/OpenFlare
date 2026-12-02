@@ -505,7 +505,9 @@ export function DottedGlobe({
       if (!prev) return prev;
       const next = countryHeat.get(prev.name);
       if (next?.tooltip?.length) {
-        return { ...prev, lines: next.tooltip };
+        return prev.lines === next.tooltip
+          ? prev
+          : { ...prev, lines: next.tooltip };
       }
       hoveredCountryRef.current = false;
       return null;
