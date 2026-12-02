@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, RwLock, Semaphore};
 
@@ -230,15 +231,7 @@ pub fn spawn_gateway_server(
                             let _ = stream.set_nodelay(true);
                             let state = state.clone();
                             tokio::spawn(async move {
-                                let io = TokioIo::new(stream);
-                                let svc = service_fn(move |req| {
-                                    let state = state.clone();
-                                    async move { Ok::<_, hyper::Error>(handle_request(state, req).await) }
-                                });
-                                if let Err(err) = ServerBuilder::new(TokioExecutor::new())
-                                    .serve_connection_with_upgrades(io, svc)
-                                    .await
-                                {
+                                if let Err(err) = serve_gateway_connection(stream, state).await {
                                     tracing::debug!(%err, "relay gateway connection closed");
                                 }
                             });
@@ -251,6 +244,23 @@ pub fn spawn_gateway_server(
             }
         }
     });
+}
+
+/// Runs the existing HTTP/WS forwarder on an already accepted stream.
+pub async fn serve_gateway_connection<T>(
+    stream: T,
+    state: Arc<RelayGatewayState>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
+where
+    T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let service = service_fn(move |request| {
+        let state = state.clone();
+        async move { Ok::<_, hyper::Error>(handle_request(state, request).await) }
+    });
+    ServerBuilder::new(TokioExecutor::new())
+        .serve_connection_with_upgrades(TokioIo::new(stream), service)
+        .await
 }
 
 pub async fn handle_request(

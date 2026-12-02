@@ -1,7 +1,10 @@
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use base64::{
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+    Engine,
+};
 use bytes::Bytes;
 use http::{Request, Response, StatusCode};
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Empty, Full};
 use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo};
@@ -9,7 +12,7 @@ use hyper_util::server::conn::auto::Builder as ServerBuilder;
 use openflare_rathole_client::{
     RatholeClientPool as SharedRatholeClientPool, RatholeClientServiceSpec, RatholeRelaySpec,
 };
-use openflare_relay::gateway::{handle_request, RelayGatewayState};
+use openflare_relay::gateway::{handle_request, serve_gateway_connection, RelayGatewayState};
 use openflare_relay::rathole_mgr::RatholeRelayManager;
 use openflare_tunnel_common::compute::{
     Verifier, DEPLOYMENT_HEADER, GRANT_HEADER, NODE_HEADER, PROBE_NOT_READY, PROBE_PATH,
@@ -20,6 +23,7 @@ use openflare_tunnel_common::protocol::{
     TunnelConnectorConfigResponse, TunnelHTTPRouteRule, TunnelRelayCandidate,
     HEADER_OPENFLARE_RELAY_AUTH, HEADER_OPENFLARE_ROUTE_ID, HEADER_OPENFLARE_TUNNEL_ID,
 };
+use openflared::discovery::probe_candidates;
 use openflared::ingress::spawn_ingress_server;
 use openflared::rathole_pool::RatholeClientPool;
 use ring::signature::{Ed25519KeyPair, KeyPair};
@@ -27,7 +31,7 @@ use std::net::TcpListener as StdTcpListener;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, Notify};
 
@@ -40,6 +44,59 @@ fn free_port() -> u16 {
         .local_addr()
         .unwrap()
         .port()
+}
+
+async fn internal_gateway_get(state: Arc<RelayGatewayState>, secret: &str) -> (StatusCode, Bytes) {
+    let (client, server) = tokio::io::duplex(16 * 1024);
+    tokio::spawn(async move { serve_gateway_connection(server, state).await.unwrap() });
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(client))
+        .await
+        .unwrap();
+    tokio::spawn(connection);
+    let response = sender
+        .send_request(
+            Request::get("/ping")
+                .header(http::header::HOST, "private.example.com")
+                .header(HEADER_OPENFLARE_TUNNEL_ID, "7")
+                .header(HEADER_OPENFLARE_ROUTE_ID, "77")
+                .header(HEADER_OPENFLARE_RELAY_AUTH, secret)
+                .body(Empty::<Bytes>::new())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    (
+        response.status(),
+        response.into_body().collect().await.unwrap().to_bytes(),
+    )
+}
+
+async fn spawn_test_connect_proxy(target_port: u16) -> (String, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let handle = tokio::spawn(async move {
+        while let Ok((mut client, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut request = BufReader::new(&mut client);
+                let mut line = String::new();
+                request.read_line(&mut line).await.unwrap();
+                assert!(line.starts_with(&format!("CONNECT 127.0.0.1:{target_port} ")));
+                loop {
+                    line.clear();
+                    if request.read_line(&mut line).await.unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                let mut upstream = TcpStream::connect(("127.0.0.1", target_port)).await.unwrap();
+                client
+                    .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                    .await
+                    .unwrap();
+                let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+            });
+        }
+    });
+    (format!("http://{address}"), handle)
 }
 
 #[tokio::test]
@@ -136,35 +193,6 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
     };
     relay_mgr.apply_config(&relay_cfg).await.unwrap();
 
-    let gw_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let gw_addr = gw_listener.local_addr().unwrap();
-    let mut gw_shutdown = shutdown_tx.subscribe();
-    let gw_state_clone = gw_state.clone();
-    tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                _ = gw_shutdown.recv() => break,
-                res = gw_listener.accept() => {
-                    if let Ok((stream, _)) = res {
-                        let st = gw_state_clone.clone();
-                        tokio::spawn(async move {
-                            let io = TokioIo::new(stream);
-                            let _ = ServerBuilder::new(TokioExecutor::new())
-                                .serve_connection_with_upgrades(
-                                    io,
-                                    service_fn(move |req| {
-                                        let st = st.clone();
-                                        async move { Ok::<_, hyper::Error>(handle_request(st, req).await) }
-                                    }),
-                                )
-                                .await;
-                        });
-                    }
-                }
-            }
-        }
-    });
-
     // 4. OpenFlared Client Pool (Rathole Noise client)
     let client_pool = Arc::new(RatholeClientPool::new(
         temp.path().join("flared-state"),
@@ -193,7 +221,7 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
             transport_port,
             ws_port: 0,
             gateway_addr: "127.0.0.1".into(),
-            gateway_port: gw_addr.port(),
+            gateway_port: 0,
             gateway_tls: false,
             health_path: "/_openflare/health".into(),
             supported_transports: vec!["noise".into()],
@@ -217,25 +245,47 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
         routes: vec![route],
         services: Vec::new(),
     };
+    let probe_client = reqwest::Client::new();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let probes =
+                probe_candidates(&probe_client, &conn_cfg.candidate_relays, "noise", &[], None)
+                    .await;
+            if probes[0].healthy {
+                assert_eq!(probes[0].picked_transport.as_deref(), Some("noise"));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the single port should accept the configured Noise key without a gateway");
+    let mut wrong_key = conn_cfg.candidate_relays[0].clone();
+    wrong_key.noise_public_key = STANDARD.encode([1_u8; 32]);
+    let probes = probe_candidates(&probe_client, &[wrong_key], "noise", &[], None).await;
+    assert!(!probes[0].healthy);
+
+    let (proxy, proxy_task) = spawn_test_connect_proxy(transport_port).await;
+    let proxied = probe_candidates(
+        &probe_client,
+        &conn_cfg.candidate_relays,
+        "noise",
+        &[],
+        Some(&proxy),
+    )
+    .await;
+    assert!(proxied[0].healthy);
+    conn_cfg.client_proxy_url = proxy;
     ingress_state.update_config(&conn_cfg).await.unwrap();
     client_pool.reconcile(&conn_cfg).await.unwrap();
 
-    let http_client = reqwest::Client::new();
     let mut succeeded = false;
     for _ in 0..40 {
-        let resp = http_client
-            .get(format!("http://{gw_addr}/ping"))
-            .header(HEADER_OPENFLARE_TUNNEL_ID, "7")
-            .header(HEADER_OPENFLARE_ROUTE_ID, "77")
-            .header(HEADER_OPENFLARE_RELAY_AUTH, &gw_secret)
-            .send()
-            .await;
-        if let Ok(r) = resp {
-            if r.status() == StatusCode::OK {
-                assert_eq!(r.text().await.unwrap(), "hello-through-noise-rathole");
-                succeeded = true;
-                break;
-            }
+        let (status, body) = internal_gateway_get(gw_state.clone(), &gw_secret).await;
+        if status == StatusCode::OK {
+            assert_eq!(body.as_ref(), b"hello-through-noise-rathole");
+            succeeded = true;
+            break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -245,30 +295,17 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
     );
 
     // Gateway auth rejection & CIDR block enforcement
-    let unauth = http_client
-        .get(format!("http://{gw_addr}/ping"))
-        .header(HEADER_OPENFLARE_TUNNEL_ID, "7")
-        .header(HEADER_OPENFLARE_ROUTE_ID, "77")
-        .header(HEADER_OPENFLARE_RELAY_AUTH, "invalid")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(unauth.status(), StatusCode::FORBIDDEN);
+    let (unauth, _) = internal_gateway_get(gw_state.clone(), "invalid").await;
+    assert_eq!(unauth, StatusCode::FORBIDDEN);
 
     conn_cfg.blocked_target_cidrs = vec!["127.0.0.0/8".into()];
     ingress_state.update_config(&conn_cfg).await.unwrap();
-    let blocked = http_client
-        .get(format!("http://{gw_addr}/ping"))
-        .header(HEADER_OPENFLARE_TUNNEL_ID, "7")
-        .header(HEADER_OPENFLARE_ROUTE_ID, "77")
-        .header(HEADER_OPENFLARE_RELAY_AUTH, &gw_secret)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(blocked.status(), StatusCode::FORBIDDEN);
+    let (blocked, _) = internal_gateway_get(gw_state, &gw_secret).await;
+    assert_eq!(blocked, StatusCode::FORBIDDEN);
 
     let _ = shutdown_tx.send(true);
     client_pool.shutdown_all().await;
+    proxy_task.abort();
     relay_mgr.shutdown().await;
 }
 

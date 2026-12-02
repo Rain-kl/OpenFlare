@@ -6,7 +6,7 @@ use http::{header, Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
 use openflare_compute_call::{has_call_headers, Verifier};
 use openflare_rathole_client::{
-    format_host_port, RatholeClientPool, RatholeClientServiceSpec, RatholeRelaySpec,
+    format_host_port, probe_noise, RatholeClientPool, RatholeClientServiceSpec, RatholeRelaySpec,
 };
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
@@ -455,9 +455,19 @@ async fn probe_relays(client: &reqwest::Client, candidates: &[RelayCandidate]) -
             {
                 return None;
             }
+            if relay.gateway_port == 0 {
+                let rtt = probe_noise(
+                    &relay.public_addr,
+                    relay.transport_port,
+                    &relay.noise_public_key,
+                    None,
+                    PROBE_TIMEOUT,
+                )
+                .await?;
+                return Some((relay.id, relay.weight, rtt));
+            }
             let tcp_ok = probe_noise_port(&relay.public_addr, relay.transport_port).await;
             let rtt = tcp_ok?;
-            // Also sanity check gateway health if configured (ignore errors only if unreachable? No: Relay must be reachable).
             let gw_rtt = probe_gateway_health(&client, &relay).await;
             gw_rtt.map(|gw| (relay.id, relay.weight, (rtt + gw) / 2))
         });

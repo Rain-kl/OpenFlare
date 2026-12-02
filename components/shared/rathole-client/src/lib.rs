@@ -1,10 +1,13 @@
 use anyhow::{bail, Result};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
+use snowstorm::{Builder, NoiseStream};
 use std::collections::{BTreeMap, HashMap};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tokio::net::TcpStream;
 use tokio::sync::{broadcast, Mutex};
 
 #[derive(Debug, Clone)]
@@ -232,6 +235,67 @@ impl RatholeClientPool {
             old.handle.abort();
         }
     }
+}
+
+/// Measures a connection to the configured Noise responder on its ingress port.
+/// A completed handshake verifies the key. An attached service is verified separately.
+pub async fn probe_noise(
+    host: &str,
+    port: u16,
+    public_key: &str,
+    proxy: Option<&str>,
+    timeout: Duration,
+) -> Option<i64> {
+    let host = host.trim().trim_start_matches('[').trim_end_matches(']');
+    let key = STANDARD.decode(public_key.trim()).ok()?;
+    if host.is_empty() || port == 0 || key.len() != 32 {
+        return None;
+    }
+    let started = Instant::now();
+    let handshake = async {
+        let stream = connect_probe_socket(host, port, proxy).await?;
+        let initiator = Builder::new("Noise_NK_25519_ChaChaPoly_BLAKE2s".parse()?)
+            .remote_public_key(&key)
+            .build_initiator()?;
+        NoiseStream::handshake(stream, initiator).await?;
+        Ok::<_, anyhow::Error>(started.elapsed().as_millis().max(1) as i64)
+    };
+    tokio::time::timeout(timeout, handshake).await.ok()?.ok()
+}
+
+async fn connect_probe_socket(host: &str, port: u16, proxy: Option<&str>) -> Result<TcpStream> {
+    let Some(proxy) = proxy else {
+        return Ok(TcpStream::connect((host, port)).await?);
+    };
+    let proxy = url::Url::parse(proxy)?;
+    let (Some(proxy_host), Some(proxy_port)) = (proxy.host_str(), proxy.port()) else {
+        bail!("invalid connector proxy address");
+    };
+    let password = proxy.password().unwrap_or_default();
+    let authenticated = !proxy.username().is_empty() || proxy.password().is_some();
+    let mut stream = TcpStream::connect((proxy_host, proxy_port)).await?;
+    match proxy.scheme() {
+        "socks5" => {
+            let auth = authenticated.then(|| async_socks5::Auth {
+                username: proxy.username().into(),
+                password: password.into(),
+            });
+            async_socks5::connect(&mut stream, (host, port), auth).await?;
+        }
+        "http" if authenticated => {
+            async_http_proxy::http_connect_tokio_with_basic_auth(
+                &mut stream,
+                host,
+                port,
+                proxy.username(),
+                password,
+            )
+            .await?;
+        }
+        "http" => async_http_proxy::http_connect_tokio(&mut stream, host, port).await?,
+        _ => bail!("unsupported connector proxy scheme"),
+    }
+    Ok(stream)
 }
 
 /// Formats `host:port`, bracketing bare IPv6 addresses when needed.
