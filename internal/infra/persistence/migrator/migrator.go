@@ -40,6 +40,8 @@ const (
 	// while DB version is in [zoneImportSQLVersion, zoneDropLegacySQLVersion).
 	zoneImportSQLVersion     int64 = 202607120002
 	zoneDropLegacySQLVersion int64 = 202607130001
+	computeAdoptSQLVersion   int64 = 202612020012
+	computeRetireSQLVersion  int64 = 202612020013
 )
 
 // Report describes the database migration state observed during startup.
@@ -106,7 +108,14 @@ func runRelationalMigrations(gormDB *gorm.DB, backend, dialect, dir string) (Rep
 	if err := maybeImportZoneDomains(sqlDB, backend, dialect); err != nil {
 		return Report{}, fmt.Errorf("zone domain import failed: %w", err)
 	}
-	// 3) Remaining SQL (drop legacy columns / managed_domains, later migrations).
+	// 3) Adopt legacy Compute active releases before dropping legacy release columns.
+	if err := goose.UpTo(sqlDB, dir, computeAdoptSQLVersion); err != nil {
+		return Report{}, fmt.Errorf("goose migrate (up to compute target adoption) failed: %w", err)
+	}
+	if err := verifyComputeTakeover(sqlDB, backend); err != nil {
+		return Report{}, fmt.Errorf("compute release takeover failed: %w", err)
+	}
+	// 4) Remaining SQL (retire legacy Compute columns, later migrations).
 	if err := goose.Up(sqlDB, dir); err != nil {
 		return Report{}, fmt.Errorf("goose migrate failed: %w", err)
 	}
@@ -154,6 +163,45 @@ func maybeImportZoneDomains(sqlDB *sql.DB, backend, dialect string) error {
 			"[%s] imported zone domains automatically: zones=%d domains=%d\n",
 			backend, report.Zones, report.Domains,
 		)
+	}
+	return nil
+}
+
+func verifyComputeTakeover(sqlDB *sql.DB, backend string) error {
+	version, err := goose.GetDBVersion(sqlDB)
+	if err != nil {
+		return fmt.Errorf("get goose db version: %w", err)
+	}
+	if version < computeAdoptSQLVersion || version >= computeRetireSQLVersion {
+		return nil
+	}
+	ctx := context.Background()
+	rows, err := sqlDB.QueryContext(ctx, `SELECT p.id, p.owner_user_id, p.active_deployment_id
+		FROM of_compute_projects AS p
+		WHERE p.active_deployment_id IS NOT NULL
+		  AND NOT EXISTS (
+			  SELECT 1 FROM of_compute_targets AS t
+			  WHERE t.project_id = p.id AND t.region_id = 0
+		  )
+		ORDER BY p.id
+		LIMIT 5`)
+	if err != nil {
+		return fmt.Errorf("verify compute takeover: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var blocked []string
+	for rows.Next() {
+		var projectID, ownerID, deploymentID uint64
+		if scanErr := rows.Scan(&projectID, &ownerID, &deploymentID); scanErr != nil {
+			return fmt.Errorf("scan blocked compute project: %w", scanErr)
+		}
+		blocked = append(blocked, fmt.Sprintf("project=%d(owner=%d,active_deployment=%d)", projectID, ownerID, deploymentID))
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read blocked compute projects: %w", err)
+	}
+	if len(blocked) > 0 {
+		return fmt.Errorf("[%s] active Compute projects cannot be safely adopted (ambiguous owner_user_id or missing package): %v", backend, blocked)
 	}
 	return nil
 }

@@ -126,11 +126,9 @@ export function DeploymentsTab({ project }: { project: ComputeProject }) {
                 const serving =
                   version.replicas?.filter(
                     (replica) =>
+                      replica.serving &&
                       replica.ready_until &&
-                      Date.parse(replica.ready_until) > now &&
-                      (replica.serving ||
-                        (replica.region_id == null &&
-                          project.active_deployment_id === version.id)),
+                      Date.parse(replica.ready_until) > now,
                   ).length ?? 0;
                 const deployed = project.targets?.some(
                   (target) => target.deployment_id === version.id,

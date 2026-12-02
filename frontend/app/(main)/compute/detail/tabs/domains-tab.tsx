@@ -158,13 +158,11 @@ export function DomainsTab({ project }: { project: ComputeProject }) {
                     <TableCell>
                       <ListActions>
                         {route.enabled &&
-                          (((route.compute_region_id ?? 0) === 0 &&
-                            project.active_deployment_id) ||
-                            project.targets?.some(
-                              (target) =>
-                                target.region_id ===
-                                (route.compute_region_id ?? 0),
-                            )) &&
+                          project.targets?.some(
+                            (target) =>
+                              target.region_id ===
+                              (route.compute_region_id ?? 0),
+                          ) &&
                           !domain.domain.startsWith('*.') && (
                             <ListActionButton
                               icon={ExternalLink}

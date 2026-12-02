@@ -1,7 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-// Package compute manages immutable function deployments and release intent.
+// Package compute manages immutable function deployments and regional release targets.
 package compute
 
 import (
@@ -32,10 +32,8 @@ const (
 )
 
 var (
-	errInvalidName      = errors.New("invalidComputeProjectName")
-	errInvalidPackage   = errors.New("invalidComputePackage")
-	errInvalidNode      = errors.New("invalidComputeExecutorNode")
-	errInvalidPlacement = errors.New("invalidComputePlacement")
+	errInvalidName    = errors.New("invalidComputeProjectName")
+	errInvalidPackage = errors.New("invalidComputePackage")
 )
 
 func createProject(ctx context.Context, ownerID uint64, name string) (model.ComputeProject, error) {
@@ -48,7 +46,7 @@ func createProject(ctx context.Context, ownerID uint64, name string) (model.Comp
 	return project, err
 }
 
-func ingestDeployment(ctx context.Context, projectID, executorID uint, placement *model.ComputePlacement, userID uint64, source deploymentSource) (model.ComputeDeployment, error) {
+func ingestDeployment(ctx context.Context, projectID uint, userID uint64, source deploymentSource) (model.ComputeDeployment, error) {
 	ctx = db.WithPrimaryReads(ctx)
 	project, err := repository.GetComputeProject(ctx, projectID)
 	if err != nil {
@@ -56,11 +54,6 @@ func ingestDeployment(ctx context.Context, projectID, executorID uint, placement
 	}
 	if project.OwnerUserID != userID {
 		return model.ComputeDeployment{}, gorm.ErrRecordNotFound
-	}
-	if executorID != 0 {
-		if err := validateFixedExecutor(ctx, project.OwnerUserID, executorID); err != nil {
-			return model.ComputeDeployment{}, err
-		}
 	}
 	src, size, ref, err := source.artifact(ctx)
 	if err != nil {
@@ -80,7 +73,7 @@ func ingestDeployment(ctx context.Context, projectID, executorID uint, placement
 		return model.ComputeDeployment{}, errInvalidPackage
 	}
 	deployment := model.ComputeDeployment{
-		ProjectID: projectID, ExecutorNodeID: executorID, Placement: placement, Runtime: manifest.Runtime,
+		ProjectID: projectID, Runtime: manifest.Runtime,
 		PackageSHA256: hex.EncodeToString(hash.Sum(nil)), PackageSize: size, Source: source.Kind, SourceRef: ref,
 	}
 	result, err := upload.Ingest(ctx, upload.IngestRequest{
@@ -101,18 +94,6 @@ func ingestDeployment(ctx context.Context, projectID, executorID uint, placement
 		return model.ComputeDeployment{}, err
 	}
 	return deployment, nil
-}
-
-func validateFixedExecutor(ctx context.Context, ownerID uint64, id uint) error {
-	node, err := repository.GetOpenFlareNodeByID(ctx, id)
-	if err != nil {
-		return err
-	}
-	if node.OwnerUserID != ownerID || (node.NodeType != "edge_node" && node.NodeType != model.OpenFlareComputeNodeType) ||
-		node.Engine != "pingora" || node.IsQuarantined() {
-		return errInvalidNode
-	}
-	return nil
 }
 
 func removeUnattachedPackage(ctx context.Context, uploadID uint64) error {
@@ -140,21 +121,12 @@ func removeUnattachedPackage(ctx context.Context, uploadID uint64) error {
 	return err
 }
 
-func changeRelease(ctx context.Context, projectID uint, deploymentID uint, revision uint64, action string) (model.ComputeProject, error) {
-	var result model.ComputeProject
-	var err error
-	switch action {
-	case "prepare":
-		result, err = repository.PrepareComputeDeployment(ctx, projectID, deploymentID, revision)
-	case "activate":
-		result, err = repository.ActivateComputeDeployment(ctx, projectID, deploymentID, revision)
-	case "revoke":
-		result, err = repository.RevokeComputeProject(ctx, projectID, revision)
-	}
+func revokeProject(ctx context.Context, ownerID uint64, projectID uint, revision uint64) (model.ComputeProject, error) {
+	project, err := repository.RevokeComputeProject(ctx, ownerID, projectID, revision)
 	if err == nil {
 		websocket.NotifyAgentConfigChanged(ctx)
 	}
-	return result, err
+	return project, err
 }
 
 func deployTarget(ctx context.Context, ownerID uint64, projectID, deploymentID, regionID uint, revision uint64) (model.ComputeProject, error) {
@@ -165,7 +137,7 @@ func deployTarget(ctx context.Context, ownerID uint64, projectID, deploymentID, 
 	return project, err
 }
 
-// OpenDeploymentPackage authorizes the exact node, project, and preparation revision.
+// OpenDeploymentPackage authorizes the exact node, project, and target revision.
 func OpenDeploymentPackage(ctx context.Context, node *model.OpenFlareNode, projectID, deploymentID uint, revision uint64) (upload.OpenedUploadObject, error) {
 	assignment, err := repository.GetComputeAssignment(ctx, node, projectID, deploymentID, revision)
 	if err != nil {

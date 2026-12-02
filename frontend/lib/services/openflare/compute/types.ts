@@ -1,10 +1,6 @@
-import type { NodeType } from '../types';
-
 export interface ComputeProject {
   id: number;
   name: string;
-  active_deployment_id: number | null;
-  pending_deployment_id: number | null;
   intent_revision: number;
   targets?: Array<{
     region_id: number;
@@ -15,23 +11,9 @@ export interface ComputeProject {
 
 export interface ComputeReplica {
   executor_node_id: number;
+  region_id: number;
   ready_until: string | null;
-  reserved_until?: string | null;
-  region_id?: number;
   serving?: boolean;
-}
-
-export interface ComputePlacement {
-  node_type: NodeType;
-  network_group?: string;
-  min_affinity_cores?: number;
-  min_effective_cpu_millis?: number;
-  min_memory_available_bytes?: number;
-  min_temporary_free_bytes?: number;
-  min_coremark_score?: number;
-  replicas?: number;
-  min_ready?: number;
-  executor_node_ids?: number[];
 }
 
 export interface ComputeCapacity {
@@ -57,8 +39,6 @@ export interface ComputeDeployment {
   source_ref: string;
   package_size: number;
   package_sha256: string;
-  executor_node_id: number;
-  placement?: ComputePlacement;
   replicas?: ComputeReplica[];
   created_at: string;
 }

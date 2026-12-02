@@ -69,8 +69,7 @@ function Detail() {
             icon={Cpu}
             title={project.name}
             badge={
-              !project.targets?.length &&
-              !project.active_deployment_id && (
+              !project.targets?.length && (
                 <StatusBadge tone='neutral'>{t('unpublished')}</StatusBadge>
               )
             }

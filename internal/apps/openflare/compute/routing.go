@@ -43,36 +43,21 @@ type computePathTarget struct {
 	SigningKey          ed25519.PrivateKey
 }
 
-// BuildComputeRouting compiles a heartbeat from one published release snapshot
-// and the reporting Edge's recent observations.
+// BuildComputeRouting compiles a heartbeat from main-region targets for Edges without rolling support.
 func BuildComputeRouting(ctx context.Context, edge *model.OpenFlareNode) ([]model.ComputeRelease, []protocol.ComputeRemoteRoute, []protocol.ComputeConnectivityProbe, error) {
 	return buildRouting(ctx, edge, false)
 }
 
-// BuildRollingComputeRouting includes the replica-specific versions understood by newer Edges.
+// BuildRollingComputeRouting includes the regional targets and replica-specific versions understood by newer Edges.
 func BuildRollingComputeRouting(ctx context.Context, edge *model.OpenFlareNode) ([]model.ComputeRelease, []protocol.ComputeRemoteRoute, []protocol.ComputeConnectivityProbe, error) {
 	return buildRouting(ctx, edge, true)
 }
 
 func buildRouting(ctx context.Context, edge *model.OpenFlareNode, rolling bool) ([]model.ComputeRelease, []protocol.ComputeRemoteRoute, []protocol.ComputeConnectivityProbe, error) {
 	now := time.Now().UTC()
-	active, replicas, err := repository.ListComputeRoutingSnapshot(ctx, edge.OwnerUserID, now)
+	active, replicas, err := repository.ListComputeRouting(ctx, edge.OwnerUserID, now, rolling)
 	if err != nil {
 		return nil, nil, nil, err
-	}
-	if rolling {
-		regional, running, err := repository.ListRollingComputeRouting(ctx, edge.OwnerUserID, now)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		main := make(map[uint]bool)
-		for _, target := range regional {
-			if target.RegionID == 0 {
-				main[target.ProjectID] = true
-			}
-		}
-		active = append(slices.DeleteFunc(active, func(release model.ComputeRelease) bool { return main[release.ProjectID] }), regional...)
-		replicas = append(slices.DeleteFunc(replicas, func(replica repository.ReadyComputeReplica) bool { return main[replica.ProjectID] }), running...)
 	}
 	observations, err := loadComputeObservationMap(ctx, edge.ID, now)
 	if err != nil {
@@ -126,9 +111,7 @@ func buildComputeRoutes(ctx context.Context, edge *model.OpenFlareNode, releases
 		}
 		route := routesByProject[key]
 		if release.NodeID == edge.ID {
-			if release.TargetDeploymentID != 0 {
-				route.LocalDeployment = release.DeploymentID
-			}
+			route.LocalDeployment = release.DeploymentID
 			continue
 		}
 		target := computePathTarget{

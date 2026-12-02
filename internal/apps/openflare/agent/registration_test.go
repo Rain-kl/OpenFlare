@@ -32,17 +32,18 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 	require.NoError(t, conn.AutoMigrate(&model.ComputeTarget{}, &model.OpenFlareNodeTag{}, &model.OpenFlareNodeTagBinding{}, &model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{},
 		&model.ComputeRelayAttachment{}, &model.ComputePathObservation{}, &analytics.ComputeMetricSnapshot{}))
 	executor := model.OpenFlareNode{NodeID: "private-executor", Name: "private", Engine: enginePingora,
-		NodeType: model.OpenFlareComputeNodeType, AccessToken: "fixture-private-agent"}
+		OwnerUserID: 1, NodeType: model.OpenFlareComputeNodeType, AccessToken: "fixture-private-agent"}
 	edge := model.OpenFlareNode{NodeID: "public-edge", Name: "public", Engine: enginePingora,
-		NodeType: nodeTypeEdge, AccessToken: "fixture-public-agent"}
+		OwnerUserID: 2, NodeType: nodeTypeEdge, AccessToken: "fixture-public-agent"}
 	require.NoError(t, repository.CreateOpenFlareNode(ctx, &executor))
 	require.NoError(t, repository.CreateOpenFlareNode(ctx, &edge))
 	for _, node := range []model.OpenFlareNode{executor, edge} {
-		deployment := model.ComputeDeployment{ID: node.ID, ProjectID: node.ID, ExecutorNodeID: node.ID, UploadID: uint64(node.ID)}
-		project := model.ComputeProject{ID: node.ID, Name: node.Name, PendingDeploymentID: &deployment.ID, IntentRevision: 1}
+		deployment := model.ComputeDeployment{ID: node.ID, ProjectID: node.ID, UploadID: uint64(node.ID)}
+		project := model.ComputeProject{ID: node.ID, OwnerUserID: node.OwnerUserID, Name: node.Name, IntentRevision: 1}
 		require.NoError(t, conn.Create(&project).Error)
 		require.NoError(t, conn.Create(&deployment).Error)
-		require.NoError(t, conn.Create(&model.ComputePreparation{DeploymentID: deployment.ID, ExecutorNodeID: node.ID, Revision: 1}).Error)
+		require.NoError(t, conn.Create(&model.ComputeTarget{ProjectID: project.ID, RegionID: 0, DeploymentID: deployment.ID, Revision: 1}).Error)
+		require.NoError(t, conn.Create(&model.ComputePreparation{DeploymentID: deployment.ID, ExecutorNodeID: node.ID, RegionID: 0, Revision: 1}).Error)
 	}
 	router := testhelper.NewTestGinEngine()
 	router.POST("/compute/heartbeat", ComputeAuth(), ComputeHeartbeatHandler)

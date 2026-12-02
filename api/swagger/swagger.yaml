@@ -2012,10 +2012,8 @@ definitions:
     required:
     - name
     type: object
-  apps_openflare_compute.releaseTarget:
+  apps_openflare_compute.revokeTarget:
     properties:
-      deployment_id:
-        type: integer
       intent_revision:
         type: integer
     required:
@@ -8989,16 +8987,12 @@ definitions:
         type: integer
       created_at:
         type: string
-      executor_node_id:
-        type: integer
       id:
         type: integer
       package_sha256:
         type: string
       package_size:
         type: integer
-      placement:
-        $ref: '#/definitions/model.ComputePlacement'
       project_id:
         type: integer
       revision:
@@ -9068,16 +9062,12 @@ definitions:
     properties:
       created_at:
         type: string
-      executor_node_id:
-        type: integer
       id:
         type: integer
       package_sha256:
         type: string
       package_size:
         type: integer
-      placement:
-        $ref: '#/definitions/model.ComputePlacement'
       project_id:
         type: integer
       runtime:
@@ -9091,8 +9081,6 @@ definitions:
     properties:
       created_at:
         type: string
-      executor_node_id:
-        type: integer
       id:
         type: integer
       package_retired:
@@ -9101,10 +9089,6 @@ definitions:
         type: string
       package_size:
         type: integer
-      placement:
-        $ref: '#/definitions/model.ComputePlacement'
-      preparation:
-        $ref: '#/definitions/model.ComputePreparation'
       project_id:
         type: integer
       replicas:
@@ -9118,47 +9102,6 @@ definitions:
       source_ref:
         type: string
     type: object
-  model.ComputePlacement:
-    properties:
-      executor_node_ids:
-        items:
-          type: integer
-        maxItems: 4
-        type: array
-        uniqueItems: true
-      min_affinity_cores:
-        type: integer
-      min_coremark_score:
-        maximum: 1000000000
-        minimum: 0
-        type: number
-      min_effective_cpu_millis:
-        type: integer
-      min_memory_available_bytes:
-        type: integer
-      min_ready:
-        maximum: 4
-        minimum: 1
-        type: integer
-      min_temporary_free_bytes:
-        type: integer
-      min_temporary_free_inodes:
-        type: integer
-      network_group:
-        maxLength: 64
-        type: string
-      node_type:
-        enum:
-        - edge_node
-        - compute_node
-        type: string
-      replicas:
-        maximum: 4
-        minimum: 1
-        type: integer
-    required:
-    - node_type
-    type: object
   model.ComputePreparation:
     properties:
       attempt:
@@ -9171,8 +9114,6 @@ definitions:
         type: string
       region_id:
         type: integer
-      reserved_until:
-        type: string
       revision:
         type: integer
       serving:
@@ -9180,8 +9121,6 @@ definitions:
     type: object
   model.ComputeProject:
     properties:
-      active_deployment_id:
-        type: integer
       created_at:
         type: string
       id:
@@ -9190,10 +9129,6 @@ definitions:
         type: integer
       name:
         type: string
-      pending_deployment_id:
-        type: integer
-      release_sequence:
-        type: integer
       targets:
         items:
           $ref: '#/definitions/model.ComputeTarget'
@@ -17930,60 +17865,6 @@ paths:
       summary: 查看边缘计算项目
       tags:
       - openflare-compute
-  /api/v1/d/compute/{id}/activate:
-    post:
-      consumes:
-      - application/json
-      parameters:
-      - description: 项目 ID
-        in: path
-        name: id
-        required: true
-        type: integer
-      - description: 部署 ID 和准备成功后返回的意图修订号
-        in: body
-        name: body
-        required: true
-        schema:
-          $ref: '#/definitions/apps_openflare_compute.releaseTarget'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            allOf:
-            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-            - properties:
-                data:
-                  $ref: '#/definitions/model.ComputeProject'
-              type: object
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-        "409":
-          description: Conflict
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-      security:
-      - SessionCookie: []
-      - AccessTokenAuth: []
-      summary: 激活已就绪的边缘计算部署
-      tags:
-      - openflare-compute
   /api/v1/d/compute/{id}/deploy:
     post:
       consumes:
@@ -18087,7 +17968,7 @@ paths:
       security:
       - SessionCookie: []
       - AccessTokenAuth: []
-      summary: 列出项目部署及准备状态
+      summary: 列出项目部署及副本状态
       tags:
       - openflare-compute
     post:
@@ -18099,14 +17980,6 @@ paths:
         name: id
         required: true
         type: integer
-      - description: 执行节点的数字 ID，与 placement 二选一
-        in: formData
-        name: executor_node_id
-        type: integer
-      - description: ComputePlacement JSON，与 executor_node_id 二选一
-        in: formData
-        name: placement
-        type: string
       - description: 部署来源，可选 upload、url 或 github_release，默认 upload
         in: formData
         name: source
@@ -18272,60 +18145,6 @@ paths:
       summary: 查询计算应用的执行指标
       tags:
       - openflare-compute
-  /api/v1/d/compute/{id}/prepare:
-    post:
-      consumes:
-      - application/json
-      parameters:
-      - description: 项目 ID
-        in: path
-        name: id
-        required: true
-        type: integer
-      - description: 部署 ID 和当前发布意图修订号
-        in: body
-        name: body
-        required: true
-        schema:
-          $ref: '#/definitions/apps_openflare_compute.releaseTarget'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            allOf:
-            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-            - properties:
-                data:
-                  $ref: '#/definitions/model.ComputeProject'
-              type: object
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-        "409":
-          description: Conflict
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-      security:
-      - SessionCookie: []
-      - AccessTokenAuth: []
-      summary: 准备边缘计算部署
-      tags:
-      - openflare-compute
   /api/v1/d/compute/{id}/revoke:
     post:
       consumes:
@@ -18341,7 +18160,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/apps_openflare_compute.releaseTarget'
+          $ref: '#/definitions/apps_openflare_compute.revokeTarget'
       produces:
       - application/json
       responses:
