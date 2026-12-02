@@ -22,7 +22,9 @@ type NodeTagBindingSpec struct {
 }
 
 var (
-	ErrUnknownNodeTag      = errors.New("unknown node tag")
+	// ErrUnknownNodeTag indicates a tag outside the node's own catalog.
+	ErrUnknownNodeTag = errors.New("unknown node tag")
+	// ErrMultipleNodeRegions indicates overlapping execution regions on a Compute node.
 	ErrMultipleNodeRegions = errors.New("a compute instance can belong to one execution region")
 )
 
@@ -87,6 +89,7 @@ func DeleteOpenFlareNodeTag(ctx context.Context, ownerID uint64, id uint) error 
 	})
 }
 
+// DeleteOpenFlareNodeTagBindings removes all references for a deleted node.
 func DeleteOpenFlareNodeTagBindings(ctx context.Context, nodeID string) error {
 	err := db.DB(ctx).Where("node_id = ?", nodeID).Delete(&model.OpenFlareNodeTagBinding{}).Error
 	if isMissingTableError(err) {

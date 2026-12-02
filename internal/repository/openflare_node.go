@@ -26,9 +26,10 @@ func SingleOpenFlareOwner(ctx context.Context) (uint64, error) {
 	if conn == nil {
 		return 0, errors.New(errDatabaseNotInitialized)
 	}
+	const uniqueAdminQueryLimit = 2
 	var ids []uint64
 	err := conn.Model(&model.User{}).Where("is_active = ? AND is_admin = ? AND username <> ?", true, true, "system").
-		Limit(2).Pluck("id", &ids).Error
+		Limit(uniqueAdminQueryLimit).Pluck("id", &ids).Error
 	if err != nil || len(ids) != 1 {
 		return 0, err
 	}

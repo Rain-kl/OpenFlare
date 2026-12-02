@@ -18,13 +18,15 @@ type OFCScope struct {
 	LegacyGroup string
 }
 
-func (n OpenFlareNode) OFCScope() OFCScope {
-	if n.OwnerUserID != 0 {
-		return OFCScope{OwnerUserID: n.OwnerUserID}
+// OFCScope returns the node's graph membership scope.
+func (node OpenFlareNode) OFCScope() OFCScope {
+	if node.OwnerUserID != 0 {
+		return OFCScope{OwnerUserID: node.OwnerUserID}
 	}
-	return OFCScope{LegacyGroup: n.NetworkGroup}
+	return OFCScope{LegacyGroup: node.NetworkGroup}
 }
 
+// Key keeps owner and legacy records in disjoint namespaces.
 func (s OFCScope) Key() string {
 	if s.OwnerUserID != 0 {
 		return "owner:" + strconv.FormatUint(s.OwnerUserID, 10)
