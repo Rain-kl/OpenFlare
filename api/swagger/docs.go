@@ -12603,96 +12603,6 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/d/compute/{id}/activate": {
-            "post": {
-                "security": [
-                    {
-                        "SessionCookie": []
-                    },
-                    {
-                        "AccessTokenAuth": []
-                    }
-                ],
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "openflare-compute"
-                ],
-                "summary": "激活已就绪的边缘计算部署",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "项目 ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "部署 ID 和准备成功后返回的意图修订号",
-                        "name": "body",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/apps_openflare_compute.releaseTarget"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/model.ComputeProject"
-                                        }
-                                    }
-                                }
-                            ]
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "409": {
-                        "description": "Conflict",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    }
-                }
-            }
-        },
         "/api/v1/d/compute/{id}/deploy": {
             "post": {
                 "security": [
@@ -12799,7 +12709,7 @@ const docTemplate = `{
                 "tags": [
                     "openflare-compute"
                 ],
-                "summary": "列出项目部署及准备状态",
+                "summary": "列出项目部署及副本状态",
                 "parameters": [
                     {
                         "type": "integer",
@@ -12895,18 +12805,6 @@ const docTemplate = `{
                         "name": "id",
                         "in": "path",
                         "required": true
-                    },
-                    {
-                        "type": "integer",
-                        "description": "执行节点的数字 ID，与 placement 二选一",
-                        "name": "executor_node_id",
-                        "in": "formData"
-                    },
-                    {
-                        "type": "string",
-                        "description": "ComputePlacement JSON，与 executor_node_id 二选一",
-                        "name": "placement",
-                        "in": "formData"
                     },
                     {
                         "type": "string",
@@ -13169,96 +13067,6 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/d/compute/{id}/prepare": {
-            "post": {
-                "security": [
-                    {
-                        "SessionCookie": []
-                    },
-                    {
-                        "AccessTokenAuth": []
-                    }
-                ],
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "openflare-compute"
-                ],
-                "summary": "准备边缘计算部署",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "项目 ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "部署 ID 和当前发布意图修订号",
-                        "name": "body",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/apps_openflare_compute.releaseTarget"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/model.ComputeProject"
-                                        }
-                                    }
-                                }
-                            ]
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "409": {
-                        "description": "Conflict",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    }
-                }
-            }
-        },
         "/api/v1/d/compute/{id}/revoke": {
             "post": {
                 "security": [
@@ -13293,7 +13101,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_compute.releaseTarget"
+                            "$ref": "#/definitions/apps_openflare_compute.revokeTarget"
                         }
                     }
                 ],
@@ -32296,15 +32104,12 @@ const docTemplate = `{
                 }
             }
         },
-        "apps_openflare_compute.releaseTarget": {
+        "apps_openflare_compute.revokeTarget": {
             "type": "object",
             "required": [
                 "intent_revision"
             ],
             "properties": {
-                "deployment_id": {
-                    "type": "integer"
-                },
                 "intent_revision": {
                     "type": "integer"
                 }
@@ -42863,9 +42668,6 @@ const docTemplate = `{
                 "created_at": {
                     "type": "string"
                 },
-                "executor_node_id": {
-                    "type": "integer"
-                },
                 "id": {
                     "type": "integer"
                 },
@@ -42874,9 +42676,6 @@ const docTemplate = `{
                 },
                 "package_size": {
                     "type": "integer"
-                },
-                "placement": {
-                    "$ref": "#/definitions/model.ComputePlacement"
                 },
                 "project_id": {
                     "type": "integer"
@@ -42983,9 +42782,6 @@ const docTemplate = `{
                 "created_at": {
                     "type": "string"
                 },
-                "executor_node_id": {
-                    "type": "integer"
-                },
                 "id": {
                     "type": "integer"
                 },
@@ -42994,9 +42790,6 @@ const docTemplate = `{
                 },
                 "package_size": {
                     "type": "integer"
-                },
-                "placement": {
-                    "$ref": "#/definitions/model.ComputePlacement"
                 },
                 "project_id": {
                     "type": "integer"
@@ -43018,9 +42811,6 @@ const docTemplate = `{
                 "created_at": {
                     "type": "string"
                 },
-                "executor_node_id": {
-                    "type": "integer"
-                },
                 "id": {
                     "type": "integer"
                 },
@@ -43032,12 +42822,6 @@ const docTemplate = `{
                 },
                 "package_size": {
                     "type": "integer"
-                },
-                "placement": {
-                    "$ref": "#/definitions/model.ComputePlacement"
-                },
-                "preparation": {
-                    "$ref": "#/definitions/model.ComputePreparation"
                 },
                 "project_id": {
                     "type": "integer"
@@ -43059,63 +42843,6 @@ const docTemplate = `{
                 }
             }
         },
-        "model.ComputePlacement": {
-            "type": "object",
-            "required": [
-                "node_type"
-            ],
-            "properties": {
-                "executor_node_ids": {
-                    "type": "array",
-                    "maxItems": 4,
-                    "uniqueItems": true,
-                    "items": {
-                        "type": "integer"
-                    }
-                },
-                "min_affinity_cores": {
-                    "type": "integer"
-                },
-                "min_coremark_score": {
-                    "type": "number",
-                    "maximum": 1000000000,
-                    "minimum": 0
-                },
-                "min_effective_cpu_millis": {
-                    "type": "integer"
-                },
-                "min_memory_available_bytes": {
-                    "type": "integer"
-                },
-                "min_ready": {
-                    "type": "integer",
-                    "maximum": 4,
-                    "minimum": 1
-                },
-                "min_temporary_free_bytes": {
-                    "type": "integer"
-                },
-                "min_temporary_free_inodes": {
-                    "type": "integer"
-                },
-                "network_group": {
-                    "type": "string",
-                    "maxLength": 64
-                },
-                "node_type": {
-                    "type": "string",
-                    "enum": [
-                        "edge_node",
-                        "compute_node"
-                    ]
-                },
-                "replicas": {
-                    "type": "integer",
-                    "maximum": 4,
-                    "minimum": 1
-                }
-            }
-        },
         "model.ComputePreparation": {
             "type": "object",
             "properties": {
@@ -43134,9 +42861,6 @@ const docTemplate = `{
                 "region_id": {
                     "type": "integer"
                 },
-                "reserved_until": {
-                    "type": "string"
-                },
                 "revision": {
                     "type": "integer"
                 },
@@ -43148,9 +42872,6 @@ const docTemplate = `{
         "model.ComputeProject": {
             "type": "object",
             "properties": {
-                "active_deployment_id": {
-                    "type": "integer"
-                },
                 "created_at": {
                     "type": "string"
                 },
@@ -43162,12 +42883,6 @@ const docTemplate = `{
                 },
                 "name": {
                     "type": "string"
-                },
-                "pending_deployment_id": {
-                    "type": "integer"
-                },
-                "release_sequence": {
-                    "type": "integer"
                 },
                 "targets": {
                     "type": "array",

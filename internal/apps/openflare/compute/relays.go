@@ -33,6 +33,7 @@ const (
 var (
 	// ErrInvalidRelayRequest indicates invalid Compute relay attachment negotiation input.
 	ErrInvalidRelayRequest = errors.New("invalidComputeRelayRequest")
+	errInvalidNode         = errors.New("invalidComputeExecutorNode")
 )
 
 // EvaluateComputeOnboarding advertises Relays from the Compute node’s selected pool.

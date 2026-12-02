@@ -76,11 +76,14 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611290006))
 	projectCompute := model.ComputeProject{Name: "fixture"}
 	require.NoError(t, db.Omit("OwnerUserID").Create(&projectCompute).Error)
-	deployment := model.ComputeDeployment{ProjectID: projectCompute.ID, ExecutorNodeID: 1, UploadID: 10, Runtime: "fixture", PackageSHA256: strings.Repeat("a", 64), PackageSize: 123}
-	require.NoError(t, db.Omit("Placement", "DrainingUntil", "LastTargetedAt").Create(&deployment).Error)
-	require.NoError(t, db.Omit("RegionID", "Serving", "RetireAt").Create(&model.ComputePreparation{
-		DeploymentID: deployment.ID, ExecutorNodeID: deployment.ExecutorNodeID, Revision: 1, Attempt: 2,
-	}).Error)
+	now := time.Now().UTC()
+	require.NoError(t, db.Exec(`INSERT INTO of_compute_deployments
+		(id, project_id, executor_node_id, upload_id, runtime, package_sha256, package_size, source, source_ref, created_at)
+		VALUES (1, ?, 1, 10, 'fixture', ?, 123, '', '', ?)`,
+		projectCompute.ID, strings.Repeat("a", 64), now).Error)
+	require.NoError(t, db.Exec(`INSERT INTO of_compute_replicas
+		(deployment_id, executor_node_id, revision, attempt)
+		VALUES (1, 1, 1, 2)`).Error)
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300001))
 	require.True(t, db.Migrator().HasColumn(&model.ProxyRoute{}, "compute_project_id"))
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300002))
@@ -88,26 +91,32 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.True(t, db.Migrator().HasColumn(&model.TunnelRelay{}, "compute_gateway_url"))
 	require.True(t, db.Migrator().HasIndex(&model.Tunnel{}, "idx_of_tunnels_compute_node_id"))
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300004))
-	var upgraded model.ComputeDeployment
-	require.NoError(t, db.First(&upgraded, deployment.ID).Error)
+	type legacyComputeDeployment struct {
+		ID             uint
+		ExecutorNodeID uint
+		Placement      *string
+		DrainingUntil  *time.Time
+	}
+	var upgraded legacyComputeDeployment
+	require.NoError(t, db.Table("of_compute_deployments").First(&upgraded, 1).Error)
 	require.Nil(t, upgraded.Placement)
-	require.Equal(t, deployment.ExecutorNodeID, upgraded.ExecutorNodeID)
+	require.EqualValues(t, 1, upgraded.ExecutorNodeID)
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611300003))
 	require.False(t, db.Migrator().HasColumn(&model.ComputeDeployment{}, "placement"))
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300004))
-	require.NoError(t, db.First(&upgraded, deployment.ID).Error)
-	require.Equal(t, deployment.ExecutorNodeID, upgraded.ExecutorNodeID)
+	require.NoError(t, db.Table("of_compute_deployments").First(&upgraded, 1).Error)
+	require.EqualValues(t, 1, upgraded.ExecutorNodeID)
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300005))
 	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_links_json"))
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300006))
 	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_links_at"))
-	require.NoError(t, db.Omit("RegionID", "Serving", "RetireAt").Create(&model.ComputePreparation{
-		DeploymentID: deployment.ID, ExecutorNodeID: 2, Revision: 1,
-	}).Error)
+	require.NoError(t, db.Exec(`INSERT INTO of_compute_replicas
+		(deployment_id, executor_node_id, revision)
+		VALUES (1, 2, 1)`).Error)
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300012))
 	require.NoError(t, db.Create(&analytics.ComputeMetricSnapshot{
 		ID: 1, ProjectID: projectCompute.ID, NodeID: "executor", CapturedAt: time.Now().UTC(),
-		ComputeExecutionSample: analytics.ComputeExecutionSample{DeploymentID: deployment.ID, Executions: 1},
+		ComputeExecutionSample: analytics.ComputeExecutionSample{DeploymentID: 1, Executions: 1},
 	}).Error)
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202612010002))
 	require.False(t, db.Migrator().HasColumn(&model.Tunnel{}, "compute_node_id"))
@@ -141,10 +150,10 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.Error(t, db.Exec(`UPDATE of_nodes SET compute_connection_mode = 'relay' WHERE node_id = 'ofc-legacy'`).Error)
 	require.NoError(t, db.Exec(`UPDATE of_nodes SET compute_connection_mode = 'relay', compute_relay_pool_id = 1 WHERE node_id = 'ofc-legacy'`).Error)
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202612020001))
-	require.NoError(t, db.Select("id", "draining_until").First(&upgraded, deployment.ID).Error)
+	require.NoError(t, db.Table("of_compute_deployments").Select("id", "draining_until").First(&upgraded, 1).Error)
 	require.Nil(t, upgraded.DrainingUntil)
-	require.NoError(t, db.Model(&upgraded).Update("draining_until", time.Now().UTC()).Error)
-	require.NoError(t, db.Select("id", "draining_until").First(&upgraded, deployment.ID).Error)
+	require.NoError(t, db.Table("of_compute_deployments").Where("id = ?", 1).Update("draining_until", time.Now().UTC()).Error)
+	require.NoError(t, db.Table("of_compute_deployments").Select("id", "draining_until").First(&upgraded, 1).Error)
 	require.NotNil(t, upgraded.DrainingUntil)
 	var owner model.User
 	require.NoError(t, db.Where("username = ?", "admin").Take(&owner).Error)
@@ -161,7 +170,7 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202612020009))
 	require.True(t, db.Migrator().HasTable(&model.ComputeTarget{}))
 	require.True(t, db.Migrator().HasColumn(&model.ProxyRoute{}, "compute_region_id"))
-	require.NoError(t, db.Create(&model.ComputeTarget{ProjectID: projectCompute.ID, DeploymentID: deployment.ID, Revision: 1}).Error)
+	require.NoError(t, db.Create(&model.ComputeTarget{ProjectID: projectCompute.ID, DeploymentID: 1, Revision: 1}).Error)
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202612020008))
 	require.False(t, db.Migrator().HasTable(&model.ComputeTarget{}))
 	require.False(t, db.Migrator().HasColumn(&model.ProxyRoute{}, "compute_region_id"))
@@ -174,7 +183,19 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.True(t, db.Migrator().HasColumn(&model.ComputeDeployment{}, "last_targeted_at"))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202612020010))
 	require.False(t, db.Migrator().HasColumn(&model.ComputeDeployment{}, "last_targeted_at"))
-	require.NoError(t, goose.UpTo(sqlDB, directory, 202612020011))
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202612020013))
+	require.False(t, db.Migrator().HasColumn(&model.ComputeProject{}, "active_deployment_id"))
+	require.False(t, db.Migrator().HasColumn(&model.ComputeProject{}, "pending_deployment_id"))
+	require.False(t, db.Migrator().HasColumn(&model.ComputeProject{}, "release_sequence"))
+	require.False(t, db.Migrator().HasColumn(&model.ComputeDeployment{}, "executor_node_id"))
+	require.False(t, db.Migrator().HasColumn(&model.ComputeDeployment{}, "placement"))
+	require.False(t, db.Migrator().HasColumn(&model.ComputeDeployment{}, "draining_until"))
+	require.False(t, db.Migrator().HasColumn(&model.ComputePreparation{}, "reserved_until"))
+	require.NoError(t, goose.DownTo(sqlDB, directory, 202612020011))
+	require.True(t, db.Migrator().HasColumn(&model.ComputeProject{}, "active_deployment_id"))
+	require.True(t, db.Migrator().HasColumn(&model.ComputeDeployment{}, "executor_node_id"))
+	require.True(t, db.Migrator().HasColumn(&model.ComputePreparation{}, "reserved_until"))
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202612020013))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202612010006))
 	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "owner_user_id"))
 	require.False(t, db.Migrator().HasColumn(&model.ComputeDeployment{}, "draining_until"))

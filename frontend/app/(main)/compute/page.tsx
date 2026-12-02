@@ -133,8 +133,6 @@ export default function ComputePage() {
                       ]
                         .map((id) => `#${id}`)
                         .join(', ')
-                    ) : project.active_deployment_id ? (
-                      `#${project.active_deployment_id}`
                     ) : (
                       <StatusBadge tone='neutral'>
                         {t('unpublished')}

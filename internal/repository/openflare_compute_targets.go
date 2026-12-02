@@ -22,7 +22,10 @@ const computeRegionTags = `SELECT t.id FROM of_node_tag_bindings AS b
 
 const computeNodeRegion = `COALESCE((` + computeRegionTags + ` ORDER BY t.id LIMIT 1), 0)`
 
-const computeTargetedAtColumn = "last_targeted_at"
+const (
+	computeTargetedAtColumn = "last_targeted_at"
+	computeRetireAtColumn   = "retire_at"
+)
 
 // LockComputeRegionForRouteTx validates a site route against its application's region catalog.
 func LockComputeRegionForRouteTx(tx *gorm.DB, projectID, regionID uint) error {
@@ -85,11 +88,11 @@ func DeployComputeTarget(ctx context.Context, ownerID uint64, projectID, deploym
 		}
 		project.IntentRevision++
 		now := time.Now().UTC()
-		previous := target.DeploymentID
-		if previous == 0 && regionID == 0 && project.ActiveDeploymentID != nil {
-			previous = *project.ActiveDeploymentID
+		targetedIDs := []uint{deploymentID}
+		if target.DeploymentID != 0 {
+			targetedIDs = append(targetedIDs, target.DeploymentID)
 		}
-		if err := tx.Model(&model.ComputeDeployment{}).Where("project_id = ? AND id IN ?", projectID, []uint{previous, deploymentID}).
+		if err := tx.Model(&model.ComputeDeployment{}).Where("project_id = ? AND id IN ?", projectID, targetedIDs).
 			UpdateColumn(computeTargetedAtColumn, now).Error; err != nil {
 			return err
 		}
@@ -97,8 +100,7 @@ func DeployComputeTarget(ctx context.Context, ownerID uint64, projectID, deploym
 		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&target).Error; err != nil {
 			return err
 		}
-		project.PendingDeploymentID = nil
-		if err := tx.Select("intent_revision", "pending_deployment_id", "updated_at").Updates(&project).Error; err != nil {
+		if err := tx.Select("intent_revision", "updated_at").Updates(&project).Error; err != nil {
 			return err
 		}
 		return tx.Where("project_id = ?", projectID).Order("region_id").Find(&project.Targets).Error
@@ -107,21 +109,16 @@ func DeployComputeTarget(ctx context.Context, ownerID uint64, projectID, deploym
 }
 
 const obsoleteComputePackages = `d.upload_id > 0 AND d.last_targeted_at < ?
-	AND (p.active_deployment_id IS NULL OR p.active_deployment_id <> d.id OR EXISTS (
-		SELECT 1 FROM of_compute_targets AS target WHERE target.project_id = p.id AND target.region_id = 0))
-	AND (p.pending_deployment_id IS NULL OR p.pending_deployment_id <> d.id)
-	AND (d.draining_until IS NULL OR d.draining_until <= ?)
 	AND NOT EXISTS (SELECT 1 FROM of_compute_targets AS target WHERE target.deployment_id = d.id)
 	AND NOT EXISTS (SELECT 1 FROM of_compute_replicas AS r WHERE r.deployment_id = d.id AND (
-		r.retire_at > ? OR (r.retire_at IS NULL AND r.ready_until > ?
-		AND (r.serving OR (r.region_id IS NULL AND p.active_deployment_id = d.id)))))`
+		r.retire_at > ? OR (r.retire_at IS NULL AND r.ready_until > ? AND r.serving)))`
 
 // ListObsoleteComputePackages finds targeted packages whose deployment and invocation leases have drained.
 func ListObsoleteComputePackages(ctx context.Context, now, cutoff time.Time, after uint, limit int) ([]model.ComputeDeployment, error) {
 	var items []model.ComputeDeployment
 	err := db.DB(db.WithPrimaryReads(ctx)).Table("of_compute_deployments AS d").Select("d.id, d.project_id").
 		Joins("JOIN of_compute_projects AS p ON p.id = d.project_id").
-		Where("d.id > ?", after).Where(obsoleteComputePackages, cutoff, now, now, cutoff).
+		Where("d.id > ?", after).Where(obsoleteComputePackages, cutoff, now, cutoff).
 		Order("d.id").Limit(limit).Scan(&items).Error
 	return items, err
 }
@@ -136,14 +133,9 @@ func DetachObsoleteComputePackageTx(tx *gorm.DB, projectID, deploymentID uint, n
 	err := tx.Table("of_compute_deployments AS d").Select("d.upload_id").
 		Joins("JOIN of_compute_projects AS p ON p.id = d.project_id").
 		Where("d.id = ? AND d.project_id = ?", deploymentID, projectID).
-		Where(obsoleteComputePackages, cutoff, now, now, cutoff).Scan(&uploadID).Error
+		Where(obsoleteComputePackages, cutoff, now, cutoff).Scan(&uploadID).Error
 	if err != nil || uploadID == 0 {
 		return 0, err
-	}
-	if pointsToDeployment(project.ActiveDeploymentID, deploymentID) {
-		if err := tx.Model(&project).UpdateColumn("active_deployment_id", nil).Error; err != nil {
-			return 0, err
-		}
 	}
 	err = tx.Model(&model.ComputeDeployment{}).Where("id = ?", deploymentID).UpdateColumn("upload_id", 0).Error
 	return uploadID, err
@@ -152,14 +144,32 @@ func DetachObsoleteComputePackageTx(tx *gorm.DB, projectID, deploymentID uint, n
 // ReconcileComputeTargets assigns an executor the current targets for its region.
 // The node acquires each target on heartbeat, including after joining or coming back online.
 func ReconcileComputeTargets(ctx context.Context, node *model.OpenFlareNode) error {
-	if node.NodeType != model.OpenFlareComputeNodeType || node.OwnerUserID == 0 {
+	if node.OwnerUserID == 0 || node.Engine != "pingora" || !node.HasCapability(protocol.ComputeExecutorCapability) ||
+		(node.NodeType != "edge_node" && node.NodeType != model.OpenFlareComputeNodeType) {
 		return nil
 	}
+	conn := db.DB(db.WithPrimaryReads(ctx))
+	now := time.Now().UTC()
+	var nodeRegion uint
+	if err := conn.Session(&gorm.Session{}).Table("of_nodes AS n").Select(computeNodeRegion).Where("n.id = ?", node.ID).Scan(&nodeRegion).Error; err != nil {
+		return err
+	}
+	drainUntil := now.Add(protocol.ComputeGrantTTL + 15*time.Second)
+	if err := conn.Session(&gorm.Session{}).Model(&model.ComputePreparation{}).
+		Where("executor_node_id = ? AND region_id <> ? AND retire_at IS NULL AND serving = ? AND ready_until > ?",
+			node.ID, nodeRegion, true, now).
+		Updates(map[string]any{computeServingColumn: false, computeRetireAtColumn: drainUntil}).Error; err != nil {
+		return err
+	}
+	if err := conn.Session(&gorm.Session{}).Where("executor_node_id = ? AND region_id <> ? AND retire_at IS NULL", node.ID, nodeRegion).
+		Delete(&model.ComputePreparation{}).Error; err != nil {
+		return err
+	}
 	var targets []model.ComputeTarget
-	err := db.DB(db.WithPrimaryReads(ctx)).Table("of_compute_targets AS target").Select("target.*").
+	err := conn.Session(&gorm.Session{}).Table("of_compute_targets AS target").Select("target.*").
 		Joins("JOIN of_compute_projects AS p ON p.id = target.project_id").
 		Joins("JOIN of_nodes AS n ON n.id = ? AND n.owner_user_id = p.owner_user_id", node.ID).
-		Where("target.region_id = " + computeNodeRegion).
+		Where("target.region_id = ?", nodeRegion).
 		Where(`NOT EXISTS (SELECT 1 FROM of_compute_replicas AS r WHERE r.deployment_id = target.deployment_id
 			AND r.executor_node_id = n.id AND r.region_id = target.region_id AND (r.serving OR r.revision = target.revision) AND r.retire_at IS NULL)`).
 		Order("target.project_id").Find(&targets).Error
@@ -190,23 +200,15 @@ func assignComputeTarget(ctx context.Context, node *model.OpenFlareNode, target 
 		if err != nil {
 			return err
 		}
-		replica := model.ComputePreparation{DeploymentID: current.DeploymentID, ExecutorNodeID: node.ID,
-			RegionID: &current.RegionID, Revision: current.Revision}
-		if current.RegionID == 0 && pointsToDeployment(project.ActiveDeploymentID, current.DeploymentID) {
-			// Adopting the running package preserves its claim and readiness lease.
-			res := tx.Model(&model.ComputePreparation{}).
-				Where("deployment_id = ? AND executor_node_id = ? AND region_id IS NULL AND retire_at IS NULL", current.DeploymentID, node.ID).
-				Updates(map[string]any{"region_id": 0, computeServingColumn: true, "reserved_until": nil})
-			if res.Error != nil || res.RowsAffected != 0 {
-				return res.Error
-			}
+		replica := model.ComputePreparation{
+			DeploymentID: current.DeploymentID, ExecutorNodeID: node.ID,
+			RegionID: current.RegionID, Revision: current.Revision,
 		}
 		return tx.Clauses(clause.OnConflict{
 			Columns: []clause.Column{{Name: "deployment_id"}, {Name: "executor_node_id"}},
 			DoUpdates: clause.AssignmentColumns([]string{"region_id", "revision", "attempt", computeReportSequenceColumn,
-				computeReadyUntilColumn, "reserved_until", computeServingColumn, "retire_at"}),
-			Where: clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: `of_compute_replicas.region_id IS NULL
-				OR of_compute_replicas.region_id <> excluded.region_id
+				computeReadyUntilColumn, computeServingColumn, computeRetireAtColumn}),
+			Where: clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: `of_compute_replicas.region_id <> excluded.region_id
 				OR (NOT of_compute_replicas.serving AND of_compute_replicas.revision <> excluded.revision)
 				OR of_compute_replicas.retire_at IS NOT NULL`}}},
 		}).Create(&replica).Error
@@ -219,23 +221,13 @@ func switchComputeReplica(tx *gorm.DB, projectID, deploymentID, nodeID uint, now
 	return tx.Model(&model.ComputePreparation{}).
 		Where("executor_node_id = ? AND deployment_id <> ? AND retire_at IS NULL", nodeID, deploymentID).
 		Where("deployment_id IN (?)", tx.Model(&model.ComputeDeployment{}).Select("id").Where("project_id = ?", projectID)).
-		Where("serving = ? OR deployment_id IN (?)", true, tx.Model(&model.ComputeProject{}).Select("active_deployment_id").Where("id = ?", projectID)).
-		Updates(map[string]any{computeServingColumn: false, "retire_at": until}).Error
+		Where("serving = ?", true).
+		Updates(map[string]any{computeServingColumn: false, computeRetireAtColumn: until}).Error
 }
 
-func rejectManualComputeRelease(tx *gorm.DB, projectID uint) error {
-	var count int64
-	if err := tx.Model(&model.ComputeTarget{}).Where("project_id = ?", projectID).Count(&count).Error; err != nil {
-		return err
-	}
-	if count != 0 {
-		return ErrComputeIntentChanged
-	}
-	return nil
-}
-
-// ListRollingComputeRouting reads regional targets and the versions that individual replicas are serving.
-func ListRollingComputeRouting(ctx context.Context, ownerID uint64, now time.Time) ([]model.ComputeRelease, []ReadyComputeReplica, error) {
+// ListComputeRouting reads regional targets and the versions that individual replicas are serving.
+// Non-rolling callers receive only main-region targets with replicas serving the target package.
+func ListComputeRouting(ctx context.Context, ownerID uint64, now time.Time, rolling bool) ([]model.ComputeRelease, []ReadyComputeReplica, error) {
 	conn := db.DB(db.WithPrimaryReads(ctx))
 	if conn == nil {
 		return nil, nil, errors.New(errDatabaseNotInitialized)
@@ -250,29 +242,55 @@ func ListRollingComputeRouting(ctx context.Context, ownerID uint64, now time.Tim
 		Joins("JOIN of_compute_deployments AS d ON d.id = r.deployment_id AND d.upload_id > 0").
 		Joins(`JOIN of_nodes AS n ON n.id = r.executor_node_id AND n.owner_user_id = ?
 			AND n.quarantined_at IS NULL AND n.engine = 'pingora' AND n.node_type IN ('edge_node', ?)`, ownerID, model.OpenFlareComputeNodeType).
-		Where("r.ready_until > ? AND r.retire_at IS NULL", now)
-	var replicas []ReadyComputeReplica
-	err := conn.Table("of_compute_targets AS target").
+		Where("r.serving = ? AND r.ready_until > ? AND r.retire_at IS NULL", true, now)
+	query := conn.Table("of_compute_targets AS target").
 		Select(`target.project_id, target.region_id, target.deployment_id AS target_deployment_id, target.revision AS release_sequence,
 			s.deployment_id, s.ready_until, s.node_id, s.node_type, s.connection_mode, s.host_fingerprint, s.invoke_socket,
 			s.direct_url, s.advertised_direct_url, s.capabilities, s.node_token, s.load_sample_at, s.capacity`).
-		Joins("JOIN of_compute_projects AS p ON p.id = target.project_id AND p.owner_user_id = ?", ownerID).
-		Joins(`LEFT JOIN (?) AS s ON s.project_id = p.id AND s.node_region = target.region_id
-			AND ((s.serving AND s.region_id = target.region_id AND s.node_type = ?) OR
-			(s.region_id IS NULL AND s.deployment_id = p.active_deployment_id AND target.region_id = 0))
+		Joins("JOIN of_compute_projects AS p ON p.id = target.project_id AND p.owner_user_id = ?", ownerID)
+	if rolling {
+		query = query.Joins(`LEFT JOIN (?) AS s ON s.project_id = p.id AND s.node_region = target.region_id
+			AND s.region_id = target.region_id
 			AND EXISTS (SELECT 1 FROM of_proxy_routes AS site WHERE site.compute_project_id = p.id
 				AND site.compute_region_id = target.region_id AND site.upstream_type = ? AND site.enabled = ?)`,
-			serving, model.OpenFlareComputeNodeType, "compute", true).
-		Order("target.project_id, target.region_id, s.node_id").Scan(&replicas).Error
-	if err != nil {
+			serving, "compute", true)
+	} else {
+		query = query.Where("target.region_id = 0").
+			Joins(`LEFT JOIN (?) AS s ON s.project_id = p.id AND s.node_region = 0
+				AND s.region_id = 0 AND s.deployment_id = target.deployment_id
+				AND EXISTS (SELECT 1 FROM of_proxy_routes AS site WHERE site.compute_project_id = p.id
+					AND site.compute_region_id = 0 AND site.upstream_type = ? AND site.enabled = ?)`,
+				serving, "compute", true)
+	}
+	var replicas []ReadyComputeReplica
+	if err := query.Order("target.project_id, target.region_id, s.node_id").Scan(&replicas).Error; err != nil {
 		return nil, nil, err
 	}
 	releases := make([]model.ComputeRelease, 0)
 	for _, row := range replicas {
 		if len(releases) == 0 || releases[len(releases)-1].ProjectID != row.ProjectID || releases[len(releases)-1].RegionID != row.RegionID {
-			releases = append(releases, model.ComputeRelease{ProjectID: row.ProjectID, RegionID: row.RegionID,
-				DeploymentID: row.TargetDeploymentID, ReleaseSequence: row.ReleaseSequence, Rolling: true})
+			releases = append(releases, model.ComputeRelease{
+				ProjectID: row.ProjectID, RegionID: row.RegionID,
+				DeploymentID: row.TargetDeploymentID, ReleaseSequence: row.ReleaseSequence, Rolling: rolling,
+			})
 		}
 	}
 	return releases, slices.DeleteFunc(replicas, func(row ReadyComputeReplica) bool { return row.NodeID == 0 }), nil
+}
+
+// ListComputeMeshEdges locates live Edge nodes on the requested executor hosts.
+func ListComputeMeshEdges(ctx context.Context, ownerID uint64, hosts []string, since time.Time) ([]model.OpenFlareNode, error) {
+	if len(hosts) == 0 {
+		return nil, nil
+	}
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, errors.New(errDatabaseNotInitialized)
+	}
+	var edges []model.OpenFlareNode
+	err := conn.Select("node_id, host_fingerprint, capabilities_json").
+		Where("owner_user_id = ? AND node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL AND ofc_peer_port > 0", ownerID).
+		Where("(owner_user_id <> 0 OR network_group <> '') AND host_fingerprint IN ? AND last_seen_at >= ?", hosts, since).
+		Order("node_id").Find(&edges).Error
+	return edges, err
 }

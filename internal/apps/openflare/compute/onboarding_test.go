@@ -135,15 +135,17 @@ func TestComputeConnectionModesAndRelayPool(t *testing.T) {
 	}
 	require.NoError(t, db.Create(&executor).Error)
 
-	// Deploy an active project & ready replica to inspect priority order for localEdge.
-	project := model.ComputeProject{Name: "App", ReleaseSequence: 1}
+	// Deploy a regional main target & ready serving replica to inspect priority order for localEdge.
+	project := model.ComputeProject{Name: "App"}
 	require.NoError(t, db.Create(&project).Error)
-	dep := model.ComputeDeployment{ProjectID: project.ID, ExecutorNodeID: executor.ID, UploadID: 1}
+	dep := model.ComputeDeployment{ProjectID: project.ID, UploadID: 1}
 	require.NoError(t, db.Create(&dep).Error)
-	require.NoError(t, db.Model(&project).Update("active_deployment_id", dep.ID).Error)
+	require.NoError(t, db.Create(&model.ComputeTarget{
+		ProjectID: project.ID, RegionID: 0, DeploymentID: dep.ID, Revision: 1,
+	}).Error)
 	readyUntil := now.Add(30 * time.Second)
 	require.NoError(t, db.Create(&model.ComputePreparation{
-		DeploymentID: dep.ID, ExecutorNodeID: executor.ID, ReadyUntil: &readyUntil,
+		DeploymentID: dep.ID, ExecutorNodeID: executor.ID, RegionID: 0, Revision: 1, Serving: true, ReadyUntil: &readyUntil,
 	}).Error)
 	require.NoError(t, db.Create(&model.ProxyRoute{
 		UpstreamType: "compute", ComputeProjectID: &project.ID, Enabled: true,
@@ -295,7 +297,7 @@ func TestComputeConnectionModesAndRelayPool(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, remoteRoutes)
 	require.Equal(t, []model.ComputeRelease{{
-		ProjectID: project.ID, DeploymentID: dep.ID, ReleaseSequence: project.ReleaseSequence,
+		ProjectID: project.ID, DeploymentID: dep.ID, ReleaseSequence: 1,
 	}}, active)
 
 	for _, edge := range []*model.OpenFlareNode{&localEdge, &remoteEdge} {

@@ -38,10 +38,9 @@ export function ExecutionMetrics({
   );
   const versions = deployments.data?.pages.flat() ?? [];
   const nodeIds = new Set(
-    versions.flatMap((deployment) => [
-      deployment.executor_node_id,
-      ...(deployment.replicas ?? []).map((replica) => replica.executor_node_id),
-    ]),
+    versions.flatMap((deployment) =>
+      (deployment.replicas ?? []).map((replica) => replica.executor_node_id),
+    ),
   );
   const nodes = useQuery({
     queryKey: ['openflare', 'compute-executors'],

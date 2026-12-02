@@ -20,8 +20,6 @@ func registerOpenFlareComputeRoutes(group *gin.RouterGroup) {
 	routes.GET("/:id/deployments/:deployment_id", compute.GetDeploymentHandler)
 	routes.POST("/:id/deployments", compute.UploadDeploymentHandler)
 	routes.POST("/:id/deploy", compute.DeployHandler)
-	routes.POST("/:id/prepare", compute.PrepareHandler)
-	routes.POST("/:id/activate", compute.ActivateHandler)
 	routes.POST("/:id/revoke", compute.RevokeHandler)
 }
 
