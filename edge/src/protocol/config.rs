@@ -278,7 +278,7 @@ pub struct PoWPathMatch {
     pub value: String,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct PagesDeployment {
     #[serde(default)]
     pub project_id: u64,

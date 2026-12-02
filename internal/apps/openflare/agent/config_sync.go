@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Rain-kl/Wavelet/internal/apps/openflare/pages"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/tunnel"
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
@@ -26,6 +27,7 @@ import (
 
 const (
 	snapshotKey            = "sites.v1"
+	pagesDeliveryKey       = "pages-delivery.v1"
 	performanceKey         = "performance.v1"
 	tunnelRoutingKey       = "tunnel-routing.v1"
 	ipGroupPrefix          = "waf.ip-group.v1/"
@@ -55,6 +57,7 @@ type configProvider struct {
 var configProviders = []configProvider{
 	{key: performanceKey, describe: describePerformancePolicy},
 	{key: snapshotKey, describe: describeSiteSnapshot},
+	{key: pagesDeliveryKey, describe: describePagesDelivery},
 	{key: tunnelRoutingKey, describe: describeTunnelRouting},
 	{key: ofcNeighborsKey, describe: describeOFCNeighbors},
 	{key: ofcBackboneKey, describe: describeOFCBackbone},
@@ -69,7 +72,9 @@ var configProviders = []configProvider{
 func configManifest(ctx context.Context, node *model.OpenFlareNode, latestSiteRevision string) *protocol.ConfigManifest {
 	ctx = db.WithPrimaryReads(ctx)
 	ctx = withOFCSwapSnapshot(withOFCPolicy(ctx, node), node)
-	manifest := &protocol.ConfigManifest{Version: protocol.EdgeConfigSyncVersion, Resources: make(map[string]protocol.ConfigResource)}
+	manifest := &protocol.ConfigManifest{Version: protocol.EdgeConfigSyncVersion,
+		PagesDeliverySupported: node.Engine == enginePingora && node.NodeType == nodeTypeEdge,
+		Resources:              make(map[string]protocol.ConfigResource)}
 	remaining := maxManifestInlineBytes
 	for _, provider := range configProviders {
 		resources, err := provider.describe(ctx, node)
@@ -168,6 +173,31 @@ func describeSiteSnapshot(ctx context.Context, _ *model.OpenFlareNode) (map[stri
 			},
 		},
 	}, nil
+}
+
+func describePagesDelivery(ctx context.Context, node *model.OpenFlareNode) (map[string]configResource, error) {
+	if node.Engine != enginePingora || node.NodeType != nodeTypeEdge {
+		return nil, nil
+	}
+	meta, err := getActiveConfigMeta(ctx)
+	if isActiveConfigNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	projects, err := activePagesScope(ctx, meta)
+	if err != nil {
+		return nil, err
+	}
+	catalog, err := pages.DescribePagesDelivery(ctx, meta.Version, slices.Sorted(maps.Keys(projects)))
+	if err != nil {
+		return nil, err
+	}
+	resource, err := inlineResource(catalog, meta.Version)
+	// Send only the digest on heartbeats. The Edge fetches changed catalogs asynchronously.
+	resource.InlineJSON = ""
+	return map[string]configResource{pagesDeliveryKey: resource}, err
 }
 
 func describePerformancePolicy(ctx context.Context, node *model.OpenFlareNode) (map[string]configResource, error) {

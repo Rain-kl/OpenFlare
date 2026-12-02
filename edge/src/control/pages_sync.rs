@@ -1,13 +1,41 @@
-use super::Runtime;
-use crate::{config::AppliedConfig, pages::PagesSyncer};
+use super::{config_sync::Resource, Runtime};
+use crate::{
+    config::AppliedConfig,
+    pages::{PagesLatest, PagesSyncer},
+};
+use serde::Deserialize;
 use std::{
     collections::{HashMap, HashSet},
     time::Duration,
 };
 use tokio::{
-    sync::Notify,
+    sync::watch,
     time::{timeout, Instant},
 };
+
+pub(super) const KEY: &str = "pages-delivery.v1";
+#[derive(Clone)]
+pub(super) enum Update {
+    Legacy,
+    Unavailable,
+    Catalog(Resource),
+}
+
+const MAX_CATALOG_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Deserialize)]
+struct Catalog {
+    site_revision: String,
+    projects: Vec<PagesLatest>,
+    retiring: Vec<Retiring>,
+}
+
+#[derive(Deserialize)]
+struct Retiring {
+    project_id: u64,
+    deployment_id: u64,
+    read_until: u64,
+}
 
 const LEGACY_DRAIN: Duration = Duration::from_secs(15 * 60);
 const LEGACY_RECLAIM_INTERVAL: Duration = Duration::from_secs(5);
@@ -27,7 +55,7 @@ enum PreparedPages {
 }
 
 impl Runtime {
-    pub(super) async fn sync_pages(&self, wake: &Notify) {
+    pub(super) async fn sync_pages(&self, mut updates: watch::Receiver<Update>) {
         let syncer = PagesSyncer::new(
             self.base_url.clone(),
             self.token.clone(),
@@ -36,19 +64,93 @@ impl Runtime {
         );
         let mut retry_after = HashMap::new();
         let mut legacy = LegacyReclaim::default();
+        let mut catalog: Option<(String, Catalog)> = None;
         loop {
+            let update = updates.borrow_and_update().clone();
             if let Some(config) = self.state.current() {
-                self.sync_pages_projects(&syncer, &config, &mut retry_after, &mut legacy)
-                    .await;
+                match update {
+                    Update::Catalog(resource) if resource.revision == config.version => {
+                        if catalog
+                            .as_ref()
+                            .is_none_or(|(digest, _)| *digest != resource.sha256)
+                        {
+                            match self.load_pages_catalog(&resource).await {
+                                Ok(incoming) => {
+                                    retry_after.clear();
+                                    catalog = Some((resource.sha256.clone(), incoming));
+                                }
+                                Err(error) => {
+                                    tracing::warn!(%error, "could not load Pages delivery catalog")
+                                }
+                            }
+                        }
+                        if let Some((_, active)) = catalog
+                            .as_ref()
+                            .filter(|(digest, _)| *digest == resource.sha256)
+                        {
+                            self.pages_ofpd.renew_catalog();
+                            self.sync_pages_projects(
+                                &syncer,
+                                &config,
+                                Some(active),
+                                &mut retry_after,
+                                &mut legacy,
+                            )
+                            .await;
+                        }
+                    }
+                    Update::Legacy => {
+                        if catalog.take().is_some() {
+                            retry_after.clear();
+                        }
+                        self.sync_pages_projects(
+                            &syncer,
+                            &config,
+                            None,
+                            &mut retry_after,
+                            &mut legacy,
+                        )
+                        .await;
+                    }
+                    _ => (),
+                }
             }
-            wake.notified().await;
+            if updates.changed().await.is_err() {
+                return;
+            }
         }
+    }
+
+    async fn load_pages_catalog(&self, resource: &Resource) -> anyhow::Result<Catalog> {
+        let catalog: Catalog = resource.read_bounded(self, KEY, MAX_CATALOG_BYTES).await?;
+        anyhow::ensure!(
+            catalog.site_revision == resource.revision,
+            "Pages delivery catalog does not match the site revision"
+        );
+        let current = catalog.projects.iter().filter_map(|latest| {
+            latest
+                .delivery()
+                .ok()
+                .flatten()
+                .map(|release| (release.project_id, release.deployment_id))
+        });
+        let retiring = catalog.retiring.iter().map(|release| {
+            (
+                (release.project_id, release.deployment_id),
+                release.read_until,
+            )
+        });
+        self.pages_ofpd
+            .update_read_windows(current, retiring)
+            .await?;
+        Ok(catalog)
     }
 
     async fn sync_pages_projects(
         &self,
         syncer: &PagesSyncer,
         config: &AppliedConfig,
+        catalog: Option<&Catalog>,
         retry_after: &mut HashMap<u64, Instant>,
         legacy: &mut LegacyReclaim,
     ) {
@@ -82,9 +184,29 @@ impl Runtime {
             {
                 continue;
             }
-            let result = self
-                .prepare_pages_project(syncer, deployment, config.release_sequence)
-                .await;
+            let latest = match catalog {
+                Some(catalog) => match catalog
+                    .projects
+                    .binary_search_by_key(&project_id, |entry| entry.project_id)
+                {
+                    Ok(index) => Ok(catalog.projects[index].clone()),
+                    Err(_) => continue,
+                },
+                None => syncer.fetch_latest(project_id).await,
+            };
+            let result = match latest {
+                Ok(latest) => {
+                    self.prepare_pages_project(
+                        syncer,
+                        deployment,
+                        latest,
+                        catalog.is_none(),
+                        config.release_sequence,
+                    )
+                    .await
+                }
+                Err(error) => Err(error),
+            };
             if self
                 .state
                 .current()
@@ -163,16 +285,33 @@ impl Runtime {
         &self,
         syncer: &PagesSyncer,
         deployment: &crate::protocol::config::PagesDeployment,
+        latest: PagesLatest,
+        verify_latest: bool,
         site_sequence: i64,
     ) -> anyhow::Result<PreparedPages> {
-        let latest = syncer.fetch_latest(deployment.project_id).await?;
+        latest.validate(deployment.project_id)?;
         if let Some(delivery) = latest.delivery()? {
+            if delivery.deployment_id != latest.deployment_id
+                && self
+                    .pages_ofpd
+                    .release(deployment.project_id)
+                    .is_some_and(|release| release.has_content())
+            {
+                // A change of static root belongs to the new content, even
+                // while the controller still offers its previous artifact.
+                return Ok(PreparedPages::Retained);
+            }
             self.pages_ofpd
-                .publish(delivery, &crate::pages::content_entry(deployment), || {
-                    self.state
-                        .current()
-                        .is_some_and(|config| config.release_sequence == site_sequence)
-                })
+                .publish(
+                    delivery,
+                    deployment,
+                    || {
+                        self.state
+                            .current()
+                            .is_some_and(|config| config.release_sequence == site_sequence)
+                    },
+                    !verify_latest,
+                )
                 .await?;
             return Ok(PreparedPages::Ofpd);
         }
@@ -182,7 +321,7 @@ impl Runtime {
             return Ok(PreparedPages::Retained);
         }
         syncer
-            .ensure_project(deployment, latest)
+            .ensure_project(deployment, latest, verify_latest)
             .await
             .map(PreparedPages::Legacy)
     }

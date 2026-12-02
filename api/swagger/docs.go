@@ -5586,7 +5586,8 @@ const docTemplate = `{
                     }
                 ],
                 "produces": [
-                    "application/octet-stream"
+                    "application/octet-stream",
+                    "application/json"
                 ],
                 "tags": [
                     "openflare-agent"
@@ -5616,13 +5617,36 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "单个明确的字节区间，最大 8 MiB",
+                        "description": "读取内容时必填，单个明确的字节区间，最大 8 MiB",
                         "name": "Range",
-                        "in": "header",
-                        "required": true
+                        "in": "header"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "设为 1 获取固定版本的短期存储读取地址",
+                        "name": "origin",
+                        "in": "query"
                     }
                 ],
                 "responses": {
+                    "200": {
+                        "description": "短期存储读取地址",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.PagesOrigin"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
                     "206": {
                         "description": "区间的原始 OFPD 字节",
                         "schema": {
@@ -41508,6 +41532,9 @@ const docTemplate = `{
         "github_com_Rain-kl_Wavelet_internal_openflare_protocol.ConfigManifest": {
             "type": "object",
             "properties": {
+                "pages_delivery_supported": {
+                    "type": "boolean"
+                },
                 "resources": {
                     "type": "object",
                     "additionalProperties": {
@@ -42459,6 +42486,17 @@ const docTemplate = `{
                 },
                 "release_sequence": {
                     "type": "integer"
+                }
+            }
+        },
+        "github_com_Rain-kl_Wavelet_internal_openflare_protocol.PagesOrigin": {
+            "type": "object",
+            "properties": {
+                "expires_at": {
+                    "type": "integer"
+                },
+                "url": {
+                    "type": "string"
                 }
             }
         },

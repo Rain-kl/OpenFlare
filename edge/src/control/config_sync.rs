@@ -14,6 +14,8 @@ const IP_GROUP_PREFIX: &str = "waf.ip-group.v1/";
 #[derive(Debug, Deserialize)]
 pub(super) struct Manifest {
     pub version: u8,
+    #[serde(default)]
+    pub pages_delivery_supported: bool,
     pub resources: BTreeMap<String, Resource>,
 }
 

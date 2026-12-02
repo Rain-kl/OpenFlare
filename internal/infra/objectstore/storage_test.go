@@ -26,6 +26,11 @@ func TestS3RangeRequiresExactResponse(t *testing.T) {
 			return
 		}
 		if r.URL.Path == "/bucket/valid" {
+			if r.URL.Query().Has("X-Amz-Signature") &&
+				(r.Header.Get("X-Agent-Token") != "" || r.URL.Query().Get("X-Amz-Expires") != "60") {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			w.Header().Set("Content-Range", "bytes 1-3/5")
 			w.Header().Set("Content-Length", "3")
 			w.WriteHeader(http.StatusPartialContent)
@@ -48,6 +53,16 @@ func TestS3RangeRequiresExactResponse(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, obj.Body.Close())
 	require.Equal(t, "bcd", string(data))
+	signed, err := PresignRead(ctx, backend, "valid", time.Minute)
+	require.NoError(t, err)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, signed, nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, request.URL.Query().Get("X-Amz-Signature"))
+	request.Header.Set("Range", span.requestHeader())
+	response, err := endpoint.Client().Do(request)
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, http.StatusPartialContent, response.StatusCode)
 	_, err = GetRange(ctx, backend, "ignores-range", span)
 	require.Error(t, err)
 }

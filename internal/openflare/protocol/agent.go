@@ -523,6 +523,27 @@ type PagesProjectLatestHashResponse struct {
 	OFPDRelease     *PagesOFPDRelease    `json:"ofpd_release,omitempty"`
 }
 
+// PagesDelivery is the catalog authorized by one published site snapshot.
+type PagesDelivery struct {
+	SiteRevision string                           `json:"site_revision"`
+	Projects     []PagesProjectLatestHashResponse `json:"projects"`
+	Retiring     []PagesRetiringRelease           `json:"retiring"`
+}
+
+// PagesRetiringRelease states when nodes stop opening a superseded OFPD deployment.
+type PagesRetiringRelease struct {
+	ProjectID    uint  `json:"project_id"`
+	DeploymentID uint  `json:"deployment_id"`
+	ReadUntil    int64 `json:"read_until"`
+}
+
+// PagesOrigin carries a short-lived URL for a single OFPD object.
+// An empty URL selects the existing authenticated controller range endpoint.
+type PagesOrigin struct {
+	URL       string `json:"url"`
+	ExpiresAt int64  `json:"expires_at"`
+}
+
 // PagesOFPDRelease is the last release whose authoritative OFPD was verified.
 type PagesOFPDRelease struct {
 	ProjectID       uint                `json:"project_id"`
@@ -547,8 +568,9 @@ const EdgeConfigSyncVersion = 1
 
 // ConfigManifest advertises resources from all configuration providers.
 type ConfigManifest struct {
-	Version   int                       `json:"version"`
-	Resources map[string]ConfigResource `json:"resources"`
+	PagesDeliverySupported bool                      `json:"pages_delivery_supported,omitempty"`
+	Version                int                       `json:"version"`
+	Resources              map[string]ConfigResource `json:"resources"`
 }
 
 // ConfigResource describes the exact JSON bytes of one configuration resource.

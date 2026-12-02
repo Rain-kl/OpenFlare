@@ -168,16 +168,17 @@ func ActiveCertificateDigests(snapshotJSON, supportFilesJSON string) (map[uint]s
 	return digests, nil
 }
 
-// ContainsPagesProject reports whether a published snapshot references a Pages project.
-func ContainsPagesProject(snapshotJSON string, projectID uint) (bool, error) {
+// PublishedPagesProjects extracts the Pages project scope from a site snapshot.
+func PublishedPagesProjects(snapshotJSON string) (map[uint]struct{}, error) {
 	var snapshot Document
 	if err := json.Unmarshal([]byte(snapshotJSON), &snapshot); err != nil {
-		return false, err
+		return nil, err
 	}
+	projects := make(map[uint]struct{})
 	for _, route := range snapshot.Routes {
-		if route.Enabled && route.PagesDeployment != nil && route.PagesDeployment.ProjectID == projectID {
-			return true, nil
+		if route.Enabled && route.PagesDeployment != nil && route.PagesDeployment.ProjectID != 0 {
+			projects[route.PagesDeployment.ProjectID] = struct{}{}
 		}
 	}
-	return false, nil
+	return projects, nil
 }

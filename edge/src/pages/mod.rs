@@ -49,6 +49,10 @@ pub struct PagesLatest {
 }
 
 impl PagesLatest {
+    pub(crate) fn validate(&self, project: u64) -> Result<()> {
+        validate_latest(project, self)
+    }
+
     pub(crate) fn delivery(&self) -> Result<Option<ofpd::Release>> {
         if let Some(release) = &self.ofpd_release {
             anyhow::ensure!(
@@ -67,6 +71,9 @@ impl PagesLatest {
             release_sequence: self.release_sequence,
             modified_unix: self.modified_unix,
             descriptor,
+            content: None,
+            read_until: None,
+            catalog_managed: false,
         };
         release.validate()?;
         Ok(Some(release))
@@ -93,6 +100,7 @@ impl PagesSyncer {
         &self,
         deployment: &PagesDeployment,
         latest: PagesLatest,
+        verify_latest: bool,
     ) -> Result<String> {
         let hash = latest.hash.trim().to_owned();
         let release = self.release_dir(deployment.project_id, &hash);
@@ -110,11 +118,10 @@ impl PagesSyncer {
             Ok(latest)
         })
         .await??;
-        let verify = self.fetch_latest(project_id).await?;
-        anyhow::ensure!(
-            latest == verify,
-            "Pages latest metadata changed while preparing the release"
-        );
+        if verify_latest {
+            let verify = self.fetch_latest(project_id).await?;
+            anyhow::ensure!(latest == verify, "Pages latest metadata changed while preparing the release");
+        }
         Ok(hash)
     }
 

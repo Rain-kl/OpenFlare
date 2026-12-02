@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
@@ -112,6 +113,22 @@ func (b *s3Backend) getRange(ctx context.Context, key string, span ByteRange) (*
 		return nil, fmt.Errorf("S3 response does not match object range %s", span.contentRange())
 	}
 	return &Object{Body: output.Body, ContentLength: span.Length, ContentType: aws.ToString(output.ContentType)}, nil
+}
+
+// PresignRead exposes one immutable object for a short, bounded read window.
+// Other backends use the controller's regular byte-range path.
+func PresignRead(ctx context.Context, backend Backend, key string, ttl time.Duration) (string, error) {
+	b, ok := backend.(*s3Backend)
+	if !ok {
+		return "", nil
+	}
+	request, err := s3.NewPresignClient(b.client).PresignGetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(b.bucket), Key: aws.String(b.key(key)),
+	}, s3.WithPresignExpires(ttl))
+	if err != nil {
+		return "", fmt.Errorf("sign storage read: %w", err)
+	}
+	return request.URL, nil
 }
 
 func (b *s3Backend) Delete(ctx context.Context, key string) error {
