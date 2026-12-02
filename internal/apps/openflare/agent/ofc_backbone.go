@@ -22,7 +22,7 @@ const (
 )
 
 func configuredOFCBackbones(ctx context.Context, node *model.OpenFlareNode) []model.OFCLink {
-	if !node.HasCapability(ofcBackboneCapability) || !node.HasCapability(ofcThreeHopRevision) {
+	if node.OwnerUserID != 0 || !node.HasCapability(ofcBackboneCapability) || !node.HasCapability(ofcThreeHopRevision) {
 		return nil
 	}
 	var selected []model.OFCLink

@@ -25,7 +25,7 @@ func describeOFCThreeHopGraph(ctx context.Context, node *model.OpenFlareNode, si
 }
 
 func ofcGroupGraph(ctx context.Context, node *model.OpenFlareNode, since time.Time, radius int) (map[ofcPair]protocol.OFCGraphEdge, error) {
-	// Each authorized same-group edge spans at most one probe radius in ID order.
+	// Each authorized edge spans at most one probe radius in ID order.
 	window, err := repository.ListOpenFlareOFCThreeHopWindow(ctx, node, since, radius*ofcProbeRadius)
 	if err != nil {
 		return nil, err
@@ -33,7 +33,7 @@ func ofcGroupGraph(ctx context.Context, node *model.OpenFlareNode, since time.Ti
 	window = sortedOFCGraphWindow(window, node)
 	var swaps []ofcSwap
 	if adaptiveOFC(ctx, node) {
-		swaps, err = loadOFCSwaps(ctx, node.NetworkGroup)
+		swaps, err = loadOFCSwaps(ctx, node.OFCScope())
 		if err != nil {
 			return nil, err
 		}

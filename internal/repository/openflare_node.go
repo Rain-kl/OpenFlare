@@ -98,7 +98,7 @@ func listOpenFlareOFCWindow(ctx context.Context, node *model.OpenFlareNode, sinc
 	if conn == nil {
 		return nil, errors.New(errDatabaseNotInitialized)
 	}
-	query := liveOFCMembers(conn, node.NetworkGroup, since).Select(columns)
+	query := liveOFCMembers(conn, node.OFCScope(), since).Select(columns)
 	var lower, upper []model.OpenFlareNode
 	if err := query.Session(&gorm.Session{}).Where("node_id < ?", node.NodeID).Order("node_id DESC").Limit(perSide).Find(&lower).Error; err != nil {
 		return nil, err
@@ -109,21 +109,30 @@ func listOpenFlareOFCWindow(ctx context.Context, node *model.OpenFlareNode, sinc
 	return append(lower, upper...), nil
 }
 
-// ListOpenFlareOFCFillCandidates filters configured owners to live members of their group.
-func ListOpenFlareOFCFillCandidates(ctx context.Context, group string, ids []string, since time.Time) ([]model.OpenFlareNode, error) {
+// ListOpenFlareOFCFillCandidates returns the same bounded live candidate list for each member.
+func ListOpenFlareOFCFillCandidates(ctx context.Context, scope model.OFCScope, ids []string, since time.Time) ([]model.OpenFlareNode, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, errors.New(errDatabaseNotInitialized)
 	}
 	var nodes []model.OpenFlareNode
-	err := liveOFCMembers(conn, group, since).Select("node_id", "ip").Where("node_id IN ?", ids).Find(&nodes).Error
+	query := liveOFCMembers(conn, scope, since).Select("node_id", "ip")
+	if scope.OwnerUserID == 0 {
+		query = query.Where("node_id IN ?", ids)
+	}
+	const maxFillCandidates = 16 // Edge OFC peer protocol limit.
+	err := query.Order("node_id ASC").Limit(maxFillCandidates).Find(&nodes).Error
 	return nodes, err
 }
 
-func liveOFCMembers(conn *gorm.DB, group string, since time.Time) *gorm.DB {
-	return conn.Model(&model.OpenFlareNode{}).
-		Where("network_group = ? AND ofc_peer_port > 0 AND node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL", group).
+func liveOFCMembers(conn *gorm.DB, scope model.OFCScope, since time.Time) *gorm.DB {
+	query := conn.Model(&model.OpenFlareNode{}).
+		Where("owner_user_id = ? AND ofc_peer_port > 0 AND node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL", scope.OwnerUserID).
 		Where("last_seen_at >= ?", since)
+	if scope.OwnerUserID == 0 {
+		query = query.Where("network_group = ?", scope.LegacyGroup)
+	}
+	return query
 }
 
 // GetOpenFlareNodeByID returns a node by primary key.

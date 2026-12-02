@@ -16,7 +16,8 @@ import (
 )
 
 func adaptiveOFCGraph(ctx context.Context, node *model.OpenFlareNode, window []model.OpenFlareNode, baseline []protocol.OFCGraphEdge, since time.Time, twoHop bool) ([]protocol.OFCGraphEdge, error) {
-	swaps, err := loadOFCSwaps(ctx, node.NetworkGroup)
+	scope := node.OFCScope()
+	swaps, err := loadOFCSwaps(ctx, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -30,7 +31,7 @@ func adaptiveOFCGraph(ctx context.Context, node *model.OpenFlareNode, window []m
 		return retired[ofcPair{edge.A, edge.B}]
 	})
 	relevant := ofcNearbySwaps(node.NodeID, baseline, swaps)
-	members, err := loadOFCGraphMembers(ctx, node.NetworkGroup, window, relevant, since)
+	members, err := loadOFCGraphMembers(ctx, scope, window, relevant, since)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +84,7 @@ func ofcNearbySwaps(root string, baseline []protocol.OFCGraphEdge, swaps []ofcSw
 	})
 }
 
-func loadOFCGraphMembers(ctx context.Context, group string, window []model.OpenFlareNode, swaps []ofcSwap, since time.Time) (map[string]model.OpenFlareNode, error) {
+func loadOFCGraphMembers(ctx context.Context, scope model.OFCScope, window []model.OpenFlareNode, swaps []ofcSwap, since time.Time) (map[string]model.OpenFlareNode, error) {
 	members := make(map[string]model.OpenFlareNode)
 	for _, member := range window {
 		members[member.NodeID] = member
@@ -99,7 +100,7 @@ func loadOFCGraphMembers(ctx context.Context, group string, window []model.OpenF
 	if len(outside) == 0 {
 		return members, nil
 	}
-	remote, err := repository.ListOpenFlareOFCTopologyParticipants(ctx, group, since, outside)
+	remote, err := repository.ListOpenFlareOFCTopologyParticipants(ctx, scope, since, outside)
 	if err != nil {
 		return nil, err
 	}

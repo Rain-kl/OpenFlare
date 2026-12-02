@@ -15,7 +15,7 @@ import (
 
 const (
 	ofcTopologyPrefix = "ofc:topology:v1:"
-	ofcGraphColumns   = ofcEndpointColumns + ", network_group, ofc_peer_links_json, ofc_peer_links_at, capabilities_json"
+	ofcGraphColumns   = ofcEndpointColumns + ", owner_user_id, network_group, ofc_peer_links_json, ofc_peer_links_at, capabilities_json"
 )
 
 // OpenFlareOFCTopology reads the shared plan for a single network group.
@@ -67,26 +67,26 @@ func readOFCTopology(ctx context.Context, client redis.Cmdable, key string) (str
 }
 
 // ListOpenFlareOFCTopologyMembers reads one bounded planning snapshot.
-func ListOpenFlareOFCTopologyMembers(ctx context.Context, group string, since time.Time, limit int) ([]model.OpenFlareNode, error) {
+func ListOpenFlareOFCTopologyMembers(ctx context.Context, scope model.OFCScope, since time.Time, limit int) ([]model.OpenFlareNode, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, errors.New(errDatabaseNotInitialized)
 	}
 	var nodes []model.OpenFlareNode
-	err := liveOFCMembers(conn, group, since).
+	err := liveOFCMembers(conn, scope, since).
 		Select(ofcGraphColumns + ", asn").
 		Order("node_id ASC").Limit(limit).Find(&nodes).Error
 	return nodes, err
 }
 
 // ListOpenFlareOFCTopologyParticipants revalidates an assignment before it is sent.
-func ListOpenFlareOFCTopologyParticipants(ctx context.Context, group string, since time.Time, ids []string) ([]model.OpenFlareNode, error) {
+func ListOpenFlareOFCTopologyParticipants(ctx context.Context, scope model.OFCScope, since time.Time, ids []string) ([]model.OpenFlareNode, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, errors.New(errDatabaseNotInitialized)
 	}
 	var nodes []model.OpenFlareNode
-	err := liveOFCMembers(conn, group, since).Select(ofcGraphColumns).
+	err := liveOFCMembers(conn, scope, since).Select(ofcGraphColumns).
 		Where("node_id IN ?", ids).Find(&nodes).Error
 	return nodes, err
 }
@@ -99,7 +99,7 @@ func ListOpenFlareOFCBackboneEndpoints(ctx context.Context, since time.Time, ids
 	}
 	var nodes []model.OpenFlareNode
 	err := conn.Model(&model.OpenFlareNode{}).Select(ofcGraphColumns+", node_type, engine").
-		Where("node_id IN ? AND last_seen_at >= ? AND ofc_peer_port > 0 AND quarantined_at IS NULL", ids, since).
+		Where("owner_user_id = 0 AND node_id IN ? AND last_seen_at >= ? AND ofc_peer_port > 0 AND quarantined_at IS NULL", ids, since).
 		Find(&nodes).Error
 	return nodes, err
 }

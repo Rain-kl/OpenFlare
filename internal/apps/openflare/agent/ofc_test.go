@@ -186,6 +186,23 @@ func TestOFCHeartbeatDirectory(t *testing.T) {
 	require.True(t, slices.ContainsFunc(neighbors, func(neighbor protocol.OFCNeighbor) bool {
 		return neighbor.NodeID == peer.NodeID && neighbor.Address == "1.1.1.1:9443"
 	}))
+
+	first, second, foreign := makeNode("owner-a"), makeNode("owner-b"), makeNode("owner-c")
+	first.OwnerUserID, second.OwnerUserID, foreign.OwnerUserID = 101, 101, 202
+	second.NetworkGroup = ""
+	firstOwner := publish(first, ad(first.NodeID, 9443))
+	secondOwner := publish(second, ad(second.NodeID, 9443))
+	publish(foreign, ad(foreign.NodeID, 9443))
+	neighbors, err = listOFCNeighbors(ctx, firstOwner, time.Now().Add(-ofcPeerLifetime))
+	require.NoError(t, err)
+	require.Len(t, neighbors, 1)
+	require.Equal(t, secondOwner.NodeID, neighbors[0].NodeID)
+	fillOwners, err = describeOFCFillOwners(ctx, firstOwner)
+	require.NoError(t, err)
+	require.JSONEq(t, `["owner-a","owner-b"]`, fillOwners[ofcFillOwnersKey].InlineJSON)
+	otherView, err = describeOFCFillOwners(ctx, secondOwner)
+	require.NoError(t, err)
+	require.Equal(t, fillOwners[ofcFillOwnersKey].SHA256, otherView[ofcFillOwnersKey].SHA256)
 }
 
 func TestOFCAdaptiveTopologyHandover(t *testing.T) {

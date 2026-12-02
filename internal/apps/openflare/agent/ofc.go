@@ -34,7 +34,7 @@ const (
 
 func ofcEligible(node *model.OpenFlareNode) bool {
 	return node.NodeType == nodeTypeEdge && node.Engine == enginePingora &&
-		node.NetworkGroup != "" && isPublicNodeIP(node.IP) && !node.IsQuarantined()
+		(node.OwnerUserID != 0 || node.NetworkGroup != "") && isPublicNodeIP(node.IP) && !node.IsQuarantined()
 }
 
 func applyOFCPeer(ctx context.Context, node *model.OpenFlareNode, report *protocol.OFCPeerAdvertisement) {
@@ -165,11 +165,15 @@ func describeOFCFillOwners(ctx context.Context, node *model.OpenFlareNode) (map[
 	if node.OFCPeerPort == 0 || !ofcEligible(node) {
 		return nil, nil
 	}
-	configured := ofcPolicy(ctx).FillOwners(node.NetworkGroup)
-	if len(configured) == 0 {
-		return nil, nil
+	scope := node.OFCScope()
+	var configured []string
+	if scope.OwnerUserID == 0 {
+		configured = ofcPolicy(ctx).FillOwners(scope.LegacyGroup)
+		if len(configured) == 0 {
+			return nil, nil
+		}
 	}
-	candidates, err := repository.ListOpenFlareOFCFillCandidates(ctx, node.NetworkGroup, configured, time.Now().Add(-ofcPeerLifetime))
+	candidates, err := repository.ListOpenFlareOFCFillCandidates(ctx, scope, configured, time.Now().Add(-ofcPeerLifetime))
 	if err != nil {
 		return nil, err
 	}

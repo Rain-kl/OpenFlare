@@ -88,5 +88,5 @@ func claimOFCArchiveSeed(ctx context.Context, node *model.OpenFlareNode, project
 	if descriptor.Size > maxSeedArchiveBytes {
 		return false, nil
 	}
-	return repository.ClaimOFCArchiveSeed(ctx, node.NetworkGroup, deploymentID, archiveSeedLease)
+	return repository.ClaimOFCArchiveSeed(ctx, node.OFCScope().Key(), deploymentID, archiveSeedLease)
 }
