@@ -246,6 +246,7 @@ type TunnelService struct {
 	Name        string    `json:"name" gorm:"size:128;not null"`
 	ServiceType string    `json:"service_type" gorm:"size:16;not null;default:'tcp'"`
 	RelayID     uint      `json:"relay_id" gorm:"index;not null;default:0"`
+	EdgeNodeID  uint      `json:"edge_node_id" gorm:"index:idx_of_tunnel_services_edge_node;not null;default:0"`
 	ListenPort  int       `json:"listen_port" gorm:"not null;default:0"`
 	TargetAddr  string    `json:"target_addr" gorm:"size:512;not null;default:''"`
 	Enabled     bool      `json:"enabled" gorm:"not null;default:true"`

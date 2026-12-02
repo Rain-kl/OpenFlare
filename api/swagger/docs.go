@@ -38986,6 +38986,9 @@ const docTemplate = `{
         "apps_openflare_tunnel.TunnelServiceInput": {
             "type": "object",
             "properties": {
+                "edge_node_id": {
+                    "type": "integer"
+                },
                 "enabled": {
                     "type": "boolean"
                 },
@@ -39015,6 +39018,9 @@ const docTemplate = `{
             "properties": {
                 "created_at": {
                     "type": "string"
+                },
+                "edge_node_id": {
+                    "type": "integer"
                 },
                 "enabled": {
                     "type": "boolean"
@@ -39147,6 +39153,10 @@ const docTemplate = `{
                 },
                 "online_connectors": {
                     "type": "integer"
+                },
+                "owner_user_id": {
+                    "type": "string",
+                    "example": "0"
                 },
                 "pool_id": {
                     "type": "integer"

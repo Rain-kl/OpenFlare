@@ -14,6 +14,7 @@ export type ApplyResult = 'success' | 'warning' | 'failed' | '';
 
 export interface NodeItem {
   id: number;
+  owner_user_id?: string;
   node_id: string;
   node_type: NodeType;
   name: string;
@@ -1868,6 +1869,7 @@ export interface TunnelServiceInput {
   name: string;
   service_type: 'tcp' | 'udp';
   relay_id: number;
+  edge_node_id?: number;
   listen_port: number;
   target_addr: string;
   enabled?: boolean;
@@ -1933,6 +1935,7 @@ export interface TunnelServiceView {
   name: string;
   service_type: 'tcp' | 'udp';
   relay_id: number;
+  edge_node_id?: number;
   listen_port: number;
   target_addr: string;
   enabled: boolean;
@@ -1957,6 +1960,7 @@ export interface TunnelView {
   name: string;
   description: string;
   pool_id: number;
+  owner_user_id?: string;
   pool_key: string;
   ha_relay_count: number;
   preferred_transport: string;

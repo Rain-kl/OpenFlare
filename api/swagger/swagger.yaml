@@ -5731,6 +5731,8 @@ definitions:
     type: object
   apps_openflare_tunnel.TunnelServiceInput:
     properties:
+      edge_node_id:
+        type: integer
       enabled:
         type: boolean
       listen_port:
@@ -5751,6 +5753,8 @@ definitions:
     properties:
       created_at:
         type: string
+      edge_node_id:
+        type: integer
       enabled:
         type: boolean
       id:
@@ -5839,6 +5843,9 @@ definitions:
         type: string
       online_connectors:
         type: integer
+      owner_user_id:
+        example: "0"
+        type: string
       pool_id:
         type: integer
       pool_key:

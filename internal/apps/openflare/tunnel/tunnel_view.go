@@ -112,6 +112,7 @@ func buildTunnelView(
 		Name:               tunnel.Name,
 		Description:        tunnel.Description,
 		PoolID:             tunnel.PoolID,
+		OwnerUserID:        tunnel.OwnerUserID,
 		RegionID:           tunnel.RegionID,
 		PoolKey:            poolKey,
 		HARelayCount:       tunnel.HARelayCount,

@@ -108,6 +108,24 @@ func TestEdgeIngressCandidatesAndVerifiedRoutes(t *testing.T) {
 	require.Len(t, ingress.Services, 1)
 	require.Equal(t, grant.SessionToken, ingress.Services[0].Token)
 	require.Equal(t, candidate.NoisePublicKey, ingress.NoisePublicKey)
+	_, err = CreateTunnelService(ctx, tun.ID, TunnelServiceInput{
+		Name: "foreign TCP", ServiceType: "tcp", EdgeNodeID: foreign.ID, ListenPort: 22332, TargetAddr: "127.0.0.1:22",
+	})
+	require.Error(t, err)
+	l4, err := CreateTunnelService(ctx, tun.ID, TunnelServiceInput{
+		Name: "regional TCP", ServiceType: "tcp", EdgeNodeID: west.ID, ListenPort: 22332, TargetAddr: "127.0.0.1:22",
+	})
+	require.NoError(t, err)
+	ingress, err = DescribeEdgeTunnelIngress(ctx, &west)
+	require.NoError(t, err)
+	require.Len(t, ingress.Services, 2)
+	require.Equal(t, l4.ListenPort, ingress.Services[1].ListenPort)
+	require.Equal(t, "tcp", ingress.Services[1].ServiceType)
+	config, err = GetConnectorConfig(ctx, tun, req.ConnectorID, true)
+	require.NoError(t, err)
+	require.Len(t, config.Services, 1)
+	require.Equal(t, candidate.ID, config.Services[0].RelayID)
+	require.Equal(t, l4.TargetAddr, config.Services[0].TargetAddr)
 	before, err := BuildEdgeTunnelRouting(ctx, &other)
 	require.NoError(t, err)
 	require.Empty(t, before.Tunnels[0].Relays)
