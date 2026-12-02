@@ -439,6 +439,27 @@ func CreateTunnel(ctx context.Context, input TunnelInput) (*TunnelDeployView, er
 
 // UpdateTunnel updates tunnel configuration, increments config_revision, and wakes live connectors.
 func UpdateTunnel(ctx context.Context, id uint, input TunnelInput) (*TunnelView, error) {
+	var tunnel *model.Tunnel
+	if err := repository.WithTunnelPortLock(func() error {
+		var err error
+		tunnel, err = updateTunnelLocked(ctx, id, input)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+
+	websocket.NotifyTunnelChanged(ctx, tunnel.ID)
+	websocket.NotifyTunnelRelayChanged(ctx, "")
+	websocket.NotifyAgentConfigChanged(ctx)
+
+	detail, err := GetTunnelDetail(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return &detail.Tunnel, nil
+}
+
+func updateTunnelLocked(ctx context.Context, id uint, input TunnelInput) (*model.Tunnel, error) {
 	tunnel, err := repository.GetTunnelByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -522,16 +543,7 @@ func UpdateTunnel(ctx context.Context, id uint, input TunnelInput) (*TunnelView,
 		}
 		return nil, err
 	}
-
-	websocket.NotifyTunnelChanged(ctx, tunnel.ID)
-	websocket.NotifyTunnelRelayChanged(ctx, "")
-	websocket.NotifyAgentConfigChanged(ctx)
-
-	detail, err := GetTunnelDetail(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	return &detail.Tunnel, nil
+	return tunnel, nil
 }
 
 func resolveTunnelIngressScope(ctx context.Context, current *model.Tunnel, input TunnelInput) (uint, error) {

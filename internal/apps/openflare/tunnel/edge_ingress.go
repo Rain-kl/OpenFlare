@@ -12,10 +12,8 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
-	"strings"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -111,36 +109,11 @@ func VerifyEdgeTunnelReport(ctx context.Context, node *model.OpenFlareNode, repo
 	}
 	ttl := time.Duration(resolveTunnelLeaseTTLSeconds(ctx)) * time.Second
 	changed, err := repository.ReconcileEdgeTunnelAttachments(ctx, node.ID, proofs, now, ttl)
-	if err != nil {
-		return false, err
-	}
-	if changed {
-		notifyVerifiedEdgeAttachmentChange(ctx, node.ID)
-	}
-	if !node.HasCapability(protocol.ComputeEdgeIngressCapability) {
-		return changed, nil
+	if err != nil || !node.HasCapability(protocol.ComputeEdgeIngressCapability) {
+		return changed, err
 	}
 	computeChanged, err := repository.UpdateRelayHeartbeatComputeStates(ctx, edgeTunnelTargetBase+node.ID, now, computeProofs)
 	return changed || computeChanged, err
-}
-
-func notifyVerifiedEdgeAttachmentChange(ctx context.Context, edgeNodeID uint) {
-	websocket.NotifyTunnelRelayChanged(ctx, "")
-	attachments, err := repository.ListTunnelAttachments(ctx, 0, 0, "")
-	if err != nil {
-		return
-	}
-	notified := make(map[uint]struct{})
-	for _, att := range attachments {
-		if att.EdgeNodeID != edgeNodeID {
-			continue
-		}
-		if _, seen := notified[att.TunnelID]; seen {
-			continue
-		}
-		notified[att.TunnelID] = struct{}{}
-		websocket.NotifyTunnelChanged(ctx, att.TunnelID)
-	}
 }
 
 func listeningTunnelEdges(ctx context.Context, ownerID uint64, now time.Time) ([]model.OpenFlareNode, map[string][]model.NodeTagSummary, error) {
@@ -175,45 +148,6 @@ func isEdgeIngressReady(node *model.OpenFlareNode, now time.Time) bool {
 		node.TunnelIngressLivePort == node.TunnelIngressPort &&
 		node.LastSeenAt != nil &&
 		now.Sub(*node.LastSeenAt) <= tunnelEdgeFreshness
-}
-
-func normalizeHostAddr(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
-	}
-	unbracketed := strings.Trim(trimmed, "[]")
-	if addr, err := netip.ParseAddr(unbracketed); err == nil {
-		return addr.Unmap().String()
-	}
-	return strings.ToLower(unbracketed)
-}
-
-func sameRelayAndEdgeHost(relay *model.TunnelRelay, edge *model.OpenFlareNode) bool {
-	if relay == nil || edge == nil {
-		return false
-	}
-	if strings.TrimSpace(relay.ColocatedEdgeNodeID) != "" &&
-		strings.TrimSpace(relay.ColocatedEdgeNodeID) == strings.TrimSpace(edge.NodeID) {
-		return true
-	}
-	rIP := normalizeHostAddr(relay.PublicAddr)
-	eIP := normalizeHostAddr(edge.IP)
-	return rIP != "" && eIP != "" && rIP == eIP
-}
-
-func loadActiveVerifiedEdgeAttachments(ctx context.Context, now time.Time) (map[[2]uint]struct{}, error) {
-	rows, err := repository.ListActiveVerifiedAttachments(ctx, now)
-	if err != nil {
-		return nil, err
-	}
-	verified := make(map[[2]uint]struct{}, len(rows))
-	for _, att := range rows {
-		if att.EdgeNodeID != 0 && att.State == model.TunnelAttachmentStateActive && att.RelayVerifiedAt != nil {
-			verified[[2]uint{att.TunnelID, att.EdgeNodeID}] = struct{}{}
-		}
-	}
-	return verified, nil
 }
 
 func edgeInTunnelRegion(tun *model.Tunnel, node *model.OpenFlareNode, tags []model.NodeTagSummary) bool {
