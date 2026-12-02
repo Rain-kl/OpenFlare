@@ -2123,6 +2123,7 @@ dependencies = [
  "sevenz-rust",
  "sha1",
  "sha2",
+ "socket2 0.6.5",
  "sysinfo",
  "tar",
  "tempfile",

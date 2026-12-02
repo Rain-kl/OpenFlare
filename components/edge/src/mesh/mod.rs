@@ -6,11 +6,13 @@ use anyhow::{ensure, Context, Result};
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use identity::{Identity, SERVER_NAME};
-use quinn::{Connection, Endpoint, RecvStream, SendStream};
+use quinn::{Connection, Endpoint, EndpointConfig, RecvStream, SendStream, TokioRuntime};
 use rustls::pki_types::CertificateDer;
 use serde::{Deserialize, Serialize};
+use socket2::{Domain, Protocol, Socket, Type};
 use std::{
     collections::HashMap,
+    io,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -29,6 +31,7 @@ const DRAIN_BUDGET: Duration = HEADER_TIMEOUT;
 pub(crate) const DIRECTORY_LEASE: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_DIAL_BACKOFF: Duration = Duration::from_secs(30);
+const UDP_RECEIVE_BUFFER: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct Neighbor {
@@ -178,8 +181,14 @@ impl Mesh {
 
     pub(crate) fn bind(node_id: &str, port: u16) -> Result<Arc<Self>> {
         let identity = Identity::new(node_id)?;
-        let endpoint = Endpoint::client(SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)))
-            .or_else(|_| Endpoint::client(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))))?;
+        let socket = bind_udp(SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)))
+            .or_else(|_| bind_udp(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))))?;
+        let endpoint = Endpoint::new(
+            EndpointConfig::default(),
+            None,
+            socket.into(),
+            Arc::new(TokioRuntime),
+        )?;
         Ok(Arc::new(Self {
             node_id: node_id.to_owned(),
             identity,
@@ -651,6 +660,26 @@ impl Mesh {
             });
         }
     }
+}
+
+fn bind_udp(address: SocketAddr) -> io::Result<Socket> {
+    let socket = Socket::new(
+        Domain::for_address(address),
+        Type::DGRAM,
+        Some(Protocol::UDP),
+    )?;
+    if address.is_ipv6() {
+        if let Err(error) = socket.set_only_v6(false) {
+            tracing::debug!(%error, "could not enable dual-stack Edge mesh socket");
+        }
+    }
+    // All peer connections share this socket. A small receive queue can drop UDP bursts
+    // before Quinn reads them, even when the network itself has spare capacity.
+    if let Err(error) = socket.set_recv_buffer_size(UDP_RECEIVE_BUFFER) {
+        tracing::debug!(%error, "could not increase Edge mesh UDP receive buffer");
+    }
+    socket.bind(&address.into())?;
+    Ok(socket)
 }
 
 impl Drop for Mesh {
