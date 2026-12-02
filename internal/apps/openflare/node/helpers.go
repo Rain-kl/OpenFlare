@@ -271,6 +271,7 @@ func buildNodeView(node *model.OpenFlareNode) *View {
 	status := computeNodeStatus(node)
 	view := &View{
 		ID:                         node.ID,
+		OwnerUserID:                node.OwnerUserID,
 		NodeID:                     node.NodeID,
 		Name:                       node.Name,
 		IP:                         node.IP,

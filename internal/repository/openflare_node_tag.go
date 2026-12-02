@@ -5,9 +5,10 @@ package repository
 
 import (
 	"context"
-	"strings"
+	"errors"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/model"
@@ -16,12 +17,19 @@ import (
 // NodeTagBindingSpec defines a desired tag binding for a node.
 type NodeTagBindingSpec struct {
 	TagID          uint
+	Slug           string
 	WeightOverride *float64
 }
+
+var (
+	ErrUnknownNodeTag      = errors.New("unknown node tag")
+	ErrMultipleNodeRegions = errors.New("a compute instance can belong to one execution region")
+)
 
 type nodeTagBindingSummaryRow struct {
 	NodeID         string   `gorm:"column:node_id"`
 	TagID          uint     `gorm:"column:tag_id"`
+	Kind           string   `gorm:"column:kind"`
 	Slug           string   `gorm:"column:slug"`
 	Name           string   `gorm:"column:name"`
 	Color          string   `gorm:"column:color"`
@@ -30,42 +38,23 @@ type nodeTagBindingSummaryRow struct {
 }
 
 // ListOpenFlareNodeTags returns all defined node routing tags ordered by ID.
-func ListOpenFlareNodeTags(ctx context.Context) ([]model.OpenFlareNodeTag, error) {
+func ListOpenFlareNodeTags(ctx context.Context, ownerID uint64, kind string) ([]model.OpenFlareNodeTag, error) {
 	var tags []model.OpenFlareNodeTag
-	if err := db.DB(ctx).Order("id ASC").Find(&tags).Error; err != nil {
-		return nil, err
+	query := db.DB(ctx).Where("owner_user_id = ?", ownerID)
+	if kind != "" {
+		query = query.Where("kind = ?", kind)
 	}
-	return tags, nil
+	err := query.Order("id ASC").Find(&tags).Error
+	return tags, err
 }
 
 // GetOpenFlareNodeTagByID returns a node tag by primary key.
-func GetOpenFlareNodeTagByID(ctx context.Context, id uint) (*model.OpenFlareNodeTag, error) {
+func GetOpenFlareNodeTagByID(ctx context.Context, ownerID uint64, id uint) (*model.OpenFlareNodeTag, error) {
 	var tag model.OpenFlareNodeTag
-	if err := db.DB(ctx).First(&tag, id).Error; err != nil {
+	if err := db.DB(ctx).Where("owner_user_id = ?", ownerID).First(&tag, id).Error; err != nil {
 		return nil, err
 	}
 	return &tag, nil
-}
-
-// GetOpenFlareNodeTagBySlug returns a node tag by its unique slug.
-func GetOpenFlareNodeTagBySlug(ctx context.Context, slug string) (*model.OpenFlareNodeTag, error) {
-	var tag model.OpenFlareNodeTag
-	if err := db.DB(ctx).Where("slug = ?", strings.TrimSpace(slug)).First(&tag).Error; err != nil {
-		return nil, err
-	}
-	return &tag, nil
-}
-
-// ListOpenFlareNodeTagsBySlugs returns node tags matching the provided slugs.
-func ListOpenFlareNodeTagsBySlugs(ctx context.Context, slugs []string) ([]model.OpenFlareNodeTag, error) {
-	if len(slugs) == 0 {
-		return nil, nil
-	}
-	var tags []model.OpenFlareNodeTag
-	if err := db.DB(ctx).Where("slug IN ?", slugs).Order("id ASC").Find(&tags).Error; err != nil {
-		return nil, err
-	}
-	return tags, nil
 }
 
 // CreateOpenFlareNodeTag creates a new node tag.
@@ -75,64 +64,94 @@ func CreateOpenFlareNodeTag(ctx context.Context, tag *model.OpenFlareNodeTag) er
 
 // SaveOpenFlareNodeTag persists changes to an existing node tag.
 func SaveOpenFlareNodeTag(ctx context.Context, tag *model.OpenFlareNodeTag) error {
-	return db.DB(ctx).Save(tag).Error
+	result := db.DB(ctx).Model(tag).Where("owner_user_id = ?", tag.OwnerUserID).
+		Select("Name", "Slug", "Color", "Description", "DefaultWeight").Updates(tag)
+	if result.Error == nil && result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return result.Error
 }
 
 // DeleteOpenFlareNodeTag removes a node tag and all its node bindings atomically.
-func DeleteOpenFlareNodeTag(ctx context.Context, id uint) error {
+func DeleteOpenFlareNodeTag(ctx context.Context, ownerID uint64, id uint) error {
 	return db.DB(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("tag_id = ?", id).Delete(&model.OpenFlareNodeTagBinding{}).Error; err != nil {
-			return err
-		}
-		res := tx.Where("id = ?", id).Delete(&model.OpenFlareNodeTag{})
+		res := tx.Where("id = ? AND owner_user_id = ?", id, ownerID).Delete(&model.OpenFlareNodeTag{})
 		if res.Error != nil {
 			return res.Error
 		}
 		if res.RowsAffected == 0 {
 			return gorm.ErrRecordNotFound
 		}
-		return nil
+		return tx.Where("tag_id = ?", id).Delete(&model.OpenFlareNodeTagBinding{}).Error
 	})
 }
 
-// ReplaceOpenFlareNodeTagBindings atomically replaces a node's tag bindings.
-func ReplaceOpenFlareNodeTagBindings(ctx context.Context, nodeID string, specs []NodeTagBindingSpec) error {
-	return db.DB(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("node_id = ?", nodeID).Delete(&model.OpenFlareNodeTagBinding{}).Error; err != nil {
-			if len(specs) == 0 && isMissingTableError(err) {
-				return nil
-			}
+func DeleteOpenFlareNodeTagBindings(ctx context.Context, nodeID string) error {
+	err := db.DB(ctx).Where("node_id = ?", nodeID).Delete(&model.OpenFlareNodeTagBinding{}).Error
+	if isMissingTableError(err) {
+		return nil
+	}
+	return err
+}
+
+// replaceOpenFlareNodeTagBindings runs inside the owning node write transaction.
+func replaceOpenFlareNodeTagBindings(tx *gorm.DB, node *model.OpenFlareNode, specs []NodeTagBindingSpec) error {
+	var ids []uint
+	var slugs []string
+	for _, spec := range specs {
+		if spec.TagID != 0 {
+			ids = append(ids, spec.TagID)
+		} else {
+			slugs = append(slugs, spec.Slug)
+		}
+	}
+	var tags []model.OpenFlareNodeTag
+	if len(specs) > 0 {
+		err := tx.Clauses(clause.Locking{Strength: "SHARE"}).
+			Where("owner_user_id = ? AND (id IN ? OR slug IN ?)", node.OwnerUserID, ids, slugs).
+			Order("id ASC").Find(&tags).Error
+		if err != nil {
 			return err
 		}
-		if len(specs) == 0 {
-			return nil
+	}
+	byID := make(map[uint]model.OpenFlareNodeTag, len(tags))
+	bySlug := make(map[string]model.OpenFlareNodeTag, len(tags))
+	for _, tag := range tags {
+		byID[tag.ID] = tag
+		bySlug[tag.Slug] = tag
+	}
+	seen := make(map[uint]bool, len(specs))
+	rows := make([]model.OpenFlareNodeTagBinding, 0, len(specs))
+	regions := 0
+	for _, spec := range specs {
+		tag := byID[spec.TagID]
+		if spec.TagID == 0 {
+			tag = bySlug[spec.Slug]
 		}
-		seen := make(map[uint]struct{}, len(specs))
-		rows := make([]model.OpenFlareNodeTagBinding, 0, len(specs))
-		for _, spec := range specs {
-			if spec.TagID == 0 {
-				continue
-			}
-			if _, ok := seen[spec.TagID]; ok {
-				continue
-			}
-			seen[spec.TagID] = struct{}{}
-			var override *float64
-			if spec.WeightOverride != nil {
-				v := *spec.WeightOverride
-				override = &v
-			}
-			rows = append(rows, model.OpenFlareNodeTagBinding{
-				NodeID:         nodeID,
-				TagID:          spec.TagID,
-				WeightOverride: override,
-			})
+		if tag.ID == 0 {
+			return ErrUnknownNodeTag
 		}
-		if len(rows) == 0 {
-			return nil
+		if seen[tag.ID] {
+			continue
 		}
+		seen[tag.ID] = true
+		override := spec.WeightOverride
+		if tag.Kind == model.NodeTagRegion {
+			regions++
+			override = nil
+		}
+		rows = append(rows, model.OpenFlareNodeTagBinding{NodeID: node.NodeID, TagID: tag.ID, WeightOverride: override})
+	}
+	if node.NodeType == model.OpenFlareComputeNodeType && regions > 1 {
+		return ErrMultipleNodeRegions
+	}
+	if err := tx.Where("node_id = ?", node.NodeID).Delete(&model.OpenFlareNodeTagBinding{}).Error; err != nil {
+		return err
+	}
+	if len(rows) > 0 {
 		return tx.Create(&rows).Error
-	})
+	}
+	return nil
 }
 
 // ListNodeTagSummariesByNodeIDs returns resolved tag summaries grouped by node ID.
@@ -145,7 +164,7 @@ func ListNodeTagSummariesByNodeIDs(ctx context.Context, nodeIDs []string) (map[s
 	var rows []nodeTagBindingSummaryRow
 	err := db.DB(ctx).
 		Table("of_node_tag_bindings AS b").
-		Select("b.node_id, b.tag_id, t.slug, t.name, t.color, t.default_weight, b.weight_override").
+		Select("b.node_id, b.tag_id, t.kind, t.slug, t.name, t.color, t.default_weight, b.weight_override").
 		Joins("JOIN of_node_tags AS t ON t.id = b.tag_id").
 		Where("b.node_id IN ?", nodeIDs).
 		Order("b.id ASC").
@@ -172,6 +191,7 @@ func ListNodeTagSummariesByNodeIDs(ctx context.Context, nodeIDs []string) (map[s
 		}
 		result[row.NodeID] = append(result[row.NodeID], model.NodeTagSummary{
 			TagID:           row.TagID,
+			Kind:            row.Kind,
 			Slug:            row.Slug,
 			Name:            row.Name,
 			Color:           row.Color,

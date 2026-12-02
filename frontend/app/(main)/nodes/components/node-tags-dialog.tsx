@@ -35,6 +35,7 @@ import {
   NodeTagService,
   nodeTagQueryKey,
   type NodeTagItem,
+  type NodeTagKind,
 } from '@/lib/services/openflare';
 import { getErrorMessage } from './node-utils';
 
@@ -66,6 +67,7 @@ export function NodeTagsDialog({
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [color, setColor] = useState<string>('blue');
+  const [kind, setKind] = useState<NodeTagKind>('ordinary');
   const [defaultWeight, setDefaultWeight] = useState('1.0');
   const [description, setDescription] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<NodeTagItem | null>(null);
@@ -81,6 +83,7 @@ export function NodeTagsDialog({
     setName('');
     setSlug('');
     setColor('blue');
+    setKind('ordinary');
     setDefaultWeight('1.0');
     setDescription('');
   };
@@ -97,6 +100,7 @@ export function NodeTagsDialog({
         name: name.trim(),
         slug: slug.trim().toLowerCase(),
         color,
+        kind,
         description: description.trim(),
         default_weight: Number.isFinite(weight) && weight > 0 ? weight : 1.0,
       };
@@ -131,6 +135,7 @@ export function NodeTagsDialog({
     setName(item.name);
     setSlug(item.slug);
     setColor(item.color || 'blue');
+    setKind(item.kind ?? 'ordinary');
     setDefaultWeight(String(item.default_weight ?? 1.0));
     setDescription(item.description ?? '');
   };
@@ -218,17 +223,41 @@ export function NodeTagsDialog({
                   </Select>
                 </div>
                 <div className='space-y-1.5'>
-                  <Label htmlFor='node-tag-weight'>{t('defaultWeight')}</Label>
-                  <Input
-                    id='node-tag-weight'
-                    type='number'
-                    step='0.05'
-                    min='0.01'
-                    max='100'
-                    value={defaultWeight}
-                    onChange={(e) => setDefaultWeight(e.target.value)}
-                  />
+                  <Label htmlFor='node-tag-kind'>{t('kind')}</Label>
+                  <Select
+                    value={kind}
+                    disabled={editing !== null}
+                    onValueChange={(value) => setKind(value as NodeTagKind)}
+                  >
+                    <SelectTrigger id='node-tag-kind' className='w-full'>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value='ordinary'>
+                        {t('kinds.ordinary')}
+                      </SelectItem>
+                      <SelectItem value='region'>
+                        {t('kinds.region')}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
+                {kind === 'ordinary' && (
+                  <div className='space-y-1.5'>
+                    <Label htmlFor='node-tag-weight'>
+                      {t('defaultWeight')}
+                    </Label>
+                    <Input
+                      id='node-tag-weight'
+                      type='number'
+                      step='0.05'
+                      min='0.01'
+                      max='100'
+                      value={defaultWeight}
+                      onChange={(e) => setDefaultWeight(e.target.value)}
+                    />
+                  </div>
+                )}
                 <div className='space-y-1.5 sm:col-span-2'>
                   <Label htmlFor='node-tag-desc'>{t('descLabel')}</Label>
                   <Input
@@ -290,10 +319,15 @@ export function NodeTagsDialog({
                             {item.slug}
                           </Badge>
                           <Badge variant='secondary' className='text-xs'>
-                            {t('weightValue', {
-                              weight: item.default_weight.toFixed(2),
-                            })}
+                            {t(`kinds.${item.kind ?? 'ordinary'}`)}
                           </Badge>
+                          {item.kind !== 'region' && (
+                            <Badge variant='secondary' className='text-xs'>
+                              {t('weightValue', {
+                                weight: item.default_weight.toFixed(2),
+                              })}
+                            </Badge>
+                          )}
                           <Badge variant='outline' className='text-xs'>
                             {item.color}
                           </Badge>

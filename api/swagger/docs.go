@@ -15415,6 +15415,24 @@ const docTemplate = `{
                     "openflare-node"
                 ],
                 "summary": "获取节点路由标签列表",
+                "parameters": [
+                    {
+                        "enum": [
+                            "ordinary",
+                            "region"
+                        ],
+                        "type": "string",
+                        "description": "标签类型",
+                        "name": "kind",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "查看指定节点所属用户的标签",
+                        "name": "node_id",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "节点标签列表",
@@ -15435,6 +15453,12 @@ const docTemplate = `{
                                     }
                                 }
                             ]
+                        }
+                    },
+                    "400": {
+                        "description": "参数错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
                         }
                     },
                     "401": {
@@ -35057,6 +35081,9 @@ const docTemplate = `{
                 "slug": {
                     "type": "string"
                 },
+                "tag_id": {
+                    "type": "integer"
+                },
                 "weight_override": {
                     "type": "number"
                 }
@@ -35072,6 +35099,9 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "description": {
+                    "type": "string"
+                },
+                "kind": {
                     "type": "string"
                 },
                 "name": {
@@ -35099,6 +35129,9 @@ const docTemplate = `{
                 },
                 "id": {
                     "type": "integer"
+                },
+                "kind": {
+                    "type": "string"
                 },
                 "name": {
                     "type": "string"
@@ -35246,6 +35279,10 @@ const docTemplate = `{
                 },
                 "openresty_status": {
                     "type": "string"
+                },
+                "owner_user_id": {
+                    "type": "string",
+                    "example": "0"
                 },
                 "quarantine_reason": {
                     "type": "string"
@@ -44194,6 +44231,9 @@ const docTemplate = `{
                 "effective_weight": {
                     "type": "number"
                 },
+                "kind": {
+                    "type": "string"
+                },
                 "name": {
                     "type": "string"
                 },
@@ -44458,6 +44498,10 @@ const docTemplate = `{
                 },
                 "openresty_status": {
                     "type": "string"
+                },
+                "owner_user_id": {
+                    "type": "string",
+                    "example": "0"
                 },
                 "quarantine_reason": {
                     "type": "string"

@@ -174,6 +174,23 @@ func CreateOpenFlareNode(ctx context.Context, node *model.OpenFlareNode) error {
 	return conn.Create(node).Error
 }
 
+// CreateOpenFlareNodeWithTags persists the identity and its initial bindings together.
+func CreateOpenFlareNodeWithTags(ctx context.Context, node *model.OpenFlareNode, tags []NodeTagBindingSpec) error {
+	if tags == nil {
+		return CreateOpenFlareNode(ctx, node)
+	}
+	conn := db.DB(ctx)
+	if conn == nil {
+		return errors.New(errDatabaseNotInitialized)
+	}
+	return conn.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(node).Error; err != nil {
+			return err
+		}
+		return replaceOpenFlareNodeTagBindings(tx, node, tags)
+	})
+}
+
 // SaveOpenFlareNode persists node changes.
 func SaveOpenFlareNode(ctx context.Context, node *model.OpenFlareNode) error {
 	conn := db.DB(ctx)
@@ -193,6 +210,27 @@ func UpdateOpenFlareNodeFields(ctx context.Context, node *model.OpenFlareNode, f
 		return conn.Save(node).Error
 	}
 	return conn.Model(node).Select(fields).Updates(node).Error
+}
+
+// UpdateOpenFlareNodeWithTags serializes updates to the node and its bindings.
+func UpdateOpenFlareNodeWithTags(ctx context.Context, node *model.OpenFlareNode, tags []NodeTagBindingSpec, fields ...string) error {
+	if tags == nil {
+		return UpdateOpenFlareNodeFields(ctx, node, fields...)
+	}
+	conn := db.DB(ctx)
+	if conn == nil {
+		return errors.New(errDatabaseNotInitialized)
+	}
+	return conn.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(node).Select(fields).Updates(node)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return replaceOpenFlareNodeTagBindings(tx, node, tags)
+	})
 }
 
 // AcknowledgeOpenFlareEdgeUpdate clears only the update the running Edge confirmed.

@@ -178,8 +178,14 @@
     "title": "Edge nodes",
     "manageTags": "Manage Tags",
     "tags": {
-      "title": "Node Routing Tags",
-      "description": "Define reusable routing tags and default weight multipliers consumed by SmartDNS policies.",
+      "title": "Node Tags",
+      "description": "Ordinary tags classify nodes and set SmartDNS weights. Region tags select connection or execution nodes.",
+      "kind": "Type",
+      "kinds": {
+        "ordinary": "Ordinary",
+        "region": "Region"
+      },
+      "weightFor": "SmartDNS weight for {name}",
       "createHeading": "Create Tag",
       "editHeading": "Edit Tag",
       "cancelEdit": "Cancel Edit",
@@ -360,8 +366,9 @@
       "capBandwidth": "Bandwidth Cap (Mbps)",
       "capConns": "Connection Cap",
       "capWeight": "Capacity Weight",
-      "routingTags": "SmartDNS Routing Tags",
-      "routingTagsDesc": "Select routing tags and optionally override the default weight multiplier.",
+      "routingTags": "Node Tags",
+      "routingTagsDesc": "Select one or more tags. Ordinary tags can override the SmartDNS weight.",
+      "computeTagsDesc": "Select multiple ordinary tags and up to one execution region. Leave the region unset to use the main region.",
       "noRoutingTags": "No node routing tags defined. Open Manage Tags in the Nodes header to create tags.",
       "lockIp": "Lock IP",
       "lockIpDesc": "When enabled, the control plane will not overwrite the IP",

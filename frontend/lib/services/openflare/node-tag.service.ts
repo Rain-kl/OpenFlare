@@ -6,8 +6,9 @@ export const nodeTagQueryKey = ['openflare', 'node-tags'] as const;
 export class NodeTagService extends OpenFlareBaseService {
   protected static override readonly basePath: string = '/api/v1/d/node-tags';
 
-  static list(): Promise<NodeTagItem[]> {
-    return this.get<NodeTagItem[]>('/');
+  static list(nodeId?: number): Promise<NodeTagItem[]> {
+    const path = nodeId ? `/?node_id=${nodeId}` : '/';
+    return this.get<NodeTagItem[]>(path);
   }
 
   static create(payload: NodeTagInput): Promise<NodeTagItem> {

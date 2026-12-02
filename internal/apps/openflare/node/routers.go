@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/Rain-kl/Wavelet/internal/apps/oauth"
+	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
@@ -19,6 +21,11 @@ import (
 func handleLogicError(c *gin.Context, err error) bool {
 	if err == nil {
 		return false
+	}
+	var tagErr *tagLogicError
+	if errors.As(err, &tagErr) {
+		abortTagLogicError(c, err, errNodeOperationFailed)
+		return true
 	}
 	var le *logicError
 	if errors.As(err, &le) {
@@ -81,6 +88,9 @@ func CreateNodeHandler(c *gin.Context) {
 	var input Input
 	if !httpx.BindJSON(c, &input) {
 		return
+	}
+	if user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey); ok {
+		input.OwnerUserID = user.ID
 	}
 	view, err := CreateNode(c.Request.Context(), input)
 	if handleLogicError(c, err) {
