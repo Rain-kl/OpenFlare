@@ -184,6 +184,7 @@ export function PolicyFilterFields({
   const nodes = useQuery({
     queryKey: ['openflare', 'nodes'],
     queryFn: () => NodeService.listNodes(),
+    enabled: value.network_groups.length > 0,
   });
   const networkGroups = [
     ...new Set(
@@ -207,23 +208,25 @@ export function PolicyFilterFields({
         label={t('filterTags')}
         value={value.tags}
         options={(tags.data ?? []).map((tag) => ({
-          value: tag.slug,
+          value: `tag:${tag.id}`,
           label: tag.name,
           searchText: `${tag.name} ${tag.slug}`,
         }))}
         pending={tags.isPending}
         onRetry={tags.isError ? () => void tags.refetch() : undefined}
-        onChange={(tags) => onChange({ tags })}
+        onChange={(tags) => onChange({ tags, network_groups: [] })}
       />
-      <FilterPicker
-        id={`${id}-network-groups`}
-        label={t('filterGroups')}
-        value={value.network_groups}
-        options={networkGroups.map(simpleOption)}
-        pending={nodes.isPending}
-        onRetry={nodes.isError ? () => void nodes.refetch() : undefined}
-        onChange={(network_groups) => onChange({ network_groups })}
-      />
+      {value.network_groups.length > 0 && (
+        <FilterPicker
+          id={`${id}-network-groups`}
+          label={t('filterGroups')}
+          value={value.network_groups}
+          options={networkGroups.map(simpleOption)}
+          pending={nodes.isPending}
+          onRetry={nodes.isError ? () => void nodes.refetch() : undefined}
+          onChange={(network_groups) => onChange({ network_groups })}
+        />
+      )}
     </>
   );
 }

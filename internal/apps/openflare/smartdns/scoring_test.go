@@ -115,21 +115,33 @@ func TestSelectNodesSmartScoringOverloadHysteresisAndFallback(t *testing.T) {
 	assert.Equal(t, "node-hk-opt", resSmallSwing.Answers[0].NodeID)
 	assert.True(t, resSmallSwing.HysteresisApplied)
 
-	// Mandatory fallback when filter excludes every node.
+	// A tag filter limits all fallback paths, including static answers.
 	jdmStrictFilter, err := CompilePresetJDM(model.DNSPolicyStrategySmart, PolicyConfig{
 		Mode:    "smart",
-		Filters: PolicyFilters{Tags: []string{"nonexistent-tag"}},
+		Filters: PolicyFilters{Tags: []string{"tag:101"}},
 	})
 	require.NoError(t, err)
 	policyStrict := policy
 	policyStrict.JDMJSON = jdmStrictFilter
 	policyStrict.MaxAnswers = 2
+	policyStrict.FallbackStrat = model.DNSPolicyFallbackStaticNodes
+	policyStrict.FallbackNodeIDs = []string{"node-hk-opt"}
 	resFallback := SelectNodes(SelectInput{
 		Domain: "app.example.com", QType: "A", ClientKey: "198.51.100.0/24",
 		Client: client, Nodes: nodes, Policy: policyStrict, Quality: qualClose, Now: now,
 	})
 	assert.True(t, resFallback.FallbackUsed)
-	assert.NotEmpty(t, resFallback.Answers)
+	assert.Empty(t, resFallback.Answers)
+	assert.Equal(t, "no_eligible_nodes", resFallback.FallbackReason)
+
+	nodes[1].Tags = []protocol.DNSSnapshotTag{{Slug: "tag:101", EffectiveWeight: 1}}
+	resFallback = SelectNodes(SelectInput{
+		Domain: "app.example.com", QType: "A", ClientKey: "198.51.100.0/24",
+		Client: client, Nodes: nodes, Policy: policyStrict, Quality: qualClose, Now: now,
+	})
+	require.Len(t, resFallback.Answers, 1)
+	assert.Equal(t, "node-sg-highload", resFallback.Answers[0].NodeID)
+	assert.Equal(t, "overloaded_filtered_pool", resFallback.FallbackReason)
 }
 
 func TestSelectNodesLoadBalanceMultiAnswer(t *testing.T) {

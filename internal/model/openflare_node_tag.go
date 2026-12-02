@@ -47,6 +47,7 @@ func (OpenFlareNodeTagBinding) TableName() string {
 // NodeTagSummary represents a node's effective tag attachment and resolved weight.
 type NodeTagSummary struct {
 	TagID           uint     `json:"tag_id"`
+	OwnerUserID     uint64   `json:"-"`
 	Kind            string   `json:"kind"`
 	Slug            string   `json:"slug"`
 	Name            string   `json:"name"`
