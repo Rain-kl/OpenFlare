@@ -1,6 +1,5 @@
 pub mod bootstrap;
 pub mod cidr;
-pub mod compute;
 pub mod hardening;
 pub mod identity;
 pub mod node_ip;

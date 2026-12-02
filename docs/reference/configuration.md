@@ -1,6 +1,6 @@
 # 配置项
 
-OpenFlare Server、前端构建、`openflare-edge`、`openflare-dns`、`openflare-relay` 与 `openflared` 支持的配置来源、字段、环境变量与默认值说明。
+OpenFlare Server、前端构建、`openflare-edge`、`openflare-dns` 与 `openflared` 支持的配置来源、字段、环境变量与默认值说明。
 
 ---
 
@@ -12,7 +12,7 @@ OpenFlare Server、前端构建、`openflare-edge`、`openflare-dns`、`openflar
 - **系统运行时配置**：保存在关系数据库 `w_system_configs` 表中，支持通过管理端界面或 API 热更新生效。
 
 ### 2. 数据面与边缘组件配置来源
-- **命令行参数与环境变量**：`openflare-edge`、`openflare-dns`、`openflare-relay` 与 `openflared` 均为 Rust 原生二进制，通过 CLI 参数与环境变量（如 `--server-url`、`OPENFLARE_*`）配置启动参数；除凭证文件外不依赖本地 JSON/YAML 主配置文件。
+- **命令行参数与环境变量**：`openflare-edge`、`openflare-dns` 与 `openflared` 均为 Rust 原生二进制，通过 CLI 参数与环境变量（如 `--server-url`、`OPENFLARE_*`）配置启动参数；除凭证文件外不依赖本地 JSON/YAML 主配置文件。
 - **持久化状态目录**：运行时由组件自动在 `--state-dir` / `--cache-dir` 下维护节点身份与快照状态文件。
 
 ---
@@ -26,7 +26,6 @@ OpenFlare Server、前端构建、`openflare-edge`、`openflare-dns`、`openflar
 | Edge 状态目录 | `/var/lib/openflare-edge` | 由 `--state-dir` / `OPENFLARE_EDGE_STATE_DIR` 指定，内含 `identity.json`、`snapshot.json`、`bootstrap-token`、`ready.json` |
 | SmartDNS 状态目录 | `/var/lib/openflare-dns`（容器） / `data/smartdns` | 由 `--cache-dir` / `OPENFLARE_DNS_CACHE_DIR` 指定，内含 `identity.json`、`last-snapshot.bin`、`ready.json` |
 | SmartDNS GeoIP 目录 | `/var/lib/openflare-dns/geoip`（容器） / `data/netintel` | 由 `--geoip-dir` / `OPENFLARE_DNS_GEOIP_DIR` 指定 |
-| Relay 状态目录 | `/var/lib/openflare-relay` | 由 `--state-dir` / `OPENFLARE_RELAY_STATE_DIR` 指定，内含 `relay_identity.json` |
 | OpenFlared 状态目录 | `/var/lib/openflared` | 由 `--state-dir` / `OPENFLARE_TUNNEL_STATE_DIR` 指定，内含 `connector-id`、`connector_identity.json`、`bootstrap-token` |
 
 ---
@@ -195,7 +194,7 @@ Server、`openflare-edge`、调度器与存储任务运行时日志统一采用�
 | `disk_cache_lru_enabled` | `bool` | 磁盘缓存超限时是否按 LRU 淘汰 | `true` |
 | `update_upstream_repository` | `string` | 版本检查 GitHub 仓库 | `Rain-kl/OpenFlare` |
 | `storage_config` | `json` | 对象存储配置（支持本地与 S3 兼容存储） | 本地存储 |
-| `tunnel_update_repo` | `string` | `openflare-relay` / `openflared` 更新查询仓库 | `"Rain-kl/OpenFlare"` |
+| `tunnel_update_repo` | `string` | `openflared` 更新查询仓库 | `"Rain-kl/OpenFlare"` |
 | `tunnel_heartbeat_interval` | `int` | 隧道与中继心跳汇报间隔（毫秒） | `5000` |
 | `tunnel_lease_ttl_seconds` | `int` | 中继调度租约 TTL（秒） | `30` |
 | `tunnel_default_ha_relays` | `int` | 新建中继池默认高可用中继数 | `2` |
@@ -346,27 +345,6 @@ OpenFlare 边缘参数与回源策略主要通过控制台「性能策略」统�
 | `--workers` | `OPENFLARE_DNS_WORKERS` | 工作线程数（默认 `0` 自动） |
 | `--rrl-qps` / `--rrl-burst` | `OPENFLARE_DNS_RRL_QPS` / `OPENFLARE_DNS_RRL_BURST` | 响应速率限制（默认 `1000` QPS / `2000` burst） |
 | `--snapshot-interval-secs` | `OPENFLARE_DNS_SNAPSHOT_INTERVAL_SECS` | 快照轮询间隔（默认 `10` 秒） |
-
----
-
-## Relay 参数与环境变量
-
-Rust `openflare-relay` 二进制支持的启动参数与环境变量：
-
-| CLI 参数 | 环境变量 | 说明与默认值 |
-| --- | --- | --- |
-| `--server-url` | `OPENFLARE_SERVER_URL` | 控制面地址（必填） |
-| `--token` / `--token-file` | `OPENFLARE_RELAY_TOKEN` / `OPENFLARE_RELAY_TOKEN_FILE` | 中继永久凭证或凭证文件 |
-| `--bootstrap-token` | `OPENFLARE_RELAY_BOOTSTRAP_TOKEN` | 注册引导/发现令牌 |
-| `--state-dir` | `OPENFLARE_RELAY_STATE_DIR` | 状态目录（默认 `/var/lib/openflare-relay`） |
-| `--name` | `OPENFLARE_RELAY_NAME` | 中继节点展示名 |
-| `--public-addr` (`--endpoint-host`) | `OPENFLARE_RELAY_PUBLIC_ADDR` | 供连接器接入的公网 IP 或域名 |
-| `--gateway-addr` | `OPENFLARE_RELAY_GATEWAY_ADDR` | 供 Edge 节点回源连接的网关地址 |
-| `--zone-tag` | `OPENFLARE_RELAY_ZONE_TAG` | 故障域可用区标签 |
-| `--colocated-edge-node-id` | `OPENFLARE_RELAY_COLOCATED_EDGE_NODE_ID` | 同机共置的 Edge 节点 ID |
-| `--transport-port` | `OPENFLARE_RELAY_TRANSPORT_PORT` | Noise/TCP 控制与隧道端口（默认 `7443`） |
-| `--ws-port` | `OPENFLARE_RELAY_WS_PORT` | WebSocket 回退隧道端口（默认 `7444`） |
-| `--gateway-port` | `OPENFLARE_RELAY_GATEWAY_PORT` | L7 HTTP/HTTPS 网关监听端口（默认 `8443`） |
 
 ---
 

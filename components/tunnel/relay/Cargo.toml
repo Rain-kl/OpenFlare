@@ -6,18 +6,10 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bytes.workspace = true
-http.workspace = true
-http-body-util.workspace = true
-hyper.workspace = true
-hyper-util.workspace = true
 openflare-tunnel-common = { path = "../common" }
-rathole = { git = "https://github.com/rathole-org/rathole", rev = "a292f7ed5402f840415fc6a53827da2f34337856", default-features = false, features = ["server", "noise", "rustls", "websocket-rustls", "hot-reload"] }
+openflare-compute-call.workspace = true
+rathole = { git = "https://github.com/rathole-org/rathole", rev = "a292f7ed5402f840415fc6a53827da2f34337856", default-features = false, features = ["server", "noise", "hot-reload"] }
 serde.workspace = true
-serde_json.workspace = true
 tokio.workspace = true
 toml.workspace = true
 tracing.workspace = true
-
-[dev-dependencies]
-reqwest.workspace = true

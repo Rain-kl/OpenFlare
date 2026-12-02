@@ -1,7 +1,7 @@
 use anyhow::Result;
-use openflare_tunnel_common::compute::{Verifier, SERVICE_TYPE};
+use openflare_compute_call::{Verifier, SERVICE_TYPE};
 use openflare_tunnel_common::hardening::write_file_in_place_0600;
-use openflare_tunnel_common::protocol::RelayRuntimeConfigResponse;
+use openflare_tunnel_common::protocol::RelayServiceSpec;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::net::{SocketAddr, TcpListener};
@@ -9,22 +9,21 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::{broadcast, Mutex};
 
-use crate::gateway::{ConnectorEntry, ConnectorKey, RelayGatewayState};
+use crate::attachments::{Attachments, ConnectorEntry, ConnectorKey};
 
 pub struct RatholeRelayManager {
     dir: PathBuf,
-    gateway_state: Arc<RelayGatewayState>,
+    attachments: Arc<Attachments>,
     state: Mutex<ManagerState>,
 }
 
 struct ManagerState {
-    port_allocations: HashMap<(String, String), SocketAddr>,
-    instances: HashMap<String, RunningServer>,
+    port_allocations: HashMap<String, SocketAddr>,
+    instance: Option<RunningServer>,
 }
 
 struct RunningServer {
     global_signature: String,
-    toml_path: PathBuf,
     shutdown_tx: broadcast::Sender<bool>,
     handle: tokio::task::JoinHandle<()>,
 }
@@ -45,21 +44,13 @@ struct RatholeServerConfig {
 struct RatholeTransport {
     #[serde(rename = "type")]
     transport_type: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    noise: Option<RatholeNoise>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    websocket: Option<RatholeWebsocket>,
+    noise: RatholeNoise,
 }
 
 #[derive(Serialize)]
 struct RatholeNoise {
     pattern: &'static str,
     local_private_key: String,
-}
-
-#[derive(Serialize)]
-struct RatholeWebsocket {
-    tls: bool,
 }
 
 #[derive(Serialize)]
@@ -72,35 +63,32 @@ struct RatholeServerService {
 }
 
 impl RatholeRelayManager {
-    pub fn new(dir: PathBuf, gateway_state: Arc<RelayGatewayState>) -> Self {
+    pub fn new(dir: PathBuf, attachments: Arc<Attachments>) -> Self {
         Self {
             dir,
-            gateway_state,
+            attachments,
             state: Mutex::new(ManagerState {
                 port_allocations: HashMap::new(),
-                instances: HashMap::new(),
+                instance: None,
             }),
         }
     }
 
-    pub async fn apply_config(&self, cfg: &RelayRuntimeConfigResponse) -> Result<()> {
+    pub async fn apply_config(
+        &self,
+        port: u16,
+        noise_private_key: &str,
+        specs: &[RelayServiceSpec],
+    ) -> Result<()> {
         let mut guard = self.state.lock().await;
-        let transports = resolve_active_server_transports(cfg);
         let mut connector_endpoints: HashMap<ConnectorKey, Vec<Arc<ConnectorEntry>>> =
             HashMap::new();
+        let mut services = BTreeMap::new();
+        guard
+            .port_allocations
+            .retain(|name, _| specs.iter().any(|spec| &spec.service_name == name));
 
-        // Remove stale allocations for services no longer present.
-        guard.port_allocations.retain(|(svc, _), _| {
-            cfg.services.iter().any(|s| &s.service_name == svc)
-        });
-
-        let mut per_transport_services: HashMap<String, BTreeMap<String, RatholeServerService>> =
-            HashMap::new();
-        for (kind, _) in &transports {
-            per_transport_services.insert(kind.clone(), BTreeMap::new());
-        }
-
-        for svc in &cfg.services {
+        for svc in specs {
             if svc.state == "stale" {
                 continue;
             }
@@ -125,48 +113,19 @@ impl RatholeRelayManager {
                 None
             };
             let is_l4 = matches!(svc.service_type.as_str(), "tcp" | "udp") && svc.listen_port > 0;
-            let mut candidate_addrs = Vec::new();
-            for (kind, _) in &transports {
-                if compute.is_some() && kind != "noise" {
-                    continue;
-                }
-                let bind_addr = if is_l4 {
-                    format!("0.0.0.0:{}", svc.listen_port)
-                } else {
-                    let key = (svc.service_name.clone(), kind.clone());
-                    let addr = match guard.port_allocations.get(&key).copied() {
-                        Some(existing) => existing,
-                        None => {
-                            let allocated = allocate_free_loopback_port()?;
-                            guard.port_allocations.insert(key, allocated);
-                            allocated
-                        }
-                    };
-                    candidate_addrs.push(addr);
-                    addr.to_string()
+            let bind_addr = if is_l4 {
+                SocketAddr::from(([0, 0, 0, 0], svc.listen_port))
+            } else {
+                let address = match guard.port_allocations.get(&svc.service_name) {
+                    Some(address) => *address,
+                    None => {
+                        let address = allocate_free_loopback_port()?;
+                        guard
+                            .port_allocations
+                            .insert(svc.service_name.clone(), address);
+                        address
+                    }
                 };
-
-                let service_type = if svc.service_type == "udp" {
-                    "udp".to_owned()
-                } else {
-                    "tcp".to_owned()
-                };
-
-                per_transport_services
-                    .get_mut(kind)
-                    .expect("transport present")
-                    .insert(
-                        svc.service_name.clone(),
-                        RatholeServerService {
-                            service_type,
-                            bind_addr,
-                            token: svc.token.clone(),
-                            nodelay: !is_l4 || svc.service_type == "tcp",
-                        },
-                    );
-            }
-
-            if !is_l4 && !candidate_addrs.is_empty() {
                 let key = if compute.is_some() {
                     ConnectorKey::Compute(svc.compute_node_id)
                 } else {
@@ -175,63 +134,50 @@ impl RatholeRelayManager {
                 let mut entry = ConnectorEntry::new(
                     svc.connector_id.clone(),
                     svc.service_name.clone(),
-                    100,
-                    candidate_addrs,
+                    address,
                 );
                 entry.compute = compute;
                 connector_endpoints
                     .entry(key)
                     .or_default()
                     .push(Arc::new(entry));
-            }
-        }
-
-        // Shut down transports that are no longer active.
-        let active_keys: std::collections::HashSet<String> =
-            transports.iter().map(|(k, _)| k.clone()).collect();
-        let removed_keys: Vec<String> = guard
-            .instances
-            .keys()
-            .filter(|k| !active_keys.contains(*k))
-            .cloned()
-            .collect();
-        for key in removed_keys {
-            if let Some(old) = guard.instances.remove(&key) {
-                let _ = old.shutdown_tx.send(true);
-                old.handle.abort();
-            }
-        }
-
-        for (kind, port) in transports {
-            let doc = build_server_doc(
-                &kind,
-                port,
-                &cfg.noise_private_key,
-                per_transport_services.remove(&kind).unwrap_or_default(),
-            );
-            let global_sig = format!("{kind}:{port}:{}", cfg.noise_private_key);
-            let toml_text = toml::to_string_pretty(&doc)?;
-
-            let needs_restart = match guard.instances.get(&kind) {
-                Some(running) => running.global_signature != global_sig || running.handle.is_finished(),
-                None => true,
+                address
             };
-
-            if needs_restart {
-                if let Some(old) = guard.instances.remove(&kind) {
-                    let _ = old.shutdown_tx.send(true);
-                    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), old.handle).await;
-                }
-                let path = self.dir.join(format!("relay-{kind}.toml"));
-                write_file_in_place_0600(&path, &toml_text)?;
-                let running = spawn_rathole_server(path, global_sig);
-                guard.instances.insert(kind, running);
-            } else if let Some(running) = guard.instances.get(&kind) {
-                write_file_in_place_0600(&running.toml_path, &toml_text)?;
-            }
+            let udp = svc.service_type == "udp";
+            services.insert(
+                svc.service_name.clone(),
+                RatholeServerService {
+                    service_type: if udp { "udp" } else { "tcp" }.to_owned(),
+                    bind_addr: bind_addr.to_string(),
+                    token: svc.token.clone(),
+                    nodelay: !is_l4 || !udp,
+                },
+            );
         }
 
-        self.gateway_state
+        let doc = build_server_doc(port, noise_private_key, services);
+        let signature = format!("{port}:{noise_private_key}");
+        let toml_text = toml::to_string_pretty(&doc)?;
+        let path = self.dir.join("relay-noise.toml");
+        if guard.instance.as_ref().is_some_and(|running| {
+            running.global_signature == signature && !running.handle.is_finished()
+        }) {
+            write_file_in_place_0600(&path, &toml_text)?;
+        } else {
+            if let Some(mut old) = guard.instance.take() {
+                let _ = old.shutdown_tx.send(true);
+                if tokio::time::timeout(std::time::Duration::from_secs(2), &mut old.handle)
+                    .await
+                    .is_err()
+                {
+                    old.handle.abort();
+                    let _ = old.handle.await;
+                }
+            }
+            write_file_in_place_0600(&path, &toml_text)?;
+            guard.instance = Some(spawn_rathole_server(path, signature));
+        }
+        self.attachments
             .replace_connectors(connector_endpoints)
             .await;
         Ok(())
@@ -239,10 +185,12 @@ impl RatholeRelayManager {
 
     pub async fn shutdown(&self) {
         let mut guard = self.state.lock().await;
-        for (_, old) in guard.instances.drain() {
+        if let Some(old) = guard.instance.take() {
             let _ = old.shutdown_tx.send(true);
             old.handle.abort();
+            let _ = old.handle.await;
         }
+        self.attachments.replace_connectors(HashMap::new()).await;
     }
 }
 
@@ -262,61 +210,26 @@ fn spawn_rathole_server(toml_path: PathBuf, global_signature: String) -> Running
     });
     RunningServer {
         global_signature,
-        toml_path,
         shutdown_tx,
         handle,
     }
 }
 
-fn resolve_active_server_transports(cfg: &RelayRuntimeConfigResponse) -> Vec<(String, u16)> {
-    let mut out = Vec::new();
-    let supports = |name: &str| cfg.supported_transports.iter().any(|t| t == name);
-    if cfg.transport_port > 0 {
-        if supports("noise") || cfg.supported_transports.is_empty() {
-            out.push(("noise".to_owned(), cfg.transport_port));
-        } else if supports("tcp") {
-            out.push(("tcp".to_owned(), cfg.transport_port));
-        }
-    }
-    if cfg.ws_port > 0 && cfg.ws_port != cfg.transport_port && supports("websocket") {
-        out.push(("websocket".to_owned(), cfg.ws_port));
-    }
-    if out.is_empty() && cfg.transport_port > 0 {
-        out.push(("tcp".to_owned(), cfg.transport_port));
-    }
-    out
-}
-
 fn build_server_doc(
-    kind: &str,
     port: u16,
     noise_private_key: &str,
     services: BTreeMap<String, RatholeServerService>,
 ) -> RatholeServerDoc {
-    let transport = match kind {
-        "noise" => RatholeTransport {
-            transport_type: "noise".to_owned(),
-            noise: Some(RatholeNoise {
-                pattern: "Noise_NK_25519_ChaChaPoly_BLAKE2s",
-                local_private_key: noise_private_key.to_owned(),
-            }),
-            websocket: None,
-        },
-        "websocket" => RatholeTransport {
-            transport_type: "websocket".to_owned(),
-            noise: None,
-            websocket: Some(RatholeWebsocket { tls: false }),
-        },
-        _ => RatholeTransport {
-            transport_type: "tcp".to_owned(),
-            noise: None,
-            websocket: None,
-        },
-    };
     RatholeServerDoc {
         server: RatholeServerConfig {
             bind_addr: format!("0.0.0.0:{port}"),
-            transport,
+            transport: RatholeTransport {
+                transport_type: "noise".to_owned(),
+                noise: RatholeNoise {
+                    pattern: "Noise_NK_25519_ChaChaPoly_BLAKE2s",
+                    local_private_key: noise_private_key.to_owned(),
+                },
+            },
             services,
         },
     }
@@ -343,7 +256,7 @@ mod tests {
                 nodelay: true,
             },
         );
-        let doc = build_server_doc("noise", 2333, "privkey==", services);
+        let doc = build_server_doc(2333, "privkey==", services);
         let rendered = toml::to_string_pretty(&doc).expect("serialize toml");
         assert!(rendered.contains("type = \"noise\""));
         assert!(rendered.contains("tun_1_c1"));

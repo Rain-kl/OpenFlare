@@ -2,22 +2,14 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-pub const HEADER_RELAY_TOKEN: &str = "X-Relay-Token";
-pub const HEADER_RELAY_BOOTSTRAP_TOKEN: &str = "X-Relay-Bootstrap-Token";
 pub const HEADER_TUNNEL_TOKEN: &str = "X-Tunnel-Token";
 pub const HEADER_CONNECTOR_ID: &str = "X-Connector-ID";
 pub const HEADER_OPENFLARE_TUNNEL_ID: &str = "X-OpenFlare-Tunnel-ID";
 pub const HEADER_OPENFLARE_ROUTE_ID: &str = "X-OpenFlare-Route-ID";
-pub const HEADER_OPENFLARE_RELAY_AUTH: &str = "X-OpenFlare-Relay-Auth";
 
 pub const HEADER_QUARANTINED: &str = "X-OpenFlare-Quarantined";
 pub const HEADER_CONNECTOR_REVOKED: &str = "X-OpenFlare-Connector-Revoked";
 pub const HEADER_AUTH_ERROR: &str = "X-OpenFlare-Auth-Error";
-
-pub const PATH_RELAY_REGISTER: &str = "/api/v1/relay/register";
-pub const PATH_RELAY_HEARTBEAT: &str = "/api/v1/relay/heartbeat";
-pub const PATH_RELAY_CONFIG: &str = "/api/v1/relay/config";
-pub const PATH_RELAY_WS: &str = "/api/v1/relay/ws";
 
 pub const PATH_TUNNEL_HEARTBEAT: &str = "/api/v1/tunnel/heartbeat";
 pub const PATH_TUNNEL_CONFIG: &str = "/api/v1/tunnel/config";
@@ -59,64 +51,6 @@ pub struct UpdateSettings {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
-pub struct RelayRegisterRequest {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub relay_id: Option<String>,
-    pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pool_key: Option<String>,
-    pub public_addr: String,
-    pub transport_port: u16,
-    #[serde(default)]
-    pub ws_port: u16,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub gateway_addr: Option<String>,
-    pub gateway_port: u16,
-    #[serde(default)]
-    pub gateway_tls: bool,
-    #[serde(default)]
-    pub supported_transports: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub noise_public_key: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub geo_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub zone_tag: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub colocated_edge_node_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub weight: Option<i32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub version: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub engine_version: Option<String>,
-    #[serde(default)]
-    pub contract_version: u32,
-    #[serde(default)]
-    pub capabilities: Vec<String>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-pub struct RelayRegisterResponse {
-    #[serde(default)]
-    pub id: u64,
-    #[serde(default)]
-    pub relay_id: String,
-    #[serde(default)]
-    pub pool_id: u64,
-    #[serde(default)]
-    pub access_token: String,
-    #[serde(default)]
-    pub public_addr: String,
-    #[serde(default)]
-    pub gateway_secret: String,
-    #[serde(default)]
-    pub noise_private_key: String,
-    #[serde(default)]
-    pub noise_public_key: String,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct RelayVerifiedAttachment {
     pub connector_id: String,
     pub service_name: String,
@@ -124,71 +58,6 @@ pub struct RelayVerifiedAttachment {
     pub rtt_ms: i64,
     #[serde(default)]
     pub active_streams: i64,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-pub struct RelayHeartbeatPayload {
-    pub version: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub engine_version: Option<String>,
-    #[serde(default)]
-    pub contract_version: u32,
-    #[serde(default)]
-    pub capabilities: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub public_addr: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub gateway_addr: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub transport_port: Option<u16>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ws_port: Option<u16>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub gateway_port: Option<u16>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub gateway_tls: Option<bool>,
-    #[serde(default)]
-    pub supported_transports: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub runtime_status: Option<String>,
-    #[serde(default)]
-    pub draining: bool,
-    #[serde(default)]
-    pub active_connectors: i64,
-    #[serde(default)]
-    pub active_streams: i64,
-    #[serde(default)]
-    pub cpu_usage_percent: f64,
-    #[serde(default)]
-    pub memory_usage_percent: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_error: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub applied_update_tag: Option<String>,
-    #[serde(default)]
-    pub verified_attachments: Vec<RelayVerifiedAttachment>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-pub struct RelayHeartbeatResponse {
-    #[serde(default)]
-    pub relay_id: String,
-    #[serde(default)]
-    pub pool_id: u64,
-    #[serde(default)]
-    pub heartbeat_interval: u64,
-    #[serde(default)]
-    pub lease_ttl_seconds: i64,
-    #[serde(default)]
-    pub draining: bool,
-    #[serde(default)]
-    pub quarantined: bool,
-    #[serde(default)]
-    pub quarantine_reason: String,
-    #[serde(default)]
-    pub force_sync: bool,
-    #[serde(default)]
-    pub update_settings: Option<UpdateSettings>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -214,46 +83,6 @@ pub struct RelayServiceSpec {
     pub state: String,
     #[serde(default)]
     pub compute_call_key: String,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-pub struct RelayRuntimeConfigResponse {
-    #[serde(default)]
-    pub id: u64,
-    #[serde(default)]
-    pub relay_id: String,
-    #[serde(default)]
-    pub pool_id: u64,
-    #[serde(default)]
-    pub name: String,
-    #[serde(default)]
-    pub public_addr: String,
-    #[serde(default)]
-    pub transport_port: u16,
-    #[serde(default)]
-    pub ws_port: u16,
-    #[serde(default)]
-    pub gateway_addr: String,
-    #[serde(default)]
-    pub gateway_port: u16,
-    #[serde(default)]
-    pub gateway_tls: bool,
-    #[serde(default)]
-    pub gateway_secret: String,
-    #[serde(default)]
-    pub supported_transports: Vec<String>,
-    #[serde(default)]
-    pub noise_private_key: String,
-    #[serde(default)]
-    pub noise_public_key: String,
-    #[serde(default)]
-    pub draining: bool,
-    #[serde(default)]
-    pub lease_ttl_seconds: i64,
-    #[serde(default)]
-    pub updated_at_unix: i64,
-    #[serde(default)]
-    pub services: Vec<RelayServiceSpec>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -509,14 +338,18 @@ pub struct HealthCheckResponse {
 }
 
 /// Computes the deterministic Rathole service name for an L4 TCP/UDP rule,
-/// matching `l4ServiceName` in `internal/apps/openflare/tunnel/protocol_relay.go`.
+/// matching `l4ServiceName` in `internal/apps/openflare/tunnel/edge_ingress.go`.
 pub fn derive_l4_service_name(tunnel_id: u64, service_id: u64) -> String {
     format!("l4_t{tunnel_id}_s{service_id}")
 }
 
 /// Computes the deterministic Rathole service token for an L4 TCP/UDP rule,
-/// matching `deriveL4ServiceToken` in `internal/apps/openflare/tunnel/protocol_relay.go`.
-pub fn derive_l4_service_token(tunnel_access_token: &str, tunnel_id: u64, service_id: u64) -> String {
+/// matching `deriveL4ServiceToken` in `internal/apps/openflare/tunnel/edge_ingress.go`.
+pub fn derive_l4_service_token(
+    tunnel_access_token: &str,
+    tunnel_id: u64,
+    service_id: u64,
+) -> String {
     let input = format!("{tunnel_access_token}:{tunnel_id}:{service_id}");
     let digest = Sha256::digest(input.as_bytes());
     let mut out = String::with_capacity(35);

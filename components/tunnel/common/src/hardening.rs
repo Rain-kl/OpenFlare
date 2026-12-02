@@ -3,11 +3,6 @@ use serde::{Deserialize, Serialize};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
-use subtle::ConstantTimeEq;
-
-pub fn constant_time_eq(left: &str, right: &str) -> bool {
-    left.as_bytes().ct_eq(right.as_bytes()).into()
-}
 
 /// Write a TOML/config file modifying the existing inode in place when present.
 /// Upstream rathole's file watcher reacts to `EventKind::Modify(_)`, so in-place
@@ -68,12 +63,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn constant_time_compare_and_ws_url() {
-        assert!(constant_time_eq("abc-123", "abc-123"));
-        assert!(!constant_time_eq("abc-123", "abc-124"));
+    fn converts_http_urls_for_tunnel_websocket() {
         assert_eq!(
-            http_to_ws_url("https://panel.example.com", "/api/v1/relay/ws").unwrap(),
-            "wss://panel.example.com/api/v1/relay/ws"
+            http_to_ws_url("https://panel.example.com", "/api/v1/tunnel/ws").unwrap(),
+            "wss://panel.example.com/api/v1/tunnel/ws"
         );
         assert_eq!(
             http_to_ws_url("http://127.0.0.1:8080/", "api/v1/tunnel/ws").unwrap(),
