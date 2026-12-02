@@ -11,6 +11,9 @@ import (
 // UploadStatus 上传状态
 type UploadStatus string
 
+// ComputeDeploymentUploadType binds an upload to the Compute package lifecycle.
+const ComputeDeploymentUploadType = "openflare_compute_deployment"
+
 // 上传状态
 const (
 	UploadStatusPending UploadStatus = "pending" // 待使用

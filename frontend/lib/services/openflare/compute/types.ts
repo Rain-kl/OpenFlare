@@ -51,6 +51,7 @@ export interface ComputeCapacity {
 
 export interface ComputeDeployment {
   id: number;
+  package_retired?: boolean;
   runtime: string;
   source: 'upload' | 'url' | 'github_release';
   source_ref: string;

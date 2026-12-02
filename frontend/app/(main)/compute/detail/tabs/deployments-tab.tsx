@@ -135,8 +135,9 @@ export function DeploymentsTab({ project }: { project: ComputeProject }) {
                 const deployed = project.targets?.some(
                   (target) => target.deployment_id === version.id,
                 );
-                const state =
-                  serving > 0
+                const state = version.package_retired
+                  ? 'packageRetired'
+                  : serving > 0
                     ? 'active'
                     : deployed
                       ? 'rollingDeployment'
@@ -182,7 +183,7 @@ export function DeploymentsTab({ project }: { project: ComputeProject }) {
                         <ListActionButton
                           icon={Play}
                           label={t('deployPackage')}
-                          disabled={deploy.isPending}
+                          disabled={deploy.isPending || version.package_retired}
                           loading={
                             deploy.isPending && deploy.variables === version.id
                           }

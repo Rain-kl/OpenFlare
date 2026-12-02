@@ -130,6 +130,7 @@
     "executionRegion": "Регион исполнения",
     "mainRegion": "Основной регион",
     "rollingDeployment": "Развёртывается",
+    "packageRetired": "Пакет удалён",
     "servingInstances": "Работающие экземпляры"
   }
 }

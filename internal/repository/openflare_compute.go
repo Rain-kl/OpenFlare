@@ -95,6 +95,7 @@ func describeComputeDeployments(conn *gorm.DB, deployments []model.ComputeDeploy
 	ids := make([]uint, 0, len(deployments))
 	for i, deployment := range deployments {
 		items[i].ComputeDeployment = deployment
+		items[i].PackageRetired = deployment.UploadID == 0
 		indices[deployment.ID] = i
 		ids = append(ids, deployment.ID)
 	}
@@ -155,7 +156,7 @@ func PrepareComputeDeployment(ctx context.Context, projectID, deploymentID uint,
 			}
 		}
 		var deployment model.ComputeDeployment
-		if err := tx.Where("id = ? AND project_id = ?", deploymentID, project.ID).Take(&deployment).Error; err != nil {
+		if err := tx.Where("id = ? AND project_id = ? AND upload_id > 0", deploymentID, project.ID).Take(&deployment).Error; err != nil {
 			return err
 		}
 		if pointsToDeployment(project.ActiveDeploymentID, deploymentID) {
@@ -254,6 +255,11 @@ func ActivateComputeDeployment(ctx context.Context, projectID, deploymentID uint
 // RevokeComputeProject clears both assignments and fences previous intent revisions.
 func RevokeComputeProject(ctx context.Context, projectID uint, revision uint64) (model.ComputeProject, error) {
 	return updateComputeIntent(ctx, projectID, revision, func(tx *gorm.DB, project *model.ComputeProject) error {
+		now := time.Now().UTC()
+		if err := tx.Model(&model.ComputeDeployment{}).Where("project_id = ? AND last_targeted_at IS NOT NULL", projectID).
+			UpdateColumn(computeTargetedAtColumn, now).Error; err != nil {
+			return err
+		}
 		removed := tx.Where("project_id = ?", projectID).Delete(&model.ComputeTarget{})
 		if removed.Error != nil {
 			return removed.Error
@@ -350,7 +356,7 @@ func ListComputeRoutingSnapshot(ctx context.Context, ownerID uint64, now time.Ti
 			n.compute_connection_mode AS connection_mode, n.host_fingerprint AS host_fingerprint, n.compute_invoke_socket AS invoke_socket,
 			n.compute_direct_url AS direct_url, n.compute_advertised_direct_url AS advertised_direct_url,
 			n.capabilities_json AS capabilities, n.access_token AS node_token, n.compute_capacity_at AS load_sample_at, n.compute_capacity_json AS capacity`).
-		Joins("LEFT JOIN of_compute_deployments AS d ON d.id = p.active_deployment_id AND d.project_id = p.id").
+		Joins("JOIN of_compute_deployments AS d ON d.id = p.active_deployment_id AND d.project_id = p.id AND d.upload_id > 0").
 		Joins(`LEFT JOIN of_compute_replicas AS r ON r.deployment_id = d.id AND r.region_id IS NULL AND r.retire_at IS NULL AND r.ready_until > ?
 			AND EXISTS (SELECT 1 FROM of_proxy_routes AS site WHERE site.compute_project_id = p.id AND site.upstream_type = ? AND site.enabled = ?)`, now, "compute", true).
 		Joins(`LEFT JOIN of_nodes AS n ON n.id = r.executor_node_id AND n.node_type IN ('edge_node', ?)
@@ -411,6 +417,7 @@ func computeAssignments(conn *gorm.DB, node *model.OpenFlareNode) *gorm.DB {
 		Joins("JOIN of_compute_projects AS p ON p.id = d.project_id").
 		Joins("JOIN of_compute_replicas AS r ON r.deployment_id = d.id")).
 		Joins("LEFT JOIN of_compute_targets AS target ON target.project_id = p.id AND target.region_id = r.region_id AND target.deployment_id = d.id AND target.revision = r.revision AND r.retire_at IS NULL").
+		Where("d.upload_id > 0").
 		Where("r.executor_node_id = ? AND n.access_token = ? AND n.owner_user_id = p.owner_user_id", node.ID, node.AccessToken).
 		Where(`(r.retire_at > ? OR (r.retire_at IS NULL AND ((r.region_id IS NULL AND
 			(p.active_deployment_id = d.id OR d.draining_until > ? OR (p.pending_deployment_id = d.id AND `+computeReservationAvailable+`))) OR

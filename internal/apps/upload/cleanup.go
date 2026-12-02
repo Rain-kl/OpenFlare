@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm"
 
 	ofexec "github.com/Rain-kl/OpenFlare/internal/apps/openflare/exec"
+	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -67,7 +68,94 @@ func (h *SystemCleanupHandler) Execute(ctx context.Context, _ []byte) (*task.Tas
 		taskLogStats.HighFrequencyDeleted+taskLogStats.LowFrequencyDeleted,
 	)
 	task.AppendLog(ctx, "%s", msg)
+	if err := cleanupComputePackages(ctx, time.Now().UTC()); err != nil {
+		return nil, err
+	}
 	return &task.TaskResult{Message: msg}, nil
+}
+
+// Leave time for downloads already started by an executor before replacing a target.
+const computePackageCleanupGrace = time.Minute
+
+func cleanupComputePackages(ctx context.Context, now time.Time) error {
+	cutoff := now.Add(-computePackageCleanupGrace)
+	var after uint
+	retired := 0
+	for {
+		items, err := repository.ListObsoleteComputePackages(ctx, now, cutoff, after, pendingUploadCleanupBatchLimit)
+		if err != nil {
+			return err
+		}
+		if len(items) == 0 {
+			if retired > 0 {
+				task.AppendLog(ctx, "Retired %d Compute package references", retired)
+			}
+			return cleanupRetiredComputeObjects(ctx)
+		}
+		count, err := retireComputePackageBatch(ctx, items, now, cutoff)
+		if err != nil {
+			return err
+		}
+		retired += count
+		after = items[len(items)-1].ID
+	}
+}
+
+func retireComputePackageBatch(ctx context.Context, items []model.ComputeDeployment, now, cutoff time.Time) (int, error) {
+	retired := 0
+	for _, item := range items {
+		var uploadID uint64
+		err := repository.RunInTransaction(ctx, func(tx *gorm.DB) error {
+			var err error
+			uploadID, err = repository.DetachObsoleteComputePackageTx(tx, item.ProjectID, item.ID, now, cutoff)
+			if err != nil || uploadID == 0 {
+				return err
+			}
+			stored, err := repository.GetUploadByIDForUpdateTx(tx, uploadID)
+			if err != nil {
+				return err
+			}
+			if stored.Type != ReservedComputeDeploymentType {
+				return errors.New("compute package references an unexpected upload type")
+			}
+			used, err := repository.HasComputeDeploymentUploadTx(tx, uploadID)
+			if err != nil || used {
+				return err
+			}
+			_, err = RemoveLockedTx(tx, &stored)
+			return err
+		})
+		if err != nil {
+			return retired, fmt.Errorf("retire Compute package %d: %w", item.ID, err)
+		}
+		if uploadID != 0 {
+			retired++
+			InvalidateUploadMetaCache(ctx, uploadID)
+		}
+	}
+	return retired, nil
+}
+
+func cleanupRetiredComputeObjects(ctx context.Context) error {
+	for {
+		items, err := repository.ListRetiredComputeUploads(ctx, pendingUploadCleanupBatchLimit)
+		if err != nil || len(items) == 0 {
+			return err
+		}
+		_, backend, err := objectstore.Active(ctx)
+		if err != nil {
+			return err
+		}
+		for i := range items {
+			item := &items[i]
+			if err := backend.Delete(ctx, item.FilePath); err != nil {
+				return fmt.Errorf("remove Compute package object %d: %w", item.ID, err)
+			}
+			if err := repository.UpdateUpload(ctx, item, map[string]any{"file_path": ""}); err != nil {
+				return err
+			}
+		}
+	}
 }
 
 func cleanupPendingUploads(ctx context.Context) (totalProcessed, totalDeleted int, err error) {

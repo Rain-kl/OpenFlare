@@ -141,6 +141,7 @@ func FindReusableUploadByHash(ctx context.Context, hash string, size int64) (mod
 	var existing model.Upload
 	err := db.DB(ctx).
 		Where("hash = ? AND file_size = ? AND status IN (?, ?)", hash, size, model.UploadStatusPending, model.UploadStatusUsed).
+		Where("type <> ?", model.ComputeDeploymentUploadType).
 		First(&existing).Error
 	return existing, err
 }
@@ -266,4 +267,14 @@ func ListActiveUploadsTx(tx *gorm.DB) ([]model.Upload, error) {
 		return nil, err
 	}
 	return uploads, nil
+}
+
+// ListRetiredComputeUploads returns deleted Compute uploads with unreferenced objects awaiting collection.
+func ListRetiredComputeUploads(ctx context.Context, limit int) ([]model.Upload, error) {
+	var items []model.Upload
+	err := db.DB(db.WithPrimaryReads(ctx)).Table("w_uploads AS u").Select("u.*").
+		Where("u.type = ? AND u.status = ? AND u.file_path <> ''", model.ComputeDeploymentUploadType, model.UploadStatusDeleted).
+		Where(`NOT EXISTS (SELECT 1 FROM w_uploads AS other WHERE other.file_path = u.file_path AND other.status <> ?)`, model.UploadStatusDeleted).
+		Order("u.id").Limit(limit).Find(&items).Error
+	return items, err
 }

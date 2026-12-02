@@ -130,6 +130,7 @@
     "executionRegion": "Execution region",
     "mainRegion": "Primary region",
     "rollingDeployment": "Deploying",
+    "packageRetired": "Package removed",
     "servingInstances": "Serving instances"
   }
 }

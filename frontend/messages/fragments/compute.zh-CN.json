@@ -130,6 +130,7 @@
     "executionRegion": "执行区域",
     "mainRegion": "主区域",
     "rollingDeployment": "部署中",
+    "packageRetired": "运行包已清理",
     "servingInstances": "服务中实例"
   }
 }

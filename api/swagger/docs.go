@@ -44264,6 +44264,9 @@ const docTemplate = `{
                 "id": {
                     "type": "integer"
                 },
+                "package_retired": {
+                    "type": "boolean"
+                },
                 "package_sha256": {
                     "type": "string"
                 },
