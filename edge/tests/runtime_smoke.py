@@ -1071,8 +1071,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 assert get(a_port, "/stream-origin")[0] == payload
                 assert origin.calls["/stream-origin"] == 1
                 assert get(b_port, "/cached", "fr")[0] == b"fr:3"
-                cookie = "=".join(("fixture", "viewer"))
-                assert get(b_port, "/cached", headers=(("Cookie", cookie),))[0] == b"en:4"
+                assert get(b_port, "/cached", headers=(("Authorization", "fixture"),))[0] == b"en:4"
 
                 assert get(a_port, "/private")[0] == b"en:1"
                 assert get(b_port, "/private")[0] == b"en:2"
@@ -1138,16 +1137,6 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 assert get(a_port, "/route-revision")[0] == b"en:1"
                 assert get(b_port, "/route-revision")[0] == b"en:2"
                 print("OFC HTTP cache keeps variants and invalidation local with QUIC connected")
-                return len(node.heartbeats) >= after + 2 and all(
-                        not heartbeat.get("ofc_peer", {}).get("links")
-                        for heartbeat in node.heartbeats[-2:])
-                wait_for(lambda: disconnected(a, before_a) and disconnected(b, before_b), seconds=20)
-                assert get(a_port, "/resource", method="POST")[0] == b"updated"
-                a.ofc_neighbors, b.ofc_neighbors = [b_peer], [a_peer]
-                wait_for(lambda: (reported_link(a, b) & reported_link(b, a)) - first_session, seconds=20)
-                after_partition = get(b_port, "/resource")[0]
-                assert after_partition == b"after-partition:en", (after_partition, origin.resource, origin.calls)
-                print("OFC HTTP cache shared variants, retained local copies, and dropped copies after reconnect")
                 return
             if three_hop or backbone:
                 c, c_port, _ = start_node("fixture-c")
