@@ -6,6 +6,7 @@ package repository
 import (
 	"cmp"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -58,6 +59,86 @@ func reserveComputeExecutors(tx *gorm.DB, deployment *model.ComputeDeployment, n
 		}
 	}
 	return nil, ErrComputeCapacityUnavailable
+}
+
+// Reconcile a conditional placement without resetting healthy assignments or the release pointer.
+func restoreComputeReplicas(tx *gorm.DB, project *model.ComputeProject, deployment *model.ComputeDeployment, now time.Time) error {
+	policy := deployment.Placement
+	if policy == nil || len(policy.ExecutorNodeIDs) > 0 {
+		// Fixed assignments already retry on the same executor.
+		return ErrComputeCapacityUnavailable
+	}
+	var existing []struct {
+		model.ComputePreparation
+		CapabilitiesJSON string
+		NodeType         string
+	}
+	if err := tx.Table("of_compute_replicas AS r").Select("r.*, n.capabilities_json, n.node_type").
+		Joins("LEFT JOIN of_nodes AS n ON n.id = r.executor_node_id AND n.engine = 'pingora' AND n.quarantined_at IS NULL").
+		Where("r.deployment_id = ?", deployment.ID).Order("r.executor_node_id").Scan(&existing).Error; err != nil {
+		return err
+	}
+	existingNodes := make(map[uint]bool, len(existing))
+	var unavailable []uint
+	healthy := 0
+	for _, replica := range existing {
+		existingNodes[replica.ExecutorNodeID] = true
+		node := model.OpenFlareNode{CapabilitiesJSON: replica.CapabilitiesJSON}
+		if replica.NodeType == policy.NodeType && node.HasCapability(protocol.ComputeExecutorCapability) &&
+			((replica.ReadyUntil != nil && replica.ReadyUntil.After(now)) ||
+				(replica.ReservedUntil != nil && replica.ReservedUntil.After(now))) {
+			healthy++
+		} else {
+			unavailable = append(unavailable, replica.ExecutorNodeID)
+		}
+	}
+	needed := policy.ReplicaCount() - healthy
+	if needed <= 0 {
+		return nil
+	}
+	candidates, err := matchingComputeExecutors(tx, deployment, now)
+	if err != nil {
+		return err
+	}
+	expires := now.Add(computePreparationTTL)
+	var replacements []model.ComputePreparation
+	for _, candidate := range candidates {
+		if existingNodes[candidate.nodeID] {
+			continue
+		}
+		ok, err := reserveComputeCandidate(tx, deployment, candidate.nodeID)
+		if err != nil {
+			return err
+		}
+		if ok {
+			replacements = append(replacements, model.ComputePreparation{DeploymentID: deployment.ID,
+				ExecutorNodeID: candidate.nodeID, Revision: project.IntentRevision + 1, ReservedUntil: &expires})
+			if len(replacements) == needed {
+				break
+			}
+		}
+	}
+	if len(replacements) == 0 {
+		return ErrComputeCapacityUnavailable
+	}
+	// Remove at most as many stale assignments as can be replaced.
+	removed := unavailable[:min(len(unavailable), len(replacements))]
+	if len(removed) > 0 {
+		if err := tx.Where("deployment_id = ? AND executor_node_id IN ?", deployment.ID, removed).
+			Delete(&model.ComputePreparation{}).Error; err != nil {
+			return err
+		}
+	}
+	if err := tx.Create(&replacements).Error; err != nil {
+		return err
+	}
+	if slices.Contains(removed, deployment.ExecutorNodeID) {
+		if err := tx.Model(deployment).UpdateColumn("executor_node_id", replacements[0].ExecutorNodeID).Error; err != nil {
+			return err
+		}
+	}
+	project.IntentRevision++
+	return tx.Select("intent_revision", "updated_at").Updates(project).Error
 }
 
 func matchingComputeExecutors(tx *gorm.DB, deployment *model.ComputeDeployment, now time.Time) ([]computePlacementCandidate, error) {
@@ -168,7 +249,8 @@ func computeNodeHasReachablePath(tx *gorm.DB, node *model.OpenFlareNode, now tim
 	return colocatedCount > 0, err
 }
 
-// A bound site needs at least one ready replica with a live ingress path.
+// Bound Compute sites are distributed to every Pingora Edge. Each live
+// ingress must have a path to a ready replica before the pointer moves.
 func ensureComputeIngress(tx *gorm.DB, projectID uint, ready []uint, now time.Time) error {
 	var bindings int64
 	if err := tx.Model(&model.ProxyRoute{}).
@@ -176,75 +258,69 @@ func ensureComputeIngress(tx *gorm.DB, projectID uint, ready []uint, now time.Ti
 		Count(&bindings).Error; err != nil || bindings == 0 {
 		return err
 	}
-
-	var edges []model.OpenFlareNode
-	if err := tx.Select("id", "host_fingerprint", "capabilities_json").
+	var edgeIDs []uint
+	if err := tx.Model(&model.OpenFlareNode{}).
 		Where("node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL AND last_seen_at >= ?", now.Add(-time.Minute)).
-		Find(&edges).Error; err != nil {
+		Pluck("id", &edgeIDs).Error; err != nil {
 		return err
 	}
-	if len(edges) == 0 {
+	if len(edgeIDs) == 0 {
 		return ErrComputeNotReady
 	}
-
 	var nodes []model.OpenFlareNode
 	if err := tx.Where("id IN ?", ready).Find(&nodes).Error; err != nil {
 		return err
 	}
-	edgeIDs := make([]uint, 0, len(edges))
-	edgeHosts := make(map[string]bool, len(edges))
-	for _, edge := range edges {
-		edgeIDs = append(edgeIDs, edge.ID)
-		edgeHosts[strings.TrimSpace(edge.HostFingerprint)] = true
-		if slices.Contains(ready, edge.ID) && edge.HasCapability(protocol.ComputeExecutorCapability) {
-			return nil
-		}
+	missing := make(map[uint]bool, len(edgeIDs))
+	for _, edgeID := range edgeIDs {
+		missing[edgeID] = true
 	}
-	delete(edgeHosts, "")
 	for _, node := range nodes {
 		if !node.HasCapability(protocol.ComputeExecutorCapability) {
 			continue
 		}
-		if node.ComputeConnectionMode.AllowsPath(model.ComputePathKindLocalUnix) &&
-			edgeHosts[strings.TrimSpace(node.HostFingerprint)] && strings.TrimSpace(node.ComputeInvokeSocket) != "" {
-			return nil
-		}
-		direct := node.ComputeConnectionMode.AllowsPath(model.ComputePathKindDirect) && node.HasCapability(protocol.ComputeDirectCapability)
-		if direct {
-			_, err := protocol.ParseComputeEndpoint(node.EffectiveComputeDirectURL())
-			direct = err == nil
-		}
-		relay := node.ComputeConnectionMode.AllowsPath(model.ComputePathKindRelay)
-		if !direct && !relay {
-			continue
-		}
-		reachable, err := observedComputeIngress(tx, node.ID, edgeIDs, now, direct, relay)
-		if err != nil || reachable {
+		// For an embedded executor the readiness lease already proves local residency.
+		delete(missing, node.ID)
+		observed, err := observedComputeIngress(tx, &node, edgeIDs, now)
+		if err != nil {
 			return err
+		}
+		for _, id := range observed {
+			delete(missing, id)
+		}
+		if len(missing) == 0 {
+			return nil
 		}
 	}
 	return ErrComputeNotReady
 }
 
-func observedComputeIngress(tx *gorm.DB, nodeID uint, edges []uint, now time.Time, direct, relay bool) (bool, error) {
+func observedComputeIngress(tx *gorm.DB, node *model.OpenFlareNode, edges []uint, now time.Time) ([]uint, error) {
 	paths := tx.Where("1 = 0")
-	if direct {
-		paths = paths.Or("o.path_kind = ?", model.ComputePathKindDirect)
+	if node.ComputeConnectionMode.AllowsPath(model.ComputePathKindLocalUnix) &&
+		filepath.IsAbs(strings.TrimSpace(node.ComputeInvokeSocket)) && strings.TrimSpace(node.HostFingerprint) != "" {
+		hostEdges := tx.Model(&model.OpenFlareNode{}).Select("id").Where("host_fingerprint = ?", node.HostFingerprint)
+		paths = paths.Or("o.path_kind = ? AND o.edge_node_id IN (?)", model.ComputePathKindLocalUnix, hostEdges)
 	}
-	if relay {
+	if node.ComputeConnectionMode.AllowsPath(model.ComputePathKindDirect) && node.HasCapability(protocol.ComputeDirectCapability) {
+		if _, err := protocol.ParseComputeEndpoint(node.EffectiveComputeDirectURL()); err == nil {
+			paths = paths.Or("o.path_kind = ?", model.ComputePathKindDirect)
+		}
+	}
+	if node.ComputeConnectionMode.AllowsPath(model.ComputePathKindRelay) {
 		attachments := tx.Table("of_compute_relay_attachments AS a").Select("a.relay_id").
 			Joins(computeRelayGatewayJoin).
-			Joins("JOIN of_nodes AS n ON n.id = a.compute_node_id").
-			Where("a.compute_node_id = ? AND a.relay_verified = ? AND n.compute_relay_pool_id = r.pool_id", nodeID, true).
-			Where(availableComputeGateway, now)
+			Where("a.compute_node_id = ? AND a.relay_verified = ? AND r.pool_id = ?", node.ID, true, node.ComputeRelayPoolID).
+			Where(availableComputeGateway, now).
+			Where("a.observed_at IS NULL OR a.observed_at >= ?", now.Add(-time.Minute))
 		paths = paths.Or("o.path_kind = ? AND o.relay_id IN (?)", model.ComputePathKindRelay, attachments)
 	}
-	var count int64
+	var observed []uint
 	err := tx.Table("of_compute_path_observations AS o").
 		Where("o.compute_node_id = ? AND o.edge_node_id IN ? AND o.diagnostic_code = ? AND o.observed_at >= ?",
-			nodeID, edges, model.ComputeDiagnosticOK, now.Add(-model.ComputeObservationFreshWindow)).
-		Where(paths).Count(&count).Error
-	return count != 0, err
+			node.ID, edges, model.ComputeDiagnosticOK, now.Add(-model.ComputeObservationFreshWindow)).
+		Where(paths).Distinct().Pluck("o.edge_node_id", &observed).Error
+	return observed, err
 }
 
 func reserveFixedComputeExecutor(tx *gorm.DB, deployment *model.ComputeDeployment) error {
@@ -253,6 +329,9 @@ func reserveFixedComputeExecutor(tx *gorm.DB, deployment *model.ComputeDeploymen
 		Where("node_type IN ('edge_node', ?) AND engine = 'pingora' AND quarantined_at IS NULL", model.OpenFlareComputeNodeType).
 		First(&node, deployment.ExecutorNodeID).Error; err != nil {
 		return err
+	}
+	if !node.HasCapability(protocol.ComputeExecutorCapability) {
+		return ErrComputeCapacityUnavailable
 	}
 	now := time.Now().UTC()
 	if capacity := node.CurrentComputeCapacity(now); capacity != nil {
@@ -273,7 +352,7 @@ func computeSlotAvailable(tx *gorm.DB, deploymentID, nodeID uint, capacity *mode
 		Joins("JOIN of_compute_deployments AS d ON d.id = r.deployment_id").
 		Joins("JOIN of_compute_projects AS p ON p.id = d.project_id").
 		Where("r.executor_node_id = ? AND r.deployment_id <> ?", nodeID, deploymentID).
-		Where("(p.active_deployment_id = r.deployment_id OR (p.pending_deployment_id = r.deployment_id AND "+computeReservationAvailable+"))", now).
+		Where("(p.active_deployment_id = r.deployment_id OR d.draining_until > ? OR (p.pending_deployment_id = r.deployment_id AND "+computeReservationAvailable+"))", now, now).
 		Count(&assigned).Error
 	return assigned < int64(capacity.DeploymentSlots), err
 }

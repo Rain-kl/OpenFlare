@@ -132,6 +132,20 @@ export function DeploymentsTab({ project }: { project: ComputeProject }) {
               {deployments.map((version) => {
                 const status = deploymentStatus(project, version, now);
                 const ready = status.state === 'ready';
+                const active = status.state === 'active';
+                const placement = version.placement;
+                const canRestore =
+                  active &&
+                  placement &&
+                  !placement.executor_node_ids?.length &&
+                  !project.pending_deployment_id &&
+                  (version.replicas?.filter(
+                    (replica) =>
+                      (replica.ready_until &&
+                        Date.parse(replica.ready_until) > now) ||
+                      (replica.reserved_until &&
+                        Date.parse(replica.reserved_until) > now),
+                  ).length ?? 0) < (placement.replicas || 1);
                 const disabled =
                   status.state === 'preparing' || deploy.isPending;
                 return (
@@ -173,23 +187,25 @@ export function DeploymentsTab({ project }: { project: ComputeProject }) {
                     </TableCell>
                     <TableCell>{formatDateTime(version.created_at)}</TableCell>
                     <TableCell>
-                      {status.state !== 'active' && (
+                      {(!active || canRestore) && (
                         <ListActions>
                           <ListActionButton
                             icon={
                               ready
                                 ? Play
-                                : status.state === 'expired'
+                                : active || status.state === 'expired'
                                   ? RotateCcw
                                   : ServerCog
                             }
                             tone={ready ? 'primary' : 'default'}
                             label={t(
-                              ready
-                                ? 'publish'
-                                : status.state === 'expired'
-                                  ? 'prepareAgain'
-                                  : 'prepare',
+                              active
+                                ? 'restoreReplicas'
+                                : ready
+                                  ? 'publish'
+                                  : status.state === 'expired'
+                                    ? 'prepareAgain'
+                                    : 'prepare',
                             )}
                             disabled={disabled}
                             loading={

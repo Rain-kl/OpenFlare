@@ -77,7 +77,7 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	projectCompute := model.ComputeProject{Name: "fixture"}
 	require.NoError(t, db.Create(&projectCompute).Error)
 	deployment := model.ComputeDeployment{ProjectID: projectCompute.ID, ExecutorNodeID: 1, UploadID: 10, Runtime: "fixture", PackageSHA256: strings.Repeat("a", 64), PackageSize: 123}
-	require.NoError(t, db.Omit("Placement").Create(&deployment).Error)
+	require.NoError(t, db.Omit("Placement", "DrainingUntil").Create(&deployment).Error)
 	require.NoError(t, db.Create(&model.ComputePreparation{
 		DeploymentID: deployment.ID, ExecutorNodeID: deployment.ExecutorNodeID, Revision: 1, Attempt: 2,
 	}).Error)
@@ -140,6 +140,14 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.Zero(t, legacyConnection.ComputeRelayPoolID)
 	require.Error(t, db.Exec(`UPDATE of_nodes SET compute_connection_mode = 'relay' WHERE node_id = 'ofc-legacy'`).Error)
 	require.NoError(t, db.Exec(`UPDATE of_nodes SET compute_connection_mode = 'relay', compute_relay_pool_id = 1 WHERE node_id = 'ofc-legacy'`).Error)
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202612020001))
+	require.NoError(t, db.Select("id", "draining_until").First(&upgraded, deployment.ID).Error)
+	require.Nil(t, upgraded.DrainingUntil)
+	require.NoError(t, db.Model(&upgraded).Update("draining_until", time.Now().UTC()).Error)
+	require.NoError(t, db.Select("id", "draining_until").First(&upgraded, deployment.ID).Error)
+	require.NotNil(t, upgraded.DrainingUntil)
+	require.NoError(t, goose.DownTo(sqlDB, directory, 202612010006))
+	require.False(t, db.Migrator().HasColumn(&model.ComputeDeployment{}, "draining_until"))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202612010005))
 	require.True(t, db.Migrator().HasColumn(&model.TunnelRelay{}, "compute_gateway_url"))
 	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "compute_relay_pool_id"))

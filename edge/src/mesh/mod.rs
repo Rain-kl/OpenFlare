@@ -115,7 +115,6 @@ pub(crate) struct Mesh {
     identity: Identity,
     endpoint: Endpoint,
     state: Mutex<Topology>,
-    requests: Arc<Semaphore>,
 }
 
 #[derive(Default)]
@@ -186,7 +185,6 @@ impl Mesh {
             identity,
             endpoint,
             state: Mutex::default(),
-            requests: Arc::new(Semaphore::new(16)),
         }))
     }
 
@@ -622,16 +620,13 @@ impl Mesh {
                 drop((send, receive));
                 continue;
             }
-            let Ok(permit) = self.requests.clone().try_acquire_owned() else {
-                drop((send, receive));
-                continue;
-            };
+            // Quinn bounds open streams per authenticated connection. Service
+            // budgets apply after demultiplexing, independently of this prefix read.
             let handler = handler.clone();
             let connection = connection.clone();
             let mesh = self.clone();
             let peer = peer.clone();
             tokio::spawn(async move {
-                let _permit = permit;
                 let deadline = tokio::time::Instant::now() + HEADER_TIMEOUT;
                 let result = async {
                     let prefix = timeout_at(deadline, receive.read_u8()).await??;

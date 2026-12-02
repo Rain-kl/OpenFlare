@@ -75,6 +75,7 @@
     "stored": "Imported",
     "expired": "Preparation expired",
     "prepare": "Prepare version",
+    "restoreReplicas": "Restore replicas",
     "prepareAgain": "Prepare version again",
     "publish": "Publish version",
     "publishDescription": "Version #{version} will serve new requests to the application domains. You can roll back by publishing an earlier version.",

@@ -40,6 +40,7 @@ type ComputeDeployment struct {
 	Source         string            `json:"source"`
 	SourceRef      string            `json:"source_ref"`
 	CreatedAt      time.Time         `json:"created_at"`
+	DrainingUntil  *time.Time        `json:"-"`
 }
 
 // TableName returns the database table.

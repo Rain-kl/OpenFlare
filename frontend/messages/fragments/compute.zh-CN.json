@@ -75,6 +75,7 @@
     "stored": "已导入",
     "expired": "准备已过期",
     "prepare": "准备版本",
+    "restoreReplicas": "补齐副本",
     "prepareAgain": "重新准备版本",
     "publish": "发布版本",
     "publishDescription": "版本 #{version} 将接收应用域名的新请求。选择历史版本也可回滚。",
