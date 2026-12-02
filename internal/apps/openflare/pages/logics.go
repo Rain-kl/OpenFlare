@@ -20,6 +20,7 @@ type DeploymentPackage struct {
 
 // Input Pages 项目创建/更新请求。
 type Input struct {
+	OwnerUserID        uint64 `json:"-"`
 	Name               string `json:"name"`
 	Slug               string `json:"slug"`
 	Description        string `json:"description"`

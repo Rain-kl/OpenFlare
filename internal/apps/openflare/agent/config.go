@@ -94,7 +94,7 @@ func activePagesScope(ctx context.Context, meta *protocol.ActiveConfigMeta) (map
 	return projects, nil
 }
 
-func pingoraPagesProjectAllowed(ctx context.Context, projectID uint) (bool, error) {
+func pingoraPagesProjectAllowed(ctx context.Context, ownerID uint64, projectID uint) (bool, error) {
 	meta, err := getActiveConfigMeta(ctx)
 	if isActiveConfigNotFound(err) {
 		return false, nil
@@ -104,7 +104,10 @@ func pingoraPagesProjectAllowed(ctx context.Context, projectID uint) (bool, erro
 	}
 	projects, err := activePagesScope(ctx, meta)
 	_, allowed := projects[projectID]
-	return allowed, err
+	if err != nil || !allowed {
+		return false, err
+	}
+	return repository.PagesProjectOwnedBy(ctx, ownerID, projectID)
 }
 
 func isActiveConfigNotFound(err error) bool {

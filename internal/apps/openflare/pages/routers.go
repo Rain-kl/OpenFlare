@@ -149,6 +149,9 @@ func CreateProjectHandler(c *gin.Context) {
 	if !httpx.BindJSON(c, &input) {
 		return
 	}
+	if user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey); ok {
+		input.OwnerUserID = user.ID
+	}
 	project, err := CreateProject(c.Request.Context(), input)
 	if handleLogicError(c, err) {
 		return

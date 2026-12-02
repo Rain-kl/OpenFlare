@@ -84,13 +84,13 @@ func GetProjectLatestPackageMetadata(ctx context.Context, projectID uint) (*Proj
 }
 
 // DescribePagesDelivery projects all modern packages for the published sites in one read.
-func DescribePagesDelivery(ctx context.Context, revision string, projects []uint) (protocol.PagesDelivery, error) {
+func DescribePagesDelivery(ctx context.Context, ownerID uint64, revision string, projects []uint) (protocol.PagesDelivery, error) {
 	result := protocol.PagesDelivery{SiteRevision: revision, Projects: []protocol.PagesProjectLatestHashResponse{}, Retiring: []protocol.PagesRetiringRelease{}}
-	rows, err := repository.ListPagesDelivery(ctx, projects)
+	rows, err := repository.ListPagesDelivery(ctx, ownerID, projects)
 	if err != nil {
 		return result, err
 	}
-	retiring, err := repository.ListPagesReadWindows(ctx, projects, time.Now().UTC())
+	retiring, err := repository.ListPagesReadWindows(ctx, ownerID, projects, time.Now().UTC())
 	if err != nil {
 		return result, err
 	}

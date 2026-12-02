@@ -334,7 +334,7 @@ func allowPagesProject(ctx context.Context, c *gin.Context, projectID uint) bool
 	if !ok || node.Engine != enginePingora {
 		return true
 	}
-	allowed, err := pingoraPagesProjectAllowed(ctx, projectID)
+	allowed, err := pingoraPagesProjectAllowed(ctx, node.OwnerUserID, projectID)
 	if abortAgentErrorWithContext(ctx, c, err) {
 		return false
 	}

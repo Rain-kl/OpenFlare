@@ -192,7 +192,7 @@ func buildProject(existing *model.PagesProject, input Input) (*model.PagesProjec
 		return nil, newValidationError(errPagesSlugInvalid)
 	}
 	if existing == nil {
-		existing = &model.PagesProject{}
+		existing = &model.PagesProject{OwnerUserID: input.OwnerUserID}
 	}
 	existing.Name = name
 	existing.Slug = slug

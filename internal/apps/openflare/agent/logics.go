@@ -99,6 +99,10 @@ func RegisterWithDiscovery(ctx context.Context, payload protocol.NodePayload, re
 	if err != nil {
 		return nil, err
 	}
+	ownerID, err := repository.SingleOpenFlareOwner(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	nodeName := payload.Name
 	if nodeName == "" {
@@ -106,6 +110,7 @@ func RegisterWithDiscovery(ctx context.Context, payload protocol.NodePayload, re
 	}
 
 	record := &model.OpenFlareNode{
+		OwnerUserID:      ownerID,
 		NodeID:           nodeID,
 		Name:             nodeName,
 		AccessToken:      accessToken,
