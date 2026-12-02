@@ -185,7 +185,15 @@ async fn pick_reachable_transport(
 /// Ranks healthy, non-draining probed relays by RTT -> weight -> id, selecting up to `k`
 /// relays while maximizing failure-domain (`zone_tag`) diversity first.
 pub fn select_closest_k(probed: &[ProbedRelay], k: usize) -> Vec<TunnelDesiredAttachment> {
-    if k == 0 {
+    select_closest_k_with_required(probed, k, &HashSet::new())
+}
+
+pub fn select_closest_k_with_required(
+    probed: &[ProbedRelay],
+    k: usize,
+    required_ids: &HashSet<u64>,
+) -> Vec<TunnelDesiredAttachment> {
+    if k == 0 && required_ids.is_empty() {
         return Vec::new();
     }
     let mut eligible: Vec<&ProbedRelay> = probed
@@ -205,17 +213,28 @@ pub fn select_closest_k(probed: &[ProbedRelay], k: usize) -> Vec<TunnelDesiredAt
     let mut used_zones = HashSet::new();
 
     for item in &eligible {
-        if chosen.len() >= k {
+        if required_ids.contains(&item.relay.id) && used_ids.insert(item.relay.id) {
+            let zone = item.relay.zone_tag.trim();
+            if !zone.is_empty() {
+                used_zones.insert(zone.to_owned());
+            }
+            chosen.push(*item);
+        }
+    }
+    let limit = k.max(chosen.len());
+
+    for item in &eligible {
+        if chosen.len() >= limit {
             break;
         }
         let zone = item.relay.zone_tag.trim();
-        if !zone.is_empty() && used_zones.insert(zone.to_owned()) {
+        if !zone.is_empty() && !used_ids.contains(&item.relay.id) && used_zones.insert(zone.to_owned()) {
             used_ids.insert(item.relay.id);
             chosen.push(*item);
         }
     }
     for item in &eligible {
-        if chosen.len() >= k {
+        if chosen.len() >= limit {
             break;
         }
         if used_ids.insert(item.relay.id) {
@@ -249,11 +268,14 @@ impl RebalanceTracker {
         candidates: &[TunnelRelayCandidate],
         attached: &HashMap<u64, String>,
         stable: usize,
+        required_ids: &HashSet<u64>,
     ) -> Vec<TunnelRelayCandidate> {
         let (mut established, other): (Vec<_>, Vec<_>) = candidates.iter()
             .filter(|candidate| candidate.id >= EDGE_TARGET_BASE && !candidate.draining)
             .cloned()
-            .partition(|candidate| attached.contains_key(&candidate.id));
+            .partition(|candidate| {
+                attached.contains_key(&candidate.id) || required_ids.contains(&candidate.id)
+            });
         if other.is_empty() {
             return established;
         }
@@ -272,7 +294,7 @@ impl RebalanceTracker {
         established
     }
 
-    pub(crate) fn order_primary(
+    pub fn order_primary(
         &mut self,
         desired: &mut [TunnelDesiredAttachment],
         is_verified: impl Fn(u64) -> bool,
@@ -293,7 +315,18 @@ impl RebalanceTracker {
         closest_k: &[TunnelDesiredAttachment],
         k: usize,
     ) -> Vec<TunnelDesiredAttachment> {
-        if k == 0 {
+        self.decide_with_required(probed, current_attached, closest_k, k, &HashSet::new())
+    }
+
+    pub fn decide_with_required(
+        &mut self,
+        probed: &[ProbedRelay],
+        current_attached: &HashMap<u64, String>,
+        closest_k: &[TunnelDesiredAttachment],
+        k: usize,
+        required_ids: &HashSet<u64>,
+    ) -> Vec<TunnelDesiredAttachment> {
+        if k == 0 && required_ids.is_empty() {
             return Vec::new();
         }
         if current_attached.is_empty() {
@@ -320,9 +353,23 @@ impl RebalanceTracker {
             })
             .collect();
 
+        // Always admit healthy required (L4-pinned) candidates first.
+        for cand in closest_k {
+            if required_ids.contains(&cand.relay_id)
+                && !retained.iter().any(|r| r.relay_id == cand.relay_id)
+            {
+                retained.push(cand.clone());
+            }
+        }
+        let required_count = retained
+            .iter()
+            .filter(|r| required_ids.contains(&r.relay_id))
+            .count();
+        let effective_k = k.max(required_count);
+
         // Fill vacant slots immediately if capacity grew or an attached relay became unhealthy.
         for cand in closest_k {
-            if retained.len() >= k {
+            if retained.len() >= effective_k {
                 break;
             }
             if !retained.iter().any(|r| r.relay_id == cand.relay_id) {
@@ -330,16 +377,21 @@ impl RebalanceTracker {
             }
         }
 
-        if retained.len() < k {
+        if retained.len() < effective_k {
             return retained;
         }
 
-        // Check hysteresis replacement against the slowest currently retained relay.
-        retained.sort_by_key(|r| (r.rtt_ms, r.relay_id));
-        retained.truncate(k);
-        let Some(worst) = retained.last().cloned() else {
+        // Protect required (L4-pinned) relays from truncation or challenger eviction.
+        retained.sort_by_key(|r| (!required_ids.contains(&r.relay_id), r.rtt_ms, r.relay_id));
+        retained.truncate(effective_k);
+        let Some(worst_idx) = retained
+            .iter()
+            .rposition(|r| !required_ids.contains(&r.relay_id))
+        else {
+            self.consecutive_wins.clear();
             return retained;
         };
+        let worst = retained[worst_idx].clone();
         let challenger = closest_k
             .iter()
             .find(|c| !retained.iter().any(|r| r.relay_id == c.relay_id))
@@ -357,7 +409,7 @@ impl RebalanceTracker {
             self.consecutive_wins.retain(|id, _| *id == best_new.relay_id);
             if current_wins >= 2 {
                 self.consecutive_wins.clear();
-                retained.pop();
+                retained.remove(worst_idx);
                 retained.push(best_new);
                 return retained;
             }
@@ -449,5 +501,87 @@ mod tests {
         let round2 = tracker.decide(&probed, &current, &closest, 2);
         assert!(!round2.iter().any(|r| r.relay_id == 2));
         assert!(round2.iter().any(|r| r.relay_id == 3));
+    }
+
+    #[test]
+    fn required_l4_edge_is_always_probed_selected_and_never_evicted() {
+        let mut tracker = RebalanceTracker::default();
+        let e1 = EDGE_TARGET_BASE + 1;
+        let e2 = EDGE_TARGET_BASE + 2;
+        let e3 = EDGE_TARGET_BASE + 3;
+        let e4 = EDGE_TARGET_BASE + 4;
+        let candidates = vec![
+            mk_probe(e1, "", 10, false).relay,
+            mk_probe(e2, "", 15, false).relay,
+            mk_probe(e3, "", 80, false).relay,
+            mk_probe(e4, "", 20, false).relay,
+        ];
+        let required = HashSet::from([e3]);
+        let attached = HashMap::from([(e1, "noise".to_owned()), (e2, "noise".to_owned())]);
+        let batch = tracker.edge_probe_batch(&candidates, &attached, 2, &required);
+        let batch_ids: Vec<u64> = batch.iter().map(|c| c.id).collect();
+        // Established (e1, e2) + required (e3) + 1 rotating probe slot (e4).
+        assert_eq!(batch_ids, vec![e1, e2, e3, e4]);
+
+        let probed = vec![
+            mk_probe(e1, "", 10, false),
+            mk_probe(e2, "", 15, false),
+            mk_probe(e3, "", 80, false),
+            mk_probe(e4, "", 20, false),
+        ];
+        let closest = select_closest_k_with_required(&probed, 2, &required);
+        assert!(closest.iter().any(|d| d.relay_id == e3));
+        assert_eq!(closest.len(), 2);
+
+        // Even with e2 and e4 much faster than e3, e3 must never be evicted across rounds.
+        let mut decided = tracker.decide_with_required(&probed, &attached, &closest, 2, &required);
+        assert!(decided.iter().any(|d| d.relay_id == e3));
+        decided = tracker.decide_with_required(&probed, &attached, &closest, 2, &required);
+        assert!(decided.iter().any(|d| d.relay_id == e3));
+    }
+
+    #[test]
+    fn three_edge_n2_m1_rotates_probe_stabilizes_primary_60s_and_fails_over_immediately() {
+        let mut tracker = RebalanceTracker::default();
+        let e1 = EDGE_TARGET_BASE + 1;
+        let e2 = EDGE_TARGET_BASE + 2;
+        let e3 = EDGE_TARGET_BASE + 3;
+        let e4 = EDGE_TARGET_BASE + 4;
+        let candidates = vec![
+            mk_probe(e1, "", 25, false).relay,
+            mk_probe(e2, "", 35, false).relay,
+            mk_probe(e3, "", 90, false).relay,
+            mk_probe(e4, "", 95, false).relay,
+        ];
+        let attached = HashMap::from([(e1, "noise".to_owned()), (e2, "noise".to_owned())]);
+        let empty_req = HashSet::new();
+        let b1 = tracker.edge_probe_batch(&candidates, &attached, 2, &empty_req);
+        let b2 = tracker.edge_probe_batch(&candidates, &attached, 2, &empty_req);
+        assert_eq!(b1.iter().map(|c| c.id).collect::<Vec<_>>(), vec![e1, e2, e3]);
+        assert_eq!(b2.iter().map(|c| c.id).collect::<Vec<_>>(), vec![e1, e2, e4]);
+
+        let t0 = Instant::now();
+        let mut desired = vec![
+            TunnelDesiredAttachment { relay_id: e1, transport: "noise".into(), rtt_ms: 40 },
+            TunnelDesiredAttachment { relay_id: e2, transport: "noise".into(), rtt_ms: 45 },
+        ];
+        assert!(tracker.order_primary(&mut desired, |_| true, t0));
+        assert_eq!(desired[0].relay_id, e1);
+
+        // Minor fluctuation (e2=38ms vs e1=40ms) must not change primary even after 60s.
+        desired[1].rtt_ms = 38;
+        assert!(!tracker.order_primary(&mut desired, |_| true, t0 + Duration::from_secs(60)));
+        assert_eq!(desired[0].relay_id, e1);
+
+        // Material improvement (e2=10ms vs e1=40ms) waits for 60s review window.
+        desired[1].rtt_ms = 10;
+        assert!(!tracker.order_primary(&mut desired, |_| true, t0 + Duration::from_secs(119)));
+        assert_eq!(desired[0].relay_id, e1);
+        assert!(tracker.order_primary(&mut desired, |_| true, t0 + Duration::from_secs(120)));
+        assert_eq!(desired[0].relay_id, e2);
+
+        // Primary losing verified active state fails over immediately without waiting 60s.
+        assert!(tracker.order_primary(&mut desired, |id| id == e1, t0 + Duration::from_secs(121)));
+        assert_eq!(desired[0].relay_id, e1);
     }
 }

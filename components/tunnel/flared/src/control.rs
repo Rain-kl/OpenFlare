@@ -12,12 +12,12 @@ use openflare_tunnel_common::protocol::{
 use openflare_tunnel_common::updater::TunnelUpdatePlan;
 use openflare_tunnel_common::ws::{spawn_wake_loop, WakeSignal};
 use openflare_tunnel_common::{CONTRACT_VERSION, TUNNEL_VERSION};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc, watch};
 
-use crate::discovery::{probe_candidates, select_closest_k, RebalanceTracker};
+use crate::discovery::{probe_candidates, select_closest_k_with_required, RebalanceTracker};
 use crate::ingress::IngressState;
 use crate::rathole_pool::RatholeClientPool;
 
@@ -60,6 +60,7 @@ pub async fn run_control_loop(
     let mut lease_ttl_secs = 90i64;
     let mut last_negotiate_at = Instant::now() - PROBE_AND_RENEW_INTERVAL;
     let mut last_probe_rtts: HashMap<u64, i64> = HashMap::new();
+    let mut last_committed_primary: Option<u64> = None;
     let mut last_error = String::new();
 
     if let Err(err) = sync_and_reconcile(
@@ -73,6 +74,7 @@ pub async fn run_control_loop(
         &mut lease_ttl_secs,
         &mut last_probe_rtts,
         &mut last_negotiate_at,
+        &mut last_committed_primary,
     )
     .await
     {
@@ -105,6 +107,7 @@ pub async fn run_control_loop(
                             &mut lease_ttl_secs,
                             &mut last_probe_rtts,
                             &mut last_negotiate_at,
+                            &mut last_committed_primary,
                         ).await {
                             Ok(()) => last_error.clear(),
                             Err(err) => {
@@ -122,6 +125,15 @@ pub async fn run_control_loop(
             _ = tokio::time::sleep(hb_interval) => {
                 let ip = ip_resolver.resolve_now().await;
                 let connected_relays = rathole_pool.connected_reports(&last_probe_rtts).await;
+                let active_edge_lost = last_cfg.as_ref().is_some_and(|cfg| {
+                    cfg.edge_ingress && cfg.attachments.iter().any(|att| {
+                        att.relay_id >= EDGE_TARGET_BASE
+                            && att.state == "active"
+                            && !connected_relays
+                                .iter()
+                                .any(|rep| rep.relay_id == att.relay_id && rep.state == "active")
+                    })
+                });
                 match send_heartbeat(
                     &client,
                     &identity,
@@ -162,6 +174,7 @@ pub async fn run_control_loop(
                         }
                         let lease_renew_due = last_negotiate_at.elapsed().as_secs() >= (lease_ttl_secs.max(20) as u64 / 2);
                         let should_sync = hb.force_sync
+                            || active_edge_lost
                             || applied_revision != hb.config_revision
                             || last_negotiate_at.elapsed() >= PROBE_AND_RENEW_INTERVAL
                             || lease_renew_due;
@@ -177,6 +190,7 @@ pub async fn run_control_loop(
                                 &mut lease_ttl_secs,
                                 &mut last_probe_rtts,
                                 &mut last_negotiate_at,
+                                &mut last_committed_primary,
                             ).await {
                                 Ok(()) => last_error.clear(),
                                 Err(err) => {
@@ -213,6 +227,7 @@ async fn sync_and_reconcile(
     lease_ttl_secs: &mut i64,
     last_probe_rtts: &mut HashMap<u64, i64>,
     last_negotiate_at: &mut Instant,
+    last_committed_primary: &mut Option<u64>,
 ) -> Result<()> {
     let mut cfg = fetch_connector_config(client, identity).await?;
     ingress_state.update_config(&cfg).await?;
@@ -226,7 +241,14 @@ async fn sync_and_reconcile(
 
     if !cfg.candidate_relays.is_empty() {
         let proxy_opt = (!cfg.client_proxy_url.trim().is_empty()).then_some(cfg.client_proxy_url.as_str());
-        let target_k = cfg.ha_relay_count.clamp(1, if cfg.edge_ingress { 10 } else { 5 });
+        let max_k = if cfg.edge_ingress { 10 } else { 5 };
+        let target_k = cfg.ha_relay_count.clamp(1, max_k);
+        let required_ids: HashSet<u64> = cfg
+            .services
+            .iter()
+            .filter(|svc| svc.relay_id != 0 && (!cfg.edge_ingress || svc.relay_id >= EDGE_TARGET_BASE))
+            .map(|svc| svc.relay_id)
+            .collect();
         let current_attached: HashMap<u64, String> = cfg
             .attachments
             .iter()
@@ -235,7 +257,12 @@ async fn sync_and_reconcile(
             .collect();
         let edge_candidates;
         let candidates = if cfg.edge_ingress {
-            edge_candidates = rebalance.edge_probe_batch(&cfg.candidate_relays, &current_attached, target_k);
+            edge_candidates = rebalance.edge_probe_batch(
+                &cfg.candidate_relays,
+                &current_attached,
+                target_k,
+                &required_ids,
+            );
             &edge_candidates
         } else {
             &cfg.candidate_relays
@@ -253,27 +280,58 @@ async fn sync_and_reconcile(
                 last_probe_rtts.insert(sample.relay.id, rtt);
             }
         }
-        let desired_selection = select_closest_k(&probed, target_k);
-        let mut final_desired = rebalance.decide(&probed, &current_attached, &desired_selection, target_k);
+        let desired_selection = select_closest_k_with_required(&probed, target_k, &required_ids);
+        let mut final_desired = rebalance.decide_with_required(
+            &probed,
+            &current_attached,
+            &desired_selection,
+            target_k,
+            &required_ids,
+        );
+        if final_desired.len() > max_k {
+            final_desired.truncate(max_k);
+        }
         let primary_changed = cfg.edge_ingress && rebalance.order_primary(
             &mut final_desired,
             |id| cfg.attachments.iter().any(|grant| grant.relay_id == id && grant.state == "active"),
             Instant::now(),
         );
+        let desired_primary = final_desired.first().map(|item| item.relay_id);
+        let primary_desynced = cfg.edge_ingress && desired_primary.is_some() && desired_primary != *last_committed_primary;
 
         let lease_renew_due = last_negotiate_at.elapsed().as_secs() >= (*lease_ttl_secs as u64 / 2);
         let set_changed = !same_attachment_set(&current_attached, &final_desired);
 
         if !final_desired.is_empty()
-            && (set_changed || primary_changed || lease_renew_due || cfg.attachments.is_empty())
+            && (set_changed || primary_changed || primary_desynced || lease_renew_due || cfg.attachments.is_empty())
         {
             let negotiated = negotiate_attachments(client, identity, final_desired).await?;
             *lease_ttl_secs = negotiated.lease_ttl_seconds.max(20);
-            if cfg.edge_ingress && negotiated.attachments.iter().any(|grant| grant.state == "connecting") {
-                cfg.attachments.retain(|previous| {
-                    !negotiated.attachments.iter().any(|grant| grant.relay_id == previous.relay_id)
-                });
+            *last_committed_primary = desired_primary;
+            if cfg.edge_ingress {
+                let kept_legacy: Vec<_> = cfg
+                    .attachments
+                    .iter()
+                    .filter(|previous| previous.relay_id < EDGE_TARGET_BASE)
+                    .cloned()
+                    .collect();
+                if negotiated.attachments.iter().any(|grant| grant.state == "connecting") {
+                    cfg.attachments.retain(|previous| {
+                        previous.relay_id >= EDGE_TARGET_BASE
+                            && !negotiated
+                                .attachments
+                                .iter()
+                                .any(|grant| grant.relay_id == previous.relay_id)
+                    });
+                } else {
+                    cfg.attachments.clear();
+                }
                 cfg.attachments.extend(negotiated.attachments);
+                for legacy in kept_legacy {
+                    if !cfg.attachments.iter().any(|grant| grant.relay_id == legacy.relay_id) {
+                        cfg.attachments.push(legacy);
+                    }
+                }
             } else {
                 cfg.attachments = negotiated.attachments;
             }
