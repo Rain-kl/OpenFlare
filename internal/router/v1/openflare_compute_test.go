@@ -43,9 +43,11 @@ func TestComputeReleaseAPI(t *testing.T) {
 	t.Cleanup(repository.ResetSystemConfigRAMCacheForTest)
 	registerOpenFlareComputeRoutes(router.Group("/d"))
 	registerOpenFlareAgentRoutes(router.Group(""))
-	token := seedAccessToken(t, conn, seedUser(t, conn, "compute-admin", true), true)
+	owner := seedUser(t, conn, "compute-admin", true)
+	token := seedAccessToken(t, conn, owner, true)
 	executor := computeTestNode(t, "executor")
 	other := computeTestNode(t, "unassigned")
+	executor.OwnerUserID, other.OwnerUserID = owner.ID, owner.ID
 	for _, node := range []model.OpenFlareNode{executor, other} {
 		require.NoError(t, conn.Create(&node).Error)
 		if node.NodeID == executor.NodeID {
@@ -71,6 +73,10 @@ func TestComputeReleaseAPI(t *testing.T) {
 	_, err = computepackage.Build(&archive, bytes.NewBufferString(component))
 	require.NoError(t, err)
 	admin.upload(basePath, executor.ID, []byte("invalid"), http.StatusBadRequest)
+	foreign := computeTestNode(t, "foreign")
+	foreign.OwnerUserID = owner.ID + 1
+	require.NoError(t, conn.Create(&foreign).Error)
+	admin.upload(basePath, foreign.ID, archive.Bytes(), http.StatusBadRequest)
 	var first, second model.ComputeDeployment
 	admin.upload(basePath, executor.ID, []byte(component), http.StatusOK).decode(&first)
 	admin.upload(basePath, executor.ID, archive.Bytes(), http.StatusOK).decode(&second)
@@ -162,11 +168,11 @@ func TestComputeReleaseAPI(t *testing.T) {
 		testComputePlacement(t, conn, admin, node, outsider, executor, other, archive.Bytes())
 	})
 	t.Run("private replicas", func(t *testing.T) {
-		testComputeReplicas(t, conn, admin, archive.Bytes())
+		testComputeReplicas(t, conn, admin, owner.ID, archive.Bytes())
 	})
 }
 
-func testComputeReplicas(t *testing.T, conn *gorm.DB, admin computeTestClient, archive []byte) {
+func testComputeReplicas(t *testing.T, conn *gorm.DB, admin computeTestClient, ownerID uint64, archive []byte) {
 	t.Helper()
 	admin.t = t
 	pool := model.TunnelRelayPool{PoolKey: "private-replicas", Name: "Private replicas"}
@@ -175,6 +181,7 @@ func testComputeReplicas(t *testing.T, conn *gorm.DB, admin computeTestClient, a
 	require.NoError(t, conn.Create(&relay).Error)
 	createExecutor := func(name, group string) (model.OpenFlareNode, computeTestClient) {
 		node := computeTestNode(t, name)
+		node.OwnerUserID = ownerID
 		node.NodeType, node.NetworkGroup = model.OpenFlareComputeNodeType, group
 		node.ComputeConnectionMode, node.ComputeRelayPoolID = model.ComputePathKindRelay, pool.ID
 		node.ComputeInvokeSocket = "/run/openflare-compute/" + name + ".sock"

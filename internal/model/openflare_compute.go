@@ -8,6 +8,7 @@ import "time"
 // ComputeProject holds the release intent and the active deployment pointer.
 type ComputeProject struct {
 	ID                  uint      `json:"id" gorm:"primaryKey"`
+	OwnerUserID         uint64    `json:"-" gorm:"not null;default:0;index:idx_of_compute_projects_owner"`
 	Name                string    `json:"name"`
 	PendingDeploymentID *uint     `json:"pending_deployment_id"`
 	ActiveDeploymentID  *uint     `json:"active_deployment_id"`

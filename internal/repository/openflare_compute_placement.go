@@ -25,11 +25,11 @@ type computePlacementCandidate struct {
 
 const computePreparationTTL = 2 * time.Minute
 
-func reserveComputeExecutors(tx *gorm.DB, deployment *model.ComputeDeployment, now time.Time) ([]uint, error) {
+func reserveComputeExecutors(tx *gorm.DB, ownerID uint64, deployment *model.ComputeDeployment, now time.Time) ([]uint, error) {
 	if deployment.Placement == nil {
-		return []uint{deployment.ExecutorNodeID}, reserveFixedComputeExecutor(tx, deployment)
+		return []uint{deployment.ExecutorNodeID}, reserveFixedComputeExecutor(tx, ownerID, deployment)
 	}
-	candidates, err := matchingComputeExecutors(tx, deployment, now)
+	candidates, err := matchingComputeExecutors(tx, ownerID, deployment, now)
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +46,7 @@ func reserveComputeExecutors(tx *gorm.DB, deployment *model.ComputeDeployment, n
 		}
 		candidate := candidates[index]
 		candidates = slices.Delete(candidates, index, index+1)
-		reserved, err := reserveComputeCandidate(tx, deployment, candidate.nodeID)
+		reserved, err := reserveComputeCandidate(tx, ownerID, deployment, candidate.nodeID)
 		if err != nil {
 			return nil, err
 		}
@@ -74,7 +74,7 @@ func restoreComputeReplicas(tx *gorm.DB, project *model.ComputeProject, deployme
 		NodeType         string
 	}
 	if err := tx.Table("of_compute_replicas AS r").Select("r.*, n.capabilities_json, n.node_type").
-		Joins("LEFT JOIN of_nodes AS n ON n.id = r.executor_node_id AND n.engine = 'pingora' AND n.quarantined_at IS NULL").
+		Joins("LEFT JOIN of_nodes AS n ON n.id = r.executor_node_id AND n.owner_user_id = ? AND n.engine = 'pingora' AND n.quarantined_at IS NULL", project.OwnerUserID).
 		Where("r.deployment_id = ?", deployment.ID).Order("r.executor_node_id").Scan(&existing).Error; err != nil {
 		return err
 	}
@@ -96,7 +96,7 @@ func restoreComputeReplicas(tx *gorm.DB, project *model.ComputeProject, deployme
 	if needed <= 0 {
 		return nil
 	}
-	candidates, err := matchingComputeExecutors(tx, deployment, now)
+	candidates, err := matchingComputeExecutors(tx, project.OwnerUserID, deployment, now)
 	if err != nil {
 		return err
 	}
@@ -106,7 +106,7 @@ func restoreComputeReplicas(tx *gorm.DB, project *model.ComputeProject, deployme
 		if existingNodes[candidate.nodeID] {
 			continue
 		}
-		ok, err := reserveComputeCandidate(tx, deployment, candidate.nodeID)
+		ok, err := reserveComputeCandidate(tx, project.OwnerUserID, deployment, candidate.nodeID)
 		if err != nil {
 			return err
 		}
@@ -141,7 +141,7 @@ func restoreComputeReplicas(tx *gorm.DB, project *model.ComputeProject, deployme
 	return tx.Select("intent_revision", "updated_at").Updates(project).Error
 }
 
-func matchingComputeExecutors(tx *gorm.DB, deployment *model.ComputeDeployment, now time.Time) ([]computePlacementCandidate, error) {
+func matchingComputeExecutors(tx *gorm.DB, ownerID uint64, deployment *model.ComputeDeployment, now time.Time) ([]computePlacementCandidate, error) {
 	policy := deployment.Placement
 	if len(policy.ExecutorNodeIDs) != 0 {
 		candidates := make([]computePlacementCandidate, 0, len(policy.ExecutorNodeIDs))
@@ -151,7 +151,7 @@ func matchingComputeExecutors(tx *gorm.DB, deployment *model.ComputeDeployment, 
 		return candidates, nil
 	}
 	query := tx.Model(&model.OpenFlareNode{}).Select("id", "engine", "node_type", "network_group", "compute_capacity_at", "compute_capacity_json").
-		Where("node_type = ? AND engine = 'pingora' AND quarantined_at IS NULL AND compute_capacity_at >= ?", policy.NodeType, now.Add(-model.ComputeCapacityMaxAge))
+		Where("owner_user_id = ? AND node_type = ? AND engine = 'pingora' AND quarantined_at IS NULL AND compute_capacity_at >= ?", ownerID, policy.NodeType, now.Add(-model.ComputeCapacityMaxAge))
 	if policy.NetworkGroup != "" {
 		query = query.Where("network_group = ?", policy.NetworkGroup)
 	}
@@ -167,6 +167,7 @@ func matchingComputeExecutors(tx *gorm.DB, deployment *model.ComputeDeployment, 
 			(compute_invoke_socket <> '' AND host_fingerprint <> '' AND EXISTS (
 				SELECT 1 FROM of_nodes AS e
 				WHERE e.host_fingerprint = of_nodes.host_fingerprint
+					AND e.owner_user_id = of_nodes.owner_user_id
 					AND e.id <> of_nodes.id
 					AND e.node_type <> ?
 					AND e.quarantined_at IS NULL
@@ -195,9 +196,10 @@ func matchingComputeExecutors(tx *gorm.DB, deployment *model.ComputeDeployment, 
 	return candidates, nil
 }
 
-func reserveComputeCandidate(tx *gorm.DB, deployment *model.ComputeDeployment, nodeID uint) (bool, error) {
+func reserveComputeCandidate(tx *gorm.DB, ownerID uint64, deployment *model.ComputeDeployment, nodeID uint) (bool, error) {
 	var node model.OpenFlareNode
-	err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate, Options: "SKIP LOCKED"}).First(&node, nodeID).Error
+	err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate, Options: "SKIP LOCKED"}).
+		Where("owner_user_id = ?", ownerID).First(&node, nodeID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, nil
 	}
@@ -243,24 +245,24 @@ func computeNodeHasReachablePath(tx *gorm.DB, node *model.OpenFlareNode, now tim
 	}
 	var colocatedCount int64
 	err := tx.Model(&model.OpenFlareNode{}).
-		Where("host_fingerprint = ? AND id <> ? AND node_type <> ? AND quarantined_at IS NULL AND last_seen_at >= ?",
-			node.HostFingerprint, node.ID, model.OpenFlareComputeNodeType, now.Add(-60*time.Second)).
+		Where("owner_user_id = ? AND host_fingerprint = ? AND id <> ? AND node_type <> ? AND quarantined_at IS NULL AND last_seen_at >= ?",
+			node.OwnerUserID, node.HostFingerprint, node.ID, model.OpenFlareComputeNodeType, now.Add(-60*time.Second)).
 		Count(&colocatedCount).Error
 	return colocatedCount > 0, err
 }
 
 // Bound Compute sites are distributed to every Pingora Edge. Each live
 // ingress must have a path to a ready replica before the pointer moves.
-func ensureComputeIngress(tx *gorm.DB, projectID uint, ready []uint, now time.Time) error {
+func ensureComputeIngress(tx *gorm.DB, project *model.ComputeProject, ready []uint, now time.Time) error {
 	var bindings int64
 	if err := tx.Model(&model.ProxyRoute{}).
-		Where("compute_project_id = ? AND upstream_type = ? AND enabled = ?", projectID, "compute", true).
+		Where("compute_project_id = ? AND upstream_type = ? AND enabled = ?", project.ID, "compute", true).
 		Count(&bindings).Error; err != nil || bindings == 0 {
 		return err
 	}
 	var edgeIDs []uint
 	if err := tx.Model(&model.OpenFlareNode{}).
-		Where("node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL AND last_seen_at >= ?", now.Add(-time.Minute)).
+		Where("owner_user_id = ? AND node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL AND last_seen_at >= ?", project.OwnerUserID, now.Add(-time.Minute)).
 		Pluck("id", &edgeIDs).Error; err != nil {
 		return err
 	}
@@ -323,10 +325,10 @@ func observedComputeIngress(tx *gorm.DB, node *model.OpenFlareNode, edges []uint
 	return observed, err
 }
 
-func reserveFixedComputeExecutor(tx *gorm.DB, deployment *model.ComputeDeployment) error {
+func reserveFixedComputeExecutor(tx *gorm.DB, ownerID uint64, deployment *model.ComputeDeployment) error {
 	var node model.OpenFlareNode
 	if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
-		Where("node_type IN ('edge_node', ?) AND engine = 'pingora' AND quarantined_at IS NULL", model.OpenFlareComputeNodeType).
+		Where("owner_user_id = ? AND node_type IN ('edge_node', ?) AND engine = 'pingora' AND quarantined_at IS NULL", ownerID, model.OpenFlareComputeNodeType).
 		First(&node, deployment.ExecutorNodeID).Error; err != nil {
 		return err
 	}

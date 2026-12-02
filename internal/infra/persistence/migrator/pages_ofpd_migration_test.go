@@ -75,7 +75,7 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_certificate"))
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611290006))
 	projectCompute := model.ComputeProject{Name: "fixture"}
-	require.NoError(t, db.Create(&projectCompute).Error)
+	require.NoError(t, db.Omit("OwnerUserID").Create(&projectCompute).Error)
 	deployment := model.ComputeDeployment{ProjectID: projectCompute.ID, ExecutorNodeID: 1, UploadID: 10, Runtime: "fixture", PackageSHA256: strings.Repeat("a", 64), PackageSize: 123}
 	require.NoError(t, db.Omit("Placement", "DrainingUntil").Create(&deployment).Error)
 	require.NoError(t, db.Create(&model.ComputePreparation{
@@ -146,7 +146,20 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.NoError(t, db.Model(&upgraded).Update("draining_until", time.Now().UTC()).Error)
 	require.NoError(t, db.Select("id", "draining_until").First(&upgraded, deployment.ID).Error)
 	require.NotNil(t, upgraded.DrainingUntil)
+	var owner model.User
+	require.NoError(t, db.Where("username = ?", "admin").Take(&owner).Error)
+	require.True(t, owner.IsActive && owner.IsAdmin)
+	ownerID := owner.ID
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202612020007))
+	require.NoError(t, db.First(&projectCompute, projectCompute.ID).Error)
+	require.EqualValues(t, ownerID, projectCompute.OwnerUserID)
+	require.NoError(t, db.First(&project, project.ID).Error)
+	require.EqualValues(t, ownerID, project.OwnerUserID)
+	require.NoError(t, db.Where("node_id = ?", "ofc-legacy").Take(&legacyConnection).Error)
+	require.EqualValues(t, ownerID, legacyConnection.OwnerUserID)
+	require.True(t, db.Migrator().HasIndex(&model.OpenFlareNodeTag{}, "uidx_of_node_tags_owner_slug"))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202612010006))
+	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "owner_user_id"))
 	require.False(t, db.Migrator().HasColumn(&model.ComputeDeployment{}, "draining_until"))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202612010005))
 	require.True(t, db.Migrator().HasColumn(&model.TunnelRelay{}, "compute_gateway_url"))
