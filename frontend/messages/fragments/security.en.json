@@ -412,6 +412,9 @@
       "back": "Back to list",
       "notFound": "This Pages project does not exist or has been deleted.",
       "deploymentCount": "{count} deployments",
+      "ofpdReady": "OFPD ready",
+      "ofpdPrevious": "OFPD pending (controller offers deployment #{id})",
+      "ofpdPending": "OFPD build pending",
       "tabDeployments": "Deployments",
       "tabSettings": "Settings"
     },

@@ -319,7 +319,10 @@ class Controller(http.server.BaseHTTPRequestHandler):
     def answer_ofpd(self, deployment_id):
         assert self.headers["X-Agent-Token"] == "node-credential"
         assert self.headers["Accept-Encoding"] == "identity"
-        package = self.server.ofpd[deployment_id]
+        package = self.server.ofpd.get(deployment_id)
+        if package is None:
+            self.data(None, 404)
+            return
         digest = getattr(self.server, "benchmark_digest", None) or hashlib.sha256(package).hexdigest()
         etag = '"' + digest + '"'
         if self.headers.get("If-Match") != etag:
@@ -721,7 +724,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
     routed = two_hop or three_hop or backbone
     block_count = 129 if benchmark or large_archive else 16 if routed or owner_fill or handover else 9 if origin_join else 6
     body = b"".join(bytes([byte]) * OFPD_BLOCK for byte in range(1, block_count + 1))
-    package, descriptor, _ = make_ofpd({"asset.bin": body})
+    package, descriptor, _ = make_ofpd({"site/asset.bin": body, "site/index.html": b"", "outside.txt": b""})
     path_offset = OFPD_HEADER + len(body)
     archive, metadata = make_pages(1, b"unused")
     pages = archive, dict(metadata, ofpd_release=dict(
@@ -824,15 +827,16 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
             cleanup.callback(origin.shutdown)
         origin_port = origin.server_port if http_sharing else 1
         active = release(1, f"http://127.0.0.1:{origin_port}", "https://127.0.0.1:1", cert, key_pem)
-        pages_route = next(item for item in json.loads(active["payload_json"])["snapshot"]["routes"]
+        snapshot = json.loads(active["payload_json"])
+        pages_route = next(item for item in snapshot["snapshot"]["routes"]
                            if item.get("upstream_type") == "pages")
+        pages_route["pages_deployment"]["local_root"] = "__OPENFLARE_PAGES_DIR__/projects/10/current/site"
         if compute_mesh:
-            snapshot = json.loads(active["payload_json"])
             snapshot["snapshot"]["routes"] = [route("", 20, "compute.edge.test", upstreams=[],
                                                     upstream_type="compute", compute_project_id=1)]
             snapshot["snapshot"]["waf"]["bindings"] = []
-            active["payload_json"] = json.dumps(snapshot)
-            active["payload_checksum"] = hashlib.sha256(active["payload_json"].encode()).hexdigest()
+        active["payload_json"] = json.dumps(snapshot)
+        active["payload_checksum"] = hashlib.sha256(active["payload_json"].encode()).hexdigest()
         credentials = f"{pages_route['basic_auth_username']}:{pages_route['basic_auth_password']}"
         basic = "Basic " + base64.b64encode(credentials.encode()).decode()
         logs = []
@@ -1017,9 +1021,6 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 assert calls[before:] == [("/echo?q=1", call_grant, b"hello")]
                 b.ofc_graph = []
                 wait_for_graph(0, logs[1:])
-                assert call(a_port)[0] == 503 and len(calls) == before + 3
-                a.ofc_graph = []
-                wait_for_graph(0, logs[:1])
                 assert call(a_port) == (200, b"hello")
                 assert calls[before + 1:] == [("/echo?q=1", call_grant, b"hello")]
                 wait_for(lambda: "Edge mesh route link expired" in logs[1].read_text())
@@ -1027,6 +1028,9 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 assert call(a_port, "/drop")[0] >= 500
                 assert calls[before + 2:] == [("/drop", call_grant, b"hello")]
                 a.compute_routes = routes(mesh_path)
+                a.ofc_graph = []
+                wait_for_graph(0, logs[:1])
+                assert call(a_port)[0] == 503 and len(calls) == before + 3
                 assert call(b_port) == (200, b"hello")
                 print("Edge mesh Compute uses the Unix executor, honors link revocation, and does not replay POST")
                 return
@@ -1838,12 +1842,13 @@ def main(binary):
                 active_ofpd = path / "pages" / "ofpd-releases.json"
                 wait_for(lambda: active_ofpd.is_file() and
                          json.loads(active_ofpd.read_text())["10"]["deployment_id"] == 2)
+                after_publish = len(server.ofpd_reads)
                 page_sha = hashlib.sha256(b"second page").hexdigest()
                 assert request("pages.edge.test", headers=basic, head=True)[0] == 200
                 assert request("pages.edge.test", headers=basic + (f'If-None-Match: "{page_sha}"',))[0] == 304
                 assert request("pages.edge.test", "/missing", headers=basic)[0] == 404
                 assert request("pages.edge.test", "/dir?x=1", headers=basic)[0] == 301
-                assert all(first >= OFPD_HEADER + len(large) for _, first, _ in server.ofpd_reads)
+                assert all(first >= OFPD_HEADER + len(large) for _, first, _ in server.ofpd_reads[after_publish:])
                 assert request("pages.edge.test", "/dir/", headers=basic)[3] == "nested"
                 assert request("pages.edge.test", headers=basic)[3] == "second page"
                 assert request("pages.edge.test", "/large.txt", headers=basic + ("Range: bytes=65535-65537",))[::3] == (206, "abb")
@@ -1917,6 +1922,15 @@ def main(binary):
                 server.pages = archive, dict(second_release, ofpd_release=rollback)
                 wait_for(lambda: json.loads(active_ofpd.read_text())["10"]["release_sequence"] == 4)
                 assert request("pages.edge.test", headers=basic)[3] == "second page"
+                _, unreadable_description, _ = make_ofpd({"index.html": b"unreadable candidate"})
+                unreadable_archive, unreadable_metadata = make_pages(4, b"unreadable candidate")
+                unreadable_delivery = dict(project_id=10, deployment_id=4, release_sequence=5,
+                                           modified_unix=1700000003, descriptor=unreadable_description)
+                server.pages = unreadable_archive, dict(unreadable_metadata, ofpd_release=unreadable_delivery)
+                wait_for(lambda: "OFPD origin status 404" in (path / "edge.log").read_text())
+                assert json.loads(active_ofpd.read_text())["10"]["deployment_id"] == 2
+                assert request("pages.edge.test", headers=basic)[3] == "second page"
+
                 assert server.legacy_pages_downloads == [1]
                 assert not (path / "pages" / "projects" / "10" / "releases" / metadata["hash"]).exists()
                 assert request("waf.edge.test")[0] == 403

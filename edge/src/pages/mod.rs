@@ -2,6 +2,7 @@ pub(crate) mod ofpd;
 mod releases;
 mod serving;
 pub use releases::PagesReleases;
+pub(crate) use serving::content_entry;
 #[cfg(test)]
 pub use serving::pages_resolve;
 pub use serving::{pages_api_target, serve_pages, validate};
@@ -95,7 +96,7 @@ impl PagesSyncer {
     ) -> Result<String> {
         let hash = latest.hash.trim().to_owned();
         let release = self.release_dir(deployment.project_id, &hash);
-        if release_ready(&release, &latest, serving::entry_file(deployment)).await {
+        if release_ready(&release, &latest, &content_entry(deployment)).await {
             return Ok(hash);
         }
 
@@ -128,11 +129,7 @@ impl PagesSyncer {
             .prefix(".release-")
             .tempdir_in(parent)?;
         extract_package(package, staging.path(), latest)?;
-        if !staging
-            .path()
-            .join(serving::entry_file(deployment))
-            .is_file()
-        {
+        if !staging.path().join(content_entry(deployment)).is_file() {
             bail!("Pages package has no entry file {}", deployment.entry_file);
         }
         write_marker(staging.path(), latest)?;
@@ -304,7 +301,7 @@ async fn stream_package(
     Ok(())
 }
 
-async fn release_ready(release: &Path, latest: &PagesLatest, entry: &str) -> bool {
+async fn release_ready(release: &Path, latest: &PagesLatest, entry: &Path) -> bool {
     let Ok(marker) = tokio::fs::read_to_string(release.join(".openflare-pages.json")).await else {
         return false;
     };

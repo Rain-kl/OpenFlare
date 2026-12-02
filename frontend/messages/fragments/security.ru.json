@@ -412,6 +412,9 @@
       "back": "Вернуться к списку",
       "notFound": "Этот проект Pages не существует или был удален.",
       "deploymentCount": "Развёртываний: {count}",
+      "ofpdReady": "OFPD готов",
+      "ofpdPrevious": "OFPD ожидает обновления (контроллер отдаёт развёртывание № {id})",
+      "ofpdPending": "Ожидание сборки OFPD",
       "tabDeployments": "Развертывания",
       "tabSettings": "Настройки"
     },

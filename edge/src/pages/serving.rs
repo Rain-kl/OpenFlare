@@ -14,7 +14,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::time::{timeout, timeout_at, Instant};
 use url::Url;
 
-pub(super) fn entry_file(deployment: &PagesDeployment) -> &str {
+fn entry_file(deployment: &PagesDeployment) -> &str {
     if deployment.entry_file.trim().is_empty() {
         "index.html"
     } else {
@@ -22,9 +22,23 @@ pub(super) fn entry_file(deployment: &PagesDeployment) -> &str {
     }
 }
 
+pub(crate) fn content_entry(deployment: &PagesDeployment) -> PathBuf {
+    Path::new(content_root(deployment)).join(entry_file(deployment))
+}
+
+fn content_root(deployment: &PagesDeployment) -> &str {
+    deployment
+        .local_root
+        .strip_prefix("__OPENFLARE_PAGES_DIR__/projects/")
+        .and_then(|root| root.split_once("/current/"))
+        .filter(|(project, _)| project.parse::<u64>().ok() == Some(deployment.project_id))
+        .map_or("", |(_, root)| root)
+}
+
 pub fn pages_resolve(deployment: &PagesDeployment, root: &Path, path: &str) -> Option<PathBuf> {
     let path = decode_path(path)?;
     let relative = path.trim_start_matches('/');
+    let root = root.join(content_root(deployment));
     let mut candidate = root.join(relative);
     if relative.is_empty() && deployment.spa_fallback_enabled {
         return Some(root.join(pages_fallback(deployment)));
@@ -134,7 +148,9 @@ pub async fn serve_pages(
         Err(error)
             if error.kind() == std::io::ErrorKind::NotFound && deployment.spa_fallback_enabled =>
         {
-            file_path = root.join(pages_fallback(deployment));
+            file_path = root
+                .join(content_root(deployment))
+                .join(pages_fallback(deployment));
             match tokio::fs::File::open(&file_path).await {
                 Ok(file) => file,
                 Err(error) => return missing_file(session, &root, error).await,
@@ -402,12 +418,12 @@ async fn lookup_entry(
     if entry.is_some() || !deployment.spa_fallback_enabled {
         return Ok((entry, path.to_owned()));
     }
-    let fallback = pages_fallback(deployment);
+    let fallback = Path::new(content_root(deployment)).join(pages_fallback(deployment));
     let entry = lookup
-        .find(fallback)
+        .find(fallback.to_str().expect("Pages fallback is UTF-8"))
         .await?
         .filter(|entry| matches!(entry, ofpd::Entry::File { .. }));
-    Ok((entry, PathBuf::from(fallback)))
+    Ok((entry, fallback))
 }
 
 async fn ofpd_unavailable(
@@ -476,7 +492,14 @@ fn parse_range(value: &str) -> Option<ByteRange> {
 }
 
 pub fn validate(deployment: &PagesDeployment) -> anyhow::Result<()> {
-    for path in [entry_file(deployment), pages_fallback(deployment)] {
+    let root = content_root(deployment);
+    if !Path::new(root)
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)))
+    {
+        anyhow::bail!("Pages deployment has an invalid content root");
+    }
+    for path in [root, entry_file(deployment), pages_fallback(deployment)] {
         if decode_path(path).is_none() || path.starts_with('/') {
             anyhow::bail!("Pages deployment has an invalid entry or fallback path");
         }

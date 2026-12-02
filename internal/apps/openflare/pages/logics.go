@@ -78,6 +78,7 @@ type View struct {
 	RootDir            string          `json:"root_dir"`
 	EntryFile          string          `json:"entry_file"`
 	ActiveDeploymentID *uint           `json:"active_deployment_id"`
+	OFPDDeploymentID   *uint           `json:"ofpd_deployment_id"`
 	ActiveDeployment   *DeploymentView `json:"active_deployment,omitempty"`
 	DeploymentCount    int64           `json:"deployment_count"`
 	CreatedAt          time.Time       `json:"created_at"`

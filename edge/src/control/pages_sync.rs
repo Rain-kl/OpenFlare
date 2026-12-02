@@ -167,13 +167,13 @@ impl Runtime {
     ) -> anyhow::Result<PreparedPages> {
         let latest = syncer.fetch_latest(deployment.project_id).await?;
         if let Some(delivery) = latest.delivery()? {
-            anyhow::ensure!(
-                self.state
-                    .current()
-                    .is_some_and(|config| config.release_sequence == site_sequence),
-                "site changed while retrieving OFPD release"
-            );
-            self.pages_ofpd.publish(delivery).await?;
+            self.pages_ofpd
+                .publish(delivery, &crate::pages::content_entry(deployment), || {
+                    self.state
+                        .current()
+                        .is_some_and(|config| config.release_sequence == site_sequence)
+                })
+                .await?;
             return Ok(PreparedPages::Ofpd);
         }
         if self.pages_ofpd.release(deployment.project_id).is_some() {

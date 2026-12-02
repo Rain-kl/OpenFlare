@@ -15,6 +15,7 @@ const (
 	errPagesDeploymentNotFound        = "pages deployment was not found"
 	errPagesDeploymentMismatch        = "pages deployment does not belong to this project"
 	errPagesDeleteActiveDeploy        = "the active Pages deployment cannot be deleted"
+	errPagesDeleteRetainedDeploy      = "the previous Pages deployment is still in its Edge read window"
 	errPagesPackageMissing            = "missing Pages deployment archive"
 	errPagesPackageURLRequired        = "enter the deployment archive download URL"
 	errPagesPackageURLInvalid         = "invalid deployment archive URL; only HTTP and HTTPS are supported"
