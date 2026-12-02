@@ -52,7 +52,6 @@ pub struct Runtime {
     mesh: Arc<OnceLock<Arc<Mesh>>>,
     cache_peers: CachePeers,
     block_cache: Arc<crate::ofc::Cache>,
-    http_cache: Option<&'static dyn crate::ofc::peer::http_cache::Source>,
     keys: CertificateKeyRing,
     client: Client,
     access_logs: AccessLogSpool,
@@ -239,7 +238,6 @@ impl Runtime {
             mesh: Arc::default(),
             cache_peers,
             block_cache,
-            http_cache: None,
             keys: CertificateKeyRing::new(),
             client,
             access_logs,
@@ -327,19 +325,8 @@ impl Runtime {
         self.block_cache.clone()
     }
 
-    pub(crate) fn cache_peers(&self) -> CachePeers {
-        self.cache_peers.clone()
-    }
-
     pub(crate) fn pages_ofpd(&self) -> crate::pages::ofpd::Reader {
         self.pages_ofpd.clone()
-    }
-
-    pub(crate) fn attach_http_cache(
-        &mut self,
-        cache: &'static dyn crate::ofc::peer::http_cache::Source,
-    ) {
-        self.http_cache = Some(cache);
     }
 
     pub(crate) fn compute_paths(&self) -> crate::proxy::compute_paths::PathQuality {
@@ -396,10 +383,7 @@ impl Runtime {
             } else {
                 match Mesh::bind(&identity.node_id, peer_port) {
                     Ok(mesh) => {
-                        let peers = Arc::new(crate::ofc::peer::RegionalCache::new(
-                            mesh.clone(),
-                            self.http_cache,
-                        ));
+                        let peers = Arc::new(crate::ofc::peer::RegionalCache::new(mesh.clone()));
                         assert!(
                             self.cache_peers.set(peers.clone()).is_ok(),
                             "OFC peers already initialized"
@@ -574,14 +558,6 @@ impl Runtime {
                 executor.offer(&resource.sha256, &resource.inline_json);
             }
             site.reconcile(self, node_id, &manifest, wake).await;
-            if let Some(cache) = self.http_cache {
-                let snapshot = self.state.current();
-                cache.set_http_routes(
-                    snapshot
-                        .as_ref()
-                        .map(|snapshot| snapshot.cache_routes.clone()),
-                );
-            }
             pages_wake.notify_one();
             if current.is_none() && self.reconcile_performance(performance_policy) {
                 return;
@@ -605,7 +581,6 @@ impl Runtime {
         const PROBE_KEY: &str = "ofc-probe.v1";
         const GRAPH_KEY: &str = "ofc-graph.v1";
         const OWNERS_KEY: &str = "ofc-fill-owners.v1";
-        const HTTP_KEY: &str = "ofc-http.v1";
         let Some(mesh) = self.mesh.get() else {
             return;
         };
@@ -641,19 +616,6 @@ impl Runtime {
         if let Err(error) = result {
             tracing::warn!(%error, "could not apply OFC neighbor directory");
             return;
-        }
-        if let Some(cache) = self.http_cache {
-            let directory = match manifest.resources.get(HTTP_KEY) {
-                Some(resource) => match resource.read_bounded(self, HTTP_KEY, 4096).await {
-                    Ok(directory) => Some(directory),
-                    Err(error) => {
-                        tracing::warn!(%error, "could not apply OFC HTTP cache directory");
-                        None
-                    }
-                },
-                None => None,
-            };
-            cache.set_http_directory(directory);
         }
         use crate::mesh::graph::{BackboneGraph, Graph, MAX_GRAPH_BYTES};
         let result = match manifest.resources.get(GRAPH_KEY) {
@@ -994,9 +956,6 @@ impl Runtime {
             );
             self.keys.clear();
             self.compute_routes.replace(Vec::new(), None);
-            if let Some(cache) = self.http_cache {
-                cache.set_http_directory(None);
-            }
             if let Some(mesh) = self.mesh.get() {
                 mesh.revoke();
             }

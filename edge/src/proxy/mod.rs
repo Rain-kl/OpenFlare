@@ -265,8 +265,7 @@ impl ProxyHttp for ProxyService {
                 .filter(|route| route.cache.is_some() && !route.is_pages())
             {
                 self.cache
-                    .notify_write(route.id, &ctx.host, session.req_header())
-                    .await;
+                    .notify_write(route.id, &ctx.host, session.req_header());
             }
         }
         if let Some(attempt) = ctx
@@ -414,13 +413,6 @@ impl ProxyHttp for ProxyService {
         );
         self.cache
             .bind_resource(&mut key, route.id, &ctx.host, session.req_header());
-        self.cache.sharing_key(
-            &mut key,
-            session.req_header(),
-            snapshot,
-            &ctx.host,
-            max_object,
-        );
         Ok(key)
     }
 
