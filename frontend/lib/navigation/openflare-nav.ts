@@ -162,7 +162,7 @@ export const openflareSidebarNav: OpenFlareSidebarNavEntry[] = [
     titleKey: 'tunnels',
     url: '/tunnels',
     icon: Network,
-    childUrls: ['/tunnels/detail', '/tunnels/relays/detail'],
+    childUrls: ['/tunnels/detail'],
   },
   {
     kind: 'item',

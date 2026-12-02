@@ -67,11 +67,10 @@ export function isComputeUnhealthyAccess(access?: string) {
 }
 
 export function nodeDetailHref(node: TopologyNode) {
-  if (node.kind === 'controller') return undefined;
+  if (node.kind === 'controller' || node.kind === 'relay') return undefined;
   const base = {
     edge: '/nodes/detail',
     compute: '/nodes/compute/detail',
-    relay: '/tunnels/relays/detail',
     connector: '/tunnels/detail',
   }[node.kind];
   return `${base}?id=${node.ref_id}`;

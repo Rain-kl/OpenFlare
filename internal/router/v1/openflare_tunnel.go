@@ -10,34 +10,9 @@ import (
 )
 
 func registerOpenFlareTunnelConsoleRoutes(apiGroup *gin.RouterGroup) {
-	poolRoute := apiGroup.Group("/tunnel-pools")
-	poolRoute.Use(openFlareAdminMiddlewares()...)
-	{
-		httpx.RegisterCollection(poolRoute, "GET", tunnel.ListPoolsHandler)
-		poolRoute.GET("/:id", tunnel.GetPoolHandler)
-		httpx.RegisterCollection(poolRoute, "POST", tunnel.CreatePoolHandler)
-		poolRoute.POST("/:id/update", tunnel.UpdatePoolHandler)
-		poolRoute.POST("/:id/delete", tunnel.DeletePoolHandler)
-	}
-
-	relayRoute := apiGroup.Group("/tunnel-relays")
-	relayRoute.Use(openFlareAdminMiddlewares()...)
-	{
-		httpx.RegisterCollection(relayRoute, "GET", tunnel.ListRelaysHandler)
-		httpx.RegisterCollection(relayRoute, "POST", tunnel.CreateRelayHandler)
-		relayRoute.GET("/bootstrap-token", tunnel.GetRelayBootstrapTokenHandler)
-		relayRoute.POST("/bootstrap-token/rotate", tunnel.RotateRelayBootstrapTokenHandler)
-		relayRoute.GET("/release", tunnel.GetTunnelReleaseHandler)
-		relayRoute.GET("/:id", tunnel.GetRelayHandler)
-		relayRoute.GET("/:id/deploy", tunnel.GetRelayDeployHandler)
-		relayRoute.POST("/:id/update", tunnel.UpdateRelayHandler)
-		relayRoute.POST("/:id/delete", tunnel.DeleteRelayHandler)
-		relayRoute.POST("/:id/rotate-token", tunnel.RotateRelayTokenHandler)
-		relayRoute.POST("/:id/drain", tunnel.SetRelayDrainingHandler)
-		relayRoute.POST("/:id/quarantine", tunnel.QuarantineRelayHandler)
-		relayRoute.POST("/:id/unquarantine", tunnel.UnquarantineRelayHandler)
-		relayRoute.POST("/:id/update-binary", tunnel.RequestRelayBinaryUpdateHandler)
-	}
+	// Existing TCP/UDP service assignments still need the legacy Relay names during cutover.
+	relayRoute := apiGroup.Group("/tunnel-relays", openFlareAdminMiddlewares()...)
+	httpx.RegisterCollection(relayRoute, "GET", tunnel.ListRelaysHandler)
 
 	tunnelRoute := apiGroup.Group("/tunnels")
 	tunnelRoute.Use(openFlareAdminMiddlewares()...)

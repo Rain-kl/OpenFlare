@@ -767,7 +767,6 @@ export function TunnelDetailPageClient() {
       {deployDialog ? (
         <DeployCommandDialog
           open={Boolean(deployDialog)}
-          mode='tunnel'
           title={t('deploy.tunnelTitle', { name: tunnel.name })}
           accessToken={deployDialog.accessToken}
           bootstrapToken={deployDialog.bootstrapToken}

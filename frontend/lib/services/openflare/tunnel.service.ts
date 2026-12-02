@@ -5,12 +5,6 @@ import type {
   TunnelDeployView,
   TunnelDetailView,
   TunnelInput,
-  TunnelPoolInput,
-  TunnelPoolView,
-  TunnelRelayBootstrapView,
-  TunnelRelayDeployView,
-  TunnelRelayDrainInput,
-  TunnelRelayInput,
   TunnelRelayView,
   TunnelReleaseInfo,
   TunnelServiceInput,
@@ -24,108 +18,8 @@ export const tunnelQueryKey = ['openflare', 'tunnels'] as const;
 export class TunnelService extends OpenFlareBaseService {
   protected static override readonly basePath: string = '/api/v1/d';
 
-  // ==================== Pools ====================
-
-  static async listPools(): Promise<TunnelPoolView[]> {
-    return this.get<TunnelPoolView[]>('/tunnel-pools');
-  }
-
-  static async getPool(id: number): Promise<TunnelPoolView> {
-    return this.get<TunnelPoolView>(`/tunnel-pools/${id}`);
-  }
-
-  static async createPool(payload: TunnelPoolInput): Promise<TunnelPoolView> {
-    return this.post<TunnelPoolView>('/tunnel-pools', payload);
-  }
-
-  static async updatePool(
-    id: number,
-    payload: TunnelPoolInput,
-  ): Promise<TunnelPoolView> {
-    return this.post<TunnelPoolView>(`/tunnel-pools/${id}/update`, payload);
-  }
-
-  static async deletePool(id: number): Promise<void> {
-    return this.post<void>(`/tunnel-pools/${id}/delete`);
-  }
-
-  // ==================== Relays ====================
-
   static async listRelays(): Promise<TunnelRelayView[]> {
     return this.get<TunnelRelayView[]>('/tunnel-relays');
-  }
-
-  static async getRelay(id: number): Promise<TunnelRelayView> {
-    return this.get<TunnelRelayView>(`/tunnel-relays/${id}`);
-  }
-
-  static async getRelayDeploy(id: number): Promise<TunnelRelayDeployView> {
-    return this.get<TunnelRelayDeployView>(`/tunnel-relays/${id}/deploy`);
-  }
-
-  static async createRelay(
-    payload: TunnelRelayInput,
-  ): Promise<TunnelRelayDeployView> {
-    return this.post<TunnelRelayDeployView>('/tunnel-relays', payload);
-  }
-
-  static async updateRelay(
-    id: number,
-    payload: TunnelRelayInput,
-  ): Promise<TunnelRelayView> {
-    return this.post<TunnelRelayView>(`/tunnel-relays/${id}/update`, payload);
-  }
-
-  static async deleteRelay(id: number): Promise<void> {
-    return this.post<void>(`/tunnel-relays/${id}/delete`);
-  }
-
-  static async rotateRelayToken(id: number): Promise<TunnelRelayDeployView> {
-    return this.post<TunnelRelayDeployView>(
-      `/tunnel-relays/${id}/rotate-token`,
-    );
-  }
-
-  static async setRelayDraining(
-    id: number,
-    payload: TunnelRelayDrainInput,
-  ): Promise<TunnelRelayView> {
-    return this.post<TunnelRelayView>(`/tunnel-relays/${id}/drain`, payload);
-  }
-
-  static async quarantineRelay(
-    id: number,
-    reason?: string,
-  ): Promise<TunnelRelayView> {
-    return this.post<TunnelRelayView>(`/tunnel-relays/${id}/quarantine`, {
-      reason: reason ?? '',
-    });
-  }
-
-  static async unquarantineRelay(id: number): Promise<TunnelRelayDeployView> {
-    return this.post<TunnelRelayDeployView>(
-      `/tunnel-relays/${id}/unquarantine`,
-    );
-  }
-
-  static async requestRelayBinaryUpdate(
-    id: number,
-    payload: TunnelBinaryUpdateInput = {},
-  ): Promise<TunnelRelayView> {
-    return this.post<TunnelRelayView>(
-      `/tunnel-relays/${id}/update-binary`,
-      payload,
-    );
-  }
-
-  static async getRelayBootstrapToken(): Promise<TunnelRelayBootstrapView> {
-    return this.get<TunnelRelayBootstrapView>('/tunnel-relays/bootstrap-token');
-  }
-
-  static async rotateRelayBootstrapToken(): Promise<TunnelRelayBootstrapView> {
-    return this.post<TunnelRelayBootstrapView>(
-      '/tunnel-relays/bootstrap-token/rotate',
-    );
   }
 
   // ==================== Tunnels ====================

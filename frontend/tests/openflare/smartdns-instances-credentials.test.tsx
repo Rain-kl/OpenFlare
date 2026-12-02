@@ -186,7 +186,6 @@ describe('SmartDNS instance credentials dialog i18n', () => {
         >
           <DeployCommandDialog
             open
-            mode='tunnel'
             title='Deploy'
             accessToken='token'
             bootstrapToken='boot'

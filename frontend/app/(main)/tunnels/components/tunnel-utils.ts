@@ -42,34 +42,6 @@ function quoteShellArg(value: string) {
   return "'" + value.replaceAll("'", "'\\''") + "'";
 }
 
-export function buildRelayInstallScriptCommand(
-  serverUrl: string,
-  bootstrapToken: string,
-) {
-  const tokenArg = bootstrapToken.startsWith('oftok1_')
-    ? `--token ${quoteShellArg(bootstrapToken)}`
-    : `--server-url ${quoteShellArg(normalizeServerUrl(serverUrl))} --token ${quoteShellArg(bootstrapToken)}`;
-  return [
-    'curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/install-openflare-relay.sh -o install-openflare-relay.sh && \\',
-    `sudo bash install-openflare-relay.sh ${tokenArg}`,
-  ].join('\n');
-}
-
-export function buildRelayDockerCommand(
-  serverUrl: string,
-  bootstrapToken: string,
-) {
-  return [
-    'docker pull ghcr.io/rain-kl/openflare-relay:latest',
-    'docker rm -f openflare-relay 2>/dev/null || true',
-    'docker run -d --name openflare-relay --net host --restart unless-stopped \\',
-    '  -v openflare-relay-data:/var/lib/openflare-relay \\',
-    `  -e OPENFLARE_SERVER_URL=${quoteShellArg(normalizeServerUrl(serverUrl))} \\`,
-    `  -e OPENFLARE_RELAY_TOKEN=${quoteShellArg(bootstrapToken)} \\`,
-    '  ghcr.io/rain-kl/openflare-relay:latest',
-  ].join('\n');
-}
-
 export function buildConnectorInstallScriptCommand(
   serverUrl: string,
   bootstrapToken: string,
