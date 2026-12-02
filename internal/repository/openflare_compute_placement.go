@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/model"
@@ -165,6 +166,85 @@ func computeNodeHasReachablePath(tx *gorm.DB, node *model.OpenFlareNode, now tim
 			node.HostFingerprint, node.ID, model.OpenFlareComputeNodeType, now.Add(-60*time.Second)).
 		Count(&colocatedCount).Error
 	return colocatedCount > 0, err
+}
+
+// A bound site needs at least one ready replica with a live ingress path.
+func ensureComputeIngress(tx *gorm.DB, projectID uint, ready []uint, now time.Time) error {
+	var bindings int64
+	if err := tx.Model(&model.ProxyRoute{}).
+		Where("compute_project_id = ? AND upstream_type = ? AND enabled = ?", projectID, "compute", true).
+		Count(&bindings).Error; err != nil || bindings == 0 {
+		return err
+	}
+
+	var edges []model.OpenFlareNode
+	if err := tx.Select("id", "host_fingerprint", "capabilities_json").
+		Where("node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL AND last_seen_at >= ?", now.Add(-time.Minute)).
+		Find(&edges).Error; err != nil {
+		return err
+	}
+	if len(edges) == 0 {
+		return ErrComputeNotReady
+	}
+
+	var nodes []model.OpenFlareNode
+	if err := tx.Where("id IN ?", ready).Find(&nodes).Error; err != nil {
+		return err
+	}
+	edgeIDs := make([]uint, 0, len(edges))
+	edgeHosts := make(map[string]bool, len(edges))
+	for _, edge := range edges {
+		edgeIDs = append(edgeIDs, edge.ID)
+		edgeHosts[strings.TrimSpace(edge.HostFingerprint)] = true
+		if slices.Contains(ready, edge.ID) && edge.HasCapability(protocol.ComputeExecutorCapability) {
+			return nil
+		}
+	}
+	delete(edgeHosts, "")
+	for _, node := range nodes {
+		if !node.HasCapability(protocol.ComputeExecutorCapability) {
+			continue
+		}
+		if node.ComputeConnectionMode.AllowsPath(model.ComputePathKindLocalUnix) &&
+			edgeHosts[strings.TrimSpace(node.HostFingerprint)] && strings.TrimSpace(node.ComputeInvokeSocket) != "" {
+			return nil
+		}
+		direct := node.ComputeConnectionMode.AllowsPath(model.ComputePathKindDirect) && node.HasCapability(protocol.ComputeDirectCapability)
+		if direct {
+			_, err := protocol.ParseComputeEndpoint(node.EffectiveComputeDirectURL())
+			direct = err == nil
+		}
+		relay := node.ComputeConnectionMode.AllowsPath(model.ComputePathKindRelay)
+		if !direct && !relay {
+			continue
+		}
+		reachable, err := observedComputeIngress(tx, node.ID, edgeIDs, now, direct, relay)
+		if err != nil || reachable {
+			return err
+		}
+	}
+	return ErrComputeNotReady
+}
+
+func observedComputeIngress(tx *gorm.DB, nodeID uint, edges []uint, now time.Time, direct, relay bool) (bool, error) {
+	paths := tx.Where("1 = 0")
+	if direct {
+		paths = paths.Or("o.path_kind = ?", model.ComputePathKindDirect)
+	}
+	if relay {
+		attachments := tx.Table("of_compute_relay_attachments AS a").Select("a.relay_id").
+			Joins(computeRelayGatewayJoin).
+			Joins("JOIN of_nodes AS n ON n.id = a.compute_node_id").
+			Where("a.compute_node_id = ? AND a.relay_verified = ? AND n.compute_relay_pool_id = r.pool_id", nodeID, true).
+			Where(availableComputeGateway, now)
+		paths = paths.Or("o.path_kind = ? AND o.relay_id IN (?)", model.ComputePathKindRelay, attachments)
+	}
+	var count int64
+	err := tx.Table("of_compute_path_observations AS o").
+		Where("o.compute_node_id = ? AND o.edge_node_id IN ? AND o.diagnostic_code = ? AND o.observed_at >= ?",
+			nodeID, edges, model.ComputeDiagnosticOK, now.Add(-model.ComputeObservationFreshWindow)).
+		Where(paths).Count(&count).Error
+	return count != 0, err
 }
 
 func reserveFixedComputeExecutor(tx *gorm.DB, deployment *model.ComputeDeployment) error {

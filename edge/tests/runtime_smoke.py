@@ -1008,20 +1008,25 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                     node.ofc_graph_revision, node.ofc_graph = "three-hop.v1", graph
                 call_grant = grant(1)
                 mesh_path = dict(kind="ofc", ofc_peers=[b.node_id], expires_at=expires, grant=call_grant)
-                a.compute_routes = routes(mesh_path, dict(mesh_path, priority=5))
+                backup = dict(kind="local_unix", socket_path=str(socket_path),
+                              expires_at=expires, grant=call_grant, priority=5)
+                a.compute_routes = routes(mesh_path, backup)
                 wait_for_graph(1)
                 before = len(calls)
                 assert call(a_port) == (200, b"hello")
                 assert calls[before:] == [("/echo?q=1", call_grant, b"hello")]
-                assert call(a_port, "/drop")[0] >= 500
-                assert calls[before + 1:] == [("/drop", call_grant, b"hello")]
-
                 b.ofc_graph = []
                 wait_for_graph(0, logs[1:])
-                assert call(a_port)[0] == 503 and len(calls) == before + 2
+                assert call(a_port)[0] == 503 and len(calls) == before + 3
                 a.ofc_graph = []
                 wait_for_graph(0, logs[:1])
-                assert call(a_port)[0] == 503 and len(calls) == before + 2
+                assert call(a_port) == (200, b"hello")
+                assert calls[before + 1:] == [("/echo?q=1", call_grant, b"hello")]
+                wait_for(lambda: "Edge mesh route link expired" in logs[1].read_text())
+
+                assert call(a_port, "/drop")[0] >= 500
+                assert calls[before + 2:] == [("/drop", call_grant, b"hello")]
+                a.compute_routes = routes(mesh_path)
                 assert call(b_port) == (200, b"hello")
                 print("Edge mesh Compute uses the Unix executor, honors link revocation, and does not replay POST")
                 return

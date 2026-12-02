@@ -221,19 +221,14 @@ func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload p
 }
 
 func populateEdgeComputeRouting(ctx context.Context, authNode *model.OpenFlareNode, result *HeartbeatResponse) {
-	if releases, err := repository.ListActiveComputeReleases(ctx); err != nil {
-		logger.ErrorF(ctx, "describe active Compute releases for edge %s: %v", authNode.NodeID, err)
-	} else {
-		result.ComputeReleases = &releases
+	releases, routes, probes, err := compute.BuildComputeRouting(ctx, authNode)
+	if err != nil {
+		logger.ErrorF(ctx, "describe Compute routing for edge %s: %v", authNode.NodeID, err)
+		return
 	}
-	if routes, err := compute.BuildComputeRoutes(ctx, authNode); err != nil {
-		logger.ErrorF(ctx, "describe remote compute routes for edge %s: %v", authNode.NodeID, err)
-	} else {
-		result.ComputeRoutes = &routes
-	}
-	if probes, err := compute.BuildComputeEdgeProbes(ctx, authNode); err != nil {
-		logger.ErrorF(ctx, "describe compute probes for edge %s: %v", authNode.NodeID, err)
-	} else {
+	result.ComputeReleases = &releases
+	result.ComputeRoutes = &routes
+	if probes != nil {
 		result.ComputeProbes = &probes
 	}
 }

@@ -93,7 +93,7 @@ func TestComputeConnectionModesAndRelayPool(t *testing.T) {
 		UpstreamType: "compute", ComputeProjectID: &project.ID, Enabled: true,
 	}).Error)
 
-	routes, err := BuildComputeRoutes(ctx, &localEdge)
+	_, routes, _, err := BuildComputeRouting(ctx, &localEdge)
 	require.NoError(t, err)
 	require.Len(t, routes, 1)
 	require.Len(t, routes[0].Replicas, 1)
@@ -112,7 +112,7 @@ func TestComputeConnectionModesAndRelayPool(t *testing.T) {
 	require.NoError(t, db.Create(&remoteEdge).Error)
 
 	// Remote Edge MUST NOT receive local_unix socket path.
-	remoteRoutes, err := BuildComputeRoutes(ctx, &remoteEdge)
+	_, remoteRoutes, _, err := BuildComputeRouting(ctx, &remoteEdge)
 	require.NoError(t, err)
 	require.Len(t, remoteRoutes[0].Replicas[0].Paths, 1)
 	require.Equal(t, model.ComputePathKindDirect, remoteRoutes[0].Replicas[0].Paths[0].Kind)
@@ -190,7 +190,7 @@ func TestComputeConnectionModesAndRelayPool(t *testing.T) {
 	require.NoError(t, err)
 
 	// Remote Edge receives only the selected Relay path and a valid Ed25519 grant.
-	remoteRoutes, err = BuildComputeRoutes(ctx, &remoteEdge)
+	_, remoteRoutes, _, err = BuildComputeRouting(ctx, &remoteEdge)
 	require.NoError(t, err)
 	remotePaths := remoteRoutes[0].Replicas[0].Paths
 	require.Len(t, remotePaths, 1)
@@ -224,20 +224,23 @@ func TestComputeConnectionModesAndRelayPool(t *testing.T) {
 	executor.ComputeRelayPoolID = 0
 	executor.ComputeConnectionMode = model.ComputePathKindDirect
 	require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, &executor, "compute_connection_mode", "compute_relay_pool_id"))
-	localRoutes, err := BuildComputeRoutes(ctx, &localEdge)
+	_, localRoutes, _, err := BuildComputeRouting(ctx, &localEdge)
 	require.NoError(t, err)
 	require.Len(t, localRoutes[0].Replicas[0].Paths, 1)
 	require.Equal(t, model.ComputePathKindDirect, localRoutes[0].Replicas[0].Paths[0].Kind)
 
 	executor.ComputeConnectionMode = model.ComputePathKindLocalUnix
 	require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, &executor, "compute_connection_mode"))
-	localRoutes, err = BuildComputeRoutes(ctx, &localEdge)
+	_, localRoutes, _, err = BuildComputeRouting(ctx, &localEdge)
 	require.NoError(t, err)
 	require.Len(t, localRoutes[0].Replicas[0].Paths, 1)
 	require.Equal(t, model.ComputePathKindLocalUnix, localRoutes[0].Replicas[0].Paths[0].Kind)
-	remoteRoutes, err = BuildComputeRoutes(ctx, &remoteEdge)
+	active, remoteRoutes, _, err := BuildComputeRouting(ctx, &remoteEdge)
 	require.NoError(t, err)
 	require.Empty(t, remoteRoutes)
+	require.Equal(t, []model.ComputeRelease{{
+		ProjectID: project.ID, DeploymentID: dep.ID, ReleaseSequence: project.ReleaseSequence,
+	}}, active)
 
 	for _, edge := range []*model.OpenFlareNode{&localEdge, &remoteEdge} {
 		edge.OFCPeerPort = 19943
@@ -245,13 +248,15 @@ func TestComputeConnectionModesAndRelayPool(t *testing.T) {
 		edge.CapabilitiesJSON = fmt.Sprintf("[%q]", protocol.EdgeMeshComputeCapability)
 		require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, edge, "ofc_peer_port", "network_group", "capabilities_json"))
 	}
-	localRoutes, err = BuildComputeRoutes(ctx, &localEdge)
+	_, localRoutes, _, err = BuildComputeRouting(ctx, &localEdge)
 	require.NoError(t, err)
 	localPath := localRoutes[0].Replicas[0].Paths[0]
 	require.Equal(t, protocol.DirectComputePublicKey(executor.AccessToken), localPath.MeshKey)
-	remoteRoutes, err = BuildComputeRoutes(ctx, &remoteEdge)
+	active, remoteRoutes, _, err = BuildComputeRouting(ctx, &remoteEdge)
 	require.NoError(t, err)
 	require.Len(t, remoteRoutes, 1)
+	require.Equal(t, active[0].DeploymentID, remoteRoutes[0].DeploymentID)
+	require.Equal(t, active[0].ReleaseSequence, remoteRoutes[0].ReleaseSequence)
 	meshPath := remoteRoutes[0].Replicas[0].Paths[0]
 	require.Equal(t, model.ComputePathKindEdgeMesh, meshPath.Kind)
 	require.Equal(t, []string{localEdge.NodeID}, meshPath.MeshPeers)
@@ -262,8 +267,17 @@ func TestComputeConnectionModesAndRelayPool(t *testing.T) {
 	// A quarantined colocated Edge cannot receive new OFC calls.
 	localEdge.QuarantinedAt = &now
 	require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, &localEdge, "quarantined_at"))
-	remoteRoutes, err = BuildComputeRoutes(ctx, &remoteEdge)
+	_, remoteRoutes, _, err = BuildComputeRouting(ctx, &remoteEdge)
 	require.NoError(t, err)
+	require.Empty(t, remoteRoutes)
+
+	// The published pointer remains authoritative when every replica loses readiness.
+	require.NoError(t, db.Model(&model.ComputePreparation{}).Where("deployment_id = ?", dep.ID).
+		Update("ready_until", nil).Error)
+	active, remoteRoutes, _, err = BuildComputeRouting(ctx, &remoteEdge)
+	require.NoError(t, err)
+	require.Len(t, active, 1)
+	require.Equal(t, dep.ID, active[0].DeploymentID)
 	require.Empty(t, remoteRoutes)
 
 	directive, err = EvaluateComputeOnboarding(ctx, &executor, now)

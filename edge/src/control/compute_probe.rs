@@ -16,6 +16,7 @@ use tokio::sync::Notify;
 
 const PROBE_INTERVAL: Duration = Duration::from_secs(15);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1200);
+const INSTANCE_PROBES_PER_TICK: usize = 8;
 const DIAGNOSTIC_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_OBSERVATIONS_PER_BATCH: usize = 64;
 
@@ -102,32 +103,44 @@ impl ObservationRecorder {
 
 #[derive(Clone, Default)]
 pub(crate) struct ProbeTargets {
-    targets: Arc<RwLock<Vec<ConnectivityTarget>>>,
+    paths: Arc<RwLock<Arc<[(u64, RemotePath)]>>>,
     wake: Arc<Notify>,
 }
 
 impl ProbeTargets {
     pub(crate) fn replace(&self, next: Vec<ConnectivityTarget>) {
-        let changed = {
-            let mut guard = self
-                .targets
-                .write()
-                .expect("compute probe targets poisoned");
-            let differs = guard.len() != next.len()
-                || guard
-                    .iter()
-                    .zip(next.iter())
-                    .any(|(a, b)| a.node_id != b.node_id || a.paths.len() != b.paths.len());
-            *guard = next;
-            differs
-        };
+        let next: Arc<[_]> = next
+            .into_iter()
+            .flat_map(|target| {
+                target.paths.into_iter().take(6).map(move |path| {
+                    let id = if path.node_id == 0 {
+                        target.node_id
+                    } else {
+                        path.node_id
+                    };
+                    (id, path)
+                })
+            })
+            .filter(|(id, path)| *id != 0 && !path.probe_grant.is_empty())
+            .collect();
+        let mut paths = self.paths.write().expect("compute probe targets poisoned");
+        let changed = paths.len() != next.len()
+            || paths
+                .iter()
+                .zip(next.iter())
+                .any(|((a, left), (b, right))| {
+                    a != b
+                        || left.path_kind() != right.path_kind()
+                        || left.relay_id != right.relay_id
+                });
+        *paths = next;
         if changed {
             self.wake.notify_one();
         }
     }
 
-    fn snapshot(&self) -> Vec<ConnectivityTarget> {
-        self.targets
+    fn snapshot(&self) -> Arc<[(u64, RemotePath)]> {
+        self.paths
             .read()
             .expect("compute probe targets poisoned")
             .clone()
@@ -154,6 +167,7 @@ pub(super) async fn run(
         }
     };
     let mut cursor = (0, 0);
+    let mut instance_cursor = 0;
     let mut last_instance_probes: HashMap<(u64, String, u64), Instant> = HashMap::new();
     loop {
         let jitter = u64::from(rand::random::<u16>() % 400);
@@ -195,40 +209,33 @@ pub(super) async fn run(
             observations.record(sample_to_observation(path.node_id, &sample, "probe"));
         }
 
-        // 2. Proactive background onboarding probes across every Compute node / path supplied by Controller.
         let now = Instant::now();
-        for target in targets.snapshot() {
-            for path in target.paths.iter().take(6) {
-                let node_id = if path.node_id != 0 {
-                    path.node_id
-                } else {
-                    target.node_id
-                };
-                if node_id == 0 || path.probe_grant.is_empty() {
-                    continue;
+        last_instance_probes.retain(|_, at| now.duration_since(*at) < PROBE_INTERVAL);
+        let paths = targets.snapshot();
+        let mut batch = Vec::with_capacity(INSTANCE_PROBES_PER_TICK);
+        for _ in 0..paths.len() {
+            let index = instance_cursor % paths.len();
+            instance_cursor = index + 1;
+            let (node_id, path) = &paths[index];
+            if !path.valid() {
+                continue;
+            }
+            let key = (*node_id, path.path_kind().to_owned(), path.relay_id);
+            if last_instance_probes.contains_key(&key) {
+                continue;
+            }
+            last_instance_probes.insert(key, now);
+            batch.push(async {
+                let sample = measure(&client, path, *node_id, 0, PROBE_TIMEOUT).await;
+                if sample.outcome != "expired" {
+                    observations.record(sample_to_observation(*node_id, &sample, "probe"));
                 }
-                let key = (node_id, path.path_kind().to_owned(), path.relay_id);
-                if last_instance_probes
-                    .get(&key)
-                    .is_some_and(|at| now.duration_since(*at) < PROBE_INTERVAL)
-                {
-                    continue;
-                }
-                last_instance_probes.insert(key, now);
-                let sample = measure(&client, path, node_id, 0, PROBE_TIMEOUT).await;
-                observations.record(sample_to_observation(node_id, &sample, "probe"));
-                tracing::debug!(
-                    compute_node = node_id,
-                    path_kind = %sample.path_kind,
-                    relay = sample.relay_id,
-                    outcome = sample.outcome,
-                    diagnostic_code = sample.diagnostic_code,
-                    rtt_ms = sample.rtt_ms,
-                    http_code = sample.http_code,
-                    "observed proactive compute onboarding probe"
-                );
+            });
+            if batch.len() == INSTANCE_PROBES_PER_TICK {
+                break;
             }
         }
+        futures_util::future::join_all(batch).await;
     }
 }
 

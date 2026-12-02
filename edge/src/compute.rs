@@ -106,6 +106,7 @@ pub(crate) fn connector(
     route: &RemoteRoute,
     target: &RemotePath,
     budget: Duration,
+    confirm_before_send: bool,
 ) -> Result<impl L4Connect + Send + Sync + use<>> {
     let budget = budget.min(OPEN_TIMEOUT);
     let connection = mesh
@@ -130,6 +131,7 @@ pub(crate) fn connector(
         connection,
         message: serde_json::to_vec(&intent)?,
         budget,
+        confirm_before_send,
     })
 }
 
@@ -228,6 +230,7 @@ struct Connector {
     connection: Connection,
     message: Vec<u8>,
     budget: Duration,
+    confirm_before_send: bool,
 }
 
 impl std::fmt::Debug for Connector {
@@ -241,16 +244,26 @@ impl std::fmt::Debug for Connector {
 impl L4Connect for Connector {
     async fn connect(&self, _: &SocketAddr) -> pingora::Result<Stream> {
         let deadline = Instant::now() + self.budget;
-        let stream = timeout_at(deadline, open(&self.connection, &self.message))
-            .await
-            .context("Edge Compute connection timed out")
-            .and_then(|result| result)
-            .map_err(|error| {
-                Error::because(ConnectError, "connect to Compute over Edge mesh", error)
-            })?;
+        let stream = timeout_at(deadline, async {
+            let mut stream = open(&self.connection, &self.message).await?;
+            if self.confirm_before_send {
+                ensure!(
+                    stream.read_u8().await? == ACCEPTED,
+                    "Edge Compute stream was not accepted"
+                );
+            }
+            Ok::<_, anyhow::Error>(stream)
+        })
+        .await
+        .context("Edge Compute connection timed out")
+        .and_then(|result| result)
+        .map_err(|error| {
+            Error::because(ConnectError, "connect to Compute over Edge mesh", error)
+        })?;
         let stream = QuicStream {
             io: stream,
-            acceptance_deadline: Some(Box::pin(tokio::time::sleep_until(deadline))),
+            acceptance_deadline: (!self.confirm_before_send)
+                .then(|| Box::pin(tokio::time::sleep_until(deadline))),
         };
         Ok(VirtualSocketStream::new(Box::new(stream)).into())
     }
@@ -474,7 +487,7 @@ mod tests {
         let hops = paths(&a, &target.mesh_peers);
         assert_eq!(hops[0].path.nodes, ["a", "b", "c"]);
         assert_eq!(hops[1].path.nodes, ["a", "c"]);
-        let connect = || self::connector(&a, &hops[0], &route, target, OPEN_TIMEOUT);
+        let connect = || self::connector(&a, &hops[0], &route, target, OPEN_TIMEOUT, false);
         let mut peer = HttpPeer::new("127.0.0.1:0", false, String::new());
         let http_connector = v1::Connector::new(None);
         let invoke = async |peer: &HttpPeer| -> pingora::Result<_> {
@@ -510,6 +523,7 @@ mod tests {
             &route,
             &invalid,
             OPEN_TIMEOUT,
+            false,
         )?));
         assert!(
             invoke(&peer)
