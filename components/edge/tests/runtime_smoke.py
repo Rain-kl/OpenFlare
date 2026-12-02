@@ -1028,6 +1028,31 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
             b, b_port, b_edge = start_node("fixture-b", prewarm=diffusion)
             if tunnel_connector:
                 noise_port = unused_port()
+                class Echo(socketserver.BaseRequestHandler):
+                    def handle(self):
+                        data = self.request.recv(128)
+                        self.request.sendall(data)
+                tcp_target = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Echo)
+                udp_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                udp_socket.bind(("127.0.0.1", 0))
+                udp_socket.settimeout(0.2)
+                stopping_udp = threading.Event()
+                cleanup.callback(udp_socket.close)
+                cleanup.callback(stopping_udp.set)
+                threading.Thread(target=tcp_target.serve_forever, daemon=True).start()
+                cleanup.callback(tcp_target.server_close)
+                cleanup.callback(tcp_target.shutdown)
+                def echo_udp():
+                    while not stopping_udp.is_set():
+                        try:
+                            data, peer = udp_socket.recvfrom(128)
+                            udp_socket.sendto(data, peer)
+                        except TimeoutError:
+                            continue
+                        except OSError:
+                            return
+                threading.Thread(target=echo_udp, daemon=True).start()
+                user_tcp_port, user_udp_port = unused_port(), unused_port(socket.SOCK_DGRAM)
                 noise_key = root / "noise.pem"
                 subprocess.run(["openssl", "genpkey", "-algorithm", "X25519", "-out", str(noise_key)], check=True)
                 def noise_key_bytes(*options):
@@ -1037,13 +1062,21 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 private_key, public_key = noise_key_bytes(), noise_key_bytes("-pubout")
                 target_id = (1 << 31) + 2
                 service = dict(service_name="http_t7_connector", connector_id="fixture-connector", transport="noise", state="connecting")
+                l4_rules = [dict(id=71, service_type="tcp", relay_id=target_id, listen_port=user_tcp_port,
+                                 target_addr=f"127.0.0.1:{tcp_target.server_address[1]}"),
+                            dict(id=72, service_type="udp", relay_id=target_id, listen_port=user_udp_port,
+                                 target_addr=f"127.0.0.1:{udp_socket.getsockname()[1]}")]
+                l4_specs = [dict(service_name=f"l4_t7_s{entry['id']}", service_type=entry["service_type"], tunnel_id=7,
+                                 token="l4_" + hashlib.sha256(f"fixture-tunnel-credential:7:{entry['id']}".encode()).hexdigest()[:32],
+                                 listen_port=entry["listen_port"], transport="noise", state="active") for entry in l4_rules]
                 b.tunnel_ingress = dict(port=noise_port, noise_private_key=private_key, noise_public_key=public_key,
-                                        services=[dict(service, service_type="http_ingress", tunnel_id=7, token="fixture-session-token")])
+                                        services=[dict(service, service_type="http_ingress", tunnel_id=7, token="fixture-session-token"), *l4_specs])
                 a.connector_config = dict(tunnel_id=7, config_revision=1, enabled=True, edge_ingress=True, ha_relay_count=1,
                                           preferred_transport="noise", candidate_relays=[dict(id=target_id, relay_id=b.node_id,
                                           public_addr="127.0.0.1", transport_port=noise_port, noise_public_key=public_key,
                                           supported_transports=["noise"])], attachments=[], routes=[dict(route_id=20,
-                                          domains=["tunnel.edge.test"], target_addr=f"127.0.0.1:{a.server_port}", target_protocol="http")])
+                                          domains=["tunnel.edge.test"], target_addr=f"127.0.0.1:{a.server_port}", target_protocol="http")],
+                                          services=l4_rules)
                 a.connector_grants = [dict(service, relay_id=target_id, relay_public_id=b.node_id, session_token="fixture-session-token")]
                 wait_for(lambda: any(hb.get("tunnel_ingress", {}).get("port") == noise_port for hb in b.heartbeats))
                 connector_log = root / "connector.log"
@@ -1073,12 +1106,19 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                     expected = b"tunnel.edge.test /tunnel-fixture\n200"
                     assert wait_for(lambda: tunnel_request(b_port) == expected)
                     assert wait_for(lambda: tunnel_request(a_port) == expected)
+                    with socket.create_connection(("127.0.0.1", user_tcp_port), 3) as tcp:
+                        tcp.sendall(b"tcp through edge")
+                        assert tcp.recv(128) == b"tcp through edge"
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+                        udp.settimeout(3)
+                        udp.sendto(b"udp through edge", ("127.0.0.1", user_udp_port))
+                        assert udp.recv(128) == b"udp through edge"
                     b.tunnel_ingress = None
                     assert wait_for(lambda: tunnel_request(a_port).endswith(b"\n503"))
                 except Exception:
                     print(connector_log.read_text(), file=sys.stderr)
                     raise
-                print("Edge Tunnel single-port and Mesh runtime smoke passed")
+                print("Edge Tunnel HTTP, TCP and UDP passed through the single Noise ingress")
                 return
             if compute_ingress:
                 compute_binary, package_path = compute_ingress

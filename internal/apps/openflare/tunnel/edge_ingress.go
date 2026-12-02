@@ -22,6 +22,7 @@ import (
 const (
 	edgeTunnelTargetBase = protocol.EdgeAttachmentTargetBase
 	tunnelEdgeFreshness  = time.Minute
+	tunnelEdgeNodeType   = "edge_node"
 )
 
 func edgeTunnelKeys(node *model.OpenFlareNode) (string, string, error) {
@@ -36,7 +37,7 @@ func edgeTunnelKeys(node *model.OpenFlareNode) (string, string, error) {
 
 // DescribeEdgeTunnelIngress returns the single-port server configuration for one Edge.
 func DescribeEdgeTunnelIngress(ctx context.Context, node *model.OpenFlareNode) (*protocol.TunnelIngressConfig, error) {
-	if node == nil || node.OwnerUserID == 0 || node.NodeType != "edge_node" || node.Engine != "pingora" ||
+	if node == nil || node.OwnerUserID == 0 || node.NodeType != tunnelEdgeNodeType || node.Engine != "pingora" ||
 		node.IsQuarantined() || node.TunnelIngressPort == 0 || !node.HasCapability(protocol.TunnelIngressCapability) {
 		return nil, nil
 	}
@@ -49,13 +50,34 @@ func DescribeEdgeTunnelIngress(ctx context.Context, node *model.OpenFlareNode) (
 		return nil, err
 	}
 	services := make([]protocol.RelayServiceSpec, 0, len(rows))
+	attached := make([]uint, 0, len(rows))
 	for _, att := range rows {
+		attached = append(attached, att.TunnelID)
 		services = append(services, protocol.RelayServiceSpec{
 			ServiceName: att.ServiceName, ServiceType: "http_ingress", TunnelID: att.TunnelID,
 			ConnectorID: att.ConnectorID, Token: att.SessionToken, Transport: att.Transport,
 			// Lease verification does not change the Rathole config.
 			State: model.TunnelAttachmentStateActive,
 		})
+	}
+	l4, err := repository.ListEdgeTunnelServices(ctx, node, attached)
+	if err != nil {
+		return nil, err
+	}
+	type listener struct {
+		protocol string
+		port     int
+	}
+	used := map[listener]bool{{model.TunnelTransportTCP, int(node.TunnelIngressPort)}: true}
+	for i := range l4 {
+		svc := &l4[i]
+		key := listener{svc.ServiceType, svc.ListenPort}
+		if used[key] {
+			continue
+		}
+		used[key] = true
+		tun := model.Tunnel{ID: svc.TunnelID, TunnelID: svc.TunnelPublicID, AccessToken: svc.TunnelToken}
+		services = append(services, l4ServiceSpec(&tun, &svc.TunnelService, model.TunnelTransportNoise))
 	}
 	if node.HasCapability(protocol.ComputeEdgeIngressCapability) {
 		attachments, err := repository.ListComputeEdgeAttachments(ctx, node.OwnerUserID, node.ID, time.Now().UTC(), time.Time{})
@@ -69,7 +91,7 @@ func DescribeEdgeTunnelIngress(ctx context.Context, node *model.OpenFlareNode) (
 
 // VerifyEdgeTunnelReport records proofs for attachments belonging to the authenticated Edge.
 func VerifyEdgeTunnelReport(ctx context.Context, node *model.OpenFlareNode, report *protocol.TunnelIngressReport, now time.Time) (bool, error) {
-	if node.OwnerUserID == 0 || node.NodeType != "edge_node" || node.TunnelIngressPort == 0 || report == nil {
+	if node.OwnerUserID == 0 || node.NodeType != tunnelEdgeNodeType || node.TunnelIngressPort == 0 || report == nil {
 		return false, nil
 	}
 	var proofs []repository.VerifiedAttachmentProof

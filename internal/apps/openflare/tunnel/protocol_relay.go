@@ -478,24 +478,23 @@ func collectRelayL4Services(ctx context.Context, relayID uint, tunnels map[uint]
 			continue
 		}
 		tun, ok := tunnels[svc.TunnelID]
-		if !ok || !tun.Enabled || tun.IsQuarantined() {
+		if !ok || !tun.Enabled || tun.IsQuarantined() || (tun.RegionID != nil && svc.EdgeNodeID != 0) {
 			continue
 		}
 		if !relayServesTunnelL4(svc.RelayID, relayID, svc.TunnelID, attachedTunnels) {
 			continue
 		}
-		out = append(out, protocol.RelayServiceSpec{
-			ServiceName:    l4ServiceName(svc.ID, svc.TunnelID),
-			ServiceType:    svc.ServiceType,
-			TunnelID:       tun.ID,
-			TunnelPublicID: tun.TunnelID,
-			Token:          deriveL4ServiceToken(&tun, &svc),
-			Transport:      tun.PreferredTransport,
-			ListenPort:     svc.ListenPort,
-			State:          model.TunnelAttachmentStateActive,
-		})
+		out = append(out, l4ServiceSpec(&tun, &svc, tun.PreferredTransport))
 	}
 	return out
+}
+
+func l4ServiceSpec(tun *model.Tunnel, svc *model.TunnelService, transport string) protocol.RelayServiceSpec {
+	return protocol.RelayServiceSpec{
+		ServiceName: l4ServiceName(svc.ID, svc.TunnelID), ServiceType: svc.ServiceType,
+		TunnelID: tun.ID, TunnelPublicID: tun.TunnelID, Token: deriveL4ServiceToken(tun, svc),
+		Transport: transport, ListenPort: svc.ListenPort, State: model.TunnelAttachmentStateActive,
+	}
 }
 
 func relayServesTunnelL4(svcRelayID, relayID, tunnelID uint, attachedTunnels map[uint]struct{}) bool {

@@ -6,7 +6,6 @@ package tunnel
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"time"
 
@@ -48,6 +47,7 @@ type TunnelServiceInput struct {
 	Name        string         `json:"name"`
 	ServiceType string         `json:"service_type"`
 	RelayID     uint           `json:"relay_id"`
+	EdgeNodeID  uint           `json:"edge_node_id"`
 	ListenPort  int            `json:"listen_port"`
 	TargetAddr  string         `json:"target_addr"`
 	Enabled     *bool          `json:"enabled"`
@@ -119,6 +119,7 @@ type TunnelServiceView struct {
 	Name        string         `json:"name"`
 	ServiceType string         `json:"service_type"`
 	RelayID     uint           `json:"relay_id"`
+	EdgeNodeID  uint           `json:"edge_node_id"`
 	ListenPort  int            `json:"listen_port"`
 	TargetAddr  string         `json:"target_addr"`
 	Enabled     bool           `json:"enabled"`
@@ -149,6 +150,7 @@ type TunnelView struct {
 	Name               string         `json:"name"`
 	Description        string         `json:"description"`
 	PoolID             uint           `json:"pool_id"`
+	OwnerUserID        uint64         `json:"owner_user_id,string"`
 	PoolKey            string         `json:"pool_key"`
 	HARelayCount       int            `json:"ha_relay_count"`
 	PreferredTransport string         `json:"preferred_transport"`
@@ -549,16 +551,33 @@ func resolveTunnelIngressScope(ctx context.Context, current *model.Tunnel, input
 	if current == nil {
 		return 0, nil
 	}
-	if current.RegionID == nil {
-		services, err := repository.ListTunnelServices(ctx, current.ID, 0)
-		if err != nil {
-			return 0, err
+	if current.RegionID != nil && *current.RegionID == *input.RegionID {
+		return current.PoolID, nil
+	}
+	next := *current
+	next.RegionID, next.OwnerUserID = input.RegionID, input.ownerID
+	return current.PoolID, validateRegionServiceBindings(ctx, &next)
+}
+
+func validateRegionServiceBindings(ctx context.Context, tun *model.Tunnel) error {
+	services, err := repository.ListTunnelServices(ctx, tun.ID, 0)
+	if err != nil {
+		return err
+	}
+	for _, service := range services {
+		if !service.Enabled {
+			continue
 		}
-		if slices.ContainsFunc(services, func(service model.TunnelService) bool { return service.Enabled }) {
-			return 0, newValidationError(errTunnelRegionL4MigrationRequired)
+		if service.RelayID != 0 && service.EdgeNodeID == 0 {
+			return newValidationError(errTunnelRegionL4MigrationRequired)
+		}
+		if service.EdgeNodeID != 0 {
+			if err := validateL4Edge(ctx, tun, service.EdgeNodeID, service.ServiceType, service.ListenPort); err != nil {
+				return err
+			}
 		}
 	}
-	return current.PoolID, nil
+	return nil
 }
 
 func updatedTunnelBlockedCIDRs(ctx context.Context, tun *model.Tunnel, input []string) ([]string, error) {
@@ -734,4 +753,5 @@ func bumpTunnelAndNotify(ctx context.Context, tunnelID uint) {
 	}
 	websocket.NotifyTunnelChanged(ctx, tunnelID)
 	websocket.NotifyTunnelRelayChanged(ctx, "")
+	websocket.NotifyAgentConfigChanged(ctx)
 }

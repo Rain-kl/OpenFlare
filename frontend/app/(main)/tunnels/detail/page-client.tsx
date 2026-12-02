@@ -51,7 +51,11 @@ import type {
   TunnelServiceView,
   TunnelView,
 } from '@/lib/services/openflare';
-import { TunnelService, tunnelQueryKey } from '@/lib/services/openflare';
+import {
+  NodeService,
+  TunnelService,
+  tunnelQueryKey,
+} from '@/lib/services/openflare';
 import { formatDateTime } from '@/lib/utils';
 
 import { DeployCommandDialog } from '../components/deploy-command-dialog';
@@ -95,7 +99,13 @@ export function TunnelDetailPageClient() {
   const relaysQuery = useQuery({
     queryKey: [...tunnelQueryKey, 'relays'],
     queryFn: () => TunnelService.listRelays(),
-    enabled: validId,
+    enabled: svcOpen && detailQuery.data?.tunnel.region_id == null,
+  });
+
+  const edgesQuery = useQuery({
+    queryKey: ['openflare', 'nodes', 'l4-ingress'],
+    queryFn: () => NodeService.listNodes(),
+    enabled: svcOpen,
   });
 
   const invalidate = async () => {
@@ -728,6 +738,22 @@ export function TunnelDetailPageClient() {
         open={svcOpen}
         service={editingSvc}
         relays={relaysQuery.data ?? []}
+        regional={tunnel.region_id != null}
+        edges={
+          edgesQuery.data?.filter(
+            (node) =>
+              node.node_type === 'edge_node' &&
+              Boolean(node.tunnel_ingress_port) &&
+              (tunnel.owner_user_id === '0' ||
+                node.owner_user_id === tunnel.owner_user_id) &&
+              (tunnel.region_id == null ||
+                tunnel.region_id === 0 ||
+                node.tags?.some(
+                  (tag) =>
+                    tag.tag_id === tunnel.region_id && tag.kind === 'region',
+                )),
+          ) ?? []
+        }
         submitting={saveSvcMutation.isPending}
         onClose={() => {
           setSvcOpen(false);

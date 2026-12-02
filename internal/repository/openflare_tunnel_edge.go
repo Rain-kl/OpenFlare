@@ -36,6 +36,25 @@ func ListEdgeAuthorizedTunnelAttachments(ctx context.Context, node *model.OpenFl
 	return attachments, err
 }
 
+// EdgeTunnelService includes the tunnel identity needed to authorize the L4 stream.
+type EdgeTunnelService struct {
+	model.TunnelService
+	TunnelPublicID string
+	TunnelToken    string
+}
+
+// ListEdgeTunnelServices returns the L4 ports assigned to this Edge or to tunnels attached here.
+func ListEdgeTunnelServices(ctx context.Context, node *model.OpenFlareNode, attached []uint) ([]EdgeTunnelService, error) {
+	var services []EdgeTunnelService
+	err := db.DB(ctx).Table("of_tunnel_services AS s").Select("s.*, t.tunnel_id AS tunnel_public_id, t.access_token AS tunnel_token").
+		Joins("JOIN of_tunnels AS t ON t.id = s.tunnel_id AND t.owner_user_id = ? AND t.enabled AND t.quarantined_at IS NULL", node.OwnerUserID).
+		Where("s.enabled AND (s.edge_node_id = ? OR (s.edge_node_id = 0 AND s.relay_id = 0 AND s.tunnel_id IN ?))", node.ID, attached).
+		Where(`t.region_id = 0 OR EXISTS (SELECT 1 FROM of_node_tag_bindings AS b JOIN of_node_tags AS g ON g.id = b.tag_id
+			WHERE b.node_id = ? AND g.id = t.region_id AND g.owner_user_id = t.owner_user_id AND g.kind = ?)`, node.NodeID, model.NodeTagRegion).
+		Order("s.edge_node_id DESC, s.id ASC").Scan(&services).Error
+	return services, err
+}
+
 // ListTunnelAttachmentEdges returns names for the Edge targets displayed in the console.
 func ListTunnelAttachmentEdges(ctx context.Context, ids []uint) ([]model.OpenFlareNode, error) {
 	var nodes []model.OpenFlareNode

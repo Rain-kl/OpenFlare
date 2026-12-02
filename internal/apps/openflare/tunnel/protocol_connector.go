@@ -187,7 +187,7 @@ func GetConnectorConfig(ctx context.Context, tun *model.Tunnel, connectorID stri
 			return nil, err
 		}
 	}
-	config, err := buildConnectorConfig(ctx, tun, candidateViews, grantViews)
+	config, err := buildConnectorConfig(ctx, tun, candidateViews, grantViews, native)
 	if err == nil && native {
 		config.EdgeIngress = true
 		config.PreferredTransport = model.TunnelTransportNoise
@@ -294,7 +294,7 @@ func connectorAttachmentGrants(ctx context.Context, tun *model.Tunnel, connector
 	return grantViews, nil
 }
 
-func buildConnectorConfig(ctx context.Context, tun *model.Tunnel, candidateViews []protocol.TunnelRelayCandidate, grantViews []protocol.TunnelConnectorAttachmentGrant) (*protocol.TunnelConnectorConfigResponse, error) {
+func buildConnectorConfig(ctx context.Context, tun *model.Tunnel, candidateViews []protocol.TunnelRelayCandidate, grantViews []protocol.TunnelConnectorAttachmentGrant, native bool) (*protocol.TunnelConnectorConfigResponse, error) {
 	routes, err := repository.ListEnabledProxyRoutesByTunnelID(ctx, tun.ID)
 	if err != nil {
 		return nil, err
@@ -329,11 +329,15 @@ func buildConnectorConfig(ctx context.Context, tun *model.Tunnel, candidateViews
 		if !svc.Enabled {
 			continue
 		}
+		target := svc.RelayID
+		if native && svc.EdgeNodeID != 0 {
+			target = edgeTunnelTargetBase + svc.EdgeNodeID
+		}
 		l4Rules = append(l4Rules, protocol.TunnelL4ServiceRule{
 			ID:          svc.ID,
 			Name:        svc.Name,
 			ServiceType: svc.ServiceType,
-			RelayID:     svc.RelayID,
+			RelayID:     target,
 			ListenPort:  svc.ListenPort,
 			TargetAddr:  svc.TargetAddr,
 			OptionsJSON: svc.OptionsJSON,
