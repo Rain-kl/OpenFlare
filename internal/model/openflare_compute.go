@@ -8,7 +8,7 @@ import "time"
 // ComputeProject holds the application metadata, release revision, and regional targets.
 type ComputeProject struct {
 	ID             uint            `json:"id" gorm:"primaryKey"`
-	OwnerUserID    uint64          `json:"-" gorm:"not null;default:0;index:idx_of_compute_projects_owner"`
+	OwnerUserID    uint64          `json:"owner_user_id,string" gorm:"not null;default:0;index:idx_of_compute_projects_owner" swaggertype:"string"`
 	Name           string          `json:"name"`
 	IntentRevision uint64          `json:"intent_revision"`
 	CreatedAt      time.Time       `json:"created_at"`

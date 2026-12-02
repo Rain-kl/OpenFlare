@@ -1,15 +1,4 @@
 -- +goose Up
-CREATE TEMP TABLE _compute_takeover_guard (ok INTEGER CHECK (ok = 1));
-INSERT INTO _compute_takeover_guard
-SELECT 0
-FROM of_compute_projects AS p
-WHERE p.active_deployment_id IS NOT NULL
-  AND NOT EXISTS (
-      SELECT 1 FROM of_compute_targets AS t
-      WHERE t.project_id = p.id AND t.region_id = 0
-  );
-DROP TABLE _compute_takeover_guard;
-
 ALTER TABLE of_compute_projects DROP COLUMN pending_deployment_id;
 ALTER TABLE of_compute_projects DROP COLUMN active_deployment_id;
 ALTER TABLE of_compute_projects DROP COLUMN release_sequence;

@@ -43,7 +43,6 @@ type InstanceStatusRow = {
   nodeId: number;
   node?: NodeItem;
   servingDeploymentId?: number;
-  attempt: number;
   ready: boolean;
   offline: boolean;
 };
@@ -101,13 +100,11 @@ export function OverviewTab({ project }: { project: ComputeProject }) {
   const rows: InstanceStatusRow[] = [];
   for (const target of targets) {
     const label = regionName(target.region_id);
-    const targetDeployment = deployments.find(
-      (item) => item.id === target.deployment_id,
-    );
     const matchedIds = new Set<number>();
     for (const node of nodes.data ?? []) {
       if (
         node.node_type === 'compute_node' &&
+        node.owner_user_id === project.owner_user_id &&
         node.status !== 'quarantined' &&
         nodeRegionId(node) === target.region_id
       ) {
@@ -129,11 +126,6 @@ export function OverviewTab({ project }: { project: ComputeProject }) {
     }
     for (const nodeId of [...matchedIds].sort((a, b) => a - b)) {
       const node = nodes.data?.find((item) => item.id === nodeId);
-      const targetReplica = targetDeployment?.replicas?.find(
-        (replica) =>
-          replica.executor_node_id === nodeId &&
-          replica.region_id === target.region_id,
-      );
       const servingDeployment = deployments.find((deployment) =>
         isReplicaReady(deployment, nodeId, target.region_id, now),
       );
@@ -144,7 +136,6 @@ export function OverviewTab({ project }: { project: ComputeProject }) {
         nodeId,
         node,
         servingDeploymentId: servingDeployment?.id,
-        attempt: targetReplica?.attempt ?? 0,
         ready: servingDeployment?.id === target.deployment_id,
         offline: node != null && node.status !== 'online',
       });
@@ -249,15 +240,10 @@ export function OverviewTab({ project }: { project: ComputeProject }) {
                               tone: 'warning' as const,
                               label: t('rollingDeployment'),
                             }
-                          : row.attempt > 0
-                            ? {
-                                tone: 'warning' as const,
-                                label: t('unavailable'),
-                              }
-                            : {
-                                tone: 'info' as const,
-                                label: t('rollingDeployment'),
-                              };
+                          : {
+                              tone: 'info' as const,
+                              label: t('rollingDeployment'),
+                            };
                     return (
                       <TableRow key={row.key}>
                         <TableCell className='break-all'>
