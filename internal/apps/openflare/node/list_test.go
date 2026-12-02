@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,9 +26,76 @@ import (
 	"gorm.io/gorm/logger"
 )
 
+var (
+	nodePageTemplateOnce  sync.Once
+	nodePageTemplateBytes []byte
+	nodePageTemplateErr   error
+)
+
+func getNodePageTemplateDB() ([]byte, error) {
+	nodePageTemplateOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "node-page-template-*")
+		if err != nil {
+			nodePageTemplateErr = err
+			return
+		}
+		defer func() { _ = os.RemoveAll(dir) }()
+
+		tplPath := filepath.Join(dir, "template.sqlite")
+		conn, err := gorm.Open(sqlite.Open(tplPath), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+		if err != nil {
+			nodePageTemplateErr = err
+			return
+		}
+		sqlDB, err := conn.DB()
+		if err != nil {
+			nodePageTemplateErr = err
+			return
+		}
+		sqlDB.SetMaxOpenConns(1)
+		if err := conn.Exec("PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY; PRAGMA temp_store = MEMORY;").Error; err != nil {
+			_ = sqlDB.Close()
+			nodePageTemplateErr = err
+			return
+		}
+		_, filename, _, ok := runtime.Caller(0)
+		if !ok {
+			_ = sqlDB.Close()
+			nodePageTemplateErr = fmt.Errorf("locate node migration directory")
+			return
+		}
+		directory := filepath.Join(filepath.Dir(filename), "..", "..", "..", "infra", "persistence", "migrator", "goose", "sqlite")
+		provider, err := goose.NewProvider(goose.DialectSQLite3, sqlDB, os.DirFS(directory))
+		if err != nil {
+			_ = sqlDB.Close()
+			nodePageTemplateErr = err
+			return
+		}
+		if _, err := provider.Up(context.Background()); err != nil {
+			_ = sqlDB.Close()
+			nodePageTemplateErr = err
+			return
+		}
+		if err := sqlDB.Close(); err != nil {
+			nodePageTemplateErr = err
+			return
+		}
+		nodePageTemplateBytes, nodePageTemplateErr = os.ReadFile(tplPath)
+	})
+	return nodePageTemplateBytes, nodePageTemplateErr
+}
+
 func setupNodePageDB(t testing.TB, count int) *gorm.DB {
 	t.Helper()
-	conn, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "nodes.sqlite")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	tpl, err := getNodePageTemplateDB()
+	if err != nil {
+		t.Fatalf("prepare node template DB: %v", err)
+	}
+	dbPath := filepath.Join(t.TempDir(), "nodes.sqlite")
+	if err := os.WriteFile(dbPath, tpl, 0o600); err != nil {
+		t.Fatalf("write node test DB: %v", err)
+	}
+	conn, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatalf("open node test DB: %v", err)
 	}
@@ -36,32 +104,40 @@ func setupNodePageDB(t testing.TB, count int) *gorm.DB {
 		t.Fatalf("get node SQL DB: %v", err)
 	}
 	sqlDB.SetMaxOpenConns(1)
+	if err := conn.Exec("PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY; PRAGMA temp_store = MEMORY;").Error; err != nil {
+		t.Fatalf("configure node test DB pragmas: %v", err)
+	}
 	t.Cleanup(func() {
 		db.SetDB(nil)
 		if err := sqlDB.Close(); err != nil {
 			t.Errorf("close node DB: %v", err)
 		}
 	})
-	_, filename, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("locate node migration directory")
-	}
-	directory := filepath.Join(filepath.Dir(filename), "..", "..", "..", "infra", "persistence", "migrator", "goose", "sqlite")
-	provider, err := goose.NewProvider(goose.DialectSQLite3, sqlDB, os.DirFS(directory))
-	if err != nil {
-		t.Fatalf("create node migration provider: %v", err)
-	}
-	if _, err := provider.Up(context.Background()); err != nil {
-		t.Fatalf("migrate node test DB: %v", err)
-	}
 	db.SetDB(conn)
-	nodes := make([]model.OpenFlareNode, count)
-	for i := range nodes {
-		nodes[i] = model.OpenFlareNode{NodeID: fmt.Sprintf("node-%05d", i+1), Name: fmt.Sprintf("Edge %05d", i+1), NodeType: "edge_node"}
-	}
-	if len(nodes) > 0 {
-		if err := conn.CreateInBatches(nodes, 100).Error; err != nil {
-			t.Fatalf("seed %d nodes: %v", count, err)
+	if count > 0 {
+		tx, err := sqlDB.Begin()
+		if err != nil {
+			t.Fatalf("begin node seed tx: %v", err)
+		}
+		stmt, err := tx.Prepare("INSERT INTO of_nodes (node_id, name, node_type, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
+		if err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("prepare node seed stmt: %v", err)
+		}
+		now := time.Now().UTC()
+		for i := range count {
+			if _, err := stmt.Exec(fmt.Sprintf("node-%05d", i+1), fmt.Sprintf("Edge %05d", i+1), "edge_node", now, now); err != nil {
+				_ = stmt.Close()
+				_ = tx.Rollback()
+				t.Fatalf("seed node %d: %v", i+1, err)
+			}
+		}
+		if err := stmt.Close(); err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("close node seed stmt: %v", err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatalf("commit %d nodes: %v", count, err)
 		}
 	}
 	return conn
