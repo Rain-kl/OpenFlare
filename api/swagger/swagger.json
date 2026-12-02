@@ -32879,9 +32879,6 @@
                 "measurement_source": {
                     "type": "string"
                 },
-                "network_group": {
-                    "type": "string"
-                },
                 "node_asn": {
                     "type": "integer"
                 },
@@ -32957,9 +32954,6 @@
                     "type": "string"
                 },
                 "measurement_source": {
-                    "type": "string"
-                },
-                "network_group": {
                     "type": "string"
                 },
                 "node_asn": {
@@ -33371,9 +33365,6 @@
                     "type": "string"
                 },
                 "node_name": {
-                    "type": "string"
-                },
-                "node_network_group": {
                     "type": "string"
                 },
                 "node_status": {
@@ -33821,9 +33812,6 @@
                 "name": {
                     "type": "string"
                 },
-                "network_group": {
-                    "type": "string"
-                },
                 "node_type": {
                     "type": "string"
                 },
@@ -34204,9 +34192,6 @@
                     "$ref": "#/definitions/apps_openflare_node.MonitoringView"
                 },
                 "name": {
-                    "type": "string"
-                },
-                "network_group": {
                     "type": "string"
                 },
                 "node_id": {
@@ -36372,12 +36357,6 @@
             "type": "object",
             "properties": {
                 "countries": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "network_groups": {
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -39960,9 +39939,6 @@
                 },
                 "median_extra": {
                     "type": "number"
-                },
-                "network_group": {
-                    "type": "string"
                 }
             }
         },
@@ -40692,9 +40668,6 @@
                     "type": "number"
                 },
                 "name": {
-                    "type": "string"
-                },
-                "network_group": {
                     "type": "string"
                 },
                 "node_id": {
@@ -43255,9 +43228,6 @@
                     "type": "string"
                 },
                 "name": {
-                    "type": "string"
-                },
-                "network_group": {
                     "type": "string"
                 },
                 "node_id": {

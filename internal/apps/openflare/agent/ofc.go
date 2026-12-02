@@ -26,15 +26,14 @@ const (
 	ofcPeerLifetime  = 30 * time.Second
 	maxOFCLinks      = 4
 	maxOFCProbes     = 1
-	maxOFCBackbone   = 1
-	maxOFCReports    = maxOFCLinks + maxOFCProbes + maxOFCBackbone
+	maxOFCReports    = maxOFCLinks + maxOFCProbes
 	maxOFCRTTMicros  = 10 * 1_000_000
 	ofcLinkIDBytes   = 16
 )
 
 func ofcEligible(node *model.OpenFlareNode) bool {
-	return node.NodeType == nodeTypeEdge && node.Engine == enginePingora &&
-		(node.OwnerUserID != 0 || node.NetworkGroup != "") && isPublicNodeIP(node.IP) && !node.IsQuarantined()
+	return node != nil && node.NodeType == nodeTypeEdge && node.Engine == enginePingora &&
+		node.OwnerUserID != 0 && isPublicNodeIP(node.IP) && !node.IsQuarantined()
 }
 
 func applyOFCPeer(ctx context.Context, node *model.OpenFlareNode, report *protocol.OFCPeerAdvertisement) {
@@ -61,7 +60,7 @@ func encodeOFCLinkObservations(ctx context.Context, nodeID string, report *proto
 	}
 	seen := make(map[string]struct{}, len(links))
 	accepted := make([]protocol.OFCLinkObservation, 0, len(links))
-	extra, backbone := 0, 0
+	extra := 0
 	for _, link := range links {
 		if !allowedOFCObservation(nodeID, link, report) {
 			continue
@@ -73,12 +72,9 @@ func encodeOFCLinkObservations(ctx context.Context, nodeID string, report *proto
 		if link.Probe || link.Staging {
 			extra++
 		}
-		if link.Backbone {
-			backbone++
-		}
 		accepted = append(accepted, link)
 	}
-	if len(accepted) == 0 || extra > maxOFCProbes || backbone > maxOFCBackbone || len(accepted)-extra-backbone > maxOFCLinks {
+	if len(accepted) == 0 || extra > maxOFCProbes || len(accepted)-extra > maxOFCLinks {
 		return ""
 	}
 	encoded, err := json.Marshal(accepted)
@@ -91,7 +87,7 @@ func encodeOFCLinkObservations(ctx context.Context, nodeID string, report *proto
 
 func allowedOFCObservation(nodeID string, link protocol.OFCLinkObservation, report *protocol.OFCPeerAdvertisement) bool {
 	if link.Backbone {
-		return report.BackboneSupported && !link.Probe && !link.Staging && validOFCLinkObservation(nodeID, link)
+		return false
 	}
 	return (!link.Probe || report.ProbeSupported && !link.Staging) &&
 		(!link.Staging || report.TopologySupported) && validOFCLinkObservation(nodeID, link)
@@ -165,15 +161,7 @@ func describeOFCFillOwners(ctx context.Context, node *model.OpenFlareNode) (map[
 	if node.OFCPeerPort == 0 || !ofcEligible(node) {
 		return nil, nil
 	}
-	scope := node.OFCScope()
-	var configured []string
-	if scope.OwnerUserID == 0 {
-		configured = ofcPolicy(ctx).FillOwners(scope.LegacyGroup)
-		if len(configured) == 0 {
-			return nil, nil
-		}
-	}
-	candidates, err := repository.ListOpenFlareOFCFillCandidates(ctx, scope, configured, time.Now().Add(-ofcPeerLifetime))
+	candidates, err := repository.ListOpenFlareOFCFillCandidates(ctx, node.OFCScope(), time.Now().Add(-ofcPeerLifetime))
 	if err != nil {
 		return nil, err
 	}

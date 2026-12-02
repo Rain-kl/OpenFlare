@@ -43,9 +43,8 @@ type CompactQualityEntry struct {
 
 // CompactNodePrior carries per-node baseline geometry and median residual for O(1) Rust fallback.
 type CompactNodePrior struct {
-	NetworkGroup string   `json:"network_group,omitempty"`
-	ASN          uint32   `json:"asn,omitempty"`
-	Latitude     *float64 `json:"lat,omitempty"`
-	Longitude    *float64 `json:"lon,omitempty"`
-	MedianExtra  float64  `json:"median_extra,omitempty"`
+	ASN         uint32   `json:"asn,omitempty"`
+	Latitude    *float64 `json:"lat,omitempty"`
+	Longitude   *float64 `json:"lon,omitempty"`
+	MedianExtra float64  `json:"median_extra,omitempty"`
 }

@@ -98,6 +98,9 @@ func ListOpenFlareOFCProbeWindow(ctx context.Context, node *model.OpenFlareNode,
 }
 
 func listOpenFlareOFCWindow(ctx context.Context, node *model.OpenFlareNode, since time.Time, perSide int, columns string) ([]model.OpenFlareNode, error) {
+	if node == nil || node.OwnerUserID == 0 {
+		return nil, nil
+	}
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, errors.New(errDatabaseNotInitialized)
@@ -114,29 +117,28 @@ func listOpenFlareOFCWindow(ctx context.Context, node *model.OpenFlareNode, sinc
 }
 
 // ListOpenFlareOFCFillCandidates returns the same bounded live candidate list for each member.
-func ListOpenFlareOFCFillCandidates(ctx context.Context, scope model.OFCScope, ids []string, since time.Time) ([]model.OpenFlareNode, error) {
+func ListOpenFlareOFCFillCandidates(ctx context.Context, scope model.OFCScope, since time.Time) ([]model.OpenFlareNode, error) {
+	if scope.OwnerUserID == 0 {
+		return nil, nil
+	}
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, errors.New(errDatabaseNotInitialized)
 	}
 	var nodes []model.OpenFlareNode
 	query := liveOFCMembers(conn, scope, since).Select("node_id", "ip")
-	if scope.OwnerUserID == 0 {
-		query = query.Where("node_id IN ?", ids)
-	}
 	const maxFillCandidates = 16 // Edge OFC peer protocol limit.
 	err := query.Order("node_id ASC").Limit(maxFillCandidates).Find(&nodes).Error
 	return nodes, err
 }
 
 func liveOFCMembers(conn *gorm.DB, scope model.OFCScope, since time.Time) *gorm.DB {
-	query := conn.Model(&model.OpenFlareNode{}).
+	if scope.OwnerUserID == 0 {
+		return conn.Model(&model.OpenFlareNode{}).Where("1 = 0")
+	}
+	return conn.Model(&model.OpenFlareNode{}).
 		Where("owner_user_id = ? AND ofc_peer_port > 0 AND node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL", scope.OwnerUserID).
 		Where("last_seen_at >= ?", since)
-	if scope.OwnerUserID == 0 {
-		query = query.Where("network_group = ?", scope.LegacyGroup)
-	}
-	return query
 }
 
 // GetOpenFlareNodeByID returns a node by primary key.

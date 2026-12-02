@@ -145,7 +145,7 @@ func (p *Predictor) computeCandidateNetWeight(targetASN uint32, targetProf pkgne
 
 func (p *Predictor) predictFromSimilarNode(q PredictQuery, targetGeoBase float64, geoKnown bool) (PredictionResult, bool) {
 	curProf, ok := p.nodeProfiles[q.NodeID]
-	if !ok || curProf.GeoLatitude == nil || curProf.GeoLongitude == nil {
+	if !ok || curProf.OwnerUserID == 0 || curProf.GeoLatitude == nil || curProf.GeoLongitude == nil {
 		return PredictionResult{}, false
 	}
 
@@ -155,19 +155,11 @@ func (p *Predictor) predictFromSimilarNode(q PredictQuery, targetGeoBase float64
 	}
 	var siblings []siblingCand
 	for id, prof := range p.nodeProfiles {
-		if id == q.NodeID || len(p.rowsByNode[id]) == 0 || prof.GeoLatitude == nil || prof.GeoLongitude == nil {
+		if id == q.NodeID || len(p.rowsByNode[id]) == 0 {
 			continue
 		}
-		dist := pkgnetintel.DistanceKm(*curProf.GeoLatitude, *curProf.GeoLongitude, *prof.GeoLatitude, *prof.GeoLongitude)
-		if dist > siblingMaxDistanceKm || curProf.NetworkGroup != prof.NetworkGroup {
-			continue
-		}
-		if curProf.NetworkGroup != "" {
-			siblings = append(siblings, siblingCand{nodeID: id, weight: siblingSameGroupW})
-			continue
-		}
-		if curProf.ASN > 0 && curProf.ASN == prof.ASN {
-			siblings = append(siblings, siblingCand{nodeID: id, weight: siblingSameASNW})
+		if weight, match := similarNodeWeight(curProf, prof); match {
+			siblings = append(siblings, siblingCand{nodeID: id, weight: weight})
 		}
 	}
 	if len(siblings) == 0 {
@@ -194,6 +186,22 @@ func (p *Predictor) predictFromSimilarNode(q PredictQuery, targetGeoBase float64
 		res.GeoBaseKnown = true
 	}
 	return res, true
+}
+
+func similarNodeWeight(curProf, prof NodeNetworkProfile) (float64, bool) {
+	if prof.OwnerUserID != curProf.OwnerUserID || prof.GeoLatitude == nil || prof.GeoLongitude == nil {
+		return 0, false
+	}
+	if pkgnetintel.DistanceKm(*curProf.GeoLatitude, *curProf.GeoLongitude, *prof.GeoLatitude, *prof.GeoLongitude) > siblingMaxDistanceKm {
+		return 0, false
+	}
+	if curProf.ASN > 0 && curProf.ASN == prof.ASN {
+		return siblingSameASNW, true
+	}
+	if curProf.ASN == 0 && prof.ASN == 0 && curProf.Country != "" && curProf.Country == prof.Country {
+		return siblingSameASNW, true
+	}
+	return 0, false
 }
 
 func buildGeoPriorPrediction(targetGeoBase, geoConf float64, geoKnown, anycastIsolated bool) PredictionResult {

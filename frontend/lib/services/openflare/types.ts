@@ -22,7 +22,6 @@ export interface NodeItem {
   ip_manual_override: boolean;
   asn?: number;
   asn_org?: string;
-  network_group?: string;
   ofc_peer_listen_port?: number;
   tunnel_ingress_port?: number;
   tunnel_ingress_live_port?: number;
@@ -2305,7 +2304,6 @@ export interface NetToolsNodeASPathComparison {
   node_geo: string;
   node_asn: number;
   node_asn_name: string;
-  network_group?: string;
   geo_source?: string;
   as_hops: number;
   path: NetToolsASPathHopNode[];
@@ -2352,7 +2350,6 @@ export interface NetToolsNodeQualityPrediction {
   node_geo: string;
   node_asn: number;
   node_asn_name: string;
-  network_group?: string;
   geo_source?: string;
   effective_rtt_ms: number;
   rtt_p95_ms: number;
@@ -2391,7 +2388,6 @@ export interface NetToolsQualityMatrixItem {
   node_name: string;
   node_geo: string;
   node_status: string;
-  node_network_group?: string;
   node_geo_source?: string;
   client_asn: number;
   client_country: string;
@@ -2820,7 +2816,6 @@ export interface SmartDNSPolicyFilters {
   node_ids: string[];
   countries: string[];
   tags: string[];
-  network_groups: string[];
 }
 
 export interface SmartDNSFlowSwitchCase {

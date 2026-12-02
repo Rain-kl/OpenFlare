@@ -154,9 +154,6 @@ func buildExpressionsFromAction(data FlowNodeData) []JDMExpressionItem {
 		if len(data.Filters.Tags) > 0 {
 			exps = append(exps, JDMExpressionItem{ID: "f_tags", Key: jdmKeyFilterTags, Value: marshalStringSliceExpr(data.Filters.Tags)})
 		}
-		if len(data.Filters.NetworkGroups) > 0 {
-			exps = append(exps, JDMExpressionItem{ID: "f_groups", Key: jdmKeyFilterGroups, Value: marshalStringSliceExpr(data.Filters.NetworkGroups)})
-		}
 	}
 	if data.MaxAnswers != nil && *data.MaxAnswers > 0 {
 		exps = append(exps, JDMExpressionItem{ID: jdmKeyMaxAnswers, Key: jdmKeyMaxAnswers, Value: strconv.Itoa(*data.MaxAnswers)})
@@ -251,8 +248,6 @@ func applyFilterExpression(res *PolicyDecision, key, val string) bool {
 		target = &res.Filters.Countries
 	case jdmKeyFilterTags:
 		target = &res.Filters.Tags
-	case jdmKeyFilterGroups:
-		target = &res.Filters.NetworkGroups
 	default:
 		return false
 	}

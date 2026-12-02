@@ -100,6 +100,11 @@ function NodeIdentity({ node }: { node: NodeItem }) {
         <p className='truncate font-semibold' title={node.name}>
           {node.name}
         </p>
+        {node.owner_user_id === '0' && (
+          <Badge variant='warning' className='shrink-0 px-1.5 py-0 text-[10px]'>
+            {t('unownedBadge')}
+          </Badge>
+        )}
       </div>
       {description && (
         <p

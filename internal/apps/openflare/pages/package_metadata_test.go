@@ -183,4 +183,17 @@ func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 		Update("ofpd_retain_until", time.Now().Add(-time.Minute)).Error)
 	_, err = OpenPinnedOFPD(ctx, project.ID, deployment.ID, ofpdETag, rootRange)
 	require.ErrorIs(t, err, ErrOFPDUnavailable)
+
+	unownedProject := &model.PagesProject{
+		OwnerUserID: 0, Name: "unowned-pages", Slug: "unowned-pages", Enabled: true,
+		ActiveDeploymentID: &next.ID,
+	}
+	require.NoError(t, db.DB(ctx).Create(unownedProject).Error)
+	unownedCatalog, err := DescribePagesDelivery(ctx, 0, "v-package-metadata", []uint{unownedProject.ID})
+	require.NoError(t, err)
+	require.Empty(t, unownedCatalog.Projects)
+	require.Empty(t, unownedCatalog.Retiring)
+	unownedAllowed, err := repository.PagesProjectOwnedBy(ctx, 0, unownedProject.ID)
+	require.NoError(t, err)
+	require.False(t, unownedAllowed)
 }

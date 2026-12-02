@@ -143,6 +143,7 @@ function makeObservability(): NodeObservabilityData {
 
 function renderDetail(
   tab: 'overview' | 'manage' | 'settings' | 'logs' = 'overview',
+  overrides: Partial<NodeItem> = {},
 ) {
   mockSearchParams = new URLSearchParams(
     tab === 'overview' ? 'id=1' : `id=1&tab=${tab}`,
@@ -153,7 +154,7 @@ function renderDetail(
   return render(
     <NextIntlClientProvider locale='en' messages={en} timeZone='UTC'>
       <QueryClientProvider client={client}>
-        <EdgeNodeDetail node={makeNode()} />
+        <EdgeNodeDetail node={{ ...makeNode(), ...overrides }} />
       </QueryClientProvider>
     </NextIntlClientProvider>,
   );
@@ -223,6 +224,13 @@ describe('Edge node detail tabs', () => {
       expect(header.getByRole('button', { name })).toBeInTheDocument();
       expect(panel.queryByRole('button', { name })).not.toBeInTheDocument();
     }
+  });
+
+  it('displays the unowned badge in the node detail header when owner_user_id is 0', () => {
+    renderDetail('overview', { owner_user_id: '0' });
+
+    const header = within(screen.getByRole('banner'));
+    expect(header.getByText(en.nodes.unownedBadge)).toBeInTheDocument();
   });
 });
 

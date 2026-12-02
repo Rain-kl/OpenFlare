@@ -99,6 +99,9 @@ export function EdgeNodeDetail({ node }: { node: NodeItem }) {
             label: getOpenrestyStatusLabel(node.openresty_status, t),
             tone: getOpenrestyStatusTone(node.openresty_status),
           },
+          ...(node.owner_user_id === '0'
+            ? [{ label: t('unownedBadge'), tone: 'warning' as const }]
+            : []),
         ]}
         actions={
           <>

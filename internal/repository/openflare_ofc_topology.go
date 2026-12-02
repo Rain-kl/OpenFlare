@@ -15,12 +15,12 @@ import (
 
 const (
 	ofcTopologyPrefix = "ofc:topology:v1:"
-	ofcGraphColumns   = ofcEndpointColumns + ", owner_user_id, network_group, ofc_peer_links_json, ofc_peer_links_at, capabilities_json"
+	ofcGraphColumns   = ofcEndpointColumns + ", owner_user_id, ofc_peer_links_json, ofc_peer_links_at, capabilities_json"
 )
 
-// OpenFlareOFCTopology reads the shared plan for a single network group.
+// OpenFlareOFCTopology reads the shared plan for an owner graph.
 func OpenFlareOFCTopology(ctx context.Context, group string) (string, error) {
-	if db.Redis == nil {
+	if db.Redis == nil || group == "" {
 		return "", nil
 	}
 	return readOFCTopology(ctx, db.Redis, db.PrefixedKey(ofcTopologyPrefix+group))
@@ -29,7 +29,7 @@ func OpenFlareOFCTopology(ctx context.Context, group string) (string, error) {
 // RefreshOpenFlareOFCTopology rate limits planning across controller processes.
 // WATCH prevents a slow planner overwriting a newer plan if its lock expires.
 func RefreshOpenFlareOFCTopology(ctx context.Context, group string, interval time.Duration, update func(string) (string, error)) error {
-	if db.Redis == nil {
+	if db.Redis == nil || group == "" {
 		return nil
 	}
 	key := db.PrefixedKey(ofcTopologyPrefix + group)
@@ -68,6 +68,9 @@ func readOFCTopology(ctx context.Context, client redis.Cmdable, key string) (str
 
 // ListOpenFlareOFCTopologyMembers reads one bounded planning snapshot.
 func ListOpenFlareOFCTopologyMembers(ctx context.Context, scope model.OFCScope, since time.Time, limit int) ([]model.OpenFlareNode, error) {
+	if scope.OwnerUserID == 0 {
+		return nil, nil
+	}
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, errors.New(errDatabaseNotInitialized)
@@ -81,6 +84,9 @@ func ListOpenFlareOFCTopologyMembers(ctx context.Context, scope model.OFCScope, 
 
 // ListOpenFlareOFCTopologyParticipants revalidates an assignment before it is sent.
 func ListOpenFlareOFCTopologyParticipants(ctx context.Context, scope model.OFCScope, since time.Time, ids []string) ([]model.OpenFlareNode, error) {
+	if scope.OwnerUserID == 0 || len(ids) == 0 {
+		return nil, nil
+	}
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, errors.New(errDatabaseNotInitialized)
@@ -88,18 +94,5 @@ func ListOpenFlareOFCTopologyParticipants(ctx context.Context, scope model.OFCSc
 	var nodes []model.OpenFlareNode
 	err := liveOFCMembers(conn, scope, since).Select(ofcGraphColumns).
 		Where("node_id IN ?", ids).Find(&nodes).Error
-	return nodes, err
-}
-
-// ListOpenFlareOFCBackboneEndpoints loads only configured identifiers, across network groups.
-func ListOpenFlareOFCBackboneEndpoints(ctx context.Context, since time.Time, ids []string) ([]model.OpenFlareNode, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
-	}
-	var nodes []model.OpenFlareNode
-	err := conn.Model(&model.OpenFlareNode{}).Select(ofcGraphColumns+", node_type, engine").
-		Where("owner_user_id = 0 AND node_id IN ? AND last_seen_at >= ? AND ofc_peer_port > 0 AND quarantined_at IS NULL", ids, since).
-		Find(&nodes).Error
 	return nodes, err
 }

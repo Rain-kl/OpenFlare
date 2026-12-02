@@ -200,11 +200,6 @@ export function QualityPredictorTab() {
                     <TableCell className='text-xs'>
                       <div className='flex flex-wrap items-center gap-1.5 font-medium'>
                         <span>{node.node_name || node.node_id}</span>
-                        {node.network_group ? (
-                          <Badge variant='secondary' className='font-mono'>
-                            {node.network_group}
-                          </Badge>
-                        ) : null}
                       </div>
                       <div className='text-muted-foreground'>
                         {node.node_geo || node.node_ip}

@@ -29,7 +29,7 @@ OpenFlare SmartDNS 结合控制面多源网络质量矩阵、节点负载容量�
 
 控制面 Go（`smartdns/scoring.go`、`embedded_go_dns.go`）与数据面 Rust（`components/dns/src/engine.rs`）共享同一套 JDM 输出语义与 4 阶段选点算法：
 
-1. **条件过滤与策略执行**：依据匹配规则的 `filters`（`node_ids`、`countries`、`tags`、`network_groups`）筛选在线且未隔离的候选节点，并支持 `smart` 与 `load_balance` 两种主模式。
+1. **条件过滤与策略执行**：依据匹配规则的 `filters`（`node_ids`、`countries`、`tags`）筛选在线且未隔离的候选节点，并支持 `smart` 与 `load_balance` 两种主模式。
 2. **多维度评分模型**：
    * **`LoadIndex`**：由节点 CPU 利用率（`45%`）、内存利用率（`25%`）与带宽/连接容量占比（`30%`）加权合成；综合负载 `> 0.92` 时标记为过载并移出主候选池。
    * **质量延迟分 `S_lat`**：融合 `effective_rtt_ms`、动态 `p95_weight` 尾延迟罚分与 `loss_rate` 惩罚；Rust 数据面按「实测区域（`region`）→ 实测国家（`country`）→ 同国跨 ASN 回落 → 节点默认先验 / 地理距离基线」快速查表（详见[网络情报与链路质量感知架构](./network-quality-design.md)）。

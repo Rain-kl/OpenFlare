@@ -247,7 +247,6 @@ type routingSettings struct {
 	directURL   string
 	peerPort    uint16
 	peerIP      string
-	peerGroup   string
 }
 
 func nodeRoutingSettings(node *model.OpenFlareNode) routingSettings {
@@ -259,7 +258,6 @@ func nodeRoutingSettings(node *model.OpenFlareNode) routingSettings {
 	if node.NodeType == nodeTypeEdgeNode {
 		settings.peerPort = node.OFCPeerListenPort
 		settings.peerIP = strings.TrimSpace(node.IP)
-		settings.peerGroup = node.NetworkGroup
 	}
 	return settings
 }
@@ -285,7 +283,6 @@ func buildNodeView(node *model.OpenFlareNode) *View {
 		GeoLongitude:               node.GeoLongitude,
 		GeoManualOverride:          node.GeoManualOverride,
 		GeoSource:                  strings.TrimSpace(node.GeoSource),
-		NetworkGroup:               strings.TrimSpace(node.NetworkGroup),
 		CapacityBandwidthMbps:      node.CapacityBandwidthMbps,
 		CapacityConnections:        node.CapacityConnections,
 		CapacityWeight:             normalizeNodeCapacityWeight(node.CapacityWeight),

@@ -378,14 +378,6 @@ export function NetworkToolsAsnPageClient() {
                         <TableCell>
                           <div className='flex flex-wrap items-center gap-1.5 font-medium'>
                             <span>{row.node_name}</span>
-                            {row.network_group ? (
-                              <Badge
-                                variant='secondary'
-                                className='font-mono text-[11px]'
-                              >
-                                {row.network_group}
-                              </Badge>
-                            ) : null}
                           </div>
                           <div className='text-xs text-muted-foreground'>
                             {row.node_geo || row.node_ip}

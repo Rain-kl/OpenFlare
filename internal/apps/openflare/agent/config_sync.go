@@ -62,7 +62,6 @@ var configProviders = []configProvider{
 	{key: tunnelRoutingKey, describe: describeTunnelRouting},
 	{key: tunnelIngressKey, describe: describeTunnelIngress},
 	{key: ofcNeighborsKey, describe: describeOFCNeighbors},
-	{key: ofcBackboneKey, describe: describeOFCBackbone},
 	{key: ofcTopologyKey, describe: describeOFCTopology},
 	{key: ofcProbeKey, describe: describeOFCProbe},
 	{key: ofcGraphKey, describe: describeOFCGraph},

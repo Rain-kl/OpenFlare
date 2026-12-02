@@ -120,13 +120,14 @@ func TestComputeConnectionModesAndRelayPool(t *testing.T) {
 	// Same-host Edge + Compute (host-A) + Direct URL configured.
 	localEdge := model.OpenFlareNode{
 		NodeID: "edge-local", Name: "Local Edge", NodeType: "edge_node", Engine: "pingora",
-		HostFingerprint: "host-a", LastSeenAt: &now,
+		OwnerUserID: 42, HostFingerprint: "host-a", LastSeenAt: &now,
 	}
 	require.NoError(t, db.Create(&localEdge).Error)
 
 	executor := model.OpenFlareNode{
 		NodeID: "compute-1", Name: "Compute-1", NodeType: model.OpenFlareComputeNodeType, Engine: "pingora",
 		AccessToken:         "compute-access-token-1234567890abcd",
+		OwnerUserID:         42,
 		HostFingerprint:     "host-a",
 		ComputeInvokeSocket: "/run/openflare-compute/function.sock",
 		ComputeDirectURL:    "https://compute-1.example.test:9444",
@@ -136,7 +137,7 @@ func TestComputeConnectionModesAndRelayPool(t *testing.T) {
 	require.NoError(t, db.Create(&executor).Error)
 
 	// Deploy a regional main target & ready serving replica to inspect priority order for localEdge.
-	project := model.ComputeProject{Name: "App"}
+	project := model.ComputeProject{Name: "App", OwnerUserID: 42}
 	require.NoError(t, db.Create(&project).Error)
 	dep := model.ComputeDeployment{ProjectID: project.ID, UploadID: 1}
 	require.NoError(t, db.Create(&dep).Error)
@@ -165,7 +166,7 @@ func TestComputeConnectionModesAndRelayPool(t *testing.T) {
 	// Legacy instances can use local or direct paths. A remote Edge only receives Direct.
 	remoteEdge := model.OpenFlareNode{
 		NodeID: "edge-remote", Name: "Remote Edge", NodeType: "edge_node", Engine: "pingora",
-		HostFingerprint: "host-b", LastSeenAt: &now,
+		OwnerUserID: 42, HostFingerprint: "host-b", LastSeenAt: &now,
 	}
 	require.NoError(t, db.Create(&remoteEdge).Error)
 
@@ -302,9 +303,8 @@ func TestComputeConnectionModesAndRelayPool(t *testing.T) {
 
 	for _, edge := range []*model.OpenFlareNode{&localEdge, &remoteEdge} {
 		edge.OFCPeerPort = 19943
-		edge.NetworkGroup = "compute-ofc"
 		edge.CapabilitiesJSON = fmt.Sprintf("[%q]", protocol.EdgeMeshComputeCapability)
-		require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, edge, "ofc_peer_port", "network_group", "capabilities_json"))
+		require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, edge, "ofc_peer_port", "capabilities_json"))
 	}
 	_, localRoutes, _, err = BuildComputeRouting(ctx, &localEdge)
 	require.NoError(t, err)

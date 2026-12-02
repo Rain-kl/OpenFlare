@@ -11,27 +11,23 @@ import (
 	"time"
 )
 
-// OFCScope selects one owner's graph. Unassigned nodes retain their legacy group
-// until ownership is established.
+// OFCScope selects one owner's graph. Unassigned nodes (OwnerUserID == 0) never
+// share a graph or cache namespace.
 type OFCScope struct {
 	OwnerUserID uint64
-	LegacyGroup string
 }
 
 // OFCScope returns the node's graph membership scope.
 func (node OpenFlareNode) OFCScope() OFCScope {
-	if node.OwnerUserID != 0 {
-		return OFCScope{OwnerUserID: node.OwnerUserID}
-	}
-	return OFCScope{LegacyGroup: node.NetworkGroup}
+	return OFCScope{OwnerUserID: node.OwnerUserID}
 }
 
-// Key keeps owner and legacy records in disjoint namespaces.
+// Key identifies the owner-scoped graph namespace, or "" when unassigned.
 func (s OFCScope) Key() string {
 	if s.OwnerUserID != 0 {
 		return "owner:" + strconv.FormatUint(s.OwnerUserID, 10)
 	}
-	return "legacy:" + s.LegacyGroup
+	return ""
 }
 
 // OpenFlareComputeNodeType identifies a standalone application executor.
@@ -57,7 +53,6 @@ type OpenFlareNode struct {
 	GeoLongitude               *float64   `json:"geo_longitude"`
 	GeoManualOverride          bool       `json:"geo_manual_override" gorm:"not null;default:false"`
 	GeoSource                  string     `json:"geo_source" gorm:"column:geo_source;size:16;not null;default:''"`
-	NetworkGroup               string     `json:"network_group" gorm:"column:network_group;size:64;not null;default:''"`
 	CapacityBandwidthMbps      int        `json:"capacity_bandwidth_mbps" gorm:"column:capacity_bandwidth_mbps;not null;default:0"`
 	CapacityConnections        int        `json:"capacity_connections" gorm:"column:capacity_connections;not null;default:0"`
 	CapacityWeight             int        `json:"capacity_weight" gorm:"column:capacity_weight;not null;default:100"`

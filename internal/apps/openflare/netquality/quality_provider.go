@@ -304,11 +304,10 @@ func buildCompactNodePriors(
 			continue
 		}
 		nodeDefaults[n.NodeID] = qualityapi.CompactNodePrior{
-			NetworkGroup: strings.TrimSpace(n.NetworkGroup),
-			ASN:          n.ASN,
-			Latitude:     n.GeoLatitude,
-			Longitude:    n.GeoLongitude,
-			MedianExtra:  round2(medianFloat64(extrasByNode[n.NodeID])),
+			ASN:         n.ASN,
+			Latitude:    n.GeoLatitude,
+			Longitude:   n.GeoLongitude,
+			MedianExtra: round2(medianFloat64(extrasByNode[n.NodeID])),
 		}
 	}
 	return nodeDefaults

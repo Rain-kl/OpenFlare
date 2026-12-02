@@ -245,7 +245,6 @@ type NodeQualityPrediction struct {
 	NodeGeo               string     `json:"node_geo"`
 	NodeASN               uint32     `json:"node_asn"`
 	NodeASNName           string     `json:"node_asn_name"`
-	NetworkGroup          string     `json:"network_group,omitempty"`
 	GeoSource             string     `json:"geo_source,omitempty"`
 	EffectiveRTTMs        float64    `json:"effective_rtt_ms"`
 	RTTP95Ms              float64    `json:"rtt_p95_ms"`
@@ -284,7 +283,6 @@ type QualityMatrixItem struct {
 	NodeName         string `json:"node_name"`
 	NodeGeo          string `json:"node_geo"`
 	NodeStatus       string `json:"node_status"`
-	NodeNetworkGroup string `json:"node_network_group,omitempty"`
 	NodeGeoSource    string `json:"node_geo_source,omitempty"`
 }
 

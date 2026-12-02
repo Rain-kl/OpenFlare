@@ -30,7 +30,6 @@ export function FlowActionFields({
     node_ids: data.filters?.node_ids ?? [],
     countries: data.filters?.countries ?? [],
     tags: data.filters?.tags ?? [],
-    network_groups: data.filters?.network_groups ?? [],
   };
   const weights = data.weights ?? defaultWeights;
   const [weightText, setWeightText] = useState({

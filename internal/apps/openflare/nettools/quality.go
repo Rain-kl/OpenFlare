@@ -115,7 +115,6 @@ func buildNodeQualityPrediction(n model.OpenFlareNode, res netquality.Prediction
 		NodeGeo:               n.GeoName,
 		NodeASN:               n.ASN,
 		NodeASNName:           n.ASNOrg,
-		NetworkGroup:          n.NetworkGroup,
 		GeoSource:             n.GeoSource,
 		EffectiveRTTMs:        res.RTTMs,
 		RTTP95Ms:              res.RTTP95Ms,
@@ -323,7 +322,6 @@ func ListQualityMatrix(ctx context.Context, query model.NetworkQualityMatrixQuer
 			NodeName:                      n.Name,
 			NodeGeo:                       n.GeoName,
 			NodeStatus:                    n.Status,
-			NodeNetworkGroup:              n.NetworkGroup,
 			NodeGeoSource:                 n.GeoSource,
 		})
 	}

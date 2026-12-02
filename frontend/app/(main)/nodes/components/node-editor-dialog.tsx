@@ -349,7 +349,11 @@ export function NodeEditorDialog({
                 )}
               </p>
             </div>
-            {tagsQuery.isLoading ? (
+            {node?.owner_user_id === '0' ? (
+              <p className='text-xs text-muted-foreground'>
+                {t('editor.unownedTagsNotice')}
+              </p>
+            ) : tagsQuery.isLoading ? (
               <p className='text-xs text-muted-foreground'>
                 {t('tags.loading')}
               </p>

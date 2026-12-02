@@ -196,7 +196,7 @@ func (s *Snapshot) addNodes(
 		}
 		s.Nodes = append(s.Nodes, Node{
 			ID: nodeID(kind, item.ID), RefID: item.ID, NodeID: item.NodeID, Kind: kind,
-			Name: item.Name, Region: item.GeoName, Group: item.NetworkGroup,
+			Name: item.Name, Region: item.GeoName,
 			Status: node.StatusAt(&item, now), LastSeenAt: item.LastSeenAt,
 			Address: item.IP, Access: access, DiagnosticCode: diag,
 		})

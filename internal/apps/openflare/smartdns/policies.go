@@ -353,9 +353,6 @@ func normalizePolicyConfig(strategyType string, cfg PolicyConfig) PolicyConfig {
 	if cfg.Filters.Tags == nil {
 		cfg.Filters.Tags = []string{}
 	}
-	if cfg.Filters.NetworkGroups == nil {
-		cfg.Filters.NetworkGroups = []string{}
-	}
 	return cfg
 }
 

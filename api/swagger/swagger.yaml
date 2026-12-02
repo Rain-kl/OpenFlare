@@ -2528,8 +2528,6 @@ definitions:
         type: string
       measurement_source:
         type: string
-      network_group:
-        type: string
       node_asn:
         type: integer
       node_asn_name:
@@ -2580,8 +2578,6 @@ definitions:
       last_observed_at:
         type: string
       measurement_source:
-        type: string
-      network_group:
         type: string
       node_asn:
         type: integer
@@ -2853,8 +2849,6 @@ definitions:
       node_id:
         type: string
       node_name:
-        type: string
-      node_network_group:
         type: string
       node_status:
         type: string
@@ -3148,8 +3142,6 @@ definitions:
         type: boolean
       name:
         type: string
-      network_group:
-        type: string
       node_type:
         type: string
       ofc_peer_listen_port:
@@ -3400,8 +3392,6 @@ definitions:
       monitoring:
         $ref: '#/definitions/apps_openflare_node.MonitoringView'
       name:
-        type: string
-      network_group:
         type: string
       node_id:
         type: string
@@ -4822,10 +4812,6 @@ definitions:
   apps_openflare_smartdns.PolicyFilters:
     properties:
       countries:
-        items:
-          type: string
-        type: array
-      network_groups:
         items:
           type: string
         type: array
@@ -7210,8 +7196,6 @@ definitions:
         type: number
       median_extra:
         type: number
-      network_group:
-        type: string
     type: object
   github_com_Rain-kl_OpenFlare_internal_openflare_protocol.CompactQualityEntry:
     properties:
@@ -7691,8 +7675,6 @@ definitions:
       memory_usage_percent:
         type: number
       name:
-        type: string
-      network_group:
         type: string
       node_id:
         type: string
@@ -9378,8 +9360,6 @@ definitions:
       last_seen_at:
         type: string
       name:
-        type: string
-      network_group:
         type: string
       node_id:
         type: string

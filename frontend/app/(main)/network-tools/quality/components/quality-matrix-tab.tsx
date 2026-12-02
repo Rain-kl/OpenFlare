@@ -240,11 +240,6 @@ export function QualityMatrixTab({ refreshNonce }: QualityMatrixTabProps) {
                   <TableCell className='text-xs'>
                     <div className='flex flex-wrap items-center gap-1 font-medium'>
                       <span>{row.node_name || row.node_id}</span>
-                      {row.node_network_group ? (
-                        <Badge variant='secondary' className='font-mono'>
-                          {row.node_network_group}
-                        </Badge>
-                      ) : null}
                     </div>
                     <div className='text-muted-foreground'>
                       {row.node_geo || '—'}

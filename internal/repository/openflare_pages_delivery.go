@@ -32,7 +32,7 @@ type PagesDeliveryRow struct {
 
 // ListPagesDelivery reads the active ZIP and published OFPD from one database snapshot.
 func ListPagesDelivery(ctx context.Context, ownerID uint64, projects []uint) ([]PagesDeliveryRow, error) {
-	if len(projects) == 0 {
+	if ownerID == 0 || len(projects) == 0 {
 		return nil, nil
 	}
 	conn, err := pagesDB(ctx)
@@ -61,7 +61,7 @@ type PagesReadWindow struct {
 
 // ListPagesReadWindows returns the unexpired read windows of published projects.
 func ListPagesReadWindows(ctx context.Context, ownerID uint64, projects []uint, now time.Time) ([]PagesReadWindow, error) {
-	if len(projects) == 0 {
+	if ownerID == 0 || len(projects) == 0 {
 		return nil, nil
 	}
 	conn, err := pagesDB(ctx)
@@ -80,6 +80,9 @@ func ListPagesReadWindows(ctx context.Context, ownerID uint64, projects []uint, 
 
 // PagesProjectOwnedBy is the lightweight owner check on the agent artifact path.
 func PagesProjectOwnedBy(ctx context.Context, ownerID uint64, projectID uint) (bool, error) {
+	if ownerID == 0 {
+		return false, nil
+	}
 	conn, err := pagesDB(ctx)
 	if err != nil {
 		return false, err

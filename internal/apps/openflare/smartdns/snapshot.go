@@ -337,7 +337,6 @@ func buildSnapshotNode(
 		IPv6:                  ipv6,
 		Status:                status,
 		Quarantined:           n.IsQuarantined(),
-		NetworkGroup:          strings.TrimSpace(n.NetworkGroup),
 		ASN:                   n.ASN,
 		Country:               country,
 		GeoLatitude:           n.GeoLatitude,

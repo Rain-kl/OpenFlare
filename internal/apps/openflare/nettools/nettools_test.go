@@ -242,10 +242,10 @@ func TestPredictQualityMatrixAndASPathWithRegionAndIPFamily(t *testing.T) {
 	now := time.Now().UTC()
 	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
 		NodeID:           "edge-hk-cn2",
+		OwnerUserID:      1,
 		Name:             "Edge HK CN2",
 		IP:               "1.1.1.1",
 		ASN:              13335,
-		NetworkGroup:     "cn2-gia",
 		GeoSource:        pkgnetintel.GeoSourceCity,
 		Status:           "online",
 		NodeType:         "edge_node",
@@ -255,10 +255,10 @@ func TestPredictQualityMatrixAndASPathWithRegionAndIPFamily(t *testing.T) {
 	}))
 	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
 		NodeID:           "edge-us-bgp",
+		OwnerUserID:      1,
 		Name:             "Edge US BGP",
 		IP:               "2.2.2.2",
 		ASN:              174,
-		NetworkGroup:     "bgp",
 		GeoSource:        pkgnetintel.GeoSourceCountry,
 		Status:           "online",
 		NodeType:         "edge_node",
@@ -377,7 +377,6 @@ func TestPredictQualityMatrixAndASPathWithRegionAndIPFamily(t *testing.T) {
 	require.Len(t, predPayload.Data.Nodes, 2)
 	require.Equal(t, "edge-hk-cn2", predPayload.Data.Nodes[0].NodeID)
 	require.Equal(t, netquality.PredictionMethodCountryRollup, predPayload.Data.Nodes[0].PredictionMethod)
-	require.Equal(t, "cn2-gia", predPayload.Data.Nodes[0].NetworkGroup)
 	require.InDelta(t, 35.0, predPayload.Data.Nodes[0].EffectiveRTTMs, 0.1)
 
 	// 3. Matrix query filters: aggregation_level & ip_family.
@@ -391,7 +390,6 @@ func TestPredictQualityMatrixAndASPathWithRegionAndIPFamily(t *testing.T) {
 	require.NoError(t, json.Unmarshal(listW.Body.Bytes(), &listPayload))
 	require.Equal(t, int64(1), listPayload.Data.Total)
 	require.Equal(t, "CN-GD", listPayload.Data.Results[0].ClientRegion)
-	require.Equal(t, "cn2-gia", listPayload.Data.Results[0].NodeNetworkGroup)
 }
 
 func TestProbeTargetCRUDAndSSRFValidation(t *testing.T) {

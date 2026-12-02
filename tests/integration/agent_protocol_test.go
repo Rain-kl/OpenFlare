@@ -37,6 +37,7 @@ func setupProtocolTestEnv(t *testing.T) (*gin.Engine, func()) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, sqliteDB.AutoMigrate(
+		&model.User{},
 		&model.OpenFlareNode{},
 		&model.OpenFlarePerformancePolicy{},
 		&model.SystemConfig{},

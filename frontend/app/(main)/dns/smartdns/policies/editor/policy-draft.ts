@@ -68,7 +68,6 @@ export function createPolicyDraft(policy?: SmartDNSPolicy): PolicyDraft {
       useTagWeights: policy?.config?.use_tag_weights ?? true,
       countries: policy?.config?.filters?.countries ?? [],
       tags: policy?.config?.filters?.tags ?? [],
-      network_groups: policy?.config?.filters?.network_groups ?? [],
     },
     graph: graph?.nodes?.length ? graph : createDefaultFlowGraph(strategy),
     jdm:
@@ -113,7 +112,6 @@ export function buildPolicyPayload(
         node_ids: policy?.config?.filters?.node_ids ?? [],
         countries: draft.preset.countries,
         tags: draft.preset.tags,
-        network_groups: draft.preset.network_groups,
       },
       ttl,
       max_answers: maxAnswers,

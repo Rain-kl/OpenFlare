@@ -582,7 +582,6 @@ it('edits a node from list actions and preserves input on save error', async () 
     ip: '154.17.25.134',
     ip_manual_override: false,
     auto_update_enabled: true,
-    network_group: 'cn2',
     ofc_peer_listen_port: 19943,
     capacity_bandwidth_mbps: 1000,
     capacity_connections: 5000,
@@ -700,4 +699,17 @@ it('edits a compute instance from card view', async () => {
       }),
     ),
   );
+});
+
+it('shows an unowned badge and boundary notice when any listed node has owner_user_id 0', async () => {
+  vi.mocked(NodeService.listNodePage).mockResolvedValueOnce({
+    page: 1,
+    page_size: 50,
+    total: 1,
+    results: [{ ...node(9), owner_user_id: '0' }],
+  });
+
+  renderPage();
+  expect(await screen.findByText(en.nodes.unownedBadge)).toBeInTheDocument();
+  expect(screen.getByText(en.nodes.unownedNotice)).toBeInTheDocument();
 });

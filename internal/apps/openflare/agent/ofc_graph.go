@@ -26,13 +26,6 @@ func describeOFCGraph(ctx context.Context, node *model.OpenFlareNode) (map[strin
 		node.OFCPeerLinksAt == nil || node.OFCPeerLinksAt.Before(since) {
 		return nil, nil
 	}
-	links := configuredOFCBackbones(ctx, node)
-	if len(links) != 0 {
-		resources, err := describeOFCBackboneGraph(ctx, node, since, links)
-		if err != nil || resources != nil {
-			return resources, err
-		}
-	}
 	if node.HasCapability(ofcThreeHopRevision) {
 		return describeOFCThreeHopGraph(ctx, node, since)
 	}
@@ -131,34 +124,22 @@ func observedOFCLinks(node model.OpenFlareNode) map[string]protocol.OFCLinkObser
 	return result
 }
 
-// ObservedOFCGraph returns live QUIC data links acknowledged by both peers.
+// ObservedOFCGraph returns live QUIC data links acknowledged by both peers within the same owner.
 // This is an inventory projection. It does not change forwarding authorization.
 func ObservedOFCGraph(nodes []model.OpenFlareNode, now time.Time) []protocol.OFCGraphEdge {
-	members := make(map[string]ofcGraphMember, len(nodes))
-	for _, node := range nodes {
-		if node.NodeType != nodeTypeEdge || node.IsQuarantined() ||
-			node.OFCPeerLinksAt == nil || !node.OFCPeerLinksAt.After(now.Add(-ofcPeerLifetime)) {
-			continue
-		}
-		var samples []protocol.OFCLinkObservation
-		if json.Unmarshal([]byte(node.OFCPeerLinksJSON), &samples) != nil || len(samples) > maxOFCReports {
-			continue
-		}
-		member := ofcGraphMember{node: node, links: make(map[string]protocol.OFCLinkObservation, len(samples))}
-		for _, sample := range samples {
-			if !sample.Probe && !sample.Staging && validOFCLinkObservation(node.NodeID, sample) {
-				member.links[sample.NodeID] = sample
-			}
-		}
-		members[node.NodeID] = member
-	}
+	members := collectObservedOFCMembers(nodes, now)
 	var edges []protocol.OFCGraphEdge
 	for from, member := range members {
 		for to := range member.links {
-			if from < to {
-				if edge, ok := confirmedOFCGraphEdge(member, members[to], false); ok {
-					edges = append(edges, edge)
-				}
+			if from >= to {
+				continue
+			}
+			peer, ok := members[to]
+			if !ok || peer.node.OwnerUserID != member.node.OwnerUserID {
+				continue
+			}
+			if edge, ok := confirmedOFCGraphEdge(member, peer, false); ok {
+				edges = append(edges, edge)
 			}
 		}
 	}
@@ -169,4 +150,26 @@ func ObservedOFCGraph(nodes []model.OpenFlareNode, now time.Time) []protocol.OFC
 		return strings.Compare(a.A, b.A)
 	})
 	return edges
+}
+
+func collectObservedOFCMembers(nodes []model.OpenFlareNode, now time.Time) map[string]ofcGraphMember {
+	members := make(map[string]ofcGraphMember, len(nodes))
+	for _, node := range nodes {
+		if node.NodeType != nodeTypeEdge || node.OwnerUserID == 0 || node.IsQuarantined() ||
+			node.OFCPeerLinksAt == nil || !node.OFCPeerLinksAt.After(now.Add(-ofcPeerLifetime)) {
+			continue
+		}
+		var samples []protocol.OFCLinkObservation
+		if json.Unmarshal([]byte(node.OFCPeerLinksJSON), &samples) != nil || len(samples) > maxOFCReports {
+			continue
+		}
+		member := ofcGraphMember{node: node, links: make(map[string]protocol.OFCLinkObservation, len(samples))}
+		for _, sample := range samples {
+			if !sample.Probe && !sample.Staging && !sample.Backbone && validOFCLinkObservation(node.NodeID, sample) {
+				member.links[sample.NodeID] = sample
+			}
+		}
+		members[node.NodeID] = member
+	}
+	return members
 }
