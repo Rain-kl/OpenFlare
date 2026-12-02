@@ -206,7 +206,10 @@ describe('Edge node detail tabs', () => {
       updated_at: new Date().toISOString(),
     };
     vi.mocked(TunnelService.getTopology).mockResolvedValue({
-      tunnels: [{ id: 3, name: 'DmitPro' }] as TunnelView[],
+      tunnels: [
+        { id: 3, name: 'DmitPro' },
+        { id: 4, name: 'Backup tunnel' },
+      ] as TunnelView[],
       connectors: [
         { connector_id: 'dmit-connector', hostname: 'DMIT' },
       ] as TunnelConnectorView[],
@@ -220,6 +223,7 @@ describe('Edge node detail tabs', () => {
           rtt_ms: 74,
         },
         { ...validLink, id: 4, relay_verified_at: null, rtt_ms: 19 },
+        { ...validLink, id: 5, tunnel_id: 4, primary_link: false, rtt_ms: 0 },
       ],
     });
     vi.mocked(NodeService.setTunnelIngressPort).mockResolvedValue(undefined);
@@ -234,20 +238,59 @@ describe('Edge node detail tabs', () => {
       await screen.findByRole('link', { name: 'DmitPro' }),
     ).toHaveAttribute('href', '/tunnels/detail?id=3');
     expect(screen.getByText('32 ms')).toBeInTheDocument();
+    const links = within(screen.getByRole('table', { name: t.linkDetails }));
+    const unmeasured = within(
+      links.getByRole('row', { name: /Backup tunnel/ }),
+    );
+    expect(unmeasured.getByRole('cell', { name: '—' })).toBeInTheDocument();
     expect(mockChart).toHaveBeenCalledWith(
       expect.objectContaining({
         series: [expect.objectContaining({ data: [0, 1, 0, 0] })],
       }),
     );
 
-    const checkbox = screen.getByRole('checkbox', { name: t.enableIngress });
+    const settings = screen.getByRole('button', { name: t.settingsTitle });
+    expect(
+      screen.queryByRole('checkbox', { name: t.enableIngress }),
+    ).toBeNull();
+    fireEvent.click(settings);
+    const dialog = await screen.findByRole('dialog', { name: t.settingsTitle });
+    const checkbox = within(dialog).getByRole('checkbox', {
+      name: t.enableIngress,
+    });
     expect(checkbox).toBeChecked();
+    fireEvent.change(within(dialog).getByRole('textbox', { name: t.port }), {
+      target: { value: '65536' },
+    });
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(t.portRange);
+    expect(
+      within(dialog).getByRole('button', { name: en.common.save }),
+    ).toBeDisabled();
     fireEvent.click(checkbox);
+    expect(within(dialog).getByText(t.settingsHint)).toBeInTheDocument();
     expect(NodeService.setTunnelIngressPort).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: en.common.save }));
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: en.common.cancel }),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(settings).toHaveFocus();
+
+    fireEvent.click(settings);
+    const reopened = within(
+      await screen.findByRole('dialog', { name: t.settingsTitle }),
+    );
+    expect(
+      reopened.getByRole('checkbox', { name: t.enableIngress }),
+    ).toBeChecked();
+    expect(reopened.getByRole('textbox', { name: t.port })).toHaveValue(
+      '19944',
+    );
+    fireEvent.click(reopened.getByRole('checkbox', { name: t.enableIngress }));
+    fireEvent.click(reopened.getByRole('button', { name: en.common.save }));
     await waitFor(() =>
       expect(NodeService.setTunnelIngressPort).toHaveBeenCalledWith(1, 0),
     );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('shows host resources and ping in the overview', async () => {
