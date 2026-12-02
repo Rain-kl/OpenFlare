@@ -457,21 +457,23 @@ class TLSOriginServer(http.server.ThreadingHTTPServer):
         super().__init__(address, TLSOrigin)
 
 
-def start_ws_tls_origin(cert_path, key_path):
-    """Serve WebSocket over self-signed TLS advertising h2 and http/1.1 ALPN."""
+def start_ws_origin(cert_path=None, key_path=None):
+    """Serve WebSocket, optionally over TLS advertising h2 and http/1.1 ALPN."""
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
     listener.listen(16)
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.load_cert_chain(cert_path, key_path)
-    ctx.set_alpn_protocols(["h2", "http/1.1"])
+    ctx = None
+    if cert_path is not None:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(cert_path, key_path)
+        ctx.set_alpn_protocols(["h2", "http/1.1"])
     state = {"alpn": [], "stop": False}
 
     def handle(raw_conn):
         conn = None
         try:
-            conn = ctx.wrap_socket(raw_conn, server_side=True)
-            negotiated = conn.selected_alpn_protocol()
+            conn = ctx.wrap_socket(raw_conn, server_side=True) if ctx else raw_conn
+            negotiated = conn.selected_alpn_protocol() if ctx else None
             state["alpn"].append(negotiated)
             if negotiated == "h2":
                 conn.close()
@@ -830,7 +832,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
         certificate, key = root / "cert.pem", root / "key.pem"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
                         "-subj", "/CN=pages.edge.test", "-days", "1",
-                        "-addext", "subjectAltName=DNS:pages.edge.test,DNS:compute.edge.test,DNS:direct.edge.test,DNS:proxy-direct.edge.test,DNS:local.edge.test,DNS:tunnel.edge.test,DNS:wasi.edge.test",
+                        "-addext", "subjectAltName=DNS:pages.edge.test,DNS:compute.edge.test,DNS:direct.edge.test,DNS:proxy-direct.edge.test,DNS:local.edge.test,DNS:tunnel.edge.test,DNS:tunnel-ws.edge.test,DNS:wasi.edge.test",
                         "-out", str(certificate), "-keyout", str(key)], check=True, capture_output=True)
         cert, key_pem = certificate.read_text(), key.read_text()
         cert_hash = hashlib.sha256((cert.strip() + "\n").encode()).hexdigest()
@@ -941,8 +943,10 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
             ]
             snapshot["snapshot"]["waf"]["bindings"] = []
         if tunnel_connector:
-            snapshot["snapshot"]["routes"] = [route("", 20, "tunnel.edge.test", upstreams=[],
-                                                    upstream_type="tunnel", tunnel_id=7)]
+            snapshot["snapshot"]["routes"] = [
+                route("", 20, "tunnel.edge.test", upstreams=[], upstream_type="tunnel", tunnel_id=7),
+                route("", 21, "tunnel-ws.edge.test", upstreams=[], upstream_type="tunnel", tunnel_id=7),
+            ]
             snapshot["snapshot"]["waf"]["bindings"] = []
         active["payload_json"] = json.dumps(snapshot)
         active["payload_checksum"] = hashlib.sha256(active["payload_json"].encode()).hexdigest()
@@ -1070,6 +1074,9 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
             b, b_port, b_edge = start_node("fixture-b", prewarm=diffusion)
             if tunnel_connector:
                 noise_port = unused_port()
+                ws_origin, ws_state = start_ws_origin()
+                cleanup.callback(ws_origin.close)
+                cleanup.callback(ws_state.update, stop=True)
                 class Echo(socketserver.BaseRequestHandler):
                     def handle(self):
                         data = self.request.recv(128)
@@ -1117,7 +1124,9 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                                           preferred_transport="noise", candidate_relays=[dict(id=target_id, relay_id=b.node_id,
                                           public_addr="127.0.0.1", transport_port=noise_port, noise_public_key=public_key,
                                           supported_transports=["noise"])], attachments=[], routes=[dict(route_id=20,
-                                          domains=["tunnel.edge.test"], target_addr=f"127.0.0.1:{a.server_port}", target_protocol="http")],
+                                          domains=["tunnel.edge.test"], target_addr=f"127.0.0.1:{a.server_port}", target_protocol="http"),
+                                          dict(route_id=21, domains=["tunnel-ws.edge.test"],
+                                               target_addr=f"127.0.0.1:{ws_origin.getsockname()[1]}", target_protocol="http")],
                                           services=l4_rules)
                 a.connector_grants = [dict(service, relay_id=target_id, relay_public_id=b.node_id, session_token="fixture-session-token")]
                 wait_for(lambda: any(hb.get("tunnel_ingress", {}).get("port") == noise_port for hb in b.heartbeats))
@@ -1148,6 +1157,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                     expected = b"tunnel.edge.test /tunnel-fixture\n200"
                     assert wait_for(lambda: tunnel_request(b_port) == expected)
                     assert wait_for(lambda: tunnel_request(a_port) == expected)
+                    assert_ws_echo(a_port, "tunnel-ws.edge.test")
                     with socket.create_connection(("127.0.0.1", user_tcp_port), 3) as tcp:
                         tcp.sendall(b"tcp through edge")
                         assert tcp.recv(128) == b"tcp through edge"
@@ -1160,7 +1170,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 except Exception:
                     print(connector_log.read_text(), file=sys.stderr)
                     raise
-                print("Edge Tunnel HTTP, TCP and UDP passed through the single Noise ingress")
+                print("Edge Tunnel HTTP, WebSocket, TCP and UDP passed through the single Noise ingress")
                 return
             if compute_ingress:
                 compute_binary, package_path = compute_ingress
@@ -2808,7 +2818,7 @@ def main(binary):
                         "-subj", "/CN=selfsigned-ws.invalid", "-days", "1",
                         "-out", str(ws_cert), "-keyout", str(ws_key)],
                        check=True, capture_output=True)
-        ws_origin_socket, ws_origin_state = start_ws_tls_origin(ws_cert, ws_key)
+        ws_origin_socket, ws_origin_state = start_ws_origin(ws_cert, ws_key)
         ws_origin = f"https://127.0.0.1:{ws_origin_socket.getsockname()[1]}"
         server.pages = make_pages(1, b"first page")
         server.pages_download_gate = threading.Event()
