@@ -275,6 +275,8 @@ func buildNodeView(node *model.OpenFlareNode) *View {
 		NodeID:                     node.NodeID,
 		Name:                       node.Name,
 		IP:                         node.IP,
+		TunnelIngressPort:          node.TunnelIngressPort,
+		TunnelIngressLivePort:      node.TunnelIngressLivePort,
 		IPManualOverride:           node.IPManualOverride,
 		ASN:                        node.ASN,
 		ASNOrg:                     strings.TrimSpace(node.ASNOrg),

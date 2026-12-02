@@ -155,6 +155,12 @@ func applyNodeRuntime(ctx context.Context, node *model.OpenFlareNode, payload pr
 	node.ContractVersion = payload.ContractVersion
 	updateNodeCapability(ctx, node, model.EdgeUpdateCapability, payload.EdgeUpdateSupported)
 	updateNodeCapability(ctx, node, protocol.ComputeExecutorCapability, payload.ComputeExecutorSupported)
+	report := payload.TunnelIngress
+	updateNodeCapability(ctx, node, protocol.TunnelIngressCapability, report != nil)
+	node.TunnelIngressLivePort = 0
+	if report != nil && report.Port == node.TunnelIngressPort {
+		node.TunnelIngressLivePort = report.Port
+	}
 	applyOFCPeerAndCapabilities(ctx, node, payload.OFCPeer)
 	node.OpenrestyStatus = normalizeOpenrestyStatus(payload.OpenrestyStatus)
 	node.OpenrestyMessage = truncateForDatabase(payload.OpenrestyMessage, maxDatabaseTextLength)
@@ -313,6 +319,7 @@ func collectHeartbeatChanges(previous *model.OpenFlareNode, current *model.OpenF
 	appendIfChanged("compute_direct_listen", previous.ComputeDirectListen, current.ComputeDirectListen)
 	appendIfChanged("compute_advertised_direct_url", previous.ComputeAdvertisedDirectURL, current.ComputeAdvertisedDirectURL)
 	appendIfChanged("ofc_peer_port", previous.OFCPeerPort, current.OFCPeerPort)
+	appendIfChanged("tunnel_ingress_live_port", previous.TunnelIngressLivePort, current.TunnelIngressLivePort)
 	appendIfChanged("ofc_peer_certificate", previous.OFCPeerCertificate, current.OFCPeerCertificate)
 	appendIfChanged("ofc_peer_links_json", previous.OFCPeerLinksJSON, current.OFCPeerLinksJSON)
 	if !lastSeenAtEqual(previous.OFCPeerLinksAt, current.OFCPeerLinksAt) {

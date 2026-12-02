@@ -142,6 +142,7 @@ pub fn run_server(
             access_logs,
             performance: performance.clone(),
             tunnel_routing,
+            tunnel_ingress: control.tunnel_ingress(),
             compute_ingress: control.compute_ingress(),
             compute_routes: control.compute_routes(),
             compute_paths: control.compute_paths(),

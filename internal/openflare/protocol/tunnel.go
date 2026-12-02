@@ -113,6 +113,23 @@ type RelayVerifiedAttachment struct {
 	ActiveStreams int    `json:"active_streams"`
 }
 
+// TunnelIngressCapability identifies an Edge with the single-port Tunnel runtime.
+const TunnelIngressCapability = "tunnel-ingress-v1"
+
+// TunnelIngressReport carries listener and lease proofs from an authenticated Edge.
+type TunnelIngressReport struct {
+	Port                uint16                    `json:"port"`
+	VerifiedAttachments []RelayVerifiedAttachment `json:"verified_attachments"`
+}
+
+// TunnelIngressConfig supplies only the services authorized for one Edge.
+type TunnelIngressConfig struct {
+	Port            uint16             `json:"port"`
+	NoisePrivateKey string             `json:"noise_private_key"`
+	NoisePublicKey  string             `json:"noise_public_key"`
+	Services        []RelayServiceSpec `json:"services"`
+}
+
 // RelayHeartbeatPayload carries runtime status and active verified connector sessions from openflare-relay.
 type RelayHeartbeatPayload struct {
 	Version             string                    `json:"version"`
@@ -288,6 +305,7 @@ type TunnelL4ServiceRule struct {
 
 // TunnelConnectorConfigResponse returns candidate relays, active attachment grants, CIDR policies, and routes.
 type TunnelConnectorConfigResponse struct {
+	EdgeIngress        bool                             `json:"edge_ingress,omitempty"`
 	TunnelID           uint                             `json:"tunnel_id"`
 	TunnelPublicID     string                           `json:"tunnel_public_id"`
 	Name               string                           `json:"name"`
@@ -336,6 +354,9 @@ type TunnelNegotiateAttachmentsResponse struct {
 
 // TunnelEdgeRelayEndpoint describes one healthy relay gateway PoP for an active tunnel in tunnel-routing.v1.
 type TunnelEdgeRelayEndpoint struct {
+	MeshTarget          string `json:"mesh_target,omitempty"`
+	ValidUntilUnix      int64  `json:"valid_until_unix,omitempty"`
+	PrimaryLink         bool   `json:"-"`
 	RelayID             uint   `json:"relay_id"`
 	RelayPublicID       string `json:"relay_public_id"`
 	GatewayURL          string `json:"gateway_url"`

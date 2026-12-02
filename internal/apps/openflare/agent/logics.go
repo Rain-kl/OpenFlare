@@ -19,6 +19,8 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/compute"
 	ofgeoip "github.com/Rain-kl/Wavelet/internal/apps/openflare/geoip"
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/node"
+	"github.com/Rain-kl/Wavelet/internal/apps/openflare/tunnel"
+	"github.com/Rain-kl/Wavelet/internal/apps/openflare/websocket"
 	"github.com/Rain-kl/Wavelet/internal/listener"
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/pkg/logger"
@@ -201,6 +203,11 @@ func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload p
 		reportedAt = *authNode.LastSeenAt
 	}
 	PersistHeartbeatObservability(ctx, authNode.NodeID, payload, reportedAt)
+	if changed, proofErr := tunnel.VerifyEdgeTunnelReport(ctx, authNode, payload.TunnelIngress, reportedAt); proofErr != nil {
+		logger.ErrorF(ctx, "verify Tunnel ingress attachments for edge %s: %v", authNode.NodeID, proofErr)
+	} else if changed {
+		websocket.NotifyAgentConfigChanged(ctx)
+	}
 	recordComputeMetrics(ctx, authNode, payload.ComputeMetrics, reportedAt)
 	if len(payload.ComputePathObservations) > 0 {
 		if obsErr := compute.PersistEdgeComputeObservations(ctx, authNode, payload.ComputePathObservations, reportedAt); obsErr != nil {

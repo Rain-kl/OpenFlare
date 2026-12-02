@@ -58,6 +58,9 @@ sysinfo = "0.37"
 zeroize = "1"
 zentinel-modsec = { git = "https://github.com/zentinelproxy/zentinel-modsec.git", rev = "f85a24022ca85eec0e1e502623f963e91eca07bc" }
 openflare-compute-call = { path = "../shared/compute-call", features = ["control"] }
+openflare-rathole-client = { path = "../shared/rathole-client" }
+openflare-relay = { path = "../tunnel/relay" }
+openflare-tunnel-common = { path = "../tunnel/common" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"

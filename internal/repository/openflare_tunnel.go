@@ -14,6 +14,8 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+const colEdgeNodeID = "edge_node_id"
+
 // ListTunnelRelayPools returns all relay pools ordered by default first then id asc.
 func ListTunnelRelayPools(ctx context.Context) ([]model.TunnelRelayPool, error) {
 	conn := db.DB(ctx)
@@ -543,14 +545,18 @@ func ListActiveVerifiedAttachments(ctx context.Context, now time.Time) ([]model.
 
 // ListRelayAuthorizedAttachments returns non-stale, non-expired attachments for a specific relay.
 func ListRelayAuthorizedAttachments(ctx context.Context, relayID uint, now time.Time) ([]model.TunnelAttachment, error) {
+	return listAuthorizedTunnelAttachments(ctx, "relay_id", relayID, now)
+}
+
+func listAuthorizedTunnelAttachments(ctx context.Context, column string, id uint, now time.Time) ([]model.TunnelAttachment, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, errors.New(errDatabaseNotInitialized)
 	}
 	var attachments []model.TunnelAttachment
 	if err := conn.
-		Where("relay_id = ? AND state IN ? AND (lease_expires_at IS NULL OR lease_expires_at > ?)",
-			relayID,
+		Where(column+" = ? AND state IN ? AND (lease_expires_at IS NULL OR lease_expires_at > ?)",
+			id,
 			[]string{
 				model.TunnelAttachmentStateConnecting,
 				model.TunnelAttachmentStateActive,
@@ -573,16 +579,22 @@ func ReconcileConnectorAttachments(ctx context.Context, connectorID string, desi
 	}
 	return conn.Transaction(func(tx *gorm.DB) error {
 		keepRelayIDs := make([]uint, 0, len(desired))
+		keepEdgeIDs := make([]uint, 0, len(desired))
 		for i := range desired {
 			item := &desired[i]
-			keepRelayIDs = append(keepRelayIDs, item.RelayID)
+			if item.EdgeNodeID != 0 {
+				keepEdgeIDs = append(keepEdgeIDs, item.EdgeNodeID)
+			} else {
+				keepRelayIDs = append(keepRelayIDs, item.RelayID)
+			}
 			if err := tx.Clauses(clause.OnConflict{
-				Columns: []clause.Column{{Name: "connector_id"}, {Name: colRelayID}},
+				Columns: []clause.Column{{Name: "connector_id"}, {Name: colRelayID}, {Name: colEdgeNodeID}},
 				DoUpdates: clause.AssignmentColumns([]string{
 					colTunnelID,
 					"service_name",
 					"session_token",
 					"transport",
+					"primary_link",
 					colState,
 					colRelayRTTMs,
 					"relay_verified_at",
@@ -594,13 +606,18 @@ func ReconcileConnectorAttachments(ctx context.Context, connectorID string, desi
 			}
 		}
 
-		q := tx.Model(&model.TunnelAttachment{}).Where("connector_id = ?", connectorID)
+		q := tx.Model(&model.TunnelAttachment{}).Where("connector_id = ? AND state IN ?", connectorID,
+			[]string{model.TunnelAttachmentStateConnecting, model.TunnelAttachmentStateActive})
 		if len(keepRelayIDs) > 0 {
 			q = q.Where("relay_id NOT IN ?", keepRelayIDs)
 		}
+		if len(keepEdgeIDs) > 0 {
+			q = q.Where("edge_node_id <> 0 AND edge_node_id NOT IN ?", keepEdgeIDs)
+		}
 		return q.Updates(map[string]any{
-			colState:     model.TunnelAttachmentStateDraining,
-			colUpdatedAt: time.Now().UTC(),
+			colState:       model.TunnelAttachmentStateDraining,
+			"primary_link": false,
+			colUpdatedAt:   time.Now().UTC(),
 		}).Error
 	})
 }
@@ -622,6 +639,15 @@ func ReconcileRelayVerifiedAttachments(
 	now time.Time,
 	leaseTTL time.Duration,
 ) (bool, error) {
+	return reconcileVerifiedTunnelAttachments(ctx, "relay_id", relayID, proofs, now, leaseTTL)
+}
+
+// ReconcileEdgeTunnelAttachments changes only the authenticated Edge's attachments.
+func ReconcileEdgeTunnelAttachments(ctx context.Context, edgeID uint, proofs []VerifiedAttachmentProof, now time.Time, ttl time.Duration) (bool, error) {
+	return reconcileVerifiedTunnelAttachments(ctx, colEdgeNodeID, edgeID, proofs, now, ttl)
+}
+
+func reconcileVerifiedTunnelAttachments(ctx context.Context, column string, id uint, proofs []VerifiedAttachmentProof, now time.Time, leaseTTL time.Duration) (bool, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return false, errors.New(errDatabaseNotInitialized)
@@ -629,7 +655,11 @@ func ReconcileRelayVerifiedAttachments(
 	changed := false
 	err := conn.Transaction(func(tx *gorm.DB) error {
 		var existing []model.TunnelAttachment
-		if err := tx.Where("relay_id = ?", relayID).Find(&existing).Error; err != nil {
+		q := tx.Where(column+" = ?", id)
+		if column == colEdgeNodeID {
+			q = q.Where("lease_expires_at > ? AND state <> ?", now, model.TunnelAttachmentStateStale)
+		}
+		if err := q.Find(&existing).Error; err != nil {
 			return err
 		}
 		byConnector := make(map[string]model.TunnelAttachment, len(existing))
@@ -645,21 +675,22 @@ func ReconcileRelayVerifiedAttachments(
 				continue
 			}
 			verifiedConnectors[proof.ConnectorID] = struct{}{}
-			if att.State != model.TunnelAttachmentStateActive {
-				changed = true
-			}
 			nextState := att.State
 			if nextState == model.TunnelAttachmentStateConnecting || nextState == model.TunnelAttachmentStateStale {
 				nextState = model.TunnelAttachmentStateActive
+				changed = true
 			}
-			if err := tx.Model(&model.TunnelAttachment{}).Where("id = ? AND service_name = ?", att.ID, att.ServiceName).Updates(map[string]any{
+			updates := map[string]any{
 				colState:            nextState,
-				"rtt_ms":            proof.RTTMs,
-				"active_streams":    proof.ActiveStreams,
+				"active_streams":    max(0, proof.ActiveStreams),
 				"relay_verified_at": now,
-				colLeaseExpiresAt:   expiresAt,
 				colUpdatedAt:        now,
-			}).Error; err != nil {
+			}
+			if column == "relay_id" {
+				updates[colLeaseExpiresAt] = expiresAt
+				updates[colRelayRTTMs] = proof.RTTMs
+			}
+			if err := tx.Model(&model.TunnelAttachment{}).Where("id = ? AND service_name = ?", att.ID, att.ServiceName).Updates(updates).Error; err != nil {
 				return err
 			}
 		}
@@ -670,7 +701,7 @@ func ReconcileRelayVerifiedAttachments(
 			}
 			if att.State == model.TunnelAttachmentStateActive || att.State == model.TunnelAttachmentStateDraining {
 				changed = true
-				if err := tx.Model(&model.TunnelAttachment{}).Where("id = ? AND service_name = ?", att.ID, att.ServiceName).Updates(map[string]any{
+				if err := tx.Model(&model.TunnelAttachment{}).Where("id = ? AND service_name = ? AND state = ?", att.ID, att.ServiceName, att.State).Updates(map[string]any{
 					colState:     model.TunnelAttachmentStateStale,
 					colUpdatedAt: now,
 				}).Error; err != nil {

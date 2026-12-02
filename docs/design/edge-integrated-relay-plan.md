@@ -2,6 +2,12 @@
 
 方案稿，按 `f1a0c283` 的源码核对。Edge 增加「内网穿透」能力，复用节点身份、心跳、发布和管理入口。连接器使用单一公网接入端口，Edge 之间复用 Mesh，独立 Relay、对外网关端口及中继池在完成接管后退役。区域选择依赖 [任务一](./node-region-tags-plan.md)，接入和主备策略供 [任务三](./compute-rolling-deploy-plan.md) 复用。
 
+## 已实现的接管阶段
+
+在「节点 → Edge 详情 → 内网穿透」设置 TCP 接入端口，填 `0` 停用。等节点显示「已监听」后，在 Tunnel 编辑中选择主区域或区域标签，并运行新版 `openflared`。现有 Tunnel 的令牌、ID 和 HTTP 站点绑定可继续使用。连接器通过单个 TCP Noise 端口接入，其他同用户 Edge 从 Mesh 转发。
+
+主区域查找该用户已监听的 Edge，子区域再按标签过滤。旧 HTTP 中继在兼容期继续服务旧连接器。旧 TCP/UDP 服务需先完成原地址接管。旧 Relay 退役还依赖 Compute 的异机接入切换。
+
 ## 当前网关有两个调用方
 
 1. Edge 根据 `tunnel-routing.v1` 里的 `gateway_url` 把站点 HTTP/WS 请求发给 Relay。网关按 Tunnel 找本机健康 Connector，并轮换顺序。关闭公网网关前需要切换站点数据路径并明确主备顺序。 [Edge 转发入口](../../components/edge/src/proxy/upstream.rs#L335) · [健康 Connector 选路](../../components/tunnel/relay/src/gateway.rs#L166)

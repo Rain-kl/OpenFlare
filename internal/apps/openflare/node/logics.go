@@ -90,6 +90,8 @@ type View struct {
 	Name                       string                 `json:"name"`
 	IP                         string                 `json:"ip"`
 	OFCPeerListenPort          uint16                 `json:"ofc_peer_listen_port,omitempty"`
+	TunnelIngressPort          uint16                 `json:"tunnel_ingress_port"`
+	TunnelIngressLivePort      uint16                 `json:"tunnel_ingress_live_port"`
 	IPManualOverride           bool                   `json:"ip_manual_override"`
 	ASN                        uint32                 `json:"asn"`
 	ASNOrg                     string                 `json:"asn_org"`
@@ -348,6 +350,27 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 	view := buildNodeView(node)
 	attachNodeTagsToViews(ctx, []*View{view})
 	return view, nil
+}
+
+// SetTunnelIngressPort updates only the Edge's TCP ingress setting.
+func SetTunnelIngressPort(ctx context.Context, ownerID uint64, id uint, port uint16) error {
+	node, err := repository.GetOpenFlareNodeByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if ownerID == 0 || node.OwnerUserID != ownerID || node.NodeType != "edge_node" {
+		return gorm.ErrRecordNotFound
+	}
+	if node.TunnelIngressPort == port {
+		return nil
+	}
+	if err := repository.UpdateOpenFlareNodeColumns(ctx, node, map[string]any{
+		"tunnel_ingress_port": port, "tunnel_ingress_live_port": 0,
+	}); err != nil {
+		return err
+	}
+	ofws.NotifyAgentConfigChanged(ctx)
+	return nil
 }
 
 func normalizeNodeNetworkGroup(raw string) string {

@@ -40,6 +40,8 @@ pub(crate) struct Edge {
     backbone_route: bool,
     #[serde(default)]
     pub(crate) compute: bool,
+    #[serde(default)]
+    pub(crate) tunnel: bool,
 }
 
 #[derive(Default)]
@@ -87,6 +89,7 @@ impl Graph {
                     && left.backbone == right.backbone
                     && left.backbone_route == right.backbone_route
                     && left.compute == right.compute
+                    && left.tunnel == right.tunnel
             })
     }
 
@@ -395,6 +398,7 @@ mod tests {
             backbone: false,
             backbone_route: false,
             compute: true,
+            tunnel: false,
         };
         let graph = Graph::new(
             vec![

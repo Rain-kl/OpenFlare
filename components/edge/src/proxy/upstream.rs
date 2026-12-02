@@ -351,6 +351,35 @@ impl ProxyService {
         while ctx.upstream_index < ctx.tunnel_relays.len() {
             let relay = ctx.tunnel_relays[ctx.upstream_index].clone();
             ctx.upstream_index += 1;
+            if !relay.mesh_target.is_empty() {
+                if relay.valid_until_unix <= crate::mesh::route::now_millis() / 1000 {
+                    continue;
+                }
+                let mut peer = if relay.is_colocated {
+                    let Some(address) = self.tunnel_ingress.addresses(tunnel_id).await.into_iter().next() else {
+                        continue;
+                    };
+                    self.configure_peer(address, false, String::new(), websocket_upgrade)
+                } else {
+                    let Some(connector) = self.mesh.get().and_then(|mesh| {
+                        crate::tunnel::connector(mesh, &relay.mesh_target, tunnel_id)
+                    }) else {
+                        continue;
+                    };
+                    let mut peer = self.configure_peer(
+                        SocketAddr::from(([127, 0, 0, 1], 0)),
+                        false,
+                        String::new(),
+                        websocket_upgrade,
+                    );
+                    peer.group_key = rand::random();
+                    peer.options.custom_l4 = Some(Arc::new(connector));
+                    peer
+                };
+                peer.options.alpn = ALPN::H1;
+                ctx.active_tunnel_relay = Some(relay);
+                return Ok(peer);
+            }
             let upstream = normalize_upstream(&relay.gateway_url).map_err(|error| {
                 Error::because(InternalError, "invalid tunnel relay gateway URL", error)
             })?;
@@ -441,6 +470,9 @@ impl ProxyService {
                     !route.is_pages() && ctx.upstream_index < route.upstreams.len()
                 }
             });
+        if ctx.active_tunnel_relay.as_ref().is_some_and(|relay| !relay.mesh_target.is_empty()) {
+            error = Error::because(HTTPStatus(503), "Tunnel attachment is unreachable", error);
+        }
         error.set_retry(has_fallback);
         error
     }
@@ -500,21 +532,20 @@ impl ProxyService {
             "x-forwarded-proto",
             if ctx.https { "https" } else { "http" },
         )?;
-        if let Some(tunnel_id) = route.tunnel_id.filter(|_| route.is_tunnel()) {
-            let tunnel_id_str = tunnel_id.to_string();
-            let route_id_str = route.id.to_string();
-            set_header("x-openflare-tunnel-id", &tunnel_id_str)?;
-            set_header("x-openflare-route-id", &route_id_str)?;
-            if let Some(relay) = ctx.active_tunnel_relay.as_ref() {
-                set_header("x-openflare-relay-auth", &relay.gateway_secret)?;
-            }
-        }
         for header in &route.custom_headers {
             let name =
                 http::header::HeaderName::from_bytes(header.key.as_bytes()).map_err(|error| {
                     Error::because(InternalError, "invalid configured header name", error)
                 })?;
             upstream_request.insert_header(name, header.value.as_str())?;
+        }
+        if let Some(tunnel_id) = route.tunnel_id.filter(|_| route.is_tunnel()) {
+            upstream_request.insert_header("x-openflare-tunnel-id", tunnel_id.to_string())?;
+            upstream_request.insert_header("x-openflare-route-id", route.id.to_string())?;
+            upstream_request.remove_header("x-openflare-relay-auth");
+            if let Some(relay) = ctx.active_tunnel_relay.as_ref().filter(|relay| relay.mesh_target.is_empty()) {
+                upstream_request.insert_header("x-openflare-relay-auth", relay.gateway_secret.as_str())?;
+            }
         }
         if let Some(deployment) = ctx.compute_deployment {
             for name in [

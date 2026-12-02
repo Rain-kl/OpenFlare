@@ -40,6 +40,10 @@ func GetTopology(ctx context.Context) (*TunnelTopologyView, error) {
 	}
 
 	relayMap := loadRelayMap(ctx)
+	edgeMap, err := loadAttachmentEdges(ctx, attachments)
+	if err != nil {
+		return nil, err
+	}
 	now := time.Now().UTC()
 	offlineWindow := resolveRelayOfflineWindow(ctx)
 
@@ -49,7 +53,7 @@ func GetTopology(ctx context.Context) (*TunnelTopologyView, error) {
 	}
 	attViews := make([]TunnelAttachmentView, 0, len(attachments))
 	for i := range attachments {
-		attViews = append(attViews, buildAttachmentView(&attachments[i], relayMap))
+		attViews = append(attViews, buildAttachmentView(&attachments[i], relayMap, edgeMap))
 	}
 	return &TunnelTopologyView{
 		Pools:       pools,
@@ -108,6 +112,7 @@ func buildTunnelView(
 		Name:               tunnel.Name,
 		Description:        tunnel.Description,
 		PoolID:             tunnel.PoolID,
+		RegionID:           tunnel.RegionID,
 		PoolKey:            poolKey,
 		HARelayCount:       tunnel.HARelayCount,
 		PreferredTransport: tunnel.PreferredTransport,
@@ -183,13 +188,18 @@ func computeConnectorEffectiveStatus(c *model.TunnelConnector, wsConnected bool,
 	return model.TunnelNodeStatusOffline
 }
 
-func buildAttachmentView(att *model.TunnelAttachment, relays map[uint]model.TunnelRelay) TunnelAttachmentView {
+func buildAttachmentView(att *model.TunnelAttachment, relays map[uint]model.TunnelRelay, edges map[uint]model.OpenFlareNode) TunnelAttachmentView {
 	relay := relays[att.RelayID]
+	if edge, ok := edges[att.EdgeNodeID]; ok {
+		relay.Name, relay.RelayID = edge.Name, edge.NodeID
+	}
 	return TunnelAttachmentView{
 		ID:              att.ID,
 		TunnelID:        att.TunnelID,
 		ConnectorID:     att.ConnectorID,
 		RelayID:         att.RelayID,
+		EdgeNodeID:      att.EdgeNodeID,
+		PrimaryLink:     att.PrimaryLink,
 		RelayName:       relay.Name,
 		RelayPublicID:   relay.RelayID,
 		ServiceName:     att.ServiceName,
@@ -213,4 +223,25 @@ func loadRelayMap(ctx context.Context) map[uint]model.TunnelRelay {
 		out[r.ID] = r
 	}
 	return out
+}
+
+func loadAttachmentEdges(ctx context.Context, attachments []model.TunnelAttachment) (map[uint]model.OpenFlareNode, error) {
+	ids := make([]uint, 0)
+	for _, att := range attachments {
+		if att.EdgeNodeID != 0 {
+			ids = append(ids, att.EdgeNodeID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	nodes, err := repository.ListTunnelAttachmentEdges(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[uint]model.OpenFlareNode, len(nodes))
+	for _, node := range nodes {
+		result[node.ID] = node
+	}
+	return result, nil
 }

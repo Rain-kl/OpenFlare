@@ -153,6 +153,7 @@ pub struct ProxyService {
     access_logs: AccessLogBuffer,
     performance: LivePolicy,
     tunnel_routing: LiveTunnelRouting,
+    tunnel_ingress: Arc<crate::runtime::tunnel_ingress::TunnelIngress>,
     compute_ingress: Option<crate::control::compute::Ingress>,
     compute_routes: crate::control::compute_routing::RemoteRoutes,
     compute_paths: compute_paths::PathQuality,
@@ -211,7 +212,8 @@ impl ProxyHttp for ProxyService {
                 error = Error::because(HTTPStatus(504), "compute invocation timed out", error);
             }
             error.set_retry(false);
-        } else if !session.req_header().method.is_idempotent()
+        } else if ctx.active_tunnel_relay.as_ref().is_some_and(|relay| !relay.mesh_target.is_empty())
+            || !session.req_header().method.is_idempotent()
             || session.as_ref().retry_buffer_truncated()
         {
             error.set_retry(false);

@@ -57,6 +57,10 @@ export class NodeService extends OpenFlareBaseService {
     return this.post<void>(`/${id}/delete`);
   }
 
+  static setTunnelIngressPort(id: number, port: number): Promise<void> {
+    return this.put<void>(`/${id}/tunnel-ingress`, { port });
+  }
+
   static async getBootstrapToken(): Promise<NodeBootstrapToken> {
     return this.get<NodeBootstrapToken>('/bootstrap-token');
   }

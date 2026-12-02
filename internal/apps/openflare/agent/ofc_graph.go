@@ -90,6 +90,7 @@ func confirmedOFCGraphEdge(from, to ofcGraphMember, twoHop bool) (protocol.OFCGr
 		A: from.node.NodeID, B: to.node.NodeID, ConnectionID: outbound.ConnectionID,
 		RTTMicros: max(outbound.RTTMicros, inbound.RTTMicros), ValidUntilUnix: expiry.Add(ofcPeerLifetime).Unix(),
 		Backbone: outbound.Backbone,
+		Tunnel:   pairSupportsOFC(from.node, to.node, protocol.TunnelIngressCapability),
 	}
 	if twoHop {
 		edge.ACertificate = resourceDigest(from.node.OFCPeerCertificate)

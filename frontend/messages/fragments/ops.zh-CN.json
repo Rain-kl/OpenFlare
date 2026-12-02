@@ -259,6 +259,16 @@
     "tabOverview": "概览",
     "tabProxy": "代理",
     "tabDeploymentSettings": "部署与设置",
+    "tabTunnel": "内网穿透",
+    "tunnel": {
+      "title": "内网穿透",
+      "port": "接入端口",
+      "portHint": "TCP 端口，填 0 停用接入。修改端口会使当前连接重连。",
+      "disabled": "已停用",
+      "listening": "已监听",
+      "waiting": "等待节点监听",
+      "saveFailed": "保存接入端口失败"
+    },
     "tabLogs": "日志",
     "runtimeLogs": {
       "title": "节点运行日志",

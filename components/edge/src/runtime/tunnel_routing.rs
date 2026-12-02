@@ -121,6 +121,7 @@ mod tests {
                             best_rtt_ms: 20,
                             active_connectors: 2,
                             active_streams: 0,
+                            ..TunnelEdgeRelayEndpoint::default()
                         },
                         TunnelEdgeRelayEndpoint {
                             relay_id: 2,
@@ -134,6 +135,7 @@ mod tests {
                             best_rtt_ms: 40,
                             active_connectors: 1,
                             active_streams: 0,
+                            ..TunnelEdgeRelayEndpoint::default()
                         },
                     ],
                 },

@@ -414,8 +414,12 @@ pub struct TunnelL4ServiceRule {
     pub options_json: String,
 }
 
+pub const EDGE_TARGET_BASE: u64 = 1 << 31;
+
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct TunnelConnectorConfigResponse {
+    #[serde(default)]
+    pub edge_ingress: bool,
     #[serde(default)]
     pub tunnel_id: u64,
     #[serde(default)]

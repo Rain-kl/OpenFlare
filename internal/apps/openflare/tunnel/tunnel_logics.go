@@ -5,6 +5,8 @@ package tunnel
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,12 +14,15 @@ import (
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
 	"github.com/Rain-kl/Wavelet/internal/repository"
+	"gorm.io/gorm"
 )
 
 // TunnelInput creates or updates a logical private-network tunnel.
 //
 //nolint:revive // keeps explicit Tunnel prefix to distinguish from Relay and RelayPool types/handlers and preserve Swagger schema
 type TunnelInput struct {
+	ownerID            uint64
+	RegionID           *uint          `json:"region_id"`
 	Name               string         `json:"name"`
 	Description        string         `json:"description"`
 	PoolID             uint           `json:"pool_id"`
@@ -93,6 +98,8 @@ type TunnelAttachmentView struct {
 	RelayID         uint       `json:"relay_id"`
 	RelayName       string     `json:"relay_name"`
 	RelayPublicID   string     `json:"relay_public_id"`
+	EdgeNodeID      uint       `json:"edge_node_id,omitempty"`
+	PrimaryLink     bool       `json:"primary_link,omitempty"`
 	ServiceName     string     `json:"service_name"`
 	Transport       string     `json:"transport"`
 	State           string     `json:"state"`
@@ -136,6 +143,7 @@ type TunnelBoundRouteView struct {
 //
 //nolint:revive // keeps explicit Tunnel prefix to distinguish from Relay and RelayPool types/handlers and preserve Swagger schema
 type TunnelView struct {
+	RegionID           *uint          `json:"region_id"`
 	ID                 uint           `json:"id"`
 	TunnelID           string         `json:"tunnel_id"`
 	Name               string         `json:"name"`
@@ -269,6 +277,10 @@ func GetTunnelDetail(ctx context.Context, id uint) (*TunnelDetailView, error) {
 	}
 
 	relayMap := loadRelayMap(ctx)
+	edgeMap, err := loadAttachmentEdges(ctx, attachments)
+	if err != nil {
+		return nil, err
+	}
 	now := time.Now().UTC()
 	offlineWindow := resolveRelayOfflineWindow(ctx)
 
@@ -288,7 +300,7 @@ func GetTunnelDetail(ctx context.Context, id uint) (*TunnelDetailView, error) {
 		if attachments[i].State == model.TunnelAttachmentStateActive && (attachments[i].LeaseExpiresAt == nil || attachments[i].LeaseExpiresAt.After(now)) {
 			activeAttCount++
 		}
-		attViews = append(attViews, buildAttachmentView(&attachments[i], relayMap))
+		attViews = append(attViews, buildAttachmentView(&attachments[i], relayMap, edgeMap))
 	}
 
 	svcViews := make([]TunnelServiceView, 0, len(services))
@@ -337,7 +349,7 @@ func CreateTunnel(ctx context.Context, input TunnelInput) (*TunnelDeployView, er
 	if name == "" {
 		return nil, newValidationError(errTunnelNameRequired)
 	}
-	poolID, err := resolvePoolIDForMutation(ctx, input.PoolID, input.PoolKey)
+	poolID, err := resolveTunnelIngressScope(ctx, nil, input)
 	if err != nil {
 		return nil, err
 	}
@@ -395,6 +407,7 @@ func CreateTunnel(ctx context.Context, input TunnelInput) (*TunnelDeployView, er
 		Name:                   name,
 		Description:            strings.TrimSpace(input.Description),
 		PoolID:                 poolID,
+		RegionID:               input.RegionID,
 		AccessToken:            accessToken,
 		HARelayCount:           haCount,
 		PreferredTransport:     prefTransport,
@@ -409,6 +422,9 @@ func CreateTunnel(ctx context.Context, input TunnelInput) (*TunnelDeployView, er
 		UpdateChannel:          channel,
 		UpdateTag:              strings.TrimSpace(input.UpdateTag),
 		MetadataJSON:           metaJSON,
+	}
+	if input.RegionID != nil {
+		tunnel.OwnerUserID = input.ownerID
 	}
 
 	if err := repository.CreateTunnel(ctx, tunnel); err != nil {
@@ -427,7 +443,7 @@ func UpdateTunnel(ctx context.Context, id uint, input TunnelInput) (*TunnelView,
 	if name == "" {
 		return nil, newValidationError(errTunnelNameRequired)
 	}
-	poolID, err := resolvePoolIDForMutation(ctx, input.PoolID, input.PoolKey)
+	poolID, err := resolveTunnelIngressScope(ctx, tunnel, input)
 	if err != nil {
 		return nil, err
 	}
@@ -465,6 +481,10 @@ func UpdateTunnel(ctx context.Context, id uint, input TunnelInput) (*TunnelView,
 	tunnel.Name = name
 	tunnel.Description = strings.TrimSpace(input.Description)
 	tunnel.PoolID = poolID
+	if input.RegionID != nil {
+		tunnel.RegionID = input.RegionID
+		tunnel.OwnerUserID = input.ownerID
+	}
 	tunnel.HARelayCount = haCount
 	tunnel.PreferredTransport = prefTransport
 	tunnel.FallbackTransportsJSON = encodeJSONStringSlice(fallbacks)
@@ -488,7 +508,7 @@ func UpdateTunnel(ctx context.Context, id uint, input TunnelInput) (*TunnelView,
 	}
 
 	if err := repository.UpdateTunnelFields(ctx, tunnel,
-		"name", "description", "pool_id", "ha_relay_count", "preferred_transport",
+		"name", "description", "pool_id", "region_id", "owner_user_id", "ha_relay_count", "preferred_transport",
 		"fallback_transports_json", "client_proxy_url", "allowed_target_cidrs_json",
 		"blocked_target_cidrs_json", "max_connectors", "enabled", "config_revision",
 		"auto_update_enabled", "update_channel", "update_tag", "metadata_json",
@@ -505,6 +525,43 @@ func UpdateTunnel(ctx context.Context, id uint, input TunnelInput) (*TunnelView,
 		return nil, err
 	}
 	return &detail.Tunnel, nil
+}
+
+func resolveTunnelIngressScope(ctx context.Context, current *model.Tunnel, input TunnelInput) (uint, error) {
+	if current != nil && current.OwnerUserID != 0 && current.OwnerUserID != input.ownerID {
+		return 0, newNotFoundError(errTunnelNotFound)
+	}
+	if input.RegionID == nil {
+		if current != nil && current.RegionID != nil {
+			return current.PoolID, nil
+		}
+		return resolvePoolIDForMutation(ctx, input.PoolID, input.PoolKey)
+	}
+	if input.ownerID == 0 {
+		return 0, newValidationError(errTunnelRegionInvalid)
+	}
+	if *input.RegionID != 0 {
+		tag, err := repository.GetOpenFlareNodeTagByID(ctx, input.ownerID, *input.RegionID)
+		if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && tag.Kind != model.NodeTagRegion) {
+			return 0, newValidationError(errTunnelRegionInvalid)
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
+	if current == nil {
+		return 0, nil
+	}
+	if current.RegionID == nil {
+		services, err := repository.ListTunnelServices(ctx, current.ID, 0)
+		if err != nil {
+			return 0, err
+		}
+		if slices.ContainsFunc(services, func(service model.TunnelService) bool { return service.Enabled }) {
+			return 0, newValidationError(errTunnelRegionL4MigrationRequired)
+		}
+	}
+	return current.PoolID, nil
 }
 
 func updatedTunnelBlockedCIDRs(ctx context.Context, tun *model.Tunnel, input []string) ([]string, error) {

@@ -171,6 +171,19 @@ impl RelayGatewayState {
         .await
     }
 
+    /// Addresses backed by a verified connector, within the requested tunnel.
+    pub async fn tunnel_addresses(&self, tunnel_id: u64) -> Vec<SocketAddr> {
+        let mut addresses = Vec::new();
+        for entry in self.select_connectors(tunnel_id).await {
+            if entry.healthy.load(Ordering::Acquire) {
+                if let Some(address) = *entry.active_addr.read().await {
+                    addresses.push(address);
+                }
+            }
+        }
+        addresses
+    }
+
     pub async fn select_compute_connectors(&self, compute_node_id: u64) -> Vec<Arc<ConnectorEntry>> {
         self.select_by_key(ConnectorKey::Compute(compute_node_id), |entry| {
             entry.compute.is_some()

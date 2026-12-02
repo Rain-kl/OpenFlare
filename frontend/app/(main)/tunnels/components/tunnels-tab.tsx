@@ -68,7 +68,7 @@ export function TunnelsTab({
                     {t('tunnels.status')}
                   </TableHead>
                   <TableHead className='h-8 py-2'>
-                    {t('tunnels.pool')}
+                    {t('tunnels.region')}
                   </TableHead>
                   <TableHead className='h-8 py-2'>
                     {t('tunnels.haAndTransport')}
@@ -118,7 +118,13 @@ export function TunnelsTab({
                       />
                     </TableCell>
                     <TableCell className='py-3 text-sm'>
-                      {item.pool_key || t('pools.defaultPool')}
+                      {item.region_id == null
+                        ? t('tunnels.legacyPool', {
+                            pool: item.pool_key || t('pools.defaultPool'),
+                          })
+                        : item.region_id === 0
+                          ? t('tunnels.primaryRegion')
+                          : t('tunnels.regionById', { id: item.region_id })}
                     </TableCell>
                     <TableCell className='py-3 text-xs text-muted-foreground'>
                       <div>

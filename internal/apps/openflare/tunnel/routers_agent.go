@@ -147,6 +147,7 @@ func TunnelHeartbeatHandler(c *gin.Context) {
 // @Produce json
 // @Param X-Tunnel-Token header string true "隧道访问令牌"
 // @Param connector_id query string false "连接器实例 ID"
+// @Param edge_ingress query bool false "支持 Edge 单端口接入"
 // @Success 200 {object} response.Any{data=protocol.TunnelConnectorConfigResponse} "连接器配置"
 // @Failure 401 {object} response.Any "Token 无效"
 // @Failure 403 {object} response.Any "隧道已隔离"
@@ -160,7 +161,7 @@ func TunnelConfigHandler(c *gin.Context) {
 		response.AbortUnauthorized(c, errTunnelTokenInvalid)
 		return
 	}
-	resp, err := GetConnectorConfig(c.Request.Context(), tun, connectorIDFromRequest(c))
+	resp, err := GetConnectorConfig(c.Request.Context(), tun, connectorIDFromRequest(c), c.Query("edge_ingress") == "true")
 	if handleTunnelLogicError(c, err, errTunnelNotFound) {
 		return
 	}

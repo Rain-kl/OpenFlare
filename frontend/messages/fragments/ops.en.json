@@ -259,6 +259,16 @@
     "tabOverview": "Overview",
     "tabProxy": "Proxy",
     "tabDeploymentSettings": "Deployment & settings",
+    "tabTunnel": "Tunnels",
+    "tunnel": {
+      "title": "Tunnels",
+      "port": "Ingress port",
+      "portHint": "TCP port. Set to 0 to disable ingress. Changing the port reconnects active connectors.",
+      "disabled": "Disabled",
+      "listening": "Listening",
+      "waiting": "Waiting for listener",
+      "saveFailed": "Could not save the ingress port"
+    },
     "tabLogs": "Logs",
     "runtimeLogs": {
       "title": "Node runtime logs",

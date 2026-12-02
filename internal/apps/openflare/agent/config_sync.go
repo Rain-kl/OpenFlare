@@ -30,6 +30,7 @@ const (
 	pagesDeliveryKey       = "pages-delivery.v1"
 	performanceKey         = "performance.v1"
 	tunnelRoutingKey       = "tunnel-routing.v1"
+	tunnelIngressKey       = "tunnel-ingress.v1"
 	ipGroupPrefix          = "waf.ip-group.v1/"
 	maxInlineConfigBytes   = 8 << 10
 	maxManifestInlineBytes = 32 << 10
@@ -59,6 +60,7 @@ var configProviders = []configProvider{
 	{key: snapshotKey, describe: describeSiteSnapshot},
 	{key: pagesDeliveryKey, describe: describePagesDelivery},
 	{key: tunnelRoutingKey, describe: describeTunnelRouting},
+	{key: tunnelIngressKey, describe: describeTunnelIngress},
 	{key: ofcNeighborsKey, describe: describeOFCNeighbors},
 	{key: ofcBackboneKey, describe: describeOFCBackbone},
 	{key: ofcTopologyKey, describe: describeOFCTopology},
@@ -67,6 +69,15 @@ var configProviders = []configProvider{
 	{key: ofcFillOwnersKey, describe: describeOFCFillOwners},
 	{key: computeKey, describe: describeComputeAssignments},
 	{key: ipGroupPrefix, prefix: true, describe: describeIPGroups},
+}
+
+func describeTunnelIngress(ctx context.Context, node *model.OpenFlareNode) (map[string]configResource, error) {
+	config, err := tunnel.DescribeEdgeTunnelIngress(ctx, node)
+	if err != nil || config == nil {
+		return nil, err
+	}
+	resource, err := inlineResource(config, "")
+	return map[string]configResource{tunnelIngressKey: resource}, err
 }
 
 func configManifest(ctx context.Context, node *model.OpenFlareNode, latestSiteRevision string) *protocol.ConfigManifest {

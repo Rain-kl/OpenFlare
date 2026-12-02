@@ -3416,6 +3416,10 @@ definitions:
         items:
           $ref: '#/definitions/model.NodeTagSummary'
         type: array
+      tunnel_ingress_live_port:
+        type: integer
+      tunnel_ingress_port:
+        type: integer
       update_channel:
         type: string
       update_requested:
@@ -3426,6 +3430,13 @@ definitions:
         type: string
       version:
         type: string
+    type: object
+  apps_openflare_node.tunnelIngressInput:
+    properties:
+      port:
+        type: integer
+    required:
+    - port
     type: object
   apps_openflare_observability.AccessLogCleanupInput:
     properties:
@@ -5503,10 +5514,14 @@ definitions:
         type: integer
       connector_id:
         type: string
+      edge_node_id:
+        type: integer
       id:
         type: integer
       lease_expires_at:
         type: string
+      primary_link:
+        type: boolean
       relay_id:
         type: integer
       relay_name:
@@ -5665,6 +5680,8 @@ definitions:
         type: string
       preferred_transport:
         type: string
+      region_id:
+        type: integer
       update_channel:
         type: string
       update_tag:
@@ -5814,6 +5831,8 @@ definitions:
         type: string
       quarantined_at:
         type: string
+      region_id:
+        type: integer
       status:
         type: string
       tunnel_id:
@@ -8079,6 +8098,8 @@ definitions:
         $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.NodeSystemProfile'
       schema_version:
         type: integer
+      tunnel_ingress:
+        $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.TunnelIngressReport'
       version:
         type: string
     type: object
@@ -8344,6 +8365,8 @@ definitions:
         type: string
       schema_version:
         type: integer
+      tunnel_ingress:
+        $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.TunnelIngressReport'
       version:
         type: string
     type: object
@@ -8700,6 +8723,8 @@ definitions:
         type: string
       config_revision:
         type: integer
+      edge_ingress:
+        type: boolean
       enabled:
         type: boolean
       fallback_transports:
@@ -8812,6 +8837,15 @@ definitions:
         type: string
       target_protocol:
         type: string
+    type: object
+  github_com_Rain-kl_Wavelet_internal_openflare_protocol.TunnelIngressReport:
+    properties:
+      port:
+        type: integer
+      verified_attachments:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.RelayVerifiedAttachment'
+        type: array
     type: object
   github_com_Rain-kl_Wavelet_internal_openflare_protocol.TunnelL4ServiceRule:
     properties:
@@ -9504,6 +9538,10 @@ definitions:
         type: boolean
       status:
         type: string
+      tunnel_ingress_live_port:
+        type: integer
+      tunnel_ingress_port:
+        type: integer
       update_channel:
         type: string
       update_requested:
@@ -20493,6 +20531,46 @@ paths:
       summary: 实时查看节点运行日志
       tags:
       - openflare-node
+  /api/v1/d/nodes/{id}/tunnel-ingress:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: 节点 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: TCP 接入端口，0 表示停用
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/apps_openflare_node.tunnelIngressInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 配置 Edge 内网穿透接入端口
+      tags:
+      - openflare-node
   /api/v1/d/nodes/{id}/unquarantine:
     post:
       description: 清除节点隔离状态并生成全新的接入令牌以供重建节点使用，需要管理员权限
@@ -27685,6 +27763,10 @@ paths:
         in: query
         name: connector_id
         type: string
+      - description: 支持 Edge 单端口接入
+        in: query
+        name: edge_ingress
+        type: boolean
       produces:
       - application/json
       responses:

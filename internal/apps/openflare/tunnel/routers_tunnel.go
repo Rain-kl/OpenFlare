@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Rain-kl/Wavelet/internal/apps/oauth"
+	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
 	"github.com/Rain-kl/Wavelet/internal/shared/response"
 	"github.com/gin-gonic/gin"
@@ -105,6 +107,13 @@ func CreateTunnelHandler(c *gin.Context) {
 	if !httpx.BindJSON(c, &input) {
 		return
 	}
+	if user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey); ok {
+		input.ownerID = user.ID
+	}
+	if input.RegionID == nil && input.PoolID == 0 && input.PoolKey == "" {
+		main := uint(0)
+		input.RegionID = &main
+	}
 	view, err := CreateTunnel(c.Request.Context(), input)
 	if handleTunnelLogicError(c, err, errTunnelNotFound) {
 		return
@@ -134,6 +143,9 @@ func UpdateTunnelHandler(c *gin.Context) {
 	var input TunnelInput
 	if !httpx.BindJSON(c, &input) {
 		return
+	}
+	if user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey); ok {
+		input.ownerID = user.ID
 	}
 	view, err := UpdateTunnel(c.Request.Context(), id, input)
 	if handleTunnelLogicError(c, err, errTunnelNotFound) {

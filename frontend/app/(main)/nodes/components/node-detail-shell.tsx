@@ -16,6 +16,7 @@ import type { StatusTone } from './node-utils';
 const TAB_LABELS = {
   overview: 'tabOverview',
   proxy: 'tabProxy',
+  tunnel: 'tabTunnel',
   settings: 'tabDeploymentSettings',
   logs: 'tabLogs',
 } as const;
@@ -29,7 +30,12 @@ function resolveTab(value: string | null): NodeDetailTabId | null {
   if (value === 'manage') {
     return 'proxy';
   }
-  if (value === 'proxy' || value === 'settings' || value === 'logs') {
+  if (
+    value === 'proxy' ||
+    value === 'settings' ||
+    value === 'logs' ||
+    value === 'tunnel'
+  ) {
     return value;
   }
   return null;

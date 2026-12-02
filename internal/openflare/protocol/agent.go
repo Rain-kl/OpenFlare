@@ -273,6 +273,7 @@ type NodePayload struct {
 	ComputeInvokeSocket      string                             `json:"compute_invoke_socket,omitempty"`
 	ComputePathObservations  []ComputePathObservationReport     `json:"compute_path_observations,omitempty"`
 	OFCPeer                  *OFCPeerAdvertisement              `json:"ofc_peer,omitempty"`
+	TunnelIngress            *TunnelIngressReport               `json:"tunnel_ingress,omitempty"`
 }
 
 // OFCPeerAdvertisement describes the node's local QUIC endpoint and public identity.
@@ -329,6 +330,7 @@ type OFCGraphEdge struct {
 	Backbone       bool   `json:"backbone,omitempty"`
 	BackboneRoute  bool   `json:"backbone_route,omitempty"`
 	Compute        bool   `json:"compute,omitempty"`
+	Tunnel         bool   `json:"tunnel,omitempty"`
 }
 
 // OFCBackboneGraph carries authenticated link observations and possible cache sources.
