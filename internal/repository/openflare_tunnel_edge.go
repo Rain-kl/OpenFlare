@@ -60,7 +60,7 @@ func ListEdgeTunnelServices(ctx context.Context, node *model.OpenFlareNode, atta
 	query := db.DB(ctx).Table("of_tunnel_services AS s").Select("s.*, t.tunnel_id AS tunnel_public_id, t.access_token AS tunnel_token").
 		Joins("JOIN of_tunnels AS t ON t.id = s.tunnel_id AND t.owner_user_id = ? AND t.enabled AND t.quarantined_at IS NULL", node.OwnerUserID)
 	if len(attached) > 0 {
-		query = query.Where("s.enabled AND (s.edge_node_id = ? OR (s.edge_node_id = 0 AND s.relay_id = 0 AND s.tunnel_id IN ?))", node.ID, attached)
+		query = query.Where("s.enabled AND (s.edge_node_id = ? OR (s.edge_node_id = 0 AND s.tunnel_id IN ?))", node.ID, attached)
 	} else {
 		query = query.Where("s.enabled AND s.edge_node_id = ?", node.ID)
 	}
@@ -93,14 +93,13 @@ type OwnerTunnelServicePortScope struct {
 	TunnelID       uint
 	TunnelRegionID *uint
 	EdgeNodeID     uint
-	RelayID        uint
 }
 
 // ListEnabledOwnerTunnelServicesByPort returns enabled L4 services on active tunnels scoped to owner, protocol, and port.
 func ListEnabledOwnerTunnelServicesByPort(ctx context.Context, ownerID uint64, serviceType string, port int, excludeID uint) ([]OwnerTunnelServicePortScope, error) {
 	var rows []OwnerTunnelServicePortScope
 	q := db.DB(ctx).Table("of_tunnel_services AS s").
-		Select("s.id, s.tunnel_id, t.region_id AS tunnel_region_id, s.edge_node_id, s.relay_id").
+		Select("s.id, s.tunnel_id, t.region_id AS tunnel_region_id, s.edge_node_id").
 		Joins("JOIN of_tunnels AS t ON t.id = s.tunnel_id").
 		Where("t.owner_user_id = ? AND t.enabled = ? AND t.quarantined_at IS NULL", ownerID, true).
 		Where("s.enabled = ? AND s.service_type = ? AND s.listen_port = ?", true, serviceType, port)
@@ -119,7 +118,7 @@ func EdgeHasRegionConflictWithServices(ctx context.Context, ownerID uint64, node
 		if svc.EdgeNodeID == node.ID {
 			return true, nil
 		}
-		if svc.EdgeNodeID != 0 || svc.RelayID != 0 || svc.TunnelRegionID == nil {
+		if svc.EdgeNodeID != 0 || svc.TunnelRegionID == nil {
 			continue
 		}
 		if *svc.TunnelRegionID == 0 {

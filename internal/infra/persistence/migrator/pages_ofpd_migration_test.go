@@ -88,7 +88,7 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.True(t, db.Migrator().HasColumn(&model.ProxyRoute{}, "compute_project_id"))
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300002))
 	require.True(t, db.Migrator().HasColumn(&model.Tunnel{}, "compute_call_seed"))
-	require.True(t, db.Migrator().HasColumn(&model.TunnelRelay{}, "compute_gateway_url"))
+	require.True(t, db.Migrator().HasColumn("of_tunnel_relays", "compute_gateway_url"))
 	require.True(t, db.Migrator().HasIndex(&model.Tunnel{}, "idx_of_tunnels_compute_node_id"))
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300004))
 	type legacyComputeDeployment struct {
@@ -141,7 +141,7 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.NoError(t, db.Raw("SELECT settings_json FROM of_performance_policies WHERE preset_key = 'default'").Scan(&policySettings).Error)
 	require.JSONEq(t, "{}", policySettings)
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202612010006))
-	require.False(t, db.Migrator().HasColumn(&model.TunnelRelay{}, "compute_gateway_url"))
+	require.False(t, db.Migrator().HasColumn("of_tunnel_relays", "compute_gateway_url"))
 	var legacyConnection struct {
 		ComputeConnectionMode string
 		ComputeRelayPoolID    uint
@@ -204,7 +204,7 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "owner_user_id"))
 	require.False(t, db.Migrator().HasColumn(&model.ComputeDeployment{}, "draining_until"))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202612010005))
-	require.True(t, db.Migrator().HasColumn(&model.TunnelRelay{}, "compute_gateway_url"))
+	require.True(t, db.Migrator().HasColumn("of_tunnel_relays", "compute_gateway_url"))
 	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "compute_relay_pool_id"))
 	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "compute_connection_mode"))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611300012))

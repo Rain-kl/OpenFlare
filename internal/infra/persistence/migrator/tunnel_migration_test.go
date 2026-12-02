@@ -5,7 +5,10 @@ package migrator
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +16,7 @@ import (
 	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -128,10 +132,8 @@ func TestLegacyFRPUpgradeMigration(t *testing.T) {
 	require.NoError(t, upgradeDB.Raw(`SELECT COUNT(*) FROM w_system_configs WHERE key IN ('relay_frps_web_ui_enabled', 'relay_frps_web_ui_port')`).Scan(&legacyConfigCount).Error)
 	assert.Zero(t, legacyConfigCount)
 
-	// New tables and default pool created
+	// Logical Tunnel tables remain after Relay retirement.
 	for _, table := range []string{
-		"of_tunnel_relay_pools",
-		"of_tunnel_relays",
 		"of_tunnels",
 		"of_tunnel_connectors",
 		"of_tunnel_attachments",
@@ -140,7 +142,106 @@ func TestLegacyFRPUpgradeMigration(t *testing.T) {
 		assert.True(t, upgradeDB.Migrator().HasTable(table), "expected table %s to exist", table)
 	}
 
-	var defaultPoolCount int64
-	require.NoError(t, upgradeDB.Raw(`SELECT COUNT(*) FROM of_tunnel_relay_pools WHERE pool_key = 'default' AND is_default = 1`).Scan(&defaultPoolCount).Error)
-	assert.Equal(t, int64(1), defaultPoolCount)
+	assert.False(t, upgradeDB.Migrator().HasTable("of_tunnel_relay_pools"))
+	assert.False(t, upgradeDB.Migrator().HasTable("of_tunnel_relays"))
+}
+
+func TestStandaloneRelayRetirement(t *testing.T) {
+	t.Run("sqlite", func(t *testing.T) {
+		testStandaloneRelayRetirement(t, sqlite.Open(":memory:"), dialectSqlite, "goose/sqlite")
+	})
+	t.Run("postgres", func(t *testing.T) {
+		dsn := strings.TrimSpace(os.Getenv("OPENFLARE_TEST_POSTGRES_DSN"))
+		if dsn == "" {
+			t.Skip("OPENFLARE_TEST_POSTGRES_DSN is not set")
+		}
+		testStandaloneRelayRetirement(t, postgres.Open(dsn), dialectPostgres, "goose/postgres")
+	})
+}
+
+func testStandaloneRelayRetirement(t *testing.T, dialector gorm.Dialector, dialect, directory string) {
+	t.Helper()
+	db, err := gorm.Open(dialector, &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	if dialect == dialectPostgres {
+		schema := fmt.Sprintf("tunnel_retirement_%d", time.Now().UnixNano())
+		require.NoError(t, db.Exec("CREATE SCHEMA "+schema).Error)
+		t.Cleanup(func() { require.NoError(t, db.Exec("DROP SCHEMA "+schema+" CASCADE").Error) })
+		require.NoError(t, db.Exec("SET search_path TO "+schema).Error)
+	}
+	files, err := fs.Sub(migrationFS, directory)
+	require.NoError(t, err)
+	provider, err := goose.NewProvider(goose.Dialect(dialect), sqlDB, files)
+	require.NoError(t, err)
+	ctx := context.Background()
+	_, err = provider.UpTo(ctx, 202612020045)
+	require.NoError(t, err)
+
+	var ownerID uint64
+	require.NoError(t, db.Raw("SELECT id FROM w_users WHERE username = 'admin'").Scan(&ownerID).Error)
+	require.NotZero(t, ownerID)
+	require.NoError(t, db.Exec(`INSERT INTO of_tunnel_relays (id, relay_id, name) VALUES (45, 'old-relay', 'Old Relay')`).Error)
+	require.NoError(t, db.Exec(`INSERT INTO of_tunnels (id, tunnel_id, name, access_token, pool_id) VALUES
+		(40, 'office', 'Office', 'office-token', 1),
+		(41, 'idle', 'Idle', 'idle-token', 1)`).Error)
+	require.NoError(t, db.Exec(`INSERT INTO of_tunnel_connectors (id, connector_id, tunnel_id) VALUES (42, 'office-connector', 40)`).Error)
+	require.NoError(t, db.Exec(`INSERT INTO of_proxy_routes (id, site_name, origin_url, tunnel_id, upstream_type, enabled) VALUES (43, 'office-site', '', 40, 'tunnel', TRUE)`).Error)
+	require.NoError(t, db.Exec(`INSERT INTO of_tunnel_services (id, tunnel_id, name, service_type, relay_id, listen_port, target_addr)
+		VALUES (44, 40, 'ssh', 'tcp', 45, 2222, 'localhost:22')`).Error)
+	now := time.Now().UTC()
+	require.NoError(t, db.Exec(`INSERT INTO of_tunnel_attachments (id, tunnel_id, connector_id, relay_id, state, lease_expires_at)
+		VALUES (46, 40, 'office-connector', 45, 'active', ?)`, now.Add(time.Hour)).Error)
+
+	_, err = provider.Up(ctx)
+	if dialect == dialectPostgres {
+		require.ErrorContains(t, err, "Tunnel service 44")
+	} else {
+		require.ErrorContains(t, err, "service_needs_edge_port_takeover")
+	}
+	require.True(t, db.Migrator().HasTable("of_tunnel_relays"))
+	var beforeOwner uint64
+	require.NoError(t, db.Raw("SELECT owner_user_id FROM of_tunnels WHERE id = 40").Scan(&beforeOwner).Error)
+	require.Zero(t, beforeOwner, "the failed migration must roll back its owner assignment")
+
+	require.NoError(t, db.Exec(`INSERT INTO of_nodes (id, node_id, name, owner_user_id, engine, node_type) VALUES
+		(47, 'edge-takeover', 'Edge Takeover', ?, 'pingora', 'edge_node')`, ownerID).Error)
+	require.NoError(t, db.Exec("UPDATE of_tunnels SET region_id = 0, owner_user_id = ? WHERE id = 40", ownerID).Error)
+	require.NoError(t, db.Exec("UPDATE of_tunnel_services SET edge_node_id = 47, relay_id = 0 WHERE id = 44").Error)
+	_, err = provider.Up(ctx)
+	if dialect == dialectPostgres {
+		require.ErrorContains(t, err, "Tunnel 40 still needs")
+	} else {
+		require.ErrorContains(t, err, "tunnel_needs_owner_region_or_verified_edge")
+	}
+	require.NoError(t, db.Exec(`INSERT INTO of_tunnel_attachments
+		(id, tunnel_id, connector_id, relay_id, edge_node_id, state, relay_verified_at, lease_expires_at)
+		VALUES (48, 40, 'office-connector', 0, 47, 'active', ?, ?)`, now, now.Add(time.Hour)).Error)
+	_, err = provider.Up(ctx)
+	require.NoError(t, err)
+	for _, table := range []string{"of_tunnel_relays", "of_tunnel_relay_pools"} {
+		require.False(t, db.Migrator().HasTable(table))
+	}
+	require.False(t, db.Migrator().HasColumn("of_tunnels", "pool_id"))
+	require.False(t, db.Migrator().HasColumn("of_tunnel_services", "relay_id"))
+	require.False(t, db.Migrator().HasColumn("of_tunnel_attachments", "relay_id"))
+	var preserved int64
+	for _, query := range []string{
+		"SELECT COUNT(*) FROM of_tunnels WHERE id = 40 AND tunnel_id = 'office' AND access_token = 'office-token'",
+		"SELECT COUNT(*) FROM of_tunnels WHERE id = 41 AND owner_user_id > 0 AND region_id = 0",
+		"SELECT COUNT(*) FROM of_tunnel_connectors WHERE id = 42 AND tunnel_id = 40 AND connector_id = 'office-connector'",
+		"SELECT COUNT(*) FROM of_proxy_routes WHERE id = 43 AND tunnel_id = 40 AND enabled",
+		"SELECT COUNT(*) FROM of_tunnel_services WHERE id = 44 AND edge_node_id = 47 AND listen_port = 2222 AND target_addr = 'localhost:22'",
+		"SELECT COUNT(*) FROM of_tunnel_attachments WHERE tunnel_id = 40",
+	} {
+		require.NoError(t, db.Raw(query).Scan(&preserved).Error)
+		require.EqualValues(t, 1, preserved, query)
+	}
+	require.NoError(t, db.Raw("SELECT COUNT(*) FROM of_tunnel_attachments WHERE id = 48 AND edge_node_id = 47 AND state = 'active'").Scan(&preserved).Error)
+	require.EqualValues(t, 1, preserved)
+	require.NoError(t, db.Raw("SELECT COUNT(*) FROM w_system_configs WHERE key = 'relay_discovery_token'").Scan(&preserved).Error)
+	require.Zero(t, preserved)
 }

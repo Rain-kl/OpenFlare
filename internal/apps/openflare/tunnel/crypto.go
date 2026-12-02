@@ -1,11 +1,10 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-// Package tunnel implements control-plane management, authentication, routing, and deployment for OpenFlare tunnels and relays.
+// Package tunnel implements control-plane management, authentication, routing, and deployment for OpenFlare tunnels.
 package tunnel
 
 import (
-	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -18,17 +17,13 @@ import (
 
 const (
 	bootstrapTokenPrefix = "oftok1_"
-	bootstrapKindRelay   = "relay"
 	bootstrapKindTunnel  = "tunnel"
 
-	tunnelIDTokenBytes              = 12
-	tunnelSecretTokenBytes          = 24
-	sessionTokenBytes               = 20
-	maxSanitizedConnectorTokenLen   = 24
-	maxTCPUDPPort                   = 65535
-	relayOfflineHeartbeatMultiplier = 3
-	minRelayOfflineWindow           = 15 * time.Second
-	relayDNSLookupTimeout           = 5 * time.Second
+	tunnelIDTokenBytes                  = 12
+	tunnelSecretTokenBytes              = 24
+	sessionTokenBytes                   = 20
+	connectorOfflineHeartbeatMultiplier = 3
+	minConnectorOfflineWindow           = 15 * time.Second
 
 	colTunnelStatus           = "status"
 	colTunnelAccessToken      = "access_token"
@@ -37,25 +32,13 @@ const (
 	colTunnelUpdateRequested  = "update_requested"
 )
 
-// BootstrapTokenPayload packs control-plane URL, credential role, secret token, and optional pool key
-// into a single opaque string that users can pass directly to openflare-relay or openflared --token.
+// BootstrapTokenPayload packs control-plane URL, credential role, and secret token
+// into a single opaque string that users can pass directly to openflared --token.
 type BootstrapTokenPayload struct {
 	Version   int    `json:"v"`
 	ServerURL string `json:"s,omitempty"`
 	Kind      string `json:"k"`
 	Token     string `json:"t"`
-	PoolKey   string `json:"p,omitempty"`
-}
-
-// GenerateNoiseKeypair creates a Curve25519 keypair base64-encoded for Rathole Noise_NK_25519_ChaChaPoly_BLAKE2s.
-func GenerateNoiseKeypair() (privateB64 string, publicB64 string, err error) {
-	priv, err := ecdh.X25519().GenerateKey(rand.Reader)
-	if err != nil {
-		return "", "", err
-	}
-	return base64.StdEncoding.EncodeToString(priv.Bytes()),
-		base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes()),
-		nil
 }
 
 // GenerateRandomToken creates a cryptographically random hex token with an optional prefix.
@@ -71,7 +54,7 @@ func GenerateRandomToken(prefix string, numBytes int) (string, error) {
 }
 
 // EncodeBootstrapToken serializes a self-contained CLI bootstrap token string.
-func EncodeBootstrapToken(serverURL, kind, token, poolKey string) (string, error) {
+func EncodeBootstrapToken(serverURL, kind, token string) (string, error) {
 	token = strings.TrimSpace(token)
 	if token == "" {
 		return "", errors.New("token cannot be empty")
@@ -81,7 +64,6 @@ func EncodeBootstrapToken(serverURL, kind, token, poolKey string) (string, error
 		ServerURL: strings.TrimRight(strings.TrimSpace(serverURL), "/"),
 		Kind:      strings.TrimSpace(kind),
 		Token:     token,
-		PoolKey:   strings.TrimSpace(poolKey),
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {

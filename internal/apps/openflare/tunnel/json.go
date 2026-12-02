@@ -6,44 +6,10 @@ package tunnel
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
-	"gorm.io/gorm"
 )
-
-func resolvePoolIDForMutation(ctx context.Context, requestedPoolID uint, poolKey string) (uint, error) {
-	if requestedPoolID > 0 {
-		pool, err := repository.GetTunnelRelayPoolByID(ctx, requestedPoolID)
-		if err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return 0, newNotFoundError(errPoolNotFound)
-			}
-			return 0, err
-		}
-		return pool.ID, nil
-	}
-	if trimmedKey := strings.ToLower(strings.TrimSpace(poolKey)); trimmedKey != "" {
-		pool, err := repository.GetTunnelRelayPoolByKey(ctx, trimmedKey)
-		if err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return 0, newNotFoundError(errPoolNotFound)
-			}
-			return 0, err
-		}
-		return pool.ID, nil
-	}
-	pool, err := repository.GetDefaultTunnelRelayPool(ctx)
-	if err == nil {
-		return pool.ID, nil
-	}
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return 0, nil
-	}
-	return 0, err
-}
 
 func encodeJSONObject(values map[string]any) (string, error) {
 	if len(values) == 0 {

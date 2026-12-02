@@ -290,12 +290,6 @@ func getSeedConfigsPart2() []model.SystemConfig {
 			Description: "文件存储驱动及连接配置（JSON）",
 		},
 		{
-			Key:         model.ConfigKeyRelayDiscoveryToken,
-			Value:       "",
-			Type:        configTypeSystem,
-			Description: "中继节点自动发现注册令牌",
-		},
-		{
 			Key:         model.ConfigKeyTunnelUpdateRepo,
 			Value:       defaultOpenFlareRepo,
 			Type:        configTypeSystem,

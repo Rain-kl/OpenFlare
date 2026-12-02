@@ -184,7 +184,7 @@ func GetLatestTunnelRelease(ctx context.Context, rawChannel string) (*TunnelRele
 		}
 	}
 	if best == nil {
-		return nil, newValidationError(errRelayReleaseNotFound)
+		return nil, newValidationError(errTunnelReleaseNotFound)
 	}
 	return &TunnelReleaseInfo{
 		Channel:     channel,

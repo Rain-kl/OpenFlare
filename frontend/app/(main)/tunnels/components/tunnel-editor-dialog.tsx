@@ -42,8 +42,6 @@ function buildSchema(t: (key: string) => string) {
     description: z.string().trim(),
     region_id: z.string(),
     ha_relay_count: z.string().trim(),
-    preferred_transport: z.string(),
-    fallback_transports: z.string().trim(),
     client_proxy_url: z.string().trim(),
     max_connectors: z.string().trim(),
     allowed_target_cidrs: z.string().trim(),
@@ -77,8 +75,6 @@ export function TunnelEditorDialog({
       description: '',
       region_id: '0',
       ha_relay_count: '2',
-      preferred_transport: 'auto',
-      fallback_transports: 'noise, websocket, tcp',
       client_proxy_url: '',
       max_connectors: '4',
       allowed_target_cidrs: '',
@@ -94,11 +90,8 @@ export function TunnelEditorDialog({
       form.reset({
         name: tunnel.name,
         description: tunnel.description,
-        region_id:
-          tunnel.region_id == null ? 'legacy' : String(tunnel.region_id),
+        region_id: String(tunnel.region_id ?? 0),
         ha_relay_count: String(tunnel.ha_relay_count || 2),
-        preferred_transport: tunnel.preferred_transport || 'auto',
-        fallback_transports: (tunnel.fallback_transports ?? []).join(', '),
         client_proxy_url: tunnel.client_proxy_url,
         max_connectors: String(tunnel.max_connectors || 4),
         allowed_target_cidrs: (tunnel.allowed_target_cidrs ?? []).join('\n'),
@@ -112,8 +105,6 @@ export function TunnelEditorDialog({
         description: '',
         region_id: '0',
         ha_relay_count: '2',
-        preferred_transport: 'auto',
-        fallback_transports: 'noise, websocket, tcp',
         client_proxy_url: '',
         max_connectors: '4',
         allowed_target_cidrs: '',
@@ -135,18 +126,11 @@ export function TunnelEditorDialog({
     await onSubmit({
       name: values.name,
       description: values.description,
-      region_id:
-        values.region_id === 'legacy' ? undefined : Number(values.region_id),
-      pool_id: values.region_id === 'legacy' ? tunnel?.pool_id : undefined,
+      region_id: Number(values.region_id),
       ha_relay_count: Math.max(
         1,
-        Math.min(
-          values.region_id === 'legacy' ? 5 : 10,
-          Number(values.ha_relay_count) || 2,
-        ),
+        Math.min(10, Number(values.ha_relay_count) || 2),
       ),
-      preferred_transport: values.preferred_transport,
-      fallback_transports: splitCommaOrLineList(values.fallback_transports),
       client_proxy_url: values.client_proxy_url,
       max_connectors: Math.max(0, Number(values.max_connectors) || 0),
       allowed_target_cidrs: splitCommaOrLineList(values.allowed_target_cidrs),
@@ -195,13 +179,6 @@ export function TunnelEditorDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {tunnel && tunnel.region_id == null && (
-                    <SelectItem value='legacy'>
-                      {t('tunnels.legacyPool', {
-                        pool: tunnel.pool_key || t('pools.defaultPool'),
-                      })}
-                    </SelectItem>
-                  )}
                   <SelectItem value='0'>
                     {t('tunnels.primaryRegion')}
                   </SelectItem>
@@ -222,45 +199,19 @@ export function TunnelEditorDialog({
             <Input id='tunnel-desc' {...form.register('description')} />
           </div>
 
-          <div className='grid gap-3 sm:grid-cols-3'>
+          <div className='grid gap-3 sm:grid-cols-2'>
             <div className='space-y-2'>
               <Label htmlFor='tunnel-ha'>
-                {t(
-                  region === 'legacy'
-                    ? 'tunnels.haRelayCount'
-                    : 'tunnels.stableConnections',
-                )}
+                {t('tunnels.stableConnections')}
               </Label>
               <Input
                 id='tunnel-ha'
                 type='number'
                 min={1}
-                max={region === 'legacy' ? 5 : 10}
+                max={10}
                 {...form.register('ha_relay_count')}
               />
             </div>
-
-            {region === 'legacy' && (
-              <div className='space-y-2'>
-                <Label>{t('tunnels.preferredTransport')}</Label>
-                <Select
-                  value={form.watch('preferred_transport')}
-                  onValueChange={(value) =>
-                    form.setValue('preferred_transport', value)
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value='auto'>Auto</SelectItem>
-                    <SelectItem value='noise'>Noise</SelectItem>
-                    <SelectItem value='websocket'>WebSocket</SelectItem>
-                    <SelectItem value='tcp'>TCP</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
 
             <div className='space-y-2'>
               <Label htmlFor='tunnel-max-conn'>
@@ -276,19 +227,6 @@ export function TunnelEditorDialog({
           </div>
 
           <div className='grid gap-3 sm:grid-cols-2'>
-            {region === 'legacy' && (
-              <div className='space-y-2'>
-                <Label htmlFor='tunnel-fallbacks'>
-                  {t('tunnels.fallbackTransports')}
-                </Label>
-                <Input
-                  id='tunnel-fallbacks'
-                  placeholder='noise, websocket, tcp'
-                  {...form.register('fallback_transports')}
-                />
-              </div>
-            )}
-
             <div className='space-y-2'>
               <Label htmlFor='tunnel-proxy'>
                 {t('tunnels.clientProxyUrl')}

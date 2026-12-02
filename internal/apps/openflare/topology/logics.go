@@ -28,7 +28,7 @@ const (
 	linkStatusFailed    = "failed"
 )
 
-// Node identifies an Edge, executor, relay or connector without credentials.
+// Node identifies an Edge, executor or connector without credentials.
 type Node struct {
 	ID             string     `json:"id"`
 	RefID          uint       `json:"ref_id"`
@@ -178,13 +178,6 @@ func (s *Snapshot) addNodes(
 			Address: item.IP, Access: access, DiagnosticCode: diag,
 		})
 	}
-	for _, relay := range tunnels.Relays {
-		s.Nodes = append(s.Nodes, Node{
-			ID: nodeID("relay", relay.ID), RefID: relay.ID, Kind: "relay", Name: relay.Name,
-			Region: relay.GeoName, Group: relay.PoolKey, Status: relay.EffectiveStatus, LastSeenAt: relay.LastSeenAt,
-			Address: relay.PublicAddr, Port: uint16(relay.TransportPort), //nolint:gosec // validated Relay port
-		})
-	}
 	for _, connector := range tunnels.Connectors {
 		if connector.Hostname == "" {
 			connector.Hostname = connector.ConnectorID
@@ -242,8 +235,8 @@ func computeAccess(
 	hasSameHostUnix := strings.TrimSpace(item.HostFingerprint) != "" &&
 		onlineEdgeHosts[strings.TrimSpace(item.HostFingerprint)] &&
 		strings.TrimSpace(item.ComputeInvokeSocket) != ""
-	hasRelay := len(attachments) > 0
-	if hasSameHostUnix || hasRelay {
+	hasEdgeIngress := len(attachments) > 0
+	if hasSameHostUnix || hasEdgeIngress {
 		return candidateStatus, ""
 	}
 	return model.ComputeDiagnosticNoCandidatePaths, model.ComputeDiagnosticNoCandidatePaths
@@ -261,7 +254,7 @@ func (s *Snapshot) addLinks(
 	known := make(map[string]bool, len(s.Nodes))
 	for _, item := range s.Nodes {
 		known[item.ID] = true
-		// Connectors report their sessions through a relay. Their data link is
+		// Connectors report their sessions through an Edge. Their data link is
 		// projected below from the verified lease.
 		if item.LastSeenAt != nil && item.Kind != "connector" {
 			status := linkStatusStale
@@ -306,7 +299,7 @@ func buildOFCLink(edge protocol.OFCGraphEdge, edgeIDs map[string]string, edgeSee
 }
 
 func buildTunnelAttachmentLink(att tunnel.TunnelAttachmentView, known map[string]bool, now time.Time) (Link, bool) {
-	from, to := nodeID("relay", att.RelayID), "connector:"+att.ConnectorID
+	from, to := nodeID("edge", att.EdgeNodeID), "connector:"+att.ConnectorID
 	if !known[from] || !known[to] {
 		return Link{}, false
 	}

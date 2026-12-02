@@ -24,8 +24,6 @@ func setupComputeOnboardingTestDB(t *testing.T) (context.Context, *gorm.DB) {
 	t.Cleanup(cleanup)
 	require.NoError(t, gdb.AutoMigrate(
 		&model.OpenFlareNode{},
-		&model.TunnelRelayPool{},
-		&model.TunnelRelay{},
 		&model.Tunnel{},
 		&model.TunnelConnector{},
 		&model.TunnelAttachment{},

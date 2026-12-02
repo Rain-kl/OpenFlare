@@ -28,8 +28,6 @@ func setupTopologyTestDB(t *testing.T) (context.Context, *gorm.DB) {
 	t.Cleanup(cleanup)
 	require.NoError(t, gdb.AutoMigrate(
 		&model.OpenFlareNode{},
-		&model.TunnelRelayPool{},
-		&model.TunnelRelay{},
 		&model.Tunnel{},
 		&model.TunnelConnector{},
 		&model.TunnelAttachment{},
@@ -58,17 +56,11 @@ func TestTopologyProjectsOnlyRealComputeObservationsAndDiagnosticStates(t *testi
 		NodeID: "compute-isolated", Name: "Isolated Compute", NodeType: model.OpenFlareComputeNodeType, Engine: "pingora",
 		OwnerUserID: 42, HostFingerprint: "host-isolated", LastSeenAt: &now,
 	}
-	relay := model.TunnelRelay{
-		RelayID: "relay-1", Name: "Relay-1", AccessToken: "relay-tok", GatewaySecret: "gw-sec",
-		PublicAddr: "198.51.100.2", TransportPort: 7443, GatewayPort: 8443,
-		GatewayAddr: "relay.example.test", GatewayTLS: true, Status: model.TunnelNodeStatusOnline, LastSeenAt: &now,
-	}
 	// Normal intranet Tunnel + connector must never generate a fake unix link to Compute.
 	tun := model.Tunnel{TunnelID: "tun-1", Name: "IntranetApp", AccessToken: "tun-tok", Enabled: true}
 	require.NoError(t, db.Create(&edge).Error)
 	require.NoError(t, db.Create(&unprobedCompute).Error)
 	require.NoError(t, db.Create(&isolatedCompute).Error)
-	require.NoError(t, db.Create(&relay).Error)
 	require.NoError(t, db.Create(&tun).Error)
 	require.NoError(t, db.Create(&model.TunnelConnector{
 		ConnectorID: "conn-1", TunnelID: tun.ID, Hostname: "intranet-box", Status: model.TunnelNodeStatusOnline, LastSeenAt: &now,

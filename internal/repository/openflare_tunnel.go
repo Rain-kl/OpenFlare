@@ -16,213 +16,6 @@ import (
 
 const colEdgeNodeID = "edge_node_id"
 
-// ListTunnelRelayPools returns all relay pools ordered by default first then id asc.
-func ListTunnelRelayPools(ctx context.Context) ([]model.TunnelRelayPool, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
-	}
-	var pools []model.TunnelRelayPool
-	if err := conn.Order("is_default desc, id asc").Find(&pools).Error; err != nil {
-		return nil, err
-	}
-	return pools, nil
-}
-
-// GetTunnelRelayPoolByID returns a relay pool by primary key.
-func GetTunnelRelayPoolByID(ctx context.Context, id uint) (*model.TunnelRelayPool, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
-	}
-	var pool model.TunnelRelayPool
-	if err := conn.First(&pool, id).Error; err != nil {
-		return nil, err
-	}
-	return &pool, nil
-}
-
-// GetTunnelRelayPoolByKey returns a relay pool by pool_key.
-func GetTunnelRelayPoolByKey(ctx context.Context, key string) (*model.TunnelRelayPool, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
-	}
-	var pool model.TunnelRelayPool
-	if err := conn.Where("pool_key = ?", key).First(&pool).Error; err != nil {
-		return nil, err
-	}
-	return &pool, nil
-}
-
-// GetDefaultTunnelRelayPool returns the default relay pool.
-func GetDefaultTunnelRelayPool(ctx context.Context) (*model.TunnelRelayPool, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
-	}
-	var pool model.TunnelRelayPool
-	err := conn.Where("is_default = ?", true).First(&pool).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		err = conn.Order("id asc").First(&pool).Error
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &pool, nil
-}
-
-// CreateTunnelRelayPool inserts a new relay pool.
-func CreateTunnelRelayPool(ctx context.Context, pool *model.TunnelRelayPool) error {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
-	}
-	return conn.Transaction(func(tx *gorm.DB) error {
-		if pool.IsDefault {
-			if err := tx.Model(&model.TunnelRelayPool{}).Where("is_default = ?", true).Update("is_default", false).Error; err != nil {
-				return err
-			}
-		}
-		return tx.Create(pool).Error
-	})
-}
-
-// ListTunnelRelays returns all tunnel relays ordered by id desc.
-func ListTunnelRelays(ctx context.Context) ([]model.TunnelRelay, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
-	}
-	var relays []model.TunnelRelay
-	if err := conn.Order("id desc").Find(&relays).Error; err != nil {
-		return nil, err
-	}
-	return relays, nil
-}
-
-// GetTunnelRelayByID returns a tunnel relay by primary key.
-func GetTunnelRelayByID(ctx context.Context, id uint) (*model.TunnelRelay, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
-	}
-	var relay model.TunnelRelay
-	if err := conn.First(&relay, id).Error; err != nil {
-		return nil, err
-	}
-	return &relay, nil
-}
-
-// GetTunnelRelayByRelayID returns a tunnel relay by relay_id.
-func GetTunnelRelayByRelayID(ctx context.Context, relayID string) (*model.TunnelRelay, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
-	}
-	var relay model.TunnelRelay
-	if err := conn.Where("relay_id = ?", relayID).First(&relay).Error; err != nil {
-		return nil, err
-	}
-	return &relay, nil
-}
-
-// GetTunnelRelayByAccessToken returns a tunnel relay by access_token.
-func GetTunnelRelayByAccessToken(ctx context.Context, token string) (*model.TunnelRelay, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
-	}
-	var relay model.TunnelRelay
-	if err := conn.Where("access_token = ?", token).First(&relay).Error; err != nil {
-		return nil, err
-	}
-	return &relay, nil
-}
-
-// CreateTunnelRelay inserts a new tunnel relay.
-func CreateTunnelRelay(ctx context.Context, relay *model.TunnelRelay) error {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
-	}
-	return conn.Create(relay).Error
-}
-
-// CreateOrGetDiscoveryTunnelRelay idempotently creates or loads a discovery-registered relay.
-func CreateOrGetDiscoveryTunnelRelay(ctx context.Context, relay *model.TunnelRelay) (*model.TunnelRelay, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
-	}
-	if err := conn.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: colRelayID}},
-		DoNothing: true,
-	}).Create(relay).Error; err != nil {
-		return nil, err
-	}
-	return GetTunnelRelayByRelayID(ctx, relay.RelayID)
-}
-
-// UpdateTunnelRelayFields updates selected fields of a tunnel relay.
-func UpdateTunnelRelayFields(ctx context.Context, relay *model.TunnelRelay, fields ...string) error {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
-	}
-	if len(fields) == 0 {
-		return conn.Save(relay).Error
-	}
-	return conn.Model(relay).Select(fields).Updates(relay).Error
-}
-
-// UpdateTunnelRelayColumns updates relay columns from a map.
-func UpdateTunnelRelayColumns(ctx context.Context, relay *model.TunnelRelay, changes map[string]any) error {
-	if relay == nil || len(changes) == 0 {
-		return nil
-	}
-	conn := db.DB(ctx)
-	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
-	}
-	return conn.Model(relay).Updates(changes).Error
-}
-
-// DeleteTunnelRelay deletes a relay and its attachments in one transaction.
-func DeleteTunnelRelay(ctx context.Context, id uint) error {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
-	}
-	return conn.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("relay_id = ?", id).Delete(&model.TunnelAttachment{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Model(&model.TunnelService{}).Where("relay_id = ?", id).Update("relay_id", 0).Error; err != nil {
-			return err
-		}
-		return tx.Delete(&model.TunnelRelay{}, id).Error
-	})
-}
-
-// ListAvailableRelaysByPool returns candidate relays for a pool (or all pools when poolID == 0)
-// that are non-quarantined, non-draining, and seen after minSeenAt.
-func ListAvailableRelaysByPool(ctx context.Context, poolID uint, minSeenAt time.Time) ([]model.TunnelRelay, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
-	}
-	q := conn.Where("quarantined_at IS NULL AND draining = ? AND last_seen_at IS NOT NULL AND last_seen_at >= ?", false, minSeenAt)
-	if poolID > 0 {
-		q = q.Where("pool_id = ?", poolID)
-	}
-	var relays []model.TunnelRelay
-	if err := q.Order("weight desc, id asc").Find(&relays).Error; err != nil {
-		return nil, err
-	}
-	return relays, nil
-}
-
 // ListTunnels returns all logical tunnels ordered by id desc.
 func ListTunnels(ctx context.Context) ([]model.Tunnel, error) {
 	conn := db.DB(ctx)
@@ -465,8 +258,8 @@ func CountActiveTunnelConnectors(ctx context.Context, tunnelID uint, minSeenAt t
 	return count, err
 }
 
-// ListTunnelAttachments returns attachments filtered by optional tunnelID, relayID, or connectorID.
-func ListTunnelAttachments(ctx context.Context, tunnelID uint, relayID uint, connectorID string) ([]model.TunnelAttachment, error) {
+// ListTunnelAttachments returns attachments filtered by optional tunnelID or connectorID.
+func ListTunnelAttachments(ctx context.Context, tunnelID uint, connectorID string) ([]model.TunnelAttachment, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, errors.New(errDatabaseNotInitialized)
@@ -474,9 +267,6 @@ func ListTunnelAttachments(ctx context.Context, tunnelID uint, relayID uint, con
 	q := conn.Order("rtt_ms asc, id asc")
 	if tunnelID > 0 {
 		q = q.Where("tunnel_id = ?", tunnelID)
-	}
-	if relayID > 0 {
-		q = q.Where("relay_id = ?", relayID)
 	}
 	if connectorID != "" {
 		q = q.Where("connector_id = ?", connectorID)
@@ -507,34 +297,6 @@ func ListActiveVerifiedAttachments(ctx context.Context, now time.Time) ([]model.
 	return attachments, nil
 }
 
-// ListRelayAuthorizedAttachments returns non-stale, non-expired attachments for a specific relay.
-func ListRelayAuthorizedAttachments(ctx context.Context, relayID uint, now time.Time) ([]model.TunnelAttachment, error) {
-	return listAuthorizedTunnelAttachments(ctx, "relay_id", relayID, now)
-}
-
-func listAuthorizedTunnelAttachments(ctx context.Context, column string, id uint, now time.Time) ([]model.TunnelAttachment, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
-	}
-	var attachments []model.TunnelAttachment
-	if err := conn.
-		Where(column+" = ? AND state IN ? AND (lease_expires_at IS NULL OR lease_expires_at > ?)",
-			id,
-			[]string{
-				model.TunnelAttachmentStateConnecting,
-				model.TunnelAttachmentStateActive,
-				model.TunnelAttachmentStateDraining,
-			},
-			now,
-		).
-		Order("id asc").
-		Find(&attachments).Error; err != nil {
-		return nil, err
-	}
-	return attachments, nil
-}
-
 // ReconcileConnectorAttachments upserts negotiated attachments for a connector and marks deselected ones draining.
 func ReconcileConnectorAttachments(ctx context.Context, connectorID string, desired []model.TunnelAttachment) error {
 	conn := db.DB(ctx)
@@ -542,17 +304,12 @@ func ReconcileConnectorAttachments(ctx context.Context, connectorID string, desi
 		return errors.New(errDatabaseNotInitialized)
 	}
 	return conn.Transaction(func(tx *gorm.DB) error {
-		keepRelayIDs := make([]uint, 0, len(desired))
 		keepEdgeIDs := make([]uint, 0, len(desired))
 		for i := range desired {
 			item := &desired[i]
-			if item.EdgeNodeID != 0 {
-				keepEdgeIDs = append(keepEdgeIDs, item.EdgeNodeID)
-			} else {
-				keepRelayIDs = append(keepRelayIDs, item.RelayID)
-			}
+			keepEdgeIDs = append(keepEdgeIDs, item.EdgeNodeID)
 			if err := tx.Clauses(clause.OnConflict{
-				Columns: []clause.Column{{Name: "connector_id"}, {Name: colRelayID}, {Name: colEdgeNodeID}},
+				Columns: []clause.Column{{Name: "connector_id"}, {Name: colEdgeNodeID}},
 				DoUpdates: clause.AssignmentColumns([]string{
 					colTunnelID,
 					"service_name",
@@ -572,11 +329,8 @@ func ReconcileConnectorAttachments(ctx context.Context, connectorID string, desi
 
 		q := tx.Model(&model.TunnelAttachment{}).Where("connector_id = ? AND state IN ?", connectorID,
 			[]string{model.TunnelAttachmentStateConnecting, model.TunnelAttachmentStateActive})
-		if len(keepRelayIDs) > 0 {
-			q = q.Where("relay_id NOT IN ?", keepRelayIDs)
-		}
 		if len(keepEdgeIDs) > 0 {
-			q = q.Where("edge_node_id <> 0 AND edge_node_id NOT IN ?", keepEdgeIDs)
+			q = q.Where("edge_node_id NOT IN ?", keepEdgeIDs)
 		}
 		return q.Updates(map[string]any{
 			colState:       model.TunnelAttachmentStateDraining,
@@ -594,24 +348,8 @@ type VerifiedAttachmentProof struct {
 	ActiveStreams int
 }
 
-// ReconcileRelayVerifiedAttachments renews leases for relay-verified attachments and marks missing active ones stale.
-// It returns true when the set of active routing attachments changed.
-func ReconcileRelayVerifiedAttachments(
-	ctx context.Context,
-	relayID uint,
-	proofs []VerifiedAttachmentProof,
-	now time.Time,
-	leaseTTL time.Duration,
-) (bool, error) {
-	return reconcileVerifiedTunnelAttachments(ctx, "relay_id", relayID, proofs, now, leaseTTL)
-}
-
 // ReconcileEdgeTunnelAttachments changes only the authenticated Edge's attachments.
-func ReconcileEdgeTunnelAttachments(ctx context.Context, edgeID uint, proofs []VerifiedAttachmentProof, now time.Time, ttl time.Duration) (bool, error) {
-	return reconcileVerifiedTunnelAttachments(ctx, colEdgeNodeID, edgeID, proofs, now, ttl)
-}
-
-func reconcileVerifiedTunnelAttachments(ctx context.Context, column string, id uint, proofs []VerifiedAttachmentProof, now time.Time, leaseTTL time.Duration) (bool, error) {
+func ReconcileEdgeTunnelAttachments(ctx context.Context, edgeID uint, proofs []VerifiedAttachmentProof, now time.Time) (bool, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return false, errors.New(errDatabaseNotInitialized)
@@ -619,10 +357,7 @@ func reconcileVerifiedTunnelAttachments(ctx context.Context, column string, id u
 	changed := false
 	err := conn.Transaction(func(tx *gorm.DB) error {
 		var existing []model.TunnelAttachment
-		q := tx.Where(column+" = ?", id)
-		if column == colEdgeNodeID {
-			q = q.Where("lease_expires_at > ? AND state <> ?", now, model.TunnelAttachmentStateStale)
-		}
+		q := tx.Where("edge_node_id = ? AND lease_expires_at > ? AND state <> ?", edgeID, now, model.TunnelAttachmentStateStale)
 		if err := q.Find(&existing).Error; err != nil {
 			return err
 		}
@@ -631,7 +366,6 @@ func reconcileVerifiedTunnelAttachments(ctx context.Context, column string, id u
 			byConnector[att.ConnectorID] = att
 		}
 
-		expiresAt := now.Add(leaseTTL)
 		verifiedConnectors := make(map[string]struct{}, len(proofs))
 		for _, proof := range proofs {
 			att, ok := byConnector[proof.ConnectorID]
@@ -649,10 +383,6 @@ func reconcileVerifiedTunnelAttachments(ctx context.Context, column string, id u
 				"active_streams":    max(0, proof.ActiveStreams),
 				"relay_verified_at": now,
 				colUpdatedAt:        now,
-			}
-			if column == "relay_id" {
-				updates[colLeaseExpiresAt] = expiresAt
-				updates[colRelayRTTMs] = proof.RTTMs
 			}
 			if err := tx.Model(&model.TunnelAttachment{}).Where("id = ? AND service_name = ?", att.ID, att.ServiceName).Updates(updates).Error; err != nil {
 				return err
@@ -696,8 +426,8 @@ func DeleteTunnelAttachmentsByTunnel(ctx context.Context, tunnelID uint) error {
 	return conn.Where("tunnel_id = ?", tunnelID).Delete(&model.TunnelAttachment{}).Error
 }
 
-// ListTunnelServices returns L4 services filtered by optional tunnelID or relayID.
-func ListTunnelServices(ctx context.Context, tunnelID uint, relayID uint) ([]model.TunnelService, error) {
+// ListTunnelServices returns L4 services filtered by optional tunnelID.
+func ListTunnelServices(ctx context.Context, tunnelID uint) ([]model.TunnelService, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, errors.New(errDatabaseNotInitialized)
@@ -705,9 +435,6 @@ func ListTunnelServices(ctx context.Context, tunnelID uint, relayID uint) ([]mod
 	q := conn.Order("id asc")
 	if tunnelID > 0 {
 		q = q.Where("tunnel_id = ?", tunnelID)
-	}
-	if relayID > 0 {
-		q = q.Where("relay_id = ?", relayID)
 	}
 	var services []model.TunnelService
 	if err := q.Find(&services).Error; err != nil {

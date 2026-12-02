@@ -17,10 +17,10 @@ use crate::{
 };
 use async_trait::async_trait;
 use pingora::{
-    cache::{storage::HitHandler, CacheMeta, ForcedFreshness},
+    Error, Result,
+    cache::{CacheMeta, ForcedFreshness, storage::HitHandler},
     proxy::{ProxyHttp, Session},
     upstreams::peer::HttpPeer,
-    Error, Result,
 };
 use pingora_error::ErrorType::{HTTPStatus, InternalError};
 use pingora_http::ResponseHeader;
@@ -41,7 +41,7 @@ pub struct RequestLogContext {
     upstream_index: usize,
     upstream_start: usize,
     tunnel_relays: Vec<TunnelEdgeRelayEndpoint>,
-    active_tunnel_relay: Option<TunnelEdgeRelayEndpoint>,
+    using_tunnel_attachment: bool,
     compute_release: Option<crate::control::compute_routing::ActiveRelease>,
     compute_deployment: Option<u64>,
     remote_compute: Option<compute_paths::RemoteRequest>,
@@ -74,7 +74,7 @@ impl Default for RequestLogContext {
             upstream_index: 0,
             upstream_start: 0,
             tunnel_relays: Vec::new(),
-            active_tunnel_relay: None,
+            using_tunnel_attachment: false,
             compute_release: None,
             compute_deployment: None,
             remote_compute: None,
@@ -212,7 +212,7 @@ impl ProxyHttp for ProxyService {
                 error = Error::because(HTTPStatus(504), "compute invocation timed out", error);
             }
             error.set_retry(false);
-        } else if ctx.active_tunnel_relay.as_ref().is_some_and(|relay| !relay.mesh_target.is_empty())
+        } else if ctx.using_tunnel_attachment
             || !session.req_header().method.is_idempotent()
             || session.as_ref().retry_buffer_truncated()
         {

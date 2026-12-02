@@ -1718,64 +1718,11 @@ export interface TunnelBinaryUpdateInput {
   tag_name?: string;
 }
 
-export interface TunnelRelayView {
-  id: number;
-  relay_id: string;
-  pool_id: number;
-  pool_key: string;
-  name: string;
-  public_addr: string;
-  ip_manual_override: boolean;
-  transport_port: number;
-  ws_port: number;
-  gateway_addr: string;
-  gateway_port: number;
-  gateway_tls: boolean;
-  supported_transports: string[];
-  noise_public_key: string;
-  geo_name: string;
-  geo_latitude?: number | null;
-  geo_longitude?: number | null;
-  geo_manual_override: boolean;
-  zone_tag: string;
-  colocated_edge_node_id: string;
-  weight: number;
-  max_tunnels: number;
-  draining: boolean;
-  status: string;
-  effective_status: string;
-  ws_connected: boolean;
-  runtime_status: string;
-  active_connectors: number;
-  active_streams: number;
-  cpu_usage_percent: number;
-  memory_usage_percent: number;
-  version: string;
-  engine_version: string;
-  contract_version: number;
-  capabilities: string[];
-  auto_update_enabled: boolean;
-  update_requested: boolean;
-  update_channel: string;
-  update_tag: string;
-  last_seen_at?: string | null;
-  last_error: string;
-  quarantined_at?: string | null;
-  quarantine_reason: string;
-  metadata: Record<string, unknown>;
-  created_at: string;
-  updated_at: string;
-}
-
 export interface TunnelInput {
   region_id?: number;
   name: string;
   description?: string;
-  pool_id?: number;
-  pool_key?: string;
   ha_relay_count?: number;
-  preferred_transport?: string;
-  fallback_transports?: string[];
   client_proxy_url?: string;
   allowed_target_cidrs?: string[];
   blocked_target_cidrs?: string[];
@@ -1790,7 +1737,6 @@ export interface TunnelInput {
 export interface TunnelServiceInput {
   name: string;
   service_type: 'tcp' | 'udp';
-  relay_id: number;
   edge_node_id?: number;
   listen_port: number;
   target_addr: string;
@@ -1838,9 +1784,8 @@ export interface TunnelAttachmentView {
   id: number;
   tunnel_id: number;
   connector_id: string;
-  relay_id: number;
-  relay_name: string;
-  relay_public_id: string;
+  edge_name: string;
+  edge_public_id: string;
   service_name: string;
   transport: string;
   state: string;
@@ -1856,7 +1801,6 @@ export interface TunnelServiceView {
   tunnel_id: number;
   name: string;
   service_type: 'tcp' | 'udp';
-  relay_id: number;
   edge_node_id?: number;
   listen_port: number;
   target_addr: string;
@@ -1881,12 +1825,8 @@ export interface TunnelView {
   tunnel_id: string;
   name: string;
   description: string;
-  pool_id: number;
   owner_user_id?: string;
-  pool_key: string;
   ha_relay_count: number;
-  preferred_transport: string;
-  fallback_transports: string[];
   client_proxy_url: string;
   allowed_target_cidrs: string[];
   blocked_target_cidrs: string[];
@@ -1916,7 +1856,15 @@ export interface TunnelDeployView {
   deploy_command: string;
 }
 
+export interface TunnelIngressEdgeView {
+  id: number;
+  name: string;
+  address: string;
+  port: number;
+}
+
 export interface TunnelDetailView {
+  ingress_edges: TunnelIngressEdgeView[];
   tunnel: TunnelView;
   connectors: TunnelConnectorView[];
   attachments: TunnelAttachmentView[];

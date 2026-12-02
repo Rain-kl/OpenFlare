@@ -3,106 +3,26 @@
 
 package protocol
 
-import (
-	"net"
-	"net/url"
-	"strconv"
-	"strings"
-)
-
-// Tunnel wire protocol constants and headers shared across control plane, relay, connector, and edge.
+// Tunnel wire protocol constants and headers shared across control plane, connector, and Edge.
 const (
 	TunnelContractVersion = 1
 
-	HeaderRelayToken          = "X-Relay-Token"           //nolint:gosec // HTTP header name, not a credential
-	HeaderRelayBootstrapToken = "X-Relay-Bootstrap-Token" //nolint:gosec // HTTP header name, not a credential
-	HeaderTunnelToken         = "X-Tunnel-Token"          //nolint:gosec // HTTP header name, not a credential
-	HeaderConnectorID         = "X-Connector-ID"
+	HeaderTunnelToken = "X-Tunnel-Token" //nolint:gosec // HTTP header name, not a credential
+	HeaderConnectorID = "X-Connector-ID"
 
-	HeaderEdgeTunnelID = "X-OpenFlare-Tunnel-ID"
-	HeaderEdgeRouteID  = "X-OpenFlare-Route-ID"
-	HeaderRelayAuth    = "X-OpenFlare-Relay-Auth"
-
-	RelayHealthPath          = "/_openflare/health"
-	ComputeIngressCapability = "compute-ingress-v1"
-	ComputeIngressService    = "compute_ingress"
+	ComputeIngressService = "compute_ingress"
 
 	TunnelWSMessageTypeConfigChanged = "config_changed"
 	TunnelWSMessageTypeForceSync     = "force_sync"
 	TunnelWSMessageTypeRevoked       = "revoked"
-	TunnelWSMessageTypeDrain         = "drain"
 )
 
-// RelayGatewayEndpoint resolves the shared HTTP(S) Gateway for Tunnel and Compute.
-func RelayGatewayEndpoint(gatewayAddr, publicAddr string, port int, tls bool) *url.URL {
-	const maxPort = 65535
-	if port < 1 || port > maxPort {
-		return nil
-	}
-	host := strings.TrimSpace(gatewayAddr)
-	if host == "" {
-		host = strings.TrimSpace(publicAddr)
-	}
-	scheme := "http"
-	if tls {
-		scheme = "https"
-	}
-	host = strings.TrimPrefix(strings.TrimPrefix(host, "https://"), "http://")
-	host = strings.Trim(strings.TrimRight(host, "/"), "[]")
-	if host == "" || strings.ContainsAny(host, "/?#@") {
-		return nil
-	}
-	endpoint, err := url.Parse(scheme + "://" + net.JoinHostPort(host, strconv.Itoa(port)))
-	if err != nil {
-		return nil
-	}
-	return endpoint
-}
-
-// TunnelUpdateSettings controls binary self-update policy for openflare-relay and openflared.
+// TunnelUpdateSettings controls binary self-update policy for openflared.
 type TunnelUpdateSettings struct {
 	Repo       string `json:"repo"`
 	AutoUpdate bool   `json:"auto_update"`
 	Channel    string `json:"channel,omitempty"`
 	Tag        string `json:"tag,omitempty"`
-}
-
-// RelayRegisterRequest self-registers an openflare-relay PoP using a pool or discovery bootstrap token.
-type RelayRegisterRequest struct {
-	RelayID             string         `json:"relay_id,omitempty"`
-	Name                string         `json:"name"`
-	PoolKey             string         `json:"pool_key,omitempty"`
-	PublicAddr          string         `json:"public_addr"`
-	TransportPort       int            `json:"transport_port"`
-	WSPort              int            `json:"ws_port,omitempty"`
-	GatewayAddr         string         `json:"gateway_addr,omitempty"`
-	GatewayPort         int            `json:"gateway_port"`
-	GatewayTLS          bool           `json:"gateway_tls"`
-	SupportedTransports []string       `json:"supported_transports,omitempty"`
-	NoisePublicKey      string         `json:"noise_public_key,omitempty"`
-	GeoName             string         `json:"geo_name,omitempty"`
-	GeoLatitude         *float64       `json:"geo_latitude,omitempty"`
-	GeoLongitude        *float64       `json:"geo_longitude,omitempty"`
-	ZoneTag             string         `json:"zone_tag,omitempty"`
-	ColocatedEdgeNodeID string         `json:"colocated_edge_node_id,omitempty"`
-	Weight              int            `json:"weight,omitempty"`
-	Version             string         `json:"version,omitempty"`
-	EngineVersion       string         `json:"engine_version,omitempty"`
-	ContractVersion     int            `json:"contract_version,omitempty"`
-	Capabilities        []string       `json:"capabilities,omitempty"`
-	Metadata            map[string]any `json:"metadata,omitempty"`
-}
-
-// RelayRegisterResponse returns credentials and server-assigned identity after relay bootstrap registration.
-type RelayRegisterResponse struct {
-	ID              uint   `json:"id"`
-	RelayID         string `json:"relay_id"`
-	PoolID          uint   `json:"pool_id"`
-	AccessToken     string `json:"access_token"`
-	PublicAddr      string `json:"public_addr"`
-	GatewaySecret   string `json:"gateway_secret"`
-	NoisePrivateKey string `json:"noise_private_key,omitempty"`
-	NoisePublicKey  string `json:"noise_public_key"`
 }
 
 // RelayVerifiedAttachment reports a relay-verified live connector session inside Rathole.
@@ -134,43 +54,6 @@ type TunnelIngressConfig struct {
 	Services        []RelayServiceSpec `json:"services"`
 }
 
-// RelayHeartbeatPayload carries runtime status and active verified connector sessions from openflare-relay.
-type RelayHeartbeatPayload struct {
-	Version             string                    `json:"version"`
-	EngineVersion       string                    `json:"engine_version,omitempty"`
-	ContractVersion     int                       `json:"contract_version,omitempty"`
-	Capabilities        []string                  `json:"capabilities,omitempty"`
-	PublicAddr          string                    `json:"public_addr,omitempty"`
-	GatewayAddr         string                    `json:"gateway_addr,omitempty"`
-	TransportPort       int                       `json:"transport_port,omitempty"`
-	WSPort              int                       `json:"ws_port,omitempty"`
-	GatewayPort         int                       `json:"gateway_port,omitempty"`
-	GatewayTLS          *bool                     `json:"gateway_tls,omitempty"`
-	SupportedTransports []string                  `json:"supported_transports,omitempty"`
-	RuntimeStatus       string                    `json:"runtime_status,omitempty"`
-	Draining            bool                      `json:"draining,omitempty"`
-	ActiveConnectors    int                       `json:"active_connectors"`
-	ActiveStreams       int                       `json:"active_streams"`
-	CPUUsagePercent     float64                   `json:"cpu_usage_percent"`
-	MemoryUsagePercent  float64                   `json:"memory_usage_percent"`
-	LastError           string                    `json:"last_error,omitempty"`
-	AppliedUpdateTag    string                    `json:"applied_update_tag,omitempty"`
-	VerifiedAttachments []RelayVerifiedAttachment `json:"verified_attachments,omitempty"`
-}
-
-// RelayHeartbeatResponse acknowledges relay heartbeats and returns scheduling/quarantine/update directives.
-type RelayHeartbeatResponse struct {
-	RelayID           string                `json:"relay_id"`
-	PoolID            uint                  `json:"pool_id"`
-	HeartbeatInterval int                   `json:"heartbeat_interval"`
-	LeaseTTLSeconds   int                   `json:"lease_ttl_seconds"`
-	Draining          bool                  `json:"draining"`
-	Quarantined       bool                  `json:"quarantined"`
-	QuarantineReason  string                `json:"quarantine_reason,omitempty"`
-	ForceSync         bool                  `json:"force_sync"`
-	UpdateSettings    *TunnelUpdateSettings `json:"update_settings,omitempty"`
-}
-
 // RelayServiceSpec defines one authorized Rathole server service and its L7 gateway or L4 forwarding role.
 type RelayServiceSpec struct {
 	ServiceName    string `json:"service_name"`
@@ -184,28 +67,6 @@ type RelayServiceSpec struct {
 	ListenPort     int    `json:"listen_port,omitempty"`
 	State          string `json:"state"`
 	ComputeCallKey string `json:"compute_call_key,omitempty"`
-}
-
-// RelayRuntimeConfigResponse returns full Rathole server & HTTP/WS gateway configuration for openflare-relay.
-type RelayRuntimeConfigResponse struct {
-	ID                  uint               `json:"id"`
-	RelayID             string             `json:"relay_id"`
-	PoolID              uint               `json:"pool_id"`
-	Name                string             `json:"name"`
-	PublicAddr          string             `json:"public_addr"`
-	TransportPort       int                `json:"transport_port"`
-	WSPort              int                `json:"ws_port"`
-	GatewayAddr         string             `json:"gateway_addr"`
-	GatewayPort         int                `json:"gateway_port"`
-	GatewayTLS          bool               `json:"gateway_tls"`
-	GatewaySecret       string             `json:"gateway_secret"`
-	SupportedTransports []string           `json:"supported_transports"`
-	NoisePrivateKey     string             `json:"noise_private_key"`
-	NoisePublicKey      string             `json:"noise_public_key"`
-	Draining            bool               `json:"draining"`
-	LeaseTTLSeconds     int                `json:"lease_ttl_seconds"`
-	UpdatedAtUnix       int64              `json:"updated_at_unix"`
-	Services            []RelayServiceSpec `json:"services"`
 }
 
 // TunnelConnectedRelayReport reports one relay attachment from an openflared connector replica.
@@ -251,25 +112,15 @@ type TunnelConnectorHeartbeatResponse struct {
 	UpdateSettings    *TunnelUpdateSettings `json:"update_settings,omitempty"`
 }
 
-// TunnelRelayCandidate describes a relay PoP eligible for connector RTT probing and attachment.
+// TunnelRelayCandidate describes an Edge available for connector probing and attachment.
 type TunnelRelayCandidate struct {
 	ID                  uint     `json:"id"`
 	RelayID             string   `json:"relay_id"`
-	PoolID              uint     `json:"pool_id"`
 	Name                string   `json:"name"`
 	PublicAddr          string   `json:"public_addr"`
 	TransportPort       int      `json:"transport_port"`
-	WSPort              int      `json:"ws_port"`
-	GatewayAddr         string   `json:"gateway_addr"`
-	GatewayPort         int      `json:"gateway_port"`
-	GatewayTLS          bool     `json:"gateway_tls"`
-	HealthPath          string   `json:"health_path"`
 	SupportedTransports []string `json:"supported_transports"`
 	NoisePublicKey      string   `json:"noise_public_key"`
-	GeoName             string   `json:"geo_name,omitempty"`
-	GeoLatitude         *float64 `json:"geo_latitude,omitempty"`
-	GeoLongitude        *float64 `json:"geo_longitude,omitempty"`
-	ZoneTag             string   `json:"zone_tag,omitempty"`
 	Weight              int      `json:"weight"`
 	Draining            bool     `json:"draining"`
 }
@@ -356,25 +207,21 @@ type TunnelNegotiateAttachmentsResponse struct {
 	Attachments     []TunnelConnectorAttachmentGrant `json:"attachments"`
 }
 
-// TunnelEdgeRelayEndpoint describes one healthy relay gateway PoP for an active tunnel in tunnel-routing.v1.
+// TunnelEdgeRelayEndpoint describes one Edge with a verified attachment for an active tunnel in tunnel-routing.v1.
 type TunnelEdgeRelayEndpoint struct {
-	MeshTarget          string `json:"mesh_target,omitempty"`
-	ValidUntilUnix      int64  `json:"valid_until_unix,omitempty"`
-	PrimaryLink         bool   `json:"-"`
-	RelayID             uint   `json:"relay_id"`
-	RelayPublicID       string `json:"relay_public_id"`
-	GatewayURL          string `json:"gateway_url"`
-	GatewaySecret       string `json:"gateway_secret"`
-	ZoneTag             string `json:"zone_tag,omitempty"`
-	ColocatedEdgeNodeID string `json:"colocated_edge_node_id,omitempty"`
-	IsColocated         bool   `json:"is_colocated"`
-	Weight              int    `json:"weight"`
-	BestRTTMs           int    `json:"best_rtt_ms"`
-	ActiveConnectors    int    `json:"active_connectors"`
-	ActiveStreams       int    `json:"active_streams"`
+	MeshTarget       string `json:"mesh_target,omitempty"`
+	ValidUntilUnix   int64  `json:"valid_until_unix,omitempty"`
+	PrimaryLink      bool   `json:"-"`
+	RelayID          uint   `json:"relay_id"`
+	RelayPublicID    string `json:"relay_public_id"`
+	IsColocated      bool   `json:"is_colocated"`
+	Weight           int    `json:"weight"`
+	BestRTTMs        int    `json:"best_rtt_ms"`
+	ActiveConnectors int    `json:"active_connectors"`
+	ActiveStreams    int    `json:"active_streams"`
 }
 
-// TunnelEdgeRoutingEntry maps one logical tunnel to its healthy relay endpoints in priority order.
+// TunnelEdgeRoutingEntry maps one logical tunnel to its healthy Edge attachments in priority order.
 type TunnelEdgeRoutingEntry struct {
 	TunnelID           uint                      `json:"tunnel_id"`
 	TunnelPublicID     string                    `json:"tunnel_public_id"`

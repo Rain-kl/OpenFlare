@@ -5,7 +5,6 @@ import type {
   TunnelDeployView,
   TunnelDetailView,
   TunnelInput,
-  TunnelRelayView,
   TunnelReleaseInfo,
   TunnelServiceInput,
   TunnelServiceView,
@@ -17,12 +16,6 @@ export const tunnelQueryKey = ['openflare', 'tunnels'] as const;
 
 export class TunnelService extends OpenFlareBaseService {
   protected static override readonly basePath: string = '/api/v1/d';
-
-  static async listRelays(): Promise<TunnelRelayView[]> {
-    return this.get<TunnelRelayView[]>('/tunnel-relays');
-  }
-
-  // ==================== Tunnels ====================
 
   static async listTunnels(): Promise<TunnelView[]> {
     return this.get<TunnelView[]>('/tunnels');

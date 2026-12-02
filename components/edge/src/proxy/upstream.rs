@@ -1,9 +1,11 @@
-use super::{compute_paths, ProxyService, RequestLogContext};
-use crate::control::compute_routing::{PATH_KIND_EDGE_INGRESS, PATH_KIND_EDGE_MESH, PATH_KIND_LOCAL_UNIX, PATH_KIND_RELAY};
+use super::{ProxyService, RequestLogContext, compute_paths};
+use crate::control::compute_routing::{
+    PATH_KIND_EDGE_INGRESS, PATH_KIND_EDGE_MESH, PATH_KIND_LOCAL_UNIX, PATH_KIND_RELAY,
+};
 use crate::runtime::performance::AppliedPolicy;
 use anyhow::Result as AnyhowResult;
 use http::Uri;
-use pingora::{protocols::tls::ALPN, proxy::Session, upstreams::peer::HttpPeer, Error, Result};
+use pingora::{Error, Result, protocols::tls::ALPN, proxy::Session, upstreams::peer::HttpPeer};
 use pingora_error::ErrorType::{HTTPStatus, InternalError};
 use std::{
     net::{IpAddr, SocketAddr},
@@ -215,7 +217,9 @@ impl ProxyService {
                         Duration::from_millis(250),
                     )
                 }
-                compute_paths::ComputeTargetAddr::Socket(sock_addr) if relay.path_kind() == PATH_KIND_EDGE_INGRESS => {
+                compute_paths::ComputeTargetAddr::Socket(sock_addr)
+                    if relay.path_kind() == PATH_KIND_EDGE_INGRESS =>
+                {
                     let mut peer = HttpPeer::new(*sock_addr, false, String::new());
                     peer.group_key = rand::random();
                     (peer, COMPUTE_CONNECT_TIMEOUT)
@@ -309,7 +313,9 @@ impl ProxyService {
         }
         if relay.path_kind() == PATH_KIND_EDGE_INGRESS {
             if let Some((address, _)) = self.tunnel_ingress.compute_endpoint(relay.node_id).await {
-                remote.addresses.push_back(compute_paths::ComputeTargetAddr::Socket(address));
+                remote
+                    .addresses
+                    .push_back(compute_paths::ComputeTargetAddr::Socket(address));
                 remote.active_path = Some(index);
             }
             return;
@@ -364,71 +370,48 @@ impl ProxyService {
         if ctx.upstream_index == 0 {
             ctx.tunnel_relays = self.tunnel_routing.endpoints_for_tunnel(tunnel_id);
         }
-        if ctx.tunnel_relays.is_empty() {
-            return Err(Error::explain(
-                HTTPStatus(503),
-                "tunnel has no healthy relay endpoint",
-            ));
-        }
-        let mut last_error = None;
         while ctx.upstream_index < ctx.tunnel_relays.len() {
-            let relay = ctx.tunnel_relays[ctx.upstream_index].clone();
+            let endpoint = &ctx.tunnel_relays[ctx.upstream_index];
             ctx.upstream_index += 1;
-            if !relay.mesh_target.is_empty() {
-                if relay.valid_until_unix <= crate::mesh::route::now_millis() / 1000 {
+            if endpoint.mesh_target.is_empty()
+                || endpoint.valid_until_unix <= crate::mesh::route::now_millis() / 1000
+            {
+                continue;
+            }
+            let mut peer = if endpoint.is_colocated {
+                let Some(address) = self
+                    .tunnel_ingress
+                    .addresses(tunnel_id)
+                    .await
+                    .into_iter()
+                    .next()
+                else {
                     continue;
-                }
-                let mut peer = if relay.is_colocated {
-                    let Some(address) = self.tunnel_ingress.addresses(tunnel_id).await.into_iter().next() else {
-                        continue;
-                    };
-                    self.configure_peer(address, false, String::new(), websocket_upgrade)
-                } else {
-                    let Some(connector) = self.mesh.get().and_then(|mesh| {
-                        crate::tunnel::connector(mesh, &relay.mesh_target, tunnel_id)
-                    }) else {
-                        continue;
-                    };
-                    let mut peer = self.configure_peer(
-                        SocketAddr::from(([127, 0, 0, 1], 0)),
-                        false,
-                        String::new(),
-                        websocket_upgrade,
-                    );
-                    peer.group_key = rand::random();
-                    peer.options.custom_l4 = Some(Arc::new(connector));
-                    peer
                 };
-                peer.options.alpn = ALPN::H1;
-                ctx.active_tunnel_relay = Some(relay);
-                return Ok(peer);
-            }
-            let upstream = normalize_upstream(&relay.gateway_url).map_err(|error| {
-                Error::because(InternalError, "invalid tunnel relay gateway URL", error)
-            })?;
-            let resolved = tokio::net::lookup_host((upstream.host.as_str(), upstream.port))
-                .await
-                .map(|mut addresses| addresses.next());
-            match resolved {
-                Ok(Some(address)) => {
-                    let tls = upstream.scheme == "https";
-                    ctx.active_tunnel_relay = Some(relay);
-                    return Ok(self.configure_peer(address, tls, upstream.host, websocket_upgrade));
-                }
-                Ok(None) => {}
-                Err(error) => last_error = Some(error),
-            }
-        }
-        if let Some(error) = last_error {
-            return Err(Error::because(
-                HTTPStatus(502),
-                "failed to resolve tunnel relay",
-                error,
-            ));
+                self.configure_peer(address, false, String::new(), websocket_upgrade)
+            } else {
+                let Some(connector) = self.mesh.get().and_then(|mesh| {
+                    crate::tunnel::connector(mesh, &endpoint.mesh_target, tunnel_id)
+                }) else {
+                    continue;
+                };
+                let mut peer = self.configure_peer(
+                    SocketAddr::from(([127, 0, 0, 1], 0)),
+                    false,
+                    String::new(),
+                    websocket_upgrade,
+                );
+                peer.group_key = rand::random();
+                peer.options.custom_l4 = Some(Arc::new(connector));
+                peer
+            };
+            peer.options.alpn = ALPN::H1;
+            ctx.using_tunnel_attachment = true;
+            return Ok(peer);
         }
         Err(Error::explain(
             HTTPStatus(503),
-            "all tunnel relay gateways failed",
+            "tunnel has no healthy Edge attachment",
         ))
     }
 
@@ -492,7 +475,7 @@ impl ProxyService {
                     !route.is_pages() && ctx.upstream_index < route.upstreams.len()
                 }
             });
-        if ctx.active_tunnel_relay.as_ref().is_some_and(|relay| !relay.mesh_target.is_empty()) {
+        if ctx.using_tunnel_attachment {
             error = Error::because(HTTPStatus(503), "Tunnel attachment is unreachable", error);
         }
         error.set_retry(has_fallback);
@@ -565,9 +548,6 @@ impl ProxyService {
             upstream_request.insert_header("x-openflare-tunnel-id", tunnel_id.to_string())?;
             upstream_request.insert_header("x-openflare-route-id", route.id.to_string())?;
             upstream_request.remove_header("x-openflare-relay-auth");
-            if let Some(relay) = ctx.active_tunnel_relay.as_ref().filter(|relay| relay.mesh_target.is_empty()) {
-                upstream_request.insert_header("x-openflare-relay-auth", relay.gateway_secret.as_str())?;
-            }
         }
         if let Some(deployment) = ctx.compute_deployment {
             for name in [
@@ -626,7 +606,10 @@ impl ProxyService {
                     upstream_request
                         .insert_header("x-openflare-relay-auth", relay.relay_secret.as_str())?;
                 }
-                if matches!(relay.path_kind(), PATH_KIND_EDGE_MESH | PATH_KIND_EDGE_INGRESS) {
+                if matches!(
+                    relay.path_kind(),
+                    PATH_KIND_EDGE_MESH | PATH_KIND_EDGE_INGRESS
+                ) {
                     // Each Compute stream carries a single authorized invocation.
                     upstream_request.insert_header(http::header::CONNECTION, "close")?;
                 }

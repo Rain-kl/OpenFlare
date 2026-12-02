@@ -18,17 +18,17 @@ import (
 func TestTunnelAuthDistinguishesInvalidTokenFromDatabaseFailure(t *testing.T) {
 	_, _ = setupTunnelTestDB(t)
 	r := testhelper.NewTestGinEngine()
-	r.GET("/agent", RelayAuth(), func(c *gin.Context) { c.Status(http.StatusOK) })
+	r.GET("/agent", TunnelAuth(), func(c *gin.Context) { c.Status(http.StatusOK) })
 
 	invalid := httptest.NewRequest(http.MethodGet, "/agent", nil)
-	invalid.Header.Set(protocol.HeaderRelayToken, "not-a-real-token")
+	invalid.Header.Set(protocol.HeaderTunnelToken, "not-a-real-token")
 	invalidW := httptest.NewRecorder()
 	r.ServeHTTP(invalidW, invalid)
 	assert.Equal(t, http.StatusUnauthorized, invalidW.Code, invalidW.Body.String())
 
 	db.SetDB(nil)
 	failure := httptest.NewRequest(http.MethodGet, "/agent", nil)
-	failure.Header.Set(protocol.HeaderRelayToken, "not-a-real-token")
+	failure.Header.Set(protocol.HeaderTunnelToken, "not-a-real-token")
 	failureW := httptest.NewRecorder()
 	r.ServeHTTP(failureW, failure)
 	assert.Equal(t, http.StatusInternalServerError, failureW.Code, failureW.Body.String())

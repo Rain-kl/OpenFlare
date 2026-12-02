@@ -110,10 +110,6 @@ func CreateTunnelHandler(c *gin.Context) {
 	if user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey); ok {
 		input.ownerID = user.ID
 	}
-	if input.RegionID == nil && input.PoolID == 0 && input.PoolKey == "" {
-		main := uint(0)
-		input.RegionID = &main
-	}
 	view, err := CreateTunnel(c.Request.Context(), input)
 	if handleTunnelLogicError(c, err, errTunnelNotFound) {
 		return
@@ -395,4 +391,22 @@ func DeleteTunnelServiceHandler(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OKNil())
+}
+
+// GetTunnelReleaseHandler returns the latest tunnel-v* release metadata.
+// @Summary 获取隧道组件最新版本信息
+// @Tags openflare-tunnel
+// @Produce json
+// @Security SessionCookie
+// @Param channel query string false "发布渠道（stable/preview）"
+// @Success 200 {object} response.Any{data=tunnel.TunnelReleaseInfo} "版本信息"
+// @Failure 400 {object} response.Any "参数或查询错误"
+// @Failure 500 {object} response.Any "内部错误"
+// @Router /api/v1/d/tunnels/release [get]
+func GetTunnelReleaseHandler(c *gin.Context) {
+	info, err := GetLatestTunnelRelease(c.Request.Context(), c.Query("channel"))
+	if handleTunnelLogicError(c, err, errTunnelNotFound) {
+		return
+	}
+	c.JSON(http.StatusOK, response.OK(info))
 }

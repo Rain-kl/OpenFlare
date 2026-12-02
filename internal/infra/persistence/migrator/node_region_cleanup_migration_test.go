@@ -89,8 +89,8 @@ func testNodeRegionCleanupMigrations(t *testing.T, dialector gorm.Dialector, dia
 	require.NoError(t, db.Exec(`INSERT INTO of_node_tag_bindings (node_id, tag_id) VALUES ('canary-edge', ?), ('canary-edge', ?)`, ownerOrdTagID, ownerRegionTagID).Error)
 	require.NoError(t, db.Exec(`INSERT INTO of_compute_targets (project_id, region_id, deployment_id, revision) VALUES (1, ?, 1, 1)`, ownerRegionTagID).Error)
 
-	// 3) Run remaining migrations (>= 202612020040).
-	require.NoError(t, goose.Up(sqlDB, directory))
+	// 3) Apply the tag and group cleanup before testing its rollback.
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202612020041))
 
 	// Legacy unowned ordinary tags and their bindings are deleted; owner-scoped tags, bindings, and targets remain.
 	var legacyRemaining int64
@@ -145,6 +145,6 @@ func testNodeRegionCleanupMigrations(t *testing.T, dialector gorm.Dialector, dia
 
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202612020040))
 	require.True(t, db.Migrator().HasColumn("of_nodes", "network_group"))
-	require.NoError(t, goose.Up(sqlDB, directory))
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202612020041))
 	require.False(t, db.Migrator().HasColumn("of_nodes", "network_group"))
 }

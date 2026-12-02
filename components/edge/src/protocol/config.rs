@@ -177,14 +177,6 @@ pub struct TunnelEdgeRelayEndpoint {
     #[serde(default)]
     pub relay_public_id: String,
     #[serde(default)]
-    pub gateway_url: String,
-    #[serde(default)]
-    pub gateway_secret: String,
-    #[serde(default)]
-    pub zone_tag: String,
-    #[serde(default)]
-    pub colocated_edge_node_id: String,
-    #[serde(default)]
     pub is_colocated: bool,
     #[serde(default)]
     pub weight: i32,

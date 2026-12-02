@@ -22796,57 +22796,6 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/d/tunnel-relays": {
-            "get": {
-                "security": [
-                    {
-                        "SessionCookie": []
-                    }
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "openflare-tunnel"
-                ],
-                "summary": "获取中继 PoP 列表",
-                "responses": {
-                    "200": {
-                        "description": "中继节点列表",
-                        "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "type": "array",
-                                            "items": {
-                                                "$ref": "#/definitions/apps_openflare_tunnel.RelayView"
-                                            }
-                                        }
-                                    }
-                                }
-                            ]
-                        }
-                    },
-                    "401": {
-                        "description": "未登录",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "500": {
-                        "description": "内部错误",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    }
-                }
-            }
-        },
         "/api/v1/d/tunnels": {
             "get": {
                 "security": [
@@ -27271,252 +27220,6 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Redis 异常或构造 URL 失败",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/relay/config": {
-            "get": {
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "openflare-relay"
-                ],
-                "summary": "拉取中继运行时配置",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "中继访问令牌",
-                        "name": "X-Relay-Token",
-                        "in": "header",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "计算转发能力标识 compute-ingress-v1",
-                        "name": "capability",
-                        "in": "query"
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "中继运行时配置",
-                        "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayRuntimeConfigResponse"
-                                        }
-                                    }
-                                }
-                            ]
-                        }
-                    },
-                    "401": {
-                        "description": "Token 无效",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "403": {
-                        "description": "中继已隔离",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "500": {
-                        "description": "内部错误",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/relay/heartbeat": {
-            "post": {
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "openflare-relay"
-                ],
-                "summary": "中继 PoP 心跳与租约续期",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "中继访问令牌",
-                        "name": "X-Relay-Token",
-                        "in": "header",
-                        "required": true
-                    },
-                    {
-                        "description": "中继心跳载荷",
-                        "name": "body",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayHeartbeatPayload"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "心跳响应",
-                        "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayHeartbeatResponse"
-                                        }
-                                    }
-                                }
-                            ]
-                        }
-                    },
-                    "400": {
-                        "description": "参数错误",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "401": {
-                        "description": "Token 无效",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "403": {
-                        "description": "中继已隔离",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "500": {
-                        "description": "内部错误",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/relay/register": {
-            "post": {
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "openflare-relay"
-                ],
-                "summary": "注册隧道中继 PoP",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "中继令牌或发现引导令牌",
-                        "name": "X-Relay-Token",
-                        "in": "header"
-                    },
-                    {
-                        "description": "中继注册信息",
-                        "name": "body",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayRegisterRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "注册响应",
-                        "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayRegisterResponse"
-                                        }
-                                    }
-                                }
-                            ]
-                        }
-                    },
-                    "400": {
-                        "description": "参数错误",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "401": {
-                        "description": "Token 无效",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "403": {
-                        "description": "中继已隔离",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "500": {
-                        "description": "内部错误",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/relay/ws": {
-            "get": {
-                "tags": [
-                    "openflare-relay"
-                ],
-                "summary": "中继控制面 WebSocket",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "中继访问令牌",
-                        "name": "X-Relay-Token",
-                        "in": "header",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "401": {
-                        "description": "Token 无效",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "500": {
-                        "description": "内部错误",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }
@@ -37048,156 +36751,6 @@ const docTemplate = `{
                 }
             }
         },
-        "apps_openflare_tunnel.RelayView": {
-            "type": "object",
-            "properties": {
-                "active_connectors": {
-                    "type": "integer"
-                },
-                "active_streams": {
-                    "type": "integer"
-                },
-                "auto_update_enabled": {
-                    "type": "boolean"
-                },
-                "capabilities": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "colocated_edge_node_id": {
-                    "type": "string"
-                },
-                "contract_version": {
-                    "type": "integer"
-                },
-                "cpu_usage_percent": {
-                    "type": "number"
-                },
-                "created_at": {
-                    "type": "string"
-                },
-                "draining": {
-                    "type": "boolean"
-                },
-                "effective_status": {
-                    "type": "string"
-                },
-                "engine_version": {
-                    "type": "string"
-                },
-                "gateway_addr": {
-                    "type": "string"
-                },
-                "gateway_port": {
-                    "type": "integer"
-                },
-                "gateway_tls": {
-                    "type": "boolean"
-                },
-                "geo_latitude": {
-                    "type": "number"
-                },
-                "geo_longitude": {
-                    "type": "number"
-                },
-                "geo_manual_override": {
-                    "type": "boolean"
-                },
-                "geo_name": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "integer"
-                },
-                "ip_manual_override": {
-                    "type": "boolean"
-                },
-                "last_error": {
-                    "type": "string"
-                },
-                "last_seen_at": {
-                    "type": "string"
-                },
-                "max_tunnels": {
-                    "type": "integer"
-                },
-                "memory_usage_percent": {
-                    "type": "number"
-                },
-                "metadata": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "name": {
-                    "type": "string"
-                },
-                "noise_public_key": {
-                    "type": "string"
-                },
-                "pool_id": {
-                    "type": "integer"
-                },
-                "pool_key": {
-                    "type": "string"
-                },
-                "public_addr": {
-                    "type": "string"
-                },
-                "quarantine_reason": {
-                    "type": "string"
-                },
-                "quarantined_at": {
-                    "type": "string"
-                },
-                "relay_id": {
-                    "type": "string"
-                },
-                "runtime_status": {
-                    "type": "string"
-                },
-                "status": {
-                    "type": "string"
-                },
-                "supported_transports": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "transport_port": {
-                    "type": "integer"
-                },
-                "update_channel": {
-                    "type": "string"
-                },
-                "update_requested": {
-                    "type": "boolean"
-                },
-                "update_tag": {
-                    "type": "string"
-                },
-                "updated_at": {
-                    "type": "string"
-                },
-                "version": {
-                    "type": "string"
-                },
-                "weight": {
-                    "type": "integer"
-                },
-                "ws_connected": {
-                    "type": "boolean"
-                },
-                "ws_port": {
-                    "type": "integer"
-                },
-                "zone_tag": {
-                    "type": "string"
-                }
-            }
-        },
         "apps_openflare_tunnel.TunnelAttachmentView": {
             "type": "object",
             "properties": {
@@ -37207,8 +36760,14 @@ const docTemplate = `{
                 "connector_id": {
                     "type": "string"
                 },
+                "edge_name": {
+                    "type": "string"
+                },
                 "edge_node_id": {
                     "type": "integer"
+                },
+                "edge_public_id": {
+                    "type": "string"
                 },
                 "id": {
                     "type": "integer"
@@ -37218,15 +36777,6 @@ const docTemplate = `{
                 },
                 "primary_link": {
                     "type": "boolean"
-                },
-                "relay_id": {
-                    "type": "integer"
-                },
-                "relay_name": {
-                    "type": "string"
-                },
-                "relay_public_id": {
-                    "type": "string"
                 },
                 "relay_verified_at": {
                     "type": "string"
@@ -37392,6 +36942,12 @@ const docTemplate = `{
                         "$ref": "#/definitions/apps_openflare_tunnel.TunnelConnectorView"
                     }
                 },
+                "ingress_edges": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/apps_openflare_tunnel.TunnelIngressEdgeView"
+                    }
+                },
                 "services": {
                     "type": "array",
                     "items": {
@@ -37400,6 +36956,23 @@ const docTemplate = `{
                 },
                 "tunnel": {
                     "$ref": "#/definitions/apps_openflare_tunnel.TunnelView"
+                }
+            }
+        },
+        "apps_openflare_tunnel.TunnelIngressEdgeView": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "port": {
+                    "type": "integer"
                 }
             }
         },
@@ -37430,12 +37003,6 @@ const docTemplate = `{
                 "enabled": {
                     "type": "boolean"
                 },
-                "fallback_transports": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
                 "ha_relay_count": {
                     "type": "integer"
                 },
@@ -37447,15 +37014,6 @@ const docTemplate = `{
                     "additionalProperties": {}
                 },
                 "name": {
-                    "type": "string"
-                },
-                "pool_id": {
-                    "type": "integer"
-                },
-                "pool_key": {
-                    "type": "string"
-                },
-                "preferred_transport": {
                     "type": "string"
                 },
                 "region_id": {
@@ -37525,9 +37083,6 @@ const docTemplate = `{
                     "type": "object",
                     "additionalProperties": {}
                 },
-                "relay_id": {
-                    "type": "integer"
-                },
                 "service_type": {
                     "type": "string"
                 },
@@ -37560,9 +37115,6 @@ const docTemplate = `{
                 "options": {
                     "type": "object",
                     "additionalProperties": {}
-                },
-                "relay_id": {
-                    "type": "integer"
                 },
                 "service_type": {
                     "type": "string"
@@ -37640,12 +37192,6 @@ const docTemplate = `{
                 "enabled": {
                     "type": "boolean"
                 },
-                "fallback_transports": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
                 "ha_relay_count": {
                     "type": "integer"
                 },
@@ -37668,15 +37214,6 @@ const docTemplate = `{
                 "owner_user_id": {
                     "type": "string",
                     "example": "0"
-                },
-                "pool_id": {
-                    "type": "integer"
-                },
-                "pool_key": {
-                    "type": "string"
-                },
-                "preferred_transport": {
-                    "type": "string"
                 },
                 "quarantine_reason": {
                     "type": "string"
@@ -41527,322 +41064,6 @@ const docTemplate = `{
                 }
             }
         },
-        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayHeartbeatPayload": {
-            "type": "object",
-            "properties": {
-                "active_connectors": {
-                    "type": "integer"
-                },
-                "active_streams": {
-                    "type": "integer"
-                },
-                "applied_update_tag": {
-                    "type": "string"
-                },
-                "capabilities": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "contract_version": {
-                    "type": "integer"
-                },
-                "cpu_usage_percent": {
-                    "type": "number"
-                },
-                "draining": {
-                    "type": "boolean"
-                },
-                "engine_version": {
-                    "type": "string"
-                },
-                "gateway_addr": {
-                    "type": "string"
-                },
-                "gateway_port": {
-                    "type": "integer"
-                },
-                "gateway_tls": {
-                    "type": "boolean"
-                },
-                "last_error": {
-                    "type": "string"
-                },
-                "memory_usage_percent": {
-                    "type": "number"
-                },
-                "public_addr": {
-                    "type": "string"
-                },
-                "runtime_status": {
-                    "type": "string"
-                },
-                "supported_transports": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "transport_port": {
-                    "type": "integer"
-                },
-                "verified_attachments": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayVerifiedAttachment"
-                    }
-                },
-                "version": {
-                    "type": "string"
-                },
-                "ws_port": {
-                    "type": "integer"
-                }
-            }
-        },
-        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayHeartbeatResponse": {
-            "type": "object",
-            "properties": {
-                "draining": {
-                    "type": "boolean"
-                },
-                "force_sync": {
-                    "type": "boolean"
-                },
-                "heartbeat_interval": {
-                    "type": "integer"
-                },
-                "lease_ttl_seconds": {
-                    "type": "integer"
-                },
-                "pool_id": {
-                    "type": "integer"
-                },
-                "quarantine_reason": {
-                    "type": "string"
-                },
-                "quarantined": {
-                    "type": "boolean"
-                },
-                "relay_id": {
-                    "type": "string"
-                },
-                "update_settings": {
-                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.TunnelUpdateSettings"
-                }
-            }
-        },
-        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayRegisterRequest": {
-            "type": "object",
-            "properties": {
-                "capabilities": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "colocated_edge_node_id": {
-                    "type": "string"
-                },
-                "contract_version": {
-                    "type": "integer"
-                },
-                "engine_version": {
-                    "type": "string"
-                },
-                "gateway_addr": {
-                    "type": "string"
-                },
-                "gateway_port": {
-                    "type": "integer"
-                },
-                "gateway_tls": {
-                    "type": "boolean"
-                },
-                "geo_latitude": {
-                    "type": "number"
-                },
-                "geo_longitude": {
-                    "type": "number"
-                },
-                "geo_name": {
-                    "type": "string"
-                },
-                "metadata": {
-                    "type": "object",
-                    "additionalProperties": {}
-                },
-                "name": {
-                    "type": "string"
-                },
-                "noise_public_key": {
-                    "type": "string"
-                },
-                "pool_key": {
-                    "type": "string"
-                },
-                "public_addr": {
-                    "type": "string"
-                },
-                "relay_id": {
-                    "type": "string"
-                },
-                "supported_transports": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "transport_port": {
-                    "type": "integer"
-                },
-                "version": {
-                    "type": "string"
-                },
-                "weight": {
-                    "type": "integer"
-                },
-                "ws_port": {
-                    "type": "integer"
-                },
-                "zone_tag": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayRegisterResponse": {
-            "type": "object",
-            "properties": {
-                "access_token": {
-                    "type": "string"
-                },
-                "gateway_secret": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "integer"
-                },
-                "noise_private_key": {
-                    "type": "string"
-                },
-                "noise_public_key": {
-                    "type": "string"
-                },
-                "pool_id": {
-                    "type": "integer"
-                },
-                "public_addr": {
-                    "type": "string"
-                },
-                "relay_id": {
-                    "type": "string"
-                }
-            }
-        },
-        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayRuntimeConfigResponse": {
-            "type": "object",
-            "properties": {
-                "draining": {
-                    "type": "boolean"
-                },
-                "gateway_addr": {
-                    "type": "string"
-                },
-                "gateway_port": {
-                    "type": "integer"
-                },
-                "gateway_secret": {
-                    "type": "string"
-                },
-                "gateway_tls": {
-                    "type": "boolean"
-                },
-                "id": {
-                    "type": "integer"
-                },
-                "lease_ttl_seconds": {
-                    "type": "integer"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "noise_private_key": {
-                    "type": "string"
-                },
-                "noise_public_key": {
-                    "type": "string"
-                },
-                "pool_id": {
-                    "type": "integer"
-                },
-                "public_addr": {
-                    "type": "string"
-                },
-                "relay_id": {
-                    "type": "string"
-                },
-                "services": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayServiceSpec"
-                    }
-                },
-                "supported_transports": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "transport_port": {
-                    "type": "integer"
-                },
-                "updated_at_unix": {
-                    "type": "integer"
-                },
-                "ws_port": {
-                    "type": "integer"
-                }
-            }
-        },
-        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayServiceSpec": {
-            "type": "object",
-            "properties": {
-                "compute_call_key": {
-                    "type": "string"
-                },
-                "compute_node_id": {
-                    "type": "integer"
-                },
-                "connector_id": {
-                    "type": "string"
-                },
-                "listen_port": {
-                    "type": "integer"
-                },
-                "service_name": {
-                    "type": "string"
-                },
-                "service_type": {
-                    "type": "string"
-                },
-                "state": {
-                    "type": "string"
-                },
-                "token": {
-                    "type": "string"
-                },
-                "transport": {
-                    "type": "string"
-                },
-                "tunnel_id": {
-                    "type": "integer"
-                },
-                "tunnel_public_id": {
-                    "type": "string"
-                }
-            }
-        },
         "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayVerifiedAttachment": {
             "type": "object",
             "properties": {
@@ -42345,27 +41566,6 @@ const docTemplate = `{
                 "draining": {
                     "type": "boolean"
                 },
-                "gateway_addr": {
-                    "type": "string"
-                },
-                "gateway_port": {
-                    "type": "integer"
-                },
-                "gateway_tls": {
-                    "type": "boolean"
-                },
-                "geo_latitude": {
-                    "type": "number"
-                },
-                "geo_longitude": {
-                    "type": "number"
-                },
-                "geo_name": {
-                    "type": "string"
-                },
-                "health_path": {
-                    "type": "string"
-                },
                 "id": {
                     "type": "integer"
                 },
@@ -42374,9 +41574,6 @@ const docTemplate = `{
                 },
                 "noise_public_key": {
                     "type": "string"
-                },
-                "pool_id": {
-                    "type": "integer"
                 },
                 "public_addr": {
                     "type": "string"
@@ -42395,12 +41592,6 @@ const docTemplate = `{
                 },
                 "weight": {
                     "type": "integer"
-                },
-                "ws_port": {
-                    "type": "integer"
-                },
-                "zone_tag": {
-                    "type": "string"
                 }
             }
         },
