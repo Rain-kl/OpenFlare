@@ -86,7 +86,9 @@ impl Identity {
     fn transport() -> Arc<quinn::TransportConfig> {
         let mut config = quinn::TransportConfig::default();
         config
-            .max_concurrent_bidi_streams(16u32.into())
+            // A peer must still be able to open short streams while Tunnel uses all 32
+            // of its forwarding slots. The three service limits allow 32 + 8 + 16.
+            .max_concurrent_bidi_streams(64u32.into())
             .max_concurrent_uni_streams(0u32.into())
             .stream_receive_window((2u32 << 20).into())
             .receive_window((2u32 << 20).into())
