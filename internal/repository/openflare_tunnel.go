@@ -88,56 +88,6 @@ func CreateTunnelRelayPool(ctx context.Context, pool *model.TunnelRelayPool) err
 	})
 }
 
-// UpdateTunnelRelayPoolFields updates selected fields of a relay pool.
-func UpdateTunnelRelayPoolFields(ctx context.Context, pool *model.TunnelRelayPool, fields ...string) error {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
-	}
-	return conn.Transaction(func(tx *gorm.DB) error {
-		if pool.IsDefault {
-			if err := tx.Model(&model.TunnelRelayPool{}).Where("id <> ? AND is_default = ?", pool.ID, true).Update("is_default", false).Error; err != nil {
-				return err
-			}
-		}
-		if len(fields) == 0 {
-			return tx.Save(pool).Error
-		}
-		return tx.Model(pool).Select(fields).Updates(pool).Error
-	})
-}
-
-// DeleteTunnelRelayPool deletes a relay pool by ID.
-func DeleteTunnelRelayPool(ctx context.Context, id uint) error {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
-	}
-	return conn.Delete(&model.TunnelRelayPool{}, id).Error
-}
-
-// CountTunnelRelaysInPool counts relays assigned to a pool.
-func CountTunnelRelaysInPool(ctx context.Context, poolID uint) (int64, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return 0, errors.New(errDatabaseNotInitialized)
-	}
-	var count int64
-	err := conn.Model(&model.TunnelRelay{}).Where("pool_id = ?", poolID).Count(&count).Error
-	return count, err
-}
-
-// CountTunnelsInPool counts logical tunnels assigned to a pool.
-func CountTunnelsInPool(ctx context.Context, poolID uint) (int64, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return 0, errors.New(errDatabaseNotInitialized)
-	}
-	var count int64
-	err := conn.Model(&model.Tunnel{}).Where("pool_id = ?", poolID).Count(&count).Error
-	return count, err
-}
-
 // ListTunnelRelays returns all tunnel relays ordered by id desc.
 func ListTunnelRelays(ctx context.Context) ([]model.TunnelRelay, error) {
 	conn := db.DB(ctx)

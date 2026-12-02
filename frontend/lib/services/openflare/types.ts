@@ -1719,59 +1719,6 @@ export interface DnsAccountMutationPayload {
 
 export type TunnelTransport = 'auto' | 'noise' | 'websocket' | 'tls' | 'tcp';
 
-export interface TunnelPoolInput {
-  pool_key: string;
-  name: string;
-  description?: string;
-  region?: string;
-  is_default?: boolean;
-  routing_policy?: Record<string, unknown>;
-}
-
-export interface TunnelPoolView {
-  id: number;
-  pool_key: string;
-  name: string;
-  description: string;
-  region: string;
-  is_default: boolean;
-  routing_policy: Record<string, unknown>;
-  relay_count: number;
-  tunnel_count: number;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface TunnelRelayInput {
-  pool_id?: number;
-  pool_key?: string;
-  name: string;
-  public_addr: string;
-  ip_manual_override?: boolean;
-  transport_port?: number;
-  ws_port?: number;
-  gateway_addr?: string;
-  gateway_port?: number;
-  gateway_tls?: boolean;
-  supported_transports?: string[];
-  geo_name?: string;
-  geo_latitude?: number | null;
-  geo_longitude?: number | null;
-  geo_manual_override?: boolean;
-  zone_tag?: string;
-  colocated_edge_node_id?: string;
-  weight?: number;
-  max_tunnels?: number;
-  auto_update_enabled?: boolean;
-  update_channel?: ReleaseChannel | '';
-  update_tag?: string;
-  metadata?: Record<string, unknown>;
-}
-
-export interface TunnelRelayDrainInput {
-  draining: boolean;
-}
-
 export interface TunnelBinaryUpdateInput {
   channel?: ReleaseChannel | '';
   tag_name?: string;
@@ -1824,21 +1771,6 @@ export interface TunnelRelayView {
   metadata: Record<string, unknown>;
   created_at: string;
   updated_at: string;
-}
-
-export interface TunnelRelayDeployView {
-  relay: TunnelRelayView;
-  access_token: string;
-  bootstrap_token: string;
-  server_url: string;
-  deploy_command: string;
-}
-
-export interface TunnelRelayBootstrapView {
-  discovery_token: string;
-  bootstrap_token: string;
-  server_url: string;
-  deploy_command: string;
 }
 
 export interface TunnelInput {
@@ -1999,8 +1931,6 @@ export interface TunnelDetailView {
 }
 
 export interface TunnelTopologyView {
-  pools: TunnelPoolView[];
-  relays: TunnelRelayView[];
   tunnels: TunnelView[];
   connectors: TunnelConnectorView[];
   attachments: TunnelAttachmentView[];

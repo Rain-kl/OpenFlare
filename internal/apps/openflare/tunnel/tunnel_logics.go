@@ -198,12 +198,11 @@ type TunnelDetailView struct {
 	BoundRoutes []TunnelBoundRouteView `json:"bound_routes"`
 }
 
-// TunnelTopologyView aggregates the global mesh of pools, relays, tunnels, connectors, and active leases.
+// TunnelTopologyView aggregates the global tunnels, connectors, and active leases.
 //
 //nolint:revive // keeps explicit Tunnel prefix to distinguish from Relay and RelayPool types/handlers and preserve Swagger schema
 type TunnelTopologyView struct {
-	Pools       []PoolView             `json:"pools"`
-	Relays      []RelayView            `json:"relays"`
+	Relays      []RelayView            `json:"-"`
 	Tunnels     []TunnelView           `json:"tunnels"`
 	Connectors  []TunnelConnectorView  `json:"connectors"`
 	Attachments []TunnelAttachmentView `json:"attachments"`

@@ -26,22 +26,10 @@ afterEach(() => {
   cleanup();
 });
 
-it('calls new /tunnel-pools, /tunnel-relays, and /tunnels control-plane APIs', async () => {
+it('loads tunnel topology through the control-plane API', async () => {
   vi.mocked(apiClient.get).mockResolvedValue({
     data: { error_msg: '', data: [] },
   } as never);
-
-  await TunnelService.listPools();
-  expect(apiClient.get).toHaveBeenLastCalledWith(
-    '/api/v1/d/tunnel-pools',
-    expect.objectContaining({ params: undefined }),
-  );
-
-  await TunnelService.listRelays();
-  expect(apiClient.get).toHaveBeenLastCalledWith(
-    '/api/v1/d/tunnel-relays',
-    expect.objectContaining({ params: undefined }),
-  );
 
   await TunnelService.getTopology();
   expect(apiClient.get).toHaveBeenLastCalledWith(
@@ -50,24 +38,8 @@ it('calls new /tunnel-pools, /tunnel-relays, and /tunnels control-plane APIs', a
   );
 });
 
-it('renders tunnel architecture console with tunnels, relays, pools, and topology tabs', async () => {
+it('shows tunnels and topology in the console', async () => {
   vi.spyOn(TunnelService, 'getTopology').mockResolvedValue({
-    pools: [
-      {
-        id: 1,
-        pool_key: 'default',
-        name: 'Default Pool',
-        description: '',
-        region: 'global',
-        is_default: true,
-        routing_policy: {},
-        relay_count: 1,
-        tunnel_count: 1,
-        created_at: '2026-11-23T00:00:00Z',
-        updated_at: '2026-11-23T00:00:00Z',
-      },
-    ],
-    relays: [],
     tunnels: [
       {
         id: 7,
@@ -103,13 +75,6 @@ it('renders tunnel architecture console with tunnels, relays, pools, and topolog
     connectors: [],
     attachments: [],
   });
-  vi.spyOn(TunnelService, 'getRelayBootstrapToken').mockResolvedValue({
-    discovery_token: 'disc-tok',
-    bootstrap_token: 'oftok1_mock',
-    server_url: 'https://panel.example.com',
-    deploy_command: 'openflare-relay --token oftok1_mock',
-  });
-
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
@@ -122,8 +87,12 @@ it('renders tunnel architecture console with tunnels, relays, pools, and topolog
   );
 
   await screen.findByText('office-vpc');
-  expect(screen.getByRole('tab', { name: 'Relay PoPs' })).toBeInTheDocument();
-  expect(screen.getByRole('tab', { name: 'Relay Pools' })).toBeInTheDocument();
+  expect(
+    screen.queryByRole('tab', { name: 'Relay PoPs' }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('tab', { name: 'Relay Pools' }),
+  ).not.toBeInTheDocument();
   expect(
     screen.getByRole('tab', { name: 'Mesh Topology' }),
   ).toBeInTheDocument();

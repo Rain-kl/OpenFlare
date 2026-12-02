@@ -18,13 +18,10 @@ import {
 import {
   buildConnectorDockerCommand,
   buildConnectorInstallScriptCommand,
-  buildRelayDockerCommand,
-  buildRelayInstallScriptCommand,
 } from './tunnel-utils';
 
 export function DeployCommandDialog({
   open,
-  mode,
   title,
   accessToken,
   bootstrapToken,
@@ -33,7 +30,6 @@ export function DeployCommandDialog({
   onClose,
 }: {
   open: boolean;
-  mode: 'relay' | 'tunnel';
   title: string;
   accessToken: string;
   bootstrapToken: string;
@@ -47,14 +43,14 @@ export function DeployCommandDialog({
   const resolvedServerUrl =
     serverUrl || (typeof window !== 'undefined' ? window.location.origin : '');
   const effectiveToken = bootstrapToken || accessToken;
-  const scriptCmd =
-    mode === 'relay'
-      ? buildRelayInstallScriptCommand(resolvedServerUrl, effectiveToken)
-      : buildConnectorInstallScriptCommand(resolvedServerUrl, effectiveToken);
-  const dockerCmd =
-    mode === 'relay'
-      ? buildRelayDockerCommand(resolvedServerUrl, effectiveToken)
-      : buildConnectorDockerCommand(resolvedServerUrl, effectiveToken);
+  const scriptCmd = buildConnectorInstallScriptCommand(
+    resolvedServerUrl,
+    effectiveToken,
+  );
+  const dockerCmd = buildConnectorDockerCommand(
+    resolvedServerUrl,
+    effectiveToken,
+  );
 
   const handleCopy = async (text: string, label: string) => {
     const ok = await copyTextToClipboard(text);

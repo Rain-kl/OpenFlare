@@ -16,12 +16,8 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
-// GetTopology returns the global control-plane view of pools, relays, tunnels, connectors, and attachments.
+// GetTopology returns the global control-plane view of tunnels, connectors, and attachments.
 func GetTopology(ctx context.Context) (*TunnelTopologyView, error) {
-	pools, err := ListPools(ctx)
-	if err != nil {
-		return nil, err
-	}
 	relays, err := ListRelays(ctx)
 	if err != nil {
 		return nil, err
@@ -56,7 +52,6 @@ func GetTopology(ctx context.Context) (*TunnelTopologyView, error) {
 		attViews = append(attViews, buildAttachmentView(&attachments[i], relayMap, edgeMap))
 	}
 	return &TunnelTopologyView{
-		Pools:       pools,
 		Relays:      relays,
 		Tunnels:     tunnels,
 		Connectors:  connectorViews,

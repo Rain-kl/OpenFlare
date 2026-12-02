@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { NodeStatusBadge } from '@/app/(main)/nodes/components/node-status-badge';
 import { TunnelStatusBadge } from '@/app/(main)/tunnels/components/tunnel-status-badge';
 import {
-  buildRelayInstallScriptCommand,
+  buildConnectorInstallScriptCommand,
   getTunnelStatusTone,
   splitCommaOrLineList,
 } from '@/app/(main)/tunnels/components/tunnel-utils';
@@ -40,7 +40,7 @@ describe('F16 nodes and tunnels status badges & utilities', () => {
     ).toEqual(['a.example.com', 'b.example.com', 'c.example.com']);
 
     expect(
-      buildRelayInstallScriptCommand(
+      buildConnectorInstallScriptCommand(
         'https://panel.example.com/',
         'oftok1_abc',
       ),
