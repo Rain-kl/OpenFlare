@@ -259,6 +259,7 @@ export type {
   NodeTagColor,
   NodeTagInput,
   NodeTagItem,
+  NodeTagKind,
   NodeTagSummary,
   SmartDNSCandidateTrace,
   SmartDNSDelegationVerifyResult,

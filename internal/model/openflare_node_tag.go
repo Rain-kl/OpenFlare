@@ -5,11 +5,18 @@ package model
 
 import "time"
 
-// OpenFlareNodeTag defines a reusable routing classification tag for edge nodes.
+const (
+	NodeTagOrdinary = "ordinary"
+	NodeTagRegion   = "region"
+)
+
+// OpenFlareNodeTag defines a routing tag or a selectable subregion.
 type OpenFlareNodeTag struct {
 	ID            uint      `json:"id" gorm:"primaryKey;autoIncrement"`
+	OwnerUserID   uint64    `json:"-" gorm:"not null;default:0;uniqueIndex:uidx_of_node_tags_owner_slug"`
+	Kind          string    `json:"kind" gorm:"size:16;not null;default:ordinary"`
 	Name          string    `json:"name" gorm:"size:64;not null"`
-	Slug          string    `json:"slug" gorm:"size:64;not null;uniqueIndex:uidx_of_node_tags_slug"`
+	Slug          string    `json:"slug" gorm:"size:64;not null;uniqueIndex:uidx_of_node_tags_owner_slug"`
 	Color         string    `json:"color" gorm:"size:32;not null;default:'blue'"`
 	Description   string    `json:"description" gorm:"size:255;not null;default:''"`
 	DefaultWeight float64   `json:"default_weight" gorm:"not null;default:1.0"`
@@ -40,6 +47,7 @@ func (OpenFlareNodeTagBinding) TableName() string {
 // NodeTagSummary represents a node's effective tag attachment and resolved weight.
 type NodeTagSummary struct {
 	TagID           uint     `json:"tag_id"`
+	Kind            string   `json:"kind"`
 	Slug            string   `json:"slug"`
 	Name            string   `json:"name"`
 	Color           string   `json:"color"`

@@ -2703,6 +2703,7 @@ export type NodeTagColor =
 
 export interface NodeTagSummary {
   tag_id: number;
+  kind: NodeTagKind;
   slug: string;
   name: string;
   color: string;
@@ -2712,12 +2713,15 @@ export interface NodeTagSummary {
 }
 
 export interface NodeTagBindingInput {
-  slug: string;
+  tag_id: number;
   weight_override?: number | null;
 }
 
+export type NodeTagKind = 'ordinary' | 'region';
+
 export interface NodeTagItem {
   id: number;
+  kind: NodeTagKind;
   name: string;
   slug: string;
   color: string;
@@ -2728,6 +2732,7 @@ export interface NodeTagItem {
 }
 
 export interface NodeTagInput {
+  kind: NodeTagKind;
   name: string;
   slug: string;
   color: string;

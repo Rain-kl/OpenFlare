@@ -23,6 +23,7 @@ const DefaultOFCPeerPort = 19943
 type OpenFlareNode struct {
 	PerformancePolicyID        *uint      `json:"-" gorm:"->;index:idx_of_nodes_performance_policy_id"`
 	ID                         uint       `json:"id" gorm:"primaryKey;autoIncrement"`
+	OwnerUserID                uint64     `json:"owner_user_id,string" gorm:"not null;default:0;index:idx_of_nodes_owner_user_id"`
 	NodeID                     string     `json:"node_id" gorm:"uniqueIndex;size:64;not null"`
 	Name                       string     `json:"name" gorm:"size:128;not null"`
 	IP                         string     `json:"ip" gorm:"size:64;not null;default:''"`

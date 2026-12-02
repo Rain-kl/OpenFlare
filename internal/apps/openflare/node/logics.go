@@ -35,6 +35,7 @@ func AgentUpdateRepo(ctx context.Context) string {
 
 // Input is the create/update node payload.
 type Input struct {
+	OwnerUserID           uint64            `json:"-"`
 	Name                  string            `json:"name"`
 	IP                    string            `json:"ip"`
 	OFCPeerListenPort     *uint16           `json:"ofc_peer_listen_port"`
@@ -84,6 +85,7 @@ type BootstrapView struct {
 // View is the admin-facing node representation.
 type View struct {
 	ID                         uint                   `json:"id"`
+	OwnerUserID                uint64                 `json:"owner_user_id,string"`
 	NodeID                     string                 `json:"node_id"`
 	Name                       string                 `json:"name"`
 	IP                         string                 `json:"ip"`
@@ -200,7 +202,7 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 	if name == "" {
 		return nil, newValidationError(errNodeNameRequired)
 	}
-	tagSpecs, err := validateNodeCapacityAndTags(ctx, input)
+	tagSpecs, err := validateNodeCapacityAndTags(input)
 	if err != nil {
 		return nil, err
 	}
@@ -214,6 +216,7 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 		capacityWeight = defaultNodeCapacityWt
 	}
 	node := &model.OpenFlareNode{
+		OwnerUserID:           input.OwnerUserID,
 		Name:                  name,
 		IP:                    ip,
 		IPManualOverride:      ipManualOverride,
@@ -253,16 +256,11 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 		ofgeoip.ApplyNodeGeoFromIP(ctx, node, ip)
 	}
 	netintel.EnrichNodeASN(node)
-	if err = repository.CreateOpenFlareNode(ctx, node); err != nil {
+	if err = repository.CreateOpenFlareNodeWithTags(ctx, node, tagSpecs); err != nil {
 		if isUniqueConstraintError(err) {
 			return nil, newConflictError(errNodeIDConflict)
 		}
-		return nil, err
-	}
-	if input.Tags != nil {
-		if err = repository.ReplaceOpenFlareNodeTagBindings(ctx, node.NodeID, tagSpecs); err != nil {
-			return nil, err
-		}
+		return nil, nodeTagBindingError(err)
 	}
 	if node.NodeType == nodeTypeEdgeNode {
 		listener.EmitNodeRegistered(ctx, node.NodeID)
@@ -281,7 +279,7 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 	if name == "" {
 		return nil, newValidationError(errNodeNameRequired)
 	}
-	tagSpecs, err := validateNodeCapacityAndTags(ctx, input)
+	tagSpecs, err := validateNodeCapacityAndTags(input)
 	if err != nil {
 		return nil, err
 	}
@@ -336,16 +334,11 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 		node.OFCPeerPort, node.OFCPeerCertificate, node.OFCPeerLinksJSON, node.OFCPeerLinksAt = 0, "", "", nil
 		fields = append(fields, "ofc_peer_listen_port", "ofc_peer_port", "ofc_peer_certificate", "ofc_peer_links_json", "ofc_peer_links_at")
 	}
-	if err = repository.UpdateOpenFlareNodeFields(ctx, node, fields...); err != nil {
-		return nil, err
+	if err = repository.UpdateOpenFlareNodeWithTags(ctx, node, tagSpecs, fields...); err != nil {
+		return nil, nodeTagBindingError(err)
 	}
-	if previousRouting != nodeRoutingSettings(node) {
+	if previousRouting != nodeRoutingSettings(node) || input.Tags != nil {
 		ofws.NotifyAgentConfigChanged(ctx)
-	}
-	if input.Tags != nil {
-		if err = repository.ReplaceOpenFlareNodeTagBindings(ctx, node.NodeID, tagSpecs); err != nil {
-			return nil, err
-		}
 	}
 	if ipChanged {
 		if _, dispatchErr := cf.DispatchNodeSync(ctx, node.ID, "cloudflare_node_ip_update"); dispatchErr != nil {
@@ -446,7 +439,7 @@ func DeleteNode(ctx context.Context, id uint) error {
 	if err := repository.DeleteOpenFlareNode(ctx, id); err != nil {
 		return err
 	}
-	if err := repository.ReplaceOpenFlareNodeTagBindings(ctx, target.NodeID, nil); err != nil {
+	if err := repository.DeleteOpenFlareNodeTagBindings(ctx, target.NodeID); err != nil {
 		logger.WarnF(ctx, "failed to cleanup tag bindings for deleted node %s: %v", target.NodeID, err)
 	}
 	listener.EmitNodeDeleted(ctx, target.NodeID)

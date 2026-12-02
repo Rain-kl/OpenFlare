@@ -178,8 +178,14 @@
     "title": "边缘节点",
     "manageTags": "标签管理",
     "tags": {
-      "title": "节点路由标签",
-      "description": "定义边缘节点路由分类标签与默认权重乘数，供 SmartDNS 策略筛选与加权使用。",
+      "title": "节点标签",
+      "description": "普通标签用于节点筛选和 SmartDNS 加权，区域标签用于选择接入或执行节点。",
+      "kind": "类型",
+      "kinds": {
+        "ordinary": "普通",
+        "region": "区域"
+      },
+      "weightFor": "调整「{name}」的 SmartDNS 权重",
       "createHeading": "新增标签",
       "editHeading": "编辑标签",
       "cancelEdit": "取消编辑",
@@ -360,8 +366,9 @@
       "capBandwidth": "带宽上限（Mbps）",
       "capConns": "并发连接上限",
       "capWeight": "容量基准权重",
-      "routingTags": "SmartDNS 路由标签",
-      "routingTagsDesc": "勾选绑定标签，右侧留空则沿用标签默认权重。",
+      "routingTags": "节点标签",
+      "routingTagsDesc": "可选多个标签。普通标签可单独调整 SmartDNS 权重。",
+      "computeTagsDesc": "可选多个普通标签。执行区可选一个，留空使用主区域。",
       "noRoutingTags": "尚未定义任何节点标签，可前往节点列表右上角「标签管理」新增。",
       "lockIp": "锁定 IP",
       "lockIpDesc": "启用后管理端不再自动覆盖 IP",

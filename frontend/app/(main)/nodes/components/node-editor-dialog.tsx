@@ -7,6 +7,7 @@ import { useTranslations } from 'next-intl';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 
+import { ErrorInline } from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -154,16 +155,18 @@ function toPayload(
   nodeType: NodeType,
   form: NodeFormValues,
   tagState: Record<string, string | undefined>,
+  tagsChanged: boolean,
 ): NodeMutationPayload {
   const tags: NodeTagBindingInput[] = Object.entries(tagState)
     .filter(([, override]) => override !== undefined)
-    .map(([slug, override]) => {
+    .map(([id, override]) => {
+      const tag_id = Number(id);
       const trimmed = (override ?? '').trim();
-      if (!trimmed) return { slug };
+      if (!trimmed) return { tag_id };
       const parsed = Number(trimmed);
       return Number.isFinite(parsed) && parsed > 0
-        ? { slug, weight_override: parsed }
-        : { slug };
+        ? { tag_id, weight_override: parsed }
+        : { tag_id };
     });
 
   return {
@@ -189,7 +192,7 @@ function toPayload(
     capacity_bandwidth_mbps: parseNonNegInt(form.capacity_bandwidth_mbps, 0),
     capacity_connections: parseNonNegInt(form.capacity_connections, 0),
     capacity_weight: parseNonNegInt(form.capacity_weight, 100),
-    tags,
+    ...(tagsChanged && { tags }),
     geo_manual_override: form.geo_manual_override,
     geo_name: form.geo_manual_override ? form.geo_name.trim() : '',
     geo_latitude:
@@ -230,11 +233,12 @@ export function NodeEditorDialog({
   const [tagState, setTagState] = useState<Record<string, string | undefined>>(
     {},
   );
+  const [tagsChanged, setTagsChanged] = useState(false);
 
   const tagsQuery = useQuery({
-    queryKey: nodeTagQueryKey,
-    queryFn: () => NodeTagService.list(),
-    enabled: open && !isCompute,
+    queryKey: [...nodeTagQueryKey, node?.id ?? 'current-user'],
+    queryFn: () => NodeTagService.list(node?.id),
+    enabled: open,
   });
 
   useEffect(() => {
@@ -242,20 +246,30 @@ export function NodeEditorDialog({
     form.reset(buildFormValues(node));
     const initialTags: Record<string, string | undefined> = {};
     for (const item of node?.tags ?? []) {
-      initialTags[item.slug] =
+      initialTags[item.tag_id] =
         item.weight_override !== undefined && item.weight_override !== null
           ? String(item.weight_override)
           : '';
     }
     setTagState(initialTags);
+    setTagsChanged(false);
   }, [form, node, open]);
 
   const ipManualOverride = form.watch('ip_manual_override');
   const geoManualOverride = form.watch('geo_manual_override');
 
   const submitForm = async (values: NodeFormValues) => {
-    await onSubmit(toPayload(nodeType, values, tagState));
+    const visibleTags = Object.fromEntries(
+      (tagsQuery.data ?? []).map((tag) => [tag.id, tagState[tag.id]]),
+    );
+    await onSubmit(toPayload(nodeType, values, visibleTags, tagsChanged));
   };
+
+  const computeRegionSelected =
+    isCompute &&
+    tagsQuery.data?.some(
+      (tag) => tag.kind === 'region' && tagState[tag.id] !== undefined,
+    );
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
@@ -402,74 +416,93 @@ export function NodeEditorDialog({
             </div>
           )}
 
-          {!isCompute && (
-            <div className='space-y-2 rounded-lg border border-dashed p-3'>
-              <div>
-                <p className='text-sm font-medium'>{t('editor.routingTags')}</p>
-                <p className='text-xs text-muted-foreground'>
-                  {t('editor.routingTagsDesc')}
-                </p>
-              </div>
-              {(tagsQuery.data ?? []).length === 0 ? (
-                <p className='text-xs text-muted-foreground'>
-                  {t('editor.noRoutingTags')}
-                </p>
-              ) : (
-                <div className='space-y-2'>
-                  {(tagsQuery.data ?? []).map((tag) => {
-                    const selected = tagState[tag.slug] !== undefined;
-                    return (
-                      <div
-                        key={tag.id}
-                        className='flex items-center justify-between gap-2 rounded-md border border-dashed px-2.5 py-1.5'
-                      >
-                        <label className='flex cursor-pointer items-center gap-2 text-sm'>
-                          <Checkbox
-                            checked={selected}
-                            onCheckedChange={(checked) => {
-                              setTagState((prev) => {
-                                const next = { ...prev };
-                                if (checked) {
-                                  next[tag.slug] = prev[tag.slug] ?? '';
-                                } else {
-                                  delete next[tag.slug];
-                                }
-                                return next;
-                              });
-                            }}
-                          />
-                          <span>{tag.name}</span>
-                          <Badge
-                            variant='outline'
-                            className='font-mono text-[10px]'
-                          >
-                            {tag.slug}
-                          </Badge>
-                        </label>
-                        {selected ? (
-                          <Input
-                            type='number'
-                            step='0.1'
-                            min='0.01'
-                            max='100'
-                            className='h-7 w-28 text-xs'
-                            placeholder={String(tag.default_weight)}
-                            value={tagState[tag.slug] ?? ''}
-                            onChange={(e) =>
-                              setTagState((prev) => ({
-                                ...prev,
-                                [tag.slug]: e.target.value,
-                              }))
-                            }
-                          />
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+          <div className='space-y-2 rounded-lg border border-dashed p-3'>
+            <div>
+              <p className='text-sm font-medium'>{t('editor.routingTags')}</p>
+              <p className='text-xs text-muted-foreground'>
+                {t(
+                  isCompute
+                    ? 'editor.computeTagsDesc'
+                    : 'editor.routingTagsDesc',
+                )}
+              </p>
             </div>
-          )}
+            {tagsQuery.isLoading ? (
+              <p className='text-xs text-muted-foreground'>
+                {t('tags.loading')}
+              </p>
+            ) : tagsQuery.isError ? (
+              <ErrorInline
+                message={t('tags.loadFailed')}
+                onRetry={() => void tagsQuery.refetch()}
+              />
+            ) : (tagsQuery.data ?? []).length === 0 ? (
+              <p className='text-xs text-muted-foreground'>
+                {t('editor.noRoutingTags')}
+              </p>
+            ) : (
+              <div className='space-y-2'>
+                {(tagsQuery.data ?? []).map((tag) => {
+                  const selected = tagState[tag.id] !== undefined;
+                  return (
+                    <div
+                      key={tag.id}
+                      className='flex items-center justify-between gap-2 rounded-md border border-dashed px-2.5 py-1.5'
+                    >
+                      <label className='flex cursor-pointer items-center gap-2 text-sm'>
+                        <Checkbox
+                          checked={selected}
+                          disabled={
+                            !selected &&
+                            tag.kind === 'region' &&
+                            computeRegionSelected
+                          }
+                          onCheckedChange={(checked) => {
+                            setTagsChanged(true);
+                            setTagState((prev) => {
+                              const next = { ...prev };
+                              if (checked) {
+                                next[tag.id] = prev[tag.id] ?? '';
+                              } else {
+                                delete next[tag.id];
+                              }
+                              return next;
+                            });
+                          }}
+                        />
+                        <span>{tag.name}</span>
+                        <Badge
+                          variant='outline'
+                          className='font-mono text-[10px]'
+                        >
+                          {t(`tags.kinds.${tag.kind ?? 'ordinary'}`)}
+                        </Badge>
+                      </label>
+                      {selected && !isCompute && tag.kind !== 'region' ? (
+                        <Input
+                          type='number'
+                          step='0.1'
+                          min='0.01'
+                          max='100'
+                          className='h-7 w-28 text-xs'
+                          aria-label={t('tags.weightFor', { name: tag.name })}
+                          placeholder={String(tag.default_weight)}
+                          value={tagState[tag.id] ?? ''}
+                          onChange={(e) => {
+                            setTagsChanged(true);
+                            setTagState((prev) => ({
+                              ...prev,
+                              [tag.id]: e.target.value,
+                            }));
+                          }}
+                        />
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
           <div className='flex items-center justify-between rounded-lg border px-3 py-2'>
             <div>

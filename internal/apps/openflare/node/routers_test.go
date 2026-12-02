@@ -10,14 +10,21 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/Rain-kl/Wavelet/internal/apps/oauth"
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
+	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/testhelper"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func newNodeTestRouter() http.Handler {
 	r := testhelper.NewTestGinEngine()
+	r.Use(func(c *gin.Context) {
+		oauth.SetToContext(c, oauth.UserObjKey, &model.User{ID: 42})
+		c.Next()
+	})
 	r.GET("/nodes", ListNodesHandler)
 	r.POST("/nodes", CreateNodeHandler)
 	r.GET("/nodes/:id", GetNodeHandler)
@@ -60,6 +67,7 @@ func TestNodeHandlerErrorMappingAndDBSanitization(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(created.Body.Bytes(), &createdEnv))
 	require.NotZero(t, createdEnv.Data.ID)
+	assert.Equal(t, uint64(42), createdEnv.Data.OwnerUserID)
 
 	// Disabled DB must surface as sanitized 500, never as a 404/400 leak.
 	db.SetDB(nil)

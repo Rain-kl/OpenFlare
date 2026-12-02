@@ -26,7 +26,7 @@ func TestNodeTagCRUDAndValidation(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	tag1, err := CreateTag(ctx, TagInput{
+	tag1, err := CreateTag(ctx, 0, TagInput{
 		Name:          "CN2 优化线路",
 		Slug:          "optimized",
 		Color:         "emerald",
@@ -38,19 +38,19 @@ func TestNodeTagCRUDAndValidation(t *testing.T) {
 	assert.Equal(t, "emerald", tag1.Color)
 	assert.InDelta(t, 1.5, tag1.DefaultWeight, 1e-6)
 
-	_, err = CreateTag(ctx, TagInput{Name: "重复标签", Slug: "optimized"})
+	_, err = CreateTag(ctx, 0, TagInput{Name: "重复标签", Slug: "optimized"})
 	require.Error(t, err)
 
-	_, err = CreateTag(ctx, TagInput{Name: "非法标识符", Slug: "Invalid_Slug"})
+	_, err = CreateTag(ctx, 0, TagInput{Name: "非法标识符", Slug: "Invalid_Slug"})
 	require.Error(t, err)
 
-	_, err = CreateTag(ctx, TagInput{Name: "非法颜色", Slug: "bad-color", Color: "neon"})
+	_, err = CreateTag(ctx, 0, TagInput{Name: "非法颜色", Slug: "bad-color", Color: "neon"})
 	require.Error(t, err)
 
-	_, err = CreateTag(ctx, TagInput{Name: "权重越界", Slug: "bad-weight", DefaultWeight: floatPtr(150)})
+	_, err = CreateTag(ctx, 0, TagInput{Name: "权重越界", Slug: "bad-weight", DefaultWeight: floatPtr(150)})
 	require.Error(t, err)
 
-	tag2, err := CreateTag(ctx, TagInput{
+	tag2, err := CreateTag(ctx, 0, TagInput{
 		Name:          "国际 BGP",
 		Slug:          "international",
 		DefaultWeight: floatPtr(1.0),
@@ -58,11 +58,11 @@ func TestNodeTagCRUDAndValidation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "blue", tag2.Color)
 
-	all, err := ListTags(ctx)
+	all, err := ListTags(ctx, 0, "")
 	require.NoError(t, err)
 	require.Len(t, all, 2)
 
-	updated, err := UpdateTag(ctx, tag2.ID, TagInput{
+	updated, err := UpdateTag(ctx, 0, tag2.ID, TagInput{
 		Name:          "国际多线 BGP",
 		Slug:          "intl-bgp",
 		Color:         "sky",
@@ -72,10 +72,10 @@ func TestNodeTagCRUDAndValidation(t *testing.T) {
 	assert.Equal(t, "intl-bgp", updated.Slug)
 	assert.InDelta(t, 1.25, updated.DefaultWeight, 1e-6)
 
-	require.NoError(t, DeleteTag(ctx, tag2.ID))
-	require.Error(t, DeleteTag(ctx, tag2.ID))
+	require.NoError(t, DeleteTag(ctx, 0, tag2.ID))
+	require.Error(t, DeleteTag(ctx, 0, tag2.ID))
 
-	remaining, err := ListTags(ctx)
+	remaining, err := ListTags(ctx, 0, "")
 	require.NoError(t, err)
 	require.Len(t, remaining, 1)
 	assert.Equal(t, "optimized", remaining[0].Slug)
@@ -86,9 +86,9 @@ func TestNodeCapacityAndTagBindingsLifecycle(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	_, err := CreateTag(ctx, TagInput{Name: "优化", Slug: "optimized", Color: "emerald", DefaultWeight: floatPtr(1.2)})
+	_, err := CreateTag(ctx, 0, TagInput{Name: "优化", Slug: "optimized", Color: "emerald", DefaultWeight: floatPtr(1.2)})
 	require.NoError(t, err)
-	_, err = CreateTag(ctx, TagInput{Name: "大带宽", Slug: "high-bw", Color: "amber", DefaultWeight: floatPtr(1.5)})
+	_, err = CreateTag(ctx, 0, TagInput{Name: "大带宽", Slug: "high-bw", Color: "amber", DefaultWeight: floatPtr(1.5)})
 	require.NoError(t, err)
 
 	_, err = CreateNode(ctx, Input{Name: "neg-cap", CapacityBandwidthMbps: -1})
@@ -150,6 +150,40 @@ func TestNodeCapacityAndTagBindingsLifecycle(t *testing.T) {
 	require.Len(t, listed, 1)
 	assert.Equal(t, 20000, listed[0].CapacityBandwidthMbps)
 	assert.Empty(t, listed[0].Tags)
+}
+
+func TestNodeRegionBindingsAreScopedAndAtomic(t *testing.T) {
+	cleanup := setupNodeTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+	const owner, otherOwner = 101, 202
+	regionA, err := CreateTag(ctx, owner, TagInput{Name: "Tokyo", Slug: "tokyo", Kind: model.NodeTagRegion})
+	require.NoError(t, err)
+	regionB, err := CreateTag(ctx, owner, TagInput{Name: "Seoul", Slug: "seoul", Kind: model.NodeTagRegion})
+	require.NoError(t, err)
+	foreign, err := CreateTag(ctx, otherOwner, TagInput{Name: "Tokyo", Slug: "tokyo", Kind: model.NodeTagRegion})
+	require.NoError(t, err)
+	require.Error(t, DeleteTag(ctx, owner, foreign.ID))
+
+	both := []TagBindingInput{{TagID: regionA.ID}, {TagID: regionB.ID}}
+	edge, err := CreateNode(ctx, Input{Name: "bound-edge", OwnerUserID: owner, Tags: both})
+	require.NoError(t, err)
+	require.Len(t, edge.Tags, 2)
+	assert.Equal(t, model.NodeTagRegion, edge.Tags[0].Kind)
+
+	compute, err := CreateNode(ctx, Input{Name: "compute", NodeType: model.OpenFlareComputeNodeType, OwnerUserID: owner, Tags: both[:1]})
+	require.NoError(t, err)
+	_, err = UpdateNode(ctx, compute.ID, Input{Name: "invalid", Tags: both})
+	require.ErrorContains(t, err, repository.ErrMultipleNodeRegions.Error())
+	_, err = UpdateNode(ctx, compute.ID, Input{Name: "foreign", Tags: []TagBindingInput{{TagID: foreign.ID}}})
+	require.ErrorContains(t, err, repository.ErrUnknownNodeTag.Error())
+	stored, err := repository.GetOpenFlareNodeByID(ctx, compute.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "compute", stored.Name)
+	bindings, err := repository.ListNodeTagSummariesByNodeIDs(ctx, []string{stored.NodeID})
+	require.NoError(t, err)
+	require.Len(t, bindings[stored.NodeID], 1)
+	assert.Equal(t, regionA.ID, bindings[stored.NodeID][0].TagID)
 }
 
 func TestListNodeTagSummariesMissingTableGraceful(t *testing.T) {

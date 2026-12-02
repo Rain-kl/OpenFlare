@@ -3269,6 +3269,8 @@ definitions:
     properties:
       slug:
         type: string
+      tag_id:
+        type: integer
       weight_override:
         type: number
     type: object
@@ -3279,6 +3281,8 @@ definitions:
       default_weight:
         type: number
       description:
+        type: string
+      kind:
         type: string
       name:
         type: string
@@ -3297,6 +3301,8 @@ definitions:
         type: string
       id:
         type: integer
+      kind:
+        type: string
       name:
         type: string
       slug:
@@ -3394,6 +3400,9 @@ definitions:
       openresty_message:
         type: string
       openresty_status:
+        type: string
+      owner_user_id:
+        example: "0"
         type: string
       quarantine_reason:
         type: string
@@ -9307,6 +9316,8 @@ definitions:
         type: number
       effective_weight:
         type: number
+      kind:
+        type: string
       name:
         type: string
       slug:
@@ -9481,6 +9492,9 @@ definitions:
       openresty_message:
         type: string
       openresty_status:
+        type: string
+      owner_user_id:
+        example: "0"
         type: string
       quarantine_reason:
         type: string
@@ -19656,6 +19670,18 @@ paths:
   /api/v1/d/node-tags:
     get:
       description: 获取所有节点路由分类标签与默认权重，需要管理员权限
+      parameters:
+      - description: 标签类型
+        enum:
+        - ordinary
+        - region
+        in: query
+        name: kind
+        type: string
+      - description: 查看指定节点所属用户的标签
+        in: query
+        name: node_id
+        type: integer
       produces:
       - application/json
       responses:
@@ -19670,6 +19696,10 @@ paths:
                     $ref: '#/definitions/apps_openflare_node.TagView'
                   type: array
               type: object
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "401":
           description: 未登录
           schema:
