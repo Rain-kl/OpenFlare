@@ -27,7 +27,7 @@ RUN apk add --no-cache ca-certificates \
     && test -s /etc/ssl/certs/ca-certificates.crt \
     && addgroup -S -g 10001 openflare \
     && adduser -S -D -H -u 10001 -G openflare -s /sbin/nologin openflare \
-    && install -d -m 0750 -o openflared -g openflared /var/lib/openflared
+    && install -d -m 0750 -o openflare -g openflare /var/lib/openflared
 
 COPY --from=builder /out/openflared /usr/local/bin/openflared
 
