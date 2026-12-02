@@ -1,17 +1,23 @@
 'use client';
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { SlidersHorizontal } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 
-import {
-  ErrorInline,
-  KeyValueGrid,
-  SectionCard,
-  StatusBadge,
-} from '@/components/common';
+import { ErrorInline, StatusBadge } from '@/components/common';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -33,6 +39,7 @@ export function EdgeNodeTunnelTab({ node }: { node: NodeItem }) {
     node.status === 'online' &&
     configured > 0 &&
     node.tunnel_ingress_live_port === configured;
+
   const [draft, setDraft] = useState<{ enabled: boolean; port: string } | null>(
     null,
   );
@@ -71,127 +78,153 @@ export function EdgeNodeTunnelTab({ node }: { node: NodeItem }) {
   return (
     <div className='space-y-6'>
       <section aria-labelledby='edge-tunnel-status' className='space-y-3'>
-        <div className='flex flex-wrap items-center gap-x-3 gap-y-2'>
-          <h2 id='edge-tunnel-status' className='font-semibold'>
+        <div className='flex flex-wrap items-center justify-between gap-3'>
+          <h2 id='edge-tunnel-status' className='text-base font-semibold'>
             {t('title')}
           </h2>
-          <span role='status'>
-            <StatusBadge
-              tone={
-                listening ? 'success' : configured > 0 ? 'warning' : 'neutral'
-              }
-            >
-              {t(status)}
-            </StatusBadge>
-          </span>
-        </div>
-        <KeyValueGrid
-          columns={2}
-          dashed={false}
-          className='rounded-lg border border-dashed'
-          items={[
-            {
-              label: t('listener'),
-              value: listening ? t('endpoint', { port: configured }) : '—',
-              mono: true,
-            },
-            {
-              label: t('lastAgentHeartbeat'),
-              value: isMeaningfulTime(node.last_seen_at)
-                ? formatDateTime(node.last_seen_at)
-                : '—',
-            },
-          ]}
-        />
-      </section>
-
-      <SectionCard title={t('settingsTitle')} className='gap-2'>
-        <form
-          className='space-y-4'
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (changed && !save.isPending) save.mutate(port);
-          }}
-        >
-          <div className='flex flex-wrap items-end gap-x-5 gap-y-3'>
-            <div className='flex min-h-9 items-center gap-2'>
-              <Checkbox
-                id='edge-tunnel-enabled'
-                checked={settings.enabled}
-                disabled={save.isPending}
-                aria-describedby='edge-tunnel-settings-hint'
-                onCheckedChange={(checked) =>
-                  setDraft({ ...settings, enabled: checked === true })
-                }
-              />
-              <Label htmlFor='edge-tunnel-enabled'>{t('enableIngress')}</Label>
-            </div>
-            {settings.enabled && (
-              <div className='w-full space-y-2 sm:w-40'>
-                <Label htmlFor='edge-tunnel-port'>{t('port')}</Label>
-                <Input
-                  id='edge-tunnel-port'
-                  className='font-mono'
-                  inputMode='numeric'
-                  value={settings.port}
-                  aria-invalid={invalid}
-                  aria-describedby={
-                    invalid ? 'edge-tunnel-port-error' : undefined
-                  }
-                  disabled={save.isPending}
-                  onChange={(event) =>
-                    setDraft({ ...settings, port: event.target.value })
-                  }
-                />
-              </div>
-            )}
-            <div className='flex min-h-9 flex-wrap items-center gap-2'>
-              <Button
-                type='submit'
-                size='sm'
-                disabled={!changed || save.isPending}
-                aria-busy={save.isPending}
-              >
-                {common('save')}
-              </Button>
-              {(changed || invalid || save.isError) && (
-                <Button
-                  type='button'
-                  variant='ghost'
-                  size='sm'
-                  disabled={save.isPending}
-                  onClick={() => {
-                    setDraft(null);
-                    save.reset();
-                  }}
-                >
-                  {common('cancel')}
-                </Button>
-              )}
-            </div>
-          </div>
-          <p
-            id='edge-tunnel-settings-hint'
-            className='text-sm text-muted-foreground'
+          <Dialog
+            open={draft !== null}
+            onOpenChange={(open) => {
+              if (save.isPending) return;
+              save.reset();
+              setDraft(open ? settings : null);
+            }}
           >
-            {t('settingsHint')}
-          </p>
-          {invalid && (
-            <p
-              id='edge-tunnel-port-error'
-              role='alert'
-              className='text-sm text-destructive'
+            <DialogTrigger asChild>
+              <Button variant='outline' size='sm'>
+                <SlidersHorizontal aria-hidden='true' className='size-4' />
+                {t('settingsTitle')}
+              </Button>
+            </DialogTrigger>
+            <DialogContent
+              className='sm:max-w-sm md:max-w-sm'
+              showCloseButton={false}
             >
-              {t('portRange')}
-            </p>
-          )}
-          {save.isError && (
-            <ErrorInline
-              message={getErrorMessage(save.error, t('saveFailed'))}
-            />
-          )}
-        </form>
-      </SectionCard>
+              <DialogHeader>
+                <DialogTitle>{t('settingsTitle')}</DialogTitle>
+                <DialogDescription>
+                  {t('settingsTarget', { name: node.name })}
+                </DialogDescription>
+              </DialogHeader>
+              <form
+                className='space-y-4'
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (changed && !save.isPending) save.mutate(port);
+                }}
+              >
+                <div className='flex min-h-8 items-center gap-2'>
+                  <Checkbox
+                    id='edge-tunnel-enabled'
+                    checked={settings.enabled}
+                    disabled={save.isPending}
+                    onCheckedChange={(checked) =>
+                      setDraft({ ...settings, enabled: checked === true })
+                    }
+                  />
+                  <Label htmlFor='edge-tunnel-enabled'>
+                    {t('enableIngress')}
+                  </Label>
+                </div>
+                {settings.enabled && (
+                  <div className='space-y-2'>
+                    <Label htmlFor='edge-tunnel-port'>{t('port')}</Label>
+                    <Input
+                      id='edge-tunnel-port'
+                      className='font-mono'
+                      inputMode='numeric'
+                      value={settings.port}
+                      aria-invalid={invalid}
+                      aria-describedby={
+                        invalid ? 'edge-tunnel-port-error' : undefined
+                      }
+                      disabled={save.isPending}
+                      onChange={(event) =>
+                        setDraft({ ...settings, port: event.target.value })
+                      }
+                    />
+                    {invalid && (
+                      <p
+                        id='edge-tunnel-port-error'
+                        role='alert'
+                        className='text-xs text-destructive'
+                      >
+                        {t('portRange')}
+                      </p>
+                    )}
+                  </div>
+                )}
+                {changed && configured > 0 && (
+                  <p className='text-xs text-muted-foreground'>
+                    {t('settingsHint')}
+                  </p>
+                )}
+                {save.isError && (
+                  <ErrorInline
+                    message={getErrorMessage(save.error, t('saveFailed'))}
+                  />
+                )}
+                <DialogFooter>
+                  <DialogClose asChild>
+                    <Button
+                      type='button'
+                      variant='outline'
+                      disabled={save.isPending}
+                    >
+                      {common('cancel')}
+                    </Button>
+                  </DialogClose>
+                  <Button
+                    type='submit'
+                    disabled={!changed || save.isPending}
+                    aria-busy={save.isPending}
+                  >
+                    {common('save')}
+                  </Button>
+                </DialogFooter>
+              </form>
+            </DialogContent>
+          </Dialog>
+        </div>
+        <dl className='grid grid-cols-2 gap-x-4 gap-y-3 rounded-lg border border-dashed bg-card px-4 py-3 sm:grid-cols-3 sm:gap-x-6 sm:px-5'>
+          <div className='col-span-2 min-w-0 border-b border-dashed pb-3 sm:col-span-1 sm:border-0 sm:pb-0'>
+            <dt className='text-xs text-muted-foreground'>
+              {t('listenerStatus')}
+            </dt>
+            <dd role='status' className='mt-1.5'>
+              <StatusBadge
+                tone={
+                  listening ? 'success' : configured > 0 ? 'warning' : 'neutral'
+                }
+              >
+                {t(status)}
+              </StatusBadge>
+            </dd>
+          </div>
+          <div className='min-w-0 sm:border-l sm:border-dashed sm:pl-5'>
+            <dt className='text-xs text-muted-foreground'>
+              {t(listening ? 'listener' : 'configuredPort')}
+            </dt>
+            <dd className='mt-1 font-mono text-sm'>
+              {configured > 0 ? t('endpoint', { port: configured }) : '—'}
+            </dd>
+          </div>
+          <div className='min-w-0 sm:border-l sm:border-dashed sm:pl-5'>
+            <dt className='text-xs text-muted-foreground'>
+              {t('lastAgentHeartbeat')}
+            </dt>
+            <dd className='mt-1 text-sm tabular-nums'>
+              {isMeaningfulTime(node.last_seen_at) ? (
+                <time dateTime={node.last_seen_at}>
+                  {formatDateTime(node.last_seen_at)}
+                </time>
+              ) : (
+                '—'
+              )}
+            </dd>
+          </div>
+        </dl>
+      </section>
       <EdgeNodeTunnelObservations nodeId={node.id} />
     </div>
   );
