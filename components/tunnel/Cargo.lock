@@ -1412,11 +1412,16 @@ name = "openflare-rathole-client"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-http-proxy",
+ "async-socks5",
+ "base64 0.22.1",
  "rathole",
  "serde",
+ "snowstorm",
  "tokio",
  "toml 0.8.23",
  "tracing",
+ "url",
 ]
 
 [[package]]

@@ -30,6 +30,8 @@ flowchart LR
 
 单端口验收以实际监听与客户端连接为准。现有 rathole 为不同传输开启不同监听器，同端口配置会发生绑定冲突。现役连接都能使用 Noise 时采用 Noise 单监听。确需 WebSocket 时验证同一个接入口的 Upgrade。需要旧明文 TCP 时，先验证相同地址上的兼容传输或安排客户端升级。通过在用传输和出站代理测试后再撤旧监听。 [rathole 监听构造](../../components/tunnel/relay/src/rathole_mgr.rs#L267) · [客户端传输配置](../../components/shared/rathole-client/src/lib.rs#L280)
 
+单端口接入的客户端探测已使用配置中的 Noise 公钥完成握手。测试从进程内字节流将 HTTP 请求交给现有转发器，经真实 Noise 连接访问内网源站。该测试无需启动 HTTP 网关监听。连接器实际附着仍以独立服务验证为准。
+
 ## 中继运行与区域授权
 
 - 复用 rathole 服务端、宿主服务映射以及现有 Connector 转发逻辑，将独立进程的控制循环接到 Edge Agent。配置和运行状态以 Edge ID 为键。保留中继接入需要的 Noise 密钥，但仅下发到其所属 Edge。Edge 心跳上报实际绑定成功的端口和可转发会话。连接器只有完成认证并形成有效附着后，才被发布为可用路径。

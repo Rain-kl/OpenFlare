@@ -1,3 +1,4 @@
+use openflare_rathole_client::probe_noise;
 use openflare_tunnel_common::protocol::{TunnelDesiredAttachment, TunnelRelayCandidate};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -22,11 +23,10 @@ pub async fn probe_candidates(
 ) -> Vec<ProbedRelay> {
     let mut set = tokio::task::JoinSet::new();
     let ordered_prefs = resolve_transport_order(preferred_transport, fallback_transports);
-    let has_proxy = client_proxy_url.is_some();
-
     for candidate in candidates.iter().cloned() {
         let client = client.clone();
         let prefs = ordered_prefs.clone();
+        let proxy = client_proxy_url.map(str::to_owned);
         set.spawn(async move {
             if candidate.draining {
                 return ProbedRelay {
@@ -36,9 +36,34 @@ pub async fn probe_candidates(
                     picked_transport: None,
                 };
             }
+            if candidate.gateway_port == 0 {
+                let rtt_ms = if prefs.iter().any(|transport| transport == "noise")
+                    && candidate
+                        .supported_transports
+                        .iter()
+                        .any(|transport| transport.eq_ignore_ascii_case("noise"))
+                {
+                    probe_noise(
+                        &candidate.public_addr,
+                        candidate.transport_port,
+                        &candidate.noise_public_key,
+                        proxy.as_deref(),
+                        PROBE_TIMEOUT,
+                    )
+                    .await
+                } else {
+                    None
+                };
+                return ProbedRelay {
+                    relay: candidate,
+                    healthy: rtt_ms.is_some(),
+                    rtt_ms,
+                    picked_transport: rtt_ms.map(|_| "noise".to_owned()),
+                };
+            }
             let rtt_ms = probe_gateway_health(&client, &candidate).await;
             let picked_transport = if rtt_ms.is_some() {
-                pick_reachable_transport(&candidate, &prefs, has_proxy).await
+                pick_reachable_transport(&candidate, &prefs, proxy.is_some()).await
             } else {
                 None
             };
