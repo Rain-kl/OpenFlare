@@ -116,16 +116,21 @@ func ensureAuthSourceCacheListener() {
 	authSourceListenerOnce.Do(startAuthSourceCacheInvalidationListener)
 }
 
+const authSourceSubscribeTimeout = 2 * time.Second
+
 func startAuthSourceCacheInvalidationListener() {
 	authSourceListenerCtx, authSourceListenerCancel = context.WithCancel(context.Background())
 	authSourceListenerDone = make(chan struct{})
 
 	redisClient := db.Redis // 捕获当前客户端：goroutine 不读可变全局，避免与测试置空 db.Redis 竞争
+	pubsub := redisClient.Subscribe(authSourceListenerCtx, authSourceInvalidationChannel)
+	subCtx, cancelSub := context.WithTimeout(authSourceListenerCtx, authSourceSubscribeTimeout)
+	_, _ = pubsub.Receive(subCtx)
+	cancelSub()
+
 	util.Go(func() {
 		listenerCtx := authSourceListenerCtx
 		defer close(authSourceListenerDone)
-
-		pubsub := redisClient.Subscribe(listenerCtx, authSourceInvalidationChannel)
 		defer func() {
 			_ = pubsub.Close()
 		}()
