@@ -1,6 +1,6 @@
-# Wavelet Frontend
+# OpenFlare Frontend
 
-Modern frontend application for the Wavelet scaffold framework.
+Web console frontend for the OpenFlare distributed edge gateway, SmartDNS, tunnel, and compute control plane.
 
 [中文](./README_zh.md) | English
 
