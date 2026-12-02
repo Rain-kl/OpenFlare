@@ -95,7 +95,7 @@
       "legendGood": "100–170 ms",
       "legendModerate": "170–300 ms",
       "legendSlow": "300–800 ms",
-      "mapTitle": "Country latency map (2D)",
+      "mapTitle": "Country latency map",
       "mapHint": "Hover a country to inspect average TCP RTT and request count",
       "noTcpRttOverlay": "No country TCP RTT samples recorded in the last 24 hours",
       "countryRanking": "Country average latency",

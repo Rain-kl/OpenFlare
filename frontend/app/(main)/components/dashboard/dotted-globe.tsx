@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { useMapPalette } from './use-map-palette';
 import Link from 'next/link';
@@ -228,7 +228,7 @@ function drawLandAndHeat(
     ctx.globalAlpha = heat
       ? (0.48 + heat.intensity * 0.52) * (0.28 + 0.72 * limb)
       : (0.24 + p.z * 0.42) * (0.35 + 0.65 * limb);
-    ctx.fillStyle = heat ? palette.source : palette.land;
+    ctx.fillStyle = heat ? (heat.color ?? palette.source) : palette.land;
     const dotScale = heat ? 1.25 + heat.intensity * 0.8 : 1;
     ctx.beginPath();
     ctx.arc(
@@ -241,7 +241,7 @@ function drawLandAndHeat(
     ctx.fill();
   }
 
-  for (const { name, coordinate, intensity } of heatMap.values()) {
+  for (const { name, coordinate, intensity, color } of heatMap.values()) {
     if (!coordinate || landCenters.has(name)) continue;
     const p = project(coordinate, view);
     if (p.z <= 0) continue;
@@ -255,11 +255,82 @@ function drawLandAndHeat(
       0,
       Math.PI * 2,
     );
-    ctx.strokeStyle = palette.source;
+    ctx.strokeStyle = color ?? palette.source;
     ctx.lineWidth = 1.5;
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
+}
+
+type HoveredCountryTooltip = {
+  name: string;
+  lines: string[];
+  x: number;
+  y: number;
+  flipX: boolean;
+};
+
+function findHoveredCountry(
+  mx: number,
+  my: number,
+  size: number,
+  view: Coordinate,
+  heatMap: Map<string, CountryHeat>,
+): HoveredCountryTooltip | null {
+  const center = size / 2;
+  const radius = size * 0.43;
+  if ((mx - center) ** 2 + (my - center) ** 2 > (radius + 14) ** 2) {
+    return null;
+  }
+
+  const maxDistSq = 14 * 14;
+  let bestDistSq = maxDistSq;
+  let bestHeat: CountryHeat | null = null;
+
+  for (const dot of landDots) {
+    const heat = heatMap.get(dot.country);
+    if (!heat?.tooltip?.length) continue;
+    const p = project(dot.coordinate, view);
+    if (p.z <= 0) continue;
+    const dx = center + p.x * radius - mx;
+    const dy = center + p.y * radius - my;
+    const distSq = dx * dx + dy * dy;
+    if (distSq <= bestDistSq) {
+      bestDistSq = distSq;
+      bestHeat = heat;
+    }
+  }
+
+  for (const heat of heatMap.values()) {
+    if (
+      landCenters.has(heat.name) ||
+      !heat.coordinate ||
+      !heat.tooltip?.length
+    ) {
+      continue;
+    }
+    const p = project(heat.coordinate, view);
+    if (p.z <= 0) continue;
+    const dx = center + p.x * radius - mx;
+    const dy = center + p.y * radius - my;
+    const distSq = dx * dx + dy * dy;
+    if (distSq <= bestDistSq) {
+      bestDistSq = distSq;
+      bestHeat = heat;
+    }
+  }
+
+  if (!bestHeat?.tooltip?.length) {
+    return null;
+  }
+
+  return {
+    name: bestHeat.name,
+    lines: bestHeat.tooltip,
+    x: mx,
+    y: my,
+    flipX: mx > size * 0.62,
+  };
 }
 
 export function DottedGlobe({
@@ -297,10 +368,19 @@ export function DottedGlobe({
   const hasSyncedInitialHeatRef = useRef(countryHeat.size > 0);
   const hoveredNodeIdsRef = useRef<Set<number>>(new Set());
   const focusedNodeIdsRef = useRef<Set<number>>(new Set());
+  const hoveredCountryRef = useRef(false);
+  const [hoveredCountry, setHoveredCountry] =
+    useState<HoveredCountryTooltip | null>(null);
   const nodeElementsRef = useRef<Map<number, HTMLAnchorElement>>(new Map());
   const nodesRef = useRef(nodes);
   const paletteRef = useRef(palette);
   const countryHeatRef = useRef(countryHeat);
+  const hasCountryTooltip = useMemo(() => {
+    for (const item of countryHeat.values()) {
+      if (item.tooltip?.length) return true;
+    }
+    return false;
+  }, [countryHeat]);
 
   const syncNodeMarkers = useCallback((view: Coordinate) => {
     for (const node of nodesRef.current) {
@@ -421,6 +501,15 @@ export function DottedGlobe({
       viewRef.current = initialView;
       hasSyncedInitialHeatRef.current = true;
     }
+    setHoveredCountry((prev) => {
+      if (!prev) return prev;
+      const next = countryHeat.get(prev.name);
+      if (next?.tooltip?.length) {
+        return { ...prev, lines: next.tooltip };
+      }
+      hoveredCountryRef.current = false;
+      return null;
+    });
     renderNow();
   }, [countryHeat, initialView, nodes, palette, renderNow]);
 
@@ -463,7 +552,8 @@ export function DottedGlobe({
           renderNow();
         } else if (
           hoveredNodeIdsRef.current.size === 0 &&
-          focusedNodeIdsRef.current.size === 0
+          focusedNodeIdsRef.current.size === 0 &&
+          !hoveredCountryRef.current
         ) {
           velocityRef.current = [0, 0];
           const sinceResume = now - pauseUntilRef.current;
@@ -555,6 +645,10 @@ export function DottedGlobe({
             e.currentTarget.setPointerCapture(e.pointerId);
             hasInteractedRef.current = true;
             velocityRef.current = [0, 0];
+            if (hoveredCountryRef.current) {
+              hoveredCountryRef.current = false;
+              setHoveredCountry(null);
+            }
             dragRef.current = {
               x: e.clientX,
               y: e.clientY,
@@ -566,7 +660,29 @@ export function DottedGlobe({
           }}
           onPointerMove={(e) => {
             const start = dragRef.current;
-            if (!start) return;
+            if (!start) {
+              if (!hasCountryTooltip) return;
+              const canvas = e.currentTarget;
+              const size = canvas.clientWidth;
+              if (!size) return;
+              const rect = canvas.getBoundingClientRect();
+              const mx = e.clientX - rect.left;
+              const my = e.clientY - rect.top;
+              const match = findHoveredCountry(
+                mx,
+                my,
+                size,
+                viewRef.current,
+                countryHeatRef.current,
+              );
+              const wasHovered = hoveredCountryRef.current;
+              hoveredCountryRef.current = match !== null;
+              if (wasHovered && !match) {
+                pauseUntilRef.current = performance.now() + 300;
+              }
+              setHoveredCountry(match);
+              return;
+            }
             const now = performance.now();
             const dt = Math.max((now - start.lastTime) / 1000, 0.008);
             const dx = e.clientX - start.lastX;
@@ -583,6 +699,12 @@ export function DottedGlobe({
               clampLatitude(start.view[1] + (e.clientY - start.y) * 0.4),
             ];
             renderNow();
+          }}
+          onPointerLeave={() => {
+            if (!hoveredCountryRef.current) return;
+            hoveredCountryRef.current = false;
+            pauseUntilRef.current = performance.now() + 300;
+            setHoveredCountry(null);
           }}
           onPointerUp={() => {
             dragRef.current = null;
@@ -662,6 +784,26 @@ export function DottedGlobe({
             </Link>
           );
         })}
+        {hoveredCountry ? (
+          <div
+            role='tooltip'
+            className='pointer-events-none absolute z-20 w-max max-w-52 rounded-md border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground'
+            style={{
+              left: hoveredCountry.x,
+              top: Math.max(8, hoveredCountry.y - 10),
+              transform: hoveredCountry.flipX
+                ? 'translate(calc(-100% - 10px), -50%)'
+                : 'translate(12px, -50%)',
+            }}
+          >
+            <div className='font-semibold'>{hoveredCountry.name}</div>
+            {hoveredCountry.lines.map((line) => (
+              <div key={line} className='text-muted-foreground'>
+                {line}
+              </div>
+            ))}
+          </div>
+        ) : null}
       </div>
     </div>
   );

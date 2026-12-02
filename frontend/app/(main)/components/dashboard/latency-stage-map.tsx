@@ -6,14 +6,17 @@ import * as echarts from 'echarts/core';
 import { ScatterChart } from 'echarts/charts';
 import { GeoComponent, TooltipComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
+import { Globe, Map as MapIcon } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { useTranslations } from 'next-intl';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { EmptyState } from '@/components/common';
+import { Button } from '@/components/ui/button';
 import { getFormattingLocale } from '@/i18n/format';
 
-import type { CountryLatencyDatum } from './country-heat';
+import type { CountryHeat, CountryLatencyDatum } from './country-heat';
+import { DottedGlobe } from './dotted-globe';
 import { useMapPalette } from './use-map-palette';
 import { ensureWorldMapRegistered } from './world-map-registry';
 
@@ -65,7 +68,7 @@ const TIER_COLORS: Record<
   },
 };
 
-export function LatencyStageMap({
+function FlatLatencyMap({
   countryLatency,
 }: {
   countryLatency: Map<string, CountryLatencyDatum>;
@@ -225,7 +228,7 @@ export function LatencyStageMap({
         layoutSize: computedLayoutSize,
         zoom: 1,
         scaleLimit: {
-          min: 0.8,
+          min: 1,
           max: 2.5,
         },
         regions: countryRegions,
@@ -286,6 +289,81 @@ export function LatencyStageMap({
           />
         </div>
       )}
+    </div>
+  );
+}
+
+export function LatencyStageMap({
+  countryLatency,
+}: {
+  countryLatency: Map<string, CountryLatencyDatum>;
+}) {
+  const tm = useTranslations('dashboard.map');
+  const tl = useTranslations('dashboard.latency');
+  const { resolvedTheme } = useTheme();
+  const isDark = resolvedTheme === 'dark';
+  const [mode, setMode] = useState<'3d' | '2d'>('2d');
+
+  const latencyHeat = useMemo<Map<string, CountryHeat>>(() => {
+    const scheme = isDark ? TIER_COLORS.dark : TIER_COLORS.light;
+    const locale = getFormattingLocale();
+    const maxRequests = Math.max(
+      1,
+      ...[...countryLatency.values()].map((item) => item.requestCount),
+    );
+    return new Map(
+      [...countryLatency.entries()].map(([key, item]) => [
+        key,
+        {
+          name: item.name,
+          value: item.requestCount,
+          intensity: Math.max(0.35, Math.sqrt(item.requestCount / maxRequests)),
+          hasBoundary: item.hasBoundary,
+          coordinate: item.coordinate,
+          color: scheme[getLatencyTier(item.avgTcpRttMs)].dot,
+          tooltip: [
+            tl('avgTcpRttLabel', { value: formatLatencyMs(item.avgTcpRttMs) }),
+            tl('requestsCount', {
+              count: item.requestCount.toLocaleString(locale),
+            }),
+          ],
+        },
+      ]),
+    );
+  }, [countryLatency, isDark, tl]);
+
+  return (
+    <div className='flex h-full min-h-0 flex-col gap-3'>
+      <div className='flex items-center justify-between gap-2'>
+        <span className='text-sm font-medium'>{tl('mapTitle')}</span>
+        <div className='flex items-center gap-2'>
+          <span className='hidden text-xs text-muted-foreground sm:inline'>
+            {tl('mapHint')}
+          </span>
+          <Button
+            type='button'
+            variant='ghost'
+            size='icon-sm'
+            className='size-7 shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground'
+            onClick={() => setMode((prev) => (prev === '3d' ? '2d' : '3d'))}
+            aria-label={tm(mode === '3d' ? 'switchTo2d' : 'switchTo3d')}
+            title={tm(mode === '3d' ? 'switchTo2d' : 'switchTo3d')}
+          >
+            {mode === '3d' ? (
+              <MapIcon className='size-4' />
+            ) : (
+              <Globe className='size-4' />
+            )}
+          </Button>
+        </div>
+      </div>
+      <div className='relative min-h-0 flex-1'>
+        {mode === '3d' ? (
+          <DottedGlobe nodes={[]} countryHeat={latencyHeat} />
+        ) : (
+          <FlatLatencyMap countryLatency={countryLatency} />
+        )}
+      </div>
     </div>
   );
 }

@@ -95,7 +95,7 @@
       "legendGood": "100–170 ms",
       "legendModerate": "170–300 ms",
       "legendSlow": "300–800 ms",
-      "mapTitle": "国家平均延迟分布（2D）",
+      "mapTitle": "国家平均延迟分布",
       "mapHint": "悬停国家查看平均 TCP RTT 与请求数",
       "noTcpRttOverlay": "最近 24 小时暂无国家 TCP RTT 延迟数据",
       "countryRanking": "国家平均延迟排行",
