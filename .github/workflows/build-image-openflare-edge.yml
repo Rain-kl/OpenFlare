@@ -1,5 +1,5 @@
 name: Build Image (openflare-edge)
-run-name: Publish Edge image from build #${{ github.event.workflow_run.run_number }}
+run-name: "Publish Edge image from build #${{ github.event.workflow_run.run_number }}"
 
 on:
   workflow_run:
@@ -90,6 +90,45 @@ jobs:
             docker/entrypoints/edge-entrypoint.sh
           sparse-checkout-cone-mode: false
 
+      - name: Restore musl Cargo cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .ci-cache/cargo/registry
+            .ci-cache/cargo/git
+            .ci-cache/target
+          key: musl-openflare-edge-${{ matrix.arch }}-${{ hashFiles('components/edge/Cargo.lock', 'docker/Dockerfile.edge') }}
+          restore-keys: |
+            musl-openflare-edge-${{ matrix.arch }}-
+
+      - name: Build static musl binary
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p .ci-cache/cargo .ci-cache/target .ci-prebuilt/out
+          docker run --rm \
+            -e OPENFLARE_EDGE_VERSION="${VERSION#edge-v}" \
+            -e CARGO_HOME=/cargo \
+            -e CARGO_TARGET_DIR=/target \
+            -e CARGO_INCREMENTAL=0 \
+            -e CARGO_PROFILE_RELEASE_STRIP=symbols \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            -v "${{ github.workspace }}:/work" \
+            -v "${{ github.workspace }}/.ci-cache/cargo:/cargo" \
+            -v "${{ github.workspace }}/.ci-cache/target:/target" \
+            -w /work/components/edge \
+            rust:1.95-alpine3.23 \
+            sh -ec '
+              trap '\''chown -R "${HOST_UID}:${HOST_GID}" /cargo /target /work/.ci-prebuilt'\'' EXIT
+              apk add --no-cache build-base ca-certificates cmake git perl pkgconf
+              cargo build --locked --release
+              install -D -m 0755 /target/release/openflare-edge /work/.ci-prebuilt/out/openflare-edge
+              elf="$(readelf --program-headers --dynamic --wide /work/.ci-prebuilt/out/openflare-edge)"
+              ! printf "%s\n" "$elf" | grep -E "INTERP|\(NEEDED\)"
+            '
+
       - uses: docker/setup-buildx-action@v4
 
       - uses: docker/login-action@v3
@@ -109,8 +148,8 @@ jobs:
             SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
           platforms: linux/${{ matrix.arch }}
           outputs: type=image,name=${{ needs.prepare.outputs.image }},push-by-digest=true,name-canonical=true,push=true,compression=gzip,compression-level=9
-          cache-from: type=registry,ref=${{ needs.prepare.outputs.image }}:buildcache-${{ matrix.arch }}
-          cache-to: type=registry,ref=${{ needs.prepare.outputs.image }}:buildcache-${{ matrix.arch }},mode=min,ignore-error=true
+          build-contexts: |
+            builder=.ci-prebuilt
 
       - name: Record image digest
         env:

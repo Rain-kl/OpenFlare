@@ -82,9 +82,14 @@ case "${GEOIP_SOURCE}" in
     ASN_FILE="GeoLite2-ASN.mmdb"
     ASN_URL="${GEOIP_ASN_MMDB_URL:-https://github.com/FyraLabs/geolite2/releases/latest/download/GeoLite2-ASN.mmdb}"
     ASN_LICENSE="CC BY-SA 4.0 / MaxMind GeoLite2 EULA (via FyraLabs)"
-    download_mmdb "GeoLite2-Country" "$COUNTRY_URL" "$COUNTRY_FILE"
-    download_mmdb "GeoLite2-City" "$CITY_URL" "$CITY_FILE"
-    download_mmdb "GeoLite2-ASN" "$ASN_URL" "$ASN_FILE"
+    download_mmdb "GeoLite2-Country" "$COUNTRY_URL" "$COUNTRY_FILE" & pid_country=$!
+    download_mmdb "GeoLite2-City" "$CITY_URL" "$CITY_FILE" & pid_city=$!
+    download_mmdb "GeoLite2-ASN" "$ASN_URL" "$ASN_FILE" & pid_asn=$!
+    mmdb_status=0
+    wait "$pid_country" || mmdb_status=1
+    wait "$pid_city" || mmdb_status=1
+    wait "$pid_asn" || mmdb_status=1
+    (( mmdb_status == 0 ))
     ;;
   sapics)
     COUNTRY_FILE="sapics-country.mmdb"
@@ -93,8 +98,12 @@ case "${GEOIP_SOURCE}" in
     ASN_FILE="sapics-asn.mmdb"
     ASN_URL="https://cdn.jsdelivr.net/npm/@ip-location-db/asn-mmdb/asn.mmdb"
     ASN_LICENSE="PDDL-1.0 (sapics/ip-location-db)"
-    download_mmdb "sapics-country" "$COUNTRY_URL" "$COUNTRY_FILE"
-    download_mmdb "sapics-asn" "$ASN_URL" "$ASN_FILE"
+    download_mmdb "sapics-country" "$COUNTRY_URL" "$COUNTRY_FILE" & pid_country=$!
+    download_mmdb "sapics-asn" "$ASN_URL" "$ASN_FILE" & pid_asn=$!
+    mmdb_status=0
+    wait "$pid_country" || mmdb_status=1
+    wait "$pid_asn" || mmdb_status=1
+    (( mmdb_status == 0 ))
     ;;
   *)
     echo "[netintel] unsupported NETINTEL_GEOIP_SOURCE: ${GEOIP_SOURCE} (expected fyralabs or sapics)" >&2
@@ -152,7 +161,12 @@ if [ "${SKIP_BGPTOOLS}" != "true" ]; then
   fi
 
   tmp_table_gz="${OUT_DIR}/${TABLE_FILE}.tmp"
-  if curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 600 -A "$BGPTOOLS_UA" "$TABLE_URL" | gzip -9 > "$tmp_table_gz" && gzip -t "$tmp_table_gz" 2>/dev/null; then
+  if command -v pigz >/dev/null 2>&1; then
+    compress_cmd=(pigz -9)
+  else
+    compress_cmd=(gzip -6)
+  fi
+  if curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 600 -A "$BGPTOOLS_UA" "$TABLE_URL" | "${compress_cmd[@]}" > "$tmp_table_gz" && gzip -t "$tmp_table_gz" 2>/dev/null; then
     mv "$tmp_table_gz" "${OUT_DIR}/${TABLE_FILE}"
     echo "[netintel] bgp.tools table.jsonl.gz downloaded -> ${OUT_DIR}/${TABLE_FILE} ($(file_size "${OUT_DIR}/${TABLE_FILE}") bytes)"
   else
