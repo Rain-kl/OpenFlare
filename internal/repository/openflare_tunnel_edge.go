@@ -5,11 +5,22 @@ package repository
 
 import (
 	"context"
+	"slices"
+	"sync"
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 )
+
+var tunnelPortMu sync.Mutex
+
+// WithTunnelPortLock serializes L4 service and Edge ingress port conflict validation and writes.
+func WithTunnelPortLock(fn func() error) error {
+	tunnelPortMu.Lock()
+	defer tunnelPortMu.Unlock()
+	return fn()
+}
 
 // ListListeningTunnelEdges finds the owner's Edge nodes with an observed TCP listener.
 func ListListeningTunnelEdges(ctx context.Context, ownerID uint64, since time.Time) ([]model.OpenFlareNode, error) {
@@ -65,4 +76,68 @@ func ListTunnelAttachmentEdges(ctx context.Context, ids []uint) ([]model.OpenFla
 	var nodes []model.OpenFlareNode
 	err := db.DB(ctx).Select("id", "name", "node_id").Where("id IN ?", ids).Find(&nodes).Error
 	return nodes, err
+}
+
+// ListOwnerEdgeNodes returns non-quarantined Pingora Edge nodes owned by ownerID.
+func ListOwnerEdgeNodes(ctx context.Context, ownerID uint64) ([]model.OpenFlareNode, error) {
+	var nodes []model.OpenFlareNode
+	err := db.DB(ctx).
+		Where("owner_user_id = ? AND node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL", ownerID).
+		Order("id").Find(&nodes).Error
+	return nodes, err
+}
+
+// OwnerTunnelServicePortScope summarizes one enabled L4 binding for port conflict checks.
+type OwnerTunnelServicePortScope struct {
+	ID             uint
+	TunnelID       uint
+	TunnelRegionID *uint
+	EdgeNodeID     uint
+	RelayID        uint
+}
+
+// ListEnabledOwnerTunnelServicesByPort returns enabled L4 services on active tunnels scoped to owner, protocol, and port.
+func ListEnabledOwnerTunnelServicesByPort(ctx context.Context, ownerID uint64, serviceType string, port int, excludeID uint) ([]OwnerTunnelServicePortScope, error) {
+	var rows []OwnerTunnelServicePortScope
+	q := db.DB(ctx).Table("of_tunnel_services AS s").
+		Select("s.id, s.tunnel_id, t.region_id AS tunnel_region_id, s.edge_node_id, s.relay_id").
+		Joins("JOIN of_tunnels AS t ON t.id = s.tunnel_id").
+		Where("t.owner_user_id = ? AND t.enabled = ? AND t.quarantined_at IS NULL", ownerID, true).
+		Where("s.enabled = ? AND s.service_type = ? AND s.listen_port = ?", true, serviceType, port)
+	if excludeID != 0 {
+		q = q.Where("s.id <> ?", excludeID)
+	}
+	err := q.Order("s.id ASC").Scan(&rows).Error
+	return rows, err
+}
+
+// EdgeHasRegionConflictWithServices reports whether node is bound or reached by any scoped floating service.
+func EdgeHasRegionConflictWithServices(ctx context.Context, ownerID uint64, node *model.OpenFlareNode, services []OwnerTunnelServicePortScope) (bool, error) {
+	var nodeTags []model.NodeTagSummary
+	loadedTags := false
+	for _, svc := range services {
+		if svc.EdgeNodeID == node.ID {
+			return true, nil
+		}
+		if svc.EdgeNodeID != 0 || svc.RelayID != 0 || svc.TunnelRegionID == nil {
+			continue
+		}
+		if *svc.TunnelRegionID == 0 {
+			return true, nil
+		}
+		if !loadedTags {
+			tagsByNode, err := ListNodeTagSummariesByNodeIDs(ctx, []string{node.NodeID})
+			if err != nil {
+				return false, err
+			}
+			nodeTags = tagsByNode[node.NodeID]
+			loadedTags = true
+		}
+		if slices.ContainsFunc(nodeTags, func(tag model.NodeTagSummary) bool {
+			return tag.Kind == model.NodeTagRegion && tag.TagID == *svc.TunnelRegionID && tag.OwnerUserID == ownerID
+		}) {
+			return true, nil
+		}
+	}
+	return false, nil
 }

@@ -237,6 +237,38 @@ func TestL4ServiceEdgeValidationAndPortConflicts(t *testing.T) {
 	_, err = UpdateTunnel(ctx, legacy.Tunnel.ID, TunnelInput{Name: "legacy-cutover", ownerID: 1, RegionID: &region.ID})
 	require.NoError(t, err)
 	assert.Equal(t, legacyEdge.ID, legacySvc.EdgeNodeID)
+
+	// Overlapping vs disjoint regions for floating L4 ports: same-owner disjoint regions may reuse ports,
+	// while regions sharing an Edge reject duplicate floating (protocol, port).
+	west := model.OpenFlareNodeTag{OwnerUserID: 1, Kind: model.NodeTagRegion, Name: "West", Slug: "west"}
+	south := model.OpenFlareNodeTag{OwnerUserID: 1, Kind: model.NodeTagRegion, Name: "South", Slug: "south"}
+	require.NoError(t, db.Create(&west).Error)
+	require.NoError(t, db.Create(&south).Error)
+	require.NoError(t, db.Create(&model.OpenFlareNodeTagBinding{NodeID: ready.NodeID, TagID: west.ID}).Error)
+	southOnly := model.OpenFlareNode{
+		NodeID: "edge-south", Name: "edge-south", OwnerUserID: 1, Engine: "pingora", IP: "198.51.100.15",
+		NodeType: "edge_node", TunnelIngressPort: 7443, TunnelIngressLivePort: 7443,
+		AccessToken: "tok-south", CapabilitiesJSON: `["tunnel-ingress-v1"]`, LastSeenAt: &now,
+	}
+	require.NoError(t, db.Create(&southOnly).Error)
+	require.NoError(t, db.Create(&model.OpenFlareNodeTagBinding{NodeID: southOnly.NodeID, TagID: south.ID}).Error)
+
+	westTun, err := CreateTunnel(ctx, TunnelInput{Name: "l4-west", ownerID: 1, RegionID: &west.ID})
+	require.NoError(t, err)
+	southTun, err := CreateTunnel(ctx, TunnelInput{Name: "l4-south", ownerID: 1, RegionID: &south.ID})
+	require.NoError(t, err)
+	_, err = CreateTunnelService(ctx, created.Tunnel.ID, TunnelServiceInput{
+		Name: "float-east", ServiceType: "tcp", ListenPort: 3100, TargetAddr: "127.0.0.1:3100",
+	})
+	require.NoError(t, err)
+	_, err = CreateTunnelService(ctx, westTun.Tunnel.ID, TunnelServiceInput{
+		Name: "float-west-overlap", ServiceType: "tcp", ListenPort: 3100, TargetAddr: "127.0.0.1:3100",
+	})
+	require.ErrorContains(t, err, errTunnelServicePortInUse)
+	_, err = CreateTunnelService(ctx, southTun.Tunnel.ID, TunnelServiceInput{
+		Name: "float-south-disjoint", ServiceType: "tcp", ListenPort: 3100, TargetAddr: "127.0.0.1:3100",
+	})
+	require.NoError(t, err)
 }
 
 func TestRegionalL4TakeoverParallelAndSameIPCutover(t *testing.T) {
@@ -356,24 +388,35 @@ func TestRegionalL4TakeoverParallelAndSameIPCutover(t *testing.T) {
 	}, time.Now().UTC())
 	require.NoError(t, err)
 
-	// Same-IP relay must withdraw its L4 port immediately once Edge attachment is verified.
+	// HTTP attachment proof alone does not withdraw legacy relay L4 listeners; operator clears relay_id explicitly.
 	rSameIPCfgAfter, err := GetRelayRuntimeConfig(ctx, rSameIP, false)
 	require.NoError(t, err)
-	require.Empty(t, l4Ports(rSameIPCfgAfter.Services))
+	require.Equal(t, []int{svcSameIP.ListenPort}, l4Ports(rSameIPCfgAfter.Services))
 
-	// Parallel (different-IP) relay keeps serving its L4 port until operator clears relay_id = 0.
 	rParallelCfgAfterVerify, err := GetRelayRuntimeConfig(ctx, rParallel, false)
 	require.NoError(t, err)
 	require.Equal(t, []int{svcParallel.ListenPort}, l4Ports(rParallelCfgAfterVerify.Services))
 
-	_, err = UpdateTunnelService(ctx, tunID, svcParallel.ID, TunnelServiceInput{
-		Name: svcParallel.Name, ServiceType: svcParallel.ServiceType, RelayID: 0, EdgeNodeID: edgeParallel.ID,
-		ListenPort: svcParallel.ListenPort, TargetAddr: svcParallel.TargetAddr,
-	})
-	require.NoError(t, err)
+	for _, svc := range []struct {
+		id, edgeID uint
+		name, addr string
+		port       int
+	}{
+		{svcParallel.ID, edgeParallel.ID, svcParallel.Name, svcParallel.TargetAddr, svcParallel.ListenPort},
+		{svcSameIP.ID, edgeSameIP.ID, svcSameIP.Name, svcSameIP.TargetAddr, svcSameIP.ListenPort},
+	} {
+		_, err = UpdateTunnelService(ctx, tunID, svc.id, TunnelServiceInput{
+			Name: svc.name, ServiceType: "tcp", RelayID: 0, EdgeNodeID: svc.edgeID,
+			ListenPort: svc.port, TargetAddr: svc.addr,
+		})
+		require.NoError(t, err)
+	}
 	rParallelCfgFinal, err := GetRelayRuntimeConfig(ctx, rParallel, false)
 	require.NoError(t, err)
 	require.Empty(t, l4Ports(rParallelCfgFinal.Services))
+	rSameIPCfgFinal, err := GetRelayRuntimeConfig(ctx, rSameIP, false)
+	require.NoError(t, err)
+	require.Empty(t, l4Ports(rSameIPCfgFinal.Services))
 }
 
 func TestGenerateNoiseKeypairAndBootstrapCodec(t *testing.T) {

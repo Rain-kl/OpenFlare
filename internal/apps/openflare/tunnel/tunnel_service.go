@@ -16,15 +16,18 @@ import (
 
 // CreateTunnelService creates an L4 TCP/UDP exposed service under a tunnel.
 func CreateTunnelService(ctx context.Context, tunnelID uint, input TunnelServiceInput) (*TunnelServiceView, error) {
-	tun, err := repository.GetTunnelByID(ctx, tunnelID)
-	if err != nil {
-		return nil, err
-	}
-	svc, err := buildTunnelServiceModel(ctx, nil, tun, input)
-	if err != nil {
-		return nil, err
-	}
-	if err := repository.CreateTunnelService(ctx, svc); err != nil {
+	var svc *model.TunnelService
+	if err := repository.WithTunnelPortLock(func() error {
+		tun, err := repository.GetTunnelByID(ctx, tunnelID)
+		if err != nil {
+			return err
+		}
+		svc, err = buildTunnelServiceModel(ctx, nil, tun, input)
+		if err != nil {
+			return err
+		}
+		return repository.CreateTunnelService(ctx, svc)
+	}); err != nil {
 		return nil, err
 	}
 	bumpTunnelAndNotify(ctx, tunnelID)
@@ -34,24 +37,27 @@ func CreateTunnelService(ctx context.Context, tunnelID uint, input TunnelService
 
 // UpdateTunnelService modifies an L4 TCP/UDP exposed service under a tunnel.
 func UpdateTunnelService(ctx context.Context, tunnelID uint, serviceID uint, input TunnelServiceInput) (*TunnelServiceView, error) {
-	existing, err := repository.GetTunnelServiceByID(ctx, serviceID)
-	if err != nil {
-		return nil, err
-	}
-	if existing.TunnelID != tunnelID {
-		return nil, newNotFoundError(errTunnelServiceNotFound)
-	}
-	tun, err := repository.GetTunnelByID(ctx, tunnelID)
-	if err != nil {
-		return nil, err
-	}
-	svc, err := buildTunnelServiceModel(ctx, existing, tun, input)
-	if err != nil {
-		return nil, err
-	}
-	if err := repository.UpdateTunnelServiceFields(ctx, svc,
-		"name", "service_type", "relay_id", "edge_node_id", "listen_port", "target_addr", "enabled", "options_json",
-	); err != nil {
+	var svc *model.TunnelService
+	if err := repository.WithTunnelPortLock(func() error {
+		existing, err := repository.GetTunnelServiceByID(ctx, serviceID)
+		if err != nil {
+			return err
+		}
+		if existing.TunnelID != tunnelID {
+			return newNotFoundError(errTunnelServiceNotFound)
+		}
+		tun, err := repository.GetTunnelByID(ctx, tunnelID)
+		if err != nil {
+			return err
+		}
+		svc, err = buildTunnelServiceModel(ctx, existing, tun, input)
+		if err != nil {
+			return err
+		}
+		return repository.UpdateTunnelServiceFields(ctx, svc,
+			"name", "service_type", "relay_id", "edge_node_id", "listen_port", "target_addr", "enabled", "options_json",
+		)
+	}); err != nil {
 		return nil, err
 	}
 	bumpTunnelAndNotify(ctx, tunnelID)
@@ -170,7 +176,7 @@ func validateL4Edge(ctx context.Context, tun *model.Tunnel, nodeID uint, service
 		return newValidationError(errTunnelEdgeNotListening)
 	}
 	if checkConflicts {
-		if err := checkEdgeNodePortConflict(ctx, tun, node, serviceType, port, excludeServiceID); err != nil {
+		if err := checkEdgeNodePortConflict(ctx, node, serviceType, port, excludeServiceID); err != nil {
 			return err
 		}
 	}
@@ -191,95 +197,84 @@ func validateL4Edge(ctx context.Context, tun *model.Tunnel, nodeID uint, service
 	return nil
 }
 
-func checkEdgeNodePortConflict(ctx context.Context, tun *model.Tunnel, node *model.OpenFlareNode, serviceType string, port int, excludeServiceID uint) error {
+func checkEdgeNodePortConflict(ctx context.Context, node *model.OpenFlareNode, serviceType string, port int, excludeServiceID uint) error {
 	if edgeListenerPortConflicts(node, serviceType, port) {
 		return newConflictError(errTunnelServicePortInUse)
 	}
-	services, err := repository.ListTunnelServices(ctx, 0, 0)
+	matches, err := repository.ListEnabledOwnerTunnelServicesByPort(ctx, node.OwnerUserID, serviceType, port, excludeServiceID)
 	if err != nil {
 		return err
 	}
-	var nodeTags []model.NodeTagSummary
-	loadedTags := false
-	for _, other := range services {
-		if !other.Enabled || other.ID == excludeServiceID || other.ServiceType != serviceType || other.ListenPort != port {
-			continue
-		}
-		if other.EdgeNodeID == node.ID {
-			return newConflictError(errTunnelServicePortInUse)
-		}
-		if other.EdgeNodeID != 0 || other.RelayID != 0 {
-			continue
-		}
-		if other.TunnelID == tun.ID {
-			return newConflictError(errTunnelServicePortInUse)
-		}
-		otherTun, err := repository.GetTunnelByID(ctx, other.TunnelID)
-		if err != nil || !otherTun.Enabled || otherTun.IsQuarantined() || otherTun.RegionID == nil {
-			continue
-		}
-		if !loadedTags {
-			tagsByNode, err := repository.ListNodeTagSummariesByNodeIDs(ctx, []string{node.NodeID})
-			if err != nil {
-				return err
-			}
-			nodeTags = tagsByNode[node.NodeID]
-			loadedTags = true
-		}
-		if edgeInTunnelRegion(otherTun, node, nodeTags) {
-			return newConflictError(errTunnelServicePortInUse)
-		}
+	conflict, err := repository.EdgeHasRegionConflictWithServices(ctx, node.OwnerUserID, node, matches)
+	if err != nil {
+		return err
+	}
+	if conflict {
+		return newConflictError(errTunnelServicePortInUse)
 	}
 	return nil
 }
 
 func validateFloatingL4Port(ctx context.Context, tun *model.Tunnel, serviceType string, port int, excludeServiceID uint) error {
-	nodes, tags, err := listeningTunnelEdges(ctx, tun.OwnerUserID, time.Now().UTC())
+	nodes, err := repository.ListOwnerEdgeNodes(ctx, tun.OwnerUserID)
 	if err != nil {
 		return err
 	}
-	regionNodeIDs := make(map[uint]struct{}, len(nodes))
+	nodeIDs := make([]string, 0, len(nodes))
+	for i := range nodes {
+		nodeIDs = append(nodeIDs, nodes[i].NodeID)
+	}
+	tags, err := repository.ListNodeTagSummariesByNodeIDs(ctx, nodeIDs)
+	if err != nil {
+		return err
+	}
+	regionNodes := make(map[uint][]model.NodeTagSummary, len(nodes))
 	for i := range nodes {
 		node := &nodes[i]
-		if !edgeInTunnelRegion(tun, node, tags[node.NodeID]) {
+		nodeTags := tags[node.NodeID]
+		if !edgeInTunnelRegion(tun, node, nodeTags) {
 			continue
 		}
-		regionNodeIDs[node.ID] = struct{}{}
+		regionNodes[node.ID] = nodeTags
 		if edgeListenerPortConflicts(node, serviceType, port) {
 			return newConflictError(errTunnelServicePortInUse)
 		}
 	}
-	services, err := repository.ListTunnelServices(ctx, 0, 0)
+	matches, err := repository.ListEnabledOwnerTunnelServicesByPort(ctx, tun.OwnerUserID, serviceType, port, excludeServiceID)
 	if err != nil {
 		return err
 	}
-	for _, other := range services {
-		if !other.Enabled || other.ID == excludeServiceID || other.ServiceType != serviceType || other.ListenPort != port {
-			continue
-		}
-		if floatingOtherServiceConflicts(ctx, tun, &other, regionNodeIDs) {
+	for _, other := range matches {
+		if floatingOtherServiceConflicts(tun, other, regionNodes) {
 			return newConflictError(errTunnelServicePortInUse)
 		}
 	}
 	return nil
 }
 
-func floatingOtherServiceConflicts(ctx context.Context, tun *model.Tunnel, other *model.TunnelService, regionNodeIDs map[uint]struct{}) bool {
+func floatingOtherServiceConflicts(tun *model.Tunnel, other repository.OwnerTunnelServicePortScope, regionNodes map[uint][]model.NodeTagSummary) bool {
 	if other.TunnelID == tun.ID {
 		return true
 	}
 	if other.EdgeNodeID != 0 {
-		_, inRegion := regionNodeIDs[other.EdgeNodeID]
+		_, inRegion := regionNodes[other.EdgeNodeID]
 		return inRegion
 	}
-	if other.RelayID != 0 {
+	if other.RelayID != 0 || other.TunnelRegionID == nil {
 		return false
 	}
-	otherTun, err := repository.GetTunnelByID(ctx, other.TunnelID)
-	if err != nil || !otherTun.Enabled || otherTun.IsQuarantined() || otherTun.RegionID == nil || otherTun.OwnerUserID != tun.OwnerUserID {
-		return false
+	if *tun.RegionID == 0 || *other.TunnelRegionID == 0 || *tun.RegionID == *other.TunnelRegionID {
+		return true
 	}
-	return *tun.RegionID == 0 || *otherTun.RegionID == 0 || *tun.RegionID == *otherTun.RegionID
+	// Overlapping region tags: distinct regions collide if they share any owner Edge.
+	for _, nodeTags := range regionNodes {
+		if slices.ContainsFunc(nodeTags, func(tag model.NodeTagSummary) bool {
+			return tag.Kind == model.NodeTagRegion && tag.TagID == *other.TunnelRegionID && tag.OwnerUserID == tun.OwnerUserID
+		}) {
+			return true
+		}
+	}
+	return false
 }
 
 func edgeListenerPortConflicts(node *model.OpenFlareNode, serviceType string, port int) bool {

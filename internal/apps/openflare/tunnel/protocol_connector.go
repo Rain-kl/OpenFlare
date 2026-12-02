@@ -253,34 +253,9 @@ func legacyRelaysServingTunnelL4(ctx context.Context, tun *model.Tunnel) (map[ui
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC()
-	var verifiedEdges map[[2]uint]struct{}
-	edgeByID := make(map[uint]*model.OpenFlareNode)
 	needed := make(map[uint]struct{})
 	for _, svc := range services {
-		if !svc.Enabled || svc.RelayID == 0 {
-			continue
-		}
-		if svc.EdgeNodeID == 0 {
-			needed[svc.RelayID] = struct{}{}
-			continue
-		}
-		relay, err := repository.GetTunnelRelayByID(ctx, svc.RelayID)
-		if err != nil {
-			continue
-		}
-		if verifiedEdges == nil {
-			verifiedEdges, err = loadActiveVerifiedEdgeAttachments(ctx, now)
-			if err != nil {
-				return nil, err
-			}
-		}
-		edge, loaded := edgeByID[svc.EdgeNodeID]
-		if !loaded {
-			edge, _ = repository.GetOpenFlareNodeByID(ctx, svc.EdgeNodeID)
-			edgeByID[svc.EdgeNodeID] = edge
-		}
-		if relayServesMigratingL4Service(relay, edge, tun.ID, verifiedEdges, now) {
+		if svc.Enabled && svc.RelayID != 0 {
 			needed[svc.RelayID] = struct{}{}
 		}
 	}

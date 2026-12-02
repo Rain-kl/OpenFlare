@@ -10,11 +10,13 @@
 
 ## 存量 TCP / UDP 与站点接管步骤
 
+软件不会自动迁移公网 IP，也不会仅凭隧道 HTTP 附着状态自动撤除旧中继的 L4 监听。只要 L4 服务仍保留原 `relay_id`，旧中继就会继续监听并转发该端口，直到运维完成验证并显式清空 `relay_id`。
+
 1. 在隧道配置中切换到目标区域；原隧道 ID、令牌及代理路由中的隧道绑定无需修改。
-2. 对每个现役 TCP/UDP 服务指定接管 Edge（`edge_node_id`）。系统会校验目标 Edge 在线监听与端口占用，若与 `TunnelIngressPort`、`OFCPeerListenPort`（UDP）或同节点/同区域浮动服务端口冲突，会直接拒绝保存并提示冲突原因。
-3. 按主机 IP 关系完成割接：
-   - **不同 IP（并行监听）**：保留服务原有的 `relay_id` 与新 `edge_node_id`。在新 Edge 验证建连后，旧 Relay 会继续并行监听，直到将 DNS、VIP 或负载均衡切换至新 Edge IP，再在服务中清空 `relay_id` 或停用旧 Relay。**回退**：将 DNS/VIP 指回旧 Relay IP（必要时清除服务的 `edge_node_id`）。
-   - **同机同 IP（有界短切换）**：软件无法在同一 IP 的相同端口上并行监听。Noise 接入端口需避开旧 Relay 仍在占用的传输端口；Edge 控制面验证通过当前隧道附着后，Server 会立即通过 WebSocket 通知旧 Relay 释放该服务端口，Edge 侧 `rathole` 监听器按最长 1 秒退避重试完成接管。此过程存在 WebSocket 下发与端口重绑导致的短暂中断，并非绝对零中断。**回退**：将服务重新指回旧 Relay（清除 `edge_node_id` 或恢复 `relay_id`）并确认 `openflare-relay` 重新绑定该端口。
+2. 对每个现役 TCP/UDP 服务校验前置条件并指定接管 Edge（`edge_node_id`）。保存时会加锁校验目标 Edge 在线监听与端口占用；若与 `TunnelIngressPort`、`OFCPeerListenPort`（UDP）、同节点服务或同/重叠区域的浮动 L4 端口冲突，会直接拒绝保存。
+3. 按主机与 IP 关系执行显式切点：
+   - **不同 IP（先并行验证，再切流量与清旧引用）**：先在服务上配置 `edge_node_id` 并保留 `relay_id`，使新 Edge 与旧中继分别在各自 IP 上监听。通过 `<Edge IP>:<服务端口>` 验证真实 L4 连通性后，将 DNS、VIP 或负载均衡切往新 Edge，再在服务中清空 `relay_id = 0`（或下线旧中继）。**回退**：将 DNS/VIP 指回旧中继 IP（必要时清除服务的 `edge_node_id`）。
+   - **同机同 IP（先核对前置条件，再显式切端口）**：同一 IP 的相同端口无法并行监听，Edge 的 Noise 接入端口也需避开旧中继占用的传输端口。先确认目标 Edge 的 Noise 端口在线、连接器已建立稳定附着且防火墙已放行，然后显式清空服务上的 `relay_id = 0`（若此前未保存 `edge_node_id` 则同批设置 `edge_node_id` 并清空 `relay_id`）；Server 会通知旧中继撤除该端口，新 Edge 下发配置并绑定原端口，随后对 `<Edge IP>:<服务端口>` 执行实测验收。**故障恢复与回退**：若 Edge 侧绑定或业务验收失败，将服务的 `relay_id` 恢复为原中继（并视情况清除 `edge_node_id` 或停用新端配置），确认 `openflare-relay` 重新绑定原端口并恢复转发。
 
 ## 验收与清理
 

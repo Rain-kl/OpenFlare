@@ -2,17 +2,19 @@
 
 ## Root Causes Fixed
 
-1. **L4 Edge Readiness & Port Conflict Checks**
-   - `internal/apps/openflare/tunnel/tunnel_service.go` (`validateL4Edge`, `buildTunnelServiceModel`, `validateFloatingL4Port`, `checkEdgeNodePortConflict`), `internal/apps/openflare/tunnel/tunnel_logics.go` (`validateRegionServiceBindings`), and `internal/apps/openflare/node/logics.go` (`checkTunnelIngressPortConflict` in `SetTunnelIngressPort`) previously lacked Edge readiness (`TunnelIngressLivePort == TunnelIngressPort`, online heartbeat, usable public/direct address, `tunnel-ingress-v1` capability) and port collision checks against `TunnelIngressPort` (TCP), `OFCPeerListenPort` (UDP), and existing L4 bindings.
-   - `internal/apps/openflare/tunnel/edge_ingress.go` (`DescribeEdgeTunnelIngress`) previously skipped duplicate L4 ports silently; it now reserves `OFCPeerListenPort` UDP and logs conflicts with `logger.ErrorF`, while service/node APIs reject conflicting edits upfront with `409 Conflict` (`tunnelServicePortInUse`) and surface `tunnelEdgeAddressInvalid` / `tunnelEdgeNotListening`.
-   - `internal/repository/openflare_tunnel_edge.go` (`ListEdgeTunnelServices`) fixed empty `IN ()` when `attached` is empty.
+1. **L4 Edge Readiness & Scoped Port Conflict Checks**
+   - `internal/apps/openflare/tunnel/tunnel_service.go` (`validateL4Edge`, `checkEdgeNodePortConflict`, `validateFloatingL4Port`), `internal/apps/openflare/tunnel/tunnel_logics.go` (`UpdateTunnel` -> `validateRegionServiceBindings`), and `internal/apps/openflare/node/logics.go` (`SetTunnelIngressPort`) now validate Edge readiness (`TunnelIngressLivePort == TunnelIngressPort`, online heartbeat, usable ingress address, `tunnel-ingress-v1` capability) and check port collisions without full-table scans or N+1 queries.
+   - `internal/repository/openflare_tunnel_edge.go` adds `ListEnabledOwnerTunnelServicesByPort`, `ListOwnerEdgeNodes`, `EdgeHasRegionConflictWithServices`, and `WithTunnelPortLock`:
+     - Conflict queries are scoped by `(owner_user_id, service_type, listen_port)` against enabled non-quarantined tunnels.
+     - Floating L4 validation catches overlapping distinct regions (`Region A` vs `Region B`) when both share at least one owner Edge, while allowing disjoint regions to reuse `(protocol, port)`.
+     - `WithTunnelPortLock` serializes concurrent L4 service / region / `TunnelIngressPort` port reservations in-process to close TOCTOU write races cleanly without adding distributed locks.
+   - `internal/apps/openflare/tunnel/edge_ingress.go` (`DescribeEdgeTunnelIngress`) reserves `OFCPeerListenPort` UDP and logs skipped L4 collisions via `logger.ErrorF`; `ListEdgeTunnelServices` avoids empty `IN ()`.
 
-2. **Safe Legacy Relay L4 Port Withdrawal (`protocol_relay.go` & `protocol_connector.go`)**
-   - Previously `collectRelayL4Services` immediately withdrew legacy Relay L4 listeners whenever `(tun.RegionID != nil && svc.EdgeNodeID != 0)` even before the target Edge verified attachment or while DNS/VIP still pointed to a different-IP Relay.
-   - Now `relayServesMigratingL4Service` distinguishes:
-     - **Native regional services** (`tun.RegionID != nil && svc.RelayID == 0`): never served on legacy Relays.
-     - **Different-IP migration** (`!sameRelayAndEdgeHost`): legacy Relay keeps serving L4 in parallel while `svc.RelayID != 0`, allowing zero-interruption verification on `<Edge IP>:<port>` before DNS/VIP cutover and clearing `relay_id = 0` or retiring the Relay. Rollback: keep DNS/VIP on Relay IP and clear `edge_node_id`.
-     - **Same-IP migration** (`sameRelayAndEdgeHost`): software cannot simultaneously bind `0.0.0.0:<port>` across Relay and Edge. Legacy Relay keeps serving until the Edge attachment reaches active verified state (`loadActiveVerifiedEdgeAttachments`); `VerifyEdgeTunnelReport` triggers `websocket.NotifyTunnelRelayChanged`, Relay releases the port, and Edge `rathole` `listen_backoff` (<= 1s retry) binds the port with bounded cutover downtime. Edge `TunnelIngressPort` must not collide with an active Relay `TransportPort` on the same IP during coexistence. Rollback: re-bind `relay_id` / clear `edge_node_id`.
+2. **Explicit Legacy Relay L4 Cutover (`protocol_relay.go` & `protocol_connector.go`)**
+   - Removed HTTP-attachment-based L4 readiness inference (`relayServesMigratingL4Service`), auto-withdrawal timers/scans, and global WS broadcast in `VerifyEdgeTunnelReport`.
+   - `collectRelayL4Services` keeps legacy Relay serving L4 while `svc.RelayID != 0` (`relayServesTunnelL4`), skipping only native regional services (`tun.RegionID != nil && svc.RelayID == 0`).
+   - **Different-IP cutover**: keep `relay_id` + set `edge_node_id` so Edge serves in parallel; verify `<Edge IP>:<port>`, switch DNS/VIP, then explicitly clear `relay_id = 0`. Rollback: point DNS/VIP back to Relay IP (and clear `edge_node_id`).
+   - **Same-IP:port cutover**: parallel bind is impossible on `0.0.0.0:port`. Operator verifies Edge Noise readiness, connector attachment, and non-overlapping Noise port first, then explicitly clears `relay_id = 0` (`UpdateTunnelService` triggers `bumpTunnelAndNotify` -> WS wakes old Relay to release port, Edge binds it), and tests `<Edge IP>:<port>`. Rollback: restore `relay_id` (and clear `edge_node_id`) so `openflare-relay` re-binds the original port.
 
 3. **Connector Primary/Backup Selection, L4 Edge Pinning & `m=1` Probe Boundary**
    - `components/tunnel/flared/src/discovery.rs` (`select_closest_k_with_required`, `edge_probe_batch`, `RebalanceTracker::decide_with_required`) and `internal/apps/openflare/tunnel/protocol_connector.go` (`edgeAttachmentCandidates`) now always include, probe, select, and retain L4-pinned Edges (`svc.relay_id >= EDGE_TARGET_BASE`), preventing RTT Top-K (`ha_relay_count`) or rotating probe sampling from evicting an L4 takeover Edge.
