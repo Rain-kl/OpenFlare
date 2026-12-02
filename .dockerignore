@@ -4,6 +4,9 @@
 .github
 .agents
 ref
+.ci-build/
+.ci-cache/
+.ci-prebuilt/
 **/node_modules
 **/.next
 **/build

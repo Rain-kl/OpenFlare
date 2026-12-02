@@ -1,5 +1,5 @@
 name: Build Image (openflared)
-run-name: Publish OpenFlared image (${{ github.event_name == 'workflow_run' && format('from build #{0}', github.event.workflow_run.run_number) || 'manual' }})
+run-name: "Publish OpenFlared image (${{ github.event_name == 'workflow_run' && format('from build #{0}', github.event.workflow_run.run_number) || 'manual' }})"
 
 on:
   workflow_run:
@@ -151,6 +151,47 @@ jobs:
             components/shared/rathole-client
           sparse-checkout-cone-mode: false
 
+      - name: Restore musl Cargo cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .ci-cache/cargo/registry
+            .ci-cache/cargo/git
+            .ci-cache/target
+          key: musl-${{ env.IMAGE_NAME }}-${{ matrix.arch }}-${{ hashFiles('components/tunnel/Cargo.lock', 'docker/Dockerfile.flared') }}
+          restore-keys: |
+            musl-${{ env.IMAGE_NAME }}-${{ matrix.arch }}-
+
+      - name: Build static musl binary
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p .ci-cache/cargo .ci-cache/target .ci-prebuilt/out
+          ver="${VERSION#tunnel-v}"
+          ver="${ver#v}"
+          docker run --rm \
+            -e OPENFLARE_TUNNEL_VERSION="$ver" \
+            -e CARGO_HOME=/cargo \
+            -e CARGO_TARGET_DIR=/target \
+            -e CARGO_INCREMENTAL=0 \
+            -e CARGO_PROFILE_RELEASE_STRIP=symbols \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            -v "${{ github.workspace }}:/work" \
+            -v "${{ github.workspace }}/.ci-cache/cargo:/cargo" \
+            -v "${{ github.workspace }}/.ci-cache/target:/target" \
+            -w /work/components/tunnel \
+            rust:1.95-alpine3.23 \
+            sh -ec '
+              trap '\''chown -R "${HOST_UID}:${HOST_GID}" /cargo /target /work/.ci-prebuilt'\'' EXIT
+              apk add --no-cache build-base ca-certificates git
+              cargo build --locked --release -p openflared
+              install -D -m 0755 /target/release/openflared /work/.ci-prebuilt/out/openflared
+              elf="$(readelf --program-headers --dynamic --wide /work/.ci-prebuilt/out/openflared)"
+              ! printf "%s\n" "$elf" | grep -E "INTERP|\(NEEDED\)"
+            '
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
@@ -172,8 +213,8 @@ jobs:
           build-args: |
             VERSION=${{ needs.prepare.outputs.version }}
             SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
-          cache-from: type=gha,scope=docker-${{ env.IMAGE_NAME }}-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,ignore-error=true,timeout=20m,scope=docker-${{ env.IMAGE_NAME }}-${{ matrix.arch }}
+          build-contexts: |
+            builder=.ci-prebuilt
 
       - name: Export digest
         shell: bash

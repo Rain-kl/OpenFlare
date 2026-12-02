@@ -201,3 +201,5 @@ jobs:
           build-args: |
             VERSION=${{ needs.prepare.outputs.version }}
             SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=docker-openflare-compute
+          cache-to: type=gha,mode=min,ignore-error=true,scope=docker-openflare-compute

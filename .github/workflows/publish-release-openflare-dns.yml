@@ -1,5 +1,5 @@
 name: Publish OpenFlare DNS Release
-run-name: Publish SmartDNS archives from build #${{ github.event.workflow_run.run_number }}
+run-name: "Publish SmartDNS archives from build #${{ github.event.workflow_run.run_number }}"
 
 on:
   workflow_run:

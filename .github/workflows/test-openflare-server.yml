@@ -109,6 +109,7 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/generate-pow-assets.mjs --check
+          node scripts/merge-i18n-fragments.mjs
           pnpm format:check
           pnpm exec tsc --noEmit --jsx preserve
           pnpm vitest run
