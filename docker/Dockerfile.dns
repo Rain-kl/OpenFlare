@@ -23,7 +23,7 @@ RUN apk add --no-cache ca-certificates \
     && test -s /etc/ssl/certs/ca-certificates.crt \
     && addgroup -S -g 10001 openflare \
     && adduser -S -D -H -u 10001 -G openflare -s /sbin/nologin openflare \
-    && install -d -m 0750 -o openflare-dns -g openflare-dns /var/lib/openflare-dns /var/lib/openflare-dns/geoip
+    && install -d -m 0750 -o openflare -g openflare /var/lib/openflare-dns /var/lib/openflare-dns/geoip
 
 COPY --chmod=0755 docker/entrypoints/dns-entrypoint.sh /usr/local/bin/dns-entrypoint
 COPY --from=builder /out/openflare-dns /usr/local/bin/openflare-dns

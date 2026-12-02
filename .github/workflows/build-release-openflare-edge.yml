@@ -78,7 +78,7 @@ jobs:
             version="$input_version"
           elif [[ "$GITHUB_REF" == refs/heads/canary ]]; then
             if [[ -n "${BEFORE:-}" && "$BEFORE" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
-              if git diff --quiet "$BEFORE" "$source_sha" -- edge/ shared/; then
+              if git diff --quiet "$BEFORE" "$source_sha" -- edge/ shared/ docker/Dockerfile.edge docker/entrypoints/edge-entrypoint.sh; then
                 echo "No changes under edge/ between $BEFORE and $source_sha; skipping Edge canary build."
                 exit 0
               fi

@@ -27,7 +27,7 @@ FROM alpine:3.23 AS runtime
 RUN test -s /etc/ssl/certs/ca-certificates.crt \
     && addgroup -S -g 10001 openflare \
     && adduser -S -D -H -u 10001 -G openflare -s /sbin/nologin openflare \
-    && install -d -m 0750 -o openflare-edge -g openflare-edge /var/lib/openflare-edge
+    && install -d -m 0750 -o openflare -g openflare /var/lib/openflare-edge
 
 COPY --chmod=0755 docker/entrypoints/edge-entrypoint.sh /usr/local/bin/edge-entrypoint
 COPY --from=builder /out/openflare-edge /usr/local/bin/openflare-edge
