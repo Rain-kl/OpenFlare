@@ -9129,6 +9129,9 @@ definitions:
         type: integer
       name:
         type: string
+      owner_user_id:
+        example: ""
+        type: string
       targets:
         items:
           $ref: '#/definitions/model.ComputeTarget'

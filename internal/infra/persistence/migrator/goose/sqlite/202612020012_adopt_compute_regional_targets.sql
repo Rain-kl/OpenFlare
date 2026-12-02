@@ -21,6 +21,18 @@ WHERE p.owner_user_id > 0
       WHERE t.project_id = p.id AND t.region_id = 0
   );
 
+DROP TABLE IF EXISTS _compute_takeover_guard;
+CREATE TEMP TABLE _compute_takeover_guard (compute_takeover_requires_owner_and_package INTEGER CHECK (compute_takeover_requires_owner_and_package = 1));
+INSERT INTO _compute_takeover_guard
+SELECT 0
+FROM of_compute_projects AS p
+WHERE p.active_deployment_id IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM of_compute_targets AS t
+      WHERE t.project_id = p.id AND t.region_id = 0
+  );
+DROP TABLE _compute_takeover_guard;
+
 UPDATE of_compute_projects
 SET intent_revision = (
     SELECT t.revision FROM of_compute_targets AS t

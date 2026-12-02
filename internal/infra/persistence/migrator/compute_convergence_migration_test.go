@@ -174,9 +174,11 @@ func testComputeConvergenceForDialect(
 		require.NoError(t, goose.UpTo(sqlDB, directory, 202612020001))
 
 		now := time.Now().UTC()
-		require.NoError(t, conn.Create(&model.User{
-			Username: "second-admin", Password: "hash", IsAdmin: true, IsActive: true, CreatedAt: now, UpdatedAt: now,
-		}).Error)
+		other := model.User{ID: 901, Username: "second-admin", Password: "hash", IsAdmin: true, IsActive: true, CreatedAt: now, UpdatedAt: now}
+		require.NoError(t, conn.Create(&other).Error)
+		require.NoError(t, conn.Exec(`INSERT INTO of_nodes
+			(id, node_id, name, access_token, status, node_type, engine, created_at, updated_at)
+			VALUES (11, 'ambiguous-exec', 'Executor', 'exec-token', 'online', 'compute_node', 'pingora', ?, ?)`, now, now).Error)
 		require.NoError(t, conn.Exec(`INSERT INTO of_compute_projects
 			(id, name, active_deployment_id, intent_revision, release_sequence, created_at, updated_at)
 			VALUES (51, 'ambiguous-app', 61, 1, 1, ?, ?)`, now, now).Error)
@@ -185,13 +187,26 @@ func testComputeConvergenceForDialect(
 			VALUES (61, 51, 1, 201, 'wasi-http', ?, 64, 'upload', 'fn.zip', ?)`,
 			strings.Repeat("c", 64), now).Error)
 
+		require.NoError(t, conn.Exec(`INSERT INTO of_compute_replicas
+			(deployment_id, executor_node_id, revision, attempt, report_sequence, ready_until)
+			VALUES (61, 11, 1, 1, 1, ?)`, now.Add(time.Minute)).Error)
+
 		_, err = runRelationalMigrations(conn, dialect, dialect, directory)
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "compute release takeover failed")
+		require.ErrorContains(t, err, "202612020012_adopt_compute_regional_targets.sql")
+		var legacyReplicas int64
+		require.NoError(t, conn.Table("of_compute_replicas").Where("deployment_id = ? AND region_id IS NULL", 61).Count(&legacyReplicas).Error)
+		require.EqualValues(t, 1, legacyReplicas)
 		require.True(t, conn.Migrator().HasColumn(&model.ComputeProject{}, "active_deployment_id"))
 
-		// Direct goose.Up without runRelationalMigrations must also be blocked by the SQL guard.
-		require.Error(t, goose.Up(sqlDB, directory))
-		require.True(t, conn.Migrator().HasColumn(&model.ComputeProject{}, "active_deployment_id"))
+		require.NoError(t, conn.Exec("UPDATE of_compute_projects SET owner_user_id = ? WHERE id = 51", other.ID).Error)
+		require.NoError(t, conn.Exec("UPDATE of_nodes SET owner_user_id = ? WHERE id = 11", other.ID).Error)
+		_, err = runRelationalMigrations(conn, dialect, dialect, directory)
+		require.NoError(t, err)
+		var target model.ComputeTarget
+		require.NoError(t, conn.Where("project_id = ? AND region_id = ?", 51, 0).Take(&target).Error)
+		require.EqualValues(t, 61, target.DeploymentID)
+		var replica model.ComputePreparation
+		require.NoError(t, conn.Where("deployment_id = ? AND executor_node_id = ?", 61, 11).Take(&replica).Error)
+		require.True(t, replica.Serving)
 	})
 }

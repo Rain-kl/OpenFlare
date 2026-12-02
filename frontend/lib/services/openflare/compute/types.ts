@@ -1,6 +1,7 @@
 export interface ComputeProject {
   id: number;
   name: string;
+  owner_user_id: string;
   intent_revision: number;
   targets?: Array<{
     region_id: number;

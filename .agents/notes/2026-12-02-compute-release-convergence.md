@@ -4,7 +4,7 @@
 
 1. **发布权威收口**：`of_compute_targets`（`region_id = 0` 为主区域，`> 0` 为区域节点标签）成为唯一持久化发布权威。移除应用级全局发布状态（`pending_deployment_id`、`active_deployment_id`、`release_sequence`、`executor_node_id`、`placement`、`draining_until`、`reserved_until`）、旧 `prepare`/`activate` 接口、全在线入口前置校验，以及固定选机和 placement 分组逻辑。
 2. **迁移接管与退役门禁**：
-   - `202612020012_adopt_compute_regional_targets.sql`（SQLite/PostgreSQL）：仅接管 `owner_user_id > 0` 且已绑定现役版本的项目，写入 `of_compute_targets (region_id = 0)` 并回填 `of_compute_replicas (region_id = 0, serving = TRUE)` 与 `retire_at` 排空截止时间；清理遗留 `region_id IS NULL` 的副本行。
+   - `202612020012_adopt_compute_regional_targets.sql`（SQLite/PostgreSQL）：仅接管 `owner_user_id > 0` 且已绑定现役版本的项目，写入 `of_compute_targets (region_id = 0)` 并回填 `of_compute_replicas (region_id = 0, serving = TRUE)` 与 `retire_at` 排空截止时间；在同一事务内确认全部现役应用均可接管后，才清理遗留 `region_id IS NULL` 的副本行。若归属待确认，修正归属后可重新运行迁移。
    - `202612020013_retire_legacy_compute_release_columns.sql`（SQLite/PostgreSQL）与 `verifyComputeTakeover`：校验不存在未接管的 `active_deployment_id IS NOT NULL` 后删除旧发布列与 `idx_of_compute_deployments_executor`，并将 `of_compute_replicas.region_id` 收紧为 `NOT NULL DEFAULT 0`。
 3. **单一事实源推导兼容路由**：`repository.ListComputeRouting(ctx, ownerID, now, rolling)` 由同一套 `of_compute_targets + of_compute_replicas` 推导路由视图；`rolling=false` 为未升级到区域滚动协议的 `a515cf63` Edge 仅返回主区域（`region_id = 0`）中已加载目标版本的副本及对应 `target.Revision`。
 4. **撤销与实例对账**：

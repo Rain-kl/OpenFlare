@@ -1,23 +1,4 @@
 -- +goose Up
--- +goose StatementBegin
-DO $$
-DECLARE
-    bad_project BIGINT;
-BEGIN
-    SELECT p.id INTO bad_project
-    FROM of_compute_projects AS p
-    WHERE p.active_deployment_id IS NOT NULL
-      AND NOT EXISTS (
-          SELECT 1 FROM of_compute_targets AS t
-          WHERE t.project_id = p.id AND t.region_id = 0
-      )
-    LIMIT 1;
-    IF bad_project IS NOT NULL THEN
-        RAISE EXCEPTION 'compute project % has un-adopted active_deployment_id (ambiguous owner_user_id or missing package); assign owner_user_id or revoke before upgrading', bad_project;
-    END IF;
-END $$;
--- +goose StatementEnd
-
 ALTER TABLE of_compute_projects
     DROP COLUMN pending_deployment_id,
     DROP COLUMN active_deployment_id,

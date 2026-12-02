@@ -42884,6 +42884,10 @@ const docTemplate = `{
                 "name": {
                     "type": "string"
                 },
+                "owner_user_id": {
+                    "type": "string",
+                    "example": ""
+                },
                 "targets": {
                     "type": "array",
                     "items": {
