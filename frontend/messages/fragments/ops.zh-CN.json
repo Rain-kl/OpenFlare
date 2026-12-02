@@ -89,7 +89,8 @@
     },
     "latency": {
       "title": "全球延迟视图",
-      "description": "按来源国家统计最近 24 小时客户端 TCP RTT 网络延迟分布（已过滤无延迟记录的历史数据）。",
+      "switchToLatencyView": "切换为全球延迟视图",
+      "switchToOverview": "切换为总览视图",
       "legendFast": "0–100 ms",
       "legendGood": "100–170 ms",
       "legendModerate": "170–300 ms",

@@ -7,7 +7,6 @@ import {
   Activity,
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
-  Gauge,
   Globe2,
   Timer,
   Zap,
@@ -15,7 +14,6 @@ import {
 
 import { EmptyState } from '@/components/common';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import { getFormattingLocale } from '@/i18n/format';
 import type { DashboardCountryLatency } from '@/lib/services/openflare';
@@ -28,14 +26,14 @@ import {
   getLatencyTier,
   type LatencyTier,
 } from './latency-stage-map';
-import { StageMetricTile, useViewportVisible } from './stage-shared';
+import { StageMetricTile } from './stage-shared';
 
 const LatencyStageMap = dynamic(
   () => import('./latency-stage-map').then((module) => module.LatencyStageMap),
   { ssr: false },
 );
 
-const LATENCY_LEGEND = [
+export const LATENCY_LEGEND = [
   { dot: 'bg-emerald-700 dark:bg-emerald-500', key: 'legendFast' },
   { dot: 'bg-green-400 dark:bg-green-300', key: 'legendGood' },
   { dot: 'bg-yellow-500 dark:bg-yellow-400', key: 'legendModerate' },
@@ -49,15 +47,15 @@ const TIER_DOT_CLASS: Record<LatencyTier, string> = {
   red: 'bg-red-500 dark:bg-red-400',
 };
 
-export function LatencyStage({
+export function LatencyStageContent({
   countryLatencies,
+  shouldRenderMap,
 }: {
   countryLatencies: DashboardCountryLatency[];
+  shouldRenderMap: boolean;
 }) {
   const t = useTranslations('dashboard.latency');
   const tw = useTranslations('dashboard.world');
-  const { ref: mapViewportRef, visible: shouldRenderMap } =
-    useViewportVisible();
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
 
   const countryMap = useMemo(
@@ -161,49 +159,23 @@ export function LatencyStage({
   ] as const;
 
   return (
-    <Card className='gap-3 overflow-hidden border-dashed shadow-none'>
-      <CardHeader className='gap-0'>
-        <div className='flex flex-wrap items-start justify-between gap-x-4 gap-y-2'>
-          <div className='min-w-0 space-y-1'>
-            <CardTitle className='flex items-center gap-2 text-base font-semibold tracking-tight'>
-              <Gauge className='size-4 shrink-0 text-primary' />
-              <span>{t('title')}</span>
-            </CardTitle>
-            <p className='text-xs text-muted-foreground'>{t('description')}</p>
-          </div>
-          <div className='flex flex-wrap items-center gap-x-3 gap-y-1 rounded-full border border-dashed bg-muted/15 px-3 py-1.5'>
-            {LATENCY_LEGEND.map((item) => (
-              <span
-                key={item.key}
-                className='inline-flex items-center gap-1 text-[10px] text-muted-foreground'
-              >
-                <span className={cn('size-1.5 rounded-full', item.dot)} />
-                {t(item.key)}
-              </span>
-            ))}
-          </div>
-        </div>
-      </CardHeader>
+    <>
+      <div className='grid grid-cols-2 gap-3 xl:grid-cols-4'>
+        {headlineMetrics.map((item) => (
+          <StageMetricTile key={item.label} {...item} />
+        ))}
+      </div>
 
-      <CardContent className='flex flex-col gap-4 pt-0'>
-        <div className='grid grid-cols-2 gap-3 xl:grid-cols-4'>
-          {headlineMetrics.map((item) => (
-            <StageMetricTile key={item.label} {...item} />
-          ))}
-        </div>
-
-        <div className='grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-stretch'>
-          <div className='flex min-w-0 flex-col gap-3 rounded-lg border border-dashed bg-muted/10 p-3'>
-            <div className='flex flex-wrap items-center justify-between gap-2'>
+      <div className='grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-stretch'>
+        <div className='min-w-0 rounded-lg border border-dashed bg-muted/10 p-3'>
+          <div className='relative flex h-[360px] w-full flex-col gap-3 overflow-hidden sm:h-[440px] lg:h-[480px]'>
+            <div className='flex min-h-7 flex-wrap items-center justify-between gap-2'>
               <span className='text-sm font-medium'>{t('mapTitle')}</span>
               <span className='text-xs text-muted-foreground'>
                 {t('mapHint')}
               </span>
             </div>
-            <div
-              ref={mapViewportRef}
-              className='relative h-[340px] w-full overflow-hidden sm:h-[400px] lg:h-[440px]'
-            >
+            <div className='relative min-h-0 flex-1'>
               {shouldRenderMap ? (
                 <LatencyStageMap countryLatency={countryMap} />
               ) : (
@@ -225,93 +197,86 @@ export function LatencyStage({
               ) : null}
             </div>
           </div>
-
-          <aside
-            className='flex min-w-0 flex-col rounded-lg border border-dashed bg-muted/10 p-4'
-            aria-label={t('countryRanking')}
-          >
-            <div className='mb-3 flex items-center justify-between gap-2'>
-              <h3 className='text-sm font-medium'>{t('countryRanking')}</h3>
-              <Button
-                type='button'
-                variant='ghost'
-                size='icon-sm'
-                className='size-7 shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground'
-                onClick={() =>
-                  setSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))
-                }
-                aria-label={t(
-                  sortOrder === 'desc'
-                    ? 'sortMostRequests'
-                    : 'sortLeastRequests',
-                )}
-                title={t(
-                  sortOrder === 'desc'
-                    ? 'sortMostRequests'
-                    : 'sortLeastRequests',
-                )}
-              >
-                {sortOrder === 'desc' ? (
-                  <ArrowDownWideNarrow className='size-4' />
-                ) : (
-                  <ArrowUpNarrowWide className='size-4' />
-                )}
-              </Button>
-            </div>
-
-            {sortedEntries.length > 0 ? (
-              <ol className='hide-scrollbar flex max-h-[410px] flex-1 flex-col gap-3.5 overflow-y-auto py-1'>
-                {sortedEntries.map((item) => {
-                  const tier = getLatencyTier(item.avgTcpRttMs);
-                  return (
-                    <li
-                      key={item.name}
-                      className='flex min-w-0 flex-col gap-1.5'
-                    >
-                      <div className='flex items-center justify-between gap-2 text-sm'>
-                        <span
-                          className='inline-flex min-w-0 items-center gap-1.5 truncate'
-                          title={item.name}
-                        >
-                          <span
-                            className={cn(
-                              'size-1.5 shrink-0 rounded-full',
-                              TIER_DOT_CLASS[tier],
-                            )}
-                          />
-                          <span className='truncate'>{item.name}</span>
-                        </span>
-                        <span className='shrink-0 font-mono text-xs font-semibold tabular-nums'>
-                          {formatLatencyMs(item.avgTcpRttMs)}
-                        </span>
-                      </div>
-                      <div className='flex items-center justify-between gap-2 text-[11px] text-muted-foreground'>
-                        <span className='truncate'>
-                          {t('requestsCount', {
-                            count: formatCompactNumber(item.requestCount),
-                          })}
-                        </span>
-                      </div>
-                      <Progress
-                        value={(item.requestCount / maxRequests) * 100}
-                        aria-label={item.name}
-                        className='h-1'
-                      />
-                    </li>
-                  );
-                })}
-              </ol>
-            ) : (
-              <EmptyState
-                title={t('noData')}
-                icon={Globe2}
-                iconSize='sm'
-                className='min-h-48 flex-1 px-2'
-              />
-            )}
-          </aside>
         </div>
-      </CardContent>
-    </Card>
+
+        <aside
+          className='flex min-w-0 flex-col rounded-lg border border-dashed bg-muted/10 p-4'
+          aria-label={t('countryRanking')}
+        >
+          <div className='mb-3 flex items-center justify-between gap-2'>
+            <h3 className='text-sm font-medium'>{t('countryRanking')}</h3>
+            <Button
+              type='button'
+              variant='ghost'
+              size='icon-sm'
+              className='size-7 shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground'
+              onClick={() =>
+                setSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))
+              }
+              aria-label={t(
+                sortOrder === 'desc' ? 'sortMostRequests' : 'sortLeastRequests',
+              )}
+              title={t(
+                sortOrder === 'desc' ? 'sortMostRequests' : 'sortLeastRequests',
+              )}
+            >
+              {sortOrder === 'desc' ? (
+                <ArrowDownWideNarrow className='size-4' />
+              ) : (
+                <ArrowUpNarrowWide className='size-4' />
+              )}
+            </Button>
+          </div>
+
+          {sortedEntries.length > 0 ? (
+            <ol className='hide-scrollbar flex max-h-[420px] flex-1 flex-col gap-3.5 overflow-y-auto py-1'>
+              {sortedEntries.map((item) => {
+                const tier = getLatencyTier(item.avgTcpRttMs);
+                return (
+                  <li key={item.name} className='flex min-w-0 flex-col gap-1.5'>
+                    <div className='flex items-center justify-between gap-2 text-sm'>
+                      <span
+                        className='inline-flex min-w-0 items-center gap-1.5 truncate'
+                        title={item.name}
+                      >
+                        <span
+                          className={cn(
+                            'size-1.5 shrink-0 rounded-full',
+                            TIER_DOT_CLASS[tier],
+                          )}
+                        />
+                        <span className='truncate'>{item.name}</span>
+                      </span>
+                      <span className='shrink-0 font-mono text-xs font-semibold tabular-nums'>
+                        {formatLatencyMs(item.avgTcpRttMs)}
+                      </span>
+                    </div>
+                    <div className='flex items-center justify-between gap-2 text-[11px] text-muted-foreground'>
+                      <span className='truncate'>
+                        {t('requestsCount', {
+                          count: formatCompactNumber(item.requestCount),
+                        })}
+                      </span>
+                    </div>
+                    <Progress
+                      value={(item.requestCount / maxRequests) * 100}
+                      aria-label={item.name}
+                      className='h-1'
+                    />
+                  </li>
+                );
+              })}
+            </ol>
+          ) : (
+            <EmptyState
+              title={t('noData')}
+              icon={Globe2}
+              iconSize='sm'
+              className='min-h-48 flex-1 px-2'
+            />
+          )}
+        </aside>
+      </div>
+    </>
   );
 }
