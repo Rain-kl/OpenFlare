@@ -76,7 +76,7 @@ impl std::fmt::Display for Hop {
     }
 }
 
-pub(crate) fn paths(mesh: &Mesh, targets: &[String]) -> Vec<Hop> {
+pub(crate) fn paths(mesh: &Mesh, target: &RemotePath) -> Vec<Hop> {
     let mut hops = mesh
         .topology(|state| {
             if !state.graph.two_hop {
@@ -89,12 +89,23 @@ pub(crate) fn paths(mesh: &Mesh, targets: &[String]) -> Vec<Hop> {
                         mesh.node_id(),
                         first,
                         &peer.connection_id,
-                        targets,
+                        &target.mesh_peers,
                         peer.connection.rtt(),
                         |edge| edge.compute,
                     )
                 })
-                .map(|(cost, path)| Hop { cost, path })
+                .map(|(cost, path)| {
+                    let attachment_rtt = path
+                        .nodes
+                        .last()
+                        .and_then(|peer| target.mesh_peer_rtt_ms.get(peer))
+                        .copied()
+                        .unwrap_or_default();
+                    Hop {
+                        cost: cost.saturating_add(Duration::from_millis(attachment_rtt)),
+                        path,
+                    }
+                })
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();

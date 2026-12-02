@@ -260,7 +260,7 @@ func PersistEdgeComputeObservations(
 		}
 		kind := strings.TrimSpace(rep.PathKind)
 		switch kind {
-		case model.ComputePathKindLocalUnix, model.ComputePathKindDirect, model.ComputePathKindRelay:
+		case model.ComputePathKindLocalUnix, model.ComputePathKindRelay:
 		default:
 			continue
 		}

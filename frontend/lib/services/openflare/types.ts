@@ -4,7 +4,7 @@ import type { ComputeCapacity } from './compute/types';
 export type ReleaseChannel = 'stable' | 'preview';
 
 export type NodeType = 'edge_node' | 'compute_node';
-export type ComputeConnectionMode = 'local_unix' | 'direct' | 'relay';
+export type ComputeConnectionMode = 'local_unix' | 'relay';
 
 export type NodeStatus = 'online' | 'offline' | 'pending' | 'quarantined';
 
@@ -63,8 +63,6 @@ export interface NodeItem {
   monitoring?: NodeMonitoring;
   compute_connection_mode?: ComputeConnectionMode;
   compute_relay_pool_id?: number;
-  compute_direct_url?: string;
-  compute_advertised_direct_url?: string;
   compute_invoke_socket?: string;
   host_fingerprint?: string;
   compute_capacity?: ComputeCapacity;
@@ -2147,7 +2145,7 @@ export interface NetworkTopologySnapshot {
 }
 
 export interface ComputeConnectivitySample {
-  path_kind?: 'local_unix' | 'direct' | 'relay' | string;
+  path_kind?: 'local_unix' | 'relay' | string;
   relay_id?: number;
   outcome: string;
   diagnostic_code?: string;

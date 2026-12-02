@@ -236,7 +236,6 @@ func ListComputeRouting(ctx context.Context, ownerID uint64, now time.Time, roll
 		Select(`d.project_id, d.id AS deployment_id, r.region_id, r.serving, r.ready_until,
 			n.id AS node_id, n.owner_user_id, n.node_type, `+computeNodeRegion+` AS node_region,
 			n.compute_connection_mode AS connection_mode, n.host_fingerprint, n.compute_invoke_socket AS invoke_socket,
-			n.compute_direct_url AS direct_url, n.compute_advertised_direct_url AS advertised_direct_url,
 			n.capabilities_json AS capabilities, n.access_token AS node_token,
 			n.compute_capacity_at AS load_sample_at, n.compute_capacity_json AS capacity`).
 		Joins("JOIN of_compute_deployments AS d ON d.id = r.deployment_id AND d.upload_id > 0").
@@ -246,7 +245,7 @@ func ListComputeRouting(ctx context.Context, ownerID uint64, now time.Time, roll
 	query := conn.Table("of_compute_targets AS target").
 		Select(`target.project_id, target.region_id, target.deployment_id AS target_deployment_id, target.revision AS release_sequence,
 			s.deployment_id, s.ready_until, s.node_id, s.node_type, s.connection_mode, s.host_fingerprint, s.invoke_socket,
-			s.direct_url, s.advertised_direct_url, s.capabilities, s.node_token, s.load_sample_at, s.capacity`).
+			s.capabilities, s.node_token, s.load_sample_at, s.capacity`).
 		Joins("JOIN of_compute_projects AS p ON p.id = target.project_id AND p.owner_user_id = ?", ownerID)
 	if rolling {
 		query = query.Joins(`LEFT JOIN (?) AS s ON s.project_id = p.id AND s.node_region = target.region_id

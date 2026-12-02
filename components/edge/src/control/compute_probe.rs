@@ -649,6 +649,7 @@ mod tests {
         let client = probe_client(Duration::from_secs(2)).unwrap();
         let path = RemotePath {
             mesh_peers: Vec::new(),
+            mesh_peer_rtt_ms: Default::default(),
             mesh_key: String::new(),
             mesh_ready_until: 0,
             node_id: 9,

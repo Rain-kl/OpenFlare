@@ -75,7 +75,7 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 		QueueComputeMetricSnapshot: func(row analytics.ComputeMetricSnapshot) { recorded = append(recorded, row) },
 	})
 	t.Cleanup(func() { logstore.SetObservabilityHooks(logstore.ObservabilityHooks{}) })
-	metricsBody := computeHeartbeatInput{Version: "test", ConfigSyncVersion: 1, ComputeCapacity: &capacity, DirectIngress: true,
+	metricsBody := computeHeartbeatInput{Version: "test", ConfigSyncVersion: 1, ComputeCapacity: &capacity,
 		ComputeMetrics: []analytics.ComputeExecutionSample{
 			{DeploymentID: executor.ID, Executions: 3, Failures: 1, CPUMicros: 500, ElapsedMicros: 2500},
 			{DeploymentID: edge.ID, Executions: 100, ElapsedMicros: 100_000},
@@ -100,7 +100,7 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 	require.EqualValues(t, 3, buckets[0].Executions)
 	require.EqualValues(t, 500, buckets[0].CPUMicros)
 	withCapacity := func(sample model.ComputeCapacity) string {
-		body, err := json.Marshal(computeHeartbeatInput{Version: "test", ConfigSyncVersion: 1, ComputeCapacity: &sample, DirectIngress: true})
+		body, err := json.Marshal(computeHeartbeatInput{Version: "test", ConfigSyncVersion: 1, ComputeCapacity: &sample})
 		require.NoError(t, err)
 		return string(body)
 	}
@@ -122,7 +122,6 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, request(http.MethodPost, "/compute/heartbeat", edge.AccessToken, `{"version":"test","config_sync_version":1}`).Code)
 	stored, err := repository.GetOpenFlareNodeByID(ctx, executor.ID)
 	require.NoError(t, err)
-	require.True(t, stored.HasCapability(protocol.ComputeDirectCapability))
 	require.Equal(t, &capacity, stored.CurrentComputeCapacity(time.Now()))
 	require.Nil(t, stored.CurrentComputeCapacity(stored.ComputeCapacityAt.Add(model.ComputeCapacityMaxAge)))
 	stale := capacity
@@ -146,7 +145,6 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 	}
 	stored, err = repository.GetOpenFlareNodeByID(ctx, executor.ID)
 	require.NoError(t, err)
-	require.False(t, stored.HasCapability(protocol.ComputeDirectCapability))
 
 	readyFalse := false
 	readyTrue := true

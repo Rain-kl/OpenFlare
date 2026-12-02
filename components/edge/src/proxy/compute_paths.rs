@@ -136,7 +136,7 @@ impl PathQuality {
             let mut mesh_cost = None;
             if path.path_kind() == PATH_KIND_EDGE_MESH {
                 let Some(mesh) = mesh else { continue };
-                let hops = crate::compute::paths(mesh, &path.mesh_peers);
+                let hops = crate::compute::paths(mesh, path);
                 let Some(shortest) = hops.first() else {
                     continue;
                 };

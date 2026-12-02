@@ -315,8 +315,6 @@ func collectHeartbeatChanges(previous *model.OpenFlareNode, current *model.OpenF
 	appendIfChanged("capabilities_json", previous.CapabilitiesJSON, current.CapabilitiesJSON)
 	appendIfChanged("host_fingerprint", previous.HostFingerprint, current.HostFingerprint)
 	appendIfChanged("compute_invoke_socket", previous.ComputeInvokeSocket, current.ComputeInvokeSocket)
-	appendIfChanged("compute_direct_listen", previous.ComputeDirectListen, current.ComputeDirectListen)
-	appendIfChanged("compute_advertised_direct_url", previous.ComputeAdvertisedDirectURL, current.ComputeAdvertisedDirectURL)
 	appendIfChanged("ofc_peer_port", previous.OFCPeerPort, current.OFCPeerPort)
 	appendIfChanged("tunnel_ingress_live_port", previous.TunnelIngressLivePort, current.TunnelIngressLivePort)
 	appendIfChanged("ofc_peer_certificate", previous.OFCPeerCertificate, current.OFCPeerCertificate)

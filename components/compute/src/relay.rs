@@ -6,8 +6,8 @@ use http::{header, Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
 use openflare_compute_call::{has_call_headers, Verifier};
 use openflare_rathole_client::{
-    format_host_port, probe_noise, PrimarySelection, RatholeClientPool, RatholeClientServiceSpec,
-    RatholeRelaySpec,
+    format_host_port, probe_noise, AttachmentChallenger, RatholeClientPool,
+    RatholeClientServiceSpec, RatholeRelaySpec,
 };
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
@@ -152,7 +152,7 @@ struct RelayRuntimeState {
     last_negotiate_at: Option<Instant>,
     last_reason: String,
     active: bool,
-    primary: PrimarySelection,
+    challenger: AttachmentChallenger,
     probe_cursor: usize,
 }
 
@@ -180,7 +180,7 @@ impl RelayAgent {
                 last_negotiate_at: None,
                 last_reason: String::new(),
                 active: false,
-                primary: PrimarySelection::default(),
+                challenger: AttachmentChallenger::default(),
                 probe_cursor: 0,
             }),
         }
@@ -224,7 +224,7 @@ impl RelayAgent {
                 );
             }
             state.active = false;
-            state.primary = PrimarySelection::default();
+            state.challenger = AttachmentChallenger::default();
             state.grants.clear();
             state.last_negotiate_at = None;
             state.last_reason = directive.relay_reason;
@@ -246,10 +246,18 @@ impl RelayAgent {
                 });
             if !pending.is_empty() {
                 let mut state = self.state.lock().await;
-                let start = state.probe_cursor % pending.len();
                 let count = (max_relays.saturating_sub(attached.len()) + 1).min(pending.len());
-                attached.extend(pending.iter().cycle().skip(start).take(count).cloned());
-                state.probe_cursor = (start + count) % pending.len();
+                let challenger = state.challenger.pending();
+                if let Some(next) = pending
+                    .iter()
+                    .find(|candidate| count == 1 && Some(candidate.id) == challenger)
+                {
+                    attached.push(next.clone());
+                } else {
+                    let start = state.probe_cursor % pending.len();
+                    attached.extend(pending.iter().cycle().skip(start).take(count).cloned());
+                    state.probe_cursor = (start + count) % pending.len();
+                }
             }
             attached
         } else {
@@ -288,16 +296,17 @@ impl RelayAgent {
             };
             ranked.sort_by_key(|&(id, rtt)| (!verified(id), rtt, id));
             let mut state = self.state.lock().await;
-            if let Some((id, _)) = state.primary.select(
-                ranked
-                    .iter()
-                    .take(max_relays)
-                    .map(|&(id, rtt)| (id, rtt, verified(id))),
-                Instant::now(),
-            ) {
-                if let Some(index) = ranked.iter().position(|&(candidate, _)| candidate == id) {
-                    ranked.swap(0, index);
+            if let (Some(&worst), Some(&candidate)) =
+                (ranked.get(max_relays - 1), ranked.get(max_relays))
+            {
+                if verified(worst.0)
+                    && !verified(candidate.0)
+                    && state.challenger.observe(candidate, worst)
+                {
+                    ranked.swap(max_relays - 1, max_relays);
                 }
+            } else {
+                state.challenger = AttachmentChallenger::default();
             }
         }
         let desired_relays: Vec<DesiredRelay> = ranked
@@ -362,8 +371,10 @@ impl RelayAgent {
             } else {
                 &from_directive
             };
-            let current_ids: Vec<u64> = existing.iter().map(|g| g.relay_id).collect();
-            let desired_ids: Vec<u64> = desired.iter().map(|d| d.relay_id).collect();
+            let mut current_ids: Vec<u64> = existing.iter().map(|g| g.relay_id).collect();
+            let mut desired_ids: Vec<u64> = desired.iter().map(|d| d.relay_id).collect();
+            current_ids.sort_unstable();
+            desired_ids.sort_unstable();
             let set_changed = current_ids != desired_ids;
             let due = state.last_negotiate_at.is_none_or(|at| {
                 at.elapsed().as_secs() >= (state.lease_ttl_secs.max(20) as u64 / 2)

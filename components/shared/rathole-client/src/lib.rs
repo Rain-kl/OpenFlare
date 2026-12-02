@@ -65,6 +65,31 @@ pub fn materially_faster(candidate_ms: i64, current_ms: i64) -> bool {
         && candidate_ms.saturating_mul(4) <= current_ms.saturating_mul(3)
 }
 
+/// Requires two consecutive results against the same incumbent before replacing a session.
+#[derive(Debug, Default)]
+pub struct AttachmentChallenger(Option<(u64, u64)>);
+
+impl AttachmentChallenger {
+    pub fn pending(&self) -> Option<u64> {
+        self.0.map(|(candidate, _)| candidate)
+    }
+
+    pub fn observe(&mut self, candidate: (u64, i64), incumbent: (u64, i64)) -> bool {
+        if !materially_faster(candidate.1, incumbent.1) {
+            self.0 = None;
+            return false;
+        }
+        let pair = (candidate.0, incumbent.0);
+        if self.0 == Some(pair) {
+            self.0 = None;
+            true
+        } else {
+            self.0 = Some(pair);
+            false
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct RatholeClientServiceSpec {
     pub service_name: String,
