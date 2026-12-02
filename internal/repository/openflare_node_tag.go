@@ -190,13 +190,17 @@ func replaceOpenFlareNodeTagBindings(tx *gorm.DB, node *model.OpenFlareNode, spe
 
 // ListNodeTagSummariesByNodeIDs returns resolved tag summaries grouped by node ID.
 func ListNodeTagSummariesByNodeIDs(ctx context.Context, nodeIDs []string) (map[string][]model.NodeTagSummary, error) {
+	return listNodeTagSummariesByNodeIDs(db.DB(ctx), nodeIDs)
+}
+
+func listNodeTagSummariesByNodeIDs(conn *gorm.DB, nodeIDs []string) (map[string][]model.NodeTagSummary, error) {
 	result := make(map[string][]model.NodeTagSummary, len(nodeIDs))
 	if len(nodeIDs) == 0 {
 		return result, nil
 	}
 
 	var rows []nodeTagBindingSummaryRow
-	err := db.DB(ctx).
+	err := conn.
 		Table("of_node_tag_bindings AS b").
 		Select("b.node_id, b.tag_id, t.owner_user_id, t.kind, t.slug, t.name, t.color, t.default_weight, b.weight_override").
 		Joins("JOIN of_node_tags AS t ON t.id = b.tag_id").

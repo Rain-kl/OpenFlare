@@ -226,8 +226,10 @@ func TestDiscoveryRetriesKeepOneIdentityAndPreserveChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	require.Equal(t, model.DefaultTunnelIngressPort, record.TunnelIngressPort)
 	record.Name = "administrator name"
 	record.UpdateRequested = true
+	record.TunnelIngressPort = 0
 	if err = repository.SaveOpenFlareNode(ctx, record); err != nil {
 		t.Fatal(err)
 	}
@@ -245,6 +247,7 @@ func TestDiscoveryRetriesKeepOneIdentityAndPreserveChanges(t *testing.T) {
 	if record.Name != "administrator name" || !record.UpdateRequested {
 		t.Errorf("RegisterWithDiscovery(retry) overwrote administrator metadata: %+v", record)
 	}
+	require.Zero(t, record.TunnelIngressPort)
 	other, err := RegisterWithDiscovery(ctx, payload, strings.Repeat("b2", 32))
 	if err != nil {
 		t.Fatal(err)

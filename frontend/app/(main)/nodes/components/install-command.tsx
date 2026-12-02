@@ -81,12 +81,14 @@ export function InstallCommand({ node }: { node: NodeItem }) {
       node.access_token,
       deploymentVersion,
       node.ofc_peer_listen_port,
+      node.tunnel_ingress_port,
     );
   }, [
     isCompute,
     normalizedServerUrl,
     node.access_token,
     node.ofc_peer_listen_port,
+    node.tunnel_ingress_port,
     deploymentVersion,
   ]);
 

@@ -29,14 +29,21 @@ func (s OFCScope) Key() string {
 	return ""
 }
 
-// OpenFlareComputeNodeType identifies a standalone application executor.
-const OpenFlareComputeNodeType = "compute_node"
+const (
+	// OpenFlareEdgeNodeType identifies an Edge.
+	OpenFlareEdgeNodeType = "edge_node"
+	// OpenFlareComputeNodeType identifies a standalone application executor.
+	OpenFlareComputeNodeType = "compute_node"
+)
 
 // EdgeUpdateCapability identifies nodes that support managed binary updates.
 const EdgeUpdateCapability = "edge_self_update_v1"
 
 // DefaultOFCPeerPort is the UDP listening port assigned to new Edge nodes.
 const DefaultOFCPeerPort = 19943
+
+// DefaultTunnelIngressPort is the TCP listener for inbound OpenFlare Tunnel connections.
+const DefaultTunnelIngressPort uint16 = 19944
 
 // OpenFlareNode stores an edge, relay, or tunnel client node.
 type OpenFlareNode struct {

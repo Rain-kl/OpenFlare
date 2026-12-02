@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
@@ -13,14 +14,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EdgeNodeDetail } from '@/app/(main)/nodes/components/edge-node-detail';
 import {
   NodeService,
+  TunnelService,
   type NodeItem,
   type NodeObservability as NodeObservabilityData,
+  type TunnelAttachmentView,
+  type TunnelConnectorView,
+  type TunnelView,
 } from '@/lib/services/openflare';
 import en from '@/messages/en.json';
 
 let mockSearchParams = new URLSearchParams();
 const mockReplace = vi.fn();
 const mockPush = vi.fn();
+const mockChart = vi.fn();
 
 vi.mock('next/navigation', () => ({
   useSearchParams: () => mockSearchParams,
@@ -40,6 +46,15 @@ vi.mock('@/lib/services/openflare', async (importOriginal) => ({
     unquarantine: vi.fn(),
     deleteNode: vi.fn(),
     cleanupHealthEvents: vi.fn(),
+    setTunnelIngressPort: vi.fn(),
+  },
+  TunnelService: { getTopology: vi.fn() },
+}));
+
+vi.mock('echarts-for-react', () => ({
+  default: ({ option }: { option: unknown }) => {
+    mockChart(option);
+    return null;
   },
 }));
 
@@ -142,7 +157,7 @@ function makeObservability(): NodeObservabilityData {
 }
 
 function renderDetail(
-  tab: 'overview' | 'manage' | 'settings' | 'logs' = 'overview',
+  tab: 'overview' | 'manage' | 'settings' | 'logs' | 'tunnel' = 'overview',
   overrides: Partial<NodeItem> = {},
 ) {
   mockSearchParams = new URLSearchParams(
@@ -172,6 +187,69 @@ afterEach(() => {
 });
 
 describe('Edge node detail tabs', () => {
+  it('shows verified links and RTT for this Edge and saves a deliberate opt-out', async () => {
+    const validLink: TunnelAttachmentView = {
+      id: 1,
+      tunnel_id: 3,
+      connector_id: 'dmit-connector',
+      edge_node_id: 1,
+      edge_name: 'US-DMIT',
+      edge_public_id: 'dmit-edge',
+      primary_link: true,
+      service_name: 'ingress',
+      transport: 'noise',
+      state: 'active',
+      rtt_ms: 32,
+      active_streams: 0,
+      relay_verified_at: new Date().toISOString(),
+      lease_expires_at: new Date(Date.now() + 30_000).toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    vi.mocked(TunnelService.getTopology).mockResolvedValue({
+      tunnels: [{ id: 3, name: 'DmitPro' }] as TunnelView[],
+      connectors: [
+        { connector_id: 'dmit-connector', hostname: 'DMIT' },
+      ] as TunnelConnectorView[],
+      attachments: [
+        validLink,
+        { ...validLink, id: 2, edge_node_id: 2, rtt_ms: 128 },
+        {
+          ...validLink,
+          id: 3,
+          lease_expires_at: '2000-01-01T00:00:00Z',
+          rtt_ms: 74,
+        },
+        { ...validLink, id: 4, relay_verified_at: null, rtt_ms: 19 },
+      ],
+    });
+    vi.mocked(NodeService.setTunnelIngressPort).mockResolvedValue(undefined);
+    renderDetail('tunnel', {
+      tunnel_ingress_port: 19944,
+      tunnel_ingress_live_port: 19944,
+    });
+
+    const t = en.nodes.edge.tunnel;
+    expect(screen.getByText(t.listening)).toBeInTheDocument();
+    expect(
+      await screen.findByRole('link', { name: 'DmitPro' }),
+    ).toHaveAttribute('href', '/tunnels/detail?id=3');
+    expect(screen.getByText('32 ms')).toBeInTheDocument();
+    expect(mockChart).toHaveBeenCalledWith(
+      expect.objectContaining({
+        series: [expect.objectContaining({ data: [0, 1, 0, 0] })],
+      }),
+    );
+
+    const checkbox = screen.getByRole('checkbox', { name: t.enableIngress });
+    expect(checkbox).toBeChecked();
+    fireEvent.click(checkbox);
+    expect(NodeService.setTunnelIngressPort).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: en.common.save }));
+    await waitFor(() =>
+      expect(NodeService.setTunnelIngressPort).toHaveBeenCalledWith(1, 0),
+    );
+  });
+
   it('shows host resources and ping in the overview', async () => {
     renderDetail();
 

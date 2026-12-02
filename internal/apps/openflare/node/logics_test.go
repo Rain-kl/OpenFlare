@@ -41,6 +41,8 @@ func setupNodeTestDB(t *testing.T) func() {
 		&model.OpenFlareNodeTagBinding{},
 		&model.SystemConfig{},
 		&model.OpenFlareApplyLog{},
+		&model.Tunnel{},
+		&model.TunnelService{},
 	))
 
 	db.SetDB(sqliteDB)
@@ -68,6 +70,7 @@ func TestCreateEdgeNode(t *testing.T) {
 	assert.Equal(t, "edge_node", view.NodeType)
 	assert.Equal(t, nodeStatusPending, view.Status)
 	assert.True(t, view.AutoUpdateEnabled)
+	assert.Equal(t, model.DefaultTunnelIngressPort, view.TunnelIngressPort)
 }
 
 func TestCreateNodeDefaultsToEdgeNode(t *testing.T) {
@@ -440,8 +443,6 @@ func TestSetTunnelIngressPortRejectsL4Conflict(t *testing.T) {
 	ctx := context.Background()
 	conn := db.DB(ctx)
 	require.NotNil(t, conn)
-	require.NoError(t, conn.AutoMigrate(&model.Tunnel{}, &model.TunnelService{}))
-
 	node := model.OpenFlareNode{
 		NodeID: "edge-l4-port", Name: "edge-l4-port", OwnerUserID: 7,
 		NodeType: "edge_node", Engine: "pingora", TunnelIngressPort: 7443,
@@ -459,4 +460,14 @@ func TestSetTunnelIngressPortRejectsL4Conflict(t *testing.T) {
 	require.ErrorContains(t, err, errTunnelIngressPortConflict)
 
 	require.NoError(t, SetTunnelIngressPort(ctx, 7, node.ID, 17443))
+
+	main := uint(0)
+	require.NoError(t, conn.Model(&tun).Update("region_id", main).Error)
+	require.NoError(t, conn.Model(&svc).Updates(map[string]any{
+		"edge_node_id": 0,
+		"listen_port":  model.DefaultTunnelIngressPort,
+	}).Error)
+	created, err := CreateNode(ctx, Input{Name: "new-edge", OwnerUserID: 7})
+	require.NoError(t, err)
+	require.Zero(t, created.TunnelIngressPort)
 }

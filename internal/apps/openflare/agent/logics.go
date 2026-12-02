@@ -131,7 +131,7 @@ func RegisterWithDiscovery(ctx context.Context, payload protocol.NodePayload, re
 			return nil, newAgentConflictError(errRegistrationCredentialChanged)
 		}
 	} else {
-		err = repository.CreateOpenFlareNode(ctx, record)
+		err = repository.CreateOpenFlareNodeWithTags(ctx, record, nil)
 	}
 	if err != nil {
 		if isUniqueConstraintError(err) {

@@ -33,6 +33,19 @@ it('uses the Edge image channel and includes the ports, volume and node credenti
   expect(command).toContain('--cap-add=NET_RAW');
   expect(command).toContain('-p 80:8080 -p 443:8443');
   expect(command).toContain('-p 19943:19943/udp');
+  expect(command).toContain('-p 19944:19944/tcp');
+  expect(
+    buildEdgeDockerInstallCommand(
+      server,
+      'fixture-token',
+      'canary',
+      19943,
+      17443,
+    ),
+  ).toContain('-p 17443:17443/tcp');
+  expect(
+    buildEdgeDockerInstallCommand(server, 'fixture-token', 'canary', 19943, 0),
+  ).not.toContain('/tcp');
   expect(
     buildEdgeDockerInstallCommand(server, 'fixture-token', undefined, 20000),
   ).toContain('-p 20000:20000/udp');
