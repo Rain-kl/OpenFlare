@@ -51,11 +51,7 @@ import type {
   TunnelServiceView,
   TunnelView,
 } from '@/lib/services/openflare';
-import {
-  NodeService,
-  TunnelService,
-  tunnelQueryKey,
-} from '@/lib/services/openflare';
+import { TunnelService, tunnelQueryKey } from '@/lib/services/openflare';
 import { formatDateTime } from '@/lib/utils';
 
 import { DeployCommandDialog } from '../components/deploy-command-dialog';
@@ -94,18 +90,6 @@ export function TunnelDetailPageClient() {
     enabled: validId,
     refetchInterval: (q) => (q.state.status === 'error' ? false : 15000),
     refetchIntervalInBackground: false,
-  });
-
-  const relaysQuery = useQuery({
-    queryKey: [...tunnelQueryKey, 'relays'],
-    queryFn: () => TunnelService.listRelays(),
-    enabled: svcOpen && detailQuery.data?.tunnel.region_id == null,
-  });
-
-  const edgesQuery = useQuery({
-    queryKey: ['openflare', 'nodes', 'l4-ingress'],
-    queryFn: () => NodeService.listNodes(),
-    enabled: svcOpen,
   });
 
   const invalidate = async () => {
@@ -264,8 +248,14 @@ export function TunnelDetailPageClient() {
     );
   }
 
-  const { tunnel, connectors, attachments, services, bound_routes } =
-    detailQuery.data;
+  const {
+    tunnel,
+    connectors,
+    attachments,
+    services,
+    bound_routes,
+    ingress_edges,
+  } = detailQuery.data;
   const isQuarantined = Boolean(tunnel.quarantined_at);
 
   return (
@@ -411,23 +401,39 @@ export function TunnelDetailPageClient() {
               {t('tunnels.region')}
             </p>
             <p className='font-medium'>
-              {tunnel.region_id == null
-                ? t('tunnels.legacyPool', {
-                    pool: tunnel.pool_key || t('pools.defaultPool'),
-                  })
-                : tunnel.region_id === 0
-                  ? t('tunnels.primaryRegion')
-                  : t('tunnels.regionById', { id: tunnel.region_id })}
+              {tunnel.region_id
+                ? t('tunnels.regionById', { id: tunnel.region_id })
+                : t('tunnels.primaryRegion')}
             </p>
           </div>
           <div>
             <p className='text-xs text-muted-foreground'>
-              {t('tunnels.preferredTransport')}
+              {t('detail.ingressEdges')}
             </p>
-            <p className='font-medium'>
-              {tunnel.preferred_transport} (
-              {(tunnel.fallback_transports ?? []).join(', ')})
-            </p>
+            {ingress_edges.length ? (
+              <ul className='space-y-0.5'>
+                {ingress_edges.map((edge) => (
+                  <li key={edge.id}>
+                    <Link
+                      className='hover:underline'
+                      href={`/nodes/detail?id=${edge.id}&tab=tunnel`}
+                    >
+                      {edge.name}
+                    </Link>
+                    <span className='ml-2 font-mono text-xs text-muted-foreground'>
+                      {edge.address.includes(':')
+                        ? `[${edge.address}]`
+                        : edge.address}
+                      :{edge.port}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className='text-muted-foreground'>
+                {t('detail.noIngressEdges')}
+              </p>
+            )}
           </div>
           <div>
             <p className='text-xs text-muted-foreground'>
@@ -467,7 +473,7 @@ export function TunnelDetailPageClient() {
                   </TableHead>
                   <TableHead className='h-8 py-2'>IP / OS</TableHead>
                   <TableHead className='h-8 py-2'>
-                    {t('relays.lastSeen')}
+                    {t('detail.lastSeen')}
                   </TableHead>
                   <TableHead className='h-8 py-2 text-center'>
                     {t('common.actions')}
@@ -530,11 +536,7 @@ export function TunnelDetailPageClient() {
               <TableHeader>
                 <TableRow className='border-dashed hover:bg-transparent'>
                   <TableHead className='h-8 py-2'>
-                    {t(
-                      tunnel.region_id == null
-                        ? 'topology.relay'
-                        : 'tunnels.edgeTarget',
-                    )}
+                    {t('tunnels.edgeTarget')}
                   </TableHead>
                   <TableHead className='h-8 py-2'>
                     {t('topology.connector')}
@@ -559,10 +561,10 @@ export function TunnelDetailPageClient() {
                           className='hover:underline'
                           href={`/nodes/detail?id=${att.edge_node_id}&tab=tunnel`}
                         >
-                          {att.relay_name || att.relay_public_id}
+                          {att.edge_name || att.edge_public_id}
                         </Link>
                       ) : (
-                        att.relay_name || att.relay_public_id
+                        att.edge_name || att.edge_public_id
                       )}
                       {att.primary_link && (
                         <span className='ml-2 text-xs text-muted-foreground'>
@@ -737,23 +739,7 @@ export function TunnelDetailPageClient() {
       <ServiceEditorDialog
         open={svcOpen}
         service={editingSvc}
-        relays={relaysQuery.data ?? []}
-        regional={tunnel.region_id != null}
-        edges={
-          edgesQuery.data?.filter(
-            (node) =>
-              node.node_type === 'edge_node' &&
-              Boolean(node.tunnel_ingress_port) &&
-              (tunnel.owner_user_id === '0' ||
-                node.owner_user_id === tunnel.owner_user_id) &&
-              (tunnel.region_id == null ||
-                tunnel.region_id === 0 ||
-                node.tags?.some(
-                  (tag) =>
-                    tag.tag_id === tunnel.region_id && tag.kind === 'region',
-                )),
-          ) ?? []
-        }
+        edges={ingress_edges}
         submitting={saveSvcMutation.isPending}
         onClose={() => {
           setSvcOpen(false);

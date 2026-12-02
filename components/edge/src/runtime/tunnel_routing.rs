@@ -1,5 +1,7 @@
 use crate::config::persist_private_json;
-use crate::protocol::config::{TunnelEdgeRelayEndpoint, TunnelEdgeRoutingEntry, TunnelRoutingSnapshot};
+use crate::protocol::config::{
+    TunnelEdgeRelayEndpoint, TunnelEdgeRoutingEntry, TunnelRoutingSnapshot,
+};
 use anyhow::{Context, Result};
 use std::{
     collections::HashMap,
@@ -69,7 +71,10 @@ impl LiveTunnelRouting {
             .active
             .write()
             .expect("install live tunnel routing table") = table;
-        tracing::info!(tunnels = count, "updated Pingora dynamic tunnel routing table");
+        tracing::info!(
+            tunnels = count,
+            "updated Pingora dynamic tunnel routing table"
+        );
         Ok(true)
     }
 
@@ -111,11 +116,8 @@ mod tests {
                     relays: vec![
                         TunnelEdgeRelayEndpoint {
                             relay_id: 1,
-                            relay_public_id: "relay-1".into(),
-                            gateway_url: "http://10.0.1.1:8443".into(),
-                            gateway_secret: "sec-1".into(),
-                            zone_tag: "hk-a".into(),
-                            colocated_edge_node_id: "edge-1".into(),
+                            relay_public_id: "edge-1".into(),
+                            mesh_target: "edge-1".into(),
                             is_colocated: true,
                             weight: 100,
                             best_rtt_ms: 20,
@@ -125,11 +127,8 @@ mod tests {
                         },
                         TunnelEdgeRelayEndpoint {
                             relay_id: 2,
-                            relay_public_id: "relay-2".into(),
-                            gateway_url: "http://10.0.1.2:8443".into(),
-                            gateway_secret: "sec-2".into(),
-                            zone_tag: "hk-b".into(),
-                            colocated_edge_node_id: String::new(),
+                            relay_public_id: "edge-2".into(),
+                            mesh_target: "edge-2".into(),
                             is_colocated: false,
                             weight: 100,
                             best_rtt_ms: 40,
@@ -147,9 +146,8 @@ mod tests {
                     preferred_transport: "auto".into(),
                     relays: vec![TunnelEdgeRelayEndpoint {
                         relay_id: 1,
-                        relay_public_id: "relay-1".into(),
-                        gateway_url: "http://10.0.1.1:8443".into(),
-                        gateway_secret: "sec-1".into(),
+                        relay_public_id: "edge-1".into(),
+                        mesh_target: "edge-1".into(),
                         ..TunnelEdgeRelayEndpoint::default()
                     }],
                 },
@@ -175,14 +173,16 @@ mod tests {
             .apply(dir.path(), "sha-1", sample_snapshot())
             .unwrap();
         assert!(changed);
-        assert!(!routing
-            .apply(dir.path(), "sha-1", sample_snapshot())
-            .unwrap());
+        assert!(
+            !routing
+                .apply(dir.path(), "sha-1", sample_snapshot())
+                .unwrap()
+        );
 
         let eps = routing.endpoints_for_tunnel(7);
         assert_eq!(eps.len(), 2);
-        assert_eq!(eps[0].relay_public_id, "relay-1");
-        assert_eq!(eps[1].relay_public_id, "relay-2");
+        assert_eq!(eps[0].relay_public_id, "edge-1");
+        assert_eq!(eps[1].relay_public_id, "edge-2");
 
         // Disabled or quarantined tunnels must not yield endpoints.
         assert!(routing.endpoints_for_tunnel(8).is_empty());

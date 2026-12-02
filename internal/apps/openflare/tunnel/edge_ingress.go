@@ -9,9 +9,11 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -107,8 +109,7 @@ func VerifyEdgeTunnelReport(ctx context.Context, node *model.OpenFlareNode, repo
 	if node.TunnelIngressPort == report.Port {
 		proofs, computeProofs = collectVerifiedAttachmentProofs(report.VerifiedAttachments)
 	}
-	ttl := time.Duration(resolveTunnelLeaseTTLSeconds(ctx)) * time.Second
-	changed, err := repository.ReconcileEdgeTunnelAttachments(ctx, node.ID, proofs, now, ttl)
+	changed, err := repository.ReconcileEdgeTunnelAttachments(ctx, node.ID, proofs, now)
 	if err != nil || !node.HasCapability(protocol.ComputeEdgeIngressCapability) {
 		return changed, err
 	}
@@ -159,18 +160,24 @@ func edgeInTunnelRegion(tun *model.Tunnel, node *model.OpenFlareNode, tags []mod
 	})
 }
 
-func connectorEdgeCandidates(ctx context.Context, tun *model.Tunnel, now time.Time) ([]protocol.TunnelRelayCandidate, error) {
+func tunnelRegionEdges(ctx context.Context, tun *model.Tunnel, now time.Time) ([]model.OpenFlareNode, error) {
 	nodes, tags, err := listeningTunnelEdges(ctx, tun.OwnerUserID, now)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(nodes, func(node model.OpenFlareNode) bool {
+		return !edgeInTunnelRegion(tun, &node, tags[node.NodeID])
+	}), nil
+}
+
+func connectorEdgeCandidates(ctx context.Context, tun *model.Tunnel, now time.Time) ([]protocol.TunnelRelayCandidate, error) {
+	nodes, err := tunnelRegionEdges(ctx, tun, now)
 	if err != nil {
 		return nil, err
 	}
 	candidates := make([]protocol.TunnelRelayCandidate, 0, len(nodes))
 	for i := range nodes {
-		node := &nodes[i]
-		if !edgeInTunnelRegion(tun, node, tags[node.NodeID]) {
-			continue
-		}
-		candidate, err := edgeIngressCandidate(node)
+		candidate, err := edgeIngressCandidate(&nodes[i])
 		if err != nil {
 			return nil, err
 		}
@@ -210,15 +217,11 @@ func edgeIngressCandidate(node *model.OpenFlareNode) (protocol.TunnelRelayCandid
 }
 
 func attachmentTarget(att model.TunnelAttachment) uint {
-	if att.EdgeNodeID != 0 {
-		return edgeTunnelTargetBase + att.EdgeNodeID
-	}
-	return att.RelayID
+	return edgeTunnelTargetBase + att.EdgeNodeID
 }
-
 func negotiateEdgeAttachment(tun *model.Tunnel, connectorID string, candidate protocol.TunnelRelayCandidate, want protocol.TunnelDesiredAttachment, previous map[uint]model.TunnelAttachment, expire time.Time) (model.TunnelAttachment, protocol.TunnelConnectorAttachmentGrant, error) {
 	if want.Transport != "" && want.Transport != model.TunnelTransportNoise {
-		return model.TunnelAttachment{}, protocol.TunnelConnectorAttachmentGrant{}, newValidationError(errRelayTransportsInvalid)
+		return model.TunnelAttachment{}, protocol.TunnelConnectorAttachmentGrant{}, newValidationError(errTunnelTransportUnsupported)
 	}
 	prev, exists := previous[candidate.ID]
 	session, state, err := resolveAttachmentSession(prev, exists && prev.LeaseExpiresAt != nil && prev.LeaseExpiresAt.After(time.Now()))
@@ -239,4 +242,69 @@ func negotiateEdgeAttachment(tun *model.Tunnel, connectorID string, candidate pr
 		RelayID: candidate.ID, RelayPublicID: candidate.RelayID, ServiceName: service,
 		SessionToken: session, Transport: model.TunnelTransportNoise, State: state, LeaseExpiresAtUnix: expire.Unix(),
 	}, nil
+}
+
+func collectVerifiedAttachmentProofs(items []protocol.RelayVerifiedAttachment) ([]repository.VerifiedAttachmentProof, map[string]struct{ RTTMs, ActiveStreams int64 }) {
+	proofs := make([]repository.VerifiedAttachmentProof, 0, len(items))
+	computeProofs := make(map[string]struct{ RTTMs, ActiveStreams int64 })
+	for _, item := range items {
+		serviceName := strings.TrimSpace(item.ServiceName)
+		connectorID := strings.TrimSpace(item.ConnectorID)
+		if strings.HasPrefix(serviceName, model.ComputeRelayServicePrefix) || strings.HasPrefix(connectorID, "compute:") {
+			if serviceName != "" {
+				computeProofs[serviceName] = struct{ RTTMs, ActiveStreams int64 }{
+					RTTMs:         int64(item.RTTMs),
+					ActiveStreams: int64(item.ActiveStreams),
+				}
+			}
+			continue
+		}
+		if connectorID == "" {
+			continue
+		}
+		proofs = append(proofs, repository.VerifiedAttachmentProof{
+			ConnectorID:   connectorID,
+			ServiceName:   serviceName,
+			RTTMs:         item.RTTMs,
+			ActiveStreams: item.ActiveStreams,
+		})
+	}
+	return proofs, computeProofs
+}
+
+func computeAttachmentServices(attachments []repository.ComputeEdgeSession) []protocol.RelayServiceSpec {
+	out := make([]protocol.RelayServiceSpec, 0, len(attachments))
+	for _, att := range attachments {
+		if att.SessionToken == "" || att.NodeToken == "" {
+			continue
+		}
+		out = append(out, protocol.RelayServiceSpec{
+			ServiceName:    att.ServiceName,
+			ServiceType:    protocol.ComputeIngressService,
+			ComputeNodeID:  att.ComputeNodeID,
+			ConnectorID:    fmt.Sprintf("compute:%d", att.ComputeNodeID),
+			Token:          att.SessionToken,
+			Transport:      model.TunnelTransportNoise,
+			State:          model.TunnelAttachmentStateActive,
+			ComputeCallKey: protocol.DirectComputePublicKey(att.NodeToken),
+		})
+	}
+	return out
+}
+
+func l4ServiceSpec(tun *model.Tunnel, svc *model.TunnelService, transport string) protocol.RelayServiceSpec {
+	return protocol.RelayServiceSpec{
+		ServiceName: l4ServiceName(svc.ID, svc.TunnelID), ServiceType: svc.ServiceType,
+		TunnelID: tun.ID, TunnelPublicID: tun.TunnelID, Token: deriveL4ServiceToken(tun, svc),
+		Transport: transport, ListenPort: svc.ListenPort, State: model.TunnelAttachmentStateActive,
+	}
+}
+
+func l4ServiceName(serviceID, tunnelID uint) string {
+	return fmt.Sprintf("l4_t%d_s%d", tunnelID, serviceID)
+}
+
+func deriveL4ServiceToken(tun *model.Tunnel, svc *model.TunnelService) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%d:%d", tun.AccessToken, tun.ID, svc.ID)))
+	return "l4_" + hex.EncodeToString(sum[:16])
 }

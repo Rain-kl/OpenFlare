@@ -186,7 +186,7 @@ export type {
   TunnelDeployView,
   TunnelDetailView,
   TunnelInput,
-  TunnelRelayView,
+  TunnelIngressEdgeView,
   TunnelReleaseInfo,
   TunnelServiceInput,
   TunnelServiceView,

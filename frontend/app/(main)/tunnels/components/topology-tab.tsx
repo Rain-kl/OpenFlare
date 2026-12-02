@@ -73,7 +73,7 @@ export function TopologyTab({ topology }: { topology?: TunnelTopologyView }) {
                       {t('topology.connector')}
                     </TableHead>
                     <TableHead className='h-8 py-2'>
-                      {t('topology.relay')}
+                      {t('tunnels.edgeTarget')}
                     </TableHead>
                     <TableHead className='h-8 py-2'>
                       {t('topology.service')}
@@ -96,9 +96,9 @@ export function TopologyTab({ topology }: { topology?: TunnelTopologyView }) {
                         {att.connector_id}
                       </TableCell>
                       <TableCell className='py-2.5 text-sm'>
-                        {att.relay_name ||
-                          att.relay_public_id ||
-                          `#${att.relay_id}`}
+                        {att.edge_name ||
+                          att.edge_public_id ||
+                          `#${att.edge_node_id}`}
                       </TableCell>
                       <TableCell className='py-2.5 font-mono text-xs text-muted-foreground'>
                         {att.service_name}

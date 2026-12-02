@@ -26,9 +26,8 @@ import {
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import type {
-  NodeItem,
-  TunnelRelayView,
   TunnelServiceInput,
+  TunnelIngressEdgeView,
   TunnelServiceView,
 } from '@/lib/services/openflare';
 
@@ -36,7 +35,6 @@ function buildSchema(t: (key: string) => string) {
   return z.object({
     name: z.string().trim().min(1, t('services.errNameRequired')).max(128),
     service_type: z.enum(['tcp', 'udp']),
-    relay_id: z.string(),
     edge_node_id: z.string(),
     listen_port: z.string().trim(),
     target_addr: z.string().trim().min(1, t('services.errTargetRequired')),
@@ -49,18 +47,14 @@ type ServiceFormValues = z.infer<ReturnType<typeof buildSchema>>;
 export function ServiceEditorDialog({
   open,
   service,
-  relays,
   edges,
-  regional,
   submitting,
   onClose,
   onSubmit,
 }: {
   open: boolean;
   service: TunnelServiceView | null;
-  relays: TunnelRelayView[];
-  edges: NodeItem[];
-  regional: boolean;
+  edges: TunnelIngressEdgeView[];
   submitting: boolean;
   onClose: () => void;
   onSubmit: (payload: TunnelServiceInput) => Promise<void>;
@@ -72,7 +66,6 @@ export function ServiceEditorDialog({
     defaultValues: {
       name: '',
       service_type: 'tcp',
-      relay_id: '0',
       edge_node_id: '0',
       listen_port: '9000',
       target_addr: '127.0.0.1:22',
@@ -87,7 +80,6 @@ export function ServiceEditorDialog({
         ? {
             name: service.name,
             service_type: service.service_type,
-            relay_id: String(service.relay_id || 0),
             edge_node_id: String(service.edge_node_id || 0),
             listen_port: String(service.listen_port),
             target_addr: service.target_addr,
@@ -96,7 +88,6 @@ export function ServiceEditorDialog({
         : {
             name: '',
             service_type: 'tcp',
-            relay_id: '0',
             edge_node_id: '0',
             listen_port: '9000',
             target_addr: '127.0.0.1:22',
@@ -109,7 +100,6 @@ export function ServiceEditorDialog({
     await onSubmit({
       name: values.name,
       service_type: values.service_type,
-      relay_id: regional ? 0 : Number(values.relay_id) || 0,
       edge_node_id: Number(values.edge_node_id) || 0,
       listen_port: Number(values.listen_port) || 0,
       target_addr: values.target_addr,
@@ -176,30 +166,6 @@ export function ServiceEditorDialog({
             </div>
           </div>
 
-          {!regional && (
-            <div className='space-y-2'>
-              <Label>{t('services.relayScope')}</Label>
-              <Select
-                value={form.watch('relay_id')}
-                onValueChange={(value) => form.setValue('relay_id', value)}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value='0'>
-                    {t('services.floatingRelay')}
-                  </SelectItem>
-                  {relays.map((relay) => (
-                    <SelectItem key={relay.id} value={String(relay.id)}>
-                      {relay.name} ({relay.public_addr})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-
           <div className='space-y-2'>
             <Label htmlFor='svc-edge'>{t('services.edgeScope')}</Label>
             <Select
@@ -210,16 +176,18 @@ export function ServiceEditorDialog({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value='0'>
-                  {t(
-                    regional
-                      ? 'services.floatingEdge'
-                      : 'services.noReplacementEdge',
-                  )}
-                </SelectItem>
+                <SelectItem value='0'>{t('services.floatingEdge')}</SelectItem>
+                {service?.edge_node_id &&
+                !edges.some((edge) => edge.id === service.edge_node_id) ? (
+                  <SelectItem value={String(service.edge_node_id)}>
+                    {t('services.unavailableEdge', {
+                      id: service.edge_node_id,
+                    })}
+                  </SelectItem>
+                ) : null}
                 {edges.map((edge) => (
                   <SelectItem key={edge.id} value={String(edge.id)}>
-                    {edge.name} ({edge.ip})
+                    {edge.name} ({edge.address})
                   </SelectItem>
                 ))}
               </SelectContent>

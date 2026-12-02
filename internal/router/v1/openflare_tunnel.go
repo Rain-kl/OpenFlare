@@ -10,10 +10,6 @@ import (
 )
 
 func registerOpenFlareTunnelConsoleRoutes(apiGroup *gin.RouterGroup) {
-	// Existing TCP/UDP service assignments still need the legacy Relay names during cutover.
-	relayRoute := apiGroup.Group("/tunnel-relays", openFlareAdminMiddlewares()...)
-	httpx.RegisterCollection(relayRoute, "GET", tunnel.ListRelaysHandler)
-
 	tunnelRoute := apiGroup.Group("/tunnels")
 	tunnelRoute.Use(openFlareAdminMiddlewares()...)
 	{

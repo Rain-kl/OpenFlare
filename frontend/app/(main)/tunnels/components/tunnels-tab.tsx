@@ -71,7 +71,7 @@ export function TunnelsTab({
                     {t('tunnels.region')}
                   </TableHead>
                   <TableHead className='h-8 py-2'>
-                    {t('tunnels.haAndTransport')}
+                    {t('tunnels.stableConnections')}
                   </TableHead>
                   <TableHead className='h-8 py-2'>
                     {t('tunnels.topologyMetrics')}
@@ -118,18 +118,12 @@ export function TunnelsTab({
                       />
                     </TableCell>
                     <TableCell className='py-3 text-sm'>
-                      {item.region_id == null
-                        ? t('tunnels.legacyPool', {
-                            pool: item.pool_key || t('pools.defaultPool'),
-                          })
-                        : item.region_id === 0
-                          ? t('tunnels.primaryRegion')
-                          : t('tunnels.regionById', { id: item.region_id })}
+                      {item.region_id
+                        ? t('tunnels.regionById', { id: item.region_id })
+                        : t('tunnels.primaryRegion')}
                     </TableCell>
                     <TableCell className='py-3 text-xs text-muted-foreground'>
-                      <div>
-                        K={item.ha_relay_count} · {item.preferred_transport}
-                      </div>
+                      <div>{item.ha_relay_count}</div>
                       {item.client_proxy_url ? (
                         <div className='font-mono mt-0.5'>
                           {item.client_proxy_url}

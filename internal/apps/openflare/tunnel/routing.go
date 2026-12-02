@@ -22,25 +22,9 @@ const (
 	tunnelExpiryQuantum = 5 * time.Second
 )
 
-type relayAggregate struct {
-	connectors map[string]struct{}
-	bestRTTMs  int
-}
-
-type scoredRelayEndpoint struct {
-	endpoint   protocol.TunnelEdgeRelayEndpoint
-	rawBestRTT int
-	draining   bool
-}
-
-// BuildEdgeTunnelRouting compiles the deterministic tunnel-routing.v1 snapshot for an Edge node.
-// Co-located relays on the same node_id are ranked first, followed by non-draining and lowest-RTT relays.
+// BuildEdgeTunnelRouting compiles owner-scoped routes over Edge Mesh.
 func BuildEdgeTunnelRouting(ctx context.Context, edgeNode *model.OpenFlareNode) (*protocol.TunnelRoutingSnapshot, error) {
 	tunnels, err := repository.ListTunnels(ctx)
-	if err != nil {
-		return nil, err
-	}
-	relays, err := repository.ListTunnelRelays(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -50,13 +34,6 @@ func BuildEdgeTunnelRouting(ctx context.Context, edgeNode *model.OpenFlareNode) 
 		return nil, err
 	}
 
-	edgeNodeID := ""
-	if edgeNode != nil {
-		edgeNodeID = strings.TrimSpace(edgeNode.NodeID)
-	}
-	offlineWindow := resolveRelayOfflineWindow(ctx)
-	relayByID := filterOnlineTunnelRelays(relays, now, offlineWindow)
-	grouped := groupVerifiedAttachmentsByTunnel(attachments, relayByID)
 	var meshEndpoints map[uint][]protocol.TunnelEdgeRelayEndpoint
 	if edgeNode != nil && edgeNode.OwnerUserID != 0 && edgeNode.HasCapability(protocol.TunnelIngressCapability) {
 		meshEndpoints, err = edgeTunnelEndpoints(ctx, edgeNode, tunnels, attachments, now)
@@ -73,22 +50,19 @@ func BuildEdgeTunnelRouting(ctx context.Context, edgeNode *model.OpenFlareNode) 
 	entries := make([]protocol.TunnelEdgeRoutingEntry, 0, len(tunnels))
 	var maxStructuralUnix int64
 	for _, tun := range tunnels {
-		if !tun.Enabled || tun.IsQuarantined() || (tun.OwnerUserID != 0 && (edgeNode == nil || tun.OwnerUserID != edgeNode.OwnerUserID)) {
+		if !tun.Enabled || tun.IsQuarantined() || edgeNode == nil || tun.OwnerUserID == 0 || tun.OwnerUserID != edgeNode.OwnerUserID {
 			continue
 		}
 		if ts := tun.UpdatedAt.Unix(); ts > maxStructuralUnix {
 			maxStructuralUnix = ts
 		}
 		endpoints := meshEndpoints[tun.ID]
-		if len(endpoints) == 0 {
-			endpoints = rankTunnelRelayEndpoints(grouped[tun.ID], relayByID, edgeNodeID)
-		}
 		entries = append(entries, protocol.TunnelEdgeRoutingEntry{
 			TunnelID:           tun.ID,
 			TunnelPublicID:     tun.TunnelID,
 			Enabled:            tun.Enabled,
 			Quarantined:        tun.IsQuarantined(),
-			PreferredTransport: tun.PreferredTransport,
+			PreferredTransport: model.TunnelTransportNoise,
 			Relays:             endpoints,
 		})
 	}
@@ -173,105 +147,6 @@ func compareEdgeTunnelEndpoints(a, b protocol.TunnelEdgeRelayEndpoint) int {
 		return cmp.Compare(a.BestRTTMs, b.BestRTTMs)
 	}
 	return strings.Compare(a.MeshTarget, b.MeshTarget)
-}
-
-func filterOnlineTunnelRelays(relays []model.TunnelRelay, now time.Time, offlineWindow time.Duration) map[uint]model.TunnelRelay {
-	relayByID := make(map[uint]model.TunnelRelay, len(relays))
-	for _, r := range relays {
-		if r.IsQuarantined() || r.GatewayPort <= 0 {
-			continue
-		}
-		if r.LastSeenAt == nil || now.Sub(*r.LastSeenAt) > offlineWindow {
-			continue
-		}
-		if strings.TrimSpace(r.GatewayAddr) == "" && strings.TrimSpace(r.PublicAddr) == "" {
-			continue
-		}
-		relayByID[r.ID] = r
-	}
-	return relayByID
-}
-
-func groupVerifiedAttachmentsByTunnel(attachments []model.TunnelAttachment, relayByID map[uint]model.TunnelRelay) map[uint]map[uint]*relayAggregate {
-	grouped := make(map[uint]map[uint]*relayAggregate)
-	for _, att := range attachments {
-		if _, ok := relayByID[att.RelayID]; !ok {
-			continue
-		}
-		byRelay := grouped[att.TunnelID]
-		if byRelay == nil {
-			byRelay = make(map[uint]*relayAggregate)
-			grouped[att.TunnelID] = byRelay
-		}
-		agg := byRelay[att.RelayID]
-		if agg == nil {
-			agg = &relayAggregate{
-				connectors: make(map[string]struct{}),
-				bestRTTMs:  unknownRTTMs,
-			}
-			byRelay[att.RelayID] = agg
-		}
-		agg.connectors[att.ConnectorID] = struct{}{}
-		if att.RTTMs > 0 && att.RTTMs < agg.bestRTTMs {
-			agg.bestRTTMs = att.RTTMs
-		}
-	}
-	return grouped
-}
-
-func rankTunnelRelayEndpoints(byRelay map[uint]*relayAggregate, relayByID map[uint]model.TunnelRelay, edgeNodeID string) []protocol.TunnelEdgeRelayEndpoint {
-	scored := make([]scoredRelayEndpoint, 0, len(byRelay))
-	for relayID, agg := range byRelay {
-		relay := relayByID[relayID]
-		gateway := protocol.RelayGatewayEndpoint(relay.GatewayAddr, relay.PublicAddr, relay.GatewayPort, relay.GatewayTLS)
-		if gateway == nil {
-			continue
-		}
-		isColocated := edgeNodeID != "" && relay.ColocatedEdgeNodeID != "" && relay.ColocatedEdgeNodeID == edgeNodeID
-		quantizedRTT := 0
-		if agg.bestRTTMs < unknownRTTMs {
-			quantizedRTT = quantizeRTT(agg.bestRTTMs)
-		}
-		scored = append(scored, scoredRelayEndpoint{
-			rawBestRTT: agg.bestRTTMs,
-			draining:   relay.Draining,
-			endpoint: protocol.TunnelEdgeRelayEndpoint{
-				RelayID:             relay.ID,
-				RelayPublicID:       relay.RelayID,
-				GatewayURL:          gateway.String(),
-				GatewaySecret:       relay.GatewaySecret,
-				ZoneTag:             relay.ZoneTag,
-				ColocatedEdgeNodeID: relay.ColocatedEdgeNodeID,
-				IsColocated:         isColocated,
-				Weight:              relay.Weight,
-				BestRTTMs:           quantizedRTT,
-				ActiveConnectors:    len(agg.connectors),
-			},
-		})
-	}
-
-	sort.Slice(scored, func(i, j int) bool {
-		a, b := scored[i], scored[j]
-		if a.endpoint.IsColocated != b.endpoint.IsColocated {
-			return a.endpoint.IsColocated
-		}
-		if a.draining != b.draining {
-			return !a.draining
-		}
-		if a.rawBestRTT != b.rawBestRTT {
-			return a.rawBestRTT < b.rawBestRTT
-		}
-		if a.endpoint.Weight != b.endpoint.Weight {
-			return a.endpoint.Weight > b.endpoint.Weight
-		}
-		return a.endpoint.RelayID < b.endpoint.RelayID
-	})
-
-	endpoints := make([]protocol.TunnelEdgeRelayEndpoint, len(scored))
-	for i := range scored {
-		endpoints[i] = scored[i].endpoint
-	}
-	return endpoints
 }
 
 func quantizeRTT(rtt int) int {

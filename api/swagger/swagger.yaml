@@ -5260,126 +5260,24 @@ definitions:
       tag:
         type: string
     type: object
-  apps_openflare_tunnel.RelayView:
-    properties:
-      active_connectors:
-        type: integer
-      active_streams:
-        type: integer
-      auto_update_enabled:
-        type: boolean
-      capabilities:
-        items:
-          type: string
-        type: array
-      colocated_edge_node_id:
-        type: string
-      contract_version:
-        type: integer
-      cpu_usage_percent:
-        type: number
-      created_at:
-        type: string
-      draining:
-        type: boolean
-      effective_status:
-        type: string
-      engine_version:
-        type: string
-      gateway_addr:
-        type: string
-      gateway_port:
-        type: integer
-      gateway_tls:
-        type: boolean
-      geo_latitude:
-        type: number
-      geo_longitude:
-        type: number
-      geo_manual_override:
-        type: boolean
-      geo_name:
-        type: string
-      id:
-        type: integer
-      ip_manual_override:
-        type: boolean
-      last_error:
-        type: string
-      last_seen_at:
-        type: string
-      max_tunnels:
-        type: integer
-      memory_usage_percent:
-        type: number
-      metadata:
-        additionalProperties: {}
-        type: object
-      name:
-        type: string
-      noise_public_key:
-        type: string
-      pool_id:
-        type: integer
-      pool_key:
-        type: string
-      public_addr:
-        type: string
-      quarantine_reason:
-        type: string
-      quarantined_at:
-        type: string
-      relay_id:
-        type: string
-      runtime_status:
-        type: string
-      status:
-        type: string
-      supported_transports:
-        items:
-          type: string
-        type: array
-      transport_port:
-        type: integer
-      update_channel:
-        type: string
-      update_requested:
-        type: boolean
-      update_tag:
-        type: string
-      updated_at:
-        type: string
-      version:
-        type: string
-      weight:
-        type: integer
-      ws_connected:
-        type: boolean
-      ws_port:
-        type: integer
-      zone_tag:
-        type: string
-    type: object
   apps_openflare_tunnel.TunnelAttachmentView:
     properties:
       active_streams:
         type: integer
       connector_id:
         type: string
+      edge_name:
+        type: string
       edge_node_id:
         type: integer
+      edge_public_id:
+        type: string
       id:
         type: integer
       lease_expires_at:
         type: string
       primary_link:
         type: boolean
-      relay_id:
-        type: integer
-      relay_name:
-        type: string
-      relay_public_id:
-        type: string
       relay_verified_at:
         type: string
       rtt_ms:
@@ -5488,12 +5386,27 @@ definitions:
         items:
           $ref: '#/definitions/apps_openflare_tunnel.TunnelConnectorView'
         type: array
+      ingress_edges:
+        items:
+          $ref: '#/definitions/apps_openflare_tunnel.TunnelIngressEdgeView'
+        type: array
       services:
         items:
           $ref: '#/definitions/apps_openflare_tunnel.TunnelServiceView'
         type: array
       tunnel:
         $ref: '#/definitions/apps_openflare_tunnel.TunnelView'
+    type: object
+  apps_openflare_tunnel.TunnelIngressEdgeView:
+    properties:
+      address:
+        type: string
+      id:
+        type: integer
+      name:
+        type: string
+      port:
+        type: integer
     type: object
   apps_openflare_tunnel.TunnelInput:
     properties:
@@ -5513,10 +5426,6 @@ definitions:
         type: string
       enabled:
         type: boolean
-      fallback_transports:
-        items:
-          type: string
-        type: array
       ha_relay_count:
         type: integer
       max_connectors:
@@ -5525,12 +5434,6 @@ definitions:
         additionalProperties: {}
         type: object
       name:
-        type: string
-      pool_id:
-        type: integer
-      pool_key:
-        type: string
-      preferred_transport:
         type: string
       region_id:
         type: integer
@@ -5576,8 +5479,6 @@ definitions:
       options:
         additionalProperties: {}
         type: object
-      relay_id:
-        type: integer
       service_type:
         type: string
       target_addr:
@@ -5600,8 +5501,6 @@ definitions:
       options:
         additionalProperties: {}
         type: object
-      relay_id:
-        type: integer
       service_type:
         type: string
       target_addr:
@@ -5652,10 +5551,6 @@ definitions:
         type: string
       enabled:
         type: boolean
-      fallback_transports:
-        items:
-          type: string
-        type: array
       ha_relay_count:
         type: integer
       id:
@@ -5671,12 +5566,6 @@ definitions:
         type: integer
       owner_user_id:
         example: "0"
-        type: string
-      pool_id:
-        type: integer
-      pool_key:
-        type: string
-      preferred_transport:
         type: string
       quarantine_reason:
         type: string
@@ -8236,215 +8125,6 @@ definitions:
       version:
         type: string
     type: object
-  github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayHeartbeatPayload:
-    properties:
-      active_connectors:
-        type: integer
-      active_streams:
-        type: integer
-      applied_update_tag:
-        type: string
-      capabilities:
-        items:
-          type: string
-        type: array
-      contract_version:
-        type: integer
-      cpu_usage_percent:
-        type: number
-      draining:
-        type: boolean
-      engine_version:
-        type: string
-      gateway_addr:
-        type: string
-      gateway_port:
-        type: integer
-      gateway_tls:
-        type: boolean
-      last_error:
-        type: string
-      memory_usage_percent:
-        type: number
-      public_addr:
-        type: string
-      runtime_status:
-        type: string
-      supported_transports:
-        items:
-          type: string
-        type: array
-      transport_port:
-        type: integer
-      verified_attachments:
-        items:
-          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayVerifiedAttachment'
-        type: array
-      version:
-        type: string
-      ws_port:
-        type: integer
-    type: object
-  github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayHeartbeatResponse:
-    properties:
-      draining:
-        type: boolean
-      force_sync:
-        type: boolean
-      heartbeat_interval:
-        type: integer
-      lease_ttl_seconds:
-        type: integer
-      pool_id:
-        type: integer
-      quarantine_reason:
-        type: string
-      quarantined:
-        type: boolean
-      relay_id:
-        type: string
-      update_settings:
-        $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.TunnelUpdateSettings'
-    type: object
-  github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayRegisterRequest:
-    properties:
-      capabilities:
-        items:
-          type: string
-        type: array
-      colocated_edge_node_id:
-        type: string
-      contract_version:
-        type: integer
-      engine_version:
-        type: string
-      gateway_addr:
-        type: string
-      gateway_port:
-        type: integer
-      gateway_tls:
-        type: boolean
-      geo_latitude:
-        type: number
-      geo_longitude:
-        type: number
-      geo_name:
-        type: string
-      metadata:
-        additionalProperties: {}
-        type: object
-      name:
-        type: string
-      noise_public_key:
-        type: string
-      pool_key:
-        type: string
-      public_addr:
-        type: string
-      relay_id:
-        type: string
-      supported_transports:
-        items:
-          type: string
-        type: array
-      transport_port:
-        type: integer
-      version:
-        type: string
-      weight:
-        type: integer
-      ws_port:
-        type: integer
-      zone_tag:
-        type: string
-    type: object
-  github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayRegisterResponse:
-    properties:
-      access_token:
-        type: string
-      gateway_secret:
-        type: string
-      id:
-        type: integer
-      noise_private_key:
-        type: string
-      noise_public_key:
-        type: string
-      pool_id:
-        type: integer
-      public_addr:
-        type: string
-      relay_id:
-        type: string
-    type: object
-  github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayRuntimeConfigResponse:
-    properties:
-      draining:
-        type: boolean
-      gateway_addr:
-        type: string
-      gateway_port:
-        type: integer
-      gateway_secret:
-        type: string
-      gateway_tls:
-        type: boolean
-      id:
-        type: integer
-      lease_ttl_seconds:
-        type: integer
-      name:
-        type: string
-      noise_private_key:
-        type: string
-      noise_public_key:
-        type: string
-      pool_id:
-        type: integer
-      public_addr:
-        type: string
-      relay_id:
-        type: string
-      services:
-        items:
-          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayServiceSpec'
-        type: array
-      supported_transports:
-        items:
-          type: string
-        type: array
-      transport_port:
-        type: integer
-      updated_at_unix:
-        type: integer
-      ws_port:
-        type: integer
-    type: object
-  github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayServiceSpec:
-    properties:
-      compute_call_key:
-        type: string
-      compute_node_id:
-        type: integer
-      connector_id:
-        type: string
-      listen_port:
-        type: integer
-      service_name:
-        type: string
-      service_type:
-        type: string
-      state:
-        type: string
-      token:
-        type: string
-      transport:
-        type: string
-      tunnel_id:
-        type: integer
-      tunnel_public_id:
-        type: string
-    type: object
   github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayVerifiedAttachment:
     properties:
       active_streams:
@@ -8774,28 +8454,12 @@ definitions:
     properties:
       draining:
         type: boolean
-      gateway_addr:
-        type: string
-      gateway_port:
-        type: integer
-      gateway_tls:
-        type: boolean
-      geo_latitude:
-        type: number
-      geo_longitude:
-        type: number
-      geo_name:
-        type: string
-      health_path:
-        type: string
       id:
         type: integer
       name:
         type: string
       noise_public_key:
         type: string
-      pool_id:
-        type: integer
       public_addr:
         type: string
       relay_id:
@@ -8808,10 +8472,6 @@ definitions:
         type: integer
       weight:
         type: integer
-      ws_port:
-        type: integer
-      zone_tag:
-        type: string
     type: object
   github_com_Rain-kl_OpenFlare_internal_openflare_protocol.TunnelUpdateSettings:
     properties:
@@ -24008,35 +23668,6 @@ paths:
       summary: 从文件导入 TLS 证书
       tags:
       - openflare-tls
-  /api/v1/d/tunnel-relays:
-    get:
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: 中继节点列表
-          schema:
-            allOf:
-            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-            - properties:
-                data:
-                  items:
-                    $ref: '#/definitions/apps_openflare_tunnel.RelayView'
-                  type: array
-              type: object
-        "401":
-          description: 未登录
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-        "500":
-          description: 内部错误
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-      security:
-      - SessionCookie: []
-      summary: 获取中继 PoP 列表
-      tags:
-      - openflare-tunnel
   /api/v1/d/tunnels:
     get:
       produces:
@@ -26705,158 +26336,6 @@ paths:
       summary: 获取当前登录用户信息
       tags:
       - oauth
-  /api/v1/relay/config:
-    get:
-      parameters:
-      - description: 中继访问令牌
-        in: header
-        name: X-Relay-Token
-        required: true
-        type: string
-      - description: 计算转发能力标识 compute-ingress-v1
-        in: query
-        name: capability
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: 中继运行时配置
-          schema:
-            allOf:
-            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-            - properties:
-                data:
-                  $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayRuntimeConfigResponse'
-              type: object
-        "401":
-          description: Token 无效
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-        "403":
-          description: 中继已隔离
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-        "500":
-          description: 内部错误
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-      summary: 拉取中继运行时配置
-      tags:
-      - openflare-relay
-  /api/v1/relay/heartbeat:
-    post:
-      consumes:
-      - application/json
-      parameters:
-      - description: 中继访问令牌
-        in: header
-        name: X-Relay-Token
-        required: true
-        type: string
-      - description: 中继心跳载荷
-        in: body
-        name: body
-        required: true
-        schema:
-          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayHeartbeatPayload'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: 心跳响应
-          schema:
-            allOf:
-            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-            - properties:
-                data:
-                  $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayHeartbeatResponse'
-              type: object
-        "400":
-          description: 参数错误
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-        "401":
-          description: Token 无效
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-        "403":
-          description: 中继已隔离
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-        "500":
-          description: 内部错误
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-      summary: 中继 PoP 心跳与租约续期
-      tags:
-      - openflare-relay
-  /api/v1/relay/register:
-    post:
-      consumes:
-      - application/json
-      parameters:
-      - description: 中继令牌或发现引导令牌
-        in: header
-        name: X-Relay-Token
-        type: string
-      - description: 中继注册信息
-        in: body
-        name: body
-        required: true
-        schema:
-          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayRegisterRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: 注册响应
-          schema:
-            allOf:
-            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-            - properties:
-                data:
-                  $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RelayRegisterResponse'
-              type: object
-        "400":
-          description: 参数错误
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-        "401":
-          description: Token 无效
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-        "403":
-          description: 中继已隔离
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-        "500":
-          description: 内部错误
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-      summary: 注册隧道中继 PoP
-      tags:
-      - openflare-relay
-  /api/v1/relay/ws:
-    get:
-      parameters:
-      - description: 中继访问令牌
-        in: header
-        name: X-Relay-Token
-        required: true
-        type: string
-      responses:
-        "401":
-          description: Token 无效
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-        "500":
-          description: 内部错误
-          schema:
-            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
-      summary: 中继控制面 WebSocket
-      tags:
-      - openflare-relay
   /api/v1/tunnel/attachments:
     post:
       consumes:

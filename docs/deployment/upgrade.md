@@ -24,6 +24,10 @@ v4.0.0 起使用基于 Pingora 的 `openflare-edge` 替代原 OpenResty 运行�
 2. 迁移 `202611230002_scrub_config_version_private_keys.sql` 会自动清除历史快照中残留的私钥字段并触发重编。
 3. 离线冷重启期间，节点立即从本地快照恢复 HTTP 服务，待控制端恢复连通后自动拉取内存私钥恢复 HTTPS，无需重启。
 
+## 独立 Relay 迁入 Edge
+
+仍使用独立 Relay 的部署需要先在支持接管的版本迁移。按[迁移独立内网穿透中继](./relay.md)逐条确认现有站点与 TCP/UDP 端口，再升级主控。迁移会保留现有逻辑隧道、令牌、连接器和绑定，删除旧中继及池记录。完成后如需回退到独立 Relay，须恢复升级前的数据库备份及旧服务配置。
+
 ## OpenFlare Server 升级
 
 ### 备份数据库
@@ -100,7 +104,6 @@ Server 启动时自动执行未运行的 goose 迁移并重编站点快照。
 ```bash
 sudo journalctl -u openflare-edge -n 100 --no-pager
 sudo journalctl -u openflare-dns -n 100 --no-pager
-sudo journalctl -u openflare-relay -n 100 --no-pager
 sudo journalctl -u openflared -n 100 --no-pager
 ```
 

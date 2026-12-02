@@ -12,7 +12,6 @@ import (
 
 func registerOpenFlareEdgeRoutes(apiV1Router *gin.RouterGroup) {
 	registerOpenFlareAgentRoutes(apiV1Router)
-	registerOpenFlareRelayRoutes(apiV1Router)
 	registerOpenFlareTunnelRoutes(apiV1Router)
 	registerOpenFlareDNSAgentRoutes(apiV1Router)
 }
@@ -43,25 +42,6 @@ func registerOpenFlareAgentRoutes(apiV1Router *gin.RouterGroup) {
 			authorizedRoute.POST("/exec/result", agent.ReportExecResultHandler)
 		}
 		registerComputeAgentRoutes(agentRoute)
-	}
-}
-
-func registerOpenFlareRelayRoutes(apiV1Router *gin.RouterGroup) {
-	relayRoute := apiV1Router.Group("/relay")
-	{
-		discoveryRoute := relayRoute.Group("/")
-		discoveryRoute.Use(tunnel.RelayRegisterAuth())
-		{
-			discoveryRoute.POST("/register", tunnel.RelayRegisterHandler)
-		}
-
-		authorizedRoute := relayRoute.Group("/")
-		authorizedRoute.Use(tunnel.RelayAuth())
-		{
-			authorizedRoute.POST("/heartbeat", tunnel.RelayHeartbeatHandler)
-			authorizedRoute.GET("/config", tunnel.RelayConfigHandler)
-			authorizedRoute.GET("/ws", tunnel.RelayWebSocketHandler)
-		}
 	}
 }
 

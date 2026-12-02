@@ -40,5 +40,5 @@ OpenFlare 采用控制面与数据面分离部署，组件间网络拓扑与流�
 - 控制面编排与源码启动：[Server 部署](./server.md)
 - 边缘代理网关：[部署 OpenFlare Edge](./openflare-edge.md)
 - 独立权威 DNS：[部署 OpenFlare DNS](./openflare-dns.md)
-- 隧道中继与连接器：[部署 OpenFlare Relay](./relay.md)、[部署 OpenFlared](./openflared.md)
+- 内网穿透：[部署 OpenFlared](./openflared.md)、[迁移旧 Relay](./relay.md)
 - 版本更新与回滚：[升级与维护](./upgrade.md)

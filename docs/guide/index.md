@@ -20,7 +20,7 @@
 | [PoW 防护](./pow-usage.md) | 为路由开启 PoW 验证并自定义挑战页 |
 | [WAF 自动 IP 组语法](./waf-ip-group-expr.md) | 使用 Expr 表达式自动维护 IP 组 |
 | [Pages 静态托管](./pages-usage.md) | 通过上传、Remote URL 或 GitHub Release 部署静态站点 |
-| [内网穿透与隧道](./tunnel-usage.md) | 配置中继池、Relay 与 `openflared`，发布 L7 与 L4 服务 |
+| [内网穿透与隧道](./tunnel-usage.md) | 配置 Edge 接入与 `openflared`，发布 L7 与 L4 服务 |
 | [Uptime Kuma 监控同步](./uptime-kuma.md) | 将启用站点同步至 Uptime Kuma |
 | [SSO 登录配置](./sso.md) | 接入 OIDC 第三方单点登录 |
 | [网络工具与质量情报](./network-tools.md) | 运行多点探测、ASN 与 DNS 诊断及质量模拟 |

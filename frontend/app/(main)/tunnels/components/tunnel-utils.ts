@@ -1,4 +1,3 @@
-import type { TunnelInput } from '@/lib/services/openflare';
 import { getErrorMessage } from '@/lib/utils';
 
 export { getErrorMessage };
@@ -68,19 +67,4 @@ export function buildConnectorDockerCommand(
     `  -e OPENFLARE_TUNNEL_TOKEN=${quoteShellArg(bootstrapToken)} \\`,
     '  ghcr.io/rain-kl/openflared:latest',
   ].join('\n');
-}
-
-export function buildDefaultTunnelInput(): TunnelInput {
-  return {
-    name: '',
-    description: '',
-    ha_relay_count: 2,
-    preferred_transport: 'auto',
-    fallback_transports: ['noise', 'websocket', 'tcp'],
-    allowed_target_cidrs: [],
-    blocked_target_cidrs: ['169.254.169.254/32'],
-    max_connectors: 4,
-    enabled: true,
-    auto_update_enabled: false,
-  };
 }

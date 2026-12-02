@@ -97,7 +97,7 @@ OpenFlare Edge (TLS / WAF / PoW / 站点认证)
 | **多云 DNS 指向** | `of_dns_accounts`、`of_cf_connections`、`of_cf_pointing_groups`、`of_cf_pointing_members` |
 | **SmartDNS 与网络质量** | `of_dns_instances`、`of_dns_policies`、`of_network_quality_matrix`、`of_as_topology_edges`、`of_traceroute_records`、`of_probe_targets`、`of_probe_target_states` |
 | **Pages 静态托管** | `of_pages_projects`、`of_pages_project_sources`、`of_pages_project_source_runtime`、`of_pages_deployments`、`of_pages_deployment_files` |
-| **节点与穿透** | `of_nodes`、`of_node_tags`、`of_node_tag_bindings`、`of_node_system_profiles`、`of_node_cert_deliveries`、`of_apply_logs`、`of_tunnel_relay_pools`、`of_tunnel_relays`、`of_tunnels`、`of_tunnel_connectors`、`of_tunnel_attachments`、`of_tunnel_services` |
+| **节点与穿透** | `of_nodes`、`of_node_tags`、`of_node_tag_bindings`、`of_node_system_profiles`、`of_node_cert_deliveries`、`of_apply_logs`、`of_tunnels`、`of_tunnel_connectors`、`of_tunnel_attachments`、`of_tunnel_services` |
 | **WAF 与安全** | `of_waf_rule_groups`、`of_waf_ip_groups`、`of_waf_rule_group_bindings`、`of_waf_request_whitelist`、`of_attack_groups`、`of_pow_policies` |
 | **观测与日志库 (`logstore`)** | `of_node_access_logs`、`of_node_metric_snapshots`、`of_node_ping_records`、`of_network_quality_samples`、`of_dns_metric_snapshots`、`w_user_access_logs` |
 

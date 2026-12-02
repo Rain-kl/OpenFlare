@@ -24,11 +24,7 @@ type TunnelInput struct {
 	RegionID           *uint          `json:"region_id"`
 	Name               string         `json:"name"`
 	Description        string         `json:"description"`
-	PoolID             uint           `json:"pool_id"`
-	PoolKey            string         `json:"pool_key"`
 	HARelayCount       int            `json:"ha_relay_count"`
-	PreferredTransport string         `json:"preferred_transport"`
-	FallbackTransports []string       `json:"fallback_transports"`
 	ClientProxyURL     string         `json:"client_proxy_url"`
 	AllowedTargetCIDRs []string       `json:"allowed_target_cidrs"`
 	BlockedTargetCIDRs []string       `json:"blocked_target_cidrs"`
@@ -46,7 +42,6 @@ type TunnelInput struct {
 type TunnelServiceInput struct {
 	Name        string         `json:"name"`
 	ServiceType string         `json:"service_type"`
-	RelayID     uint           `json:"relay_id"`
 	EdgeNodeID  uint           `json:"edge_node_id"`
 	ListenPort  int            `json:"listen_port"`
 	TargetAddr  string         `json:"target_addr"`
@@ -95,9 +90,8 @@ type TunnelAttachmentView struct {
 	ID              uint       `json:"id"`
 	TunnelID        uint       `json:"tunnel_id"`
 	ConnectorID     string     `json:"connector_id"`
-	RelayID         uint       `json:"relay_id"`
-	RelayName       string     `json:"relay_name"`
-	RelayPublicID   string     `json:"relay_public_id"`
+	EdgeName        string     `json:"edge_name"`
+	EdgePublicID    string     `json:"edge_public_id"`
 	EdgeNodeID      uint       `json:"edge_node_id,omitempty"`
 	PrimaryLink     bool       `json:"primary_link,omitempty"`
 	ServiceName     string     `json:"service_name"`
@@ -118,7 +112,6 @@ type TunnelServiceView struct {
 	TunnelID    uint           `json:"tunnel_id"`
 	Name        string         `json:"name"`
 	ServiceType string         `json:"service_type"`
-	RelayID     uint           `json:"relay_id"`
 	EdgeNodeID  uint           `json:"edge_node_id"`
 	ListenPort  int            `json:"listen_port"`
 	TargetAddr  string         `json:"target_addr"`
@@ -149,12 +142,8 @@ type TunnelView struct {
 	TunnelID           string         `json:"tunnel_id"`
 	Name               string         `json:"name"`
 	Description        string         `json:"description"`
-	PoolID             uint           `json:"pool_id"`
 	OwnerUserID        uint64         `json:"owner_user_id,string"`
-	PoolKey            string         `json:"pool_key"`
 	HARelayCount       int            `json:"ha_relay_count"`
-	PreferredTransport string         `json:"preferred_transport"`
-	FallbackTransports []string       `json:"fallback_transports"`
 	ClientProxyURL     string         `json:"client_proxy_url"`
 	AllowedTargetCIDRs []string       `json:"allowed_target_cidrs"`
 	BlockedTargetCIDRs []string       `json:"blocked_target_cidrs"`
@@ -187,22 +176,30 @@ type TunnelDeployView struct {
 	DeployCommand  string     `json:"deploy_command"`
 }
 
+// TunnelIngressEdgeView describes one Edge eligible for connector attachment.
+type TunnelIngressEdgeView struct {
+	ID      uint   `json:"id"`
+	Name    string `json:"name"`
+	Address string `json:"address"`
+	Port    uint16 `json:"port"`
+}
+
 // TunnelDetailView expands full topology, replicas, leases, L4 services, and bound HTTP routes for a tunnel.
 //
 //nolint:revive // keeps explicit Tunnel prefix to distinguish from Relay and RelayPool types/handlers and preserve Swagger schema
 type TunnelDetailView struct {
-	Tunnel      TunnelView             `json:"tunnel"`
-	Connectors  []TunnelConnectorView  `json:"connectors"`
-	Attachments []TunnelAttachmentView `json:"attachments"`
-	Services    []TunnelServiceView    `json:"services"`
-	BoundRoutes []TunnelBoundRouteView `json:"bound_routes"`
+	IngressEdges []TunnelIngressEdgeView `json:"ingress_edges"`
+	Tunnel       TunnelView              `json:"tunnel"`
+	Connectors   []TunnelConnectorView   `json:"connectors"`
+	Attachments  []TunnelAttachmentView  `json:"attachments"`
+	Services     []TunnelServiceView     `json:"services"`
+	BoundRoutes  []TunnelBoundRouteView  `json:"bound_routes"`
 }
 
 // TunnelTopologyView aggregates the global tunnels, connectors, and active leases.
 //
 //nolint:revive // keeps explicit Tunnel prefix to distinguish from Relay and RelayPool types/handlers and preserve Swagger schema
 type TunnelTopologyView struct {
-	Relays      []RelayView            `json:"-"`
 	Tunnels     []TunnelView           `json:"tunnels"`
 	Connectors  []TunnelConnectorView  `json:"connectors"`
 	Attachments []TunnelAttachmentView `json:"attachments"`
@@ -214,17 +211,16 @@ func ListTunnels(ctx context.Context) ([]TunnelView, error) {
 	if err != nil {
 		return nil, err
 	}
-	poolKeys := loadPoolKeyMap(ctx)
 	allConnectors, err := repository.ListTunnelConnectors(ctx, 0)
 	if err != nil {
 		return nil, err
 	}
-	allAttachments, err := repository.ListTunnelAttachments(ctx, 0, 0, "")
+	allAttachments, err := repository.ListTunnelAttachments(ctx, 0, "")
 	if err != nil {
 		return nil, err
 	}
 	now := time.Now().UTC()
-	offlineWindow := resolveRelayOfflineWindow(ctx)
+	offlineWindow := resolveConnectorOfflineWindow(ctx)
 
 	onlineConnectorsByTunnel := make(map[uint]int)
 	for _, c := range allConnectors {
@@ -246,7 +242,7 @@ func ListTunnels(ctx context.Context) ([]TunnelView, error) {
 			return nil, err
 		}
 		views = append(views, buildTunnelView(
-			ctx, &tunnels[i], poolKeys[tunnels[i].PoolID],
+			ctx, &tunnels[i],
 			onlineConnectorsByTunnel[tunnels[i].ID], activeAttByTunnel[tunnels[i].ID], boundCount,
 		))
 	}
@@ -259,16 +255,15 @@ func GetTunnelDetail(ctx context.Context, id uint) (*TunnelDetailView, error) {
 	if err != nil {
 		return nil, err
 	}
-	poolKeys := loadPoolKeyMap(ctx)
 	connectors, err := repository.ListTunnelConnectors(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	attachments, err := repository.ListTunnelAttachments(ctx, id, 0, "")
+	attachments, err := repository.ListTunnelAttachments(ctx, id, "")
 	if err != nil {
 		return nil, err
 	}
-	services, err := repository.ListTunnelServices(ctx, id, 0)
+	services, err := repository.ListTunnelServices(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -277,13 +272,12 @@ func GetTunnelDetail(ctx context.Context, id uint) (*TunnelDetailView, error) {
 		return nil, err
 	}
 
-	relayMap := loadRelayMap(ctx)
 	edgeMap, err := loadAttachmentEdges(ctx, attachments)
 	if err != nil {
 		return nil, err
 	}
 	now := time.Now().UTC()
-	offlineWindow := resolveRelayOfflineWindow(ctx)
+	offlineWindow := resolveConnectorOfflineWindow(ctx)
 
 	connectorViews := make([]TunnelConnectorView, 0, len(connectors))
 	onlineCount := 0
@@ -301,7 +295,7 @@ func GetTunnelDetail(ctx context.Context, id uint) (*TunnelDetailView, error) {
 		if attachments[i].State == model.TunnelAttachmentStateActive && (attachments[i].LeaseExpiresAt == nil || attachments[i].LeaseExpiresAt.After(now)) {
 			activeAttCount++
 		}
-		attViews = append(attViews, buildAttachmentView(&attachments[i], relayMap, edgeMap))
+		attViews = append(attViews, buildAttachmentView(&attachments[i], edgeMap))
 	}
 
 	svcViews := make([]TunnelServiceView, 0, len(services))
@@ -325,13 +319,22 @@ func GetTunnelDetail(ctx context.Context, id uint) (*TunnelDetailView, error) {
 		})
 	}
 
-	view := buildTunnelView(ctx, tunnel, poolKeys[tunnel.PoolID], onlineCount, activeAttCount, int64(len(routes)))
+	edges, err := tunnelRegionEdges(ctx, tunnel, now)
+	if err != nil {
+		return nil, err
+	}
+	ingressEdges := make([]TunnelIngressEdgeView, 0, len(edges))
+	for _, edge := range edges {
+		ingressEdges = append(ingressEdges, TunnelIngressEdgeView{ID: edge.ID, Name: edge.Name, Address: edge.IP, Port: edge.TunnelIngressPort})
+	}
+	view := buildTunnelView(ctx, tunnel, onlineCount, activeAttCount, int64(len(routes)))
 	return &TunnelDetailView{
-		Tunnel:      view,
-		Connectors:  connectorViews,
-		Attachments: attViews,
-		Services:    svcViews,
-		BoundRoutes: routeViews,
+		IngressEdges: ingressEdges,
+		Tunnel:       view,
+		Connectors:   connectorViews,
+		Attachments:  attViews,
+		Services:     svcViews,
+		BoundRoutes:  routeViews,
 	}, nil
 }
 
@@ -350,9 +353,12 @@ func CreateTunnel(ctx context.Context, input TunnelInput) (*TunnelDeployView, er
 	if name == "" {
 		return nil, newValidationError(errTunnelNameRequired)
 	}
-	poolID, err := resolveTunnelIngressScope(ctx, nil, input)
-	if err != nil {
-		return nil, err
+	if input.ownerID == 0 {
+		return nil, newValidationError(errTunnelRegionInvalid)
+	}
+	if input.RegionID == nil {
+		mainRegion := uint(0)
+		input.RegionID = &mainRegion
 	}
 	haCount := input.HARelayCount
 	if haCount == 0 {
@@ -360,14 +366,6 @@ func CreateTunnel(ctx context.Context, input TunnelInput) (*TunnelDeployView, er
 	}
 	if haCount < 1 || haCount > 10 {
 		return nil, newValidationError(errTunnelHACountInvalid)
-	}
-	prefTransport, err := normalizePreferredTransport(input.PreferredTransport)
-	if err != nil {
-		return nil, err
-	}
-	fallbacks, err := normalizeFallbackTransports(input.FallbackTransports)
-	if err != nil {
-		return nil, err
 	}
 	allowedCIDRs, err := normalizeCIDRList(input.AllowedTargetCIDRs)
 	if err != nil {
@@ -407,12 +405,10 @@ func CreateTunnel(ctx context.Context, input TunnelInput) (*TunnelDeployView, er
 		TunnelID:               tunnelID,
 		Name:                   name,
 		Description:            strings.TrimSpace(input.Description),
-		PoolID:                 poolID,
 		RegionID:               input.RegionID,
+		OwnerUserID:            input.ownerID,
 		AccessToken:            accessToken,
 		HARelayCount:           haCount,
-		PreferredTransport:     prefTransport,
-		FallbackTransportsJSON: encodeJSONStringSlice(fallbacks),
 		ClientProxyURL:         strings.TrimSpace(input.ClientProxyURL),
 		AllowedTargetCIDRsJSON: encodeJSONStringSlice(allowedCIDRs),
 		BlockedTargetCIDRsJSON: encodeJSONStringSlice(blockedCIDRs),
@@ -423,9 +419,6 @@ func CreateTunnel(ctx context.Context, input TunnelInput) (*TunnelDeployView, er
 		UpdateChannel:          channel,
 		UpdateTag:              strings.TrimSpace(input.UpdateTag),
 		MetadataJSON:           metaJSON,
-	}
-	if input.RegionID != nil {
-		tunnel.OwnerUserID = input.ownerID
 	}
 
 	if err := repository.CreateTunnel(ctx, tunnel); err != nil {
@@ -449,7 +442,6 @@ func UpdateTunnel(ctx context.Context, id uint, input TunnelInput) (*TunnelView,
 	}
 
 	websocket.NotifyTunnelChanged(ctx, tunnel.ID)
-	websocket.NotifyTunnelRelayChanged(ctx, "")
 	websocket.NotifyAgentConfigChanged(ctx)
 
 	detail, err := GetTunnelDetail(ctx, id)
@@ -468,9 +460,8 @@ func updateTunnelLocked(ctx context.Context, id uint, input TunnelInput) (*model
 	if name == "" {
 		return nil, newValidationError(errTunnelNameRequired)
 	}
-	poolID, err := resolveTunnelIngressScope(ctx, tunnel, input)
-	if err != nil {
-		return nil, err
+	if tunnel.OwnerUserID != input.ownerID || input.ownerID == 0 {
+		return nil, newNotFoundError(errTunnelNotFound)
 	}
 	haCount := input.HARelayCount
 	if haCount == 0 {
@@ -478,14 +469,6 @@ func updateTunnelLocked(ctx context.Context, id uint, input TunnelInput) (*model
 	}
 	if haCount < 1 || haCount > 10 {
 		return nil, newValidationError(errTunnelHACountInvalid)
-	}
-	prefTransport, err := normalizePreferredTransport(input.PreferredTransport)
-	if err != nil {
-		return nil, err
-	}
-	fallbacks, err := normalizeFallbackTransports(input.FallbackTransports)
-	if err != nil {
-		return nil, err
 	}
 	allowedCIDRs, err := normalizeCIDRList(input.AllowedTargetCIDRs)
 	if err != nil {
@@ -505,14 +488,13 @@ func updateTunnelLocked(ctx context.Context, id uint, input TunnelInput) (*model
 
 	tunnel.Name = name
 	tunnel.Description = strings.TrimSpace(input.Description)
-	tunnel.PoolID = poolID
-	if input.RegionID != nil {
+	if input.RegionID != nil && (tunnel.RegionID == nil || *input.RegionID != *tunnel.RegionID) {
 		tunnel.RegionID = input.RegionID
-		tunnel.OwnerUserID = input.ownerID
+		if err := validateRegionServiceBindings(ctx, tunnel); err != nil {
+			return nil, err
+		}
 	}
 	tunnel.HARelayCount = haCount
-	tunnel.PreferredTransport = prefTransport
-	tunnel.FallbackTransportsJSON = encodeJSONStringSlice(fallbacks)
 	tunnel.ClientProxyURL = strings.TrimSpace(input.ClientProxyURL)
 	tunnel.AllowedTargetCIDRsJSON = encodeJSONStringSlice(allowedCIDRs)
 	tunnel.BlockedTargetCIDRsJSON = encodeJSONStringSlice(blockedCIDRs)
@@ -533,8 +515,8 @@ func updateTunnelLocked(ctx context.Context, id uint, input TunnelInput) (*model
 	}
 
 	if err := repository.UpdateTunnelFields(ctx, tunnel,
-		"name", "description", "pool_id", "region_id", "owner_user_id", "ha_relay_count", "preferred_transport",
-		"fallback_transports_json", "client_proxy_url", "allowed_target_cidrs_json",
+		"name", "description", "region_id", "ha_relay_count",
+		"client_proxy_url", "allowed_target_cidrs_json",
 		"blocked_target_cidrs_json", "max_connectors", "enabled", "config_revision",
 		"auto_update_enabled", "update_channel", "update_tag", "metadata_json",
 	); err != nil {
@@ -546,32 +528,8 @@ func updateTunnelLocked(ctx context.Context, id uint, input TunnelInput) (*model
 	return tunnel, nil
 }
 
-func resolveTunnelIngressScope(ctx context.Context, current *model.Tunnel, input TunnelInput) (uint, error) {
-	if current != nil && current.OwnerUserID != 0 && current.OwnerUserID != input.ownerID {
-		return 0, newNotFoundError(errTunnelNotFound)
-	}
-	if input.RegionID == nil {
-		if current != nil && current.RegionID != nil {
-			return current.PoolID, nil
-		}
-		return resolvePoolIDForMutation(ctx, input.PoolID, input.PoolKey)
-	}
-	if input.ownerID == 0 {
-		return 0, newValidationError(errTunnelRegionInvalid)
-	}
-	if current == nil {
-		return 0, nil
-	}
-	if current.RegionID != nil && *current.RegionID == *input.RegionID {
-		return current.PoolID, nil
-	}
-	next := *current
-	next.RegionID, next.OwnerUserID = input.RegionID, input.ownerID
-	return current.PoolID, validateRegionServiceBindings(ctx, &next)
-}
-
 func validateRegionServiceBindings(ctx context.Context, tun *model.Tunnel) error {
-	services, err := repository.ListTunnelServices(ctx, tun.ID, 0)
+	services, err := repository.ListTunnelServices(ctx, tun.ID)
 	if err != nil {
 		return err
 	}
@@ -579,19 +537,14 @@ func validateRegionServiceBindings(ctx context.Context, tun *model.Tunnel) error
 		if !service.Enabled {
 			continue
 		}
-		if service.RelayID != 0 && service.EdgeNodeID == 0 {
-			return newValidationError(errTunnelRegionL4MigrationRequired)
-		}
 		if service.EdgeNodeID != 0 {
 			if err := validateL4Edge(ctx, tun, service.EdgeNodeID, service.ServiceType, service.ListenPort, service.ID, true); err != nil {
 				return err
 			}
 			continue
 		}
-		if service.RelayID == 0 {
-			if err := validateFloatingL4Port(ctx, tun, service.ServiceType, service.ListenPort, service.ID); err != nil {
-				return err
-			}
+		if err := validateFloatingL4Port(ctx, tun, service.ServiceType, service.ListenPort, service.ID); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -620,7 +573,6 @@ func DeleteTunnel(ctx context.Context, id uint) error {
 	if err := repository.DeleteTunnel(ctx, id); err != nil {
 		return err
 	}
-	websocket.NotifyTunnelRelayChanged(ctx, "")
 	websocket.NotifyAgentConfigChanged(ctx)
 	return nil
 }
@@ -666,7 +618,6 @@ func QuarantineTunnel(ctx context.Context, id uint, reason string) (*TunnelView,
 		return nil, err
 	}
 	websocket.DisconnectTunnel(ctx, tunnel.ID, trimmedReason)
-	websocket.NotifyTunnelRelayChanged(ctx, "")
 	websocket.NotifyAgentConfigChanged(ctx)
 
 	detail, err := GetTunnelDetail(ctx, id)
@@ -723,7 +674,6 @@ func RevokeConnector(ctx context.Context, tunnelID uint, connectorID string) err
 		return err
 	}
 	websocket.DisconnectTunnelConnector(ctx, connector.ConnectorID, "connector revoked", true)
-	websocket.NotifyTunnelRelayChanged(ctx, "")
 	websocket.NotifyAgentConfigChanged(ctx)
 	return nil
 }
@@ -747,7 +697,7 @@ func RequestTunnelBinaryUpdate(ctx context.Context, id uint, input BinaryUpdateI
 		tag = release.TagName
 	}
 	if _, _, ok := parseTunnelReleaseVersion(tag); !ok {
-		return nil, newValidationError(errRelayUpdateTagRequired)
+		return nil, newValidationError(errTunnelUpdateTagRequired)
 	}
 	if err := repository.UpdateTunnelColumns(ctx, tunnel, map[string]any{
 		colTunnelUpdateRequested: true,
@@ -769,6 +719,5 @@ func bumpTunnelAndNotify(ctx context.Context, tunnelID uint) {
 		return
 	}
 	websocket.NotifyTunnelChanged(ctx, tunnelID)
-	websocket.NotifyTunnelRelayChanged(ctx, "")
 	websocket.NotifyAgentConfigChanged(ctx)
 }

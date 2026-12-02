@@ -38,7 +38,7 @@ func TestComputeReleaseAPI(t *testing.T) {
 	require.NoError(t, conn.AutoMigrate(&model.SystemConfig{}, &model.TaskExecution{}, &model.Upload{}, &model.UploadStat{},
 		&model.OpenFlareNode{}, &model.ProxyRoute{}, &model.ComputeTarget{}, &model.OpenFlareNodeTag{}, &model.OpenFlareNodeTagBinding{},
 		&model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{},
-		&model.ComputeEdgeAttachment{}, &model.ComputePathObservation{}, &model.Tunnel{}, &model.TunnelRelayPool{}, &model.TunnelRelay{}))
+		&model.ComputeEdgeAttachment{}, &model.ComputePathObservation{}, &model.Tunnel{}))
 	storage := objectstore.DefaultConfig()
 	storage.Local.Root = t.TempDir()
 	configJSON, err := json.Marshal(storage)

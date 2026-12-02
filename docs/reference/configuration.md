@@ -199,7 +199,6 @@ Server、`openflare-edge`、调度器与存储任务运行时日志统一采用�
 | `tunnel_heartbeat_interval` | `int` | 隧道与中继心跳汇报间隔（毫秒） | `5000` |
 | `tunnel_lease_ttl_seconds` | `int` | 中继调度租约 TTL（秒） | `30` |
 | `tunnel_default_ha_relays` | `int` | 新建中继池默认高可用中继数 | `2` |
-| `relay_discovery_token` | `string` | `openflare-relay` 自动发现引导令牌 | `""` |
 | `search_engine_indexing_enabled` | `bool` | 是否允许搜索引擎收录 | `false` |
 | `menu_display_config` | `string` | 侧边菜单可见性覆盖（JSON `{url: enabled}`） | `{}` |
 | `pages_max_package_size_mb` | `int` | Pages 部署包大小上限（MiB，1–2048） | `100` |
