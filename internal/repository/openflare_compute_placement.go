@@ -121,6 +121,10 @@ func restoreComputeReplicas(tx *gorm.DB, project *model.ComputeProject, deployme
 	if len(replacements) == 0 {
 		return ErrComputeCapacityUnavailable
 	}
+	return replaceComputeReplicas(tx, project, deployment, unavailable, replacements)
+}
+
+func replaceComputeReplicas(tx *gorm.DB, project *model.ComputeProject, deployment *model.ComputeDeployment, unavailable []uint, replacements []model.ComputePreparation) error {
 	// Remove at most as many stale assignments as can be replaced.
 	removed := unavailable[:min(len(unavailable), len(replacements))]
 	if len(removed) > 0 {

@@ -5,6 +5,7 @@ package model
 
 import "time"
 
+// Node tag kinds distinguish ordinary routing tags from selectable subregions.
 const (
 	NodeTagOrdinary = "ordinary"
 	NodeTagRegion   = "region"
