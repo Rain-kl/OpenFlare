@@ -18,8 +18,10 @@ use pingora::{
     proxy::Session,
     server::ShutdownWatch,
     services::background::BackgroundService,
+    Result,
 };
 use pingora_http::{RequestHeader, ResponseHeader};
+use sha2::{Digest, Sha256};
 use std::{
     sync::{Arc, LazyLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -56,6 +58,23 @@ impl EdgeCache {
         self.storage
     }
 
+    pub(super) fn bind_resource(
+        &self,
+        key: &mut CacheKey,
+        route: u64,
+        host: &str,
+        request: &RequestHeader,
+    ) {
+        self.storage
+            .bind_resource(key, route, resource_id(route, host, request));
+    }
+
+    pub(super) async fn notify_write(&self, route: u64, host: &str, request: &RequestHeader) {
+        self.storage
+            .notify_write(route, resource_id(route, host, request))
+            .await;
+    }
+
     pub(super) fn sharing_key(
         &self,
         key: &mut CacheKey,
@@ -75,7 +94,7 @@ impl EdgeCache {
         {
             return;
         }
-        if sharing::allowed_request(request) {
+        if sharing::group_request(request) {
             self.storage
                 .scope_key(key, route.id, snapshot, max_object, request);
         }
@@ -119,6 +138,16 @@ impl EdgeCache {
 
 pub(super) fn allows_compute_request(request: &RequestHeader) -> bool {
     sharing::allowed_request(request)
+}
+
+pub(super) fn only_if_cached(request: &RequestHeader) -> bool {
+    CacheControl::from_req_headers(request).is_some_and(|control| control.only_if_cached())
+}
+
+fn has_refresh_directive(request: &RequestHeader) -> bool {
+    CacheControl::from_req_headers(request).is_some_and(|control| {
+        control.no_cache() || control.no_store() || control.has_key("max-age")
+    })
 }
 
 pub(super) struct IndexCleanup(&'static HttpStorage);
@@ -181,12 +210,65 @@ pub(super) fn key(
     )
 }
 
+fn resource_id(
+    route: u64,
+    host: &str,
+    request: &RequestHeader,
+) -> crate::ofc::peer::http_cache::ResourceId {
+    let mut digest = Sha256::new();
+    digest.update(route.to_be_bytes());
+    digest.update(host.as_bytes());
+    digest.update([0]);
+    digest.update(
+        request
+            .uri
+            .path_and_query()
+            .map_or(request.uri.path(), |value| value.as_str()),
+    );
+    digest.finalize()[..16]
+        .try_into()
+        .expect("fixed hash prefix")
+}
+
+pub(super) fn validation_changes_vary(
+    cached: &ResponseHeader,
+    validation: &ResponseHeader,
+) -> bool {
+    let names = |response: &ResponseHeader| {
+        response
+            .headers
+            .get_all(header::VARY)
+            .iter()
+            .flat_map(|value| {
+                value
+                    .to_str()
+                    .unwrap_or("*")
+                    .split(',')
+                    .map(|name| name.trim().to_ascii_lowercase())
+            })
+            .filter(|name| !name.is_empty())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    validation.headers.contains_key(header::VARY) && names(cached) != names(validation)
+}
+
+pub(super) fn use_validation_vary(
+    response: &mut ResponseHeader,
+    validation: &ResponseHeader,
+) -> Result<()> {
+    response.remove_header(&header::VARY);
+    for value in validation.headers.get_all(header::VARY) {
+        response.append_header(header::VARY, value)?;
+    }
+    Ok(())
+}
+
 pub(super) fn response(
     session: &Session,
     response: &ResponseHeader,
     policy: &CachePolicy,
     compute: bool,
-    validation: Option<ResponseHeader>,
+    validation: Option<&ResponseHeader>,
     response_delay: Duration,
 ) -> RespCacheable {
     if (compute && !sharing::allows_public_response(response))

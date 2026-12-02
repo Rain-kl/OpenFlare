@@ -51,9 +51,10 @@ zip 7z gz tar
 请求通过准入后，Edge 检查回源响应并把符合条件的对象保存到 OFC。
 
 * 带 `Set-Cookie`、`Vary: *`、`private` 或 `no-store` 的响应，以及 `206` 和带 `Content-Range` 的响应，跳过缓存。客户端的 `no-store` 请求绕过本机和邻居缓存。源站的 `no-cache` 响应可保存供条件验证，每次复用前都必须成功验证。
-* **缓存键隔离与 `Vary` 维度**：主缓存键对 `{snapshot_digest}|{max_object_bytes}|{scheme}|{host}|{request_uri}` 执行哈希（含查询串，日志与存储路径只留不透明哈希 ID），并通过 `Vary` 头列举请求头参与二次变体维度区分。
+* 缓存键包含站点配置摘要、对象大小限制、协议、Host 和完整 URI（含查询串）。Compute 还隔离部署及发布代次。`Vary` 指定需要区分的请求头。修改单个站点时，只切换该站点的缓存键。
 * **回源并发锁**：通过全局 `CacheLock`（60 秒超时、配合性能策略 `cache_lock_wait_timeout` 与 `cache_max_lock_retries`）合并回源，抑制缓存击穿；单对象上限同时受性能策略 `cache_max_object_mib` 与存储容量限制（磁盘模式下受节点内存预算 1/4 上限约束）。
 * 本机和邻居使用同一份缓存年龄。Edge 按上游 `Age`、`Date` 和响应时间计算剩余寿命。源站返回 `304` 时，用本次验证的 `Age` 和 `Date` 重新计算。允许使用陈旧响应时，普通站点的后台刷新和回源错误窗口默认各为 60 秒，可由源站指令调整。`no-cache`、`must-revalidate`、`proxy-revalidate` 和 `s-maxage` 响应到期后必须成功验证。
+* `only-if-cached` 只使用可直接复用的缓存响应，未命中返回 `504`。`304` 显式改变 `Vary` 时，本次验证的响应随附新规则，原 URL 的旧变体失效，后续请求按新规则重新填充。
 
 源站没有提供显式有效期时，默认 TTL 仅适用于后缀匹配的静态资源。HTML 响应和临时跳转需要源站声明有效期。
 
@@ -88,7 +89,7 @@ HTTP 正文和 Pages 使用同一套 OFC 存储，共享 `64 KiB` 分块、内�
 
 | 接口 | OFC 实现 |
 | --- | --- |
-| `Storage::lookup` / `HandleHit` | 用 Pingora 的完整键和变体查找，恢复 `CacheMeta`，固定活动记录。响应头发出前检查元数据及首块可读性，缺件或读入超出预算则回源。命中后逐块返回 `Bytes`，读到结尾或取消时释放引用。后段故障时中止该响应，逐出损坏记录。 |
+| `Storage::lookup` / `HandleHit` | 用 Pingora 的完整键和变体查找，恢复 `CacheMeta`，固定活动记录。响应头发出前，在 20 ms 内读取首块。缺件、损坏或超时按未命中处理，继续尝试邻居或回源。命中后逐块发送正文。 |
 | `get_miss_handler` / `HandleMiss` | 回源响应按块暂存，`write_body` 使用有界提交队列。收到完整响应且长度符合准入后才由 `finish` 原子发布元数据和数据引用。中断、超限或队列满则放弃缓存写入、释放预留，源站响应继续送达。首版保持 `support_streaming_partial_write=false`，并发请求由 Pingora 的 `CacheLock` 合并。 |
 | `update_meta` | 使用 `CacheMeta` 自带序列化。命中时通过 `CacheMeta::extensions` 携带原条目身份和代次，`304` 只更新仍匹配的元数据，继续引用已有响应体。被替换或删除的条目不能被晚到的 `304` 恢复。 |
 | `purge` / `expire` | 用 `CacheEntryId` 区分同键新旧记录，精确删除只作用于给定条目。主动失效同步撤下 L1 和 L2 映射，并拒绝旧代次的填充提交。单纯标陈旧时保留完整响应体，交由 Pingora 发起重验证。 |
@@ -99,13 +100,15 @@ Pingora 的重验证路径会把命中条目的扩展字段保留到 `update_met
 
 ### HTTP 区域共享条件
 
-在站点启用 HTTP 缓存并建立 OFC QUIC 会话后，在主控系统参数 `ofc_policy` 的 `http_groups` 中按线路组填写 `route_ids` 和正整数 `generation`。每组最多 128 个站点。只给不同 Edge 获取到等价源站表示的站点开启共享。共享键覆盖线路组、站点、代次、配置快照摘要、协议、Host、完整 URI 及 Pingora `Vary` 变体。站点配置更新切换快照命名空间，独立的失效操作可以递增组内 `generation`。每个节点收到新代次后只读新命名空间，新旧代次并存期间不会互相命中。
+在站点启用 HTTP 缓存并建立 OFC QUIC 会话后，在主控系统参数 `ofc_policy` 的 `http_groups` 中按线路组填写 `route_ids` 和正整数 `generation`。每组最多 128 个站点。只给不同 Edge 获取到等价源站表示的站点开启共享。共享键覆盖线路组、站点配置摘要、组代次、协议、Host、完整 URI 和 `Vary` 变体。更新站点配置或组代次会切换相应的缓存键。
 
-共享适用于无 Cookie、Authorization 和请求缓存控制指令的普通 GET。只共享完整的 `200` 响应，源站须显式提供 `public` 和 `s-maxage` 或 `max-age`，且响应不得带 `Set-Cookie`、`private`、`no-store` 或 `no-cache`。共享支持 `Vary: Accept, Accept-Encoding, Accept-Language` 的组合。入口随缓存键发送这三个请求头的值，邻居按源站声明直接选中对应变体，入口沿用 Pingora 的规则复核。 [HTTP 变体匹配](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.1)
+共享适用于无 Cookie 或 Authorization 的 GET，包括只读缓存的 `only-if-cached` 请求。要求重新验证或跳过缓存的请求指令会限制邻居查读。只共享完整的 `200` 响应，源站须显式提供 `public` 和 `s-maxage` 或 `max-age`，且响应不得带 `Set-Cookie`、`private`、`no-store` 或 `no-cache`。共享支持 `Vary: Accept, Accept-Encoding, Accept-Language` 的组合。入口随缓存键发送这三个请求头的值，邻居按源站声明直接选中对应变体，入口沿用 Pingora 的规则复核。 [HTTP 变体匹配](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.1)
 
-入口最多等 50 ms 接收邻居的响应头与首块。首块未及时到达、对象过期或变体未命中时回源。命中后按 8 KiB 校验并逐块发送，发送过程中断时结束本次响应。接收端核对总长度与流结束标记后，在后台通过同一套 OFC 存储提交本机副本，沿用原缓存年龄和过期时间。该副本用于本机命中。每台节点同时最多四个导入和四个导出，各对象正文限 256 KiB，元数据限 8 KiB。混合版本沿用原整对象传输格式。
+入口最多等 50 ms 接收邻居的响应头与首块。首块未及时到达、对象过期或变体未命中时回源。命中后按 8 KiB 校验并逐块发送，发送过程中断时结束本次响应。接收端核对总长度与流结束标记后，在后台通过同一套 OFC 存储提交本机副本，沿用原缓存年龄和过期时间。该副本用于本机命中。每台节点同时最多四个导入和四个导出，各对象正文限 256 KiB，元数据限 8 KiB。采用整份快照摘要的旧版 Edge 使用旧缓存键，滚动更新期间新版会对未命中对象重新填充。
 
 单机主动失效会封住该主键的远端读取，并阻止正在接收的旧副本落入索引。失效记录达到上限后，该节点暂停共享，直到缓存命名空间变化。全组清理以主控发布代次为准。 [OFC 区域查读](./edge-artifact-cache-framework.md#请求与切换)
+
+写请求收到源站成功或重定向响应时，入口清除同一 Host 和 URI 的所有本机变体及在途旧填充。启用 OFC 共享的站点会向可达的同组边缘节点传播该资源的失效通知，入口最多等待 300 ms 确认。查询邻居时要求资源写入版本一致。当前链路不可达时，本地失效仍会执行，断线节点自身的旧副本按有效期失效。
 
 ### 验收与切换
 

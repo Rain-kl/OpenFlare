@@ -748,11 +748,32 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
         cert_hash = hashlib.sha256((cert.strip() + "\n").encode()).hexdigest()
         if http_sharing:
             class PublicOrigin(Controller):
+                def do_POST(self):
+                    assert self.path == "/resource"
+                    self.server.resource = b"new"
+                    self.answer(b"updated")
+
                 def do_GET(self):
                     language = self.headers.get("Accept-Language", "en")
                     calls = self.server.calls
                     calls[self.path] = calls.get(self.path, 0) + 1
                     count = calls[self.path]
+                    if self.path == "/resource":
+                        return self.answer(getattr(self.server, "resource", b"old") + b":" + language.encode(), headers=(
+                            ("Cache-Control", "public, s-maxage=120"), ("Vary", "Accept-Language"),
+                        ))
+                    if self.path == "/changed-vary":
+                        if self.headers.get("If-None-Match") == '"old"':
+                            return self.answer(b"", status=304, headers=(
+                                ("Cache-Control", "s-maxage=60"), ("Vary", "Accept-Encoding"),
+                            ))
+                        if count == 1:
+                            return self.answer(b"saved", headers=(
+                                ("Cache-Control", "s-maxage=0"), ("ETag", '"old"'), ("Vary", "Accept-Language"),
+                            ))
+                        return self.answer(b"replacement", headers=(
+                            ("Cache-Control", "s-maxage=60"), ("Vary", "Accept-Encoding"),
+                        ))
                     if self.path == "/must-validate":
                         if count > 1:
                             return self.answer(b"origin failed", status=503)
@@ -1008,13 +1029,13 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 a.ofc_neighbors, b.ofc_neighbors = [advertise(b)], [advertise(a)]
                 wait_for(lambda: reported_link(a, b) & reported_link(b, a), seconds=20)
 
-                def get(port, path, language="en", headers=(), on_first=None, status=200):
+                def get(port, path, language="en", headers=(), on_first=None, status=200, method="GET"):
                     with socket.create_connection(("127.0.0.1", port), 4) as raw:
                         client = http.client.HTTPSConnection("127.0.0.1", port, timeout=4,
                                                              context=ssl._create_unverified_context())
                         client.sock = client._context.wrap_socket(raw, server_hostname="cache.edge.test")
                         try:
-                            client.request("GET", path, headers={"Host": "cache.edge.test", "Accept-Language": language, **dict(headers)})
+                            client.request(method, path, headers={"Host": "cache.edge.test", "Accept-Language": language, **dict(headers)})
                             response = client.getresponse()
                             assert response.status == status, response.status
                             first = on_first(response) if on_first is not None else b""
@@ -1084,6 +1105,37 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 assert get(a_port, "/request-directives", headers=no_store)[0] == b"en:1"
                 assert get(a_port, "/request-directives", headers=no_cache)[0] == b"en:2"
                 assert get(a_port, "/request-directives", headers=no_cache)[0] == b"en:3"
+
+                only_cached = (("Cache-Control", "only-if-cached"),)
+                get(a_port, "/cold", headers=only_cached, status=504)
+                assert "/cold" not in origin.calls
+                assert get(a_port, "/resource")[0] == b"old:en"
+                assert get(a_port, "/resource", "fr")[0] == b"old:fr"
+                assert get(b_port, "/resource", headers=only_cached)[0] == b"old:en"
+                assert get(b_port, "/resource", "fr")[0] == b"old:fr"
+                assert get(a_port, "/resource", method="POST")[0] == b"updated"
+                assert get(b_port, "/resource")[0] == b"new:en"
+                assert get(a_port, "/resource", "fr")[0] == b"new:fr"
+
+                def expect_updated_vary(response):
+                    assert response.getheader("Vary") == "Accept-Encoding"
+                    return b""
+
+                assert get(a_port, "/changed-vary")[0] == b"saved"
+                assert get(a_port, "/changed-vary", on_first=expect_updated_vary)[0] == b"saved"
+                assert get(a_port, "/changed-vary", on_first=expect_updated_vary)[0] == b"replacement"
+                assert origin.calls["/changed-vary"] == 3
+
+                assert get(a_port, "/route-revision")[0] == b"en:1"
+                changed = json.loads(active["payload_json"])
+                changed["snapshot"]["routes"][0]["origin_host"] = "unrelated.example"
+                payload = json.dumps(changed)
+                a.active = {**active, "version": "pingora-fixture-2", "release_sequence": 2,
+                            "payload_json": payload, "payload_checksum": hashlib.sha256(payload.encode()).hexdigest()}
+                wait_for(lambda: any(heartbeat.get("current_version") == a.active["version"]
+                                     for heartbeat in a.heartbeats), seconds=20)
+                assert get(a_port, "/route-revision")[0] == b"en:1"
+                assert get(b_port, "/route-revision")[0] == b"en:1"
 
                 assert get(a_port, "/invalidate")[0] == b"en:1"
                 b.ofc_http = {**b.ofc_http, "generation": 2}
@@ -1921,7 +1973,7 @@ def main(binary):
                 state_file = path / "performance-policy.json"
                 assert json.loads(state_file.read_text())["settings"]["threads"] == 2
                 wait_for(lambda: (path / "ofc").is_dir())
-                assert request("cache.edge.test", "/cache-test")[0] == 200
+                wait_for(lambda: request("cache.edge.test", "/cache-test")[0] == 200)
                 assert request("cache.edge.test", "/cache-test")[0] == 200
                 assert origin_server.origins["/cache-test"] == 1
                 for bucket in ("first", "second"):
