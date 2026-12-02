@@ -86,11 +86,11 @@ impl Identity {
     fn transport() -> Arc<quinn::TransportConfig> {
         let mut config = quinn::TransportConfig::default();
         config
-            .max_concurrent_bidi_streams(8u32.into())
+            .max_concurrent_bidi_streams(16u32.into())
             .max_concurrent_uni_streams(0u32.into())
-            .stream_receive_window((128u32 << 10).into())
-            .receive_window((512u32 << 10).into())
-            .send_window(512 << 10)
+            .stream_receive_window((2u32 << 20).into())
+            .receive_window((2u32 << 20).into())
+            .send_window(2 << 20)
             .keep_alive_interval(Some(std::time::Duration::from_secs(5)));
         Arc::new(config)
     }

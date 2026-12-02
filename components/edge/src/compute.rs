@@ -33,9 +33,9 @@ use tokio::{
 };
 
 pub(crate) const STREAM_PREFIX: u8 = 0;
-const MAX_STREAMS: usize = 4;
+const MAX_STREAMS: usize = 8;
+const RESPONSE_BUFFER: usize = 64 * 1024;
 const OPEN_TIMEOUT: Duration = Duration::from_millis(750);
-const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_INTENT: usize = 4096;
 const ACCEPTED: u8 = 1;
 
@@ -198,57 +198,70 @@ impl Ingress {
         })?;
         let budget = budget.min(OPEN_TIMEOUT);
         let mut incoming = aio::join(receive, send);
-        timeout(CALL_TIMEOUT, async {
-            if let Some(next) = next {
-                // Forward the terminal hop's acknowledgement in the response stream.
-                let mut outgoing = timeout(budget, open(&next, &message)).await??;
-                aio::copy_bidirectional(&mut incoming, &mut outgoing).await?;
-                return Ok(());
-            }
-            let mut headers = http::HeaderMap::new();
-            headers.insert(NODE_HEADER, intent.node.into());
-            headers.insert(DEPLOYMENT_HEADER, intent.deployment.into());
-            headers.insert(GRANT_HEADER, intent.grant.parse()?);
-            if let Some((socket, verifier)) =
-                self.routes
-                    .mesh_export(intent.project, intent.deployment, intent.node)
-            {
-                ensure!(
-                    verifier.authorize(&headers) == Some(intent.deployment),
-                    "Edge Compute grant is invalid"
-                );
-                if let Ok(Ok(mut local)) =
-                    timeout(budget, UnixStream::connect(socket.as_ref())).await
-                {
-                    incoming.write_u8(ACCEPTED).await?;
-                    aio::copy_bidirectional(&mut incoming, &mut local).await?;
-                    return Ok(());
-                }
-            }
-            ensure!(
-                self.routes
-                    .can_export_attachment(intent.project, intent.deployment, intent.node),
-                "Edge Compute deployment is unavailable on this Edge"
-            );
-            let attachment = self
-                .attachments
-                .as_ref()
-                .context("Compute Edge attachment is unavailable")?;
-            let (address, verifier) = attachment
-                .compute_endpoint(intent.node)
-                .await
-                .context("Compute Edge attachment is offline")?;
+        if let Some(next) = next {
+            // Forward the terminal hop's acknowledgement in the response stream.
+            let mut outgoing = timeout(budget, open(&next, &message)).await??;
+            aio::copy_bidirectional_with_sizes(
+                &mut incoming,
+                &mut outgoing,
+                8 * 1024,
+                RESPONSE_BUFFER,
+            )
+            .await?;
+            return Ok(());
+        }
+        let mut headers = http::HeaderMap::new();
+        headers.insert(NODE_HEADER, intent.node.into());
+        headers.insert(DEPLOYMENT_HEADER, intent.deployment.into());
+        headers.insert(GRANT_HEADER, intent.grant.parse()?);
+        if let Some((socket, verifier)) =
+            self.routes
+                .mesh_export(intent.project, intent.deployment, intent.node)
+        {
             ensure!(
                 verifier.authorize(&headers) == Some(intent.deployment),
                 "Edge Compute grant is invalid"
             );
-            let mut connector = timeout(budget, TcpStream::connect(address)).await??;
-            connector.set_nodelay(true)?;
-            incoming.write_u8(ACCEPTED).await?;
-            aio::copy_bidirectional(&mut incoming, &mut connector).await?;
-            Ok(())
-        })
-        .await?
+            if let Ok(Ok(mut local)) = timeout(budget, UnixStream::connect(socket.as_ref())).await {
+                incoming.write_u8(ACCEPTED).await?;
+                aio::copy_bidirectional_with_sizes(
+                    &mut incoming,
+                    &mut local,
+                    8 * 1024,
+                    RESPONSE_BUFFER,
+                )
+                .await?;
+                return Ok(());
+            }
+        }
+        ensure!(
+            self.routes
+                .can_export_attachment(intent.project, intent.deployment, intent.node),
+            "Edge Compute deployment is unavailable on this Edge"
+        );
+        let attachment = self
+            .attachments
+            .as_ref()
+            .context("Compute Edge attachment is unavailable")?;
+        let (address, verifier) = attachment
+            .compute_endpoint(intent.node)
+            .await
+            .context("Compute Edge attachment is offline")?;
+        ensure!(
+            verifier.authorize(&headers) == Some(intent.deployment),
+            "Edge Compute grant is invalid"
+        );
+        let mut connector = timeout(budget, TcpStream::connect(address)).await??;
+        connector.set_nodelay(true)?;
+        incoming.write_u8(ACCEPTED).await?;
+        aio::copy_bidirectional_with_sizes(
+            &mut incoming,
+            &mut connector,
+            8 * 1024,
+            RESPONSE_BUFFER,
+        )
+        .await?;
+        Ok(())
     }
 }
 
@@ -356,13 +369,13 @@ impl AsyncRead for QuicStream {
             match Pin::new(&mut stream.io).poll_read(cx, &mut ack) {
                 Poll::Pending if deadline.as_mut().poll(cx).is_pending() => return Poll::Pending,
                 Poll::Pending => {
-                    return Poll::Ready(Err(acceptance_error(io::ErrorKind::TimedOut.into())))
+                    return Poll::Ready(Err(acceptance_error(io::ErrorKind::TimedOut.into())));
                 }
                 Poll::Ready(Err(error)) => return Poll::Ready(Err(acceptance_error(error))),
                 Poll::Ready(Ok(())) if ack.filled() != [ACCEPTED] => {
                     return Poll::Ready(Err(acceptance_error(
                         io::ErrorKind::ConnectionRefused.into(),
-                    )))
+                    )));
                 }
                 Poll::Ready(Ok(())) => stream.acceptance_deadline = None,
             }

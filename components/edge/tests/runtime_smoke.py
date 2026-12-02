@@ -790,10 +790,13 @@ def start_controller(version):
 
 def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, large_archive=False,
              two_hop=False, three_hop=False, origin_join=False, owner_fill=False, probe=False, handover=False,
-             backbone=False, http_cache=False, compute_mesh=False, tunnel_connector=None, compute_ingress=None):
+             backbone=False, http_cache=False, compute_mesh=False, tunnel_connector=None, compute_ingress=None,
+             compute_pages_mesh=None, compute_benchmark=None):
     version = binary_version(binary)
     routed = two_hop or three_hop or backbone
-    block_count = 129 if benchmark or large_archive else 16 if routed or owner_fill or handover else 9 if origin_join else 6
+    block_count = (129 if (benchmark or large_archive or compute_benchmark is not None)
+                   else 16 if (routed or owner_fill or handover or compute_pages_mesh)
+                   else 9 if origin_join else 6)
     body = b"".join(bytes([byte]) * OFPD_BLOCK for byte in range(1, block_count + 1))
     package, descriptor, _ = make_ofpd({"site/asset.bin": body, "site/index.html": b"", "outside.txt": b""})
     path_offset = OFPD_HEADER + len(body)
@@ -816,8 +819,9 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
         root = Path(root)
         certificate, key = root / "cert.pem", root / "key.pem"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-                        "-subj", "/CN=pages.edge.test", "-days", "1", "-out", str(certificate),
-                        "-keyout", str(key)], check=True, capture_output=True)
+                        "-subj", "/CN=pages.edge.test", "-days", "1",
+                        "-addext", "subjectAltName=DNS:pages.edge.test,DNS:compute.edge.test,DNS:direct.edge.test,DNS:proxy-direct.edge.test,DNS:local.edge.test,DNS:tunnel.edge.test,DNS:wasi.edge.test",
+                        "-out", str(certificate), "-keyout", str(key)], check=True, capture_output=True)
         cert, key_pem = certificate.read_text(), key.read_text()
         cert_hash = hashlib.sha256((cert.strip() + "\n").encode()).hexdigest()
         if http_cache:
@@ -907,6 +911,26 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                                                     upstream_type="compute", compute_project_id=1,
                                                     compute_region_id=7)]
             snapshot["snapshot"]["waf"]["bindings"] = []
+        if compute_pages_mesh:
+            snapshot["snapshot"]["routes"] = [
+                pages_route,
+                route("", 20, "compute.edge.test", upstreams=[], upstream_type="compute",
+                      compute_project_id=1, compute_region_id=7),
+            ]
+            snapshot["snapshot"]["waf"]["bindings"] = []
+        if compute_benchmark is not None:
+            snapshot["snapshot"]["routes"] = [
+                pages_route,
+                route("", 20, "compute.edge.test", upstreams=[], upstream_type="compute",
+                      compute_project_id=1, compute_region_id=7),
+                route("", 21, "direct.edge.test", upstreams=[], upstream_type="compute",
+                      compute_project_id=2, compute_region_id=7),
+                route("", 22, "local.edge.test", upstreams=[], upstream_type="compute",
+                      compute_project_id=3, compute_region_id=7),
+                route("", 23, "wasi.edge.test", upstreams=[], upstream_type="compute",
+                      compute_project_id=4, compute_region_id=7),
+            ]
+            snapshot["snapshot"]["waf"]["bindings"] = []
         if tunnel_connector:
             snapshot["snapshot"]["routes"] = [route("", 20, "tunnel.edge.test", upstreams=[],
                                                     upstream_type="tunnel", tunnel_id=7)]
@@ -949,7 +973,8 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
             while http_port == tls_port:
                 tls_port = unused_port()
             node.performance = json.loads(Path(__file__).with_name("performance_policy.json").read_text())
-            node.performance.update(threads=1, ofc_memory_capacity_mib=16 if benchmark else 1,
+            use_large_mem = benchmark or bool(compute_pages_mesh) or compute_benchmark is not None
+            node.performance.update(threads=1, ofc_memory_capacity_mib=16 if use_large_mem else 1,
                                     ofc_peer_port=unused_port(socket.SOCK_DGRAM))
             if prewarm:
                 capacity = 12 if large_archive else 2
@@ -959,7 +984,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
             node.cert_keys = {"1": (cert_hash, key_pem)}
             node.active = active
             node.pages, node.ofpd = pages, {1: package}
-            if benchmark or origin_join or owner_fill:
+            if benchmark or origin_join or owner_fill or compute_benchmark is not None:
                 node.benchmark_digest = descriptor["sha256"]
                 node.benchmark_body_end = path_offset
                 node.benchmark_origin_delay = 0.0
@@ -998,6 +1023,14 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
 
         def spans(node):
             return [(start, end) for _, start, end in node.ofpd_reads if start < path_offset]
+
+        def latest_links(node):
+            if not node.heartbeats:
+                return {}
+            return {link["node_id"]: link["connection_id"]
+                    for link in node.heartbeats[-1].get("ofc_peer", {}).get("links", [])
+                    if not link.get("probe", False) and not link.get("staging", False)
+                    and link["rtt_micros"] > 0}
 
         def reported_link(node, peer, *, probe=False, staging=False, backbone=False):
             return {link["connection_id"] for heartbeat in node.heartbeats
@@ -1227,6 +1260,691 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                     print((work / "compute.log").read_text(), file=sys.stderr)
                     raise
                 print("Real WASI Compute served through its single-port Edge attachment, locally and over Mesh")
+                return
+            def wire_b64(data):
+                return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+            def sign_compute_grant(key_path, compute_node_id, deployment_id, caller, exp, scratch_path, *, keyform="DER"):
+                value = f"of-compute-direct-v1:{compute_node_id}:{deployment_id}:{caller}:{exp}"
+                scratch_path.write_text(value)
+                sig = subprocess.check_output([
+                    "openssl", "pkeyutl", "-sign", "-inkey", str(key_path),
+                    "-keyform", keyform, "-rawin", "-in", str(scratch_path),
+                ])
+                return f"{value}.{wire_b64(sig)}"
+
+            def start_wasi_ingress_worker(node, compute_binary, package_path, *, token, compute_node_id,
+                                          project_id, tag, host_fingerprint, extra_args=()):
+                package_bytes = Path(package_path).read_bytes()
+                noise_port = unused_port()
+                noise_key = root / f"noise-{tag}.pem"
+                subprocess.run(["openssl", "genpkey", "-algorithm", "X25519", "-out", str(noise_key)], check=True)
+                def key_bytes(*options):
+                    return subprocess.check_output(["openssl", "pkey", "-in", str(noise_key), *options, "-outform", "DER"])[-32:]
+                private_key, public_key = (base64.b64encode(d).decode() for d in (key_bytes(), key_bytes("-pubout")))
+                seed = hmac.digest(token.encode(), b"openflare:compute-direct:v1", "sha256")
+                sign_key = root / f"compute-{tag}-key.der"
+                sign_key.write_bytes(bytes.fromhex("302e020100300506032b657004220420") + seed)
+                call_key = subprocess.check_output(
+                    ["openssl", "pkey", "-in", str(sign_key), "-inform", "DER", "-pubout", "-outform", "DER"]
+                )[-32:]
+                relay_id = (1 << 31) + 2
+                service_name = f"compute_node_{compute_node_id}_{relay_id}"
+                att_token = f"attachment-{tag}-{relay_id}"
+                grant_entry = dict(
+                    relay_id=relay_id, relay_public_id=node.node_id, service_name=service_name,
+                    transport="noise", token=att_token, public_addr="127.0.0.1",
+                    transport_port=noise_port, noise_public_key=public_key,
+                )
+                node.tunnel_ingress = dict(
+                    port=noise_port, noise_private_key=private_key, noise_public_key=public_key,
+                    services=[dict(service_name=service_name, service_type="compute_ingress",
+                                   compute_node_id=compute_node_id, compute_call_key=wire_b64(call_key),
+                                   transport="noise", state="active", token=att_token)],
+                )
+                def is_verified():
+                    return bool(node.heartbeats and any(
+                        p["service_name"] == service_name
+                        for p in node.heartbeats[-1].get("tunnel_ingress", {}).get("verified_attachments", [])
+                    ))
+                def inline_res(value):
+                    encoded = json.dumps(value)
+                    return dict(sha256=hashlib.sha256(encoded.encode()).hexdigest(), inline_json=encoded)
+                def resources_fn():
+                    return {
+                        # Controller.do_GET fixture serves packages at /deployments/2/package.
+                        "compute.v1": inline_res([dict(
+                            id=2, project_id=project_id, revision=1, attempt=0, active=True,
+                            package_sha256=hashlib.sha256(package_bytes).hexdigest(),
+                            package_size=len(package_bytes),
+                        )]),
+                        "compute_onboarding.v1": inline_res(dict(
+                            node_id=compute_node_id, relay_required=True, relay_reason="edge_ingress", max_relay_paths=2,
+                            candidate_relays=[dict(
+                                id=grant_entry["relay_id"], public_addr=grant_entry["public_addr"],
+                                transport_port=grant_entry["transport_port"], noise_public_key=grant_entry["noise_public_key"],
+                                supported_transports=["noise"], weight=100,
+                            )],
+                            attachments=[dict(grant_entry, verified=True)] if is_verified() else [],
+                        )),
+                    }
+                node.compute_fixture = dict(token=token, package=package_bytes, ready=threading.Event(),
+                                            grants={relay_id: grant_entry}, resources=resources_fn)
+                wait_for(lambda: any(hb.get("tunnel_ingress", {}).get("port") == noise_port for hb in node.heartbeats))
+                work = root / f"compute-{tag}"
+                work.mkdir(mode=0o700)
+                token_path = work / "token"
+                token_path.write_text(token)
+                sock_path = work / "invoke.sock"
+                with (work / "compute.log").open("w") as log:
+                    worker = subprocess.Popen(
+                        [compute_binary, "--server-url", f"http://127.0.0.1:{node.server_port}",
+                         "--token-file", str(token_path), "--control-socket", str(work / "controller.sock"),
+                         "--socket", str(sock_path), "--host-fingerprint", host_fingerprint, *extra_args],
+                        stdout=log, stderr=subprocess.STDOUT,
+                    )
+                cleanup.callback(stop, worker)
+                wait_for(lambda: node.compute_fixture["ready"].is_set() and is_verified(), seconds=25)
+                return work, sock_path, sign_key, call_key
+
+            if compute_pages_mesh:
+                compute_binary, package_path = compute_pages_mesh
+                c, c_port, _ = start_node("fixture-c")
+                # Prewarm Pages blocks ONLY on C (region-west, no public tunnel_ingress).
+                assert wait_for(lambda: request(c_port, 0, 8 * OFPD_BLOCK - 1) == (206, body[:8 * OFPD_BLOCK]))
+                for port in (a_port, b_port):
+                    tail = 15 * OFPD_BLOCK
+                    assert wait_for(lambda: request(port, tail, tail) == (206, body[tail:tail + 1]))
+                for node in (a, b, c):
+                    node.ofpd_reads.clear()
+
+                retired_port = unused_port()
+                work, _, sign_key, _ = start_wasi_ingress_worker(
+                    b, compute_binary, package_path,
+                    token="compute-5a-fixture", compute_node_id=3, project_id=1, tag="5a",
+                    host_fingerprint="region-east-compute",
+                    extra_args=("--direct-listen", f"127.0.0.1:{retired_port}"),
+                )
+                try:
+                    with socket.socket() as direct:
+                        assert direct.connect_ex(("127.0.0.1", retired_port)) != 0
+                    # A and C stay without public tunnel_ingress (port == 0).
+                    assert wait_for(lambda: a.heartbeats and a.heartbeats[-1].get("tunnel_ingress", {}).get("port") == 0)
+                    assert wait_for(lambda: c.heartbeats and c.heartbeats[-1].get("tunnel_ingress", {}).get("port") == 0)
+
+                    a_peer, b_peer, c_peer = map(advertise, (a, b, c))
+                    a.ofc_neighbors = [b_peer, c_peer]
+                    b.ofc_neighbors = [a_peer, c_peer]
+                    c.ofc_neighbors = [a_peer, b_peer]
+                    edge_ab = graph_edge(a, b, a_peer, b_peer, compute=True, three_hop=True)
+                    edge_ac = graph_edge(a, c, a_peer, c_peer, compute=True, three_hop=True)
+                    edge_bc = dict(graph_edge(b, c, b_peer, c_peer, compute=True, three_hop=True), rtt_micros=2000)
+                    for node in (a, b, c):
+                        node.ofc_graph_revision = "three-hop.v1"
+                        node.ofc_graph = [edge_ab, edge_ac, edge_bc]
+                    wait_for_graph(3)
+
+                    def publish_5a(node, caller, *paths):
+                        expires = int(time.time()) + 120
+                        signed_grant = sign_compute_grant(sign_key, 3, 2, caller, expires, work / f"intent-{caller}")
+                        target = dict(project_id=1, region_id=7, deployment_id=9, release_sequence=1, rolling=True)
+                        signed = [dict(path, expires_at=expires, grant=signed_grant) for path in paths]
+                        node.compute_routes = dict(compute_releases=[target], compute_routes=[
+                            dict(target, replicas=[dict(node_id=3, deployment_id=2, paths=signed)])])
+
+                    publish_5a(b, 1, dict(kind="edge_ingress"))
+                    publish_5a(a, 2, dict(kind="ofc", ofc_peers=[b.node_id]))
+                    publish_5a(c, 3, dict(kind="ofc", ofc_peers=[b.node_id]))
+
+                    def sni_get(port, host, path="/", extra_headers=()):
+                        ctx = ssl._create_unverified_context()
+                        with socket.create_connection(("127.0.0.1", port), 4) as raw:
+                            with ctx.wrap_socket(raw, server_hostname=host) as tls:
+                                conn = http.client.HTTPSConnection(host, port, timeout=4, context=ctx)
+                                conn.sock = tls
+                                conn.request("GET", path, headers={"Host": host, **dict(extra_headers)})
+                                resp = conn.getresponse()
+                                return resp.status, resp.read()
+
+                    expected_compute = {"ok": True, "message": "Hello from OpenFlare Compute"}
+                    for label, port in (("fixture-a(west,no-ingress)", a_port),
+                                        ("fixture-b(east,ingress)", b_port),
+                                        ("fixture-c(west,no-ingress)", c_port)):
+                        status, payload = wait_for(lambda: (r if (r := sni_get(port, "compute.edge.test"))[0] == 200 else None))
+                        assert json.loads(payload) == expected_compute, (label, status, payload)
+                        p_status, p_body = sni_get(port, "pages.edge.test", "/asset.bin",
+                                                   (("Authorization", basic), ("Range", f"bytes=0-{4 * OFPD_BLOCK - 1}")))
+                        assert (p_status, p_body) == (206, body[:4 * OFPD_BLOCK]), (label, p_status)
+                    assert not spans(a) and not spans(b) and not spans(c), (spans(a), spans(b), spans(c))
+
+                    # Fault 1: sever direct A<->B link; A (west, no ingress) must reach Compute via A->C->B.
+                    a.ofc_neighbors, b.ofc_neighbors = [c_peer], [c_peer]
+                    for node in (a, b, c):
+                        node.ofc_graph = [edge_ac, edge_bc]
+                    wait_for_graph(2)
+                    wait_for(lambda: b.node_id not in latest_links(a) and a.node_id not in latest_links(b), seconds=20)
+                    status, payload = wait_for(lambda: (r if (r := sni_get(a_port, "compute.edge.test"))[0] == 200 else None))
+                    assert json.loads(payload) == expected_compute
+
+                    # Fault 2: restore A<->B and sever A<->C; A fetches cold blocks 4..7 from C via A->B->C.
+                    a.ofc_neighbors, b.ofc_neighbors, c.ofc_neighbors = [b_peer], [a_peer, c_peer], [b_peer]
+                    wait_for(lambda: b.node_id in latest_links(a) and a.node_id in latest_links(b)
+                             and c.node_id not in latest_links(a) and a.node_id not in latest_links(c), seconds=20)
+                    cid_ab = latest_links(a)[b.node_id]
+                    assert cid_ab == latest_links(b)[a.node_id]
+                    edge_ab_new = dict(edge_ab, connection_id=cid_ab, valid_until_unix=int(time.time()) + 25)
+                    edge_bc_fresh = dict(edge_bc, valid_until_unix=int(time.time()) + 25)
+                    applied = [log.read_text().count("Edge mesh link graph applied") for log in logs]
+                    for node in (a, b, c):
+                        node.ofc_graph = [edge_ab_new, edge_bc_fresh]
+                    wait_for(lambda: all(log.read_text().count("Edge mesh link graph applied") > count
+                                         for log, count in zip(logs, applied)))
+                    p_status, p_body = sni_get(a_port, "pages.edge.test", "/asset.bin",
+                                               (("Authorization", basic),
+                                                ("Range", f"bytes={4 * OFPD_BLOCK}-{8 * OFPD_BLOCK - 1}")))
+                    assert (p_status, p_body) == (206, body[4 * OFPD_BLOCK:8 * OFPD_BLOCK]), p_status
+                    assert not spans(a) and not spans(b) and not spans(c), (spans(a), spans(b), spans(c))
+                    wait_for(lambda: "OFC routed batch forwarded" in logs[1].read_text())
+
+                    summary = {
+                        "topology": {
+                            "owner": "single-owner",
+                            "regions": {"east": [b.node_id], "west": [a.node_id, c.node_id]},
+                            "tunnel_ingress_ports": {
+                                a.node_id: a.heartbeats[-1].get("tunnel_ingress", {}).get("port"),
+                                b.node_id: b.heartbeats[-1].get("tunnel_ingress", {}).get("port"),
+                                c.node_id: c.heartbeats[-1].get("tunnel_ingress", {}).get("port"),
+                            },
+                            "compute_region_id": 7,
+                            "pages_prewarmed_on": c.node_id,
+                        },
+                        "checks": {
+                            "compute_all_edges_200": True,
+                            "pages_all_edges_206_zero_origin": True,
+                            "compute_backup_2hop_a_c_b_after_ab_cut": True,
+                            "pages_backup_2hop_a_b_c_after_ac_cut_zero_origin": True,
+                        },
+                    }
+                    print(json.dumps(summary), flush=True)
+                    print("5A two-region Compute + Pages Mesh acceptance passed")
+                except Exception:
+                    print((work / "compute.log").read_text(), file=sys.stderr)
+                    raise
+                return
+            if compute_benchmark is not None:
+                c, c_port, _ = start_node("fixture-c")
+                bench_chunk = b"0123456789abcdef" * 4096  # 64 KiB
+                small_body = b'{"ok":true,"message":"deterministic-compute-bench"}\n'
+
+                class BenchHandler(socketserver.BaseRequestHandler):
+                    def handle(self):
+                        sock = self.request
+                        if sock.family in (socket.AF_INET, socket.AF_INET6):
+                            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                        buf = b""
+                        try:
+                            while True:
+                                while b"\r\n\r\n" not in buf:
+                                    chunk = sock.recv(8192)
+                                    if not chunk:
+                                        return
+                                    buf += chunk
+                                head_bytes, buf = buf.split(b"\r\n\r\n", 1)
+                                lines = head_bytes.decode("latin1").split("\r\n")
+                                _, target, _ = lines[0].split(" ", 2)
+                                req_headers = {k.strip().lower(): v.strip()
+                                               for line in lines[1:] if ":" in line
+                                               for k, v in [line.split(":", 1)]}
+                                cl = int(req_headers.get("content-length", "0"))
+                                while len(buf) < cl:
+                                    chunk = sock.recv(8192)
+                                    if not chunk:
+                                        return
+                                    buf += chunk
+                                buf = buf[cl:]
+                                close_conn = req_headers.get("connection", "").lower() == "close"
+                                conn_hdr = "Connection: close" if close_conn else "Connection: keep-alive"
+                                parsed = urllib.parse.urlsplit(target)
+                                params = urllib.parse.parse_qs(parsed.query)
+                                if parsed.path == "/small":
+                                    sock.sendall(
+                                        f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                                        f"Content-Length: {len(small_body)}\r\n{conn_hdr}\r\n\r\n".encode()
+                                        + small_body
+                                    )
+                                elif parsed.path == "/stream":
+                                    total = int(params.get("bytes", [str(16 << 20)])[0])
+                                    sock.sendall(
+                                        f"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                                        f"Content-Length: {total}\r\n{conn_hdr}\r\n\r\n".encode()
+                                    )
+                                    remaining = total
+                                    mv = memoryview(bench_chunk)
+                                    while remaining > 0:
+                                        send_n = min(remaining, len(bench_chunk))
+                                        sock.sendall(mv[:send_n])
+                                        remaining -= send_n
+                                elif parsed.path == "/hold":
+                                    ms = int(params.get("ms", ["300"])[0])
+                                    time.sleep(ms / 1000.0)
+                                    sock.sendall(
+                                        f"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n{conn_hdr}\r\n\r\nok".encode()
+                                    )
+                                elif parsed.path == "/drip":
+                                    count = int(params.get("count", ["12"])[0])
+                                    interval_ms = int(params.get("interval_ms", ["1000"])[0])
+                                    sock.sendall(
+                                        f"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n{conn_hdr}\r\n\r\n".encode()
+                                    )
+                                    for idx in range(count):
+                                        sock.sendall(b"a\r\n0123456789\r\n")
+                                        if idx + 1 < count:
+                                            time.sleep(interval_ms / 1000.0)
+                                    sock.sendall(b"0\r\n\r\n")
+                                else:
+                                    sock.sendall(
+                                        f"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n{conn_hdr}\r\n\r\n".encode()
+                                    )
+                                if close_conn:
+                                    return
+                        except OSError:
+                            return
+
+                class FastTCPServer(socketserver.ThreadingTCPServer):
+                    allow_reuse_address = True
+                    daemon_threads = True
+
+                class FastUnixServer(socketserver.ThreadingUnixStreamServer):
+                    daemon_threads = True
+
+                tcp_backend = FastTCPServer(("127.0.0.1", 0), BenchHandler)
+                tcp_port = tcp_backend.server_address[1]
+                threading.Thread(target=tcp_backend.serve_forever, daemon=True).start()
+                cleanup.callback(tcp_backend.server_close)
+                cleanup.callback(tcp_backend.shutdown)
+
+                sock_path = root / "bench-compute.sock"
+                unix_backend = FastUnixServer(str(sock_path), BenchHandler)
+                threading.Thread(target=unix_backend.serve_forever, daemon=True).start()
+                cleanup.callback(unix_backend.server_close)
+                cleanup.callback(unix_backend.shutdown)
+
+                sign_key, intent = root / "bench-sign.pem", root / "bench-grant.txt"
+                subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(sign_key)], check=True)
+                public_key = subprocess.check_output(
+                    ["openssl", "pkey", "-in", str(sign_key), "-pubout", "-outform", "DER"])[-32:]
+                expires = int(time.time()) + 100
+
+                def bench_grant(deployment_id, caller, exp=None):
+                    return sign_compute_grant(
+                        sign_key, 3, deployment_id, caller, exp or (int(time.time()) + 100), intent, keyform="PEM"
+                    )
+
+                def proc_cpu(pid):
+                    p = Path(f"/proc/{pid}/stat")
+                    if not p.exists():
+                        return None
+                    fields = p.read_text().rsplit(")", 1)[1].split()
+                    return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+
+                def pct(samples, frac):
+                    return sorted(samples)[max(0, math.ceil(len(samples) * frac) - 1)]
+
+                def wrap_tls(port, host, timeout=15):
+                    ctx = ssl._create_unverified_context()
+                    raw = socket.create_connection(("127.0.0.1", port), timeout)
+                    raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    return ctx.wrap_socket(raw, server_hostname=host)
+
+                def open_tls_conn(port, host, timeout=15):
+                    ctx = ssl._create_unverified_context()
+                    conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=ctx)
+                    conn.sock = wrap_tls(port, host, timeout=timeout)
+                    return conn
+
+                def run_bench(name, port, host, path, *, concurrency, count, warmup=8, extra_headers=(), expect_status=None, timeout=15):
+                    conns = [open_tls_conn(port, host, timeout=timeout) for _ in range(concurrency)]
+                    try:
+                        def one(conn, req_path):
+                            t0 = time.perf_counter()
+                            try:
+                                conn.request("GET", req_path, headers={"Host": host, **dict(extra_headers)})
+                                resp = conn.getresponse()
+                                first = resp.read(1)
+                                ttfb = (time.perf_counter() - t0) * 1000.0
+                                nbytes = len(first)
+                                while chunk := resp.read(65536):
+                                    nbytes += len(chunk)
+                                elapsed = (time.perf_counter() - t0) * 1000.0
+                                return resp.status, ttfb, elapsed, nbytes, None
+                            except Exception as exc:
+                                elapsed = (time.perf_counter() - t0) * 1000.0
+                                try:
+                                    conn.close()
+                                except Exception:
+                                    pass
+                                conn.sock = wrap_tls(port, host, timeout=timeout)
+                                return 0, elapsed, elapsed, 0, repr(exc)
+
+                        # Warmup
+                        for i in range(warmup):
+                            st, _, _, _, err = one(conns[i % concurrency], path(i) if callable(path) else path)
+                            if expect_status is not None:
+                                assert st == expect_status, (name, "warmup", st, err)
+
+                        cpu_a0, cpu_b0 = proc_cpu(a_edge.pid), proc_cpu(b_edge.pid)
+                        wall0 = time.perf_counter()
+                        per_worker = [count // concurrency + (1 if i < count % concurrency else 0) for i in range(concurrency)]
+                        idx_lock = threading.Lock()
+                        next_idx = [0]
+
+                        def worker_fn(conn, n):
+                            out = []
+                            for _ in range(n):
+                                with idx_lock:
+                                    cur = next_idx[0]
+                                    next_idx[0] += 1
+                                req_path = path(cur) if callable(path) else path
+                                out.append(one(conn, req_path))
+                            return out
+
+                        with ThreadPoolExecutor(max_workers=concurrency) as pool:
+                            results = [r for sub in pool.map(worker_fn, conns, per_worker) for r in sub]
+                        wall_s = time.perf_counter() - wall0
+                        cpu_a1, cpu_b1 = proc_cpu(a_edge.pid), proc_cpu(b_edge.pid)
+                        ok_rows = [r for r in results if 200 <= r[0] < 300]
+                        err_rows = [r for r in results if not (200 <= r[0] < 300)]
+                        total_bytes = sum(r[3] for r in ok_rows)
+                        rec = {
+                            "mode": name,
+                            "concurrency": concurrency,
+                            "requests": len(results),
+                            "ok": len(ok_rows),
+                            "errors": len(err_rows),
+                            "error_rate": round(len(err_rows) / len(results), 4) if results else 0.0,
+                            "total_bytes": total_bytes,
+                            "wall_s": round(wall_s, 4),
+                            "throughput_mib_s": round((total_bytes / (1 << 20)) / wall_s, 2) if wall_s > 0 else 0.0,
+                        }
+                        if ok_rows:
+                            ttfbs = [r[1] for r in ok_rows]
+                            totals = [r[2] for r in ok_rows]
+                            rec["ttfb_p50_ms"] = round(pct(ttfbs, 0.50), 3)
+                            rec["ttfb_p95_ms"] = round(pct(ttfbs, 0.95), 3)
+                            rec["ttfb_p99_ms"] = round(pct(ttfbs, 0.99), 3)
+                            rec["complete_p50_ms"] = round(pct(totals, 0.50), 3)
+                            rec["complete_p95_ms"] = round(pct(totals, 0.95), 3)
+                        if cpu_a0 is not None and cpu_a1 is not None:
+                            rec["edge_a_cpu_s"] = round(cpu_a1 - cpu_a0, 4)
+                        if cpu_b0 is not None and cpu_b1 is not None:
+                            rec["edge_b_cpu_s"] = round(cpu_b1 - cpu_b0, 4)
+                        if err_rows:
+                            rec["error_samples"] = [(r[0], r[4]) for r in err_rows[:5]]
+                        print(json.dumps(rec), flush=True)
+                        return rec
+                    finally:
+                        for c_item in conns:
+                            try:
+                                c_item.close()
+                            except Exception:
+                                pass
+
+                # Phase 0: Pages Cold Origin and Local Hot on B BEFORE connecting Mesh (zero interference).
+                def pages_burst(name, port, start_block, batches, concurrency):
+                    conns = [open_tls_conn(port, "pages.edge.test", timeout=10) for _ in range(concurrency)]
+                    try:
+                        cpu_a0, cpu_b0 = proc_cpu(a_edge.pid), proc_cpu(b_edge.pid)
+                        before_reads = (len(spans(a)), len(spans(b)))
+                        wall0 = time.perf_counter()
+                        samples = []
+                        with ThreadPoolExecutor(max_workers=concurrency) as pool:
+                            for batch in range(batches // concurrency):
+                                barrier = threading.Barrier(concurrency)
+                                def one(idx):
+                                    b_idx = start_block + batch * concurrency + idx
+                                    begin_off = b_idx * 4 * OFPD_BLOCK
+                                    end_off = begin_off + 4 * OFPD_BLOCK - 1
+                                    conn = conns[idx]
+                                    barrier.wait(5)
+                                    t0 = time.perf_counter()
+                                    conn.request("GET", "/asset.bin", headers={
+                                        "Host": "pages.edge.test", "Authorization": basic,
+                                        "Range": f"bytes={begin_off}-{end_off}",
+                                    })
+                                    resp = conn.getresponse()
+                                    first = resp.read(1)
+                                    ttfb = (time.perf_counter() - t0) * 1000.0
+                                    payload = first + resp.read()
+                                    elapsed = (time.perf_counter() - t0) * 1000.0
+                                    assert resp.status == 206 and len(payload) == 4 * OFPD_BLOCK, (name, resp.status, len(payload))
+                                    return ttfb, elapsed, len(payload)
+                                samples.extend(pool.map(one, range(concurrency)))
+                        wall_s = time.perf_counter() - wall0
+                        cpu_a1, cpu_b1 = proc_cpu(a_edge.pid), proc_cpu(b_edge.pid)
+                        reads_a = spans(a)[before_reads[0]:]
+                        reads_b = spans(b)[before_reads[1]:]
+                        total_bytes = sum(s[2] for s in samples)
+                        rec = {
+                            "mode": name,
+                            "concurrency": concurrency,
+                            "requests": len(samples),
+                            "first_batch_ttfb_p50_ms": round(pct([s[0] for s in samples[:concurrency]], 0.50), 3),
+                            "ttfb_p50_ms": round(pct([s[0] for s in samples], 0.50), 3),
+                            "ttfb_p95_ms": round(pct([s[0] for s in samples], 0.95), 3),
+                            "complete_p50_ms": round(pct([s[1] for s in samples], 0.50), 3),
+                            "complete_p95_ms": round(pct([s[1] for s in samples], 0.95), 3),
+                            "throughput_mib_s": round((total_bytes / (1 << 20)) / wall_s, 2) if wall_s > 0 else 0.0,
+                            "origin_reads_a": len(reads_a),
+                            "origin_body_bytes_a": sum(e - s + 1 for s, e in reads_a),
+                            "origin_reads_b": len(reads_b),
+                            "origin_body_bytes_b": sum(e - s + 1 for s, e in reads_b),
+                        }
+                        if cpu_a0 is not None and cpu_a1 is not None:
+                            rec["edge_a_cpu_s"] = round(cpu_a1 - cpu_a0, 4)
+                        if cpu_b0 is not None and cpu_b1 is not None:
+                            rec["edge_b_cpu_s"] = round(cpu_b1 - cpu_b0, 4)
+                        print(json.dumps(rec), flush=True)
+                        return rec
+                    finally:
+                        for c_item in conns:
+                            c_item.close()
+
+                # Warm OFPD root on B with tail block (128), then run cold origin + local hot on B.
+                assert wait_for(lambda: request(b_port, 128 * OFPD_BLOCK, 128 * OFPD_BLOCK) == (206, body[128 * OFPD_BLOCK:128 * OFPD_BLOCK + 1]))
+                assert wait_for(lambda: request(a_port, 128 * OFPD_BLOCK, 128 * OFPD_BLOCK) == (206, body[128 * OFPD_BLOCK:128 * OFPD_BLOCK + 1]))
+                a.ofpd_reads.clear()
+                b.ofpd_reads.clear()
+                pages_burst("pages_cold_origin_c1", b_port, 0, 16, 1)
+                pages_burst("pages_cold_origin_c4", b_port, 16, 16, 4)
+                pages_burst("pages_local_hot_c1", b_port, 0, 16, 1)
+                pages_burst("pages_local_hot_c4", b_port, 16, 16, 4)
+
+                # Connect A <-> B first for clean 1-hop Pages remote_hot (no cold peer C noise).
+                a_peer, b_peer = advertise(a), advertise(b)
+                a.ofc_neighbors, b.ofc_neighbors = [b_peer], [a_peer]
+                wait_for(lambda: b.node_id in latest_links(a) and a.node_id in latest_links(b), seconds=20)
+                edge_ab = graph_edge(a, b, a_peer, b_peer, three_hop=True, compute=True)
+                for node in (a, b):
+                    node.ofc_graph_revision = "three-hop.v1"
+                    node.ofc_graph = [edge_ab]
+                wait_for_graph(1, logs[:2])
+                assert wait_for(lambda: request(a_port, 128 * OFPD_BLOCK, 128 * OFPD_BLOCK) == (206, body[128 * OFPD_BLOCK:128 * OFPD_BLOCK + 1]))
+                a.ofpd_reads.clear()
+                b.ofpd_reads.clear()
+
+                # Pages remote hot 1-hop from A (A has 0 local blocks in 0..31, B has all 0..31 cached!).
+                pages_burst("pages_remote_hot_1hop_c1", a_port, 0, 16, 1)
+                pages_burst("pages_remote_hot_1hop_c4", a_port, 16, 16, 4)
+
+                # Now add C to form A <-> B <-> C triangle for Compute 1-hop / 2-hop benchmarks.
+                c_peer = advertise(c)
+                a.ofc_neighbors, b.ofc_neighbors, c.ofc_neighbors = [b_peer, c_peer], [a_peer, c_peer], [a_peer, b_peer]
+                edge_ac = graph_edge(a, c, a_peer, c_peer, three_hop=True, compute=True)
+                edge_bc = graph_edge(b, c, b_peer, c_peer, three_hop=True, compute=True)
+                applied_tri = [log.read_text().count("Edge mesh link graph applied") for log in logs]
+                for node in (a, b, c):
+                    node.ofc_graph_revision = "three-hop.v1"
+                    node.ofc_graph = [dict(e, valid_until_unix=int(time.time()) + 25) for e in (edge_ab, edge_ac, edge_bc)]
+                wait_for(lambda: all(log.read_text().count("Edge mesh link graph applied") > count
+                                     for log, count in zip(logs, applied_tri)))
+
+                # Configure Compute routes for deterministic direct, local_unix, and 1-hop Mesh.
+                rel_mesh = dict(project_id=1, region_id=7, deployment_id=9, release_sequence=1, rolling=True)
+                rel_direct = dict(project_id=2, region_id=7, deployment_id=10, release_sequence=1, rolling=True)
+                rel_local = dict(project_id=3, region_id=7, deployment_id=11, release_sequence=1, rolling=True)
+
+                def publish_compute_routes():
+                    exp = int(time.time()) + 100
+                    a.compute_routes = dict(
+                        compute_releases=[rel_mesh, rel_direct],
+                        compute_routes=[
+                            dict(rel_mesh, replicas=[dict(node_id=3, deployment_id=2, paths=[
+                                dict(kind="ofc", ofc_peers=[b.node_id], expires_at=exp, grant=bench_grant(2, 1, exp))
+                            ])]),
+                            dict(rel_direct, replicas=[dict(node_id=3, deployment_id=2, paths=[
+                                dict(kind="direct", url=f"http://127.0.0.1:{tcp_port}", expires_at=exp, grant=bench_grant(2, 1, exp))
+                            ])]),
+                        ],
+                    )
+                    b.compute_routes = dict(
+                        compute_releases=[rel_mesh, rel_local],
+                        compute_routes=[
+                            dict(rel_mesh, replicas=[dict(node_id=3, deployment_id=2, paths=[
+                                dict(kind="local_unix", socket_path=str(sock_path), ofc_key=wire_b64(public_key),
+                                     ofc_ready_until=exp, expires_at=exp, grant=bench_grant(2, 2, exp))
+                            ])]),
+                            dict(rel_local, replicas=[dict(node_id=3, deployment_id=2, paths=[
+                                dict(kind="local_unix", socket_path=str(sock_path), ofc_key=wire_b64(public_key),
+                                     ofc_ready_until=exp, expires_at=exp, grant=bench_grant(2, 2, exp))
+                            ])]),
+                        ],
+                    )
+
+                def refresh_graph(edges):
+                    now_ts = int(time.time()) + 25
+                    fresh = [dict(e, valid_until_unix=now_ts) for e in edges]
+                    for node in (a, b, c):
+                        node.ofc_graph = fresh
+
+                publish_compute_routes()
+                # Wait until routes are live.
+                wait_for(lambda: run_bench("_probe_direct", a_port, "direct.edge.test", "/small", concurrency=1, count=1, warmup=0, expect_status=200)["ok"] == 1)
+                wait_for(lambda: run_bench("_probe_mesh", a_port, "compute.edge.test", "/small", concurrency=1, count=1, warmup=0, expect_status=200)["ok"] == 1)
+                wait_for(lambda: run_bench("_probe_local", b_port, "local.edge.test", "/small", concurrency=1, count=1, warmup=0, expect_status=200)["ok"] == 1)
+
+                # Small response benchmarks (c=1, c=4)
+                publish_compute_routes()
+                refresh_graph([edge_ab, edge_ac, edge_bc])
+                d_s1 = run_bench("compute_direct_small_c1", a_port, "direct.edge.test", "/small", concurrency=1, count=200, warmup=20, expect_status=200)
+                m_s1 = run_bench("compute_mesh_1hop_small_c1", a_port, "compute.edge.test", "/small", concurrency=1, count=200, warmup=20, expect_status=200)
+                l_s1 = run_bench("compute_local_unix_small_c1", b_port, "local.edge.test", "/small", concurrency=1, count=200, warmup=20, expect_status=200)
+                d_s4 = run_bench("compute_direct_small_c4", a_port, "direct.edge.test", "/small", concurrency=4, count=200, warmup=20, expect_status=200)
+                m_s4 = run_bench("compute_mesh_1hop_small_c4", a_port, "compute.edge.test", "/small", concurrency=4, count=200, warmup=20, expect_status=200)
+                l_s4 = run_bench("compute_local_unix_small_c4", b_port, "local.edge.test", "/small", concurrency=4, count=200, warmup=20, expect_status=200)
+
+                # Streaming benchmarks (16 MiB, c=1 and c=4)
+                refresh_graph([edge_ab, edge_ac, edge_bc])
+                stream_path = f"/stream?bytes={16 << 20}"
+                d_t1 = run_bench("compute_direct_stream16m_c1", a_port, "direct.edge.test", stream_path, concurrency=1, count=8, warmup=2, expect_status=200)
+                m_t1 = run_bench("compute_mesh_1hop_stream16m_c1", a_port, "compute.edge.test", stream_path, concurrency=1, count=8, warmup=2, expect_status=200)
+                d_t4 = run_bench("compute_direct_stream16m_c4", a_port, "direct.edge.test", stream_path, concurrency=4, count=16, warmup=4, expect_status=200)
+                m_t4 = run_bench("compute_mesh_1hop_stream16m_c4", a_port, "compute.edge.test", stream_path, concurrency=4, count=16, warmup=4, expect_status=200)
+
+                # 2-hop Mesh comparison (cut A<->B, keep A<->C and B<->C)
+                a.ofc_neighbors, b.ofc_neighbors = [c_peer], [c_peer]
+                refresh_graph([edge_ac, edge_bc])
+                wait_for_graph(2)
+                wait_for(lambda: b.node_id not in latest_links(a) and a.node_id not in latest_links(b), seconds=20)
+                m2_s1 = run_bench("compute_mesh_2hop_small_c1", a_port, "compute.edge.test", "/small", concurrency=1, count=200, warmup=20, expect_status=200)
+                refresh_graph([edge_ac, edge_bc])
+                m2_t1 = run_bench("compute_mesh_2hop_stream16m_c1", a_port, "compute.edge.test", stream_path, concurrency=1, count=8, warmup=2, expect_status=200)
+
+                # Restore 1-hop A<->B for boundary proofs (>4 concurrency & >10s duration)
+                a.ofc_neighbors, b.ofc_neighbors = [b_peer, c_peer], [a_peer, c_peer]
+                wait_for(lambda: b.node_id in latest_links(a) and a.node_id in latest_links(b), seconds=20)
+                cid_ab = latest_links(a)[b.node_id]
+                assert cid_ab == latest_links(b)[a.node_id]
+                edge_ab_restored = dict(edge_ab, connection_id=cid_ab)
+                applied = [log.read_text().count("Edge mesh link graph applied") for log in logs]
+                refresh_graph([edge_ab_restored, edge_ac, edge_bc])
+                wait_for(lambda: all(log.read_text().count("Edge mesh link graph applied") > count
+                                     for log, count in zip(logs, applied)))
+
+                # Boundary 1: Concurrency > 4 (c=6 and c=8 simultaneous /hold?ms=350)
+                run_bench("boundary_direct_hold350ms_c6", a_port, "direct.edge.test", "/hold?ms=350", concurrency=6, count=6, warmup=0, expect_status=200)
+                run_bench("boundary_mesh_hold350ms_c6", a_port, "compute.edge.test", "/hold?ms=350", concurrency=6, count=6, warmup=0, expect_status=200)
+                run_bench("boundary_mesh_hold350ms_c8", a_port, "compute.edge.test", "/hold?ms=350", concurrency=8, count=8, warmup=0, expect_status=200)
+
+                # Boundary 2: Long response > 10s (/drip?count=12&interval_ms=1000) & > 9s TTFB (/hold?ms=9500)
+                publish_compute_routes()
+                refresh_graph([edge_ab_restored, edge_ac, edge_bc])
+                run_bench("boundary_direct_drip12s_c1", a_port, "direct.edge.test", "/drip?count=12&interval_ms=1000", concurrency=1, count=1, warmup=0, timeout=20, expect_status=200)
+                refresh_graph([edge_ab_restored, edge_ac, edge_bc])
+                run_bench("boundary_mesh_drip12s_c1", a_port, "compute.edge.test", "/drip?count=12&interval_ms=1000", concurrency=1, count=1, warmup=0, timeout=20, expect_status=200)
+                refresh_graph([edge_ab_restored, edge_ac, edge_bc])
+                run_bench("boundary_direct_ttfb9500ms_c1", a_port, "direct.edge.test", "/hold?ms=9500", concurrency=1, count=1, warmup=0, timeout=20)
+                refresh_graph([edge_ab_restored, edge_ac, edge_bc])
+                run_bench("boundary_mesh_ttfb9500ms_c1", a_port, "compute.edge.test", "/hold?ms=9500", concurrency=1, count=1, warmup=0, timeout=20)
+
+                # Optional Part 3: Real WASI openflare-compute comparison (same WASI package over local_unix, edge_ingress, Mesh)
+                if compute_benchmark:
+                    compute_binary, package_path = compute_benchmark
+                    work, wasi_sock, wasi_sign_key, wasi_call_key = start_wasi_ingress_worker(
+                        b, compute_binary, package_path,
+                        token="compute-bench-wasi", compute_node_id=4, project_id=4, tag="bench",
+                        host_fingerprint="wasi-bench-host", extra_args=("--concurrency", "8"),
+                    )
+
+                    def wasi_grant(caller):
+                        exp = int(time.time()) + 100
+                        return exp, sign_compute_grant(wasi_sign_key, 4, 2, caller, exp, work / f"intent-{caller}")
+
+                    rel_wasi = dict(project_id=4, region_id=7, deployment_id=12, release_sequence=1, rolling=True)
+                    # Mode A: WASI local_unix on B vs 1-hop Mesh -> B -> local_unix
+                    w_exp_b, w_g_b = wasi_grant(2)
+                    w_exp_a, w_g_a = wasi_grant(1)
+                    b.compute_routes = dict(compute_releases=[rel_wasi], compute_routes=[
+                        dict(rel_wasi, replicas=[dict(node_id=4, deployment_id=2, paths=[
+                            dict(kind="local_unix", socket_path=str(wasi_sock), ofc_key=wire_b64(wasi_call_key),
+                                 ofc_ready_until=w_exp_b, expires_at=w_exp_b, grant=w_g_b)
+                        ])])])
+                    a.compute_routes = dict(compute_releases=[rel_wasi], compute_routes=[
+                        dict(rel_wasi, replicas=[dict(node_id=4, deployment_id=2, paths=[
+                            dict(kind="ofc", ofc_peers=[b.node_id], expires_at=w_exp_a, grant=w_g_a)
+                        ])])])
+                    wait_for(lambda: run_bench("_probe_wasi_local", b_port, "wasi.edge.test", "/", concurrency=1, count=1, warmup=0, expect_status=200)["ok"] == 1)
+                    refresh_graph([edge_ab_restored, edge_ac, edge_bc])
+                    wait_for(lambda: run_bench("_probe_wasi_mesh", a_port, "wasi.edge.test", "/", concurrency=1, count=1, warmup=0, expect_status=200)["ok"] == 1)
+                    run_bench("wasi_local_unix_small_c1", b_port, "wasi.edge.test", "/", concurrency=1, count=100, warmup=10, expect_status=200)
+                    run_bench("wasi_mesh_1hop_unix_small_c1", a_port, "wasi.edge.test", "/", concurrency=1, count=100, warmup=10, expect_status=200)
+                    run_bench("wasi_local_unix_small_c4", b_port, "wasi.edge.test", "/", concurrency=4, count=100, warmup=10, expect_status=200)
+                    run_bench("wasi_mesh_1hop_unix_small_c4", a_port, "wasi.edge.test", "/", concurrency=4, count=100, warmup=10, expect_status=200)
+                    run_bench("wasi_local_unix_stream1m_c1", b_port, "wasi.edge.test", "/stream?kb=1024", concurrency=1, count=16, warmup=2, expect_status=200)
+                    run_bench("wasi_mesh_1hop_unix_stream1m_c1", a_port, "wasi.edge.test", "/stream?kb=1024", concurrency=1, count=16, warmup=2, expect_status=200)
+
+                    # Mode B: WASI edge_ingress on B vs 1-hop Mesh -> B -> edge_ingress
+                    w_exp_b2, w_g_b2 = wasi_grant(2)
+                    b.compute_routes = dict(compute_releases=[rel_wasi], compute_routes=[
+                        dict(rel_wasi, replicas=[dict(node_id=4, deployment_id=2, paths=[
+                            dict(kind="edge_ingress", expires_at=w_exp_b2, grant=w_g_b2)
+                        ])])])
+                    refresh_graph([edge_ab_restored, edge_ac, edge_bc])
+                    wait_for(lambda: run_bench("_probe_wasi_ing", b_port, "wasi.edge.test", "/", concurrency=1, count=1, warmup=0, expect_status=200)["ok"] == 1)
+                    run_bench("wasi_edge_ingress_small_c1", b_port, "wasi.edge.test", "/", concurrency=1, count=100, warmup=10, expect_status=200)
+                    run_bench("wasi_mesh_1hop_ingress_small_c1", a_port, "wasi.edge.test", "/", concurrency=1, count=100, warmup=10, expect_status=200)
+                    run_bench("wasi_edge_ingress_stream1m_c1", b_port, "wasi.edge.test", "/stream?kb=1024", concurrency=1, count=16, warmup=2, expect_status=200)
+                    run_bench("wasi_mesh_1hop_ingress_stream1m_c1", a_port, "wasi.edge.test", "/stream?kb=1024", concurrency=1, count=16, warmup=2, expect_status=200)
+
+                summary = {
+                    "small_c1_p95_delta_ms": round(m_s1["ttfb_p95_ms"] - d_s1["ttfb_p95_ms"], 3),
+                    "small_c4_p95_delta_ms": round(m_s4["ttfb_p95_ms"] - d_s4["ttfb_p95_ms"], 3),
+                    "stream16m_c1_ratio": round(m_t1["throughput_mib_s"] / d_t1["throughput_mib_s"], 4) if d_t1["throughput_mib_s"] else 0.0,
+                    "stream16m_c4_ratio": round(m_t4["throughput_mib_s"] / d_t4["throughput_mib_s"], 4) if d_t4["throughput_mib_s"] else 0.0,
+                    "small_2hop_c1_p95_delta_ms": round(m2_s1["ttfb_p95_ms"] - d_s1["ttfb_p95_ms"], 3),
+                    "stream16m_2hop_c1_ratio": round(m2_t1["throughput_mib_s"] / d_t1["throughput_mib_s"], 4) if d_t1["throughput_mib_s"] else 0.0,
+                }
+                print(json.dumps({"summary": summary}), flush=True)
+                print("5B Compute + Pages benchmark passed")
                 return
             if compute_mesh:
                 calls = []
@@ -2582,6 +3300,11 @@ if __name__ == "__main__":
         regional(binary, compute_mesh=True)
     elif "--compute-ingress" in sys.argv[2:]:
         regional(binary, compute_ingress=(str(Path(sys.argv[3]).resolve()), str(Path(sys.argv[4]).resolve())))
+    elif "--compute-pages-mesh" in sys.argv[2:]:
+        regional(binary, compute_pages_mesh=(str(Path(sys.argv[3]).resolve()), str(Path(sys.argv[4]).resolve())))
+    elif "--compute-benchmark" in sys.argv[2:]:
+        extra = [arg for arg in sys.argv[3:] if not arg.startswith("--")]
+        regional(binary, compute_benchmark=(str(Path(extra[0]).resolve()), str(Path(extra[1]).resolve())) if len(extra) >= 2 else ())
     elif "--tunnel-mesh" in sys.argv[2:]:
         regional(binary, tunnel_connector=str(Path(sys.argv[3]).resolve()))
     elif "--origin-join" in sys.argv[2:]:
