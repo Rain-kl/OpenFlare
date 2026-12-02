@@ -96,11 +96,16 @@ describe('DottedGlobe', () => {
   let reducedMotion = false;
   let nowValue = 1000;
 
+  let lastCtx: ReturnType<typeof createCanvasContextMock> | null = null;
+  let fillStyles = new Set<string>();
+
   beforeEach(() => {
     rafQueue = [];
     nextRafId = 1;
     reducedMotion = false;
     nowValue = 1000;
+    lastCtx = null;
+    fillStyles = new Set<string>();
 
     vi.spyOn(performance, 'now').mockImplementation(() => nowValue);
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
@@ -112,15 +117,41 @@ describe('DottedGlobe', () => {
       rafQueue = rafQueue.filter((item) => item.id !== id);
     });
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
-      () =>
-        createCanvasContextMock() as unknown as ReturnType<
-          HTMLCanvasElement['getContext']
-        >,
+      () => {
+        const mock = createCanvasContextMock();
+        mock.fill = () => {
+          fillStyles.add(String(mock.fillStyle));
+        };
+        mock.arc = () => {};
+        mock.beginPath = () => {};
+        mock.lineTo = () => {};
+        mock.moveTo = () => {};
+        mock.stroke = () => {};
+        lastCtx = mock;
+        return mock as unknown as ReturnType<HTMLCanvasElement['getContext']>;
+      },
     );
     Object.defineProperty(HTMLCanvasElement.prototype, 'clientWidth', {
       configurable: true,
       get: () => 400,
     });
+    vi.spyOn(
+      HTMLCanvasElement.prototype,
+      'getBoundingClientRect',
+    ).mockImplementation(
+      () =>
+        ({
+          left: 0,
+          top: 0,
+          right: 400,
+          bottom: 400,
+          width: 400,
+          height: 400,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        }) as DOMRect,
+    );
     Object.defineProperty(window, 'matchMedia', {
       configurable: true,
       writable: true,
@@ -176,5 +207,54 @@ describe('DottedGlobe', () => {
     const initialLeft = nodeLink.style.left;
     expect(rafQueue).toHaveLength(0);
     expect(nodeLink.style.left).toBe(initialLeft);
+  });
+
+  it('colors countries with custom tier colors and shows tooltip on country hover', () => {
+    const heat = new Map<string, CountryHeat>([
+      [
+        'China',
+        {
+          name: 'China',
+          value: 250,
+          intensity: 1,
+          hasBoundary: true,
+          coordinate: [105, 35],
+          color: '#15803d',
+          tooltip: ['平均 TCP RTT：18.2 ms', '250 次请求'],
+        },
+      ],
+    ]);
+
+    render(
+      <NextIntlClientProvider
+        locale='zh-CN'
+        messages={zhCN}
+        timeZone='Asia/Shanghai'
+      >
+        <DottedGlobe nodes={defaultNodes} countryHeat={heat} />
+      </NextIntlClientProvider>,
+    );
+
+    expect(lastCtx).not.toBeNull();
+    expect(fillStyles.has('#15803d')).toBe(true);
+
+    const canvas = screen.getByRole('img', {
+      name: /点阵地球/,
+    });
+    const nodeLink = screen.getByRole('link', { name: /edge-cn/ });
+
+    fireEvent.pointerMove(canvas, { clientX: 200, clientY: 200 });
+    expect(screen.getByRole('tooltip')).toHaveTextContent('China');
+    expect(screen.getByRole('tooltip')).toHaveTextContent(
+      '平均 TCP RTT：18.2 ms',
+    );
+    expect(screen.getByRole('tooltip')).toHaveTextContent('250 次请求');
+
+    const pausedLeft = Number.parseFloat(nodeLink.style.left);
+    stepFrames(10, 100);
+    expect(Number.parseFloat(nodeLink.style.left)).toBeCloseTo(pausedLeft, 4);
+
+    fireEvent.pointerLeave(canvas);
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
   });
 });

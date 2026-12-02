@@ -62,6 +62,8 @@ export type CountryHeat = {
   intensity: number;
   hasBoundary: boolean;
   coordinate?: Coordinate;
+  color?: string;
+  tooltip?: string[];
 };
 
 export function buildCountryHeat(

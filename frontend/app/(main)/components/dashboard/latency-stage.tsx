@@ -168,34 +168,26 @@ export function LatencyStageContent({
 
       <div className='grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-stretch'>
         <div className='min-w-0 rounded-lg border border-dashed bg-muted/10 p-3'>
-          <div className='relative flex h-[360px] w-full flex-col gap-3 overflow-hidden sm:h-[440px] lg:h-[480px]'>
-            <div className='flex min-h-7 flex-wrap items-center justify-between gap-2'>
-              <span className='text-sm font-medium'>{t('mapTitle')}</span>
-              <span className='text-xs text-muted-foreground'>
-                {t('mapHint')}
-              </span>
-            </div>
-            <div className='relative min-h-0 flex-1'>
-              {shouldRenderMap ? (
-                <LatencyStageMap countryLatency={countryMap} />
-              ) : (
-                <div className='flex h-full items-center justify-center px-4'>
-                  <EmptyState
-                    title={tw('mapPreparing')}
-                    description={tw('mapPreparingDesc')}
-                    iconSize='sm'
-                  />
-                </div>
-              )}
+          <div className='relative h-[360px] w-full overflow-hidden sm:h-[440px] lg:h-[480px]'>
+            {shouldRenderMap ? (
+              <LatencyStageMap countryLatency={countryMap} />
+            ) : (
+              <div className='flex h-full items-center justify-center px-4'>
+                <EmptyState
+                  title={tw('mapPreparing')}
+                  description={tw('mapPreparingDesc')}
+                  iconSize='sm'
+                />
+              </div>
+            )}
 
-              {shouldRenderMap && entries.length === 0 ? (
-                <div className='pointer-events-none absolute inset-x-3 bottom-2 z-10'>
-                  <p className='text-center text-xs text-muted-foreground'>
-                    {t('noTcpRttOverlay')}
-                  </p>
-                </div>
-              ) : null}
-            </div>
+            {shouldRenderMap && entries.length === 0 ? (
+              <div className='pointer-events-none absolute inset-x-3 bottom-2 z-10'>
+                <p className='text-center text-xs text-muted-foreground'>
+                  {t('noTcpRttOverlay')}
+                </p>
+              </div>
+            ) : null}
           </div>
         </div>
 
