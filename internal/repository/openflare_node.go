@@ -191,18 +191,22 @@ func CreateOpenFlareNode(ctx context.Context, node *model.OpenFlareNode) error {
 
 // CreateOpenFlareNodeWithTags persists the identity and its initial bindings together.
 func CreateOpenFlareNodeWithTags(ctx context.Context, node *model.OpenFlareNode, tags []NodeTagBindingSpec) error {
-	if tags == nil {
-		return CreateOpenFlareNode(ctx, node)
-	}
 	conn := db.DB(ctx)
 	if conn == nil {
 		return errors.New(errDatabaseNotInitialized)
 	}
-	return conn.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(node).Error; err != nil {
-			return err
-		}
-		return replaceOpenFlareNodeTagBindings(tx, node, tags)
+	return WithTunnelPortLock(func() error {
+		return conn.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Create(node).Error; err != nil {
+				return err
+			}
+			if tags != nil {
+				if err := replaceOpenFlareNodeTagBindings(tx, node, tags); err != nil {
+					return err
+				}
+			}
+			return initializeTunnelIngress(tx, node)
+		})
 	})
 }
 

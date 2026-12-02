@@ -201,11 +201,16 @@ func testStandaloneRelayRetirement(t *testing.T, dialector gorm.Dialector, diale
 		VALUES (46, 40, 'office-connector', 45, 'active', ?)`, now.Add(time.Hour)).Error)
 
 	require.NoError(t, db.Exec(`INSERT INTO of_nodes (id, node_id, name, owner_user_id, engine, node_type) VALUES
-		(47, 'edge-takeover', 'Edge Takeover', ?, 'pingora', 'edge_node')`, ownerID).Error)
+		(47, 'edge-takeover', 'Edge Takeover', ?, 'pingora', 'edge_node'),
+		(54, 'edge-conflict', 'Existing TCP service', ?, 'pingora', 'edge_node'),
+		(55, 'edge-custom', 'Custom port', ?, 'pingora', 'edge_node'),
+		(56, 'compute', 'Compute', ?, 'pingora', 'compute_node')`, ownerID, ownerID, ownerID, ownerID).Error)
+	require.NoError(t, db.Exec("UPDATE of_nodes SET tunnel_ingress_port = 17443 WHERE id = 55").Error)
 	require.NoError(t, db.Exec("UPDATE of_tunnels SET region_id = 0, owner_user_id = ? WHERE id = 49", ownerID).Error)
 	require.NoError(t, db.Exec(`INSERT INTO of_tunnel_services (id, tunnel_id, name, service_type, relay_id, edge_node_id, listen_port, target_addr)
 		VALUES (50, 49, 'dns', 'udp', 45, 47, 5353, 'localhost:53'),
-		(52, 49, 'regional', 'udp', 0, 0, 5354, 'localhost:54')`).Error)
+		(52, 49, 'regional', 'udp', 0, 0, 5354, 'localhost:54'),
+		(57, 49, 'existing-tcp', 'tcp', 0, 54, 19944, 'localhost:22')`).Error)
 	require.NoError(t, db.Exec(`INSERT INTO of_tunnel_attachments
 		(id, tunnel_id, connector_id, relay_id, edge_node_id, state, relay_verified_at, lease_expires_at)
 		VALUES (48, 49, 'edge-connector', 0, 47, 'active', ?, ?)`, now, now.Add(time.Hour)).Error)
@@ -214,7 +219,7 @@ func testStandaloneRelayRetirement(t *testing.T, dialector gorm.Dialector, diale
 	report, err := runRelationalMigrations(db, dialect, dialect, directory)
 	require.NoError(t, err)
 	require.True(t, report.Applied)
-	require.GreaterOrEqual(t, report.Version, int64(202612020047))
+	require.GreaterOrEqual(t, report.Version, int64(202612020048))
 	report, err = runRelationalMigrations(db, dialect, dialect, directory)
 	require.NoError(t, err)
 	require.False(t, report.Applied)
@@ -225,6 +230,9 @@ func testStandaloneRelayRetirement(t *testing.T, dialector gorm.Dialector, diale
 	require.False(t, db.Migrator().HasColumn("of_tunnel_services", "relay_id"))
 	require.False(t, db.Migrator().HasColumn("of_tunnel_attachments", "relay_id"))
 	var preserved int64
+	var ports []uint16
+	require.NoError(t, db.Raw("SELECT tunnel_ingress_port FROM of_nodes WHERE id IN (47, 54, 55, 56) ORDER BY id").Scan(&ports).Error)
+	require.Equal(t, []uint16{19944, 0, 17443, 0}, ports)
 	for _, query := range []string{
 		"SELECT COUNT(*) FROM of_tunnels WHERE id = 40 AND tunnel_id = 'office' AND access_token = 'office-token' AND enabled AND owner_user_id > 0 AND region_id = 0 AND config_revision = 2",
 		"SELECT COUNT(*) FROM of_tunnels WHERE id = 41 AND owner_user_id > 0 AND region_id = 0",

@@ -129,6 +129,7 @@ function quoteShellArgument(value: string) {
 }
 
 export const defaultOFCPeerListenPort = 19943;
+export const defaultTunnelIngressPort = 19944;
 
 export function buildEdgeInstallCommand(
   serverUrl: string,
@@ -167,6 +168,7 @@ export function buildEdgeDockerInstallCommand(
   agentToken: string,
   deploymentVersion?: string,
   ofcPeerPort = defaultOFCPeerListenPort,
+  tunnelIngressPort = defaultTunnelIngressPort,
 ) {
   const tag =
     deploymentVersion?.trim().toLowerCase() === 'development' ||
@@ -180,6 +182,9 @@ export function buildEdgeDockerInstallCommand(
     'docker run -d --name openflare-edge --restart unless-stopped \\',
     '  --cap-add=NET_RAW \\',
     `  -p ${ofcPeerPort}:${ofcPeerPort}/udp \\`,
+    ...(tunnelIngressPort > 0
+      ? [`  -p ${tunnelIngressPort}:${tunnelIngressPort}/tcp \\`]
+      : []),
     '  -p 80:8080 -p 443:8443 \\',
     '  -v openflare-edge-data:/var/lib/openflare-edge \\',
     `  -e OPENFLARE_EDGE_SERVER_URL=${quoteShellArgument(serverUrl)} \\`,

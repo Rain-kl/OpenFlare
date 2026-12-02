@@ -9,6 +9,7 @@ import (
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -18,10 +19,18 @@ func CreateOrGetOpenFlareDiscoveryNode(ctx context.Context, node *model.OpenFlar
 	if conn == nil {
 		return nil, errors.New(errDatabaseNotInitialized)
 	}
-	if err := conn.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: colNodeID}},
-		DoNothing: true,
-	}).Create(node).Error; err != nil {
+	if err := WithTunnelPortLock(func() error {
+		return conn.Transaction(func(tx *gorm.DB) error {
+			result := tx.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: colNodeID}},
+				DoNothing: true,
+			}).Create(node)
+			if result.Error != nil || result.RowsAffected == 0 {
+				return result.Error
+			}
+			return initializeTunnelIngress(tx, node)
+		})
+	}); err != nil {
 		return nil, err
 	}
 	return GetOpenFlareNodeByNodeID(ctx, node.NodeID)
