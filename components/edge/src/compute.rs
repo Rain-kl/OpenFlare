@@ -538,7 +538,7 @@ mod tests {
         );
         let route = ingress.get(1).unwrap().remote.unwrap();
         let target = &route.paths[0];
-        let hops = paths(&a, &target.mesh_peers);
+        let hops = paths(&a, target);
         assert_eq!(hops[0].path.nodes, ["a", "b", "c"]);
         assert_eq!(hops[1].path.nodes, ["a", "c"]);
         let connect = || self::connector(&a, &hops[0], &route, target, OPEN_TIMEOUT, false);

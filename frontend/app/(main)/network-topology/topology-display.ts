@@ -1,11 +1,10 @@
-import { Binary, Cpu, RadioTower, Server, Workflow } from 'lucide-react';
+import { Binary, Cpu, Server, Workflow } from 'lucide-react';
 
 import type { TopologyNode } from '@/lib/services/openflare';
 
 export const nodeKinds = [
   'controller',
   'edge',
-  'relay',
   'connector',
   'compute',
 ] as const;
@@ -13,7 +12,6 @@ export const nodeKinds = [
 export const nodeIcons = {
   controller: Workflow,
   edge: Server,
-  relay: RadioTower,
   connector: Binary,
   compute: Cpu,
 };
@@ -30,11 +28,7 @@ export function statusTone(status: string) {
 }
 
 export function accessTone(access?: string) {
-  if (
-    access === 'verified_unix' ||
-    access === 'verified_direct' ||
-    access === 'verified_edge_ingress'
-  ) {
+  if (access === 'verified_unix' || access === 'verified_edge_ingress') {
     return 'success';
   }
   if (access === 'candidate') return 'info';
@@ -67,7 +61,7 @@ export function isComputeUnhealthyAccess(access?: string) {
 }
 
 export function nodeDetailHref(node: TopologyNode) {
-  if (node.kind === 'controller' || node.kind === 'relay') return undefined;
+  if (node.kind === 'controller') return undefined;
   const base = {
     edge: '/nodes/detail',
     compute: '/nodes/compute/detail',

@@ -4,7 +4,7 @@
     "snapshotTime": "采集于 {time}",
     "loading": "正在加载节点与实测链路…",
     "loadFailed": "无法加载网络拓扑。",
-    "search": "搜索节点、线路组或地址",
+    "search": "搜索节点、隧道或地址",
     "filterKind": "节点类型",
     "allNodes": "所有节点",
     "graph": "拓扑",
@@ -15,7 +15,6 @@
     "kind": {
       "controller": "主控",
       "edge": "边缘节点",
-      "relay": "中继节点",
       "connector": "隧道连接器",
       "compute": "计算实例"
     },
@@ -32,7 +31,6 @@
     },
     "access": {
       "verified_unix": "已通过本机 Unix Socket 连通",
-      "verified_direct": "已通过直连端点连通",
       "verified_edge_ingress": "已通过 Edge 接入连通",
       "candidate": "已有候选路径，等待 Edge 验证",
       "no_candidate_paths": "无可用候选路径",
@@ -42,8 +40,8 @@
     },
     "pathKind": {
       "local_unix": "本机 Unix Socket",
-      "direct": "直连 HTTP(S)",
-      "relay": "中继内网穿透"
+      "edge_ingress": "Edge 接入",
+      "ofc": "Edge Mesh"
     },
     "diagnostic": {
       "ok": "路径正常",
@@ -53,16 +51,16 @@
       "executor_not_ready": "执行器未就绪"
     },
     "diagnosticHint": {
-      "no_candidate_paths": "Compute 实例未上报可被 Edge 访问的本机 Unix Socket、直连地址或中继会话。请检查实例启动参数与监听配置。",
-      "connection_failed": "Edge 无法与目标 Compute 建立连接。请检查本机 Unix Socket 权限、直连端口可达性或中继 Noise 会话状态。",
-      "auth_failed": "Compute 或中继拒绝了调用凭证。请核对节点 Token 一致性以及控制面与节点间系统时钟。",
+      "no_candidate_paths": "检查本机 Socket 和 Edge 接入是否可用。",
+      "connection_failed": "检查 Unix Socket 权限、Mesh 链路和 Edge 接入会话。",
+      "auth_failed": "调用凭证校验失败。请检查节点令牌和时钟。",
       "executor_not_ready": "网络路径可达，但目标 Wasm 应用版本尚未在 Compute 实例加载完成。"
     },
     "outcome": {
       "connected": "探测通过",
       "rejected": "鉴权拒绝",
       "executor_not_ready": "执行器未就绪",
-      "upstream_unavailable": "端点或中继不可达",
+      "upstream_unavailable": "上游不可达",
       "unexpected_reply": "探测响应异常",
       "timeout": "连接超时",
       "unreachable": "连接失败",
@@ -88,18 +86,17 @@
     "probe": "诊断连通性",
     "probeRunning": "正在诊断…",
     "noOnlineEdge": "没有可选的在线 Edge",
-    "computeProbeHint": "从选定 Edge 实测本机 Unix Socket、直连 HTTP(S) 与中继穿透路径。探测不执行 Wasm 应用。",
-    "tcpProbeHint": "测量到中继传输端口的 TCP 往返耗时。",
+    "computeProbeHint": "选择与实例同机的 Edge 测试 Unix Socket。远端 Edge 路径可在拓扑中查看。",
+    "tcpProbeHint": "测量到目标端口的 TCP 往返耗时。",
     "icmpProbeHint": "测量到节点地址的 ICMP 往返耗时。",
-    "connectorProbeHint": "隧道连接器的状态与延迟来自中继会话租约。",
+    "connectorProbeHint": "连接器状态和延迟来自 Edge 的会话观测。",
     "noProbeAddress": "该节点没有可探测的地址。",
     "probeFailed": "诊断失败。",
     "probeResultFailed": "无法读取诊断结果。",
-    "noComputePath": "主控未找到可用的本机 Unix Socket、直连端点或已建连的中继穿透路径。",
+    "noComputePath": "所选 Edge 没有到该实例的本机 Unix Socket 路径。",
     "probeBusy": "入口 Edge 正在执行其他诊断，请稍后重试。",
     "edgeDisconnected": "入口 Edge 的控制连接不可用。",
     "edgeProbeTimeout": "入口 Edge 未返回探测结果。",
-    "direct": "直连 HTTP(S)",
     "probeReplies": "{received} / {sent} 次收到响应",
     "showMeasurement": "在拓扑中查看",
     "diagnoseLink": "诊断调用路径",

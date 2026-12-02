@@ -128,19 +128,13 @@ export function TopologyWorkspace() {
     const observedAt = outcome.finished_at ?? task.created_at;
     const samples: TopologyLink[] = (outcome.compute ?? []).map(
       (sample, index) => ({
-        id: `${task.task_id}:${sample.path_kind ?? 'direct'}:${sample.relay_id ?? 0}:${index}`,
+        id: `${task.task_id}:${sample.path_kind ?? ''}:${index}`,
         source: source.id,
         target: target.id,
-        protocol:
-          sample.path_kind === 'local_unix'
-            ? 'unix'
-            : sample.path_kind === 'relay' || sample.relay_id
-              ? 'relay'
-              : 'direct',
+        protocol: sample.path_kind ?? '',
         status: sample.outcome === 'connected' ? 'connected' : 'failed',
         rtt_ms: sample.rtt_ms,
         observed_at: observedAt,
-        via: sample.relay_id ? `relay:${sample.relay_id}` : undefined,
         diagnostic_code: sample.diagnostic_code,
         detail: sample.detail,
       }),
@@ -339,19 +333,7 @@ export function TopologyWorkspace() {
                   <NodeStatus status={selectedLink.status} />
                 </div>
                 <p className='text-sm wrap-anywhere'>
-                  {(selectedLink.target.startsWith('relay:') &&
-                  selectedLink.protocol === 'relay'
-                    ? [
-                        selectedLink.source,
-                        selectedLink.target,
-                        selectedLink.via,
-                      ]
-                    : [
-                        selectedLink.source,
-                        selectedLink.via,
-                        selectedLink.target,
-                      ]
-                  )
+                  {[selectedLink.source, selectedLink.via, selectedLink.target]
                     .flatMap(
                       (id) =>
                         inventory.find((node) => node.id === id)?.name ?? [],
@@ -361,7 +343,9 @@ export function TopologyWorkspace() {
                 <p className='text-xs tabular-nums text-muted-foreground'>
                   {selectedLink.protocol === 'heartbeat'
                     ? t('heartbeat')
-                    : selectedLink.protocol.toUpperCase()}
+                    : t.has(`pathKind.${selectedLink.protocol}`)
+                      ? t(`pathKind.${selectedLink.protocol}`)
+                      : selectedLink.protocol.toUpperCase()}
                   {selectedLink.rtt_ms != null &&
                     ` · ${t('milliseconds', { value: Number(selectedLink.rtt_ms.toFixed(1)) })}`}
                 </p>

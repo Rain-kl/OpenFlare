@@ -8,11 +8,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
-	"errors"
 	"fmt"
-	"net/url"
-	"strconv"
-	"strings"
 	"time"
 )
 
@@ -72,13 +68,10 @@ type ComputePath struct {
 	Kind           string           `json:"kind"`
 	Priority       int              `json:"priority,omitempty"`
 	NodeID         uint             `json:"node_id,omitempty"`
-	URL            string           `json:"url,omitempty"`
 	SocketPath     string           `json:"socket_path,omitempty"`
 	Grant          string           `json:"grant,omitempty"`
 	ProbeGrant     string           `json:"probe_grant"`
 	ExpiresAt      int64            `json:"expires_at"`
-	RelayID        uint             `json:"relay_id,omitempty"`
-	RelaySecret    string           `json:"relay_secret,omitempty"`
 	MeshPeers      []string         `json:"ofc_peers,omitempty"`
 	MeshPeerRTTMs  map[string]int64 `json:"ofc_peer_rtt_ms,omitempty"`
 	MeshKey        string           `json:"ofc_key,omitempty"`
@@ -162,25 +155,6 @@ type ComputeRelayNegotiateRequest struct {
 type ComputeRelayNegotiateResponse struct {
 	LeaseTTLSeconds int64                         `json:"lease_ttl_seconds"`
 	Attachments     []ComputeRelayAttachmentGrant `json:"attachments"`
-}
-
-// ParseComputeEndpoint normalizes the HTTP(S) origin used by a Compute listener or Relay.
-func ParseComputeEndpoint(raw string) (*url.URL, error) {
-	const maxEndpointLength = 512
-	endpoint, err := url.Parse(raw)
-	if err != nil || len(raw) > maxEndpointLength || (endpoint.Scheme != "https" && endpoint.Scheme != "http") || endpoint.Hostname() == "" ||
-		endpoint.User != nil || endpoint.Opaque != "" || (endpoint.EscapedPath() != "" && endpoint.EscapedPath() != "/") ||
-		endpoint.ForceQuery || endpoint.RawQuery != "" || strings.Contains(raw, "#") {
-		return nil, errors.New("invalid Compute HTTP(S) endpoint")
-	}
-	if port := endpoint.Port(); port != "" {
-		value, err := strconv.ParseUint(port, 10, 16)
-		if err != nil || value == 0 {
-			return nil, errors.New("invalid Compute HTTP(S) endpoint port")
-		}
-	}
-	endpoint.Path = ""
-	return endpoint, nil
 }
 
 // DirectComputeSigningKey derives a per-node key, separate from the raw agent credential.

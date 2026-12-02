@@ -1,11 +1,11 @@
-use super::{ProxyService, RequestLogContext, compute_paths};
+use super::{compute_paths, ProxyService, RequestLogContext};
 use crate::control::compute_routing::{
-    PATH_KIND_EDGE_INGRESS, PATH_KIND_EDGE_MESH, PATH_KIND_LOCAL_UNIX, PATH_KIND_RELAY,
+    PATH_KIND_EDGE_INGRESS, PATH_KIND_EDGE_MESH, PATH_KIND_LOCAL_UNIX,
 };
 use crate::runtime::performance::AppliedPolicy;
 use anyhow::Result as AnyhowResult;
 use http::Uri;
-use pingora::{Error, Result, protocols::tls::ALPN, proxy::Session, upstreams::peer::HttpPeer};
+use pingora::{protocols::tls::ALPN, proxy::Session, upstreams::peer::HttpPeer, Error, Result};
 use pingora_error::ErrorType::{HTTPStatus, InternalError};
 use std::{
     net::{IpAddr, SocketAddr},
@@ -217,23 +217,9 @@ impl ProxyService {
                         Duration::from_millis(250),
                     )
                 }
-                compute_paths::ComputeTargetAddr::Socket(sock_addr)
-                    if relay.path_kind() == PATH_KIND_EDGE_INGRESS =>
-                {
+                compute_paths::ComputeTargetAddr::Socket(sock_addr) => {
                     let mut peer = HttpPeer::new(*sock_addr, false, String::new());
                     peer.group_key = rand::random();
-                    (peer, COMPUTE_CONNECT_TIMEOUT)
-                }
-                compute_paths::ComputeTargetAddr::Socket(sock_addr) => {
-                    let Ok(endpoint) = normalize_upstream(&relay.url) else {
-                        continue;
-                    };
-                    let tls = endpoint.scheme == "https";
-                    let mut peer = HttpPeer::new(*sock_addr, tls, endpoint.host);
-                    if tls {
-                        peer.options.verify_cert = true;
-                        peer.options.verify_hostname = true;
-                    }
                     (peer, COMPUTE_CONNECT_TIMEOUT)
                 }
                 compute_paths::ComputeTargetAddr::Mesh(hop) => {
@@ -320,45 +306,6 @@ impl ProxyService {
             }
             return;
         }
-        let Ok(endpoint) = normalize_upstream(&relay.url) else {
-            return;
-        };
-        if !matches!(endpoint.scheme.as_str(), "http" | "https") {
-            return;
-        }
-        let lookup = tokio::net::lookup_host((endpoint.host.as_str(), endpoint.port));
-        let timeout = remote.remaining().min(COMPUTE_CONNECT_TIMEOUT);
-        let Ok(Ok(addresses)) = tokio::time::timeout(timeout, lookup).await else {
-            self.compute_paths.failed(relay, None, true);
-            tracing::debug!(
-                node = relay.node_id,
-                path_kind = relay.path_kind(),
-                relay = relay.relay_id,
-                "Compute endpoint DNS lookup failed"
-            );
-            return;
-        };
-        let mut ipv4 = false;
-        let mut ipv6 = false;
-        for address in addresses {
-            let seen = if address.is_ipv4() {
-                &mut ipv4
-            } else {
-                &mut ipv6
-            };
-            if !std::mem::replace(seen, true) {
-                remote
-                    .addresses
-                    .push_back(compute_paths::ComputeTargetAddr::Socket(address));
-            }
-        }
-        if remote.addresses.is_empty() {
-            self.compute_paths.failed(relay, None, true);
-            return;
-        }
-        self.compute_paths
-            .order_addresses(relay, &mut remote.addresses);
-        remote.active_path = Some(index);
     }
 
     async fn select_tunnel_upstream(
@@ -449,7 +396,6 @@ impl ProxyService {
                             deployment = relay.deployment_id,
                             node = relay.node_id,
                             path_kind = relay.path_kind(),
-                            relay = relay.relay_id,
                             address = %attempt.address,
                             elapsed_ms = attempt.started.elapsed().as_millis(),
                             "Compute endpoint connection failed"
@@ -597,15 +543,6 @@ impl ProxyService {
                     openflare_compute_call::NODE_HEADER,
                     relay.node_id.to_string(),
                 )?;
-                if relay.path_kind() == PATH_KIND_RELAY {
-                    let gateway = Url::parse(&relay.url).map_err(|error| {
-                        Error::because(InternalError, "invalid compute gateway URL", error)
-                    })?;
-                    let authority = &gateway[url::Position::BeforeHost..url::Position::AfterPort];
-                    upstream_request.insert_header("host", authority)?;
-                    upstream_request
-                        .insert_header("x-openflare-relay-auth", relay.relay_secret.as_str())?;
-                }
                 if matches!(
                     relay.path_kind(),
                     PATH_KIND_EDGE_MESH | PATH_KIND_EDGE_INGRESS
