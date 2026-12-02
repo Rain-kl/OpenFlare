@@ -1,6 +1,6 @@
 # 边缘缓存策略设计
 
-OpenFlare Edge（`edge/src/proxy/cache.rs`）通过 `pingap-cache` 接入 TinyUFO 内存缓存及可选磁盘持久化存储，结合节点性能策略开关与站点规则（Proxy Route）策略实现可控的 HTTP 响应缓存。访问日志中的 `cache_status` 字段定义见 [OpenFlare Edge 上报协议与观测数据模型](./observability-data-model.md#25-access_logsl1-业务明细与被动链路观测)。
+OpenFlare Edge（`components/edge/src/proxy/cache.rs`）通过 `pingap-cache` 接入 TinyUFO 内存缓存及可选磁盘持久化存储，结合节点性能策略开关与站点规则（Proxy Route）策略实现可控的 HTTP 响应缓存。访问日志中的 `cache_status` 字段定义见 [OpenFlare Edge 上报协议与观测数据模型](./observability-data-model.md#25-access_logsl1-业务明细与被动链路观测)。
 
 ---
 
@@ -10,11 +10,11 @@ OpenFlare Edge（`edge/src/proxy/cache.rs`）通过 `pingap-cache` 接入 TinyUF
 
 1. **节点性能策略（`cache_enabled`）**：控制 `EdgeCache` 存储是否启用于当前节点；关闭时整台节点跳过缓存查写。
 2. **站点路由开关（`route.cache_enabled`）**：控制该反向代理路由是否参与缓存；关闭时直接回源。
-3. **功能互斥边界**：启用站点认证（`site_auth_ttl_hours != 0`）或 HTTP Basic Auth 的站点跳过响应缓存；Pages 静态资源直接由 `edge/src/pages/` 凭 `ETag`/`Range` 本地服务，不经过代理缓存层。
+3. **功能互斥边界**：启用站点认证（`site_auth_ttl_hours != 0`）或 HTTP Basic Auth 的站点跳过响应缓存；Pages 静态资源直接由 `components/edge/src/pages/` 凭 `ETag`/`Range` 本地服务，不经过代理缓存层。
 
 ---
 
-## 2. 两阶段缓存判定（`edge/src/proxy/cache.rs`）
+## 2. 两阶段缓存判定（`components/edge/src/proxy/cache.rs`）
 
 ### 2.1 请求侧准入（Stage A）
 
@@ -32,7 +32,7 @@ OpenFlare Edge（`edge/src/proxy/cache.rs`）通过 `pingap-cache` 接入 TinyUF
 | **`path_prefix`** | 自定义路径前缀列表（`cache_rules`） | 否 | 以 `/` 开头 |
 | **`path_exact`** | 自定义精确路径列表（`cache_rules`） | 否 | 以 `/` 开头 |
 
-内置 `static` 默认扩展名集合（来自 `internal/openflare/edgeconfig/types.go` / `edge/src/protocol/config.rs`）：
+内置 `static` 默认扩展名集合（来自 `internal/openflare/edgeconfig/types.go` / `components/edge/src/protocol/config.rs`）：
 
 ```text
 css js mjs map
@@ -69,8 +69,8 @@ zip 7z gz tar
 
 | 组件 | 路径 |
 | :--- | :--- |
-| 边缘缓存键、准入、TinyUFO 内存/磁盘与后台清理 | `edge/src/proxy/cache.rs`、`edge/src/proxy/mod.rs` |
-| 性能策略存储参数与启动校验 | `edge/src/runtime/performance.rs` |
+| 边缘缓存键、准入、TinyUFO 内存/磁盘与后台清理 | `components/edge/src/proxy/cache.rs`、`components/edge/src/proxy/mod.rs` |
+| 性能策略存储参数与启动校验 | `components/edge/src/runtime/performance.rs` |
 | 路由缓存策略校验与 `url → all` 规范化 | `internal/apps/openflare/proxy_route/helpers.go` |
 | 快照编译默认扩展名注入 | `internal/openflare/edgeconfig/`、`internal/apps/openflare/config_version/snapshot.go` |
 | 控制台缓存策略面板 | `frontend/app/(main)/proxy-routes/detail/components/cache-section.tsx` |

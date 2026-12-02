@@ -63,7 +63,7 @@ flowchart TB
 
 ### 2.2 按需实时运行日志（Runtime Logs）
 
-* **零闲置开销**：`edge/src/telemetry/runtime_logs.rs` 注册动态 `tracing` 过滤层，仅当存在活跃订阅者（`has_subscribers() == true`）时才捕获日志行；内部广播缓冲区容量 `128` 行、单行上限 `4096` 字节。
+* **零闲置开销**：`components/edge/src/telemetry/runtime_logs.rs` 注册动态 `tracing` 过滤层，仅当存在活跃订阅者（`has_subscribers() == true`）时才捕获日志行；内部广播缓冲区容量 `128` 行、单行上限 `4096` 字节。
 * **WS → SSE 中继**：管理员请求 `GET /api/v1/d/nodes/{id}/runtime-logs` 时，控制面通过 WebSocket 向目标节点下发 `runtime_log_subscribe`（每批最多 `8` 行、节拍 `100 ms`、单次租约 `45s` 并随 SSE `: keepalive` 续租），向前端推流 `ready`、`logs` 与 `closed` 事件；节点进入隔离态或浏览器断开时立即取消订阅。
 
 ---
@@ -87,7 +87,7 @@ flowchart TB
 | 领域 | 路径 |
 | :--- | :--- |
 | 通信协议与结构体 | `internal/openflare/protocol/agent.go` |
-| 节点采集与缓冲 | `edge/src/telemetry/access_log.rs`、`edge/src/telemetry/host.rs`、`edge/src/telemetry/runtime_logs.rs` |
+| 节点采集与缓冲 | `components/edge/src/telemetry/access_log.rs`、`components/edge/src/telemetry/host.rs`、`components/edge/src/telemetry/runtime_logs.rs` |
 | 控制面接收与 WS 流转 | `internal/apps/openflare/agent/observability.go`、`internal/apps/openflare/node/runtime_logs.go` |
 | 日志双库抽象与查询 | `internal/repository/logstore/` |
 | 聚合视图与 Zone 统计 | `internal/apps/openflare/observability/analytics.go`、`internal/apps/openflare/zone/stats.go` |

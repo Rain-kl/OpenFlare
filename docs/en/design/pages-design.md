@@ -53,11 +53,11 @@ flowchart TD
 * **Extraction safety**: Rejects symlinks, `..` traversal, and absolute paths, strips redundant shared top-level archive folders, and verifies the entry file exists.
 * **History retention**: `pages_max_history_count` (default `20`, `0` = unlimited) prunes inactive older deployments and soft-deletes upload records via `upload.Remove` without breaking deduplicated blobs.
 
-### 3.2 Edge Synchronization and Serving (`edge/src/pages/`)
+### 3.2 Edge Synchronization and Serving (`components/edge/src/pages/`)
 
 1. **Race-safe download verification**: `PagesSyncer` fetches `/api/v1/agent/pages/projects/{project_id}/latest/hash`, streams `/latest/package` (up to `2 GiB`) when missing locally, verifies SHA-256, and re-queries `latest/hash` afterward to confirm no activation occurred mid-transfer.
 2. **Staged extraction & verification**: Unpacks into `.{hash}-<ts>.tmp` (rejecting symlinks, special files, path escapes, `> 1,000` files, or `> 8 GiB` per file/total), reconciles actual file counts and sizes against metadata, writes `.openflare-pages.json`, and atomically renames to `releases/{hash}`.
-3. **Request pipeline (`edge/src/pages/serving.rs`)**:
+3. **Request pipeline (`components/edge/src/pages/serving.rs`)**:
    * After Pingora evaluates Site Auth, WAF, and PoW, `pages_api_target` intercepts requests matching `api_proxy_path`, rewrites paths per `api_proxy_rewrite`, and proxies upstream (supporting WebSocket upgrades).
    * Static handling rejects traversal segments (`..`, `\`, `\0`, `.openflare-pages.json`), issues `301` trailing-slash redirects on directories, applies `spa_fallback_path` when files are absent, rejects non-`GET`/`HEAD` requests (`405`), and streams responses in `64 KiB` chunks with `ETag`, `Last-Modified` (`304`), `Accept-Ranges: bytes`, `If-Range`, and byte-range support (`206` / `416`). Routes with site auth emit `Cache-Control: private, no-store`.
 4. **Release pruning**: Once `AppliedConfig.pages_releases` activates the new hash, superseded `releases/*` directories for that project are pruned automatically.

@@ -120,21 +120,21 @@ openflare-edge probe-worker --idle-timeout-secs 300
 ### 2. 构建、检查与测试指令
 
 ```bash
-# 编译 OpenFlare Edge Release 二进制（产物：edge/target/release/openflare-edge）
+# 编译 OpenFlare Edge Release 二进制（产物：components/edge/target/release/openflare-edge）
 make build-edge
 
 # 格式校验、Clippy 严格检查、单元测试与运行时冒烟验证
-cargo fmt --manifest-path edge/Cargo.toml --check
-cargo clippy --manifest-path edge/Cargo.toml --all-targets -- -D warnings
-cargo test --manifest-path edge/Cargo.toml --locked
-python3 edge/tests/runtime_smoke.py
+cargo fmt --manifest-path components/edge/Cargo.toml --check
+cargo clippy --manifest-path components/edge/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path components/edge/Cargo.toml --locked
+python3 components/edge/tests/runtime_smoke.py
 ```
 
 ---
 
 ## 智能 DNS 节点 (`openflare-dns`)
 
-`openflare-dns` 基于 Rust 实现于 `dns/` 目录，可独立运行或由 Server 托管拉起。
+`openflare-dns` 基于 Rust 实现于 `components/dns/` 目录，可独立运行或由 Server 托管拉起。
 
 ### 1. 子命令与参数
 
@@ -167,7 +167,7 @@ make test-dns
 
 ## 流量中继端 (`openflare-relay`)
 
-`openflare-relay` 基于 Rust 实现于 `tunnel/relay`，负责公网隧道中继与 L4/L7 流量转发。
+`openflare-relay` 基于 Rust 实现于 `components/tunnel/relay`，负责公网隧道中继与 L4/L7 流量转发。
 
 ### 1. 运行与参数
 
@@ -198,7 +198,7 @@ make test-tunnel
 
 ## 穿透客户端 (`openflared`)
 
-`openflared` 基于 Rust 实现于 `tunnel/flared`，部署在受保护的内网主机主动连接公共中继。
+`openflared` 基于 Rust 实现于 `components/tunnel/flared`，部署在受保护的内网主机主动连接公共中继。
 
 ### 1. 运行与参数
 

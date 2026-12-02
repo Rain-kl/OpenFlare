@@ -61,19 +61,21 @@ Contributors must adhere to these architectural boundaries:
 
 ## Repository Structure
 
-OpenFlare uses a single monorepo (Go module `github.com/Rain-kl/Wavelet`, Rust edge gateway under `edge/`, Rust DNS server under `dns/`, and Rust tunnel workspace under `tunnel/`):
+OpenFlare uses a single monorepo (Go control-plane module `github.com/Rain-kl/Wavelet` at the repository root, with standalone runtime components consolidated under `components/`):
 
 | Path | Responsibility |
 | --- | --- |
 | `cmd/server/`, `cmd/openflare/` | Control-plane Server entrypoint (`main.go` + `cli/`) and `openflare` operations CLI |
-| `edge/` | Rust OpenFlare Edge gateway source and smoke tests |
-| `dns/` | Rust OpenFlare DNS authoritative server source |
-| `tunnel/` | Rust native tunnel workspace (`common/`, `relay/`, `flared/`) |
-| `shared/` | Shared Rust isolated probing (`probe/`) and static templates (`edgeassets/`) |
+| `components/edge/` | Rust OpenFlare Edge gateway source and smoke tests |
+| `components/compute/` | Rust OpenFlare Compute runtime and embedded deployment agent |
+| `components/dns/` | Rust OpenFlare DNS authoritative server source |
+| `components/tunnel/` | Rust native tunnel workspace (`common/`, `relay/`, `flared/`) |
+| `components/shared/` | Shared component crates (`compute-call/`, `probe/`, `rathole-client/`) and static templates (`edgeassets/`) |
 | `internal/` | Control-plane business domains, repositories, and shared wire packages |
 | `frontend/` | Next.js admin console embedded into the Go Server binary |
 | `pkg/` | Cross-cutting libraries (`cache/`, `cap/`, `geoip/`, `httppool/`, `i18n/`, `logger/`, `mail/`, `netintel/`, `push/`, `trace/`, `util/`) |
-| `scripts/` | Swagger generation and host install/update/uninstall scripts |
+| `scripts/` | Public host install, update, uninstall, and database fetch scripts |
+| `tools/` | Swagger generation, linting, and internal packaging tools |
 | `docs/` | Fumadocs documentation site and design specs |
 | `docker/` | Component Dockerfiles and container entrypoints |
 | `tests/integration/` | Cross-module integration tests |

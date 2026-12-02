@@ -6,7 +6,7 @@ OpenFlare SmartDNS 结合控制面多源网络质量矩阵、节点负载容量�
 
 ## 1. 总体拓扑与防腐边界
 
-* **控制面与数据面解耦**：SmartDNS 控制面（`internal/apps/openflare/smartdns`）与独立 Rust 权威服务端（`dns/`）均不直接读取 `netquality` 或 `pkg/netintel` 的底层表结构，而是统一经由防腐契约 `internal/apps/openflare/qualityapi.Provider` 获取预测结果与 `CompactQualitySnapshot`；Rust 侧对应定义为 `dns/src/quality.rs::QualityOracle`。包依赖隔离由 `internal/apps/openflare/smartdns/imports_test.go` 在单测中强制检查。
+* **控制面与数据面解耦**：SmartDNS 控制面（`internal/apps/openflare/smartdns`）与独立 Rust 权威服务端（`components/dns/`）均不直接读取 `netquality` 或 `pkg/netintel` 的底层表结构，而是统一经由防腐契约 `internal/apps/openflare/qualityapi.Provider` 获取预测结果与 `CompactQualitySnapshot`；Rust 侧对应定义为 `components/dns/src/quality.rs::QualityOracle`。包依赖隔离由 `internal/apps/openflare/smartdns/imports_test.go` 在单测中强制检查。
 * **快照编译与离线容灾**：
   * `SnapshotManager` 将在线且未隔离的节点（含 tags、容量上限、当前负载）、启用中的调度策略（含编译态 JDM JSON）、`target_mode = smartdns` 的域名路由映射及紧凑质量快照 `CompactQualitySnapshot` 聚合为带单调递增版本号与强 `ETag` 的 `DNSSnapshotEnvelope`；
   * 任何节点、策略或指向变更均经领域事件 `listener.EmitSmartDNSSnapshotDirty` 触发 250 ms 防抖重建，并通过 `/api/v1/dns-agent/ws` 推送 `dns:snapshot_changed` 唤醒各实例增量/ETag 拉取（同时保持默认 10 秒快照检查与心跳上行）；
@@ -18,16 +18,16 @@ OpenFlare SmartDNS 结合控制面多源网络质量矩阵、节点负载容量�
 
 系统支持 **独立 Rust 高性能实例 (`openflare-dns`)** 与 **控制面内嵌 Go 引擎** 两种运行形态，共享一致的查询语义与评分规则：
 
-* **网络监听与协议合规（`dns/src/server.rs`）**：基于 `hickory-server`，在 Unix 平台按工作线程数创建多路 `SO_REUSEPORT` UDP Socket 与 TCP 监听器，权威应答 `A`、`AAAA`、`NS`、`SOA`；对非受控权威域返回 `REFUSED`，无对应记录类型返回携带 `SOA` 的 `NODATA`。
-* **EDNS0 ECS 感知、分片 RRL 与 L1 缓存（`dns/src/cache.rs`）**：优先提取报文中的有效非私网 ECS 前缀用于归属查库与决策，并在应答中规范回传 `/24`（IPv4）或 `/48`（IPv6）作用域前缀；基于标准化 `ClientPrefixKey` 运行 64 分片令牌桶限流（RRL）及 `moka` L1 应答缓存（按 `version + qname + qtype + prefix + from_ecs` 隔离）。
-* **JDM 非阻塞隔离（`dns/src/engine.rs`）**：`zen-engine` 编译 JDM 规则图；对含 `!Send` `Future` 的规则求值运行在隔离阻塞线程池的 `current_thread` 运行时中，且仅在 L1 缓存未命中时触发。
+* **网络监听与协议合规（`components/dns/src/server.rs`）**：基于 `hickory-server`，在 Unix 平台按工作线程数创建多路 `SO_REUSEPORT` UDP Socket 与 TCP 监听器，权威应答 `A`、`AAAA`、`NS`、`SOA`；对非受控权威域返回 `REFUSED`，无对应记录类型返回携带 `SOA` 的 `NODATA`。
+* **EDNS0 ECS 感知、分片 RRL 与 L1 缓存（`components/dns/src/cache.rs`）**：优先提取报文中的有效非私网 ECS 前缀用于归属查库与决策，并在应答中规范回传 `/24`（IPv4）或 `/48`（IPv6）作用域前缀；基于标准化 `ClientPrefixKey` 运行 64 分片令牌桶限流（RRL）及 `moka` L1 应答缓存（按 `version + qname + qtype + prefix + from_ecs` 隔离）。
+* **JDM 非阻塞隔离（`components/dns/src/engine.rs`）**：`zen-engine` 编译 JDM 规则图；对含 `!Send` `Future` 的规则求值运行在隔离阻塞线程池的 `current_thread` 运行时中，且仅在 L1 缓存未命中时触发。
 * **远程自更新与双模式运行**：`openflare-dns` 支持静态配置、心跳携带 `UpdateReceipt` 以及在托管环境下接收远程升级指令（`update.rs`）平滑切换版本。
 
 ---
 
 ## 3. 双端同源的 JDM 编排与 4 阶段选点算法
 
-控制面 Go（`smartdns/scoring.go`、`embedded_go_dns.go`）与数据面 Rust（`dns/src/engine.rs`）共享同一套 JDM 输出语义与 4 阶段选点算法：
+控制面 Go（`smartdns/scoring.go`、`embedded_go_dns.go`）与数据面 Rust（`components/dns/src/engine.rs`）共享同一套 JDM 输出语义与 4 阶段选点算法：
 
 1. **条件过滤与策略执行**：依据匹配规则的 `filters`（`node_ids`、`countries`、`tags`、`network_groups`）筛选在线且未隔离的候选节点，并支持 `smart` 与 `load_balance` 两种主模式。
 2. **多维度评分模型**：

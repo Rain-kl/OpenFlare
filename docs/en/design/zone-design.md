@@ -54,7 +54,7 @@ In the console, `/websites/:zoneId` surfaces Zone traffic statistics (`24h`, `7d
 ## 4. Wildcard Runtime & Analytics Semantics
 
 1. **Edge routing & TLS SNI matching (`openflare-edge`)**:
-   * In `edge/src/config.rs` (`find_route` and `domain_matches`), wildcard entries match a **single leftmost label** (`*.example.com` matches `a.example.com`, does not match bare `example.com`, and does not match multi-level `a.b.example.com`). Exact hostname matches take precedence over wildcard matches.
+   * In `components/edge/src/config.rs` (`find_route` and `domain_matches`), wildcard entries match a **single leftmost label** (`*.example.com` matches `a.example.com`, does not match bare `example.com`, and does not match multi-level `a.b.example.com`). Exact hostname matches take precedence over wildcard matches.
    * HTTPS requires the bound certificate's SANs to explicitly cover the wildcard pattern (e.g., `*.s3.example.com`), verified by the control plane before publishing.
 2. **Zone traffic analytics attribution (`zone/stats.go` + `logstore`)**:
    * Zone analytics match logged request hosts across ClickHouse, PostgreSQL, and SQLite with overlap deduplication so traffic matching both `*.example.com` and a more specific domain or nested wildcard is never double-counted.

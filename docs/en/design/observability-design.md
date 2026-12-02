@@ -63,7 +63,7 @@ flowchart TB
 
 ### 2.2 On-Demand Runtime Log Streaming
 
-* **Zero idle overhead**: `edge/src/telemetry/runtime_logs.rs` guards capture with `has_subscribers()` so normal request traffic incurs no formatting cost when no administrator is tailing logs. The broadcast buffer holds up to `128` lines capped at `4096` bytes each.
+* **Zero idle overhead**: `components/edge/src/telemetry/runtime_logs.rs` guards capture with `has_subscribers()` so normal request traffic incurs no formatting cost when no administrator is tailing logs. The broadcast buffer holds up to `128` lines capped at `4096` bytes each.
 * **WS-to-SSE relay**: Requests to `GET /api/v1/d/nodes/{id}/runtime-logs` dispatch `runtime_log_subscribe` over WebSocket (`8`-line / `100 ms` batches, `45s` lease renewed on SSE `: keepalive` ticks) and stream `ready`, `logs`, and `closed` SSE events until client disconnect or node quarantine.
 
 ---
@@ -87,7 +87,7 @@ Dashboard summaries, node views, and Zone analytics share identical query semant
 | Area | Location |
 | :--- | :--- |
 | Wire protocol structs | `internal/openflare/protocol/agent.go` |
-| Edge telemetry & spool | `edge/src/telemetry/access_log.rs`, `edge/src/telemetry/host.rs`, `edge/src/telemetry/runtime_logs.rs` |
+| Edge telemetry & spool | `components/edge/src/telemetry/access_log.rs`, `components/edge/src/telemetry/host.rs`, `components/edge/src/telemetry/runtime_logs.rs` |
 | Control-plane ingest & live SSE | `internal/apps/openflare/agent/observability.go`, `internal/apps/openflare/node/runtime_logs.go` |
 | Dual-DB storage abstraction | `internal/repository/logstore/` |
 | Aggregation & Zone stats | `internal/apps/openflare/observability/analytics.go`, `internal/apps/openflare/zone/stats.go` |

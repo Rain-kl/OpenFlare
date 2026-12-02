@@ -120,21 +120,21 @@ openflare-edge probe-worker --idle-timeout-secs 300
 ### 2. Build, Lint, and Test Targets
 
 ```bash
-# Build OpenFlare Edge release binary (edge/target/release/openflare-edge)
+# Build OpenFlare Edge release binary (components/edge/target/release/openflare-edge)
 make build-edge
 
 # Format, lint, unit tests, and runtime smoke verification
-cargo fmt --manifest-path edge/Cargo.toml --check
-cargo clippy --manifest-path edge/Cargo.toml --all-targets -- -D warnings
-cargo test --manifest-path edge/Cargo.toml --locked
-python3 edge/tests/runtime_smoke.py
+cargo fmt --manifest-path components/edge/Cargo.toml --check
+cargo clippy --manifest-path components/edge/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path components/edge/Cargo.toml --locked
+python3 components/edge/tests/runtime_smoke.py
 ```
 
 ---
 
 ## Authoritative SmartDNS (`openflare-dns`)
 
-`openflare-dns` is implemented in Rust under `dns/` and runs either as a standalone authoritative server or an external process supervised by Server.
+`openflare-dns` is implemented in Rust under `components/dns/` and runs either as a standalone authoritative server or an external process supervised by Server.
 
 ### 1. Subcommands and Flags
 
@@ -167,7 +167,7 @@ make test-dns
 
 ## Traffic Relay (`openflare-relay`)
 
-`openflare-relay` is the Rust public tunnel relay server implemented under `tunnel/relay`.
+`openflare-relay` is the Rust public tunnel relay server implemented under `components/tunnel/relay`.
 
 ### 1. Execution and Flags
 
@@ -198,7 +198,7 @@ make test-tunnel
 
 ## Tunnel Client (`openflared`)
 
-`openflared` is the Rust private-network connector daemon implemented under `tunnel/flared`.
+`openflared` is the Rust private-network connector daemon implemented under `components/tunnel/flared`.
 
 ### 1. Execution and Flags
 

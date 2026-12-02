@@ -5,10 +5,12 @@ on:
     branches: [canary]
     tags: ["compute-v*"]
     paths:
-      - compute/**
-      - shared/compute-call/**
-      - shared/probe/**
+      - components/compute/**
+      - components/shared/compute-call/**
+      - components/shared/probe/**
+      - components/shared/rathole-client/**
       - scripts/*-openflare-compute.sh
+      - tools/packaging/package-openflare-compute.sh
       - docker/Dockerfile.compute
       - Makefile
       - .github/workflows/build-release-openflare-compute.yml
@@ -65,7 +67,7 @@ jobs:
               if [[ "$stable" =~ $stable_pattern ]]; then
                 base="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
               else
-                base="$(sed -nE 's/^version = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' compute/Cargo.toml)"
+                base="$(sed -nE 's/^version = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' components/compute/Cargo.toml)"
               fi
               version="compute-v${base}-canary.${GITHUB_RUN_NUMBER}"
             fi
@@ -104,7 +106,7 @@ jobs:
           persist-credentials: false
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: compute
+          workspaces: components/compute
           shared-key: compute-release-${{ matrix.arch }}
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/canary' }}

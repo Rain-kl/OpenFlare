@@ -58,36 +58,36 @@ build-backend:
 		cmd/server/main.go
 
 build-edge:
-	cargo build --manifest-path edge/Cargo.toml --release --locked
+	cargo build --manifest-path components/edge/Cargo.toml --release --locked
 
 build-compute:
 	OPENFLARE_COMPUTE_VERSION="$(patsubst compute-v%,%,$(VERSION))" CARGO_PROFILE_RELEASE_STRIP=symbols \
-		cargo build --manifest-path compute/Cargo.toml --release --locked
-	install -D -m 0755 "$${CARGO_TARGET_DIR:-compute/target}/release/openflare-compute" bin/openflare-compute
+		cargo build --manifest-path components/compute/Cargo.toml --release --locked
+	install -D -m 0755 "$${CARGO_TARGET_DIR:-components/compute/target}/release/openflare-compute" bin/openflare-compute
 
 package-compute: build-compute
-	bash scripts/package-openflare-compute.sh "$(VERSION)"
+	bash tools/packaging/package-openflare-compute.sh "$(VERSION)"
 
 build-relay:
 	@echo "==> Building relay version=$(VERSION)..."
-	OPENFLARE_TUNNEL_VERSION="$(VERSION)" cargo build --manifest-path tunnel/Cargo.toml --release --locked -p openflare-relay
-	install -D -m 0755 tunnel/target/release/openflare-relay bin/openflare-relay
+	OPENFLARE_TUNNEL_VERSION="$(VERSION)" cargo build --manifest-path components/tunnel/Cargo.toml --release --locked -p openflare-relay
+	install -D -m 0755 components/tunnel/target/release/openflare-relay bin/openflare-relay
 
 build-flared:
 	@echo "==> Building flared version=$(VERSION)..."
-	OPENFLARE_TUNNEL_VERSION="$(VERSION)" cargo build --manifest-path tunnel/Cargo.toml --release --locked -p openflared
-	install -D -m 0755 tunnel/target/release/openflared bin/openflared
+	OPENFLARE_TUNNEL_VERSION="$(VERSION)" cargo build --manifest-path components/tunnel/Cargo.toml --release --locked -p openflared
+	install -D -m 0755 components/tunnel/target/release/openflared bin/openflared
 
 test-tunnel:
-	cargo test --manifest-path tunnel/Cargo.toml --locked
+	cargo test --manifest-path components/tunnel/Cargo.toml --locked
 
 build-dns:
 	@echo "==> Building openflare-dns version=$(VERSION)..."
-	OPENFLARE_DNS_VERSION="$(VERSION)" cargo build --manifest-path dns/Cargo.toml --release --locked
-	install -D -m 0755 dns/target/release/openflare-dns bin/openflare-dns
+	OPENFLARE_DNS_VERSION="$(VERSION)" cargo build --manifest-path components/dns/Cargo.toml --release --locked
+	install -D -m 0755 components/dns/target/release/openflare-dns bin/openflare-dns
 
 test-dns:
-	cargo test --manifest-path dns/Cargo.toml --locked
+	cargo test --manifest-path components/dns/Cargo.toml --locked
 
 build-all: build-backend build-edge build-compute build-relay build-flared build-dns
 

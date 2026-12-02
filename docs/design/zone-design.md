@@ -54,7 +54,7 @@ erDiagram
 ## 4. 通配符运行与统计语义
 
 1. **边缘路由与 TLS SNI 匹配（`openflare-edge`）**：
-   * `edge/src/config.rs`（`find_route` 与 `domain_matches`）对通配符执行**单层左标签匹配**（`*.example.com` 匹配 `a.example.com`，不匹配 `example.com` 根域，也不跨级匹配 `a.b.example.com`），当精确域名与通配符同时命中时优先匹配精确域名。
+   * `components/edge/src/config.rs`（`find_route` 与 `domain_matches`）对通配符执行**单层左标签匹配**（`*.example.com` 匹配 `a.example.com`，不匹配 `example.com` 根域，也不跨级匹配 `a.b.example.com`），当精确域名与通配符同时命中时优先匹配精确域名。
    * HTTPS 路由要求证书 SAN 显式覆盖对应通配符（例如 `*.s3.example.com` 需含 `*.s3.example.com` SAN），发布前由控制面统一核验。
 2. **Zone 流量统计归属（`zone/stats.go` + `logstore`）**：
    * Zone 流量报表按请求 `host` 精确或通配符后缀匹配统计流量、UV 与字节数，在 ClickHouse、PostgreSQL 与 SQLite 上保持一致的去重归并口径——若同时登记了 `*.example.com` 与更具体的子规则（如 `*.a.example.com` 或 `x.a.example.com`），各域归属互不重复计数。

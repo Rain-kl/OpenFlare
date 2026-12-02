@@ -19,7 +19,7 @@ permissions:
   contents: write
 
 env:
-  CARGO_MANIFEST: tunnel/Cargo.toml
+  CARGO_MANIFEST: components/tunnel/Cargo.toml
   CARGO_INCREMENTAL: "0"
 
 jobs:
@@ -52,8 +52,17 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/canary ]]; then
             source_sha="$(git rev-parse HEAD)"
             if [[ -n "${BEFORE:-}" && "$BEFORE" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
-              if git diff --quiet "$BEFORE" "$source_sha" -- tunnel/; then
-                echo "No changes under tunnel/ between $BEFORE and $source_sha; skipping Tunnel canary build."
+              if git diff --quiet "$BEFORE" "$source_sha" -- \
+                components/tunnel/ \
+                components/shared/compute-call/ \
+                components/shared/rathole-client/ \
+                scripts/install-openflare-relay.sh \
+                scripts/update-openflare-relay.sh \
+                scripts/uninstall-openflare-relay.sh \
+                scripts/install-openflared.sh \
+                scripts/update-openflared.sh \
+                scripts/uninstall-openflared.sh; then
+                echo "No changes under Tunnel paths between $BEFORE and $source_sha; skipping Tunnel canary build."
                 echo "build=false" >> "$GITHUB_OUTPUT"
                 exit 0
               fi
@@ -137,7 +146,7 @@ jobs:
       - name: Cache Tunnel dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: tunnel
+          workspaces: components/tunnel
           shared-key: openflare-tunnel-release-${{ matrix.target }}
           cache-bin: false
 
@@ -158,8 +167,8 @@ jobs:
           export OPENFLARE_TUNNEL_VERSION="$CLEAN_VERSION"
           cargo build --locked --release --manifest-path "$CARGO_MANIFEST" --target "$TARGET"
 
-          relay_bin="tunnel/target/${TARGET}/release/openflare-relay"
-          flared_bin="tunnel/target/${TARGET}/release/openflared"
+          relay_bin="components/tunnel/target/${TARGET}/release/openflare-relay"
+          flared_bin="components/tunnel/target/${TARGET}/release/openflared"
 
           relay_ver="$("$relay_bin" --version)"
           flared_ver="$("$flared_bin" --version)"

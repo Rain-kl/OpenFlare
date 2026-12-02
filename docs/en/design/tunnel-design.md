@@ -6,7 +6,7 @@ This document describes the architecture, control-plane data model, multi-relay 
 
 ## Background and Architecture Evolution
 
-Private origin servers running behind NAT, firewalls, or private VPCs cannot expose inbound ports directly. OpenFlare replaces earlier external `frps`/`frpc` process wrappers with a native Rust workspace under `tunnel/` linking `rathole` directly in-process:
+Private origin servers running behind NAT, firewalls, or private VPCs cannot expose inbound ports directly. OpenFlare replaces earlier external `frps`/`frpc` process wrappers with a native Rust workspace under `components/tunnel/` linking `rathole` directly in-process:
 
 1. **Embedded engine with zero external binaries**: Both `openflare-relay` and `openflared` embed `rathole` as a library and manage runtime lifecycles in memory, removing external binary path dependencies and orphaned subprocess risks.
 2. **Relay pools and zone-diverse high availability (Closest-K)**: A `Pool → Relay → Tunnel → Connector → Attachment` topology schedules connections across distinct `zone_tag` failure domains using parallel RTT probing and make-before-break hysteresis failover.

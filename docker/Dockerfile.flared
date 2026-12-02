@@ -3,11 +3,12 @@ FROM rust:1.95-alpine3.23 AS builder
 
 WORKDIR /build/tunnel
 RUN apk add --no-cache build-base ca-certificates git
-COPY tunnel/Cargo.toml tunnel/Cargo.lock ./
-COPY tunnel/common/ common/
-COPY tunnel/relay/ relay/
-COPY tunnel/flared/ flared/
-COPY shared/compute-call/ /build/shared/compute-call/
+COPY components/tunnel/Cargo.toml components/tunnel/Cargo.lock ./
+COPY components/tunnel/common/ common/
+COPY components/tunnel/relay/ relay/
+COPY components/tunnel/flared/ flared/
+COPY components/shared/compute-call/ /build/shared/compute-call/
+COPY components/shared/rathole-client/ /build/shared/rathole-client/
 ARG VERSION=dev
 ARG TARGETARCH
 RUN --mount=type=cache,target=/usr/local/cargo/registry \

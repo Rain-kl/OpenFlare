@@ -76,7 +76,7 @@ flowchart LR
 Edge 依据 QUIC 往返时延和近期首响应耗时决定等待首个命中或缺块标记的时间，范围为 `20–75 ms`，同时受该次邻居尝试的剩余额度约束。收到标记后继续使用原有批量读取预算，已通过校验的块直接交付。邻居超时后，只有未满足的区间继续回源。该基准中，首个故障请求组的首字节中位数从 `144.33 ms` 降至 `78.72 ms`。回源次数和字节数相同。跨区网络与大量节点需另行测量。
 
 ```bash
-python3 edge/tests/runtime_smoke.py /path/to/openflare-edge --regional-benchmark
+python3 components/edge/tests/runtime_smoke.py /path/to/openflare-edge --regional-benchmark
 ```
 
 ## 选择预计最快的源站

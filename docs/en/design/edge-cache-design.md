@@ -1,6 +1,6 @@
 # Edge Cache Strategy Design
 
-`openflare-edge` (`edge/src/proxy/cache.rs`) integrates TinyUFO memory and optional disk storage via `pingap-cache`, gating HTTP response caching with both node-level performance policies and route-level rules. For telemetry reporting fields (`cache_status`), see [OpenFlare Edge Reporting Protocol & Observability Data Model](./observability-data-model.md#25-access_logs-l1-business-fact--passive-rtt).
+`openflare-edge` (`components/edge/src/proxy/cache.rs`) integrates TinyUFO memory and optional disk storage via `pingap-cache`, gating HTTP response caching with both node-level performance policies and route-level rules. For telemetry reporting fields (`cache_status`), see [OpenFlare Edge Reporting Protocol & Observability Data Model](./observability-data-model.md#25-access_logs-l1-business-fact--passive-rtt).
 
 ---
 
@@ -10,11 +10,11 @@ Caching activates only when all of the following conditions hold:
 
 1. **Node performance policy (`cache_enabled`)**: Controls whether `EdgeCache` storage is enabled on the edge node.
 2. **Route toggle (`route.cache_enabled`)**: Enables caching per proxy route.
-3. **Feature exclusions**: `edge/src/proxy/mod.rs` bypasses HTTP caching on routes with site authentication (`site_auth_ttl_hours != 0`) or HTTP Basic auth enabled. Pages static deployments are served directly by `edge/src/pages/` with `ETag` and byte-range handling outside `EdgeCache`.
+3. **Feature exclusions**: `components/edge/src/proxy/mod.rs` bypasses HTTP caching on routes with site authentication (`site_auth_ttl_hours != 0`) or HTTP Basic auth enabled. Pages static deployments are served directly by `components/edge/src/pages/` with `ETag` and byte-range handling outside `EdgeCache`.
 
 ---
 
-## 2. Two-Stage Caching Decisions (`edge/src/proxy/cache.rs`)
+## 2. Two-Stage Caching Decisions (`components/edge/src/proxy/cache.rs`)
 
 ### 2.1 Request Eligibility (Stage A)
 
@@ -67,8 +67,8 @@ For eligible requests, `EdgeCache::response` validates origin headers before adm
 
 | Area | Path |
 | :--- | :--- |
-| Key generation, eligibility, TinyUFO backend & disk sweep | `edge/src/proxy/cache.rs`, `edge/src/proxy/mod.rs` |
-| Performance policy settings & startup validation | `edge/src/runtime/performance.rs` |
+| Key generation, eligibility, TinyUFO backend & disk sweep | `components/edge/src/proxy/cache.rs`, `components/edge/src/proxy/mod.rs` |
+| Performance policy settings & startup validation | `components/edge/src/runtime/performance.rs` |
 | Route cache policy validation & `url → all` normalization | `internal/apps/openflare/proxy_route/helpers.go` |
 | Snapshot compiler defaults | `internal/openflare/edgeconfig/`, `internal/apps/openflare/config_version/snapshot.go` |
 | Console cache configuration UI | `frontend/app/(main)/proxy-routes/detail/components/cache-section.tsx` |

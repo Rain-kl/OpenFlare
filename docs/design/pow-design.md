@@ -11,7 +11,7 @@ PoW 防护模块由站点策略、挑战页模板、Web Component 运行时以�
   * 算法 `algorithm`：`fast` 或 `slow`；难度 `difficulty`：`1–16`；
   * 会话通行有效期 `session_ttl`：`60–604800` 秒；单次挑战有效期 `challenge_ttl`：`30–3600` 秒；
   * 路径规则 `path_rules`：`mode` 支持 `all` 或 `blacklist`（`blacklist` 模式下黑名单路径不可为空），黑白名单条目支持 `exact`、`prefix`、`wildcard`（均须以 `/` 开头）与 `regex`，每类列表上限 `100` 条；省略 `path_rules` 时按全站生效。
-* **模板单一真相**：内置 HTML 挑战页模板与静态资源唯一位于 `shared/edgeassets/pow_templates/` 与 `pow_static/`；修改前端预览素材需执行 `node frontend/scripts/generate-pow-assets.mjs`，由 `make code-check` 校验一致。
+* **模板单一真相**：内置 HTML 挑战页模板与静态资源唯一位于 `components/shared/edgeassets/pow_templates/` 与 `pow_static/`；修改前端预览素材需执行 `node frontend/scripts/generate-pow-assets.mjs`，由 `make code-check` 校验一致。
 
 ---
 

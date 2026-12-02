@@ -84,7 +84,7 @@ Each `(node_id, client_asn, client_country, client_region, ip_family, aggregatio
 
 ---
 
-## 4. Controlled Active Probing and Isolated Worker (`shared/probe`)
+## 4. Controlled Active Probing and Isolated Worker (`components/shared/probe`)
 
 Interactive console diagnostics (Ping, Traceroute, DNS lookup) and scheduled `of_netquality_probe` runs share the same safety and privilege boundary.
 
@@ -95,11 +95,11 @@ Controlled by `netintel_auto_probe_enabled` (default `true`), dispatched over We
 * **Targets and backoff**: Managed targets reside in `of_probe_targets`, with per-`(node_id, target_id)` health and exponential failure backoff (`15m` base to `24h` max; `20m` minimum cooldown) tracked in `of_probe_target_states`.
 * **Dispatch budgets**: Each scheduled pass caps at `24` global dispatches, `4` targets and `120` packet cost per node (`4` packets per Ping, `48` estimated packets for `24`-hop × `2`-probe Traceroute), and `4` nodes per target.
 
-### 4.2 Bidirectional SSRF Enforcement (`safety.go` & `shared/probe/src/safety.rs`)
+### 4.2 Bidirectional SSRF Enforcement (`safety.go` & `components/shared/probe/src/safety.rs`)
 
 Both the control plane at submission time and `probe-worker` right after edge-side DNS resolution reject loopback, private (RFC 1918 / ULA), link-local, CGNAT (`100.64.0.0/10`), benchmarking (`198.18.0.0/15`), multicast, unspecified, IPv4-mapped IPv6 addresses, and internal domain suffixes (`localhost`, `.localhost`, `.local`, `.internal`, `.localdomain`, `.home.arpa`).
 
-### 4.3 Isolated `openflare-edge probe-worker` (`shared/probe`)
+### 4.3 Isolated `openflare-edge probe-worker` (`components/shared/probe`)
 
 Rather than keeping raw-socket loops inside the proxy process, `ProbeSupervisor` (`queue_capacity = 64`, `50s` task timeout, `1s..30s` restart backoff) manages a dedicated `openflare-edge probe-worker` subprocess (default idle timeout `300s`):
 

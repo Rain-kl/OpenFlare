@@ -88,7 +88,7 @@ BGP 的 IP 最长前缀匹配和 ASN 分页引用同一份前缀记录。IP 查�
 
 ---
 
-## 4. 受控主动探测与隔离工作进程 (`shared/probe`)
+## 4. 受控主动探测与隔离工作进程 (`components/shared/probe`)
 
 主动诊断（控制台即时 Ping / Traceroute / DNS 查询）与后台巡检任务 `of_netquality_probe` 复用同一套主动探测与安全校验边界。
 
@@ -99,14 +99,14 @@ BGP 的 IP 最长前缀匹配和 ASN 分页引用同一份前缀记录。IP 查�
 * **目标账本与退避**：目标列表存于 `of_probe_targets`（默认 seed 一批公共锚点），各 `(node_id, target_id)` 退避状态存于 `of_probe_target_states`。最小冷却期 `20` 分钟；连续失败后采用指数退避（基准 `15` 分钟，上限 `24` 小时）。
 * **严格发包配额**：每轮控制面全局最多派发 `24` 个探测任务（单节点最多 `4` 个目标、包成本上限 `120`；单目标最多分配 `4` 台节点）。其中单轮 ICMP Ping 默认 `4` 包，Traceroute 默认最大 `24` 跳 × `2` 包（估算成本 `48`）。
 
-### 4.2 双向 SSRF 防护 (`internal/apps/openflare/nettools/safety.go` & `shared/probe/src/safety.rs`)
+### 4.2 双向 SSRF 防护 (`internal/apps/openflare/nettools/safety.go` & `components/shared/probe/src/safety.rs`)
 
 控制面在接收请求时校验目标，边缘探测执行前再次解析并二次核验目标地址，阻止以下网络目标（除非诊断接口明确允许且符合规则）：
 
 * 回环地址、私有网段（RFC 1918 / ULA）、链路本地、CGNAT（`100.64.0.0/10`）、基准测试保留段（`198.18.0.0/15`）、组播、未指定地址以及 IPv4 映射的 IPv6 地址；
 * 内网域名后缀（`localhost`、`.localhost`、`.local`、`.internal`、`.localdomain`、`.home.arpa`）。
 
-### 4.3 `openflare-edge probe-worker` 隔离执行器 (`shared/probe`)
+### 4.3 `openflare-edge probe-worker` 隔离执行器 (`components/shared/probe`)
 
 `openflare-edge` 主代理进程自身不长期持有原始套接字循环，而是通过 `ProbeSupervisor`（任务队列上限 `64`、单任务超时 `50s`、异常退出按 `1s..30s` 指数退避重启）拉起独立的子命令进程 `openflare-edge probe-worker`（默认空闲 `300s` 自动退出）：
 

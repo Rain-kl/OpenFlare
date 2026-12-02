@@ -12,7 +12,7 @@ OpenFlare builds on open-source software and public network datasets. We thank a
 | **[ZEN Engine (GoRules Zen)](https://github.com/gorules/zen)** | MIT | Embedded Rust business rules engine evaluating SmartDNS JDM scheduling policies in `openflare-dns` |
 | **[Trippy](https://github.com/fujiapple852/trippy)** | Apache-2.0 | Multi-protocol (ICMP/UDP/TCP) traceroute probing and raw-socket privilege isolation (`trippy-core` / `trippy-privilege`) for `openflare-probe` |
 | **[Komari](https://github.com/komari-monitor/komari)** | MIT | Reference schema for host telemetry, latency probing (`PingTask` / `PingRecord`), and remote command tasks (`Task` / `TaskResult`) |
-| **[komari-monitor-rs](https://github.com/GenshinMinecraft/komari-monitor-rs)** | WTFPL | Upstream codebase from which `openflare-probe` (`shared/probe`) was derived and modernized |
+| **[komari-monitor-rs](https://github.com/GenshinMinecraft/komari-monitor-rs)** | WTFPL | Upstream codebase from which `openflare-probe` (`components/shared/probe`) was derived and modernized |
 | **[OWASP Core Rule Set (CRS)](https://github.com/coreruleset/coreruleset) & [zentinel-modsec](https://github.com/zentinelproxy/zentinel-modsec)** | Apache-2.0 | Bundled CRS v4.30.0 attack-protection subset and pure-Rust ModSecurity rule engine for Edge WAF |
 | **[Anubis](https://github.com/TecharoHQ/anubis)** | MIT | Inspiration for client Proof-of-Work (PoW) challenge mitigation |
 

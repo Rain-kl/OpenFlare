@@ -3,16 +3,20 @@ name: Test OpenFlare Edge
 on:
   pull_request:
     paths:
-      - edge/**
-      - shared/**
+      - components/edge/**
+      - components/shared/probe/**
+      - components/shared/compute-call/**
+      - components/shared/edgeassets/**
       - scripts/*-openflare-edge.sh
       - .github/workflows/test-openflare-edge.yml
   push:
     branches: [main, canary]
     tags: ["edge-v*"]
     paths:
-      - edge/**
-      - shared/**
+      - components/edge/**
+      - components/shared/probe/**
+      - components/shared/compute-call/**
+      - components/shared/edgeassets/**
       - scripts/*-openflare-edge.sh
       - .github/workflows/test-openflare-edge.yml
   workflow_dispatch:
@@ -25,7 +29,7 @@ permissions:
   contents: read
 
 env:
-  CARGO_MANIFEST: edge/Cargo.toml
+  CARGO_MANIFEST: components/edge/Cargo.toml
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
@@ -63,7 +67,7 @@ jobs:
       - name: Cache test dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: edge
+          workspaces: components/edge
           shared-key: openflare-edge-test-${{ matrix.target }}
           cache-bin: false
           save-if: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
@@ -78,5 +82,5 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           cargo build --locked --manifest-path "$CARGO_MANIFEST" --target "$TARGET"
-          binary="edge/target/${TARGET}/debug/openflare-edge"
-          python3 edge/tests/runtime_smoke.py "$binary"
+          binary="components/edge/target/${TARGET}/debug/openflare-edge"
+          python3 components/edge/tests/runtime_smoke.py "$binary"
