@@ -45,6 +45,7 @@ pub(crate) struct Edge {
 #[derive(Default)]
 pub(crate) struct Graph {
     edges: Vec<Edge>,
+    pub(crate) regional_sessions: u64,
     pub(crate) two_hop: bool,
     three_hop: bool,
     pub(crate) extended: Vec<super::route::Path>,
@@ -146,8 +147,15 @@ impl Graph {
                 }
             }
         }
+        let regional_sessions = edges
+            .iter()
+            .filter(|edge| !edge.backbone)
+            .fold(0, |sessions, edge| {
+                sessions ^ super::session_hash(&edge.connection_id)
+            });
         let mut graph = Self {
             edges,
+            regional_sessions,
             two_hop,
             three_hop,
             extended: Vec::new(),

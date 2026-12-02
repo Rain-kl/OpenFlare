@@ -104,10 +104,6 @@ pub(super) fn set_key(
     });
 }
 
-pub(super) fn explicit_public(meta: &CacheMeta) -> bool {
-    allows_public_response(meta.response_header())
-}
-
 pub(super) fn allows_public_response(response: &ResponseHeader) -> bool {
     ttl(response).is_some()
 }

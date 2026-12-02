@@ -750,7 +750,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
             class PublicOrigin(Controller):
                 def do_POST(self):
                     assert self.path == "/resource"
-                    self.server.resource = b"new"
+                    self.server.resource = b"after-partition" if getattr(self.server, "resource", b"old") == b"new" else b"new"
                     self.answer(b"updated")
 
                 def do_GET(self):
@@ -1026,8 +1026,9 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 print("Edge mesh Compute uses the Unix executor, honors link revocation, and does not replay POST")
                 return
             if http_sharing:
-                a.ofc_neighbors, b.ofc_neighbors = [advertise(b)], [advertise(a)]
-                wait_for(lambda: reported_link(a, b) & reported_link(b, a), seconds=20)
+                a_peer, b_peer = advertise(a), advertise(b)
+                a.ofc_neighbors, b.ofc_neighbors = [b_peer], [a_peer]
+                first_session = wait_for(lambda: reported_link(a, b) & reported_link(b, a), seconds=20)
 
                 def get(port, path, language="en", headers=(), on_first=None, status=200, method="GET"):
                     with socket.create_connection(("127.0.0.1", port), 4) as raw:
@@ -1144,7 +1145,28 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 a.ofc_http = {**a.ofc_http, "generation": 2}
                 wait_for(lambda: "OFC HTTP cache directory applied generation=2" in logs[0].read_text())
                 assert get(a_port, "/invalidate")[0] == b"en:2"
-                print("OFC HTTP cache streamed the response, retained the peer hit and selected Vary in one lookup")
+                a.ofc_http = {**a.ofc_http, "generation": 3}
+                b.ofc_http = {**b.ofc_http, "generation": 3}
+                for log in logs:
+                    wait_for(lambda: "OFC HTTP cache directory applied generation=3" in log.read_text())
+                before_copy = logs[1].read_text().count("OFC HTTP cache peer copy stored")
+                assert get(a_port, "/resource")[0] == b"new:en"
+                assert get(b_port, "/resource")[0] == b"new:en"
+                wait_for(lambda: logs[1].read_text().count("OFC HTTP cache peer copy stored") > before_copy)
+
+                a.ofc_neighbors, b.ofc_neighbors = [], []
+                before_a, before_b = len(a.heartbeats), len(b.heartbeats)
+                def disconnected(node, after):
+                    return len(node.heartbeats) >= after + 2 and all(
+                        not heartbeat.get("ofc_peer", {}).get("links")
+                        for heartbeat in node.heartbeats[-2:])
+                wait_for(lambda: disconnected(a, before_a) and disconnected(b, before_b), seconds=20)
+                assert get(a_port, "/resource", method="POST")[0] == b"updated"
+                a.ofc_neighbors, b.ofc_neighbors = [b_peer], [a_peer]
+                wait_for(lambda: (reported_link(a, b) & reported_link(b, a)) - first_session, seconds=20)
+                after_partition = get(b_port, "/resource")[0]
+                assert after_partition == b"after-partition:en", (after_partition, origin.resource, origin.calls)
+                print("OFC HTTP cache shared variants, retained local copies, and dropped copies after reconnect")
                 return
             if three_hop or backbone:
                 c, c_port, _ = start_node("fixture-c")

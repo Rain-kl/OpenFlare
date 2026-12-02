@@ -100,7 +100,7 @@ Pingora 的重验证路径会把命中条目的扩展字段保留到 `update_met
 
 ### HTTP 区域共享条件
 
-在站点启用 HTTP 缓存并建立 OFC QUIC 会话后，在主控系统参数 `ofc_policy` 的 `http_groups` 中按线路组填写 `route_ids` 和正整数 `generation`。每组最多 128 个站点。只给不同 Edge 获取到等价源站表示的站点开启共享。共享键覆盖线路组、站点配置摘要、组代次、协议、Host、完整 URI 和 `Vary` 变体。更新站点配置或组代次会切换相应的缓存键。
+在站点启用 HTTP 缓存并建立 OFC QUIC 会话后，在主控系统参数 `ofc_policy` 的 `http_groups` 中按线路组填写 `route_ids` 和正整数 `generation`。每组最多 128 个站点。只给不同 Edge 获取到等价源站表示的站点开启共享。共享键覆盖线路组、站点配置摘要、组代次、协议、Host、完整 URI 和 `Vary` 变体。更新站点配置或组代次会切换相应的缓存键。 同组连接或已确认的区域链路变化时，Edge 会清除共享命名空间中的本地副本。升级期间，接收方跳过尚未声明此能力的旧版对端缓存。
 
 共享适用于无 Cookie 或 Authorization 的 GET，包括只读缓存的 `only-if-cached` 请求。要求重新验证或跳过缓存的请求指令会限制邻居查读。只共享完整的 `200` 响应，源站须显式提供 `public` 和 `s-maxage` 或 `max-age`，且响应不得带 `Set-Cookie`、`private`、`no-store` 或 `no-cache`。共享支持 `Vary: Accept, Accept-Encoding, Accept-Language` 的组合。入口随缓存键发送这三个请求头的值，邻居按源站声明直接选中对应变体，入口沿用 Pingora 的规则复核。 [HTTP 变体匹配](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.1)
 
