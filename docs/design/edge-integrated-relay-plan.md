@@ -2,18 +2,11 @@
 
 方案稿，按 `f1a0c283` 的源码核对。Edge 增加「内网穿透」能力，复用节点身份、心跳、发布和管理入口。连接器使用单一公网接入端口，Edge 之间复用 Mesh，独立 Relay、对外网关端口及中继池在完成接管后退役。区域选择依赖 [任务一](./node-region-tags-plan.md)，接入和主备策略供 [任务三](./compute-rolling-deploy-plan.md) 复用。
 
-## 已实现的接管阶段
+## 当前实现
 
-在「节点 → Edge 详情 → 内网穿透」设置 TCP 接入端口，填 `0` 停用。等节点显示「已监听」后，在 Tunnel 编辑中选择主区域或区域标签，并运行新版 `openflared`。现有 Tunnel 的令牌、ID 和 HTTP 站点绑定可继续使用。连接器通过单个 TCP Noise 端口接入，其他同用户 Edge 从 Mesh 转发。
+在「节点 → Edge 详情 → 内网穿透」设置 TCP Noise 端口，填 `0` 停用。监听就绪后，在 Tunnel 编辑中选择主区域或区域标签，并运行新版 `openflared`。现有 Tunnel 的令牌、ID、HTTP 站点绑定和已接管的 L4 服务端口继续使用。同用户的其他站点入口经 Mesh 转发到接入 Edge。
 
-内网穿透管理页保留逻辑隧道和拓扑。独立中继、中继池的管理页面和写入接口已撤掉。旧 TCP/UDP 服务的编辑界面会继续显示原监听中继，便于核对接管对象。
-
-主区域查找该用户已监听的 Edge，子区域再按标签过滤。旧 HTTP 中继在兼容期继续服务旧连接器。TCP/UDP 可使用区域内已连接的 Edge，也可指定区域内的监听节点。迁移现有服务时，在服务编辑中选择接管 Edge，再切换 Tunnel 的区域。监听端口、内网目标、Tunnel ID 和令牌继续沿用。要保持原客户端地址，接管 Edge 需使用原服务 IP，或由原地址路由流量至 Edge。Compute 的异机接入已经支持同一端口。
-
-## 当前网关有两个调用方
-
-1. Edge 根据 `tunnel-routing.v1` 里的 `gateway_url` 把站点 HTTP/WS 请求发给 Relay。网关按 Tunnel 找本机健康 Connector，并轮换顺序。关闭公网网关前需要切换站点数据路径并明确主备顺序。 [Edge 转发入口](../../components/edge/src/proxy/upstream.rs#L335) · [健康 Connector 选路](../../components/tunnel/relay/src/gateway.rs#L166)
-2. `openflared` 探测网关健康接口和接入端口。Compute 也有同类探测。单端口接管前将探测改到接入端口。 [openflared 发现](../../components/tunnel/flared/src/discovery.rs#L16) · [Compute 发现](../../components/compute/src/relay.rs#L438)
+旧中继及其网关和中继池已退役。仍有旧中继的部署按[迁移手册](../deployment/relay.md)在接管版完成原地址与端口交接，再升级主控。现行配置、连接选择和路由参考[内网穿透隧道设计](./tunnel-design.md)。
 
 ## 目标链路和端口
 

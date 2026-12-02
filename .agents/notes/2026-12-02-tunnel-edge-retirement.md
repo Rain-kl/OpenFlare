@@ -4,4 +4,4 @@
 
 关系库先检查仍绑定旧 Relay 的启用 L4 端口，有活跃旧附着但缺少已验证 Edge 附着的 Tunnel，以及无法确认归属的 Tunnel。未完成接管时，迁移失败并保留已有记录，可用接管版本修正后重试。清理保留业务标识、站点绑定、端口和 Edge 附着，删除旧凭证、网关、节点和池。生产监听地址转交由运维验收，旧记录回退依赖升级前备份。
 
-Edge 的 Noise 监听只生成一份 Rathole 配置。验证结果按 Tunnel 或 Compute 实例存入接入目录，Pingora 通过该目录取得本机转发地址。已删除旧 HTTP 网关、备用 TCP/WebSocket 监听和只为独立中继保留的注册协议。三节点主备、代理接入、CIDR 拒绝以及真实 Edge 的 HTTP、TCP、UDP 和 WASI 接入均通过 Linux 验证。
+Edge 的 Noise 监听只生成一份 Rathole 配置。验证结果按 Tunnel 或 Compute 实例存入接入目录，Pingora 通过该目录取得本机转发地址。已删除旧 HTTP 网关、备用 TCP/WebSocket 监听和只为独立中继保留的注册协议。三节点主备、代理接入、CIDR 拒绝以及真实 Edge 的 HTTP、WebSocket、TCP、UDP 和 WASI 接入均通过 Linux 验证。
