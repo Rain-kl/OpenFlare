@@ -36,14 +36,15 @@ func refreshOFCTopology(ctx context.Context, node *model.OpenFlareNode) {
 	}
 	ctx, cancel := context.WithTimeout(db.WithPrimaryReads(ctx), ofcTopologyWorkBudget)
 	defer cancel()
-	err := repository.RefreshOpenFlareOFCTopology(ctx, node.NetworkGroup, ofcTopologyTick, func(raw string) (string, error) {
+	scope := node.OFCScope()
+	err := repository.RefreshOpenFlareOFCTopology(ctx, scope.Key(), ofcTopologyTick, func(raw string) (string, error) {
 		swaps, err := parseOFCSwaps(raw)
 		if err != nil {
 			return "", err
 		}
 		now := time.Now()
 		since := now.Add(-ofcPeerLifetime)
-		members, err := repository.ListOpenFlareOFCTopologyMembers(ctx, node.NetworkGroup, since, ofcTopologyMaxMembers+1)
+		members, err := repository.ListOpenFlareOFCTopologyMembers(ctx, scope, since, ofcTopologyMaxMembers+1)
 		if err != nil {
 			return "", err
 		}
@@ -59,7 +60,7 @@ func refreshOFCTopology(ctx context.Context, node *model.OpenFlareNode) {
 		return string(encoded), err
 	})
 	if err != nil {
-		logger.WarnF(ctx, "refresh OFC topology for group %s: %v", node.NetworkGroup, err)
+		logger.WarnF(ctx, "refresh OFC topology for %s: %v", scope.Key(), err)
 	}
 }
 
@@ -81,7 +82,7 @@ func describeOFCTopology(ctx context.Context, node *model.OpenFlareNode) (map[st
 	if !adaptiveOFC(ctx, node) {
 		return nil, nil
 	}
-	swaps, err := loadOFCSwaps(ctx, node.NetworkGroup)
+	swaps, err := loadOFCSwaps(ctx, node.OFCScope())
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +104,7 @@ func describeOFCTopology(ctx context.Context, node *model.OpenFlareNode) (map[st
 type ofcSwapSnapshotKey struct{}
 
 type ofcSwapSnapshot struct {
-	group string
+	scope model.OFCScope
 	swaps []ofcSwap
 }
 
@@ -112,18 +113,19 @@ func withOFCSwapSnapshot(ctx context.Context, node *model.OpenFlareNode) context
 	if !adaptiveOFC(ctx, node) {
 		return ctx
 	}
-	swaps, err := loadOFCSwaps(ctx, node.NetworkGroup)
+	scope := node.OFCScope()
+	swaps, err := loadOFCSwaps(ctx, scope)
 	if err != nil {
 		logger.WarnF(ctx, "load OFC topology for node %s: %v", node.NodeID, err)
 	}
-	return context.WithValue(ctx, ofcSwapSnapshotKey{}, ofcSwapSnapshot{group: node.NetworkGroup, swaps: swaps})
+	return context.WithValue(ctx, ofcSwapSnapshotKey{}, ofcSwapSnapshot{scope: scope, swaps: swaps})
 }
 
-func loadOFCSwaps(ctx context.Context, group string) ([]ofcSwap, error) {
-	if snapshot, ok := ctx.Value(ofcSwapSnapshotKey{}).(ofcSwapSnapshot); ok && snapshot.group == group {
+func loadOFCSwaps(ctx context.Context, scope model.OFCScope) ([]ofcSwap, error) {
+	if snapshot, ok := ctx.Value(ofcSwapSnapshotKey{}).(ofcSwapSnapshot); ok && snapshot.scope == scope {
 		return snapshot.swaps, nil
 	}
-	raw, err := repository.OpenFlareOFCTopology(ctx, group)
+	raw, err := repository.OpenFlareOFCTopology(ctx, scope.Key())
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +133,7 @@ func loadOFCSwaps(ctx context.Context, group string) ([]ofcSwap, error) {
 }
 
 func ofcTopologyView(ctx context.Context, node *model.OpenFlareNode, swap ofcSwap, since time.Time) (*protocol.OFCTopologyDirectory, error) {
-	participants, err := repository.ListOpenFlareOFCTopologyParticipants(ctx, node.NetworkGroup, since, swap.participants())
+	participants, err := repository.ListOpenFlareOFCTopologyParticipants(ctx, node.OFCScope(), since, swap.participants())
 	if err != nil {
 		return nil, err
 	}

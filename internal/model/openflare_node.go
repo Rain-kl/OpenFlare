@@ -6,9 +6,31 @@ package model
 import (
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
+
+// OFCScope selects one owner's graph. Unassigned nodes retain their legacy group
+// until ownership is established.
+type OFCScope struct {
+	OwnerUserID uint64
+	LegacyGroup string
+}
+
+func (n OpenFlareNode) OFCScope() OFCScope {
+	if n.OwnerUserID != 0 {
+		return OFCScope{OwnerUserID: n.OwnerUserID}
+	}
+	return OFCScope{LegacyGroup: n.NetworkGroup}
+}
+
+func (s OFCScope) Key() string {
+	if s.OwnerUserID != 0 {
+		return "owner:" + strconv.FormatUint(s.OwnerUserID, 10)
+	}
+	return "legacy:" + s.LegacyGroup
+}
 
 // OpenFlareComputeNodeType identifies a standalone application executor.
 const OpenFlareComputeNodeType = "compute_node"
