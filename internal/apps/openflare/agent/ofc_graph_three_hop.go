@@ -64,7 +64,6 @@ func ofcGroupGraph(ctx context.Context, node *model.OpenFlareNode, since time.Ti
 			continue
 		}
 		edge.ThreeHop = pairSupportsOFC(members[pair.A], members[pair.B], ofcThreeHopRevision)
-		edge.BackboneRoute = edge.ThreeHop && pairSupportsOFC(members[pair.A], members[pair.B], ofcBackboneCapability)
 		edges[pair] = edge
 	}
 	return edges, nil

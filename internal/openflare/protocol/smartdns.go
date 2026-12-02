@@ -110,7 +110,6 @@ type DNSSnapshotNode struct {
 	IPv6                  string           `json:"ipv6,omitempty"`
 	Status                string           `json:"status"`
 	Quarantined           bool             `json:"quarantined"`
-	NetworkGroup          string           `json:"network_group,omitempty"`
 	ASN                   uint32           `json:"asn"`
 	Country               string           `json:"country,omitempty"`
 	GeoLatitude           *float64         `json:"geo_latitude,omitempty"`

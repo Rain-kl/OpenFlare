@@ -48,7 +48,7 @@ type InstanceStatusRow = {
 };
 
 function nodeRegionId(node: NodeItem): number {
-  return node.tags?.find((tag) => tag.kind === 'region')?.id ?? 0;
+  return node.tags?.find((tag) => tag.kind === 'region')?.tag_id ?? 0;
 }
 
 function isReplicaReady(

@@ -29,9 +29,9 @@ func TestQualityProviderMapsTiersLossAndExportsCompactSnapshot(t *testing.T) {
 
 	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
 		NodeID:       "hk-1",
+		OwnerUserID:  1,
 		Name:         "HK Edge",
 		IP:           "203.0.113.10",
-		NetworkGroup: "cn2-gia",
 		ASN:          4809,
 		GeoLatitude:  &latNode,
 		GeoLongitude: &lonNode,
@@ -40,9 +40,9 @@ func TestQualityProviderMapsTiersLossAndExportsCompactSnapshot(t *testing.T) {
 	}))
 	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
 		NodeID:       "hk-2",
+		OwnerUserID:  1,
 		Name:         "HK Peer Edge",
 		IP:           "203.0.113.11",
-		NetworkGroup: "cn2-gia",
 		ASN:          4809,
 		GeoLatitude:  &latNode,
 		GeoLongitude: &lonNode,
@@ -166,7 +166,6 @@ func TestQualityProviderMapsTiersLossAndExportsCompactSnapshot(t *testing.T) {
 	require.Len(t, snap.Entries, 2)
 	prior, ok := snap.NodeDefaults["hk-1"]
 	require.True(t, ok)
-	assert.Equal(t, "cn2-gia", prior.NetworkGroup)
 	assert.Equal(t, uint32(4809), prior.ASN)
 	// median of (24.5-1.2=23.3, 29.0-5.0=24.0) -> 23.65
 	assert.InDelta(t, 23.65, prior.MedianExtra, 0.05)

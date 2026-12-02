@@ -190,7 +190,6 @@ func applyOFCPeerAndCapabilities(ctx context.Context, node *model.OpenFlareNode,
 	updateNodeCapability(ctx, node, ofcTopologyCapability, hasPeer && peer.TopologySupported)
 	updateNodeCapability(ctx, node, ofcTopologyGraphCapability, hasPeer && peer.TopologyGraphSupported)
 	updateNodeCapability(ctx, node, ofcThreeHopRevision, hasPeer && peer.ThreeHopSupported)
-	updateNodeCapability(ctx, node, ofcBackboneCapability, hasPeer && peer.BackboneSupported)
 	updateNodeCapability(ctx, node, protocol.EdgeMeshComputeCapability, hasPeer && peer.ComputeSupported)
 }
 
@@ -309,7 +308,6 @@ func collectHeartbeatChanges(previous *model.OpenFlareNode, current *model.OpenF
 	appendIfChanged("asn_org", previous.ASNOrg, current.ASNOrg)
 	appendIfChanged("geo_name", previous.GeoName, current.GeoName)
 	appendIfChanged("geo_source", previous.GeoSource, current.GeoSource)
-	appendIfChanged("network_group", previous.NetworkGroup, current.NetworkGroup)
 	appendIfChanged("version", previous.Version, current.Version)
 	appendIfChanged("ext_version", previous.ExtVersion, current.ExtVersion)
 	appendIfChanged("engine", previous.Engine, current.Engine)

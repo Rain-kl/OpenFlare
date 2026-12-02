@@ -27,7 +27,7 @@ const (
 	PredictionMethodCountryRollup = "country_rollup"
 	// PredictionMethodInferredUpstream indicates similarity-weighted residual transfer on the same node.
 	PredictionMethodInferredUpstream = "inferred_upstream"
-	// PredictionMethodSimilarNode indicates cold-start fallback to a sibling node in the same group/city.
+	// PredictionMethodSimilarNode indicates cold-start fallback to a same-owner sibling node nearby with matching ASN/region.
 	PredictionMethodSimilarNode = "similar_node"
 	// PredictionMethodGeoPrior indicates pure geographic propagation baseline prior.
 	PredictionMethodGeoPrior = "geo_prior"
@@ -70,7 +70,6 @@ const (
 	geoWeightRegional     = 0.35
 	geoWeightCrossRegion  = 0.15
 	siblingMaxDistanceKm  = 50.0
-	siblingSameGroupW     = 1.0
 	siblingSameASNW       = 0.55
 	siblingConfMultiplier = 0.65
 	siblingMaxSparseRows  = 2

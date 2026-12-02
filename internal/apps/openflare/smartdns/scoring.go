@@ -626,9 +626,6 @@ func checkFilters(node protocol.DNSSnapshotNode, filters PolicyFilters) string {
 	if len(filters.Countries) > 0 && !containsIgnoreCase(filters.Countries, node.Country) {
 		return "filtered_country"
 	}
-	if len(filters.NetworkGroups) > 0 && !containsIgnoreCase(filters.NetworkGroups, node.NetworkGroup) {
-		return "filtered_network_group"
-	}
 	return ""
 }
 

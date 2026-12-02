@@ -232,6 +232,11 @@ export function NodesPageClient({
           />
         </CardHeader>
         <CardContent className='flex flex-col gap-3 px-4'>
+          {nodes.some((item) => item.owner_user_id === '0') && (
+            <Alert className='border-dashed'>
+              <AlertDescription>{t('unownedNotice')}</AlertDescription>
+            </Alert>
+          )}
           {nodesQuery.data?.monitoring_unavailable && (
             <Alert>
               <AlertDescription>{t('monitoring.unavailable')}</AlertDescription>

@@ -772,8 +772,8 @@ func TestConcurrentQualityProviderEvaluateAndPredict(t *testing.T) {
 	ctx := context.Background()
 
 	nodes := []model.OpenFlareNode{
-		{NodeID: "edge-c1", Name: "C1", NodeType: "edge_node", IP: "203.0.113.10", Status: "online", ASN: 13335, NetworkGroup: "edge", GeoName: "US"},
-		{NodeID: "edge-c2", Name: "C2", NodeType: "edge_node", IP: "203.0.113.11", Status: "online", ASN: 174, NetworkGroup: "edge", GeoName: "DE"},
+		{NodeID: "edge-c1", OwnerUserID: 1, Name: "C1", NodeType: "edge_node", IP: "203.0.113.10", Status: "online", ASN: 13335, GeoName: "US"},
+		{NodeID: "edge-c2", OwnerUserID: 1, Name: "C2", NodeType: "edge_node", IP: "203.0.113.11", Status: "online", ASN: 174, GeoName: "DE"},
 	}
 	for i := range nodes {
 		require.NoError(t, db.DB(ctx).Create(&nodes[i]).Error)

@@ -280,7 +280,7 @@ func ListComputeRouting(ctx context.Context, ownerID uint64, now time.Time, roll
 
 // ListComputeMeshEdges locates live Edge nodes on the requested executor hosts.
 func ListComputeMeshEdges(ctx context.Context, ownerID uint64, hosts []string, since time.Time) ([]model.OpenFlareNode, error) {
-	if len(hosts) == 0 {
+	if ownerID == 0 || len(hosts) == 0 {
 		return nil, nil
 	}
 	conn := db.DB(ctx)
@@ -290,7 +290,7 @@ func ListComputeMeshEdges(ctx context.Context, ownerID uint64, hosts []string, s
 	var edges []model.OpenFlareNode
 	err := conn.Select("node_id, host_fingerprint, capabilities_json").
 		Where("owner_user_id = ? AND node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL AND ofc_peer_port > 0", ownerID).
-		Where("(owner_user_id <> 0 OR network_group <> '') AND host_fingerprint IN ? AND last_seen_at >= ?", hosts, since).
+		Where("host_fingerprint IN ? AND last_seen_at >= ?", hosts, since).
 		Order("node_id").Find(&edges).Error
 	return edges, err
 }

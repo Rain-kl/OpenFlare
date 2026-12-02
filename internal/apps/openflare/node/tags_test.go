@@ -123,8 +123,7 @@ func TestNodeCapacityAndTagBindingsLifecycle(t *testing.T) {
 
 	// Partial update omitting tags and capacity_weight must preserve both.
 	updated, err := UpdateNode(ctx, created.ID, Input{
-		Name:         "hk-edge-1-renamed",
-		NetworkGroup: "asia-east",
+		Name: "hk-edge-1-renamed",
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "hk-edge-1-renamed", updated.Name)

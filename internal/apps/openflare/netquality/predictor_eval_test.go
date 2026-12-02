@@ -216,12 +216,12 @@ func buildEvalNodes() []model.OpenFlareNode {
 	fraLat, fraLon := 50.1109, 8.6821
 	laxLat, laxLon := 34.0522, -118.2437
 	return []model.OpenFlareNode{
-		{NodeID: "edge-hk-cn2-1", ASN: 4809, NetworkGroup: "cn2-gia", GeoLatitude: &hkLat, GeoLongitude: &hkLon, GeoSource: pkgnetintel.GeoSourceCity},
-		{NodeID: "edge-hk-cn2-2", ASN: 4809, NetworkGroup: "cn2-gia", GeoLatitude: &hkLat, GeoLongitude: &hkLon, GeoSource: pkgnetintel.GeoSourceCity},
-		{NodeID: "edge-hk-bgp-1", ASN: 174, NetworkGroup: "bgp", GeoLatitude: &hkLat, GeoLongitude: &hkLon, GeoSource: pkgnetintel.GeoSourceCity},
-		{NodeID: "edge-tyo-1", ASN: 2914, NetworkGroup: "bgp", GeoLatitude: &tyoLat, GeoLongitude: &tyoLon, GeoSource: pkgnetintel.GeoSourceCity},
-		{NodeID: "edge-fra-1", ASN: 174, NetworkGroup: "bgp", GeoLatitude: &fraLat, GeoLongitude: &fraLon, GeoSource: pkgnetintel.GeoSourceCity},
-		{NodeID: "edge-lax-1", ASN: 3356, NetworkGroup: "bgp", GeoLatitude: &laxLat, GeoLongitude: &laxLon, GeoSource: pkgnetintel.GeoSourceCity},
+		{NodeID: "edge-hk-cn2-1", OwnerUserID: 1, ASN: 4809, GeoLatitude: &hkLat, GeoLongitude: &hkLon, GeoSource: pkgnetintel.GeoSourceCity},
+		{NodeID: "edge-hk-cn2-2", OwnerUserID: 1, ASN: 4809, GeoLatitude: &hkLat, GeoLongitude: &hkLon, GeoSource: pkgnetintel.GeoSourceCity},
+		{NodeID: "edge-hk-bgp-1", OwnerUserID: 1, ASN: 174, GeoLatitude: &hkLat, GeoLongitude: &hkLon, GeoSource: pkgnetintel.GeoSourceCity},
+		{NodeID: "edge-tyo-1", OwnerUserID: 1, ASN: 2914, GeoLatitude: &tyoLat, GeoLongitude: &tyoLon, GeoSource: pkgnetintel.GeoSourceCity},
+		{NodeID: "edge-fra-1", OwnerUserID: 1, ASN: 174, GeoLatitude: &fraLat, GeoLongitude: &fraLon, GeoSource: pkgnetintel.GeoSourceCity},
+		{NodeID: "edge-lax-1", OwnerUserID: 1, ASN: 3356, GeoLatitude: &laxLat, GeoLongitude: &laxLon, GeoSource: pkgnetintel.GeoSourceCity},
 	}
 }
 
@@ -257,11 +257,11 @@ func buildRealisticEvalDataset(now time.Time, nodes []model.OpenFlareNode) ([]*m
 			dist := pkgnetintel.DistanceKm(*n.GeoLatitude, *n.GeoLongitude, tgt.lat, tgt.lon)
 			geoBase := pkgnetintel.GeoBaseRTTMs(dist)
 			extra := 12.0 + geoBase*(tgt.detour-1.0)
-			if n.NetworkGroup == "bgp" && tgt.country == "CN" {
+			if n.ASN != 4809 && tgt.country == "CN" {
 				// Simulate international BGP congestion penalty to CN vs CN2 GIA.
 				extra += 95.0
 			}
-			if tgt.family == "ipv6" && n.NetworkGroup == "bgp" {
+			if tgt.family == "ipv6" && n.ASN != 4809 {
 				extra += 35.0
 			}
 			actual := math.Max(3.0, geoBase+extra)
@@ -316,7 +316,7 @@ func buildRealisticEvalDataset(now time.Time, nodes []model.OpenFlareNode) ([]*m
 				LastObservedAt:      &obsAt,
 			})
 			edgeASHops := tgt.hops
-			if n.NetworkGroup == "bgp" && tgt.country == "CN" {
+			if n.ASN != 4809 && tgt.country == "CN" {
 				// Simulate international BGP having fewer AS hops on paper while suffering congestion.
 				edgeASHops = 1
 			}
@@ -648,8 +648,8 @@ func TestPredictorL4SimilarNodeResetsMeasurementSourceAndZeroGeoBase(t *testing.
 	sibLat, sibLon := 34.0600, -118.2500
 
 	nodes := []model.OpenFlareNode{
-		{NodeID: "edge-lax-cold", ASN: 906, NetworkGroup: "cn2-gia", GeoLatitude: &laxLat, GeoLongitude: &laxLon, GeoSource: pkgnetintel.GeoSourceCity},
-		{NodeID: "edge-lax-warm", ASN: 906, NetworkGroup: "cn2-gia", GeoLatitude: &sibLat, GeoLongitude: &sibLon, GeoSource: pkgnetintel.GeoSourceCity},
+		{NodeID: "edge-lax-cold", OwnerUserID: 1, ASN: 906, GeoLatitude: &laxLat, GeoLongitude: &laxLon, GeoSource: pkgnetintel.GeoSourceCity},
+		{NodeID: "edge-lax-warm", OwnerUserID: 1, ASN: 906, GeoLatitude: &sibLat, GeoLongitude: &sibLon, GeoSource: pkgnetintel.GeoSourceCity},
 	}
 	rows := []*model.OpenFlareNetworkQualityMatrix{
 		{
@@ -692,6 +692,33 @@ func TestPredictorL4SimilarNodeResetsMeasurementSourceAndZeroGeoBase(t *testing.
 	require.True(t, res.GeoBaseKnown)
 	require.Equal(t, 0.0, res.GeoBaseRTTMs)
 	require.InDelta(t, 12.0, res.RTTMs, 0.01)
+
+	// Unowned (owner=0) and cross-owner nodes must never borrow sibling measurements.
+	unownedPredictor := NewPredictor(now, []model.OpenFlareNode{
+		{NodeID: "unowned-cold", OwnerUserID: 0, ASN: 906, GeoLatitude: &laxLat, GeoLongitude: &laxLon, GeoSource: pkgnetintel.GeoSourceCity},
+		{NodeID: "unowned-warm", OwnerUserID: 0, ASN: 906, GeoLatitude: &sibLat, GeoLongitude: &sibLon, GeoSource: pkgnetintel.GeoSourceCity},
+		{NodeID: "foreign-cold", OwnerUserID: 2, ASN: 906, GeoLatitude: &laxLat, GeoLongitude: &laxLon, GeoSource: pkgnetintel.GeoSourceCity},
+	}, []*model.OpenFlareNetworkQualityMatrix{{
+		NodeID: "unowned-warm", NodeASN: 906, ClientASN: 906, ClientCountry: "US", ClientRegion: "US-CA",
+		IPFamily: pkgnetintel.IPFamilyIPv4, AggregationLevel: model.QualityAggregationLevelRegion,
+		StatsVersion: model.NetworkQualityStatsVersionHist64, TCPRTTP50Ms: 12.0, EffectiveRTTMs: 12.0,
+		GeoBaseRTTMs: 0.01, GeoConfidence: 0.95, MeasurementSource: model.NetworkQualitySourceTCPPassive,
+		Confidence: 0.90, DataSource: model.QualityMatrixDataSourceMeasured, LastObservedAt: &obsAt,
+	}, {
+		NodeID: "edge-lax-warm", NodeASN: 906, ClientASN: 906, ClientCountry: "US", ClientRegion: "US-CA",
+		IPFamily: pkgnetintel.IPFamilyIPv4, AggregationLevel: model.QualityAggregationLevelRegion,
+		StatsVersion: model.NetworkQualityStatsVersionHist64, TCPRTTP50Ms: 12.0, EffectiveRTTMs: 12.0,
+		GeoBaseRTTMs: 0.01, GeoConfidence: 0.95, MeasurementSource: model.NetworkQualitySourceTCPPassive,
+		Confidence: 0.90, DataSource: model.QualityMatrixDataSourceMeasured, LastObservedAt: &obsAt,
+	}}, nil, nil)
+	for _, isolatedID := range []string{"unowned-cold", "foreign-cold"} {
+		isolated := unownedPredictor.Predict(PredictQuery{
+			NodeID: isolatedID, ClientASN: 906, ClientCountry: "US", ClientRegion: "US-CA",
+			IPFamily: pkgnetintel.IPFamilyIPv4, ClientLat: &laxLat, ClientLon: &laxLon,
+			GeoAccuracyKm: 25, GeoSource: pkgnetintel.GeoSourceCity,
+		})
+		require.Equal(t, PredictionMethodGeoPrior, isolated.PredictionMethod)
+	}
 }
 
 func TestPredictorCacheSeparatesDifferentCitiesInSameRegion(t *testing.T) {

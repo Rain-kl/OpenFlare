@@ -198,6 +198,11 @@ func normalizeSystemConfigUpdate(key string, req *UpdateSystemConfigRequest) err
 		if err := policy.Validate(); err != nil {
 			return badRequestError(err.Error())
 		}
+		encoded, err := json.Marshal(policy)
+		if err != nil {
+			return badRequestError("invalidOFCCachePolicy")
+		}
+		req.Value = string(encoded)
 		visibility := model.ConfigVisibilityHidden
 		req.Visibility = &visibility
 	case model.ConfigKeyAutomationPublicURL:

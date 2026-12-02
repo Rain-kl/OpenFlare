@@ -45,7 +45,6 @@ type Input struct {
 	GeoLatitude           *float64          `json:"geo_latitude"`
 	GeoLongitude          *float64          `json:"geo_longitude"`
 	GeoManualOverride     bool              `json:"geo_manual_override"`
-	NetworkGroup          string            `json:"network_group"`
 	NodeType              string            `json:"node_type"`
 	ComputeConnectionMode *string           `json:"compute_connection_mode"`
 	ComputeRelayPoolID    *uint             `json:"compute_relay_pool_id"`
@@ -100,7 +99,6 @@ type View struct {
 	GeoLongitude               *float64               `json:"geo_longitude"`
 	GeoManualOverride          bool                   `json:"geo_manual_override"`
 	GeoSource                  string                 `json:"geo_source"`
-	NetworkGroup               string                 `json:"network_group"`
 	CapacityBandwidthMbps      int                    `json:"capacity_bandwidth_mbps"`
 	CapacityConnections        int                    `json:"capacity_connections"`
 	CapacityWeight             int                    `json:"capacity_weight"`
@@ -228,7 +226,6 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 		GeoManualOverride:     geoManualOverride,
 		GeoSource:             geoSource,
 		OFCPeerListenPort:     model.DefaultOFCPeerPort,
-		NetworkGroup:          normalizeNodeNetworkGroup(input.NetworkGroup),
 		CapacityBandwidthMbps: input.CapacityBandwidthMbps,
 		CapacityConnections:   input.CapacityConnections,
 		CapacityWeight:        capacityWeight,
@@ -316,9 +313,6 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 	} else {
 		ofgeoip.ApplyNodeGeoFromIP(ctx, node, node.IP)
 	}
-	if input.NetworkGroup != "" {
-		node.NetworkGroup = normalizeNodeNetworkGroup(input.NetworkGroup)
-	}
 	node.CapacityBandwidthMbps = input.CapacityBandwidthMbps
 	node.CapacityConnections = input.CapacityConnections
 	if input.CapacityWeight > 0 {
@@ -330,7 +324,7 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 	fields := []string{
 		"name", "ip", "ip_manual_override", "asn", "asn_org",
 		"geo_name", "geo_latitude", "geo_longitude", "geo_manual_override",
-		"geo_source", "network_group", "capacity_bandwidth_mbps", "capacity_connections", "capacity_weight",
+		"geo_source", "capacity_bandwidth_mbps", "capacity_connections", "capacity_weight",
 		"auto_update_enabled",
 	}
 	fields = append(fields, input.computeConnectionFields()...)
@@ -388,15 +382,6 @@ func SetTunnelIngressPort(ctx context.Context, ownerID uint64, id uint, port uin
 	}
 	ofws.NotifyAgentConfigChanged(ctx)
 	return nil
-}
-
-func normalizeNodeNetworkGroup(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	const maxNetworkGroupLen = 64
-	if len(trimmed) > maxNetworkGroupLen {
-		return trimmed[:maxNetworkGroupLen]
-	}
-	return trimmed
 }
 
 func (input Input) computeConnectionFields() []string {

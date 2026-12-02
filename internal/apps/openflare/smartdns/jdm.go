@@ -33,10 +33,9 @@ const (
 	jdmKeyWeightLat    = "weights.latency"
 	jdmKeyWeightLoad   = "weights.load"
 	jdmKeyWeightGeo    = "weights.geo"
-	jdmKeyFilterNodes  = "filters.node_ids"
-	jdmKeyFilterCtry   = "filters.countries"
-	jdmKeyFilterTags   = "filters.tags"
-	jdmKeyFilterGroups = "filters.network_groups"
+	jdmKeyFilterNodes = "filters.node_ids"
+	jdmKeyFilterCtry  = "filters.countries"
+	jdmKeyFilterTags  = "filters.tags"
 
 	tokKindIdent  = "ident"
 	tokKindString = "string"
@@ -72,10 +71,9 @@ type PolicyWeights struct {
 
 // PolicyFilters constrains candidate edge nodes before scoring.
 type PolicyFilters struct {
-	NodeIDs       []string `json:"node_ids"`
-	Countries     []string `json:"countries"`
-	Tags          []string `json:"tags"`
-	NetworkGroups []string `json:"network_groups"`
+	NodeIDs   []string `json:"node_ids"`
+	Countries []string `json:"countries"`
+	Tags      []string `json:"tags"`
 }
 
 // PolicyConfig represents structured policy parameters plus an optional visual flow graph.
@@ -218,10 +216,9 @@ func defaultPolicyConfig(strategy string) PolicyConfig {
 		Weights:       weights,
 		UseTagWeights: true,
 		Filters: PolicyFilters{
-			NodeIDs:       []string{},
-			Countries:     []string{},
-			Tags:          []string{},
-			NetworkGroups: []string{},
+			NodeIDs:   []string{},
+			Countries: []string{},
+			Tags:      []string{},
 		},
 	}
 }

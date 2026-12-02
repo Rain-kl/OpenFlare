@@ -33,8 +33,8 @@ func TestOFCHeartbeatDirectory(t *testing.T) {
 	now := time.Now()
 	makeNode := func(id string) model.OpenFlareNode {
 		return model.OpenFlareNode{
-			NodeID: id, AccessToken: "test-" + id, IP: "8.8.8.8", OFCPeerListenPort: 9443,
-			Engine: enginePingora, NodeType: nodeTypeEdge, NetworkGroup: "test-group", LastSeenAt: &now,
+			OwnerUserID: 1, NodeID: id, AccessToken: "test-" + id, IP: "8.8.8.8", OFCPeerListenPort: 9443,
+			Engine: enginePingora, NodeType: nodeTypeEdge, LastSeenAt: &now,
 		}
 	}
 	ad := func(id string, port uint16) *protocol.OFCPeerAdvertisement {
@@ -116,7 +116,6 @@ func TestOFCHeartbeatDirectory(t *testing.T) {
 		ids = append(ids, neighbor.NodeID)
 	}
 	require.Equal(t, []string{"n30", "n20", "n60", "n70"}, ids)
-	policy := model.OFCPolicy{}
 	probeResources, err := describeOFCProbe(ctx, target)
 	require.NoError(t, err)
 	var probe protocol.OFCNeighbor
@@ -128,23 +127,19 @@ func TestOFCHeartbeatDirectory(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal([]byte(probeResources[ofcProbeKey].InlineJSON), &probe))
 	require.Equal(t, target.NodeID, probe.NodeID)
-	policy.FillGroups = []model.OFCFillGroup{{
-		NetworkGroup: target.NetworkGroup,
-		Owners:       []string{"n60", "n30", "n51", "n71", model.OpenFlareComputeNodeType},
-	}}
-	ctx = context.WithValue(ctx, ofcPolicyKey{}, policy)
 	fillOwners, err := describeOFCFillOwners(ctx, target)
 	require.NoError(t, err)
-	require.JSONEq(t, `["n30","n60"]`, fillOwners[ofcFillOwnersKey].InlineJSON)
+	require.JSONEq(t, `["n10","n20","n30","n50","n60","n70","n80"]`, fillOwners[ofcFillOwnersKey].InlineJSON)
 	neighbor, err := repository.GetOpenFlareNodeByNodeID(ctx, "n30")
 	require.NoError(t, err)
 	otherView, err := describeOFCFillOwners(ctx, neighbor)
 	require.NoError(t, err)
 	require.Equal(t, fillOwners[ofcFillOwnersKey].SHA256, otherView[ofcFillOwnersKey].SHA256)
-	neighbor.NetworkGroup = "other-group"
+	neighbor.OwnerUserID = 0
 	otherView, err = describeOFCFillOwners(ctx, neighbor)
 	require.NoError(t, err)
 	require.Empty(t, otherView)
+	require.Empty(t, neighbor.OFCScope().Key())
 	graph, err := describeOFCGraph(ctx, target)
 	require.NoError(t, err)
 	var edges []protocol.OFCGraphEdge
@@ -189,10 +184,13 @@ func TestOFCHeartbeatDirectory(t *testing.T) {
 
 	first, second, foreign := makeNode("owner-a"), makeNode("owner-b"), makeNode("owner-c")
 	first.OwnerUserID, second.OwnerUserID, foreign.OwnerUserID = 101, 101, 202
-	second.NetworkGroup = ""
 	firstOwner := publish(first, ad(first.NodeID, 9443))
 	secondOwner := publish(second, ad(second.NodeID, 9443))
 	publish(foreign, ad(foreign.NodeID, 9443))
+	unownedA, unownedB := makeNode("unowned-a"), makeNode("unowned-b")
+	unownedA.OwnerUserID, unownedB.OwnerUserID = 0, 0
+	require.Zero(t, publish(unownedA, ad(unownedA.NodeID, 9443)).OFCPeerPort)
+	require.Zero(t, publish(unownedB, ad(unownedB.NodeID, 9443)).OFCPeerPort)
 	neighbors, err = listOFCNeighbors(ctx, firstOwner, time.Now().Add(-ofcPeerLifetime))
 	require.NoError(t, err)
 	require.Len(t, neighbors, 1)
@@ -222,8 +220,8 @@ func TestOFCAdaptiveTopologyHandover(t *testing.T) {
 	reports := make([][]protocol.OFCLinkObservation, len(nodes))
 	for i := range nodes {
 		nodes[i] = model.OpenFlareNode{
-			NodeID: fmt.Sprintf("n%02d", i), IP: "8.8.8.8", IPManualOverride: true, Engine: enginePingora,
-			NodeType: nodeTypeEdge, NetworkGroup: "adaptive", LastSeenAt: &now, OFCPeerPort: 9443,
+			OwnerUserID: 101, NodeID: fmt.Sprintf("n%02d", i), IP: "8.8.8.8", IPManualOverride: true, Engine: enginePingora,
+			NodeType: nodeTypeEdge, LastSeenAt: &now, OFCPeerPort: 9443,
 			OFCPeerCertificate: fmt.Sprintf("fixture-certificate-%d", i),
 			CapabilitiesJSON:   `["ofc-probe.v1","ofc-topology.v1","ofc-topology-graph.v1"]`,
 		}
@@ -387,14 +385,9 @@ func ofcNeighborIDs(neighbors []protocol.OFCNeighbor) []string {
 	return ids
 }
 
-func TestOFCBackboneRequiresMutualAuthorizationAndReports(t *testing.T) {
+func TestOFCOwnerBoundaryExcludesUnownedAndCrossOwner(t *testing.T) {
 	t.Cleanup(setupAgentAuthTestDB(t))
-	const capabilities = `["ofc-backbone.v1","three-hop.v1"]`
 	now := time.Now()
-	nodes := []model.OpenFlareNode{
-		{NodeID: "a", NetworkGroup: "us-east"}, {NodeID: "b", NetworkGroup: "us-east"},
-		{NodeID: "c", NetworkGroup: "us-central"}, {NodeID: "d", NetworkGroup: "us-central"},
-	}
 	observations := func(peers ...protocol.OFCLinkObservation) string {
 		body, err := json.Marshal(peers)
 		require.NoError(t, err)
@@ -403,76 +396,36 @@ func TestOFCBackboneRequiresMutualAuthorizationAndReports(t *testing.T) {
 	sample := func(peer string, session int, backbone bool) protocol.OFCLinkObservation {
 		return protocol.OFCLinkObservation{NodeID: peer, ConnectionID: fmt.Sprintf("%032x", session), RTTMicros: 2200, Backbone: backbone}
 	}
-	reports := []string{
-		observations(sample("b", 1, false)), observations(sample("a", 1, false), sample("c", 2, true)),
-		observations(sample("d", 3, false), sample("b", 2, true)), observations(sample("c", 3, false)),
+	nodes := []model.OpenFlareNode{
+		{OwnerUserID: 0, NodeID: "unowned-a", OFCPeerLinksJSON: observations(sample("unowned-b", 1, false))},
+		{OwnerUserID: 0, NodeID: "unowned-b", OFCPeerLinksJSON: observations(sample("unowned-a", 1, false))},
+		{OwnerUserID: 101, NodeID: "owner1-a", OFCPeerLinksJSON: observations(sample("owner1-b", 2, false), sample("owner2-a", 3, false), sample("owner1-bb", 4, true))},
+		{OwnerUserID: 101, NodeID: "owner1-b", OFCPeerLinksJSON: observations(sample("owner1-a", 2, false))},
+		{OwnerUserID: 101, NodeID: "owner1-bb", OFCPeerLinksJSON: observations(sample("owner1-a", 4, true))},
+		{OwnerUserID: 202, NodeID: "owner2-a", OFCPeerLinksJSON: observations(sample("owner1-a", 3, false))},
 	}
-	ctx := t.Context()
 	for i := range nodes {
-		node := &nodes[i]
-		node.IP, node.IPManualOverride, node.Engine, node.NodeType = "8.8.8.8", true, enginePingora, nodeTypeEdge
-		node.LastSeenAt, node.OFCPeerPort, node.OFCPeerLinksAt = &now, 9443, &now
-		node.CapabilitiesJSON, node.OFCPeerCertificate, node.OFCPeerLinksJSON = capabilities, "cert-"+node.NodeID, reports[i]
-		require.NoError(t, repository.CreateOpenFlareNode(ctx, node))
+		nodes[i].IP, nodes[i].IPManualOverride, nodes[i].Engine, nodes[i].NodeType = "8.8.8.8", true, enginePingora, nodeTypeEdge
+		nodes[i].LastSeenAt, nodes[i].OFCPeerPort, nodes[i].OFCPeerLinksAt = &now, 9443, &now
+		nodes[i].OFCPeerCertificate = "cert-" + nodes[i].NodeID
+		require.NoError(t, repository.CreateOpenFlareNode(t.Context(), &nodes[i]))
 	}
-	policy := model.OFCPolicy{
-		BackboneLinks: []model.OFCLink{{
-			Left:  model.OFCEndpoint{NodeID: "b", NetworkGroup: "us-east"},
-			Right: model.OFCEndpoint{NodeID: "c", NetworkGroup: "us-central"},
-		}},
-		FillGroups: []model.OFCFillGroup{{NetworkGroup: "us-central", Owners: []string{"d", "not-reachable"}}},
-	}
-	t.Cleanup(repository.ResetSystemConfigRAMCacheForTest)
-	value, err := json.Marshal(policy)
-	require.NoError(t, err)
-	require.NoError(t, repository.CreateSystemConfig(ctx, &model.SystemConfig{Key: model.ConfigKeyOFCPolicy, Value: string(value)}))
-	policyCtx := withOFCPolicy(ctx, &nodes[0])
-	for i, target := range []string{"", "c", "b", ""} {
-		resources, err := describeOFCBackbone(policyCtx, &nodes[i])
-		require.NoError(t, err)
-		if target == "" {
-			require.Empty(t, resources)
-			continue
-		}
-		var neighbor protocol.OFCNeighbor
-		require.NoError(t, json.Unmarshal([]byte(resources[ofcBackboneKey].InlineJSON), &neighbor))
-		require.Equal(t, target, neighbor.NodeID)
-	}
-	for _, node := range nodes {
-		resources, err := describeOFCGraph(policyCtx, &node)
-		require.NoError(t, err)
-		resource := resources[ofcGraphKey]
-		require.Equal(t, ofcBackboneRevision, resource.Revision)
-		var graph protocol.OFCBackboneGraph
-		require.NoError(t, json.Unmarshal([]byte(resource.InlineJSON), &graph))
-		require.True(t, slices.ContainsFunc(graph.Edges, func(edge protocol.OFCGraphEdge) bool {
-			return edge.Backbone && edge.BackboneRoute && edge.ConnectionID == sample("c", 2, true).ConnectionID
-		}))
-		for _, pair := range []ofcPair{{"a", "b"}, {"c", "d"}} {
-			require.True(t, slices.ContainsFunc(graph.Edges, func(edge protocol.OFCGraphEdge) bool {
-				return edge.A == pair.A && edge.B == pair.B && edge.BackboneRoute
-			}), "all route hops must be available at %s", node.NodeID)
-		}
-		if node.NodeID == "a" {
-			require.Equal(t, []string{"d"}, graph.Sources)
-		}
-	}
+	edges := ObservedOFCGraph(nodes, now)
+	require.Len(t, edges, 1)
+	require.Equal(t, "owner1-a", edges[0].A)
+	require.Equal(t, "owner1-b", edges[0].B)
 
-	require.NoError(t, repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyOFCPolicy, "{}"))
-	manifest := configManifest(ctx, &nodes[1], "")
-	require.NotContains(t, manifest.Resources, ofcBackboneKey)
-	require.NotContains(t, manifest.Resources, ofcFillOwnersKey)
-	require.Equal(t, ofcThreeHopRevision, manifest.Resources[ofcGraphKey].Revision)
-
-	nodes[2].OFCPeerLinksJSON = observations(sample("d", 3, false), sample("b", 4, true))
-	require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, &nodes[2], "ofc_peer_links_json"))
-	resources, err := describeOFCGraph(policyCtx, &nodes[0])
+	unowned := nodes[0]
+	require.False(t, ofcEligible(&unowned))
+	resources, err := describeOFCNeighbors(t.Context(), &unowned)
 	require.NoError(t, err)
-	require.NotEqual(t, ofcBackboneRevision, resources[ofcGraphKey].Revision)
-	require.NoError(t, repository.UpdateOpenFlareNodeColumns(ctx, &nodes[2], map[string]any{"node_type": "relay"}))
-	resources, err = describeOFCBackbone(policyCtx, &nodes[1])
+	require.Empty(t, resources)
+	fillOwners, err := describeOFCFillOwners(t.Context(), &unowned)
 	require.NoError(t, err)
-	require.Empty(t, resources, "configured relays must not be admitted as OFC backbone peers")
+	require.Empty(t, fillOwners)
+	graph, err := describeOFCGraph(t.Context(), &unowned)
+	require.NoError(t, err)
+	require.Empty(t, graph)
 }
 
 func TestOFCProbeMatchingUsesBoundedSymmetricWindows(t *testing.T) {

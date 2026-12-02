@@ -72,7 +72,7 @@ BGP 的 IP 最长前缀匹配和 ASN 分页引用同一份前缀记录。IP 查�
 | **L1** | `exact_region` | 精确命中 `(node_id, client_asn, client_country, client_region, ip_family)` |
 | **L2** | `country_rollup` | 回落同国家聚合行，置信度乘以 `0.90` 衰减因子 |
 | **L3** | `inferred_upstream` | 在同一节点上筛选相同 `client_country` 或通过 BGP/AS 上游相似度加权残差迁移（要求总权重 `>= 0.12`，收缩因子 `1.20`，置信度封顶 `0.72`；输出加权 IQR 作为 `CandidateDispersionMs`） |
-| **L4** | `similar_node` | 当目标节点在矩阵中样本极少（`<= 2` 行）时，参考同 `network_group` 或距目标节点 `<= 50 km`（或同 ASN）兄弟节点的测量结果，置信度乘 `0.65` |
+| **L4** | `similar_node` | 当目标节点在矩阵中样本极少（`<= 2` 行）时，参考同所属用户（`owner_user_id > 0`）下距目标节点 `<= 50 km` 或同 ASN 的兄弟节点测量结果，置信度乘 `0.65`（未归属节点不参与共享相似推算） |
 | **L5** | `geo_prior` | 纯物理光纤几何先验（`1.35 * (2d / 200) + 8 ms`；缺乏有效坐标时回退 `120 ms`、置信度 `0.05`） |
 
 `ComputeQualityScore(res)` 按 `effective_rtt_ms + 0.25 * CandidateDispersionMs` 与丢包惩罚合成 `[1.0, 100.0]` 分值（而不改写物理可读的 `RTTMs` 字段）。

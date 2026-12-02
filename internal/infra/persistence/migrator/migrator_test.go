@@ -230,10 +230,13 @@ func TestMigrateInitializesSQLiteDatabase(t *testing.T) {
 			t.Errorf("Migrate() did not create %s", table)
 		}
 	}
-	for _, col := range []string{"geo_source", "network_group", "openresty_connections", "capacity_bandwidth_mbps", "capacity_connections", "capacity_weight", "ofc_peer_port", "ofc_peer_certificate"} {
+	for _, col := range []string{"geo_source", "owner_user_id", "openresty_connections", "capacity_bandwidth_mbps", "capacity_connections", "capacity_weight", "ofc_peer_port", "ofc_peer_certificate"} {
 		if !sqliteDB.Migrator().HasColumn("of_nodes", col) {
 			t.Errorf("Migrate() did not create of_nodes.%s", col)
 		}
+	}
+	if sqliteDB.Migrator().HasColumn("of_nodes", "network_group") {
+		t.Error("Migrate() should have dropped of_nodes.network_group")
 	}
 	for _, table := range []string{
 		"of_node_tags",
@@ -253,8 +256,8 @@ func TestMigrateInitializesSQLiteDatabase(t *testing.T) {
 	}
 	var seededTagCount int64
 	require.NoError(t, sqliteDB.Model(&model.OpenFlareNodeTag{}).Count(&seededTagCount).Error)
-	if seededTagCount < 3 {
-		t.Errorf("seeded node tag count = %d, want >= 3", seededTagCount)
+	if seededTagCount != 0 {
+		t.Errorf("legacy seeded node tag count = %d, want 0 after cleanup", seededTagCount)
 	}
 	var seededPolicyCount int64
 	require.NoError(t, sqliteDB.Model(&model.OpenFlareDNSPolicy{}).Count(&seededPolicyCount).Error)

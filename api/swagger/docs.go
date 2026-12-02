@@ -32886,9 +32886,6 @@ const docTemplate = `{
                 "measurement_source": {
                     "type": "string"
                 },
-                "network_group": {
-                    "type": "string"
-                },
                 "node_asn": {
                     "type": "integer"
                 },
@@ -32964,9 +32961,6 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "measurement_source": {
-                    "type": "string"
-                },
-                "network_group": {
                     "type": "string"
                 },
                 "node_asn": {
@@ -33378,9 +33372,6 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "node_name": {
-                    "type": "string"
-                },
-                "node_network_group": {
                     "type": "string"
                 },
                 "node_status": {
@@ -33828,9 +33819,6 @@ const docTemplate = `{
                 "name": {
                     "type": "string"
                 },
-                "network_group": {
-                    "type": "string"
-                },
                 "node_type": {
                     "type": "string"
                 },
@@ -34211,9 +34199,6 @@ const docTemplate = `{
                     "$ref": "#/definitions/apps_openflare_node.MonitoringView"
                 },
                 "name": {
-                    "type": "string"
-                },
-                "network_group": {
                     "type": "string"
                 },
                 "node_id": {
@@ -36379,12 +36364,6 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "countries": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
-                "network_groups": {
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -39967,9 +39946,6 @@ const docTemplate = `{
                 },
                 "median_extra": {
                     "type": "number"
-                },
-                "network_group": {
-                    "type": "string"
                 }
             }
         },
@@ -40699,9 +40675,6 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "name": {
-                    "type": "string"
-                },
-                "network_group": {
                     "type": "string"
                 },
                 "node_id": {
@@ -43262,9 +43235,6 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "name": {
-                    "type": "string"
-                },
-                "network_group": {
                     "type": "string"
                 },
                 "node_id": {
