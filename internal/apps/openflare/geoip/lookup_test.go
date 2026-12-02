@@ -7,7 +7,7 @@ import (
 	"net"
 	"testing"
 
-	pkggeoip "github.com/Rain-kl/Wavelet/pkg/geoip"
+	pkggeoip "github.com/Rain-kl/OpenFlare/pkg/geoip"
 )
 
 type fakeLookupProvider struct{}

@@ -9,12 +9,12 @@ import (
 	"log"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/infra/config"
-	"github.com/Rain-kl/Wavelet/internal/infra/persistence/migrator"
-	"github.com/Rain-kl/Wavelet/internal/platform/bootstrap"
-	"github.com/Rain-kl/Wavelet/internal/platform/buildinfo"
-	"github.com/Rain-kl/Wavelet/pkg/logger"
-	"github.com/Rain-kl/Wavelet/pkg/trace"
+	"github.com/Rain-kl/OpenFlare/internal/infra/config"
+	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/migrator"
+	"github.com/Rain-kl/OpenFlare/internal/platform/bootstrap"
+	"github.com/Rain-kl/OpenFlare/internal/platform/buildinfo"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
+	"github.com/Rain-kl/OpenFlare/pkg/trace"
 	"github.com/spf13/cobra"
 )
 

@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/model"
-	analyticsmodel "github.com/Rain-kl/Wavelet/internal/model/analytics"
-	"github.com/Rain-kl/Wavelet/pkg/logger"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
 // CleanupSummary 汇总本次清理结果。

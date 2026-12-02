@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	analyticsmodel "github.com/Rain-kl/Wavelet/internal/model/analytics"
+	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
 
 func TestMigratingReadsConfig(t *testing.T) {

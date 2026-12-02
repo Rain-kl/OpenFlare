@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/openflare/edgeconfig"
-	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 func TestIndependentPoWPolicySnapshot(t *testing.T) {

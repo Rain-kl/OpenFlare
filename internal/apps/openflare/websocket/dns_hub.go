@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/gin-gonic/gin"
 )
 

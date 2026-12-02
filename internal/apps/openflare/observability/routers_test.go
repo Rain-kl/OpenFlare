@@ -8,7 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/Rain-kl/Wavelet/internal/testhelper"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/stretchr/testify/assert"
 )
 

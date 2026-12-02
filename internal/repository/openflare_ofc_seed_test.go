@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"

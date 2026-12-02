@@ -10,9 +10,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/model"
-	analyticsmodel "github.com/Rain-kl/Wavelet/internal/model/analytics"
-	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 const (

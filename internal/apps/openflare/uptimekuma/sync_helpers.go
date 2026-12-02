@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 const monitorListWaitTimeout = 5 * time.Second

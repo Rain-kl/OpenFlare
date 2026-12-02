@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )

@@ -5,7 +5,7 @@
 package geoip
 
 import (
-	"github.com/Rain-kl/Wavelet/pkg/geoip/iputil"
+	"github.com/Rain-kl/OpenFlare/pkg/geoip/iputil"
 )
 
 const unspecifiedClientIP = "0.0.0.0"

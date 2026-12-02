@@ -6,7 +6,7 @@ package automation
 import (
 	"context"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/waf"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/waf"
 )
 
 // IPGroupSummary reports group metadata without subscription credentials.

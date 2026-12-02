@@ -17,7 +17,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Rain-kl/Wavelet/internal/automationcontract"
+	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
 )
 
 const (

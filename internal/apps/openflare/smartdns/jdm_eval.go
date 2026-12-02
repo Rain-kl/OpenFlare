@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // EvaluateJDM evaluates a compiled JDM document against an EvalContext, returning resolved policy parameters.

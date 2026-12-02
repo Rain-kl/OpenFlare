@@ -6,8 +6,8 @@ package logstore
 import (
 	"strings"
 
-	"github.com/Rain-kl/Wavelet/internal/model"
-	analyticsmodel "github.com/Rain-kl/Wavelet/internal/model/analytics"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
 
 //nolint:dupl // bidirectional struct field mapping between model and analyticsmodel

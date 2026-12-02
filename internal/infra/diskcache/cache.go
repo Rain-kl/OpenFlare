@@ -10,10 +10,10 @@ import (
 	"sync"
 	"time"
 
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
-	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/repository"
-	pkgcache "github.com/Rain-kl/Wavelet/pkg/cache/disk"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
+	pkgcache "github.com/Rain-kl/OpenFlare/pkg/cache/disk"
 )
 
 // Status represents the runtime cache statistics.

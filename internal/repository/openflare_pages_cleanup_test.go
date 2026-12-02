@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )

@@ -61,7 +61,7 @@ Contributors must adhere to these architectural boundaries:
 
 ## Repository Structure
 
-OpenFlare uses a single monorepo (Go control-plane module `github.com/Rain-kl/Wavelet` at the repository root, with standalone runtime components consolidated under `components/`):
+OpenFlare uses a single monorepo (Go control-plane module `github.com/Rain-kl/OpenFlare` at the repository root, with standalone runtime components consolidated under `components/`):
 
 | Path | Responsibility |
 | --- | --- |

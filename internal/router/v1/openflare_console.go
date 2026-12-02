@@ -4,14 +4,14 @@
 package v1
 
 import (
-	"github.com/Rain-kl/Wavelet/internal/apps/admin"
-	"github.com/Rain-kl/Wavelet/internal/apps/oauth"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/apply_log"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/config_version"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/dashboard"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/observability"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/option"
-	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
+	"github.com/Rain-kl/OpenFlare/internal/apps/admin"
+	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/apply_log"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/config_version"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/dashboard"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/observability"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/option"
+	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/gin-gonic/gin"
 )
 

@@ -8,12 +8,12 @@ import (
 	"net"
 	"strings"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
-	"github.com/Rain-kl/Wavelet/internal/model"
-	pkggeoip "github.com/Rain-kl/Wavelet/pkg/geoip"
-	"github.com/Rain-kl/Wavelet/pkg/geoip/iputil"
-	"github.com/Rain-kl/Wavelet/pkg/logger"
-	pkgnetintel "github.com/Rain-kl/Wavelet/pkg/netintel"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	pkggeoip "github.com/Rain-kl/OpenFlare/pkg/geoip"
+	"github.com/Rain-kl/OpenFlare/pkg/geoip/iputil"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
+	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 )
 
 // ApplyNodeGeoFromIP resolves geographic metadata for node when geo is not manually locked.

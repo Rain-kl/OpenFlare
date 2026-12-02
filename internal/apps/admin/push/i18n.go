@@ -4,9 +4,9 @@
 package push
 
 import (
-	"github.com/Rain-kl/Wavelet/internal/infra/task"
-	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/pkg/i18n"
+	"github.com/Rain-kl/OpenFlare/internal/infra/task"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/pkg/i18n"
 )
 
 func localizeEventMetadata(locale string, meta EventMetadata) EventMetadata {

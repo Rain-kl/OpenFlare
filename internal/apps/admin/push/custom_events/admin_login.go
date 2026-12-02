@@ -8,8 +8,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/admin/push"
-	"github.com/Rain-kl/Wavelet/internal/listener"
+	"github.com/Rain-kl/OpenFlare/internal/apps/admin/push"
+	"github.com/Rain-kl/OpenFlare/internal/listener"
 )
 
 // AdminLogin is the metadata definition for the admin login event.

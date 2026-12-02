@@ -9,7 +9,7 @@ import (
 	"log"
 	"sync"
 
-	"github.com/Rain-kl/Wavelet/pkg/util"
+	"github.com/Rain-kl/OpenFlare/pkg/util"
 )
 
 // ShutdownFunc defines the signature for a graceful shutdown callback.

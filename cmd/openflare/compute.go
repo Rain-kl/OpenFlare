@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/Rain-kl/Wavelet/internal/openflare/computepackage"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/computepackage"
 	"github.com/spf13/cobra"
 )
 

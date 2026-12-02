@@ -9,7 +9,7 @@ body:
       value: |
         感谢您花时间填写此 Bug 报告！
 
-        - **提交错误报告前**：请检查 [已有 Issues](https://github.com/Rain-kl/Wavelet/issues) 列表，了解是否有类似问题被报告。如果不确定，请进行搜索，这有助于我们高效地专注于改进项目。
+        - **提交错误报告前**：请检查 [已有 Issues](https://github.com/Rain-kl/OpenFlare/issues) 列表，了解是否有类似问题被报告。如果不确定，请进行搜索，这有助于我们高效地专注于改进项目。
   - type: checkboxes
     id: issue-check
     attributes:
@@ -18,7 +18,7 @@ body:
       options:
         - label: 我已经搜索了现有问题和讨论。
           required: true
-        - label: 我正在使用 wavelet 的最新版本或当前部署实例。
+        - label: 我正在使用 OpenFlare 的最新版本或当前部署实例。
           required: true
   - type: textarea
     id: what-happened
@@ -68,7 +68,7 @@ body:
       options:
         - label: 我已阅读并遵循了 `README.md` 中的所有说明。
           required: true
-        - label: 我正在使用 Rain-kl/Wavelet 的最新版本。
+        - label: 我正在使用 Rain-kl/OpenFlare 的最新版本。
           required: true
         - label: 我已提供我能够提供的尽可能多的相关日志，屏幕截图等。
           required: true
@@ -87,4 +87,4 @@ body:
       value: |
         ## 注意
         如果 Bug 报告不完整或不遵循说明，则可能不会得到处理。请确保您已遵循所有 **README.md** 指南，并提供所有必要信息以便我们重现该问题。
-        感谢您为 wavelet 做出贡献！
+        感谢您为 OpenFlare 做出贡献！

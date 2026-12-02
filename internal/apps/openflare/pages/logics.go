@@ -7,7 +7,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // DeploymentPackage is a streamable Pages deployment artifact for agent download.

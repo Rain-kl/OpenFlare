@@ -7,9 +7,9 @@ import (
 	"context"
 	"errors"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/pow"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/proxy_route"
-	"github.com/Rain-kl/Wavelet/internal/openflare/edgeconfig"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/pow"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/proxy_route"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 )
 
 // SiteSaved confirms a site update saved on the controller.

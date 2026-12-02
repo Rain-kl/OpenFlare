@@ -8,15 +8,15 @@ import (
 	"strings"
 	"time"
 
-	cf "github.com/Rain-kl/Wavelet/internal/apps/openflare/cloudflare"
-	oftls "github.com/Rain-kl/Wavelet/internal/apps/openflare/tls"
-	ofws "github.com/Rain-kl/Wavelet/internal/apps/openflare/websocket"
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
-	"github.com/Rain-kl/Wavelet/internal/listener"
-	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/openflare/edgeconfig"
-	"github.com/Rain-kl/Wavelet/internal/repository"
-	"github.com/Rain-kl/Wavelet/pkg/logger"
+	cf "github.com/Rain-kl/OpenFlare/internal/apps/openflare/cloudflare"
+	oftls "github.com/Rain-kl/OpenFlare/internal/apps/openflare/tls"
+	ofws "github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/listener"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
 const maxQuarantineReasonRunes = 255
