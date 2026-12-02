@@ -5,7 +5,7 @@
 ## 接入条件
 
 - **引导令牌**：在控制台 **内网穿透** > **逻辑隧道** 创建隧道后复制 `oftok1_` 引导令牌或一键安装命令。
-- **出网连通**：内网主机无需公网入站端口，仅需出网访问 OpenFlare Server 以及中继池内 `openflare-relay` 的 `7443/tcp`（或 `7444/tcp`）与 `8443/tcp` 端口。
+- **出网连通**：内网主机无需公网入站端口，仅需出网访问 OpenFlare Server 以及所属区域内 Edge 的 TCP Noise 接入端口。
 
 ## Linux 主机部署
 
@@ -38,7 +38,7 @@ docker run -d --name openflared --restart unless-stopped \
 
 ## 验证与卸载
 
-查看服务日志并在控制台 **内网穿透** > **隧道详情** 确认连接器在线且 **附着链路** 已连上池内中继：
+查看服务日志并在控制台 **内网穿透** > **隧道详情** 确认连接器在线且 **附着链路** 已连上所属区域的 Edge：
 
 ```bash
 sudo systemctl status openflared

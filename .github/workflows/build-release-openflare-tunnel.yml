@@ -56,11 +56,7 @@ jobs:
                 components/tunnel/ \
                 components/shared/compute-call/ \
                 components/shared/rathole-client/ \
-                docker/Dockerfile.relay \
                 docker/Dockerfile.flared \
-                scripts/install-openflare-relay.sh \
-                scripts/update-openflare-relay.sh \
-                scripts/uninstall-openflare-relay.sh \
                 scripts/install-openflared.sh \
                 scripts/update-openflared.sh \
                 scripts/uninstall-openflared.sh; then
@@ -125,7 +121,7 @@ jobs:
           fi
 
           docker=false
-          if git cat-file -e "${source_sha}:docker/Dockerfile.relay" 2>/dev/null && git cat-file -e "${source_sha}:docker/Dockerfile.flared" 2>/dev/null; then
+          if git cat-file -e "${source_sha}:docker/Dockerfile.flared" 2>/dev/null; then
             docker=true
           fi
           jq -n --arg version "$version" --arg source_sha "$source_sha" \
@@ -200,15 +196,9 @@ jobs:
           export OPENFLARE_TUNNEL_VERSION="$CLEAN_VERSION"
           cargo build --locked --release --manifest-path "$CARGO_MANIFEST" --target "$TARGET"
 
-          relay_bin="components/tunnel/target/${TARGET}/release/openflare-relay"
           flared_bin="components/tunnel/target/${TARGET}/release/openflared"
 
-          relay_ver="$("$relay_bin" --version)"
           flared_ver="$("$flared_bin" --version)"
-          [[ "$relay_ver" == "openflare-relay $CLEAN_VERSION" ]] || {
-            echo "unexpected openflare-relay version: $relay_ver" >&2
-            exit 1
-          }
           [[ "$flared_ver" == "openflared $CLEAN_VERSION" ]] || {
             echo "unexpected openflared version: $flared_ver" >&2
             exit 1
@@ -217,12 +207,11 @@ jobs:
           pkg_name="openflare-tunnel_${VERSION}_linux_${ARCH}"
           staging="dist/${pkg_name}"
           mkdir -p "${staging}/scripts"
-          install -m 0755 "$relay_bin" "${staging}/openflare-relay"
           install -m 0755 "$flared_bin" "${staging}/openflared"
           cp LICENSE "${staging}/"
-          cp scripts/{install,update,uninstall}-{openflare-relay,openflared}.sh "${staging}/scripts/"
+          cp scripts/{install,update,uninstall}-openflared.sh "${staging}/scripts/"
           printf '%s\n' "$VERSION" > "${staging}/VERSION"
-          (cd "$staging" && sha256sum openflare-relay openflared > SHA256SUMS)
+          (cd "$staging" && sha256sum openflared > SHA256SUMS)
           tar -C dist -czf "dist/${pkg_name}.tar.gz" "$pkg_name"
 
       - name: Upload packaged archive

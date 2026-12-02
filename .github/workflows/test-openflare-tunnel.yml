@@ -6,9 +6,7 @@ on:
       - components/tunnel/**
       - components/shared/compute-call/**
       - components/shared/rathole-client/**
-      - scripts/*-openflare-relay.sh
       - scripts/*-openflared.sh
-      - docker/Dockerfile.relay
       - docker/Dockerfile.flared
       - .github/workflows/test-openflare-tunnel.yml
   push:
@@ -18,9 +16,7 @@ on:
       - components/tunnel/**
       - components/shared/compute-call/**
       - components/shared/rathole-client/**
-      - scripts/*-openflare-relay.sh
       - scripts/*-openflared.sh
-      - docker/Dockerfile.relay
       - docker/Dockerfile.flared
       - .github/workflows/test-openflare-tunnel.yml
   workflow_dispatch:
@@ -59,7 +55,7 @@ jobs:
 
       - name: Validate deployment scripts
         run: |
-          for script in scripts/{install,update,uninstall}-{openflare-relay,openflared}.sh; do
+          for script in scripts/{install,update,uninstall}-openflared.sh; do
             bash -n "$script"
           done
 
@@ -86,11 +82,9 @@ jobs:
           OPENFLARE_TUNNEL_VERSION: "0.0.0-ci"
         run: |
           cargo build --locked --manifest-path "$CARGO_MANIFEST" --target "$TARGET"
-          for bin_name in openflare-relay openflared; do
-            binary="components/tunnel/target/${TARGET}/debug/${bin_name}"
-            actual_version="$("$binary" --version)"
-            [[ "$actual_version" == "${bin_name} 0.0.0-ci" ]] || {
-              echo "unexpected ${bin_name} version: $actual_version" >&2
-              exit 1
-            }
-          done
+          binary="components/tunnel/target/${TARGET}/debug/openflared"
+          actual_version="$("$binary" --version)"
+          [[ "$actual_version" == "openflared 0.0.0-ci" ]] || {
+            echo "unexpected openflared version: $actual_version" >&2
+            exit 1
+          }
