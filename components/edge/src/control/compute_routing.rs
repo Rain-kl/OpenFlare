@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 // The existing heartbeat path kind for Edge mesh transport.
 pub(crate) const PATH_KIND_EDGE_MESH: &str = "ofc";
+pub(crate) const PATH_KIND_EDGE_INGRESS: &str = "edge_ingress";
 
 #[derive(Clone, Deserialize)]
 pub(crate) struct RemotePath {
@@ -45,9 +46,11 @@ pub(crate) struct RemotePath {
 impl RemotePath {
     pub(crate) fn path_kind(&self) -> &str {
         match self.kind.trim() {
-            PATH_KIND_LOCAL_UNIX | PATH_KIND_DIRECT | PATH_KIND_RELAY | PATH_KIND_EDGE_MESH => {
-                self.kind.trim()
-            }
+            PATH_KIND_LOCAL_UNIX
+            | PATH_KIND_DIRECT
+            | PATH_KIND_RELAY
+            | PATH_KIND_EDGE_MESH
+            | PATH_KIND_EDGE_INGRESS => self.kind.trim(),
             _ if !self.socket_path.trim().is_empty() => PATH_KIND_LOCAL_UNIX,
             _ if self.relay_id != 0 => PATH_KIND_RELAY,
             _ => PATH_KIND_DIRECT,
@@ -63,6 +66,7 @@ impl RemotePath {
             PATH_KIND_DIRECT => 2,
             PATH_KIND_RELAY => 3,
             PATH_KIND_EDGE_MESH => 4,
+            PATH_KIND_EDGE_INGRESS => 3,
             _ => 255,
         }
     }
@@ -94,6 +98,7 @@ impl RemotePath {
                     && !self.relay_secret.is_empty()
             }
             PATH_KIND_EDGE_MESH => !self.mesh_peers.is_empty() && !self.grant.is_empty(),
+            PATH_KIND_EDGE_INGRESS => !self.grant.is_empty(),
             _ => false,
         };
         let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
@@ -350,6 +355,25 @@ impl RemoteRoutes {
                     .find_map(|(_, path)| lookup(path))
             })
     }
+
+    pub(crate) fn can_export_attachment(&self, project: u64, deployment: u64, node: u64) -> bool {
+        let view = self.0.read().expect("compute routing lock poisoned");
+        let matches = |path: &RemotePath| {
+            path.node_id == node
+                && path.deployment_id == deployment
+                && path.path_kind() == PATH_KIND_EDGE_INGRESS
+                && path.valid()
+        };
+        view.active
+            .range((project, 0)..=(project, u64::MAX))
+            .filter_map(|(_, release)| release.remote.as_ref())
+            .flat_map(|route| route.paths.iter())
+            .any(matches)
+            || view
+                .draining
+                .iter()
+                .any(|((key, _, _), path)| key.0 == project && matches(path))
+    }
 }
 
 fn unix_seconds() -> u64 {
@@ -360,5 +384,7 @@ fn unix_seconds() -> u64 {
 }
 
 fn live_export(path: &RemotePath, now: u64) -> bool {
-    path.path_kind() == PATH_KIND_LOCAL_UNIX && path.mesh_ready_until > now && path.valid()
+    (path.path_kind() == PATH_KIND_EDGE_INGRESS
+        || (path.path_kind() == PATH_KIND_LOCAL_UNIX && path.mesh_ready_until > now))
+        && path.valid()
 }

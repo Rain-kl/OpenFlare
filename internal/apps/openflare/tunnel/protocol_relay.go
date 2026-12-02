@@ -444,6 +444,10 @@ func collectRelayComputeServices(ctx context.Context, relay *model.TunnelRelay, 
 		logger.ErrorF(ctx, "list compute relay attachments failed: relay_id=%s err=%v", relay.RelayID, err)
 		return nil
 	}
+	return computeAttachmentServices(attachments)
+}
+
+func computeAttachmentServices(attachments []repository.VerifiedComputeRelayAttachment) []protocol.RelayServiceSpec {
 	out := make([]protocol.RelayServiceSpec, 0, len(attachments))
 	for _, att := range attachments {
 		if att.SessionToken == "" || att.NodeToken == "" {

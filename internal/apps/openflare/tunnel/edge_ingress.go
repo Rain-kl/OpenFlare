@@ -20,9 +20,7 @@ import (
 )
 
 const (
-	// The deployed Connector keys candidates by a numeric ID. Reserve a distinct
-	// range so changing ingress never reuses a Relay connection with the same ID.
-	edgeTunnelTargetBase = 1 << 31
+	edgeTunnelTargetBase = protocol.EdgeAttachmentTargetBase
 	tunnelEdgeFreshness  = time.Minute
 )
 
@@ -59,6 +57,13 @@ func DescribeEdgeTunnelIngress(ctx context.Context, node *model.OpenFlareNode) (
 			State: model.TunnelAttachmentStateActive,
 		})
 	}
+	if node.HasCapability(protocol.ComputeEdgeIngressCapability) {
+		attachments, err := repository.ListComputeEdgeAttachments(ctx, node.OwnerUserID, node.ID, time.Now().UTC(), time.Time{})
+		if err != nil {
+			return nil, err
+		}
+		services = append(services, computeAttachmentServices(attachments)...)
+	}
 	return &protocol.TunnelIngressConfig{Port: node.TunnelIngressPort, NoisePrivateKey: priv, NoisePublicKey: pub, Services: services}, nil
 }
 
@@ -68,11 +73,17 @@ func VerifyEdgeTunnelReport(ctx context.Context, node *model.OpenFlareNode, repo
 		return false, nil
 	}
 	var proofs []repository.VerifiedAttachmentProof
+	var computeProofs map[string]struct{ RTTMs, ActiveStreams int64 }
 	if node.TunnelIngressPort == report.Port {
-		proofs, _ = collectVerifiedAttachmentProofs(report.VerifiedAttachments)
+		proofs, computeProofs = collectVerifiedAttachmentProofs(report.VerifiedAttachments)
 	}
 	ttl := time.Duration(resolveTunnelLeaseTTLSeconds(ctx)) * time.Second
-	return repository.ReconcileEdgeTunnelAttachments(ctx, node.ID, proofs, now, ttl)
+	changed, err := repository.ReconcileEdgeTunnelAttachments(ctx, node.ID, proofs, now, ttl)
+	if err != nil || !node.HasCapability(protocol.ComputeEdgeIngressCapability) {
+		return changed, err
+	}
+	computeChanged, err := repository.UpdateRelayHeartbeatComputeStates(ctx, edgeTunnelTargetBase+node.ID, now, computeProofs)
+	return changed || computeChanged, err
 }
 
 func listeningTunnelEdges(ctx context.Context, ownerID uint64, now time.Time) ([]model.OpenFlareNode, map[string][]model.NodeTagSummary, error) {
@@ -81,9 +92,7 @@ func listeningTunnelEdges(ctx context.Context, ownerID uint64, now time.Time) ([
 		return nil, nil, err
 	}
 	nodes = slices.DeleteFunc(nodes, func(node model.OpenFlareNode) bool {
-		ip, err := netip.ParseAddr(node.IP)
-		return err != nil || ip.IsUnspecified() || ip.IsMulticast() || node.ID >= edgeTunnelTargetBase ||
-			!node.HasCapability(protocol.TunnelIngressCapability)
+		return !usableIngressAddress(&node) || !node.HasCapability(protocol.TunnelIngressCapability)
 	})
 	ids := make([]string, 0, len(nodes))
 	for _, node := range nodes {
@@ -91,6 +100,11 @@ func listeningTunnelEdges(ctx context.Context, ownerID uint64, now time.Time) ([
 	}
 	tags, err := repository.ListNodeTagSummariesByNodeIDs(ctx, ids)
 	return nodes, tags, err
+}
+
+func usableIngressAddress(node *model.OpenFlareNode) bool {
+	ip, err := netip.ParseAddr(node.IP)
+	return err == nil && !ip.IsUnspecified() && !ip.IsMulticast() && node.ID < edgeTunnelTargetBase
 }
 
 func edgeInTunnelRegion(tun *model.Tunnel, node *model.OpenFlareNode, tags []model.NodeTagSummary) bool {
@@ -113,17 +127,43 @@ func connectorEdgeCandidates(ctx context.Context, tun *model.Tunnel, now time.Ti
 		if !edgeInTunnelRegion(tun, node, tags[node.NodeID]) {
 			continue
 		}
-		_, publicKey, err := edgeTunnelKeys(node)
+		candidate, err := edgeIngressCandidate(node)
 		if err != nil {
 			return nil, err
 		}
-		candidates = append(candidates, protocol.TunnelRelayCandidate{
-			ID: edgeTunnelTargetBase + node.ID, RelayID: node.NodeID, Name: node.Name, PublicAddr: node.IP,
-			TransportPort: int(node.TunnelIngressPort), SupportedTransports: []string{model.TunnelTransportNoise},
-			NoisePublicKey: publicKey, Weight: 100,
-		})
+		candidates = append(candidates, candidate)
 	}
 	return candidates, nil
+}
+
+// ComputeEdgeCandidates lists same-owner Edge listeners accepting Compute attachments.
+func ComputeEdgeCandidates(ctx context.Context, ownerID uint64, now time.Time) ([]protocol.TunnelRelayCandidate, error) {
+	nodes, err := repository.ListListeningTunnelEdges(ctx, ownerID, now.Add(-tunnelEdgeFreshness))
+	if err != nil {
+		return nil, err
+	}
+	var candidates []protocol.TunnelRelayCandidate
+	for i := range nodes {
+		node := &nodes[i]
+		if !usableIngressAddress(node) || !node.HasCapability(protocol.ComputeEdgeIngressCapability) {
+			continue
+		}
+		candidate, err := edgeIngressCandidate(node)
+		if err != nil {
+			return nil, err
+		}
+		candidates = append(candidates, candidate)
+	}
+	return candidates, nil
+}
+
+func edgeIngressCandidate(node *model.OpenFlareNode) (protocol.TunnelRelayCandidate, error) {
+	_, key, err := edgeTunnelKeys(node)
+	return protocol.TunnelRelayCandidate{
+		ID: edgeTunnelTargetBase + node.ID, RelayID: node.NodeID, Name: node.Name, PublicAddr: node.IP,
+		TransportPort: int(node.TunnelIngressPort), SupportedTransports: []string{model.TunnelTransportNoise},
+		NoisePublicKey: key, Weight: 100,
+	}, err
 }
 
 func attachmentTarget(att model.TunnelAttachment) uint {

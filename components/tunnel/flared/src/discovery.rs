@@ -1,4 +1,4 @@
-use openflare_rathole_client::probe_noise;
+use openflare_rathole_client::{materially_faster, probe_noise, PrimarySelection};
 use openflare_tunnel_common::protocol::{TunnelDesiredAttachment, TunnelRelayCandidate, EDGE_TARGET_BASE};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -240,8 +240,7 @@ pub fn select_closest_k(probed: &[ProbedRelay], k: usize) -> Vec<TunnelDesiredAt
 pub struct RebalanceTracker {
     consecutive_wins: HashMap<u64, u8>,
     edge_probe_cursor: usize,
-    primary: Option<u64>,
-    primary_review_at: Option<Instant>,
+    primary: PrimarySelection,
 }
 
 impl RebalanceTracker {
@@ -279,29 +278,12 @@ impl RebalanceTracker {
         is_verified: impl Fn(u64) -> bool,
         now: Instant,
     ) -> bool {
-        let Some((best, _)) = desired.iter().enumerate()
-            .min_by_key(|(_, item)| (!is_verified(item.relay_id), item.rtt_ms, item.relay_id))
-        else {
-            return false;
-        };
-        let prior = self.primary;
-        let current = prior.and_then(|id| desired.iter().position(|item| item.relay_id == id));
-        let selected = match current {
-            Some(current) if is_verified(desired[current].relay_id) || !is_verified(desired[best].relay_id) => {
-                let due = self.primary_review_at.is_none_or(|last| now.duration_since(last) >= Duration::from_secs(60));
-                if due {
-                    self.primary_review_at = Some(now);
-                }
-                if due && materially_faster(desired[best].rtt_ms, desired[current].rtt_ms) { best } else { current }
-            }
-            _ => {
-                self.primary_review_at = Some(now);
-                best
-            }
-        };
-        self.primary = Some(desired[selected].relay_id);
-        desired.swap(0, selected);
-        self.primary != prior
+        let links = desired.iter().map(|item| (item.relay_id, item.rtt_ms, is_verified(item.relay_id)));
+        let Some((id, changed)) = self.primary.select(links, now) else { return false };
+        if let Some(index) = desired.iter().position(|item| item.relay_id == id) {
+            desired.swap(0, index);
+        }
+        changed
     }
 
     pub fn decide(
@@ -385,10 +367,6 @@ impl RebalanceTracker {
 
         retained
     }
-}
-
-fn materially_faster(candidate_ms: i64, current_ms: i64) -> bool {
-    candidate_ms > 0 && current_ms - candidate_ms >= 15 && candidate_ms * 4 <= current_ms * 3
 }
 
 #[cfg(test)]

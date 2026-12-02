@@ -129,6 +129,7 @@ async fn heartbeats(
         let mut payload = serde_json::to_value(HostSample::new(basic, &metrics))?;
         payload["config_sync_version"] = CONFIG_SYNC_VERSION.into();
         payload["version"] = crate::VERSION.into();
+        payload["edge_ingress_supported"] = true.into();
         payload["direct_ingress"] = direct_self_probe_ok.into();
         payload["direct_self_probe_ok"] = direct_self_probe_ok.into();
         payload["invoke_socket_ready"] = invoke_socket_ready.into();

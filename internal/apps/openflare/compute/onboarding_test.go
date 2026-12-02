@@ -46,6 +46,59 @@ func setupComputeOnboardingTestDB(t *testing.T) (context.Context, *gorm.DB) {
 	return context.Background(), gdb
 }
 
+func TestComputeEdgeIngressRoutesOnlyVerifiedOwnerAttachments(t *testing.T) {
+	ctx, conn := setupComputeOnboardingTestDB(t)
+	now := time.Now().UTC()
+	computeCap := fmt.Sprintf("[%q]", protocol.ComputeEdgeIngressCapability)
+	edgeCaps := fmt.Sprintf("[%q,%q,%q]", protocol.TunnelIngressCapability, protocol.ComputeEdgeIngressCapability, protocol.EdgeMeshComputeCapability)
+	edge := model.OpenFlareNode{NodeID: "ingress", NodeType: "edge_node", Engine: "pingora", OwnerUserID: 42,
+		AccessToken: "ingress-fixture", IP: "192.0.2.10", TunnelIngressPort: 7443, TunnelIngressLivePort: 7443, LastSeenAt: &now, CapabilitiesJSON: edgeCaps, OFCPeerPort: 7444}
+	other := edge
+	other.OwnerUserID, other.NodeID, other.AccessToken = 43, "other-ingress", "other-ingress-fixture"
+	executor := model.OpenFlareNode{NodeID: "private-executor", NodeType: model.OpenFlareComputeNodeType, Engine: "pingora",
+		OwnerUserID: 42, AccessToken: "private-executor-fixture", LastSeenAt: &now, CapabilitiesJSON: computeCap}
+	for _, node := range []*model.OpenFlareNode{&edge, &other, &executor} {
+		require.NoError(t, conn.Create(node).Error)
+	}
+	negotiation := func(id uint) (*protocol.ComputeRelayNegotiateResponse, error) {
+		return NegotiateComputeRelays(ctx, &executor, protocol.ComputeRelayNegotiateRequest{
+			Desired: []protocol.TunnelDesiredAttachment{{RelayID: protocol.EdgeAttachmentTargetBase + id, RTTMs: 9}},
+		})
+	}
+	_, err := negotiation(other.ID)
+	require.ErrorIs(t, err, ErrInvalidRelayRequest)
+	grants, err := negotiation(edge.ID)
+	require.NoError(t, err)
+	require.Len(t, grants.Attachments, 1)
+	grant := grants.Attachments[0]
+	configuration, err := tunnel.DescribeEdgeTunnelIngress(ctx, &edge)
+	require.NoError(t, err)
+	require.Len(t, configuration.Services, 1)
+	require.Equal(t, grant.Token, configuration.Services[0].Token)
+	require.Equal(t, protocol.DirectComputePublicKey(executor.AccessToken), configuration.Services[0].ComputeCallKey)
+	ready := repository.ReadyComputeReplica{NodeID: executor.ID, NodeType: executor.NodeType, NodeToken: executor.AccessToken,
+		DeploymentID: 2, ProjectID: 1, ReadyUntil: now.Add(time.Minute)}
+	routes, err := buildComputeRoutes(ctx, &edge, []repository.ReadyComputeReplica{ready}, nil, now)
+	require.NoError(t, err)
+	require.Empty(t, routes)
+	changed, err := tunnel.VerifyEdgeTunnelReport(ctx, &edge, &protocol.TunnelIngressReport{
+		Port: edge.TunnelIngressPort, ComputeSupported: true,
+		VerifiedAttachments: []protocol.RelayVerifiedAttachment{{ServiceName: grant.ServiceName, RTTMs: 9}},
+	}, now)
+	require.NoError(t, err)
+	require.True(t, changed)
+	routes, err = buildComputeRoutes(ctx, &edge, []repository.ReadyComputeReplica{ready}, nil, now)
+	require.NoError(t, err)
+	require.Len(t, routes, 1)
+	require.Equal(t, model.ComputePathKindEdgeIngress, routes[0].Replicas[0].Paths[0].Kind)
+	remote := edge
+	remote.ID, remote.NodeID = edge.ID+100, "remote"
+	routes, err = buildComputeRoutes(ctx, &remote, []repository.ReadyComputeReplica{ready}, nil, now)
+	require.NoError(t, err)
+	require.Len(t, routes, 1)
+	require.Equal(t, []string{edge.NodeID}, routes[0].Replicas[0].Paths[0].MeshPeers)
+}
+
 func TestComputeConnectionModesAndRelayPool(t *testing.T) {
 	ctx, db := setupComputeOnboardingTestDB(t)
 	now := time.Now().UTC()

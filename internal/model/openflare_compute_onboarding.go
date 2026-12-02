@@ -30,11 +30,14 @@ const (
 	ComputePathKindRelay = "relay"
 	// ComputePathKindEdgeMesh reaches a colocated executor through an authorized Edge QUIC path.
 	ComputePathKindEdgeMesh = "ofc"
+	// ComputePathKindEdgeIngress reaches a Compute instance attached to the local Edge listener.
+	ComputePathKindEdgeIngress = "edge_ingress"
 
-	ComputePathPriorityLocalUnix = 1
-	ComputePathPriorityDirect    = 2
-	ComputePathPriorityRelay     = 3
-	computePathPriorityUnknown   = 99
+	ComputePathPriorityLocalUnix   = 1
+	ComputePathPriorityDirect      = 2
+	ComputePathPriorityRelay       = 3
+	ComputePathPriorityEdgeIngress = 3
+	computePathPriorityUnknown     = 99
 
 	ComputeDiagnosticOK               = "ok"
 	ComputeDiagnosticNoCandidatePaths = "no_candidate_paths"

@@ -6,7 +6,8 @@ use http::{header, Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
 use openflare_compute_call::{has_call_headers, Verifier};
 use openflare_rathole_client::{
-    format_host_port, probe_noise, RatholeClientPool, RatholeClientServiceSpec, RatholeRelaySpec,
+    format_host_port, probe_noise, PrimarySelection, RatholeClientPool, RatholeClientServiceSpec,
+    RatholeRelaySpec,
 };
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
@@ -81,6 +82,10 @@ pub(crate) struct RelayAttachmentGrant {
     pub(crate) noise_public_key: String,
     pub(crate) public_addr: String,
     pub(crate) transport_port: u16,
+    #[serde(default)]
+    pub(crate) verified: bool,
+    #[serde(default)]
+    pub(crate) rtt_ms: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -147,6 +152,8 @@ struct RelayRuntimeState {
     last_negotiate_at: Option<Instant>,
     last_reason: String,
     active: bool,
+    primary: PrimarySelection,
+    probe_cursor: usize,
 }
 
 impl RelayAgent {
@@ -173,6 +180,8 @@ impl RelayAgent {
                 last_negotiate_at: None,
                 last_reason: String::new(),
                 active: false,
+                primary: PrimarySelection::default(),
+                probe_cursor: 0,
             }),
         }
     }
@@ -211,10 +220,11 @@ impl RelayAgent {
                 tracing::info!(
                     node_id = directive.node_id,
                     reason = %directive.relay_reason,
-                    "Compute direct or same-host Unix path covers Edges; Relay standby inactive"
+                    "Compute tunnel attachments inactive"
                 );
             }
             state.active = false;
+            state.primary = PrimarySelection::default();
             state.grants.clear();
             state.last_negotiate_at = None;
             state.last_reason = directive.relay_reason;
@@ -222,15 +232,38 @@ impl RelayAgent {
         }
 
         let ingress_addr = self.ensure_ingress().await?;
-        let probed = probe_relays(&self.client, &directive.candidate_relays).await;
+        let max_relays = directive.max_relay_paths.clamp(1, DEFAULT_MAX_RELAYS);
+        let edge_ingress = directive.relay_reason == "edge_ingress";
+        let candidates = if edge_ingress {
+            let (mut attached, pending): (Vec<_>, Vec<_>) = directive
+                .candidate_relays
+                .into_iter()
+                .partition(|candidate| {
+                    directive
+                        .attachments
+                        .iter()
+                        .any(|grant| grant.relay_id == candidate.id)
+                });
+            if !pending.is_empty() {
+                let mut state = self.state.lock().await;
+                let start = state.probe_cursor % pending.len();
+                let count = (max_relays.saturating_sub(attached.len()) + 1).min(pending.len());
+                attached.extend(pending.iter().cycle().skip(start).take(count).cloned());
+                state.probe_cursor = (start + count) % pending.len();
+            }
+            attached
+        } else {
+            directive.candidate_relays
+        };
+        let probed = probe_relays(&self.client, &candidates).await;
         {
             let mut state = self.state.lock().await;
             if !state.active || state.last_reason != directive.relay_reason {
                 tracing::info!(
                     node_id = directive.node_id,
                     reason = %directive.relay_reason,
-                    candidates = directive.candidate_relays.len(),
-                    "Activating direct Compute-to-Relay fallback"
+                    candidates = candidates.len(),
+                    "Discovering Compute tunnel attachments"
                 );
             }
             state.last_reason = directive.relay_reason.clone();
@@ -240,8 +273,34 @@ impl RelayAgent {
             }
         }
 
-        let max_relays = directive.max_relay_paths.clamp(1, DEFAULT_MAX_RELAYS);
-        let desired_relays: Vec<DesiredRelay> = probed
+        let mut ranked = probed;
+        if edge_ingress {
+            for grant in directive.attachments.iter().filter(|grant| grant.verified) {
+                if !ranked.iter().any(|(id, _)| *id == grant.relay_id) {
+                    ranked.push((grant.relay_id, grant.rtt_ms.max(1)));
+                }
+            }
+            let verified = |id| {
+                directive
+                    .attachments
+                    .iter()
+                    .any(|grant| grant.relay_id == id && grant.verified)
+            };
+            ranked.sort_by_key(|&(id, rtt)| (!verified(id), rtt, id));
+            let mut state = self.state.lock().await;
+            if let Some((id, _)) = state.primary.select(
+                ranked
+                    .iter()
+                    .take(max_relays)
+                    .map(|&(id, rtt)| (id, rtt, verified(id))),
+                Instant::now(),
+            ) {
+                if let Some(index) = ranked.iter().position(|&(candidate, _)| candidate == id) {
+                    ranked.swap(0, index);
+                }
+            }
+        }
+        let desired_relays: Vec<DesiredRelay> = ranked
             .iter()
             .take(max_relays)
             .map(|(relay_id, rtt_ms)| DesiredRelay {
@@ -386,7 +445,7 @@ impl RelayAgent {
                 });
             }
         });
-        tracing::info!(%addr, "Compute loopback Relay ingress listening");
+        tracing::info!(%addr, "Compute loopback tunnel ingress listening");
         *guard = Some((addr, handle));
         Ok(addr)
     }

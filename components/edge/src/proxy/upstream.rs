@@ -1,5 +1,5 @@
 use super::{compute_paths, ProxyService, RequestLogContext};
-use crate::control::compute_routing::{PATH_KIND_EDGE_MESH, PATH_KIND_LOCAL_UNIX, PATH_KIND_RELAY};
+use crate::control::compute_routing::{PATH_KIND_EDGE_INGRESS, PATH_KIND_EDGE_MESH, PATH_KIND_LOCAL_UNIX, PATH_KIND_RELAY};
 use crate::runtime::performance::AppliedPolicy;
 use anyhow::Result as AnyhowResult;
 use http::Uri;
@@ -215,6 +215,11 @@ impl ProxyService {
                         Duration::from_millis(250),
                     )
                 }
+                compute_paths::ComputeTargetAddr::Socket(sock_addr) if relay.path_kind() == PATH_KIND_EDGE_INGRESS => {
+                    let mut peer = HttpPeer::new(*sock_addr, false, String::new());
+                    peer.group_key = rand::random();
+                    (peer, COMPUTE_CONNECT_TIMEOUT)
+                }
                 compute_paths::ComputeTargetAddr::Socket(sock_addr) => {
                     let Ok(endpoint) = normalize_upstream(&relay.url) else {
                         continue;
@@ -298,6 +303,13 @@ impl ProxyService {
                 remote.addresses = addresses;
                 self.compute_paths
                     .order_addresses(relay, &mut remote.addresses);
+                remote.active_path = Some(index);
+            }
+            return;
+        }
+        if relay.path_kind() == PATH_KIND_EDGE_INGRESS {
+            if let Some((address, _)) = self.tunnel_ingress.compute_endpoint(relay.node_id).await {
+                remote.addresses.push_back(compute_paths::ComputeTargetAddr::Socket(address));
                 remote.active_path = Some(index);
             }
             return;
@@ -614,7 +626,7 @@ impl ProxyService {
                     upstream_request
                         .insert_header("x-openflare-relay-auth", relay.relay_secret.as_str())?;
                 }
-                if relay.path_kind() == PATH_KIND_EDGE_MESH {
+                if matches!(relay.path_kind(), PATH_KIND_EDGE_MESH | PATH_KIND_EDGE_INGRESS) {
                     // Each Compute stream carries a single authorized invocation.
                     upstream_request.insert_header(http::header::CONNECTION, "close")?;
                 }

@@ -1,6 +1,7 @@
 use crate::{
     control::compute_routing::{RemotePath, RemoteRoute, RemoteRoutes},
     mesh::{route, Incoming, Mesh},
+    runtime::tunnel_ingress::TunnelIngress,
 };
 use anyhow::{ensure, Context, Result};
 use openflare_compute_call::{DEPLOYMENT_HEADER, GRANT_HEADER, NODE_HEADER};
@@ -20,12 +21,13 @@ use std::{
     future::Future,
     io,
     pin::Pin,
+    sync::Arc,
     task::{Context as TaskContext, Poll},
     time::Duration,
 };
 use tokio::{
     io::{self as aio, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
-    net::UnixStream,
+    net::{TcpStream, UnixStream},
     sync::Semaphore,
     time::{timeout, timeout_at, Instant, Sleep},
 };
@@ -137,13 +139,15 @@ pub(crate) fn connector(
 
 pub(crate) struct Ingress {
     routes: RemoteRoutes,
+    attachments: Option<Arc<TunnelIngress>>,
     streams: Semaphore,
 }
 
 impl Ingress {
-    pub(crate) fn new(routes: RemoteRoutes) -> Self {
+    pub(crate) fn new(routes: RemoteRoutes, attachments: Option<Arc<TunnelIngress>>) -> Self {
         Self {
             routes,
+            attachments,
             streams: Semaphore::new(MAX_STREAMS),
         }
     }
@@ -190,21 +194,47 @@ impl Ingress {
                 aio::copy_bidirectional(&mut incoming, &mut outgoing).await?;
                 return Ok(());
             }
-            let (socket, verifier) = self
-                .routes
-                .mesh_export(intent.project, intent.deployment, intent.node)
-                .context("Edge Compute deployment is unavailable on this Edge")?;
             let mut headers = http::HeaderMap::new();
             headers.insert(NODE_HEADER, intent.node.into());
             headers.insert(DEPLOYMENT_HEADER, intent.deployment.into());
             headers.insert(GRANT_HEADER, intent.grant.parse()?);
+            if let Some((socket, verifier)) =
+                self.routes
+                    .mesh_export(intent.project, intent.deployment, intent.node)
+            {
+                ensure!(
+                    verifier.authorize(&headers) == Some(intent.deployment),
+                    "Edge Compute grant is invalid"
+                );
+                if let Ok(Ok(mut local)) =
+                    timeout(budget, UnixStream::connect(socket.as_ref())).await
+                {
+                    incoming.write_u8(ACCEPTED).await?;
+                    aio::copy_bidirectional(&mut incoming, &mut local).await?;
+                    return Ok(());
+                }
+            }
+            ensure!(
+                self.routes
+                    .can_export_attachment(intent.project, intent.deployment, intent.node),
+                "Edge Compute deployment is unavailable on this Edge"
+            );
+            let attachment = self
+                .attachments
+                .as_ref()
+                .context("Compute Edge attachment is unavailable")?;
+            let (address, verifier) = attachment
+                .compute_endpoint(intent.node)
+                .await
+                .context("Compute Edge attachment is offline")?;
             ensure!(
                 verifier.authorize(&headers) == Some(intent.deployment),
                 "Edge Compute grant is invalid"
             );
-            let mut local = timeout(budget, UnixStream::connect(socket.as_ref())).await??;
+            let mut connector = timeout(budget, TcpStream::connect(address)).await??;
+            connector.set_nodelay(true)?;
             incoming.write_u8(ACCEPTED).await?;
-            aio::copy_bidirectional(&mut incoming, &mut local).await?;
+            aio::copy_bidirectional(&mut incoming, &mut connector).await?;
             Ok(())
         })
         .await?
@@ -417,7 +447,7 @@ mod tests {
             node.reconcile(0, neighbors.into(), None, None)?;
             let node = node.clone();
             let handler = Arc::new(ComputeHandler(
-                Ingress::new(routes.clone()),
+                Ingress::new(routes.clone(), None),
                 wait_for_request.clone(),
             ));
             running.spawn(node.run(handler));
