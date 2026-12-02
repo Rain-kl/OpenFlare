@@ -8,7 +8,7 @@ import (
 	"net"
 	"net/http"
 
-	"github.com/Rain-kl/Wavelet/pkg/httppool"
+	"github.com/Rain-kl/OpenFlare/pkg/httppool"
 )
 
 // GeoJSService resolves geographic information using the geojs.io service.

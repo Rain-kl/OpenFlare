@@ -8,8 +8,8 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/Rain-kl/Wavelet/internal/repository"
-	"github.com/Rain-kl/Wavelet/pkg/util"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/pkg/util"
 )
 
 // MinSessionSecretBytes is the minimum length of a secret used for automation.

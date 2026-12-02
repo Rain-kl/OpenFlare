@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/automationcontract"
+	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
 	"github.com/gofrs/flock"
 	"github.com/zalando/go-keyring"
 )

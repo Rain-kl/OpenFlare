@@ -16,12 +16,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/qualityapi"
-	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
-	"github.com/Rain-kl/Wavelet/internal/repository"
-	"github.com/Rain-kl/Wavelet/pkg/cache/ram"
-	"github.com/Rain-kl/Wavelet/pkg/logger"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/pkg/cache/ram"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/miekg/dns"
 )
 

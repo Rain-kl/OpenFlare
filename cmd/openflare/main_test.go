@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/automationcontract"
+	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
 	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
 )

@@ -6,7 +6,7 @@ package edgeconfig
 import (
 	"fmt"
 
-	"github.com/Rain-kl/Wavelet/components/shared/edgeassets"
+	"github.com/Rain-kl/OpenFlare/components/shared/edgeassets"
 )
 
 // PoWPageSupportPath stores the published challenge page independently of Lua.

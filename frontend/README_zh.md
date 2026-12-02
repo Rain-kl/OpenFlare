@@ -1,6 +1,6 @@
-# Wavelet Frontend
+# OpenFlare Frontend
 
-Wavelet 脚手架系统的现代化前端应用。
+OpenFlare 分布式边缘网关、SmartDNS、内网穿透与边缘计算控制面前端应用。
 
 [English](./README.md) | 中文
 

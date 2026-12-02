@@ -4,10 +4,10 @@
 package v1
 
 import (
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/origin"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/proxy_route"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/zone"
-	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/origin"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/proxy_route"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/zone"
+	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/gin-gonic/gin"
 )
 

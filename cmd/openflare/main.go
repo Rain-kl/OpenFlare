@@ -14,8 +14,8 @@ import (
 	"os/signal"
 	"strings"
 
-	"github.com/Rain-kl/Wavelet/internal/automationcontract"
-	"github.com/Rain-kl/Wavelet/internal/platform/buildinfo"
+	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
+	"github.com/Rain-kl/OpenFlare/internal/platform/buildinfo"
 	"github.com/spf13/cobra"
 )
 

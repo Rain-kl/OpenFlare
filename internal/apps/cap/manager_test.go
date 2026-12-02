@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	pkgcap "github.com/Rain-kl/Wavelet/pkg/cap"
+	pkgcap "github.com/Rain-kl/OpenFlare/pkg/cap"
 )
 
 func installTestManagerSettings(t *testing.T) func() {

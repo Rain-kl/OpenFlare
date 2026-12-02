@@ -9,7 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/Rain-kl/Wavelet/internal/infra/task"
+	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 )
 
 const (

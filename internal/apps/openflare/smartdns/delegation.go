@@ -10,10 +10,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/dnsaccount"
-	"github.com/Rain-kl/Wavelet/internal/openflare/dnsprovider"
-	"github.com/Rain-kl/Wavelet/internal/repository"
-	"github.com/Rain-kl/Wavelet/pkg/logger"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/dnsaccount"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/dnsprovider"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
 const (

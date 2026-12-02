@@ -5,11 +5,11 @@
 package v1
 
 import (
-	capApp "github.com/Rain-kl/Wavelet/internal/apps/cap"
-	publicconfig "github.com/Rain-kl/Wavelet/internal/apps/config"
-	"github.com/Rain-kl/Wavelet/internal/apps/oauth"
-	"github.com/Rain-kl/Wavelet/internal/apps/upload"
-	"github.com/Rain-kl/Wavelet/internal/apps/user"
+	capApp "github.com/Rain-kl/OpenFlare/internal/apps/cap"
+	publicconfig "github.com/Rain-kl/OpenFlare/internal/apps/config"
+	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
+	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
+	"github.com/Rain-kl/OpenFlare/internal/apps/user"
 	"github.com/gin-gonic/gin"
 )
 

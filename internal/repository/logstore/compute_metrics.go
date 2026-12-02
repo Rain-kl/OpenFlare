@@ -7,8 +7,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/infra/persistence/idgen"
-	"github.com/Rain-kl/Wavelet/internal/model/analytics"
+	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
+	"github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
 
 const computeMetricSums = `sum(executions) AS executions, sum(failures) AS failures,

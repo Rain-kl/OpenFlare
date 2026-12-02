@@ -10,11 +10,11 @@ import (
 	"strconv"
 	"time"
 
-	analyticsmodel "github.com/Rain-kl/Wavelet/internal/model/analytics"
-	"github.com/Rain-kl/Wavelet/internal/repository"
-	"github.com/Rain-kl/Wavelet/internal/repository/logstore"
-	"github.com/Rain-kl/Wavelet/pkg/logger"
-	"github.com/Rain-kl/Wavelet/pkg/util"
+	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
+	"github.com/Rain-kl/OpenFlare/pkg/util"
 	"github.com/gorilla/websocket"
 )
 

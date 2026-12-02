@@ -11,8 +11,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/credential"
-	"github.com/Rain-kl/Wavelet/internal/infra/config"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
+	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/spf13/cobra"
 )
 

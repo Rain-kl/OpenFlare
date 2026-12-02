@@ -15,7 +15,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/automationcontract"
+	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
 	"github.com/spf13/cobra"
 	"github.com/zalando/go-keyring"
 	"golang.org/x/oauth2"

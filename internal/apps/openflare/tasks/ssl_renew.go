@@ -7,10 +7,10 @@ import (
 	"context"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/tls"
-	"github.com/Rain-kl/Wavelet/pkg/logger"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tls"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
 // RunSSLRenewJob renews all TLS certificates that are due for renewal.

@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/Rain-kl/Wavelet/internal/openflare/edgeconfig"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 )
 
 // SupportFile is an immutable configuration asset.

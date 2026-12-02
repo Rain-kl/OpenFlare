@@ -8,9 +8,9 @@ import (
 	"net"
 	"testing"
 
-	"github.com/Rain-kl/Wavelet/internal/model"
-	pkggeoip "github.com/Rain-kl/Wavelet/pkg/geoip"
-	pkgnetintel "github.com/Rain-kl/Wavelet/pkg/netintel"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	pkggeoip "github.com/Rain-kl/OpenFlare/pkg/geoip"
+	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"github.com/stretchr/testify/require"
 )
 

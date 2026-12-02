@@ -5,8 +5,8 @@
 package cli
 
 import (
-	"github.com/Rain-kl/Wavelet/internal/platform/bootstrap"
-	"github.com/Rain-kl/Wavelet/internal/router"
+	"github.com/Rain-kl/OpenFlare/internal/platform/bootstrap"
+	"github.com/Rain-kl/OpenFlare/internal/router"
 	"github.com/spf13/cobra"
 )
 

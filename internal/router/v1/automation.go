@@ -4,7 +4,7 @@
 package v1
 
 import (
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/automation"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/automation"
 	"github.com/gin-gonic/gin"
 )
 

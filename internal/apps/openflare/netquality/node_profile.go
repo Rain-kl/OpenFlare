@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
-	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // NodeNetworkProfile captures an edge node's routing and line-product metadata for cold-start prediction.

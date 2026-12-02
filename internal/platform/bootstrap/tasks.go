@@ -5,16 +5,16 @@
 package bootstrap
 
 import (
-	admin_push "github.com/Rain-kl/Wavelet/internal/apps/admin/push"
-	cf "github.com/Rain-kl/Wavelet/internal/apps/openflare/cloudflare"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/dnsaccount"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netquality"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/pages"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/tasks"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/tls"
-	"github.com/Rain-kl/Wavelet/internal/apps/upload"
-	"github.com/Rain-kl/Wavelet/internal/apps/user"
+	admin_push "github.com/Rain-kl/OpenFlare/internal/apps/admin/push"
+	cf "github.com/Rain-kl/OpenFlare/internal/apps/openflare/cloudflare"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/dnsaccount"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/pages"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tasks"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tls"
+	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
+	"github.com/Rain-kl/OpenFlare/internal/apps/user"
 )
 
 // registerBuiltInTasks delegates task handler and metadata registration to each module.

@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	analyticsmodel "github.com/Rain-kl/Wavelet/internal/model/analytics"
+	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
 
 const nodeObservabilityFilterClauseCapacity = 3

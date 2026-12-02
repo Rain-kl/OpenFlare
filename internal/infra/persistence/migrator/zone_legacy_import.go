@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Rain-kl/Wavelet/internal/openflare/routeidentity"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/routeidentity"
 	"golang.org/x/net/idna"
 )
 

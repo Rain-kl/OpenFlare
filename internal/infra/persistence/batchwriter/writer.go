@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/model/analytics"
+	"github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
 
 // FlushFunc persists a batch of queued items. It is invoked from the worker goroutine.

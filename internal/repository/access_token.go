@@ -6,8 +6,8 @@ package repository
 import (
 	"context"
 
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
-	"github.com/Rain-kl/Wavelet/internal/model"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // ListAccessTokensByUserID returns all access tokens for a user ordered by created_at desc.

@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
-	analyticsmodel "github.com/Rain-kl/Wavelet/internal/model/analytics"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
 
 // clickhouseLogStore 实现 AccessLogStore / ObservabilityStore / StatusStore。

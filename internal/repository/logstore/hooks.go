@@ -6,7 +6,7 @@ package logstore
 import (
 	"sync"
 
-	analyticsmodel "github.com/Rain-kl/Wavelet/internal/model/analytics"
+	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
 
 // AccessLogHooks 节点访问日志异步入队回调（由 logwriter 装配）。

@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Rain-kl/Wavelet/internal/openflare/pagesarchive"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/pagesarchive"
 	"github.com/klauspost/compress/zstd"
 )
 

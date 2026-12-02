@@ -4,8 +4,8 @@
 package v1
 
 import (
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/nettools"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/topology"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/nettools"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/topology"
 	"github.com/gin-gonic/gin"
 )
 

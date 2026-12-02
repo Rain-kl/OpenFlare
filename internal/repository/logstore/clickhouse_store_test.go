@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 )
 
 // TestClickHouseHourlyDelegationRegression 验证 CH 后端小时级聚合读走 CH 原生查询：

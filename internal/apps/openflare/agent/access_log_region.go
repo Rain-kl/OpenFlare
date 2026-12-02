@@ -12,8 +12,8 @@ import (
 	"strings"
 	"sync"
 
-	ofgeoip "github.com/Rain-kl/Wavelet/internal/apps/openflare/geoip"
-	pkggeoip "github.com/Rain-kl/Wavelet/pkg/geoip"
+	ofgeoip "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip"
+	pkggeoip "github.com/Rain-kl/OpenFlare/pkg/geoip"
 )
 
 // 共享一个 GeoIP 服务实例：mmdb 打开（mmap + 解析元数据）成本不低，缺文件时还会

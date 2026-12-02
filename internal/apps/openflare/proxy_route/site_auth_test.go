@@ -6,7 +6,7 @@ package proxy_route
 import (
 	"testing"
 
-	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 func TestApplyProxyRouteAuthPreservesAndRotatesKey(t *testing.T) {

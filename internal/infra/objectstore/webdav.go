@@ -11,7 +11,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/Rain-kl/Wavelet/pkg/httppool"
+	"github.com/Rain-kl/OpenFlare/pkg/httppool"
 	"github.com/studio-b12/gowebdav"
 )
 

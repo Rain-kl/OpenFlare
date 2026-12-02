@@ -9,7 +9,7 @@ package listener
 import (
 	"context"
 
-	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // AdminLoggedIn is emitted when an administrator successfully authenticates.

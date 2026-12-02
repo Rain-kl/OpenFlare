@@ -8,7 +8,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/exec"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/exec"
 )
 
 // ExecRunBody specifies a remote shell command execution request.
