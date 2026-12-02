@@ -89,7 +89,8 @@
     },
     "latency": {
       "title": "Global latency view",
-      "description": "24-hour client TCP RTT network latency distribution by source country (records without latency are excluded).",
+      "switchToLatencyView": "Switch to global latency view",
+      "switchToOverview": "Switch to overview",
       "legendFast": "0–100 ms",
       "legendGood": "100–170 ms",
       "legendModerate": "170–300 ms",

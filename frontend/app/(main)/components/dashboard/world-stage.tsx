@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl';
 import {
   Activity,
   CircleAlert,
+  Gauge,
   Globe2,
   LayoutDashboard,
   Server,
@@ -18,7 +19,13 @@ import { getFormattingLocale } from '@/i18n/format';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import type {
+  DashboardCountryLatency,
   DashboardNodeHealth,
   DashboardTraffic,
   DistributionItem,
@@ -26,6 +33,7 @@ import type {
 import { cn } from '@/lib/utils';
 
 import { formatCompactNumber } from './dashboard-utils';
+import { LATENCY_LEGEND, LatencyStageContent } from './latency-stage';
 import { StageMetricTile, useViewportVisible } from './stage-shared';
 
 const WorldStageMap = dynamic(
@@ -44,16 +52,22 @@ export function WorldStage({
   traffic,
   nodes,
   sourceCountries,
+  countryLatencies,
 }: {
   traffic: DashboardTraffic;
   nodes: DashboardNodeHealth[];
   sourceCountries: DistributionItem[];
+  countryLatencies: DashboardCountryLatency[];
 }) {
   const td = useTranslations('dashboard');
   const t = useTranslations('dashboard.world');
   const tm = useTranslations('dashboard.map');
+  const tl = useTranslations('dashboard.latency');
   const { ref: mapViewportRef, visible: shouldRenderMap } =
     useViewportVisible();
+  const [stageMode, setStageMode] = useState<'overview' | 'latency'>(
+    'overview',
+  );
   const [rankingMode, setRankingMode] = useState<'countries' | 'nodes'>(
     'countries',
   );
@@ -117,190 +131,239 @@ export function WorldStage({
     ...rankedNodes.map((node) => node.request_count),
   );
   const locale = getFormattingLocale();
+  const isLatencyView = stageMode === 'latency';
+  const toggleLabel = tl(
+    isLatencyView ? 'switchToOverview' : 'switchToLatencyView',
+  );
+  const legendItems = isLatencyView
+    ? LATENCY_LEGEND.map((item) => ({ dot: item.dot, label: tl(item.key) }))
+    : LEGEND_ITEMS.map((item) => ({ dot: item.dot, label: t(item.key) }));
 
   return (
     <Card className='gap-3 overflow-hidden border-dashed shadow-none'>
       <CardHeader className='gap-0'>
         <div className='flex flex-wrap items-center justify-between gap-x-4 gap-y-2'>
           <CardTitle className='flex items-center gap-2'>
-            <LayoutDashboard className='size-5 shrink-0 text-primary' />
+            {isLatencyView ? (
+              <Gauge className='size-5 shrink-0 text-primary' />
+            ) : (
+              <LayoutDashboard className='size-5 shrink-0 text-primary' />
+            )}
             <h1 className='text-2xl font-semibold tracking-tight'>
-              {td('title')}
+              {isLatencyView ? tl('title') : td('title')}
             </h1>
           </CardTitle>
-          <div className='flex flex-wrap items-center gap-x-3 gap-y-1 rounded-full border border-dashed bg-muted/15 px-3 py-1.5'>
-            {LEGEND_ITEMS.map((item) => (
-              <span
-                key={item.key}
-                className='inline-flex items-center gap-1 text-[10px] text-muted-foreground'
-              >
-                <span className={cn('size-1.5 rounded-full', item.dot)} />
-                {t(item.key)}
-              </span>
-            ))}
+          <div className='flex flex-wrap items-center gap-2'>
+            <div className='flex flex-wrap items-center gap-x-3 gap-y-1 rounded-full border border-dashed bg-muted/15 px-3 py-1.5'>
+              {legendItems.map((item) => (
+                <span
+                  key={item.label}
+                  className='inline-flex items-center gap-1 text-[10px] text-muted-foreground'
+                >
+                  <span className={cn('size-1.5 rounded-full', item.dot)} />
+                  {item.label}
+                </span>
+              ))}
+            </div>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='icon-sm'
+                  className='size-7 shrink-0 rounded-full border border-dashed bg-muted/15 text-muted-foreground hover:bg-muted/35 hover:text-foreground'
+                  onClick={() =>
+                    setStageMode((prev) =>
+                      prev === 'overview' ? 'latency' : 'overview',
+                    )
+                  }
+                  aria-label={toggleLabel}
+                >
+                  {isLatencyView ? (
+                    <LayoutDashboard className='size-3.5' />
+                  ) : (
+                    <Gauge className='size-3.5' />
+                  )}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side='bottom'>{toggleLabel}</TooltipContent>
+            </Tooltip>
           </div>
         </div>
       </CardHeader>
 
-      <CardContent className='flex flex-col gap-4 pt-0'>
-        <div className='grid grid-cols-2 gap-3 xl:grid-cols-4'>
-          {headlineMetrics.map((metric) => (
-            <StageMetricTile key={metric.label} {...metric} />
-          ))}
-        </div>
-
-        <div className='grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-stretch'>
-          <div className='min-w-0 rounded-lg border border-dashed bg-muted/10 p-3'>
-            <div
-              ref={mapViewportRef}
-              className='relative h-[360px] w-full overflow-hidden sm:h-[440px] lg:h-[480px]'
-            >
-              {shouldRenderMap ? (
-                <WorldStageMap
-                  nodes={nodes}
-                  sourceCountries={sourceCountries}
-                />
-              ) : (
-                <div className='flex h-full items-center justify-center px-4'>
-                  <EmptyState
-                    title={t('mapPreparing')}
-                    description={t('mapPreparingDesc')}
-                    iconSize='sm'
-                  />
-                </div>
-              )}
-
-              {shouldRenderMap && nodes.length === 0 ? (
-                <div className='pointer-events-none absolute inset-x-3 bottom-2 z-10'>
-                  <p className='text-center text-xs text-muted-foreground'>
-                    {t('noNodesOverlay')}
-                  </p>
-                </div>
-              ) : null}
+      <CardContent ref={mapViewportRef} className='flex flex-col gap-4 pt-0'>
+        {isLatencyView ? (
+          <LatencyStageContent
+            countryLatencies={countryLatencies}
+            shouldRenderMap={shouldRenderMap}
+          />
+        ) : (
+          <>
+            <div className='grid grid-cols-2 gap-3 xl:grid-cols-4'>
+              {headlineMetrics.map((metric) => (
+                <StageMetricTile key={metric.label} {...metric} />
+              ))}
             </div>
-          </div>
 
-          <aside
-            className='flex min-w-0 flex-col rounded-lg border border-dashed bg-muted/10 p-4'
-            aria-label={
-              rankingMode === 'countries'
-                ? tm('sourceRanking')
-                : tm('nodeLoadRanking')
-            }
-          >
-            <div className='flex items-center justify-between gap-2'>
-              <h3 className='truncate text-sm font-medium'>
-                {rankingMode === 'countries'
-                  ? tm('sourceRanking')
-                  : tm('nodeLoadRanking')}
-              </h3>
-              <Button
-                type='button'
-                variant='ghost'
-                size='icon-sm'
-                className='size-7 shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground'
-                onClick={() =>
-                  setRankingMode((prev) =>
-                    prev === 'countries' ? 'nodes' : 'countries',
-                  )
+            <div className='grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-stretch'>
+              <div className='min-w-0 rounded-lg border border-dashed bg-muted/10 p-3'>
+                <div className='relative h-[360px] w-full overflow-hidden sm:h-[440px] lg:h-[480px]'>
+                  {shouldRenderMap ? (
+                    <WorldStageMap
+                      nodes={nodes}
+                      sourceCountries={sourceCountries}
+                    />
+                  ) : (
+                    <div className='flex h-full items-center justify-center px-4'>
+                      <EmptyState
+                        title={t('mapPreparing')}
+                        description={t('mapPreparingDesc')}
+                        iconSize='sm'
+                      />
+                    </div>
+                  )}
+
+                  {shouldRenderMap && nodes.length === 0 ? (
+                    <div className='pointer-events-none absolute inset-x-3 bottom-2 z-10'>
+                      <p className='text-center text-xs text-muted-foreground'>
+                        {t('noNodesOverlay')}
+                      </p>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+
+              <aside
+                className='flex min-w-0 flex-col rounded-lg border border-dashed bg-muted/10 p-4'
+                aria-label={
+                  rankingMode === 'countries'
+                    ? tm('sourceRanking')
+                    : tm('nodeLoadRanking')
                 }
-                aria-label={tm(
-                  rankingMode === 'countries'
-                    ? 'switchToNodeRanking'
-                    : 'switchToCountryRanking',
-                )}
-                title={tm(
-                  rankingMode === 'countries'
-                    ? 'switchToNodeRanking'
-                    : 'switchToCountryRanking',
-                )}
               >
-                {rankingMode === 'countries' ? (
-                  <Server className='size-4' />
-                ) : (
-                  <Globe2 className='size-4' />
-                )}
-              </Button>
-            </div>
+                <div className='flex items-center justify-between gap-2'>
+                  <h3 className='truncate text-sm font-medium'>
+                    {rankingMode === 'countries'
+                      ? tm('sourceRanking')
+                      : tm('nodeLoadRanking')}
+                  </h3>
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='icon-sm'
+                    className='size-7 shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground'
+                    onClick={() =>
+                      setRankingMode((prev) =>
+                        prev === 'countries' ? 'nodes' : 'countries',
+                      )
+                    }
+                    aria-label={tm(
+                      rankingMode === 'countries'
+                        ? 'switchToNodeRanking'
+                        : 'switchToCountryRanking',
+                    )}
+                    title={tm(
+                      rankingMode === 'countries'
+                        ? 'switchToNodeRanking'
+                        : 'switchToCountryRanking',
+                    )}
+                  >
+                    {rankingMode === 'countries' ? (
+                      <Server className='size-4' />
+                    ) : (
+                      <Globe2 className='size-4' />
+                    )}
+                  </Button>
+                </div>
 
-            {rankingMode === 'countries' ? (
-              countries.length ? (
-                <ol className='flex flex-1 flex-col justify-center gap-5 py-6'>
-                  {countries.map((country) => (
-                    <li
-                      key={country.key}
-                      className='flex min-w-0 flex-col gap-2'
-                    >
-                      <div className='flex items-center justify-between gap-3 text-sm'>
-                        <span className='min-w-0 truncate' title={country.key}>
-                          {country.key}
-                        </span>
-                        <span className='shrink-0 font-semibold tabular-nums'>
-                          {country.value.toLocaleString(locale)}
-                        </span>
-                      </div>
-                      <Progress
-                        value={(country.value / maximum) * 100}
-                        aria-label={country.key}
-                        className='h-1'
-                      />
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                <EmptyState
-                  title={tm('noSources')}
-                  icon={Globe2}
-                  iconSize='sm'
-                  className='min-h-48 flex-1 px-2'
-                />
-              )
-            ) : rankedNodes.length ? (
-              <ol className='flex flex-1 flex-col justify-center gap-4 py-4'>
-                {rankedNodes.map((node) => {
-                  const displayName = node.name || node.node_id;
-                  return (
-                    <li
-                      key={node.node_id}
-                      className='flex min-w-0 flex-col gap-1.5'
-                    >
-                      <div className='flex items-center justify-between gap-2 text-sm'>
-                        <span className='min-w-0 truncate' title={displayName}>
-                          {displayName}
-                        </span>
-                        <span className='shrink-0 font-semibold tabular-nums'>
-                          {tm('nodeRequestsCount', {
-                            count: node.request_count.toLocaleString(locale),
-                          })}
-                        </span>
-                      </div>
-                      <div className='flex items-center justify-between gap-2 text-[11px] text-muted-foreground'>
-                        <span className='truncate'>
-                          {tm('nodeLoadMeta', {
-                            cpu: Math.round(node.cpu_usage_percent),
-                            memory: Math.round(node.memory_usage_percent),
-                          })}
-                        </span>
-                      </div>
-                      <Progress
-                        value={(node.request_count / maxNodeRequests) * 100}
-                        aria-label={displayName}
-                        className='h-1'
-                      />
-                    </li>
-                  );
-                })}
-              </ol>
-            ) : (
-              <EmptyState
-                title={tm('noNodes')}
-                icon={Server}
-                iconSize='sm'
-                className='min-h-48 flex-1 px-2'
-              />
-            )}
-          </aside>
-        </div>
+                {rankingMode === 'countries' ? (
+                  countries.length ? (
+                    <ol className='flex flex-1 flex-col justify-center gap-5 py-6'>
+                      {countries.map((country) => (
+                        <li
+                          key={country.key}
+                          className='flex min-w-0 flex-col gap-2'
+                        >
+                          <div className='flex items-center justify-between gap-3 text-sm'>
+                            <span
+                              className='min-w-0 truncate'
+                              title={country.key}
+                            >
+                              {country.key}
+                            </span>
+                            <span className='shrink-0 font-semibold tabular-nums'>
+                              {country.value.toLocaleString(locale)}
+                            </span>
+                          </div>
+                          <Progress
+                            value={(country.value / maximum) * 100}
+                            aria-label={country.key}
+                            className='h-1'
+                          />
+                        </li>
+                      ))}
+                    </ol>
+                  ) : (
+                    <EmptyState
+                      title={tm('noSources')}
+                      icon={Globe2}
+                      iconSize='sm'
+                      className='min-h-48 flex-1 px-2'
+                    />
+                  )
+                ) : rankedNodes.length ? (
+                  <ol className='flex flex-1 flex-col justify-center gap-4 py-4'>
+                    {rankedNodes.map((node) => {
+                      const displayName = node.name || node.node_id;
+                      return (
+                        <li
+                          key={node.node_id}
+                          className='flex min-w-0 flex-col gap-1.5'
+                        >
+                          <div className='flex items-center justify-between gap-2 text-sm'>
+                            <span
+                              className='min-w-0 truncate'
+                              title={displayName}
+                            >
+                              {displayName}
+                            </span>
+                            <span className='shrink-0 font-semibold tabular-nums'>
+                              {tm('nodeRequestsCount', {
+                                count:
+                                  node.request_count.toLocaleString(locale),
+                              })}
+                            </span>
+                          </div>
+                          <div className='flex items-center justify-between gap-2 text-[11px] text-muted-foreground'>
+                            <span className='truncate'>
+                              {tm('nodeLoadMeta', {
+                                cpu: Math.round(node.cpu_usage_percent),
+                                memory: Math.round(node.memory_usage_percent),
+                              })}
+                            </span>
+                          </div>
+                          <Progress
+                            value={(node.request_count / maxNodeRequests) * 100}
+                            aria-label={displayName}
+                            className='h-1'
+                          />
+                        </li>
+                      );
+                    })}
+                  </ol>
+                ) : (
+                  <EmptyState
+                    title={tm('noNodes')}
+                    icon={Server}
+                    iconSize='sm'
+                    className='min-h-48 flex-1 px-2'
+                  />
+                )}
+              </aside>
+            </div>
+          </>
+        )}
       </CardContent>
     </Card>
   );

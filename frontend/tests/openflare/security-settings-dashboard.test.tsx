@@ -295,7 +295,10 @@ describe('Security menu split, dashboard layout, and global settings', () => {
     const user = userEvent.setup();
     renderWithProviders(<OpenFlareDashboardPage />);
 
-    const latencyView = await screen.findByText('全球延迟视图');
+    const overviewHeading = await screen.findByRole('heading', {
+      name: '总览',
+    });
+    expect(screen.queryByText('全球延迟视图')).not.toBeInTheDocument();
     const reqTrend = await screen.findByText('24 小时请求趋势');
     const pressure = await screen.findByText('请求压力');
     const topDomain = await screen.findByText('Top Domain');
@@ -304,7 +307,7 @@ describe('Security menu split, dashboard layout, and global settings', () => {
     const capacityTrend = await screen.findByText('24 小时业务流量与容量趋势');
 
     expect(
-      latencyView.compareDocumentPosition(reqTrend) &
+      overviewHeading.compareDocumentPosition(reqTrend) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
@@ -328,6 +331,23 @@ describe('Security menu split, dashboard layout, and global settings', () => {
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
 
+    await user.click(
+      screen.getByRole('button', { name: '切换为节点负载排行' }),
+    );
+    expect(await screen.findByText('节点负载排行')).toBeInTheDocument();
+    expect(screen.getAllByText('1,000 次请求').length).toBeGreaterThan(0);
+    expect(screen.getByText('CPU 12% · 内存 34%')).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole('button', { name: '切换为全球延迟视图' }),
+    );
+    const latencyHeading = await screen.findByRole('heading', {
+      name: '全球延迟视图',
+    });
+    expect(
+      latencyHeading.compareDocumentPosition(reqTrend) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(screen.getAllByText('18.2 ms').length).toBeGreaterThan(0);
 
     const sortToggle = screen.getByRole('button', {
@@ -338,12 +358,10 @@ describe('Security menu split, dashboard layout, and global settings', () => {
       screen.getByRole('button', { name: '请求数从低到高' }),
     ).toBeInTheDocument();
 
-    await user.click(
-      screen.getByRole('button', { name: '切换为节点负载排行' }),
-    );
-    expect(await screen.findByText('节点负载排行')).toBeInTheDocument();
-    expect(screen.getAllByText('1,000 次请求').length).toBeGreaterThan(0);
-    expect(screen.getByText('CPU 12% · 内存 34%')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '切换为总览视图' }));
+    expect(
+      await screen.findByRole('heading', { name: '总览' }),
+    ).toBeInTheDocument();
 
     await user.click(screen.getByRole('radio', { name: '3 天' }));
     await waitFor(() =>
