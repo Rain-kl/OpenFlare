@@ -262,6 +262,7 @@ func buildProjectView(ctx context.Context, project *model.PagesProject) (*View, 
 		RootDir:            project.RootDir,
 		EntryFile:          project.EntryFile,
 		ActiveDeploymentID: project.ActiveDeploymentID,
+		OFPDDeploymentID:   project.OFPDDeploymentID,
 		CreatedAt:          project.CreatedAt,
 		UpdatedAt:          project.UpdatedAt,
 	}

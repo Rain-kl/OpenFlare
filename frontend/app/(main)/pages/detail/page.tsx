@@ -12,6 +12,7 @@ import {
   ErrorInline,
   LoadingStateWithBorder,
   PageContainer,
+  StatusBadge,
 } from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -57,6 +58,12 @@ function PagesDetailRoute() {
     queryKey: projectQueryKey(projectId),
     queryFn: () => PagesService.getProject(projectId),
     enabled: validProjectId,
+    refetchInterval: ({ state: { data } }) =>
+      data?.active_deployment_id &&
+      data.ofpd_deployment_id !== undefined &&
+      data.ofpd_deployment_id !== data.active_deployment_id
+        ? 5000
+        : false,
   });
 
   const handleTabChange = (value: string) => {
@@ -88,7 +95,7 @@ function PagesDetailRoute() {
     );
   }
 
-  if (projectQuery.isError) {
+  if (projectQuery.isError && !projectQuery.data) {
     return (
       <PageContainer>
         <div className='rounded-lg border border-dashed p-4'>
@@ -119,6 +126,19 @@ function PagesDetailRoute() {
     );
   }
 
+  const deliveryStatus =
+    project.active_deployment_id && project.ofpd_deployment_id !== undefined
+      ? project.ofpd_deployment_id === project.active_deployment_id
+        ? 'ready'
+        : 'pending'
+      : undefined;
+  const deliveryLabel =
+    deliveryStatus === 'ready'
+      ? t('detail.ofpdReady')
+      : project.ofpd_deployment_id
+        ? t('detail.ofpdPrevious', { id: project.ofpd_deployment_id })
+        : t('detail.ofpdPending');
+
   return (
     <PageContainer>
       <div className='flex flex-col gap-4'>
@@ -130,7 +150,7 @@ function PagesDetailRoute() {
         </Button>
         <div className='flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between'>
           <div className='flex flex-col gap-2'>
-            <div className='flex items-center gap-2'>
+            <div className='flex flex-wrap items-center gap-2'>
               <FileText className='size-5 text-primary' />
               <h1 className='text-2xl font-semibold tracking-tight'>
                 {project.name}
@@ -138,6 +158,13 @@ function PagesDetailRoute() {
               <Badge variant={project.enabled ? 'secondary' : 'outline'}>
                 {project.enabled ? t('enabled') : t('disabled')}
               </Badge>
+              {deliveryStatus && (
+                <StatusBadge
+                  tone={deliveryStatus === 'ready' ? 'success' : 'warning'}
+                >
+                  {deliveryLabel}
+                </StatusBadge>
+              )}
             </div>
             <p className='text-sm text-muted-foreground'>
               {project.slug} ·{' '}

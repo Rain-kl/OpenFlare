@@ -584,6 +584,7 @@ export interface PagesProject {
   root_dir?: string;
   entry_file: string;
   active_deployment_id?: number | null;
+  ofpd_deployment_id?: number | null;
   active_deployment?: PagesDeployment | null;
   deployment_count: number;
   created_at: string;

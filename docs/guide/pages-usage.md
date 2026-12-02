@@ -36,6 +36,6 @@
 
 ![Pages 生产环境当前版本与历史部署列表](../assets/images/pages-deployments.png)
 
-支持 OFPD 的 Edge 在部署包就绪后按块读取内容。新版转换期间，Edge 继续服务上一份可读的版本。已切换的节点会逐步释放旧解包目录，节点可在 [性能策略](./performance-policies.md#pages-ofc-缓存) 中启用有容量限制的 OFC 缓存。
+激活部署会排队生成 OFPD。项目详情显示主控交付包状态，主控就绪后，各 Edge 校验新包索引和入口首块后再切换，按项目配置的根目录提供内容。新版转换期间，已使用 OFPD 的 Edge 继续服务上一份可读版本。主控切换交付包后，旧包保留 15 分钟供在途请求续读，期间无法手动删除。已切换的节点会逐步释放旧解包目录，节点可在 [性能策略](./performance-policies.md#pages-ofc-缓存) 中启用有容量限制的 OFC 缓存。
 
 状态机与原子切换实现参见 [Pages 静态托管设计](../design/pages-design.md)。

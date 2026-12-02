@@ -14,30 +14,29 @@ import (
 )
 
 const (
-	pagesOFPDClaimLock    int64 = 0x4f465044
-	pagesSQLPostgres            = "postgres"
-	pagesOFPDBuildAfter         = "ofpd_build_after"
-	pagesOFPDBuildToken         = "ofpd_build_token"
-	pagesDeploymentStatus       = "status"
+	pagesSQLPostgres      = "postgres"
+	pagesOFPDBuildAfter   = "ofpd_build_after"
+	pagesOFPDBuildToken   = "ofpd_build_token"
+	pagesDeploymentStatus = "status"
 )
 
-// ClaimNextPagesOFPD selects one deployment and fences duplicate worker attempts.
-func ClaimNextPagesOFPD(ctx context.Context, now, expires time.Time, token string) (*model.PagesDeployment, error) {
+// ClaimPagesOFPD fences each deployment independently. A nonzero ID targets
+// the newly activated deployment, while a scheduled sweep can take any due work.
+func ClaimPagesOFPD(ctx context.Context, deploymentID uint, now, expires time.Time, token string) (*model.PagesDeployment, error) {
 	var result *model.PagesDeployment
 	err := WithPagesTx(ctx, func(tx *gorm.DB) error {
-		if tx.Name() == pagesSQLPostgres {
-			var locked bool
-			if err := tx.Raw("SELECT pg_try_advisory_xact_lock(?)", pagesOFPDClaimLock).Scan(&locked).Error; err != nil || !locked {
-				return err
-			}
-		}
 		eligible := tx.Model(&model.PagesDeployment{}).
 			Where("ofpd_upload_id = 0 AND (upload_id <> 0 OR artifact_path <> '')").
 			Where("ofpd_build_after IS NULL OR ofpd_build_after <= ?", now)
+		if deploymentID != 0 {
+			eligible = eligible.Where("id = ? AND status = ?", deploymentID, model.PagesDeploymentStatusActive)
+		}
+		lock := clause.Locking{Strength: pagesRowLockStrength}
+		if tx.Name() == pagesSQLPostgres {
+			lock.Options = "SKIP LOCKED"
+		}
 		var deployment model.PagesDeployment
-		err := eligible.Session(&gorm.Session{}).
-			Clauses(clause.Locking{Strength: pagesRowLockStrength}).
-			Where("NOT EXISTS (SELECT 1 FROM of_pages_deployments active_build WHERE active_build.ofpd_build_token <> '' AND active_build.ofpd_build_after > ?)", now).
+		err := eligible.Session(&gorm.Session{}).Clauses(lock).
 			Order("CASE WHEN status = 'active' THEN 0 ELSE 1 END").
 			Order("id ASC").Take(&deployment).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -54,6 +53,18 @@ func ClaimNextPagesOFPD(ctx context.Context, now, expires time.Time, token strin
 		return update.Error
 	})
 	return result, err
+}
+
+// RenewPagesOFPDClaim extends only the current, unexpired build claim.
+func RenewPagesOFPDClaim(ctx context.Context, deploymentID uint, token string, now, expires time.Time) (bool, error) {
+	conn, err := pagesDB(ctx)
+	if err != nil {
+		return false, err
+	}
+	result := conn.Model(&model.PagesDeployment{}).
+		Where("id = ? AND ofpd_build_token = ? AND ofpd_build_after > ?", deploymentID, token, now).
+		Update(pagesOFPDBuildAfter, expires)
+	return result.RowsAffected == 1, result.Error
 }
 
 // SwitchPagesDeploymentTx advances the release pointer in its activation transaction.

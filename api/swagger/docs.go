@@ -36269,6 +36269,9 @@ const docTemplate = `{
                 "name": {
                     "type": "string"
                 },
+                "ofpd_deployment_id": {
+                    "type": "integer"
+                },
                 "root_dir": {
                     "type": "string"
                 },

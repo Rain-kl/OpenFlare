@@ -167,7 +167,12 @@ impl Reader {
     }
 
     // The Pages synchronization loop is the only writer of the release map.
-    pub(crate) async fn publish(&self, release: Release) -> Result<()> {
+    pub(crate) async fn publish(
+        &self,
+        release: Release,
+        entry: &Path,
+        site_is_current: impl FnOnce() -> bool,
+    ) -> Result<()> {
         release.validate()?;
         if let Some(previous) = self.release(release.project_id) {
             ensure!(
@@ -178,13 +183,35 @@ impl Reader {
                 return Ok(());
             }
         }
+        let release = Arc::new(release);
+        let entry = entry.to_str().context("Pages entry must be UTF-8")?;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            let lookup = self.open_release(release.clone()).await?;
+            let Some(Entry::File { offset, size, .. }) = lookup.find(entry).await? else {
+                anyhow::bail!("OFPD entry file is missing: {entry}");
+            };
+            if size != 0 {
+                ensure!(
+                    lookup
+                        .body(offset, offset + 1, offset + size)
+                        .next()
+                        .await?
+                        .is_some(),
+                    "OFPD entry body is missing"
+                );
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await??;
+        ensure!(site_is_current(), "site changed while verifying OFPD release");
+
         let mut releases = self
             .0
             .releases
             .read()
             .expect("OFPD release lock poisoned")
             .clone();
-        releases.insert(release.project_id, Arc::new(release));
+        releases.insert(release.project_id, release);
         self.replace(releases).await
     }
 

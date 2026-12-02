@@ -412,6 +412,9 @@
       "back": "返回列表",
       "notFound": "Pages 项目不存在或已被删除。",
       "deploymentCount": "{count} 个部署",
+      "ofpdReady": "OFPD 已就绪",
+      "ofpdPrevious": "OFPD 待更新，主控提供部署 #{id}",
+      "ofpdPending": "等待生成 OFPD",
       "tabDeployments": "部署",
       "tabSettings": "设置"
     },

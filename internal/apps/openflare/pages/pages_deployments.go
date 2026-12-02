@@ -411,6 +411,9 @@ func DeleteDeployment(ctx context.Context, projectID uint, deploymentID uint) er
 			(project.OFPDDeploymentID != nil && *project.OFPDDeploymentID == removed.ID) {
 			return newConflictError(errPagesDeleteActiveDeploy)
 		}
+		if ofpdReadable(&project, &removed) {
+			return newConflictError(errPagesDeleteRetainedDeploy)
+		}
 		if err := tx.Where("deployment_id = ?", removed.ID).Delete(&model.PagesDeploymentFile{}).Error; err != nil {
 			return err
 		}

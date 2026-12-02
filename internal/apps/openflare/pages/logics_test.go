@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/upload"
 	"github.com/Rain-kl/Wavelet/internal/infra/objectstore"
@@ -805,4 +806,47 @@ func testPagesMultipartFile(t *testing.T, fileName string, content []byte) *mult
 	require.NoError(t, err)
 	file.Close()
 	return header
+}
+
+func TestOFPDReleaseRetentionAndIndependentClaims(t *testing.T) {
+	t.Cleanup(setupPagesTestDB(t))
+	ctx := t.Context()
+	conn := db.DB(ctx)
+	project := model.PagesProject{Name: "Delivery", Slug: "delivery", Enabled: true}
+	require.NoError(t, conn.Create(&project).Error)
+	previous := model.PagesDeployment{ProjectID: project.ID, DeploymentNumber: 1, UploadID: 301, OFPDUploadID: 401}
+	next := model.PagesDeployment{ProjectID: project.ID, DeploymentNumber: 2, UploadID: 302}
+	backfill := model.PagesDeployment{ProjectID: project.ID, DeploymentNumber: 3, UploadID: 303}
+	for _, release := range []*model.PagesDeployment{&previous, &next, &backfill} {
+		require.NoError(t, conn.Create(release).Error)
+	}
+	now := time.Now().UTC()
+	expires := now.Add(ofpdBuildLease)
+	require.NoError(t, repository.WithPagesTx(ctx, func(tx *gorm.DB) error {
+		return repository.SwitchPagesDeploymentTx(tx, &project, &previous, now, now.Add(ofpdRetiredReadWindow))
+	}))
+	historical, err := repository.ClaimPagesOFPD(ctx, 0, now, expires, "backfill")
+	require.NoError(t, err)
+	require.Equal(t, next.ID, historical.ID)
+	require.NoError(t, repository.WithPagesTx(ctx, func(tx *gorm.DB) error {
+		return repository.SwitchPagesDeploymentTx(tx, &project, &backfill, now, now.Add(ofpdRetiredReadWindow))
+	}))
+	online, err := repository.ClaimPagesOFPD(ctx, backfill.ID, now, expires, "online")
+	require.NoError(t, err)
+	require.Equal(t, backfill.ID, online.ID)
+	duplicate, err := repository.ClaimPagesOFPD(ctx, backfill.ID, now, expires, "duplicate")
+	require.NoError(t, err)
+	require.Nil(t, duplicate)
+	renewed, err := repository.RenewPagesOFPDClaim(ctx, backfill.ID, "online", now.Add(time.Minute), expires.Add(time.Minute))
+	require.NoError(t, err)
+	require.True(t, renewed)
+	attached, err := repository.AttachPagesOFPD(ctx, online, 402, "online", now, now.Add(ofpdRetiredReadWindow))
+	require.NoError(t, err)
+	require.True(t, attached)
+	view, err := GetProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.Equal(t, &backfill.ID, view.OFPDDeploymentID)
+	require.ErrorContains(t, DeleteDeployment(ctx, project.ID, previous.ID), errPagesDeleteRetainedDeploy)
+	require.NoError(t, conn.Model(&previous).Update("ofpd_retain_until", now.Add(-time.Second)).Error)
+	require.NoError(t, DeleteDeployment(ctx, project.ID, previous.ID))
 }

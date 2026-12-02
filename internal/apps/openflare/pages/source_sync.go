@@ -247,6 +247,9 @@ func syncRemoteSourceWithTrigger(
 		return nil, err
 	}
 	ingestState.Referenced = ingestState.HasIngest && deployment.UploadID == ingestState.Result.Upload.ID
+	if deployment.OFPDUploadID == 0 {
+		enqueueOFPDRelease(ctx, deployment.ID)
+	}
 
 	if pruneErr := pruneProjectDeploymentHistory(ctx, snapshot.ProjectID, limits.HistoryCount, 0); pruneErr != nil {
 		logger.ErrorF(ctx,
