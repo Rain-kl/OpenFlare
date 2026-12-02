@@ -78,7 +78,7 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.NoError(t, db.Omit("OwnerUserID").Create(&projectCompute).Error)
 	deployment := model.ComputeDeployment{ProjectID: projectCompute.ID, ExecutorNodeID: 1, UploadID: 10, Runtime: "fixture", PackageSHA256: strings.Repeat("a", 64), PackageSize: 123}
 	require.NoError(t, db.Omit("Placement", "DrainingUntil").Create(&deployment).Error)
-	require.NoError(t, db.Create(&model.ComputePreparation{
+	require.NoError(t, db.Omit("RegionID", "Serving", "RetireAt").Create(&model.ComputePreparation{
 		DeploymentID: deployment.ID, ExecutorNodeID: deployment.ExecutorNodeID, Revision: 1, Attempt: 2,
 	}).Error)
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300001))
@@ -101,7 +101,7 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_links_json"))
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300006))
 	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_links_at"))
-	require.NoError(t, db.Create(&model.ComputePreparation{
+	require.NoError(t, db.Omit("RegionID", "Serving", "RetireAt").Create(&model.ComputePreparation{
 		DeploymentID: deployment.ID, ExecutorNodeID: 2, Revision: 1,
 	}).Error)
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300012))
@@ -158,6 +158,14 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.NoError(t, db.Where("node_id = ?", "ofc-legacy").Take(&legacyConnection).Error)
 	require.EqualValues(t, ownerID, legacyConnection.OwnerUserID)
 	require.True(t, db.Migrator().HasIndex(&model.OpenFlareNodeTag{}, "uidx_of_node_tags_owner_slug"))
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202612020009))
+	require.True(t, db.Migrator().HasTable(&model.ComputeTarget{}))
+	require.True(t, db.Migrator().HasColumn(&model.ProxyRoute{}, "compute_region_id"))
+	require.NoError(t, db.Create(&model.ComputeTarget{ProjectID: projectCompute.ID, DeploymentID: deployment.ID, Revision: 1}).Error)
+	require.NoError(t, goose.DownTo(sqlDB, directory, 202612020008))
+	require.False(t, db.Migrator().HasTable(&model.ComputeTarget{}))
+	require.False(t, db.Migrator().HasColumn(&model.ProxyRoute{}, "compute_region_id"))
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202612020009))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202612010006))
 	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "owner_user_id"))
 	require.False(t, db.Migrator().HasColumn(&model.ComputeDeployment{}, "draining_until"))

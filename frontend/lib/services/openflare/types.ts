@@ -462,6 +462,7 @@ export interface ProxyRouteItem {
   tunnel_options_json?: string;
   pages_project_id?: number | null;
   compute_project_id?: number | null;
+  compute_region_id?: number;
   created_at: string;
   updated_at: string;
 }
@@ -500,6 +501,7 @@ export interface ProxyRouteMutationPayload {
   tunnel_options_json?: string;
   pages_project_id?: number | null;
   compute_project_id?: number | null;
+  compute_region_id?: number;
 }
 
 export interface ApplyLogItem {

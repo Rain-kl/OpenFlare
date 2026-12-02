@@ -64,13 +64,14 @@ export class ComputeService extends OpenFlareBaseService {
     } as InternalAxiosRequestConfig);
   }
 
-  static changeRelease(
+  static deploy(
     project: ComputeProject,
-    action: 'prepare' | 'activate',
     deploymentId: number,
+    regionId: number,
   ) {
-    return this.post<ComputeProject>(`/${project.id}/${action}`, {
+    return this.post<ComputeProject>(`/${project.id}/deploy`, {
       deployment_id: deploymentId,
+      region_id: regionId,
       intent_revision: project.intent_revision,
     });
   }

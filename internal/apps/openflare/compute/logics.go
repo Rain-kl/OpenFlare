@@ -54,6 +54,9 @@ func ingestDeployment(ctx context.Context, projectID, executorID uint, placement
 	if err != nil {
 		return model.ComputeDeployment{}, err
 	}
+	if project.OwnerUserID != userID {
+		return model.ComputeDeployment{}, gorm.ErrRecordNotFound
+	}
 	if executorID != 0 {
 		if err := validateFixedExecutor(ctx, project.OwnerUserID, executorID); err != nil {
 			return model.ComputeDeployment{}, err
@@ -152,6 +155,14 @@ func changeRelease(ctx context.Context, projectID uint, deploymentID uint, revis
 		websocket.NotifyAgentConfigChanged(ctx)
 	}
 	return result, err
+}
+
+func deployTarget(ctx context.Context, ownerID uint64, projectID, deploymentID, regionID uint, revision uint64) (model.ComputeProject, error) {
+	project, err := repository.DeployComputeTarget(ctx, ownerID, projectID, deploymentID, regionID, revision)
+	if err == nil {
+		websocket.NotifyAgentConfigChanged(ctx)
+	}
+	return project, err
 }
 
 // OpenDeploymentPackage authorizes the exact node, project, and preparation revision.

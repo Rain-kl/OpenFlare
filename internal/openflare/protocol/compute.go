@@ -55,13 +55,16 @@ type ComputeRemoteRoute struct {
 	DeploymentID    uint                  `json:"deployment_id"`
 	ReleaseSequence uint64                `json:"release_sequence"`
 	Replicas        []ComputeReplicaPaths `json:"replicas"`
+	RegionID        uint                  `json:"region_id,omitempty"`
+	LocalDeployment uint                  `json:"local_deployment_id,omitempty"`
 }
 
 // ComputeReplicaPaths groups the candidate paths to one executor.
 type ComputeReplicaPaths struct {
-	NodeID    uint          `json:"node_id"`
-	BusyUntil int64         `json:"busy_until,omitempty"`
-	Paths     []ComputePath `json:"paths"`
+	NodeID       uint          `json:"node_id"`
+	BusyUntil    int64         `json:"busy_until,omitempty"`
+	Paths        []ComputePath `json:"paths"`
+	DeploymentID uint          `json:"deployment_id,omitempty"`
 }
 
 // ComputePath carries a short-lived grant and metadata for a single execution transport.

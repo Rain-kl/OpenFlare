@@ -231,6 +231,7 @@ mod tests {
             upstream_type: String::new(),
             tunnel_id: None,
             compute_project_id: None,
+            compute_region_id: 0,
             pages: None,
         }
     }

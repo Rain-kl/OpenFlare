@@ -880,7 +880,8 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
         pages_route["pages_deployment"]["local_root"] = "__OPENFLARE_PAGES_DIR__/projects/10/current/site"
         if compute_mesh:
             snapshot["snapshot"]["routes"] = [route("", 20, "compute.edge.test", upstreams=[],
-                                                    upstream_type="compute", compute_project_id=1)]
+                                                    upstream_type="compute", compute_project_id=1,
+                                                    compute_region_id=7)]
             snapshot["snapshot"]["waf"]["bindings"] = []
         if tunnel_connector:
             snapshot["snapshot"]["routes"] = [route("", 20, "tunnel.edge.test", upstreams=[],
@@ -1061,6 +1062,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 class Executor(Controller):
                     def do_POST(self):
                         body = self.rfile.read(int(self.headers["Content-Length"]))
+                        assert self.headers["X-OpenFlare-Compute-Deployment"] == "2"
                         calls.append((self.path, self.headers["X-OpenFlare-Compute-Grant"], body))
                         if self.path == "/drop":
                             self.close_connection = True
@@ -1089,9 +1091,9 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                     return f"{value}.{wire_bytes(signature)}"
 
                 def routes(*paths):
-                    release = dict(project_id=1, deployment_id=2, release_sequence=1)
+                    release = dict(project_id=1, region_id=7, deployment_id=9, release_sequence=1, rolling=True)
                     return dict(compute_releases=[release], compute_routes=[
-                        dict(release, replicas=[dict(node_id=3, paths=paths)])] if paths else [])
+                        dict(release, replicas=[dict(node_id=3, deployment_id=2, paths=paths)])] if paths else [])
 
                 def call(port, path="/echo?q=1"):
                     client = http.client.HTTPSConnection("127.0.0.1", port, timeout=4,
@@ -1135,7 +1137,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 wait_for_graph(0, logs[:1])
                 assert call(a_port)[0] == 503 and len(calls) == before + 3
                 assert call(b_port) == (200, b"hello")
-                print("Edge mesh Compute uses the Unix executor, honors link revocation, and does not replay POST")
+                print("Edge mesh Compute serves the replica version during rollout, honors link revocation, and does not replay POST")
                 return
             if http_cache:
                 a_peer, b_peer = advertise(a), advertise(b)

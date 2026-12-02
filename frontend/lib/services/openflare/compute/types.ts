@@ -6,12 +6,19 @@ export interface ComputeProject {
   active_deployment_id: number | null;
   pending_deployment_id: number | null;
   intent_revision: number;
+  targets?: Array<{
+    region_id: number;
+    deployment_id: number;
+    revision: number;
+  }>;
 }
 
 export interface ComputeReplica {
   executor_node_id: number;
   ready_until: string | null;
   reserved_until?: string | null;
+  region_id?: number;
+  serving?: boolean;
 }
 
 export interface ComputePlacement {

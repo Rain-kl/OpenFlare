@@ -95,9 +95,9 @@ fn in_cooldown(at: Option<Instant>, now: Instant) -> bool {
     at.is_some_and(|at| now.duration_since(at) < FAILURE_COOLDOWN)
 }
 
-fn path_key(route: &RemoteRoute, path: &RemotePath) -> PathKey {
+fn path_key(path: &RemotePath) -> PathKey {
     (
-        route.deployment_id,
+        path.deployment_id,
         path.node_id,
         path.effective_priority(),
         path.relay_id,
@@ -150,7 +150,7 @@ impl PathQuality {
             }
             let health = samples
                 .as_mut()
-                .map(|samples| samples.get_or_insert_mut(path_key(&route, path), Health::default));
+                .map(|samples| samples.get_or_insert_mut(path_key(path), Health::default));
             let health = health.map(|health| {
                 health.last_demand = Some(now);
                 &*health
@@ -228,16 +228,11 @@ impl PathQuality {
         }
     }
 
-    pub(crate) fn reserve_probe(
-        &self,
-        route: &RemoteRoute,
-        relay: &RemotePath,
-        interval: Duration,
-    ) -> bool {
+    pub(crate) fn reserve_probe(&self, relay: &RemotePath, interval: Duration) -> bool {
         let Ok(mut samples) = self.0.try_lock() else {
             return false;
         };
-        let Some(health) = samples.get_mut(&path_key(route, relay)) else {
+        let Some(health) = samples.get_mut(&path_key(relay)) else {
             return false;
         };
         let now = Instant::now();
@@ -254,16 +249,11 @@ impl PathQuality {
         true
     }
 
-    pub(crate) fn observed_probe(
-        &self,
-        route: &RemoteRoute,
-        relay: &RemotePath,
-        observed: Option<Duration>,
-    ) {
+    pub(crate) fn observed_probe(&self, relay: &RemotePath, observed: Option<Duration>) {
         let Ok(mut samples) = self.0.try_lock() else {
             return;
         };
-        let Some(health) = samples.get_mut(&path_key(route, relay)) else {
+        let Some(health) = samples.get_mut(&path_key(relay)) else {
             return;
         };
         let now = Instant::now();
@@ -279,7 +269,6 @@ impl PathQuality {
 
     pub(super) fn order_addresses(
         &self,
-        route: &RemoteRoute,
         relay: &RemotePath,
         addresses: &mut VecDeque<ComputeTargetAddr>,
     ) {
@@ -287,7 +276,7 @@ impl PathQuality {
             return;
         };
         let now = Instant::now();
-        if let Some(health) = samples.peek(&path_key(route, relay)) {
+        if let Some(health) = samples.peek(&path_key(relay)) {
             addresses.make_contiguous().sort_by_key(|address| {
                 let failed = health
                     .failed_addresses
@@ -306,7 +295,6 @@ impl PathQuality {
 
     pub(super) fn failed(
         &self,
-        route: &RemoteRoute,
         relay: &RemotePath,
         address: Option<ComputeTargetAddr>,
         path_exhausted: bool,
@@ -314,7 +302,7 @@ impl PathQuality {
         let Ok(mut samples) = self.0.try_lock() else {
             return;
         };
-        let health = samples.get_or_insert_mut(path_key(route, relay), Health::default);
+        let health = samples.get_or_insert_mut(path_key(relay), Health::default);
         let now = Instant::now();
         if path_exhausted {
             health.failed_at = Some(now);
@@ -334,7 +322,6 @@ impl PathQuality {
 
     pub(super) fn completed(
         &self,
-        route: &RemoteRoute,
         relay: &RemotePath,
         address: ComputeTargetAddr,
         latency: Option<Duration>,
@@ -342,7 +329,7 @@ impl PathQuality {
         let Ok(mut samples) = self.0.try_lock() else {
             return;
         };
-        let health = samples.get_or_insert_mut(path_key(route, relay), Health::default);
+        let health = samples.get_or_insert_mut(path_key(relay), Health::default);
         let now = Instant::now();
         health.failed_at = None;
         health.probe_failed_at = None;
@@ -433,8 +420,8 @@ mod tests {
         // Priority 2 direct (node 4) must win over Priority 3 relay even if relay probe is faster.
         assert_eq!(route.paths[1].path_kind(), "direct");
         for _ in 0..3 {
-            quality.observed_probe(&route, &route.paths[0], Some(Duration::from_millis(5)));
-            quality.observed_probe(&route, &route.paths[1], Some(Duration::from_millis(40)));
+            quality.observed_probe(&route.paths[0], Some(Duration::from_millis(5)));
+            quality.observed_probe(&route.paths[1], Some(Duration::from_millis(40)));
         }
         assert_eq!(
             quality.start(route.clone(), false, None).candidates.front(),
@@ -442,7 +429,7 @@ mod tests {
         );
 
         // Once direct enters cooldown, faster relay within priority 3 wins.
-        quality.failed(&route, &route.paths[1], None, true);
+        quality.failed(&route.paths[1], None, true);
         assert_eq!(
             quality.start(route.clone(), false, None).candidates.front(),
             Some(&0)
@@ -470,7 +457,7 @@ mod tests {
                 .front(),
             Some(&0)
         );
-        quality.failed(&unix_active, &unix_active.paths[0], None, true);
+        quality.failed(&unix_active.paths[0], None, true);
         assert_eq!(
             quality.start(unix_active, false, None).candidates.front(),
             Some(&1)
@@ -606,7 +593,7 @@ impl ProxyService {
                     && total < SAMPLE_TTL)
                     .then_some(first);
                 self.compute_paths
-                    .completed(&remote.route, path, attempt.address.clone(), sample);
+                    .completed(path, attempt.address.clone(), sample);
                 if report_transport(path) {
                     self.compute_observations.record(PathObservationReport {
                         compute_node_id: path.node_id,
@@ -633,7 +620,7 @@ impl ProxyService {
                     attempt.relay_error.as_deref(),
                 );
                 self.compute_paths
-                    .failed(&remote.route, path, Some(attempt.address.clone()), true);
+                    .failed(path, Some(attempt.address.clone()), true);
                 if report_transport(path) {
                     self.compute_observations.record(PathObservationReport {
                         compute_node_id: path.node_id,
@@ -652,7 +639,7 @@ impl ProxyService {
         } else if attempt.transport_error {
             // This only affects future calls. Pingora must never replay this invocation.
             self.compute_paths
-                .failed(&remote.route, path, Some(attempt.address.clone()), true);
+                .failed(path, Some(attempt.address.clone()), true);
             if report_transport(path) {
                 self.compute_observations.record(PathObservationReport {
                     compute_node_id: path.node_id,
@@ -669,7 +656,7 @@ impl ProxyService {
             }
         }
         tracing::debug!(
-            deployment = remote.route.deployment_id,
+            deployment = path.deployment_id,
             node = path.node_id,
             path_kind = path.path_kind(),
             relay = path.relay_id,

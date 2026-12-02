@@ -1,6 +1,6 @@
 pub(crate) use openflare_compute_call::{PATH_KIND_DIRECT, PATH_KIND_LOCAL_UNIX, PATH_KIND_RELAY};
 use serde::Deserialize;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::fmt;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
@@ -13,6 +13,8 @@ pub(crate) const PATH_KIND_EDGE_MESH: &str = "ofc";
 pub(crate) struct RemotePath {
     #[serde(default)]
     pub(crate) node_id: u64,
+    #[serde(skip)]
+    pub(crate) deployment_id: u64,
     #[serde(skip)]
     pub(crate) busy_until: u64,
     #[serde(default)]
@@ -115,6 +117,10 @@ pub(crate) struct RemoteRoute {
     project_id: u64,
     pub(crate) deployment_id: u64,
     release_sequence: u64,
+    #[serde(default)]
+    pub(crate) region_id: u64,
+    #[serde(default)]
+    pub(crate) local_deployment_id: u64,
     replicas: Vec<ReplicaPaths>,
     #[serde(skip)]
     pub(crate) paths: Vec<RemotePath>,
@@ -123,6 +129,8 @@ pub(crate) struct RemoteRoute {
 #[derive(Deserialize)]
 struct ReplicaPaths {
     node_id: u64,
+    #[serde(default)]
+    deployment_id: u64,
     #[serde(default)]
     busy_until: u64,
     paths: Vec<RemotePath>,
@@ -143,32 +151,39 @@ impl RemoteRoute {
     }
 
     fn distribute_paths(mut self) -> Option<Self> {
-        if !(1..=4).contains(&self.replicas.len()) {
+        if self.replicas.len() > 1024 {
             return None;
         }
         let mut executors = VecDeque::new();
+        let mut seen = HashSet::with_capacity(self.replicas.len());
         for replica in std::mem::take(&mut self.replicas) {
             if replica.node_id != 0
                 && (1..=6).contains(&replica.paths.len())
-                && !executors.iter().any(|(id, _, _)| *id == replica.node_id)
+                && seen.insert(replica.node_id)
             {
                 executors.push_back((
                     replica.node_id,
                     replica.busy_until,
+                    if replica.deployment_id == 0 {
+                        self.deployment_id
+                    } else {
+                        replica.deployment_id
+                    },
                     replica.paths.into_iter(),
                 ));
             }
         }
         // Give each replica an attempt before exhausting paths to one instance.
-        while let Some((node_id, busy_until, mut paths)) = executors.pop_front() {
+        while let Some((node_id, busy_until, deployment_id, mut paths)) = executors.pop_front() {
             if let Some(mut path) = paths.next() {
                 path.node_id = node_id;
                 path.busy_until = busy_until;
+                path.deployment_id = deployment_id;
                 self.paths.push(path);
-                executors.push_back((node_id, busy_until, paths));
+                executors.push_back((node_id, busy_until, deployment_id, paths));
             }
         }
-        (!self.paths.is_empty()).then_some(self)
+        (!self.paths.is_empty() || self.local_deployment_id != 0).then_some(self)
     }
 }
 
@@ -177,6 +192,10 @@ pub(crate) struct ActiveRelease {
     pub(crate) project_id: u64,
     pub(crate) deployment_id: u64,
     pub(crate) release_sequence: u64,
+    #[serde(default)]
+    pub(crate) rolling: bool,
+    #[serde(default)]
+    region_id: u64,
     #[serde(skip)]
     pub(crate) remote: Option<Arc<RemoteRoute>>,
 }
@@ -186,15 +205,15 @@ pub(crate) struct RemoteRoutes(Arc<RwLock<RoutingView>>);
 
 #[derive(Default)]
 struct RoutingView {
-    active: BTreeMap<u64, ActiveRelease>,
-    draining: BTreeMap<(u64, u64), Arc<RemoteRoute>>,
+    active: BTreeMap<(u64, u64), ActiveRelease>,
+    draining: BTreeMap<((u64, u64), u64, u64), RemotePath>,
 }
 
 impl RemoteRoutes {
     pub(super) fn probe_next(
         &self,
         quality: &crate::proxy::compute_paths::PathQuality,
-        after: &mut (u64, usize),
+        after: &mut ((u64, u64), usize),
         interval: std::time::Duration,
     ) -> Option<(Arc<RemoteRoute>, usize)> {
         let routes = self.0.read().expect("compute routing lock poisoned");
@@ -206,14 +225,14 @@ impl RemoteRoutes {
             for (index, relay) in route.paths.iter().enumerate().skip(start) {
                 if relay.valid()
                     && !relay.probe_grant.is_empty()
-                    && quality.reserve_probe(route, relay, interval)
+                    && quality.reserve_probe(relay, interval)
                 {
                     *after = (*project, index + 1);
                     return Some((route.clone(), index));
                 }
             }
         }
-        *after = (0, 0);
+        *after = ((0, 0), 0);
         None
     }
 
@@ -226,11 +245,11 @@ impl RemoteRoutes {
                     && release.deployment_id != 0
                     && release.release_sequence != 0
             })
-            .map(|release| (release.project_id, release))
+            .map(|release| ((release.project_id, release.region_id), release))
             .collect();
         if let Some(routes) = routes {
             for route in routes {
-                let Some(release) = next.get_mut(&route.project_id) else {
+                let Some(release) = next.get_mut(&(route.project_id, route.region_id)) else {
                     continue;
                 };
                 if release.deployment_id == route.deployment_id
@@ -243,7 +262,7 @@ impl RemoteRoutes {
             for release in next.values_mut() {
                 release.remote = current
                     .active
-                    .get(&release.project_id)
+                    .get(&(release.project_id, release.region_id))
                     .filter(|previous| {
                         previous.deployment_id == release.deployment_id
                             && previous.release_sequence == release.release_sequence
@@ -252,32 +271,55 @@ impl RemoteRoutes {
             }
         }
         let now = unix_seconds();
-        current.draining.retain(|(project, deployment), route| {
-            next.get(project)
-                .is_some_and(|release| release.deployment_id != *deployment)
-                && has_live_exports(route, now)
-        });
-        for (project, previous) in std::mem::take(&mut current.active) {
-            if next
-                .get(&project)
-                .is_some_and(|release| release.deployment_id != previous.deployment_id)
+        current
+            .draining
+            .retain(|(key, _, _), path| next.contains_key(key) && live_export(path, now));
+        for (key, previous) in std::mem::take(&mut current.active) {
+            let Some(next_route) = next.get(&key) else {
+                continue;
+            };
+            let Some(previous_route) = previous.remote else {
+                continue;
+            };
+            if !previous.rolling
+                && previous.deployment_id == next_route.deployment_id
+                && !next_route.rolling
             {
-                if let Some(route) = previous.remote.filter(|route| has_live_exports(route, now)) {
-                    current
-                        .draining
-                        .insert((project, previous.deployment_id), route);
+                continue;
+            }
+            for path in previous_route
+                .paths
+                .iter()
+                .filter(|path| live_export(path, now))
+            {
+                if next_route.remote.as_ref().is_some_and(|route| {
+                    route.paths.iter().any(|candidate| {
+                        candidate.node_id == path.node_id
+                            && candidate.deployment_id == path.deployment_id
+                            && live_export(candidate, now)
+                    })
+                }) {
+                    continue;
                 }
+                current
+                    .draining
+                    .insert((key, path.deployment_id, path.node_id), path.clone());
             }
         }
         current.active = next;
     }
 
+    #[cfg(test)]
     pub(crate) fn get(&self, project_id: u64) -> Option<ActiveRelease> {
+        self.get_region(project_id, 0)
+    }
+
+    pub(crate) fn get_region(&self, project_id: u64, region_id: u64) -> Option<ActiveRelease> {
         self.0
             .read()
             .expect("compute routing lock poisoned")
             .active
-            .get(&project_id)
+            .get(&(project_id, region_id))
             .cloned()
     }
 
@@ -288,24 +330,25 @@ impl RemoteRoutes {
         node: u64,
     ) -> Option<(Arc<str>, openflare_compute_call::Verifier)> {
         let view = self.0.read().expect("compute routing lock poisoned");
-        let active = view.active.get(&project)?;
-        let route = if active.deployment_id == deployment {
-            active.remote.as_ref()?
-        } else {
-            view.draining.get(&(project, deployment))?
-        };
         let now = unix_seconds();
-        route.paths.iter().find_map(|path| {
-            if path.node_id != node
-                || path.path_kind() != PATH_KIND_LOCAL_UNIX
-                || path.mesh_ready_until <= now
-                || !path.valid()
-            {
+        let lookup = |path: &RemotePath| {
+            if path.node_id != node || path.deployment_id != deployment || !live_export(path, now) {
                 return None;
             }
             let verifier = openflare_compute_call::Verifier::for_node(node, &path.mesh_key)?;
             Some((path.socket_path.clone(), verifier))
-        })
+        };
+        view.active
+            .range((project, 0)..=(project, u64::MAX))
+            .filter_map(|(_, release)| release.remote.as_ref())
+            .flat_map(|route| route.paths.iter())
+            .find_map(lookup)
+            .or_else(|| {
+                view.draining
+                    .iter()
+                    .filter(|((key, _, _), _)| key.0 == project)
+                    .find_map(|(_, path)| lookup(path))
+            })
     }
 }
 
@@ -316,9 +359,6 @@ fn unix_seconds() -> u64 {
         .as_secs()
 }
 
-fn has_live_exports(route: &RemoteRoute, now: u64) -> bool {
-    route
-        .paths
-        .iter()
-        .any(|path| path.mesh_ready_until > now && path.valid())
+fn live_export(path: &RemotePath, now: u64) -> bool {
+    path.path_kind() == PATH_KIND_LOCAL_UNIX && path.mesh_ready_until > now && path.valid()
 }

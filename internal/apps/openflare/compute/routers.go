@@ -33,6 +33,12 @@ type releaseTarget struct {
 	IntentRevision *uint64 `json:"intent_revision" binding:"required"`
 }
 
+type deployTargetInput struct {
+	DeploymentID   uint    `json:"deployment_id" binding:"required"`
+	RegionID       uint    `json:"region_id"`
+	IntentRevision *uint64 `json:"intent_revision" binding:"required"`
+}
+
 type listQuery struct {
 	Before uint `form:"before"`
 	Limit  int  `form:"limit" binding:"min=0,max=100"`
@@ -285,6 +291,9 @@ func bindUploadedArtifact(form *multipart.Form, source deploymentSource) (deploy
 
 func bindExecutorSelection(values map[string][]string) (uint, *model.ComputePlacement, error) {
 	nodes, policies := values["executor_node_id"], values["placement"]
+	if len(nodes) == 0 && len(policies) == 0 {
+		return 0, nil, nil
+	}
 	if len(nodes) == 1 && len(policies) == 0 {
 		nodeID, err := httpx.ParseUint(nodes[0])
 		if err != nil || nodeID == 0 {
@@ -327,6 +336,40 @@ func bindExecutorSelection(values map[string][]string) (uint, *model.ComputePlac
 // @Failure 500 {object} response.Any
 // @Router /api/v1/d/compute/{id}/prepare [post]
 func PrepareHandler(c *gin.Context) { updateRelease(c, "prepare") }
+
+// DeployHandler records the desired package in one execution region.
+// @Summary 部署运行包到区域
+// @Tags openflare-compute
+// @Accept json
+// @Produce json
+// @Security SessionCookie
+// @Security AccessTokenAuth
+// @Param id path int true "项目 ID"
+// @Param body body deployTargetInput true "运行包、当前修订号与可选执行区"
+// @Success 200 {object} response.Any{data=model.ComputeProject}
+// @Failure 400 {object} response.Any
+// @Failure 401 {object} response.Any
+// @Failure 404 {object} response.Any
+// @Failure 409 {object} response.Any
+// @Failure 500 {object} response.Any
+// @Router /api/v1/d/compute/{id}/deploy [post]
+func DeployHandler(c *gin.Context) {
+	id, ok := httpx.IDParam(c)
+	if !ok {
+		return
+	}
+	var input deployTargetInput
+	if !httpx.BindJSON(c, &input) {
+		return
+	}
+	user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
+	if !ok || user == nil {
+		response.AbortUnauthorized(c, "computeOperatorRequired")
+		return
+	}
+	project, err := deployTarget(c.Request.Context(), user.ID, id, input.DeploymentID, input.RegionID, *input.IntentRevision)
+	respond(c, project, err)
+}
 
 // ActivateHandler activates the current intent only with a fresh readiness lease.
 // @Summary 激活已就绪的边缘计算部署

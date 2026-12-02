@@ -32,6 +32,7 @@
     "unpublished": "未发布",
     "preparing": "准备中",
     "activeVersion": "现役版本",
+    "targetVersions": "部署目标版本",
     "more": "加载更多",
     "invalidProject": "应用地址无效。",
     "back": "返回应用列表",
@@ -40,7 +41,7 @@
     "domains": "域名",
     "metrics": "指标",
     "import": "导入版本",
-    "importDescription": "导入 Wasm 或部署包，并选择运行位置。导入后可准备并发布。",
+    "importDescription": "导入 Wasm 或运行包，保存后可部署到所选区域。",
     "source": "来源",
     "upload": "上传文件",
     "url": "HTTPS 直链",
@@ -123,6 +124,12 @@
     "allExecutors": "所有执行节点",
     "moreVersions": "加载更多版本",
     "metricsFiltersFailed": "版本或节点列表加载失败。",
-    "noExecutions": "所选范围暂无执行数据。"
+    "noExecutions": "所选范围暂无执行数据。",
+    "deployPackage": "部署",
+    "deployPackageDescription": "将运行包 #{version} 部署到所选区域。各实例加载成功后自动切换。",
+    "executionRegion": "执行区域",
+    "mainRegion": "主区域",
+    "rollingDeployment": "部署中",
+    "servingInstances": "服务中实例"
   }
 }

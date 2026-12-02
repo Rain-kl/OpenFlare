@@ -19,6 +19,7 @@ import (
 const (
 	computeReadyUntilColumn     = "ready_until"
 	computeReportSequenceColumn = "report_sequence"
+	computeServingColumn        = "serving"
 	computeReservationAvailable = "(r.reserved_until IS NULL OR r.reserved_until > ?)"
 )
 
@@ -43,15 +44,22 @@ func CreateComputeProject(ctx context.Context, project *model.ComputeProject) er
 // ListComputeProjects returns a bounded page ordered by decreasing ID.
 func ListComputeProjects(ctx context.Context, before uint, limit int) ([]model.ComputeProject, error) {
 	items := make([]model.ComputeProject, 0)
-	err := computeList(db.DB(ctx).Model(&model.ComputeProject{}), before, limit).Find(&items).Error
-	return items, err
+	conn := db.DB(ctx)
+	if err := computeList(conn.Session(&gorm.Session{}).Model(&model.ComputeProject{}), before, limit).Find(&items).Error; err != nil {
+		return nil, err
+	}
+	return items, loadComputeTargets(conn, items)
 }
 
 // GetComputeProject loads the project and its release pointers.
 func GetComputeProject(ctx context.Context, projectID uint) (model.ComputeProject, error) {
-	var project model.ComputeProject
-	err := db.DB(ctx).First(&project, projectID).Error
-	return project, err
+	projects := make([]model.ComputeProject, 1)
+	conn := db.DB(ctx)
+	if err := conn.Session(&gorm.Session{}).First(&projects[0], projectID).Error; err != nil {
+		return projects[0], err
+	}
+	err := loadComputeTargets(conn, projects)
+	return projects[0], err
 }
 
 // ListComputeDeployments returns the immutable deployment history with preparation status.
@@ -135,6 +143,9 @@ func HasComputeDeploymentUploadTx(tx *gorm.DB, uploadID uint64) (bool, error) {
 // PrepareComputeDeployment records a new intent and resets the target preparation.
 func PrepareComputeDeployment(ctx context.Context, projectID, deploymentID uint, revision uint64) (model.ComputeProject, error) {
 	return updateComputeIntent(ctx, projectID, revision, func(tx *gorm.DB, project *model.ComputeProject) error {
+		if err := rejectManualComputeRelease(tx, projectID); err != nil {
+			return err
+		}
 		now := time.Now().UTC()
 		if pointsToDeployment(project.PendingDeploymentID, deploymentID) {
 			var live int64
@@ -185,6 +196,9 @@ func PrepareComputeDeployment(ctx context.Context, projectID, deploymentID uint,
 // ActivateComputeDeployment requires an unchanged intent and a current readiness lease.
 func ActivateComputeDeployment(ctx context.Context, projectID, deploymentID uint, revision uint64) (model.ComputeProject, error) {
 	return updateComputeIntent(ctx, projectID, revision, func(tx *gorm.DB, project *model.ComputeProject) error {
+		if err := rejectManualComputeRelease(tx, projectID); err != nil {
+			return err
+		}
 		if project.PendingDeploymentID == nil && pointsToDeployment(project.ActiveDeploymentID, deploymentID) {
 			return nil
 		}
@@ -240,11 +254,19 @@ func ActivateComputeDeployment(ctx context.Context, projectID, deploymentID uint
 // RevokeComputeProject clears both assignments and fences previous intent revisions.
 func RevokeComputeProject(ctx context.Context, projectID uint, revision uint64) (model.ComputeProject, error) {
 	return updateComputeIntent(ctx, projectID, revision, func(tx *gorm.DB, project *model.ComputeProject) error {
+		removed := tx.Where("project_id = ?", projectID).Delete(&model.ComputeTarget{})
+		if removed.Error != nil {
+			return removed.Error
+		}
+		if err := tx.Where("region_id IS NOT NULL AND deployment_id IN (?)", tx.Model(&model.ComputeDeployment{}).
+			Select("id").Where("project_id = ?", projectID)).Delete(&model.ComputePreparation{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Model(&model.ComputeDeployment{}).Where("project_id = ? AND draining_until IS NOT NULL", projectID).
 			UpdateColumn("draining_until", nil).Error; err != nil {
 			return err
 		}
-		if project.ActiveDeploymentID == nil && project.PendingDeploymentID == nil {
+		if project.ActiveDeploymentID == nil && project.PendingDeploymentID == nil && removed.RowsAffected == 0 {
 			return nil
 		}
 		project.IntentRevision++
@@ -312,6 +334,8 @@ type ReadyComputeReplica struct {
 	NodeToken           string `json:"-"`
 	LoadSampleAt        *time.Time
 	Capacity            string
+	RegionID            uint
+	TargetDeploymentID  uint
 }
 
 // ListComputeRoutingSnapshot reads published releases and their eligible replicas in one statement.
@@ -327,7 +351,7 @@ func ListComputeRoutingSnapshot(ctx context.Context, ownerID uint64, now time.Ti
 			n.compute_direct_url AS direct_url, n.compute_advertised_direct_url AS advertised_direct_url,
 			n.capabilities_json AS capabilities, n.access_token AS node_token, n.compute_capacity_at AS load_sample_at, n.compute_capacity_json AS capacity`).
 		Joins("LEFT JOIN of_compute_deployments AS d ON d.id = p.active_deployment_id AND d.project_id = p.id").
-		Joins(`LEFT JOIN of_compute_replicas AS r ON r.deployment_id = d.id AND r.ready_until > ?
+		Joins(`LEFT JOIN of_compute_replicas AS r ON r.deployment_id = d.id AND r.region_id IS NULL AND r.retire_at IS NULL AND r.ready_until > ?
 			AND EXISTS (SELECT 1 FROM of_proxy_routes AS site WHERE site.compute_project_id = p.id AND site.upstream_type = ? AND site.enabled = ?)`, now, "compute", true).
 		Joins(`LEFT JOIN of_nodes AS n ON n.id = r.executor_node_id AND n.node_type IN ('edge_node', ?)
 			AND n.engine = 'pingora' AND n.quarantined_at IS NULL AND n.owner_user_id = p.owner_user_id`, model.OpenFlareComputeNodeType).
@@ -379,14 +403,18 @@ func getComputeAssignment(conn *gorm.DB, node *model.OpenFlareNode, projectID, d
 }
 
 func computeAssignments(conn *gorm.DB, node *model.OpenFlareNode) *gorm.DB {
+	now := time.Now().UTC()
 	return eligibleComputeReplicas(conn.Table("of_compute_deployments AS d").
 		Select(`d.id, d.project_id, r.executor_node_id, d.upload_id, d.runtime, d.package_sha256, d.package_size, d.created_at,
-			r.revision, r.attempt, CASE WHEN p.active_deployment_id = d.id THEN TRUE ELSE FALSE END AS active`).
+			r.revision, r.attempt, (target.deployment_id IS NOT NULL) AS target,
+			(COALESCE(p.active_deployment_id = d.id AND r.region_id IS NULL, FALSE) OR r.serving) AS active`).
 		Joins("JOIN of_compute_projects AS p ON p.id = d.project_id").
 		Joins("JOIN of_compute_replicas AS r ON r.deployment_id = d.id")).
+		Joins("LEFT JOIN of_compute_targets AS target ON target.project_id = p.id AND target.region_id = r.region_id AND target.deployment_id = d.id AND target.revision = r.revision AND r.retire_at IS NULL").
 		Where("r.executor_node_id = ? AND n.access_token = ? AND n.owner_user_id = p.owner_user_id", node.ID, node.AccessToken).
-		Where(`(p.active_deployment_id = d.id OR d.draining_until > ? OR
-			(p.pending_deployment_id = d.id AND `+computeReservationAvailable+`))`, time.Now().UTC(), time.Now().UTC())
+		Where(`(r.retire_at > ? OR (r.retire_at IS NULL AND ((r.region_id IS NULL AND
+			(p.active_deployment_id = d.id OR d.draining_until > ? OR (p.pending_deployment_id = d.id AND `+computeReservationAvailable+`))) OR
+			(r.region_id = `+computeNodeRegion+` AND (r.serving OR target.deployment_id IS NOT NULL)))))`, now, now, now)
 }
 
 // ClaimComputePreparation fences an older executor before a new process starts loading.
@@ -414,7 +442,14 @@ func SetComputeReadiness(ctx context.Context, node *model.OpenFlareNode, project
 		if result.Error == nil && result.RowsAffected == 0 {
 			return ErrComputeReportSuperseded
 		}
-		return result.Error
+		if result.Error != nil || until == nil || !assignment.Target || assignment.Active {
+			return result.Error
+		}
+		if err := switchComputeReplica(tx, projectID, deploymentID, node.ID, time.Now().UTC()); err != nil {
+			return err
+		}
+		return tx.Model(&model.ComputePreparation{}).Where("deployment_id = ? AND executor_node_id = ?", deploymentID, node.ID).
+			UpdateColumn(computeServingColumn, true).Error
 	})
 }
 

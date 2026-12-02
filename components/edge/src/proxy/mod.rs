@@ -361,7 +361,10 @@ impl ProxyHttp for ProxyService {
                     .filter(|route| !route.is_pages())
                 {
                     if route.is_compute()
-                        && (ctx.compute_release.is_none()
+                        && (ctx
+                            .compute_release
+                            .as_ref()
+                            .is_none_or(|release| release.rolling)
                             || !cache::allows_compute_request(session.req_header()))
                     {
                         return Ok(());

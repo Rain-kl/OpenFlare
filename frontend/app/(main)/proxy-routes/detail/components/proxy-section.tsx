@@ -299,6 +299,7 @@ export function ProxySection({
                   values.upstream_type === 'pages' && values.pages_project_id
                     ? Number(values.pages_project_id)
                     : null,
+                compute_region_id: route.compute_region_id ?? 0,
                 compute_project_id:
                   values.upstream_type === 'compute'
                     ? route.compute_project_id

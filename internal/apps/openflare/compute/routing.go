@@ -45,10 +45,33 @@ type computePathTarget struct {
 // BuildComputeRouting compiles a heartbeat from one published release snapshot
 // and the reporting Edge's recent observations.
 func BuildComputeRouting(ctx context.Context, edge *model.OpenFlareNode) ([]model.ComputeRelease, []protocol.ComputeRemoteRoute, []protocol.ComputeConnectivityProbe, error) {
+	return buildRouting(ctx, edge, false)
+}
+
+// BuildRollingComputeRouting includes the replica-specific versions understood by newer Edges.
+func BuildRollingComputeRouting(ctx context.Context, edge *model.OpenFlareNode) ([]model.ComputeRelease, []protocol.ComputeRemoteRoute, []protocol.ComputeConnectivityProbe, error) {
+	return buildRouting(ctx, edge, true)
+}
+
+func buildRouting(ctx context.Context, edge *model.OpenFlareNode, rolling bool) ([]model.ComputeRelease, []protocol.ComputeRemoteRoute, []protocol.ComputeConnectivityProbe, error) {
 	now := time.Now().UTC()
 	active, replicas, err := repository.ListComputeRoutingSnapshot(ctx, edge.OwnerUserID, now)
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	if rolling {
+		regional, running, err := repository.ListRollingComputeRouting(ctx, edge.OwnerUserID, now)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		main := make(map[uint]bool)
+		for _, target := range regional {
+			if target.RegionID == 0 {
+				main[target.ProjectID] = true
+			}
+		}
+		active = append(slices.DeleteFunc(active, func(release model.ComputeRelease) bool { return main[release.ProjectID] }), regional...)
+		replicas = append(slices.DeleteFunc(replicas, func(replica repository.ReadyComputeReplica) bool { return main[replica.ProjectID] }), running...)
 	}
 	observations, err := loadComputeObservationMap(ctx, edge.ID, now)
 	if err != nil {
@@ -78,10 +101,23 @@ func buildComputeRoutes(ctx context.Context, edge *model.OpenFlareNode, releases
 		logger.ErrorF(ctx, "locate Edge mesh Compute peers for Edge %s: %v", edge.NodeID, err)
 	}
 
-	routesByProject := make(map[uint]*protocol.ComputeRemoteRoute)
-	projectIDs := make([]uint, 0)
+	type routeKey struct{ project, region uint }
+	routesByProject := make(map[routeKey]*protocol.ComputeRemoteRoute)
 	for _, release := range releases {
-		if edge != nil && release.NodeID == edge.ID {
+		key := routeKey{release.ProjectID, release.RegionID}
+		if routesByProject[key] == nil {
+			deploymentID := release.DeploymentID
+			if release.TargetDeploymentID != 0 {
+				deploymentID = release.TargetDeploymentID
+			}
+			routesByProject[key] = &protocol.ComputeRemoteRoute{ProjectID: release.ProjectID,
+				RegionID: release.RegionID, DeploymentID: deploymentID, ReleaseSequence: release.ReleaseSequence}
+		}
+		route := routesByProject[key]
+		if release.NodeID == edge.ID {
+			if release.TargetDeploymentID != 0 {
+				route.LocalDeployment = release.DeploymentID
+			}
 			continue
 		}
 		target := computePathTarget{
@@ -100,28 +136,26 @@ func buildComputeRoutes(ctx context.Context, edge *model.OpenFlareNode, releases
 		if len(paths) == 0 {
 			continue
 		}
-		route, exists := routesByProject[release.ProjectID]
-		if !exists {
-			route = &protocol.ComputeRemoteRoute{
-				ProjectID:       release.ProjectID,
-				DeploymentID:    release.DeploymentID,
-				ReleaseSequence: release.ReleaseSequence,
-			}
-			routesByProject[release.ProjectID] = route
-			projectIDs = append(projectIDs, release.ProjectID)
-		}
 		route.Replicas = append(route.Replicas, protocol.ComputeReplicaPaths{
-			NodeID:    release.NodeID,
-			BusyUntil: computeBusyUntilUnix(release.LoadSampleAt, release.Capacity, now),
-			Paths:     paths,
+			NodeID:       release.NodeID,
+			BusyUntil:    computeBusyUntilUnix(release.LoadSampleAt, release.Capacity, now),
+			Paths:        paths,
+			DeploymentID: release.DeploymentID,
 		})
 	}
 
-	sort.Slice(projectIDs, func(i, j int) bool { return projectIDs[i] < projectIDs[j] })
-	out := make([]protocol.ComputeRemoteRoute, 0, len(projectIDs))
-	for _, id := range projectIDs {
-		out = append(out, *routesByProject[id])
+	out := make([]protocol.ComputeRemoteRoute, 0, len(routesByProject))
+	for _, route := range routesByProject {
+		if len(route.Replicas) > 0 || route.LocalDeployment != 0 {
+			out = append(out, *route)
+		}
 	}
+	slices.SortFunc(out, func(a, b protocol.ComputeRemoteRoute) int {
+		if order := cmp.Compare(a.ProjectID, b.ProjectID); order != 0 {
+			return order
+		}
+		return cmp.Compare(a.RegionID, b.RegionID)
+	})
 	return out, nil
 }
 
