@@ -33,7 +33,7 @@
     "access": {
       "verified_unix": "Verified via local Unix socket",
       "verified_direct": "Verified via direct endpoint",
-      "verified_relay": "Verified via relay",
+      "verified_edge_ingress": "Verified via Edge ingress",
       "candidate": "Candidate paths ready, awaiting Edge verification",
       "no_candidate_paths": "No candidate paths available",
       "connection_failed": "Path connection failed",

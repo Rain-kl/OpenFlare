@@ -5,10 +5,7 @@ package compute
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/base64"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -39,7 +36,7 @@ func setupComputeOnboardingTestDB(t *testing.T) (context.Context, *gorm.DB) {
 		&model.ComputeProject{},
 		&model.ComputeDeployment{},
 		&model.ComputePreparation{},
-		&model.ComputeRelayAttachment{},
+		&model.ComputeEdgeAttachment{},
 		&model.ComputePathObservation{},
 		&model.ProxyRoute{},
 	))
@@ -78,7 +75,7 @@ func TestComputeEdgeIngressRoutesOnlyVerifiedOwnerAttachments(t *testing.T) {
 	require.Equal(t, protocol.DirectComputePublicKey(executor.AccessToken), configuration.Services[0].ComputeCallKey)
 	ready := repository.ReadyComputeReplica{NodeID: executor.ID, NodeType: executor.NodeType, NodeToken: executor.AccessToken,
 		DeploymentID: 2, ProjectID: 1, ReadyUntil: now.Add(time.Minute)}
-	routes, err := buildComputeRoutes(ctx, &edge, []repository.ReadyComputeReplica{ready}, nil, now)
+	routes, err := buildComputeRoutes(ctx, &edge, []repository.ReadyComputeReplica{ready}, now)
 	require.NoError(t, err)
 	require.Empty(t, routes)
 	changed, err := tunnel.VerifyEdgeTunnelReport(ctx, &edge, &protocol.TunnelIngressReport{
@@ -87,36 +84,22 @@ func TestComputeEdgeIngressRoutesOnlyVerifiedOwnerAttachments(t *testing.T) {
 	}, now)
 	require.NoError(t, err)
 	require.True(t, changed)
-	routes, err = buildComputeRoutes(ctx, &edge, []repository.ReadyComputeReplica{ready}, nil, now)
+	routes, err = buildComputeRoutes(ctx, &edge, []repository.ReadyComputeReplica{ready}, now)
 	require.NoError(t, err)
 	require.Len(t, routes, 1)
 	require.Equal(t, model.ComputePathKindEdgeIngress, routes[0].Replicas[0].Paths[0].Kind)
 	remote := edge
 	remote.ID, remote.NodeID = edge.ID+100, "remote"
-	routes, err = buildComputeRoutes(ctx, &remote, []repository.ReadyComputeReplica{ready}, nil, now)
+	routes, err = buildComputeRoutes(ctx, &remote, []repository.ReadyComputeReplica{ready}, now)
 	require.NoError(t, err)
 	require.Len(t, routes, 1)
 	require.Equal(t, []string{edge.NodeID}, routes[0].Replicas[0].Paths[0].MeshPeers)
 	require.Equal(t, map[string]int64{edge.NodeID: 9}, routes[0].Replicas[0].Paths[0].MeshPeerRTTMs)
 }
 
-func TestComputePrivatePathsAndRelayPool(t *testing.T) {
+func TestComputeUnixAndMeshPaths(t *testing.T) {
 	ctx, db := setupComputeOnboardingTestDB(t)
 	now := time.Now().UTC()
-
-	// Seed an online Relay capable of Compute forwarding.
-	selectedPool := model.TunnelRelayPool{PoolKey: "compute-selected", Name: "Selected"}
-	require.NoError(t, db.Create(&selectedPool).Error)
-	regRelay, err := tunnel.CreateRelay(ctx, tunnel.RelayInput{
-		Name: "Relay-1", PublicAddr: "198.51.100.10", PoolID: selectedPool.ID,
-	})
-	require.NoError(t, err)
-	relayModel, err := tunnel.AuthenticateRelayToken(ctx, regRelay.AccessToken)
-	require.NoError(t, err)
-	_, err = tunnel.HeartbeatRelay(ctx, relayModel, protocol.RelayHeartbeatPayload{
-		Capabilities: []string{protocol.ComputeIngressCapability},
-	}, "198.51.100.10")
-	require.NoError(t, err)
 
 	// Same-host Edge and Compute (host-A) use the invocation socket.
 	localEdge := model.OpenFlareNode{
@@ -173,108 +156,6 @@ func TestComputePrivatePathsAndRelayPool(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, remoteRoutes)
 
-	directive, err := EvaluateComputeOnboarding(ctx, &executor, now)
-	require.NoError(t, err)
-	require.False(t, directive.RelayRequired)
-	require.Empty(t, directive.CandidateRelays)
-
-	// Explicit Relay mode limits candidates and leases to the selected pool.
-	selectedPoolID := relayModel.PoolID
-	otherPool := model.TunnelRelayPool{PoolKey: "compute-other", Name: "Other"}
-	require.NoError(t, db.Create(&otherPool).Error)
-	otherRelay := model.TunnelRelay{
-		RelayID: "compute-other-relay", Name: "Other Relay", PoolID: otherPool.ID,
-		PublicAddr: "198.51.100.11", LastSeenAt: &now,
-		CapabilitiesJSON: fmt.Sprintf("[%q]", protocol.ComputeIngressCapability),
-	}
-	require.NoError(t, db.Create(&otherRelay).Error)
-	executor.ComputeConnectionMode = model.ComputePathKindRelay
-	executor.ComputeRelayPoolID = selectedPoolID
-	require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, &executor, "compute_connection_mode", "compute_relay_pool_id"))
-	directive, err = EvaluateComputeOnboarding(ctx, &executor, now)
-	require.NoError(t, err)
-	require.True(t, directive.RelayRequired)
-	require.Len(t, directive.CandidateRelays, 1)
-	require.Equal(t, relayModel.ID, directive.CandidateRelays[0].ID)
-	require.Equal(t, relayModel.PublicAddr, directive.CandidateRelays[0].GatewayAddr)
-	require.Equal(t, relayModel.GatewayPort, directive.CandidateRelays[0].GatewayPort)
-	_, err = NegotiateComputeRelays(ctx, &executor, protocol.ComputeRelayNegotiateRequest{
-		Desired: []protocol.TunnelDesiredAttachment{{RelayID: otherRelay.ID, Transport: "noise"}},
-	})
-	require.ErrorIs(t, err, ErrInvalidRelayRequest)
-
-	// Negotiate direct Compute <-> Relay attachment (no of_tunnels involved).
-	negResp, err := NegotiateComputeRelays(ctx, &executor, protocol.ComputeRelayNegotiateRequest{
-		Desired: []protocol.TunnelDesiredAttachment{{RelayID: relayModel.ID, Transport: "noise", RTTMs: 12}},
-	})
-	require.NoError(t, err)
-	require.Len(t, negResp.Attachments, 1)
-	serviceName := negResp.Attachments[0].ServiceName
-	require.Equal(t, RelayServiceName(executor.ID), serviceName)
-
-	// Relay runtime config receives compute_ingress keyed by compute_node_id and ComputeCallKey.
-	relayRuntime, err := tunnel.GetRelayRuntimeConfig(ctx, relayModel, true)
-	require.NoError(t, err)
-	require.Len(t, relayRuntime.Services, 1)
-	require.Equal(t, protocol.ComputeIngressService, relayRuntime.Services[0].ServiceType)
-	require.Equal(t, executor.ID, relayRuntime.Services[0].ComputeNodeID)
-	require.Zero(t, relayRuntime.Services[0].TunnelID)
-	require.Equal(t, protocol.DirectComputePublicKey(executor.AccessToken), relayRuntime.Services[0].ComputeCallKey)
-
-	// Relay heartbeat verifies the Compute Noise session.
-	useTLS := true
-	_, err = tunnel.HeartbeatRelay(ctx, relayModel, protocol.RelayHeartbeatPayload{
-		Capabilities: []string{protocol.ComputeIngressCapability},
-		GatewayAddr:  "relay.example.test",
-		GatewayPort:  9443,
-		GatewayTLS:   &useTLS,
-		VerifiedAttachments: []protocol.RelayVerifiedAttachment{{
-			ConnectorID: fmt.Sprintf("compute:%d", executor.ID),
-			ServiceName: serviceName,
-			RTTMs:       11,
-		}},
-	}, "198.51.100.10")
-	require.NoError(t, err)
-
-	// Remote Edge receives only the selected Relay path and a valid Ed25519 grant.
-	_, remoteRoutes, _, err = BuildComputeRouting(ctx, &remoteEdge)
-	require.NoError(t, err)
-	remotePaths := remoteRoutes[0].Replicas[0].Paths
-	require.Len(t, remotePaths, 1)
-	require.Equal(t, model.ComputePathKindRelay, remotePaths[0].Kind)
-	require.Equal(t, relayModel.ID, remotePaths[0].RelayID)
-	require.Equal(t, "https://relay.example.test:9443", remotePaths[0].URL)
-
-	msg, encSig, ok := strings.Cut(remotePaths[0].Grant, ".")
-	require.True(t, ok)
-	pubRaw, err := base64.RawURLEncoding.DecodeString(relayRuntime.Services[0].ComputeCallKey)
-	require.NoError(t, err)
-	sigRaw, err := base64.RawURLEncoding.DecodeString(encSig)
-	require.NoError(t, err)
-	require.True(t, ed25519.Verify(pubRaw, []byte(msg), sigRaw))
-
-	probe, err := BuildComputeConnectivityProbe(ctx, &localEdge, &executor)
-	require.NoError(t, err)
-	require.Len(t, probe.Paths, 1)
-	require.Equal(t, model.ComputePathKindRelay, probe.Paths[0].Kind)
-
-	// Changing the pool immediately excludes its former attachment from the Edge and Relay manifests.
-	executor.ComputeRelayPoolID = otherPool.ID
-	require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, &executor, "compute_relay_pool_id"))
-	probe, err = BuildComputeConnectivityProbe(ctx, &localEdge, &executor)
-	require.NoError(t, err)
-	require.Empty(t, probe.Paths)
-	relayRuntime, err = tunnel.GetRelayRuntimeConfig(ctx, relayModel, true)
-	require.NoError(t, err)
-	require.Empty(t, relayRuntime.Services)
-
-	executor.ComputeRelayPoolID = 0
-	executor.ComputeConnectionMode = model.ComputePathKindLocalUnix
-	require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, &executor, "compute_connection_mode", "compute_relay_pool_id"))
-	_, localRoutes, _, err := BuildComputeRouting(ctx, &localEdge)
-	require.NoError(t, err)
-	require.Len(t, localRoutes[0].Replicas[0].Paths, 1)
-	require.Equal(t, model.ComputePathKindLocalUnix, localRoutes[0].Replicas[0].Paths[0].Kind)
 	active, remoteRoutes, _, err := BuildComputeRouting(ctx, &remoteEdge)
 	require.NoError(t, err)
 	require.Empty(t, remoteRoutes)
@@ -287,7 +168,7 @@ func TestComputePrivatePathsAndRelayPool(t *testing.T) {
 		edge.CapabilitiesJSON = fmt.Sprintf("[%q]", protocol.EdgeMeshComputeCapability)
 		require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, edge, "ofc_peer_port", "capabilities_json"))
 	}
-	_, localRoutes, _, err = BuildComputeRouting(ctx, &localEdge)
+	_, localRoutes, _, err := BuildComputeRouting(ctx, &localEdge)
 	require.NoError(t, err)
 	localPath := localRoutes[0].Replicas[0].Paths[0]
 	require.Equal(t, protocol.DirectComputePublicKey(executor.AccessToken), localPath.MeshKey)
@@ -319,10 +200,10 @@ func TestComputePrivatePathsAndRelayPool(t *testing.T) {
 	require.Equal(t, dep.ID, active[0].DeploymentID)
 	require.Empty(t, remoteRoutes)
 
-	directive, err = EvaluateComputeOnboarding(ctx, &executor, now)
+	directive, err := EvaluateComputeOnboarding(ctx, &executor, now)
 	require.NoError(t, err)
 	require.False(t, directive.RelayRequired)
-	attachments, err := repository.ListComputeRelayAttachmentsForNode(ctx, executor.ID)
+	attachments, err := repository.ListComputeEdgeAttachmentsForNode(ctx, executor.ID)
 	require.NoError(t, err)
 	require.Empty(t, attachments)
 }

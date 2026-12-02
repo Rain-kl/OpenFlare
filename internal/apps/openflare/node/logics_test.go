@@ -70,39 +70,6 @@ func TestCreateEdgeNode(t *testing.T) {
 	assert.True(t, view.AutoUpdateEnabled)
 }
 
-func TestComputeConnectionSettings(t *testing.T) {
-	t.Cleanup(setupNodeTestDB(t))
-	ctx := t.Context()
-	require.NoError(t, db.DB(ctx).AutoMigrate(&model.TunnelRelayPool{}))
-	pool := model.TunnelRelayPool{PoolKey: "compute", Name: "Compute"}
-	require.NoError(t, repository.CreateTunnelRelayPool(ctx, &pool))
-
-	relay := model.ComputePathKindRelay
-	input := Input{Name: "compute-1", NodeType: model.OpenFlareComputeNodeType, ComputeConnectionMode: &relay}
-	_, err := CreateNode(ctx, input)
-	require.ErrorContains(t, err, errComputeRelayPoolRequired)
-	unknown := pool.ID + 1
-	input.ComputeRelayPoolID = &unknown
-	_, err = CreateNode(ctx, input)
-	require.ErrorContains(t, err, errComputeRelayPoolInvalid)
-
-	input.ComputeRelayPoolID = &pool.ID
-	created, err := CreateNode(ctx, input)
-	require.NoError(t, err)
-	require.Equal(t, relay, created.ComputeConnectionMode)
-	require.Equal(t, pool.ID, created.ComputeRelayPoolID)
-
-	local := model.ComputePathKindLocalUnix
-	updated, err := UpdateNode(ctx, created.ID, Input{Name: created.Name, ComputeConnectionMode: &local})
-	require.NoError(t, err)
-	require.Equal(t, local, updated.ComputeConnectionMode)
-	require.Zero(t, updated.ComputeRelayPoolID)
-	stored, err := repository.GetOpenFlareNodeByID(ctx, created.ID)
-	require.NoError(t, err)
-	require.Equal(t, model.ComputeConnectionMode(local), stored.ComputeConnectionMode)
-	require.Zero(t, stored.ComputeRelayPoolID)
-}
-
 func TestCreateNodeDefaultsToEdgeNode(t *testing.T) {
 	cleanup := setupNodeTestDB(t)
 	defer cleanup()

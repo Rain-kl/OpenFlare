@@ -11,50 +11,24 @@ import (
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 const (
-	authorizedComputeRelay  = "n.compute_connection_mode = ? AND n.compute_relay_pool_id = r.pool_id"
-	computeRelayGatewayJoin = "JOIN of_tunnel_relays AS r ON r.id = a.relay_id AND r.quarantined_at IS NULL AND NOT r.draining"
-	availableComputeGateway = "a.lease_expires_at > ? AND r.gateway_port > 0 AND (TRIM(r.gateway_addr) <> '' OR TRIM(r.public_addr) <> '')"
-	colRelayID              = "relay_id"
-	colRelayRTTMs           = "rtt_ms"
+	colRelayID    = "relay_id"
+	colRelayRTTMs = "rtt_ms"
 )
 
-// VerifiedComputeRelayAttachment joins a live Compute Relay lease with active Relay metadata.
-type VerifiedComputeRelayAttachment struct {
-	ID              uint
-	ComputeNodeID   uint
-	RelayID         uint
-	RelayPublicID   string
-	RelayName       string
-	ServiceName     string
-	Transport       string
-	SessionToken    string `json:"-"`
-	RTTMs           int64
-	ActiveStreams   int64
-	ComputeVerified bool
-	RelayVerified   bool
-	LastError       string
-	LeaseExpiresAt  time.Time
-	ObservedAt      *time.Time
-	GatewayAddr     string
-	GatewayPort     int
-	GatewayTLS      bool
-	GatewaySecret   string `json:"-"`
-	PublicAddr      string
-	TransportPort   uint16
-	NoisePublicKey  string
-	NodeToken       string `json:"-"`
-	NodeDirectURL   string
-	EdgeNodeID      string
+// ComputeEdgeSession joins an attachment with its Edge identity and executor token.
+type ComputeEdgeSession struct {
+	model.ComputeEdgeAttachment
+	EdgeNodePublicID string
+	NodeToken        string `json:"-"`
 }
 
-// ReplaceComputeRelayAttachments upserts negotiated Relay leases for a Compute node and removes deselected ones.
-func ReplaceComputeRelayAttachments(ctx context.Context, computeNodeID uint, attachments []model.ComputeRelayAttachment) error {
+// ReplaceComputeEdgeAttachments upserts negotiated Relay leases for a Compute node and removes deselected ones.
+func ReplaceComputeEdgeAttachments(ctx context.Context, computeNodeID uint, attachments []model.ComputeEdgeAttachment) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return errors.New(errDatabaseNotInitialized)
@@ -65,12 +39,12 @@ func ReplaceComputeRelayAttachments(ctx context.Context, computeNodeID uint, att
 	}
 	defer tx.Rollback()
 
-	keepRelays := make([]uint, 0, len(attachments))
+	keepEdges := make([]uint, 0, len(attachments))
 	for i := range attachments {
 		item := attachments[i]
-		keepRelays = append(keepRelays, item.RelayID)
-		var existing model.ComputeRelayAttachment
-		err := tx.Where("compute_node_id = ? AND relay_id = ?", computeNodeID, item.RelayID).Take(&existing).Error
+		keepEdges = append(keepEdges, item.EdgeNodeID)
+		var existing model.ComputeEdgeAttachment
+		err := tx.Where("compute_node_id = ? AND edge_node_id = ?", computeNodeID, item.EdgeNodeID).Take(&existing).Error
 		if err == nil {
 			changes := map[string]any{
 				"service_name":     item.ServiceName,
@@ -99,134 +73,99 @@ func ReplaceComputeRelayAttachments(ctx context.Context, computeNodeID uint, att
 	}
 
 	del := tx.Where("compute_node_id = ?", computeNodeID)
-	if len(keepRelays) > 0 {
-		del = del.Where("relay_id NOT IN ?", keepRelays)
+	if len(keepEdges) > 0 {
+		del = del.Where("edge_node_id NOT IN ?", keepEdges)
 	}
-	if err := del.Delete(&model.ComputeRelayAttachment{}).Error; err != nil {
+	if err := del.Delete(&model.ComputeEdgeAttachment{}).Error; err != nil {
 		return err
 	}
 	return tx.Commit().Error
 }
 
-// ListComputeEdgeAttachments reads sessions on current listeners in the executor's owner scope.
-// For runtime configuration edgeID is set. For routing only verified, fresh sessions are returned.
-func ListComputeEdgeAttachments(ctx context.Context, ownerID uint64, edgeID uint, now, freshSince time.Time) ([]VerifiedComputeRelayAttachment, error) {
+// ListComputeEdgeAttachments reads current attachments for an owner. An explicit Edge id includes pending sessions.
+func ListComputeEdgeAttachments(ctx context.Context, ownerID uint64, edgeID uint, now, freshSince time.Time) ([]ComputeEdgeSession, error) {
 	if ownerID == 0 {
 		return nil, nil
 	}
-	query := db.DB(db.WithPrimaryReads(ctx)).Table("of_compute_relay_attachments AS a").
-		Select(`a.compute_node_id, a.relay_id, a.service_name, a.session_token, a.transport, a.rtt_ms,
-			a.relay_verified, a.lease_expires_at, n.access_token AS node_token, e.node_id AS edge_node_id`).
-		Joins("JOIN of_nodes AS n ON n.id = a.compute_node_id AND n.node_type = ? AND n.quarantined_at IS NULL", model.OpenFlareComputeNodeType).
-		Joins(`JOIN of_nodes AS e ON a.relay_id = e.id + ? AND e.owner_user_id = n.owner_user_id
-			AND e.node_type = 'edge_node' AND e.engine = 'pingora' AND e.quarantined_at IS NULL`, protocol.EdgeAttachmentTargetBase).
-		Where("e.owner_user_id = ? AND e.tunnel_ingress_port > 0 AND a.lease_expires_at > ?", ownerID, now)
+	query := computeEdgeSessionQuery(ctx, now).Where("e.owner_user_id = ?", ownerID)
 	if edgeID != 0 {
 		query = query.Where("e.id = ?", edgeID)
 	} else {
-		query = query.Where(`e.last_seen_at >= ? AND e.tunnel_ingress_live_port = e.tunnel_ingress_port
-			AND a.relay_verified AND a.observed_at >= ?`, freshSince, freshSince)
+		query = query.Where("e.last_seen_at >= ? AND e.tunnel_ingress_live_port = e.tunnel_ingress_port AND a.relay_verified AND a.observed_at >= ?", freshSince, freshSince)
 	}
-	var items []VerifiedComputeRelayAttachment
-	err := query.Order("a.compute_node_id, a.rtt_ms, a.relay_id").Scan(&items).Error
+	var items []ComputeEdgeSession
+	err := query.Scan(&items).Error
 	return items, err
 }
 
-// ClearComputeRelayAttachments deletes the Relay leases for a Compute node.
-func ClearComputeRelayAttachments(ctx context.Context, computeNodeID uint) ([]uint, error) {
+// ListComputeEdgeSessions is the operator topology projection across all assigned nodes.
+func ListComputeEdgeSessions(ctx context.Context, now time.Time) ([]ComputeEdgeSession, error) {
+	var items []ComputeEdgeSession
+	err := computeEdgeSessionQuery(ctx, now).Scan(&items).Error
+	return items, err
+}
+
+func computeEdgeSessionQuery(ctx context.Context, now time.Time) *gorm.DB {
+	return db.DB(db.WithPrimaryReads(ctx)).Table("of_compute_edge_attachments AS a").
+		Select("a.*, n.access_token AS node_token, e.node_id AS edge_node_public_id").
+		Joins("JOIN of_nodes AS n ON n.id = a.compute_node_id AND n.node_type = ? AND n.quarantined_at IS NULL", model.OpenFlareComputeNodeType).
+		Joins("JOIN of_nodes AS e ON a.edge_node_id = e.id AND e.owner_user_id = n.owner_user_id AND e.node_type = 'edge_node' AND e.engine = 'pingora' AND e.quarantined_at IS NULL").
+		Where("e.owner_user_id <> 0 AND e.tunnel_ingress_port > 0 AND a.lease_expires_at > ?", now).
+		Order("a.compute_node_id, a.rtt_ms, a.edge_node_id")
+}
+
+// ClearComputeEdgeAttachments deletes the Relay leases for a Compute node.
+func ClearComputeEdgeAttachments(ctx context.Context, computeNodeID uint) ([]uint, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, errors.New(errDatabaseNotInitialized)
 	}
-	var relayIDs []uint
-	if err := conn.Session(&gorm.Session{}).Model(&model.ComputeRelayAttachment{}).
+	var edgeIDs []uint
+	if err := conn.Session(&gorm.Session{}).Model(&model.ComputeEdgeAttachment{}).
 		Where("compute_node_id = ?", computeNodeID).
-		Pluck("relay_id", &relayIDs).Error; err != nil {
+		Pluck("edge_node_id", &edgeIDs).Error; err != nil {
 		return nil, err
 	}
-	if len(relayIDs) == 0 {
+	if len(edgeIDs) == 0 {
 		return nil, nil
 	}
-	if err := conn.Where("compute_node_id = ?", computeNodeID).Delete(&model.ComputeRelayAttachment{}).Error; err != nil {
+	if err := conn.Where("compute_node_id = ?", computeNodeID).Delete(&model.ComputeEdgeAttachment{}).Error; err != nil {
 		return nil, err
 	}
-	return relayIDs, nil
+	return edgeIDs, nil
 }
 
-// ListComputeRelayAttachmentsForNode lists current Relay attachments owned by a Compute node.
-func ListComputeRelayAttachmentsForNode(ctx context.Context, computeNodeID uint) ([]model.ComputeRelayAttachment, error) {
+// ListComputeEdgeAttachmentsForNode lists current Relay attachments owned by a Compute node.
+func ListComputeEdgeAttachmentsForNode(ctx context.Context, computeNodeID uint) ([]model.ComputeEdgeAttachment, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, errors.New(errDatabaseNotInitialized)
 	}
-	var items []model.ComputeRelayAttachment
-	err := conn.Where("compute_node_id = ?", computeNodeID).Order("rtt_ms ASC, relay_id ASC").Find(&items).Error
+	var items []model.ComputeEdgeAttachment
+	err := conn.Where("compute_node_id = ?", computeNodeID).Order("rtt_ms ASC, edge_node_id ASC").Find(&items).Error
 	return items, err
 }
 
-// ListActiveComputeRelayAttachmentsForRelay lists authorized Compute Noise sessions for a Relay runtime config.
-func ListActiveComputeRelayAttachmentsForRelay(ctx context.Context, relayID uint, now time.Time) ([]VerifiedComputeRelayAttachment, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
-	}
-	var items []VerifiedComputeRelayAttachment
-	err := conn.Table("of_compute_relay_attachments AS a").
-		Select(`a.id, a.compute_node_id, a.relay_id, a.service_name, a.transport, a.session_token,
-			a.rtt_ms, a.active_streams, a.compute_verified, a.relay_verified, a.last_error, a.lease_expires_at, a.observed_at,
-			n.access_token AS node_token`).
-		Joins("JOIN of_nodes AS n ON n.id = a.compute_node_id AND n.quarantined_at IS NULL").
-		Joins("JOIN of_tunnel_relays AS r ON r.id = a.relay_id").
-		Where(authorizedComputeRelay, model.ComputePathKindRelay).
-		Where("a.relay_id = ? AND a.lease_expires_at > ?", relayID, now).
-		Order("a.compute_node_id ASC").
-		Scan(&items).Error
-	return items, err
-}
-
-// ListVerifiedComputeRelayAttachments lists non-expired Compute-to-Relay Noise sessions eligible for Edge routing & probes.
-func ListVerifiedComputeRelayAttachments(ctx context.Context, now, minSeenAt time.Time, requireVerified bool) ([]VerifiedComputeRelayAttachment, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
-	}
-	query := conn.Table("of_compute_relay_attachments AS a").
-		Select(`a.id, a.compute_node_id, a.relay_id, r.relay_id AS relay_public_id, r.name AS relay_name,
-			a.service_name, a.transport, a.session_token, a.rtt_ms, a.active_streams,
-			a.compute_verified, a.relay_verified, a.last_error, a.lease_expires_at, a.observed_at,
-			r.gateway_addr, r.gateway_port, r.gateway_tls, r.gateway_secret, r.public_addr, r.transport_port, r.noise_public_key`).
-		Joins(computeRelayGatewayJoin).
-		Joins("JOIN of_nodes AS n ON n.id = a.compute_node_id AND n.quarantined_at IS NULL").
-		Where(authorizedComputeRelay, model.ComputePathKindRelay).
-		Where(availableComputeGateway, now)
-	if requireVerified {
-		query = query.Where("a.relay_verified = ? AND (a.observed_at IS NULL OR a.observed_at >= ?)", true, minSeenAt)
-	}
-	var items []VerifiedComputeRelayAttachment
-	err := query.Order("a.compute_node_id ASC, a.rtt_ms ASC, a.relay_id ASC").Scan(&items).Error
-	return items, err
-}
-
-// UpdateComputeHeartbeatRelayStates records Compute's own observed state for its connected Relays.
-func UpdateComputeHeartbeatRelayStates(ctx context.Context, computeNodeID uint, now time.Time, rttByRelay map[uint]int64, activeStreamsByRelay map[uint]int64, errorsByRelay map[uint]string) error {
+// UpdateComputeHeartbeatEdgeStates records Compute's own observed state for its connected Relays.
+func UpdateComputeHeartbeatEdgeStates(ctx context.Context, computeNodeID uint, now time.Time, rttByRelay map[uint]int64, activeStreamsByRelay map[uint]int64, errorsByRelay map[uint]string) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return errors.New(errDatabaseNotInitialized)
 	}
-	var rows []model.ComputeRelayAttachment
+	var rows []model.ComputeEdgeAttachment
 	if err := conn.Session(&gorm.Session{}).Where("compute_node_id = ?", computeNodeID).Find(&rows).Error; err != nil {
 		return err
 	}
 	for _, row := range rows {
-		rtt, connected := rttByRelay[row.RelayID]
-		lastErr := strings.TrimSpace(errorsByRelay[row.RelayID])
+		rtt, connected := rttByRelay[row.EdgeNodeID]
+		lastErr := strings.TrimSpace(errorsByRelay[row.EdgeNodeID])
 		updates := map[string]any{
 			"compute_verified": connected,
 			colLastError:       lastErr,
 		}
 		if connected {
 			updates[colRelayRTTMs] = rtt
-			updates["active_streams"] = activeStreamsByRelay[row.RelayID]
+			updates["active_streams"] = activeStreamsByRelay[row.EdgeNodeID]
 			updates["observed_at"] = now
 		}
 		if err := conn.Session(&gorm.Session{}).Model(&row).Updates(updates).Error; err != nil {
@@ -236,14 +175,14 @@ func UpdateComputeHeartbeatRelayStates(ctx context.Context, computeNodeID uint, 
 	return nil
 }
 
-// UpdateRelayHeartbeatComputeStates marks Compute Noise attachments observed alive in Relay heartbeats.
-func UpdateRelayHeartbeatComputeStates(ctx context.Context, relayID uint, now time.Time, verified map[string]struct{ RTTMs, ActiveStreams int64 }) (bool, error) {
+// UpdateEdgeHeartbeatComputeStates marks Compute Noise attachments observed alive in Relay heartbeats.
+func UpdateEdgeHeartbeatComputeStates(ctx context.Context, edgeID uint, now time.Time, verified map[string]struct{ RTTMs, ActiveStreams int64 }) (bool, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return false, errors.New(errDatabaseNotInitialized)
 	}
-	var rows []model.ComputeRelayAttachment
-	if err := conn.Session(&gorm.Session{}).Where("relay_id = ? AND lease_expires_at > ?", relayID, now).Find(&rows).Error; err != nil {
+	var rows []model.ComputeEdgeAttachment
+	if err := conn.Session(&gorm.Session{}).Where("edge_node_id = ? AND lease_expires_at > ?", edgeID, now).Find(&rows).Error; err != nil {
 		return false, err
 	}
 	changed := false

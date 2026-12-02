@@ -133,20 +133,21 @@ func persistComputeConnectedRelays(ctx context.Context, computeNodeID uint, item
 	streamsByRelay := make(map[uint]int64, len(items))
 	errorsByRelay := make(map[uint]string, len(items))
 	for _, item := range items {
-		if item.RelayID == 0 {
+		if item.RelayID < protocol.EdgeAttachmentTargetBase {
 			continue
 		}
+		edgeID := item.RelayID - protocol.EdgeAttachmentTargetBase
 		if strings.TrimSpace(item.LastError) != "" && strings.EqualFold(strings.TrimSpace(item.State), "failed") {
-			errorsByRelay[item.RelayID] = strings.TrimSpace(item.LastError)
+			errorsByRelay[edgeID] = strings.TrimSpace(item.LastError)
 			continue
 		}
-		rttByRelay[item.RelayID] = max(0, item.RTTMs)
-		streamsByRelay[item.RelayID] = max(0, item.ActiveStreams)
+		rttByRelay[edgeID] = max(0, item.RTTMs)
+		streamsByRelay[edgeID] = max(0, item.ActiveStreams)
 		if errText := strings.TrimSpace(item.LastError); errText != "" {
-			errorsByRelay[item.RelayID] = errText
+			errorsByRelay[edgeID] = errText
 		}
 	}
-	return repository.UpdateComputeHeartbeatRelayStates(ctx, computeNodeID, now, rttByRelay, streamsByRelay, errorsByRelay)
+	return repository.UpdateComputeHeartbeatEdgeStates(ctx, computeNodeID, now, rttByRelay, streamsByRelay, errorsByRelay)
 }
 
 // ComputeHeartbeatHandler returns only the standalone node's compute assignments and onboarding directives.
@@ -155,7 +156,7 @@ func persistComputeConnectedRelays(ctx context.Context, computeNodeID uint, item
 // @Accept json
 // @Produce json
 // @Security AgentTokenAuth
-// @Param body body agent.computeHeartbeatInput true "Agent 版本、节点资源、执行器容量与直连监听状态"
+// @Param body body agent.computeHeartbeatInput true "Agent 版本、节点资源、执行器容量与接入状态"
 // @Success 200 {object} response.Any{data=protocol.ConfigManifest}
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any
@@ -182,13 +183,13 @@ func ComputeHeartbeatHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, response.OK(manifest))
 }
 
-// NegotiateComputeRelaysHandler issues direct Noise attachment grants between a Compute node and healthy Relays.
-// @Summary 协商计算节点到 Relay 的穿透会话
+// NegotiateComputeRelaysHandler issues Noise attachment grants between a Compute node and Edge.
+// @Summary 协商计算节点到 Edge 的接入会话
 // @Tags openflare-agent
 // @Accept json
 // @Produce json
 // @Security AgentTokenAuth
-// @Param body body protocol.ComputeRelayNegotiateRequest true "计算节点探测到的可用 Relay 列表"
+// @Param body body protocol.ComputeRelayNegotiateRequest true "计算节点探测到的可用 Edge 列表"
 // @Success 200 {object} response.Any{data=protocol.ComputeRelayNegotiateResponse}
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any

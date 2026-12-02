@@ -9,30 +9,16 @@ import (
 	"time"
 )
 
-// ComputeConnectionMode limits which path type an instance can use.
-type ComputeConnectionMode string
-
-// AllowsPath selects a legacy private path. Relay requires a selected pool.
-func (mode ComputeConnectionMode) AllowsPath(kind string) bool {
-	if mode == "" {
-		return kind == ComputePathKindLocalUnix
-	}
-	return string(mode) == kind
-}
-
 // Compute path selection priorities, diagnostic codes, outcomes, and relay observation windows.
 const (
 	// ComputePathKindLocalUnix connects an Edge node to a colocated Compute executor via Unix domain socket.
 	ComputePathKindLocalUnix = "local_unix"
-	// ComputePathKindRelay connects an Edge node to a Compute executor via a Relay Noise attachment.
-	ComputePathKindRelay = "relay"
 	// ComputePathKindEdgeMesh reaches a colocated executor through an authorized Edge QUIC path.
 	ComputePathKindEdgeMesh = "ofc"
 	// ComputePathKindEdgeIngress reaches a Compute instance attached to the local Edge listener.
 	ComputePathKindEdgeIngress = "edge_ingress"
 
 	ComputePathPriorityLocalUnix   = 1
-	ComputePathPriorityRelay       = 3
 	ComputePathPriorityEdgeIngress = 3
 	computePathPriorityUnknown     = 99
 
@@ -57,12 +43,12 @@ const (
 	ComputeObservationStaleWindow = 10 * time.Minute
 )
 
-// ComputeRelayAttachment tracks a direct Compute-to-Relay Rathole Noise session lease.
-type ComputeRelayAttachment struct {
+// ComputeEdgeAttachment tracks a Compute session on an Edge listener.
+type ComputeEdgeAttachment struct {
 	ID              uint       `json:"id" gorm:"primaryKey"`
-	ComputeNodeID   uint       `json:"compute_node_id" gorm:"uniqueIndex:idx_of_compute_relay_node_relay;not null"`
-	RelayID         uint       `json:"relay_id" gorm:"index:idx_of_compute_relay_relay;uniqueIndex:idx_of_compute_relay_node_relay;uniqueIndex:idx_of_compute_relay_service;not null"`
-	ServiceName     string     `json:"service_name" gorm:"size:128;uniqueIndex:idx_of_compute_relay_service;not null"`
+	ComputeNodeID   uint       `json:"compute_node_id" gorm:"uniqueIndex:idx_of_compute_edge_node_edge;not null"`
+	EdgeNodeID      uint       `json:"edge_node_id" gorm:"index:idx_of_compute_edge_lease;uniqueIndex:idx_of_compute_edge_node_edge;uniqueIndex:idx_of_compute_edge_service;not null"`
+	ServiceName     string     `json:"service_name" gorm:"size:128;uniqueIndex:idx_of_compute_edge_service;not null"`
 	Transport       string     `json:"transport" gorm:"size:16;not null;default:'noise'"`
 	SessionToken    string     `json:"-" gorm:"size:128;not null;default:''"`
 	RTTMs           int64      `json:"rtt_ms" gorm:"not null;default:0"`
@@ -70,15 +56,15 @@ type ComputeRelayAttachment struct {
 	ComputeVerified bool       `json:"compute_verified" gorm:"not null;default:false"`
 	RelayVerified   bool       `json:"relay_verified" gorm:"not null;default:false"`
 	LastError       string     `json:"last_error,omitempty" gorm:"type:text;not null;default:''"`
-	LeaseExpiresAt  time.Time  `json:"lease_expires_at" gorm:"index:idx_of_compute_relay_relay;not null"`
+	LeaseExpiresAt  time.Time  `json:"lease_expires_at" gorm:"index:idx_of_compute_edge_lease;not null"`
 	ObservedAt      *time.Time `json:"observed_at,omitempty"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
 }
 
 // TableName returns the GORM table name.
-func (ComputeRelayAttachment) TableName() string {
-	return "of_compute_relay_attachments"
+func (ComputeEdgeAttachment) TableName() string {
+	return "of_compute_edge_attachments"
 }
 
 // ComputePathObservation persists a real Edge-to-Compute path probe or live call observation.
@@ -109,8 +95,10 @@ func ComputePathPriority(kind string) int {
 	switch strings.TrimSpace(kind) {
 	case ComputePathKindLocalUnix:
 		return ComputePathPriorityLocalUnix
-	case ComputePathKindRelay:
-		return ComputePathPriorityRelay
+	case ComputePathKindEdgeIngress:
+		return ComputePathPriorityEdgeIngress
+	case ComputePathKindEdgeMesh:
+		return 4
 	default:
 		return computePathPriorityUnknown
 	}

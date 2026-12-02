@@ -91,9 +91,6 @@ type OpenFlareNode struct {
 	ComputeCapacityAt         *time.Time `json:"-"`
 	HostFingerprint           string     `json:"host_fingerprint,omitempty" gorm:"size:64;not null;default:''"`
 	ComputeInvokeSocket       string     `json:"compute_invoke_socket,omitempty" gorm:"size:512;not null;default:''"`
-
-	ComputeConnectionMode ComputeConnectionMode `json:"compute_connection_mode,omitempty" gorm:"size:16;not null;default:''"`
-	ComputeRelayPoolID    uint                  `json:"compute_relay_pool_id,omitempty" gorm:"not null;default:0"`
 }
 
 // TableName returns the GORM table name.

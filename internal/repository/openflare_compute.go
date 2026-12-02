@@ -204,7 +204,6 @@ type ReadyComputeReplica struct {
 	NodeID             uint
 	NodeType           string
 	ReadyUntil         time.Time
-	ConnectionMode     model.ComputeConnectionMode
 	HostFingerprint    string
 	InvokeSocket       string
 	Capabilities       string

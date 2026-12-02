@@ -50,7 +50,7 @@ func setupProtocolTestEnv(t *testing.T) (*gin.Engine, func()) {
 		&model.Tunnel{},
 		&model.TunnelConnector{},
 		&model.TunnelAttachment{},
-		&model.ComputeRelayAttachment{},
+		&model.ComputeEdgeAttachment{},
 		&model.TunnelService{},
 		&model.Zone{},
 		&model.ZoneDomain{},

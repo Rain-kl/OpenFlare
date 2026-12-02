@@ -232,18 +232,13 @@ func HeartbeatRelay(ctx context.Context, relay *model.TunnelRelay, payload proto
 		return nil, err
 	}
 
-	proofs, computeProofs := collectVerifiedAttachmentProofs(payload.VerifiedAttachments)
+	proofs, _ := collectVerifiedAttachmentProofs(payload.VerifiedAttachments)
 	routingChanged, err := repository.ReconcileRelayVerifiedAttachments(ctx, relay.ID, proofs, now, leaseTTL)
 	if err != nil {
 		logger.ErrorF(ctx, "reconcile relay verified attachments failed: relay_id=%s err=%v", relay.RelayID, err)
 		return nil, err
 	}
-	computeChanged, err := repository.UpdateRelayHeartbeatComputeStates(ctx, relay.ID, now, computeProofs)
-	if err != nil {
-		logger.ErrorF(ctx, "reconcile compute relay attachments failed: relay_id=%s err=%v", relay.RelayID, err)
-		return nil, err
-	}
-	if routingChanged || computeChanged {
+	if routingChanged {
 		websocket.NotifyAgentConfigChanged(ctx)
 	}
 
@@ -255,7 +250,7 @@ func HeartbeatRelay(ctx context.Context, relay *model.TunnelRelay, payload proto
 		Draining:          relay.Draining,
 		Quarantined:       relay.IsQuarantined(),
 		QuarantineReason:  relay.QuarantineReason,
-		ForceSync:         routingChanged || computeChanged,
+		ForceSync:         routingChanged,
 		UpdateSettings:    buildTunnelUpdateSettings(ctx, relay.AutoUpdateEnabled, relay.UpdateRequested, relay.UpdateChannel, relay.UpdateTag),
 	}, nil
 }
@@ -408,7 +403,6 @@ func GetRelayRuntimeConfig(ctx context.Context, relay *model.TunnelRelay, comput
 		services = append(services, spec)
 	}
 
-	services = append(services, collectRelayComputeServices(ctx, relay, computeSupported, now)...)
 	// Include enabled L4 TCP/UDP services assigned to this relay (kept active until relay_id is cleared).
 	services = append(services, collectRelayL4Services(ctx, relay.ID, tunnels, attachedTunnels)...)
 
@@ -434,19 +428,7 @@ func GetRelayRuntimeConfig(ctx context.Context, relay *model.TunnelRelay, comput
 	}, nil
 }
 
-func collectRelayComputeServices(ctx context.Context, relay *model.TunnelRelay, computeSupported bool, now time.Time) []protocol.RelayServiceSpec {
-	if !computeSupported || relay.Draining {
-		return nil
-	}
-	attachments, err := repository.ListActiveComputeRelayAttachmentsForRelay(ctx, relay.ID, now)
-	if err != nil {
-		logger.ErrorF(ctx, "list compute relay attachments failed: relay_id=%s err=%v", relay.RelayID, err)
-		return nil
-	}
-	return computeAttachmentServices(attachments)
-}
-
-func computeAttachmentServices(attachments []repository.VerifiedComputeRelayAttachment) []protocol.RelayServiceSpec {
+func computeAttachmentServices(attachments []repository.ComputeEdgeSession) []protocol.RelayServiceSpec {
 	out := make([]protocol.RelayServiceSpec, 0, len(attachments))
 	for _, att := range attachments {
 		if att.SessionToken == "" || att.NodeToken == "" {

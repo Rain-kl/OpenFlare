@@ -195,7 +195,6 @@ it('creates a compute instance from its list and links to the Compute installer'
     name: 'Wasm runtime',
     node_type: 'compute_node',
     status: 'pending',
-    compute_connection_mode: 'local_unix',
     access_token: 'fixture-compute-token',
   } satisfies NodeItem;
   vi.mocked(NodeService.listNodePage)

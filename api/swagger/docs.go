@@ -4820,7 +4820,7 @@ const docTemplate = `{
                 "summary": "独立计算节点心跳",
                 "parameters": [
                     {
-                        "description": "Agent 版本、节点资源、执行器容量与直连监听状态",
+                        "description": "Agent 版本、节点资源、执行器容量与接入状态",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -5168,10 +5168,10 @@ const docTemplate = `{
                 "tags": [
                     "openflare-agent"
                 ],
-                "summary": "协商计算节点到 Relay 的穿透会话",
+                "summary": "协商计算节点到 Edge 的接入会话",
                 "parameters": [
                     {
-                        "description": "计算节点探测到的可用 Relay 列表",
+                        "description": "计算节点探测到的可用 Edge 列表",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -33777,12 +33777,6 @@ const docTemplate = `{
                 "capacity_weight": {
                     "type": "integer"
                 },
-                "compute_connection_mode": {
-                    "type": "string"
-                },
-                "compute_relay_pool_id": {
-                    "type": "integer"
-                },
                 "geo_latitude": {
                     "type": "number"
                 },
@@ -34098,14 +34092,8 @@ const docTemplate = `{
                 "compute_capacity_at": {
                     "type": "string"
                 },
-                "compute_connection_mode": {
-                    "type": "string"
-                },
                 "compute_invoke_socket": {
                     "type": "string"
-                },
-                "compute_relay_pool_id": {
-                    "type": "integer"
                 },
                 "created_at": {
                     "type": "string"
@@ -43154,14 +43142,8 @@ const docTemplate = `{
                 "capacity_weight": {
                     "type": "integer"
                 },
-                "compute_connection_mode": {
-                    "type": "string"
-                },
                 "compute_invoke_socket": {
                     "type": "string"
-                },
-                "compute_relay_pool_id": {
-                    "type": "integer"
                 },
                 "contract_version": {
                     "type": "integer"

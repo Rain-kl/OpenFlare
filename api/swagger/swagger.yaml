@@ -3114,10 +3114,6 @@ definitions:
         type: integer
       capacity_weight:
         type: integer
-      compute_connection_mode:
-        type: string
-      compute_relay_pool_id:
-        type: integer
       geo_latitude:
         type: number
       geo_longitude:
@@ -3324,12 +3320,8 @@ definitions:
         $ref: '#/definitions/model.ComputeCapacity'
       compute_capacity_at:
         type: string
-      compute_connection_mode:
-        type: string
       compute_invoke_socket:
         type: string
-      compute_relay_pool_id:
-        type: integer
       created_at:
         type: string
       current_version:
@@ -9306,12 +9298,8 @@ definitions:
         type: integer
       capacity_weight:
         type: integer
-      compute_connection_mode:
-        type: string
       compute_invoke_socket:
         type: string
-      compute_relay_pool_id:
-        type: integer
       contract_version:
         type: integer
       created_at:
@@ -12898,7 +12886,7 @@ paths:
       consumes:
       - application/json
       parameters:
-      - description: Agent 版本、节点资源、执行器容量与直连监听状态
+      - description: Agent 版本、节点资源、执行器容量与接入状态
         in: body
         name: body
         required: true
@@ -13119,7 +13107,7 @@ paths:
       consumes:
       - application/json
       parameters:
-      - description: 计算节点探测到的可用 Relay 列表
+      - description: 计算节点探测到的可用 Edge 列表
         in: body
         name: body
         required: true
@@ -13159,7 +13147,7 @@ paths:
             $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
       security:
       - AgentTokenAuth: []
-      summary: 协商计算节点到 Relay 的穿透会话
+      summary: 协商计算节点到 Edge 的接入会话
       tags:
       - openflare-agent
   /api/v1/agent/config/pull:
