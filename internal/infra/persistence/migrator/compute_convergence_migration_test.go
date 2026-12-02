@@ -122,9 +122,20 @@ func testComputeConvergenceForDialect(
 			(site_name, origin_url, enabled, upstream_type, compute_project_id, created_at, updated_at)
 			VALUES ('legacy.example', '', true, 'compute', 21, ?, ?)`, now, now).Error)
 
+		require.NoError(t, conn.Exec(`INSERT INTO of_compute_relay_attachments
+			(compute_node_id, relay_id, service_name, session_token, lease_expires_at, created_at, updated_at)
+			VALUES (11, 2147483660, 'edge-session', 'edge-session-token', ?, ?, ?), (11, 1, 'relay-session', 'obsolete-token', ?, ?, ?)`, readyUntil, now, now, readyUntil, now, now).Error)
+
 		report, err := runRelationalMigrations(conn, dialect, dialect, directory)
 		require.NoError(t, err)
 		require.True(t, report.Applied)
+
+		require.False(t, conn.Migrator().HasTable("of_compute_relay_attachments"))
+		var sessions []model.ComputeEdgeAttachment
+		require.NoError(t, conn.Find(&sessions).Error)
+		require.Len(t, sessions, 1)
+		require.EqualValues(t, 12, sessions[0].EdgeNodeID)
+		require.Equal(t, "edge-session", sessions[0].ServiceName)
 
 		prevDB := db.DB(context.Background())
 		db.SetDB(conn)

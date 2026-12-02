@@ -123,7 +123,7 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.False(t, db.Migrator().HasColumn(&model.Tunnel{}, "compute_call_seed"))
 	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "host_fingerprint"))
 	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "compute_invoke_socket"))
-	require.True(t, db.Migrator().HasTable(&model.ComputeRelayAttachment{}))
+	require.True(t, db.Migrator().HasTable("of_compute_relay_attachments"))
 	require.True(t, db.Migrator().HasTable(&model.ComputePathObservation{}))
 	require.NoError(t, db.Exec(`UPDATE of_performance_policies SET settings_json = ?
 		WHERE preset_key = 'default'`, `{"ofc_peer_port":9443,"cache_disk_capacity_mib":256,"ofc_disk_capacity_mib":0}`).Error)
@@ -142,8 +142,12 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.JSONEq(t, "{}", policySettings)
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202612010006))
 	require.False(t, db.Migrator().HasColumn(&model.TunnelRelay{}, "compute_gateway_url"))
-	var legacyConnection model.OpenFlareNode
-	require.NoError(t, db.Select("compute_connection_mode", "compute_relay_pool_id").
+	var legacyConnection struct {
+		ComputeConnectionMode string
+		ComputeRelayPoolID    uint
+		OwnerUserID           uint64
+	}
+	require.NoError(t, db.Table("of_nodes").Select("compute_connection_mode", "compute_relay_pool_id").
 		Where("node_id = ?", "ofc-legacy").Take(&legacyConnection).Error)
 	require.Empty(t, legacyConnection.ComputeConnectionMode)
 	require.Zero(t, legacyConnection.ComputeRelayPoolID)
@@ -164,7 +168,7 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.EqualValues(t, ownerID, projectCompute.OwnerUserID)
 	require.NoError(t, db.First(&project, project.ID).Error)
 	require.EqualValues(t, ownerID, project.OwnerUserID)
-	require.NoError(t, db.Where("node_id = ?", "ofc-legacy").Take(&legacyConnection).Error)
+	require.NoError(t, db.Table("of_nodes").Where("node_id = ?", "ofc-legacy").Take(&legacyConnection).Error)
 	require.EqualValues(t, ownerID, legacyConnection.OwnerUserID)
 	require.True(t, db.Migrator().HasIndex(&model.OpenFlareNodeTag{}, "uidx_of_node_tags_owner_slug"))
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202612020009))
@@ -205,7 +209,7 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "compute_connection_mode"))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611300012))
 	require.False(t, db.Migrator().HasTable(&model.ComputePathObservation{}))
-	require.False(t, db.Migrator().HasTable(&model.ComputeRelayAttachment{}))
+	require.False(t, db.Migrator().HasTable("of_compute_relay_attachments"))
 	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "host_fingerprint"))
 	require.True(t, db.Migrator().HasColumn(&model.Tunnel{}, "compute_node_id"))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611300006))

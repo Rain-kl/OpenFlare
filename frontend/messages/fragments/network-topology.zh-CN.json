@@ -33,7 +33,7 @@
     "access": {
       "verified_unix": "已通过本机 Unix Socket 连通",
       "verified_direct": "已通过直连端点连通",
-      "verified_relay": "已通过中继穿透连通",
+      "verified_edge_ingress": "已通过 Edge 接入连通",
       "candidate": "已有候选路径，等待 Edge 验证",
       "no_candidate_paths": "无可用候选路径",
       "connection_failed": "路径连接失败",

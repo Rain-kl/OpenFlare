@@ -35,7 +35,7 @@ func setupTopologyTestDB(t *testing.T) (context.Context, *gorm.DB) {
 		&model.TunnelAttachment{},
 		&model.TunnelService{},
 		&model.ProxyRoute{},
-		&model.ComputeRelayAttachment{},
+		&model.ComputeEdgeAttachment{},
 		&model.ComputePathObservation{},
 	))
 	return context.Background(), gdb
@@ -47,16 +47,16 @@ func TestTopologyProjectsOnlyRealComputeObservationsAndDiagnosticStates(t *testi
 
 	edge := model.OpenFlareNode{
 		NodeID: "edge-1", Name: "Edge-1", NodeType: "edge_node", Engine: "pingora",
-		HostFingerprint: "host-a", LastSeenAt: &now,
+		HostFingerprint: "host-a", LastSeenAt: &now, OwnerUserID: 42, TunnelIngressPort: 7443,
 	}
 	unprobedCompute := model.OpenFlareNode{
 		NodeID: "compute-unprobed", Name: "Unprobed Compute", NodeType: model.OpenFlareComputeNodeType, Engine: "pingora",
-		HostFingerprint: "host-a", ComputeInvokeSocket: "/run/openflare-compute/function.sock",
+		OwnerUserID: 42, HostFingerprint: "host-a", ComputeInvokeSocket: "/run/openflare-compute/function.sock",
 		LastSeenAt: &now,
 	}
 	isolatedCompute := model.OpenFlareNode{
 		NodeID: "compute-isolated", Name: "Isolated Compute", NodeType: model.OpenFlareComputeNodeType, Engine: "pingora",
-		HostFingerprint: "host-isolated", LastSeenAt: &now,
+		OwnerUserID: 42, HostFingerprint: "host-isolated", LastSeenAt: &now,
 	}
 	relay := model.TunnelRelay{
 		RelayID: "relay-1", Name: "Relay-1", AccessToken: "relay-tok", GatewaySecret: "gw-sec",
@@ -95,12 +95,6 @@ func TestTopologyProjectsOnlyRealComputeObservationsAndDiagnosticStates(t *testi
 	require.Equal(t, model.ComputeDiagnosticNoCandidatePaths, byName["Isolated Compute"].DiagnosticCode)
 
 	// 2. Real same-host unix probe succeeds, and real relay attachment + relay probe are observed.
-	pool := model.TunnelRelayPool{PoolKey: "compute", Name: "Compute"}
-	require.NoError(t, db.Create(&pool).Error)
-	require.NoError(t, db.Model(&relay).Update("pool_id", pool.ID).Error)
-	require.NoError(t, db.Model(&isolatedCompute).Updates(map[string]any{
-		"compute_connection_mode": model.ComputePathKindRelay, "compute_relay_pool_id": pool.ID,
-	}).Error)
 	require.NoError(t, repository.UpsertComputePathObservations(ctx, []model.ComputePathObservation{
 		{
 			EdgeNodeID: edge.ID, ComputeNodeID: unprobedCompute.ID, PathKind: model.ComputePathKindLocalUnix,
@@ -108,14 +102,14 @@ func TestTopologyProjectsOnlyRealComputeObservationsAndDiagnosticStates(t *testi
 			RTTMs: 0.4, HTTPCode: 204, ObservedAt: now,
 		},
 		{
-			EdgeNodeID: edge.ID, ComputeNodeID: isolatedCompute.ID, PathKind: model.ComputePathKindRelay, RelayID: relay.ID,
+			EdgeNodeID: edge.ID, ComputeNodeID: isolatedCompute.ID, PathKind: model.ComputePathKindEdgeMesh,
 			Source: "probe", Outcome: model.ComputeOutcomeExecutorNotReady, DiagnosticCode: model.ComputeDiagnosticExecutorNotReady,
 			RTTMs: 14.2, HTTPCode: 503, ObservedAt: now,
 		},
 	}))
 	obsTime := now
-	require.NoError(t, db.Create(&model.ComputeRelayAttachment{
-		ComputeNodeID: isolatedCompute.ID, RelayID: relay.ID,
+	require.NoError(t, db.Create(&model.ComputeEdgeAttachment{
+		ComputeNodeID: isolatedCompute.ID, EdgeNodeID: edge.ID,
 		ServiceName: fmt.Sprintf("compute_node_%d", isolatedCompute.ID),
 		Transport:   model.TunnelTransportNoise, SessionToken: "cmp_tok",
 		RTTMs: 9, ComputeVerified: true, RelayVerified: true,
@@ -143,11 +137,11 @@ func TestTopologyProjectsOnlyRealComputeObservationsAndDiagnosticStates(t *testi
 	require.Equal(t, nodeID("compute", unprobedCompute.ID), byProto["unix"].Target)
 
 	require.Equal(t, "connected", byProto["noise"].Status)
-	require.Equal(t, nodeID("relay", relay.ID), byProto["noise"].Source)
+	require.Equal(t, nodeID("edge", edge.ID), byProto["noise"].Source)
 	require.Equal(t, nodeID("compute", isolatedCompute.ID), byProto["noise"].Target)
 
-	require.Equal(t, "failed", byProto["relay"].Status)
-	require.Equal(t, model.ComputeDiagnosticExecutorNotReady, byProto["relay"].DiagnosticCode)
+	require.Equal(t, "failed", byProto["quic"].Status)
+	require.Equal(t, model.ComputeDiagnosticExecutorNotReady, byProto["quic"].DiagnosticCode)
 
 	// 3. Changing Edge host_fingerprint drops stale local_unix observation instead of reporting verified_unix.
 	require.NoError(t, db.Model(&edge).Update("host_fingerprint", "host-b").Error)

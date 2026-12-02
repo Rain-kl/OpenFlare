@@ -33,7 +33,7 @@ export function accessTone(access?: string) {
   if (
     access === 'verified_unix' ||
     access === 'verified_direct' ||
-    access === 'verified_relay'
+    access === 'verified_edge_ingress'
   ) {
     return 'success';
   }

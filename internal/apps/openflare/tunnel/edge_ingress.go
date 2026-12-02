@@ -112,7 +112,7 @@ func VerifyEdgeTunnelReport(ctx context.Context, node *model.OpenFlareNode, repo
 	if err != nil || !node.HasCapability(protocol.ComputeEdgeIngressCapability) {
 		return changed, err
 	}
-	computeChanged, err := repository.UpdateRelayHeartbeatComputeStates(ctx, edgeTunnelTargetBase+node.ID, now, computeProofs)
+	computeChanged, err := repository.UpdateEdgeHeartbeatComputeStates(ctx, node.ID, now, computeProofs)
 	return changed || computeChanged, err
 }
 

@@ -30,7 +30,7 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 	ctx := context.Background()
 	conn := db.DB(ctx)
 	require.NoError(t, conn.AutoMigrate(&model.ComputeTarget{}, &model.OpenFlareNodeTag{}, &model.OpenFlareNodeTagBinding{}, &model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{},
-		&model.ComputeRelayAttachment{}, &model.ComputePathObservation{}, &analytics.ComputeMetricSnapshot{}))
+		&model.ComputeEdgeAttachment{}, &model.ComputePathObservation{}, &analytics.ComputeMetricSnapshot{}))
 	executor := model.OpenFlareNode{NodeID: "private-executor", Name: "private", Engine: enginePingora,
 		OwnerUserID: 1, NodeType: model.OpenFlareComputeNodeType, AccessToken: "fixture-private-agent"}
 	edge := model.OpenFlareNode{NodeID: "public-edge", Name: "public", Engine: enginePingora,
