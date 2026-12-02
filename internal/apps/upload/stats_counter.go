@@ -8,8 +8,8 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 // RebuildUploadStats rebuilds all incremental stats from current upload records.

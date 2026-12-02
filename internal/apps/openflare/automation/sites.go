@@ -13,11 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/proxy_route"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/zone"
-	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/openflare/routeidentity"
-	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/proxy_route"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/zone"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/routeidentity"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 // ZoneSummary identifies a registered root domain.

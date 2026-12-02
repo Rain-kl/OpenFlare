@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/Rain-kl/Wavelet/internal/openflare/routeidentity"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/routeidentity"
 )
 
 func normalizeOriginName(name string, address string) string {

@@ -10,12 +10,12 @@ import (
 	"strings"
 	"time"
 
-	ofgeoip "github.com/Rain-kl/Wavelet/internal/apps/openflare/geoip"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/qualityapi"
-	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
-	pkggeoip "github.com/Rain-kl/Wavelet/pkg/geoip"
-	pkgnetintel "github.com/Rain-kl/Wavelet/pkg/netintel"
+	ofgeoip "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
+	pkggeoip "github.com/Rain-kl/OpenFlare/pkg/geoip"
+	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 )
 
 const (

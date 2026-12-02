@@ -6,8 +6,8 @@ package task
 import (
 	"testing"
 
-	"github.com/Rain-kl/Wavelet/internal/infra/task"
-	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/infra/task"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/stretchr/testify/assert"
 )
 

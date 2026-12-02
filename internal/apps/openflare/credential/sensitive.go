@@ -10,8 +10,8 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/Rain-kl/Wavelet/internal/infra/config"
-	"github.com/Rain-kl/Wavelet/pkg/util"
+	"github.com/Rain-kl/OpenFlare/internal/infra/config"
+	"github.com/Rain-kl/OpenFlare/pkg/util"
 )
 
 // Prefix identifies values encrypted with the current credential format.

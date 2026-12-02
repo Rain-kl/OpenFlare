@@ -6,10 +6,10 @@ package tunnel
 import (
 	"net/http"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/websocket"
-	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
-	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
-	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
+	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
+	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/gin-gonic/gin"
 )
 

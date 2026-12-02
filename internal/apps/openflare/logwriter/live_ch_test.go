@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/logwriter"
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
-	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/logwriter"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // Run with Docker ClickHouse + config.yaml:

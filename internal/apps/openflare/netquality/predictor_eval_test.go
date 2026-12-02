@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
-	"github.com/Rain-kl/Wavelet/internal/model"
-	pkgnetintel "github.com/Rain-kl/Wavelet/pkg/netintel"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"github.com/stretchr/testify/require"
 )
 

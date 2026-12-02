@@ -12,11 +12,11 @@ import (
 	"strings"
 	"sync"
 
-	geodata "github.com/Rain-kl/Wavelet/internal/apps/openflare/geoip/data"
-	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/repository"
-	pkggeoip "github.com/Rain-kl/Wavelet/pkg/geoip"
-	"github.com/Rain-kl/Wavelet/pkg/logger"
+	geodata "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip/data"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
+	pkggeoip "github.com/Rain-kl/OpenFlare/pkg/geoip"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
 const (

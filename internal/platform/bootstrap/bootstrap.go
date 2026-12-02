@@ -9,17 +9,17 @@ import (
 	"context"
 	"sync"
 
-	admin_push "github.com/Rain-kl/Wavelet/internal/apps/admin/push"
-	"github.com/Rain-kl/Wavelet/internal/apps/admin/push/custom_events"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/agent"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netquality"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/ping"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/smartdns"
-	"github.com/Rain-kl/Wavelet/internal/infra/task"
-	"github.com/Rain-kl/Wavelet/internal/listener"
-	"github.com/Rain-kl/Wavelet/internal/platform/lifecycle"
-	"github.com/Rain-kl/Wavelet/pkg/logger"
+	admin_push "github.com/Rain-kl/OpenFlare/internal/apps/admin/push"
+	"github.com/Rain-kl/OpenFlare/internal/apps/admin/push/custom_events"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/agent"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/ping"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/smartdns"
+	"github.com/Rain-kl/OpenFlare/internal/infra/task"
+	"github.com/Rain-kl/OpenFlare/internal/listener"
+	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
 // Options selects role-specific runtime bootstrap steps for the current process.

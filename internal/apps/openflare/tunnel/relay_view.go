@@ -11,13 +11,13 @@ import (
 	"strings"
 	"time"
 
-	ofgeoip "github.com/Rain-kl/Wavelet/internal/apps/openflare/geoip"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/websocket"
-	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/repository"
-	pkggeoip "github.com/Rain-kl/Wavelet/pkg/geoip"
-	"github.com/Rain-kl/Wavelet/pkg/geoip/iputil"
-	"github.com/Rain-kl/Wavelet/pkg/logger"
+	ofgeoip "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
+	pkggeoip "github.com/Rain-kl/OpenFlare/pkg/geoip"
+	"github.com/Rain-kl/OpenFlare/pkg/geoip/iputil"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
 // GetRelayBootstrapToken returns (initializing if empty) the global relay discovery bootstrap token.

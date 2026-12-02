@@ -7,8 +7,8 @@ package dashboard
 import (
 	"time"
 
-	ofws "github.com/Rain-kl/Wavelet/internal/apps/openflare/websocket"
-	"github.com/Rain-kl/Wavelet/internal/model"
+	ofws "github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 const (

@@ -4,7 +4,7 @@
 // Package main 是 OpenFlare 平台的程序入口
 package main
 
-import "github.com/Rain-kl/Wavelet/cmd/server/cli"
+import "github.com/Rain-kl/OpenFlare/cmd/server/cli"
 
 // @title OpenFlare API
 // @version 1.0.0

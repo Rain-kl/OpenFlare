@@ -7,7 +7,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/performance"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/performance"
 )
 
 // PerformancePolicy identifies a saved policy and its effective values.

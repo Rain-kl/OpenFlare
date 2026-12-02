@@ -4,7 +4,7 @@
 package v1
 
 import (
-	"github.com/Rain-kl/Wavelet/internal/apps/geoip"
+	"github.com/Rain-kl/OpenFlare/internal/apps/geoip"
 	"github.com/gin-gonic/gin"
 )
 

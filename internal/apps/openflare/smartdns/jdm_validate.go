@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/Rain-kl/Wavelet/pkg/cache/ram"
+	"github.com/Rain-kl/OpenFlare/pkg/cache/ram"
 )
 
 // jdmDocumentCache keeps validated, immutable JDM documents so DNS query paths

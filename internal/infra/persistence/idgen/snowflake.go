@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/Rain-kl/Wavelet/internal/infra/config"
+	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/bwmarrin/snowflake"
 )
 

@@ -4,11 +4,11 @@
 package root
 
 import (
-	_ "github.com/Rain-kl/Wavelet/api/swagger" // Swagger documentation generation setup
-	publicconfig "github.com/Rain-kl/Wavelet/internal/apps/config"
-	"github.com/Rain-kl/Wavelet/internal/apps/health"
-	"github.com/Rain-kl/Wavelet/internal/apps/upload"
-	"github.com/Rain-kl/Wavelet/internal/infra/config"
+	_ "github.com/Rain-kl/OpenFlare/api/swagger" // Swagger documentation generation setup
+	publicconfig "github.com/Rain-kl/OpenFlare/internal/apps/config"
+	"github.com/Rain-kl/OpenFlare/internal/apps/health"
+	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
+	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/gin-gonic/gin"
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"

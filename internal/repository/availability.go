@@ -6,7 +6,7 @@ package repository
 import (
 	"context"
 
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 )
 
 // Available reports whether the primary relational database is initialized.

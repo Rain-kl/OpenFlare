@@ -11,13 +11,13 @@ import (
 	"mime/multipart"
 	"strings"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/credential"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/dnsaccount"
-	"github.com/Rain-kl/Wavelet/internal/infra/task"
-	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/openflare/dnsprovider"
-	"github.com/Rain-kl/Wavelet/internal/repository"
-	"github.com/Rain-kl/Wavelet/pkg/logger"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/dnsaccount"
+	"github.com/Rain-kl/OpenFlare/internal/infra/task"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/dnsprovider"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
 // CertificateInput TLS 证书创建/更新请求。

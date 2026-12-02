@@ -6,8 +6,8 @@ package cli
 import (
 	"context"
 
-	"github.com/Rain-kl/Wavelet/internal/platform/bootstrap"
-	"github.com/Rain-kl/Wavelet/pkg/trace"
+	"github.com/Rain-kl/OpenFlare/internal/platform/bootstrap"
+	"github.com/Rain-kl/OpenFlare/pkg/trace"
 )
 
 func runBootstrap(opts bootstrap.Options) {

@@ -8,8 +8,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/Rain-kl/Wavelet/internal/automationcontract"
-	"github.com/Rain-kl/Wavelet/internal/infra/config"
+	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
+	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/stretchr/testify/require"
 )
 

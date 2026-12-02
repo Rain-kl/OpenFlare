@@ -4,11 +4,11 @@
 package v1
 
 import (
-	ofexec "github.com/Rain-kl/Wavelet/internal/apps/openflare/exec"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/node"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/performance"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/ping"
-	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
+	ofexec "github.com/Rain-kl/OpenFlare/internal/apps/openflare/exec"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/node"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/performance"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/ping"
+	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/gin-gonic/gin"
 )
 

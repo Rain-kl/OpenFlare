@@ -8,8 +8,8 @@ import (
 	"errors"
 	"strings"
 
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
-	"github.com/Rain-kl/Wavelet/internal/model"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // UpdateOpenFlareNodeASN updates a node's ASN and ASN organization fields.

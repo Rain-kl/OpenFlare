@@ -10,8 +10,8 @@ import (
 	"net"
 	"net/smtp"
 
-	"github.com/Rain-kl/Wavelet/pkg/mail"
-	"github.com/Rain-kl/Wavelet/pkg/util"
+	"github.com/Rain-kl/OpenFlare/pkg/mail"
+	"github.com/Rain-kl/OpenFlare/pkg/util"
 )
 
 func init() {

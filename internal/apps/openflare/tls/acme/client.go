@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/openflare/dnsprovider"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/dnsprovider"
 	"github.com/go-acme/lego/v4/acme"
 	"github.com/go-acme/lego/v4/certcrypto"
 	"github.com/go-acme/lego/v4/certificate"

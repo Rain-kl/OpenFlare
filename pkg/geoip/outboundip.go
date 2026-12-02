@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/pkg/geoip/iputil"
+	"github.com/Rain-kl/OpenFlare/pkg/geoip/iputil"
 )
 
 const defaultOutboundIPLookupTimeout = 5 * time.Second

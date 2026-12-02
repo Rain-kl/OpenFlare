@@ -6,7 +6,7 @@ package edgeconfig
 import (
 	"strings"
 
-	"github.com/Rain-kl/Wavelet/components/shared/edgeassets"
+	"github.com/Rain-kl/OpenFlare/components/shared/edgeassets"
 )
 
 func withBrandMark(html string) string {

@@ -4,8 +4,8 @@
 package v1
 
 import (
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/pow"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/waf"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/pow"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/waf"
 	"github.com/gin-gonic/gin"
 )
 

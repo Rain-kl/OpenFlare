@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/Rain-kl/Wavelet/internal/infra/objectstore"
+	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
 )
 
 // LocalFileCandidateRequest describes filesystem locations that may host a legacy blob.
