@@ -35,6 +35,7 @@ jobs:
       version: ${{ steps.prep.outputs.version }}
       build_date: ${{ steps.prep.outputs.build_date }}
       image: ${{ steps.prep.outputs.image }}
+      image_names: ${{ steps.prep.outputs.image_names }}
       images: ${{ steps.prep.outputs.images }}
       push_dockerhub: ${{ steps.prep.outputs.push_dockerhub }}
       is_stable: ${{ steps.prep.outputs.is_stable }}
@@ -116,6 +117,7 @@ jobs:
           fi
 
           IMAGE="ghcr.io/${OWNER}/${IMAGE_NAME}"
+          IMAGE_NAMES="${IMAGE}"
           # Newline-separated list for docker/metadata-action
           IMAGES="${IMAGE}"
 
@@ -127,6 +129,7 @@ jobs:
             HUB_NS="${DOCKERHUB_NAMESPACE:-$DOCKERHUB_USERNAME}"
             HUB_NS="${HUB_NS,,}"
             IMAGE_DOCKERHUB="${HUB_NS}/${IMAGE_NAME}"
+            IMAGE_NAMES="${IMAGE_NAMES},${IMAGE_DOCKERHUB}"
             IMAGES="${IMAGES}"$'\n'"${IMAGE_DOCKERHUB}"
             PUSH_DOCKERHUB="true"
             echo "Docker Hub publish enabled: ${IMAGE_DOCKERHUB}"
@@ -139,6 +142,7 @@ jobs:
             echo "version=${VERSION}"
             echo "build_date=${BUILD_DATE}"
             echo "image=${IMAGE}"
+            echo "image_names=${IMAGE_NAMES}"
             echo "push_dockerhub=${PUSH_DOCKERHUB}"
             echo "is_stable=${IS_STABLE}"
             echo "is_prerelease=${IS_PRERELEASE}"
@@ -250,10 +254,20 @@ jobs:
           retention-days: 1
 
   build:
-    name: Build and push multi-arch image
+    name: Build (${{ matrix.arch }})
     needs: [prepare, build-frontend, fetch-netintel]
     if: needs.prepare.outputs.should_build == 'true'
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout server sources
         uses: actions/checkout@v4
@@ -287,28 +301,32 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache: true
-          cache-dependency-path: go.sum
+          cache: false
 
-      - name: Cross-compile server binaries
+      - name: Restore Go build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/go-mod
+            ${{ runner.temp }}/go-build
+          key: openflare-go-build-${{ matrix.arch }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            openflare-go-build-${{ matrix.arch }}-
+
+      - name: Compile server binary
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
           BUILD_DATE: ${{ needs.prepare.outputs.build_date }}
+          TARGET_ARCH: ${{ matrix.arch }}
+          GOMODCACHE: ${{ runner.temp }}/go-mod
+          GOCACHE: ${{ runner.temp }}/go-build
         run: |
           set -euo pipefail
-          mkdir -p .ci-build/stage/out/amd64 .ci-build/stage/out/arm64
+          mkdir -p ".ci-build/stage/out/${TARGET_ARCH}"
           ldflags="-s -w -X github.com/Rain-kl/OpenFlare/internal/platform/buildinfo.Version=${VERSION} -X github.com/Rain-kl/OpenFlare/internal/platform/buildinfo.BuildTime=${BUILD_DATE}"
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+          CGO_ENABLED=0 GOOS=linux GOARCH="${TARGET_ARCH}" go build \
             -tags embed_frontend -trimpath -ldflags="$ldflags" \
-            -o .ci-build/stage/out/amd64/openflare-server ./cmd/server/main.go
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
-            -tags embed_frontend -trimpath -ldflags="$ldflags" \
-            -o .ci-build/stage/out/arm64/openflare-server ./cmd/server/main.go
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-        with:
-          platforms: arm64
+            -o ".ci-build/stage/out/${TARGET_ARCH}/openflare-server" ./cmd/server/main.go
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -327,6 +345,45 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .ci-build/stage
+          file: ${{ env.DOCKERFILE }}
+          target: prebuilt
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,"name=${{ needs.prepare.outputs.image_names }}",push-by-digest=true,name-canonical=true,push=true
+
+      - name: Export digest
+        shell: bash
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "/tmp/${{ env.IMAGE_NAME }}-digests"
+          touch "/tmp/${{ env.IMAGE_NAME }}-digests/${DIGEST#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.IMAGE_NAME }}-digests-${{ matrix.arch }}
+          path: /tmp/${{ env.IMAGE_NAME }}-digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Generate artifact attestation
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-name: ${{ needs.prepare.outputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+  merge:
+    name: Merge multi-arch manifest
+    runs-on: ubuntu-24.04
+    needs: [prepare, build]
+    if: needs.prepare.outputs.should_build == 'true'
+    steps:
       - name: Docker meta
         id: meta
         uses: docker/metadata-action@v5
@@ -339,24 +396,54 @@ jobs:
             type=raw,value=latest,enable=${{ needs.prepare.outputs.is_stable == 'true' }}
             type=raw,value=beta,enable=${{ needs.prepare.outputs.is_prerelease == 'true' }}
 
-      - name: Build and push multi-arch image
-        id: build
-        uses: docker/build-push-action@v7
+      - name: Download digests
+        uses: actions/download-artifact@v4
         with:
-          context: .ci-build/stage
-          file: ${{ env.DOCKERFILE }}
-          target: prebuilt
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          path: /tmp/${{ env.IMAGE_NAME }}-digests
+          pattern: ${{ env.IMAGE_NAME }}-digests-*
+          merge-multiple: true
 
-      - name: Generate artifact attestation
-        uses: actions/attest-build-provenance@v3
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log into GHCR
+        uses: docker/login-action@v3
         with:
-          subject-name: ${{ needs.prepare.outputs.image }}
-          subject-digest: ${{ steps.build.outputs.digest }}
-          push-to-registry: true
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log into Docker Hub
+        if: needs.prepare.outputs.push_dockerhub == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Create and push manifest list
+        working-directory: /tmp/${{ env.IMAGE_NAME }}-digests
+        shell: bash
+        env:
+          IMAGES: ${{ needs.prepare.outputs.images }}
+          DOCKER_METADATA_OUTPUT_JSON: ${{ steps.meta.outputs.json }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          digests=(*)
+          if [ ${#digests[@]} -eq 0 ]; then
+            echo "No digests found in /tmp/${{ env.IMAGE_NAME }}-digests" >&2
+            exit 1
+          fi
+
+          while IFS= read -r target_image; do
+            [[ -z "$target_image" ]] && continue
+            references=()
+            for digest in "${digests[@]}"; do
+              references+=("${target_image}@sha256:${digest}")
+            done
+            mapfile -t tag_flags < <(jq -r --arg img "$target_image" '.tags[] | select(startswith($img + ":")) | ("-t", .)' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+            docker buildx imagetools create "${tag_flags[@]}" "${references[@]}"
+          done <<< "$IMAGES"
 
       - name: Inspect image
         run: docker buildx imagetools inspect "${{ needs.prepare.outputs.image }}:${{ needs.prepare.outputs.version }}"
