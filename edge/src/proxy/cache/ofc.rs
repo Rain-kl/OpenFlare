@@ -54,6 +54,7 @@ struct Index {
     peer_cooldowns: HashMap<u64, Instant>,
     next: u64,
     peer_fence: u64,
+    http_sessions: Option<(u64, u64)>,
     directory: Option<sharing::Directory>,
     generation: Option<http_cache::Directory>,
     routes: Option<Arc<HashMap<u64, String>>>,
@@ -71,6 +72,7 @@ struct Record {
     touched: Instant,
     resource: Option<ResourceKey>,
     scope: Option<[u8; 32]>,
+    peer_copy: bool,
     share_header: Option<sharing::PublishedHeaders>,
 }
 
@@ -205,6 +207,29 @@ impl Index {
         self.sharing_suspended = false;
     }
 
+    fn reconcile_http_sessions(&mut self, sessions: Option<(u64, u64)>) {
+        if self.http_sessions == sessions {
+            return;
+        }
+        self.http_sessions = sessions;
+        self.invalidate_shared();
+    }
+
+    fn invalidate_shared(&mut self) {
+        self.peer_fence = self.peer_fence.wrapping_add(1);
+        self.write_epoch = self.write_epoch.wrapping_add(1);
+        // Writes made across a partition cannot have reached all holders.
+        let stale = self
+            .entries
+            .iter()
+            .filter(|(_, record)| record.scope.is_some())
+            .map(|(key, _)| key.clone())
+            .collect::<Vec<_>>();
+        for key in stale {
+            self.remove(&key);
+        }
+    }
+
     fn remove(&mut self, key: &CompactCacheKey) -> Option<Record> {
         let record = self.entries.pop(key)?;
         self.forget(key, &record);
@@ -262,6 +287,7 @@ impl HttpStorage {
                 peer_cooldowns: HashMap::new(),
                 next: 0,
                 peer_fence: 0,
+                http_sessions: None,
                 directory: None,
                 generation: None,
                 routes: None,
@@ -282,10 +308,13 @@ impl HttpStorage {
         route: u64,
         resource: http_cache::ResourceId,
     ) {
-        let index = self
+        let mut index = self
             .index
             .lock()
             .expect("OFC HTTP cache index lock poisoned");
+        if index.http_scope(route).is_some() {
+            index.reconcile_http_sessions(self.peers.get().and_then(|peers| peers.http_sessions()));
+        }
         key.extensions.insert(index.stamp(ResourceKey {
             route,
             target: resource,
@@ -536,12 +565,16 @@ impl http_cache::Source for HttpStorage {
                 );
             }
         }
-        if index.directory.as_ref().map(|entry| &entry.policy) != incoming.as_ref() {
-            index.peer_fence = index.peer_fence.wrapping_add(1);
+        let now = Instant::now();
+        let previous = index.directory.as_ref().filter(|entry| entry.expires > now);
+        if previous.map(|entry| &entry.policy) != incoming.as_ref()
+            || (previous.is_none() && index.directory.is_some())
+        {
+            index.invalidate_shared();
         }
         index.directory = incoming.map(|policy| sharing::Directory {
             policy,
-            expires: Instant::now() + http_cache::LEASE,
+            expires: now + http_cache::LEASE,
         });
     }
 
@@ -578,11 +611,12 @@ impl http_cache::Source for HttpStorage {
             variance: key.variance.map(Box::new),
             user_tag: "".into(),
         };
-        let index = self
+        let mut index = self
             .index
             .lock()
             .expect("OFC HTTP cache index lock poisoned");
         let scope = index.http_scope(key.route)?;
+        index.reconcile_http_sessions(self.peers.get().and_then(|peers| peers.http_sessions()));
         if scope != key.scope || index.peer_invalidated(&key.primary) {
             return None;
         }
@@ -709,7 +743,6 @@ impl Storage for HttpStorage {
         let scope = key
             .extensions
             .get::<SharedLookup>()
-            .filter(|_| sharing::explicit_public(meta))
             .map(|lookup| lookup.scope);
         let resource = key.extensions.get::<ResourceStamp>().copied();
         let key = key.to_compact();
@@ -816,6 +849,7 @@ impl Storage for HttpStorage {
         // A 304 keeps the original data but may change its privacy or freshness policy.
         record.share_header = record
             .scope
+            .filter(|_| !record.peer_copy)
             .and_then(|_| sharing::encode(meta, record.length).ok());
         record.revision += 1;
         record.touched = Instant::now();
@@ -937,10 +971,14 @@ impl HandleMiss for Miss {
                 "OFC HTTP cache admission unavailable",
             ));
         };
-        let share_header = admission.scope.and_then(|_| {
-            let meta = CacheMeta::deserialize(&admission.metadata.0, &admission.metadata.1).ok()?;
-            sharing::encode(&meta, self.length).ok()
-        });
+        let share_header = admission
+            .scope
+            .filter(|_| admission.peer.is_none())
+            .and_then(|_| {
+                let meta =
+                    CacheMeta::deserialize(&admission.metadata.0, &admission.metadata.1).ok()?;
+                sharing::encode(&meta, self.length).ok()
+            });
         let mut index = self
             .storage
             .index
@@ -978,6 +1016,7 @@ impl HandleMiss for Miss {
                     touched: Instant::now(),
                     resource: admission.resource.map(|stamp| stamp.id),
                     scope: admission.scope,
+                    peer_copy: admission.peer.is_some(),
                     share_header,
                 },
             )
@@ -1035,7 +1074,7 @@ impl PeerHit {
         let admission = self.storage.reserve_fill(
             copy.key.clone(),
             copy.metadata,
-            None,
+            Some(copy.fence.scope),
             Some(self.response.length),
             Some(copy.fence),
             Some(copy.resource),

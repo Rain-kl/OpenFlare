@@ -15,6 +15,7 @@ pub(crate) const BUDGET: Duration = Duration::from_millis(50);
 const BODY_TIMEOUT: Duration = Duration::from_secs(2);
 const FRAME_BYTES: usize = 8 << 10;
 const STREAM_FLAG: u32 = 1 << 31;
+const SESSION_FENCED_FLAG: u32 = 1 << 30;
 pub(crate) const VARY_NAMES: [&str; 3] = ["accept", "accept-encoding", "accept-language"];
 pub(crate) type VariantHeaders = [Vec<u8>; VARY_NAMES.len()];
 pub(crate) type ResourceId = [u8; 16];
@@ -69,6 +70,8 @@ pub(super) struct Request {
     // Older peers ignore this optional field and reply with their original framing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     variant: Option<VariantHeaders>,
+    #[serde(default)]
+    session_fenced: bool,
 }
 
 pub(crate) struct Export {
@@ -138,7 +141,13 @@ pub(super) async fn serve(
             (1..=MAX_HEADER).contains(&export.metadata.len()) && export.length <= MAX_BODY,
             "invalid OFC HTTP cache response size"
         );
-        let header = export.metadata.len() as u32 | if streamed { STREAM_FLAG } else { 0 };
+        let mut header = export.metadata.len() as u32;
+        if streamed {
+            header |= STREAM_FLAG;
+        }
+        if request.session_fenced {
+            header |= SESSION_FENCED_FLAG;
+        }
         send.write_all(&header.to_be_bytes()).await?;
         send.write_all(&(export.length as u32).to_be_bytes())
             .await?;
@@ -194,6 +203,10 @@ async fn ensure_eof(stream: &mut RecvStream) -> Result<()> {
 }
 
 impl RegionalCache {
+    pub(crate) fn http_sessions(&self) -> Option<(u64, u64)> {
+        self.mesh.topology(crate::mesh::Topology::regional_sessions)
+    }
+
     pub(crate) async fn notify_http_write(&self, invalidation: Invalidation, sender: Option<&str>) {
         if invalidation.remaining_hops == 0 {
             return;
@@ -261,16 +274,17 @@ impl RegionalCache {
             let message = serde_json::to_vec(&Request {
                 http_cache: key,
                 variant: Some(variant),
+                session_fenced: true,
             })?;
             let mut stream = open_request(&peer, &message).await?;
             let mut len = [0; 4];
             stream.read_exact(&mut len).await?;
             let header = u32::from_be_bytes(len);
-            if header == 0 {
+            if header == 0 || header & SESSION_FENCED_FLAG == 0 {
                 return Ok(None);
             }
             let streamed = header & STREAM_FLAG != 0;
-            let header = (header & !STREAM_FLAG) as usize;
+            let header = (header & !(STREAM_FLAG | SESSION_FENCED_FLAG)) as usize;
             stream.read_exact(&mut len).await?;
             let length = u32::from_be_bytes(len) as usize;
             ensure!(

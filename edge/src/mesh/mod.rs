@@ -699,7 +699,24 @@ impl PeerConnection {
     }
 }
 
+fn session_hash(connection_id: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    connection_id.hash(&mut hash);
+    hash.finish()
+}
+
 impl Topology {
+    pub(crate) fn regional_sessions(&self) -> (u64, u64) {
+        let neighbors = self
+            .peers()
+            .filter(|(_, peer)| !peer.backbone)
+            .fold(0, |sessions, (_, peer)| {
+                sessions ^ session_hash(&peer.connection_id)
+            });
+        (neighbors, self.graph.regional_sessions)
+    }
+
     fn clear(&mut self, reason: &[u8]) {
         self.neighbors.clear();
         self.dial_failures.clear();
