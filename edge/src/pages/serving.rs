@@ -125,6 +125,10 @@ pub async fn serve_pages(
         return Ok(false);
     };
     if let Some(release) = delivery.release(deployment.project_id) {
+        if !delivery.readable(&release) {
+            session.respond_error(503).await?;
+            return Ok(true);
+        }
         return serve_ofpd(session, route, deployment, delivery, release, pow_cookie).await;
     }
     let req = session.req_header();
@@ -325,6 +329,7 @@ async fn serve_ofpd(
     release: Arc<ofpd::Release>,
     pow_cookie: Option<&str>,
 ) -> Result<bool> {
+    let deployment = release.content.as_ref().unwrap_or(deployment);
     let Some(path) = pages_resolve(deployment, Path::new(""), session.req_header().uri.path())
     else {
         return Ok(false);
@@ -333,7 +338,7 @@ async fn serve_ofpd(
     let modified = SystemTime::UNIX_EPOCH + Duration::from_secs(release.modified_unix);
     let deadline = Instant::now() + FIRST_BYTE_TIMEOUT;
     let prepared = timeout_at(deadline, async {
-        let lookup = reader.open_release(release).await?;
+        let lookup = reader.open_release(release.clone()).await?;
         let (entry, path) = lookup_entry(&lookup, deployment, &path).await?;
         Ok::<_, anyhow::Error>((lookup, entry, path))
     })

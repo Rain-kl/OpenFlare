@@ -419,12 +419,12 @@ impl Runtime {
                 }
             }
             let wake = websocket::Wake::default();
-            let pages_wake = Notify::new();
+            let (pages_updates, pages_manifest) = watch::channel(pages_sync::Update::Unavailable);
             let (plans, updates) = watch::channel(None);
             let (update_errors, errors) = watch::channel(None);
             tokio::join!(
-                authenticated.run_heartbeats(&identity.node_id, &wake, &pages_wake, plans, errors),
-                authenticated.sync_pages(&pages_wake),
+                authenticated.run_heartbeats(&identity.node_id, &wake, pages_updates, plans, errors),
+                authenticated.sync_pages(pages_manifest),
                 websocket::run(
                     &authenticated.base_url,
                     &authenticated.token,
@@ -464,7 +464,7 @@ impl Runtime {
         &self,
         node_id: &str,
         wake: &websocket::Wake,
-        pages_wake: &Notify,
+        pages_updates: watch::Sender<pages_sync::Update>,
         updates: watch::Sender<Option<update::UpdatePlan>>,
         errors: watch::Receiver<Option<String>>,
     ) {
@@ -564,7 +564,12 @@ impl Runtime {
                 executor.offer(&resource.sha256, &resource.inline_json);
             }
             site.reconcile(self, node_id, &manifest, wake).await;
-            pages_wake.notify_one();
+            let pages_update = match manifest.resources.get(pages_sync::KEY) {
+                Some(resource) => pages_sync::Update::Catalog(resource.clone()),
+                None if manifest.pages_delivery_supported => pages_sync::Update::Unavailable,
+                None => pages_sync::Update::Legacy,
+            };
+            pages_updates.send_replace(pages_update);
             if current.is_none() && self.reconcile_performance(performance_policy) {
                 return;
             }

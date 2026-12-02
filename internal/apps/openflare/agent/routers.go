@@ -251,12 +251,14 @@ func downloadPinnedPagesPackage(ctx context.Context, c *gin.Context, projectID u
 // DownloadPagesOFPDHandler streams an interval from one fixed deployment.
 // @Summary 读取固定 Pages 部署的 OFPD 区间
 // @Tags openflare-agent
-// @Produce application/octet-stream
+// @Produce application/octet-stream,json
 // @Security AgentTokenAuth
 // @Param project_id path int true "Pages 项目 ID"
 // @Param deployment_id path int true "固定部署 ID"
 // @Param If-Match header string true "OFPD 文件 SHA-256 强 ETag"
-// @Param Range header string true "单个明确的字节区间，最大 8 MiB"
+// @Param Range header string false "读取内容时必填，单个明确的字节区间，最大 8 MiB"
+// @Param origin query int false "设为 1 获取固定版本的短期存储读取地址"
+// @Success 200 {object} response.Any{data=protocol.PagesOrigin} "短期存储读取地址"
 // @Success 206 {file} binary "区间的原始 OFPD 字节"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "Token 无效"
@@ -281,27 +283,19 @@ func DownloadPagesOFPDHandler(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "private, no-store")
+	if c.Query("origin") == "1" {
+		origin, err := pages.PresignPinnedOFPD(ctx, projectID, deploymentID, c.GetHeader("If-Match"))
+		if !abortPinnedPagesError(ctx, c, pages.PinnedPackage{}, err) {
+			c.JSON(http.StatusOK, response.OK(origin))
+		}
+		return
+	}
 	pkg, err := pages.OpenPinnedOFPD(ctx, projectID, deploymentID, c.GetHeader("If-Match"), c.GetHeader("Range"))
 	writePinnedPagesPackage(ctx, c, pkg, err)
 }
 
 func writePinnedPagesPackage(ctx context.Context, c *gin.Context, pkg pages.PinnedPackage, err error) {
-	switch {
-	case errors.Is(err, pages.ErrOFPDUnavailable):
-		response.AbortNotFound(c, errPagesDeliveryUnavailable)
-		return
-	case errors.Is(err, pages.ErrPackageVersionMismatch):
-		response.AbortWithError(c, http.StatusPreconditionFailed, errPagesPackageVersionMismatch)
-		return
-	case errors.Is(err, pages.ErrPackageRangeInvalid):
-		c.Header("Content-Range", pkg.ContentRange)
-		response.AbortWithError(c, http.StatusRequestedRangeNotSatisfiable, errPagesPackageRangeInvalid)
-		return
-	case errors.Is(err, pages.ErrPackageRangeUnsupported):
-		response.AbortWithError(c, http.StatusNotImplemented, errPagesPackageRangeUnsupported)
-		return
-	}
-	if abortAgentErrorWithContext(ctx, c, err) {
+	if abortPinnedPagesError(ctx, c, pkg, err) {
 		return
 	}
 	defer func() { _ = pkg.Body.Close() }()
@@ -314,6 +308,25 @@ func writePinnedPagesPackage(ctx context.Context, c *gin.Context, pkg pages.Pinn
 		status = http.StatusPartialContent
 	}
 	c.DataFromReader(status, pkg.ContentLength, pkg.ContentType, pkg.Body, nil)
+}
+
+func abortPinnedPagesError(ctx context.Context, c *gin.Context, pkg pages.PinnedPackage, err error) bool {
+	switch {
+	case errors.Is(err, pages.ErrOFPDUnavailable):
+		response.AbortNotFound(c, errPagesDeliveryUnavailable)
+		return true
+	case errors.Is(err, pages.ErrPackageVersionMismatch):
+		response.AbortWithError(c, http.StatusPreconditionFailed, errPagesPackageVersionMismatch)
+		return true
+	case errors.Is(err, pages.ErrPackageRangeInvalid):
+		c.Header("Content-Range", pkg.ContentRange)
+		response.AbortWithError(c, http.StatusRequestedRangeNotSatisfiable, errPagesPackageRangeInvalid)
+		return true
+	case errors.Is(err, pages.ErrPackageRangeUnsupported):
+		response.AbortWithError(c, http.StatusNotImplemented, errPagesPackageRangeUnsupported)
+		return true
+	}
+	return abortAgentErrorWithContext(ctx, c, err)
 }
 
 func allowPagesProject(ctx context.Context, c *gin.Context, projectID uint) bool {

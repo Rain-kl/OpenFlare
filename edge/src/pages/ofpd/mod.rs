@@ -23,8 +23,8 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, RwLock},
-    time::{Duration, Instant},
+    sync::{atomic::{AtomicU64, Ordering}, Arc, Mutex, RwLock},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 
@@ -39,9 +39,19 @@ pub(crate) struct Release {
     pub(crate) release_sequence: i64,
     pub(super) modified_unix: u64,
     pub(crate) descriptor: Descriptor,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) content: Option<crate::protocol::config::PagesDeployment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) read_until: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) catalog_managed: bool,
 }
 
 impl Release {
+    pub(crate) fn has_content(&self) -> bool {
+        self.content.is_some()
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         ensure!(
             self.project_id != 0
@@ -83,6 +93,7 @@ struct ReaderState {
     state_path: PathBuf,
     releases: RwLock<HashMap<u64, Arc<Release>>>,
     origin: Origin,
+    catalog_until: AtomicU64,
     metadata: Metadata,
     admission: Arc<Semaphore>,
     payloads: Arc<ofc::Cache>,
@@ -128,6 +139,7 @@ impl Reader {
             state_path,
             releases: RwLock::new(releases),
             origin: Origin::new(base_url, client),
+            catalog_until: AtomicU64::new(0),
             metadata: Metadata::default(),
             admission: Arc::new(Semaphore::new(CONCURRENT_REQUESTS)),
             payloads,
@@ -166,17 +178,75 @@ impl Reader {
             .cloned()
     }
 
+    pub(crate) fn renew_catalog(&self) {
+        const CATALOG_TTL: u64 = 15 * 60;
+        self.0.catalog_until.store(unix_seconds() + CATALOG_TTL, Ordering::Relaxed);
+        self.0.origin.enable_direct();
+    }
+
+    pub(super) fn readable(&self, release: &Release) -> bool {
+        self.0.readable(release)
+    }
+
+    pub(crate) async fn update_read_windows(
+        &self,
+        current: impl Iterator<Item = (u64, u64)>,
+        retiring: impl Iterator<Item = ((u64, u64), u64)>,
+    ) -> Result<()> {
+        let current = current.collect::<HashMap<_, _>>();
+        let retiring = retiring.collect::<HashMap<_, _>>();
+        let mut releases = self
+            .0
+            .releases
+            .read()
+            .expect("OFPD release lock poisoned")
+            .clone();
+        let mut dirty = false;
+        for release in releases.values_mut() {
+            let project = release.project_id;
+            let deployment = release.deployment_id;
+            let until = if current.get(&project) == Some(&deployment) {
+                None
+            } else {
+                Some(retiring.get(&(project, deployment)).copied().unwrap_or(0))
+            };
+            if release.read_until != until || !release.catalog_managed {
+                let release = Arc::make_mut(release);
+                release.read_until = until;
+                release.catalog_managed = true;
+                dirty = true;
+            }
+        }
+        if dirty {
+            self.replace(releases).await?;
+        }
+        Ok(())
+    }
+
     // The Pages synchronization loop is the only writer of the release map.
     pub(crate) async fn publish(
         &self,
-        release: Release,
-        entry: &Path,
+        mut release: Release,
+        deployment: &crate::protocol::config::PagesDeployment,
         site_is_current: impl FnOnce() -> bool,
+        catalog_managed: bool,
     ) -> Result<()> {
         release.validate()?;
+        release.content = Some(crate::protocol::config::PagesDeployment {
+            project_id: deployment.project_id,
+            local_root: deployment.local_root.clone(),
+            entry_file: deployment.entry_file.clone(),
+            spa_fallback_enabled: deployment.spa_fallback_enabled,
+            spa_fallback_path: deployment.spa_fallback_path.clone(),
+            ..Default::default()
+        });
+        release.catalog_managed = catalog_managed;
         if let Some(previous) = self.release(release.project_id) {
+            let same_artifact = release.release_sequence == previous.release_sequence
+                && release.deployment_id == previous.deployment_id
+                && release.descriptor == previous.descriptor;
             ensure!(
-                release.release_sequence > previous.release_sequence || release == *previous,
+                release.release_sequence > previous.release_sequence || same_artifact,
                 "out-of-order or conflicting OFPD release"
             );
             if *previous == release {
@@ -184,6 +254,7 @@ impl Reader {
             }
         }
         let release = Arc::new(release);
+        let entry = super::content_entry(deployment);
         let entry = entry.to_str().context("Pages entry must be UTF-8")?;
         tokio::time::timeout(Duration::from_secs(2), async {
             let lookup = self.open_release(release.clone()).await?;
@@ -449,13 +520,19 @@ impl ReaderState {
         self.warm.clone().try_acquire_owned().ok()
     }
 
+    fn readable(&self, release: &Release) -> bool {
+        let now = unix_seconds();
+        (!release.catalog_managed || self.catalog_until.load(Ordering::Relaxed) > now)
+            && release.read_until.is_none_or(|deadline| deadline > now)
+    }
+
     fn active_archive(&self, archive: Archive) -> bool {
         self.releases
             .read()
             .expect("OFPD release lock poisoned")
             .get(&archive.project)
             .is_some_and(|release| {
-                release.deployment_id == archive.deployment
+                self.readable(release) && release.deployment_id == archive.deployment
                     && release.descriptor.size == u64::from(archive.size)
                     && release
                         .descriptor
@@ -777,6 +854,9 @@ impl peer::Source for Reader {
 impl Reader {
     fn peer_release(&self, object: Object) -> Option<Arc<Release>> {
         self.release(object.project).filter(|release| {
+            if !self.readable(release) {
+                return false;
+            }
             release.deployment_id == object.deployment
                 && release
                     .descriptor
@@ -803,4 +883,8 @@ fn fail_fills(fills: VecDeque<(format::Block, Fill)>, error: impl Into<Arc<str>>
     for (_, fill) in fills {
         fill.fail(error.clone());
     }
+}
+
+fn unix_seconds() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }

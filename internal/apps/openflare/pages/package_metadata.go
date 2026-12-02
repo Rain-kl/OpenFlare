@@ -5,8 +5,10 @@ package pages
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/model"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
@@ -79,6 +81,49 @@ func GetProjectLatestPackageMetadata(ctx context.Context, projectID uint) (*Proj
 		metadata.OFPD = &delivery.Descriptor
 	}
 	return metadata, nil
+}
+
+// DescribePagesDelivery projects all modern packages for the published sites in one read.
+func DescribePagesDelivery(ctx context.Context, revision string, projects []uint) (protocol.PagesDelivery, error) {
+	result := protocol.PagesDelivery{SiteRevision: revision, Projects: []protocol.PagesProjectLatestHashResponse{}, Retiring: []protocol.PagesRetiringRelease{}}
+	rows, err := repository.ListPagesDelivery(ctx, projects)
+	if err != nil {
+		return result, err
+	}
+	retiring, err := repository.ListPagesReadWindows(ctx, projects, time.Now().UTC())
+	if err != nil {
+		return result, err
+	}
+	for _, entry := range retiring {
+		result.Retiring = append(result.Retiring, protocol.PagesRetiringRelease{ProjectID: entry.ProjectID,
+			DeploymentID: entry.DeploymentID, ReadUntil: entry.RetainUntil.Unix()})
+	}
+	for _, row := range rows {
+		hash := strings.TrimSpace(row.Hash)
+		if hash == "" {
+			hash = strings.TrimSpace(row.Checksum)
+		}
+		entry := protocol.PagesProjectLatestHashResponse{ProjectID: row.ProjectID, DeploymentID: row.DeploymentID,
+			Hash: hash, PackageSize: row.PackageSize, FileCount: row.FileCount, TotalSize: row.TotalSize,
+			ReleaseSequence: row.ReleaseSequence, ModifiedUnix: pagesDeploymentModifiedUnix(&model.PagesDeployment{CreatedAt: row.CreatedAt, ActivatedAt: row.ActivatedAt})}
+		if row.OFPDID != 0 {
+			var metadata model.UploadMetadata
+			if err := json.Unmarshal([]byte(row.OFPDMetadata), &metadata); err != nil {
+				logger.WarnF(ctx, "[Pages] invalid OFPD delivery metadata: project_id=%d error=%v", row.ProjectID, err)
+				continue
+			}
+			descriptor, err := decodeOFPDDescriptor(model.Upload{Type: row.OFPDType, Hash: row.OFPDHash, FileSize: row.OFPDSize, Metadata: metadata})
+			if err != nil {
+				logger.WarnF(ctx, "[Pages] invalid OFPD delivery descriptor: project_id=%d error=%v", row.ProjectID, err)
+				continue
+			}
+			entry.OFPDRelease = &protocol.PagesOFPDRelease{ProjectID: row.ProjectID, DeploymentID: row.OFPDID,
+				ReleaseSequence: row.OFPDSequence, Descriptor: *descriptor,
+				ModifiedUnix: pagesDeploymentModifiedUnix(&model.PagesDeployment{CreatedAt: row.OFPDCreatedAt, ActivatedAt: row.OFPDActivatedAt})}
+		}
+		result.Projects = append(result.Projects, entry)
+	}
+	return result, nil
 }
 
 func getProjectOFPDRelease(ctx context.Context, project *model.PagesProject, active *model.PagesDeployment) (*protocol.PagesOFPDRelease, error) {

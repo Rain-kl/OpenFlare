@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/Rain-kl/Wavelet/internal/infra/objectstore"
 	"github.com/Rain-kl/Wavelet/internal/model"
@@ -66,6 +67,18 @@ func OpenStoredUploadRange(ctx context.Context, record model.Upload, offset, len
 		ContentLength: obj.ContentLength,
 		Upload:        record,
 	}, nil
+}
+
+// PresignStoredUploadRead delegates delivery of one verified immutable upload.
+func PresignStoredUploadRead(ctx context.Context, record model.Upload, ttl time.Duration) (string, error) {
+	if record.ID == 0 || strings.TrimSpace(record.FilePath) == "" || ttl <= 0 {
+		return "", errors.New("invalid upload read grant")
+	}
+	_, backend, err := objectstore.Active(ctx)
+	if err != nil {
+		return "", err
+	}
+	return objectstore.PresignRead(ctx, backend, record.FilePath, ttl)
 }
 
 func readOnly(ctx context.Context) bool {

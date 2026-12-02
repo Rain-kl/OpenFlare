@@ -31,6 +31,11 @@ func openOFPDMetadata(ctx context.Context, id uint64) (model.Upload, *protocol.P
 	if err != nil {
 		return model.Upload{}, nil, err
 	}
+	descriptor, err := decodeOFPDDescriptor(record)
+	return record, descriptor, err
+}
+
+func decodeOFPDDescriptor(record model.Upload) (*protocol.PagesOFPDDescriptor, error) {
 	offsetText, _ := record.Metadata.Extra[ofpdRootOffset].(string)
 	lengthText, _ := record.Metadata.Extra[ofpdRootLength].(string)
 	digest, _ := record.Metadata.Extra[ofpdRootHash].(string)
@@ -39,9 +44,9 @@ func openOFPDMetadata(ctx context.Context, id uint64) (model.Upload, *protocol.P
 	if record.Type != upload.ReservedPagesDeploymentType || !isOFPDHash(record.Hash) || !isOFPDHash(digest) ||
 		offsetErr != nil || lengthErr != nil || length <= 0 || length > ofpd.MaxRootSize ||
 		record.FileSize <= int64(length) || offset < ofpd.HeaderSize || offset != record.FileSize-int64(length) {
-		return model.Upload{}, nil, errors.New("invalid pages OFPD storage metadata")
+		return nil, errors.New("invalid pages OFPD storage metadata")
 	}
-	return record, &protocol.PagesOFPDDescriptor{
+	return &protocol.PagesOFPDDescriptor{
 		Version: ofpd.Version, Hash: record.Hash, Size: record.FileSize,
 		RootOffset: offset, RootLength: length, RootDigest: digest,
 	}, nil
@@ -79,32 +84,51 @@ func ActiveOFPDDescriptor(ctx context.Context, projectID, deploymentID uint) (*p
 
 // OpenPinnedOFPD reads one interval from an active or recently retired deployment.
 func OpenPinnedOFPD(ctx context.Context, projectID, deploymentID uint, validator, span string) (PinnedPackage, error) {
-	project, err := repository.GetPagesProjectByID(ctx, projectID)
-	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && !project.Enabled) {
-		return PinnedPackage{}, ErrOFPDUnavailable
-	}
+	record, _, etag, err := resolvePinnedOFPD(ctx, projectID, deploymentID, validator)
 	if err != nil {
 		return PinnedPackage{}, err
 	}
-	deployment, err := repository.GetPagesDeploymentByID(ctx, deploymentID)
+	return openPinnedPackageRange(ctx, deploymentID, record, etag, span)
+}
+
+// PresignPinnedOFPD grants an object-store read within the artifact's read window.
+func PresignPinnedOFPD(ctx context.Context, projectID, deploymentID uint, validator string) (protocol.PagesOrigin, error) {
+	record, retainUntil, _, err := resolvePinnedOFPD(ctx, projectID, deploymentID, validator)
+	if err != nil {
+		return protocol.PagesOrigin{}, err
+	}
+	now := time.Now().UTC()
+	ttl := time.Minute
+	if retainUntil != nil {
+		ttl = min(ttl, retainUntil.Sub(now).Truncate(time.Second))
+	}
+	if ttl <= 0 {
+		return protocol.PagesOrigin{}, ErrOFPDUnavailable
+	}
+	url, err := upload.PresignStoredUploadRead(ctx, record, ttl)
+	return protocol.PagesOrigin{URL: url, ExpiresAt: now.Add(ttl).Unix()}, err
+}
+
+func resolvePinnedOFPD(ctx context.Context, projectID, deploymentID uint, validator string) (model.Upload, *time.Time, string, error) {
+	access, err := repository.GetReadablePagesArtifact(ctx, projectID, deploymentID, time.Now().UTC())
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return PinnedPackage{}, ErrOFPDUnavailable
+		return model.Upload{}, nil, "", ErrOFPDUnavailable
 	}
 	if err != nil {
-		return PinnedPackage{}, err
+		return model.Upload{}, nil, "", err
 	}
-	if deployment.ProjectID != project.ID || deployment.OFPDUploadID == 0 || !ofpdReadable(project, deployment) {
-		return PinnedPackage{}, ErrOFPDUnavailable
-	}
-	record, descriptor, err := openOFPDMetadata(ctx, deployment.OFPDUploadID)
+	record, descriptor, err := openOFPDMetadata(ctx, access.OFPDUploadID)
 	if err != nil {
-		return PinnedPackage{}, err
+		return model.Upload{}, nil, "", err
 	}
 	etag := strconv.Quote(descriptor.Hash)
 	if strings.TrimSpace(validator) != etag {
-		return PinnedPackage{}, ErrPackageVersionMismatch
+		return model.Upload{}, nil, "", ErrPackageVersionMismatch
 	}
-	return openPinnedPackageRange(ctx, deployment.ID, record, etag, span)
+	if access.OFPDDeploymentID != nil && *access.OFPDDeploymentID == deploymentID {
+		return record, nil, etag, nil
+	}
+	return record, access.OFPDRetainUntil, etag, nil
 }
 
 func ofpdReadable(project *model.PagesProject, deployment *model.PagesDeployment) bool {

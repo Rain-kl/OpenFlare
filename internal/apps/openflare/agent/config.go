@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"sync"
 
 	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
 	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
@@ -65,19 +66,45 @@ func GetActivePingoraConfig(ctx context.Context) (*PingoraConfigResponse, error)
 	}, nil
 }
 
+var pagesScope struct {
+	sync.Mutex
+	version, checksum string
+	projects          map[uint]struct{}
+}
+
+func activePagesScope(ctx context.Context, meta *protocol.ActiveConfigMeta) (map[uint]struct{}, error) {
+	pagesScope.Lock()
+	defer pagesScope.Unlock()
+	if pagesScope.version == meta.Version && pagesScope.checksum == meta.PayloadChecksum && pagesScope.projects != nil {
+		return pagesScope.projects, nil
+	}
+	release, err := repository.GetConfigVersionByVersion(ctx, meta.Version)
+	if err != nil {
+		return nil, err
+	}
+	source, err := repository.GetConfigVersionSource(ctx, release)
+	if err != nil {
+		return nil, err
+	}
+	projects, err := edgeconfig.PublishedPagesProjects(source.SnapshotJSON)
+	if err != nil {
+		return nil, err
+	}
+	pagesScope.version, pagesScope.checksum, pagesScope.projects = meta.Version, meta.PayloadChecksum, projects
+	return projects, nil
+}
+
 func pingoraPagesProjectAllowed(ctx context.Context, projectID uint) (bool, error) {
-	release, err := repository.GetActivePingoraConfigVersion(ctx)
+	meta, err := getActiveConfigMeta(ctx)
 	if isActiveConfigNotFound(err) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	source, err := repository.GetConfigVersionSource(ctx, release)
-	if err != nil {
-		return false, err
-	}
-	return edgeconfig.ContainsPagesProject(source.SnapshotJSON, projectID)
+	projects, err := activePagesScope(ctx, meta)
+	_, allowed := projects[projectID]
+	return allowed, err
 }
 
 func isActiveConfigNotFound(err error) bool {

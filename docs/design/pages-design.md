@@ -21,15 +21,17 @@ flowchart TD
     Visitor["访客 / 浏览器"] -->|HTTPS / HTTP| Edge["openflare-edge 数据面<br/>TLS / WAF / PoW / 站点认证"]
     Edge -->|"命中 api_proxy_path (重写 URI)"| Backend["后端动态 API 服务"]
     Edge -->|"按路径定位已发布版本的索引和数据块"| OFC["OFC 内存 / 磁盘"]
-    OFC -->|"本机缺页时按固定版本区间读取"| Server
+    OFC -->|"已授权的不可变数据块"| Peer["同组 Edge"]
+    OFC -->|"以短期地址直读区间"| UploadStore
+    OFC -->|"固定版本区间代理"| Server
     Edge -->|"项目尚无 OFPD 时使用旧版本目录"| Disk["本机旧展开目录"]
 
     Admin["管理员 / 定时巡检"] -->|上传 / Remote URL / GitHub Release| Server["OpenFlare Server 控制面"]
     Server -->|upload.Ingest| UploadStore[("平台文件存储")]
     Server -->|"心跳 / WebSocket config_changed"| Sup["openflare-edge 控制监督环路"]
     Sup -->|"站点快照与 TLS 配置"| Edge
-    Sup -->|"唤醒"| PagesSync["独立 Pages 同步循环"]
-    PagesSync -->|"查询 latest/hash"| Server
+    Sup -->|"交付目录摘要"| PagesSync["独立 Pages 同步循环"]
+    PagesSync -->|"摘要变更后拉取 pages-delivery.v1"| Server
     PagesSync -->|"尚无 OFPD 时下载、校验并展开"| Disk
     PagesSync -->|"持久化已就绪的 OFPD 发布指针"| Edge
 ```
@@ -46,7 +48,7 @@ flowchart TD
 
 ### 双轨版本关系
 
-主配置版本（`sites.v1`）携带稳定的 Pages 项目锚点及入口、SPA 和 API 代理策略。项目激活或回滚后，独立同步循环读取 `latest/hash`，等资源就绪后原子切换项目版本。站点快照应用和冷启动恢复独立于本地归档状态。尚无可用版本的静态资源请求返回 `503`，应用过的版本继续服务至替代版本就绪。
+主配置版本（`sites.v1`）携带稳定的 Pages 项目锚点及入口、SPA 和 API 代理策略。项目激活或回滚后，Edge 通过心跳获得绑定当前站点修订的 `pages-delivery.v1` 摘要，摘要变化时在后台拉取目录。主控按不可变站点快照缓存项目授权集合，交付目录批量读取现役归档、已发布 OFPD 和旧版读期限。旧版主控继续提供 `latest/hash`。Edge 将预检通过的 OFPD 与静态根目录、入口和 SPA 规则一起持久化。旧版本续读以主控发布的 15 分钟期限为准。目录超过 15 分钟未确认时，Edge 暂停使用依赖该目录的 OFPD。节点重启后先确认目录，再继续服务此类 OFPD。
 
 ---
 
@@ -61,7 +63,7 @@ flowchart TD
 
 ### 3.2 边缘节点同步与服务（`edge/src/pages/`）
 
-1. **同步发布指针。** `PagesSyncer` 拉取 `/api/v1/agent/pages/projects/{project_id}/latest/hash`，持久化该项目最后就绪的 OFPD。新包准备期间沿用上一个可读版本。请求固定指针，并校验所用索引页和数据块。
+1. **同步发布指针。** Edge 核对目录的站点修订、摘要和内容索引，将最后就绪的 OFPD 与静态路径设置一起持久化。新包准备期间，旧包在许可期限内继续服务。请求固定指针，并校验所用索引页和数据块。
 2. **兼容原始归档。** 项目尚无 OFPD 时，用强 `If-Match` 流式下载 `/latest/package`。节点校验整包 SHA-256，隔离解压、复核文件数及入口后发布本地目录，再核对当前版本未在下载期间被替换。后台一次准备一个归档，失败项目独立退避重试。
 3. **请求执行路径（`edge/src/pages/serving.rs`）**：
    * 在 Pingora 请求管线完成 Site Auth、WAF 与 PoW 校验后，优先判定 `pages_api_target`；若命中 `api_proxy_path`，按 `api_proxy_rewrite` 改写 URI 与查询串并转发至 `api_proxy_pass` 上游（兼容 WebSocket 升级）；

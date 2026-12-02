@@ -134,6 +134,10 @@ class Controller(http.server.BaseHTTPRequestHandler):
             add("ofc-graph.v1", self.server.ofc_graph, getattr(self.server, "ofc_graph_revision", None))
         if hasattr(self.server, "ofc_fill_owners"):
             add("ofc-fill-owners.v1", self.server.ofc_fill_owners)
+        if getattr(self.server, "pages_catalog", False):
+            _, metadata = self.server.pages
+            add("pages-delivery.v1", dict(site_revision=active["version"], projects=[metadata],
+                retiring=self.server.pages_retiring), active["version"], inline=False)
         for group in self.server.ip_groups:
             add(f"waf.ip-group.v1/{group['id']}", group, group["checksum"], inline=False)
         return resources
@@ -194,7 +198,8 @@ class Controller(http.server.BaseHTTPRequestHandler):
                 wait_for(lambda: self.server.config_ws)
             assert_valid_reported_ip(payload.get("ip"))
             self.server.heartbeats.append(payload)
-            self.data({"config": {"version": 1, "resources": self.manifest(payload.get("latest_config_version"))},
+            self.data({"config": {"version": 1, "pages_delivery_supported": getattr(self.server, "pages_catalog", False),
+                                   "resources": self.manifest(payload.get("latest_config_version"))},
                        "agent_settings": {"heartbeat_interval": self.server.heartbeat_interval},
                        **getattr(self.server, "compute_routes", {})})
         elif self.path.endswith("/tls/keys"):
@@ -259,6 +264,25 @@ class Controller(http.server.BaseHTTPRequestHandler):
                 self.data(None, 503)
                 return
             self.answer(package)
+        elif self.path.startswith("/fixture-storage/"):
+            assert self.headers.get("X-Agent-Token") is None
+            assert self.headers.get("If-Match") is None
+            deployment = int(self.path.rsplit("/", 1)[1])
+            if getattr(self.server, "broken_direct_origin", False):
+                self.answer(b"not a partial response")
+                return
+            self.answer_ofpd(deployment, direct=True)
+        elif self.path.endswith("/ofpd?origin=1"):
+            assert self.headers["X-Agent-Token"] == "node-credential"
+            deployment = int(self.path.split("/")[-2])
+            package = self.server.ofpd.get(deployment)
+            if package is None:
+                self.data(None, 404)
+                return
+            assert self.headers["If-Match"] == '"' + hashlib.sha256(package).hexdigest() + '"'
+            self.server.pages_origin_grants.append(deployment)
+            self.data({"url": f"http://127.0.0.1:{self.server.server_port}/fixture-storage/{deployment}",
+                       "expires_at": int(time.time()) + 60})
         elif self.path.startswith("/api/v1/agent/pages/projects/10/deployments/") and self.path.endswith("/ofpd"):
             self.answer_ofpd(int(self.path.split("/")[-2]))
         elif self.path == "/api/v1/agent/ws":
@@ -314,8 +338,9 @@ class Controller(http.server.BaseHTTPRequestHandler):
             self.answer(f"{self.headers['Host']} {self.path}".encode(), headers=headers)
 
 
-    def answer_ofpd(self, deployment_id):
-        assert self.headers["X-Agent-Token"] == "node-credential"
+    def answer_ofpd(self, deployment_id, direct=False):
+        if not direct:
+            assert self.headers["X-Agent-Token"] == "node-credential"
         assert self.headers["Accept-Encoding"] == "identity"
         package = self.server.ofpd.get(deployment_id)
         if package is None:
@@ -323,12 +348,14 @@ class Controller(http.server.BaseHTTPRequestHandler):
             return
         digest = getattr(self.server, "benchmark_digest", None) or hashlib.sha256(package).hexdigest()
         etag = '"' + digest + '"'
-        if self.headers.get("If-Match") != etag:
+        if not direct and self.headers.get("If-Match") != etag:
             self.data(None, 412)
             return
         first, last = map(int, self.headers["Range"].removeprefix("bytes=").split("-"))
         assert 0 <= first <= last < len(package)
         self.server.ofpd_reads.append((deployment_id, first, last))
+        if direct:
+            self.server.direct_ofpd_reads.append((deployment_id, first, last))
         if (observer := getattr(self.server, "observe_ofpd_read", None)) is not None:
             observer(first, last)
         if first < getattr(self.server, "benchmark_body_end", 0):
@@ -337,7 +364,8 @@ class Controller(http.server.BaseHTTPRequestHandler):
             self.data(None, 503)
             return
         body = package[first:last + 1]
-        headers = (("Content-Range", f"bytes {first}-{last}/{len(package)}"), ("ETag", etag))
+        headers = (("Content-Range", f"bytes {first}-{last}/{len(package)}"),
+                   ("ETag", '"storage-etag"' if direct else etag))
         if self.server.ofpd_corrupt_at == first:
             body = bytes([body[0] ^ 1]) + body[1:]
         gate = self.server.ofpd_gate
@@ -707,6 +735,9 @@ def start_controller(version):
     server.ofpd = {}
     server.ofpd_reads = []
     server.pages_metadata_reads = []
+    server.pages_retiring = []
+    server.pages_origin_grants = []
+    server.direct_ofpd_reads = []
     server.ofpd_gate = None
     server.ofpd_corrupt_at = None
     server.legacy_pages_downloads = []
@@ -1799,10 +1830,13 @@ def main(binary):
                 second_delivery = dict(project_id=10, deployment_id=2, release_sequence=2,
                                        modified_unix=1700000000, descriptor=description)
                 second_release = dict(metadata, ofpd_release=second_delivery)
+                server.pages_catalog = True
                 server.pages = archive, second_release
                 active_ofpd = path / "pages" / "ofpd-releases.json"
                 wait_for(lambda: active_ofpd.is_file() and
                          json.loads(active_ofpd.read_text())["10"]["deployment_id"] == 2)
+                assert "pages-delivery.v1" in server.pulls
+                assert server.direct_ofpd_reads and server.pages_origin_grants == [2]
                 after_publish = len(server.ofpd_reads)
                 page_sha = hashlib.sha256(b"second page").hexdigest()
                 assert request("pages.edge.test", headers=basic, head=True)[0] == 200
@@ -1817,14 +1851,19 @@ def main(binary):
 
                 third_pack, third_description, _ = make_ofpd({"index.html": b"third page"})
                 third_archive, third_metadata = make_pages(3, b"third page")
+                metadata_count = len(server.pages_metadata_reads)
+                pull_count = server.pulls.count("pages-delivery.v1")
                 server.pages = third_archive, dict(third_metadata, ofpd_release=second_delivery)
-                wait_for(lambda: 3 in server.pages_metadata_reads)
+                wait_for(lambda: server.pulls.count("pages-delivery.v1") > pull_count)
+                assert len(server.pages_metadata_reads) == metadata_count
                 assert request("pages.edge.test", headers=basic)[3] == "second page"
 
                 first_offset = OFPD_HEADER + offsets["large.txt"]
+                server.broken_direct_origin = True
                 server.ofpd_corrupt_at = first_offset
                 assert request("pages.edge.test", "/large.txt", headers=basic)[0] == 503
                 server.ofpd_corrupt_at = None
+                server.broken_direct_origin = False
 
                 def start_large_stream(extra=""):
                     plain = socket.create_connection(("127.0.0.1", tls_port), timeout=4)
@@ -1869,6 +1908,7 @@ def main(binary):
                         server.ofpd[3] = third_pack
                         third_delivery = dict(project_id=10, deployment_id=3, release_sequence=3,
                                               modified_unix=1700000001, descriptor=third_description)
+                        server.pages_retiring = [dict(project_id=10, deployment_id=2, read_until=int(time.time()) + 900)]
                         server.pages = third_archive, dict(third_metadata, ofpd_release=third_delivery)
                         wait_for(lambda: json.loads(active_ofpd.read_text())["10"]["release_sequence"] == 3)
                         gate.set()
@@ -1880,6 +1920,7 @@ def main(binary):
                            for version, first, _ in server.ofpd_reads)
                 assert request("pages.edge.test", headers=basic)[3] == "third page"
                 rollback = dict(second_delivery, release_sequence=4, modified_unix=1700000002)
+                server.pages_retiring = [dict(project_id=10, deployment_id=3, read_until=int(time.time()) + 900)]
                 server.pages = archive, dict(second_release, ofpd_release=rollback)
                 wait_for(lambda: json.loads(active_ofpd.read_text())["10"]["release_sequence"] == 4)
                 assert request("pages.edge.test", headers=basic)[3] == "second page"
@@ -1887,10 +1928,16 @@ def main(binary):
                 unreadable_archive, unreadable_metadata = make_pages(4, b"unreadable candidate")
                 unreadable_delivery = dict(project_id=10, deployment_id=4, release_sequence=5,
                                            modified_unix=1700000003, descriptor=unreadable_description)
+                deadline = int(time.time()) + 6
+                server.pages_retiring = [dict(project_id=10, deployment_id=2, read_until=deadline)]
                 server.pages = unreadable_archive, dict(unreadable_metadata, ofpd_release=unreadable_delivery)
                 wait_for(lambda: "OFPD origin status 404" in (path / "edge.log").read_text())
                 assert json.loads(active_ofpd.read_text())["10"]["deployment_id"] == 2
                 assert request("pages.edge.test", headers=basic)[3] == "second page"
+                wait_for(lambda: request("pages.edge.test", headers=basic, head=True)[0] == 503)
+                server.pages = archive, dict(second_release, ofpd_release=dict(rollback, release_sequence=6))
+                server.pages_retiring = []
+                wait_for(lambda: request("pages.edge.test", headers=basic)[3] == "second page")
 
                 assert server.legacy_pages_downloads == [1]
                 assert not (path / "pages" / "projects" / "10" / "releases" / metadata["hash"]).exists()
@@ -1982,6 +2029,7 @@ def main(binary):
                     hostname = f"{bucket}.buckets.edge.test"
                     status, _, _, body = wait_for(lambda h=hostname: request(h))
                     assert (status, body) == (200, f"{hostname} {hostname}"), (status, body)
+                wait_for(lambda: request("pages.edge.test", headers=basic, head=True)[0] == 200)
                 before = len(server.ofpd_reads)
                 assert request("pages.edge.test", "/large.txt", headers=basic + ("Range: bytes=0-2",))[::3] == (206, "aaa")
                 assert request("pages.edge.test", "/large.txt", headers=basic + ("Range: bytes=65536-65538",))[::3] == (206, "bbb")
@@ -2063,7 +2111,7 @@ def main(binary):
                                 return segment, offset
                     return None
 
-                assert request("pages.edge.test", "/large.txt", headers=basic + ("Range: bytes=0-2",))[::3] == (206, "aaa")
+                wait_for(lambda: request("pages.edge.test", "/large.txt", headers=basic + ("Range: bytes=0-2",))[::3] == (206, "aaa"))
                 cached_block = b"b" * OFPD_BLOCK
                 segment, offset = wait_for(lambda: ofc_block(cached_block))
                 assert segment.stat().st_size <= (1 << 20)

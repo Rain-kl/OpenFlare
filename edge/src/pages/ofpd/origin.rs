@@ -1,10 +1,15 @@
 use super::{format::Span, Release};
 use anyhow::{ensure, Context, Result};
 use bytes::{Bytes, BytesMut};
-use reqwest::{header, Client, Response, StatusCode};
+use lru::LruCache;
+use reqwest::{header, Client, Response, StatusCode, Url};
 use serde::Deserialize;
 use std::{
-    sync::{Arc, RwLock},
+    num::NonZeroUsize,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, RwLock,
+    },
     time::Duration,
 };
 
@@ -20,10 +25,26 @@ struct SeedEnvelope {
     data: SeedLease,
 }
 
+#[derive(Deserialize)]
+struct OriginEnvelope {
+    data: OriginGrant,
+}
+
+#[derive(Deserialize)]
+struct OriginGrant {
+    url: String,
+    expires_at: u64,
+}
+
+type OriginKey = (u64, u64, [u8; 32]);
+type GrantSlot = Arc<tokio::sync::Mutex<Option<OriginGrant>>>;
+
 pub(super) struct Origin {
     base_url: String,
     client: Client,
     token: RwLock<Option<Arc<str>>>,
+    direct: AtomicBool,
+    grants: Mutex<LruCache<OriginKey, GrantSlot>>,
 }
 
 impl Origin {
@@ -32,6 +53,8 @@ impl Origin {
             base_url,
             client,
             token: RwLock::new(None),
+            direct: AtomicBool::new(false),
+            grants: Mutex::new(LruCache::new(NonZeroUsize::new(128).unwrap())),
         }
     }
 
@@ -40,6 +63,70 @@ impl Origin {
             .token
             .write()
             .expect("Pages origin token lock poisoned") = Some(Arc::from(token));
+    }
+
+    pub(super) fn enable_direct(&self) {
+        self.direct.store(true, Ordering::Relaxed);
+    }
+
+    async fn direct_url(&self, release: &Release, token: &str, etag: &str) -> Result<Option<Url>> {
+        if !self.direct.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let key = (
+            release.project_id,
+            release.deployment_id,
+            release.descriptor.digest()?,
+        );
+        let slot = self
+            .grants
+            .lock()
+            .expect("OFPD origin grants lock poisoned")
+            .get_or_insert(key, || Arc::new(tokio::sync::Mutex::new(None)))
+            .clone();
+        let mut grant = slot.lock().await;
+        if grant
+            .as_ref()
+            .is_none_or(|grant| grant.expires_at <= super::unix_seconds() + 5)
+        {
+            let refreshed: Result<OriginGrant> = async {
+                let response = self
+                    .client
+                    .get(self.endpoint(release))
+                    .query(&[("origin", "1")])
+                    .header("X-Agent-Token", token)
+                    .header(header::IF_MATCH, etag)
+                    .timeout(Duration::from_millis(500))
+                    .send()
+                    .await?;
+                let data =
+                    crate::control::read_control_body(response.error_for_status()?, 16 * 1024)
+                        .await?;
+                Ok(serde_json::from_slice::<OriginEnvelope>(&data)?.data)
+            }
+            .await;
+            *grant = Some(refreshed.unwrap_or_else(|_| OriginGrant {
+                url: String::new(),
+                expires_at: super::unix_seconds() + 10,
+            }));
+        }
+        let Some(grant) = grant.as_ref().filter(|grant| !grant.url.is_empty()) else {
+            return Ok(None);
+        };
+        ensure!(
+            grant.expires_at > super::unix_seconds(),
+            "OFPD origin grant expired"
+        );
+        let url = Url::parse(&grant.url).context("invalid OFPD origin URL")?;
+        ensure!(
+            matches!(url.scheme(), "http" | "https")
+                && url.host().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.fragment().is_none(),
+            "invalid OFPD origin URL"
+        );
+        Ok(Some(url))
     }
 
     fn token(&self) -> Result<Arc<str>> {
@@ -92,31 +179,55 @@ impl Origin {
         );
         let last = end - 1;
         let etag = release.descriptor.etag();
+        let range = format!("bytes={start}-{last}");
+        let expected_range = format!("bytes {start}-{last}/{total}");
+        if let Ok(Some(url)) = self.direct_url(release, &token, &etag).await {
+            let direct = self
+                .client
+                .get(url)
+                .header(header::ACCEPT_ENCODING, "identity")
+                .header(header::RANGE, &range)
+                .send();
+            if let Ok(Ok(response)) = tokio::time::timeout(Duration::from_millis(500), direct).await
+            {
+                if let Ok(reader) = Self::range_reader(response, &expected_range, length, None) {
+                    return Ok(reader);
+                }
+            }
+        }
         let response = self
             .client
             .get(self.endpoint(release))
             .header("X-Agent-Token", token.as_ref())
             .header(header::ACCEPT_ENCODING, "identity")
             .header(header::IF_MATCH, &etag)
-            .header(header::RANGE, format!("bytes={start}-{last}"))
+            .header(header::RANGE, &range)
             .send()
             .await?;
+        Self::range_reader(response, &expected_range, length, Some(&etag))
+    }
+
+    fn range_reader(
+        response: Response,
+        expected_range: &str,
+        length: u32,
+        etag: Option<&str>,
+    ) -> Result<RangeReader> {
         ensure!(
             response.status() == StatusCode::PARTIAL_CONTENT,
             "OFPD origin status {}",
             response.status()
         );
         let headers = response.headers();
-        let expected_range = format!("bytes {start}-{last}/{total}");
         ensure!(
             headers
                 .get(header::CONTENT_RANGE)
                 .and_then(|value| value.to_str().ok())
-                == Some(expected_range.as_str())
-                && headers
+                == Some(expected_range)
+                && etag.is_none_or(|etag| headers
                     .get(header::ETAG)
                     .and_then(|value| value.to_str().ok())
-                    == Some(etag.as_str())
+                    == Some(etag))
                 && response.content_length() == Some(u64::from(length))
                 && headers
                     .get(header::CONTENT_ENCODING)
@@ -156,7 +267,8 @@ impl RangeReader {
                 self.pending = self
                     .response
                     .chunk()
-                    .await?
+                    .await
+                    .map_err(reqwest::Error::without_url)?
                     .context("truncated OFPD origin body")?;
                 ensure!(
                     self.pending.len() <= self.remaining,
