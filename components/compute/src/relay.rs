@@ -16,7 +16,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio::sync::{Mutex, Semaphore};
 
 const PROBE_TIMEOUT: Duration = Duration::from_millis(2500);
@@ -48,14 +48,6 @@ pub(crate) struct RelayCandidate {
     #[serde(default)]
     pub(crate) transport_port: u16,
     #[serde(default)]
-    pub(crate) gateway_addr: String,
-    #[serde(default)]
-    pub(crate) gateway_port: u16,
-    #[serde(default)]
-    pub(crate) gateway_tls: bool,
-    #[serde(default = "default_health_path")]
-    pub(crate) health_path: String,
-    #[serde(default)]
     pub(crate) supported_transports: Vec<String>,
     #[serde(default)]
     pub(crate) noise_public_key: String,
@@ -63,10 +55,6 @@ pub(crate) struct RelayCandidate {
     pub(crate) weight: i32,
     #[serde(default)]
     pub(crate) draining: bool,
-}
-
-fn default_health_path() -> String {
-    "/_openflare/health".to_owned()
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -263,7 +251,7 @@ impl RelayAgent {
         } else {
             directive.candidate_relays
         };
-        let probed = probe_relays(&self.client, &candidates).await;
+        let probed = probe_relays(&candidates).await;
         {
             let mut state = self.state.lock().await;
             if !state.active || state.last_reason != directive.relay_reason {
@@ -505,10 +493,9 @@ async fn handle_relay_request(
     managed.dispatch(request, Some(&verifier)).await
 }
 
-async fn probe_relays(client: &reqwest::Client, candidates: &[RelayCandidate]) -> Vec<(u64, i64)> {
+async fn probe_relays(candidates: &[RelayCandidate]) -> Vec<(u64, i64)> {
     let mut set = tokio::task::JoinSet::new();
     for relay in candidates.iter().cloned() {
-        let client = client.clone();
         set.spawn(async move {
             if relay.draining
                 || relay.transport_port == 0
@@ -525,21 +512,15 @@ async fn probe_relays(client: &reqwest::Client, candidates: &[RelayCandidate]) -
             {
                 return None;
             }
-            if relay.gateway_port == 0 {
-                let rtt = probe_noise(
-                    &relay.public_addr,
-                    relay.transport_port,
-                    &relay.noise_public_key,
-                    None,
-                    PROBE_TIMEOUT,
-                )
-                .await?;
-                return Some((relay.id, relay.weight, rtt));
-            }
-            let tcp_ok = probe_noise_port(&relay.public_addr, relay.transport_port).await;
-            let rtt = tcp_ok?;
-            let gw_rtt = probe_gateway_health(&client, &relay).await;
-            gw_rtt.map(|gw| (relay.id, relay.weight, (rtt + gw) / 2))
+            let rtt = probe_noise(
+                &relay.public_addr,
+                relay.transport_port,
+                &relay.noise_public_key,
+                None,
+                PROBE_TIMEOUT,
+            )
+            .await?;
+            Some((relay.id, relay.weight, rtt))
         });
     }
 
@@ -555,39 +536,4 @@ async fn probe_relays(client: &reqwest::Client, candidates: &[RelayCandidate]) -
             .then_with(|| a.0.cmp(&b.0))
     });
     healthy.into_iter().map(|(id, _, rtt)| (id, rtt)).collect()
-}
-
-async fn probe_noise_port(addr: &str, port: u16) -> Option<i64> {
-    let target = format_host_port(addr, port)?;
-    let started = Instant::now();
-    match tokio::time::timeout(PROBE_TIMEOUT, TcpStream::connect(&target)).await {
-        Ok(Ok(_)) => Some(started.elapsed().as_millis().max(1) as i64),
-        _ => None,
-    }
-}
-
-async fn probe_gateway_health(client: &reqwest::Client, relay: &RelayCandidate) -> Option<i64> {
-    let raw_host = if relay.gateway_addr.trim().is_empty() {
-        &relay.public_addr
-    } else {
-        &relay.gateway_addr
-    };
-    let authority = format_host_port(raw_host, relay.gateway_port)?;
-    let scheme = if relay.gateway_tls { "https" } else { "http" };
-    let path = if relay.health_path.starts_with('/') {
-        relay.health_path.as_str()
-    } else {
-        "/_openflare/health"
-    };
-    let url = format!("{scheme}://{authority}{path}");
-    let started = Instant::now();
-    let resp = tokio::time::timeout(PROBE_TIMEOUT, client.get(&url).send())
-        .await
-        .ok()?
-        .ok()?;
-    if resp.status().is_success() {
-        Some(started.elapsed().as_millis().max(1) as i64)
-    } else {
-        None
-    }
 }

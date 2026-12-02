@@ -39650,16 +39650,7 @@ const docTemplate = `{
                 "probe_grant": {
                     "type": "string"
                 },
-                "relay_id": {
-                    "type": "integer"
-                },
-                "relay_secret": {
-                    "type": "string"
-                },
                 "socket_path": {
-                    "type": "string"
-                },
-                "url": {
                     "type": "string"
                 }
             }

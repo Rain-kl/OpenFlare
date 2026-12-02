@@ -7194,13 +7194,7 @@ definitions:
         type: integer
       probe_grant:
         type: string
-      relay_id:
-        type: integer
-      relay_secret:
-        type: string
       socket_path:
-        type: string
-      url:
         type: string
     type: object
   github_com_Rain-kl_OpenFlare_internal_openflare_protocol.ComputePathObservationReport:

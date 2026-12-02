@@ -47,8 +47,7 @@ afterEach(() => {
 describe('compute topology display and diagnostics', () => {
   it('maps compute access states to semantic badge tones', () => {
     expect(accessTone('verified_unix')).toBe('success');
-    expect(accessTone('verified_direct')).toBe('success');
-    expect(accessTone('verified_relay')).toBe('success');
+    expect(accessTone('verified_edge_ingress')).toBe('success');
     expect(accessTone('candidate')).toBe('info');
     expect(accessTone('executor_not_ready')).toBe('warning');
     expect(accessTone('connection_failed')).toBe('destructive');
@@ -70,13 +69,6 @@ describe('compute topology display and diagnostics', () => {
       node_id: 'edge-1',
       kind: 'edge',
       name: 'Edge Tokyo',
-      status: 'online',
-    };
-    const relayNode: TopologyNode = {
-      id: 'relay:7',
-      ref_id: 7,
-      kind: 'relay',
-      name: 'Relay JP',
       status: 'online',
     };
     const computeNode: TopologyNode = {
@@ -113,15 +105,14 @@ describe('compute topology display and diagnostics', () => {
               http_code: 204,
             },
             {
-              path_kind: 'direct',
+              path_kind: 'edge_ingress',
               outcome: 'executor_not_ready',
               diagnostic_code: 'executor_not_ready',
               http_code: 503,
               detail: 'compute executor is not ready for deployment',
             },
             {
-              path_kind: 'relay',
-              relay_id: 7,
+              path_kind: 'ofc',
               outcome: 'upstream_unavailable',
               diagnostic_code: 'connection_failed',
               http_code: 502,
@@ -140,7 +131,7 @@ describe('compute topology display and diagnostics', () => {
     renderWithIntl(
       <TopologyDiagnostics
         target={computeNode}
-        nodes={[edgeNode, relayNode, computeNode]}
+        nodes={[edgeNode, computeNode]}
         onMeasured={onMeasured}
       />,
     );
@@ -153,10 +144,10 @@ describe('compute topology display and diagnostics', () => {
       await screen.findByText(en.networkTopology.pathKind.local_unix),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(en.networkTopology.pathKind.direct),
+      screen.getByText(en.networkTopology.pathKind.edge_ingress),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(`Relay JP · ${en.networkTopology.pathKind.relay}`),
+      screen.getByText(en.networkTopology.pathKind.ofc),
     ).toBeInTheDocument();
     expect(
       screen.getAllByText(en.networkTopology.diagnostic.executor_not_ready)

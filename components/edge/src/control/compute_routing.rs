@@ -1,4 +1,4 @@
-pub(crate) use openflare_compute_call::{PATH_KIND_DIRECT, PATH_KIND_LOCAL_UNIX, PATH_KIND_RELAY};
+pub(crate) use openflare_compute_call::PATH_KIND_LOCAL_UNIX;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -23,13 +23,7 @@ pub(crate) struct RemotePath {
     #[serde(default)]
     pub(crate) priority: u8,
     #[serde(default)]
-    pub(crate) relay_id: u64,
-    #[serde(default)]
-    pub(crate) url: Arc<str>,
-    #[serde(default)]
     pub(crate) socket_path: Arc<str>,
-    #[serde(default)]
-    pub(crate) relay_secret: String,
     #[serde(default)]
     pub(crate) grant: String,
     #[serde(default)]
@@ -47,16 +41,7 @@ pub(crate) struct RemotePath {
 
 impl RemotePath {
     pub(crate) fn path_kind(&self) -> &str {
-        match self.kind.trim() {
-            PATH_KIND_LOCAL_UNIX
-            | PATH_KIND_DIRECT
-            | PATH_KIND_RELAY
-            | PATH_KIND_EDGE_MESH
-            | PATH_KIND_EDGE_INGRESS => self.kind.trim(),
-            _ if !self.socket_path.trim().is_empty() => PATH_KIND_LOCAL_UNIX,
-            _ if self.relay_id != 0 => PATH_KIND_RELAY,
-            _ => PATH_KIND_DIRECT,
-        }
+        self.kind.trim()
     }
 
     pub(crate) fn effective_priority(&self) -> u8 {
@@ -65,8 +50,6 @@ impl RemotePath {
         }
         match self.path_kind() {
             PATH_KIND_LOCAL_UNIX => 1,
-            PATH_KIND_DIRECT => 2,
-            PATH_KIND_RELAY => 3,
             PATH_KIND_EDGE_MESH => 4,
             PATH_KIND_EDGE_INGRESS => 3,
             _ => 255,
@@ -82,23 +65,7 @@ impl RemotePath {
 
     pub(crate) fn valid(&self) -> bool {
         let valid_transport = match self.path_kind() {
-            PATH_KIND_LOCAL_UNIX => {
-                let socket = self.socket_path.trim();
-                !socket.is_empty()
-                    && Path::new(socket).is_absolute()
-                    && self.relay_id == 0
-                    && self.relay_secret.is_empty()
-            }
-            PATH_KIND_DIRECT => {
-                parse_http_endpoint(&self.url).is_some()
-                    && self.relay_id == 0
-                    && self.relay_secret.is_empty()
-            }
-            PATH_KIND_RELAY => {
-                parse_http_endpoint(&self.url).is_some()
-                    && self.relay_id != 0
-                    && !self.relay_secret.is_empty()
-            }
+            PATH_KIND_LOCAL_UNIX => Path::new(self.socket_path.trim()).is_absolute(),
             PATH_KIND_EDGE_MESH => !self.mesh_peers.is_empty() && !self.grant.is_empty(),
             PATH_KIND_EDGE_INGRESS => !self.grant.is_empty(),
             _ => false,
@@ -108,15 +75,6 @@ impl RemotePath {
         };
         valid_transport && self.expires_at.saturating_sub(now.as_secs()) > 1
     }
-}
-
-pub(crate) fn parse_http_endpoint(raw: &str) -> Option<reqwest::Url> {
-    let parsed = reqwest::Url::parse(raw.trim()).ok()?;
-    (matches!(parsed.scheme(), "http" | "https")
-        && parsed.has_host()
-        && parsed.username().is_empty()
-        && parsed.password().is_none())
-    .then_some(parsed)
 }
 
 #[derive(Deserialize)]

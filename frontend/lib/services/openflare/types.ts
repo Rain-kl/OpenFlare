@@ -2036,16 +2036,10 @@ export interface NetToolsProbeNodeResult {
   finished_at?: string;
 }
 
-export type TopologyNodeKind =
-  | 'controller'
-  | 'edge'
-  | 'compute'
-  | 'relay'
-  | 'connector';
+export type TopologyNodeKind = 'controller' | 'edge' | 'compute' | 'connector';
 
 export type TopologyComputeAccess =
   | 'verified_unix'
-  | 'verified_direct'
   | 'verified_edge_ingress'
   | 'candidate'
   | 'no_candidate_paths'
@@ -2090,8 +2084,7 @@ export interface NetworkTopologySnapshot {
 }
 
 export interface ComputeConnectivitySample {
-  path_kind?: 'local_unix' | 'relay' | string;
-  relay_id?: number;
+  path_kind?: string;
   outcome: string;
   diagnostic_code?: string;
   detail?: string;

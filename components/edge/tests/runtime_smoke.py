@@ -174,6 +174,8 @@ class Controller(http.server.BaseHTTPRequestHandler):
             elif self.path.endswith("/readiness"):
                 if payload["ready"]:
                     fixture["ready"].set()
+                    if "ready_deployments" in fixture:
+                        fixture["ready_deployments"].add(int(self.path.split("/")[-2]))
                 self.data(None)
             return
         if self.path.startswith("/api/v1/tunnel/"):
@@ -262,8 +264,16 @@ class Controller(http.server.BaseHTTPRequestHandler):
         if self.path.startswith("/api/v1/agent/compute/projects/") and hasattr(self.server, "compute_fixture"):
             fixture = self.server.compute_fixture
             assert self.headers["X-Agent-Token"] == fixture["token"]
-            assert "/deployments/2/package?revision=1" in self.path
-            self.answer(fixture["package"])
+            deployment = int(self.path.split("/")[-2])
+            if deployment == 2:
+                self.answer(fixture["package"])
+            else:
+                package = fixture.get("packages", {}).get(deployment)
+                if package is None:
+                    fixture["failed_package"].set()
+                    self.data(None, 503)
+                else:
+                    self.answer(package)
             return
         if self.path.startswith("/api/v1/tunnel/config?"):
             assert self.headers["X-Tunnel-Token"] == "fixture-tunnel-credential"
@@ -923,8 +933,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 pages_route,
                 route("", 20, "compute.edge.test", upstreams=[], upstream_type="compute",
                       compute_project_id=1, compute_region_id=7),
-                route("", 21, "direct.edge.test", upstreams=[], upstream_type="compute",
-                      compute_project_id=2, compute_region_id=7),
+                route("", 21, "direct.edge.test"),
                 route("", 22, "local.edge.test", upstreams=[], upstream_type="compute",
                       compute_project_id=3, compute_region_id=7),
                 route("", 23, "wasi.edge.test", upstreams=[], upstream_type="compute",
@@ -1274,7 +1283,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 return f"{value}.{wire_b64(sig)}"
 
             def start_wasi_ingress_worker(node, compute_binary, package_path, *, token, compute_node_id,
-                                          project_id, tag, host_fingerprint, extra_args=()):
+                                          project_id, tag, host_fingerprint, extra_args=(), attach=True):
                 package_bytes = Path(package_path).read_bytes()
                 noise_port = unused_port()
                 noise_key = root / f"noise-{tag}.pem"
@@ -1296,41 +1305,45 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                     transport="noise", token=att_token, public_addr="127.0.0.1",
                     transport_port=noise_port, noise_public_key=public_key,
                 )
-                node.tunnel_ingress = dict(
-                    port=noise_port, noise_private_key=private_key, noise_public_key=public_key,
-                    services=[dict(service_name=service_name, service_type="compute_ingress",
-                                   compute_node_id=compute_node_id, compute_call_key=wire_b64(call_key),
-                                   transport="noise", state="active", token=att_token)],
-                )
+                if attach:
+                    node.tunnel_ingress = dict(
+                        port=noise_port, noise_private_key=private_key, noise_public_key=public_key,
+                        services=[dict(service_name=service_name, service_type="compute_ingress",
+                                       compute_node_id=compute_node_id, compute_call_key=wire_b64(call_key),
+                                       transport="noise", state="active", token=att_token)],
+                    )
                 def is_verified():
-                    return bool(node.heartbeats and any(
+                    return not attach or bool(node.heartbeats and any(
                         p["service_name"] == service_name
                         for p in node.heartbeats[-1].get("tunnel_ingress", {}).get("verified_attachments", [])
                     ))
                 def inline_res(value):
                     encoded = json.dumps(value)
                     return dict(sha256=hashlib.sha256(encoded.encode()).hexdigest(), inline_json=encoded)
+                assignments = [dict(
+                    id=2, project_id=project_id, revision=1, attempt=0, active=True,
+                    package_sha256=hashlib.sha256(package_bytes).hexdigest(),
+                    package_size=len(package_bytes),
+                )]
                 def resources_fn():
                     return {
-                        # Controller.do_GET fixture serves packages at /deployments/2/package.
-                        "compute.v1": inline_res([dict(
-                            id=2, project_id=project_id, revision=1, attempt=0, active=True,
-                            package_sha256=hashlib.sha256(package_bytes).hexdigest(),
-                            package_size=len(package_bytes),
-                        )]),
+                        "compute.v1": inline_res(assignments),
                         "compute_onboarding.v1": inline_res(dict(
-                            node_id=compute_node_id, relay_required=True, relay_reason="edge_ingress", max_relay_paths=2,
+                            node_id=compute_node_id, relay_required=attach, relay_reason="edge_ingress", max_relay_paths=2,
                             candidate_relays=[dict(
                                 id=grant_entry["relay_id"], public_addr=grant_entry["public_addr"],
                                 transport_port=grant_entry["transport_port"], noise_public_key=grant_entry["noise_public_key"],
                                 supported_transports=["noise"], weight=100,
-                            )],
-                            attachments=[dict(grant_entry, verified=True)] if is_verified() else [],
+                            )] if attach else [],
+                            attachments=[dict(grant_entry, verified=True)] if attach and is_verified() else [],
                         )),
                     }
                 node.compute_fixture = dict(token=token, package=package_bytes, ready=threading.Event(),
-                                            grants={relay_id: grant_entry}, resources=resources_fn)
-                wait_for(lambda: any(hb.get("tunnel_ingress", {}).get("port") == noise_port for hb in node.heartbeats))
+                                            grants={relay_id: grant_entry}, resources=resources_fn,
+                                            assignments=assignments, packages={}, ready_deployments=set(),
+                                            failed_package=threading.Event())
+                if attach:
+                    wait_for(lambda: any(hb.get("tunnel_ingress", {}).get("port") == noise_port for hb in node.heartbeats))
                 work = root / f"compute-{tag}"
                 work.mkdir(mode=0o700)
                 token_path = work / "token"
@@ -1345,7 +1358,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                     )
                 cleanup.callback(stop, worker)
                 wait_for(lambda: node.compute_fixture["ready"].is_set() and is_verified(), seconds=25)
-                return work, sock_path, sign_key, call_key
+                return work, sock_path, sign_key, call_key, worker
 
             if compute_pages_mesh:
                 compute_binary, package_path = compute_pages_mesh
@@ -1359,7 +1372,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                     node.ofpd_reads.clear()
 
                 retired_port = unused_port()
-                work, _, sign_key, _ = start_wasi_ingress_worker(
+                work, _, sign_key, _, _ = start_wasi_ingress_worker(
                     b, compute_binary, package_path,
                     token="compute-5a-fixture", compute_node_id=3, project_id=1, tag="5a",
                     host_fingerprint="region-east-compute",
@@ -1446,6 +1459,81 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                     assert not spans(a) and not spans(b) and not spans(c), (spans(a), spans(b), spans(c))
                     wait_for(lambda: "OFC routed batch forwarded" in logs[1].read_text())
 
+                    local_work, local_sock, local_key, local_call_key, local_worker = start_wasi_ingress_worker(
+                        a, compute_binary, package_path, token="same-host-fixture-token", compute_node_id=4,
+                        project_id=1, tag="local-rollout", host_fingerprint="region-west-edge", attach=False,
+                    )
+                    old_id, new_id = 2, 3
+                    local_fixture, remote_fixture = a.compute_fixture, b.compute_fixture
+                    package = io.BytesIO(remote_fixture["package"])
+                    with zipfile.ZipFile(package, "a") as archive:
+                        archive.comment = b"rollout revision 2"
+                    replacement = package.getvalue()
+                    update = dict(id=new_id, project_id=1, revision=2, attempt=0, active=True,
+                                  package_sha256=hashlib.sha256(replacement).hexdigest(), package_size=len(replacement))
+
+                    def publish_executor_routes(local_id, remote_id, *, backup=True):
+                        expires = int(time.time()) + 120
+                        target = dict(project_id=1, region_id=7, deployment_id=new_id, release_sequence=2, rolling=True)
+                        local = dict(kind="local_unix", socket_path=str(local_sock), ofc_key=wire_b64(local_call_key),
+                                     ofc_ready_until=expires, expires_at=expires,
+                                     grant=sign_compute_grant(local_key, 4, local_id, 2, expires, local_work / "intent"))
+                        b_path = dict(kind="edge_ingress", expires_at=expires,
+                                      grant=sign_compute_grant(sign_key, 3, remote_id, 1, expires, work / "b-intent"))
+                        replicas = [dict(node_id=4, deployment_id=local_id, paths=[local])]
+                        if backup:
+                            a_path = dict(kind="ofc", ofc_peers=[b.node_id], expires_at=expires,
+                                          grant=sign_compute_grant(sign_key, 3, remote_id, 2, expires, work / "a-intent"))
+                            replicas.append(dict(node_id=3, deployment_id=remote_id, paths=[a_path]))
+                        b.compute_routes = dict(compute_releases=[target], compute_routes=[
+                            dict(target, replicas=[dict(node_id=3, deployment_id=remote_id, paths=[b_path])])])
+                        a.compute_routes = dict(compute_releases=[target], compute_routes=[dict(target, replicas=replicas)])
+
+                    def inventory(workdir):
+                        with socket.socket(socket.AF_UNIX) as sock:
+                            sock.settimeout(2)
+                            sock.connect(str(workdir / "controller.sock"))
+                            conn = http.client.HTTPConnection("localhost", timeout=2)
+                            conn.sock = sock
+                            conn.request("GET", "/v1/deployments", headers={"Connection": "close"})
+                            resp = conn.getresponse()
+                            assert resp.status == 200
+                            return json.loads(resp.read())
+
+                    def compute_ok(port):
+                        status, payload = sni_get(port, "compute.edge.test")
+                        return status == 200 and json.loads(payload) == expected_compute
+
+                    # A receives the package while B's next package is unavailable.
+                    local_fixture["packages"][new_id] = replacement
+                    for fixture in (local_fixture, remote_fixture):
+                        fixture["assignments"][:] = [dict(fixture["assignments"][0], active=False), update]
+                    wait_for(lambda: new_id in local_fixture["ready_deployments"] and remote_fixture["failed_package"].is_set(), seconds=25)
+                    assert inventory(local_work) == [old_id, new_id]
+                    assert inventory(work) == [old_id]
+
+                    # Replace A's previous remote-only route and let it serve the new version through its Unix socket.
+                    publish_executor_routes(new_id, old_id, backup=False)
+                    local_fixture["assignments"][:] = [update]
+                    wait_for(lambda: inventory(local_work) == [new_id])
+                    wait_for(lambda: compute_ok(a_port))
+                    assert compute_ok(b_port)
+
+                    # The retry uses the same target revision. B retains old until new is callable.
+                    remote_fixture["packages"][new_id] = replacement
+                    wait_for(lambda: new_id in remote_fixture["ready_deployments"], seconds=35)
+                    assert inventory(work) == [old_id, new_id]
+                    publish_executor_routes(new_id, new_id)
+                    remote_fixture["assignments"][:] = [update]
+                    wait_for(lambda: inventory(work) == [new_id] and compute_ok(b_port))
+                    refresh = dict(valid_until_unix=int(time.time()) + 30)
+                    for node in (a, b, c):
+                        node.ofc_graph = [dict(edge_ab_new, **refresh), dict(edge_bc_fresh, **refresh)]
+                    time.sleep(a.heartbeat_interval / 1000 + 0.5)
+                    assert compute_ok(a_port)
+                    stop(local_worker)
+                    wait_for(lambda: compute_ok(a_port))
+
                     summary = {
                         "topology": {
                             "owner": "single-owner",
@@ -1463,6 +1551,8 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                             "pages_all_edges_206_zero_origin": True,
                             "compute_backup_2hop_a_c_b_after_ab_cut": True,
                             "pages_backup_2hop_a_b_c_after_ac_cut_zero_origin": True,
+                            "real_unix_failure_falls_back_to_edge": True,
+                            "two_executor_rollout_keeps_old_until_recovery": True,
                         },
                     }
                     print(json.dumps(summary), flush=True)
@@ -1559,6 +1649,18 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
 
                 tcp_backend = FastTCPServer(("127.0.0.1", 0), BenchHandler)
                 tcp_port = tcp_backend.server_address[1]
+                snapshot = json.loads(active["payload_json"])
+                routes = snapshot["snapshot"]["routes"]
+                direct_origin = f"http://127.0.0.1:{tcp_port}"
+                routes[:] = [route(direct_origin, 21, "direct.edge.test") if item["id"] == 21 else item for item in routes]
+                active = dict(active, version="compute-benchmark-routes", release_sequence=active["release_sequence"] + 1)
+                snapshot["snapshot"]["version"] = active["version"]
+                snapshot["snapshot"]["release_sequence"] = active["release_sequence"]
+                active["payload_json"] = json.dumps(snapshot)
+                active["payload_checksum"] = hashlib.sha256(active["payload_json"].encode()).hexdigest()
+                for node in (a, b, c):
+                    node.active = active
+
                 threading.Thread(target=tcp_backend.serve_forever, daemon=True).start()
                 cleanup.callback(tcp_backend.server_close)
                 cleanup.callback(tcp_backend.shutdown)
@@ -1790,19 +1892,15 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
 
                 # Configure Compute routes for deterministic direct, local_unix, and 1-hop Mesh.
                 rel_mesh = dict(project_id=1, region_id=7, deployment_id=9, release_sequence=1, rolling=True)
-                rel_direct = dict(project_id=2, region_id=7, deployment_id=10, release_sequence=1, rolling=True)
                 rel_local = dict(project_id=3, region_id=7, deployment_id=11, release_sequence=1, rolling=True)
 
                 def publish_compute_routes():
                     exp = int(time.time()) + 100
                     a.compute_routes = dict(
-                        compute_releases=[rel_mesh, rel_direct],
+                        compute_releases=[rel_mesh],
                         compute_routes=[
                             dict(rel_mesh, replicas=[dict(node_id=3, deployment_id=2, paths=[
                                 dict(kind="ofc", ofc_peers=[b.node_id], expires_at=exp, grant=bench_grant(2, 1, exp))
-                            ])]),
-                            dict(rel_direct, replicas=[dict(node_id=3, deployment_id=2, paths=[
-                                dict(kind="direct", url=f"http://127.0.0.1:{tcp_port}", expires_at=exp, grant=bench_grant(2, 1, exp))
                             ])]),
                         ],
                     )
@@ -1889,7 +1987,7 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
                 # Optional Part 3: Real WASI openflare-compute comparison (same WASI package over local_unix, edge_ingress, Mesh)
                 if compute_benchmark:
                     compute_binary, package_path = compute_benchmark
-                    work, wasi_sock, wasi_sign_key, wasi_call_key = start_wasi_ingress_worker(
+                    work, wasi_sock, wasi_sign_key, wasi_call_key, _ = start_wasi_ingress_worker(
                         b, compute_binary, package_path,
                         token="compute-bench-wasi", compute_node_id=4, project_id=4, tag="bench",
                         host_fingerprint="wasi-bench-host", extra_args=("--concurrency", "8"),

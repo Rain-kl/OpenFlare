@@ -195,11 +195,10 @@ export function TopologyGraph({
     return neighbors;
   }, [links, selectedId]);
   const nodes = useMemo(() => {
-    const rows = { controller: 0, edge: 0, relay: 0, connector: 0, compute: 0 };
+    const rows = { controller: 0, edge: 0, connector: 0, compute: 0 };
     const columns = {
       controller: 1,
       edge: 0,
-      relay: 1,
       connector: 2,
       compute: 2,
     };

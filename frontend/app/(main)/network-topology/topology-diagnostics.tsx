@@ -214,20 +214,11 @@ export function TopologyDiagnostics({
             </p>
           )}
           {result.compute?.map((path, index) => {
-            const relayNode = path.relay_id
-              ? nodes.find(
-                  (node) =>
-                    node.kind === 'relay' && node.ref_id === path.relay_id,
-                )
-              : undefined;
-            const pathKind =
-              path.path_kind ?? (path.relay_id ? 'relay' : 'direct');
+            const pathKind = path.path_kind;
             const pathLabel =
-              pathKind === 'local_unix'
-                ? t('pathKind.local_unix')
-                : pathKind === 'relay'
-                  ? `${relayNode?.name ?? t('kind.relay')} · ${t('pathKind.relay')}`
-                  : t('pathKind.direct');
+              pathKind && t.has(`pathKind.${pathKind}`)
+                ? t(`pathKind.${pathKind}`)
+                : t('accessPath');
             const outcomeTone =
               path.outcome === 'connected'
                 ? 'success'
@@ -237,7 +228,7 @@ export function TopologyDiagnostics({
                   : 'destructive';
             return (
               <div
-                key={`${pathKind}:${path.relay_id ?? 0}:${index}`}
+                key={`${pathKind}:${index}`}
                 className='flex flex-col gap-1 border-t border-dashed pt-2 text-xs'
               >
                 <div className='flex flex-wrap items-center justify-between gap-2'>

@@ -1,6 +1,8 @@
 use super::{ProxyService, RequestLogContext};
 use crate::control::compute_probe::{classify_http_reply, PathObservationReport};
-use crate::control::compute_routing::{RemotePath, RemoteRoute, PATH_KIND_EDGE_INGRESS, PATH_KIND_EDGE_MESH};
+use crate::control::compute_routing::{
+    RemotePath, RemoteRoute, PATH_KIND_EDGE_INGRESS, PATH_KIND_EDGE_MESH,
+};
 use crate::{compute::Hop, mesh::Mesh};
 use http::{Method, StatusCode};
 use lru::LruCache;
@@ -22,7 +24,7 @@ const SAMPLE_TTL: Duration = Duration::from_secs(120);
 const FAILURE_COOLDOWN: Duration = Duration::from_secs(10);
 const CONNECT_BUDGET: Duration = Duration::from_secs(2);
 
-type PathKey = (u64, u64, u8, u64, Arc<str>, Arc<str>);
+type PathKey = (u64, u64, u8, Arc<str>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ComputeTargetAddr {
@@ -100,9 +102,7 @@ fn path_key(path: &RemotePath) -> PathKey {
         path.deployment_id,
         path.node_id,
         path.effective_priority(),
-        path.relay_id,
         path.socket_path.clone(),
-        path.url.clone(),
     )
 }
 
@@ -368,33 +368,14 @@ mod tests {
             .unwrap()
             .as_secs()
             + 60;
-        let relay = |id| {
-            json!({
-                "kind": "relay",
-                "priority": 3,
-                "relay_id": id,
-                "url": format!("https://relay-{id}.example"),
-                "relay_secret": "fixture",
-                "grant": "call",
-                "probe_grant": "probe",
-                "expires_at": expiry
-            })
-        };
-        let direct = |node| {
-            json!({
-                "kind": "direct",
-                "priority": 2,
-                "relay_id": 0,
-                "url": format!("http://direct-{node}.example:8443"),
-                "grant": "call",
-                "probe_grant": "probe",
-                "expires_at": expiry
-            })
-        };
+        let ingress = json!({
+            "kind": "edge_ingress",
+            "grant": "call",
+            "expires_at": expiry
+        });
         let local_unix = json!({
             "kind": "local_unix",
             "priority": 1,
-            "relay_id": 0,
             "socket_path": "/run/openflare/compute-invoke.sock",
             "grant": "call",
             "probe_grant": "probe",
@@ -409,16 +390,16 @@ mod tests {
         let route_json: RemoteRoute = serde_json::from_value(
             json!({"project_id": 1, "deployment_id": 2, "release_sequence": 1,
             "replicas": [
-                {"node_id": 3, "paths": [relay(1), relay(2)]},
-                {"node_id": 4, "paths": [direct(4), relay(1)]}
+                {"node_id": 3, "paths": [ingress.clone()]},
+                {"node_id": 4, "paths": [local_unix.clone()]}
             ]}),
         )
         .unwrap();
         routes.replace(vec![release.clone()], Some(vec![route_json]));
         let route = routes.get(1).unwrap().remote.unwrap();
         let quality = PathQuality::default();
-        // Priority 2 direct (node 4) must win over Priority 3 relay even if relay probe is faster.
-        assert_eq!(route.paths[1].path_kind(), "direct");
+        // Prefer the local socket when both paths are healthy.
+        assert_eq!(route.paths[1].path_kind(), "local_unix");
         for _ in 0..3 {
             quality.observed_probe(&route.paths[0], Some(Duration::from_millis(5)));
             quality.observed_probe(&route.paths[1], Some(Duration::from_millis(40)));
@@ -428,18 +409,18 @@ mod tests {
             Some(&1)
         );
 
-        // Once direct enters cooldown, faster relay within priority 3 wins.
+        // Once the local path fails, prefer the Edge attachment.
         quality.failed(&route.paths[1], None, true);
         assert_eq!(
             quality.start(route.clone(), false, None).candidates.front(),
             Some(&0)
         );
 
-        // When local_unix is also present, priority 1 local_unix strictly wins over both direct and relay.
+        // The same ordering applies to two transports for the same executor.
         let unix_route: RemoteRoute = serde_json::from_value(
             json!({"project_id": 1, "deployment_id": 3, "release_sequence": 1,
             "replicas": [
-                {"node_id": 5, "paths": [local_unix, direct(5), relay(1)]}
+                {"node_id": 5, "paths": [local_unix, ingress]}
             ]}),
         )
         .unwrap();
@@ -561,7 +542,6 @@ impl ProxyService {
         self.compute_observations.record(PathObservationReport {
             compute_node_id: path.node_id,
             path_kind: path.path_kind().to_owned(),
-            relay_id: path.relay_id,
             source: "call".to_owned(),
             outcome: "unreachable".to_owned(),
             diagnostic_code: "connection_failed".to_owned(),
@@ -598,7 +578,6 @@ impl ProxyService {
                     self.compute_observations.record(PathObservationReport {
                         compute_node_id: path.node_id,
                         path_kind: path.path_kind().to_owned(),
-                        relay_id: path.relay_id,
                         source: "call".to_owned(),
                         outcome: "connected".to_owned(),
                         diagnostic_code: String::new(),
@@ -625,7 +604,6 @@ impl ProxyService {
                     self.compute_observations.record(PathObservationReport {
                         compute_node_id: path.node_id,
                         path_kind: path.path_kind().to_owned(),
-                        relay_id: path.relay_id,
                         source: "call".to_owned(),
                         outcome: outcome.to_owned(),
                         diagnostic_code: diag.to_owned(),
@@ -644,7 +622,6 @@ impl ProxyService {
                 self.compute_observations.record(PathObservationReport {
                     compute_node_id: path.node_id,
                     path_kind: path.path_kind().to_owned(),
-                    relay_id: path.relay_id,
                     source: "call".to_owned(),
                     outcome: "unreachable".to_owned(),
                     diagnostic_code: "connection_failed".to_owned(),
@@ -659,7 +636,6 @@ impl ProxyService {
             deployment = path.deployment_id,
             node = path.node_id,
             path_kind = path.path_kind(),
-            relay = path.relay_id,
             address = %attempt.address,
             connect_ms = ?attempt.connected.map(|elapsed| elapsed.as_millis()),
             reused = attempt.reused,
@@ -675,5 +651,9 @@ impl ProxyService {
 
 fn report_transport(path: &RemotePath) -> bool {
     // OFC links and the final Unix hop already have their own topology observations.
-    path.node_id != 0 && !matches!(path.path_kind(), PATH_KIND_EDGE_INGRESS | PATH_KIND_EDGE_MESH)
+    path.node_id != 0
+        && !matches!(
+            path.path_kind(),
+            PATH_KIND_EDGE_INGRESS | PATH_KIND_EDGE_MESH
+        )
 }

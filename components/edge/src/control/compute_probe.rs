@@ -1,10 +1,10 @@
-use super::compute_routing::{parse_http_endpoint, RemotePath, RemoteRoutes, PATH_KIND_LOCAL_UNIX};
+use super::compute_routing::{RemotePath, RemoteRoutes, PATH_KIND_LOCAL_UNIX};
 use crate::proxy::compute_paths::PathQuality;
+use http::StatusCode;
 use openflare_compute_call::{
     DEPLOYMENT_HEADER, GRANT_HEADER, NODE_HEADER, PROBE_NOT_READY, PROBE_PATH, PROBE_READY,
     PROBE_REPLY_HEADER, RELAY_ERROR_HEADER,
 };
-use reqwest::{Client, RequestBuilder, StatusCode};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -25,7 +25,6 @@ pub(crate) struct PathObservationReport {
     pub(crate) compute_node_id: u64,
     pub(crate) path_kind: String,
     #[serde(skip_serializing_if = "is_zero")]
-    pub(crate) relay_id: u64,
     pub(crate) source: String,
     pub(crate) outcome: String,
     #[serde(skip_serializing_if = "str::is_empty")]
@@ -43,7 +42,7 @@ fn is_zero<T: Default + PartialEq>(v: &T) -> bool {
     *v == T::default()
 }
 
-type ObservationKey = (u64, String, u64);
+type ObservationKey = (u64, String);
 
 #[derive(Clone, Default)]
 pub(crate) struct ObservationRecorder {
@@ -58,11 +57,7 @@ impl ObservationRecorder {
         let Ok(mut pending) = self.pending.lock() else {
             return;
         };
-        let key = (
-            report.compute_node_id,
-            report.path_kind.clone(),
-            report.relay_id,
-        );
+        let key = (report.compute_node_id, report.path_kind.clone());
         pending.insert(key, report);
     }
 
@@ -95,7 +90,7 @@ impl ObservationRecorder {
             return;
         };
         for item in batch {
-            let key = (item.compute_node_id, item.path_kind.clone(), item.relay_id);
+            let key = (item.compute_node_id, item.path_kind.clone());
             pending.entry(key).or_insert(item);
         }
     }
@@ -128,11 +123,7 @@ impl ProbeTargets {
             || paths
                 .iter()
                 .zip(next.iter())
-                .any(|((a, left), (b, right))| {
-                    a != b
-                        || left.path_kind() != right.path_kind()
-                        || left.relay_id != right.relay_id
-                });
+                .any(|((a, left), (b, right))| a != b || left.path_kind() != right.path_kind());
         *paths = next;
         if changed {
             self.wake.notify_one();
@@ -159,16 +150,9 @@ pub(super) async fn run(
     quality: &PathQuality,
     observations: &ObservationRecorder,
 ) {
-    let client = match probe_client(PROBE_TIMEOUT) {
-        Ok(client) => client,
-        Err(error) => {
-            tracing::warn!(%error, "could not start compute path probes");
-            return;
-        }
-    };
     let mut cursor = ((0, 0), 0);
     let mut instance_cursor = 0;
-    let mut last_instance_probes: HashMap<(u64, String, u64), Instant> = HashMap::new();
+    let mut last_instance_probes: HashMap<(u64, String), Instant> = HashMap::new();
     loop {
         let jitter = u64::from(rand::random::<u16>() % 400);
         tokio::select! {
@@ -179,14 +163,7 @@ pub(super) async fn run(
         // 1. Active probes for deployed routes that are experiencing traffic or cooldown.
         if let Some((route, index)) = routes.probe_next(quality, &mut cursor, PROBE_INTERVAL) {
             let path = &route.paths[index];
-            let sample = measure(
-                &client,
-                path,
-                path.node_id,
-                path.deployment_id,
-                PROBE_TIMEOUT,
-            )
-            .await;
+            let sample = measure(path, path.node_id, path.deployment_id, PROBE_TIMEOUT).await;
             let ready = match sample.outcome {
                 "connected" => Some(true),
                 "upstream_unavailable" | "timeout" | "unreachable" | "executor_not_ready" => {
@@ -220,13 +197,13 @@ pub(super) async fn run(
             if !path.valid() {
                 continue;
             }
-            let key = (*node_id, path.path_kind().to_owned(), path.relay_id);
+            let key = (*node_id, path.path_kind().to_owned());
             if last_instance_probes.contains_key(&key) {
                 continue;
             }
             last_instance_probes.insert(key, now);
             batch.push(async {
-                let sample = measure(&client, path, *node_id, 0, PROBE_TIMEOUT).await;
+                let sample = measure(path, *node_id, 0, PROBE_TIMEOUT).await;
                 if sample.outcome != "expired" {
                     observations.record(sample_to_observation(*node_id, &sample, "probe"));
                 }
@@ -253,8 +230,6 @@ fn route_contains_path(
                 candidate.node_id == path.node_id
                     && candidate.deployment_id == path.deployment_id
                     && candidate.path_kind() == path.path_kind()
-                    && candidate.relay_id == path.relay_id
-                    && candidate.url == path.url
                     && candidate.socket_path == path.socket_path
                     && candidate.valid()
             })
@@ -269,7 +244,6 @@ fn sample_to_observation(
     PathObservationReport {
         compute_node_id,
         path_kind: sample.path_kind.clone(),
-        relay_id: sample.relay_id,
         source: source.to_owned(),
         outcome: sample.outcome.to_owned(),
         diagnostic_code: sample.diagnostic_code.to_owned(),
@@ -278,38 +252,6 @@ fn sample_to_observation(
         detail: sample.detail.clone(),
         observed_at_unix: unix_now_secs(),
     }
-}
-
-fn probe_client(timeout: Duration) -> Result<Client, reqwest::Error> {
-    Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .retry(reqwest::retry::never())
-        .no_proxy()
-        .http1_only()
-        .pool_max_idle_per_host(0)
-        .timeout(timeout)
-        .build()
-}
-
-fn http_request(
-    client: &Client,
-    path: &RemotePath,
-    node_id: u64,
-    deployment_id: u64,
-) -> Option<RequestBuilder> {
-    let mut endpoint = parse_http_endpoint(&path.url)?;
-    endpoint.set_path(PROBE_PATH);
-    endpoint.set_query(None);
-    endpoint.set_fragment(None);
-    let mut request = client
-        .head(endpoint)
-        .header(DEPLOYMENT_HEADER, deployment_id)
-        .header(GRANT_HEADER, &path.probe_grant)
-        .header(NODE_HEADER, node_id);
-    if path.path_kind() == super::compute_routing::PATH_KIND_RELAY {
-        request = request.header("x-openflare-relay-auth", &path.relay_secret);
-    }
-    Some(request)
 }
 
 pub(crate) const CONNECTIVITY_KIND: &str = "compute_connectivity";
@@ -330,7 +272,6 @@ pub(crate) struct ConnectivityTarget {
 #[derive(Serialize)]
 pub(super) struct ConnectivitySample {
     path_kind: String,
-    relay_id: u64,
     outcome: &'static str,
     #[serde(skip_serializing_if = "str::is_empty")]
     diagnostic_code: &'static str,
@@ -343,20 +284,18 @@ pub(super) struct ConnectivitySample {
 pub(super) async fn diagnose(
     task: ConnectivityTask,
 ) -> Result<Vec<ConnectivitySample>, &'static str> {
-    let client = probe_client(DIAGNOSTIC_TIMEOUT).map_err(|_| "computeProbeClientUnavailable")?;
     let target = task.compute;
     Ok(futures_util::future::join_all(
         target
             .paths
             .iter()
             .take(6)
-            .map(|path| measure(&client, path, target.node_id, 0, DIAGNOSTIC_TIMEOUT)),
+            .map(|path| measure(path, target.node_id, 0, DIAGNOSTIC_TIMEOUT)),
     )
     .await)
 }
 
 async fn measure(
-    client: &Client,
     path: &RemotePath,
     node_id: u64,
     deployment_id: u64,
@@ -365,7 +304,6 @@ async fn measure(
     let path_kind = path.path_kind().to_owned();
     let mut sample = ConnectivitySample {
         path_kind,
-        relay_id: path.relay_id,
         outcome: "invalid_path",
         diagnostic_code: "connection_failed",
         detail: String::new(),
@@ -379,75 +317,35 @@ async fn measure(
         return sample;
     }
 
-    if path.path_kind() == PATH_KIND_LOCAL_UNIX {
-        let started = Instant::now();
-        return match probe_unix(
-            Path::new(path.socket_path.trim()),
-            node_id,
-            deployment_id,
-            &path.probe_grant,
-            timeout,
-        )
-        .await
-        {
-            Ok((status, probe_reply, relay_error)) => {
-                apply_http_reply(
-                    &mut sample,
-                    status,
-                    probe_reply.as_deref(),
-                    relay_error.as_deref(),
-                    started.elapsed(),
-                );
-                sample
-            }
-            Err(UnixProbeError::Timeout) => {
-                sample.outcome = "timeout";
-                sample.diagnostic_code = "connection_failed";
-                sample.detail = format!("timed out dialing unix socket {}", path.socket_path);
-                sample
-            }
-            Err(UnixProbeError::Io(err)) => {
-                sample.outcome = "unreachable";
-                sample.diagnostic_code = "connection_failed";
-                sample.detail = format!("unix socket {}: {err}", path.socket_path);
-                sample
-            }
-        };
+    if path.path_kind() != PATH_KIND_LOCAL_UNIX {
+        sample.detail = "no Unix socket for active probe".to_owned();
+        return sample;
     }
 
-    let Some(probe) = http_request(client, path, node_id, deployment_id) else {
-        sample.detail = "invalid HTTP/HTTPS compute endpoint URL".to_owned();
-        return sample;
-    };
     let started = Instant::now();
-    match probe.send().await {
-        Ok(reply) => {
-            let probe_reply = reply
-                .headers()
-                .get(PROBE_REPLY_HEADER)
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_owned);
-            let relay_error = reply
-                .headers()
-                .get(RELAY_ERROR_HEADER)
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_owned);
-            apply_http_reply(
-                &mut sample,
-                reply.status().as_u16(),
-                probe_reply.as_deref(),
-                relay_error.as_deref(),
-                started.elapsed(),
-            );
+    match probe_unix(
+        Path::new(path.socket_path.trim()),
+        node_id,
+        deployment_id,
+        &path.probe_grant,
+        timeout,
+    )
+    .await
+    {
+        Ok((status, probe_reply, relay_error)) => apply_http_reply(
+            &mut sample,
+            status,
+            probe_reply.as_deref(),
+            relay_error.as_deref(),
+            started.elapsed(),
+        ),
+        Err(UnixProbeError::Timeout) => {
+            sample.outcome = "timeout";
+            sample.detail = format!("timed out dialing unix socket {}", path.socket_path);
         }
-        Err(error) => {
-            sample.outcome = if error.is_timeout() {
-                "timeout"
-            } else {
-                "unreachable"
-            };
-            sample.diagnostic_code = "connection_failed";
-            sample.detail = error.to_string();
+        Err(UnixProbeError::Io(err)) => {
+            sample.outcome = "unreachable";
+            sample.detail = format!("unix socket {}: {err}", path.socket_path);
         }
     }
     sample
@@ -646,7 +544,6 @@ mod tests {
             }
         });
 
-        let client = probe_client(Duration::from_secs(2)).unwrap();
         let path = RemotePath {
             mesh_peers: Vec::new(),
             mesh_peer_rtt_ms: Default::default(),
@@ -657,22 +554,19 @@ mod tests {
             busy_until: 0,
             kind: "local_unix".to_owned(),
             priority: 1,
-            relay_id: 0,
-            url: Arc::from(""),
             socket_path: Arc::from(sock_path.to_str().unwrap()),
-            relay_secret: String::new(),
             grant: String::new(),
             probe_grant: "of-compute-direct-probe-v1:test".to_owned(),
             expires_at: test_expiry(),
         };
 
-        let ok_sample = measure(&client, &path, 9, 0, Duration::from_secs(2)).await;
+        let ok_sample = measure(&path, 9, 0, Duration::from_secs(2)).await;
         assert_eq!(ok_sample.path_kind, "local_unix");
         assert_eq!(ok_sample.outcome, "connected");
         assert_eq!(ok_sample.diagnostic_code, "");
         assert_eq!(ok_sample.http_code, 204);
 
-        let not_ready = measure(&client, &path, 9, 55, Duration::from_secs(2)).await;
+        let not_ready = measure(&path, 9, 55, Duration::from_secs(2)).await;
         assert_eq!(not_ready.outcome, "executor_not_ready");
         assert_eq!(not_ready.diagnostic_code, "executor_not_ready");
         assert_eq!(not_ready.http_code, 503);
@@ -683,7 +577,7 @@ mod tests {
             socket_path: Arc::from(dir.path().join("missing.sock").to_str().unwrap()),
             ..path
         };
-        let unreachable = measure(&client, &missing, 9, 0, Duration::from_secs(1)).await;
+        let unreachable = measure(&missing, 9, 0, Duration::from_secs(1)).await;
         assert_eq!(unreachable.outcome, "unreachable");
         assert_eq!(unreachable.diagnostic_code, "connection_failed");
     }
