@@ -26,6 +26,8 @@ var (
 	ErrUnknownNodeTag = errors.New("unknown node tag")
 	// ErrMultipleNodeRegions indicates overlapping execution regions on a Compute node.
 	ErrMultipleNodeRegions = errors.New("a compute instance can belong to one execution region")
+	// ErrNodeRegionInUse indicates that removing a region would invalidate a configured resource.
+	ErrNodeRegionInUse = errors.New("node region is in use")
 )
 
 type nodeTagBindingSummaryRow struct {
@@ -60,6 +62,16 @@ func GetOpenFlareNodeTagByID(ctx context.Context, ownerID uint64, id uint) (*mod
 	return &tag, nil
 }
 
+// LockNodeRegionForReferenceTx serializes a region assignment with region deletion.
+func LockNodeRegionForReferenceTx(tx *gorm.DB, ownerID uint64, id uint) error {
+	if id == 0 {
+		return nil
+	}
+	var tag model.OpenFlareNodeTag
+	return tx.Clauses(clause.Locking{Strength: clause.LockingStrengthShare}).
+		Where("id = ? AND owner_user_id = ? AND kind = ?", id, ownerID, model.NodeTagRegion).Take(&tag).Error
+}
+
 // CreateOpenFlareNodeTag creates a new node tag.
 func CreateOpenFlareNodeTag(ctx context.Context, tag *model.OpenFlareNodeTag) error {
 	return db.DB(ctx).Create(tag).Error
@@ -78,15 +90,33 @@ func SaveOpenFlareNodeTag(ctx context.Context, tag *model.OpenFlareNodeTag) erro
 // DeleteOpenFlareNodeTag removes a node tag and all its node bindings atomically.
 func DeleteOpenFlareNodeTag(ctx context.Context, ownerID uint64, id uint) error {
 	return db.DB(ctx).Transaction(func(tx *gorm.DB) error {
-		res := tx.Where("id = ? AND owner_user_id = ?", id, ownerID).Delete(&model.OpenFlareNodeTag{})
+		var deleted model.OpenFlareNodeTag
+		res := tx.Clauses(clause.Returning{Columns: []clause.Column{{Name: "kind"}}}).
+			Where("id = ? AND owner_user_id = ?", id, ownerID).Delete(&deleted)
 		if res.Error != nil {
 			return res.Error
 		}
 		if res.RowsAffected == 0 {
 			return gorm.ErrRecordNotFound
 		}
+		if deleted.Kind == model.NodeTagRegion {
+			if err := checkNodeRegionReferences(tx, id); err != nil {
+				return err
+			}
+		}
 		return tx.Where("tag_id = ?", id).Delete(&model.OpenFlareNodeTagBinding{}).Error
 	})
+}
+
+func checkNodeRegionReferences(tx *gorm.DB, id uint) error {
+	var used bool
+	err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM of_compute_targets WHERE region_id = ?
+		UNION ALL SELECT 1 FROM of_proxy_routes WHERE compute_region_id = ?
+		UNION ALL SELECT 1 FROM of_tunnels WHERE region_id = ?)`, id, id, id).Scan(&used).Error
+	if err == nil && used {
+		return ErrNodeRegionInUse
+	}
+	return err
 }
 
 // DeleteOpenFlareNodeTagBindings removes all references for a deleted node.

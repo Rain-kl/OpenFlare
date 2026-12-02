@@ -227,13 +227,17 @@ func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload p
 		AgentSettings: settings,
 	}
 	if payload.ComputeRoutingSupported {
-		populateEdgeComputeRouting(ctx, authNode, result)
+		populateEdgeComputeRouting(ctx, authNode, result, payload.ComputeRollingSupported)
 	}
 	return result, nil
 }
 
-func populateEdgeComputeRouting(ctx context.Context, authNode *model.OpenFlareNode, result *HeartbeatResponse) {
-	releases, routes, probes, err := compute.BuildComputeRouting(ctx, authNode)
+func populateEdgeComputeRouting(ctx context.Context, authNode *model.OpenFlareNode, result *HeartbeatResponse, rolling bool) {
+	build := compute.BuildComputeRouting
+	if rolling {
+		build = compute.BuildRollingComputeRouting
+	}
+	releases, routes, probes, err := build(ctx, authNode)
 	if err != nil {
 		logger.ErrorF(ctx, "describe Compute routing for edge %s: %v", authNode.NodeID, err)
 		return

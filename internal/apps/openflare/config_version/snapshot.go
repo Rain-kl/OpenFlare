@@ -61,6 +61,7 @@ type snapshotRoute struct {
 	TunnelTargetAddr   string                      `json:"tunnel_target_addr,omitempty"`
 	TunnelTargetProto  string                      `json:"tunnel_target_protocol,omitempty"`
 	PagesProjectID     *uint                       `json:"pages_project_id,omitempty"`
+	ComputeRegionID    uint                        `json:"compute_region_id,omitempty"`
 	ComputeProjectID   *uint                       `json:"compute_project_id,omitempty"`
 	PagesDeployment    *edgeconfig.PagesDeployment `json:"pages_deployment,omitempty"`
 }
@@ -235,6 +236,7 @@ func buildSnapshotRoutes(ctx context.Context, routes []*model.ProxyRoute) ([]sna
 			TunnelTargetProto:  tunnelTargetProtocol,
 			PagesProjectID:     pagesProjectID,
 			ComputeProjectID:   computeProjectID,
+			ComputeRegionID:    route.ComputeRegionID,
 			PagesDeployment:    pagesDeployment,
 		})
 	}

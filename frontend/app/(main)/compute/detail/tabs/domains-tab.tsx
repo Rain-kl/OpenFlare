@@ -37,6 +37,8 @@ import type { ComputeProject } from '@/lib/services/openflare/compute';
 import { listAllZoneDomains } from '@/lib/services/openflare/zone.service';
 import { getErrorMessage } from '@/lib/utils';
 
+import { ComputeRegionSelect } from '../../components/compute-region-select';
+
 export const siteRoutesKey = ['openflare', 'proxy-routes'] as const;
 
 export function useComputeRoutes(projectId: number) {
@@ -58,6 +60,7 @@ export function DomainsTab({ project }: { project: ComputeProject }) {
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
   const [domainId, setDomainId] = useState('');
+  const [region, setRegion] = useState(0);
   const { query, routes } = useComputeRoutes(project.id);
   const domains = useQuery({
     queryKey: ['openflare', 'zone-domains'],
@@ -92,6 +95,7 @@ export function DomainsTab({ project }: { project: ComputeProject }) {
         basic_auth_enabled: false,
         upstream_type: 'compute',
         compute_project_id: project.id,
+        compute_region_id: region,
       });
     },
     onSuccess: () => {
@@ -111,6 +115,7 @@ export function DomainsTab({ project }: { project: ComputeProject }) {
           size='sm'
           onClick={() => {
             setDomainId('');
+            setRegion(0);
             binding.reset();
             setOpen(true);
           }}
@@ -153,7 +158,13 @@ export function DomainsTab({ project }: { project: ComputeProject }) {
                     <TableCell>
                       <ListActions>
                         {route.enabled &&
-                          project.active_deployment_id &&
+                          (((route.compute_region_id ?? 0) === 0 &&
+                            project.active_deployment_id) ||
+                            project.targets?.some(
+                              (target) =>
+                                target.region_id ===
+                                (route.compute_region_id ?? 0),
+                            )) &&
                           !domain.domain.startsWith('*.') && (
                             <ListActionButton
                               icon={ExternalLink}
@@ -213,6 +224,12 @@ export function DomainsTab({ project }: { project: ComputeProject }) {
                 ))}
               </select>
             </Field>
+            <ComputeRegionSelect
+              id='compute-domain-region'
+              region={region}
+              onChange={setRegion}
+              disabled={binding.isPending}
+            />
             {domains.isPending && (
               <p className='text-sm text-muted-foreground'>
                 {common('loading')}

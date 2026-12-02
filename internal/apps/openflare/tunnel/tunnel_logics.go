@@ -428,6 +428,9 @@ func CreateTunnel(ctx context.Context, input TunnelInput) (*TunnelDeployView, er
 	}
 
 	if err := repository.CreateTunnel(ctx, tunnel); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, newValidationError(errTunnelRegionInvalid)
+		}
 		return nil, err
 	}
 	return buildTunnelDeployView(ctx, tunnel)
@@ -513,6 +516,9 @@ func UpdateTunnel(ctx context.Context, id uint, input TunnelInput) (*TunnelView,
 		"blocked_target_cidrs_json", "max_connectors", "enabled", "config_revision",
 		"auto_update_enabled", "update_channel", "update_tag", "metadata_json",
 	); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, newValidationError(errTunnelRegionInvalid)
+		}
 		return nil, err
 	}
 
@@ -539,15 +545,6 @@ func resolveTunnelIngressScope(ctx context.Context, current *model.Tunnel, input
 	}
 	if input.ownerID == 0 {
 		return 0, newValidationError(errTunnelRegionInvalid)
-	}
-	if *input.RegionID != 0 {
-		tag, err := repository.GetOpenFlareNodeTagByID(ctx, input.ownerID, *input.RegionID)
-		if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && tag.Kind != model.NodeTagRegion) {
-			return 0, newValidationError(errTunnelRegionInvalid)
-		}
-		if err != nil {
-			return 0, err
-		}
 	}
 	if current == nil {
 		return 0, nil

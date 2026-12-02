@@ -319,6 +319,9 @@ func DeleteTag(ctx context.Context, ownerID uint64, id uint) error {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return newTagLogicError(http.StatusNotFound, errTagNotFound)
 		}
+		if errors.Is(err, repository.ErrNodeRegionInUse) {
+			return newTagLogicError(http.StatusConflict, "nodeRegionInUse")
+		}
 		return err
 	}
 	return nil

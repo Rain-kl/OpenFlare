@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Play, Plus, RotateCcw, ServerCog } from 'lucide-react';
+import { Play, Plus } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
 import {
@@ -35,10 +35,8 @@ import {
 import { formatDateTime, getErrorMessage } from '@/lib/utils';
 import { formatBytes } from '@/lib/utils/metrics';
 
-import {
-  deploymentStatus,
-  useComputePages,
-} from '../../components/compute-data';
+import { useComputePages } from '../../components/compute-data';
+import { ComputeRegionSelect } from '../../components/compute-region-select';
 import { DeploymentDialog } from '../../components/deployment-dialog';
 
 export function DeploymentsTab({ project }: { project: ComputeProject }) {
@@ -47,19 +45,14 @@ export function DeploymentsTab({ project }: { project: ComputeProject }) {
   const client = useQueryClient();
   const [importOpen, setImportOpen] = useState(false);
   const [publish, setPublish] = useState<ComputeDeployment>();
+  const [region, setRegion] = useState(0);
   const query = useComputePages(
     computeDeploymentsKey(project.id),
     (before) => ComputeService.listDeployments(project.id, before),
-    project.pending_deployment_id ? 3000 : 10000,
+    project.targets?.length ? 3000 : 10000,
   );
   const deploy = useMutation({
-    mutationFn: ({
-      action,
-      id,
-    }: {
-      action: 'prepare' | 'activate';
-      id: number;
-    }) => ComputeService.changeRelease(project, action, id),
+    mutationFn: (id: number) => ComputeService.deploy(project, id, region),
     onSuccess: (updated) => {
       client.setQueryData(computeProjectKey(project.id), updated);
       void client.invalidateQueries({ queryKey: computeQueryKey });
@@ -123,31 +116,31 @@ export function DeploymentsTab({ project }: { project: ComputeProject }) {
                 <TableHead>{t('version')}</TableHead>
                 <TableHead>{t('source')}</TableHead>
                 <TableHead>{t('state')}</TableHead>
-                <TableHead>{t('readyReplicas')}</TableHead>
+                <TableHead>{t('servingInstances')}</TableHead>
                 <TableHead>{t('created')}</TableHead>
                 <TableHead className='text-center'>{t('actions')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {deployments.map((version) => {
-                const status = deploymentStatus(project, version, now);
-                const ready = status.state === 'ready';
-                const active = status.state === 'active';
-                const placement = version.placement;
-                const canRestore =
-                  active &&
-                  placement &&
-                  !placement.executor_node_ids?.length &&
-                  !project.pending_deployment_id &&
-                  (version.replicas?.filter(
+                const serving =
+                  version.replicas?.filter(
                     (replica) =>
-                      (replica.ready_until &&
-                        Date.parse(replica.ready_until) > now) ||
-                      (replica.reserved_until &&
-                        Date.parse(replica.reserved_until) > now),
-                  ).length ?? 0) < (placement.replicas || 1);
-                const disabled =
-                  status.state === 'preparing' || deploy.isPending;
+                      replica.ready_until &&
+                      Date.parse(replica.ready_until) > now &&
+                      (replica.serving ||
+                        (replica.region_id == null &&
+                          project.active_deployment_id === version.id)),
+                  ).length ?? 0;
+                const deployed = project.targets?.some(
+                  (target) => target.deployment_id === version.id,
+                );
+                const state =
+                  serving > 0
+                    ? 'active'
+                    : deployed
+                      ? 'rollingDeployment'
+                      : 'stored';
                 return (
                   <TableRow key={version.id}>
                     <TableCell>
@@ -172,58 +165,34 @@ export function DeploymentsTab({ project }: { project: ComputeProject }) {
                     <TableCell>
                       <StatusBadge
                         tone={
-                          status.state === 'active' || ready
+                          serving > 0
                             ? 'success'
-                            : status.state === 'stored'
-                              ? 'neutral'
-                              : 'warning'
+                            : deployed
+                              ? 'info'
+                              : 'neutral'
                         }
                       >
-                        {t(status.state)}
+                        {t(state)}
                       </StatusBadge>
                     </TableCell>
-                    <TableCell className='tabular-nums'>
-                      {status.ready} / {status.required}
-                    </TableCell>
+                    <TableCell className='tabular-nums'>{serving}</TableCell>
                     <TableCell>{formatDateTime(version.created_at)}</TableCell>
                     <TableCell>
-                      {(!active || canRestore) && (
-                        <ListActions>
-                          <ListActionButton
-                            icon={
-                              ready
-                                ? Play
-                                : active || status.state === 'expired'
-                                  ? RotateCcw
-                                  : ServerCog
-                            }
-                            tone={ready ? 'primary' : 'default'}
-                            label={t(
-                              active
-                                ? 'restoreReplicas'
-                                : ready
-                                  ? 'publish'
-                                  : status.state === 'expired'
-                                    ? 'prepareAgain'
-                                    : 'prepare',
-                            )}
-                            disabled={disabled}
-                            loading={
-                              deploy.isPending &&
-                              deploy.variables.id === version.id
-                            }
-                            onClick={() => {
-                              deploy.reset();
-                              if (ready) setPublish(version);
-                              else
-                                deploy.mutate({
-                                  action: 'prepare',
-                                  id: version.id,
-                                });
-                            }}
-                          />
-                        </ListActions>
-                      )}
+                      <ListActions>
+                        <ListActionButton
+                          icon={Play}
+                          label={t('deployPackage')}
+                          disabled={deploy.isPending}
+                          loading={
+                            deploy.isPending && deploy.variables === version.id
+                          }
+                          onClick={() => {
+                            deploy.reset();
+                            setRegion(0);
+                            setPublish(version);
+                          }}
+                        />
+                      </ListActions>
                     </TableCell>
                   </TableRow>
                 );
@@ -248,15 +217,19 @@ export function DeploymentsTab({ project }: { project: ComputeProject }) {
           onOpenChange={(open) => {
             if (!open && !deploy.isPending) setPublish(undefined);
           }}
-          title={t('publish')}
-          description={t('publishDescription', { version: publish.id })}
+          title={t('deployPackage')}
+          description={t('deployPackageDescription', { version: publish.id })}
           tone='default'
-          confirmLabel={t('publish')}
+          confirmLabel={t('deployPackage')}
           loading={deploy.isPending}
-          onConfirm={() =>
-            deploy.mutate({ action: 'activate', id: publish.id })
-          }
+          onConfirm={() => deploy.mutate(publish.id)}
         >
+          <ComputeRegionSelect
+            id='compute-deploy-region'
+            region={region}
+            onChange={setRegion}
+            disabled={deploy.isPending}
+          />
           {deploy.isError && (
             <ErrorInline
               message={getErrorMessage(deploy.error, t('actionFailed'))}

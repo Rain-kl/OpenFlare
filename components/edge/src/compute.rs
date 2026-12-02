@@ -122,7 +122,7 @@ pub(crate) fn connector(
         purpose: Purpose::Compute,
         path: hop.path.clone(),
         project: route.project_id(),
-        deployment: route.deployment_id,
+        deployment: target.deployment_id,
         node: target.node_id,
         grant: target.grant.clone(),
         expires_ms: route::now_millis() + budget.as_millis() as u64,

@@ -166,7 +166,7 @@ pub(super) async fn run(
             return;
         }
     };
-    let mut cursor = (0, 0);
+    let mut cursor = ((0, 0), 0);
     let mut instance_cursor = 0;
     let mut last_instance_probes: HashMap<(u64, String, u64), Instant> = HashMap::new();
     loop {
@@ -183,7 +183,7 @@ pub(super) async fn run(
                 &client,
                 path,
                 path.node_id,
-                route.deployment_id,
+                path.deployment_id,
                 PROBE_TIMEOUT,
             )
             .await;
@@ -194,9 +194,9 @@ pub(super) async fn run(
                 }
                 _ => None,
             };
-            if let Some(ready) = ready.filter(|_| {
-                route_contains_path(routes, route.project_id(), route.deployment_id, path)
-            }) {
+            if let Some(ready) = ready
+                .filter(|_| route_contains_path(routes, route.project_id(), route.region_id, path))
+            {
                 let elapsed = if ready {
                     Some(Duration::from_secs_f64(
                         (sample.rtt_ms / 1000.0).max(0.0001),
@@ -204,7 +204,7 @@ pub(super) async fn run(
                 } else {
                     None
                 };
-                quality.observed_probe(&route, path, elapsed);
+                quality.observed_probe(path, elapsed);
             }
             observations.record(sample_to_observation(path.node_id, &sample, "probe"));
         }
@@ -242,22 +242,22 @@ pub(super) async fn run(
 fn route_contains_path(
     routes: &RemoteRoutes,
     project_id: u64,
-    deployment_id: u64,
+    region_id: u64,
     path: &RemotePath,
 ) -> bool {
     routes
-        .get(project_id)
+        .get_region(project_id, region_id)
         .and_then(|release| release.remote)
         .is_some_and(|current| {
-            current.deployment_id == deployment_id
-                && current.paths.iter().any(|candidate| {
-                    candidate.node_id == path.node_id
-                        && candidate.path_kind() == path.path_kind()
-                        && candidate.relay_id == path.relay_id
-                        && candidate.url == path.url
-                        && candidate.socket_path == path.socket_path
-                        && candidate.valid()
-                })
+            current.paths.iter().any(|candidate| {
+                candidate.node_id == path.node_id
+                    && candidate.deployment_id == path.deployment_id
+                    && candidate.path_kind() == path.path_kind()
+                    && candidate.relay_id == path.relay_id
+                    && candidate.url == path.url
+                    && candidate.socket_path == path.socket_path
+                    && candidate.valid()
+            })
         })
 }
 
@@ -652,6 +652,7 @@ mod tests {
             mesh_key: String::new(),
             mesh_ready_until: 0,
             node_id: 9,
+            deployment_id: 0,
             busy_until: 0,
             kind: "local_unix".to_owned(),
             priority: 1,

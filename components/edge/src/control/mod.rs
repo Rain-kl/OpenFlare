@@ -129,6 +129,7 @@ struct NodePayload<'a> {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     compute_executor_supported: bool,
     compute_routing_supported: bool,
+    compute_rolling_supported: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     compute_capacity: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -822,6 +823,7 @@ impl Runtime {
             compute_invoke_socket: self.compute_invoke_socket.as_deref().unwrap_or(""),
             compute_executor_supported: self.compute_executor.is_some(),
             compute_routing_supported: false,
+            compute_rolling_supported: true,
             compute_capacity: None,
             compute_metrics: Vec::new(),
             compute_path_observations: Vec::new(),
@@ -904,6 +906,7 @@ impl Runtime {
             compute_invoke_socket: self.compute_invoke_socket.as_deref().unwrap_or(""),
             compute_executor_supported: self.compute_executor.is_some(),
             compute_routing_supported: true,
+            compute_rolling_supported: true,
             compute_capacity,
             compute_metrics,
             compute_path_observations: pending_observations.clone(),

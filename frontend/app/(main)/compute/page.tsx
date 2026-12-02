@@ -110,8 +110,7 @@ export default function ComputePage() {
             <TableHeader>
               <TableRow>
                 <TableHead>{t('application')}</TableHead>
-                <TableHead>{t('state')}</TableHead>
-                <TableHead>{t('activeVersion')}</TableHead>
+                <TableHead>{t('targetVersions')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -125,27 +124,22 @@ export default function ComputePage() {
                       {project.name}
                     </Link>
                   </TableCell>
-                  <TableCell>
-                    <StatusBadge
-                      tone={
-                        project.active_deployment_id
-                          ? 'success'
-                          : project.pending_deployment_id
-                            ? 'warning'
-                            : 'neutral'
-                      }
-                    >
-                      {t(
-                        project.active_deployment_id
-                          ? 'active'
-                          : project.pending_deployment_id
-                            ? 'preparing'
-                            : 'unpublished',
-                      )}
-                    </StatusBadge>
-                  </TableCell>
                   <TableCell className='font-mono'>
-                    {project.active_deployment_id ?? '—'}
+                    {project.targets?.length ? (
+                      [
+                        ...new Set(
+                          project.targets.map((target) => target.deployment_id),
+                        ),
+                      ]
+                        .map((id) => `#${id}`)
+                        .join(', ')
+                    ) : project.active_deployment_id ? (
+                      `#${project.active_deployment_id}`
+                    ) : (
+                      <StatusBadge tone='neutral'>
+                        {t('unpublished')}
+                      </StatusBadge>
+                    )}
                   </TableCell>
                 </TableRow>
               ))}

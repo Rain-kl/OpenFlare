@@ -14,7 +14,11 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { NodeService } from '@/lib/services/openflare';
+import {
+  NodeService,
+  NodeTagService,
+  nodeTagQueryKey,
+} from '@/lib/services/openflare';
 import {
   ComputeService,
   computeDeploymentKey,
@@ -27,7 +31,13 @@ import { useComputeRoutes } from './domains-tab';
 export function OverviewTab({ project }: { project: ComputeProject }) {
   const t = useTranslations('compute');
   const topology = useTranslations('networkTopology');
-  const version = project.active_deployment_id;
+  const targets = project.targets ?? [];
+  const version = targets.length ? null : project.active_deployment_id;
+  const tags = useQuery({
+    queryKey: nodeTagQueryKey,
+    queryFn: () => NodeTagService.list(),
+    enabled: targets.length > 0,
+  });
   const deployment = useQuery({
     queryKey: computeDeploymentKey(project.id, version),
     queryFn: () => ComputeService.getDeployment(project.id, version ?? 0),
@@ -47,18 +57,48 @@ export function OverviewTab({ project }: { project: ComputeProject }) {
   return (
     <div className='flex flex-col gap-5'>
       <div className='grid gap-4 rounded-lg border border-dashed p-4 sm:grid-cols-3'>
-        <div>
-          <p className='text-xs text-muted-foreground'>{t('activeVersion')}</p>
-          <p className='mt-1 font-mono text-lg font-semibold'>
-            {project.active_deployment_id
-              ? `#${project.active_deployment_id}`
-              : '—'}
-          </p>
-        </div>
-        <div>
-          <p className='text-xs text-muted-foreground'>{t('runtime')}</p>
-          <p className='mt-1 text-lg font-semibold'>{active?.runtime ?? '—'}</p>
-        </div>
+        {targets.length ? (
+          <div className='sm:col-span-2'>
+            <p className='text-xs text-muted-foreground'>
+              {t('targetVersions')}
+            </p>
+            <dl className='mt-1 space-y-1'>
+              {targets.map((target) => (
+                <div
+                  className='flex items-baseline gap-3'
+                  key={target.region_id}
+                >
+                  <dt className='text-sm'>
+                    {target.region_id === 0
+                      ? t('mainRegion')
+                      : (tags.data?.find((tag) => tag.id === target.region_id)
+                          ?.name ?? `#${target.region_id}`)}
+                  </dt>
+                  <dd className='font-mono font-semibold'>
+                    #{target.deployment_id}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        ) : (
+          <>
+            <div>
+              <p className='text-xs text-muted-foreground'>
+                {t('activeVersion')}
+              </p>
+              <p className='mt-1 font-mono text-lg font-semibold'>
+                {version ? `#${version}` : '—'}
+              </p>
+            </div>
+            <div>
+              <p className='text-xs text-muted-foreground'>{t('runtime')}</p>
+              <p className='mt-1 text-lg font-semibold'>
+                {active?.runtime ?? '—'}
+              </p>
+            </div>
+          </>
+        )}
         <div>
           <p className='text-xs text-muted-foreground'>{t('domains')}</p>
           <p className='mt-1 text-lg font-semibold'>
@@ -71,18 +111,22 @@ export function OverviewTab({ project }: { project: ComputeProject }) {
           </p>
         </div>
       </div>
-      {!project.active_deployment_id ? (
+      {targets.length > 0 || version == null ? (
         <Button asChild className='self-start' size='sm'>
           <Link href={`${detailPath}&tab=deployments`}>
             {t('manageDeployments')}
           </Link>
         </Button>
       ) : null}
-      {(deployment.isError || nodes.isError || routeQuery.isError) && (
+      {(deployment.isError ||
+        nodes.isError ||
+        routeQuery.isError ||
+        tags.isError) && (
         <ErrorInline
           message={t('overviewPartial')}
           onRetry={() => {
             if (version != null) void deployment.refetch();
+            if (targets.length) void tags.refetch();
             void nodes.refetch();
             void routeQuery.refetch();
           }}

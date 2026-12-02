@@ -29,7 +29,7 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 	t.Cleanup(setupAgentAuthTestDB(t))
 	ctx := context.Background()
 	conn := db.DB(ctx)
-	require.NoError(t, conn.AutoMigrate(&model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{},
+	require.NoError(t, conn.AutoMigrate(&model.ComputeTarget{}, &model.OpenFlareNodeTag{}, &model.OpenFlareNodeTagBinding{}, &model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{},
 		&model.ComputeRelayAttachment{}, &model.ComputePathObservation{}, &analytics.ComputeMetricSnapshot{}))
 	executor := model.OpenFlareNode{NodeID: "private-executor", Name: "private", Engine: enginePingora,
 		NodeType: model.OpenFlareComputeNodeType, AccessToken: "fixture-private-agent"}
@@ -328,7 +328,7 @@ func TestDiscoveryConcurrentRetriesAndRevokedCredential(t *testing.T) {
 func TestEdgeHeartbeatDeliversAndAcknowledgesUpdates(t *testing.T) {
 	t.Cleanup(setupAgentAuthTestDB(t))
 	ctx := context.Background()
-	if err := db.DB(ctx).AutoMigrate(&model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{}); err != nil {
+	if err := db.DB(ctx).AutoMigrate(&model.ComputeTarget{}, &model.OpenFlareNodeTag{}, &model.OpenFlareNodeTagBinding{}, &model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{}); err != nil {
 		t.Fatal(err)
 	}
 	record := &model.OpenFlareNode{

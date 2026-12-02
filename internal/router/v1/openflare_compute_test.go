@@ -31,7 +31,7 @@ func TestComputeReleaseAPI(t *testing.T) {
 	router, conn, cleanup := setupAdminMiddlewareTest(t)
 	t.Cleanup(cleanup)
 	require.NoError(t, conn.AutoMigrate(&model.SystemConfig{}, &model.TaskExecution{}, &model.Upload{}, &model.UploadStat{},
-		&model.OpenFlareNode{}, &model.ProxyRoute{}, &model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{},
+		&model.OpenFlareNode{}, &model.ProxyRoute{}, &model.ComputeTarget{}, &model.OpenFlareNodeTag{}, &model.OpenFlareNodeTagBinding{}, &model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{},
 		&model.ComputeRelayAttachment{}, &model.ComputePathObservation{}, &model.Tunnel{}, &model.TunnelRelayPool{}, &model.TunnelRelay{}))
 	storage := objectstore.DefaultConfig()
 	storage.Local.Root = t.TempDir()
@@ -170,6 +170,94 @@ func TestComputeReleaseAPI(t *testing.T) {
 	t.Run("private replicas", func(t *testing.T) {
 		testComputeReplicas(t, conn, admin, owner.ID, archive.Bytes())
 	})
+	t.Run("regional rollout", func(t *testing.T) {
+		testRegionalComputeDeploy(t, conn, admin, owner.ID, archive.Bytes())
+	})
+}
+
+func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestClient, ownerID uint64, archive []byte) {
+	t.Helper()
+	admin.t = t
+	region := model.OpenFlareNodeTag{OwnerUserID: ownerID, Kind: model.NodeTagRegion, Name: "West", Slug: "west"}
+	require.NoError(t, conn.Create(&region).Error)
+	makeExecutor := func(name string, tagged bool) (model.OpenFlareNode, computeTestClient) {
+		node := computeTestNode(t, name)
+		node.NodeType, node.OwnerUserID = model.OpenFlareComputeNodeType, ownerID
+		require.NoError(t, conn.Create(&node).Error)
+		if tagged {
+			require.NoError(t, conn.Create(&model.OpenFlareNodeTagBinding{NodeID: node.NodeID, TagID: region.ID}).Error)
+		}
+		t.Cleanup(func() { agent.InvalidateNodeAccessTokenCache(node.NodeID) })
+		return node, computeTestClient{t: t, router: admin.router, header: "X-Agent-Token", token: node.AccessToken}
+	}
+	a, first := makeExecutor("regional-a", true)
+	b, second := makeExecutor("regional-b", true)
+	main, mainClient := makeExecutor("regional-main", false)
+	var project model.ComputeProject
+	admin.post("/d/compute", `{"name":"regional"}`, http.StatusOK).decode(&project)
+	path := fmt.Sprintf("/d/compute/%d", project.ID)
+	var old, next model.ComputeDeployment
+	admin.uploadWithSelection(path, "", "", archive, http.StatusOK).decode(&old)
+	admin.uploadWithSelection(path, "", "", archive, http.StatusOK).decode(&next)
+	deploy := func(id, scope uint, revision uint64, status int) {
+		admin.post(path+"/deploy", fmt.Sprintf(`{"deployment_id":%d,"intent_revision":%d,"region_id":%d}`, id, revision, scope), status)
+	}
+	checkin := func(client computeTestClient) {
+		client.post("/agent/compute/heartbeat", fmt.Sprintf(`{"version":"test","config_sync_version":%d}`, protocol.EdgeConfigSyncVersion), http.StatusOK)
+	}
+	start := func(client computeTestClient, id uint, revision int, ready bool) {
+		endpoint := fmt.Sprintf("/agent/compute/projects/%d/deployments/%d", project.ID, id)
+		client.post(endpoint+"/claim", fmt.Sprintf(`{"revision":%d,"previous_attempt":0}`, revision), http.StatusOK)
+		client.post(endpoint+"/readiness", fmt.Sprintf(`{"revision":%d,"attempt":1,"sequence":1,"ready":%t}`, revision, ready), http.StatusOK)
+	}
+	deploy(old.ID, region.ID, 0, http.StatusOK)
+	deploy(old.ID, region.ID, 0, http.StatusOK)
+	deploy(next.ID, region.ID, 0, http.StatusConflict)
+	var projects []model.ComputeProject
+	admin.send(http.MethodGet, "/d/compute", "", nil, http.StatusOK).decode(&projects)
+	require.Equal(t, project.ID, projects[0].ID)
+	require.Len(t, projects[0].Targets, 1)
+	require.Equal(t, old.ID, projects[0].Targets[0].DeploymentID)
+	require.ErrorIs(t, repository.DeleteOpenFlareNodeTag(t.Context(), ownerID, region.ID), repository.ErrNodeRegionInUse)
+	_, err := repository.GetOpenFlareNodeTagByID(t.Context(), ownerID, region.ID)
+	require.NoError(t, err)
+	admin.release(path, "prepare", old.ID, 1, http.StatusConflict)
+	require.NoError(t, conn.Create(&model.ProxyRoute{SiteName: "regional.example", UpstreamType: "compute", Enabled: true,
+		ComputeProjectID: &project.ID, ComputeRegionID: region.ID}).Error)
+	checkin(first)
+	checkin(second)
+	checkin(mainClient)
+	mainClient.expectAssignments(main)
+	start(first, old.ID, 1, true)
+	start(second, old.ID, 1, true)
+	deploy(next.ID, region.ID, 1, http.StatusOK)
+	checkin(first)
+	checkin(second)
+	start(first, next.ID, 2, true)
+	start(second, next.ID, 2, false)
+	_, serving, err := repository.ListRollingComputeRouting(t.Context(), ownerID, time.Now().UTC())
+	require.NoError(t, err)
+	require.Len(t, serving, 2)
+	require.Equal(t, a.ID, serving[0].NodeID)
+	require.Equal(t, next.ID, serving[0].DeploymentID)
+	require.Equal(t, b.ID, serving[1].NodeID)
+	require.Equal(t, old.ID, serving[1].DeploymentID)
+	first.expectAssignments(a, old.ID, next.ID)
+	require.NoError(t, conn.Model(&model.ComputePreparation{}).Where("deployment_id = ? AND executor_node_id = ?", old.ID, a.ID).
+		UpdateColumn("retire_at", time.Now().UTC().Add(-time.Second)).Error)
+	first.expectAssignments(a, next.ID)
+	second.expectAssignments(b, old.ID, next.ID)
+	deploy(old.ID, region.ID, 2, http.StatusOK)
+	checkin(second)
+	second.expectAssignments(b, old.ID)
+	_, serving, err = repository.ListRollingComputeRouting(t.Context(), ownerID, time.Now().UTC())
+	require.NoError(t, err)
+	require.Len(t, serving, 2)
+	require.Equal(t, old.ID, serving[1].DeploymentID)
+	deploy(old.ID, 0, 3, http.StatusOK)
+	checkin(mainClient)
+	mainClient.expectAssignments(main, old.ID)
+	first.expectAssignments(a, next.ID)
 }
 
 func testComputeReplicas(t *testing.T, conn *gorm.DB, admin computeTestClient, ownerID uint64, archive []byte) {
@@ -393,7 +481,9 @@ func (client computeTestClient) uploadWithSelection(basePath, field, selection s
 	client.t.Helper()
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
-	require.NoError(client.t, form.WriteField(field, selection))
+	if field != "" {
+		require.NoError(client.t, form.WriteField(field, selection))
+	}
 	file, err := form.CreateFormFile("file", "function.zip")
 	require.NoError(client.t, err)
 	_, err = file.Write(content)
@@ -415,6 +505,9 @@ func (client computeTestClient) expectAssignments(node model.OpenFlareNode, ids 
 	require.NoError(client.t, err)
 	digest := sha256.Sum256(data)
 	path := fmt.Sprintf("/agent/config/pull?key=compute.v1&sha256=%x", digest)
+	if node.NodeType == model.OpenFlareComputeNodeType {
+		path = fmt.Sprintf("/agent/compute/assignments?sha256=%x", digest)
+	}
 	result := client.send(http.MethodGet, path, "", nil, http.StatusOK)
 	require.Equal(client.t, data, result.rec.Body.Bytes())
 }

@@ -611,3 +611,14 @@ func validateComputeRouteInput(ctx context.Context, projectID *uint) error {
 	}
 	return err
 }
+
+func lockComputeRegionForRoute(tx *gorm.DB, route *model.ProxyRoute) error {
+	if route.ComputeProjectID == nil || route.ComputeRegionID == 0 {
+		return nil
+	}
+	err := repository.LockComputeRegionForRouteTx(tx, *route.ComputeProjectID, route.ComputeRegionID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return badRequestError("invalidComputeRegion")
+	}
+	return err
+}

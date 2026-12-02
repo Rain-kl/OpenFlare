@@ -142,6 +142,14 @@ impl ProxyService {
                     self.mesh.get().map(Arc::as_ref),
                 ));
             }
+            let local_deployment = if release.rolling {
+                release
+                    .remote
+                    .as_ref()
+                    .map_or(0, |route| route.local_deployment_id)
+            } else {
+                release.deployment_id
+            };
             let has_signed_local_unix = release.remote.as_ref().is_some_and(|r| {
                 r.paths
                     .iter()
@@ -149,7 +157,8 @@ impl ProxyService {
             });
             if let Some(ingress) = &self.compute_ingress {
                 if !has_signed_local_unix
-                    && ingress.ready(release.project_id, release.deployment_id)
+                    && local_deployment != 0
+                    && ingress.ready(release.project_id, local_deployment)
                     && !(ingress.busy()
                         && ctx
                             .remote_compute
@@ -162,6 +171,7 @@ impl ProxyService {
                     peer.options.read_timeout = Some(Duration::from_secs(4));
                     peer.options.write_timeout = Some(Duration::from_secs(3));
                     peer.options.idle_timeout = Some(Duration::from_secs(5));
+                    ctx.compute_deployment = Some(local_deployment);
                     return Ok(Box::new(peer));
                 }
             }
@@ -253,6 +263,7 @@ impl ProxyService {
             peer.options.read_timeout = Some(Duration::from_secs(9));
             peer.options.write_timeout = Some(Duration::from_secs(3));
             peer.options.idle_timeout = Some(Duration::from_secs(15));
+            ctx.compute_deployment = Some(relay.deployment_id);
             remote.attempt = Some(compute_paths::Attempt::new(address));
             return Ok(Box::new(peer));
         }
@@ -278,7 +289,7 @@ impl ProxyService {
                     socket_path,
                 )));
             self.compute_paths
-                .order_addresses(&remote.route, relay, &mut remote.addresses);
+                .order_addresses(relay, &mut remote.addresses);
             remote.active_path = Some(index);
             return;
         }
@@ -286,7 +297,7 @@ impl ProxyService {
             if let Some(addresses) = remote.mesh_addresses.remove(&index) {
                 remote.addresses = addresses;
                 self.compute_paths
-                    .order_addresses(&remote.route, relay, &mut remote.addresses);
+                    .order_addresses(relay, &mut remote.addresses);
                 remote.active_path = Some(index);
             }
             return;
@@ -300,7 +311,7 @@ impl ProxyService {
         let lookup = tokio::net::lookup_host((endpoint.host.as_str(), endpoint.port));
         let timeout = remote.remaining().min(COMPUTE_CONNECT_TIMEOUT);
         let Ok(Ok(addresses)) = tokio::time::timeout(timeout, lookup).await else {
-            self.compute_paths.failed(&remote.route, relay, None, true);
+            self.compute_paths.failed(relay, None, true);
             tracing::debug!(
                 node = relay.node_id,
                 path_kind = relay.path_kind(),
@@ -324,11 +335,11 @@ impl ProxyService {
             }
         }
         if remote.addresses.is_empty() {
-            self.compute_paths.failed(&remote.route, relay, None, true);
+            self.compute_paths.failed(relay, None, true);
             return;
         }
         self.compute_paths
-            .order_addresses(&remote.route, relay, &mut remote.addresses);
+            .order_addresses(relay, &mut remote.addresses);
         remote.active_path = Some(index);
     }
 
@@ -434,14 +445,13 @@ impl ProxyService {
                 if let Some(attempt) = remote.attempt.take() {
                     if let Some(relay) = remote.path() {
                         self.compute_paths.failed(
-                            &remote.route,
                             relay,
                             Some(attempt.address.clone()),
                             remote.addresses.is_empty(),
                         );
                         self.record_compute_connect_failure(relay, error.to_string());
                         tracing::debug!(
-                            deployment = remote.route.deployment_id,
+                            deployment = relay.deployment_id,
                             node = relay.node_id,
                             path_kind = relay.path_kind(),
                             relay = relay.relay_id,

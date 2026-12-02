@@ -268,6 +268,7 @@ type NodePayload struct {
 	ComputeCapacity          *model.ComputeCapacity             `json:"compute_capacity,omitempty"`
 	ComputeMetrics           []analytics.ComputeExecutionSample `json:"compute_metrics,omitempty"`
 	ComputeRoutingSupported  bool                               `json:"compute_routing_supported,omitempty"`
+	ComputeRollingSupported  bool                               `json:"compute_rolling_supported,omitempty"`
 	EdgeUpdateReady          bool                               `json:"edge_update_ready,omitempty"`
 	HostFingerprint          string                             `json:"host_fingerprint,omitempty"`
 	ComputeInvokeSocket      string                             `json:"compute_invoke_socket,omitempty"`

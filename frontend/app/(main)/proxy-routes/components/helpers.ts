@@ -423,6 +423,7 @@ export function buildPayloadFromRoute(
     tunnel_options_json: route.tunnel_options_json || '{}',
     pages_project_id: route.pages_project_id ?? null,
     compute_project_id: route.compute_project_id ?? null,
+    compute_region_id: route.compute_region_id ?? 0,
     ...overrides,
   };
 }

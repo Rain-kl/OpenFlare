@@ -12712,7 +12712,7 @@ const docTemplate = `{
                 "tags": [
                     "openflare-compute"
                 ],
-                "summary": "部署已保存的运行包",
+                "summary": "部署运行包到区域",
                 "parameters": [
                     {
                         "type": "integer",
@@ -12722,12 +12722,12 @@ const docTemplate = `{
                         "required": true
                     },
                     {
-                        "description": "运行包 ID 与当前修订号",
+                        "description": "运行包、当前修订号与可选执行区",
                         "name": "body",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_compute.releaseTarget"
+                            "$ref": "#/definitions/apps_openflare_compute.deployTargetInput"
                         }
                     }
                 ],
@@ -12752,6 +12752,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }
@@ -33292,6 +33298,24 @@ const docTemplate = `{
                 }
             }
         },
+        "apps_openflare_compute.deployTargetInput": {
+            "type": "object",
+            "required": [
+                "deployment_id",
+                "intent_revision"
+            ],
+            "properties": {
+                "deployment_id": {
+                    "type": "integer"
+                },
+                "intent_revision": {
+                    "type": "integer"
+                },
+                "region_id": {
+                    "type": "integer"
+                }
+            }
+        },
         "apps_openflare_compute.projectInput": {
             "type": "object",
             "required": [
@@ -36810,6 +36834,9 @@ const docTemplate = `{
                 "compute_project_id": {
                     "type": "integer"
                 },
+                "compute_region_id": {
+                    "type": "integer"
+                },
                 "custom_headers": {
                     "type": "array",
                     "items": {
@@ -36927,6 +36954,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "compute_project_id": {
+                    "type": "integer"
+                },
+                "compute_region_id": {
                     "type": "integer"
                 },
                 "created_at": {
@@ -41717,7 +41747,13 @@ const docTemplate = `{
                 "deployment_id": {
                     "type": "integer"
                 },
+                "local_deployment_id": {
+                    "type": "integer"
+                },
                 "project_id": {
+                    "type": "integer"
+                },
+                "region_id": {
                     "type": "integer"
                 },
                 "release_sequence": {
@@ -41735,6 +41771,9 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "busy_until": {
+                    "type": "integer"
+                },
+                "deployment_id": {
                     "type": "integer"
                 },
                 "node_id": {
@@ -42468,6 +42507,9 @@ const docTemplate = `{
                         "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.ComputePathObservationReport"
                     }
                 },
+                "compute_rolling_supported": {
+                    "type": "boolean"
+                },
                 "compute_routing_supported": {
                     "type": "boolean"
                 },
@@ -42870,6 +42912,9 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.ComputePathObservationReport"
                     }
+                },
+                "compute_rolling_supported": {
+                    "type": "boolean"
                 },
                 "compute_routing_supported": {
                     "type": "boolean"
@@ -44301,11 +44346,17 @@ const docTemplate = `{
                 "ready_until": {
                     "type": "string"
                 },
+                "region_id": {
+                    "type": "integer"
+                },
                 "reserved_until": {
                     "type": "string"
                 },
                 "revision": {
                     "type": "integer"
+                },
+                "serving": {
+                    "type": "boolean"
                 }
             }
         },
@@ -44314,9 +44365,6 @@ const docTemplate = `{
             "properties": {
                 "active_deployment_id": {
                     "type": "integer"
-                },
-                "auto_deploy": {
-                    "type": "boolean"
                 },
                 "created_at": {
                     "type": "string"
@@ -44336,6 +44384,12 @@ const docTemplate = `{
                 "release_sequence": {
                     "type": "integer"
                 },
+                "targets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/model.ComputeTarget"
+                    }
+                },
                 "updated_at": {
                     "type": "string"
                 }
@@ -44350,7 +44404,27 @@ const docTemplate = `{
                 "project_id": {
                     "type": "integer"
                 },
+                "region_id": {
+                    "type": "integer"
+                },
                 "release_sequence": {
+                    "type": "integer"
+                },
+                "rolling": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "model.ComputeTarget": {
+            "type": "object",
+            "properties": {
+                "deployment_id": {
+                    "type": "integer"
+                },
+                "region_id": {
+                    "type": "integer"
+                },
+                "revision": {
                     "type": "integer"
                 }
             }

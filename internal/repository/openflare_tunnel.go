@@ -331,7 +331,14 @@ func CreateTunnel(ctx context.Context, tunnel *model.Tunnel) error {
 	if conn == nil {
 		return errors.New(errDatabaseNotInitialized)
 	}
-	return conn.Create(tunnel).Error
+	return conn.Transaction(func(tx *gorm.DB) error {
+		if tunnel.RegionID != nil {
+			if err := LockNodeRegionForReferenceTx(tx, tunnel.OwnerUserID, *tunnel.RegionID); err != nil {
+				return err
+			}
+		}
+		return tx.Create(tunnel).Error
+	})
 }
 
 // UpdateTunnelFields updates selected fields of a tunnel.
@@ -340,10 +347,17 @@ func UpdateTunnelFields(ctx context.Context, tunnel *model.Tunnel, fields ...str
 	if conn == nil {
 		return errors.New(errDatabaseNotInitialized)
 	}
-	if len(fields) == 0 {
-		return conn.Save(tunnel).Error
-	}
-	return conn.Model(tunnel).Select(fields).Updates(tunnel).Error
+	return conn.Transaction(func(tx *gorm.DB) error {
+		if tunnel.RegionID != nil {
+			if err := LockNodeRegionForReferenceTx(tx, tunnel.OwnerUserID, *tunnel.RegionID); err != nil {
+				return err
+			}
+		}
+		if len(fields) == 0 {
+			return tx.Save(tunnel).Error
+		}
+		return tx.Model(tunnel).Select(fields).Updates(tunnel).Error
+	})
 }
 
 // UpdateTunnelColumns updates tunnel columns from a map.

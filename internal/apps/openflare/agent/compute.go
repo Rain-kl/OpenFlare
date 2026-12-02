@@ -123,6 +123,9 @@ func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, input 
 	if err := persistComputeConnectedRelays(ctx, node.ID, input.ConnectedRelays, *node.LastSeenAt); err != nil {
 		logger.ErrorF(ctx, "persist compute relay heartbeat for node %s: %v", node.NodeID, err)
 	}
+	if err := repository.ReconcileComputeTargets(ctx, node); err != nil {
+		return nil, err
+	}
 
 	resources, err := describeComputeAssignments(ctx, node)
 	if err != nil {

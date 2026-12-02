@@ -160,6 +160,8 @@ pub struct Route {
     pub tunnel_id: Option<u64>,
     #[serde(default)]
     pub compute_project_id: Option<u64>,
+    #[serde(default)]
+    pub compute_region_id: u64,
     #[serde(default, rename = "pages_deployment")]
     pub pages: Option<PagesDeployment>,
 }
