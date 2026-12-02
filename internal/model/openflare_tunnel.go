@@ -135,6 +135,8 @@ func (r *TunnelRelay) HasCapability(name string) bool {
 // Tunnel represents a logical private-network tunnel independent of physical connector replicas.
 type Tunnel struct {
 	ID                     uint       `json:"id" gorm:"primaryKey;autoIncrement"`
+	OwnerUserID            uint64     `json:"-" gorm:"not null;default:0"`
+	RegionID               *uint      `json:"region_id"`
 	TunnelID               string     `json:"tunnel_id" gorm:"uniqueIndex;size:64;not null"`
 	Name                   string     `json:"name" gorm:"size:128;not null"`
 	Description            string     `json:"description" gorm:"size:512;not null;default:''"`
@@ -216,8 +218,10 @@ func (c *TunnelConnector) HasCapability(name string) bool {
 type TunnelAttachment struct {
 	ID              uint       `json:"id" gorm:"primaryKey;autoIncrement"`
 	TunnelID        uint       `json:"tunnel_id" gorm:"index;not null"`
-	ConnectorID     string     `json:"connector_id" gorm:"index;uniqueIndex:idx_of_tunnel_attachments_connector_relay;size:64;not null"`
-	RelayID         uint       `json:"relay_id" gorm:"index;uniqueIndex:idx_of_tunnel_attachments_connector_relay;not null"`
+	ConnectorID     string     `json:"connector_id" gorm:"index;uniqueIndex:idx_of_tunnel_attachments_connector_target;size:64;not null"`
+	RelayID         uint       `json:"relay_id" gorm:"index;uniqueIndex:idx_of_tunnel_attachments_connector_target;not null"`
+	EdgeNodeID      uint       `json:"edge_node_id" gorm:"index:idx_of_tunnel_attachments_edge;uniqueIndex:idx_of_tunnel_attachments_connector_target;not null;default:0"`
+	PrimaryLink     bool       `json:"primary_link" gorm:"not null;default:false"`
 	ServiceName     string     `json:"service_name" gorm:"size:128;not null;default:''"`
 	SessionToken    string     `json:"-" gorm:"size:128;not null;default:''"`
 	Transport       string     `json:"transport" gorm:"size:16;not null;default:'noise'"`

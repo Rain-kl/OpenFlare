@@ -200,6 +200,7 @@ async fn end_to_end_http_tunnel_through_in_process_noise_rathole() {
         "tun_e2e_access".into(),
     ));
     let mut conn_cfg = TunnelConnectorConfigResponse {
+        edge_ingress: false,
         tunnel_id: 7,
         tunnel_public_id: "tun-e2e".into(),
         name: "e2e-tun".into(),

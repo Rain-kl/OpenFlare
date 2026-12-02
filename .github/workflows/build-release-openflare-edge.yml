@@ -82,6 +82,8 @@ jobs:
                 components/edge/ \
                 components/shared/probe/ \
                 components/shared/compute-call/ \
+                components/shared/rathole-client/ \
+                components/tunnel/ \
                 components/shared/edgeassets/ \
                 docker/Dockerfile.edge \
                 docker/entrypoints/edge-entrypoint.sh \

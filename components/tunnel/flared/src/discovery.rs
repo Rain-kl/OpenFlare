@@ -1,5 +1,5 @@
 use openflare_rathole_client::probe_noise;
-use openflare_tunnel_common::protocol::{TunnelDesiredAttachment, TunnelRelayCandidate};
+use openflare_tunnel_common::protocol::{TunnelDesiredAttachment, TunnelRelayCandidate, EDGE_TARGET_BASE};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
@@ -239,9 +239,71 @@ pub fn select_closest_k(probed: &[ProbedRelay], k: usize) -> Vec<TunnelDesiredAt
 #[derive(Debug, Default)]
 pub struct RebalanceTracker {
     consecutive_wins: HashMap<u64, u8>,
+    edge_probe_cursor: usize,
+    primary: Option<u64>,
+    primary_review_at: Option<Instant>,
 }
 
 impl RebalanceTracker {
+    pub(crate) fn edge_probe_batch(
+        &mut self,
+        candidates: &[TunnelRelayCandidate],
+        attached: &HashMap<u64, String>,
+        stable: usize,
+    ) -> Vec<TunnelRelayCandidate> {
+        let (mut established, other): (Vec<_>, Vec<_>) = candidates.iter()
+            .filter(|candidate| candidate.id >= EDGE_TARGET_BASE && !candidate.draining)
+            .cloned()
+            .partition(|candidate| attached.contains_key(&candidate.id));
+        if other.is_empty() {
+            return established;
+        }
+        // One rotating probe slot. Empty stable slots can be filled in the same round.
+        let extra = stable.saturating_sub(established.len()) + 1;
+        if extra == 1 {
+            if let Some(challenger) = other.iter().find(|candidate| self.consecutive_wins.contains_key(&candidate.id)) {
+                established.push(challenger.clone());
+                return established;
+            }
+        }
+        let start = self.edge_probe_cursor % other.len();
+        let count = extra.min(other.len());
+        established.extend(other.iter().cycle().skip(start).take(count).cloned());
+        self.edge_probe_cursor = (start + count) % other.len();
+        established
+    }
+
+    pub(crate) fn order_primary(
+        &mut self,
+        desired: &mut [TunnelDesiredAttachment],
+        is_verified: impl Fn(u64) -> bool,
+        now: Instant,
+    ) -> bool {
+        let Some((best, _)) = desired.iter().enumerate()
+            .min_by_key(|(_, item)| (!is_verified(item.relay_id), item.rtt_ms, item.relay_id))
+        else {
+            return false;
+        };
+        let prior = self.primary;
+        let current = prior.and_then(|id| desired.iter().position(|item| item.relay_id == id));
+        let selected = match current {
+            Some(current) if is_verified(desired[current].relay_id) || !is_verified(desired[best].relay_id) => {
+                let due = self.primary_review_at.is_none_or(|last| now.duration_since(last) >= Duration::from_secs(60));
+                if due {
+                    self.primary_review_at = Some(now);
+                }
+                if due && materially_faster(desired[best].rtt_ms, desired[current].rtt_ms) { best } else { current }
+            }
+            _ => {
+                self.primary_review_at = Some(now);
+                best
+            }
+        };
+        self.primary = Some(desired[selected].relay_id);
+        desired.swap(0, selected);
+        self.primary != prior
+    }
+
     pub fn decide(
         &mut self,
         probed: &[ProbedRelay],
@@ -291,7 +353,8 @@ impl RebalanceTracker {
         }
 
         // Check hysteresis replacement against the slowest currently retained relay.
-        retained.sort_by_key(|r| r.rtt_ms);
+        retained.sort_by_key(|r| (r.rtt_ms, r.relay_id));
+        retained.truncate(k);
         let Some(worst) = retained.last().cloned() else {
             return retained;
         };
@@ -305,12 +368,7 @@ impl RebalanceTracker {
             return retained;
         };
 
-        let beats_threshold = best_new.rtt_ms > 0
-            && worst.rtt_ms > best_new.rtt_ms
-            && (worst.rtt_ms - best_new.rtt_ms) >= 15
-            && (best_new.rtt_ms * 4 <= worst.rtt_ms * 3);
-
-        if beats_threshold {
+        if materially_faster(best_new.rtt_ms, worst.rtt_ms) {
             let count = self.consecutive_wins.entry(best_new.relay_id).or_insert(0);
             *count = count.saturating_add(1);
             let current_wins = *count;
@@ -329,9 +387,31 @@ impl RebalanceTracker {
     }
 }
 
+fn materially_faster(candidate_ms: i64, current_ms: i64) -> bool {
+    candidate_ms > 0 && current_ms - candidate_ms >= 15 && candidate_ms * 4 <= current_ms * 3
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn primary_waits_for_review_and_uses_a_verified_backup_when_lost() {
+        let mut selection = RebalanceTracker::default();
+        let mut links = [
+            TunnelDesiredAttachment { relay_id: 1, transport: "noise".into(), rtt_ms: 50 },
+            TunnelDesiredAttachment { relay_id: 2, transport: "noise".into(), rtt_ms: 80 },
+        ];
+        let start = Instant::now();
+        assert!(selection.order_primary(&mut links, |_| true, start));
+        links[1].rtt_ms = 20;
+        assert!(!selection.order_primary(&mut links, |_| true, start + Duration::from_secs(59)));
+        assert_eq!(links[0].relay_id, 1);
+        assert!(selection.order_primary(&mut links, |_| true, start + Duration::from_secs(60)));
+        assert_eq!(links[0].relay_id, 2);
+        assert!(selection.order_primary(&mut links, |id| id == 1, start + Duration::from_secs(61)));
+        assert_eq!(links[0].relay_id, 1);
+    }
 
     fn mk_probe(id: u64, zone: &str, rtt: i64, draining: bool) -> ProbedRelay {
         ProbedRelay {

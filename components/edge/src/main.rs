@@ -15,6 +15,7 @@ mod protocol;
 mod proxy;
 mod runtime;
 mod telemetry;
+mod tunnel;
 
 const EDGE_VERSION: &str = match option_env!("OPENFLARE_EDGE_VERSION") {
     Some(version) => version,

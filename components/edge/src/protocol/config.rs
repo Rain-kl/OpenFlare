@@ -166,6 +166,10 @@ pub struct Route {
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct TunnelEdgeRelayEndpoint {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mesh_target: String,
+    #[serde(default)]
+    pub valid_until_unix: u64,
     #[serde(default)]
     pub relay_id: u64,
     #[serde(default)]

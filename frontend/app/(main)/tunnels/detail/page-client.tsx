@@ -92,12 +92,6 @@ export function TunnelDetailPageClient() {
     refetchIntervalInBackground: false,
   });
 
-  const poolsQuery = useQuery({
-    queryKey: [...tunnelQueryKey, 'pools'],
-    queryFn: () => TunnelService.listPools(),
-    enabled: validId,
-  });
-
   const relaysQuery = useQuery({
     queryKey: [...tunnelQueryKey, 'relays'],
     queryFn: () => TunnelService.listRelays(),
@@ -403,8 +397,18 @@ export function TunnelDetailPageClient() {
         </CardHeader>
         <CardContent className='grid gap-3 text-sm sm:grid-cols-2'>
           <div>
-            <p className='text-xs text-muted-foreground'>{t('tunnels.pool')}</p>
-            <p className='font-medium'>{tunnel.pool_key}</p>
+            <p className='text-xs text-muted-foreground'>
+              {t('tunnels.region')}
+            </p>
+            <p className='font-medium'>
+              {tunnel.region_id == null
+                ? t('tunnels.legacyPool', {
+                    pool: tunnel.pool_key || t('pools.defaultPool'),
+                  })
+                : tunnel.region_id === 0
+                  ? t('tunnels.primaryRegion')
+                  : t('tunnels.regionById', { id: tunnel.region_id })}
+            </p>
           </div>
           <div>
             <p className='text-xs text-muted-foreground'>
@@ -516,7 +520,11 @@ export function TunnelDetailPageClient() {
               <TableHeader>
                 <TableRow className='border-dashed hover:bg-transparent'>
                   <TableHead className='h-8 py-2'>
-                    {t('topology.relay')}
+                    {t(
+                      tunnel.region_id == null
+                        ? 'topology.relay'
+                        : 'tunnels.edgeTarget',
+                    )}
                   </TableHead>
                   <TableHead className='h-8 py-2'>
                     {t('topology.connector')}
@@ -536,7 +544,21 @@ export function TunnelDetailPageClient() {
                 {attachments.map((att) => (
                   <TableRow key={att.id} className='border-dashed'>
                     <TableCell className='py-2.5 text-sm'>
-                      {att.relay_name || att.relay_public_id}
+                      {att.edge_node_id ? (
+                        <Link
+                          className='hover:underline'
+                          href={`/nodes/detail?id=${att.edge_node_id}&tab=tunnel`}
+                        >
+                          {att.relay_name || att.relay_public_id}
+                        </Link>
+                      ) : (
+                        att.relay_name || att.relay_public_id
+                      )}
+                      {att.primary_link && (
+                        <span className='ml-2 text-xs text-muted-foreground'>
+                          {t('tunnels.primaryLink')}
+                        </span>
+                      )}
                     </TableCell>
                     <TableCell className='py-2.5 font-mono text-xs'>
                       {att.connector_id}
@@ -695,7 +717,6 @@ export function TunnelDetailPageClient() {
       <TunnelEditorDialog
         open={editOpen}
         tunnel={tunnel}
-        pools={poolsQuery.data ?? []}
         submitting={updateMutation.isPending}
         onClose={() => setEditOpen(false)}
         onSubmit={async (payload) => {

@@ -246,7 +246,7 @@ func UpsertComputePathObservations(ctx context.Context, observations []model.Com
 	}
 	return conn.Clauses(clause.OnConflict{
 		Columns: []clause.Column{
-			{Name: "edge_node_id"},
+			{Name: colEdgeNodeID},
 			{Name: "compute_node_id"},
 			{Name: "path_kind"},
 			{Name: colRelayID},

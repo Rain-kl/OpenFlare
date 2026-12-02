@@ -87,6 +87,8 @@ type OpenFlareNode struct {
 	QuarantinedAt              *time.Time `json:"quarantined_at" gorm:"index:idx_of_nodes_quarantined_at"`
 	QuarantineReason           string     `json:"quarantine_reason" gorm:"size:255;not null;default:''"`
 	OFCPeerListenPort          uint16     `json:"ofc_peer_listen_port,omitempty" gorm:"column:ofc_peer_listen_port;not null;default:19943"`
+	TunnelIngressPort          uint16     `json:"tunnel_ingress_port" gorm:"not null;default:0"`
+	TunnelIngressLivePort      uint16     `json:"tunnel_ingress_live_port" gorm:"not null;default:0"`
 	OFCPeerPort                uint16     `json:"-" gorm:"column:ofc_peer_port;not null;default:0"`
 	OFCPeerCertificate         string     `json:"-" gorm:"column:ofc_peer_certificate;size:1024;not null;default:''"`
 	OFCPeerLinksJSON           string     `json:"-" gorm:"column:ofc_peer_links_json;type:text;not null;default:''"`

@@ -373,7 +373,6 @@ export function TunnelsPageClient() {
       <TunnelEditorDialog
         open={tunnelDialogOpen}
         tunnel={editingTunnel}
-        pools={pools}
         submitting={saveTunnelMutation.isPending}
         onClose={() => {
           setTunnelDialogOpen(false);

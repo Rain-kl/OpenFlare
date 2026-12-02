@@ -23,6 +23,8 @@ export interface NodeItem {
   asn_org?: string;
   network_group?: string;
   ofc_peer_listen_port?: number;
+  tunnel_ingress_port?: number;
+  tunnel_ingress_live_port?: number;
   capacity_bandwidth_mbps?: number;
   capacity_connections?: number;
   capacity_weight?: number;
@@ -1841,6 +1843,7 @@ export interface TunnelRelayBootstrapView {
 }
 
 export interface TunnelInput {
+  region_id?: number;
   name: string;
   description?: string;
   pool_id?: number;
@@ -1904,6 +1907,8 @@ export interface TunnelConnectorView {
 }
 
 export interface TunnelAttachmentView {
+  edge_node_id?: number;
+  primary_link?: boolean;
   id: number;
   tunnel_id: number;
   connector_id: string;
@@ -1944,6 +1949,7 @@ export interface TunnelBoundRouteView {
 }
 
 export interface TunnelView {
+  region_id?: number | null;
   id: number;
   tunnel_id: string;
   name: string;

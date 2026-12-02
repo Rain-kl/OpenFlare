@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::broadcast;
+use tokio::task::JoinSet;
 
 use crate::gateway::RelayGatewayState;
 
@@ -20,27 +21,34 @@ pub fn spawn_prober_loop(state: Arc<RelayGatewayState>, mut shutdown: broadcast:
             tokio::select! {
                 _ = shutdown.recv() => return,
                 _ = ticker.tick() => {
-                    let entries = state.all_connectors().await;
-                    for entry in entries {
-                        let mut matched = None;
-                        for &addr in &entry.candidate_addrs {
-                            if let Some(rtt_ms) = probe_connector_endpoint(addr).await {
-                                matched = Some((addr, rtt_ms));
-                                break;
-                            }
-                        }
-                        if let Some((addr, rtt_ms)) = matched {
-                            *entry.active_addr.write().await = Some(addr);
-                            entry.rtt_ms.store(rtt_ms, Ordering::Release);
-                            entry.healthy.store(true, Ordering::Release);
-                        } else {
-                            entry.healthy.store(false, Ordering::Release);
-                        }
-                    }
+                    probe_connectors(&state).await;
                 }
             }
         }
     });
+}
+
+/// Refreshes the attachment proofs used by the controller and local dispatch.
+pub async fn probe_connectors(state: &RelayGatewayState) {
+    const MAX_PROBES: usize = 16;
+    let mut probes = JoinSet::new();
+    for entry in state.all_connectors().await {
+        if probes.len() == MAX_PROBES {
+            let _ = probes.join_next().await;
+        }
+        probes.spawn(async move {
+            for &addr in &entry.candidate_addrs {
+                if let Some(rtt_ms) = probe_connector_endpoint(addr).await {
+                    *entry.active_addr.write().await = Some(addr);
+                    entry.rtt_ms.store(rtt_ms, Ordering::Release);
+                    entry.healthy.store(true, Ordering::Release);
+                    return;
+                }
+            }
+            entry.healthy.store(false, Ordering::Release);
+        });
+    }
+    while probes.join_next().await.is_some() {}
 }
 
 async fn probe_connector_endpoint(addr: SocketAddr) -> Option<i64> {

@@ -16966,6 +16966,69 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/d/nodes/{id}/tunnel-ingress": {
+            "put": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-node"
+                ],
+                "summary": "配置 Edge 内网穿透接入端口",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "节点 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "TCP 接入端口，0 表示停用",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_node.tunnelIngressInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/d/nodes/{id}/unquarantine": {
             "post": {
                 "security": [
@@ -28695,6 +28758,12 @@ const docTemplate = `{
                         "description": "连接器实例 ID",
                         "name": "connector_id",
                         "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "支持 Edge 单端口接入",
+                        "name": "edge_ingress",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -35302,6 +35371,12 @@ const docTemplate = `{
                         "$ref": "#/definitions/model.NodeTagSummary"
                     }
                 },
+                "tunnel_ingress_live_port": {
+                    "type": "integer"
+                },
+                "tunnel_ingress_port": {
+                    "type": "integer"
+                },
                 "update_channel": {
                     "type": "string"
                 },
@@ -35316,6 +35391,17 @@ const docTemplate = `{
                 },
                 "version": {
                     "type": "string"
+                }
+            }
+        },
+        "apps_openflare_node.tunnelIngressInput": {
+            "type": "object",
+            "required": [
+                "port"
+            ],
+            "properties": {
+                "port": {
+                    "type": "integer"
                 }
             }
         },
@@ -38481,11 +38567,17 @@ const docTemplate = `{
                 "connector_id": {
                     "type": "string"
                 },
+                "edge_node_id": {
+                    "type": "integer"
+                },
                 "id": {
                     "type": "integer"
                 },
                 "lease_expires_at": {
                     "type": "string"
+                },
+                "primary_link": {
+                    "type": "boolean"
                 },
                 "relay_id": {
                     "type": "integer"
@@ -38726,6 +38818,9 @@ const docTemplate = `{
                 "preferred_transport": {
                     "type": "string"
                 },
+                "region_id": {
+                    "type": "integer"
+                },
                 "update_channel": {
                     "type": "string"
                 },
@@ -38950,6 +39045,9 @@ const docTemplate = `{
                 },
                 "quarantined_at": {
                     "type": "string"
+                },
+                "region_id": {
+                    "type": "integer"
                 },
                 "status": {
                     "type": "string"
@@ -42355,6 +42453,9 @@ const docTemplate = `{
                 "schema_version": {
                     "type": "integer"
                 },
+                "tunnel_ingress": {
+                    "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.TunnelIngressReport"
+                },
                 "version": {
                     "type": "string"
                 }
@@ -42757,6 +42858,9 @@ const docTemplate = `{
                 },
                 "schema_version": {
                     "type": "integer"
+                },
+                "tunnel_ingress": {
+                    "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.TunnelIngressReport"
                 },
                 "version": {
                     "type": "string"
@@ -43299,6 +43403,9 @@ const docTemplate = `{
                 "config_revision": {
                     "type": "integer"
                 },
+                "edge_ingress": {
+                    "type": "boolean"
+                },
                 "enabled": {
                     "type": "boolean"
                 },
@@ -43468,6 +43575,20 @@ const docTemplate = `{
                 },
                 "target_protocol": {
                     "type": "string"
+                }
+            }
+        },
+        "github_com_Rain-kl_Wavelet_internal_openflare_protocol.TunnelIngressReport": {
+            "type": "object",
+            "properties": {
+                "port": {
+                    "type": "integer"
+                },
+                "verified_attachments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.RelayVerifiedAttachment"
+                    }
                 }
             }
         },
@@ -44514,6 +44635,12 @@ const docTemplate = `{
                 },
                 "status": {
                     "type": "string"
+                },
+                "tunnel_ingress_live_port": {
+                    "type": "integer"
+                },
+                "tunnel_ingress_port": {
+                    "type": "integer"
                 },
                 "update_channel": {
                     "type": "string"

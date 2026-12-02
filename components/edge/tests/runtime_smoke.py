@@ -132,6 +132,9 @@ class Controller(http.server.BaseHTTPRequestHandler):
             add("ofc-backbone.v1", self.server.ofc_backbone)
         if hasattr(self.server, "ofc_graph"):
             add("ofc-graph.v1", self.server.ofc_graph, getattr(self.server, "ofc_graph_revision", None))
+        for key, attribute in (("tunnel-ingress.v1", "tunnel_ingress"), ("tunnel-routing.v1", "tunnel_routing")):
+            if (value := getattr(self.server, attribute, None)) is not None:
+                add(key, value)
         if hasattr(self.server, "ofc_fill_owners"):
             add("ofc-fill-owners.v1", self.server.ofc_fill_owners)
         if getattr(self.server, "pages_catalog", False):
@@ -155,6 +158,15 @@ class Controller(http.server.BaseHTTPRequestHandler):
             self.answer(body)
             return
         payload = json.loads(body)
+        if self.path.startswith("/api/v1/tunnel/"):
+            assert self.headers["X-Tunnel-Token"] == "fixture-tunnel-credential"
+            if self.path.endswith("/attachments"):
+                assert payload["desired"][0]["relay_id"] == self.server.connector_config["candidate_relays"][0]["id"]
+                self.server.connector_config["attachments"] = self.server.connector_grants
+                self.data(dict(attachments=self.server.connector_grants, lease_ttl_seconds=30))
+            elif self.path.endswith("/heartbeat"):
+                self.data(dict(heartbeat_interval=5000, config_revision=1))
+            return
         if getattr(self.server, "offline", False) and self.path.startswith("/api/v1/agent/"):
             self.data(None, 503)
             return
@@ -229,6 +241,11 @@ class Controller(http.server.BaseHTTPRequestHandler):
             self.data({"id": len(self.server.applies)})
 
     def do_GET(self):
+        if self.path.startswith("/api/v1/tunnel/config?"):
+            assert self.headers["X-Tunnel-Token"] == "fixture-tunnel-credential"
+            assert "edge_ingress=true" in self.path
+            self.data(self.server.connector_config)
+            return
         if getattr(self.server, "offline", False) and self.path.startswith("/api/v1/agent/"):
             self.data(None, 503)
             return
@@ -727,6 +744,7 @@ def start_controller(version):
     server.config_ws = None
     server.wait_for_control_ws = False
     server.probe_results = []
+    server.origins = {}
     server.performance = None
     server.heartbeat_interval = 250
     server.offline = False
@@ -748,7 +766,7 @@ def start_controller(version):
 
 def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, large_archive=False,
              two_hop=False, three_hop=False, origin_join=False, owner_fill=False, probe=False, handover=False,
-             backbone=False, http_cache=False, compute_mesh=False):
+             backbone=False, http_cache=False, compute_mesh=False, tunnel_connector=None):
     version = binary_version(binary)
     routed = two_hop or three_hop or backbone
     block_count = 129 if benchmark or large_archive else 16 if routed or owner_fill or handover else 9 if origin_join else 6
@@ -863,6 +881,10 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
         if compute_mesh:
             snapshot["snapshot"]["routes"] = [route("", 20, "compute.edge.test", upstreams=[],
                                                     upstream_type="compute", compute_project_id=1)]
+            snapshot["snapshot"]["waf"]["bindings"] = []
+        if tunnel_connector:
+            snapshot["snapshot"]["routes"] = [route("", 20, "tunnel.edge.test", upstreams=[],
+                                                    upstream_type="tunnel", tunnel_id=7)]
             snapshot["snapshot"]["waf"]["bindings"] = []
         active["payload_json"] = json.dumps(snapshot)
         active["payload_checksum"] = hashlib.sha256(active["payload_json"].encode()).hexdigest()
@@ -979,6 +1001,60 @@ def regional(binary, *, archive_only=False, diffusion=False, benchmark=False, la
         try:
             a, a_port, a_edge = start_node("fixture-a", prewarm=archive_only or diffusion)
             b, b_port, b_edge = start_node("fixture-b", prewarm=diffusion)
+            if tunnel_connector:
+                noise_port = unused_port()
+                noise_key = root / "noise.pem"
+                subprocess.run(["openssl", "genpkey", "-algorithm", "X25519", "-out", str(noise_key)], check=True)
+                def noise_key_bytes(*options):
+                    value = subprocess.check_output(["openssl", "pkey", "-in", str(noise_key), *options, "-outform", "DER"])
+                    return base64.b64encode(value[-32:]).decode()
+
+                private_key, public_key = noise_key_bytes(), noise_key_bytes("-pubout")
+                target_id = (1 << 31) + 2
+                service = dict(service_name="http_t7_connector", connector_id="fixture-connector", transport="noise", state="connecting")
+                b.tunnel_ingress = dict(port=noise_port, noise_private_key=private_key, noise_public_key=public_key,
+                                        services=[dict(service, service_type="http_ingress", tunnel_id=7, token="fixture-session-token")])
+                a.connector_config = dict(tunnel_id=7, config_revision=1, enabled=True, edge_ingress=True, ha_relay_count=1,
+                                          preferred_transport="noise", candidate_relays=[dict(id=target_id, relay_id=b.node_id,
+                                          public_addr="127.0.0.1", transport_port=noise_port, noise_public_key=public_key,
+                                          supported_transports=["noise"])], attachments=[], routes=[dict(route_id=20,
+                                          domains=["tunnel.edge.test"], target_addr=f"127.0.0.1:{a.server_port}", target_protocol="http")])
+                a.connector_grants = [dict(service, relay_id=target_id, relay_public_id=b.node_id, session_token="fixture-session-token")]
+                wait_for(lambda: any(hb.get("tunnel_ingress", {}).get("port") == noise_port for hb in b.heartbeats))
+                connector_log = root / "connector.log"
+                with connector_log.open("w") as log:
+                    connector = subprocess.Popen([tunnel_connector, "--server-url", f"http://127.0.0.1:{a.server_port}",
+                                                  "--token", "fixture-tunnel-credential", "--connector-id", "fixture-connector",
+                                                  "--state-dir", str(root / "connector")], stdout=log, stderr=subprocess.STDOUT)
+                cleanup.callback(stop, connector)
+                try:
+                    wait_for(lambda: any(hb.get("tunnel_ingress", {}).get("verified_attachments") for hb in b.heartbeats), seconds=20)
+                    a_peer, b_peer = advertise(a), advertise(b)
+                    a.ofc_neighbors, b.ofc_neighbors = [b_peer], [a_peer]
+                    graph = [graph_edge(a, b, a_peer, b_peer, three_hop=True, tunnel=True)]
+                    for node in (a, b):
+                        node.ofc_graph_revision, node.ofc_graph = "three-hop.v1", graph
+                        node.tunnel_routing = dict(schema_version=1, generated_at_unix=int(time.time()), tunnels=[dict(tunnel_id=7,
+                            enabled=True, relays=[dict(mesh_target=b.node_id, is_colocated=node is b, valid_until_unix=int(time.time()) + 45)])])
+                    wait_for_graph(1)
+
+                    def tunnel_request(port):
+                        result = subprocess.run(["curl", "-kSs", "--max-time", "3", "--noproxy", "*", "--resolve",
+                                                 f"tunnel.edge.test:{port}:127.0.0.1", "-H", "X-OpenFlare-Route-ID: 999",
+                                                 "-w", "\n%{http_code}", f"https://tunnel.edge.test:{port}/tunnel-fixture"],
+                                                check=True, capture_output=True)
+                        return result.stdout
+
+                    expected = b"tunnel.edge.test /tunnel-fixture\n200"
+                    assert wait_for(lambda: tunnel_request(b_port) == expected)
+                    assert wait_for(lambda: tunnel_request(a_port) == expected)
+                    b.tunnel_ingress = None
+                    assert wait_for(lambda: tunnel_request(a_port).endswith(b"\n503"))
+                except Exception:
+                    print(connector_log.read_text(), file=sys.stderr)
+                    raise
+                print("Edge Tunnel single-port and Mesh runtime smoke passed")
+                return
             if compute_mesh:
                 calls = []
 
@@ -2330,6 +2406,8 @@ if __name__ == "__main__":
         regional(binary, http_cache=True)
     elif "--compute-mesh" in sys.argv[2:]:
         regional(binary, compute_mesh=True)
+    elif "--tunnel-mesh" in sys.argv[2:]:
+        regional(binary, tunnel_connector=str(Path(sys.argv[3]).resolve()))
     elif "--origin-join" in sys.argv[2:]:
         regional(binary, origin_join=True)
     elif "--owner-fill" in sys.argv[2:]:

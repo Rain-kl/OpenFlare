@@ -36,6 +36,8 @@ func setupTunnelTestDB(t *testing.T) (context.Context, *gorm.DB) {
 		&model.ZoneDomain{},
 		&model.ProxyRoute{},
 		&model.OpenFlareNode{},
+		&model.OpenFlareNodeTag{},
+		&model.OpenFlareNodeTagBinding{},
 		&model.ComputeRelayAttachment{},
 	))
 	ctx := context.Background()
@@ -50,6 +52,79 @@ func setupTunnelTestDB(t *testing.T) (context.Context, *gorm.DB) {
 		}))
 	}
 	return ctx, gdb
+}
+
+func TestEdgeIngressCandidatesAndVerifiedRoutes(t *testing.T) {
+	ctx, db := setupTunnelTestDB(t)
+	now := time.Now().UTC()
+	region := model.OpenFlareNodeTag{OwnerUserID: 1, Kind: model.NodeTagRegion, Name: "West", Slug: "west"}
+	require.NoError(t, db.Create(&region).Error)
+	newEdge := func(id string, owner uint64, livePort uint16) model.OpenFlareNode {
+		node := model.OpenFlareNode{
+			NodeID: id, Name: id, OwnerUserID: owner, Engine: "pingora", IP: "198.51.100.7",
+			NodeType: "edge_node", TunnelIngressPort: 19944, TunnelIngressLivePort: livePort,
+			AccessToken: "test-node-token-" + id, CapabilitiesJSON: `["tunnel-ingress-v1"]`, LastSeenAt: &now,
+		}
+		require.NoError(t, db.Create(&node).Error)
+		return node
+	}
+	west := newEdge("west-edge", 1, 19944)
+	other := newEdge("other-region", 1, 19944)
+	foreign := newEdge("foreign-edge", 2, 19944)
+	newEdge("configured-only", 1, 0)
+	require.NoError(t, db.Create(&model.OpenFlareNodeTagBinding{NodeID: west.NodeID, TagID: region.ID}).Error)
+
+	created, err := CreateTunnel(ctx, TunnelInput{Name: "edge tunnel", ownerID: 1, RegionID: &region.ID})
+	require.NoError(t, err)
+	tun, err := AuthenticateTunnelToken(ctx, created.AccessToken)
+	require.NoError(t, err)
+	config, err := GetConnectorConfig(ctx, tun, "edge-connector", true)
+	require.NoError(t, err)
+	require.True(t, config.EdgeIngress)
+	require.Len(t, config.CandidateRelays, 1)
+	candidate := config.CandidateRelays[0]
+	require.Equal(t, west.NodeID, candidate.RelayID)
+	require.Zero(t, candidate.GatewayPort)
+	main := uint(0)
+	tun.RegionID = &main
+	config, err = GetConnectorConfig(ctx, tun, "edge-connector", true)
+	require.NoError(t, err)
+	require.Len(t, config.CandidateRelays, 2)
+	tun.RegionID = &region.ID
+
+	req := protocol.TunnelNegotiateAttachmentsRequest{
+		ConnectorID: "edge-connector", Capabilities: []string{protocol.TunnelIngressCapability},
+		Desired: []protocol.TunnelDesiredAttachment{{RelayID: edgeTunnelTargetBase + foreign.ID, Transport: "noise"}},
+	}
+	_, err = NegotiateConnectorAttachments(ctx, tun, req, "198.51.100.19")
+	require.Error(t, err)
+	req.Desired[0].RelayID = candidate.ID
+	granted, err := NegotiateConnectorAttachments(ctx, tun, req, "198.51.100.19")
+	require.NoError(t, err)
+	require.Len(t, granted.Attachments, 1)
+	grant := granted.Attachments[0]
+	ingress, err := DescribeEdgeTunnelIngress(ctx, &west)
+	require.NoError(t, err)
+	require.Len(t, ingress.Services, 1)
+	require.Equal(t, grant.SessionToken, ingress.Services[0].Token)
+	require.Equal(t, candidate.NoisePublicKey, ingress.NoisePublicKey)
+	before, err := BuildEdgeTunnelRouting(ctx, &other)
+	require.NoError(t, err)
+	require.Empty(t, before.Tunnels[0].Relays)
+	report := &protocol.TunnelIngressReport{Port: 19944, VerifiedAttachments: []protocol.RelayVerifiedAttachment{{
+		ConnectorID: req.ConnectorID, ServiceName: grant.ServiceName, RTTMs: 20,
+	}}}
+	changed, err := VerifyEdgeTunnelReport(ctx, &west, report, time.Now().UTC())
+	require.NoError(t, err)
+	require.True(t, changed)
+	after, err := BuildEdgeTunnelRouting(ctx, &other)
+	require.NoError(t, err)
+	require.Len(t, after.Tunnels[0].Relays, 1)
+	require.Equal(t, west.NodeID, after.Tunnels[0].Relays[0].MeshTarget)
+	require.False(t, after.Tunnels[0].Relays[0].IsColocated)
+	foreignRoutes, err := BuildEdgeTunnelRouting(ctx, &foreign)
+	require.NoError(t, err)
+	require.Empty(t, foreignRoutes.Tunnels)
 }
 
 func TestGenerateNoiseKeypairAndBootstrapCodec(t *testing.T) {
@@ -151,7 +226,7 @@ func TestRelayRegistrationNegotiationHeartbeatAndDeterministicEdgeRouting(t *tes
 	// 3. Connector pulls config and negotiates closest-2 attachments.
 	tunModel, err := AuthenticateTunnelToken(ctx, tunDeploy.BootstrapToken)
 	require.NoError(t, err)
-	cfgResp, err := GetConnectorConfig(ctx, tunModel, "conn-alpha")
+	cfgResp, err := GetConnectorConfig(ctx, tunModel, "conn-alpha", false)
 	require.NoError(t, err)
 	assert.Len(t, cfgResp.CandidateRelays, 2)
 	assert.Len(t, cfgResp.Routes, 1)

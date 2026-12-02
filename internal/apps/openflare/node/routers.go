@@ -130,6 +130,43 @@ func UpdateNodeHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, response.OK(view))
 }
 
+type tunnelIngressInput struct {
+	Port *uint16 `json:"port" binding:"required"`
+}
+
+// SetTunnelIngressPortHandler changes the Edge's single Tunnel ingress port.
+// @Summary 配置 Edge 内网穿透接入端口
+// @Tags openflare-node
+// @Accept json
+// @Produce json
+// @Security SessionCookie
+// @Param id path int true "节点 ID"
+// @Param body body tunnelIngressInput true "TCP 接入端口，0 表示停用"
+// @Success 200 {object} response.Any
+// @Failure 400 {object} response.Any
+// @Failure 404 {object} response.Any
+// @Failure 500 {object} response.Any
+// @Router /api/v1/d/nodes/{id}/tunnel-ingress [put]
+func SetTunnelIngressPortHandler(c *gin.Context) {
+	id, ok := httpx.IDParam(c)
+	if !ok {
+		return
+	}
+	var input tunnelIngressInput
+	if !httpx.BindJSON(c, &input) {
+		return
+	}
+	user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
+	if !ok || user == nil {
+		response.AbortNotFound(c, errNodeNotFound)
+		return
+	}
+	if handleLogicError(c, SetTunnelIngressPort(c.Request.Context(), user.ID, id, *input.Port)) {
+		return
+	}
+	c.JSON(http.StatusOK, response.OKNil())
+}
+
 // DeleteNodeHandler deletes a node.
 // @Summary 删除节点
 // @Description 删除指定节点记录，需要管理员权限

@@ -31,6 +31,7 @@ func registerOpenFlareNodeRoutes(apiGroup *gin.RouterGroup) {
 		httpx.RegisterCollection(nodeRoute, "POST", node.CreateNodeHandler)
 		nodeRoute.GET("/:id/agent-release", node.GetAgentReleaseHandler)
 		nodeRoute.POST("/:id/update", node.UpdateNodeHandler)
+		nodeRoute.PUT("/:id/tunnel-ingress", node.SetTunnelIngressPortHandler)
 		nodeRoute.POST("/:id/delete", node.DeleteNodeHandler)
 		nodeRoute.POST("/:id/agent-update", node.RequestAgentUpdateHandler)
 		nodeRoute.POST("/:id/edge-restart", node.RequestEdgeRestartHandler)

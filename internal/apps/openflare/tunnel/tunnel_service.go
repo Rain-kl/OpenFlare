@@ -15,8 +15,12 @@ import (
 
 // CreateTunnelService creates an L4 TCP/UDP exposed service under a tunnel.
 func CreateTunnelService(ctx context.Context, tunnelID uint, input TunnelServiceInput) (*TunnelServiceView, error) {
-	if _, err := repository.GetTunnelByID(ctx, tunnelID); err != nil {
+	tun, err := repository.GetTunnelByID(ctx, tunnelID)
+	if err != nil {
 		return nil, err
+	}
+	if tun.RegionID != nil {
+		return nil, newValidationError(errTunnelRegionL4MigrationRequired)
 	}
 	svc, err := buildTunnelServiceModel(ctx, nil, tunnelID, input)
 	if err != nil {
@@ -42,6 +46,15 @@ func UpdateTunnelService(ctx context.Context, tunnelID uint, serviceID uint, inp
 	svc, err := buildTunnelServiceModel(ctx, existing, tunnelID, input)
 	if err != nil {
 		return nil, err
+	}
+	if svc.Enabled {
+		tun, err := repository.GetTunnelByID(ctx, tunnelID)
+		if err != nil {
+			return nil, err
+		}
+		if tun.RegionID != nil {
+			return nil, newValidationError(errTunnelRegionL4MigrationRequired)
+		}
 	}
 	if err := repository.UpdateTunnelServiceFields(ctx, svc,
 		"name", "service_type", "relay_id", "listen_port", "target_addr", "enabled", "options_json",

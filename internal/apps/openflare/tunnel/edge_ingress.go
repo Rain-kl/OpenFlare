@@ -1,0 +1,159 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: Elastic-2.0
+
+package tunnel
+
+import (
+	"context"
+	"crypto/ecdh"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
+	"net/netip"
+	"slices"
+	"time"
+
+	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
+	"github.com/Rain-kl/Wavelet/internal/repository"
+)
+
+const (
+	// The deployed Connector keys candidates by a numeric ID. Reserve a distinct
+	// range so changing ingress never reuses a Relay connection with the same ID.
+	edgeTunnelTargetBase = 1 << 31
+	tunnelEdgeFreshness  = time.Minute
+)
+
+func edgeTunnelKeys(node *model.OpenFlareNode) (string, string, error) {
+	mac := hmac.New(sha256.New, []byte(node.AccessToken))
+	mac.Write([]byte("openflare/tunnel-ingress/noise/v1"))
+	key, err := ecdh.X25519().NewPrivateKey(mac.Sum(nil))
+	if err != nil {
+		return "", "", err
+	}
+	return base64.StdEncoding.EncodeToString(key.Bytes()), base64.StdEncoding.EncodeToString(key.PublicKey().Bytes()), nil
+}
+
+// DescribeEdgeTunnelIngress returns the single-port server configuration for one Edge.
+func DescribeEdgeTunnelIngress(ctx context.Context, node *model.OpenFlareNode) (*protocol.TunnelIngressConfig, error) {
+	if node == nil || node.OwnerUserID == 0 || node.NodeType != "edge_node" || node.Engine != "pingora" ||
+		node.IsQuarantined() || node.TunnelIngressPort == 0 || !node.HasCapability(protocol.TunnelIngressCapability) {
+		return nil, nil
+	}
+	priv, pub, err := edgeTunnelKeys(node)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := repository.ListEdgeAuthorizedTunnelAttachments(ctx, node, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	services := make([]protocol.RelayServiceSpec, 0, len(rows))
+	for _, att := range rows {
+		services = append(services, protocol.RelayServiceSpec{
+			ServiceName: att.ServiceName, ServiceType: "http_ingress", TunnelID: att.TunnelID,
+			ConnectorID: att.ConnectorID, Token: att.SessionToken, Transport: att.Transport,
+			// Lease verification does not change the Rathole config.
+			State: model.TunnelAttachmentStateActive,
+		})
+	}
+	return &protocol.TunnelIngressConfig{Port: node.TunnelIngressPort, NoisePrivateKey: priv, NoisePublicKey: pub, Services: services}, nil
+}
+
+// VerifyEdgeTunnelReport records proofs for attachments belonging to the authenticated Edge.
+func VerifyEdgeTunnelReport(ctx context.Context, node *model.OpenFlareNode, report *protocol.TunnelIngressReport, now time.Time) (bool, error) {
+	if node.OwnerUserID == 0 || node.NodeType != "edge_node" || node.TunnelIngressPort == 0 || report == nil {
+		return false, nil
+	}
+	var proofs []repository.VerifiedAttachmentProof
+	if node.TunnelIngressPort == report.Port {
+		proofs, _ = collectVerifiedAttachmentProofs(report.VerifiedAttachments)
+	}
+	ttl := time.Duration(resolveTunnelLeaseTTLSeconds(ctx)) * time.Second
+	return repository.ReconcileEdgeTunnelAttachments(ctx, node.ID, proofs, now, ttl)
+}
+
+func listeningTunnelEdges(ctx context.Context, ownerID uint64, now time.Time) ([]model.OpenFlareNode, map[string][]model.NodeTagSummary, error) {
+	nodes, err := repository.ListListeningTunnelEdges(ctx, ownerID, now.Add(-tunnelEdgeFreshness))
+	if err != nil {
+		return nil, nil, err
+	}
+	nodes = slices.DeleteFunc(nodes, func(node model.OpenFlareNode) bool {
+		ip, err := netip.ParseAddr(node.IP)
+		return err != nil || ip.IsUnspecified() || ip.IsMulticast() || node.ID >= edgeTunnelTargetBase ||
+			!node.HasCapability(protocol.TunnelIngressCapability)
+	})
+	ids := make([]string, 0, len(nodes))
+	for _, node := range nodes {
+		ids = append(ids, node.NodeID)
+	}
+	tags, err := repository.ListNodeTagSummariesByNodeIDs(ctx, ids)
+	return nodes, tags, err
+}
+
+func edgeInTunnelRegion(tun *model.Tunnel, node *model.OpenFlareNode, tags []model.NodeTagSummary) bool {
+	if tun.RegionID == nil || tun.OwnerUserID == 0 || tun.OwnerUserID != node.OwnerUserID {
+		return false
+	}
+	return *tun.RegionID == 0 || slices.ContainsFunc(tags, func(tag model.NodeTagSummary) bool {
+		return tag.TagID == *tun.RegionID && tag.Kind == model.NodeTagRegion && tag.OwnerUserID == tun.OwnerUserID
+	})
+}
+
+func connectorEdgeCandidates(ctx context.Context, tun *model.Tunnel, now time.Time) ([]protocol.TunnelRelayCandidate, error) {
+	nodes, tags, err := listeningTunnelEdges(ctx, tun.OwnerUserID, now)
+	if err != nil {
+		return nil, err
+	}
+	candidates := make([]protocol.TunnelRelayCandidate, 0, len(nodes))
+	for i := range nodes {
+		node := &nodes[i]
+		if !edgeInTunnelRegion(tun, node, tags[node.NodeID]) {
+			continue
+		}
+		_, publicKey, err := edgeTunnelKeys(node)
+		if err != nil {
+			return nil, err
+		}
+		candidates = append(candidates, protocol.TunnelRelayCandidate{
+			ID: edgeTunnelTargetBase + node.ID, RelayID: node.NodeID, Name: node.Name, PublicAddr: node.IP,
+			TransportPort: int(node.TunnelIngressPort), SupportedTransports: []string{model.TunnelTransportNoise},
+			NoisePublicKey: publicKey, Weight: 100,
+		})
+	}
+	return candidates, nil
+}
+
+func attachmentTarget(att model.TunnelAttachment) uint {
+	if att.EdgeNodeID != 0 {
+		return edgeTunnelTargetBase + att.EdgeNodeID
+	}
+	return att.RelayID
+}
+
+func negotiateEdgeAttachment(tun *model.Tunnel, connectorID string, candidate protocol.TunnelRelayCandidate, want protocol.TunnelDesiredAttachment, previous map[uint]model.TunnelAttachment, expire time.Time) (model.TunnelAttachment, protocol.TunnelConnectorAttachmentGrant, error) {
+	if want.Transport != "" && want.Transport != model.TunnelTransportNoise {
+		return model.TunnelAttachment{}, protocol.TunnelConnectorAttachmentGrant{}, newValidationError(errRelayTransportsInvalid)
+	}
+	prev, exists := previous[candidate.ID]
+	session, state, err := resolveAttachmentSession(prev, exists && prev.LeaseExpiresAt != nil && prev.LeaseExpiresAt.After(time.Now()))
+	if err != nil {
+		return model.TunnelAttachment{}, protocol.TunnelConnectorAttachmentGrant{}, err
+	}
+	fingerprint := sha256.Sum256([]byte(session))
+	service := fmt.Sprintf("http_t%d_%x", tun.ID, fingerprint[:12])
+	var verifiedAt *time.Time
+	if state == model.TunnelAttachmentStateActive {
+		verifiedAt = prev.RelayVerifiedAt
+	}
+	return model.TunnelAttachment{
+		TunnelID: tun.ID, ConnectorID: connectorID, EdgeNodeID: candidate.ID - edgeTunnelTargetBase,
+		ServiceName: service, SessionToken: session, Transport: model.TunnelTransportNoise, State: state,
+		RTTMs: max(0, want.RTTMs), RelayVerifiedAt: verifiedAt, LeaseExpiresAt: &expire,
+	}, protocol.TunnelConnectorAttachmentGrant{
+		RelayID: candidate.ID, RelayPublicID: candidate.RelayID, ServiceName: service,
+		SessionToken: session, Transport: model.TunnelTransportNoise, State: state, LeaseExpiresAtUnix: expire.Unix(),
+	}, nil
+}

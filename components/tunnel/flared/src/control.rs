@@ -5,7 +5,7 @@ use openflare_tunnel_common::node_ip::{NodeIpResolver, UNSPECIFIED_IP};
 use openflare_tunnel_common::protocol::{
     ApiResponse, TunnelConnectorConfigResponse, TunnelConnectorHeartbeatPayload,
     TunnelConnectorHeartbeatResponse, TunnelDesiredAttachment, TunnelNegotiateAttachmentsRequest,
-    TunnelNegotiateAttachmentsResponse, HEADER_CONNECTOR_ID, HEADER_CONNECTOR_REVOKED,
+    TunnelNegotiateAttachmentsResponse, EDGE_TARGET_BASE, HEADER_CONNECTOR_ID, HEADER_CONNECTOR_REVOKED,
     HEADER_QUARANTINED, HEADER_TUNNEL_TOKEN, PATH_TUNNEL_ATTACHMENTS, PATH_TUNNEL_CONFIG,
     PATH_TUNNEL_HEARTBEAT, PATH_TUNNEL_WS,
 };
@@ -226,9 +226,23 @@ async fn sync_and_reconcile(
 
     if !cfg.candidate_relays.is_empty() {
         let proxy_opt = (!cfg.client_proxy_url.trim().is_empty()).then_some(cfg.client_proxy_url.as_str());
+        let target_k = cfg.ha_relay_count.clamp(1, if cfg.edge_ingress { 10 } else { 5 });
+        let current_attached: HashMap<u64, String> = cfg
+            .attachments
+            .iter()
+            .filter(|a| a.state != "stale" && (!cfg.edge_ingress || (a.relay_id >= EDGE_TARGET_BASE && a.state != "draining")))
+            .map(|a| (a.relay_id, a.transport.clone()))
+            .collect();
+        let edge_candidates;
+        let candidates = if cfg.edge_ingress {
+            edge_candidates = rebalance.edge_probe_batch(&cfg.candidate_relays, &current_attached, target_k);
+            &edge_candidates
+        } else {
+            &cfg.candidate_relays
+        };
         let probed = probe_candidates(
             client,
-            &cfg.candidate_relays,
+            candidates,
             &cfg.preferred_transport,
             &cfg.fallback_transports,
             proxy_opt,
@@ -239,25 +253,30 @@ async fn sync_and_reconcile(
                 last_probe_rtts.insert(sample.relay.id, rtt);
             }
         }
-        let current_attached: HashMap<u64, String> = cfg
-            .attachments
-            .iter()
-            .filter(|a| a.state != "stale")
-            .map(|a| (a.relay_id, a.transport.clone()))
-            .collect();
-        let target_k = cfg.ha_relay_count.clamp(1, 5);
         let desired_selection = select_closest_k(&probed, target_k);
-        let final_desired = rebalance.decide(&probed, &current_attached, &desired_selection, target_k);
+        let mut final_desired = rebalance.decide(&probed, &current_attached, &desired_selection, target_k);
+        let primary_changed = cfg.edge_ingress && rebalance.order_primary(
+            &mut final_desired,
+            |id| cfg.attachments.iter().any(|grant| grant.relay_id == id && grant.state == "active"),
+            Instant::now(),
+        );
 
         let lease_renew_due = last_negotiate_at.elapsed().as_secs() >= (*lease_ttl_secs as u64 / 2);
         let set_changed = !same_attachment_set(&current_attached, &final_desired);
 
         if !final_desired.is_empty()
-            && (set_changed || lease_renew_due || cfg.attachments.is_empty())
+            && (set_changed || primary_changed || lease_renew_due || cfg.attachments.is_empty())
         {
             let negotiated = negotiate_attachments(client, identity, final_desired).await?;
             *lease_ttl_secs = negotiated.lease_ttl_seconds.max(20);
-            cfg.attachments = negotiated.attachments;
+            if cfg.edge_ingress && negotiated.attachments.iter().any(|grant| grant.state == "connecting") {
+                cfg.attachments.retain(|previous| {
+                    !negotiated.attachments.iter().any(|grant| grant.relay_id == previous.relay_id)
+                });
+                cfg.attachments.extend(negotiated.attachments);
+            } else {
+                cfg.attachments = negotiated.attachments;
+            }
             *last_negotiate_at = Instant::now();
         }
     }
@@ -311,7 +330,7 @@ async fn fetch_connector_config(
     );
     let resp = client
         .get(url)
-        .query(&[("connector_id", identity.connector_id.as_str())])
+        .query(&[("connector_id", identity.connector_id.as_str()), ("edge_ingress", "true")])
         .header(HEADER_TUNNEL_TOKEN, &identity.tunnel_token)
         .header(HEADER_CONNECTOR_ID, &identity.connector_id)
         .send()
@@ -403,5 +422,6 @@ fn connector_capabilities() -> Vec<String> {
         "websocket".into(),
         "tcp".into(),
         "http-ingress".into(),
+        "tunnel-ingress-v1".into(),
     ]
 }

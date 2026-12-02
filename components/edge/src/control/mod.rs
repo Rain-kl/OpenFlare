@@ -19,6 +19,7 @@ use crate::pages::PagesReleases;
 use crate::protocol::config::TunnelRoutingSnapshot;
 use crate::runtime::{
     performance::{LivePolicy, NodePolicy},
+    tunnel_ingress::{self, TunnelIngress},
     tunnel_routing::LiveTunnelRouting,
     Listeners,
 };
@@ -60,6 +61,7 @@ pub struct Runtime {
     performance: LivePolicy,
     initial_ofc_port: u16,
     tunnel_routing: LiveTunnelRouting,
+    tunnel_ingress: Arc<TunnelIngress>,
     node_ip: node_ip::NodeIpResolver,
     ready: Arc<AtomicBool>,
     heartbeat_received: Arc<Notify>,
@@ -77,6 +79,7 @@ struct PeerStreams {
     cache_streams: Semaphore,
     pages: Arc<crate::pages::ofpd::Reader>,
     compute: crate::compute::Ingress,
+    tunnel: crate::tunnel::Ingress,
 }
 
 #[async_trait]
@@ -84,6 +87,8 @@ impl crate::mesh::Handler for PeerStreams {
     async fn handle(&self, mesh: &Mesh, stream: crate::mesh::Incoming) -> Result<()> {
         if stream.prefix == crate::compute::STREAM_PREFIX {
             self.compute.serve(mesh, stream).await
+        } else if stream.prefix == crate::tunnel::STREAM_PREFIX {
+            self.tunnel.serve(mesh, stream).await
         } else {
             let _permit = self
                 .cache_streams
@@ -132,6 +137,8 @@ struct NodePayload<'a> {
     compute_path_observations: Vec<compute_probe::PathObservationReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ofc_peer: Option<crate::mesh::Advertisement>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tunnel_ingress: Option<tunnel_ingress::Report>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     access_logs: Vec<NodeAccessLog>,
     #[serde(skip_serializing_if = "str::is_empty")]
@@ -236,6 +243,7 @@ impl Runtime {
             token_type,
             token,
             geo_ip: crate::geoip::GeoIpStore::open(state_dir.clone()),
+            tunnel_ingress: Arc::new(TunnelIngress::new(state_dir.join("tunnel-ingress"))),
             state_dir,
             state,
             pages_releases,
@@ -312,6 +320,10 @@ impl Runtime {
 
     pub fn tunnel_routing(&self) -> LiveTunnelRouting {
         self.tunnel_routing.clone()
+    }
+
+    pub(crate) fn tunnel_ingress(&self) -> Arc<TunnelIngress> {
+        self.tunnel_ingress.clone()
     }
 
     pub fn geo_ip(&self) -> crate::geoip::GeoIpStore {
@@ -404,6 +416,7 @@ impl Runtime {
                                 cache_streams: Semaphore::new(16),
                                 pages: Arc::new(self.pages_ofpd.clone()),
                                 compute: crate::compute::Ingress::new(self.compute_routes.clone()),
+                                tunnel: crate::tunnel::Ingress::new(self.tunnel_ingress.clone()),
                             }),
                         ))
                     }
@@ -425,6 +438,7 @@ impl Runtime {
             tokio::join!(
                 authenticated.run_heartbeats(&identity.node_id, &wake, pages_updates, plans, errors),
                 authenticated.sync_pages(pages_manifest),
+                authenticated.tunnel_ingress.run(),
                 websocket::run(
                     &authenticated.base_url,
                     &authenticated.token,
@@ -554,6 +568,7 @@ impl Runtime {
             if let Some(resource) = manifest.resources.get(TUNNEL_ROUTING_KEY) {
                 self.reconcile_tunnel_routing(resource).await;
             }
+            self.reconcile_tunnel_ingress(manifest.resources.get(tunnel_ingress::KEY)).await;
             if let Some(epoch) = mesh_epoch {
                 self.reconcile_mesh(epoch, &manifest).await;
             }
@@ -691,6 +706,23 @@ impl Runtime {
         }
     }
 
+    async fn reconcile_tunnel_ingress(&self, resource: Option<&config_sync::Resource>) {
+        let Some(resource) = resource else {
+            self.tunnel_ingress.stop().await;
+            return;
+        };
+        if self.tunnel_ingress.renew(&resource.sha256).await {
+            return;
+        }
+        let configured = async {
+            let config = resource.read(self, tunnel_ingress::KEY).await?;
+            self.tunnel_ingress.apply(&resource.sha256, config).await
+        };
+        if let Err(error) = configured.await {
+            tracing::warn!(%error, "could not apply Tunnel ingress configuration");
+        }
+    }
+
     fn reconcile_performance(&self, desired: Option<NodePolicy>) -> bool {
         let Some(desired) = desired else {
             return false;
@@ -794,6 +826,7 @@ impl Runtime {
             compute_metrics: Vec::new(),
             compute_path_observations: Vec::new(),
             ofc_peer: None,
+            tunnel_ingress: None,
             access_logs: Vec::new(),
             last_error: "",
             telemetry: None,
@@ -878,6 +911,7 @@ impl Runtime {
                 report.compute_supported = true;
                 report
             }),
+            tunnel_ingress: Some(self.tunnel_ingress.report().await),
             access_logs,
             last_error,
             telemetry: Some(collector.sample(status, message, last_error, &node_ip)),
