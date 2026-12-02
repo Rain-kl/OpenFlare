@@ -139,8 +139,6 @@ func isComputeObservationEligible(
 		edgeHost := strings.TrimSpace(edgeNode.HostFingerprint)
 		computeHost := strings.TrimSpace(computeNode.HostFingerprint)
 		return edgeHost != "" && edgeHost == computeHost && strings.TrimSpace(computeNode.ComputeInvokeSocket) != ""
-	case model.ComputePathKindDirect:
-		return strings.TrimSpace(computeNode.EffectiveComputeDirectURL()) != ""
 	case model.ComputePathKindRelay:
 		return obs.RelayID != 0 && relays[obs.RelayID]
 	default:
@@ -243,8 +241,6 @@ func computeAccess(
 				switch obs.PathKind {
 				case model.ComputePathKindLocalUnix:
 					bestAccess = "verified_unix"
-				case model.ComputePathKindDirect:
-					bestAccess = "verified_direct"
 				case model.ComputePathKindRelay:
 					bestAccess = "verified_relay"
 				}
@@ -267,9 +263,8 @@ func computeAccess(
 	hasSameHostUnix := item.ComputeConnectionMode.AllowsPath(model.ComputePathKindLocalUnix) && strings.TrimSpace(item.HostFingerprint) != "" &&
 		onlineEdgeHosts[strings.TrimSpace(item.HostFingerprint)] &&
 		strings.TrimSpace(item.ComputeInvokeSocket) != ""
-	hasDirect := item.ComputeConnectionMode.AllowsPath(model.ComputePathKindDirect) && item.EffectiveComputeDirectURL() != ""
 	hasRelay := len(relayAttachments) > 0
-	if hasSameHostUnix || hasDirect || hasRelay {
+	if hasSameHostUnix || hasRelay {
 		return candidateStatus, ""
 	}
 	return model.ComputeDiagnosticNoCandidatePaths, model.ComputeDiagnosticNoCandidatePaths

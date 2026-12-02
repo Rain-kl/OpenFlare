@@ -97,9 +97,10 @@ func TestComputeEdgeIngressRoutesOnlyVerifiedOwnerAttachments(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, routes, 1)
 	require.Equal(t, []string{edge.NodeID}, routes[0].Replicas[0].Paths[0].MeshPeers)
+	require.Equal(t, map[string]int64{edge.NodeID: 9}, routes[0].Replicas[0].Paths[0].MeshPeerRTTMs)
 }
 
-func TestComputeConnectionModesAndRelayPool(t *testing.T) {
+func TestComputePrivatePathsAndRelayPool(t *testing.T) {
 	ctx, db := setupComputeOnboardingTestDB(t)
 	now := time.Now().UTC()
 
@@ -117,7 +118,7 @@ func TestComputeConnectionModesAndRelayPool(t *testing.T) {
 	}, "198.51.100.10")
 	require.NoError(t, err)
 
-	// Same-host Edge + Compute (host-A) + Direct URL configured.
+	// Same-host Edge and Compute (host-A) use the invocation socket.
 	localEdge := model.OpenFlareNode{
 		NodeID: "edge-local", Name: "Local Edge", NodeType: "edge_node", Engine: "pingora",
 		OwnerUserID: 42, HostFingerprint: "host-a", LastSeenAt: &now,
@@ -130,8 +131,7 @@ func TestComputeConnectionModesAndRelayPool(t *testing.T) {
 		OwnerUserID:         42,
 		HostFingerprint:     "host-a",
 		ComputeInvokeSocket: "/run/openflare-compute/function.sock",
-		ComputeDirectURL:    "https://compute-1.example.test:9444",
-		CapabilitiesJSON:    fmt.Sprintf("[%q,%q]", protocol.ComputeExecutorCapability, protocol.ComputeDirectCapability),
+		CapabilitiesJSON:    fmt.Sprintf("[%q]", protocol.ComputeExecutorCapability),
 		LastSeenAt:          &now,
 	}
 	require.NoError(t, db.Create(&executor).Error)
@@ -157,13 +157,11 @@ func TestComputeConnectionModesAndRelayPool(t *testing.T) {
 	require.Len(t, routes, 1)
 	require.Len(t, routes[0].Replicas, 1)
 	paths := routes[0].Replicas[0].Paths
-	require.Len(t, paths, 2)
+	require.Len(t, paths, 1)
 	require.Equal(t, model.ComputePathKindLocalUnix, paths[0].Kind)
 	require.Equal(t, "/run/openflare-compute/function.sock", paths[0].SocketPath)
-	require.Equal(t, model.ComputePathKindDirect, paths[1].Kind)
-	require.Equal(t, "https://compute-1.example.test:9444", paths[1].URL)
 
-	// Legacy instances can use local or direct paths. A remote Edge only receives Direct.
+	// The invocation socket is visible only to the same-host Edge.
 	remoteEdge := model.OpenFlareNode{
 		NodeID: "edge-remote", Name: "Remote Edge", NodeType: "edge_node", Engine: "pingora",
 		OwnerUserID: 42, HostFingerprint: "host-b", LastSeenAt: &now,
@@ -173,17 +171,7 @@ func TestComputeConnectionModesAndRelayPool(t *testing.T) {
 	// Remote Edge MUST NOT receive local_unix socket path.
 	_, remoteRoutes, _, err := BuildComputeRouting(ctx, &remoteEdge)
 	require.NoError(t, err)
-	require.Len(t, remoteRoutes[0].Replicas[0].Paths, 1)
-	require.Equal(t, model.ComputePathKindDirect, remoteRoutes[0].Replicas[0].Paths[0].Kind)
-
-	// A failed Direct probe cannot enable Relay without selecting a pool.
-	require.NoError(t, PersistEdgeComputeObservations(ctx, &remoteEdge, []protocol.ComputePathObservationReport{{
-		ComputeNodeID:  executor.ID,
-		PathKind:       model.ComputePathKindDirect,
-		Source:         "probe",
-		Outcome:        model.ComputeOutcomeUnreachable,
-		ObservedAtUnix: now.Unix(),
-	}}, now))
+	require.Empty(t, remoteRoutes)
 
 	directive, err := EvaluateComputeOnboarding(ctx, &executor, now)
 	require.NoError(t, err)
@@ -281,16 +269,9 @@ func TestComputeConnectionModesAndRelayPool(t *testing.T) {
 	require.Empty(t, relayRuntime.Services)
 
 	executor.ComputeRelayPoolID = 0
-	executor.ComputeConnectionMode = model.ComputePathKindDirect
+	executor.ComputeConnectionMode = model.ComputePathKindLocalUnix
 	require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, &executor, "compute_connection_mode", "compute_relay_pool_id"))
 	_, localRoutes, _, err := BuildComputeRouting(ctx, &localEdge)
-	require.NoError(t, err)
-	require.Len(t, localRoutes[0].Replicas[0].Paths, 1)
-	require.Equal(t, model.ComputePathKindDirect, localRoutes[0].Replicas[0].Paths[0].Kind)
-
-	executor.ComputeConnectionMode = model.ComputePathKindLocalUnix
-	require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, &executor, "compute_connection_mode"))
-	_, localRoutes, _, err = BuildComputeRouting(ctx, &localEdge)
 	require.NoError(t, err)
 	require.Len(t, localRoutes[0].Replicas[0].Paths, 1)
 	require.Equal(t, model.ComputePathKindLocalUnix, localRoutes[0].Replicas[0].Paths[0].Kind)

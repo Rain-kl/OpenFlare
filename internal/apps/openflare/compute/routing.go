@@ -21,8 +21,7 @@ import (
 )
 
 const (
-	baseDirectAndUnixPathCap = 2
-	unmeasuredRTTPenaltyMs   = 1e9
+	unmeasuredRTTPenaltyMs = 1e9
 )
 
 type computeObsKey struct {
@@ -33,14 +32,12 @@ type computeObsKey struct {
 }
 
 type computePathTarget struct {
-	Mode                model.ComputeConnectionMode
-	NodeID              uint
-	HostFingerprint     string
-	InvokeSocket        string
-	DirectURL           string
-	HasDirectCapability bool
-	AutomaticIngress    bool
-	SigningKey          ed25519.PrivateKey
+	Mode             model.ComputeConnectionMode
+	NodeID           uint
+	HostFingerprint  string
+	InvokeSocket     string
+	AutomaticIngress bool
+	SigningKey       ed25519.PrivateKey
 }
 
 // BuildComputeRouting compiles a heartbeat from main-region targets for Edges without rolling support.
@@ -115,14 +112,12 @@ func buildComputeRoutes(ctx context.Context, edge *model.OpenFlareNode, releases
 			continue
 		}
 		target := computePathTarget{
-			Mode:                release.ConnectionMode,
-			NodeID:              release.NodeID,
-			HostFingerprint:     strings.TrimSpace(release.HostFingerprint),
-			InvokeSocket:        strings.TrimSpace(release.InvokeSocket),
-			DirectURL:           model.EffectiveComputeDirectURL(release.DirectURL, release.AdvertisedDirectURL),
-			HasDirectCapability: jsonCapabilitiesContain(release.Capabilities, protocol.ComputeDirectCapability),
-			AutomaticIngress:    jsonCapabilitiesContain(release.Capabilities, protocol.ComputeEdgeIngressCapability),
-			SigningKey:          signingKeyForToken(release.NodeToken),
+			Mode:             release.ConnectionMode,
+			NodeID:           release.NodeID,
+			HostFingerprint:  strings.TrimSpace(release.HostFingerprint),
+			InvokeSocket:     strings.TrimSpace(release.InvokeSocket),
+			AutomaticIngress: jsonCapabilitiesContain(release.Capabilities, protocol.ComputeEdgeIngressCapability),
+			SigningKey:       signingKeyForToken(release.NodeToken),
 		}
 		paths := buildComputePathsForEdge(edge, target, release.DeploymentID, relsByCompute[release.NodeID], obsMap, now, true)
 		if peers, eligible := peersByHost[target.HostFingerprint]; eligible {
@@ -161,6 +156,7 @@ func addComputeAttachmentPaths(paths []protocol.ComputePath, edge *model.OpenFla
 	}
 	expires := min(release.ReadyUntil.Unix(), now.Add(protocol.ComputeGrantTTL).Unix())
 	var peers []string
+	peerRTTMs := make(map[string]int64, len(attachments))
 	for _, attachment := range attachments {
 		if attachment.EdgeNodeID == edge.NodeID {
 			local := protocol.ComputePath{Kind: model.ComputePathKindEdgeIngress, Priority: model.ComputePathPriorityEdgeIngress, NodeID: release.NodeID,
@@ -170,16 +166,24 @@ func addComputeAttachmentPaths(paths []protocol.ComputePath, edge *model.OpenFla
 			paths = append(paths, local)
 		} else {
 			peers = append(peers, attachment.EdgeNodeID)
+			if attachment.RTTMs > 0 {
+				peerRTTMs[attachment.EdgeNodeID] = attachment.RTTMs
+			}
 		}
 	}
 	if len(peers) > 0 && edge.OFCPeerPort != 0 && edge.HasCapability(protocol.EdgeMeshComputeCapability) {
 		for i := range paths {
 			if paths[i].Kind == model.ComputePathKindEdgeMesh {
+				// A peer exporting a colocated socket has no additional network hop.
+				for _, peer := range paths[i].MeshPeers {
+					delete(peerRTTMs, peer)
+				}
+				paths[i].MeshPeerRTTMs = peerRTTMs
 				paths[i].MeshPeers = slices.Compact(slices.Sorted(slices.Values(append(paths[i].MeshPeers, peers...))))
 				return paths
 			}
 		}
-		remote := protocol.ComputePath{Kind: model.ComputePathKindEdgeMesh, NodeID: release.NodeID, MeshPeers: peers, ExpiresAt: expires}
+		remote := protocol.ComputePath{Kind: model.ComputePathKindEdgeMesh, NodeID: release.NodeID, MeshPeers: peers, MeshPeerRTTMs: peerRTTMs, ExpiresAt: expires}
 		protocol.SignComputePath(&remote, key, release.NodeID, release.DeploymentID, edge.ID)
 		remote.ProbeGrant = ""
 		paths = append(paths, remote)
@@ -257,7 +261,7 @@ func buildComputeEdgeProbes(ctx context.Context, edge *model.OpenFlareNode, obsM
 			item.LastSeenAt == nil || now.Sub(*item.LastSeenAt) > onlineNodeWindow {
 			continue
 		}
-		if item.NodeType != model.OpenFlareComputeNodeType && item.EffectiveComputeDirectURL() == "" {
+		if item.NodeType != model.OpenFlareComputeNodeType {
 			continue
 		}
 		target := computePathTargetFromNode(&item)
@@ -318,7 +322,7 @@ func buildComputePathsForEdge(
 		edgeHost = strings.TrimSpace(edge.HostFingerprint)
 	}
 	expiry := now.Add(protocol.ComputeGrantTTL).Unix()
-	paths := make([]protocol.ComputePath, 0, baseDirectAndUnixPathCap+len(relayAttachments))
+	paths := make([]protocol.ComputePath, 0, 1+len(relayAttachments))
 
 	// Priority 1 (highest): same-host Unix domain socket when both Edge and Compute share the host fingerprint.
 	if (target.AutomaticIngress || target.Mode.AllowsPath(model.ComputePathKindLocalUnix)) && edgeHost != "" && edgeHost == target.HostFingerprint && target.InvokeSocket != "" {
@@ -333,22 +337,7 @@ func buildComputePathsForEdge(
 		paths = append(paths, path)
 	}
 
-	// Priority 2: public direct HTTPS endpoint.
-	if !target.AutomaticIngress && target.Mode.AllowsPath(model.ComputePathKindDirect) && target.DirectURL != "" && (!liveOnly || target.HasDirectCapability) {
-		if endpoint, err := protocol.ParseComputeEndpoint(target.DirectURL); err == nil {
-			path := protocol.ComputePath{
-				Kind:      model.ComputePathKindDirect,
-				Priority:  model.ComputePathPriorityDirect,
-				NodeID:    target.NodeID,
-				URL:       endpoint.String(),
-				ExpiresAt: expiry,
-			}
-			protocol.SignComputePath(&path, target.SigningKey, target.NodeID, deploymentID, edgeID)
-			paths = append(paths, path)
-		}
-	}
-
-	// Priority 3 (fallback): direct Compute-to-Relay Noise sessions.
+	// Existing Relay instances can still supply a private Noise path during cutover.
 	for _, att := range relayAttachments {
 		if liveOnly && !att.RelayVerified {
 			continue
@@ -412,14 +401,12 @@ func observedSortRTT(obs model.ComputePathObservation, ok bool, now time.Time) f
 
 func computePathTargetFromNode(node *model.OpenFlareNode) computePathTarget {
 	return computePathTarget{
-		Mode:                node.ComputeConnectionMode,
-		NodeID:              node.ID,
-		HostFingerprint:     strings.TrimSpace(node.HostFingerprint),
-		InvokeSocket:        strings.TrimSpace(node.ComputeInvokeSocket),
-		DirectURL:           strings.TrimSpace(node.EffectiveComputeDirectURL()),
-		HasDirectCapability: node.HasCapability(protocol.ComputeDirectCapability),
-		AutomaticIngress:    node.HasCapability(protocol.ComputeEdgeIngressCapability),
-		SigningKey:          signingKeyForToken(node.AccessToken),
+		Mode:             node.ComputeConnectionMode,
+		NodeID:           node.ID,
+		HostFingerprint:  strings.TrimSpace(node.HostFingerprint),
+		InvokeSocket:     strings.TrimSpace(node.ComputeInvokeSocket),
+		AutomaticIngress: node.HasCapability(protocol.ComputeEdgeIngressCapability),
+		SigningKey:       signingKeyForToken(node.AccessToken),
 	}
 }
 

@@ -155,8 +155,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 
 	makeExecutor := func(name string, tagged bool) (model.OpenFlareNode, computeTestClient) {
 		node := computeTestNode(t, name, model.OpenFlareComputeNodeType, ownerID)
-		node.ComputeDirectURL = fmt.Sprintf("https://%s.example.test:8443", name)
-		node.CapabilitiesJSON = fmt.Sprintf("[%q,%q]", protocol.ComputeExecutorCapability, protocol.ComputeDirectCapability)
+		node.CapabilitiesJSON = fmt.Sprintf("[%q]", protocol.ComputeExecutorCapability)
 		require.NoError(t, conn.Create(&node).Error)
 		if tagged {
 			require.NoError(t, conn.Create(&model.OpenFlareNodeTagBinding{NodeID: node.NodeID, TagID: region.ID}).Error)
@@ -168,6 +167,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	b, second := makeExecutor("regional-b", true)
 	main, mainClient := makeExecutor("regional-main", false)
 	edgeNode := computeTestNode(t, "regional-edge", "edge_node", ownerID)
+	edgeNode.HostFingerprint = "regional-host"
 	require.NoError(t, conn.Create(&edgeNode).Error)
 	t.Cleanup(func() { agent.InvalidateNodeAccessTokenCache(edgeNode.NodeID) })
 
@@ -188,8 +188,8 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 		return out
 	}
 	checkin := func(client computeTestClient) {
-		client.post("/agent/compute/heartbeat", fmt.Sprintf(`{"version":"test","config_sync_version":%d,"direct_ingress":true,"direct_url":"https://%s.example.test:8443"}`,
-			protocol.EdgeConfigSyncVersion, "exec"), http.StatusOK)
+		client.post("/agent/compute/heartbeat", fmt.Sprintf(`{"version":"test","config_sync_version":%d,"host_fingerprint":"regional-host","invoke_socket_path":"/run/openflare-compute/function.sock"}`,
+			protocol.EdgeConfigSyncVersion), http.StatusOK)
 	}
 	start := func(client computeTestClient, id uint, revision uint64, ready bool) {
 		endpoint := fmt.Sprintf("/agent/compute/projects/%d/deployments/%d", project.ID, id)

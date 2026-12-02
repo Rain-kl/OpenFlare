@@ -12,10 +12,10 @@ import (
 // ComputeConnectionMode limits which path type an instance can use.
 type ComputeConnectionMode string
 
-// AllowsPath preserves local and direct routing on existing instances. Relay requires a selected pool.
+// AllowsPath selects a legacy private path. Relay requires a selected pool.
 func (mode ComputeConnectionMode) AllowsPath(kind string) bool {
 	if mode == "" {
-		return kind == ComputePathKindLocalUnix || kind == ComputePathKindDirect
+		return kind == ComputePathKindLocalUnix
 	}
 	return string(mode) == kind
 }
@@ -24,8 +24,6 @@ func (mode ComputeConnectionMode) AllowsPath(kind string) bool {
 const (
 	// ComputePathKindLocalUnix connects an Edge node to a colocated Compute executor via Unix domain socket.
 	ComputePathKindLocalUnix = "local_unix"
-	// ComputePathKindDirect connects an Edge node directly to a Compute executor's public HTTPS endpoint.
-	ComputePathKindDirect = "direct"
 	// ComputePathKindRelay connects an Edge node to a Compute executor via a Relay Noise attachment.
 	ComputePathKindRelay = "relay"
 	// ComputePathKindEdgeMesh reaches a colocated executor through an authorized Edge QUIC path.
@@ -34,7 +32,6 @@ const (
 	ComputePathKindEdgeIngress = "edge_ingress"
 
 	ComputePathPriorityLocalUnix   = 1
-	ComputePathPriorityDirect      = 2
 	ComputePathPriorityRelay       = 3
 	ComputePathPriorityEdgeIngress = 3
 	computePathPriorityUnknown     = 99
@@ -112,8 +109,6 @@ func ComputePathPriority(kind string) int {
 	switch strings.TrimSpace(kind) {
 	case ComputePathKindLocalUnix:
 		return ComputePathPriorityLocalUnix
-	case ComputePathKindDirect:
-		return ComputePathPriorityDirect
 	case ComputePathKindRelay:
 		return ComputePathPriorityRelay
 	default:

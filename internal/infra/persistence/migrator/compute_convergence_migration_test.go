@@ -101,7 +101,7 @@ func testComputeConvergenceForDialect(
 			VALUES
 				(11, 'legacy-exec', 'Legacy Exec', 'exec-token', 'online', 'compute_node', 'pingora', ?, 'https://exec.example.test:8443', ?, ?, ?),
 				(12, 'legacy-edge', 'Legacy Edge', 'edge-token', 'online', 'edge_node', 'pingora', '[]', '', ?, ?, ?)`,
-			fmt.Sprintf("[%q,%q]", protocol.ComputeExecutorCapability, protocol.ComputeDirectCapability),
+			fmt.Sprintf("[%q,%q]", protocol.ComputeExecutorCapability, "compute_direct_v1"),
 			now, now, now, now, now, now).Error)
 
 		require.NoError(t, conn.Exec(`INSERT INTO of_compute_projects

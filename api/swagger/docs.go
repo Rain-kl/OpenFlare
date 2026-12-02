@@ -30507,18 +30507,6 @@ const docTemplate = `{
                         "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.ComputeConnectedRelayReport"
                     }
                 },
-                "direct_ingress": {
-                    "type": "boolean"
-                },
-                "direct_listen": {
-                    "type": "string"
-                },
-                "direct_self_probe_ok": {
-                    "type": "boolean"
-                },
-                "direct_url": {
-                    "type": "string"
-                },
                 "edge_ingress_supported": {
                     "type": "boolean"
                 },
@@ -33792,9 +33780,6 @@ const docTemplate = `{
                 "compute_connection_mode": {
                     "type": "string"
                 },
-                "compute_direct_url": {
-                    "type": "string"
-                },
                 "compute_relay_pool_id": {
                     "type": "integer"
                 },
@@ -34107,9 +34092,6 @@ const docTemplate = `{
                 "capacity_weight": {
                     "type": "integer"
                 },
-                "compute_advertised_direct_url": {
-                    "type": "string"
-                },
                 "compute_capacity": {
                     "$ref": "#/definitions/model.ComputeCapacity"
                 },
@@ -34117,9 +34099,6 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "compute_connection_mode": {
-                    "type": "string"
-                },
-                "compute_direct_url": {
                     "type": "string"
                 },
                 "compute_invoke_socket": {
@@ -40124,6 +40103,13 @@ const docTemplate = `{
                 "ofc_key": {
                     "type": "string"
                 },
+                "ofc_peer_rtt_ms": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                },
                 "ofc_peers": {
                     "type": "array",
                     "items": {
@@ -43168,16 +43154,7 @@ const docTemplate = `{
                 "capacity_weight": {
                     "type": "integer"
                 },
-                "compute_advertised_direct_url": {
-                    "type": "string"
-                },
                 "compute_connection_mode": {
-                    "type": "string"
-                },
-                "compute_direct_listen": {
-                    "type": "string"
-                },
-                "compute_direct_url": {
                     "type": "string"
                 },
                 "compute_invoke_socket": {

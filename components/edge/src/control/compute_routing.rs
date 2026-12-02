@@ -1,6 +1,6 @@
 pub(crate) use openflare_compute_call::{PATH_KIND_DIRECT, PATH_KIND_LOCAL_UNIX, PATH_KIND_RELAY};
 use serde::Deserialize;
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
@@ -37,6 +37,8 @@ pub(crate) struct RemotePath {
     pub(crate) expires_at: u64,
     #[serde(default, rename = "ofc_peers")]
     pub(crate) mesh_peers: Vec<String>,
+    #[serde(default, rename = "ofc_peer_rtt_ms")]
+    pub(crate) mesh_peer_rtt_ms: HashMap<String, u64>,
     #[serde(default, rename = "ofc_key")]
     pub(super) mesh_key: String,
     #[serde(default, rename = "ofc_ready_until")]

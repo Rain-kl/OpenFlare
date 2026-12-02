@@ -20,7 +20,6 @@ const (
 	errComputeConnectionMode     = "invalidComputeConnectionMode"
 	errComputeRelayPoolRequired  = "computeRelayPoolRequired"
 	errComputeRelayPoolInvalid   = "computeRelayPoolNotFound"
-	errComputeDirectURL          = "invalidComputeDirectURL"
 	errNodeIPManualRequired      = "A node IP is required when IP locking is enabled"
 	errNodeGeoNameTooLong        = "Node location name must not exceed 128 characters"
 	errNodeGeoCoordinateMismatch = "Both latitude and longitude are required"

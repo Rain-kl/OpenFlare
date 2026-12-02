@@ -1,4 +1,4 @@
-use openflare_rathole_client::{materially_faster, probe_noise, PrimarySelection};
+use openflare_rathole_client::{probe_noise, AttachmentChallenger, PrimarySelection};
 use openflare_tunnel_common::protocol::{TunnelDesiredAttachment, TunnelRelayCandidate, EDGE_TARGET_BASE};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -257,7 +257,7 @@ pub fn select_closest_k_with_required(
 /// >= 25% AND >= 15ms across 2 consecutive probe rounds.
 #[derive(Debug, Default)]
 pub struct RebalanceTracker {
-    consecutive_wins: HashMap<u64, u8>,
+    challenger: AttachmentChallenger,
     edge_probe_cursor: usize,
     primary: PrimarySelection,
 }
@@ -282,7 +282,7 @@ impl RebalanceTracker {
         // One rotating probe slot. Empty stable slots can be filled in the same round.
         let extra = stable.saturating_sub(established.len()) + 1;
         if extra == 1 {
-            if let Some(challenger) = other.iter().find(|candidate| self.consecutive_wins.contains_key(&candidate.id)) {
+            if let Some(challenger) = other.iter().find(|candidate| self.challenger.pending() == Some(candidate.id)) {
                 established.push(challenger.clone());
                 return established;
             }
@@ -330,7 +330,7 @@ impl RebalanceTracker {
             return Vec::new();
         }
         if current_attached.is_empty() {
-            self.consecutive_wins.clear();
+            self.challenger = AttachmentChallenger::default();
             return closest_k.to_vec();
         }
 
@@ -388,7 +388,7 @@ impl RebalanceTracker {
             .iter()
             .rposition(|r| !required_ids.contains(&r.relay_id))
         else {
-            self.consecutive_wins.clear();
+            self.challenger = AttachmentChallenger::default();
             return retained;
         };
         let worst = retained[worst_idx].clone();
@@ -398,23 +398,15 @@ impl RebalanceTracker {
             .cloned();
 
         let Some(best_new) = challenger else {
-            self.consecutive_wins.clear();
+            self.challenger = AttachmentChallenger::default();
             return retained;
         };
 
-        if materially_faster(best_new.rtt_ms, worst.rtt_ms) {
-            let count = self.consecutive_wins.entry(best_new.relay_id).or_insert(0);
-            *count = count.saturating_add(1);
-            let current_wins = *count;
-            self.consecutive_wins.retain(|id, _| *id == best_new.relay_id);
-            if current_wins >= 2 {
-                self.consecutive_wins.clear();
-                retained.remove(worst_idx);
-                retained.push(best_new);
-                return retained;
-            }
-        } else {
-            self.consecutive_wins.clear();
+        if self.challenger.observe(
+            (best_new.relay_id, best_new.rtt_ms),
+            (worst.relay_id, worst.rtt_ms),
+        ) {
+            retained[worst_idx] = best_new;
         }
 
         retained

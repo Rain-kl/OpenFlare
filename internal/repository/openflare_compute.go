@@ -198,23 +198,21 @@ func ListComputeAssignments(ctx context.Context, node *model.OpenFlareNode) ([]m
 
 // ReadyComputeReplica describes the current execution lease and executor onboarding metadata.
 type ReadyComputeReplica struct {
-	ProjectID           uint
-	DeploymentID        uint
-	ReleaseSequence     uint64
-	NodeID              uint
-	NodeType            string
-	ReadyUntil          time.Time
-	ConnectionMode      model.ComputeConnectionMode
-	HostFingerprint     string
-	InvokeSocket        string
-	DirectURL           string
-	AdvertisedDirectURL string
-	Capabilities        string
-	NodeToken           string `json:"-"`
-	LoadSampleAt        *time.Time
-	Capacity            string
-	RegionID            uint
-	TargetDeploymentID  uint
+	ProjectID          uint
+	DeploymentID       uint
+	ReleaseSequence    uint64
+	NodeID             uint
+	NodeType           string
+	ReadyUntil         time.Time
+	ConnectionMode     model.ComputeConnectionMode
+	HostFingerprint    string
+	InvokeSocket       string
+	Capabilities       string
+	NodeToken          string `json:"-"`
+	LoadSampleAt       *time.Time
+	Capacity           string
+	RegionID           uint
+	TargetDeploymentID uint
 }
 
 // GetComputeAssignment limits access to an exact assigned version and revision.

@@ -6,7 +6,6 @@ package node
 import (
 	"context"
 	"errors"
-	"net/netip"
 	"strings"
 	"time"
 
@@ -17,7 +16,6 @@ import (
 	ofws "github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
@@ -48,7 +46,6 @@ type Input struct {
 	NodeType              string            `json:"node_type"`
 	ComputeConnectionMode *string           `json:"compute_connection_mode"`
 	ComputeRelayPoolID    *uint             `json:"compute_relay_pool_id"`
-	ComputeDirectURL      *string           `json:"compute_direct_url"`
 	CapacityBandwidthMbps int               `json:"capacity_bandwidth_mbps"`
 	CapacityConnections   int               `json:"capacity_connections"`
 	CapacityWeight        int               `json:"capacity_weight"`
@@ -83,64 +80,62 @@ type BootstrapView struct {
 
 // View is the admin-facing node representation.
 type View struct {
-	ID                         uint                   `json:"id"`
-	OwnerUserID                uint64                 `json:"owner_user_id,string"`
-	NodeID                     string                 `json:"node_id"`
-	Name                       string                 `json:"name"`
-	IP                         string                 `json:"ip"`
-	OFCPeerListenPort          uint16                 `json:"ofc_peer_listen_port,omitempty"`
-	TunnelIngressPort          uint16                 `json:"tunnel_ingress_port"`
-	TunnelIngressLivePort      uint16                 `json:"tunnel_ingress_live_port"`
-	IPManualOverride           bool                   `json:"ip_manual_override"`
-	ASN                        uint32                 `json:"asn"`
-	ASNOrg                     string                 `json:"asn_org"`
-	GeoName                    string                 `json:"geo_name"`
-	GeoLatitude                *float64               `json:"geo_latitude"`
-	GeoLongitude               *float64               `json:"geo_longitude"`
-	GeoManualOverride          bool                   `json:"geo_manual_override"`
-	GeoSource                  string                 `json:"geo_source"`
-	CapacityBandwidthMbps      int                    `json:"capacity_bandwidth_mbps"`
-	CapacityConnections        int                    `json:"capacity_connections"`
-	CapacityWeight             int                    `json:"capacity_weight"`
-	Tags                       []model.NodeTagSummary `json:"tags"`
-	AccessToken                string                 `json:"access_token"`
-	AutoUpdateEnabled          bool                   `json:"auto_update_enabled"`
-	EdgeUpdateSupported        bool                   `json:"edge_update_supported"`
-	UpdateRequested            bool                   `json:"update_requested"`
-	UpdateChannel              string                 `json:"update_channel"`
-	UpdateTag                  string                 `json:"update_tag"`
-	RestartOpenrestyRequested  bool                   `json:"restart_openresty_requested"`
-	Version                    string                 `json:"version"`
-	ExtVersion                 string                 `json:"ext_version"`
-	OpenrestyStatus            string                 `json:"openresty_status"`
-	OpenrestyMessage           string                 `json:"openresty_message"`
-	Status                     string                 `json:"status"`
-	CurrentVersion             string                 `json:"current_version"`
-	LastSeenAt                 any                    `json:"last_seen_at"`
-	LastHeartbeatAt            *time.Time             `json:"-"`
-	LastError                  string                 `json:"last_error"`
-	LatestApplyResult          string                 `json:"latest_apply_result"`
-	LatestApplyMessage         string                 `json:"latest_apply_message"`
-	LatestApplyChecksum        string                 `json:"latest_apply_checksum"`
-	LatestMainConfigChecksum   string                 `json:"latest_main_config_checksum"`
-	LatestRouteConfigChecksum  string                 `json:"latest_route_config_checksum"`
-	LatestSupportFileCount     int                    `json:"latest_support_file_count"`
-	LatestApplyAt              *time.Time             `json:"latest_apply_at"`
-	CreatedAt                  time.Time              `json:"created_at"`
-	UpdatedAt                  time.Time              `json:"updated_at"`
-	NodeType                   string                 `json:"node_type"`
-	QuarantinedAt              *time.Time             `json:"quarantined_at"`
-	QuarantineReason           string                 `json:"quarantine_reason"`
-	IsQuarantined              bool                   `json:"is_quarantined"`
-	Monitoring                 *MonitoringView        `json:"monitoring,omitempty"`
-	ComputeCapacity            *model.ComputeCapacity `json:"compute_capacity,omitempty"`
-	ComputeCapacityAt          *time.Time             `json:"compute_capacity_at,omitempty"`
-	ComputeConnectionMode      string                 `json:"compute_connection_mode,omitempty"`
-	ComputeRelayPoolID         uint                   `json:"compute_relay_pool_id,omitempty"`
-	ComputeDirectURL           string                 `json:"compute_direct_url,omitempty"`
-	ComputeAdvertisedDirectURL string                 `json:"compute_advertised_direct_url,omitempty"`
-	ComputeInvokeSocket        string                 `json:"compute_invoke_socket,omitempty"`
-	HostFingerprint            string                 `json:"host_fingerprint,omitempty"`
+	ID                        uint                   `json:"id"`
+	OwnerUserID               uint64                 `json:"owner_user_id,string"`
+	NodeID                    string                 `json:"node_id"`
+	Name                      string                 `json:"name"`
+	IP                        string                 `json:"ip"`
+	OFCPeerListenPort         uint16                 `json:"ofc_peer_listen_port,omitempty"`
+	TunnelIngressPort         uint16                 `json:"tunnel_ingress_port"`
+	TunnelIngressLivePort     uint16                 `json:"tunnel_ingress_live_port"`
+	IPManualOverride          bool                   `json:"ip_manual_override"`
+	ASN                       uint32                 `json:"asn"`
+	ASNOrg                    string                 `json:"asn_org"`
+	GeoName                   string                 `json:"geo_name"`
+	GeoLatitude               *float64               `json:"geo_latitude"`
+	GeoLongitude              *float64               `json:"geo_longitude"`
+	GeoManualOverride         bool                   `json:"geo_manual_override"`
+	GeoSource                 string                 `json:"geo_source"`
+	CapacityBandwidthMbps     int                    `json:"capacity_bandwidth_mbps"`
+	CapacityConnections       int                    `json:"capacity_connections"`
+	CapacityWeight            int                    `json:"capacity_weight"`
+	Tags                      []model.NodeTagSummary `json:"tags"`
+	AccessToken               string                 `json:"access_token"`
+	AutoUpdateEnabled         bool                   `json:"auto_update_enabled"`
+	EdgeUpdateSupported       bool                   `json:"edge_update_supported"`
+	UpdateRequested           bool                   `json:"update_requested"`
+	UpdateChannel             string                 `json:"update_channel"`
+	UpdateTag                 string                 `json:"update_tag"`
+	RestartOpenrestyRequested bool                   `json:"restart_openresty_requested"`
+	Version                   string                 `json:"version"`
+	ExtVersion                string                 `json:"ext_version"`
+	OpenrestyStatus           string                 `json:"openresty_status"`
+	OpenrestyMessage          string                 `json:"openresty_message"`
+	Status                    string                 `json:"status"`
+	CurrentVersion            string                 `json:"current_version"`
+	LastSeenAt                any                    `json:"last_seen_at"`
+	LastHeartbeatAt           *time.Time             `json:"-"`
+	LastError                 string                 `json:"last_error"`
+	LatestApplyResult         string                 `json:"latest_apply_result"`
+	LatestApplyMessage        string                 `json:"latest_apply_message"`
+	LatestApplyChecksum       string                 `json:"latest_apply_checksum"`
+	LatestMainConfigChecksum  string                 `json:"latest_main_config_checksum"`
+	LatestRouteConfigChecksum string                 `json:"latest_route_config_checksum"`
+	LatestSupportFileCount    int                    `json:"latest_support_file_count"`
+	LatestApplyAt             *time.Time             `json:"latest_apply_at"`
+	CreatedAt                 time.Time              `json:"created_at"`
+	UpdatedAt                 time.Time              `json:"updated_at"`
+	NodeType                  string                 `json:"node_type"`
+	QuarantinedAt             *time.Time             `json:"quarantined_at"`
+	QuarantineReason          string                 `json:"quarantine_reason"`
+	IsQuarantined             bool                   `json:"is_quarantined"`
+	Monitoring                *MonitoringView        `json:"monitoring,omitempty"`
+	ComputeCapacity           *model.ComputeCapacity `json:"compute_capacity,omitempty"`
+	ComputeCapacityAt         *time.Time             `json:"compute_capacity_at,omitempty"`
+	ComputeConnectionMode     string                 `json:"compute_connection_mode,omitempty"`
+	ComputeRelayPoolID        uint                   `json:"compute_relay_pool_id,omitempty"`
+	ComputeInvokeSocket       string                 `json:"compute_invoke_socket,omitempty"`
+	HostFingerprint           string                 `json:"host_fingerprint,omitempty"`
 }
 
 // ObservabilityQuery filters node observability data.
@@ -386,10 +381,7 @@ func SetTunnelIngressPort(ctx context.Context, ownerID uint64, id uint, port uin
 
 func (input Input) computeConnectionFields() []string {
 	if input.ComputeConnectionMode != nil {
-		return []string{"compute_connection_mode", "compute_relay_pool_id", "compute_direct_url"}
-	}
-	if input.ComputeDirectURL != nil {
-		return []string{"compute_direct_url"}
+		return []string{"compute_connection_mode", "compute_relay_pool_id"}
 	}
 	return nil
 }
@@ -399,7 +391,7 @@ func applyComputeConnection(ctx context.Context, node *model.OpenFlareNode, inpu
 		if input.ComputeRelayPoolID != nil {
 			return newValidationError(errComputeConnectionMode)
 		}
-		return setComputeDirectURL(node, input.ComputeDirectURL)
+		return nil
 	}
 	if node.NodeType != model.OpenFlareComputeNodeType {
 		return newValidationError(errComputeConnectionMode)
@@ -407,7 +399,7 @@ func applyComputeConnection(ctx context.Context, node *model.OpenFlareNode, inpu
 	mode := model.ComputeConnectionMode(*input.ComputeConnectionMode)
 	poolID := uint(0)
 	switch string(mode) {
-	case model.ComputePathKindLocalUnix, model.ComputePathKindDirect:
+	case model.ComputePathKindLocalUnix:
 	case model.ComputePathKindRelay:
 		if input.ComputeRelayPoolID == nil || *input.ComputeRelayPoolID == 0 {
 			return newValidationError(errComputeRelayPoolRequired)
@@ -422,36 +414,8 @@ func applyComputeConnection(ctx context.Context, node *model.OpenFlareNode, inpu
 	default:
 		return newValidationError(errComputeConnectionMode)
 	}
-	if string(mode) == model.ComputePathKindDirect {
-		if err := setComputeDirectURL(node, input.ComputeDirectURL); err != nil {
-			return err
-		}
-	} else {
-		node.ComputeDirectURL = ""
-	}
 	node.ComputeConnectionMode = mode
 	node.ComputeRelayPoolID = poolID
-	return nil
-}
-
-func setComputeDirectURL(node *model.OpenFlareNode, input *string) error {
-	if input == nil {
-		return nil
-	}
-	value := strings.TrimSpace(*input)
-	if value == "" {
-		node.ComputeDirectURL = ""
-		return nil
-	}
-	endpoint, err := protocol.ParseComputeEndpoint(value)
-	if err != nil {
-		return newValidationError(errComputeDirectURL)
-	}
-	// Pingora verifies DNS names on its HTTPS upstream connections.
-	if _, err := netip.ParseAddr(endpoint.Hostname()); err == nil {
-		return newValidationError(errComputeDirectURL)
-	}
-	node.ComputeDirectURL = endpoint.String()
 	return nil
 }
 

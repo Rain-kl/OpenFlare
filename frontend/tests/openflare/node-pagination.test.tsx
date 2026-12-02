@@ -657,8 +657,6 @@ it('edits a compute instance from card view', async () => {
     name: 'Compute Tokyo',
     ip: '198.51.100.12',
     node_type: 'compute_node',
-    compute_connection_mode: 'direct',
-    compute_direct_url: 'https://compute.example.test',
     ip_manual_override: false,
     auto_update_enabled: false,
     geo_manual_override: false,

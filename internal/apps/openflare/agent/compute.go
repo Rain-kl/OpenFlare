@@ -39,14 +39,10 @@ type computeHeartbeatInput struct {
 	HostMetrics       *protocol.NodeMetricSnapshot           `json:"host_metrics,omitempty"`
 	ComputeCapacity   *model.ComputeCapacity                 `json:"compute_capacity,omitempty"`
 	ComputeMetrics    []analytics.ComputeExecutionSample     `json:"compute_metrics,omitempty"`
-	DirectIngress     bool                                   `json:"direct_ingress,omitempty"`
 	EdgeIngress       bool                                   `json:"edge_ingress_supported,omitempty"`
 	HostFingerprint   string                                 `json:"host_fingerprint,omitempty"`
 	InvokeSocketPath  string                                 `json:"invoke_socket_path,omitempty"`
 	InvokeSocketReady *bool                                  `json:"invoke_socket_ready,omitempty"`
-	DirectListen      string                                 `json:"direct_listen,omitempty"`
-	DirectURL         string                                 `json:"direct_url,omitempty"`
-	DirectSelfProbeOK bool                                   `json:"direct_self_probe_ok,omitempty"`
 	ConnectedRelays   []protocol.ComputeConnectedRelayReport `json:"connected_relays,omitempty"`
 }
 
@@ -57,9 +53,6 @@ func applyComputeCapacity(ctx context.Context, node *model.OpenFlareNode, payloa
 	if sample != nil && (sample.Runtime != computepackage.RuntimeWASIHTTP || !sample.Valid()) {
 		logger.WarnF(ctx, "ignored invalid compute capacity from node %s", node.NodeID)
 		sample = nil
-	}
-	if node.NodeType == nodeTypeEdge {
-		updateNodeCapability(ctx, node, protocol.ComputeDirectCapability, payload.ComputeExecutorSupported && sample != nil && sample.DirectIngress)
 	}
 	if sample == nil || !payload.ComputeExecutorSupported {
 		return
@@ -106,16 +99,6 @@ func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, input 
 	previous := *node
 	applyNodeRuntime(ctx, node, payload, true)
 	updateNodeCapability(ctx, node, protocol.ComputeEdgeIngressCapability, input.EdgeIngress)
-	directReady := !input.EdgeIngress && (input.DirectIngress || input.DirectSelfProbeOK)
-	updateNodeCapability(ctx, node, protocol.ComputeDirectCapability, directReady)
-	node.ComputeDirectListen = strings.TrimSpace(input.DirectListen)
-	advertisedDirect := ""
-	if trimmedDirect := strings.TrimSpace(input.DirectURL); !input.EdgeIngress && trimmedDirect != "" {
-		if endpoint, parseErr := protocol.ParseComputeEndpoint(trimmedDirect); parseErr == nil {
-			advertisedDirect = endpoint.String()
-		}
-	}
-	node.ComputeAdvertisedDirectURL = advertisedDirect
 
 	if err := persistNodeRuntime(ctx, &previous, node); err != nil {
 		return nil, err

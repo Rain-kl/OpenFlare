@@ -928,14 +928,6 @@ definitions:
         items:
           $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.ComputeConnectedRelayReport'
         type: array
-      direct_ingress:
-        type: boolean
-      direct_listen:
-        type: string
-      direct_self_probe_ok:
-        type: boolean
-      direct_url:
-        type: string
       edge_ingress_supported:
         type: boolean
       host_fingerprint:
@@ -3124,8 +3116,6 @@ definitions:
         type: integer
       compute_connection_mode:
         type: string
-      compute_direct_url:
-        type: string
       compute_relay_pool_id:
         type: integer
       geo_latitude:
@@ -3330,15 +3320,11 @@ definitions:
         type: integer
       capacity_weight:
         type: integer
-      compute_advertised_direct_url:
-        type: string
       compute_capacity:
         $ref: '#/definitions/model.ComputeCapacity'
       compute_capacity_at:
         type: string
       compute_connection_mode:
-        type: string
-      compute_direct_url:
         type: string
       compute_invoke_socket:
         type: string
@@ -7312,6 +7298,11 @@ definitions:
         type: integer
       ofc_key:
         type: string
+      ofc_peer_rtt_ms:
+        additionalProperties:
+          format: int64
+          type: integer
+        type: object
       ofc_peers:
         items:
           type: string
@@ -9315,13 +9306,7 @@ definitions:
         type: integer
       capacity_weight:
         type: integer
-      compute_advertised_direct_url:
-        type: string
       compute_connection_mode:
-        type: string
-      compute_direct_listen:
-        type: string
-      compute_direct_url:
         type: string
       compute_invoke_socket:
         type: string
