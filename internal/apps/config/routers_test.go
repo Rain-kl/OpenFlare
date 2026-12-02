@@ -12,12 +12,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/repository"
-	"github.com/Rain-kl/Wavelet/internal/testhelper"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/gin-gonic/gin"
 
-	"github.com/Rain-kl/Wavelet/internal/shared/response"
+	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 )
 
 func TestGetPublicConfigUsesVisibility(t *testing.T) {

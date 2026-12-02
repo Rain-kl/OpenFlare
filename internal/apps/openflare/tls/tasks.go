@@ -10,10 +10,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/tls/acme"
-	"github.com/Rain-kl/Wavelet/internal/infra/task"
-	"github.com/Rain-kl/Wavelet/internal/openflare/edgeconfig"
-	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tls/acme"
+	"github.com/Rain-kl/OpenFlare/internal/infra/task"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 const (

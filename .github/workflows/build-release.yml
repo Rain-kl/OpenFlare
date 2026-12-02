@@ -257,7 +257,7 @@ jobs:
             binary_name="${binary_name}.exe"
           fi
 
-          ldflags="$GO_LDFLAGS -X github.com/Rain-kl/Wavelet/internal/platform/buildinfo.Version=$VERSION -X github.com/Rain-kl/Wavelet/internal/platform/buildinfo.BuildTime=$BUILD_DATE"
+          ldflags="$GO_LDFLAGS -X github.com/Rain-kl/OpenFlare/internal/platform/buildinfo.Version=$VERSION -X github.com/Rain-kl/OpenFlare/internal/platform/buildinfo.BuildTime=$BUILD_DATE"
           build_args=(
             -trimpath
             -ldflags "$ldflags"

@@ -11,12 +11,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/uptimekuma"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/waf"
-	"github.com/Rain-kl/Wavelet/internal/infra/task"
-	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/repository"
-	"github.com/Rain-kl/Wavelet/pkg/logger"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/uptimekuma"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/waf"
+	"github.com/Rain-kl/OpenFlare/internal/infra/task"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
 )
 

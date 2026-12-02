@@ -12,10 +12,10 @@ import (
 	"sync"
 	"time"
 
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
-	"github.com/Rain-kl/Wavelet/internal/platform/lifecycle"
-	"github.com/Rain-kl/Wavelet/pkg/cache/ram"
-	"github.com/Rain-kl/Wavelet/pkg/logger"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
+	"github.com/Rain-kl/OpenFlare/pkg/cache/ram"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
 const (

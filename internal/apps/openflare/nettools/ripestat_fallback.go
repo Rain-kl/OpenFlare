@@ -13,11 +13,11 @@ import (
 	"strconv"
 	"strings"
 
-	ofgeoip "github.com/Rain-kl/Wavelet/internal/apps/openflare/geoip"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
-	pkggeoip "github.com/Rain-kl/Wavelet/pkg/geoip"
-	"github.com/Rain-kl/Wavelet/pkg/logger"
-	pkgnetintel "github.com/Rain-kl/Wavelet/pkg/netintel"
+	ofgeoip "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	pkggeoip "github.com/Rain-kl/OpenFlare/pkg/geoip"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
+	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 )
 
 const (

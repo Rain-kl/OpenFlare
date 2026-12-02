@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	ofgeoip "github.com/Rain-kl/Wavelet/internal/apps/openflare/geoip"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/websocket"
-	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
+	ofgeoip "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/google/uuid"
 	"github.com/miekg/dns"
 )

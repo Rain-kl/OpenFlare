@@ -3,7 +3,7 @@
 
 package cap
 
-import "github.com/Rain-kl/Wavelet/internal/testhelper"
+import "github.com/Rain-kl/OpenFlare/internal/testhelper"
 
 func init() {
 	testhelper.RegisterCleanup(ResetRuntimeSettingsForTest)

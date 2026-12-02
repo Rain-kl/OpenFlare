@@ -4,8 +4,8 @@
 package custom_events
 
 import (
-	"github.com/Rain-kl/Wavelet/internal/apps/admin/push"
-	"github.com/Rain-kl/Wavelet/internal/listener"
+	"github.com/Rain-kl/OpenFlare/internal/apps/admin/push"
+	"github.com/Rain-kl/OpenFlare/internal/listener"
 )
 
 // Register wires push notification handlers for domain events and registers

@@ -10,8 +10,8 @@ import (
 
 	"gorm.io/gorm"
 
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
-	"github.com/Rain-kl/Wavelet/internal/model"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // GetAuthSources 获取所有认证源（已脱敏）

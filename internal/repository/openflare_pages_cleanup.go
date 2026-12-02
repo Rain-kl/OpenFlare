@@ -7,7 +7,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 const sqliteDialect = "sqlite"

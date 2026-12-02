@@ -6,7 +6,7 @@ package task_test
 import (
 	"testing"
 
-	"github.com/Rain-kl/Wavelet/internal/infra/task"
+	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 )
 
 func TestDuplicateTaskMeta(t *testing.T) {

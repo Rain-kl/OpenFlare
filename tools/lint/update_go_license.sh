@@ -53,12 +53,14 @@ find_go_files() {
     \( -path './.*' \
     -o -path './*-source' \
     -o -path './api/swagger' \
+    -o -path './components/*/target' \
+    -o -path './components/edge/vendor' \
     -o -path './docs' \
     -o -path './frontend/node_modules' \
     -o -path './frontend/.next' \
     -o -path './frontend/out' \
-    -o -path './internal/router/dist' \
     -o -path './internal/router/root/dist' \
+    -o -path './ref' \
     -o -path './vendor' \) -prune \
     -o -type f -name '*.go' -print
 }

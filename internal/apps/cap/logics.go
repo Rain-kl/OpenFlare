@@ -6,8 +6,8 @@ package cap
 import (
 	"context"
 
-	pkgcap "github.com/Rain-kl/Wavelet/pkg/cap"
-	"github.com/Rain-kl/Wavelet/pkg/logger"
+	pkgcap "github.com/Rain-kl/OpenFlare/pkg/cap"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
 const defaultCapScope = "login"

@@ -4,7 +4,7 @@
 // Package cloudflare reconciles OpenFlare DNS pointing groups.
 package cloudflare
 
-import "github.com/Rain-kl/Wavelet/internal/openflare/dnsprovider"
+import "github.com/Rain-kl/OpenFlare/internal/openflare/dnsprovider"
 
 type (
 	// Zone identifies a provider DNS zone.

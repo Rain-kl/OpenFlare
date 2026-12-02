@@ -17,8 +17,8 @@ var forbiddenImportPrefixes = []string{
 
 // allowedInfraPersistence 允许 apps 引入的 infra/persistence 子包。
 var allowedInfraPersistence = []string{
-	"github.com/Rain-kl/Wavelet/internal/infra/persistence/batchwriter", // batchwriter 统计类型
-	"github.com/Rain-kl/Wavelet/internal/infra/persistence/idgen",       // 雪花 ID 生成（无日志依赖）
+	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/batchwriter", // batchwriter 统计类型
+	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen",       // 雪花 ID 生成（无日志依赖）
 }
 
 func TestAppsMustNotImportLogBackendDirectly(t *testing.T) {
@@ -33,7 +33,7 @@ func TestAppsMustNotImportLogBackendDirectly(t *testing.T) {
 			continue
 		}
 		pkg := fields[0]
-		if !strings.HasPrefix(pkg, "github.com/Rain-kl/Wavelet/internal/apps") {
+		if !strings.HasPrefix(pkg, "github.com/Rain-kl/OpenFlare/internal/apps") {
 			continue
 		}
 		for _, imp := range fields[1:] {
@@ -42,7 +42,7 @@ func TestAppsMustNotImportLogBackendDirectly(t *testing.T) {
 					t.Errorf("%s must not import forbidden log backend %s", pkg, imp)
 				}
 			}
-			if strings.HasPrefix(imp, "github.com/Rain-kl/Wavelet/internal/infra/persistence/") {
+			if strings.HasPrefix(imp, "github.com/Rain-kl/OpenFlare/internal/infra/persistence/") {
 				allowed := false
 				for _, a := range allowedInfraPersistence {
 					if imp == a || strings.HasPrefix(imp, a+"/") {

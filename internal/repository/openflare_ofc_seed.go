@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 )
 
 // ClaimOFCArchiveSeed grants one background seed attempt per group and immutable deployment.

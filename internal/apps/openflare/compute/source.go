@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/integration/artifactfetch"
-	"github.com/Rain-kl/Wavelet/internal/integration/githubrelease"
-	"github.com/Rain-kl/Wavelet/internal/openflare/computepackage"
-	"github.com/Rain-kl/Wavelet/pkg/logger"
+	"github.com/Rain-kl/OpenFlare/internal/integration/artifactfetch"
+	"github.com/Rain-kl/OpenFlare/internal/integration/githubrelease"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/computepackage"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
 const (

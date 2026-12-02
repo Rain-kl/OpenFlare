@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/integration/artifactfetch"
-	"github.com/Rain-kl/Wavelet/pkg/httppool"
+	"github.com/Rain-kl/OpenFlare/internal/integration/artifactfetch"
+	"github.com/Rain-kl/OpenFlare/pkg/httppool"
 )
 
 const (

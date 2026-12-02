@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/upload"
+	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
 )
 
 const maxPackageRangeBytes int64 = 8 << 20

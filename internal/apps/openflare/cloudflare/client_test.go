@@ -11,7 +11,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/Rain-kl/Wavelet/internal/openflare/dnsprovider"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/dnsprovider"
 	"github.com/stretchr/testify/require"
 )
 

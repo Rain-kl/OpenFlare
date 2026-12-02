@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/pkg/httppool"
+	"github.com/Rain-kl/OpenFlare/pkg/httppool"
 )
 
 var (

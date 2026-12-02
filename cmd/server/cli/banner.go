@@ -9,9 +9,9 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/Rain-kl/Wavelet/internal/infra/config"
-	"github.com/Rain-kl/Wavelet/internal/infra/persistence/migrator"
-	"github.com/Rain-kl/Wavelet/internal/platform/buildinfo"
+	"github.com/Rain-kl/OpenFlare/internal/infra/config"
+	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/migrator"
+	"github.com/Rain-kl/OpenFlare/internal/platform/buildinfo"
 )
 
 type startupState struct {

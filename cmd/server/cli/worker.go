@@ -7,8 +7,8 @@ package cli
 import (
 	"log"
 
-	"github.com/Rain-kl/Wavelet/internal/infra/task/worker"
-	"github.com/Rain-kl/Wavelet/internal/platform/bootstrap"
+	"github.com/Rain-kl/OpenFlare/internal/infra/task/worker"
+	"github.com/Rain-kl/OpenFlare/internal/platform/bootstrap"
 	"github.com/spf13/cobra"
 )
 

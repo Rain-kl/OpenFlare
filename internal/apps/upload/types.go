@@ -6,7 +6,7 @@ package upload
 import (
 	"io"
 
-	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // IngestPolicy controls how ingest handles hash collisions and record creation.

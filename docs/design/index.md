@@ -62,7 +62,7 @@ OpenFlare 适用于需要集中管理多台 OpenFlare Edge 代理节点与 OpenF
 
 ## 仓库结构
 
-OpenFlare 采用单 monorepo（Go 控制面模块锚定在根目录 `github.com/Rain-kl/Wavelet`，独立数据面与运行组件统一收口在 `components/` 目录下）：
+OpenFlare 采用单 monorepo（Go 控制面模块锚定在根目录 `github.com/Rain-kl/OpenFlare`，独立数据面与运行组件统一收口在 `components/` 目录下）：
 
 | 路径 | 职责 |
 | --- | --- |

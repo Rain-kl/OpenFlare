@@ -1,4 +1,4 @@
-module github.com/Rain-kl/Wavelet
+module github.com/Rain-kl/OpenFlare
 
 go 1.26.2
 

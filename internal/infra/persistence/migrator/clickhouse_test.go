@@ -6,7 +6,7 @@ package migrator
 import (
 	"testing"
 
-	"github.com/Rain-kl/Wavelet/internal/infra/config"
+	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/pressly/goose/v3"
 )
 

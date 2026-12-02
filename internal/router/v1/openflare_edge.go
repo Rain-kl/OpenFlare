@@ -4,9 +4,9 @@
 package v1
 
 import (
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/agent"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/smartdns"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/tunnel"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/agent"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/smartdns"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tunnel"
 	"github.com/gin-gonic/gin"
 )
 

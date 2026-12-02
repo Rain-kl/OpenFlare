@@ -7,8 +7,8 @@ import (
 	"context"
 	"time"
 
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
-	"github.com/Rain-kl/Wavelet/internal/model"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // ListListeningTunnelEdges finds the owner's Edge nodes with an observed TCP listener.

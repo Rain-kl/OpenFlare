@@ -8,9 +8,9 @@ import (
 	"encoding/json"
 	"time"
 
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
-	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
-	"github.com/Rain-kl/Wavelet/internal/platform/lifecycle"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
+	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )

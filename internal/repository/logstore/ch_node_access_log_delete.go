@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	analyticsmodel "github.com/Rain-kl/Wavelet/internal/model/analytics"
+	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
 
 func (s *clickhouseLogStore) DeleteAll(ctx context.Context) (int64, error) {

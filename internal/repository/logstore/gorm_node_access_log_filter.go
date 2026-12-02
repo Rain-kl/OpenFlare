@@ -8,7 +8,7 @@ import (
 	"net"
 	"strings"
 
-	analyticsmodel "github.com/Rain-kl/Wavelet/internal/model/analytics"
+	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"gorm.io/gorm"
 )
 

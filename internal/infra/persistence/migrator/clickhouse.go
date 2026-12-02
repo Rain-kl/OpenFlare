@@ -13,8 +13,8 @@ import (
 	"log"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
-	"github.com/Rain-kl/Wavelet/internal/infra/config"
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/config"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/pressly/goose/v3"
 )
 
