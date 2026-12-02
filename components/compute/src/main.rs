@@ -1,6 +1,5 @@
 mod agent;
 mod benchmark;
-mod direct;
 mod engine;
 mod managed;
 mod metrics;
@@ -87,8 +86,15 @@ struct Options {
     host_fingerprint: Option<String>,
     #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u8).range(2..=16))]
     max_deployments: u8,
-    #[command(flatten)]
-    direct: direct::DirectOptions,
+    // Existing systemd units can contain these retired arguments during upgrades.
+    #[arg(long, hide = true)]
+    direct_listen: Option<String>,
+    #[arg(long, hide = true)]
+    direct_url: Option<String>,
+    #[arg(long, hide = true)]
+    tls_cert: Option<PathBuf>,
+    #[arg(long, hide = true)]
+    tls_key: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -130,11 +136,13 @@ async fn run(options: Options) -> Result<()> {
     let runtime = Arc::new(Runtime::new()?);
     match options.control_socket {
         Some(control_path) => {
-            let direct_url = options.direct.direct_url.clone();
-            let direct = direct::Listener::bind(&options.direct).await?;
-            let direct_enabled = direct.is_some();
-            let direct_listen = direct.as_ref().map(|d| d.local_addr());
-            let direct_tls = direct.as_ref().is_some_and(|d| d.is_tls());
+            if options.direct_listen.is_some()
+                || options.direct_url.is_some()
+                || options.tls_cert.is_some()
+                || options.tls_key.is_some()
+            {
+                tracing::warn!("retired Compute listener arguments ignored; use Edge ingress");
+            }
             let token = options
                 .token_file
                 .as_deref()
@@ -142,21 +150,14 @@ async fn run(options: Options) -> Result<()> {
                 .transpose()?;
             let node_verifier = token
                 .as_deref()
-                .map(|raw| Verifier::direct(raw).context("Compute token did not produce a valid verifier"))
+                .map(|raw| {
+                    Verifier::direct(raw).context("Compute token did not produce a valid verifier")
+                })
                 .transpose()?;
             ensure!(
-                options.socket.is_some() || direct_enabled || options.server_url.is_some(),
-                "configure a Compute Unix socket, direct listener, or server URL"
+                options.socket.is_some() || options.server_url.is_some(),
+                "configure a Compute Unix socket or server URL"
             );
-            let direct = match direct {
-                Some(listener) => {
-                    let verifier = node_verifier
-                        .clone()
-                        .context("Compute direct listener requires a valid node token")?;
-                    Some((listener, verifier))
-                }
-                None => None,
-            };
             let agent = options.server_url.zip(token).zip(node_verifier.clone());
             let (control, _control_socket) = bind_socket(&control_path)?;
             let invoke_socket = options.socket.clone();
@@ -166,7 +167,6 @@ async fn run(options: Options) -> Result<()> {
                 concurrency,
                 usize::from(options.max_deployments),
                 options.benchmark_report.map(Arc::new),
-                direct_enabled,
             ));
             let control_state = state.clone();
             let unix_state = state.clone();
@@ -190,22 +190,12 @@ async fn run(options: Options) -> Result<()> {
                     }
                 },
                 async {
-                    if let Some((listener, verifier)) = direct {
-                        listener.run(state, verifier).await
-                    } else {
-                        std::future::pending().await
-                    }
-                },
-                async {
                     if let Some(((url, token), verifier)) = agent {
                         agent::run(agent::OnboardingConfig {
                             server_url: url,
                             token,
                             control_socket: control_path,
                             invoke_socket,
-                            direct_listen,
-                            direct_url,
-                            direct_tls,
                             host_fingerprint_override,
                             managed: agent_state,
                             verifier,

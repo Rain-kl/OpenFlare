@@ -30,28 +30,15 @@ import type {
 } from '@/lib/services/openflare';
 import { NodeTagService, nodeTagQueryKey } from '@/lib/services/openflare';
 
-import { ComputeConnectionFields } from './compute-connection-fields';
 import { defaultOFCPeerListenPort } from './node-utils';
 
-function buildNodeSchema(
-  t: (key: string) => string,
-  compute: (key: string) => string,
-) {
+function buildNodeSchema(t: (key: string) => string) {
   return z
     .object({
-      compute_connection_mode: z.enum([
-        'local_unix',
-        'direct',
-        'relay',
-        'auto',
-      ]),
-      compute_relay_pool_id: z.string(),
-      compute_direct_url: z.string().trim(),
       name: z.string().trim().min(1, t('editor.errName')).max(255),
       ip: z.string(),
       ip_manual_override: z.boolean(),
       auto_update_enabled: z.boolean(),
-      network_group: z.string().max(64),
       ofc_peer_listen_port: z
         .string()
         .refine(
@@ -68,16 +55,6 @@ function buildNodeSchema(
       geo_longitude: z.string(),
     })
     .superRefine((value, context) => {
-      if (
-        value.compute_connection_mode === 'relay' &&
-        !value.compute_relay_pool_id
-      ) {
-        context.addIssue({
-          code: 'custom',
-          path: ['compute_relay_pool_id'],
-          message: compute('relayPoolRequired'),
-        });
-      }
       if (value.ip_manual_override && !value.ip.trim()) {
         context.addIssue({
           code: z.ZodIssueCode.custom,
@@ -88,17 +65,13 @@ function buildNodeSchema(
     });
 }
 
-export type NodeFormValues = z.infer<ReturnType<typeof buildNodeSchema>>;
+type NodeFormValues = z.infer<ReturnType<typeof buildNodeSchema>>;
 
 const defaultForm: NodeFormValues = {
-  compute_connection_mode: 'local_unix',
-  compute_relay_pool_id: '',
-  compute_direct_url: '',
   name: '',
   ip: '',
   ip_manual_override: false,
   auto_update_enabled: false,
-  network_group: '',
   ofc_peer_listen_port: String(defaultOFCPeerListenPort),
   capacity_bandwidth_mbps: '0',
   capacity_connections: '0',
@@ -113,20 +86,10 @@ function buildFormValues(node: NodeItem | null): NodeFormValues {
   if (!node) return defaultForm;
 
   return {
-    compute_connection_mode:
-      node.node_type === 'compute_node'
-        ? (node.compute_connection_mode ?? 'auto')
-        : 'local_unix',
-    compute_relay_pool_id: node.compute_relay_pool_id
-      ? String(node.compute_relay_pool_id)
-      : '',
-    compute_direct_url:
-      node.node_type === 'compute_node' ? (node.compute_direct_url ?? '') : '',
     name: node.name,
     ip: node.ip,
     ip_manual_override: node.ip_manual_override,
     auto_update_enabled: node.auto_update_enabled,
-    network_group: node.network_group ?? '',
     ofc_peer_listen_port: String(
       node.ofc_peer_listen_port ?? defaultOFCPeerListenPort,
     ),
@@ -171,24 +134,13 @@ function toPayload(
 
   return {
     node_type: nodeType,
-    ...(nodeType === 'compute_node'
-      ? {
-          ...(form.compute_connection_mode !== 'auto' && {
-            compute_connection_mode: form.compute_connection_mode,
-          }),
-          ...(form.compute_connection_mode === 'direct' && {
-            compute_direct_url: form.compute_direct_url,
-          }),
-          ...(form.compute_connection_mode === 'relay' && {
-            compute_relay_pool_id: Number(form.compute_relay_pool_id),
-          }),
-        }
-      : { ofc_peer_listen_port: Number(form.ofc_peer_listen_port) }),
+    ...(nodeType === 'edge_node' && {
+      ofc_peer_listen_port: Number(form.ofc_peer_listen_port),
+    }),
     name: form.name.trim(),
     ip: form.ip.trim(),
     ip_manual_override: form.ip_manual_override,
     auto_update_enabled: form.auto_update_enabled,
-    network_group: form.network_group.trim().toLowerCase(),
     capacity_bandwidth_mbps: parseNonNegInt(form.capacity_bandwidth_mbps, 0),
     capacity_connections: parseNonNegInt(form.capacity_connections, 0),
     capacity_weight: parseNonNegInt(form.capacity_weight, 100),
@@ -225,7 +177,7 @@ export function NodeEditorDialog({
   const compute = useTranslations('compute');
   const tc = useTranslations('common');
   const isCompute = nodeType === 'compute_node';
-  const nodeSchema = buildNodeSchema(t, compute);
+  const nodeSchema = buildNodeSchema(t);
   const form = useForm<NodeFormValues>({
     resolver: zodResolver(nodeSchema),
     defaultValues: buildFormValues(node),
@@ -308,14 +260,6 @@ export function NodeEditorDialog({
             ) : null}
           </div>
 
-          {isCompute && (
-            <ComputeConnectionFields
-              form={form}
-              open={open}
-              legacy={!!node && !node.compute_connection_mode}
-            />
-          )}
-
           <div className='space-y-2'>
             <Label htmlFor='node-ip'>{t('editor.ip')}</Label>
             <Input
@@ -328,28 +272,6 @@ export function NodeEditorDialog({
                 {form.formState.errors.ip.message}
               </p>
             ) : null}
-          </div>
-
-          <div className='space-y-2'>
-            <Label htmlFor='node-network-group'>
-              {isCompute ? compute('networkGroup') : t('editor.networkGroup')}
-            </Label>
-            <Input
-              id='node-network-group'
-              aria-describedby='node-network-group-description'
-              placeholder={
-                isCompute ? undefined : t('editor.networkGroupPlaceholder')
-              }
-              {...form.register('network_group')}
-            />
-            <p
-              id='node-network-group-description'
-              className='text-xs text-muted-foreground'
-            >
-              {isCompute
-                ? compute('networkGroupDescription')
-                : t('editor.networkGroupDesc')}
-            </p>
           </div>
 
           {!isCompute && (
@@ -451,6 +373,7 @@ export function NodeEditorDialog({
                     >
                       <label className='flex cursor-pointer items-center gap-2 text-sm'>
                         <Checkbox
+                          aria-label={tag.name}
                           checked={selected}
                           disabled={
                             !selected &&

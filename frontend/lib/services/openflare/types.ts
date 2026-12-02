@@ -148,14 +148,10 @@ export interface NodeBootstrapToken {
 
 export interface NodeMutationPayload {
   node_type: NodeType;
-  compute_connection_mode?: ComputeConnectionMode;
-  compute_relay_pool_id?: number;
-  compute_direct_url?: string;
   name: string;
   ip: string;
   ip_manual_override: boolean;
   auto_update_enabled: boolean;
-  network_group?: string;
   ofc_peer_listen_port?: number;
   capacity_bandwidth_mbps?: number;
   capacity_connections?: number;

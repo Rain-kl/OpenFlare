@@ -1,18 +1,8 @@
 # 部署 OpenFlare Compute
 
-`openflare-compute` 从主控领取部署，在 Wasmtime 中运行 WASI HTTP 应用。进入 **边缘计算 → 实例管理 → 新增实例** 并选择连接方式。实例详情的 **部署与设置** 可修改连接方式、复制 Linux 安装命令和查看实例凭证。
+`openflare-compute` 从主控领取部署，在 Wasmtime 中运行 WASI HTTP 应用。进入 **边缘计算 → 实例管理 → 新增实例**，设置实例名称和标签。实例详情的 **部署与设置** 提供安装命令和实例凭证。
 
-| 连接方式 | 使用条件 |
-| --- | --- |
-| 接入本机 Edge（默认） | Compute 通过 Unix Socket 接入同机 Edge。其他入口可经 Edge 互联的 QUIC 会话转发调用，并在最多三跳的已授权链路中选择可用的低时延路径。 |
-| 直连 | 启用 Compute 的 HTTP(S) 监听。可在控制台指定 Edge 可达的地址，留空时使用实例上报的直连地址。 |
-| 中继转发 | 选择与 Tunnel 共用的中继组。Compute 主动向组内支持 Compute 接入的在线 Relay 建立 Noise 会话。Edge 使用 Relay 的 Tunnel 网关转发。 |
-
-升级前创建的实例继续在本机和直连路径之间自动选择。已有中继实例需在实例设置中选择「中继转发」并指定中继组。
-
-跨 Edge 调用要求主控和路径上的 Edge 均支持 Compute 转发，各跳 QUIC 链路已建立且获得授权。已配置的骨干链路可承载获准的跨组调用。Compute 继续使用本机 Socket，沿用现有安装参数。
-
-新版 Compute 会自动发现同一用户已启用内网穿透并支持 Compute 接入的 Edge。可在「节点 → Edge 详情 → 内网穿透」设置接入端口。Compute 在异机部署时只需配置主控地址和令牌。它向接入 Edge 发起 Noise 连接，其他入口复用 Mesh 转发。同机调用优先走 Unix Socket。升级期间，可先启用并验证新接入，再撤掉独立 Relay 或直连设置。
+同机调用优先使用 Unix Socket。异机 Compute 自动发现同一用户已启用内网穿透的 Edge，并主动向它建立 Noise 连接。来自其他 Edge 的请求经 Mesh 转到已验证的接入 Edge。请在「节点 → Edge 详情 → 内网穿透」启用接入端口，再升级使用旧公网监听的 Compute 实例。
 
 有备路时，入口先确认目标 Edge 接受流，再发送请求，因此可以在接入失败时切备。只剩一条路径时，入口在同一 QUIC 流上发送授权和请求。目标 Edge 验证授权并接通 Socket 后转交请求，入口发送请求后遇到断线会结束本次转发，由调用方决定如何处理。
 
@@ -22,21 +12,7 @@
 
 在实例详情的 **部署与设置** 中选择部署版本，点击 **复制脚本**，然后在目标主机执行复制的单行命令。首次安装使用控制台提供的主控地址和实例令牌。已安装的主机会按所选版本更新并重启服务，沿用现有配置。
 
-安装脚本默认在 `/run/openflare-compute/function.sock` 监听同机调用 socket。同机的 Edge 和 Compute 以 Linux 账号 `openflare` 运行。旧部署使用新版主机脚本分别更新 Edge 和 Compute，更新时会刷新服务账号。主控匹配主机指纹后，由 Edge 探测本机调用 socket。如需开放跨节点直连，可在 `--` 之后传入 `--direct-listen` 和 `--direct-url`（使用 HTTPS 时一并传入 `--tls-cert` 与 `--tls-key`）。
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/install-openflare-compute.sh |
-  sudo bash -s -- --server-url https://control.example.com \
-    --token-file ./compute-node.token -- \
-    --direct-listen 0.0.0.0:9443 \
-    --direct-url https://compute.example.com:9443 \
-    --tls-cert /etc/openflare-tls/fullchain.pem \
-    --tls-key /etc/openflare-tls/privkey.pem
-```
-
-选择「直连」后，可以在实例编辑界面补充或覆盖上报地址。安装脚本默认选正式版，执行器参数放在 `--` 之后。安装 Canary 时在 `--` 之前加 `canary`，安装指定版本时加 `--version compute-v0.1.0`。
-
-使用「中继转发」时，请确保所选组内的 Relay 已上线，且 Edge 能访问该 Relay 的 Tunnel 网关。主控使用 Relay 的网关地址、端口和协议下发路径，网关地址留空时使用 Relay 当前的公网地址。Compute 安装时可直接使用控制台的命令：
+安装脚本默认在 `/run/openflare-compute/function.sock` 启用同机调用 Socket。同机的 Edge 和 Compute 以 Linux 账号 `openflare` 运行。安装脚本默认选正式版，执行器参数放在 `--` 之后。安装 Canary 时在 `--` 之前加 `canary`。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/install-openflare-compute.sh |
@@ -64,15 +40,13 @@ sudo /opt/openflare-compute/install-openflare-compute.sh --update --version comp
 
 ## Docker 部署
 
-镜像 `ghcr.io/rain-kl/openflare-compute` 提供 `latest`、`canary` 和 `compute-v*` 标签。下面的 Compose 示例使用认证 HTTPS，请先让镜像内的 UID `10001` 能读取 `./compute-config` 中的 `node.token`、`fullchain.pem` 和 `privkey.pem`。
+镜像 `ghcr.io/rain-kl/openflare-compute` 提供 `latest`、`canary` 和 `compute-v*` 标签。请先让镜像内的 UID `10001` 能读取 `./compute-config` 中的 `node.token`。
 
 ```yaml
 services:
   compute:
     image: ghcr.io/rain-kl/openflare-compute:${COMPUTE_TAG:-latest}
     restart: unless-stopped
-    ports:
-      - "9443:9443"
     volumes:
       - ./compute-config:/etc/openflare-compute:ro
     command:
@@ -82,12 +56,6 @@ services:
       - /etc/openflare-compute/node.token
       - --control-socket
       - /run/openflare-compute/control.sock
-      - --direct-listen
-      - 0.0.0.0:9443
-      - --tls-cert
-      - /etc/openflare-compute/fullchain.pem
-      - --tls-key
-      - /etc/openflare-compute/privkey.pem
 ```
 
 运行 `docker compose up -d`。更新时在同一目录运行 `docker compose pull compute && docker compose up -d compute`。在 Compose 的 `.env` 中设置 `COMPUTE_TAG=canary` 或某个 `compute-v*` 标签可切换版本。
