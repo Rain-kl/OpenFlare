@@ -117,22 +117,6 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
-  relay:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.relay
-    container_name: openflare-relay
-    network_mode: host
-    restart: unless-stopped
-    volumes:
-      - ./data/relay/:/app/data
-    environment:
-      OPENFLARE_SERVER_URL: ${OPENFLARE_SERVER_URL:-http://host.docker.internal:3000}
-      OPENFLARE_DISCOVERY_TOKEN: ${OPENFLARE_DISCOVERY_TOKEN:-}
-      LOG_LEVEL: ${RELAY_LOG_LEVEL:-info}
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-
   flared:
     build:
       context: .

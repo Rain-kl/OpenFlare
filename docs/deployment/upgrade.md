@@ -81,13 +81,12 @@ Server 启动时自动执行未运行的 goose 迁移并重编站点快照。
 
 - **Docker 更新**：保留 `openflare_dns_data` 数据卷，拉取 `:latest`（或 `:canary`）并重建容器。
 
-## OpenFlare Relay 与 OpenFlared 更新
+## OpenFlared 更新
 
-- **控制台远程更新**：非 root 的 systemd 主机可在 **内网穿透** 中继或隧道详情页触发更新或开启每 6 小时的稳定版自动检查（双槽位 `next -> trial -> active` 试运行切换）。
+- **控制台远程更新**：非 root 的 systemd 主机可在 **内网穿透** 隧道详情页触发更新或开启每 6 小时的稳定版自动检查（双槽位 `next -> trial -> active` 试运行切换）。
 - **主机脚本更新**：
 
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/update-openflare-relay.sh | sudo bash
   curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/update-openflared.sh | sudo bash
   # 预览版附加 canary；指定版本附加 --version tunnel-vX.Y.Z
   ```

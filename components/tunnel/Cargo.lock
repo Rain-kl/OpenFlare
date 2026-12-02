@@ -1430,7 +1430,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytes",
- "clap 4.6.9",
  "http 1.5.0",
  "http-body-util",
  "hyper",
@@ -1443,8 +1442,6 @@ dependencies = [
  "tokio",
  "toml 0.8.23",
  "tracing",
- "tracing-subscriber",
- "url",
 ]
 
 [[package]]

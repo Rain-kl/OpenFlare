@@ -1,4 +1,4 @@
-.PHONY: swagger license license-check format build-embedded build-test cross-build code-check build-backend build-frontend build-edge test-edge build-compute test-compute package-compute build-relay build-flared test-tunnel build-dns test-dns test-components build-all
+.PHONY: swagger license license-check format build-embedded build-test cross-build code-check build-backend build-frontend build-edge test-edge build-compute test-compute package-compute build-flared test-tunnel build-dns test-dns test-components build-all
 
 VERSION ?= dev
 BUILD_DATE ?= $(shell date -u +'%Y-%m-%dT%H:%M:%SZ')
@@ -75,11 +75,6 @@ test-compute:
 package-compute: build-compute
 	bash tools/packaging/package-openflare-compute.sh "$(VERSION)"
 
-build-relay:
-	@echo "==> Building relay version=$(VERSION)..."
-	OPENFLARE_TUNNEL_VERSION="$(VERSION)" cargo build --manifest-path components/tunnel/Cargo.toml --release --locked -p openflare-relay
-	install -D -m 0755 "$${CARGO_TARGET_DIR:-components/tunnel/target}/release/openflare-relay" bin/openflare-relay
-
 build-flared:
 	@echo "==> Building flared version=$(VERSION)..."
 	OPENFLARE_TUNNEL_VERSION="$(VERSION)" cargo build --manifest-path components/tunnel/Cargo.toml --release --locked -p openflared
@@ -98,7 +93,7 @@ test-dns:
 
 test-components: test-edge test-compute test-tunnel test-dns
 
-build-all: build-backend build-edge build-compute build-relay build-flared build-dns
+build-all: build-backend build-edge build-compute build-flared build-dns
 
 build-frontend:
 	@echo "==> Building frontend version=$(VERSION) build_date=$(BUILD_DATE)..."

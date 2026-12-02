@@ -1,6 +1,6 @@
 # 内网穿透隧道
 
-通过 **中继池 → 公共中继 (`openflare-relay`) → 隧道与内网连接器 (`openflared`)** 将无公网 IP 的内网 L7 Web 应用或 L4 TCP/UDP 服务安全暴露至公网与边缘节点。
+内网连接器 `openflared` 主动接入所属区域的 Edge，将 HTTP、WebSocket、TCP 和 UDP 请求转给内网服务。
 
 ## 查看网络拓扑和诊断计算路径
 
@@ -12,33 +12,22 @@
 
 实例级诊断需要支持该探测的 Edge、Compute，以及路径上的 Relay。常规隧道连接器 (`openflared`) 仅用于内网 HTTP/WS 站点和 L4 TCP/UDP 服务；Compute 实例使用自身内置的直连监听与 Relay Noise 接入，不再绑定常规 Tunnel。Edge 和 Relay 的常规地址可使用现有 ICMP 或 TCP 探测。
 
-## 1. 配置中继池
+## 1. 启用 Edge 内网穿透
 
-进入 **隧道管理** > **中继池**，检查默认池或新增中继池：
+进入「节点 → Edge 详情 → 内网穿透」设置 TCP 接入端口。主区域允许连接该用户的全部有效接入 Edge，子区域只允许匹配区域标签的 Edge。
 
-1. 选择 **Preferred Transport**（默认 `auto`，按 `noise` → `websocket` → `tcp` 顺序回退）。
-2. 设置 **HA Relay Count**（默认 `2`，生产建议跨可用区部署至少两台公共中继）。
-3. 配置 **Allowed / Blocked Target CIDRs**（默认封禁 `169.254.169.254/32` 云元数据网段；Allowed 留空表示允许除 Blocked 外的所有目标）。
+## 2. 创建隧道并启动连接器
 
-## 2. 部署公共中继
-
-1. 进入 **隧道管理** > **中继节点** 点击 **添加中继** 或复制自动发现注册命令，可设置 **Zone Tag** 与同机共置的 **Co-located Edge Node ID**。
-2. 按 [部署 Relay](../deployment/relay.md) 在公网主机启动 `openflare-relay`，确认状态变为 **在线**。
-
-在同机 HTTPS 代理后运行 Relay 时，可用 `--gateway-bind-ip 127.0.0.1` 将现有 Gateway 限制在回环接口。HTTPS 代理和 Gateway 的监听端口分别配置。
-
-## 3. 创建隧道并启动连接器
-
-1. 进入 **内网穿透** > **隧道列表** 点击 **创建隧道**，关联中继池、传输偏好及隧道级 **Allowed / Blocked Target CIDRs**。
-2. 保存后复制 `oftok1_` 引导令牌，按 [部署 OpenFlared](../deployment/openflared.md) 在内网主机启动 `openflared`。
-3. 在隧道列表或详情确认连接器状态为 **在线** 且已建立活跃中继附着（Attachments）。
+1. 在「内网穿透」创建隧道，选择区域并设置连接数及目标地址策略。
+2. 复制 `oftok1_` 引导令牌，按 [部署 OpenFlared](../deployment/openflared.md) 在内网主机启动连接器。
+3. 在隧道详情确认连接器在线，并查看主连接和备用连接。
 
 ![内网穿透隧道架构与在线隧道列表](../assets/images/tunnel-architecture.png)
 
-## 4. 发布服务
+## 3. 发布服务
 
 - **L7 HTTP / WebSocket 站点**：在 **代理路由** 中将回源模式设为 **内网穿透隧道**，选择隧道并填写内网目标 URL（如 `http://127.0.0.1:8080`；自签 HTTPS 可启用 `insecure_skip_verify`）。
-- **L4 TCP / UDP 服务**：在隧道详情点击 **添加 L4 服务**，选择协议、中继、公网监听端口（避开 `7443`、`7444`、`8443` 与已占用端口）及私网目标地址（如 `127.0.0.1:22`），保存后通过 `<中继公网 IP>:<监听端口>` 访问。
+- **L4 TCP / UDP 服务**：在隧道详情点击 **添加 L4 服务**，选择协议、监听 Edge、公网服务端口和私网目标地址（如 `127.0.0.1:22`），保存后通过 `<Edge 公网 IP>:<监听端口>` 访问。
 
 ## 运维与排错
 
