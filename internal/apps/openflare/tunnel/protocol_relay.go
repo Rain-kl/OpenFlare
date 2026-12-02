@@ -409,9 +409,9 @@ func GetRelayRuntimeConfig(ctx context.Context, relay *model.TunnelRelay, comput
 	}
 
 	services = append(services, collectRelayComputeServices(ctx, relay, computeSupported, now)...)
-	// Include enabled L4 TCP/UDP services assigned explicitly to this relay, or floating (relay_id == 0)
-	// for tunnels currently attached to this relay.
-	services = append(services, collectRelayL4Services(ctx, relay.ID, tunnels, attachedTunnels)...)
+	// Include enabled L4 TCP/UDP services still served by this relay, keeping migrating services
+	// active until same-IP Edge attachment is verified or different-IP relay_id is cleared.
+	services = append(services, collectRelayL4Services(ctx, relay, tunnels, attachedTunnels, now)...)
 
 	return &protocol.RelayRuntimeConfigResponse{
 		ID:                  relay.ID,
@@ -467,26 +467,72 @@ func computeAttachmentServices(attachments []repository.VerifiedComputeRelayAtta
 	return out
 }
 
-func collectRelayL4Services(ctx context.Context, relayID uint, tunnels map[uint]model.Tunnel, attachedTunnels map[uint]struct{}) []protocol.RelayServiceSpec {
+func collectRelayL4Services(ctx context.Context, relay *model.TunnelRelay, tunnels map[uint]model.Tunnel, attachedTunnels map[uint]struct{}, now time.Time) []protocol.RelayServiceSpec {
 	allL4, err := repository.ListTunnelServices(ctx, 0, 0)
 	if err != nil {
 		return nil
 	}
+	var verifiedEdges map[[2]uint]struct{}
+	edgeByID := make(map[uint]*model.OpenFlareNode)
 	var out []protocol.RelayServiceSpec
 	for _, svc := range allL4 {
 		if !svc.Enabled {
 			continue
 		}
 		tun, ok := tunnels[svc.TunnelID]
-		if !ok || !tun.Enabled || tun.IsQuarantined() || (tun.RegionID != nil && svc.EdgeNodeID != 0) {
+		if !ok || !tun.Enabled || tun.IsQuarantined() {
 			continue
 		}
-		if !relayServesTunnelL4(svc.RelayID, relayID, svc.TunnelID, attachedTunnels) {
+		if tun.RegionID != nil && svc.RelayID == 0 {
+			continue
+		}
+		if !relayServesTunnelL4(svc.RelayID, relay.ID, svc.TunnelID, attachedTunnels) {
+			continue
+		}
+		skip, nextVerified := relayShouldSkipMigratingL4(ctx, relay, &tun, &svc, verifiedEdges, edgeByID, now)
+		verifiedEdges = nextVerified
+		if skip {
 			continue
 		}
 		out = append(out, l4ServiceSpec(&tun, &svc, tun.PreferredTransport))
 	}
 	return out
+}
+
+func relayShouldSkipMigratingL4(
+	ctx context.Context,
+	relay *model.TunnelRelay,
+	tun *model.Tunnel,
+	svc *model.TunnelService,
+	verifiedEdges map[[2]uint]struct{},
+	edgeByID map[uint]*model.OpenFlareNode,
+	now time.Time,
+) (bool, map[[2]uint]struct{}) {
+	if tun.RegionID == nil || svc.EdgeNodeID == 0 {
+		return false, verifiedEdges
+	}
+	if verifiedEdges == nil {
+		loaded, err := loadActiveVerifiedEdgeAttachments(ctx, now)
+		if err != nil {
+			logger.ErrorF(ctx, "load verified edge attachments failed: relay_id=%s err=%v", relay.RelayID, err)
+			loaded = map[[2]uint]struct{}{}
+		}
+		verifiedEdges = loaded
+	}
+	edge, loaded := edgeByID[svc.EdgeNodeID]
+	if !loaded {
+		edge, _ = repository.GetOpenFlareNodeByID(ctx, svc.EdgeNodeID)
+		edgeByID[svc.EdgeNodeID] = edge
+	}
+	return !relayServesMigratingL4Service(relay, edge, tun.ID, verifiedEdges, now), verifiedEdges
+}
+
+func relayServesMigratingL4Service(relay *model.TunnelRelay, edge *model.OpenFlareNode, tunnelID uint, verifiedEdges map[[2]uint]struct{}, now time.Time) bool {
+	if !sameRelayAndEdgeHost(relay, edge) {
+		return true
+	}
+	_, verified := verifiedEdges[[2]uint{tunnelID, edge.ID}]
+	return !isEdgeIngressReady(edge, now) || !verified
 }
 
 func l4ServiceSpec(tun *model.Tunnel, svc *model.TunnelService, transport string) protocol.RelayServiceSpec {

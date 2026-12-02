@@ -17110,6 +17110,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }
                     },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -23674,6 +23680,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }
                     },
+                    "409": {
+                        "description": "端口冲突",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
                     "500": {
                         "description": "内部错误",
                         "schema": {
@@ -23816,6 +23828,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "服务不存在",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "409": {
+                        "description": "端口冲突",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }

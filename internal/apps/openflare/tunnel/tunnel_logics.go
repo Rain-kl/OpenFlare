@@ -571,7 +571,13 @@ func validateRegionServiceBindings(ctx context.Context, tun *model.Tunnel) error
 			return newValidationError(errTunnelRegionL4MigrationRequired)
 		}
 		if service.EdgeNodeID != 0 {
-			if err := validateL4Edge(ctx, tun, service.EdgeNodeID, service.ServiceType, service.ListenPort); err != nil {
+			if err := validateL4Edge(ctx, tun, service.EdgeNodeID, service.ServiceType, service.ListenPort, service.ID, true); err != nil {
+				return err
+			}
+			continue
+		}
+		if service.RelayID == 0 {
+			if err := validateFloatingL4Port(ctx, tun, service.ServiceType, service.ListenPort, service.ID); err != nil {
 				return err
 			}
 		}

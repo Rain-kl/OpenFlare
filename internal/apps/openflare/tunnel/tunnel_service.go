@@ -8,6 +8,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -80,7 +81,7 @@ func buildTunnelServiceModel(ctx context.Context, target *model.TunnelService, t
 		return nil, newValidationError(errTunnelServiceNameRequired)
 	}
 	svcType := strings.ToLower(strings.TrimSpace(input.ServiceType))
-	if svcType != model.TunnelTransportTCP && svcType != "udp" {
+	if svcType != model.TunnelTransportTCP && svcType != tunnelTransportUDP {
 		return nil, newValidationError(errTunnelServiceTypeInvalid)
 	}
 	if input.ListenPort < 1 || input.ListenPort > 65535 {
@@ -90,26 +91,17 @@ func buildTunnelServiceModel(ctx context.Context, target *model.TunnelService, t
 	if _, _, err := net.SplitHostPort(targetAddr); err != nil {
 		return nil, newValidationError(errTunnelServiceAddrInvalid)
 	}
-	if tun.RegionID != nil && input.RelayID != 0 && input.EdgeNodeID == 0 {
-		return nil, newValidationError(errTunnelRegionL4MigrationRequired)
+	enabled := input.Enabled == nil || *input.Enabled
+	excludeID := uint(0)
+	if target != nil {
+		excludeID = target.ID
 	}
-	if input.EdgeNodeID != 0 {
-		if err := validateL4Edge(ctx, tun, input.EdgeNodeID, svcType, input.ListenPort); err != nil {
-			return nil, err
-		}
-	}
-	if input.RelayID != 0 {
-		if _, err := repository.GetTunnelRelayByID(ctx, input.RelayID); err != nil {
-			return nil, newNotFoundError(errRelayNotFound)
-		}
+	if err := validateTunnelServiceTarget(ctx, tun, input, svcType, excludeID, enabled); err != nil {
+		return nil, err
 	}
 	optionsJSON, err := encodeJSONObject(input.Options)
 	if err != nil {
 		return nil, newValidationError(errInvalidJSONPayload)
-	}
-	enabled := true
-	if input.Enabled != nil {
-		enabled = *input.Enabled
 	}
 	if target == nil {
 		target = &model.TunnelService{TunnelID: tun.ID}
@@ -123,6 +115,27 @@ func buildTunnelServiceModel(ctx context.Context, target *model.TunnelService, t
 	target.Enabled = enabled
 	target.OptionsJSON = optionsJSON
 	return target, nil
+}
+
+func validateTunnelServiceTarget(ctx context.Context, tun *model.Tunnel, input TunnelServiceInput, svcType string, excludeID uint, enabled bool) error {
+	if tun.RegionID != nil && input.RelayID != 0 && input.EdgeNodeID == 0 {
+		return newValidationError(errTunnelRegionL4MigrationRequired)
+	}
+	if input.EdgeNodeID != 0 {
+		if err := validateL4Edge(ctx, tun, input.EdgeNodeID, svcType, input.ListenPort, excludeID, enabled); err != nil {
+			return err
+		}
+	} else if enabled && input.RelayID == 0 && tun.RegionID != nil {
+		if err := validateFloatingL4Port(ctx, tun, svcType, input.ListenPort, excludeID); err != nil {
+			return err
+		}
+	}
+	if input.RelayID != 0 {
+		if _, err := repository.GetTunnelRelayByID(ctx, input.RelayID); err != nil {
+			return newNotFoundError(errRelayNotFound)
+		}
+	}
+	return nil
 }
 
 func buildServiceView(ctx context.Context, svc *model.TunnelService) TunnelServiceView {
@@ -142,14 +155,24 @@ func buildServiceView(ctx context.Context, svc *model.TunnelService) TunnelServi
 	}
 }
 
-func validateL4Edge(ctx context.Context, tun *model.Tunnel, nodeID uint, serviceType string, port int) error {
+func validateL4Edge(ctx context.Context, tun *model.Tunnel, nodeID uint, serviceType string, port int, excludeServiceID uint, checkConflicts bool) error {
 	node, err := repository.GetOpenFlareNodeByID(ctx, nodeID)
 	if err != nil {
 		return err
 	}
-	if node.NodeType != tunnelEdgeNodeType || node.IsQuarantined() || node.TunnelIngressPort == 0 ||
-		(serviceType == model.TunnelTransportTCP && int(node.TunnelIngressPort) == port) {
+	if node.NodeType != tunnelEdgeNodeType || node.Engine != tunnelEdgeEngine || node.IsQuarantined() {
 		return newValidationError(errTunnelRegionInvalid)
+	}
+	if !usableIngressAddress(node) {
+		return newValidationError(errTunnelEdgeAddressInvalid)
+	}
+	if !isEdgeIngressReady(node, time.Now().UTC()) {
+		return newValidationError(errTunnelEdgeNotListening)
+	}
+	if checkConflicts {
+		if err := checkEdgeNodePortConflict(ctx, tun, node, serviceType, port, excludeServiceID); err != nil {
+			return err
+		}
 	}
 	if tun.RegionID == nil {
 		// An existing Tunnel can prepare a replacement endpoint before it switches regions.
@@ -166,6 +189,104 @@ func validateL4Edge(ctx context.Context, tun *model.Tunnel, nodeID uint, service
 		return newValidationError(errTunnelRegionInvalid)
 	}
 	return nil
+}
+
+func checkEdgeNodePortConflict(ctx context.Context, tun *model.Tunnel, node *model.OpenFlareNode, serviceType string, port int, excludeServiceID uint) error {
+	if edgeListenerPortConflicts(node, serviceType, port) {
+		return newConflictError(errTunnelServicePortInUse)
+	}
+	services, err := repository.ListTunnelServices(ctx, 0, 0)
+	if err != nil {
+		return err
+	}
+	var nodeTags []model.NodeTagSummary
+	loadedTags := false
+	for _, other := range services {
+		if !other.Enabled || other.ID == excludeServiceID || other.ServiceType != serviceType || other.ListenPort != port {
+			continue
+		}
+		if other.EdgeNodeID == node.ID {
+			return newConflictError(errTunnelServicePortInUse)
+		}
+		if other.EdgeNodeID != 0 || other.RelayID != 0 {
+			continue
+		}
+		if other.TunnelID == tun.ID {
+			return newConflictError(errTunnelServicePortInUse)
+		}
+		otherTun, err := repository.GetTunnelByID(ctx, other.TunnelID)
+		if err != nil || !otherTun.Enabled || otherTun.IsQuarantined() || otherTun.RegionID == nil {
+			continue
+		}
+		if !loadedTags {
+			tagsByNode, err := repository.ListNodeTagSummariesByNodeIDs(ctx, []string{node.NodeID})
+			if err != nil {
+				return err
+			}
+			nodeTags = tagsByNode[node.NodeID]
+			loadedTags = true
+		}
+		if edgeInTunnelRegion(otherTun, node, nodeTags) {
+			return newConflictError(errTunnelServicePortInUse)
+		}
+	}
+	return nil
+}
+
+func validateFloatingL4Port(ctx context.Context, tun *model.Tunnel, serviceType string, port int, excludeServiceID uint) error {
+	nodes, tags, err := listeningTunnelEdges(ctx, tun.OwnerUserID, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	regionNodeIDs := make(map[uint]struct{}, len(nodes))
+	for i := range nodes {
+		node := &nodes[i]
+		if !edgeInTunnelRegion(tun, node, tags[node.NodeID]) {
+			continue
+		}
+		regionNodeIDs[node.ID] = struct{}{}
+		if edgeListenerPortConflicts(node, serviceType, port) {
+			return newConflictError(errTunnelServicePortInUse)
+		}
+	}
+	services, err := repository.ListTunnelServices(ctx, 0, 0)
+	if err != nil {
+		return err
+	}
+	for _, other := range services {
+		if !other.Enabled || other.ID == excludeServiceID || other.ServiceType != serviceType || other.ListenPort != port {
+			continue
+		}
+		if floatingOtherServiceConflicts(ctx, tun, &other, regionNodeIDs) {
+			return newConflictError(errTunnelServicePortInUse)
+		}
+	}
+	return nil
+}
+
+func floatingOtherServiceConflicts(ctx context.Context, tun *model.Tunnel, other *model.TunnelService, regionNodeIDs map[uint]struct{}) bool {
+	if other.TunnelID == tun.ID {
+		return true
+	}
+	if other.EdgeNodeID != 0 {
+		_, inRegion := regionNodeIDs[other.EdgeNodeID]
+		return inRegion
+	}
+	if other.RelayID != 0 {
+		return false
+	}
+	otherTun, err := repository.GetTunnelByID(ctx, other.TunnelID)
+	if err != nil || !otherTun.Enabled || otherTun.IsQuarantined() || otherTun.RegionID == nil || otherTun.OwnerUserID != tun.OwnerUserID {
+		return false
+	}
+	return *tun.RegionID == 0 || *otherTun.RegionID == 0 || *tun.RegionID == *otherTun.RegionID
+}
+
+func edgeListenerPortConflicts(node *model.OpenFlareNode, serviceType string, port int) bool {
+	if serviceType == model.TunnelTransportTCP && int(node.TunnelIngressPort) == port {
+		return true
+	}
+	return serviceType == tunnelTransportUDP && node.OFCPeerListenPort != 0 && int(node.OFCPeerListenPort) == port
 }
 
 func normalizePreferredTransport(raw string) (string, error) {

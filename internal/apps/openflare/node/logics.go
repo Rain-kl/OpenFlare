@@ -366,6 +366,11 @@ func SetTunnelIngressPort(ctx context.Context, ownerID uint64, id uint, port uin
 	if node.TunnelIngressPort == port {
 		return nil
 	}
+	if port != 0 {
+		if err := checkTunnelIngressPortConflict(ctx, node, port); err != nil {
+			return err
+		}
+	}
 	if err := repository.UpdateOpenFlareNodeColumns(ctx, node, map[string]any{
 		"tunnel_ingress_port": port, "tunnel_ingress_live_port": 0,
 	}); err != nil {
@@ -373,6 +378,64 @@ func SetTunnelIngressPort(ctx context.Context, ownerID uint64, id uint, port uin
 	}
 	ofws.NotifyAgentConfigChanged(ctx)
 	return nil
+}
+
+func checkTunnelIngressPortConflict(ctx context.Context, node *model.OpenFlareNode, port uint16) error {
+	services, err := repository.ListTunnelServices(ctx, 0, 0)
+	if err != nil {
+		return err
+	}
+	var nodeTags []model.NodeTagSummary
+	loadedTags := false
+	for _, svc := range services {
+		if !svc.Enabled || svc.ServiceType != model.TunnelTransportTCP || svc.ListenPort != int(port) {
+			continue
+		}
+		if svc.EdgeNodeID == node.ID {
+			return newConflictError(errTunnelIngressPortConflict)
+		}
+		if svc.EdgeNodeID != 0 || svc.RelayID != 0 {
+			continue
+		}
+		conflict, err := floatingTCPServiceConflictsNode(ctx, node, svc.TunnelID, &nodeTags, &loadedTags)
+		if err != nil {
+			return err
+		}
+		if conflict {
+			return newConflictError(errTunnelIngressPortConflict)
+		}
+	}
+	return nil
+}
+
+func floatingTCPServiceConflictsNode(ctx context.Context, node *model.OpenFlareNode, tunnelID uint, nodeTags *[]model.NodeTagSummary, loadedTags *bool) (bool, error) {
+	tun, err := repository.GetTunnelByID(ctx, tunnelID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !tun.Enabled || tun.IsQuarantined() || tun.RegionID == nil || tun.OwnerUserID != node.OwnerUserID {
+		return false, nil
+	}
+	if *tun.RegionID == 0 {
+		return true, nil
+	}
+	if !*loadedTags {
+		tagsByNode, err := repository.ListNodeTagSummariesByNodeIDs(ctx, []string{node.NodeID})
+		if err != nil {
+			return false, err
+		}
+		*nodeTags = tagsByNode[node.NodeID]
+		*loadedTags = true
+	}
+	for _, tag := range *nodeTags {
+		if tag.Kind == model.NodeTagRegion && tag.TagID == *tun.RegionID && tag.OwnerUserID == node.OwnerUserID {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func normalizeNodeNetworkGroup(raw string) string {

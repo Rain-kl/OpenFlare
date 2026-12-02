@@ -145,6 +145,7 @@ type tunnelIngressInput struct {
 // @Success 200 {object} response.Any
 // @Failure 400 {object} response.Any
 // @Failure 404 {object} response.Any
+// @Failure 409 {object} response.Any
 // @Failure 500 {object} response.Any
 // @Router /api/v1/d/nodes/{id}/tunnel-ingress [put]
 func SetTunnelIngressPortHandler(c *gin.Context) {
