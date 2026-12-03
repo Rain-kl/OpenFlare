@@ -120,12 +120,15 @@ function AlertDialogDescription({
 
 function AlertDialogAction({
   className,
+  variant = 'destructive',
   ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Action>) {
+}: React.ComponentProps<typeof AlertDialogPrimitive.Action> & {
+  variant?: 'default' | 'destructive';
+}) {
   return (
     <AlertDialogPrimitive.Action
       className={cn(
-        buttonVariants({ variant: 'destructive', size: 'sm' }),
+        buttonVariants({ variant, size: 'sm' }),
         'text-xs',
         className,
       )}

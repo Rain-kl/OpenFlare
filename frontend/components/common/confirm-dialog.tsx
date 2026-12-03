@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 
 import {
@@ -12,10 +12,9 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
+  AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
-import { buttonVariants } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import { cn } from '@/lib/utils';
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -29,6 +28,7 @@ export interface ConfirmDialogProps {
   disabled?: boolean;
   onConfirm: () => void | Promise<void>;
   children?: ReactNode;
+  trigger?: ReactElement;
 }
 
 /**
@@ -46,6 +46,7 @@ export function ConfirmDialog({
   disabled = false,
   onConfirm,
   children,
+  trigger,
 }: ConfirmDialogProps) {
   const t = useTranslations('common');
   const resolvedConfirm =
@@ -54,6 +55,7 @@ export function ConfirmDialog({
 
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
+      {trigger && <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger>}
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
@@ -72,13 +74,7 @@ export function ConfirmDialog({
               event.preventDefault();
               void onConfirm();
             }}
-            className={cn(
-              buttonVariants({
-                variant: tone === 'destructive' ? 'destructive' : 'default',
-                size: 'sm',
-              }),
-              'text-xs',
-            )}
+            variant={tone}
           >
             {loading ? (
               <Spinner aria-hidden='true' data-icon='inline-start' />

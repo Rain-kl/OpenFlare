@@ -1,5 +1,6 @@
 'use client';
 
+import { useQueryClient } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
 import * as React from 'react';
 import { useCallback, useEffect, useState } from 'react';
@@ -30,6 +31,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import services from '@/lib/services';
 import type { DBOverview } from '@/lib/services/db-manage';
+import { LogMigration, logMigrationQueryKey } from './components/log-migration';
 
 const sectionFallback = (
   <div className='h-48 animate-pulse rounded-lg border border-dashed bg-muted/20' />
@@ -53,6 +55,7 @@ const SQLConsole = dynamic(
 export function DatabasePageClient() {
   const t = useTranslations('admin.database');
   const format = useFormatter();
+  const queryClient = useQueryClient();
   // 核心状态
   const [overview, setOverview] = useState<DBOverview | null>(null);
   const [tables, setTables] = useState<string[]>([]);
@@ -102,6 +105,7 @@ export function DatabasePageClient() {
     fetchOverview();
     fetchTables();
     setRefreshTrigger((prev) => prev + 1);
+    void queryClient.invalidateQueries({ queryKey: logMigrationQueryKey });
   };
 
   // 4. 导出数据库备份
@@ -355,6 +359,7 @@ export function DatabasePageClient() {
                 {t('enterConsole')}
               </Button>
             </div>
+            <LogMigration />
           </div>
         </CardContent>
       </Card>
