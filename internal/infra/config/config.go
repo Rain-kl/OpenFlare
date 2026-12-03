@@ -14,6 +14,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/viper"
 )
@@ -263,6 +264,24 @@ func (r envReader) boolVal(key string, fallback bool) bool {
 	return fallback
 }
 
+func envList[T any](env envReader, key string, fallback []T) []T {
+	if value, ok := env.lookup(key); ok {
+		var items []T
+		if err := json.Unmarshal([]byte(value), &items); err == nil && items != nil {
+			return items
+		}
+	}
+	return fallback
+}
+
+func splitAddresses(value string) []string {
+	addresses := strings.Split(value, ",")
+	for index := range addresses {
+		addresses[index] = strings.TrimSpace(addresses[index])
+	}
+	return addresses
+}
+
 // applyEnvOverrides 将环境变量值覆盖到配置结构体上（仅当环境变量已设置时生效）。
 func applyEnvOverrides(c *Model, lookup func(string) (string, bool)) {
 	env := envReader{lookup: lookup}
@@ -292,6 +311,17 @@ func applyEnvOverrides(c *Model, lookup func(string) (string, bool)) {
 	c.Database.LogLevel = env.str("DB_LOG_LEVEL", c.Database.LogLevel)
 	c.Database.MaxIdleConn = env.intVal("DB_MAX_IDLE_CONN", c.Database.MaxIdleConn)
 	c.Database.MaxOpenConn = env.intVal("DB_MAX_OPEN_CONN", c.Database.MaxOpenConn)
+	c.Database.ConnMaxLifetime = env.intVal("DB_CONN_MAX_LIFETIME", c.Database.ConnMaxLifetime)
+	c.Database.ConnMaxIdleTime = env.intVal("DB_CONN_MAX_IDLE_TIME", c.Database.ConnMaxIdleTime)
+	c.Database.ApplicationName = env.str("DB_APPLICATION_NAME", c.Database.ApplicationName)
+	c.Database.SearchPath = env.str("DB_SEARCH_PATH", c.Database.SearchPath)
+	c.Database.PreferSimpleProtocol = env.boolVal("DB_PREFER_SIMPLE_PROTOCOL", c.Database.PreferSimpleProtocol)
+	c.Database.StatementCacheCapacity = env.intVal("DB_STATEMENT_CACHE_CAPACITY", c.Database.StatementCacheCapacity)
+	c.Database.DefaultQueryExecMode = env.str("DB_DEFAULT_QUERY_EXEC_MODE", c.Database.DefaultQueryExecMode)
+	c.Database.Replicas = envList(env, "DB_REPLICAS", c.Database.Replicas)
+	if threshold, err := time.ParseDuration(env.str("DB_SLOW_THRESHOLD", "")); err == nil {
+		c.Database.SlowThreshold = threshold
+	}
 	if _, ok := lookup("DB_HOST"); ok {
 		c.Database.Enabled = true
 	}
@@ -300,31 +330,52 @@ func applyEnvOverrides(c *Model, lookup func(string) (string, bool)) {
 
 	// ─── Redis ───
 	if v, ok := lookup("REDIS_ADDR"); ok {
-		c.Redis.Addrs = []string{v}
+		c.Redis.Addrs = splitAddresses(v)
 		c.Redis.Enabled = true
 	}
 	c.Redis.Enabled = env.boolVal("REDIS_ENABLED", c.Redis.Enabled)
 	c.Redis.Username = env.str("REDIS_USERNAME", c.Redis.Username)
 	c.Redis.Password = env.str("REDIS_PASSWORD", c.Redis.Password)
 	c.Redis.DB = env.intVal("REDIS_DB", c.Redis.DB)
+	c.Redis.ClusterMode = env.boolVal("REDIS_CLUSTER_MODE", c.Redis.ClusterMode)
+	c.Redis.MasterName = env.str("REDIS_MASTER_NAME", c.Redis.MasterName)
 	c.Redis.KeyPrefix = env.str("REDIS_KEY_PREFIX", c.Redis.KeyPrefix)
 	c.Redis.PoolSize = env.intVal("REDIS_POOL_SIZE", c.Redis.PoolSize)
+	c.Redis.MinIdleConn = env.intVal("REDIS_MIN_IDLE_CONN", c.Redis.MinIdleConn)
+	c.Redis.DialTimeout = env.intVal("REDIS_DIAL_TIMEOUT", c.Redis.DialTimeout)
+	c.Redis.ReadTimeout = env.intVal("REDIS_READ_TIMEOUT", c.Redis.ReadTimeout)
+	c.Redis.WriteTimeout = env.intVal("REDIS_WRITE_TIMEOUT", c.Redis.WriteTimeout)
+	c.Redis.MaxRetries = env.intVal("REDIS_MAX_RETRIES", c.Redis.MaxRetries)
+	c.Redis.PoolTimeout = env.intVal("REDIS_POOL_TIMEOUT", c.Redis.PoolTimeout)
+	c.Redis.ConnMaxIdleTime = env.intVal("REDIS_CONN_MAX_IDLE_TIME", c.Redis.ConnMaxIdleTime)
 	c.Redis.MaintNotifications = env.boolVal("REDIS_MAINT_NOTIFICATIONS", c.Redis.MaintNotifications)
 
 	// ─── ClickHouse ───
 	if v, ok := lookup("CLICKHOUSE_HOST"); ok {
-		c.ClickHouse.Hosts = []string{v}
+		c.ClickHouse.Hosts = splitAddresses(v)
 		c.ClickHouse.Enabled = true
 	}
 	c.ClickHouse.Enabled = env.boolVal("CLICKHOUSE_ENABLED", c.ClickHouse.Enabled)
 	c.ClickHouse.Username = env.str("CLICKHOUSE_USERNAME", c.ClickHouse.Username)
 	c.ClickHouse.Password = env.str("CLICKHOUSE_PASSWORD", c.ClickHouse.Password)
 	c.ClickHouse.Database = env.str("CLICKHOUSE_NAME", c.ClickHouse.Database)
+	c.ClickHouse.MaxIdleConn = env.intVal("CLICKHOUSE_MAX_IDLE_CONN", c.ClickHouse.MaxIdleConn)
+	c.ClickHouse.MaxOpenConn = env.intVal("CLICKHOUSE_MAX_OPEN_CONN", c.ClickHouse.MaxOpenConn)
+	c.ClickHouse.ConnMaxLifetime = env.intVal("CLICKHOUSE_CONN_MAX_LIFETIME", c.ClickHouse.ConnMaxLifetime)
+	c.ClickHouse.DialTimeout = env.intVal("CLICKHOUSE_DIAL_TIMEOUT", c.ClickHouse.DialTimeout)
+	if size, err := strconv.ParseUint(env.str("CLICKHOUSE_BLOCK_BUFFER_SIZE", ""), 10, 8); err == nil {
+		c.ClickHouse.BlockBufferSize = uint8(size)
+	}
 
 	// ─── Log ───
 	c.Log.Level = env.str("LOG_LEVEL", c.Log.Level)
 	c.Log.Format = env.str("LOG_FORMAT", c.Log.Format)
 	c.Log.Output = env.str("LOG_OUTPUT", c.Log.Output)
+	c.Log.FilePath = env.str("LOG_FILE_PATH", c.Log.FilePath)
+	c.Log.MaxSize = env.intVal("LOG_MAX_SIZE", c.Log.MaxSize)
+	c.Log.MaxAge = env.intVal("LOG_MAX_AGE", c.Log.MaxAge)
+	c.Log.MaxBackups = env.intVal("LOG_MAX_BACKUPS", c.Log.MaxBackups)
+	c.Log.Compress = env.boolVal("LOG_COMPRESS", c.Log.Compress)
 
 	// ─── OTel ───
 	protocol := strings.TrimSpace(env.str("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", ""))
@@ -348,6 +399,7 @@ func applyEnvOverrides(c *Model, lookup func(string) (string, bool)) {
 	// ─── Worker ───
 	c.Worker.Concurrency = env.intVal("WORKER_CONCURRENCY", c.Worker.Concurrency)
 	c.Worker.StrictPriority = env.boolVal("WORKER_STRICT_PRIORITY", c.Worker.StrictPriority)
+	c.Worker.Queues = envList(env, "WORKER_QUEUES", c.Worker.Queues)
 }
 
 func redactConfig(c *Model) Model {

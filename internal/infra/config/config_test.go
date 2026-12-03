@@ -6,6 +6,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -63,6 +64,122 @@ database:
 	}
 	if len(cfg.Worker.Queues) != 3 {
 		t.Fatalf("default Worker.Queues len = %d, want 3", len(cfg.Worker.Queues))
+	}
+}
+
+func TestLoadExtendedEnvironmentMatchesYAML(t *testing.T) {
+	yamlPath := filepath.Join(t.TempDir(), "config.yaml")
+	yamlBody := `
+database:
+  conn_max_lifetime: 900
+  conn_max_idle_time: 120
+  application_name: replica-reader
+  search_path: private
+  prefer_simple_protocol: true
+  statement_cache_capacity: 64
+  default_query_exec_mode: exec
+  slow_threshold: 75ms
+  replicas:
+    - host: replica.internal
+      port: 15432
+      username: reader
+redis:
+  enabled: false
+  addrs: ["redis-1:6379", "redis-2:6379"]
+  cluster_mode: true
+  master_name: primary
+  min_idle_conn: 4
+  dial_timeout: 6
+  read_timeout: 5
+  write_timeout: 7
+  max_retries: 2
+  pool_timeout: 8
+  conn_max_idle_time: 60
+clickhouse:
+  enabled: false
+  hosts: ["ch-1:9000", "ch-2:9000"]
+  max_idle_conn: 3
+  max_open_conn: 7
+  conn_max_lifetime: 900
+  dial_timeout: 6
+  block_buffer_size: 48
+log:
+  file_path: ./audit/server.log
+  max_size: 45
+  max_age: 4
+  max_backups: 3
+  compress: true
+worker:
+  queues:
+    - name: ingest
+      priority: 2
+`
+	if err := os.WriteFile(yamlPath, []byte(yamlBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want, err := Load(LoadOptions{ConfigPath: yamlPath, LookupEnv: mapLookup(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(LoadOptions{
+		ConfigPath: filepath.Join(t.TempDir(), "missing.yaml"),
+		LookupEnv: mapLookup(map[string]string{
+			"DB_CONN_MAX_LIFETIME":         "900",
+			"DB_CONN_MAX_IDLE_TIME":        "120",
+			"DB_APPLICATION_NAME":          "replica-reader",
+			"DB_SEARCH_PATH":               "private",
+			"DB_PREFER_SIMPLE_PROTOCOL":    "true",
+			"DB_STATEMENT_CACHE_CAPACITY":  "64",
+			"DB_DEFAULT_QUERY_EXEC_MODE":   "exec",
+			"DB_SLOW_THRESHOLD":            "75ms",
+			"DB_REPLICAS":                  `[{"host":"replica.internal","port":15432,"username":"reader"}]`,
+			"REDIS_ADDR":                   "redis-1:6379, redis-2:6379",
+			"REDIS_ENABLED":                "false",
+			"REDIS_CLUSTER_MODE":           "true",
+			"REDIS_MASTER_NAME":            "primary",
+			"REDIS_MIN_IDLE_CONN":          "4",
+			"REDIS_DIAL_TIMEOUT":           "6",
+			"REDIS_READ_TIMEOUT":           "5",
+			"REDIS_WRITE_TIMEOUT":          "7",
+			"REDIS_MAX_RETRIES":            "2",
+			"REDIS_POOL_TIMEOUT":           "8",
+			"REDIS_CONN_MAX_IDLE_TIME":     "60",
+			"CLICKHOUSE_HOST":              "ch-1:9000, ch-2:9000",
+			"CLICKHOUSE_ENABLED":           "false",
+			"CLICKHOUSE_MAX_IDLE_CONN":     "3",
+			"CLICKHOUSE_MAX_OPEN_CONN":     "7",
+			"CLICKHOUSE_CONN_MAX_LIFETIME": "900",
+			"CLICKHOUSE_DIAL_TIMEOUT":      "6",
+			"CLICKHOUSE_BLOCK_BUFFER_SIZE": "48",
+			"LOG_FILE_PATH":                "./audit/server.log",
+			"LOG_MAX_SIZE":                 "45",
+			"LOG_MAX_AGE":                  "4",
+			"LOG_MAX_BACKUPS":              "3",
+			"LOG_COMPRESS":                 "true",
+			"WORKER_QUEUES":                `[{"name":"ingest","priority":2}]`,
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("environment config %+v differs from YAML config %+v", redactConfig(got), redactConfig(want))
+	}
+
+	got, err = Load(LoadOptions{
+		ConfigPath: yamlPath,
+		LookupEnv: mapLookup(map[string]string{
+			"DB_SLOW_THRESHOLD":            "75",
+			"DB_REPLICAS":                  `{"host":"other.internal"}`,
+			"CLICKHOUSE_BLOCK_BUFFER_SIZE": "256",
+			"WORKER_QUEUES":                `null`,
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("invalid environment overrides changed YAML config: %+v", redactConfig(got))
 	}
 }
 
