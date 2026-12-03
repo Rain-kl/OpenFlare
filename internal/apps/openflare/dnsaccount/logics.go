@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -48,17 +49,41 @@ func Refresh(ctx context.Context, id uint) (*model.DNSAccount, error) {
 	return repository.GetDNSAccountByID(ctx, id)
 }
 
-func refresh(ctx context.Context, account *model.DNSAccount) error {
-	started := time.Now().UTC()
+// ListDomains returns live zone names without changing saved account verification.
+func ListDomains(ctx context.Context, id uint) ([]string, error) {
+	account, err := repository.GetDNSAccountByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	zones, err := listZones(ctx, account)
+	if err != nil {
+		return nil, fmt.Errorf("list zones for DNS account %d (%s): %w", account.ID, account.Type, err)
+	}
+	names := make([]string, 0, len(zones))
+	for _, zone := range zones {
+		if zone.Name != "" {
+			names = append(names, zone.Name)
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names), nil
+}
+
+func listZones(ctx context.Context, account *model.DNSAccount) ([]dnsprovider.Zone, error) {
 	probe, cancel := context.WithTimeout(ctx, scopeProbeTimeout)
 	defer cancel()
 	adapter, err := OpenAdapter(account)
-	scopes := make([]model.DNSAccountScope, 0)
-	if err == nil {
-		var listed []dnsprovider.Zone
-		listed, err = adapter.ListZones(probe)
-		scopes = append(scopes, listed...)
+	if err != nil {
+		return nil, err
 	}
+	return adapter.ListZones(probe)
+}
+
+func refresh(ctx context.Context, account *model.DNSAccount) error {
+	started := time.Now().UTC()
+	listed, err := listZones(ctx, account)
+	scopes := make([]model.DNSAccountScope, 0)
+	scopes = append(scopes, listed...)
 	status := model.DNSAccountStatusReady
 	if err != nil {
 		status = model.DNSAccountStatusError

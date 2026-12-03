@@ -17969,6 +17969,50 @@ paths:
       summary: 删除 DNS 账号
       tags:
       - openflare-tls
+  /api/v1/d/dns-accounts/{id}/domains:
+    get:
+      description: 从 DNS 服务商实时查询，仅返回域名，不更新保存的账号作用域或验证状态
+      parameters:
+      - description: DNS 账号 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 按名称排序的域名
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+            - properties:
+                data:
+                  items:
+                    type: string
+                  type: array
+              type: object
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "401":
+          description: 未登录
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: 无权限或账号不存在
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "500":
+          description: 域名查询失败
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 查询 DNS 账号的域名
+      tags:
+      - openflare-tls
   /api/v1/d/dns-accounts/{id}/refresh:
     post:
       parameters:

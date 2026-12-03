@@ -1,3 +1,5 @@
+import { AxiosHeaders } from 'axios';
+
 import { OpenFlareBaseService } from './base.service';
 import type { DnsAccountItem, DnsAccountMutationPayload } from './types';
 
@@ -9,6 +11,14 @@ export class DnsAccountService extends OpenFlareBaseService {
 
   static async list(): Promise<DnsAccountItem[]> {
     return this.get<DnsAccountItem[]>('/');
+  }
+
+  static listDomains(id: number, signal: AbortSignal): Promise<string[]> {
+    return this.get<string[]>(`/${id}/domains`, undefined, {
+      headers: new AxiosHeaders(),
+      signal,
+      timeout: 25_000,
+    });
   }
 
   static async create(
