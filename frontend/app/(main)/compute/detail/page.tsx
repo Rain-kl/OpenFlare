@@ -4,12 +4,11 @@ import { Suspense, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Cpu, Upload } from 'lucide-react';
+import { ArrowLeft, Cpu, Play, RotateCw, Square, Upload } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
 import {
-  ConfirmDialog,
   EmptyStateWithBorder,
   ErrorInline,
   LoadingStateWithBorder,
@@ -21,21 +20,35 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   ComputeService,
+  computeDeploymentsKey,
   computeProjectKey,
-  computeQueryKey,
-  type ComputeDeployment,
+  computeProjectsKey,
   type ComputeProject,
+  type ComputeRuntimeAction,
+  type ComputeTarget,
 } from '@/lib/services/openflare/compute';
 import { getErrorMessage } from '@/lib/utils';
 
-import { ComputeRegionSelect } from '../components/compute-region-select';
 import { DeploymentDialog } from '../components/deployment-dialog';
+import {
+  DeploymentTargetDialog,
+  type DeploymentTargetEdit,
+} from './components/deployment-target-dialog';
 import { DeploymentsTab } from './tabs/deployments-tab';
 import { DomainsTab } from './tabs/domains-tab';
+import { LogsTab } from './tabs/logs-tab';
 import { MetricsTab } from './tabs/metrics-tab';
 import { OverviewTab } from './tabs/overview-tab';
+import { SettingsTab } from './tabs/settings-tab';
 
-const sections = ['overview', 'deployments', 'domains', 'metrics'] as const;
+const sections = [
+  'overview',
+  'deployments',
+  'domains',
+  'metrics',
+  'logs',
+  'settings',
+] as const;
 
 function ApplicationWorkspace({
   project,
@@ -48,21 +61,23 @@ function ApplicationWorkspace({
   const router = useRouter();
   const client = useQueryClient();
   const [importOpen, setImportOpen] = useState(false);
-  const [publish, setPublish] = useState<ComputeDeployment>();
-  const [region, setRegion] = useState(0);
-  const deploy = useMutation({
-    mutationFn: (version: number) =>
-      ComputeService.deploy(project, version, region),
-    onSuccess: (updated) => {
+  const [targetEdit, setTargetEdit] = useState<DeploymentTargetEdit>();
+  const lifecycle = useMutation({
+    mutationFn: (action: ComputeRuntimeAction) =>
+      ComputeService.changeRuntime(project, action),
+    onSuccess: (updated, action) => {
       client.setQueryData(computeProjectKey(project.id), updated);
-      void client.invalidateQueries({ queryKey: computeQueryKey });
-      setPublish(undefined);
-      toast.success(t('deploymentSubmitted'));
+      void client.invalidateQueries({ queryKey: computeProjectsKey });
+      void client.invalidateQueries({
+        queryKey: computeDeploymentsKey(project.id),
+      });
+      toast.success(t(`runtimeActions.${action}Submitted`));
     },
-    onError: () => {
+    onError: (error) => {
       void client.invalidateQueries({
         queryKey: computeProjectKey(project.id),
       });
+      toast.error(getErrorMessage(error, t('actionFailed')));
     },
   });
   const selectTab = (value: string) => {
@@ -71,11 +86,11 @@ function ApplicationWorkspace({
       scroll: false,
     });
   };
-  const openDeploy = (version: ComputeDeployment) => {
-    deploy.reset();
-    setRegion(0);
-    setPublish(version);
-  };
+  const editTarget = (target: ComputeTarget) =>
+    setTargetEdit({
+      deploymentId: target.deployment_id,
+      regionId: target.region_id,
+    });
 
   return (
     <>
@@ -83,21 +98,71 @@ function ApplicationWorkspace({
         icon={Cpu}
         title={project.name}
         badge={
-          <StatusBadge tone={project.targets?.length ? 'info' : 'neutral'}>
+          <StatusBadge
+            tone={
+              project.targets?.length && !project.stopped ? 'info' : 'neutral'
+            }
+          >
             {t(
-              project.targets?.length ? 'deploymentConfigured' : 'unpublished',
+              project.stopped
+                ? 'stopped'
+                : project.targets?.length
+                  ? 'deploymentConfigured'
+                  : 'unpublished',
             )}
           </StatusBadge>
         }
         actions={
-          <Button
-            size='sm'
-            variant={tab === 'domains' ? 'outline' : 'default'}
-            onClick={() => setImportOpen(true)}
-          >
-            <Upload data-icon='inline-start' />
-            {t('import')}
-          </Button>
+          <div className='flex flex-wrap gap-2'>
+            {project.targets?.length ? (
+              project.stopped ? (
+                <Button
+                  size='sm'
+                  disabled={lifecycle.isPending}
+                  onClick={() => lifecycle.mutate('start')}
+                >
+                  <Play data-icon='inline-start' />
+                  {t('runtimeActions.start')}
+                </Button>
+              ) : (
+                <>
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    disabled={lifecycle.isPending}
+                    onClick={() => lifecycle.mutate('restart')}
+                  >
+                    <RotateCw data-icon='inline-start' />
+                    {t('runtimeActions.restart')}
+                  </Button>
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    disabled={lifecycle.isPending}
+                    onClick={() => lifecycle.mutate('stop')}
+                  >
+                    <Square data-icon='inline-start' />
+                    {t('runtimeActions.stop')}
+                  </Button>
+                </>
+              )
+            ) : null}
+            <Button
+              size='sm'
+              variant={
+                project.stopped ||
+                tab === 'logs' ||
+                tab === 'domains' ||
+                tab === 'settings'
+                  ? 'outline'
+                  : 'default'
+              }
+              onClick={() => setImportOpen(true)}
+            >
+              <Upload data-icon='inline-start' />
+              {t('import')}
+            </Button>
+          </div>
         }
       />
       <Tabs value={tab} onValueChange={selectTab}>
@@ -111,16 +176,26 @@ function ApplicationWorkspace({
           </TabsList>
         </div>
         <TabsContent value='overview'>
-          <OverviewTab project={project} />
+          <OverviewTab project={project} onEditTarget={editTarget} />
         </TabsContent>
         <TabsContent value='deployments'>
-          <DeploymentsTab project={project} onDeploy={openDeploy} />
+          <DeploymentsTab
+            project={project}
+            onDeploy={(version) => setTargetEdit({ deploymentId: version.id })}
+            onEditTarget={editTarget}
+          />
         </TabsContent>
         <TabsContent value='domains'>
           <DomainsTab project={project} />
         </TabsContent>
         <TabsContent value='metrics'>
           <MetricsTab projectId={project.id} />
+        </TabsContent>
+        <TabsContent value='logs'>
+          <LogsTab projectId={project.id} />
+        </TabsContent>
+        <TabsContent value='settings'>
+          <SettingsTab project={project} onEditTarget={editTarget} />
         </TabsContent>
       </Tabs>
       {importOpen && (
@@ -130,36 +205,17 @@ function ApplicationWorkspace({
           onImported={(version) => {
             setImportOpen(false);
             selectTab('deployments');
-            if (version) openDeploy(version);
+            if (version) setTargetEdit({ deploymentId: version.id });
             else toast.success(t('packageImported'));
           }}
         />
       )}
-      {publish && (
-        <ConfirmDialog
-          open
-          onOpenChange={(open) => {
-            if (!open && !deploy.isPending) setPublish(undefined);
-          }}
-          title={t('deployPackage')}
-          description={t('deployPackageDescription', { version: publish.id })}
-          tone='default'
-          confirmLabel={t('deployPackage')}
-          loading={deploy.isPending}
-          onConfirm={() => deploy.mutate(publish.id)}
-        >
-          <ComputeRegionSelect
-            id='compute-deploy-region'
-            region={region}
-            onChange={setRegion}
-            disabled={deploy.isPending}
-          />
-          {deploy.isError && (
-            <ErrorInline
-              message={getErrorMessage(deploy.error, t('actionFailed'))}
-            />
-          )}
-        </ConfirmDialog>
+      {targetEdit && (
+        <DeploymentTargetDialog
+          project={project}
+          edit={targetEdit}
+          onClose={() => setTargetEdit(undefined)}
+        />
       )}
     </>
   );

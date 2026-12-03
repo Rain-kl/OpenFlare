@@ -144,37 +144,42 @@ export function DomainsTab({ project }: { project: ComputeProject }) {
             </TableHeader>
             <TableBody>
               {routes.flatMap((route) =>
-                route.zone_domains.map((domain) => (
-                  <TableRow key={domain.id}>
-                    <TableCell className='break-all'>{domain.domain}</TableCell>
-                    <TableCell>
-                      <Link
-                        className='hover:underline'
-                        href={`/proxy-routes/detail?id=${route.id}`}
-                      >
-                        {route.site_name}
-                      </Link>
-                    </TableCell>
-                    <TableCell>
-                      <ListActions>
-                        {route.enabled &&
-                          project.targets?.some(
-                            (target) =>
-                              target.region_id ===
-                              (route.compute_region_id ?? 0),
-                          ) &&
-                          !domain.domain.startsWith('*.') && (
-                            <ListActionButton
-                              icon={ExternalLink}
-                              label={t('visit')}
-                              href={`${route.enable_https ? 'https' : 'http'}://${domain.domain}`}
-                              external
-                            />
-                          )}
-                      </ListActions>
-                    </TableCell>
-                  </TableRow>
-                )),
+                (route.zone_domains.length ? route.zone_domains : [null]).map(
+                  (domain) => (
+                    <TableRow key={`${route.id}:${domain?.id ?? 0}`}>
+                      <TableCell className='break-all'>
+                        {domain?.domain ?? '—'}
+                      </TableCell>
+                      <TableCell>
+                        <Link
+                          className='hover:underline'
+                          href={`/proxy-routes/detail?id=${route.id}`}
+                        >
+                          {route.site_name}
+                        </Link>
+                      </TableCell>
+                      <TableCell>
+                        <ListActions>
+                          {domain &&
+                            route.enabled &&
+                            project.targets?.some(
+                              (target) =>
+                                target.region_id ===
+                                (route.compute_region_id ?? 0),
+                            ) &&
+                            !domain.domain.startsWith('*.') && (
+                              <ListActionButton
+                                icon={ExternalLink}
+                                label={t('visit')}
+                                href={`${route.enable_https ? 'https' : 'http'}://${domain.domain}`}
+                                external
+                              />
+                            )}
+                        </ListActions>
+                      </TableCell>
+                    </TableRow>
+                  ),
+                ),
               )}
             </TableBody>
           </Table>

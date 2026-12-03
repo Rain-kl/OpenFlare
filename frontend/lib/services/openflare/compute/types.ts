@@ -3,11 +3,33 @@ export interface ComputeProject {
   name: string;
   owner_user_id: string;
   intent_revision: number;
-  targets?: Array<{
-    region_id: number;
-    deployment_id: number;
-    revision: number;
-  }>;
+  stopped: boolean;
+  updated_at: string;
+  targets?: ComputeTarget[];
+}
+
+export interface ComputeProjectList {
+  search?: string;
+  status?: 'configured' | 'stopped' | 'unpublished';
+  sort: 'updated' | 'name' | 'created';
+  offset: number;
+}
+
+export type ComputeRuntimeAction = 'start' | 'stop' | 'restart';
+
+export interface ComputeRuntimeLog {
+  deployment_id: number;
+  time_ms: number;
+  stream: 'stdout' | 'stderr';
+  message: string;
+  node_id: string;
+}
+
+export interface ComputeTarget {
+  region_id: number;
+  deployment_id: number;
+  revision: number;
+  executor_nodes?: Array<{ node_id: number }>;
 }
 
 export interface ComputeReplica {

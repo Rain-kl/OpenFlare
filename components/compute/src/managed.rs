@@ -6,6 +6,7 @@ use bytes::Bytes;
 use http::{header, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use hyper::body::Incoming;
+use openflare_compute_call::control::{RUNTIME_GENERATION_HEADER, RUNTIME_LOGS_PATH};
 use openflare_compute_call::{
     Verifier, DEPLOYMENT_HEADER, GRANT_HEADER, NODE_HEADER, PROBE_NOT_READY, PROBE_READY,
     PROBE_REPLY_HEADER,
@@ -29,6 +30,7 @@ pub(crate) struct Managed {
     changing: Arc<Mutex<()>>,
     calls: Arc<Semaphore>,
     metrics: crate::metrics::Metrics,
+    runtime_logs: crate::runtime_logs::RuntimeLogs,
     concurrency: usize,
     max_deployments: usize,
     benchmark_report: Option<Arc<PathBuf>>,
@@ -36,6 +38,7 @@ pub(crate) struct Managed {
 
 struct Deployment {
     digest: [u8; 32],
+    generation: u64,
     function: Arc<Function>,
 }
 
@@ -52,6 +55,7 @@ impl Managed {
             changing: Arc::default(),
             calls: Arc::new(Semaphore::new(concurrency)),
             metrics: crate::metrics::Metrics::default(),
+            runtime_logs: crate::runtime_logs::RuntimeLogs::default(),
             concurrency,
             max_deployments,
             benchmark_report,
@@ -127,6 +131,14 @@ impl Managed {
         if request.uri().path() == METRICS_PATH && request.method() == Method::POST {
             return json_response(&self.metrics.take());
         }
+        if request.uri().path() == RUNTIME_LOGS_PATH && request.method() == Method::POST {
+            let entries = self.runtime_logs.take();
+            return if entries.is_empty() {
+                empty_response(StatusCode::NO_CONTENT)
+            } else {
+                json_response(&entries)
+            };
+        }
         if request.uri().path() == CAPACITY_PATH && request.method() == Method::GET {
             let invocations = (self.concurrency, self.calls.available_permits());
             let loaded = self.deployments.read().await.len();
@@ -162,7 +174,7 @@ impl Managed {
         };
         match *request.method() {
             Method::GET => match self.deployments.read().await.get(&id) {
-                Some(version) => version_response(&version.digest),
+                Some(version) => version_response(&version.digest, version.generation),
                 None => reject(StatusCode::NOT_FOUND),
             },
             Method::PUT => {
@@ -173,7 +185,15 @@ impl Managed {
                 else {
                     return reject(StatusCode::BAD_REQUEST);
                 };
-                self.prepare(id, digest, request.into_body()).await
+                let generation = match request.headers().get(RUNTIME_GENERATION_HEADER) {
+                    Some(value) => match value.to_str().ok().and_then(|text| text.parse().ok()) {
+                        Some(generation) => generation,
+                        None => return reject(StatusCode::BAD_REQUEST),
+                    },
+                    None => 0,
+                };
+                self.prepare(id, digest, generation, request.into_body())
+                    .await
             }
             Method::DELETE => {
                 let Ok(_changing) = self.changing.try_lock() else {
@@ -192,20 +212,20 @@ impl Managed {
         json_response(&ids)
     }
 
-    async fn prepare(&self, id: u64, digest: [u8; 32], body: Incoming) -> Reply {
+    async fn prepare(&self, id: u64, digest: [u8; 32], generation: u64, body: Incoming) -> Reply {
         let Ok(changing) = self.changing.clone().try_lock_owned() else {
             return reject(StatusCode::SERVICE_UNAVAILABLE);
         };
         {
             let deployments = self.deployments.read().await;
             if let Some(version) = deployments.get(&id) {
-                return if version.digest == digest {
-                    version_response(&version.digest)
-                } else {
-                    reject(StatusCode::CONFLICT)
-                };
-            }
-            if deployments.len() >= self.max_deployments {
+                if version.digest != digest || version.generation > generation {
+                    return reject(StatusCode::CONFLICT);
+                }
+                if version.generation == generation {
+                    return version_response(&digest, generation);
+                }
+            } else if deployments.len() >= self.max_deployments {
                 return reject(StatusCode::SERVICE_UNAVAILABLE);
             }
         }
@@ -230,7 +250,7 @@ impl Managed {
                 package::decode(body.into(), &digest).and_then(|wasm| runtime.compile(&wasm));
             (changing, result)
         });
-        let (_changing, function) = match compile.await {
+        let (_changing, mut function) = match compile.await {
             Ok((changing, Ok(function))) => (changing, function),
             Ok((_, Err(error))) => {
                 tracing::warn!(deployment = id, %error, "could not prepare compute deployment");
@@ -241,6 +261,7 @@ impl Managed {
                 return reject(StatusCode::INTERNAL_SERVER_ERROR);
             }
         };
+        function.capture_runtime_logs(id, self.runtime_logs.clone());
         if let Err(error) = function.verify_instance().await {
             tracing::warn!(deployment = id, %error, "could not instantiate compute deployment");
             return reject(StatusCode::UNPROCESSABLE_ENTITY);
@@ -249,10 +270,11 @@ impl Managed {
             id,
             Deployment {
                 digest,
+                generation,
                 function: Arc::new(function),
             },
         );
-        version_response(&digest)
+        version_response(&digest, generation)
     }
 }
 
@@ -284,10 +306,11 @@ fn not_ready_response() -> Reply {
     response
 }
 
-fn version_response(digest: &[u8; 32]) -> Reply {
+fn version_response(digest: &[u8; 32], generation: u64) -> Reply {
     Response::builder()
         .status(StatusCode::NO_CONTENT)
         .header(header::ETAG, format!("\"{}\"", hex::encode(digest)))
+        .header(RUNTIME_GENERATION_HEADER, generation)
         .body(full_body(Bytes::new()))
         .expect("SHA-256 fits in an ETag")
 }

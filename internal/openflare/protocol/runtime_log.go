@@ -22,3 +22,11 @@ type RuntimeLogFrame struct {
 	Lines    []string `json:"lines,omitempty"`
 	Dropped  uint64   `json:"dropped,omitempty"`
 }
+
+// RuntimeLogPayload encodes a relay payload without exposing its contents in Redis traces.
+type RuntimeLogPayload []byte
+
+// MarshalBinary returns the original bytes for Redis delivery.
+func (p RuntimeLogPayload) MarshalBinary() ([]byte, error) { return p, nil }
+
+func (RuntimeLogPayload) String() string { return "<runtime log payload>" }

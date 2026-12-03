@@ -24,6 +24,14 @@ const ComputeEdgeIngressCapability = "compute-edge-ingress-v1"
 // ComputeGrantTTL bounds grants issued to Edge.
 const ComputeGrantTTL = 25 * time.Second
 
+// ComputeRuntimeLog is a bounded fragment of guest output collected by an executor.
+type ComputeRuntimeLog struct {
+	DeploymentID uint   `json:"deployment_id" binding:"required"`
+	TimeMS       int64  `json:"time_ms" binding:"gt=0"`
+	Stream       string `json:"stream" binding:"oneof=stdout stderr"`
+	Message      string `json:"message" binding:"max=1024"`
+}
+
 const directComputeKeyContext = "openflare:compute-direct:v1"
 
 // ComputePreparationClaim starts a new executor attempt, fencing the previous one.

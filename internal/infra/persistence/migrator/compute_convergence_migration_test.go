@@ -69,6 +69,7 @@ func testComputeConvergenceForDialect(
 		require.NoError(t, err)
 		require.True(t, report.Applied)
 		require.True(t, conn.Migrator().HasTable(&model.ComputeTarget{}))
+		require.True(t, conn.Migrator().HasTable(&model.ComputeTargetNode{}))
 		require.False(t, conn.Migrator().HasColumn(&model.ComputeProject{}, "active_deployment_id"))
 		require.False(t, conn.Migrator().HasColumn(&model.ComputeDeployment{}, "executor_node_id"))
 		require.False(t, conn.Migrator().HasColumn(&model.ComputePreparation{}, "reserved_until"))
@@ -213,6 +214,10 @@ func testComputeConvergenceForDialect(
 		require.NoError(t, conn.Exec("UPDATE of_nodes SET owner_user_id = ? WHERE id = 11", other.ID).Error)
 		_, err = runRelationalMigrations(conn, dialect, dialect, directory)
 		require.NoError(t, err)
+		var project model.ComputeProject
+		require.NoError(t, conn.First(&project, 51).Error)
+		require.False(t, project.Stopped)
+		require.Zero(t, project.RuntimeGeneration)
 		var target model.ComputeTarget
 		require.NoError(t, conn.Where("project_id = ? AND region_id = ?", 51, 0).Take(&target).Error)
 		require.EqualValues(t, 61, target.DeploymentID)

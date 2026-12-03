@@ -63,6 +63,7 @@ export interface NodeItem {
   compute_invoke_socket?: string;
   host_fingerprint?: string;
   compute_capacity?: ComputeCapacity;
+  compute_target_executor?: boolean;
   compute_capacity_at?: string;
 }
 

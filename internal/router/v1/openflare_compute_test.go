@@ -4,7 +4,9 @@
 package v1
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -36,7 +38,8 @@ func TestComputeReleaseAPI(t *testing.T) {
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, conn.AutoMigrate(&model.SystemConfig{}, &model.TaskExecution{}, &model.Upload{}, &model.UploadStat{},
-		&model.OpenFlareNode{}, &model.ProxyRoute{}, &model.ComputeTarget{}, &model.OpenFlareNodeTag{}, &model.OpenFlareNodeTagBinding{},
+		&model.OpenFlareNode{}, &model.ProxyRoute{}, &model.ComputeTarget{}, &model.ComputeTargetNode{},
+		&model.OpenFlareNodeTag{}, &model.OpenFlareNodeTagBinding{},
 		&model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{},
 		&model.ComputeEdgeAttachment{}, &model.ComputePathObservation{}, &model.Tunnel{}))
 	storage := objectstore.DefaultConfig()
@@ -131,6 +134,7 @@ func TestComputeReleaseAPI(t *testing.T) {
 	embeddedClient.post(firstPath+"/readiness", `{"revision":1,"attempt":2,"sequence":2,"ready":false}`, http.StatusOK)
 	embeddedClient.post(firstPath+"/readiness", `{"revision":1,"attempt":2,"sequence":1,"ready":true}`, http.StatusConflict)
 	embeddedClient.post(firstPath+"/readiness", `{"revision":1,"attempt":2,"sequence":3,"ready":true}`, http.StatusOK)
+	testComputeRuntimeLogStream(t, admin, embeddedClient, outsider, basePath, first.ID, embedded.NodeID)
 
 	// Revoke removes all targets and replicas and increments intent revision.
 	var revoked model.ComputeProject
@@ -145,6 +149,40 @@ func TestComputeReleaseAPI(t *testing.T) {
 	t.Run("regional rollout and convergence", func(t *testing.T) {
 		testRegionalComputeDeploy(t, conn, admin, owner.ID, archive.Bytes())
 	})
+}
+
+func testComputeRuntimeLogStream(t *testing.T, admin, executor, outsider computeTestClient, basePath string, deploymentID uint, nodeID string) {
+	t.Helper()
+	server := httptest.NewServer(admin.router)
+	t.Cleanup(server.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+basePath+"/runtime-logs", nil)
+	require.NoError(t, err)
+	request.Header.Set(admin.header, admin.token)
+	stream, err := server.Client().Do(request)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, stream.Body.Close()) }()
+	require.Equal(t, http.StatusOK, stream.StatusCode)
+	require.Contains(t, stream.Header.Get("Content-Type"), "text/event-stream")
+	scanner := bufio.NewScanner(stream.Body)
+	readEvent := func(event string) string {
+		t.Helper()
+		for scanner.Scan() {
+			if scanner.Text() == "event:"+event {
+				require.True(t, scanner.Scan())
+				return scanner.Text()
+			}
+		}
+		t.Fatalf("missing SSE event %s: %v", event, scanner.Err())
+		return ""
+	}
+	readEvent("ready")
+	const endpoint = "/agent/compute/runtime-logs"
+	executor.post(endpoint, fmt.Sprintf(`[{"deployment_id":%d,"time_ms":1796270000000,"stream":"invalid","message":"invalid"}]`, deploymentID), http.StatusBadRequest)
+	outsider.post(endpoint, fmt.Sprintf(`[{"deployment_id":%d,"time_ms":1796270000000,"stream":"stderr","message":"wrong node"}]`, deploymentID), http.StatusOK)
+	executor.post(endpoint, fmt.Sprintf(`[{"deployment_id":%d,"time_ms":1796270000000,"stream":"stdout","message":"guest output"}]`, deploymentID), http.StatusOK)
+	require.Contains(t, readEvent("logs"), fmt.Sprintf(`"message":"guest output","node_id":%q`, nodeID))
 }
 
 func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestClient, ownerID uint64, archive []byte) {
@@ -297,6 +335,87 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	checkin(first)
 	first.expectAssignments(a, next.ID)
 
+	selectMainNodes := func(ids []uint, revision uint64, status int) {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{
+			"deployment_id": next.ID, "intent_revision": revision, "executor_node_ids": ids,
+		})
+		require.NoError(t, err)
+		response := admin.post(path+"/deploy", string(body), status)
+		if status == http.StatusOK {
+			project = model.ComputeProject{}
+			response.decode(&project)
+		}
+	}
+	selectMainNodes([]uint{b.ID}, project.IntentRevision, http.StatusBadRequest)
+	previousRevision := project.IntentRevision
+	selectMainNodes([]uint{a.ID, a.ID}, previousRevision, http.StatusOK)
+	require.Equal(t, previousRevision+1, project.IntentRevision)
+	require.Equal(t, []model.ComputeTargetNode{{NodeID: a.ID}}, project.Targets[0].ExecutorNodes)
+	selectMainNodes([]uint{a.ID}, previousRevision, http.StatusOK)
+	require.Equal(t, previousRevision+1, project.IntentRevision)
+	require.Equal(t, []model.ComputeTargetNode{{NodeID: a.ID}},
+		deploy(next.ID, 0, project.IntentRevision, http.StatusOK).Targets[0].ExecutorNodes)
+	selectMainNodes([]uint{main.ID}, previousRevision, http.StatusConflict)
+	checkin(mainClient)
+	var retired model.ComputePreparation
+	require.NoError(t, conn.Where("deployment_id = ? AND executor_node_id = ?", next.ID, main.ID).First(&retired).Error)
+	require.False(t, retired.Serving)
+	require.NotNil(t, retired.RetireAt)
+	checkin(first)
+	start(first, next.ID, project.IntentRevision, true)
+	_, serving, err = repository.ListComputeRouting(t.Context(), ownerID, time.Now().UTC(), true)
+	require.NoError(t, err)
+	var mainServing []uint
+	for _, replica := range serving {
+		if replica.RegionID == 0 {
+			mainServing = append(mainServing, replica.NodeID)
+		}
+	}
+	require.Equal(t, []uint{a.ID}, mainServing)
+	runtime := func(action string, revision uint64, status int) {
+		t.Helper()
+		resp := admin.post(path+"/runtime", fmt.Sprintf(`{"action":%q,"intent_revision":%d}`, action, revision), status)
+		if status == http.StatusOK {
+			resp.decode(&project)
+		}
+	}
+	previousRevision = project.IntentRevision
+	runtime("stop", previousRevision, http.StatusOK)
+	require.True(t, project.Stopped)
+	require.Equal(t, []model.ComputeTargetNode{{NodeID: a.ID}}, project.Targets[0].ExecutorNodes)
+	checkin(first)
+	first.expectAssignments(a)
+	releases, serving, err := repository.ListComputeRouting(t.Context(), ownerID, time.Now().UTC(), true)
+	require.NoError(t, err)
+	require.Empty(t, releases)
+	require.Empty(t, serving)
+	runtime("start", previousRevision, http.StatusConflict)
+	runtime("restart", project.IntentRevision, http.StatusConflict)
+	runtime("start", project.IntentRevision, http.StatusOK)
+	require.False(t, project.Stopped)
+	checkin(first)
+	checkin(mainClient)
+	first.expectAssignments(a, next.ID)
+	mainClient.expectAssignments(main)
+	start(first, next.ID, project.IntentRevision, true)
+	previousRevision = project.IntentRevision
+	runtime("restart", previousRevision, http.StatusOK)
+	require.Equal(t, previousRevision+1, project.IntentRevision)
+	oldReadinessPath := fmt.Sprintf("/agent/compute/projects/%d/deployments/%d/readiness", project.ID, next.ID)
+	first.post(oldReadinessPath, fmt.Sprintf(`{"revision":%d,"attempt":1,"sequence":2,"ready":true}`, previousRevision), http.StatusNotFound)
+	checkin(first)
+	assignments, err := repository.ListComputeAssignments(t.Context(), &a)
+	require.NoError(t, err)
+	require.Len(t, assignments, 1)
+	require.Equal(t, project.IntentRevision, assignments[0].RuntimeGeneration)
+	start(first, next.ID, project.IntentRevision, true)
+
+	selectMainNodes([]uint{}, project.IntentRevision, http.StatusOK)
+	require.Empty(t, project.Targets[0].ExecutorNodes)
+	checkin(mainClient)
+	start(mainClient, next.ID, project.IntentRevision, true)
+
 	// Revoke clears all targets and replicas and lets obsolete packages reclaim after grace window.
 	var revoked model.ComputeProject
 	admin.post(path+"/revoke", fmt.Sprintf(`{"intent_revision":%d}`, project.IntentRevision), http.StatusOK).decode(&revoked)
@@ -313,6 +432,24 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	obsolete, err := repository.ListObsoleteComputePackages(t.Context(), now, now.Add(-time.Minute), 0, 50)
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, len(obsolete), 2)
+
+	admin.send(http.MethodPatch, path, "application/json", bytes.NewBufferString(`{"name":"  Regional % demo  "}`), http.StatusOK).decode(&project)
+	require.Equal(t, "Regional % demo", project.Name)
+	admin.send(http.MethodGet, "/d/compute?search=regional%20%25&status=unpublished&sort=name&limit=1", "", nil, http.StatusOK).decode(&projects)
+	require.Len(t, projects, 1)
+	require.Equal(t, project.ID, projects[0].ID)
+	admin.send(http.MethodGet, "/d/compute?search=regional%20%25&status=configured", "", nil, http.StatusOK).decode(&projects)
+	require.Empty(t, projects)
+	admin.send(http.MethodGet, "/d/compute?search=regional%20%25&sort=updated&offset=1", "", nil, http.StatusOK).decode(&projects)
+	require.Empty(t, projects)
+	admin.send(http.MethodDelete, path, "", nil, http.StatusConflict)
+	require.NoError(t, conn.First(&next, next.ID).Error)
+	require.NoError(t, conn.Where("compute_project_id = ?", project.ID).Delete(&model.ProxyRoute{}).Error)
+	admin.send(http.MethodDelete, path, "", nil, http.StatusOK)
+	admin.send(http.MethodGet, path, "", nil, http.StatusNotFound)
+	var stored model.Upload
+	require.NoError(t, conn.First(&stored, next.UploadID).Error)
+	require.Equal(t, model.UploadStatusDeleted, stored.Status)
 }
 
 func computeTestNode(t *testing.T, name, nodeType string, ownerID uint64) model.OpenFlareNode {
