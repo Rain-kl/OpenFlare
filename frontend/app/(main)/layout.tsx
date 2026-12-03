@@ -20,7 +20,7 @@ export default function MainLayout({
 
   return (
     <SidebarProvider
-      className='h-screen'
+      className='h-screen overflow-hidden'
       style={
         {
           '--header-height': '60px',
@@ -28,12 +28,12 @@ export default function MainLayout({
       }
     >
       <AppSidebar />
-      <SidebarInset className='flex flex-col min-w-0 h-screen'>
+      <SidebarInset className='flex flex-col min-w-0 h-screen overflow-hidden'>
         <SiteHeader
           isFullWidth={isFullWidth}
           onToggleFullWidth={setIsFullWidth}
         />
-        <div className='flex flex-1 flex-col bg-background overflow-y-auto overflow-x-hidden min-w-0 hide-scrollbar'>
+        <div className='flex flex-1 flex-col bg-background overflow-y-auto overflow-x-hidden overscroll-y-contain min-w-0 hide-scrollbar'>
           <div
             className={`w-full mx-auto px-4 sm:px-6 md:px-8 lg:px-12 min-w-0 transition-all duration-300 ease-in-out ${!isFullWidth ? 'max-w-[1320px]' : 'max-w-full'}`}
           >
