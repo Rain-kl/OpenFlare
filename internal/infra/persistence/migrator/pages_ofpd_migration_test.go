@@ -75,7 +75,7 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_certificate"))
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611290006))
 	projectCompute := model.ComputeProject{Name: "fixture"}
-	require.NoError(t, db.Omit("OwnerUserID").Create(&projectCompute).Error)
+	require.NoError(t, db.Select("Name", "IntentRevision", "CreatedAt", "UpdatedAt").Create(&projectCompute).Error)
 	now := time.Now().UTC()
 	require.NoError(t, db.Exec(`INSERT INTO of_compute_deployments
 		(id, project_id, executor_node_id, upload_id, runtime, package_sha256, package_size, source, source_ref, created_at)

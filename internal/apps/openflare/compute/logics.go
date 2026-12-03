@@ -37,13 +37,56 @@ var (
 )
 
 func createProject(ctx context.Context, ownerID uint64, name string) (model.ComputeProject, error) {
-	name = strings.TrimSpace(name)
-	if name == "" || utf8.RuneCountInString(name) > 128 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		return model.ComputeProject{}, errInvalidName
+	name, err := projectName(name)
+	if err != nil {
+		return model.ComputeProject{}, err
 	}
 	project := model.ComputeProject{Name: name, OwnerUserID: ownerID}
-	err := repository.CreateComputeProject(ctx, &project)
+	err = repository.CreateComputeProject(ctx, &project)
 	return project, err
+}
+
+func renameProject(ctx context.Context, ownerID uint64, projectID uint, name string) (model.ComputeProject, error) {
+	name, err := projectName(name)
+	if err != nil {
+		return model.ComputeProject{}, err
+	}
+	return repository.RenameComputeProject(ctx, ownerID, projectID, name)
+}
+
+func projectName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || utf8.RuneCountInString(name) > 128 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return "", errInvalidName
+	}
+	return name, nil
+}
+
+func deleteProject(ctx context.Context, ownerID uint64, projectID uint) error {
+	var removed []uint64
+	err := repository.DeleteComputeProject(ctx, ownerID, projectID, func(tx *gorm.DB, ids []uint64) error {
+		for _, id := range ids {
+			stored, err := repository.GetUploadByIDForUpdateTx(tx, id)
+			if err != nil {
+				return fmt.Errorf("lock compute package for deletion: %v", err)
+			}
+			if stored.Type != upload.ReservedComputeDeploymentType {
+				return fmt.Errorf("deployment package %d has an unexpected type", id)
+			}
+			if _, err := upload.RemoveLockedTx(tx, &stored); err != nil {
+				return err
+			}
+		}
+		removed = ids
+		return nil
+	})
+	if err == nil {
+		for _, id := range removed {
+			upload.InvalidateUploadMetaCache(ctx, id)
+		}
+		websocket.NotifyAgentConfigChanged(ctx)
+	}
+	return err
 }
 
 func ingestDeployment(ctx context.Context, projectID uint, userID uint64, source deploymentSource) (model.ComputeDeployment, error) {
@@ -129,8 +172,16 @@ func revokeProject(ctx context.Context, ownerID uint64, projectID uint, revision
 	return project, err
 }
 
-func deployTarget(ctx context.Context, ownerID uint64, projectID, deploymentID, regionID uint, revision uint64) (model.ComputeProject, error) {
-	project, err := repository.DeployComputeTarget(ctx, ownerID, projectID, deploymentID, regionID, revision)
+func deployTarget(ctx context.Context, ownerID uint64, projectID uint, input deployTargetInput) (model.ComputeProject, error) {
+	project, err := repository.DeployComputeTarget(ctx, ownerID, projectID, input.DeploymentID, input.RegionID, *input.IntentRevision, input.ExecutorNodeIDs)
+	if err == nil {
+		websocket.NotifyAgentConfigChanged(ctx)
+	}
+	return project, err
+}
+
+func changeRuntime(ctx context.Context, ownerID uint64, projectID uint, input runtimeInput) (model.ComputeProject, error) {
+	project, err := repository.ChangeComputeRuntime(ctx, ownerID, projectID, *input.IntentRevision, input.Action)
 	if err == nil {
 		websocket.NotifyAgentConfigChanged(ctx)
 	}

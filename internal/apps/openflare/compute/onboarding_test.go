@@ -29,6 +29,7 @@ func setupComputeOnboardingTestDB(t *testing.T) (context.Context, *gorm.DB) {
 		&model.TunnelAttachment{},
 		&model.TunnelService{},
 		&model.ComputeTarget{},
+		&model.ComputeTargetNode{},
 		&model.OpenFlareNodeTag{},
 		&model.OpenFlareNodeTagBinding{},
 		&model.ComputeProject{},

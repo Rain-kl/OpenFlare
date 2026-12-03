@@ -7,13 +7,15 @@ import "time"
 
 // ComputeProject holds the application metadata, release revision, and regional targets.
 type ComputeProject struct {
-	ID             uint            `json:"id" gorm:"primaryKey"`
-	OwnerUserID    uint64          `json:"owner_user_id,string" gorm:"not null;default:0;index:idx_of_compute_projects_owner" swaggertype:"string"`
-	Name           string          `json:"name"`
-	IntentRevision uint64          `json:"intent_revision"`
-	CreatedAt      time.Time       `json:"created_at"`
-	UpdatedAt      time.Time       `json:"updated_at"`
-	Targets        []ComputeTarget `json:"targets,omitempty" gorm:"-"`
+	ID                uint            `json:"id" gorm:"primaryKey"`
+	OwnerUserID       uint64          `json:"owner_user_id,string" gorm:"not null;default:0;index:idx_of_compute_projects_owner" swaggertype:"string"`
+	Name              string          `json:"name"`
+	IntentRevision    uint64          `json:"intent_revision"`
+	Stopped           bool            `json:"stopped" gorm:"not null;default:false"`
+	RuntimeGeneration uint64          `json:"-" gorm:"not null;default:0"`
+	CreatedAt         time.Time       `json:"created_at"`
+	UpdatedAt         time.Time       `json:"updated_at"`
+	Targets           []ComputeTarget `json:"targets,omitempty" gorm:"-"`
 }
 
 // TableName returns the database table.
@@ -21,14 +23,25 @@ func (ComputeProject) TableName() string { return "of_compute_projects" }
 
 // ComputeTarget is the requested package for one execution region. Zero means the owner's main region.
 type ComputeTarget struct {
-	ProjectID    uint   `json:"-" gorm:"primaryKey;autoIncrement:false"`
-	RegionID     uint   `json:"region_id" gorm:"primaryKey;autoIncrement:false"`
-	DeploymentID uint   `json:"deployment_id"`
-	Revision     uint64 `json:"revision"`
+	ProjectID     uint                `json:"-" gorm:"primaryKey;autoIncrement:false"`
+	RegionID      uint                `json:"region_id" gorm:"primaryKey;autoIncrement:false"`
+	DeploymentID  uint                `json:"deployment_id"`
+	Revision      uint64              `json:"revision"`
+	ExecutorNodes []ComputeTargetNode `json:"executor_nodes,omitempty" gorm:"foreignKey:ProjectID,RegionID;references:ProjectID,RegionID"`
 }
 
 // TableName returns the table of requested regional deployments.
 func (ComputeTarget) TableName() string { return "of_compute_targets" }
+
+// ComputeTargetNode limits a regional deployment to a specific executor.
+type ComputeTargetNode struct {
+	ProjectID uint `json:"-" gorm:"primaryKey;autoIncrement:false"`
+	RegionID  uint `json:"-" gorm:"primaryKey;autoIncrement:false"`
+	NodeID    uint `json:"node_id" gorm:"primaryKey;autoIncrement:false"`
+}
+
+// TableName returns the table of explicitly selected deployment nodes.
+func (ComputeTargetNode) TableName() string { return "of_compute_target_nodes" }
 
 // ComputeRelease identifies a published deployment for Edge heartbeat responses.
 type ComputeRelease struct {
@@ -75,10 +88,11 @@ func (ComputePreparation) TableName() string { return "of_compute_replicas" }
 // ComputeAssignment describes a node's current target or draining assignment.
 type ComputeAssignment struct {
 	ComputeDeployment
-	Revision uint64 `json:"revision"`
-	Attempt  uint64 `json:"attempt"`
-	Active   bool   `json:"active"`
-	Target   bool   `json:"-"`
+	Revision          uint64 `json:"revision"`
+	Attempt           uint64 `json:"attempt"`
+	RuntimeGeneration uint64 `json:"runtime_generation,omitempty"`
+	Active            bool   `json:"active"`
+	Target            bool   `json:"-"`
 }
 
 // ComputeDeploymentView adds replica serving and readiness state to the deployment history.

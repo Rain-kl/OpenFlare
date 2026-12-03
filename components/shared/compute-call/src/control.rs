@@ -12,6 +12,9 @@ use tokio::task::JoinSet;
 use tokio::time::{interval, timeout, Instant, MissedTickBehavior};
 
 pub const ASSIGNMENTS_KEY: &str = "compute.v1";
+pub const RUNTIME_GENERATION_HEADER: &str = "x-openflare-runtime-generation";
+pub const RUNTIME_LOGS_PATH: &str = "/v1/runtime-logs";
+pub const RUNTIME_LOG_BATCH_BYTES: usize = 128 << 10;
 const LOCAL_CONTROL: &str = "http://localhost/v1/deployments";
 const MAX_PACKAGE_BYTES: usize = 8 << 20;
 const MAX_RESIDENT_VERSIONS: usize = 16;
@@ -123,6 +126,8 @@ struct Assignment {
     package_size: usize,
     revision: u64,
     attempt: u64,
+    #[serde(default)]
+    runtime_generation: u64,
     active: bool,
 }
 
@@ -286,6 +291,51 @@ impl Executor {
     }
 
     pub async fn run(&self, runtime: &Controller) {
+        tokio::join!(self.reconcile(runtime), self.forward_runtime_logs(runtime));
+    }
+
+    async fn forward_runtime_logs(&self, runtime: &Controller) {
+        let mut tick = interval(Duration::from_secs(2));
+        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            if let Err(error) = self.send_runtime_logs(runtime).await {
+                tracing::debug!(%error, "could not forward compute runtime logs");
+            }
+        }
+    }
+
+    async fn send_runtime_logs(&self, runtime: &Controller) -> Result<()> {
+        let response = self
+            .local
+            .post(format!("http://localhost{RUNTIME_LOGS_PATH}"))
+            .timeout(CONTROL_TIMEOUT)
+            .send()
+            .await?;
+        if matches!(
+            response.status(),
+            StatusCode::NO_CONTENT | StatusCode::NOT_FOUND
+        ) {
+            return Ok(());
+        }
+        let body = read_control_body(response.error_for_status()?, RUNTIME_LOG_BATCH_BYTES).await?;
+        runtime
+            .client
+            .post(format!(
+                "{}/api/v1/agent/compute/runtime-logs",
+                runtime.base_url
+            ))
+            .header("X-Agent-Token", &runtime.token)
+            .header(header::CONTENT_TYPE, "application/json")
+            .timeout(CONTROL_TIMEOUT)
+            .body(body)
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
+    }
+
+    async fn reconcile(&self, runtime: &Controller) {
         let mut updates = self.config.subscribe();
         let mut digest = String::new();
         let mut assignments = BTreeMap::<u64, Assignment>::new();
@@ -416,7 +466,7 @@ impl Executor {
             claim.attempt > assignment.attempt,
             "invalid compute preparation attempt"
         );
-        if !self.loaded(assignment).await? {
+        if !self.loaded(assignment, true).await? {
             let mut response = runtime
                 .client
                 .get(assignment.agent_endpoint(runtime, "package"))
@@ -440,12 +490,13 @@ impl Executor {
             self.local
                 .put(assignment.local_endpoint())
                 .header("X-OpenFlare-Package-SHA256", &assignment.package_sha256)
+                .header(RUNTIME_GENERATION_HEADER, assignment.runtime_generation)
                 .body(package.freeze())
                 .send()
                 .await?
                 .error_for_status()?;
             ensure!(
-                self.loaded(assignment).await?,
+                self.loaded(assignment, false).await?,
                 "wrong or unloaded compute deployment"
             );
         }
@@ -458,7 +509,7 @@ impl Executor {
         })
     }
 
-    async fn loaded(&self, assignment: &Assignment) -> Result<bool> {
+    async fn loaded(&self, assignment: &Assignment, reload_legacy: bool) -> Result<bool> {
         let response = self
             .local
             .get(assignment.local_endpoint())
@@ -469,10 +520,26 @@ impl Executor {
             return Ok(false);
         }
         let response = response.error_for_status()?;
-        Ok(response.status() == StatusCode::NO_CONTENT
+        let matches_package = response.status() == StatusCode::NO_CONTENT
             && response.headers().get(header::ETAG).is_some_and(|value| {
                 value.as_bytes() == format!("\"{}\"", assignment.package_sha256).as_bytes()
-            }))
+            });
+        if !matches_package {
+            return Ok(false);
+        }
+        if let Some(value) = response.headers().get(RUNTIME_GENERATION_HEADER) {
+            return Ok(value.to_str()?.parse::<u64>()? == assignment.runtime_generation);
+        }
+        if reload_legacy && assignment.runtime_generation != 0 {
+            self.local
+                .delete(assignment.local_endpoint())
+                .timeout(CONTROL_TIMEOUT)
+                .send()
+                .await?
+                .error_for_status()?;
+            return Ok(false);
+        }
+        Ok(true)
     }
 
     async fn discard_unassigned(&self, assignments: &BTreeMap<u64, Assignment>) -> Result<()> {
@@ -536,7 +603,7 @@ impl Executor {
     }
 
     async fn renew(&self, runtime: &Controller, lease: &mut Lease) -> Result<bool> {
-        let ready = self.loaded(&lease.assignment).await?;
+        let ready = self.loaded(&lease.assignment, false).await?;
         lease.sequence += 1;
         let started = Instant::now();
         let response = runtime

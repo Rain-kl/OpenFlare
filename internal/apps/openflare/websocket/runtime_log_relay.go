@@ -170,18 +170,12 @@ func relayRuntimeLogs(ctx context.Context, client redis.UniversalClient, agent *
 	}
 }
 
-// These bytes are encoded for Redis but redacted when Redis tracing formats command arguments.
-type runtimeLogPayload []byte
-
-func (p runtimeLogPayload) MarshalBinary() ([]byte, error) { return p, nil }
-func (runtimeLogPayload) String() string                   { return "<runtime log payload>" }
-
 func publishRuntimeLogs(ctx context.Context, client redis.UniversalClient, topic string, message runtimeLogPublication) bool {
 	data, err := json.Marshal(message)
 	if err != nil {
 		return false
 	}
-	count, err := client.Publish(ctx, topic, runtimeLogPayload(data)).Result()
+	count, err := client.Publish(ctx, topic, protocol.RuntimeLogPayload(data)).Result()
 	return err == nil && count > 0
 }
 

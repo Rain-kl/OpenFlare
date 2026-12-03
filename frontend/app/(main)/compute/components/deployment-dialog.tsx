@@ -179,7 +179,7 @@ export function DeploymentDialog({
               {t('importOnly')}
             </Button>
             <Button type='submit' value='deploy' disabled={deploy.isPending}>
-              {t('importAndChooseRegion')}
+              {t('importAndChooseTarget')}
             </Button>
           </DialogFooter>
         </form>

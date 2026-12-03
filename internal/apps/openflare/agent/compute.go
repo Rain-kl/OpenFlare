@@ -260,6 +260,49 @@ func PullComputeAssignmentsHandler(c *gin.Context) {
 	pullConfigResponse(c, node, computeKey)
 }
 
+// ReportComputeRuntimeLogsHandler forwards application stdout and stderr from an executor.
+// @Summary 转发边缘计算应用运行日志
+// @Tags openflare-agent
+// @Accept json
+// @Produce json
+// @Security AgentTokenAuth
+// @Param body body []protocol.ComputeRuntimeLog true "最多 16 条应用输出"
+// @Success 200 {object} response.Any
+// @Failure 400 {object} response.Any
+// @Failure 401 {object} response.Any
+// @Failure 403 {object} response.Any
+// @Failure 404 {object} response.Any
+// @Failure 500 {object} response.Any
+// @Router /api/v1/agent/compute/runtime-logs [post]
+func ReportComputeRuntimeLogsHandler(c *gin.Context) {
+	const maxRuntimeLogBatchSize = 128 << 10
+	const maxRuntimeLogEntries = 16
+	node, ok := NodeFromContext(c)
+	if !ok {
+		response.AbortUnauthorized(c, errInvalidAgentToken)
+		return
+	}
+	node, ok = requireComputeExecutor(c, node)
+	if !ok {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxRuntimeLogBatchSize)
+	var entries []protocol.ComputeRuntimeLog
+	if !httpx.BindJSON(c, &entries) {
+		return
+	}
+	if len(entries) == 0 || len(entries) > maxRuntimeLogEntries {
+		response.AbortBadRequest(c, "invalidComputeRuntimeLogs")
+		return
+	}
+	if err := compute.ForwardRuntimeLogs(c.Request.Context(), node, entries); err != nil {
+		logger.ErrorF(c.Request.Context(), "forward compute runtime logs for node %s: %v", node.NodeID, err)
+		response.AbortInternal(c, errAgentOperationFailed)
+		return
+	}
+	c.JSON(http.StatusOK, response.OKNil())
+}
+
 func describeComputeAssignments(ctx context.Context, node *model.OpenFlareNode) (map[string]configResource, error) {
 	if !node.HasCapability(protocol.ComputeExecutorCapability) {
 		return nil, nil

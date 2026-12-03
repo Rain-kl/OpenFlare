@@ -18,7 +18,10 @@ import {
 } from '@/lib/services/openflare/compute';
 import { getErrorMessage } from '@/lib/utils';
 
-import { useComputePages } from '../../components/compute-data';
+import {
+  computeExecutorsKey,
+  useComputePages,
+} from '../../components/compute-data';
 
 export function ExecutionMetrics({
   projectId,
@@ -43,7 +46,7 @@ export function ExecutionMetrics({
     ),
   );
   const nodes = useQuery({
-    queryKey: ['openflare', 'compute-executors'],
+    queryKey: computeExecutorsKey,
     queryFn: () => NodeService.listNodes(),
   });
   const execution = useQuery({

@@ -140,7 +140,7 @@ func TestRouteCanMoveAwayFromAlreadyMissingPagesProject(t *testing.T) {
 func TestComputeRouteBindsProjectWithoutOrigin(t *testing.T) {
 	t.Cleanup(setupProxyRouteTestDB(t))
 	ctx := t.Context()
-	require.NoError(t, db.DB(ctx).AutoMigrate(&model.ComputeTarget{}, &model.OpenFlareNodeTag{}, &model.OpenFlareNodeTagBinding{}, &model.ComputeProject{}))
+	require.NoError(t, db.DB(ctx).AutoMigrate(&model.ComputeTarget{}, &model.ComputeTargetNode{}, &model.OpenFlareNodeTag{}, &model.OpenFlareNodeTagBinding{}, &model.ComputeProject{}))
 	project := &model.ComputeProject{Name: "compute"}
 	require.NoError(t, repository.CreateComputeProject(ctx, project))
 	domain := createZoneDomain(t, ctx, "function.example.com", nil)

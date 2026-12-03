@@ -6,6 +6,7 @@ mod metrics;
 mod package;
 mod relay;
 mod resources;
+mod runtime_logs;
 
 use anyhow::{bail, ensure, Context, Result};
 use bytes::Bytes;

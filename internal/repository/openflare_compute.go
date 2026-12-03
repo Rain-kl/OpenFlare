@@ -6,10 +6,12 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/pkg/util"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -27,6 +29,10 @@ var (
 	ErrComputeAttemptChanged = errors.New("compute preparation attempt changed")
 	// ErrComputeReportSuperseded indicates a newer report already arrived.
 	ErrComputeReportSuperseded = errors.New("compute readiness report superseded")
+	// ErrComputeProjectInUse indicates that a site still points to the application.
+	ErrComputeProjectInUse = errors.New("compute project is bound to a site")
+	// ErrComputeRuntimeState indicates that the project cannot perform the requested action.
+	ErrComputeRuntimeState = errors.New("compute runtime action is unavailable")
 )
 
 // CreateComputeProject creates the project with no regional targets.
@@ -34,11 +40,40 @@ func CreateComputeProject(ctx context.Context, project *model.ComputeProject) er
 	return db.DB(ctx).Create(project).Error
 }
 
-// ListComputeProjects returns a bounded page ordered by decreasing ID.
-func ListComputeProjects(ctx context.Context, before uint, limit int) ([]model.ComputeProject, error) {
+// ComputeProjectList describes a filtered page of applications.
+type ComputeProjectList struct {
+	Before uint
+	Limit  int
+	Offset int
+	Search string
+	Status string
+	Sort   string
+}
+
+// ListComputeProjects returns a bounded page of applications and their deployment targets.
+func ListComputeProjects(ctx context.Context, input ComputeProjectList) ([]model.ComputeProject, error) {
 	items := make([]model.ComputeProject, 0)
 	conn := db.DB(ctx)
-	if err := computeList(conn.Session(&gorm.Session{}).Model(&model.ComputeProject{}), before, limit).Find(&items).Error; err != nil {
+	query := conn.Session(&gorm.Session{}).Model(&model.ComputeProject{})
+	if search := strings.TrimSpace(input.Search); search != "" {
+		query = query.Where(`LOWER(name) LIKE ? ESCAPE '\'`, "%"+util.EscapeLike(strings.ToLower(search))+"%")
+	}
+	const hasTargets = "EXISTS (SELECT 1 FROM of_compute_targets WHERE project_id = of_compute_projects.id)"
+	switch input.Status {
+	case "configured":
+		query = query.Where(hasTargets).Where("stopped = ?", false)
+	case "stopped":
+		query = query.Where("stopped = ?", true)
+	case "unpublished":
+		query = query.Where("NOT "+hasTargets).Where("stopped = ?", false)
+	}
+	switch input.Sort {
+	case "updated":
+		query = query.Order("updated_at DESC")
+	case "name":
+		query = query.Order("LOWER(name)")
+	}
+	if err := computeList(query.Offset(input.Offset), input.Before, input.Limit).Find(&items).Error; err != nil {
 		return nil, err
 	}
 	return items, loadComputeTargets(conn, items)
@@ -53,6 +88,62 @@ func GetComputeProject(ctx context.Context, projectID uint) (model.ComputeProjec
 	}
 	err := loadComputeTargets(conn, projects)
 	return projects[0], err
+}
+
+// RenameComputeProject changes an application name independently of the deployment revision.
+func RenameComputeProject(ctx context.Context, ownerID uint64, projectID uint, name string) (model.ComputeProject, error) {
+	var project model.ComputeProject
+	err := RunInTransaction(db.WithPrimaryReads(ctx), func(tx *gorm.DB) error {
+		if err := lockComputeProject(tx, projectID, &project); err != nil {
+			return err
+		}
+		if ownerID == 0 || project.OwnerUserID != ownerID {
+			return gorm.ErrRecordNotFound
+		}
+		if project.Name != name {
+			project.Name = name
+			if err := tx.Select("name", "updated_at").Updates(&project).Error; err != nil {
+				return err
+			}
+		}
+		return withComputeTargetNodes(tx).Where("project_id = ?", projectID).Order("region_id").Find(&project.Targets).Error
+	})
+	return project, err
+}
+
+// DeleteComputeProject removes an unbound application and releases its packages in the same transaction.
+func DeleteComputeProject(ctx context.Context, ownerID uint64, projectID uint, removePackages func(*gorm.DB, []uint64) error) error {
+	return RunInTransaction(db.WithPrimaryReads(ctx), func(tx *gorm.DB) error {
+		var project model.ComputeProject
+		if err := lockComputeProject(tx, projectID, &project); err != nil {
+			return err
+		}
+		if ownerID == 0 || project.OwnerUserID != ownerID {
+			return gorm.ErrRecordNotFound
+		}
+		var routes int64
+		if err := tx.Model(&model.ProxyRoute{}).Where("compute_project_id = ?", projectID).Count(&routes).Error; err != nil {
+			return err
+		}
+		if routes > 0 {
+			return ErrComputeProjectInUse
+		}
+		if _, err := clearComputeProjectTargets(tx, projectID); err != nil {
+			return err
+		}
+		var uploads []uint64
+		if err := tx.Model(&model.ComputeDeployment{}).Where("project_id = ? AND upload_id > 0", projectID).
+			Order("upload_id").Distinct("upload_id").Pluck("upload_id", &uploads).Error; err != nil {
+			return err
+		}
+		if err := removePackages(tx, uploads); err != nil {
+			return err
+		}
+		if err := tx.Where("project_id = ?", projectID).Delete(&model.ComputeDeployment{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&project).Error
+	})
 }
 
 // ListComputeDeployments returns the immutable deployment history and replica status.
@@ -113,6 +204,10 @@ func computeList(query *gorm.DB, before uint, limit int) *gorm.DB {
 // CreateComputeDeployment checks the stored object before linking it to history.
 func CreateComputeDeployment(ctx context.Context, deployment *model.ComputeDeployment, uploadType string) error {
 	return RunInTransaction(ctx, func(tx *gorm.DB) error {
+		var project model.ComputeProject
+		if err := lockComputeProject(tx, deployment.ProjectID, &project); err != nil {
+			return err
+		}
 		stored, err := GetUploadByIDForUpdateTx(tx, deployment.UploadID)
 		if err != nil {
 			return err
@@ -133,37 +228,77 @@ func HasComputeDeploymentUploadTx(tx *gorm.DB, uploadID uint64) (bool, error) {
 
 // RevokeComputeProject clears all regional targets and fences previous intent revisions.
 func RevokeComputeProject(ctx context.Context, ownerID uint64, projectID uint, revision uint64) (model.ComputeProject, error) {
-	return updateComputeIntent(ctx, projectID, revision, func(tx *gorm.DB, project *model.ComputeProject) error {
-		if ownerID == 0 || project.OwnerUserID != ownerID {
-			return gorm.ErrRecordNotFound
-		}
+	return updateComputeIntent(ctx, ownerID, projectID, revision, func(tx *gorm.DB, project *model.ComputeProject) error {
 		now := time.Now().UTC()
 		if err := tx.Model(&model.ComputeDeployment{}).Where("project_id = ? AND last_targeted_at IS NOT NULL", projectID).
 			UpdateColumn(computeTargetedAtColumn, now).Error; err != nil {
 			return err
 		}
-		removedTargets := tx.Where("project_id = ?", projectID).Delete(&model.ComputeTarget{})
-		if removedTargets.Error != nil {
-			return removedTargets.Error
-		}
-		removedReplicas := tx.Where("deployment_id IN (?)", tx.Model(&model.ComputeDeployment{}).
-			Select("id").Where("project_id = ?", projectID)).Delete(&model.ComputePreparation{})
-		if removedReplicas.Error != nil {
-			return removedReplicas.Error
-		}
-		if removedTargets.RowsAffected == 0 && removedReplicas.RowsAffected == 0 {
-			return nil
+		changed, err := clearComputeProjectTargets(tx, projectID)
+		if err != nil || !changed {
+			return err
 		}
 		project.IntentRevision++
-		return tx.Select("intent_revision", "updated_at").Updates(project).Error
+		project.Stopped = false
+		return tx.Select("intent_revision", "stopped", "updated_at").Updates(project).Error
 	})
 }
 
-func updateComputeIntent(ctx context.Context, projectID uint, revision uint64, update func(*gorm.DB, *model.ComputeProject) error) (model.ComputeProject, error) {
+// ChangeComputeRuntime applies a project-wide lifecycle action without changing deployment targets.
+func ChangeComputeRuntime(ctx context.Context, ownerID uint64, projectID uint, revision uint64, action string) (model.ComputeProject, error) {
+	return updateComputeIntent(ctx, ownerID, projectID, revision, func(tx *gorm.DB, project *model.ComputeProject) error {
+		targets := tx.Where("project_id = ?", projectID)
+		if err := withComputeTargetNodes(targets).Order("region_id").Find(&project.Targets).Error; err != nil {
+			return err
+		}
+		if len(project.Targets) == 0 || (action == "restart" && project.Stopped) {
+			return ErrComputeRuntimeState
+		}
+		stopping := action == "stop"
+		if action != "restart" && project.Stopped == stopping {
+			return nil
+		}
+		project.IntentRevision++
+		project.Stopped = stopping
+		if !stopping {
+			project.RuntimeGeneration = project.IntentRevision
+		}
+		if err := tx.Model(&model.ComputeTarget{}).Where("project_id = ?", projectID).
+			UpdateColumn("revision", project.IntentRevision).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("deployment_id IN (?)", tx.Model(&model.ComputeDeployment{}).Select("id").Where("project_id = ?", projectID)).
+			Delete(&model.ComputePreparation{}).Error; err != nil {
+			return err
+		}
+		for index := range project.Targets {
+			project.Targets[index].Revision = project.IntentRevision
+		}
+		return tx.Select("intent_revision", "stopped", "runtime_generation", "updated_at").Updates(project).Error
+	})
+}
+
+func clearComputeProjectTargets(tx *gorm.DB, projectID uint) (bool, error) {
+	if err := tx.Where("project_id = ?", projectID).Delete(&model.ComputeTargetNode{}).Error; err != nil {
+		return false, err
+	}
+	targets := tx.Where("project_id = ?", projectID).Delete(&model.ComputeTarget{})
+	if targets.Error != nil {
+		return false, targets.Error
+	}
+	replicas := tx.Where("deployment_id IN (?)", tx.Model(&model.ComputeDeployment{}).
+		Select("id").Where("project_id = ?", projectID)).Delete(&model.ComputePreparation{})
+	return targets.RowsAffected > 0 || replicas.RowsAffected > 0, replicas.Error
+}
+
+func updateComputeIntent(ctx context.Context, ownerID uint64, projectID uint, revision uint64, update func(*gorm.DB, *model.ComputeProject) error) (model.ComputeProject, error) {
 	var project model.ComputeProject
 	err := RunInTransaction(db.WithPrimaryReads(ctx), func(tx *gorm.DB) error {
 		if err := lockComputeProject(tx, projectID, &project); err != nil {
 			return err
+		}
+		if ownerID == 0 || project.OwnerUserID != ownerID {
+			return gorm.ErrRecordNotFound
 		}
 		if project.IntentRevision != revision {
 			return ErrComputeIntentChanged
@@ -231,11 +366,11 @@ func computeAssignments(conn *gorm.DB, node *model.OpenFlareNode) *gorm.DB {
 	now := time.Now().UTC()
 	return eligibleComputeReplicas(conn.Table("of_compute_deployments AS d").
 		Select(`d.id, d.project_id, r.executor_node_id, d.upload_id, d.runtime, d.package_sha256, d.package_size, d.created_at,
-			r.revision, r.attempt, (target.deployment_id IS NOT NULL) AS target, r.serving AS active`).
+			r.revision, r.attempt, p.runtime_generation, (target.deployment_id IS NOT NULL) AS target, r.serving AS active`).
 		Joins("JOIN of_compute_projects AS p ON p.id = d.project_id").
 		Joins("JOIN of_compute_replicas AS r ON r.deployment_id = d.id")).
 		Joins("LEFT JOIN of_compute_targets AS target ON target.project_id = p.id AND target.region_id = r.region_id AND target.deployment_id = d.id AND target.revision = r.revision AND r.retire_at IS NULL").
-		Where("d.upload_id > 0").
+		Where("d.upload_id > 0 AND p.stopped = ?", false).
 		Where("r.executor_node_id = ? AND n.access_token = ? AND n.owner_user_id = p.owner_user_id", node.ID, node.AccessToken).
 		Where("(r.retire_at > ? OR (r.retire_at IS NULL AND r.region_id = "+computeNodeRegion+" AND (r.serving OR target.deployment_id IS NOT NULL)))", now)
 }

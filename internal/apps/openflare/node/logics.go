@@ -129,6 +129,7 @@ type View struct {
 	IsQuarantined             bool                   `json:"is_quarantined"`
 	Monitoring                *MonitoringView        `json:"monitoring,omitempty"`
 	ComputeCapacity           *model.ComputeCapacity `json:"compute_capacity,omitempty"`
+	ComputeTargetExecutor     bool                   `json:"compute_target_executor,omitempty"`
 	ComputeCapacityAt         *time.Time             `json:"compute_capacity_at,omitempty"`
 	ComputeInvokeSocket       string                 `json:"compute_invoke_socket,omitempty"`
 	HostFingerprint           string                 `json:"host_fingerprint,omitempty"`

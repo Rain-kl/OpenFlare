@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useQueries, useQuery } from '@tanstack/react-query';
+import { Settings2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
 import {
@@ -11,6 +12,7 @@ import {
   LoadingStateWithBorder,
   StatusBadge,
 } from '@/components/common';
+import { Button } from '@/components/ui/button';
 import {
   Table,
   TableBody,
@@ -30,10 +32,15 @@ import {
   computeDeploymentKey,
   computeDeploymentsKey,
   type ComputeProject,
+  type ComputeTarget,
 } from '@/lib/services/openflare/compute';
 import { formatBytes } from '@/lib/utils/metrics';
 
-import { useComputePages } from '../../components/compute-data';
+import {
+  computeExecutorsKey,
+  isExecutorInRegion,
+  useComputePages,
+} from '../../components/compute-data';
 import { useComputeRoutes } from './domains-tab';
 
 type InstanceStatusRow = {
@@ -42,13 +49,16 @@ type InstanceStatusRow = {
   servingDeploymentId?: number;
   ready: boolean;
   offline: boolean;
+  unavailable: boolean;
 };
 
-function nodeRegionId(node: NodeItem): number {
-  return node.tags?.find((tag) => tag.kind === 'region')?.tag_id ?? 0;
-}
-
-export function OverviewTab({ project }: { project: ComputeProject }) {
+export function OverviewTab({
+  project,
+  onEditTarget,
+}: {
+  project: ComputeProject;
+  onEditTarget: (target: ComputeTarget) => void;
+}) {
   const t = useTranslations('compute');
   const topology = useTranslations('networkTopology');
   const targets = project.targets ?? [];
@@ -60,11 +70,11 @@ export function OverviewTab({ project }: { project: ComputeProject }) {
   const deploymentsQuery = useComputePages(
     computeDeploymentsKey(project.id),
     (before) => ComputeService.listDeployments(project.id, before),
-    targets.length ? 3000 : false,
+    targets.length && !project.stopped ? 3000 : false,
   );
   const { query: routeQuery, routes } = useComputeRoutes(project.id);
   const nodes = useQuery({
-    queryKey: ['openflare', 'compute-executors'],
+    queryKey: computeExecutorsKey,
     queryFn: () => NodeService.listNodes(),
     enabled: targets.length > 0,
     refetchInterval: targets.length ? 10000 : false,
@@ -101,14 +111,13 @@ export function OverviewTab({ project }: { project: ComputeProject }) {
 
   const nodesById = new Map(nodes.data?.map((node) => [node.id, node]));
   const regions = targets.map((target) => {
-    const matchedIds = new Set<number>();
+    const fixed = target.executor_nodes?.map(({ node_id }) => node_id) ?? [];
+    const matchedIds = new Set(fixed);
     const servingVersions = new Map<number, number>();
     for (const node of nodesById.values()) {
       if (
-        node.node_type === 'compute_node' &&
-        node.owner_user_id === project.owner_user_id &&
-        node.status !== 'quarantined' &&
-        nodeRegionId(node) === target.region_id
+        !fixed.length &&
+        isExecutorInRegion(node, project.owner_user_id, target.region_id)
       ) {
         matchedIds.add(node.id);
       }
@@ -117,7 +126,9 @@ export function OverviewTab({ project }: { project: ComputeProject }) {
       const isTarget = deployment.id === target.deployment_id;
       for (const replica of deployment.replicas ?? []) {
         if (replica.region_id !== target.region_id) continue;
+        if (fixed.length && !matchedIds.has(replica.executor_node_id)) continue;
         const serving =
+          !project.stopped &&
           replica.serving &&
           replica.ready_until &&
           Date.parse(replica.ready_until) > now;
@@ -143,6 +154,16 @@ export function OverviewTab({ project }: { project: ComputeProject }) {
           servingDeploymentId,
           ready: servingDeploymentId === target.deployment_id,
           offline: node != null && node.status !== 'online',
+          unavailable: Boolean(
+            fixed.length &&
+              nodes.isSuccess &&
+              (!node ||
+                !isExecutorInRegion(
+                  node,
+                  project.owner_user_id,
+                  target.region_id,
+                )),
+          ),
         };
       });
     return {
@@ -223,18 +244,41 @@ export function OverviewTab({ project }: { project: ComputeProject }) {
                     scope='rowgroup'
                     className='h-auto py-2 whitespace-normal'
                   >
-                    <div className='flex flex-wrap items-center gap-x-3 gap-y-1'>
-                      <span className='font-semibold wrap-anywhere'>
-                        {regionName(target.region_id)}
-                      </span>
-                      <span className='text-xs text-muted-foreground'>
-                        {t('targetVersion', { version: target.deployment_id })}
-                      </span>
-                      <span className='text-xs text-muted-foreground tabular-nums'>
-                        {hasTarget && nodes.isSuccess
-                          ? t('regionProgress', { ready, total: rows.length })
-                          : t('unavailable')}
-                      </span>
+                    <div className='flex flex-wrap items-center justify-between gap-2'>
+                      <div className='flex flex-wrap items-center gap-x-3 gap-y-1'>
+                        <span className='font-semibold wrap-anywhere'>
+                          {regionName(target.region_id)}
+                        </span>
+                        <span className='text-xs text-muted-foreground'>
+                          {t('targetVersion', {
+                            version: target.deployment_id,
+                          })}
+                        </span>
+                        <span className='text-xs text-muted-foreground tabular-nums'>
+                          {project.stopped
+                            ? t('stopped')
+                            : hasTarget && nodes.isSuccess
+                              ? t('regionProgress', {
+                                  ready,
+                                  total: rows.length,
+                                })
+                              : t('unavailable')}
+                        </span>
+                        {Boolean(target.executor_nodes?.length) && (
+                          <span className='text-xs text-muted-foreground'>
+                            {t('selectExecutors')}
+                          </span>
+                        )}
+                      </div>
+                      <Button
+                        variant='ghost'
+                        size='xs'
+                        onClick={() => onEditTarget(target)}
+                        aria-label={`${regionName(target.region_id)} · ${t('deploymentTargetSettings')}`}
+                      >
+                        <Settings2 data-icon='inline-start' />
+                        {t('deploymentTargetSettings')}
+                      </Button>
                     </div>
                   </TableHead>
                 </TableRow>
@@ -258,27 +302,34 @@ export function OverviewTab({ project }: { project: ComputeProject }) {
                   const versionLabel = row.servingDeploymentId
                     ? `#${row.servingDeploymentId}`
                     : '—';
-                  const statusBadge = row.ready
-                    ? {
-                        tone: 'success' as const,
-                        label: topology('versionLoaded'),
-                      }
-                    : row.offline
-                      ? {
-                          tone: 'neutral' as const,
-                          label: t('offlinePendingSync'),
-                        }
-                      : !hasTarget
-                        ? { tone: 'neutral' as const, label: t('unavailable') }
-                        : row.servingDeploymentId
+                  const statusBadge = project.stopped
+                    ? { tone: 'neutral' as const, label: t('stopped') }
+                    : row.unavailable
+                      ? { tone: 'neutral' as const, label: t('unavailable') }
+                      : row.ready
+                        ? {
+                            tone: 'success' as const,
+                            label: topology('versionLoaded'),
+                          }
+                        : row.offline
                           ? {
-                              tone: 'warning' as const,
-                              label: t('rollingDeployment'),
+                              tone: 'neutral' as const,
+                              label: t('offlinePendingSync'),
                             }
-                          : {
-                              tone: 'info' as const,
-                              label: t('rollingDeployment'),
-                            };
+                          : !hasTarget
+                            ? {
+                                tone: 'neutral' as const,
+                                label: t('unavailable'),
+                              }
+                            : row.servingDeploymentId
+                              ? {
+                                  tone: 'warning' as const,
+                                  label: t('rollingDeployment'),
+                                }
+                              : {
+                                  tone: 'info' as const,
+                                  label: t('rollingDeployment'),
+                                };
                   return (
                     <TableRow key={row.nodeId}>
                       <TableCell className='max-w-56 whitespace-normal wrap-anywhere'>

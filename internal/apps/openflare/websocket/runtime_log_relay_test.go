@@ -60,7 +60,7 @@ func TestRuntimeLogRelayUsesEphemeralRedactedPublications(t *testing.T) {
 	require.NoError(t, WaitRuntimeLogReady(ctx, view))
 
 	const privateLine = "example private runtime log"
-	payload := runtimeLogPayload(privateLine)
+	payload := protocol.RuntimeLogPayload(privateLine)
 	require.NotContains(t, rediscmd.CmdString(redis.NewIntCmd(ctx, "publish", topic, payload)), privateLine)
 	agent.dispatchRuntimeLogFrame(protocol.RuntimeLogFrame{StreamID: subscription.StreamID, Lines: []string{privateLine}})
 	frame := receiveRuntimeLogTestEvent(t, ctx, view.Frames)

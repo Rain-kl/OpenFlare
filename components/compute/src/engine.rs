@@ -1,3 +1,4 @@
+use crate::runtime_logs::RuntimeLogs;
 use anyhow::{anyhow, Context, Result};
 use http::{Request, Response};
 use http_body_util::BodyExt;
@@ -60,12 +61,16 @@ impl Runtime {
             .map_err(|error| error.context("resolve WASI HTTP imports"))?;
         let pre =
             ProxyPre::new(instance).map_err(|error| error.context("link WASI HTTP export"))?;
-        Ok(Function { pre })
+        Ok(Function {
+            pre,
+            runtime_logs: None,
+        })
     }
 }
 
 pub(crate) struct Function {
     pre: ProxyPre<Invocation>,
+    runtime_logs: Option<(u64, RuntimeLogs)>,
 }
 
 pub(crate) struct StreamingResponse {
@@ -74,6 +79,10 @@ pub(crate) struct StreamingResponse {
 }
 
 impl Function {
+    pub(crate) fn capture_runtime_logs(&mut self, deployment_id: u64, logs: RuntimeLogs) {
+        self.runtime_logs = Some((deployment_id, logs));
+    }
+
     pub(crate) async fn verify_instance(&self) -> Result<()> {
         let mut store = self.store()?;
         tokio::time::timeout(EXECUTION_TIMEOUT, self.pre.instantiate_async(&mut store))
@@ -148,7 +157,12 @@ impl Function {
     }
 
     fn store(&self) -> Result<Store<Invocation>> {
-        let mut store = Store::new(self.pre.engine(), Invocation::new());
+        let mut wasi = WasiCtx::builder();
+        if let Some((deployment_id, logs)) = &self.runtime_logs {
+            wasi.stdout(logs.output(*deployment_id, "stdout"))
+                .stderr(logs.output(*deployment_id, "stderr"));
+        }
+        let mut store = Store::new(self.pre.engine(), Invocation::new(wasi.build()));
         store.limiter(|state| &mut state.limits);
         store.set_fuel(FUEL_PER_CALL)?;
         store.set_epoch_deadline(EpochTicker::ticks_for(EXECUTION_TIMEOUT));
@@ -178,9 +192,9 @@ struct Invocation {
 }
 
 impl Invocation {
-    fn new() -> Self {
+    fn new(wasi: WasiCtx) -> Self {
         Self {
-            wasi: WasiCtx::builder().build(),
+            wasi,
             http: WasiHttpCtx::new(),
             table: ResourceTable::new(),
             hooks: PrivateHttp,

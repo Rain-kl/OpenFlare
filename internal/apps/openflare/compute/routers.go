@@ -30,15 +30,29 @@ type revokeTarget struct {
 	IntentRevision *uint64 `json:"intent_revision" binding:"required"`
 }
 
-type deployTargetInput struct {
-	DeploymentID   uint    `json:"deployment_id" binding:"required"`
-	RegionID       uint    `json:"region_id"`
+type runtimeInput struct {
 	IntentRevision *uint64 `json:"intent_revision" binding:"required"`
+	Action         string  `json:"action" binding:"required,oneof=start stop restart"`
+}
+
+type deployTargetInput struct {
+	DeploymentID    uint    `json:"deployment_id" binding:"required"`
+	RegionID        uint    `json:"region_id"`
+	IntentRevision  *uint64 `json:"intent_revision" binding:"required"`
+	ExecutorNodeIDs *[]uint `json:"executor_node_ids,omitempty" binding:"omitempty,max=256,dive,gt=0"`
 }
 
 type listQuery struct {
 	Before uint `form:"before"`
 	Limit  int  `form:"limit" binding:"min=0,max=100"`
+}
+
+type projectListQuery struct {
+	listQuery
+	Offset int    `form:"offset" binding:"min=0"`
+	Search string `form:"search" binding:"max=128"`
+	Status string `form:"status" binding:"omitempty,oneof=configured stopped unpublished"`
+	Sort   string `form:"sort" binding:"omitempty,oneof=updated name created"`
 }
 
 // CreateProjectHandler creates a function project.
@@ -70,7 +84,7 @@ func CreateProjectHandler(c *gin.Context) {
 	respond(c, project, err)
 }
 
-// ListProjectsHandler lists projects in reverse creation order.
+// ListProjectsHandler lists projects with optional search, filtering and sorting.
 // @Summary 列出边缘计算项目
 // @Tags openflare-compute
 // @Produce json
@@ -78,6 +92,10 @@ func CreateProjectHandler(c *gin.Context) {
 // @Security AccessTokenAuth
 // @Param before query int false "返回 ID 小于该值的项目"
 // @Param limit query int false "返回数量，默认 50，最大 100"
+// @Param offset query int false "跳过匹配结果数"
+// @Param search query string false "按应用名称搜索"
+// @Param status query string false "部署状态" Enums(configured, stopped, unpublished)
+// @Param sort query string false "排序方式" Enums(updated, name, created)
 // @Success 200 {object} response.Any{data=[]model.ComputeProject}
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any
@@ -85,11 +103,16 @@ func CreateProjectHandler(c *gin.Context) {
 // @Failure 500 {object} response.Any
 // @Router /api/v1/d/compute [get]
 func ListProjectsHandler(c *gin.Context) {
-	query, ok := bindListQuery(c)
-	if !ok {
+	query := projectListQuery{listQuery: listQuery{Limit: 50}}
+	if c.ShouldBindQuery(&query) != nil || query.Limit == 0 ||
+		(query.Before > 0 && (query.Offset > 0 || query.Sort == "updated" || query.Sort == "name")) {
+		response.AbortBadRequest(c, "invalidComputeListQuery")
 		return
 	}
-	projects, err := repository.ListComputeProjects(db.WithPrimaryReads(c.Request.Context()), query.Before, query.Limit)
+	projects, err := repository.ListComputeProjects(db.WithPrimaryReads(c.Request.Context()), repository.ComputeProjectList{
+		Before: query.Before, Limit: query.Limit, Offset: query.Offset,
+		Search: query.Search, Status: query.Status, Sort: query.Sort,
+	})
 	respond(c, projects, err)
 }
 
@@ -113,6 +136,67 @@ func GetProjectHandler(c *gin.Context) {
 	}
 	project, err := repository.GetComputeProject(db.WithPrimaryReads(c.Request.Context()), id)
 	respond(c, project, err)
+}
+
+// RenameProjectHandler updates the name of a Compute project.
+// @Summary 修改边缘计算应用名称
+// @Tags openflare-compute
+// @Accept json
+// @Produce json
+// @Security SessionCookie
+// @Security AccessTokenAuth
+// @Param id path int true "项目 ID"
+// @Param body body projectInput true "应用名称"
+// @Success 200 {object} response.Any{data=model.ComputeProject}
+// @Failure 400 {object} response.Any
+// @Failure 401 {object} response.Any
+// @Failure 404 {object} response.Any
+// @Failure 500 {object} response.Any
+// @Router /api/v1/d/compute/{id} [patch]
+func RenameProjectHandler(c *gin.Context) {
+	id, ok := httpx.IDParam(c)
+	if !ok {
+		return
+	}
+	var input projectInput
+	if c.ShouldBindJSON(&input) != nil {
+		response.AbortBadRequest(c, errInvalidName.Error())
+		return
+	}
+	user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
+	if !ok || user == nil {
+		response.AbortUnauthorized(c, "computeOperatorRequired")
+		return
+	}
+	project, err := renameProject(c.Request.Context(), user.ID, id, input.Name)
+	respond(c, project, err)
+}
+
+// DeleteProjectHandler removes an unbound project and its deployment history.
+// @Summary 删除边缘计算应用
+// @Tags openflare-compute
+// @Produce json
+// @Security SessionCookie
+// @Security AccessTokenAuth
+// @Param id path int true "项目 ID"
+// @Success 200 {object} response.Any
+// @Failure 400 {object} response.Any
+// @Failure 401 {object} response.Any
+// @Failure 404 {object} response.Any
+// @Failure 409 {object} response.Any
+// @Failure 500 {object} response.Any
+// @Router /api/v1/d/compute/{id} [delete]
+func DeleteProjectHandler(c *gin.Context) {
+	id, ok := httpx.IDParam(c)
+	if !ok {
+		return
+	}
+	user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
+	if !ok || user == nil {
+		response.AbortUnauthorized(c, "computeOperatorRequired")
+		return
+	}
+	respond(c, nil, deleteProject(c.Request.Context(), user.ID, id))
 }
 
 // ListDeploymentsHandler lists immutable deployment history and replica status.
@@ -287,7 +371,7 @@ func bindUploadedArtifact(form *multipart.Form, source deploymentSource) (deploy
 // @Security SessionCookie
 // @Security AccessTokenAuth
 // @Param id path int true "项目 ID"
-// @Param body body deployTargetInput true "运行包、当前修订号与可选执行区"
+// @Param body body deployTargetInput true "运行包、当前修订号、可选执行区与可选计算节点列表"
 // @Success 200 {object} response.Any{data=model.ComputeProject}
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any
@@ -309,7 +393,7 @@ func DeployHandler(c *gin.Context) {
 		response.AbortUnauthorized(c, "computeOperatorRequired")
 		return
 	}
-	project, err := deployTarget(c.Request.Context(), user.ID, id, input.DeploymentID, input.RegionID, *input.IntentRevision)
+	project, err := deployTarget(c.Request.Context(), user.ID, id, input)
 	respond(c, project, err)
 }
 
@@ -348,6 +432,40 @@ func RevokeHandler(c *gin.Context) {
 	respond(c, project, err)
 }
 
+// RuntimeHandler changes the lifecycle state of all targets in a Compute project.
+// @Summary 启动、停止或重启边缘计算应用
+// @Tags openflare-compute
+// @Accept json
+// @Produce json
+// @Security SessionCookie
+// @Security AccessTokenAuth
+// @Param id path int true "项目 ID"
+// @Param body body runtimeInput true "生命周期操作与当前发布意图修订号"
+// @Success 200 {object} response.Any{data=model.ComputeProject}
+// @Failure 400 {object} response.Any
+// @Failure 401 {object} response.Any
+// @Failure 404 {object} response.Any
+// @Failure 409 {object} response.Any
+// @Failure 500 {object} response.Any
+// @Router /api/v1/d/compute/{id}/runtime [post]
+func RuntimeHandler(c *gin.Context) {
+	id, ok := httpx.IDParam(c)
+	if !ok {
+		return
+	}
+	var input runtimeInput
+	if !httpx.BindJSON(c, &input) {
+		return
+	}
+	user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
+	if !ok || user == nil {
+		response.AbortUnauthorized(c, "computeOperatorRequired")
+		return
+	}
+	project, err := changeRuntime(c.Request.Context(), user.ID, id, input)
+	respond(c, project, err)
+}
+
 func bindListQuery(c *gin.Context) (listQuery, bool) {
 	query := listQuery{Limit: 50}
 	if c.ShouldBindQuery(&query) != nil || query.Limit == 0 {
@@ -363,6 +481,8 @@ func respond(c *gin.Context, data any, err error) {
 		c.JSON(http.StatusOK, response.OK(data))
 	case errors.Is(err, errInvalidName), errors.Is(err, errInvalidPackage), errors.Is(err, errInvalidSource):
 		response.AbortBadRequest(c, err.Error())
+	case errors.Is(err, repository.ErrInvalidComputeTargetNodes):
+		response.AbortBadRequest(c, repository.ErrInvalidComputeTargetNodes.Error())
 	case errors.Is(err, errSourceAsset):
 		response.AbortNotFound(c, errSourceAsset.Error())
 	case errors.Is(err, errSourceFetch):
@@ -372,6 +492,10 @@ func respond(c *gin.Context, data any, err error) {
 		response.AbortNotFound(c, "computeResourceNotFound")
 	case errors.Is(err, repository.ErrComputeIntentChanged):
 		response.AbortConflict(c, "computeIntentChanged")
+	case errors.Is(err, repository.ErrComputeProjectInUse):
+		response.AbortConflict(c, "computeProjectInUse")
+	case errors.Is(err, repository.ErrComputeRuntimeState):
+		response.AbortConflict(c, "computeRuntimeStateConflict")
 	case errors.Is(err, upload.ErrIngestStorageReadOnly):
 		response.AbortConflict(c, "computeStorageReadOnly")
 	default:

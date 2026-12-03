@@ -22,15 +22,26 @@ const computeRegionTags = `SELECT t.id FROM of_node_tag_bindings AS b
 
 const computeNodeRegion = `COALESCE((` + computeRegionTags + ` ORDER BY t.id LIMIT 1), 0)`
 
+const computeNodeInTarget = `(NOT EXISTS (
+	SELECT 1 FROM of_compute_target_nodes AS member WHERE member.project_id = target.project_id AND member.region_id = target.region_id
+) OR EXISTS (
+	SELECT 1 FROM of_compute_target_nodes AS member WHERE member.project_id = target.project_id AND member.region_id = target.region_id AND member.node_id = n.id
+))`
+
 const (
 	computeTargetedAtColumn = "last_targeted_at"
 	computeRetireAtColumn   = "retire_at"
+	computeEdgeNodeType     = "edge_node"
 )
+
+// ErrInvalidComputeTargetNodes indicates that at least one selected executor is outside the deployment scope.
+var ErrInvalidComputeTargetNodes = errors.New("invalidComputeTargetNodes")
 
 // LockComputeRegionForRouteTx validates a site route against its application's region catalog.
 func LockComputeRegionForRouteTx(tx *gorm.DB, projectID, regionID uint) error {
 	var project model.ComputeProject
-	if err := tx.Select("owner_user_id").First(&project, projectID).Error; err != nil {
+	if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthShare}).
+		Select("owner_user_id").First(&project, projectID).Error; err != nil {
 		return err
 	}
 	return LockNodeRegionForReferenceTx(tx, project.OwnerUserID, regionID)
@@ -48,7 +59,7 @@ func loadComputeTargets(conn *gorm.DB, projects []model.ComputeProject) error {
 		byID[project.ID] = project
 	}
 	var targets []model.ComputeTarget
-	if err := conn.Where("project_id IN ?", ids).Order("region_id").Find(&targets).Error; err != nil {
+	if err := withComputeTargetNodes(conn).Where("project_id IN ?", ids).Order("region_id").Find(&targets).Error; err != nil {
 		return err
 	}
 	for _, target := range targets {
@@ -58,8 +69,12 @@ func loadComputeTargets(conn *gorm.DB, projects []model.ComputeProject) error {
 	return nil
 }
 
+func withComputeTargetNodes(conn *gorm.DB) *gorm.DB {
+	return conn.Preload("ExecutorNodes", func(query *gorm.DB) *gorm.DB { return query.Order("node_id") })
+}
+
 // DeployComputeTarget records the desired package for a region. Replica leases publish independently.
-func DeployComputeTarget(ctx context.Context, ownerID uint64, projectID, deploymentID, regionID uint, revision uint64) (model.ComputeProject, error) {
+func DeployComputeTarget(ctx context.Context, ownerID uint64, projectID, deploymentID, regionID uint, revision uint64, executorIDs *[]uint) (model.ComputeProject, error) {
 	var project model.ComputeProject
 	err := RunInTransaction(db.WithPrimaryReads(ctx), func(tx *gorm.DB) error {
 		if err := lockComputeProject(tx, projectID, &project); err != nil {
@@ -75,37 +90,119 @@ func DeployComputeTarget(ctx context.Context, ownerID uint64, projectID, deploym
 		if err := tx.Where("id = ? AND project_id = ? AND upload_id > 0", deploymentID, projectID).Take(&deployment).Error; err != nil {
 			return err
 		}
-		var target model.ComputeTarget
-		err := tx.Where("project_id = ? AND region_id = ?", projectID, regionID).Take(&target).Error
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		if err := withComputeTargetNodes(tx).Where("project_id = ?", projectID).Order("region_id").Find(&project.Targets).Error; err != nil {
 			return err
 		}
-		if target.DeploymentID == deploymentID {
-			return tx.Where("project_id = ?", projectID).Order("region_id").Find(&project.Targets).Error
+		var current model.ComputeTarget
+		for _, target := range project.Targets {
+			if target.RegionID == regionID {
+				current = target
+				break
+			}
+		}
+		executors, changed := computeTargetSelection(current, executorIDs)
+		if current.DeploymentID == deploymentID && !changed {
+			return nil
 		}
 		if project.IntentRevision != revision {
 			return ErrComputeIntentChanged
 		}
+		if executorIDs != nil && len(executors) != 0 {
+			if err := validateComputeTargetNodes(tx, ownerID, regionID, executors); err != nil {
+				return err
+			}
+		}
+		if changed {
+			if err := setComputeTargetNodes(tx, projectID, regionID, executors); err != nil {
+				return err
+			}
+		}
 		project.IntentRevision++
 		now := time.Now().UTC()
-		targetedIDs := []uint{deploymentID}
-		if target.DeploymentID != 0 {
-			targetedIDs = append(targetedIDs, target.DeploymentID)
-		}
-		if err := tx.Model(&model.ComputeDeployment{}).Where("project_id = ? AND id IN ?", projectID, targetedIDs).
+		targetIDs := []uint{deploymentID, current.DeploymentID}
+		if err := tx.Model(&model.ComputeDeployment{}).Where("project_id = ? AND id IN ?", projectID, targetIDs).
 			UpdateColumn(computeTargetedAtColumn, now).Error; err != nil {
 			return err
 		}
-		target = model.ComputeTarget{ProjectID: projectID, RegionID: regionID, DeploymentID: deploymentID, Revision: project.IntentRevision}
-		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&target).Error; err != nil {
+		target := model.ComputeTarget{ProjectID: projectID, RegionID: regionID, DeploymentID: deploymentID, Revision: project.IntentRevision}
+		if err := tx.Omit("ExecutorNodes").Clauses(clause.OnConflict{UpdateAll: true}).Create(&target).Error; err != nil {
 			return err
 		}
 		if err := tx.Select("intent_revision", "updated_at").Updates(&project).Error; err != nil {
 			return err
 		}
-		return tx.Where("project_id = ?", projectID).Order("region_id").Find(&project.Targets).Error
+		return withComputeTargetNodes(tx).Where("project_id = ?", projectID).Order("region_id").Find(&project.Targets).Error
 	})
 	return project, err
+}
+
+func computeTargetSelection(current model.ComputeTarget, requested *[]uint) ([]uint, bool) {
+	if requested == nil {
+		return nil, false
+	}
+	ids := slices.Clone(*requested)
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	if len(ids) != len(current.ExecutorNodes) {
+		return ids, true
+	}
+	for index, node := range current.ExecutorNodes {
+		if ids[index] != node.NodeID {
+			return ids, true
+		}
+	}
+	return ids, false
+}
+
+func validateComputeTargetNodes(tx *gorm.DB, ownerID uint64, regionID uint, ids []uint) error {
+	var nodes []model.OpenFlareNode
+	err := tx.Table("of_nodes AS n").Select("n.id, n.engine, n.node_type, n.capabilities_json").
+		Where("n.id IN ? AND n.owner_user_id = ? AND n.engine = 'pingora' AND n.quarantined_at IS NULL", ids, ownerID).
+		Where(computeNodeRegion+" = ?", regionID).Find(&nodes).Error
+	if err != nil {
+		return err
+	}
+	if len(nodes) != len(ids) {
+		return ErrInvalidComputeTargetNodes
+	}
+	for _, node := range nodes {
+		if !IsComputeTargetExecutor(&node) {
+			return ErrInvalidComputeTargetNodes
+		}
+	}
+	return nil
+}
+
+// IsComputeTargetExecutor reports whether the node can be selected for a deployment, including offline instances.
+func IsComputeTargetExecutor(node *model.OpenFlareNode) bool {
+	return node.Engine == "pingora" && !node.IsQuarantined() &&
+		(node.NodeType == model.OpenFlareComputeNodeType ||
+			(node.NodeType == computeEdgeNodeType && node.HasCapability(protocol.ComputeExecutorCapability)))
+}
+
+func setComputeTargetNodes(tx *gorm.DB, projectID, regionID uint, ids []uint) error {
+	if err := tx.Where("project_id = ? AND region_id = ?", projectID, regionID).Delete(&model.ComputeTargetNode{}).Error; err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	members := make([]model.ComputeTargetNode, 0, len(ids))
+	for _, id := range ids {
+		members = append(members, model.ComputeTargetNode{ProjectID: projectID, RegionID: regionID, NodeID: id})
+	}
+	if err := tx.Create(&members).Error; err != nil {
+		return err
+	}
+	packages := tx.Model(&model.ComputeDeployment{}).Select("id").Where("project_id = ?", projectID)
+	excluded := tx.Where("deployment_id IN (?) AND region_id = ? AND executor_node_id NOT IN ? AND retire_at IS NULL", packages, regionID, ids)
+	now := time.Now().UTC()
+	if err := excluded.Session(&gorm.Session{}).Model(&model.ComputePreparation{}).
+		Where("serving = ? AND ready_until > ?", true, now).
+		Updates(map[string]any{computeServingColumn: false, computeRetireAtColumn: now.Add(protocol.ComputeGrantTTL + 15*time.Second)}).Error; err != nil {
+		return err
+	}
+	return excluded.Delete(&model.ComputePreparation{}).Error
 }
 
 const obsoleteComputePackages = `d.upload_id > 0 AND d.last_targeted_at < ?
@@ -145,7 +242,7 @@ func DetachObsoleteComputePackageTx(tx *gorm.DB, projectID, deploymentID uint, n
 // The node acquires each target on heartbeat, including after joining or coming back online.
 func ReconcileComputeTargets(ctx context.Context, node *model.OpenFlareNode) error {
 	if node.OwnerUserID == 0 || node.Engine != "pingora" || !node.HasCapability(protocol.ComputeExecutorCapability) ||
-		(node.NodeType != "edge_node" && node.NodeType != model.OpenFlareComputeNodeType) {
+		(node.NodeType != computeEdgeNodeType && node.NodeType != model.OpenFlareComputeNodeType) {
 		return nil
 	}
 	conn := db.DB(db.WithPrimaryReads(ctx))
@@ -169,7 +266,9 @@ func ReconcileComputeTargets(ctx context.Context, node *model.OpenFlareNode) err
 	err := conn.Session(&gorm.Session{}).Table("of_compute_targets AS target").Select("target.*").
 		Joins("JOIN of_compute_projects AS p ON p.id = target.project_id").
 		Joins("JOIN of_nodes AS n ON n.id = ? AND n.owner_user_id = p.owner_user_id", node.ID).
+		Where("p.stopped = ?", false).
 		Where("target.region_id = ?", nodeRegion).
+		Where(computeNodeInTarget).
 		Where(`NOT EXISTS (SELECT 1 FROM of_compute_replicas AS r WHERE r.deployment_id = target.deployment_id
 			AND r.executor_node_id = n.id AND r.region_id = target.region_id AND (r.serving OR r.revision = target.revision) AND r.retire_at IS NULL)`).
 		Order("target.project_id").Find(&targets).Error
@@ -190,15 +289,22 @@ func assignComputeTarget(ctx context.Context, node *model.OpenFlareNode, target 
 		if err := lockComputeProject(tx, target.ProjectID, &project); err != nil {
 			return err
 		}
+		if project.Stopped {
+			return nil
+		}
 		var current model.ComputeTarget
 		err := tx.Table("of_compute_targets AS target").Select("target.*").
 			Joins("JOIN of_nodes AS n ON n.id = ? AND n.owner_user_id = ? AND n.access_token = ? AND n.quarantined_at IS NULL", node.ID, project.OwnerUserID, node.AccessToken).
-			Where("target.project_id = ? AND target.region_id = "+computeNodeRegion, project.ID).Take(&current).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && current != target) {
+			Where("target.project_id = ? AND target.region_id = "+computeNodeRegion, project.ID).
+			Where(computeNodeInTarget).Take(&current).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
 		}
 		if err != nil {
 			return err
+		}
+		if current.Revision != target.Revision {
+			return nil
 		}
 		replica := model.ComputePreparation{
 			DeploymentID: current.DeploymentID, ExecutorNodeID: node.ID,
@@ -246,7 +352,7 @@ func ListComputeRouting(ctx context.Context, ownerID uint64, now time.Time, roll
 		Select(`target.project_id, target.region_id, target.deployment_id AS target_deployment_id, target.revision AS release_sequence,
 			s.deployment_id, s.ready_until, s.node_id, s.node_type, s.host_fingerprint, s.invoke_socket,
 			s.capabilities, s.node_token, s.load_sample_at, s.capacity`).
-		Joins("JOIN of_compute_projects AS p ON p.id = target.project_id AND p.owner_user_id = ?", ownerID)
+		Joins("JOIN of_compute_projects AS p ON p.id = target.project_id AND p.owner_user_id = ? AND p.stopped = ?", ownerID, false)
 	if rolling {
 		query = query.Joins(`LEFT JOIN (?) AS s ON s.project_id = p.id AND s.node_region = target.region_id
 			AND s.region_id = target.region_id

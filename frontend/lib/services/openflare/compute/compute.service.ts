@@ -1,15 +1,18 @@
 import type { InternalAxiosRequestConfig } from 'axios';
 
-import { apiConfig } from '@/lib/services/core/config';
+import { apiConfig, getApiBaseUrl } from '@/lib/services/core/config';
 
 import { OpenFlareBaseService } from '../base.service';
 import type {
   ComputeDeployment,
   ComputeMetricBucket,
   ComputeProject,
+  ComputeProjectList,
+  ComputeRuntimeAction,
 } from './types';
 
 export const computeQueryKey = ['openflare', 'compute'] as const;
+export const computeProjectsKey = [...computeQueryKey, 'projects'] as const;
 export const computeProjectKey = (id: number) =>
   [...computeQueryKey, id] as const;
 export const computeDeploymentsKey = (id: number) =>
@@ -21,8 +24,11 @@ export const computePageSize = 50;
 export class ComputeService extends OpenFlareBaseService {
   protected static override readonly basePath = '/api/v1/d/compute';
 
-  static listProjects(before = 0) {
-    return this.get<ComputeProject[]>('/', { before, limit: computePageSize });
+  static listProjects(filters: ComputeProjectList) {
+    return this.get<ComputeProject[]>('/', {
+      ...filters,
+      limit: computePageSize,
+    });
   }
 
   static getProject(id: number) {
@@ -44,6 +50,28 @@ export class ComputeService extends OpenFlareBaseService {
 
   static createProject(name: string) {
     return this.post<ComputeProject>('/', { name });
+  }
+
+  static renameProject(id: number, name: string) {
+    return this.patch<ComputeProject>(`/${id}`, { name });
+  }
+
+  static deleteProject(id: number) {
+    return this.delete<void>(`/${id}`);
+  }
+
+  static changeRuntime(project: ComputeProject, action: ComputeRuntimeAction) {
+    return this.post<ComputeProject>(`/${project.id}/runtime`, {
+      action,
+      intent_revision: project.intent_revision,
+    });
+  }
+
+  static openRuntimeLogs(id: number) {
+    const origin = getApiBaseUrl().replace(/\/$/, '');
+    return new EventSource(`${origin}${this.basePath}/${id}/runtime-logs`, {
+      withCredentials: true,
+    });
   }
 
   static listDeployments(projectId: number, before = 0) {
@@ -68,11 +96,13 @@ export class ComputeService extends OpenFlareBaseService {
     project: ComputeProject,
     deploymentId: number,
     regionId: number,
+    executorNodeIds: number[],
   ) {
     return this.post<ComputeProject>(`/${project.id}/deploy`, {
       deployment_id: deploymentId,
       region_id: regionId,
       intent_revision: project.intent_revision,
+      executor_node_ids: executorNodeIds,
     });
   }
 }
