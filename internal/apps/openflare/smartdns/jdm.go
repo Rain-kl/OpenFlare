@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/model"
 )
@@ -26,16 +27,17 @@ const (
 	jdmHitPolicyFirst    = "first"
 	jdmHitPolicyCollect  = "collect"
 
-	jdmKeyMode         = "mode"
-	jdmKeyMaxAnswers   = "max_answers"
-	jdmKeyTTL          = "ttl"
-	jdmKeyUseTags      = "use_tag_weights"
-	jdmKeyWeightLat    = "weights.latency"
-	jdmKeyWeightLoad   = "weights.load"
-	jdmKeyWeightGeo    = "weights.geo"
+	jdmKeyMode        = "mode"
+	jdmKeyMaxAnswers  = "max_answers"
+	jdmKeyTTL         = "ttl"
+	jdmKeyUseTags     = "use_tag_weights"
+	jdmKeyWeightLat   = "weights.latency"
+	jdmKeyWeightLoad  = "weights.load"
+	jdmKeyWeightGeo   = "weights.geo"
 	jdmKeyFilterNodes = "filters.node_ids"
 	jdmKeyFilterCtry  = "filters.countries"
 	jdmKeyFilterTags  = "filters.tags"
+	jdmKeyRouting     = "routing"
 
 	tokKindIdent  = "ident"
 	tokKindString = "string"
@@ -71,9 +73,32 @@ type PolicyWeights struct {
 
 // PolicyFilters constrains candidate edge nodes before scoring.
 type PolicyFilters struct {
+	NodeIDs   []string        `json:"node_ids"`
+	Countries []string        `json:"countries"`
+	Tags      []string        `json:"tags"`
+	Exclude   *PoolExclusions `json:"exclude,omitempty"`
+}
+
+// PoolExclusions removes any node matching a listed identifier, country, or tag.
+type PoolExclusions struct {
 	NodeIDs   []string `json:"node_ids"`
 	Countries []string `json:"countries"`
 	Tags      []string `json:"tags"`
+}
+
+// AnswerPool defines a backup pool and overrides inherited response settings.
+type AnswerPool struct {
+	Filters    PolicyFilters `json:"filters"`
+	MaxAnswers *int          `json:"max_answers,omitempty"`
+	TTL        *int          `json:"ttl,omitempty"`
+	Overflow   bool          `json:"overflow,omitempty"`
+}
+
+// BranchRouting limits a resolved action to its pools or returns no records.
+type BranchRouting struct {
+	Primary PolicyFilters `json:"primary"`
+	Backup  *AnswerPool   `json:"backup,omitempty"`
+	NoData  bool          `json:"no_data,omitempty"`
 }
 
 // PolicyConfig represents structured policy parameters plus an optional visual flow graph.
@@ -118,13 +143,17 @@ type FlowNodeData struct {
 	Filters       *PolicyFilters   `json:"filters,omitempty"`
 	MaxAnswers    *int             `json:"max_answers,omitempty"`
 	TTL           *int             `json:"ttl,omitempty"`
+	StrictPool    bool             `json:"strict_pool,omitempty"`
+	Backup        *AnswerPool      `json:"backup,omitempty"`
+	NoData        bool             `json:"no_data,omitempty"`
 }
 
 // FlowSwitchCase describes one conditional branch in a visual condition node.
 type FlowSwitchCase struct {
-	ID        string `json:"id"`
-	Label     string `json:"label"`
-	Condition string `json:"condition"`
+	ID        string          `json:"id"`
+	Label     string          `json:"label"`
+	Condition string          `json:"condition"`
+	Match     []FlowPredicate `json:"match,omitempty"`
 }
 
 // FlowEdge connects visual builder nodes (and condition case handles).
@@ -137,8 +166,20 @@ type FlowEdge struct {
 
 // JDMDocument follows the zen-engine 2.x BaseDecisionContent JSON wire format.
 type JDMDocument struct {
-	Nodes []JDMNode `json:"nodes"`
-	Edges []JDMEdge `json:"edges"`
+	Nodes   []JDMNode         `json:"nodes"`
+	Edges   []JDMEdge         `json:"edges"`
+	Request *JDMRequestFields `json:"smartdns_request,omitempty"`
+}
+
+// JDMRequestFields describes additional inputs required by the compiled policy.
+type JDMRequestFields struct {
+	PreciseClient bool            `json:"precise_client,omitempty"`
+	IPv4Scope     int             `json:"ipv4_scope,omitempty"`
+	IPv6Scope     int             `json:"ipv6_scope,omitempty"`
+	TimeZones     []string        `json:"time_zones,omitempty"`
+	Strings       []string        `json:"strings,omitempty"`
+	Pools         []BranchRouting `json:"pools,omitempty"`
+	locations     []*time.Location
 }
 
 // JDMNode is one node inside zen-engine JDM JSON.
@@ -173,6 +214,7 @@ type JDMStatement struct {
 // JDMExpressionContent mirrors zen-engine ExpressionNodeContent ("key" + "value").
 type JDMExpressionContent struct {
 	Expressions []JDMExpressionItem `json:"expressions"`
+	PassThrough bool                `json:"passThrough,omitempty"`
 }
 
 // JDMExpressionItem represents a single key assignment in an expressionNode.
@@ -184,24 +226,33 @@ type JDMExpressionItem struct {
 
 // EvalContext provides client & DNS request fields into JDM condition evaluation.
 type EvalContext struct {
-	Country  string `json:"country"`
-	Region   string `json:"region"`
-	ASN      uint32 `json:"asn"`
-	IPFamily string `json:"ip_family"`
-	Domain   string `json:"domain"`
-	QType    string `json:"qtype"`
+	Country       string `json:"country"`
+	Region        string `json:"region"`
+	ASN           uint32 `json:"asn"`
+	IPFamily      string `json:"ip_family"`
+	Domain        string `json:"domain"`
+	QType         string `json:"qtype"`
+	Continent     string
+	ASNName       string
+	ClientIP      string
+	ECSSourceBits *uint8
+	Now           time.Time
+	ipBits        string
+	requestValues map[string]string
 }
 
 // PolicyDecision is the resolved output produced by JDM evaluation before 4-stage scoring.
 type PolicyDecision struct {
-	Mode              string        `json:"mode"`
-	Weights           PolicyWeights `json:"weights"`
-	UseTagWeights     bool          `json:"use_tag_weights"`
-	Filters           PolicyFilters `json:"filters"`
-	MaxAnswers        int           `json:"max_answers"`
-	TTL               int           `json:"ttl"`
-	MatchedNodes      []string      `json:"matched_nodes"`
-	MatchedConditions []string      `json:"matched_conditions"`
+	Mode              string         `json:"mode"`
+	Weights           PolicyWeights  `json:"weights"`
+	UseTagWeights     bool           `json:"use_tag_weights"`
+	Filters           PolicyFilters  `json:"filters"`
+	MaxAnswers        int            `json:"max_answers"`
+	TTL               int            `json:"ttl"`
+	Routing           *BranchRouting `json:"routing,omitempty"`
+	explicitTTL       bool
+	MatchedNodes      []string `json:"matched_nodes"`
+	MatchedConditions []string `json:"matched_conditions"`
 }
 
 func defaultPolicyConfig(strategy string) PolicyConfig {
@@ -282,12 +333,16 @@ func CompileFlowGraphToJDM(graph FlowGraph) (string, error) {
 		Nodes: make([]JDMNode, 0, len(graph.Nodes)),
 		Edges: make([]JDMEdge, 0, len(graph.Edges)),
 	}
+	request := &JDMRequestFields{}
 	for _, n := range graph.Nodes {
-		jNode, err := compileFlowNode(n)
+		jNode, err := compileFlowNode(n, request)
 		if err != nil {
 			return "", err
 		}
 		doc.Nodes = append(doc.Nodes, jNode)
+	}
+	if request.PreciseClient || len(request.TimeZones)+len(request.Strings)+len(request.Pools) > 0 {
+		doc.Request = request
 	}
 	for i, e := range graph.Edges {
 		edgeID := strings.TrimSpace(e.ID)
@@ -311,7 +366,7 @@ func CompileFlowGraphToJDM(graph FlowGraph) (string, error) {
 	return string(raw), nil
 }
 
-func compileFlowNode(n FlowNode) (JDMNode, error) {
+func compileFlowNode(n FlowNode, request *JDMRequestFields) (JDMNode, error) {
 	id := strings.TrimSpace(n.ID)
 	if id == "" || !validJDMIdentifier.MatchString(id) {
 		return JDMNode{}, newLogicError(http.StatusBadRequest, errPolicyGraphInvalid)
@@ -331,28 +386,55 @@ func compileFlowNode(n FlowNode) (JDMNode, error) {
 	case jdmNodeIDOutput, "outputnode":
 		jNode.Type = jdmNodeOutput
 	case "condition", "switch", "switchnode":
-		sw, err := compileSwitchFlowContent(n.Data)
+		sw, err := compileSwitchFlowContent(n.Data, request)
 		if err != nil {
 			return JDMNode{}, err
 		}
 		jNode.Type = jdmNodeSwitch
 		jNode.Content = sw
 	case "action", "expression", "expressionnode":
-		if maxAnswers := n.Data.MaxAnswers; maxAnswers != nil && (*maxAnswers < minPolicyMaxAnswers || *maxAnswers > maxPolicyMaxAnswers) {
-			return JDMNode{}, newLogicError(http.StatusBadRequest, errPolicyMaxAnswersInvalid)
+		data := n.Data
+		if data.NoData {
+			data.MaxAnswers, data.TTL, data.Backup = nil, nil, nil
 		}
-		if ttl := n.Data.TTL; ttl != nil && (*ttl < minPolicyTTL || *ttl > maxPolicyTTL) {
-			return JDMNode{}, newLogicError(http.StatusBadRequest, errPolicyTTLInvalid)
+		if err := validateAnswerSettings(data.MaxAnswers, data.TTL); err != nil {
+			return JDMNode{}, err
 		}
 		jNode.Type = jdmNodeExpression
-		jNode.Content = JDMExpressionContent{Expressions: buildExpressionsFromAction(n.Data)}
+		routing := data.NoData || data.StrictPool || data.Backup != nil || (data.Filters != nil && data.Filters.Exclude != nil)
+		primary := data.Filters
+		if routing {
+			data.Filters = nil
+		}
+		expressions := buildExpressionsFromAction(data)
+		if routing {
+			pool := BranchRouting{Backup: data.Backup, NoData: data.NoData}
+			if primary != nil {
+				pool.Primary = *primary
+			}
+			expressions = append(expressions, JDMExpressionItem{
+				ID: jdmKeyRouting, Key: jdmKeyRouting, Value: fmt.Sprintf("pools.r%d", len(request.Pools)),
+			})
+			request.Pools = append(request.Pools, pool)
+		}
+		jNode.Content = JDMExpressionContent{Expressions: expressions, PassThrough: true}
 	default:
 		return JDMNode{}, newLogicError(http.StatusBadRequest, errPolicyGraphInvalid)
 	}
 	return jNode, nil
 }
 
-func compileSwitchFlowContent(data FlowNodeData) (JDMSwitchContent, error) {
+func validateAnswerSettings(maxAnswers, ttl *int) error {
+	if maxAnswers != nil && (*maxAnswers < minPolicyMaxAnswers || *maxAnswers > maxPolicyMaxAnswers) {
+		return newLogicError(http.StatusBadRequest, errPolicyMaxAnswersInvalid)
+	}
+	if ttl != nil && (*ttl < minPolicyTTL || *ttl > maxPolicyTTL) {
+		return newLogicError(http.StatusBadRequest, errPolicyTTLInvalid)
+	}
+	return nil
+}
+
+func compileSwitchFlowContent(data FlowNodeData, request *JDMRequestFields) (JDMSwitchContent, error) {
 	hitPolicy := strings.ToLower(strings.TrimSpace(data.HitPolicy))
 	if hitPolicy == "" {
 		hitPolicy = jdmHitPolicyFirst
@@ -364,15 +446,16 @@ func compileSwitchFlowContent(data FlowNodeData) (JDMSwitchContent, error) {
 		return JDMSwitchContent{}, newLogicError(http.StatusBadRequest, errPolicyGraphInvalid)
 	}
 	stmts := make([]JDMStatement, 0, len(data.Cases))
-	for _, c := range data.Cases {
+	for idx, c := range data.Cases {
 		cid := strings.TrimSpace(c.ID)
 		if cid == "" || !validJDMIdentifier.MatchString(cid) {
 			return JDMSwitchContent{}, newLogicError(http.StatusBadRequest, errPolicyGraphInvalid)
 		}
-		stmts = append(stmts, JDMStatement{
-			ID:        cid,
-			Condition: strings.TrimSpace(c.Condition),
-		})
+		condition, err := compileCaseCondition(c, request)
+		if err != nil {
+			return JDMSwitchContent{}, newLogicError(http.StatusBadRequest, fmt.Sprintf("SmartDNS branch %d: %s", idx+1, err))
+		}
+		stmts = append(stmts, JDMStatement{ID: cid, Condition: condition})
 	}
 	return JDMSwitchContent{HitPolicy: hitPolicy, Statements: stmts}, nil
 }
@@ -390,26 +473,34 @@ func (p *condParser) parseGroupedExpr() (bool, error) {
 	return val, nil
 }
 
-func (p *condParser) parseContainsCall() (bool, error) {
+func (p *condParser) parseStringCall(function string) (bool, error) {
 	p.pos++
 	if openTok, ok := p.next(); !ok || openTok.kind != tokKindLParen {
-		return false, fmt.Errorf("expected '(' after contains")
+		return false, fmt.Errorf("expected '(' after %s", function)
 	}
 	aTok, ok := p.next()
 	if !ok {
 		return false, fmt.Errorf("expected arg1")
 	}
 	if commaTok, ok := p.next(); !ok || commaTok.kind != tokKindComma {
-		return false, fmt.Errorf("expected ',' in contains")
+		return false, fmt.Errorf("expected ',' in %s", function)
 	}
 	bTok, ok := p.next()
 	if !ok {
 		return false, fmt.Errorf("expected arg2")
 	}
 	if closeTok, ok := p.next(); !ok || closeTok.kind != tokKindRParen {
-		return false, fmt.Errorf("expected ')' after contains")
+		return false, fmt.Errorf("expected ')' after %s", function)
 	}
-	return strings.Contains(strings.ToLower(p.resolveValue(aTok)), strings.ToLower(p.resolveValue(bTok))), nil
+	left, right := p.resolveValue(aTok), p.resolveValue(bTok)
+	switch function {
+	case "startsWith":
+		return strings.HasPrefix(left, right), nil
+	case "matches":
+		return regexp.MatchString(right, left)
+	default:
+		return strings.Contains(strings.ToLower(left), strings.ToLower(right)), nil
+	}
 }
 
 func (p *condParser) parseComparisonExpr() (bool, error) {
@@ -418,7 +509,7 @@ func (p *condParser) parseComparisonExpr() (bool, error) {
 		return false, fmt.Errorf("expected operand")
 	}
 	if lhs.kind == tokKindIdent && (lhs.val == boolLiteralTrue || lhs.val == boolLiteralFalse) {
-		if op, hasOp := p.peek(); !hasOp || op.kind != tokKindOp {
+		if op, hasOp := p.peek(); !hasOp || op.kind != tokKindOp || op.val == "&&" || op.val == "||" {
 			return lhs.val == boolLiteralTrue, nil
 		}
 	}
@@ -438,6 +529,17 @@ func (p *condParser) parseComparisonExpr() (bool, error) {
 		return strings.Contains(strings.ToLower(leftStr), strings.ToLower(p.resolveValue(rhs))), nil
 	case opIn:
 		return p.evalInListOp(leftStr)
+	case ">=", "<":
+		right, ok := p.next()
+		lhs, leftErr := strconv.Atoi(leftStr)
+		rhs, rightErr := strconv.Atoi(p.resolveValue(right))
+		if !ok || leftErr != nil || rightErr != nil {
+			return false, fmt.Errorf("expected numeric operands for %q", opTok.val)
+		}
+		if opTok.val == "<" {
+			return lhs < rhs, nil
+		}
+		return lhs >= rhs, nil
 	default:
 		return false, fmt.Errorf("unsupported operator %q", opTok.val)
 	}
@@ -503,13 +605,24 @@ func (p *condParser) resolveValue(tok condToken) string {
 		return strings.ToUpper(strings.TrimSpace(p.ctx.Region))
 	case "client.asn":
 		return strconv.FormatUint(uint64(p.ctx.ASN), decimalBase)
+	case "client.continent":
+		return strings.ToUpper(strings.TrimSpace(p.ctx.Continent))
+	case "client.asn_name":
+		return p.ctx.ASNName
+	case "client.asn_name_folded":
+		return strings.ToLower(p.ctx.ASNName)
+	case "client.ip_bits":
+		return p.ctx.ipBits
 	case "client.ip_family":
 		return strings.ToLower(strings.TrimSpace(p.ctx.IPFamily))
 	case "domain":
 		return strings.ToLower(strings.TrimSpace(p.ctx.Domain))
-	case "qtype":
+	case predicateQType:
 		return strings.ToUpper(strings.TrimSpace(p.ctx.QType))
 	default:
+		if value, ok := p.ctx.requestValues[tok.val]; ok {
+			return value
+		}
 		return tok.val
 	}
 }

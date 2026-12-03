@@ -25,6 +25,7 @@ import type {
   SmartDNSFlowSwitchCase,
 } from '@/lib/services/openflare';
 import { FlowActionFields } from './flow-action-fields';
+import { BranchMatchFields, isDefaultBranch } from './flow-condition-fields';
 import { canConnectFlow, flowId, flowNodeType } from './flow-graph';
 
 interface FlowInspectorProps {
@@ -211,8 +212,9 @@ function ConditionFields({
       id: flowId('case'),
       label: t('branchPosition', { position: branches.length + 1 }),
       condition: '',
+      match: [{ field: 'country' as const, values: [] }],
     };
-    const fallback = branches.findIndex((item) => !item.condition.trim());
+    const fallback = branches.findIndex(isDefaultBranch);
     const at = fallback === -1 ? branches.length : fallback;
     onBranchesChange([...branches.slice(0, at), branch, ...branches.slice(at)]);
   };
@@ -223,8 +225,7 @@ function ConditionFields({
     onBranchesChange(next);
   };
   const first = (node.data.hit_policy || 'first') === 'first';
-  const earlyFallback =
-    first && branches.slice(0, -1).some((branch) => !branch.condition.trim());
+  const earlyFallback = first && branches.slice(0, -1).some(isDefaultBranch);
 
   return (
     <FieldGroup className='gap-3'>
@@ -310,20 +311,10 @@ function ConditionFields({
               }
             />
           </Field>
-          <Field>
-            <FieldLabel htmlFor={`sdns-flow-branch-expr-${branch.id}`}>
-              {t('branchExpression')}
-            </FieldLabel>
-            <Input
-              id={`sdns-flow-branch-expr-${branch.id}`}
-              className='font-mono'
-              value={branch.condition}
-              placeholder="client.country == 'CN'"
-              onChange={(event) =>
-                updateBranch(branch.id, { condition: event.target.value })
-              }
-            />
-          </Field>
+          <BranchMatchFields
+            branch={branch}
+            onChange={(patch) => updateBranch(branch.id, patch)}
+          />
         </div>
       ))}
     </FieldGroup>

@@ -261,6 +261,7 @@ export type {
   SmartDNSFlowGraph,
   SmartDNSFlowNode,
   SmartDNSFlowNodeData,
+  SmartDNSFlowPredicate,
   SmartDNSFlowSwitchCase,
   SmartDNSInstance,
   SmartDNSUpdateChannel,

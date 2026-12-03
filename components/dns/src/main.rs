@@ -5,6 +5,7 @@ mod control;
 mod engine;
 mod geo;
 mod metrics;
+mod policy_context;
 mod protocol;
 mod quality;
 mod server;
@@ -37,7 +38,8 @@ mod tests {
     use crate::geo::{ClientProfile, GeoLookup};
     use crate::metrics::DnsMetrics;
     use crate::protocol::{
-        CompactQualityEntry, CompactQualitySnapshot, SnapshotEnvelope, SnapshotNode, SnapshotPolicy,
+        CompactQualityEntry, CompactQualitySnapshot, SnapshotEnvelope, SnapshotNode,
+        SnapshotPolicy, SnapshotTag,
     };
     use crate::quality::SnapshotQualityOracle;
     use crate::server::SmartDnsHandler;
@@ -190,6 +192,7 @@ mod tests {
             latitude: None,
             longitude: None,
             from_ecs: false,
+            ..ClientProfile::default()
         };
         let policy = match_policy(&compiled.raw, &compiled.policies, "bench.sdns.example.com")
             .expect("policy matches");
@@ -242,6 +245,7 @@ mod tests {
             latitude: None,
             longitude: None,
             from_ecs: false,
+            ..ClientProfile::default()
         };
         let res_cn = evaluate_and_select(
             &compiled.oracle,
@@ -302,6 +306,145 @@ mod tests {
             res_hot.answers[0].ip,
             IpAddr::V4(Ipv4Addr::new(203, 0, 113, 99))
         );
+    }
+
+    #[tokio::test]
+    async fn visual_branch_routing_from_go_compiler() {
+        let mut env = build_bench_snapshot();
+        let policy = &mut env.policies[0];
+        policy.jdm_json = include_str!("testdata/branch-routing.jdm.json").to_owned();
+        policy.ttl = 45;
+        env.nodes = [
+            ("hk-1", "192.0.2.1", "hk-cn2"),
+            ("hk-2", "192.0.2.2", "hk-cn2"),
+            ("hk-3", "192.0.2.3", "hk-cn2"),
+            ("us-cn2", "192.0.2.4", "us-cn2"),
+            ("intl", "192.0.2.5", ""),
+            ("pinned", "192.0.2.6", ""),
+        ]
+        .into_iter()
+        .map(|(id, ip, tag)| {
+            let mut node = test_node(id, ip, "", "", 20.0, false);
+            if !tag.is_empty() {
+                node.tags.push(SnapshotTag {
+                    slug: tag.into(),
+                    name: tag.into(),
+                    effective_weight: 1.0,
+                });
+            }
+            node
+        })
+        .collect();
+        env.nodes[0].cpu_usage_percent = 80.0;
+        env.nodes[1].bandwidth_mbps = 80.0;
+        env.nodes[1].capacity_bandwidth_mbps = 100;
+        env.nodes[2].active_connections = 80;
+        env.nodes[2].capacity_connections = 100;
+        env.nodes[4].ipv6 = "2001:db8::5".into();
+
+        let mut compiled = CompiledSnapshot::from_envelope(env);
+        let policy = &compiled.policies[0];
+        let client = ClientProfile {
+            client_ip: "223.5.5.5".into(),
+            client_prefix: "223.5.5.0/24".into(),
+            country_iso: "CN".into(),
+            asn: 4134,
+            asn_name: "CHINANET Network".into(),
+            ..ClientProfile::default()
+        };
+        let now = Instant::now();
+        let today = |hour, minute| {
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 3)
+                .unwrap()
+                .and_hms_opt(hour, minute, 0)
+                .unwrap()
+                .and_utc()
+                .timestamp() as u64
+        };
+        let select = |nodes, qtype, time| {
+            evaluate_and_select(
+                &compiled.oracle,
+                nodes,
+                policy,
+                &client,
+                "bench.sdns.example.com",
+                qtype,
+                None,
+                now,
+                time,
+            )
+        };
+        let main = select(&compiled.raw.nodes, "A", today(11, 59))
+            .await
+            .unwrap();
+        assert_eq!(main.answers.len(), 3);
+        assert_eq!(main.ttl, 60);
+        let peak = select(&compiled.raw.nodes, "A", today(12, 0))
+            .await
+            .unwrap();
+        assert_eq!(peak.answers[0].node_id, "us-cn2");
+        assert_eq!(peak.ttl, 30);
+
+        let mut nodes = compiled.raw.nodes.clone();
+        nodes[0].cpu_usage_percent = 81.0;
+        nodes[1].bandwidth_mbps = 81.0;
+        nodes[2].active_connections = 81;
+        let overflow = select(&nodes, "A", today(16, 0)).await.unwrap();
+        assert_eq!(overflow.answers.len(), 1);
+        assert_eq!(overflow.answers[0].node_id, "us-cn2");
+        assert_eq!(overflow.ttl, 30);
+        let mut drained = nodes.clone();
+        drained[3].status = "offline".into();
+        assert!(
+            select(&drained, "A", today(16, 0))
+                .await
+                .unwrap()
+                .answers
+                .is_empty()
+        );
+        assert!(
+            select(&drained, "AAAA", today(16, 0))
+                .await
+                .unwrap()
+                .answers
+                .is_empty()
+        );
+        compiled.raw.nodes = drained;
+
+        let metrics = Arc::new(DnsMetrics::new());
+        let handler = SmartDnsHandler::new(
+            Arc::new(SnapshotStore::with_snapshot(compiled)),
+            Arc::new(GeoLookup::empty()),
+            Arc::new(PrefixRrl::new(1000, 2000)),
+            Arc::new(AnswerCache::new(1024)),
+            Arc::new(HysteresisTracker::new(1024)),
+            metrics.clone(),
+        );
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addr = socket.local_addr().unwrap();
+        let mut server = Server::new(handler);
+        server.register_socket(socket);
+
+        let name = "bench.sdns.example.com.";
+        let exact = "203.0.113.4".parse().unwrap();
+        let coarse = "203.0.113.0".parse().unwrap();
+        let prefix = udp_query(addr, name, RecordType::A, Some((coarse, 24))).await;
+        let subnet = prefix
+            .edns
+            .as_ref()
+            .unwrap()
+            .option(EdnsCode::Subnet)
+            .unwrap();
+        assert!(matches!(subnet, EdnsOption::Subnet(subnet) if subnet.scope_prefix() == 32));
+        assert_eq!(prefix.answers[0].data.to_string(), "192.0.2.5");
+        let pinned = udp_query(addr, name, RecordType::A, Some((exact, 32))).await;
+        assert_eq!(pinned.answers[0].data.to_string(), "192.0.2.6");
+        let nodata = udp_query(addr, name, RecordType::AAAA, Some((exact, 32))).await;
+        assert_eq!(nodata.metadata.response_code, ResponseCode::NoError);
+        assert!(nodata.answers.is_empty());
+        assert_eq!(nodata.authorities[0].ttl, 0);
+        assert_eq!(metrics.cache_hits.load(Ordering::Relaxed), 0);
+        server.shutdown_gracefully().await.unwrap();
     }
 
     #[test]
@@ -723,6 +866,7 @@ mod tests {
             latitude: None,
             longitude: None,
             from_ecs: false,
+            ..ClientProfile::default()
         };
         let now = Instant::now();
         let res_p95 = evaluate_and_select(

@@ -437,20 +437,19 @@ func matchPolicyForDomain(env *protocol.DNSSnapshotEnvelope, domain string) (pro
 	}
 	qdomain := normalizeDomain(domain)
 
-	byID := make(map[uint]protocol.DNSSnapshotPolicy, len(env.Policies))
-	for _, p := range env.Policies {
-		byID[p.ID] = p
-	}
-
 	for _, route := range env.DomainRoutes {
-		if route.TargetHost == qdomain {
-			if p, ok := byID[route.PolicyID]; ok {
-				return p, true
+		matched := route.TargetHost == qdomain
+		if !matched {
+			for _, member := range route.MemberDomains {
+				if matchDomainPattern(member, qdomain) {
+					matched = true
+					break
+				}
 			}
 		}
-		for _, member := range route.MemberDomains {
-			if matchDomainPattern(member, qdomain) {
-				if p, ok := byID[route.PolicyID]; ok {
+		if matched {
+			for _, p := range env.Policies {
+				if p.ID == route.PolicyID {
 					return p, true
 				}
 			}

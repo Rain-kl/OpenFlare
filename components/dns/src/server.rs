@@ -134,7 +134,8 @@ impl RequestHandler for SmartDnsHandler {
                 .await;
         }
 
-        let (client_ip, from_ecs, reply_edns) = extract_client_and_reply_edns(request);
+        let (client_ip, source_bits, mut reply_edns) = extract_client_and_reply_edns(request);
+        let from_ecs = source_bits.is_some();
         let prefix_key = client_prefix_key(client_ip);
         let now = Instant::now();
 
@@ -172,36 +173,6 @@ impl RequestHandler for SmartDnsHandler {
         }
 
         let qtype = info.query.query_type();
-        let cache_key = if qtype == RecordType::A || qtype == RecordType::AAAA {
-            let key = AnswerCacheKey {
-                version: snap.raw.version,
-                qname: info.query.name().clone(),
-                qtype,
-                prefix: prefix_key,
-                from_ecs,
-            };
-            self.metrics.cache_lookups.fetch_add(1, Ordering::Relaxed);
-            if let Some(hit) = self.cache.get_valid(&key, now) {
-                self.metrics.cache_hits.fetch_add(1, Ordering::Relaxed);
-                self.metrics.queries_success.fetch_add(1, Ordering::Relaxed);
-                let out = self
-                    .send_records_response(
-                        request,
-                        response_handle,
-                        hit.rcode,
-                        &hit.answers,
-                        &hit.soa,
-                        reply_edns.as_ref(),
-                    )
-                    .await;
-                self.metrics.record_latency(start.elapsed());
-                return out;
-            }
-            Some(key)
-        } else {
-            None
-        };
-
         let qname_orig = Name::from(info.query.name().clone());
         let clean_qname = normalize_domain(&info.query.name().to_string());
 
@@ -320,8 +291,54 @@ impl RequestHandler for SmartDnsHandler {
             return out;
         };
 
+        if policy.context.precise_client
+            && let (Some(bits), Some(edns)) = (source_bits, reply_edns.as_mut())
+        {
+            let scope = match client_ip {
+                IpAddr::V4(_) => policy.context.ipv4_scope,
+                IpAddr::V6(_) => policy.context.ipv6_scope,
+            };
+            edns.options_mut().remove(EdnsCode::Subnet);
+            edns.options_mut()
+                .insert(EdnsOption::Subnet(ClientSubnet::new(
+                    client_ip,
+                    bits,
+                    bits.max(scope),
+                )));
+        }
+        let cache_key = if !policy.context.precise_client && policy.context.time_zones.is_empty() {
+            let key = AnswerCacheKey {
+                version: snap.raw.version,
+                qname: info.query.name().clone(),
+                qtype,
+                prefix: prefix_key,
+                from_ecs,
+            };
+            self.metrics.cache_lookups.fetch_add(1, Ordering::Relaxed);
+            if let Some(hit) = self.cache.get_valid(&key, now) {
+                self.metrics.cache_hits.fetch_add(1, Ordering::Relaxed);
+                self.metrics.queries_success.fetch_add(1, Ordering::Relaxed);
+                let out = self
+                    .send_records_response(
+                        request,
+                        response_handle,
+                        hit.rcode,
+                        &hit.answers,
+                        &hit.soa,
+                        reply_edns.as_ref(),
+                    )
+                    .await;
+                self.metrics.record_latency(start.elapsed());
+                return out;
+            }
+            Some(key)
+        } else {
+            None
+        };
+
         let mut client = self.geo.lookup_client(client_ip, answer_family);
         client.from_ecs = from_ecs;
+        client.ecs_source_bits = source_bits;
         let now_unix_secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -362,7 +379,7 @@ impl RequestHandler for SmartDnsHandler {
                     }
                 }
                 let soa: Vec<Record> = if answers.is_empty() {
-                    build_soa_record(&clean_qname, &snap.raw)
+                    build_soa(&clean_qname, &snap.raw, selection.branch_scoped)
                         .into_iter()
                         .collect()
                 } else {
@@ -375,7 +392,9 @@ impl RequestHandler for SmartDnsHandler {
                     soa,
                     expires_at: now + Duration::from_secs(cache_ttl_secs),
                 });
-                if let Some(key) = cache_key {
+                if let Some(key) = cache_key
+                    && (!selection.branch_scoped || !cached.answers.is_empty())
+                {
                     self.cache.insert(key, cached.clone());
                 }
                 self.metrics.queries_success.fetch_add(1, Ordering::Relaxed);
@@ -438,11 +457,11 @@ where
     }
 }
 
-fn extract_client_and_reply_edns(request: &Request) -> (IpAddr, bool, Option<Edns>) {
+fn extract_client_and_reply_edns(request: &Request) -> (IpAddr, Option<u8>, Option<Edns>) {
     let mut client_ip = request.src().ip();
-    let mut from_ecs = false;
+    let mut source_bits = None;
     let Some(req_edns) = request.edns.as_ref() else {
-        return (client_ip, false, None);
+        return (client_ip, None, None);
     };
 
     let mut reply_edns = Edns::new();
@@ -458,19 +477,19 @@ fn extract_client_and_reply_edns(request: &Request) -> (IpAddr, bool, Option<Edn
                 .insert(EdnsOption::Subnet(reply_ecs));
         } else {
             client_ip = ecs.addr();
-            from_ecs = true;
+            source_bits = Some(src_prefix);
             let scope_prefix = match ecs.addr() {
                 IpAddr::V4(_) => 24,
                 IpAddr::V6(_) => 48,
             };
-            let reply_ecs = ClientSubnet::new(ecs.addr(), src_prefix, scope_prefix);
+            let reply_ecs = ClientSubnet::new(ecs.addr(), src_prefix, scope_prefix.min(src_prefix));
             reply_edns
                 .options_mut()
                 .insert(EdnsOption::Subnet(reply_ecs));
         }
     }
 
-    (client_ip, from_ecs, Some(reply_edns))
+    (client_ip, source_bits, Some(reply_edns))
 }
 
 fn is_authoritative_query(env: &SnapshotEnvelope, clean_qname: &str) -> bool {
@@ -516,6 +535,10 @@ fn parse_fqdn(raw: &str) -> Option<Name> {
 }
 
 fn build_soa_record(clean_qname: &str, env: &SnapshotEnvelope) -> Option<Record> {
+    build_soa(clean_qname, env, false)
+}
+
+fn build_soa(clean_qname: &str, env: &SnapshotEnvelope, zero_ttl: bool) -> Option<Record> {
     let zone = {
         let deleg = normalize_domain(&env.delegation_domain);
         if deleg.is_empty() {
@@ -532,7 +555,11 @@ fn build_soa_record(clean_qname: &str, env: &SnapshotEnvelope) -> Option<Record>
         .or_else(|| parse_fqdn(&format!("ns1.{zone}")))?;
     let rname = parse_fqdn(&format!("hostmaster.{zone}"))?;
     let serial = env.version.max(1) as u32;
-    let min_ttl = env.default_ttl.max(60) as u32;
+    let min_ttl = if zero_ttl {
+        0
+    } else {
+        env.default_ttl.max(60) as u32
+    };
     Some(Record::from_rdata(
         owner,
         min_ttl,

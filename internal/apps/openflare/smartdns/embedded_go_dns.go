@@ -412,13 +412,6 @@ func (s *EmbeddedGoDNSServer) serveDNS(w dns.ResponseWriter, r *dns.Msg) {
 		return
 	}
 
-	cacheKey := fmt.Sprintf("%d|%s|%s|%s|%t", env.Version, qname, qtypeName, clientPrefix, fromECS)
-	if s.tryPopulateCachedReply(resp, q, env.Version, cacheKey, ecsReq, now) {
-		s.metrics.queriesSuccess.Add(1)
-		_ = w.WriteMsg(resp)
-		return
-	}
-
 	policy, ok := matchPolicyForDomain(env, qname)
 	if !ok {
 		resp.Rcode = dns.RcodeNameError
@@ -428,8 +421,29 @@ func (s *EmbeddedGoDNSServer) serveDNS(w dns.ResponseWriter, r *dns.Msg) {
 		return
 	}
 
-	s.resolveAndCacheAddressQuery(resp, q, qname, qtypeName, env, policy, clientIP, clientPrefix, ecsReq, fromECS, cacheKey, now)
-	s.metrics.queriesSuccess.Add(1)
+	var cacheKey string
+	var fields *JDMRequestFields
+	if raw := strings.TrimSpace(policy.JDMJSON); raw != "" && raw != "{}" {
+		if doc, err := ValidateJDMJSON(raw); err == nil && doc.Request != nil {
+			fields = doc.Request
+		}
+	}
+	if fields == nil || (!fields.PreciseClient && len(fields.TimeZones) == 0) {
+		cacheKey = fmt.Sprintf("%d|%s|%s|%s|%t", env.Version, qname, qtypeName, clientPrefix, fromECS)
+		if s.tryPopulateCachedReply(resp, q, env.Version, cacheKey, ecsReq, now) {
+			s.metrics.queriesSuccess.Add(1)
+			_ = w.WriteMsg(resp)
+			return
+		}
+	}
+	err = s.resolveAndCacheAddressQuery(resp, q, qname, qtypeName, env, policy, clientIP, clientPrefix, ecsReq, fromECS, fields, cacheKey, now)
+	if err != nil {
+		logger.WarnF(context.Background(), "[SmartDNS-Go] evaluation failed for %s: %v", qname, err)
+		resp.Rcode = dns.RcodeServerFailure
+		s.metrics.queriesServFail.Add(1)
+	} else {
+		s.metrics.queriesSuccess.Add(1)
+	}
 	_ = w.WriteMsg(resp)
 }
 
@@ -485,7 +499,7 @@ func (s *EmbeddedGoDNSServer) tryPopulateCachedReply(
 	for _, rr := range cached.authority {
 		resp.Ns = append(resp.Ns, dns.Copy(rr))
 	}
-	attachECSScopeReply(resp, ecsReq)
+	attachECSScopeReply(resp, ecsReq, nil)
 	return true
 }
 
@@ -499,9 +513,10 @@ func (s *EmbeddedGoDNSServer) resolveAndCacheAddressQuery(
 	clientPrefix string,
 	ecsReq *dns.EDNS0_SUBNET,
 	fromECS bool,
+	fields *JDMRequestFields,
 	cacheKey string,
 	now time.Time,
-) {
+) error {
 	profile := buildEmbeddedClientProfile(clientIP, qtypeName, fromECS)
 	nodeIDs := make([]string, 0, len(env.Nodes))
 	for _, n := range env.Nodes {
@@ -509,36 +524,52 @@ func (s *EmbeddedGoDNSServer) resolveAndCacheAddressQuery(
 	}
 	qualities := qualityapi.Default().EvaluateNodes(context.Background(), nodeIDs, profile)
 
+	var ecsBits *uint8
+	if fromECS {
+		ecsBits = &ecsReq.SourceNetmask
+	}
 	sel := SelectNodes(SelectInput{
-		Domain:     qname,
-		QType:      qtypeName,
-		ClientKey:  clientPrefix,
-		Client:     profile,
-		Nodes:      env.Nodes,
-		Policy:     policy,
-		Quality:    qualities,
-		Hysteresis: s.hysteresis,
-		Now:        now,
+		Domain:        qname,
+		QType:         qtypeName,
+		ClientKey:     clientPrefix,
+		Client:        profile,
+		ECSSourceBits: ecsBits,
+		Nodes:         env.Nodes,
+		Policy:        policy,
+		Quality:       qualities,
+		Hysteresis:    s.hysteresis,
+		Now:           now,
 	})
+	if sel.Err != nil {
+		return sel.Err
+	}
 
 	ttl := clampTTLToUint32(sel.TTL, minEmbeddedDNSAnswerTTL)
 	answers := buildAddressAnswerRRs(q, sel.Answers, ttl)
 	var authority []dns.RR
 	if len(answers) == 0 {
-		authority = []dns.RR{buildSOARecord(zoneApexForQuery(env, q.Name), env)}
+		soa := buildSOARecord(zoneApexForQuery(env, q.Name), env)
+		if sel.branchScoped {
+			soa.Hdr.Ttl = 0
+			soa.Minttl = 0
+		}
+		authority = []dns.RR{soa}
 	}
 	resp.Answer = answers
 	resp.Ns = authority
-	attachECSScopeReply(resp, ecsReq)
+	attachECSScopeReply(resp, ecsReq, fields)
 
-	cacheTTL := minDuration(time.Duration(ttl)*time.Second, embeddedCacheMaxTTL)
-	s.cache.Set(cacheKey, cachedDNSAnswer{
-		answers:   cloneRRs(answers),
-		authority: cloneRRs(authority),
-		rcode:     resp.Rcode,
-		version:   env.Version,
-		expiresAt: now.Add(cacheTTL),
-	})
+	if cacheKey != "" && (!sel.branchScoped || len(answers) > 0) {
+		cacheTTL := minDuration(time.Duration(ttl)*time.Second, embeddedCacheMaxTTL)
+		s.cache.Set(cacheKey, cachedDNSAnswer{
+			answers:   cloneRRs(answers),
+			authority: cloneRRs(authority),
+			rcode:     resp.Rcode,
+			version:   env.Version,
+			expiresAt: now.Add(cacheTTL),
+		})
+	}
+	return nil
 }
 
 func buildEmbeddedClientProfile(clientIP net.IP, qtypeName string, fromECS bool) qualityapi.ClientProfile {
@@ -552,6 +583,7 @@ func buildEmbeddedClientProfile(clientIP net.IP, qtypeName string, fromECS bool)
 	}
 	if lookup := netintel.LookupIP(clientIP.String()); lookup != nil {
 		profile.ASN = lookup.ASN
+		profile.ASNName = lookup.ASNName
 		profile.CountryISO = lookup.CountryISO
 		profile.RegionCode = lookup.RegionCode
 		profile.ContinentCode = lookup.ContinentCode
@@ -610,6 +642,7 @@ func minDuration(a, b time.Duration) time.Duration {
 }
 
 func extractClientIPAndECS(w dns.ResponseWriter, r *dns.Msg) (net.IP, *dns.EDNS0_SUBNET) {
+	var zeroECS *dns.EDNS0_SUBNET
 	for _, extra := range r.Extra {
 		opt, ok := extra.(*dns.OPT)
 		if !ok {
@@ -618,7 +651,10 @@ func extractClientIPAndECS(w dns.ResponseWriter, r *dns.Msg) (net.IP, *dns.EDNS0
 		for _, o := range opt.Option {
 			ecs, ok := o.(*dns.EDNS0_SUBNET)
 			if ok && ecs.Address != nil {
-				return ecs.Address, ecs
+				if ecs.SourceNetmask > 0 {
+					return ecs.Address, ecs
+				}
+				zeroECS = ecs
 			}
 		}
 	}
@@ -626,18 +662,18 @@ func extractClientIPAndECS(w dns.ResponseWriter, r *dns.Msg) (net.IP, *dns.EDNS0
 		switch a := addr.(type) {
 		case *net.UDPAddr:
 			if a.IP != nil {
-				return a.IP, nil
+				return a.IP, zeroECS
 			}
 		case *net.TCPAddr:
 			if a.IP != nil {
-				return a.IP, nil
+				return a.IP, zeroECS
 			}
 		}
 	}
-	return net.ParseIP("127.0.0.1"), nil
+	return net.ParseIP("127.0.0.1"), zeroECS
 }
 
-func attachECSScopeReply(resp *dns.Msg, reqECS *dns.EDNS0_SUBNET) {
+func attachECSScopeReply(resp *dns.Msg, reqECS *dns.EDNS0_SUBNET, fields *JDMRequestFields) {
 	if reqECS == nil || reqECS.Address == nil {
 		return
 	}
@@ -647,6 +683,16 @@ func attachECSScopeReply(resp *dns.Msg, reqECS *dns.EDNS0_SUBNET) {
 	}
 	if reqECS.SourceNetmask < scope {
 		scope = reqECS.SourceNetmask
+	}
+	if fields != nil && fields.PreciseClient && reqECS.SourceNetmask > 0 {
+		configured := fields.IPv4Scope
+		if reqECS.Family == edns0FamilyIPv6 {
+			configured = fields.IPv6Scope
+		}
+		scope = reqECS.SourceNetmask
+		if configured > int(scope) && configured >= 0 && configured <= ipv6TotalBits {
+			scope = uint8(configured)
+		}
 	}
 	replyECS := &dns.EDNS0_SUBNET{
 		Code:          dns.EDNS0SUBNET,

@@ -1,9 +1,10 @@
 use crate::geo::{ClientProfile, haversine_km};
+use crate::policy_context::{BranchRouting, PolicyContext};
 use crate::protocol::{SnapshotEnvelope, SnapshotNode, SnapshotPolicy};
 use crate::quality::QualityOracle;
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
 use moka::sync::Cache;
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::net::IpAddr;
@@ -15,6 +16,7 @@ use zen_engine::Variable;
 use zen_engine::model::DecisionContent;
 
 const OVERLOAD_THRESHOLD: f64 = 0.92;
+const OVERFLOW_THRESHOLD: f64 = 0.80;
 const HYSTERESIS_MARGIN: f64 = 1.05;
 const HYSTERESIS_TTL: Duration = Duration::from_secs(600);
 const MAX_P95_TAIL_WEIGHT: f64 = 0.35;
@@ -29,29 +31,39 @@ const COLD_START_EXPLORE_OVERHEAD_MS: f64 = 15.0;
 #[derive(Clone)]
 pub struct CompiledPolicy {
     pub raw: SnapshotPolicy,
-    pub decision: Option<Arc<Decision>>,
+    decision: Result<Option<Arc<Decision>>, String>,
+    pub context: PolicyContext,
 }
 
 impl CompiledPolicy {
     pub fn compile(policy: SnapshotPolicy) -> Self {
-        let engine = DecisionEngine::default();
+        let mut context = PolicyContext::default();
         let trimmed = policy.jdm_json.trim();
         let decision = if !trimmed.is_empty() && trimmed != "{}" {
-            serde_json::from_str::<DecisionContent>(trimmed)
-                .ok()
-                .and_then(|content| engine.create_decision(Arc::new(content)).ok())
-                .map(Arc::new)
+            (|| -> Result<_> {
+                let mut doc: Value = serde_json::from_str(trimmed)?;
+                if let Some(fields) = doc
+                    .as_object_mut()
+                    .and_then(|doc| doc.remove("smartdns_request"))
+                {
+                    context = serde_json::from_value(fields)?;
+                }
+                let content = serde_json::from_value::<DecisionContent>(doc)?;
+                let decision = DecisionEngine::default().create_decision(Arc::new(content))?;
+                Ok(Some(Arc::new(decision)))
+            })()
+            .map_err(|error| format!("invalid SmartDNS decision: {error}"))
         } else {
-            None
+            Ok(None)
         };
         Self {
             raw: policy,
             decision,
+            context,
         }
     }
 }
 
-#[derive(Debug, Clone)]
 pub struct PolicyParams {
     pub mode: String,
     pub w_lat: f64,
@@ -64,6 +76,8 @@ pub struct PolicyParams {
     pub filter_network_groups: Vec<String>,
     pub max_answers: usize,
     pub ttl: u32,
+    explicit_ttl: bool,
+    routing: Option<BranchRouting>,
 }
 
 impl PolicyParams {
@@ -85,14 +99,16 @@ impl PolicyParams {
             filter_network_groups: Vec::new(),
             max_answers: policy.max_answers.max(1) as usize,
             ttl: policy.ttl.clamp(10, 86400) as u32,
+            explicit_ttl: false,
+            routing: None,
         }
     }
 
-    fn apply_jdm_result(&mut self, val: &Value) {
-        if let Some(m) = val.get("mode").and_then(|v| v.as_str()) {
-            if m == "smart" || m == "load_balance" {
-                self.mode = m.to_string();
-            }
+    fn apply_jdm_result(&mut self, mut val: Value) -> Result<()> {
+        if let Some(m) = val.get("mode").and_then(|v| v.as_str())
+            && (m == "smart" || m == "load_balance")
+        {
+            self.mode = m.to_string();
         }
         if let Some(weights) = val.get("weights") {
             if let Some(w) = weights.get("latency").and_then(|v| v.as_f64()) {
@@ -122,16 +138,22 @@ impl PolicyParams {
                 self.filter_network_groups = arr;
             }
         }
-        if let Some(ma) = val.get("max_answers").and_then(|v| v.as_i64()) {
-            if (1..=16).contains(&ma) {
-                self.max_answers = ma as usize;
-            }
+        if let Some(ma) = val.get("max_answers").and_then(|v| v.as_i64())
+            && (1..=16).contains(&ma)
+        {
+            self.max_answers = ma as usize;
         }
-        if let Some(ttl) = val.get("ttl").and_then(|v| v.as_i64()) {
-            if (10..=86400).contains(&ttl) {
-                self.ttl = ttl as u32;
-            }
+        if let Some(ttl) = val.get("ttl").and_then(|v| v.as_i64())
+            && (10..=86400).contains(&ttl)
+        {
+            self.ttl = ttl as u32;
+            self.explicit_ttl = true;
         }
+        if let Some(routing) = val.as_object_mut().and_then(|val| val.remove("routing")) {
+            self.routing =
+                Some(serde_json::from_value(routing).context("invalid SmartDNS branch routing")?);
+        }
+        Ok(())
     }
 }
 
@@ -200,6 +222,7 @@ pub struct SelectionOutput {
     pub ttl: u32,
     #[allow(dead_code)]
     pub exploration_used: bool,
+    pub branch_scoped: bool,
 }
 
 pub fn match_policy<'a>(
@@ -278,6 +301,7 @@ struct ScoredCandidate<'a> {
     node: &'a SnapshotNode,
     ip: IpAddr,
     load_index: f64,
+    peak_utilization: f64,
     effective_rtt_ms: f64,
     source_tier: &'static str,
     explore_priority: f64,
@@ -300,19 +324,16 @@ pub async fn evaluate_and_select(
     let clean_domain = normalize_domain(domain);
     let upper_qtype = qtype.to_ascii_uppercase();
 
-    if let Some(ref decision) = policy.decision {
+    if let Some(decision) = policy
+        .decision
+        .as_ref()
+        .map_err(|error| anyhow::anyhow!("{error}"))?
+    {
         let decision = decision.clone();
-        let ctx_val = json!({
-            "client": {
-                "country": client.country_iso.to_ascii_uppercase(),
-                "region": client.region_code.to_ascii_uppercase(),
-                "asn": client.asn,
-                "ip_family": client.ip_family,
-            },
-            "domain": clean_domain,
-            "qtype": upper_qtype,
-        });
-        if let Ok(Some(val)) = tokio::task::spawn_blocking(move || {
+        let ctx_val = policy
+            .context
+            .request(client, &clean_domain, &upper_qtype, now_unix_secs)?;
+        let val = tokio::task::spawn_blocking(move || {
             thread_local! {
                 static LOCAL_RT: std::cell::RefCell<Option<tokio::runtime::Runtime>> =
                     const { std::cell::RefCell::new(None) };
@@ -329,15 +350,26 @@ pub async fn evaluate_and_select(
                     decision
                         .evaluate(input)
                         .await
-                        .ok()
                         .map(|resp| Value::from(resp.result))
+                        .map_err(|error| anyhow::anyhow!("{error}"))
                 })
             })
         })
-        .await
-        {
-            params.apply_jdm_result(&val);
-        }
+        .await??;
+        ensure!(!val.is_null(), "SmartDNS decision did not reach an output");
+        params.apply_jdm_result(val)?;
+    }
+    if params
+        .routing
+        .as_ref()
+        .is_some_and(|routing| routing.no_data)
+    {
+        return Ok(SelectionOutput {
+            answers: Vec::new(),
+            ttl: params.ttl,
+            exploration_used: false,
+            branch_scoped: true,
+        });
     }
 
     let is_v6 = upper_qtype == "AAAA";
@@ -345,6 +377,7 @@ pub async fn evaluate_and_select(
     let mut overloaded: Vec<ScoredCandidate<'_>> = Vec::new();
     let mut unfiltered_online: Vec<ScoredCandidate<'_>> = Vec::new();
     let mut any_non_quarantined: Vec<ScoredCandidate<'_>> = Vec::new();
+    let mut backup = Vec::new();
 
     for node in nodes {
         if node.quarantined {
@@ -353,6 +386,32 @@ pub async fn evaluate_and_select(
         let Some(ip) = pick_node_ip(node, is_v6) else {
             continue;
         };
+        if let Some(routing) = &params.routing {
+            if !node.status.eq_ignore_ascii_case("online") {
+                continue;
+            }
+            let in_primary = routing.primary.matches(node);
+            let in_backup = routing
+                .backup
+                .as_ref()
+                .is_some_and(|pool| pool.filters.matches(node));
+            if !in_primary && !in_backup {
+                continue;
+            }
+            let scored = score_candidate(oracle, node, ip, &params, client, &clean_domain);
+            if scored.load_index > OVERLOAD_THRESHOLD
+                || (routing.backup.as_ref().is_some_and(|pool| pool.overflow)
+                    && scored.peak_utilization > OVERFLOW_THRESHOLD)
+            {
+                continue;
+            }
+            if in_primary {
+                primary.push(scored);
+            } else {
+                backup.push(scored);
+            }
+            continue;
+        }
         if !params.filter_tags.is_empty()
             && !node.tags.iter().any(|tag| {
                 params
@@ -384,7 +443,11 @@ pub async fn evaluate_and_select(
     sort_candidates(&mut primary);
 
     let (chosen, exploration_used, out_ttl) = if !primary.is_empty() {
-        if params.mode == "smart" && primary.len() >= 2 && client.from_ecs {
+        if params.mode == "smart"
+            && primary.len() >= 2
+            && client.from_ecs
+            && (params.routing.is_none() || !params.explicit_ttl)
+        {
             if let Some(explored_idx) = select_exploration_candidate(
                 &client.client_prefix,
                 &clean_domain,
@@ -425,6 +488,23 @@ pub async fn evaluate_and_select(
                 params.ttl,
             )
         }
+    } else if let Some(routing) = &params.routing {
+        let mut ttl = params.ttl;
+        let mut max_answers = params.max_answers;
+        if !backup.is_empty()
+            && let Some(pool) = &routing.backup
+        {
+            ttl = pool
+                .ttl
+                .filter(|ttl| (10..=86400).contains(ttl))
+                .unwrap_or(ttl);
+            max_answers = pool
+                .max_answers
+                .filter(|limit| (1..=16).contains(limit))
+                .unwrap_or(max_answers);
+        }
+        sort_candidates(&mut backup);
+        (backup.into_iter().take(max_answers).collect(), false, ttl)
     } else {
         (
             select_fallback(
@@ -452,6 +532,7 @@ pub async fn evaluate_and_select(
         answers,
         ttl: out_ttl,
         exploration_used,
+        branch_scoped: params.routing.is_some(),
     })
 }
 
@@ -684,6 +765,7 @@ fn score_candidate<'a>(
         node,
         ip,
         load_index,
+        peak_utilization: cpu_ratio.max(cap_util),
         effective_rtt_ms: eff_rtt,
         source_tier: link.source_tier,
         explore_priority: link.explore_priority.clamp(0.0, 1.0),

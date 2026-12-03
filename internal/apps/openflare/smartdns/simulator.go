@@ -107,6 +107,9 @@ func SimulateResolution(ctx context.Context, input SimulateInput) (*SimulateResu
 		Quality:   qualities,
 		Now:       time.Now().UTC(),
 	})
+	if selection.Err != nil {
+		return nil, selection.Err
+	}
 
 	return &SimulateResult{
 		Domain:    domain,
@@ -135,6 +138,7 @@ func buildClientProfileFromIP(ip net.IP, answerFamily string) (qualityapi.Client
 	}
 	if lookup != nil {
 		profile.ASN = lookup.ASN
+		profile.ASNName = lookup.ASNName
 		profile.CountryISO = lookup.CountryISO
 		profile.RegionCode = lookup.RegionCode
 		profile.ContinentCode = lookup.ContinentCode

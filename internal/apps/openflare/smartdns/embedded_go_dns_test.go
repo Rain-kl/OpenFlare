@@ -36,7 +36,7 @@ func TestEmbeddedGoDNSServerAQuadANSAndECSScope(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = CreatePolicy(ctx, PolicyInput{
+	policy, err := CreatePolicy(ctx, PolicyInput{
 		Name:         "Default Policy",
 		StrategyType: model.DNSPolicyStrategySmart,
 		ScopeType:    model.DNSPolicyScopeAll,
@@ -133,4 +133,48 @@ func TestEmbeddedGoDNSServerAQuadANSAndECSScope(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, respA2.Answer, 1)
 	assert.GreaterOrEqual(t, srv.metrics.cacheHits.Load(), uint64(1))
+
+	graph := &FlowGraph{
+		Nodes: []FlowNode{
+			{ID: "in", Type: "input"},
+			{ID: "match", Type: "condition", Data: FlowNodeData{Cases: []FlowSwitchCase{
+				{ID: "exact", Match: []FlowPredicate{{Field: "ip", Values: []string{"113.108.10.5"}}}},
+				{ID: "default"},
+			}}},
+			{ID: "pinned", Type: "action", Data: FlowNodeData{
+				StrictPool: true, Filters: &PolicyFilters{NodeIDs: []string{"edge-fast"}}, TTL: intPtr(30),
+			}},
+			{ID: "empty", Type: "action", Data: FlowNodeData{NoData: true}},
+			{ID: "out", Type: "output"},
+		},
+		Edges: []FlowEdge{
+			{Source: "in", Target: "match"},
+			{Source: "match", SourceHandle: "exact", Target: "pinned"},
+			{Source: "match", SourceHandle: "default", Target: "empty"},
+			{Source: "pinned", Target: "out"},
+			{Source: "empty", Target: "out"},
+		},
+	}
+	_, err = UpdatePolicy(ctx, policy.ID, PolicyInput{
+		Name: policy.Name, StrategyType: model.DNSPolicyStrategyCustom, Config: PolicyConfig{Graph: graph},
+	})
+	require.NoError(t, err)
+	_, err = DefaultSnapshotManager().Build(ctx)
+	require.NoError(t, err)
+
+	hits := srv.metrics.cacheHits.Load()
+	coarse, _, err := client.Exchange(msgA, srv.Addr())
+	require.NoError(t, err)
+	require.Equal(t, dns.RcodeSuccess, coarse.Rcode)
+	require.Empty(t, coarse.Answer)
+	require.Len(t, coarse.Ns, 1)
+	require.Zero(t, coarse.Ns[0].Header().Ttl)
+	require.Equal(t, uint8(32), coarse.IsEdns0().Option[0].(*dns.EDNS0_SUBNET).SourceScope)
+	msgA.IsEdns0().Option[0].(*dns.EDNS0_SUBNET).SourceNetmask = 32
+	exact, _, err := client.Exchange(msgA, srv.Addr())
+	require.NoError(t, err)
+	require.Len(t, exact.Answer, 1)
+	require.Equal(t, uint32(30), exact.Answer[0].Header().Ttl)
+	require.Equal(t, "203.0.113.10", exact.Answer[0].(*dns.A).A.String())
+	require.Equal(t, hits, srv.metrics.cacheHits.Load())
 }

@@ -2745,12 +2745,39 @@ export interface SmartDNSPolicyFilters {
   node_ids: string[];
   countries: string[];
   tags: string[];
+  exclude?: Omit<SmartDNSPolicyFilters, 'exclude'>;
+}
+
+export interface SmartDNSFlowPredicate {
+  field:
+    | 'area'
+    | 'country'
+    | 'continent'
+    | 'region'
+    | 'qtype'
+    | 'ip'
+    | 'asn'
+    | 'asn_name'
+    | 'time';
+  operator?: 'contains' | 'regex';
+  values?: string[];
+  start?: string;
+  end?: string;
+  time_zone?: string;
+}
+
+export interface SmartDNSAnswerPool {
+  filters: SmartDNSPolicyFilters;
+  max_answers?: number;
+  ttl?: number;
+  overflow?: boolean;
 }
 
 export interface SmartDNSFlowSwitchCase {
   id: string;
   label: string;
   condition: string;
+  match?: SmartDNSFlowPredicate[];
 }
 
 export interface SmartDNSFlowNodeData {
@@ -2762,6 +2789,9 @@ export interface SmartDNSFlowNodeData {
   filters?: SmartDNSPolicyFilters;
   max_answers?: number;
   ttl?: number;
+  strict_pool?: boolean;
+  backup?: SmartDNSAnswerPool;
+  no_data?: boolean;
 }
 
 export interface SmartDNSFlowNode {

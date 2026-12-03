@@ -5,16 +5,18 @@ use tracing::warn;
 
 #[derive(Debug, Clone, Default)]
 pub struct ClientProfile {
-    #[allow(dead_code)]
     pub client_ip: String,
     pub client_prefix: String,
     pub asn: u32,
+    pub asn_name: String,
     pub country_iso: String,
     pub region_code: String,
+    pub continent_code: String,
     pub ip_family: String,
     pub latitude: Option<f64>,
     pub longitude: Option<f64>,
     pub from_ecs: bool,
+    pub ecs_source_bits: Option<u8>,
 }
 
 pub struct GeoLookup {
@@ -60,16 +62,12 @@ impl GeoLookup {
         let mut profile = ClientProfile {
             client_ip: ip.to_string(),
             client_prefix: normalize_client_prefix(ip),
-            asn: 0,
-            country_iso: String::new(),
-            region_code: String::new(),
             ip_family: answer_family.to_string(),
-            latitude: None,
-            longitude: None,
-            from_ecs: false,
+            ..ClientProfile::default()
         };
 
         if let Some(rec) = lookup_record::<geoip2::City>(&self.city_db, ip) {
+            profile.continent_code = rec.continent.code.unwrap_or_default().to_ascii_uppercase();
             if let Some(country) = rec.country.iso_code {
                 profile.country_iso = country.to_ascii_uppercase();
             }
@@ -85,15 +83,24 @@ impl GeoLookup {
 
         if profile.country_iso.is_empty()
             && let Some(rec) = lookup_record::<geoip2::Country>(&self.country_db, ip)
-            && let Some(iso) = rec.country.iso_code
         {
-            profile.country_iso = iso.to_ascii_uppercase();
+            profile.country_iso = rec
+                .country
+                .iso_code
+                .unwrap_or_default()
+                .to_ascii_uppercase();
+            if profile.continent_code.is_empty() {
+                profile.continent_code =
+                    rec.continent.code.unwrap_or_default().to_ascii_uppercase();
+            }
         }
 
-        if let Some(rec) = lookup_record::<geoip2::Asn>(&self.asn_db, ip)
-            && let Some(num) = rec.autonomous_system_number
-        {
-            profile.asn = num;
+        if let Some(rec) = lookup_record::<geoip2::Asn>(&self.asn_db, ip) {
+            profile.asn = rec.autonomous_system_number.unwrap_or_default();
+            profile.asn_name = rec
+                .autonomous_system_organization
+                .unwrap_or_default()
+                .to_string();
         }
 
         profile
@@ -164,12 +171,15 @@ mod tests {
     use std::net::Ipv4Addr;
 
     fn push_header(buf: &mut Vec<u8>, ty: u8, size: usize) {
-        assert!(size < 29);
+        let inline_size = size.min(29) as u8;
         if ty <= 7 {
-            buf.push((ty << 5) | (size as u8));
+            buf.push((ty << 5) | inline_size);
         } else {
-            buf.push(size as u8);
+            buf.push(inline_size);
             buf.push(ty - 7);
+        }
+        if size >= 29 {
+            buf.push(u8::try_from(size - 29).expect("synthetic MMDB field size"));
         }
     }
 
@@ -242,7 +252,11 @@ mod tests {
     #[test]
     fn lookup_client_extracts_city_and_asn_fields() {
         let mut city_data = Vec::new();
-        push_map(&mut city_data, 3);
+        push_map(&mut city_data, 4);
+        push_str(&mut city_data, "continent");
+        push_map(&mut city_data, 1);
+        push_str(&mut city_data, "code");
+        push_str(&mut city_data, "as");
         push_str(&mut city_data, "country");
         push_map(&mut city_data, 1);
         push_str(&mut city_data, "iso_code");
@@ -260,9 +274,11 @@ mod tests {
         push_f64(&mut city_data, 114.1694);
 
         let mut asn_data = Vec::new();
-        push_map(&mut asn_data, 1);
+        push_map(&mut asn_data, 2);
         push_str(&mut asn_data, "autonomous_system_number");
         push_uint(&mut asn_data, 6, 13335);
+        push_str(&mut asn_data, "autonomous_system_organization");
+        push_str(&mut asn_data, "Cloudflare");
 
         let geo = GeoLookup {
             city_db: Some(build_single_node_v4_mmdb("GeoLite2-City", &city_data)),
@@ -272,10 +288,12 @@ mod tests {
 
         let found = geo.lookup_client(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)), "v4");
         assert_eq!(found.country_iso, "HK");
+        assert_eq!(found.continent_code, "AS");
         assert_eq!(found.region_code, "HK-HK");
         assert_eq!(found.latitude, Some(22.3193));
         assert_eq!(found.longitude, Some(114.1694));
         assert_eq!(found.asn, 13335);
+        assert_eq!(found.asn_name, "Cloudflare");
         assert_eq!(found.client_prefix, "1.1.1.0/24");
 
         let missing = geo.lookup_client(IpAddr::V4(Ipv4Addr::new(128, 0, 0, 1)), "v4");

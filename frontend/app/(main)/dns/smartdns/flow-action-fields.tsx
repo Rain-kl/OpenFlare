@@ -20,11 +20,19 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import type { SmartDNSFlowNodeData } from '@/lib/services/openflare';
+import type {
+  SmartDNSFlowNodeData,
+  SmartDNSPolicyFilters,
+} from '@/lib/services/openflare';
 import { answerLimits, isValidAnswerSetting } from './flow-graph';
 import { PolicyFilterFields } from './policy-filter-fields';
 
 const defaultWeights = { latency: 0.55, load: 0.3, geo: 0.15 };
+const emptyFilters: SmartDNSPolicyFilters = {
+  node_ids: [],
+  countries: [],
+  tags: [],
+};
 
 export function FlowActionFields({
   data,
@@ -35,11 +43,8 @@ export function FlowActionFields({
 }) {
   const t = useTranslations('smartdns.flow');
   const tp = useTranslations('smartdns.policies');
-  const filters = {
-    node_ids: data.filters?.node_ids ?? [],
-    countries: data.filters?.countries ?? [],
-    tags: data.filters?.tags ?? [],
-  };
+  const filters = data.filters ?? emptyFilters;
+  const backup = data.backup;
   const weights = data.weights ?? defaultWeights;
   const [weightText, setWeightText] = useState({
     latency: String(weights.latency),
@@ -51,119 +56,280 @@ export function FlowActionFields({
     { key: 'load', label: t('wLoad') },
     { key: 'geo', label: t('wGeo') },
   ] as const;
+  const scoped = backup !== undefined || filters.exclude !== undefined;
+  return (
+    <FieldGroup className='gap-4'>
+      <Field>
+        <FieldLabel htmlFor='sdns-flow-outcome'>{t('outcome')}</FieldLabel>
+        <Select
+          value={data.no_data ? 'empty' : 'resolve'}
+          onValueChange={(value) => onChange({ no_data: value === 'empty' })}
+        >
+          <SelectTrigger id='sdns-flow-outcome' className='w-full'>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value='resolve'>{t('resolve')}</SelectItem>
+              <SelectItem value='empty'>{t('noData')}</SelectItem>
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+        {data.no_data && <FieldDescription>{t('noDataHint')}</FieldDescription>}
+      </Field>
+      {!data.no_data && (
+        <>
+          <Field>
+            <FieldLabel htmlFor='sdns-flow-action-mode'>
+              {t('actionMode')}
+            </FieldLabel>
+            <Select
+              value={data.mode || 'smart'}
+              onValueChange={(mode) => onChange({ mode })}
+            >
+              <SelectTrigger id='sdns-flow-action-mode' className='w-full'>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem value='smart'>{tp('strategySmart')}</SelectItem>
+                  <SelectItem value='load_balance'>
+                    {tp('strategyLB')}
+                  </SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </Field>
+          <div className='grid grid-cols-3 gap-2'>
+            {weightFields.map(({ key, label }) => (
+              <Field key={key}>
+                <FieldLabel htmlFor={`sdns-flow-${key}`}>{label}</FieldLabel>
+                <Input
+                  id={`sdns-flow-${key}`}
+                  type='number'
+                  step='any'
+                  value={weightText[key]}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setWeightText((previous) => ({
+                      ...previous,
+                      [key]: value,
+                    }));
+                    if (value.trim() && Number.isFinite(Number(value)))
+                      onChange({
+                        weights: { ...weights, [key]: Number(value) },
+                      });
+                  }}
+                  onBlur={() =>
+                    setWeightText((previous) => ({
+                      ...previous,
+                      [key]: String(weights[key]),
+                    }))
+                  }
+                />
+              </Field>
+            ))}
+          </div>
+          <Field orientation='horizontal'>
+            <FieldLabel htmlFor='sdns-flow-tag-weights'>
+              {t('useTagWeights')}
+            </FieldLabel>
+            <Switch
+              id='sdns-flow-tag-weights'
+              checked={data.use_tag_weights ?? true}
+              onCheckedChange={(use_tag_weights) =>
+                onChange({ use_tag_weights })
+              }
+            />
+          </Field>
+          <FieldSet className='gap-2'>
+            <FieldLegend variant='label'>{t('primaryPool')}</FieldLegend>
+            <PoolFilters
+              id='sdns-flow-primary'
+              filters={filters}
+              onChange={(filters) => onChange({ filters })}
+            />
+            <AnswerFields
+              id='sdns-flow-primary'
+              data={data}
+              onChange={onChange}
+            />
+          </FieldSet>
+          <Field orientation='horizontal'>
+            <FieldLabel htmlFor='sdns-flow-strict'>
+              {t('strictPool')}
+            </FieldLabel>
+            <Switch
+              id='sdns-flow-strict'
+              checked={scoped || !!data.strict_pool}
+              disabled={scoped}
+              onCheckedChange={(strict_pool) => onChange({ strict_pool })}
+            />
+          </Field>
+          <FieldDescription>{t('strictPoolHint')}</FieldDescription>
+          <Field orientation='horizontal'>
+            <FieldLabel htmlFor='sdns-flow-backup'>
+              {t('enableBackup')}
+            </FieldLabel>
+            <Switch
+              id='sdns-flow-backup'
+              checked={backup !== undefined}
+              onCheckedChange={(enabled) =>
+                onChange({
+                  backup: enabled ? { filters: emptyFilters } : undefined,
+                })
+              }
+            />
+          </Field>
+          {backup && (
+            <FieldSet className='gap-2'>
+              <FieldLegend variant='label'>{t('backupPool')}</FieldLegend>
+              <FieldDescription>{t('backupPoolHint')}</FieldDescription>
+              <PoolFilters
+                id='sdns-flow-backup-pool'
+                filters={backup.filters}
+                onChange={(filters) =>
+                  onChange({ backup: { ...backup, filters } })
+                }
+              />
+              <AnswerFields
+                id='sdns-flow-backup-pool'
+                data={backup}
+                backup
+                onChange={(patch) =>
+                  onChange({ backup: { ...backup, ...patch } })
+                }
+              />
+              <Field orientation='horizontal'>
+                <FieldLabel htmlFor='sdns-flow-overflow'>
+                  {t('overloadOverflow')}
+                </FieldLabel>
+                <Switch
+                  id='sdns-flow-overflow'
+                  checked={backup.overflow ?? false}
+                  onCheckedChange={(overflow) =>
+                    onChange({ backup: { ...backup, overflow } })
+                  }
+                />
+              </Field>
+              <FieldDescription>{t('overloadHint')}</FieldDescription>
+            </FieldSet>
+          )}
+        </>
+      )}
+    </FieldGroup>
+  );
+}
+
+function PoolFilters({
+  id,
+  filters,
+  onChange,
+}: {
+  id: string;
+  filters: SmartDNSPolicyFilters;
+  onChange: (filters: SmartDNSPolicyFilters) => void;
+}) {
+  const t = useTranslations('smartdns.flow');
+  const excluded = filters.exclude ?? emptyFilters;
+  return (
+    <>
+      <FieldDescription>{t('includeHint')}</FieldDescription>
+      <PolicyFilterFields
+        id={id}
+        value={filters}
+        includeNodes
+        onChange={(patch) => onChange({ ...filters, ...patch })}
+      />
+      <details open={filters.exclude ? true : undefined} className='text-sm'>
+        <summary className='cursor-pointer'>{t('exclusions')}</summary>
+        <div className='flex flex-col gap-2 pt-2'>
+          <FieldDescription>{t('excludeHint')}</FieldDescription>
+          <PolicyFilterFields
+            id={`${id}-exclude`}
+            value={excluded}
+            includeNodes
+            exclusion
+            onChange={(patch) => {
+              const exclude = { ...excluded, ...patch };
+              onChange({
+                ...filters,
+                exclude: Object.values(exclude).some((values) => values.length)
+                  ? exclude
+                  : undefined,
+              });
+            }}
+          />
+        </div>
+      </details>
+    </>
+  );
+}
+
+type AnswerSettings = Pick<SmartDNSFlowNodeData, 'max_answers' | 'ttl'>;
+
+function AnswerFields({
+  id,
+  data,
+  backup = false,
+  onChange,
+}: {
+  id: string;
+  data: AnswerSettings;
+  backup?: boolean;
+  onChange: (patch: AnswerSettings) => void;
+}) {
+  const t = useTranslations('smartdns.flow');
+  const tp = useTranslations('smartdns.policies');
+  const inheritanceId = `${id}-answer-inheritance`;
   const answerFields = [
     { key: 'max_answers', label: tp('maxAnswers') },
     { key: 'ttl', label: tp('ttlLabel') },
   ] as const;
   return (
-    <FieldGroup className='gap-4'>
-      <Field>
-        <FieldLabel htmlFor='sdns-flow-action-mode'>
-          {t('actionMode')}
-        </FieldLabel>
-        <Select
-          value={data.mode || 'smart'}
-          onValueChange={(mode) => onChange({ mode })}
-        >
-          <SelectTrigger id='sdns-flow-action-mode' className='w-full'>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              <SelectItem value='smart'>{tp('strategySmart')}</SelectItem>
-              <SelectItem value='load_balance'>{tp('strategyLB')}</SelectItem>
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-      </Field>
-      <FieldSet className='gap-2'>
-        <FieldLegend variant='label'>{t('branchAnswers')}</FieldLegend>
-        <FieldDescription id='sdns-flow-answer-inheritance'>
-          {t('answerInheritance')}
-        </FieldDescription>
-        <div className='grid grid-cols-2 gap-3'>
-          {answerFields.map(({ key, label }) => {
-            const id = `sdns-flow-${key}`;
-            const value = data[key];
-            const invalid =
-              value !== undefined && !isValidAnswerSetting(key, value);
-            return (
-              <Field key={key} data-invalid={invalid}>
-                <FieldLabel htmlFor={id}>{label}</FieldLabel>
-                <Input
-                  id={id}
-                  name={key}
-                  type='number'
-                  inputMode='numeric'
-                  step={1}
-                  {...answerLimits[key]}
-                  value={Number.isNaN(value) ? '' : (value ?? '')}
-                  aria-invalid={invalid}
-                  aria-describedby={
-                    invalid
-                      ? `sdns-flow-answer-inheritance ${id}-error`
-                      : 'sdns-flow-answer-inheritance'
-                  }
-                  onChange={({ currentTarget }) => {
-                    const { validity, value, valueAsNumber } = currentTarget;
-                    onChange({
-                      [key]:
-                        value === '' && !validity.badInput
-                          ? undefined
-                          : valueAsNumber,
-                    });
-                  }}
-                />
-                {invalid && (
-                  <FieldError id={`${id}-error`}>
-                    {t('answerOverrideRange', answerLimits[key])}
-                  </FieldError>
-                )}
-              </Field>
-            );
-          })}
-        </div>
-      </FieldSet>
-      <div className='grid grid-cols-3 gap-2'>
-        {weightFields.map(({ key, label }) => (
-          <Field key={key}>
-            <FieldLabel htmlFor={`sdns-flow-${key}`}>{label}</FieldLabel>
-            <Input
-              id={`sdns-flow-${key}`}
-              type='number'
-              step='any'
-              value={weightText[key]}
-              onChange={(event) => {
-                const value = event.target.value;
-                setWeightText((previous) => ({ ...previous, [key]: value }));
-                if (value.trim() && Number.isFinite(Number(value)))
-                  onChange({ weights: { ...weights, [key]: Number(value) } });
-              }}
-              onBlur={() =>
-                setWeightText((previous) => ({
-                  ...previous,
-                  [key]: String(weights[key]),
-                }))
-              }
-            />
-          </Field>
-        ))}
+    <>
+      <FieldDescription id={inheritanceId}>
+        {t(backup ? 'backupInheritance' : 'answerInheritance')}
+      </FieldDescription>
+      <div className='grid grid-cols-2 gap-3'>
+        {answerFields.map(({ key, label }) => {
+          const inputId = `${id}-${key}`;
+          const value = data[key];
+          const invalid =
+            value !== undefined && !isValidAnswerSetting(key, value);
+          return (
+            <Field key={key} data-invalid={invalid}>
+              <FieldLabel htmlFor={inputId}>{label}</FieldLabel>
+              <Input
+                id={inputId}
+                type='number'
+                inputMode='numeric'
+                step={1}
+                {...answerLimits[key]}
+                value={Number.isNaN(value) ? '' : (value ?? '')}
+                aria-invalid={invalid}
+                aria-describedby={
+                  invalid ? `${inheritanceId} ${inputId}-error` : inheritanceId
+                }
+                onChange={({ currentTarget }) => {
+                  const { validity, value, valueAsNumber } = currentTarget;
+                  onChange({
+                    [key]:
+                      value === '' && !validity.badInput
+                        ? undefined
+                        : valueAsNumber,
+                  });
+                }}
+              />
+              {invalid && (
+                <FieldError id={`${inputId}-error`}>
+                  {t('answerOverrideRange', answerLimits[key])}
+                </FieldError>
+              )}
+            </Field>
+          );
+        })}
       </div>
-      <Field orientation='horizontal'>
-        <FieldLabel htmlFor='sdns-flow-tag-weights'>
-          {t('useTagWeights')}
-        </FieldLabel>
-        <Switch
-          id='sdns-flow-tag-weights'
-          checked={data.use_tag_weights ?? true}
-          onCheckedChange={(use_tag_weights) => onChange({ use_tag_weights })}
-        />
-      </Field>
-      <PolicyFilterFields
-        id='sdns-flow-filter'
-        value={filters}
-        onChange={(patch) => onChange({ filters: { ...filters, ...patch } })}
-      />
-    </FieldGroup>
+    </>
   );
 }
