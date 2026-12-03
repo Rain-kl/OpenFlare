@@ -17,6 +17,7 @@ import (
 )
 
 type pingScheduler struct {
+	opMu         sync.Mutex
 	mu           sync.Mutex
 	shutdownOnce sync.Once
 	started      bool
@@ -71,6 +72,9 @@ func ReloadSchedule(ctx context.Context) {
 
 // StopScheduler stops all active ping interval goroutines and waits for them to exit.
 func StopScheduler() {
+	defaultScheduler.opMu.Lock()
+	defer defaultScheduler.opMu.Unlock()
+
 	defaultScheduler.mu.Lock()
 	cancel := defaultScheduler.cancel
 	defaultScheduler.cancel = nil
@@ -85,6 +89,9 @@ func StopScheduler() {
 }
 
 func (s *pingScheduler) replaceLocked(gen uint64, tasks []*model.OpenFlarePingTask) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+
 	s.mu.Lock()
 	if !s.started || gen != s.reloadGen {
 		s.mu.Unlock()
