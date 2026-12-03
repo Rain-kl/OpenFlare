@@ -26,6 +26,7 @@ import {
   ComputeService,
   computeDeploymentsKey,
   computeProjectKey,
+  type ComputeDeployment,
   type ComputeProject,
 } from '@/lib/services/openflare/compute';
 import { getErrorMessage } from '@/lib/utils';
@@ -34,25 +35,27 @@ const sources = ['upload', 'url', 'github_release'] as const;
 export function DeploymentDialog({
   project,
   onClose,
+  onImported,
 }: {
   project: ComputeProject;
   onClose: () => void;
+  onImported: (version?: ComputeDeployment) => void;
 }) {
   const t = useTranslations('compute');
   const common = useTranslations('common');
   const client = useQueryClient();
   const [source, setSource] = useState<(typeof sources)[number]>('upload');
   const deploy = useMutation({
-    mutationFn: (form: FormData) =>
+    mutationFn: ({ form }: { form: FormData; chooseRegion: boolean }) =>
       ComputeService.importDeployment(project.id, form),
-    onSuccess: () => {
+    onSuccess: (version, { chooseRegion }) => {
       void client.invalidateQueries({
         queryKey: computeProjectKey(project.id),
       });
       void client.invalidateQueries({
         queryKey: computeDeploymentsKey(project.id),
       });
-      onClose();
+      onImported(chooseRegion ? version : undefined);
     },
   });
 
@@ -72,7 +75,11 @@ export function DeploymentDialog({
           className='flex flex-col gap-5'
           onSubmit={(event) => {
             event.preventDefault();
-            deploy.mutate(new FormData(event.currentTarget));
+            const submitter = (event.nativeEvent as SubmitEvent).submitter;
+            deploy.mutate({
+              form: new FormData(event.currentTarget),
+              chooseRegion: submitter?.getAttribute('value') === 'deploy',
+            });
           }}
         >
           <FieldSet disabled={deploy.isPending}>
@@ -159,7 +166,7 @@ export function DeploymentDialog({
               message={getErrorMessage(deploy.error, t('actionFailed'))}
             />
           )}
-          <DialogFooter>
+          <DialogFooter className='flex-wrap'>
             <Button
               type='button'
               variant='outline'
@@ -168,8 +175,11 @@ export function DeploymentDialog({
             >
               {common('cancel')}
             </Button>
-            <Button type='submit' disabled={deploy.isPending}>
-              {t('import')}
+            <Button type='submit' variant='outline' disabled={deploy.isPending}>
+              {t('importOnly')}
+            </Button>
+            <Button type='submit' value='deploy' disabled={deploy.isPending}>
+              {t('importAndChooseRegion')}
             </Button>
           </DialogFooter>
         </form>
