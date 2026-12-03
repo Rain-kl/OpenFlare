@@ -6,6 +6,7 @@ package bootstrap
 
 import (
 	admin_push "github.com/Rain-kl/OpenFlare/internal/apps/admin/push"
+	admin_status "github.com/Rain-kl/OpenFlare/internal/apps/admin/status"
 	cf "github.com/Rain-kl/OpenFlare/internal/apps/openflare/cloudflare"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/dnsaccount"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
@@ -23,6 +24,7 @@ func registerBuiltInTasks() {
 		upload.RegisterTasks,
 		user.RegisterTasks,
 		admin_push.RegisterTasks,
+		admin_status.RegisterTasks,
 		tasks.RegisterTasks,
 		cf.RegisterTasks,
 		dnsaccount.RegisterTasks,

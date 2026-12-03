@@ -5,6 +5,7 @@ package task
 
 import (
 	"sync"
+	"time"
 )
 
 // TaskParam 任务参数定义
@@ -23,16 +24,17 @@ type TaskParam struct {
 //
 //nolint:revive // TaskMeta 保留完整名称以避免与通用 Meta 混淆
 type TaskMeta struct {
-	Type         string      `json:"type"`
-	AsynqTask    string      `json:"asynq_task"`
-	Name         string      `json:"name"`
-	Description  string      `json:"description"`
-	SupportsTime bool        `json:"supports_time"`
-	MaxRetry     int         `json:"max_retry"`
-	Queue        string      `json:"queue"`
-	Retryable    bool        `json:"retryable"` // 是否支持手动重试
-	InternalOnly bool        `json:"-"`         // 是否仅允许内部业务入口调度
-	Params       []TaskParam `json:"params,omitempty"`
+	Type         string        `json:"type"`
+	AsynqTask    string        `json:"asynq_task"`
+	Name         string        `json:"name"`
+	Description  string        `json:"description"`
+	SupportsTime bool          `json:"supports_time"`
+	MaxRetry     int           `json:"max_retry"`
+	Queue        string        `json:"queue"`
+	Retryable    bool          `json:"retryable"` // 是否支持手动重试
+	Timeout      time.Duration `json:"-"`         // 零值使用 Asynq 默认执行时限
+	InternalOnly bool          `json:"-"`         // 是否仅允许内部业务入口调度
+	Params       []TaskParam   `json:"params,omitempty"`
 }
 
 var (

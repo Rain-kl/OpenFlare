@@ -75,6 +75,10 @@ func serveUpload(c *gin.Context, upload *model.Upload) {
 }
 
 func setCacheHeaders(c *gin.Context, upload *model.Upload) {
+	if upload.Type == model.DatabaseBackupUploadType {
+		c.Header("Cache-Control", "private, no-store")
+		return
+	}
 	if isFilePublic(c.Request.Context(), upload.Type) {
 		c.Header("Cache-Control", publicCacheMaxAgeHeader)
 	} else {

@@ -49,13 +49,16 @@ func (b *ossBackend) Put(ctx context.Context, key string, body io.Reader, _ int6
 }
 
 func (b *ossBackend) Get(ctx context.Context, key string) (*Object, error) {
-	key = b.key(key)
 	if b.cdnURL != "" {
-		return getHTTPObject(ctx, b.cdnURL, key)
+		return getHTTPObject(ctx, b.cdnURL, b.key(key))
 	}
+	return b.getFromOrigin(ctx, key)
+}
+
+func (b *ossBackend) getFromOrigin(ctx context.Context, key string) (*Object, error) {
 	output, err := b.client.GetObject(ctx, &oss.GetObjectRequest{
 		Bucket: oss.Ptr(b.bucket),
-		Key:    oss.Ptr(key),
+		Key:    oss.Ptr(b.key(key)),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("get OSS object: %w", err)

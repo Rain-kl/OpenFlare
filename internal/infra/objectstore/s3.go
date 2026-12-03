@@ -73,13 +73,16 @@ func (b *s3Backend) Put(ctx context.Context, key string, body io.Reader, size in
 }
 
 func (b *s3Backend) Get(ctx context.Context, key string) (*Object, error) {
-	key = b.key(key)
 	if b.cdnURL != "" {
-		return getHTTPObject(ctx, b.cdnURL, key)
+		return getHTTPObject(ctx, b.cdnURL, b.key(key))
 	}
+	return b.getFromOrigin(ctx, key)
+}
+
+func (b *s3Backend) getFromOrigin(ctx context.Context, key string) (*Object, error) {
 	output, err := b.client.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(b.bucket),
-		Key:    aws.String(key),
+		Key:    aws.String(b.key(key)),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("get S3 object: %w", err)

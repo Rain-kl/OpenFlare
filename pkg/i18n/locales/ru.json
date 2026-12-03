@@ -826,6 +826,8 @@
   "synchronizing_waf_ip_groups_due_for_an_update_e96ea0b3": "Синхронизация групп WAF IP, подлежащих обновлению",
   "system_5b50d7c4": "Система",
   "system_channel_test_415dd03a": "Тест системного канала",
+  "database_backup_export_name": "Экспорт копии базы данных",
+  "database_backup_export_description": "Создать в хранилище копию основной базы данных для скачивания",
   "system_cleanup_6c08e88d": "Очистка системы",
   "system_cleanup_completed_removed_d_d_unused_uploads_5eca4159": "Очистка системы завершена. Удалены неиспользуемые загрузки %d/%d, записи аудита уведомлений %d и журналы выполнения задач %d.",
   "system_configuration_was_not_found_00210cae": "Конфигурация системы не найдена",

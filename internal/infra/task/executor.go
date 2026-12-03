@@ -85,7 +85,7 @@ const (
 	taskIDKey             contextKey = "task_execution_task_id"
 	traceEnvelopeVersion             = 1
 	hideSuccessLogHeader             = "wavelet-hide-success-log"
-	failureOnlyLogTimeout            = 5 * time.Second
+	taskCompletionTimeout            = 5 * time.Second
 )
 
 type traceEnvelope struct {
@@ -155,7 +155,7 @@ func DispatchTask(ctx context.Context, taskType string, payload []byte, triggere
 	}
 
 	enqueueLog := fmt.Sprintf("[System] Task enqueued; waiting for execution (queue: %s, maximum retries: %d)", meta.Queue, meta.MaxRetry)
-	if err := enqueueAndTrackExecution(ctx, execution, meta.Queue, payload, errCreateTaskExecutionFailed, errTaskEnqueueFailed, "enqueue task", enqueueLog); err != nil {
+	if err := enqueueAndTrackExecution(ctx, execution, meta.Queue, meta.Timeout, payload, errCreateTaskExecutionFailed, errTaskEnqueueFailed, "enqueue task", enqueueLog); err != nil {
 		return "", err
 	}
 	return taskID, nil
@@ -190,12 +190,14 @@ func RetryTask(ctx context.Context, id uint64) (string, error) {
 	}
 
 	queueName := QueueDefault
-	if meta := GetTaskMeta(execution.TaskType); meta != nil {
+	var timeout time.Duration
+	if meta := GetTaskMetaByAsynqTask(execution.TaskType); meta != nil {
 		queueName = meta.Queue
+		timeout = meta.Timeout
 	}
 
 	enqueueLog := fmt.Sprintf("[System] Manual retry created and enqueued (original task ID: %s, retry: %d/%d)", execution.TaskID, execution.RetryCount+1, execution.MaxRetry)
-	if err := enqueueAndTrackExecution(ctx, newExecution, queueName, []byte(execution.Payload), errCreateRetryExecutionFailed, errRetryTaskEnqueueFailed, "enqueue retry", enqueueLog); err != nil {
+	if err := enqueueAndTrackExecution(ctx, newExecution, queueName, timeout, []byte(execution.Payload), errCreateRetryExecutionFailed, errRetryTaskEnqueueFailed, "enqueue retry", enqueueLog); err != nil {
 		return "", err
 	}
 	return newTaskID, nil
@@ -205,6 +207,7 @@ func enqueueAndTrackExecution(
 	ctx context.Context,
 	execution *model.TaskExecution,
 	queueName string,
+	timeout time.Duration,
 	payload []byte,
 	createErrFmt string,
 	enqueueErrFmt string,
@@ -225,6 +228,7 @@ func enqueueAndTrackExecution(
 		asynq.TaskID(execution.TaskID),
 		asynq.MaxRetry(execution.MaxRetry),
 		asynq.Queue(queueName),
+		asynq.Timeout(timeout),
 	); err != nil {
 		execution.Status = model.TaskExecutionStatusFailed
 		execution.ErrorMessage = fmt.Sprintf("Failed to %s: %v", failPrefix, err)
@@ -427,9 +431,9 @@ func completeTaskExecution(
 
 	execution.Duration = duration.Milliseconds()
 	execution.FinishedAt = &finishTime
-	if hideSuccessLog {
+	if hideSuccessLog || ctx.Err() != nil {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), failureOnlyLogTimeout)
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), taskCompletionTimeout)
 		defer cancel()
 	}
 

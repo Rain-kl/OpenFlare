@@ -68,7 +68,10 @@ func (h *SystemCleanupHandler) Execute(ctx context.Context, _ []byte) (*task.Tas
 		taskLogStats.HighFrequencyDeleted+taskLogStats.LowFrequencyDeleted,
 	)
 	task.AppendLog(ctx, "%s", msg)
-	if err := cleanupComputePackages(ctx, time.Now().UTC()); err != nil {
+	if err := errors.Join(
+		cleanupComputePackages(ctx, time.Now().UTC()),
+		cleanupRetiredManagedObjects(ctx),
+	); err != nil {
 		return nil, err
 	}
 	return &task.TaskResult{Message: msg}, nil
@@ -90,7 +93,7 @@ func cleanupComputePackages(ctx context.Context, now time.Time) error {
 			if retired > 0 {
 				task.AppendLog(ctx, "Retired %d Compute package references", retired)
 			}
-			return cleanupRetiredComputeObjects(ctx)
+			return nil
 		}
 		count, err := retireComputePackageBatch(ctx, items, now, cutoff)
 		if err != nil {
@@ -136,9 +139,9 @@ func retireComputePackageBatch(ctx context.Context, items []model.ComputeDeploym
 	return retired, nil
 }
 
-func cleanupRetiredComputeObjects(ctx context.Context) error {
+func cleanupRetiredManagedObjects(ctx context.Context) error {
 	for {
-		items, err := repository.ListRetiredComputeUploads(ctx, pendingUploadCleanupBatchLimit)
+		items, err := repository.ListRetiredManagedUploads(ctx, pendingUploadCleanupBatchLimit)
 		if err != nil || len(items) == 0 {
 			return err
 		}
@@ -149,7 +152,7 @@ func cleanupRetiredComputeObjects(ctx context.Context) error {
 		for i := range items {
 			item := &items[i]
 			if err := backend.Delete(ctx, item.FilePath); err != nil {
-				return fmt.Errorf("remove Compute package object %d: %w", item.ID, err)
+				return fmt.Errorf("remove retired upload object %d: %w", item.ID, err)
 			}
 			if err := repository.UpdateUpload(ctx, item, map[string]any{"file_path": ""}); err != nil {
 				return err

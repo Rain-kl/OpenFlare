@@ -826,6 +826,8 @@
   "synchronizing_waf_ip_groups_due_for_an_update_e96ea0b3": "Synchronizing WAF IP groups due for an update",
   "system_5b50d7c4": "System",
   "system_channel_test_415dd03a": "System channel test",
+  "database_backup_export_name": "Export database backup",
+  "database_backup_export_description": "Export the primary database to storage for download",
   "system_cleanup_6c08e88d": "System cleanup",
   "system_cleanup_completed_removed_d_d_unused_uploads_5eca4159": "System cleanup completed. Removed %d/%d unused uploads, %d notification audit records and %d task execution logs.",
   "system_configuration_was_not_found_00210cae": "System configuration was not found",

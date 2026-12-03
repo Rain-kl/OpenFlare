@@ -192,7 +192,9 @@ func TestCleanupComputePackagesRetainsServingAndStagedVersions(t *testing.T) {
 		objectstore.ResetCache()
 	})
 	require.NoError(t, cleanupComputePackages(ctx, now))
+	require.NoError(t, cleanupRetiredManagedObjects(ctx))
 	require.NoError(t, cleanupComputePackages(ctx, now))
+	require.NoError(t, cleanupRetiredManagedObjects(ctx))
 	require.Equal(t, []string{"compute/old"}, deleted)
 	for _, deployment := range []model.ComputeDeployment{retired, shared} {
 		var stored model.ComputeDeployment

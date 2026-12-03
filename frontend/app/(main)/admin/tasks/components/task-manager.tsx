@@ -22,7 +22,10 @@ import { Calendar as CalendarIcon, Info, Layers, Play } from 'lucide-react';
 
 import type { DispatchTaskRequest, TaskMeta } from '@/lib/services/admin';
 import services from '@/lib/services';
-import { LOG_DB_SWITCH_TASK_TYPE } from '@/lib/services/admin';
+import {
+  DATABASE_EXPORT_TASK_TYPE,
+  LOG_DB_SWITCH_TASK_TYPE,
+} from '@/lib/services/admin';
 import { buildTaskPayload } from '@/lib/task-param-utils';
 import {
   EmptyStateWithBorder,
@@ -135,7 +138,7 @@ function DatePickerWithTime({
 
 export function TaskManager() {
   const t = useTranslations('admin.tasks');
-  const migration = useTranslations('admin.database.logMigration');
+  const database = useTranslations('admin.database');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const [taskTypes, setTaskTypes] = useState<TaskMeta[]>([]);
@@ -284,15 +287,26 @@ export function TaskManager() {
                   {task.max_retry}
                 </Badge>
               </div>
-              {task.type === LOG_DB_SWITCH_TASK_TYPE ? (
+              {task.type === LOG_DB_SWITCH_TASK_TYPE ||
+              task.type === DATABASE_EXPORT_TASK_TYPE ? (
                 <Button
                   asChild
                   className='mt-auto w-full'
                   variant='secondary'
                   size='sm'
                 >
-                  <Link href='/admin/database#log-migration'>
-                    {migration('open')}
+                  <Link
+                    href={
+                      task.type === DATABASE_EXPORT_TASK_TYPE
+                        ? '/admin/database#database-backup'
+                        : '/admin/database#log-migration'
+                    }
+                  >
+                    {database(
+                      task.type === DATABASE_EXPORT_TASK_TYPE
+                        ? 'backup.open'
+                        : 'logMigration.open',
+                    )}
                   </Link>
                 </Button>
               ) : (

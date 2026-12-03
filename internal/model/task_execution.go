@@ -8,6 +8,9 @@ import (
 	"time"
 )
 
+// DatabaseExportTask identifies the worker task that creates a temporary database backup.
+const DatabaseExportTask = "database:export"
+
 // TaskExecutionStatus 任务执行状态
 type TaskExecutionStatus string
 
