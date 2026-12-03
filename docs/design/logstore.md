@@ -52,6 +52,8 @@ ClickHouse 上的小时级物化视图（`of_access_log_hourly`、`of_node_metri
 
 ## 4. 在线切库协议 (`of_log_db_switch`)
 
+在「任务管理」中找到「切换日志数据库」，点击「立即执行」。弹窗显示当前日志主库、迁移状态和各数据库的日志保留天数。选择目标库后点击「启动」。
+
 1. 校验目标库合法且不同于当前 `log_database`。
 2. 写入 `log_db_migration=migrating`，调用在途 `batchwriter` 的 `Drain`（而非 `Stop`）排空队列；迁移冻结期间所有新写入直接返回明确错误（HTTP 503 `ErrMigrating`）。
 3. 清空目标日志表（若目标为 PostgreSQL，先调用 `EnsurePartitions` 预建对应月份分区），随后按 `id` 升序分页搬迁全量表（`of_node_access_logs`、`of_node_metric_snapshots`、`of_node_ping_records`、`of_network_quality_samples`、`of_dns_metric_snapshots`、`w_user_access_logs`）。
