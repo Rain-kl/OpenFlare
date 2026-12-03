@@ -4,16 +4,23 @@
 package dashboard
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/observability"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -27,6 +34,10 @@ func setupDashboardTestDB(t *testing.T) func() {
 		DisableForeignKeyConstraintWhenMigrating: true,
 	})
 	require.NoError(t, err)
+	sqlDB, err := sqliteDB.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
 	require.NoError(t, sqliteDB.AutoMigrate(&model.OpenFlareNode{}, &model.OpenFlareNodeSystemProfile{}, &model.OpenFlareHealthEvent{}))
 
 	db.SetDB(sqliteDB)
@@ -293,4 +304,92 @@ func TestOverviewCountryLatencies(t *testing.T) {
 	require.Len(t, payload.CountryLatencies, 2)
 	assert.Equal(t, []any{"Japan", int64(2), float64(60), float64(18)}, payload.CountryLatencies[0])
 	assert.Equal(t, []any{"Germany", int64(1), float64(220), float64(0)}, payload.CountryLatencies[1])
+}
+
+func TestDashboardOverviewStream(t *testing.T) {
+	t.Cleanup(setupDashboardTestDB(t))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	at := time.Now().UTC().Add(-time.Minute)
+	require.NoError(t, repository.InsertOpenFlareAccessLogsBatch(ctx, []*model.OpenFlareAccessLog{
+		{NodeID: "edge", LoggedAt: at, Host: "a.example", RemoteAddr: "192.0.2.1", StatusCode: 200, BytesSent: 20, RequestLength: 8},
+		{NodeID: "edge", LoggedAt: at, Host: "b.example", RemoteAddr: "192.0.2.1", StatusCode: 200, BytesSent: 30, RequestLength: 12},
+		{NodeID: "edge", LoggedAt: at, Host: "c.example", RemoteAddr: "192.0.2.2", StatusCode: 404},
+	}))
+
+	router := gin.New()
+	router.Use(response.ErrorHandlerMiddleware())
+	router.GET("/overview/events", StreamOverviewHandler)
+	invalid := httptest.NewRecorder()
+	router.ServeHTTP(invalid, httptest.NewRequest(http.MethodGet, "/overview/events?hours=1", nil))
+	require.Equal(t, http.StatusBadRequest, invalid.Code)
+
+	server := httptest.NewUnstartedServer(router)
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/overview/events?hosts=a.example&hosts=b.example", nil)
+	require.NoError(t, err)
+	res, err := server.Client().Do(req)
+	require.NoError(t, err)
+	defer res.Body.Close()
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	require.Equal(t, 2, res.ProtoMajor)
+	require.Contains(t, res.Header.Get("Content-Type"), "text/event-stream")
+	require.Equal(t, "no", res.Header.Get("X-Accel-Buffering"))
+
+	scanner := bufio.NewScanner(res.Body)
+	frames := map[string]string{}
+	var event string
+	var wireBytes int
+	for scanner.Scan() {
+		line := scanner.Text()
+		wireBytes += len(line) + 1
+		if line == "" && len(frames) == 2 {
+			break
+		}
+		if value, ok := strings.CutPrefix(line, "event:"); ok {
+			event = strings.TrimSpace(value)
+		}
+		if data, ok := strings.CutPrefix(line, "data:"); ok && event != "heartbeat" {
+			require.Contains(t, []string{"overview", "pressure"}, event, "unexpected SSE event: %s", data)
+			frames[event] = strings.TrimSpace(data)
+		}
+	}
+	require.NoError(t, scanner.Err())
+	require.Len(t, frames, 2)
+	var overview streamOverview
+	require.NoError(t, json.Unmarshal([]byte(frames["overview"]), &overview))
+	assert.Equal(t, int64(3), overview.Traffic.RequestCount, "overview is unfiltered")
+	var provided, received float64
+	for _, row := range overview.Network24h {
+		received += row[1].(float64)
+		provided += row[2].(float64)
+	}
+	assert.Equal(t, float64(20), received)
+	assert.Equal(t, float64(50), provided)
+
+	var pressure streamPressure
+	require.NoError(t, json.Unmarshal([]byte(frames["pressure"]), &pressure))
+	bucket := (at.Unix() - pressure.BucketStart) / int64(pressure.BucketSeconds)
+	require.Equal(t, 180, pressure.BucketSeconds)
+	require.Len(t, pressure.Buckets, 24*60/3)
+	require.Equal(t, [2]int64{2, 1}, pressure.Buckets[bucket])
+	assert.Equal(t, [2]int64{0, 0}, pressure.Buckets[0])
+	assert.Len(t, pressure.TopHosts, 2)
+	assert.Equal(t, [][]any{{"192.0.2.1", float64(2)}}, pressure.TopIPs)
+
+	previousOverview, err := GetOverview(ctx)
+	require.NoError(t, err)
+	previousPressure, err := observability.GetAccessLogOverview(ctx, observability.AccessLogOverviewQuery{
+		Hours: 24, BucketMinutes: 3, Hosts: []string{"a.example", "b.example"},
+	})
+	require.NoError(t, err)
+	oldOverviewBytes, err := json.Marshal(response.OK(previousOverview))
+	require.NoError(t, err)
+	oldPressureBytes, err := json.Marshal(response.OK(previousPressure))
+	require.NoError(t, err)
+	oldBytes := len(oldOverviewBytes) + len(oldPressureBytes)
+	assert.Less(t, wireBytes, oldBytes/2)
+	t.Logf("24h fixture, uncompressed response bodies: %d JSON bytes -> %d SSE bytes", oldBytes, wireBytes)
 }

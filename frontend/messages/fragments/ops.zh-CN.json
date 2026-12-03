@@ -6,8 +6,6 @@
     "loadingTitle": "加载总览数据",
     "loadingDesc": "正在聚合节点健康、流量与容量指标...",
     "loadFailed": "总览看板加载失败：{error}",
-    "emptyTitle": "暂无总览数据",
-    "emptyDesc": "系统已经启动，但还没有可展示的总览聚合结果。",
     "requestFailed": "请求失败，请稍后重试。",
     "stats": {
       "requests24h": "24h 请求量",

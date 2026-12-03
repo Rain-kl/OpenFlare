@@ -1,5 +1,3 @@
-import { getApiBaseUrl } from '@/lib/services/core/config';
-
 import { OpenFlareBaseService } from './base.service';
 import type {
   NetToolsASNDetailResponse,
@@ -38,13 +36,6 @@ export class NetworkToolsService extends OpenFlareBaseService {
 
   static openProbe(taskId: string): EventSource {
     return this.openEvents(`/tasks/${encodeURIComponent(taskId)}/events`);
-  }
-
-  private static openEvents(path: string): EventSource {
-    const origin = getApiBaseUrl().replace(/\/$/, '');
-    return new EventSource(`${origin}${this.basePath}${path}`, {
-      withCredentials: true,
-    });
   }
 
   static async diagnoseCompute(

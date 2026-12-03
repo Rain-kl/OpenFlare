@@ -285,6 +285,50 @@ type AccessLogOverview struct {
 	StatusCodes         []DistributionItem       `json:"status_codes"`
 }
 
+// RequestPressure contains the series and rankings used by the dashboard.
+type RequestPressure struct {
+	GeneratedAt time.Time
+	BucketStart time.Time
+	Buckets     [][2]int64 // Requests and unique IPs per bucket.
+	TopHosts    []DistributionItem
+	TopIPs      []DistributionItem
+}
+
+// GetRequestPressure reads only the trend and rankings the dashboard displays.
+func GetRequestPressure(ctx context.Context, hours, bucketMinutes int, hosts []string) (*RequestPressure, error) {
+	now := time.Now().UTC()
+	query := model.OpenFlareAccessLogQuery{
+		Hosts: normalizeAccessLogOverviewHosts(hosts),
+		Since: now.Add(-time.Duration(hours) * time.Hour),
+		Until: now,
+	}
+	start, buckets, err := readAccessLogOverviewBuckets(ctx, now, hours, bucketMinutes, query)
+	if err != nil {
+		return nil, err
+	}
+	topHosts, err := readValueCountDistribution(ctx, query, "host", accessLogOverviewTopLimit)
+	if err != nil {
+		return nil, err
+	}
+	topIPs, err := readValueCountDistribution(ctx, query, "remote_addr", accessLogOverviewTopLimit)
+	if err != nil {
+		return nil, err
+	}
+	values := make([][2]int64, len(buckets))
+	for i, bucket := range buckets {
+		if bucket != nil {
+			values[i] = [2]int64{bucket.RequestCount, bucket.UniqueIPCount}
+		}
+	}
+	return &RequestPressure{
+		GeneratedAt: now,
+		BucketStart: start,
+		Buckets:     values,
+		TopHosts:    topHosts,
+		TopIPs:      topIPs,
+	}, nil
+}
+
 // AccessLogCleanupInput is the cleanup request payload.
 type AccessLogCleanupInput struct {
 	RetentionDays int `json:"retention_days"`
@@ -417,13 +461,18 @@ func valueCountDistribution(
 	column string,
 	limit int,
 ) []DistributionItem {
-	rows, err := repository.ValueCountsOpenFlareAccessLogs(ctx, query, column, limit)
+	items, err := readValueCountDistribution(ctx, query, column, limit)
 	if err != nil {
 		logger.ErrorF(ctx, "[AccessLog] ValueCountsOpenFlareAccessLogs failed for column %s: %v", column, err)
 		return []DistributionItem{}
 	}
-	if len(rows) == 0 {
-		return []DistributionItem{}
+	return items
+}
+
+func readValueCountDistribution(ctx context.Context, query model.OpenFlareAccessLogQuery, column string, limit int) ([]DistributionItem, error) {
+	rows, err := repository.ValueCountsOpenFlareAccessLogs(ctx, query, column, limit)
+	if err != nil {
+		return nil, err
 	}
 	items := make([]DistributionItem, 0, len(rows))
 	for _, row := range rows {
@@ -432,7 +481,7 @@ func valueCountDistribution(
 		}
 		items = append(items, DistributionItem{Key: row.Value, Value: row.Count})
 	}
-	return items
+	return items, nil
 }
 
 func buildAccessLogUADistributions(
@@ -485,27 +534,34 @@ func buildAccessLogOverviewTrends(
 	visits []AccessLogOverviewMetricPoint,
 	bandwidth []AccessLogOverviewMetricPoint,
 ) {
-	if hours <= 0 {
-		hours = defaultAccessLogOverviewHours
+	start, buckets, err := readAccessLogOverviewBuckets(ctx, now, hours, bucketMinutes, query)
+	if err != nil && ctx.Err() == nil {
+		logger.ErrorF(ctx, "[AccessLog] load overview buckets: %v", err)
 	}
-	bucketMinutes = normalizeAccessLogOverviewBucketMinutes(bucketMinutes)
-	bucketDuration := time.Duration(bucketMinutes) * time.Minute
-	bucketCount := hours * 60 / bucketMinutes
-	if bucketCount <= 0 {
-		bucketCount = 1
-	}
-	start := now.Truncate(bucketDuration).Add(-time.Duration(bucketCount-1) * bucketDuration)
-	requests = make([]AccessLogOverviewMetricPoint, bucketCount)
-	visits = make([]AccessLogOverviewMetricPoint, bucketCount)
-	bandwidth = make([]AccessLogOverviewMetricPoint, bucketCount)
-	for index := range requests {
-		bucketAt := start.Add(time.Duration(index) * bucketDuration)
+	requests = make([]AccessLogOverviewMetricPoint, len(buckets))
+	visits = make([]AccessLogOverviewMetricPoint, len(buckets))
+	bandwidth = make([]AccessLogOverviewMetricPoint, len(buckets))
+	step := time.Duration(bucketMinutes) * time.Minute
+	for index, row := range buckets {
+		bucketAt := start.Add(time.Duration(index) * step)
 		requests[index].BucketStartedAt = bucketAt
 		visits[index].BucketStartedAt = bucketAt
 		bandwidth[index].BucketStartedAt = bucketAt
+		if row != nil {
+			requests[index].Value = row.RequestCount
+			visits[index].Value = row.UniqueIPCount
+			bandwidth[index].Value = row.BytesSent
+		}
 	}
+	return requests, visits, bandwidth
+}
 
-	buckets, err := repository.ListOpenFlareAccessLogBuckets(ctx, model.OpenFlareAccessLogBucketQuery{
+func readAccessLogOverviewBuckets(ctx context.Context, now time.Time, hours, bucketMinutes int, query model.OpenFlareAccessLogQuery) (time.Time, []*model.OpenFlareAccessLogBucketRow, error) {
+	step := time.Duration(bucketMinutes) * time.Minute
+	count := hours * 60 / bucketMinutes
+	start := now.Truncate(step).Add(-time.Duration(count-1) * step)
+	buckets := make([]*model.OpenFlareAccessLogBucketRow, count)
+	rows, err := repository.ListOpenFlareAccessLogBuckets(ctx, model.OpenFlareAccessLogBucketQuery{
 		NodeID:      query.NodeID,
 		Host:        query.Host,
 		Hosts:       query.Hosts,
@@ -515,26 +571,17 @@ func buildAccessLogOverviewTrends(
 		SortBy:      defaultAccessLogSortBy,
 		SortOrder:   sortOrderAsc,
 	})
-	if err != nil || len(buckets) == 0 {
-		return requests, visits, bandwidth
-	}
-	byEpoch := make(map[int64]*model.OpenFlareAccessLogBucketRow, len(buckets))
-	for _, row := range buckets {
-		if row == nil {
+	startEpoch := start.Unix()
+	for _, row := range rows {
+		if row == nil || row.BucketEpoch < startEpoch {
 			continue
 		}
-		byEpoch[row.BucketEpoch] = row
-	}
-	for index := range requests {
-		row, ok := byEpoch[requests[index].BucketStartedAt.Unix()]
-		if !ok {
-			continue
+		index := (row.BucketEpoch - startEpoch) / int64(step/time.Second)
+		if index < int64(count) {
+			buckets[index] = row
 		}
-		requests[index].Value = row.RequestCount
-		visits[index].Value = row.UniqueIPCount
-		bandwidth[index].Value = row.BytesSent
 	}
-	return requests, visits, bandwidth
+	return start, buckets, err
 }
 
 // ListAccessLogs returns paginated access logs.

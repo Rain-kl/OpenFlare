@@ -6,7 +6,7 @@ import { RankCard } from '@/components/data/rank-card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { getFormattingLocale } from '@/i18n/format';
 import type {
-  AccessLogOverview,
+  DashboardPressure,
   DistributionItem,
 } from '@/lib/services/openflare';
 
@@ -42,7 +42,7 @@ export function RateRankCards({
   error = null,
   hours,
 }: {
-  data?: AccessLogOverview;
+  data?: DashboardPressure;
   loading?: boolean;
   error?: Error | null;
   hours: RateLimitRangeHours;

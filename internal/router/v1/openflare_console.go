@@ -59,6 +59,7 @@ func registerOpenFlareSystemRoutes(apiGroup *gin.RouterGroup) {
 	dashboardRoute.Use(openFlareAdminMiddlewares()...)
 	{
 		dashboardRoute.GET("/overview", dashboard.GetOverviewHandler)
+		dashboardRoute.GET("/overview/events", dashboard.StreamOverviewHandler)
 	}
 
 	applyLogRoute := apiGroup.Group("/apply-logs")

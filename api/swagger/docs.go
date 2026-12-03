@@ -13219,6 +13219,67 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/d/dashboard/overview/events": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "通过 SSE 分别发送 overview 和 pressure 事件，每分钟更新。hours 和 hosts 只筛选 pressure。section-error 的数据为出错的事件名称。",
+                "produces": [
+                    "text/event-stream"
+                ],
+                "tags": [
+                    "openflare-dashboard"
+                ],
+                "summary": "订阅数据看板首页",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "请求压力统计范围（24 或 72 小时，默认 24）",
+                        "name": "hours",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "请求压力域名筛选（重复传递 hosts）",
+                        "name": "hosts",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "SSE 数据看板事件流",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "400": {
+                        "description": "参数错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "无权限",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/d/dns-accounts": {
             "get": {
                 "security": [

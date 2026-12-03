@@ -25,7 +25,13 @@ func EventStream(c *gin.Context) (send func(string, any) bool, closeStream func(
 		if err := writer.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 			return false
 		}
+		errorsBefore := len(c.Errors)
 		c.SSEvent(event, data)
-		return writer.Flush() == nil
+		if len(c.Errors) != errorsBefore || writer.Flush() != nil {
+			return false
+		}
+		// The deadline applies to one frame. Leaving it set closes idle HTTP/2 streams.
+		err := writer.SetWriteDeadline(time.Time{})
+		return err == nil || errors.Is(err, http.ErrNotSupported)
 	}, func() { _ = writer.SetWriteDeadline(time.Time{}) }
 }
