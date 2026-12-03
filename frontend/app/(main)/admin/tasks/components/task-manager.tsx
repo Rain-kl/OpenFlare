@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -10,13 +10,6 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { Spinner } from '@/components/ui/spinner';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import {
   Dialog,
   DialogContent,
@@ -29,13 +22,12 @@ import { Calendar as CalendarIcon, Info, Layers, Play } from 'lucide-react';
 
 import type { DispatchTaskRequest, TaskMeta } from '@/lib/services/admin';
 import services from '@/lib/services';
+import { LOG_DB_SWITCH_TASK_TYPE } from '@/lib/services/admin';
 import { buildTaskPayload } from '@/lib/task-param-utils';
 import {
   EmptyStateWithBorder,
   ErrorInline,
-  KeyValueGrid,
   LoadingStateWithBorder,
-  StatusBadge,
 } from '@/components/common';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
@@ -48,12 +40,6 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
-
-const LOG_DATABASE_LABEL_KEYS: Record<string, string> = {
-  postgres: 'dbPostgresPrimary',
-  sqlite: 'dbSqlitePrimary',
-  clickhouse: 'dbClickhouse',
-};
 
 function DatePickerWithTime({
   date,
@@ -149,7 +135,7 @@ function DatePickerWithTime({
 
 export function TaskManager() {
   const t = useTranslations('admin.tasks');
-  const common = useTranslations('common');
+  const migration = useTranslations('admin.database.logMigration');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const [taskTypes, setTaskTypes] = useState<TaskMeta[]>([]);
@@ -180,31 +166,6 @@ export function TaskManager() {
   }, [t]);
 
   const selectedTask = taskTypes.find((task) => task.type === selectedTaskType);
-  const isLogDbSwitch = selectedTaskType === 'of_log_db_switch';
-  const logDbQuery = useQuery({
-    queryKey: ['admin', 'log-database-status'],
-    queryFn: () => services.adminStatus.getLogDatabaseStatus(),
-    enabled: dialogOpen && isLogDbSwitch,
-    staleTime: 0,
-    retry: false,
-    refetchOnWindowFocus: false,
-  });
-  const loadingLogDb = isLogDbSwitch && logDbQuery.isFetching;
-  const logDbStatus = logDbQuery.isSuccess ? logDbQuery.data : undefined;
-  const availableLogDbTargets = logDbStatus?.available_targets ?? [];
-  const activeDatabase = logDbStatus?.active_database ?? '';
-  const activeDatabaseKey = LOG_DATABASE_LABEL_KEYS[activeDatabase];
-  const migrating = logDbStatus?.migration === 'migrating';
-  const retentionDays = logDbStatus?.retention_days;
-  const retentionSummary = [
-    ['postgres', 'PG'],
-    ['sqlite', 'SQLite'],
-    ['clickhouse', 'CH'],
-  ]
-    .filter(([key]) => retentionDays?.[key] != null)
-    .map(([key, label]) => `${label} ${retentionDays?.[key]}`)
-    .join(' / ');
-
   useEffect(() => {
     void fetchTaskTypes();
   }, [fetchTaskTypes]);
@@ -323,19 +284,32 @@ export function TaskManager() {
                   {task.max_retry}
                 </Badge>
               </div>
-              <Button
-                className='mt-auto w-full'
-                variant='secondary'
-                size='sm'
-                onClick={(event) => {
-                  dispatchTrigger.current = event.currentTarget;
-                  setSelectedTaskType(task.type);
-                  setDialogOpen(true);
-                }}
-              >
-                <Play aria-hidden='true' className='size-3' />
-                {t('executeNow')}
-              </Button>
+              {task.type === LOG_DB_SWITCH_TASK_TYPE ? (
+                <Button
+                  asChild
+                  className='mt-auto w-full'
+                  variant='secondary'
+                  size='sm'
+                >
+                  <Link href='/admin/database#log-migration'>
+                    {migration('open')}
+                  </Link>
+                </Button>
+              ) : (
+                <Button
+                  className='mt-auto w-full'
+                  variant='secondary'
+                  size='sm'
+                  onClick={(event) => {
+                    dispatchTrigger.current = event.currentTarget;
+                    setSelectedTaskType(task.type);
+                    setDialogOpen(true);
+                  }}
+                >
+                  <Play aria-hidden='true' className='size-3' />
+                  {t('executeNow')}
+                </Button>
+              )}
             </Card>
           ))}
         </div>
@@ -352,19 +326,12 @@ export function TaskManager() {
           }}
         >
           <DialogHeader>
-            <DialogTitle>
-              {isLogDbSwitch && selectedTask
-                ? selectedTask.name
-                : t('dispatchTask')}
-            </DialogTitle>
-            <DialogDescription>
-              {(isLogDbSwitch && selectedTask?.description) ||
-                t('dispatchTaskDesc')}
-            </DialogDescription>
+            <DialogTitle>{t('dispatchTask')}</DialogTitle>
+            <DialogDescription>{t('dispatchTaskDesc')}</DialogDescription>
           </DialogHeader>
 
           <div className='grid gap-4 py-2'>
-            {selectedTask && !isLogDbSwitch && (
+            {selectedTask && (
               <div className='grid gap-2'>
                 <p className='text-sm font-medium'>{t('executeTask')}</p>
                 <div className='flex min-w-0 items-center gap-3 rounded-lg bg-muted/50 p-3'>
@@ -383,51 +350,6 @@ export function TaskManager() {
                 </div>
               </div>
             )}
-
-            {isLogDbSwitch &&
-              (loadingLogDb ? (
-                <p
-                  role='status'
-                  className='flex items-center gap-2 text-xs text-muted-foreground'
-                >
-                  <Spinner className='size-3' />
-                  {common('loading')}
-                </p>
-              ) : logDbStatus ? (
-                <KeyValueGrid
-                  dashed={false}
-                  className='gap-0 rounded-lg border border-dashed bg-muted/20'
-                  items={[
-                    {
-                      label: t('logPrimaryDb'),
-                      value: activeDatabaseKey
-                        ? t(activeDatabaseKey)
-                        : activeDatabase,
-                    },
-                    {
-                      label: t('migrationStatus'),
-                      value: (
-                        <StatusBadge tone={migrating ? 'warning' : 'neutral'}>
-                          {t(migrating ? 'migrating' : 'idle')}
-                        </StatusBadge>
-                      ),
-                    },
-                    {
-                      label: t('retentionDays'),
-                      value: retentionSummary || '—',
-                      mono: true,
-                      fullWidth: true,
-                    },
-                  ]}
-                />
-              ) : (
-                logDbQuery.isError && (
-                  <ErrorInline
-                    message={t('logDbStatusUnavailable')}
-                    onRetry={() => void logDbQuery.refetch()}
-                  />
-                )
-              ))}
 
             {(() => {
               const targetTask = selectedTask;
@@ -469,8 +391,6 @@ export function TaskManager() {
               return (
                 <div className='space-y-4'>
                   {targetTask.params.map((param) => {
-                    const isSwitchTarget =
-                      param.name === 'target' && isLogDbSwitch;
                     return (
                       <div key={param.name} className='grid gap-2'>
                         <Label
@@ -515,35 +435,6 @@ export function TaskManager() {
                                 : t('paramOff')}
                             </span>
                           </div>
-                        ) : isSwitchTarget &&
-                          (loadingLogDb || availableLogDbTargets.length > 0) ? (
-                          <Select
-                            value={paramValues[param.name] || ''}
-                            onValueChange={(value) =>
-                              setParamValues((prev) => ({
-                                ...prev,
-                                [param.name]: value,
-                              }))
-                            }
-                            disabled={dispatching || loadingLogDb}
-                          >
-                            <SelectTrigger
-                              id={`param-${param.name}`}
-                              className='w-full text-xs'
-                              size='sm'
-                            >
-                              <SelectValue placeholder={t('selectLogDb')} />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {availableLogDbTargets.map((target) => (
-                                <SelectItem key={target} value={target}>
-                                  {LOG_DATABASE_LABEL_KEYS[target]
-                                    ? t(LOG_DATABASE_LABEL_KEYS[target])
-                                    : target}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
                         ) : (
                           <Input
                             id={`param-${param.name}`}
@@ -599,7 +490,7 @@ export function TaskManager() {
             </Button>
             <Button
               onClick={handleDispatch}
-              disabled={dispatching || loadingLogDb}
+              disabled={dispatching}
               className='h-8 text-xs'
             >
               {dispatching ? (

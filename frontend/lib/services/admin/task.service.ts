@@ -12,6 +12,8 @@ import type {
   UpdateScheduleRequest,
 } from './types';
 
+export const LOG_DB_SWITCH_TASK_TYPE = 'of_log_db_switch';
+
 export class AdminTaskService extends BaseService {
   protected static readonly basePath = '/api/v1/admin';
 

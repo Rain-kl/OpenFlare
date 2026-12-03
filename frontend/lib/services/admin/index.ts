@@ -1,6 +1,6 @@
 export { AdminSystemConfigService } from './system-config.service';
 export { AdminAuthSourceService } from './auth-source.service';
-export { AdminTaskService } from './task.service';
+export { AdminTaskService, LOG_DB_SWITCH_TASK_TYPE } from './task.service';
 export { AdminUserService } from './user.service';
 export { AdminStatusService } from './status.service';
 export { AdminLogService } from './log.service';

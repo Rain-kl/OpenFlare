@@ -10,7 +10,7 @@ OpenFlare 将所有追加写、可按时间保留清理的分析与观测表统�
 
 * **ClickHouse 可选**：不启用 ClickHouse 时，PostgreSQL（或关闭主库时的 SQLite）完整承接写入、查询、聚合与过期清理。
 * **上层不碰底层分析库**：`internal/apps/*` 只调用 `internal/repository/logstore`（或 `repository` 门面）。`db.ChConn`、`db.ChDB` 与原生 ClickHouse 批量读写仅限 `logstore` 内部使用。
-* **在线切库**：任务管理中的「切换日志数据库」（`of_log_db_switch`）支持在主库与 ClickHouse 之间分页搬迁并原子切换 `log_database`。
+* **在线切库**：「数据管理 → 功能区」中的「日志库迁移」（`of_log_db_switch`）支持在主库与 ClickHouse 之间分页搬迁并原子切换 `log_database`。
 
 ---
 
@@ -52,7 +52,7 @@ ClickHouse 上的小时级物化视图（`of_access_log_hourly`、`of_node_metri
 
 ## 4. 在线切库协议 (`of_log_db_switch`)
 
-在「任务管理」中找到「切换日志数据库」，点击「立即执行」。弹窗显示当前日志主库、迁移状态和各数据库的日志保留天数。选择目标库后点击「启动」。
+打开「数据管理 → 功能区 → 日志库迁移」，核对当前日志库、可用的目标库及保留天数，点击「启动迁移」并确认。等待执行和迁移期间，页面会自动刷新状态。最近一次迁移的结果显示在功能区，详细记录位于「任务管理 → 任务日志」。
 
 1. 校验目标库合法且不同于当前 `log_database`。
 2. 写入 `log_db_migration=migrating`，调用在途 `batchwriter` 的 `Drain`（而非 `Stop`）排空队列；迁移冻结期间所有新写入直接返回明确错误（HTTP 503 `ErrMigrating`）。
