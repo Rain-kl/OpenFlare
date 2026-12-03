@@ -1,6 +1,7 @@
 # openflare — Platform Config
 # Copy this file to config.yaml and fill in your values.
 # Fields marked with <...> are required; others have sensible defaults.
+# See .env.example for equivalent Server environment variables.
 
 # Enable remote shell commands from this Server. Startup only (ENABLE_WEBSHELL).
 enable_webshell: false
