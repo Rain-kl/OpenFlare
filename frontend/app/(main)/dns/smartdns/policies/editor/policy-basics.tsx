@@ -12,6 +12,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { answerLimits } from '../../flow-graph';
 import type { PolicyDraft, PolicyEditorMode } from './policy-draft';
 
 export function PolicyBasics({
@@ -136,8 +137,12 @@ export function PolicyBasics({
                   min: undefined,
                   max: undefined,
                 },
-                { key: 'ttl', label: t('ttlLabel'), min: 10, max: 86400 },
-                { key: 'maxAnswers', label: t('maxAnswers'), min: 1, max: 16 },
+                { key: 'ttl', label: t('ttlLabel'), ...answerLimits.ttl },
+                {
+                  key: 'maxAnswers',
+                  label: t('maxAnswers'),
+                  ...answerLimits.max_answers,
+                },
               ].map(({ key, label, min, max }) => (
                 <Field key={key}>
                   <FieldLabel htmlFor={`sdns-pol-${key}`}>{label}</FieldLabel>

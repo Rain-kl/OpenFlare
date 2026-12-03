@@ -3,6 +3,19 @@ import type {
   SmartDNSFlowNode,
 } from '@/lib/services/openflare';
 
+export const answerLimits = {
+  max_answers: { min: 1, max: 16 },
+  ttl: { min: 10, max: 86400 },
+};
+
+export function isValidAnswerSetting(
+  key: keyof typeof answerLimits,
+  value: number,
+) {
+  const { min, max } = answerLimits[key];
+  return Number.isInteger(value) && value >= min && value <= max;
+}
+
 export function createDefaultFlowGraph(strategy = 'smart'): SmartDNSFlowGraph {
   const isLB = strategy === 'load_balance';
   return {

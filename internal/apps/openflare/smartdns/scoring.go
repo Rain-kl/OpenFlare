@@ -237,7 +237,7 @@ func evaluateSelectionDecision(in SelectInput, qtype, domainNorm string) PolicyD
 		Weights:       defaultPolicyConfig(in.Policy.StrategyType).Weights,
 		UseTagWeights: true,
 		MaxAnswers:    maxInt(in.Policy.MaxAnswers, 1),
-		TTL:           maxInt(in.Policy.TTL, defaultSmartDNSTTL),
+		TTL:           in.Policy.TTL,
 	}
 	evalCtx := EvalContext{
 		Country:  strings.ToUpper(strings.TrimSpace(in.Client.CountryISO)),
@@ -255,7 +255,7 @@ func evaluateSelectionDecision(in SelectInput, qtype, domainNorm string) PolicyD
 	if decision.MaxAnswers <= 0 {
 		decision.MaxAnswers = 1
 	}
-	if decision.TTL <= 0 {
+	if decision.TTL < minPolicyTTL {
 		decision.TTL = defaultSmartDNSTTL
 	}
 	return decision
