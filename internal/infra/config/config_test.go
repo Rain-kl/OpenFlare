@@ -66,6 +66,43 @@ database:
 	}
 }
 
+func TestLoadPostgresIdleConnections(t *testing.T) {
+	cases := []struct {
+		name string
+		yaml string
+		env  map[string]string
+		want int
+	}{
+		{name: "environment only", env: map[string]string{"DB_HOST": "postgres"}, want: 16},
+		{name: "explicit YAML zero", yaml: "database:\n  enabled: true\n  max_idle_conn: 0\n", want: 0},
+		{name: "explicit YAML limit", yaml: "database:\n  enabled: true\n  max_idle_conn: 4\n", want: 4},
+		{
+			name: "environment zero overrides YAML",
+			yaml: "database:\n  enabled: true\n  max_idle_conn: 4\n",
+			env:  map[string]string{"DB_MAX_IDLE_CONN": "0"},
+			want: 0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "config.yaml")
+			if tc.yaml != "" {
+				if err := os.WriteFile(configPath, []byte(tc.yaml), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg, err := Load(LoadOptions{ConfigPath: configPath, LookupEnv: mapLookup(tc.env)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !cfg.Database.Enabled || cfg.Database.MaxIdleConn != tc.want {
+				t.Fatalf("Database.Enabled = %t, MaxIdleConn = %d, want true, %d",
+					cfg.Database.Enabled, cfg.Database.MaxIdleConn, tc.want)
+			}
+		})
+	}
+}
+
 func TestLoadTestModeIsolatesExternalServices(t *testing.T) {
 	yamlPath := filepath.Join(t.TempDir(), "config.yaml")
 	yamlBody := `
