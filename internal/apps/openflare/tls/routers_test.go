@@ -37,6 +37,7 @@ func setupTLSRouter() *gin.Engine {
 	router.POST("/d/tls-certificates/:id/renew", RenewCertificateHandler)
 	router.POST("/d/tls-certificates/:id/rotate-revoke", RotateCompromisedCertificateHandler)
 	router.GET("/d/dns-accounts", GetDNSAccounts)
+	router.GET("/d/dns-accounts/:id/domains", ListDNSAccountDomainsHandler)
 	router.POST("/d/dns-accounts", CreateDNSAccountHandler)
 	router.POST("/d/dns-accounts/:id/update", UpdateDNSAccountHandler)
 	router.POST("/d/dns-accounts/:id/delete", DeleteDNSAccountHandler)
@@ -150,11 +151,27 @@ func TestDNSAccountHandlersAndACMEPersistHelpers(t *testing.T) {
 	require.NoError(t, db.DB(ctx).AutoMigrate(&model.DNSAccountScope{}, &model.CFPointingMember{}))
 	router := setupTLSRouter()
 
-	dnsAccount := &model.DNSAccount{Name: "Cloudflare Main", Type: "cloudflare", Authorization: "sealed"}
+	dnsAccount := &model.DNSAccount{
+		Name: "Cloudflare Main", Type: "cloudflare", Authorization: "sealed",
+		VerificationStatus: model.DNSAccountStatusReady,
+		Scopes:             []model.DNSAccountScope{{ID: "zone", Name: "saved.example.com"}},
+	}
 	require.NoError(t, repository.CreateDNSAccountRecord(ctx, dnsAccount))
 
+	rec, _ := doTLSJSON(t, router, http.MethodGet, "/d/dns-accounts/invalid/domains", nil)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	rec, _ = doTLSJSON(t, router, http.MethodGet, "/d/dns-accounts/99999/domains", nil)
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+	rec, msg := doTLSJSON(t, router, http.MethodGet, fmt.Sprintf("/d/dns-accounts/%d/domains", dnsAccount.ID), nil)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Equal(t, errDNSAccountOperation, msg)
+	unchanged, err := repository.GetDNSAccountByID(ctx, dnsAccount.ID)
+	require.NoError(t, err)
+	assert.Equal(t, dnsAccount.VerificationStatus, unchanged.VerificationStatus)
+	assert.Equal(t, dnsAccount.Scopes, unchanged.Scopes)
+
 	// Provider change returns 400.
-	rec, msg := doTLSJSON(t, router, http.MethodPost, fmt.Sprintf("/d/dns-accounts/%d/update", dnsAccount.ID), DNSAccountInput{
+	rec, msg = doTLSJSON(t, router, http.MethodPost, fmt.Sprintf("/d/dns-accounts/%d/update", dnsAccount.ID), DNSAccountInput{
 		Name: "Renamed", Type: "alidns", Authorization: `{"token":"x"}`,
 	})
 	assert.Equal(t, http.StatusBadRequest, rec.Code)

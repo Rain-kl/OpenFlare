@@ -367,6 +367,32 @@ func GetDNSAccounts(c *gin.Context) {
 	c.JSON(http.StatusOK, response.OK(accounts))
 }
 
+// ListDNSAccountDomainsHandler 查询 DNS 服务商当前为该账号列出的域名。
+// @Summary 查询 DNS 账号的域名
+// @Description 从 DNS 服务商实时查询，仅返回域名，不更新保存的账号作用域或验证状态
+// @Tags openflare-tls
+// @Produce json
+// @Security SessionCookie
+// @Param id path int true "DNS 账号 ID"
+// @Success 200 {object} response.Any{data=[]string} "按名称排序的域名"
+// @Failure 400 {object} response.Any "参数错误"
+// @Failure 401 {object} response.Any "未登录"
+// @Failure 404 {object} response.Any "无权限或账号不存在"
+// @Failure 500 {object} response.Any "域名查询失败"
+// @Router /api/v1/d/dns-accounts/{id}/domains [get]
+func ListDNSAccountDomainsHandler(c *gin.Context) {
+	id, ok := httpx.IDParam(c)
+	if !ok {
+		return
+	}
+	names, err := dnsaccount.ListDomains(c.Request.Context(), id)
+	if handleDNSAccountError(c, err) {
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, response.OK(names))
+}
+
 // CreateDNSAccountHandler 创建 DNS 账号。
 // @Summary 创建 DNS 账号
 // @Description 创建新的 DNS 提供商账号，需要管理员权限

@@ -38,7 +38,11 @@ export const defaultFileImportValues: FileImportFormValues = {
 
 export function createAcmeApplySchema(t: TranslateFn) {
   return z.object({
-    name: z.string().trim().min(1, t('validation.nameRequired')).max(255),
+    name: z
+      .string()
+      .trim()
+      .min(1, t('validation.nameRequired'))
+      .max(255, t('validation.nameTooLong')),
     primary_domain: z
       .string()
       .trim()
@@ -52,7 +56,7 @@ export function createAcmeApplySchema(t: TranslateFn) {
     skip_dns: z.boolean(),
     dns1: z.string(),
     dns2: z.string(),
-    remark: z.string().max(255),
+    remark: z.string().max(255, t('validation.remarkTooLong')),
   });
 }
 

@@ -16,6 +16,8 @@ OpenFlare renews managed certificates automatically 7 days before expiration.
 
 ![DNS Accounts verification status and zone scope](../../assets/images/dns-accounts.png)
 
-3. **Request certificate**: Open **Websites** > **TLS Certificates**, click **Request Certificate**, enter the name, primary domain (supports `*.example.com`), optional SANs, and the **DNS Account**, then click **Save & Request**.
+3. **Request a certificate**. Open **Websites** > **TLS Certificates**, click **Apply for certificate**, and select a **DNS provider account**. OpenFlare retrieves the current domain list from the provider. Select `example.com` to preview coverage for `example.com` and `*.example.com`. Click **Request wildcard certificate** to submit the request. The certificate is named `example.com`.
+
+Select **Enter domains manually** if the list fails to load, the domain is missing, or you need a custom set of names. Enter the primary domain and any other domains, one per line. The certificate uses the primary domain as its name and uses the selected DNS account for DNS-01 validation. **Advanced options** contains the key algorithm, remark, and DNS validation settings.
 
 Monitor issuance progress under **Admin** > **Task Management**.
