@@ -1,12 +1,9 @@
 'use client';
 
-import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Play, Plus } from 'lucide-react';
+import { Play } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
 import {
-  ConfirmDialog,
   DataTableFrame,
   EmptyStateWithBorder,
   ErrorInline,
@@ -27,8 +24,6 @@ import {
 import {
   ComputeService,
   computeDeploymentsKey,
-  computeProjectKey,
-  computeQueryKey,
   type ComputeDeployment,
   type ComputeProject,
 } from '@/lib/services/openflare/compute';
@@ -36,61 +31,30 @@ import { formatDateTime, getErrorMessage } from '@/lib/utils';
 import { formatBytes } from '@/lib/utils/metrics';
 
 import { useComputePages } from '../../components/compute-data';
-import { ComputeRegionSelect } from '../../components/compute-region-select';
-import { DeploymentDialog } from '../../components/deployment-dialog';
 
-export function DeploymentsTab({ project }: { project: ComputeProject }) {
+export function DeploymentsTab({
+  project,
+  onDeploy,
+}: {
+  project: ComputeProject;
+  onDeploy: (version: ComputeDeployment) => void;
+}) {
   const t = useTranslations('compute');
   const common = useTranslations('common');
-  const client = useQueryClient();
-  const [importOpen, setImportOpen] = useState(false);
-  const [publish, setPublish] = useState<ComputeDeployment>();
-  const [region, setRegion] = useState(0);
   const query = useComputePages(
     computeDeploymentsKey(project.id),
     (before) => ComputeService.listDeployments(project.id, before),
     project.targets?.length ? 3000 : 10000,
   );
-  const deploy = useMutation({
-    mutationFn: (id: number) => ComputeService.deploy(project, id, region),
-    onSuccess: (updated) => {
-      client.setQueryData(computeProjectKey(project.id), updated);
-      void client.invalidateQueries({ queryKey: computeQueryKey });
-      setPublish(undefined);
-    },
-    onError: () => {
-      void client.invalidateQueries({
-        queryKey: computeProjectKey(project.id),
-      });
-    },
-  });
   const deployments = query.data?.pages.flat() ?? [];
   const now = Math.max(query.dataUpdatedAt, 0);
 
   return (
     <div className='flex flex-col gap-4'>
-      <div className='flex flex-wrap items-center justify-between gap-2'>
-        <h2 className='text-sm font-semibold'>{t('deployments')}</h2>
-        <Button
-          size='sm'
-          onClick={() => {
-            deploy.reset();
-            setImportOpen(true);
-          }}
-        >
-          <Plus data-icon='inline-start' />
-          {t('import')}
-        </Button>
-      </div>
       {query.isError && (
         <ErrorInline
           message={getErrorMessage(query.error, common('loadFailed'))}
           onRetry={() => void query.refetch()}
-        />
-      )}
-      {!publish && deploy.isError && (
-        <ErrorInline
-          message={getErrorMessage(deploy.error, t('actionFailed'))}
         />
       )}
       {query.isLoading ? (
@@ -181,15 +145,8 @@ export function DeploymentsTab({ project }: { project: ComputeProject }) {
                         <ListActionButton
                           icon={Play}
                           label={t('deployPackage')}
-                          disabled={deploy.isPending || version.package_retired}
-                          loading={
-                            deploy.isPending && deploy.variables === version.id
-                          }
-                          onClick={() => {
-                            deploy.reset();
-                            setRegion(0);
-                            setPublish(version);
-                          }}
+                          disabled={version.package_retired}
+                          onClick={() => onDeploy(version)}
                         />
                       </ListActions>
                     </TableCell>
@@ -203,38 +160,6 @@ export function DeploymentsTab({ project }: { project: ComputeProject }) {
         !query.isError && (
           <EmptyStateWithBorder description={t('emptyDeployments')} />
         )
-      )}
-      {importOpen && (
-        <DeploymentDialog
-          project={project}
-          onClose={() => setImportOpen(false)}
-        />
-      )}
-      {publish && (
-        <ConfirmDialog
-          open
-          onOpenChange={(open) => {
-            if (!open && !deploy.isPending) setPublish(undefined);
-          }}
-          title={t('deployPackage')}
-          description={t('deployPackageDescription', { version: publish.id })}
-          tone='default'
-          confirmLabel={t('deployPackage')}
-          loading={deploy.isPending}
-          onConfirm={() => deploy.mutate(publish.id)}
-        >
-          <ComputeRegionSelect
-            id='compute-deploy-region'
-            region={region}
-            onChange={setRegion}
-            disabled={deploy.isPending}
-          />
-          {deploy.isError && (
-            <ErrorInline
-              message={getErrorMessage(deploy.error, t('actionFailed'))}
-            />
-          )}
-        </ConfirmDialog>
       )}
     </div>
   );

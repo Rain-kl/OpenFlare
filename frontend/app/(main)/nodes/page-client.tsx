@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Cpu, FileText, Plus, Server, Tags } from 'lucide-react';
+import { Cpu, FileText, Plus, Server } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 
@@ -53,7 +53,6 @@ export function NodesPageClient({
   const queryClient = useQueryClient();
   const [editingNode, setEditingNode] = useState<NodeItem | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
-  const [tagsOpen, setTagsOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<NodeItem | null>(null);
   const [page, setPage] = useState(1);
   const [view, setView] = useState<NodeListView>('list');
@@ -176,15 +175,7 @@ export function NodesPageClient({
           <>
             {!isCompute && (
               <>
-                <Button
-                  type='button'
-                  variant='outline'
-                  size='sm'
-                  onClick={() => setTagsOpen(true)}
-                >
-                  <Tags data-icon='inline-start' />
-                  {t('manageTags')}
-                </Button>
+                <NodeTagsDialog />
                 <Button variant='outline' size='icon-sm' asChild>
                   <Link
                     href='/apply-logs'
@@ -316,10 +307,6 @@ export function NodesPageClient({
           }
         }}
       />
-
-      {!isCompute && (
-        <NodeTagsDialog open={tagsOpen} onOpenChange={setTagsOpen} />
-      )}
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}

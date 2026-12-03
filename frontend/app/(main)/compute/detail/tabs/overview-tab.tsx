@@ -1,16 +1,16 @@
 'use client';
 
 import Link from 'next/link';
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 
 import {
   DataTableFrame,
   EmptyStateWithBorder,
   ErrorInline,
+  LoadingStateWithBorder,
   StatusBadge,
 } from '@/components/common';
-import { Button } from '@/components/ui/button';
 import {
   Table,
   TableBody,
@@ -27,8 +27,8 @@ import {
 } from '@/lib/services/openflare';
 import {
   ComputeService,
+  computeDeploymentKey,
   computeDeploymentsKey,
-  type ComputeDeployment,
   type ComputeProject,
 } from '@/lib/services/openflare/compute';
 import { formatBytes } from '@/lib/utils/metrics';
@@ -37,9 +37,6 @@ import { useComputePages } from '../../components/compute-data';
 import { useComputeRoutes } from './domains-tab';
 
 type InstanceStatusRow = {
-  key: string;
-  regionLabel: string;
-  targetDeploymentId: number;
   nodeId: number;
   node?: NodeItem;
   servingDeploymentId?: number;
@@ -49,24 +46,6 @@ type InstanceStatusRow = {
 
 function nodeRegionId(node: NodeItem): number {
   return node.tags?.find((tag) => tag.kind === 'region')?.tag_id ?? 0;
-}
-
-function isReplicaReady(
-  deployment: ComputeDeployment,
-  nodeId: number,
-  regionId: number,
-  now: number,
-): boolean {
-  return Boolean(
-    deployment.replicas?.some(
-      (replica) =>
-        replica.executor_node_id === nodeId &&
-        replica.region_id === regionId &&
-        replica.serving &&
-        replica.ready_until &&
-        Date.parse(replica.ready_until) > now,
-    ),
-  );
 }
 
 export function OverviewTab({ project }: { project: ComputeProject }) {
@@ -87,21 +66,44 @@ export function OverviewTab({ project }: { project: ComputeProject }) {
   const nodes = useQuery({
     queryKey: ['openflare', 'compute-executors'],
     queryFn: () => NodeService.listNodes(),
+    enabled: targets.length > 0,
     refetchInterval: targets.length ? 10000 : false,
   });
-  const deployments = deploymentsQuery.data?.pages.flat() ?? [];
-  const now = Math.max(deploymentsQuery.dataUpdatedAt, 0);
+  const history = deploymentsQuery.data?.pages.flat() ?? [];
+  const missingTargets = [
+    ...new Set(
+      targets
+        .map((target) => target.deployment_id)
+        .filter((id) => !history.some((deployment) => deployment.id === id)),
+    ),
+  ];
+  const targetQueries = useQueries({
+    queries: missingTargets.map((id) => ({
+      queryKey: computeDeploymentKey(project.id, id),
+      queryFn: () => ComputeService.getDeployment(project.id, id),
+      enabled: deploymentsQuery.data != null,
+      refetchInterval: 3000,
+    })),
+  });
+  const deployments = [
+    ...history,
+    ...targetQueries.flatMap(({ data }) => (data ? [data] : [])),
+  ];
+  const now = Math.max(
+    deploymentsQuery.dataUpdatedAt,
+    ...targetQueries.map((query) => query.dataUpdatedAt),
+  );
   const detailPath = `/compute/detail?id=${project.id}`;
   const regionName = (regionId: number) =>
     regionId === 0
       ? t('mainRegion')
       : (tags.data?.find((tag) => tag.id === regionId)?.name ?? `#${regionId}`);
 
-  const rows: InstanceStatusRow[] = [];
-  for (const target of targets) {
-    const label = regionName(target.region_id);
+  const nodesById = new Map(nodes.data?.map((node) => [node.id, node]));
+  const regions = targets.map((target) => {
     const matchedIds = new Set<number>();
-    for (const node of nodes.data ?? []) {
+    const servingVersions = new Map<number, number>();
+    for (const node of nodesById.values()) {
       if (
         node.node_type === 'compute_node' &&
         node.owner_user_id === project.owner_user_id &&
@@ -112,129 +114,162 @@ export function OverviewTab({ project }: { project: ComputeProject }) {
       }
     }
     for (const deployment of deployments) {
+      const isTarget = deployment.id === target.deployment_id;
       for (const replica of deployment.replicas ?? []) {
-        if (
-          replica.region_id === target.region_id &&
-          (deployment.id === target.deployment_id ||
-            (replica.serving &&
-              replica.ready_until &&
-              Date.parse(replica.ready_until) > now))
-        ) {
+        if (replica.region_id !== target.region_id) continue;
+        const serving =
+          replica.serving &&
+          replica.ready_until &&
+          Date.parse(replica.ready_until) > now;
+        if (isTarget || serving) {
           matchedIds.add(replica.executor_node_id);
+        }
+        if (
+          serving &&
+          (isTarget || !servingVersions.has(replica.executor_node_id))
+        ) {
+          servingVersions.set(replica.executor_node_id, deployment.id);
         }
       }
     }
-    for (const nodeId of [...matchedIds].sort((a, b) => a - b)) {
-      const node = nodes.data?.find((item) => item.id === nodeId);
-      const servingDeployment = deployments.find((deployment) =>
-        isReplicaReady(deployment, nodeId, target.region_id, now),
-      );
-      rows.push({
-        key: `${target.region_id}:${nodeId}`,
-        regionLabel: label,
-        targetDeploymentId: target.deployment_id,
-        nodeId,
-        node,
-        servingDeploymentId: servingDeployment?.id,
-        ready: servingDeployment?.id === target.deployment_id,
-        offline: node != null && node.status !== 'online',
+    const rows: InstanceStatusRow[] = [...matchedIds]
+      .sort((left, right) => left - right)
+      .map((nodeId) => {
+        const node = nodesById.get(nodeId);
+        const servingDeploymentId = servingVersions.get(nodeId);
+        return {
+          nodeId,
+          node,
+          servingDeploymentId,
+          ready: servingDeploymentId === target.deployment_id,
+          offline: node != null && node.status !== 'online',
+        };
       });
-    }
-  }
+    return {
+      target,
+      rows,
+      ready: rows.filter((row) => row.ready).length,
+      hasTarget: deployments.some((item) => item.id === target.deployment_id),
+    };
+  });
+  const loadingInstances =
+    nodes.isPending ||
+    deploymentsQuery.isPending ||
+    targetQueries.some((query) => query.isLoading);
+  const domains = routes.reduce(
+    (count, route) => count + route.zone_domains.length,
+    0,
+  );
 
   return (
-    <div className='flex flex-col gap-5'>
-      <div className='grid gap-4 rounded-lg border border-dashed p-4 sm:grid-cols-3'>
-        <div className='sm:col-span-2'>
-          <p className='text-xs text-muted-foreground'>{t('targetVersions')}</p>
-          {targets.length ? (
-            <dl className='mt-1 space-y-1'>
-              {targets.map((target) => (
-                <div
-                  className='flex items-baseline gap-3'
-                  key={target.region_id}
-                >
-                  <dt className='text-sm'>{regionName(target.region_id)}</dt>
-                  <dd className='font-mono font-semibold tabular-nums'>
-                    #{target.deployment_id}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          ) : (
-            <p className='mt-1 text-lg font-semibold'>—</p>
-          )}
-        </div>
-        <div>
-          <p className='text-xs text-muted-foreground'>{t('domains')}</p>
-          <p className='mt-1 text-lg font-semibold tabular-nums'>
-            {routeQuery.isSuccess
-              ? routes.reduce(
-                  (count, route) => count + route.zone_domains.length,
-                  0,
-                )
-              : '—'}
-          </p>
-        </div>
-      </div>
-      <Button asChild className='self-start' size='sm'>
-        <Link href={`${detailPath}&tab=deployments`}>
-          {t('manageDeployments')}
+    <div className='flex flex-col gap-3'>
+      <div className='flex flex-wrap items-center justify-between gap-x-4 gap-y-2'>
+        <h2 className='text-sm font-semibold'>{t('executionRegions')}</h2>
+        <Link
+          href={`${detailPath}&tab=domains`}
+          className='text-sm text-primary underline-offset-4 hover:underline'
+        >
+          {routeQuery.isSuccess
+            ? t('boundDomains', { count: domains })
+            : t('manageDomains')}
         </Link>
-      </Button>
+      </div>
       {(deploymentsQuery.isError ||
         nodes.isError ||
         routeQuery.isError ||
-        tags.isError) && (
+        tags.isError ||
+        targetQueries.some((query) => query.isError)) && (
         <ErrorInline
           message={t('overviewPartial')}
           onRetry={() => {
             if (targets.length) {
               void deploymentsQuery.refetch();
               void tags.refetch();
+              void nodes.refetch();
+              for (const query of targetQueries) {
+                if (query.isError) void query.refetch();
+              }
             }
-            void nodes.refetch();
             void routeQuery.refetch();
           }}
         />
       )}
-      {targets.length > 0 && (
-        <section className='flex flex-col gap-3'>
-          <h2 className='text-sm font-semibold'>{t('executorResources')}</h2>
-          {rows.length > 0 ? (
-            <DataTableFrame>
-              <Table>
-                <TableHeader>
+      {!targets.length ? (
+        <EmptyStateWithBorder compact description={t('noDeploymentTargets')} />
+      ) : loadingInstances ? (
+        <LoadingStateWithBorder />
+      ) : (
+        <DataTableFrame>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className='min-w-32'>{t('executor')}</TableHead>
+                <TableHead>{t('state')}</TableHead>
+                <TableHead>{t('servingVersion')}</TableHead>
+                <TableHead>{t('cpuMillis')}</TableHead>
+                <TableHead>{t('memoryAvailable')}</TableHead>
+                <TableHead>{t('freeSlots')}</TableHead>
+                <TableHead>{t('coremark')}</TableHead>
+              </TableRow>
+            </TableHeader>
+            {regions.map(({ target, rows, ready, hasTarget }) => (
+              <TableBody
+                key={target.region_id}
+                className='[&_tr:last-child]:border-b'
+              >
+                <TableRow className='bg-muted/35 hover:bg-muted/35'>
+                  <TableHead
+                    colSpan={7}
+                    scope='rowgroup'
+                    className='h-auto py-2 whitespace-normal'
+                  >
+                    <div className='flex flex-wrap items-center gap-x-3 gap-y-1'>
+                      <span className='font-semibold wrap-anywhere'>
+                        {regionName(target.region_id)}
+                      </span>
+                      <span className='text-xs text-muted-foreground'>
+                        {t('targetVersion', { version: target.deployment_id })}
+                      </span>
+                      <span className='text-xs text-muted-foreground tabular-nums'>
+                        {hasTarget && nodes.isSuccess
+                          ? t('regionProgress', { ready, total: rows.length })
+                          : t('unavailable')}
+                      </span>
+                    </div>
+                  </TableHead>
+                </TableRow>
+                {rows.length === 0 && (
                   <TableRow>
-                    <TableHead>{t('executor')}</TableHead>
-                    <TableHead>{t('executionRegion')}</TableHead>
-                    <TableHead>{t('version')}</TableHead>
-                    <TableHead>{t('state')}</TableHead>
-                    <TableHead>{t('cpuMillis')}</TableHead>
-                    <TableHead>{t('memoryAvailable')}</TableHead>
-                    <TableHead>{t('freeSlots')}</TableHead>
-                    <TableHead>{t('coremark')}</TableHead>
+                    <TableCell
+                      colSpan={7}
+                      className='py-3 text-xs text-muted-foreground'
+                    >
+                      {t(
+                        hasTarget && nodes.isSuccess
+                          ? 'noExecutors'
+                          : 'unavailable',
+                      )}
+                    </TableCell>
                   </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {rows.map((row) => {
-                    const node = row.node;
-                    const capacity = node?.compute_capacity;
-                    const versionLabel = row.ready
-                      ? `#${row.targetDeploymentId}`
-                      : row.servingDeploymentId
-                        ? `#${row.servingDeploymentId} → #${row.targetDeploymentId}`
-                        : `#${row.targetDeploymentId}`;
-                    const statusBadge = row.ready
+                )}
+                {rows.map((row) => {
+                  const node = row.node;
+                  const capacity = node?.compute_capacity;
+                  const versionLabel = row.servingDeploymentId
+                    ? `#${row.servingDeploymentId}`
+                    : '—';
+                  const statusBadge = row.ready
+                    ? {
+                        tone: 'success' as const,
+                        label: topology('versionLoaded'),
+                      }
+                    : row.offline
                       ? {
-                          tone: 'success' as const,
-                          label: topology('versionLoaded'),
+                          tone: 'neutral' as const,
+                          label: t('offlinePendingSync'),
                         }
-                      : row.offline
-                        ? {
-                            tone: 'neutral' as const,
-                            label: t('offlinePendingSync'),
-                          }
+                      : !hasTarget
+                        ? { tone: 'neutral' as const, label: t('unavailable') }
                         : row.servingDeploymentId
                           ? {
                               tone: 'warning' as const,
@@ -244,62 +279,56 @@ export function OverviewTab({ project }: { project: ComputeProject }) {
                               tone: 'info' as const,
                               label: t('rollingDeployment'),
                             };
-                    return (
-                      <TableRow key={row.key}>
-                        <TableCell className='break-all'>
-                          {node?.node_type === 'compute_node' ? (
-                            <Link
-                              href={`/network-topology?node=compute%3A${node.id}`}
-                              className='font-medium text-primary underline-offset-4 hover:underline'
-                              title={topology('diagnoseLink')}
-                            >
-                              {node.name}
-                            </Link>
-                          ) : (
-                            (node?.name ?? `#${row.nodeId}`)
-                          )}
-                        </TableCell>
-                        <TableCell>{row.regionLabel}</TableCell>
-                        <TableCell className='font-mono tabular-nums'>
-                          {versionLabel}
-                        </TableCell>
-                        <TableCell>
-                          <StatusBadge tone={statusBadge.tone}>
-                            {statusBadge.label}
-                          </StatusBadge>
-                        </TableCell>
-                        <TableCell className='tabular-nums'>
-                          {capacity?.effective_cpu_millis ?? '—'}
-                        </TableCell>
-                        <TableCell className='tabular-nums'>
-                          {capacity
-                            ? formatBytes(capacity.memory_available_bytes)
-                            : '—'}
-                        </TableCell>
-                        <TableCell className='tabular-nums'>
-                          {capacity
-                            ? `${capacity.free_invocation_slots} / ${capacity.invocation_slots}`
-                            : '—'}
-                        </TableCell>
-                        <TableCell className='tabular-nums'>
-                          {capacity?.benchmark
-                            ? Math.round(
-                                capacity.benchmark.iterations_per_second,
-                              ).toLocaleString()
-                            : '—'}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </DataTableFrame>
-          ) : (
-            !nodes.isLoading && (
-              <EmptyStateWithBorder description={t('noExecutors')} />
-            )
-          )}
-        </section>
+                  return (
+                    <TableRow key={row.nodeId}>
+                      <TableCell className='max-w-56 whitespace-normal wrap-anywhere'>
+                        {node?.node_type === 'compute_node' ? (
+                          <Link
+                            href={`/network-topology?node=compute%3A${node.id}`}
+                            className='font-medium text-primary underline-offset-4 hover:underline'
+                            title={topology('diagnoseLink')}
+                          >
+                            {node.name}
+                          </Link>
+                        ) : (
+                          (node?.name ?? `#${row.nodeId}`)
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <StatusBadge tone={statusBadge.tone}>
+                          {statusBadge.label}
+                        </StatusBadge>
+                      </TableCell>
+                      <TableCell className='font-mono tabular-nums'>
+                        {versionLabel}
+                      </TableCell>
+                      <TableCell className='tabular-nums'>
+                        {capacity?.effective_cpu_millis ?? '—'}
+                      </TableCell>
+                      <TableCell className='tabular-nums'>
+                        {capacity
+                          ? formatBytes(capacity.memory_available_bytes)
+                          : '—'}
+                      </TableCell>
+                      <TableCell className='tabular-nums'>
+                        {capacity
+                          ? `${capacity.free_invocation_slots} / ${capacity.invocation_slots}`
+                          : '—'}
+                      </TableCell>
+                      <TableCell className='tabular-nums'>
+                        {capacity?.benchmark
+                          ? Math.round(
+                              capacity.benchmark.iterations_per_second,
+                            ).toLocaleString()
+                          : '—'}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            ))}
+          </Table>
+        </DataTableFrame>
       )}
     </div>
   );
