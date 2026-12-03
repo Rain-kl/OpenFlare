@@ -8,11 +8,16 @@ import (
 	"encoding/json"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/admin/push"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/agent"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/node"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/hibiken/asynq"
@@ -27,7 +32,7 @@ func ensureRegistered() {
 	registerOnce.Do(Register)
 }
 
-func setupAdminLoginIntegrationTest(t *testing.T) (*gorm.DB, func()) {
+func setupPushIntegrationTest(t *testing.T) (*gorm.DB, func()) {
 	t.Helper()
 
 	dbConn, mr, cleanup := testhelper.SetupTestEnvironment(t)
@@ -79,11 +84,12 @@ func seedMockPushChannel(t *testing.T, dbConn *gorm.DB) *model.PushChannel {
 	return channel
 }
 
-func enableAdminLoginEvent(t *testing.T, dbConn *gorm.DB, channelName string, targets []string) {
+func enablePushEvent(t *testing.T, dbConn *gorm.DB, eventKey, channelName string, targets []string) {
 	t.Helper()
 
 	var event model.PushEvent
-	require.NoError(t, dbConn.Where("event_key = ?", AdminLogin.Key).First(&event).Error)
+	require.NoError(t, dbConn.Where("event_key = ?", eventKey).First(&event).Error)
+	require.False(t, event.Enabled)
 
 	event.Enabled = true
 	event.Channels = []string{channelName}
@@ -107,13 +113,13 @@ func countPushTasks(t *testing.T, dbConn *gorm.DB) int64 {
 }
 
 func TestAdminLoginPushIntegration(t *testing.T) {
-	dbConn, cleanup := setupAdminLoginIntegrationTest(t)
+	dbConn, cleanup := setupPushIntegrationTest(t)
 	defer cleanup()
 
 	channel := seedMockPushChannel(t, dbConn)
 	defer dbConn.Delete(channel)
 
-	enableAdminLoginEvent(t, dbConn, channel.Name, []string{"ops_team"})
+	enablePushEvent(t, dbConn, AdminLogin.Key, channel.Name, []string{"ops_team"})
 
 	adminUser := &model.User{
 		ID:       1001,
@@ -173,4 +179,69 @@ func TestAdminLoginPushIntegration(t *testing.T) {
 
 		assert.Equal(t, int64(0), countPushTasks(t, dbConn))
 	})
+}
+
+func TestNodeStatusPushIntegration(t *testing.T) {
+	dbConn, cleanup := setupPushIntegrationTest(t)
+	t.Cleanup(cleanup)
+	t.Cleanup(push.DefaultTrigger.Wait)
+	require.NoError(t, dbConn.AutoMigrate(&model.OpenFlareNode{}, &model.ConfigVersion{}))
+	channel := seedMockPushChannel(t, dbConn)
+	enablePushEvent(t, dbConn, nodeConnectionChanged.Key, channel.Name, nil)
+	enablePushEvent(t, dbConn, nodeHealthChanged.Key, channel.Name, nil)
+
+	ctx := context.Background()
+	edge := model.OpenFlareNode{
+		NodeID: "status-edge", Name: "Test Edge", AccessToken: "test-edge-token",
+		IP: "192.0.2.10", Engine: "pingora", NodeType: model.OpenFlareEdgeNodeType, Status: "pending",
+	}
+	require.NoError(t, repository.CreateOpenFlareNode(ctx, &edge))
+	heartbeat := func(health string) {
+		t.Helper()
+		_, err := agent.HeartbeatNode(ctx, &edge, protocol.NodePayload{
+			IP: edge.IP, Engine: edge.Engine, Version: "4.1.0", ContractVersion: edgeconfig.ContractVersion,
+			ConfigSyncVersion: protocol.EdgeConfigSyncVersion, EdgeHealth: &protocol.NodeEdgeHealth{Status: health},
+		})
+		require.NoError(t, err)
+		waitForAsyncTrigger(t)
+	}
+	for _, health := range []string{"healthy", "healthy", "unhealthy", "unhealthy", "healthy"} {
+		heartbeat(health)
+	}
+
+	expired := time.Now().Add(-2 * model.OpenFlareNodeHeartbeatTimeout)
+	require.NoError(t, dbConn.Model(&edge).UpdateColumn("last_seen_at", expired).Error)
+	stop := node.StartConnectionMonitor(ctx)
+	t.Cleanup(func() { assert.NoError(t, stop(ctx)) })
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		stored, err := repository.GetOpenFlareNodeByID(ctx, edge.ID)
+		if assert.NoError(collect, err) {
+			assert.Equal(collect, "offline", stored.Status)
+		}
+	}, 8*time.Second, 50*time.Millisecond)
+	require.NoError(t, stop(ctx))
+	waitForAsyncTrigger(t)
+	heartbeat("healthy")
+
+	expected := []struct{ key, previous, status string }{
+		{nodeConnectionChanged.Key, "pending", "online"},
+		{nodeHealthChanged.Key, "healthy", "unhealthy"},
+		{nodeHealthChanged.Key, "unhealthy", "healthy"},
+		{nodeConnectionChanged.Key, "online", "offline"},
+		{nodeConnectionChanged.Key, "offline", "online"},
+	}
+	var executions []model.TaskExecution
+	require.NoError(t, dbConn.Where("task_type = ?", push.SendNotificationTask).Order("id").Find(&executions).Error)
+	require.Len(t, executions, len(expected))
+	for index, want := range expected {
+		var payload push.SendPayload
+		require.NoError(t, json.Unmarshal([]byte(executions[index].Payload), &payload))
+		assert.Equal(t, want.key, payload.EventKey)
+		assert.Equal(t, edge.Name, payload.Body.Ext["node_name"])
+		assert.Equal(t, want.previous, payload.Body.Ext["previous_status"])
+		assert.Equal(t, want.status, payload.Body.Ext["status"])
+		assert.Contains(t, payload.Body.Content, edge.NodeID)
+		assert.Contains(t, payload.Body.Content, "from "+want.previous+" to "+want.status)
+		assert.NotContains(t, payload.Body.Content, "{{")
+	}
 }

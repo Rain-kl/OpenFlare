@@ -10,16 +10,61 @@ import (
 	"slices"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
+	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
 const (
 	nodePageMetricWindow = 5 * time.Minute
 	nodePagePingTasks    = 3
 	nodePagePingSamples  = 12
+	nodeConnectionPoll   = 5 * time.Second
 )
+
+// StartConnectionMonitor checks for expired heartbeats until the API shuts down.
+func StartConnectionMonitor(ctx context.Context) lifecycle.ShutdownFunc {
+	loopCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(nodeConnectionPoll)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-loopCtx.Done():
+				return
+			case <-ticker.C:
+				if err := expireNodeConnections(loopCtx, time.Now()); err != nil && loopCtx.Err() == nil {
+					logger.ErrorF(loopCtx, "check expired node connections: %v", err)
+				}
+			}
+		}
+	}()
+	return func(ctx context.Context) error {
+		cancel()
+		select {
+		case <-done:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func expireNodeConnections(ctx context.Context, now time.Time) error {
+	nodes, err := repository.MarkExpiredOpenFlareNodesOffline(ctx, now)
+	if err != nil {
+		return err
+	}
+	for i := range nodes {
+		listener.EmitNodeConnectionChanged(ctx, &nodes[i], nodeStatusOnline, nodeStatusOffline, now)
+	}
+	return nil
+}
 
 // MonitoringView contains the compact system and probe summaries for a node row.
 type MonitoringView struct {

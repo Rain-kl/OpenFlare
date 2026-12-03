@@ -203,10 +203,7 @@ func computeNodeStatusAt(node *model.OpenFlareNode, now time.Time) string {
 	if node.LastSeenAt == nil || node.LastSeenAt.IsZero() {
 		return nodeStatusPending
 	}
-	// 默认离线阈值 60 秒（与 node_offline_threshold 默认一致），避免在这里读取配置
-	// 实际阈值会在需要精确判断的地方通过 getNodeOfflineThreshold 读取
-	threshold := 60 * time.Second
-	if now.Sub(*node.LastSeenAt) > threshold {
+	if now.Sub(*node.LastSeenAt) > model.OpenFlareNodeHeartbeatTimeout {
 		return nodeStatusOffline
 	}
 	return nodeStatusOnline

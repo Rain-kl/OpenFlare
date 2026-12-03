@@ -13,12 +13,13 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// CreateOrGetOpenFlareDiscoveryNode inserts an enrollment once, without changing an existing identity.
-func CreateOrGetOpenFlareDiscoveryNode(ctx context.Context, node *model.OpenFlareNode) (*model.OpenFlareNode, error) {
+// CreateOrGetOpenFlareDiscoveryNode returns the enrollment and whether this call created it.
+func CreateOrGetOpenFlareDiscoveryNode(ctx context.Context, node *model.OpenFlareNode) (*model.OpenFlareNode, bool, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
+		return nil, false, errors.New(errDatabaseNotInitialized)
 	}
+	inserted := false
 	if err := WithTunnelPortLock(func() error {
 		return conn.Transaction(func(tx *gorm.DB) error {
 			result := tx.Clauses(clause.OnConflict{
@@ -28,10 +29,15 @@ func CreateOrGetOpenFlareDiscoveryNode(ctx context.Context, node *model.OpenFlar
 			if result.Error != nil || result.RowsAffected == 0 {
 				return result.Error
 			}
+			inserted = true
 			return initializeTunnelIngress(tx, node)
 		})
 	}); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return GetOpenFlareNodeByNodeID(ctx, node.NodeID)
+	if inserted {
+		return node, true, nil
+	}
+	existing, err := GetOpenFlareNodeByNodeID(db.WithPrimaryReads(ctx), node.NodeID)
+	return existing, false, err
 }

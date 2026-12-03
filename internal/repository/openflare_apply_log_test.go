@@ -76,3 +76,36 @@ func TestGetLatestOpenFlareApplyLogByNodeID(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, missing)
 }
+
+func TestNodeReportReplacesCommittedStatus(t *testing.T) {
+	t.Cleanup(setupApplyLogModelTestDB(t))
+	ctx := context.Background()
+	require.NoError(t, db.DB(ctx).AutoMigrate(&model.OpenFlareNode{}))
+	now := time.Now()
+	expiredAt := now.Add(-2 * model.OpenFlareNodeHeartbeatTimeout)
+	before := model.OpenFlareNode{
+		NodeID: "race-edge", Name: "Edge", AccessToken: "race-edge-token",
+		Engine: "pingora", Status: "online", OpenrestyStatus: "healthy", LastSeenAt: &expiredAt,
+	}
+	require.NoError(t, CreateOpenFlareNode(ctx, &before))
+
+	expired, err := MarkExpiredOpenFlareNodesOffline(ctx, now)
+	require.NoError(t, err)
+	require.Len(t, expired, 1)
+	require.Equal(t, before.NodeID, expired[0].NodeID)
+	expired, err = MarkExpiredOpenFlareNodesOffline(ctx, now)
+	require.NoError(t, err)
+	require.Empty(t, expired)
+
+	report := before
+	report.OpenrestyStatus = "unhealthy"
+	replaced, err := UpdateOpenFlareNodeRuntime(ctx, &report, &before, map[string]any{"last_seen_at": now})
+	require.NoError(t, err)
+	assert.Equal(t, "offline", replaced.Status)
+	assert.Equal(t, "healthy", replaced.OpenrestyStatus)
+
+	replaced, err = UpdateOpenFlareNodeRuntime(ctx, &report, &before, map[string]any{"last_seen_at": now})
+	require.NoError(t, err)
+	assert.Equal(t, "online", replaced.Status)
+	assert.Equal(t, "unhealthy", replaced.OpenrestyStatus)
+}

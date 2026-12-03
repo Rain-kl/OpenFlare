@@ -118,20 +118,21 @@ func CreateOpenFlareApplyLog(ctx context.Context, log *model.OpenFlareApplyLog) 
 	return conn.Create(log).Error
 }
 
-// CreateOpenFlareApplyLogAndUpdateNode creates an apply log and updates the node from the apply result in one transaction.
-func CreateOpenFlareApplyLogAndUpdateNode(ctx context.Context, log *model.OpenFlareApplyLog, applyResult, version, message string) error {
+// CreateOpenFlareApplyLogAndUpdateNode records an apply result and returns any node state it replaced.
+func CreateOpenFlareApplyLogAndUpdateNode(ctx context.Context, log *model.OpenFlareApplyLog, applyResult, version, message string) (*model.OpenFlareNode, error) {
 	if log == nil {
-		return errors.New("apply log is required")
+		return nil, errors.New("apply log is required")
 	}
 	conn := db.DB(ctx)
 	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
+		return nil, errors.New(errDatabaseNotInitialized)
 	}
 	now := log.CreatedAt
 	if now.IsZero() {
 		now = time.Now()
 	}
-	return conn.Transaction(func(tx *gorm.DB) error {
+	var previous *model.OpenFlareNode
+	err := conn.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(log).Error; err != nil {
 			return err
 		}
@@ -148,8 +149,11 @@ func CreateOpenFlareApplyLogAndUpdateNode(ctx context.Context, log *model.OpenFl
 				return err
 			}
 		}
-		return updateOpenFlareNodeFromApplyResultTx(tx, log.NodeID, applyResult, version, message, now)
+		var err error
+		previous, err = updateOpenFlareNodeFromApplyResultTx(tx, log.NodeID, applyResult, version, message, now)
+		return err
 	})
+	return previous, err
 }
 
 // DeleteAllOpenFlareApplyLogs removes every apply log record.

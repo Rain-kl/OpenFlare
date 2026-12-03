@@ -322,10 +322,8 @@ func collectHeartbeatChanges(previous *model.OpenFlareNode, current *model.OpenF
 	if !lastSeenAtEqual(previous.OFCPeerLinksAt, current.OFCPeerLinksAt) {
 		changes["ofc_peer_links_at"] = current.OFCPeerLinksAt
 	}
-	appendIfChanged("openresty_status", previous.OpenrestyStatus, current.OpenrestyStatus)
 	appendIfChanged("openresty_message", previous.OpenrestyMessage, current.OpenrestyMessage)
 	appendIfChanged("openresty_connections", previous.OpenrestyConnections, current.OpenrestyConnections)
-	appendIfChanged("status", previous.Status, current.Status)
 	appendIfChanged("current_version", previous.CurrentVersion, current.CurrentVersion)
 	appendIfChanged("last_error", previous.LastError, current.LastError)
 	appendIfChanged("update_requested", previous.UpdateRequested, current.UpdateRequested)

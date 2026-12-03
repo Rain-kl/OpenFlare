@@ -48,7 +48,7 @@ func filterOpenFlareNodes(query *gorm.DB, filters model.OpenFlareNodeListQuery) 
 	} else if filters.NodeType != "" {
 		query = query.Where("node_type = ?", filters.NodeType)
 	}
-	cutoff := filters.Now.Add(-time.Minute)
+	cutoff := filters.Now.Add(-model.OpenFlareNodeHeartbeatTimeout)
 	switch filters.Status {
 	case "quarantined":
 		query = query.Where("quarantined_at IS NOT NULL AND quarantined_at <> ?", time.Time{})

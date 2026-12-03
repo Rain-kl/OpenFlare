@@ -19,7 +19,7 @@ var AdminLogin = push.EventMetadata{
 	DefaultTemplate: push.NotificationMessage{
 		Title:   "Administrator login notification",
 		Content: "Administrator {{user.username}} signed in at {{time}} from IP {{ip}}.",
-		Level:   "INFO",
+		Level:   notificationLevelInfo,
 	},
 	Description: "Triggered when an administrator signs in successfully",
 }

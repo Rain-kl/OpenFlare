@@ -34,6 +34,8 @@ const (
 	OpenFlareEdgeNodeType = "edge_node"
 	// OpenFlareComputeNodeType identifies a standalone application executor.
 	OpenFlareComputeNodeType = "compute_node"
+	// OpenFlareNodeHeartbeatTimeout is the maximum heartbeat age of an online node.
+	OpenFlareNodeHeartbeatTimeout = time.Minute
 )
 
 // EdgeUpdateCapability identifies nodes that support managed binary updates.
