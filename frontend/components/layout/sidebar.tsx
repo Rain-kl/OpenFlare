@@ -144,7 +144,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         {...props}
         role='navigation'
         aria-label={t('mainNavigation')}
-        className='px-2 relative border-r border-border/40 group-data-[collapsible=icon]'
+        className='px-2 border-r border-border/40'
       >
         <Button
           onClick={toggleSidebar}
