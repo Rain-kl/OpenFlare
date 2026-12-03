@@ -3,7 +3,12 @@
 
 package listener
 
-import "context"
+import (
+	"context"
+	"time"
+
+	"github.com/Rain-kl/OpenFlare/internal/model"
+)
 
 // NodeRegistered is emitted after a new edge node record is persisted.
 type NodeRegistered struct {
@@ -15,6 +20,16 @@ type NodeDeleted struct {
 	NodeID string
 }
 
+// NodeStatusChange describes a committed connection or runtime health transition.
+type NodeStatusChange struct {
+	NodeID         string
+	NodeName       string
+	NodeType       string
+	PreviousStatus string
+	Status         string
+	OccurredAt     time.Time
+}
+
 // NodeRegisteredHandler handles node registration lifecycle events.
 type NodeRegisteredHandler func(ctx context.Context, event NodeRegistered)
 
@@ -22,8 +37,10 @@ type NodeRegisteredHandler func(ctx context.Context, event NodeRegistered)
 type NodeDeletedHandler func(ctx context.Context, event NodeDeleted)
 
 var (
-	nodeRegisteredDispatcher eventDispatcher[NodeRegistered]
-	nodeDeletedDispatcher    eventDispatcher[NodeDeleted]
+	nodeRegisteredDispatcher        eventDispatcher[NodeRegistered]
+	nodeDeletedDispatcher           eventDispatcher[NodeDeleted]
+	nodeConnectionChangedDispatcher eventDispatcher[NodeStatusChange]
+	nodeHealthChangedDispatcher     eventDispatcher[NodeStatusChange]
 )
 
 // OnNodeRegistered registers a handler for node registration events.
@@ -50,4 +67,40 @@ func EmitNodeDeleted(ctx context.Context, nodeID string) {
 		return
 	}
 	nodeDeletedDispatcher.emit(ctx, NodeDeleted{NodeID: nodeID})
+}
+
+// OnNodeConnectionChanged subscribes to node connectivity transitions.
+func OnNodeConnectionChanged(handler func(context.Context, NodeStatusChange)) {
+	nodeConnectionChangedDispatcher.subscribe(handler)
+}
+
+// EmitNodeConnectionChanged dispatches a connection transition for a managed node.
+func EmitNodeConnectionChanged(ctx context.Context, node *model.OpenFlareNode, previous, status string, occurredAt time.Time) {
+	if !node.IsQuarantined() {
+		emitNodeStatusChange(ctx, &nodeConnectionChangedDispatcher, node, previous, status, occurredAt)
+	}
+}
+
+// OnNodeHealthChanged subscribes to reported runtime health transitions.
+func OnNodeHealthChanged(handler func(context.Context, NodeStatusChange)) {
+	nodeHealthChangedDispatcher.subscribe(handler)
+}
+
+// EmitNodeHealthChanged dispatches a reported runtime health transition.
+func EmitNodeHealthChanged(ctx context.Context, node *model.OpenFlareNode, previous, status string, occurredAt time.Time) {
+	emitNodeStatusChange(ctx, &nodeHealthChangedDispatcher, node, previous, status, occurredAt)
+}
+
+func emitNodeStatusChange(ctx context.Context, dispatcher *eventDispatcher[NodeStatusChange], node *model.OpenFlareNode, previous, status string, occurredAt time.Time) {
+	if node == nil || node.NodeID == "" || previous == status {
+		return
+	}
+	dispatcher.emit(ctx, NodeStatusChange{
+		NodeID:         node.NodeID,
+		NodeName:       node.Name,
+		NodeType:       node.NodeType,
+		PreviousStatus: previous,
+		Status:         status,
+		OccurredAt:     occurredAt,
+	})
 }

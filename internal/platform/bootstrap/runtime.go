@@ -14,6 +14,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/nettools"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/node"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/ping"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/smartdns"
@@ -51,6 +52,7 @@ func initAPISubsystems(ctx context.Context) {
 	websocket.StartRuntimeLogRelay(ctx)
 	lifecycle.OnBeginShutdown(websocket.StopRuntimeLogStreams)
 	lifecycle.OnShutdown("live edge snapshot", config_version.StartRefreshLoop(ctx))
+	lifecycle.OnShutdown("node connections", node.StartConnectionMonitor(ctx))
 	logwriter.Init(ctx)
 	if repository.IsNetworkQualityEnabled(ctx) {
 		netquality.StartPassiveCollector(ctx)

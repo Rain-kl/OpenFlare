@@ -40,6 +40,8 @@ func TestTranslatePreservesArgumentsAndUnknownText(t *testing.T) {
 	for _, tc := range []struct{ locale, source, want string }{
 		{"zh-CN", "Scanning certificates due for renewal", "开始扫描待续期证书"},
 		{"ru", "Administrator login", "Вход администратора"},
+		{"zh-CN", "Node connection status changed", "节点连接状态变化"},
+		{"ru", "Node health status changed", "Изменение состояния среды выполнения узла"},
 		{"ru", "invalid target log database: custom-value", "Недопустимая целевая база журналов: custom-value"},
 		{"en", "Вход администратора", "Administrator login"},
 		{"ru", "Unknown custom message", "Unknown custom message"},
