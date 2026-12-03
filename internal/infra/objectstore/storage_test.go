@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"sync"
 	"testing"
 	"time"
 
@@ -167,8 +166,9 @@ func TestStorageCachePubSub(t *testing.T) {
 	cacheMutex.Unlock()
 
 	// 4. Force trigger lazy initialization of subscription
-	// Reset the once guard so it runs the listener
-	pubSubOnce = sync.Once{}
+	// Reset the listener so it runs with the test miniredis client
+	StopPubSubListener()
+	defer StopPubSubListener()
 	ctx := context.Background()
 
 	// Create mock backend for Active call

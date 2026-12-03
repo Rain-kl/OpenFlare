@@ -98,7 +98,7 @@ func parseConfigJSON(raw string) (Config, error) {
 
 // LoadConfig loads the active storage configuration.
 func LoadConfig(ctx context.Context) (Config, error) {
-	pubSubOnce.Do(startPubSubListener)
+	ensurePubSubListener() //nolint:contextcheck // background pub/sub listener outlives caller request context
 
 	if configJSON, ok := cachedConfigJSON(); ok {
 		cfg, err := parseConfigJSON(configJSON)

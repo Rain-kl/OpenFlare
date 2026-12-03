@@ -74,7 +74,12 @@ var (
 // ConfigInvalidationChannel is the Redis pub/sub channel used to evict storage caches cluster-wide.
 const ConfigInvalidationChannel = "storage:config_invalidation"
 
-var pubSubOnce sync.Once
+var (
+	pubSubMu      sync.Mutex
+	pubSubStarted bool
+	pubSubCancel  context.CancelFunc
+	pubSubDone    chan struct{}
+)
 
 // ResetCache clears the local cache for storage configuration and client singletons.
 func ResetCache() {
@@ -93,22 +98,61 @@ func PublishCacheInvalidation(ctx context.Context) {
 	}
 }
 
-// startPubSubListener starts the background subscriber for cache invalidations.
-func startPubSubListener() {
-	if db.Redis == nil {
+// ensurePubSubListener starts the background subscriber for cache invalidations if Redis is available.
+func ensurePubSubListener() {
+	redisClient := db.Redis
+	if redisClient == nil {
 		return
 	}
+
+	pubSubMu.Lock()
+	if pubSubStarted {
+		pubSubMu.Unlock()
+		return
+	}
+	pubSubStarted = true
+	listenerCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	pubSubCancel = cancel
+	pubSubDone = done
+	pubSubMu.Unlock()
+
 	util.Go(func() {
-		pubsub := db.Redis.Subscribe(context.Background(), ConfigInvalidationChannel)
+		defer close(done)
+
+		pubsub := redisClient.Subscribe(listenerCtx, ConfigInvalidationChannel)
 		defer func() {
 			_ = pubsub.Close()
 		}()
+
+		util.Go(func() {
+			<-listenerCtx.Done()
+			_ = pubsub.Close()
+		})
 
 		ch := pubsub.Channel()
 		for range ch {
 			ResetCache()
 		}
 	})
+}
+
+// StopPubSubListener stops the Redis Pub/Sub subscription listener and allows re-initialization.
+func StopPubSubListener() {
+	pubSubMu.Lock()
+	cancel := pubSubCancel
+	done := pubSubDone
+	pubSubStarted = false
+	pubSubCancel = nil
+	pubSubDone = nil
+	pubSubMu.Unlock()
+
+	if cancel != nil {
+		cancel()
+		if done != nil {
+			<-done
+		}
+	}
 }
 
 func cachedConfigJSON() (string, bool) {
@@ -126,7 +170,7 @@ func Active(ctx context.Context) (Driver, Backend, error) {
 		return DriverS3, mockBackend, nil
 	}
 
-	pubSubOnce.Do(startPubSubListener)
+	ensurePubSubListener() //nolint:contextcheck // background pub/sub listener outlives caller request context
 
 	cacheMutex.RLock()
 	if time.Since(lastChecked) < configCacheTTL && activeBackend != nil {
