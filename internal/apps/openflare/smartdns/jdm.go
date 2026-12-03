@@ -338,6 +338,12 @@ func compileFlowNode(n FlowNode) (JDMNode, error) {
 		jNode.Type = jdmNodeSwitch
 		jNode.Content = sw
 	case "action", "expression", "expressionnode":
+		if maxAnswers := n.Data.MaxAnswers; maxAnswers != nil && (*maxAnswers < minPolicyMaxAnswers || *maxAnswers > maxPolicyMaxAnswers) {
+			return JDMNode{}, newLogicError(http.StatusBadRequest, errPolicyMaxAnswersInvalid)
+		}
+		if ttl := n.Data.TTL; ttl != nil && (*ttl < minPolicyTTL || *ttl > maxPolicyTTL) {
+			return JDMNode{}, newLogicError(http.StatusBadRequest, errPolicyTTLInvalid)
+		}
 		jNode.Type = jdmNodeExpression
 		jNode.Content = JDMExpressionContent{Expressions: buildExpressionsFromAction(n.Data)}
 	default:

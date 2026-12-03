@@ -1,7 +1,15 @@
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 
-import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import {
   Select,
@@ -13,6 +21,7 @@ import {
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import type { SmartDNSFlowNodeData } from '@/lib/services/openflare';
+import { answerLimits, isValidAnswerSetting } from './flow-graph';
 import { PolicyFilterFields } from './policy-filter-fields';
 
 const defaultWeights = { latency: 0.55, load: 0.3, geo: 0.15 };
@@ -42,6 +51,10 @@ export function FlowActionFields({
     { key: 'load', label: t('wLoad') },
     { key: 'geo', label: t('wGeo') },
   ] as const;
+  const answerFields = [
+    { key: 'max_answers', label: tp('maxAnswers') },
+    { key: 'ttl', label: tp('ttlLabel') },
+  ] as const;
   return (
     <FieldGroup className='gap-4'>
       <Field>
@@ -63,6 +76,54 @@ export function FlowActionFields({
           </SelectContent>
         </Select>
       </Field>
+      <FieldSet className='gap-2'>
+        <FieldLegend variant='label'>{t('branchAnswers')}</FieldLegend>
+        <FieldDescription id='sdns-flow-answer-inheritance'>
+          {t('answerInheritance')}
+        </FieldDescription>
+        <div className='grid grid-cols-2 gap-3'>
+          {answerFields.map(({ key, label }) => {
+            const id = `sdns-flow-${key}`;
+            const value = data[key];
+            const invalid =
+              value !== undefined && !isValidAnswerSetting(key, value);
+            return (
+              <Field key={key} data-invalid={invalid}>
+                <FieldLabel htmlFor={id}>{label}</FieldLabel>
+                <Input
+                  id={id}
+                  name={key}
+                  type='number'
+                  inputMode='numeric'
+                  step={1}
+                  {...answerLimits[key]}
+                  value={Number.isNaN(value) ? '' : (value ?? '')}
+                  aria-invalid={invalid}
+                  aria-describedby={
+                    invalid
+                      ? `sdns-flow-answer-inheritance ${id}-error`
+                      : 'sdns-flow-answer-inheritance'
+                  }
+                  onChange={({ currentTarget }) => {
+                    const { validity, value, valueAsNumber } = currentTarget;
+                    onChange({
+                      [key]:
+                        value === '' && !validity.badInput
+                          ? undefined
+                          : valueAsNumber,
+                    });
+                  }}
+                />
+                {invalid && (
+                  <FieldError id={`${id}-error`}>
+                    {t('answerOverrideRange', answerLimits[key])}
+                  </FieldError>
+                )}
+              </Field>
+            );
+          })}
+        </div>
+      </FieldSet>
       <div className='grid grid-cols-3 gap-2'>
         {weightFields.map(({ key, label }) => (
           <Field key={key}>

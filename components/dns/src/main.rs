@@ -93,6 +93,8 @@ mod tests {
             test_node("node-good-1", "203.0.113.11", "", "US", 20.0, false),
             test_node("node-good-2", "203.0.113.12", "", "US", 22.0, false),
             test_node("node-cn-1", "203.0.113.13", "", "CN", 18.0, false),
+            test_node("node-cn-2", "203.0.113.14", "", "CN", 20.0, false),
+            test_node("node-cn-3", "203.0.113.15", "", "CN", 22.0, false),
         ];
         env.quality = Some(CompactQualitySnapshot {
             schema_version: 1,
@@ -153,6 +155,30 @@ mod tests {
             }]
         });
 
+        let policy = &mut env.policies[0];
+        policy.max_answers = 2;
+        policy.ttl = 45;
+        let mut jdm: serde_json::Value = serde_json::from_str(&policy.jdm_json).unwrap();
+        for node in jdm["nodes"].as_array_mut().unwrap() {
+            match node["id"].as_str() {
+                Some("expr_cn") => {
+                    let expressions = node["content"]["expressions"].as_array_mut().unwrap();
+                    for expression in expressions {
+                        match expression["key"].as_str() {
+                            Some("max_answers") => expression["value"] = "3".into(),
+                            Some("ttl") => expression["value"] = "120".into(),
+                            _ => {}
+                        }
+                    }
+                }
+                Some("expr_def") => node["content"]["expressions"]
+                    .as_array_mut()
+                    .unwrap()
+                    .retain(|expression| expression["key"] != "ttl"),
+                _ => {}
+            }
+        }
+        policy.jdm_json = jdm.to_string();
         let compiled = CompiledSnapshot::from_envelope(env);
         let client_us = ClientProfile {
             client_ip: "8.8.8.8".to_string(),
@@ -184,6 +210,7 @@ mod tests {
         .await
         .expect("select ok");
         assert_eq!(res1.answers.len(), 1);
+        assert_eq!(res1.ttl, 45);
         assert_eq!(res1.answers[0].node_id, "node-good-1");
         assert_ne!(res1.answers[0].node_id, "node-hot");
 
@@ -229,8 +256,14 @@ mod tests {
         )
         .await
         .expect("cn select ok");
-        assert_eq!(res_cn.answers.len(), 1);
-        assert_eq!(res_cn.answers[0].node_id, "node-cn-1");
+        assert_eq!(res_cn.answers.len(), 3);
+        assert_eq!(res_cn.ttl, 120);
+        assert!(
+            res_cn
+                .answers
+                .iter()
+                .all(|answer| answer.node_id.starts_with("node-cn-"))
+        );
 
         // Mandatory fallback: even if all nodes are overloaded (>0.92), must still return an answer.
         let mut all_hot = build_bench_snapshot();
