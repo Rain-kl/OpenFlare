@@ -855,6 +855,7 @@
       "selectDate": "选择日期",
       "logPrimaryDb": "日志主库",
       "retentionDays": "保留天数",
+      "logDbStatusUnavailable": "无法读取日志数据库状态。",
       "migrationStatus": "迁移状态",
       "migrating": "迁移中",
       "idle": "空闲",

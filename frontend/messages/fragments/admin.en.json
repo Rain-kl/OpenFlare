@@ -855,6 +855,7 @@
       "selectDate": "Select date",
       "logPrimaryDb": "Primary log database",
       "retentionDays": "Retention days",
+      "logDbStatusUnavailable": "Unable to load the log database status.",
       "migrationStatus": "Migration status",
       "migrating": "Migrating",
       "idle": "Idle",

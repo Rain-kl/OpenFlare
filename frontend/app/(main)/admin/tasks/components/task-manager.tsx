@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -24,27 +25,20 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {
-  Calendar as CalendarIcon,
-  Database,
-  Info,
-  Layers,
-  Play,
-} from 'lucide-react';
+import { Calendar as CalendarIcon, Info, Layers, Play } from 'lucide-react';
 
-import type {
-  DispatchTaskRequest,
-  LogDatabaseStatus,
-  TaskMeta,
-} from '@/lib/services/admin';
+import type { DispatchTaskRequest, TaskMeta } from '@/lib/services/admin';
 import services from '@/lib/services';
 import { buildTaskPayload } from '@/lib/task-param-utils';
 import {
   EmptyStateWithBorder,
   ErrorInline,
+  KeyValueGrid,
   LoadingStateWithBorder,
+  StatusBadge,
 } from '@/components/common';
 import { Badge } from '@/components/ui/badge';
+import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 
 import { format } from 'date-fns';
@@ -55,33 +49,10 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 
-const TASK_CONFIGS: Record<
-  string,
-  {
-    icon: React.ComponentType<{ className?: string }>;
-    color: string;
-    gradient: string;
-  }
-> = {
-  of_log_db_switch: {
-    icon: Database,
-    color: 'text-info',
-    gradient:
-      'from-info/10 via-info/5 to-transparent border-border hover:border-primary/40',
-  },
-};
-
 const LOG_DATABASE_LABEL_KEYS: Record<string, string> = {
   postgres: 'dbPostgresPrimary',
   sqlite: 'dbSqlitePrimary',
   clickhouse: 'dbClickhouse',
-};
-
-const DEFAULT_TASK_CONFIG = {
-  icon: Layers,
-  color: 'text-zinc-600 dark:text-zinc-400',
-  gradient:
-    'from-zinc-500/10 via-zinc-500/5 to-transparent border-zinc-200/50 dark:border-zinc-800/50 hover:border-zinc-400 dark:hover:border-zinc-500',
 };
 
 function DatePickerWithTime({
@@ -178,6 +149,7 @@ function DatePickerWithTime({
 
 export function TaskManager() {
   const t = useTranslations('admin.tasks');
+  const common = useTranslations('common');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const [taskTypes, setTaskTypes] = useState<TaskMeta[]>([]);
@@ -185,6 +157,7 @@ export function TaskManager() {
   const [dispatching, setDispatching] = useState(false);
   const [selectedTaskType, setSelectedTaskType] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const dispatchTrigger = useRef<HTMLButtonElement>(null);
 
   const [startTime, setStartTime] = useState<Date | undefined>(undefined);
   const [endTime, setEndTime] = useState<Date | undefined>(undefined);
@@ -206,53 +179,39 @@ export function TaskManager() {
     }
   }, [t]);
 
-  const [logDbStatus, setLogDbStatus] = useState<LogDatabaseStatus | null>(
-    null,
-  );
-
-  // 日志库状态用于「切换日志数据库」卡片与 target 下拉；获取失败不阻塞任务列表。
-  const fetchLogDbStatus = useCallback(async () => {
-    try {
-      const data = await services.adminStatus.getLogDatabaseStatus();
-      setLogDbStatus(data);
-    } catch {
-      setLogDbStatus(null);
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchTaskTypes();
-    fetchLogDbStatus();
-  }, [fetchTaskTypes, fetchLogDbStatus]);
-
-  const availableLogDbTargets = useMemo(
-    () => logDbStatus?.available_targets ?? [],
-    [logDbStatus],
-  );
-
-  const retentionSummary = useMemo(() => {
-    const days = logDbStatus?.retention_days ?? {};
-    const parts: string[] = [];
-    if (days.postgres != null) parts.push(`PG ${days.postgres}`);
-    if (days.sqlite != null) parts.push(`SQLite ${days.sqlite}`);
-    if (days.clickhouse != null) parts.push(`CH ${days.clickhouse}`);
-    return parts.join(' / ');
-  }, [logDbStatus]);
+  const selectedTask = taskTypes.find((task) => task.type === selectedTaskType);
+  const isLogDbSwitch = selectedTaskType === 'of_log_db_switch';
+  const logDbQuery = useQuery({
+    queryKey: ['admin', 'log-database-status'],
+    queryFn: () => services.adminStatus.getLogDatabaseStatus(),
+    enabled: dialogOpen && isLogDbSwitch,
+    staleTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const loadingLogDb = isLogDbSwitch && logDbQuery.isFetching;
+  const logDbStatus = logDbQuery.isSuccess ? logDbQuery.data : undefined;
+  const availableLogDbTargets = logDbStatus?.available_targets ?? [];
+  const activeDatabase = logDbStatus?.active_database ?? '';
+  const activeDatabaseKey = LOG_DATABASE_LABEL_KEYS[activeDatabase];
+  const migrating = logDbStatus?.migration === 'migrating';
+  const retentionDays = logDbStatus?.retention_days;
+  const retentionSummary = [
+    ['postgres', 'PG'],
+    ['sqlite', 'SQLite'],
+    ['clickhouse', 'CH'],
+  ]
+    .filter(([key]) => retentionDays?.[key] != null)
+    .map(([key, label]) => `${label} ${retentionDays?.[key]}`)
+    .join(' / ');
 
   useEffect(() => {
-    if (selectedTaskType) {
-      const targetTask = taskTypes.find((t) => t.type === selectedTaskType);
-      if (targetTask?.params) {
-        const initialValues: Record<string, string> = {};
-        targetTask.params.forEach((p) => {
-          initialValues[p.name] = '';
-        });
-        setParamValues(initialValues);
-      } else {
-        setParamValues({});
-      }
-    }
-  }, [selectedTaskType, taskTypes]);
+    void fetchTaskTypes();
+  }, [fetchTaskTypes]);
+
+  useEffect(() => {
+    setParamValues({});
+  }, [selectedTask]);
 
   const handleDispatch = async () => {
     if (!selectedTaskType) return;
@@ -260,26 +219,24 @@ export function TaskManager() {
     try {
       setDispatching(true);
 
-      const targetTask = taskTypes.find((t) => t.type === selectedTaskType);
-
       const params: DispatchTaskRequest = {
         task_type: selectedTaskType,
       };
 
-      if (targetTask?.supports_time) {
+      if (selectedTask?.supports_time) {
         if (startTime) params.start_time = startTime.toISOString();
         if (endTime) params.end_time = endTime.toISOString();
       }
 
-      if (targetTask?.type === 'user_gamification') {
+      if (selectedTask?.type === 'user_gamification') {
         if (userId) params.user_id = userId;
       }
 
       // Handle dynamic parameters — type coercion (number vs string) is
       // centralised in buildTaskPayload; do not inline it here.
-      if (targetTask?.params && targetTask.params.length > 0) {
+      if (selectedTask?.params && selectedTask.params.length > 0) {
         const { payload, error } = buildTaskPayload(
-          targetTask.params,
+          selectedTask.params,
           paramValues,
         );
         if (error) {
@@ -294,7 +251,7 @@ export function TaskManager() {
 
       toast.success(t('dispatchSuccess'), {
         description: t('dispatchSuccessDesc', {
-          name: targetTask?.name || selectedTaskType,
+          name: selectedTask?.name || selectedTaskType,
           taskId: taskID,
         }),
       });
@@ -313,184 +270,167 @@ export function TaskManager() {
     }
   };
 
-  const openDispatchDialog = (type: string) => {
-    setSelectedTaskType(type);
-    setDialogOpen(true);
-  };
-
-  const getSelectedTaskMeta = () => {
-    return taskTypes.find((t) => t.type === selectedTaskType);
-  };
-
   return (
-    <div className='space-y-6'>
-      <br />
-
-      <div className='space-y-6'>
-        {error ? (
-          <div className='p-8 border border-dashed rounded-xl bg-card'>
-            <ErrorInline
-              error={error}
-              onRetry={fetchTaskTypes}
-              className='justify-center'
-            />
-          </div>
-        ) : loading && taskTypes.length === 0 ? (
-          <LoadingStateWithBorder
-            icon={Layers}
-            description={t('loadingTaskTypes')}
+    <>
+      {error ? (
+        <div className='p-8 border border-dashed rounded-xl bg-card'>
+          <ErrorInline
+            error={error}
+            onRetry={fetchTaskTypes}
+            className='justify-center'
           />
-        ) : taskTypes.length === 0 ? (
-          <EmptyStateWithBorder icon={Layers} description={t('noTaskTypes')} />
-        ) : (
-          <div className='grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4'>
-            {taskTypes.map((task, index) => {
-              const config = TASK_CONFIGS[task.type] || DEFAULT_TASK_CONFIG;
-
-              return (
-                <div
-                  key={`${task.type}-${index}`}
-                  className={cn(
-                    'relative group overflow-hidden rounded-xl border bg-gradient-to-br transition-all duration-500',
-                    config.gradient,
-                  )}
-                >
-                  <div className='relative h-full bg-card/40 backdrop-blur-sm p-4 flex flex-col justify-between hover:bg-card/0 transition-colors duration-500'>
-                    <div className='space-y-2'>
-                      <div className='flex items-start justify-between'>
-                        <div className='space-y-1'>
-                          <p className='font-semibold text-base tracking-tight'>
-                            {task.name}
-                          </p>
-                          <p className='text-xs text-muted-foreground leading-relaxed line-clamp-2 min-h-[36px]'>
-                            {task.description}
-                          </p>
-                        </div>
-                        <Badge
-                          variant='secondary'
-                          className='font-mono text-[10px] bg-background/50 backdrop-blur-md border px-1.5 h-5'
-                        >
-                          {task.queue}
-                        </Badge>
-                      </div>
-
-                      <div className='flex flex-wrap gap-1.5'>
-                        <Badge
-                          variant='outline'
-                          className='text-[9px] h-4.5 bg-background/50 font-mono text-muted-foreground border-border/50 px-1'
-                        >
-                          {t('taskType')}
-                          {task.type}
-                        </Badge>
-                        <Badge
-                          variant='outline'
-                          className='text-[9px] h-4.5 bg-background/50 font-mono text-muted-foreground border-border/50 px-1'
-                        >
-                          {t('taskRetry')}
-                          {task.max_retry}
-                        </Badge>
-                      </div>
-                    </div>
-
-                    {task.type === 'of_log_db_switch' && logDbStatus && (
-                      <div className='pt-3 mt-3 border-t border-border/50 space-y-1.5'>
-                        <div className='flex items-center justify-between gap-2'>
-                          <span className='text-[10px] text-muted-foreground shrink-0'>
-                            {t('logPrimaryDb')}
-                          </span>
-                          <span className='text-[10px] font-mono text-foreground truncate'>
-                            {LOG_DATABASE_LABEL_KEYS[
-                              logDbStatus.active_database
-                            ]
-                              ? t(
-                                  LOG_DATABASE_LABEL_KEYS[
-                                    logDbStatus.active_database
-                                  ],
-                                )
-                              : logDbStatus.active_database}
-                          </span>
-                        </div>
-                        <div className='flex items-center justify-between gap-2'>
-                          <span className='text-[10px] text-muted-foreground shrink-0'>
-                            {t('retentionDays')}
-                          </span>
-                          <span className='text-[10px] font-mono text-muted-foreground truncate'>
-                            {retentionSummary || '-'}
-                          </span>
-                        </div>
-                        <div className='flex items-center justify-between gap-2'>
-                          <span className='text-[10px] text-muted-foreground shrink-0'>
-                            {t('migrationStatus')}
-                          </span>
-                          <Badge
-                            variant={
-                              logDbStatus.migration === 'migrating'
-                                ? 'default'
-                                : 'outline'
-                            }
-                            className='text-[10px] h-5 px-1.5'
-                          >
-                            {logDbStatus.migration === 'migrating'
-                              ? t('migrating')
-                              : t('idle')}
-                          </Badge>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className='pt-4 mt-1'>
-                      <Button
-                        className='w-full h-7 text-xs'
-                        variant='secondary'
-                        onClick={() => openDispatchDialog(task.type)}
-                      >
-                        <Play className='size-3 mr-1' />
-                        {t('executeNow')}
-                      </Button>
-                    </div>
-                  </div>
+        </div>
+      ) : loading && taskTypes.length === 0 ? (
+        <LoadingStateWithBorder
+          icon={Layers}
+          description={t('loadingTaskTypes')}
+        />
+      ) : taskTypes.length === 0 ? (
+        <EmptyStateWithBorder icon={Layers} description={t('noTaskTypes')} />
+      ) : (
+        <div className='grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4'>
+          {taskTypes.map((task) => (
+            <Card key={task.type} className='min-w-0 gap-4 p-4'>
+              <div className='space-y-2'>
+                <div className='flex items-start justify-between gap-2'>
+                  <h2 className='min-w-0 text-sm font-semibold leading-snug wrap-anywhere'>
+                    {task.name}
+                  </h2>
+                  <Badge
+                    variant='secondary'
+                    className='shrink-0 font-mono text-[10px]'
+                  >
+                    {task.queue}
+                  </Badge>
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+                <p className='line-clamp-2 text-xs leading-relaxed text-muted-foreground'>
+                  {task.description}
+                </p>
+              </div>
+              <div className='flex flex-wrap gap-1.5'>
+                <Badge
+                  variant='outline'
+                  className='h-auto max-w-full shrink whitespace-normal font-mono text-[10px] text-muted-foreground wrap-anywhere'
+                >
+                  {t('taskType')}
+                  {task.type}
+                </Badge>
+                <Badge
+                  variant='outline'
+                  className='font-mono text-[10px] text-muted-foreground'
+                >
+                  {t('taskRetry')}
+                  {task.max_retry}
+                </Badge>
+              </div>
+              <Button
+                className='mt-auto w-full'
+                variant='secondary'
+                size='sm'
+                onClick={(event) => {
+                  dispatchTrigger.current = event.currentTarget;
+                  setSelectedTaskType(task.type);
+                  setDialogOpen(true);
+                }}
+              >
+                <Play aria-hidden='true' className='size-3' />
+                {t('executeNow')}
+              </Button>
+            </Card>
+          ))}
+        </div>
+      )}
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className='sm:max-w-[500px]'>
+        <DialogContent
+          className='sm:max-w-lg md:max-w-lg'
+          onCloseAutoFocus={(event) => {
+            if (dispatchTrigger.current?.isConnected) {
+              event.preventDefault();
+              dispatchTrigger.current.focus();
+            }
+          }}
+        >
           <DialogHeader>
-            <DialogTitle>{t('dispatchTask')}</DialogTitle>
-            <DialogDescription>{t('dispatchTaskDesc')}</DialogDescription>
+            <DialogTitle>
+              {isLogDbSwitch && selectedTask
+                ? selectedTask.name
+                : t('dispatchTask')}
+            </DialogTitle>
+            <DialogDescription>
+              {(isLogDbSwitch && selectedTask?.description) ||
+                t('dispatchTaskDesc')}
+            </DialogDescription>
           </DialogHeader>
 
-          <div className='grid gap-4 py-4'>
-            <div className='grid gap-2'>
-              <Label>{t('executeTask')}</Label>
-              <div className='flex items-center gap-2 p-2 rounded-lg bg-muted/50'>
-                {(() => {
-                  const meta = getSelectedTaskMeta();
-                  if (!meta) return null;
-                  const config = TASK_CONFIGS[meta.type] || DEFAULT_TASK_CONFIG;
-                  const Icon = config.icon;
-                  return (
-                    <>
-                      <div className={cn('p-2', config.color)}>
-                        <Icon className='size-4' />
-                      </div>
-                      <div className='flex flex-col'>
-                        <span className='text-xs font-medium'>{meta.name}</span>
-                        <span className='text-[10px] text-muted-foreground font-mono'>
-                          {meta.type}
-                        </span>
-                      </div>
-                    </>
-                  );
-                })()}
+          <div className='grid gap-4 py-2'>
+            {selectedTask && !isLogDbSwitch && (
+              <div className='grid gap-2'>
+                <p className='text-sm font-medium'>{t('executeTask')}</p>
+                <div className='flex min-w-0 items-center gap-3 rounded-lg bg-muted/50 p-3'>
+                  <Layers
+                    aria-hidden='true'
+                    className='size-4 shrink-0 text-muted-foreground'
+                  />
+                  <div className='flex min-w-0 flex-col'>
+                    <span className='text-sm font-medium wrap-anywhere'>
+                      {selectedTask.name}
+                    </span>
+                    <span className='font-mono text-xs text-muted-foreground wrap-anywhere'>
+                      {selectedTask.type}
+                    </span>
+                  </div>
+                </div>
               </div>
-            </div>
+            )}
+
+            {isLogDbSwitch &&
+              (loadingLogDb ? (
+                <p
+                  role='status'
+                  className='flex items-center gap-2 text-xs text-muted-foreground'
+                >
+                  <Spinner className='size-3' />
+                  {common('loading')}
+                </p>
+              ) : logDbStatus ? (
+                <KeyValueGrid
+                  dashed={false}
+                  className='gap-0 rounded-lg border border-dashed bg-muted/20'
+                  items={[
+                    {
+                      label: t('logPrimaryDb'),
+                      value: activeDatabaseKey
+                        ? t(activeDatabaseKey)
+                        : activeDatabase,
+                    },
+                    {
+                      label: t('migrationStatus'),
+                      value: (
+                        <StatusBadge tone={migrating ? 'warning' : 'neutral'}>
+                          {t(migrating ? 'migrating' : 'idle')}
+                        </StatusBadge>
+                      ),
+                    },
+                    {
+                      label: t('retentionDays'),
+                      value: retentionSummary || '—',
+                      mono: true,
+                      fullWidth: true,
+                    },
+                  ]}
+                />
+              ) : (
+                logDbQuery.isError && (
+                  <ErrorInline
+                    message={t('logDbStatusUnavailable')}
+                    onRetry={() => void logDbQuery.refetch()}
+                  />
+                )
+              ))}
 
             {(() => {
-              const targetTask = getSelectedTaskMeta();
+              const targetTask = selectedTask;
               if (targetTask?.supports_time) {
                 return (
                   <>
@@ -518,7 +458,7 @@ export function TaskManager() {
             })()}
 
             {(() => {
-              const targetTask = getSelectedTaskMeta();
+              const targetTask = selectedTask;
               if (
                 !targetTask ||
                 !targetTask.params ||
@@ -530,8 +470,7 @@ export function TaskManager() {
                 <div className='space-y-4'>
                   {targetTask.params.map((param) => {
                     const isSwitchTarget =
-                      param.name === 'target' &&
-                      getSelectedTaskMeta()?.type === 'of_log_db_switch';
+                      param.name === 'target' && isLogDbSwitch;
                     return (
                       <div key={param.name} className='grid gap-2'>
                         <Label
@@ -577,7 +516,7 @@ export function TaskManager() {
                             </span>
                           </div>
                         ) : isSwitchTarget &&
-                          availableLogDbTargets.length > 0 ? (
+                          (loadingLogDb || availableLogDbTargets.length > 0) ? (
                           <Select
                             value={paramValues[param.name] || ''}
                             onValueChange={(value) =>
@@ -586,7 +525,7 @@ export function TaskManager() {
                                 [param.name]: value,
                               }))
                             }
-                            disabled={dispatching}
+                            disabled={dispatching || loadingLogDb}
                           >
                             <SelectTrigger
                               id={`param-${param.name}`}
@@ -633,7 +572,7 @@ export function TaskManager() {
             })()}
 
             {(() => {
-              const targetTask = getSelectedTaskMeta();
+              const targetTask = selectedTask;
               const hasTime = targetTask?.supports_time;
               const hasParams =
                 targetTask?.params && targetTask.params.length > 0;
@@ -660,7 +599,7 @@ export function TaskManager() {
             </Button>
             <Button
               onClick={handleDispatch}
-              disabled={dispatching}
+              disabled={dispatching || loadingLogDb}
               className='h-8 text-xs'
             >
               {dispatching ? (
@@ -673,6 +612,6 @@ export function TaskManager() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </>
   );
 }

@@ -855,6 +855,7 @@
       "selectDate": "Выберите дату",
       "logPrimaryDb": "Основная база данных журналов",
       "retentionDays": "Дни хранения",
+      "logDbStatusUnavailable": "Не удалось загрузить состояние базы данных журналов.",
       "migrationStatus": "Статус миграции",
       "migrating": "Миграция",
       "idle": "Не выполняется",
