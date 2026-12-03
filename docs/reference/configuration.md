@@ -78,7 +78,7 @@ Server 核心静态配置定义于 `config.yaml`，并支持通过环境变量�
 | `database.username` | `DB_USERNAME` | PostgreSQL 用户名 | `openflare` |
 | `database.password` | `DB_PASSWORD` | PostgreSQL 密码 | `replace-with-strong-password` |
 | `database.database` | `DB_NAME` | PostgreSQL 库名 | `openflare` |
-| `database.max_idle_conn` | `DB_MAX_IDLE_CONN` | 连接池最大空闲连接数 | `16` |
+| `database.max_idle_conn` | `DB_MAX_IDLE_CONN` | 连接池最大空闲连接数，设为 `0` 时关闭空闲连接复用 | `16` |
 | `database.max_open_conn` | `DB_MAX_OPEN_CONN` | 连接池最大打开连接数 | `128` |
 | `database.conn_max_lifetime` | - | 连接最大存活时间（秒） | `1800` |
 | `database.conn_max_idle_time` | - | 空闲连接最大空闲时间（秒） | `600` |

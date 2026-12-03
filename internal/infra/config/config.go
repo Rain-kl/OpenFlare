@@ -25,6 +25,8 @@ const (
 	defaultQueuePriority   = 3
 )
 
+const defaultPostgresMaxIdleConns = 16
+
 // Config 全局配置单例，初始化后在生产运行期不可变。
 var Config *Model
 
@@ -97,6 +99,7 @@ func Load(opts LoadOptions) (*Model, error) {
 	v := viper.New()
 	v.SetConfigFile(configPath)
 	v.SetDefault("enable_webshell", false)
+	v.SetDefault("database.max_idle_conn", defaultPostgresMaxIdleConns)
 	v.AutomaticEnv()
 
 	if err := readViperConfig(v, configPath, opts.TestMode); err != nil {
