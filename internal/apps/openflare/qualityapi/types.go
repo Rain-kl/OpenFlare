@@ -45,6 +45,7 @@ const (
 type ClientProfile struct {
 	ClientIP      string
 	ASN           uint32
+	ASNName       string
 	CountryISO    string
 	RegionCode    string
 	ContinentCode string

@@ -128,6 +128,13 @@ func scanOperatorToken(expr string, i int, ch byte) (condToken, int, bool, error
 			return condToken{kind: tokKindOp, val: "!="}, i + twoCharOpLen, true, nil
 		}
 		return condToken{kind: tokKindOp, val: "!"}, i + 1, true, nil
+	case '>':
+		if nextCh == '=' {
+			return condToken{kind: tokKindOp, val: ">="}, i + twoCharOpLen, true, nil
+		}
+		return condToken{}, i, true, fmt.Errorf("expected '>='")
+	case '<':
+		return condToken{kind: tokKindOp, val: "<"}, i + 1, true, nil
 	default:
 		return condToken{}, i, false, nil
 	}
@@ -282,8 +289,12 @@ func (p *condParser) parsePrimary() (bool, error) {
 	if tok.kind == tokKindLParen {
 		return p.parseGroupedExpr()
 	}
-	if tok.kind == tokKindIdent && tok.val == opContains {
-		return p.parseContainsCall()
+	if (tok.kind == tokKindIdent || tok.kind == tokKindOp) &&
+		p.pos+1 < len(p.tokens) && p.tokens[p.pos+1].kind == tokKindLParen {
+		switch tok.val {
+		case opContains, "startsWith", "matches":
+			return p.parseStringCall(tok.val)
+		}
 	}
 	return p.parseComparisonExpr()
 }

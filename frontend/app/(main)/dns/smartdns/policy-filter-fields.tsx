@@ -21,6 +21,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import {
+  NodeService,
   NodeTagService,
   nodeTagQueryKey,
   type SmartDNSPolicyFilters,
@@ -30,19 +31,21 @@ import { createCountryOptions, type GeoOption } from '@/lib/utils/geo-options';
 export type PolicyFilterValues = Pick<
   SmartDNSPolicyFilters,
   'countries' | 'tags'
->;
+> &
+  Partial<Pick<SmartDNSPolicyFilters, 'node_ids'>>;
 
 function simpleOption(value: string): GeoOption {
   return { value, label: value, searchText: value };
 }
 
-function FilterPicker({
+export function PolicyMultiSelect({
   id,
   label,
   value,
   options,
   pending,
   onRetry,
+  emptyLabel,
   onChange,
 }: {
   id: string;
@@ -51,6 +54,7 @@ function FilterPicker({
   options: GeoOption[];
   pending?: boolean;
   onRetry?: () => void;
+  emptyLabel?: string;
   onChange: (value: string[]) => void;
 }) {
   const t = useTranslations('smartdns.filters');
@@ -79,7 +83,7 @@ function FilterPicker({
             <span className='min-w-0 truncate'>
               {selectedOptions.length > 2
                 ? t('selectedCount', { count: selectedOptions.length })
-                : summary || t('any')}
+                : summary || emptyLabel || t('any')}
             </span>
             <ChevronsUpDown data-icon='inline-end' className='shrink-0' />
           </Button>
@@ -168,31 +172,50 @@ export function PolicyFilterFields({
   id,
   value,
   onChange,
+  includeNodes = false,
+  exclusion = false,
 }: {
   id: string;
   value: PolicyFilterValues;
   onChange: (patch: Partial<PolicyFilterValues>) => void;
+  includeNodes?: boolean;
+  exclusion?: boolean;
 }) {
   const locale = useLocale();
   const t = useTranslations('smartdns.flow');
   const countries = useMemo(() => createCountryOptions(locale), [locale]);
+  const emptyLabel = exclusion ? t('noExclusion') : undefined;
   const tags = useQuery({
     queryKey: nodeTagQueryKey,
     queryFn: () => NodeTagService.list(),
   });
+  const nodes = useQuery({
+    queryKey: ['openflare', 'nodes', 'all'],
+    queryFn: () => NodeService.listNodes(),
+    enabled: includeNodes,
+  });
+  const nodeOptions = (nodes.data ?? [])
+    .filter((node) => !node.node_type || node.node_type === 'edge_node')
+    .map((node) => ({
+      value: node.node_id,
+      label: node.name || node.node_id,
+      searchText: `${node.name} ${node.node_id} ${node.ip}`,
+    }));
 
   return (
     <>
-      <FilterPicker
+      <PolicyMultiSelect
         id={`${id}-countries`}
-        label={t('filterCountries')}
+        label={t(exclusion ? 'excludeCountries' : 'filterCountries')}
+        emptyLabel={emptyLabel}
         value={value.countries}
         options={countries}
         onChange={(countries) => onChange({ countries })}
       />
-      <FilterPicker
+      <PolicyMultiSelect
         id={`${id}-tags`}
-        label={t('filterTags')}
+        label={t(exclusion ? 'excludeTags' : 'filterTags')}
+        emptyLabel={emptyLabel}
         value={value.tags}
         options={(tags.data ?? []).map((tag) => ({
           value: `tag:${tag.id}`,
@@ -203,6 +226,18 @@ export function PolicyFilterFields({
         onRetry={tags.isError ? () => void tags.refetch() : undefined}
         onChange={(tags) => onChange({ tags })}
       />
+      {includeNodes && (
+        <PolicyMultiSelect
+          id={`${id}-nodes`}
+          label={t(exclusion ? 'excludeNodes' : 'filterNodes')}
+          emptyLabel={emptyLabel}
+          value={value.node_ids ?? []}
+          options={nodeOptions}
+          pending={nodes.isPending}
+          onRetry={nodes.isError ? () => void nodes.refetch() : undefined}
+          onChange={(node_ids) => onChange({ node_ids })}
+        />
+      )}
     </>
   );
 }

@@ -6,6 +6,7 @@ package smartdns
 import (
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -19,6 +20,7 @@ func EvaluateJDM(jdmJSON string, base PolicyDecision, ctx EvalContext) (PolicyDe
 		return base, err
 	}
 	byID, outEdges, inputID := indexJDMGraph(doc)
+	setJDMRequestValues(&ctx, doc.Request)
 
 	res := base
 	queue := []string{inputID}
@@ -38,13 +40,43 @@ func EvaluateJDM(jdmJSON string, base PolicyDecision, ctx EvalContext) (PolicyDe
 			return res, nil
 		}
 		var stepErr error
-		queue, stepErr = stepJDMNode(node, outEdges[node.ID], queue, &res, ctx)
+		queue, stepErr = stepJDMNode(node, outEdges[node.ID], queue, &res, ctx, doc.Request)
 		if stepErr != nil {
 			return res, stepErr
 		}
 	}
+	if doc.Request != nil {
+		return base, fmt.Errorf("SmartDNS decision did not reach an output")
+	}
 	res.MatchedNodes = visitedOrder
 	return res, nil
+}
+
+func setJDMRequestValues(ctx *EvalContext, request *JDMRequestFields) {
+	if request == nil {
+		return
+	}
+	if request.PreciseClient {
+		if addr, err := netip.ParseAddr(ctx.ClientIP); err == nil {
+			addr = addr.Unmap()
+			bits := addr.BitLen()
+			if ctx.ECSSourceBits != nil {
+				bits = min(bits, int(*ctx.ECSSourceBits))
+			}
+			ctx.ipBits = addressBits(addr, bits)
+		}
+	}
+	if len(request.Strings)+len(request.locations) == 0 {
+		return
+	}
+	ctx.requestValues = make(map[string]string, len(request.Strings)+len(request.TimeZones))
+	for idx, value := range request.Strings {
+		ctx.requestValues[fmt.Sprintf("arguments.s%d", idx)] = value
+	}
+	for idx, location := range request.locations {
+		now := ctx.Now.In(location)
+		ctx.requestValues[fmt.Sprintf("clock.t%d", idx)] = strconv.Itoa(now.Hour()*minutesPerHour + now.Minute())
+	}
 }
 
 func indexJDMGraph(doc *JDMDocument) (map[string]JDMNode, map[string][]JDMEdge, string) {
@@ -69,6 +101,7 @@ func stepJDMNode(
 	queue []string,
 	res *PolicyDecision,
 	ctx EvalContext,
+	request *JDMRequestFields,
 ) ([]string, error) {
 	switch node.Type {
 	case jdmNodeInput:
@@ -76,8 +109,12 @@ func stepJDMNode(
 			queue = append(queue, e.TargetID)
 		}
 	case jdmNodeExpression:
-		if ex, err := parseExpressionContent(node.Content); err == nil {
-			applyExpressionItems(res, ex.Expressions)
+		ex, err := parseExpressionContent(node.Content)
+		if err != nil {
+			return queue, err
+		}
+		if err := applyExpressionItems(res, ex.Expressions, request); err != nil {
+			return queue, err
 		}
 		for _, e := range edges {
 			queue = append(queue, e.TargetID)
@@ -191,10 +228,20 @@ func parseExpressionContent(raw any) (*JDMExpressionContent, error) {
 	return &out, nil
 }
 
-func applyExpressionItems(res *PolicyDecision, items []JDMExpressionItem) {
+func applyExpressionItems(res *PolicyDecision, items []JDMExpressionItem, request *JDMRequestFields) error {
 	for _, item := range items {
-		applySingleExpression(res, strings.TrimSpace(item.Key), strings.TrimSpace(item.Value))
+		key, value := strings.TrimSpace(item.Key), strings.TrimSpace(item.Value)
+		if key == jdmKeyRouting {
+			index, err := strconv.Atoi(strings.TrimPrefix(value, "pools.r"))
+			if !strings.HasPrefix(value, "pools.r") || request == nil || err != nil || index < 0 || index >= len(request.Pools) {
+				return fmt.Errorf("invalid SmartDNS routing pool reference %q", value)
+			}
+			res.Routing = &request.Pools[index]
+			continue
+		}
+		applySingleExpression(res, key, value)
 	}
+	return nil
 }
 
 func applySingleExpression(res *PolicyDecision, key, val string) {
@@ -217,6 +264,7 @@ func applySingleExpression(res *PolicyDecision, key, val string) {
 	case jdmKeyTTL:
 		if n, err := strconv.Atoi(val); err == nil && n >= minPolicyTTL && n <= maxPolicyTTL {
 			res.TTL = n
+			res.explicitTTL = true
 		}
 	}
 }

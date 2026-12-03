@@ -1,0 +1,45 @@
+{
+  "nodes": [
+    {"id":"in","name":"in","type":"inputNode","position":{"x":0,"y":0}},
+    {"id":"routes","name":"routes","type":"switchNode","content":{"hitPolicy":"first","statements":[
+      {"id":"suppress","condition":"(client.country == \"CN\") and qtype in [\"AAAA\"]"},
+      {"id":"pinned","condition":"(startsWith(client.ip_bits, \"411001011000000000111000100000100\") or startsWith(client.ip_bits, \"6001000000000000100001101101110000000000100000000\"))"},
+      {"id":"peak","condition":"(client.country == \"CN\") and clock.t0 >= 1200"},
+      {"id":"domestic","condition":"client.country in [\"CN\"] and client.asn in [4134] and client.asn_name != \"\" and matches(client.asn_name, arguments.s0)"},
+      {"id":"international","condition":""}
+    ]},"position":{"x":0,"y":0}},
+    {"id":"suppress-action","name":"suppress-action","type":"expressionNode","content":{"expressions":[{"id":"mode","key":"mode","value":"\"smart\""},{"id":"routing","key":"routing","value":"pools.r0"}],"passThrough":true},"position":{"x":0,"y":0}},
+    {"id":"pinned-action","name":"pinned-action","type":"expressionNode","content":{"expressions":[{"id":"mode","key":"mode","value":"\"smart\""},{"id":"routing","key":"routing","value":"pools.r1"}],"passThrough":true},"position":{"x":0,"y":0}},
+    {"id":"peak-action","name":"peak-action","type":"expressionNode","content":{"expressions":[{"id":"mode","key":"mode","value":"\"smart\""},{"id":"max_answers","key":"max_answers","value":"1"},{"id":"ttl","key":"ttl","value":"30"},{"id":"routing","key":"routing","value":"pools.r2"}],"passThrough":true},"position":{"x":0,"y":0}},
+    {"id":"domestic-action","name":"domestic-action","type":"expressionNode","content":{"expressions":[{"id":"mode","key":"mode","value":"\"load_balance\""},{"id":"max_answers","key":"max_answers","value":"3"},{"id":"ttl","key":"ttl","value":"60"},{"id":"routing","key":"routing","value":"pools.r3"}],"passThrough":true},"position":{"x":0,"y":0}},
+    {"id":"international-action","name":"international-action","type":"expressionNode","content":{"expressions":[{"id":"mode","key":"mode","value":"\"smart\""},{"id":"max_answers","key":"max_answers","value":"1"},{"id":"routing","key":"routing","value":"pools.r4"}],"passThrough":true},"position":{"x":0,"y":0}},
+    {"id":"out","name":"out","type":"outputNode","position":{"x":0,"y":0}}
+  ],
+  "edges": [
+    {"id":"input","sourceId":"in","targetId":"routes"},
+    {"id":"suppress","sourceId":"routes","sourceHandle":"suppress","targetId":"suppress-action"},
+    {"id":"suppress-action","sourceId":"suppress-action","targetId":"out"},
+    {"id":"pinned","sourceId":"routes","sourceHandle":"pinned","targetId":"pinned-action"},
+    {"id":"pinned-action","sourceId":"pinned-action","targetId":"out"},
+    {"id":"peak","sourceId":"routes","sourceHandle":"peak","targetId":"peak-action"},
+    {"id":"peak-action","sourceId":"peak-action","targetId":"out"},
+    {"id":"domestic","sourceId":"routes","sourceHandle":"domestic","targetId":"domestic-action"},
+    {"id":"domestic-action","sourceId":"domestic-action","targetId":"out"},
+    {"id":"international","sourceId":"routes","sourceHandle":"international","targetId":"international-action"},
+    {"id":"international-action","sourceId":"international-action","targetId":"out"}
+  ],
+  "smartdns_request": {
+    "precise_client":true,
+    "ipv4_scope":32,
+    "ipv6_scope":48,
+    "time_zones":["Asia/Shanghai"],
+    "strings":["(?i-m:\\ACHINANET[\\t\\n\\f\\r ]+NETWORK$)"],
+    "pools":[
+      {"primary":{"node_ids":null,"countries":null,"tags":null},"no_data":true},
+      {"primary":{"node_ids":["pinned"],"countries":null,"tags":null}},
+      {"primary":{"node_ids":["us-cn2"],"countries":null,"tags":null}},
+      {"primary":{"node_ids":null,"countries":null,"tags":["hk-cn2"]},"backup":{"filters":{"node_ids":null,"countries":null,"tags":["us-cn2"]},"max_answers":1,"ttl":30,"overflow":true}},
+      {"primary":{"node_ids":null,"countries":null,"tags":null,"exclude":{"node_ids":["pinned"],"countries":null,"tags":["hk-cn2","us-cn2"]}}}
+    ]
+  }
+}

@@ -152,12 +152,14 @@ function PolicyForm({ policy }: { policy?: SmartDNSPolicy }) {
   const checkBranchAnswers = () => {
     if (draft.mode !== 'flow') return true;
     const invalidNode = draft.graph.nodes.find((node) => {
-      if (flowNodeType(node) !== 'action') return false;
-      const { max_answers, ttl } = node.data;
-      return (
-        (max_answers !== undefined &&
-          !isValidAnswerSetting('max_answers', max_answers)) ||
-        (ttl !== undefined && !isValidAnswerSetting('ttl', ttl))
+      if (flowNodeType(node) !== 'action' || node.data.no_data) return false;
+      return [node.data, node.data.backup].some(
+        (answers) =>
+          answers &&
+          ((answers.max_answers !== undefined &&
+            !isValidAnswerSetting('max_answers', answers.max_answers)) ||
+            (answers.ttl !== undefined &&
+              !isValidAnswerSetting('ttl', answers.ttl))),
       );
     });
     if (!invalidNode) return true;

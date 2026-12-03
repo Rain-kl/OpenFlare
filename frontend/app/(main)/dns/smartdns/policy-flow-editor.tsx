@@ -195,6 +195,7 @@ export function PolicyFlowEditor({
               mode: 'smart',
               weights: { latency: 0.55, load: 0.3, geo: 0.15 },
               use_tag_weights: true,
+              strict_pool: true,
             },
     };
     fitAfterAdd.current = !point;

@@ -24,6 +24,7 @@ import (
 
 const (
 	overloadLoadThreshold      = 0.92
+	overflowThreshold          = 0.80
 	hysteresisMargin           = 1.05
 	hysteresisTTL              = 10 * time.Minute
 	minTagMultiplier           = 0.25
@@ -108,15 +109,16 @@ func (h *HysteresisTracker) set(key, nodeID string, now time.Time) {
 
 // SelectInput encapsulates everything needed for deterministic 4-stage SmartDNS node selection.
 type SelectInput struct {
-	Domain     string
-	QType      string // "A" or "AAAA"
-	ClientKey  string // normalized /24 or /48 client prefix
-	Client     qualityapi.ClientProfile
-	Nodes      []protocol.DNSSnapshotNode
-	Policy     protocol.DNSSnapshotPolicy
-	Quality    map[string]qualityapi.NodeLinkQuality
-	Hysteresis *HysteresisTracker
-	Now        time.Time
+	Domain        string
+	QType         string // "A" or "AAAA"
+	ClientKey     string // normalized /24 or /48 client prefix
+	Client        qualityapi.ClientProfile
+	ECSSourceBits *uint8
+	Nodes         []protocol.DNSSnapshotNode
+	Policy        protocol.DNSSnapshotPolicy
+	Quality       map[string]qualityapi.NodeLinkQuality
+	Hysteresis    *HysteresisTracker
+	Now           time.Time
 }
 
 // SelectedAnswer represents a chosen node IP answer and its telemetry attribution.
@@ -167,18 +169,23 @@ type SelectionResult struct {
 	MatchedConditions []string         `json:"matched_conditions"`
 	Answers           []SelectedAnswer `json:"answers"`
 	Candidates        []CandidateTrace `json:"candidates"`
+	Err               error            `json:"-"`
+	branchScoped      bool
 }
 
 type scoredNode struct {
-	node  protocol.DNSSnapshotNode
-	ip    string
-	trace CandidateTrace
-	rank  float64 // sorting rank (may differ slightly from FinalScore for deterministic weighted LB)
+	node            protocol.DNSSnapshotNode
+	ip              string
+	trace           CandidateTrace
+	rank            float64 // sorting rank (may differ slightly from FinalScore for deterministic weighted LB)
+	loadIndex       float64
+	peakUtilization float64
 }
 
 type candidatePools struct {
 	traces            []CandidateTrace
 	primary           []scoredNode
+	backup            []scoredNode
 	overloaded        []scoredNode
 	unfilteredOnline  []scoredNode
 	anyNonQuarantined []scoredNode
@@ -192,7 +199,7 @@ func SelectNodes(in SelectInput) SelectionResult {
 	}
 	qtype := normalizeQueryType(in.QType)
 	domainNorm := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(in.Domain)), ".")
-	decision := evaluateSelectionDecision(in, qtype, domainNorm)
+	decision, err := evaluateSelectionDecision(in, qtype, domainNorm, now)
 
 	out := SelectionResult{
 		PolicyID:          in.Policy.ID,
@@ -201,6 +208,12 @@ func SelectNodes(in SelectInput) SelectionResult {
 		TTL:               decision.TTL,
 		MatchedNodes:      decision.MatchedNodes,
 		MatchedConditions: decision.MatchedConditions,
+		Err:               err,
+		branchScoped:      decision.Routing != nil,
+	}
+	if err != nil || (decision.Routing != nil && decision.Routing.NoData) {
+		populateSelectedAnswers(&out, []CandidateTrace{}, nil)
+		return out
 	}
 
 	pools := evaluateCandidatePools(in, qtype, domainNorm, decision)
@@ -212,6 +225,21 @@ func SelectNodes(in SelectInput) SelectionResult {
 		if out.ExploredNodeID != "" {
 			out.ExplorationUsed = true
 			out.TTL = minInt(out.TTL, explorationMaxTTL)
+		}
+	} else if routing := decision.Routing; routing != nil {
+		out.FallbackUsed = len(pools.backup) > 0
+		out.FallbackReason = "no_eligible_nodes"
+		if out.FallbackUsed {
+			out.FallbackReason = "branch_backup_pool"
+			maxAnswers := decision.MaxAnswers
+			if routing.Backup.MaxAnswers != nil {
+				maxAnswers = *routing.Backup.MaxAnswers
+			}
+			if routing.Backup.TTL != nil {
+				out.TTL = *routing.Backup.TTL
+			}
+			sortScoredNodes(pools.backup)
+			chosen = pools.backup[:minInt(maxAnswers, len(pools.backup))]
 		}
 	} else {
 		// Stage 4: Mandatory Fallback Chain.
@@ -231,7 +259,7 @@ func normalizeQueryType(raw string) string {
 	return qtype
 }
 
-func evaluateSelectionDecision(in SelectInput, qtype, domainNorm string) PolicyDecision {
+func evaluateSelectionDecision(in SelectInput, qtype, domainNorm string, now time.Time) (PolicyDecision, error) {
 	decision := PolicyDecision{
 		Mode:          normalizeMode(in.Policy.StrategyType),
 		Weights:       defaultPolicyConfig(in.Policy.StrategyType).Weights,
@@ -240,16 +268,23 @@ func evaluateSelectionDecision(in SelectInput, qtype, domainNorm string) PolicyD
 		TTL:           in.Policy.TTL,
 	}
 	evalCtx := EvalContext{
-		Country:  strings.ToUpper(strings.TrimSpace(in.Client.CountryISO)),
-		Region:   strings.ToUpper(strings.TrimSpace(in.Client.RegionCode)),
-		ASN:      in.Client.ASN,
-		IPFamily: familyForQType(qtype),
-		Domain:   domainNorm,
-		QType:    qtype,
+		Country:       strings.ToUpper(strings.TrimSpace(in.Client.CountryISO)),
+		Region:        strings.ToUpper(strings.TrimSpace(in.Client.RegionCode)),
+		ASN:           in.Client.ASN,
+		ASNName:       in.Client.ASNName,
+		Continent:     in.Client.ContinentCode,
+		ClientIP:      in.Client.ClientIP,
+		ECSSourceBits: in.ECSSourceBits,
+		IPFamily:      familyForQType(qtype),
+		Domain:        domainNorm,
+		QType:         qtype,
+		Now:           now,
 	}
-	if strings.TrimSpace(in.Policy.JDMJSON) != "" {
-		if evaluated, err := EvaluateJDM(in.Policy.JDMJSON, decision, evalCtx); err == nil {
-			decision = evaluated
+	if raw := strings.TrimSpace(in.Policy.JDMJSON); raw != "" && raw != "{}" {
+		var err error
+		decision, err = EvaluateJDM(raw, decision, evalCtx)
+		if err != nil {
+			return decision, err
 		}
 	}
 	if decision.MaxAnswers <= 0 {
@@ -258,7 +293,7 @@ func evaluateSelectionDecision(in SelectInput, qtype, domainNorm string) PolicyD
 	if decision.TTL < minPolicyTTL {
 		decision.TTL = defaultSmartDNSTTL
 	}
-	return decision
+	return decision, nil
 }
 
 func evaluateCandidatePools(in SelectInput, qtype, domainNorm string, decision PolicyDecision) candidatePools {
@@ -281,9 +316,12 @@ func evaluateCandidatePools(in SelectInput, qtype, domainNorm string, decision P
 			pools.traces = append(pools.traces, trace)
 			continue
 		}
-		if len(decision.Filters.Tags) != 0 && !slices.ContainsFunc(node.Tags, func(tag protocol.DNSSnapshotTag) bool {
-			return containsIgnoreCase(decision.Filters.Tags, tag.Slug)
-		}) {
+		if decision.Routing != nil {
+			trace = addBranchCandidate(&pools, node, trace, decision, in, domainNorm)
+			pools.traces = append(pools.traces, trace)
+			continue
+		}
+		if len(decision.Filters.Tags) != 0 && !hasPoolTag(node, decision.Filters.Tags) {
 			trace.ExclusionReason = "filtered_tag"
 			pools.traces = append(pools.traces, trace)
 			continue
@@ -318,6 +356,39 @@ func evaluateCandidatePools(in SelectInput, qtype, domainNorm string, decision P
 	return pools
 }
 
+func addBranchCandidate(pools *candidatePools, node protocol.DNSSnapshotNode, trace CandidateTrace, decision PolicyDecision, in SelectInput, domain string) CandidateTrace {
+	if !strings.EqualFold(node.Status, model.DNSInstanceStatusOnline) {
+		trace.ExclusionReason = model.DNSInstanceStatusOffline
+		return trace
+	}
+	routing := decision.Routing
+	primaryReason := checkFilters(node, routing.Primary)
+	backup := routing.Backup
+	inBackup := backup != nil && checkFilters(node, backup.Filters) == ""
+	if primaryReason != "" && !inBackup {
+		trace.ExclusionReason = primaryReason
+		return trace
+	}
+	scored := scoreCandidate(node, trace.IP, decision, in.Client, in.Quality[node.NodeID], in.ClientKey, domain)
+	scored.trace.Eligible = true
+	if backup != nil && backup.Overflow && scored.peakUtilization > overflowThreshold {
+		scored.trace.Overloaded = true
+		scored.trace.ExclusionReason = "load_above_0.80"
+		return scored.trace
+	}
+	if scored.loadIndex > overloadLoadThreshold {
+		scored.trace.Overloaded = true
+		scored.trace.ExclusionReason = "load_above_0.92"
+		return scored.trace
+	}
+	if primaryReason == "" {
+		pools.primary = append(pools.primary, scored)
+	} else {
+		pools.backup = append(pools.backup, scored)
+	}
+	return scored.trace
+}
+
 func choosePrimaryAnswers(
 	in SelectInput,
 	qtype, domainNorm string,
@@ -325,7 +396,7 @@ func choosePrimaryAnswers(
 	primary []scoredNode,
 	now time.Time,
 ) ([]scoredNode, bool, string) {
-	if decision.Mode == model.DNSPolicyStrategySmart && len(primary) >= minExploreCandidates && in.Client.FromECS {
+	if decision.Mode == model.DNSPolicyStrategySmart && len(primary) >= minExploreCandidates && in.Client.FromECS && (decision.Routing == nil || !decision.explicitTTL) {
 		if exploredIdx := selectExplorationCandidate(in.ClientKey, domainNorm, primary, now); exploredIdx > 0 {
 			explored := primary[exploredIdx]
 			copy(primary[1:exploredIdx+1], primary[0:exploredIdx])
@@ -566,9 +637,11 @@ func scoreCandidate(
 	}
 
 	return scoredNode{
-		node: node,
-		ip:   ip,
-		rank: sortRank,
+		node:            node,
+		ip:              ip,
+		rank:            sortRank,
+		loadIndex:       loadIndex,
+		peakUtilization: math.Max(cpuRatio, capUtil),
 		trace: CandidateTrace{
 			NodeID:          node.NodeID,
 			Name:            node.Name,
@@ -620,6 +693,13 @@ func sortScoredNodes(items []scoredNode) {
 }
 
 func checkFilters(node protocol.DNSSnapshotNode, filters PolicyFilters) string {
+	if exclude := filters.Exclude; exclude != nil && (containsIgnoreCase(exclude.NodeIDs, node.NodeID) ||
+		containsIgnoreCase(exclude.Countries, node.Country) || hasPoolTag(node, exclude.Tags)) {
+		return "excluded_by_pool"
+	}
+	if len(filters.Tags) > 0 && !hasPoolTag(node, filters.Tags) {
+		return "filtered_tag"
+	}
 	if len(filters.NodeIDs) > 0 && !containsIgnoreCase(filters.NodeIDs, node.NodeID) {
 		return "filtered_node_id"
 	}
@@ -627,6 +707,12 @@ func checkFilters(node protocol.DNSSnapshotNode, filters PolicyFilters) string {
 		return "filtered_country"
 	}
 	return ""
+}
+
+func hasPoolTag(node protocol.DNSSnapshotNode, tags []string) bool {
+	return slices.ContainsFunc(node.Tags, func(tag protocol.DNSSnapshotTag) bool {
+		return containsIgnoreCase(tags, tag.Slug)
+	})
 }
 
 func pickNodeIP(node protocol.DNSSnapshotNode, qtype string) string {

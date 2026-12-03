@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/Rain-kl/OpenFlare/pkg/cache/ram"
 )
@@ -39,7 +40,108 @@ func validateJDMDocument(doc *JDMDocument) error {
 	if err != nil {
 		return err
 	}
-	return validateJDMGraphDAG(doc, byID, inputID, outputID)
+	if err := validateJDMGraphDAG(doc, byID, inputID, outputID); err != nil {
+		return err
+	}
+	if doc.Request != nil {
+		if err := validateJDMRequestFields(doc.Request); err != nil {
+			return err
+		}
+		return validateSinglePathFlow(doc, inputID)
+	}
+	return nil
+}
+
+func validateJDMRequestFields(request *JDMRequestFields) error {
+	if request.IPv4Scope < 0 || request.IPv4Scope > ipv4TotalBits ||
+		request.IPv6Scope < 0 || request.IPv6Scope > ipv6TotalBits {
+		return newLogicError(http.StatusBadRequest, errPolicyGraphInvalid)
+	}
+	request.locations = make([]*time.Location, 0, len(request.TimeZones))
+	for _, zone := range request.TimeZones {
+		location, err := time.LoadLocation(zone)
+		if err != nil || zone == "" || zone == "Local" {
+			return newLogicError(http.StatusBadRequest, errPolicyGraphInvalid)
+		}
+		request.locations = append(request.locations, location)
+	}
+	for _, routing := range request.Pools {
+		backup := routing.Backup
+		if backup == nil {
+			continue
+		}
+		if err := validateAnswerSettings(backup.MaxAnswers, backup.TTL); err != nil {
+			return err
+		}
+		if !hasBackupInclusion(backup.Filters) {
+			return newLogicError(http.StatusBadRequest, "SmartDNS backup pool requires an included node, country, or tag")
+		}
+	}
+	return nil
+}
+
+func validateSinglePathFlow(doc *JDMDocument, inputID string) error {
+	nodes, edges, _ := indexJDMGraph(doc)
+	visited := make(map[string]bool, len(doc.Nodes))
+	queue := []string{inputID}
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		if visited[id] {
+			continue
+		}
+		visited[id] = true
+		node, outgoing := nodes[id], edges[id]
+		switch node.Type {
+		case jdmNodeSwitch:
+			content, err := parseSwitchContent(node.Content)
+			if err != nil || content.HitPolicy != jdmHitPolicyFirst {
+				return newLogicError(http.StatusBadRequest, "SmartDNS visual rules require first-match conditions")
+			}
+			if err := validateVisualBranchEdges(content.Statements, outgoing); err != nil {
+				return err
+			}
+		case jdmNodeInput, jdmNodeExpression:
+			if len(outgoing) != 1 || outgoing[0].SourceHandle != "" {
+				return newLogicError(http.StatusBadRequest, "Each SmartDNS input and action must have one outgoing connection")
+			}
+		}
+		for _, edge := range outgoing {
+			queue = append(queue, edge.TargetID)
+		}
+	}
+	return nil
+}
+
+func validateVisualBranchEdges(statements []JDMStatement, outgoing []JDMEdge) error {
+	connected := make(map[string]int, len(outgoing))
+	for _, edge := range outgoing {
+		connected[edge.SourceHandle]++
+	}
+	for index, statement := range statements {
+		if connected[statement.ID] != 1 {
+			return newLogicError(http.StatusBadRequest, "Each SmartDNS condition branch must have one outgoing connection")
+		}
+		delete(connected, statement.ID)
+		if (strings.TrimSpace(statement.Condition) == "") != (index == len(statements)-1) {
+			return newLogicError(http.StatusBadRequest, "Place the SmartDNS default branch last")
+		}
+	}
+	if len(connected) != 0 {
+		return newLogicError(http.StatusBadRequest, errPolicyGraphInvalid)
+	}
+	return nil
+}
+
+func hasBackupInclusion(filters PolicyFilters) bool {
+	for _, values := range [][]string{filters.NodeIDs, filters.Countries, filters.Tags} {
+		for _, value := range values {
+			if strings.TrimSpace(value) != "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func validateJDMNodes(nodes []JDMNode) (map[string]JDMNode, string, string, error) {
