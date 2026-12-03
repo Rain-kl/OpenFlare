@@ -98,7 +98,7 @@ func processMultipartUpload(ctx context.Context, input multipartUploadInput) (mo
 	if uploadType == "" {
 		uploadType = defaultUploadType
 	}
-	if isReservedUploadType(uploadType) {
+	if isReservedUploadType(uploadType) || uploadType == model.DatabaseBackupUploadType {
 		return model.Upload{}, conflictError(errReservedUploadTypeMsg)
 	}
 
@@ -366,6 +366,12 @@ func resolveUniqueArchiveEntryName(fileName string, usedNames map[string]int) st
 }
 
 func authorizeUploadAccess(ctx context.Context, upload *model.Upload, resolveViewer func() *model.User) error {
+	if upload.Type == model.DatabaseBackupUploadType {
+		if viewer := resolveViewer(); viewer == nil || !viewer.IsAdmin {
+			return ErrIngestForbidden
+		}
+		return nil
+	}
 	if upload.Type == ReservedComputeDeploymentType {
 		return ErrReservedUploadType
 	}

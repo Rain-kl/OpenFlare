@@ -98,5 +98,8 @@ func openStoredObject(ctx context.Context, upload *model.Upload) (*objectstore.O
 	if err != nil {
 		return nil, err
 	}
+	if upload.Type == model.DatabaseBackupUploadType {
+		return objectstore.GetFromOrigin(ctx, backend, upload.FilePath)
+	}
 	return backend.Get(ctx, upload.FilePath)
 }

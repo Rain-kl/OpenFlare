@@ -109,6 +109,7 @@ func ReloadScheduler(ctx context.Context) error {
 			t,
 			asynq.MaxRetry(meta.MaxRetry),
 			asynq.Queue(meta.Queue),
+			asynq.Timeout(meta.Timeout),
 		); err != nil {
 			// 定时任务配置可能有误（如 Cron 格式不被 Asynq 识别），记录日志并跳过
 			logger.ErrorF(ctx, "[Scheduler] Failed to register scheduled task id=%d name=%s: %v", s.ID, s.Name, err)

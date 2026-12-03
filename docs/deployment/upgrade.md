@@ -40,6 +40,10 @@ docker compose exec postgres pg_dump -U openflare openflare > openflare_backup_$
 cp ./openflare-data/openflare.db ./openflare-data/openflare_backup_$(date +%Y%m%d).db
 ```
 
+也可以在控制台打开「数据管理 → 功能区 → 数据库备份导出」。点击「开始导出」后，Worker 会生成 SQLite `.db` 或 PostgreSQL `.sql` 并保存到当前存储。完成后在同一区域点击「下载备份」，关闭页面不会中断导出。管理员可下载这些临时文件，已生成超过一小时的备份由下一次每日系统垃圾清理回收。用于升级或恢复的备份请先下载并保存到独立位置。
+
+Worker 需要足够的临时磁盘空间生成备份。API 与 Worker 分开部署且使用本地存储时，两者需访问同一个上传目录。使用对象存储时，控制台从存储源站读取备份，桶和 CDN 自身的访问权限由存储配置决定。
+
 ### 更新服务
 
 ```bash

@@ -826,6 +826,8 @@
   "synchronizing_waf_ip_groups_due_for_an_update_e96ea0b3": "开始同步到期的 WAF IP 组",
   "system_5b50d7c4": "系统",
   "system_channel_test_415dd03a": "系统通道测试",
+  "database_backup_export_name": "导出数据库备份",
+  "database_backup_export_description": "将主数据库备份导出到存储系统供下载",
   "system_cleanup_6c08e88d": "系统垃圾清理",
   "system_cleanup_completed_removed_d_d_unused_uploads_5eca4159": "系统清理完成。成功清理未使用的上传文件 %d/%d 个；清理历史推送审计日志 %d 条；清理任务执行日志 %d 条。",
   "system_configuration_was_not_found_00210cae": "系统配置不存在",

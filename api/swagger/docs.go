@@ -797,7 +797,7 @@ const docTemplate = `{
                         "SessionCookie": []
                     }
                 ],
-                "description": "SQLite 时直接下载 .db 文件；PostgreSQL 时执行 pg_dump 并流式下载 .sql 文件，需要管理员权限",
+                "description": "旧版同步导出接口。控制台通过 database_export 异步任务生成备份。",
                 "produces": [
                     "application/octet-stream"
                 ],
@@ -805,6 +805,7 @@ const docTemplate = `{
                     "admin"
                 ],
                 "summary": "导出数据库",
+                "deprecated": true,
                 "responses": {
                     "200": {
                         "description": "数据库文件",

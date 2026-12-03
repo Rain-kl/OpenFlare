@@ -10118,7 +10118,8 @@ paths:
       - admin
   /api/v1/admin/db-export:
     get:
-      description: SQLite 时直接下载 .db 文件；PostgreSQL 时执行 pg_dump 并流式下载 .sql 文件，需要管理员权限
+      deprecated: true
+      description: 旧版同步导出接口。控制台通过 database_export 异步任务生成备份。
       produces:
       - application/octet-stream
       responses:

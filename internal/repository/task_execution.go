@@ -39,7 +39,7 @@ func UpdateTaskExecution(ctx context.Context, execution *model.TaskExecution) er
 // GetTaskExecutionByTaskID 根据 TaskID 获取执行记录
 func GetTaskExecutionByTaskID(ctx context.Context, taskID string) (*model.TaskExecution, error) {
 	var execution model.TaskExecution
-	if err := db.DB(ctx).Where("task_id = ?", taskID).First(&execution).Error; err != nil {
+	if err := db.DB(db.WithPrimaryReads(ctx)).Where("task_id = ?", taskID).First(&execution).Error; err != nil {
 		return nil, err
 	}
 	if err := loadTaskExecutionLog(ctx, &execution); err != nil {
@@ -151,6 +151,9 @@ func ListTaskExecutions(ctx context.Context, req model.ListTaskExecutionsRequest
 		req.PageSize = 20
 	}
 
+	if req.TaskType == model.DatabaseExportTask {
+		ctx = db.WithPrimaryReads(ctx)
+	}
 	query := db.DB(ctx).Model(&model.TaskExecution{})
 
 	if req.Status != "" {

@@ -64,7 +64,8 @@ func GetDatabaseInfo(c *gin.Context) {
 
 // ExportDatabase 导出数据库
 // @Summary 导出数据库
-// @Description SQLite 时直接下载 .db 文件；PostgreSQL 时执行 pg_dump 并流式下载 .sql 文件，需要管理员权限
+// @Description 旧版同步导出接口。控制台通过 database_export 异步任务生成备份。
+// @Deprecated
 // @Tags admin
 // @Produce application/octet-stream
 // @Security SessionCookie
@@ -91,12 +92,11 @@ func ExportDatabase(c *gin.Context) {
 		return
 	}
 
-	err := streamPostgresExport(ctx, func(fileName string) {
+	if err := streamPostgresExport(ctx, func(fileName string) {
 		c.Header("Content-Disposition", `attachment; filename="`+fileName+`"`)
 		c.Header("Content-Type", "application/octet-stream")
 		c.Status(http.StatusOK)
-	}, c.Writer)
-	if err != nil {
+	}, c.Writer); err != nil {
 		abortStatusError(c, err)
 	}
 }

@@ -7,20 +7,13 @@ package status
 import (
 	"context"
 	"fmt"
-	"io"
 	"math"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
-	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/Rain-kl/OpenFlare/pkg/util"
 )
 
@@ -71,26 +64,6 @@ type DatabaseInfoResponse struct {
 	Type    string `json:"type"`
 	Name    string `json:"name"`
 	Version string `json:"version"`
-}
-
-type sqliteExportHandle struct {
-	dir     string
-	file    *os.File
-	size    int64
-	modTime time.Time
-}
-
-func (h *sqliteExportHandle) close(ctx context.Context) {
-	if h.file != nil {
-		if err := h.file.Close(); err != nil {
-			logger.WarnF(ctx, "[db-export] close SQLite snapshot file failed: %v", err)
-		}
-	}
-	if h.dir != "" {
-		if err := os.RemoveAll(h.dir); err != nil {
-			logger.ErrorF(ctx, "[db-export] remove temporary directory failed: %v", err)
-		}
-	}
 }
 
 // formatDuration 格式化时间持续时间
@@ -206,68 +179,4 @@ func getPostgresInfo(ctx context.Context) DatabaseInfoResponse {
 		info.Version = ver
 	}
 	return info
-}
-
-func openSQLiteExportSnapshot(ctx context.Context) (*sqliteExportHandle, error) {
-	dir, err := os.MkdirTemp("", "openflare-db-export-*")
-	if err != nil {
-		return nil, newInternalError(errDBExportCreateTemp, err)
-	}
-	handle := &sqliteExportHandle{dir: dir}
-
-	snapshotPath := filepath.Join(dir, "openflare.db")
-	if err := repository.ExportSQLiteSnapshot(ctx, snapshotPath); err != nil {
-		handle.close(ctx)
-		return nil, newInternalError(errDBExportSnapshotFailed, err)
-	}
-
-	f, err := os.Open(snapshotPath) //nolint:gosec // snapshotPath is generated in a private temporary directory, not from user input
-	if err != nil {
-		handle.close(ctx)
-		return nil, newInternalError(errDBExportOpenFailed, err)
-	}
-	handle.file = f
-
-	fi, err := f.Stat()
-	if err != nil {
-		handle.close(ctx)
-		return nil, newInternalError(errDBExportStatFailed, err)
-	}
-	handle.size = fi.Size()
-	handle.modTime = fi.ModTime()
-	return handle, nil
-}
-
-func streamPostgresExport(ctx context.Context, writeHeaders func(fileName string), stdout io.Writer) error {
-	pgDumpPath, err := exec.LookPath("pg_dump")
-	if err != nil {
-		return newInternalError(errPgDumpUnavailable, err)
-	}
-
-	dbCfg := config.Config.Database
-	args := []string{
-		"--no-password",
-		"-h", dbCfg.Host,
-		"-p", strconv.Itoa(dbCfg.Port),
-		"-U", dbCfg.Username,
-		dbCfg.Database,
-	}
-
-	cmd := exec.CommandContext(ctx, pgDumpPath, args...) //nolint:gosec // pgDumpPath is looked up on PATH; args come from database config
-	if dbCfg.Password != "" {
-		cmd.Env = append(os.Environ(), "PGPASSWORD="+dbCfg.Password)
-	} else {
-		cmd.Env = os.Environ()
-	}
-
-	fileName := fmt.Sprintf("openflare_%s.sql", time.Now().Format("20060102_150405"))
-	writeHeaders(fileName)
-	cmd.Stdout = stdout
-	cmd.Stderr = nil // Ignore stderr so stream body stays valid SQL output.
-
-	if err := cmd.Run(); err != nil {
-		// Response headers have already been flushed; record failure in structured logs.
-		logger.ErrorF(ctx, "[db-export] pg_dump failed: %v", err)
-	}
-	return nil
 }

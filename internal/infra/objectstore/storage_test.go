@@ -21,6 +21,10 @@ import (
 
 func TestS3RangeRequiresExactResponse(t *testing.T) {
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/bucket/backup" && r.Header.Get("Authorization") != "" {
+			_, _ = io.WriteString(w, "backup")
+			return
+		}
 		if r.Header.Get("Range") != "bytes=1-3" {
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -65,6 +69,12 @@ func TestS3RangeRequiresExactResponse(t *testing.T) {
 	require.Equal(t, http.StatusPartialContent, response.StatusCode)
 	_, err = GetRange(ctx, backend, "ignores-range", span)
 	require.Error(t, err)
+	obj, err = GetFromOrigin(ctx, backend, "backup")
+	require.NoError(t, err)
+	data, err = io.ReadAll(obj.Body)
+	require.NoError(t, err)
+	require.NoError(t, obj.Body.Close())
+	require.Equal(t, "backup", string(data))
 }
 
 func TestStorageCache(t *testing.T) {

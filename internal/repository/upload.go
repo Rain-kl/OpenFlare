@@ -44,6 +44,9 @@ func RunInTransaction(ctx context.Context, fn func(tx *gorm.DB) error) error {
 
 // ListUploads returns paginated upload records matching the filter.
 func ListUploads(ctx context.Context, filter UploadListFilter) (int64, []model.Upload, error) {
+	if filter.Type == model.DatabaseBackupUploadType {
+		ctx = db.WithPrimaryReads(ctx)
+	}
 	query := db.DB(ctx).Model(&model.Upload{}).
 		Where("status != ?", model.UploadStatusDeleted)
 
@@ -141,7 +144,7 @@ func FindReusableUploadByHash(ctx context.Context, hash string, size int64) (mod
 	var existing model.Upload
 	err := db.DB(ctx).
 		Where("hash = ? AND file_size = ? AND status IN (?, ?)", hash, size, model.UploadStatusPending, model.UploadStatusUsed).
-		Where("type <> ?", model.ComputeDeploymentUploadType).
+		Where("type NOT IN ?", []string{model.ComputeDeploymentUploadType, model.DatabaseBackupUploadType}).
 		First(&existing).Error
 	return existing, err
 }
@@ -269,11 +272,11 @@ func ListActiveUploadsTx(tx *gorm.DB) ([]model.Upload, error) {
 	return uploads, nil
 }
 
-// ListRetiredComputeUploads returns deleted Compute uploads with unreferenced objects awaiting collection.
-func ListRetiredComputeUploads(ctx context.Context, limit int) ([]model.Upload, error) {
+// ListRetiredManagedUploads returns deleted packages and backups whose objects can be reclaimed.
+func ListRetiredManagedUploads(ctx context.Context, limit int) ([]model.Upload, error) {
 	var items []model.Upload
 	err := db.DB(db.WithPrimaryReads(ctx)).Table("w_uploads AS u").Select("u.*").
-		Where("u.type = ? AND u.status = ? AND u.file_path <> ''", model.ComputeDeploymentUploadType, model.UploadStatusDeleted).
+		Where("u.type IN ? AND u.status = ? AND u.file_path <> ''", []string{model.ComputeDeploymentUploadType, model.DatabaseBackupUploadType}, model.UploadStatusDeleted).
 		Where(`NOT EXISTS (SELECT 1 FROM w_uploads AS other WHERE other.file_path = u.file_path AND other.status <> ?)`, model.UploadStatusDeleted).
 		Order("u.id").Limit(limit).Find(&items).Error
 	return items, err
