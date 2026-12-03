@@ -17846,6 +17846,46 @@ paths:
       summary: 获取仪表盘概览
       tags:
       - openflare-dashboard
+  /api/v1/d/dashboard/overview/events:
+    get:
+      description: 通过 SSE 分别发送 overview 和 pressure 事件，每分钟更新。hours 和 hosts 只筛选 pressure。section-error
+        的数据为出错的事件名称。
+      parameters:
+      - description: 请求压力统计范围（24 或 72 小时，默认 24）
+        in: query
+        name: hours
+        type: integer
+      - collectionFormat: multi
+        description: 请求压力域名筛选（重复传递 hosts）
+        in: query
+        items:
+          type: string
+        name: hosts
+        type: array
+      produces:
+      - text/event-stream
+      responses:
+        "200":
+          description: SSE 数据看板事件流
+          schema:
+            type: string
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "401":
+          description: 未登录
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+        "404":
+          description: 无权限
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 订阅数据看板首页
+      tags:
+      - openflare-dashboard
   /api/v1/d/dns-accounts:
     get:
       description: 返回全部 DNS 提供商账号，需要管理员权限

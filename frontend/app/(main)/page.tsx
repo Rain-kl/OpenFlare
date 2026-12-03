@@ -1,15 +1,15 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { replaceEqualDeep } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
+import { ErrorInline, LoadingStateWithBorder } from '@/components/common';
 import {
-  EmptyStateWithBorder,
-  ErrorInline,
-  LoadingStateWithBorder,
-} from '@/components/common';
-import { AccessLogService, DashboardService } from '@/lib/services/openflare';
+  type DashboardOverview,
+  type DashboardPressure,
+  DashboardService,
+} from '@/lib/services/openflare';
 
 import {
   RATE_LIMIT_RANGE_OPTIONS,
@@ -27,34 +27,68 @@ import { RateRankCards } from './components/dashboard/rate-rank-cards';
 import { TrafficCapacityTrendChart } from './components/dashboard/traffic-capacity-trend-chart';
 import { TrafficTrendChart } from './components/dashboard/traffic-trend-chart';
 import { WorldStage } from './components/dashboard/world-stage';
-import { getErrorMessage } from './nodes/components/node-utils';
-
-const dashboardQueryKey = ['openflare', 'dashboard', 'overview'];
 
 export default function OpenFlareDashboardPage() {
   const t = useTranslations('dashboard');
   const tRate = useTranslations('rateLimits');
   const [hours, setHours] = useState<RateLimitRangeHours>(24);
   const [hosts, setHosts] = useState<string[]>([]);
+  const [overview, setOverview] = useState<DashboardOverview>();
+  const [overviewFailed, setOverviewFailed] = useState(false);
+  const [pressureState, setPressureState] = useState<{
+    filters: string;
+    data?: DashboardPressure;
+    failed?: boolean;
+  }>();
+  const [streamVersion, setStreamVersion] = useState(0);
+  const filters = JSON.stringify([hours, hosts]);
 
-  const overviewQuery = useQuery({
-    queryKey: dashboardQueryKey,
-    queryFn: () => DashboardService.getOverview(),
-    refetchInterval: 60_000,
-  });
+  useEffect(() => {
+    let unsubscribe: (() => void) | undefined;
+    const syncVisibility = () => {
+      if (document.hidden) {
+        unsubscribe?.();
+        unsubscribe = undefined;
+      } else {
+        unsubscribe ??= DashboardService.subscribeOverview(hours, hosts, {
+          onOverview: (data) => {
+            setOverview((previous) => replaceEqualDeep(previous, data));
+            setOverviewFailed(false);
+          },
+          onPressure: (data) => setPressureState({ filters, data }),
+          onError: (section, reconnecting) => {
+            if (section !== 'pressure') setOverviewFailed(true);
+            if (section !== 'overview') {
+              setPressureState((previous) => {
+                const data =
+                  previous?.filters === filters ? previous.data : undefined;
+                return { filters, data, failed: !(data && reconnecting) };
+              });
+            }
+          },
+        });
+      }
+    };
+    syncVisibility();
+    document.addEventListener('visibilitychange', syncVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', syncVisibility);
+      unsubscribe?.();
+    };
+  }, [filters, hours, hosts, streamVersion]);
 
-  const pressureQuery = useQuery({
-    queryKey: ['openflare', 'dashboard', 'rate-pressure', hours, hosts, 3],
-    queryFn: () =>
-      AccessLogService.getOverview({
-        hours,
-        hosts: hosts.length > 0 ? hosts : undefined,
-        bucket_minutes: 3,
-      }),
-    refetchInterval: 60_000,
-  });
+  const retry = () => {
+    setOverviewFailed(false);
+    setPressureState((previous) =>
+      previous?.data ? { ...previous, failed: false } : undefined,
+    );
+    setStreamVersion((version) => version + 1);
+  };
 
-  const overview = overviewQuery.data;
+  const pressure =
+    pressureState?.filters === filters ? pressureState : undefined;
+  const pressureLoading = !pressure?.data && !pressure?.failed;
+  const pressureError = pressure?.failed ? new Error(t('requestFailed')) : null;
   const rangeOptions = RATE_LIMIT_RANGE_OPTIONS.map((option) => ({
     value: option.value,
     label: tRate(option.labelKey),
@@ -62,23 +96,18 @@ export default function OpenFlareDashboardPage() {
 
   return (
     <div className='flex w-full flex-col gap-6 py-6 px-1'>
-      {overviewQuery.isLoading ? (
-        <LoadingStateWithBorder
-          title={t('loadingTitle')}
-          description={t('loadingDesc')}
-        />
-      ) : overviewQuery.isError ? (
-        <ErrorInline
-          message={t('loadFailed', {
-            error: getErrorMessage(overviewQuery.error, t('requestFailed')),
-          })}
-          onRetry={() => overviewQuery.refetch()}
-        />
-      ) : !overview ? (
-        <EmptyStateWithBorder
-          title={t('emptyTitle')}
-          description={t('emptyDesc')}
-        />
+      {!overview ? (
+        overviewFailed ? (
+          <ErrorInline
+            message={t('loadFailed', { error: t('requestFailed') })}
+            onRetry={retry}
+          />
+        ) : (
+          <LoadingStateWithBorder
+            title={t('loadingTitle')}
+            description={t('loadingDesc')}
+          />
+        )
       ) : (
         <>
           <WorldStage
@@ -97,15 +126,11 @@ export default function OpenFlareDashboardPage() {
 
           <div className='grid gap-6'>
             <RatePressureChart
-              data={pressureQuery.data}
+              data={pressure?.data}
               hours={hours}
-              loading={pressureQuery.isLoading}
-              error={
-                pressureQuery.error instanceof Error
-                  ? pressureQuery.error
-                  : null
-              }
-              onRetry={() => void pressureQuery.refetch()}
+              loading={pressureLoading}
+              error={pressureError}
+              onRetry={retry}
               toolbar={
                 <OverviewToolbar
                   hours={hours}
@@ -131,11 +156,9 @@ export default function OpenFlareDashboardPage() {
           </div>
 
           <RateRankCards
-            data={pressureQuery.data}
-            loading={pressureQuery.isLoading}
-            error={
-              pressureQuery.error instanceof Error ? pressureQuery.error : null
-            }
+            data={pressure?.data}
+            loading={pressureLoading}
+            error={pressureError}
             hours={hours}
           />
 

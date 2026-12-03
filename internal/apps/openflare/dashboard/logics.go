@@ -118,6 +118,9 @@ func GetOverview(ctx context.Context) (*OverviewPayload, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	payload := compressOverview(view)
 	setCachedOverview(payload)
 	return payload, nil

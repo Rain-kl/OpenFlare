@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
 import { NextIntlClientProvider } from 'next-intl';
 import type { ReactNode } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import OpenFlareDashboardPage from '@/app/(main)/page';
 import SecuritySettingsPage from '@/app/(main)/security-settings/page';
@@ -14,14 +14,11 @@ import {
   openflareSecurityNavGroup,
   openflareSidebarNav,
 } from '@/lib/navigation/openflare-nav';
-import {
-  AccessLogService,
-  DashboardService,
-  OptionService,
-  ZoneService,
-  type AccessLogOverview,
-  type DashboardOverview,
-} from '@/lib/services/openflare';
+import { OptionService, ZoneService } from '@/lib/services/openflare';
+import type {
+  DashboardOverviewCompact,
+  DashboardPressureCompact,
+} from '@/lib/services/openflare/types';
 import { searchData } from '@/lib/utils/search-data';
 import zhCN from '@/messages/zh-CN.json';
 
@@ -73,12 +70,6 @@ vi.mock('@/lib/services/openflare', async (importOriginal) => {
     await importOriginal<typeof import('@/lib/services/openflare')>();
   return {
     ...actual,
-    DashboardService: {
-      getOverview: vi.fn(),
-    },
-    AccessLogService: {
-      getOverview: vi.fn(),
-    },
     OptionService: {
       list: vi.fn(),
       updateBatch: vi.fn(),
@@ -90,15 +81,7 @@ vi.mock('@/lib/services/openflare', async (importOriginal) => {
   };
 });
 
-const dashboardFixture: DashboardOverview = {
-  generated_at: '2026-11-20T04:00:00Z',
-  summary: {
-    total_nodes: 1,
-    online_nodes: 1,
-    offline_nodes: 0,
-    pending_nodes: 0,
-    unhealthy_nodes: 0,
-  },
+const dashboardFixture: DashboardOverviewCompact = {
   traffic: {
     request_count: 1000,
     error_count: 5,
@@ -107,102 +90,65 @@ const dashboardFixture: DashboardOverview = {
     estimated_qps: 1.5,
     reported_nodes: 1,
   },
-  capacity: {
-    average_cpu_usage_percent: 12,
-    average_memory_usage_percent: 34,
-    high_cpu_nodes: 0,
-    high_memory_nodes: 0,
-    high_storage_nodes: 0,
-  },
   nodes: [
-    {
-      id: 1,
-      node_id: 'edge-jp-1',
-      name: 'edge-jp-1',
-      geo_name: 'Tokyo, Japan',
-      geo_latitude: 35.68,
-      geo_longitude: 139.76,
-      status: 'online',
-      openresty_status: 'healthy',
-      current_version: 'v4.1.1',
-      last_seen_at: '2026-11-20T03:59:55Z',
-      active_event_count: 0,
-      cpu_usage_percent: 12,
-      memory_usage_percent: 34,
-      storage_usage_percent: 20,
-      request_count: 1000,
-      error_count: 5,
-      unique_visitor_count: 120,
-    },
+    [
+      1,
+      'edge-jp-1',
+      'edge-jp-1',
+      'Tokyo, Japan',
+      35.68,
+      139.76,
+      'online',
+      'healthy',
+      'v4.1.1',
+      '2026-11-20T03:59:55Z',
+      0,
+      12,
+      34,
+      20,
+      1000,
+      5,
+      120,
+    ],
   ],
   distributions: {
-    source_countries: [{ key: 'CN', value: 600 }],
-    status_codes: [{ key: '2xx', value: 995 }],
-    top_domains: [{ key: 'example.com', value: 900 }],
+    source_countries: [['CN', 600]],
+    status_codes: [['2xx', 995]],
+    top_domains: [['example.com', 900]],
   },
-  country_latencies: [
-    {
-      region: 'CN',
-      request_count: 600,
-      avg_request_time_ms: 42.5,
-      avg_tcp_rtt_ms: 18.2,
-    },
-  ],
-  trends: {
-    traffic_24h: [
-      {
-        bucket_started_at: '2026-11-20T03:00:00Z',
-        request_count: 1000,
-        error_count: 5,
-        unique_visitor_count: 120,
-        status_2xx_count: 995,
-        status_4xx_count: 4,
-        status_5xx_count: 1,
-      },
-    ],
-    capacity_24h: [
-      {
-        bucket_started_at: '2026-11-20T03:00:00Z',
-        average_cpu_usage_percent: 12,
-        average_memory_usage_percent: 34,
-        reported_nodes: 1,
-      },
-    ],
-    network_24h: [
-      {
-        bucket_started_at: '2026-11-20T03:00:00Z',
-        bytes_received: 1024,
-        bytes_provided: 4096,
-        reported_nodes: 1,
-      },
-    ],
-    disk_io_24h: [],
-  },
+  country_latencies: [['CN', 600, 42.5, 18.2]],
+  traffic_24h: [['2026-11-20T03:00:00Z', 1000, 5, 120, 995, 4, 1]],
+  capacity_24h: [['2026-11-20T03:00:00Z', 12, 34, 1]],
+  network_24h: [['2026-11-20T03:00:00Z', 1024, 4096, 1]],
 };
 
-const accessOverviewFixture: AccessLogOverview = {
+const pressureFixture: DashboardPressureCompact = {
   generated_at: '2026-11-20T04:00:00Z',
-  hours: 24,
-  bucket_minutes: 3,
-  summary: {
-    total_requests: 86400,
-    total_visits: 1200,
-    bandwidth_served: 1048576,
-  },
-  trends: {
-    requests: [{ bucket_started_at: '2026-11-20T03:57:00Z', value: 360 }],
-    visits: [{ bucket_started_at: '2026-11-20T03:57:00Z', value: 18 }],
-    bandwidth: [{ bucket_started_at: '2026-11-20T03:57:00Z', value: 4096 }],
-  },
-  device_types: [],
-  status_codes: [],
-  top_paths: [],
-  top_hosts: [{ key: 'cdn.example.com', value: 86400 }],
-  top_ips: [{ key: '203.0.113.10', value: 43200 }],
-  top_browsers: [],
-  top_operating_systems: [],
-  top_user_agents: [],
+  bucket_start: Date.parse('2026-11-20T03:57:00Z') / 1000,
+  bucket_seconds: 180,
+  buckets: [[360, 18]],
+  top_hosts: [['cdn.example.com', 86400]],
+  top_ips: [['203.0.113.10', 43200]],
 };
+
+class DashboardEventSource extends EventTarget {
+  static connections: DashboardEventSource[] = [];
+
+  close = vi.fn();
+  onerror?: () => void;
+
+  constructor(
+    readonly url: string,
+    readonly options: EventSourceInit,
+  ) {
+    super();
+    DashboardEventSource.connections.push(this);
+  }
+
+  emit(event: string, data: string) {
+    act(() => this.dispatchEvent(new MessageEvent(event, { data })));
+  }
+}
 
 function renderWithProviders(ui: ReactNode) {
   const client = new QueryClient({
@@ -226,10 +172,6 @@ describe('Security menu split, dashboard layout, and global settings', () => {
     vi.clearAllMocks();
     authStateMock.user = { id: 1, username: 'root', is_admin: true };
     authStateMock.loading = false;
-    vi.mocked(DashboardService.getOverview).mockResolvedValue(dashboardFixture);
-    vi.mocked(AccessLogService.getOverview).mockResolvedValue(
-      accessOverviewFixture,
-    );
     vi.mocked(ZoneService.list).mockResolvedValue([]);
     vi.mocked(OptionService.list).mockResolvedValue([
       {
@@ -251,6 +193,8 @@ describe('Security menu split, dashboard layout, and global settings', () => {
     ]);
     vi.mocked(OptionService.updateBatch).mockResolvedValue(undefined);
   });
+
+  afterEach(() => vi.unstubAllGlobals());
 
   it('replaces /rate-limits with /security-settings in navigation and search metadata', () => {
     expect(openflareSecurityNavGroup.items).toEqual([
@@ -293,8 +237,15 @@ describe('Security menu split, dashboard layout, and global settings', () => {
 
   it('places request pressure below 24h request trend and RPS rankings above traffic & capacity trend on dashboard', async () => {
     const user = userEvent.setup();
-    renderWithProviders(<OpenFlareDashboardPage />);
+    DashboardEventSource.connections = [];
+    vi.stubGlobal('EventSource', DashboardEventSource);
+    const view = renderWithProviders(<OpenFlareDashboardPage />);
 
+    expect(DashboardEventSource.connections).toHaveLength(1);
+    const [stream] = DashboardEventSource.connections;
+    expect(stream.url).toBe('/api/v1/d/dashboard/overview/events?hours=24');
+    expect(stream.options.withCredentials).toBe(true);
+    stream.emit('overview', JSON.stringify(dashboardFixture));
     const overviewHeading = await screen.findByRole('heading', {
       name: '总览',
     });
@@ -302,6 +253,8 @@ describe('Security menu split, dashboard layout, and global settings', () => {
     const reqTrend = await screen.findByText('24 小时请求趋势');
     const pressure = await screen.findByText('请求压力');
     const topDomain = await screen.findByText('Top Domain');
+    expect(screen.queryByText('平均 RPS 最高域名')).not.toBeInTheDocument();
+    stream.emit('pressure', JSON.stringify(pressureFixture));
     const topHostRps = await screen.findByText('平均 RPS 最高域名');
     const topIpRps = await screen.findByText('平均 RPS 最高 IP');
     const capacityTrend = await screen.findByText('24 小时业务流量与容量趋势');
@@ -364,13 +317,25 @@ describe('Security menu split, dashboard layout, and global settings', () => {
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole('radio', { name: '3 天' }));
-    await waitFor(() =>
-      expect(AccessLogService.getOverview).toHaveBeenCalledWith({
-        hours: 72,
-        hosts: undefined,
-        bucket_minutes: 3,
+    expect(stream.close).toHaveBeenCalledOnce();
+    const filteredStream = DashboardEventSource.connections.at(-1)!;
+    expect(filteredStream.url).toBe(
+      '/api/v1/d/dashboard/overview/events?hours=72',
+    );
+    expect(screen.getByRole('heading', { name: '总览' })).toBeInTheDocument();
+    expect(screen.queryByText('cdn.example.com')).not.toBeInTheDocument();
+    filteredStream.emit('section-error', 'pressure');
+    expect(screen.getByRole('heading', { name: '总览' })).toBeInTheDocument();
+    filteredStream.emit(
+      'pressure',
+      JSON.stringify({
+        ...pressureFixture,
+        top_hosts: [['filtered.example.com', 500]],
       }),
     );
+    expect(await screen.findByText('filtered.example.com')).toBeInTheDocument();
+    view.unmount();
+    expect(filteredStream.close).toHaveBeenCalledOnce();
   });
 
   it('renders and saves global default rate limits in /security-settings with no axe violations', async () => {

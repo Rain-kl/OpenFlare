@@ -16,7 +16,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { getFormattingLocale } from '@/i18n/format';
-import type { AccessLogOverview } from '@/lib/services/openflare';
+import type { DashboardPressure } from '@/lib/services/openflare';
 import { calculateNiceAxisMax, formatCompactNumber } from '@/lib/utils/metrics';
 
 import {
@@ -159,7 +159,7 @@ function readZoomPercent(
 }
 
 type RatePressureChartProps = {
-  data?: AccessLogOverview;
+  data?: DashboardPressure;
   hours: RateLimitRangeHours;
   loading?: boolean;
   error?: Error | null;
@@ -182,10 +182,7 @@ export function RatePressureChart({
   const uniqueVisitorsLabel = t('uniqueVisitors');
   const chartRef = useRef<InstanceType<typeof ReactECharts> | null>(null);
 
-  const bucketSeconds =
-    (data?.bucket_minutes && data.bucket_minutes > 0
-      ? data.bucket_minutes
-      : 3) * 60 || DEFAULT_BUCKET_SECONDS;
+  const bucketSeconds = data?.bucket_seconds ?? DEFAULT_BUCKET_SECONDS;
 
   const rangeLabel = useMemo(() => {
     const end = data?.generated_at ? new Date(data.generated_at) : new Date();
@@ -197,26 +194,23 @@ export function RatePressureChart({
   }, [data?.generated_at, hours]);
 
   const chartModel = useMemo(() => {
-    const requests = data?.trends.requests ?? [];
-    const visits = data?.trends.visits ?? [];
-    const length = Math.max(requests.length, visits.length);
     const labels: string[] = [];
     const rpsValues: number[] = [];
     const visitValues: number[] = [];
     const rawTimes: string[] = [];
 
-    for (let i = 0; i < length; i += 1) {
-      const req = requests[i];
-      const visit = visits[i];
-      const time = req?.bucket_started_at ?? visit?.bucket_started_at ?? '';
+    data?.buckets.forEach(([requests, visits], index) => {
+      const time = new Date(
+        (data.bucket_start + index * bucketSeconds) * 1000,
+      ).toISOString();
       rawTimes.push(time);
       labels.push(formatAxisTime(time, hours));
-      rpsValues.push((req?.value ?? 0) / bucketSeconds);
-      visitValues.push(visit?.value ?? 0);
-    }
+      rpsValues.push(requests / bucketSeconds);
+      visitValues.push(visits);
+    });
 
     return { labels, rpsValues, visitValues, rawTimes };
-  }, [bucketSeconds, data?.trends.requests, data?.trends.visits, hours]);
+  }, [bucketSeconds, data, hours]);
 
   const applyVisibleAxisMax = useCallback(
     (startPercent: number, endPercent: number) => {

@@ -6,8 +6,6 @@
     "loadingTitle": "Loading overview",
     "loadingDesc": "Aggregating node health, traffic, and capacity metrics...",
     "loadFailed": "Failed to load overview: {error}",
-    "emptyTitle": "No overview data",
-    "emptyDesc": "The system is running, but there is no aggregated overview to show yet.",
     "requestFailed": "Request failed. Please try again later.",
     "stats": {
       "requests24h": "24h requests",
