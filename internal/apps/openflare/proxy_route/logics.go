@@ -11,13 +11,11 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages"
-
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
-	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
 )
 
@@ -156,7 +154,7 @@ func CreateProxyRoute(ctx context.Context, input Input) (*View, error) {
 		}
 		return nil, err
 	}
-	notifyAffectedTunnels(ctx, 0, tunnelIDForRoute(route))
+	tunnel.SiteBindingsChanged(ctx, 0, tunnelIDForRoute(route))
 	return buildProxyRouteView(ctx, route)
 }
 
@@ -190,7 +188,7 @@ func UpdateProxyRoute(ctx context.Context, id uint, input Input) (*View, error) 
 		}
 		return nil, err
 	}
-	notifyAffectedTunnels(ctx, previousTunnelID, tunnelIDForRoute(route))
+	tunnel.SiteBindingsChanged(ctx, previousTunnelID, tunnelIDForRoute(route))
 	return buildProxyRouteView(ctx, route)
 }
 
@@ -250,7 +248,7 @@ func DeleteProxyRoute(ctx context.Context, id uint) error {
 	if err := repository.DeleteProxyRouteAndUnbind(ctx, id); err != nil {
 		return err
 	}
-	notifyAffectedTunnels(ctx, previousTunnelID, 0)
+	tunnel.SiteBindingsChanged(ctx, previousTunnelID, 0)
 	return nil
 }
 
@@ -259,25 +257,6 @@ func tunnelIDForRoute(route *model.ProxyRoute) uint {
 		return 0
 	}
 	return *route.TunnelID
-}
-
-func notifyAffectedTunnels(ctx context.Context, prevID, nextID uint) {
-	tunnelIDs := []uint{prevID, nextID}
-	seen := make(map[uint]struct{}, len(tunnelIDs))
-	for _, tid := range tunnelIDs {
-		if tid == 0 {
-			continue
-		}
-		if _, exists := seen[tid]; exists {
-			continue
-		}
-		seen[tid] = struct{}{}
-		if err := repository.IncrementTunnelConfigRevision(ctx, tid); err != nil {
-			logger.WarnF(ctx, "[ProxyRoute] increment tunnel %d config revision failed: %v", tid, err)
-			continue
-		}
-		websocket.NotifyTunnelChanged(ctx, tid)
-	}
 }
 
 func buildProxyRoute(ctx context.Context, route *model.ProxyRoute, input Input) (*model.ProxyRoute, error) {

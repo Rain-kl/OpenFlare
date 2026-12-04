@@ -245,18 +245,21 @@ func ListOnlineComputeNodesForProbes(ctx context.Context, ownerID uint64, exclud
 	return rows, err
 }
 
-// ListListeningComputeEdges returns owner Edge nodes actively listening on their tunnel ingress port.
-func ListListeningComputeEdges(ctx context.Context, ownerID uint64, since time.Time) ([]ListeningEdgeRow, error) {
+// ListListeningEdges returns owner Edge nodes actively listening on their tunnel ingress port.
+func ListListeningEdges(ctx context.Context, ownerID uint64, since time.Time, includeAccessToken bool) ([]ListeningEdgeRow, error) {
 	if ownerID == 0 {
 		return nil, nil
 	}
-	conn := db.DB(db.WithPrimaryReads(ctx))
+	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
+	fields := []string{"id", "node_id", "name", "ip", "tunnel_ingress_port", "capabilities_json"}
+	if includeAccessToken {
+		fields = append(fields, "access_token")
+	}
 	var rows []ListeningEdgeRow
-	err := conn.Table("of_nodes").
-		Select("id, node_id, name, ip, tunnel_ingress_port, capabilities_json, access_token").
+	err := conn.Table("of_nodes").Select(fields).
 		Where("owner_user_id = ? AND node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL", ownerID).
 		Where("last_seen_at >= ? AND tunnel_ingress_port > 0 AND tunnel_ingress_port = tunnel_ingress_live_port", since).
 		Order("id").

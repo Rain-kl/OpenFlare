@@ -248,7 +248,7 @@ func ListOnlineComputeNodesForProbes(ctx context.Context, ownerID uint64, exclud
 
 // ListComputeEdgeIngressCandidates lists same-owner Edge listeners accepting Compute attachments.
 func ListComputeEdgeIngressCandidates(ctx context.Context, ownerID uint64, now time.Time) ([]protocol.TunnelRelayCandidate, error) {
-	rows, err := store.ListListeningComputeEdges(ctx, ownerID, now.Add(-OnlineNodeWindow))
+	rows, err := store.ListListeningEdges(db.WithPrimaryReads(ctx), ownerID, now.Add(-OnlineNodeWindow), true)
 	if err != nil {
 		return nil, err
 	}

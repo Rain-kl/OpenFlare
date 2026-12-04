@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
@@ -30,7 +31,7 @@ func CreateTunnelService(ctx context.Context, tunnelID uint, input TunnelService
 	}); err != nil {
 		return nil, err
 	}
-	bumpTunnelAndNotify(ctx, tunnelID)
+	cptunnel.ServiceConfigurationChanged(ctx, tunnelID)
 	view := buildServiceView(ctx, svc)
 	return &view, nil
 }
@@ -60,7 +61,7 @@ func UpdateTunnelService(ctx context.Context, tunnelID uint, serviceID uint, inp
 	}); err != nil {
 		return nil, err
 	}
-	bumpTunnelAndNotify(ctx, tunnelID)
+	cptunnel.ServiceConfigurationChanged(ctx, tunnelID)
 	view := buildServiceView(ctx, svc)
 	return &view, nil
 }
@@ -77,7 +78,7 @@ func DeleteTunnelService(ctx context.Context, tunnelID uint, serviceID uint) err
 	if err := repository.DeleteTunnelService(ctx, serviceID); err != nil {
 		return err
 	}
-	bumpTunnelAndNotify(ctx, tunnelID)
+	cptunnel.ServiceConfigurationChanged(ctx, tunnelID)
 	return nil
 }
 

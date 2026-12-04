@@ -12,9 +12,11 @@ import (
 	"time"
 
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -43,7 +45,14 @@ func setupTunnelTestDB(t *testing.T) (context.Context, *gorm.DB) {
 }
 
 func TestEdgeIngressCandidatesAndVerifiedRoutes(t *testing.T) {
-	ctx, db := setupTunnelTestDB(t)
+	testdb.ForEachMigratedDB(t, func(t *testing.T, _ string, db *gorm.DB) {
+		testEdgeIngressCandidatesAndVerifiedRoutes(t, db)
+	})
+}
+
+func testEdgeIngressCandidatesAndVerifiedRoutes(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	ctx := context.Background()
 	now := time.Now().UTC()
 	region := model.OpenFlareNodeTag{OwnerUserID: 1, Kind: model.NodeTagRegion, Name: "West", Slug: "west"}
 	require.NoError(t, db.Create(&region).Error)
@@ -113,7 +122,7 @@ func TestEdgeIngressCandidatesAndVerifiedRoutes(t *testing.T) {
 	require.Len(t, config.Services, 1)
 	require.Equal(t, candidate.ID, config.Services[0].RelayID)
 	require.Equal(t, l4.TargetAddr, config.Services[0].TargetAddr)
-	before, err := BuildEdgeTunnelRouting(ctx, &other)
+	before, err := publication.BuildTunnelRoutingSnapshot(ctx, other.OwnerUserID, other.ID, other.HasCapability(protocol.TunnelIngressCapability))
 	require.NoError(t, err)
 	require.Empty(t, before.Tunnels[0].Relays)
 	report := &protocol.TunnelIngressReport{Port: 19944, VerifiedAttachments: []protocol.RelayVerifiedAttachment{{
@@ -122,11 +131,18 @@ func TestEdgeIngressCandidatesAndVerifiedRoutes(t *testing.T) {
 	changed, err := VerifyEdgeTunnelReport(ctx, &west, report, time.Now().UTC())
 	require.NoError(t, err)
 	require.True(t, changed)
-	after, err := BuildEdgeTunnelRouting(ctx, &other)
+	after, err := publication.BuildTunnelRoutingSnapshot(ctx, other.OwnerUserID, other.ID, other.HasCapability(protocol.TunnelIngressCapability))
 	require.NoError(t, err)
 	require.Len(t, after.Tunnels[0].Relays, 1)
 	require.Equal(t, west.NodeID, after.Tunnels[0].Relays[0].MeshTarget)
 	require.False(t, after.Tunnels[0].Relays[0].IsColocated)
+	require.Equal(t, candidate.ID, after.Tunnels[0].Relays[0].RelayID)
+	require.Equal(t, protocol.TunnelContractVersion, after.SchemaVersion)
+	require.Equal(t, before.GeneratedAtUnix, after.GeneratedAtUnix)
+	withoutIngress, err := publication.BuildTunnelRoutingSnapshot(ctx, other.OwnerUserID, other.ID, false)
+	require.NoError(t, err)
+	require.Len(t, withoutIngress.Tunnels, 1)
+	require.Nil(t, withoutIngress.Tunnels[0].Relays)
 	renewed, err := NegotiateConnectorAttachments(ctx, tun, req, "198.51.100.19")
 	require.NoError(t, err)
 	require.Equal(t, grant.SessionToken, renewed.Attachments[0].SessionToken)
@@ -134,7 +150,7 @@ func TestEdgeIngressCandidatesAndVerifiedRoutes(t *testing.T) {
 	detail, err := GetTunnelDetail(ctx, tun.ID)
 	require.NoError(t, err)
 	require.Equal(t, []TunnelIngressEdgeView{{ID: west.ID, Name: west.Name, Address: west.IP, Port: 19944}}, detail.IngressEdges)
-	foreignRoutes, err := BuildEdgeTunnelRouting(ctx, &foreign)
+	foreignRoutes, err := publication.BuildTunnelRoutingSnapshot(ctx, foreign.OwnerUserID, foreign.ID, foreign.HasCapability(protocol.TunnelIngressCapability))
 	require.NoError(t, err)
 	require.Empty(t, foreignRoutes.Tunnels)
 }
