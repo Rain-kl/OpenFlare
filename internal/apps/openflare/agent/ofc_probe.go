@@ -27,7 +27,7 @@ func describeOFCProbe(ctx context.Context, node *model.OpenFlareNode) (map[strin
 	if node.OFCPeerPort == 0 || !ofcEligible(node) || !node.HasCapability(ofcProbeCapability) {
 		return nil, nil
 	}
-	now := time.Now()
+	now := time.Now().UTC()
 	window, err := repository.ListOpenFlareOFCProbeWindow(ctx, node, now.Add(-ofcPeerLifetime), ofcProbeRadius)
 	if err != nil {
 		return nil, err

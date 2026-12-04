@@ -94,6 +94,7 @@ func DescribeEdgeTunnelIngress(ctx context.Context, node *model.OpenFlareNode) (
 
 // VerifyEdgeTunnelReport records proofs for attachments belonging to the authenticated Edge.
 func VerifyEdgeTunnelReport(ctx context.Context, node *model.OpenFlareNode, report *protocol.TunnelIngressReport, now time.Time) (bool, error) {
+	now = now.UTC()
 	if node.OwnerUserID == 0 || node.NodeType != tunnelEdgeNodeType || node.TunnelIngressPort == 0 || report == nil {
 		return false, nil
 	}
@@ -174,7 +175,7 @@ func negotiateEdgeAttachment(tun *model.Tunnel, connectorID string, candidate pr
 		return model.TunnelAttachment{}, protocol.TunnelConnectorAttachmentGrant{}, newValidationError(errTunnelTransportUnsupported)
 	}
 	prev, exists := previous[candidate.ID]
-	session, state, err := resolveAttachmentSession(prev, exists && prev.LeaseExpiresAt != nil && prev.LeaseExpiresAt.After(time.Now()))
+	session, state, err := resolveAttachmentSession(prev, exists && prev.LeaseExpiresAt != nil && prev.LeaseExpiresAt.After(time.Now().UTC()))
 	if err != nil {
 		return model.TunnelAttachment{}, protocol.TunnelConnectorAttachmentGrant{}, err
 	}

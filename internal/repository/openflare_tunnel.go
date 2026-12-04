@@ -320,6 +320,7 @@ type VerifiedAttachmentProof struct {
 
 // ReconcileEdgeTunnelAttachments changes only the authenticated Edge's attachments.
 func ReconcileEdgeTunnelAttachments(ctx context.Context, edgeID uint, proofs []VerifiedAttachmentProof, now time.Time) (bool, error) {
+	now = now.UTC()
 	conn := db.DB(ctx)
 	if conn == nil {
 		return false, errors.New(errDatabaseNotInitialized)

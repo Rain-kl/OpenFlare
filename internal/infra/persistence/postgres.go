@@ -42,6 +42,7 @@ func init() {
 func newGORMConfig() *gorm.Config {
 	return &gorm.Config{
 		DisableForeignKeyConstraintWhenMigrating: true,
+		NowFunc:                                  func() time.Time { return time.Now().UTC() },
 		Logger: &gormZapLogger{
 			logLevel:                  parseLogLevel(config.Config.Database.LogLevel),
 			slowThreshold:             config.Config.Database.SlowThreshold,

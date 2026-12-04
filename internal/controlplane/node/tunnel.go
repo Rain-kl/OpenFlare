@@ -30,6 +30,7 @@ func (e TunnelIngressEdge) InRegion(id uint) bool {
 
 // ListTunnelIngressEdges lists fresh tunnel-capable Edge listeners belonging to ownerID.
 func ListTunnelIngressEdges(ctx context.Context, ownerID uint64, now time.Time, includeNoiseKey bool) ([]TunnelIngressEdge, error) {
+	now = now.UTC()
 	rows, err := store.ListListeningEdges(ctx, ownerID, now.Add(-OnlineNodeWindow), includeNoiseKey)
 	if err != nil {
 		return nil, err

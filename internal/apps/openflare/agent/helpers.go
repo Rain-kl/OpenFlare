@@ -151,7 +151,7 @@ func applyNodeRuntime(ctx context.Context, node *model.OpenFlareNode, payload pr
 	}
 	node.Status = nodeStatusOnline
 	node.CurrentVersion = strings.TrimSpace(payload.CurrentVersion)
-	now := time.Now()
+	now := time.Now().UTC()
 	node.LastSeenAt = &now
 	applyComputeHostOnboarding(node, payload, preserveName)
 	applyComputeCapacity(ctx, node, payload)

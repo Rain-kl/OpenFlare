@@ -191,7 +191,7 @@ func connectorAttachmentGrants(ctx context.Context, tun *model.Tunnel, connector
 		for _, att := range existing {
 			target := attachmentTarget(att)
 			if att.State == model.TunnelAttachmentStateStale || publicIDs[target] == "" ||
-				att.LeaseExpiresAt == nil || !att.LeaseExpiresAt.After(time.Now()) {
+				att.LeaseExpiresAt == nil || !att.LeaseExpiresAt.After(time.Now().UTC()) {
 				continue
 			}
 			var expiresUnix int64

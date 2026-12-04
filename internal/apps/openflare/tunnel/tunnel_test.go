@@ -381,3 +381,50 @@ func TestDescribeEdgeTunnelIngressIncludesComputeCallKey(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, changed)
 }
+
+func TestVerifyEdgeTunnelReportNormalizesNonUTCTimestamp(t *testing.T) {
+	testdb.ForEachMigratedDB(t, func(t *testing.T, _ string, gdb *gorm.DB) {
+		ctx := context.Background()
+		loc := time.FixedZone("UTC+8", 8*3600)
+		localNow := time.Now().In(loc)
+		utcNow := localNow.UTC()
+		leaseExpiry := utcNow.Add(60 * time.Second)
+
+		edge := model.OpenFlareNode{
+			NodeID: "tz-edge", NodeType: "edge_node", Engine: "pingora", OwnerUserID: 42,
+			AccessToken: "tz-edge-secret", IP: "192.0.2.20",
+			TunnelIngressPort: 19944, TunnelIngressLivePort: 19944, LastSeenAt: &utcNow,
+			CapabilitiesJSON: fmt.Sprintf("[%q]", protocol.TunnelIngressCapability),
+		}
+		require.NoError(t, gdb.Create(&edge).Error)
+
+		regionAll := uint(0)
+		tun := model.Tunnel{
+			OwnerUserID: 42, RegionID: &regionAll, TunnelID: "tz-tunnel", Name: "tz tunnel",
+			AccessToken: "tz-tun-secret", Enabled: true, HARelayCount: 1,
+		}
+		require.NoError(t, gdb.Create(&tun).Error)
+
+		att := model.TunnelAttachment{
+			TunnelID: tun.ID, ConnectorID: "tz-connector", EdgeNodeID: edge.ID,
+			ServiceName: "http_t_tz_service", SessionToken: "ses_tz",
+			Transport: model.TunnelTransportNoise, State: model.TunnelAttachmentStateConnecting,
+			LeaseExpiresAt: &leaseExpiry,
+		}
+		require.NoError(t, gdb.Create(&att).Error)
+
+		changed, err := VerifyEdgeTunnelReport(ctx, &edge, &protocol.TunnelIngressReport{
+			Port: edge.TunnelIngressPort,
+			VerifiedAttachments: []protocol.RelayVerifiedAttachment{{
+				ConnectorID: "tz-connector", ServiceName: "http_t_tz_service", RTTMs: 5,
+			}},
+		}, localNow)
+		require.NoError(t, err)
+		require.True(t, changed)
+
+		var stored model.TunnelAttachment
+		require.NoError(t, gdb.First(&stored, att.ID).Error)
+		require.Equal(t, model.TunnelAttachmentStateActive, stored.State)
+		require.NotNil(t, stored.RelayVerifiedAt)
+	})
+}

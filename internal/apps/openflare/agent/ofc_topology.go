@@ -42,7 +42,7 @@ func refreshOFCTopology(ctx context.Context, node *model.OpenFlareNode) {
 		if err != nil {
 			return "", err
 		}
-		now := time.Now()
+		now := time.Now().UTC()
 		since := now.Add(-ofcPeerLifetime)
 		members, err := repository.ListOpenFlareOFCTopologyMembers(ctx, scope, since, ofcTopologyMaxMembers+1)
 		if err != nil {
@@ -86,7 +86,7 @@ func describeOFCTopology(ctx context.Context, node *model.OpenFlareNode) (map[st
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now()
+	now := time.Now().UTC()
 	for _, swap := range swaps {
 		if !slices.Contains(swap.participants(), node.NodeID) || (!swap.Ready && !now.Before(swap.Expires)) {
 			continue

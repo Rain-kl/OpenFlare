@@ -21,7 +21,7 @@ const ofcThreeHopRevision = "three-hop.v1"
 const ofcTopologyGraphCapability = "ofc-topology-graph.v1"
 
 func describeOFCGraph(ctx context.Context, node *model.OpenFlareNode) (map[string]configResource, error) {
-	since := time.Now().Add(-ofcPeerLifetime)
+	since := time.Now().UTC().Add(-ofcPeerLifetime)
 	if node.OFCPeerPort == 0 || node.OFCPeerLinksJSON == "" || !ofcEligible(node) ||
 		node.OFCPeerLinksAt == nil || node.OFCPeerLinksAt.Before(since) {
 		return nil, nil

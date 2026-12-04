@@ -136,7 +136,7 @@ func liveOFCMembers(conn *gorm.DB, scope model.OFCScope, since time.Time) *gorm.
 	}
 	return conn.Model(&model.OpenFlareNode{}).
 		Where("owner_user_id = ? AND ofc_peer_port > 0 AND node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL", scope.OwnerUserID).
-		Where("last_seen_at >= ?", since)
+		Where("last_seen_at >= ?", since.UTC())
 }
 
 // GetOpenFlareNodeByID returns a node by primary key.
