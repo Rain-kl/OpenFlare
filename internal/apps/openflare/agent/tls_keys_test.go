@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
@@ -32,10 +33,8 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/gin-gonic/gin"
-	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 )
 
 func generateAgentTestCertPair(t *testing.T, cn string) (string, string) {
@@ -61,23 +60,10 @@ func generateAgentTestCertPair(t *testing.T, cn string) (string, string) {
 func setupTLSKeysTest(t *testing.T) (*gin.Engine, *model.OpenFlareNode, model.TLSCertificate, model.TLSCertificate, string, func()) {
 	t.Helper()
 
-	sqliteDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
-		DisableForeignKeyConstraintWhenMigrating: true,
-	})
-	require.NoError(t, err)
-	sqlDB, err := sqliteDB.DB()
-	require.NoError(t, err)
-	sqlDB.SetMaxOpenConns(1)
-	require.NoError(t, sqliteDB.AutoMigrate(
-		&model.OpenFlareNode{},
-		&fixtures.ConfigVersion{},
-		&model.TLSCertificate{},
-		&model.OpenFlareNodeCertDelivery{},
-	))
+	sqliteDB := testdb.OpenMigratedSQLite(t)
 
 	previousSecret := config.Config.App.SessionSecret
 	config.Config.App.SessionSecret = "test_session_secret_for_agent_tls_keys"
-	db.SetDB(sqliteDB)
 	ResetAuthCacheForTest()
 
 	cert1PEM, key1PEM := generateAgentTestCertPair(t, "active.example.com")
@@ -158,9 +144,7 @@ func setupTLSKeysTest(t *testing.T) (*gin.Engine, *model.OpenFlareNode, model.TL
 
 	cleanup := func() {
 		ResetAuthCacheForTest()
-		db.SetDB(nil)
 		config.Config.App.SessionSecret = previousSecret
-		_ = sqlDB.Close()
 	}
 	return router, node, cert1, cert2, strings.TrimSpace(key1PEM) + "\n", cleanup
 }

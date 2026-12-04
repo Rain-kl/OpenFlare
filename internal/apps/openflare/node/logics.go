@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
+
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 
@@ -82,61 +84,61 @@ type BootstrapView struct {
 
 // View is the admin-facing node representation.
 type View struct {
-	ID                        uint                   `json:"id"`
-	OwnerUserID               uint64                 `json:"owner_user_id,string"`
-	NodeID                    string                 `json:"node_id"`
-	Name                      string                 `json:"name"`
-	IP                        string                 `json:"ip"`
-	OFCPeerListenPort         uint16                 `json:"ofc_peer_listen_port,omitempty"`
-	TunnelIngressPort         uint16                 `json:"tunnel_ingress_port"`
-	TunnelIngressLivePort     uint16                 `json:"tunnel_ingress_live_port"`
-	IPManualOverride          bool                   `json:"ip_manual_override"`
-	ASN                       uint32                 `json:"asn"`
-	ASNOrg                    string                 `json:"asn_org"`
-	GeoName                   string                 `json:"geo_name"`
-	GeoLatitude               *float64               `json:"geo_latitude"`
-	GeoLongitude              *float64               `json:"geo_longitude"`
-	GeoManualOverride         bool                   `json:"geo_manual_override"`
-	GeoSource                 string                 `json:"geo_source"`
-	CapacityBandwidthMbps     int                    `json:"capacity_bandwidth_mbps"`
-	CapacityConnections       int                    `json:"capacity_connections"`
-	CapacityWeight            int                    `json:"capacity_weight"`
-	Tags                      []model.NodeTagSummary `json:"tags"`
-	AccessToken               string                 `json:"access_token"`
-	AutoUpdateEnabled         bool                   `json:"auto_update_enabled"`
-	EdgeUpdateSupported       bool                   `json:"edge_update_supported"`
-	UpdateRequested           bool                   `json:"update_requested"`
-	UpdateChannel             string                 `json:"update_channel"`
-	UpdateTag                 string                 `json:"update_tag"`
-	RestartOpenrestyRequested bool                   `json:"restart_openresty_requested"`
-	Version                   string                 `json:"version"`
-	ExtVersion                string                 `json:"ext_version"`
-	OpenrestyStatus           string                 `json:"openresty_status"`
-	OpenrestyMessage          string                 `json:"openresty_message"`
-	Status                    string                 `json:"status"`
-	CurrentVersion            string                 `json:"current_version"`
-	LastSeenAt                any                    `json:"last_seen_at"`
-	LastHeartbeatAt           *time.Time             `json:"-"`
-	LastError                 string                 `json:"last_error"`
-	LatestApplyResult         string                 `json:"latest_apply_result"`
-	LatestApplyMessage        string                 `json:"latest_apply_message"`
-	LatestApplyChecksum       string                 `json:"latest_apply_checksum"`
-	LatestMainConfigChecksum  string                 `json:"latest_main_config_checksum"`
-	LatestRouteConfigChecksum string                 `json:"latest_route_config_checksum"`
-	LatestSupportFileCount    int                    `json:"latest_support_file_count"`
-	LatestApplyAt             *time.Time             `json:"latest_apply_at"`
-	CreatedAt                 time.Time              `json:"created_at"`
-	UpdatedAt                 time.Time              `json:"updated_at"`
-	NodeType                  string                 `json:"node_type"`
-	QuarantinedAt             *time.Time             `json:"quarantined_at"`
-	QuarantineReason          string                 `json:"quarantine_reason"`
-	IsQuarantined             bool                   `json:"is_quarantined"`
-	Monitoring                *MonitoringView        `json:"monitoring,omitempty"`
-	ComputeCapacity           *model.ComputeCapacity `json:"compute_capacity,omitempty"`
-	ComputeTargetExecutor     bool                   `json:"compute_target_executor,omitempty"`
-	ComputeCapacityAt         *time.Time             `json:"compute_capacity_at,omitempty"`
-	ComputeInvokeSocket       string                 `json:"compute_invoke_socket,omitempty"`
-	HostFingerprint           string                 `json:"host_fingerprint,omitempty"`
+	ID                        uint                      `json:"id"`
+	OwnerUserID               uint64                    `json:"owner_user_id,string"`
+	NodeID                    string                    `json:"node_id"`
+	Name                      string                    `json:"name"`
+	IP                        string                    `json:"ip"`
+	OFCPeerListenPort         uint16                    `json:"ofc_peer_listen_port,omitempty"`
+	TunnelIngressPort         uint16                    `json:"tunnel_ingress_port"`
+	TunnelIngressLivePort     uint16                    `json:"tunnel_ingress_live_port"`
+	IPManualOverride          bool                      `json:"ip_manual_override"`
+	ASN                       uint32                    `json:"asn"`
+	ASNOrg                    string                    `json:"asn_org"`
+	GeoName                   string                    `json:"geo_name"`
+	GeoLatitude               *float64                  `json:"geo_latitude"`
+	GeoLongitude              *float64                  `json:"geo_longitude"`
+	GeoManualOverride         bool                      `json:"geo_manual_override"`
+	GeoSource                 string                    `json:"geo_source"`
+	CapacityBandwidthMbps     int                       `json:"capacity_bandwidth_mbps"`
+	CapacityConnections       int                       `json:"capacity_connections"`
+	CapacityWeight            int                       `json:"capacity_weight"`
+	Tags                      []model.NodeTagSummary    `json:"tags"`
+	AccessToken               string                    `json:"access_token"`
+	AutoUpdateEnabled         bool                      `json:"auto_update_enabled"`
+	EdgeUpdateSupported       bool                      `json:"edge_update_supported"`
+	UpdateRequested           bool                      `json:"update_requested"`
+	UpdateChannel             string                    `json:"update_channel"`
+	UpdateTag                 string                    `json:"update_tag"`
+	RestartOpenrestyRequested bool                      `json:"restart_openresty_requested"`
+	Version                   string                    `json:"version"`
+	ExtVersion                string                    `json:"ext_version"`
+	OpenrestyStatus           string                    `json:"openresty_status"`
+	OpenrestyMessage          string                    `json:"openresty_message"`
+	Status                    string                    `json:"status"`
+	CurrentVersion            string                    `json:"current_version"`
+	LastSeenAt                any                       `json:"last_seen_at"`
+	LastHeartbeatAt           *time.Time                `json:"-"`
+	LastError                 string                    `json:"last_error"`
+	LatestApplyResult         string                    `json:"latest_apply_result"`
+	LatestApplyMessage        string                    `json:"latest_apply_message"`
+	LatestApplyChecksum       string                    `json:"latest_apply_checksum"`
+	LatestMainConfigChecksum  string                    `json:"latest_main_config_checksum"`
+	LatestRouteConfigChecksum string                    `json:"latest_route_config_checksum"`
+	LatestSupportFileCount    int                       `json:"latest_support_file_count"`
+	LatestApplyAt             *time.Time                `json:"latest_apply_at"`
+	CreatedAt                 time.Time                 `json:"created_at"`
+	UpdatedAt                 time.Time                 `json:"updated_at"`
+	NodeType                  string                    `json:"node_type"`
+	QuarantinedAt             *time.Time                `json:"quarantined_at"`
+	QuarantineReason          string                    `json:"quarantine_reason"`
+	IsQuarantined             bool                      `json:"is_quarantined"`
+	Monitoring                *MonitoringView           `json:"monitoring,omitempty"`
+	ComputeCapacity           *protocol.ComputeCapacity `json:"compute_capacity,omitempty"`
+	ComputeTargetExecutor     bool                      `json:"compute_target_executor,omitempty"`
+	ComputeCapacityAt         *time.Time                `json:"compute_capacity_at,omitempty"`
+	ComputeInvokeSocket       string                    `json:"compute_invoke_socket,omitempty"`
+	HostFingerprint           string                    `json:"host_fingerprint,omitempty"`
 }
 
 // ObservabilityQuery filters node observability data.

@@ -214,7 +214,7 @@ func TestOFCAdaptiveTopologyHandover(t *testing.T) {
 		require.NoError(t, client.Close())
 	})
 
-	policy := model.OFCPolicy{AdaptiveTopology: true}
+	policy := cpnode.OFCPolicy{AdaptiveTopology: true}
 	ctx, now := context.WithValue(t.Context(), ofcPolicyKey{}, policy), time.Now().UTC()
 	nodes := make([]model.OpenFlareNode, 11)
 	reports := make([][]protocol.OFCLinkObservation, len(nodes))

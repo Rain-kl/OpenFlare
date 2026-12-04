@@ -15,7 +15,7 @@ import (
 
 // siteIDExpression assigns each row once. Exact bindings take priority. A wildcard
 // matches the suffix after the first label, as it does in Pingora's route lookup.
-func siteIDExpression(hostname, suffix, firstDot string, bindings []model.OpenFlareAccessLogSiteBinding) (string, []any) {
+func siteIDExpression(hostname, suffix, firstDot string, bindings []analyticsmodel.OpenFlareAccessLogSiteBinding) (string, []any) {
 	var exact, wildcard strings.Builder
 	var exactArgs, wildcardArgs []any
 	for _, binding := range bindings {
@@ -43,7 +43,7 @@ func appendSiteCase(branches *strings.Builder, siteID uint) {
 	branches.WriteString(strconv.FormatUint(uint64(siteID), 10))
 }
 
-func (s *gormLogStore) SiteTraffic(ctx context.Context, query model.OpenFlareAccessLogQuery, bindings []model.OpenFlareAccessLogSiteBinding) ([]model.OpenFlareAccessLogSiteTraffic, error) {
+func (s *gormLogStore) SiteTraffic(ctx context.Context, query model.OpenFlareAccessLogQuery, bindings []analyticsmodel.OpenFlareAccessLogSiteBinding) ([]analyticsmodel.OpenFlareAccessLogSiteTraffic, error) {
 	const hostname = "lower(rtrim(trim(host), '.'))"
 	firstDot := "instr(" + hostname + ", '.')"
 	if isPostgresDialect(s.db) {
@@ -52,7 +52,7 @@ func (s *gormLogStore) SiteTraffic(ctx context.Context, query model.OpenFlareAcc
 	expression, args := siteIDExpression(hostname, "substr("+hostname+", "+firstDot+" + 1)", firstDot, bindings)
 	mapped := applyNodeAccessLogFilter(s.db.WithContext(ctx).Model(&analyticsmodel.NodeAccessLog{}), toNodeAccessLogFilter(query)).
 		Select(expression+" AS site_id, remote_addr, bytes_sent, status_code", args...)
-	var rows []model.OpenFlareAccessLogSiteTraffic
+	var rows []analyticsmodel.OpenFlareAccessLogSiteTraffic
 	err := s.db.WithContext(ctx).Table("(?) AS mapped_logs", mapped).
 		Select(`site_id, COUNT(*) AS requests,
 			` + distinctNonEmptyCountSQL(s.db, "remote_addr") + ` AS unique_ips,
@@ -63,7 +63,7 @@ func (s *gormLogStore) SiteTraffic(ctx context.Context, query model.OpenFlareAcc
 	return rows, err
 }
 
-func (s *clickhouseLogStore) SiteTraffic(ctx context.Context, query model.OpenFlareAccessLogQuery, bindings []model.OpenFlareAccessLogSiteBinding) ([]model.OpenFlareAccessLogSiteTraffic, error) {
+func (s *clickhouseLogStore) SiteTraffic(ctx context.Context, query model.OpenFlareAccessLogQuery, bindings []analyticsmodel.OpenFlareAccessLogSiteBinding) ([]analyticsmodel.OpenFlareAccessLogSiteTraffic, error) {
 	conn, err := chConn()
 	if err != nil {
 		return nil, err
@@ -84,13 +84,13 @@ func (s *clickhouseLogStore) SiteTraffic(ctx context.Context, query model.OpenFl
 	}
 	// Query and iteration errors are returned separately. Closing releases the reader.
 	defer func() { _ = result.Close() }()
-	var rows []model.OpenFlareAccessLogSiteTraffic
+	var rows []analyticsmodel.OpenFlareAccessLogSiteTraffic
 	for result.Next() {
 		var siteID, requests, ips, bytes, clientErrors, serverErrors uint64
 		if err := result.Scan(&siteID, &requests, &ips, &bytes, &clientErrors, &serverErrors); err != nil {
 			return nil, err
 		}
-		rows = append(rows, model.OpenFlareAccessLogSiteTraffic{
+		rows = append(rows, analyticsmodel.OpenFlareAccessLogSiteTraffic{
 			SiteID: uint(siteID), Requests: safeInt64Count(requests), UniqueIPs: safeInt64Count(ips),
 			BytesSent: safeInt64Count(bytes), ClientErrors: safeInt64Count(clientErrors), ServerErrors: safeInt64Count(serverErrors),
 		})

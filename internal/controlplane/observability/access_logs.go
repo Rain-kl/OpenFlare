@@ -85,16 +85,16 @@ func CountAccessLogs(ctx context.Context, query model.OpenFlareAccessLogQuery) (
 }
 
 // TrafficSummaryAccessLogs returns window-level request, error, unique visitor, and byte totals.
-func TrafficSummaryAccessLogs(ctx context.Context, query model.OpenFlareAccessLogQuery) (model.OpenFlareAccessLogTrafficSummary, error) {
+func TrafficSummaryAccessLogs(ctx context.Context, query model.OpenFlareAccessLogQuery) (analyticsmodel.OpenFlareAccessLogTrafficSummary, error) {
 	s, err := logstore.Active(ctx)
 	if err != nil {
-		return model.OpenFlareAccessLogTrafficSummary{}, err
+		return analyticsmodel.OpenFlareAccessLogTrafficSummary{}, err
 	}
 	return s.AccessLogs.TrafficSummary(ctx, query)
 }
 
 // SiteTrafficAccessLogs groups a window by the current site hostname bindings.
-func SiteTrafficAccessLogs(ctx context.Context, query model.OpenFlareAccessLogQuery, bindings []model.OpenFlareAccessLogSiteBinding) ([]model.OpenFlareAccessLogSiteTraffic, error) {
+func SiteTrafficAccessLogs(ctx context.Context, query model.OpenFlareAccessLogQuery, bindings []analyticsmodel.OpenFlareAccessLogSiteBinding) ([]analyticsmodel.OpenFlareAccessLogSiteTraffic, error) {
 	s, err := logstore.Active(ctx)
 	if err != nil {
 		return nil, err
@@ -103,7 +103,7 @@ func SiteTrafficAccessLogs(ctx context.Context, query model.OpenFlareAccessLogQu
 }
 
 // ValueCountsAccessLogs groups logs by status_code, host, path, remote_addr, or user_agent.
-func ValueCountsAccessLogs(ctx context.Context, query model.OpenFlareAccessLogQuery, column string, limit int) ([]model.OpenFlareAccessLogValueCount, error) {
+func ValueCountsAccessLogs(ctx context.Context, query model.OpenFlareAccessLogQuery, column string, limit int) ([]analyticsmodel.OpenFlareAccessLogValueCount, error) {
 	s, err := logstore.Active(ctx)
 	if err != nil {
 		return nil, err
@@ -112,7 +112,7 @@ func ValueCountsAccessLogs(ctx context.Context, query model.OpenFlareAccessLogQu
 }
 
 // NodeAggregatesAccessLogs returns per-node request, error, and unique visitor aggregates for the window.
-func NodeAggregatesAccessLogs(ctx context.Context, query model.OpenFlareAccessLogQuery) ([]model.OpenFlareAccessLogNodeAggregate, error) {
+func NodeAggregatesAccessLogs(ctx context.Context, query model.OpenFlareAccessLogQuery) ([]analyticsmodel.OpenFlareAccessLogNodeAggregate, error) {
 	s, err := logstore.Active(ctx)
 	if err != nil {
 		return nil, err

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/cap"
@@ -194,12 +196,9 @@ func updateSystemConfig(ctx context.Context, key string, req UpdateSystemConfigR
 func normalizeSystemConfigUpdate(key string, req *UpdateSystemConfigRequest) error {
 	switch key {
 	case model.ConfigKeyOFCPolicy:
-		var policy model.OFCPolicy
+		var policy cpnode.OFCPolicy
 		if err := json.Unmarshal([]byte(req.Value), &policy); err != nil {
 			return badRequestError("invalidOFCCachePolicy")
-		}
-		if err := policy.Validate(); err != nil {
-			return badRequestError(err.Error())
 		}
 		encoded, err := json.Marshal(policy)
 		if err != nil {

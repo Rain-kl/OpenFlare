@@ -73,7 +73,7 @@ func TestUpdateOptionPersistsToSystemConfig(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	err := updateOption(ctx, model.OpenFlareOption{
+	err := updateOption(ctx, OpenFlareOption{
 		Key:   model.ConfigKeyGeoIPProvider,
 		Value: "mmdb",
 	})
@@ -97,7 +97,7 @@ func TestUpdateRejectsRetiredOpenRestyTuning(t *testing.T) {
 		Visibility: 0,
 	}).Error)
 
-	err := updateOption(ctx, model.OpenFlareOption{
+	err := updateOption(ctx, OpenFlareOption{
 		Key:   "openresty_events_use",
 		Value: "kqueue",
 	})
@@ -125,7 +125,7 @@ func TestUpdatePoWPagePersistsAsBusinessOptionWhenMissing(t *testing.T) {
 	ctx := context.Background()
 
 	payload := `{"template":"classic","widget":"turnstile","html":"<main>{{host}}{{widget}}</main>"}`
-	err := updateOption(ctx, model.OpenFlareOption{
+	err := updateOption(ctx, OpenFlareOption{
 		Key:   model.ConfigKeyPoWPage,
 		Value: payload,
 	})
@@ -167,14 +167,14 @@ func TestUpdateNetworkQualityEnabledValidationVisibilityAndEvent(t *testing.T) {
 		eventCount.Add(1)
 	})
 
-	err := updateOption(ctx, model.OpenFlareOption{
+	err := updateOption(ctx, OpenFlareOption{
 		Key:   model.ConfigKeyNetworkQualityEnabled,
 		Value: "invalid",
 	})
 	require.Error(t, err)
 	assert.Zero(t, eventCount.Load())
 
-	err = updateOption(ctx, model.OpenFlareOption{
+	err = updateOption(ctx, OpenFlareOption{
 		Key:   model.ConfigKeyNetworkQualityEnabled,
 		Value: "true",
 	})
@@ -199,7 +199,7 @@ func TestUpdateNetworkQualityEnabledValidationVisibilityAndEvent(t *testing.T) {
 	}
 	assert.True(t, foundVisible, "network_quality_enabled should appear in visible system configs")
 
-	err = updateOption(ctx, model.OpenFlareOption{
+	err = updateOption(ctx, OpenFlareOption{
 		Key:   model.ConfigKeyNetworkQualityEnabled,
 		Value: "false",
 	})

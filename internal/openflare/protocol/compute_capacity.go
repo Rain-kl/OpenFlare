@@ -1,10 +1,9 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package model
+package protocol
 
 import (
-	"encoding/json"
 	"time"
 )
 
@@ -39,7 +38,7 @@ type ComputeCapacity struct {
 	DeploymentSlots      uint16            `json:"deployment_slots"`
 	FreeDeploymentSlots  uint16            `json:"free_deployment_slots"`
 	Benchmark            *ComputeBenchmark `json:"benchmark,omitempty"`
-}
+} // @name model.ComputeCapacity
 
 // ComputeBenchmark measures the pinned single-threaded Wasm workload under sampled CPU limits.
 type ComputeBenchmark struct {
@@ -53,7 +52,7 @@ type ComputeBenchmark struct {
 	ValidationSeconds   float64 `json:"validation_seconds"`
 	CompileMillis       uint64  `json:"compile_ms"`
 	MeasuredAtUnix      int64   `json:"measured_at_unix"`
-}
+} // @name model.ComputeBenchmark
 
 // CurrentBenchmark checks the pinned profile, CPU limits and age at the time of use.
 func (sample ComputeCapacity) CurrentBenchmark(now time.Time) *ComputeBenchmark {
@@ -90,21 +89,4 @@ func (sample ComputeCapacity) Valid() bool {
 
 func validComputeSlots(capacity, free, minimum uint16) bool {
 	return capacity >= minimum && capacity <= maxComputeSlots && free <= capacity
-}
-
-// CurrentComputeCapacity returns the latest usable sample for an eligible executor.
-func (node *OpenFlareNode) CurrentComputeCapacity(now time.Time) *ComputeCapacity {
-	if node.ComputeCapacityAt == nil || node.IsQuarantined() || node.Engine != "pingora" ||
-		(node.NodeType != "edge_node" && node.NodeType != OpenFlareComputeNodeType) {
-		return nil
-	}
-	if age := now.Sub(*node.ComputeCapacityAt); age < 0 || age >= ComputeCapacityMaxAge {
-		return nil
-	}
-	var sample ComputeCapacity
-	if json.Unmarshal([]byte(node.ComputeCapacityJSON), &sample) != nil || !sample.Valid() {
-		return nil
-	}
-	sample.Benchmark = sample.CurrentBenchmark(now)
-	return &sample
 }

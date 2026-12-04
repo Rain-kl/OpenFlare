@@ -66,17 +66,20 @@ func GetDefaultAcmeAccount(ctx context.Context) (*model.AcmeAccount, error) {
 	return store.GetDefaultAcmeAccount(ctx)
 }
 
+// Delivery describes a recorded private-key delivery to an edge node.
+type Delivery = store.Delivery
+
 // UpsertNodeCertDeliveries persists memory-key delivery audit records for edge nodes.
-func UpsertNodeCertDeliveries(ctx context.Context, deliveries []model.OpenFlareNodeCertDelivery) error {
+func UpsertNodeCertDeliveries(ctx context.Context, deliveries []Delivery) error {
 	return store.UpsertNodeCertDeliveries(ctx, deliveries)
 }
 
 // ListNodeCertDeliveriesByNodeID returns all certificate delivery audit rows for one node.
-func ListNodeCertDeliveriesByNodeID(ctx context.Context, nodeID string) ([]model.OpenFlareNodeCertDelivery, error) {
+func ListNodeCertDeliveriesByNodeID(ctx context.Context, nodeID string) ([]Delivery, error) {
 	return store.ListNodeCertDeliveriesByNodeID(ctx, nodeID)
 }
 
 // ListNodeCertDeliveriesByCertificateID returns all node delivery audit rows for one certificate.
-func ListNodeCertDeliveriesByCertificateID(ctx context.Context, certID uint) ([]model.OpenFlareNodeCertDelivery, error) {
+func ListNodeCertDeliveriesByCertificateID(ctx context.Context, certID uint) ([]Delivery, error) {
 	return store.ListNodeCertDeliveriesByCertificateID(ctx, certID)
 }

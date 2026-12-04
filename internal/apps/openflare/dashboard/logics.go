@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/model/analytics"
+
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 
@@ -183,7 +185,7 @@ func buildOverviewView(ctx context.Context) (*OverviewView, error) {
 		applyTrafficTotalsFromTrend(&view.Traffic, view.Trends.Traffic24h)
 	}
 
-	nodeTraffic := map[string]model.OpenFlareAccessLogNodeAggregate{}
+	nodeTraffic := map[string]analytics.OpenFlareAccessLogNodeAggregate{}
 	if aggregates, aggErr := cpobs.NodeAggregatesAccessLogs(ctx, model.OpenFlareAccessLogQuery{
 		Since: since,
 		Until: now,

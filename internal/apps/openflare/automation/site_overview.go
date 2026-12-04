@@ -10,6 +10,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/model/analytics"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/observability"
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
@@ -83,10 +85,10 @@ func siteOverview(ctx context.Context, _ identity, input map[string]string) (any
 	if err != nil {
 		return nil, operationFailed(ctx, "read site overview totals", err)
 	}
-	var bindings []model.OpenFlareAccessLogSiteBinding
+	var bindings []analytics.OpenFlareAccessLogSiteBinding
 	for _, route := range routes {
 		for _, domain := range route.ZoneDomains {
-			bindings = append(bindings, model.OpenFlareAccessLogSiteBinding{Hostname: domain.Domain, SiteID: route.ID})
+			bindings = append(bindings, analytics.OpenFlareAccessLogSiteBinding{Hostname: domain.Domain, SiteID: route.ID})
 		}
 	}
 	rows, err := cpobs.SiteTrafficAccessLogs(ctx, query, bindings)
@@ -99,8 +101,8 @@ func siteOverview(ctx context.Context, _ identity, input map[string]string) (any
 func assembleSiteOverview(
 	query model.OpenFlareAccessLogQuery,
 	routes []*model.ProxyRoute,
-	rows []model.OpenFlareAccessLogSiteTraffic,
-	totals model.OpenFlareAccessLogTrafficSummary,
+	rows []analytics.OpenFlareAccessLogSiteTraffic,
+	totals analytics.OpenFlareAccessLogTrafficSummary,
 	statuses []observability.DistributionItem,
 	input map[string]string,
 ) SiteOverview {

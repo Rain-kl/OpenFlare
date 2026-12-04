@@ -1,7 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package model
+package option
 
 import "time"
 
@@ -11,7 +11,7 @@ import "time"
 type OpenFlareOption struct {
 	Key   string `json:"key"`
 	Value string `json:"value"`
-}
+} // @name model.OpenFlareOption
 
-// StartTime records process start time (seconds) for the public /status endpoint.
-var StartTime = time.Now().Unix()
+// startTime records process start time (seconds) for the public /status endpoint.
+var startTime = time.Now().Unix()

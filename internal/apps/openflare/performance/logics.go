@@ -13,8 +13,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	cpperf "github.com/Rain-kl/OpenFlare/internal/controlplane/performance"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/performance"
 )
 
@@ -50,9 +50,9 @@ type PolicyView struct {
 
 // PolicyList includes the saved policies, node assignments, and parameter definitions.
 type PolicyList struct {
-	Policies   []PolicyView                  `json:"policies"`
-	Nodes      []model.PerformancePolicyNode `json:"nodes"`
-	Parameters []performance.Parameter       `json:"parameters"`
+	Policies   []PolicyView                   `json:"policies"`
+	Nodes      []cpnode.PerformanceAssignment `json:"nodes"`
+	Parameters []performance.Parameter        `json:"parameters"`
 }
 
 // ListPolicies reads policy settings and current Pingora node assignments.
@@ -133,7 +133,7 @@ func savePolicy(ctx context.Context, id uint, request policyRequest) (*PolicyVie
 	if err != nil {
 		return nil, err
 	}
-	record := model.OpenFlarePerformancePolicy{ID: id, Name: name, SettingsJSON: string(encoded)}
+	record := cpperf.Policy{ID: id, Name: name, SettingsJSON: string(encoded)}
 	if id == 0 {
 		err = cpperf.CreatePolicy(ctx, &record)
 	} else {

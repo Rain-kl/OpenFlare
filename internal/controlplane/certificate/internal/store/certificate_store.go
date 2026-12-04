@@ -151,7 +151,7 @@ func GetDefaultAcmeAccount(ctx context.Context) (*model.AcmeAccount, error) {
 }
 
 // UpsertNodeCertDeliveries persists memory-key delivery audit records for edge nodes.
-func UpsertNodeCertDeliveries(ctx context.Context, deliveries []model.OpenFlareNodeCertDelivery) error {
+func UpsertNodeCertDeliveries(ctx context.Context, deliveries []Delivery) error {
 	if len(deliveries) == 0 {
 		return nil
 	}
@@ -159,7 +159,11 @@ func UpsertNodeCertDeliveries(ctx context.Context, deliveries []model.OpenFlareN
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Clauses(clause.OnConflict{
+	rows := make([]deliveryRow, len(deliveries))
+	for i, delivery := range deliveries {
+		rows[i] = deliveryRow(delivery)
+	}
+	err := conn.Clauses(clause.OnConflict{
 		Columns: []clause.Column{
 			{Name: "node_id"},
 			{Name: "certificate_id"},
@@ -170,30 +174,34 @@ func UpsertNodeCertDeliveries(ctx context.Context, deliveries []model.OpenFlareN
 			"last_delivered_at": gorm.Expr("excluded.last_delivered_at"),
 			"delivery_count":    gorm.Expr("of_node_cert_deliveries.delivery_count + 1"),
 		}),
-	}).Create(&deliveries).Error
+	}).Create(&rows).Error
+	for i, row := range rows {
+		deliveries[i] = Delivery(row)
+	}
+	return err
 }
 
 // ListNodeCertDeliveriesByNodeID returns certificate delivery audit rows for one node.
-func ListNodeCertDeliveriesByNodeID(ctx context.Context, nodeID string) ([]model.OpenFlareNodeCertDelivery, error) {
+func ListNodeCertDeliveriesByNodeID(ctx context.Context, nodeID string) ([]Delivery, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var deliveries []model.OpenFlareNodeCertDelivery
-	if err := conn.Where("node_id = ?", nodeID).Order("last_delivered_at desc, id desc").Find(&deliveries).Error; err != nil {
+	var deliveries []Delivery
+	if err := conn.Model(&deliveryRow{}).Where("node_id = ?", nodeID).Order("last_delivered_at desc, id desc").Find(&deliveries).Error; err != nil {
 		return nil, err
 	}
 	return deliveries, nil
 }
 
 // ListNodeCertDeliveriesByCertificateID returns delivery audit rows for one certificate.
-func ListNodeCertDeliveriesByCertificateID(ctx context.Context, certID uint) ([]model.OpenFlareNodeCertDelivery, error) {
+func ListNodeCertDeliveriesByCertificateID(ctx context.Context, certID uint) ([]Delivery, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var deliveries []model.OpenFlareNodeCertDelivery
-	if err := conn.Where("certificate_id = ?", certID).Order("last_delivered_at desc, id desc").Find(&deliveries).Error; err != nil {
+	var deliveries []Delivery
+	if err := conn.Model(&deliveryRow{}).Where("certificate_id = ?", certID).Order("last_delivered_at desc, id desc").Find(&deliveries).Error; err != nil {
 		return nil, err
 	}
 	return deliveries, nil

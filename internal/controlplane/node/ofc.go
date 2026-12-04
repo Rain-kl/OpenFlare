@@ -20,8 +20,8 @@ import (
 const OFCNeighborsPerSide = store.OFCNeighborsPerSide
 
 // GetOFCPolicy reads the OFC routing policy through the system configuration cache.
-func GetOFCPolicy(ctx context.Context) (model.OFCPolicy, error) {
-	var policy model.OFCPolicy
+func GetOFCPolicy(ctx context.Context) (OFCPolicy, error) {
+	var policy OFCPolicy
 	config, err := settings.GetSystemConfigByKey(db.WithPrimaryReads(ctx), model.ConfigKeyOFCPolicy)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return policy, nil
@@ -30,7 +30,7 @@ func GetOFCPolicy(ctx context.Context) (model.OFCPolicy, error) {
 		return policy, err
 	}
 	if err := json.Unmarshal([]byte(config.Value), &policy); err != nil {
-		return model.OFCPolicy{}, err
+		return OFCPolicy{}, err
 	}
 	return policy, nil
 }

@@ -8,28 +8,13 @@ import (
 	"testing"
 	"time"
 
-	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/glebarez/sqlite"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 )
 
-func setupNodeCertDeliveryTestDB(t *testing.T) *gorm.DB {
-	t.Helper()
-	conn, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
-		DisableForeignKeyConstraintWhenMigrating: true,
-	})
-	require.NoError(t, err)
-	require.NoError(t, conn.AutoMigrate(&model.OpenFlareNodeCertDelivery{}))
-	db.SetDB(conn)
-	t.Cleanup(func() { db.SetDB(nil) })
-	return conn
-}
-
 func TestUpsertAndListNodeCertDeliveries(t *testing.T) {
-	setupNodeCertDeliveryTestDB(t)
+	testdb.OpenMigratedSQLite(t)
 	ctx := context.Background()
 
 	require.NoError(t, UpsertNodeCertDeliveries(ctx, nil))
@@ -39,7 +24,7 @@ func TestUpsertAndListNodeCertDeliveries(t *testing.T) {
 	digest1 := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	digest2 := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
-	require.NoError(t, UpsertNodeCertDeliveries(ctx, []model.OpenFlareNodeCertDelivery{
+	require.NoError(t, UpsertNodeCertDeliveries(ctx, []Delivery{
 		{
 			NodeID:           "node-1",
 			CertificateID:    42,
@@ -52,7 +37,7 @@ func TestUpsertAndListNodeCertDeliveries(t *testing.T) {
 	}))
 
 	// Repeated delivery of same (node, cert, sha) increments delivery_count and updates sequence/timestamp.
-	require.NoError(t, UpsertNodeCertDeliveries(ctx, []model.OpenFlareNodeCertDelivery{
+	require.NoError(t, UpsertNodeCertDeliveries(ctx, []Delivery{
 		{
 			NodeID:           "node-1",
 			CertificateID:    42,
@@ -86,7 +71,7 @@ func TestUpsertAndListNodeCertDeliveries(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, byNode, 2)
 
-	var gotDigest1 *model.OpenFlareNodeCertDelivery
+	var gotDigest1 *Delivery
 	for i := range byNode {
 		if byNode[i].CertSHA256 == digest1 {
 			gotDigest1 = &byNode[i]
