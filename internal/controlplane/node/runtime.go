@@ -12,41 +12,7 @@ import (
 )
 
 // RuntimeState is the normalized runtime data from an authenticated node report.
-type RuntimeState struct {
-	Status                    string
-	OpenrestyStatus           string
-	Name                      string
-	IP                        string
-	ASN                       uint32
-	ASNOrg                    string
-	GeoName                   string
-	GeoSource                 string
-	Version                   string
-	ExtVersion                string
-	Engine                    string
-	ContractVersion           int
-	CapabilitiesJSON          string
-	HostFingerprint           string
-	ComputeInvokeSocket       string
-	OFCPeerPort               uint16
-	TunnelIngressLivePort     uint16
-	OFCPeerCertificate        string
-	OFCPeerLinksJSON          string
-	OFCPeerLinksAt            *time.Time
-	OpenrestyMessage          string
-	OpenrestyConnections      int64
-	CurrentVersion            string
-	LastError                 string
-	UpdateRequested           bool
-	UpdateChannel             string
-	UpdateTag                 string
-	RestartOpenrestyRequested bool
-	GeoLatitude               *float64
-	GeoLongitude              *float64
-	LastSeenAt                *time.Time
-	ComputeCapacityJSON       string
-	ComputeCapacityAt         *time.Time
-}
+type RuntimeState = store.RuntimeState
 
 // PreviousRuntime contains the persisted state replaced by the current report.
 type PreviousRuntime struct {

@@ -13,6 +13,43 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+// RuntimeState is the normalized runtime data from an authenticated node report.
+type RuntimeState struct {
+	Status                    string
+	OpenrestyStatus           string
+	Name                      string
+	IP                        string
+	ASN                       uint32
+	ASNOrg                    string
+	GeoName                   string
+	GeoSource                 string
+	Version                   string
+	ExtVersion                string
+	Engine                    string
+	ContractVersion           int
+	CapabilitiesJSON          string
+	HostFingerprint           string
+	ComputeInvokeSocket       string
+	OFCPeerPort               uint16
+	TunnelIngressLivePort     uint16
+	OFCPeerCertificate        string
+	OFCPeerLinksJSON          string
+	OFCPeerLinksAt            *time.Time
+	OpenrestyMessage          string
+	OpenrestyConnections      int64
+	CurrentVersion            string
+	LastError                 string
+	UpdateRequested           bool
+	UpdateChannel             string
+	UpdateTag                 string
+	RestartOpenrestyRequested bool
+	GeoLatitude               *float64
+	GeoLongitude              *float64
+	LastSeenAt                *time.Time
+	ComputeCapacityJSON       string
+	ComputeCapacityAt         *time.Time
+}
+
 // SaveRuntime updates runtime fields while the authenticated engine and token still match.
 func SaveRuntime(ctx context.Context, id uint, accessToken, engine, status, runtimeStatus string, lastSeenAt *time.Time, changes map[string]any) (*model.OpenFlareNode, error) {
 	conn := db.DB(db.WithPrimaryReads(ctx))
@@ -30,7 +67,7 @@ func updateOpenFlareNodeRuntime(query *gorm.DB, previous *model.OpenFlareNode, c
 		if previous == nil {
 			previous = new(model.OpenFlareNode)
 			if err := query.Session(&gorm.Session{}).
-				Select("node_id", "name", "node_type", "status", "openresty_status", "last_seen_at", "quarantined_at").
+				Select(columnNodeID, "name", "node_type", "status", "openresty_status", "last_seen_at", "quarantined_at").
 				Take(previous).Error; err != nil {
 				return nil, err
 			}
@@ -56,7 +93,7 @@ func MarkExpiredOffline(ctx context.Context, now time.Time) ([]model.OpenFlareNo
 	}
 	var nodes []model.OpenFlareNode
 	err := conn.Model(&nodes).Clauses(clause.Returning{Columns: []clause.Column{
-		{Name: "node_id"}, {Name: "name"}, {Name: "node_type"},
+		{Name: columnNodeID}, {Name: "name"}, {Name: "node_type"},
 	}}).
 		Where("status = ? AND (quarantined_at IS NULL OR quarantined_at = ?)", "online", time.Time{}).
 		Where("last_seen_at < ? AND last_seen_at <> ?", now.Add(-model.OpenFlareNodeHeartbeatTimeout), time.Time{}).
