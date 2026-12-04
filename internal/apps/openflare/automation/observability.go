@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/model/analytics"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/node"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/observability"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
@@ -142,7 +144,7 @@ func automationTrafficWindow(input map[string]string, until time.Time) (model.Op
 	return model.OpenFlareAccessLogQuery{NodeID: input["node_id"], Since: until.Add(-time.Duration(hours) * time.Hour), Until: until}, hours
 }
 
-func readTrafficTotals(ctx context.Context, query model.OpenFlareAccessLogQuery) (model.OpenFlareAccessLogTrafficSummary, []observability.DistributionItem, error) {
+func readTrafficTotals(ctx context.Context, query model.OpenFlareAccessLogQuery) (analytics.OpenFlareAccessLogTrafficSummary, []observability.DistributionItem, error) {
 	totals, err := cpobs.TrafficSummaryAccessLogs(ctx, query)
 	if err != nil {
 		return totals, nil, err

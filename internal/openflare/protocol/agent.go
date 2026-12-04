@@ -9,7 +9,6 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
 
@@ -265,7 +264,7 @@ type NodePayload struct {
 	ConfigSyncVersion        int                                `json:"config_sync_version"`
 	EdgeUpdateSupported      bool                               `json:"edge_update_supported,omitempty"`
 	ComputeExecutorSupported bool                               `json:"compute_executor_supported,omitempty"`
-	ComputeCapacity          *model.ComputeCapacity             `json:"compute_capacity,omitempty"`
+	ComputeCapacity          *ComputeCapacity                   `json:"compute_capacity,omitempty"`
 	ComputeMetrics           []analytics.ComputeExecutionSample `json:"compute_metrics,omitempty"`
 	ComputeRoutingSupported  bool                               `json:"compute_routing_supported,omitempty"`
 	ComputeRollingSupported  bool                               `json:"compute_rolling_supported,omitempty"`

@@ -67,7 +67,7 @@ func (s *gormLogStore) Count(ctx context.Context, query model.OpenFlareAccessLog
 	return out.Total, out.UniqIP, out.BytesSent, nil
 }
 
-func (s *gormLogStore) TrafficSummary(ctx context.Context, query model.OpenFlareAccessLogQuery) (model.OpenFlareAccessLogTrafficSummary, error) {
+func (s *gormLogStore) TrafficSummary(ctx context.Context, query model.OpenFlareAccessLogQuery) (analyticsmodel.OpenFlareAccessLogTrafficSummary, error) {
 	f := toNodeAccessLogFilter(query)
 	var out struct {
 		RequestCount   int64
@@ -88,9 +88,9 @@ func (s *gormLogStore) TrafficSummary(ctx context.Context, query model.OpenFlare
         COALESCE(SUM(request_length),0) AS request_length,
         ` + distinctNonEmptyCountSQL(s.db, "node_id") + ` AS node_count`).Scan(&out).Error
 	if err != nil {
-		return model.OpenFlareAccessLogTrafficSummary{}, err
+		return analyticsmodel.OpenFlareAccessLogTrafficSummary{}, err
 	}
-	return model.OpenFlareAccessLogTrafficSummary{
+	return analyticsmodel.OpenFlareAccessLogTrafficSummary{
 		RequestCount:   out.RequestCount,
 		Status4xxCount: out.Status4xxCount,
 		ErrorCount:     out.ErrorCount,
@@ -101,7 +101,7 @@ func (s *gormLogStore) TrafficSummary(ctx context.Context, query model.OpenFlare
 	}, nil
 }
 
-func (s *gormLogStore) ValueCounts(ctx context.Context, query model.OpenFlareAccessLogQuery, column string, limit int) ([]model.OpenFlareAccessLogValueCount, error) {
+func (s *gormLogStore) ValueCounts(ctx context.Context, query model.OpenFlareAccessLogQuery, column string, limit int) ([]analyticsmodel.OpenFlareAccessLogValueCount, error) {
 	col, ok := nodeAccessLogValueColumn(column)
 	if !ok {
 		return nil, fmt.Errorf("unsupported value count column: %s", column)
@@ -118,14 +118,14 @@ func (s *gormLogStore) ValueCounts(ctx context.Context, query model.OpenFlareAcc
 	if err := q.Group(col).Order("count DESC").Limit(limitOr(limit, defaultTopN)).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
-	out := make([]model.OpenFlareAccessLogValueCount, len(rows))
+	out := make([]analyticsmodel.OpenFlareAccessLogValueCount, len(rows))
 	for i, r := range rows {
-		out[i] = model.OpenFlareAccessLogValueCount{Value: r.Value, Count: r.Count}
+		out[i] = analyticsmodel.OpenFlareAccessLogValueCount{Value: r.Value, Count: r.Count}
 	}
 	return out, nil
 }
 
-func (s *gormLogStore) NodeAggregates(ctx context.Context, query model.OpenFlareAccessLogQuery) ([]model.OpenFlareAccessLogNodeAggregate, error) {
+func (s *gormLogStore) NodeAggregates(ctx context.Context, query model.OpenFlareAccessLogQuery) ([]analyticsmodel.OpenFlareAccessLogNodeAggregate, error) {
 	f := toNodeAccessLogFilter(query)
 	type row struct {
 		NodeID        string
@@ -141,9 +141,9 @@ func (s *gormLogStore) NodeAggregates(ctx context.Context, query model.OpenFlare
 	if err := q.Group("node_id").Order("request_count DESC").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
-	out := make([]model.OpenFlareAccessLogNodeAggregate, len(rows))
+	out := make([]analyticsmodel.OpenFlareAccessLogNodeAggregate, len(rows))
 	for i, r := range rows {
-		out[i] = model.OpenFlareAccessLogNodeAggregate{NodeID: r.NodeID, RequestCount: r.RequestCount, ErrorCount: r.ErrorCount, UniqueIPCount: r.UniqueIPCount}
+		out[i] = analyticsmodel.OpenFlareAccessLogNodeAggregate{NodeID: r.NodeID, RequestCount: r.RequestCount, ErrorCount: r.ErrorCount, UniqueIPCount: r.UniqueIPCount}
 	}
 	return out, nil
 }

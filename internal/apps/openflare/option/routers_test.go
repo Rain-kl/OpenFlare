@@ -59,7 +59,7 @@ func TestOptionHandlersValidationAndDBSanitization(t *testing.T) {
 	router := setupOptionRouter()
 
 	// Protected configuration keys map to 400 Bad Request.
-	rec, msg := doOptionJSON(t, router, http.MethodPost, "/d/option/update", model.OpenFlareOption{
+	rec, msg := doOptionJSON(t, router, http.MethodPost, "/d/option/update", OpenFlareOption{
 		Key:   model.ConfigKeyLogDatabase,
 		Value: "postgres",
 	})
@@ -72,7 +72,7 @@ func TestOptionHandlersValidationAndDBSanitization(t *testing.T) {
 
 	// Uptime Kuma batch uses existing DB secret password and validates retry nonnegative integer.
 	rec, msg = doOptionJSON(t, router, http.MethodPost, "/d/option/update-batch", optionBatchPayload{
-		Options: []model.OpenFlareOption{
+		Options: []OpenFlareOption{
 			{Key: model.ConfigKeyUptimeKumaURL, Value: "https://status.example.com"},
 			{Key: model.ConfigKeyUptimeKumaUsername, Value: "admin"},
 			{Key: model.ConfigKeyUptimeKumaRetry, Value: "-1"},
@@ -82,7 +82,7 @@ func TestOptionHandlersValidationAndDBSanitization(t *testing.T) {
 	assert.Contains(t, msg, model.ConfigKeyUptimeKumaRetry)
 
 	rec, msg = doOptionJSON(t, router, http.MethodPost, "/d/option/update-batch", optionBatchPayload{
-		Options: []model.OpenFlareOption{
+		Options: []OpenFlareOption{
 			{Key: model.ConfigKeyUptimeKumaURL, Value: "https://status.example.com"},
 			{Key: model.ConfigKeyUptimeKumaUsername, Value: "admin"},
 			{Key: model.ConfigKeyUptimeKumaRetry, Value: "2"},

@@ -21,41 +21,17 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/agent"
 	ofnode "github.com/Rain-kl/OpenFlare/internal/apps/openflare/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"github.com/gin-gonic/gin"
-	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 )
 
 func setupProtocolTestEnv(t *testing.T) (*gin.Engine, func()) {
 	t.Helper()
 
-	sqliteDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
-		DisableForeignKeyConstraintWhenMigrating: true,
-	})
-	require.NoError(t, err)
-	require.NoError(t, sqliteDB.AutoMigrate(
-		&model.User{},
-		&model.OpenFlareNode{},
-		&model.OpenFlarePerformancePolicy{},
-		&model.SystemConfig{},
-		&fixtures.OpenFlareApplyLog{},
-		&fixtures.SystemProfile{},
-		&model.OpenFlareHealthEvent{},
-		&fixtures.ConfigVersion{},
-		&model.Tunnel{},
-		&model.TunnelConnector{},
-		&model.TunnelAttachment{},
-		&model.ComputeEdgeAttachment{},
-		&model.TunnelService{},
-		&model.Zone{},
-		&model.ZoneDomain{},
-		&model.ProxyRoute{},
-	))
-	db.SetDB(sqliteDB)
+	testdb.OpenMigratedSQLite(t)
 	agent.ResetAuthCacheForTest()
 	testhelper.SetupLogStoresForTest(t)
 
@@ -63,7 +39,6 @@ func setupProtocolTestEnv(t *testing.T) (*gin.Engine, func()) {
 	mountOpenFlareTestRoutes(engine)
 
 	cleanup := func() {
-		db.SetDB(nil)
 		agent.ResetAuthCacheForTest()
 	}
 	return engine, cleanup

@@ -14,7 +14,7 @@ import (
 type ofcPolicyKey struct{}
 
 func withOFCPolicy(ctx context.Context, node *model.OpenFlareNode) context.Context {
-	if _, loaded := ctx.Value(ofcPolicyKey{}).(model.OFCPolicy); loaded || node.OFCPeerPort == 0 || !ofcEligible(node) {
+	if _, loaded := ctx.Value(ofcPolicyKey{}).(cpnode.OFCPolicy); loaded || node.OFCPeerPort == 0 || !ofcEligible(node) {
 		return ctx
 	}
 	policy, err := cpnode.GetOFCPolicy(ctx)
@@ -24,7 +24,7 @@ func withOFCPolicy(ctx context.Context, node *model.OpenFlareNode) context.Conte
 	return context.WithValue(ctx, ofcPolicyKey{}, policy)
 }
 
-func ofcPolicy(ctx context.Context) model.OFCPolicy {
-	policy, _ := ctx.Value(ofcPolicyKey{}).(model.OFCPolicy)
+func ofcPolicy(ctx context.Context) cpnode.OFCPolicy {
+	policy, _ := ctx.Value(ofcPolicyKey{}).(cpnode.OFCPolicy)
 	return policy
 }

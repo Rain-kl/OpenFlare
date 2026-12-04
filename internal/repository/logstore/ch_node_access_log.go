@@ -147,10 +147,10 @@ ORDER BY count DESC, trimmed_region ASC`, analyticsmodel.NodeAccessLog{}.TableNa
 	return result, nil
 }
 
-func (s *clickhouseLogStore) TrafficSummary(ctx context.Context, query model.OpenFlareAccessLogQuery) (model.OpenFlareAccessLogTrafficSummary, error) {
+func (s *clickhouseLogStore) TrafficSummary(ctx context.Context, query model.OpenFlareAccessLogQuery) (analyticsmodel.OpenFlareAccessLogTrafficSummary, error) {
 	conn, err := chConn()
 	if err != nil {
-		return model.OpenFlareAccessLogTrafficSummary{}, err
+		return analyticsmodel.OpenFlareAccessLogTrafficSummary{}, err
 	}
 	clause, args := buildCHNodeAccessLogFilterClause(toNodeAccessLogFilter(query))
 	sql := fmt.Sprintf(`
@@ -168,9 +168,9 @@ WHERE %s`, analyticsmodel.NodeAccessLog{}.TableName(), clause)
 	if err := conn.QueryRow(ctx, sql, args...).Scan(
 		&requestCount, &status4xxCount, &errorCount, &uniqueIPs, &bytesSent, &requestLength, &nodeCount,
 	); err != nil {
-		return model.OpenFlareAccessLogTrafficSummary{}, fmt.Errorf("traffic summary node access logs: %w", err)
+		return analyticsmodel.OpenFlareAccessLogTrafficSummary{}, fmt.Errorf("traffic summary node access logs: %w", err)
 	}
-	return model.OpenFlareAccessLogTrafficSummary{
+	return analyticsmodel.OpenFlareAccessLogTrafficSummary{
 		RequestCount:   safeInt64Count(requestCount),
 		Status4xxCount: safeInt64Count(status4xxCount),
 		ErrorCount:     safeInt64Count(errorCount),
@@ -181,7 +181,7 @@ WHERE %s`, analyticsmodel.NodeAccessLog{}.TableName(), clause)
 	}, nil
 }
 
-func (s *clickhouseLogStore) ValueCounts(ctx context.Context, query model.OpenFlareAccessLogQuery, column string, limit int) ([]model.OpenFlareAccessLogValueCount, error) {
+func (s *clickhouseLogStore) ValueCounts(ctx context.Context, query model.OpenFlareAccessLogQuery, column string, limit int) ([]analyticsmodel.OpenFlareAccessLogValueCount, error) {
 	conn, err := chConn()
 	if err != nil {
 		return nil, err
@@ -211,7 +211,7 @@ ORDER BY count DESC, value ASC`, valueExpr, analyticsmodel.NodeAccessLog{}.Table
 		return nil, fmt.Errorf("value counts node access logs: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var result []model.OpenFlareAccessLogValueCount
+	var result []analyticsmodel.OpenFlareAccessLogValueCount
 	for rows.Next() {
 		var (
 			value string
@@ -220,7 +220,7 @@ ORDER BY count DESC, value ASC`, valueExpr, analyticsmodel.NodeAccessLog{}.Table
 		if err := rows.Scan(&value, &count); err != nil {
 			return nil, fmt.Errorf("scan value count row: %w", err)
 		}
-		result = append(result, model.OpenFlareAccessLogValueCount{
+		result = append(result, analyticsmodel.OpenFlareAccessLogValueCount{
 			Value: value,
 			Count: safeInt64Count(count),
 		})
@@ -245,7 +245,7 @@ func chNodeAccessLogValueCountExpr(column string) (string, bool) {
 	}
 }
 
-func (s *clickhouseLogStore) NodeAggregates(ctx context.Context, query model.OpenFlareAccessLogQuery) ([]model.OpenFlareAccessLogNodeAggregate, error) {
+func (s *clickhouseLogStore) NodeAggregates(ctx context.Context, query model.OpenFlareAccessLogQuery) ([]analyticsmodel.OpenFlareAccessLogNodeAggregate, error) {
 	conn, err := chConn()
 	if err != nil {
 		return nil, err
@@ -266,7 +266,7 @@ ORDER BY request_count DESC, node_id ASC`, analyticsmodel.NodeAccessLog{}.TableN
 		return nil, fmt.Errorf("node aggregates node access logs: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var result []model.OpenFlareAccessLogNodeAggregate
+	var result []analyticsmodel.OpenFlareAccessLogNodeAggregate
 	for rows.Next() {
 		var (
 			nodeID                              string
@@ -275,7 +275,7 @@ ORDER BY request_count DESC, node_id ASC`, analyticsmodel.NodeAccessLog{}.TableN
 		if err := rows.Scan(&nodeID, &requestCount, &errorCount, &uniqueIPs); err != nil {
 			return nil, fmt.Errorf("scan node aggregate row: %w", err)
 		}
-		result = append(result, model.OpenFlareAccessLogNodeAggregate{
+		result = append(result, analyticsmodel.OpenFlareAccessLogNodeAggregate{
 			NodeID:        nodeID,
 			RequestCount:  safeInt64Count(requestCount),
 			ErrorCount:    safeInt64Count(errorCount),

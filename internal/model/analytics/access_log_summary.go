@@ -1,7 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package model
+package analytics
 
 // OpenFlareAccessLogTrafficSummary is a window-level traffic summary from access logs.
 type OpenFlareAccessLogTrafficSummary struct {

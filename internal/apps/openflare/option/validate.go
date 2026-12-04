@@ -32,7 +32,7 @@ var protectedConfigKeys = map[string]bool{
 
 func isProtectedConfigKey(key string) bool { return protectedConfigKeys[key] }
 
-func buildOptionValidationState(ctx context.Context, options []model.OpenFlareOption) (map[string]string, error) {
+func buildOptionValidationState(ctx context.Context, options []OpenFlareOption) (map[string]string, error) {
 	configs, err := settings.ListAdminSystemConfigs(ctx, "business")
 	if err != nil {
 		return nil, err
@@ -47,7 +47,7 @@ func buildOptionValidationState(ctx context.Context, options []model.OpenFlareOp
 	return state, nil
 }
 
-func validateOptionWithState(ctx context.Context, option model.OpenFlareOption, state map[string]string) error {
+func validateOptionWithState(ctx context.Context, option OpenFlareOption, state map[string]string) error {
 	validators := []func() error{
 		func() error { return validateEdgeOption(option.Key, option.Value) },
 		func() error { return validateGeoIPOption(option.Key, option.Value) },
@@ -206,7 +206,7 @@ func validateUptimeKumaMonitorScope(trimmed string) error {
 	return nil
 }
 
-func validateOptions(ctx context.Context, options []model.OpenFlareOption) error {
+func validateOptions(ctx context.Context, options []OpenFlareOption) error {
 	if len(options) == 0 {
 		return badRequestError(errInvalidParams)
 	}

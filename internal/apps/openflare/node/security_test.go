@@ -149,7 +149,7 @@ func TestQuarantineAndUnquarantineNode(t *testing.T) {
 	}
 	require.NoError(t, conn.Create(&uploadCert).Error)
 
-	require.NoError(t, cpcert.UpsertNodeCertDeliveries(ctx, []model.OpenFlareNodeCertDelivery{
+	require.NoError(t, cpcert.UpsertNodeCertDeliveries(ctx, []cpcert.Delivery{
 		{
 			NodeID:           primary.NodeID,
 			CertificateID:    acmeCert.ID,

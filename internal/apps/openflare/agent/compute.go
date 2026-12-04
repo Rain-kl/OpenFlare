@@ -35,7 +35,7 @@ type computeHeartbeatInput struct {
 	ConfigSyncVersion int                                    `json:"config_sync_version" binding:"required"`
 	Profile           *protocol.NodeSystemProfile            `json:"profile,omitempty"`
 	HostMetrics       *protocol.NodeMetricSnapshot           `json:"host_metrics,omitempty"`
-	ComputeCapacity   *model.ComputeCapacity                 `json:"compute_capacity,omitempty"`
+	ComputeCapacity   *protocol.ComputeCapacity              `json:"compute_capacity,omitempty"`
 	ComputeMetrics    []analytics.ComputeExecutionSample     `json:"compute_metrics,omitempty"`
 	EdgeIngress       bool                                   `json:"edge_ingress_supported,omitempty"`
 	HostFingerprint   string                                 `json:"host_fingerprint,omitempty"`

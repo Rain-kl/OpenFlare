@@ -19,7 +19,6 @@ import (
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
@@ -467,15 +466,15 @@ func computeUnixPath(
 }
 
 func computeBusyUntilUnix(sampleAt *time.Time, rawCapacity string, now time.Time) int64 {
-	if sampleAt == nil || sampleAt.IsZero() || now.Sub(*sampleAt) >= model.ComputeCapacityMaxAge {
+	if sampleAt == nil || sampleAt.IsZero() || now.Sub(*sampleAt) >= protocol.ComputeCapacityMaxAge {
 		return 0
 	}
-	var sample model.ComputeCapacity
+	var sample protocol.ComputeCapacity
 	if err := json.Unmarshal([]byte(rawCapacity), &sample); err != nil {
 		return 0
 	}
 	if sample.FreeInvocationSlots == 0 {
-		return now.Add(model.ComputeCapacityMaxAge).Unix()
+		return now.Add(protocol.ComputeCapacityMaxAge).Unix()
 	}
 	return 0
 }

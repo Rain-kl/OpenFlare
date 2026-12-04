@@ -60,12 +60,12 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 		router.ServeHTTP(out, req)
 		return out
 	}
-	capacity := model.ComputeCapacity{
+	capacity := protocol.ComputeCapacity{
 		Architecture: "aarch64", Runtime: computepackage.RuntimeWASIHTTP,
 		AffinityCores: 4, EffectiveCPUMillis: 500,
 		MemoryLimitBytes: 512 << 20, MemoryAvailableBytes: 384 << 20,
 		InvocationSlots: 4, FreeInvocationSlots: 3, DeploymentSlots: 4, FreeDeploymentSlots: 2,
-		Benchmark: &model.ComputeBenchmark{
+		Benchmark: &protocol.ComputeBenchmark{
 			Profile:         "coremark-v1.01-wasi-sdk34-wasmtime48.0.10-cranelift-fuel-v1",
 			ComponentSHA256: "6bd5c7841a17844a35a95b17726c49999bd200b53e94a72b9054840fbfc4caf0",
 			Architecture:    "aarch64", AffinityCores: 4, EffectiveCPUMillis: 500,
@@ -102,7 +102,7 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 	require.Len(t, buckets, 1)
 	require.EqualValues(t, 3, buckets[0].Executions)
 	require.EqualValues(t, 500, buckets[0].CPUMicros)
-	withCapacity := func(sample model.ComputeCapacity) string {
+	withCapacity := func(sample protocol.ComputeCapacity) string {
 		body, err := json.Marshal(computeHeartbeatInput{Version: "test", ConfigSyncVersion: 1, ComputeCapacity: &sample})
 		require.NoError(t, err)
 		return string(body)
@@ -125,8 +125,8 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, request(http.MethodPost, "/compute/heartbeat", edge.AccessToken, `{"version":"test","config_sync_version":1}`).Code)
 	stored, err := cpnode.GetNodeByID(ctx, executor.ID)
 	require.NoError(t, err)
-	require.Equal(t, &capacity, stored.CurrentComputeCapacity(time.Now()))
-	require.Nil(t, stored.CurrentComputeCapacity(stored.ComputeCapacityAt.Add(model.ComputeCapacityMaxAge)))
+	require.Equal(t, &capacity, cpnode.CurrentComputeCapacity(stored, time.Now()))
+	require.Nil(t, cpnode.CurrentComputeCapacity(stored, stored.ComputeCapacityAt.Add(protocol.ComputeCapacityMaxAge)))
 	stale := capacity
 	benchmark := *stale.Benchmark
 	benchmark.MeasuredAtUnix = time.Now().Add(-8 * 24 * time.Hour).Unix()
@@ -134,7 +134,7 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 	require.Equal(t, http.StatusOK, request(http.MethodPost, "/compute/heartbeat", executor.AccessToken, withCapacity(stale)).Code)
 	stored, err = cpnode.GetNodeByID(ctx, executor.ID)
 	require.NoError(t, err)
-	current := stored.CurrentComputeCapacity(time.Now())
+	current := cpnode.CurrentComputeCapacity(stored, time.Now())
 	require.NotNil(t, current)
 	require.Nil(t, current.Benchmark)
 	invalid := capacity

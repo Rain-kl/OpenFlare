@@ -478,8 +478,8 @@ func TestNodeQuarantineAndCertDeliveryMigrations(t *testing.T) {
 	assert.True(t, sqliteDB.Migrator().HasColumn(&model.OpenFlareNode{}, "quarantined_at"))
 	assert.True(t, sqliteDB.Migrator().HasColumn(&model.OpenFlareNode{}, "quarantine_reason"))
 	assert.True(t, sqliteDB.Migrator().HasIndex(&model.OpenFlareNode{}, "idx_of_nodes_quarantined_at"))
-	assert.True(t, sqliteDB.Migrator().HasTable(&model.OpenFlareNodeCertDelivery{}))
-	assert.True(t, sqliteDB.Migrator().HasIndex(&model.OpenFlareNodeCertDelivery{}, "idx_of_node_cert_deliveries_unique"))
+	assert.True(t, sqliteDB.Migrator().HasTable("of_node_cert_deliveries"))
+	assert.True(t, sqliteDB.Migrator().HasIndex("of_node_cert_deliveries", "idx_of_node_cert_deliveries_unique"))
 
 	scrubDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
 		DisableForeignKeyConstraintWhenMigrating: true,

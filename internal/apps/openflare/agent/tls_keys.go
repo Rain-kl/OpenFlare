@@ -116,7 +116,7 @@ func FetchNodeTLSKeys(ctx context.Context, node *model.OpenFlareNode, req protoc
 	}
 
 	keys := make(map[string]string, len(requested))
-	deliveries := make([]model.OpenFlareNodeCertDelivery, 0, len(requested))
+	deliveries := make([]cpcert.Delivery, 0, len(requested))
 	now := time.Now().UTC()
 	for _, item := range requested {
 		keyPEM, keyErr := loadAndAuthorizeTLSKey(ctx, item, allowed)
@@ -124,7 +124,7 @@ func FetchNodeTLSKeys(ctx context.Context, node *model.OpenFlareNode, req protoc
 			return nil, keyErr
 		}
 		keys[strconv.FormatUint(uint64(item.CertificateID), 10)] = keyPEM
-		deliveries = append(deliveries, model.OpenFlareNodeCertDelivery{
+		deliveries = append(deliveries, cpcert.Delivery{
 			NodeID:           freshNode.NodeID,
 			CertificateID:    item.CertificateID,
 			CertSHA256:       item.CertSHA256,
