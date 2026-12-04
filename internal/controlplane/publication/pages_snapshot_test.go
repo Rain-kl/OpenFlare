@@ -7,9 +7,8 @@ import (
 	"encoding/json"
 	"testing"
 
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
-
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
@@ -37,7 +36,7 @@ func TestBuildSnapshotRoutesPages(t *testing.T) {
 		UpstreamType:   "pages",
 		PagesProjectID: &projectID,
 	}
-	require.NoError(t, repository.CreateProxyRouteRecord(ctx, route))
+	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, route))
 	createSnapshotZoneDomains(t, ctx, route, "speedtest.arctel.net")
 
 	bundle, err := buildCurrentConfigBundle(ctx)
@@ -72,7 +71,7 @@ func TestComputeRouteSnapshotContainsBindingAndClosedFallback(t *testing.T) {
 		SiteName: "function", OriginURL: "http://previous.example.com", Enabled: true,
 		UpstreamType: edgeconfig.UpstreamTypeCompute, ComputeProjectID: &projectID,
 	}
-	require.NoError(t, repository.CreateProxyRouteRecord(ctx, route))
+	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, route))
 	createSnapshotZoneDomains(t, ctx, route, "function.arctel.net")
 	bundle, err := buildCurrentConfigBundle(ctx)
 	require.NoError(t, err)

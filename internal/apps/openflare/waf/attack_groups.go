@@ -14,8 +14,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 const (
@@ -43,7 +43,7 @@ type AttackGroupInput struct {
 
 // ListAttackGroups returns all selectable attack protection groups.
 func ListAttackGroups(ctx context.Context) ([]model.OpenFlareAttackGroup, error) {
-	return repository.ListOpenFlareAttackGroups(ctx, nil)
+	return cpsecurity.ListAttackGroups(ctx, nil)
 }
 
 // SaveAttackGroup creates or updates an attack protection group.
@@ -70,7 +70,7 @@ func SaveAttackGroup(ctx context.Context, id uint, input AttackGroupInput) (*mod
 		}
 	}
 	group := &model.OpenFlareAttackGroup{ID: id, Name: name, Levels: input.Levels, RuleOverrides: input.RuleOverrides}
-	if err := repository.SaveOpenFlareAttackGroup(ctx, group); err != nil {
+	if err := cpsecurity.SaveAttackGroup(ctx, group); err != nil {
 		return nil, err
 	}
 	return group, nil
@@ -87,7 +87,7 @@ func validAttackLevel(level string) bool {
 
 // DeleteAttackGroup removes a group only if no stored flow references it.
 func DeleteAttackGroup(ctx context.Context, id uint) error {
-	return repository.DeleteOpenFlareAttackGroup(ctx, id, func(raw string) (bool, error) {
+	return cpsecurity.DeleteAttackGroup(ctx, id, func(raw string) (bool, error) {
 		if strings.TrimSpace(raw) == "" {
 			return false, nil
 		}
@@ -123,7 +123,7 @@ func loadAttackGroupReferences(ctx context.Context, graphs ...RuntimeRuleGraph) 
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	groups, err := repository.ListOpenFlareAttackGroups(ctx, sortedUnique(ids))
+	groups, err := cpsecurity.ListAttackGroups(ctx, sortedUnique(ids))
 	if err != nil {
 		return nil, err
 	}

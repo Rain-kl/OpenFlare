@@ -10,12 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/orchestrator"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"gorm.io/gorm"
 )
 
@@ -114,7 +115,7 @@ type ZoneDomainView struct {
 
 // ListProxyRoutes 列出全部代理规则。
 func ListProxyRoutes(ctx context.Context) ([]*View, error) {
-	routes, err := repository.ListProxyRoutesWithDomains(ctx)
+	routes, err := cpsite.ListProxyRoutesWithDomains(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +124,7 @@ func ListProxyRoutes(ctx context.Context) ([]*View, error) {
 
 // GetProxyRoute 获取代理规则详情。
 func GetProxyRoute(ctx context.Context, id uint) (*View, error) {
-	route, err := repository.GetProxyRouteByID(ctx, id)
+	route, err := cpsite.GetProxyRouteByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -137,17 +138,16 @@ func CreateProxyRoute(ctx context.Context, input Input) (*View, error) {
 		return nil, err
 	}
 	if err = db.WithinTx(ctx, func(txCtx context.Context) error {
-		tx := db.DB(txCtx)
 		if err := lockComputeRegionForRoute(txCtx, route); err != nil {
 			return err
 		}
 		if err := lockPagesProjectsForRouteMutation(txCtx, 0, route); err != nil {
 			return err
 		}
-		if err := repository.CreateProxyRouteRecordTx(tx, route); err != nil {
+		if err := cpsite.CreateProxyRouteRecord(txCtx, route); err != nil {
 			return err
 		}
-		return repository.ReplaceZoneDomainRouteBindingsTx(tx, route.ID, input.ZoneDomainIDs)
+		return cpsite.ReplaceZoneDomainRouteBindings(txCtx, route.ID, input.ZoneDomainIDs)
 	}); err != nil {
 		if mapped := mapProxyRoutePersistError(err); mapped != nil {
 			return nil, mapped
@@ -160,7 +160,7 @@ func CreateProxyRoute(ctx context.Context, input Input) (*View, error) {
 
 // UpdateProxyRoute 更新代理规则。
 func UpdateProxyRoute(ctx context.Context, id uint, input Input) (*View, error) {
-	route, err := repository.GetProxyRouteByID(ctx, id)
+	route, err := cpsite.GetProxyRouteByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -171,17 +171,16 @@ func UpdateProxyRoute(ctx context.Context, id uint, input Input) (*View, error) 
 		return nil, err
 	}
 	if err = db.WithinTx(ctx, func(txCtx context.Context) error {
-		tx := db.DB(txCtx)
 		if err := lockComputeRegionForRoute(txCtx, route); err != nil {
 			return err
 		}
 		if err := lockPagesProjectsForRouteMutation(txCtx, previousPagesProjectID, route); err != nil {
 			return err
 		}
-		if err := repository.UpdateProxyRouteRecordTx(tx, route); err != nil {
+		if err := cpsite.UpdateProxyRouteRecord(txCtx, route); err != nil {
 			return err
 		}
-		return repository.ReplaceZoneDomainRouteBindingsTx(tx, route.ID, input.ZoneDomainIDs)
+		return cpsite.ReplaceZoneDomainRouteBindings(txCtx, route.ID, input.ZoneDomainIDs)
 	}); err != nil {
 		if mapped := mapProxyRoutePersistError(err); mapped != nil {
 			return nil, mapped
@@ -199,10 +198,10 @@ func mapProxyRoutePersistError(err error) error {
 	if db.IsUniqueConstraintError(err) {
 		return conflictError(errProxyRouteIdentityExists)
 	}
-	if errors.Is(err, repository.ErrZoneDomainBoundToAnotherRoute) {
+	if errors.Is(err, cpsite.ErrZoneDomainBoundToAnotherRoute) {
 		return conflictError(errProxyRouteZoneDomainBound)
 	}
-	if errors.Is(err, repository.ErrZoneDomainNotFound) {
+	if errors.Is(err, cpsite.ErrZoneDomainNotFound) {
 		return notFoundError(errProxyRouteZoneDomainNotFound, err)
 	}
 	return nil
@@ -240,12 +239,12 @@ func lockPagesProjectsForRouteMutation(ctx context.Context, previousProjectID ui
 
 // DeleteProxyRoute 删除代理规则。
 func DeleteProxyRoute(ctx context.Context, id uint) error {
-	route, err := repository.GetProxyRouteByID(ctx, id)
+	route, err := cpsite.GetProxyRouteByID(ctx, id)
 	if err != nil {
 		return err
 	}
 	previousTunnelID := tunnelIDForRoute(route)
-	if err := repository.DeleteProxyRouteAndUnbind(ctx, id); err != nil {
+	if err := orchestrator.DeleteProxyRouteAndUnbind(ctx, id); err != nil {
 		return err
 	}
 	tunnel.SiteBindingsChanged(ctx, previousTunnelID, 0)
@@ -360,7 +359,7 @@ func buildProxyRouteView(ctx context.Context, route *model.ProxyRoute) (*View, e
 	if route == nil {
 		return nil, errors.New("proxy route is nil")
 	}
-	domains, err := repository.ListZoneDomainsByRouteID(ctx, route.ID)
+	domains, err := cpsite.ListZoneDomainsByRouteID(ctx, route.ID)
 	if err != nil {
 		return nil, err
 	}

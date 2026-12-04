@@ -8,6 +8,7 @@ import (
 	"errors"
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
@@ -260,7 +261,7 @@ func GetCFPointingMemberContext(ctx context.Context, memberID uint) (*CFPointing
 	if err != nil {
 		return nil, err
 	}
-	zone, err := GetZoneByID(ctx, domain.ZoneID)
+	zone, err := cpsite.GetZoneByID(ctx, domain.ZoneID)
 	if err != nil {
 		return nil, err
 	}

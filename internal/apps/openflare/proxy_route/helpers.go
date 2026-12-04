@@ -19,12 +19,12 @@ import (
 
 	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/routeidentity"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"gorm.io/gorm"
 )
 
@@ -145,7 +145,7 @@ func getOrCreateOriginByAddress(ctx context.Context, address string) (*model.Ori
 	if err := validateOriginAddress(normalizedAddress); err != nil {
 		return nil, err
 	}
-	existing, err := repository.GetOriginByAddress(ctx, normalizedAddress)
+	existing, err := cpsite.GetOriginByAddress(ctx, normalizedAddress)
 	if err == nil {
 		return existing, nil
 	}
@@ -157,9 +157,9 @@ func getOrCreateOriginByAddress(ctx context.Context, address string) (*model.Ori
 		Address: normalizedAddress,
 		Remark:  "",
 	}
-	if err := repository.CreateOriginRecord(ctx, origin); err != nil {
+	if err := cpsite.CreateOriginRecord(ctx, origin); err != nil {
 		if db.IsUniqueConstraintError(err) {
-			return repository.GetOriginByAddress(ctx, normalizedAddress)
+			return cpsite.GetOriginByAddress(ctx, normalizedAddress)
 		}
 		return nil, err
 	}
@@ -210,9 +210,9 @@ func loadProxyRouteZoneDomains(ctx context.Context, ids []uint) ([]model.ZoneDom
 		}
 		seen[id] = struct{}{}
 	}
-	domains, err := repository.ListZoneDomainsByIDs(ctx, ids)
+	domains, err := cpsite.ListZoneDomainsByIDs(ctx, ids)
 	if err != nil {
-		if errors.Is(err, repository.ErrZoneDomainNotFound) {
+		if errors.Is(err, cpsite.ErrZoneDomainNotFound) {
 			return nil, notFoundError(errProxyRouteZoneDomainNotFound, err)
 		}
 		return nil, err
@@ -232,7 +232,7 @@ func validateProxyRouteSiteNameUniqueness(ctx context.Context, route *model.Prox
 	if route != nil {
 		currentID = route.ID
 	}
-	exists, err := repository.ExistsProxyRouteBySiteName(ctx, siteName, currentID)
+	exists, err := cpsite.ExistsProxyRouteBySiteName(ctx, siteName, currentID)
 	if err != nil {
 		return err
 	}

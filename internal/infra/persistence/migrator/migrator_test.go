@@ -18,6 +18,7 @@ import (
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	cpperf "github.com/Rain-kl/OpenFlare/internal/controlplane/performance"
+	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	infrasettings "github.com/Rain-kl/OpenFlare/internal/infra/settings"
@@ -527,10 +528,10 @@ func assertWAFWhitelistTriggers(t *testing.T, ctx context.Context) {
 	before, _, err := publication.SiteRevisions(ctx)
 	require.NoError(t, err)
 	entry := &model.OpenFlareWAFWhitelistEntry{Domain: "example.test", PathMatch: "prefix", Path: "/public/"}
-	require.NoError(t, repository.SaveOpenFlareWAFWhitelistEntry(ctx, entry))
+	require.NoError(t, cpsecurity.SaveWAFWhitelistEntry(ctx, entry))
 	entry.Path = "/webhooks/"
-	require.NoError(t, repository.SaveOpenFlareWAFWhitelistEntry(ctx, entry))
-	require.NoError(t, repository.DeleteOpenFlareWAFWhitelistEntry(ctx, entry.ID))
+	require.NoError(t, cpsecurity.SaveWAFWhitelistEntry(ctx, entry))
+	require.NoError(t, cpsecurity.DeleteWAFWhitelistEntry(ctx, entry.ID))
 	after, _, err := publication.SiteRevisions(ctx)
 	require.NoError(t, err)
 	require.Equal(t, before+3, after)

@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -218,9 +218,9 @@ func TestSyncToUptimeKumaSuccess(t *testing.T) {
 		EnableHTTPS: false,
 	}
 
-	require.NoError(t, repository.CreateProxyRouteRecord(ctx, routeA))
-	require.NoError(t, repository.CreateProxyRouteRecord(ctx, routeB))
-	require.NoError(t, repository.CreateProxyRouteRecord(ctx, routeC))
+	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, routeA))
+	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, routeB))
+	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, routeC))
 	createRouteZoneDomain(t, ctx, routeA, "site-a.com")
 	createRouteZoneDomain(t, ctx, routeB, "site-b.com")
 	createRouteZoneDomain(t, ctx, routeC, "site-c.com")
@@ -321,8 +321,8 @@ func TestSyncToUptimeKumaSelectedScope(t *testing.T) {
 		EnableHTTPS: false,
 	}
 
-	require.NoError(t, repository.CreateProxyRouteRecord(ctx, routeA))
-	require.NoError(t, repository.CreateProxyRouteRecord(ctx, routeB))
+	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, routeA))
+	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, routeB))
 	createRouteZoneDomain(t, ctx, routeA, "site-a.com")
 	createRouteZoneDomain(t, ctx, routeB, "site-b.com")
 

@@ -8,8 +8,8 @@ import (
 	"time"
 
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/google/go-cmp/cmp"
 )
@@ -57,7 +57,7 @@ func TestGetStatsWildcardHosts(t *testing.T) {
 			}
 			// 直接登记域名，隔离流量统计与业务层域名校验的回归范围。
 			for _, domain := range tt.domains {
-				if err := repository.CreateZoneDomain(ctx, &model.ZoneDomain{ZoneID: site.ID, Domain: domain}); err != nil {
+				if err := cpsite.CreateZoneDomain(ctx, &model.ZoneDomain{ZoneID: site.ID, Domain: domain}); err != nil {
 					t.Fatalf("CreateZoneDomain(%q) error = %v, want nil", domain, err)
 				}
 			}

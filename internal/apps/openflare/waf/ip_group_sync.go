@@ -19,8 +19,8 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
+	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/geoip/iputil"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 
@@ -136,7 +136,7 @@ type ipGroupAutoAccumulator struct {
 // SyncDueWAFIPGroups syncs all enabled automatic/subscription IP groups that are due.
 func SyncDueWAFIPGroups(ctx context.Context) error {
 	now := time.Now().UTC()
-	groups, err := repository.ListDueOpenFlareWAFIPGroups(ctx, now)
+	groups, err := cpsecurity.ListDueWAFIPGroups(ctx, now)
 	if err != nil {
 		return err
 	}
@@ -185,7 +185,7 @@ func syncIPGroupSubscription(ctx context.Context, group *model.OpenFlareWAFIPGro
 	group.NextSyncAt = &nextSyncAt
 	group.LastSyncStatus = "success"
 	group.LastSyncMessage = fmt.Sprintf("Synchronization completed; %d IP addresses or ranges", len(ips))
-	if err := repository.UpdateOpenFlareWAFIPGroupSyncResult(ctx, group); err != nil {
+	if err := cpsecurity.UpdateWAFIPGroupSyncResult(ctx, group); err != nil {
 		return nil, err
 	}
 	websocket.NotifyAgentConfigChanged(ctx)
@@ -278,7 +278,7 @@ func syncIPGroupAutomatic(ctx context.Context, group *model.OpenFlareWAFIPGroup,
 	group.NextSyncAt = &nextSyncAt
 	group.LastSyncStatus = "success"
 	group.LastSyncMessage = fmt.Sprintf("Automatic rules completed; matched %d IPs, currently active %d IPs", len(ips), len(finalIPs))
-	if err := repository.UpdateOpenFlareWAFIPGroupSyncResult(ctx, group); err != nil {
+	if err := cpsecurity.UpdateWAFIPGroupSyncResult(ctx, group); err != nil {
 		return nil, err
 	}
 	websocket.NotifyAgentConfigChanged(ctx)
@@ -302,7 +302,7 @@ func recordIPGroupSyncFailure(ctx context.Context, group *model.OpenFlareWAFIPGr
 	group.NextSyncAt = &nextSyncAt
 	group.LastSyncStatus = "failed"
 	group.LastSyncMessage = syncErr.Error()
-	if err := repository.UpdateOpenFlareWAFIPGroupSyncResult(ctx, group); err != nil {
+	if err := cpsecurity.UpdateWAFIPGroupSyncResult(ctx, group); err != nil {
 		logger.WarnF(ctx, "[OpenFlareWAF] persist sync failure status for IP group %d failed: %v", group.ID, err)
 	}
 }

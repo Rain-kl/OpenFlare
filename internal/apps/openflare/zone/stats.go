@@ -10,8 +10,8 @@ import (
 	"time"
 
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"gorm.io/gorm"
 )
 
@@ -81,11 +81,11 @@ func GetStats(ctx context.Context, id uint, rangeRaw string) (*Stats, error) {
 		return nil, err
 	}
 
-	if _, err := repository.GetZoneByID(ctx, id); err != nil {
+	if _, err := cpsite.GetZoneByID(ctx, id); err != nil {
 		return nil, err
 	}
 
-	domains, err := repository.ListZoneDomainsByZoneID(ctx, id)
+	domains, err := cpsite.ListZoneDomainsByZoneID(ctx, id)
 	if err != nil {
 		return nil, err
 	}

@@ -17,9 +17,7 @@ import (
 	"strings"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
-
-	"github.com/Rain-kl/OpenFlare/internal/repository"
-
+	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
@@ -105,7 +103,7 @@ func buildAgentWAFIPGroups(ctx context.Context, ids []uint) ([]protocol.WAFIPGro
 		return []protocol.WAFIPGroup{}, nil
 	}
 	slices.Sort(ids)
-	groups, err := repository.ListOpenFlareWAFIPGroupsByIDs(ctx, ids)
+	groups, err := cpsecurity.ListWAFIPGroupsByIDs(ctx, ids)
 	if err != nil {
 		return nil, err
 	}

@@ -10,9 +10,10 @@ import (
 	"errors"
 	"fmt"
 
+	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"gorm.io/gorm"
 )
 
@@ -25,7 +26,7 @@ type Policy struct {
 
 // ListPolicies lists configured policies; unconfigured sites use disabled defaults.
 func ListPolicies(ctx context.Context) ([]Policy, error) {
-	rows, err := repository.ListOpenFlarePoWPolicies(ctx)
+	rows, err := cpsecurity.ListPoWPolicies(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -42,10 +43,10 @@ func ListPolicies(ctx context.Context) ([]Policy, error) {
 
 // GetPolicy returns a site's policy or its disabled defaults.
 func GetPolicy(ctx context.Context, routeID uint) (*Policy, error) {
-	if _, err := repository.GetProxyRouteByID(ctx, routeID); err != nil {
+	if _, err := cpsite.GetProxyRouteByID(ctx, routeID); err != nil {
 		return nil, err
 	}
-	row, err := repository.GetOpenFlarePoWPolicy(ctx, routeID)
+	row, err := cpsecurity.GetPoWPolicy(ctx, routeID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return &Policy{RouteID: routeID, Config: edgeconfig.DefaultPoWConfig()}, nil
 	}
@@ -77,7 +78,7 @@ func SetPolicy(ctx context.Context, routeID uint, enabled bool, config *edgeconf
 	if err != nil {
 		return err
 	}
-	return repository.SetOpenFlarePoWPolicy(ctx, model.OpenFlarePoWPolicy{RouteID: routeID, Enabled: enabled, Config: string(raw)}, config == nil)
+	return cpsecurity.SetPoWPolicy(ctx, model.OpenFlarePoWPolicy{RouteID: routeID, Enabled: enabled, Config: string(raw)}, config == nil)
 }
 
 // ValidationError carries safe policy validation feedback.
@@ -87,7 +88,7 @@ func (e *ValidationError) Error() string { return e.Err.Error() }
 
 // CompileSitePolicies validates configured policies for the enabled snapshot routes.
 func CompileSitePolicies(ctx context.Context, routeIDs []uint) (map[uint]Policy, error) {
-	rows, err := repository.ListOpenFlarePoWPolicies(ctx)
+	rows, err := cpsecurity.ListPoWPolicies(ctx)
 	if err != nil {
 		return nil, err
 	}

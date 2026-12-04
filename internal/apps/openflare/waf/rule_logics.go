@@ -12,8 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/repository"
-
+	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 )
@@ -69,11 +68,11 @@ type RemoveRuleGroupSitesResult struct {
 
 // ListRuleGroupSites lists explicitly bound sites, or every site for the global rule.
 func ListRuleGroupSites(ctx context.Context, id uint) ([]RuleGroupSite, error) {
-	group, err := repository.GetOpenFlareWAFRuleGroupByID(ctx, id)
+	group, err := cpsecurity.GetWAFRuleGroupByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	routes, err := repository.ListOpenFlareWAFRuleGroupSites(ctx, id, group.IsGlobal)
+	routes, err := cpsecurity.ListWAFRuleGroupSites(ctx, id, group.IsGlobal)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +92,7 @@ func RemoveRuleGroupSites(ctx context.Context, id uint, routeIDs []uint) (*Remov
 	if len(routeIDs) == 0 || slices.Contains(routeIDs, 0) {
 		return nil, &RuleValidationError{Err: errors.New(errInvalidRuleSiteIDs)}
 	}
-	group, err := repository.GetOpenFlareWAFRuleGroupByID(ctx, id)
+	group, err := cpsecurity.GetWAFRuleGroupByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +101,7 @@ func RemoveRuleGroupSites(ctx context.Context, id uint, routeIDs []uint) (*Remov
 	}
 	ids := slices.Clone(routeIDs)
 	slices.Sort(ids)
-	removed, err := repository.DeleteOpenFlareWAFRuleGroupSites(ctx, id, slices.Compact(ids))
+	removed, err := cpsecurity.DeleteWAFRuleGroupSites(ctx, id, slices.Compact(ids))
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +113,7 @@ func ListRules(ctx context.Context) ([]RuleView, error) {
 	if err := EnsureDefaultRuleGroup(ctx); err != nil {
 		return nil, err
 	}
-	groups, err := repository.ListOpenFlareWAFRuleGroups(ctx)
+	groups, err := cpsecurity.ListWAFRuleGroups(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +134,7 @@ func ListRules(ctx context.Context) ([]RuleView, error) {
 
 // GetRule returns one orchestrated WAF rule.
 func GetRule(ctx context.Context, id uint) (*RuleView, error) {
-	group, err := repository.GetOpenFlareWAFRuleGroupByID(ctx, id)
+	group, err := cpsecurity.GetWAFRuleGroupByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -158,13 +157,13 @@ func CreateRule(ctx context.Context, input CreateRuleInput) (*RuleView, error) {
 		return nil, err
 	}
 	group := &model.OpenFlareWAFRuleGroup{Name: name, Enabled: false, IsGlobal: false, Graph: string(raw), Revision: 1}
-	if err = repository.CreateOpenFlareWAFRuleGroup(ctx, group); err != nil {
+	if err = cpsecurity.CreateWAFRuleGroup(ctx, group); err != nil {
 		return nil, err
 	}
 	// GORM applies the model's database default to a false bool on Create, so
 	// explicitly persist the safe disabled state after the row has an ID.
 	group.Enabled = false
-	if err = repository.UpdateOpenFlareWAFRuleGroup(ctx, group); err != nil {
+	if err = cpsecurity.UpdateWAFRuleGroup(ctx, group); err != nil {
 		return nil, err
 	}
 	return GetRule(ctx, group.ID)
@@ -172,7 +171,7 @@ func CreateRule(ctx context.Context, input CreateRuleInput) (*RuleView, error) {
 
 // UpdateRuleMeta updates rule metadata without touching its graph revision.
 func UpdateRuleMeta(ctx context.Context, id uint, input UpdateRuleMetaInput) (*RuleView, error) {
-	group, err := repository.GetOpenFlareWAFRuleGroupByID(ctx, id)
+	group, err := cpsecurity.GetWAFRuleGroupByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +180,7 @@ func UpdateRuleMeta(ctx context.Context, id uint, input UpdateRuleMetaInput) (*R
 		return nil, &RuleValidationError{Err: errors.New("WAF rule name must not be empty")}
 	}
 	group.Name, group.Enabled = name, input.Enabled
-	if err = repository.UpdateOpenFlareWAFRuleGroup(ctx, group); err != nil {
+	if err = cpsecurity.UpdateWAFRuleGroup(ctx, group); err != nil {
 		return nil, err
 	}
 	return GetRule(ctx, id)
@@ -189,19 +188,19 @@ func UpdateRuleMeta(ctx context.Context, id uint, input UpdateRuleMetaInput) (*R
 
 // DeleteRuleGroup deletes a non-global orchestrated WAF rule.
 func DeleteRuleGroup(ctx context.Context, id uint) error {
-	group, err := repository.GetOpenFlareWAFRuleGroupByID(ctx, id)
+	group, err := cpsecurity.GetWAFRuleGroupByID(ctx, id)
 	if err != nil {
 		return err
 	}
 	if group.IsGlobal {
 		return &RuleValidationError{Err: errors.New("global WAF rule cannot be deleted")}
 	}
-	return repository.DeleteOpenFlareWAFRuleGroupWithBindings(ctx, id)
+	return cpsecurity.DeleteWAFRuleGroupWithBindings(ctx, id)
 }
 
 // SaveRuleGraph validates and atomically replaces a rule graph.
 func SaveRuleGraph(ctx context.Context, id uint, input SaveRuleGraphInput) (*RuleView, error) {
-	if _, err := repository.GetOpenFlareWAFRuleGroupByID(ctx, id); err != nil {
+	if _, err := cpsecurity.GetWAFRuleGroupByID(ctx, id); err != nil {
 		return nil, err
 	}
 	if err := ValidateRuleGraph(ctx, input.Graph, ruleIPGroupExists); err != nil {
@@ -223,14 +222,14 @@ func SaveRuleGraph(ctx context.Context, id uint, input SaveRuleGraphInput) (*Rul
 	if err != nil {
 		return nil, err
 	}
-	if _, err = repository.UpdateOpenFlareWAFRuleGraph(ctx, id, input.Revision, string(raw), sortedUnique(ids)...); err != nil {
+	if _, err = cpsecurity.UpdateWAFRuleGraph(ctx, id, input.Revision, string(raw), sortedUnique(ids)...); err != nil {
 		return nil, err
 	}
 	return GetRule(ctx, id)
 }
 
 func ruleIPGroupExists(ctx context.Context, id uint) (bool, error) {
-	_, err := repository.GetOpenFlareWAFIPGroupByID(ctx, id)
+	_, err := cpsecurity.GetWAFIPGroupByID(ctx, id)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, nil
 	}

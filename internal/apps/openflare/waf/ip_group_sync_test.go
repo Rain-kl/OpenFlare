@@ -13,7 +13,7 @@ import (
 	"time"
 
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
@@ -188,7 +188,7 @@ func TestIPGroupAutomaticExcludesInternalIPs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateIPGroup(automatic public IPs) error = %v", err)
 	}
-	group, err := repository.GetOpenFlareWAFIPGroupByID(ctx, view.ID)
+	group, err := cpsecurity.GetWAFIPGroupByID(ctx, view.ID)
 	if err != nil {
 		t.Fatalf("GetOpenFlareWAFIPGroupByID(%d) error = %v", view.ID, err)
 	}
@@ -203,7 +203,7 @@ func TestIPGroupAutomaticExcludesInternalIPs(t *testing.T) {
 		t.Fatalf("json.Marshal(extIPs) error = %v", err)
 	}
 	group.ExtIPs = string(extJSON)
-	if err := repository.UpdateOpenFlareWAFIPGroup(ctx, group); err != nil {
+	if err := cpsecurity.UpdateWAFIPGroup(ctx, group); err != nil {
 		t.Fatalf("UpdateOpenFlareWAFIPGroup(%d) error = %v", group.ID, err)
 	}
 
@@ -238,28 +238,28 @@ func TestListDueOpenFlareWAFIPGroups(t *testing.T) {
 		Name: "due auto", Type: wafIPGroupTypeAutomatic, Enabled: true,
 		IPList: "[]", AutoConfig: "{}", ExtIPs: "[]", NextSyncAt: &past,
 	}
-	require.NoError(t, repository.CreateOpenFlareWAFIPGroup(ctx, dueAuto))
+	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, dueAuto))
 
 	futureAuto := &model.OpenFlareWAFIPGroup{
 		Name: "future auto", Type: wafIPGroupTypeAutomatic, Enabled: true,
 		IPList: "[]", AutoConfig: "{}", ExtIPs: "[]", NextSyncAt: &future,
 	}
-	require.NoError(t, repository.CreateOpenFlareWAFIPGroup(ctx, futureAuto))
+	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, futureAuto))
 
 	dueSub := &model.OpenFlareWAFIPGroup{
 		Name: "due sub", Type: wafIPGroupTypeSubscription, Enabled: true,
 		IPList: "[]", AutoConfig: "{}", ExtIPs: "[]",
 		SubscriptionURL: "https://example.com/list", NextSyncAt: &past,
 	}
-	require.NoError(t, repository.CreateOpenFlareWAFIPGroup(ctx, dueSub))
+	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, dueSub))
 
 	manual := &model.OpenFlareWAFIPGroup{
 		Name: "manual", Type: wafIPGroupTypeManual, Enabled: true,
 		IPList: "[]", AutoConfig: "{}", ExtIPs: "[]", NextSyncAt: &past,
 	}
-	require.NoError(t, repository.CreateOpenFlareWAFIPGroup(ctx, manual))
+	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, manual))
 
-	groups, err := repository.ListDueOpenFlareWAFIPGroups(ctx, time.Now().UTC())
+	groups, err := cpsecurity.ListDueWAFIPGroups(ctx, time.Now().UTC())
 	require.NoError(t, err)
 	require.Len(t, groups, 2)
 	ids := []uint{groups[0].ID, groups[1].ID}

@@ -12,8 +12,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/Rain-kl/OpenFlare/internal/repository"
-
+	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
@@ -144,12 +143,12 @@ func TestRuleGroupSitesHandlersListAndRemoveSelectedBindings(t *testing.T) {
 	require.NoError(t, err)
 	last, err := CreateRule(ctx, CreateRuleInput{Name: "last"})
 	require.NoError(t, err)
-	require.NoError(t, repository.ReplaceOpenFlareWAFSiteRuleGroupBindings(ctx, routes[0].ID, []uint{other.ID, group.ID, last.ID}))
-	require.NoError(t, repository.ReplaceOpenFlareWAFSiteRuleGroupBindings(ctx, routes[1].ID, []uint{group.ID}))
-	require.NoError(t, repository.ReplaceOpenFlareWAFSiteRuleGroupBindings(ctx, routes[2].ID, []uint{group.ID}))
+	require.NoError(t, cpsecurity.ReplaceWAFSiteRuleGroupBindings(ctx, routes[0].ID, []uint{other.ID, group.ID, last.ID}))
+	require.NoError(t, cpsecurity.ReplaceWAFSiteRuleGroupBindings(ctx, routes[1].ID, []uint{group.ID}))
+	require.NoError(t, cpsecurity.ReplaceWAFSiteRuleGroupBindings(ctx, routes[2].ID, []uint{group.ID}))
 	require.NoError(t, conn.Create(&model.OpenFlareWAFRuleGroupBinding{RuleGroupID: group.ID, ProxyRouteID: 999}).Error)
 	require.NoError(t, EnsureDefaultRuleGroup(ctx))
-	global, err := repository.GetGlobalOpenFlareWAFRuleGroup(ctx)
+	global, err := cpsecurity.GetGlobalWAFRuleGroup(ctx)
 	require.NoError(t, err)
 
 	router := gin.New()
@@ -245,7 +244,7 @@ func TestReplaceSiteRuleGroupsPreservesOrderAndRejectsGlobal(t *testing.T) {
 	assert.Equal(t, []uint{third.ID, first.ID, second.ID}, view.AppliedIDs)
 
 	require.NoError(t, EnsureDefaultRuleGroup(ctx))
-	global, err := repository.GetGlobalOpenFlareWAFRuleGroup(ctx)
+	global, err := cpsecurity.GetGlobalWAFRuleGroup(ctx)
 	require.NoError(t, err)
 	_, err = ReplaceSiteRuleGroups(ctx, 7, []uint{global.ID, second.ID})
 	require.Error(t, err)

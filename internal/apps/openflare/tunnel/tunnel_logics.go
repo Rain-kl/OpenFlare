@@ -10,11 +10,11 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/orchestrator"
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"gorm.io/gorm"
 )
 
@@ -271,7 +271,7 @@ func GetTunnelDetail(ctx context.Context, id uint) (*TunnelDetailView, error) {
 	if err != nil {
 		return nil, err
 	}
-	routes, err := repository.ListProxyRoutesByTunnelID(ctx, id)
+	routes, err := cpsite.ListProxyRoutesByTunnelID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -570,20 +570,13 @@ func updatedTunnelBlockedCIDRs(ctx context.Context, tun *model.Tunnel, input []s
 
 // DeleteTunnel removes an unbound logical tunnel and disconnects all active connectors.
 func DeleteTunnel(ctx context.Context, id uint) error {
-	if _, err := cptunnel.GetTunnelByID(ctx, id); err != nil {
+	if err := orchestrator.DeleteTunnel(ctx, id); err != nil {
+		if errors.Is(err, orchestrator.ErrTunnelInUse) {
+			return newConflictError(errTunnelInUseByProxyRoutes)
+		}
 		return err
-	}
-	boundCount, err := cpsite.CountRoutesByTunnelID(ctx, id)
-	if err != nil {
-		return err
-	}
-	if boundCount > 0 {
-		return newConflictError(errTunnelInUseByProxyRoutes)
 	}
 	websocket.DisconnectTunnel(ctx, id, "tunnel deleted")
-	if err := cptunnel.DeleteTunnel(ctx, id); err != nil {
-		return err
-	}
 	websocket.NotifyAgentConfigChanged(ctx)
 	return nil
 }

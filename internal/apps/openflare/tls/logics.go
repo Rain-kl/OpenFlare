@@ -7,19 +7,19 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime/multipart"
 	"strings"
 
-	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
-
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
 	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/orchestrator"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
@@ -190,13 +190,13 @@ func UpdateCertificate(ctx context.Context, id uint, input CertificateInput) (*m
 
 // DeleteCertificate 删除证书。
 func DeleteCertificate(ctx context.Context, id uint) error {
-	if err := ensureCertificateNotReferenced(ctx, id); err != nil {
+	if err := orchestrator.DeleteTLSCertificate(ctx, id); err != nil {
+		if errors.Is(err, orchestrator.ErrCertificateReferenced) {
+			return conflictError(errCertificateDeleteReferenced)
+		}
 		return err
 	}
-	if _, err := cpcert.GetCertificateByID(ctx, id); err != nil {
-		return err
-	}
-	return cpcert.DeleteCertificate(ctx, id)
+	return nil
 }
 
 // ApplyCertificate 申请 ACME 证书。
@@ -430,17 +430,6 @@ func fillAcmeCertificateFields(cert *model.TLSCertificate, input ApplyInput) {
 	cert.DNS1 = strings.TrimSpace(input.DNS1)
 	cert.DNS2 = strings.TrimSpace(input.DNS2)
 	cert.ApplyStatus = tlsApplyStatusApplying
-}
-
-func ensureCertificateNotReferenced(ctx context.Context, id uint) error {
-	count, err := repository.CountZoneDomainsByCertificateID(ctx, id)
-	if err != nil {
-		return err
-	}
-	if count > 0 {
-		return conflictError(errCertificateDeleteReferenced)
-	}
-	return nil
 }
 
 func sanitizeCertificateForResponse(certificate *model.TLSCertificate) *model.TLSCertificate {

@@ -16,6 +16,7 @@ import (
 	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -168,7 +169,7 @@ func ListAvailableDomains(ctx context.Context) ([]AvailableDomain, error) {
 	if err != nil {
 		return nil, err
 	}
-	zones, err := repository.ListZones(ctx)
+	zones, err := cpsite.ListZones(ctx)
 	if err != nil {
 		return nil, err
 	}

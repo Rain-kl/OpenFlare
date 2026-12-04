@@ -1,12 +1,13 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package store
 
 import (
 	"context"
 	"errors"
 
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -15,13 +16,13 @@ import (
 // ErrAttackGroupReferenced indicates deletion would leave a dangling WAF reference.
 var ErrAttackGroupReferenced = errors.New("attack protection group is referenced by a WAF flow")
 
-// DeleteOpenFlareAttackGroup checks all flows while holding the same group lock as graph writes.
-func DeleteOpenFlareAttackGroup(ctx context.Context, id uint, referenced func(string) (bool, error)) error {
-	conn, err := wafDB(ctx)
-	if err != nil {
-		return err
-	}
-	return conn.Transaction(func(tx *gorm.DB) error {
+// DeleteAttackGroup checks all flows while holding the target attack-group lock.
+func DeleteAttackGroup(ctx context.Context, id uint, referenced func(string) (bool, error)) error {
+	return db.WithinTx(ctx, func(txCtx context.Context) error {
+		tx := db.DB(txCtx)
+		if tx == nil {
+			return db.ErrDatabaseNotInitialized
+		}
 		var group model.OpenFlareAttackGroup
 		if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).Select("id").Take(&group, id).Error; err != nil {
 			return err
@@ -43,25 +44,25 @@ func DeleteOpenFlareAttackGroup(ctx context.Context, id uint, referenced func(st
 	})
 }
 
-// ListOpenFlareAttackGroups returns all groups or only the supplied IDs.
-func ListOpenFlareAttackGroups(ctx context.Context, ids []uint) ([]model.OpenFlareAttackGroup, error) {
-	conn, err := wafDB(ctx)
-	if err != nil {
-		return nil, err
+// ListAttackGroups returns all groups or only those matching ids.
+func ListAttackGroups(ctx context.Context, ids []uint) ([]model.OpenFlareAttackGroup, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
 	}
 	groups := make([]model.OpenFlareAttackGroup, 0)
 	if len(ids) != 0 {
 		conn = conn.Where("id IN ?", ids)
 	}
-	err = conn.Order("id ASC").Find(&groups).Error
+	err := conn.Order("id ASC").Find(&groups).Error
 	return groups, err
 }
 
-// SaveOpenFlareAttackGroup creates a group or updates one at the supplied ID.
-func SaveOpenFlareAttackGroup(ctx context.Context, group *model.OpenFlareAttackGroup) error {
-	conn, err := wafDB(ctx)
-	if err != nil {
-		return err
+// SaveAttackGroup creates a group or updates one at group.ID.
+func SaveAttackGroup(ctx context.Context, group *model.OpenFlareAttackGroup) error {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return db.ErrDatabaseNotInitialized
 	}
 	if group.ID == 0 {
 		if group.RuleOverrides == nil {
