@@ -11,7 +11,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/waf"
 	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // WAFFlow identifies a flow that can be applied to sites.
@@ -128,7 +127,7 @@ type AttackGroupDeleted struct {
 	State   string `json:"state"`
 }
 
-func summarizeAttackGroup(item model.OpenFlareAttackGroup) AttackGroup {
+func summarizeAttackGroup(item cpsecurity.AttackGroup) AttackGroup {
 	return AttackGroup{GroupID: decimalID(item.ID), Name: item.Name, Levels: item.Levels, RuleOverrides: item.RuleOverrides}
 }
 

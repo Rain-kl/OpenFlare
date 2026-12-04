@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"gorm.io/gorm"
@@ -157,7 +156,7 @@ func buildSnapshotWAFIPGroups(ctx context.Context, idSet map[uint]struct{}) ([]e
 	if err != nil {
 		return nil, err
 	}
-	groupByID := make(map[uint]*model.OpenFlareWAFIPGroup, len(groups))
+	groupByID := make(map[uint]*cpsecurity.WAFIPGroup, len(groups))
 	for _, group := range groups {
 		groupByID[group.ID] = group
 	}

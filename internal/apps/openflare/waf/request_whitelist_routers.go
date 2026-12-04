@@ -19,7 +19,7 @@ func handleWhitelistError(c *gin.Context, err error) bool {
 // @Summary 列出全局防护白名单
 // @Tags openflare-waf
 // @Security SessionCookie
-// @Success 200 {object} response.Any{data=[]model.OpenFlareWAFWhitelistEntry}
+// @Success 200 {object} response.Any{data=[]WhitelistEntryView}
 // @Failure 401 {object} response.Any
 // @Failure 404 {object} response.Any
 // @Failure 500 {object} response.Any
@@ -37,7 +37,7 @@ func ListRequestWhitelistHandler(c *gin.Context) {
 // @Tags openflare-waf
 // @Security SessionCookie
 // @Param request body whitelistEntryInput true "白名单条目"
-// @Success 200 {object} response.Any{data=model.OpenFlareWAFWhitelistEntry}
+// @Success 200 {object} response.Any{data=WhitelistEntryView}
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any
 // @Failure 404 {object} response.Any
@@ -51,7 +51,7 @@ func CreateRequestWhitelistHandler(c *gin.Context) { saveRequestWhitelistHandler
 // @Security SessionCookie
 // @Param id path int true "条目 ID"
 // @Param request body whitelistEntryInput true "白名单条目"
-// @Success 200 {object} response.Any{data=model.OpenFlareWAFWhitelistEntry}
+// @Success 200 {object} response.Any{data=WhitelistEntryView}
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any
 // @Failure 404 {object} response.Any

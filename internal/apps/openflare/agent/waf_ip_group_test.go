@@ -12,7 +12,6 @@ import (
 
 	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/glebarez/sqlite"
@@ -29,7 +28,7 @@ func setupWAFIPGroupTestDB(t *testing.T) func() {
 	})
 	require.NoError(t, err)
 	require.NoError(t, sqliteDB.AutoMigrate(
-		&model.OpenFlareWAFIPGroup{},
+		&fixtures.OpenFlareWAFIPGroup{},
 		&fixtures.ConfigVersion{},
 	))
 
@@ -120,7 +119,7 @@ func TestChangedWAFIPGroupsForAgentDiscoversGraphReferences(t *testing.T) {
 	defer cleanup()
 
 	ctx := context.Background()
-	ipGroup := &model.OpenFlareWAFIPGroup{
+	ipGroup := &cpsecurity.WAFIPGroup{
 		Name:    "graph runtime group",
 		Type:    "manual",
 		Enabled: true,
@@ -159,7 +158,7 @@ func TestChangedWAFIPGroupsForAgentRejectsOversizedSnapshotBeforeChecksumDelta(t
 	defer cleanup()
 
 	ctx := context.Background()
-	ipGroup := &model.OpenFlareWAFIPGroup{
+	ipGroup := &cpsecurity.WAFIPGroup{
 		Name:    strings.Repeat("x", protocol.MaxWAFIPGroupSnapshotBytes),
 		Type:    "manual",
 		Enabled: true,
@@ -181,7 +180,7 @@ func TestChangedWAFIPGroupsForAgentReturnsChecksumDelta(t *testing.T) {
 	defer cleanup()
 
 	ctx := context.Background()
-	ipGroup := &model.OpenFlareWAFIPGroup{
+	ipGroup := &cpsecurity.WAFIPGroup{
 		Name:    "agent runtime group",
 		Type:    "manual",
 		Enabled: true,
@@ -218,7 +217,7 @@ func TestChangedWAFIPGroupsForAgentDisabledGroupClearsIPList(t *testing.T) {
 	defer cleanup()
 
 	ctx := context.Background()
-	ipGroup := &model.OpenFlareWAFIPGroup{
+	ipGroup := &cpsecurity.WAFIPGroup{
 		Name:    "disabled group",
 		Type:    "manual",
 		Enabled: true,

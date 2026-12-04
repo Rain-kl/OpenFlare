@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 
+	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
+
 	oftls "github.com/Rain-kl/OpenFlare/internal/apps/openflare/tls"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/waf"
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
@@ -122,7 +124,7 @@ func TestWAFWhitelistHandlersAffectEdgePayload(t *testing.T) {
 	send(http.MethodPost, "/whitelist", `{"domain":"example.test","path_match":"exact","path":"/hooks?id=1"}`, http.StatusBadRequest)
 
 	var created struct {
-		Data model.OpenFlareWAFWhitelistEntry
+		Data cpsecurity.WAFWhitelistEntry
 	}
 	raw := send(http.MethodPost, "/whitelist", `{"domain":"*.Example.Test.","path_match":"exact","path":"/health"}`, http.StatusOK)
 	require.NoError(t, json.Unmarshal(raw, &created))
@@ -131,7 +133,7 @@ func TestWAFWhitelistHandlersAffectEdgePayload(t *testing.T) {
 	send(http.MethodPost, url+"/update", `{"domain":"*.Example.Test.","path_match":"regex","path":"^/hooks/(?P<id>\\d+)$"}`, http.StatusOK)
 
 	var listed struct {
-		Data []model.OpenFlareWAFWhitelistEntry
+		Data []cpsecurity.WAFWhitelistEntry
 	}
 	require.NoError(t, json.Unmarshal(send(http.MethodGet, "/whitelist", "", http.StatusOK), &listed))
 	require.Len(t, listed.Data, 1)

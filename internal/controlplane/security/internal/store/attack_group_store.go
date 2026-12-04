@@ -8,7 +8,6 @@ import (
 	"errors"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -23,11 +22,11 @@ func DeleteAttackGroup(ctx context.Context, id uint, referenced func(string) (bo
 		if tx == nil {
 			return db.ErrDatabaseNotInitialized
 		}
-		var group model.OpenFlareAttackGroup
+		var group attackGroupRow
 		if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).Select("id").Take(&group, id).Error; err != nil {
 			return err
 		}
-		var flows []model.OpenFlareWAFRuleGroup
+		var flows []wafRuleGroupRow
 		if err := tx.Select("graph").Find(&flows).Error; err != nil {
 			return err
 		}
@@ -45,36 +44,41 @@ func DeleteAttackGroup(ctx context.Context, id uint, referenced func(string) (bo
 }
 
 // ListAttackGroups returns all groups or only those matching ids.
-func ListAttackGroups(ctx context.Context, ids []uint) ([]model.OpenFlareAttackGroup, error) {
+func ListAttackGroups(ctx context.Context, ids []uint) ([]AttackGroup, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	groups := make([]model.OpenFlareAttackGroup, 0)
+	var rows []attackGroupRow
 	if len(ids) != 0 {
 		conn = conn.Where("id IN ?", ids)
 	}
-	err := conn.Order("id ASC").Find(&groups).Error
+	err := conn.Order("id ASC").Find(&rows).Error
+	groups := make([]AttackGroup, len(rows))
+	for i, row := range rows {
+		groups[i] = AttackGroup(row)
+	}
 	return groups, err
 }
 
 // SaveAttackGroup creates a group or updates one at group.ID.
-func SaveAttackGroup(ctx context.Context, group *model.OpenFlareAttackGroup) error {
+func SaveAttackGroup(ctx context.Context, group *AttackGroup) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	if group.ID == 0 {
+	row := (*attackGroupRow)(group)
+	if row.ID == 0 {
 		if group.RuleOverrides == nil {
 			group.RuleOverrides = map[string]string{}
 		}
-		return conn.Create(group).Error
+		return conn.Create(row).Error
 	}
 	fields := []string{"Name", "Levels", "UpdatedAt"}
 	if group.RuleOverrides != nil {
 		fields = append(fields, "RuleOverrides")
 	}
-	result := conn.Model(group).Clauses(clause.Returning{}).Select(fields).Updates(group)
+	result := conn.Model(row).Clauses(clause.Returning{}).Select(fields).Updates(row)
 	if result.Error != nil {
 		return result.Error
 	}

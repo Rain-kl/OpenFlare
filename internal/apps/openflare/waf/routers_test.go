@@ -14,9 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -81,7 +82,7 @@ func TestRequestWhitelistHandlersCRUDAndNotFoundDelete(t *testing.T) {
 	require.Equal(t, http.StatusOK, created.Code, created.Body.String())
 
 	var createEnv struct {
-		Data model.OpenFlareWAFWhitelistEntry `json:"data"`
+		Data cpsecurity.WAFWhitelistEntry `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(created.Body.Bytes(), &createEnv))
 	entryID := createEnv.Data.ID
@@ -145,7 +146,7 @@ func TestAttackGroupHandlersAndConflictMapping(t *testing.T) {
 	require.Equal(t, http.StatusOK, created.Code, created.Body.String())
 
 	var createEnv struct {
-		Data model.OpenFlareAttackGroup `json:"data"`
+		Data cpsecurity.AttackGroup `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(created.Body.Bytes(), &createEnv))
 	groupID := createEnv.Data.ID
@@ -217,7 +218,7 @@ func TestIPGroupErrorBoundariesConflictAndDBSanitization(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, delConflict.Code, delConflict.Body.String())
 
 	// Corrupt ExtIPs must surface an explicit error instead of silently returning empty synced IPs.
-	require.NoError(t, db.DB(ctx).Model(&model.OpenFlareWAFIPGroup{}).
+	require.NoError(t, db.DB(ctx).Model(&fixtures.OpenFlareWAFIPGroup{}).
 		Where("id = ?", group.ID).
 		Update("ext_ips", "{corrupt-json").Error)
 	_, err = GetIPGroup(ctx, group.ID)
@@ -257,13 +258,13 @@ func TestSyncDueWAFIPGroupsContinuesPastFailureAndReportsError(t *testing.T) {
 	defer healthySrv.Close()
 
 	past := time.Now().UTC().Add(-time.Minute)
-	failGroup := &model.OpenFlareWAFIPGroup{
+	failGroup := &cpsecurity.WAFIPGroup{
 		Name: "failing-due-sub", Type: wafIPGroupTypeSubscription, Enabled: true,
 		IPList: "[]", AutoConfig: "{}", ExtIPs: "[]",
 		SubscriptionURL: failingSrv.URL, SubscriptionFormat: wafIPGroupSubscriptionFormatText,
 		SyncIntervalMinutes: 60, NextSyncAt: &past,
 	}
-	okGroup := &model.OpenFlareWAFIPGroup{
+	okGroup := &cpsecurity.WAFIPGroup{
 		Name: "healthy-due-sub", Type: wafIPGroupTypeSubscription, Enabled: true,
 		IPList: "[]", AutoConfig: "{}", ExtIPs: "[]",
 		SubscriptionURL: healthySrv.URL, SubscriptionFormat: wafIPGroupSubscriptionFormatText,

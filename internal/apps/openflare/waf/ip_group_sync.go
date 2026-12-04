@@ -150,7 +150,7 @@ func SyncDueWAFIPGroups(ctx context.Context) error {
 	return errors.Join(syncErrs...)
 }
 
-func syncOpenFlareWAFIPGroup(ctx context.Context, group *model.OpenFlareWAFIPGroup, now time.Time) (*IPGroupSyncResult, error) {
+func syncOpenFlareWAFIPGroup(ctx context.Context, group *cpsecurity.WAFIPGroup, now time.Time) (*IPGroupSyncResult, error) {
 	if group == nil {
 		return nil, gorm.ErrRecordNotFound
 	}
@@ -164,7 +164,7 @@ func syncOpenFlareWAFIPGroup(ctx context.Context, group *model.OpenFlareWAFIPGro
 	}
 }
 
-func syncIPGroupSubscription(ctx context.Context, group *model.OpenFlareWAFIPGroup, now time.Time) (*IPGroupSyncResult, error) {
+func syncIPGroupSubscription(ctx context.Context, group *cpsecurity.WAFIPGroup, now time.Time) (*IPGroupSyncResult, error) {
 	content, err := downloadIPGroupSubscription(ctx, group.SubscriptionURL)
 	if err != nil {
 		recordIPGroupSyncFailure(ctx, group, now, err)
@@ -203,7 +203,7 @@ func syncIPGroupSubscription(ctx context.Context, group *model.OpenFlareWAFIPGro
 	}, nil
 }
 
-func syncIPGroupAutomatic(ctx context.Context, group *model.OpenFlareWAFIPGroup, now time.Time) (*IPGroupSyncResult, error) {
+func syncIPGroupAutomatic(ctx context.Context, group *cpsecurity.WAFIPGroup, now time.Time) (*IPGroupSyncResult, error) {
 	config, err := parseIPGroupAutoConfig(json.RawMessage(group.AutoConfig))
 	if err != nil {
 		recordIPGroupSyncFailure(ctx, group, now, err)
@@ -296,7 +296,7 @@ func syncIPGroupAutomatic(ctx context.Context, group *model.OpenFlareWAFIPGroup,
 	}, nil
 }
 
-func recordIPGroupSyncFailure(ctx context.Context, group *model.OpenFlareWAFIPGroup, now time.Time, syncErr error) {
+func recordIPGroupSyncFailure(ctx context.Context, group *cpsecurity.WAFIPGroup, now time.Time, syncErr error) {
 	nextSyncAt := now.Add(time.Duration(normalizeIPGroupSyncInterval(group.SyncIntervalMinutes)) * time.Minute)
 	group.LastSyncedAt = &now
 	group.NextSyncAt = &nextSyncAt

@@ -12,7 +12,6 @@ import (
 
 	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"gorm.io/gorm"
 )
@@ -78,7 +77,7 @@ func SetPolicy(ctx context.Context, routeID uint, enabled bool, config *edgeconf
 	if err != nil {
 		return err
 	}
-	return cpsecurity.SetPoWPolicy(ctx, model.OpenFlarePoWPolicy{RouteID: routeID, Enabled: enabled, Config: string(raw)}, config == nil)
+	return cpsecurity.SetPoWPolicy(ctx, cpsecurity.PoWPolicy{RouteID: routeID, Enabled: enabled, Config: string(raw)}, config == nil)
 }
 
 // ValidationError carries safe policy validation feedback.
@@ -92,7 +91,7 @@ func CompileSitePolicies(ctx context.Context, routeIDs []uint) (map[uint]Policy,
 	if err != nil {
 		return nil, err
 	}
-	byID := make(map[uint]model.OpenFlarePoWPolicy, len(rows))
+	byID := make(map[uint]cpsecurity.PoWPolicy, len(rows))
 	for _, row := range rows {
 		byID[row.RouteID] = row
 	}

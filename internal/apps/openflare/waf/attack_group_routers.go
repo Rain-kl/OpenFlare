@@ -19,7 +19,7 @@ func handleAttackGroupError(c *gin.Context, err error) bool {
 // @Summary 列出攻击防护规则组
 // @Tags openflare-waf
 // @Security SessionCookie
-// @Success 200 {object} response.Any{data=[]model.OpenFlareAttackGroup}
+// @Success 200 {object} response.Any{data=[]AttackGroupView}
 // @Failure 401 {object} response.Any
 // @Failure 404 {object} response.Any
 // @Failure 500 {object} response.Any
@@ -37,7 +37,7 @@ func ListAttackGroupsHandler(c *gin.Context) {
 // @Tags openflare-waf
 // @Security SessionCookie
 // @Param request body AttackGroupInput true "规则组"
-// @Success 200 {object} response.Any{data=model.OpenFlareAttackGroup}
+// @Success 200 {object} response.Any{data=AttackGroupView}
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any
 // @Failure 404 {object} response.Any
@@ -52,7 +52,7 @@ func CreateAttackGroupHandler(c *gin.Context) { saveAttackGroupHandler(c, 0) }
 // @Security SessionCookie
 // @Param id path int true "规则组 ID"
 // @Param request body AttackGroupInput true "规则组"
-// @Success 200 {object} response.Any{data=model.OpenFlareAttackGroup}
+// @Success 200 {object} response.Any{data=AttackGroupView}
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any
 // @Failure 404 {object} response.Any

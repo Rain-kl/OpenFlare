@@ -7,31 +7,31 @@ import (
 	"context"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 )
 
 // ListWAFWhitelist returns global whitelist entries in creation order.
-func ListWAFWhitelist(ctx context.Context) ([]model.OpenFlareWAFWhitelistEntry, error) {
+func ListWAFWhitelist(ctx context.Context) ([]WAFWhitelistEntry, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	entries := make([]model.OpenFlareWAFWhitelistEntry, 0)
-	err := conn.Order("id ASC").Find(&entries).Error
+	entries := make([]WAFWhitelistEntry, 0)
+	err := conn.Model(&whitelistRow{}).Order("id ASC").Find(&entries).Error
 	return entries, err
 }
 
 // SaveWAFWhitelistEntry creates an entry or updates one at entry.ID.
-func SaveWAFWhitelistEntry(ctx context.Context, entry *model.OpenFlareWAFWhitelistEntry) error {
+func SaveWAFWhitelistEntry(ctx context.Context, entry *WAFWhitelistEntry) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	if entry.ID == 0 {
-		return conn.Create(entry).Error
+	row := (*whitelistRow)(entry)
+	if row.ID == 0 {
+		return conn.Create(row).Error
 	}
-	result := conn.Model(entry).Select("Domain", "PathMatch", "Path").Updates(entry)
+	result := conn.Model(row).Select("Domain", "PathMatch", "Path").Updates(row)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -47,7 +47,7 @@ func DeleteWAFWhitelistEntry(ctx context.Context, id uint) error {
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	result := conn.Delete(&model.OpenFlareWAFWhitelistEntry{}, id)
+	result := conn.Delete(&whitelistRow{}, id)
 	if result.Error != nil {
 		return result.Error
 	}
