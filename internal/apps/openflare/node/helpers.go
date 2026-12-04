@@ -5,10 +5,8 @@ package node
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,7 +36,6 @@ const (
 	nodeTypeEdgeNode         = "edge_node"
 	enginePingora            = "pingora"
 
-	nodeTokenByteLength  = 16
 	maxNodeIPLength      = 64
 	maxNodeGeoNameLength = 128
 )
@@ -64,26 +61,10 @@ type githubReleaseResponse struct {
 	} `json:"assets"`
 }
 
-func newRandomToken() (string, error) {
-	buf := make([]byte, nodeTokenByteLength)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(buf), nil
-}
-
 func tokenEqual(got, want string) bool {
 	sumGot := sha256.Sum256([]byte(got))
 	sumWant := sha256.Sum256([]byte(want))
 	return subtle.ConstantTimeCompare(sumGot[:], sumWant[:]) == 1
-}
-
-func newServerNodeID() (string, error) {
-	token, err := newRandomToken()
-	if err != nil {
-		return "", err
-	}
-	return "node-" + token, nil
 }
 
 func normalizeNodeType(value string) string {

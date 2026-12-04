@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 
 	cf "github.com/Rain-kl/OpenFlare/internal/apps/openflare/cloudflare"
@@ -233,11 +234,11 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 	if err := setOFCPeerListenPort(node, input.OFCPeerListenPort); err != nil {
 		return nil, err
 	}
-	node.NodeID, err = newServerNodeID()
+	node.NodeID, err = cpnode.NewServerNodeID()
 	if err != nil {
 		return nil, err
 	}
-	node.AccessToken, err = newRandomToken()
+	node.AccessToken, err = cpnode.NewAccessToken()
 	if err != nil {
 		return nil, err
 	}
@@ -398,7 +399,7 @@ func GetBootstrapToken(ctx context.Context) (*BootstrapView, error) {
 
 // RotateBootstrapToken rotates the global discovery token.
 func RotateBootstrapToken(ctx context.Context) (*BootstrapView, error) {
-	token, err := newRandomToken()
+	token, err := cpnode.NewAccessToken()
 	if err != nil {
 		return nil, err
 	}
@@ -550,7 +551,7 @@ func ensureGlobalDiscoveryToken(ctx context.Context) (string, error) {
 	}
 
 	// 如果不存在，生成新令牌并保存
-	token, err := newRandomToken()
+	token, err := cpnode.NewAccessToken()
 	if err != nil {
 		return "", err
 	}

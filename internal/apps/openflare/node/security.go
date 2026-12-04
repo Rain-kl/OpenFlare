@@ -5,21 +5,18 @@ package node
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	cf "github.com/Rain-kl/OpenFlare/internal/apps/openflare/cloudflare"
 	oftls "github.com/Rain-kl/OpenFlare/internal/apps/openflare/tls"
 	ofws "github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
-
-const maxQuarantineReasonRunes = 255
 
 // CertificateDeliveryView describes one certificate private-key delivery record for a node.
 type CertificateDeliveryView struct {
@@ -125,32 +122,16 @@ func QuarantineNode(ctx context.Context, id uint, input QuarantineInput) (*Quara
 	if err != nil {
 		return nil, err
 	}
-	oldToken := node.AccessToken
-	newToken, err := newRandomToken()
+	security, err := cpnode.Quarantine(ctx, credentialMatch(node), input.Reason)
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC()
-	reason := truncateRunes(strings.TrimSpace(input.Reason), maxQuarantineReasonRunes)
-
-	node.AccessToken = newToken
-	node.QuarantinedAt = &now
-	node.QuarantineReason = reason
-	node.Status = nodeStatusQuarantined
-	if err = repository.UpdateOpenFlareNodeFields(ctx, node, "access_token", "quarantined_at", "quarantine_reason", "status"); err != nil {
-		return nil, err
-	}
-
-	listener.EmitNodeTokenRevoked(ctx, listener.NodeTokenRevoked{
-		NodeID:   node.NodeID,
-		OldToken: oldToken,
-		Reason:   reason,
-	})
+	applySecurityState(node, security)
 
 	switchedGroups := make([]string, 0)
 	unbackedGroups := make([]string, 0)
 	if node.NodeType == "" || node.NodeType == nodeTypeEdgeNode {
-		ofws.DisconnectAgent(ctx, node.NodeID, reason)
+		ofws.DisconnectAgent(ctx, node.NodeID, security.Reason)
 		var cfErr error
 		switchedGroups, unbackedGroups, cfErr = cf.FailoverQuarantinedNode(ctx, node.ID)
 		if cfErr != nil {
@@ -208,46 +189,24 @@ func UnquarantineNode(ctx context.Context, id uint) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
-	oldToken := node.AccessToken
-	newToken, err := newRandomToken()
+	security, err := cpnode.Reinstate(ctx, credentialMatch(node))
 	if err != nil {
 		return nil, err
 	}
-
-	changes := map[string]any{
-		"access_token":          newToken,
-		"quarantined_at":        nil,
-		"quarantine_reason":     "",
-		"status":                nodeStatusPending,
-		"last_seen_at":          nil,
-		"compute_capacity_json": "",
-		"compute_capacity_at":   nil,
-	}
-	if err = repository.UpdateOpenFlareNodeColumns(ctx, node, changes); err != nil {
-		return nil, err
-	}
-
-	node.AccessToken = newToken
-	node.QuarantinedAt = nil
-	node.QuarantineReason = ""
-	node.Status = nodeStatusPending
+	applySecurityState(node, security)
 	node.LastSeenAt = nil
 	node.ComputeCapacityJSON, node.ComputeCapacityAt = "", nil
-
-	listener.EmitNodeTokenRevoked(ctx, listener.NodeTokenRevoked{
-		NodeID:   node.NodeID,
-		OldToken: oldToken,
-	})
 	return buildNodeView(node), nil
 }
 
-func truncateRunes(value string, limit int) string {
-	if limit <= 0 || value == "" {
-		return ""
-	}
-	runes := []rune(value)
-	if len(runes) <= limit {
-		return value
-	}
-	return string(runes[:limit])
+func credentialMatch(n *model.OpenFlareNode) cpnode.CredentialMatch {
+	return cpnode.CredentialMatch{ID: n.ID, NodeID: n.NodeID, AccessToken: n.AccessToken}
+}
+
+func applySecurityState(n *model.OpenFlareNode, state cpnode.SecurityState) {
+	n.AccessToken = state.AccessToken
+	n.Status = state.Status
+	n.QuarantinedAt = state.QuarantinedAt
+	n.QuarantineReason = state.Reason
+	n.UpdatedAt = state.UpdatedAt
 }

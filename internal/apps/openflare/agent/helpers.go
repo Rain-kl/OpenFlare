@@ -5,8 +5,6 @@ package agent
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
@@ -32,7 +30,6 @@ const (
 	openrestyStatusUnhealthy = "unhealthy"
 	openrestyStatusUnknown   = "unknown"
 	releaseChannelStable     = "stable"
-	randomTokenBytes         = 16
 	maxDatabaseTextLength    = 16000
 
 	defaultAgentHeartbeatInterval = 3000 // 默认心跳间隔 3 秒（毫秒）
@@ -41,22 +38,6 @@ const (
 	nodeTypeEdge                  = "edge_node"
 	unspecifiedNodeIP             = "0.0.0.0"
 )
-
-func newRandomToken() (string, error) {
-	buf := make([]byte, randomTokenBytes)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(buf), nil
-}
-
-func newServerNodeID() (string, error) {
-	token, err := newRandomToken()
-	if err != nil {
-		return "", err
-	}
-	return "node-" + token, nil
-}
 
 func normalizeOpenrestyStatus(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {

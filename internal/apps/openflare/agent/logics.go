@@ -198,13 +198,17 @@ func RegisterWithDiscovery(ctx context.Context, payload protocol.NodePayload, re
 
 func newDiscoveryIdentity(registrationKey string) (string, string, error) {
 	if registrationKey != "" {
-		return discoveryIdentity(registrationKey)
+		id, token, err := cpnode.DeriveDiscoveryCredentials(registrationKey)
+		if errors.Is(err, cpnode.ErrInvalidRegistrationKey) {
+			return "", "", newAgentError(http.StatusUnauthorized, errRegistrationKeyInvalid)
+		}
+		return id, token, err
 	}
-	nodeID, err := newServerNodeID()
+	nodeID, err := cpnode.NewServerNodeID()
 	if err != nil {
 		return "", "", err
 	}
-	token, err := newRandomToken()
+	token, err := cpnode.NewAccessToken()
 	return nodeID, token, err
 }
 
