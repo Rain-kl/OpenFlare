@@ -970,7 +970,7 @@ definitions:
         type: integer
       rows:
         items:
-          $ref: '#/definitions/model.OpenFlareApplyLog'
+          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_publication.ApplyLog'
         type: array
       total:
         type: integer
@@ -7033,6 +7033,35 @@ definitions:
       rolling:
         type: boolean
     type: object
+  github_com_Rain-kl_OpenFlare_internal_controlplane_publication.ApplyLog:
+    properties:
+      checksum:
+        type: string
+      created_at:
+        type: string
+      engine:
+        type: string
+      id:
+        type: integer
+      main_config_checksum:
+        type: string
+      message:
+        type: string
+      node_id:
+        type: string
+      payload_checksum:
+        type: string
+      release_sequence:
+        type: integer
+      result:
+        type: string
+      route_config_checksum:
+        type: string
+      support_file_count:
+        type: integer
+      version:
+        type: string
+    type: object
   github_com_Rain-kl_OpenFlare_internal_infra_task.TaskMeta:
     properties:
       asynq_task:
@@ -8951,35 +8980,6 @@ definitions:
         type: integer
       weight_override:
         type: number
-    type: object
-  model.OpenFlareApplyLog:
-    properties:
-      checksum:
-        type: string
-      created_at:
-        type: string
-      engine:
-        type: string
-      id:
-        type: integer
-      main_config_checksum:
-        type: string
-      message:
-        type: string
-      node_id:
-        type: string
-      payload_checksum:
-        type: string
-      release_sequence:
-        type: integer
-      result:
-        type: string
-      route_config_checksum:
-        type: string
-      support_file_count:
-        type: integer
-      version:
-        type: string
     type: object
   model.OpenFlareAttackEvent:
     properties:
@@ -12577,7 +12577,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/model.OpenFlareApplyLog'
+                  $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_publication.ApplyLog'
               type: object
         "400":
           description: 参数错误

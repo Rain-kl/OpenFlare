@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/agent"
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/config_version"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/migrator"
@@ -29,7 +29,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/platform/bootstrap"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -124,17 +123,17 @@ func TestCoreChainMigrationFlow(t *testing.T) {
 	defer cleanup()
 
 	ctx := context.Background()
-	stop := config_version.StartRefreshLoop(ctx)
+	stop := publication.StartRefreshLoop(ctx)
 	defer func() {
 		stopCtx, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
 		require.NoError(t, stop(stopCtx))
 	}()
 
-	var initial *model.ConfigVersion
+	var initial *publication.SiteRelease
 	require.Eventually(t, func() bool {
 		var err error
-		initial, err = repository.GetActivePingoraConfigVersion(ctx)
+		initial, err = publication.ActiveSiteRelease(ctx, "pingora")
 		return err == nil
 	}, time.Second, 10*time.Millisecond)
 	require.Contains(t, initial.SnapshotJSON, `"routes":[]`)
@@ -204,10 +203,10 @@ func TestCoreChainMigrationFlow(t *testing.T) {
 	})
 
 	t.Run("assemble saved configuration", func(t *testing.T) {
-		var active *model.ConfigVersion
+		var active *publication.SiteRelease
 		require.Eventually(t, func() bool {
 			var err error
-			active, err = repository.GetActivePingoraConfigVersion(ctx)
+			active, err = publication.ActiveSiteRelease(ctx, "pingora")
 			return err == nil && active.Version != initial.Version
 		}, time.Second, 10*time.Millisecond)
 		configVersion, configChecksum, releaseSequence = active.Version, active.Checksum, active.ReleaseSequence
@@ -216,8 +215,8 @@ func TestCoreChainMigrationFlow(t *testing.T) {
 		assert.Contains(t, active.SnapshotJSON, "core-chain.example.com")
 		assert.Greater(t, active.ReleaseSequence, initial.ReleaseSequence)
 
-		require.NoError(t, config_version.RefreshSiteSnapshot(ctx))
-		unchanged, err := repository.GetActivePingoraConfigMetadata(ctx)
+		require.NoError(t, publication.RefreshSiteSnapshot(ctx))
+		unchanged, err := publication.ActiveSiteMetadata(ctx)
 		require.NoError(t, err)
 		assert.Equal(t, configVersion, unchanged.Version)
 	})
@@ -342,31 +341,31 @@ func TestCoreChainMigrationFlow(t *testing.T) {
 		var route model.ProxyRoute
 		require.NoError(t, db.DB(ctx).Take(&route, proxyRouteID).Error)
 		require.NoError(t, db.DB(ctx).Model(&model.ProxyRoute{}).Where("id = ?", proxyRouteID).UpdateColumn("upstreams", "invalid JSON").Error)
-		require.Error(t, config_version.RefreshSiteSnapshot(ctx))
-		retained, err := repository.GetActivePingoraConfigMetadata(ctx)
+		require.Error(t, publication.RefreshSiteSnapshot(ctx))
+		retained, err := publication.ActiveSiteMetadata(ctx)
 		require.NoError(t, err)
 		assert.Equal(t, configVersion, retained.Version)
 
 		require.NoError(t, db.DB(ctx).Model(&model.ProxyRoute{}).Where("id = ?", proxyRouteID).UpdateColumn("upstreams", route.Upstreams).Error)
-		require.NoError(t, config_version.RefreshSiteSnapshot(ctx))
-		retained, err = repository.GetActivePingoraConfigMetadata(ctx)
+		require.NoError(t, publication.RefreshSiteSnapshot(ctx))
+		retained, err = publication.ActiveSiteMetadata(ctx)
 		require.NoError(t, err)
 		assert.Equal(t, configVersion, retained.Version)
 	})
 
 	t.Run("automatically clear the last route", func(t *testing.T) {
 		require.NoError(t, db.DB(ctx).Model(&model.ProxyRoute{}).Where("id = ?", proxyRouteID).Update("site_name", "updated-site").Error)
-		state, err := repository.GetEdgeSnapshotState(ctx)
+		sourceRevision, _, err := publication.SiteRevisions(ctx)
 		require.NoError(t, err)
 		require.NoError(t, db.DB(ctx).Model(&model.ProxyRoute{}).Where("id = ?", proxyRouteID).Update("enabled", false).Error)
-		stale, err := repository.StoreEdgeSnapshot(ctx, state.SourceRevision, &model.ConfigVersion{PayloadChecksum: "stale"})
+		stale, err := publication.CommitSiteSnapshot(ctx, sourceRevision, "", "", "stale")
 		require.NoError(t, err)
 		require.False(t, stale)
 
-		var empty *model.ConfigVersion
+		var empty *publication.SiteRelease
 		require.Eventually(t, func() bool {
 			var err error
-			empty, err = repository.GetActivePingoraConfigVersion(ctx)
+			empty, err = publication.ActiveSiteRelease(ctx, "pingora")
 			return err == nil && empty.Version != configVersion
 		}, 3*time.Second, 20*time.Millisecond)
 		assert.Contains(t, empty.SnapshotJSON, `"routes":[]`)
@@ -436,8 +435,8 @@ func TestMemoryOnlyTLSKeysAndQuarantineFlow(t *testing.T) {
 	require.Equal(t, http.StatusOK, routeResp.Code, routeResp.Body.String())
 
 	require.NoError(t, db.DB(ctx).Exec("UPDATE of_edge_snapshot_state SET source_revision = source_revision + 1 WHERE id = 1").Error)
-	require.NoError(t, config_version.RefreshSiteSnapshot(ctx))
-	active, err := repository.GetActivePingoraConfigVersion(ctx)
+	require.NoError(t, publication.RefreshSiteSnapshot(ctx))
+	active, err := publication.ActiveSiteRelease(ctx, "pingora")
 	require.NoError(t, err)
 	assert.Contains(t, active.SnapshotJSON, "secure.example.com")
 	assert.NotContains(t, active.SupportFilesJSON, "PRIVATE KEY")

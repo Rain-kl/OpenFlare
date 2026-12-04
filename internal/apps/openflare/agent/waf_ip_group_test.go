@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
@@ -30,7 +32,7 @@ func setupWAFIPGroupTestDB(t *testing.T) func() {
 	require.NoError(t, err)
 	require.NoError(t, sqliteDB.AutoMigrate(
 		&model.OpenFlareWAFIPGroup{},
-		&model.ConfigVersion{},
+		&fixtures.ConfigVersion{},
 	))
 
 	db.SetDB(sqliteDB)
@@ -59,7 +61,7 @@ func seedActiveConfigWithWAFIPGroup(t *testing.T, ctx context.Context, ipGroupID
 	snapshotJSON, err := json.Marshal(snapshot)
 	require.NoError(t, err)
 
-	require.NoError(t, db.DB(ctx).Create(&model.ConfigVersion{
+	require.NoError(t, db.DB(ctx).Create(&fixtures.ConfigVersion{
 		Version:      "20260618-001",
 		SnapshotJSON: string(snapshotJSON),
 		Checksum:     "test-checksum",
@@ -107,7 +109,7 @@ func seedActiveConfigWithWAFGraphIPGroup(t *testing.T, ctx context.Context, ipGr
 	snapshotJSON, err := json.Marshal(snapshot)
 	require.NoError(t, err)
 
-	require.NoError(t, db.DB(ctx).Create(&model.ConfigVersion{
+	require.NoError(t, db.DB(ctx).Create(&fixtures.ConfigVersion{
 		Version:      "20260713-graph-001",
 		SnapshotJSON: string(snapshotJSON),
 		Checksum:     "graph-test-checksum",
@@ -141,7 +143,7 @@ func TestChangedWAFIPGroupsForAgentRejectsMalformedIPMatchConfig(t *testing.T) {
 	defer cleanup()
 
 	ctx := context.Background()
-	require.NoError(t, db.DB(ctx).Create(&model.ConfigVersion{
+	require.NoError(t, db.DB(ctx).Create(&fixtures.ConfigVersion{
 		Version: "20260713-malformed-001",
 		SnapshotJSON: `{"waf":{"rule_groups":[{"id":7,"graph":{"entry":"match","nodes":{` +
 			`"match":{"type":"ip_match","config":{"ip_group_ids":"not-an-array"}}}}}],"bindings":[]}}`,

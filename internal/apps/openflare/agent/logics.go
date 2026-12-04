@@ -57,7 +57,7 @@ func RegisterWithAccessToken(ctx context.Context, authNode *model.OpenFlareNode,
 		if previous.Engine != engineOpenResty || payload.Engine != enginePingora {
 			return nil, newAgentConflictError(errNodeEngineChanged)
 		}
-		release, releaseErr := repository.GetActivePingoraConfigVersion(ctx)
+		release, releaseErr := publication.ActiveSiteRelease(ctx, "pingora")
 		if releaseErr != nil && !isActiveConfigNotFound(releaseErr) {
 			return nil, releaseErr
 		}
@@ -306,7 +306,7 @@ func reconcileHeartbeatEdgeUpdate(ctx context.Context, authNode *model.OpenFlare
 }
 
 // ReportApplyLog records an agent apply result.
-func ReportApplyLog(ctx context.Context, payload protocol.ApplyLogPayload) (*model.OpenFlareApplyLog, error) {
+func ReportApplyLog(ctx context.Context, payload protocol.ApplyLogPayload) (*publication.ApplyLog, error) {
 	now := time.Now()
 	payload = normalizeApplyLogPayload(payload)
 	if payload.NodeID == "" {
@@ -319,43 +319,7 @@ func ReportApplyLog(ctx context.Context, payload protocol.ApplyLogPayload) (*mod
 		return nil, newAgentValidationError(errInvalidApplyResult)
 	}
 
-	latest, err := repository.GetLatestOpenFlareApplyLogByNodeID(ctx, payload.NodeID)
-	if err != nil {
-		return nil, err
-	}
-	if payload.Engine != enginePingora && sameEngineApplyLog(latest, payload.Engine) &&
-		model.IsRepeatSuccessApplyLog(latest, payload.Version, payload.Checksum, payload.Result) {
-		previous, err := repository.UpdateOpenFlareNodeFromApplyResult(ctx, payload.NodeID, payload.Result, payload.Version, payload.Message, now)
-		if err != nil {
-			return nil, err
-		}
-		listener.EmitNodeConnectionChanged(ctx, previous, previous.Status, nodeStatusOnline, now)
-		return latest, nil
-	}
-
-	log := &model.OpenFlareApplyLog{
-		NodeID:              payload.NodeID,
-		Version:             payload.Version,
-		Result:              payload.Result,
-		Message:             payload.Message,
-		Checksum:            payload.Checksum,
-		MainConfigChecksum:  payload.MainConfigChecksum,
-		RouteConfigChecksum: payload.RouteConfigChecksum,
-		SupportFileCount:    payload.SupportFileCount,
-		Engine:              payload.Engine,
-		ReleaseSequence:     payload.ReleaseSequence,
-		PayloadChecksum:     payload.PayloadChecksum,
-		CreatedAt:           now,
-	}
-
-	previous, err := repository.CreateOpenFlareApplyLogAndUpdateNode(ctx, log, payload.Result, payload.Version, payload.Message)
-	if err != nil {
-		return nil, err
-	}
-	if previous != nil {
-		listener.EmitNodeConnectionChanged(ctx, previous, previous.Status, nodeStatusOnline, now)
-	}
-	return log, nil
+	return publication.RecordApplyLog(ctx, payload, now)
 }
 
 // ValidateDiscoveryToken delegates to the node package discovery token helper

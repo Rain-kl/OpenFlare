@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
@@ -83,3 +84,31 @@ func SetPolicy(ctx context.Context, routeID uint, enabled bool, config *edgeconf
 type ValidationError struct{ Err error }
 
 func (e *ValidationError) Error() string { return e.Err.Error() }
+
+// CompileSitePolicies validates configured policies for the enabled snapshot routes.
+func CompileSitePolicies(ctx context.Context, routeIDs []uint) (map[uint]Policy, error) {
+	rows, err := repository.ListOpenFlarePoWPolicies(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[uint]model.OpenFlarePoWPolicy, len(rows))
+	for _, row := range rows {
+		byID[row.RouteID] = row
+	}
+	policies := make(map[uint]Policy)
+	for _, id := range routeIDs {
+		row, found := byID[id]
+		if !found {
+			continue
+		}
+		var config edgeconfig.PoWConfig
+		if err := json.Unmarshal([]byte(row.Config), &config); err != nil {
+			return nil, fmt.Errorf("invalid PoW policy for route %d: %w", id, err)
+		}
+		if err := edgeconfig.ValidatePoWConfig(config); err != nil {
+			return nil, fmt.Errorf("invalid PoW policy for route %d: %w", id, err)
+		}
+		policies[id] = Policy{RouteID: id, Enabled: row.Enabled, Config: config}
+	}
+	return policies, nil
+}

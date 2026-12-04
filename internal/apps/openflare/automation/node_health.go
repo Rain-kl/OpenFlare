@@ -8,6 +8,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/observability"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"gorm.io/gorm"
@@ -69,7 +71,7 @@ func nodeHealth(ctx context.Context, _ identity, input map[string]string) (any, 
 	}
 	var desiredVersion string
 	if hasEdge {
-		active, err := repository.GetActivePingoraConfigMetadata(ctx)
+		active, err := publication.ActiveSiteMetadata(ctx)
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, operationFailed(ctx, nodeHealthOperation, err)
 		}

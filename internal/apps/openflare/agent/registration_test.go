@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -171,7 +173,7 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 func TestRegisterWithAccessTokenMigratesAnExistingEdge(t *testing.T) {
 	t.Cleanup(setupAgentAuthTestDB(t))
 	ctx := context.Background()
-	if err := db.DB(ctx).AutoMigrate(&model.ConfigVersion{}); err != nil {
+	if err := db.DB(ctx).AutoMigrate(&fixtures.ConfigVersion{}); err != nil {
 		t.Fatal(err)
 	}
 	seen := time.Now()
@@ -186,7 +188,7 @@ func TestRegisterWithAccessTokenMigratesAnExistingEdge(t *testing.T) {
 	if _, err := RegisterWithAccessToken(ctx, &node, pingora); err == nil || err.Error() != errPingoraReleaseRequired {
 		t.Fatalf("migration without a release: %v", err)
 	}
-	release := model.ConfigVersion{
+	release := fixtures.ConfigVersion{
 		Version: "pingora-test", Engine: enginePingora, IsActive: true,
 		SourceVersion: "shared-test", PayloadChecksum: "fixture-digest",
 	}

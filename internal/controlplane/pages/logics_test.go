@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages/internal/store"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
@@ -50,7 +52,7 @@ func setupPagesTestDB(t *testing.T) func() {
 		&store.PagesDeploymentFile{},
 		&store.PagesProjectSource{},
 		&store.PagesProjectSourceRuntime{},
-		&model.ConfigVersion{},
+		&fixtures.ConfigVersion{},
 		&model.SystemConfig{},
 	))
 	require.NoError(t, sqliteDB.Create(&model.User{
@@ -353,7 +355,7 @@ func TestOpenDeploymentPackageHydratesLegacyArtifactPath(t *testing.T) {
 	_, err = ActivateDeployment(ctx, project.ID, deployment.ID)
 	require.NoError(t, err)
 
-	require.NoError(t, db.DB(ctx).Create(&model.ConfigVersion{
+	require.NoError(t, db.DB(ctx).Create(&fixtures.ConfigVersion{
 		Version:          "v2026-legacy",
 		SnapshotJSON:     fmt.Sprintf(`{"routes":[{"upstream_type":"pages","pages_deployment":{"deployment_id":%d}}]}`, deployment.ID),
 		MainConfig:       "",
@@ -419,7 +421,7 @@ func TestOpenDeploymentPackageRequiresActiveConfigSnapshot(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "active configuration")
 
-	require.NoError(t, db.DB(ctx).Create(&model.ConfigVersion{
+	require.NoError(t, db.DB(ctx).Create(&fixtures.ConfigVersion{
 		Version:          "v2026-001",
 		SnapshotJSON:     fmt.Sprintf(`{"routes":[{"upstream_type":"pages","pages_deployment":{"deployment_id":%d}}]}`, deployment.ID),
 		MainConfig:       "",
@@ -473,7 +475,7 @@ func TestProjectLatestRejectsWhenNotOnActiveConfigOrNotActive(t *testing.T) {
 	_, _, err = GetProjectLatestPackageHash(ctx, readTestActiveSnapshot, project.ID)
 	require.Error(t, err)
 
-	require.NoError(t, db.DB(ctx).Create(&model.ConfigVersion{
+	require.NoError(t, db.DB(ctx).Create(&fixtures.ConfigVersion{
 		Version: "v-gate",
 		SnapshotJSON: fmt.Sprintf(
 			`{"routes":[{"upstream_type":"pages","pages_project_id":%d,"pages_deployment":{"project_id":%d,"deployment_id":%d}}]}`,
@@ -856,7 +858,8 @@ func TestOFPDReleaseRetentionAndIndependentClaims(t *testing.T) {
 }
 
 func readTestActiveSnapshot(ctx context.Context) (string, error) {
-	version, err := repository.GetActiveConfigVersion(ctx)
+	var version fixtures.ConfigVersion
+	err := db.DB(ctx).Where("is_active = ? AND engine = ?", true, "pingora").First(&version).Error
 	if err != nil {
 		return "", err
 	}

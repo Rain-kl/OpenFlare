@@ -10,13 +10,12 @@ import (
 	"testing"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/agent"
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/config_version"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/platform/bootstrap"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"github.com/stretchr/testify/assert"
@@ -66,8 +65,8 @@ func TestControlPlaneDualDBBaseline(t *testing.T) {
 		}, adminHeaders)
 		require.Equal(t, http.StatusOK, routeRec.Code, routeRec.Body.String())
 
-		require.NoError(t, config_version.RefreshSiteSnapshot(ctx))
-		active, err := repository.GetActivePingoraConfigVersion(ctx)
+		require.NoError(t, publication.RefreshSiteSnapshot(ctx))
+		active, err := publication.ActiveSiteRelease(ctx, "pingora")
 		require.NoError(t, err)
 		require.Contains(t, active.SnapshotJSON, "site.dualdb.example.com")
 

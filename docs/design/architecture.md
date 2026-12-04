@@ -78,6 +78,8 @@ OpenFlare Edge (TLS / WAF / PoW / 站点认证)
 
 ### 1. 配置编译与同步
 
+发布模块从主库的一致性快照读取站点绑定、WAF、PoW、证书和 Pages 输入，提交时检查源修订是否仍有效。发布摘要与当前版本一致时只推进编译修订。新版本提交后唤醒节点，周期心跳仍可发现该版本。节点应用回报由发布模块记录，并在同一事务更新符合版本条件的节点摘要。
+
 ```text
 控制台保存配置 -> 编译 sites.v1 / tunnel-routing.v1 / dns snapshot
                        |
@@ -93,11 +95,13 @@ OpenFlare Edge (TLS / WAF / PoW / 站点认证)
 
 | 领域 | 数据表 |
 | --- | --- |
-| **站点与路由** | `of_zones`、`of_zone_domains`、`of_proxy_routes`、`of_origins`、`of_config_versions`、`of_edge_snapshot_state`、`of_tls_certificates` |
+| **站点与路由** | `of_zones`、`of_zone_domains`、`of_proxy_routes`、`of_origins` |
+| **配置发布** | `of_config_versions`、`of_edge_snapshot_state`、`of_apply_logs` |
+| **证书** | `of_tls_certificates`、`of_node_cert_deliveries` |
 | **多云 DNS 指向** | `of_dns_accounts`、`of_cf_connections`、`of_cf_pointing_groups`、`of_cf_pointing_members` |
 | **SmartDNS 与网络质量** | `of_dns_instances`、`of_dns_policies`、`of_network_quality_matrix`、`of_as_topology_edges`、`of_traceroute_records`、`of_probe_targets`、`of_probe_target_states` |
 | **Pages 静态托管** | `of_pages_projects`、`of_pages_project_sources`、`of_pages_project_source_runtime`、`of_pages_deployments`、`of_pages_deployment_files` |
-| **节点与穿透** | `of_nodes`、`of_node_tags`、`of_node_tag_bindings`、`of_node_system_profiles`、`of_node_cert_deliveries`、`of_apply_logs`、`of_tunnels`、`of_tunnel_connectors`、`of_tunnel_attachments`、`of_tunnel_services` |
+| **节点与穿透** | `of_nodes`、`of_node_tags`、`of_node_tag_bindings`、`of_node_system_profiles`、`of_tunnels`、`of_tunnel_connectors`、`of_tunnel_attachments`、`of_tunnel_services` |
 | **WAF 与安全** | `of_waf_rule_groups`、`of_waf_ip_groups`、`of_waf_rule_group_bindings`、`of_waf_request_whitelist`、`of_attack_groups`、`of_pow_policies` |
 | **观测与日志库 (`logstore`)** | `of_node_access_logs`、`of_node_metric_snapshots`、`of_node_ping_records`、`of_network_quality_samples`、`of_dns_metric_snapshots`、`w_user_access_logs` |
 

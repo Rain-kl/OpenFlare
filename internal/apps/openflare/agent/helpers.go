@@ -374,10 +374,6 @@ func normalizeApplyLogPayload(payload protocol.ApplyLogPayload) protocol.ApplyLo
 	return payload
 }
 
-func sameEngineApplyLog(latest *model.OpenFlareApplyLog, engine string) bool {
-	return latest != nil && strings.EqualFold(strings.TrimSpace(latest.Engine), engine)
-}
-
 func isUniqueConstraintError(err error) bool {
 	if err == nil {
 		return false

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -143,8 +145,8 @@ func FetchNodeTLSKeys(ctx context.Context, node *model.OpenFlareNode, req protoc
 	}, nil
 }
 
-func loadActiveAllowedCertDigests(ctx context.Context) (*model.ConfigVersion, map[uint]string, error) {
-	version, err := repository.GetActivePingoraConfigVersion(ctx)
+func loadActiveAllowedCertDigests(ctx context.Context) (*publication.SiteRelease, map[uint]string, error) {
+	version, err := publication.ActiveSiteRelease(ctx, "pingora")
 	if isActiveConfigNotFound(err) {
 		return nil, nil, errTLSKeyNoActiveConfig
 	}
@@ -154,7 +156,7 @@ func loadActiveAllowedCertDigests(ctx context.Context) (*model.ConfigVersion, ma
 	if version.PayloadChecksum == "" {
 		return nil, nil, errTLSKeyNoActiveConfig
 	}
-	source, err := repository.GetConfigVersionSource(ctx, version)
+	source, err := publication.SiteReleaseSource(ctx, version)
 	if err != nil {
 		return nil, nil, err
 	}

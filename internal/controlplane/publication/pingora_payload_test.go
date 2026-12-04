@@ -1,7 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package config_version
+package publication
 
 import (
 	"context"
@@ -62,7 +62,7 @@ func TestRefreshSiteSnapshotCreatesAlignedPingoraPayload(t *testing.T) {
 	}).Error)
 
 	require.NoError(t, RefreshSiteSnapshot(ctx))
-	pingoraVersion, err := repository.GetActivePingoraConfigVersion(ctx)
+	pingoraVersion, err := ActiveSiteRelease(ctx, "pingora")
 	require.NoError(t, err)
 	require.Equal(t, int64(1), pingoraVersion.ReleaseSequence)
 

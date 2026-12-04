@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/config_version"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/node"
 	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -233,7 +233,7 @@ func (operation binding) execute(ctx context.Context, actor identity, input map[
 	} else {
 		result, failure = operation.run(db.WithPrimaryReads(ctx), actor, input)
 		if failure == nil && operation.Effect == automationcontract.EffectWrite {
-			config_version.RequestRefresh()
+			publication.RequestRefresh()
 		}
 	}
 	status := "OK"
@@ -356,7 +356,7 @@ func getNode(ctx context.Context, _ identity, input map[string]string) (any, *op
 	}
 	result := summarizeNode(view)
 	if view.NodeType == edgeNodeType {
-		active, err := repository.GetActivePingoraConfigMetadata(ctx)
+		active, err := publication.ActiveSiteMetadata(ctx)
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, operationFailed(ctx, nodeGetOperation, err)
 		}

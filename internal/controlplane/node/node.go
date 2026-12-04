@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/node/internal/store"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 )
 
@@ -303,4 +305,16 @@ func ListBasicMetaByIDs(ctx context.Context, nodeIDs []uint) (map[uint]BasicMeta
 		}
 	}
 	return out, nil
+}
+
+// RecordApplySummary updates compatibility columns in the caller's transaction.
+// The returned notification must run after the caller commits.
+func RecordApplySummary(ctx context.Context, nodeID, result, version, message string, now time.Time) (func(), error) {
+	previous, err := store.UpdateApplySummary(ctx, nodeID, result, version, message, now)
+	if err != nil {
+		return nil, err
+	}
+	return func() {
+		listener.EmitNodeConnectionChanged(db.WithoutTx(ctx), &previous, previous.Status, "online", now)
+	}, nil
 }

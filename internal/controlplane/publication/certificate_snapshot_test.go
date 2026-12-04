@@ -1,7 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package config_version
+package publication
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"strings"
 	"testing"
@@ -48,8 +49,8 @@ func TestBuildCertificateSupportFilesValidatesKeyAndOmitsPrivateKey(t *testing.T
 	})
 	require.NoError(t, err)
 	require.Len(t, files, 1)
-	assert.Equal(t, certificateCertFileName(certificate.ID), files[0].Path)
-	assert.Equal(t, normalizePEM(strings.TrimSpace(certPEM)), files[0].Content)
+	assert.Equal(t, fmt.Sprintf("%d.crt", certificate.ID), files[0].Path)
+	assert.Equal(t, strings.TrimSpace(certPEM)+"\n", files[0].Content)
 	assert.NotContains(t, files[0].Content, "PRIVATE KEY")
 	assert.NotContains(t, files[0].Content, "enc:v1:")
 

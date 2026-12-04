@@ -16,9 +16,8 @@ import (
 )
 
 const (
-	openFlareNodeStatusOnline   = "online"
-	openFlareApplyResultSuccess = "success"
-	ofcEndpointColumns          = "node_id, ip, ofc_peer_port, ofc_peer_certificate"
+	openFlareNodeStatusOnline = "online"
+	ofcEndpointColumns        = "node_id, ip, ofc_peer_port, ofc_peer_certificate"
 )
 
 // SingleOpenFlareOwner returns the only active administrator, when there is one.
@@ -327,26 +326,6 @@ func MarkExpiredOpenFlareNodesOffline(ctx context.Context, now time.Time) ([]mod
 		Where("last_seen_at < ? AND last_seen_at <> ?", now.Add(-model.OpenFlareNodeHeartbeatTimeout), time.Time{}).
 		UpdateColumn("status", "offline").Error
 	return nodes, err
-}
-
-// UpdateOpenFlareNodeFromApplyResult updates node status, last_seen, version and last_error after an apply report.
-// When applyResult is "success", current_version is set and last_error is cleared; otherwise last_error is set to message.
-func UpdateOpenFlareNodeFromApplyResult(ctx context.Context, nodeID, applyResult, version, message string, now time.Time) (*model.OpenFlareNode, error) {
-	conn := db.DB(db.WithPrimaryReads(ctx))
-	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
-	}
-	return updateOpenFlareNodeFromApplyResultTx(conn, nodeID, applyResult, version, message, now)
-}
-
-func updateOpenFlareNodeFromApplyResultTx(tx *gorm.DB, nodeID, applyResult, version, message string, now time.Time) (*model.OpenFlareNode, error) {
-	query := tx.Model(&model.OpenFlareNode{}).Where("node_id = ?", nodeID)
-	changes := map[string]any{"status": openFlareNodeStatusOnline, colLastSeenAt: now, "last_error": message}
-	if applyResult == openFlareApplyResultSuccess {
-		changes["current_version"] = version
-		changes["last_error"] = ""
-	}
-	return updateOpenFlareNodeRuntime(query, nil, changes)
 }
 
 // DeleteOpenFlareNode removes a node by primary key.

@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tunnel"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
@@ -161,7 +163,7 @@ func resourceDigest(body string) string {
 }
 
 func describeSiteSnapshot(ctx context.Context, _ *model.OpenFlareNode) (map[string]configResource, error) {
-	meta, err := getActiveConfigMeta(ctx)
+	meta, err := publication.ActiveSiteMetadata(ctx)
 	if isActiveConfigNotFound(err) {
 		return nil, nil
 	}
@@ -172,14 +174,11 @@ func describeSiteSnapshot(ctx context.Context, _ *model.OpenFlareNode) (map[stri
 		snapshotKey: {
 			ConfigResource: protocol.ConfigResource{SHA256: meta.PayloadChecksum, Revision: meta.Version, Metadata: meta},
 			pull: func(ctx context.Context) (string, error) {
-				active, err := GetActivePingoraConfig(ctx)
-				if err != nil {
-					return "", err
-				}
-				if active.ReleaseSequence != meta.ReleaseSequence {
+				payload, err := publication.PullSitePayload(ctx, meta.ReleaseSequence)
+				if errors.Is(err, publication.ErrSiteReleaseChanged) {
 					return "", errConfigResourceChanged
 				}
-				return active.PayloadJSON, nil
+				return payload, err
 			},
 		},
 	}, nil
@@ -189,14 +188,14 @@ func describePagesDelivery(ctx context.Context, node *model.OpenFlareNode) (map[
 	if node.Engine != enginePingora || node.NodeType != nodeTypeEdge {
 		return nil, nil
 	}
-	meta, err := getActiveConfigMeta(ctx)
+	meta, err := publication.ActiveSiteMetadata(ctx)
 	if isActiveConfigNotFound(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	projects, err := activePagesScope(ctx, meta)
+	projects, err := publication.PublishedPagesProjects(ctx, meta)
 	if err != nil {
 		return nil, err
 	}
