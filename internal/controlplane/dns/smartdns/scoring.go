@@ -219,28 +219,16 @@ func SelectNodes(in SelectInput) SelectionResult {
 	sortScoredNodes(pools.primary)
 
 	var chosen []scoredNode
-	if len(pools.primary) > 0 {
+	switch {
+	case len(pools.primary) > 0:
 		chosen, out.HysteresisApplied, out.ExploredNodeID = choosePrimaryAnswers(in, qtype, domainNorm, decision, pools.primary, now)
 		if out.ExploredNodeID != "" {
 			out.ExplorationUsed = true
 			out.TTL = minInt(out.TTL, explorationMaxTTL)
 		}
-	} else if routing := decision.Routing; routing != nil {
-		out.FallbackUsed = len(pools.backup) > 0
-		out.FallbackReason = "no_eligible_nodes"
-		if out.FallbackUsed {
-			out.FallbackReason = "branch_backup_pool"
-			maxAnswers := decision.MaxAnswers
-			if routing.Backup.MaxAnswers != nil {
-				maxAnswers = *routing.Backup.MaxAnswers
-			}
-			if routing.Backup.TTL != nil {
-				out.TTL = *routing.Backup.TTL
-			}
-			sortScoredNodes(pools.backup)
-			chosen = pools.backup[:minInt(maxAnswers, len(pools.backup))]
-		}
-	} else {
+	case decision.Routing != nil:
+		chosen = selectBackupPoolAnswers(decision, pools.backup, &out)
+	default:
 		// Stage 4: Mandatory Fallback Chain.
 		out.FallbackUsed = true
 		chosen, out.FallbackReason = runFallback(in, decision, pools.overloaded, pools.unfilteredOnline, pools.anyNonQuarantined)
@@ -248,6 +236,25 @@ func SelectNodes(in SelectInput) SelectionResult {
 
 	populateSelectedAnswers(&out, pools.traces, chosen)
 	return out
+}
+
+func selectBackupPoolAnswers(decision PolicyDecision, backup []scoredNode, out *SelectionResult) []scoredNode {
+	if len(backup) == 0 {
+		out.FallbackUsed = false
+		out.FallbackReason = "no_eligible_nodes"
+		return nil
+	}
+	out.FallbackUsed = true
+	out.FallbackReason = "branch_backup_pool"
+	maxAnswers := decision.MaxAnswers
+	if decision.Routing.Backup.MaxAnswers != nil {
+		maxAnswers = *decision.Routing.Backup.MaxAnswers
+	}
+	if decision.Routing.Backup.TTL != nil {
+		out.TTL = *decision.Routing.Backup.TTL
+	}
+	sortScoredNodes(backup)
+	return backup[:minInt(maxAnswers, len(backup))]
 }
 
 func normalizeQueryType(raw string) string {

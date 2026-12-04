@@ -177,6 +177,8 @@ type TunnelDeployView struct {
 }
 
 // TunnelIngressEdgeView describes one Edge eligible for connector attachment.
+//
+//nolint:revive // keeps explicit Tunnel prefix to match sibling Tunnel*View types and preserve Swagger schema
 type TunnelIngressEdgeView struct {
 	ID      uint   `json:"id"`
 	Name    string `json:"name"`
@@ -463,27 +465,46 @@ func updateTunnelLocked(ctx context.Context, id uint, input TunnelInput) (*model
 	if tunnel.OwnerUserID != input.ownerID || input.ownerID == 0 {
 		return nil, newNotFoundError(errTunnelNotFound)
 	}
+	if err := applyTunnelUpdateFields(ctx, tunnel, name, input); err != nil {
+		return nil, err
+	}
+
+	if err := repository.UpdateTunnelFields(ctx, tunnel,
+		"name", "description", "region_id", "ha_relay_count",
+		"client_proxy_url", "allowed_target_cidrs_json",
+		"blocked_target_cidrs_json", "max_connectors", "enabled", "config_revision",
+		"auto_update_enabled", "update_channel", "update_tag", "metadata_json",
+	); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, newValidationError(errTunnelRegionInvalid)
+		}
+		return nil, err
+	}
+	return tunnel, nil
+}
+
+func applyTunnelUpdateFields(ctx context.Context, tunnel *model.Tunnel, name string, input TunnelInput) error {
 	haCount := input.HARelayCount
 	if haCount == 0 {
 		haCount = tunnel.HARelayCount
 	}
 	if haCount < 1 || haCount > 10 {
-		return nil, newValidationError(errTunnelHACountInvalid)
+		return newValidationError(errTunnelHACountInvalid)
 	}
 	allowedCIDRs, err := normalizeCIDRList(input.AllowedTargetCIDRs)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	blockedCIDRs, err := updatedTunnelBlockedCIDRs(ctx, tunnel, input.BlockedTargetCIDRs)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if input.MaxConnectors < 0 {
-		return nil, newValidationError(errTunnelMaxConnectorsInvalid)
+		return newValidationError(errTunnelMaxConnectorsInvalid)
 	}
 	channel, err := normalizeUpdateChannel(input.UpdateChannel)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	tunnel.Name = name
@@ -491,7 +512,7 @@ func updateTunnelLocked(ctx context.Context, id uint, input TunnelInput) (*model
 	if input.RegionID != nil && (tunnel.RegionID == nil || *input.RegionID != *tunnel.RegionID) {
 		tunnel.RegionID = input.RegionID
 		if err := validateRegionServiceBindings(ctx, tunnel); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	tunnel.HARelayCount = haCount
@@ -509,23 +530,11 @@ func updateTunnelLocked(ctx context.Context, id uint, input TunnelInput) (*model
 	if input.Metadata != nil {
 		metaJSON, err := encodeJSONObject(input.Metadata)
 		if err != nil {
-			return nil, newValidationError(errInvalidJSONPayload)
+			return newValidationError(errInvalidJSONPayload)
 		}
 		tunnel.MetadataJSON = metaJSON
 	}
-
-	if err := repository.UpdateTunnelFields(ctx, tunnel,
-		"name", "description", "region_id", "ha_relay_count",
-		"client_proxy_url", "allowed_target_cidrs_json",
-		"blocked_target_cidrs_json", "max_connectors", "enabled", "config_revision",
-		"auto_update_enabled", "update_channel", "update_tag", "metadata_json",
-	); err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, newValidationError(errTunnelRegionInvalid)
-		}
-		return nil, err
-	}
-	return tunnel, nil
+	return nil
 }
 
 func validateRegionServiceBindings(ctx context.Context, tun *model.Tunnel) error {
