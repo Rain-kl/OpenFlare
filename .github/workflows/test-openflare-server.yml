@@ -63,10 +63,12 @@ jobs:
       - name: Architecture, license, and codegen guards
         run: |
           set -euo pipefail
-          if rg -n 'db\.DB\(|db\.Redis' internal/model --glob '*.go' -g '!*_test.go'; then
+          if [ -d internal/model ] && rg -n 'db\.DB\(|db\.Redis' internal/model --glob '*.go' -g '!*_test.go'; then
             echo 'error: internal/model must not access db.DB or db.Redis (non-test code)' >&2
             exit 1
           fi
+          go test -count=1 ./internal/controlplane -run TestArchitecture
+          go test -count=1 ./internal/repository/logstore -run TestAppsMustNotImportLogBackendDirectly
           tools/lint/update_go_license.sh --check
           node tools/codegen/generate-attack-rule-ids.mjs --check
           go run ./tools/codegen/generate-automation-catalog -check

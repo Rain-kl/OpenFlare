@@ -3,6 +3,11 @@
 
 package db
 
+import "errors"
+
+// ErrDatabaseNotInitialized indicates the primary relational DB handle is nil.
+var ErrDatabaseNotInitialized = errors.New("database is not initialized")
+
 const (
 	errRedisHashSetFailed    = "failed to set redis hash: %w"
 	errRedisHashDeleteFailed = "failed to delete redis hash field: %w"

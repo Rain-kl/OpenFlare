@@ -1,0 +1,506 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: Elastic-2.0
+
+package controlplane
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+)
+
+const (
+	modulePrefix            = "github.com/Rain-kl/OpenFlare/"
+	controlPlanePrefix      = modulePrefix + "internal/controlplane/"
+	legacyOpenFlarePrefix   = modulePrefix + "internal/apps/openflare/"
+	legacyRepoImportPath    = modulePrefix + "internal/repository"
+	logstoreImportPath      = modulePrefix + "internal/repository/logstore"
+	persistenceImportPath   = modulePrefix + "internal/infra/persistence"
+	gormImportPath          = "gorm.io/gorm"
+	gormClauseImportPath    = "gorm.io/gorm/clause"
+	controlPlaneStoreMarker = "/internal/store"
+)
+
+// allowedControlPlaneDeps defines the strict directed acyclic graph across controlplane modules.
+var allowedControlPlaneDeps = map[string][]string{
+	"node":           {},
+	"dns/account":    {},
+	"compute":        {"node"},
+	"pages":          {},
+	"tunnel":         {"node", "compute"},
+	"certificate":    {"dns/account"},
+	"performance":    {"node"},
+	"site":           {"node", "certificate", "pages", "compute", "tunnel"},
+	"networkquality": {"node"},
+	"security":       {"site"},
+	"dns/pointing":   {"dns/account", "site", "node"},
+	"dns/smartdns":   {"dns/account", "dns/pointing", "node", "networkquality"},
+	"observability":  {"node", "compute", "tunnel"},
+	"nodeops":        {"node", "networkquality", "compute", "site", "observability"},
+	"publication": {
+		"node", "site", "security", "certificate", "pages", "compute",
+		"tunnel", "performance", "dns/smartdns", "dns/pointing", "networkquality",
+	},
+	"orchestrator": {
+		"node", "site", "security", "certificate", "pages", "compute",
+		"tunnel", "performance", "dns/account", "dns/pointing", "dns/smartdns",
+		"networkquality", "observability", "nodeops", "publication",
+	},
+}
+
+// allowedLogstoreModules lists controlplane modules permitted to import internal/repository/logstore.
+var allowedLogstoreModules = map[string]bool{
+	"compute":        true,
+	"security":       true,
+	"observability":  true,
+	"networkquality": true,
+	"dns/smartdns":   true,
+	"nodeops":        true,
+	"publication":    true,
+}
+
+// legacyOpenFlareRepoExceptions freezes the remaining internal/apps/openflare/* -> internal/repository edges
+// and records the target retirement stage for each exception.
+var legacyOpenFlareRepoExceptions = map[string]string{
+	"agent":          "stage-3",
+	"apply_log":      "stage-3",
+	"automation":     "stage-5",
+	"cloudflare":     "stage-4",
+	"compute":        "stage-1",
+	"config_version": "stage-3",
+	"credential":     "stage-3",
+	"dashboard":      "stage-4",
+	"dnsaccount":     "stage-4",
+	"exec":           "stage-4",
+	"geoip":          "stage-4",
+	"netintel":       "stage-4",
+	"netquality":     "stage-4",
+	"nettools":       "stage-4",
+	"node":           "stage-4",
+	"observability":  "stage-4",
+	"option":         "stage-5",
+	"origin":         "stage-3",
+	"pages":          "stage-2",
+	"performance":    "stage-3",
+	"ping":           "stage-4",
+	"pow":            "stage-3",
+	"proxy_route":    "stage-3",
+	"smartdns":       "stage-4",
+	"tasks":          "stage-5",
+	"tls":            "stage-4",
+	"topology":       "stage-4",
+	"tunnel":         "stage-4",
+	"uptimekuma":     "stage-4",
+	"waf":            "stage-3",
+	"zone":           "stage-4",
+}
+
+type listedPackage struct {
+	ImportPath string   `json:"ImportPath"`
+	Dir        string   `json:"Dir"`
+	GoFiles    []string `json:"GoFiles"`
+	Imports    []string `json:"Imports"`
+}
+
+func TestArchitectureBoundaries(t *testing.T) {
+	repoRoot, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatalf("resolve repo root: %v", err)
+	}
+	cmd := exec.Command("go", "list", "-json", "./cmd/...", "./internal/...", "./pkg/...", "./tools/...")
+	cmd.Dir = repoRoot
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list -json: %v", err)
+	}
+	pkgs, err := decodeListedPackages(out)
+	if err != nil {
+		t.Fatalf("decode go list output: %v", err)
+	}
+	violations := checkArchitecture(pkgs, allowedControlPlaneDeps, legacyOpenFlareRepoExceptions)
+	for _, violation := range violations {
+		t.Error(violation)
+	}
+}
+
+func TestArchitectureGuardDetectsViolations(t *testing.T) {
+	t.Run("detects controlplane importing global repository", func(t *testing.T) {
+		pkgs := []listedPackage{{
+			ImportPath: controlPlanePrefix + "compute",
+			Imports:    []string{legacyRepoImportPath},
+		}}
+		violations := checkArchitecture(pkgs, allowedControlPlaneDeps, map[string]string{})
+		assertContainsViolation(t, violations, "must not import legacy global repository")
+	})
+
+	t.Run("detects disallowed cross-module dependency", func(t *testing.T) {
+		pkgs := []listedPackage{{
+			ImportPath: controlPlanePrefix + "node",
+			Imports:    []string{controlPlanePrefix + "site"},
+		}}
+		violations := checkArchitecture(pkgs, allowedControlPlaneDeps, map[string]string{})
+		assertContainsViolation(t, violations, `disallowed cross-module import: "node" -> "site"`)
+	})
+
+	t.Run("detects cycle in module DAG", func(t *testing.T) {
+		cyclic := map[string][]string{
+			"a": {"b"},
+			"b": {"a"},
+		}
+		violations := checkAllowedDepsAcyclic(cyclic)
+		assertContainsViolation(t, violations, "cycle in allowedControlPlaneDeps")
+	})
+
+	t.Run("detects unlisted legacy openflare repository import", func(t *testing.T) {
+		pkgs := []listedPackage{{
+			ImportPath: legacyOpenFlarePrefix + "newpkg",
+			Imports:    []string{legacyRepoImportPath},
+		}}
+		violations := checkArchitecture(pkgs, allowedControlPlaneDeps, map[string]string{})
+		assertContainsViolation(t, violations, `unlisted internal/apps/openflare package "newpkg" imports internal/repository`)
+	})
+
+	t.Run("detects stale legacy exception", func(t *testing.T) {
+		exceptions := map[string]string{"retiredpkg": "stage-1"}
+		violations := checkArchitecture(nil, allowedControlPlaneDeps, exceptions)
+		assertContainsViolation(t, violations, `stale legacy repository exception "retiredpkg"`)
+	})
+
+	t.Run("detects exported gorm.DB and direct db.DB outside internal/store", func(t *testing.T) {
+		dir := t.TempDir()
+		src := `package foo
+
+import (
+	"context"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+type BadPort struct {
+	Handle *gorm.DB
+}
+
+func BadFunc(tx *gorm.DB) error {
+	_ = clause.Locking{}
+	_ = db.DB(context.Background())
+	return tx.Error
+}
+`
+		if err := os.WriteFile(filepath.Join(dir, "seam.go"), []byte(src), 0o600); err != nil {
+			t.Fatalf("write temp seam.go: %v", err)
+		}
+		pkgs := []listedPackage{{
+			ImportPath: controlPlanePrefix + "node",
+			Dir:        dir,
+			GoFiles:    []string{"seam.go"},
+			Imports:    []string{persistenceImportPath, gormImportPath, gormClauseImportPath},
+		}}
+		violations := checkArchitecture(pkgs, allowedControlPlaneDeps, map[string]string{})
+		assertContainsViolation(t, violations, "must not import gorm.io/gorm/clause")
+		assertContainsViolation(t, violations, "must not call db.DB(")
+		assertContainsViolation(t, violations, "exported symbol BadPort references gorm.DB")
+		assertContainsViolation(t, violations, "exported symbol BadFunc references gorm.DB")
+	})
+}
+
+func assertContainsViolation(t *testing.T, violations []string, needle string) {
+	t.Helper()
+	for _, v := range violations {
+		if strings.Contains(v, needle) {
+			return
+		}
+	}
+	t.Fatalf("expected violation containing %q, got %v", needle, violations)
+}
+
+func decodeListedPackages(raw []byte) ([]listedPackage, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	var pkgs []listedPackage
+	for {
+		var pkg listedPackage
+		if err := dec.Decode(&pkg); err != nil {
+			if err == io.EOF {
+				return pkgs, nil
+			}
+			return nil, err
+		}
+		pkgs = append(pkgs, pkg)
+	}
+}
+
+func checkArchitecture(
+	pkgs []listedPackage,
+	dag map[string][]string,
+	legacyExceptions map[string]string,
+) []string {
+	violations := checkAllowedDepsAcyclic(dag)
+	seenLegacyRepo := make(map[string]bool)
+
+	for _, pkg := range pkgs {
+		if pkg.ImportPath == modulePrefix+"internal/controlplane" {
+			continue
+		}
+		if strings.HasPrefix(pkg.ImportPath, controlPlanePrefix) {
+			violations = append(violations, checkControlPlanePackage(pkg, dag)...)
+			continue
+		}
+		if strings.HasPrefix(pkg.ImportPath, legacyOpenFlarePrefix) {
+			sub := strings.TrimPrefix(pkg.ImportPath, legacyOpenFlarePrefix)
+			top := strings.Split(sub, "/")[0]
+			if slices.Contains(pkg.Imports, legacyRepoImportPath) {
+				seenLegacyRepo[top] = true
+				stage, ok := legacyExceptions[top]
+				if !ok || strings.TrimSpace(stage) == "" {
+					violations = append(violations, fmt.Sprintf(
+						"unlisted internal/apps/openflare package %q imports internal/repository (%s)",
+						top, pkg.ImportPath,
+					))
+				}
+			}
+		}
+	}
+
+	var keys []string
+	for k := range legacyExceptions {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if !seenLegacyRepo[k] {
+			violations = append(violations, fmt.Sprintf(
+				"stale legacy repository exception %q (target %s): remove it now that internal/repository is no longer imported",
+				k, legacyExceptions[k],
+			))
+		}
+	}
+	return violations
+}
+
+func checkAllowedDepsAcyclic(dag map[string][]string) []string {
+	var violations []string
+	const (
+		unvisited = 0
+		visiting  = 1
+		visited   = 2
+	)
+	state := make(map[string]int, len(dag))
+	var nodes []string
+	for k := range dag {
+		nodes = append(nodes, k)
+	}
+	sort.Strings(nodes)
+
+	var dfs func(node string, stack []string)
+	dfs = func(node string, stack []string) {
+		state[node] = visiting
+		for _, dep := range dag[node] {
+			if _, exists := dag[dep]; !exists {
+				violations = append(violations, fmt.Sprintf("allowedControlPlaneDeps[%q] references unknown module %q", node, dep))
+				continue
+			}
+			switch state[dep] {
+			case visiting:
+				violations = append(violations, fmt.Sprintf("cycle in allowedControlPlaneDeps: %s -> %s", strings.Join(append(stack, dep), " -> "), dep))
+			case unvisited:
+				dfs(dep, append(stack, dep))
+			}
+		}
+		state[node] = visited
+	}
+	for _, n := range nodes {
+		if state[n] == unvisited {
+			dfs(n, []string{n})
+		}
+	}
+	return violations
+}
+
+func controlPlaneModule(importPath string) string {
+	rest := strings.TrimPrefix(importPath, controlPlanePrefix)
+	if rest == "" {
+		return ""
+	}
+	parts := strings.Split(rest, "/")
+	if parts[0] == "dns" && len(parts) >= 2 {
+		return parts[0] + "/" + parts[1]
+	}
+	return parts[0]
+}
+
+func isControlPlaneStorePackage(importPath string) bool {
+	return strings.Contains(importPath, controlPlaneStoreMarker)
+}
+
+func checkControlPlanePackage(pkg listedPackage, dag map[string][]string) []string {
+	var violations []string
+	mod := controlPlaneModule(pkg.ImportPath)
+	allowedDeps, known := dag[mod]
+	if !known {
+		violations = append(violations, fmt.Sprintf("unknown controlplane module %q in %s", mod, pkg.ImportPath))
+	}
+
+	for _, imp := range pkg.Imports {
+		if imp == legacyRepoImportPath || strings.HasPrefix(imp, legacyRepoImportPath+"/") {
+			if imp != logstoreImportPath || !allowedLogstoreModules[mod] {
+				violations = append(violations, fmt.Sprintf("%s must not import legacy global repository %s", pkg.ImportPath, imp))
+			}
+		}
+		if strings.HasPrefix(imp, controlPlanePrefix) {
+			depMod := controlPlaneModule(imp)
+			if depMod != "" && depMod != mod && !slices.Contains(allowedDeps, depMod) {
+				violations = append(violations, fmt.Sprintf("disallowed cross-module import: %q -> %q (%s imports %s)", mod, depMod, pkg.ImportPath, imp))
+			}
+		}
+	}
+
+	if !isControlPlaneStorePackage(pkg.ImportPath) && pkg.Dir != "" {
+		violations = append(violations, checkControlPlaneSeamFiles(pkg)...)
+	}
+	return violations
+}
+
+func checkControlPlaneSeamFiles(pkg listedPackage) []string {
+	var violations []string
+	fset := token.NewFileSet()
+	for _, fileName := range pkg.GoFiles {
+		if strings.HasSuffix(fileName, "_test.go") {
+			continue
+		}
+		fullPath := filepath.Join(pkg.Dir, fileName)
+		fileAST, err := parser.ParseFile(fset, fullPath, nil, 0)
+		if err != nil {
+			violations = append(violations, fmt.Sprintf("parse %s: %v", fullPath, err))
+			continue
+		}
+		gormAliases, dbAliases := collectSeamAliases(fileAST)
+		for _, imp := range fileAST.Imports {
+			if strings.Trim(imp.Path.Value, `"`) == gormClauseImportPath {
+				violations = append(violations, fmt.Sprintf("%s (%s) outside internal/store must not import %s", pkg.ImportPath, fileName, gormClauseImportPath))
+			}
+		}
+		violations = append(violations, inspectControlPlaneFileAST(pkg.ImportPath, fileName, fileAST, gormAliases, dbAliases)...)
+	}
+	return violations
+}
+
+func collectSeamAliases(fileAST *ast.File) (gormAliases, dbAliases map[string]bool) {
+	gormAliases = make(map[string]bool)
+	dbAliases = make(map[string]bool)
+	for _, imp := range fileAST.Imports {
+		path := strings.Trim(imp.Path.Value, `"`)
+		name := ""
+		if imp.Name != nil {
+			name = imp.Name.Name
+		}
+		switch path {
+		case gormImportPath:
+			if name == "" {
+				name = "gorm"
+			}
+			if name != "_" && name != "." {
+				gormAliases[name] = true
+			}
+		case persistenceImportPath:
+			if name == "" {
+				name = "db"
+			}
+			if name != "_" && name != "." {
+				dbAliases[name] = true
+			}
+		}
+	}
+	return gormAliases, dbAliases
+}
+
+func inspectControlPlaneFileAST(pkgPath, fileName string, fileAST *ast.File, gormAliases, dbAliases map[string]bool) []string {
+	var violations []string
+	if len(dbAliases) > 0 {
+		ast.Inspect(fileAST, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			ident, ok := sel.X.(*ast.Ident)
+			if ok && dbAliases[ident.Name] && sel.Sel.Name == "DB" {
+				violations = append(violations, fmt.Sprintf("%s (%s) outside internal/store must not call %s.DB(", pkgPath, fileName, ident.Name))
+			}
+			return true
+		})
+	}
+	if len(gormAliases) > 0 {
+		for _, decl := range fileAST.Decls {
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				hasRecv := d.Recv != nil && nodeContainsGormDB(d.Recv, gormAliases)
+				if ast.IsExported(d.Name.Name) && (hasRecv || nodeContainsGormDB(d.Type, gormAliases)) {
+					violations = append(violations, fmt.Sprintf("%s (%s): exported symbol %s references gorm.DB", pkgPath, fileName, d.Name.Name))
+				}
+			case *ast.GenDecl:
+				for _, spec := range d.Specs {
+					switch s := spec.(type) {
+					case *ast.TypeSpec:
+						if ast.IsExported(s.Name.Name) && s.Type != nil && nodeContainsGormDB(s.Type, gormAliases) {
+							violations = append(violations, fmt.Sprintf("%s (%s): exported symbol %s references gorm.DB", pkgPath, fileName, s.Name.Name))
+						}
+					case *ast.ValueSpec:
+						hasType := s.Type != nil && nodeContainsGormDB(s.Type, gormAliases)
+						for _, ident := range s.Names {
+							if ast.IsExported(ident.Name) && (hasType || exprListContainsGormDB(s.Values, gormAliases)) {
+								violations = append(violations, fmt.Sprintf("%s (%s): exported symbol %s references gorm.DB", pkgPath, fileName, ident.Name))
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	return violations
+}
+
+func exprListContainsGormDB(exprs []ast.Expr, gormAliases map[string]bool) bool {
+	for _, expr := range exprs {
+		if expr != nil && nodeContainsGormDB(expr, gormAliases) {
+			return true
+		}
+	}
+	return false
+}
+
+func nodeContainsGormDB(root ast.Node, gormAliases map[string]bool) bool {
+	if root == nil {
+		return false
+	}
+	found := false
+	ast.Inspect(root, func(node ast.Node) bool {
+		if found {
+			return false
+		}
+		sel, ok := node.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		ident, ok := sel.X.(*ast.Ident)
+		if ok && gormAliases[ident.Name] && sel.Sel.Name == "DB" {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}

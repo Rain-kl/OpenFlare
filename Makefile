@@ -41,10 +41,12 @@ build-embedded:
 code-check:
 	@echo "==> Architecture guards..."
 	@command -v rg >/dev/null 2>&1 || { echo 'error: rg (ripgrep) is required for architecture guards' >&2; exit 1; }
-	@if rg -n 'db\.DB\(|db\.Redis' internal/model --glob '*.go' -g '!*_test.go' ; then \
+	@if [ -d internal/model ] && rg -n 'db\.DB\(|db\.Redis' internal/model --glob '*.go' -g '!*_test.go' ; then \
 		echo 'error: internal/model must not access db.DB or db.Redis (non-test code)' >&2; \
 		exit 1; \
 	fi
+	go test -count=1 ./internal/controlplane -run TestArchitecture
+	go test -count=1 ./internal/repository/logstore -run TestAppsMustNotImportLogBackendDirectly
 	node tools/codegen/generate-attack-rule-ids.mjs --check
 	go run ./tools/codegen/generate-automation-catalog -check
 	golangci-lint run
