@@ -57,7 +57,7 @@ func TestGetStatsWildcardHosts(t *testing.T) {
 			}
 			// 直接登记域名，隔离流量统计与业务层域名校验的回归范围。
 			for _, domain := range tt.domains {
-				if err := cpsite.CreateZoneDomain(ctx, &model.ZoneDomain{ZoneID: site.ID, Domain: domain}); err != nil {
+				if err := cpsite.CreateZoneDomain(ctx, &cpsite.ZoneDomain{ZoneID: site.ID, Domain: domain}); err != nil {
 					t.Fatalf("CreateZoneDomain(%q) error = %v, want nil", domain, err)
 				}
 			}

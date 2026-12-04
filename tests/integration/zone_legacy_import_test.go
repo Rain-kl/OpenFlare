@@ -8,6 +8,8 @@ import (
 	"database/sql"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/zone"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/migrator"
@@ -20,7 +22,7 @@ import (
 func TestZoneCreateRespectsImportedIDNIdentity(t *testing.T) {
 	gormDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
 	require.NoError(t, err)
-	require.NoError(t, gormDB.AutoMigrate(&model.Zone{}, &model.ZoneDomain{}, &model.TLSCertificate{}, &model.CFPointingGroup{}, &model.CFPointingMember{}))
+	require.NoError(t, gormDB.AutoMigrate(&fixtures.Zone{}, &fixtures.ZoneDomain{}, &model.TLSCertificate{}, &model.CFPointingGroup{}, &model.CFPointingMember{}))
 
 	require.NoError(t, gormDB.Create(&model.TLSCertificate{
 		ID:            7,

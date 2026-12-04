@@ -6,6 +6,8 @@ package publication
 import (
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
@@ -25,9 +27,9 @@ func TestSmartDNSDomainRoutesKeepPublicationOrderAndIgnoreStaleMembers(t *testin
 		disabled := enabled
 		disabled.Name, disabled.Enabled = "Disabled", false
 		require.NoError(t, conn.Create([]*model.CFPointingGroup{&enabled, &empty, &disabled}).Error)
-		first := model.ZoneDomain{ZoneID: 1, Domain: " First.Example. "}
-		second := model.ZoneDomain{ZoneID: 1, Domain: "second.example"}
-		require.NoError(t, conn.Create([]*model.ZoneDomain{&first, &second}).Error)
+		first := fixtures.ZoneDomain{ZoneID: 1, Domain: " First.Example. "}
+		second := fixtures.ZoneDomain{ZoneID: 1, Domain: "second.example"}
+		require.NoError(t, conn.Create([]*fixtures.ZoneDomain{&first, &second}).Error)
 		require.NoError(t, conn.Create([]model.CFPointingMember{
 			{GroupID: enabled.ID, ZoneDomainID: second.ID},
 			{GroupID: enabled.ID, ZoneDomainID: 99999},

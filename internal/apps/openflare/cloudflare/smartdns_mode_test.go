@@ -89,7 +89,7 @@ func TestSmartDNSTargetModeForcedNonProxiedCNAMEAndReconcile(t *testing.T) {
 	assert.False(t, created.DefaultProxied)
 	assert.GreaterOrEqual(t, dirtyEvents, 1)
 
-	domain := model.ZoneDomain{ZoneID: 1, Domain: "www.example.com"}
+	domain := fixtures.ZoneDomain{ZoneID: 1, Domain: "www.example.com"}
 	require.NoError(t, db.DB(ctx).Create(&domain).Error)
 
 	// CreateMember forces proxied=false even if input asks for proxied=true.

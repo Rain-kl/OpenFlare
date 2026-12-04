@@ -34,7 +34,7 @@ func ListHandler(c *gin.Context) {
 // @Produce json
 // @Security SessionCookie
 // @Param body body zone.Input true "Zone 参数"
-// @Success 200 {object} response.Any{data=model.Zone}
+// @Success 200 {object} response.Any{data=View}
 // @Failure 400 {object} response.Any
 // @Failure 409 {object} response.Any
 // @Failure 500 {object} response.Any
@@ -107,7 +107,7 @@ func GetStatsHandler(c *gin.Context) {
 // @Security SessionCookie
 // @Param id path int true "Zone ID"
 // @Param body body zone.Input true "Zone 参数"
-// @Success 200 {object} response.Any{data=model.Zone}
+// @Success 200 {object} response.Any{data=View}
 // @Failure 400 {object} response.Any
 // @Failure 404 {object} response.Any
 // @Failure 409 {object} response.Any
@@ -161,7 +161,7 @@ func DeleteHandler(c *gin.Context) {
 // @Security SessionCookie
 // @Param id path int true "Zone ID"
 // @Param body body zone.DomainInput true "域名参数"
-// @Success 200 {object} response.Any{data=model.ZoneDomain}
+// @Success 200 {object} response.Any{data=DomainView}
 // @Failure 400 {object} response.Any
 // @Failure 404 {object} response.Any
 // @Failure 409 {object} response.Any
@@ -193,7 +193,7 @@ func CreateDomainHandler(c *gin.Context) {
 // @Param id path int true "Zone ID"
 // @Param domainId path int true "域名 ID"
 // @Param body body zone.DomainInput true "域名参数"
-// @Success 200 {object} response.Any{data=model.ZoneDomain}
+// @Success 200 {object} response.Any{data=DomainView}
 // @Failure 400 {object} response.Any
 // @Failure 404 {object} response.Any
 // @Failure 409 {object} response.Any

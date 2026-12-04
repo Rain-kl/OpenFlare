@@ -25,6 +25,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -46,15 +47,15 @@ func TestRefreshSiteSnapshotCreatesAlignedPingoraPayload(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	route := &model.ProxyRoute{
+	route := &cpsite.ProxyRoute{
 		SiteName: "pingora-site", OriginURL: "http://origin.ping.example:8080",
 		Upstreams: `["http://origin.ping.example:8080"]`, Enabled: true,
 		EnableHTTPS: true, EnableHTTP2: true, RedirectHTTP: true,
 	}
 	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, route))
-	zone := &model.Zone{Domain: "ping.example.com"}
+	zone := &fixtures.Zone{Domain: "ping.example.com"}
 	require.NoError(t, db.DB(ctx).Create(zone).Error)
-	require.NoError(t, db.DB(ctx).Create(&model.ZoneDomain{
+	require.NoError(t, db.DB(ctx).Create(&fixtures.ZoneDomain{
 		ZoneID: zone.ID, ProxyRouteID: &route.ID, Domain: "pingora.example.com", CertID: &certificate.ID,
 	}).Error)
 

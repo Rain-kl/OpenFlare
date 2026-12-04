@@ -12,8 +12,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -57,7 +58,7 @@ func TestUpdateAndDeleteOriginWithReferencedRoutesAndHTTPErrors(t *testing.T) {
 	cleanup := setupOriginTestDB(t)
 	defer cleanup()
 	ctx := context.Background()
-	require.NoError(t, db.DB(ctx).AutoMigrate(&model.ProxyRoute{}, &model.ZoneDomain{}))
+	require.NoError(t, db.DB(ctx).AutoMigrate(&fixtures.ProxyRoute{}, &fixtures.ZoneDomain{}))
 
 	router := setupOriginRouter()
 
@@ -66,7 +67,7 @@ func TestUpdateAndDeleteOriginWithReferencedRoutesAndHTTPErrors(t *testing.T) {
 	secondary, err := CreateOrigin(ctx, Input{Name: "Secondary", Address: "origin-2.internal"})
 	require.NoError(t, err)
 
-	route := &model.ProxyRoute{
+	route := &fixtures.ProxyRoute{
 		SiteName:  "site-a",
 		OriginID:  &primary.ID,
 		OriginURL: "https://origin-1.internal:8443/api",
@@ -85,7 +86,7 @@ func TestUpdateAndDeleteOriginWithReferencedRoutesAndHTTPErrors(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "2001:db8::10", updated.Address)
 
-	var stored model.ProxyRoute
+	var stored fixtures.ProxyRoute
 	require.NoError(t, db.DB(ctx).First(&stored, route.ID).Error)
 	assert.Equal(t, "https://[2001:db8::10]:8443/api", stored.OriginURL)
 	assert.Equal(t, `["https://[2001:db8::10]:8443/api","https://backup.internal:8443/api"]`, stored.Upstreams)

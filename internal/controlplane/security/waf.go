@@ -11,7 +11,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/security/internal/store"
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // WAFRuleGroup is the configuration of a rule graph.
@@ -141,8 +140,8 @@ func ListWAFRuleGroupBindings(ctx context.Context) ([]WAFRuleGroupBinding, error
 }
 
 // ListWAFRuleGroupSites returns proxy routes in the rule group's scope.
-func ListWAFRuleGroupSites(ctx context.Context, groupID uint, global bool) ([]model.ProxyRoute, error) {
-	var routes []model.ProxyRoute
+func ListWAFRuleGroupSites(ctx context.Context, groupID uint, global bool) ([]*cpsite.ProxyRoute, error) {
+	var routes []*cpsite.ProxyRoute
 	err := db.WithinReadSnapshot(ctx, func(txCtx context.Context) error {
 		if global {
 			var listErr error

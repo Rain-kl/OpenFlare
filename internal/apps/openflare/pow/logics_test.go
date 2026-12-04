@@ -12,7 +12,6 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/orchestrator"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -23,7 +22,7 @@ func TestIndependentPolicyLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := conn.AutoMigrate(&model.ProxyRoute{}, &fixtures.OpenFlarePoWPolicy{}, &model.ZoneDomain{}); err != nil {
+	if err := conn.AutoMigrate(&fixtures.ProxyRoute{}, &fixtures.OpenFlarePoWPolicy{}, &fixtures.ZoneDomain{}); err != nil {
 		t.Fatal(err)
 	}
 	db.SetDB(conn)
@@ -37,7 +36,7 @@ func TestIndependentPolicyLifecycle(t *testing.T) {
 		}
 	})
 	for _, id := range []uint{1, 2} {
-		if err := conn.Create(&model.ProxyRoute{ID: id, SiteName: "site", OriginURL: "http://127.0.0.1"}).Error; err != nil {
+		if err := conn.Create(&fixtures.ProxyRoute{ID: id, SiteName: "site", OriginURL: "http://127.0.0.1"}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}

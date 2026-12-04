@@ -124,7 +124,7 @@ func SyncToUptimeKuma(ctx context.Context) error {
 	return nil
 }
 
-func filterExpectedRoutes(allRoutes []*model.ProxyRoute, config *kumaConfig) []*model.ProxyRoute {
+func filterExpectedRoutes(allRoutes []*cpsite.ProxyRoute, config *kumaConfig) []*cpsite.ProxyRoute {
 	scope := config.MonitorScope
 	if scope == "selected" {
 		selectedList := strings.Split(config.SelectedSites, ",")
@@ -135,7 +135,7 @@ func filterExpectedRoutes(allRoutes []*model.ProxyRoute, config *kumaConfig) []*
 				selectedMap[trimmedName] = true
 			}
 		}
-		var expectedRoutes []*model.ProxyRoute
+		var expectedRoutes []*cpsite.ProxyRoute
 		for _, route := range allRoutes {
 			if route.Enabled && selectedMap[route.SiteName] {
 				expectedRoutes = append(expectedRoutes, route)
@@ -144,7 +144,7 @@ func filterExpectedRoutes(allRoutes []*model.ProxyRoute, config *kumaConfig) []*
 		return expectedRoutes
 	}
 
-	var expectedRoutes []*model.ProxyRoute
+	var expectedRoutes []*cpsite.ProxyRoute
 	for _, route := range allRoutes {
 		if route.Enabled {
 			expectedRoutes = append(expectedRoutes, route)
@@ -219,7 +219,7 @@ func filterOpenFlareMonitors(monitors map[string]Monitor, openFlareTagID int) ma
 	return existingOpenFlareMonitors
 }
 
-func routeMonitorURL(ctx context.Context, route *model.ProxyRoute) (string, error) {
+func routeMonitorURL(ctx context.Context, route *cpsite.ProxyRoute) (string, error) {
 	if route == nil {
 		return "", errors.New("proxy route is nil")
 	}

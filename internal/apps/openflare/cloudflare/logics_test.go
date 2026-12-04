@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
@@ -35,7 +37,7 @@ func TestCheckNodeFailoverContinuesAfterDispatchError(t *testing.T) {
 		t.Fatalf("Update(group backup) error = %v", err)
 	}
 
-	zoneDomain := model.ZoneDomain{ZoneID: 1, Domain: "second.example.com"}
+	zoneDomain := fixtures.ZoneDomain{ZoneID: 1, Domain: "second.example.com"}
 	if err := db.DB(ctx).Create(&zoneDomain).Error; err != nil {
 		t.Fatalf("Create(zoneDomain) error = %v", err)
 	}
@@ -86,7 +88,7 @@ func TestBatchEnableProxyContinuesAfterDispatchError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberByID() error = %v", err)
 	}
-	zoneDomain := model.ZoneDomain{ZoneID: 1, Domain: "second.example.com"}
+	zoneDomain := fixtures.ZoneDomain{ZoneID: 1, Domain: "second.example.com"}
 	if err := db.DB(ctx).Create(&zoneDomain).Error; err != nil {
 		t.Fatalf("Create(zoneDomain) error = %v", err)
 	}
@@ -247,8 +249,8 @@ func TestMoveMemberAndBatchOperations(t *testing.T) {
 		}
 
 		// Create 2 additional members in sourceGroup
-		domain2 := model.ZoneDomain{ZoneID: 1, Domain: "test2.example.com"}
-		domain3 := model.ZoneDomain{ZoneID: 1, Domain: "test3.example.com"}
+		domain2 := fixtures.ZoneDomain{ZoneID: 1, Domain: "test2.example.com"}
+		domain3 := fixtures.ZoneDomain{ZoneID: 1, Domain: "test3.example.com"}
 		if err := db.DB(ctx).Create(&domain2).Error; err != nil {
 			t.Fatalf("Create(domain2) error = %v", err)
 		}
@@ -299,8 +301,8 @@ func TestMoveMemberAndBatchOperations(t *testing.T) {
 		}
 
 		// Create members to remove
-		domain4 := model.ZoneDomain{ZoneID: 1, Domain: "test4.example.com"}
-		domain5 := model.ZoneDomain{ZoneID: 1, Domain: "test5.example.com"}
+		domain4 := fixtures.ZoneDomain{ZoneID: 1, Domain: "test4.example.com"}
+		domain5 := fixtures.ZoneDomain{ZoneID: 1, Domain: "test5.example.com"}
 		if err := db.DB(ctx).Create(&domain4).Error; err != nil {
 			t.Fatalf("Create(domain4) error = %v", err)
 		}

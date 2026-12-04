@@ -8,7 +8,6 @@ import (
 	"context"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 )
 
@@ -119,7 +118,7 @@ func ListSnapshotRoutes(ctx context.Context) ([]SnapshotRoute, error) {
 		return nil, db.ErrDatabaseNotInitialized
 	}
 	var routes []SnapshotRoute
-	if err := conn.Session(&gorm.Session{}).Model(&model.ProxyRoute{}).
+	if err := conn.Session(&gorm.Session{}).Model(&proxyRouteRow{}).
 		Where("enabled = ?", true).Order("id asc").Find(&routes).Error; err != nil {
 		return nil, err
 	}
@@ -133,7 +132,7 @@ func ListSnapshotRoutes(ctx context.Context) ([]SnapshotRoute, error) {
 		ids[i] = route.ID
 	}
 	var domains []SnapshotDomain
-	if err := conn.Model(&model.ZoneDomain{}).Select("proxy_route_id", "domain", "cert_id").
+	if err := conn.Model(&zoneDomainRow{}).Select("proxy_route_id", "domain", "cert_id").
 		Where("proxy_route_id IN ?", ids).Order("id asc").Find(&domains).Error; err != nil {
 		return nil, err
 	}

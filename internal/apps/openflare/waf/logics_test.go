@@ -11,7 +11,6 @@ import (
 
 	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,7 +30,7 @@ func setupWAFTestDB(t *testing.T) func() {
 		&fixtures.OpenFlareWAFRuleGroupBinding{},
 		&fixtures.OpenFlareAttackGroup{},
 		&fixtures.OpenFlareWAFWhitelistEntry{},
-		&model.OriginProxyRoute{},
+		&fixtures.ProxyRoute{},
 	))
 
 	db.SetDB(sqliteDB)

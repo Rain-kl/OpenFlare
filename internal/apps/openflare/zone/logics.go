@@ -15,7 +15,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/orchestrator"
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/routeidentity"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
@@ -26,6 +25,12 @@ type Input struct {
 	Domain string `json:"domain"`
 }
 
+// View is a registered root domain returned by the zone API.
+type View = cpsite.Zone // @name model.Zone
+
+// DomainView is a domain binding returned by the zone API.
+type DomainView = cpsite.ZoneDomain // @name model.ZoneDomain
+
 // DomainInput is the mutable Zone-domain payload.
 type DomainInput struct {
 	Domain string `json:"domain"`
@@ -34,8 +39,8 @@ type DomainInput struct {
 
 // Overview joins a Zone with its explicit domains.
 type Overview struct {
-	Zone    model.Zone         `json:"zone"`
-	Domains []model.ZoneDomain `json:"domains"`
+	Zone    cpsite.Zone         `json:"zone"`
+	Domains []cpsite.ZoneDomain `json:"domains"`
 }
 
 // CleanupUnlinkedDomainsResult reports how many unlinked domains were deleted from a Zone.
@@ -85,12 +90,12 @@ func validateZoneDomainInput(ctx context.Context, zoneDomain, rawDomain string, 
 }
 
 // Create persists a validated registered root.
-func Create(ctx context.Context, input Input) (*model.Zone, error) {
+func Create(ctx context.Context, input Input) (*View, error) {
 	domain, err := validateZoneRootDomain(input.Domain)
 	if err != nil {
 		return nil, err
 	}
-	zone := &model.Zone{Domain: domain}
+	zone := &cpsite.Zone{Domain: domain}
 	if err := cpsite.CreateZone(ctx, zone); err != nil {
 		if db.IsUniqueConstraintError(err) {
 			return nil, conflictErr(ErrDomainExists)
@@ -101,7 +106,7 @@ func Create(ctx context.Context, input Input) (*model.Zone, error) {
 }
 
 // Update replaces a Zone's mutable fields.
-func Update(ctx context.Context, id uint, input Input) (*model.Zone, error) {
+func Update(ctx context.Context, id uint, input Input) (*View, error) {
 	zone, err := cpsite.GetZoneByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -163,7 +168,7 @@ func GetOverview(ctx context.Context, id uint) (*Overview, error) {
 }
 
 // CreateDomain adds a validated exact or wildcard hostname to a Zone.
-func CreateDomain(ctx context.Context, zoneID uint, input DomainInput) (*model.ZoneDomain, error) {
+func CreateDomain(ctx context.Context, zoneID uint, input DomainInput) (*DomainView, error) {
 	zone, err := cpsite.GetZoneByID(ctx, zoneID)
 	if err != nil {
 		return nil, err
@@ -172,7 +177,7 @@ func CreateDomain(ctx context.Context, zoneID uint, input DomainInput) (*model.Z
 	if err != nil {
 		return nil, err
 	}
-	item := &model.ZoneDomain{ZoneID: zoneID, Domain: domain, CertID: input.CertID}
+	item := &cpsite.ZoneDomain{ZoneID: zoneID, Domain: domain, CertID: input.CertID}
 	if err := cpsite.CreateZoneDomain(ctx, item); err != nil {
 		if db.IsUniqueConstraintError(err) {
 			return nil, conflictErr(ErrDomainExists)
@@ -183,7 +188,7 @@ func CreateDomain(ctx context.Context, zoneID uint, input DomainInput) (*model.Z
 }
 
 // UpdateDomain replaces a Zone-domain's mutable fields.
-func UpdateDomain(ctx context.Context, zoneID, id uint, input DomainInput) (*model.ZoneDomain, error) {
+func UpdateDomain(ctx context.Context, zoneID, id uint, input DomainInput) (*DomainView, error) {
 	item, err := cpsite.GetZoneDomainByZoneAndID(ctx, zoneID, id)
 	if err != nil {
 		return nil, err
@@ -206,7 +211,7 @@ func UpdateDomain(ctx context.Context, zoneID, id uint, input DomainInput) (*mod
 	return item, nil
 }
 
-func deleteUnboundDomain(ctx context.Context, item *model.ZoneDomain, memberID uint) (bool, error) {
+func deleteUnboundDomain(ctx context.Context, item *cpsite.ZoneDomain, memberID uint) (bool, error) {
 	if memberID != 0 {
 		if delErr := cf.DeleteManagedRecord(ctx, memberID); delErr != nil {
 			logger.WarnF(ctx, "[Zone] delete managed Cloudflare record failed for domain %s (member_id=%d): %v", item.Domain, memberID, delErr)

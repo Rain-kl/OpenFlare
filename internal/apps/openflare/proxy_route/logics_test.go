@@ -7,6 +7,8 @@ import (
 	"context"
 	"testing"
 
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
+
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
@@ -26,27 +28,27 @@ func setupProxyRouteTestDB(t *testing.T) func() {
 	sqliteDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
 	require.NoError(t, err)
 	require.NoError(t, sqliteDB.AutoMigrate(
-		&model.ProxyRoute{},
+		&fixtures.ProxyRoute{},
 		&fixtures.OpenFlarePoWPolicy{},
-		&model.Origin{},
-		&model.Zone{},
-		&model.ZoneDomain{},
+		&fixtures.Origin{},
+		&fixtures.Zone{},
+		&fixtures.ZoneDomain{},
 		&model.TLSCertificate{},
 	))
 	db.SetDB(sqliteDB)
 	return func() { db.SetDB(nil) }
 }
 
-func createZoneDomain(t *testing.T, ctx context.Context, domain string, certID *uint) *model.ZoneDomain {
+func createZoneDomain(t *testing.T, ctx context.Context, domain string, certID *uint) *fixtures.ZoneDomain {
 	t.Helper()
-	zone := &model.Zone{Domain: "example.com"}
-	var existing model.Zone
+	zone := &fixtures.Zone{Domain: "example.com"}
+	var existing fixtures.Zone
 	if err := db.DB(ctx).Where("domain = ?", zone.Domain).First(&existing).Error; err == nil {
 		zone = &existing
 	} else {
 		require.NoError(t, db.DB(ctx).Create(zone).Error)
 	}
-	item := &model.ZoneDomain{ZoneID: zone.ID, Domain: domain, CertID: certID}
+	item := &fixtures.ZoneDomain{ZoneID: zone.ID, Domain: domain, CertID: certID}
 	require.NoError(t, db.DB(ctx).Create(item).Error)
 	return item
 }
@@ -115,7 +117,7 @@ func TestPagesRouteLocksAndRevalidatesTargetProject(t *testing.T) {
 	assert.Equal(t, projectID, *view.PagesProjectID)
 
 	require.NoError(t, conn.Exec("DELETE FROM of_pages_projects WHERE id = ?", projectID).Error)
-	route := &model.ProxyRoute{UpstreamType: edgeconfig.UpstreamTypePages, PagesProjectID: &projectID}
+	route := &cpsite.ProxyRoute{UpstreamType: edgeconfig.UpstreamTypePages, PagesProjectID: &projectID}
 	err = db.WithinTx(ctx, func(txCtx context.Context) error {
 		return lockPagesProjectsForRouteMutation(txCtx, 0, route)
 	})
@@ -126,7 +128,7 @@ func TestRouteCanMoveAwayFromAlreadyMissingPagesProject(t *testing.T) {
 	testdb.OpenMigratedSQLite(t)
 	ctx := t.Context()
 	missingProjectID := uint(404)
-	route := &model.ProxyRoute{UpstreamType: "direct"}
+	route := &cpsite.ProxyRoute{UpstreamType: "direct"}
 
 	err := db.WithinTx(ctx, func(txCtx context.Context) error {
 		return lockPagesProjectsForRouteMutation(txCtx, missingProjectID, route)

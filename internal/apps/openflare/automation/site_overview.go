@@ -100,7 +100,7 @@ func siteOverview(ctx context.Context, _ identity, input map[string]string) (any
 
 func assembleSiteOverview(
 	query model.OpenFlareAccessLogQuery,
-	routes []*model.ProxyRoute,
+	routes []*cpsite.ProxyRoute,
 	rows []analytics.OpenFlareAccessLogSiteTraffic,
 	totals analytics.OpenFlareAccessLogTrafficSummary,
 	statuses []observability.DistributionItem,

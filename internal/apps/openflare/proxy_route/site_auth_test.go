@@ -6,13 +6,13 @@ package proxy_route
 import (
 	"testing"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 )
 
 func TestApplyProxyRouteAuthPreservesAndRotatesKey(t *testing.T) {
 	ttl := 24
 	input := Input{EnableHTTPS: true, BasicAuthUsername: "visitor", BasicAuthPassword: "secret", SiteAuthTTLHours: &ttl}
-	var route model.ProxyRoute
+	var route cpsite.ProxyRoute
 	if err := applyProxyRouteAuth(&route, &input); err != nil {
 		t.Fatal(err)
 	}

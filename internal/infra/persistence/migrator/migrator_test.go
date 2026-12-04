@@ -324,35 +324,35 @@ func TestMigrateInitializesSQLiteDatabase(t *testing.T) {
 	if sqliteDB.Migrator().HasTable("of_managed_domains") {
 		t.Error("Migrate() should drop of_managed_domains after phase-2 cleanup")
 	}
-	if sqliteDB.Migrator().HasColumn(&model.ProxyRoute{}, "domain") {
+	if sqliteDB.Migrator().HasColumn(&fixtures.ProxyRoute{}, "domain") {
 		t.Error("Migrate() should drop of_proxy_routes.domain after phase-2 cleanup")
 	}
-	if sqliteDB.Migrator().HasColumn(&model.ProxyRoute{}, "domains") {
+	if sqliteDB.Migrator().HasColumn(&fixtures.ProxyRoute{}, "domains") {
 		t.Error("Migrate() should drop of_proxy_routes.domains after phase-2 cleanup")
 	}
-	if sqliteDB.Migrator().HasColumn(&model.ProxyRoute{}, "cert_id") {
+	if sqliteDB.Migrator().HasColumn(&fixtures.ProxyRoute{}, "cert_id") {
 		t.Error("Migrate() should drop of_proxy_routes.cert_id after phase-2 cleanup")
 	}
-	if sqliteDB.Migrator().HasColumn(&model.ProxyRoute{}, "cert_ids") {
+	if sqliteDB.Migrator().HasColumn(&fixtures.ProxyRoute{}, "cert_ids") {
 		t.Error("Migrate() should drop of_proxy_routes.cert_ids after phase-2 cleanup")
 	}
-	if sqliteDB.Migrator().HasColumn(&model.ProxyRoute{}, "domain_cert_ids") {
+	if sqliteDB.Migrator().HasColumn(&fixtures.ProxyRoute{}, "domain_cert_ids") {
 		t.Error("Migrate() should drop of_proxy_routes.domain_cert_ids after phase-2 cleanup")
 	}
 
-	zone := model.Zone{Domain: "example.com"}
+	zone := fixtures.Zone{Domain: "example.com"}
 	if err := sqliteDB.Create(&zone).Error; err != nil {
 		t.Fatalf("Migrate() create Zone error = %v", err)
 	}
-	if err := sqliteDB.Create(&model.Zone{Domain: zone.Domain}).Error; err == nil {
+	if err := sqliteDB.Create(&fixtures.Zone{Domain: zone.Domain}).Error; err == nil {
 		t.Error("Migrate() allowed duplicate of_zones.domain")
 	}
 
-	domain := model.ZoneDomain{ZoneID: zone.ID, Domain: "api.example.com"}
+	domain := fixtures.ZoneDomain{ZoneID: zone.ID, Domain: "api.example.com"}
 	if err := sqliteDB.Create(&domain).Error; err != nil {
 		t.Fatalf("Migrate() create ZoneDomain error = %v", err)
 	}
-	if err := sqliteDB.Create(&model.ZoneDomain{ZoneID: zone.ID, Domain: domain.Domain}).Error; err == nil {
+	if err := sqliteDB.Create(&fixtures.ZoneDomain{ZoneID: zone.ID, Domain: domain.Domain}).Error; err == nil {
 		t.Error("Migrate() allowed duplicate of_zone_domains.domain")
 	}
 
