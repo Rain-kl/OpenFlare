@@ -23,7 +23,7 @@ Wavelet 将「对象存储」与「上传业务」分为两层，**禁止混用�
 ```text
 业务模块 ──► upload.Ingest / upload.Remove（唯一写入门禁）
                 ├── storage.Backend.Put/Get/Delete
-                ├── repository.CreateUpload（仅 upload 内部）
+                ├── upload/internal/store 写入元数据
                 └── RecordUploadStatsAdd/Remove（ingest 内置，禁止业务直调）
 ```
 
@@ -39,7 +39,6 @@ storage.Active(ctx); backend.Put(...)
 
 // ❌ 旁路写 w_uploads
 db.DB(ctx).Create(&model.Upload{})
-repository.CreateUpload(ctx, upload)   // 仅 internal/apps/upload 允许
 
 // ❌ 手动维护统计
 upload.ApplyUploadStatsAdd(ctx, upload)  // 已 Deprecated
@@ -142,7 +141,7 @@ _, err := upload.RemoveOwned(ctx, userID, uploadID)
 ### 读取已存储对象（不上传）
 
 ```go
-uploadRec, err := repository.GetActiveUploadByID(ctx, uploadID)
+uploadRec, err := upload.GetUploadByID(ctx, uploadID)
 obj, err := upload.OpenStoredObject(ctx, &uploadRec)
 defer obj.Body.Close()
 ```
@@ -156,7 +155,7 @@ defer obj.Body.Close()
 推荐 **两步流程**（先上传、后提交业务）：
 
 1. 前端 `POST /api/v1/upload` → 获得 `upload.id`
-2. 业务 API 接收 `upload_id`，用 `repository.GetActiveUploadByID` 校验存在且 `status` 为 active
+2. 业务 API 接收 `upload_id`，用 `upload.GetUploadByID` 读取元数据，再按业务规则检查状态、用途与访问权限
 3. （可选）校验 `upload.Type` 是否为预期业务类型
 4. 将 `upload_id` 写入业务表字段（如 `cover_file_id`）
 
@@ -256,7 +255,7 @@ upload.Ingest(ctx, upload.IngestRequest{ Policy: upload.PolicyResolveExisting, .
 
 完成文件上传相关开发后，确认：
 
-- [ ] 业务模块无 `repository.CreateUpload` / `SoftDeleteUpload` 调用
+- [ ] 上传表和统计的写入均经过上传模块
 - [ ] 业务模块无 `storage.Active` + `Put` 直接写文件
 - [ ] 业务表存 `upload_id`，不存 `file_path`
 - [ ] Worker 摄取使用正确的 `Policy`

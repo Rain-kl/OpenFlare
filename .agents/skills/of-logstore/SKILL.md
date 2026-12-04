@@ -18,7 +18,7 @@ description: "OpenFlare / Wavelet：当新增或修改日志/分析用途表（�
 - 关闭 ClickHouse 后仍要能写、能查
 - 不参与网站/节点/证书等事务一致性
 
-**不要**做成日志表：Zone、节点、配置版本、任务执行、上传元数据。这些走主库 `repository`。
+**不要**做成日志表：Zone、节点、配置版本、任务执行、上传元数据。这些状态由所属模块写入关系型主库。
 
 当前日志域：
 
@@ -32,7 +32,7 @@ description: "OpenFlare / Wavelet：当新增或修改日志/分析用途表（�
 
 | 层级 | 路径 | 职责 |
 | :--- | :--- | :--- |
-| 抽象 | `internal/repository/logstore` | 接口 + `Active`/`BuildForMigration`；apps **只**面向这里或 `repository` 门面 |
+| 抽象 | `internal/repository/logstore` | 接口 + `Active`/`BuildForMigration`；业务调用方经观测模块使用日志查询，分析库驱动由 logstore 持有 |
 | CH 实现 | `logstore/clickhouse_store.go` + `logstore/ch_*.go` | 原生批量（`PrepareBatch` / `Append` / `Send`）+ 聚合 SQL |
 | 主库实现 | `logstore/postgres_store.go` | PG（按月分区）与 SQLite（普通表）共用 GORM |
 | Model | `internal/model/analytics` | 实体与批量 SQL，无 IO |

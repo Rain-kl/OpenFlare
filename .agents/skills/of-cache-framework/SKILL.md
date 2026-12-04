@@ -22,7 +22,7 @@ description: "Wavelet 项目专用：当新增或修改业务缓存（RAM/Redis/
 
 ## 标准模式（金标准）
 
-参考：`internal/repository/system_config_cache.go` + `GetSystemConfigByKey` / `ListSystemConfigsByKeys`。
+参考：`internal/infra/settings/cache.go` + `GetSystemConfigByKey` / `ListSystemConfigsByKeys`。
 
 | 层级 | 技术 | 职责 |
 | :--- | :--- | :--- |
@@ -118,13 +118,13 @@ func startThingCacheInvalidationListener() {
 
 | 域 | 文件 | L1 | L2 | pub/sub |
 | :--- | :--- | :--- | :--- | :--- |
-| 系统配置 | `repository/system_config_cache.go` | `pkg/cache/store` | ❌ 无 Redis 缓存 | `system:config_broadcast` (别名 `system:config_invalidation`) ✅ |
+| 系统配置 | `internal/infra/settings/cache.go` | `pkg/cache/store` | ❌ 无 Redis 缓存 | `system:config_broadcast` (别名 `system:config_invalidation`) ✅ |
 | CAPTCHA 运行时 | `apps/cap/runtime_settings.go` | atomic.Pointer | （借配置 Redis） | 订阅 `system:config_invalidation` ✅ |
 | 上传元数据 | `apps/upload/cache/meta_cache.go` | Otter | Redis JSON | `upload:meta_invalidation` ✅ |
 | 上传访问白名单 | `apps/upload/cache/access_cache.go` | 进程内 TTL | （借配置读路径） | `upload:file_access_invalidation` ✅ |
-| Auth Source | `repository/auth_source_cache.go` | Otter | Redis JSON | `oauth:auth_source_invalidation` ✅ |
+| Auth Source | `internal/controlplane/identity/internal/store/auth_source_cache.go` | Otter | Redis JSON | `oauth:auth_source_invalidation` ✅ |
 | OAuth 用户/Token | `apps/oauth/cache.go` | 自研 map | Redis JSON | ❌ 无 pub/sub（历史债） |
-| 推送渠道 | `repository/push_channel.go` | 无 | Redis JSON | ❌ 仅 Redis Del |
+| 推送渠道 | `internal/apps/admin/push/internal/store/push_channel.go` | 无 | Redis JSON | ❌ 仅 Redis Del |
 | Storage 驱动 | `internal/infra/objectstore/storage.go` | RWMutex 快照 | — | `storage:config_invalidation` ✅ |
 
 ## 新增缓存工作流
@@ -149,7 +149,7 @@ func startThingCacheInvalidationListener() {
 | `ingest.persistUploadRecord` 创建成功 | `SetUploadMetaCache` |
 | `ingest.Remove` / `RemoveOwned` | `InvalidateUploadMetaCache` |
 | `task/cleanup.go` 软删除 pending 文件 | `InvalidateUploadMetaCache` |
-| 直接 `repository.SoftDeleteUpload` | **禁止** — 必须走 `upload.Remove` |
+| 直接软删除上传表记录 | **禁止** — 必须走 `upload.Remove` |
 
 ## 禁止写法
 
@@ -195,7 +195,7 @@ func Invalidate(ctx context.Context, id uint64) {
 ## 验证清单
 
 ```bash
-go test ./internal/repository/... ./internal/apps/upload/...
+go test ./internal/infra/settings ./internal/controlplane/identity/... ./internal/apps/upload/...
 make code-check
 ```
 
@@ -211,7 +211,7 @@ make code-check
 
 - L1 引擎：`pkg/cache/ram/cache.go`
 - DB/Redis 助手：`internal/infra/persistence/redis.go`（`GetJSON`, `SetJSON`, `HGetJSON`, `PrefixedKey`）
-- 金标准：`internal/repository/system_config_cache.go`
+- 金标准：`internal/infra/settings/cache.go`
 - 上传元数据：`internal/apps/upload/meta_cache.go`
-- Auth Source：`internal/repository/auth_source_cache.go`
+- Auth Source：`internal/controlplane/identity/internal/store/auth_source_cache.go`
 - 性能文档：`docs/PERFORMANCE.md`
