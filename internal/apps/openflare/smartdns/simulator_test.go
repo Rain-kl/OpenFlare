@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"testing"
 	"time"
@@ -63,11 +64,11 @@ func setupSmartDNSTestDB(t *testing.T) func() {
 	testdb.OpenMigratedSQLite(t)
 	testhelper.SetupLogStoresForTest(t)
 	qualityapi.RegisterDefault(mockQualityProvider{})
-	defaultSnapshotManager = NewSnapshotManager()
+	defaultSnapshotManager = publication.NewDNSSnapshotManager(snapshotSettings, lookupNodeCountry)
 
 	return func() {
 		qualityapi.RegisterDefault(nil)
-		defaultSnapshotManager = NewSnapshotManager()
+		defaultSnapshotManager = publication.NewDNSSnapshotManager(snapshotSettings, lookupNodeCountry)
 	}
 }
 
@@ -125,7 +126,7 @@ func TestSimulatorSettingsInstancesAndOverviewLifecycle(t *testing.T) {
 	assert.True(t, p.IsDefault)
 
 	// Force snapshot rebuild and run simulator.
-	_, err = DefaultSnapshotManager().Build(ctx)
+	_, err = defaultSnapshotManager.Build(ctx)
 	require.NoError(t, err)
 
 	sim, err := SimulateResolution(ctx, SimulateInput{
@@ -232,7 +233,7 @@ func TestUniformFallbackQualityRanksByLoadAndGeoOnly(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	bundle, err := DefaultSnapshotManager().Build(ctx)
+	bundle, err := defaultSnapshotManager.Build(ctx)
 	require.NoError(t, err)
 	require.NotNil(t, bundle.Envelope.Quality)
 	assert.Empty(t, bundle.Envelope.Quality.Entries)

@@ -57,7 +57,7 @@ func initAPISubsystems(ctx context.Context) {
 	if repository.IsNetworkQualityEnabled(ctx) {
 		netquality.StartPassiveCollector(ctx)
 	}
-	smartdns.StartSnapshotLoop(ctx)
+	lifecycle.OnShutdown("smartdns snapshot loop", smartdns.StartSnapshotLoop(ctx))
 	smartdns.StartEmbeddedRunner(ctx)
 	admin_status.RegisterBatchWriterStatsProvider(logwriter.WriterStats)
 	ping.StartScheduler(ctx)

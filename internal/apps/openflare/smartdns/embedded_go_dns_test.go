@@ -48,7 +48,7 @@ func TestEmbeddedGoDNSServerAQuadANSAndECSScope(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = DefaultSnapshotManager().Build(ctx)
+	_, err = defaultSnapshotManager.Build(ctx)
 	require.NoError(t, err)
 
 	srv := NewEmbeddedGoDNSServer("127.0.0.1:0", defaultSnapshotManager)
@@ -160,7 +160,7 @@ func TestEmbeddedGoDNSServerAQuadANSAndECSScope(t *testing.T) {
 		Name: policy.Name, StrategyType: model.DNSPolicyStrategyCustom, Config: cpdns.PolicyConfig{Graph: graph},
 	})
 	require.NoError(t, err)
-	_, err = DefaultSnapshotManager().Build(ctx)
+	_, err = defaultSnapshotManager.Build(ctx)
 	require.NoError(t, err)
 
 	hits := srv.metrics.cacheHits.Load()

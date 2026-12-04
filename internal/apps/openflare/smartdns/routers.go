@@ -620,7 +620,7 @@ func AgentHeartbeatHandler(c *gin.Context) {
 // @Router /api/v1/dns-agent/snapshot [get]
 func AgentPullSnapshotHandler(c *gin.Context) {
 	ctx := c.Request.Context()
-	bundle, err := DefaultSnapshotManager().EnsureCurrent(ctx)
+	bundle, err := defaultSnapshotManager.EnsureCurrent(ctx)
 	if err != nil {
 		logger.ErrorF(ctx, "smartdns snapshot ensure failed: %v", err)
 		response.AbortInternal(c, errSnapshotLoadFailed)
