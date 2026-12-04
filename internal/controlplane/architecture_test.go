@@ -73,28 +73,16 @@ var allowedLogstoreModules = map[string]bool{
 // legacyOpenFlareRepoExceptions freezes the remaining internal/apps/openflare/* -> internal/repository edges
 // and records the target retirement stage for each exception.
 var legacyOpenFlareRepoExceptions = map[string]string{
-	"agent":          "stage-3",
-
-	"automation":     "stage-5",
-	"cloudflare":     "stage-4",
-
-	"credential":     "stage-3",
-
-	"exec":           "stage-4",
-	"netintel":       "stage-4",
-	"netquality":     "stage-4",
-	"nettools":       "stage-4",
-	"node":           "stage-4",
-	"option":         "stage-5",
-	"origin":         "stage-3",
-	"ping":           "stage-4",
-	"pow":            "stage-3",
-	"proxy_route":    "stage-3",
-	"tls":            "stage-4",
-	"tunnel":         "stage-4",
-	"uptimekuma":     "stage-4",
-	"waf":            "stage-3",
-	"zone":           "stage-4",
+	"automation": "stage-5",
+	"cloudflare": "stage-4",
+	"credential": "stage-3",
+	"exec":       "stage-4",
+	"netintel":   "stage-4",
+	"netquality": "stage-4",
+	"nettools":   "stage-4",
+	"node":       "stage-4",
+	"option":     "stage-5",
+	"ping":       "stage-4",
 }
 
 type listedPackage struct {

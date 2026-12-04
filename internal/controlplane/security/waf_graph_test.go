@@ -1,7 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package security
 
 import (
 	"context"
@@ -12,9 +12,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
-
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/glebarez/sqlite"
 	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/assert"
@@ -28,7 +27,7 @@ func wafMigrationFS(t *testing.T) fs.FS {
 	t.Helper()
 	_, filename, _, ok := runtime.Caller(0)
 	require.True(t, ok)
-	dir := filepath.Join(filepath.Dir(filename), "..", "infra", "persistence", "migrator", "goose", "sqlite")
+	dir := filepath.Join(filepath.Dir(filename), "..", "..", "infra", "persistence", "migrator", "goose", "sqlite")
 	migrations := fstest.MapFS{}
 	for _, name := range []string{
 		"202607150001_orchestrate_waf_rules.sql",
@@ -91,11 +90,11 @@ func TestOpenFlareWAFGraphOptimisticUpdate(t *testing.T) {
 	group := model.OpenFlareWAFRuleGroup{Name: "rule", Graph: defaultWAFRuleGraph, Revision: 1}
 	require.NoError(t, conn.Create(&group).Error)
 
-	nextRevision, err := UpdateOpenFlareWAFRuleGraph(context.Background(), group.ID, 1, `{"schema_version":1}`)
+	nextRevision, err := UpdateWAFRuleGraph(context.Background(), group.ID, 1, `{"schema_version":1}`)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(2), nextRevision)
 
-	_, err = UpdateOpenFlareWAFRuleGraph(context.Background(), group.ID, 1, defaultWAFRuleGraph)
+	_, err = UpdateWAFRuleGraph(context.Background(), group.ID, 1, defaultWAFRuleGraph)
 	assert.ErrorIs(t, err, model.ErrWAFRuleRevisionConflict)
 }
 
@@ -104,8 +103,8 @@ func TestReplaceOpenFlareWAFRuleGroupBindingsPreservesInputOrder(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	require.NoError(t, ReplaceOpenFlareWAFSiteRuleGroupBindings(ctx, 7, []uint{30, 10, 20}))
-	bindings, err := ListOpenFlareWAFRuleGroupBindingsByRouteID(ctx, 7)
+	require.NoError(t, ReplaceWAFSiteRuleGroupBindings(ctx, 7, []uint{30, 10, 20}))
+	bindings, err := ListWAFRuleGroupBindingsByRouteID(ctx, 7)
 	require.NoError(t, err)
 	require.Len(t, bindings, 3)
 	assert.Equal(t, []uint{30, 10, 20}, []uint{bindings[0].RuleGroupID, bindings[1].RuleGroupID, bindings[2].RuleGroupID})

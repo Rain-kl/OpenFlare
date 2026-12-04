@@ -9,19 +9,19 @@ import (
 	"strings"
 	"testing"
 
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 func TestRouteMonitorURLWildcard(t *testing.T) {
 	t.Cleanup(setupSyncTestDB(t))
 	ctx := context.Background()
 	route := &model.ProxyRoute{SiteName: "wildcard-site", EnableHTTPS: true}
-	if err := repository.CreateProxyRouteRecord(ctx, route); err != nil {
+	if err := cpsite.CreateProxyRouteRecord(ctx, route); err != nil {
 		t.Fatal(err)
 	}
 	domain := &model.ZoneDomain{Domain: "*.example.com", ProxyRouteID: &route.ID}
-	if err := repository.CreateZoneDomain(ctx, domain); err != nil {
+	if err := cpsite.CreateZoneDomain(ctx, domain); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := routeMonitorURL(ctx, route); got != "" || err == nil || !strings.Contains(err.Error(), "wildcard") {
@@ -32,7 +32,7 @@ func TestRouteMonitorURLWildcard(t *testing.T) {
 	if !expected[route.SiteName] {
 		t.Error("syncRouteMonitors(wildcard only) removed route from expected sites")
 	}
-	if err := repository.CreateZoneDomain(ctx, &model.ZoneDomain{Domain: "www.example.com", ProxyRouteID: &route.ID}); err != nil {
+	if err := cpsite.CreateZoneDomain(ctx, &model.ZoneDomain{Domain: "www.example.com", ProxyRouteID: &route.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := routeMonitorURL(ctx, route); err != nil || got != "https://www.example.com" {
@@ -49,7 +49,7 @@ func TestSyncWildcardPreservesExistingMonitor(t *testing.T) {
 	t.Cleanup(setupSyncTestDB(t))
 	ctx := context.Background()
 	route := &model.ProxyRoute{SiteName: "wildcard-site", Enabled: true}
-	if err := repository.CreateProxyRouteRecord(ctx, route); err != nil {
+	if err := cpsite.CreateProxyRouteRecord(ctx, route); err != nil {
 		t.Fatal(err)
 	}
 	createRouteZoneDomain(t, ctx, route, "*.example.com")

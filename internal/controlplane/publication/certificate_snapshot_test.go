@@ -16,9 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/repository"
-
 	oftls "github.com/Rain-kl/OpenFlare/internal/apps/openflare/tls"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -81,7 +80,7 @@ func TestBuildSnapshotReadsZoneDomainCertificates(t *testing.T) {
 	require.NoError(t, err)
 
 	route := &model.ProxyRoute{SiteName: "tls-site", OriginURL: "http://origin:8080", Upstreams: `["http://origin:8080"]`, Enabled: true, EnableHTTPS: true}
-	require.NoError(t, repository.CreateProxyRouteRecord(ctx, route))
+	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, route))
 	zone := &model.Zone{Domain: "example.com"}
 	require.NoError(t, db.DB(ctx).Create(zone).Error)
 	require.NoError(t, db.DB(ctx).Create(&model.ZoneDomain{ZoneID: zone.ID, ProxyRouteID: &route.ID, Domain: "one.example.com", CertID: &first.ID}).Error)

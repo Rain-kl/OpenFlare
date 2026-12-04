@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
@@ -44,7 +45,7 @@ func TestWildcardMemberDNSRecords(t *testing.T) {
 				}
 			}
 			domain := &model.ZoneDomain{ZoneID: state.Zone.ID, Domain: "*.s3.example.com"}
-			if err := repository.CreateZoneDomain(ctx, domain); err != nil {
+			if err := cpsite.CreateZoneDomain(ctx, domain); err != nil {
 				t.Fatal(err)
 			}
 			available, err := ListAvailableDomains(ctx)

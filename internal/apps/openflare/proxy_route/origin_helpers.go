@@ -8,8 +8,8 @@ import (
 	"errors"
 	"strings"
 
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/routeidentity"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"gorm.io/gorm"
 )
 
@@ -33,7 +33,7 @@ func resolveStructuredOriginInput(ctx context.Context, input Input) (string, *ui
 }
 
 func resolveOriginByID(ctx context.Context, scheme, port, uri string, originID uint) (string, *uint, error) {
-	origin, err := repository.GetOriginByID(ctx, originID)
+	origin, err := cpsite.GetOriginByID(ctx, originID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return "", nil, notFoundError(errProxyRouteOriginNotFound, err)
@@ -71,7 +71,7 @@ func resolveLegacyOriginInput(ctx context.Context, originURL string) (string, *u
 	if err != nil {
 		return "", nil, err
 	}
-	origin, findErr := repository.GetOriginByAddress(ctx, address)
+	origin, findErr := cpsite.GetOriginByAddress(ctx, address)
 	if findErr == nil {
 		return originURL, &origin.ID, nil
 	}

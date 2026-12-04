@@ -12,11 +12,11 @@ import (
 
 	oftls "github.com/Rain-kl/OpenFlare/internal/apps/openflare/tls"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/zone"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 func TestWildcardDomainConfigBundle(t *testing.T) {
@@ -42,10 +42,10 @@ func TestWildcardDomainConfigBundle(t *testing.T) {
 		t.Fatalf("CreateDomain(wildcard) error = %v", err)
 	}
 	route := &model.ProxyRoute{SiteName: "wildcard-site", OriginURL: "http://origin:8080", Upstreams: `["http://origin:8080"]`, Enabled: true, EnableHTTPS: true, RedirectHTTP: true}
-	if err := repository.CreateProxyRouteRecord(ctx, route); err != nil {
+	if err := cpsite.CreateProxyRouteRecord(ctx, route); err != nil {
 		t.Fatal(err)
 	}
-	if err := repository.ReplaceZoneDomainRouteBindings(ctx, route.ID, []uint{domain.ID}); err != nil {
+	if err := cpsite.ReplaceZoneDomainRouteBindings(ctx, route.ID, []uint{domain.ID}); err != nil {
 		t.Fatal(err)
 	}
 	bundle, err := buildCurrentConfigBundle(ctx)

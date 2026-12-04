@@ -12,8 +12,8 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/observability"
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 // SiteTrafficTotals counts logged requests, distinct source IPs, bytes, and HTTP errors.
@@ -75,7 +75,7 @@ func siteOverview(ctx context.Context, _ identity, input map[string]string) (any
 		until = parsed.UTC()
 	}
 	query, _ := automationTrafficWindow(input, until)
-	routes, err := repository.ListProxyRoutesWithDomains(ctx)
+	routes, err := cpsite.ListProxyRoutesWithDomains(ctx)
 	if err != nil {
 		return nil, operationFailed(ctx, "list site inventory", err)
 	}

@@ -13,10 +13,10 @@ import (
 	"strconv"
 	"strings"
 
+	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"gorm.io/gorm"
 )
 
@@ -41,7 +41,7 @@ type CompiledSiteSnapshot struct {
 
 // CompileSiteSnapshot resolves WAF policies, rule ordering and referenced IP groups.
 func CompileSiteSnapshot(ctx context.Context, routes []edgeconfig.WAFBinding) (CompiledSiteSnapshot, error) {
-	groups, err := repository.ListOpenFlareWAFRuleGroups(ctx)
+	groups, err := cpsecurity.ListWAFRuleGroups(ctx)
 	if err != nil {
 		return CompiledSiteSnapshot{}, err
 	}
@@ -84,7 +84,7 @@ func CompileSiteSnapshot(ctx context.Context, routes []edgeconfig.WAFBinding) (C
 	for _, route := range routes {
 		enabledRouteSiteNames[route.RouteID] = route.SiteName
 	}
-	rawBindings, err := repository.ListOpenFlareWAFRuleGroupBindings(ctx)
+	rawBindings, err := cpsecurity.ListWAFRuleGroupBindings(ctx)
 	if err != nil {
 		return CompiledSiteSnapshot{}, err
 	}
@@ -153,7 +153,7 @@ func buildSnapshotWAFIPGroups(ctx context.Context, idSet map[uint]struct{}) ([]e
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
-	groups, err := repository.ListOpenFlareWAFIPGroupsByIDs(ctx, ids)
+	groups, err := cpsecurity.ListWAFIPGroupsByIDs(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +186,7 @@ func buildSnapshotWAFIPGroups(ctx context.Context, idSet map[uint]struct{}) ([]e
 }
 
 func snapshotWAFIPGroupExists(ctx context.Context, id uint) (bool, error) {
-	group, err := repository.GetOpenFlareWAFIPGroupByID(ctx, id)
+	group, err := cpsecurity.GetWAFIPGroupByID(ctx, id)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, nil
 	}

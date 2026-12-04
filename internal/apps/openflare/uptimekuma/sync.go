@@ -11,9 +11,9 @@ import (
 	"strings"
 	"sync/atomic"
 
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 const uptimeKumaTagOpenFlare = "OpenFlare"
@@ -99,7 +99,7 @@ func SyncToUptimeKuma(ctx context.Context) error {
 		"scope", config.MonitorScope,
 	)
 
-	allRoutes, err := repository.ListProxyRoutes(ctx)
+	allRoutes, err := cpsite.ListProxyRoutes(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to list local proxy routes: %w", err)
 	}
@@ -223,7 +223,7 @@ func routeMonitorURL(ctx context.Context, route *model.ProxyRoute) (string, erro
 	if route == nil {
 		return "", errors.New("proxy route is nil")
 	}
-	domains, err := repository.ListZoneDomainsByRouteID(ctx, route.ID)
+	domains, err := cpsite.ListZoneDomainsByRouteID(ctx, route.ID)
 	if err != nil {
 		return "", err
 	}

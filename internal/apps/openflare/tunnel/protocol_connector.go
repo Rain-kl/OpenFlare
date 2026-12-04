@@ -12,10 +12,10 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
 )
@@ -214,7 +214,7 @@ func connectorAttachmentGrants(ctx context.Context, tun *model.Tunnel, connector
 }
 
 func buildConnectorConfig(ctx context.Context, tun *model.Tunnel, candidateViews []protocol.TunnelRelayCandidate, grantViews []protocol.TunnelConnectorAttachmentGrant) (*protocol.TunnelConnectorConfigResponse, error) {
-	routes, err := repository.ListEnabledProxyRoutesByTunnelID(ctx, tun.ID)
+	routes, err := cpsite.ListEnabledProxyRoutesByTunnelID(ctx, tun.ID)
 	if err != nil {
 		return nil, err
 	}

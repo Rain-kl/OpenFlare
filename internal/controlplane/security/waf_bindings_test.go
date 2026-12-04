@@ -1,15 +1,14 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package security
 
 import (
 	"context"
 	"testing"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
-
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -44,7 +43,7 @@ func TestReplaceOpenFlareWAFRuleGroupBindingsAfterExplicitHighID(t *testing.T) {
 		ProxyRouteID: 1,
 	}).Error)
 
-	require.NoError(t, ReplaceOpenFlareWAFRuleGroupBindings(ctx, 2, []uint{2, 3}))
+	require.NoError(t, ReplaceWAFRuleGroupBindings(ctx, 2, []uint{2, 3}))
 
 	var bindings []model.OpenFlareWAFRuleGroupBinding
 	require.NoError(t, conn.Where("rule_group_id = ?", 2).Order("proxy_route_id asc").Find(&bindings).Error)

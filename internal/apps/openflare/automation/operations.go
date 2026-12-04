@@ -15,10 +15,10 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/node"
 	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -203,9 +203,9 @@ func inputInt(input map[string]string, key string) int {
 
 func resourceFailure(ctx context.Context, operation string, err error) *operationError {
 	switch {
-	case errors.Is(err, gorm.ErrRecordNotFound), errors.Is(err, repository.ErrZoneDomainNotFound):
+	case errors.Is(err, gorm.ErrRecordNotFound), errors.Is(err, cpsite.ErrZoneDomainNotFound):
 		return &operationError{http.StatusNotFound, "NOT_FOUND", "A referenced record does not exist. Resolve its ID with the corresponding list operation."}
-	case errors.Is(err, repository.ErrZoneDomainBoundToAnotherRoute):
+	case errors.Is(err, cpsite.ErrZoneDomainBoundToAnotherRoute):
 		return &operationError{http.StatusConflict, "DOMAIN_ALREADY_BOUND", "The domain already belongs to another site."}
 	default:
 		return operationFailed(ctx, operation, err)

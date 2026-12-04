@@ -1,13 +1,10 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package store
 
 import (
 	"context"
-	"errors"
-
-	"gorm.io/gorm"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -15,8 +12,12 @@ import (
 
 // ListZones returns all zones ordered by domain ascending.
 func ListZones(ctx context.Context) ([]model.Zone, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
 	var zones []model.Zone
-	if err := db.DB(ctx).Order("domain asc").Find(&zones).Error; err != nil {
+	if err := conn.Order("domain asc").Find(&zones).Error; err != nil {
 		return nil, err
 	}
 	return zones, nil
@@ -24,8 +25,12 @@ func ListZones(ctx context.Context) ([]model.Zone, error) {
 
 // GetZoneByID returns a zone by primary key.
 func GetZoneByID(ctx context.Context, id uint) (*model.Zone, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
 	var zone model.Zone
-	if err := db.DB(ctx).First(&zone, id).Error; err != nil {
+	if err := conn.First(&zone, id).Error; err != nil {
 		return nil, err
 	}
 	return &zone, nil
@@ -33,23 +38,39 @@ func GetZoneByID(ctx context.Context, id uint) (*model.Zone, error) {
 
 // CreateZone creates a zone record.
 func CreateZone(ctx context.Context, zone *model.Zone) error {
-	return db.DB(ctx).Create(zone).Error
+	conn := db.DB(ctx)
+	if conn == nil {
+		return db.ErrDatabaseNotInitialized
+	}
+	return conn.Create(zone).Error
 }
 
 // SaveZone persists zone updates.
 func SaveZone(ctx context.Context, zone *model.Zone) error {
-	return db.DB(ctx).Save(zone).Error
+	conn := db.DB(ctx)
+	if conn == nil {
+		return db.ErrDatabaseNotInitialized
+	}
+	return conn.Save(zone).Error
 }
 
 // DeleteZone deletes a zone by primary key.
 func DeleteZone(ctx context.Context, id uint) error {
-	return db.DB(ctx).Delete(&model.Zone{}, id).Error
+	conn := db.DB(ctx)
+	if conn == nil {
+		return db.ErrDatabaseNotInitialized
+	}
+	return conn.Delete(&model.Zone{}, id).Error
 }
 
 // ListZoneDomainCounts returns per-zone domain counts for list cards.
 func ListZoneDomainCounts(ctx context.Context) ([]model.ZoneDomainCount, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
 	var rows []model.ZoneDomainCount
-	if err := db.DB(ctx).Model(&model.ZoneDomain{}).
+	if err := conn.Model(&model.ZoneDomain{}).
 		Select("zone_id, count(*) as count").
 		Group("zone_id").
 		Scan(&rows).Error; err != nil {
@@ -60,8 +81,12 @@ func ListZoneDomainCounts(ctx context.Context) ([]model.ZoneDomainCount, error) 
 
 // ListZoneDomainsByZoneID returns domains under a zone ordered by domain ascending.
 func ListZoneDomainsByZoneID(ctx context.Context, zoneID uint) ([]model.ZoneDomain, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
 	var domains []model.ZoneDomain
-	if err := db.DB(ctx).Where("zone_id = ?", zoneID).Order("domain asc").Find(&domains).Error; err != nil {
+	if err := conn.Where("zone_id = ?", zoneID).Order("domain asc").Find(&domains).Error; err != nil {
 		return nil, err
 	}
 	return domains, nil
@@ -69,8 +94,12 @@ func ListZoneDomainsByZoneID(ctx context.Context, zoneID uint) ([]model.ZoneDoma
 
 // ListUnlinkedZoneDomainsByZoneID returns domains under a zone not bound to any proxy route.
 func ListUnlinkedZoneDomainsByZoneID(ctx context.Context, zoneID uint) ([]model.ZoneDomain, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
 	var domains []model.ZoneDomain
-	if err := db.DB(ctx).Where("zone_id = ? AND proxy_route_id IS NULL", zoneID).Order("domain asc").Find(&domains).Error; err != nil {
+	if err := conn.Where("zone_id = ? AND proxy_route_id IS NULL", zoneID).Order("domain asc").Find(&domains).Error; err != nil {
 		return nil, err
 	}
 	return domains, nil
@@ -78,17 +107,38 @@ func ListUnlinkedZoneDomainsByZoneID(ctx context.Context, zoneID uint) ([]model.
 
 // CountZoneDomainsByZoneID counts domains under a zone.
 func CountZoneDomainsByZoneID(ctx context.Context, zoneID uint) (int64, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return 0, db.ErrDatabaseNotInitialized
+	}
 	var count int64
-	if err := db.DB(ctx).Model(&model.ZoneDomain{}).Where("zone_id = ?", zoneID).Count(&count).Error; err != nil {
+	if err := conn.Model(&model.ZoneDomain{}).Where("zone_id = ?", zoneID).Count(&count).Error; err != nil {
 		return 0, err
 	}
 	return count, nil
 }
 
+// GetZoneDomainByID returns a ZoneDomain by primary key.
+func GetZoneDomainByID(ctx context.Context, id uint) (*model.ZoneDomain, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var item model.ZoneDomain
+	if err := conn.First(&item, id).Error; err != nil {
+		return nil, err
+	}
+	return &item, nil
+}
+
 // GetZoneDomainByZoneAndID returns a domain scoped to a zone.
 func GetZoneDomainByZoneAndID(ctx context.Context, zoneID, id uint) (*model.ZoneDomain, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
 	var item model.ZoneDomain
-	if err := db.DB(ctx).Where("id = ? AND zone_id = ?", id, zoneID).First(&item).Error; err != nil {
+	if err := conn.Where("id = ? AND zone_id = ?", id, zoneID).First(&item).Error; err != nil {
 		return nil, err
 	}
 	return &item, nil
@@ -96,23 +146,30 @@ func GetZoneDomainByZoneAndID(ctx context.Context, zoneID, id uint) (*model.Zone
 
 // CreateZoneDomain creates a zone domain record.
 func CreateZoneDomain(ctx context.Context, domain *model.ZoneDomain) error {
-	return db.DB(ctx).Create(domain).Error
+	conn := db.DB(ctx)
+	if conn == nil {
+		return db.ErrDatabaseNotInitialized
+	}
+	return conn.Create(domain).Error
 }
 
 // SaveZoneDomain persists zone domain updates.
 func SaveZoneDomain(ctx context.Context, domain *model.ZoneDomain) error {
-	return db.DB(ctx).Save(domain).Error
+	conn := db.DB(ctx)
+	if conn == nil {
+		return db.ErrDatabaseNotInitialized
+	}
+	return conn.Save(domain).Error
 }
 
 // ListZoneDomainsByRouteID returns the domains bound to a proxy route.
 func ListZoneDomainsByRouteID(ctx context.Context, routeID uint) ([]model.ZoneDomain, error) {
-	return ListZoneDomainsByRouteIDTx(db.DB(ctx), routeID)
-}
-
-// ListZoneDomainsByRouteIDTx reads route bindings within an existing transaction.
-func ListZoneDomainsByRouteIDTx(tx *gorm.DB, routeID uint) ([]model.ZoneDomain, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
 	var domains []model.ZoneDomain
-	if err := tx.Where("proxy_route_id = ?", routeID).Order("id asc").Find(&domains).Error; err != nil {
+	if err := conn.Where("proxy_route_id = ?", routeID).Order("id asc").Find(&domains).Error; err != nil {
 		return nil, err
 	}
 	return domains, nil
@@ -123,8 +180,12 @@ func ListZoneDomainsByIDs(ctx context.Context, domainIDs []uint) ([]model.ZoneDo
 	if len(domainIDs) == 0 {
 		return []model.ZoneDomain{}, nil
 	}
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
 	var domains []model.ZoneDomain
-	if err := db.DB(ctx).Where("id IN ?", domainIDs).Find(&domains).Error; err != nil {
+	if err := conn.Where("id IN ?", domainIDs).Find(&domains).Error; err != nil {
 		return nil, err
 	}
 	byID := make(map[uint]model.ZoneDomain, len(domains))
@@ -142,23 +203,44 @@ func ListZoneDomainsByIDs(ctx context.Context, domainIDs []uint) ([]model.ZoneDo
 	return ordered, nil
 }
 
-// CountZoneDomainsByCertificateID reports whether a certificate is assigned to a model.Zone domain.
+// CountZoneDomainsByCertificateID counts zone domains referencing certificateID.
 func CountZoneDomainsByCertificateID(ctx context.Context, certificateID uint) (int64, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return 0, db.ErrDatabaseNotInitialized
+	}
 	var count int64
-	err := db.DB(ctx).Model(&model.ZoneDomain{}).Where("cert_id = ?", certificateID).Count(&count).Error
+	err := conn.Model(&model.ZoneDomain{}).Where("cert_id = ?", certificateID).Count(&count).Error
 	return count, err
 }
 
-// ReplaceZoneDomainRouteBindings replaces every model.ZoneDomain binding for a proxy route.
-func ReplaceZoneDomainRouteBindings(ctx context.Context, routeID uint, domainIDs []uint) error {
+// CountZoneDomainsByIDs counts how many of domainIDs currently exist.
+func CountZoneDomainsByIDs(ctx context.Context, domainIDs []uint) (int64, error) {
+	if len(domainIDs) == 0 {
+		return 0, nil
+	}
 	conn := db.DB(ctx)
 	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
+		return 0, db.ErrDatabaseNotInitialized
 	}
+	var count int64
+	err := conn.Model(&model.ZoneDomain{}).Where("id IN ?", domainIDs).Count(&count).Error
+	return count, err
+}
 
-	return conn.Transaction(func(tx *gorm.DB) error {
-		return ReplaceZoneDomainRouteBindingsTx(tx, routeID, domainIDs)
-	})
+// ListZoneDomainsExcludingIDs returns zone domains ordered by domain excluding excludedIDs.
+func ListZoneDomainsExcludingIDs(ctx context.Context, excludedIDs []uint) ([]model.ZoneDomain, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	query := conn.Model(&model.ZoneDomain{})
+	if len(excludedIDs) > 0 {
+		query = query.Where("id NOT IN ?", excludedIDs)
+	}
+	var items []model.ZoneDomain
+	err := query.Order("domain asc").Find(&items).Error
+	return items, err
 }
 
 func uniqueZoneDomainIDs(domainIDs []uint) []uint {

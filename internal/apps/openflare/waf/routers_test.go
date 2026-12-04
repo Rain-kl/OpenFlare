@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
+	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -107,7 +107,7 @@ func TestRequestWhitelistHandlersCRUDAndNotFoundDelete(t *testing.T) {
 	missingDelete := performWAFJSONRequest(router, http.MethodPost, fmt.Sprintf("/request-whitelist/%d/delete", entryID), nil)
 	require.Equal(t, http.StatusNotFound, missingDelete.Code, missingDelete.Body.String())
 
-	err := repository.DeleteOpenFlareWAFWhitelistEntry(ctx, entryID)
+	err := cpsecurity.DeleteWAFWhitelistEntry(ctx, entryID)
 	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
 }
 
@@ -174,7 +174,7 @@ func TestAttackGroupHandlersAndConflictMapping(t *testing.T) {
 	require.NoError(t, err)
 
 	deleteErr := DeleteAttackGroup(ctx, groupID)
-	require.ErrorIs(t, deleteErr, repository.ErrAttackGroupReferenced)
+	require.ErrorIs(t, deleteErr, cpsecurity.ErrAttackGroupReferenced)
 
 	// Ensure handler error mapper classifies ErrAttackGroupReferenced as 409 Conflict.
 	conflictRouter := gin.New()
@@ -269,8 +269,8 @@ func TestSyncDueWAFIPGroupsContinuesPastFailureAndReportsError(t *testing.T) {
 		SubscriptionURL: healthySrv.URL, SubscriptionFormat: wafIPGroupSubscriptionFormatText,
 		SyncIntervalMinutes: 60, NextSyncAt: &past,
 	}
-	require.NoError(t, repository.CreateOpenFlareWAFIPGroup(ctx, failGroup))
-	require.NoError(t, repository.CreateOpenFlareWAFIPGroup(ctx, okGroup))
+	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, failGroup))
+	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, okGroup))
 
 	err := SyncDueWAFIPGroups(ctx)
 	require.Error(t, err)

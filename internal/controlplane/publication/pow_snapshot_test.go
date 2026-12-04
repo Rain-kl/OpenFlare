@@ -9,16 +9,17 @@ import (
 	"strings"
 	"testing"
 
+	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 func TestIndependentPoWPolicySnapshot(t *testing.T) {
 	t.Cleanup(setupConfigVersionTestDB(t))
 	ctx := context.Background()
 	route := &model.ProxyRoute{SiteName: "standalone", OriginURL: "http://127.0.0.1:8080", Upstreams: `["http://127.0.0.1:8080"]`, Enabled: true}
-	if err := repository.CreateProxyRouteRecord(ctx, route); err != nil {
+	if err := cpsite.CreateProxyRouteRecord(ctx, route); err != nil {
 		t.Fatal(err)
 	}
 	createSnapshotZoneDomains(t, ctx, route, "pow.example.com")
@@ -27,7 +28,7 @@ func TestIndependentPoWPolicySnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repository.SaveOpenFlarePoWPolicy(ctx, model.OpenFlarePoWPolicy{RouteID: route.ID, Enabled: true, Config: string(raw)}); err != nil {
+	if err := cpsecurity.SavePoWPolicy(ctx, model.OpenFlarePoWPolicy{RouteID: route.ID, Enabled: true, Config: string(raw)}); err != nil {
 		t.Fatal(err)
 	}
 	bundle, err := buildCurrentConfigBundle(ctx)

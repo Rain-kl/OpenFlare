@@ -12,10 +12,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/routeidentity"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 const (
@@ -37,11 +37,11 @@ type whitelistEntryInput struct {
 }
 
 func listWhitelistEntries(ctx context.Context) ([]model.OpenFlareWAFWhitelistEntry, error) {
-	return repository.ListOpenFlareWAFWhitelist(ctx)
+	return cpsecurity.ListWAFWhitelist(ctx)
 }
 
 func deleteWhitelistEntry(ctx context.Context, id uint) error {
-	return repository.DeleteOpenFlareWAFWhitelistEntry(ctx, id)
+	return cpsecurity.DeleteWAFWhitelistEntry(ctx, id)
 }
 
 func saveWhitelistEntry(ctx context.Context, id uint, input whitelistEntryInput) (*model.OpenFlareWAFWhitelistEntry, error) {
@@ -54,7 +54,7 @@ func saveWhitelistEntry(ctx context.Context, id uint, input whitelistEntryInput)
 		return nil, &RuleValidationError{Err: err}
 	}
 	entry := &model.OpenFlareWAFWhitelistEntry{ID: id, Domain: domain, PathMatch: input.PathMatch, Path: path}
-	if err := repository.SaveOpenFlareWAFWhitelistEntry(ctx, entry); err != nil {
+	if err := cpsecurity.SaveWAFWhitelistEntry(ctx, entry); err != nil {
 		return nil, err
 	}
 	return entry, nil
@@ -119,7 +119,7 @@ func clearCaptureNames(expr *syntax.Regexp) {
 
 // SnapshotWAFWhitelist loads the global whitelist with Edge-compatible path expressions.
 func SnapshotWAFWhitelist(ctx context.Context) ([]edgeconfig.WAFWhitelistEntry, error) {
-	entries, err := repository.ListOpenFlareWAFWhitelist(ctx)
+	entries, err := cpsecurity.ListWAFWhitelist(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/routeidentity"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
@@ -108,7 +109,7 @@ func TestCreateAndUpdateWildcardDomain(t *testing.T) {
 			t.Errorf("UpdateDomain(%q) error = nil, want invalid/outside-zone error", domain)
 		}
 	}
-	stored, err := repository.GetZoneDomainByZoneAndID(ctx, zone.ID, item.ID)
+	stored, err := cpsite.GetZoneDomainByZoneAndID(ctx, zone.ID, item.ID)
 	if err != nil || stored.Domain != "*.example.com" {
 		t.Fatalf("stored domain after rejected updates = %+v, error=%v, want *.example.com", stored, err)
 	}
@@ -139,13 +140,13 @@ func TestDeleteDomainRejectsBoundRoute(t *testing.T) {
 	require.NoError(t, err)
 	routeID := uint(9)
 	item.ProxyRouteID = &routeID
-	require.NoError(t, repository.SaveZoneDomain(ctx, item))
+	require.NoError(t, cpsite.SaveZoneDomain(ctx, item))
 
 	err = DeleteDomain(ctx, zone.ID, item.ID)
 	require.EqualError(t, err, errDomainBoundToRoute)
 
 	item.ProxyRouteID = nil
-	require.NoError(t, repository.SaveZoneDomain(ctx, item))
+	require.NoError(t, cpsite.SaveZoneDomain(ctx, item))
 	require.NoError(t, DeleteDomain(ctx, zone.ID, item.ID))
 }
 
@@ -234,7 +235,7 @@ func TestCleanupUnlinkedDomains(t *testing.T) {
 	require.NoError(t, err)
 	routeID := uint(17)
 	bound.ProxyRouteID = &routeID
-	require.NoError(t, repository.SaveZoneDomain(ctx, bound))
+	require.NoError(t, cpsite.SaveZoneDomain(ctx, bound))
 
 	unlinkedOne, err := CreateDomain(ctx, zoneA.ID, DomainInput{Domain: "old1.example.com"})
 	require.NoError(t, err)
@@ -252,7 +253,7 @@ func TestCleanupUnlinkedDomains(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(2), result.DeletedCount)
 
-	remainingA, err := repository.ListZoneDomainsByZoneID(ctx, zoneA.ID)
+	remainingA, err := cpsite.ListZoneDomainsByZoneID(ctx, zoneA.ID)
 	require.NoError(t, err)
 	require.Len(t, remainingA, 1)
 	require.Equal(t, bound.ID, remainingA[0].ID)
@@ -260,10 +261,10 @@ func TestCleanupUnlinkedDomains(t *testing.T) {
 	members, err := pointing.DomainBindingIDs(ctx, []uint{unlinkedOne.ID})
 	require.NoError(t, err)
 	require.Empty(t, members)
-	_, err = repository.GetZoneDomainByZoneAndID(ctx, zoneA.ID, unlinkedTwo.ID)
+	_, err = cpsite.GetZoneDomainByZoneAndID(ctx, zoneA.ID, unlinkedTwo.ID)
 	require.Error(t, err)
 
-	remainingB, err := repository.ListZoneDomainsByZoneID(ctx, zoneB.ID)
+	remainingB, err := cpsite.ListZoneDomainsByZoneID(ctx, zoneB.ID)
 	require.NoError(t, err)
 	require.Len(t, remainingB, 1)
 	require.Equal(t, otherUnlinked.ID, remainingB[0].ID)
@@ -289,7 +290,7 @@ func TestCleanupUnlinkedDomainsHandler(t *testing.T) {
 	require.NoError(t, err)
 	routeID := uint(8)
 	bound.ProxyRouteID = &routeID
-	require.NoError(t, repository.SaveZoneDomain(ctx, bound))
+	require.NoError(t, cpsite.SaveZoneDomain(ctx, bound))
 	_, err = CreateDomain(ctx, zone.ID, DomainInput{Domain: "unused.example.com"})
 	require.NoError(t, err)
 

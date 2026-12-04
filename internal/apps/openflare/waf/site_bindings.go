@@ -9,8 +9,9 @@ import (
 	"errors"
 	"fmt"
 
+	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"gorm.io/gorm"
 )
 
@@ -30,7 +31,7 @@ type IDsRequest struct {
 
 // GetSiteRuleGroups returns WAF rule groups for a proxy route.
 func GetSiteRuleGroups(ctx context.Context, routeID uint) (*SiteRuleGroupsView, error) {
-	if _, err := repository.GetOpenFlareProxyRouteByID(ctx, routeID); err != nil {
+	if _, err := cpsite.GetOriginProxyRouteByID(ctx, routeID); err != nil {
 		return nil, err
 	}
 	groups, err := ListRules(ctx)
@@ -71,14 +72,14 @@ func GetSiteRuleGroups(ctx context.Context, routeID uint) (*SiteRuleGroupsView, 
 
 // ReplaceSiteRuleGroups replaces rule group bindings for a proxy route.
 func ReplaceSiteRuleGroups(ctx context.Context, routeID uint, groupIDs []uint) (*SiteRuleGroupsView, error) {
-	if _, err := repository.GetOpenFlareProxyRouteByID(ctx, routeID); err != nil {
+	if _, err := cpsite.GetOriginProxyRouteByID(ctx, routeID); err != nil {
 		return nil, err
 	}
 	normalized, err := normalizeRuleGroupIDs(ctx, groupIDs)
 	if err != nil {
 		return nil, &RuleValidationError{Err: err}
 	}
-	if err = repository.ReplaceOpenFlareWAFSiteRuleGroupBindings(ctx, routeID, normalized); err != nil {
+	if err = cpsecurity.ReplaceWAFSiteRuleGroupBindings(ctx, routeID, normalized); err != nil {
 		return nil, err
 	}
 	return GetSiteRuleGroups(ctx, routeID)
@@ -86,7 +87,7 @@ func ReplaceSiteRuleGroups(ctx context.Context, routeID uint, groupIDs []uint) (
 
 // ListSiteRuleGroupIDs returns rule group ids bound to a proxy route.
 func ListSiteRuleGroupIDs(ctx context.Context, routeID uint) ([]uint, error) {
-	bindings, err := repository.ListOpenFlareWAFRuleGroupBindingsByRouteID(ctx, routeID)
+	bindings, err := cpsecurity.ListWAFRuleGroupBindingsByRouteID(ctx, routeID)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +100,7 @@ func ListSiteRuleGroupIDs(ctx context.Context, routeID uint) ([]uint, error) {
 
 // EnsureDefaultRuleGroup ensures the global WAF rule group exists.
 func EnsureDefaultRuleGroup(ctx context.Context) error {
-	_, err := repository.GetGlobalOpenFlareWAFRuleGroup(ctx)
+	_, err := cpsecurity.GetGlobalWAFRuleGroup(ctx)
 	if err == nil {
 		return nil
 	}
@@ -113,11 +114,11 @@ func EnsureDefaultRuleGroup(ctx context.Context) error {
 	group := &model.OpenFlareWAFRuleGroup{
 		Name: "Global rule group", Enabled: true, IsGlobal: true, Graph: string(graph), Revision: 1,
 	}
-	return repository.CreateOpenFlareWAFRuleGroup(ctx, group)
+	return cpsecurity.CreateWAFRuleGroup(ctx, group)
 }
 
 func loadRuleGroupBindings(ctx context.Context) (map[uint][]uint, error) {
-	bindings, err := repository.ListOpenFlareWAFRuleGroupBindings(ctx)
+	bindings, err := cpsecurity.ListWAFRuleGroupBindings(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +132,7 @@ func loadRuleGroupBindings(ctx context.Context) (map[uint][]uint, error) {
 func normalizeRuleGroupIDs(ctx context.Context, groupIDs []uint) ([]uint, error) {
 	normalized := uniqueUintIDsInOrder(groupIDs)
 	for _, groupID := range normalized {
-		group, err := repository.GetOpenFlareWAFRuleGroupByID(ctx, groupID)
+		group, err := cpsecurity.GetWAFRuleGroupByID(ctx, groupID)
 		if err != nil {
 			return nil, fmt.Errorf("WAF rule group %d was not found", groupID)
 		}
