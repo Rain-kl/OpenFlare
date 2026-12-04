@@ -17,7 +17,7 @@ import (
 
 // CreateTunnelService creates an L4 TCP/UDP exposed service under a tunnel.
 func CreateTunnelService(ctx context.Context, tunnelID uint, input TunnelServiceInput) (*TunnelServiceView, error) {
-	var svc *model.TunnelService
+	var svc *cptunnel.Service
 	if err := cptunnel.WithTunnelPortLock(func() error {
 		tun, err := cptunnel.GetTunnelByID(ctx, tunnelID)
 		if err != nil {
@@ -38,7 +38,7 @@ func CreateTunnelService(ctx context.Context, tunnelID uint, input TunnelService
 
 // UpdateTunnelService modifies an L4 TCP/UDP exposed service under a tunnel.
 func UpdateTunnelService(ctx context.Context, tunnelID uint, serviceID uint, input TunnelServiceInput) (*TunnelServiceView, error) {
-	var svc *model.TunnelService
+	var svc *cptunnel.Service
 	if err := cptunnel.WithTunnelPortLock(func() error {
 		existing, err := cptunnel.GetTunnelServiceByID(ctx, serviceID)
 		if err != nil {
@@ -82,13 +82,13 @@ func DeleteTunnelService(ctx context.Context, tunnelID uint, serviceID uint) err
 	return nil
 }
 
-func buildTunnelServiceModel(ctx context.Context, target *model.TunnelService, tun *model.Tunnel, input TunnelServiceInput) (*model.TunnelService, error) {
+func buildTunnelServiceModel(ctx context.Context, target *cptunnel.Service, tun *cptunnel.Tunnel, input TunnelServiceInput) (*cptunnel.Service, error) {
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
 		return nil, newValidationError(errTunnelServiceNameRequired)
 	}
 	svcType := strings.ToLower(strings.TrimSpace(input.ServiceType))
-	if svcType != model.TunnelTransportTCP && svcType != tunnelTransportUDP {
+	if svcType != cptunnel.TunnelTransportTCP && svcType != tunnelTransportUDP {
 		return nil, newValidationError(errTunnelServiceTypeInvalid)
 	}
 	if input.ListenPort < 1 || input.ListenPort > 65535 {
@@ -111,7 +111,7 @@ func buildTunnelServiceModel(ctx context.Context, target *model.TunnelService, t
 		return nil, newValidationError(errInvalidJSONPayload)
 	}
 	if target == nil {
-		target = &model.TunnelService{TunnelID: tun.ID}
+		target = &cptunnel.Service{TunnelID: tun.ID}
 	}
 	target.Name = name
 	target.ServiceType = svcType
@@ -123,7 +123,7 @@ func buildTunnelServiceModel(ctx context.Context, target *model.TunnelService, t
 	return target, nil
 }
 
-func validateTunnelServiceTarget(ctx context.Context, tun *model.Tunnel, input TunnelServiceInput, svcType string, excludeID uint, enabled bool) error {
+func validateTunnelServiceTarget(ctx context.Context, tun *cptunnel.Tunnel, input TunnelServiceInput, svcType string, excludeID uint, enabled bool) error {
 	if input.EdgeNodeID != 0 {
 		return validateL4Edge(ctx, tun, input.EdgeNodeID, svcType, input.ListenPort, excludeID, enabled)
 	}
@@ -133,7 +133,7 @@ func validateTunnelServiceTarget(ctx context.Context, tun *model.Tunnel, input T
 	return nil
 }
 
-func buildServiceView(ctx context.Context, svc *model.TunnelService) TunnelServiceView {
+func buildServiceView(ctx context.Context, svc *cptunnel.Service) TunnelServiceView {
 	return TunnelServiceView{
 		ID:          svc.ID,
 		TunnelID:    svc.TunnelID,
@@ -149,7 +149,7 @@ func buildServiceView(ctx context.Context, svc *model.TunnelService) TunnelServi
 	}
 }
 
-func validateL4Edge(ctx context.Context, tun *model.Tunnel, nodeID uint, serviceType string, port int, excludeServiceID uint, checkConflicts bool) error {
+func validateL4Edge(ctx context.Context, tun *cptunnel.Tunnel, nodeID uint, serviceType string, port int, excludeServiceID uint, checkConflicts bool) error {
 	node, err := cpnode.GetNodeByID(ctx, nodeID)
 	if err != nil {
 		return err
@@ -196,7 +196,7 @@ func checkEdgeNodePortConflict(ctx context.Context, node *model.OpenFlareNode, s
 	return nil
 }
 
-func validateFloatingL4Port(ctx context.Context, tun *model.Tunnel, serviceType string, port int, excludeServiceID uint) error {
+func validateFloatingL4Port(ctx context.Context, tun *cptunnel.Tunnel, serviceType string, port int, excludeServiceID uint) error {
 	nodes, err := cpnode.ListOwnerEdgeNodes(ctx, tun.OwnerUserID)
 	if err != nil {
 		return err
@@ -233,7 +233,7 @@ func validateFloatingL4Port(ctx context.Context, tun *model.Tunnel, serviceType 
 	return nil
 }
 
-func floatingOtherServiceConflicts(tun *model.Tunnel, other cptunnel.OwnerTunnelServicePortScope, regionNodes map[uint][]model.NodeTagSummary) bool {
+func floatingOtherServiceConflicts(tun *cptunnel.Tunnel, other cptunnel.OwnerTunnelServicePortScope, regionNodes map[uint][]model.NodeTagSummary) bool {
 	if other.TunnelID == tun.ID {
 		return true
 	}
@@ -259,7 +259,7 @@ func floatingOtherServiceConflicts(tun *model.Tunnel, other cptunnel.OwnerTunnel
 }
 
 func edgeListenerPortConflicts(node *model.OpenFlareNode, serviceType string, port int) bool {
-	if serviceType == model.TunnelTransportTCP && int(node.TunnelIngressPort) == port {
+	if serviceType == cptunnel.TunnelTransportTCP && int(node.TunnelIngressPort) == port {
 		return true
 	}
 	return serviceType == tunnelTransportUDP && node.OFCPeerListenPort != 0 && int(node.OFCPeerListenPort) == port

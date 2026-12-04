@@ -15,6 +15,7 @@ import (
 
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
+	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
@@ -29,10 +30,10 @@ func setupTunnelTestDB(t *testing.T) (context.Context, *gorm.DB) {
 	gdb, _, cleanup := testhelper.SetupTestEnvironment(t)
 	t.Cleanup(cleanup)
 	require.NoError(t, gdb.AutoMigrate(
-		&model.Tunnel{},
-		&model.TunnelConnector{},
-		&model.TunnelAttachment{},
-		&model.TunnelService{},
+		&fixtures.Tunnel{},
+		&fixtures.TunnelConnector{},
+		&fixtures.TunnelAttachment{},
+		&fixtures.TunnelService{},
 		&fixtures.Zone{},
 		&fixtures.ZoneDomain{},
 		&fixtures.ProxyRoute{},
@@ -148,7 +149,7 @@ func testEdgeIngressCandidatesAndVerifiedRoutes(t *testing.T, db *gorm.DB) {
 	renewed, err := NegotiateConnectorAttachments(ctx, tun, req, "198.51.100.19")
 	require.NoError(t, err)
 	require.Equal(t, grant.SessionToken, renewed.Attachments[0].SessionToken)
-	require.Equal(t, model.TunnelAttachmentStateActive, renewed.Attachments[0].State)
+	require.Equal(t, cptunnel.TunnelAttachmentStateActive, renewed.Attachments[0].State)
 	detail, err := GetTunnelDetail(ctx, tun.ID)
 	require.NoError(t, err)
 	require.Equal(t, []TunnelIngressEdgeView{{ID: west.ID, Name: west.Name, Address: west.IP, Port: 19944}}, detail.IngressEdges)
@@ -401,16 +402,16 @@ func TestVerifyEdgeTunnelReportNormalizesNonUTCTimestamp(t *testing.T) {
 		require.NoError(t, gdb.Create(&edge).Error)
 
 		regionAll := uint(0)
-		tun := model.Tunnel{
+		tun := fixtures.Tunnel{
 			OwnerUserID: 42, RegionID: &regionAll, TunnelID: "tz-tunnel", Name: "tz tunnel",
 			AccessToken: "tz-tun-secret", Enabled: true, HARelayCount: 1,
 		}
 		require.NoError(t, gdb.Create(&tun).Error)
 
-		att := model.TunnelAttachment{
+		att := fixtures.TunnelAttachment{
 			TunnelID: tun.ID, ConnectorID: "tz-connector", EdgeNodeID: edge.ID,
 			ServiceName: "http_t_tz_service", SessionToken: "ses_tz",
-			Transport: model.TunnelTransportNoise, State: model.TunnelAttachmentStateConnecting,
+			Transport: cptunnel.TunnelTransportNoise, State: cptunnel.TunnelAttachmentStateConnecting,
 			LeaseExpiresAt: &leaseExpiry,
 		}
 		require.NoError(t, gdb.Create(&att).Error)
@@ -424,9 +425,9 @@ func TestVerifyEdgeTunnelReportNormalizesNonUTCTimestamp(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, changed)
 
-		var stored model.TunnelAttachment
+		var stored fixtures.TunnelAttachment
 		require.NoError(t, gdb.First(&stored, att.ID).Error)
-		require.Equal(t, model.TunnelAttachmentStateActive, stored.State)
+		require.Equal(t, cptunnel.TunnelAttachmentStateActive, stored.State)
 		require.NotNil(t, stored.RelayVerifiedAt)
 	})
 }

@@ -55,7 +55,7 @@ func DescribeEdgeTunnelIngress(ctx context.Context, node *model.OpenFlareNode) (
 			ServiceName: att.ServiceName, ServiceType: "http_ingress", TunnelID: att.TunnelID,
 			ConnectorID: att.ConnectorID, Token: att.SessionToken, Transport: att.Transport,
 			// Lease verification does not change the Rathole config.
-			State: model.TunnelAttachmentStateActive,
+			State: cptunnel.TunnelAttachmentStateActive,
 		})
 	}
 	l4, err := cptunnel.ListEdgeTunnelServices(ctx, node, attached)
@@ -66,7 +66,7 @@ func DescribeEdgeTunnelIngress(ctx context.Context, node *model.OpenFlareNode) (
 		protocol string
 		port     int
 	}
-	used := map[listener]bool{{model.TunnelTransportTCP, int(node.TunnelIngressPort)}: true}
+	used := map[listener]bool{{cptunnel.TunnelTransportTCP, int(node.TunnelIngressPort)}: true}
 	if node.OFCPeerListenPort != 0 {
 		used[listener{tunnelTransportUDP, int(node.OFCPeerListenPort)}] = true
 	}
@@ -79,8 +79,8 @@ func DescribeEdgeTunnelIngress(ctx context.Context, node *model.OpenFlareNode) (
 			continue
 		}
 		used[key] = true
-		tun := model.Tunnel{ID: svc.TunnelID, TunnelID: svc.TunnelPublicID, AccessToken: svc.TunnelToken}
-		services = append(services, l4ServiceSpec(&tun, &svc.TunnelService, model.TunnelTransportNoise))
+		tun := cptunnel.Tunnel{ID: svc.TunnelID, TunnelID: svc.TunnelPublicID, AccessToken: svc.TunnelToken}
+		services = append(services, l4ServiceSpec(&tun, &svc.TunnelService, cptunnel.TunnelTransportNoise))
 	}
 	if node.HasCapability(protocol.ComputeEdgeIngressCapability) {
 		attachments, err := cpcompute.ListEdgeAttachments(ctx, node.OwnerUserID, node.ID, time.Now().UTC(), time.Time{})
@@ -129,7 +129,7 @@ func isEdgeIngressReady(node *model.OpenFlareNode, now time.Time) bool {
 		now.Sub(*node.LastSeenAt) <= tunnelEdgeFreshness
 }
 
-func edgeInTunnelRegion(tun *model.Tunnel, node *model.OpenFlareNode, tags []model.NodeTagSummary) bool {
+func edgeInTunnelRegion(tun *cptunnel.Tunnel, node *model.OpenFlareNode, tags []model.NodeTagSummary) bool {
 	if tun.RegionID == nil || tun.OwnerUserID == 0 || tun.OwnerUserID != node.OwnerUserID {
 		return false
 	}
@@ -138,7 +138,7 @@ func edgeInTunnelRegion(tun *model.Tunnel, node *model.OpenFlareNode, tags []mod
 	})
 }
 
-func tunnelRegionEdges(ctx context.Context, tun *model.Tunnel, now time.Time, includeNoiseKey bool) ([]cpnode.TunnelIngressEdge, error) {
+func tunnelRegionEdges(ctx context.Context, tun *cptunnel.Tunnel, now time.Time, includeNoiseKey bool) ([]cpnode.TunnelIngressEdge, error) {
 	if tun.RegionID == nil || tun.OwnerUserID == 0 {
 		return nil, nil
 	}
@@ -151,7 +151,7 @@ func tunnelRegionEdges(ctx context.Context, tun *model.Tunnel, now time.Time, in
 	}), nil
 }
 
-func connectorEdgeCandidates(ctx context.Context, tun *model.Tunnel, now time.Time) ([]protocol.TunnelRelayCandidate, error) {
+func connectorEdgeCandidates(ctx context.Context, tun *cptunnel.Tunnel, now time.Time) ([]protocol.TunnelRelayCandidate, error) {
 	nodes, err := tunnelRegionEdges(ctx, tun, now, true)
 	if err != nil {
 		return nil, err
@@ -160,38 +160,38 @@ func connectorEdgeCandidates(ctx context.Context, tun *model.Tunnel, now time.Ti
 	for _, node := range nodes {
 		candidates = append(candidates, protocol.TunnelRelayCandidate{
 			ID: edgeTunnelTargetBase + node.ID, RelayID: node.NodeID, Name: node.Name, PublicAddr: node.IP,
-			TransportPort: int(node.Port), SupportedTransports: []string{model.TunnelTransportNoise},
+			TransportPort: int(node.Port), SupportedTransports: []string{cptunnel.TunnelTransportNoise},
 			NoisePublicKey: node.NoisePublicKey, Weight: 100,
 		})
 	}
 	return candidates, nil
 }
 
-func attachmentTarget(att model.TunnelAttachment) uint {
+func attachmentTarget(att cptunnel.Attachment) uint {
 	return edgeTunnelTargetBase + att.EdgeNodeID
 }
-func negotiateEdgeAttachment(tun *model.Tunnel, connectorID string, candidate protocol.TunnelRelayCandidate, want protocol.TunnelDesiredAttachment, previous map[uint]model.TunnelAttachment, expire time.Time) (model.TunnelAttachment, protocol.TunnelConnectorAttachmentGrant, error) {
-	if want.Transport != "" && want.Transport != model.TunnelTransportNoise {
-		return model.TunnelAttachment{}, protocol.TunnelConnectorAttachmentGrant{}, newValidationError(errTunnelTransportUnsupported)
+func negotiateEdgeAttachment(tun *cptunnel.Tunnel, connectorID string, candidate protocol.TunnelRelayCandidate, want protocol.TunnelDesiredAttachment, previous map[uint]cptunnel.Attachment, expire time.Time) (cptunnel.Attachment, protocol.TunnelConnectorAttachmentGrant, error) {
+	if want.Transport != "" && want.Transport != cptunnel.TunnelTransportNoise {
+		return cptunnel.Attachment{}, protocol.TunnelConnectorAttachmentGrant{}, newValidationError(errTunnelTransportUnsupported)
 	}
 	prev, exists := previous[candidate.ID]
 	session, state, err := resolveAttachmentSession(prev, exists && prev.LeaseExpiresAt != nil && prev.LeaseExpiresAt.After(time.Now().UTC()))
 	if err != nil {
-		return model.TunnelAttachment{}, protocol.TunnelConnectorAttachmentGrant{}, err
+		return cptunnel.Attachment{}, protocol.TunnelConnectorAttachmentGrant{}, err
 	}
 	fingerprint := sha256.Sum256([]byte(session))
 	service := fmt.Sprintf("http_t%d_%x", tun.ID, fingerprint[:12])
 	var verifiedAt *time.Time
-	if state == model.TunnelAttachmentStateActive {
+	if state == cptunnel.TunnelAttachmentStateActive {
 		verifiedAt = prev.RelayVerifiedAt
 	}
-	return model.TunnelAttachment{
+	return cptunnel.Attachment{
 			TunnelID: tun.ID, ConnectorID: connectorID, EdgeNodeID: candidate.ID - edgeTunnelTargetBase,
-			ServiceName: service, SessionToken: session, Transport: model.TunnelTransportNoise, State: state,
+			ServiceName: service, SessionToken: session, Transport: cptunnel.TunnelTransportNoise, State: state,
 			RTTMs: max(0, want.RTTMs), RelayVerifiedAt: verifiedAt, LeaseExpiresAt: &expire,
 		}, protocol.TunnelConnectorAttachmentGrant{
 			RelayID: candidate.ID, RelayPublicID: candidate.RelayID, ServiceName: service,
-			SessionToken: session, Transport: model.TunnelTransportNoise, State: state, LeaseExpiresAtUnix: expire.Unix(),
+			SessionToken: session, Transport: cptunnel.TunnelTransportNoise, State: state, LeaseExpiresAtUnix: expire.Unix(),
 		}, nil
 }
 
@@ -235,19 +235,19 @@ func computeAttachmentServices(attachments []cpcompute.EdgeSession) []protocol.R
 			ComputeNodeID:  att.ComputeNodeID,
 			ConnectorID:    fmt.Sprintf("compute:%d", att.ComputeNodeID),
 			Token:          att.SessionToken,
-			Transport:      model.TunnelTransportNoise,
-			State:          model.TunnelAttachmentStateActive,
+			Transport:      cptunnel.TunnelTransportNoise,
+			State:          cptunnel.TunnelAttachmentStateActive,
 			ComputeCallKey: att.ComputeCallKey,
 		})
 	}
 	return out
 }
 
-func l4ServiceSpec(tun *model.Tunnel, svc *model.TunnelService, transport string) protocol.RelayServiceSpec {
+func l4ServiceSpec(tun *cptunnel.Tunnel, svc *cptunnel.Service, transport string) protocol.RelayServiceSpec {
 	return protocol.RelayServiceSpec{
 		ServiceName: l4ServiceName(svc.ID, svc.TunnelID), ServiceType: svc.ServiceType,
 		TunnelID: tun.ID, TunnelPublicID: tun.TunnelID, Token: deriveL4ServiceToken(tun, svc),
-		Transport: transport, ListenPort: svc.ListenPort, State: model.TunnelAttachmentStateActive,
+		Transport: transport, ListenPort: svc.ListenPort, State: cptunnel.TunnelAttachmentStateActive,
 	}
 }
 
@@ -255,7 +255,7 @@ func l4ServiceName(serviceID, tunnelID uint) string {
 	return fmt.Sprintf("l4_t%d_s%d", tunnelID, serviceID)
 }
 
-func deriveL4ServiceToken(tun *model.Tunnel, svc *model.TunnelService) string {
+func deriveL4ServiceToken(tun *cptunnel.Tunnel, svc *cptunnel.Service) string {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%d:%d", tun.AccessToken, tun.ID, svc.ID)))
 	return "l4_" + hex.EncodeToString(sum[:16])
 }

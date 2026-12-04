@@ -13,7 +13,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/orchestrator"
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"gorm.io/gorm"
 )
@@ -228,13 +227,13 @@ func ListTunnels(ctx context.Context) ([]TunnelView, error) {
 
 	onlineConnectorsByTunnel := make(map[uint]int)
 	for _, c := range allConnectors {
-		if computeConnectorEffectiveStatus(&c, websocket.IsConnectorConnected(c.ConnectorID), now, offlineWindow) == model.TunnelNodeStatusOnline {
+		if computeConnectorEffectiveStatus(&c, websocket.IsConnectorConnected(c.ConnectorID), now, offlineWindow) == cptunnel.TunnelNodeStatusOnline {
 			onlineConnectorsByTunnel[c.TunnelID]++
 		}
 	}
 	activeAttByTunnel := make(map[uint]int)
 	for _, att := range allAttachments {
-		if att.State == model.TunnelAttachmentStateActive && (att.LeaseExpiresAt == nil || att.LeaseExpiresAt.After(now)) {
+		if att.State == cptunnel.TunnelAttachmentStateActive && (att.LeaseExpiresAt == nil || att.LeaseExpiresAt.After(now)) {
 			activeAttByTunnel[att.TunnelID]++
 		}
 	}
@@ -287,7 +286,7 @@ func GetTunnelDetail(ctx context.Context, id uint) (*TunnelDetailView, error) {
 	onlineCount := 0
 	for i := range connectors {
 		cv := buildConnectorView(ctx, &connectors[i], now, offlineWindow)
-		if cv.EffectiveStatus == model.TunnelNodeStatusOnline {
+		if cv.EffectiveStatus == cptunnel.TunnelNodeStatusOnline {
 			onlineCount++
 		}
 		connectorViews = append(connectorViews, cv)
@@ -296,7 +295,7 @@ func GetTunnelDetail(ctx context.Context, id uint) (*TunnelDetailView, error) {
 	attViews := make([]TunnelAttachmentView, 0, len(attachments))
 	activeAttCount := 0
 	for i := range attachments {
-		if attachments[i].State == model.TunnelAttachmentStateActive && (attachments[i].LeaseExpiresAt == nil || attachments[i].LeaseExpiresAt.After(now)) {
+		if attachments[i].State == cptunnel.TunnelAttachmentStateActive && (attachments[i].LeaseExpiresAt == nil || attachments[i].LeaseExpiresAt.After(now)) {
 			activeAttCount++
 		}
 		attViews = append(attViews, buildAttachmentView(&attachments[i], edgeMap))
@@ -405,7 +404,7 @@ func CreateTunnel(ctx context.Context, input TunnelInput) (*TunnelDeployView, er
 		enabled = *input.Enabled
 	}
 
-	tunnel := &model.Tunnel{
+	tunnel := &cptunnel.Tunnel{
 		TunnelID:               tunnelID,
 		Name:                   name,
 		Description:            strings.TrimSpace(input.Description),
@@ -436,7 +435,7 @@ func CreateTunnel(ctx context.Context, input TunnelInput) (*TunnelDeployView, er
 
 // UpdateTunnel updates tunnel configuration, increments config_revision, and wakes live connectors.
 func UpdateTunnel(ctx context.Context, id uint, input TunnelInput) (*TunnelView, error) {
-	var tunnel *model.Tunnel
+	var tunnel *cptunnel.Tunnel
 	if err := cptunnel.WithTunnelPortLock(func() error {
 		var err error
 		tunnel, err = updateTunnelLocked(ctx, id, input)
@@ -455,7 +454,7 @@ func UpdateTunnel(ctx context.Context, id uint, input TunnelInput) (*TunnelView,
 	return &detail.Tunnel, nil
 }
 
-func updateTunnelLocked(ctx context.Context, id uint, input TunnelInput) (*model.Tunnel, error) {
+func updateTunnelLocked(ctx context.Context, id uint, input TunnelInput) (*cptunnel.Tunnel, error) {
 	tunnel, err := cptunnel.GetTunnelByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -485,7 +484,7 @@ func updateTunnelLocked(ctx context.Context, id uint, input TunnelInput) (*model
 	return tunnel, nil
 }
 
-func applyTunnelUpdateFields(ctx context.Context, tunnel *model.Tunnel, name string, input TunnelInput) error {
+func applyTunnelUpdateFields(ctx context.Context, tunnel *cptunnel.Tunnel, name string, input TunnelInput) error {
 	haCount := input.HARelayCount
 	if haCount == 0 {
 		haCount = tunnel.HARelayCount
@@ -539,7 +538,7 @@ func applyTunnelUpdateFields(ctx context.Context, tunnel *model.Tunnel, name str
 	return nil
 }
 
-func validateRegionServiceBindings(ctx context.Context, tun *model.Tunnel) error {
+func validateRegionServiceBindings(ctx context.Context, tun *cptunnel.Tunnel) error {
 	services, err := cptunnel.ListTunnelServices(ctx, tun.ID)
 	if err != nil {
 		return err
@@ -561,7 +560,7 @@ func validateRegionServiceBindings(ctx context.Context, tun *model.Tunnel) error
 	return nil
 }
 
-func updatedTunnelBlockedCIDRs(ctx context.Context, tun *model.Tunnel, input []string) ([]string, error) {
+func updatedTunnelBlockedCIDRs(ctx context.Context, tun *cptunnel.Tunnel, input []string) ([]string, error) {
 	if input == nil {
 		return decodeJSONStringSlice(ctx, tun.BlockedTargetCIDRsJSON), nil
 	}
@@ -670,7 +669,7 @@ func RevokeConnector(ctx context.Context, tunnelID uint, connectorID string) err
 	now := time.Now().UTC()
 	if err := cptunnel.UpdateTunnelConnectorColumns(ctx, connector.ID, map[string]any{
 		"revoked_at":    &now,
-		colTunnelStatus: model.TunnelNodeStatusQuarantined,
+		colTunnelStatus: cptunnel.TunnelNodeStatusQuarantined,
 	}); err != nil {
 		return err
 	}

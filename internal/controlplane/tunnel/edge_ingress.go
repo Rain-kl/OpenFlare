@@ -30,7 +30,7 @@ type EdgeTunnelService = store.EdgeTunnelService
 type OwnerTunnelServicePortScope = store.OwnerTunnelServicePortScope
 
 // ListEdgeAuthorizedTunnelAttachments returns current grants in the Edge's region scope.
-func ListEdgeAuthorizedTunnelAttachments(ctx context.Context, node *model.OpenFlareNode, now time.Time) ([]model.TunnelAttachment, error) {
+func ListEdgeAuthorizedTunnelAttachments(ctx context.Context, node *model.OpenFlareNode, now time.Time) ([]Attachment, error) {
 	return store.ListEdgeAuthorizedTunnelAttachments(ctx, node, now)
 }
 
@@ -80,7 +80,7 @@ func IngressAvailable(ctx context.Context, ownerID uint64, nodeID string, id uin
 	if ownerID == 0 {
 		return true, nil
 	}
-	services, err := store.ListEnabledOwnerTunnelServicesByPort(ctx, ownerID, model.TunnelTransportTCP, int(port), 0)
+	services, err := store.ListEnabledOwnerTunnelServicesByPort(ctx, ownerID, TunnelTransportTCP, int(port), 0)
 	if err != nil {
 		return false, err
 	}
