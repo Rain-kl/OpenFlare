@@ -16,7 +16,7 @@ import (
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/routeidentity"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 
@@ -158,7 +158,7 @@ func TestDeleteDomainCleansUpCloudflareMember(t *testing.T) {
 	require.NoError(t, err)
 
 	member := model.CFPointingMember{GroupID: 1, ZoneDomainID: domain.ID}
-	require.NoError(t, repository.CreateCFPointingMember(ctx, &member))
+	require.NoError(t, pointing.CreateCFPointingMember(ctx, &member))
 
 	require.NoError(t, DeleteDomain(ctx, zone.ID, domain.ID))
 
@@ -244,7 +244,7 @@ func TestCleanupUnlinkedDomains(t *testing.T) {
 	otherUnlinked, err := CreateDomain(ctx, zoneB.ID, DomainInput{Domain: "idle.other.com"})
 	require.NoError(t, err)
 
-	require.NoError(t, repository.CreateCFPointingMember(ctx, &model.CFPointingMember{
+	require.NoError(t, pointing.CreateCFPointingMember(ctx, &model.CFPointingMember{
 		GroupID:      1,
 		ZoneDomainID: unlinkedOne.ID,
 	}))

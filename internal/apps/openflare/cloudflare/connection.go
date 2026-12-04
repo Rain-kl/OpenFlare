@@ -10,11 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
+
 	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
 )
@@ -30,7 +32,7 @@ func SetClientFactoryForTest(factory func(string) Client) func() {
 
 // GetConnection returns the global connection state without its token.
 func GetConnection(ctx context.Context) (*ConnectionView, error) {
-	item, err := repository.GetCFConnection(ctx)
+	item, err := pointing.GetCFConnection(ctx)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return &ConnectionView{}, nil
 	}
@@ -74,7 +76,7 @@ func SaveConnection(ctx context.Context, input ConnectionInput) (*ConnectionView
 	default:
 		return nil, newValidationError(errConnectionSourceInvalid)
 	}
-	if err := repository.UpsertCFConnection(ctx, item); err != nil {
+	if err := pointing.UpsertCFConnection(ctx, item); err != nil {
 		return nil, err
 	}
 	return connectionView(item), nil
@@ -82,12 +84,12 @@ func SaveConnection(ctx context.Context, input ConnectionInput) (*ConnectionView
 
 // ClearConnection removes the configured Cloudflare credential.
 func ClearConnection(ctx context.Context) error {
-	return repository.DeleteCFConnection(ctx)
+	return pointing.DeleteCFConnection(ctx)
 }
 
 // VerifyConnection verifies and marks the configured token ready.
 func VerifyConnection(ctx context.Context) (*ConnectionView, error) {
-	item, err := repository.GetCFConnection(ctx)
+	item, err := pointing.GetCFConnection(ctx)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, newValidationError(errConnectionNotConfigured)
@@ -101,7 +103,7 @@ func VerifyConnection(ctx context.Context) (*ConnectionView, error) {
 	if err = clientFactory(token).VerifyToken(ctx); err != nil {
 		item.Status = model.CFConnectionStatusError
 		item.VerifiedAt = nil
-		if persistErr := repository.UpsertCFConnection(ctx, item); persistErr != nil {
+		if persistErr := pointing.UpsertCFConnection(ctx, item); persistErr != nil {
 			logger.ErrorF(ctx, "[Cloudflare] persist failed verification status failed: error=%v", persistErr)
 		}
 		return nil, newValidationError(errStandaloneInputInvalid)
@@ -109,7 +111,7 @@ func VerifyConnection(ctx context.Context) (*ConnectionView, error) {
 	now := time.Now()
 	item.Status = model.CFConnectionStatusReady
 	item.VerifiedAt = &now
-	if err = repository.UpsertCFConnection(ctx, item); err != nil {
+	if err = pointing.UpsertCFConnection(ctx, item); err != nil {
 		return nil, err
 	}
 	return connectionView(item), nil

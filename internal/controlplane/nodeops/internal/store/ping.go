@@ -1,26 +1,28 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package store
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
-	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"gorm.io/gorm"
+)
+
+const (
+	colClients   = "clients"
+	colUpdatedAt = "updated_at"
 )
 
 // ListOpenFlarePingTasks returns all ping tasks ordered by weight ASC, id ASC.
 func ListOpenFlarePingTasks(ctx context.Context) ([]*model.OpenFlarePingTask, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
+		return nil, db.ErrDatabaseNotInitialized
 	}
 	var tasks []*model.OpenFlarePingTask
 	if err := conn.Order("weight ASC, id ASC").Find(&tasks).Error; err != nil {
@@ -33,7 +35,7 @@ func ListOpenFlarePingTasks(ctx context.Context) ([]*model.OpenFlarePingTask, er
 func GetOpenFlarePingTaskByID(ctx context.Context, id uint) (*model.OpenFlarePingTask, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
+		return nil, db.ErrDatabaseNotInitialized
 	}
 	var task model.OpenFlarePingTask
 	if err := conn.First(&task, id).Error; err != nil {
@@ -46,7 +48,7 @@ func GetOpenFlarePingTaskByID(ctx context.Context, id uint) (*model.OpenFlarePin
 func CreateOpenFlarePingTask(ctx context.Context, task *model.OpenFlarePingTask) error {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
+		return db.ErrDatabaseNotInitialized
 	}
 	return conn.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(task).Error; err != nil {
@@ -69,15 +71,15 @@ func UpdateOpenFlarePingTasks(ctx context.Context, tasks []*model.OpenFlarePingT
 	}
 	conn := db.DB(ctx)
 	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
+		return db.ErrDatabaseNotInitialized
 	}
 	return conn.Transaction(func(tx *gorm.DB) error {
 		for _, task := range tasks {
 			res := tx.Model(&model.OpenFlarePingTask{}).Where("id = ?", task.ID).Updates(map[string]any{
-				colName:       task.Name,
+				"name":        task.Name,
 				colClients:    task.Clients,
 				"all_clients": task.DefaultOn,
-				colType:       task.Type,
+				"type":        task.Type,
 				"target":      task.Target,
 				"interval":    task.Interval,
 				colUpdatedAt:  time.Now().UTC(),
@@ -100,7 +102,7 @@ func DeleteOpenFlarePingTasks(ctx context.Context, ids []uint) (int64, error) {
 	}
 	conn := db.DB(ctx)
 	if conn == nil {
-		return 0, errors.New(errDatabaseNotInitialized)
+		return 0, db.ErrDatabaseNotInitialized
 	}
 	res := conn.Where("id IN ?", ids).Delete(&model.OpenFlarePingTask{})
 	return res.RowsAffected, res.Error
@@ -113,7 +115,7 @@ func ReorderOpenFlarePingTasks(ctx context.Context, weights map[uint]int) error 
 	}
 	conn := db.DB(ctx)
 	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
+		return db.ErrDatabaseNotInitialized
 	}
 	ids := make([]uint, 0, len(weights))
 	for id := range weights {
@@ -147,7 +149,7 @@ func AttachNodeToDefaultOnPingTasks(ctx context.Context, nodeID string) error {
 	}
 	conn := db.DB(ctx)
 	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
+		return db.ErrDatabaseNotInitialized
 	}
 	return conn.Transaction(func(tx *gorm.DB) error {
 		var tasks []model.OpenFlarePingTask
@@ -181,7 +183,7 @@ func RemoveNodeFromAllPingTasks(ctx context.Context, nodeID string) error {
 	}
 	conn := db.DB(ctx)
 	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
+		return db.ErrDatabaseNotInitialized
 	}
 	return conn.Transaction(func(tx *gorm.DB) error {
 		var tasks []model.OpenFlarePingTask
@@ -211,40 +213,4 @@ func RemoveNodeFromAllPingTasks(ctx context.Context, nodeID string) error {
 		}
 		return nil
 	})
-}
-
-// InsertOpenFlarePingRecord enqueues a latency probe measurement into the active logstore.
-func InsertOpenFlarePingRecord(ctx context.Context, record *model.OpenFlarePingRecord) error {
-	s, err := logstore.Active(ctx)
-	if err != nil {
-		return err
-	}
-	return s.Observability.InsertPingRecord(ctx, record)
-}
-
-// ListOpenFlarePingRecords queries latency probe measurements from the active logstore.
-func ListOpenFlarePingRecords(ctx context.Context, nodeID string, taskID uint, since time.Time, limit int) ([]*model.OpenFlarePingRecord, error) {
-	s, err := logstore.Active(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return s.Observability.ListPingRecords(ctx, nodeID, taskID, since, limit)
-}
-
-// ListRecentOpenFlarePingRecordsByTask returns bounded samples for selected node-task pairs.
-func ListRecentOpenFlarePingRecordsByTask(ctx context.Context, tasks map[uint]analyticsmodel.PingTaskWindow, limit int) ([]*model.OpenFlarePingRecord, error) {
-	s, err := logstore.Active(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return s.Observability.ListRecentPingRecordsByTask(ctx, tasks, limit)
-}
-
-// DeleteOpenFlarePingRecordsByTaskIDs purges latency records belonging to deleted ping tasks.
-func DeleteOpenFlarePingRecordsByTaskIDs(ctx context.Context, taskIDs []uint) (int64, error) {
-	s, err := logstore.Active(ctx)
-	if err != nil {
-		return 0, err
-	}
-	return s.Observability.DeletePingRecordsByTaskIDs(ctx, taskIDs)
 }

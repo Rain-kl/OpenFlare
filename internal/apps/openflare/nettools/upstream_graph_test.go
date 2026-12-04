@@ -14,8 +14,11 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
+	qualitytypes "github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality/types"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"github.com/stretchr/testify/require"
 )
@@ -175,7 +178,7 @@ func TestLookupASNNeighborsRIPEStatFallbackAndObservedOverlay(t *testing.T) {
 	defer restoreBase()
 
 	ctx := context.Background()
-	require.NoError(t, repository.UpsertOpenFlareASTopologyEdges(ctx, []repository.ObservedASEdge{
+	require.NoError(t, networkquality.UpsertOpenFlareASTopologyEdges(ctx, []qualitytypes.ObservedASEdge{
 		{SrcASN: 13335, DstASN: 174, HopRTTMs: 14.5},
 	}))
 

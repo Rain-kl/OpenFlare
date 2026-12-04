@@ -9,11 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
 	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -76,7 +78,7 @@ func setupCloudflareLogicDB(t *testing.T) (context.Context, uint) {
 	if err != nil {
 		t.Fatalf("credential.Seal() error = %v", err)
 	}
-	if err := repository.UpsertCFConnection(ctx, &model.CFConnection{Source: model.CFConnectionSourceStandalone, Authorization: sealed, Status: model.CFConnectionStatusReady}); err != nil {
+	if err := pointing.UpsertCFConnection(ctx, &model.CFConnection{Source: model.CFConnectionSourceStandalone, Authorization: sealed, Status: model.CFConnectionStatusReady}); err != nil {
 		t.Fatalf("UpsertCFConnection() error = %v", err)
 	}
 	zone := model.Zone{Domain: "example.com"}
@@ -114,7 +116,7 @@ func TestReconcileMemberCreatesMissingARecord(t *testing.T) {
 	if fake.created == nil || fake.created.Content != "203.0.113.10" || !fake.created.Proxied || fake.created.TTL != 1 {
 		t.Errorf("CreateARecord input = %+v", fake.created)
 	}
-	member, err := repository.GetCFPointingMemberByID(ctx, memberID)
+	member, err := pointing.GetCFPointingMemberByID(ctx, memberID)
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberByID() error = %v", err)
 	}
@@ -132,7 +134,7 @@ func TestReconcileMemberRejectsMultipleSameNameARecords(t *testing.T) {
 	if err := ReconcileMember(ctx, memberID); err == nil {
 		t.Fatal("ReconcileMember() error = nil, want duplicate record error")
 	}
-	member, err := repository.GetCFPointingMemberByID(ctx, memberID)
+	member, err := pointing.GetCFPointingMemberByID(ctx, memberID)
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberByID() error = %v", err)
 	}
@@ -143,11 +145,11 @@ func TestReconcileMemberRejectsMultipleSameNameARecords(t *testing.T) {
 
 func TestCreateMemberCopiesGroupDefaultProxied(t *testing.T) {
 	ctx, existingMemberID := setupCloudflareLogicDB(t)
-	existing, err := repository.GetCFPointingMemberByID(ctx, existingMemberID)
+	existing, err := pointing.GetCFPointingMemberByID(ctx, existingMemberID)
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberByID() error = %v", err)
 	}
-	group, err := repository.GetCFPointingGroup(ctx, existing.GroupID)
+	group, err := pointing.GetCFPointingGroup(ctx, existing.GroupID)
 	if err != nil {
 		t.Fatalf("GetCFPointingGroup() error = %v", err)
 	}
@@ -173,7 +175,7 @@ func TestCreateMemberCopiesGroupDefaultProxied(t *testing.T) {
 
 func TestDeleteManagedRecordFallsBackWhenCachedRecordIsStale(t *testing.T) {
 	ctx, memberID := setupCloudflareLogicDB(t)
-	if err := repository.UpdateCFPointingMemberColumns(ctx, memberID, map[string]any{
+	if err := pointing.UpdateCFPointingMemberColumns(ctx, memberID, map[string]any{
 		"cf_zone_id":   "zone-1",
 		"cf_record_id": "stale-record",
 	}); err != nil {
@@ -196,16 +198,16 @@ func TestDeleteManagedRecordFallsBackWhenCachedRecordIsStale(t *testing.T) {
 
 func TestUpdateMemberDoesNotDispatchWhenGroupIsDisabled(t *testing.T) {
 	ctx, memberID := setupCloudflareLogicDB(t)
-	member, err := repository.GetCFPointingMemberByID(ctx, memberID)
+	member, err := pointing.GetCFPointingMemberByID(ctx, memberID)
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberByID() error = %v", err)
 	}
-	group, err := repository.GetCFPointingGroup(ctx, member.GroupID)
+	group, err := pointing.GetCFPointingGroup(ctx, member.GroupID)
 	if err != nil {
 		t.Fatalf("GetCFPointingGroup() error = %v", err)
 	}
 	group.Enabled = false
-	if err = repository.SaveCFPointingGroup(ctx, group); err != nil {
+	if err = pointing.SaveCFPointingGroup(ctx, group); err != nil {
 		t.Fatalf("SaveCFPointingGroup() error = %v", err)
 	}
 	dispatchCount := 0
@@ -243,7 +245,7 @@ func TestDNSRoutingUsesLongestSavedScopeAndPreservesItOnFailedRefresh(t *testing
 	require.NoError(t, db.DB(ctx).Create(&parent).Error)
 	require.NoError(t, db.DB(ctx).Create(&child).Error)
 
-	state, err := repository.GetCFPointingMemberContext(ctx, memberID)
+	state, err := pointing.GetCFPointingMemberContext(ctx, memberID)
 	require.NoError(t, err)
 	target, err := resolveMemberDNS(ctx, state)
 	require.NoError(t, err)
@@ -255,7 +257,7 @@ func TestDNSRoutingUsesLongestSavedScopeAndPreservesItOnFailedRefresh(t *testing
 	_, err = resolveMemberDNS(ctx, state)
 	require.ErrorContains(t, err, "API is unavailable")
 
-	delegation, err := dnsaccount.Resolve(ctx, state.Domain.Domain, true)
+	delegation, err := dnsaccount.Resolve(ctx, state.DomainName, true)
 	require.NoError(t, err)
 	require.NotNil(t, delegation)
 	assert.Equal(t, parent.ID, delegation.AccountID)

@@ -4,27 +4,24 @@
 package credential
 
 import (
-	"context"
 	"errors"
 	"strings"
 
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/util"
 )
 
 // MinSessionSecretBytes is the minimum length of a secret used for automation.
 const MinSessionSecretBytes = 32
 
-// Rotate re-encrypts the stored credentials with a new session secret. In check
-// mode, it verifies the operation without applying database updates.
-func Rotate(ctx context.Context, oldSecret, newSecret string, apply bool) ([]repository.CredentialRotationCount, error) {
+// NewRewrapper returns the operation that re-encrypts stored values with a new session secret.
+func NewRewrapper(oldSecret, newSecret string) (func(string) (string, error), error) {
 	if len(newSecret) < MinSessionSecretBytes {
 		return nil, errors.New("the new session secret must be at least 32 bytes")
 	}
 	oldKey, newKey := deriveKey(oldSecret), deriveKey(newSecret)
-	return repository.RotateSealedCredentials(ctx, Prefix, apply, func(value string) (string, error) {
+	return func(value string) (string, error) {
 		return rewrapCredential(value, oldKey, newKey)
-	})
+	}, nil
 }
 
 func rewrapCredential(stored, oldKey, newKey string) (string, error) {

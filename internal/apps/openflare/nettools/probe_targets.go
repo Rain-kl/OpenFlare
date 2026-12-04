@@ -8,10 +8,12 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"gorm.io/gorm"
 )
@@ -67,7 +69,7 @@ type ProbeTargetUpdateInput struct {
 
 // ListProbeTargets returns paginated probe targets along with per-node backoff & last-success states.
 func ListProbeTargets(ctx context.Context, query model.ProbeTargetQuery) (*ProbeTargetPage, error) {
-	targets, total, err := repository.ListOpenFlareProbeTargets(ctx, query)
+	targets, total, err := networkquality.ListOpenFlareProbeTargets(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +79,7 @@ func ListProbeTargets(ctx context.Context, query model.ProbeTargetQuery) (*Probe
 			targetIDs = append(targetIDs, t.ID)
 		}
 	}
-	states, err := repository.ListOpenFlareProbeTargetStates(ctx, "", targetIDs)
+	states, err := networkquality.ListOpenFlareProbeTargetStates(ctx, "", targetIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +165,7 @@ func CreateProbeTarget(ctx context.Context, input ProbeTargetInput) (*model.Open
 		return nil, err
 	}
 
-	existing, lookupErr := repository.GetOpenFlareProbeTargetByEndpoint(ctx, cleanIP, proto, port)
+	existing, lookupErr := networkquality.GetOpenFlareProbeTargetByEndpoint(ctx, cleanIP, proto, port)
 	if lookupErr != nil && !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
 		return nil, lookupErr
 	}
@@ -193,7 +195,7 @@ func CreateProbeTarget(ctx context.Context, input ProbeTargetInput) (*model.Open
 		Enabled:       enabled,
 		Notes:         strings.TrimSpace(input.Notes),
 	}
-	if err := repository.CreateOpenFlareProbeTarget(ctx, target); err != nil {
+	if err := networkquality.CreateOpenFlareProbeTarget(ctx, target); err != nil {
 		return nil, err
 	}
 	return target, nil
@@ -201,7 +203,7 @@ func CreateProbeTarget(ctx context.Context, input ProbeTargetInput) (*model.Open
 
 // UpdateProbeTarget modifies metadata, enablement, protocol/port, or anycast classification on an existing target.
 func UpdateProbeTarget(ctx context.Context, id uint, input ProbeTargetUpdateInput) (*model.OpenFlareProbeTarget, error) {
-	existing, err := repository.GetOpenFlareProbeTargetByID(ctx, id)
+	existing, err := networkquality.GetOpenFlareProbeTargetByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, newNotFoundError(errProbeTargetNotFound)
@@ -211,14 +213,14 @@ func UpdateProbeTarget(ctx context.Context, id uint, input ProbeTargetUpdateInpu
 	if err := applyProbeTargetPatch(existing, input); err != nil {
 		return nil, err
 	}
-	dup, lookupErr := repository.GetOpenFlareProbeTargetByEndpoint(ctx, existing.IP, existing.ProbeProto, existing.Port)
+	dup, lookupErr := networkquality.GetOpenFlareProbeTargetByEndpoint(ctx, existing.IP, existing.ProbeProto, existing.Port)
 	if lookupErr != nil && !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
 		return nil, lookupErr
 	}
 	if dup != nil && dup.ID != existing.ID {
 		return nil, newValidationError(errProbeTargetDuplicate)
 	}
-	if err := repository.UpdateOpenFlareProbeTarget(ctx, existing); err != nil {
+	if err := networkquality.UpdateOpenFlareProbeTarget(ctx, existing); err != nil {
 		return nil, err
 	}
 	return existing, nil
@@ -282,7 +284,7 @@ func applyProbeTargetPatch(existing *model.OpenFlareProbeTarget, input ProbeTarg
 
 // DeleteProbeTarget removes a managed probe target and its per-node failure/backoff states.
 func DeleteProbeTarget(ctx context.Context, id uint) error {
-	err := repository.DeleteOpenFlareProbeTarget(ctx, id)
+	err := networkquality.DeleteOpenFlareProbeTarget(ctx, id)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return newNotFoundError(errProbeTargetNotFound)
 	}

@@ -9,11 +9,13 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 )
 
@@ -169,7 +171,7 @@ func buildASPathComparisonItem(
 }
 
 func loadObservedAdjacencyMap(ctx context.Context) map[uint32][]uint32 {
-	edges, _ := repository.ListOpenFlareASTopologyEdges(ctx, maxASPathObservedEdge)
+	edges, _ := networkquality.ListOpenFlareASTopologyEdges(ctx, maxASPathObservedEdge)
 	observedAdj := make(map[uint32][]uint32)
 	for _, e := range edges {
 		if e == nil || e.SrcASN == 0 || e.DstASN == 0 || e.SrcASN == e.DstASN {
@@ -222,7 +224,7 @@ func TraceASPath(ctx context.Context, input ASPathInput) (*ASPathResponse, error
 		return nil, err
 	}
 	observedAdj := loadObservedAdjacencyMap(ctx)
-	matrixRows, _ := repository.ListOpenFlareNetworkQualityMatrixByClientASN(ctx, resolved.targetASN)
+	matrixRows, _ := networkquality.ListOpenFlareNetworkQualityMatrixByClientASN(ctx, resolved.targetASN)
 	matrixByNode := indexPreferredMatrixTraceByNode(matrixRows, resolved.targetCountry, resolved.ipFamily)
 
 	comparisons := make([]NodeASPathComparison, 0, len(nodes))
@@ -302,7 +304,7 @@ func PredictQualityMatrix(ctx context.Context, input QualityPredictInput) (*Qual
 
 // ListQualityMatrix returns paginated network quality matrix entries enriched with node identity and geo info.
 func ListQualityMatrix(ctx context.Context, query model.NetworkQualityMatrixQuery) (*QualityMatrixPage, error) {
-	rows, total, err := repository.ListOpenFlareNetworkQualityMatrix(ctx, query)
+	rows, total, err := networkquality.ListOpenFlareNetworkQualityMatrix(ctx, query)
 	if err != nil {
 		return nil, err
 	}

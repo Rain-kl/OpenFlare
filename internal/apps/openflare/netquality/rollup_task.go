@@ -12,12 +12,14 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 )
@@ -217,7 +219,7 @@ func loadRollupInputs(ctx context.Context, now time.Time) (*rollupInputs, error)
 	if err != nil {
 		return nil, fmt.Errorf("list quality samples: %w", err)
 	}
-	traces, err := repository.ListRecentOpenFlareTracerouteRecordsSince(ctx, since, maxRollupTraces)
+	traces, err := networkquality.ListRecentOpenFlareTracerouteRecordsSince(ctx, since, maxRollupTraces)
 	if err != nil {
 		logger.WarnF(ctx, "[NetQuality] list recent traceroute records warning: %v", err)
 		traces = nil
@@ -226,7 +228,7 @@ func loadRollupInputs(ctx context.Context, now time.Time) (*rollupInputs, error)
 	if err != nil {
 		return nil, fmt.Errorf("list nodes: %w", err)
 	}
-	prevRows, err := repository.ListOpenFlareNetworkQualityMatrixMeasured(ctx)
+	prevRows, err := networkquality.ListOpenFlareNetworkQualityMatrixMeasured(ctx)
 	if err != nil {
 		logger.WarnF(ctx, "[NetQuality] list previous measured matrix rows warning: %v", err)
 		prevRows = nil
@@ -270,7 +272,7 @@ func loadPaginatedQualitySamples(ctx context.Context, since time.Time) ([]analyt
 	var beforeID uint64
 	for len(all) < maxRollupTotalSamples {
 		pageLimit := min(rollupSamplePageSize, maxRollupTotalSamples-len(all))
-		page, err := repository.ListOpenFlareNetworkQualitySamplesPage(ctx, since, beforeTime, beforeID, pageLimit)
+		page, err := networkquality.ListOpenFlareNetworkQualitySamplesPage(ctx, since, beforeTime, beforeID, pageLimit)
 		if err != nil {
 			return nil, err
 		}

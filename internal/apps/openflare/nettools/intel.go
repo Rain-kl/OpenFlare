@@ -7,10 +7,12 @@ import (
 	"context"
 	"strings"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 )
@@ -140,7 +142,7 @@ func buildCombinedNeighbors(ctx context.Context, asn uint32, limit int) []ASNeig
 		return out
 	}
 
-	observed, err := repository.ListOpenFlareASTopologyEdgesByASN(ctx, asn)
+	observed, err := networkquality.ListOpenFlareASTopologyEdgesByASN(ctx, asn)
 	if err != nil {
 		logger.WarnF(ctx, "[NetTools] list observed AS topology edges for AS%d failed: %v", asn, err)
 		return out

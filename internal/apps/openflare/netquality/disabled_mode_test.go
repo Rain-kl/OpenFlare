@@ -8,13 +8,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -44,7 +46,7 @@ func TestDisabledNetworkQualityZeroAllocationAndZeroQualityWrites(t *testing.T) 
 		GeoLongitude: &lon,
 		LastSeenAt:   &now,
 	}))
-	require.NoError(t, repository.CreateOpenFlareProbeTarget(ctx, &model.OpenFlareProbeTarget{
+	require.NoError(t, networkquality.CreateOpenFlareProbeTarget(ctx, &model.OpenFlareProbeTarget{
 		Name:       "Target 1",
 		IP:         "8.8.8.8",
 		IPFamily:   pkgnetintel.IPFamilyIPv4,
@@ -53,7 +55,7 @@ func TestDisabledNetworkQualityZeroAllocationAndZeroQualityWrites(t *testing.T) 
 		TargetType: model.ProbeTargetTypeAnchor,
 		Enabled:    true,
 	}))
-	_, err := repository.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*model.OpenFlareNetworkQualityMatrix{
+	_, err := networkquality.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*model.OpenFlareNetworkQualityMatrix{
 		{
 			NodeID:           "edge-disabled-1",
 			NodeASN:          13335,
@@ -182,7 +184,7 @@ func TestDisabledNetworkQualityZeroAllocationAndZeroQualityWrites(t *testing.T) 
 	assert.Zero(t, edgeCount, "topology edges must not be persisted when disabled")
 	assert.Zero(t, stateCount, "probe target backoff states must not be persisted when disabled")
 
-	samples, err := repository.ListOpenFlareNetworkQualitySamplesSince(ctx, now.Add(-time.Hour), 100)
+	samples, err := networkquality.ListOpenFlareNetworkQualitySamplesSince(ctx, now.Add(-time.Hour), 100)
 	require.NoError(t, err)
 	assert.Empty(t, samples, "no passive or active quality samples may be persisted when disabled")
 }

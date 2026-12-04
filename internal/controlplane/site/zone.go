@@ -95,7 +95,7 @@ func CountZoneDomainsByIDs(ctx context.Context, domainIDs []uint) (int64, error)
 	return store.CountZoneDomainsByIDs(ctx, domainIDs)
 }
 
-// ListZoneDomainsExcludingIDs returns zone domains ordered by domain excluding excludedIDs.
-func ListZoneDomainsExcludingIDs(ctx context.Context, excludedIDs []uint) ([]model.ZoneDomain, error) {
-	return store.ListZoneDomainsExcludingIDs(ctx, excludedIDs)
+// ListZoneDomains returns zone domains ordered by domain.
+func ListZoneDomains(ctx context.Context) ([]model.ZoneDomain, error) {
+	return store.ListZoneDomains(ctx)
 }

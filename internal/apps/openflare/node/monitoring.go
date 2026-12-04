@@ -10,12 +10,14 @@ import (
 	"slices"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/nodeops"
+
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
@@ -130,7 +132,7 @@ func attachNodePageMetrics(ctx context.Context, byNode map[string]*MonitoringVie
 }
 
 func attachNodePagePing(ctx context.Context, byNode map[string]*MonitoringView, now time.Time) error {
-	tasks, err := repository.ListOpenFlarePingTasks(ctx)
+	tasks, err := nodeops.ListOpenFlarePingTasks(ctx)
 	if err != nil {
 		return fmt.Errorf("ping tasks: %w", err)
 	}
@@ -138,7 +140,7 @@ func attachNodePagePing(ctx context.Context, byNode map[string]*MonitoringView, 
 	if len(windows) == 0 {
 		return nil
 	}
-	rows, err := repository.ListRecentOpenFlarePingRecordsByTask(ctx, windows, nodePagePingSamples)
+	rows, err := nodeops.ListRecentOpenFlarePingRecordsByTask(ctx, windows, nodePagePingSamples)
 	if err != nil {
 		return fmt.Errorf("ping samples: %w", err)
 	}

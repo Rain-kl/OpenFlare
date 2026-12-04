@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
@@ -20,7 +22,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"github.com/google/uuid"
@@ -189,7 +191,7 @@ func RunAutoProbe(ctx context.Context) (*AutoProbeSummary, error) {
 		return &AutoProbeSummary{Enabled: true}, nil
 	}
 
-	targets, err := repository.ListEnabledOpenFlareProbeTargets(ctx)
+	targets, err := networkquality.ListEnabledOpenFlareProbeTargets(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list enabled probe targets: %w", err)
 	}
@@ -255,7 +257,7 @@ func buildProbeScheduleCandidates(
 			targetIDs = append(targetIDs, t.ID)
 		}
 	}
-	states, _ := repository.ListOpenFlareProbeTargetStates(ctx, "", targetIDs)
+	states, _ := networkquality.ListOpenFlareProbeTargetStates(ctx, "", targetIDs)
 	stateMap := make(map[probeStateKey]*model.OpenFlareProbeTargetState, len(states))
 	for _, st := range states {
 		if st != nil {
@@ -263,7 +265,7 @@ func buildProbeScheduleCandidates(
 		}
 	}
 
-	measured, _ := repository.ListOpenFlareNetworkQualityMatrixMeasured(ctx)
+	measured, _ := networkquality.ListOpenFlareNetworkQualityMatrixMeasured(ctx)
 	heatMap := buildTrafficHeatMap(measured)
 	predictor, _ := LoadLivePredictor(ctx)
 	if predictor == nil {
@@ -467,7 +469,7 @@ func dispatchBudgetedCandidates(
 			consumeAutoProbeMeta(probeID)
 			continue
 		}
-		if err := repository.MarkOpenFlareProbeDispatched(ctx, c.node.NodeID, c.target.ID, now, now.Add(autoProbeMinCooldown)); err != nil {
+		if err := networkquality.MarkOpenFlareProbeDispatched(ctx, c.node.NodeID, c.target.ID, now, now.Add(autoProbeMinCooldown)); err != nil {
 			logger.WarnF(ctx, "[NetQuality] failed to mark probe dispatch state (node=%s target=%d): %v", c.node.NodeID, c.target.ID, err)
 		}
 

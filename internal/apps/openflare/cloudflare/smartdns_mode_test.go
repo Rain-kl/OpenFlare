@@ -5,14 +5,16 @@ package cloudflare
 
 import (
 	"context"
-	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"testing"
+
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -120,7 +122,7 @@ func TestSmartDNSTargetModeForcedNonProxiedCNAMEAndReconcile(t *testing.T) {
 	assert.False(t, fake.created.Proxied)
 
 	// Moving a proxied node-group member into a SmartDNS group clears proxied=false.
-	existingMem, err := repository.GetCFPointingMemberByID(ctx, existingMemberID)
+	existingMem, err := pointing.GetCFPointingMemberByID(ctx, existingMemberID)
 	require.NoError(t, err)
 	moved, err := MoveMember(ctx, existingMem.GroupID, existingMem.ID, created.ID)
 	require.NoError(t, err)

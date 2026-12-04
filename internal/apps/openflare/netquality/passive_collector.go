@@ -13,13 +13,15 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 )
@@ -508,7 +510,7 @@ func FlushNow(ctx context.Context) error {
 			HopCount:            0,
 			CapturedAt:          capturedAt,
 		}
-		if err := repository.InsertOpenFlareNetworkQualitySample(ctx, record); err != nil {
+		if err := networkquality.InsertOpenFlareNetworkQualitySample(ctx, record); err != nil {
 			if firstErr == nil {
 				firstErr = err
 			}

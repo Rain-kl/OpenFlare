@@ -11,10 +11,11 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
+
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 func TestWildcardMemberDNSRecords(t *testing.T) {
@@ -30,21 +31,29 @@ func TestWildcardMemberDNSRecords(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, originalID := setupCloudflareLogicDB(t)
-			state, err := repository.GetCFPointingMemberContext(ctx, originalID)
+			state, err := pointing.GetCFPointingMemberContext(ctx, originalID)
 			if err != nil {
 				t.Fatal(err)
 			}
 			state.Group.TargetMode, state.Group.RecordType, state.Group.RecordContent = tt.mode, tt.recordType, tt.content
 			state.Group.DefaultProxied = tt.proxied
-			if err := repository.SaveCFPointingGroup(ctx, &state.Group); err != nil {
+			if err := pointing.SaveCFPointingGroup(ctx, &state.Group); err != nil {
 				t.Fatal(err)
 			}
 			if tt.mode != model.CFPointingTargetModeCustom {
-				if err := cpnode.UpdateNodeColumns(ctx, &state.Node, map[string]any{"ip": tt.content}); err != nil {
+				target, err := cpnode.GetNodeByID(ctx, state.Group.ActiveNodeID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := cpnode.UpdateNodeColumns(ctx, target, map[string]any{"ip": tt.content}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			domain := &model.ZoneDomain{ZoneID: state.Zone.ID, Domain: "*.s3.example.com"}
+			sourceDomain, err := cpsite.GetZoneDomainByID(ctx, state.Member.ZoneDomainID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			domain := &model.ZoneDomain{ZoneID: sourceDomain.ZoneID, Domain: "*.s3.example.com"}
 			if err := cpsite.CreateZoneDomain(ctx, domain); err != nil {
 				t.Fatal(err)
 			}
@@ -122,7 +131,7 @@ func TestWildcardMemberDNSRecords(t *testing.T) {
 					t.Fatalf("ReconcileMember(wildcard %s) error = %v", tt.recordType, err)
 				}
 			}
-			stored, err := repository.GetCFPointingMemberByID(ctx, member.ID)
+			stored, err := pointing.GetCFPointingMemberByID(ctx, member.ID)
 			if err != nil || stored.SyncStatus != model.CFMemberSyncOK || stored.CFRecordID != "wildcard-record" {
 				t.Fatalf("synced wildcard member = %+v, error=%v", stored, err)
 			}

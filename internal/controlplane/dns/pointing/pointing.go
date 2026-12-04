@@ -6,10 +6,93 @@ package pointing
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing/internal/store"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/site"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 )
+
+// CFPointingMemberContext contains the state needed to reconcile one member.
+type CFPointingMemberContext struct {
+	Member         model.CFPointingMember
+	Group          model.CFPointingGroup
+	DomainName     string
+	ZoneName       string
+	TargetNodeName string
+	TargetNodeIP   string
+}
+
+// GetCFPointingMemberContext loads one member and the state used to reconcile it.
+func GetCFPointingMemberContext(ctx context.Context, memberID uint) (*CFPointingMemberContext, error) {
+	member, err := store.GetCFPointingMemberByID(ctx, memberID)
+	if err != nil {
+		return nil, err
+	}
+	group, err := store.GetCFPointingGroup(ctx, member.GroupID)
+	if err != nil {
+		return nil, err
+	}
+	domain, err := site.GetZoneDomainByID(ctx, member.ZoneDomainID)
+	if err != nil {
+		return nil, err
+	}
+	zone, err := site.GetZoneByID(ctx, domain.ZoneID)
+	if err != nil {
+		return nil, err
+	}
+	state := CFPointingMemberContext{Member: *member, Group: *group, DomainName: domain.Domain, ZoneName: zone.Domain}
+	if group.TargetMode == "" || group.TargetMode == model.CFPointingTargetModeNode {
+		target, err := node.GetNodeByID(ctx, group.ActiveNodeID)
+		if err != nil {
+			return nil, err
+		}
+		state.TargetNodeName, state.TargetNodeIP = target.Name, target.IP
+	}
+	return &state, nil
+}
+
+// CountCFPointingMembersByGroupID counts members whose site domains still exist.
+func CountCFPointingMembersByGroupID(ctx context.Context, groupID uint) (int64, error) {
+	var count int64
+	err := db.WithinReadSnapshot(ctx, func(txCtx context.Context) error {
+		ids, err := store.ListMemberDomainIDs(txCtx, &groupID)
+		if err != nil {
+			return err
+		}
+		count, err = site.CountZoneDomainsByIDs(txCtx, ids)
+		return err
+	})
+	return count, err
+}
+
+// ListAvailableCFZoneDomains returns site domains that are available for pointing.
+func ListAvailableCFZoneDomains(ctx context.Context) ([]model.ZoneDomain, error) {
+	var available []model.ZoneDomain
+	err := db.WithinReadSnapshot(ctx, func(txCtx context.Context) error {
+		ids, err := store.ListMemberDomainIDs(txCtx, nil)
+		if err != nil {
+			return err
+		}
+		domains, err := site.ListZoneDomains(txCtx)
+		if err != nil {
+			return err
+		}
+		managed := make(map[uint]struct{}, len(ids))
+		for _, id := range ids {
+			managed[id] = struct{}{}
+		}
+		available = slices.DeleteFunc(domains, func(domain model.ZoneDomain) bool {
+			_, exists := managed[domain.ID]
+			return exists
+		})
+		return nil
+	})
+	return available, err
+}
 
 // RemoveUnusedAccountConnection validates references and clears the connection in the caller's transaction.
 func RemoveUnusedAccountConnection(ctx context.Context, accountID uint) (bool, error) {

@@ -12,10 +12,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/pkg/cache/ram"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
@@ -384,11 +386,11 @@ func LoadLivePredictor(ctx context.Context) (*Predictor, error) {
 	if err != nil {
 		return nil, err
 	}
-	measured, err := repository.ListOpenFlareNetworkQualityMatrixMeasured(ctx)
+	measured, err := networkquality.ListOpenFlareNetworkQualityMatrixMeasured(ctx)
 	if err != nil {
 		return nil, err
 	}
-	edges, err := repository.ListOpenFlareASTopologyEdges(ctx, topologyEdgeQueryLimit)
+	edges, err := networkquality.ListOpenFlareASTopologyEdges(ctx, topologyEdgeQueryLimit)
 	if err != nil {
 		logger.WarnF(ctx, "[NetQuality] list AS topology edges warning: %v", err)
 	}

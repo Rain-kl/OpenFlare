@@ -1,15 +1,12 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package db
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 
-	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	gormlogger "gorm.io/gorm/logger"
@@ -27,13 +24,6 @@ type sealedCredentialField struct {
 	column string
 }
 
-var sealedCredentialFields = []sealedCredentialField{
-	{(model.TLSCertificate{}).TableName(), "key_pem"},
-	{(model.DNSAccount{}).TableName(), "authorization"},
-	{(model.AcmeAccount{}).TableName(), "private_key"},
-	{(model.CFConnection{}).TableName(), "authorization"},
-}
-
 type sealedCredentialUpdate struct {
 	field       sealedCredentialField
 	id          uint
@@ -41,29 +31,25 @@ type sealedCredentialUpdate struct {
 	replacement string
 }
 
-// RotateSealedCredentials validates all replacements before optionally committing
-// them in a single primary database transaction.
-func RotateSealedCredentials(ctx context.Context, prefix string, apply bool, rewrap func(string) (string, error)) ([]CredentialRotationCount, error) {
-	conn := db.DB(db.WithPrimaryReads(ctx)).Session(&gorm.Session{Logger: gormlogger.Discard})
-	var counts []CredentialRotationCount
-	err := conn.Transaction(func(tx *gorm.DB) error {
-		var updates []sealedCredentialUpdate
-		for _, field := range sealedCredentialFields {
-			count, err := collectCredentialUpdates(tx, field, prefix, rewrap, &updates)
-			if err != nil {
-				return err
-			}
-			counts = append(counts, count)
-		}
-		if apply {
-			return writeCredentialUpdates(tx, updates)
-		}
-		return nil
-	}, &sql.TxOptions{ReadOnly: !apply})
-	if err != nil {
-		return nil, err
-	}
-	return counts, nil
+// CredentialRotation holds prepared updates for one column owned by a business module.
+type CredentialRotation struct {
+	Count   CredentialRotationCount
+	updates []sealedCredentialUpdate
+}
+
+// PrepareCredentialRotation validates replacements for a column in the current transaction.
+func PrepareCredentialRotation(ctx context.Context, table, column, prefix string, rewrap func(string) (string, error)) (CredentialRotation, error) {
+	var rotation CredentialRotation
+	var err error
+	conn := DB(ctx).Session(&gorm.Session{Logger: gormlogger.Discard})
+	rotation.Count, err = collectCredentialUpdates(conn, sealedCredentialField{table: table, column: column}, prefix, rewrap, &rotation.updates)
+	return rotation, err
+}
+
+// Apply writes prepared replacements in the current transaction.
+func (r CredentialRotation) Apply(ctx context.Context) error {
+	conn := DB(ctx).Session(&gorm.Session{Logger: gormlogger.Discard})
+	return writeCredentialUpdates(conn, r.updates)
 }
 
 func collectCredentialUpdates(tx *gorm.DB, field sealedCredentialField, prefix string, rewrap func(string) (string, error), updates *[]sealedCredentialUpdate) (CredentialRotationCount, error) {

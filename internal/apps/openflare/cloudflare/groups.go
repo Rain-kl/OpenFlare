@@ -7,11 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
 	"net"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
+	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
 
 	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
 
@@ -20,7 +22,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
 )
@@ -58,7 +60,7 @@ func ListNodeOptions(ctx context.Context) ([]NodeOption, error) {
 
 // ListGroups returns pointing group summaries.
 func ListGroups(ctx context.Context) ([]GroupItem, error) {
-	groups, err := repository.ListCFPointingGroups(ctx)
+	groups, err := pointing.ListCFPointingGroups(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +81,7 @@ func CreateGroup(ctx context.Context, input GroupInput) (*GroupItem, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = repository.CreateCFPointingGroup(ctx, group); err != nil {
+	if err = pointing.CreateCFPointingGroup(ctx, group); err != nil {
 		return nil, err
 	}
 	if group.TargetMode == model.CFPointingTargetModeSmartDNS {
@@ -90,7 +92,7 @@ func CreateGroup(ctx context.Context, input GroupInput) (*GroupItem, error) {
 
 // UpdateGroup updates a pointing group and queues reconciliation when enabled.
 func UpdateGroup(ctx context.Context, id uint, input GroupInput) (*GroupItem, error) {
-	existing, err := repository.GetCFPointingGroup(ctx, id)
+	existing, err := pointing.GetCFPointingGroup(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -99,15 +101,15 @@ func UpdateGroup(ctx context.Context, id uint, input GroupInput) (*GroupItem, er
 	if err != nil {
 		return nil, err
 	}
-	if err = repository.SaveCFPointingGroup(ctx, group); err != nil {
+	if err = pointing.SaveCFPointingGroup(ctx, group); err != nil {
 		return nil, err
 	}
 	if group.TargetMode == model.CFPointingTargetModeSmartDNS {
-		if err = repository.UpdateCFPointingGroupMembersProxied(ctx, id, false); err != nil {
+		if err = pointing.UpdateCFPointingGroupMembersProxied(ctx, id, false); err != nil {
 			return nil, err
 		}
 	}
-	if err = repository.MarkCFPointingGroupMembersPending(ctx, id); err != nil {
+	if err = pointing.MarkCFPointingGroupMembersPending(ctx, id); err != nil {
 		return nil, err
 	}
 	if previousMode == model.CFPointingTargetModeSmartDNS || group.TargetMode == model.CFPointingTargetModeSmartDNS {
@@ -123,7 +125,7 @@ func UpdateGroup(ctx context.Context, id uint, input GroupInput) (*GroupItem, er
 
 // GetGroup returns a group and its members.
 func GetGroup(ctx context.Context, id uint) (*GroupDetail, error) {
-	group, err := repository.GetCFPointingGroup(ctx, id)
+	group, err := pointing.GetCFPointingGroup(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -140,11 +142,11 @@ func GetGroup(ctx context.Context, id uint) (*GroupDetail, error) {
 
 // DeleteGroup removes every managed remote DNS record and then local state.
 func DeleteGroup(ctx context.Context, groupID uint) error {
-	group, err := repository.GetCFPointingGroup(ctx, groupID)
+	group, err := pointing.GetCFPointingGroup(ctx, groupID)
 	if err != nil {
 		return err
 	}
-	members, err := repository.ListCFPointingMembersByGroupID(ctx, groupID)
+	members, err := pointing.ListCFPointingMembersByGroupID(ctx, groupID)
 	if err != nil {
 		return err
 	}
@@ -154,7 +156,7 @@ func DeleteGroup(ctx context.Context, groupID uint) error {
 			return newValidationError(errDeleteRemoteFailed)
 		}
 	}
-	if err = repository.DeleteCFPointingGroupAndMembers(ctx, groupID); err != nil {
+	if err = pointing.DeleteCFPointingGroupAndMembers(ctx, groupID); err != nil {
 		return err
 	}
 	if group.TargetMode == model.CFPointingTargetModeSmartDNS {
@@ -165,7 +167,7 @@ func DeleteGroup(ctx context.Context, groupID uint) error {
 
 // ListAvailableDomains returns ZoneDomains not yet assigned to a group.
 func ListAvailableDomains(ctx context.Context) ([]AvailableDomain, error) {
-	domains, err := repository.ListAvailableCFZoneDomains(ctx)
+	domains, err := pointing.ListAvailableCFZoneDomains(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +197,7 @@ func GetOverview(ctx context.Context) (*Overview, error) {
 	if err != nil {
 		return nil, err
 	}
-	groups, err := repository.ListCFPointingGroups(ctx)
+	groups, err := pointing.ListCFPointingGroups(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +215,7 @@ func GetOverview(ctx context.Context) (*Overview, error) {
 		}
 	}
 	for _, group := range groups {
-		members, listErr := repository.ListCFPointingMembersByGroupID(ctx, group.ID)
+		members, listErr := pointing.ListCFPointingMembersByGroupID(ctx, group.ID)
 		if listErr != nil {
 			return nil, listErr
 		}
@@ -528,7 +530,7 @@ func buildGroupItem(ctx context.Context, group *model.CFPointingGroup) (*GroupIt
 			return nil, err
 		}
 	}
-	count, err := repository.CountCFPointingMembersByGroupID(ctx, group.ID)
+	count, err := pointing.CountCFPointingMembersByGroupID(ctx, group.ID)
 	if err != nil {
 		return nil, err
 	}

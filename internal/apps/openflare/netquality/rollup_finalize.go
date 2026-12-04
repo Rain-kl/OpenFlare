@@ -12,11 +12,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 )
@@ -67,7 +69,7 @@ func RunRollup(ctx context.Context) (*RollupSummary, error) {
 	}
 	assignExplorePriorities(rows, inputs.nodeByID, now)
 
-	pruned, err := repository.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, rows, now.Add(-rollupStaleRetention))
+	pruned, err := networkquality.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, rows, now.Add(-rollupStaleRetention))
 	if err != nil {
 		return nil, fmt.Errorf("replace network quality matrix snapshot: %w", err)
 	}

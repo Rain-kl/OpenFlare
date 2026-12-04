@@ -1,56 +1,26 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package store
 
 import (
 	"context"
-	"errors"
 	"strconv"
 	"strings"
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
-	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/pkg/util"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-// InsertOpenFlareNetworkQualitySample enqueues an aggregated network quality sample into logstore.
-func InsertOpenFlareNetworkQualitySample(ctx context.Context, record *model.OpenFlareNetworkQualitySample) error {
-	s, err := logstore.Active(ctx)
-	if err != nil {
-		return err
-	}
-	return s.Observability.InsertNetworkQualitySample(ctx, record)
-}
-
-// ListOpenFlareNetworkQualitySamplesSince reads recent network quality samples from the active logstore backend.
-func ListOpenFlareNetworkQualitySamplesSince(ctx context.Context, since time.Time, limit int) ([]analyticsmodel.NetworkQualitySample, error) {
-	s, err := logstore.Active(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return s.Observability.ListNetworkQualitySamplesSince(ctx, since, limit)
-}
-
-// ListOpenFlareNetworkQualitySamplesPage reads keyset-paginated recent network quality samples from the active logstore backend.
-func ListOpenFlareNetworkQualitySamplesPage(ctx context.Context, since time.Time, beforeTime *time.Time, beforeID uint64, limit int) ([]analyticsmodel.NetworkQualitySample, error) {
-	s, err := logstore.Active(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return s.Observability.ListNetworkQualitySamplesPage(ctx, since, beforeTime, beforeID, limit)
-}
-
 // UpsertOpenFlareNetworkQualityMatrixBatch atomically upserts 6-tuple quality matrix rows.
 func UpsertOpenFlareNetworkQualityMatrixBatch(ctx context.Context, rows []*model.OpenFlareNetworkQualityMatrix) error {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
+		return db.ErrDatabaseNotInitialized
 	}
 	return upsertNetworkQualityMatrixTx(conn, rows)
 }
@@ -60,7 +30,7 @@ func UpsertOpenFlareNetworkQualityMatrixBatch(ctx context.Context, rows []*model
 func ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx context.Context, rows []*model.OpenFlareNetworkQualityMatrix, staleCutoff time.Time) (int64, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return 0, errors.New(errDatabaseNotInitialized)
+		return 0, db.ErrDatabaseNotInitialized
 	}
 	var pruned int64
 	err := conn.Transaction(func(tx *gorm.DB) error {
@@ -177,7 +147,7 @@ func upsertNetworkQualityMatrixTx(conn *gorm.DB, rows []*model.OpenFlareNetworkQ
 func ListOpenFlareNetworkQualityMatrix(ctx context.Context, query model.NetworkQualityMatrixQuery) ([]*model.OpenFlareNetworkQualityMatrix, int64, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return nil, 0, errors.New(errDatabaseNotInitialized)
+		return nil, 0, db.ErrDatabaseNotInitialized
 	}
 	q := conn.Model(&model.OpenFlareNetworkQualityMatrix{})
 	if nodeID := strings.TrimSpace(query.NodeID); nodeID != "" {
@@ -286,7 +256,7 @@ func networkQualitySortColumn(sortBy string) string {
 func ListOpenFlareNetworkQualityMatrixMeasured(ctx context.Context) ([]*model.OpenFlareNetworkQualityMatrix, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
+		return nil, db.ErrDatabaseNotInitialized
 	}
 	var rows []*model.OpenFlareNetworkQualityMatrix
 	if err := conn.Where("data_source = ?", model.QualityMatrixDataSourceMeasured).
@@ -307,7 +277,7 @@ func ListOpenFlareNetworkQualityMatrixByClientASN(ctx context.Context, clientASN
 	}
 	conn := db.DB(ctx)
 	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
+		return nil, db.ErrDatabaseNotInitialized
 	}
 	var rows []*model.OpenFlareNetworkQualityMatrix
 	if err := conn.Where("client_asn = ?", clientASN).Order("quality_score DESC, effective_rtt_ms ASC").Find(&rows).Error; err != nil {
@@ -317,14 +287,4 @@ func ListOpenFlareNetworkQualityMatrixByClientASN(ctx context.Context, clientASN
 		return nil, err
 	}
 	return rows, nil
-}
-
-// DeleteStaleOpenFlareNetworkQualityMatrixBefore removes matrix rows not updated since cutoff.
-func DeleteStaleOpenFlareNetworkQualityMatrixBefore(ctx context.Context, cutoff time.Time) (int64, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return 0, errors.New(errDatabaseNotInitialized)
-	}
-	res := conn.Where("updated_at < ?", cutoff.UTC()).Delete(&model.OpenFlareNetworkQualityMatrix{})
-	return res.RowsAffected, res.Error
 }

@@ -9,18 +9,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
+
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 func TestCheckNodeFailoverContinuesAfterDispatchError(t *testing.T) {
 	ctx, memberID := setupCloudflareLogicDB(t)
-	member, err := repository.GetCFPointingMemberByID(ctx, memberID)
+	member, err := pointing.GetCFPointingMemberByID(ctx, memberID)
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberByID() error = %v", err)
 	}
-	group, err := repository.GetCFPointingGroup(ctx, member.GroupID)
+	group, err := pointing.GetCFPointingGroup(ctx, member.GroupID)
 	if err != nil {
 		t.Fatalf("GetCFPointingGroup() error = %v", err)
 	}
@@ -69,7 +70,7 @@ func TestCheckNodeFailoverContinuesAfterDispatchError(t *testing.T) {
 		t.Errorf("CheckNodeFailover() dispatch calls = %d, want 2", dispatchCalls)
 	}
 	for _, groupID := range []uint{group.ID, secondGroup.ID} {
-		updated, err := repository.GetCFPointingGroup(ctx, groupID)
+		updated, err := pointing.GetCFPointingGroup(ctx, groupID)
 		if err != nil {
 			t.Fatalf("GetCFPointingGroup(%d) error = %v", groupID, err)
 		}
@@ -81,7 +82,7 @@ func TestCheckNodeFailoverContinuesAfterDispatchError(t *testing.T) {
 
 func TestBatchEnableProxyContinuesAfterDispatchError(t *testing.T) {
 	ctx, firstMemberID := setupCloudflareLogicDB(t)
-	firstMember, err := repository.GetCFPointingMemberByID(ctx, firstMemberID)
+	firstMember, err := pointing.GetCFPointingMemberByID(ctx, firstMemberID)
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberByID() error = %v", err)
 	}
@@ -113,7 +114,7 @@ func TestBatchEnableProxyContinuesAfterDispatchError(t *testing.T) {
 		t.Errorf("BatchEnableProxy() dispatch calls = %d, want 2", dispatchCalls)
 	}
 	for _, memberID := range []uint{firstMember.ID, secondMember.ID} {
-		updated, err := repository.GetCFPointingMemberByID(ctx, memberID)
+		updated, err := pointing.GetCFPointingMemberByID(ctx, memberID)
 		if err != nil {
 			t.Fatalf("GetCFPointingMemberByID(%d) error = %v", memberID, err)
 		}
@@ -125,7 +126,7 @@ func TestBatchEnableProxyContinuesAfterDispatchError(t *testing.T) {
 
 func TestBatchEnableProxyContinuesAfterMemberLookupError(t *testing.T) {
 	ctx, memberID := setupCloudflareLogicDB(t)
-	member, err := repository.GetCFPointingMemberByID(ctx, memberID)
+	member, err := pointing.GetCFPointingMemberByID(ctx, memberID)
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberByID() error = %v", err)
 	}
@@ -143,7 +144,7 @@ func TestBatchEnableProxyContinuesAfterMemberLookupError(t *testing.T) {
 	if dispatchCalls != 1 {
 		t.Errorf("BatchEnableProxy() dispatch calls = %d, want 1", dispatchCalls)
 	}
-	updated, err := repository.GetCFPointingMemberByID(ctx, member.ID)
+	updated, err := pointing.GetCFPointingMemberByID(ctx, member.ID)
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberByID() error = %v", err)
 	}
@@ -166,7 +167,7 @@ func TestMoveMemberAndBatchOperations(t *testing.T) {
 	restoreClient := SetClientFactoryForTest(func(string) Client { return fake })
 	t.Cleanup(restoreClient)
 
-	member1, err := repository.GetCFPointingMemberByID(ctx, member1ID)
+	member1, err := pointing.GetCFPointingMemberByID(ctx, member1ID)
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberByID() error = %v", err)
 	}
@@ -210,7 +211,7 @@ func TestMoveMemberAndBatchOperations(t *testing.T) {
 			t.Fatalf("MoveMember() returned item group ID = %v, want %d", item, targetGroup.ID)
 		}
 
-		updated, err := repository.GetCFPointingMemberByID(ctx, member1.ID)
+		updated, err := pointing.GetCFPointingMemberByID(ctx, member1.ID)
 		if err != nil {
 			t.Fatalf("GetCFPointingMemberByID() error = %v", err)
 		}
@@ -273,7 +274,7 @@ func TestMoveMemberAndBatchOperations(t *testing.T) {
 
 		// Verify updated in DB
 		for _, mid := range []uint{member2.ID, member3.ID} {
-			m, err := repository.GetCFPointingMemberByID(ctx, mid)
+			m, err := pointing.GetCFPointingMemberByID(ctx, mid)
 			if err != nil {
 				t.Fatalf("GetCFPointingMemberByID(%d) error = %v", mid, err)
 			}
@@ -324,7 +325,7 @@ func TestMoveMemberAndBatchOperations(t *testing.T) {
 
 		// Verify deleted from DB
 		for _, mid := range []uint{member4.ID, member5.ID} {
-			_, err := repository.GetCFPointingMemberByID(ctx, mid)
+			_, err := pointing.GetCFPointingMemberByID(ctx, mid)
 			if err == nil {
 				t.Errorf("GetCFPointingMemberByID(%d) should be deleted, but found", mid)
 			}

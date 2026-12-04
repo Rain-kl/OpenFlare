@@ -66,7 +66,7 @@ func UpsertUploadStatDeltaTx(tx *gorm.DB, dimension, key string, countDelta, siz
 				sizeDelta,
 				sizeDelta,
 			),
-			colUpdatedAt: time.Now(),
+			"updated_at": time.Now(),
 		}),
 	}).Create(&model.UploadStat{
 		Dimension: dimension,

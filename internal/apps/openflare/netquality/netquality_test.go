@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
@@ -22,7 +24,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"github.com/glebarez/sqlite"
@@ -172,7 +174,7 @@ func TestPassiveCollectorMultiCountryRegionIPFamilyAndRollup(t *testing.T) {
 	}))
 
 	// Insert legacy predicted + legacy stats_version=1 matrix rows to verify zero-window atomic replacement.
-	require.NoError(t, repository.UpsertOpenFlareNetworkQualityMatrixBatch(ctx, []*model.OpenFlareNetworkQualityMatrix{
+	require.NoError(t, networkquality.UpsertOpenFlareNetworkQualityMatrixBatch(ctx, []*model.OpenFlareNetworkQualityMatrix{
 		{
 			NodeID:           "edge-sg-1",
 			ClientASN:        4134,
@@ -231,7 +233,7 @@ func TestPassiveCollectorMultiCountryRegionIPFamilyAndRollup(t *testing.T) {
 
 	require.NoError(t, FlushNow(ctx))
 
-	samples, err := repository.ListOpenFlareNetworkQualitySamplesSince(ctx, now.Add(-time.Hour), 100)
+	samples, err := networkquality.ListOpenFlareNetworkQualitySamplesSince(ctx, now.Add(-time.Hour), 100)
 	require.NoError(t, err)
 	require.Len(t, samples, 5)
 
@@ -247,13 +249,13 @@ func TestPassiveCollectorMultiCountryRegionIPFamilyAndRollup(t *testing.T) {
 	require.Equal(t, 9, summary.MeasuredRows)
 	require.GreaterOrEqual(t, summary.PrunedRows, int64(1))
 
-	rows, total, err := repository.ListOpenFlareNetworkQualityMatrix(ctx, model.NetworkQualityMatrixQuery{Page: 1, PageSize: 50})
+	rows, total, err := networkquality.ListOpenFlareNetworkQualityMatrix(ctx, model.NetworkQualityMatrixQuery{Page: 1, PageSize: 50})
 	require.NoError(t, err)
 	require.EqualValues(t, 9, total)
 	require.Len(t, rows, 9)
 
 	// Verify CN ipv4 country rollup merged 3 samples and 3 deduplicated prefixes (2 in GD + 1 in ZJ).
-	cnCountryRows, _, err := repository.ListOpenFlareNetworkQualityMatrix(ctx, model.NetworkQualityMatrixQuery{
+	cnCountryRows, _, err := networkquality.ListOpenFlareNetworkQualityMatrix(ctx, model.NetworkQualityMatrixQuery{
 		Page:             1,
 		PageSize:         10,
 		ClientASN:        4134,
@@ -271,7 +273,7 @@ func TestPassiveCollectorMultiCountryRegionIPFamilyAndRollup(t *testing.T) {
 	require.Equal(t, cnCountryRows[0].TCPRTTP50Ms, cnCountryRows[0].EffectiveRTTMs)
 
 	// Verify AS174 US and DE rows remain isolated.
-	as174Rows, _, err := repository.ListOpenFlareNetworkQualityMatrix(ctx, model.NetworkQualityMatrixQuery{
+	as174Rows, _, err := networkquality.ListOpenFlareNetworkQualityMatrix(ctx, model.NetworkQualityMatrixQuery{
 		Page:             1,
 		PageSize:         10,
 		ClientASN:        174,
@@ -334,7 +336,7 @@ func TestRollupSeparatesPassiveAndActiveSourcesAndSupportsLegacyFallback(t *test
 	require.NoError(t, err)
 	require.Equal(t, 1, summary.MeasuredRows)
 
-	rows, _, err := repository.ListOpenFlareNetworkQualityMatrix(ctx, model.NetworkQualityMatrixQuery{Page: 1, PageSize: 10})
+	rows, _, err := networkquality.ListOpenFlareNetworkQualityMatrix(ctx, model.NetworkQualityMatrixQuery{Page: 1, PageSize: 10})
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	// EffectiveRTTMs uses passive TCP (60ms) directly, NOT blended with 40ms active ICMP!
@@ -423,11 +425,11 @@ func TestIngestTracerouteExtractsASEdgesAndHistory(t *testing.T) {
 		},
 	})
 
-	edges, err := repository.ListOpenFlareASTopologyEdges(ctx, 20)
+	edges, err := networkquality.ListOpenFlareASTopologyEdges(ctx, 20)
 	require.NoError(t, err)
 	require.Len(t, edges, 2)
 
-	records, total, err := repository.ListOpenFlareTracerouteRecords(ctx, model.TracerouteRecordQuery{Page: 1, PageSize: 20})
+	records, total, err := networkquality.ListOpenFlareTracerouteRecords(ctx, model.TracerouteRecordQuery{Page: 1, PageSize: 20})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, total)
 	require.Equal(t, model.TracerouteTriggerAuto, records[0].TriggerType)
@@ -462,7 +464,7 @@ func TestRunAutoProbeSchedulerBackoffBudgetsAndAnycastIsolation(t *testing.T) {
 
 	// Mark edge-best as already high-confidence for AS4134 so backup node gets exploration priority,
 	// while edge-best still probes the confirmed-anycast anchor.
-	_, err := repository.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*model.OpenFlareNetworkQualityMatrix{
+	_, err := networkquality.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*model.OpenFlareNetworkQualityMatrix{
 		{
 			NodeID: "edge-best", NodeASN: 13335, ClientASN: 4134, ClientCountry: "CN", IPFamily: pkgnetintel.IPFamilyIPv4,
 			AggregationLevel: model.QualityAggregationLevelCountry, StatsVersion: model.NetworkQualityStatsVersionHist64,
@@ -480,12 +482,12 @@ func TestRunAutoProbeSchedulerBackoffBudgetsAndAnycastIsolation(t *testing.T) {
 		Name: "CF Anchor", IP: "1.1.1.1", IPFamily: pkgnetintel.IPFamilyIPv4, ProbeProto: model.ProbeProtoICMP,
 		ASN: 13335, Country: "US", TargetType: model.ProbeTargetTypeAnchor, AnycastStatus: pkgnetintel.AnycastStatusConfirmed, Enabled: true,
 	}
-	require.NoError(t, repository.CreateOpenFlareProbeTarget(ctx, ispTarget))
-	require.NoError(t, repository.CreateOpenFlareProbeTarget(ctx, anycastAnchor))
+	require.NoError(t, networkquality.CreateOpenFlareProbeTarget(ctx, ispTarget))
+	require.NoError(t, networkquality.CreateOpenFlareProbeTarget(ctx, anycastAnchor))
 
 	// Put edge-backup on active failure backoff for ispTarget; verify RunAutoProbe skips only that pair.
 	futureBackoff := now.Add(30 * time.Minute)
-	require.NoError(t, repository.MarkOpenFlareProbeDispatched(ctx, "edge-backup", ispTarget.ID, now.Add(-40*time.Minute), futureBackoff))
+	require.NoError(t, networkquality.MarkOpenFlareProbeDispatched(ctx, "edge-backup", ispTarget.ID, now.Add(-40*time.Minute), futureBackoff))
 
 	type dispatchedItem struct {
 		nodeID string
@@ -517,7 +519,7 @@ func TestRunAutoProbeSchedulerBackoffBudgetsAndAnycastIsolation(t *testing.T) {
 	}
 
 	// Simulate failed ping_batch against ispTarget from edge-best -> must increment backoff WITHOUT creating a 0ms matrix/sample row!
-	beforeSamples, err := repository.ListOpenFlareNetworkQualitySamplesSince(ctx, now.Add(-time.Hour), 50)
+	beforeSamples, err := networkquality.ListOpenFlareNetworkQualitySamplesSince(ctx, now.Add(-time.Hour), 50)
 	require.NoError(t, err)
 	IngestProbeResult(ctx, "edge-best", protocol.NetProbeResultPayload{
 		ProbeID: "auto-fail-1",
@@ -531,11 +533,11 @@ func TestRunAutoProbeSchedulerBackoffBudgetsAndAnycastIsolation(t *testing.T) {
 			Error:    "request timed out",
 		},
 	})
-	afterSamples, err := repository.ListOpenFlareNetworkQualitySamplesSince(ctx, now.Add(-time.Hour), 50)
+	afterSamples, err := networkquality.ListOpenFlareNetworkQualitySamplesSince(ctx, now.Add(-time.Hour), 50)
 	require.NoError(t, err)
 	require.Len(t, afterSamples, len(beforeSamples), "failed/0ms probes must NEVER write quality samples")
 
-	states, err := repository.ListOpenFlareProbeTargetStates(ctx, "edge-best", []uint{ispTarget.ID})
+	states, err := networkquality.ListOpenFlareProbeTargetStates(ctx, "edge-best", []uint{ispTarget.ID})
 	require.NoError(t, err)
 	require.Len(t, states, 1)
 	require.GreaterOrEqual(t, states[0].ConsecutiveFailures, 1)
@@ -561,11 +563,11 @@ func TestRunAutoProbeSchedulerBackoffBudgetsAndAnycastIsolation(t *testing.T) {
 			},
 		},
 	})
-	edges, err := repository.ListOpenFlareASTopologyEdges(ctx, 20)
+	edges, err := networkquality.ListOpenFlareASTopologyEdges(ctx, 20)
 	require.NoError(t, err)
 	require.Empty(t, edges, "confirmed anycast target must be isolated from AS topology edges")
 
-	anchorStates, err := repository.ListOpenFlareProbeTargetStates(ctx, "edge-backup", []uint{anycastAnchor.ID})
+	anchorStates, err := networkquality.ListOpenFlareProbeTargetStates(ctx, "edge-backup", []uint{anycastAnchor.ID})
 	require.NoError(t, err)
 	require.Len(t, anchorStates, 1)
 	require.Zero(t, anchorStates[0].ConsecutiveFailures)
@@ -621,7 +623,7 @@ func TestPaginatedRollupReadsPastLegacy20kLimit(t *testing.T) {
 			CreatedAt:     ts,
 		})
 	}
-	s, err := repository.ListOpenFlareNetworkQualitySamplesPage(ctx, now.Add(-time.Hour), nil, 0, 10)
+	s, err := networkquality.ListOpenFlareNetworkQualitySamplesPage(ctx, now.Add(-time.Hour), nil, 0, 10)
 	require.NoError(t, err)
 	require.Empty(t, s)
 	require.NoError(t, db.DB(ctx).CreateInBatches(batch, 500).Error)
@@ -630,7 +632,7 @@ func TestPaginatedRollupReadsPastLegacy20kLimit(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, totalRows, summary.SamplesRead)
 
-	rows, _, err := repository.ListOpenFlareNetworkQualityMatrix(ctx, model.NetworkQualityMatrixQuery{Page: 1, PageSize: 10, NodeID: "edge-page-1"})
+	rows, _, err := networkquality.ListOpenFlareNetworkQualityMatrix(ctx, model.NetworkQualityMatrixQuery{Page: 1, PageSize: 10, NodeID: "edge-page-1"})
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, totalRows, rows[0].TCPSampleCount)
@@ -693,7 +695,7 @@ func TestAdaptiveStateMachineSpikeStaleRecoveryAndExplorePriority(t *testing.T) 
 	require.NoError(t, err)
 
 	fetchRow := func(nodeID string) *model.OpenFlareNetworkQualityMatrix {
-		rows, _, listErr := repository.ListOpenFlareNetworkQualityMatrix(ctx, model.NetworkQualityMatrixQuery{
+		rows, _, listErr := networkquality.ListOpenFlareNetworkQualityMatrix(ctx, model.NetworkQualityMatrixQuery{
 			Page: 1, PageSize: 10, NodeID: nodeID, ClientASN: 9808, ClientCountry: "CN", IPFamily: "ipv4",
 		})
 		require.NoError(t, listErr)
@@ -786,7 +788,7 @@ func TestConcurrentQualityProviderEvaluateAndPredict(t *testing.T) {
 		QualityScore: 80, QualityState: model.QualityStateHealthy, DataSource: model.QualityMatrixDataSourceMeasured,
 		LastObservedAt: ptrTime(time.Now().UTC()),
 	}
-	_, err := repository.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*model.OpenFlareNetworkQualityMatrix{row}, time.Now().UTC().Add(-time.Hour))
+	_, err := networkquality.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*model.OpenFlareNetworkQualityMatrix{row}, time.Now().UTC().Add(-time.Hour))
 	require.NoError(t, err)
 
 	provider := NewQualityProvider()
@@ -852,13 +854,13 @@ func TestRollupTransitionsUnrefreshedRowsToStaleAndHalvesConfidence(t *testing.T
 		DataSource:             model.QualityMatrixDataSourceMeasured,
 		LastObservedAt:         &staleTime,
 	}
-	_, err := repository.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*model.OpenFlareNetworkQualityMatrix{seed}, time.Now().UTC().Add(-7*24*time.Hour))
+	_, err := networkquality.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*model.OpenFlareNetworkQualityMatrix{seed}, time.Now().UTC().Add(-7*24*time.Hour))
 	require.NoError(t, err)
 
 	_, err = RunRollup(ctx)
 	require.NoError(t, err)
 
-	rows, err := repository.ListOpenFlareNetworkQualityMatrixMeasured(ctx)
+	rows, err := networkquality.ListOpenFlareNetworkQualityMatrixMeasured(ctx)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, model.QualityStateStale, rows[0].QualityState)
@@ -868,7 +870,7 @@ func TestRollupTransitionsUnrefreshedRowsToStaleAndHalvesConfidence(t *testing.T
 	// Second rollup while already stale must keep decayed confidence stable instead of underflowing.
 	_, err = RunRollup(ctx)
 	require.NoError(t, err)
-	rows, err = repository.ListOpenFlareNetworkQualityMatrixMeasured(ctx)
+	rows, err = networkquality.ListOpenFlareNetworkQualityMatrixMeasured(ctx)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, model.QualityStateStale, rows[0].QualityState)

@@ -12,11 +12,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/nodeops"
+
 	ofws "github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
@@ -125,7 +127,7 @@ type NodePingRecordsView struct {
 
 // ListTasks returns all configured ping tasks ordered by weight ASC, id ASC.
 func ListTasks(ctx context.Context) ([]*model.OpenFlarePingTask, error) {
-	tasks, err := repository.ListOpenFlarePingTasks(ctx)
+	tasks, err := nodeops.ListOpenFlarePingTasks(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +141,7 @@ func ListTasks(ctx context.Context) ([]*model.OpenFlarePingTask, error) {
 
 // GetTask returns one ping task by ID.
 func GetTask(ctx context.Context, id uint) (*model.OpenFlarePingTask, error) {
-	task, err := repository.GetOpenFlarePingTaskByID(ctx, id)
+	task, err := nodeops.GetOpenFlarePingTaskByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +168,7 @@ func CreateTask(ctx context.Context, input TaskInput) (*model.OpenFlarePingTask,
 		Target:    normalized.Target,
 		Interval:  normalized.Interval,
 	}
-	if err := repository.CreateOpenFlarePingTask(ctx, task); err != nil {
+	if err := nodeops.CreateOpenFlarePingTask(ctx, task); err != nil {
 		return nil, err
 	}
 	ofws.NotifyPingScheduleChanged(ctx)
@@ -191,7 +193,7 @@ func UpdateTask(ctx context.Context, id uint, input TaskInput) (*model.OpenFlare
 		Target:    normalized.Target,
 		Interval:  normalized.Interval,
 	}
-	if err := repository.UpdateOpenFlarePingTasks(ctx, []*model.OpenFlarePingTask{task}); err != nil {
+	if err := nodeops.UpdateOpenFlarePingTasks(ctx, []*model.OpenFlarePingTask{task}); err != nil {
 		return nil, err
 	}
 	ofws.NotifyPingScheduleChanged(ctx)
@@ -229,7 +231,7 @@ func UpdateTasks(ctx context.Context, inputs []TaskUpdateInput) ([]*model.OpenFl
 			Interval:  normalized.Interval,
 		})
 	}
-	if err := repository.UpdateOpenFlarePingTasks(ctx, models); err != nil {
+	if err := nodeops.UpdateOpenFlarePingTasks(ctx, models); err != nil {
 		return nil, err
 	}
 	ofws.NotifyPingScheduleChanged(ctx)
@@ -242,10 +244,10 @@ func DeleteTasks(ctx context.Context, ids []uint) (int64, error) {
 	if len(uniqueIDs) == 0 {
 		return 0, newValidationError(errPingTaskIDsRequired)
 	}
-	if _, err := repository.DeleteOpenFlarePingRecordsByTaskIDs(ctx, uniqueIDs); err != nil {
+	if _, err := nodeops.DeleteOpenFlarePingRecordsByTaskIDs(ctx, uniqueIDs); err != nil {
 		logger.WarnF(ctx, "[Ping] failed to purge ping records for deleted tasks %v: %v", uniqueIDs, err)
 	}
-	deleted, err := repository.DeleteOpenFlarePingTasks(ctx, uniqueIDs)
+	deleted, err := nodeops.DeleteOpenFlarePingTasks(ctx, uniqueIDs)
 	if err != nil {
 		return 0, err
 	}
@@ -263,7 +265,7 @@ func ReorderTasks(ctx context.Context, weights map[uint]int) error {
 			return newValidationError(errPingTaskWeightIDInvalid)
 		}
 	}
-	if err := repository.ReorderOpenFlarePingTasks(ctx, weights); err != nil {
+	if err := nodeops.ReorderOpenFlarePingTasks(ctx, weights); err != nil {
 		return err
 	}
 	ofws.NotifyPingScheduleChanged(ctx)
@@ -288,7 +290,7 @@ func RecordResultWithError(ctx context.Context, nodeID string, payload protocol.
 	if value < -1 {
 		value = -1
 	}
-	return repository.InsertOpenFlarePingRecord(ctx, &model.OpenFlarePingRecord{
+	return nodeops.InsertOpenFlarePingRecord(ctx, &model.OpenFlarePingRecord{
 		NodeID:     nodeID,
 		TaskID:     uint(payload.TaskID),
 		RecordedAt: recordedAt,
@@ -302,7 +304,7 @@ func AttachNewNode(ctx context.Context, nodeID string) {
 	if nodeID == "" {
 		return
 	}
-	if err := repository.AttachNodeToDefaultOnPingTasks(ctx, nodeID); err != nil {
+	if err := nodeops.AttachNodeToDefaultOnPingTasks(ctx, nodeID); err != nil {
 		logger.WarnF(ctx, "[Ping] failed to attach node %s to default_on ping tasks: %v", nodeID, err)
 		return
 	}
@@ -315,7 +317,7 @@ func DetachDeletedNode(ctx context.Context, nodeID string) {
 	if nodeID == "" {
 		return
 	}
-	if err := repository.RemoveNodeFromAllPingTasks(ctx, nodeID); err != nil {
+	if err := nodeops.RemoveNodeFromAllPingTasks(ctx, nodeID); err != nil {
 		logger.WarnF(ctx, "[Ping] failed to detach deleted node %s from ping tasks: %v", nodeID, err)
 		return
 	}
@@ -333,7 +335,7 @@ func GetNodePingRecords(ctx context.Context, nodeRecordID uint, query NodePingRe
 	now := time.Now().UTC()
 	since := now.Add(-time.Duration(hours) * time.Hour)
 
-	allTasks, err := repository.ListOpenFlarePingTasks(ctx)
+	allTasks, err := nodeops.ListOpenFlarePingTasks(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -353,7 +355,7 @@ func GetNodePingRecords(ctx context.Context, nodeRecordID uint, query NodePingRe
 		}
 	}
 
-	rawRecords, err := repository.ListOpenFlarePingRecords(ctx, node.NodeID, query.TaskID, since, maxPingRawQueryRows)
+	rawRecords, err := nodeops.ListOpenFlarePingRecords(ctx, node.NodeID, query.TaskID, since, maxPingRawQueryRows)
 	if err != nil {
 		return nil, err
 	}
