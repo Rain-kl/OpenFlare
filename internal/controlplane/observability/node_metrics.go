@@ -7,6 +7,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 )
 
@@ -49,4 +51,42 @@ func LatestNodeMetrics(ctx context.Context, nodeIDs []string, since time.Time) (
 		}
 	}
 	return out, nil
+}
+
+// RecordHostMetrics records a reported host sample through the active Logstore.
+func RecordHostMetrics(ctx context.Context, nodeID string, snapshot *protocol.NodeMetricSnapshot, reportedAt time.Time) error {
+	if snapshot == nil {
+		return nil
+	}
+	record := &model.OpenFlareMetricSnapshot{
+		NodeID:            nodeID,
+		CapturedAt:        timeFromUnix(snapshot.CapturedAtUnix, reportedAt),
+		CPUUsagePercent:   snapshot.CPUUsagePercent,
+		GPUUsagePercent:   snapshot.GPUUsagePercent,
+		MemoryUsedBytes:   snapshot.MemoryUsedBytes,
+		MemoryTotalBytes:  snapshot.MemoryTotalBytes,
+		SwapUsedBytes:     snapshot.SwapUsedBytes,
+		SwapTotalBytes:    snapshot.SwapTotalBytes,
+		Load1:             snapshot.Load1,
+		Load5:             snapshot.Load5,
+		Load15:            snapshot.Load15,
+		Temp:              snapshot.Temp,
+		StorageUsedBytes:  snapshot.StorageUsedBytes,
+		StorageTotalBytes: snapshot.StorageTotalBytes,
+		DiskReadBytes:     snapshot.DiskReadBytes,
+		DiskWriteBytes:    snapshot.DiskWriteBytes,
+		NetIn:             snapshot.NetIn,
+		NetOut:            snapshot.NetOut,
+		NetworkRxBytes:    snapshot.NetTotalDown,
+		NetworkTxBytes:    snapshot.NetTotalUp,
+		ProcessCount:      snapshot.ProcessCount,
+		TCPConnections:    snapshot.TCPConnections,
+		UDPConnections:    snapshot.UDPConnections,
+		UptimeSeconds:     snapshot.UptimeSeconds,
+	}
+	sink, err := logstore.Active(ctx)
+	if err != nil {
+		return err
+	}
+	return sink.Observability.InsertMetricSnapshot(ctx, record)
 }

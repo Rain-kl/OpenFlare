@@ -5,58 +5,13 @@ package repository
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"strings"
 	"time"
-
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 )
-
-const (
-	openFlareHealthEventStatusActive   = "active"
-	openFlareHealthEventStatusResolved = "resolved"
-	openFlareHealthSeverityInfo        = "info"
-	openFlareHealthSeverityWarning     = "warning"
-	openFlareHealthSeverityCritical    = "critical"
-	openFlareHealthEventMessageMaxLen  = 4096
-)
-
-// OpenFlareHealthEventInput describes a desired active health event for reconciliation.
-type OpenFlareHealthEventInput struct {
-	EventType       string
-	Severity        string
-	Message         string
-	TriggeredAtUnix int64
-	Metadata        map[string]string
-}
-
-func isMissingTableError(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "no such table") ||
-		strings.Contains(msg, "doesn't exist") ||
-		strings.Contains(msg, "does not exist")
-}
-
-// InsertOpenFlareMetricSnapshot inserts a metric snapshot into ClickHouse.
-func InsertOpenFlareMetricSnapshot(ctx context.Context, record *model.OpenFlareMetricSnapshot) error {
-	s, err := logstore.Active(ctx)
-	if err != nil {
-		return err
-	}
-	return s.Observability.InsertMetricSnapshot(ctx, record)
-}
 
 // ListOpenFlareMetricSnapshotsSince returns metric snapshots since the given time.
 func ListOpenFlareMetricSnapshotsSince(ctx context.Context, nodeID string, since time.Time, limit int) ([]*model.OpenFlareMetricSnapshot, error) {
@@ -178,7 +133,7 @@ func listOpenFlareActiveHealthEvents(ctx context.Context, nodeIDs []string) ([]*
 		query = query.Where("node_id IN ?", nodeIDs)
 	}
 	if err := query.Order("last_triggered_at desc").Find(&rows).Error; err != nil {
-		if isMissingTableError(err) {
+		if db.IsMissingTableError(err) {
 			return []*model.OpenFlareHealthEvent{}, nil
 		}
 		return nil, err
@@ -201,7 +156,7 @@ func ListOpenFlareHealthEvents(ctx context.Context, nodeID string, activeOnly bo
 	}
 	var rows []*model.OpenFlareHealthEvent
 	if err := query.Find(&rows).Error; err != nil {
-		if isMissingTableError(err) {
+		if db.IsMissingTableError(err) {
 			return []*model.OpenFlareHealthEvent{}, nil
 		}
 		return nil, err
@@ -235,278 +190,10 @@ func DeleteOpenFlareHealthEventsByNodeID(ctx context.Context, nodeID string) (in
 	}
 	result := conn.Where("node_id = ?", nodeID).Delete(&model.OpenFlareHealthEvent{})
 	if result.Error != nil {
-		if isMissingTableError(result.Error) {
+		if db.IsMissingTableError(result.Error) {
 			return 0, nil
 		}
 		return 0, result.Error
 	}
 	return result.RowsAffected, nil
-}
-
-// ListOpenFlareNodeOperatingSystems returns OS names for the requested nodes.
-func ListOpenFlareNodeOperatingSystems(ctx context.Context, nodeIDs []string) (map[string]string, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
-	}
-	var profiles []model.OpenFlareNodeSystemProfile
-	if err := conn.Select(colNodeID, "os_name").Where("node_id IN ?", nodeIDs).Find(&profiles).Error; err != nil {
-		return nil, err
-	}
-	names := make(map[string]string, len(profiles))
-	for _, profile := range profiles {
-		names[profile.NodeID] = profile.OSName
-	}
-	return names, nil
-}
-
-// GetOpenFlareNodeSystemProfile returns the system profile for a node.
-func GetOpenFlareNodeSystemProfile(ctx context.Context, nodeID string) (*model.OpenFlareNodeSystemProfile, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
-	}
-	var profile model.OpenFlareNodeSystemProfile
-	if err := conn.Where("node_id = ?", nodeID).First(&profile).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) || isMissingTableError(err) {
-			return nil, gorm.ErrRecordNotFound
-		}
-		return nil, err
-	}
-	return &profile, nil
-}
-
-// UpsertOpenFlareNodeSystemProfile inserts or updates the latest system profile for a node.
-func UpsertOpenFlareNodeSystemProfile(ctx context.Context, record *model.OpenFlareNodeSystemProfile) error {
-	if record == nil {
-		return nil
-	}
-	conn := db.DB(ctx)
-	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
-	}
-	return upsertOpenFlareNodeSystemProfileTx(conn, record)
-}
-
-func upsertOpenFlareNodeSystemProfileTx(tx *gorm.DB, record *model.OpenFlareNodeSystemProfile) error {
-	return tx.Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: colNodeID}},
-		DoUpdates: clause.AssignmentColumns([]string{
-			"hostname",
-			"os_name",
-			"os_version",
-			"kernel_version",
-			"architecture",
-			"cpu_model",
-			"cpu_cores",
-			"cpu_physical_cores",
-			"virtualization",
-			"gpu_name",
-			"total_memory_bytes",
-			"swap_total_bytes",
-			"total_disk_bytes",
-			"ipv4",
-			"ipv6",
-			"probe_version",
-			"uptime_seconds",
-			"reported_at",
-			colUpdatedAt,
-		}),
-	}).Create(record).Error
-}
-
-// ReconcileOpenFlareHealthEvents reconciles active health events for a node.
-// Desired active events are created or updated; previously active types not present are resolved.
-// When managedEventTypes is non-empty, only those event types are considered.
-// Runs inside a transaction so multi-row create/update/resolve stays atomic.
-func ReconcileOpenFlareHealthEvents(
-	ctx context.Context,
-	nodeID string,
-	events []OpenFlareHealthEventInput,
-	reportedAt time.Time,
-	managedEventTypes map[string]struct{},
-) error {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
-	}
-	return conn.Transaction(func(tx *gorm.DB) error {
-		return reconcileOpenFlareHealthEventsTx(tx, nodeID, events, reportedAt, managedEventTypes)
-	})
-}
-
-// PersistOpenFlareNodePGObservability upserts an optional system profile and optionally reconciles
-// health events in a single transaction (Postgres-side heartbeat observability).
-// When reconcileHealth is false, health events are left untouched.
-func PersistOpenFlareNodePGObservability(
-	ctx context.Context,
-	profile *model.OpenFlareNodeSystemProfile,
-	nodeID string,
-	events []OpenFlareHealthEventInput,
-	reconcileHealth bool,
-	reportedAt time.Time,
-	managedEventTypes map[string]struct{},
-) error {
-	if profile == nil && !reconcileHealth {
-		return nil
-	}
-	conn := db.DB(ctx)
-	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
-	}
-	return conn.Transaction(func(tx *gorm.DB) error {
-		if profile != nil {
-			if err := upsertOpenFlareNodeSystemProfileTx(tx, profile); err != nil {
-				return err
-			}
-		}
-		if reconcileHealth {
-			if err := reconcileOpenFlareHealthEventsTx(tx, nodeID, events, reportedAt, managedEventTypes); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-func reconcileOpenFlareHealthEventsTx(
-	tx *gorm.DB,
-	nodeID string,
-	events []OpenFlareHealthEventInput,
-	reportedAt time.Time,
-	managedEventTypes map[string]struct{},
-) error {
-	activeTypes := make(map[string]OpenFlareHealthEventInput, len(events))
-	for _, event := range events {
-		eventType := normalizeOpenFlareHealthEventType(event.EventType)
-		if eventType == "" {
-			continue
-		}
-		if len(managedEventTypes) > 0 {
-			if _, ok := managedEventTypes[eventType]; !ok {
-				continue
-			}
-		}
-		event.EventType = eventType
-		event.Severity = normalizeOpenFlareHealthSeverity(event.Severity)
-		if event.TriggeredAtUnix <= 0 {
-			event.TriggeredAtUnix = reportedAt.Unix()
-		}
-		activeTypes[eventType] = event
-	}
-
-	var activeEvents []*model.OpenFlareHealthEvent
-	query := tx.Where("node_id = ? AND status = ?", nodeID, openFlareHealthEventStatusActive)
-	if len(managedEventTypes) > 0 {
-		scopedTypes := make([]string, 0, len(managedEventTypes))
-		for eventType := range managedEventTypes {
-			eventType = normalizeOpenFlareHealthEventType(eventType)
-			if eventType != "" {
-				scopedTypes = append(scopedTypes, eventType)
-			}
-		}
-		if len(scopedTypes) == 0 {
-			return nil
-		}
-		query = query.Where("event_type IN ?", scopedTypes)
-	}
-	if err := query.Find(&activeEvents).Error; err != nil {
-		return err
-	}
-
-	activeByType := make(map[string]*model.OpenFlareHealthEvent, len(activeEvents))
-	for _, event := range activeEvents {
-		activeByType[event.EventType] = event
-	}
-
-	for eventType, event := range activeTypes {
-		triggeredAt := timeFromUnixSeconds(event.TriggeredAtUnix, reportedAt)
-		if existing, ok := activeByType[eventType]; ok {
-			existing.Severity = event.Severity
-			existing.Message = normalizeOpenFlareHealthEventMessage(event.Message)
-			existing.LastTriggeredAt = triggeredAt
-			existing.ReportedAt = reportedAt
-			existing.MetadataJSON = marshalOpenFlareHealthMetadata(event.Metadata)
-			existing.ResolvedAt = nil
-			if err := tx.Save(existing).Error; err != nil {
-				return err
-			}
-			continue
-		}
-		record := &model.OpenFlareHealthEvent{
-			NodeID:           nodeID,
-			EventType:        eventType,
-			Severity:         event.Severity,
-			Status:           openFlareHealthEventStatusActive,
-			Message:          normalizeOpenFlareHealthEventMessage(event.Message),
-			FirstTriggeredAt: triggeredAt,
-			LastTriggeredAt:  triggeredAt,
-			ReportedAt:       reportedAt,
-			MetadataJSON:     marshalOpenFlareHealthMetadata(event.Metadata),
-		}
-		if err := tx.Create(record).Error; err != nil {
-			return err
-		}
-	}
-
-	for _, existing := range activeEvents {
-		if _, ok := activeTypes[existing.EventType]; ok {
-			continue
-		}
-		resolvedAt := reportedAt
-		existing.Status = openFlareHealthEventStatusResolved
-		existing.ReportedAt = reportedAt
-		existing.ResolvedAt = &resolvedAt
-		if err := tx.Save(existing).Error; err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-func normalizeOpenFlareHealthEventType(eventType string) string {
-	eventType = strings.TrimSpace(strings.ToLower(eventType))
-	eventType = strings.ReplaceAll(eventType, " ", "_")
-	return eventType
-}
-
-func normalizeOpenFlareHealthSeverity(severity string) string {
-	switch strings.ToLower(strings.TrimSpace(severity)) {
-	case openFlareHealthSeverityCritical:
-		return openFlareHealthSeverityCritical
-	case openFlareHealthSeverityInfo:
-		return openFlareHealthSeverityInfo
-	default:
-		return openFlareHealthSeverityWarning
-	}
-}
-
-func normalizeOpenFlareHealthEventMessage(message string) string {
-	if openFlareHealthEventMessageMaxLen <= 0 {
-		return ""
-	}
-	runes := []rune(strings.TrimSpace(message))
-	if len(runes) <= openFlareHealthEventMessageMaxLen {
-		return string(runes)
-	}
-	return string(runes[:openFlareHealthEventMessageMaxLen])
-}
-
-func timeFromUnixSeconds(unixSeconds int64, fallback time.Time) time.Time {
-	if unixSeconds <= 0 {
-		return fallback
-	}
-	return time.Unix(unixSeconds, 0).UTC()
-}
-
-func marshalOpenFlareHealthMetadata(value map[string]string) string {
-	if value == nil {
-		return ""
-	}
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return ""
-	}
-	return string(raw)
 }

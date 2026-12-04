@@ -11,6 +11,8 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/orchestrator"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -45,17 +47,7 @@ func PersistHeartbeatObservability(ctx context.Context, nodeID string, payload p
 		return
 	}
 
-	profile := buildNodeSystemProfileModel(nodeID, payload.Profile, reportedAt)
-	healthEvents := healthEventInputs(payload.HealthEvents)
-	if err := repository.PersistOpenFlareNodePGObservability(
-		ctx,
-		profile,
-		nodeID,
-		healthEvents,
-		payload.HealthEvents != nil,
-		reportedAt,
-		nil,
-	); err != nil {
+	if err := orchestrator.PersistHeartbeatFacts(ctx, nodeID, payload.Profile, payload.HealthEvents, reportedAt); err != nil {
 		zap.L().Error("persist heartbeat observability failed", zap.String("node_id", nodeID), zap.Error(err))
 		return
 	}
@@ -63,99 +55,22 @@ func PersistHeartbeatObservability(ctx context.Context, nodeID string, payload p
 	if err := persistBufferedObservability(ctx, nodeID, payload.Buffered, reportedAt); err != nil {
 		zap.L().Error("persist buffered observability failed", zap.String("node_id", nodeID), zap.Error(err))
 	}
-	if err := persistNodeMetricSnapshot(ctx, nodeID, payload.HostMetrics, reportedAt); err != nil {
+	if err := observability.RecordHostMetrics(ctx, nodeID, payload.HostMetrics, reportedAt); err != nil {
 		zap.L().Error("persist metric snapshot failed", zap.String("node_id", nodeID), zap.Error(err))
 	}
 
-	if err := persistNodeAccessLogs(ctx, nodeID, accessLogRecords, reportedAt); err != nil {
+	if err := persistNodeAccessLogs(ctx, accessLogRecords); err != nil {
 		zap.L().Error("persist heartbeat access logs failed", zap.String("node_id", nodeID), zap.Error(err))
 	}
 }
 
 func persistBufferedObservability(ctx context.Context, nodeID string, records []protocol.BufferedObservabilityRecord, reportedAt time.Time) error {
 	for _, record := range records {
-		if err := persistNodeMetricSnapshot(ctx, nodeID, record.HostMetrics, reportedAt); err != nil {
+		if err := observability.RecordHostMetrics(ctx, nodeID, record.HostMetrics, reportedAt); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func buildNodeSystemProfileModel(nodeID string, profile *protocol.NodeSystemProfile, reportedAt time.Time) *model.OpenFlareNodeSystemProfile {
-	if profile == nil {
-		return nil
-	}
-	return &model.OpenFlareNodeSystemProfile{
-		NodeID:           nodeID,
-		Hostname:         strings.TrimSpace(profile.Hostname),
-		OSName:           strings.TrimSpace(profile.OSName),
-		OSVersion:        strings.TrimSpace(profile.OSVersion),
-		KernelVersion:    strings.TrimSpace(profile.KernelVersion),
-		Architecture:     strings.TrimSpace(profile.Architecture),
-		CPUModel:         strings.TrimSpace(profile.CPUModel),
-		CPUCores:         profile.CPUCores,
-		CPUPhysicalCores: profile.CPUPhysicalCores,
-		Virtualization:   strings.TrimSpace(profile.Virtualization),
-		GPUName:          strings.TrimSpace(profile.GPUName),
-		TotalMemoryBytes: profile.TotalMemoryBytes,
-		SwapTotalBytes:   profile.SwapTotalBytes,
-		TotalDiskBytes:   profile.TotalDiskBytes,
-		IPv4:             strings.TrimSpace(profile.IPv4),
-		IPv6:             strings.TrimSpace(profile.IPv6),
-		ProbeVersion:     strings.TrimSpace(profile.ProbeVersion),
-		UptimeSeconds:    profile.UptimeSeconds,
-		ReportedAt:       timeFromUnix(profile.ReportedAtUnix, reportedAt),
-	}
-}
-
-func healthEventInputs(events []protocol.NodeHealthEvent) []repository.OpenFlareHealthEventInput {
-	if events == nil {
-		return nil
-	}
-	out := make([]repository.OpenFlareHealthEventInput, 0, len(events))
-	for _, event := range events {
-		out = append(out, repository.OpenFlareHealthEventInput{
-			EventType:       event.EventType,
-			Severity:        event.Severity,
-			Message:         event.Message,
-			TriggeredAtUnix: event.TriggeredAtUnix,
-			Metadata:        event.Metadata,
-		})
-	}
-	return out
-}
-
-func persistNodeMetricSnapshot(ctx context.Context, nodeID string, snapshot *protocol.NodeMetricSnapshot, reportedAt time.Time) error {
-	if snapshot == nil {
-		return nil
-	}
-	record := &model.OpenFlareMetricSnapshot{
-		NodeID:            nodeID,
-		CapturedAt:        timeFromUnix(snapshot.CapturedAtUnix, reportedAt),
-		CPUUsagePercent:   snapshot.CPUUsagePercent,
-		GPUUsagePercent:   snapshot.GPUUsagePercent,
-		MemoryUsedBytes:   snapshot.MemoryUsedBytes,
-		MemoryTotalBytes:  snapshot.MemoryTotalBytes,
-		SwapUsedBytes:     snapshot.SwapUsedBytes,
-		SwapTotalBytes:    snapshot.SwapTotalBytes,
-		Load1:             snapshot.Load1,
-		Load5:             snapshot.Load5,
-		Load15:            snapshot.Load15,
-		Temp:              snapshot.Temp,
-		StorageUsedBytes:  snapshot.StorageUsedBytes,
-		StorageTotalBytes: snapshot.StorageTotalBytes,
-		DiskReadBytes:     snapshot.DiskReadBytes,
-		DiskWriteBytes:    snapshot.DiskWriteBytes,
-		NetIn:             snapshot.NetIn,
-		NetOut:            snapshot.NetOut,
-		NetworkRxBytes:    snapshot.NetTotalDown,
-		NetworkTxBytes:    snapshot.NetTotalUp,
-		ProcessCount:      snapshot.ProcessCount,
-		TCPConnections:    snapshot.TCPConnections,
-		UDPConnections:    snapshot.UDPConnections,
-		UptimeSeconds:     snapshot.UptimeSeconds,
-	}
-	return repository.InsertOpenFlareMetricSnapshot(ctx, record)
 }
 
 func buildNodeAccessLogRecords(ctx context.Context, nodeID string, direct []protocol.NodeAccessLog, buffered []protocol.BufferedObservabilityRecord, reportedAt time.Time) ([]*model.OpenFlareAccessLog, error) {
@@ -251,16 +166,11 @@ func buildNodeAccessLogRecords(ctx context.Context, nodeID string, direct []prot
 	return records, nil
 }
 
-func persistNodeAccessLogs(ctx context.Context, _ string, records []*model.OpenFlareAccessLog, _ time.Time) error {
+func persistNodeAccessLogs(ctx context.Context, records []*model.OpenFlareAccessLog) error {
 	if len(records) == 0 {
 		return nil
 	}
 	return repository.InsertOpenFlareAccessLogsBatch(ctx, records)
-}
-
-// ReconcileScopedNodeHealthEvents reconciles health events, optionally scoped to managed event types.
-func ReconcileScopedNodeHealthEvents(ctx context.Context, nodeID string, events []protocol.NodeHealthEvent, reportedAt time.Time, managedEventTypes map[string]struct{}) error {
-	return repository.ReconcileOpenFlareHealthEvents(ctx, nodeID, healthEventInputs(events), reportedAt, managedEventTypes)
 }
 
 func timeFromUnix(unixSeconds int64, fallback time.Time) time.Time {

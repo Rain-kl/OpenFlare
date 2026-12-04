@@ -108,7 +108,7 @@ func ListOpenFlareASTopologyEdges(ctx context.Context, limit int) ([]*model.Open
 	}
 	var rows []*model.OpenFlareASTopologyEdge
 	if err := q.Find(&rows).Error; err != nil {
-		if isMissingTableError(err) {
+		if db.IsMissingTableError(err) {
 			return []*model.OpenFlareASTopologyEdge{}, nil
 		}
 		return nil, err
@@ -130,7 +130,7 @@ func ListOpenFlareASTopologyEdgesByASN(ctx context.Context, asn uint32) ([]*mode
 		Order("sample_count DESC, id DESC").
 		Limit(asTopologyMaxEdgeLimit).
 		Find(&rows).Error; err != nil {
-		if isMissingTableError(err) {
+		if db.IsMissingTableError(err) {
 			return []*model.OpenFlareASTopologyEdge{}, nil
 		}
 		return nil, err

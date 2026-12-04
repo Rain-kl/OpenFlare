@@ -101,37 +101,6 @@ func (OpenFlareHealthEvent) TableName() string {
 	return "of_node_health_events"
 }
 
-// OpenFlareNodeSystemProfile stores the latest Komari-aligned node system profile.
-type OpenFlareNodeSystemProfile struct {
-	ID               uint      `json:"id" gorm:"primaryKey;autoIncrement"`
-	NodeID           string    `json:"node_id" gorm:"uniqueIndex;size:64;not null"`
-	Hostname         string    `json:"hostname" gorm:"size:255"`
-	OSName           string    `json:"os_name" gorm:"size:128"`
-	OSVersion        string    `json:"os_version" gorm:"size:128"`
-	KernelVersion    string    `json:"kernel_version" gorm:"size:128"`
-	Architecture     string    `json:"architecture" gorm:"size:64"`
-	CPUModel         string    `json:"cpu_model" gorm:"size:255"`
-	CPUCores         int       `json:"cpu_cores"`
-	CPUPhysicalCores int       `json:"cpu_physical_cores" gorm:"column:cpu_physical_cores;not null;default:0"`
-	Virtualization   string    `json:"virtualization" gorm:"column:virtualization;size:64;not null;default:''"`
-	GPUName          string    `json:"gpu_name" gorm:"column:gpu_name;size:255;not null;default:''"`
-	TotalMemoryBytes int64     `json:"total_memory_bytes"`
-	SwapTotalBytes   int64     `json:"swap_total_bytes" gorm:"column:swap_total_bytes;not null;default:0"`
-	TotalDiskBytes   int64     `json:"total_disk_bytes"`
-	IPv4             string    `json:"ipv4" gorm:"column:ipv4;size:64;not null;default:''"`
-	IPv6             string    `json:"ipv6" gorm:"column:ipv6;size:128;not null;default:''"`
-	ProbeVersion     string    `json:"probe_version" gorm:"column:probe_version;size:64;not null;default:''"`
-	UptimeSeconds    int64     `json:"uptime_seconds"`
-	ReportedAt       time.Time `json:"reported_at" gorm:"index"`
-	CreatedAt        time.Time `json:"created_at" gorm:"autoCreateTime"`
-	UpdatedAt        time.Time `json:"updated_at" gorm:"autoUpdateTime"`
-}
-
-// TableName returns the GORM table name.
-func (OpenFlareNodeSystemProfile) TableName() string {
-	return "of_node_system_profiles"
-}
-
 // OpenFlareAccessLogQuery filters access log list queries.
 type OpenFlareAccessLogQuery struct {
 	ID              uint64

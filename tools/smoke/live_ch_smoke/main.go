@@ -14,11 +14,10 @@ import (
 	"os"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/repository"
-
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/logwriter"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 )
 
 const (
@@ -42,9 +41,14 @@ func run() error {
 	logwriter.Init(ctx)
 	defer func() { _ = logwriter.Stop(ctx) }()
 
+	sink, err := logstore.Active(ctx)
+	if err != nil {
+		return fmt.Errorf("logstore active: %w", err)
+	}
+
 	now := time.Now().UTC()
 	nodeID := "e2e-app-" + now.Format("150405")
-	if err := repository.InsertOpenFlareMetricSnapshot(ctx, &model.OpenFlareMetricSnapshot{
+	if err := sink.Observability.InsertMetricSnapshot(ctx, &model.OpenFlareMetricSnapshot{
 		NodeID: nodeID, CapturedAt: now, CPUUsagePercent: 41.2,
 		MemoryUsedBytes: 123, MemoryTotalBytes: 1000,
 		StorageUsedBytes: 456, StorageTotalBytes: 2000,
@@ -54,10 +58,10 @@ func run() error {
 	}
 	fmt.Println("queued", nodeID)
 
-	if err := waitForSnapshot(ctx, nodeID, now); err != nil {
+	if err := waitForSnapshot(ctx, sink.Observability, nodeID, now); err != nil {
 		return err
 	}
-	if err := assertLatestIncludes(ctx, nodeID, now); err != nil {
+	if err := assertLatestIncludes(ctx, sink.Observability, nodeID, now); err != nil {
 		return err
 	}
 	for _, s := range logwriter.WriterStats() {
@@ -67,10 +71,10 @@ func run() error {
 	return nil
 }
 
-func waitForSnapshot(ctx context.Context, nodeID string, now time.Time) error {
+func waitForSnapshot(ctx context.Context, obs logstore.ObservabilityStore, nodeID string, now time.Time) error {
 	deadline := time.Now().Add(flushWaitTimeout)
 	for time.Now().Before(deadline) {
-		rows, err := repository.ListOpenFlareMetricSnapshotsSince(ctx, nodeID, now.Add(-time.Minute), listLimit)
+		rows, err := obs.ListMetricSnapshots(ctx, nodeID, now.Add(-time.Minute), listLimit)
 		if err != nil {
 			return fmt.Errorf("list: %w", err)
 		}
@@ -83,8 +87,8 @@ func waitForSnapshot(ctx context.Context, nodeID string, now time.Time) error {
 	return errors.New("not flushed within timeout")
 }
 
-func assertLatestIncludes(ctx context.Context, nodeID string, now time.Time) error {
-	latest, err := repository.ListOpenFlareLatestMetricSnapshotsSince(ctx, "", now.Add(-time.Hour))
+func assertLatestIncludes(ctx context.Context, obs logstore.ObservabilityStore, nodeID string, now time.Time) error {
+	latest, err := obs.ListLatestMetricSnapshots(ctx, "", now.Add(-time.Hour))
 	if err != nil {
 		return fmt.Errorf("latest: %w", err)
 	}

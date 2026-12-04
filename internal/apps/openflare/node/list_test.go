@@ -183,7 +183,7 @@ func TestNodePageMonitoringUsesLatestScopedSamples(t *testing.T) {
 	nodeID := "node-00003"
 	require.NoError(t, conn.Model(&model.OpenFlareNode{}).Where("node_id IN ?", []string{nodeID, "node-00002"}).
 		Updates(map[string]any{"last_seen_at": now, "geo_name": "East Asia"}).Error)
-	require.NoError(t, conn.Create(&model.OpenFlareNodeSystemProfile{NodeID: nodeID, OSName: "Debian 12"}).Error)
+	require.NoError(t, conn.Create(&fixtures.SystemProfile{NodeID: nodeID, OSName: "Debian 12"}).Error)
 	require.NoError(t, conn.Create(&[]analyticsmodel.NodeMetricSnapshot{
 		{ID: 1, NodeID: nodeID, CapturedAt: now.Add(-time.Minute), CPUUsagePercent: 9},
 		{ID: 2, NodeID: nodeID, CapturedAt: now, CPUUsagePercent: 23, NetOut: 128},

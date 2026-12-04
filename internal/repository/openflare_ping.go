@@ -152,7 +152,7 @@ func AttachNodeToDefaultOnPingTasks(ctx context.Context, nodeID string) error {
 	return conn.Transaction(func(tx *gorm.DB) error {
 		var tasks []model.OpenFlarePingTask
 		if err := tx.Where("all_clients = ?", true).Find(&tasks).Error; err != nil {
-			if isMissingTableError(err) {
+			if db.IsMissingTableError(err) {
 				return nil
 			}
 			return err
@@ -186,7 +186,7 @@ func RemoveNodeFromAllPingTasks(ctx context.Context, nodeID string) error {
 	return conn.Transaction(func(tx *gorm.DB) error {
 		var tasks []model.OpenFlarePingTask
 		if err := tx.Find(&tasks).Error; err != nil {
-			if isMissingTableError(err) {
+			if db.IsMissingTableError(err) {
 				return nil
 			}
 			return err

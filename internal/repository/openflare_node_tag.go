@@ -122,7 +122,7 @@ func checkNodeRegionReferences(tx *gorm.DB, id uint) error {
 // DeleteOpenFlareNodeTagBindings removes all references for a deleted node.
 func DeleteOpenFlareNodeTagBindings(ctx context.Context, nodeID string) error {
 	err := db.DB(ctx).Where("node_id = ?", nodeID).Delete(&model.OpenFlareNodeTagBinding{}).Error
-	if isMissingTableError(err) {
+	if db.IsMissingTableError(err) {
 		return nil
 	}
 	return err
@@ -208,7 +208,7 @@ func listNodeTagSummariesByNodeIDs(conn *gorm.DB, nodeIDs []string) (map[string]
 		Order("b.id ASC").
 		Scan(&rows).Error
 	if err != nil {
-		if isMissingTableError(err) {
+		if db.IsMissingTableError(err) {
 			return result, nil
 		}
 		return nil, err
