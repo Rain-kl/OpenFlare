@@ -13,7 +13,7 @@ import (
 )
 
 // TestAntiCorruptionBoundary verifies that smartdns never couples directly to netquality
-// or raw matrix/topology models, consuming network quality strictly via qualityapi.Provider.
+// or raw node, metric, matrix and topology models.
 func TestAntiCorruptionBoundary(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
@@ -24,6 +24,9 @@ func TestAntiCorruptionBoundary(t *testing.T) {
 		"OpenFlareASTopologyEdge",
 		"LoadLivePredictor",
 		"ComputeQualityScore",
+		"model.OpenFlareNode",
+		"model.NodeTagSummary",
+		"model.OpenFlareMetricSnapshot",
 	}
 
 	fset := token.NewFileSet()
@@ -50,7 +53,7 @@ func TestAntiCorruptionBoundary(t *testing.T) {
 		src := string(raw)
 		for _, sym := range forbiddenSymbols {
 			if strings.Contains(src, sym) {
-				t.Fatalf("forbidden netquality internal symbol %q referenced in %s", sym, path)
+				t.Fatalf("forbidden internal symbol %q referenced in %s", sym, path)
 			}
 		}
 	}

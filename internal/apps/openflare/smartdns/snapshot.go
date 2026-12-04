@@ -20,6 +20,8 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
@@ -253,74 +255,39 @@ func assembleSnapshotEnvelope(ctx context.Context) (*protocol.DNSSnapshotEnvelop
 }
 
 func collectSnapshotNodes(ctx context.Context) ([]protocol.DNSSnapshotNode, []string, error) {
-	nodes, err := repository.ListOpenFlareNodes(ctx)
+	nodes, err := node.ListDNSCandidates(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	edgeNodes := make([]model.OpenFlareNode, 0, len(nodes))
-	edgeNodeIDs := make([]string, 0, len(nodes))
+	nodeIDs := make([]string, 0, len(nodes))
 	for _, n := range nodes {
-		if n.NodeType != "" && n.NodeType != "edge_node" {
-			continue
-		}
-		edgeNodes = append(edgeNodes, n)
-		edgeNodeIDs = append(edgeNodeIDs, n.NodeID)
+		nodeIDs = append(nodeIDs, n.NodeID)
 	}
-
-	tagMap, err := repository.ListNodeTagSummariesByNodeIDs(ctx, edgeNodeIDs)
-	if err != nil {
-		tagMap = map[string][]model.NodeTagSummary{}
-	}
-	metricsByNode := loadLatestSnapshotMetrics(ctx, edgeNodeIDs)
-
-	snapNodes := make([]protocol.DNSSnapshotNode, 0, len(edgeNodes))
 	now := time.Now()
-	for _, n := range edgeNodes {
-		snapNodes = append(snapNodes, buildSnapshotNode(n, tagMap[n.NodeID], metricsByNode[n.NodeID], now))
-	}
-	return snapNodes, edgeNodeIDs, nil
-}
-
-func loadLatestSnapshotMetrics(ctx context.Context, edgeNodeIDs []string) map[string]*model.OpenFlareMetricSnapshot {
-	metricsByNode := map[string]*model.OpenFlareMetricSnapshot{}
-	if len(edgeNodeIDs) == 0 {
-		return metricsByNode
-	}
-	latest, err := repository.ListOpenFlareLatestMetricSnapshotsByNodeIDs(ctx, edgeNodeIDs, time.Now().Add(-metricsLookbackWindow))
+	metrics, err := observability.LatestNodeMetrics(ctx, nodeIDs, now.Add(-metricsLookbackWindow))
 	if err != nil {
-		return metricsByNode
+		logger.WarnF(ctx, "[SmartDNS] load DNS routing metrics: %v", err)
 	}
-	for _, m := range latest {
-		if m != nil {
-			metricsByNode[m.NodeID] = m
+
+	snapNodes := make([]protocol.DNSSnapshotNode, 0, len(nodes))
+	for _, n := range nodes {
+		metric, measured := metrics[n.NodeID]
+		if !measured {
+			metric.TCPConnections = n.Connections
 		}
+		snapNodes = append(snapNodes, buildSnapshotNode(n, metric, now))
 	}
-	return metricsByNode
+	return snapNodes, nodeIDs, nil
 }
 
-func buildSnapshotNode(
-	n model.OpenFlareNode,
-	tags []model.NodeTagSummary,
-	metric *model.OpenFlareMetricSnapshot,
-	now time.Time,
-) protocol.DNSSnapshotNode {
+func buildSnapshotNode(n node.DNSCandidate, metric observability.NodeMetric, now time.Time) protocol.DNSSnapshotNode {
 	ipv4, ipv6 := splitNodeIPs(n.IP)
 	status := resolveSnapshotNodeStatus(n, now)
 	country := lookupNodeCountry(n.IP)
-	snapTags := make([]protocol.DNSSnapshotTag, 0, len(tags))
-	for _, t := range tags {
-		key := t.Slug
-		if t.OwnerUserID != 0 {
-			if t.OwnerUserID != n.OwnerUserID {
-				continue
-			}
-			// Keep the existing DNS wire field while keying new tag rules by stable ID.
-			key = "tag:" + strconv.FormatUint(uint64(t.TagID), 10)
-		}
+	snapTags := make([]protocol.DNSSnapshotTag, 0, len(n.Tags))
+	for _, tag := range n.Tags {
 		snapTags = append(snapTags, protocol.DNSSnapshotTag{
-			Slug:            key,
-			Name:            t.Name,
-			EffectiveWeight: t.EffectiveWeight,
+			Slug: tag.Key, Name: tag.Name, EffectiveWeight: tag.EffectiveWeight,
 		})
 	}
 
@@ -336,7 +303,7 @@ func buildSnapshotNode(
 		IPv4:                  ipv4,
 		IPv6:                  ipv6,
 		Status:                status,
-		Quarantined:           n.IsQuarantined(),
+		Quarantined:           n.Quarantined,
 		ASN:                   n.ASN,
 		Country:               country,
 		GeoLatitude:           n.GeoLatitude,
@@ -352,8 +319,8 @@ func buildSnapshotNode(
 	}
 }
 
-func resolveSnapshotNodeStatus(n model.OpenFlareNode, now time.Time) string {
-	if n.IsQuarantined() {
+func resolveSnapshotNodeStatus(n node.DNSCandidate, now time.Time) string {
+	if n.Quarantined {
 		return model.DNSInstanceStatusQuarantined
 	}
 	if n.LastSeenAt != nil && now.Sub(*n.LastSeenAt) > nodeStaleOnlineWindow && n.Status == model.DNSInstanceStatusOnline {
@@ -378,11 +345,7 @@ func lookupNodeCountry(ip string) string {
 	return ""
 }
 
-func extractSnapshotNodeLoad(n model.OpenFlareNode, m *model.OpenFlareMetricSnapshot) (cpuPct, memPct, bwMbps float64, activeConn int64) {
-	activeConn = n.OpenrestyConnections
-	if m == nil {
-		return 0, 0, 0, activeConn
-	}
+func extractSnapshotNodeLoad(n node.DNSCandidate, m observability.NodeMetric) (cpuPct, memPct, bwMbps float64, activeConn int64) {
 	cpuPct = m.CPUUsagePercent
 	if m.MemoryTotalBytes > 0 {
 		memPct = float64(m.MemoryUsedBytes) / float64(m.MemoryTotalBytes) * percentScale
@@ -390,10 +353,7 @@ func extractSnapshotNodeLoad(n model.OpenFlareNode, m *model.OpenFlareMetricSnap
 	if m.NetOut > 0 {
 		bwMbps = float64(m.NetOut) * bitsPerByte / bitsPerMegabit
 	}
-	if int64(m.TCPConnections) > activeConn {
-		activeConn = int64(m.TCPConnections)
-	}
-	return cpuPct, memPct, bwMbps, activeConn
+	return cpuPct, memPct, bwMbps, max(n.Connections, m.TCPConnections)
 }
 
 func collectSnapshotPolicies(ctx context.Context) ([]protocol.DNSSnapshotPolicy, error) {

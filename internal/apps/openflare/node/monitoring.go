@@ -11,7 +11,7 @@ import (
 	"time"
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
-
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
@@ -114,12 +114,12 @@ func attachNodePageMetrics(ctx context.Context, byNode map[string]*MonitoringVie
 	if len(nodeIDs) == 0 {
 		return nil
 	}
-	rows, err := repository.ListOpenFlareLatestMetricSnapshotsByNodeIDs(ctx, nodeIDs, now.Add(-nodePageMetricWindow))
+	rows, err := observability.LatestNodeMetrics(ctx, nodeIDs, now.Add(-nodePageMetricWindow))
 	if err != nil {
 		return fmt.Errorf("resource snapshots: %w", err)
 	}
-	for _, row := range rows {
-		byNode[row.NodeID].Metric = &MonitoringMetric{
+	for nodeID, row := range rows {
+		byNode[nodeID].Metric = &MonitoringMetric{
 			CapturedAt: row.CapturedAt, CPUUsagePercent: row.CPUUsagePercent,
 			MemoryUsedBytes: row.MemoryUsedBytes, MemoryTotalBytes: row.MemoryTotalBytes,
 			StorageUsedBytes: row.StorageUsedBytes, StorageTotalBytes: row.StorageTotalBytes,

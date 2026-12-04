@@ -5,6 +5,7 @@ package smartdns
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -257,13 +258,26 @@ func TestUniformFallbackQualityRanksByLoadAndGeoOnly(t *testing.T) {
 		LastSeenAt: &now, CapacityWeight: 120, GeoLatitude: &hkLat, GeoLongitude: &hkLon,
 	}))
 	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
-		NodeID: "edge-fast", Name: "US Fast RTT Loaded", IP: "198.51.100.20", Status: "online", NodeType: "edge_node",
+		NodeID: "edge-fast", Name: "US Fast RTT Loaded", IP: "198.51.100.20", Status: "online", NodeType: "edge_node", OwnerUserID: 10,
 		LastSeenAt: &now, CapacityWeight: 80, GeoLatitude: &usLat, GeoLongitude: &usLon, OpenrestyConnections: 250,
 	}))
 	require.NoError(t, db.DB(ctx).Create(&model.OpenFlareMetricSnapshot{
-		NodeID: "edge-fast", CPUUsagePercent: 88, CapturedAt: now,
+		NodeID: "edge-fast", CPUUsagePercent: 88, TCPConnections: 300, CapturedAt: now,
 	}).Error)
 
+	globalTag := model.OpenFlareNodeTag{Name: "Legacy", Slug: "legacy", DefaultWeight: 2}
+	ownerTag := model.OpenFlareNodeTag{Name: "Region", Slug: "region", OwnerUserID: 10}
+	foreignTag := model.OpenFlareNodeTag{Name: "Foreign", Slug: "foreign", OwnerUserID: 20}
+	require.NoError(t, db.DB(ctx).Create([]*model.OpenFlareNodeTag{&globalTag, &ownerTag, &foreignTag}).Error)
+	override := 3.0
+	require.NoError(t, db.DB(ctx).Create([]model.OpenFlareNodeTagBinding{
+		{NodeID: "edge-fast", TagID: globalTag.ID},
+		{NodeID: "edge-fast", TagID: ownerTag.ID, WeightOverride: &override},
+		{NodeID: "edge-fast", TagID: foreignTag.ID},
+	}).Error)
+
+	cfg := defaultPolicyConfig(model.DNSPolicyStrategySmart)
+	cfg.UseTagWeights = false
 	_, err := CreatePolicy(ctx, PolicyInput{
 		Name:             "Smart Default Fallback",
 		StrategyType:     model.DNSPolicyStrategySmart,
@@ -272,7 +286,7 @@ func TestUniformFallbackQualityRanksByLoadAndGeoOnly(t *testing.T) {
 		TTL:              60,
 		MaxAnswers:       1,
 		IsDefault:        boolPtr(true),
-		Config:           defaultPolicyConfig(model.DNSPolicyStrategySmart),
+		Config:           cfg,
 	})
 	require.NoError(t, err)
 
@@ -281,6 +295,16 @@ func TestUniformFallbackQualityRanksByLoadAndGeoOnly(t *testing.T) {
 	require.NotNil(t, bundle.Envelope.Quality)
 	assert.Empty(t, bundle.Envelope.Quality.Entries)
 	assert.Empty(t, bundle.Envelope.Quality.NodeDefaults)
+
+	require.Len(t, bundle.Envelope.Nodes, 2)
+	loaded := bundle.Envelope.Nodes[0]
+	require.Equal(t, "edge-fast", loaded.NodeID)
+	assert.Equal(t, 88.0, loaded.CPUUsagePercent)
+	assert.Equal(t, int64(300), loaded.ActiveConnections)
+	assert.Equal(t, []protocol.DNSSnapshotTag{
+		{Slug: "legacy", Name: "Legacy", EffectiveWeight: 2},
+		{Slug: fmt.Sprintf("tag:%d", ownerTag.ID), Name: "Region", EffectiveWeight: 3},
+	}, loaded.Tags)
 
 	sim, err := SimulateResolution(ctx, SimulateInput{
 		Domain:   "web.example.com",

@@ -77,15 +77,6 @@ func ListOpenFlareLatestMetricSnapshotsSince(ctx context.Context, nodeID string,
 	return s.Observability.ListLatestMetricSnapshots(ctx, nodeID, since)
 }
 
-// ListOpenFlareLatestMetricSnapshotsByNodeIDs returns one recent snapshot per requested node.
-func ListOpenFlareLatestMetricSnapshotsByNodeIDs(ctx context.Context, nodeIDs []string, since time.Time) ([]*model.OpenFlareMetricSnapshot, error) {
-	s, err := logstore.Active(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return s.Observability.ListLatestMetricSnapshotsByNodeIDs(ctx, nodeIDs, since)
-}
-
 // ListOpenFlareTrafficHourlySince returns hourly traffic rollup rows since the given time.
 // CH 读 of_access_log_hourly rollup；PG/SQLite 经 logstore 从 of_node_access_logs 实时聚合。
 func ListOpenFlareTrafficHourlySince(ctx context.Context, nodeID string, since time.Time) ([]*model.OpenFlareTrafficHourly, error) {
