@@ -8,10 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/apps/upload/internal/store"
+
 	"gorm.io/gorm"
 
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 )
 
@@ -30,7 +31,7 @@ func TestApplyUploadStatsDeltaTxWithinTransaction(t *testing.T) {
 		CreatedAt: time.Now(),
 	}
 
-	if err := repository.RunInTransaction(ctx, func(tx *gorm.DB) error {
+	if err := store.RunInTransaction(ctx, func(tx *gorm.DB) error {
 		return applyUploadStatsDeltaTx(tx, upload, 1)
 	}); err != nil {
 		t.Fatalf("applyUploadStatsDeltaTx returned error: %v", err)
@@ -101,13 +102,13 @@ func applyUploadStatsDeltaForTest(ctx context.Context, upload *model.Upload, sig
 	if upload == nil || !isActiveUploadStatus(upload.Status) {
 		return nil
 	}
-	return repository.RunInTransaction(ctx, func(tx *gorm.DB) error {
+	return store.RunInTransaction(ctx, func(tx *gorm.DB) error {
 		return applyUploadStatsDeltaTx(tx, upload, sign)
 	})
 }
 
 func loadUploadStatsSnapshot(ctx context.Context) (uploadStatsSnapshot, error) {
-	rows, err := repository.ListUploadStatsByDimension(ctx, model.UploadStatDimensionTotal)
+	rows, err := store.ListUploadStatsByDimension(ctx, model.UploadStatDimensionTotal)
 	if err != nil {
 		return uploadStatsSnapshot{}, err
 	}

@@ -15,11 +15,12 @@ import (
 	"strconv"
 	"time"
 
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
@@ -161,7 +162,7 @@ func openSQLiteExportSnapshot(ctx context.Context) (*databaseExportFile, error) 
 	handle := &databaseExportFile{dir: dir}
 
 	snapshotPath := filepath.Join(dir, "openflare.db")
-	if err := repository.ExportSQLiteSnapshot(ctx, snapshotPath); err != nil {
+	if err := db.ExportSQLiteSnapshot(ctx, snapshotPath); err != nil {
 		handle.close(ctx)
 		return nil, newInternalError(errDBExportSnapshotFailed, err)
 	}

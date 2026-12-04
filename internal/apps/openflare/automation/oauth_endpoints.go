@@ -5,7 +5,6 @@ package automation
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"net"
@@ -18,8 +17,10 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/automation/internal/store"
+
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/gin-gonic/gin"
 	"github.com/ory/fosite"
@@ -393,37 +394,29 @@ func selectedScopes(raw string, allowed []string) ([]string, bool) {
 	return slices.Compact(scopes), len(scopes) != 0
 }
 
-func rollbackOAuth(ctx context.Context) {
-	if err := repository.RollbackAutomationTransaction(ctx); err != nil && !errors.Is(err, sql.ErrTxDone) {
-		logger.ErrorF(ctx, "Rollback automation transaction: %v", err)
-	}
-}
-
 func issueAuthorizationCode(c *gin.Context, provider fosite.OAuth2Provider, request fosite.AuthorizeRequester, userID uint64) {
-	ctx, err := repository.BeginAutomationTransaction(c.Request.Context())
-	if err != nil {
+	ctx := c.Request.Context()
+	var reply fosite.AuthorizeResponder
+	var protocolErr error
+	err := db.WithinTx(ctx, func(txCtx context.Context) error {
+		if err := store.PruneAutomationSessions(txCtx, time.Now().UTC()); err != nil {
+			return err
+		}
+		session := &fosite.DefaultSession{
+			Subject: strconv.FormatUint(userID, 10),
+			Extra:   map[string]any{grantDeadlineKey: time.Now().UTC().Add(refreshLifetime).Format(time.RFC3339Nano)},
+		}
+		reply, protocolErr = provider.NewAuthorizeResponse(txCtx, request, session)
+		return protocolErr
+	})
+	switch {
+	case protocolErr != nil:
+		provider.WriteAuthorizeError(ctx, c.Writer, request, protocolErr)
+	case err != nil:
 		oauthInternalError(c, err)
-		return
+	default:
+		provider.WriteAuthorizeResponse(ctx, c.Writer, request, reply)
 	}
-	defer rollbackOAuth(ctx)
-	if err := repository.PruneAutomationSessions(ctx, time.Now().UTC()); err != nil {
-		oauthInternalError(c, err)
-		return
-	}
-	session := &fosite.DefaultSession{
-		Subject: strconv.FormatUint(userID, 10),
-		Extra:   map[string]any{grantDeadlineKey: time.Now().UTC().Add(refreshLifetime).Format(time.RFC3339Nano)},
-	}
-	reply, err := provider.NewAuthorizeResponse(ctx, request, session)
-	if err != nil {
-		provider.WriteAuthorizeError(ctx, c.Writer, request, err)
-		return
-	}
-	if err := repository.CommitAutomationTransaction(ctx); err != nil {
-		oauthInternalError(c, err)
-		return
-	}
-	provider.WriteAuthorizeResponse(ctx, c.Writer, request, reply)
 }
 
 func issueToken(c *gin.Context, site instance) {
@@ -440,42 +433,38 @@ func issueToken(c *gin.Context, site instance) {
 		return
 	}
 	provider, storage := site.oauthServer(values.Get("redirect_uri"))
-	ctx, err := repository.BeginAutomationTransaction(c.Request.Context())
-	if err != nil {
-		oauthInternalError(c, err)
-		return
-	}
-	defer rollbackOAuth(ctx)
-	request, err := provider.NewAccessRequest(ctx, c.Request, &fosite.DefaultSession{})
-	if err != nil {
-		// Fosite can revoke a token family when a used code or refresh token is presented.
-		if storage.revokeAccess && storage.revokeRefresh {
-			if commitErr := repository.CommitAutomationTransaction(ctx); commitErr != nil {
-				oauthInternalError(c, commitErr)
-				return
+	ctx := c.Request.Context()
+	var request fosite.AccessRequester
+	var reply fosite.AccessResponder
+	var protocolErr error
+	err := db.WithinTx(ctx, func(txCtx context.Context) error {
+		request, protocolErr = provider.NewAccessRequest(txCtx, c.Request, &fosite.DefaultSession{})
+		if protocolErr != nil {
+			// A reused code or refresh token can invalidate its whole token family.
+			if storage.revokeAccess && storage.revokeRefresh {
+				return nil
 			}
+			return protocolErr
 		}
-		provider.WriteAccessError(ctx, c.Writer, request, err)
-		return
-	}
-	if _, err := oauthSubject(ctx, request.GetSession()); err != nil {
-		provider.WriteAccessError(ctx, c.Writer, request, fosite.ErrInvalidGrant)
-		return
-	}
-	if !boundTokenLifetimes(request.GetSession()) {
-		provider.WriteAccessError(ctx, c.Writer, request, fosite.ErrInvalidGrant)
-		return
-	}
-	reply, err := provider.NewAccessResponse(ctx, request)
-	if err != nil {
-		provider.WriteAccessError(ctx, c.Writer, request, err)
-		return
-	}
-	if err := repository.CommitAutomationTransaction(ctx); err != nil {
+		if _, err := oauthSubject(txCtx, request.GetSession()); err != nil {
+			protocolErr = fosite.ErrInvalidGrant
+			return protocolErr
+		}
+		if !boundTokenLifetimes(request.GetSession()) {
+			protocolErr = fosite.ErrInvalidGrant
+			return protocolErr
+		}
+		reply, protocolErr = provider.NewAccessResponse(txCtx, request)
+		return protocolErr
+	})
+	switch {
+	case err != nil && (protocolErr == nil || !errors.Is(err, protocolErr)):
 		oauthInternalError(c, err)
-		return
+	case protocolErr != nil:
+		provider.WriteAccessError(ctx, c.Writer, request, protocolErr)
+	default:
+		provider.WriteAccessResponse(ctx, c.Writer, request, reply)
 	}
-	provider.WriteAccessResponse(ctx, c.Writer, request, reply)
 }
 
 func boundTokenLifetimes(session fosite.Session) bool {
@@ -510,20 +499,17 @@ func revokeToken(c *gin.Context, site instance) {
 		return
 	}
 	provider := site.oauthProvider("")
-	ctx, err := repository.BeginAutomationTransaction(c.Request.Context())
-	if err != nil {
+	ctx := c.Request.Context()
+	var protocolErr error
+	err := db.WithinTx(ctx, func(txCtx context.Context) error {
+		protocolErr = provider.NewRevocationRequest(txCtx, c.Request)
+		return protocolErr
+	})
+	if err != nil && (protocolErr == nil || !errors.Is(err, protocolErr)) {
 		oauthInternalError(c, err)
 		return
 	}
-	defer rollbackOAuth(ctx)
-	err = provider.NewRevocationRequest(ctx, c.Request)
-	if err == nil {
-		if commitErr := repository.CommitAutomationTransaction(ctx); commitErr != nil {
-			oauthInternalError(c, commitErr)
-			return
-		}
-	}
-	provider.WriteRevocationResponse(ctx, c.Writer, err)
+	provider.WriteRevocationResponse(ctx, c.Writer, protocolErr)
 }
 
 func oauthError(c *gin.Context, status int, code string) {

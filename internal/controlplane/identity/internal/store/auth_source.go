@@ -1,17 +1,16 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package store
 
 import (
 	"context"
 	"errors"
 	"strings"
 
-	"gorm.io/gorm"
-
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
+	"gorm.io/gorm"
 )
 
 // GetAuthSources 获取所有认证源（已脱敏）
@@ -89,8 +88,8 @@ func UpdateAuthSource(ctx context.Context, source *model.AuthSource, keepSecret 
 		return err
 	}
 	return db.DB(ctx).Model(&current).Updates(map[string]any{
-		colName:                source.Name,
-		colType:                source.Type,
+		"name":                 source.Name,
+		"type":                 source.Type,
 		"display_name":         source.DisplayName,
 		"is_active":            source.IsActive,
 		"client_id":            source.ClientID,

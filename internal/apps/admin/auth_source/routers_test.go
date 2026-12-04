@@ -12,9 +12,11 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/gin-gonic/gin"
 
@@ -334,7 +336,7 @@ func TestDeleteAuthSource(t *testing.T) {
 	}
 
 	// Verify active source cache no longer serves deleted entry
-	active, err := repository.GetActiveAuthSourcesCached(context.Background())
+	active, err := identity.GetActiveAuthSourcesCached(context.Background())
 	if err != nil {
 		t.Fatalf("GetActiveAuthSourcesCached() error = %v", err)
 	}

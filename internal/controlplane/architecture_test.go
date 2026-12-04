@@ -23,7 +23,6 @@ import (
 const (
 	modulePrefix            = "github.com/Rain-kl/OpenFlare/"
 	controlPlanePrefix      = modulePrefix + "internal/controlplane/"
-	legacyOpenFlarePrefix   = modulePrefix + "internal/apps/openflare/"
 	legacyRepoImportPath    = modulePrefix + "internal/repository"
 	logstoreImportPath      = modulePrefix + "internal/repository/logstore"
 	persistenceImportPath   = modulePrefix + "internal/infra/persistence"
@@ -36,6 +35,7 @@ const (
 var allowedControlPlaneDeps = map[string][]string{
 	"node":           {},
 	"dns/account":    {},
+	"identity":       {},
 	"compute":        {"node"},
 	"pages":          {},
 	"tunnel":         {"node", "compute"},
@@ -70,13 +70,6 @@ var allowedLogstoreModules = map[string]bool{
 	"publication":    true,
 }
 
-// legacyOpenFlareRepoExceptions freezes the remaining internal/apps/openflare/* -> internal/repository edges
-// and records the target retirement stage for each exception.
-var legacyOpenFlareRepoExceptions = map[string]string{
-	"automation": "stage-5",
-	"option":     "stage-5",
-}
-
 type listedPackage struct {
 	ImportPath string   `json:"ImportPath"`
 	Dir        string   `json:"Dir"`
@@ -99,7 +92,7 @@ func TestArchitectureBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode go list output: %v", err)
 	}
-	violations := checkArchitecture(pkgs, allowedControlPlaneDeps, legacyOpenFlareRepoExceptions)
+	violations := checkArchitecture(pkgs, allowedControlPlaneDeps)
 	for _, violation := range violations {
 		t.Error(violation)
 	}
@@ -111,7 +104,7 @@ func TestArchitectureGuardDetectsViolations(t *testing.T) {
 			ImportPath: controlPlanePrefix + "compute",
 			Imports:    []string{legacyRepoImportPath},
 		}}
-		violations := checkArchitecture(pkgs, allowedControlPlaneDeps, map[string]string{})
+		violations := checkArchitecture(pkgs, allowedControlPlaneDeps)
 		assertContainsViolation(t, violations, "must not import legacy global repository")
 	})
 
@@ -120,7 +113,7 @@ func TestArchitectureGuardDetectsViolations(t *testing.T) {
 			ImportPath: controlPlanePrefix + "node",
 			Imports:    []string{controlPlanePrefix + "site"},
 		}}
-		violations := checkArchitecture(pkgs, allowedControlPlaneDeps, map[string]string{})
+		violations := checkArchitecture(pkgs, allowedControlPlaneDeps)
 		assertContainsViolation(t, violations, `disallowed cross-module import: "node" -> "site"`)
 	})
 
@@ -133,19 +126,13 @@ func TestArchitectureGuardDetectsViolations(t *testing.T) {
 		assertContainsViolation(t, violations, "cycle in allowedControlPlaneDeps")
 	})
 
-	t.Run("detects unlisted legacy openflare repository import", func(t *testing.T) {
+	t.Run("detects global repository imports from entry points", func(t *testing.T) {
 		pkgs := []listedPackage{{
-			ImportPath: legacyOpenFlarePrefix + "newpkg",
+			ImportPath: modulePrefix + "internal/apps/openflare/agent",
 			Imports:    []string{legacyRepoImportPath},
 		}}
-		violations := checkArchitecture(pkgs, allowedControlPlaneDeps, map[string]string{})
-		assertContainsViolation(t, violations, `unlisted internal/apps/openflare package "newpkg" imports internal/repository`)
-	})
-
-	t.Run("detects stale legacy exception", func(t *testing.T) {
-		exceptions := map[string]string{"retiredpkg": "stage-1"}
-		violations := checkArchitecture(nil, allowedControlPlaneDeps, exceptions)
-		assertContainsViolation(t, violations, `stale legacy repository exception "retiredpkg"`)
+		violations := checkArchitecture(pkgs, allowedControlPlaneDeps)
+		assertContainsViolation(t, violations, "must not import legacy global repository")
 	})
 
 	t.Run("detects exported gorm.DB and direct db.DB outside internal/store", func(t *testing.T) {
@@ -178,7 +165,7 @@ func BadFunc(tx *gorm.DB) error {
 			GoFiles:    []string{"seam.go"},
 			Imports:    []string{persistenceImportPath, gormImportPath, gormClauseImportPath},
 		}}
-		violations := checkArchitecture(pkgs, allowedControlPlaneDeps, map[string]string{})
+		violations := checkArchitecture(pkgs, allowedControlPlaneDeps)
 		assertContainsViolation(t, violations, "must not import gorm.io/gorm/clause")
 		assertContainsViolation(t, violations, "must not call db.DB(")
 		assertContainsViolation(t, violations, "exported symbol BadPort references gorm.DB")
@@ -211,49 +198,14 @@ func decodeListedPackages(raw []byte) ([]listedPackage, error) {
 	}
 }
 
-func checkArchitecture(
-	pkgs []listedPackage,
-	dag map[string][]string,
-	legacyExceptions map[string]string,
-) []string {
+func checkArchitecture(pkgs []listedPackage, dag map[string][]string) []string {
 	violations := checkAllowedDepsAcyclic(dag)
-	seenLegacyRepo := make(map[string]bool)
-
 	for _, pkg := range pkgs {
-		if pkg.ImportPath == modulePrefix+"internal/controlplane" {
-			continue
+		if slices.Contains(pkg.Imports, legacyRepoImportPath) {
+			violations = append(violations, fmt.Sprintf("%s must not import legacy global repository", pkg.ImportPath))
 		}
 		if strings.HasPrefix(pkg.ImportPath, controlPlanePrefix) {
 			violations = append(violations, checkControlPlanePackage(pkg, dag)...)
-			continue
-		}
-		if strings.HasPrefix(pkg.ImportPath, legacyOpenFlarePrefix) {
-			sub := strings.TrimPrefix(pkg.ImportPath, legacyOpenFlarePrefix)
-			top := strings.Split(sub, "/")[0]
-			if slices.Contains(pkg.Imports, legacyRepoImportPath) {
-				seenLegacyRepo[top] = true
-				stage, ok := legacyExceptions[top]
-				if !ok || strings.TrimSpace(stage) == "" {
-					violations = append(violations, fmt.Sprintf(
-						"unlisted internal/apps/openflare package %q imports internal/repository (%s)",
-						top, pkg.ImportPath,
-					))
-				}
-			}
-		}
-	}
-
-	var keys []string
-	for k := range legacyExceptions {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		if !seenLegacyRepo[k] {
-			violations = append(violations, fmt.Sprintf(
-				"stale legacy repository exception %q (target %s): remove it now that internal/repository is no longer imported",
-				k, legacyExceptions[k],
-			))
 		}
 	}
 	return violations
@@ -323,9 +275,9 @@ func checkControlPlanePackage(pkg listedPackage, dag map[string][]string) []stri
 	}
 
 	for _, imp := range pkg.Imports {
-		if imp == legacyRepoImportPath || strings.HasPrefix(imp, legacyRepoImportPath+"/") {
+		if strings.HasPrefix(imp, legacyRepoImportPath+"/") {
 			if imp != logstoreImportPath || !allowedLogstoreModules[mod] {
-				violations = append(violations, fmt.Sprintf("%s must not import legacy global repository %s", pkg.ImportPath, imp))
+				violations = append(violations, fmt.Sprintf("%s must not import %s", pkg.ImportPath, imp))
 			}
 		}
 		if strings.HasPrefix(imp, controlPlanePrefix) {

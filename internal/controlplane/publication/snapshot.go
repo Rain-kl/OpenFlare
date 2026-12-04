@@ -11,10 +11,10 @@ import (
 	"strconv"
 	"strings"
 
-	appconfig "github.com/Rain-kl/OpenFlare/internal/apps/config"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/pow"
 	oftls "github.com/Rain-kl/OpenFlare/internal/apps/openflare/tls"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/site"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/waf"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -244,7 +244,7 @@ func buildSnapshotWAFDocument(ctx context.Context, routes []snapshotRoute) (waf.
 }
 
 func buildEdgeSettingsSnapshot(ctx context.Context) (edgeSettingsSnapshot, error) {
-	values, err := appconfig.PrimaryValues(ctx, []string{
+	values, err := settings.PrimaryValues(ctx, []string{
 		model.ConfigKeyEdgeDefaultLimitConnPerServer,
 		model.ConfigKeyEdgeDefaultLimitConnPerIP,
 		model.ConfigKeyEdgeDefaultLimitRate,

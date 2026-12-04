@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/apps/upload/internal/store"
 	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -488,6 +489,22 @@ func TestRemoveOwnedAndReservedTypeBoundaries(t *testing.T) {
 	}
 	if persisted.Status != model.UploadStatusUsed {
 		t.Fatalf("reserved upload status = %s, want used", persisted.Status)
+	}
+}
+
+func TestBackupUploadCannotBeReusedByHash(t *testing.T) {
+	conn, _, cleanup := testhelper.SetupTestEnvironment(t)
+	defer cleanup()
+	ctx := context.Background()
+	backup := model.Upload{
+		ID: 99103, UserID: 1001, Hash: "backup-hash", FileSize: 16,
+		Type: model.DatabaseBackupUploadType, Status: model.UploadStatusPending,
+	}
+	if err := conn.Create(&backup).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.FindReusableUploadByHash(ctx, backup.Hash, backup.FileSize); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("FindReusableUploadByHash returned %v for a reserved backup", err)
 	}
 }
 

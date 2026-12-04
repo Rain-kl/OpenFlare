@@ -10,12 +10,14 @@ import (
 	"net"
 	"strings"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/platform/buildinfo"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	pkggeoip "github.com/Rain-kl/OpenFlare/pkg/geoip"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
@@ -161,7 +163,7 @@ func getStatus(ctx context.Context, baseAPIPath string) *statusView {
 }
 
 func publicAuthSources(ctx context.Context, baseAPIPath string) ([]publicAuthSourceView, error) {
-	sources, err := repository.GetActiveAuthSources(ctx)
+	sources, err := identity.GetActiveAuthSources(ctx)
 	if err != nil {
 		return nil, err
 	}

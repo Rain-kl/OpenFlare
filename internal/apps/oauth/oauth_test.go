@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
+
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-contrib/sessions/cookie"
@@ -37,7 +39,7 @@ import (
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 )
 
@@ -377,7 +379,7 @@ func newMockOIDCClient(issuer, clientID string, expectedState *string, sub, user
 func setupTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	settings.ResetSystemConfigRAMCacheForTest()
-	repository.ResetAuthSourceRAMCacheForTest()
+	identity.ResetAuthSourceRAMCacheForTest()
 
 	dbConn, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {
@@ -423,7 +425,7 @@ func setupTestRouter(dbConn *gorm.DB, mockRedis *mockRedisClient, mockClient *ht
 	// 停止各层 Pub/Sub 监听 goroutine（可能在先前测试的 API 调用中随 sync.Once
 	// 启动），否则它们在 db.Redis 被替换时仍读取旧值，产生数据竞争。
 	StopOauthCacheListener()
-	repository.StopAuthSourceCacheListener()
+	identity.StopAuthSourceCacheListener()
 	settings.StopSystemConfigCacheListener()
 	resetOIDCProviderCacheForTest()
 
@@ -705,7 +707,7 @@ func TestAuthorize(t *testing.T) {
 
 	// Case 2: Inactive Source Authorize
 	dbConn.Model(&model.AuthSource{}).Where("id = ?", 101).Update("is_active", false)
-	_ = repository.InvalidateAuthSourceCache(context.Background())
+	_ = identity.InvalidateAuthSourceCache(context.Background())
 	w2 := performRequest(router, http.MethodGet, "/api/v1/oauth/github/authorize", nil, nil, nil)
 	if w2.Code != http.StatusBadRequest {
 		t.Errorf("expected 400 for inactive source, got %d", w2.Code)
@@ -830,7 +832,7 @@ func TestCallbackLoginAndUserInfo(t *testing.T) {
 	if err := dbConn.First(&user, "id = ?", callbackResp.Data.User.ID).Error; err != nil {
 		t.Fatalf("user was not created in DB: %v", err)
 	}
-	account, err := repository.FindExternalAccount(context.Background(), 100, externalSubject)
+	account, err := identity.FindExternalAccount(context.Background(), 100, externalSubject)
 	if err != nil {
 		t.Fatalf("FindExternalAccount(%q) error = %v, want nil", externalSubject, err)
 	}
@@ -1050,7 +1052,7 @@ func TestCallbackIdentityIsScopedToAuthSource(t *testing.T) {
 				assert.NotZero(t, callbackResp.Data.User.ID)
 				assert.NotEqual(t, uint64(88888), callbackResp.Data.User.ID)
 			}
-			account, err := repository.FindExternalAccount(context.Background(), tc.sourceID, "88888")
+			account, err := identity.FindExternalAccount(context.Background(), tc.sourceID, "88888")
 			require.NoError(t, err)
 			assert.Equal(t, callbackResp.Data.User.ID, account.UserID)
 		})
@@ -1343,7 +1345,7 @@ func TestOIDCPolicyEnforcement(t *testing.T) {
 	settings.ResetSystemConfigRAMCacheForTest()
 	mockRedis.Del(context.Background(), db.PrefixedKey(settings.SystemConfigRedisHashKey)+":"+model.ConfigKeyOIDCLoginEnabled)
 	dbConn.Model(&model.AuthSource{}).Where("name = ?", testSourceName).Update("is_active", false)
-	_ = repository.InvalidateAuthSourceCache(context.Background())
+	_ = identity.InvalidateAuthSourceCache(context.Background())
 
 	wSourceInactive := performRequest(router, http.MethodGet, "/api/v1/oauth/login?source="+testSourceName, nil, nil, nil)
 	if wSourceInactive.Code != http.StatusBadRequest {
@@ -1356,7 +1358,7 @@ func TestOIDCPolicyEnforcement(t *testing.T) {
 	settings.ResetSystemConfigRAMCacheForTest()
 	mockRedis.Del(context.Background(), db.PrefixedKey(settings.SystemConfigRedisHashKey)+":"+model.ConfigKeyOIDCLoginEnabled)
 	dbConn.Model(&model.AuthSource{}).Where("name = ?", testSourceName).Update("is_active", true)
-	_ = repository.InvalidateAuthSourceCache(context.Background())
+	_ = identity.InvalidateAuthSourceCache(context.Background())
 
 	wAuthDisabled := performRequest(router, http.MethodGet, "/api/v1/oauth/"+testSourceName+"/authorize", nil, nil, nil)
 	if wAuthDisabled.Code != http.StatusBadRequest {
@@ -1369,7 +1371,7 @@ func TestOIDCPolicyEnforcement(t *testing.T) {
 	settings.ResetSystemConfigRAMCacheForTest()
 	mockRedis.Del(context.Background(), db.PrefixedKey(settings.SystemConfigRedisHashKey)+":"+model.ConfigKeyOIDCLoginEnabled)
 	dbConn.Model(&model.AuthSource{}).Where("name = ?", testSourceName).Update("is_active", true)
-	_ = repository.InvalidateAuthSourceCache(context.Background())
+	_ = identity.InvalidateAuthSourceCache(context.Background())
 
 	wLogin := performRequest(router, http.MethodGet, "/api/v1/oauth/login?source="+testSourceName, nil, nil, nil)
 
@@ -1411,7 +1413,7 @@ func TestOIDCPolicyEnforcement(t *testing.T) {
 
 	// Since callback deletes state, we need to generate state again
 	dbConn.Model(&model.AuthSource{}).Where("name = ?", testSourceName).Update("is_active", true)
-	_ = repository.InvalidateAuthSourceCache(context.Background())
+	_ = identity.InvalidateAuthSourceCache(context.Background())
 	wLogin2 := performRequest(router, http.MethodGet, "/api/v1/oauth/login?source="+testSourceName, nil, nil, nil)
 	_ = json.Unmarshal(wLogin2.Body.Bytes(), &loginUrlResp)
 	parsedURL, _ = url.Parse(loginUrlResp.Data.AuthorizeURL)
@@ -1426,7 +1428,7 @@ func TestOIDCPolicyEnforcement(t *testing.T) {
 
 	// Deactivate source
 	dbConn.Model(&model.AuthSource{}).Where("name = ?", testSourceName).Update("is_active", false)
-	_ = repository.InvalidateAuthSourceCache(context.Background())
+	_ = identity.InvalidateAuthSourceCache(context.Background())
 	reqBody2 := fmt.Sprintf(`{"state":"%s","code":"test_auth_code"}`, state)
 	wCallbackSourceInactive := performRequest(router, http.MethodPost, "/api/v1/oauth/callback", []byte(reqBody2), map[string]string{
 		"Content-Type": "application/json",

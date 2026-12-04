@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/apps/upload/internal/store"
+
 	"golang.org/x/sync/errgroup"
 	"gorm.io/gorm"
 
@@ -23,7 +25,6 @@ import (
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/Rain-kl/OpenFlare/pkg/util"
 )
@@ -106,7 +107,7 @@ func (h *MigrationHandler) Execute(ctx context.Context, payload []byte) (*task.T
 		return &task.TaskResult{Message: message}, nil
 	}
 
-	total, err := repository.CountDistinctActiveFilePaths(ctx)
+	total, err := store.CountDistinctActiveFilePaths(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("count source objects: %w", err)
 	}
@@ -193,7 +194,7 @@ func acquireMigrationLock(ctx context.Context) (func(), error) {
 }
 
 func latestMigrationExecution(ctx context.Context) (*model.TaskExecution, bool, error) {
-	return repository.GetLatestTaskExecutionByTaskType(ctx, StorageMigrationTask)
+	return task.GetLatestTaskExecutionByTaskType(ctx, StorageMigrationTask)
 }
 
 func parseMigrationTargetConfig(ctx context.Context, payload []byte) (objectstore.Config, error) {
@@ -274,7 +275,7 @@ func migrateObjects(
 
 		task.AppendLog(ctx, "Querying next migration batch; migrated: %d/%d", migrated.Load(), total)
 
-		objects, err := repository.ListDistinctActiveStorageObjects(ctx, lastFilePath, batchSize)
+		objects, err := store.ListDistinctActiveStorageObjects(ctx, lastFilePath, batchSize)
 		if err != nil {
 			return migrated.Load(), fmt.Errorf("query source objects: %w", err)
 		}
@@ -313,7 +314,7 @@ func migrateSingleObject(
 	ctx context.Context,
 	sourceBackend objectstore.Backend,
 	targetBackend objectstore.Backend,
-	obj repository.UploadStorageObject,
+	obj store.UploadStorageObject,
 	sha256HexLength int,
 ) error {
 	if shouldSkipMigration(ctx, targetBackend, obj) {
@@ -347,7 +348,7 @@ func migrateSingleObject(
 
 	if targetResult.Key != obj.FilePath {
 		task.AppendLog(ctx, "[Database update] Updating file path: %s -> %s", obj.FilePath, targetResult.Key)
-		updatedIDs, err := repository.UpdateActiveUploadsFilePath(ctx, obj.FilePath, targetResult.Key)
+		updatedIDs, err := store.UpdateActiveUploadsFilePath(ctx, obj.FilePath, targetResult.Key)
 		if err != nil {
 			return fmt.Errorf("update migrated object %q: %w", obj.FilePath, err)
 		}
@@ -363,7 +364,7 @@ func verifyMigratedObjectHash(
 	ctx context.Context,
 	targetBackend objectstore.Backend,
 	targetKey string,
-	obj repository.UploadStorageObject,
+	obj store.UploadStorageObject,
 ) error {
 	task.AppendLog(ctx, "[Verification] Checking target file consistency (SHA-256): %s", targetKey)
 	targetObj, err := targetBackend.Get(ctx, targetKey)
@@ -390,7 +391,7 @@ func verifyMigratedObjectHash(
 func shouldSkipMigration(
 	ctx context.Context,
 	targetBackend objectstore.Backend,
-	obj repository.UploadStorageObject,
+	obj store.UploadStorageObject,
 ) bool {
 	targetObj, err := targetBackend.Get(ctx, obj.FilePath)
 	if err != nil || targetObj == nil || targetObj.Body == nil {
@@ -411,13 +412,13 @@ func markMissingMigrationObjectDeleted(
 	task.AppendLog(ctx, "Warning: source file is missing; marking it deleted and skipping: %s (error: %v)", filePath, sourceErr)
 
 	var affectedIDs []uint64
-	err := repository.RunInTransaction(ctx, func(tx *gorm.DB) error {
-		uploads, listErr := repository.ListActiveUploadsByFilePathForUpdateTx(tx, filePath)
+	err := store.RunInTransaction(ctx, func(tx *gorm.DB) error {
+		uploads, listErr := store.ListActiveUploadsByFilePathForUpdateTx(tx, filePath)
 		if listErr != nil {
 			return listErr
 		}
 		for i := range uploads {
-			transitioned, removeErr := RemoveLockedTx(tx, &uploads[i])
+			transitioned, removeErr := removeLockedTx(tx, &uploads[i])
 			if removeErr != nil {
 				return removeErr
 			}

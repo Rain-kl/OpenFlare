@@ -1,7 +1,8 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+// Package store owns upload metadata and statistics.
+package store
 
 import (
 	"context"
@@ -35,7 +36,6 @@ type UploadStorageObject struct {
 }
 
 // RunInTransaction executes fn inside a database transaction.
-// Prefer domain-specific repository methods when the full operation can live in repository.
 // Upload package multi-step flows (lock + soft-delete + stats) use this boundary so apps
 // do not call db.DB directly.
 func RunInTransaction(ctx context.Context, fn func(tx *gorm.DB) error) error {
@@ -99,7 +99,7 @@ func GetCacheableUploadByID(ctx context.Context, id uint64) (model.Upload, error
 // GetUploadByIDForUpdateTx loads and row-locks an upload by ID within an existing transaction.
 func GetUploadByIDForUpdateTx(tx *gorm.DB, id uint64) (model.Upload, error) {
 	var upload model.Upload
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+	if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
 		Where("id = ?", id).
 		First(&upload).Error; err != nil {
 		return model.Upload{}, err
@@ -133,7 +133,7 @@ func ListDistinctUploadTypes(ctx context.Context) ([]string, error) {
 	if err := db.DB(ctx).Model(&model.Upload{}).
 		Where("type IS NOT NULL AND type != ''").
 		Distinct().
-		Pluck(colType, &types).Error; err != nil {
+		Pluck("type", &types).Error; err != nil {
 		return nil, err
 	}
 	return types, nil
@@ -255,18 +255,9 @@ func UpdateActiveUploadsFilePath(ctx context.Context, oldPath, newPath string) (
 // ListActiveUploadsByFilePathForUpdateTx locks and returns non-deleted uploads matching filePath within a transaction.
 func ListActiveUploadsByFilePathForUpdateTx(tx *gorm.DB, filePath string) ([]model.Upload, error) {
 	var uploads []model.Upload
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+	if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
 		Where("file_path = ? AND status != ?", filePath, model.UploadStatusDeleted).
 		Find(&uploads).Error; err != nil {
-		return nil, err
-	}
-	return uploads, nil
-}
-
-// ListActiveUploadsTx returns all non-deleted uploads within an existing transaction.
-func ListActiveUploadsTx(tx *gorm.DB) ([]model.Upload, error) {
-	var uploads []model.Upload
-	if err := tx.Where("status != ?", model.UploadStatusDeleted).Find(&uploads).Error; err != nil {
 		return nil, err
 	}
 	return uploads, nil
@@ -280,4 +271,21 @@ func ListRetiredManagedUploads(ctx context.Context, limit int) ([]model.Upload, 
 		Where(`NOT EXISTS (SELECT 1 FROM w_uploads AS other WHERE other.file_path = u.file_path AND other.status <> ?)`, model.UploadStatusDeleted).
 		Order("u.id").Limit(limit).Find(&items).Error
 	return items, err
+}
+
+// listActiveUploadsTx returns all non-deleted uploads within an existing transaction.
+func listActiveUploadsTx(tx *gorm.DB) ([]model.Upload, error) {
+	var uploads []model.Upload
+	if err := tx.Where("status != ?", model.UploadStatusDeleted).Find(&uploads).Error; err != nil {
+		return nil, err
+	}
+	return uploads, nil
+}
+
+// LockReservedUploads loads and locks the metadata needed by reserved upload consumers.
+func LockReservedUploads(ctx context.Context, ids []uint64) ([]model.Upload, error) {
+	var rows []model.Upload
+	err := db.DB(ctx).Select("id", "user_id", "type", "status", "created_at", "metadata").
+		Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).Where("id IN ?", ids).Order("id asc").Find(&rows).Error
+	return rows, err
 }

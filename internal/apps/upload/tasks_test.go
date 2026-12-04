@@ -17,11 +17,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/infra/task"
+
 	"github.com/Rain-kl/OpenFlare/internal/infra/diskcache"
 	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -104,7 +105,7 @@ func TestSystemCleanupHandler_Execute(t *testing.T) {
 		Status: model.TaskExecutionStatusSucceeded, CreatedAt: now.AddDate(0, 0, -31),
 		UpdatedAt: now.AddDate(0, 0, -31), TriggeredBy: "system",
 	}
-	require.NoError(t, repository.CreateTaskExecution(ctx, oldTaskLog))
+	require.NoError(t, task.CreateTaskExecution(ctx, oldTaskLog))
 
 	handler := &SystemCleanupHandler{}
 	result, err := handler.Execute(ctx, nil)

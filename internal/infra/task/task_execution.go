@@ -1,7 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package task
 
 import (
 	"context"
@@ -199,14 +199,14 @@ func parseTaskTypesFilter(raw string) []string {
 	return out
 }
 
-// MarkFailedTaskExecutionsSucceededTx marks failed executions of a task type as succeeded within a transaction.
-func MarkFailedTaskExecutionsSucceededTx(
-	tx *gorm.DB,
+// MarkFailedTaskExecutionsSucceeded marks failed executions of a task type as succeeded within a transaction.
+func MarkFailedTaskExecutionsSucceeded(
+	ctx context.Context,
 	taskType string,
 	result string,
 	finishedAt time.Time,
 ) error {
-	return tx.Model(&model.TaskExecution{}).
+	return db.DB(ctx).Model(&model.TaskExecution{}).
 		Where("task_type = ? AND status = ?", taskType, model.TaskExecutionStatusFailed).
 		Updates(map[string]any{
 			"status":      model.TaskExecutionStatusSucceeded,

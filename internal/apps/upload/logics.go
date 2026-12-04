@@ -18,8 +18,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Rain-kl/OpenFlare/internal/apps/upload/internal/store"
+
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	appshared "github.com/Rain-kl/OpenFlare/internal/shared"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -189,7 +190,7 @@ func listUploadFiles(ctx context.Context, req listFilesRequest) (listFilesRespon
 		req.PageSize = defaultListPageSize
 	}
 
-	total, items, err := repository.ListUploads(ctx, repository.UploadListFilter{
+	total, items, err := store.ListUploads(ctx, store.UploadListFilter{
 		UserID:    req.UserID,
 		Keyword:   req.Keyword,
 		Type:      req.Type,
@@ -229,7 +230,7 @@ func updateOwnedUpload(ctx context.Context, userID, uploadID uint64, req updateM
 		return model.Upload{}, conflictError(errStorageReadOnly)
 	}
 
-	upload, err := repository.GetActiveUploadByID(ctx, uploadID)
+	upload, err := store.GetActiveUploadByID(ctx, uploadID)
 	if err != nil {
 		return model.Upload{}, mapMutationError(ctx, err, errUpdateFileFailed)
 	}
@@ -252,7 +253,7 @@ func updateOwnedUpload(ctx context.Context, userID, uploadID uint64, req updateM
 		return upload, nil
 	}
 
-	if err := repository.UpdateUpload(ctx, &upload, updates); err != nil {
+	if err := store.UpdateUpload(ctx, &upload, updates); err != nil {
 		logger.ErrorF(ctx, "Failed to update upload record %d: %v", uploadID, err)
 		return model.Upload{}, internalError(errUpdateFileFailed, err)
 	}
@@ -283,7 +284,7 @@ func mapMutationError(ctx context.Context, err error, fallbackMsg string) error 
 }
 
 func listDistinctUploadTypes(ctx context.Context) ([]string, error) {
-	types, err := repository.ListDistinctUploadTypes(ctx)
+	types, err := store.ListDistinctUploadTypes(ctx)
 	if err != nil {
 		logger.ErrorF(ctx, "Failed to query distinct upload types: %v", err)
 		return nil, internalError(errQueryUploadTypesFailed, err)
@@ -330,7 +331,7 @@ func prepareBatchDownloadEntries(ctx context.Context, rawIDs []string, resolveVi
 		ids = append(ids, id)
 	}
 
-	uploads, err := repository.ListUploadsByIDs(ctx, ids)
+	uploads, err := store.ListUploadsByIDs(ctx, ids)
 	if err != nil {
 		logger.ErrorF(ctx, "Failed to retrieve uploads for batch download: %v", err)
 		return nil, internalError(errRetrieveUploadRecordsFailed, err)

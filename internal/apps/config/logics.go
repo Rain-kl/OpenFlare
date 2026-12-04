@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 
-	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -45,19 +44,4 @@ func buildRobotsTXT(ctx context.Context) string {
 // IntValue reads an integer setting through the system configuration cache.
 func IntValue(ctx context.Context, key string) (int, error) {
 	return settings.GetIntByKey(ctx, key)
-}
-
-// PrimaryValues reads the authoritative settings directly from the primary database.
-func PrimaryValues(ctx context.Context, keys []string) (map[string]string, error) {
-	conn := db.DB(db.WithPrimaryReads(ctx))
-	if conn == nil {
-		return nil, db.ErrDatabaseNotInitialized
-	}
-	var configs []model.SystemConfig
-	err := conn.Select("key", "value").Where("key IN ?", keys).Find(&configs).Error
-	values := make(map[string]string, len(configs))
-	for _, config := range configs {
-		values[config.Key] = config.Value
-	}
-	return values, err
 }

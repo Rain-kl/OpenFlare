@@ -10,8 +10,10 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
+
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/Rain-kl/OpenFlare/pkg/util"
@@ -194,7 +196,7 @@ func buildAccessLogFilter(ctx context.Context, query accessLogsQuery) (analytics
 	}
 
 	if query.Username != "" {
-		userIDs, err := repository.ListUserIDsByUsernameContains(ctx, query.Username)
+		userIDs, err := identity.ListUserIDsByUsernameContains(ctx, query.Username)
 		if err != nil {
 			return filter, newInternalError(errQueryAccessUsersFailed, err)
 		}
@@ -249,7 +251,7 @@ func loadUserProfiles(ctx context.Context, userIDs []uint64) map[uint64]userProf
 		return profiles
 	}
 
-	users, err := repository.ListUsersByIDs(ctx, uniqueIDs)
+	users, err := identity.ListUsersByIDs(ctx, uniqueIDs)
 	if err != nil {
 		logger.WarnF(ctx, "[Logs] failed to enrich access logs with user profiles: %v", err)
 		return profiles

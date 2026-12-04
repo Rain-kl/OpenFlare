@@ -275,3 +275,18 @@ func GetMenuDisplayConfig(ctx context.Context) (map[string]bool, error) {
 
 	return config, nil
 }
+
+// PrimaryValues reads the authoritative settings directly from the primary database.
+func PrimaryValues(ctx context.Context, keys []string) (map[string]string, error) {
+	conn := db.DB(db.WithPrimaryReads(ctx))
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var configs []model.SystemConfig
+	err := conn.Select("key", "value").Where("key IN ?", keys).Find(&configs).Error
+	values := make(map[string]string, len(configs))
+	for _, config := range configs {
+		values[config.Key] = config.Value
+	}
+	return values, err
+}

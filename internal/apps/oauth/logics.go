@@ -10,10 +10,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
+
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/internal/shared"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/google/uuid"
@@ -200,7 +202,7 @@ func completeCallbackBind(ctx context.Context, source *model.AuthSource, userInf
 	if userID == 0 {
 		return nil, unauthorizedError(shared.UnAuthorized)
 	}
-	user, err := repository.GetUserByID(ctx, userID)
+	user, err := identity.GetUserByID(ctx, userID)
 	if err != nil {
 		logger.ErrorF(ctx, "[OAuth] Failed to load user %d for external account bind: %v", userID, err)
 		return nil, internalError(errOAuthUserLoadFailed)
@@ -210,7 +212,7 @@ func completeCallbackBind(ctx context.Context, source *model.AuthSource, userInf
 	}
 
 	user.LastLoginAt = time.Now()
-	if err := repository.UpdateUserLastLoginAt(ctx, user.ID, user.LastLoginAt); err != nil {
+	if err := identity.UpdateUserLastLoginAt(ctx, user.ID, user.LastLoginAt); err != nil {
 		logger.WarnF(ctx, "[OAuth] Failed to update last_login_at on bind for user %d: %v", user.ID, err)
 	}
 
@@ -225,10 +227,10 @@ func completeCallbackLogin(ctx context.Context, source *model.AuthSource, userIn
 		isRegistered bool
 	)
 
-	account, err := repository.FindExternalAccount(ctx, source.ID, userInfo.Sub)
+	account, err := identity.FindExternalAccount(ctx, source.ID, userInfo.Sub)
 	switch {
 	case err == nil:
-		loaded, loadErr := repository.GetUserByID(ctx, account.UserID)
+		loaded, loadErr := identity.GetUserByID(ctx, account.UserID)
 		if loadErr != nil {
 			logger.ErrorF(ctx, "[OAuth] Failed to load user %d for external account %s: %v", account.UserID, userInfo.Sub, loadErr)
 			return nil, internalError(errOAuthUserLoadFailed)
@@ -252,7 +254,7 @@ func completeCallbackLogin(ctx context.Context, source *model.AuthSource, userIn
 	}
 
 	user.LastLoginAt = time.Now()
-	if err := repository.UpdateUserLastLoginAt(ctx, user.ID, user.LastLoginAt); err != nil {
+	if err := identity.UpdateUserLastLoginAt(ctx, user.ID, user.LastLoginAt); err != nil {
 		logger.WarnF(ctx, "[OAuth] Failed to update last_login_at on login for user %d: %v", user.ID, err)
 	}
 
@@ -287,7 +289,7 @@ func registerOAuthUser(ctx context.Context, source *model.AuthSource, userInfo *
 	userInfo.Username = username
 
 	var user model.User
-	if err := repository.CreateUserFromOAuth(ctx, &user, userInfo); err != nil {
+	if err := identity.CreateUserFromOAuth(ctx, &user, userInfo); err != nil {
 		logger.ErrorF(ctx, "[OAuth] Failed to create OAuth user %q: %v", userInfo.Username, err)
 		return model.User{}, false, internalError(errOAuthUserCreateFailed)
 	}
@@ -299,7 +301,7 @@ func registerOAuthUser(ctx context.Context, source *model.AuthSource, userInfo *
 }
 
 func bindExternalAccountSafe(ctx context.Context, sourceID, userID uint64, userInfo *model.OAuthUserInfo) error {
-	err := repository.BindExternalAccount(ctx, &model.ExternalAccount{
+	err := identity.BindExternalAccount(ctx, &model.ExternalAccount{
 		AuthSourceID:     sourceID,
 		UserID:           userID,
 		ExternalID:       userInfo.Sub,
@@ -320,7 +322,7 @@ func listUserExternalAccounts(ctx context.Context, userID uint64) ([]model.Exter
 	if userID == 0 {
 		return nil, unauthorizedError(shared.UnAuthorized)
 	}
-	accounts, err := repository.ListExternalAccountsByUserID(ctx, userID)
+	accounts, err := identity.ListExternalAccountsByUserID(ctx, userID)
 	if err != nil {
 		logger.ErrorF(ctx, "[OAuth] Failed to list external accounts for user %d: %v", userID, err)
 		return nil, internalError(errOAuthExternalAccountsLoadFailed)
@@ -332,7 +334,7 @@ func deleteUserExternalAccount(ctx context.Context, bindingID, userID uint64) er
 	if userID == 0 {
 		return unauthorizedError(shared.UnAuthorized)
 	}
-	if err := repository.DeleteExternalAccountForUser(ctx, bindingID, userID); err != nil {
+	if err := identity.DeleteExternalAccountForUser(ctx, bindingID, userID); err != nil {
 		logger.ErrorF(ctx, "[OAuth] Failed to delete external account binding %d for user %d: %v", bindingID, userID, err)
 		return badRequestError(errOAuthExternalAccountDeleteFailed)
 	}

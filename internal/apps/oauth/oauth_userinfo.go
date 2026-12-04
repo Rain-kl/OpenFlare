@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
+
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
 )
@@ -21,7 +23,7 @@ func uniqueUsername(ctx context.Context, base string) (string, error) {
 		base = "user"
 	}
 
-	existingUsernames, err := repository.ListUsernamesMatchingBase(ctx, base)
+	existingUsernames, err := identity.ListUsernamesMatchingBase(ctx, base)
 	if err != nil {
 		return "", err
 	}

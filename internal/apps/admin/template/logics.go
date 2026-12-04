@@ -7,8 +7,9 @@ import (
 	"context"
 	"errors"
 
+	"github.com/Rain-kl/OpenFlare/internal/apps/admin/template/internal/store"
+
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
 )
@@ -41,7 +42,7 @@ func mapTemplateRepoError(ctx context.Context, action string, err error, fallbac
 }
 
 func createTemplate(ctx context.Context, req CreateTemplateRequest) (model.Template, error) {
-	exists, err := repository.TemplateExistsByKey(ctx, req.Key)
+	exists, err := store.TemplateExistsByKey(ctx, req.Key)
 	if err != nil {
 		logger.ErrorF(ctx, "[Template] Failed to check existence for key %q: %v", req.Key, err)
 		return model.Template{}, internalError(errTemplateCreateFailed)
@@ -62,7 +63,7 @@ func createTemplate(ctx context.Context, req CreateTemplateRequest) (model.Templ
 	if err := tmpl.Validate(); err != nil {
 		return model.Template{}, badRequestError(err.Error())
 	}
-	if err := repository.CreateTemplate(ctx, &tmpl); err != nil {
+	if err := store.CreateTemplate(ctx, &tmpl); err != nil {
 		logger.ErrorF(ctx, "[Template] Failed to create template %q: %v", req.Key, err)
 		return model.Template{}, internalError(errTemplateCreateFailed)
 	}
@@ -70,7 +71,7 @@ func createTemplate(ctx context.Context, req CreateTemplateRequest) (model.Templ
 }
 
 func listTemplates(ctx context.Context) ([]model.Template, error) {
-	templates, err := repository.ListTemplates(ctx)
+	templates, err := store.ListTemplates(ctx)
 	if err != nil {
 		logger.ErrorF(ctx, "[Template] Failed to list templates: %v", err)
 		return nil, internalError(errTemplateListFailed)
@@ -79,7 +80,7 @@ func listTemplates(ctx context.Context) ([]model.Template, error) {
 }
 
 func getTemplate(ctx context.Context, key string) (model.Template, error) {
-	tmpl, err := repository.GetTemplateByKey(ctx, key)
+	tmpl, err := store.GetTemplateByKey(ctx, key)
 	if err != nil {
 		return model.Template{}, mapTemplateRepoError(ctx, "get", err, errTemplateGetFailed)
 	}
@@ -87,7 +88,7 @@ func getTemplate(ctx context.Context, key string) (model.Template, error) {
 }
 
 func updateTemplate(ctx context.Context, key string, req UpdateTemplateRequest) (model.Template, error) {
-	tmpl, err := repository.GetTemplateByKey(ctx, key)
+	tmpl, err := store.GetTemplateByKey(ctx, key)
 	if err != nil {
 		return model.Template{}, mapTemplateRepoError(ctx, "update lookup", err, errTemplateUpdateFailed)
 	}
@@ -100,7 +101,7 @@ func updateTemplate(ctx context.Context, key string, req UpdateTemplateRequest) 
 	if err := tmpl.Validate(); err != nil {
 		return model.Template{}, badRequestError(err.Error())
 	}
-	if err := repository.SaveTemplate(ctx, &tmpl); err != nil {
+	if err := store.SaveTemplate(ctx, &tmpl); err != nil {
 		logger.ErrorF(ctx, "[Template] Failed to save template %q: %v", key, err)
 		return model.Template{}, internalError(errTemplateUpdateFailed)
 	}
@@ -108,16 +109,21 @@ func updateTemplate(ctx context.Context, key string, req UpdateTemplateRequest) 
 }
 
 func deleteTemplate(ctx context.Context, key string) error {
-	tmpl, err := repository.GetTemplateByKey(ctx, key)
+	tmpl, err := store.GetTemplateByKey(ctx, key)
 	if err != nil {
 		return mapTemplateRepoError(ctx, "delete lookup", err, errTemplateDeleteFailed)
 	}
 	if tmpl.IsSystem {
 		return badRequestError(SystemTemplateCannotDelete)
 	}
-	if err := repository.DeleteTemplate(ctx, &tmpl); err != nil {
+	if err := store.DeleteTemplate(ctx, &tmpl); err != nil {
 		logger.ErrorF(ctx, "[Template] Failed to delete template %q: %v", key, err)
 		return internalError(errTemplateDeleteFailed)
 	}
 	return nil
+}
+
+// Lookup reads the template for an outbound message by key.
+func Lookup(ctx context.Context, key string) (model.Template, error) {
+	return store.GetTemplateByKey(ctx, key)
 }

@@ -9,12 +9,14 @@ import (
 	"context"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
+
 	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/glebarez/sqlite"
@@ -92,7 +94,7 @@ func SetupTestEnvironment(t *testing.T) (*gorm.DB, *miniredis.Miniredis, func())
 	cleanup := func() {
 		runExtraCleanups()
 		settings.StopSystemConfigCacheListener()
-		repository.StopAuthSourceCacheListener()
+		identity.StopAuthSourceCacheListener()
 		objectstore.StopPubSubListener()
 		settings.ResetSystemConfigRAMCacheForTest()
 		_ = redisClient.Close()

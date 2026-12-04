@@ -4,7 +4,6 @@
 package model
 
 // Domain validation messages used by model.Validate and other no-IO rules.
-// Persistence / data-access messages belong in internal/repository (do not import repository).
 const (
 	errTemplateKeyRequired                 = "Template identifier must not be empty"
 	errTemplateNameRequired                = "Template name must not be empty"
