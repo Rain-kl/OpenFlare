@@ -44,11 +44,11 @@ func setupSecurityTest(t *testing.T) (*gin.Engine, adminSeed, func()) {
 		&fixtures.OpenFlareWAFRuleGroup{},
 		&fixtures.OpenFlareWAFRuleGroupBinding{},
 		&fixtures.OpenFlareWAFIPGroup{},
-		&model.TLSCertificate{},
+		&fixtures.TLSCertificate{},
 		&fixtures.Zone{},
 		&fixtures.ZoneDomain{},
 		&fixtures.DNSAccount{},
-		&model.AcmeAccount{},
+		&fixtures.AcmeAccount{},
 		&model.SystemConfig{},
 	))
 

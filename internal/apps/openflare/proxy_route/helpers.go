@@ -22,7 +22,6 @@ import (
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/routeidentity"
 	"gorm.io/gorm"
@@ -180,7 +179,7 @@ func parseLeafCertificate(certPEM string) (*x509.Certificate, error) {
 
 var errCertificateCoverage = errors.New("certificate does not cover domain")
 
-func validateCertificateCoverage(certificate *model.TLSCertificate, domains []string) error {
+func validateCertificateCoverage(certificate *cpcert.TLSCertificate, domains []string) error {
 	if certificate == nil {
 		return notFoundError(errProxyRouteCertNotFound, nil)
 	}
@@ -246,12 +245,12 @@ func validateProxyRouteZoneDomainCertificates(ctx context.Context, domains []cps
 	if !enableHTTPS {
 		return nil
 	}
-	return validateBoundCertificates(domains, func(id uint) (*model.TLSCertificate, error) {
+	return validateBoundCertificates(domains, func(id uint) (*cpcert.TLSCertificate, error) {
 		return cpcert.GetCertificateByID(ctx, id)
 	})
 }
 
-func validateBoundCertificates(domains []cpsite.ZoneDomain, lookup func(uint) (*model.TLSCertificate, error)) error {
+func validateBoundCertificates(domains []cpsite.ZoneDomain, lookup func(uint) (*cpcert.TLSCertificate, error)) error {
 	for _, domain := range domains {
 		if domain.CertID == nil || *domain.CertID == 0 {
 			return badRequestError(errProxyRouteCertRequired)

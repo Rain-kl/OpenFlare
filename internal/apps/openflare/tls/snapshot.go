@@ -11,7 +11,6 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
 	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"gorm.io/gorm"
 )
@@ -22,7 +21,7 @@ func SnapshotCertificateFiles(ctx context.Context, ids []uint) ([]edgeconfig.Sup
 	if err != nil {
 		return nil, err
 	}
-	byID := make(map[uint]model.TLSCertificate, len(rows))
+	byID := make(map[uint]cpcert.TLSCertificate, len(rows))
 	for _, row := range rows {
 		byID[row.ID] = row
 	}

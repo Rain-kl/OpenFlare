@@ -50,11 +50,11 @@ func setupTLSTestDB(t *testing.T) func() {
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, sqliteDB.AutoMigrate(
-		&model.TLSCertificate{},
+		&fixtures.TLSCertificate{},
 		&fixtures.Zone{},
 		&fixtures.ZoneDomain{},
 		&fixtures.DNSAccount{},
-		&model.AcmeAccount{},
+		&fixtures.AcmeAccount{},
 		&model.TaskExecution{}, // 异步任务执行记录也需要 migrate
 	))
 

@@ -117,7 +117,7 @@ func TestTLSCertificateHandlersErrorClassificationAndAsyncConvert(t *testing.T) 
 
 	// Async ConvertCertificateToACME transitions provider and ready status via afterSuccess hook.
 	convertedDone := make(chan struct{})
-	restoreObtain := SetObtainCertificateFuncForTest(func(_ context.Context, _ *model.TLSCertificate) error {
+	restoreObtain := SetObtainCertificateFuncForTest(func(_ context.Context, _ *cpcert.TLSCertificate) error {
 		close(convertedDone)
 		return nil
 	})
@@ -189,13 +189,13 @@ func TestDNSAccountHandlersAndACMEPersistHelpers(t *testing.T) {
 	assert.Equal(t, errDNSAccountUsedByDNS, msg)
 
 	// persistAcmeAccountUpdates creates/saves key and links cert even if obtain later fails.
-	cert := &model.TLSCertificate{
+	cert := &cpcert.TLSCertificate{
 		Name: "acme-persist", Provider: tlsProviderACME, PrimaryDomain: "acme.example.com",
 		CertPEM: " ", KeyPEM: " ", DNSAccountID: 99999,
 	}
 	require.NoError(t, cpcert.CreateCertificate(ctx, cert))
 	_, privPEM := generateTestCertificatePair(t, []string{"acme.example.com"})
-	newAcc := &model.AcmeAccount{Email: "ops@example.com"}
+	newAcc := &cpcert.AcmeAccount{Email: "ops@example.com"}
 	require.NoError(t, persistAcmeAccountUpdates(ctx, cert, newAcc, "https://acme.example/acct/1", privPEM, ""))
 	assert.NotZero(t, newAcc.ID)
 	assert.Equal(t, newAcc.ID, cert.AcmeAccountID)

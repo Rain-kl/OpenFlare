@@ -35,7 +35,7 @@ func TestRefreshSiteSnapshotCreatesAlignedPingoraPayload(t *testing.T) {
 	cleanup := setupConfigVersionTestDB(t)
 	defer cleanup()
 	ctx := context.Background()
-	require.NoError(t, db.DB(ctx).AutoMigrate(&model.TLSCertificate{}))
+	require.NoError(t, db.DB(ctx).AutoMigrate(&fixtures.TLSCertificate{}))
 
 	oldSecret := config.Config.App.SessionSecret
 	config.Config.App.SessionSecret = "pingora-payload-test-secret"

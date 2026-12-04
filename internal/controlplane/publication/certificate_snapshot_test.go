@@ -20,7 +20,6 @@ import (
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,7 +28,7 @@ import (
 func TestBuildCertificateSupportFilesValidatesKeyAndOmitsPrivateKey(t *testing.T) {
 	cleanup := setupConfigVersionTestDB(t)
 	defer cleanup()
-	require.NoError(t, db.DB(context.Background()).AutoMigrate(&model.TLSCertificate{}))
+	require.NoError(t, db.DB(context.Background()).AutoMigrate(&fixtures.TLSCertificate{}))
 
 	oldSecret := config.Config.App.SessionSecret
 	config.Config.App.SessionSecret = "test-session-secret-for-tls-seal"
@@ -55,7 +54,7 @@ func TestBuildCertificateSupportFilesValidatesKeyAndOmitsPrivateKey(t *testing.T
 	assert.NotContains(t, files[0].Content, "enc:v1:")
 
 	_, wrongKeyPEM := generateTestCertKeyPairForSnapshotForDomain(t, "other.example.com")
-	require.NoError(t, db.DB(ctx).Model(&model.TLSCertificate{}).Where("id = ?", certificate.ID).Update("key_pem", wrongKeyPEM).Error)
+	require.NoError(t, db.DB(ctx).Model(&fixtures.TLSCertificate{}).Where("id = ?", certificate.ID).Update("key_pem", wrongKeyPEM).Error)
 	_, err = buildCertificateSupportFiles(ctx, []snapshotRoute{
 		{DomainCertIDs: []uint{certificate.ID}},
 	})
@@ -67,7 +66,7 @@ func TestBuildSnapshotReadsZoneDomainCertificates(t *testing.T) {
 	cleanup := setupConfigVersionTestDB(t)
 	defer cleanup()
 	ctx := context.Background()
-	require.NoError(t, db.DB(ctx).AutoMigrate(&model.TLSCertificate{}))
+	require.NoError(t, db.DB(ctx).AutoMigrate(&fixtures.TLSCertificate{}))
 
 	oldSecret := config.Config.App.SessionSecret
 	config.Config.App.SessionSecret = "test-session-secret-for-zone-domain-snapshots"

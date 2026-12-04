@@ -46,9 +46,9 @@ func TestRotateCredentialsCommand(t *testing.T) {
 		model  any
 		column string
 	}{
-		{&model.TLSCertificate{ID: 10, Name: "fixture-tls", KeyPEM: sealed}, "key_pem"},
+		{&fixtures.TLSCertificate{ID: 10, Name: "fixture-tls", KeyPEM: sealed}, "key_pem"},
 		{&fixtures.DNSAccount{ID: 10, Name: "fixture-dns", Authorization: sealed}, "authorization"},
-		{&model.AcmeAccount{ID: 10, Email: "acme@example.test", PrivateKey: sealed}, "private_key"},
+		{&fixtures.AcmeAccount{ID: 10, Email: "acme@example.test", PrivateKey: sealed}, "private_key"},
 		{&model.CFConnection{ID: 10, Authorization: sealed}, "authorization"},
 	}
 	for _, record := range records {

@@ -12,7 +12,6 @@ import (
 	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -26,7 +25,7 @@ func TestSplitAcmeDomains(t *testing.T) {
 
 func TestCertificatesDueForRenewal(t *testing.T) {
 	now := time.Date(2026, 6, 18, 12, 0, 0, 0, time.UTC)
-	certificates := []model.TLSCertificate{
+	certificates := []cpcert.TLSCertificate{
 		{ID: 1, Provider: "acme", AutoRenew: true, ApplyStatus: "ready", PrimaryDomain: "due.example.com", NotAfter: now.Add(3 * 24 * time.Hour)},
 		{ID: 2, Provider: "acme", AutoRenew: true, ApplyStatus: "ready", PrimaryDomain: "fresh.example.com", NotAfter: now.Add(30 * 24 * time.Hour)},
 		{ID: 3, Provider: "upload", AutoRenew: true, ApplyStatus: "ready", PrimaryDomain: "upload.example.com", NotAfter: now.Add(24 * time.Hour)},
@@ -53,7 +52,7 @@ func TestApplyCertificateReturnsApplying(t *testing.T) {
 	require.NoError(t, db.DB(ctx).Create(dnsAccount).Error)
 
 	obtainDone := make(chan struct{})
-	restore := SetObtainCertificateFuncForTest(func(ctx context.Context, cert *model.TLSCertificate) error {
+	restore := SetObtainCertificateFuncForTest(func(ctx context.Context, cert *cpcert.TLSCertificate) error {
 		defer close(obtainDone)
 		return updateCertError(ctx, cert, "dns challenge failed")
 	})
@@ -84,7 +83,7 @@ func TestRenewCertificateSetsApplying(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	cert := &model.TLSCertificate{
+	cert := &cpcert.TLSCertificate{
 		Name:          "renew-cert",
 		Provider:      "acme",
 		AutoRenew:     true,
@@ -95,7 +94,7 @@ func TestRenewCertificateSetsApplying(t *testing.T) {
 	}
 	require.NoError(t, cpcert.CreateCertificate(ctx, cert))
 
-	restore := SetObtainCertificateFuncForTest(func(ctx context.Context, c *model.TLSCertificate) error {
+	restore := SetObtainCertificateFuncForTest(func(ctx context.Context, c *cpcert.TLSCertificate) error {
 		return nil
 	})
 	defer restore()

@@ -8,31 +8,36 @@ import (
 	"context"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/certificate/internal/store"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
+// TLSCertificate describes a TLS certificate managed by the certificate module.
+type TLSCertificate = store.TLSCertificate // @name model.TLSCertificate
+
+// AcmeAccount describes an ACME account managed by the certificate module.
+type AcmeAccount = store.AcmeAccount // @name model.AcmeAccount
+
 // ListCertificates lists all persisted TLS certificates ordered newest first.
-func ListCertificates(ctx context.Context) ([]model.TLSCertificate, error) {
+func ListCertificates(ctx context.Context) ([]TLSCertificate, error) {
 	return store.ListCertificates(ctx)
 }
 
 // GetCertificateByID returns one certificate by primary key.
-func GetCertificateByID(ctx context.Context, id uint) (*model.TLSCertificate, error) {
+func GetCertificateByID(ctx context.Context, id uint) (*TLSCertificate, error) {
 	return store.GetCertificateByID(ctx, id)
 }
 
 // ListCertificatesByIDs batch-loads certificates by primary key.
-func ListCertificatesByIDs(ctx context.Context, ids []uint) ([]model.TLSCertificate, error) {
+func ListCertificatesByIDs(ctx context.Context, ids []uint) ([]TLSCertificate, error) {
 	return store.ListCertificatesByIDs(ctx, ids)
 }
 
 // CreateCertificate persists a new TLS certificate record.
-func CreateCertificate(ctx context.Context, certificate *model.TLSCertificate) error {
+func CreateCertificate(ctx context.Context, certificate *TLSCertificate) error {
 	return store.CreateCertificate(ctx, certificate)
 }
 
 // SaveCertificate saves changes to an existing TLS certificate record.
-func SaveCertificate(ctx context.Context, certificate *model.TLSCertificate) error {
+func SaveCertificate(ctx context.Context, certificate *TLSCertificate) error {
 	return store.SaveCertificate(ctx, certificate)
 }
 
@@ -47,22 +52,22 @@ func CountCertificatesByDNSAccountID(ctx context.Context, dnsAccountID uint) (in
 }
 
 // GetAcmeAccountByID loads an ACME account by primary key.
-func GetAcmeAccountByID(ctx context.Context, id uint) (*model.AcmeAccount, error) {
+func GetAcmeAccountByID(ctx context.Context, id uint) (*AcmeAccount, error) {
 	return store.GetAcmeAccountByID(ctx, id)
 }
 
 // CreateAcmeAccount persists a new ACME account record.
-func CreateAcmeAccount(ctx context.Context, account *model.AcmeAccount) error {
+func CreateAcmeAccount(ctx context.Context, account *AcmeAccount) error {
 	return store.CreateAcmeAccount(ctx, account)
 }
 
 // SaveAcmeAccount saves updates to an existing ACME account record.
-func SaveAcmeAccount(ctx context.Context, account *model.AcmeAccount) error {
+func SaveAcmeAccount(ctx context.Context, account *AcmeAccount) error {
 	return store.SaveAcmeAccount(ctx, account)
 }
 
 // GetDefaultAcmeAccount returns the default ACME account, creating a placeholder if missing.
-func GetDefaultAcmeAccount(ctx context.Context) (*model.AcmeAccount, error) {
+func GetDefaultAcmeAccount(ctx context.Context) (*AcmeAccount, error) {
 	return store.GetDefaultAcmeAccount(ctx)
 }
 

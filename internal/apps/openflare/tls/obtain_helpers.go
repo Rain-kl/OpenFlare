@@ -11,11 +11,10 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tls/acme"
 	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 )
 
-func resolveAcmeAccount(ctx context.Context, cert *model.TLSCertificate) (*model.AcmeAccount, error) {
+func resolveAcmeAccount(ctx context.Context, cert *cpcert.TLSCertificate) (*cpcert.AcmeAccount, error) {
 	if cert.AcmeAccountID != 0 {
 		acmeAccount, err := cpcert.GetAcmeAccountByID(ctx, cert.AcmeAccountID)
 		if err == nil {
@@ -38,8 +37,8 @@ func resolveAcmeAccount(ctx context.Context, cert *model.TLSCertificate) (*model
 
 func persistAcmeAccountUpdates(
 	ctx context.Context,
-	cert *model.TLSCertificate,
-	acmeAccount *model.AcmeAccount,
+	cert *cpcert.TLSCertificate,
+	acmeAccount *cpcert.AcmeAccount,
 	newAccountURL, newPrivateKeyPEM, acmePrivateKey string,
 ) error {
 	accountChanged := (newPrivateKeyPEM != "" && acmePrivateKey != newPrivateKeyPEM) ||
@@ -68,7 +67,7 @@ func persistAcmeAccountUpdates(
 	return cpcert.SaveCertificate(ctx, cert)
 }
 
-func saveObtainedCertificate(ctx context.Context, cert *model.TLSCertificate, result *acme.CertificateResult) error {
+func saveObtainedCertificate(ctx context.Context, cert *cpcert.TLSCertificate, result *acme.CertificateResult) error {
 	sealedKey, err := credential.Seal(result.KeyPEM)
 	if err != nil {
 		return fmt.Errorf("failed to seal certificate key: %w", err)

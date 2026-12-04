@@ -57,7 +57,7 @@ func generateAgentTestCertPair(t *testing.T, cn string) (string, string) {
 	return certPEM, keyPEM
 }
 
-func setupTLSKeysTest(t *testing.T) (*gin.Engine, *model.OpenFlareNode, model.TLSCertificate, model.TLSCertificate, string, func()) {
+func setupTLSKeysTest(t *testing.T) (*gin.Engine, *model.OpenFlareNode, fixtures.TLSCertificate, fixtures.TLSCertificate, string, func()) {
 	t.Helper()
 
 	sqliteDB := testdb.OpenMigratedSQLite(t)
@@ -69,7 +69,7 @@ func setupTLSKeysTest(t *testing.T) (*gin.Engine, *model.OpenFlareNode, model.TL
 	cert1PEM, key1PEM := generateAgentTestCertPair(t, "active.example.com")
 	sealed1, err := credential.Seal(key1PEM)
 	require.NoError(t, err)
-	cert1 := model.TLSCertificate{
+	cert1 := fixtures.TLSCertificate{
 		Name:          "Active Cert",
 		Provider:      "upload",
 		PrimaryDomain: "active.example.com",
@@ -82,7 +82,7 @@ func setupTLSKeysTest(t *testing.T) (*gin.Engine, *model.OpenFlareNode, model.TL
 	cert2PEM, key2PEM := generateAgentTestCertPair(t, "unused.example.com")
 	sealed2, err := credential.Seal(key2PEM)
 	require.NoError(t, err)
-	cert2 := model.TLSCertificate{
+	cert2 := fixtures.TLSCertificate{
 		Name:          "Unused Cert",
 		Provider:      "upload",
 		PrimaryDomain: "unused.example.com",

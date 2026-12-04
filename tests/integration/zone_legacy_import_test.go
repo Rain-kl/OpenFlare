@@ -22,9 +22,9 @@ import (
 func TestZoneCreateRespectsImportedIDNIdentity(t *testing.T) {
 	gormDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
 	require.NoError(t, err)
-	require.NoError(t, gormDB.AutoMigrate(&fixtures.Zone{}, &fixtures.ZoneDomain{}, &model.TLSCertificate{}, &model.CFPointingGroup{}, &model.CFPointingMember{}))
+	require.NoError(t, gormDB.AutoMigrate(&fixtures.Zone{}, &fixtures.ZoneDomain{}, &fixtures.TLSCertificate{}, &model.CFPointingGroup{}, &model.CFPointingMember{}))
 
-	require.NoError(t, gormDB.Create(&model.TLSCertificate{
+	require.NoError(t, gormDB.Create(&fixtures.TLSCertificate{
 		ID:            7,
 		Name:          "cert",
 		PrimaryDomain: "api.xn--bcher-kva.de",

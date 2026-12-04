@@ -9,69 +9,68 @@ import (
 	"errors"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 // ListCertificates lists all TLS certificate rows ordered newest first.
-func ListCertificates(ctx context.Context) ([]model.TLSCertificate, error) {
+func ListCertificates(ctx context.Context) ([]TLSCertificate, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var certificates []model.TLSCertificate
-	if err := conn.Order("id desc").Find(&certificates).Error; err != nil {
+	var certificates []TLSCertificate
+	if err := conn.Model(&tlsCertificateRow{}).Order("id desc").Find(&certificates).Error; err != nil {
 		return nil, err
 	}
 	return certificates, nil
 }
 
 // GetCertificateByID loads one certificate by primary key.
-func GetCertificateByID(ctx context.Context, id uint) (*model.TLSCertificate, error) {
+func GetCertificateByID(ctx context.Context, id uint) (*TLSCertificate, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var certificate model.TLSCertificate
-	if err := conn.First(&certificate, id).Error; err != nil {
+	var certificate TLSCertificate
+	if err := conn.Model(&tlsCertificateRow{}).First(&certificate, id).Error; err != nil {
 		return nil, err
 	}
 	return &certificate, nil
 }
 
 // ListCertificatesByIDs batch-loads certificates by primary key.
-func ListCertificatesByIDs(ctx context.Context, ids []uint) ([]model.TLSCertificate, error) {
+func ListCertificatesByIDs(ctx context.Context, ids []uint) ([]TLSCertificate, error) {
 	if len(ids) == 0 {
-		return []model.TLSCertificate{}, nil
+		return []TLSCertificate{}, nil
 	}
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var certificates []model.TLSCertificate
-	if err := conn.Where("id IN ?", ids).Find(&certificates).Error; err != nil {
+	var certificates []TLSCertificate
+	if err := conn.Model(&tlsCertificateRow{}).Where("id IN ?", ids).Find(&certificates).Error; err != nil {
 		return nil, err
 	}
 	return certificates, nil
 }
 
 // CreateCertificate creates a TLS certificate row.
-func CreateCertificate(ctx context.Context, certificate *model.TLSCertificate) error {
+func CreateCertificate(ctx context.Context, certificate *TLSCertificate) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Create(certificate).Error
+	return conn.Create((*tlsCertificateRow)(certificate)).Error
 }
 
 // SaveCertificate updates a TLS certificate row.
-func SaveCertificate(ctx context.Context, certificate *model.TLSCertificate) error {
+func SaveCertificate(ctx context.Context, certificate *TLSCertificate) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Save(certificate).Error
+	return conn.Save((*tlsCertificateRow)(certificate)).Error
 }
 
 // DeleteCertificate removes a TLS certificate row by ID.
@@ -80,7 +79,7 @@ func DeleteCertificate(ctx context.Context, id uint) error {
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Delete(&model.TLSCertificate{}, id).Error
+	return conn.Delete(&tlsCertificateRow{}, id).Error
 }
 
 // CountCertificatesByDNSAccountID counts certificates referencing dnsAccountID.
@@ -90,61 +89,61 @@ func CountCertificatesByDNSAccountID(ctx context.Context, dnsAccountID uint) (in
 		return 0, db.ErrDatabaseNotInitialized
 	}
 	var count int64
-	if err := conn.Model(&model.TLSCertificate{}).Where("dns_account_id = ?", dnsAccountID).Count(&count).Error; err != nil {
+	if err := conn.Model(&tlsCertificateRow{}).Where("dns_account_id = ?", dnsAccountID).Count(&count).Error; err != nil {
 		return 0, err
 	}
 	return count, nil
 }
 
 // GetAcmeAccountByID loads an ACME account by primary key.
-func GetAcmeAccountByID(ctx context.Context, id uint) (*model.AcmeAccount, error) {
+func GetAcmeAccountByID(ctx context.Context, id uint) (*AcmeAccount, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var account model.AcmeAccount
-	if err := conn.First(&account, id).Error; err != nil {
+	var account AcmeAccount
+	if err := conn.Model(&acmeAccountRow{}).First(&account, id).Error; err != nil {
 		return nil, err
 	}
 	return &account, nil
 }
 
 // CreateAcmeAccount inserts a new ACME account row.
-func CreateAcmeAccount(ctx context.Context, account *model.AcmeAccount) error {
+func CreateAcmeAccount(ctx context.Context, account *AcmeAccount) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Create(account).Error
+	return conn.Create((*acmeAccountRow)(account)).Error
 }
 
 // SaveAcmeAccount saves updates to an existing ACME account row.
-func SaveAcmeAccount(ctx context.Context, account *model.AcmeAccount) error {
+func SaveAcmeAccount(ctx context.Context, account *AcmeAccount) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Save(account).Error
+	return conn.Save((*acmeAccountRow)(account)).Error
 }
 
 // GetDefaultAcmeAccount returns the first ACME account, creating a default placeholder if empty.
-func GetDefaultAcmeAccount(ctx context.Context) (*model.AcmeAccount, error) {
+func GetDefaultAcmeAccount(ctx context.Context) (*AcmeAccount, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var account model.AcmeAccount
-	err := conn.Order("id asc").First(&account).Error
+	var account AcmeAccount
+	err := conn.Model(&acmeAccountRow{}).Order("id asc").First(&account).Error
 	if err == nil {
 		return &account, nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
-	account = model.AcmeAccount{
+	account = AcmeAccount{
 		Email: "admin@openflare.dev",
 	}
-	if err = conn.Create(&account).Error; err != nil {
+	if err = conn.Create((*acmeAccountRow)(&account)).Error; err != nil {
 		return nil, err
 	}
 	return &account, nil

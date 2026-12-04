@@ -15,6 +15,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/hibiken/asynq"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,7 +27,7 @@ func setupSSLRenewTestDB(t *testing.T) func() {
 	task.RegisterTaskMeta(tls.SSLSingleRenewMeta)
 
 	_, mr, cleanup := testhelper.SetupTestEnvironment(t)
-	require.NoError(t, db.DB(nil).AutoMigrate(&model.TLSCertificate{}, &model.TaskExecution{}))
+	require.NoError(t, db.DB(nil).AutoMigrate(&fixtures.TLSCertificate{}, &model.TaskExecution{}))
 
 	// 测试显式注入 miniredis 客户端，避免依赖本地 Redis 实例。
 	oldClient := task.AsynqClient
@@ -49,13 +50,13 @@ func TestRunSSLRenewJobTriggersDueCertificates(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	restore := tls.SetObtainCertificateFuncForTest(func(ctx context.Context, cert *model.TLSCertificate) error {
+	restore := tls.SetObtainCertificateFuncForTest(func(ctx context.Context, cert *cpcert.TLSCertificate) error {
 		return nil
 	})
 	defer restore()
 
 	now := time.Now().UTC()
-	due := &model.TLSCertificate{
+	due := &cpcert.TLSCertificate{
 		Name:          "due-cert",
 		Provider:      "acme",
 		AutoRenew:     true,
@@ -65,7 +66,7 @@ func TestRunSSLRenewJobTriggersDueCertificates(t *testing.T) {
 		KeyPEM:        " ",
 		NotAfter:      now.Add(2 * 24 * time.Hour),
 	}
-	fresh := &model.TLSCertificate{
+	fresh := &cpcert.TLSCertificate{
 		Name:          "fresh-cert",
 		Provider:      "acme",
 		AutoRenew:     true,

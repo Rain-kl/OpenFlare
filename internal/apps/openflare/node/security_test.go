@@ -12,6 +12,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"math/big"
 	"sync"
 	"testing"
@@ -126,7 +127,7 @@ func TestQuarantineAndUnquarantineNode(t *testing.T) {
 	acmeCertPEM, acmeKeyPEM := generateSecurityTestCertPEM(t, "acme.example.com")
 	acmeSealed, err := credential.Seal(acmeKeyPEM)
 	require.NoError(t, err)
-	acmeCert := model.TLSCertificate{
+	acmeCert := fixtures.TLSCertificate{
 		Name:          "ACME Exposed Cert",
 		Provider:      "acme",
 		PrimaryDomain: "acme.example.com",
@@ -139,7 +140,7 @@ func TestQuarantineAndUnquarantineNode(t *testing.T) {
 	uploadCertPEM, uploadKeyPEM := generateSecurityTestCertPEM(t, "upload.example.com")
 	uploadSealed, err := credential.Seal(uploadKeyPEM)
 	require.NoError(t, err)
-	uploadCert := model.TLSCertificate{
+	uploadCert := fixtures.TLSCertificate{
 		Name:          "Upload Exposed Cert",
 		Provider:      "upload",
 		PrimaryDomain: "upload.example.com",
