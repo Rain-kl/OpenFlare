@@ -5,6 +5,7 @@
     "index",
     "---核心架构与拓扑---",
     "architecture",
+    "control-plane-architecture-migration-plan",
     "zone-design",
     "cloudflare-pointing",
     "smartdns-design",
