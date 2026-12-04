@@ -6,7 +6,7 @@
 
 Edge 和 Compute 实例共用「节点标签」。每个用户 ID 对应一个主区域，用户可创建子区域。操作省略区域时使用资源所属用户的主区域。区域用于 SmartDNS 筛选、Tunnel 选择接入 Edge 和 Compute 选择执行节点。同一用户的 Edge 共用 Mesh 连接图，OFC、Pages 和跨区调用沿此图运行。
 
-当前 `network_group` 同时参与 OFC 邻居、拓扑、代填和整包预热，参与 SmartDNS 筛选与近邻延迟推断，也参与 Compute 放置及副本分散。节点标签则通过独立绑定表供 SmartDNS 筛选与计算权重。移除字段前需要为这些调用方接上新的区域和标签规则。 [OFC 成员查询](../../internal/repository/openflare_node.go#L123) · [SmartDNS 筛选](../../internal/apps/openflare/smartdns/scoring.go#L614) · [近邻预测](../../internal/apps/openflare/netquality/predictor_infer.go#L156) · [Compute 放置](../../internal/repository/openflare_compute_placement.go#L144)
+当前 `network_group` 同时参与 OFC 邻居、拓扑、代填和整包预热，参与 SmartDNS 筛选与近邻延迟推断，也参与 Compute 放置及副本分散。节点标签则通过独立绑定表供 SmartDNS 筛选与计算权重。移除字段前需要为这些调用方接上新的区域和标签规则。 [OFC 成员查询](../../internal/repository/openflare_node.go#L123) · [SmartDNS 筛选](../../internal/controlplane/dns/smartdns/scoring.go#L604) · [近邻预测](../../internal/apps/openflare/netquality/predictor_infer.go#L156) · [Compute 放置](../../internal/repository/openflare_compute_placement.go#L144)
 
 ## 区域与标签模型
 
@@ -35,7 +35,7 @@ Edge 和 Compute 实例共用「节点标签」。每个用户 ID 对应一个�
 
 同用户最大连接图指纳入所有符合能力、身份和健康条件的 Edge 候选。现有稳定连接数、探测数、跳数和并发上限仍适用。图里的边来自实际已验证的会话。路由从有限跳数的路径中按质量选择。上线验收应找出到业务终点无路可走的 Edge，包括图断开和路径超过跳数上限的情形，通过补探和重选邻居恢复覆盖。按分组配置的 OFC 骨干和代填名单随旧分组切换退役。 [实际连接图](../../components/edge/src/mesh/graph.rs#L263) · [现有骨干规则](../../internal/apps/openflare/agent/ofc_backbone.go#L24)
 
-节点归属、Mesh 对等身份、Tunnel 和 Compute 调用授权、Pages 源站授权及共享缓存范围按所属用户校验。即使节点恰好同名，页面字节或产物摘要完全相同，也拒绝跨用户组网、执行、代填与缓存复用。变更区域标签时更新 Tunnel 附着、Compute 分配和引用该标签的 DNS 规则，继续使用已验证的同用户 Mesh 会话。变更节点所属用户时撤销旧身份下的会话、路由和缓存访问权。活跃 Tunnel 或部署目标引用的区域标签先解除引用再删除。 [目录同步](../../internal/apps/openflare/agent/config_sync.go) · [SmartDNS 回退](../../internal/apps/openflare/smartdns/scoring.go#L451)
+节点归属、Mesh 对等身份、Tunnel 和 Compute 调用授权、Pages 源站授权及共享缓存范围按所属用户校验。即使节点恰好同名，页面字节或产物摘要完全相同，也拒绝跨用户组网、执行、代填与缓存复用。变更区域标签时更新 Tunnel 附着、Compute 分配和引用该标签的 DNS 规则，继续使用已验证的同用户 Mesh 会话。变更节点所属用户时撤销旧身份下的会话、路由和缓存访问权。活跃 Tunnel 或部署目标引用的区域标签先解除引用再删除。 [目录同步](../../internal/apps/openflare/agent/config_sync.go) · [SmartDNS 回退](../../internal/controlplane/dns/smartdns/scoring.go#L529)
 
 ## 管理界面
 
@@ -68,4 +68,4 @@ Edge 和 Compute 实例共用「节点标签」。每个用户 ID 对应一个�
 | 3B | E2 与 E3 分属不同的区域筛选结果，直接链路不可用，由 E1 提供一条已验证的 Mesh 路径。让 E2 已有某 Pages 项目的块，从 E3 请求该项目，再调用放在另一区的 Compute。 | 可以观察到两跳转发、同项目的 OFPD 块命中和正确的 Compute 响应。OFPD 命中的正文块没有再从权威源读取。常规可变 HTTP 缓存仍由每个 Edge 独立处理。 |
 | 3C | 再创建一个用户，复用相同标签名和相同文件内容，尝试发现对方节点、转发到对方应用或借用对方缓存。 | 目录不返回对方节点，请求经授权入口被拒绝，各用户各自验证与填充数据。 |
 
-实现时扩展 `TestOFCHeartbeatDirectory` 和 SmartDNS 现有回退测试。数据库升级覆盖两种方言，重点核对清理后的业务引用与跨用户权限。 [OFC 心跳测试](../../internal/apps/openflare/agent/ofc_test.go#L30) · [SmartDNS 回退测试](../../internal/apps/openflare/smartdns/scoring_test.go#L20)
+实现时扩展 `TestOFCHeartbeatDirectory` 和 SmartDNS 现有回退测试。数据库升级覆盖两种方言，重点核对清理后的业务引用与跨用户权限。 [OFC 心跳测试](../../internal/apps/openflare/agent/ofc_test.go#L30) · [SmartDNS 回退测试](../../internal/controlplane/dns/smartdns/scoring_test.go#L20)

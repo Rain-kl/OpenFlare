@@ -5,6 +5,7 @@ package cloudflare
 
 import (
 	"context"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"testing"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
@@ -17,7 +18,7 @@ import (
 
 func TestSmartDNSTargetModeForcedNonProxiedCNAMEAndReconcile(t *testing.T) {
 	ctx, existingMemberID := setupCloudflareLogicDB(t)
-	require.NoError(t, db.DB(ctx).AutoMigrate(&model.SystemConfig{}, &model.OpenFlareDNSPolicy{}))
+	require.NoError(t, db.DB(ctx).AutoMigrate(&model.SystemConfig{}, &fixtures.SmartDNSPolicy{}))
 
 	dirtyEvents := 0
 	listener.OnSmartDNSSnapshotDirty(func(_ context.Context, _ listener.SmartDNSSnapshotDirty) {
@@ -29,7 +30,7 @@ func TestSmartDNSTargetModeForcedNonProxiedCNAMEAndReconcile(t *testing.T) {
 	})
 	t.Cleanup(restoreDispatch)
 
-	policy := &model.OpenFlareDNSPolicy{
+	policy := &fixtures.SmartDNSPolicy{
 		Name:             "Smart Route",
 		ScopeType:        model.DNSPolicyScopeAll,
 		StrategyType:     model.DNSPolicyStrategySmart,
@@ -42,7 +43,7 @@ func TestSmartDNSTargetModeForcedNonProxiedCNAMEAndReconcile(t *testing.T) {
 		ConfigJSON:       "{}",
 		JDMJSON:          `{"nodes":[{"id":"in","name":"In","type":"inputNode"},{"id":"out","name":"Out","type":"outputNode"}],"edges":[{"id":"e1","sourceId":"in","targetId":"out"}]}`,
 	}
-	require.NoError(t, repository.CreateDNSPolicy(ctx, policy))
+	require.NoError(t, db.DB(ctx).Create(policy).Error)
 
 	// Fails without delegation domain.
 	_, err := CreateGroup(ctx, GroupInput{

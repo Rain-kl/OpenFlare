@@ -12,9 +12,10 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns/internal/store"
+	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"gorm.io/gorm"
 )
 
@@ -34,7 +35,7 @@ type PolicyInput struct {
 	FallbackNodeIDs  []string     `json:"fallback_node_ids"`
 	Config           PolicyConfig `json:"config"`
 	JDMJSON          string       `json:"jdm_json"`
-}
+} // @name apps_openflare_smartdns.PolicyInput
 
 // PolicyView is the admin-facing SmartDNS policy representation.
 type PolicyView struct {
@@ -56,35 +57,26 @@ type PolicyView struct {
 	Revision         int          `json:"revision"`
 	CreatedAt        time.Time    `json:"created_at"`
 	UpdatedAt        time.Time    `json:"updated_at"`
-}
+} // @name apps_openflare_smartdns.PolicyView
 
 // PolicyValidateInput validates a visual flow graph or raw JDM JSON payload.
 type PolicyValidateInput struct {
 	StrategyType string       `json:"strategy_type"`
 	Config       PolicyConfig `json:"config"`
 	JDMJSON      string       `json:"jdm_json"`
-}
+} // @name apps_openflare_smartdns.PolicyValidateInput
 
 // PolicyValidateResult reports compilation/validation results and normalized JDM JSON.
 type PolicyValidateResult struct {
 	Valid       bool   `json:"valid"`
 	CompiledJDM string `json:"compiled_jdm"`
-}
+} // @name apps_openflare_smartdns.PolicyValidateResult
 
-func toPolicyView(p *model.OpenFlareDNSPolicy) *PolicyView {
+func toPolicyView(p *store.Policy) *PolicyView {
 	if p == nil {
 		return nil
 	}
-	var scopeDomains, fallbackNodeIDs []string
-	_ = json.Unmarshal([]byte(p.ScopeDomainsJSON), &scopeDomains)
-	_ = json.Unmarshal([]byte(p.FallbackNodeIDsJSON), &fallbackNodeIDs)
-	if scopeDomains == nil {
-		scopeDomains = []string{}
-	}
-	if fallbackNodeIDs == nil {
-		fallbackNodeIDs = []string{}
-	}
-	cfg := defaultPolicyConfig(p.StrategyType)
+	cfg := DefaultPolicyConfig(p.StrategyType)
 	if strings.TrimSpace(p.ConfigJSON) != "" && p.ConfigJSON != "{}" {
 		_ = json.Unmarshal([]byte(p.ConfigJSON), &cfg)
 	}
@@ -93,7 +85,7 @@ func toPolicyView(p *model.OpenFlareDNSPolicy) *PolicyView {
 		Name:             p.Name,
 		Description:      p.Description,
 		ScopeType:        p.ScopeType,
-		ScopeDomains:     scopeDomains,
+		ScopeDomains:     policyStringList(p.ScopeDomainsJSON),
 		StrategyType:     p.StrategyType,
 		Priority:         p.Priority,
 		TTL:              p.TTL,
@@ -101,7 +93,7 @@ func toPolicyView(p *model.OpenFlareDNSPolicy) *PolicyView {
 		Enabled:          p.Enabled,
 		IsDefault:        p.IsDefault,
 		FallbackStrategy: p.FallbackStrategy,
-		FallbackNodeIDs:  fallbackNodeIDs,
+		FallbackNodeIDs:  policyStringList(p.FallbackNodeIDsJSON),
 		Config:           cfg,
 		JDMJSON:          p.JDMJSON,
 		Revision:         p.Revision,
@@ -112,7 +104,7 @@ func toPolicyView(p *model.OpenFlareDNSPolicy) *PolicyView {
 
 // ListPolicies returns all configured SmartDNS policies.
 func ListPolicies(ctx context.Context) ([]PolicyView, error) {
-	rows, err := repository.ListDNSPolicies(ctx)
+	rows, err := store.ListPolicies(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -125,10 +117,10 @@ func ListPolicies(ctx context.Context) ([]PolicyView, error) {
 
 // GetPolicy returns a single SmartDNS policy by ID.
 func GetPolicy(ctx context.Context, id uint) (*PolicyView, error) {
-	row, err := repository.GetDNSPolicyByID(ctx, id)
+	row, err := store.GetDNSPolicyByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, newLogicError(http.StatusNotFound, errPolicyNotFound)
+			return nil, newPolicyError(http.StatusNotFound, PolicyNotFoundMessage)
 		}
 		return nil, err
 	}
@@ -141,19 +133,19 @@ func CreatePolicy(ctx context.Context, input PolicyInput) (*PolicyView, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := repository.CreateDNSPolicy(ctx, item); err != nil {
+	if err := store.CreateDNSPolicy(ctx, item); err != nil {
 		return nil, err
 	}
-	NotifySnapshotDirty(ctx)
+	listener.EmitSmartDNSSnapshotDirty(ctx, listener.SmartDNSSnapshotDirty{Reason: policyChangedReason})
 	return toPolicyView(item), nil
 }
 
 // UpdatePolicy validates, recompiles, and saves updates to an existing SmartDNS policy.
 func UpdatePolicy(ctx context.Context, id uint, input PolicyInput) (*PolicyView, error) {
-	existing, err := repository.GetDNSPolicyByID(ctx, id)
+	existing, err := store.GetDNSPolicyByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, newLogicError(http.StatusNotFound, errPolicyNotFound)
+			return nil, newPolicyError(http.StatusNotFound, PolicyNotFoundMessage)
 		}
 		return nil, err
 	}
@@ -162,51 +154,51 @@ func UpdatePolicy(ctx context.Context, id uint, input PolicyInput) (*PolicyView,
 		return nil, err
 	}
 	item.Revision = existing.Revision + 1
-	if err := repository.SaveDNSPolicy(ctx, item); err != nil {
+	if err := store.SaveDNSPolicy(ctx, item); err != nil {
 		return nil, err
 	}
-	NotifySnapshotDirty(ctx)
+	listener.EmitSmartDNSSnapshotDirty(ctx, listener.SmartDNSSnapshotDirty{Reason: policyChangedReason})
 	return toPolicyView(item), nil
 }
 
 // DeletePolicy deletes a SmartDNS policy after ensuring it is neither default nor referenced by Cloudflare groups.
 func DeletePolicy(ctx context.Context, id uint) error {
-	existing, err := repository.GetDNSPolicyByID(ctx, id)
+	existing, err := store.GetDNSPolicyByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return newLogicError(http.StatusNotFound, errPolicyNotFound)
+			return newPolicyError(http.StatusNotFound, PolicyNotFoundMessage)
 		}
 		return err
 	}
 	if existing.IsDefault {
-		return newLogicError(http.StatusBadRequest, errPolicyDefaultLocked)
+		return newPolicyError(http.StatusBadRequest, errPolicyDefaultLocked)
 	}
 	inUse, err := pointing.SmartDNSPolicyInUse(ctx, id)
 	if err != nil {
 		return err
 	}
 	if inUse {
-		return newLogicError(http.StatusConflict, errPolicyInUse)
+		return newPolicyError(http.StatusConflict, errPolicyInUse)
 	}
-	if err := repository.DeleteDNSPolicy(ctx, id); err != nil {
+	if err := store.DeleteDNSPolicy(ctx, id); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return newLogicError(http.StatusNotFound, errPolicyNotFound)
+			return newPolicyError(http.StatusNotFound, PolicyNotFoundMessage)
 		}
 		return err
 	}
-	NotifySnapshotDirty(ctx)
+	listener.EmitSmartDNSSnapshotDirty(ctx, listener.SmartDNSSnapshotDirty{Reason: policyChangedReason})
 	return nil
 }
 
 // SetDefaultPolicy marks a policy as the default enabled fallback policy.
 func SetDefaultPolicy(ctx context.Context, id uint) error {
-	if err := repository.SetDefaultDNSPolicy(ctx, id); err != nil {
+	if err := store.SetDefaultDNSPolicy(ctx, id); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return newLogicError(http.StatusNotFound, errPolicyNotFound)
+			return newPolicyError(http.StatusNotFound, PolicyNotFoundMessage)
 		}
 		return err
 	}
-	NotifySnapshotDirty(ctx)
+	listener.EmitSmartDNSSnapshotDirty(ctx, listener.SmartDNSSnapshotDirty{Reason: policyChangedReason})
 	return nil
 }
 
@@ -223,6 +215,7 @@ func ValidatePolicyGraph(input PolicyValidateInput) (*PolicyValidateResult, erro
 }
 
 const (
+	policyChangedReason     = "policy_changed"
 	maxPolicyNameLength     = 128
 	defaultPolicyPriority   = 100
 	defaultPolicyMaxAnswers = 1
@@ -241,7 +234,7 @@ type normalizedPolicyCore struct {
 	priority     int
 }
 
-func buildPolicyModel(existing *model.OpenFlareDNSPolicy, input PolicyInput) (*model.OpenFlareDNSPolicy, error) {
+func buildPolicyModel(existing *store.Policy, input PolicyInput) (*store.Policy, error) {
 	core, err := validatePolicyCore(input)
 	if err != nil {
 		return nil, err
@@ -257,18 +250,18 @@ func buildPolicyModel(existing *model.OpenFlareDNSPolicy, input PolicyInput) (*m
 func validatePolicyCore(input PolicyInput) (normalizedPolicyCore, error) {
 	name := strings.TrimSpace(input.Name)
 	if name == "" || len([]rune(name)) > maxPolicyNameLength {
-		return normalizedPolicyCore{}, newLogicError(http.StatusBadRequest, errPolicyNameRequired)
+		return normalizedPolicyCore{}, newPolicyError(http.StatusBadRequest, errPolicyNameRequired)
 	}
 	scopeType := strings.ToLower(strings.TrimSpace(input.ScopeType))
 	if scopeType == "" {
 		scopeType = model.DNSPolicyScopeAll
 	}
 	if scopeType != model.DNSPolicyScopeAll && scopeType != model.DNSPolicyScopeDomains {
-		return normalizedPolicyCore{}, newLogicError(http.StatusBadRequest, errPolicyScopeInvalid)
+		return normalizedPolicyCore{}, newPolicyError(http.StatusBadRequest, errPolicyScopeInvalid)
 	}
-	scopeDomains := normalizeDomainList(input.ScopeDomains)
+	scopeDomains := NormalizeDomainList(input.ScopeDomains)
 	if scopeType == model.DNSPolicyScopeDomains && len(scopeDomains) == 0 {
-		return normalizedPolicyCore{}, newLogicError(http.StatusBadRequest, errPolicyScopeDomainEmpty)
+		return normalizedPolicyCore{}, newPolicyError(http.StatusBadRequest, errPolicyScopeDomainEmpty)
 	}
 	strategyType, err := validateStrategyType(input.StrategyType)
 	if err != nil {
@@ -280,17 +273,17 @@ func validatePolicyCore(input PolicyInput) (normalizedPolicyCore, error) {
 	}
 	ttl := input.TTL
 	if ttl == 0 {
-		ttl = defaultSmartDNSTTL
+		ttl = DefaultTTL
 	}
-	if ttl < minPolicyTTL || ttl > maxPolicyTTL {
-		return normalizedPolicyCore{}, newLogicError(http.StatusBadRequest, errPolicyTTLInvalid)
+	if ttl < MinTTL || ttl > MaxTTL {
+		return normalizedPolicyCore{}, newPolicyError(http.StatusBadRequest, errPolicyTTLInvalid)
 	}
 	maxAnswers := input.MaxAnswers
 	if maxAnswers == 0 {
 		maxAnswers = defaultPolicyMaxAnswers
 	}
 	if maxAnswers < minPolicyMaxAnswers || maxAnswers > maxPolicyMaxAnswers {
-		return normalizedPolicyCore{}, newLogicError(http.StatusBadRequest, errPolicyMaxAnswersInvalid)
+		return normalizedPolicyCore{}, newPolicyError(http.StatusBadRequest, errPolicyMaxAnswersInvalid)
 	}
 	priority := input.Priority
 	if priority <= 0 {
@@ -317,7 +310,7 @@ func validateStrategyType(raw string) (string, error) {
 	case model.DNSPolicyStrategySmart, model.DNSPolicyStrategyLoadBalance, model.DNSPolicyStrategyCustom:
 		return strategyType, nil
 	default:
-		return "", newLogicError(http.StatusBadRequest, errPolicyStrategyInvalid)
+		return "", newPolicyError(http.StatusBadRequest, errPolicyStrategyInvalid)
 	}
 }
 
@@ -330,7 +323,7 @@ func validateFallbackStrategy(raw string) (string, error) {
 	case model.DNSPolicyFallbackSmart, model.DNSPolicyFallbackLoadBalance, model.DNSPolicyFallbackStaticNodes, model.DNSPolicyFallbackAllHealthy:
 		return fallback, nil
 	default:
-		return "", newLogicError(http.StatusBadRequest, errPolicyFallbackInvalid)
+		return "", newPolicyError(http.StatusBadRequest, errPolicyFallbackInvalid)
 	}
 }
 
@@ -343,7 +336,7 @@ func normalizePolicyConfig(strategyType string, cfg PolicyConfig) PolicyConfig {
 		}
 	}
 	if cfg.Weights.Latency == 0 && cfg.Weights.Load == 0 && cfg.Weights.Geo == 0 {
-		cfg.Weights = defaultPolicyConfig(strategyType).Weights
+		cfg.Weights = DefaultPolicyConfig(strategyType).Weights
 	}
 	if cfg.Filters.NodeIDs == nil {
 		cfg.Filters.NodeIDs = []string{}
@@ -358,18 +351,18 @@ func normalizePolicyConfig(strategyType string, cfg PolicyConfig) PolicyConfig {
 }
 
 func assemblePolicyModel(
-	existing *model.OpenFlareDNSPolicy,
+	existing *store.Policy,
 	input PolicyInput,
 	core normalizedPolicyCore,
 	cfg PolicyConfig,
 	jdmJSON string,
-) *model.OpenFlareDNSPolicy {
+) *store.Policy {
 	scopeJSON, _ := json.Marshal(core.scopeDomains)
 	fbIDs := normalizeStringSlice(input.FallbackNodeIDs)
 	fbJSON, _ := json.Marshal(fbIDs)
 	cfgJSON, _ := json.Marshal(cfg)
 
-	item := &model.OpenFlareDNSPolicy{}
+	item := &store.Policy{}
 	if existing != nil {
 		*item = *existing
 	}
@@ -428,21 +421,21 @@ func normalizeStringSlice(items []string) []string {
 	return out
 }
 
-// matchPolicyForDomain selects the active SmartDNS policy for a queried FQDN using:
+// MatchPolicyForDomain selects the active SmartDNS policy for a queried FQDN using:
 // 1. Explicit Cloudflare SmartDNS pointing group domain/target_host route binding
 // 2. Scope-matched enabled domain policy ordered by priority ASC
 // 3. Default / catch-all `all`-scoped policy.
-func matchPolicyForDomain(env *protocol.DNSSnapshotEnvelope, domain string) (protocol.DNSSnapshotPolicy, bool) {
+func MatchPolicyForDomain(env *protocol.DNSSnapshotEnvelope, domain string) (protocol.DNSSnapshotPolicy, bool) {
 	if env == nil || len(env.Policies) == 0 {
 		return protocol.DNSSnapshotPolicy{}, false
 	}
-	qdomain := normalizeDomain(domain)
+	qdomain := NormalizeDomain(domain)
 
 	for _, route := range env.DomainRoutes {
 		matched := route.TargetHost == qdomain
 		if !matched {
 			for _, member := range route.MemberDomains {
-				if matchDomainPattern(member, qdomain) {
+				if MatchDomainPattern(member, qdomain) {
 					matched = true
 					break
 				}
@@ -460,7 +453,7 @@ func matchPolicyForDomain(env *protocol.DNSSnapshotEnvelope, domain string) (pro
 	for _, p := range env.Policies {
 		if p.ScopeType == model.DNSPolicyScopeDomains {
 			for _, pat := range p.ScopeDomains {
-				if matchDomainPattern(pat, qdomain) {
+				if MatchDomainPattern(pat, qdomain) {
 					return p, true
 				}
 			}
@@ -483,9 +476,10 @@ func matchPolicyForDomain(env *protocol.DNSSnapshotEnvelope, domain string) (pro
 	return env.Policies[0], true
 }
 
-func matchDomainPattern(pattern, domain string) bool {
-	pat := normalizeDomain(pattern)
-	dom := normalizeDomain(domain)
+// MatchDomainPattern reports whether a hostname matches a policy domain pattern.
+func MatchDomainPattern(pattern, domain string) bool {
+	pat := NormalizeDomain(pattern)
+	dom := NormalizeDomain(domain)
 	if pat == "" || dom == "" {
 		return false
 	}
@@ -497,4 +491,79 @@ func matchDomainPattern(pattern, domain string) bool {
 		return dom == suffix || strings.HasSuffix(dom, "."+suffix)
 	}
 	return false
+}
+
+// CountActivePolicies reports the number of enabled SmartDNS policies.
+func CountActivePolicies(ctx context.Context) (int, error) {
+	return store.CountEnabledPolicies(ctx)
+}
+
+// LookupPolicyName resolves a policy reference without loading its configuration.
+func LookupPolicyName(ctx context.Context, id uint) (name string, exists bool, err error) {
+	name, err = store.PolicyName(ctx, id)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", false, nil
+	}
+	return name, err == nil, err
+}
+
+func policyStringList(raw string) []string {
+	items := []string{}
+	// Existing policies may predate normalized lists. Publish an empty list when absent.
+	_ = json.Unmarshal([]byte(raw), &items)
+	if items == nil {
+		return []string{}
+	}
+	return items
+}
+
+// ListSnapshotPolicies compiles the enabled policies for DNS publication.
+func ListSnapshotPolicies(ctx context.Context) ([]protocol.DNSSnapshotPolicy, error) {
+	dbPolicies, err := store.ListPolicies(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	snapPolicies := make([]protocol.DNSSnapshotPolicy, 0, len(dbPolicies))
+	for _, p := range dbPolicies {
+		jdmJSON := strings.TrimSpace(p.JDMJSON)
+		if jdmJSON == "" || jdmJSON == "{}" {
+			var cfg PolicyConfig
+			_ = json.Unmarshal([]byte(p.ConfigJSON), &cfg)
+			if compiled, cErr := CompilePresetJDM(p.StrategyType, cfg); cErr == nil {
+				jdmJSON = compiled
+			}
+		}
+		snapPolicies = append(snapPolicies, projectSnapshotPolicy(&p, jdmJSON))
+	}
+	return snapPolicies, nil
+}
+
+// GetStoredSnapshotPolicy projects a named policy for simulation, including disabled policies.
+func GetStoredSnapshotPolicy(ctx context.Context, id uint) (protocol.DNSSnapshotPolicy, error) {
+	p, err := store.GetDNSPolicyByID(ctx, id)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return protocol.DNSSnapshotPolicy{}, newPolicyError(http.StatusNotFound, PolicyNotFoundMessage)
+	}
+	if err != nil {
+		return protocol.DNSSnapshotPolicy{}, err
+	}
+	return projectSnapshotPolicy(p, p.JDMJSON), nil
+}
+
+func projectSnapshotPolicy(p *store.Policy, jdmJSON string) protocol.DNSSnapshotPolicy {
+	return protocol.DNSSnapshotPolicy{
+		ID:              p.ID,
+		Name:            p.Name,
+		ScopeType:       p.ScopeType,
+		ScopeDomains:    policyStringList(p.ScopeDomainsJSON),
+		StrategyType:    p.StrategyType,
+		Priority:        p.Priority,
+		TTL:             p.TTL,
+		MaxAnswers:      p.MaxAnswers,
+		IsDefault:       p.IsDefault,
+		FallbackStrat:   p.FallbackStrategy,
+		FallbackNodeIDs: policyStringList(p.FallbackNodeIDsJSON),
+		JDMJSON:         jdmJSON,
+		Revision:        p.Revision,
+	}
 }

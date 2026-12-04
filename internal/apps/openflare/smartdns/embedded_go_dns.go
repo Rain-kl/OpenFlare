@@ -7,6 +7,7 @@ package smartdns
 import (
 	"context"
 	"fmt"
+	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
 	"math"
 	"net"
 	"sort"
@@ -219,7 +220,7 @@ type EmbeddedGoDNSServer struct {
 	listenAddr string
 	snapshots  *SnapshotManager
 	cache      *ram.Cache[string, cachedDNSAnswer]
-	hysteresis *HysteresisTracker
+	hysteresis *cpdns.HysteresisTracker
 	rrl        *prefixRRL
 	metrics    *dnsMetricsCollector
 
@@ -240,7 +241,7 @@ func NewEmbeddedGoDNSServer(listenAddr string, snapshots *SnapshotManager) *Embe
 		listenAddr: listenAddr,
 		snapshots:  snapshots,
 		cache:      ram.MustNew[string, cachedDNSAnswer](ram.Options{MaximumSize: embeddedCacheMaxSize}),
-		hysteresis: NewHysteresisTracker(embeddedHysteresisMax),
+		hysteresis: cpdns.NewHysteresisTracker(embeddedHysteresisMax),
 		rrl:        newPrefixRRL(),
 		metrics:    newDNSMetricsCollector(),
 	}
@@ -375,7 +376,7 @@ func (s *EmbeddedGoDNSServer) serveDNS(w dns.ResponseWriter, r *dns.Msg) {
 	}
 
 	q := r.Question[0]
-	qname := normalizeDomain(q.Name)
+	qname := cpdns.NormalizeDomain(q.Name)
 	qtypeName := formatQTypeName(q.Qtype)
 
 	bundle, err := s.snapshots.EnsureCurrent(context.Background())
@@ -412,7 +413,7 @@ func (s *EmbeddedGoDNSServer) serveDNS(w dns.ResponseWriter, r *dns.Msg) {
 		return
 	}
 
-	policy, ok := matchPolicyForDomain(env, qname)
+	policy, ok := cpdns.MatchPolicyForDomain(env, qname)
 	if !ok {
 		resp.Rcode = dns.RcodeNameError
 		resp.Ns = []dns.RR{buildSOARecord(zoneApexForQuery(env, q.Name), env)}
@@ -422,9 +423,9 @@ func (s *EmbeddedGoDNSServer) serveDNS(w dns.ResponseWriter, r *dns.Msg) {
 	}
 
 	var cacheKey string
-	var fields *JDMRequestFields
+	var fields *cpdns.JDMRequestFields
 	if raw := strings.TrimSpace(policy.JDMJSON); raw != "" && raw != "{}" {
-		if doc, err := ValidateJDMJSON(raw); err == nil && doc.Request != nil {
+		if doc, err := cpdns.ValidateJDMJSON(raw); err == nil && doc.Request != nil {
 			fields = doc.Request
 		}
 	}
@@ -460,7 +461,7 @@ func (s *EmbeddedGoDNSServer) handleNonDataQuery(resp *dns.Msg, q dns.Question, 
 		resp.Answer = []dns.RR{buildSOARecord(q.Name, env)}
 		return true
 	case dns.TypeNS:
-		ttl := clampTTLToUint32(env.DefaultTTL, defaultSmartDNSTTL)
+		ttl := clampTTLToUint32(env.DefaultTTL, cpdns.DefaultTTL)
 		for _, nsHost := range effectiveNSHosts(env) {
 			resp.Answer = append(resp.Answer, &dns.NS{
 				Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: ttl},
@@ -513,7 +514,7 @@ func (s *EmbeddedGoDNSServer) resolveAndCacheAddressQuery(
 	clientPrefix string,
 	ecsReq *dns.EDNS0_SUBNET,
 	fromECS bool,
-	fields *JDMRequestFields,
+	fields *cpdns.JDMRequestFields,
 	cacheKey string,
 	now time.Time,
 ) error {
@@ -528,7 +529,7 @@ func (s *EmbeddedGoDNSServer) resolveAndCacheAddressQuery(
 	if fromECS {
 		ecsBits = &ecsReq.SourceNetmask
 	}
-	sel := SelectNodes(SelectInput{
+	sel := cpdns.SelectNodes(cpdns.SelectInput{
 		Domain:        qname,
 		QType:         qtypeName,
 		ClientKey:     clientPrefix,
@@ -549,7 +550,7 @@ func (s *EmbeddedGoDNSServer) resolveAndCacheAddressQuery(
 	var authority []dns.RR
 	if len(answers) == 0 {
 		soa := buildSOARecord(zoneApexForQuery(env, q.Name), env)
-		if sel.branchScoped {
+		if sel.BranchScoped {
 			soa.Hdr.Ttl = 0
 			soa.Minttl = 0
 		}
@@ -559,7 +560,7 @@ func (s *EmbeddedGoDNSServer) resolveAndCacheAddressQuery(
 	resp.Ns = authority
 	attachECSScopeReply(resp, ecsReq, fields)
 
-	if cacheKey != "" && (!sel.branchScoped || len(answers) > 0) {
+	if cacheKey != "" && (!sel.BranchScoped || len(answers) > 0) {
 		cacheTTL := minDuration(time.Duration(ttl)*time.Second, embeddedCacheMaxTTL)
 		s.cache.Set(cacheKey, cachedDNSAnswer{
 			answers:   cloneRRs(answers),
@@ -575,7 +576,7 @@ func (s *EmbeddedGoDNSServer) resolveAndCacheAddressQuery(
 func buildEmbeddedClientProfile(clientIP net.IP, qtypeName string, fromECS bool) qualityapi.ClientProfile {
 	profile := qualityapi.ClientProfile{
 		ClientIP: clientIP.String(),
-		IPFamily: familyForQType(qtypeName),
+		IPFamily: cpdns.FamilyForQType(qtypeName),
 		FromECS:  fromECS,
 	}
 	if clientIP == nil {
@@ -597,7 +598,7 @@ func buildEmbeddedClientProfile(clientIP net.IP, qtypeName string, fromECS bool)
 	return profile
 }
 
-func buildAddressAnswerRRs(q dns.Question, selected []SelectedAnswer, ttl uint32) []dns.RR {
+func buildAddressAnswerRRs(q dns.Question, selected []cpdns.SelectedAnswer, ttl uint32) []dns.RR {
 	answers := make([]dns.RR, 0, len(selected))
 	for _, ans := range selected {
 		parsed := net.ParseIP(ans.IP)
@@ -673,7 +674,7 @@ func extractClientIPAndECS(w dns.ResponseWriter, r *dns.Msg) (net.IP, *dns.EDNS0
 	return net.ParseIP("127.0.0.1"), zeroECS
 }
 
-func attachECSScopeReply(resp *dns.Msg, reqECS *dns.EDNS0_SUBNET, fields *JDMRequestFields) {
+func attachECSScopeReply(resp *dns.Msg, reqECS *dns.EDNS0_SUBNET, fields *cpdns.JDMRequestFields) {
 	if reqECS == nil || reqECS.Address == nil {
 		return
 	}
@@ -713,7 +714,7 @@ func isInAuthoritativeScope(env *protocol.DNSSnapshotEnvelope, qname string) boo
 	if env == nil || env.DelegationDomain == "" {
 		return true
 	}
-	del := normalizeDomain(env.DelegationDomain)
+	del := cpdns.NormalizeDomain(env.DelegationDomain)
 	if qname == del || strings.HasSuffix(qname, "."+del) {
 		return true
 	}
@@ -722,7 +723,7 @@ func isInAuthoritativeScope(env *protocol.DNSSnapshotEnvelope, qname string) boo
 			return true
 		}
 		for _, m := range r.MemberDomains {
-			if matchDomainPattern(m, qname) {
+			if cpdns.MatchDomainPattern(m, qname) {
 				return true
 			}
 		}
@@ -730,7 +731,7 @@ func isInAuthoritativeScope(env *protocol.DNSSnapshotEnvelope, qname string) boo
 	for _, p := range env.Policies {
 		if p.ScopeType == "domains" {
 			for _, pat := range p.ScopeDomains {
-				if matchDomainPattern(pat, qname) {
+				if cpdns.MatchDomainPattern(pat, qname) {
 					return true
 				}
 			}
@@ -765,7 +766,7 @@ func buildSOARecord(zone string, env *protocol.DNSSnapshotEnvelope) *dns.SOA {
 		mbox = "hostmaster.localhost."
 	}
 	serial := uint32(defaultSOASerial)
-	minTTL := uint32(defaultSmartDNSTTL)
+	minTTL := uint32(cpdns.DefaultTTL)
 	if env != nil {
 		if env.Version > 0 {
 			serial = clampUint64ToUint32(env.Version)

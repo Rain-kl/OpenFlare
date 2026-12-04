@@ -20,17 +20,6 @@ const (
 	errInstanceIDExists        = "instance_id is already registered; rotate or reuse its access token instead"
 	errTokenInvalid            = "invalid DNS instance authentication token" //nolint:gosec // user-facing error message, not a credential
 	errDiscoveryTokenInvalid   = "invalid DNS discovery token"               //nolint:gosec // user-facing error message, not a credential
-	errPolicyNotFound          = "DNS routing policy not found"
-	errPolicyNameRequired      = "policy name is required and must not exceed 128 characters"
-	errPolicyDefaultLocked     = "default DNS policy cannot be deleted"
-	errPolicyInUse             = "policy is referenced by Cloudflare SmartDNS pointing groups; unlink it first"
-	errPolicyGraphInvalid      = "invalid policy decision graph or JDM configuration"
-	errPolicyStrategyInvalid   = "unsupported scheduling strategy type"
-	errPolicyFallbackInvalid   = "unsupported fallback strategy type"
-	errPolicyScopeInvalid      = "unsupported policy scope type"
-	errPolicyScopeDomainEmpty  = "at least one domain pattern is required for domain-scoped policies"
-	errPolicyTTLInvalid        = "policy TTL must be between 10 and 86400 seconds"
-	errPolicyMaxAnswersInvalid = "policy max_answers must be between 1 and 16"
 	errSimulatorDomainInvalid  = "valid domain is required for DNS resolution simulation"
 	errSimulatorIPInvalid      = "valid IPv4 or IPv6 client address is required"
 	errSimulatorQTypeInvalid   = "only A and AAAA record types are supported for simulation"
@@ -62,27 +51,34 @@ func (e *logicError) Error() string {
 	return e.msg
 }
 
+func (e *logicError) StatusCode() int {
+	return e.status
+}
+
 func newLogicError(status int, msg string) error {
 	return &logicError{status: status, msg: msg}
 }
 
 func abortSmartDNSError(c *gin.Context, err error, internalMsg string) {
 	ctx := c.Request.Context()
-	var le *logicError
+	var le interface {
+		error
+		StatusCode() int
+	}
 	if errors.As(err, &le) {
-		switch le.status {
+		switch le.StatusCode() {
 		case http.StatusBadRequest:
-			response.AbortBadRequest(c, le.msg)
+			response.AbortBadRequest(c, le.Error())
 		case http.StatusUnauthorized:
-			response.AbortUnauthorized(c, le.msg)
+			response.AbortUnauthorized(c, le.Error())
 		case http.StatusForbidden:
-			response.AbortForbidden(c, le.msg)
+			response.AbortForbidden(c, le.Error())
 		case http.StatusNotFound:
-			response.AbortNotFound(c, le.msg)
+			response.AbortNotFound(c, le.Error())
 		case http.StatusConflict:
-			response.AbortConflict(c, le.msg)
+			response.AbortConflict(c, le.Error())
 		default:
-			response.AbortInternal(c, le.msg)
+			response.AbortInternal(c, le.Error())
 		}
 		return
 	}

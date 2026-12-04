@@ -40,7 +40,6 @@ const (
 	geoDistScaleKm             = 2000.0
 	rttScaleMs                 = 80.0
 	defaultFallbackLatScore    = 0.4
-	defaultCapacityWeight      = 100
 	minLoadFloor               = 0.05
 	minNegLogU                 = 1e-6
 	defaultWeightLatency       = 0.55
@@ -127,7 +126,7 @@ type SelectedAnswer struct {
 	Name   string  `json:"name"`
 	IP     string  `json:"ip"`
 	Score  float64 `json:"score"`
-}
+} // @name apps_openflare_smartdns.SelectedAnswer
 
 // CandidateTrace captures full per-node breakdown for debugging and the simulator UI.
 type CandidateTrace struct {
@@ -152,7 +151,7 @@ type CandidateTrace struct {
 	GeoScore        float64 `json:"geo_score"`
 	TagMultiplier   float64 `json:"tag_multiplier"`
 	FinalScore      float64 `json:"final_score"`
-}
+} // @name apps_openflare_smartdns.CandidateTrace
 
 // SelectionResult contains the selected DNS answers, matched policy branch, and scoring trace.
 type SelectionResult struct {
@@ -170,8 +169,8 @@ type SelectionResult struct {
 	Answers           []SelectedAnswer `json:"answers"`
 	Candidates        []CandidateTrace `json:"candidates"`
 	Err               error            `json:"-"`
-	branchScoped      bool
-}
+	BranchScoped      bool             `json:"-"`
+} // @name apps_openflare_smartdns.SelectionResult
 
 type scoredNode struct {
 	node            protocol.DNSSnapshotNode
@@ -209,7 +208,7 @@ func SelectNodes(in SelectInput) SelectionResult {
 		MatchedNodes:      decision.MatchedNodes,
 		MatchedConditions: decision.MatchedConditions,
 		Err:               err,
-		branchScoped:      decision.Routing != nil,
+		BranchScoped:      decision.Routing != nil,
 	}
 	if err != nil || (decision.Routing != nil && decision.Routing.NoData) {
 		populateSelectedAnswers(&out, []CandidateTrace{}, nil)
@@ -262,7 +261,7 @@ func normalizeQueryType(raw string) string {
 func evaluateSelectionDecision(in SelectInput, qtype, domainNorm string, now time.Time) (PolicyDecision, error) {
 	decision := PolicyDecision{
 		Mode:          normalizeMode(in.Policy.StrategyType),
-		Weights:       defaultPolicyConfig(in.Policy.StrategyType).Weights,
+		Weights:       DefaultPolicyConfig(in.Policy.StrategyType).Weights,
 		UseTagWeights: true,
 		MaxAnswers:    maxInt(in.Policy.MaxAnswers, 1),
 		TTL:           in.Policy.TTL,
@@ -275,7 +274,7 @@ func evaluateSelectionDecision(in SelectInput, qtype, domainNorm string, now tim
 		Continent:     in.Client.ContinentCode,
 		ClientIP:      in.Client.ClientIP,
 		ECSSourceBits: in.ECSSourceBits,
-		IPFamily:      familyForQType(qtype),
+		IPFamily:      FamilyForQType(qtype),
 		Domain:        domainNorm,
 		QType:         qtype,
 		Now:           now,
@@ -290,8 +289,8 @@ func evaluateSelectionDecision(in SelectInput, qtype, domainNorm string, now tim
 	if decision.MaxAnswers <= 0 {
 		decision.MaxAnswers = 1
 	}
-	if decision.TTL < minPolicyTTL {
-		decision.TTL = defaultSmartDNSTTL
+	if decision.TTL < MinTTL {
+		decision.TTL = DefaultTTL
 	}
 	return decision, nil
 }
@@ -613,7 +612,7 @@ func scoreCandidate(
 		tagMult = clampFloat(prod, minTagMultiplier, maxTagMultiplier)
 	}
 
-	capWt := float64(maxInt(node.CapacityWeight, defaultCapacityWeight))
+	capWt := float64(maxInt(node.CapacityWeight, DefaultCapacityWeight))
 	if node.CapacityWeight > 0 {
 		capWt = float64(node.CapacityWeight)
 	}
@@ -735,7 +734,8 @@ func normalizeMode(strategy string) string {
 	return model.DNSPolicyStrategySmart
 }
 
-func familyForQType(qtype string) string {
+// FamilyForQType describes the address family of an A or AAAA query.
+func FamilyForQType(qtype string) string {
 	if qtype == qtypeAAAA {
 		return "ipv6"
 	}

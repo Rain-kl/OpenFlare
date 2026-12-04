@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
 	"net"
 	"net/http"
 	"regexp"
@@ -24,9 +25,6 @@ import (
 
 const (
 	defaultSmartDNSUpdateRepo = "Rain-kl/OpenFlare"
-	defaultSmartDNSTTL        = 60
-	minPolicyTTL              = 10
-	maxPolicyTTL              = 86400
 	maxFQDNLength             = 253
 	delegationLookupTimeout   = 5 * time.Second
 )
@@ -87,7 +85,7 @@ func readSmartDNSSettingsMap(ctx context.Context) SettingsView {
 	view := SettingsView{
 		Enabled:                 true,
 		NSHosts:                 []string{},
-		DefaultTTL:              defaultSmartDNSTTL,
+		DefaultTTL:              cpdns.DefaultTTL,
 		SnapshotIntervalSeconds: defaultSnapshotIntervalSec,
 		UpdateRepo:              defaultSmartDNSUpdateRepo,
 	}
@@ -106,15 +104,15 @@ func readSmartDNSSettingsMap(ctx context.Context) SettingsView {
 			view.Enabled = b
 		}
 	}
-	view.DelegationDomain = normalizeDomain(readStr(model.ConfigKeySmartDNSDelegationDomain))
+	view.DelegationDomain = cpdns.NormalizeDomain(readStr(model.ConfigKeySmartDNSDelegationDomain))
 	if rawNS := readStr(model.ConfigKeySmartDNSNSHosts); rawNS != "" {
 		var hosts []string
 		if json.Unmarshal([]byte(rawNS), &hosts) == nil {
-			view.NSHosts = normalizeDomainList(hosts)
+			view.NSHosts = cpdns.NormalizeDomainList(hosts)
 		}
 	}
 	if rawTTL := readStr(model.ConfigKeySmartDNSDefaultTTL); rawTTL != "" {
-		if ttl, err := strconv.Atoi(rawTTL); err == nil && ttl >= minPolicyTTL && ttl <= maxPolicyTTL {
+		if ttl, err := strconv.Atoi(rawTTL); err == nil && ttl >= cpdns.MinTTL && ttl <= cpdns.MaxTTL {
 			view.DefaultTTL = ttl
 		}
 	}
@@ -167,14 +165,14 @@ func applySettingsInput(cur *SettingsView, input SettingsInput) error {
 		cur.Enabled = *input.Enabled
 	}
 	if input.DelegationDomain != nil {
-		d := normalizeDomain(*input.DelegationDomain)
+		d := cpdns.NormalizeDomain(*input.DelegationDomain)
 		if d != "" && (!fqdnPattern.MatchString(d) || len(d) > maxFQDNLength) {
 			return newLogicError(http.StatusBadRequest, errDelegationDomainInvalid)
 		}
 		cur.DelegationDomain = d
 	}
 	if input.NSHosts != nil {
-		hosts := normalizeDomainList(input.NSHosts)
+		hosts := cpdns.NormalizeDomainList(input.NSHosts)
 		for _, h := range hosts {
 			if !fqdnPattern.MatchString(h) || len(h) > maxFQDNLength {
 				return newLogicError(http.StatusBadRequest, errSettingsInvalid)
@@ -183,7 +181,7 @@ func applySettingsInput(cur *SettingsView, input SettingsInput) error {
 		cur.NSHosts = hosts
 	}
 	if input.DefaultTTL != nil {
-		if *input.DefaultTTL < minPolicyTTL || *input.DefaultTTL > maxPolicyTTL {
+		if *input.DefaultTTL < cpdns.MinTTL || *input.DefaultTTL > cpdns.MaxTTL {
 			return newLogicError(http.StatusBadRequest, errSettingsInvalid)
 		}
 		cur.DefaultTTL = *input.DefaultTTL
@@ -222,7 +220,7 @@ func buildSettingsUpdates(cur SettingsView) (map[string]string, error) {
 // VerifyDelegation verifies public DNS NS delegation for the configured SmartDNS delegation domain.
 func VerifyDelegation(ctx context.Context, overrideDomain string) (*DelegationVerifyResult, error) {
 	settings := readSmartDNSSettingsMap(ctx)
-	domain := normalizeDomain(overrideDomain)
+	domain := cpdns.NormalizeDomain(overrideDomain)
 	if domain == "" {
 		domain = settings.DelegationDomain
 	}
@@ -290,21 +288,4 @@ func generateHexToken(byteLen int) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(buf), nil
-}
-
-func normalizeDomain(raw string) string {
-	return strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(raw)), "."), ".")
-}
-
-func normalizeDomainList(items []string) []string {
-	seen := make(map[string]bool, len(items))
-	out := make([]string, 0, len(items))
-	for _, item := range items {
-		d := normalizeDomain(item)
-		if d != "" && !seen[d] {
-			seen[d] = true
-			out = append(out, d)
-		}
-	}
-	return out
 }
