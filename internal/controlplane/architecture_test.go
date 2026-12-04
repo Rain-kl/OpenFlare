@@ -23,6 +23,7 @@ import (
 const (
 	modulePrefix            = "github.com/Rain-kl/OpenFlare/"
 	controlPlanePrefix      = modulePrefix + "internal/controlplane/"
+	openflareAppsPrefix     = modulePrefix + "internal/apps/openflare/"
 	legacyRepoImportPath    = modulePrefix + "internal/repository"
 	logstoreImportPath      = modulePrefix + "internal/repository/logstore"
 	persistenceImportPath   = modulePrefix + "internal/infra/persistence"
@@ -171,6 +172,82 @@ func BadFunc(tx *gorm.DB) error {
 		assertContainsViolation(t, violations, "exported symbol BadPort references gorm.DB")
 		assertContainsViolation(t, violations, "exported symbol BadFunc references gorm.DB")
 	})
+
+	t.Run("detects apps/openflare persistence leaks outside internal/store", func(t *testing.T) {
+		dir := t.TempDir()
+		src := `package siteapp
+
+import (
+	"context"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+func BadAppFunc(tx *gorm.DB) error {
+	_ = clause.Locking{}
+	_ = db.DB(context.Background())
+	return tx.Error
+}
+`
+		if err := os.WriteFile(filepath.Join(dir, "app.go"), []byte(src), 0o600); err != nil {
+			t.Fatalf("write temp app.go: %v", err)
+		}
+		disallowed := []listedPackage{{
+			ImportPath: openflareAppsPrefix + "proxy_route",
+			Dir:        dir,
+			GoFiles:    []string{"app.go"},
+			Imports:    []string{persistenceImportPath, gormImportPath, gormClauseImportPath},
+		}}
+		violations := checkArchitecture(disallowed, allowedControlPlaneDeps)
+		assertContainsViolation(t, violations, "must not import gorm.io/gorm/clause")
+		assertContainsViolation(t, violations, "must not call db.DB(")
+		assertContainsViolation(t, violations, "exported symbol BadAppFunc references gorm.DB")
+
+		allowedStore := []listedPackage{{
+			ImportPath: openflareAppsPrefix + "automation/internal/store",
+			Dir:        dir,
+			GoFiles:    []string{"app.go"},
+			Imports:    []string{persistenceImportPath, gormImportPath, gormClauseImportPath},
+		}}
+		if storeViolations := checkArchitecture(allowedStore, allowedControlPlaneDeps); len(storeViolations) != 0 {
+			t.Fatalf("expected internal/store package to be allowed, got %v", storeViolations)
+		}
+	})
+
+	t.Run("detects TableName ORM methods outside internal/store", func(t *testing.T) {
+		dir := t.TempDir()
+		src := `package node
+
+type BadModel struct{}
+
+func (BadModel) TableName() string { return "bad_models" }
+
+type badPtrModel struct{}
+
+func (*badPtrModel) TableName() string { return "bad_ptr_models" }
+`
+		if err := os.WriteFile(filepath.Join(dir, "records.go"), []byte(src), 0o600); err != nil {
+			t.Fatalf("write temp records.go: %v", err)
+		}
+		disallowed := []listedPackage{{
+			ImportPath: controlPlanePrefix + "node",
+			Dir:        dir,
+			GoFiles:    []string{"records.go"},
+		}}
+		violations := checkArchitecture(disallowed, allowedControlPlaneDeps)
+		assertContainsViolation(t, violations, "ORM method (BadModel).TableName() must live in internal/store")
+		assertContainsViolation(t, violations, "ORM method (badPtrModel).TableName() must live in internal/store")
+
+		allowedStore := []listedPackage{{
+			ImportPath: controlPlanePrefix + "node/internal/store",
+			Dir:        dir,
+			GoFiles:    []string{"records.go"},
+		}}
+		if storeViolations := checkArchitecture(allowedStore, allowedControlPlaneDeps); len(storeViolations) != 0 {
+			t.Fatalf("expected internal/store package to allow TableName(), got %v", storeViolations)
+		}
+	})
 }
 
 func assertContainsViolation(t *testing.T, violations []string, needle string) {
@@ -204,8 +281,11 @@ func checkArchitecture(pkgs []listedPackage, dag map[string][]string) []string {
 		if slices.Contains(pkg.Imports, legacyRepoImportPath) {
 			violations = append(violations, fmt.Sprintf("%s must not import legacy global repository", pkg.ImportPath))
 		}
-		if strings.HasPrefix(pkg.ImportPath, controlPlanePrefix) {
+		switch {
+		case strings.HasPrefix(pkg.ImportPath, controlPlanePrefix):
 			violations = append(violations, checkControlPlanePackage(pkg, dag)...)
+		case strings.HasPrefix(pkg.ImportPath, openflareAppsPrefix) && !isStorePackage(pkg.ImportPath) && pkg.Dir != "":
+			violations = append(violations, checkControlPlaneSeamFiles(pkg)...)
 		}
 	}
 	return violations
@@ -262,7 +342,7 @@ func controlPlaneModule(importPath string) string {
 	return parts[0]
 }
 
-func isControlPlaneStorePackage(importPath string) bool {
+func isStorePackage(importPath string) bool {
 	return strings.Contains(importPath, controlPlaneStoreMarker)
 }
 
@@ -288,7 +368,7 @@ func checkControlPlanePackage(pkg listedPackage, dag map[string][]string) []stri
 		}
 	}
 
-	if !isControlPlaneStorePackage(pkg.ImportPath) && pkg.Dir != "" {
+	if !isStorePackage(pkg.ImportPath) && pkg.Dir != "" {
 		violations = append(violations, checkControlPlaneSeamFiles(pkg)...)
 	}
 	return violations
@@ -366,27 +446,35 @@ func inspectControlPlaneFileAST(pkgPath, fileName string, fileAST *ast.File, gor
 			return true
 		})
 	}
-	if len(gormAliases) > 0 {
-		for _, decl := range fileAST.Decls {
-			switch d := decl.(type) {
-			case *ast.FuncDecl:
+	for _, decl := range fileAST.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			if d.Recv != nil && d.Name.Name == "TableName" && isTableNameSignature(d.Type) {
+				if recvName := receiverTypeName(d.Recv); recvName != "" {
+					violations = append(violations, fmt.Sprintf("%s (%s): ORM method (%s).TableName() must live in internal/store", pkgPath, fileName, recvName))
+				}
+			}
+			if len(gormAliases) > 0 {
 				hasRecv := d.Recv != nil && nodeContainsGormDB(d.Recv, gormAliases)
 				if ast.IsExported(d.Name.Name) && (hasRecv || nodeContainsGormDB(d.Type, gormAliases)) {
 					violations = append(violations, fmt.Sprintf("%s (%s): exported symbol %s references gorm.DB", pkgPath, fileName, d.Name.Name))
 				}
-			case *ast.GenDecl:
-				for _, spec := range d.Specs {
-					switch s := spec.(type) {
-					case *ast.TypeSpec:
-						if ast.IsExported(s.Name.Name) && s.Type != nil && nodeContainsGormDB(s.Type, gormAliases) {
-							violations = append(violations, fmt.Sprintf("%s (%s): exported symbol %s references gorm.DB", pkgPath, fileName, s.Name.Name))
-						}
-					case *ast.ValueSpec:
-						hasType := s.Type != nil && nodeContainsGormDB(s.Type, gormAliases)
-						for _, ident := range s.Names {
-							if ast.IsExported(ident.Name) && (hasType || exprListContainsGormDB(s.Values, gormAliases)) {
-								violations = append(violations, fmt.Sprintf("%s (%s): exported symbol %s references gorm.DB", pkgPath, fileName, ident.Name))
-							}
+			}
+		case *ast.GenDecl:
+			if len(gormAliases) == 0 {
+				continue
+			}
+			for _, spec := range d.Specs {
+				switch s := spec.(type) {
+				case *ast.TypeSpec:
+					if ast.IsExported(s.Name.Name) && s.Type != nil && nodeContainsGormDB(s.Type, gormAliases) {
+						violations = append(violations, fmt.Sprintf("%s (%s): exported symbol %s references gorm.DB", pkgPath, fileName, s.Name.Name))
+					}
+				case *ast.ValueSpec:
+					hasType := s.Type != nil && nodeContainsGormDB(s.Type, gormAliases)
+					for _, ident := range s.Names {
+						if ast.IsExported(ident.Name) && (hasType || exprListContainsGormDB(s.Values, gormAliases)) {
+							violations = append(violations, fmt.Sprintf("%s (%s): exported symbol %s references gorm.DB", pkgPath, fileName, ident.Name))
 						}
 					}
 				}
@@ -394,6 +482,37 @@ func inspectControlPlaneFileAST(pkgPath, fileName string, fileAST *ast.File, gor
 		}
 	}
 	return violations
+}
+
+func isTableNameSignature(ft *ast.FuncType) bool {
+	if ft == nil || (ft.Params != nil && ft.Params.NumFields() > 0) || ft.Results == nil || ft.Results.NumFields() != 1 {
+		return false
+	}
+	id, ok := ft.Results.List[0].Type.(*ast.Ident)
+	return ok && id.Name == "string"
+}
+
+func receiverTypeName(recv *ast.FieldList) string {
+	if recv == nil || len(recv.List) == 0 {
+		return ""
+	}
+	expr := recv.List[0].Type
+	if star, ok := expr.(*ast.StarExpr); ok {
+		expr = star.X
+	}
+	switch t := expr.(type) {
+	case *ast.Ident:
+		return t.Name
+	case *ast.IndexExpr:
+		if id, ok := t.X.(*ast.Ident); ok {
+			return id.Name
+		}
+	case *ast.IndexListExpr:
+		if id, ok := t.X.(*ast.Ident); ok {
+			return id.Name
+		}
+	}
+	return ""
 }
 
 func exprListContainsGormDB(exprs []ast.Expr, gormAliases map[string]bool) bool {
