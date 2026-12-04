@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -48,10 +49,12 @@ func CreateMember(ctx context.Context, groupID uint, input MemberCreateInput) (*
 	if err != nil {
 		return nil, err
 	}
-	if _, err = repository.GetCFPointingMemberByZoneDomainID(ctx, domain.ID); err == nil {
-		return nil, &conflictError{msg: errMemberExists}
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+	memberIDs, err := pointing.DomainBindingIDs(ctx, []uint{domain.ID})
+	if err != nil {
 		return nil, err
+	}
+	if memberIDs[domain.ID] != 0 {
+		return nil, &conflictError{msg: errMemberExists}
 	}
 	proxied := group.DefaultProxied
 	if input.Proxied != nil {

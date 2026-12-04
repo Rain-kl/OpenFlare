@@ -18,6 +18,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/gin-gonic/gin"
@@ -159,8 +160,9 @@ func TestDeleteDomainCleansUpCloudflareMember(t *testing.T) {
 
 	require.NoError(t, DeleteDomain(ctx, zone.ID, domain.ID))
 
-	_, err = repository.GetCFPointingMemberByZoneDomainID(ctx, domain.ID)
-	require.Error(t, err)
+	members, err := pointing.DomainBindingIDs(ctx, []uint{domain.ID})
+	require.NoError(t, err)
+	require.Empty(t, members)
 }
 
 func TestLegacyImportUsesEffectiveTLDPlusOne(t *testing.T) {
@@ -254,8 +256,9 @@ func TestCleanupUnlinkedDomains(t *testing.T) {
 	require.Len(t, remainingA, 1)
 	require.Equal(t, bound.ID, remainingA[0].ID)
 
-	_, err = repository.GetCFPointingMemberByZoneDomainID(ctx, unlinkedOne.ID)
-	require.Error(t, err)
+	members, err := pointing.DomainBindingIDs(ctx, []uint{unlinkedOne.ID})
+	require.NoError(t, err)
+	require.Empty(t, members)
 	_, err = repository.GetZoneDomainByZoneAndID(ctx, zoneA.ID, unlinkedTwo.ID)
 	require.Error(t, err)
 

@@ -235,17 +235,6 @@ func DeleteDNSPolicy(ctx context.Context, id uint) error {
 	return nil
 }
 
-// CountPointingGroupsBySmartDNSPolicyID returns how many Cloudflare pointing groups reference the given policy.
-func CountPointingGroupsBySmartDNSPolicyID(ctx context.Context, policyID uint) (int64, error) {
-	var count int64
-	if err := db.DB(ctx).Model(&model.CFPointingGroup{}).
-		Where("target_mode = ? AND smartdns_policy_id = ?", model.CFPointingTargetModeSmartDNS, policyID).
-		Count(&count).Error; err != nil {
-		return 0, err
-	}
-	return count, nil
-}
-
 // InsertOpenFlareDNSMetricSnapshot queues or inserts a SmartDNS metric snapshot through active logstore hooks.
 func InsertOpenFlareDNSMetricSnapshot(ctx context.Context, record *model.OpenFlareDNSMetricSnapshot) error {
 	s, err := logstore.Active(ctx)

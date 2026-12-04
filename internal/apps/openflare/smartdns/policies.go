@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -180,11 +181,11 @@ func DeletePolicy(ctx context.Context, id uint) error {
 	if existing.IsDefault {
 		return newLogicError(http.StatusBadRequest, errPolicyDefaultLocked)
 	}
-	refs, err := repository.CountPointingGroupsBySmartDNSPolicyID(ctx, id)
+	inUse, err := pointing.SmartDNSPolicyInUse(ctx, id)
 	if err != nil {
 		return err
 	}
-	if refs > 0 {
+	if inUse {
 		return newLogicError(http.StatusConflict, errPolicyInUse)
 	}
 	if err := repository.DeleteDNSPolicy(ctx, id); err != nil {

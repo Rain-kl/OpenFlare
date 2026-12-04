@@ -89,7 +89,7 @@ func TestListZoneDomainsByRouteID(t *testing.T) {
 	require.Equal(t, boundDomain.ID, domains[0].ID)
 }
 
-func TestListAndDeleteUnlinkedZoneDomains(t *testing.T) {
+func TestListUnlinkedZoneDomains(t *testing.T) {
 	conn := setupZoneTestDB(t)
 	ctx := context.Background()
 
@@ -105,33 +105,9 @@ func TestListAndDeleteUnlinkedZoneDomains(t *testing.T) {
 	require.NoError(t, conn.Create(&bound).Error)
 	require.NoError(t, conn.Create(&unlinkedA).Error)
 	require.NoError(t, conn.Create(&unlinkedB).Error)
-	require.NoError(t, conn.Create(&model.CFPointingMember{GroupID: 1, ZoneDomainID: bound.ID}).Error)
-	require.NoError(t, conn.Create(&model.CFPointingMember{GroupID: 1, ZoneDomainID: unlinkedA.ID}).Error)
 
 	unlinked, err := ListUnlinkedZoneDomainsByZoneID(ctx, zoneA.ID)
 	require.NoError(t, err)
 	require.Len(t, unlinked, 1)
 	require.Equal(t, unlinkedA.ID, unlinked[0].ID)
-
-	deleted, err := DeleteUnlinkedZoneDomain(ctx, zoneA.ID, bound.ID)
-	require.NoError(t, err)
-	require.False(t, deleted)
-
-	deleted, err = DeleteUnlinkedZoneDomain(ctx, zoneA.ID, unlinkedB.ID)
-	require.NoError(t, err)
-	require.False(t, deleted)
-
-	deleted, err = DeleteUnlinkedZoneDomain(ctx, zoneA.ID, unlinkedA.ID)
-	require.NoError(t, err)
-	require.True(t, deleted)
-
-	var remainingA []model.ZoneDomain
-	require.NoError(t, conn.Where("zone_id = ?", zoneA.ID).Find(&remainingA).Error)
-	require.Len(t, remainingA, 1)
-	require.Equal(t, bound.ID, remainingA[0].ID)
-
-	var members []model.CFPointingMember
-	require.NoError(t, conn.Find(&members).Error)
-	require.Len(t, members, 1)
-	require.Equal(t, bound.ID, members[0].ZoneDomainID)
 }

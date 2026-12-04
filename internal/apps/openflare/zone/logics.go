@@ -10,6 +10,8 @@ import (
 	"time"
 
 	cf "github.com/Rain-kl/OpenFlare/internal/apps/openflare/cloudflare"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/orchestrator"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/routeidentity"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -202,13 +204,13 @@ func UpdateDomain(ctx context.Context, zoneID, id uint, input DomainInput) (*mod
 	return item, nil
 }
 
-func deleteUnboundDomain(ctx context.Context, item *model.ZoneDomain, member *model.CFPointingMember) (bool, error) {
-	if member != nil {
-		if delErr := cf.DeleteManagedRecord(ctx, member.ID); delErr != nil {
-			logger.WarnF(ctx, "[Zone] delete managed Cloudflare record failed for domain %s (member_id=%d): %v", item.Domain, member.ID, delErr)
+func deleteUnboundDomain(ctx context.Context, item *model.ZoneDomain, memberID uint) (bool, error) {
+	if memberID != 0 {
+		if delErr := cf.DeleteManagedRecord(ctx, memberID); delErr != nil {
+			logger.WarnF(ctx, "[Zone] delete managed Cloudflare record failed for domain %s (member_id=%d): %v", item.Domain, memberID, delErr)
 		}
 	}
-	deleted, err := repository.DeleteUnlinkedZoneDomain(ctx, item.ZoneID, item.ID)
+	deleted, err := orchestrator.DeleteUnlinkedDomain(ctx, item.ZoneID, item.ID)
 	if err != nil {
 		logger.ErrorF(ctx, "[Zone] delete unlinked domain failed: zone_id=%d domain_id=%d error=%v", item.ZoneID, item.ID, err)
 		return false, err
@@ -225,11 +227,11 @@ func DeleteDomain(ctx context.Context, zoneID, id uint) error {
 	if item.ProxyRouteID != nil {
 		return conflictErr(errDomainBound)
 	}
-	member, cfErr := repository.GetCFPointingMemberByZoneDomainID(ctx, item.ID)
-	if cfErr != nil && !errors.Is(cfErr, gorm.ErrRecordNotFound) {
-		return cfErr
+	memberIDs, err := pointing.DomainBindingIDs(ctx, []uint{item.ID})
+	if err != nil {
+		return err
 	}
-	deleted, err := deleteUnboundDomain(ctx, item, member)
+	deleted, err := deleteUnboundDomain(ctx, item, memberIDs[item.ID])
 	if err != nil {
 		return err
 	}
@@ -252,18 +254,13 @@ func CleanupUnlinkedDomains(ctx context.Context, zoneID uint) (*CleanupUnlinkedD
 	for i := range domains {
 		domainIDs[i] = domains[i].ID
 	}
-	members, err := repository.ListCFPointingMembersByZoneDomainIDs(ctx, domainIDs)
+	memberIDs, err := pointing.DomainBindingIDs(ctx, domainIDs)
 	if err != nil {
 		return nil, err
 	}
-	memberByDomainID := make(map[uint]*model.CFPointingMember, len(members))
-	for i := range members {
-		member := members[i]
-		memberByDomainID[member.ZoneDomainID] = &member
-	}
 	var deletedCount int64
 	for i := range domains {
-		deleted, delErr := deleteUnboundDomain(ctx, &domains[i], memberByDomainID[domains[i].ID])
+		deleted, delErr := deleteUnboundDomain(ctx, &domains[i], memberIDs[domains[i].ID])
 		if delErr != nil {
 			return nil, delErr
 		}
