@@ -11,8 +11,8 @@ import (
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	pkgcache "github.com/Rain-kl/OpenFlare/pkg/cache/disk"
 )
 
@@ -71,7 +71,7 @@ func (c *DiskCache) ReloadConfig(ctx context.Context) {
 
 	// 1. Max Size
 	maxSizeMB := int64(defaultMaxSizeMB)
-	if scMaxSize, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyDiskCacheMaxSizeMB); err == nil && scMaxSize.Value != "" {
+	if scMaxSize, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyDiskCacheMaxSizeMB); err == nil && scMaxSize.Value != "" {
 		if val, err := strconv.ParseInt(scMaxSize.Value, 10, 64); err == nil && val > 0 {
 			maxSizeMB = val
 		}
@@ -79,7 +79,7 @@ func (c *DiskCache) ReloadConfig(ctx context.Context) {
 
 	// 2. Default TTL
 	ttlMinutes := int64(defaultTTLMinutes)
-	if scTTL, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyDiskCacheTTLMinutes); err == nil && scTTL.Value != "" {
+	if scTTL, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyDiskCacheTTLMinutes); err == nil && scTTL.Value != "" {
 		if val, err := strconv.ParseInt(scTTL.Value, 10, 64); err == nil && val >= 0 {
 			ttlMinutes = val
 		}
@@ -87,7 +87,7 @@ func (c *DiskCache) ReloadConfig(ctx context.Context) {
 
 	// 3. LRU Enabled
 	lruEnabled := true
-	if scLRU, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyDiskCacheLRUEnabled); err == nil && scLRU.Value != "" {
+	if scLRU, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyDiskCacheLRUEnabled); err == nil && scLRU.Value != "" {
 		if val, err := strconv.ParseBool(scLRU.Value); err == nil {
 			lruEnabled = val
 		}

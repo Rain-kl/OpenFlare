@@ -11,9 +11,9 @@ import (
 	admin_push "github.com/Rain-kl/OpenFlare/internal/apps/admin/push"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 )
@@ -36,7 +36,11 @@ func TestInitSyncsPushEventsOnce(t *testing.T) {
 		t.Fatalf("built-in push events = %d, want at least 1", wantCount)
 	}
 
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer func() {
+		cancel()
+		Stop(context.Background())
+	}()
 	Init(ctx, Options{API: true})
 	Init(ctx, Options{}) // second Init must not duplicate events (initRuntimeOnce)
 
@@ -88,14 +92,14 @@ func TestValidateAndSeedLogDatabaseSeedsDefault(t *testing.T) {
 			if err := db.DB(ctx).Where("key = ?", model.ConfigKeyLogDatabase).Delete(&model.SystemConfig{}).Error; err != nil {
 				t.Fatalf("delete log_database marker failed: %v", err)
 			}
-			repository.ResetSystemConfigRAMCacheForTest()
+			settings.ResetSystemConfigRAMCacheForTest()
 
 			if err := validateAndSeedLogDatabase(ctx); err != nil {
 				t.Fatalf("validateAndSeedLogDatabase() error = %v", err)
 			}
 
-			repository.ResetSystemConfigRAMCacheForTest()
-			cfg, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyLogDatabase)
+			settings.ResetSystemConfigRAMCacheForTest()
+			cfg, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyLogDatabase)
 			if err != nil {
 				t.Fatalf("GetSystemConfigByKey(%s) error = %v", model.ConfigKeyLogDatabase, err)
 			}
@@ -121,17 +125,17 @@ func TestValidateAndSeedLogDatabaseUpdatesEmptyMarker(t *testing.T) {
 
 	ctx := context.Background()
 	// 标记行已存在但值为空，等同首次启动，应写入默认值（走更新路径）。
-	if err := repository.CreateSystemConfig(ctx, &model.SystemConfig{Key: model.ConfigKeyLogDatabase, Value: "", Type: "system"}); err != nil {
+	if err := settings.CreateSystemConfig(ctx, &model.SystemConfig{Key: model.ConfigKeyLogDatabase, Value: "", Type: "system"}); err != nil {
 		t.Fatalf("create empty marker failed: %v", err)
 	}
-	repository.ResetSystemConfigRAMCacheForTest()
+	settings.ResetSystemConfigRAMCacheForTest()
 
 	if err := validateAndSeedLogDatabase(ctx); err != nil {
 		t.Fatalf("validateAndSeedLogDatabase() error = %v", err)
 	}
 
-	repository.ResetSystemConfigRAMCacheForTest()
-	cfg, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyLogDatabase)
+	settings.ResetSystemConfigRAMCacheForTest()
+	cfg, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyLogDatabase)
 	if err != nil {
 		t.Fatalf("GetSystemConfigByKey(%s) error = %v", model.ConfigKeyLogDatabase, err)
 	}
@@ -158,10 +162,10 @@ func TestValidateAndSeedLogDatabaseRejectsInconsistentConfig(t *testing.T) {
 		if err := db.DB(ctx).Where("key = ?", model.ConfigKeyLogDatabase).Delete(&model.SystemConfig{}).Error; err != nil {
 			t.Fatalf("delete log_database marker failed: %v", err)
 		}
-		if err := repository.CreateSystemConfig(ctx, &model.SystemConfig{Key: model.ConfigKeyLogDatabase, Value: value, Type: "system"}); err != nil {
+		if err := settings.CreateSystemConfig(ctx, &model.SystemConfig{Key: model.ConfigKeyLogDatabase, Value: value, Type: "system"}); err != nil {
 			t.Fatalf("create log_database marker failed: %v", err)
 		}
-		repository.ResetSystemConfigRAMCacheForTest()
+		settings.ResetSystemConfigRAMCacheForTest()
 	}
 
 	tests := []struct {
@@ -209,16 +213,20 @@ func TestInitWiresLogstoreConfigReader(t *testing.T) {
 	_, _, cleanup := testhelper.SetupTestEnvironment(t)
 	defer cleanup()
 
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer func() {
+		cancel()
+		Stop(context.Background())
+	}()
 	// 插入迁移标记：bootstrap 注入的 reader 应能经 repository 读到该值（区分未装配时的兜底行为）。
-	if err := repository.CreateSystemConfig(ctx, &model.SystemConfig{Key: model.ConfigKeyLogDBMigration, Value: "migrating", Type: "system"}); err != nil {
+	if err := settings.CreateSystemConfig(ctx, &model.SystemConfig{Key: model.ConfigKeyLogDBMigration, Value: "migrating", Type: "system"}); err != nil {
 		t.Fatalf("create log_db_migration marker failed: %v", err)
 	}
-	repository.ResetSystemConfigRAMCacheForTest()
+	settings.ResetSystemConfigRAMCacheForTest()
 
 	Init(ctx, Options{})
 
-	repository.ResetSystemConfigRAMCacheForTest()
+	settings.ResetSystemConfigRAMCacheForTest()
 	if !logstore.Migrating(ctx) {
 		t.Fatal("logstore config reader not wired after bootstrap.Init: Migrating() = false, want true")
 	}

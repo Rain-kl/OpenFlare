@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -30,7 +30,7 @@ type TriggerSyncRequest struct {
 // and NetIntel routes with 403 Forbidden while global network quality analysis is disabled.
 func RequireNetworkQualityEnabledMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if !repository.IsNetworkQualityEnabled(c.Request.Context()) {
+		if !settings.IsNetworkQualityEnabled(c.Request.Context()) {
 			response.AbortForbidden(c, errNetworkQualityDisabled)
 			return
 		}

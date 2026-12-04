@@ -17,6 +17,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
@@ -269,7 +270,7 @@ func CreateTag(ctx context.Context, ownerID uint64, input TagInput) (*TagView, e
 		DefaultWeight: weight,
 	}
 	if err := repository.CreateOpenFlareNodeTag(ctx, item); err != nil {
-		if repository.IsUniqueConstraintError(err) {
+		if db.IsUniqueConstraintError(err) {
 			return nil, newTagLogicError(http.StatusConflict, errTagSlugConflict)
 		}
 		return nil, err
@@ -302,7 +303,7 @@ func UpdateTag(ctx context.Context, ownerID uint64, id uint, input TagInput) (*T
 	item.Description = desc
 	item.DefaultWeight = weight
 	if err := repository.SaveOpenFlareNodeTag(ctx, item); err != nil {
-		if repository.IsUniqueConstraintError(err) {
+		if db.IsUniqueConstraintError(err) {
 			return nil, newTagLogicError(http.StatusConflict, errTagSlugConflict)
 		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {

@@ -11,8 +11,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"gorm.io/gorm"
 )
 
@@ -108,7 +108,7 @@ func LoadConfig(ctx context.Context) (Config, error) {
 		return cfg, nil
 	}
 
-	sc, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyStorageConfig)
+	sc, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyStorageConfig)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return DefaultConfig(), nil
@@ -178,7 +178,7 @@ func SaveActiveConfig(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return fmt.Errorf("marshal %s: %w", model.ConfigKeyStorageConfig, err)
 	}
-	if err := repository.SaveOrUpdateSystemConfigWithDescription(
+	if err := settings.SaveOrUpdateSystemConfigWithDescription(
 		ctx,
 		model.ConfigKeyStorageConfig,
 		string(data),

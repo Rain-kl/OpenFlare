@@ -18,6 +18,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	infrasettings "github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/performance"
@@ -120,7 +121,7 @@ func TestMigrateInitializesSQLiteDatabase(t *testing.T) {
 	assertScheduleLogDefaults(t)
 
 	ctx := context.Background()
-	ofcPolicy, err := repository.GetAdminSystemConfigByKey(ctx, model.ConfigKeyOFCPolicy)
+	ofcPolicy, err := infrasettings.GetAdminSystemConfigByKey(ctx, model.ConfigKeyOFCPolicy)
 	require.NoError(t, err)
 	require.Equal(t, "system", ofcPolicy.Type)
 	require.Zero(t, ofcPolicy.Visibility)
@@ -426,13 +427,13 @@ func TestMigrateClearsStaleSystemConfigCache(t *testing.T) {
 		Value: "true",
 		Type:  "system",
 	}
-	if err := db.HSetJSON(context.Background(), repository.SystemConfigRedisHashKey, model.ConfigKeyEmailLoginVerificationEnabled, &staleConfig); err != nil {
+	if err := db.HSetJSON(context.Background(), infrasettings.SystemConfigRedisHashKey, model.ConfigKeyEmailLoginVerificationEnabled, &staleConfig); err != nil {
 		t.Fatalf("HSetJSON() error = %v", err)
 	}
 
 	Migrate()
 
-	exists, err := db.Redis.Exists(context.Background(), db.PrefixedKey(repository.SystemConfigRedisHashKey)).Result()
+	exists, err := db.Redis.Exists(context.Background(), db.PrefixedKey(infrasettings.SystemConfigRedisHashKey)).Result()
 	if err != nil {
 		t.Fatalf("Redis.Exists() error = %v", err)
 	}
@@ -440,7 +441,7 @@ func TestMigrateClearsStaleSystemConfigCache(t *testing.T) {
 		t.Fatalf("system config cache exists = %d, want 0", exists)
 	}
 
-	enabled, err := repository.GetBoolByKey(context.Background(), model.ConfigKeyEmailLoginVerificationEnabled)
+	enabled, err := infrasettings.GetBoolByKey(context.Background(), model.ConfigKeyEmailLoginVerificationEnabled)
 	if err != nil {
 		t.Fatalf("GetBoolByKey(%s) error = %v", model.ConfigKeyEmailLoginVerificationEnabled, err)
 	}

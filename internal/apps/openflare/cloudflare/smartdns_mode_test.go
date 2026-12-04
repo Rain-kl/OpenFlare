@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -56,7 +57,7 @@ func TestSmartDNSTargetModeForcedNonProxiedCNAMEAndReconcile(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, errSmartDNSDelegationUnset, err.Error())
 
-	require.NoError(t, repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeySmartDNSDelegationDomain, "edge.example.com"))
+	require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeySmartDNSDelegationDomain, "edge.example.com"))
 
 	// Rejects target host outside delegation domain.
 	_, err = CreateGroup(ctx, GroupInput{

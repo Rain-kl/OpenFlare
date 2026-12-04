@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 )
 
@@ -27,7 +27,7 @@ func TestDiskCacheReloadConfig(t *testing.T) {
 
 	// Invalidate Redis config cache to force DB reload
 	if db.Redis != nil {
-		db.Redis.Del(context.Background(), db.PrefixedKey(repository.SystemConfigRedisHashKey))
+		db.Redis.Del(context.Background(), db.PrefixedKey(settings.SystemConfigRedisHashKey))
 	}
 
 	// Reload config

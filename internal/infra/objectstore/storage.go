@@ -12,8 +12,8 @@ import (
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/util"
 	"gorm.io/gorm"
 )
@@ -188,7 +188,7 @@ func Active(ctx context.Context) (Driver, Backend, error) {
 		return activeDriver, activeBackend, nil
 	}
 
-	sc, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyStorageConfig)
+	sc, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyStorageConfig)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", nil, err
 	}

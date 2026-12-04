@@ -26,6 +26,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/computepackage"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
@@ -62,7 +63,7 @@ func setupComputeAPIRouter(t *testing.T, conn *gorm.DB) *gin.Engine {
 
 	objectstore.ResetCache()
 	t.Cleanup(objectstore.ResetCache)
-	t.Cleanup(repository.ResetSystemConfigRAMCacheForTest)
+	t.Cleanup(settings.ResetSystemConfigRAMCacheForTest)
 
 	registerOpenFlareComputeRoutes(router.Group("/d"))
 	registerOpenFlareAgentRoutes(router.Group(""))

@@ -17,6 +17,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -47,7 +48,7 @@ func TestDatabaseExportTaskStoresPrivateBackupAndCleanupReclaimsIt(t *testing.T)
 	raw, err := json.Marshal(storage)
 	require.NoError(t, err)
 	ctx := t.Context()
-	require.NoError(t, repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyStorageConfig, string(raw)))
+	require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyStorageConfig, string(raw)))
 	objectstore.ResetCache()
 	t.Cleanup(objectstore.ResetCache)
 

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -214,7 +215,7 @@ func loadAttachmentEdges(ctx context.Context, attachments []model.TunnelAttachme
 }
 
 func resolveControlPlaneServerURL(ctx context.Context) string {
-	sc, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyServerAddress)
+	sc, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyServerAddress)
 	if err != nil {
 		return ""
 	}

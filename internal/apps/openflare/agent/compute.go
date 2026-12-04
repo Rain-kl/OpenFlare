@@ -13,12 +13,12 @@ import (
 
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/computepackage"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -213,7 +213,7 @@ func NegotiateComputeRelaysHandler(c *gin.Context) {
 		return
 	}
 	ctx := db.WithPrimaryReads(c.Request.Context())
-	leaseTTLSeconds, _ := repository.GetIntByKey(ctx, model.ConfigKeyTunnelLeaseTTLSeconds) // Compute applies its default when unavailable.
+	leaseTTLSeconds, _ := settings.GetIntByKey(ctx, model.ConfigKeyTunnelLeaseTTLSeconds) // Compute applies its default when unavailable.
 	resp, err := cpcompute.NegotiateRelays(ctx, computeExecutorFromNode(current), input, leaseTTLSeconds)
 	if err != nil {
 		if errors.Is(err, cpcompute.ErrInvalidRelayRequest) {

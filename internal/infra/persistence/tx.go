@@ -27,16 +27,31 @@ func txFromContext(ctx context.Context) *gorm.DB {
 // WithinTx executes fn inside a relational database transaction carried on ctx.
 // Nested calls reuse the active transaction on ctx so cross-module operations share commit/rollback atomicity.
 func WithinTx(ctx context.Context, fn func(txCtx context.Context) error) error {
-	return withinTx(ctx, fn, false)
+	return withinTx(ctx, fn, nil)
+}
+
+// WithinTxOptions executes fn inside a relational database transaction with the given options.
+// Nested calls reuse the active transaction already carried on ctx.
+func WithinTxOptions(ctx context.Context, opts *sql.TxOptions, fn func(txCtx context.Context) error) error {
+	return withinTx(ctx, fn, opts)
 }
 
 // WithinReadSnapshot executes related primary reads against one database snapshot.
 // A transaction already carried on ctx keeps its original isolation level.
 func WithinReadSnapshot(ctx context.Context, fn func(txCtx context.Context) error) error {
-	return withinTx(ctx, fn, true)
+	conn := DB(WithPrimaryReads(ctx))
+	if conn != nil && conn.Name() == "postgres" {
+		return withinTx(ctx, fn, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	}
+	return withinTx(ctx, fn, nil)
 }
 
-func withinTx(ctx context.Context, fn func(context.Context) error, snapshot bool) error {
+// Available reports whether the primary relational database is initialized.
+func Available(ctx context.Context) bool {
+	return DB(ctx) != nil
+}
+
+func withinTx(ctx context.Context, fn func(context.Context) error, opts *sql.TxOptions) error {
 	if fn == nil {
 		return nil
 	}
@@ -50,8 +65,8 @@ func withinTx(ctx context.Context, fn func(context.Context) error, snapshot bool
 	run := func(tx *gorm.DB) error {
 		return fn(withTx(ctx, tx))
 	}
-	if snapshot && conn.Name() == "postgres" {
-		return conn.Transaction(run, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if opts != nil {
+		return conn.Transaction(run, opts)
 	}
 	return conn.Transaction(run)
 }

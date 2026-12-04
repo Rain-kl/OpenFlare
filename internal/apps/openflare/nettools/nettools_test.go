@@ -19,6 +19,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
@@ -56,7 +57,7 @@ func setupNetToolsTestEnv(t *testing.T) func() {
 	))
 	db.SetDB(sqliteDB)
 	testhelper.SetupLogStoresForTest(t)
-	require.NoError(t, repository.SaveOrUpdateBusinessSystemConfig(context.Background(), model.ConfigKeyNetworkQualityEnabled, "true"))
+	require.NoError(t, settings.SaveOrUpdateBusinessSystemConfig(context.Background(), model.ConfigKeyNetworkQualityEnabled, "true"))
 
 	restoreMgr := netintel.SetManagerForTest(pkgnetintel.NewManager())
 	dir := t.TempDir()
@@ -704,11 +705,11 @@ func TestNetworkQualityDisabledMiddlewareAndPreservedTools(t *testing.T) {
 	cleanup := setupNetToolsTestEnv(t)
 	defer cleanup()
 	t.Cleanup(func() {
-		_ = repository.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyNetworkQualityEnabled)
+		_ = settings.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyNetworkQualityEnabled)
 	})
 
 	ctx := context.Background()
-	require.NoError(t, repository.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "false"))
+	require.NoError(t, settings.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "false"))
 	netintel.Unload(ctx)
 
 	// 1. All 9 quality/netintel endpoints behind RequireNetworkQualityEnabledMiddleware must return 403.

@@ -11,8 +11,8 @@ import (
 	"strings"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"gorm.io/gorm"
 )
 
@@ -33,7 +33,7 @@ var protectedConfigKeys = map[string]bool{
 func isProtectedConfigKey(key string) bool { return protectedConfigKeys[key] }
 
 func buildOptionValidationState(ctx context.Context, options []model.OpenFlareOption) (map[string]string, error) {
-	configs, err := repository.ListAdminSystemConfigs(ctx, "business")
+	configs, err := settings.ListAdminSystemConfigs(ctx, "business")
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +174,7 @@ func validateUptimeKumaEnabled(ctx context.Context, key, trimmed string, state m
 		return badRequestError("uptime Kuma username is required when the integration is enabled")
 	}
 	if strings.TrimSpace(state[model.ConfigKeyUptimeKumaPassword]) == "" {
-		existingPwd, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyUptimeKumaPassword)
+		existingPwd, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyUptimeKumaPassword)
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}

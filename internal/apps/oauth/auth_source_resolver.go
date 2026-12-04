@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -18,7 +19,7 @@ import (
 )
 
 func isOIDCLoginEnabled(ctx context.Context) bool {
-	enabled, err := repository.GetBoolByKey(ctx, model.ConfigKeyOIDCLoginEnabled)
+	enabled, err := settings.GetBoolByKey(ctx, model.ConfigKeyOIDCLoginEnabled)
 	if err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			logger.WarnF(ctx, "[OAuth] Failed to read %s, defaulting to enabled: %v", model.ConfigKeyOIDCLoginEnabled, err)
@@ -83,7 +84,7 @@ func activeLoginSources(ctx context.Context) []AuthSourceView {
 }
 
 func getFrontendLoginRedirectURL(ctx context.Context) (string, error) {
-	sc, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyServerAddress)
+	sc, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyServerAddress)
 	if err != nil || strings.TrimSpace(sc.Value) == "" {
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			logger.WarnF(ctx, "[OAuth] Failed to read %s: %v", model.ConfigKeyServerAddress, err)

@@ -17,6 +17,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
@@ -59,7 +60,7 @@ func resolveUpstreamEdges(ctx context.Context, asn uint32, sampledPrefix string)
 		}
 	}
 
-	if repository.IsNetworkQualityEnabled(ctx) && db.DB(ctx) != nil {
+	if settings.IsNetworkQualityEnabled(ctx) && db.DB(ctx) != nil {
 		if obsEdges := collectObservedDirectUpstreams(ctx, asn); len(obsEdges) > 0 {
 			for peer, hits := range obsEdges {
 				edges[edgePair{from: asn, to: peer}] += hits
@@ -324,7 +325,7 @@ func collectObservedDirectUpstreams(ctx context.Context, originASN uint32) map[u
 
 func loadObservedEdgeLookup(ctx context.Context) map[edgePair]observedEdgeStats {
 	lookup := make(map[edgePair]observedEdgeStats)
-	if !repository.IsNetworkQualityEnabled(ctx) || db.DB(ctx) == nil {
+	if !settings.IsNetworkQualityEnabled(ctx) || db.DB(ctx) == nil {
 		return lookup
 	}
 	rows, err := repository.ListOpenFlareASTopologyEdges(ctx, upstreamObservedEdgeLimit)

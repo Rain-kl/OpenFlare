@@ -18,6 +18,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages"
 
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/routeidentity"
@@ -155,7 +156,7 @@ func getOrCreateOriginByAddress(ctx context.Context, address string) (*model.Ori
 		Remark:  "",
 	}
 	if err := repository.CreateOriginRecord(ctx, origin); err != nil {
-		if repository.IsUniqueConstraintError(err) {
+		if db.IsUniqueConstraintError(err) {
 			return repository.GetOriginByAddress(ctx, normalizedAddress)
 		}
 		return nil, err

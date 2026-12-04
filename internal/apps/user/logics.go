@@ -20,6 +20,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -150,7 +151,7 @@ func clearFailedLogins(ctx context.Context, ip string) {
 }
 
 func readBoolConfig(ctx context.Context, key string, defaultVal bool) bool {
-	enabled, err := repository.GetBoolByKey(ctx, key)
+	enabled, err := settings.GetBoolByKey(ctx, key)
 	if err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			logger.WarnF(ctx, "[User] Failed to read config %s, using default=%v: %v", key, defaultVal, err)
@@ -162,7 +163,7 @@ func readBoolConfig(ctx context.Context, key string, defaultVal bool) bool {
 
 func loadSMTPConfig(ctx context.Context) (mail.Config, bool) {
 	readKey := func(key string) string {
-		sc, err := repository.GetSystemConfigByKey(ctx, key)
+		sc, err := settings.GetSystemConfigByKey(ctx, key)
 		if err != nil {
 			if !errors.Is(err, gorm.ErrRecordNotFound) {
 				logger.WarnF(ctx, "[User] Failed to read SMTP config %s: %v", key, err)
@@ -622,7 +623,7 @@ func createUserAccessToken(ctx context.Context, user *model.User, req createToke
 	}
 
 	maxLimit := defaultMaxAPIKeys
-	if val, err := repository.GetIntByKey(ctx, model.ConfigKeyMaxAPIKeysPerUser); err == nil {
+	if val, err := settings.GetIntByKey(ctx, model.ConfigKeyMaxAPIKeysPerUser); err == nil {
 		maxLimit = val
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		logger.WarnF(ctx, "[User] Failed to read %s, using default=%d: %v", model.ConfigKeyMaxAPIKeysPerUser, defaultMaxAPIKeys, err)

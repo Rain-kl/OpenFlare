@@ -9,6 +9,7 @@ import (
 	"errors"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 )
@@ -16,7 +17,7 @@ import (
 // GetOFCPolicy reads the policy through the platform's system configuration cache.
 func GetOFCPolicy(ctx context.Context) (model.OFCPolicy, error) {
 	var policy model.OFCPolicy
-	config, err := GetSystemConfigByKey(db.WithPrimaryReads(ctx), model.ConfigKeyOFCPolicy)
+	config, err := settings.GetSystemConfigByKey(db.WithPrimaryReads(ctx), model.ConfigKeyOFCPolicy)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return policy, nil
 	}

@@ -16,6 +16,8 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
 	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
 	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -69,7 +71,7 @@ func createSystemConfig(ctx context.Context, req CreateSystemConfigRequest) erro
 		return badRequestError(protectedConfigKeyMessage)
 	}
 
-	exists, err := repository.SystemConfigExists(ctx, req.Key)
+	exists, err := settings.SystemConfigExists(ctx, req.Key)
 	if err != nil {
 		logger.ErrorF(ctx, "[SystemConfig] Failed to check existence for key %q: %v", req.Key, err)
 		return internalError(errSystemConfigCreateFailed)
@@ -85,20 +87,20 @@ func createSystemConfig(ctx context.Context, req CreateSystemConfigRequest) erro
 		Visibility:  req.Visibility,
 		Description: req.Description,
 	}
-	if err := repository.CreateSystemConfig(ctx, &config); err != nil {
+	if err := settings.CreateSystemConfig(ctx, &config); err != nil {
 		logger.ErrorF(ctx, "[SystemConfig] Failed to create config %q: %v", req.Key, err)
 		return internalError(errSystemConfigCreateFailed)
 	}
 
 	invalidateSystemConfigCaches(ctx, req.Key)
-	if err := repository.InvalidateVisibleSystemConfigsCache(ctx); err != nil {
+	if err := settings.InvalidateVisibleSystemConfigsCache(ctx); err != nil {
 		logger.WarnF(ctx, "Failed to clear public configuration list cache: %v", err)
 	}
 	return nil
 }
 
 func listSystemConfigs(ctx context.Context, configType string) ([]model.SystemConfig, error) {
-	configs, err := repository.ListAdminSystemConfigs(ctx, configType)
+	configs, err := settings.ListAdminSystemConfigs(ctx, configType)
 	if err != nil {
 		logger.ErrorF(ctx, "[SystemConfig] Failed to list configs (type=%q): %v", configType, err)
 		return nil, internalError(errSystemConfigListFailed)
@@ -110,7 +112,7 @@ func listSystemConfigs(ctx context.Context, configType string) ([]model.SystemCo
 }
 
 func getSystemConfig(ctx context.Context, key string) (model.SystemConfig, error) {
-	config, err := repository.GetAdminSystemConfigByKey(ctx, key)
+	config, err := settings.GetAdminSystemConfigByKey(ctx, key)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return model.SystemConfig{}, notFoundError(SystemConfigNotFound)
@@ -130,7 +132,7 @@ func updateSystemConfig(ctx context.Context, key string, req UpdateSystemConfigR
 		return err
 	}
 
-	config, err := repository.GetAdminSystemConfigByKey(ctx, key)
+	config, err := settings.GetAdminSystemConfigByKey(ctx, key)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return notFoundError(SystemConfigNotFound)
@@ -154,7 +156,7 @@ func updateSystemConfig(ctx context.Context, key string, req UpdateSystemConfigR
 		req.Value = validatedVal
 	}
 
-	if err := repository.RunInTransaction(ctx, func(tx *gorm.DB) error {
+	if err := db.WithinTx(ctx, func(txCtx context.Context) error {
 		updates := map[string]any{
 			"description": req.Description,
 		}
@@ -166,10 +168,10 @@ func updateSystemConfig(ctx context.Context, key string, req UpdateSystemConfigR
 			updates["value"] = req.Value
 			config.Value = req.Value
 		}
-		if err := repository.UpdateSystemConfigFieldsTx(tx, &config, updates); err != nil {
+		if err := settings.UpdateSystemConfigFields(txCtx, &config, updates); err != nil {
 			return err
 		}
-		resolveStorageMigrationTasksOnDirectDriverUpdate(ctx, tx, key, originalDriver, req.Value)
+		resolveStorageMigrationTasksOnDirectDriverUpdate(txCtx, key, originalDriver, req.Value)
 		return nil
 	}); err != nil {
 		logger.ErrorF(ctx, "[SystemConfig] Failed to persist config %q update: %v", key, err)
@@ -227,7 +229,7 @@ func normalizeSystemConfigUpdate(key string, req *UpdateSystemConfigRequest) err
 func testSMTPConfig(ctx context.Context, req TestSMTPRequest) TestSMTPResponse {
 	password := req.SMTPPassword
 	if password == maskedConfigValue {
-		sc, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeySMTPPassword)
+		sc, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeySMTPPassword)
 		if err == nil {
 			password = sc.Value
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -260,7 +262,6 @@ func testSMTPConfig(ctx context.Context, req TestSMTPRequest) TestSMTPResponse {
 
 func resolveStorageMigrationTasksOnDirectDriverUpdate(
 	ctx context.Context,
-	tx *gorm.DB,
 	key string,
 	originalDriver objectstore.Driver,
 	newValue string,
@@ -278,7 +279,7 @@ func resolveStorageMigrationTasksOnDirectDriverUpdate(
 	}
 
 	if err := repository.MarkFailedTaskExecutionsSucceededTx(
-		tx,
+		db.DB(ctx),
 		"storage:migrate",
 		"Storage configuration updated directly; failed migration task marked as resolved",
 		time.Now(),
@@ -288,7 +289,7 @@ func resolveStorageMigrationTasksOnDirectDriverUpdate(
 }
 
 func invalidateSystemConfigCaches(ctx context.Context, key string) {
-	if err := repository.InvalidateSystemConfigCache(ctx, key); err != nil {
+	if err := settings.InvalidateSystemConfigCache(ctx, key); err != nil {
 		logger.WarnF(ctx, "Failed to clear system configuration cache: %v", err)
 	}
 	if cap.IsRuntimeConfigKey(key) {
@@ -310,7 +311,7 @@ func invalidateCachesAfterConfigUpdate(ctx context.Context, key string) {
 		upload.PublishAccessCacheInvalidation(ctx)
 	}
 
-	if err := repository.InvalidateVisibleSystemConfigsCache(ctx); err != nil {
+	if err := settings.InvalidateVisibleSystemConfigsCache(ctx); err != nil {
 		logger.WarnF(ctx, "Failed to clear public configuration list cache: %v", err)
 	}
 }

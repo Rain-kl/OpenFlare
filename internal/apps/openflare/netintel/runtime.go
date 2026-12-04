@@ -14,9 +14,9 @@ import (
 
 	geodata "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip/data"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"github.com/google/uuid"
@@ -66,7 +66,7 @@ func SetManagerForTest(mgr *pkgnetintel.Manager) func() {
 }
 
 func resolveDataDir(ctx context.Context) string {
-	cfg, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyNetIntelDataDir)
+	cfg, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyNetIntelDataDir)
 	if err == nil && strings.TrimSpace(cfg.Value) != "" {
 		return strings.TrimSpace(cfg.Value)
 	}
@@ -86,7 +86,7 @@ func readFallbackCountryMMDB() []byte {
 func Init(ctx context.Context) error {
 	initOnce.Do(func() {
 		startReloadSubscriber(ctx)
-		if !repository.IsNetworkQualityEnabled(ctx) {
+		if !settings.IsNetworkQualityEnabled(ctx) {
 			logger.InfoF(ctx, "[NetIntel] skipped initial dataset load because network quality analysis is disabled")
 			return
 		}
@@ -104,7 +104,7 @@ func Init(ctx context.Context) error {
 // Reload reloads the active NetIntel databases from disk and broadcasts the update over Redis.
 // When network quality analysis is disabled, it unloads any in-memory datasets instead.
 func Reload(ctx context.Context) error {
-	if !repository.IsNetworkQualityEnabled(ctx) {
+	if !settings.IsNetworkQualityEnabled(ctx) {
 		Unload(ctx)
 		return nil
 	}
@@ -184,7 +184,7 @@ func startReloadSubscriber(ctx context.Context) {
 					unloadLocal(subCtx)
 					continue
 				}
-				if !repository.IsNetworkQualityEnabled(subCtx) {
+				if !settings.IsNetworkQualityEnabled(subCtx) {
 					unloadLocal(subCtx)
 					continue
 				}

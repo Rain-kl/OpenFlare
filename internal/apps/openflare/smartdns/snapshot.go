@@ -13,9 +13,9 @@ import (
 	ofgeoip "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
+	infrasettings "github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 const (
@@ -44,7 +44,7 @@ func snapshotSettings(ctx context.Context) publication.DNSSnapshotSettings {
 }
 
 func readSnapshotInterval(ctx context.Context) time.Duration {
-	cfg, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeySmartDNSSnapshotIntervalSeconds)
+	cfg, err := infrasettings.GetSystemConfigByKey(ctx, model.ConfigKeySmartDNSSnapshotIntervalSeconds)
 	if err != nil {
 		return defaultSnapshotIntervalSec * time.Second
 	}

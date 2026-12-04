@@ -196,7 +196,7 @@ func mapProxyRoutePersistError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if repository.IsUniqueConstraintError(err) {
+	if db.IsUniqueConstraintError(err) {
 		return conflictError(errProxyRouteIdentityExists)
 	}
 	if errors.Is(err, repository.ErrZoneDomainBoundToAnotherRoute) {

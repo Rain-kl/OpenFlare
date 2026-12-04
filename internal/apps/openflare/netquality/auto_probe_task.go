@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
@@ -166,13 +168,13 @@ type probeScheduleCandidate struct {
 // RunAutoProbe dispatches budget-bounded active probes against managed of_probe_targets using
 // traffic heat, prediction uncertainty, staleness, and non-optimal node exploration.
 func RunAutoProbe(ctx context.Context) (*AutoProbeSummary, error) {
-	if !repository.Available(ctx) {
+	if !db.Available(ctx) {
 		return nil, fmt.Errorf("database not initialized")
 	}
-	if !repository.IsNetworkQualityEnabled(ctx) {
+	if !settings.IsNetworkQualityEnabled(ctx) {
 		return &AutoProbeSummary{Enabled: false}, nil
 	}
-	cfg, cfgErr := repository.GetSystemConfigByKey(ctx, model.ConfigKeyNetIntelAutoProbeEnabled)
+	cfg, cfgErr := settings.GetSystemConfigByKey(ctx, model.ConfigKeyNetIntelAutoProbeEnabled)
 	if cfgErr == nil && strings.EqualFold(strings.TrimSpace(cfg.Value), "false") {
 		return &AutoProbeSummary{Enabled: false}, nil
 	}

@@ -13,8 +13,8 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/diskcache"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
@@ -66,7 +66,7 @@ func TestCacheConfigUpdateSupportsZeroTTLAndHotReload(t *testing.T) {
 		t.Fatalf("update cache config with ttl=0 status = %d, want 200; body=%s", w.Code, w.Body.String())
 	}
 
-	sc, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyDiskCacheTTLMinutes)
+	sc, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyDiskCacheTTLMinutes)
 	if err != nil || sc.Value != "0" {
 		t.Fatalf("persisted ttl_minutes = %q (err=%v), want \"0\"", sc.Value, err)
 	}

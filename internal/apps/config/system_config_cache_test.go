@@ -12,8 +12,8 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 )
 
@@ -21,7 +21,7 @@ func waitForSystemConfigValue(t *testing.T, ctx context.Context, key, want strin
 	t.Helper()
 	deadline := time.Now().Add(time.Second)
 	for {
-		got, err := repository.GetSystemConfigByKey(ctx, key)
+		got, err := settings.GetSystemConfigByKey(ctx, key)
 		if err == nil && got.Value == want {
 			return got
 		}
@@ -37,12 +37,12 @@ func TestSystemConfigRAMCacheServesUntilInvalidated(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	repository.ResetSystemConfigRAMCacheForTest()
-	if err := repository.InvalidateAllSystemConfigCaches(ctx); err != nil {
+	settings.ResetSystemConfigRAMCacheForTest()
+	if err := settings.InvalidateAllSystemConfigCaches(ctx); err != nil {
 		t.Fatalf("InvalidateAllSystemConfigCaches() error = %v", err)
 	}
 
-	warm, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeySiteName)
+	warm, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeySiteName)
 	if err != nil {
 		t.Fatalf("GetSystemConfigByKey(site_name) warm error = %v", err)
 	}
@@ -55,11 +55,11 @@ func TestSystemConfigRAMCacheServesUntilInvalidated(t *testing.T) {
 		Update("value", "ram_probe_value").Error; err != nil {
 		t.Fatalf("Update(site_name) error = %v", err)
 	}
-	if err := db.HDel(ctx, repository.SystemConfigRedisHashKey, model.ConfigKeySiteName); err != nil {
+	if err := db.HDel(ctx, settings.SystemConfigRedisHashKey, model.ConfigKeySiteName); err != nil {
 		t.Fatalf("HDel(site_name) error = %v", err)
 	}
 
-	cached, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeySiteName)
+	cached, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeySiteName)
 	if err != nil {
 		t.Fatalf("GetSystemConfigByKey(site_name) cached error = %v", err)
 	}
@@ -67,7 +67,7 @@ func TestSystemConfigRAMCacheServesUntilInvalidated(t *testing.T) {
 		t.Fatalf("GetSystemConfigByKey(site_name).Value = %q, want stale RAM value %q", cached.Value, "OpenFlare")
 	}
 
-	if err := repository.InvalidateSystemConfigCache(ctx, model.ConfigKeySiteName); err != nil {
+	if err := settings.InvalidateSystemConfigCache(ctx, model.ConfigKeySiteName); err != nil {
 		t.Fatalf("InvalidateSystemConfigCache(site_name) error = %v", err)
 	}
 	waitForSystemConfigValue(t, ctx, model.ConfigKeySiteName, "ram_probe_value")
@@ -78,17 +78,17 @@ func TestInvalidateSystemConfigCacheClearsRedisField(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	sc, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeySiteName)
+	sc, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeySiteName)
 	if err != nil {
 		t.Fatalf("GetSystemConfigByKey(site_name) error = %v", err)
 	}
 	_ = sc
 
-	if err := repository.InvalidateSystemConfigCache(ctx, model.ConfigKeySiteName); err != nil {
+	if err := settings.InvalidateSystemConfigCache(ctx, model.ConfigKeySiteName); err != nil {
 		t.Fatalf("InvalidateSystemConfigCache(site_name) error = %v", err)
 	}
 
-	_, err = db.Redis.HGet(ctx, db.PrefixedKey(repository.SystemConfigRedisHashKey), model.ConfigKeySiteName).Result()
+	_, err = db.Redis.HGet(ctx, db.PrefixedKey(settings.SystemConfigRedisHashKey), model.ConfigKeySiteName).Result()
 	if !errors.Is(err, redis.Nil) {
 		t.Fatalf("HGet(site_name) error = %v, want redis.Nil", err)
 	}

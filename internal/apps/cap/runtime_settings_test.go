@@ -10,8 +10,8 @@ import (
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	infrasettings "github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 )
 
@@ -21,7 +21,7 @@ func TestCurrentSettingsLoadsSnapshotOnce(t *testing.T) {
 	ctx := context.Background()
 
 	ResetRuntimeSettingsForTest()
-	repository.ResetSystemConfigRAMCacheForTest()
+	infrasettings.ResetSystemConfigRAMCacheForTest()
 
 	first, err := CurrentSettings(ctx)
 	if err != nil {
@@ -36,7 +36,7 @@ func TestCurrentSettingsLoadsSnapshotOnce(t *testing.T) {
 		Update("value", "4").Error; err != nil {
 		t.Fatalf("Update(cap_challenge_count) error = %v", err)
 	}
-	if err := repository.InvalidateSystemConfigCache(ctx, model.ConfigKeyCapChallengeCount); err != nil {
+	if err := infrasettings.InvalidateSystemConfigCache(ctx, model.ConfigKeyCapChallengeCount); err != nil {
 		t.Fatalf("InvalidateSystemConfigCache() error = %v", err)
 	}
 	InvalidateRuntimeSettings()
@@ -66,7 +66,7 @@ func TestProtectionEnabledReflectsLoginSwitch(t *testing.T) {
 		Update("value", "true").Error; err != nil {
 		t.Fatalf("Update(cap_login_enabled) error = %v", err)
 	}
-	if err := repository.InvalidateSystemConfigCache(ctx, model.ConfigKeyCapLoginEnabled); err != nil {
+	if err := infrasettings.InvalidateSystemConfigCache(ctx, model.ConfigKeyCapLoginEnabled); err != nil {
 		t.Fatalf("InvalidateSystemConfigCache() error = %v", err)
 	}
 	InvalidateRuntimeSettings()
@@ -105,7 +105,7 @@ func TestRuntimeSettings_LazyRedisAndPubSubInvalidation(t *testing.T) {
 		Update("value", "2").Error; err != nil {
 		t.Fatalf("Update(cap_challenge_count) error = %v", err)
 	}
-	if err := repository.InvalidateSystemConfigCache(ctx, model.ConfigKeyCapChallengeCount); err != nil {
+	if err := infrasettings.InvalidateSystemConfigCache(ctx, model.ConfigKeyCapChallengeCount); err != nil {
 		t.Fatalf("InvalidateSystemConfigCache() error = %v", err)
 	}
 
@@ -128,14 +128,14 @@ func TestRuntimeSettings_LazyRedisAndPubSubInvalidation(t *testing.T) {
 		Update("value", "6").Error; err != nil {
 		t.Fatalf("Update(cap_challenge_count) error = %v", err)
 	}
-	if err := repository.InvalidateSystemConfigCache(ctx, model.ConfigKeyCapChallengeCount); err != nil {
+	if err := infrasettings.InvalidateSystemConfigCache(ctx, model.ConfigKeyCapChallengeCount); err != nil {
 		t.Fatalf("InvalidateSystemConfigCache() error = %v", err)
 	}
 
 	payload, _ := json.Marshal(struct {
 		Key string `json:"key"`
 	}{Key: model.ConfigKeyCapChallengeCount})
-	if err := savedRedis.Publish(ctx, repository.SystemConfigInvalidationChannel, string(payload)).Err(); err != nil {
+	if err := savedRedis.Publish(ctx, infrasettings.SystemConfigInvalidationChannel, string(payload)).Err(); err != nil {
 		t.Fatalf("Publish() error = %v", err)
 	}
 

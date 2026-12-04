@@ -13,8 +13,8 @@ import (
 	"sync"
 
 	geodata "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip/data"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	pkggeoip "github.com/Rain-kl/OpenFlare/pkg/geoip"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
@@ -47,7 +47,7 @@ func RefreshRuntimeProvider(ctx context.Context) error {
 }
 
 func applyProviderFromSystemConfig(ctx context.Context) error {
-	config, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyGeoIPProvider)
+	config, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyGeoIPProvider)
 	if err != nil {
 		// 降级到默认值
 		return ApplyProvider(ctx, "ipinfo")

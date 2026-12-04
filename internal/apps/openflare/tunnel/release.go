@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/httppool"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"golang.org/x/mod/semver"
@@ -71,7 +71,7 @@ type githubReleaseEntry struct {
 }
 
 func resolveTunnelUpdateRepo(ctx context.Context) string {
-	sc, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyTunnelUpdateRepo)
+	sc, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyTunnelUpdateRepo)
 	if err == nil {
 		repo := strings.TrimSpace(sc.Value)
 		if githubRepoPattern.MatchString(repo) {
@@ -82,7 +82,7 @@ func resolveTunnelUpdateRepo(ctx context.Context) string {
 }
 
 func resolveTunnelHeartbeatMS(ctx context.Context) int {
-	val, err := repository.GetIntByKey(ctx, model.ConfigKeyTunnelHeartbeatInterval)
+	val, err := settings.GetIntByKey(ctx, model.ConfigKeyTunnelHeartbeatInterval)
 	if err == nil && val > 0 {
 		return val
 	}
@@ -90,7 +90,7 @@ func resolveTunnelHeartbeatMS(ctx context.Context) int {
 }
 
 func resolveTunnelLeaseTTLSeconds(ctx context.Context) int {
-	val, err := repository.GetIntByKey(ctx, model.ConfigKeyTunnelLeaseTTLSeconds)
+	val, err := settings.GetIntByKey(ctx, model.ConfigKeyTunnelLeaseTTLSeconds)
 	if err == nil && val > 0 {
 		return val
 	}
@@ -98,7 +98,7 @@ func resolveTunnelLeaseTTLSeconds(ctx context.Context) int {
 }
 
 func resolveDefaultHARelays(ctx context.Context) int {
-	val, err := repository.GetIntByKey(ctx, model.ConfigKeyTunnelDefaultHARelays)
+	val, err := settings.GetIntByKey(ctx, model.ConfigKeyTunnelDefaultHARelays)
 	if err == nil && val > 0 {
 		return val
 	}

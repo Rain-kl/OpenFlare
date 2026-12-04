@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
@@ -115,16 +116,16 @@ func TestSyncDatasetsFromMockServer(t *testing.T) {
 	})
 	defer restoreEP()
 
-	if err := repository.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "true"); err != nil {
+	if err := settings.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "true"); err != nil {
 		t.Fatalf("enable network quality config: %v", err)
 	}
-	if err := repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelDataDir, dir); err != nil {
+	if err := settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelDataDir, dir); err != nil {
 		t.Fatalf("save data dir config: %v", err)
 	}
-	if err := repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelGeoIPSource, "fyralabs"); err != nil {
+	if err := settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelGeoIPSource, "fyralabs"); err != nil {
 		t.Fatalf("save geoip source config: %v", err)
 	}
-	if err := repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelBGPToolsUA, "OpenFlare-Test/1.0"); err != nil {
+	if err := settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelBGPToolsUA, "OpenFlare-Test/1.0"); err != nil {
 		t.Fatalf("save ua config: %v", err)
 	}
 
@@ -195,10 +196,10 @@ func TestSyncDatasetsPreservesExistingTagMembersOnDownloadFailureAndReportsError
 
 	dir := t.TempDir()
 	ctx := context.Background()
-	if err := repository.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "true"); err != nil {
+	if err := settings.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "true"); err != nil {
 		t.Fatalf("enable network quality config: %v", err)
 	}
-	if err := repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelDataDir, dir); err != nil {
+	if err := settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelDataDir, dir); err != nil {
 		t.Fatalf("save data dir: %v", err)
 	}
 	existingTags := filepath.Join(dir, "bgptools-asn-tags.txt")
@@ -271,7 +272,7 @@ func TestUnloadReloadAndSyncRespectNetworkQualitySwitch(t *testing.T) {
 	restoreMgr := SetManagerForTest(pkgnetintel.NewManager())
 	defer restoreMgr()
 	t.Cleanup(func() {
-		_ = repository.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyNetworkQualityEnabled)
+		_ = settings.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyNetworkQualityEnabled)
 	})
 
 	dir := t.TempDir()
@@ -282,10 +283,10 @@ func TestUnloadReloadAndSyncRespectNetworkQualitySwitch(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "bgptools-table.jsonl"), []byte("{\"CIDR\":\"1.1.1.0/24\",\"ASN\":13335,\"Hits\":500}\n"), 0o600); err != nil {
 		t.Fatalf("write table: %v", err)
 	}
-	if err := repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelDataDir, dir); err != nil {
+	if err := settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelDataDir, dir); err != nil {
 		t.Fatalf("save data dir: %v", err)
 	}
-	if err := repository.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "true"); err != nil {
+	if err := settings.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "true"); err != nil {
 		t.Fatalf("enable switch: %v", err)
 	}
 	if err := Reload(ctx); err != nil {
@@ -298,7 +299,7 @@ func TestUnloadReloadAndSyncRespectNetworkQualitySwitch(t *testing.T) {
 		t.Fatal("expected non-nil LookupASN after enabled reload")
 	}
 
-	if err := repository.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "false"); err != nil {
+	if err := settings.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "false"); err != nil {
 		t.Fatalf("disable switch: %v", err)
 	}
 	if err := Reload(ctx); err != nil {

@@ -16,6 +16,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -267,7 +268,7 @@ func operationFailed(ctx context.Context, operation string, err error) *operatio
 // @x-automation {"cli":"connection info","scope":"connection:read","effect":"read"}
 // @Router /api/v1/automation/connection [get]
 func connectionInfo(ctx context.Context, actor identity, _ map[string]string) (any, *operationError) {
-	setting, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeySiteName)
+	setting, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeySiteName)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, operationFailed(ctx, connectionOperation, err)
 	}

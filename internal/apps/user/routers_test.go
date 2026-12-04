@@ -17,8 +17,8 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-contrib/sessions/cookie"
@@ -140,7 +140,7 @@ func TestAccessTokenLifecycleAndQuota(t *testing.T) {
 		Update("value", "1").Error; err != nil {
 		t.Fatalf("update max_api_keys_per_user failed: %v", err)
 	}
-	_ = repository.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyMaxAPIKeysPerUser)
+	_ = settings.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyMaxAPIKeysPerUser)
 
 	router := setupUserTestRouter(t)
 	loginBody, _ := json.Marshal(loginRequest{Username: regularUser.Username, Password: "password123"})
@@ -310,7 +310,7 @@ func TestRegisterCreatesAuthenticatedEncryptedUser(t *testing.T) {
 	// Enable registration for this test
 	dbConn.Model(&model.SystemConfig{}).Where("key = ?", model.ConfigKeyRegistrationEnabled).Update("value", "true")
 	dbConn.Model(&model.SystemConfig{}).Where("key = ?", model.ConfigKeyPasswordRegisterEnabled).Update("value", "true")
-	_ = repository.InvalidateAllSystemConfigCaches(context.Background())
+	_ = settings.InvalidateAllSystemConfigCaches(context.Background())
 
 	router := setupUserTestRouter(t)
 	payload := registerRequest{
@@ -455,7 +455,7 @@ func TestLoginEmailVerificationFallbackWhenSMTPUnconfigured(t *testing.T) {
 	}
 
 	// 2.5 Invalidate the system config cache in Redis
-	if err := db.Redis.Del(context.Background(), db.PrefixedKey(repository.SystemConfigRedisHashKey)).Err(); err != nil {
+	if err := db.Redis.Del(context.Background(), db.PrefixedKey(settings.SystemConfigRedisHashKey)).Err(); err != nil {
 		t.Fatalf("invalidate system config cache failed: %v", err)
 	}
 
@@ -561,7 +561,7 @@ func TestLoginEmailVerificationFallbackForEmptyEmail(t *testing.T) {
 	}
 
 	// Invalidate the system config cache in Redis
-	if err := db.Redis.Del(context.Background(), db.PrefixedKey(repository.SystemConfigRedisHashKey)).Err(); err != nil {
+	if err := db.Redis.Del(context.Background(), db.PrefixedKey(settings.SystemConfigRedisHashKey)).Err(); err != nil {
 		t.Fatalf("invalidate system config cache failed: %v", err)
 	}
 

@@ -15,6 +15,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
 	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -367,7 +368,7 @@ func mapCertSaveError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if repository.IsUniqueConstraintError(err) {
+	if db.IsUniqueConstraintError(err) {
 		return conflictError(errCertificateNameExists)
 	}
 	return err

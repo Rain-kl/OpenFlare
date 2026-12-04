@@ -27,8 +27,8 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
 	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -79,8 +79,8 @@ func setupPagesTestDB(t *testing.T) func() {
 
 	db.SetDB(sqliteDB)
 	// Clear process-global system config RAM cache so tests do not see stale values.
-	_ = repository.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyPagesMaxPackageSizeMB)
-	_ = repository.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyPagesMaxHistoryCount)
+	_ = settings.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyPagesMaxPackageSizeMB)
+	_ = settings.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyPagesMaxHistoryCount)
 	return func() {
 		db.SetDB(nil)
 	}
@@ -596,7 +596,7 @@ func TestPruneProjectDeploymentHistory(t *testing.T) {
 	require.NoError(t, db.DB(ctx).Model(&model.SystemConfig{}).
 		Where("key = ?", model.ConfigKeyPagesMaxHistoryCount).
 		Update("value", "2").Error)
-	require.NoError(t, repository.InvalidateSystemConfigCache(ctx, model.ConfigKeyPagesMaxHistoryCount))
+	require.NoError(t, settings.InvalidateSystemConfigCache(ctx, model.ConfigKeyPagesMaxHistoryCount))
 
 	project, err := CreateProject(ctx, Input{
 		Name:    "History Site",
@@ -658,7 +658,7 @@ func TestHistoryCountOnePreservesFreshCandidateUntilActivation(t *testing.T) {
 	require.NoError(t, db.DB(ctx).Model(&model.SystemConfig{}).
 		Where("key = ?", model.ConfigKeyPagesMaxHistoryCount).
 		Update("value", "1").Error)
-	require.NoError(t, repository.InvalidateSystemConfigCache(ctx, model.ConfigKeyPagesMaxHistoryCount))
+	require.NoError(t, settings.InvalidateSystemConfigCache(ctx, model.ConfigKeyPagesMaxHistoryCount))
 
 	project, err := CreateProject(ctx, Input{Name: "Single History", Slug: "single-history", Enabled: true})
 	require.NoError(t, err)

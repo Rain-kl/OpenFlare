@@ -12,6 +12,7 @@ import (
 	cf "github.com/Rain-kl/OpenFlare/internal/apps/openflare/cloudflare"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/orchestrator"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/routeidentity"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -90,7 +91,7 @@ func Create(ctx context.Context, input Input) (*model.Zone, error) {
 	}
 	zone := &model.Zone{Domain: domain}
 	if err := repository.CreateZone(ctx, zone); err != nil {
-		if repository.IsUniqueConstraintError(err) {
+		if db.IsUniqueConstraintError(err) {
 			return nil, conflictErr(ErrDomainExists)
 		}
 		return nil, err
@@ -110,7 +111,7 @@ func Update(ctx context.Context, id uint, input Input) (*model.Zone, error) {
 	}
 	zone.Domain = domain
 	if err := repository.SaveZone(ctx, zone); err != nil {
-		if repository.IsUniqueConstraintError(err) {
+		if db.IsUniqueConstraintError(err) {
 			return nil, conflictErr(ErrDomainExists)
 		}
 		return nil, err
@@ -172,7 +173,7 @@ func CreateDomain(ctx context.Context, zoneID uint, input DomainInput) (*model.Z
 	}
 	item := &model.ZoneDomain{ZoneID: zoneID, Domain: domain, CertID: input.CertID}
 	if err := repository.CreateZoneDomain(ctx, item); err != nil {
-		if repository.IsUniqueConstraintError(err) {
+		if db.IsUniqueConstraintError(err) {
 			return nil, conflictErr(ErrDomainExists)
 		}
 		return nil, err
@@ -196,7 +197,7 @@ func UpdateDomain(ctx context.Context, zoneID, id uint, input DomainInput) (*mod
 	}
 	item.Domain, item.CertID = domain, input.CertID
 	if err = repository.SaveZoneDomain(ctx, item); err != nil {
-		if repository.IsUniqueConstraintError(err) {
+		if db.IsUniqueConstraintError(err) {
 			return nil, conflictErr(ErrDomainExists)
 		}
 		return nil, err

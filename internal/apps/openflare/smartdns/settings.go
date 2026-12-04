@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
+	infrasettings "github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
 )
@@ -88,7 +88,7 @@ func readSmartDNSSettingsMap(ctx context.Context) SettingsView {
 		UpdateRepo:              defaultSmartDNSUpdateRepo,
 	}
 	readStr := func(key string) string {
-		cfg, err := repository.GetSystemConfigByKey(ctx, key)
+		cfg, err := infrasettings.GetSystemConfigByKey(ctx, key)
 		if err != nil {
 			if !errors.Is(err, gorm.ErrRecordNotFound) {
 				logger.WarnF(ctx, "[SmartDNS] read config %s failed: %v", key, err)
@@ -150,7 +150,7 @@ func SaveSettings(ctx context.Context, input SettingsInput) (*SettingsView, erro
 		return nil, err
 	}
 	for k, v := range updates {
-		if err := repository.SaveOrUpdateSystemConfig(ctx, k, v); err != nil {
+		if err := infrasettings.SaveOrUpdateSystemConfig(ctx, k, v); err != nil {
 			return nil, err
 		}
 	}
@@ -263,7 +263,7 @@ func VerifyDelegation(ctx context.Context, overrideDomain string) (*DelegationVe
 }
 
 func ensureSmartDNSDiscoveryToken(ctx context.Context) (string, error) {
-	cfg, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeySmartDNSDiscoveryToken)
+	cfg, err := infrasettings.GetSystemConfigByKey(ctx, model.ConfigKeySmartDNSDiscoveryToken)
 	if err == nil && strings.TrimSpace(cfg.Value) != "" {
 		return strings.TrimSpace(cfg.Value), nil
 	}
@@ -274,7 +274,7 @@ func ensureSmartDNSDiscoveryToken(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeySmartDNSDiscoveryToken, tok); err != nil {
+	if err := infrasettings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeySmartDNSDiscoveryToken, tok); err != nil {
 		return "", err
 	}
 	return tok, nil

@@ -12,6 +12,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -236,7 +237,7 @@ func selectDispatchNodes(ctx context.Context, requestedIDs []string) ([]model.Op
 		if len(cleanIDs) == 0 && n.Status != "online" && (n.LastSeenAt == nil || now.Sub(*n.LastSeenAt) > onlineNodeWindow) {
 			continue
 		}
-		if repository.IsNetworkQualityEnabled(ctx) && n.ASN == 0 && strings.TrimSpace(n.IP) != "" {
+		if settings.IsNetworkQualityEnabled(ctx) && n.ASN == 0 && strings.TrimSpace(n.IP) != "" {
 			netintel.EnrichNodeASN(&n)
 		}
 		selected = append(selected, n)

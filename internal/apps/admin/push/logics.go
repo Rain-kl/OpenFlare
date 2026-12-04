@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -113,7 +114,7 @@ func SyncEvents(ctx context.Context) error {
 }
 
 func readOptionalSystemConfig(ctx context.Context, key string) string {
-	sc, err := repository.GetSystemConfigByKey(ctx, key)
+	sc, err := settings.GetSystemConfigByKey(ctx, key)
 	if err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			logger.WarnF(ctx, "[Push] failed to read system config %s: %v", key, err)

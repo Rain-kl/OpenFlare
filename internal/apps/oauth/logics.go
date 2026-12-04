@@ -11,6 +11,7 @@ import (
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/shared"
@@ -266,7 +267,7 @@ func completeCallbackLogin(ctx context.Context, source *model.AuthSource, userIn
 }
 
 func registerOAuthUser(ctx context.Context, source *model.AuthSource, userInfo *model.OAuthUserInfo) (model.User, bool, error) {
-	registrationEnabled, regErr := repository.GetBoolByKey(ctx, model.ConfigKeyRegistrationEnabled)
+	registrationEnabled, regErr := settings.GetBoolByKey(ctx, model.ConfigKeyRegistrationEnabled)
 	if regErr != nil {
 		if !errors.Is(regErr, gorm.ErrRecordNotFound) {
 			logger.WarnF(ctx, "[OAuth] Failed to read %s, defaulting to disabled: %v", model.ConfigKeyRegistrationEnabled, regErr)

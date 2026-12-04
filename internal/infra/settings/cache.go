@@ -1,13 +1,14 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package settings
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gorm.io/gorm"
@@ -89,28 +90,38 @@ func (ConfigLoader) LoadOne(ctx context.Context, configType string, key string) 
 }
 
 var (
-	systemConfigListenerOnce   sync.Once
-	systemConfigListenerCtx    context.Context
-	systemConfigListenerCancel context.CancelFunc
-	systemConfigListenerDone   chan struct{}
+	systemConfigListenerMu      sync.Mutex
+	systemConfigListenerStarted atomic.Bool
+	systemConfigListenerCancel  context.CancelFunc
+	systemConfigListenerDone    chan struct{}
 )
 
 func ensureSystemConfigCacheListener() {
-	systemConfigListenerOnce.Do(startSystemConfigCacheInvalidationListener)
+	if systemConfigListenerStarted.Load() {
+		return
+	}
+	systemConfigListenerMu.Lock()
+	defer systemConfigListenerMu.Unlock()
+	if systemConfigListenerStarted.Load() {
+		return
+	}
+	startSystemConfigCacheInvalidationListenerLocked()
+	systemConfigListenerStarted.Store(true)
 }
 
-func startSystemConfigCacheInvalidationListener() {
+func startSystemConfigCacheInvalidationListenerLocked() {
 	if db.Redis == nil {
 		return
 	}
 
-	systemConfigListenerCtx, systemConfigListenerCancel = context.WithCancel(context.Background())
-	systemConfigListenerDone = make(chan struct{})
+	listenerCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	systemConfigListenerCancel = cancel
+	systemConfigListenerDone = done
 
 	redisClient := db.Redis // 捕获当前客户端：goroutine 不读可变全局，避免与测试置空 db.Redis 竞争
 	util.Go(func() {
-		listenerCtx := systemConfigListenerCtx
-		defer close(systemConfigListenerDone)
+		defer close(done)
 
 		pubsub := redisClient.Subscribe(listenerCtx, SystemConfigBroadcastChannel)
 		defer func() {
@@ -139,17 +150,22 @@ func startSystemConfigCacheInvalidationListener() {
 	})
 }
 
-// StopSystemConfigCacheListener stops the Redis Pub/Sub subscription listener and resets the sync.Once guard.
+// StopSystemConfigCacheListener stops the Redis Pub/Sub subscription listener and resets the start guard.
 func StopSystemConfigCacheListener() {
-	if systemConfigListenerCancel != nil {
-		systemConfigListenerCancel()
-		if systemConfigListenerDone != nil {
-			<-systemConfigListenerDone
+	systemConfigListenerMu.Lock()
+	cancel := systemConfigListenerCancel
+	done := systemConfigListenerDone
+	systemConfigListenerCancel = nil
+	systemConfigListenerDone = nil
+	systemConfigListenerStarted.Store(false)
+	systemConfigListenerMu.Unlock()
+
+	if cancel != nil {
+		cancel()
+		if done != nil {
+			<-done
 		}
-		systemConfigListenerCancel = nil
-		systemConfigListenerDone = nil
 	}
-	systemConfigListenerOnce = sync.Once{}
 }
 
 func determineTTL(key string) time.Duration {
@@ -163,7 +179,7 @@ func determineTTL(key string) time.Duration {
 
 // InvalidateSystemConfigCache triggers a broadcast to refresh the cache for key.
 func InvalidateSystemConfigCache(ctx context.Context, key string) error {
-	ensureSystemConfigCacheListener()
+	ensureSystemConfigCacheListener() //nolint:contextcheck // background pub/sub listener outlives caller request context
 
 	// Invalidate local cache synchronously first
 	ram.Delete(ConfigCacheType, key)
@@ -178,7 +194,7 @@ func InvalidateSystemConfigCache(ctx context.Context, key string) error {
 
 // InvalidateAllSystemConfigCaches triggers a broadcast to refresh the entire config cache.
 func InvalidateAllSystemConfigCaches(ctx context.Context) error {
-	ensureSystemConfigCacheListener()
+	ensureSystemConfigCacheListener() //nolint:contextcheck // background pub/sub listener outlives caller request context
 
 	// Invalidate all items of type ConfigCacheType synchronously first
 	ram.UpdateTypeItems(ConfigCacheType, nil)

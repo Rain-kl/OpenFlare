@@ -23,8 +23,8 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/gin-gonic/gin"
@@ -331,8 +331,8 @@ func TestUploadFile(t *testing.T) {
 		dbConn.Where("key = ?", model.ConfigKeyUploadAllowedExtensions).First(&sc)
 		sc.Value = "jpg,png,webp,txt"
 		dbConn.Save(&sc)
-		_ = db.HSetJSON(context.Background(), repository.SystemConfigRedisHashKey, sc.Key, &sc)
-		repository.ResetSystemConfigRAMCacheForTest()
+		_ = db.HSetJSON(context.Background(), settings.SystemConfigRedisHashKey, sc.Key, &sc)
+		settings.ResetSystemConfigRAMCacheForTest()
 
 		contentType, body := createMultipartRequest(t, "file", "doc.txt", []byte("hello world generic document file"), map[string]string{
 			"type": "document",

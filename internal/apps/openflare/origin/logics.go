@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/routeidentity"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -106,7 +107,7 @@ func CreateOrigin(ctx context.Context, input Input) (*model.Origin, error) {
 		return nil, err
 	}
 	if err = repository.CreateOriginRecord(ctx, origin); err != nil {
-		if repository.IsUniqueConstraintError(err) {
+		if db.IsUniqueConstraintError(err) {
 			return nil, conflictError(errOriginAddressExists)
 		}
 		return nil, err
@@ -127,7 +128,7 @@ func UpdateOrigin(ctx context.Context, id uint, input Input) (*model.Origin, err
 	}
 	err = repository.WithOriginTx(ctx, func(tx *gorm.DB) error {
 		if err := repository.SaveOriginTx(tx, nextOrigin); err != nil {
-			if repository.IsUniqueConstraintError(err) {
+			if db.IsUniqueConstraintError(err) {
 				return conflictError(errOriginAddressExists)
 			}
 			return err

@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -124,7 +125,7 @@ type syncOptions struct {
 }
 
 func readConfigValue(ctx context.Context, key string) string {
-	cfg, err := repository.GetSystemConfigByKey(ctx, key)
+	cfg, err := settings.GetSystemConfigByKey(ctx, key)
 	if err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			logger.WarnF(ctx, "[NetIntel] read config %s failed: %v", key, err)
@@ -159,7 +160,7 @@ func readSyncOptions(ctx context.Context) syncOptions {
 // writes manifest.json, atomically reloads the in-memory NetIntel manager, and backfills nodes missing ASN.
 func SyncDatasets(ctx context.Context, force bool) (*SyncSummary, error) {
 	started := time.Now()
-	if !repository.IsNetworkQualityEnabled(ctx) {
+	if !settings.IsNetworkQualityEnabled(ctx) {
 		Unload(ctx)
 		return &SyncSummary{
 			Skipped:      true,

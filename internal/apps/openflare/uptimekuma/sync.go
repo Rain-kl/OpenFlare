@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
@@ -34,22 +35,22 @@ type kumaConfig struct {
 
 // loadKumaConfig 从 SystemConfig 加载 UptimeKuma 配置
 func loadKumaConfig(ctx context.Context) *kumaConfig {
-	url, _ := repository.GetSystemConfigByKey(ctx, model.ConfigKeyUptimeKumaURL)
-	username, _ := repository.GetSystemConfigByKey(ctx, model.ConfigKeyUptimeKumaUsername)
-	password, _ := repository.GetSystemConfigByKey(ctx, model.ConfigKeyUptimeKumaPassword)
-	scope, _ := repository.GetSystemConfigByKey(ctx, model.ConfigKeyUptimeKumaMonitorScope)
-	selected, _ := repository.GetSystemConfigByKey(ctx, model.ConfigKeyUptimeKumaSelectedSites)
+	url, _ := settings.GetSystemConfigByKey(ctx, model.ConfigKeyUptimeKumaURL)
+	username, _ := settings.GetSystemConfigByKey(ctx, model.ConfigKeyUptimeKumaUsername)
+	password, _ := settings.GetSystemConfigByKey(ctx, model.ConfigKeyUptimeKumaPassword)
+	scope, _ := settings.GetSystemConfigByKey(ctx, model.ConfigKeyUptimeKumaMonitorScope)
+	selected, _ := settings.GetSystemConfigByKey(ctx, model.ConfigKeyUptimeKumaSelectedSites)
 
-	interval, _ := repository.GetIntByKey(ctx, model.ConfigKeyUptimeKumaInterval)
+	interval, _ := settings.GetIntByKey(ctx, model.ConfigKeyUptimeKumaInterval)
 	if interval <= 0 {
 		interval = 60
 	}
-	retry, _ := repository.GetIntByKey(ctx, model.ConfigKeyUptimeKumaRetry)
-	retryInterval, _ := repository.GetIntByKey(ctx, model.ConfigKeyUptimeKumaRetryInterval)
+	retry, _ := settings.GetIntByKey(ctx, model.ConfigKeyUptimeKumaRetry)
+	retryInterval, _ := settings.GetIntByKey(ctx, model.ConfigKeyUptimeKumaRetryInterval)
 	if retryInterval <= 0 {
 		retryInterval = 60
 	}
-	timeout, _ := repository.GetIntByKey(ctx, model.ConfigKeyUptimeKumaTimeout)
+	timeout, _ := settings.GetIntByKey(ctx, model.ConfigKeyUptimeKumaTimeout)
 	if timeout <= 0 {
 		timeout = 48
 	}
@@ -74,7 +75,7 @@ func loadKumaConfig(ctx context.Context) *kumaConfig {
 // SyncToUptimeKuma synchronizes enabled proxy routes to Uptime Kuma monitors.
 func SyncToUptimeKuma(ctx context.Context) error {
 	// 检查是否启用
-	enabled, _ := repository.GetBoolByKey(ctx, model.ConfigKeyUptimeKumaEnabled)
+	enabled, _ := settings.GetBoolByKey(ctx, model.ConfigKeyUptimeKumaEnabled)
 	if !enabled {
 		return errors.New("uptime Kuma integration is disabled")
 	}
