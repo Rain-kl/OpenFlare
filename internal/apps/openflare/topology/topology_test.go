@@ -17,6 +17,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
+	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/gin-gonic/gin"
@@ -30,10 +31,10 @@ func setupTopologyTestDB(t *testing.T) (context.Context, *gorm.DB) {
 	t.Cleanup(cleanup)
 	require.NoError(t, gdb.AutoMigrate(
 		&model.OpenFlareNode{},
-		&model.Tunnel{},
-		&model.TunnelConnector{},
-		&model.TunnelAttachment{},
-		&model.TunnelService{},
+		&fixtures.Tunnel{},
+		&fixtures.TunnelConnector{},
+		&fixtures.TunnelAttachment{},
+		&fixtures.TunnelService{},
 		&fixtures.ProxyRoute{},
 		&fixtures.ComputeEdgeAttachment{},
 		&fixtures.ComputePathObservation{},
@@ -59,13 +60,13 @@ func TestTopologyProjectsOnlyRealComputeObservationsAndDiagnosticStates(t *testi
 		OwnerUserID: 42, HostFingerprint: "host-isolated", LastSeenAt: &now,
 	}
 	// Normal intranet Tunnel + connector must never generate a fake unix link to Compute.
-	tun := model.Tunnel{TunnelID: "tun-1", Name: "IntranetApp", AccessToken: "tun-tok", Enabled: true}
+	tun := fixtures.Tunnel{TunnelID: "tun-1", Name: "IntranetApp", AccessToken: "tun-tok", Enabled: true}
 	require.NoError(t, db.Create(&edge).Error)
 	require.NoError(t, db.Create(&unprobedCompute).Error)
 	require.NoError(t, db.Create(&isolatedCompute).Error)
 	require.NoError(t, db.Create(&tun).Error)
-	require.NoError(t, db.Create(&model.TunnelConnector{
-		ConnectorID: "conn-1", TunnelID: tun.ID, Hostname: "intranet-box", Status: model.TunnelNodeStatusOnline, LastSeenAt: &now,
+	require.NoError(t, db.Create(&fixtures.TunnelConnector{
+		ConnectorID: "conn-1", TunnelID: tun.ID, Hostname: "intranet-box", Status: cptunnel.TunnelNodeStatusOnline, LastSeenAt: &now,
 	}).Error)
 
 	// Before probes or relay verification, only control heartbeats are visible.
@@ -105,7 +106,7 @@ func TestTopologyProjectsOnlyRealComputeObservationsAndDiagnosticStates(t *testi
 	require.NoError(t, db.Create(&fixtures.ComputeEdgeAttachment{
 		ComputeNodeID: isolatedCompute.ID, EdgeNodeID: edge.ID,
 		ServiceName: fmt.Sprintf("compute_node_%d", isolatedCompute.ID),
-		Transport:   model.TunnelTransportNoise, SessionToken: "cmp_tok",
+		Transport:   cptunnel.TunnelTransportNoise, SessionToken: "cmp_tok",
 		RTTMs: 9, ComputeVerified: true, RelayVerified: true,
 		ObservedAt: &obsTime, LeaseExpiresAt: now.Add(time.Minute),
 	}).Error)

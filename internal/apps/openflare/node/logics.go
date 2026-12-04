@@ -356,7 +356,7 @@ func SetTunnelIngressPort(ctx context.Context, ownerID uint64, id uint, port uin
 			return nil
 		}
 		if port != 0 {
-			matches, err := cptunnel.ListEnabledOwnerTunnelServicesByPort(ctx, node.OwnerUserID, model.TunnelTransportTCP, int(port), 0)
+			matches, err := cptunnel.ListEnabledOwnerTunnelServicesByPort(ctx, node.OwnerUserID, cptunnel.TunnelTransportTCP, int(port), 0)
 			if err != nil {
 				return err
 			}

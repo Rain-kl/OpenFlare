@@ -8,7 +8,7 @@ import (
 	"net"
 	"strings"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -94,12 +94,12 @@ func TunnelAuth() gin.HandlerFunc {
 // TunnelFromContext returns the authenticated tunnel from Gin context.
 //
 //nolint:revive // keeps explicit Tunnel prefix to distinguish from Relay and RelayPool types/handlers and preserve Swagger schema
-func TunnelFromContext(c *gin.Context) (*model.Tunnel, bool) {
+func TunnelFromContext(c *gin.Context) (*cptunnel.Tunnel, bool) {
 	value, ok := c.Get(ctxTunnelKey)
 	if !ok {
 		return nil, false
 	}
-	tun, ok := value.(*model.Tunnel)
+	tun, ok := value.(*cptunnel.Tunnel)
 	return tun, ok
 }
 

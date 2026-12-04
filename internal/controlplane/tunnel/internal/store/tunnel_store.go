@@ -9,7 +9,6 @@ import (
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -24,58 +23,58 @@ const (
 )
 
 // ListTunnels returns all logical tunnels ordered newest first.
-func ListTunnels(ctx context.Context) ([]model.Tunnel, error) {
+func ListTunnels(ctx context.Context) ([]Tunnel, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var tunnels []model.Tunnel
-	if err := conn.Order("id desc").Find(&tunnels).Error; err != nil {
+	var rows []tunnelRow
+	if err := conn.Order("id desc").Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	return tunnels, nil
+	return tunnelsFromRows(rows), nil
 }
 
 // GetTunnelByID loads one tunnel by primary key.
-func GetTunnelByID(ctx context.Context, id uint) (*model.Tunnel, error) {
+func GetTunnelByID(ctx context.Context, id uint) (*Tunnel, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var tunnel model.Tunnel
-	if err := conn.First(&tunnel, id).Error; err != nil {
+	var row tunnelRow
+	if err := conn.First(&row, id).Error; err != nil {
 		return nil, err
 	}
-	return &tunnel, nil
+	return (*Tunnel)(&row), nil
 }
 
 // GetTunnelByAccessToken loads one tunnel by access token.
-func GetTunnelByAccessToken(ctx context.Context, token string) (*model.Tunnel, error) {
+func GetTunnelByAccessToken(ctx context.Context, token string) (*Tunnel, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var tunnel model.Tunnel
-	if err := conn.Where("access_token = ?", token).First(&tunnel).Error; err != nil {
+	var row tunnelRow
+	if err := conn.Where("access_token = ?", token).First(&row).Error; err != nil {
 		return nil, err
 	}
-	return &tunnel, nil
+	return (*Tunnel)(&row), nil
 }
 
 // CreateTunnel inserts a new logical tunnel while locking its referenced owner region.
-func CreateTunnel(ctx context.Context, tunnel *model.Tunnel) error {
+func CreateTunnel(ctx context.Context, tunnel *Tunnel) error {
 	return db.WithinTx(ctx, func(txCtx context.Context) error {
 		if tunnel.RegionID != nil {
 			if err := cpnode.LockRegionForReference(txCtx, tunnel.OwnerUserID, *tunnel.RegionID); err != nil {
 				return err
 			}
 		}
-		return db.DB(txCtx).Create(tunnel).Error
+		return db.DB(txCtx).Create((*tunnelRow)(tunnel)).Error
 	})
 }
 
 // UpdateTunnelFields updates selected tunnel fields while locking any referenced owner region.
-func UpdateTunnelFields(ctx context.Context, tunnel *model.Tunnel, fields ...string) error {
+func UpdateTunnelFields(ctx context.Context, tunnel *Tunnel, fields ...string) error {
 	return db.WithinTx(ctx, func(txCtx context.Context) error {
 		if tunnel.RegionID != nil {
 			if err := cpnode.LockRegionForReference(txCtx, tunnel.OwnerUserID, *tunnel.RegionID); err != nil {
@@ -83,15 +82,16 @@ func UpdateTunnelFields(ctx context.Context, tunnel *model.Tunnel, fields ...str
 			}
 		}
 		tx := db.DB(txCtx)
+		row := (*tunnelRow)(tunnel)
 		if len(fields) == 0 {
-			return tx.Save(tunnel).Error
+			return tx.Save(row).Error
 		}
-		return tx.Model(tunnel).Select(fields).Updates(tunnel).Error
+		return tx.Model(row).Select(fields).Updates(row).Error
 	})
 }
 
 // UpdateTunnelColumns applies partial column updates on a tunnel. Empty maps are no-ops.
-func UpdateTunnelColumns(ctx context.Context, tunnel *model.Tunnel, changes map[string]any) error {
+func UpdateTunnelColumns(ctx context.Context, tunnel *Tunnel, changes map[string]any) error {
 	if tunnel == nil || len(changes) == 0 {
 		return nil
 	}
@@ -99,28 +99,28 @@ func UpdateTunnelColumns(ctx context.Context, tunnel *model.Tunnel, changes map[
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Model(tunnel).Updates(changes).Error
+	return conn.Model((*tunnelRow)(tunnel)).Updates(changes).Error
 }
 
 // DeleteTunnel removes a tunnel along with its connectors, attachments, and L4 services atomically.
 func DeleteTunnel(ctx context.Context, id uint) error {
 	return db.WithinTx(ctx, func(txCtx context.Context) error {
 		tx := db.DB(txCtx)
-		if err := tx.Where("tunnel_id = ?", id).Delete(&model.TunnelAttachment{}).Error; err != nil {
+		if err := tx.Where("tunnel_id = ?", id).Delete(&tunnelAttachmentRow{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("tunnel_id = ?", id).Delete(&model.TunnelConnector{}).Error; err != nil {
+		if err := tx.Where("tunnel_id = ?", id).Delete(&tunnelConnectorRow{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("tunnel_id = ?", id).Delete(&model.TunnelService{}).Error; err != nil {
+		if err := tx.Where("tunnel_id = ?", id).Delete(&tunnelServiceRow{}).Error; err != nil {
 			return err
 		}
-		return tx.Delete(&model.Tunnel{}, id).Error
+		return tx.Delete(&tunnelRow{}, id).Error
 	})
 }
 
 // ListTunnelConnectors returns tunnel connectors optionally filtered by tunnelID.
-func ListTunnelConnectors(ctx context.Context, tunnelID uint) ([]model.TunnelConnector, error) {
+func ListTunnelConnectors(ctx context.Context, tunnelID uint) ([]TunnelConnector, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
@@ -129,28 +129,28 @@ func ListTunnelConnectors(ctx context.Context, tunnelID uint) ([]model.TunnelCon
 	if tunnelID > 0 {
 		q = q.Where("tunnel_id = ?", tunnelID)
 	}
-	var connectors []model.TunnelConnector
-	if err := q.Find(&connectors).Error; err != nil {
+	var rows []tunnelConnectorRow
+	if err := q.Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	return connectors, nil
+	return tunnelConnectorsFromRows(rows), nil
 }
 
 // GetTunnelConnectorByConnectorID loads one connector by its string connector_id.
-func GetTunnelConnectorByConnectorID(ctx context.Context, connectorID string) (*model.TunnelConnector, error) {
+func GetTunnelConnectorByConnectorID(ctx context.Context, connectorID string) (*TunnelConnector, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var connector model.TunnelConnector
-	if err := conn.Where("connector_id = ?", connectorID).First(&connector).Error; err != nil {
+	var row tunnelConnectorRow
+	if err := conn.Where("connector_id = ?", connectorID).First(&row).Error; err != nil {
 		return nil, err
 	}
-	return &connector, nil
+	return (*TunnelConnector)(&row), nil
 }
 
 // UpsertTunnelConnector inserts or updates a non-revoked connector belonging to the tunnel.
-func UpsertTunnelConnector(ctx context.Context, connector *model.TunnelConnector, heartbeat bool) error {
+func UpsertTunnelConnector(ctx context.Context, connector *TunnelConnector, heartbeat bool) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
@@ -160,14 +160,15 @@ func UpsertTunnelConnector(ctx context.Context, connector *model.TunnelConnector
 	if heartbeat {
 		columns = append(columns, "applied_revision", "status", "last_error", "connected_relays_json", "draining")
 	}
+	table := (tunnelConnectorRow{}).TableName()
 	result := conn.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "connector_id"}},
 		DoUpdates: clause.AssignmentColumns(columns),
 		Where: clause.Where{Exprs: []clause.Expression{
-			clause.Eq{Column: clause.Column{Table: connector.TableName(), Name: colTunnelID}, Value: connector.TunnelID},
-			clause.Eq{Column: clause.Column{Table: connector.TableName(), Name: "revoked_at"}, Value: nil},
+			clause.Eq{Column: clause.Column{Table: table, Name: colTunnelID}, Value: connector.TunnelID},
+			clause.Eq{Column: clause.Column{Table: table, Name: "revoked_at"}, Value: nil},
 		}},
-	}).Create(connector)
+	}).Create((*tunnelConnectorRow)(connector))
 	if result.Error == nil && result.RowsAffected == 0 {
 		return gorm.ErrRecordNotFound
 	}
@@ -183,7 +184,7 @@ func UpdateTunnelConnectorColumns(ctx context.Context, id uint, changes map[stri
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Model(&model.TunnelConnector{}).Where("id = ?", id).Updates(changes).Error
+	return conn.Model(&tunnelConnectorRow{}).Where("id = ?", id).Updates(changes).Error
 }
 
 // CountActiveTunnelConnectors counts non-revoked connectors seen on or after minSeenAt.
@@ -192,7 +193,7 @@ func CountActiveTunnelConnectors(ctx context.Context, tunnelID uint, minSeenAt t
 	if conn == nil {
 		return 0, db.ErrDatabaseNotInitialized
 	}
-	q := conn.Model(&model.TunnelConnector{}).
+	q := conn.Model(&tunnelConnectorRow{}).
 		Where("tunnel_id = ? AND revoked_at IS NULL AND last_seen_at IS NOT NULL AND last_seen_at >= ?", tunnelID, minSeenAt.UTC())
 	if excludeConnectorID != "" {
 		q = q.Where("connector_id <> ?", excludeConnectorID)
@@ -203,7 +204,7 @@ func CountActiveTunnelConnectors(ctx context.Context, tunnelID uint, minSeenAt t
 }
 
 // ListTunnelAttachments returns tunnel attachments filtered by optional tunnelID and connectorID.
-func ListTunnelAttachments(ctx context.Context, tunnelID uint, connectorID string) ([]model.TunnelAttachment, error) {
+func ListTunnelAttachments(ctx context.Context, tunnelID uint, connectorID string) ([]TunnelAttachment, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
@@ -215,15 +216,15 @@ func ListTunnelAttachments(ctx context.Context, tunnelID uint, connectorID strin
 	if connectorID != "" {
 		q = q.Where("connector_id = ?", connectorID)
 	}
-	var attachments []model.TunnelAttachment
-	if err := q.Find(&attachments).Error; err != nil {
+	var rows []tunnelAttachmentRow
+	if err := q.Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	return attachments, nil
+	return tunnelAttachmentsFromRows(rows), nil
 }
 
 // ReconcileConnectorAttachments upserts negotiated attachments and drains deselected edges atomically.
-func ReconcileConnectorAttachments(ctx context.Context, connectorID string, desired []model.TunnelAttachment) error {
+func ReconcileConnectorAttachments(ctx context.Context, connectorID string, desired []TunnelAttachment) error {
 	return db.WithinTx(ctx, func(txCtx context.Context) error {
 		tx := db.DB(txCtx)
 		keepEdgeIDs := make([]uint, 0, len(desired))
@@ -244,18 +245,18 @@ func ReconcileConnectorAttachments(ctx context.Context, connectorID string, desi
 					colLeaseExpiresAt,
 					colUpdatedAt,
 				}),
-			}).Create(item).Error; err != nil {
+			}).Create((*tunnelAttachmentRow)(item)).Error; err != nil {
 				return err
 			}
 		}
 
-		q := tx.Model(&model.TunnelAttachment{}).Where("connector_id = ? AND state IN ?", connectorID,
-			[]string{model.TunnelAttachmentStateConnecting, model.TunnelAttachmentStateActive})
+		q := tx.Model(&tunnelAttachmentRow{}).Where("connector_id = ? AND state IN ?", connectorID,
+			[]string{TunnelAttachmentStateConnecting, TunnelAttachmentStateActive})
 		if len(keepEdgeIDs) > 0 {
 			q = q.Where("edge_node_id NOT IN ?", keepEdgeIDs)
 		}
 		return q.Updates(map[string]any{
-			colState:       model.TunnelAttachmentStateDraining,
+			colState:       TunnelAttachmentStateDraining,
 			"primary_link": false,
 			colUpdatedAt:   time.Now().UTC(),
 		}).Error
@@ -276,12 +277,12 @@ func ReconcileEdgeTunnelAttachments(ctx context.Context, edgeID uint, proofs []V
 	changed := false
 	err := db.WithinTx(ctx, func(txCtx context.Context) error {
 		tx := db.DB(txCtx)
-		var existing []model.TunnelAttachment
-		q := tx.Where("edge_node_id = ? AND lease_expires_at > ? AND state <> ?", edgeID, now, model.TunnelAttachmentStateStale)
+		var existing []tunnelAttachmentRow
+		q := tx.Where("edge_node_id = ? AND lease_expires_at > ? AND state <> ?", edgeID, now, TunnelAttachmentStateStale)
 		if err := q.Find(&existing).Error; err != nil {
 			return err
 		}
-		byConnector := make(map[string]model.TunnelAttachment, len(existing))
+		byConnector := make(map[string]tunnelAttachmentRow, len(existing))
 		for _, att := range existing {
 			byConnector[att.ConnectorID] = att
 		}
@@ -294,8 +295,8 @@ func ReconcileEdgeTunnelAttachments(ctx context.Context, edgeID uint, proofs []V
 			}
 			verifiedConnectors[proof.ConnectorID] = struct{}{}
 			nextState := att.State
-			if nextState == model.TunnelAttachmentStateConnecting || nextState == model.TunnelAttachmentStateStale {
-				nextState = model.TunnelAttachmentStateActive
+			if nextState == TunnelAttachmentStateConnecting || nextState == TunnelAttachmentStateStale {
+				nextState = TunnelAttachmentStateActive
 				changed = true
 			}
 			updates := map[string]any{
@@ -304,7 +305,7 @@ func ReconcileEdgeTunnelAttachments(ctx context.Context, edgeID uint, proofs []V
 				"relay_verified_at": now,
 				colUpdatedAt:        now,
 			}
-			if err := tx.Model(&model.TunnelAttachment{}).Where("id = ? AND service_name = ?", att.ID, att.ServiceName).Updates(updates).Error; err != nil {
+			if err := tx.Model(&tunnelAttachmentRow{}).Where("id = ? AND service_name = ?", att.ID, att.ServiceName).Updates(updates).Error; err != nil {
 				return err
 			}
 		}
@@ -313,10 +314,10 @@ func ReconcileEdgeTunnelAttachments(ctx context.Context, edgeID uint, proofs []V
 			if _, ok := verifiedConnectors[att.ConnectorID]; ok {
 				continue
 			}
-			if att.State == model.TunnelAttachmentStateActive || att.State == model.TunnelAttachmentStateDraining {
+			if att.State == TunnelAttachmentStateActive || att.State == TunnelAttachmentStateDraining {
 				changed = true
-				if err := tx.Model(&model.TunnelAttachment{}).Where("id = ? AND service_name = ? AND state = ?", att.ID, att.ServiceName, att.State).Updates(map[string]any{
-					colState:     model.TunnelAttachmentStateStale,
+				if err := tx.Model(&tunnelAttachmentRow{}).Where("id = ? AND service_name = ? AND state = ?", att.ID, att.ServiceName, att.State).Updates(map[string]any{
+					colState:     TunnelAttachmentStateStale,
 					colUpdatedAt: now,
 				}).Error; err != nil {
 					return err
@@ -334,11 +335,11 @@ func DeleteTunnelAttachmentsByConnector(ctx context.Context, connectorID string)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Where("connector_id = ?", connectorID).Delete(&model.TunnelAttachment{}).Error
+	return conn.Where("connector_id = ?", connectorID).Delete(&tunnelAttachmentRow{}).Error
 }
 
 // ListTunnelServices returns L4 tunnel services optionally filtered by tunnelID.
-func ListTunnelServices(ctx context.Context, tunnelID uint) ([]model.TunnelService, error) {
+func ListTunnelServices(ctx context.Context, tunnelID uint) ([]TunnelService, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
@@ -347,45 +348,46 @@ func ListTunnelServices(ctx context.Context, tunnelID uint) ([]model.TunnelServi
 	if tunnelID > 0 {
 		q = q.Where("tunnel_id = ?", tunnelID)
 	}
-	var services []model.TunnelService
-	if err := q.Find(&services).Error; err != nil {
+	var rows []tunnelServiceRow
+	if err := q.Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	return services, nil
+	return tunnelServicesFromRows(rows), nil
 }
 
 // GetTunnelServiceByID loads a single tunnel L4 service by primary key.
-func GetTunnelServiceByID(ctx context.Context, id uint) (*model.TunnelService, error) {
+func GetTunnelServiceByID(ctx context.Context, id uint) (*TunnelService, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var service model.TunnelService
-	if err := conn.First(&service, id).Error; err != nil {
+	var row tunnelServiceRow
+	if err := conn.First(&row, id).Error; err != nil {
 		return nil, err
 	}
-	return &service, nil
+	return (*TunnelService)(&row), nil
 }
 
 // CreateTunnelService inserts a new tunnel L4 service.
-func CreateTunnelService(ctx context.Context, service *model.TunnelService) error {
+func CreateTunnelService(ctx context.Context, service *TunnelService) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Create(service).Error
+	return conn.Create((*tunnelServiceRow)(service)).Error
 }
 
 // UpdateTunnelServiceFields updates selected fields of an L4 tunnel service.
-func UpdateTunnelServiceFields(ctx context.Context, service *model.TunnelService, fields ...string) error {
+func UpdateTunnelServiceFields(ctx context.Context, service *TunnelService, fields ...string) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
+	row := (*tunnelServiceRow)(service)
 	if len(fields) == 0 {
-		return conn.Save(service).Error
+		return conn.Save(row).Error
 	}
-	return conn.Model(service).Select(fields).Updates(service).Error
+	return conn.Model(row).Select(fields).Updates(row).Error
 }
 
 // DeleteTunnelService deletes an L4 tunnel service by ID.
@@ -394,5 +396,5 @@ func DeleteTunnelService(ctx context.Context, id uint) error {
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Delete(&model.TunnelService{}, id).Error
+	return conn.Delete(&tunnelServiceRow{}, id).Error
 }

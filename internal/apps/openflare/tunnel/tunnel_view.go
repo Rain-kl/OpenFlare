@@ -56,7 +56,7 @@ func GetTopology(ctx context.Context) (*TunnelTopologyView, error) {
 	}, nil
 }
 
-func buildTunnelDeployView(ctx context.Context, tunnel *model.Tunnel) (*TunnelDeployView, error) {
+func buildTunnelDeployView(ctx context.Context, tunnel *cptunnel.Tunnel) (*TunnelDeployView, error) {
 	serverURL := resolveControlPlaneServerURL(ctx)
 	wrapped, err := EncodeBootstrapToken(serverURL, bootstrapKindTunnel, tunnel.AccessToken)
 	if err != nil {
@@ -79,19 +79,19 @@ func buildTunnelDeployView(ctx context.Context, tunnel *model.Tunnel) (*TunnelDe
 
 func buildTunnelView(
 	ctx context.Context,
-	tunnel *model.Tunnel,
+	tunnel *cptunnel.Tunnel,
 	onlineConnectors int,
 	activeAttachments int,
 	boundRoutesCount int64,
 ) TunnelView {
-	status := model.TunnelNodeStatusOffline
+	status := cptunnel.TunnelNodeStatusOffline
 	switch {
 	case tunnel.IsQuarantined():
-		status = model.TunnelNodeStatusQuarantined
+		status = cptunnel.TunnelNodeStatusQuarantined
 	case !tunnel.Enabled:
 		status = "disabled"
 	case onlineConnectors > 0 && activeAttachments > 0:
-		status = model.TunnelNodeStatusOnline
+		status = cptunnel.TunnelNodeStatusOnline
 	case onlineConnectors > 0:
 		status = "degraded"
 	}
@@ -125,7 +125,7 @@ func buildTunnelView(
 	}
 }
 
-func buildConnectorView(ctx context.Context, c *model.TunnelConnector, now time.Time, offlineWindow time.Duration) TunnelConnectorView {
+func buildConnectorView(ctx context.Context, c *cptunnel.Connector, now time.Time, offlineWindow time.Duration) TunnelConnectorView {
 	wsConnected := websocket.IsConnectorConnected(c.ConnectorID)
 	var connectedRelays []protocol.TunnelConnectedRelayReport
 	if trimmed := strings.TrimSpace(c.ConnectedRelaysJSON); trimmed != "" && trimmed != "[]" {
@@ -161,20 +161,20 @@ func buildConnectorView(ctx context.Context, c *model.TunnelConnector, now time.
 	}
 }
 
-func computeConnectorEffectiveStatus(c *model.TunnelConnector, wsConnected bool, now time.Time, offlineWindow time.Duration) string {
+func computeConnectorEffectiveStatus(c *cptunnel.Connector, wsConnected bool, now time.Time, offlineWindow time.Duration) string {
 	if c.IsRevoked() {
-		return model.TunnelNodeStatusQuarantined
+		return cptunnel.TunnelNodeStatusQuarantined
 	}
 	if c.Draining {
-		return model.TunnelNodeStatusDraining
+		return cptunnel.TunnelNodeStatusDraining
 	}
 	if wsConnected || (c.LastSeenAt != nil && now.Sub(*c.LastSeenAt) <= offlineWindow) {
-		return model.TunnelNodeStatusOnline
+		return cptunnel.TunnelNodeStatusOnline
 	}
-	return model.TunnelNodeStatusOffline
+	return cptunnel.TunnelNodeStatusOffline
 }
 
-func buildAttachmentView(att *model.TunnelAttachment, edges map[uint]cpnode.BasicMeta) TunnelAttachmentView {
+func buildAttachmentView(att *cptunnel.Attachment, edges map[uint]cpnode.BasicMeta) TunnelAttachmentView {
 	edge := edges[att.EdgeNodeID]
 	return TunnelAttachmentView{
 		ID:              att.ID,
@@ -195,7 +195,7 @@ func buildAttachmentView(att *model.TunnelAttachment, edges map[uint]cpnode.Basi
 	}
 }
 
-func loadAttachmentEdges(ctx context.Context, attachments []model.TunnelAttachment) (map[uint]cpnode.BasicMeta, error) {
+func loadAttachmentEdges(ctx context.Context, attachments []cptunnel.Attachment) (map[uint]cpnode.BasicMeta, error) {
 	ids := make([]uint, 0)
 	for _, att := range attachments {
 		if att.EdgeNodeID != 0 {

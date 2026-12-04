@@ -17,6 +17,7 @@ import (
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
+	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 )
@@ -311,7 +312,7 @@ func buildTunnelAttachmentLink(att tunnel.TunnelAttachmentView, known map[string
 	}
 	if att.LeaseExpiresAt != nil && att.LeaseExpiresAt.After(now) {
 		link.Status = candidateStatus
-		if att.State == model.TunnelAttachmentStateActive && att.RelayVerifiedAt != nil {
+		if att.State == cptunnel.TunnelAttachmentStateActive && att.RelayVerifiedAt != nil {
 			link.Status = linkStatusConnected
 			if att.RTTMs > 0 {
 				rtt := float64(att.RTTMs)
@@ -342,7 +343,7 @@ func (s *Snapshot) addObservedComputeEdgeLinks(
 			ID:             fmt.Sprintf("compute-ingress:%d:%d", att.EdgeNodeID, att.ComputeNodeID),
 			Source:         from,
 			Target:         to,
-			Protocol:       model.TunnelTransportNoise,
+			Protocol:       cptunnel.TunnelTransportNoise,
 			Status:         status,
 			RTTMs:          rttPtr,
 			ObservedAt:     att.ObservedAt,

@@ -13,7 +13,7 @@ import (
 
 // EdgeTunnelService carries an L4 service binding alongside its parent tunnel token and public ID.
 type EdgeTunnelService struct {
-	model.TunnelService
+	TunnelService
 	TunnelPublicID string
 	TunnelToken    string
 }
@@ -27,22 +27,25 @@ type OwnerTunnelServicePortScope struct {
 }
 
 // ListEdgeAuthorizedTunnelAttachments returns current grants inside the Edge's region scope.
-func ListEdgeAuthorizedTunnelAttachments(ctx context.Context, node *model.OpenFlareNode, now time.Time) ([]model.TunnelAttachment, error) {
+func ListEdgeAuthorizedTunnelAttachments(ctx context.Context, node *model.OpenFlareNode, now time.Time) ([]TunnelAttachment, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var attachments []model.TunnelAttachment
+	var rows []tunnelAttachmentRow
 	err := conn.Table("of_tunnel_attachments AS a").Select("a.*").
 		Joins("JOIN of_tunnels AS t ON t.id = a.tunnel_id AND t.owner_user_id = ?", node.OwnerUserID).
 		Where("a.edge_node_id = ? AND a.lease_expires_at > ? AND a.state IN ?", node.ID, now.UTC(),
-			[]string{model.TunnelAttachmentStateConnecting, model.TunnelAttachmentStateActive, model.TunnelAttachmentStateDraining}).
+			[]string{TunnelAttachmentStateConnecting, TunnelAttachmentStateActive, TunnelAttachmentStateDraining}).
 		Where("t.enabled = ? AND t.quarantined_at IS NULL", true).
 		Where(`t.region_id = 0 OR EXISTS (
 			SELECT 1 FROM of_node_tag_bindings AS b JOIN of_node_tags AS g ON g.id = b.tag_id
 			WHERE b.node_id = ? AND g.id = t.region_id AND g.owner_user_id = t.owner_user_id AND g.kind = ?)`, node.NodeID, model.NodeTagRegion).
-		Order("a.id").Scan(&attachments).Error
-	return attachments, err
+		Order("a.id").Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	return tunnelAttachmentsFromRows(rows), nil
 }
 
 // ListEdgeTunnelServices returns L4 ports pinned to edge node or attached tunnels in region scope.

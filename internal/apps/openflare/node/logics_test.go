@@ -15,6 +15,7 @@ import (
 
 	cf "github.com/Rain-kl/OpenFlare/internal/apps/openflare/cloudflare"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	infrasettings "github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -44,8 +45,8 @@ func setupNodeTestDB(t *testing.T) func() {
 		&model.OpenFlareNodeTagBinding{},
 		&model.SystemConfig{},
 		&fixtures.OpenFlareApplyLog{},
-		&model.Tunnel{},
-		&model.TunnelService{},
+		&fixtures.Tunnel{},
+		&fixtures.TunnelService{},
 	))
 
 	db.SetDB(sqliteDB)
@@ -451,10 +452,10 @@ func TestSetTunnelIngressPortRejectsL4Conflict(t *testing.T) {
 		NodeType: "edge_node", Engine: "pingora", TunnelIngressPort: 7443,
 	}
 	require.NoError(t, conn.Create(&node).Error)
-	tun := model.Tunnel{OwnerUserID: 7, TunnelID: "tun-port", Name: "tun-port", Enabled: true}
+	tun := fixtures.Tunnel{OwnerUserID: 7, TunnelID: "tun-port", Name: "tun-port", Enabled: true}
 	require.NoError(t, conn.Create(&tun).Error)
-	svc := model.TunnelService{
-		TunnelID: tun.ID, Name: "ssh", ServiceType: model.TunnelTransportTCP,
+	svc := fixtures.TunnelService{
+		TunnelID: tun.ID, Name: "ssh", ServiceType: cptunnel.TunnelTransportTCP,
 		EdgeNodeID: node.ID, ListenPort: 2222, TargetAddr: "127.0.0.1:22", Enabled: true,
 	}
 	require.NoError(t, conn.Create(&svc).Error)

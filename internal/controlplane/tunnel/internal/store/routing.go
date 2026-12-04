@@ -9,7 +9,6 @@ import (
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 )
 
@@ -19,7 +18,7 @@ func IncrementConfigRevision(ctx context.Context, tunnelID uint) error {
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Model(&model.Tunnel{}).Where("id = ?", tunnelID).
+	return conn.Model(&tunnelRow{}).Where("id = ?", tunnelID).
 		UpdateColumn("config_revision", gorm.Expr("config_revision + 1")).Error
 }
 
@@ -39,7 +38,7 @@ func ListRoutes(ctx context.Context, ownerID uint64) ([]Route, error) {
 		return nil, db.ErrDatabaseNotInitialized
 	}
 	var rows []Route
-	err := conn.Model(&model.Tunnel{}).Select("id", "tunnel_id", "region_id", "quarantined_at", "updated_at").
+	err := conn.Model(&tunnelRow{}).Select("id", "tunnel_id", "region_id", "quarantined_at", "updated_at").
 		Where("owner_user_id = ? AND enabled = ?", ownerID, true).Order("id").Find(&rows).Error
 	return rows, err
 }
@@ -65,7 +64,7 @@ func ListVerifiedAttachments(ctx context.Context, ownerID uint64, now time.Time)
 		Joins("JOIN of_tunnels AS t ON t.id = a.tunnel_id").
 		Where("t.owner_user_id = ? AND t.enabled = ? AND t.region_id IS NOT NULL", ownerID, true).
 		Where("a.state IN ? AND a.relay_verified_at IS NOT NULL AND a.lease_expires_at > ?",
-			[]string{model.TunnelAttachmentStateActive, model.TunnelAttachmentStateDraining}, now).
+			[]string{TunnelAttachmentStateActive, TunnelAttachmentStateDraining}, now).
 		Scan(&rows).Error
 	return rows, err
 }
