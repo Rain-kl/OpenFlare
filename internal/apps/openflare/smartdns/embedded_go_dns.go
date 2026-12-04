@@ -20,6 +20,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
 	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/pkg/cache/ram"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -219,7 +220,7 @@ func latencyPercentiles(samples []float64) (p50, p95, p99 float64) {
 // EmbeddedGoDNSServer runs a pure-Go authoritative miekg/dns UDP+TCP server fed by SnapshotManager.
 type EmbeddedGoDNSServer struct {
 	listenAddr string
-	snapshots  *SnapshotManager
+	snapshots  *publication.DNSSnapshotManager
 	cache      *ram.Cache[string, cachedDNSAnswer]
 	hysteresis *cpdns.HysteresisTracker
 	rrl        *prefixRRL
@@ -234,7 +235,7 @@ type EmbeddedGoDNSServer struct {
 }
 
 // NewEmbeddedGoDNSServer constructs an in-process authoritative Go DNS server.
-func NewEmbeddedGoDNSServer(listenAddr string, snapshots *SnapshotManager) *EmbeddedGoDNSServer {
+func NewEmbeddedGoDNSServer(listenAddr string, snapshots *publication.DNSSnapshotManager) *EmbeddedGoDNSServer {
 	if snapshots == nil {
 		snapshots = defaultSnapshotManager
 	}

@@ -50,7 +50,7 @@ var allowedControlPlaneDeps = map[string][]string{
 	"nodeops":        {"node", "networkquality", "compute", "site", "observability"},
 	"publication": {
 		"node", "site", "security", "certificate", "pages", "compute",
-		"tunnel", "performance", "dns/smartdns", "dns/pointing", "networkquality",
+		"tunnel", "performance", "dns/smartdns", "dns/pointing", "networkquality", "observability",
 	},
 	"orchestrator": {
 		"node", "site", "security", "certificate", "pages", "compute",

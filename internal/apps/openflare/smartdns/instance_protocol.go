@@ -49,7 +49,7 @@ func RecordDNSHeartbeat(ctx context.Context, session *cpdns.InstanceSession, req
 	if err != nil {
 		return nil, err
 	}
-	if bundle := DefaultSnapshotManager().Current(); bundle != nil {
+	if bundle := defaultSnapshotManager.Current(); bundle != nil {
 		resp.SnapshotVersion = bundle.Version()
 		resp.SnapshotETag = bundle.ETag
 	}

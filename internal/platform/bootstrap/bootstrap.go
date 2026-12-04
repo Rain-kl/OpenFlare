@@ -60,6 +60,9 @@ func RegisterSecurityDomainEvents() {
 		listener.OnSmartDNSSnapshotDirty(func(ctx context.Context, _ listener.SmartDNSSnapshotDirty) {
 			smartdns.NotifySnapshotDirty(ctx)
 		})
+		listener.OnDNSSnapshotPublished(func(ctx context.Context, _ listener.DNSSnapshotPublished) {
+			websocket.NotifyDNSSnapshotChanged(ctx)
+		})
 		listener.OnDNSInstanceDisconnected(func(ctx context.Context, event listener.DNSInstanceDisconnected) {
 			websocket.DisconnectDNSInstance(ctx, event.InstanceID, event.Reason)
 		})

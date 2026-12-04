@@ -14,6 +14,7 @@ import (
 	ofgeoip "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	pkggeoip "github.com/Rain-kl/OpenFlare/pkg/geoip"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
@@ -80,7 +81,7 @@ func SimulateResolution(ctx context.Context, input SimulateInput) (*SimulateResu
 		return nil, newLogicError(http.StatusBadRequest, errSimulatorQTypeInvalid)
 	}
 
-	bundle, err := DefaultSnapshotManager().EnsureCurrent(ctx)
+	bundle, err := defaultSnapshotManager.EnsureCurrent(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -219,7 +220,7 @@ func syncSimClientGeo(profile *qualityapi.ClientProfile, simClient *SimulatorCli
 
 func resolveSimulatorPolicy(
 	ctx context.Context,
-	bundle *CompiledSnapshotBundle,
+	bundle *publication.CompiledDNSSnapshot,
 	policyID *uint,
 	domain string,
 ) (protocol.DNSSnapshotPolicy, error) {

@@ -84,7 +84,7 @@ func GetOverview(ctx context.Context, instanceID, window string) (*OverviewResul
 		Series:           []OverviewSeriesPoint{},
 	}
 
-	if bundle := DefaultSnapshotManager().Current(); bundle != nil {
+	if bundle := defaultSnapshotManager.Current(); bundle != nil {
 		out.SnapshotVersion = bundle.Envelope.Version
 		out.SnapshotETag = bundle.ETag
 		domainSet := make(map[string]struct{})
