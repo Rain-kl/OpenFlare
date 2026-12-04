@@ -30,7 +30,7 @@ import (
 func TestOFCHeartbeatDirectory(t *testing.T) {
 	t.Cleanup(setupAgentAuthTestDB(t))
 	ctx := context.Background()
-	now := time.Now()
+	now := time.Now().UTC()
 	makeNode := func(id string) model.OpenFlareNode {
 		return model.OpenFlareNode{
 			OwnerUserID: 1, NodeID: id, AccessToken: "test-" + id, IP: "8.8.8.8", OFCPeerListenPort: 9443,
@@ -176,7 +176,7 @@ func TestOFCHeartbeatDirectory(t *testing.T) {
 	previousPeer := *peer
 	applyNodeRuntime(ctx, peer, protocol.NodePayload{IP: "1.1.1.1", Engine: enginePingora, OFCPeer: ad(peer.NodeID, 9443)}, true)
 	require.NoError(t, persistNodeRuntime(ctx, &previousPeer, peer))
-	neighbors, err = listOFCNeighbors(ctx, target, time.Now().Add(-ofcPeerLifetime))
+	neighbors, err = listOFCNeighbors(ctx, target, time.Now().UTC().Add(-ofcPeerLifetime))
 	require.NoError(t, err)
 	require.True(t, slices.ContainsFunc(neighbors, func(neighbor protocol.OFCNeighbor) bool {
 		return neighbor.NodeID == peer.NodeID && neighbor.Address == "1.1.1.1:9443"
@@ -191,7 +191,7 @@ func TestOFCHeartbeatDirectory(t *testing.T) {
 	unownedA.OwnerUserID, unownedB.OwnerUserID = 0, 0
 	require.Zero(t, publish(unownedA, ad(unownedA.NodeID, 9443)).OFCPeerPort)
 	require.Zero(t, publish(unownedB, ad(unownedB.NodeID, 9443)).OFCPeerPort)
-	neighbors, err = listOFCNeighbors(ctx, firstOwner, time.Now().Add(-ofcPeerLifetime))
+	neighbors, err = listOFCNeighbors(ctx, firstOwner, time.Now().UTC().Add(-ofcPeerLifetime))
 	require.NoError(t, err)
 	require.Len(t, neighbors, 1)
 	require.Equal(t, secondOwner.NodeID, neighbors[0].NodeID)
@@ -215,7 +215,7 @@ func TestOFCAdaptiveTopologyHandover(t *testing.T) {
 	})
 
 	policy := model.OFCPolicy{AdaptiveTopology: true}
-	ctx, now := context.WithValue(t.Context(), ofcPolicyKey{}, policy), time.Now()
+	ctx, now := context.WithValue(t.Context(), ofcPolicyKey{}, policy), time.Now().UTC()
 	nodes := make([]model.OpenFlareNode, 11)
 	reports := make([][]protocol.OFCLinkObservation, len(nodes))
 	for i := range nodes {
@@ -387,7 +387,7 @@ func ofcNeighborIDs(neighbors []protocol.OFCNeighbor) []string {
 
 func TestOFCOwnerBoundaryExcludesUnownedAndCrossOwner(t *testing.T) {
 	t.Cleanup(setupAgentAuthTestDB(t))
-	now := time.Now()
+	now := time.Now().UTC()
 	observations := func(peers ...protocol.OFCLinkObservation) string {
 		body, err := json.Marshal(peers)
 		require.NoError(t, err)

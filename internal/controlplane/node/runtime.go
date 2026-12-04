@@ -68,7 +68,7 @@ func collectHeartbeatChanges(previous, current RuntimeState) map[string]any {
 	appendIfChanged("ofc_peer_certificate", previous.OFCPeerCertificate, current.OFCPeerCertificate)
 	appendIfChanged("ofc_peer_links_json", previous.OFCPeerLinksJSON, current.OFCPeerLinksJSON)
 	if !lastSeenAtEqual(previous.OFCPeerLinksAt, current.OFCPeerLinksAt) {
-		changes["ofc_peer_links_at"] = current.OFCPeerLinksAt
+		changes["ofc_peer_links_at"] = utcTimePtr(current.OFCPeerLinksAt)
 	}
 	appendIfChanged("openresty_message", previous.OpenrestyMessage, current.OpenrestyMessage)
 	appendIfChanged("openresty_connections", previous.OpenrestyConnections, current.OpenrestyConnections)
@@ -85,11 +85,19 @@ func collectHeartbeatChanges(previous, current RuntimeState) map[string]any {
 		changes["geo_longitude"] = current.GeoLongitude
 	}
 	if !lastSeenAtEqual(previous.LastSeenAt, current.LastSeenAt) {
-		changes["last_seen_at"] = current.LastSeenAt
+		changes["last_seen_at"] = utcTimePtr(current.LastSeenAt)
 		changes["compute_capacity_json"] = current.ComputeCapacityJSON
-		changes["compute_capacity_at"] = current.ComputeCapacityAt
+		changes["compute_capacity_at"] = utcTimePtr(current.ComputeCapacityAt)
 	}
 	return changes
+}
+
+func utcTimePtr(value *time.Time) *time.Time {
+	if value == nil {
+		return nil
+	}
+	utc := value.UTC()
+	return &utc
 }
 
 func coordinatesEqual(before *float64, after *float64) bool {

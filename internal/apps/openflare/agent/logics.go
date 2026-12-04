@@ -259,9 +259,9 @@ func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload p
 		}
 	}
 
-	reportedAt := time.Now()
+	reportedAt := time.Now().UTC()
 	if authNode.LastSeenAt != nil {
-		reportedAt = *authNode.LastSeenAt
+		reportedAt = authNode.LastSeenAt.UTC()
 	}
 	PersistHeartbeatObservability(ctx, authNode.NodeID, payload, reportedAt)
 	if changed, proofErr := tunnel.VerifyEdgeTunnelReport(ctx, authNode, payload.TunnelIngress, reportedAt); proofErr != nil {
@@ -358,7 +358,7 @@ func reconcileHeartbeatEdgeUpdate(ctx context.Context, authNode *model.OpenFlare
 
 // ReportApplyLog records an agent apply result.
 func ReportApplyLog(ctx context.Context, payload protocol.ApplyLogPayload) (*publication.ApplyLog, error) {
-	now := time.Now()
+	now := time.Now().UTC()
 	payload = normalizeApplyLogPayload(payload)
 	if payload.NodeID == "" {
 		return nil, newAgentValidationError(errNodeIDRequired)

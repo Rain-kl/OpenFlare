@@ -77,7 +77,7 @@ func queryMetrics(ctx context.Context, projectID uint, filter metricQuery) ([]an
 		ProjectID:     projectID,
 		DeploymentID:  filter.DeploymentID,
 		NodeID:        filter.NodeID,
-		Since:         time.Now().Add(-time.Duration(filter.Hours) * time.Hour),
+		Since:         time.Now().UTC().Add(-time.Duration(filter.Hours) * time.Hour),
 		BucketSeconds: int64(bucket / time.Second),
 	})
 }

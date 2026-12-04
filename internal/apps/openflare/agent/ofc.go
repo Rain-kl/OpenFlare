@@ -43,7 +43,7 @@ func applyOFCPeer(ctx context.Context, node *model.OpenFlareNode, report *protoc
 	if report == nil || report.Port == 0 || report.Port != node.OFCPeerListenPort || !ofcEligible(node) {
 		return
 	}
-	if validateOFCCertificate(node.NodeID, report.Certificate, time.Now()) {
+	if validateOFCCertificate(node.NodeID, report.Certificate, time.Now().UTC()) {
 		node.OFCPeerPort, node.OFCPeerCertificate = report.Port, report.Certificate
 		node.OFCPeerLinksJSON = encodeOFCLinkObservations(ctx, node.NodeID, report)
 		if node.OFCPeerLinksJSON != "" {
@@ -126,7 +126,7 @@ func describeOFCNeighbors(ctx context.Context, node *model.OpenFlareNode) (map[s
 	if node.OFCPeerPort == 0 || !ofcEligible(node) {
 		return nil, nil
 	}
-	neighbors, err := listOFCNeighbors(ctx, node, time.Now().Add(-ofcPeerLifetime))
+	neighbors, err := listOFCNeighbors(ctx, node, time.Now().UTC().Add(-ofcPeerLifetime))
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +161,7 @@ func describeOFCFillOwners(ctx context.Context, node *model.OpenFlareNode) (map[
 	if node.OFCPeerPort == 0 || !ofcEligible(node) {
 		return nil, nil
 	}
-	candidates, err := repository.ListOpenFlareOFCFillCandidates(ctx, node.OFCScope(), time.Now().Add(-ofcPeerLifetime))
+	candidates, err := repository.ListOpenFlareOFCFillCandidates(ctx, node.OFCScope(), time.Now().UTC().Add(-ofcPeerLifetime))
 	if err != nil {
 		return nil, err
 	}
