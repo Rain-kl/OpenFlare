@@ -21,6 +21,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
 	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
+	cpidentity "github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -136,9 +137,9 @@ func TestOAuthAndReadOnlyTransports(t *testing.T) {
 	checkRead(refreshed.AccessToken, "/nodes", http.StatusUnauthorized)
 
 	personalToken := "at_existing_personal_access_token"
-	personalTokenRecord := model.AccessToken{
-		UserID: 991, Name: "MCP integration", TokenHash: model.HashToken(personalToken),
-		MaskedToken: model.MaskTokenString(personalToken), IsAdmin: true,
+	personalTokenRecord := fixtures.AccessToken{
+		UserID: 991, Name: "MCP integration", TokenHash: cpidentity.HashToken(personalToken),
+		MaskedToken: cpidentity.MaskTokenString(personalToken), IsAdmin: true,
 	}
 	require.NoError(t, database.Create(&personalTokenRecord).Error)
 	personalClient := &http.Client{Transport: authorizationTransport{base: client.Transport, token: personalToken}}
@@ -159,9 +160,9 @@ func TestOAuthAndReadOnlyTransports(t *testing.T) {
 	require.Contains(t, toolNames, "openflare_site_overview")
 
 	readOnlyToken := "at_existing_read_only_token"
-	require.NoError(t, database.Create(&model.AccessToken{
-		UserID: 991, Name: "MCP read only", TokenHash: model.HashToken(readOnlyToken),
-		MaskedToken: model.MaskTokenString(readOnlyToken), IsAdmin: false,
+	require.NoError(t, database.Create(&fixtures.AccessToken{
+		UserID: 991, Name: "MCP read only", TokenHash: cpidentity.HashToken(readOnlyToken),
+		MaskedToken: cpidentity.MaskTokenString(readOnlyToken), IsAdmin: false,
 	}).Error)
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, mcpURL, strings.NewReader("{}"))
 	require.NoError(t, err)
@@ -171,10 +172,10 @@ func TestOAuthAndReadOnlyTransports(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, denied.StatusCode)
 	require.NoError(t, denied.Body.Close())
 
-	require.NoError(t, database.Model(&model.User{}).Where("id = ?", 991).Update("is_admin", false).Error)
+	require.NoError(t, database.Model(&fixtures.User{}).Where("id = ?", 991).Update("is_admin", false).Error)
 	_, err = session.ListTools(ctx, nil)
 	require.Error(t, err)
-	require.NoError(t, database.Model(&model.User{}).Where("id = ?", 991).Update("is_admin", true).Error)
+	require.NoError(t, database.Model(&fixtures.User{}).Where("id = ?", 991).Update("is_admin", true).Error)
 	revoke, err := http.NewRequestWithContext(ctx, http.MethodDelete, server.URL+"/api/v1/admin/automation/grants", nil)
 	require.NoError(t, err)
 	revoked, err := client.Do(revoke)
@@ -394,7 +395,7 @@ func automationTestServer(t *testing.T, useTLS bool) (*httptest.Server, *gorm.DB
 	config.Config.App.SessionSecret = "test fixture secret with at least 32 bytes"
 	config.Config.App.SessionCookieName = "automation_test"
 	database := testdb.OpenMigratedSQLite(t)
-	user := model.User{ID: 991, Username: "automation-admin", Email: "automation@openflare.test", IsAdmin: true, IsActive: true}
+	user := fixtures.User{ID: 991, Username: "automation-admin", Email: "automation@openflare.test", IsAdmin: true, IsActive: true}
 	require.NoError(t, database.Create(&user).Error)
 	require.NoError(t, database.Create(&fixtures.OpenFlareNode{
 		ID: 42, NodeID: "demo-edge", Name: "Demo Edge", NodeType: "edge_node",

@@ -9,13 +9,13 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/gin-gonic/gin"
 )
 
 // LogForAudit 将登录鉴权审计日志写入 Logger
-func LogForAudit(ctx context.Context, user *model.User, c *gin.Context) {
+func LogForAudit(ctx context.Context, user *identity.User, c *gin.Context) {
 	auditLog := loginRequiredAuditLog{
 		UserID:     user.ID,
 		Username:   user.Username,

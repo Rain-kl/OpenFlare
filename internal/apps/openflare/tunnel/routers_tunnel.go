@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/gin-gonic/gin"
@@ -107,7 +107,7 @@ func CreateTunnelHandler(c *gin.Context) {
 	if !httpx.BindJSON(c, &input) {
 		return
 	}
-	if user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey); ok {
+	if user, ok := oauth.GetFromContext[*identity.User](c, oauth.UserObjKey); ok {
 		input.ownerID = user.ID
 	}
 	view, err := CreateTunnel(c.Request.Context(), input)
@@ -140,7 +140,7 @@ func UpdateTunnelHandler(c *gin.Context) {
 	if !httpx.BindJSON(c, &input) {
 		return
 	}
-	if user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey); ok {
+	if user, ok := oauth.GetFromContext[*identity.User](c, oauth.UserObjKey); ok {
 		input.ownerID = user.ID
 	}
 	view, err := UpdateTunnel(c.Request.Context(), id, input)

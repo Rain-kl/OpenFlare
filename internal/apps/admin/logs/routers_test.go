@@ -18,6 +18,7 @@ import (
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
@@ -36,7 +37,7 @@ func setupLogsTestRouter(t *testing.T, enableLogstore bool) (*gin.Engine, *gorm.
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if err := gormDB.AutoMigrate(&model.SystemConfig{}, &model.User{}, &analyticsmodel.UserAccessLog{}); err != nil {
+	if err := gormDB.AutoMigrate(&model.SystemConfig{}, &fixtures.User{}, &analyticsmodel.UserAccessLog{}); err != nil {
 		t.Fatalf("auto migrate: %v", err)
 	}
 	db.SetDB(gormDB)
@@ -115,7 +116,7 @@ func TestGetAccessLogsAndAnalytics(t *testing.T) {
 
 	r, gormDB := setupLogsTestRouter(t, true)
 	now := time.Now().UTC()
-	users := []model.User{
+	users := []fixtures.User{
 		{ID: 101, Username: "alice", Nickname: "Alice Admin", Email: "alice@example.com"},
 		{ID: 102, Username: "bob", Nickname: "Bob Ops", Email: "bob@example.com"},
 	}

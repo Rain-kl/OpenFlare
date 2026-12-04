@@ -48,7 +48,7 @@ func setupPushIntegrationTest(t *testing.T) (*gorm.DB, func()) {
 	)
 	require.NoError(t, err)
 
-	sysUser := &model.User{
+	sysUser := &fixtures.User{
 		ID:       999,
 		Username: "system",
 		Nickname: "系统",
@@ -125,18 +125,23 @@ func TestAdminLoginPushIntegration(t *testing.T) {
 
 	enablePushEvent(t, dbConn, AdminLogin.Key, channel.Name, []string{"ops_team"})
 
-	adminUser := &model.User{
+	adminUser := &fixtures.User{
 		ID:       1001,
 		Username: "super_admin",
 		IsAdmin:  true,
 		IsActive: true,
 	}
 	require.NoError(t, dbConn.Create(adminUser).Error)
+	adminRef := &listener.AdminUserRef{
+		ID:       adminUser.ID,
+		Username: adminUser.Username,
+		IsAdmin:  adminUser.IsAdmin,
+	}
 
 	t.Run("admin login emits push task with user and ip", func(t *testing.T) {
 		dbConn.Where("task_type = ?", push.SendNotificationTask).Delete(&model.TaskExecution{})
 
-		listener.EmitAdminLoggedIn(context.Background(), adminUser, "203.0.113.42")
+		listener.EmitAdminLoggedIn(context.Background(), adminRef, "203.0.113.42")
 		waitForAsyncTrigger(t)
 
 		var execution model.TaskExecution
@@ -155,7 +160,7 @@ func TestAdminLoginPushIntegration(t *testing.T) {
 	t.Run("non-admin login does not trigger push", func(t *testing.T) {
 		dbConn.Where("task_type = ?", push.SendNotificationTask).Delete(&model.TaskExecution{})
 
-		nonAdmin := &model.User{
+		nonAdmin := &fixtures.User{
 			ID:       2002,
 			Username: "regular_user",
 			IsAdmin:  false,
@@ -163,7 +168,11 @@ func TestAdminLoginPushIntegration(t *testing.T) {
 		}
 		require.NoError(t, dbConn.Create(nonAdmin).Error)
 
-		listener.EmitAdminLoggedIn(context.Background(), nonAdmin, "198.51.100.1")
+		listener.EmitAdminLoggedIn(context.Background(), &listener.AdminUserRef{
+			ID:       nonAdmin.ID,
+			Username: nonAdmin.Username,
+			IsAdmin:  nonAdmin.IsAdmin,
+		}, "198.51.100.1")
 		waitForAsyncTrigger(t)
 
 		assert.Equal(t, int64(0), countPushTasks(t, dbConn))
@@ -178,7 +187,7 @@ func TestAdminLoginPushIntegration(t *testing.T) {
 		require.NoError(t, dbConn.Save(&event).Error)
 		store.DeleteActivePushEventCache(context.Background(), AdminLogin.Key)
 
-		listener.EmitAdminLoggedIn(context.Background(), adminUser, "10.0.0.1")
+		listener.EmitAdminLoggedIn(context.Background(), adminRef, "10.0.0.1")
 		waitForAsyncTrigger(t)
 
 		assert.Equal(t, int64(0), countPushTasks(t, dbConn))

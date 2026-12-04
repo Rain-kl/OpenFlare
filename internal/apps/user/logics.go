@@ -76,8 +76,8 @@ type createTokenRequest struct {
 }
 
 type tokenResponse struct {
-	Token  string            `json:"token"`
-	Record model.AccessToken `json:"record"`
+	Token  string               `json:"token"`
+	Record identity.AccessToken `json:"record"`
 }
 
 // LoginEmailVerificationStatus 登录邮箱验证的处理结果。
@@ -99,7 +99,7 @@ type LoginEmailVerificationResult struct {
 }
 
 type loginOutcome struct {
-	User               *model.User
+	User               *identity.User
 	NeedChangePassword bool
 }
 
@@ -289,7 +289,7 @@ func verifyEmailCode(ctx context.Context, email, scene, code string) bool {
 	return true
 }
 
-func processLoginEmailVerification(ctx context.Context, code string, user *model.User) (LoginEmailVerificationResult, error) {
+func processLoginEmailVerification(ctx context.Context, code string, user *identity.User) (LoginEmailVerificationResult, error) {
 	if code != "" {
 		if !verifyEmailCode(ctx, user.Email, "login", code) {
 			return LoginEmailVerificationResult{
@@ -398,7 +398,7 @@ func authenticatePasswordLogin(ctx context.Context, clientIP string, req loginRe
 	}, nil
 }
 
-func registerPasswordUser(ctx context.Context, req registerRequest) (*model.User, error) {
+func registerPasswordUser(ctx context.Context, req registerRequest) (*identity.User, error) {
 	if !readBoolConfig(ctx, model.ConfigKeyRegistrationEnabled, false) ||
 		!readBoolConfig(ctx, model.ConfigKeyPasswordRegisterEnabled, false) {
 		return nil, badRequestError(errRegistrationDisabled)
@@ -438,7 +438,7 @@ func registerPasswordUser(ctx context.Context, req registerRequest) (*model.User
 		nickname = req.Username
 	}
 
-	user := model.User{
+	user := identity.User{
 		ID:          idgen.NextUint64ID(),
 		Username:    req.Username,
 		Nickname:    nickname,
@@ -502,7 +502,7 @@ func isValidEmailFormat(raw string) bool {
 	return ok && strings.Contains(domain, ".")
 }
 
-func updateUserProfile(ctx context.Context, userID uint64, req updateProfileRequest) (*model.User, error) {
+func updateUserProfile(ctx context.Context, userID uint64, req updateProfileRequest) (*identity.User, error) {
 	dbUser, err := identity.GetUserByID(ctx, userID)
 	if err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -547,13 +547,13 @@ func updateUserProfile(ctx context.Context, userID uint64, req updateProfileRequ
 }
 
 // ResetPasswordByUsername updates a user's password and revokes existing access tokens.
-func ResetPasswordByUsername(ctx context.Context, username, newPass string) (model.User, error) {
+func ResetPasswordByUsername(ctx context.Context, username, newPass string) (identity.User, error) {
 	dbUser, err := identity.GetUserByUsername(ctx, username)
 	if err != nil {
-		return model.User{}, err
+		return identity.User{}, err
 	}
 	if err := applyNewPasswordAndRevokeTokens(ctx, &dbUser, newPass); err != nil {
-		return model.User{}, err
+		return identity.User{}, err
 	}
 	return dbUser, nil
 }
@@ -586,7 +586,7 @@ func changePasswordLogic(ctx context.Context, userID uint64, req changePasswordR
 	return nil
 }
 
-func applyNewPasswordAndRevokeTokens(ctx context.Context, dbUser *model.User, newPass string) error {
+func applyNewPasswordAndRevokeTokens(ctx context.Context, dbUser *identity.User, newPass string) error {
 	if err := dbUser.SetEncryptedPassword(newPass); err != nil {
 		logger.ErrorF(ctx, "[User] Failed to encrypt new password for user %d: %v", dbUser.ID, err)
 		return internalError(errPasswordEncryptFailed)
@@ -603,7 +603,7 @@ func applyNewPasswordAndRevokeTokens(ctx context.Context, dbUser *model.User, ne
 	return nil
 }
 
-func listAccessTokensLogic(ctx context.Context, userID uint64) ([]model.AccessToken, error) {
+func listAccessTokensLogic(ctx context.Context, userID uint64) ([]identity.AccessToken, error) {
 	tokens, err := identity.ListAccessTokensByUserID(ctx, userID)
 	if err != nil {
 		logger.ErrorF(ctx, "[User] Failed to list access tokens for user %d: %v", userID, err)
@@ -612,7 +612,7 @@ func listAccessTokensLogic(ctx context.Context, userID uint64) ([]model.AccessTo
 	return tokens, nil
 }
 
-func createUserAccessToken(ctx context.Context, user *model.User, req createTokenRequest) (*tokenResponse, error) {
+func createUserAccessToken(ctx context.Context, user *identity.User, req createTokenRequest) (*tokenResponse, error) {
 	if user == nil {
 		return nil, unauthorizedError(errLoginRequired)
 	}
@@ -641,17 +641,17 @@ func createUserAccessToken(ctx context.Context, user *model.User, req createToke
 		return nil, badRequestError(errAccessTokenLimitReached)
 	}
 
-	tokenStr, err := model.GenerateTokenString()
+	tokenStr, err := identity.GenerateTokenString()
 	if err != nil {
 		logger.ErrorF(ctx, "[User] Failed to generate access token string for user %d: %v", user.ID, err)
 		return nil, internalError(errGenerateTokenFailed)
 	}
 
-	tokenRecord := model.AccessToken{
+	tokenRecord := identity.AccessToken{
 		UserID:      user.ID,
 		Name:        req.Name,
-		TokenHash:   model.HashToken(tokenStr),
-		MaskedToken: model.MaskTokenString(tokenStr),
+		TokenHash:   identity.HashToken(tokenStr),
+		MaskedToken: identity.MaskTokenString(tokenStr),
 		IsAdmin:     req.IsAdmin,
 	}
 	if err := identity.CreateAccessToken(ctx, &tokenRecord); err != nil {
@@ -698,14 +698,14 @@ func rotateAccessTokenLogic(ctx context.Context, id, userID uint64) (*tokenRespo
 
 	oauth.InvalidateCachedToken(ctx, tokenRecord.TokenHash)
 
-	newTokenStr, err := model.GenerateTokenString()
+	newTokenStr, err := identity.GenerateTokenString()
 	if err != nil {
 		logger.ErrorF(ctx, "[User] Failed to generate rotated token string for user %d: %v", userID, err)
 		return nil, internalError(errGenerateTokenFailed)
 	}
 
-	tokenRecord.TokenHash = model.HashToken(newTokenStr)
-	tokenRecord.MaskedToken = model.MaskTokenString(newTokenStr)
+	tokenRecord.TokenHash = identity.HashToken(newTokenStr)
+	tokenRecord.MaskedToken = identity.MaskTokenString(newTokenStr)
 
 	if err := identity.SaveAccessToken(ctx, &tokenRecord); err != nil {
 		logger.ErrorF(ctx, "[User] Failed to save rotated access token %d for user %d: %v", id, userID, err)

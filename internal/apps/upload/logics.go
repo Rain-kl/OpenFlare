@@ -20,6 +20,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload/internal/store"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	appshared "github.com/Rain-kl/OpenFlare/internal/shared"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
@@ -293,7 +294,7 @@ func listDistinctUploadTypes(ctx context.Context) ([]string, error) {
 	return types, nil
 }
 
-func resolveUploadForServe(ctx context.Context, uploadID uint64, resolveViewer func() *model.User) (model.Upload, error) {
+func resolveUploadForServe(ctx context.Context, uploadID uint64, resolveViewer func() *identity.User) (model.Upload, error) {
 	upload, err := GetUploadByID(ctx, uploadID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -321,7 +322,7 @@ func resolveDownloadFileName(upload *model.Upload, quality string) string {
 	return fileName
 }
 
-func prepareBatchDownloadEntries(ctx context.Context, rawIDs []string, resolveViewer func() *model.User) ([]batchArchiveEntry, error) {
+func prepareBatchDownloadEntries(ctx context.Context, rawIDs []string, resolveViewer func() *identity.User) ([]batchArchiveEntry, error) {
 	ids := make([]uint64, 0, len(rawIDs))
 	for _, idStr := range rawIDs {
 		id, err := httpx.ParseUint64(idStr)
@@ -366,7 +367,7 @@ func resolveUniqueArchiveEntryName(fileName string, usedNames map[string]int) st
 	return fileName
 }
 
-func authorizeUploadAccess(ctx context.Context, upload *model.Upload, resolveViewer func() *model.User) error {
+func authorizeUploadAccess(ctx context.Context, upload *model.Upload, resolveViewer func() *identity.User) error {
 	if upload.Type == model.DatabaseBackupUploadType {
 		if viewer := resolveViewer(); viewer == nil || !viewer.IsAdmin {
 			return ErrIngestForbidden

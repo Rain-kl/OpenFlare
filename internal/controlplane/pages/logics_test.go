@@ -43,7 +43,7 @@ func setupPagesTestDB(t *testing.T) func() {
 	})
 	require.NoError(t, err)
 	require.NoError(t, sqliteDB.AutoMigrate(
-		&model.User{},
+		&fixtures.User{},
 		&model.Upload{},
 		&model.UploadStat{},
 		&model.TaskExecution{},
@@ -55,7 +55,7 @@ func setupPagesTestDB(t *testing.T) func() {
 		&fixtures.ConfigVersion{},
 		&model.SystemConfig{},
 	))
-	require.NoError(t, sqliteDB.Create(&model.User{
+	require.NoError(t, sqliteDB.Create(&fixtures.User{
 		ID:       999,
 		Username: "system",
 		Password: "*",

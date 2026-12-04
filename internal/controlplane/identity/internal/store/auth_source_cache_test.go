@@ -15,7 +15,7 @@ import (
 	"gorm.io/gorm"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 )
 
 func setupAuthSourceCacheTest(t *testing.T) (*gorm.DB, *miniredis.Miniredis, func()) {
@@ -27,7 +27,7 @@ func setupAuthSourceCacheTest(t *testing.T) (*gorm.DB, *miniredis.Miniredis, fun
 	if err != nil {
 		t.Fatalf("failed to open in-memory SQLite db: %v", err)
 	}
-	if err := sqliteDB.AutoMigrate(&model.AuthSource{}); err != nil {
+	if err := sqliteDB.AutoMigrate(&fixtures.AuthSource{}); err != nil {
 		t.Fatalf("failed to migrate auth sources: %v", err)
 	}
 
@@ -65,9 +65,9 @@ func TestGetActiveAuthSourcesCached_LoadsFromRedisBeforeDB(t *testing.T) {
 		t.Fatalf("InvalidateAuthSourceCache() error = %v", err)
 	}
 
-	source := model.AuthSource{
+	source := AuthSource{
 		Name:               "cached-source",
-		Type:               model.AuthSourceTypeOIDC,
+		Type:               AuthSourceTypeOIDC,
 		DisplayName:        "Cached Source",
 		IsActive:           true,
 		ClientID:           "client-id",
@@ -86,7 +86,7 @@ func TestGetActiveAuthSourcesCached_LoadsFromRedisBeforeDB(t *testing.T) {
 		t.Fatalf("GetActiveAuthSourcesCached() warm = %#v, want source %q", warmed, source.Name)
 	}
 
-	if err := dbConn.Delete(&model.AuthSource{}, "id = ?", source.ID).Error; err != nil {
+	if err := dbConn.Delete(&fixtures.AuthSource{}, "id = ?", source.ID).Error; err != nil {
 		t.Fatalf("Delete(auth source) error = %v", err)
 	}
 
@@ -110,9 +110,9 @@ func TestGetAuthSourceByNameCached_LoadsFromRedisBeforeDB(t *testing.T) {
 		t.Fatalf("InvalidateAuthSourceCache() error = %v", err)
 	}
 
-	source := model.AuthSource{
+	source := AuthSource{
 		Name:               "by-name-source",
-		Type:               model.AuthSourceTypeOIDC,
+		Type:               AuthSourceTypeOIDC,
 		DisplayName:        "By Name Source",
 		IsActive:           true,
 		ClientID:           "client-id",
@@ -131,7 +131,7 @@ func TestGetAuthSourceByNameCached_LoadsFromRedisBeforeDB(t *testing.T) {
 		t.Fatalf("GetAuthSourceByNameCached() warm = %#v, want %#v", warmed, source)
 	}
 
-	if err := dbConn.Delete(&model.AuthSource{}, "id = ?", source.ID).Error; err != nil {
+	if err := dbConn.Delete(&fixtures.AuthSource{}, "id = ?", source.ID).Error; err != nil {
 		t.Fatalf("Delete(auth source) error = %v", err)
 	}
 
@@ -155,9 +155,9 @@ func TestInvalidateAuthSourceCache_ClearsRedisKeys(t *testing.T) {
 		t.Fatalf("InvalidateAuthSourceCache() initial error = %v", err)
 	}
 
-	source := model.AuthSource{
+	source := AuthSource{
 		Name:               "invalidate-source",
-		Type:               model.AuthSourceTypeOIDC,
+		Type:               AuthSourceTypeOIDC,
 		DisplayName:        "Invalidate Source",
 		IsActive:           true,
 		ClientID:           "client-id",
@@ -200,9 +200,9 @@ func TestAuthSourceInvalidationPubSubClearsPeerRAM(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	source := model.AuthSource{
+	source := AuthSource{
 		Name:               "pubsub-source",
-		Type:               model.AuthSourceTypeOIDC,
+		Type:               AuthSourceTypeOIDC,
 		DisplayName:        "PubSub Source",
 		IsActive:           true,
 		ClientID:           "client-id",
@@ -216,7 +216,7 @@ func TestAuthSourceInvalidationPubSubClearsPeerRAM(t *testing.T) {
 	if _, err := GetActiveAuthSourcesCached(ctx); err != nil {
 		t.Fatalf("GetActiveAuthSourcesCached() error = %v", err)
 	}
-	if err := dbConn.Delete(&model.AuthSource{}, "id = ?", source.ID).Error; err != nil {
+	if err := dbConn.Delete(&fixtures.AuthSource{}, "id = ?", source.ID).Error; err != nil {
 		t.Fatalf("Delete(auth source) error = %v", err)
 	}
 	if _, err := GetActiveAuthSourcesCached(ctx); err != nil {

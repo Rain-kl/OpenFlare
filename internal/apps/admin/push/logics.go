@@ -590,9 +590,9 @@ func recordPushHistory(ctx context.Context, req SendPayload, status, errMsg stri
 	return store.CreatePushHistory(ctx, &history)
 }
 
-func resolveTargetUser(ctx context.Context, resolved, _ string) (model.User, bool) {
+func resolveTargetUser(ctx context.Context, resolved, _ string) (identity.User, bool) {
 	found := false
-	var user model.User
+	var user identity.User
 
 	if id, err := strconv.ParseUint(resolved, 10, 64); err == nil {
 		if u, err := identity.GetUserByID(ctx, id); err == nil {
@@ -626,7 +626,7 @@ func resolveSystemTarget(ctx context.Context, resolved, channel string) (string,
 	return resolved, true
 }
 
-func getSystemUser(ctx context.Context) *model.User {
+func getSystemUser(ctx context.Context) *identity.User {
 	user := identity.GetSystemUser(ctx)
 	return &user
 }

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
@@ -35,7 +36,7 @@ type testResponse struct {
 	Data     json.RawMessage `json:"data"`
 }
 
-func setupTestRouter(authUser *model.User) *gin.Engine {
+func setupTestRouter(authUser *identity.User) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.Use(response.ErrorHandlerMiddleware())
@@ -108,7 +109,7 @@ func TestUploadFile(t *testing.T) {
 	tempDir := t.TempDir()
 	configureLocalStorageRoot(t, dbConn, tempDir)
 
-	authUser := &model.User{ID: 1001, Username: "test_user"}
+	authUser := &identity.User{ID: 1001, Username: "test_user"}
 	router := setupTestRouter(authUser)
 
 	// Mock Storage Client
@@ -378,7 +379,7 @@ func TestDownloadFile(t *testing.T) {
 	tempDir := t.TempDir()
 	configureLocalStorageRoot(t, dbConn, tempDir)
 
-	authUser := &model.User{ID: 1001, Username: "test_user"}
+	authUser := &identity.User{ID: 1001, Username: "test_user"}
 	router := setupTestRouter(authUser)
 
 	// Seed upload records in DB
@@ -444,7 +445,7 @@ func TestListFiles(t *testing.T) {
 	tempDir := t.TempDir()
 	configureLocalStorageRoot(t, dbConn, tempDir)
 
-	authUser := &model.User{ID: 1001, Username: "test_user"}
+	authUser := &identity.User{ID: 1001, Username: "test_user"}
 	router := setupTestRouter(authUser)
 
 	uploads := []model.Upload{
@@ -587,7 +588,7 @@ func TestBatchDownloadFiles(t *testing.T) {
 	tempDir := t.TempDir()
 	configureLocalStorageRoot(t, dbConn, tempDir)
 
-	authUser := &model.User{ID: 1001, Username: "test_user"}
+	authUser := &identity.User{ID: 1001, Username: "test_user"}
 	router := setupTestRouter(authUser)
 
 	if err := os.WriteFile(filepath.Join(tempDir, "f1.txt"), []byte("file1 content"), 0644); err != nil {
@@ -701,15 +702,15 @@ func TestUploadAccessModeAccessControl(t *testing.T) {
 	tempDir := t.TempDir()
 	configureLocalStorageRoot(t, dbConn, tempDir)
 
-	user1 := &model.User{ID: 1001, Username: "user1"}
-	user2 := &model.User{ID: 1002, Username: "user2"}
+	user1 := &identity.User{ID: 1001, Username: "user1"}
+	user2 := &identity.User{ID: 1002, Username: "user2"}
 
 	// Seed user1
-	if err := dbConn.Create(user1).Error; err != nil {
+	if err := identity.CreateUser(context.Background(), user1); err != nil {
 		t.Fatalf("create test user1 failed: %v", err)
 	}
 	// Seed user2
-	if err := dbConn.Create(user2).Error; err != nil {
+	if err := identity.CreateUser(context.Background(), user2); err != nil {
 		t.Fatalf("create test user2 failed: %v", err)
 	}
 
@@ -790,7 +791,7 @@ func TestGetFileStats(t *testing.T) {
 	tempDir := t.TempDir()
 	configureLocalStorageRoot(t, dbConn, tempDir)
 
-	authUser := &model.User{ID: 1001, Username: "test_user"}
+	authUser := &identity.User{ID: 1001, Username: "test_user"}
 	router := setupTestRouter(authUser)
 
 	// Insert some dummy uploads
@@ -903,11 +904,11 @@ func TestUserUploadManagement(t *testing.T) {
 	tempDir := t.TempDir()
 	configureLocalStorageRoot(t, dbConn, tempDir)
 
-	user1 := &model.User{ID: 1001, Username: "user1"}
-	user2 := &model.User{ID: 1002, Username: "user2"}
+	user1 := &identity.User{ID: 1001, Username: "user1"}
+	user2 := &identity.User{ID: 1002, Username: "user2"}
 
-	_ = dbConn.Create(user1)
-	_ = dbConn.Create(user2)
+	_ = identity.CreateUser(context.Background(), user1)
+	_ = identity.CreateUser(context.Background(), user2)
 
 	router1 := setupTestRouter(user1)
 	router2 := setupTestRouter(user2)
@@ -1031,7 +1032,7 @@ func TestDeleteReservedUploadType(t *testing.T) {
 	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
 	defer cleanup()
 
-	authUser := &model.User{ID: 1001, Username: "reserved_owner"}
+	authUser := &identity.User{ID: 1001, Username: "reserved_owner"}
 	router := setupTestRouter(authUser)
 	reserved := model.Upload{
 		ID:        4101,
@@ -1092,10 +1093,10 @@ func TestUploadEndpointsValidationAndReadOnlyBoundaries(t *testing.T) {
 	tempDir := t.TempDir()
 	configureLocalStorageRoot(t, dbConn, tempDir)
 
-	user1 := &model.User{ID: 1001, Username: "user1"}
-	user2 := &model.User{ID: 1002, Username: "user2"}
-	_ = dbConn.Create(user1)
-	_ = dbConn.Create(user2)
+	user1 := &identity.User{ID: 1001, Username: "user1"}
+	user2 := &identity.User{ID: 1002, Username: "user2"}
+	_ = identity.CreateUser(context.Background(), user1)
+	_ = identity.CreateUser(context.Background(), user2)
 
 	router := setupTestRouter(user1)
 

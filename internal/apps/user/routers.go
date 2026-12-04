@@ -7,8 +7,8 @@ import (
 	"net/http"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/gin-contrib/sessions"
@@ -52,7 +52,7 @@ func Login(c *gin.Context) {
 
 	oauth.SetCachedUser(ctx, outcome.User.ID, outcome.User)
 	logger.InfoF(ctx, "[LoginAudit] successful login for user: %s, ID: %d, IP: %s", outcome.User.Username, outcome.User.ID, c.ClientIP())
-	listener.EmitAdminLoggedIn(ctx, outcome.User, c.ClientIP())
+	listener.EmitAdminLoggedIn(ctx, identity.AdminRef(outcome.User), c.ClientIP())
 
 	c.JSON(http.StatusOK, response.OK(oauth.BuildBasicUserInfo(outcome.User, outcome.NeedChangePassword)))
 }
@@ -128,7 +128,7 @@ func ChangePassword(c *gin.Context) {
 		return
 	}
 
-	userObj, _ := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
+	userObj, _ := oauth.GetFromContext[*identity.User](c, oauth.UserObjKey)
 	if userObj == nil {
 		response.AbortUnauthorized(c, errLoginRequired)
 		return
@@ -192,7 +192,7 @@ func UpdateProfile(c *gin.Context) {
 		return
 	}
 
-	userObj, _ := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
+	userObj, _ := oauth.GetFromContext[*identity.User](c, oauth.UserObjKey)
 	if userObj == nil {
 		response.AbortUnauthorized(c, errLoginRequired)
 		return

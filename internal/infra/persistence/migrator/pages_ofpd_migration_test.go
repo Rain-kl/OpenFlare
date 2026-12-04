@@ -166,7 +166,7 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.NoError(t, db.Table("of_compute_deployments").Where("id = ?", 1).Update("draining_until", time.Now().UTC()).Error)
 	require.NoError(t, db.Table("of_compute_deployments").Select("id", "draining_until").First(&upgraded, 1).Error)
 	require.NotNil(t, upgraded.DrainingUntil)
-	var owner model.User
+	var owner fixtures.User
 	require.NoError(t, db.Where("username = ?", "admin").Take(&owner).Error)
 	require.True(t, owner.IsActive && owner.IsAdmin)
 	ownerID := owner.ID

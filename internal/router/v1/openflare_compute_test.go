@@ -24,6 +24,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/agent"
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
@@ -567,7 +568,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 
 func computeTestNode(t *testing.T, name, nodeType string, ownerID uint64) fixtures.OpenFlareNode {
 	t.Helper()
-	token, err := model.GenerateTokenString()
+	token, err := identity.GenerateTokenString()
 	require.NoError(t, err)
 	return fixtures.OpenFlareNode{
 		OwnerUserID: ownerID, NodeID: name, Name: name, AccessToken: token, NodeType: nodeType, Engine: "pingora",

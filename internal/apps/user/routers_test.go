@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
@@ -122,7 +123,7 @@ func TestAccessTokenLifecycleAndQuota(t *testing.T) {
 	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
 	defer cleanup()
 
-	regularUser := model.User{
+	regularUser := identity.User{
 		ID:       701,
 		Username: "tokenowner",
 		Email:    "tokenowner@example.com",
@@ -132,7 +133,7 @@ func TestAccessTokenLifecycleAndQuota(t *testing.T) {
 	if err := regularUser.SetEncryptedPassword("password123"); err != nil {
 		t.Fatalf("set password failed: %v", err)
 	}
-	if err := dbConn.Create(&regularUser).Error; err != nil {
+	if err := identity.CreateUser(context.Background(), &regularUser); err != nil {
 		t.Fatalf("seed user failed: %v", err)
 	}
 	if err := dbConn.Model(&model.SystemConfig{}).
@@ -197,7 +198,7 @@ func TestAccessTokenLifecycleAndQuota(t *testing.T) {
 	if rotateResp.Data.Token == "" || rotateResp.Data.Token == firstToken {
 		t.Fatalf("expected newly rotated token, got %q", rotateResp.Data.Token)
 	}
-	if _, err := oauth.GetCachedToken(context.Background(), model.HashToken(firstToken)); err == nil {
+	if _, err := oauth.GetCachedToken(context.Background(), identity.HashToken(firstToken)); err == nil {
 		t.Fatal("expected old token cache entry to be invalidated after rotation")
 	}
 
@@ -212,23 +213,23 @@ func TestAccessTokenLifecycleAndQuota(t *testing.T) {
 	if wDel.Code != http.StatusOK {
 		t.Fatalf("DeleteAccessToken failed: %d %s", wDel.Code, wDel.Body.String())
 	}
-	if _, err := oauth.GetCachedToken(context.Background(), model.HashToken(rotateResp.Data.Token)); err == nil {
+	if _, err := oauth.GetCachedToken(context.Background(), identity.HashToken(rotateResp.Data.Token)); err == nil {
 		t.Fatal("expected deleted token cache entry to be invalidated")
 	}
 }
 
 func TestUpdateProfileLogoutAndLoginRateLimit(t *testing.T) {
-	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
+	_, _, cleanup := testhelper.SetupTestEnvironment(t)
 	defer cleanup()
 
-	u1 := model.User{ID: 702, Username: "profileu1", Nickname: "U1", Email: "u1@example.com", IsActive: true}
-	u2 := model.User{ID: 703, Username: "profileu2", Nickname: "U2", Email: "u2@example.com", IsActive: true}
+	u1 := identity.User{ID: 702, Username: "profileu1", Nickname: "U1", Email: "u1@example.com", IsActive: true}
+	u2 := identity.User{ID: 703, Username: "profileu2", Nickname: "U2", Email: "u2@example.com", IsActive: true}
 	_ = u1.SetEncryptedPassword("password123")
 	_ = u2.SetEncryptedPassword("password123")
-	if err := dbConn.Create(&u1).Error; err != nil {
+	if err := identity.CreateUser(context.Background(), &u1); err != nil {
 		t.Fatal(err)
 	}
-	if err := dbConn.Create(&u2).Error; err != nil {
+	if err := identity.CreateUser(context.Background(), &u2); err != nil {
 		t.Fatal(err)
 	}
 
@@ -330,8 +331,8 @@ func TestRegisterCreatesAuthenticatedEncryptedUser(t *testing.T) {
 		t.Errorf("Register(%q) need_change_password = true, want false", payload.Username)
 	}
 
-	var dbUser model.User
-	if err := dbConn.Where("username = ?", payload.Username).First(&dbUser).Error; err != nil {
+	dbUser, err := identity.GetUserByUsername(context.Background(), payload.Username)
+	if err != nil {
 		t.Fatalf("Register(%q) db lookup failed: %v", payload.Username, err)
 	}
 	if dbUser.ID < 1000 {
@@ -393,8 +394,8 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.Errorf("Login(%q) need_change_password = false, want true", adminUsername)
 	}
 
-	var dbUser model.User
-	if err := dbConn.Where("username = ?", adminUsername).First(&dbUser).Error; err != nil {
+	dbUser, err := identity.GetUserByUsername(context.Background(), adminUsername)
+	if err != nil {
 		t.Fatalf("Login(%q) db lookup failed: %v", adminUsername, err)
 	}
 	if dbUser.ID != adminID {
@@ -429,7 +430,7 @@ func TestLoginEmailVerificationFallbackWhenSMTPUnconfigured(t *testing.T) {
 		email    = "smtpuser@example.com"
 	)
 	now := time.Now()
-	user := model.User{
+	user := identity.User{
 		ID:          userID,
 		Username:    username,
 		Nickname:    "SMTP User",
@@ -441,7 +442,7 @@ func TestLoginEmailVerificationFallbackWhenSMTPUnconfigured(t *testing.T) {
 	if err := user.SetEncryptedPassword(password); err != nil {
 		t.Fatalf("set encrypted password failed: %v", err)
 	}
-	if err := dbConn.Create(&user).Error; err != nil {
+	if err := identity.CreateUser(context.Background(), &user); err != nil {
 		t.Fatalf("create test user failed: %v", err)
 	}
 
@@ -526,7 +527,7 @@ func TestLoginEmailVerificationFallbackForEmptyEmail(t *testing.T) {
 		email    = ""
 	)
 	now := time.Now()
-	user := model.User{
+	user := identity.User{
 		ID:          userID,
 		Username:    username,
 		Nickname:    "Empty Email User",
@@ -538,7 +539,7 @@ func TestLoginEmailVerificationFallbackForEmptyEmail(t *testing.T) {
 	if err := user.SetEncryptedPassword(password); err != nil {
 		t.Fatalf("set encrypted password failed: %v", err)
 	}
-	if err := dbConn.Create(&user).Error; err != nil {
+	if err := identity.CreateUser(context.Background(), &user); err != nil {
 		t.Fatalf("create test user failed: %v", err)
 	}
 
@@ -622,7 +623,7 @@ func TestLoginEmailVerificationFallbackForEmptyEmail(t *testing.T) {
 }
 
 func TestAccessTokenEndpointsDisallowTokenAuth(t *testing.T) {
-	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
+	_, _, cleanup := testhelper.SetupTestEnvironment(t)
 	defer cleanup()
 
 	// 1. Seed a user
@@ -632,7 +633,7 @@ func TestAccessTokenEndpointsDisallowTokenAuth(t *testing.T) {
 		password = "tokenpassword123"
 	)
 	now := time.Now()
-	userRecord := model.User{
+	userRecord := identity.User{
 		ID:          userID,
 		Username:    username,
 		Nickname:    "Token User",
@@ -644,24 +645,24 @@ func TestAccessTokenEndpointsDisallowTokenAuth(t *testing.T) {
 	if err := userRecord.SetEncryptedPassword(password); err != nil {
 		t.Fatalf("set encrypted password failed: %v", err)
 	}
-	if err := dbConn.Create(&userRecord).Error; err != nil {
+	if err := identity.CreateUser(context.Background(), &userRecord); err != nil {
 		t.Fatalf("create test user failed: %v", err)
 	}
 
 	// Seed an active AccessToken for this user
-	tokenStr, err := model.GenerateTokenString()
+	tokenStr, err := identity.GenerateTokenString()
 	if err != nil {
 		t.Fatalf("generate token string failed: %v", err)
 	}
-	tokenHash := model.HashToken(tokenStr)
-	tokenRecord := model.AccessToken{
+	tokenHash := identity.HashToken(tokenStr)
+	tokenRecord := identity.AccessToken{
 		UserID:      userID,
 		Name:        "Test Token",
 		TokenHash:   tokenHash,
-		MaskedToken: model.MaskTokenString(tokenStr),
+		MaskedToken: identity.MaskTokenString(tokenStr),
 		IsAdmin:     false,
 	}
-	if err := dbConn.Create(&tokenRecord).Error; err != nil {
+	if err := identity.CreateAccessToken(context.Background(), &tokenRecord); err != nil {
 		t.Fatalf("create test access token failed: %v", err)
 	}
 
@@ -731,11 +732,11 @@ func TestAccessTokenEndpointsDisallowTokenAuth(t *testing.T) {
 }
 
 func TestChangePasswordRevocation(t *testing.T) {
-	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
+	_, _, cleanup := testhelper.SetupTestEnvironment(t)
 	defer cleanup()
 
 	// 1. Seed a user with a password
-	user := model.User{
+	user := identity.User{
 		ID:       uint64(888),
 		Username: "revoketest",
 		Nickname: "Revoke Test",
@@ -744,23 +745,23 @@ func TestChangePasswordRevocation(t *testing.T) {
 	if err := user.SetEncryptedPassword("oldpassword123"); err != nil {
 		t.Fatalf("set encrypted password failed: %v", err)
 	}
-	if err := dbConn.Create(&user).Error; err != nil {
+	if err := identity.CreateUser(context.Background(), &user); err != nil {
 		t.Fatalf("create test user failed: %v", err)
 	}
 
 	// 2. Seed an active AccessToken for this user
-	tokenStr, err := model.GenerateTokenString()
+	tokenStr, err := identity.GenerateTokenString()
 	if err != nil {
 		t.Fatalf("generate token string failed: %v", err)
 	}
-	tokenHash := model.HashToken(tokenStr)
-	tokenRecord := model.AccessToken{
+	tokenHash := identity.HashToken(tokenStr)
+	tokenRecord := identity.AccessToken{
 		UserID:      user.ID,
 		Name:        "Test Token",
 		TokenHash:   tokenHash,
-		MaskedToken: model.MaskTokenString(tokenStr),
+		MaskedToken: identity.MaskTokenString(tokenStr),
 	}
-	if err := dbConn.Create(&tokenRecord).Error; err != nil {
+	if err := identity.CreateAccessToken(context.Background(), &tokenRecord); err != nil {
 		t.Fatalf("create test access token failed: %v", err)
 	}
 

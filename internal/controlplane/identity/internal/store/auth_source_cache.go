@@ -11,7 +11,6 @@ import (
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/pkg/cache/ram"
 	"github.com/Rain-kl/OpenFlare/pkg/util"
 )
@@ -44,24 +43,24 @@ type authSourceRedisRecord struct {
 }
 
 var (
-	authSourceActiveRAM      = ram.MustNew[string, []model.AuthSource](ram.Options{MaximumSize: authSourceRAMMaximumSize})
-	authSourceByNameRAM      = ram.MustNew[string, model.AuthSource](ram.Options{MaximumSize: authSourceRAMMaximumSize})
+	authSourceActiveRAM      = ram.MustNew[string, []AuthSource](ram.Options{MaximumSize: authSourceRAMMaximumSize})
+	authSourceByNameRAM      = ram.MustNew[string, AuthSource](ram.Options{MaximumSize: authSourceRAMMaximumSize})
 	authSourceListenerOnce   sync.Once
 	authSourceListenerCtx    context.Context
 	authSourceListenerCancel context.CancelFunc
 	authSourceListenerDone   chan struct{}
 )
 
-func cloneAuthSources(sources []model.AuthSource) []model.AuthSource {
+func cloneAuthSources(sources []AuthSource) []AuthSource {
 	if len(sources) == 0 {
 		return nil
 	}
-	cloned := make([]model.AuthSource, len(sources))
+	cloned := make([]AuthSource, len(sources))
 	copy(cloned, sources)
 	return cloned
 }
 
-func cloneAuthSource(source model.AuthSource) model.AuthSource {
+func cloneAuthSource(source AuthSource) AuthSource {
 	return source
 }
 
@@ -73,40 +72,12 @@ func authSourceByNameRedisKey(name string) string {
 	return fmt.Sprintf(authSourceByNameRedisKeyFmt, normalizeAuthSourceName(name))
 }
 
-func authSourceToRedisRecord(source model.AuthSource) authSourceRedisRecord {
-	return authSourceRedisRecord{
-		ID:                     source.ID,
-		Name:                   source.Name,
-		Type:                   source.Type,
-		DisplayName:            source.DisplayName,
-		IsActive:               source.IsActive,
-		ClientID:               source.ClientID,
-		ClientSecret:           source.ClientSecret,
-		OpenIDDiscoveryURL:     source.OpenIDDiscoveryURL,
-		Scopes:                 source.Scopes,
-		IconURL:                source.IconURL,
-		CreatedAt:              source.CreatedAt,
-		UpdatedAt:              source.UpdatedAt,
-		ClientSecretConfigured: source.ClientSecretConfigured,
-	}
+func authSourceToRedisRecord(source AuthSource) authSourceRedisRecord {
+	return authSourceRedisRecord(source)
 }
 
-func redisRecordToAuthSource(record authSourceRedisRecord) model.AuthSource {
-	return model.AuthSource{
-		ID:                     record.ID,
-		Name:                   record.Name,
-		Type:                   record.Type,
-		DisplayName:            record.DisplayName,
-		IsActive:               record.IsActive,
-		ClientID:               record.ClientID,
-		ClientSecret:           record.ClientSecret,
-		OpenIDDiscoveryURL:     record.OpenIDDiscoveryURL,
-		Scopes:                 record.Scopes,
-		IconURL:                record.IconURL,
-		CreatedAt:              record.CreatedAt,
-		UpdatedAt:              record.UpdatedAt,
-		ClientSecretConfigured: record.ClientSecretConfigured,
-	}
+func redisRecordToAuthSource(record authSourceRedisRecord) AuthSource {
+	return AuthSource(record)
 }
 
 func ensureAuthSourceCacheListener() {
@@ -154,7 +125,7 @@ func publishAuthSourceRAMInvalidation(ctx context.Context) {
 	_ = db.Redis.Publish(ctx, authSourceInvalidationChannel, "reset").Err()
 }
 
-func populateActiveAuthSourceCache(ctx context.Context, sources []model.AuthSource) {
+func populateActiveAuthSourceCache(ctx context.Context, sources []AuthSource) {
 	cloned := cloneAuthSources(sources)
 	authSourceActiveRAM.Set(authSourceActiveRAMKey, cloned)
 	if db.Redis != nil {
@@ -162,7 +133,7 @@ func populateActiveAuthSourceCache(ctx context.Context, sources []model.AuthSour
 	}
 }
 
-func populateAuthSourceByNameCache(ctx context.Context, name string, source *model.AuthSource) {
+func populateAuthSourceByNameCache(ctx context.Context, name string, source *AuthSource) {
 	if source == nil {
 		return
 	}
@@ -175,7 +146,7 @@ func populateAuthSourceByNameCache(ctx context.Context, name string, source *mod
 }
 
 // GetActiveAuthSourcesCached returns active auth sources from RAM, Redis, or the database.
-func GetActiveAuthSourcesCached(ctx context.Context) ([]model.AuthSource, error) {
+func GetActiveAuthSourcesCached(ctx context.Context) ([]AuthSource, error) {
 	ensureAuthSourceCacheListener()
 
 	if sources, ok := authSourceActiveRAM.GetIfPresent(authSourceActiveRAMKey); ok {
@@ -183,7 +154,7 @@ func GetActiveAuthSourcesCached(ctx context.Context) ([]model.AuthSource, error)
 	}
 
 	if db.Redis != nil {
-		var sources []model.AuthSource
+		var sources []AuthSource
 		if err := db.GetJSON(ctx, authSourceActiveRedisKey, &sources); err == nil {
 			populateActiveAuthSourceCache(ctx, sources)
 			return cloneAuthSources(sources), nil
@@ -199,7 +170,7 @@ func GetActiveAuthSourcesCached(ctx context.Context) ([]model.AuthSource, error)
 }
 
 // GetAuthSourceByNameCached returns an auth source by name from RAM, Redis, or the database.
-func GetAuthSourceByNameCached(ctx context.Context, name string) (*model.AuthSource, error) {
+func GetAuthSourceByNameCached(ctx context.Context, name string) (*AuthSource, error) {
 	ensureAuthSourceCacheListener()
 
 	normalized := normalizeAuthSourceName(name)

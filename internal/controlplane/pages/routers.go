@@ -12,7 +12,6 @@ import (
 	"net/http"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -77,12 +76,12 @@ func deploymentIDParam(c *gin.Context) (uint, bool) {
 }
 
 func currentPagesActor(c *gin.Context) (string, bool) {
-	user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
-	if !ok || user == nil || user.ID == 0 {
+	userID, ok := oauth.CurrentUserID(c)
+	if !ok {
 		response.AbortUnauthorized(c, errPagesActorMissing)
 		return "", false
 	}
-	return fmt.Sprintf("user:%d", user.ID), true
+	return fmt.Sprintf("user:%d", userID), true
 }
 
 // ListProjectsHandler 列出全部 Pages 项目。
@@ -150,8 +149,8 @@ func CreateProjectHandler(c *gin.Context) {
 	if !httpx.BindJSON(c, &input) {
 		return
 	}
-	if user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey); ok {
-		input.OwnerUserID = user.ID
+	if userID, ok := oauth.CurrentUserID(c); ok {
+		input.OwnerUserID = userID
 	}
 	project, err := CreateProject(c.Request.Context(), input)
 	if handleLogicError(c, err) {

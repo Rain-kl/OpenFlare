@@ -7,7 +7,7 @@ package oauth
 import (
 	"net/http"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/gin-contrib/sessions"
@@ -31,7 +31,7 @@ type BasicUserInfo struct {
 }
 
 // BuildBasicUserInfo 将 User 模型转换为 BasicUserInfo
-func BuildBasicUserInfo(user *model.User, needChange bool) BasicUserInfo {
+func BuildBasicUserInfo(user *identity.User, needChange bool) BasicUserInfo {
 	return BasicUserInfo{
 		ID:                 user.ID,
 		Username:           user.Username,
@@ -60,7 +60,7 @@ func BuildBasicUserInfo(user *model.User, needChange bool) BasicUserInfo {
 // @Router /api/v1/user-info [get]
 // @Router /api/v1/user/self [get]
 func UserInfo(c *gin.Context) {
-	user, _ := GetFromContext[*model.User](c, UserObjKey)
+	user, _ := GetFromContext[*identity.User](c, UserObjKey)
 	session := sessions.Default(c)
 	needChange := session.Get("need_change_password") == true
 

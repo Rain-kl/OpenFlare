@@ -9,75 +9,78 @@ import (
 	"strings"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 )
 
 // GetAuthSources 获取所有认证源（已脱敏）
-func GetAuthSources(ctx context.Context) ([]model.AuthSource, error) {
-	var sources []model.AuthSource
-	if err := db.DB(ctx).Order("id asc").Find(&sources).Error; err != nil {
+func GetAuthSources(ctx context.Context) ([]AuthSource, error) {
+	var rows []authSourceRow
+	if err := db.DB(ctx).Order("id asc").Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	for i := range sources {
-		sources[i].Sanitize()
-	}
+	sources := convertValues(rows, func(r *authSourceRow) AuthSource {
+		s := AuthSource(*r)
+		s.Sanitize()
+		return s
+	})
 	return sources, nil
 }
 
 // GetActiveAuthSources 获取所有已启用的认证源（已脱敏）
-func GetActiveAuthSources(ctx context.Context) ([]model.AuthSource, error) {
-	var sources []model.AuthSource
-	if err := db.DB(ctx).Where("is_active = ?", true).Order("id asc").Find(&sources).Error; err != nil {
+func GetActiveAuthSources(ctx context.Context) ([]AuthSource, error) {
+	var rows []authSourceRow
+	if err := db.DB(ctx).Where("is_active = ?", true).Order("id asc").Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	for i := range sources {
-		sources[i].Sanitize()
-	}
+	sources := convertValues(rows, func(r *authSourceRow) AuthSource {
+		s := AuthSource(*r)
+		s.Sanitize()
+		return s
+	})
 	return sources, nil
 }
 
 // GetAuthSourceByID 根据 ID 获取认证源
-func GetAuthSourceByID(ctx context.Context, id uint64) (*model.AuthSource, error) {
+func GetAuthSourceByID(ctx context.Context, id uint64) (*AuthSource, error) {
 	if id == 0 {
 		return nil, errors.New(errAuthSourceIDRequired)
 	}
-	var source model.AuthSource
-	if err := db.DB(ctx).First(&source, "id = ?", id).Error; err != nil {
+	var row authSourceRow
+	if err := db.DB(ctx).First(&row, "id = ?", id).Error; err != nil {
 		return nil, err
 	}
-	source.ClientSecretConfigured = source.ClientSecret != ""
-	return &source, nil
+	row.ClientSecretConfigured = row.ClientSecret != ""
+	return (*AuthSource)(&row), nil
 }
 
 // GetAuthSourceByName 根据名称获取认证源（名称比较不区分大小写）
-func GetAuthSourceByName(ctx context.Context, name string) (*model.AuthSource, error) {
+func GetAuthSourceByName(ctx context.Context, name string) (*AuthSource, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, errors.New(errAuthSourceNameRequired)
 	}
-	var source model.AuthSource
-	if err := db.DB(ctx).First(&source, "LOWER(name) = LOWER(?)", name).Error; err != nil {
+	var row authSourceRow
+	if err := db.DB(ctx).First(&row, "LOWER(name) = LOWER(?)", name).Error; err != nil {
 		return nil, err
 	}
-	source.ClientSecretConfigured = source.ClientSecret != ""
-	return &source, nil
+	row.ClientSecretConfigured = row.ClientSecret != ""
+	return (*AuthSource)(&row), nil
 }
 
 // CreateAuthSource 创建认证源
-func CreateAuthSource(ctx context.Context, source *model.AuthSource) error {
+func CreateAuthSource(ctx context.Context, source *AuthSource) error {
 	if err := source.Validate(); err != nil {
 		return err
 	}
-	return db.DB(ctx).Create(source).Error
+	return db.DB(ctx).Create((*authSourceRow)(source)).Error
 }
 
 // UpdateAuthSource 更新认证源，keepSecret 为 true 时保留原密钥
-func UpdateAuthSource(ctx context.Context, source *model.AuthSource, keepSecret bool) error {
+func UpdateAuthSource(ctx context.Context, source *AuthSource, keepSecret bool) error {
 	if source.ID == 0 {
 		return errors.New(errAuthSourceIDRequired)
 	}
-	var current model.AuthSource
+	var current authSourceRow
 	if err := db.DB(ctx).First(&current, "id = ?", source.ID).Error; err != nil {
 		return err
 	}
@@ -110,7 +113,7 @@ func ToggleAuthSource(ctx context.Context, id uint64, isActive bool) error {
 	if err := source.Validate(); err != nil {
 		return err
 	}
-	return db.DB(ctx).Model(&model.AuthSource{}).Where("id = ?", id).Update("is_active", isActive).Error
+	return db.DB(ctx).Model(&authSourceRow{}).Where("id = ?", id).Update("is_active", isActive).Error
 }
 
 // DeleteAuthSource 删除认证源及其关联的外部帐号绑定
@@ -119,24 +122,24 @@ func DeleteAuthSource(ctx context.Context, id uint64) error {
 		return errors.New(errAuthSourceIDRequired)
 	}
 	return db.DB(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("auth_source_id = ?", id).Delete(&model.ExternalAccount{}).Error; err != nil {
+		if err := tx.Where("auth_source_id = ?", id).Delete(&externalAccountRow{}).Error; err != nil {
 			return err
 		}
-		return tx.Delete(&model.AuthSource{}, "id = ?", id).Error
+		return tx.Delete(&authSourceRow{}, "id = ?", id).Error
 	})
 }
 
 // FindExternalAccount 查找外部帐号绑定记录
-func FindExternalAccount(ctx context.Context, sourceID uint64, externalID string) (*model.ExternalAccount, error) {
-	var account model.ExternalAccount
+func FindExternalAccount(ctx context.Context, sourceID uint64, externalID string) (*ExternalAccount, error) {
+	var account externalAccountRow
 	if err := db.DB(ctx).Where("auth_source_id = ? AND external_id = ?", sourceID, externalID).First(&account).Error; err != nil {
 		return nil, err
 	}
-	return &account, nil
+	return (*ExternalAccount)(&account), nil
 }
 
 // BindExternalAccount 绑定外部帐号（已存在时更新用户名和邮箱）
-func BindExternalAccount(ctx context.Context, account *model.ExternalAccount) error {
+func BindExternalAccount(ctx context.Context, account *ExternalAccount) error {
 	if account.UserID == 0 || strings.TrimSpace(account.ExternalID) == "" {
 		return errors.New(errExternalAccountBindingIncomplete)
 	}
@@ -145,7 +148,7 @@ func BindExternalAccount(ctx context.Context, account *model.ExternalAccount) er
 	account.Email = strings.TrimSpace(account.Email)
 
 	return db.DB(ctx).Transaction(func(tx *gorm.DB) error {
-		var current model.ExternalAccount
+		var current externalAccountRow
 		err := tx.Where("auth_source_id = ? AND external_id = ?", account.AuthSourceID, account.ExternalID).First(&current).Error
 		if err == nil {
 			if current.UserID != account.UserID {
@@ -159,20 +162,20 @@ func BindExternalAccount(ctx context.Context, account *model.ExternalAccount) er
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		return tx.Create(account).Error
+		return tx.Create((*externalAccountRow)(account)).Error
 	})
 }
 
 // ListExternalAccountsByUserID 获取指定用户的所有外部帐号绑定视图
-func ListExternalAccountsByUserID(ctx context.Context, userID uint64) ([]model.ExternalAccountView, error) {
+func ListExternalAccountsByUserID(ctx context.Context, userID uint64) ([]ExternalAccountView, error) {
 	if userID == 0 {
 		return nil, errors.New(errUserIDRequired)
 	}
-	var accounts []model.ExternalAccount
+	var accounts []externalAccountRow
 	if err := db.DB(ctx).Where("user_id = ?", userID).Order("id asc").Find(&accounts).Error; err != nil {
 		return nil, err
 	}
-	views := make([]model.ExternalAccountView, 0, len(accounts))
+	views := make([]ExternalAccountView, 0, len(accounts))
 	for _, account := range accounts {
 		var name, sourceType, label string
 		if account.AuthSourceID == 0 {
@@ -191,7 +194,7 @@ func ListExternalAccountsByUserID(ctx context.Context, userID uint64) ([]model.E
 				label = source.Name
 			}
 		}
-		views = append(views, model.ExternalAccountView{
+		views = append(views, ExternalAccountView{
 			ID:               account.ID,
 			AuthSourceID:     account.AuthSourceID,
 			AuthSourceName:   name,
@@ -210,5 +213,5 @@ func DeleteExternalAccountForUser(ctx context.Context, id uint64, userID uint64)
 	if id == 0 || userID == 0 {
 		return errors.New(errExternalAccountBindingIDRequired)
 	}
-	return db.DB(ctx).Where("id = ? AND user_id = ?", id, userID).Delete(&model.ExternalAccount{}).Error
+	return db.DB(ctx).Where("id = ? AND user_id = ?", id, userID).Delete(&externalAccountRow{}).Error
 }

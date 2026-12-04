@@ -17,7 +17,7 @@ import (
 // @Tags oauth
 // @Produce json
 // @Security SessionCookie
-// @Success 200 {object} response.Any{data=[]model.ExternalAccountView} "外部帐号列表"
+// @Success 200 {object} response.Any{data=[]ExternalAccountView} "外部帐号列表"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/oauth/external-accounts [get]

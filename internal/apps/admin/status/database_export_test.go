@@ -16,6 +16,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
@@ -97,11 +98,11 @@ func TestDatabaseExportTaskStoresPrivateBackupAndCleanupReclaimsIt(t *testing.T)
 	router.Use(response.ErrorHandlerMiddleware(), sessions.Sessions("test", cookie.NewStore([]byte("export-test-cookie-key"))))
 	router.GET("/f/:id", upload.ServeFileByID)
 	router.GET("/user-download/:id", func(c *gin.Context) {
-		oauth.SetToContext(c, oauth.UserObjKey, &model.User{ID: 20})
+		oauth.SetToContext(c, oauth.UserObjKey, &identity.User{ID: 20})
 		upload.DownloadFile(c)
 	})
 	router.GET("/download/:id", func(c *gin.Context) {
-		oauth.SetToContext(c, oauth.UserObjKey, &model.User{ID: 10, IsAdmin: true})
+		oauth.SetToContext(c, oauth.UserObjKey, &identity.User{ID: 10, IsAdmin: true})
 		upload.DownloadFile(c)
 	})
 	fileID := strconv.FormatUint(backup.ID, 10)

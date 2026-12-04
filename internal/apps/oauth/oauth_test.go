@@ -39,8 +39,8 @@ import (
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 )
 
 // -----------------------------------------------------------------------------
@@ -245,10 +245,10 @@ func normalizeIssuerURL(issuer string) string {
 
 func seedTestAuthSource(t *testing.T, dbConn *gorm.DB) {
 	t.Helper()
-	if err := dbConn.Create(&model.AuthSource{
+	if err := dbConn.Create(&fixtures.AuthSource{
 		ID:                 100,
 		Name:               testSourceName,
-		Type:               model.AuthSourceTypeOIDC,
+		Type:               identity.AuthSourceTypeOIDC,
 		DisplayName:        testSourceDisplay,
 		IsActive:           true,
 		ClientID:           testClientID,
@@ -386,9 +386,9 @@ func setupTestDB(t *testing.T) *gorm.DB {
 		t.Fatalf("failed to open sqlite in memory: %v", err)
 	}
 	err = dbConn.AutoMigrate(
-		&model.User{},
-		&model.AuthSource{},
-		&model.ExternalAccount{},
+		&fixtures.User{},
+		&fixtures.AuthSource{},
+		&fixtures.ExternalAccount{},
 		&model.SystemConfig{},
 	)
 	if err != nil {
@@ -508,10 +508,10 @@ func TestGetLoginSources(t *testing.T) {
 	})
 
 	// Inject active DB auth source
-	dbConn.Create(&model.AuthSource{
+	dbConn.Create(&fixtures.AuthSource{
 		ID:                 101,
 		Name:               "github",
-		Type:               model.AuthSourceTypeOIDC,
+		Type:               identity.AuthSourceTypeOIDC,
 		DisplayName:        "GitHub OAuth",
 		IsActive:           true,
 		ClientID:           "gh_client",
@@ -625,10 +625,10 @@ func TestAuthorize(t *testing.T) {
 	mockRedis := newMockRedisClient()
 
 	// Setup GitHub active source
-	dbConn.Create(&model.AuthSource{
+	dbConn.Create(&fixtures.AuthSource{
 		ID:                 101,
 		Name:               "github",
-		Type:               model.AuthSourceTypeOIDC,
+		Type:               identity.AuthSourceTypeOIDC,
 		DisplayName:        "GitHub OAuth",
 		IsActive:           true,
 		ClientID:           "gh_client",
@@ -706,7 +706,7 @@ func TestAuthorize(t *testing.T) {
 	}
 
 	// Case 2: Inactive Source Authorize
-	dbConn.Model(&model.AuthSource{}).Where("id = ?", 101).Update("is_active", false)
+	dbConn.Model(&fixtures.AuthSource{}).Where("id = ?", 101).Update("is_active", false)
 	_ = identity.InvalidateAuthSourceCache(context.Background())
 	w2 := performRequest(router, http.MethodGet, "/api/v1/oauth/github/authorize", nil, nil, nil)
 	if w2.Code != http.StatusBadRequest {
@@ -721,8 +721,8 @@ func TestLogout(t *testing.T) {
 	httpMock := &http.Client{}
 	router := setupTestRouter(dbConn, mockRedis, httpMock)
 
-	user := &model.User{ID: 6101, Username: "logout_user", IsActive: true}
-	require.NoError(t, dbConn.Create(user).Error)
+	user := &identity.User{ID: 6101, Username: "logout_user", IsActive: true}
+	require.NoError(t, identity.CreateUser(context.Background(), user))
 	SetCachedUser(context.Background(), user.ID, user)
 
 	router.GET("/test-helper/login-6101", func(c *gin.Context) {
@@ -828,7 +828,7 @@ func TestCallbackLoginAndUserInfo(t *testing.T) {
 	}
 
 	// Verify user is created in database
-	var user model.User
+	var user fixtures.User
 	if err := dbConn.First(&user, "id = ?", callbackResp.Data.User.ID).Error; err != nil {
 		t.Fatalf("user was not created in DB: %v", err)
 	}
@@ -890,7 +890,7 @@ func TestCallbackLoginAndUserInfo(t *testing.T) {
 
 	// 5. Test Callback (Login flow - existing user, username collision check)
 	var state2 string
-	if err := dbConn.Create(&model.User{ID: 99999, Username: "local_user", IsActive: true}).Error; err != nil {
+	if err := dbConn.Create(&fixtures.User{ID: 99999, Username: "local_user", IsActive: true}).Error; err != nil {
 		t.Fatalf("failed to create local user with overlapping external ID: %v", err)
 	}
 	// Callback with same username but different external ID (99999)
@@ -1000,14 +1000,14 @@ func TestCallbackIdentityIsScopedToAuthSource(t *testing.T) {
 	require.NoError(t, dbConn.Create(&model.SystemConfig{
 		Key: model.ConfigKeyRegistrationEnabled, Value: "true", Type: "system",
 	}).Error)
-	require.NoError(t, dbConn.Create(&model.User{
+	require.NoError(t, dbConn.Create(&fixtures.User{
 		ID: 88888, Username: "legacy_user", IsActive: true,
 	}).Error)
-	require.NoError(t, dbConn.Create(&model.ExternalAccount{
+	require.NoError(t, dbConn.Create(&fixtures.ExternalAccount{
 		ID: 1, AuthSourceID: 100, UserID: 88888, ExternalID: "88888",
 	}).Error)
-	require.NoError(t, dbConn.Create(&model.AuthSource{
-		ID: 101, Name: "second-source", Type: model.AuthSourceTypeOIDC,
+	require.NoError(t, dbConn.Create(&fixtures.AuthSource{
+		ID: 101, Name: "second-source", Type: identity.AuthSourceTypeOIDC,
 		IsActive: true, ClientID: testClientID, ClientSecret: testClientSecret,
 		OpenIDDiscoveryURL: testIssuerURL,
 	}).Error)
@@ -1058,8 +1058,8 @@ func TestCallbackIdentityIsScopedToAuthSource(t *testing.T) {
 		})
 	}
 	var users, accounts int64
-	require.NoError(t, dbConn.Model(&model.User{}).Count(&users).Error)
-	require.NoError(t, dbConn.Model(&model.ExternalAccount{}).Count(&accounts).Error)
+	require.NoError(t, dbConn.Model(&fixtures.User{}).Count(&users).Error)
+	require.NoError(t, dbConn.Model(&fixtures.ExternalAccount{}).Count(&accounts).Error)
 	assert.Equal(t, int64(2), users)
 	assert.Equal(t, int64(2), accounts)
 }
@@ -1070,7 +1070,7 @@ func TestCallbackBind(t *testing.T) {
 	mockRedis := newMockRedisClient()
 
 	// Create user
-	user := model.User{
+	user := fixtures.User{
 		ID:          777,
 		Username:    "existing_member",
 		Nickname:    "Existing Member",
@@ -1080,10 +1080,10 @@ func TestCallbackBind(t *testing.T) {
 	dbConn.Create(&user)
 
 	// Create auth source "github"
-	dbConn.Create(&model.AuthSource{
+	dbConn.Create(&fixtures.AuthSource{
 		ID:                 2,
 		Name:               "github",
-		Type:               model.AuthSourceTypeOIDC,
+		Type:               identity.AuthSourceTypeOIDC,
 		DisplayName:        "GitHub",
 		IsActive:           true,
 		ClientID:           "gh_client",
@@ -1177,14 +1177,14 @@ func TestCallbackBind(t *testing.T) {
 	}
 
 	// Verify DB binding
-	var binding model.ExternalAccount
+	var binding fixtures.ExternalAccount
 	if err := dbConn.First(&binding, "user_id = ? AND external_id = ?", 777, "github_user_123").Error; err != nil {
 		t.Fatalf("DB binding record not found: %v", err)
 	}
 
 	// Case 3: Bind already bound account to another user
 	// Create another user
-	user2 := model.User{
+	user2 := fixtures.User{
 		ID:          888,
 		Username:    "another_member",
 		Nickname:    "Another Member",
@@ -1252,20 +1252,20 @@ func TestExternalAccountsListAndDelete(t *testing.T) {
 	router := setupTestRouter(dbConn, mockRedis, httpMock)
 
 	// Create user and external accounts
-	dbConn.Create(&model.User{
+	dbConn.Create(&fixtures.User{
 		ID:       555,
 		Username: "account_holder",
 		IsActive: true,
 	})
 
-	dbConn.Create(&model.AuthSource{
+	dbConn.Create(&fixtures.AuthSource{
 		ID:       10,
 		Name:     "gitlab",
-		Type:     model.AuthSourceTypeOIDC,
+		Type:     identity.AuthSourceTypeOIDC,
 		IsActive: true,
 	})
 
-	dbConn.Create(&model.ExternalAccount{
+	dbConn.Create(&fixtures.ExternalAccount{
 		ID:               2001,
 		AuthSourceID:     10,
 		UserID:           555,
@@ -1296,7 +1296,7 @@ func TestExternalAccountsListAndDelete(t *testing.T) {
 	}
 
 	var listResp struct {
-		Data []model.ExternalAccountView `json:"data"`
+		Data []identity.ExternalAccountView `json:"data"`
 	}
 	_ = json.Unmarshal(wList.Body.Bytes(), &listResp)
 	if len(listResp.Data) != 1 || listResp.Data[0].ExternalUsername != "gitlab_user" {
@@ -1310,7 +1310,7 @@ func TestExternalAccountsListAndDelete(t *testing.T) {
 	}
 
 	var count int64
-	dbConn.Model(&model.ExternalAccount{}).Where("id = ?", 2001).Count(&count)
+	dbConn.Model(&fixtures.ExternalAccount{}).Where("id = ?", 2001).Count(&count)
 	if count != 0 {
 		t.Error("binding record was not deleted from DB")
 	}
@@ -1344,7 +1344,7 @@ func TestOIDCPolicyEnforcement(t *testing.T) {
 	dbConn.Model(&model.SystemConfig{}).Where("key = ?", model.ConfigKeyOIDCLoginEnabled).Update("value", "true")
 	settings.ResetSystemConfigRAMCacheForTest()
 	mockRedis.Del(context.Background(), db.PrefixedKey(settings.SystemConfigRedisHashKey)+":"+model.ConfigKeyOIDCLoginEnabled)
-	dbConn.Model(&model.AuthSource{}).Where("name = ?", testSourceName).Update("is_active", false)
+	dbConn.Model(&fixtures.AuthSource{}).Where("name = ?", testSourceName).Update("is_active", false)
 	_ = identity.InvalidateAuthSourceCache(context.Background())
 
 	wSourceInactive := performRequest(router, http.MethodGet, "/api/v1/oauth/login?source="+testSourceName, nil, nil, nil)
@@ -1357,7 +1357,7 @@ func TestOIDCPolicyEnforcement(t *testing.T) {
 	dbConn.Model(&model.SystemConfig{}).Where("key = ?", model.ConfigKeyOIDCLoginEnabled).Update("value", "false")
 	settings.ResetSystemConfigRAMCacheForTest()
 	mockRedis.Del(context.Background(), db.PrefixedKey(settings.SystemConfigRedisHashKey)+":"+model.ConfigKeyOIDCLoginEnabled)
-	dbConn.Model(&model.AuthSource{}).Where("name = ?", testSourceName).Update("is_active", true)
+	dbConn.Model(&fixtures.AuthSource{}).Where("name = ?", testSourceName).Update("is_active", true)
 	_ = identity.InvalidateAuthSourceCache(context.Background())
 
 	wAuthDisabled := performRequest(router, http.MethodGet, "/api/v1/oauth/"+testSourceName+"/authorize", nil, nil, nil)
@@ -1370,7 +1370,7 @@ func TestOIDCPolicyEnforcement(t *testing.T) {
 	dbConn.Model(&model.SystemConfig{}).Where("key = ?", model.ConfigKeyOIDCLoginEnabled).Update("value", "true")
 	settings.ResetSystemConfigRAMCacheForTest()
 	mockRedis.Del(context.Background(), db.PrefixedKey(settings.SystemConfigRedisHashKey)+":"+model.ConfigKeyOIDCLoginEnabled)
-	dbConn.Model(&model.AuthSource{}).Where("name = ?", testSourceName).Update("is_active", true)
+	dbConn.Model(&fixtures.AuthSource{}).Where("name = ?", testSourceName).Update("is_active", true)
 	_ = identity.InvalidateAuthSourceCache(context.Background())
 
 	wLogin := performRequest(router, http.MethodGet, "/api/v1/oauth/login?source="+testSourceName, nil, nil, nil)
@@ -1409,10 +1409,10 @@ func TestOIDCPolicyEnforcement(t *testing.T) {
 	dbConn.Model(&model.SystemConfig{}).Where("key = ?", model.ConfigKeyOIDCLoginEnabled).Update("value", "true")
 	settings.ResetSystemConfigRAMCacheForTest()
 	mockRedis.Del(context.Background(), db.PrefixedKey(settings.SystemConfigRedisHashKey)+":"+model.ConfigKeyOIDCLoginEnabled)
-	dbConn.Model(&model.AuthSource{}).Where("name = ?", testSourceName).Update("is_active", false)
+	dbConn.Model(&fixtures.AuthSource{}).Where("name = ?", testSourceName).Update("is_active", false)
 
 	// Since callback deletes state, we need to generate state again
-	dbConn.Model(&model.AuthSource{}).Where("name = ?", testSourceName).Update("is_active", true)
+	dbConn.Model(&fixtures.AuthSource{}).Where("name = ?", testSourceName).Update("is_active", true)
 	_ = identity.InvalidateAuthSourceCache(context.Background())
 	wLogin2 := performRequest(router, http.MethodGet, "/api/v1/oauth/login?source="+testSourceName, nil, nil, nil)
 	_ = json.Unmarshal(wLogin2.Body.Bytes(), &loginUrlResp)
@@ -1427,7 +1427,7 @@ func TestOIDCPolicyEnforcement(t *testing.T) {
 	}
 
 	// Deactivate source
-	dbConn.Model(&model.AuthSource{}).Where("name = ?", testSourceName).Update("is_active", false)
+	dbConn.Model(&fixtures.AuthSource{}).Where("name = ?", testSourceName).Update("is_active", false)
 	_ = identity.InvalidateAuthSourceCache(context.Background())
 	reqBody2 := fmt.Sprintf(`{"state":"%s","code":"test_auth_code"}`, state)
 	wCallbackSourceInactive := performRequest(router, http.MethodPost, "/api/v1/oauth/callback", []byte(reqBody2), map[string]string{
@@ -1443,12 +1443,12 @@ func TestSystemUserBlockedByMiddleware(t *testing.T) {
 	dbConn := setupTestDB(t)
 
 	// 1. 创建正常管理员
-	adminUser := &model.User{ID: 1001, Username: "normal_admin", IsAdmin: true, IsActive: true}
+	adminUser := &fixtures.User{ID: 1001, Username: "normal_admin", IsAdmin: true, IsActive: true}
 	err := dbConn.Create(adminUser).Error
 	require.NoError(t, err)
 
 	// 2. 创建系统用户 (根据架构设计，系统用户 id = 999)
-	systemUser := &model.User{ID: 999, Username: "system", Nickname: "系统", Password: "*", IsActive: true}
+	systemUser := &fixtures.User{ID: 999, Username: "system", Nickname: "系统", Password: "*", IsActive: true}
 	err = dbConn.Create(systemUser).Error
 	require.NoError(t, err)
 

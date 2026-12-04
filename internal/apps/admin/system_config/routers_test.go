@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
@@ -29,7 +30,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 )
 
-func setupTestRouter(authUser *model.User) *gin.Engine {
+func setupTestRouter(authUser *identity.User) *gin.Engine {
 	r := testhelper.NewTestGinEngine()
 	adminGroup := r.Group("/api/v1/admin")
 
@@ -57,7 +58,7 @@ func TestCreateSystemConfig(t *testing.T) {
 	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
 	defer cleanup()
 
-	adminUser := &model.User{ID: 1001, Username: "admin", IsAdmin: true}
+	adminUser := &identity.User{ID: 1001, Username: "admin", IsAdmin: true}
 	router := setupTestRouter(adminUser)
 
 	t.Run("create successfully", func(t *testing.T) {
@@ -131,7 +132,7 @@ func TestListSystemConfigs(t *testing.T) {
 	_, _, cleanup := testhelper.SetupTestEnvironment(t)
 	defer cleanup()
 
-	adminUser := &model.User{ID: 1001, Username: "admin", IsAdmin: true}
+	adminUser := &identity.User{ID: 1001, Username: "admin", IsAdmin: true}
 	router := setupTestRouter(adminUser)
 
 	t.Run("list all seeded configurations", func(t *testing.T) {
@@ -198,7 +199,7 @@ func TestGetSystemConfig(t *testing.T) {
 	_, _, cleanup := testhelper.SetupTestEnvironment(t)
 	defer cleanup()
 
-	adminUser := &model.User{ID: 1001, Username: "admin", IsAdmin: true}
+	adminUser := &identity.User{ID: 1001, Username: "admin", IsAdmin: true}
 	router := setupTestRouter(adminUser)
 
 	t.Run("get existing configuration", func(t *testing.T) {
@@ -237,7 +238,7 @@ func TestUpdateSystemConfig(t *testing.T) {
 	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
 	defer cleanup()
 
-	adminUser := &model.User{ID: 1001, Username: "admin", IsAdmin: true}
+	adminUser := &identity.User{ID: 1001, Username: "admin", IsAdmin: true}
 	router := setupTestRouter(adminUser)
 
 	t.Run("update successfully", func(t *testing.T) {
@@ -376,7 +377,7 @@ func TestTestSMTP(t *testing.T) {
 	_, _, cleanup := testhelper.SetupTestEnvironment(t)
 	defer cleanup()
 
-	adminUser := &model.User{ID: 1001, Username: "admin", IsAdmin: true}
+	adminUser := &identity.User{ID: 1001, Username: "admin", IsAdmin: true}
 	r := setupTestRouter(adminUser)
 	r.POST("/api/v1/admin/system-configs/smtp/test", TestSMTP)
 
@@ -479,7 +480,7 @@ func TestUpdateStorageConfigValidation(t *testing.T) {
 	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
 	defer cleanup()
 
-	adminUser := &model.User{ID: 1001, Username: "admin", IsAdmin: true}
+	adminUser := &identity.User{ID: 1001, Username: "admin", IsAdmin: true}
 	router := setupTestRouter(adminUser)
 
 	t.Run("update storage config successfully", func(t *testing.T) {
@@ -657,7 +658,7 @@ func TestUpdateNetworkQualityEnabledConfigValidationAndEvent(t *testing.T) {
 		events.Add(1)
 	})
 
-	router := setupTestRouter(&model.User{ID: 1001, Username: "admin", IsAdmin: true})
+	router := setupTestRouter(&identity.User{ID: 1001, Username: "admin", IsAdmin: true})
 
 	invalidBody, _ := json.Marshal(UpdateSystemConfigRequest{Value: "not-a-bool"})
 	invalidReq, _ := http.NewRequest(http.MethodPut, "/api/v1/admin/system-configs/network_quality_enabled", bytes.NewBuffer(invalidBody))

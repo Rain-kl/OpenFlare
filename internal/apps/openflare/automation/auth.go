@@ -172,18 +172,18 @@ var availableScopes = sync.OnceValue(func() []string {
 	return slices.Compact(scopes)
 })
 
-func validAdmin(ctx context.Context, userID uint64) (model.User, error) {
+func validAdmin(ctx context.Context, userID uint64) (cpidentity.User, error) {
 	user, err := cpidentity.GetActiveUserByID(db.WithPrimaryReads(ctx), userID)
 	if err != nil {
-		return model.User{}, err
+		return cpidentity.User{}, err
 	}
 	if !user.IsAdmin || user.Username == "system" {
-		return model.User{}, errInvalidAuth
+		return cpidentity.User{}, errInvalidAuth
 	}
 	return user, nil
 }
 
-func resolveBrowserAdmin(c *gin.Context, onLoginNeeded, onForbidden func(), onInternal func(error)) (model.User, bool) {
+func resolveBrowserAdmin(c *gin.Context, onLoginNeeded, onForbidden func(), onInternal func(error)) (cpidentity.User, bool) {
 	user, err := browserAdmin(c)
 	switch {
 	case err == nil:
@@ -195,7 +195,7 @@ func resolveBrowserAdmin(c *gin.Context, onLoginNeeded, onForbidden func(), onIn
 	default:
 		onInternal(err)
 	}
-	return model.User{}, false
+	return cpidentity.User{}, false
 }
 
 func browserAdminError(err error, onLoginNeeded, onForbidden func(), onInternal func(error)) {
@@ -209,20 +209,20 @@ func browserAdminError(err error, onLoginNeeded, onForbidden func(), onInternal 
 	}
 }
 
-func browserAdmin(c *gin.Context) (model.User, error) {
+func browserAdmin(c *gin.Context) (cpidentity.User, error) {
 	if c.GetHeader("Authorization") != "" || c.GetHeader("X-Access-Token") != "" {
-		return model.User{}, errInvalidAuth
+		return cpidentity.User{}, errInvalidAuth
 	}
 	if oauth.GetUserIDFromContext(c) == 0 {
-		return model.User{}, errLoginNeeded
+		return cpidentity.User{}, errLoginNeeded
 	}
 	account, err := oauth.GetUserFromRequest(c)
 	if err != nil {
-		return model.User{}, errLoginNeeded
+		return cpidentity.User{}, errLoginNeeded
 	}
 	user, err := validAdmin(c.Request.Context(), account.ID)
 	if err == nil && user.Password != account.Password {
-		return model.User{}, errInvalidAuth
+		return cpidentity.User{}, errInvalidAuth
 	}
 	return user, err
 }
@@ -258,7 +258,7 @@ func authenticatePersonalAccessToken(ctx context.Context, site instance, resourc
 	if resource != site.mcpResource() {
 		return identity{}, errInvalidAuth
 	}
-	tokenHash := model.HashToken(token)
+	tokenHash := cpidentity.HashToken(token)
 	tokenRecord, err := oauth.GetCachedToken(ctx, tokenHash)
 	if err != nil {
 		record, loadErr := cpidentity.GetAccessTokenByHash(ctx, tokenHash)

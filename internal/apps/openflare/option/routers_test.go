@@ -13,6 +13,7 @@ import (
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -55,7 +56,7 @@ func TestOptionHandlersValidationAndDBSanitization(t *testing.T) {
 	cleanup := setupOptionTestDB(t)
 	defer cleanup()
 	ctx := t.Context()
-	require.NoError(t, db.DB(ctx).AutoMigrate(&model.AuthSource{}))
+	require.NoError(t, db.DB(ctx).AutoMigrate(&fixtures.AuthSource{}))
 	router := setupOptionRouter()
 
 	// Protected configuration keys map to 400 Bad Request.

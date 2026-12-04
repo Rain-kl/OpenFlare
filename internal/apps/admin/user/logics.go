@@ -13,7 +13,6 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
@@ -85,7 +84,7 @@ type updateUserParam struct {
 	Password string
 }
 
-func toUser(u model.User) user {
+func toUser(u identity.User) user {
 	return user{
 		ID:          u.ID,
 		Username:    u.Username,
@@ -105,7 +104,7 @@ func toUser(u model.User) user {
 	}
 }
 
-func loadUserTokensBestEffort(ctx context.Context, userID uint64, shouldLoad bool) []model.AccessToken {
+func loadUserTokensBestEffort(ctx context.Context, userID uint64, shouldLoad bool) []identity.AccessToken {
 	if !shouldLoad {
 		return nil
 	}
@@ -117,7 +116,7 @@ func loadUserTokensBestEffort(ctx context.Context, userID uint64, shouldLoad boo
 	return tokens
 }
 
-func invalidateUserAndTokensCache(ctx context.Context, userID uint64, tokens []model.AccessToken) {
+func invalidateUserAndTokensCache(ctx context.Context, userID uint64, tokens []identity.AccessToken) {
 	oauth.InvalidateCachedUser(ctx, userID)
 	for _, token := range tokens {
 		oauth.InvalidateCachedToken(ctx, token.TokenHash)
@@ -242,7 +241,7 @@ func createUser(ctx context.Context, req createUserRequest) (user, error) {
 		return user{}, badRequestError(emailExists)
 	}
 
-	newUser := model.User{
+	newUser := identity.User{
 		ID:          idgen.NextUint64ID(),
 		Username:    req.Username,
 		Nickname:    req.Nickname,

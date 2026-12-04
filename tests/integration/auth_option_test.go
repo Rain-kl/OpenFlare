@@ -13,6 +13,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/admin"
 	"github.com/Rain-kl/OpenFlare/internal/apps/cap"
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
@@ -72,10 +73,10 @@ func setupAuthOptionIntegration(t *testing.T) (*gorm.DB, *gin.Engine) {
 	return dbConn, r
 }
 
-func seedUser(t *testing.T, dbConn *gorm.DB, username, password string, isAdmin bool) *model.User {
+func seedUser(t *testing.T, _ *gorm.DB, username, password string, isAdmin bool) *identity.User {
 	t.Helper()
 
-	user := &model.User{
+	user := &identity.User{
 		ID:       idgen.NextUint64ID(),
 		Username: username,
 		Nickname: username,
@@ -84,7 +85,7 @@ func seedUser(t *testing.T, dbConn *gorm.DB, username, password string, isAdmin 
 		IsAdmin:  isAdmin,
 	}
 	require.NoError(t, user.SetEncryptedPassword(password))
-	require.NoError(t, dbConn.Create(user).Error)
+	require.NoError(t, identity.CreateUser(context.Background(), user))
 	return user
 }
 
@@ -93,17 +94,17 @@ func seedUserWithAccessToken(t *testing.T, dbConn *gorm.DB, username, password s
 
 	user := seedUser(t, dbConn, username, password, isAdmin)
 
-	token, err := model.GenerateTokenString()
+	token, err := identity.GenerateTokenString()
 	require.NoError(t, err)
 
-	tokenRecord := model.AccessToken{
+	tokenRecord := identity.AccessToken{
 		UserID:      user.ID,
 		Name:        username + "-integration-token",
-		TokenHash:   model.HashToken(token),
-		MaskedToken: model.MaskTokenString(token),
+		TokenHash:   identity.HashToken(token),
+		MaskedToken: identity.MaskTokenString(token),
 		IsAdmin:     isAdmin,
 	}
-	require.NoError(t, dbConn.Create(&tokenRecord).Error)
+	require.NoError(t, identity.CreateAccessToken(context.Background(), &tokenRecord))
 	return token
 }
 

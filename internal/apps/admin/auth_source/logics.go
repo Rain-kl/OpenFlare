@@ -13,11 +13,13 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/admin"
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
 )
+
+// AuthSource exposes identity.AuthSource for Swagger schema generation.
+type AuthSource = identity.AuthSource // @name model.AuthSource
 
 // AuthSourceRequest 创建或更新认证源的请求参数
 type AuthSourceRequest struct {
@@ -37,8 +39,8 @@ type ToggleAuthSourceRequest struct {
 	IsActive bool `json:"is_active"`
 }
 
-func buildAuthSourceModel(id uint64, req AuthSourceRequest) model.AuthSource {
-	return model.AuthSource{
+func buildAuthSourceModel(id uint64, req AuthSourceRequest) identity.AuthSource {
+	return identity.AuthSource{
 		ID:                 id,
 		Name:               req.Name,
 		Type:               req.Type,
@@ -94,7 +96,7 @@ func mapMutationError(ctx context.Context, action string, err error, fallbackMsg
 	return badRequestError(fallbackMsg)
 }
 
-func listAuthSources(ctx context.Context) ([]model.AuthSource, error) {
+func listAuthSources(ctx context.Context) ([]identity.AuthSource, error) {
 	sources, err := identity.GetAuthSources(ctx)
 	if err != nil {
 		logger.ErrorF(ctx, "[AuthSource] Failed to list auth sources: %v", err)
@@ -103,20 +105,20 @@ func listAuthSources(ctx context.Context) ([]model.AuthSource, error) {
 	return sources, nil
 }
 
-func createAuthSource(ctx context.Context, req AuthSourceRequest) (model.AuthSource, error) {
+func createAuthSource(ctx context.Context, req AuthSourceRequest) (identity.AuthSource, error) {
 	source := buildAuthSourceModel(0, req)
 	if err := source.Validate(); err != nil {
-		return model.AuthSource{}, badRequestError(err.Error())
+		return identity.AuthSource{}, badRequestError(err.Error())
 	}
 	if err := identity.CreateAuthSource(ctx, &source); err != nil {
-		return model.AuthSource{}, mapMutationError(ctx, "create", err, errAuthSourceCreateFailed)
+		return identity.AuthSource{}, mapMutationError(ctx, "create", err, errAuthSourceCreateFailed)
 	}
 	invalidateAuthSourceCaches(ctx)
 	source.Sanitize()
 	return source, nil
 }
 
-func updateAuthSource(ctx context.Context, rawID string, req AuthSourceRequest) (*model.AuthSource, error) {
+func updateAuthSource(ctx context.Context, rawID string, req AuthSourceRequest) (*identity.AuthSource, error) {
 	id, err := resolveSourceID(ctx, rawID)
 	if err != nil {
 		return nil, err

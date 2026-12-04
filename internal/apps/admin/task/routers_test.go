@@ -17,6 +17,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
 	"github.com/Rain-kl/OpenFlare/internal/apps/user"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/platform/bootstrap"
@@ -59,7 +60,7 @@ func setupTaskTestEnvironment(t *testing.T) func() {
 	}
 }
 
-func setupTestRouter(authUser *model.User) *gin.Engine {
+func setupTestRouter(authUser *identity.User) *gin.Engine {
 	r := testhelper.NewTestGinEngine()
 	adminGroup := r.Group("/api/v1/admin")
 
@@ -88,7 +89,7 @@ func TestListTaskTypes(t *testing.T) {
 	defer cleanup()
 	registerInternalOnlyTaskMeta()
 
-	adminUser := &model.User{ID: 1001, Username: "admin", IsAdmin: true}
+	adminUser := &identity.User{ID: 1001, Username: "admin", IsAdmin: true}
 	router := setupTestRouter(adminUser)
 
 	req, _ := http.NewRequest("GET", "/api/v1/admin/tasks/types", nil)
@@ -136,7 +137,7 @@ func TestInternalOnlyTaskAdminBoundaries(t *testing.T) {
 	defer cleanup()
 	registerInternalOnlyTaskMeta()
 
-	adminUser := &model.User{ID: 1001, Username: "admin", IsAdmin: true}
+	adminUser := &identity.User{ID: 1001, Username: "admin", IsAdmin: true}
 	router := setupTestRouter(adminUser)
 	ctx := context.Background()
 
@@ -339,7 +340,7 @@ func TestInternalOnlyTaskAdminBoundaries(t *testing.T) {
 
 func TestScheduleHideSuccessLog(t *testing.T) {
 	t.Cleanup(setupTaskTestEnvironment(t))
-	router := setupTestRouter(&model.User{ID: 1001, Username: "admin", IsAdmin: true})
+	router := setupTestRouter(&identity.User{ID: 1001, Username: "admin", IsAdmin: true})
 	const path = "/api/v1/admin/tasks/schedules"
 	save := func(method, path, body string, want bool) model.Schedule {
 		t.Helper()
@@ -378,7 +379,7 @@ func TestDispatchTask(t *testing.T) {
 	cleanup := setupTaskTestEnvironment(t)
 	defer cleanup()
 
-	adminUser := &model.User{ID: 1001, Username: "admin", IsAdmin: true}
+	adminUser := &identity.User{ID: 1001, Username: "admin", IsAdmin: true}
 	router := setupTestRouter(adminUser)
 
 	t.Run("dispatch valid task successfully", func(t *testing.T) {
@@ -488,7 +489,7 @@ func TestListTaskExecutions(t *testing.T) {
 	cleanup := setupTaskTestEnvironment(t)
 	defer cleanup()
 
-	adminUser := &model.User{ID: 1001, Username: "admin", IsAdmin: true}
+	adminUser := &identity.User{ID: 1001, Username: "admin", IsAdmin: true}
 	router := setupTestRouter(adminUser)
 	ctx := context.Background()
 
@@ -594,7 +595,7 @@ func TestGetTaskExecution(t *testing.T) {
 	cleanup := setupTaskTestEnvironment(t)
 	defer cleanup()
 
-	adminUser := &model.User{ID: 1001, Username: "admin", IsAdmin: true}
+	adminUser := &identity.User{ID: 1001, Username: "admin", IsAdmin: true}
 	router := setupTestRouter(adminUser)
 	ctx := context.Background()
 
@@ -657,7 +658,7 @@ func TestRetryTask(t *testing.T) {
 	cleanup := setupTaskTestEnvironment(t)
 	defer cleanup()
 
-	adminUser := &model.User{ID: 1001, Username: "admin", IsAdmin: true}
+	adminUser := &identity.User{ID: 1001, Username: "admin", IsAdmin: true}
 	router := setupTestRouter(adminUser)
 	ctx := context.Background()
 

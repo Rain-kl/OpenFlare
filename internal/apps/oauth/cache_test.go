@@ -12,8 +12,8 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/redis/go-redis/v9/maintnotifications"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 func setupOauthCacheTest(t *testing.T) (*miniredis.Miniredis, func()) {
@@ -49,7 +49,7 @@ func TestTokenCache_GetSetInvalidate(t *testing.T) {
 	ctx := context.Background()
 
 	tokenHash := "test-token-hash"
-	token := &model.AccessToken{
+	token := &identity.AccessToken{
 		ID:        123,
 		UserID:    456,
 		TokenHash: tokenHash,
@@ -90,7 +90,7 @@ func TestUserCache_GetSetInvalidate(t *testing.T) {
 	ctx := context.Background()
 
 	userID := uint64(789)
-	user := &model.User{
+	user := &identity.User{
 		ID:       userID,
 		Username: "testuser",
 		Email:    "test@example.com",
@@ -130,14 +130,14 @@ func TestOauthCache_PubSubInvalidation(t *testing.T) {
 	ctx := context.Background()
 
 	tokenHash := "pubsub-token-hash"
-	token := &model.AccessToken{
+	token := &identity.AccessToken{
 		ID:        111,
 		UserID:    222,
 		TokenHash: tokenHash,
 	}
 
 	userID := uint64(333)
-	user := &model.User{
+	user := &identity.User{
 		ID:       userID,
 		Username: "pubsubuser",
 	}
@@ -190,14 +190,14 @@ func TestOauthCache_PubSubResetAll(t *testing.T) {
 	ctx := context.Background()
 
 	tokenHash := "reset-token-hash"
-	token := &model.AccessToken{
+	token := &identity.AccessToken{
 		ID:        444,
 		UserID:    555,
 		TokenHash: tokenHash,
 	}
 
 	userID := uint64(666)
-	user := &model.User{
+	user := &identity.User{
 		ID:       userID,
 		Username: "resetuser",
 	}

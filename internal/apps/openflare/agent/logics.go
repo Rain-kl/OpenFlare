@@ -21,6 +21,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tunnel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
@@ -145,7 +146,7 @@ func RegisterWithDiscovery(ctx context.Context, payload protocol.NodePayload, re
 	if err != nil {
 		return nil, err
 	}
-	ownerID, err := cpnode.SingleOwner(ctx)
+	ownerID, err := identity.SingleActiveAdminID(ctx)
 	if err != nil {
 		return nil, err
 	}

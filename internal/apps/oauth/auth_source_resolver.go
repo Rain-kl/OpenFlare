@@ -31,7 +31,7 @@ func isOIDCLoginEnabled(ctx context.Context) bool {
 	return enabled
 }
 
-func resolveAuthSource(ctx context.Context, sourceName string) (*model.AuthSource, error) {
+func resolveAuthSource(ctx context.Context, sourceName string) (*identity.AuthSource, error) {
 	name := strings.TrimSpace(strings.ToLower(sourceName))
 	if name == "" {
 		sources, err := identity.GetActiveAuthSourcesCached(ctx)
@@ -96,7 +96,7 @@ func getFrontendLoginRedirectURL(ctx context.Context) (string, error) {
 	return strings.TrimRight(sc.Value, "/") + "/login", nil
 }
 
-func buildOAuthConfig(ctx context.Context, source *model.AuthSource, redirectURL string) (*oauth2.Config, *oidc.IDTokenVerifier, error) {
+func buildOAuthConfig(ctx context.Context, source *identity.AuthSource, redirectURL string) (*oauth2.Config, *oidc.IDTokenVerifier, error) {
 	if source == nil {
 		return nil, nil, badRequestError(errAuthSourceRequired)
 	}

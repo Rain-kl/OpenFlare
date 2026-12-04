@@ -23,9 +23,12 @@ import (
 	"gorm.io/gorm"
 )
 
+// ExternalAccountView exposes identity.ExternalAccountView for Swagger schema generation.
+type ExternalAccountView = identity.ExternalAccountView // @name model.ExternalAccountView
+
 type oauthCallbackOutcome struct {
 	Result       OAuthCallbackResult
-	LoggedInUser *model.User
+	LoggedInUser *identity.User
 	SourceName   string
 	ExternalSub  string
 }
@@ -37,7 +40,7 @@ func normalizeOAuthPurpose(raw string) string {
 	return OAuthPurposeLogin
 }
 
-func prepareOAuthAuthorize(ctx context.Context, sourceName, purpose string, userID uint64) (*model.AuthSource, string, error) {
+func prepareOAuthAuthorize(ctx context.Context, sourceName, purpose string, userID uint64) (*identity.AuthSource, string, error) {
 	if !isOIDCLoginEnabled(ctx) {
 		return nil, "", badRequestError(errAuthSourceDisabled)
 	}
@@ -57,7 +60,7 @@ func prepareOAuthAuthorize(ctx context.Context, sourceName, purpose string, user
 	return source, normalizedPurpose, nil
 }
 
-func createOAuthAuthorizeURL(ctx context.Context, source *model.AuthSource, purpose, sessionToken string, userID uint64) (string, error) {
+func createOAuthAuthorizeURL(ctx context.Context, source *identity.AuthSource, purpose, sessionToken string, userID uint64) (string, error) {
 	if db.Redis == nil {
 		logger.ErrorF(ctx, "[OAuth] Redis client is nil while creating OAuth state")
 		return "", internalError(errOAuthStateSaveFailed)
@@ -198,7 +201,7 @@ func processOAuthCallback(ctx context.Context, req CallbackRequest, currentUserI
 	return completeCallbackLogin(ctx, source, userInfo)
 }
 
-func completeCallbackBind(ctx context.Context, source *model.AuthSource, userInfo *model.OAuthUserInfo, userID uint64) (*oauthCallbackOutcome, error) {
+func completeCallbackBind(ctx context.Context, source *identity.AuthSource, userInfo *identity.OAuthUserInfo, userID uint64) (*oauthCallbackOutcome, error) {
 	if userID == 0 {
 		return nil, unauthorizedError(shared.UnAuthorized)
 	}
@@ -221,9 +224,9 @@ func completeCallbackBind(ctx context.Context, source *model.AuthSource, userInf
 	}, nil
 }
 
-func completeCallbackLogin(ctx context.Context, source *model.AuthSource, userInfo *model.OAuthUserInfo) (*oauthCallbackOutcome, error) {
+func completeCallbackLogin(ctx context.Context, source *identity.AuthSource, userInfo *identity.OAuthUserInfo) (*oauthCallbackOutcome, error) {
 	var (
-		user         model.User
+		user         identity.User
 		isRegistered bool
 	)
 
@@ -268,7 +271,7 @@ func completeCallbackLogin(ctx context.Context, source *model.AuthSource, userIn
 	}, nil
 }
 
-func registerOAuthUser(ctx context.Context, source *model.AuthSource, userInfo *model.OAuthUserInfo) (model.User, bool, error) {
+func registerOAuthUser(ctx context.Context, source *identity.AuthSource, userInfo *identity.OAuthUserInfo) (identity.User, bool, error) {
 	registrationEnabled, regErr := settings.GetBoolByKey(ctx, model.ConfigKeyRegistrationEnabled)
 	if regErr != nil {
 		if !errors.Is(regErr, gorm.ErrRecordNotFound) {
@@ -278,30 +281,30 @@ func registerOAuthUser(ctx context.Context, source *model.AuthSource, userInfo *
 	}
 
 	if !registrationEnabled {
-		return model.User{}, false, nil
+		return identity.User{}, false, nil
 	}
 
 	username, uniqueErr := uniqueUsername(ctx, userInfo.Username)
 	if uniqueErr != nil {
 		logger.ErrorF(ctx, "[OAuth] Failed to generate unique username for %q: %v", userInfo.Username, uniqueErr)
-		return model.User{}, false, internalError(errUsernameGenerateFailed)
+		return identity.User{}, false, internalError(errUsernameGenerateFailed)
 	}
 	userInfo.Username = username
 
-	var user model.User
+	var user identity.User
 	if err := identity.CreateUserFromOAuth(ctx, &user, userInfo); err != nil {
 		logger.ErrorF(ctx, "[OAuth] Failed to create OAuth user %q: %v", userInfo.Username, err)
-		return model.User{}, false, internalError(errOAuthUserCreateFailed)
+		return identity.User{}, false, internalError(errOAuthUserCreateFailed)
 	}
 	if err := bindExternalAccountSafe(ctx, source.ID, user.ID, userInfo); err != nil {
-		return model.User{}, false, err
+		return identity.User{}, false, err
 	}
 
 	return user, true, nil
 }
 
-func bindExternalAccountSafe(ctx context.Context, sourceID, userID uint64, userInfo *model.OAuthUserInfo) error {
-	err := identity.BindExternalAccount(ctx, &model.ExternalAccount{
+func bindExternalAccountSafe(ctx context.Context, sourceID, userID uint64, userInfo *identity.OAuthUserInfo) error {
+	err := identity.BindExternalAccount(ctx, &identity.ExternalAccount{
 		AuthSourceID:     sourceID,
 		UserID:           userID,
 		ExternalID:       userInfo.Sub,
@@ -318,7 +321,7 @@ func bindExternalAccountSafe(ctx context.Context, sourceID, userID uint64, userI
 	return badRequestError(errOAuthExternalAccountBindFailed)
 }
 
-func listUserExternalAccounts(ctx context.Context, userID uint64) ([]model.ExternalAccountView, error) {
+func listUserExternalAccounts(ctx context.Context, userID uint64) ([]identity.ExternalAccountView, error) {
 	if userID == 0 {
 		return nil, unauthorizedError(shared.UnAuthorized)
 	}

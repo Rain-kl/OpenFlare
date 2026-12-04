@@ -12,7 +12,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/computepackage"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
@@ -62,12 +61,12 @@ type projectListQuery struct {
 
 // OperatorUserID resolves the authenticated operator ID or aborts with unauthorized.
 func OperatorUserID(c *gin.Context) (uint64, bool) {
-	user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
-	if !ok || user == nil {
+	userID, ok := oauth.CurrentUserID(c)
+	if !ok {
 		response.AbortUnauthorized(c, "computeOperatorRequired")
 		return 0, false
 	}
-	return user.ID, true
+	return userID, true
 }
 
 // CreateProjectHandler creates a function project.

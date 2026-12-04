@@ -4,6 +4,7 @@
 package v1
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,12 +12,13 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/admin"
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-contrib/sessions/cookie"
 	"github.com/gin-gonic/gin"
@@ -33,7 +35,7 @@ func setupAdminMiddlewareTest(t *testing.T) (*gin.Engine, *gorm.DB, func()) {
 		DisableForeignKeyConstraintWhenMigrating: true,
 	})
 	require.NoError(t, err)
-	require.NoError(t, dbConn.AutoMigrate(&model.User{}, &model.AccessToken{}))
+	require.NoError(t, dbConn.AutoMigrate(&fixtures.User{}, &fixtures.AccessToken{}))
 	db.SetDB(dbConn)
 
 	sessionCookieName := "test_admin_middleware_session"
@@ -55,10 +57,10 @@ func setupAdminMiddlewareTest(t *testing.T) (*gin.Engine, *gorm.DB, func()) {
 	return engine, dbConn, cleanup
 }
 
-func seedUser(t *testing.T, dbConn *gorm.DB, username string, isAdmin bool) *model.User {
+func seedUser(t *testing.T, _ *gorm.DB, username string, isAdmin bool) *identity.User {
 	t.Helper()
 
-	user := &model.User{
+	user := &identity.User{
 		ID:       idgen.NextUint64ID(),
 		Username: username,
 		Nickname: username,
@@ -66,22 +68,22 @@ func seedUser(t *testing.T, dbConn *gorm.DB, username string, isAdmin bool) *mod
 		IsActive: true,
 		IsAdmin:  isAdmin,
 	}
-	require.NoError(t, dbConn.Create(user).Error)
+	require.NoError(t, identity.CreateUser(context.Background(), user))
 	return user
 }
 
-func seedAccessToken(t *testing.T, dbConn *gorm.DB, user *model.User, isAdmin bool) string {
+func seedAccessToken(t *testing.T, _ *gorm.DB, user *identity.User, isAdmin bool) string {
 	t.Helper()
 
-	token, err := model.GenerateTokenString()
+	token, err := identity.GenerateTokenString()
 	require.NoError(t, err)
-	require.NoError(t, dbConn.Create(&model.AccessToken{
+	require.NoError(t, identity.CreateAccessToken(context.Background(), &identity.AccessToken{
 		UserID:      user.ID,
 		Name:        user.Username + "-token",
-		TokenHash:   model.HashToken(token),
-		MaskedToken: model.MaskTokenString(token),
+		TokenHash:   identity.HashToken(token),
+		MaskedToken: identity.MaskTokenString(token),
 		IsAdmin:     isAdmin,
-	}).Error)
+	}))
 	return token
 }
 
