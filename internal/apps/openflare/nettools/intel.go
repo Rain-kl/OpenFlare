@@ -11,7 +11,6 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
@@ -157,7 +156,7 @@ func mergeObservedNeighbor(
 	out []ASNeighborItem,
 	seen map[uint32]int,
 	asn uint32,
-	edge *model.OpenFlareASTopologyEdge,
+	edge *networkquality.OpenFlareASTopologyEdge,
 	limit int,
 ) []ASNeighborItem {
 	if edge == nil {

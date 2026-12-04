@@ -29,7 +29,7 @@ func setupPingTestDB(t *testing.T) context.Context {
 	if err := conn.AutoMigrate(
 		&model.SystemConfig{},
 		&fixtures.OpenFlareNode{},
-		&model.OpenFlarePingTask{},
+		&fixtures.OpenFlarePingTask{},
 		&analyticsmodel.NodePingRecord{},
 	); err != nil {
 		t.Fatalf("automigrate: %v", err)

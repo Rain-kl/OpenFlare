@@ -12,7 +12,6 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality/types"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 )
 
@@ -41,13 +40,13 @@ func UpsertOpenFlareASTopologyEdges(ctx context.Context, edges []types.ObservedA
 			}
 			rtt := max(edge.HopRTTMs, 0)
 
-			var existing model.OpenFlareASTopologyEdge
+			var existing openFlareASTopologyEdgeRow
 			err := tx.Where("src_asn = ? AND dst_asn = ?", edge.SrcASN, edge.DstASN).First(&existing).Error
 			if err != nil {
 				if !errors.Is(err, gorm.ErrRecordNotFound) {
 					return err
 				}
-				row := model.OpenFlareASTopologyEdge{
+				row := openFlareASTopologyEdgeRow{
 					SrcASN:      edge.SrcASN,
 					DstASN:      edge.DstASN,
 					EdgeType:    edgeType,
@@ -90,43 +89,47 @@ func UpsertOpenFlareASTopologyEdges(ctx context.Context, edges []types.ObservedA
 }
 
 // ListOpenFlareASTopologyEdges lists observed AS topology edges ordered by sample count desc.
-func ListOpenFlareASTopologyEdges(ctx context.Context, limit int) ([]*model.OpenFlareASTopologyEdge, error) {
+func ListOpenFlareASTopologyEdges(ctx context.Context, limit int) ([]*OpenFlareASTopologyEdge, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	q := conn.Model(&model.OpenFlareASTopologyEdge{}).Order("sample_count DESC, id DESC")
+	q := conn.Model(&openFlareASTopologyEdgeRow{}).Order("sample_count DESC, id DESC")
 	if limit > 0 {
 		q = q.Limit(limit)
 	}
-	var rows []*model.OpenFlareASTopologyEdge
+	var rows []*openFlareASTopologyEdgeRow
 	if err := q.Find(&rows).Error; err != nil {
 		if db.IsMissingTableError(err) {
-			return []*model.OpenFlareASTopologyEdge{}, nil
+			return []*OpenFlareASTopologyEdge{}, nil
 		}
 		return nil, err
 	}
-	return rows, nil
+	return convertRows(rows, func(r *openFlareASTopologyEdgeRow) *OpenFlareASTopologyEdge {
+		return (*OpenFlareASTopologyEdge)(r)
+	}), nil
 }
 
 // ListOpenFlareASTopologyEdgesByASN returns observed AS topology edges connected to the given ASN.
-func ListOpenFlareASTopologyEdgesByASN(ctx context.Context, asn uint32) ([]*model.OpenFlareASTopologyEdge, error) {
+func ListOpenFlareASTopologyEdgesByASN(ctx context.Context, asn uint32) ([]*OpenFlareASTopologyEdge, error) {
 	if asn == 0 {
-		return []*model.OpenFlareASTopologyEdge{}, nil
+		return []*OpenFlareASTopologyEdge{}, nil
 	}
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var rows []*model.OpenFlareASTopologyEdge
+	var rows []*openFlareASTopologyEdgeRow
 	if err := conn.Where("src_asn = ? OR dst_asn = ?", asn, asn).
 		Order("sample_count DESC, id DESC").
 		Limit(asTopologyMaxEdgeLimit).
 		Find(&rows).Error; err != nil {
 		if db.IsMissingTableError(err) {
-			return []*model.OpenFlareASTopologyEdge{}, nil
+			return []*OpenFlareASTopologyEdge{}, nil
 		}
 		return nil, err
 	}
-	return rows, nil
+	return convertRows(rows, func(r *openFlareASTopologyEdgeRow) *OpenFlareASTopologyEdge {
+		return (*OpenFlareASTopologyEdge)(r)
+	}), nil
 }

@@ -12,7 +12,6 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"github.com/stretchr/testify/assert"
@@ -52,7 +51,7 @@ func TestQualityProviderMapsTiersLossAndExportsCompactSnapshot(t *testing.T) {
 		GeoSource:    pkgnetintel.GeoSourceCity,
 		Status:       "online",
 	}))
-	require.NoError(t, networkquality.UpsertOpenFlareNetworkQualityMatrixBatch(ctx, []*model.OpenFlareNetworkQualityMatrix{
+	require.NoError(t, networkquality.UpsertOpenFlareNetworkQualityMatrixBatch(ctx, []*networkquality.OpenFlareNetworkQualityMatrix{
 		{
 			NodeID:            "hk-1",
 			NodeASN:           4809,
@@ -60,8 +59,8 @@ func TestQualityProviderMapsTiersLossAndExportsCompactSnapshot(t *testing.T) {
 			ClientCountry:     "CN",
 			ClientRegion:      "CN-GD",
 			IPFamily:          "ipv4",
-			AggregationLevel:  model.QualityAggregationLevelRegion,
-			StatsVersion:      model.NetworkQualityStatsVersionHist64,
+			AggregationLevel:  networkquality.QualityAggregationLevelRegion,
+			StatsVersion:      networkquality.StatsVersionHist64,
 			TCPRTTP50Ms:       24.5,
 			TCPRTTP95Ms:       34.0,
 			TCPRetransRate:    0.012,
@@ -70,9 +69,9 @@ func TestQualityProviderMapsTiersLossAndExportsCompactSnapshot(t *testing.T) {
 			EffectiveRTTMs:    24.5,
 			GeoBaseRTTMs:      1.2,
 			GeoConfidence:     0.95,
-			MeasurementSource: model.NetworkQualitySourceTCPPassive,
+			MeasurementSource: networkquality.SourceTCPPassive,
 			Confidence:        0.88,
-			DataSource:        model.QualityMatrixDataSourceMeasured,
+			DataSource:        networkquality.QualityMatrixDataSourceMeasured,
 			LastObservedAt:    &now,
 		},
 		{
@@ -82,19 +81,19 @@ func TestQualityProviderMapsTiersLossAndExportsCompactSnapshot(t *testing.T) {
 			ClientCountry:     "CN",
 			ClientRegion:      "",
 			IPFamily:          "ipv4",
-			AggregationLevel:  model.QualityAggregationLevelCountry,
-			StatsVersion:      model.NetworkQualityStatsVersionHist64,
+			AggregationLevel:  networkquality.QualityAggregationLevelCountry,
+			StatsVersion:      networkquality.StatsVersionHist64,
 			ProbeRTTP50Ms:     29.0,
 			ProbeLossRate:     0.03,
 			ProbeSampleCount:  8,
-			ProbeProto:        model.ProbeProtoTCP,
+			ProbeProto:        networkquality.ProbeProtoTCP,
 			ProbeLastSeenAt:   &now,
 			EffectiveRTTMs:    29.0,
 			GeoBaseRTTMs:      5.0,
 			GeoConfidence:     0.9,
-			MeasurementSource: model.NetworkQualitySourceTCPActive,
+			MeasurementSource: networkquality.SourceTCPActive,
 			Confidence:        0.74,
-			DataSource:        model.QualityMatrixDataSourceMeasured,
+			DataSource:        networkquality.QualityMatrixDataSourceMeasured,
 			LastObservedAt:    &now,
 		},
 		{
@@ -104,17 +103,17 @@ func TestQualityProviderMapsTiersLossAndExportsCompactSnapshot(t *testing.T) {
 			ClientCountry:     "US",
 			ClientRegion:      "",
 			IPFamily:          "ipv4",
-			AggregationLevel:  model.QualityAggregationLevelCountry,
-			StatsVersion:      model.NetworkQualityStatsVersionHist64,
+			AggregationLevel:  networkquality.QualityAggregationLevelCountry,
+			StatsVersion:      networkquality.StatsVersionHist64,
 			TCPRTTP50Ms:       140.0,
 			TCPSampleCount:    12,
 			TCPLastSeenAt:     &now,
 			EffectiveRTTMs:    140.0,
 			GeoBaseRTTMs:      70.0,
 			GeoConfidence:     0.85,
-			MeasurementSource: model.NetworkQualitySourceTCPPassive,
+			MeasurementSource: networkquality.SourceTCPPassive,
 			Confidence:        0.72,
-			DataSource:        model.QualityMatrixDataSourceMeasured,
+			DataSource:        networkquality.QualityMatrixDataSourceMeasured,
 			LastObservedAt:    &now,
 		},
 	}))

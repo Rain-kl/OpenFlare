@@ -8,36 +8,35 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality/internal/store"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // ListOpenFlareProbeTargets returns paginated managed probe targets matching filter criteria.
-func ListOpenFlareProbeTargets(ctx context.Context, query model.ProbeTargetQuery) ([]*model.OpenFlareProbeTarget, int64, error) {
+func ListOpenFlareProbeTargets(ctx context.Context, query ProbeTargetQuery) ([]*OpenFlareProbeTarget, int64, error) {
 	return store.ListOpenFlareProbeTargets(ctx, query)
 }
 
 // ListEnabledOpenFlareProbeTargets lists all enabled probe targets for scheduler evaluation.
-func ListEnabledOpenFlareProbeTargets(ctx context.Context) ([]*model.OpenFlareProbeTarget, error) {
+func ListEnabledOpenFlareProbeTargets(ctx context.Context) ([]*OpenFlareProbeTarget, error) {
 	return store.ListEnabledOpenFlareProbeTargets(ctx)
 }
 
 // GetOpenFlareProbeTargetByID returns a single probe target by primary key.
-func GetOpenFlareProbeTargetByID(ctx context.Context, id uint) (*model.OpenFlareProbeTarget, error) {
+func GetOpenFlareProbeTargetByID(ctx context.Context, id uint) (*OpenFlareProbeTarget, error) {
 	return store.GetOpenFlareProbeTargetByID(ctx, id)
 }
 
 // GetOpenFlareProbeTargetByEndpoint finds a probe target matching (ip, probe_proto, port).
-func GetOpenFlareProbeTargetByEndpoint(ctx context.Context, ip, proto string, port int) (*model.OpenFlareProbeTarget, error) {
+func GetOpenFlareProbeTargetByEndpoint(ctx context.Context, ip, proto string, port int) (*OpenFlareProbeTarget, error) {
 	return store.GetOpenFlareProbeTargetByEndpoint(ctx, ip, proto, port)
 }
 
 // CreateOpenFlareProbeTarget inserts a validated active probe target.
-func CreateOpenFlareProbeTarget(ctx context.Context, target *model.OpenFlareProbeTarget) error {
+func CreateOpenFlareProbeTarget(ctx context.Context, target *OpenFlareProbeTarget) error {
 	return store.CreateOpenFlareProbeTarget(ctx, target)
 }
 
 // UpdateOpenFlareProbeTarget updates a managed probe target's metadata and scheduling state.
-func UpdateOpenFlareProbeTarget(ctx context.Context, target *model.OpenFlareProbeTarget) error {
+func UpdateOpenFlareProbeTarget(ctx context.Context, target *OpenFlareProbeTarget) error {
 	return store.UpdateOpenFlareProbeTarget(ctx, target)
 }
 
@@ -47,7 +46,7 @@ func DeleteOpenFlareProbeTarget(ctx context.Context, targetID uint) error {
 }
 
 // ListOpenFlareProbeTargetStates loads per-node backoff and last-seen state rows filtered by optional node/target IDs.
-func ListOpenFlareProbeTargetStates(ctx context.Context, nodeID string, targetIDs []uint) ([]*model.OpenFlareProbeTargetState, error) {
+func ListOpenFlareProbeTargetStates(ctx context.Context, nodeID string, targetIDs []uint) ([]*OpenFlareProbeTargetState, error) {
 	return store.ListOpenFlareProbeTargetStates(ctx, nodeID, targetIDs)
 }
 

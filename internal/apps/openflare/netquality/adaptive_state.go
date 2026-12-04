@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
 
@@ -86,11 +86,11 @@ type windowGroup struct {
 
 func (w *windowGroup) bucketForSource(source string) *windowBucket {
 	switch source {
-	case model.NetworkQualitySourceTCPPassive:
+	case networkquality.SourceTCPPassive:
 		return &w.tcp
-	case model.NetworkQualitySourceTCPActive:
+	case networkquality.SourceTCPActive:
 		return &w.tcpActive
-	case model.NetworkQualitySourceICMPActive:
+	case networkquality.SourceICMPActive:
 		return &w.icmpActive
 	default:
 		return &w.trace
@@ -123,7 +123,7 @@ func applySampleToWindowGroup(
 		b.legP95Sum += p95Val * bucketWeight
 	}
 	b.weightSum += bucketWeight
-	if s.Source == model.NetworkQualitySourceTCPPassive {
+	if s.Source == networkquality.SourceTCPPassive {
 		b.lossSum += s.RetransRate * bucketWeight
 	} else {
 		b.lossSum += s.LossRate * bucketWeight
@@ -138,7 +138,7 @@ func applySampleToWindowGroup(
 }
 
 func resolveWindowMetrics(wg *windowGroup, measurementSource string) windowMetrics {
-	if wg == nil || measurementSource == "" || measurementSource == model.MeasurementSourceNone {
+	if wg == nil || measurementSource == "" || measurementSource == networkquality.MeasurementSourceNone {
 		return windowMetrics{}
 	}
 	b := wg.bucketForSource(measurementSource)
@@ -225,7 +225,7 @@ type adaptiveResolution struct {
 
 func resolveAdaptiveQualityState(
 	acc *pairAccum,
-	prev *model.OpenFlareNetworkQualityMatrix,
+	prev *networkquality.OpenFlareNetworkQualityMatrix,
 	now time.Time,
 	in adaptiveInputs,
 ) adaptiveResolution {
@@ -247,7 +247,7 @@ func resolveAdaptiveQualityState(
 		activeLoss:     in.baselineLoss,
 		activeSamples:  in.baselineSamples,
 		activePrefixes: in.baselinePrefixes,
-		qualityState:   model.QualityStateHealthy,
+		qualityState:   networkquality.QualityStateHealthy,
 		age:            age,
 	}
 
@@ -276,10 +276,10 @@ func computePredictedBaseRTT(tcpMinRTT, geoBaseRTT float64, geoBaseKnown bool, b
 
 func resolveStaleState(
 	res adaptiveResolution,
-	prev *model.OpenFlareNetworkQualityMatrix,
+	prev *networkquality.OpenFlareNetworkQualityMatrix,
 	in adaptiveInputs,
 ) adaptiveResolution {
-	res.qualityState = model.QualityStateStale
+	res.qualityState = networkquality.QualityStateStale
 	res.consecutiveGoodWindows = 0
 
 	// Never lower effective/observed RTT due to staleness; preserve prior impaired RTT when present.
@@ -309,7 +309,7 @@ func resolveStaleState(
 
 func resolveFreshState(
 	res adaptiveResolution,
-	prev *model.OpenFlareNetworkQualityMatrix,
+	prev *networkquality.OpenFlareNetworkQualityMatrix,
 	in adaptiveInputs,
 	short, instant windowMetrics,
 ) adaptiveResolution {
@@ -336,9 +336,9 @@ func resolveFreshState(
 }
 
 func isImpairedState(state string) bool {
-	return state == model.QualityStateDegraded ||
-		state == model.QualityStateRecovering ||
-		state == model.QualityStateStale
+	return state == networkquality.QualityStateDegraded ||
+		state == networkquality.QualityStateRecovering ||
+		state == networkquality.QualityStateStale
 }
 
 func isWindowDegraded(w windowMetrics, minSamples int, ratio, delta, baselineRTT, baselineLoss float64) bool {
@@ -363,21 +363,21 @@ func isWindowHealthy(w windowMetrics, refRTT float64) bool {
 	return w.p50 <= refRTT*recoverRatioCeiling+recoverDeltaCeilingMs
 }
 
-func wasPreviouslyImpaired(prev *model.OpenFlareNetworkQualityMatrix, predictedRTT float64) bool {
+func wasPreviouslyImpaired(prev *networkquality.OpenFlareNetworkQualityMatrix, predictedRTT float64) bool {
 	if prev == nil {
 		return false
 	}
-	if prev.QualityState == model.QualityStateDegraded || prev.QualityState == model.QualityStateRecovering {
+	if prev.QualityState == networkquality.QualityStateDegraded || prev.QualityState == networkquality.QualityStateRecovering {
 		return true
 	}
-	if prev.QualityState == model.QualityStateStale && prev.EffectiveRTTMs > 0 && predictedRTT > 0 {
+	if prev.QualityState == networkquality.QualityStateStale && prev.EffectiveRTTMs > 0 && predictedRTT > 0 {
 		return prev.EffectiveRTTMs >= predictedRTT*degradeShortRatio && (prev.EffectiveRTTMs-predictedRTT) >= degradeShortDeltaMs
 	}
 	return false
 }
 
 func applyDegradedResolution(res adaptiveResolution, w windowMetrics) adaptiveResolution {
-	res.qualityState = model.QualityStateDegraded
+	res.qualityState = networkquality.QualityStateDegraded
 	res.consecutiveGoodWindows = 0
 	res.observedRTT = w.p50
 	res.effectiveRTT = w.p50
@@ -396,7 +396,7 @@ func applyDegradedResolution(res adaptiveResolution, w windowMetrics) adaptiveRe
 
 func resolveRecoveryState(
 	res adaptiveResolution,
-	prev *model.OpenFlareNetworkQualityMatrix,
+	prev *networkquality.OpenFlareNetworkQualityMatrix,
 	in adaptiveInputs,
 	short, instant windowMetrics,
 	refRTT float64,
@@ -404,8 +404,8 @@ func resolveRecoveryState(
 	freshest := selectFreshestRecoveryWindow(short, instant)
 	if freshest.samples == 0 || freshest.p50 <= 0 {
 		res.qualityState = prev.QualityState
-		if res.qualityState == "" || res.qualityState == model.QualityStateStale {
-			res.qualityState = model.QualityStateDegraded
+		if res.qualityState == "" || res.qualityState == networkquality.QualityStateStale {
+			res.qualityState = networkquality.QualityStateDegraded
 		}
 		res.consecutiveGoodWindows = prev.ConsecutiveGoodWindows
 		res.observedRTT = prev.ObservedRTTMs
@@ -440,13 +440,13 @@ func resolveRecoveryState(
 	}
 
 	if nextGood >= recoveryConfirmWindows {
-		res.qualityState = model.QualityStateHealthy
+		res.qualityState = networkquality.QualityStateHealthy
 		res.effectiveRTT = freshest.p50
 		return res
 	}
 
 	// First confirmation window: record good observed RTT, keep conservative effective RTT.
-	res.qualityState = model.QualityStateRecovering
+	res.qualityState = networkquality.QualityStateRecovering
 	res.effectiveRTT = prev.EffectiveRTTMs
 	if res.effectiveRTT <= 0 {
 		res.effectiveRTT = in.baselineRTT
@@ -465,7 +465,7 @@ func selectFreshestRecoveryWindow(short, instant windowMetrics) windowMetrics {
 }
 
 func applyHealthyResolution(res adaptiveResolution, in adaptiveInputs, short windowMetrics) adaptiveResolution {
-	res.qualityState = model.QualityStateHealthy
+	res.qualityState = networkquality.QualityStateHealthy
 	res.consecutiveGoodWindows = 0
 
 	if short.samples >= shortMinSamples && short.p50 > 0 {
@@ -510,11 +510,11 @@ type exploreSliceKey struct {
 
 // assignExplorePriorities computes per-slice exploration priorities so SmartDNS focuses
 // ECS canary traffic on competitive stale/recovering/cooled-off links instead of hopeless paths.
-func assignExplorePriorities(rows []*model.OpenFlareNetworkQualityMatrix, nodeByID map[string]cpnode.OpenFlareNode, now time.Time) {
+func assignExplorePriorities(rows []*networkquality.OpenFlareNetworkQualityMatrix, nodeByID map[string]cpnode.OpenFlareNode, now time.Time) {
 	if len(rows) == 0 {
 		return
 	}
-	slices := make(map[exploreSliceKey][]*model.OpenFlareNetworkQualityMatrix)
+	slices := make(map[exploreSliceKey][]*networkquality.OpenFlareNetworkQualityMatrix)
 	for _, r := range rows {
 		if r == nil || r.NodeID == "" || r.ClientASN == 0 {
 			continue
@@ -535,7 +535,7 @@ func assignExplorePriorities(rows []*model.OpenFlareNetworkQualityMatrix, nodeBy
 	}
 }
 
-func assignSliceExplorePriorities(group []*model.OpenFlareNetworkQualityMatrix, nodeByID map[string]cpnode.OpenFlareNode, now time.Time) {
+func assignSliceExplorePriorities(group []*networkquality.OpenFlareNetworkQualityMatrix, nodeByID map[string]cpnode.OpenFlareNode, now time.Time) {
 	bestRTT := math.Inf(1)
 	onlineCount := 0
 	for _, r := range group {
@@ -571,7 +571,7 @@ func isNodeOnlineForExplore(n cpnode.OpenFlareNode, now time.Time) bool {
 	return n.Status == "online" || (n.LastSeenAt != nil && now.Sub(*n.LastSeenAt) <= onlineWindow)
 }
 
-func computeRowExplorePriority(r *model.OpenFlareNetworkQualityMatrix, bestRTT float64, now time.Time) float64 {
+func computeRowExplorePriority(r *networkquality.OpenFlareNetworkQualityMatrix, bestRTT float64, now time.Time) float64 {
 	var age time.Duration
 	if r.LastObservedAt != nil && now.After(*r.LastObservedAt) {
 		age = now.Sub(*r.LastObservedAt)
@@ -579,12 +579,12 @@ func computeRowExplorePriority(r *model.OpenFlareNetworkQualityMatrix, bestRTT f
 
 	// Current primary healthy node needs no exploration budget.
 	if r.EffectiveRTTMs > 0 && r.EffectiveRTTMs <= bestRTT*exploreBestTolerance &&
-		r.QualityState == model.QualityStateHealthy && age <= qualityStaleAge {
+		r.QualityState == networkquality.QualityStateHealthy && age <= qualityStaleAge {
 		return exploreMinPriority
 	}
 
 	// Auto-brake cooldown after sufficient fresh samples (except recovering links awaiting confirmation).
-	if r.QualityState != model.QualityStateRecovering && age < exploreCooldownWindow && r.ShortSampleCount >= exploreEnoughSamples {
+	if r.QualityState != networkquality.QualityStateRecovering && age < exploreCooldownWindow && r.ShortSampleCount >= exploreEnoughSamples {
 		return exploreMinPriority
 	}
 
@@ -605,13 +605,13 @@ func computeRowExplorePriority(r *model.OpenFlareNetworkQualityMatrix, bestRTT f
 	return round4(clampUnit(upside*need, exploreMinPriority, exploreMaxPriority))
 }
 
-func computeExploreNeed(r *model.OpenFlareNetworkQualityMatrix, age time.Duration) float64 {
+func computeExploreNeed(r *networkquality.OpenFlareNetworkQualityMatrix, age time.Duration) float64 {
 	switch r.QualityState {
-	case model.QualityStateRecovering:
+	case networkquality.QualityStateRecovering:
 		return exploreMaxPriority
-	case model.QualityStateStale:
+	case networkquality.QualityStateStale:
 		return clampUnit(1.0-r.Confidence, exploreStaleMinNeed, exploreStaleMaxNeed)
-	case model.QualityStateDegraded:
+	case networkquality.QualityStateDegraded:
 		return clampUnit(
 			exploreDegradedBaseNeed+exploreDegradedAgeScale*(age.Minutes()/minutesPerHour),
 			exploreDegradedBaseNeed,

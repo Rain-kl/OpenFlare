@@ -9,7 +9,6 @@ import (
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 )
 
@@ -19,44 +18,49 @@ const (
 )
 
 // ListOpenFlarePingTasks returns all ping tasks ordered by weight ASC, id ASC.
-func ListOpenFlarePingTasks(ctx context.Context) ([]*model.OpenFlarePingTask, error) {
+func ListOpenFlarePingTasks(ctx context.Context) ([]*OpenFlarePingTask, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var tasks []*model.OpenFlarePingTask
-	if err := conn.Order("weight ASC, id ASC").Find(&tasks).Error; err != nil {
+	var rows []*openFlarePingTaskRow
+	if err := conn.Order("weight ASC, id ASC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	return tasks, nil
+	out := make([]*OpenFlarePingTask, len(rows))
+	for i, row := range rows {
+		out[i] = (*OpenFlarePingTask)(row)
+	}
+	return out, nil
 }
 
 // GetOpenFlarePingTaskByID returns a single ping task by ID.
-func GetOpenFlarePingTaskByID(ctx context.Context, id uint) (*model.OpenFlarePingTask, error) {
+func GetOpenFlarePingTaskByID(ctx context.Context, id uint) (*OpenFlarePingTask, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var task model.OpenFlarePingTask
-	if err := conn.First(&task, id).Error; err != nil {
+	var row openFlarePingTaskRow
+	if err := conn.First(&row, id).Error; err != nil {
 		return nil, err
 	}
-	return &task, nil
+	return (*OpenFlarePingTask)(&row), nil
 }
 
 // CreateOpenFlarePingTask inserts a ping task and sets its initial weight to its generated ID (Komari behavior).
-func CreateOpenFlarePingTask(ctx context.Context, task *model.OpenFlarePingTask) error {
+func CreateOpenFlarePingTask(ctx context.Context, task *OpenFlarePingTask) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
 	return conn.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(task).Error; err != nil {
+		row := (*openFlarePingTaskRow)(task)
+		if err := tx.Create(row).Error; err != nil {
 			return err
 		}
 		if task.Weight == 0 {
 			task.Weight = int(task.ID)
-			if err := tx.Model(task).Update("weight", task.Weight).Error; err != nil {
+			if err := tx.Model(row).Update("weight", task.Weight).Error; err != nil {
 				return err
 			}
 		}
@@ -65,7 +69,7 @@ func CreateOpenFlarePingTask(ctx context.Context, task *model.OpenFlarePingTask)
 }
 
 // UpdateOpenFlarePingTasks batch updates ping tasks in a single transaction.
-func UpdateOpenFlarePingTasks(ctx context.Context, tasks []*model.OpenFlarePingTask) error {
+func UpdateOpenFlarePingTasks(ctx context.Context, tasks []*OpenFlarePingTask) error {
 	if len(tasks) == 0 {
 		return nil
 	}
@@ -75,7 +79,7 @@ func UpdateOpenFlarePingTasks(ctx context.Context, tasks []*model.OpenFlarePingT
 	}
 	return conn.Transaction(func(tx *gorm.DB) error {
 		for _, task := range tasks {
-			res := tx.Model(&model.OpenFlarePingTask{}).Where("id = ?", task.ID).Updates(map[string]any{
+			res := tx.Model(&openFlarePingTaskRow{}).Where("id = ?", task.ID).Updates(map[string]any{
 				"name":        task.Name,
 				colClients:    task.Clients,
 				"all_clients": task.DefaultOn,
@@ -104,7 +108,7 @@ func DeleteOpenFlarePingTasks(ctx context.Context, ids []uint) (int64, error) {
 	if conn == nil {
 		return 0, db.ErrDatabaseNotInitialized
 	}
-	res := conn.Where("id IN ?", ids).Delete(&model.OpenFlarePingTask{})
+	res := conn.Where("id IN ?", ids).Delete(&openFlarePingTaskRow{})
 	return res.RowsAffected, res.Error
 }
 
@@ -123,7 +127,7 @@ func ReorderOpenFlarePingTasks(ctx context.Context, weights map[uint]int) error 
 	}
 	return conn.Transaction(func(tx *gorm.DB) error {
 		var existing int64
-		if err := tx.Model(&model.OpenFlarePingTask{}).Where("id IN ?", ids).Count(&existing).Error; err != nil {
+		if err := tx.Model(&openFlarePingTaskRow{}).Where("id IN ?", ids).Count(&existing).Error; err != nil {
 			return err
 		}
 		if int(existing) != len(ids) {
@@ -131,7 +135,7 @@ func ReorderOpenFlarePingTasks(ctx context.Context, weights map[uint]int) error 
 		}
 		now := time.Now().UTC()
 		for id, weight := range weights {
-			if err := tx.Model(&model.OpenFlarePingTask{}).Where("id = ?", id).Updates(map[string]any{
+			if err := tx.Model(&openFlarePingTaskRow{}).Where("id = ?", id).Updates(map[string]any{
 				"weight":     weight,
 				colUpdatedAt: now,
 			}).Error; err != nil {
@@ -152,7 +156,7 @@ func AttachNodeToDefaultOnPingTasks(ctx context.Context, nodeID string) error {
 		return db.ErrDatabaseNotInitialized
 	}
 	return conn.Transaction(func(tx *gorm.DB) error {
-		var tasks []model.OpenFlarePingTask
+		var tasks []openFlarePingTaskRow
 		if err := tx.Where("all_clients = ?", true).Find(&tasks).Error; err != nil {
 			if db.IsMissingTableError(err) {
 				return nil
@@ -165,7 +169,7 @@ func AttachNodeToDefaultOnPingTasks(ctx context.Context, nodeID string) error {
 				continue
 			}
 			task.Clients = append(task.Clients, nodeID)
-			if err := tx.Model(&model.OpenFlarePingTask{}).Where("id = ?", task.ID).Updates(map[string]any{
+			if err := tx.Model(&openFlarePingTaskRow{}).Where("id = ?", task.ID).Updates(map[string]any{
 				colClients:   task.Clients,
 				colUpdatedAt: now,
 			}).Error; err != nil {
@@ -186,7 +190,7 @@ func RemoveNodeFromAllPingTasks(ctx context.Context, nodeID string) error {
 		return db.ErrDatabaseNotInitialized
 	}
 	return conn.Transaction(func(tx *gorm.DB) error {
-		var tasks []model.OpenFlarePingTask
+		var tasks []openFlarePingTaskRow
 		if err := tx.Find(&tasks).Error; err != nil {
 			if db.IsMissingTableError(err) {
 				return nil
@@ -198,13 +202,13 @@ func RemoveNodeFromAllPingTasks(ctx context.Context, nodeID string) error {
 			if !slices.Contains(task.Clients, nodeID) {
 				continue
 			}
-			filtered := make(model.StringSliceJSON, 0, len(task.Clients))
+			filtered := make(StringSliceJSON, 0, len(task.Clients))
 			for _, id := range task.Clients {
 				if id != nodeID {
 					filtered = append(filtered, id)
 				}
 			}
-			if err := tx.Model(&model.OpenFlarePingTask{}).Where("id = ?", task.ID).Updates(map[string]any{
+			if err := tx.Model(&openFlarePingTaskRow{}).Where("id = ?", task.ID).Updates(map[string]any{
 				colClients:   filtered,
 				colUpdatedAt: now,
 			}).Error; err != nil {

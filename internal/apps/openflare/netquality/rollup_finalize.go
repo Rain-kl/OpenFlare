@@ -18,7 +18,6 @@ import (
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
@@ -48,7 +47,7 @@ func RunRollup(ctx context.Context) (*RollupSummary, error) {
 	}
 	groups := accumulateRollupGroups(inputs, now)
 
-	rows := make([]*model.OpenFlareNetworkQualityMatrix, 0, len(groups)+len(inputs.prevByKey))
+	rows := make([]*networkquality.OpenFlareNetworkQualityMatrix, 0, len(groups)+len(inputs.prevByKey))
 	for key, acc := range groups {
 		rows = append(rows, finalizeMeasuredRow(acc, inputs.nodeByID[key.nodeID], inputs.prevByKey[key], now))
 	}
@@ -61,10 +60,10 @@ func RunRollup(ctx context.Context) (*RollupSummary, error) {
 		}
 		staleRow := *prev
 		staleRow.ID = 0
-		if staleRow.QualityState != model.QualityStateStale {
+		if staleRow.QualityState != networkquality.QualityStateStale {
 			staleRow.Confidence = round4(prev.Confidence * staleConfidenceDecay)
 		}
-		staleRow.QualityState = model.QualityStateStale
+		staleRow.QualityState = networkquality.QualityStateStale
 		staleRow.ConsecutiveGoodWindows = 0
 		rows = append(rows, &staleRow)
 	}
@@ -95,7 +94,7 @@ func selectPrimaryProbeMetric(
 	case acc.icmpActiveSamples > 0 && icmpActiveP50 > 0:
 		return icmpActiveP50, icmpActiveLoss, acc.icmpActiveSamples, probeProtoICMP, acc.icmpActiveLastSeenAt
 	case acc.traceSamples > 0 && traceP50 > 0:
-		return traceP50, traceLoss, acc.traceSamples, model.NetworkQualitySourceTraceroute, acc.traceLastSeenAt
+		return traceP50, traceLoss, acc.traceSamples, networkquality.SourceTraceroute, acc.traceLastSeenAt
 	default:
 		return 0, 0, 0, "", nil
 	}
@@ -106,15 +105,15 @@ func selectEffectiveLatencySource(
 ) (effectiveRTT float64, measurementSource string, primaryLoss float64) {
 	switch {
 	case tcpP50 > 0:
-		return tcpP50, model.NetworkQualitySourceTCPPassive, tcpRetrans
+		return tcpP50, networkquality.SourceTCPPassive, tcpRetrans
 	case tcpActiveP50 > 0:
-		return tcpActiveP50, model.NetworkQualitySourceTCPActive, tcpActiveLoss
+		return tcpActiveP50, networkquality.SourceTCPActive, tcpActiveLoss
 	case icmpActiveP50 > 0:
-		return icmpActiveP50, model.NetworkQualitySourceICMPActive, icmpActiveLoss
+		return icmpActiveP50, networkquality.SourceICMPActive, icmpActiveLoss
 	case traceP50 > 0:
-		return traceP50, model.NetworkQualitySourceTraceroute, traceLoss
+		return traceP50, networkquality.SourceTraceroute, traceLoss
 	default:
-		return 0, model.MeasurementSourceNone, 0
+		return 0, networkquality.MeasurementSourceNone, 0
 	}
 }
 
@@ -131,15 +130,15 @@ func computeRowConfidenceAndScore(
 	}
 	confidence = sampleFactor * prefixFactor * ageFreshnessFactor(age)
 	confidence = math.Max(minSampleConfidence, math.Min(maxSampleConfidence, confidence))
-	if statsVersion < model.NetworkQualityStatsVersionHist64 {
+	if statsVersion < networkquality.StatsVersionHist64 {
 		confidence = math.Min(confidence, legacyMaxConfidence)
 	}
 
 	scoredRTT := effectiveRTT
-	if tcpP95 > effectiveRTT && effectiveRTT > 0 && measurementSource == model.NetworkQualitySourceTCPPassive {
+	if tcpP95 > effectiveRTT && effectiveRTT > 0 && measurementSource == networkquality.SourceTCPPassive {
 		p95W := computeDynamicP95Weight(totalSamples, distinctPrefixes)
 		scoredRTT += p95W * (tcpP95 - effectiveRTT)
-	} else if tcpP95 > tcpP50 && tcpP50 > 0 && measurementSource == model.NetworkQualitySourceTCPPassive {
+	} else if tcpP95 > tcpP50 && tcpP50 > 0 && measurementSource == networkquality.SourceTCPPassive {
 		p95W := computeDynamicP95Weight(totalSamples, distinctPrefixes)
 		scoredRTT += p95W * (tcpP95 - tcpP50)
 	}
@@ -151,9 +150,9 @@ func computeRowConfidenceAndScore(
 func finalizeMeasuredRow(
 	acc *pairAccum,
 	node cpnode.OpenFlareNode,
-	prev *model.OpenFlareNetworkQualityMatrix,
+	prev *networkquality.OpenFlareNetworkQualityMatrix,
 	now time.Time,
-) *model.OpenFlareNetworkQualityMatrix {
+) *networkquality.OpenFlareNetworkQualityMatrix {
 	var tcpP50, tcpP95, tcpRetrans float64
 	if acc.tcpHist.TotalWeight > 0 {
 		tcpP50 = acc.tcpHist.Quantile(percentileMedian)
@@ -207,9 +206,9 @@ func finalizeMeasuredRow(
 	geoBaseRTTMs, geoAccuracyKm, geoSource, geoConfidence := computeGeoBaselineForRow(acc, node)
 	lastObservedAt := latestTimePtr(acc.tcpLastSeenAt, acc.tcpActiveLastSeenAt, acc.icmpActiveLastSeenAt, acc.traceLastSeenAt)
 
-	statsVersion := model.NetworkQualityStatsVersionLegacy
+	statsVersion := networkquality.StatsVersionLegacy
 	if acc.hasV2Hist {
-		statsVersion = model.NetworkQualityStatsVersionHist64
+		statsVersion = networkquality.StatsVersionHist64
 	}
 	totalSamples := acc.tcpSamples + acc.tcpActiveSamples + acc.icmpActiveSamples + acc.traceSamples
 	baselineSamples, baselineP95 := resolveBaselineSampleInfo(acc, measurementSource, totalSamples, baselineRTT, tcpP95)
@@ -230,7 +229,7 @@ func finalizeMeasuredRow(
 
 	activeRetrans := tcpRetrans
 	activeLoss := adaptive.activeLoss
-	if measurementSource == model.NetworkQualitySourceTCPPassive {
+	if measurementSource == networkquality.SourceTCPPassive {
 		activeRetrans = adaptive.activeLoss
 	}
 	confidence, qualityScore := computeRowConfidenceAndScore(
@@ -238,7 +237,7 @@ func finalizeMeasuredRow(
 		adaptive.effectiveRTT, adaptive.observedRTT, adaptive.activeP95, activeRetrans, activeLoss, measurementSource, adaptive.age,
 	)
 
-	return &model.OpenFlareNetworkQualityMatrix{
+	return &networkquality.OpenFlareNetworkQualityMatrix{
 		NodeID:                 acc.nodeID,
 		NodeASN:                nodeASN,
 		ClientASN:              acc.clientASN,
@@ -282,20 +281,20 @@ func finalizeMeasuredRow(
 		Confidence:             round4(confidence),
 		QualityState:           adaptive.qualityState,
 		ConsecutiveGoodWindows: adaptive.consecutiveGoodWindows,
-		DataSource:             model.QualityMatrixDataSourceMeasured,
+		DataSource:             networkquality.QualityMatrixDataSourceMeasured,
 		LastObservedAt:         lastObservedAt,
 	}
 }
 
 func resolveBaselineSampleInfo(acc *pairAccum, measurementSource string, totalSamples int, baselineRTT, tcpP95 float64) (samples int, p95 float64) {
 	switch measurementSource {
-	case model.NetworkQualitySourceTCPPassive:
+	case networkquality.SourceTCPPassive:
 		return acc.tcpSamples, tcpP95
-	case model.NetworkQualitySourceTCPActive:
+	case networkquality.SourceTCPActive:
 		return acc.tcpActiveSamples, baselineRTT
-	case model.NetworkQualitySourceICMPActive:
+	case networkquality.SourceICMPActive:
 		return acc.icmpActiveSamples, baselineRTT
-	case model.NetworkQualitySourceTraceroute:
+	case networkquality.SourceTraceroute:
 		return acc.traceSamples, baselineRTT
 	default:
 		return totalSamples, baselineRTT
@@ -358,7 +357,7 @@ func computeOrderedEWMA(points []ewmaObservation, preferredSource string) float6
 		if pt.rttMs <= 0 {
 			continue
 		}
-		if preferredSource != "" && preferredSource != model.MeasurementSourceNone && pt.source != preferredSource {
+		if preferredSource != "" && preferredSource != networkquality.MeasurementSourceNone && pt.source != preferredSource {
 			continue
 		}
 		filtered = append(filtered, pt)
@@ -404,7 +403,7 @@ func latestTimePtr(candidates ...*time.Time) *time.Time {
 	return best
 }
 
-func latestTracePaths(traces []*model.OpenFlareTracerouteRecord) map[tracePathKey]string {
+func latestTracePaths(traces []*networkquality.OpenFlareTracerouteRecord) map[tracePathKey]string {
 	out := make(map[tracePathKey]string)
 	for _, tr := range traces {
 		if tr == nil || tr.NodeID == "" || tr.TargetASN == 0 {

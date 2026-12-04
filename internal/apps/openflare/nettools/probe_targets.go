@@ -12,7 +12,6 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"gorm.io/gorm"
@@ -20,7 +19,7 @@ import (
 
 // ProbeTargetNodeStateItem enriches a per-node backoff state row with node identity metadata.
 type ProbeTargetNodeStateItem struct {
-	*model.OpenFlareProbeTargetState
+	*networkquality.OpenFlareProbeTargetState
 	NodeName   string `json:"node_name"`
 	NodeGeo    string `json:"node_geo"`
 	NodeStatus string `json:"node_status"`
@@ -28,7 +27,7 @@ type ProbeTargetNodeStateItem struct {
 
 // ProbeTargetItem bundles one managed probe target with its per-node probe states.
 type ProbeTargetItem struct {
-	*model.OpenFlareProbeTarget
+	*networkquality.OpenFlareProbeTarget
 	States []ProbeTargetNodeStateItem `json:"states"`
 }
 
@@ -68,7 +67,7 @@ type ProbeTargetUpdateInput struct {
 }
 
 // ListProbeTargets returns paginated probe targets along with per-node backoff & last-success states.
-func ListProbeTargets(ctx context.Context, query model.ProbeTargetQuery) (*ProbeTargetPage, error) {
+func ListProbeTargets(ctx context.Context, query networkquality.ProbeTargetQuery) (*ProbeTargetPage, error) {
 	targets, total, err := networkquality.ListOpenFlareProbeTargets(ctx, query)
 	if err != nil {
 		return nil, err
@@ -127,7 +126,7 @@ func ListProbeTargets(ctx context.Context, query model.ProbeTargetQuery) (*Probe
 }
 
 // CreateProbeTarget validates public IP/SSRF constraints, normalizes metadata, and creates a managed probe target.
-func CreateProbeTarget(ctx context.Context, input ProbeTargetInput) (*model.OpenFlareProbeTarget, error) {
+func CreateProbeTarget(ctx context.Context, input ProbeTargetInput) (*networkquality.OpenFlareProbeTarget, error) {
 	cleanIP, ipFamily, err := ValidatePublicIPAddress(input.IP)
 	if err != nil {
 		return nil, err
@@ -136,7 +135,7 @@ func CreateProbeTarget(ctx context.Context, input ProbeTargetInput) (*model.Open
 	if err != nil {
 		return nil, err
 	}
-	targetType, err := normalizeProbeTargetType(input.TargetType, model.ProbeTargetTypeCustomerISP)
+	targetType, err := normalizeProbeTargetType(input.TargetType, networkquality.ProbeTargetTypeCustomerISP)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +180,7 @@ func CreateProbeTarget(ctx context.Context, input ProbeTargetInput) (*model.Open
 		name = cleanIP
 	}
 
-	target := &model.OpenFlareProbeTarget{
+	target := &networkquality.OpenFlareProbeTarget{
 		Name:          name,
 		IP:            cleanIP,
 		IPFamily:      ipFamily,
@@ -202,7 +201,7 @@ func CreateProbeTarget(ctx context.Context, input ProbeTargetInput) (*model.Open
 }
 
 // UpdateProbeTarget modifies metadata, enablement, protocol/port, or anycast classification on an existing target.
-func UpdateProbeTarget(ctx context.Context, id uint, input ProbeTargetUpdateInput) (*model.OpenFlareProbeTarget, error) {
+func UpdateProbeTarget(ctx context.Context, id uint, input ProbeTargetUpdateInput) (*networkquality.OpenFlareProbeTarget, error) {
 	existing, err := networkquality.GetOpenFlareProbeTargetByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -226,7 +225,7 @@ func UpdateProbeTarget(ctx context.Context, id uint, input ProbeTargetUpdateInpu
 	return existing, nil
 }
 
-func applyProbeTargetPatch(existing *model.OpenFlareProbeTarget, input ProbeTargetUpdateInput) error {
+func applyProbeTargetPatch(existing *networkquality.OpenFlareProbeTarget, input ProbeTargetUpdateInput) error {
 	if input.Name != nil {
 		if n := strings.TrimSpace(*input.Name); n != "" {
 			existing.Name = n
@@ -294,17 +293,17 @@ func DeleteProbeTarget(ctx context.Context, id uint) error {
 func normalizeProbeProtoAndPort(rawProto string, port int) (string, int, error) {
 	proto := strings.ToLower(strings.TrimSpace(rawProto))
 	if proto == "" {
-		proto = model.ProbeProtoICMP
+		proto = networkquality.ProbeProtoICMP
 	}
 	switch proto {
-	case model.ProbeProtoICMP:
+	case networkquality.ProbeProtoICMP:
 		return proto, 0, nil
-	case model.ProbeProtoTCP:
+	case networkquality.ProbeProtoTCP:
 		if port < 1 || port > maxPortNumber {
 			return "", 0, newValidationError(errInvalidPort)
 		}
 		return proto, port, nil
-	case model.ProbeProtoTraceroute:
+	case networkquality.ProbeProtoTraceroute:
 		if port < 0 || port > maxPortNumber {
 			return "", 0, newValidationError(errInvalidPort)
 		}
@@ -320,7 +319,7 @@ func normalizeProbeTargetType(raw, fallback string) (string, error) {
 		tt = fallback
 	}
 	switch tt {
-	case model.ProbeTargetTypeAnchor, model.ProbeTargetTypeCustomerISP, model.ProbeTargetTypeManual:
+	case networkquality.ProbeTargetTypeAnchor, networkquality.ProbeTargetTypeCustomerISP, networkquality.ProbeTargetTypeManual:
 		return tt, nil
 	default:
 		return "", newValidationError(errProbeTargetType)

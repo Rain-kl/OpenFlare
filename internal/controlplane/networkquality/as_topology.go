@@ -8,7 +8,6 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality/internal/store"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality/types"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // UpsertOpenFlareASTopologyEdges merges observed AS-to-AS edges into of_as_topology_edges.
@@ -17,11 +16,11 @@ func UpsertOpenFlareASTopologyEdges(ctx context.Context, edges []types.ObservedA
 }
 
 // ListOpenFlareASTopologyEdges lists observed AS topology edges ordered by sample count desc.
-func ListOpenFlareASTopologyEdges(ctx context.Context, limit int) ([]*model.OpenFlareASTopologyEdge, error) {
+func ListOpenFlareASTopologyEdges(ctx context.Context, limit int) ([]*OpenFlareASTopologyEdge, error) {
 	return store.ListOpenFlareASTopologyEdges(ctx, limit)
 }
 
 // ListOpenFlareASTopologyEdgesByASN returns observed AS topology edges connected to the given ASN.
-func ListOpenFlareASTopologyEdgesByASN(ctx context.Context, asn uint32) ([]*model.OpenFlareASTopologyEdge, error) {
+func ListOpenFlareASTopologyEdgesByASN(ctx context.Context, asn uint32) ([]*OpenFlareASTopologyEdge, error) {
 	return store.ListOpenFlareASTopologyEdgesByASN(ctx, asn)
 }

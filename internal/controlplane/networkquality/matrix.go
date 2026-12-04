@@ -42,27 +42,27 @@ func ListOpenFlareNetworkQualitySamplesPage(ctx context.Context, since time.Time
 }
 
 // UpsertOpenFlareNetworkQualityMatrixBatch atomically upserts 6-tuple quality matrix rows.
-func UpsertOpenFlareNetworkQualityMatrixBatch(ctx context.Context, rows []*model.OpenFlareNetworkQualityMatrix) error {
+func UpsertOpenFlareNetworkQualityMatrixBatch(ctx context.Context, rows []*OpenFlareNetworkQualityMatrix) error {
 	return store.UpsertOpenFlareNetworkQualityMatrixBatch(ctx, rows)
 }
 
 // ReplaceOpenFlareNetworkQualityMatrixSnapshot atomically updates measured matrix rows and clears
 // legacy mixed rows (stats_version < 2), persisted predicted rows, and expired rows in a single transaction.
-func ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx context.Context, rows []*model.OpenFlareNetworkQualityMatrix, staleCutoff time.Time) (int64, error) {
+func ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx context.Context, rows []*OpenFlareNetworkQualityMatrix, staleCutoff time.Time) (int64, error) {
 	return store.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, rows, staleCutoff)
 }
 
 // ListOpenFlareNetworkQualityMatrix returns filtered, paginated network quality matrix entries.
-func ListOpenFlareNetworkQualityMatrix(ctx context.Context, query model.NetworkQualityMatrixQuery) ([]*model.OpenFlareNetworkQualityMatrix, int64, error) {
+func ListOpenFlareNetworkQualityMatrix(ctx context.Context, query MatrixQuery) ([]*OpenFlareNetworkQualityMatrix, int64, error) {
 	return store.ListOpenFlareNetworkQualityMatrix(ctx, query)
 }
 
 // ListOpenFlareNetworkQualityMatrixMeasured returns measured quality matrix rows for prediction & analysis.
-func ListOpenFlareNetworkQualityMatrixMeasured(ctx context.Context) ([]*model.OpenFlareNetworkQualityMatrix, error) {
+func ListOpenFlareNetworkQualityMatrixMeasured(ctx context.Context) ([]*OpenFlareNetworkQualityMatrix, error) {
 	return store.ListOpenFlareNetworkQualityMatrixMeasured(ctx)
 }
 
 // ListOpenFlareNetworkQualityMatrixByClientASN returns all measured/predicted node quality rows for a client ASN ordered by score.
-func ListOpenFlareNetworkQualityMatrixByClientASN(ctx context.Context, clientASN uint32) ([]*model.OpenFlareNetworkQualityMatrix, error) {
+func ListOpenFlareNetworkQualityMatrixByClientASN(ctx context.Context, clientASN uint32) ([]*OpenFlareNetworkQualityMatrix, error) {
 	return store.ListOpenFlareNetworkQualityMatrixByClientASN(ctx, clientASN)
 }
