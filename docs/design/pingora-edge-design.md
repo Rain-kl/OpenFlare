@@ -43,7 +43,7 @@ systemd (Type=notify, Restart=always, RestartSec=5)
 1. **快照脱敏落盘**：控制面下发配置快照及节点本地持久化 `snapshot.json` 仅保留证书公钥链（`cert_pem`）与 SHA-256 指纹（`cert_sha256`），不包含 `key_pem`。
 2. **内存密钥环与 `zeroize` 擦除**：节点通过 `POST /api/v1/agent/tls/keys`（响应禁用 HTTP 缓存）按活跃发布范围拉取私钥，解析并存入内存容器 `CertificateKeyRing`（按 `(cert_id, cert_sha256)` 索引）。临时 PEM 缓冲包裹于 `zeroize::Zeroizing<String>`，解析完成后自动归零；每次快照切换调用 `retain_for()` 清理已下线或已轮换的旧密钥。
 3. **证书下发审计与紧急隔离（`of_node_cert_deliveries`）**：控制面记录每台节点曾经在内存拉取过的证书公钥指纹、释放序号与下发次数。发现节点主机疑似失陷时，管理员可在控制台触发「紧急隔离」：
-   * 立即吊销并轮换节点 `X-Agent-Token`，失效节点认证缓存；
+   * 节点模块保存隔离状态并轮换 `X-Agent-Token`，随后通知鉴权缓存清除旧凭据；
    * 通过 WebSocket 推送 `quarantined` 指令，节点调用 `CertificateKeyRing::clear()` 立即清零内存中的全部私钥；
    * 自动将绑定该节点的 DNS 指向分组切换至备用节点（`FailoverQuarantinedNode`）；
    * 按需自动轮换受影响范围内的 ACME 证书，并对旧证书发起 `CRLReasonKeyCompromise` 吊销。
