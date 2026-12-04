@@ -264,7 +264,7 @@ func TestMigrateInitializesSQLiteDatabase(t *testing.T) {
 		t.Errorf("legacy seeded node tag count = %d, want 0 after cleanup", seededTagCount)
 	}
 	var seededPolicyCount int64
-	require.NoError(t, sqliteDB.Model(&model.OpenFlareDNSPolicy{}).Count(&seededPolicyCount).Error)
+	require.NoError(t, sqliteDB.Table("of_dns_policies").Count(&seededPolicyCount).Error)
 	if seededPolicyCount < 2 {
 		t.Errorf("seeded smartdns policy count = %d, want >= 2", seededPolicyCount)
 	}

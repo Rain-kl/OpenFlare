@@ -51,7 +51,7 @@ const (
 
 	opContains          = "contains"
 	opIn                = "in"
-	boolLiteralTrue     = dnsQuarantinedHeaderTrue
+	boolLiteralTrue     = "true"
 	boolLiteralFalse    = "false"
 	minJDMDocumentNodes = 2
 	minFlowGraphNodes   = 3
@@ -69,7 +69,7 @@ type PolicyWeights struct {
 	Latency float64 `json:"latency"`
 	Load    float64 `json:"load"`
 	Geo     float64 `json:"geo"`
-}
+} // @name apps_openflare_smartdns.PolicyWeights
 
 // PolicyFilters constrains candidate edge nodes before scoring.
 type PolicyFilters struct {
@@ -77,14 +77,14 @@ type PolicyFilters struct {
 	Countries []string        `json:"countries"`
 	Tags      []string        `json:"tags"`
 	Exclude   *PoolExclusions `json:"exclude,omitempty"`
-}
+} // @name apps_openflare_smartdns.PolicyFilters
 
 // PoolExclusions removes any node matching a listed identifier, country, or tag.
 type PoolExclusions struct {
 	NodeIDs   []string `json:"node_ids"`
 	Countries []string `json:"countries"`
 	Tags      []string `json:"tags"`
-}
+} // @name apps_openflare_smartdns.PoolExclusions
 
 // AnswerPool defines a backup pool and overrides inherited response settings.
 type AnswerPool struct {
@@ -92,7 +92,7 @@ type AnswerPool struct {
 	MaxAnswers *int          `json:"max_answers,omitempty"`
 	TTL        *int          `json:"ttl,omitempty"`
 	Overflow   bool          `json:"overflow,omitempty"`
-}
+} // @name apps_openflare_smartdns.AnswerPool
 
 // BranchRouting limits a resolved action to its pools or returns no records.
 type BranchRouting struct {
@@ -110,13 +110,13 @@ type PolicyConfig struct {
 	MaxAnswers    int           `json:"max_answers,omitempty"`
 	TTL           int           `json:"ttl,omitempty"`
 	Graph         *FlowGraph    `json:"graph,omitempty"`
-}
+} // @name apps_openflare_smartdns.PolicyConfig
 
 // FlowGraph represents the ReactFlow visual policy builder state.
 type FlowGraph struct {
 	Nodes []FlowNode `json:"nodes"`
 	Edges []FlowEdge `json:"edges"`
-}
+} // @name apps_openflare_smartdns.FlowGraph
 
 // FlowNode is one node in the visual policy builder.
 type FlowNode struct {
@@ -125,13 +125,13 @@ type FlowNode struct {
 	Label    string       `json:"label"`
 	Position FlowPosition `json:"position"`
 	Data     FlowNodeData `json:"data"`
-}
+} // @name apps_openflare_smartdns.FlowNode
 
 // FlowPosition stores UI canvas coordinates.
 type FlowPosition struct {
 	X float64 `json:"x"`
 	Y float64 `json:"y"`
-}
+} // @name apps_openflare_smartdns.FlowPosition
 
 // FlowNodeData holds typed configuration for condition/action visual nodes.
 type FlowNodeData struct {
@@ -146,7 +146,7 @@ type FlowNodeData struct {
 	StrictPool    bool             `json:"strict_pool,omitempty"`
 	Backup        *AnswerPool      `json:"backup,omitempty"`
 	NoData        bool             `json:"no_data,omitempty"`
-}
+} // @name apps_openflare_smartdns.FlowNodeData
 
 // FlowSwitchCase describes one conditional branch in a visual condition node.
 type FlowSwitchCase struct {
@@ -154,7 +154,7 @@ type FlowSwitchCase struct {
 	Label     string          `json:"label"`
 	Condition string          `json:"condition"`
 	Match     []FlowPredicate `json:"match,omitempty"`
-}
+} // @name apps_openflare_smartdns.FlowSwitchCase
 
 // FlowEdge connects visual builder nodes (and condition case handles).
 type FlowEdge struct {
@@ -162,7 +162,7 @@ type FlowEdge struct {
 	Source       string `json:"source"`
 	SourceHandle string `json:"source_handle,omitempty"`
 	Target       string `json:"target"`
-}
+} // @name apps_openflare_smartdns.FlowEdge
 
 // JDMDocument follows the zen-engine 2.x BaseDecisionContent JSON wire format.
 type JDMDocument struct {
@@ -255,7 +255,8 @@ type PolicyDecision struct {
 	MatchedConditions []string `json:"matched_conditions"`
 }
 
-func defaultPolicyConfig(strategy string) PolicyConfig {
+// DefaultPolicyConfig returns the defaults for the selected policy strategy.
+func DefaultPolicyConfig(strategy string) PolicyConfig {
 	mode := model.DNSPolicyStrategySmart
 	weights := PolicyWeights{Latency: 0.55, Load: 0.30, Geo: 0.15}
 	if strings.EqualFold(strings.TrimSpace(strategy), model.DNSPolicyStrategyLoadBalance) {
@@ -327,7 +328,7 @@ func CompilePresetJDM(strategy string, cfg PolicyConfig) (string, error) {
 // CompileFlowGraphToJDM converts the frontend ReactFlow visual graph into validated zen-engine JDM JSON.
 func CompileFlowGraphToJDM(graph FlowGraph) (string, error) {
 	if len(graph.Nodes) < minFlowGraphNodes {
-		return "", newLogicError(http.StatusBadRequest, errPolicyGraphInvalid)
+		return "", newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 	}
 	doc := JDMDocument{
 		Nodes: make([]JDMNode, 0, len(graph.Nodes)),
@@ -369,7 +370,7 @@ func CompileFlowGraphToJDM(graph FlowGraph) (string, error) {
 func compileFlowNode(n FlowNode, request *JDMRequestFields) (JDMNode, error) {
 	id := strings.TrimSpace(n.ID)
 	if id == "" || !validJDMIdentifier.MatchString(id) {
-		return JDMNode{}, newLogicError(http.StatusBadRequest, errPolicyGraphInvalid)
+		return JDMNode{}, newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 	}
 	name := strings.TrimSpace(n.Label)
 	if name == "" {
@@ -419,17 +420,17 @@ func compileFlowNode(n FlowNode, request *JDMRequestFields) (JDMNode, error) {
 		}
 		jNode.Content = JDMExpressionContent{Expressions: expressions, PassThrough: true}
 	default:
-		return JDMNode{}, newLogicError(http.StatusBadRequest, errPolicyGraphInvalid)
+		return JDMNode{}, newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 	}
 	return jNode, nil
 }
 
 func validateAnswerSettings(maxAnswers, ttl *int) error {
 	if maxAnswers != nil && (*maxAnswers < minPolicyMaxAnswers || *maxAnswers > maxPolicyMaxAnswers) {
-		return newLogicError(http.StatusBadRequest, errPolicyMaxAnswersInvalid)
+		return newPolicyError(http.StatusBadRequest, errPolicyMaxAnswersInvalid)
 	}
-	if ttl != nil && (*ttl < minPolicyTTL || *ttl > maxPolicyTTL) {
-		return newLogicError(http.StatusBadRequest, errPolicyTTLInvalid)
+	if ttl != nil && (*ttl < MinTTL || *ttl > MaxTTL) {
+		return newPolicyError(http.StatusBadRequest, errPolicyTTLInvalid)
 	}
 	return nil
 }
@@ -440,20 +441,20 @@ func compileSwitchFlowContent(data FlowNodeData, request *JDMRequestFields) (JDM
 		hitPolicy = jdmHitPolicyFirst
 	}
 	if hitPolicy != jdmHitPolicyFirst && hitPolicy != jdmHitPolicyCollect {
-		return JDMSwitchContent{}, newLogicError(http.StatusBadRequest, errPolicyGraphInvalid)
+		return JDMSwitchContent{}, newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 	}
 	if len(data.Cases) == 0 {
-		return JDMSwitchContent{}, newLogicError(http.StatusBadRequest, errPolicyGraphInvalid)
+		return JDMSwitchContent{}, newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 	}
 	stmts := make([]JDMStatement, 0, len(data.Cases))
 	for idx, c := range data.Cases {
 		cid := strings.TrimSpace(c.ID)
 		if cid == "" || !validJDMIdentifier.MatchString(cid) {
-			return JDMSwitchContent{}, newLogicError(http.StatusBadRequest, errPolicyGraphInvalid)
+			return JDMSwitchContent{}, newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 		}
 		condition, err := compileCaseCondition(c, request)
 		if err != nil {
-			return JDMSwitchContent{}, newLogicError(http.StatusBadRequest, fmt.Sprintf("SmartDNS branch %d: %s", idx+1, err))
+			return JDMSwitchContent{}, newPolicyError(http.StatusBadRequest, fmt.Sprintf("SmartDNS branch %d: %s", idx+1, err))
 		}
 		stmts = append(stmts, JDMStatement{ID: cid, Condition: condition})
 	}

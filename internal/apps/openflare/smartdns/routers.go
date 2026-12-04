@@ -5,6 +5,7 @@ package smartdns
 
 import (
 	"compress/gzip"
+	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
 	"net/http"
 	"strings"
 
@@ -357,13 +358,13 @@ func RotateDiscoveryTokenHandler(c *gin.Context) {
 // @Tags openflare-smartdns
 // @Produce json
 // @Security SessionCookie
-// @Success 200 {object} response.Any{data=[]smartdns.PolicyView} "策略列表"
+// @Success 200 {object} response.Any{data=[]cpdns.PolicyView} "策略列表"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限"
 // @Failure 500 {object} response.Any "服务器错误"
 // @Router /api/v1/d/smartdns/policies [get]
 func ListPoliciesHandler(c *gin.Context) {
-	items, err := ListPolicies(c.Request.Context())
+	items, err := cpdns.ListPolicies(c.Request.Context())
 	if err != nil {
 		abortSmartDNSError(c, err, errListPoliciesFailed)
 		return
@@ -378,7 +379,7 @@ func ListPoliciesHandler(c *gin.Context) {
 // @Produce json
 // @Security SessionCookie
 // @Param id path int true "策略 ID"
-// @Success 200 {object} response.Any{data=smartdns.PolicyView} "策略详情"
+// @Success 200 {object} response.Any{data=cpdns.PolicyView} "策略详情"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "策略不存在"
@@ -389,7 +390,7 @@ func GetPolicyHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	view, err := GetPolicy(c.Request.Context(), id)
+	view, err := cpdns.GetPolicy(c.Request.Context(), id)
 	if err != nil {
 		abortSmartDNSError(c, err, errGetPolicyFailed)
 		return
@@ -404,19 +405,19 @@ func GetPolicyHandler(c *gin.Context) {
 // @Accept json
 // @Produce json
 // @Security SessionCookie
-// @Param body body smartdns.PolicyInput true "策略参数"
-// @Success 200 {object} response.Any{data=smartdns.PolicyView} "创建成功"
+// @Param body body cpdns.PolicyInput true "策略参数"
+// @Success 200 {object} response.Any{data=cpdns.PolicyView} "创建成功"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限"
 // @Failure 500 {object} response.Any "服务器错误"
 // @Router /api/v1/d/smartdns/policies [post]
 func CreatePolicyHandler(c *gin.Context) {
-	var input PolicyInput
+	var input cpdns.PolicyInput
 	if !httpx.BindJSON(c, &input) {
 		return
 	}
-	view, err := CreatePolicy(c.Request.Context(), input)
+	view, err := cpdns.CreatePolicy(c.Request.Context(), input)
 	if err != nil {
 		abortSmartDNSError(c, err, errCreatePolicyFailed)
 		return
@@ -432,8 +433,8 @@ func CreatePolicyHandler(c *gin.Context) {
 // @Produce json
 // @Security SessionCookie
 // @Param id path int true "策略 ID"
-// @Param body body smartdns.PolicyInput true "策略参数"
-// @Success 200 {object} response.Any{data=smartdns.PolicyView} "更新成功"
+// @Param body body cpdns.PolicyInput true "策略参数"
+// @Success 200 {object} response.Any{data=cpdns.PolicyView} "更新成功"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "策略不存在"
@@ -444,11 +445,11 @@ func UpdatePolicyHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var input PolicyInput
+	var input cpdns.PolicyInput
 	if !httpx.BindJSON(c, &input) {
 		return
 	}
-	view, err := UpdatePolicy(c.Request.Context(), id, input)
+	view, err := cpdns.UpdatePolicy(c.Request.Context(), id, input)
 	if err != nil {
 		abortSmartDNSError(c, err, errUpdatePolicyFailed)
 		return
@@ -475,7 +476,7 @@ func DeletePolicyHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := DeletePolicy(c.Request.Context(), id); err != nil {
+	if err := cpdns.DeletePolicy(c.Request.Context(), id); err != nil {
 		abortSmartDNSError(c, err, errDeletePolicyFailed)
 		return
 	}
@@ -500,7 +501,7 @@ func SetDefaultPolicyHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := SetDefaultPolicy(c.Request.Context(), id); err != nil {
+	if err := cpdns.SetDefaultPolicy(c.Request.Context(), id); err != nil {
 		abortSmartDNSError(c, err, errUpdatePolicyFailed)
 		return
 	}
@@ -514,21 +515,21 @@ func SetDefaultPolicyHandler(c *gin.Context) {
 // @Accept json
 // @Produce json
 // @Security SessionCookie
-// @Param body body smartdns.PolicyValidateInput true "校验请求"
-// @Success 200 {object} response.Any{data=smartdns.PolicyValidateResult} "校验通过"
+// @Param body body cpdns.PolicyValidateInput true "校验请求"
+// @Success 200 {object} response.Any{data=cpdns.PolicyValidateResult} "校验通过"
 // @Failure 400 {object} response.Any "流图无效"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/smartdns/policies/validate [post]
 func ValidatePolicyHandler(c *gin.Context) {
-	var input PolicyValidateInput
+	var input cpdns.PolicyValidateInput
 	if !httpx.BindJSON(c, &input) {
 		return
 	}
-	res, err := ValidatePolicyGraph(input)
+	res, err := cpdns.ValidatePolicyGraph(input)
 	if err != nil {
-		abortSmartDNSError(c, err, errPolicyGraphInvalid)
+		abortSmartDNSError(c, err, cpdns.PolicyGraphInvalidMessage)
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(res))

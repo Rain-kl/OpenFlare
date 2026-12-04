@@ -1,3 +1,6 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: Elastic-2.0
+
 package smartdns
 
 import (
@@ -28,7 +31,7 @@ type FlowPredicate struct {
 	Start    string   `json:"start,omitempty"`
 	End      string   `json:"end,omitempty"`
 	TimeZone string   `json:"time_zone,omitempty"`
-}
+} // @name apps_openflare_smartdns.FlowPredicate
 
 var geoCodePattern = regexp.MustCompile(`^[A-Z]{2}(?:-[A-Z0-9]{1,3})?$`)
 
@@ -194,7 +197,7 @@ func addressBits(ip netip.Addr, bits int) string {
 	out := make([]byte, 1, bits+1)
 	out[0] = family
 	for idx := range bits {
-		out = append(out, '0'+(raw[idx/bitsPerByte]>>uint(bitsPerByte-1-idx%bitsPerByte))&1)
+		out = append(out, '0'+(raw[idx/8]>>uint(8-1-idx%8))&1)
 	}
 	return string(out)
 }

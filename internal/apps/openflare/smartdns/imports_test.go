@@ -15,7 +15,13 @@ import (
 // TestAntiCorruptionBoundary verifies that smartdns never couples directly to netquality
 // or raw node, metric, matrix and topology models.
 func TestAntiCorruptionBoundary(t *testing.T) {
-	entries, err := os.ReadDir(".")
+	checkAntiCorruptionBoundary(t, ".")
+	checkAntiCorruptionBoundary(t, "../../../controlplane/dns/smartdns")
+}
+
+func checkAntiCorruptionBoundary(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatalf("read smartdns dir: %v", err)
 	}
@@ -35,7 +41,7 @@ func TestAntiCorruptionBoundary(t *testing.T) {
 		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		path := filepath.Clean(name)
+		path := filepath.Join(dir, name)
 		f, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
 		if err != nil {
 			t.Fatalf("parse imports of %s: %v", path, err)

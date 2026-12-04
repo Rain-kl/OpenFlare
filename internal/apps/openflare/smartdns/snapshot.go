@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
 	"net"
 	"strconv"
 	"strings"
@@ -39,6 +40,7 @@ const (
 	metricsLookbackWindow      = 5 * time.Minute
 	nodeStaleOnlineWindow      = 90 * time.Second
 	bitsPerByte                = 8.0
+	percentScale               = 100.0
 	bitsPerMegabit             = 1_000_000.0
 	snapshotETagByteLen        = 16
 )
@@ -228,7 +230,7 @@ func assembleSnapshotEnvelope(ctx context.Context) (*protocol.DNSSnapshotEnvelop
 	if err != nil {
 		return nil, "", err
 	}
-	snapPolicies, err := collectSnapshotPolicies(ctx)
+	snapPolicies, err := cpdns.ListSnapshotPolicies(ctx)
 	if err != nil {
 		return nil, "", err
 	}
@@ -295,7 +297,7 @@ func buildSnapshotNode(n node.DNSCandidate, metric observability.NodeMetric, now
 	cpuPct, memPct, bwMbps, activeConn := extractSnapshotNodeLoad(n, metric)
 	capWeight := n.CapacityWeight
 	if capWeight <= 0 {
-		capWeight = defaultCapacityWeight
+		capWeight = cpdns.DefaultCapacityWeight
 	}
 
 	return protocol.DNSSnapshotNode{
@@ -355,49 +357,6 @@ func extractSnapshotNodeLoad(n node.DNSCandidate, m observability.NodeMetric) (c
 		bwMbps = float64(m.NetOut) * bitsPerByte / bitsPerMegabit
 	}
 	return cpuPct, memPct, bwMbps, max(n.Connections, m.TCPConnections)
-}
-
-func collectSnapshotPolicies(ctx context.Context) ([]protocol.DNSSnapshotPolicy, error) {
-	dbPolicies, err := repository.ListEnabledDNSPolicies(ctx)
-	if err != nil {
-		return nil, err
-	}
-	snapPolicies := make([]protocol.DNSSnapshotPolicy, 0, len(dbPolicies))
-	for _, p := range dbPolicies {
-		var scopeDomains, fallbackNodeIDs []string
-		_ = json.Unmarshal([]byte(p.ScopeDomainsJSON), &scopeDomains)
-		_ = json.Unmarshal([]byte(p.FallbackNodeIDsJSON), &fallbackNodeIDs)
-		if scopeDomains == nil {
-			scopeDomains = []string{}
-		}
-		if fallbackNodeIDs == nil {
-			fallbackNodeIDs = []string{}
-		}
-		jdmJSON := strings.TrimSpace(p.JDMJSON)
-		if jdmJSON == "" || jdmJSON == "{}" {
-			var cfg PolicyConfig
-			_ = json.Unmarshal([]byte(p.ConfigJSON), &cfg)
-			if compiled, cErr := CompilePresetJDM(p.StrategyType, cfg); cErr == nil {
-				jdmJSON = compiled
-			}
-		}
-		snapPolicies = append(snapPolicies, protocol.DNSSnapshotPolicy{
-			ID:              p.ID,
-			Name:            p.Name,
-			ScopeType:       p.ScopeType,
-			ScopeDomains:    scopeDomains,
-			StrategyType:    p.StrategyType,
-			Priority:        p.Priority,
-			TTL:             p.TTL,
-			MaxAnswers:      p.MaxAnswers,
-			IsDefault:       p.IsDefault,
-			FallbackStrat:   p.FallbackStrategy,
-			FallbackNodeIDs: fallbackNodeIDs,
-			JDMJSON:         jdmJSON,
-			Revision:        p.Revision,
-		})
-	}
-	return snapPolicies, nil
 }
 
 func loadQualitySnapshotWithFallback(ctx context.Context, edgeNodeIDs []string) *qualityapi.CompactQualitySnapshot {

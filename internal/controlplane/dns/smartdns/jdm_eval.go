@@ -262,7 +262,7 @@ func applySingleExpression(res *PolicyDecision, key, val string) {
 			res.MaxAnswers = n
 		}
 	case jdmKeyTTL:
-		if n, err := strconv.Atoi(val); err == nil && n >= minPolicyTTL && n <= maxPolicyTTL {
+		if n, err := strconv.Atoi(val); err == nil && n >= MinTTL && n <= MaxTTL {
 			res.TTL = n
 			res.explicitTTL = true
 		}

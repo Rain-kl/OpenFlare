@@ -5,6 +5,7 @@ package smartdns
 
 import (
 	"context"
+	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
 	"sort"
 	"strings"
 	"time"
@@ -64,7 +65,7 @@ func GetOverview(ctx context.Context, instanceID, window string) (*OverviewResul
 	if err != nil {
 		return nil, err
 	}
-	policies, err := repository.ListEnabledDNSPolicies(ctx)
+	policyCount, err := cpdns.CountActivePolicies(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +75,7 @@ func GetOverview(ctx context.Context, instanceID, window string) (*OverviewResul
 		Enabled:          settings.Enabled,
 		DelegationDomain: settings.DelegationDomain,
 		TotalInstances:   len(instances),
-		ActivePolicies:   len(policies),
+		ActivePolicies:   policyCount,
 		Window:           normalizeOverviewWindow(window),
 		Series:           []OverviewSeriesPoint{},
 	}

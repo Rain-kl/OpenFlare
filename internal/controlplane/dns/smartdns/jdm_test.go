@@ -138,7 +138,7 @@ func TestCompilePresetAndFlowGraphJDM(t *testing.T) {
 }
 
 func TestValidateJDMJSONCachesValidatedDocuments(t *testing.T) {
-	compiled, err := CompilePresetJDM(model.DNSPolicyStrategySmart, defaultPolicyConfig(model.DNSPolicyStrategySmart))
+	compiled, err := CompilePresetJDM(model.DNSPolicyStrategySmart, DefaultPolicyConfig(model.DNSPolicyStrategySmart))
 	require.NoError(t, err)
 	first, err := ValidateJDMJSON(compiled)
 	require.NoError(t, err)

@@ -6,6 +6,8 @@ package smartdns
 import (
 	"context"
 	"fmt"
+	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"net/http"
 	"testing"
 	"time"
@@ -70,7 +72,7 @@ func setupSmartDNSTestDB(t *testing.T) func() {
 		&model.OpenFlareNodeTagBinding{},
 		&model.OpenFlareMetricSnapshot{},
 		&model.OpenFlareDNSInstance{},
-		&model.OpenFlareDNSPolicy{},
+		&fixtures.SmartDNSPolicy{},
 		&model.CFPointingGroup{},
 		&model.CFPointingMember{},
 		&model.ZoneDomain{},
@@ -124,15 +126,15 @@ func TestSimulatorSettingsInstancesAndOverviewLifecycle(t *testing.T) {
 	assert.Empty(t, verifyRes.MissingNSHosts)
 
 	// Policy creation + default toggle + simulation.
-	p, err := CreatePolicy(ctx, PolicyInput{
+	p, err := cpdns.CreatePolicy(ctx, cpdns.PolicyInput{
 		Name:             "Smart Default",
 		StrategyType:     model.DNSPolicyStrategySmart,
 		ScopeType:        model.DNSPolicyScopeAll,
 		FallbackStrategy: model.DNSPolicyFallbackLoadBalance,
 		TTL:              60,
 		MaxAnswers:       1,
-		IsDefault:        boolPtr(true),
-		Config:           defaultPolicyConfig(model.DNSPolicyStrategySmart),
+		IsDefault:        new(true),
+		Config:           cpdns.DefaultPolicyConfig(model.DNSPolicyStrategySmart),
 	})
 	require.NoError(t, err)
 	assert.True(t, p.IsDefault)
@@ -276,16 +278,16 @@ func TestUniformFallbackQualityRanksByLoadAndGeoOnly(t *testing.T) {
 		{NodeID: "edge-fast", TagID: foreignTag.ID},
 	}).Error)
 
-	cfg := defaultPolicyConfig(model.DNSPolicyStrategySmart)
+	cfg := cpdns.DefaultPolicyConfig(model.DNSPolicyStrategySmart)
 	cfg.UseTagWeights = false
-	_, err := CreatePolicy(ctx, PolicyInput{
+	_, err := cpdns.CreatePolicy(ctx, cpdns.PolicyInput{
 		Name:             "Smart Default Fallback",
 		StrategyType:     model.DNSPolicyStrategySmart,
 		ScopeType:        model.DNSPolicyScopeAll,
 		FallbackStrategy: model.DNSPolicyFallbackLoadBalance,
 		TTL:              60,
 		MaxAnswers:       1,
-		IsDefault:        boolPtr(true),
+		IsDefault:        new(true),
 		Config:           cfg,
 	})
 	require.NoError(t, err)

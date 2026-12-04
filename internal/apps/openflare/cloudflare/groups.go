@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
 	"net"
 	"regexp"
 	"strings"
@@ -329,11 +330,12 @@ func validateSmartDNSPolicyRef(ctx context.Context, policyID *uint) error {
 	if policyID == nil || *policyID == 0 {
 		return newValidationError(errSmartDNSPolicyInvalid)
 	}
-	if _, err := repository.GetDNSPolicyByID(ctx, *policyID); err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return newValidationError(errSmartDNSPolicyInvalid)
-		}
+	_, exists, err := cpdns.LookupPolicyName(ctx, *policyID)
+	if err != nil {
 		return err
+	}
+	if !exists {
+		return newValidationError(errSmartDNSPolicyInvalid)
 	}
 	return nil
 }
@@ -544,13 +546,11 @@ func buildGroupItem(ctx context.Context, group *model.CFPointingGroup) (*GroupIt
 		UpdatedAt:          group.UpdatedAt,
 	}
 	if targetMode == model.CFPointingTargetModeSmartDNS && group.SmartDNSPolicyID != nil {
-		policy, pErr := repository.GetDNSPolicyByID(ctx, *group.SmartDNSPolicyID)
-		if pErr != nil && !errors.Is(pErr, gorm.ErrRecordNotFound) {
-			return nil, pErr
+		name, _, err := cpdns.LookupPolicyName(ctx, *group.SmartDNSPolicyID)
+		if err != nil {
+			return nil, err
 		}
-		if policy != nil {
-			item.SmartDNSPolicyName = policy.Name
-		}
+		item.SmartDNSPolicyName = name
 	}
 	item.TTL = groupTTL(group)
 	if group.BackupNodeID != nil {

@@ -99,33 +99,6 @@ func (d *OpenFlareDNSInstance) IsQuarantined() bool {
 	return d != nil && d.QuarantinedAt != nil && !d.QuarantinedAt.IsZero()
 }
 
-// OpenFlareDNSPolicy stores a SmartDNS traffic routing policy and its compiled JDM decision graph.
-type OpenFlareDNSPolicy struct {
-	ID                  uint      `json:"id" gorm:"primaryKey;autoIncrement"`
-	Name                string    `json:"name" gorm:"size:128;not null"`
-	Description         string    `json:"description" gorm:"size:255;not null;default:''"`
-	ScopeType           string    `json:"scope_type" gorm:"size:16;not null;default:'all'"`
-	ScopeDomainsJSON    string    `json:"scope_domains_json" gorm:"column:scope_domains_json;type:text;not null;default:'[]'"`
-	StrategyType        string    `json:"strategy_type" gorm:"size:24;not null;default:'smart'"`
-	Priority            int       `json:"priority" gorm:"not null;default:100;index:idx_of_dns_policies_priority"`
-	TTL                 int       `json:"ttl" gorm:"not null;default:60"`
-	MaxAnswers          int       `json:"max_answers" gorm:"not null;default:1"`
-	Enabled             bool      `json:"enabled" gorm:"not null;default:true;index:idx_of_dns_policies_priority"`
-	IsDefault           bool      `json:"is_default" gorm:"not null;default:false"`
-	FallbackStrategy    string    `json:"fallback_strategy" gorm:"size:24;not null;default:'smart'"`
-	FallbackNodeIDsJSON string    `json:"fallback_node_ids_json" gorm:"column:fallback_node_ids_json;type:text;not null;default:'[]'"`
-	ConfigJSON          string    `json:"config_json" gorm:"column:config_json;type:text;not null;default:'{}'"`
-	JDMJSON             string    `json:"jdm_json" gorm:"column:jdm_json;type:text;not null;default:'{}'"`
-	Revision            int       `json:"revision" gorm:"not null;default:1"`
-	CreatedAt           time.Time `json:"created_at" gorm:"autoCreateTime"`
-	UpdatedAt           time.Time `json:"updated_at" gorm:"autoUpdateTime"`
-}
-
-// TableName returns the GORM table name.
-func (OpenFlareDNSPolicy) TableName() string {
-	return "of_dns_policies"
-}
-
 // OpenFlareDNSMetricSnapshot mirrors of_dns_metric_snapshots for controller APIs and logstore insertion.
 type OpenFlareDNSMetricSnapshot struct {
 	ID                 uint64    `json:"id,string" gorm:"column:id;primaryKey"`

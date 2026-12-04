@@ -27,7 +27,7 @@ OpenFlare SmartDNS 结合控制面多源网络质量矩阵、节点负载容量�
 
 ## 3. 双端同源的 JDM 编排与 4 阶段选点算法
 
-控制面 Go（`smartdns/scoring.go`、`embedded_go_dns.go`）与数据面 Rust（`components/dns/src/engine.rs`）共享同一套 JDM 输出语义与 4 阶段选点算法：
+Go 策略模块（`internal/controlplane/dns/smartdns`）负责策略保存、JDM 编译和求值。内嵌 DNS 与模拟器调用同一套 Go 选点逻辑。Rust 数据面（`components/dns/src/engine.rs`）读取同一快照形态并实现对应的 JDM 语义和四阶段选点算法。
 
 1. **条件过滤与策略执行**：依据匹配规则的 `filters`（`node_ids`、`countries`、`tags`）筛选在线且未隔离的候选节点，并支持 `smart` 与 `load_balance` 两种主模式。
 2. **多维度评分模型**：
