@@ -12,7 +12,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
@@ -91,7 +90,7 @@ func resolveFailoverTargetNode(ctx context.Context, group *pointing.CFPointingGr
 	return group.ActiveNodeID, nil
 }
 
-func isNodeHealthyForFailover(node *model.OpenFlareNode, now time.Time) bool {
+func isNodeHealthyForFailover(node *cpnode.OpenFlareNode, now time.Time) bool {
 	if node == nil || node.IsQuarantined() || node.Status == "offline" || node.OpenrestyStatus == "unhealthy" || strings.TrimSpace(node.LastError) != "" {
 		return false
 	}

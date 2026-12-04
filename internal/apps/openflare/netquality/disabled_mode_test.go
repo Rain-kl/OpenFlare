@@ -35,7 +35,7 @@ func TestDisabledNetworkQualityZeroAllocationAndZeroQualityWrites(t *testing.T) 
 	now := time.Now().UTC()
 	lat := 22.3193
 	lon := 114.1694
-	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &cpnode.OpenFlareNode{
 		NodeID:       "edge-disabled-1",
 		Name:         "Edge Disabled 1",
 		IP:           "203.0.113.10",

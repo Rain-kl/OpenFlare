@@ -18,7 +18,6 @@ import (
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/computepackage"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
@@ -32,15 +31,15 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 	t.Cleanup(setupAgentAuthTestDB(t))
 	ctx := context.Background()
 	conn := db.DB(ctx)
-	require.NoError(t, conn.AutoMigrate(&fixtures.ComputeTarget{}, &fixtures.ComputeTargetNode{}, &model.OpenFlareNodeTag{}, &model.OpenFlareNodeTagBinding{}, &fixtures.ComputeProject{}, &fixtures.ComputeDeployment{}, &fixtures.ComputePreparation{},
+	require.NoError(t, conn.AutoMigrate(&fixtures.ComputeTarget{}, &fixtures.ComputeTargetNode{}, &fixtures.OpenFlareNodeTag{}, &fixtures.OpenFlareNodeTagBinding{}, &fixtures.ComputeProject{}, &fixtures.ComputeDeployment{}, &fixtures.ComputePreparation{},
 		&fixtures.ComputeEdgeAttachment{}, &fixtures.ComputePathObservation{}, &analytics.ComputeMetricSnapshot{}))
-	executor := model.OpenFlareNode{NodeID: "private-executor", Name: "private", Engine: enginePingora,
-		OwnerUserID: 1, NodeType: model.OpenFlareComputeNodeType, AccessToken: "fixture-private-agent"}
-	edge := model.OpenFlareNode{NodeID: "public-edge", Name: "public", Engine: enginePingora,
+	executor := cpnode.OpenFlareNode{NodeID: "private-executor", Name: "private", Engine: enginePingora,
+		OwnerUserID: 1, NodeType: cpnode.OpenFlareComputeNodeType, AccessToken: "fixture-private-agent"}
+	edge := cpnode.OpenFlareNode{NodeID: "public-edge", Name: "public", Engine: enginePingora,
 		OwnerUserID: 2, NodeType: nodeTypeEdge, AccessToken: "fixture-public-agent"}
 	require.NoError(t, cpnode.CreateNode(ctx, &executor))
 	require.NoError(t, cpnode.CreateNode(ctx, &edge))
-	for _, node := range []model.OpenFlareNode{executor, edge} {
+	for _, node := range []cpnode.OpenFlareNode{executor, edge} {
 		deployment := fixtures.ComputeDeployment{ID: node.ID, ProjectID: node.ID, UploadID: uint64(node.ID)}
 		project := fixtures.ComputeProject{ID: node.ID, OwnerUserID: node.OwnerUserID, Name: node.Name, IntentRevision: 1}
 		require.NoError(t, conn.Create(&project).Error)
@@ -177,7 +176,7 @@ func TestRegisterWithAccessTokenMigratesAnExistingEdge(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen := time.Now()
-	node := model.OpenFlareNode{
+	node := cpnode.OpenFlareNode{
 		NodeID: "existing-edge", NodeType: "edge_node", Name: "managed edge", IP: "192.0.2.2",
 		IPManualOverride: true, AccessToken: "fixture-credential", Engine: engineOpenResty, LastSeenAt: &seen,
 	}
@@ -229,7 +228,7 @@ func TestDiscoveryRetriesKeepOneIdentityAndPreserveChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	require.Equal(t, model.DefaultTunnelIngressPort, record.TunnelIngressPort)
+	require.Equal(t, cpnode.DefaultTunnelIngressPort, record.TunnelIngressPort)
 	record.Name = "administrator name"
 	record.UpdateRequested = true
 	record.TunnelIngressPort = 0
@@ -259,7 +258,7 @@ func TestDiscoveryRetriesKeepOneIdentityAndPreserveChanges(t *testing.T) {
 		t.Error("RegisterWithDiscovery(distinct key, same host/IP) reused identity")
 	}
 	var count int64
-	if err = db.DB(ctx).Model(&model.OpenFlareNode{}).Count(&count).Error; err != nil {
+	if err = db.DB(ctx).Model(&fixtures.OpenFlareNode{}).Count(&count).Error; err != nil {
 		t.Fatal(err)
 	}
 	if count != 2 {
@@ -306,7 +305,7 @@ func TestDiscoveryConcurrentRetriesAndRevokedCredential(t *testing.T) {
 		}
 	}
 	var count int64
-	if err = db.DB(ctx).Model(&model.OpenFlareNode{}).Count(&count).Error; err != nil {
+	if err = db.DB(ctx).Model(&fixtures.OpenFlareNode{}).Count(&count).Error; err != nil {
 		t.Fatal(err)
 	}
 	if count != 1 {
@@ -333,10 +332,10 @@ func TestDiscoveryConcurrentRetriesAndRevokedCredential(t *testing.T) {
 func TestEdgeHeartbeatDeliversAndAcknowledgesUpdates(t *testing.T) {
 	t.Cleanup(setupAgentAuthTestDB(t))
 	ctx := context.Background()
-	if err := db.DB(ctx).AutoMigrate(&fixtures.ComputeTarget{}, &fixtures.ComputeTargetNode{}, &model.OpenFlareNodeTag{}, &model.OpenFlareNodeTagBinding{}, &fixtures.ComputeProject{}, &fixtures.ComputeDeployment{}, &fixtures.ComputePreparation{}); err != nil {
+	if err := db.DB(ctx).AutoMigrate(&fixtures.ComputeTarget{}, &fixtures.ComputeTargetNode{}, &fixtures.OpenFlareNodeTag{}, &fixtures.OpenFlareNodeTagBinding{}, &fixtures.ComputeProject{}, &fixtures.ComputeDeployment{}, &fixtures.ComputePreparation{}); err != nil {
 		t.Fatal(err)
 	}
-	record := &model.OpenFlareNode{
+	record := &cpnode.OpenFlareNode{
 		NodeID: "update-edge", Name: "edge", Engine: enginePingora, AccessToken: "update-token",
 	}
 	if err := cpnode.CreateNode(ctx, record); err != nil {
@@ -381,7 +380,7 @@ func TestEdgeHeartbeatDeliversAndAcknowledgesUpdates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored.UpdateRequested || stored.UpdateTag != "" || !stored.HasCapability(model.EdgeUpdateCapability) {
+	if stored.UpdateRequested || stored.UpdateTag != "" || !stored.HasCapability(cpnode.EdgeUpdateCapability) {
 		t.Fatalf("unexpected state after update acknowledgment: %+v", stored)
 	}
 }

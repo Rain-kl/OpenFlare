@@ -8,7 +8,6 @@ import (
 	"errors"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -42,50 +41,53 @@ type nodeTagBindingSummaryRow struct {
 }
 
 // ListTags returns all routing tags owned by ownerID, optionally filtered by kind.
-func ListTags(ctx context.Context, ownerID uint64, kind string) ([]model.OpenFlareNodeTag, error) {
+func ListTags(ctx context.Context, ownerID uint64, kind string) ([]OpenFlareNodeTag, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var tags []model.OpenFlareNodeTag
+	var rows []openFlareNodeTagRow
 	query := conn.Where("owner_user_id = ?", ownerID)
 	if kind != "" {
 		query = query.Where("kind = ?", kind)
 	}
-	err := query.Order("id ASC").Find(&tags).Error
-	return tags, err
+	if err := query.Order("id ASC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return openFlareNodeTagsFromRows(rows), nil
 }
 
 // GetTagByID returns an owner-scoped node tag by primary key.
-func GetTagByID(ctx context.Context, ownerID uint64, id uint) (*model.OpenFlareNodeTag, error) {
+func GetTagByID(ctx context.Context, ownerID uint64, id uint) (*OpenFlareNodeTag, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var tag model.OpenFlareNodeTag
-	if err := conn.Where("owner_user_id = ?", ownerID).First(&tag, id).Error; err != nil {
+	var row openFlareNodeTagRow
+	if err := conn.Where("owner_user_id = ?", ownerID).First(&row, id).Error; err != nil {
 		return nil, err
 	}
-	return &tag, nil
+	return (*OpenFlareNodeTag)(&row), nil
 }
 
 // CreateTag creates a new node tag.
-func CreateTag(ctx context.Context, tag *model.OpenFlareNodeTag) error {
+func CreateTag(ctx context.Context, tag *OpenFlareNodeTag) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Create(tag).Error
+	return conn.Create((*openFlareNodeTagRow)(tag)).Error
 }
 
 // SaveTag updates editable metadata columns of an owner-scoped node tag.
-func SaveTag(ctx context.Context, tag *model.OpenFlareNodeTag) error {
+func SaveTag(ctx context.Context, tag *OpenFlareNodeTag) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	result := conn.Model(tag).Where("owner_user_id = ?", tag.OwnerUserID).
-		Select("Name", "Slug", "Color", "Description", "DefaultWeight").Updates(tag)
+	row := (*openFlareNodeTagRow)(tag)
+	result := conn.Model(row).Where("owner_user_id = ?", tag.OwnerUserID).
+		Select("Name", "Slug", "Color", "Description", "DefaultWeight").Updates(row)
 	if result.Error == nil && result.RowsAffected == 0 {
 		return gorm.ErrRecordNotFound
 	}
@@ -96,7 +98,7 @@ func SaveTag(ctx context.Context, tag *model.OpenFlareNodeTag) error {
 func DeleteTag(ctx context.Context, ownerID uint64, id uint) error {
 	return db.WithinTx(ctx, func(txCtx context.Context) error {
 		tx := db.DB(txCtx)
-		var deleted model.OpenFlareNodeTag
+		var deleted openFlareNodeTagRow
 		res := tx.Clauses(clause.Returning{Columns: []clause.Column{{Name: "kind"}}}).
 			Where("id = ? AND owner_user_id = ?", id, ownerID).Delete(&deleted)
 		if res.Error != nil {
@@ -110,7 +112,7 @@ func DeleteTag(ctx context.Context, ownerID uint64, id uint) error {
 				return err
 			}
 		}
-		return tx.Where("tag_id = ?", id).Delete(&model.OpenFlareNodeTagBinding{}).Error
+		return tx.Where("tag_id = ?", id).Delete(&openFlareNodeTagBindingRow{}).Error
 	})
 }
 
@@ -131,7 +133,7 @@ func DeleteTagBindings(ctx context.Context, nodeID string) error {
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	err := conn.Where("node_id = ?", nodeID).Delete(&model.OpenFlareNodeTagBinding{}).Error
+	err := conn.Where("node_id = ?", nodeID).Delete(&openFlareNodeTagBindingRow{}).Error
 	if db.IsMissingTableError(err) {
 		return nil
 	}
@@ -139,7 +141,7 @@ func DeleteTagBindings(ctx context.Context, nodeID string) error {
 }
 
 // ReplaceTagBindings atomically validates and replaces node's tag bindings in the active transaction.
-func ReplaceTagBindings(ctx context.Context, node *model.OpenFlareNode, specs []TagBindingSpec) error {
+func ReplaceTagBindings(ctx context.Context, node *OpenFlareNode, specs []TagBindingSpec) error {
 	tx := db.DB(ctx)
 	if tx == nil {
 		return db.ErrDatabaseNotInitialized
@@ -153,7 +155,7 @@ func ReplaceTagBindings(ctx context.Context, node *model.OpenFlareNode, specs []
 			slugs = append(slugs, spec.Slug)
 		}
 	}
-	var tags []model.OpenFlareNodeTag
+	var tags []openFlareNodeTagRow
 	if len(specs) > 0 {
 		err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthShare}).
 			Where("owner_user_id = ? AND (id IN ? OR slug IN ?)", node.OwnerUserID, ids, slugs).
@@ -162,14 +164,14 @@ func ReplaceTagBindings(ctx context.Context, node *model.OpenFlareNode, specs []
 			return err
 		}
 	}
-	byID := make(map[uint]model.OpenFlareNodeTag, len(tags))
-	bySlug := make(map[string]model.OpenFlareNodeTag, len(tags))
+	byID := make(map[uint]openFlareNodeTagRow, len(tags))
+	bySlug := make(map[string]openFlareNodeTagRow, len(tags))
 	for _, tag := range tags {
 		byID[tag.ID] = tag
 		bySlug[tag.Slug] = tag
 	}
 	seen := make(map[uint]bool, len(specs))
-	rows := make([]model.OpenFlareNodeTagBinding, 0, len(specs))
+	rows := make([]openFlareNodeTagBindingRow, 0, len(specs))
 	regions := 0
 	for _, spec := range specs {
 		tag := byID[spec.TagID]
@@ -188,12 +190,12 @@ func ReplaceTagBindings(ctx context.Context, node *model.OpenFlareNode, specs []
 			regions++
 			override = nil
 		}
-		rows = append(rows, model.OpenFlareNodeTagBinding{NodeID: node.NodeID, TagID: tag.ID, WeightOverride: override})
+		rows = append(rows, openFlareNodeTagBindingRow{NodeID: node.NodeID, TagID: tag.ID, WeightOverride: override})
 	}
-	if node.NodeType == model.OpenFlareComputeNodeType && regions > 1 {
+	if node.NodeType == OpenFlareComputeNodeType && regions > 1 {
 		return ErrMultipleNodeRegions
 	}
-	if err := tx.Where("node_id = ?", node.NodeID).Delete(&model.OpenFlareNodeTagBinding{}).Error; err != nil {
+	if err := tx.Where("node_id = ?", node.NodeID).Delete(&openFlareNodeTagBindingRow{}).Error; err != nil {
 		return err
 	}
 	if len(rows) > 0 {
@@ -203,8 +205,8 @@ func ReplaceTagBindings(ctx context.Context, node *model.OpenFlareNode, specs []
 }
 
 // ListTagSummariesByNodeIDs returns resolved tag summaries grouped by node_id.
-func ListTagSummariesByNodeIDs(ctx context.Context, nodeIDs []string) (map[string][]model.NodeTagSummary, error) {
-	result := make(map[string][]model.NodeTagSummary, len(nodeIDs))
+func ListTagSummariesByNodeIDs(ctx context.Context, nodeIDs []string) (map[string][]TagSummary, error) {
+	result := make(map[string][]TagSummary, len(nodeIDs))
 	if len(nodeIDs) == 0 {
 		return result, nil
 	}
@@ -239,7 +241,7 @@ func ListTagSummariesByNodeIDs(ctx context.Context, nodeIDs []string) (map[strin
 			v := *row.WeightOverride
 			override = &v
 		}
-		result[row.NodeID] = append(result[row.NodeID], model.NodeTagSummary{
+		result[row.NodeID] = append(result[row.NodeID], TagSummary{
 			TagID:           row.TagID,
 			OwnerUserID:     row.OwnerUserID,
 			Kind:            row.Kind,

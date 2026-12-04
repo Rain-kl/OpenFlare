@@ -110,7 +110,7 @@ func buildPredictQueryForNode(nodeID string, target resolvedTargetQuery) netqual
 	}
 }
 
-func buildNodeQualityPrediction(n model.OpenFlareNode, res netquality.PredictionResult) NodeQualityPrediction {
+func buildNodeQualityPrediction(n cpnode.OpenFlareNode, res netquality.PredictionResult) NodeQualityPrediction {
 	return NodeQualityPrediction{
 		NodeID:                n.NodeID,
 		NodeName:              n.Name,
@@ -138,7 +138,7 @@ func buildNodeQualityPrediction(n model.OpenFlareNode, res netquality.Prediction
 }
 
 func buildASPathComparisonItem(
-	n model.OpenFlareNode,
+	n cpnode.OpenFlareNode,
 	target resolvedTargetQuery,
 	predictor *netquality.Predictor,
 	matrixByNode map[string]*model.OpenFlareNetworkQualityMatrix,
@@ -309,7 +309,7 @@ func ListQualityMatrix(ctx context.Context, query model.NetworkQualityMatrixQuer
 		return nil, err
 	}
 	nodes, _ := cpnode.ListNodes(ctx)
-	nodeMap := make(map[string]model.OpenFlareNode, len(nodes))
+	nodeMap := make(map[string]cpnode.OpenFlareNode, len(nodes))
 	for i := range nodes {
 		nodeMap[nodes[i].NodeID] = nodes[i]
 	}
@@ -334,7 +334,7 @@ func ListQualityMatrix(ctx context.Context, query model.NetworkQualityMatrixQuer
 	}, nil
 }
 
-func selectComparisonNodes(ctx context.Context, requestedIDs []string) ([]model.OpenFlareNode, error) {
+func selectComparisonNodes(ctx context.Context, requestedIDs []string) ([]cpnode.OpenFlareNode, error) {
 	cleanIDs := cleanNodeIDSlice(requestedIDs)
 	if len(cleanIDs) > 0 {
 		return cpnode.ListNodesByNodeIDs(ctx, cleanIDs)
@@ -343,7 +343,7 @@ func selectComparisonNodes(ctx context.Context, requestedIDs []string) ([]model.
 	if err != nil {
 		return nil, err
 	}
-	out := make([]model.OpenFlareNode, 0, len(all))
+	out := make([]cpnode.OpenFlareNode, 0, len(all))
 	for i := range all {
 		if all[i].NodeType == "" || all[i].NodeType == edgeNodeType {
 			out = append(out, all[i])

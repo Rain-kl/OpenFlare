@@ -20,7 +20,6 @@ import (
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
@@ -31,8 +30,8 @@ func TestOFCHeartbeatDirectory(t *testing.T) {
 	t.Cleanup(setupAgentAuthTestDB(t))
 	ctx := context.Background()
 	now := time.Now().UTC()
-	makeNode := func(id string) model.OpenFlareNode {
-		return model.OpenFlareNode{
+	makeNode := func(id string) cpnode.OpenFlareNode {
+		return cpnode.OpenFlareNode{
 			OwnerUserID: 1, NodeID: id, AccessToken: "test-" + id, IP: "8.8.8.8", OFCPeerListenPort: 9443,
 			Engine: enginePingora, NodeType: nodeTypeEdge, LastSeenAt: &now,
 		}
@@ -50,7 +49,7 @@ func TestOFCHeartbeatDirectory(t *testing.T) {
 		require.NoError(t, err)
 		return &protocol.OFCPeerAdvertisement{Port: port, Certificate: base64.StdEncoding.EncodeToString(der)}
 	}
-	publish := func(node model.OpenFlareNode, report *protocol.OFCPeerAdvertisement) *model.OpenFlareNode {
+	publish := func(node cpnode.OpenFlareNode, report *protocol.OFCPeerAdvertisement) *cpnode.OpenFlareNode {
 		require.NoError(t, cpnode.CreateNode(ctx, &node))
 		previous := node
 		applyOFCPeer(ctx, &node, report)
@@ -94,7 +93,7 @@ func TestOFCHeartbeatDirectory(t *testing.T) {
 	}
 	require.Zero(t, publish(makeNode("n41"), ad("n42", 9443)).OFCPeerPort)
 	require.Zero(t, publish(makeNode("n42"), ad("n42", 9444)).OFCPeerPort)
-	for _, role := range []string{"relay", "connector", model.OpenFlareComputeNodeType} {
+	for _, role := range []string{"relay", "connector", cpnode.OpenFlareComputeNodeType} {
 		node := makeNode(role)
 		node.NodeType = role
 		require.Zero(t, publish(node, ad(role, 9443)).OFCPeerPort)
@@ -216,10 +215,10 @@ func TestOFCAdaptiveTopologyHandover(t *testing.T) {
 
 	policy := cpnode.OFCPolicy{AdaptiveTopology: true}
 	ctx, now := context.WithValue(t.Context(), ofcPolicyKey{}, policy), time.Now().UTC()
-	nodes := make([]model.OpenFlareNode, 11)
+	nodes := make([]cpnode.OpenFlareNode, 11)
 	reports := make([][]protocol.OFCLinkObservation, len(nodes))
 	for i := range nodes {
-		nodes[i] = model.OpenFlareNode{
+		nodes[i] = cpnode.OpenFlareNode{
 			OwnerUserID: 101, NodeID: fmt.Sprintf("n%02d", i), IP: "8.8.8.8", IPManualOverride: true, Engine: enginePingora,
 			NodeType: nodeTypeEdge, LastSeenAt: &now, OFCPeerPort: 9443,
 			OFCPeerCertificate: fmt.Sprintf("fixture-certificate-%d", i),
@@ -396,7 +395,7 @@ func TestOFCOwnerBoundaryExcludesUnownedAndCrossOwner(t *testing.T) {
 	sample := func(peer string, session int, backbone bool) protocol.OFCLinkObservation {
 		return protocol.OFCLinkObservation{NodeID: peer, ConnectionID: fmt.Sprintf("%032x", session), RTTMicros: 2200, Backbone: backbone}
 	}
-	nodes := []model.OpenFlareNode{
+	nodes := []cpnode.OpenFlareNode{
 		{OwnerUserID: 0, NodeID: "unowned-a", OFCPeerLinksJSON: observations(sample("unowned-b", 1, false))},
 		{OwnerUserID: 0, NodeID: "unowned-b", OFCPeerLinksJSON: observations(sample("unowned-a", 1, false))},
 		{OwnerUserID: 101, NodeID: "owner1-a", OFCPeerLinksJSON: observations(sample("owner1-b", 2, false), sample("owner2-a", 3, false), sample("owner1-bb", 4, true))},
@@ -429,9 +428,9 @@ func TestOFCOwnerBoundaryExcludesUnownedAndCrossOwner(t *testing.T) {
 }
 
 func TestOFCProbeMatchingUsesBoundedSymmetricWindows(t *testing.T) {
-	window := make([]model.OpenFlareNode, 1000)
+	window := make([]cpnode.OpenFlareNode, 1000)
 	for i := range window {
-		window[i] = model.OpenFlareNode{
+		window[i] = cpnode.OpenFlareNode{
 			NodeID: fmt.Sprintf("edge-%04d", i), IP: "8.8.8.8",
 			CapabilitiesJSON: `["ofc-probe.v1"]`,
 		}

@@ -40,7 +40,7 @@ func setupDashboardTestDB(t *testing.T) func() {
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
-	require.NoError(t, sqliteDB.AutoMigrate(&model.OpenFlareNode{}, &fixtures.SystemProfile{}, &model.OpenFlareHealthEvent{}))
+	require.NoError(t, sqliteDB.AutoMigrate(&fixtures.OpenFlareNode{}, &fixtures.SystemProfile{}, &model.OpenFlareHealthEvent{}))
 
 	db.SetDB(sqliteDB)
 	testhelper.SetupLogStoresForTest(t)
@@ -65,7 +65,7 @@ func TestGetOverviewStructure(t *testing.T) {
 	now := time.Now().UTC()
 	lastSeen := now.Add(-15 * time.Second) // within default 60s offline threshold
 
-	require.NoError(t, db.DB(ctx).Create(&model.OpenFlareNode{
+	require.NoError(t, db.DB(ctx).Create(&fixtures.OpenFlareNode{
 		NodeID:          "node-dashboard-1",
 		Name:            "Edge 1",
 		IP:              "10.0.0.1",
@@ -74,7 +74,7 @@ func TestGetOverviewStructure(t *testing.T) {
 		CurrentVersion:  "v1.0.0",
 		LastSeenAt:      &lastSeen,
 	}).Error)
-	require.NoError(t, db.DB(ctx).Create(&model.OpenFlareNode{
+	require.NoError(t, db.DB(ctx).Create(&fixtures.OpenFlareNode{
 		NodeID:          "node-dashboard-2",
 		Name:            "Edge 2",
 		IP:              "10.0.0.2",
@@ -245,10 +245,10 @@ func TestOverviewTrafficCountsUseSameWindow(t *testing.T) {
 func TestTrafficDistributionsRespectNodeScope(t *testing.T) {
 	t.Cleanup(setupDashboardTestDB(t))
 	ctx := t.Context()
-	activeNode := &model.OpenFlareNode{NodeID: uuid.NewString(), Name: "Active edge"}
-	otherNode := &model.OpenFlareNode{NodeID: uuid.NewString(), Name: "Other edge"}
-	newNode := &model.OpenFlareNode{NodeID: uuid.NewString(), Name: "New edge"}
-	for _, node := range []*model.OpenFlareNode{activeNode, otherNode, newNode} {
+	activeNode := &fixtures.OpenFlareNode{NodeID: uuid.NewString(), Name: "Active edge"}
+	otherNode := &fixtures.OpenFlareNode{NodeID: uuid.NewString(), Name: "Other edge"}
+	newNode := &fixtures.OpenFlareNode{NodeID: uuid.NewString(), Name: "New edge"}
+	for _, node := range []*fixtures.OpenFlareNode{activeNode, otherNode, newNode} {
 		require.NoError(t, db.DB(ctx).Create(node).Error)
 	}
 	loggedAt := time.Now().Add(-time.Minute)

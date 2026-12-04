@@ -7,21 +7,23 @@ import (
 	"context"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // ListDNSCandidateRows preserves the node ordering used in SmartDNS snapshots.
-func ListDNSCandidateRows(ctx context.Context) ([]model.OpenFlareNode, error) {
+func ListDNSCandidateRows(ctx context.Context) ([]OpenFlareNode, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var rows []model.OpenFlareNode
+	var rows []openFlareNodeRow
 	err := conn.Table("of_nodes").
 		Select("node_id, name, ip, status, owner_user_id, quarantined_at, last_seen_at, asn, geo_latitude, geo_longitude, "+
 			"capacity_bandwidth_mbps, capacity_connections, capacity_weight, openresty_connections").
 		Where("node_type IN ?", []string{"edge_node", ""}).Order("id DESC").Find(&rows).Error
-	return rows, err
+	if err != nil {
+		return nil, err
+	}
+	return openFlareNodesFromRows(rows), nil
 }
 
 // RoutingTagRow projects the values required to resolve a DNS routing tag.

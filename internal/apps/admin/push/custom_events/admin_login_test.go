@@ -189,15 +189,15 @@ func TestNodeStatusPushIntegration(t *testing.T) {
 	dbConn, cleanup := setupPushIntegrationTest(t)
 	t.Cleanup(cleanup)
 	t.Cleanup(push.DefaultTrigger.Wait)
-	require.NoError(t, dbConn.AutoMigrate(&model.OpenFlareNode{}, &fixtures.ConfigVersion{}))
+	require.NoError(t, dbConn.AutoMigrate(&fixtures.OpenFlareNode{}, &fixtures.ConfigVersion{}))
 	channel := seedMockPushChannel(t, dbConn)
 	enablePushEvent(t, dbConn, nodeConnectionChanged.Key, channel.Name, nil)
 	enablePushEvent(t, dbConn, nodeHealthChanged.Key, channel.Name, nil)
 
 	ctx := context.Background()
-	edge := model.OpenFlareNode{
+	edge := cpnode.OpenFlareNode{
 		NodeID: "status-edge", Name: "Test Edge", AccessToken: "test-edge-token",
-		IP: "192.0.2.10", Engine: "pingora", NodeType: model.OpenFlareEdgeNodeType, Status: "pending",
+		IP: "192.0.2.10", Engine: "pingora", NodeType: cpnode.OpenFlareEdgeNodeType, Status: "pending",
 	}
 	require.NoError(t, cpnode.CreateNode(ctx, &edge))
 	heartbeat := func(health string) {
@@ -213,8 +213,8 @@ func TestNodeStatusPushIntegration(t *testing.T) {
 		heartbeat(health)
 	}
 
-	expired := time.Now().Add(-2 * model.OpenFlareNodeHeartbeatTimeout)
-	require.NoError(t, dbConn.Model(&edge).UpdateColumn("last_seen_at", expired).Error)
+	expired := time.Now().Add(-2 * cpnode.OpenFlareNodeHeartbeatTimeout)
+	require.NoError(t, dbConn.Model(&fixtures.OpenFlareNode{}).Where("id = ?", edge.ID).UpdateColumn("last_seen_at", expired).Error)
 	stop := node.StartConnectionMonitor(ctx)
 	t.Cleanup(func() { assert.NoError(t, stop(ctx)) })
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {

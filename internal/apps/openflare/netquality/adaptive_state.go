@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 )
@@ -509,7 +510,7 @@ type exploreSliceKey struct {
 
 // assignExplorePriorities computes per-slice exploration priorities so SmartDNS focuses
 // ECS canary traffic on competitive stale/recovering/cooled-off links instead of hopeless paths.
-func assignExplorePriorities(rows []*model.OpenFlareNetworkQualityMatrix, nodeByID map[string]model.OpenFlareNode, now time.Time) {
+func assignExplorePriorities(rows []*model.OpenFlareNetworkQualityMatrix, nodeByID map[string]cpnode.OpenFlareNode, now time.Time) {
 	if len(rows) == 0 {
 		return
 	}
@@ -534,7 +535,7 @@ func assignExplorePriorities(rows []*model.OpenFlareNetworkQualityMatrix, nodeBy
 	}
 }
 
-func assignSliceExplorePriorities(group []*model.OpenFlareNetworkQualityMatrix, nodeByID map[string]model.OpenFlareNode, now time.Time) {
+func assignSliceExplorePriorities(group []*model.OpenFlareNetworkQualityMatrix, nodeByID map[string]cpnode.OpenFlareNode, now time.Time) {
 	bestRTT := math.Inf(1)
 	onlineCount := 0
 	for _, r := range group {
@@ -560,7 +561,7 @@ func assignSliceExplorePriorities(group []*model.OpenFlareNetworkQualityMatrix, 
 	}
 }
 
-func isNodeOnlineForExplore(n model.OpenFlareNode, now time.Time) bool {
+func isNodeOnlineForExplore(n cpnode.OpenFlareNode, now time.Time) bool {
 	if n.IsQuarantined() {
 		return false
 	}

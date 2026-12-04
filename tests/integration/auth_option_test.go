@@ -18,6 +18,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-contrib/sessions/cookie"
 	"github.com/gin-gonic/gin"
@@ -163,7 +164,7 @@ func TestPOSTOptionUpdateRejectsInvalidParams(t *testing.T) {
 
 func TestGETNodesWithAccessToken(t *testing.T) {
 	dbConn, r := setupAuthOptionIntegration(t)
-	require.NoError(t, dbConn.AutoMigrate(&model.OpenFlareNode{}))
+	require.NoError(t, dbConn.AutoMigrate(&fixtures.OpenFlareNode{}))
 	adminToken := seedUserWithAccessToken(t, dbConn, "admin", "password123", true)
 
 	w := performJSONRequest(t, r, http.MethodGet, apiPath("/nodes/"), nil, adminAuthHeaders(adminToken))

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
@@ -84,7 +83,7 @@ func readOFCTopology(ctx context.Context, client redis.Cmdable, key string) (str
 }
 
 // ListOFCTopologyMembers reads one bounded planning snapshot for an OFC scope.
-func ListOFCTopologyMembers(ctx context.Context, scope model.OFCScope, since time.Time, limit int) ([]model.OpenFlareNode, error) {
+func ListOFCTopologyMembers(ctx context.Context, scope OFCScope, since time.Time, limit int) ([]OpenFlareNode, error) {
 	if scope.OwnerUserID == 0 {
 		return nil, nil
 	}
@@ -92,15 +91,18 @@ func ListOFCTopologyMembers(ctx context.Context, scope model.OFCScope, since tim
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var nodes []model.OpenFlareNode
+	var rows []openFlareNodeRow
 	err := liveOFCMembers(conn, scope, since).
 		Select(ofcGraphColumns + ", asn").
-		Order("node_id ASC").Limit(limit).Find(&nodes).Error
-	return nodes, err
+		Order("node_id ASC").Limit(limit).Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	return openFlareNodesFromRows(rows), nil
 }
 
 // ListOFCTopologyParticipants revalidates requested OFC participants before delivery.
-func ListOFCTopologyParticipants(ctx context.Context, scope model.OFCScope, since time.Time, ids []string) ([]model.OpenFlareNode, error) {
+func ListOFCTopologyParticipants(ctx context.Context, scope OFCScope, since time.Time, ids []string) ([]OpenFlareNode, error) {
 	if scope.OwnerUserID == 0 || len(ids) == 0 {
 		return nil, nil
 	}
@@ -108,39 +110,42 @@ func ListOFCTopologyParticipants(ctx context.Context, scope model.OFCScope, sinc
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var nodes []model.OpenFlareNode
+	var rows []openFlareNodeRow
 	err := liveOFCMembers(conn, scope, since).Select(ofcGraphColumns).
-		Where("node_id IN ?", ids).Find(&nodes).Error
-	return nodes, err
+		Where("node_id IN ?", ids).Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	return openFlareNodesFromRows(rows), nil
 }
 
 // ListOFCNeighbors returns the live members on either side of a node's ID.
-func ListOFCNeighbors(ctx context.Context, node *model.OpenFlareNode, since time.Time) ([]model.OpenFlareNode, error) {
+func ListOFCNeighbors(ctx context.Context, node *OpenFlareNode, since time.Time) ([]OpenFlareNode, error) {
 	return listOFCWindow(ctx, node, since, OFCNeighborsPerSide, ofcEndpointColumns)
 }
 
 // ListOFCGraphWindow includes nearest OFC members reachable within two hops.
-func ListOFCGraphWindow(ctx context.Context, node *model.OpenFlareNode, since time.Time) ([]model.OpenFlareNode, error) {
+func ListOFCGraphWindow(ctx context.Context, node *OpenFlareNode, since time.Time) ([]OpenFlareNode, error) {
 	return listOFCWindow(ctx, node, since, maxGraphHops*OFCNeighborsPerSide, ofcGraphColumns)
 }
 
 // ListOFCGraphNeighbors includes link reports for a remote first-hop OFC neighbor.
-func ListOFCGraphNeighbors(ctx context.Context, node *model.OpenFlareNode, since time.Time) ([]model.OpenFlareNode, error) {
+func ListOFCGraphNeighbors(ctx context.Context, node *OpenFlareNode, since time.Time) ([]OpenFlareNode, error) {
 	return listOFCWindow(ctx, node, since, OFCNeighborsPerSide, ofcGraphColumns)
 }
 
 // ListOFCThreeHopWindow bounds candidates for extended OFC graph construction.
-func ListOFCThreeHopWindow(ctx context.Context, node *model.OpenFlareNode, since time.Time, radius int) ([]model.OpenFlareNode, error) {
+func ListOFCThreeHopWindow(ctx context.Context, node *OpenFlareNode, since time.Time, radius int) ([]OpenFlareNode, error) {
 	return listOFCWindow(ctx, node, since, radius, ofcGraphColumns)
 }
 
 // ListOFCProbeWindow includes each candidate and its own candidate window.
-func ListOFCProbeWindow(ctx context.Context, node *model.OpenFlareNode, since time.Time, candidateRadius int) ([]model.OpenFlareNode, error) {
+func ListOFCProbeWindow(ctx context.Context, node *OpenFlareNode, since time.Time, candidateRadius int) ([]OpenFlareNode, error) {
 	return listOFCWindow(ctx, node, since, maxCandidateHops*candidateRadius, ofcEndpointColumns+", capabilities_json")
 }
 
 // ListOFCFillCandidates returns the bounded live fill-candidate list for an OFC scope.
-func ListOFCFillCandidates(ctx context.Context, scope model.OFCScope, since time.Time) ([]model.OpenFlareNode, error) {
+func ListOFCFillCandidates(ctx context.Context, scope OFCScope, since time.Time) ([]OpenFlareNode, error) {
 	if scope.OwnerUserID == 0 {
 		return nil, nil
 	}
@@ -148,13 +153,16 @@ func ListOFCFillCandidates(ctx context.Context, scope model.OFCScope, since time
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var nodes []model.OpenFlareNode
+	var rows []openFlareNodeRow
 	err := liveOFCMembers(conn, scope, since).Select("node_id", "ip").
-		Order("node_id ASC").Limit(maxFillCandidates).Find(&nodes).Error
-	return nodes, err
+		Order("node_id ASC").Limit(maxFillCandidates).Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	return openFlareNodesFromRows(rows), nil
 }
 
-func listOFCWindow(ctx context.Context, node *model.OpenFlareNode, since time.Time, perSide int, columns string) ([]model.OpenFlareNode, error) {
+func listOFCWindow(ctx context.Context, node *OpenFlareNode, since time.Time, perSide int, columns string) ([]OpenFlareNode, error) {
 	if node == nil || node.OwnerUserID == 0 {
 		return nil, nil
 	}
@@ -163,21 +171,21 @@ func listOFCWindow(ctx context.Context, node *model.OpenFlareNode, since time.Ti
 		return nil, db.ErrDatabaseNotInitialized
 	}
 	query := liveOFCMembers(conn, node.OFCScope(), since).Select(columns)
-	var lower, upper []model.OpenFlareNode
+	var lower, upper []openFlareNodeRow
 	if err := query.Session(&gorm.Session{}).Where("node_id < ?", node.NodeID).Order("node_id DESC").Limit(perSide).Find(&lower).Error; err != nil {
 		return nil, err
 	}
 	if err := query.Session(&gorm.Session{}).Where("node_id > ?", node.NodeID).Order("node_id ASC").Limit(perSide).Find(&upper).Error; err != nil {
 		return nil, err
 	}
-	return append(lower, upper...), nil
+	return openFlareNodesFromRows(append(lower, upper...)), nil
 }
 
-func liveOFCMembers(conn *gorm.DB, scope model.OFCScope, since time.Time) *gorm.DB {
+func liveOFCMembers(conn *gorm.DB, scope OFCScope, since time.Time) *gorm.DB {
 	if scope.OwnerUserID == 0 {
-		return conn.Model(&model.OpenFlareNode{}).Where("1 = 0")
+		return conn.Model(&openFlareNodeRow{}).Where("1 = 0")
 	}
-	return conn.Model(&model.OpenFlareNode{}).
+	return conn.Model(&openFlareNodeRow{}).
 		Where("owner_user_id = ? AND ofc_peer_port > 0 AND node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL", scope.OwnerUserID).
 		Where("last_seen_at >= ?", since.UTC())
 }

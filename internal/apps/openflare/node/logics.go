@@ -103,7 +103,7 @@ type View struct {
 	CapacityBandwidthMbps     int                       `json:"capacity_bandwidth_mbps"`
 	CapacityConnections       int                       `json:"capacity_connections"`
 	CapacityWeight            int                       `json:"capacity_weight"`
-	Tags                      []model.NodeTagSummary    `json:"tags"`
+	Tags                      []cpnode.TagSummary       `json:"tags"`
 	AccessToken               string                    `json:"access_token"`
 	AutoUpdateEnabled         bool                      `json:"auto_update_enabled"`
 	EdgeUpdateSupported       bool                      `json:"edge_update_supported"`
@@ -163,7 +163,7 @@ func ListNodes(ctx context.Context) ([]*View, error) {
 	return buildNodeViews(ctx, nodes, time.Now())
 }
 
-func buildNodeViews(ctx context.Context, nodes []model.OpenFlareNode, now time.Time) ([]*View, error) {
+func buildNodeViews(ctx context.Context, nodes []cpnode.OpenFlareNode, now time.Time) ([]*View, error) {
 	nodeIDs := make([]string, 0, len(nodes))
 	for _, node := range nodes {
 		nodeIDs = append(nodeIDs, node.NodeID)
@@ -213,7 +213,7 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 	if capacityWeight == 0 {
 		capacityWeight = defaultNodeCapacityWt
 	}
-	node := &model.OpenFlareNode{
+	node := &cpnode.OpenFlareNode{
 		OwnerUserID:           input.OwnerUserID,
 		Name:                  name,
 		IP:                    ip,
@@ -223,7 +223,7 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 		GeoLongitude:          geoLongitude,
 		GeoManualOverride:     geoManualOverride,
 		GeoSource:             geoSource,
-		OFCPeerListenPort:     model.DefaultOFCPeerPort,
+		OFCPeerListenPort:     cpnode.DefaultOFCPeerPort,
 		CapacityBandwidthMbps: input.CapacityBandwidthMbps,
 		CapacityConnections:   input.CapacityConnections,
 		CapacityWeight:        capacityWeight,
@@ -462,8 +462,8 @@ func RequestAgentUpdate(ctx context.Context, id uint, input AgentUpdateInput) (*
 	return buildNodeView(node), nil
 }
 
-func resolveEdgeUpdateTag(ctx context.Context, node *model.OpenFlareNode, channel releaseChannel, tag string) (string, error) {
-	if !node.HasCapability(model.EdgeUpdateCapability) {
+func resolveEdgeUpdateTag(ctx context.Context, node *cpnode.OpenFlareNode, channel releaseChannel, tag string) (string, error) {
+	if !node.HasCapability(cpnode.EdgeUpdateCapability) {
 		return "", newValidationError(errEdgeUpdateUnsupported)
 	}
 	release, err := fetchEdgeRelease(ctx, AgentUpdateRepo(ctx), channel, tag)

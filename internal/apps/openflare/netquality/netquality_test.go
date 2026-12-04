@@ -26,6 +26,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -43,7 +44,7 @@ func setupNetQualityTestDB(t *testing.T) func() {
 	require.NoError(t, err)
 	require.NoError(t, sqliteDB.AutoMigrate(
 		&model.SystemConfig{},
-		&model.OpenFlareNode{},
+		&fixtures.OpenFlareNode{},
 		&analyticsmodel.NetworkQualitySample{},
 		&model.OpenFlareNetworkQualityMatrix{},
 		&model.OpenFlareASTopologyEdge{},
@@ -144,7 +145,7 @@ func TestPassiveCollectorMultiCountryRegionIPFamilyAndRollup(t *testing.T) {
 	now := time.Now().UTC()
 	hkLat, hkLon := 22.3193, 114.1694
 	sgLat, sgLon := 1.3521, 103.8198
-	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &cpnode.OpenFlareNode{
 		NodeID:           "edge-hk-1",
 		Name:             "HK-Edge-1",
 		IP:               "1.1.1.1",
@@ -158,7 +159,7 @@ func TestPassiveCollectorMultiCountryRegionIPFamilyAndRollup(t *testing.T) {
 		AccessToken:      "token-edge-hk-1",
 		CapabilitiesJSON: "[]",
 	}))
-	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &cpnode.OpenFlareNode{
 		NodeID:           "edge-sg-1",
 		Name:             "SG-Edge-1",
 		IP:               "8.8.8.8",
@@ -290,7 +291,7 @@ func TestRollupSeparatesPassiveAndActiveSourcesAndSupportsLegacyFallback(t *test
 
 	ctx := context.Background()
 	now := time.Now().UTC()
-	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &cpnode.OpenFlareNode{
 		NodeID: "edge-tyo-1", Name: "TYO", IP: "10.0.0.1", ASN: 2516, Status: "online", NodeType: "edge_node", LastSeenAt: &now, AccessToken: "tok",
 	}))
 
@@ -455,7 +456,7 @@ func TestRunAutoProbeSchedulerBackoffBudgetsAndAnycastIsolation(t *testing.T) {
 
 	ctx := context.Background()
 	now := time.Now().UTC()
-	for _, n := range []model.OpenFlareNode{
+	for _, n := range []cpnode.OpenFlareNode{
 		{NodeID: "edge-best", Name: "Best", IP: "1.1.1.1", ASN: 13335, Status: "online", NodeType: "edge_node", LastSeenAt: &now, AccessToken: "tok-1", CapabilitiesJSON: "[]"},
 		{NodeID: "edge-backup", Name: "Backup", IP: "2.2.2.2", ASN: 174, Status: "online", NodeType: "edge_node", LastSeenAt: &now, AccessToken: "tok-2", CapabilitiesJSON: "[]"},
 	} {
@@ -591,7 +592,7 @@ func TestPaginatedRollupReadsPastLegacy20kLimit(t *testing.T) {
 
 	ctx := context.Background()
 	now := time.Now().UTC()
-	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &cpnode.OpenFlareNode{
 		NodeID: "edge-page-1", Name: "Page", IP: "198.51.100.1", ASN: 13335,
 		Status: "online", NodeType: "edge_node", LastSeenAt: &now, AccessToken: "tok-p",
 	}))
@@ -644,7 +645,7 @@ func TestAdaptiveStateMachineSpikeStaleRecoveryAndExplorePriority(t *testing.T) 
 
 	ctx := context.Background()
 	now := time.Now().UTC()
-	for _, n := range []model.OpenFlareNode{
+	for _, n := range []cpnode.OpenFlareNode{
 		{NodeID: "hk-a", Name: "HK-A", IP: "203.0.113.1", ASN: 4134, Status: "online", NodeType: "edge_node", LastSeenAt: &now, AccessToken: "tok-a"},
 		{NodeID: "jp-b", Name: "JP-B", IP: "203.0.113.2", ASN: 2914, Status: "online", NodeType: "edge_node", LastSeenAt: &now, AccessToken: "tok-b"},
 		{NodeID: "us-d", Name: "US-D", IP: "203.0.113.4", ASN: 174, Status: "online", NodeType: "edge_node", LastSeenAt: &now, AccessToken: "tok-d"},
@@ -775,7 +776,7 @@ func TestConcurrentQualityProviderEvaluateAndPredict(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	nodes := []model.OpenFlareNode{
+	nodes := []fixtures.OpenFlareNode{
 		{NodeID: "edge-c1", OwnerUserID: 1, Name: "C1", NodeType: "edge_node", IP: "203.0.113.10", Status: "online", ASN: 13335, GeoName: "US"},
 		{NodeID: "edge-c2", OwnerUserID: 1, Name: "C2", NodeType: "edge_node", IP: "203.0.113.11", Status: "online", ASN: 174, GeoName: "DE"},
 	}
@@ -835,7 +836,7 @@ func TestRollupTransitionsUnrefreshedRowsToStaleAndHalvesConfidence(t *testing.T
 	defer cleanup()
 	ctx := context.Background()
 
-	require.NoError(t, db.DB(ctx).Create(&model.OpenFlareNode{
+	require.NoError(t, db.DB(ctx).Create(&fixtures.OpenFlareNode{
 		NodeID: "edge-stale", Name: "Stale", NodeType: "edge_node", IP: "203.0.113.20", Status: "online", ASN: 13335,
 	}).Error)
 	staleTime := time.Now().UTC().Add(-36 * time.Hour)

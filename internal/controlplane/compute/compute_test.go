@@ -26,7 +26,7 @@ func TestComputeDomainLifecycleAndFencingDualDB(t *testing.T) {
 		project, err := CreateProject(ctx, ownerID, "dual-db-app")
 		require.NoError(t, err)
 
-		execNode := model.OpenFlareNode{
+		execNode := fixtures.OpenFlareNode{
 			NodeID:           "compute-dual",
 			Name:             "Compute Dual",
 			OwnerUserID:      ownerID,
@@ -37,7 +37,7 @@ func TestComputeDomainLifecycleAndFencingDualDB(t *testing.T) {
 		}
 		require.NoError(t, conn.Create(&execNode).Error)
 
-		otherExec := model.OpenFlareNode{
+		otherExec := fixtures.OpenFlareNode{
 			NodeID:           "compute-other",
 			Name:             "Compute Other",
 			OwnerUserID:      99,

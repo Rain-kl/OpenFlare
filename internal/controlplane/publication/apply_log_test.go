@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/stretchr/testify/require"
 )
 
@@ -17,7 +17,7 @@ func TestRepeatedLegacyApplySuccessRefreshesNode(t *testing.T) {
 	conn := testdb.OpenMigratedSQLite(t)
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	node := model.OpenFlareNode{
+	node := fixtures.OpenFlareNode{
 		NodeID: "legacy-apply", Name: "Legacy Edge", AccessToken: "legacy-apply-fixture", Engine: "openresty",
 	}
 	require.NoError(t, conn.Create(&node).Error)

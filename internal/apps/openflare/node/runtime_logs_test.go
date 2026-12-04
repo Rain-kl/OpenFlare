@@ -14,9 +14,9 @@ import (
 	"time"
 
 	ofws "github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
@@ -24,7 +24,7 @@ import (
 
 func TestRuntimeLogsStreamsAgentFramesAndCancelsSubscription(t *testing.T) {
 	db := setupNodePageDB(t, 1)
-	var node model.OpenFlareNode
+	var node fixtures.OpenFlareNode
 	require.NoError(t, db.First(&node).Error)
 
 	router := gin.New()

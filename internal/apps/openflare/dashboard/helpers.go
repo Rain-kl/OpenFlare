@@ -8,7 +8,7 @@ import (
 	"time"
 
 	ofws "github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 )
 
 const (
@@ -24,20 +24,20 @@ const (
 	highStorageUsagePercentThreshold = 85
 )
 
-func computeNodeStatus(node *model.OpenFlareNode) string {
+func computeNodeStatus(node *cpnode.OpenFlareNode) string {
 	if node == nil {
 		return nodeStatusOffline
 	}
 	if node.LastSeenAt == nil || node.LastSeenAt.IsZero() {
 		return nodeStatusPending
 	}
-	if time.Since(*node.LastSeenAt) > model.OpenFlareNodeHeartbeatTimeout {
+	if time.Since(*node.LastSeenAt) > cpnode.OpenFlareNodeHeartbeatTimeout {
 		return nodeStatusOffline
 	}
 	return nodeStatusOnline
 }
 
-func nodeViewLastSeenAt(node *model.OpenFlareNode) any {
+func nodeViewLastSeenAt(node *cpnode.OpenFlareNode) any {
 	if node == nil {
 		return time.Time{}
 	}

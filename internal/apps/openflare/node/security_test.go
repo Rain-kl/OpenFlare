@@ -91,7 +91,7 @@ func TestQuarantineAndUnquarantineNode(t *testing.T) {
 
 	now := time.Now().UTC()
 	oldToken := "old-node-token-1234567890abcdef01"
-	primary := model.OpenFlareNode{
+	primary := fixtures.OpenFlareNode{
 		NodeID:      "edge-primary-sec",
 		Name:        "Primary Edge",
 		AccessToken: oldToken,
@@ -101,7 +101,7 @@ func TestQuarantineAndUnquarantineNode(t *testing.T) {
 		IP:          "198.51.100.10",
 		LastSeenAt:  &now,
 	}
-	backup := model.OpenFlareNode{
+	backup := fixtures.OpenFlareNode{
 		NodeID:      "edge-backup-sec",
 		Name:        "Backup Edge",
 		AccessToken: "backup-token-1234567890abcdef012",

@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
-
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -23,10 +21,10 @@ func TestNodeReportReplacesCommittedStatus(t *testing.T) {
 	db.SetDB(sqliteDB)
 	t.Cleanup(func() { db.SetDB(nil) })
 	ctx := context.Background()
-	require.NoError(t, db.DB(ctx).AutoMigrate(&model.OpenFlareNode{}))
+	require.NoError(t, db.DB(ctx).AutoMigrate(&openFlareNodeRow{}))
 	now := time.Now()
-	expiredAt := now.Add(-2 * model.OpenFlareNodeHeartbeatTimeout)
-	before := model.OpenFlareNode{
+	expiredAt := now.Add(-2 * OpenFlareNodeHeartbeatTimeout)
+	before := openFlareNodeRow{
 		NodeID: "race-edge", Name: "Edge", AccessToken: "race-edge-token",
 		Engine: "pingora", Status: "online", OpenrestyStatus: "healthy", LastSeenAt: &expiredAt,
 	}

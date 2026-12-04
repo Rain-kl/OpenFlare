@@ -7,7 +7,6 @@ import (
 	"context"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/node/internal/store"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // TagBindingSpec defines a desired tag binding for a node.
@@ -27,22 +26,22 @@ func toStoreTagSpecs(specs []TagBindingSpec) []store.TagBindingSpec {
 }
 
 // ListTags returns all routing tags owned by ownerID, optionally filtered by kind.
-func ListTags(ctx context.Context, ownerID uint64, kind string) ([]model.OpenFlareNodeTag, error) {
+func ListTags(ctx context.Context, ownerID uint64, kind string) ([]OpenFlareNodeTag, error) {
 	return store.ListTags(ctx, ownerID, kind)
 }
 
 // GetTagByID returns an owner-scoped node tag by primary key.
-func GetTagByID(ctx context.Context, ownerID uint64, id uint) (*model.OpenFlareNodeTag, error) {
+func GetTagByID(ctx context.Context, ownerID uint64, id uint) (*OpenFlareNodeTag, error) {
 	return store.GetTagByID(ctx, ownerID, id)
 }
 
 // CreateTag creates a new node tag.
-func CreateTag(ctx context.Context, tag *model.OpenFlareNodeTag) error {
+func CreateTag(ctx context.Context, tag *OpenFlareNodeTag) error {
 	return store.CreateTag(ctx, tag)
 }
 
 // SaveTag persists edits to an existing node tag.
-func SaveTag(ctx context.Context, tag *model.OpenFlareNodeTag) error {
+func SaveTag(ctx context.Context, tag *OpenFlareNodeTag) error {
 	return store.SaveTag(ctx, tag)
 }
 
@@ -57,6 +56,6 @@ func DeleteTagBindings(ctx context.Context, nodeID string) error {
 }
 
 // ListTagSummariesByNodeIDs returns resolved tag summaries grouped by node ID.
-func ListTagSummariesByNodeIDs(ctx context.Context, nodeIDs []string) (map[string][]model.NodeTagSummary, error) {
+func ListTagSummariesByNodeIDs(ctx context.Context, nodeIDs []string) (map[string][]TagSummary, error) {
 	return store.ListTagSummariesByNodeIDs(ctx, nodeIDs)
 }

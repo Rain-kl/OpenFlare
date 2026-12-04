@@ -13,6 +13,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/glebarez/sqlite"
@@ -77,8 +78,8 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.EqualValues(t, 7, project.OFPDReleaseSequence)
 
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611290005))
-	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_port"))
-	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_certificate"))
+	require.True(t, db.Migrator().HasColumn(&fixtures.OpenFlareNode{}, "ofc_peer_port"))
+	require.True(t, db.Migrator().HasColumn(&fixtures.OpenFlareNode{}, "ofc_peer_certificate"))
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611290006))
 	projectCompute := fixtures.ComputeProject{Name: "fixture"}
 	require.NoError(t, db.Select("Name", "IntentRevision", "CreatedAt", "UpdatedAt").Create(&projectCompute).Error)
@@ -113,9 +114,9 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.NoError(t, db.Table("of_compute_deployments").First(&upgraded, 1).Error)
 	require.EqualValues(t, 1, upgraded.ExecutorNodeID)
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300005))
-	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_links_json"))
+	require.True(t, db.Migrator().HasColumn(&fixtures.OpenFlareNode{}, "ofc_peer_links_json"))
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300006))
-	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_links_at"))
+	require.True(t, db.Migrator().HasColumn(&fixtures.OpenFlareNode{}, "ofc_peer_links_at"))
 	require.NoError(t, db.Exec(`INSERT INTO of_compute_replicas
 		(deployment_id, executor_node_id, revision)
 		VALUES (1, 2, 1)`).Error)
@@ -127,22 +128,22 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202612010002))
 	require.False(t, db.Migrator().HasColumn(&fixtures.Tunnel{}, "compute_node_id"))
 	require.False(t, db.Migrator().HasColumn(&fixtures.Tunnel{}, "compute_call_seed"))
-	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "host_fingerprint"))
-	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "compute_invoke_socket"))
+	require.True(t, db.Migrator().HasColumn(&fixtures.OpenFlareNode{}, "host_fingerprint"))
+	require.True(t, db.Migrator().HasColumn(&fixtures.OpenFlareNode{}, "compute_invoke_socket"))
 	require.True(t, db.Migrator().HasTable("of_compute_relay_attachments"))
 	require.True(t, db.Migrator().HasTable(&fixtures.ComputePathObservation{}))
 	require.NoError(t, db.Exec(`UPDATE of_performance_policies SET settings_json = ?
 		WHERE preset_key = 'default'`, `{"ofc_peer_port":9443,"cache_disk_capacity_mib":256,"ofc_disk_capacity_mib":0}`).Error)
 	require.NoError(t, db.Exec(`INSERT INTO of_nodes (node_id, name, access_token) VALUES ('ofc-legacy', 'OFC legacy', 'fixture-ofc-legacy')`).Error)
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202612010005))
-	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_listen_port"))
+	require.True(t, db.Migrator().HasColumn(&fixtures.OpenFlareNode{}, "ofc_peer_listen_port"))
 	var legacyPort int
 	require.NoError(t, db.Raw("SELECT ofc_peer_listen_port FROM of_nodes WHERE node_id = 'ofc-legacy'").Scan(&legacyPort).Error)
 	require.Equal(t, 9443, legacyPort)
 	require.NoError(t, db.Exec(`INSERT INTO of_nodes (node_id, name, access_token) VALUES ('ofc-new', 'OFC new', 'fixture-ofc-new')`).Error)
 	var newPort int
 	require.NoError(t, db.Raw("SELECT ofc_peer_listen_port FROM of_nodes WHERE node_id = 'ofc-new'").Scan(&newPort).Error)
-	require.Equal(t, model.DefaultOFCPeerPort, newPort)
+	require.Equal(t, cpnode.DefaultOFCPeerPort, newPort)
 	var policySettings string
 	require.NoError(t, db.Raw("SELECT settings_json FROM of_performance_policies WHERE preset_key = 'default'").Scan(&policySettings).Error)
 	require.JSONEq(t, "{}", policySettings)
@@ -176,7 +177,7 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.EqualValues(t, ownerID, project.OwnerUserID)
 	require.NoError(t, db.Table("of_nodes").Where("node_id = ?", "ofc-legacy").Take(&legacyConnection).Error)
 	require.EqualValues(t, ownerID, legacyConnection.OwnerUserID)
-	require.True(t, db.Migrator().HasIndex(&model.OpenFlareNodeTag{}, "uidx_of_node_tags_owner_slug"))
+	require.True(t, db.Migrator().HasIndex(&fixtures.OpenFlareNodeTag{}, "uidx_of_node_tags_owner_slug"))
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202612020009))
 	require.True(t, db.Migrator().HasTable(&fixtures.ComputeTarget{}))
 	require.True(t, db.Migrator().HasColumn(&fixtures.ProxyRoute{}, "compute_region_id"))
@@ -207,23 +208,23 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.True(t, db.Migrator().HasColumn(&fixtures.ComputePreparation{}, "reserved_until"))
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202612020013))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202612010006))
-	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "owner_user_id"))
+	require.False(t, db.Migrator().HasColumn(&fixtures.OpenFlareNode{}, "owner_user_id"))
 	require.False(t, db.Migrator().HasColumn(&fixtures.ComputeDeployment{}, "draining_until"))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202612010005))
 	require.True(t, db.Migrator().HasColumn("of_tunnel_relays", "compute_gateway_url"))
-	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "compute_relay_pool_id"))
-	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "compute_connection_mode"))
+	require.False(t, db.Migrator().HasColumn(&fixtures.OpenFlareNode{}, "compute_relay_pool_id"))
+	require.False(t, db.Migrator().HasColumn(&fixtures.OpenFlareNode{}, "compute_connection_mode"))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611300012))
 	require.False(t, db.Migrator().HasTable(&fixtures.ComputePathObservation{}))
 	require.False(t, db.Migrator().HasTable("of_compute_relay_attachments"))
-	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "host_fingerprint"))
+	require.False(t, db.Migrator().HasColumn(&fixtures.OpenFlareNode{}, "host_fingerprint"))
 	require.True(t, db.Migrator().HasColumn(&fixtures.Tunnel{}, "compute_node_id"))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611300006))
 	require.False(t, db.Migrator().HasTable(&analytics.ComputeMetricSnapshot{}))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611300005))
-	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_links_at"))
+	require.False(t, db.Migrator().HasColumn(&fixtures.OpenFlareNode{}, "ofc_peer_links_at"))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611300004))
-	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_links_json"))
+	require.False(t, db.Migrator().HasColumn(&fixtures.OpenFlareNode{}, "ofc_peer_links_json"))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611290006))
 	require.False(t, db.Migrator().HasColumn(&fixtures.Tunnel{}, "compute_node_id"))
 	require.False(t, db.Migrator().HasColumn(&fixtures.ProxyRoute{}, "compute_project_id"))
@@ -232,8 +233,8 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.False(t, db.Migrator().HasTable(&fixtures.ComputeDeployment{}))
 	require.False(t, db.Migrator().HasTable(&fixtures.ComputeProject{}))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611290004))
-	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_port"))
-	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_certificate"))
+	require.False(t, db.Migrator().HasColumn(&fixtures.OpenFlareNode{}, "ofc_peer_port"))
+	require.False(t, db.Migrator().HasColumn(&fixtures.OpenFlareNode{}, "ofc_peer_certificate"))
 
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611280004))
 	require.False(t, db.Migrator().HasColumn("of_pages_deployments", "ofpd_upload_id"))

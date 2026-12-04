@@ -19,7 +19,6 @@ import (
 
 	ofws "github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/pkg/util"
 )
@@ -68,8 +67,8 @@ func tokenEqual(got, want string) bool {
 }
 
 func normalizeNodeType(value string) string {
-	if value == model.OpenFlareComputeNodeType {
-		return model.OpenFlareComputeNodeType
+	if value == cpnode.OpenFlareComputeNodeType {
+		return cpnode.OpenFlareComputeNodeType
 	}
 	return nodeTypeEdgeNode
 }
@@ -109,7 +108,7 @@ func cloneCoordinate(value *float64) *float64 {
 	return &cloned
 }
 
-func resolveNodeIPManualOverride(input Input, existing *model.OpenFlareNode, normalizedIP string) bool {
+func resolveNodeIPManualOverride(input Input, existing *cpnode.OpenFlareNode, normalizedIP string) bool {
 	if input.IPManualOverride != nil {
 		return *input.IPManualOverride
 	}
@@ -172,11 +171,11 @@ func validateNodeGeoCoordinates(geoLatitude, geoLongitude *float64) error {
 	return nil
 }
 
-func computeNodeStatus(node *model.OpenFlareNode) string {
+func computeNodeStatus(node *cpnode.OpenFlareNode) string {
 	return computeNodeStatusAt(node, time.Now())
 }
 
-func computeNodeStatusAt(node *model.OpenFlareNode, now time.Time) string {
+func computeNodeStatusAt(node *cpnode.OpenFlareNode, now time.Time) string {
 	if node == nil {
 		return nodeStatusOffline
 	}
@@ -186,18 +185,18 @@ func computeNodeStatusAt(node *model.OpenFlareNode, now time.Time) string {
 	if node.LastSeenAt == nil || node.LastSeenAt.IsZero() {
 		return nodeStatusPending
 	}
-	if now.Sub(*node.LastSeenAt) > model.OpenFlareNodeHeartbeatTimeout {
+	if now.Sub(*node.LastSeenAt) > cpnode.OpenFlareNodeHeartbeatTimeout {
 		return nodeStatusOffline
 	}
 	return nodeStatusOnline
 }
 
 // StatusAt reports whether the node is registered, online, offline, or quarantined.
-func StatusAt(node *model.OpenFlareNode, now time.Time) string {
+func StatusAt(node *cpnode.OpenFlareNode, now time.Time) string {
 	return computeNodeStatusAt(node, now)
 }
 
-func nodeViewLastSeenAt(node *model.OpenFlareNode) any {
+func nodeViewLastSeenAt(node *cpnode.OpenFlareNode) any {
 	if node == nil {
 		return time.Time{}
 	}
@@ -210,7 +209,7 @@ func nodeViewLastSeenAt(node *model.OpenFlareNode) any {
 	return *node.LastSeenAt
 }
 
-func setOFCPeerListenPort(node *model.OpenFlareNode, port *uint16) error {
+func setOFCPeerListenPort(node *cpnode.OpenFlareNode, port *uint16) error {
 	if port == nil {
 		return nil
 	}
@@ -226,7 +225,7 @@ type routingSettings struct {
 	peerIP   string
 }
 
-func nodeRoutingSettings(node *model.OpenFlareNode) routingSettings {
+func nodeRoutingSettings(node *cpnode.OpenFlareNode) routingSettings {
 	var settings routingSettings
 	if node.NodeType == nodeTypeEdgeNode {
 		settings.peerPort = node.OFCPeerListenPort
@@ -235,7 +234,7 @@ func nodeRoutingSettings(node *model.OpenFlareNode) routingSettings {
 	return settings
 }
 
-func buildNodeView(node *model.OpenFlareNode) *View {
+func buildNodeView(node *cpnode.OpenFlareNode) *View {
 	if node == nil {
 		return nil
 	}
@@ -259,7 +258,7 @@ func buildNodeView(node *model.OpenFlareNode) *View {
 		CapacityBandwidthMbps:     node.CapacityBandwidthMbps,
 		CapacityConnections:       node.CapacityConnections,
 		CapacityWeight:            normalizeNodeCapacityWeight(node.CapacityWeight),
-		Tags:                      []model.NodeTagSummary{},
+		Tags:                      []cpnode.TagSummary{},
 		AccessToken:               node.AccessToken,
 		UpdateChannel:             strings.TrimSpace(node.UpdateChannel),
 		UpdateTag:                 strings.TrimSpace(node.UpdateTag),
@@ -276,7 +275,7 @@ func buildNodeView(node *model.OpenFlareNode) *View {
 		CreatedAt:                 node.CreatedAt,
 		UpdatedAt:                 node.UpdatedAt,
 		AutoUpdateEnabled:         node.AutoUpdateEnabled,
-		EdgeUpdateSupported:       node.HasCapability(model.EdgeUpdateCapability),
+		EdgeUpdateSupported:       node.HasCapability(cpnode.EdgeUpdateCapability),
 		UpdateRequested:           node.UpdateRequested,
 		NodeType:                  node.NodeType,
 		ComputeInvokeSocket:       node.ComputeInvokeSocket,
@@ -305,7 +304,7 @@ func buildNodeView(node *model.OpenFlareNode) *View {
 	return view
 }
 
-func buildNodeAgentReleaseView(node *model.OpenFlareNode, release *githubReleaseResponse, channel releaseChannel) *AgentReleaseInfo {
+func buildNodeAgentReleaseView(node *cpnode.OpenFlareNode, release *githubReleaseResponse, channel releaseChannel) *AgentReleaseInfo {
 	currentVersion := strings.TrimSpace(node.Version)
 	view := &AgentReleaseInfo{
 		CurrentVersion:   currentVersion,

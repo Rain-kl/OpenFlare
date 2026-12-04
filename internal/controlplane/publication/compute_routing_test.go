@@ -12,7 +12,6 @@ import (
 
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"github.com/stretchr/testify/require"
@@ -26,22 +25,22 @@ func TestComputeEdgeIngressRoutesOnlyVerifiedOwnerAttachments(t *testing.T) {
 		computeCap := fmt.Sprintf("[%q]", protocol.ComputeEdgeIngressCapability)
 		edgeCaps := fmt.Sprintf("[%q,%q,%q]", protocol.TunnelIngressCapability, protocol.ComputeEdgeIngressCapability, protocol.EdgeMeshComputeCapability)
 
-		edge := model.OpenFlareNode{
+		edge := fixtures.OpenFlareNode{
 			NodeID: "ingress", NodeType: cpnode.EdgeNodeType, Engine: cpnode.EnginePingora, OwnerUserID: 42,
 			AccessToken: "ingress-fixture", IP: "192.0.2.10", TunnelIngressPort: 7443, TunnelIngressLivePort: 7443,
 			LastSeenAt: &now, CapabilitiesJSON: edgeCaps, OFCPeerPort: 7444,
 		}
 		other := edge
 		other.OwnerUserID, other.NodeID, other.AccessToken = 43, "other-ingress", "other-ingress-fixture"
-		remoteEdge := model.OpenFlareNode{
+		remoteEdge := fixtures.OpenFlareNode{
 			NodeID: "remote", NodeType: cpnode.EdgeNodeType, Engine: cpnode.EnginePingora, OwnerUserID: 42,
 			AccessToken: "remote-fixture", IP: "192.0.2.11", LastSeenAt: &now, CapabilitiesJSON: edgeCaps, OFCPeerPort: 7445,
 		}
-		executor := model.OpenFlareNode{
+		executor := fixtures.OpenFlareNode{
 			NodeID: "private-executor", NodeType: cpnode.ComputeNodeType, Engine: cpnode.EnginePingora,
 			OwnerUserID: 42, AccessToken: "private-executor-fixture", LastSeenAt: &now, CapabilitiesJSON: computeCap,
 		}
-		for _, n := range []*model.OpenFlareNode{&edge, &other, &remoteEdge, &executor} {
+		for _, n := range []*fixtures.OpenFlareNode{&edge, &other, &remoteEdge, &executor} {
 			require.NoError(t, conn.Create(n).Error)
 		}
 
@@ -127,13 +126,13 @@ func TestComputeUnixAndMeshPaths(t *testing.T) {
 		ctx := t.Context()
 		now := time.Now().UTC()
 
-		localEdge := model.OpenFlareNode{
+		localEdge := fixtures.OpenFlareNode{
 			NodeID: "edge-local", Name: "Local Edge", NodeType: cpnode.EdgeNodeType, Engine: cpnode.EnginePingora,
 			OwnerUserID: 42, HostFingerprint: "host-a", LastSeenAt: &now,
 		}
 		require.NoError(t, conn.Create(&localEdge).Error)
 
-		executor := model.OpenFlareNode{
+		executor := fixtures.OpenFlareNode{
 			NodeID: "compute-1", Name: "Compute-1", NodeType: cpnode.ComputeNodeType, Engine: cpnode.EnginePingora,
 			AccessToken:         "compute-access-token-1234567890abcd",
 			OwnerUserID:         42,
@@ -174,7 +173,7 @@ func TestComputeUnixAndMeshPaths(t *testing.T) {
 		require.Equal(t, pathKindLocalUnix, paths[0].Kind)
 		require.Equal(t, "/run/openflare-compute/function.sock", paths[0].SocketPath)
 
-		remoteEdge := model.OpenFlareNode{
+		remoteEdge := fixtures.OpenFlareNode{
 			NodeID: "edge-remote", Name: "Remote Edge", NodeType: cpnode.EdgeNodeType, Engine: cpnode.EnginePingora,
 			OwnerUserID: 42, HostFingerprint: "host-b", LastSeenAt: &now,
 		}
@@ -193,7 +192,7 @@ func TestComputeUnixAndMeshPaths(t *testing.T) {
 			ProjectID: project.ID, DeploymentID: dep.ID, ReleaseSequence: 1,
 		}}, active)
 
-		for _, n := range []*model.OpenFlareNode{&localEdge, &remoteEdge} {
+		for _, n := range []*fixtures.OpenFlareNode{&localEdge, &remoteEdge} {
 			require.NoError(t, conn.Model(n).Updates(map[string]any{
 				"ofc_peer_port":     19943,
 				"capabilities_json": fmt.Sprintf("[%q]", protocol.EdgeMeshComputeCapability),

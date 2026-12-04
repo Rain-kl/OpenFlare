@@ -11,7 +11,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 
 	ofgeoip "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip"
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	pkggeoip "github.com/Rain-kl/OpenFlare/pkg/geoip"
 )
 
@@ -51,7 +51,7 @@ func TestApplyGeoInfoFromIP(t *testing.T) {
 		Longitude: geoipFloat(longitude),
 	})
 
-	node := &model.OpenFlareNode{IP: "203.0.113.10"}
+	node := &cpnode.OpenFlareNode{IP: "203.0.113.10"}
 	ofgeoip.ApplyNodeGeoFromIP(context.Background(), node, node.IP)
 
 	if node.GeoName != "Shanghai" {
@@ -68,7 +68,7 @@ func TestApplyGeoInfoFromIP(t *testing.T) {
 func TestApplyGeoInfoFromIPSkipsInvalidIP(t *testing.T) {
 	withFakeGeoIPProvider(t, &pkggeoip.GeoInfo{Name: "Should Not Apply"})
 
-	node := &model.OpenFlareNode{
+	node := &cpnode.OpenFlareNode{
 		IP:           "203.0.113.10",
 		GeoName:      "Existing",
 		GeoLatitude:  geoipFloat(1),
@@ -88,7 +88,7 @@ func TestApplyNodeRuntimeRespectsGeoManualOverride(t *testing.T) {
 		Longitude: geoipFloat(121.4737),
 	})
 
-	node := &model.OpenFlareNode{
+	node := &cpnode.OpenFlareNode{
 		GeoManualOverride: true,
 		GeoName:           "Manual",
 		GeoLatitude:       geoipFloat(10),
@@ -162,7 +162,7 @@ func TestResolveReportedNodeIP(t *testing.T) {
 }
 
 func TestApplyNodeRuntimeUpdatesOpenrestyConnections(t *testing.T) {
-	node := &model.OpenFlareNode{OpenrestyConnections: 15}
+	node := &cpnode.OpenFlareNode{OpenrestyConnections: 15}
 
 	// EdgeHealth nil preserves existing OpenrestyConnections.
 	applyNodeRuntime(context.Background(), node, protocol.NodePayload{

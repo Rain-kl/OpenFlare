@@ -23,10 +23,10 @@ func TestEmbeddedGoDNSServerAQuadANSAndECSScope(t *testing.T) {
 	ctx := context.Background()
 
 	now := time.Now().UTC()
-	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &cpnode.OpenFlareNode{
 		NodeID: "edge-fast", Name: "HK Fast", IP: "203.0.113.10", Status: "online", NodeType: "edge_node", LastSeenAt: &now, CapacityWeight: 100,
 	}))
-	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &cpnode.OpenFlareNode{
 		NodeID: "edge-v6", Name: "HK IPv6", IP: "2001:db8::10", Status: "online", NodeType: "edge_node", LastSeenAt: &now, CapacityWeight: 100,
 	}))
 

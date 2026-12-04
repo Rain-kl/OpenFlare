@@ -18,7 +18,6 @@ import (
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 )
 
@@ -100,8 +99,8 @@ func read(ctx context.Context) (*Snapshot, error) {
 	return snapshot, nil
 }
 
-func filterEligibleComputeObservations(nodes []model.OpenFlareNode, pathObs []cpobs.ComputePathObservation) []cpobs.ComputePathObservation {
-	nodesByID := make(map[uint]model.OpenFlareNode, len(nodes))
+func filterEligibleComputeObservations(nodes []cpnode.OpenFlareNode, pathObs []cpobs.ComputePathObservation) []cpobs.ComputePathObservation {
+	nodesByID := make(map[uint]cpnode.OpenFlareNode, len(nodes))
 	for _, item := range nodes {
 		nodesByID[item.ID] = item
 	}
@@ -130,7 +129,7 @@ func nodeID(kind string, id uint) string {
 }
 
 func (s *Snapshot) addNodes(
-	nodes []model.OpenFlareNode,
+	nodes []cpnode.OpenFlareNode,
 	tunnels *tunnel.TunnelTopologyView,
 	pathObs []cpobs.ComputePathObservation,
 	computeSessions []cpcompute.EdgeSession,
@@ -168,7 +167,7 @@ func (s *Snapshot) addNodes(
 		diag := ""
 		switch item.NodeType {
 		case "edge_node", "":
-		case model.OpenFlareComputeNodeType:
+		case cpnode.OpenFlareComputeNodeType:
 			kind = "compute"
 			access, diag = computeAccess(item, edgeHosts[item.OwnerUserID], obsByCompute[item.ID], sessionsByCompute[item.ID], now)
 		default:
@@ -194,7 +193,7 @@ func (s *Snapshot) addNodes(
 }
 
 func computeAccess(
-	item model.OpenFlareNode,
+	item cpnode.OpenFlareNode,
 	onlineEdgeHosts map[string]bool,
 	observations []cpobs.ComputePathObservation,
 	attachments []cpcompute.EdgeSession,
@@ -246,7 +245,7 @@ func computeAccess(
 }
 
 func (s *Snapshot) addLinks(
-	nodes []model.OpenFlareNode,
+	nodes []cpnode.OpenFlareNode,
 	tunnels *tunnel.TunnelTopologyView,
 	pathObs []cpobs.ComputePathObservation,
 	computeSessions []cpcompute.EdgeSession,

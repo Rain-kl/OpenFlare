@@ -15,11 +15,11 @@ import (
 	"strings"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tunnel"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages"
 	cpperf "github.com/Rain-kl/OpenFlare/internal/controlplane/performance"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/performance"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -51,7 +51,7 @@ type configResource struct {
 type configProvider struct {
 	key      string
 	prefix   bool
-	describe func(context.Context, *model.OpenFlareNode) (map[string]configResource, error)
+	describe func(context.Context, *cpnode.OpenFlareNode) (map[string]configResource, error)
 }
 
 // Providers own resource discovery and scoping. The transport applies the same
@@ -71,7 +71,7 @@ var configProviders = []configProvider{
 	{key: ipGroupPrefix, prefix: true, describe: describeIPGroups},
 }
 
-func describeTunnelIngress(ctx context.Context, node *model.OpenFlareNode) (map[string]configResource, error) {
+func describeTunnelIngress(ctx context.Context, node *cpnode.OpenFlareNode) (map[string]configResource, error) {
 	config, err := tunnel.DescribeEdgeTunnelIngress(ctx, node)
 	if err != nil || config == nil {
 		return nil, err
@@ -80,7 +80,7 @@ func describeTunnelIngress(ctx context.Context, node *model.OpenFlareNode) (map[
 	return map[string]configResource{tunnelIngressKey: resource}, err
 }
 
-func configManifest(ctx context.Context, node *model.OpenFlareNode, latestSiteRevision string) *protocol.ConfigManifest {
+func configManifest(ctx context.Context, node *cpnode.OpenFlareNode, latestSiteRevision string) *protocol.ConfigManifest {
 	ctx = db.WithPrimaryReads(ctx)
 	ctx = withOFCSwapSnapshot(withOFCPolicy(ctx, node), node)
 	manifest := &protocol.ConfigManifest{Version: protocol.EdgeConfigSyncVersion,
@@ -108,7 +108,7 @@ func configManifest(ctx context.Context, node *model.OpenFlareNode, latestSiteRe
 	return manifest
 }
 
-func pullConfigResource(ctx context.Context, node *model.OpenFlareNode, key, digest string) (string, error) {
+func pullConfigResource(ctx context.Context, node *cpnode.OpenFlareNode, key, digest string) (string, error) {
 	ctx = db.WithPrimaryReads(ctx)
 	for _, provider := range configProviders {
 		if provider.key != key && (!provider.prefix || !strings.HasPrefix(key, provider.key)) {
@@ -161,7 +161,7 @@ func resourceDigest(body string) string {
 	return hex.EncodeToString(digest[:])
 }
 
-func describeSiteSnapshot(ctx context.Context, _ *model.OpenFlareNode) (map[string]configResource, error) {
+func describeSiteSnapshot(ctx context.Context, _ *cpnode.OpenFlareNode) (map[string]configResource, error) {
 	meta, err := publication.ActiveSiteMetadata(ctx)
 	if isActiveConfigNotFound(err) {
 		return nil, nil
@@ -183,7 +183,7 @@ func describeSiteSnapshot(ctx context.Context, _ *model.OpenFlareNode) (map[stri
 	}, nil
 }
 
-func describePagesDelivery(ctx context.Context, node *model.OpenFlareNode) (map[string]configResource, error) {
+func describePagesDelivery(ctx context.Context, node *cpnode.OpenFlareNode) (map[string]configResource, error) {
 	if node.Engine != enginePingora || node.NodeType != nodeTypeEdge {
 		return nil, nil
 	}
@@ -208,7 +208,7 @@ func describePagesDelivery(ctx context.Context, node *model.OpenFlareNode) (map[
 	return map[string]configResource{pagesDeliveryKey: resource}, err
 }
 
-func describePerformancePolicy(ctx context.Context, node *model.OpenFlareNode) (map[string]configResource, error) {
+func describePerformancePolicy(ctx context.Context, node *cpnode.OpenFlareNode) (map[string]configResource, error) {
 	var policy performance.NodePolicy
 	encoded, err := cpperf.GetNodePolicy(ctx, node.NodeID)
 	if err == nil {
@@ -235,7 +235,7 @@ func describePerformancePolicy(ctx context.Context, node *model.OpenFlareNode) (
 	return map[string]configResource{performanceKey: resource}, err
 }
 
-func describeIPGroups(ctx context.Context, _ *model.OpenFlareNode) (map[string]configResource, error) {
+func describeIPGroups(ctx context.Context, _ *cpnode.OpenFlareNode) (map[string]configResource, error) {
 	groups, err := validatedAgentWAFIPGroups(ctx, nil, true, enginePingora)
 	if err != nil {
 		return nil, err
@@ -251,7 +251,7 @@ func describeIPGroups(ctx context.Context, _ *model.OpenFlareNode) (map[string]c
 	return resources, nil
 }
 
-func describeTunnelRouting(ctx context.Context, node *model.OpenFlareNode) (map[string]configResource, error) {
+func describeTunnelRouting(ctx context.Context, node *cpnode.OpenFlareNode) (map[string]configResource, error) {
 	snapshot, err := publication.BuildTunnelRoutingSnapshot(ctx, node.OwnerUserID, node.ID, node.HasCapability(protocol.TunnelIngressCapability))
 	if err != nil {
 		return nil, err

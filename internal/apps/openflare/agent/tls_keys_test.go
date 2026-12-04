@@ -28,7 +28,6 @@ import (
 	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
@@ -57,7 +56,7 @@ func generateAgentTestCertPair(t *testing.T, cn string) (string, string) {
 	return certPEM, keyPEM
 }
 
-func setupTLSKeysTest(t *testing.T) (*gin.Engine, *model.OpenFlareNode, fixtures.TLSCertificate, fixtures.TLSCertificate, string, func()) {
+func setupTLSKeysTest(t *testing.T) (*gin.Engine, *fixtures.OpenFlareNode, fixtures.TLSCertificate, fixtures.TLSCertificate, string, func()) {
 	t.Helper()
 
 	sqliteDB := testdb.OpenMigratedSQLite(t)
@@ -126,7 +125,7 @@ func setupTLSKeysTest(t *testing.T) (*gin.Engine, *model.OpenFlareNode, fixtures
 	}
 	require.NoError(t, sqliteDB.Create(&version).Error)
 
-	node := &model.OpenFlareNode{
+	node := &fixtures.OpenFlareNode{
 		NodeID:      "node-tls-1",
 		Name:        "Edge TLS 1",
 		AccessToken: "token-tls-1-00000000000000000000",
@@ -234,7 +233,7 @@ func TestFetchTLSKeysEndpointAndQuarantineGuards(t *testing.T) {
 
 	// 5. Quarantined node: FetchNodeTLSKeys primary-DB check blocks even when auth cache is warm.
 	quarantinedAt := time.Now().UTC()
-	require.NoError(t, db.DB(ctx).Model(&model.OpenFlareNode{}).Where("id = ?", node.ID).Updates(map[string]any{
+	require.NoError(t, db.DB(ctx).Model(&fixtures.OpenFlareNode{}).Where("id = ?", node.ID).Updates(map[string]any{
 		"quarantined_at":    &quarantinedAt,
 		"quarantine_reason": "test quarantine",
 		"status":            "quarantined",

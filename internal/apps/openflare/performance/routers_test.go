@@ -13,9 +13,9 @@ import (
 	"testing"
 
 	cpperf "github.com/Rain-kl/OpenFlare/internal/controlplane/performance"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -63,7 +63,7 @@ func TestPerformanceHandlersLifecycleAndValidation(t *testing.T) {
 	defaultIndex := slices.IndexFunc(policies, cpperf.Policy.IsDefault)
 	require.NotEqual(t, -1, defaultIndex)
 	defaultPolicy := policies[defaultIndex]
-	node := &model.OpenFlareNode{
+	node := &fixtures.OpenFlareNode{
 		NodeID:   "edge-1",
 		Name:     "Edge 1",
 		Status:   "online",
@@ -104,7 +104,7 @@ func TestPerformanceHandlersLifecycleAndValidation(t *testing.T) {
 	rec, msg = doPerfJSON(t, router, http.MethodPost, fmt.Sprintf("/d/performance-policies/%d/delete", customPolicy.ID), nil)
 	require.Equal(t, http.StatusOK, rec.Code, msg)
 
-	var refreshed model.OpenFlareNode
+	var refreshed fixtures.OpenFlareNode
 	require.NoError(t, conn.Where("node_id = ?", node.NodeID).First(&refreshed).Error)
 	assert.Nil(t, refreshed.PerformancePolicyID)
 

@@ -7,8 +7,8 @@ import (
 	"context"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // EdgeTunnelService carries an L4 service binding alongside its parent tunnel token and public ID.
@@ -27,7 +27,7 @@ type OwnerTunnelServicePortScope struct {
 }
 
 // ListEdgeAuthorizedTunnelAttachments returns current grants inside the Edge's region scope.
-func ListEdgeAuthorizedTunnelAttachments(ctx context.Context, node *model.OpenFlareNode, now time.Time) ([]TunnelAttachment, error) {
+func ListEdgeAuthorizedTunnelAttachments(ctx context.Context, node *cpnode.OpenFlareNode, now time.Time) ([]TunnelAttachment, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
@@ -40,7 +40,7 @@ func ListEdgeAuthorizedTunnelAttachments(ctx context.Context, node *model.OpenFl
 		Where("t.enabled = ? AND t.quarantined_at IS NULL", true).
 		Where(`t.region_id = 0 OR EXISTS (
 			SELECT 1 FROM of_node_tag_bindings AS b JOIN of_node_tags AS g ON g.id = b.tag_id
-			WHERE b.node_id = ? AND g.id = t.region_id AND g.owner_user_id = t.owner_user_id AND g.kind = ?)`, node.NodeID, model.NodeTagRegion).
+			WHERE b.node_id = ? AND g.id = t.region_id AND g.owner_user_id = t.owner_user_id AND g.kind = ?)`, node.NodeID, cpnode.NodeTagRegion).
 		Order("a.id").Scan(&rows).Error
 	if err != nil {
 		return nil, err
@@ -49,7 +49,7 @@ func ListEdgeAuthorizedTunnelAttachments(ctx context.Context, node *model.OpenFl
 }
 
 // ListEdgeTunnelServices returns L4 ports pinned to edge node or attached tunnels in region scope.
-func ListEdgeTunnelServices(ctx context.Context, node *model.OpenFlareNode, attached []uint) ([]EdgeTunnelService, error) {
+func ListEdgeTunnelServices(ctx context.Context, node *cpnode.OpenFlareNode, attached []uint) ([]EdgeTunnelService, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
@@ -64,7 +64,7 @@ func ListEdgeTunnelServices(ctx context.Context, node *model.OpenFlareNode, atta
 	}
 	err := query.
 		Where(`t.region_id = 0 OR EXISTS (SELECT 1 FROM of_node_tag_bindings AS b JOIN of_node_tags AS g ON g.id = b.tag_id
-			WHERE b.node_id = ? AND g.id = t.region_id AND g.owner_user_id = t.owner_user_id AND g.kind = ?)`, node.NodeID, model.NodeTagRegion).
+			WHERE b.node_id = ? AND g.id = t.region_id AND g.owner_user_id = t.owner_user_id AND g.kind = ?)`, node.NodeID, cpnode.NodeTagRegion).
 		Order("s.edge_node_id DESC, s.id ASC").Scan(&services).Error
 	return services, err
 }

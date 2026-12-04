@@ -13,7 +13,6 @@ import (
 	"time"
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 const (
@@ -23,7 +22,7 @@ const (
 	ofcProbePeriod     = 2 * time.Minute
 )
 
-func describeOFCProbe(ctx context.Context, node *model.OpenFlareNode) (map[string]configResource, error) {
+func describeOFCProbe(ctx context.Context, node *cpnode.OpenFlareNode) (map[string]configResource, error) {
 	if node.OFCPeerPort == 0 || !ofcEligible(node) || !node.HasCapability(ofcProbeCapability) {
 		return nil, nil
 	}
@@ -33,8 +32,8 @@ func describeOFCProbe(ctx context.Context, node *model.OpenFlareNode) (map[strin
 		return nil, err
 	}
 	window = append(window, *node)
-	slices.SortFunc(window, func(a, b model.OpenFlareNode) int { return strings.Compare(a.NodeID, b.NodeID) })
-	index := slices.IndexFunc(window, func(member model.OpenFlareNode) bool { return member.NodeID == node.NodeID })
+	slices.SortFunc(window, func(a, b cpnode.OpenFlareNode) int { return strings.Compare(a.NodeID, b.NodeID) })
+	index := slices.IndexFunc(window, func(member cpnode.OpenFlareNode) bool { return member.NodeID == node.NodeID })
 	round := strconv.FormatInt(now.Unix()/int64(ofcProbePeriod/time.Second), 10)
 	candidate := selectOFCProbe(window, index, round)
 	if candidate < 0 {
@@ -46,7 +45,7 @@ func describeOFCProbe(ctx context.Context, node *model.OpenFlareNode) (map[strin
 
 // A shared ordering of undirected pairs lets both endpoints choose the same
 // assignment from overlapping bounded windows without a leader or a group scan.
-func selectOFCProbe(window []model.OpenFlareNode, index int, round string) int {
+func selectOFCProbe(window []cpnode.OpenFlareNode, index int, round string) int {
 	candidate := preferredOFCProbe(window, index, round)
 	if candidate >= 0 && preferredOFCProbe(window, candidate, round) == index {
 		return candidate
@@ -54,7 +53,7 @@ func selectOFCProbe(window []model.OpenFlareNode, index int, round string) int {
 	return -1
 }
 
-func preferredOFCProbe(window []model.OpenFlareNode, index int, round string) int {
+func preferredOFCProbe(window []cpnode.OpenFlareNode, index int, round string) int {
 	best := -1
 	var bestScore uint64
 	for i := max(0, index-ofcProbeRadius); i < min(len(window), index+ofcProbeRadius+1); i++ {

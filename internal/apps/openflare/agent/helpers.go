@@ -117,7 +117,7 @@ func (e payloadError) Error() string { return string(e) }
 
 func errPayload(message string) error { return payloadError(message) }
 
-func applyNodeRuntime(ctx context.Context, node *model.OpenFlareNode, payload protocol.NodePayload, preserveName bool) {
+func applyNodeRuntime(ctx context.Context, node *cpnode.OpenFlareNode, payload protocol.NodePayload, preserveName bool) {
 	if !preserveName || strings.TrimSpace(node.Name) == "" {
 		if strings.TrimSpace(payload.Name) != "" {
 			node.Name = strings.TrimSpace(payload.Name)
@@ -135,7 +135,7 @@ func applyNodeRuntime(ctx context.Context, node *model.OpenFlareNode, payload pr
 	node.ExtVersion = strings.TrimSpace(payload.ExtVersion)
 	node.Engine = normalizeEngine(payload.Engine)
 	node.ContractVersion = payload.ContractVersion
-	updateNodeCapability(ctx, node, model.EdgeUpdateCapability, payload.EdgeUpdateSupported)
+	updateNodeCapability(ctx, node, cpnode.EdgeUpdateCapability, payload.EdgeUpdateSupported)
 	updateNodeCapability(ctx, node, protocol.ComputeExecutorCapability, payload.ComputeExecutorSupported)
 	report := payload.TunnelIngress
 	updateNodeCapability(ctx, node, protocol.TunnelIngressCapability, report != nil)
@@ -165,7 +165,7 @@ func applyNodeRuntime(ctx context.Context, node *model.OpenFlareNode, payload pr
 	}
 }
 
-func applyOFCPeerAndCapabilities(ctx context.Context, node *model.OpenFlareNode, peer *protocol.OFCPeerAdvertisement) {
+func applyOFCPeerAndCapabilities(ctx context.Context, node *cpnode.OpenFlareNode, peer *protocol.OFCPeerAdvertisement) {
 	applyOFCPeer(ctx, node, peer)
 	hasPeer := node.OFCPeerPort != 0 && peer != nil
 	updateNodeCapability(ctx, node, ofcProbeCapability, hasPeer && peer.ProbeSupported)
@@ -175,7 +175,7 @@ func applyOFCPeerAndCapabilities(ctx context.Context, node *model.OpenFlareNode,
 	updateNodeCapability(ctx, node, protocol.EdgeMeshComputeCapability, hasPeer && peer.ComputeSupported)
 }
 
-func applyComputeHostOnboarding(node *model.OpenFlareNode, payload protocol.NodePayload, preserveName bool) {
+func applyComputeHostOnboarding(node *cpnode.OpenFlareNode, payload protocol.NodePayload, preserveName bool) {
 	if fp := strings.TrimSpace(payload.HostFingerprint); fp != "" {
 		node.HostFingerprint = fp
 	}
@@ -242,7 +242,7 @@ func isPublicNodeIP(raw string) bool {
 	return iputil.IsPublicRoutableString(raw)
 }
 
-func updateNodeCapability(ctx context.Context, node *model.OpenFlareNode, capability string, supported bool) {
+func updateNodeCapability(ctx context.Context, node *cpnode.OpenFlareNode, capability string, supported bool) {
 	if node.HasCapability(capability) == supported {
 		return
 	}
@@ -298,7 +298,7 @@ func isUniqueConstraintError(err error) bool {
 }
 
 // LoadHeartbeatNode reads current admin settings without renewing stale cached settings.
-func LoadHeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode) (*model.OpenFlareNode, error) {
+func LoadHeartbeatNode(ctx context.Context, authNode *cpnode.OpenFlareNode) (*cpnode.OpenFlareNode, error) {
 	if authNode == nil {
 		return nil, newAgentError(http.StatusNotFound, errNodeNotFound)
 	}
@@ -316,14 +316,14 @@ func LoadHeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode) (*mod
 }
 
 // RefreshAccessTokenCache updates the in-memory node cache after heartbeat mutations.
-func RefreshAccessTokenCache(_ context.Context, node *model.OpenFlareNode) {
+func RefreshAccessTokenCache(_ context.Context, node *cpnode.OpenFlareNode) {
 	if node == nil {
 		return
 	}
 	tokenCache.storeNode(node.AccessToken, cloneNode(node))
 }
 
-func cloneNode(node *model.OpenFlareNode) *model.OpenFlareNode {
+func cloneNode(node *cpnode.OpenFlareNode) *cpnode.OpenFlareNode {
 	if node == nil {
 		return nil
 	}

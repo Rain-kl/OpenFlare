@@ -16,7 +16,6 @@ import (
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
@@ -29,12 +28,12 @@ const (
 	tunnelTransportUDP   = "udp"
 )
 
-func edgeTunnelKeys(node *model.OpenFlareNode) (string, string, error) {
+func edgeTunnelKeys(node *cpnode.OpenFlareNode) (string, string, error) {
 	return protocol.DeriveEdgeTunnelNoiseKeypair(node.AccessToken)
 }
 
 // DescribeEdgeTunnelIngress returns the single-port server configuration for one Edge.
-func DescribeEdgeTunnelIngress(ctx context.Context, node *model.OpenFlareNode) (*protocol.TunnelIngressConfig, error) {
+func DescribeEdgeTunnelIngress(ctx context.Context, node *cpnode.OpenFlareNode) (*protocol.TunnelIngressConfig, error) {
 	if node == nil || node.OwnerUserID == 0 || node.NodeType != tunnelEdgeNodeType || node.Engine != tunnelEdgeEngine ||
 		node.IsQuarantined() || node.TunnelIngressPort == 0 || !node.HasCapability(protocol.TunnelIngressCapability) {
 		return nil, nil
@@ -93,7 +92,7 @@ func DescribeEdgeTunnelIngress(ctx context.Context, node *model.OpenFlareNode) (
 }
 
 // VerifyEdgeTunnelReport records proofs for attachments belonging to the authenticated Edge.
-func VerifyEdgeTunnelReport(ctx context.Context, node *model.OpenFlareNode, report *protocol.TunnelIngressReport, now time.Time) (bool, error) {
+func VerifyEdgeTunnelReport(ctx context.Context, node *cpnode.OpenFlareNode, report *protocol.TunnelIngressReport, now time.Time) (bool, error) {
 	now = now.UTC()
 	if node.OwnerUserID == 0 || node.NodeType != tunnelEdgeNodeType || node.TunnelIngressPort == 0 || report == nil {
 		return false, nil
@@ -111,12 +110,12 @@ func VerifyEdgeTunnelReport(ctx context.Context, node *model.OpenFlareNode, repo
 	return changed || computeChanged, err
 }
 
-func usableIngressAddress(node *model.OpenFlareNode) bool {
+func usableIngressAddress(node *cpnode.OpenFlareNode) bool {
 	ip, err := netip.ParseAddr(node.IP)
 	return err == nil && !ip.IsUnspecified() && !ip.IsMulticast() && node.ID < edgeTunnelTargetBase
 }
 
-func isEdgeIngressReady(node *model.OpenFlareNode, now time.Time) bool {
+func isEdgeIngressReady(node *cpnode.OpenFlareNode, now time.Time) bool {
 	return node != nil &&
 		node.NodeType == tunnelEdgeNodeType &&
 		node.Engine == tunnelEdgeEngine &&
@@ -129,12 +128,12 @@ func isEdgeIngressReady(node *model.OpenFlareNode, now time.Time) bool {
 		now.Sub(*node.LastSeenAt) <= tunnelEdgeFreshness
 }
 
-func edgeInTunnelRegion(tun *cptunnel.Tunnel, node *model.OpenFlareNode, tags []model.NodeTagSummary) bool {
+func edgeInTunnelRegion(tun *cptunnel.Tunnel, node *cpnode.OpenFlareNode, tags []cpnode.TagSummary) bool {
 	if tun.RegionID == nil || tun.OwnerUserID == 0 || tun.OwnerUserID != node.OwnerUserID {
 		return false
 	}
-	return *tun.RegionID == 0 || slices.ContainsFunc(tags, func(tag model.NodeTagSummary) bool {
-		return tag.TagID == *tun.RegionID && tag.Kind == model.NodeTagRegion && tag.OwnerUserID == tun.OwnerUserID
+	return *tun.RegionID == 0 || slices.ContainsFunc(tags, func(tag cpnode.TagSummary) bool {
+		return tag.TagID == *tun.RegionID && tag.Kind == cpnode.NodeTagRegion && tag.OwnerUserID == tun.OwnerUserID
 	})
 }
 

@@ -18,7 +18,6 @@ import (
 	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
@@ -89,7 +88,7 @@ func FetchTLSKeysHandler(c *gin.Context) {
 }
 
 // FetchNodeTLSKeys authorizes, audits, and returns private keys for an active edge node.
-func FetchNodeTLSKeys(ctx context.Context, node *model.OpenFlareNode, req protocol.FetchTLSKeysRequest) (*protocol.FetchTLSKeysResponse, error) {
+func FetchNodeTLSKeys(ctx context.Context, node *cpnode.OpenFlareNode, req protocol.FetchTLSKeysRequest) (*protocol.FetchTLSKeysResponse, error) {
 	if node == nil || node.NodeID == "" {
 		return nil, errTLSKeyNodeQuarantined
 	}

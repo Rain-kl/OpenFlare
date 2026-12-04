@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	geodata "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip/data"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -241,7 +242,7 @@ func DataDir() string {
 
 // EnrichNodeASN populates ASN and ASNOrg on node using the active NetIntel databases.
 // Returns true when either field changed.
-func EnrichNodeASN(node *model.OpenFlareNode) bool {
+func EnrichNodeASN(node *cpnode.OpenFlareNode) bool {
 	if node == nil {
 		return false
 	}

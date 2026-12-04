@@ -9,13 +9,12 @@ import (
 	"time"
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 )
 
 const ofcThreeHopLimit = 3
 
-func describeOFCThreeHopGraph(ctx context.Context, node *model.OpenFlareNode, since time.Time) (map[string]configResource, error) {
+func describeOFCThreeHopGraph(ctx context.Context, node *cpnode.OpenFlareNode, since time.Time) (map[string]configResource, error) {
 	edges, err := ofcGroupGraph(ctx, node, since, ofcThreeHopLimit)
 	if err != nil {
 		return nil, err
@@ -24,7 +23,7 @@ func describeOFCThreeHopGraph(ctx context.Context, node *model.OpenFlareNode, si
 	return map[string]configResource{ofcGraphKey: resource}, err
 }
 
-func ofcGroupGraph(ctx context.Context, node *model.OpenFlareNode, since time.Time, radius int) (map[ofcPair]protocol.OFCGraphEdge, error) {
+func ofcGroupGraph(ctx context.Context, node *cpnode.OpenFlareNode, since time.Time, radius int) (map[ofcPair]protocol.OFCGraphEdge, error) {
 	// Each authorized edge spans at most one probe radius in ID order.
 	window, err := cpnode.ListOFCThreeHopWindow(ctx, node, since, radius*ofcProbeRadius)
 	if err != nil {
@@ -39,7 +38,7 @@ func ofcGroupGraph(ctx context.Context, node *model.OpenFlareNode, since time.Ti
 		}
 		swaps = slices.DeleteFunc(slices.Clone(swaps), func(swap ofcSwap) bool { return !swap.Ready })
 	}
-	members := make(map[string]model.OpenFlareNode, len(window))
+	members := make(map[string]cpnode.OpenFlareNode, len(window))
 	for _, member := range window {
 		members[member.NodeID] = member
 	}

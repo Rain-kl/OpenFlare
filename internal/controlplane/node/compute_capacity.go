@@ -7,14 +7,13 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 )
 
 // CurrentComputeCapacity returns the latest usable sample for an eligible executor.
-func CurrentComputeCapacity(node *model.OpenFlareNode, now time.Time) *protocol.ComputeCapacity {
+func CurrentComputeCapacity(node *OpenFlareNode, now time.Time) *protocol.ComputeCapacity {
 	if node.ComputeCapacityAt == nil || node.IsQuarantined() || node.Engine != "pingora" ||
-		(node.NodeType != "edge_node" && node.NodeType != model.OpenFlareComputeNodeType) {
+		(node.NodeType != "edge_node" && node.NodeType != OpenFlareComputeNodeType) {
 		return nil
 	}
 	if age := now.Sub(*node.ComputeCapacityAt); age < 0 || age >= protocol.ComputeCapacityMaxAge {

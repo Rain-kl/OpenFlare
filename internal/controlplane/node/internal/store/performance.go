@@ -8,7 +8,6 @@ import (
 	"errors"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 const (
@@ -34,7 +33,7 @@ func ListPerformanceAssignments(ctx context.Context) ([]PerformanceAssignment, e
 		return nil, db.ErrDatabaseNotInitialized
 	}
 	nodes := make([]PerformanceAssignment, 0)
-	err := conn.Model(&model.OpenFlareNode{}).
+	err := conn.Model(&openFlareNodeRow{}).
 		Select("node_id, name, status, performance_policy_id AS policy_id").
 		Where(eligiblePerformanceNodes).Order("name, node_id").Find(&nodes).Error
 	return nodes, err
@@ -44,7 +43,7 @@ func ListPerformanceAssignments(ctx context.Context) ([]PerformanceAssignment, e
 func SetPerformanceAssignments(ctx context.Context, policyID uint, nodeIDs []string) error {
 	return db.WithinTx(ctx, func(txCtx context.Context) error {
 		tx := db.DB(txCtx)
-		table := (model.OpenFlareNode{}).TableName()
+		table := (openFlareNodeRow{}).TableName()
 		stale := tx.Table(table).Where("performance_policy_id = ?", policyID)
 		if len(nodeIDs) > 0 {
 			stale = stale.Where("node_id NOT IN ?", nodeIDs)
@@ -73,8 +72,8 @@ func GetPerformanceAssignment(ctx context.Context, nodeID string) (*uint, error)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var node model.OpenFlareNode
+	var row openFlareNodeRow
 	err := conn.Select(performancePolicyColumn).Where("node_id = ?", nodeID).
-		Where(eligiblePerformanceNodes).Take(&node).Error
-	return node.PerformancePolicyID, err
+		Where(eligiblePerformanceNodes).Take(&row).Error
+	return row.PerformancePolicyID, err
 }

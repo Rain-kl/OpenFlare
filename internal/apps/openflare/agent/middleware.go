@@ -7,7 +7,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/gin-gonic/gin"
@@ -52,7 +52,7 @@ func authenticateAgent(allowCompute bool) gin.HandlerFunc {
 			response.AbortUnauthorized(c, errInvalidAgentToken)
 			return
 		}
-		computeNode := allowCompute && node.NodeType == model.OpenFlareComputeNodeType
+		computeNode := allowCompute && node.NodeType == cpnode.OpenFlareComputeNodeType
 		if node.Engine != enginePingora || (node.NodeType != nodeTypeEdge && !computeNode) {
 			response.AbortForbidden(c, errPingoraNodeRequired)
 			return
@@ -99,11 +99,11 @@ func RegisterAuth() gin.HandlerFunc {
 }
 
 // NodeFromContext returns the authenticated agent node.
-func NodeFromContext(c *gin.Context) (*model.OpenFlareNode, bool) {
+func NodeFromContext(c *gin.Context) (*cpnode.OpenFlareNode, bool) {
 	value, ok := c.Get(agentNodeContextKey)
 	if !ok {
 		return nil, false
 	}
-	node, ok := value.(*model.OpenFlareNode)
+	node, ok := value.(*cpnode.OpenFlareNode)
 	return node, ok
 }

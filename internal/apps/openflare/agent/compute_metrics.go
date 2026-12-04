@@ -9,13 +9,13 @@ import (
 	"time"
 
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
-func recordComputeMetrics(ctx context.Context, node *model.OpenFlareNode, samples []analytics.ComputeExecutionSample, reportedAt time.Time) {
+func recordComputeMetrics(ctx context.Context, node *cpnode.OpenFlareNode, samples []analytics.ComputeExecutionSample, reportedAt time.Time) {
 	if len(samples) == 0 || len(samples) > 64 {
 		return
 	}

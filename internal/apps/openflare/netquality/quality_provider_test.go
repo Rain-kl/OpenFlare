@@ -30,7 +30,7 @@ func TestQualityProviderMapsTiersLossAndExportsCompactSnapshot(t *testing.T) {
 	lonClient := 113.2644
 	now := time.Now().UTC()
 
-	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &cpnode.OpenFlareNode{
 		NodeID:       "hk-1",
 		OwnerUserID:  1,
 		Name:         "HK Edge",
@@ -41,7 +41,7 @@ func TestQualityProviderMapsTiersLossAndExportsCompactSnapshot(t *testing.T) {
 		GeoSource:    pkgnetintel.GeoSourceCity,
 		Status:       "online",
 	}))
-	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &cpnode.OpenFlareNode{
 		NodeID:       "hk-2",
 		OwnerUserID:  1,
 		Name:         "HK Peer Edge",
