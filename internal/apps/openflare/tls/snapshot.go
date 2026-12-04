@@ -10,15 +10,15 @@ import (
 	"strings"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
+	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"gorm.io/gorm"
 )
 
 // SnapshotCertificateFiles validates the requested site certificate key pairs and emits only certificates.
 func SnapshotCertificateFiles(ctx context.Context, ids []uint) ([]edgeconfig.SupportFile, error) {
-	rows, err := repository.ListTLSCertificatesByIDs(ctx, ids)
+	rows, err := cpcert.ListCertificatesByIDs(ctx, ids)
 	if err != nil {
 		return nil, err
 	}

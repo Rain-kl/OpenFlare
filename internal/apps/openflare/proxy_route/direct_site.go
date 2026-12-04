@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -129,7 +130,7 @@ func SetDirectUpstreams(ctx context.Context, id uint, upstreams []string, origin
 // BindDomain adds a hostname to one site without removing existing bindings.
 func BindDomain(ctx context.Context, routeID, domainID uint) (*model.ZoneDomain, error) {
 	var domain *model.ZoneDomain
-	err := repository.WithProxyRouteTx(ctx, func(tx *gorm.DB) error {
+	err := repository.WithProxyRouteContextTx(ctx, func(txCtx context.Context, tx *gorm.DB) error {
 		route, err := repository.LockProxyRouteTx(tx, routeID)
 		if err != nil {
 			return err
@@ -142,7 +143,7 @@ func BindDomain(ctx context.Context, routeID, domainID uint) (*model.ZoneDomain,
 			if domain.CertID == nil {
 				return fmt.Errorf("%w: %s", ErrInvalidDirectSite, errProxyRouteCertRequired)
 			}
-			certificate, err := repository.GetTLSCertificateByIDTx(tx, *domain.CertID)
+			certificate, err := cpcert.GetCertificateByID(txCtx, *domain.CertID)
 			if err != nil {
 				return err
 			}

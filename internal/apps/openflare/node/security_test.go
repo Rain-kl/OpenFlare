@@ -20,13 +20,14 @@ import (
 	cf "github.com/Rain-kl/OpenFlare/internal/apps/openflare/cloudflare"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
 	oftls "github.com/Rain-kl/OpenFlare/internal/apps/openflare/tls"
+	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/hibiken/asynq"
 	"github.com/stretchr/testify/assert"
@@ -148,7 +149,7 @@ func TestQuarantineAndUnquarantineNode(t *testing.T) {
 	}
 	require.NoError(t, conn.Create(&uploadCert).Error)
 
-	require.NoError(t, repository.UpsertNodeCertDeliveries(ctx, []model.OpenFlareNodeCertDelivery{
+	require.NoError(t, cpcert.UpsertNodeCertDeliveries(ctx, []model.OpenFlareNodeCertDelivery{
 		{
 			NodeID:           primary.NodeID,
 			CertificateID:    acmeCert.ID,
@@ -190,7 +191,7 @@ func TestQuarantineAndUnquarantineNode(t *testing.T) {
 	assert.Equal(t, "ssh compromise", result.Node.QuarantineReason)
 	assert.Empty(t, result.Node.AccessToken)
 
-	storedPrimary, err := repository.GetOpenFlareNodeByID(ctx, primary.ID)
+	storedPrimary, err := cpnode.GetNodeByID(ctx, primary.ID)
 	require.NoError(t, err)
 	assert.True(t, storedPrimary.IsQuarantined())
 	assert.NotEqual(t, oldToken, storedPrimary.AccessToken)

@@ -18,9 +18,9 @@ import (
 
 	ofgeoip "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/geoip/iputil"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
@@ -302,7 +302,7 @@ func LoadHeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode) (*mod
 	if authNode == nil {
 		return nil, newAgentError(http.StatusNotFound, errNodeNotFound)
 	}
-	current, err := repository.GetOpenFlareNodeByAccessToken(ctx, authNode.AccessToken)
+	current, err := cpnode.GetNodeByAccessToken(ctx, authNode.AccessToken)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, newAgentError(http.StatusNotFound, errNodeNotFound)
 	}

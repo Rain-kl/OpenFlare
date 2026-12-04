@@ -7,7 +7,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+	cpperf "github.com/Rain-kl/OpenFlare/internal/controlplane/performance"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -134,9 +134,9 @@ func abortPolicyError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, errInvalidPolicy):
 		response.AbortBadRequest(c, err.Error())
-	case errors.Is(err, repository.ErrInvalidPerformancePolicyNodes):
+	case errors.Is(err, cpperf.ErrInvalidPerformancePolicyNodes):
 		response.AbortBadRequest(c, errInvalidNodes)
-	case errors.Is(err, repository.ErrInheritedPerformancePolicy):
+	case errors.Is(err, cpperf.ErrInheritedPerformancePolicy):
 		response.AbortConflict(c, errDefaultPolicy)
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		response.AbortNotFound(c, errPolicyNotFound)

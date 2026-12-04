@@ -1,21 +1,20 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package store
 
 import (
 	"context"
 	"errors"
 
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
-
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
-// NodeTagBindingSpec defines a desired tag binding for a node.
-type NodeTagBindingSpec struct {
+// TagBindingSpec defines a desired tag binding for a node.
+type TagBindingSpec struct {
 	TagID          uint
 	Slug           string
 	WeightOverride *float64
@@ -42,10 +41,14 @@ type nodeTagBindingSummaryRow struct {
 	WeightOverride *float64 `gorm:"column:weight_override"`
 }
 
-// ListOpenFlareNodeTags returns all defined node routing tags ordered by ID.
-func ListOpenFlareNodeTags(ctx context.Context, ownerID uint64, kind string) ([]model.OpenFlareNodeTag, error) {
+// ListTags returns all routing tags owned by ownerID, optionally filtered by kind.
+func ListTags(ctx context.Context, ownerID uint64, kind string) ([]model.OpenFlareNodeTag, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
 	var tags []model.OpenFlareNodeTag
-	query := db.DB(ctx).Where("owner_user_id = ?", ownerID)
+	query := conn.Where("owner_user_id = ?", ownerID)
 	if kind != "" {
 		query = query.Where("kind = ?", kind)
 	}
@@ -53,33 +56,35 @@ func ListOpenFlareNodeTags(ctx context.Context, ownerID uint64, kind string) ([]
 	return tags, err
 }
 
-// GetOpenFlareNodeTagByID returns a node tag by primary key.
-func GetOpenFlareNodeTagByID(ctx context.Context, ownerID uint64, id uint) (*model.OpenFlareNodeTag, error) {
+// GetTagByID returns an owner-scoped node tag by primary key.
+func GetTagByID(ctx context.Context, ownerID uint64, id uint) (*model.OpenFlareNodeTag, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
 	var tag model.OpenFlareNodeTag
-	if err := db.DB(ctx).Where("owner_user_id = ?", ownerID).First(&tag, id).Error; err != nil {
+	if err := conn.Where("owner_user_id = ?", ownerID).First(&tag, id).Error; err != nil {
 		return nil, err
 	}
 	return &tag, nil
 }
 
-// LockNodeRegionForReferenceTx serializes a region assignment with region deletion.
-func LockNodeRegionForReferenceTx(tx *gorm.DB, ownerID uint64, id uint) error {
-	if id == 0 {
-		return nil
+// CreateTag creates a new node tag.
+func CreateTag(ctx context.Context, tag *model.OpenFlareNodeTag) error {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return db.ErrDatabaseNotInitialized
 	}
-	var tag model.OpenFlareNodeTag
-	return tx.Clauses(clause.Locking{Strength: clause.LockingStrengthShare}).
-		Where("id = ? AND owner_user_id = ? AND kind = ?", id, ownerID, model.NodeTagRegion).Take(&tag).Error
+	return conn.Create(tag).Error
 }
 
-// CreateOpenFlareNodeTag creates a new node tag.
-func CreateOpenFlareNodeTag(ctx context.Context, tag *model.OpenFlareNodeTag) error {
-	return db.DB(ctx).Create(tag).Error
-}
-
-// SaveOpenFlareNodeTag persists changes to an existing node tag.
-func SaveOpenFlareNodeTag(ctx context.Context, tag *model.OpenFlareNodeTag) error {
-	result := db.DB(ctx).Model(tag).Where("owner_user_id = ?", tag.OwnerUserID).
+// SaveTag updates editable metadata columns of an owner-scoped node tag.
+func SaveTag(ctx context.Context, tag *model.OpenFlareNodeTag) error {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return db.ErrDatabaseNotInitialized
+	}
+	result := conn.Model(tag).Where("owner_user_id = ?", tag.OwnerUserID).
 		Select("Name", "Slug", "Color", "Description", "DefaultWeight").Updates(tag)
 	if result.Error == nil && result.RowsAffected == 0 {
 		return gorm.ErrRecordNotFound
@@ -87,9 +92,10 @@ func SaveOpenFlareNodeTag(ctx context.Context, tag *model.OpenFlareNodeTag) erro
 	return result.Error
 }
 
-// DeleteOpenFlareNodeTag removes a node tag and all its node bindings atomically.
-func DeleteOpenFlareNodeTag(ctx context.Context, ownerID uint64, id uint) error {
-	return db.DB(ctx).Transaction(func(tx *gorm.DB) error {
+// DeleteTag removes an owner-scoped node tag and its bindings unless a referenced region blocks removal.
+func DeleteTag(ctx context.Context, ownerID uint64, id uint) error {
+	return db.WithinTx(ctx, func(txCtx context.Context) error {
+		tx := db.DB(txCtx)
 		var deleted model.OpenFlareNodeTag
 		res := tx.Clauses(clause.Returning{Columns: []clause.Column{{Name: "kind"}}}).
 			Where("id = ? AND owner_user_id = ?", id, ownerID).Delete(&deleted)
@@ -99,7 +105,7 @@ func DeleteOpenFlareNodeTag(ctx context.Context, ownerID uint64, id uint) error 
 		if res.RowsAffected == 0 {
 			return gorm.ErrRecordNotFound
 		}
-		if deleted.Kind == model.NodeTagRegion {
+		if deleted.Kind == NodeTagRegion {
 			if err := checkNodeRegionReferences(tx, id); err != nil {
 				return err
 			}
@@ -119,17 +125,25 @@ func checkNodeRegionReferences(tx *gorm.DB, id uint) error {
 	return err
 }
 
-// DeleteOpenFlareNodeTagBindings removes all references for a deleted node.
-func DeleteOpenFlareNodeTagBindings(ctx context.Context, nodeID string) error {
-	err := db.DB(ctx).Where("node_id = ?", nodeID).Delete(&model.OpenFlareNodeTagBinding{}).Error
+// DeleteTagBindings removes all tag bindings for a deleted node.
+func DeleteTagBindings(ctx context.Context, nodeID string) error {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return db.ErrDatabaseNotInitialized
+	}
+	err := conn.Where("node_id = ?", nodeID).Delete(&model.OpenFlareNodeTagBinding{}).Error
 	if db.IsMissingTableError(err) {
 		return nil
 	}
 	return err
 }
 
-// replaceOpenFlareNodeTagBindings runs inside the owning node write transaction.
-func replaceOpenFlareNodeTagBindings(tx *gorm.DB, node *model.OpenFlareNode, specs []NodeTagBindingSpec) error {
+// ReplaceTagBindings atomically validates and replaces node's tag bindings in the active transaction.
+func ReplaceTagBindings(ctx context.Context, node *model.OpenFlareNode, specs []TagBindingSpec) error {
+	tx := db.DB(ctx)
+	if tx == nil {
+		return db.ErrDatabaseNotInitialized
+	}
 	var ids []uint
 	var slugs []string
 	for _, spec := range specs {
@@ -141,7 +155,7 @@ func replaceOpenFlareNodeTagBindings(tx *gorm.DB, node *model.OpenFlareNode, spe
 	}
 	var tags []model.OpenFlareNodeTag
 	if len(specs) > 0 {
-		err := tx.Clauses(clause.Locking{Strength: "SHARE"}).
+		err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthShare}).
 			Where("owner_user_id = ? AND (id IN ? OR slug IN ?)", node.OwnerUserID, ids, slugs).
 			Order("id ASC").Find(&tags).Error
 		if err != nil {
@@ -170,7 +184,7 @@ func replaceOpenFlareNodeTagBindings(tx *gorm.DB, node *model.OpenFlareNode, spe
 		}
 		seen[tag.ID] = true
 		override := spec.WeightOverride
-		if tag.Kind == model.NodeTagRegion {
+		if tag.Kind == NodeTagRegion {
 			regions++
 			override = nil
 		}
@@ -188,23 +202,20 @@ func replaceOpenFlareNodeTagBindings(tx *gorm.DB, node *model.OpenFlareNode, spe
 	return nil
 }
 
-// ListNodeTagSummariesByNodeIDs returns resolved tag summaries grouped by node ID.
-func ListNodeTagSummariesByNodeIDs(ctx context.Context, nodeIDs []string) (map[string][]model.NodeTagSummary, error) {
-	return listNodeTagSummariesByNodeIDs(db.DB(ctx), nodeIDs)
-}
-
-func listNodeTagSummariesByNodeIDs(conn *gorm.DB, nodeIDs []string) (map[string][]model.NodeTagSummary, error) {
+// ListTagSummariesByNodeIDs returns resolved tag summaries grouped by node_id.
+func ListTagSummariesByNodeIDs(ctx context.Context, nodeIDs []string) (map[string][]model.NodeTagSummary, error) {
 	result := make(map[string][]model.NodeTagSummary, len(nodeIDs))
 	if len(nodeIDs) == 0 {
 		return result, nil
 	}
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
 
 	var rows []nodeTagBindingSummaryRow
-	err := conn.
-		Table("of_node_tag_bindings AS b").
+	err := tagBindingsForNodes(conn, nodeIDs).
 		Select("b.node_id, b.tag_id, t.owner_user_id, t.kind, t.slug, t.name, t.color, t.default_weight, b.weight_override").
-		Joins("JOIN of_node_tags AS t ON t.id = b.tag_id").
-		Where("b.node_id IN ?", nodeIDs).
 		Order("b.id ASC").
 		Scan(&rows).Error
 	if err != nil {
@@ -214,13 +225,14 @@ func listNodeTagSummariesByNodeIDs(conn *gorm.DB, nodeIDs []string) (map[string]
 		return nil, err
 	}
 
+	const fallbackEffectiveWeight = 1.0
 	for _, row := range rows {
 		effective := row.DefaultWeight
 		if row.WeightOverride != nil && *row.WeightOverride > 0 {
 			effective = *row.WeightOverride
 		}
 		if effective <= 0 {
-			effective = 1.0
+			effective = fallbackEffectiveWeight
 		}
 		var override *float64
 		if row.WeightOverride != nil {

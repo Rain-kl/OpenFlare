@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
@@ -222,7 +223,7 @@ func RunAutoProbe(ctx context.Context) (*AutoProbeSummary, error) {
 }
 
 func listOnlineEdgeNodes(ctx context.Context, now time.Time) ([]model.OpenFlareNode, error) {
-	nodes, err := repository.ListOpenFlareNodes(ctx)
+	nodes, err := cpnode.ListNodes(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list nodes: %w", err)
 	}

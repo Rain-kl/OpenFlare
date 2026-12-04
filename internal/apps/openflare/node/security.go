@@ -10,11 +10,11 @@ import (
 	cf "github.com/Rain-kl/OpenFlare/internal/apps/openflare/cloudflare"
 	oftls "github.com/Rain-kl/OpenFlare/internal/apps/openflare/tls"
 	ofws "github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
@@ -55,11 +55,11 @@ type QuarantineResult struct {
 // ListNodeCertificateDeliveries returns audited memory-key deliveries recorded for a node.
 func ListNodeCertificateDeliveries(ctx context.Context, id uint) ([]CertificateDeliveryView, error) {
 	ctx = db.WithPrimaryReads(ctx)
-	node, err := repository.GetOpenFlareNodeByID(ctx, id)
+	node, err := cpnode.GetNodeByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	deliveries, err := repository.ListNodeCertDeliveriesByNodeID(ctx, node.NodeID)
+	deliveries, err := cpcert.ListNodeCertDeliveriesByNodeID(ctx, node.NodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +76,7 @@ func ListNodeCertificateDeliveries(ctx context.Context, id uint) ([]CertificateD
 		certIDSet[item.CertificateID] = struct{}{}
 		certIDs = append(certIDs, item.CertificateID)
 	}
-	certs, err := repository.ListTLSCertificatesByIDs(ctx, certIDs)
+	certs, err := cpcert.ListCertificatesByIDs(ctx, certIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +118,7 @@ func ListNodeCertificateDeliveries(ctx context.Context, id uint) ([]CertificateD
 // and optionally rotates/revokes exposed ACME certificates.
 func QuarantineNode(ctx context.Context, id uint, input QuarantineInput) (*QuarantineResult, error) {
 	ctx = db.WithPrimaryReads(ctx)
-	node, err := repository.GetOpenFlareNodeByID(ctx, id)
+	node, err := cpnode.GetNodeByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +185,7 @@ func QuarantineNode(ctx context.Context, id uint, input QuarantineInput) (*Quara
 // UnquarantineNode clears quarantine status and issues a fresh access token for a rebuilt node.
 func UnquarantineNode(ctx context.Context, id uint) (*View, error) {
 	ctx = db.WithPrimaryReads(ctx)
-	node, err := repository.GetOpenFlareNodeByID(ctx, id)
+	node, err := cpnode.GetNodeByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}

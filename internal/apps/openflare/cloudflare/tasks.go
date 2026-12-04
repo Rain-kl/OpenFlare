@@ -12,6 +12,7 @@ import (
 	"io"
 	"strings"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -286,7 +287,7 @@ func groupSyncTarget(ctx context.Context, group *model.CFPointingGroup) string {
 	if group.TargetMode == model.CFPointingTargetModeCustom {
 		return fmt.Sprintf("%s %s", group.RecordType, group.RecordContent)
 	}
-	node, err := repository.GetOpenFlareNodeByID(ctx, group.ActiveNodeID)
+	node, err := cpnode.GetNodeByID(ctx, group.ActiveNodeID)
 	if err != nil {
 		task.AppendLog(ctx, "Failed to load active node: group=%s active_node_id=%d error=%v",
 			group.Name, group.ActiveNodeID, err)
@@ -321,7 +322,7 @@ func (handler *SyncByNodeTaskHandler) Execute(ctx context.Context, payload []byt
 
 	scopeName := fmt.Sprintf("#%d", input.NodeID)
 	activeNode := ""
-	if node, nodeErr := repository.GetOpenFlareNodeByID(ctx, input.NodeID); nodeErr != nil {
+	if node, nodeErr := cpnode.GetNodeByID(ctx, input.NodeID); nodeErr != nil {
 		task.AppendLog(ctx, "Failed to load node: node_id=%d error=%v", input.NodeID, nodeErr)
 	} else {
 		scopeName = node.Name

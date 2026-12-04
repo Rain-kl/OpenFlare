@@ -16,7 +16,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/agent"
 	ofnode "github.com/Rain-kl/OpenFlare/internal/apps/openflare/node"
@@ -133,7 +133,7 @@ func TestAgentFlaredProtocol(t *testing.T) {
 		assert.NotEmpty(t, registration.AccessToken)
 		assert.Equal(t, "discovered-edge", registration.Name)
 
-		stored, err := repository.GetOpenFlareNodeByNodeID(ctx, registration.NodeID)
+		stored, err := cpnode.GetNodeByNodeID(ctx, registration.NodeID)
 		require.NoError(t, err)
 		assert.Equal(t, "online", stored.Status)
 		assert.Equal(t, registration.AccessToken, stored.AccessToken)
@@ -170,7 +170,7 @@ func TestAgentFlaredProtocol(t *testing.T) {
 		assert.Equal(t, "success", applyLog.Result)
 		assert.Equal(t, "20260618-001", applyLog.Version)
 
-		stored, err := repository.GetOpenFlareNodeByNodeID(ctx, edge.NodeID)
+		stored, err := cpnode.GetNodeByNodeID(ctx, edge.NodeID)
 		require.NoError(t, err)
 		assert.Equal(t, "online", stored.Status)
 		assert.Equal(t, "20260618-001", stored.CurrentVersion)
@@ -215,7 +215,7 @@ func TestAgentFlaredProtocol(t *testing.T) {
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		requireAPIOK(t, rec)
 
-		stored, err := repository.GetOpenFlareNodeByNodeID(ctx, edge.NodeID)
+		stored, err := cpnode.GetNodeByNodeID(ctx, edge.NodeID)
 		require.NoError(t, err)
 		assert.Equal(t, "0.0.0.0", stored.IP)
 	})

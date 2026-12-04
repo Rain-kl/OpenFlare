@@ -15,6 +15,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/admin/push"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/agent"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/node"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -197,7 +198,7 @@ func TestNodeStatusPushIntegration(t *testing.T) {
 		NodeID: "status-edge", Name: "Test Edge", AccessToken: "test-edge-token",
 		IP: "192.0.2.10", Engine: "pingora", NodeType: model.OpenFlareEdgeNodeType, Status: "pending",
 	}
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &edge))
+	require.NoError(t, cpnode.CreateNode(ctx, &edge))
 	heartbeat := func(health string) {
 		t.Helper()
 		_, err := agent.HeartbeatNode(ctx, &edge, protocol.NodePayload{
@@ -216,7 +217,7 @@ func TestNodeStatusPushIntegration(t *testing.T) {
 	stop := node.StartConnectionMonitor(ctx)
 	t.Cleanup(func() { assert.NoError(t, stop(ctx)) })
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
-		stored, err := repository.GetOpenFlareNodeByID(ctx, edge.ID)
+		stored, err := cpnode.GetNodeByID(ctx, edge.ID)
 		if assert.NoError(collect, err) {
 			assert.Equal(collect, "offline", stored.Status)
 		}

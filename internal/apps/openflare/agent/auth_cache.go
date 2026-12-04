@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
@@ -43,7 +43,7 @@ func newAccessTokenAuthCache() *accessTokenAuthCache {
 		positive:        make(map[string]cachedAgentNode),
 		negative:        make(map[string]time.Time),
 		now:             time.Now,
-		loadNodeByToken: repository.GetOpenFlareNodeByAccessToken,
+		loadNodeByToken: cpnode.GetNodeByAccessToken,
 	}
 }
 

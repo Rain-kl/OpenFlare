@@ -15,11 +15,12 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
+	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -93,7 +94,7 @@ func FetchNodeTLSKeys(ctx context.Context, node *model.OpenFlareNode, req protoc
 		return nil, errTLSKeyNodeQuarantined
 	}
 	ctx = db.WithPrimaryReads(ctx)
-	freshNode, err := repository.GetOpenFlareNodeByID(ctx, node.ID)
+	freshNode, err := cpnode.GetNodeByID(ctx, node.ID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, errTLSKeyNodeQuarantined
@@ -135,7 +136,7 @@ func FetchNodeTLSKeys(ctx context.Context, node *model.OpenFlareNode, req protoc
 	}
 
 	// Fail closed: do not return private keys if the delivery audit ledger cannot be persisted.
-	if err := repository.UpsertNodeCertDeliveries(ctx, deliveries); err != nil {
+	if err := cpcert.UpsertNodeCertDeliveries(ctx, deliveries); err != nil {
 		return nil, err
 	}
 
@@ -175,7 +176,7 @@ func loadAndAuthorizeTLSKey(ctx context.Context, item protocol.TLSKeyRequestItem
 	if expectedDigest != item.CertSHA256 {
 		return "", errTLSKeyChanged
 	}
-	cert, certErr := repository.GetTLSCertificateByID(ctx, item.CertificateID)
+	cert, certErr := cpcert.GetCertificateByID(ctx, item.CertificateID)
 	if certErr != nil {
 		if errors.Is(certErr, gorm.ErrRecordNotFound) {
 			return "", errTLSKeyChanged

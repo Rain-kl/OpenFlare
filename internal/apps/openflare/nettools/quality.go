@@ -11,6 +11,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
@@ -305,7 +306,7 @@ func ListQualityMatrix(ctx context.Context, query model.NetworkQualityMatrixQuer
 	if err != nil {
 		return nil, err
 	}
-	nodes, _ := repository.ListOpenFlareNodes(ctx)
+	nodes, _ := cpnode.ListNodes(ctx)
 	nodeMap := make(map[string]model.OpenFlareNode, len(nodes))
 	for i := range nodes {
 		nodeMap[nodes[i].NodeID] = nodes[i]
@@ -334,9 +335,9 @@ func ListQualityMatrix(ctx context.Context, query model.NetworkQualityMatrixQuer
 func selectComparisonNodes(ctx context.Context, requestedIDs []string) ([]model.OpenFlareNode, error) {
 	cleanIDs := cleanNodeIDSlice(requestedIDs)
 	if len(cleanIDs) > 0 {
-		return repository.ListOpenFlareNodesByNodeIDs(ctx, cleanIDs)
+		return cpnode.ListNodesByNodeIDs(ctx, cleanIDs)
 	}
-	all, err := repository.ListOpenFlareNodes(ctx)
+	all, err := cpnode.ListNodes(ctx)
 	if err != nil {
 		return nil, err
 	}

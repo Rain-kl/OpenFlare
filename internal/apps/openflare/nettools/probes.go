@@ -12,6 +12,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
@@ -216,9 +217,9 @@ func selectDispatchNodes(ctx context.Context, requestedIDs []string) ([]model.Op
 	var err error
 	cleanIDs := cleanNodeIDSlice(requestedIDs)
 	if len(cleanIDs) > 0 {
-		candidates, err = repository.ListOpenFlareNodesByNodeIDs(ctx, cleanIDs)
+		candidates, err = cpnode.ListNodesByNodeIDs(ctx, cleanIDs)
 	} else {
-		candidates, err = repository.ListOpenFlareNodes(ctx)
+		candidates, err = cpnode.ListNodes(ctx)
 	}
 	if err != nil {
 		return nil, err

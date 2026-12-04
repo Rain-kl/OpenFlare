@@ -10,6 +10,7 @@ import (
 	"time"
 
 	cf "github.com/Rain-kl/OpenFlare/internal/apps/openflare/cloudflare"
+	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/orchestrator"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
@@ -73,7 +74,7 @@ func validateZoneDomainInput(ctx context.Context, zoneDomain, rawDomain string, 
 		return "", badRequestErr(ErrDomainOutsideZone)
 	}
 	if certID != nil {
-		if _, err := repository.GetTLSCertificateByID(ctx, *certID); err != nil {
+		if _, err := cpcert.GetCertificateByID(ctx, *certID); err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return "", notFoundErr(ErrCertificateNotFound)
 			}

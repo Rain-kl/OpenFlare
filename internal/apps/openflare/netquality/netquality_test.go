@@ -16,6 +16,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -141,7 +142,7 @@ func TestPassiveCollectorMultiCountryRegionIPFamilyAndRollup(t *testing.T) {
 	now := time.Now().UTC()
 	hkLat, hkLon := 22.3193, 114.1694
 	sgLat, sgLon := 1.3521, 103.8198
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
 		NodeID:           "edge-hk-1",
 		Name:             "HK-Edge-1",
 		IP:               "1.1.1.1",
@@ -155,7 +156,7 @@ func TestPassiveCollectorMultiCountryRegionIPFamilyAndRollup(t *testing.T) {
 		AccessToken:      "token-edge-hk-1",
 		CapabilitiesJSON: "[]",
 	}))
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
 		NodeID:           "edge-sg-1",
 		Name:             "SG-Edge-1",
 		IP:               "8.8.8.8",
@@ -287,7 +288,7 @@ func TestRollupSeparatesPassiveAndActiveSourcesAndSupportsLegacyFallback(t *test
 
 	ctx := context.Background()
 	now := time.Now().UTC()
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
 		NodeID: "edge-tyo-1", Name: "TYO", IP: "10.0.0.1", ASN: 2516, Status: "online", NodeType: "edge_node", LastSeenAt: &now, AccessToken: "tok",
 	}))
 
@@ -456,7 +457,7 @@ func TestRunAutoProbeSchedulerBackoffBudgetsAndAnycastIsolation(t *testing.T) {
 		{NodeID: "edge-best", Name: "Best", IP: "1.1.1.1", ASN: 13335, Status: "online", NodeType: "edge_node", LastSeenAt: &now, AccessToken: "tok-1", CapabilitiesJSON: "[]"},
 		{NodeID: "edge-backup", Name: "Backup", IP: "2.2.2.2", ASN: 174, Status: "online", NodeType: "edge_node", LastSeenAt: &now, AccessToken: "tok-2", CapabilitiesJSON: "[]"},
 	} {
-		require.NoError(t, repository.CreateOpenFlareNode(ctx, &n))
+		require.NoError(t, cpnode.CreateNode(ctx, &n))
 	}
 
 	// Mark edge-best as already high-confidence for AS4134 so backup node gets exploration priority,
@@ -588,7 +589,7 @@ func TestPaginatedRollupReadsPastLegacy20kLimit(t *testing.T) {
 
 	ctx := context.Background()
 	now := time.Now().UTC()
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
 		NodeID: "edge-page-1", Name: "Page", IP: "198.51.100.1", ASN: 13335,
 		Status: "online", NodeType: "edge_node", LastSeenAt: &now, AccessToken: "tok-p",
 	}))
@@ -646,7 +647,7 @@ func TestAdaptiveStateMachineSpikeStaleRecoveryAndExplorePriority(t *testing.T) 
 		{NodeID: "jp-b", Name: "JP-B", IP: "203.0.113.2", ASN: 2914, Status: "online", NodeType: "edge_node", LastSeenAt: &now, AccessToken: "tok-b"},
 		{NodeID: "us-d", Name: "US-D", IP: "203.0.113.4", ASN: 174, Status: "online", NodeType: "edge_node", LastSeenAt: &now, AccessToken: "tok-d"},
 	} {
-		require.NoError(t, repository.CreateOpenFlareNode(ctx, &n))
+		require.NoError(t, cpnode.CreateNode(ctx, &n))
 	}
 
 	insertPassive := func(id uint64, nodeID string, age time.Duration, minMs, p50Ms, p95Ms float64, cnt int32) {

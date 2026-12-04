@@ -12,7 +12,7 @@ import (
 
 	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
 
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tls/acme"
@@ -53,7 +53,7 @@ func SetRevokeCertificateFuncForTest(fn func(context.Context, *model.TLSCertific
 func obtainCertificate(ctx context.Context, cert *model.TLSCertificate) error {
 	task.AppendLog(ctx, "[Renewal] Starting renewal; setting application status to applying...")
 	cert.ApplyStatus = tlsApplyStatusApplying
-	if err := repository.SaveTLSCertificate(ctx, cert); err != nil {
+	if err := cpcert.SaveCertificate(ctx, cert); err != nil {
 		return err
 	}
 
@@ -136,7 +136,7 @@ func revokeCertificate(ctx context.Context, cert *model.TLSCertificate, oldCertP
 func updateCertError(ctx context.Context, cert *model.TLSCertificate, message string) error {
 	cert.ApplyStatus = "error"
 	cert.ApplyMessage = message
-	if err := repository.SaveTLSCertificate(ctx, cert); err != nil {
+	if err := cpcert.SaveCertificate(ctx, cert); err != nil {
 		return err
 	}
 	return fmt.Errorf("%s", message)

@@ -17,9 +17,9 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -157,14 +157,14 @@ func normalizeAndValidateTagInput(input TagInput) (name, slug, color, desc strin
 	return name, slug, color, desc, weight, nil
 }
 
-func validateNodeCapacityAndTags(input Input) ([]repository.NodeTagBindingSpec, error) {
+func validateNodeCapacityAndTags(input Input) ([]cpnode.TagBindingSpec, error) {
 	if input.CapacityBandwidthMbps < 0 || input.CapacityConnections < 0 || input.CapacityWeight < 0 {
 		return nil, newTagLogicError(http.StatusBadRequest, errNodeCapacityInvalid)
 	}
 	if input.Tags == nil {
 		return nil, nil
 	}
-	specs := make([]repository.NodeTagBindingSpec, 0, len(input.Tags))
+	specs := make([]cpnode.TagBindingSpec, 0, len(input.Tags))
 	for _, item := range input.Tags {
 		slug := strings.ToLower(strings.TrimSpace(item.Slug))
 		if item.TagID == 0 && !tagSlugPattern.MatchString(slug) {
@@ -175,7 +175,7 @@ func validateNodeCapacityAndTags(input Input) ([]repository.NodeTagBindingSpec, 
 				return nil, err
 			}
 		}
-		specs = append(specs, repository.NodeTagBindingSpec{
+		specs = append(specs, cpnode.TagBindingSpec{
 			TagID:          item.TagID,
 			Slug:           slug,
 			WeightOverride: item.WeightOverride,
@@ -185,7 +185,7 @@ func validateNodeCapacityAndTags(input Input) ([]repository.NodeTagBindingSpec, 
 }
 
 func nodeTagBindingError(err error) error {
-	if errors.Is(err, repository.ErrUnknownNodeTag) || errors.Is(err, repository.ErrMultipleNodeRegions) {
+	if errors.Is(err, cpnode.ErrUnknownNodeTag) || errors.Is(err, cpnode.ErrMultipleNodeRegions) {
 		return newTagLogicError(http.StatusBadRequest, err.Error())
 	}
 	return err
@@ -211,7 +211,7 @@ func attachNodeTagsToViews(ctx context.Context, views []*View) {
 	if len(nodeIDs) == 0 {
 		return
 	}
-	byNode, err := repository.ListNodeTagSummariesByNodeIDs(ctx, nodeIDs)
+	byNode, err := cpnode.ListTagSummariesByNodeIDs(ctx, nodeIDs)
 	if err != nil {
 		logger.WarnF(ctx, "failed to load node tag summaries: %v", err)
 		return
@@ -233,7 +233,7 @@ func ListTags(ctx context.Context, ownerID uint64, kind string) ([]TagView, erro
 	if kind != "" && kind != model.NodeTagOrdinary && kind != model.NodeTagRegion {
 		return nil, newTagLogicError(http.StatusBadRequest, errTagKindInvalid)
 	}
-	rows, err := repository.ListOpenFlareNodeTags(ctx, ownerID, kind)
+	rows, err := cpnode.ListTags(ctx, ownerID, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -269,7 +269,7 @@ func CreateTag(ctx context.Context, ownerID uint64, input TagInput) (*TagView, e
 		Description:   desc,
 		DefaultWeight: weight,
 	}
-	if err := repository.CreateOpenFlareNodeTag(ctx, item); err != nil {
+	if err := cpnode.CreateTag(ctx, item); err != nil {
 		if db.IsUniqueConstraintError(err) {
 			return nil, newTagLogicError(http.StatusConflict, errTagSlugConflict)
 		}
@@ -280,7 +280,7 @@ func CreateTag(ctx context.Context, ownerID uint64, input TagInput) (*TagView, e
 
 // UpdateTag validates and updates an existing node routing tag.
 func UpdateTag(ctx context.Context, ownerID uint64, id uint, input TagInput) (*TagView, error) {
-	item, err := repository.GetOpenFlareNodeTagByID(ctx, ownerID, id)
+	item, err := cpnode.GetTagByID(ctx, ownerID, id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, newTagLogicError(http.StatusNotFound, errTagNotFound)
@@ -302,7 +302,7 @@ func UpdateTag(ctx context.Context, ownerID uint64, id uint, input TagInput) (*T
 	item.Color = color
 	item.Description = desc
 	item.DefaultWeight = weight
-	if err := repository.SaveOpenFlareNodeTag(ctx, item); err != nil {
+	if err := cpnode.SaveTag(ctx, item); err != nil {
 		if db.IsUniqueConstraintError(err) {
 			return nil, newTagLogicError(http.StatusConflict, errTagSlugConflict)
 		}
@@ -316,11 +316,11 @@ func UpdateTag(ctx context.Context, ownerID uint64, id uint, input TagInput) (*T
 
 // DeleteTag removes a node routing tag and its node bindings.
 func DeleteTag(ctx context.Context, ownerID uint64, id uint) error {
-	if err := repository.DeleteOpenFlareNodeTag(ctx, ownerID, id); err != nil {
+	if err := cpnode.DeleteTag(ctx, ownerID, id); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return newTagLogicError(http.StatusNotFound, errTagNotFound)
 		}
-		if errors.Is(err, repository.ErrNodeRegionInUse) {
+		if errors.Is(err, cpnode.ErrNodeRegionInUse) {
 			return newTagLogicError(http.StatusConflict, "nodeRegionInUse")
 		}
 		return err
@@ -372,7 +372,7 @@ func ListNodeTagsHandler(c *gin.Context) {
 			response.AbortBadRequest(c, errTagIDInvalid)
 			return
 		}
-		node, err := repository.GetOpenFlareNodeByID(ctx, uint(id))
+		node, err := cpnode.GetNodeByID(ctx, uint(id))
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			response.AbortNotFound(c, errNodeNotFound)
 			return

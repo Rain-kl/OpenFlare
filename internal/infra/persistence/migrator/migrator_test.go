@@ -16,6 +16,8 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	cpperf "github.com/Rain-kl/OpenFlare/internal/controlplane/performance"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	infrasettings "github.com/Rain-kl/OpenFlare/internal/infra/settings"
@@ -127,7 +129,7 @@ func TestMigrateInitializesSQLiteDatabase(t *testing.T) {
 	require.Zero(t, ofcPolicy.Visibility)
 	require.JSONEq(t, "{}", ofcPolicy.Value)
 	assertWAFWhitelistTriggers(t, ctx)
-	policies, _, err := repository.ListPerformancePolicies(ctx)
+	policies, _, err := cpperf.ListPolicies(ctx)
 	if err != nil || len(policies) != 4 {
 		t.Fatalf("performance policy seeds: %v, %v", policies, err)
 	}
@@ -146,28 +148,28 @@ func TestMigrateInitializesSQLiteDatabase(t *testing.T) {
 		{NodeID: "test-pingora", Name: "Pingora", Engine: "pingora"},
 		{NodeID: "test-openresty", Name: "OpenResty", Engine: "openresty"},
 	} {
-		if err := repository.CreateOpenFlareNode(ctx, &node); err != nil {
+		if err := cpnode.CreateNode(ctx, &node); err != nil {
 			t.Fatal(err)
 		}
 	}
 	id := policies[0].ID
-	if err := repository.AssignPerformancePolicy(ctx, id, []string{"test-pingora"}); err != nil {
+	if err := cpperf.AssignPolicy(ctx, id, []string{"test-pingora"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repository.AssignPerformancePolicy(ctx, id, []string{"test-openresty"}); !errors.Is(err, repository.ErrInvalidPerformancePolicyNodes) {
+	if err := cpperf.AssignPolicy(ctx, id, []string{"test-openresty"}); !errors.Is(err, cpperf.ErrInvalidPerformancePolicyNodes) {
 		t.Fatalf("expected invalid node assignment, got %v", err)
 	}
-	if _, err := repository.GetNodePerformancePolicy(ctx, "test-pingora"); err != nil {
+	if _, err := cpperf.GetNodePolicy(ctx, "test-pingora"); err != nil {
 		t.Fatalf("rejected bulk assignment removed a valid assignment: %v", err)
 	}
-	if err := repository.DeletePerformancePolicy(ctx, id); err != nil {
+	if err := cpperf.DeletePolicy(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	settings, err := repository.GetNodePerformancePolicy(ctx, "test-pingora")
+	settings, err := cpperf.GetNodePolicy(ctx, "test-pingora")
 	if err != nil || settings != defaultPolicy.SettingsJSON {
 		t.Fatalf("expected node to inherit the default policy, got %q, %v", settings, err)
 	}
-	if _, err := repository.GetNodePerformancePolicy(ctx, "test-openresty"); !errors.Is(err, gorm.ErrRecordNotFound) {
+	if _, err := cpperf.GetNodePolicy(ctx, "test-openresty"); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("non-Pingora node was eligible for a performance policy: %v", err)
 	}
 

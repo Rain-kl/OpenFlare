@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 const ofcGraphKey = "ofc-graph.v1"
@@ -29,7 +29,7 @@ func describeOFCGraph(ctx context.Context, node *model.OpenFlareNode) (map[strin
 	if node.HasCapability(ofcThreeHopRevision) {
 		return describeOFCThreeHopGraph(ctx, node, since)
 	}
-	window, err := repository.ListOpenFlareOFCGraphWindow(ctx, node, since)
+	window, err := cpnode.ListOFCGraphWindow(ctx, node, since)
 	if err != nil {
 		return nil, err
 	}
@@ -98,9 +98,9 @@ func confirmedOFCEdges(window []model.OpenFlareNode, since time.Time, twoHop boo
 	for i, node := range window {
 		members[i] = newOFCGraphMember(node, since)
 	}
-	edges := make([]protocol.OFCGraphEdge, 0, len(window)*repository.OFCNeighborsPerSide)
+	edges := make([]protocol.OFCGraphEdge, 0, len(window)*cpnode.OFCNeighborsPerSide)
 	for i, from := range members {
-		end := min(len(window), i+1+repository.OFCNeighborsPerSide)
+		end := min(len(window), i+1+cpnode.OFCNeighborsPerSide)
 		for j := i + 1; j < end; j++ {
 			if edge, ok := confirmedOFCGraphEdge(from, members[j], twoHop); ok {
 				edges = append(edges, edge)

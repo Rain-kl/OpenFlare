@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
@@ -51,12 +51,12 @@ func TestOFCHeartbeatDirectory(t *testing.T) {
 		return &protocol.OFCPeerAdvertisement{Port: port, Certificate: base64.StdEncoding.EncodeToString(der)}
 	}
 	publish := func(node model.OpenFlareNode, report *protocol.OFCPeerAdvertisement) *model.OpenFlareNode {
-		require.NoError(t, repository.CreateOpenFlareNode(ctx, &node))
+		require.NoError(t, cpnode.CreateNode(ctx, &node))
 		previous := node
 		applyOFCPeer(ctx, &node, report)
 		updateNodeCapability(ctx, &node, ofcProbeCapability, node.OFCPeerPort != 0 && report.ProbeSupported)
 		require.NoError(t, persistNodeRuntime(ctx, &previous, &node))
-		stored, err := repository.GetOpenFlareNodeByNodeID(ctx, node.NodeID)
+		stored, err := cpnode.GetNodeByNodeID(ctx, node.NodeID)
 		require.NoError(t, err)
 		return stored
 	}
@@ -121,7 +121,7 @@ func TestOFCHeartbeatDirectory(t *testing.T) {
 	var probe protocol.OFCNeighbor
 	require.NoError(t, json.Unmarshal([]byte(probeResources[ofcProbeKey].InlineJSON), &probe))
 	require.Equal(t, "n80", probe.NodeID)
-	probePeer, err := repository.GetOpenFlareNodeByNodeID(ctx, probe.NodeID)
+	probePeer, err := cpnode.GetNodeByNodeID(ctx, probe.NodeID)
 	require.NoError(t, err)
 	probeResources, err = describeOFCProbe(ctx, probePeer)
 	require.NoError(t, err)
@@ -130,7 +130,7 @@ func TestOFCHeartbeatDirectory(t *testing.T) {
 	fillOwners, err := describeOFCFillOwners(ctx, target)
 	require.NoError(t, err)
 	require.JSONEq(t, `["n10","n20","n30","n50","n60","n70","n80"]`, fillOwners[ofcFillOwnersKey].InlineJSON)
-	neighbor, err := repository.GetOpenFlareNodeByNodeID(ctx, "n30")
+	neighbor, err := cpnode.GetNodeByNodeID(ctx, "n30")
 	require.NoError(t, err)
 	otherView, err := describeOFCFillOwners(ctx, neighbor)
 	require.NoError(t, err)
@@ -144,7 +144,7 @@ func TestOFCHeartbeatDirectory(t *testing.T) {
 	require.NoError(t, err)
 	var edges []protocol.OFCGraphEdge
 	require.NoError(t, json.Unmarshal([]byte(graph[ofcGraphKey].InlineJSON), &edges))
-	peer, err := repository.GetOpenFlareNodeByNodeID(ctx, "n30")
+	peer, err := cpnode.GetNodeByNodeID(ctx, "n30")
 	require.NoError(t, err)
 	expires := target.OFCPeerLinksAt.Add(ofcPeerLifetime)
 	if peer.OFCPeerLinksAt.Before(*target.OFCPeerLinksAt) {
@@ -162,14 +162,14 @@ func TestOFCHeartbeatDirectory(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(graph[ofcGraphKey].InlineJSON), &edges))
 	require.Equal(t, resourceDigest(peer.OFCPeerCertificate), edges[0].ACertificate)
 	require.Equal(t, resourceDigest(target.OFCPeerCertificate), edges[0].BCertificate)
-	require.NoError(t, repository.UpdateOpenFlareNodeColumns(ctx, peer, map[string]any{"ofc_peer_links_at": then}))
+	require.NoError(t, cpnode.UpdateNodeColumns(ctx, peer, map[string]any{"ofc_peer_links_at": then}))
 	graph, err = describeOFCGraph(ctx, target)
 	require.NoError(t, err)
 	require.Equal(t, "[]", graph[ofcGraphKey].InlineJSON)
 	previous := *target
 	applyOFCPeer(ctx, target, ad("n50", 9443))
 	require.NoError(t, persistNodeRuntime(ctx, &previous, target))
-	stored, err := repository.GetOpenFlareNodeByNodeID(ctx, target.NodeID)
+	stored, err := cpnode.GetNodeByNodeID(ctx, target.NodeID)
 	require.NoError(t, err)
 	require.Empty(t, stored.OFCPeerLinksJSON)
 
@@ -265,7 +265,7 @@ func TestOFCAdaptiveTopologyHandover(t *testing.T) {
 	addLink(3, 7, 3_000, true, false)
 	for i := range nodes {
 		setObservations(i)
-		require.NoError(t, repository.CreateOpenFlareNode(ctx, &nodes[i]))
+		require.NoError(t, cpnode.CreateNode(ctx, &nodes[i]))
 	}
 	view := func(i int) *protocol.OFCTopologyDirectory {
 		resources, err := describeOFCTopology(ctx, &nodes[i])
@@ -280,7 +280,7 @@ func TestOFCAdaptiveTopologyHandover(t *testing.T) {
 	}
 	update := func(i int) {
 		setObservations(i)
-		require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, &nodes[i], "ofc_peer_links_json", "ofc_peer_links_at"))
+		require.NoError(t, cpnode.UpdateNodeFields(ctx, &nodes[i], "ofc_peer_links_json", "ofc_peer_links_at"))
 	}
 	graphEdge := func(root, a, b int) (protocol.OFCGraphEdge, bool) {
 		resources, err := describeOFCGraph(ctx, &nodes[root])
@@ -346,14 +346,14 @@ func TestOFCAdaptiveTopologyHandover(t *testing.T) {
 		require.False(t, present, "retired edge must stay out while heartbeats still report it")
 	}
 	nodes[8].CapabilitiesJSON = `["ofc-topology.v1"]`
-	require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, &nodes[8], "capabilities_json"))
+	require.NoError(t, cpnode.UpdateNodeFields(ctx, &nodes[8], "capabilities_json"))
 	mixed, seen := graphEdge(3, 7, 8)
 	require.True(t, seen)
 	require.False(t, mixed.TopologyGraph, "the route must avoid a destination on the legacy graph")
 
 	for _, id := range []int{0, 2, 3, 7} {
 		nodes[id].CapabilitiesJSON = `["ofc-topology.v1","ofc-topology-graph.v1","three-hop.v1"]`
-		require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, &nodes[id], "capabilities_json"))
+		require.NoError(t, cpnode.UpdateNodeFields(ctx, &nodes[id], "capabilities_json"))
 	}
 	for _, root := range []int{0, 2, 3, 7} {
 		resources, err := describeOFCGraph(ctx, &nodes[root])
@@ -408,7 +408,7 @@ func TestOFCOwnerBoundaryExcludesUnownedAndCrossOwner(t *testing.T) {
 		nodes[i].IP, nodes[i].IPManualOverride, nodes[i].Engine, nodes[i].NodeType = "8.8.8.8", true, enginePingora, nodeTypeEdge
 		nodes[i].LastSeenAt, nodes[i].OFCPeerPort, nodes[i].OFCPeerLinksAt = &now, 9443, &now
 		nodes[i].OFCPeerCertificate = "cert-" + nodes[i].NodeID
-		require.NoError(t, repository.CreateOpenFlareNode(t.Context(), &nodes[i]))
+		require.NoError(t, cpnode.CreateNode(t.Context(), &nodes[i]))
 	}
 	edges := ObservedOFCGraph(nodes, now)
 	require.Len(t, edges, 1)

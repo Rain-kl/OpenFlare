@@ -16,10 +16,10 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/glebarez/sqlite"
 	"github.com/pressly/goose/v3"
@@ -318,7 +318,7 @@ func TestNodePageFiltersUseComputedStatus(t *testing.T) {
 		test.query.Page = 1
 		test.query.PageSize = 20
 		test.query.Now = now
-		rows, total, err := repository.ListOpenFlareNodePage(context.Background(), test.query)
+		rows, total, err := cpnode.ListNodePage(context.Background(), test.query)
 		if err != nil || total != test.want || int64(len(rows)) != test.want {
 			t.Errorf("ListOpenFlareNodePage(%+v) len=%d,total=%d,error=%v,want%d", test.query, len(rows), total, err, test.want)
 		}

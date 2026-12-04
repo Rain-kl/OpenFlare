@@ -27,6 +27,13 @@ func WithProxyRouteTx(ctx context.Context, fn func(tx *gorm.DB) error) error {
 	return db.DB(ctx).Transaction(fn)
 }
 
+// WithProxyRouteContextTx runs fn inside a context-carried transaction during migration to controlplane modules.
+func WithProxyRouteContextTx(ctx context.Context, fn func(txCtx context.Context, tx *gorm.DB) error) error {
+	return db.WithinTx(ctx, func(txCtx context.Context) error {
+		return fn(txCtx, db.DB(txCtx))
+	})
+}
+
 // ListProxyRoutes 列出全部代理规则。
 func ListProxyRoutes(ctx context.Context) ([]*model.ProxyRoute, error) {
 	var routes []*model.ProxyRoute

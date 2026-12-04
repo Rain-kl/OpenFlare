@@ -13,9 +13,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	cpperf "github.com/Rain-kl/OpenFlare/internal/controlplane/performance"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/performance"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 const (
@@ -57,7 +57,7 @@ type PolicyList struct {
 
 // ListPolicies reads policy settings and current Pingora node assignments.
 func ListPolicies(ctx context.Context) (*PolicyList, error) {
-	records, nodes, err := repository.ListPerformancePolicies(ctx)
+	records, nodes, err := cpperf.ListPolicies(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +96,7 @@ func SetParameter(ctx context.Context, id uint, key, value string) (any, error) 
 		return nil, fmt.Errorf("%w: use a parameter key from performance list", errInvalidPolicy)
 	}
 	var result any
-	err := repository.EditPerformanceSettings(ctx, id, func(encoded string) (string, error) {
+	err := cpperf.EditSettings(ctx, id, func(encoded string) (string, error) {
 		var current map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(encoded), &current); err != nil {
 			return "", err
@@ -135,9 +135,9 @@ func savePolicy(ctx context.Context, id uint, request policyRequest) (*PolicyVie
 	}
 	record := model.OpenFlarePerformancePolicy{ID: id, Name: name, SettingsJSON: string(encoded)}
 	if id == 0 {
-		err = repository.CreatePerformancePolicy(ctx, &record)
+		err = cpperf.CreatePolicy(ctx, &record)
 	} else {
-		err = repository.UpdatePerformancePolicy(ctx, &record)
+		err = cpperf.UpdatePolicy(ctx, &record)
 		if err == nil {
 			websocket.NotifyAgentConfigChanged(ctx)
 		}
@@ -152,11 +152,11 @@ func assignPolicy(ctx context.Context, id uint, nodeIDs []string) error {
 	seen := make(map[string]struct{}, len(nodeIDs))
 	for _, nodeID := range nodeIDs {
 		if _, exists := seen[nodeID]; exists {
-			return repository.ErrInvalidPerformancePolicyNodes
+			return cpperf.ErrInvalidPerformancePolicyNodes
 		}
 		seen[nodeID] = struct{}{}
 	}
-	if err := repository.AssignPerformancePolicy(ctx, id, nodeIDs); err != nil {
+	if err := cpperf.AssignPolicy(ctx, id, nodeIDs); err != nil {
 		return err
 	}
 	websocket.NotifyAgentConfigChanged(ctx)
@@ -164,7 +164,7 @@ func assignPolicy(ctx context.Context, id uint, nodeIDs []string) error {
 }
 
 func deletePolicy(ctx context.Context, id uint) error {
-	if err := repository.DeletePerformancePolicy(ctx, id); err != nil {
+	if err := cpperf.DeletePolicy(ctx, id); err != nil {
 		return err
 	}
 	websocket.NotifyAgentConfigChanged(ctx)

@@ -17,6 +17,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages"
 
+	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -245,7 +246,7 @@ func validateProxyRouteZoneDomainCertificates(ctx context.Context, domains []mod
 		return nil
 	}
 	return validateBoundCertificates(domains, func(id uint) (*model.TLSCertificate, error) {
-		return repository.GetTLSCertificateByID(ctx, id)
+		return cpcert.GetCertificateByID(ctx, id)
 	})
 }
 

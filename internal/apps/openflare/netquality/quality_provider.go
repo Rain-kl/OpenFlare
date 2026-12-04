@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -211,7 +212,7 @@ func (p *QualityProvider) loadSnapshotInputs(
 		fb, err := qualityapi.FallbackProvider{}.ExportSnapshot(ctx, nodeIDs)
 		return nil, nil, fb, err
 	}
-	nodes, err := repository.ListOpenFlareNodes(ctx)
+	nodes, err := cpnode.ListNodes(ctx)
 	if err != nil {
 		return nil, nil, nil, err
 	}

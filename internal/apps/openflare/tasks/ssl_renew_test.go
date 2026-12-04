@@ -9,11 +9,11 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tls"
+	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/hibiken/asynq"
 	"github.com/stretchr/testify/assert"
@@ -75,16 +75,16 @@ func TestRunSSLRenewJobTriggersDueCertificates(t *testing.T) {
 		KeyPEM:        " ",
 		NotAfter:      now.Add(30 * 24 * time.Hour),
 	}
-	require.NoError(t, repository.CreateTLSCertificateRecord(ctx, due))
-	require.NoError(t, repository.CreateTLSCertificateRecord(ctx, fresh))
+	require.NoError(t, cpcert.CreateCertificate(ctx, due))
+	require.NoError(t, cpcert.CreateCertificate(ctx, fresh))
 
 	require.NoError(t, RunSSLRenewJob(ctx))
 
-	renewed, err := repository.GetTLSCertificateByID(ctx, due.ID)
+	renewed, err := cpcert.GetCertificateByID(ctx, due.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "applying", renewed.ApplyStatus)
 
-	unchanged, err := repository.GetTLSCertificateByID(ctx, fresh.ID)
+	unchanged, err := cpcert.GetCertificateByID(ctx, fresh.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "ready", unchanged.ApplyStatus)
 }

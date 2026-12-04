@@ -10,6 +10,7 @@ import (
 	"time"
 
 	ofws "github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
@@ -80,7 +81,7 @@ func RunCommand(ctx context.Context, userID uint, input RunInput) (*RunResponse,
 	}
 
 	timeoutSeconds := normalizeExecTimeout(input.TimeoutSeconds)
-	nodes, err := repository.ListOpenFlareNodesByNodeIDs(ctx, requestedClients)
+	nodes, err := cpnode.ListNodesByNodeIDs(ctx, requestedClients)
 	if err != nil {
 		return nil, err
 	}
@@ -324,7 +325,7 @@ func loadNodeNames(ctx context.Context, idSet map[string]struct{}) map[string]st
 	for id := range idSet {
 		ids = append(ids, id)
 	}
-	nodes, err := repository.ListOpenFlareNodesByNodeIDs(ctx, ids)
+	nodes, err := cpnode.ListNodesByNodeIDs(ctx, ids)
 	if err != nil {
 		logger.WarnF(ctx, "[Exec] failed to resolve node names for remote exec tasks: %v", err)
 		return out

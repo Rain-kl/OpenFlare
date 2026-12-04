@@ -13,11 +13,11 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -82,10 +82,10 @@ func TestSimulatorSettingsInstancesAndOverviewLifecycle(t *testing.T) {
 
 	// Seed two nodes + default policy.
 	now := time.Now().UTC()
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
 		NodeID: "edge-fast", Name: "HK Fast", IP: "203.0.113.10", Status: "online", NodeType: "edge_node", LastSeenAt: &now, CapacityWeight: 120,
 	}))
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
 		NodeID: "edge-slow", Name: "US Slow", IP: "198.51.100.20", Status: "online", NodeType: "edge_node", LastSeenAt: &now, CapacityWeight: 100,
 	}))
 
@@ -196,11 +196,11 @@ func TestUniformFallbackQualityRanksByLoadAndGeoOnly(t *testing.T) {
 	now := time.Now().UTC()
 	hkLat, hkLon := 22.3193, 114.1694
 	usLat, usLon := 37.7749, -122.4194
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
 		NodeID: "hk-near", Name: "HK Near", IP: "203.0.113.10", Status: "online", NodeType: "edge_node",
 		LastSeenAt: &now, CapacityWeight: 120, GeoLatitude: &hkLat, GeoLongitude: &hkLon,
 	}))
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
 		NodeID: "edge-fast", Name: "US Fast RTT Loaded", IP: "198.51.100.20", Status: "online", NodeType: "edge_node", OwnerUserID: 10,
 		LastSeenAt: &now, CapacityWeight: 80, GeoLatitude: &usLat, GeoLongitude: &usLon, OpenrestyConnections: 250,
 	}))

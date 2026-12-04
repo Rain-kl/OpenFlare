@@ -13,10 +13,10 @@ import (
 	"slices"
 	"testing"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 )
@@ -138,7 +138,7 @@ func TestSyncDatasetsFromMockServer(t *testing.T) {
 		NodeType:         "edge_node",
 		CapabilitiesJSON: "[]",
 	}
-	if err := repository.CreateOpenFlareNode(ctx, node); err != nil {
+	if err := cpnode.CreateNode(ctx, node); err != nil {
 		t.Fatalf("create node: %v", err)
 	}
 
@@ -156,7 +156,7 @@ func TestSyncDatasetsFromMockServer(t *testing.T) {
 		t.Fatalf("expected 1 backfilled node, got %d", summary.BackfilledNodes)
 	}
 
-	updatedNode, err := repository.GetOpenFlareNodeByNodeID(ctx, "node-backfill-1")
+	updatedNode, err := cpnode.GetNodeByNodeID(ctx, "node-backfill-1")
 	if err != nil {
 		t.Fatalf("load backfilled node: %v", err)
 	}

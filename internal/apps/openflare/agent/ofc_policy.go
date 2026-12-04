@@ -6,8 +6,8 @@ package agent
 import (
 	"context"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
@@ -17,7 +17,7 @@ func withOFCPolicy(ctx context.Context, node *model.OpenFlareNode) context.Conte
 	if _, loaded := ctx.Value(ofcPolicyKey{}).(model.OFCPolicy); loaded || node.OFCPeerPort == 0 || !ofcEligible(node) {
 		return ctx
 	}
-	policy, err := repository.GetOFCPolicy(ctx)
+	policy, err := cpnode.GetOFCPolicy(ctx)
 	if err != nil {
 		logger.WarnF(ctx, "load OFC policy: %v", err)
 	}

@@ -8,9 +8,9 @@ import (
 	"slices"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 const ofcThreeHopLimit = 3
@@ -26,7 +26,7 @@ func describeOFCThreeHopGraph(ctx context.Context, node *model.OpenFlareNode, si
 
 func ofcGroupGraph(ctx context.Context, node *model.OpenFlareNode, since time.Time, radius int) (map[ofcPair]protocol.OFCGraphEdge, error) {
 	// Each authorized edge spans at most one probe radius in ID order.
-	window, err := repository.ListOpenFlareOFCThreeHopWindow(ctx, node, since, radius*ofcProbeRadius)
+	window, err := cpnode.ListOFCThreeHopWindow(ctx, node, since, radius*ofcProbeRadius)
 	if err != nil {
 		return nil, err
 	}

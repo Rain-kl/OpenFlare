@@ -20,11 +20,11 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
+	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
@@ -266,7 +266,7 @@ func TestOperationsWorkflow(t *testing.T) {
 		KeyPEM:    string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})),
 		NotBefore: server.Certificate().NotBefore, NotAfter: server.Certificate().NotAfter,
 	}
-	require.NoError(t, repository.CreateTLSCertificateRecord(ctx, certificate))
+	require.NoError(t, cpcert.CreateCertificate(ctx, certificate))
 	certificateID := decimalID(certificate.ID)
 	require.NotContains(t, string(invoke("openflare_certificate_list", nil, true)), "PRIVATE KEY")
 	require.NoError(t, json.Unmarshal(invoke("openflare_domain_create", map[string]any{"zone_id": zone.ZoneID, "hostname": "app.example.com", "certificate_id": certificateID}, true), &domain))

@@ -15,9 +15,9 @@ import (
 
 	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
 
+	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -132,7 +132,7 @@ func TestTLSCertificateHandlersErrorClassificationAndAsyncConvert(t *testing.T) 
 		t.Fatal("async convert-acme did not invoke obtainTLSCertificate")
 	}
 	require.Eventually(t, func() bool {
-		latest, getErr := repository.GetTLSCertificateByID(ctx, stored.ID)
+		latest, getErr := cpcert.GetCertificateByID(ctx, stored.ID)
 		return getErr == nil && latest.Provider == tlsProviderACME && latest.ApplyStatus == tlsApplyStatusReady
 	}, 2*time.Second, 20*time.Millisecond)
 
@@ -192,7 +192,7 @@ func TestDNSAccountHandlersAndACMEPersistHelpers(t *testing.T) {
 		Name: "acme-persist", Provider: tlsProviderACME, PrimaryDomain: "acme.example.com",
 		CertPEM: " ", KeyPEM: " ", DNSAccountID: 99999,
 	}
-	require.NoError(t, repository.CreateTLSCertificateRecord(ctx, cert))
+	require.NoError(t, cpcert.CreateCertificate(ctx, cert))
 	_, privPEM := generateTestCertificatePair(t, []string{"acme.example.com"})
 	newAcc := &model.AcmeAccount{Email: "ops@example.com"}
 	require.NoError(t, persistAcmeAccountUpdates(ctx, cert, newAcc, "https://acme.example/acct/1", privPEM, ""))

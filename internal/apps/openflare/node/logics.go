@@ -154,7 +154,7 @@ type HealthEventCleanupResult = observability.HealthEventCleanupResult
 
 // ListNodes returns all node views with latest apply log metadata.
 func ListNodes(ctx context.Context) ([]*View, error) {
-	nodes, err := repository.ListOpenFlareNodes(ctx)
+	nodes, err := cpnode.ListNodes(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +248,10 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 		ofgeoip.ApplyNodeGeoFromIP(ctx, node, ip)
 	}
 	netintel.EnrichNodeASN(node)
-	if err = repository.CreateOpenFlareNodeWithTags(ctx, node, tagSpecs); err != nil {
+	err = repository.WithTunnelPortLock(func() error {
+		return cpnode.CreateNodeWithTags(ctx, node, tagSpecs, repository.TunnelIngressAvailable)
+	})
+	if err != nil {
 		if isUniqueConstraintError(err) {
 			return nil, newConflictError(errNodeIDConflict)
 		}
@@ -275,7 +278,7 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
-	node, err := repository.GetOpenFlareNodeByID(ctx, id)
+	node, err := cpnode.GetNodeByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -321,7 +324,7 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 		node.OFCPeerPort, node.OFCPeerCertificate, node.OFCPeerLinksJSON, node.OFCPeerLinksAt = 0, "", "", nil
 		fields = append(fields, "ofc_peer_listen_port", "ofc_peer_port", "ofc_peer_certificate", "ofc_peer_links_json", "ofc_peer_links_at")
 	}
-	if err = repository.UpdateOpenFlareNodeWithTags(ctx, node, tagSpecs, fields...); err != nil {
+	if err = cpnode.UpdateNodeWithTags(ctx, node, tagSpecs, fields...); err != nil {
 		return nil, nodeTagBindingError(err)
 	}
 	if previousRouting != nodeRoutingSettings(node) || input.Tags != nil {
@@ -340,7 +343,7 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 // SetTunnelIngressPort updates only the Edge's TCP ingress setting.
 func SetTunnelIngressPort(ctx context.Context, ownerID uint64, id uint, port uint16) error {
 	if err := repository.WithTunnelPortLock(func() error {
-		node, err := repository.GetOpenFlareNodeByID(ctx, id)
+		node, err := cpnode.GetNodeByID(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -363,7 +366,7 @@ func SetTunnelIngressPort(ctx context.Context, ownerID uint64, id uint, port uin
 				return newConflictError(errTunnelIngressPortConflict)
 			}
 		}
-		return repository.UpdateOpenFlareNodeColumns(ctx, node, map[string]any{
+		return cpnode.UpdateNodeColumns(ctx, node, map[string]any{
 			"tunnel_ingress_port": port, "tunnel_ingress_live_port": 0,
 		})
 	}); err != nil {
@@ -375,14 +378,14 @@ func SetTunnelIngressPort(ctx context.Context, ownerID uint64, id uint, port uin
 
 // DeleteNode removes a node by id.
 func DeleteNode(ctx context.Context, id uint) error {
-	target, err := repository.GetOpenFlareNodeByID(ctx, id)
+	target, err := cpnode.GetNodeByID(ctx, id)
 	if err != nil {
 		return err
 	}
-	if err := repository.DeleteOpenFlareNode(ctx, id); err != nil {
+	if err := cpnode.DeleteNode(ctx, id); err != nil {
 		return err
 	}
-	if err := repository.DeleteOpenFlareNodeTagBindings(ctx, target.NodeID); err != nil {
+	if err := cpnode.DeleteTagBindings(ctx, target.NodeID); err != nil {
 		logger.WarnF(ctx, "failed to cleanup tag bindings for deleted node %s: %v", target.NodeID, err)
 	}
 	listener.EmitNodeDeleted(ctx, target.NodeID)
@@ -412,7 +415,7 @@ func RotateBootstrapToken(ctx context.Context) (*BootstrapView, error) {
 
 // GetAgentRelease checks the latest agent release for a node.
 func GetAgentRelease(ctx context.Context, id uint, channel string) (*AgentReleaseInfo, error) {
-	node, err := repository.GetOpenFlareNodeByID(ctx, id)
+	node, err := cpnode.GetNodeByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -431,7 +434,7 @@ func GetAgentRelease(ctx context.Context, id uint, channel string) (*AgentReleas
 
 // RequestAgentUpdate marks a node for manual agent update.
 func RequestAgentUpdate(ctx context.Context, id uint, input AgentUpdateInput) (*View, error) {
-	node, err := repository.GetOpenFlareNodeByID(ctx, id)
+	node, err := cpnode.GetNodeByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -451,7 +454,7 @@ func RequestAgentUpdate(ctx context.Context, id uint, input AgentUpdateInput) (*
 	node.UpdateRequested = true
 	node.UpdateChannel = channel.String()
 	node.UpdateTag = tagName
-	if err = repository.UpdateOpenFlareNodeFields(ctx, node, "update_requested", "update_channel", "update_tag"); err != nil {
+	if err = cpnode.UpdateNodeFields(ctx, node, "update_requested", "update_channel", "update_tag"); err != nil {
 		return nil, err
 	}
 	return buildNodeView(node), nil
@@ -490,7 +493,7 @@ func validateAgentReleaseTag(ctx context.Context, channel releaseChannel, tag st
 
 // RequestEdgeRestart marks a node for Pingora restart.
 func RequestEdgeRestart(ctx context.Context, id uint) (*View, error) {
-	node, err := repository.GetOpenFlareNodeByID(ctx, id)
+	node, err := cpnode.GetNodeByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -498,7 +501,7 @@ func RequestEdgeRestart(ctx context.Context, id uint) (*View, error) {
 		return nil, newConflictError(errNodeQuarantined)
 	}
 	node.RestartOpenrestyRequested = true
-	if err = repository.UpdateOpenFlareNodeFields(ctx, node, "restart_openresty_requested"); err != nil {
+	if err = cpnode.UpdateNodeFields(ctx, node, "restart_openresty_requested"); err != nil {
 		return nil, err
 	}
 	return buildNodeView(node), nil
@@ -506,7 +509,7 @@ func RequestEdgeRestart(ctx context.Context, id uint) (*View, error) {
 
 // RequestForceSync sends a forced configuration refresh to a connected Edge.
 func RequestForceSync(ctx context.Context, id uint) (*View, error) {
-	node, err := repository.GetOpenFlareNodeByID(ctx, id)
+	node, err := cpnode.GetNodeByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}

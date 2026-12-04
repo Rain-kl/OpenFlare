@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/cache/ram"
@@ -379,7 +380,7 @@ func NewPredictor(
 
 // LoadLivePredictor builds a Predictor backed by current DB state and enables prediction_cache.
 func LoadLivePredictor(ctx context.Context) (*Predictor, error) {
-	nodes, err := repository.ListOpenFlareNodes(ctx)
+	nodes, err := cpnode.ListNodes(ctx)
 	if err != nil {
 		return nil, err
 	}

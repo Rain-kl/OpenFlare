@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
@@ -80,7 +81,7 @@ func ListProbeTargets(ctx context.Context, query model.ProbeTargetQuery) (*Probe
 	if err != nil {
 		return nil, err
 	}
-	nodes, err := repository.ListOpenFlareNodes(ctx)
+	nodes, err := cpnode.ListNodes(ctx)
 	if err != nil {
 		return nil, err
 	}

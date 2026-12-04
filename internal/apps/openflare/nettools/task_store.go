@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
@@ -317,7 +317,7 @@ func HandleNetProbeResult(ctx context.Context, nodeID string, payload protocol.N
 }
 
 func persistComputeConnectivitySamples(ctx context.Context, edgeNodeID string, computeNodeID uint, samples []protocol.ComputeConnectivitySample) {
-	edge, err := repository.GetOpenFlareNodeByNodeID(ctx, edgeNodeID)
+	edge, err := cpnode.GetNodeByNodeID(ctx, edgeNodeID)
 	if err != nil || edge == nil || edge.ID == 0 || edge.ID == computeNodeID {
 		return
 	}
