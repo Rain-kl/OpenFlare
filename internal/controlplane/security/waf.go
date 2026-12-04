@@ -14,31 +14,43 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
+// WAFRuleGroup is the configuration of a rule graph.
+type WAFRuleGroup = store.WAFRuleGroup // @name model.OpenFlareWAFRuleGroup
+
+// WAFIPGroup holds the definition and sync state for an IP group.
+type WAFIPGroup = store.WAFIPGroup // @name model.OpenFlareWAFIPGroup
+
+// WAFRuleGroupBinding records one rule group's position in a site's flows.
+type WAFRuleGroupBinding = store.WAFRuleGroupBinding // @name model.OpenFlareWAFRuleGroupBinding
+
+// ErrWAFRuleRevisionConflict indicates that the graph has changed since it was read.
+var ErrWAFRuleRevisionConflict = store.ErrWAFRuleRevisionConflict
+
 // ErrWAFGroupGlobal identifies flows that cannot be managed through site bindings.
 var ErrWAFGroupGlobal = store.ErrWAFGroupGlobal
 
 // ListWAFRuleGroups returns all WAF rule groups.
-func ListWAFRuleGroups(ctx context.Context) ([]*model.OpenFlareWAFRuleGroup, error) {
+func ListWAFRuleGroups(ctx context.Context) ([]*WAFRuleGroup, error) {
 	return store.ListWAFRuleGroups(ctx)
 }
 
 // GetWAFRuleGroupByID returns a rule group by primary key.
-func GetWAFRuleGroupByID(ctx context.Context, id uint) (*model.OpenFlareWAFRuleGroup, error) {
+func GetWAFRuleGroupByID(ctx context.Context, id uint) (*WAFRuleGroup, error) {
 	return store.GetWAFRuleGroupByID(ctx, id)
 }
 
 // GetGlobalWAFRuleGroup returns the global rule group if present.
-func GetGlobalWAFRuleGroup(ctx context.Context) (*model.OpenFlareWAFRuleGroup, error) {
+func GetGlobalWAFRuleGroup(ctx context.Context) (*WAFRuleGroup, error) {
 	return store.GetGlobalWAFRuleGroup(ctx)
 }
 
 // CreateWAFRuleGroup inserts a rule group.
-func CreateWAFRuleGroup(ctx context.Context, group *model.OpenFlareWAFRuleGroup) error {
+func CreateWAFRuleGroup(ctx context.Context, group *WAFRuleGroup) error {
 	return store.CreateWAFRuleGroup(ctx, group)
 }
 
 // UpdateWAFRuleGroup updates mutable rule group metadata fields.
-func UpdateWAFRuleGroup(ctx context.Context, group *model.OpenFlareWAFRuleGroup) error {
+func UpdateWAFRuleGroup(ctx context.Context, group *WAFRuleGroup) error {
 	return store.UpdateWAFRuleGroup(ctx, group)
 }
 
@@ -58,37 +70,37 @@ func SetWAFSiteRuleGroup(ctx context.Context, routeID, groupID uint, bind bool) 
 }
 
 // ListWAFIPGroups returns all IP groups.
-func ListWAFIPGroups(ctx context.Context) ([]*model.OpenFlareWAFIPGroup, error) {
+func ListWAFIPGroups(ctx context.Context) ([]*WAFIPGroup, error) {
 	return store.ListWAFIPGroups(ctx)
 }
 
 // ListWAFIPGroupsByIDs returns IP groups matching ids.
-func ListWAFIPGroupsByIDs(ctx context.Context, ids []uint) ([]*model.OpenFlareWAFIPGroup, error) {
+func ListWAFIPGroupsByIDs(ctx context.Context, ids []uint) ([]*WAFIPGroup, error) {
 	return store.ListWAFIPGroupsByIDs(ctx, ids)
 }
 
 // GetWAFIPGroupByID returns one IP group by primary key.
-func GetWAFIPGroupByID(ctx context.Context, id uint) (*model.OpenFlareWAFIPGroup, error) {
+func GetWAFIPGroupByID(ctx context.Context, id uint) (*WAFIPGroup, error) {
 	return store.GetWAFIPGroupByID(ctx, id)
 }
 
 // CreateWAFIPGroup inserts an IP group.
-func CreateWAFIPGroup(ctx context.Context, group *model.OpenFlareWAFIPGroup) error {
+func CreateWAFIPGroup(ctx context.Context, group *WAFIPGroup) error {
 	return store.CreateWAFIPGroup(ctx, group)
 }
 
 // UpdateWAFIPGroup updates mutable IP group fields.
-func UpdateWAFIPGroup(ctx context.Context, group *model.OpenFlareWAFIPGroup) error {
+func UpdateWAFIPGroup(ctx context.Context, group *WAFIPGroup) error {
 	return store.UpdateWAFIPGroup(ctx, group)
 }
 
 // ListDueWAFIPGroups returns enabled automatic/subscription IP groups due for sync.
-func ListDueWAFIPGroups(ctx context.Context, now time.Time) ([]*model.OpenFlareWAFIPGroup, error) {
+func ListDueWAFIPGroups(ctx context.Context, now time.Time) ([]*WAFIPGroup, error) {
 	return store.ListDueWAFIPGroups(ctx, now)
 }
 
 // UpdateWAFIPGroupSyncResult persists IP group sync outcome fields.
-func UpdateWAFIPGroupSyncResult(ctx context.Context, group *model.OpenFlareWAFIPGroup) error {
+func UpdateWAFIPGroupSyncResult(ctx context.Context, group *WAFIPGroup) error {
 	return store.UpdateWAFIPGroupSyncResult(ctx, group)
 }
 
@@ -98,8 +110,8 @@ func DeleteWAFIPGroup(ctx context.Context, id uint) error {
 }
 
 // ListWAFRuleGroupBindings returns bindings to existing proxy routes.
-func ListWAFRuleGroupBindings(ctx context.Context) ([]model.OpenFlareWAFRuleGroupBinding, error) {
-	var filtered []model.OpenFlareWAFRuleGroupBinding
+func ListWAFRuleGroupBindings(ctx context.Context) ([]WAFRuleGroupBinding, error) {
+	var filtered []WAFRuleGroupBinding
 	err := db.WithinReadSnapshot(ctx, func(txCtx context.Context) error {
 		routeIDs, err := cpsite.ListAllRouteIDs(txCtx)
 		if err != nil {
@@ -110,14 +122,14 @@ func ListWAFRuleGroupBindings(ctx context.Context) ([]model.OpenFlareWAFRuleGrou
 			return err
 		}
 		if len(routeIDs) == 0 || len(bindings) == 0 {
-			filtered = []model.OpenFlareWAFRuleGroupBinding{}
+			filtered = []WAFRuleGroupBinding{}
 			return nil
 		}
 		active := make(map[uint]struct{}, len(routeIDs))
 		for _, id := range routeIDs {
 			active[id] = struct{}{}
 		}
-		filtered = make([]model.OpenFlareWAFRuleGroupBinding, 0, len(bindings))
+		filtered = make([]WAFRuleGroupBinding, 0, len(bindings))
 		for _, binding := range bindings {
 			if _, ok := active[binding.ProxyRouteID]; ok {
 				filtered = append(filtered, binding)
@@ -153,7 +165,7 @@ func DeleteWAFRuleGroupSites(ctx context.Context, groupID uint, routeIDs []uint)
 }
 
 // ListWAFRuleGroupBindingsByRouteID returns bindings for a proxy route.
-func ListWAFRuleGroupBindingsByRouteID(ctx context.Context, routeID uint) ([]model.OpenFlareWAFRuleGroupBinding, error) {
+func ListWAFRuleGroupBindingsByRouteID(ctx context.Context, routeID uint) ([]WAFRuleGroupBinding, error) {
 	return store.ListWAFRuleGroupBindingsByRouteID(ctx, routeID)
 }
 

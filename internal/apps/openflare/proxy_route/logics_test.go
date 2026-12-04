@@ -7,6 +7,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
@@ -25,7 +27,7 @@ func setupProxyRouteTestDB(t *testing.T) func() {
 	require.NoError(t, err)
 	require.NoError(t, sqliteDB.AutoMigrate(
 		&model.ProxyRoute{},
-		&model.OpenFlarePoWPolicy{},
+		&fixtures.OpenFlarePoWPolicy{},
 		&model.Origin{},
 		&model.Zone{},
 		&model.ZoneDomain{},

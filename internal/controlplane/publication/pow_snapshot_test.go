@@ -28,7 +28,7 @@ func TestIndependentPoWPolicySnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cpsecurity.SavePoWPolicy(ctx, model.OpenFlarePoWPolicy{RouteID: route.ID, Enabled: true, Config: string(raw)}); err != nil {
+	if err := cpsecurity.SavePoWPolicy(ctx, cpsecurity.PoWPolicy{RouteID: route.ID, Enabled: true, Config: string(raw)}); err != nil {
 		t.Fatal(err)
 	}
 	bundle, err := buildCurrentConfigBundle(ctx)

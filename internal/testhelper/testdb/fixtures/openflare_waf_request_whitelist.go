@@ -1,7 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package model
+package fixtures
 
 // OpenFlareWAFWhitelistEntry exempts requests matching both its domain and path.
 type OpenFlareWAFWhitelistEntry struct {

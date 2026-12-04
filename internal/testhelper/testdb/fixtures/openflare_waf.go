@@ -1,10 +1,9 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package model
+package fixtures
 
 import (
-	"errors"
 	"time"
 )
 
@@ -59,9 +58,6 @@ type OpenFlareWAFRuleGroupBinding struct {
 	Sequence     int       `json:"sequence" gorm:"not null;default:0"`
 	CreatedAt    time.Time `json:"created_at" gorm:"autoCreateTime"`
 }
-
-// ErrWAFRuleRevisionConflict indicates that a rule graph was updated from a stale revision.
-var ErrWAFRuleRevisionConflict = errors.New("waf rule revision conflict")
 
 // TableName returns the GORM table name.
 func (OpenFlareWAFRuleGroupBinding) TableName() string {

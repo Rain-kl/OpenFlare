@@ -9,6 +9,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
@@ -57,7 +59,7 @@ func SetupTestEnvironment(t *testing.T) (*gorm.DB, *miniredis.Miniredis, func())
 		&model.AuthSource{},
 		&model.ExternalAccount{},
 		&model.SystemConfig{},
-		&model.OpenFlarePoWPolicy{},
+		&fixtures.OpenFlarePoWPolicy{},
 		&model.Upload{},
 		&model.UploadStat{},
 		&model.TaskExecution{},

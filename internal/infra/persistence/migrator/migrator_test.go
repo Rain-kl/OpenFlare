@@ -528,7 +528,7 @@ func assertWAFWhitelistTriggers(t *testing.T, ctx context.Context) {
 	t.Helper()
 	before, _, err := publication.SiteRevisions(ctx)
 	require.NoError(t, err)
-	entry := &model.OpenFlareWAFWhitelistEntry{Domain: "example.test", PathMatch: "prefix", Path: "/public/"}
+	entry := &cpsecurity.WAFWhitelistEntry{Domain: "example.test", PathMatch: "prefix", Path: "/public/"}
 	require.NoError(t, cpsecurity.SaveWAFWhitelistEntry(ctx, entry))
 	entry.Path = "/webhooks/"
 	require.NoError(t, cpsecurity.SaveWAFWhitelistEntry(ctx, entry))

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 )
 
@@ -156,7 +155,7 @@ func CreateRule(ctx context.Context, input CreateRuleInput) (*RuleView, error) {
 	if err != nil {
 		return nil, err
 	}
-	group := &model.OpenFlareWAFRuleGroup{Name: name, Enabled: false, IsGlobal: false, Graph: string(raw), Revision: 1}
+	group := &cpsecurity.WAFRuleGroup{Name: name, Enabled: false, IsGlobal: false, Graph: string(raw), Revision: 1}
 	if err = cpsecurity.CreateWAFRuleGroup(ctx, group); err != nil {
 		return nil, err
 	}
@@ -236,7 +235,7 @@ func ruleIPGroupExists(ctx context.Context, id uint) (bool, error) {
 	return err == nil, err
 }
 
-func buildRuleView(group *model.OpenFlareWAFRuleGroup, appliedSiteIDs []uint) (RuleView, error) {
+func buildRuleView(group *cpsecurity.WAFRuleGroup, appliedSiteIDs []uint) (RuleView, error) {
 	if group == nil {
 		return RuleView{}, errors.New("waf rule is nil")
 	}

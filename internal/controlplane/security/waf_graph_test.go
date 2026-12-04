@@ -12,8 +12,9 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/glebarez/sqlite"
 	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/assert"
@@ -56,7 +57,7 @@ func TestOpenFlareWAFGraphMigrationResetsGraphsAndOrdersBindings(t *testing.T) {
 	require.NoError(t, goose.SetDialect("sqlite3"))
 	require.NoError(t, goose.Up(sqlDB, "."))
 
-	var groups []model.OpenFlareWAFRuleGroup
+	var groups []fixtures.OpenFlareWAFRuleGroup
 	require.NoError(t, conn.Order("id asc").Find(&groups).Error)
 	require.Len(t, groups, 2)
 	for _, group := range groups {
@@ -68,12 +69,12 @@ func TestOpenFlareWAFGraphMigrationResetsGraphsAndOrdersBindings(t *testing.T) {
 	}
 
 	require.NoError(t, conn.Exec(`INSERT INTO of_waf_rule_groups (name) VALUES ('new')`).Error)
-	var newGroup model.OpenFlareWAFRuleGroup
+	var newGroup fixtures.OpenFlareWAFRuleGroup
 	require.NoError(t, conn.First(&newGroup, 3).Error)
 	assert.Empty(t, newGroup.Graph)
 	assert.Equal(t, uint64(1), newGroup.Revision)
 
-	var bindings []model.OpenFlareWAFRuleGroupBinding
+	var bindings []fixtures.OpenFlareWAFRuleGroupBinding
 	require.NoError(t, conn.Where("proxy_route_id = ?", 7).Order("sequence asc").Order("id asc").Find(&bindings).Error)
 	require.Len(t, bindings, 2)
 	assert.Equal(t, []int{0, 1}, []int{bindings[0].Sequence, bindings[1].Sequence})
@@ -83,11 +84,11 @@ func TestOpenFlareWAFGraphMigrationResetsGraphsAndOrdersBindings(t *testing.T) {
 func TestOpenFlareWAFGraphOptimisticUpdate(t *testing.T) {
 	conn, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, conn.AutoMigrate(&model.OpenFlareWAFRuleGroup{}))
+	require.NoError(t, conn.AutoMigrate(&fixtures.OpenFlareWAFRuleGroup{}))
 	db.SetDB(conn)
 	t.Cleanup(func() { db.SetDB(nil) })
 
-	group := model.OpenFlareWAFRuleGroup{Name: "rule", Graph: defaultWAFRuleGraph, Revision: 1}
+	group := fixtures.OpenFlareWAFRuleGroup{Name: "rule", Graph: defaultWAFRuleGraph, Revision: 1}
 	require.NoError(t, conn.Create(&group).Error)
 
 	nextRevision, err := UpdateWAFRuleGraph(context.Background(), group.ID, 1, `{"schema_version":1}`)
@@ -95,7 +96,7 @@ func TestOpenFlareWAFGraphOptimisticUpdate(t *testing.T) {
 	assert.Equal(t, uint64(2), nextRevision)
 
 	_, err = UpdateWAFRuleGraph(context.Background(), group.ID, 1, defaultWAFRuleGraph)
-	assert.ErrorIs(t, err, model.ErrWAFRuleRevisionConflict)
+	assert.ErrorIs(t, err, ErrWAFRuleRevisionConflict)
 }
 
 func TestReplaceOpenFlareWAFRuleGroupBindingsPreservesInputOrder(t *testing.T) {
@@ -114,10 +115,10 @@ func TestReplaceOpenFlareWAFRuleGroupBindingsPreservesInputOrder(t *testing.T) {
 func TestLegacyWAFColumnsRemoved(t *testing.T) {
 	conn, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, conn.AutoMigrate(&model.OpenFlareWAFRuleGroup{}))
+	require.NoError(t, conn.AutoMigrate(&fixtures.OpenFlareWAFRuleGroup{}))
 	legacy := []string{"block_status_code", "block_response_body", "ip_whitelist", "ip_blacklist", "ip_whitelist_groups", "ip_blacklist_groups", "country_whitelist", "country_blacklist", "region_whitelist", "region_blacklist", "pow_enabled", "pow_config"}
 	for _, column := range legacy {
-		if conn.Migrator().HasColumn(&model.OpenFlareWAFRuleGroup{}, column) {
+		if conn.Migrator().HasColumn(&fixtures.OpenFlareWAFRuleGroup{}, column) {
 			t.Fatalf("legacy WAF column %s still exists", column)
 		}
 	}

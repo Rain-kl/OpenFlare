@@ -18,7 +18,6 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 )
@@ -107,7 +106,7 @@ func buildAgentWAFIPGroups(ctx context.Context, ids []uint) ([]protocol.WAFIPGro
 	if err != nil {
 		return nil, err
 	}
-	groupByID := make(map[uint]*model.OpenFlareWAFIPGroup, len(groups))
+	groupByID := make(map[uint]*cpsecurity.WAFIPGroup, len(groups))
 	for _, group := range groups {
 		groupByID[group.ID] = group
 	}
@@ -126,7 +125,7 @@ func buildAgentWAFIPGroups(ctx context.Context, ids []uint) ([]protocol.WAFIPGro
 	return result, nil
 }
 
-func buildAgentWAFIPGroup(group *model.OpenFlareWAFIPGroup) (protocol.WAFIPGroup, error) {
+func buildAgentWAFIPGroup(group *cpsecurity.WAFIPGroup) (protocol.WAFIPGroup, error) {
 	if group == nil {
 		return protocol.WAFIPGroup{}, errors.New("IP group was not found")
 	}

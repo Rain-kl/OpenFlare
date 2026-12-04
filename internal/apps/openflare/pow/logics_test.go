@@ -8,6 +8,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/orchestrator"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -21,7 +23,7 @@ func TestIndependentPolicyLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := conn.AutoMigrate(&model.ProxyRoute{}, &model.OpenFlarePoWPolicy{}, &model.ZoneDomain{}); err != nil {
+	if err := conn.AutoMigrate(&model.ProxyRoute{}, &fixtures.OpenFlarePoWPolicy{}, &model.ZoneDomain{}); err != nil {
 		t.Fatal(err)
 	}
 	db.SetDB(conn)

@@ -1,7 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package model
+package fixtures
 
 // OpenFlarePoWPolicy stores the independent PoW policy for one site.
 type OpenFlarePoWPolicy struct {

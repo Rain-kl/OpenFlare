@@ -11,7 +11,6 @@ import (
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -30,60 +29,60 @@ const (
 var ErrWAFGroupGlobal = errors.New("global WAF flow applies independently of site bindings")
 
 // ListWAFRuleGroups returns all WAF rule groups ordered by global status and ID.
-func ListWAFRuleGroups(ctx context.Context) ([]*model.OpenFlareWAFRuleGroup, error) {
+func ListWAFRuleGroups(ctx context.Context) ([]*WAFRuleGroup, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var groups []*model.OpenFlareWAFRuleGroup
-	if err := conn.Order("is_global desc").Order("id asc").Find(&groups).Error; err != nil {
+	var groups []*WAFRuleGroup
+	if err := conn.Model(&wafRuleGroupRow{}).Order("is_global desc").Order("id asc").Find(&groups).Error; err != nil {
 		return nil, err
 	}
 	return groups, nil
 }
 
 // GetWAFRuleGroupByID returns a rule group by primary key.
-func GetWAFRuleGroupByID(ctx context.Context, id uint) (*model.OpenFlareWAFRuleGroup, error) {
+func GetWAFRuleGroupByID(ctx context.Context, id uint) (*WAFRuleGroup, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var group model.OpenFlareWAFRuleGroup
-	if err := conn.First(&group, id).Error; err != nil {
+	var group WAFRuleGroup
+	if err := conn.Model(&wafRuleGroupRow{}).First(&group, id).Error; err != nil {
 		return nil, err
 	}
 	return &group, nil
 }
 
 // GetGlobalWAFRuleGroup returns the global rule group if present.
-func GetGlobalWAFRuleGroup(ctx context.Context) (*model.OpenFlareWAFRuleGroup, error) {
+func GetGlobalWAFRuleGroup(ctx context.Context) (*WAFRuleGroup, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var group model.OpenFlareWAFRuleGroup
-	if err := conn.Where("is_global = ?", true).Order("id asc").First(&group).Error; err != nil {
+	var group WAFRuleGroup
+	if err := conn.Model(&wafRuleGroupRow{}).Where("is_global = ?", true).Order("id asc").First(&group).Error; err != nil {
 		return nil, err
 	}
 	return &group, nil
 }
 
 // CreateWAFRuleGroup inserts a rule group.
-func CreateWAFRuleGroup(ctx context.Context, group *model.OpenFlareWAFRuleGroup) error {
+func CreateWAFRuleGroup(ctx context.Context, group *WAFRuleGroup) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Create(group).Error
+	return conn.Create((*wafRuleGroupRow)(group)).Error
 }
 
 // UpdateWAFRuleGroup updates mutable rule group metadata fields.
-func UpdateWAFRuleGroup(ctx context.Context, group *model.OpenFlareWAFRuleGroup) error {
+func UpdateWAFRuleGroup(ctx context.Context, group *WAFRuleGroup) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Model(&model.OpenFlareWAFRuleGroup{}).Where("id = ?", group.ID).Updates(map[string]any{
+	return conn.Model(&wafRuleGroupRow{}).Where("id = ?", group.ID).Updates(map[string]any{
 		colName:     group.Name,
 		colEnabled:  group.Enabled,
 		"is_global": group.IsGlobal,
@@ -98,19 +97,19 @@ func UpdateWAFRuleGraph(ctx context.Context, id uint, revision uint64, graph str
 			return db.ErrDatabaseNotInitialized
 		}
 		for _, groupID := range attackGroupIDs {
-			var group model.OpenFlareAttackGroup
+			var group attackGroupRow
 			if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthShare}).Select("id").Take(&group, groupID).Error; err != nil {
 				return err
 			}
 		}
-		result := tx.Model(&model.OpenFlareWAFRuleGroup{}).
+		result := tx.Model(&wafRuleGroupRow{}).
 			Where("id = ? AND revision = ?", id, revision).
 			Updates(map[string]any{"graph": graph, "revision": gorm.Expr("revision + 1")})
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected != 1 {
-			return model.ErrWAFRuleRevisionConflict
+			return ErrWAFRuleRevisionConflict
 		}
 		return nil
 	})
@@ -126,7 +125,7 @@ func SetWAFSiteRuleGroupInTx(txCtx context.Context, routeID, groupID uint, bind 
 	if tx == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	var group model.OpenFlareWAFRuleGroup
+	var group wafRuleGroupRow
 	if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).Select("id", "is_global").Take(&group, groupID).Error; err != nil {
 		return err
 	}
@@ -134,9 +133,9 @@ func SetWAFSiteRuleGroupInTx(txCtx context.Context, routeID, groupID uint, bind 
 		return ErrWAFGroupGlobal
 	}
 	if !bind {
-		return tx.Where("proxy_route_id = ? AND rule_group_id = ?", routeID, groupID).Delete(&model.OpenFlareWAFRuleGroupBinding{}).Error
+		return tx.Where("proxy_route_id = ? AND rule_group_id = ?", routeID, groupID).Delete(&wafBindingRow{}).Error
 	}
-	var bindings []model.OpenFlareWAFRuleGroupBinding
+	var bindings []wafBindingRow
 	if err := tx.Where("proxy_route_id = ?", routeID).Order("sequence DESC").Find(&bindings).Error; err != nil {
 		return err
 	}
@@ -149,7 +148,7 @@ func SetWAFSiteRuleGroupInTx(txCtx context.Context, routeID, groupID uint, bind 
 	if len(bindings) > 0 {
 		sequence = bindings[0].Sequence + 1
 	}
-	return insertWAFRuleGroupBindings(tx, []model.OpenFlareWAFRuleGroupBinding{{
+	return insertWAFRuleGroupBindings(tx, []wafBindingRow{{
 		ProxyRouteID: routeID,
 		RuleGroupID:  groupID,
 		Sequence:     sequence,
@@ -157,63 +156,63 @@ func SetWAFSiteRuleGroupInTx(txCtx context.Context, routeID, groupID uint, bind 
 }
 
 // ListWAFIPGroups returns all IP groups ordered by type and ID.
-func ListWAFIPGroups(ctx context.Context) ([]*model.OpenFlareWAFIPGroup, error) {
+func ListWAFIPGroups(ctx context.Context) ([]*WAFIPGroup, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var groups []*model.OpenFlareWAFIPGroup
-	if err := conn.Order("type asc").Order("id asc").Find(&groups).Error; err != nil {
+	var groups []*WAFIPGroup
+	if err := conn.Model(&wafIPGroupRow{}).Order("type asc").Order("id asc").Find(&groups).Error; err != nil {
 		return nil, err
 	}
 	return groups, nil
 }
 
 // ListWAFIPGroupsByIDs returns IP groups matching the supplied IDs.
-func ListWAFIPGroupsByIDs(ctx context.Context, ids []uint) ([]*model.OpenFlareWAFIPGroup, error) {
+func ListWAFIPGroupsByIDs(ctx context.Context, ids []uint) ([]*WAFIPGroup, error) {
 	if len(ids) == 0 {
-		return []*model.OpenFlareWAFIPGroup{}, nil
+		return []*WAFIPGroup{}, nil
 	}
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var groups []*model.OpenFlareWAFIPGroup
-	if err := conn.Where("id IN ?", ids).Find(&groups).Error; err != nil {
+	var groups []*WAFIPGroup
+	if err := conn.Model(&wafIPGroupRow{}).Where("id IN ?", ids).Find(&groups).Error; err != nil {
 		return nil, err
 	}
 	return groups, nil
 }
 
 // GetWAFIPGroupByID returns one IP group by primary key.
-func GetWAFIPGroupByID(ctx context.Context, id uint) (*model.OpenFlareWAFIPGroup, error) {
+func GetWAFIPGroupByID(ctx context.Context, id uint) (*WAFIPGroup, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var group model.OpenFlareWAFIPGroup
-	if err := conn.First(&group, id).Error; err != nil {
+	var group WAFIPGroup
+	if err := conn.Model(&wafIPGroupRow{}).First(&group, id).Error; err != nil {
 		return nil, err
 	}
 	return &group, nil
 }
 
 // CreateWAFIPGroup inserts an IP group.
-func CreateWAFIPGroup(ctx context.Context, group *model.OpenFlareWAFIPGroup) error {
+func CreateWAFIPGroup(ctx context.Context, group *WAFIPGroup) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Create(group).Error
+	return conn.Create((*wafIPGroupRow)(group)).Error
 }
 
 // UpdateWAFIPGroup updates mutable IP group fields.
-func UpdateWAFIPGroup(ctx context.Context, group *model.OpenFlareWAFIPGroup) error {
+func UpdateWAFIPGroup(ctx context.Context, group *WAFIPGroup) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Model(&model.OpenFlareWAFIPGroup{}).Where("id = ?", group.ID).Updates(map[string]any{
+	return conn.Model(&wafIPGroupRow{}).Where("id = ?", group.ID).Updates(map[string]any{
 		colName:                     group.Name,
 		colType:                     group.Type,
 		colEnabled:                  group.Enabled,
@@ -231,13 +230,13 @@ func UpdateWAFIPGroup(ctx context.Context, group *model.OpenFlareWAFIPGroup) err
 }
 
 // ListDueWAFIPGroups returns enabled automatic or subscription IP groups due for synchronization.
-func ListDueWAFIPGroups(ctx context.Context, now time.Time) ([]*model.OpenFlareWAFIPGroup, error) {
+func ListDueWAFIPGroups(ctx context.Context, now time.Time) ([]*WAFIPGroup, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var groups []*model.OpenFlareWAFIPGroup
-	err := conn.Where(
+	var groups []*WAFIPGroup
+	err := conn.Model(&wafIPGroupRow{}).Where(
 		"enabled = ? AND (type = ? OR (type = ? AND subscription_url <> '')) AND (next_sync_at IS NULL OR next_sync_at <= ?)",
 		true, "automatic", "subscription", now,
 	).Order("id asc").Find(&groups).Error
@@ -245,12 +244,12 @@ func ListDueWAFIPGroups(ctx context.Context, now time.Time) ([]*model.OpenFlareW
 }
 
 // UpdateWAFIPGroupSyncResult persists IP group sync outcome fields.
-func UpdateWAFIPGroupSyncResult(ctx context.Context, group *model.OpenFlareWAFIPGroup) error {
+func UpdateWAFIPGroupSyncResult(ctx context.Context, group *WAFIPGroup) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Model(&model.OpenFlareWAFIPGroup{}).Where("id = ?", group.ID).Updates(map[string]any{
+	return conn.Model(&wafIPGroupRow{}).Where("id = ?", group.ID).Updates(map[string]any{
 		"ip_list":             group.IPList,
 		"ext_ips":             group.ExtIPs,
 		"last_synced_at":      group.LastSyncedAt,
@@ -267,17 +266,17 @@ func DeleteWAFIPGroup(ctx context.Context, id uint) error {
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Delete(&model.OpenFlareWAFIPGroup{}, id).Error
+	return conn.Delete(&wafIPGroupRow{}, id).Error
 }
 
 // ListAllWAFRuleGroupBindings returns all rule group bindings ordered by sequence and ID.
-func ListAllWAFRuleGroupBindings(ctx context.Context) ([]model.OpenFlareWAFRuleGroupBinding, error) {
+func ListAllWAFRuleGroupBindings(ctx context.Context) ([]WAFRuleGroupBinding, error) {
 	conn := db.DB(db.WithPrimaryReads(ctx))
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var bindings []model.OpenFlareWAFRuleGroupBinding
-	if err := conn.Session(&gorm.Session{}).Order("sequence asc").Order("id asc").Find(&bindings).Error; err != nil {
+	var bindings []WAFRuleGroupBinding
+	if err := conn.Session(&gorm.Session{}).Model(&wafBindingRow{}).Order("sequence asc").Order("id asc").Find(&bindings).Error; err != nil {
 		return nil, err
 	}
 	return bindings, nil
@@ -290,7 +289,7 @@ func ListWAFRuleGroupBoundRouteIDs(ctx context.Context, groupID uint) ([]uint, e
 		return nil, db.ErrDatabaseNotInitialized
 	}
 	var ids []uint
-	if err := conn.Session(&gorm.Session{}).Model(&model.OpenFlareWAFRuleGroupBinding{}).
+	if err := conn.Session(&gorm.Session{}).Model(&wafBindingRow{}).
 		Where(colGroupID+" = ?", groupID).Pluck(colRouteID, &ids).Error; err != nil {
 		return nil, err
 	}
@@ -307,7 +306,7 @@ func DeleteWAFRuleGroupSites(ctx context.Context, groupID uint, routeIDs []uint)
 		}
 		for batch := range slices.Chunk(routeIDs, wafSiteBatchSize) {
 			result := tx.Where("rule_group_id = ? AND proxy_route_id IN ?", groupID, batch).
-				Delete(&model.OpenFlareWAFRuleGroupBinding{})
+				Delete(&wafBindingRow{})
 			if result.Error != nil {
 				return result.Error
 			}
@@ -322,13 +321,13 @@ func DeleteWAFRuleGroupSites(ctx context.Context, groupID uint, routeIDs []uint)
 }
 
 // ListWAFRuleGroupBindingsByRouteID returns bindings for one proxy route in sequence order.
-func ListWAFRuleGroupBindingsByRouteID(ctx context.Context, routeID uint) ([]model.OpenFlareWAFRuleGroupBinding, error) {
+func ListWAFRuleGroupBindingsByRouteID(ctx context.Context, routeID uint) ([]WAFRuleGroupBinding, error) {
 	conn := db.DB(db.WithPrimaryReads(ctx))
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var bindings []model.OpenFlareWAFRuleGroupBinding
-	if err := conn.Where(colRouteID+" = ?", routeID).Order("sequence asc").Order("id asc").Find(&bindings).Error; err != nil {
+	var bindings []WAFRuleGroupBinding
+	if err := conn.Model(&wafBindingRow{}).Where(colRouteID+" = ?", routeID).Order("sequence asc").Order("id asc").Find(&bindings).Error; err != nil {
 		return nil, err
 	}
 	return bindings, nil
@@ -347,7 +346,7 @@ func syncWAFBindingIDSequence(tx *gorm.DB) error {
 	`).Error
 }
 
-func insertWAFRuleGroupBindings(tx *gorm.DB, bindings []model.OpenFlareWAFRuleGroupBinding) error {
+func insertWAFRuleGroupBindings(tx *gorm.DB, bindings []wafBindingRow) error {
 	if len(bindings) == 0 {
 		return nil
 	}
@@ -357,16 +356,16 @@ func insertWAFRuleGroupBindings(tx *gorm.DB, bindings []model.OpenFlareWAFRuleGr
 	return tx.Create(&bindings).Error
 }
 
-func replaceWAFBindings(ctx context.Context, column string, ownerID uint, targetIDs []uint, build func(index int, targetID uint) model.OpenFlareWAFRuleGroupBinding) error {
+func replaceWAFBindings(ctx context.Context, column string, ownerID uint, targetIDs []uint, build func(index int, targetID uint) wafBindingRow) error {
 	return db.WithinTx(ctx, func(txCtx context.Context) error {
 		tx := db.DB(txCtx)
 		if tx == nil {
 			return db.ErrDatabaseNotInitialized
 		}
-		if err := tx.Where(column+" = ?", ownerID).Delete(&model.OpenFlareWAFRuleGroupBinding{}).Error; err != nil {
+		if err := tx.Where(column+" = ?", ownerID).Delete(&wafBindingRow{}).Error; err != nil {
 			return err
 		}
-		bindings := make([]model.OpenFlareWAFRuleGroupBinding, 0, len(targetIDs))
+		bindings := make([]wafBindingRow, 0, len(targetIDs))
 		for index, targetID := range targetIDs {
 			bindings = append(bindings, build(index, targetID))
 		}
@@ -376,15 +375,15 @@ func replaceWAFBindings(ctx context.Context, column string, ownerID uint, target
 
 // ReplaceWAFRuleGroupBindings replaces all site bindings for a rule group.
 func ReplaceWAFRuleGroupBindings(ctx context.Context, groupID uint, routeIDs []uint) error {
-	return replaceWAFBindings(ctx, colGroupID, groupID, routeIDs, func(index int, routeID uint) model.OpenFlareWAFRuleGroupBinding {
-		return model.OpenFlareWAFRuleGroupBinding{RuleGroupID: groupID, ProxyRouteID: routeID, Sequence: index}
+	return replaceWAFBindings(ctx, colGroupID, groupID, routeIDs, func(index int, routeID uint) wafBindingRow {
+		return wafBindingRow{RuleGroupID: groupID, ProxyRouteID: routeID, Sequence: index}
 	})
 }
 
 // ReplaceWAFSiteRuleGroupBindings replaces all rule group bindings for a proxy route.
 func ReplaceWAFSiteRuleGroupBindings(ctx context.Context, routeID uint, groupIDs []uint) error {
-	return replaceWAFBindings(ctx, colRouteID, routeID, groupIDs, func(index int, groupID uint) model.OpenFlareWAFRuleGroupBinding {
-		return model.OpenFlareWAFRuleGroupBinding{RuleGroupID: groupID, ProxyRouteID: routeID, Sequence: index}
+	return replaceWAFBindings(ctx, colRouteID, routeID, groupIDs, func(index int, groupID uint) wafBindingRow {
+		return wafBindingRow{RuleGroupID: groupID, ProxyRouteID: routeID, Sequence: index}
 	})
 }
 
@@ -395,13 +394,13 @@ func DeleteWAFRuleGroupWithBindings(ctx context.Context, groupID uint) error {
 		if tx == nil {
 			return db.ErrDatabaseNotInitialized
 		}
-		var group model.OpenFlareWAFRuleGroup
+		var group wafRuleGroupRow
 		if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).Select("id").Take(&group, groupID).Error; err != nil {
 			return err
 		}
-		if err := tx.Where(colGroupID+" = ?", groupID).Delete(&model.OpenFlareWAFRuleGroupBinding{}).Error; err != nil {
+		if err := tx.Where(colGroupID+" = ?", groupID).Delete(&wafBindingRow{}).Error; err != nil {
 			return err
 		}
-		return tx.Delete(&model.OpenFlareWAFRuleGroup{}, groupID).Error
+		return tx.Delete(&wafRuleGroupRow{}, groupID).Error
 	})
 }

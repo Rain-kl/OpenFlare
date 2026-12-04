@@ -7,16 +7,18 @@ import (
 	"context"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/security/internal/store"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
+// WAFWhitelistEntry exempts requests whose domain and path match.
+type WAFWhitelistEntry = store.WAFWhitelistEntry // @name model.OpenFlareWAFWhitelistEntry
+
 // ListWAFWhitelist returns global whitelist entries in creation order.
-func ListWAFWhitelist(ctx context.Context) ([]model.OpenFlareWAFWhitelistEntry, error) {
+func ListWAFWhitelist(ctx context.Context) ([]WAFWhitelistEntry, error) {
 	return store.ListWAFWhitelist(ctx)
 }
 
 // SaveWAFWhitelistEntry creates an entry or updates one at entry.ID.
-func SaveWAFWhitelistEntry(ctx context.Context, entry *model.OpenFlareWAFWhitelistEntry) error {
+func SaveWAFWhitelistEntry(ctx context.Context, entry *WAFWhitelistEntry) error {
 	return store.SaveWAFWhitelistEntry(ctx, entry)
 }
 

@@ -13,7 +13,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/waf"
 	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
-	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -32,13 +31,13 @@ func TestBuildSnapshotRejectsOversizedAggregateWAFIPGroups(t *testing.T) {
 
 	groupIDs := make([]uint, 0, 12)
 	for index := 0; index < 12; index++ {
-		group := &model.OpenFlareWAFIPGroup{
+		group := &cpsecurity.WAFIPGroup{
 			Name:    "aggregate-" + strings.Repeat("x", index),
 			Type:    "manual",
 			Enabled: true,
 			IPList:  string(ipList),
 		}
-		require.NoError(t, db.DB(ctx).Create(group).Error)
+		require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, group))
 		groupIDs = append(groupIDs, group.ID)
 	}
 	createSnapshotRule(t, ctx, "oversized-aggregate", snapshotIPMatchGraphForGroups(groupIDs))
@@ -57,10 +56,10 @@ func TestWAFGraphSnapshotPreservesOrderAndGraphReferences(t *testing.T) {
 	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, route))
 	createSnapshotZoneDomains(t, ctx, route, route.SiteName)
 
-	referenced := &model.OpenFlareWAFIPGroup{Name: "referenced", Type: "manual", Enabled: true, IPList: `["192.0.2.1"]`}
-	unused := &model.OpenFlareWAFIPGroup{Name: "unused", Type: "manual", Enabled: true, IPList: `["198.51.100.1"]`}
-	require.NoError(t, db.DB(ctx).Create(referenced).Error)
-	require.NoError(t, db.DB(ctx).Create(unused).Error)
+	referenced := &cpsecurity.WAFIPGroup{Name: "referenced", Type: "manual", Enabled: true, IPList: `["192.0.2.1"]`}
+	unused := &cpsecurity.WAFIPGroup{Name: "unused", Type: "manual", Enabled: true, IPList: `["198.51.100.1"]`}
+	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, referenced))
+	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, unused))
 
 	customA := createSnapshotRule(t, ctx, "custom-a", waf.DefaultRuleGraph())
 	customB := createSnapshotRule(t, ctx, "custom-b", snapshotIPMatchGraph(referenced.ID))
@@ -113,18 +112,18 @@ func TestBuildSnapshotRejectsInvalidWAFGraph(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	invalid := &model.OpenFlareWAFRuleGroup{Name: "invalid", Enabled: true, Graph: `{"schema_version":1,"nodes":[],"edges":[]}`, Revision: 1}
-	require.NoError(t, db.DB(ctx).Create(invalid).Error)
+	invalid := &cpsecurity.WAFRuleGroup{Name: "invalid", Enabled: true, Graph: `{"schema_version":1,"nodes":[],"edges":[]}`, Revision: 1}
+	require.NoError(t, cpsecurity.CreateWAFRuleGroup(ctx, invalid))
 	_, err := buildSnapshotWAFDocument(ctx, nil)
 	require.ErrorContains(t, err, "invalid")
 }
 
-func createSnapshotRule(t *testing.T, ctx context.Context, name string, graph waf.RuleGraph) *model.OpenFlareWAFRuleGroup {
+func createSnapshotRule(t *testing.T, ctx context.Context, name string, graph waf.RuleGraph) *cpsecurity.WAFRuleGroup {
 	t.Helper()
 	raw, err := json.Marshal(graph)
 	require.NoError(t, err)
-	rule := &model.OpenFlareWAFRuleGroup{Name: name, Enabled: true, Graph: string(raw), Revision: 1}
-	require.NoError(t, db.DB(ctx).Create(rule).Error)
+	rule := &cpsecurity.WAFRuleGroup{Name: name, Enabled: true, Graph: string(raw), Revision: 1}
+	require.NoError(t, cpsecurity.CreateWAFRuleGroup(ctx, rule))
 	return rule
 }
 
@@ -162,7 +161,7 @@ func TestWAFSnapshotResolvesCurrentAttackGroupLevels(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	group := model.OpenFlareAttackGroup{Name: "Ruleset", Levels: map[string]string{"sql_injection": "observe", "malformed_http": "off"}}
+	group := cpsecurity.AttackGroup{Name: "Ruleset", Levels: map[string]string{"sql_injection": "observe", "malformed_http": "off"}}
 	require.NoError(t, cpsecurity.SaveAttackGroup(ctx, &group))
 	graph := waf.DefaultRuleGraph()
 	graph.Nodes = append(graph.Nodes, waf.RuleNode{

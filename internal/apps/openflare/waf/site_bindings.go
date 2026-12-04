@@ -11,7 +11,6 @@ import (
 
 	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 )
 
@@ -111,7 +110,7 @@ func EnsureDefaultRuleGroup(ctx context.Context) error {
 	if marshalErr != nil {
 		return marshalErr
 	}
-	group := &model.OpenFlareWAFRuleGroup{
+	group := &cpsecurity.WAFRuleGroup{
 		Name: "Global rule group", Enabled: true, IsGlobal: true, Graph: string(graph), Revision: 1,
 	}
 	return cpsecurity.CreateWAFRuleGroup(ctx, group)

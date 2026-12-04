@@ -9,26 +9,28 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/security/internal/store"
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
+// PoWPolicy is a site's independent proof-of-work policy.
+type PoWPolicy = store.PoWPolicy
+
 // ListPoWPolicies returns independently configured site PoW policies.
-func ListPoWPolicies(ctx context.Context) ([]model.OpenFlarePoWPolicy, error) {
+func ListPoWPolicies(ctx context.Context) ([]PoWPolicy, error) {
 	return store.ListPoWPolicies(ctx)
 }
 
 // GetPoWPolicy returns a site's stored policy if configured.
-func GetPoWPolicy(ctx context.Context, routeID uint) (*model.OpenFlarePoWPolicy, error) {
+func GetPoWPolicy(ctx context.Context, routeID uint) (*PoWPolicy, error) {
 	return store.GetPoWPolicy(ctx, routeID)
 }
 
 // SavePoWPolicy replaces a site's PoW policy.
-func SavePoWPolicy(ctx context.Context, policy model.OpenFlarePoWPolicy) error {
+func SavePoWPolicy(ctx context.Context, policy PoWPolicy) error {
 	return SetPoWPolicy(ctx, policy, false)
 }
 
 // SetPoWPolicy updates a site's PoW policy inside a route-locked transaction, optionally preserving config.
-func SetPoWPolicy(ctx context.Context, policy model.OpenFlarePoWPolicy, preserveConfig bool) error {
+func SetPoWPolicy(ctx context.Context, policy PoWPolicy, preserveConfig bool) error {
 	return db.WithinTx(ctx, func(txCtx context.Context) error {
 		if _, err := cpsite.LockRoute(txCtx, policy.RouteID); err != nil {
 			return err

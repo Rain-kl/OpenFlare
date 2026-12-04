@@ -13,7 +13,6 @@ import (
 	"unicode/utf8"
 
 	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/routeidentity"
 )
@@ -36,7 +35,10 @@ type whitelistEntryInput struct {
 	Path string `json:"path" binding:"required" maxLength:"1024"`
 }
 
-func listWhitelistEntries(ctx context.Context) ([]model.OpenFlareWAFWhitelistEntry, error) {
+// WhitelistEntryView describes one request whitelist rule.
+type WhitelistEntryView = cpsecurity.WAFWhitelistEntry // @name model.OpenFlareWAFWhitelistEntry
+
+func listWhitelistEntries(ctx context.Context) ([]WhitelistEntryView, error) {
 	return cpsecurity.ListWAFWhitelist(ctx)
 }
 
@@ -44,7 +46,7 @@ func deleteWhitelistEntry(ctx context.Context, id uint) error {
 	return cpsecurity.DeleteWAFWhitelistEntry(ctx, id)
 }
 
-func saveWhitelistEntry(ctx context.Context, id uint, input whitelistEntryInput) (*model.OpenFlareWAFWhitelistEntry, error) {
+func saveWhitelistEntry(ctx context.Context, id uint, input whitelistEntryInput) (*WhitelistEntryView, error) {
 	domain, err := routeidentity.NormalizeDomain(strings.TrimSuffix(strings.TrimSpace(input.Domain), "."))
 	if err != nil {
 		return nil, &RuleValidationError{Err: errors.New(errWhitelistDomain)}
@@ -53,7 +55,7 @@ func saveWhitelistEntry(ctx context.Context, id uint, input whitelistEntryInput)
 	if err := validateWhitelistPath(input.PathMatch, path); err != nil {
 		return nil, &RuleValidationError{Err: err}
 	}
-	entry := &model.OpenFlareWAFWhitelistEntry{ID: id, Domain: domain, PathMatch: input.PathMatch, Path: path}
+	entry := &cpsecurity.WAFWhitelistEntry{ID: id, Domain: domain, PathMatch: input.PathMatch, Path: path}
 	if err := cpsecurity.SaveWAFWhitelistEntry(ctx, entry); err != nil {
 		return nil, err
 	}

@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -39,9 +41,9 @@ func setupSecurityTest(t *testing.T) (*gin.Engine, adminSeed, func()) {
 		&model.AccessToken{},
 		&model.Origin{},
 		&model.ProxyRoute{},
-		&model.OpenFlareWAFRuleGroup{},
-		&model.OpenFlareWAFRuleGroupBinding{},
-		&model.OpenFlareWAFIPGroup{},
+		&fixtures.OpenFlareWAFRuleGroup{},
+		&fixtures.OpenFlareWAFRuleGroupBinding{},
+		&fixtures.OpenFlareWAFIPGroup{},
 		&model.TLSCertificate{},
 		&model.Zone{},
 		&model.ZoneDomain{},

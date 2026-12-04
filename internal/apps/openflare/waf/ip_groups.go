@@ -15,7 +15,6 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 const (
@@ -212,7 +211,7 @@ func decodeIPGroupExtIPs(raw string) ([]ipGroupExtIP, error) {
 	return extIPs, nil
 }
 
-func pruneIPGroupExtIPs(group *model.OpenFlareWAFIPGroup, ipList []string) error {
+func pruneIPGroupExtIPs(group *cpsecurity.WAFIPGroup, ipList []string) error {
 	if group == nil {
 		return nil
 	}
@@ -332,7 +331,7 @@ func nextIPGroupSyncAt(groupType string, enabled bool, interval int, current *ti
 	return &next
 }
 
-func buildIPGroup(group *model.OpenFlareWAFIPGroup, input IPGroupInput) (*model.OpenFlareWAFIPGroup, error) {
+func buildIPGroup(group *cpsecurity.WAFIPGroup, input IPGroupInput) (*cpsecurity.WAFIPGroup, error) {
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
 		return nil, errors.New("IP group name must not be empty")
@@ -376,7 +375,7 @@ func buildIPGroup(group *model.OpenFlareWAFIPGroup, input IPGroupInput) (*model.
 		return nil, err
 	}
 	if group == nil {
-		group = &model.OpenFlareWAFIPGroup{}
+		group = &cpsecurity.WAFIPGroup{}
 		group.ExtIPs = "[]"
 	}
 	group.Name = name
@@ -397,7 +396,7 @@ func buildIPGroup(group *model.OpenFlareWAFIPGroup, input IPGroupInput) (*model.
 	return group, nil
 }
 
-func buildIPGroupView(group *model.OpenFlareWAFIPGroup, referenceCount int) (IPGroupView, error) {
+func buildIPGroupView(group *cpsecurity.WAFIPGroup, referenceCount int) (IPGroupView, error) {
 	if group == nil {
 		return IPGroupView{}, errors.New("waf ip group is nil")
 	}

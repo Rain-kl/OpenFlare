@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
@@ -32,8 +34,8 @@ func setupIPGroupSyncTestDB(t *testing.T) func() {
 	})
 	require.NoError(t, err)
 	require.NoError(t, sqliteDB.AutoMigrate(
-		&model.OpenFlareWAFRuleGroup{},
-		&model.OpenFlareWAFIPGroup{},
+		&fixtures.OpenFlareWAFRuleGroup{},
+		&fixtures.OpenFlareWAFIPGroup{},
 	))
 
 	db.SetDB(sqliteDB)
@@ -234,26 +236,26 @@ func TestListDueOpenFlareWAFIPGroups(t *testing.T) {
 	past := time.Now().UTC().Add(-time.Hour)
 	future := time.Now().UTC().Add(time.Hour)
 
-	dueAuto := &model.OpenFlareWAFIPGroup{
+	dueAuto := &cpsecurity.WAFIPGroup{
 		Name: "due auto", Type: wafIPGroupTypeAutomatic, Enabled: true,
 		IPList: "[]", AutoConfig: "{}", ExtIPs: "[]", NextSyncAt: &past,
 	}
 	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, dueAuto))
 
-	futureAuto := &model.OpenFlareWAFIPGroup{
+	futureAuto := &cpsecurity.WAFIPGroup{
 		Name: "future auto", Type: wafIPGroupTypeAutomatic, Enabled: true,
 		IPList: "[]", AutoConfig: "{}", ExtIPs: "[]", NextSyncAt: &future,
 	}
 	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, futureAuto))
 
-	dueSub := &model.OpenFlareWAFIPGroup{
+	dueSub := &cpsecurity.WAFIPGroup{
 		Name: "due sub", Type: wafIPGroupTypeSubscription, Enabled: true,
 		IPList: "[]", AutoConfig: "{}", ExtIPs: "[]",
 		SubscriptionURL: "https://example.com/list", NextSyncAt: &past,
 	}
 	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, dueSub))
 
-	manual := &model.OpenFlareWAFIPGroup{
+	manual := &cpsecurity.WAFIPGroup{
 		Name: "manual", Type: wafIPGroupTypeManual, Enabled: true,
 		IPList: "[]", AutoConfig: "{}", ExtIPs: "[]", NextSyncAt: &past,
 	}

@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication/internal/store"
 	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
@@ -36,16 +38,16 @@ func setupConfigVersionTestDB(t *testing.T) func() {
 	require.NoError(t, err)
 	require.NoError(t, sqliteDB.AutoMigrate(
 		&model.ProxyRoute{},
-		&model.OpenFlarePoWPolicy{},
+		&fixtures.OpenFlarePoWPolicy{},
 		&model.Zone{},
 		&model.ZoneDomain{},
 		&store.ConfigVersionRow{},
 		&store.SnapshotState{},
-		&model.OpenFlareWAFRuleGroup{},
-		&model.OpenFlareAttackGroup{},
-		&model.OpenFlareWAFWhitelistEntry{},
-		&model.OpenFlareWAFRuleGroupBinding{},
-		&model.OpenFlareWAFIPGroup{},
+		&fixtures.OpenFlareWAFRuleGroup{},
+		&fixtures.OpenFlareAttackGroup{},
+		&fixtures.OpenFlareWAFWhitelistEntry{},
+		&fixtures.OpenFlareWAFRuleGroupBinding{},
+		&fixtures.OpenFlareWAFIPGroup{},
 		&model.SystemConfig{},
 	))
 
@@ -140,8 +142,8 @@ func TestBuildCurrentConfigBundleEnablesGlobalPoWWithoutExplicitBinding(t *testi
 	require.NoError(t, err)
 	graphJSON, err := json.Marshal(snapshotPoWGraph())
 	require.NoError(t, err)
-	globalGroup.Graph = string(graphJSON)
-	require.NoError(t, db.DB(ctx).Model(globalGroup).Update("graph", globalGroup.Graph).Error)
+	_, err = cpsecurity.UpdateWAFRuleGraph(ctx, globalGroup.ID, globalGroup.Revision, string(graphJSON))
+	require.NoError(t, err)
 
 	bundle, err := buildCurrentConfigBundle(ctx)
 	require.NoError(t, err)

@@ -7,8 +7,9 @@ import (
 	"context"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,7 +23,7 @@ func setupWAFBindingsTestDB(t *testing.T) func() {
 		DisableForeignKeyConstraintWhenMigrating: true,
 	})
 	require.NoError(t, err)
-	require.NoError(t, sqliteDB.AutoMigrate(&model.OpenFlareWAFRuleGroupBinding{}))
+	require.NoError(t, sqliteDB.AutoMigrate(&fixtures.OpenFlareWAFRuleGroupBinding{}))
 
 	db.SetDB(sqliteDB)
 	return func() {
@@ -37,7 +38,7 @@ func TestReplaceOpenFlareWAFRuleGroupBindingsAfterExplicitHighID(t *testing.T) {
 
 	conn := db.DB(ctx)
 	require.NotNil(t, conn)
-	require.NoError(t, conn.Create(&model.OpenFlareWAFRuleGroupBinding{
+	require.NoError(t, conn.Create(&fixtures.OpenFlareWAFRuleGroupBinding{
 		ID:           50,
 		RuleGroupID:  1,
 		ProxyRouteID: 1,
@@ -45,7 +46,7 @@ func TestReplaceOpenFlareWAFRuleGroupBindingsAfterExplicitHighID(t *testing.T) {
 
 	require.NoError(t, ReplaceWAFRuleGroupBindings(ctx, 2, []uint{2, 3}))
 
-	var bindings []model.OpenFlareWAFRuleGroupBinding
+	var bindings []fixtures.OpenFlareWAFRuleGroupBinding
 	require.NoError(t, conn.Where("rule_group_id = ?", 2).Order("proxy_route_id asc").Find(&bindings).Error)
 	require.Len(t, bindings, 2)
 	assert.Equal(t, uint(2), bindings[0].ProxyRouteID)

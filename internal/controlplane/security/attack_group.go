@@ -7,8 +7,10 @@ import (
 	"context"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/security/internal/store"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
+
+// AttackGroup contains default category levels and overrides for individual rules.
+type AttackGroup = store.AttackGroup // @name model.OpenFlareAttackGroup
 
 // ErrAttackGroupReferenced indicates deletion would leave a dangling WAF reference.
 var ErrAttackGroupReferenced = store.ErrAttackGroupReferenced
@@ -19,11 +21,11 @@ func DeleteAttackGroup(ctx context.Context, id uint, referenced func(string) (bo
 }
 
 // ListAttackGroups returns all groups or only the supplied IDs.
-func ListAttackGroups(ctx context.Context, ids []uint) ([]model.OpenFlareAttackGroup, error) {
+func ListAttackGroups(ctx context.Context, ids []uint) ([]AttackGroup, error) {
 	return store.ListAttackGroups(ctx, ids)
 }
 
 // SaveAttackGroup creates a group or updates one at group.ID.
-func SaveAttackGroup(ctx context.Context, group *model.OpenFlareAttackGroup) error {
+func SaveAttackGroup(ctx context.Context, group *AttackGroup) error {
 	return store.SaveAttackGroup(ctx, group)
 }
