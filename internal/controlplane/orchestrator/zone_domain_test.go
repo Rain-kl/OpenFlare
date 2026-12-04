@@ -9,7 +9,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -21,7 +20,7 @@ func TestDeleteUnlinkedDomainKeepsDomainAndPointingMembershipConsistent(t *testi
 		routeID := uint(9)
 		domain := fixtures.ZoneDomain{ZoneID: 1, Domain: "idle.example.com", ProxyRouteID: &routeID}
 		require.NoError(t, conn.Create(&domain).Error)
-		member := model.CFPointingMember{GroupID: 1, ZoneDomainID: domain.ID}
+		member := fixtures.CFPointingMember{GroupID: 1, ZoneDomainID: domain.ID}
 		require.NoError(t, conn.Create(&member).Error)
 
 		removed, err := DeleteUnlinkedDomain(ctx, domain.ZoneID, domain.ID)

@@ -10,7 +10,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -23,7 +22,7 @@ func setupZoneTestDB(t *testing.T) *gorm.DB {
 		DisableForeignKeyConstraintWhenMigrating: true,
 	})
 	require.NoError(t, err)
-	require.NoError(t, sqliteDB.AutoMigrate(&fixtures.Zone{}, &fixtures.ZoneDomain{}, &model.CFPointingMember{}))
+	require.NoError(t, sqliteDB.AutoMigrate(&fixtures.Zone{}, &fixtures.ZoneDomain{}, &fixtures.CFPointingMember{}))
 	db.SetDB(sqliteDB)
 	t.Cleanup(func() { db.SetDB(nil) })
 	return sqliteDB

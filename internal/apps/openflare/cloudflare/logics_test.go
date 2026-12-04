@@ -33,7 +33,7 @@ func TestCheckNodeFailoverContinuesAfterDispatchError(t *testing.T) {
 	if err := db.DB(ctx).Create(&backup).Error; err != nil {
 		t.Fatalf("Create(backup) error = %v", err)
 	}
-	if err := db.DB(ctx).Model(group).Update("backup_node_id", backup.ID).Error; err != nil {
+	if err := db.DB(ctx).Model(&fixtures.CFPointingGroup{ID: group.ID}).Update("backup_node_id", backup.ID).Error; err != nil {
 		t.Fatalf("Update(group backup) error = %v", err)
 	}
 
@@ -41,11 +41,11 @@ func TestCheckNodeFailoverContinuesAfterDispatchError(t *testing.T) {
 	if err := db.DB(ctx).Create(&zoneDomain).Error; err != nil {
 		t.Fatalf("Create(zoneDomain) error = %v", err)
 	}
-	secondGroup := model.CFPointingGroup{Name: "secondary", PrimaryNodeID: group.PrimaryNodeID, BackupNodeID: &backup.ID, ActiveNodeID: group.PrimaryNodeID, Enabled: true}
+	secondGroup := fixtures.CFPointingGroup{Name: "secondary", PrimaryNodeID: group.PrimaryNodeID, BackupNodeID: &backup.ID, ActiveNodeID: group.PrimaryNodeID, Enabled: true}
 	if err := db.DB(ctx).Create(&secondGroup).Error; err != nil {
 		t.Fatalf("Create(secondGroup) error = %v", err)
 	}
-	secondMember := model.CFPointingMember{GroupID: secondGroup.ID, ZoneDomainID: zoneDomain.ID, SyncStatus: model.CFMemberSyncPending}
+	secondMember := fixtures.CFPointingMember{GroupID: secondGroup.ID, ZoneDomainID: zoneDomain.ID, SyncStatus: pointing.CFMemberSyncPending}
 	if err := db.DB(ctx).Create(&secondMember).Error; err != nil {
 		t.Fatalf("Create(secondMember) error = %v", err)
 	}
@@ -92,7 +92,7 @@ func TestBatchEnableProxyContinuesAfterDispatchError(t *testing.T) {
 	if err := db.DB(ctx).Create(&zoneDomain).Error; err != nil {
 		t.Fatalf("Create(zoneDomain) error = %v", err)
 	}
-	secondMember := model.CFPointingMember{GroupID: firstMember.GroupID, ZoneDomainID: zoneDomain.ID}
+	secondMember := fixtures.CFPointingMember{GroupID: firstMember.GroupID, ZoneDomainID: zoneDomain.ID}
 	if err := db.DB(ctx).Create(&secondMember).Error; err != nil {
 		t.Fatalf("Create(secondMember) error = %v", err)
 	}
@@ -176,7 +176,7 @@ func TestMoveMemberAndBatchOperations(t *testing.T) {
 	sourceGroupID := member1.GroupID
 
 	// Create target group
-	targetGroup := model.CFPointingGroup{
+	targetGroup := fixtures.CFPointingGroup{
 		Name:           "secondary",
 		PrimaryNodeID:  1,
 		ActiveNodeID:   1,
@@ -220,8 +220,8 @@ func TestMoveMemberAndBatchOperations(t *testing.T) {
 		if updated.GroupID != targetGroup.ID {
 			t.Errorf("member GroupID = %d, want %d", updated.GroupID, targetGroup.ID)
 		}
-		if updated.SyncStatus != model.CFMemberSyncPending {
-			t.Errorf("member SyncStatus = %s, want %s", updated.SyncStatus, model.CFMemberSyncPending)
+		if updated.SyncStatus != pointing.CFMemberSyncPending {
+			t.Errorf("member SyncStatus = %s, want %s", updated.SyncStatus, pointing.CFMemberSyncPending)
 		}
 		if updated.LastError != "" {
 			t.Errorf("member LastError = %q, want empty", updated.LastError)
@@ -257,8 +257,8 @@ func TestMoveMemberAndBatchOperations(t *testing.T) {
 		if err := db.DB(ctx).Create(&domain3).Error; err != nil {
 			t.Fatalf("Create(domain3) error = %v", err)
 		}
-		member2 := model.CFPointingMember{GroupID: sourceGroupID, ZoneDomainID: domain2.ID, Proxied: false, SyncStatus: model.CFMemberSyncOK}
-		member3 := model.CFPointingMember{GroupID: sourceGroupID, ZoneDomainID: domain3.ID, Proxied: true, SyncStatus: model.CFMemberSyncOK}
+		member2 := fixtures.CFPointingMember{GroupID: sourceGroupID, ZoneDomainID: domain2.ID, Proxied: false, SyncStatus: pointing.CFMemberSyncOK}
+		member3 := fixtures.CFPointingMember{GroupID: sourceGroupID, ZoneDomainID: domain3.ID, Proxied: true, SyncStatus: pointing.CFMemberSyncOK}
 		if err := db.DB(ctx).Create(&member2).Error; err != nil {
 			t.Fatalf("Create(member2) error = %v", err)
 		}
@@ -283,8 +283,8 @@ func TestMoveMemberAndBatchOperations(t *testing.T) {
 			if m.GroupID != targetGroup.ID {
 				t.Errorf("member %d GroupID = %d, want %d", mid, m.GroupID, targetGroup.ID)
 			}
-			if m.SyncStatus != model.CFMemberSyncPending {
-				t.Errorf("member %d SyncStatus = %s, want %s", mid, m.SyncStatus, model.CFMemberSyncPending)
+			if m.SyncStatus != pointing.CFMemberSyncPending {
+				t.Errorf("member %d SyncStatus = %s, want %s", mid, m.SyncStatus, pointing.CFMemberSyncPending)
 			}
 			if m.LastError != "" {
 				t.Errorf("member %d LastError = %q, want empty", mid, m.LastError)
@@ -309,8 +309,8 @@ func TestMoveMemberAndBatchOperations(t *testing.T) {
 		if err := db.DB(ctx).Create(&domain5).Error; err != nil {
 			t.Fatalf("Create(domain5) error = %v", err)
 		}
-		member4 := model.CFPointingMember{GroupID: targetGroup.ID, ZoneDomainID: domain4.ID, Proxied: false, SyncStatus: model.CFMemberSyncOK}
-		member5 := model.CFPointingMember{GroupID: targetGroup.ID, ZoneDomainID: domain5.ID, Proxied: true, SyncStatus: model.CFMemberSyncOK}
+		member4 := fixtures.CFPointingMember{GroupID: targetGroup.ID, ZoneDomainID: domain4.ID, Proxied: false, SyncStatus: pointing.CFMemberSyncOK}
+		member5 := fixtures.CFPointingMember{GroupID: targetGroup.ID, ZoneDomainID: domain5.ID, Proxied: true, SyncStatus: pointing.CFMemberSyncOK}
 		if err := db.DB(ctx).Create(&member4).Error; err != nil {
 			t.Fatalf("Create(member4) error = %v", err)
 		}

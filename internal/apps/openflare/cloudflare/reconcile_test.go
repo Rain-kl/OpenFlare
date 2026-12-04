@@ -68,7 +68,7 @@ func setupCloudflareLogicDB(t *testing.T) (context.Context, uint) {
 		t.Fatalf("gorm.Open() error = %v", err)
 	}
 	if err := conn.AutoMigrate(
-		&model.CFConnection{}, &model.CFPointingGroup{}, &model.CFPointingMember{},
+		&fixtures.CFConnection{}, &fixtures.CFPointingGroup{}, &fixtures.CFPointingMember{},
 		&fixtures.Zone{}, &fixtures.ZoneDomain{}, &model.OpenFlareNode{}, &fixtures.DNSAccount{},
 	); err != nil {
 		t.Fatalf("AutoMigrate() error = %v", err)
@@ -80,7 +80,7 @@ func setupCloudflareLogicDB(t *testing.T) (context.Context, uint) {
 	if err != nil {
 		t.Fatalf("credential.Seal() error = %v", err)
 	}
-	if err := pointing.UpsertCFConnection(ctx, &model.CFConnection{Source: model.CFConnectionSourceStandalone, Authorization: sealed, Status: model.CFConnectionStatusReady}); err != nil {
+	if err := pointing.UpsertCFConnection(ctx, &pointing.CFConnection{Source: pointing.CFConnectionSourceStandalone, Authorization: sealed, Status: pointing.CFConnectionStatusReady}); err != nil {
 		t.Fatalf("UpsertCFConnection() error = %v", err)
 	}
 	zone := fixtures.Zone{Domain: "example.com"}
@@ -95,11 +95,11 @@ func setupCloudflareLogicDB(t *testing.T) (context.Context, uint) {
 	if err := conn.Create(&domain).Error; err != nil {
 		t.Fatalf("Create(domain) error = %v", err)
 	}
-	group := model.CFPointingGroup{Name: "primary", PrimaryNodeID: node.ID, ActiveNodeID: node.ID, DefaultProxied: true, Enabled: true}
+	group := fixtures.CFPointingGroup{Name: "primary", PrimaryNodeID: node.ID, ActiveNodeID: node.ID, DefaultProxied: true, Enabled: true}
 	if err := conn.Create(&group).Error; err != nil {
 		t.Fatalf("Create(group) error = %v", err)
 	}
-	member := model.CFPointingMember{GroupID: group.ID, ZoneDomainID: domain.ID, Proxied: true, SyncStatus: model.CFMemberSyncPending}
+	member := fixtures.CFPointingMember{GroupID: group.ID, ZoneDomainID: domain.ID, Proxied: true, SyncStatus: pointing.CFMemberSyncPending}
 	if err := conn.Create(&member).Error; err != nil {
 		t.Fatalf("Create(member) error = %v", err)
 	}
@@ -122,7 +122,7 @@ func TestReconcileMemberCreatesMissingARecord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberByID() error = %v", err)
 	}
-	if member.SyncStatus != model.CFMemberSyncOK || member.CFRecordID != "record-created" || member.DesiredIP != "203.0.113.10" {
+	if member.SyncStatus != pointing.CFMemberSyncOK || member.CFRecordID != "record-created" || member.DesiredIP != "203.0.113.10" {
 		t.Errorf("reconciled member = %+v", member)
 	}
 }
@@ -140,7 +140,7 @@ func TestReconcileMemberRejectsMultipleSameNameARecords(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberByID() error = %v", err)
 	}
-	if member.SyncStatus != model.CFMemberSyncError || member.LastError == "" {
+	if member.SyncStatus != pointing.CFMemberSyncError || member.LastError == "" {
 		t.Errorf("failed member = %+v", member)
 	}
 }
@@ -223,8 +223,8 @@ func TestUpdateMemberDoesNotDispatchWhenGroupIsDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UpdateMember() error = %v", err)
 	}
-	if updated.SyncStatus != model.CFMemberSyncPending {
-		t.Errorf("UpdateMember() sync status = %q, want %q", updated.SyncStatus, model.CFMemberSyncPending)
+	if updated.SyncStatus != pointing.CFMemberSyncPending {
+		t.Errorf("UpdateMember() sync status = %q, want %q", updated.SyncStatus, pointing.CFMemberSyncPending)
 	}
 	if dispatchCount != 0 {
 		t.Errorf("dispatch count = %d, want 0", dispatchCount)

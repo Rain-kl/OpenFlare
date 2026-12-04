@@ -7,7 +7,6 @@ import (
 	"context"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 )
 
@@ -22,26 +21,26 @@ func cfDB(ctx context.Context) (*gorm.DB, error) {
 }
 
 // GetCFConnection returns the global Cloudflare connection.
-func GetCFConnection(ctx context.Context) (*model.CFConnection, error) {
+func GetCFConnection(ctx context.Context) (*CFConnection, error) {
 	conn, err := cfDB(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var item model.CFConnection
+	var item cfConnectionRow
 	if err := conn.First(&item, singletonCFConnectionID).Error; err != nil {
 		return nil, err
 	}
-	return &item, nil
+	return (*CFConnection)(&item), nil
 }
 
 // UpsertCFConnection creates or replaces the global Cloudflare connection.
-func UpsertCFConnection(ctx context.Context, item *model.CFConnection) error {
+func UpsertCFConnection(ctx context.Context, item *CFConnection) error {
 	conn, err := cfDB(ctx)
 	if err != nil {
 		return err
 	}
 	item.ID = singletonCFConnectionID
-	return conn.Save(item).Error
+	return conn.Save((*cfConnectionRow)(item)).Error
 }
 
 // DeleteCFConnection clears the global Cloudflare connection.
@@ -50,20 +49,20 @@ func DeleteCFConnection(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return conn.Delete(&model.CFConnection{}, singletonCFConnectionID).Error
+	return conn.Delete(&cfConnectionRow{}, singletonCFConnectionID).Error
 }
 
 // ListCFPointingGroups lists Cloudflare pointing groups newest first.
-func ListCFPointingGroups(ctx context.Context) ([]model.CFPointingGroup, error) {
+func ListCFPointingGroups(ctx context.Context) ([]CFPointingGroup, error) {
 	conn, err := cfDB(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var items []model.CFPointingGroup
-	if err := conn.Order("id desc").Find(&items).Error; err != nil {
+	var rows []cfPointingGroupRow
+	if err := conn.Order("id desc").Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	return items, nil
+	return pointingGroupsFromRows(rows), nil
 }
 
 // UpdateCFPointingGroupTarget updates the active node or custom-record target.
@@ -72,110 +71,132 @@ func UpdateCFPointingGroupTarget(ctx context.Context, groupID uint, changes map[
 	if err != nil {
 		return err
 	}
-	return conn.Model(&model.CFPointingGroup{}).Where("id = ?", groupID).Updates(changes).Error
+	return conn.Model(&cfPointingGroupRow{}).Where("id = ?", groupID).Updates(changes).Error
 }
 
 // GetCFPointingGroup returns a group by ID.
-func GetCFPointingGroup(ctx context.Context, id uint) (*model.CFPointingGroup, error) {
+func GetCFPointingGroup(ctx context.Context, id uint) (*CFPointingGroup, error) {
 	conn, err := cfDB(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var item model.CFPointingGroup
+	var item cfPointingGroupRow
 	if err := conn.First(&item, id).Error; err != nil {
 		return nil, err
 	}
-	return &item, nil
+	return (*CFPointingGroup)(&item), nil
 }
 
 // CreateCFPointingGroup creates a group.
-func CreateCFPointingGroup(ctx context.Context, item *model.CFPointingGroup) error {
+func CreateCFPointingGroup(ctx context.Context, item *CFPointingGroup) error {
 	conn, err := cfDB(ctx)
 	if err != nil {
 		return err
 	}
-	return conn.Create(item).Error
+	return conn.Create((*cfPointingGroupRow)(item)).Error
 }
 
 // SaveCFPointingGroup persists a group.
-func SaveCFPointingGroup(ctx context.Context, item *model.CFPointingGroup) error {
+func SaveCFPointingGroup(ctx context.Context, item *CFPointingGroup) error {
 	conn, err := cfDB(ctx)
 	if err != nil {
 		return err
 	}
-	return conn.Save(item).Error
+	return conn.Save((*cfPointingGroupRow)(item)).Error
 }
 
 // ListCFPointingMembersByGroupID lists members by group.
-func ListCFPointingMembersByGroupID(ctx context.Context, groupID uint) ([]model.CFPointingMember, error) {
+func ListCFPointingMembersByGroupID(ctx context.Context, groupID uint) ([]CFPointingMember, error) {
 	conn, err := cfDB(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var items []model.CFPointingMember
-	if err := conn.Where("group_id = ?", groupID).Order("id asc").Find(&items).Error; err != nil {
+	var rows []cfPointingMemberRow
+	if err := conn.Where("group_id = ?", groupID).Order("id asc").Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	return items, nil
+	return pointingMembersFromRows(rows), nil
 }
 
 // ListCFPointingMembersByActiveNodeID lists members whose group currently targets a node.
-func ListCFPointingMembersByActiveNodeID(ctx context.Context, nodeID uint) ([]model.CFPointingMember, error) {
+func ListCFPointingMembersByActiveNodeID(ctx context.Context, nodeID uint) ([]CFPointingMember, error) {
 	conn, err := cfDB(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var items []model.CFPointingMember
+	var rows []cfPointingMemberRow
 	err = conn.Table("of_cf_pointing_members AS members").
 		Select("members.*").
 		Joins("JOIN of_cf_pointing_groups AS groups ON groups.id = members.group_id").
 		Where("groups.active_node_id = ? AND groups.enabled = ?", nodeID, true).
-		Order("members.id asc").Scan(&items).Error
-	return items, err
+		Order("members.id asc").Scan(&rows).Error
+	return pointingMembersFromRows(rows), err
 }
 
 // GetCFPointingMember returns a member scoped to its group.
-func GetCFPointingMember(ctx context.Context, groupID, memberID uint) (*model.CFPointingMember, error) {
+func GetCFPointingMember(ctx context.Context, groupID, memberID uint) (*CFPointingMember, error) {
 	conn, err := cfDB(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var item model.CFPointingMember
+	var item cfPointingMemberRow
 	if err := conn.Where("id = ? AND group_id = ?", memberID, groupID).First(&item).Error; err != nil {
 		return nil, err
 	}
-	return &item, nil
+	return (*CFPointingMember)(&item), nil
 }
 
 // GetCFPointingMemberByID returns a member by ID.
-func GetCFPointingMemberByID(ctx context.Context, id uint) (*model.CFPointingMember, error) {
+func GetCFPointingMemberByID(ctx context.Context, id uint) (*CFPointingMember, error) {
 	conn, err := cfDB(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var item model.CFPointingMember
+	var item cfPointingMemberRow
 	if err := conn.First(&item, id).Error; err != nil {
 		return nil, err
 	}
-	return &item, nil
+	return (*CFPointingMember)(&item), nil
+}
+
+func pointingGroupsFromRows(rows []cfPointingGroupRow) []CFPointingGroup {
+	if rows == nil {
+		return nil
+	}
+	items := make([]CFPointingGroup, len(rows))
+	for i := range rows {
+		items[i] = CFPointingGroup(rows[i])
+	}
+	return items
+}
+
+func pointingMembersFromRows(rows []cfPointingMemberRow) []CFPointingMember {
+	if rows == nil {
+		return nil
+	}
+	items := make([]CFPointingMember, len(rows))
+	for i := range rows {
+		items[i] = CFPointingMember(rows[i])
+	}
+	return items
 }
 
 // CreateCFPointingMember creates a member.
-func CreateCFPointingMember(ctx context.Context, item *model.CFPointingMember) error {
+func CreateCFPointingMember(ctx context.Context, item *CFPointingMember) error {
 	conn, err := cfDB(ctx)
 	if err != nil {
 		return err
 	}
-	return conn.Create(item).Error
+	return conn.Create((*cfPointingMemberRow)(item)).Error
 }
 
 // SaveCFPointingMember persists a member.
-func SaveCFPointingMember(ctx context.Context, item *model.CFPointingMember) error {
+func SaveCFPointingMember(ctx context.Context, item *CFPointingMember) error {
 	conn, err := cfDB(ctx)
 	if err != nil {
 		return err
 	}
-	return conn.Save(item).Error
+	return conn.Save((*cfPointingMemberRow)(item)).Error
 }
 
 // UpdateCFPointingMemberColumns updates selected member fields.
@@ -184,16 +205,16 @@ func UpdateCFPointingMemberColumns(ctx context.Context, id uint, changes map[str
 	if err != nil {
 		return err
 	}
-	return conn.Model(&model.CFPointingMember{}).Where("id = ?", id).Updates(changes).Error
+	return conn.Model(&cfPointingMemberRow{}).Where("id = ?", id).Updates(changes).Error
 }
 
 // DeleteCFPointingMember deletes a member.
-func DeleteCFPointingMember(ctx context.Context, item *model.CFPointingMember) error {
+func DeleteCFPointingMember(ctx context.Context, item *CFPointingMember) error {
 	conn, err := cfDB(ctx)
 	if err != nil {
 		return err
 	}
-	return conn.Delete(item).Error
+	return conn.Delete((*cfPointingMemberRow)(item)).Error
 }
 
 // MarkCFPointingGroupMembersPending resets every member after target changes.
@@ -202,8 +223,8 @@ func MarkCFPointingGroupMembersPending(ctx context.Context, groupID uint) error 
 	if err != nil {
 		return err
 	}
-	return conn.Model(&model.CFPointingMember{}).Where("group_id = ?", groupID).
-		Updates(map[string]any{"sync_status": model.CFMemberSyncPending, "last_error": ""}).Error
+	return conn.Model(&cfPointingMemberRow{}).Where("group_id = ?", groupID).
+		Updates(map[string]any{"sync_status": CFMemberSyncPending, "last_error": ""}).Error
 }
 
 // UpdateCFPointingGroupMembersProxied updates proxied state for every member in a group.
@@ -212,7 +233,7 @@ func UpdateCFPointingGroupMembersProxied(ctx context.Context, groupID uint, prox
 	if err != nil {
 		return err
 	}
-	return conn.Model(&model.CFPointingMember{}).Where("group_id = ?", groupID).
+	return conn.Model(&cfPointingMemberRow{}).Where("group_id = ?", groupID).
 		Update("proxied", proxied).Error
 }
 
@@ -223,8 +244,8 @@ func HasPendingCFPointingGroupMembers(ctx context.Context, groupID uint) (bool, 
 		return false, err
 	}
 	var count int64
-	err = conn.Model(&model.CFPointingMember{}).
-		Where("group_id = ? AND sync_status = ?", groupID, model.CFMemberSyncPending).
+	err = conn.Model(&cfPointingMemberRow{}).
+		Where("group_id = ? AND sync_status = ?", groupID, CFMemberSyncPending).
 		Count(&count).Error
 	return count > 0, err
 }
@@ -236,9 +257,9 @@ func DeleteCFPointingGroupAndMembers(ctx context.Context, groupID uint) error {
 		return err
 	}
 	return conn.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("group_id = ?", groupID).Delete(&model.CFPointingMember{}).Error; err != nil {
+		if err := tx.Where("group_id = ?", groupID).Delete(&cfPointingMemberRow{}).Error; err != nil {
 			return err
 		}
-		return tx.Delete(&model.CFPointingGroup{}, groupID).Error
+		return tx.Delete(&cfPointingGroupRow{}, groupID).Error
 	})
 }

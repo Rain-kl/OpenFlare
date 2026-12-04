@@ -16,8 +16,6 @@ import (
 	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/dnsprovider"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
-
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
 )
@@ -38,11 +36,11 @@ func ReconcileMember(ctx context.Context, memberID uint) error {
 	lock.Lock()
 	defer lock.Unlock()
 
-	if err := pointing.UpdateCFPointingMemberColumns(ctx, memberID, map[string]any{memberSyncStatusColumn: model.CFMemberSyncing, memberLastErrorColumn: ""}); err != nil {
+	if err := pointing.UpdateCFPointingMemberColumns(ctx, memberID, map[string]any{memberSyncStatusColumn: pointing.CFMemberSyncing, memberLastErrorColumn: ""}); err != nil {
 		return err
 	}
 	if err := reconcileMember(ctx, memberID); err != nil {
-		if updateErr := pointing.UpdateCFPointingMemberColumns(ctx, memberID, map[string]any{memberSyncStatusColumn: model.CFMemberSyncError, memberLastErrorColumn: err.Error()}); updateErr != nil {
+		if updateErr := pointing.UpdateCFPointingMemberColumns(ctx, memberID, map[string]any{memberSyncStatusColumn: pointing.CFMemberSyncError, memberLastErrorColumn: err.Error()}); updateErr != nil {
 			logger.ErrorF(ctx, "[Cloudflare] persist member sync error failed: member_id=%d error=%v", memberID, updateErr)
 		}
 		return err
@@ -69,7 +67,7 @@ func reconcileMember(ctx context.Context, memberID uint) error {
 	client, zoneID := target.client, target.zoneID
 	input.Name = state.DomainName
 	input.Proxied = state.Member.Proxied
-	if !target.supportsProxy || state.Group.TargetMode == model.CFPointingTargetModeSmartDNS {
+	if !target.supportsProxy || state.Group.TargetMode == pointing.CFPointingTargetModeSmartDNS {
 		input.Proxied = false
 	}
 	input.TTL = groupTTL(&state.Group)
@@ -134,14 +132,14 @@ func reconcileCachedRecord(
 }
 
 func desiredRecordInput(state *pointing.CFPointingMemberContext) (RecordInput, error) {
-	if state.Group.TargetMode == model.CFPointingTargetModeSmartDNS {
+	if state.Group.TargetMode == pointing.CFPointingTargetModeSmartDNS {
 		host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(state.Group.SmartDNSTargetHost)), ".")
 		if !validCNAMEContent(host) {
 			return RecordInput{}, errors.New(errSmartDNSHostInvalid)
 		}
 		return RecordInput{Type: recordTypeCNAME, Content: host}, nil
 	}
-	if state.Group.TargetMode == model.CFPointingTargetModeCustom {
+	if state.Group.TargetMode == pointing.CFPointingTargetModeCustom {
 		recordType := strings.ToUpper(strings.TrimSpace(state.Group.RecordType))
 		content := strings.TrimSpace(state.Group.RecordContent)
 		if !validCustomRecordType(recordType) || !validCustomRecordContent(recordType, content) {
@@ -161,7 +159,7 @@ func markMemberSynced(ctx context.Context, memberID uint, target memberDNSTarget
 	now := time.Now()
 	columns := map[string]any{
 		"cf_zone_id": target.zoneID, "cf_record_id": recordID, "dns_account_id": target.accountID, "desired_ip": ip,
-		memberSyncStatusColumn: model.CFMemberSyncOK, memberLastErrorColumn: "", "synced_at": &now,
+		memberSyncStatusColumn: pointing.CFMemberSyncOK, memberLastErrorColumn: "", "synced_at": &now,
 	}
 	if !target.supportsProxy {
 		columns["proxied"] = false
@@ -198,9 +196,9 @@ func DeleteManagedRecord(ctx context.Context, memberID uint) error {
 	}
 	recordType := "A"
 	switch state.Group.TargetMode {
-	case model.CFPointingTargetModeSmartDNS:
+	case pointing.CFPointingTargetModeSmartDNS:
 		recordType = recordTypeCNAME
-	case model.CFPointingTargetModeCustom:
+	case pointing.CFPointingTargetModeCustom:
 		recordType = state.Group.RecordType
 		if recordType == "" {
 			recordType = "A"
@@ -226,7 +224,7 @@ type memberDNSTarget struct {
 	supportsProxy bool
 }
 
-func sameDNSOwner(member *model.CFPointingMember, target memberDNSTarget) bool {
+func sameDNSOwner(member *pointing.CFPointingMember, target memberDNSTarget) bool {
 	return equalOptionalUint(member.DNSAccountID, target.accountID) && member.CFZoneID == target.zoneID
 }
 
@@ -250,7 +248,7 @@ func resolveMemberDNS(ctx context.Context, state *pointing.CFPointingMemberConte
 		client, openErr := route.Open()
 		return memberDNSTarget{client: client, accountID: &route.AccountID, zoneID: route.Zone.ID, supportsProxy: dnsprovider.SupportsProxy(route.Provider)}, openErr
 	}
-	if legacy == nil || legacy.Status != model.CFConnectionStatusReady {
+	if legacy == nil || legacy.Status != pointing.CFConnectionStatusReady {
 		return memberDNSTarget{}, errors.New(errDNSProviderScopeUnavailable)
 	}
 	// A previously verified Cloudflare connection remains usable until its DNS account has been probed.

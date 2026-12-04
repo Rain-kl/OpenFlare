@@ -10,7 +10,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"gorm.io/gorm"
 )
@@ -27,12 +26,12 @@ func TestUpsertCFConnectionKeepsSingleRow(t *testing.T) {
 	setupPointingDB(t)
 	ctx := context.Background()
 
-	first := &model.CFConnection{Source: model.CFConnectionSourceStandalone, Authorization: "one"}
+	first := &CFConnection{Source: CFConnectionSourceStandalone, Authorization: "one"}
 	if err := UpsertCFConnection(ctx, first); err != nil {
 		t.Fatalf("UpsertCFConnection(first) error = %v", err)
 	}
 	accountID := uint(9)
-	second := &model.CFConnection{Source: model.CFConnectionSourceDNSAccount, DNSAccountID: &accountID}
+	second := &CFConnection{Source: CFConnectionSourceDNSAccount, DNSAccountID: &accountID}
 	if err := UpsertCFConnection(ctx, second); err != nil {
 		t.Fatalf("UpsertCFConnection(second) error = %v", err)
 	}
@@ -41,7 +40,7 @@ func TestUpsertCFConnectionKeepsSingleRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetCFConnection() error = %v", err)
 	}
-	if got.ID != first.ID || got.Source != model.CFConnectionSourceDNSAccount {
+	if got.ID != first.ID || got.Source != CFConnectionSourceDNSAccount {
 		t.Errorf("GetCFConnection() = %+v, want same row with dns_account source", got)
 	}
 }
@@ -60,11 +59,11 @@ func TestListAvailableCFZoneDomainsExcludesMembers(t *testing.T) {
 	if err := conn.Create(&domains).Error; err != nil {
 		t.Fatalf("Create(domains) error = %v", err)
 	}
-	group := model.CFPointingGroup{Name: "edge", PrimaryNodeID: 1, ActiveNodeID: 1, Enabled: true}
+	group := CFPointingGroup{Name: "edge", PrimaryNodeID: 1, ActiveNodeID: 1, Enabled: true}
 	if err := CreateCFPointingGroup(ctx, &group); err != nil {
 		t.Fatalf("CreateCFPointingGroup() error = %v", err)
 	}
-	member := model.CFPointingMember{GroupID: group.ID, ZoneDomainID: domains[0].ID}
+	member := CFPointingMember{GroupID: group.ID, ZoneDomainID: domains[0].ID}
 	if err := CreateCFPointingMember(ctx, &member); err != nil {
 		t.Fatalf("CreateCFPointingMember() error = %v", err)
 	}

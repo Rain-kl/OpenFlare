@@ -29,7 +29,7 @@ func CheckNodeFailover(ctx context.Context) (int, error) {
 	var dispatchErrors []error
 	for i := range groups {
 		group := &groups[i]
-		if !group.Enabled || (group.TargetMode != "" && group.TargetMode != model.CFPointingTargetModeNode) || group.BackupNodeID == nil {
+		if !group.Enabled || (group.TargetMode != "" && group.TargetMode != pointing.CFPointingTargetModeNode) || group.BackupNodeID == nil {
 			continue
 		}
 		didChange, dispatchErr, stepErr := reconcileGroupFailover(ctx, group, now)
@@ -46,7 +46,7 @@ func CheckNodeFailover(ctx context.Context) (int, error) {
 	return changed, errors.Join(dispatchErrors...)
 }
 
-func reconcileGroupFailover(ctx context.Context, group *model.CFPointingGroup, now time.Time) (changed bool, dispatchErr, err error) {
+func reconcileGroupFailover(ctx context.Context, group *pointing.CFPointingGroup, now time.Time) (changed bool, dispatchErr, err error) {
 	targetNodeID, err := resolveFailoverTargetNode(ctx, group, now)
 	if err != nil {
 		return false, nil, err
@@ -73,7 +73,7 @@ func reconcileGroupFailover(ctx context.Context, group *model.CFPointingGroup, n
 	return changed, dispatchErr, nil
 }
 
-func resolveFailoverTargetNode(ctx context.Context, group *model.CFPointingGroup, now time.Time) (uint, error) {
+func resolveFailoverTargetNode(ctx context.Context, group *pointing.CFPointingGroup, now time.Time) (uint, error) {
 	primary, primaryErr := cpnode.GetNodeByID(ctx, group.PrimaryNodeID)
 	if primaryErr != nil && !errors.Is(primaryErr, gorm.ErrRecordNotFound) {
 		return 0, primaryErr
@@ -112,7 +112,7 @@ func FailoverQuarantinedNode(ctx context.Context, nodeID uint) ([]string, []stri
 
 	for i := range groups {
 		group := &groups[i]
-		if !group.Enabled || (group.TargetMode != "" && group.TargetMode != model.CFPointingTargetModeNode) || group.ActiveNodeID != nodeID {
+		if !group.Enabled || (group.TargetMode != "" && group.TargetMode != pointing.CFPointingTargetModeNode) || group.ActiveNodeID != nodeID {
 			continue
 		}
 		var fallbackID *uint

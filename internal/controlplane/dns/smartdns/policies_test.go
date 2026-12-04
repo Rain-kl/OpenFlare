@@ -4,9 +4,9 @@
 package smartdns
 
 import (
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"testing"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -41,7 +41,7 @@ func TestPolicyLifecycleAndPublishedInputs(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, updated.JDMJSON, disabled.JDMJSON)
 
-		group := model.CFPointingGroup{Name: "Reference", TargetMode: model.CFPointingTargetModeSmartDNS, SmartDNSPolicyID: &active.ID}
+		group := fixtures.CFPointingGroup{Name: "Reference", TargetMode: fixtures.CFPointingTargetModeSmartDNS, SmartDNSPolicyID: &active.ID}
 		require.NoError(t, conn.Create(&group).Error)
 		require.EqualError(t, DeletePolicy(ctx, active.ID), errPolicyInUse)
 		require.NoError(t, conn.Delete(&group).Error)

@@ -15,7 +15,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/migrator"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -49,7 +48,7 @@ func TestRotateCredentialsCommand(t *testing.T) {
 		{&fixtures.TLSCertificate{ID: 10, Name: "fixture-tls", KeyPEM: sealed}, "key_pem"},
 		{&fixtures.DNSAccount{ID: 10, Name: "fixture-dns", Authorization: sealed}, "authorization"},
 		{&fixtures.AcmeAccount{ID: 10, Email: "acme@example.test", PrivateKey: sealed}, "private_key"},
-		{&model.CFConnection{ID: 10, Authorization: sealed}, "authorization"},
+		{&fixtures.CFConnection{ID: 10, Authorization: sealed}, "authorization"},
 	}
 	for _, record := range records {
 		require.NoError(t, database.Create(record.model).Error)

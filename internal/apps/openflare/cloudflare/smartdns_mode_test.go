@@ -51,7 +51,7 @@ func TestSmartDNSTargetModeForcedNonProxiedCNAMEAndReconcile(t *testing.T) {
 	// Fails without delegation domain.
 	_, err := CreateGroup(ctx, GroupInput{
 		Name:             "Web Group",
-		TargetMode:       model.CFPointingTargetModeSmartDNS,
+		TargetMode:       pointing.CFPointingTargetModeSmartDNS,
 		SmartDNSPolicyID: &policy.ID,
 		DefaultProxied:   true,
 		Enabled:          true,
@@ -64,7 +64,7 @@ func TestSmartDNSTargetModeForcedNonProxiedCNAMEAndReconcile(t *testing.T) {
 	// Rejects target host outside delegation domain.
 	_, err = CreateGroup(ctx, GroupInput{
 		Name:               "Bad Host",
-		TargetMode:         model.CFPointingTargetModeSmartDNS,
+		TargetMode:         pointing.CFPointingTargetModeSmartDNS,
 		SmartDNSPolicyID:   &policy.ID,
 		SmartDNSTargetHost: "outside.other.com",
 		Enabled:            true,
@@ -75,14 +75,14 @@ func TestSmartDNSTargetModeForcedNonProxiedCNAMEAndReconcile(t *testing.T) {
 	// Valid creation forces CNAME + DefaultProxied=false even when DefaultProxied=true is supplied.
 	created, err := CreateGroup(ctx, GroupInput{
 		Name:               "Global Edge",
-		TargetMode:         model.CFPointingTargetModeSmartDNS,
+		TargetMode:         pointing.CFPointingTargetModeSmartDNS,
 		SmartDNSPolicyID:   &policy.ID,
 		SmartDNSTargetHost: "app.edge.example.com",
 		DefaultProxied:     true,
 		Enabled:            true,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, model.CFPointingTargetModeSmartDNS, created.TargetMode)
+	assert.Equal(t, pointing.CFPointingTargetModeSmartDNS, created.TargetMode)
 	assert.Equal(t, "CNAME", created.RecordType)
 	assert.Equal(t, "app.edge.example.com", created.RecordContent)
 	assert.Equal(t, "app.edge.example.com", created.SmartDNSTargetHost)
