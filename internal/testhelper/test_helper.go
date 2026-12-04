@@ -9,8 +9,9 @@ import (
 	"context"
 	"testing"
 
-	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -90,10 +91,10 @@ func SetupTestEnvironment(t *testing.T) (*gorm.DB, *miniredis.Miniredis, func())
 	// Cleanup function
 	cleanup := func() {
 		runExtraCleanups()
-		repository.StopSystemConfigCacheListener()
+		settings.StopSystemConfigCacheListener()
 		repository.StopAuthSourceCacheListener()
 		objectstore.StopPubSubListener()
-		repository.ResetSystemConfigRAMCacheForTest()
+		settings.ResetSystemConfigRAMCacheForTest()
 		_ = redisClient.Close()
 		mr.Close()
 		// Reset database and Redis references
@@ -475,7 +476,7 @@ func seedDefaultConfigs(t *testing.T, tx *gorm.DB) {
 		if _, ok := publicKeys[config.Key]; ok {
 			config.Visibility = model.ConfigVisibilityVisible
 		}
-		_ = db.HSetJSON(context.Background(), repository.SystemConfigRedisHashKey, config.Key, &config)
+		_ = db.HSetJSON(context.Background(), settings.SystemConfigRedisHashKey, config.Key, &config)
 	}
 }
 

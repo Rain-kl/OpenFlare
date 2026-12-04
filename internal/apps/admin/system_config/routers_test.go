@@ -20,9 +20,9 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/gin-gonic/gin"
 
@@ -88,14 +88,14 @@ func TestCreateSystemConfig(t *testing.T) {
 		// Verify caches are invalidated after create and repopulate on read
 		_, err = db.Redis.HGet(
 			context.Background(),
-			db.PrefixedKey(repository.SystemConfigRedisHashKey),
+			db.PrefixedKey(settings.SystemConfigRedisHashKey),
 			"custom_key",
 		).Result()
 		if err == nil {
 			t.Fatal("expected redis cache miss immediately after create")
 		}
 
-		loaded, err := repository.GetSystemConfigByKey(context.Background(), "custom_key")
+		loaded, err := settings.GetSystemConfigByKey(context.Background(), "custom_key")
 		if err != nil {
 			t.Fatalf("GetSystemConfigByKey(custom_key) error = %v", err)
 		}
@@ -267,14 +267,14 @@ func TestUpdateSystemConfig(t *testing.T) {
 		// Verify caches are invalidated after update and repopulate on read
 		_, err := db.Redis.HGet(
 			context.Background(),
-			db.PrefixedKey(repository.SystemConfigRedisHashKey),
+			db.PrefixedKey(settings.SystemConfigRedisHashKey),
 			model.ConfigKeySiteName,
 		).Result()
 		if err == nil {
 			t.Fatal("expected redis cache miss immediately after update")
 		}
 
-		loaded, err := repository.GetSystemConfigByKey(context.Background(), model.ConfigKeySiteName)
+		loaded, err := settings.GetSystemConfigByKey(context.Background(), model.ConfigKeySiteName)
 		if err != nil {
 			t.Fatalf("GetSystemConfigByKey(site_name) error = %v", err)
 		}
@@ -636,10 +636,10 @@ func TestUpdateNetworkQualityEnabledConfigValidationAndEvent(t *testing.T) {
 	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
 	defer cleanup()
 	t.Cleanup(func() {
-		_ = repository.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyNetworkQualityEnabled)
+		_ = settings.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyNetworkQualityEnabled)
 	})
 
-	if err := repository.SaveOrUpdateBusinessSystemConfig(context.Background(), model.ConfigKeyNetworkQualityEnabled, "false"); err != nil {
+	if err := settings.SaveOrUpdateBusinessSystemConfig(context.Background(), model.ConfigKeyNetworkQualityEnabled, "false"); err != nil {
 		t.Fatalf("seed network_quality_enabled failed: %v", err)
 	}
 

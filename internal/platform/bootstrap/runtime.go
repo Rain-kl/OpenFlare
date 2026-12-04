@@ -19,15 +19,15 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/smartdns"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/cache/ram"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
 func preheatConfigCache(ctx context.Context) {
-	if err := ram.Refresh(ctx, repository.ConfigCacheType, "", repository.ConfigLoader{}); err != nil {
-		logger.ErrorF(ctx, "[Bootstrap] preheating cache type %s failed: %v", repository.ConfigCacheType, err)
+	if err := ram.Refresh(ctx, settings.ConfigCacheType, "", settings.ConfigLoader{}); err != nil {
+		logger.ErrorF(ctx, "[Bootstrap] preheating cache type %s failed: %v", settings.ConfigCacheType, err)
 	}
 }
 
@@ -54,7 +54,7 @@ func initAPISubsystems(ctx context.Context) {
 	lifecycle.OnShutdown("live edge snapshot", publication.StartRefreshLoop(ctx))
 	lifecycle.OnShutdown("node connections", node.StartConnectionMonitor(ctx))
 	logwriter.Init(ctx)
-	if repository.IsNetworkQualityEnabled(ctx) {
+	if settings.IsNetworkQualityEnabled(ctx) {
 		netquality.StartPassiveCollector(ctx)
 	}
 	lifecycle.OnShutdown("smartdns snapshot loop", smartdns.StartSnapshotLoop(ctx))

@@ -24,6 +24,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
 	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/gin-gonic/gin"
@@ -62,7 +63,7 @@ type instance struct {
 }
 
 func loadInstance(ctx context.Context) (instance, error) {
-	setting, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyAutomationPublicURL)
+	setting, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyAutomationPublicURL)
 	if errors.Is(err, gorm.ErrRecordNotFound) || err == nil && strings.TrimSpace(setting.Value) == "" {
 		return instance{}, errDisabled
 	}

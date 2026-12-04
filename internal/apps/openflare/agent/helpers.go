@@ -18,6 +18,7 @@ import (
 
 	ofgeoip "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/geoip/iputil"
@@ -159,7 +160,7 @@ func applyNodeRuntime(ctx context.Context, node *model.OpenFlareNode, payload pr
 	if !node.GeoManualOverride {
 		ofgeoip.ApplyNodeGeoFromIP(ctx, node, node.IP)
 	}
-	if repository.IsNetworkQualityEnabled(ctx) {
+	if settings.IsNetworkQualityEnabled(ctx) {
 		netintel.EnrichNodeASN(node)
 	}
 }
@@ -266,7 +267,7 @@ func updateNodeCapability(ctx context.Context, node *model.OpenFlareNode, capabi
 }
 
 func buildAgentSettings(ctx context.Context, restartEdgeNow bool) *protocol.AgentSettings {
-	heartbeatInterval, _ := repository.GetIntByKey(ctx, model.ConfigKeyAgentHeartbeatInterval)
+	heartbeatInterval, _ := settings.GetIntByKey(ctx, model.ConfigKeyAgentHeartbeatInterval)
 	if heartbeatInterval <= 0 {
 		heartbeatInterval = defaultAgentHeartbeatInterval
 	}

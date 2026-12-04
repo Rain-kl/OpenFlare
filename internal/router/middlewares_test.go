@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/gin-gonic/gin"
 	"go.opentelemetry.io/otel"
@@ -28,7 +28,7 @@ func TestCORSMiddleware(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	clearConfigCache := func() {
-		if err := repository.InvalidateAllSystemConfigCaches(context.Background()); err != nil {
+		if err := settings.InvalidateAllSystemConfigCaches(context.Background()); err != nil {
 			t.Fatalf("InvalidateAllSystemConfigCaches() error = %v", err)
 		}
 	}

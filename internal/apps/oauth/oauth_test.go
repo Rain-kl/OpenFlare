@@ -35,6 +35,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
@@ -375,7 +376,7 @@ func newMockOIDCClient(issuer, clientID string, expectedState *string, sub, user
 
 func setupTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	repository.ResetSystemConfigRAMCacheForTest()
+	settings.ResetSystemConfigRAMCacheForTest()
 	repository.ResetAuthSourceRAMCacheForTest()
 
 	dbConn, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -423,7 +424,7 @@ func setupTestRouter(dbConn *gorm.DB, mockRedis *mockRedisClient, mockClient *ht
 	// 启动），否则它们在 db.Redis 被替换时仍读取旧值，产生数据竞争。
 	StopOauthCacheListener()
 	repository.StopAuthSourceCacheListener()
-	repository.StopSystemConfigCacheListener()
+	settings.StopSystemConfigCacheListener()
 	resetOIDCProviderCacheForTest()
 
 	r := testhelper.NewTestGinEngine(gin.Recovery())
@@ -540,7 +541,7 @@ func TestGetLoginSources(t *testing.T) {
 
 	// Test disabling OIDC
 	dbConn.Model(&model.SystemConfig{}).Where("key = ?", model.ConfigKeyOIDCLoginEnabled).Update("value", "false")
-	repository.ResetSystemConfigRAMCacheForTest()
+	settings.ResetSystemConfigRAMCacheForTest()
 	mockRedis.store = make(map[string]string)
 
 	w2 := performRequest(router, http.MethodGet, "/api/v1/oauth/sources", nil, nil, nil)
@@ -936,12 +937,12 @@ func TestCallbackLoginAndUserInfo(t *testing.T) {
 
 	t.Run("OIDC login when registration disabled - need bind", func(t *testing.T) {
 		dbConn.Model(&model.SystemConfig{}).Where("key = ?", model.ConfigKeyRegistrationEnabled).Update("value", "false")
-		repository.ResetSystemConfigRAMCacheForTest()
-		mockRedis.Del(context.Background(), db.PrefixedKey(repository.SystemConfigRedisHashKey)+":"+model.ConfigKeyRegistrationEnabled)
+		settings.ResetSystemConfigRAMCacheForTest()
+		mockRedis.Del(context.Background(), db.PrefixedKey(settings.SystemConfigRedisHashKey)+":"+model.ConfigKeyRegistrationEnabled)
 		t.Cleanup(func() {
 			dbConn.Model(&model.SystemConfig{}).Where("key = ?", model.ConfigKeyRegistrationEnabled).Update("value", "true")
-			repository.ResetSystemConfigRAMCacheForTest()
-			mockRedis.Del(context.Background(), db.PrefixedKey(repository.SystemConfigRedisHashKey)+":"+model.ConfigKeyRegistrationEnabled)
+			settings.ResetSystemConfigRAMCacheForTest()
+			mockRedis.Del(context.Background(), db.PrefixedKey(settings.SystemConfigRedisHashKey)+":"+model.ConfigKeyRegistrationEnabled)
 		})
 
 		var state4 string
@@ -1330,8 +1331,8 @@ func TestOIDCPolicyEnforcement(t *testing.T) {
 		Key:   model.ConfigKeyOIDCLoginEnabled,
 		Value: "false",
 	})
-	repository.ResetSystemConfigRAMCacheForTest()
-	mockRedis.Del(context.Background(), db.PrefixedKey(repository.SystemConfigRedisHashKey)+":"+model.ConfigKeyOIDCLoginEnabled)
+	settings.ResetSystemConfigRAMCacheForTest()
+	mockRedis.Del(context.Background(), db.PrefixedKey(settings.SystemConfigRedisHashKey)+":"+model.ConfigKeyOIDCLoginEnabled)
 	wLoginDisabled := performRequest(router, http.MethodGet, "/api/v1/oauth/login?source="+testSourceName, nil, nil, nil)
 	if wLoginDisabled.Code != http.StatusBadRequest {
 		t.Errorf("expected 400 when OIDC globally disabled, got %d", wLoginDisabled.Code)
@@ -1339,8 +1340,8 @@ func TestOIDCPolicyEnforcement(t *testing.T) {
 
 	// Re-enable globally, but deactivate source
 	dbConn.Model(&model.SystemConfig{}).Where("key = ?", model.ConfigKeyOIDCLoginEnabled).Update("value", "true")
-	repository.ResetSystemConfigRAMCacheForTest()
-	mockRedis.Del(context.Background(), db.PrefixedKey(repository.SystemConfigRedisHashKey)+":"+model.ConfigKeyOIDCLoginEnabled)
+	settings.ResetSystemConfigRAMCacheForTest()
+	mockRedis.Del(context.Background(), db.PrefixedKey(settings.SystemConfigRedisHashKey)+":"+model.ConfigKeyOIDCLoginEnabled)
 	dbConn.Model(&model.AuthSource{}).Where("name = ?", testSourceName).Update("is_active", false)
 	_ = repository.InvalidateAuthSourceCache(context.Background())
 
@@ -1352,8 +1353,8 @@ func TestOIDCPolicyEnforcement(t *testing.T) {
 	// --- 2. Test Authorize enforcement ---
 	// Deactivate globally again
 	dbConn.Model(&model.SystemConfig{}).Where("key = ?", model.ConfigKeyOIDCLoginEnabled).Update("value", "false")
-	repository.ResetSystemConfigRAMCacheForTest()
-	mockRedis.Del(context.Background(), db.PrefixedKey(repository.SystemConfigRedisHashKey)+":"+model.ConfigKeyOIDCLoginEnabled)
+	settings.ResetSystemConfigRAMCacheForTest()
+	mockRedis.Del(context.Background(), db.PrefixedKey(settings.SystemConfigRedisHashKey)+":"+model.ConfigKeyOIDCLoginEnabled)
 	dbConn.Model(&model.AuthSource{}).Where("name = ?", testSourceName).Update("is_active", true)
 	_ = repository.InvalidateAuthSourceCache(context.Background())
 
@@ -1365,8 +1366,8 @@ func TestOIDCPolicyEnforcement(t *testing.T) {
 	// --- 3. Test Callback enforcement ---
 	// Set up a valid state beforehand (when enabled)
 	dbConn.Model(&model.SystemConfig{}).Where("key = ?", model.ConfigKeyOIDCLoginEnabled).Update("value", "true")
-	repository.ResetSystemConfigRAMCacheForTest()
-	mockRedis.Del(context.Background(), db.PrefixedKey(repository.SystemConfigRedisHashKey)+":"+model.ConfigKeyOIDCLoginEnabled)
+	settings.ResetSystemConfigRAMCacheForTest()
+	mockRedis.Del(context.Background(), db.PrefixedKey(settings.SystemConfigRedisHashKey)+":"+model.ConfigKeyOIDCLoginEnabled)
 	dbConn.Model(&model.AuthSource{}).Where("name = ?", testSourceName).Update("is_active", true)
 	_ = repository.InvalidateAuthSourceCache(context.Background())
 
@@ -1392,8 +1393,8 @@ func TestOIDCPolicyEnforcement(t *testing.T) {
 
 	// Now disable OIDC globally and attempt callback
 	dbConn.Model(&model.SystemConfig{}).Where("key = ?", model.ConfigKeyOIDCLoginEnabled).Update("value", "false")
-	repository.ResetSystemConfigRAMCacheForTest()
-	mockRedis.Del(context.Background(), db.PrefixedKey(repository.SystemConfigRedisHashKey)+":"+model.ConfigKeyOIDCLoginEnabled)
+	settings.ResetSystemConfigRAMCacheForTest()
+	mockRedis.Del(context.Background(), db.PrefixedKey(settings.SystemConfigRedisHashKey)+":"+model.ConfigKeyOIDCLoginEnabled)
 	reqBody := fmt.Sprintf(`{"state":"%s","code":"test_auth_code"}`, state)
 	wCallbackDisabled := performRequest(router, http.MethodPost, "/api/v1/oauth/callback", []byte(reqBody), map[string]string{
 		"Content-Type": "application/json",
@@ -1404,8 +1405,8 @@ func TestOIDCPolicyEnforcement(t *testing.T) {
 
 	// Enable globally but deactivate source and attempt callback
 	dbConn.Model(&model.SystemConfig{}).Where("key = ?", model.ConfigKeyOIDCLoginEnabled).Update("value", "true")
-	repository.ResetSystemConfigRAMCacheForTest()
-	mockRedis.Del(context.Background(), db.PrefixedKey(repository.SystemConfigRedisHashKey)+":"+model.ConfigKeyOIDCLoginEnabled)
+	settings.ResetSystemConfigRAMCacheForTest()
+	mockRedis.Del(context.Background(), db.PrefixedKey(settings.SystemConfigRedisHashKey)+":"+model.ConfigKeyOIDCLoginEnabled)
 	dbConn.Model(&model.AuthSource{}).Where("name = ?", testSourceName).Update("is_active", false)
 
 	// Since callback deletes state, we need to generate state again

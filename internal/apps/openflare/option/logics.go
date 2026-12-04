@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/platform/buildinfo"
@@ -58,7 +59,7 @@ type optionBatchPayload struct {
 }
 
 func listOptions(ctx context.Context) ([]model.OpenFlareOption, error) {
-	configs, err := repository.ListAdminSystemConfigs(ctx, "business")
+	configs, err := settings.ListAdminSystemConfigs(ctx, "business")
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +101,7 @@ func updateOptions(ctx context.Context, options []model.OpenFlareOption) error {
 			enabled := value == "true"
 			networkQualityToggled = &enabled
 		}
-		if err := repository.SaveOrUpdateBusinessSystemConfig(ctx, opt.Key, value); err != nil {
+		if err := settings.SaveOrUpdateBusinessSystemConfig(ctx, opt.Key, value); err != nil {
 			return fmt.Errorf("failed to update config %s: %w", opt.Key, err)
 		}
 		if opt.Key == model.ConfigKeyGeoIPProvider {
@@ -111,7 +112,7 @@ func updateOptions(ctx context.Context, options []model.OpenFlareOption) error {
 	}
 
 	if networkQualityToggled != nil {
-		if err := repository.InvalidateVisibleSystemConfigsCache(ctx); err != nil {
+		if err := settings.InvalidateVisibleSystemConfigsCache(ctx); err != nil {
 			logger.WarnF(ctx, "[Option] invalidate visible config cache failed: %v", err)
 		}
 		listener.EmitNetworkQualityToggled(ctx, listener.NetworkQualityToggled{
@@ -123,7 +124,7 @@ func updateOptions(ctx context.Context, options []model.OpenFlareOption) error {
 }
 
 func readOptionalBoolConfig(ctx context.Context, key string) bool {
-	val, err := repository.GetBoolByKey(ctx, key)
+	val, err := settings.GetBoolByKey(ctx, key)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		logger.WarnF(ctx, "[Option] read bool config %s failed: %v", key, err)
 	}
@@ -131,7 +132,7 @@ func readOptionalBoolConfig(ctx context.Context, key string) bool {
 }
 
 func readOptionalStringConfig(ctx context.Context, key string) string {
-	cfg, err := repository.GetSystemConfigByKey(ctx, key)
+	cfg, err := settings.GetSystemConfigByKey(ctx, key)
 	if err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			logger.WarnF(ctx, "[Option] read config %s failed: %v", key, err)

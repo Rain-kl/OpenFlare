@@ -13,6 +13,8 @@ import (
 
 	ofgeoip "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -47,11 +49,11 @@ func IngestProbeResult(ctx context.Context, nodeID string, payload protocol.NetP
 	}()
 
 	trimmedNode := strings.TrimSpace(nodeID)
-	if trimmedNode == "" || !repository.Available(ctx) {
+	if trimmedNode == "" || !db.Available(ctx) {
 		return
 	}
 
-	qualityEnabled := repository.IsNetworkQualityEnabled(ctx)
+	qualityEnabled := settings.IsNetworkQualityEnabled(ctx)
 	cleanProbeID := strings.TrimSpace(payload.ProbeID)
 	if !qualityEnabled {
 		consumeAutoProbeMeta(cleanProbeID)

@@ -7,8 +7,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 )
 
@@ -17,11 +17,11 @@ func TestListVisibleSystemConfigsUsesRedisCache(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	if err := repository.InvalidateVisibleSystemConfigsCache(ctx); err != nil {
+	if err := settings.InvalidateVisibleSystemConfigsCache(ctx); err != nil {
 		t.Fatalf("InvalidateVisibleSystemConfigsCache() error = %v", err)
 	}
 
-	if _, err := repository.ListVisibleSystemConfigs(ctx); err != nil {
+	if _, err := settings.ListVisibleSystemConfigs(ctx); err != nil {
 		t.Fatalf("ListVisibleSystemConfigs() warm cache error = %v", err)
 	}
 
@@ -35,7 +35,7 @@ func TestListVisibleSystemConfigsUsesRedisCache(t *testing.T) {
 		t.Fatalf("Create(cache_probe_public_key) error = %v", err)
 	}
 
-	cached, err := repository.ListVisibleSystemConfigs(ctx)
+	cached, err := settings.ListVisibleSystemConfigs(ctx)
 	if err != nil {
 		t.Fatalf("ListVisibleSystemConfigs() cached call error = %v", err)
 	}
@@ -48,11 +48,11 @@ func TestListVisibleSystemConfigsUsesRedisCache(t *testing.T) {
 	// Since system configs are now purely cached in process-local RAM (L1) and not written to Redis (L2),
 	// we do not verify the existence of the legacy Redis key here.
 
-	if err := repository.InvalidateVisibleSystemConfigsCache(ctx); err != nil {
+	if err := settings.InvalidateVisibleSystemConfigsCache(ctx); err != nil {
 		t.Fatalf("InvalidateVisibleSystemConfigsCache() error = %v", err)
 	}
 
-	refreshed, err := repository.ListVisibleSystemConfigs(ctx)
+	refreshed, err := settings.ListVisibleSystemConfigs(ctx)
 	if err != nil {
 		t.Fatalf("ListVisibleSystemConfigs() refreshed call error = %v", err)
 	}

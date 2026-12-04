@@ -10,6 +10,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -22,11 +23,11 @@ func TestDisabledNetworkQualityZeroAllocationAndZeroQualityWrites(t *testing.T) 
 	cleanup := setupNetQualityTestDB(t)
 	defer cleanup()
 	t.Cleanup(func() {
-		_ = repository.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyNetworkQualityEnabled)
+		_ = settings.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyNetworkQualityEnabled)
 	})
 
 	ctx := context.Background()
-	require.NoError(t, repository.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "false"))
+	require.NoError(t, settings.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "false"))
 
 	now := time.Now().UTC()
 	lat := 22.3193

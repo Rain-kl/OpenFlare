@@ -17,6 +17,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/observability"
 	ofws "github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -27,7 +28,7 @@ import (
 
 // AgentUpdateRepo returns the configured node release repository.
 func AgentUpdateRepo(ctx context.Context) string {
-	config, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyAgentUpdateRepo)
+	config, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyAgentUpdateRepo)
 	if err != nil || strings.TrimSpace(config.Value) == "" {
 		return "Rain-kl/OpenFlare" // 默认值
 	}
@@ -403,7 +404,7 @@ func RotateBootstrapToken(ctx context.Context) (*BootstrapView, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyAgentDiscoveryToken, token); err != nil {
+	if err = settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyAgentDiscoveryToken, token); err != nil {
 		return nil, err
 	}
 	return &BootstrapView{DiscoveryToken: token}, nil
@@ -545,7 +546,7 @@ func CleanupHealthEvents(ctx context.Context, id uint) (*HealthEventCleanupResul
 
 func ensureGlobalDiscoveryToken(ctx context.Context) (string, error) {
 	// 从 SystemConfig 读取 Agent 发现令牌
-	config, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyAgentDiscoveryToken)
+	config, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyAgentDiscoveryToken)
 	if err == nil && strings.TrimSpace(config.Value) != "" {
 		return strings.TrimSpace(config.Value), nil
 	}
@@ -557,7 +558,7 @@ func ensureGlobalDiscoveryToken(ctx context.Context) (string, error) {
 	}
 
 	// 更新到 SystemConfig
-	if err = repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyAgentDiscoveryToken, token); err != nil {
+	if err = settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyAgentDiscoveryToken, token); err != nil {
 		return "", err
 	}
 	return token, nil

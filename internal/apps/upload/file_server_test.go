@@ -21,8 +21,8 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/infra/diskcache"
 	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	appshared "github.com/Rain-kl/OpenFlare/internal/shared"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
@@ -403,7 +403,7 @@ func configureLocalStorageRoot(t *testing.T, dbConn *gorm.DB, tempDir string) {
 	if err := dbConn.Save(&sc).Error; err != nil {
 		t.Fatalf("failed to save storage config: %v", err)
 	}
-	_ = db.HSetJSON(context.Background(), repository.SystemConfigRedisHashKey, sc.Key, &sc)
-	repository.ResetSystemConfigRAMCacheForTest()
+	_ = db.HSetJSON(context.Background(), settings.SystemConfigRedisHashKey, sc.Key, &sc)
+	settings.ResetSystemConfigRAMCacheForTest()
 	objectstore.ResetCache()
 }

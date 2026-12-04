@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -194,7 +196,7 @@ func RecordPassiveSampleInput(ctx context.Context, input PassiveSampleInput) {
 		}
 	}()
 
-	if !repository.IsNetworkQualityEnabled(ctx) {
+	if !settings.IsNetworkQualityEnabled(ctx) {
 		return
 	}
 
@@ -424,10 +426,10 @@ func StartPassiveCollector(ctx context.Context) {
 
 // FlushNow drains all active 1-minute passive buckets and persists aggregated samples to logstore.
 func FlushNow(ctx context.Context) error {
-	if !repository.Available(ctx) {
+	if !db.Available(ctx) {
 		return nil
 	}
-	if !repository.IsNetworkQualityEnabled(ctx) {
+	if !settings.IsNetworkQualityEnabled(ctx) {
 		defaultCollector.mu.Lock()
 		if len(defaultCollector.buckets) > 0 {
 			defaultCollector.buckets = make(map[passiveBucketKey]*passiveBucket)

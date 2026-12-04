@@ -9,8 +9,8 @@ import (
 	"strconv"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/diskcache"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 var getDiskCache = diskcache.GetGlobalCache
@@ -38,7 +38,7 @@ func applyCacheConfig(ctx context.Context, req updateCacheConfigRequest) error {
 		{model.ConfigKeyDiskCacheLRUEnabled, strconv.FormatBool(req.LRUEnabled)},
 	}
 	for _, u := range updates {
-		if err := repository.SaveOrUpdateSystemConfig(ctx, u.key, u.value); err != nil {
+		if err := settings.SaveOrUpdateSystemConfig(ctx, u.key, u.value); err != nil {
 			return &apiError{
 				status: http.StatusInternalServerError,
 				msg:    errUpdateCacheConfigFailed,

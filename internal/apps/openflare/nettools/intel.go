@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -135,7 +136,7 @@ func buildCombinedNeighbors(ctx context.Context, asn uint32, limit int) []ASNeig
 		}
 	}
 
-	if !repository.IsNetworkQualityEnabled(ctx) {
+	if !settings.IsNetworkQualityEnabled(ctx) {
 		return out
 	}
 

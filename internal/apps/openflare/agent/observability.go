@@ -15,6 +15,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/orchestrator"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -82,7 +83,7 @@ func buildNodeAccessLogRecords(ctx context.Context, nodeID string, direct []prot
 		return nil, nil
 	}
 
-	qualityEnabled := repository.IsNetworkQualityEnabled(ctx)
+	qualityEnabled := settings.IsNetworkQualityEnabled(ctx)
 	records := make([]*model.OpenFlareAccessLog, 0, total)
 	appendLogs := func(logs []protocol.NodeAccessLog) error {
 		for _, item := range logs {

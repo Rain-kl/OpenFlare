@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -80,7 +80,7 @@ func TestUpdateOptionPersistsToSystemConfig(t *testing.T) {
 	require.NoError(t, err)
 
 	// 验证配置已写入 SystemConfig
-	config, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyGeoIPProvider)
+	config, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyGeoIPProvider)
 	require.NoError(t, err)
 	assert.Equal(t, "mmdb", config.Value)
 }
@@ -103,7 +103,7 @@ func TestUpdateRejectsRetiredOpenRestyTuning(t *testing.T) {
 	})
 	require.ErrorContains(t, err, "OpenResty tuning is retired")
 
-	config, err := repository.GetSystemConfigByKey(ctx, "openresty_events_use")
+	config, err := settings.GetSystemConfigByKey(ctx, "openresty_events_use")
 	require.NoError(t, err)
 	assert.Equal(t, "epoll", config.Value)
 }
@@ -131,7 +131,7 @@ func TestUpdatePoWPagePersistsAsBusinessOptionWhenMissing(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	stored, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyPoWPage)
+	stored, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyPoWPage)
 	require.NoError(t, err)
 	assert.Equal(t, "business", stored.Type)
 	assert.Equal(t, payload, stored.Value)
@@ -150,7 +150,7 @@ func TestUpdateNetworkQualityEnabledValidationVisibilityAndEvent(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 	t.Cleanup(func() {
-		_ = repository.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyNetworkQualityEnabled)
+		_ = settings.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyNetworkQualityEnabled)
 	})
 
 	var active atomic.Bool
@@ -181,14 +181,14 @@ func TestUpdateNetworkQualityEnabledValidationVisibilityAndEvent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), eventCount.Load())
 	assert.True(t, lastEnabled.Load())
-	assert.True(t, repository.IsNetworkQualityEnabled(ctx))
+	assert.True(t, settings.IsNetworkQualityEnabled(ctx))
 
-	stored, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyNetworkQualityEnabled)
+	stored, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyNetworkQualityEnabled)
 	require.NoError(t, err)
 	assert.Equal(t, "business", stored.Type)
 	assert.Equal(t, model.ConfigVisibilityVisible, stored.Visibility)
 
-	visible, err := repository.ListVisibleSystemConfigs(ctx)
+	visible, err := settings.ListVisibleSystemConfigs(ctx)
 	require.NoError(t, err)
 	foundVisible := false
 	for _, cfg := range visible {
@@ -206,5 +206,5 @@ func TestUpdateNetworkQualityEnabledValidationVisibilityAndEvent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int32(2), eventCount.Load())
 	assert.False(t, lastEnabled.Load())
-	assert.False(t, repository.IsNetworkQualityEnabled(ctx))
+	assert.False(t, settings.IsNetworkQualityEnabled(ctx))
 }

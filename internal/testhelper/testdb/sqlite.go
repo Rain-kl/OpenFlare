@@ -11,7 +11,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/migrator"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
@@ -37,7 +37,7 @@ func OpenMigratedSQLite(t *testing.T) *gorm.DB {
 	logstore.ResetForTest()
 	t.Cleanup(func() {
 		logstore.ResetForTest()
-		repository.ResetSystemConfigRAMCacheForTest()
+		settings.ResetSystemConfigRAMCacheForTest()
 		config.Config.Database.Enabled = previousEnabled
 		db.SetDB(nil)
 		require.NoError(t, sqlDB.Close())

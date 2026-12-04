@@ -16,6 +16,7 @@ import (
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/glebarez/sqlite"
@@ -158,7 +159,7 @@ func backupUptimeKumaConfig(ctx context.Context) func() {
 
 	oldValues := make(map[string]string)
 	for _, key := range configs {
-		config, _ := repository.GetSystemConfigByKey(ctx, key)
+		config, _ := settings.GetSystemConfigByKey(ctx, key)
 		oldValues[key] = config.Value
 	}
 
@@ -172,7 +173,7 @@ func backupUptimeKumaConfig(ctx context.Context) func() {
 
 // setTestConfig 设置测试配置的辅助函数（不存在则创建）
 func setTestConfig(ctx context.Context, key, value string) {
-	_ = repository.SaveOrUpdateSystemConfig(ctx, key, value)
+	_ = settings.SaveOrUpdateSystemConfig(ctx, key, value)
 }
 
 func TestSyncToUptimeKumaDisabled(t *testing.T) {

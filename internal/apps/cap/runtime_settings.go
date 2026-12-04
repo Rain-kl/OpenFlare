@@ -15,8 +15,8 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	infrasettings "github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/Rain-kl/OpenFlare/pkg/util"
 )
@@ -143,7 +143,7 @@ func (s *runtimeSettingsStore) current(ctx context.Context) (RuntimeSettings, er
 }
 
 func loadRuntimeSettings(ctx context.Context) (RuntimeSettings, error) {
-	configs, err := repository.ListSystemConfigsByKeys(ctx, runtimeConfigKeys)
+	configs, err := infrasettings.ListSystemConfigsByKeys(ctx, runtimeConfigKeys)
 	if err != nil {
 		return RuntimeSettings{}, err
 	}
@@ -205,7 +205,7 @@ func (s *runtimeSettingsStore) startInvalidationListener() {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	pubsub := redisClient.Subscribe(ctx, repository.SystemConfigInvalidationChannel)
+	pubsub := redisClient.Subscribe(ctx, infrasettings.SystemConfigInvalidationChannel)
 	subCtx, subCancel := context.WithTimeout(ctx, invalidationSubscribeGrace)
 	_, subErr := pubsub.Receive(subCtx)
 	subCancel()

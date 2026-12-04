@@ -82,7 +82,6 @@ var legacyOpenFlareRepoExceptions = map[string]string{
 	"dashboard":      "stage-4",
 
 	"exec":           "stage-4",
-	"geoip":          "stage-4",
 	"netintel":       "stage-4",
 	"netquality":     "stage-4",
 	"nettools":       "stage-4",
@@ -94,7 +93,6 @@ var legacyOpenFlareRepoExceptions = map[string]string{
 	"ping":           "stage-4",
 	"pow":            "stage-3",
 	"proxy_route":    "stage-3",
-	"smartdns":       "stage-4",
 	"tasks":          "stage-5",
 	"tls":            "stage-4",
 	"topology":       "stage-4",

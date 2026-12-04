@@ -12,10 +12,10 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/logwriter"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
@@ -168,7 +168,7 @@ func validateSwitch(ctx context.Context, target string) error {
 }
 
 func currentLogDatabase(ctx context.Context) (string, error) {
-	cfg, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyLogDatabase)
+	cfg, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyLogDatabase)
 	if err != nil {
 		return "", fmt.Errorf("failed to read log database: %w", err)
 	}
@@ -187,12 +187,12 @@ func drainLogWriters(ctx context.Context) error {
 // setMigrationFlag 写入迁移冻结标记。用 SaveOrUpdateSystemConfig：行缺失时 upsert，
 // 并失效 RAM 缓存 + 广播其他节点，保证 logstore.Migrating/resolveDatabase 立即生效。
 func setMigrationFlag(ctx context.Context, v string) error {
-	return repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDBMigration, v)
+	return settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDBMigration, v)
 }
 
 // flipLogDatabase 翻转日志主库。同上用 SaveOrUpdateSystemConfig，确保各进程缓存失效后指向新库。
 func flipLogDatabase(ctx context.Context, target string) error {
-	return repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, target)
+	return settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, target)
 }
 
 // buildTargetStore 构造目标库 Store（不经过 Active 缓存，直接 Build）。

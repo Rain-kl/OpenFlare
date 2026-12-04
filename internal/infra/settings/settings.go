@@ -1,8 +1,8 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-// Package repository provides data access with caching and persistence boundaries.
-package repository
+// Package settings owns persistent system configuration reads, writes, and multi-node RAM cache invalidation.
+package settings
 
 import (
 	"context"
@@ -19,8 +19,13 @@ import (
 )
 
 const (
-	configTypeSystem   = "system"
-	configTypeBusiness = "business"
+	configTypeSystem                = "system"
+	configTypeBusiness              = "business"
+	errDatabaseNotInitialized       = "database not initialized"
+	errConfigIntParseFailed         = "cannot convert configuration %s value '%s' to an integer: %w"
+	errConfigDecimalParseFailed     = "cannot convert configuration %s value '%s' to a decimal: %w"
+	errConfigBoolParseFailed        = "cannot convert configuration %s value '%s' to a boolean: %w"
+	errParseMenuDisplayConfigFailed = "failed to parse directory display configuration: %w"
 )
 
 // PreheatSystemConfigs loads all system configs from database.
@@ -55,7 +60,7 @@ func PreheatSystemConfigByKey(ctx context.Context, key string) (model.SystemConf
 
 // GetSystemConfigByGroup queries a configuration by Type and Key.
 func GetSystemConfigByGroup(ctx context.Context, configType string, key string) (model.SystemConfig, error) {
-	ensureSystemConfigCacheListener()
+	ensureSystemConfigCacheListener() //nolint:contextcheck // background pub/sub listener outlives caller request context
 
 	if item, ok := ram.Get(configType, key); ok {
 		var sc model.SystemConfig
@@ -99,7 +104,7 @@ func ListSystemConfigsByKeys(ctx context.Context, keys []string) (map[string]mod
 		return map[string]model.SystemConfig{}, nil
 	}
 
-	ensureSystemConfigCacheListener()
+	ensureSystemConfigCacheListener() //nolint:contextcheck // background pub/sub listener outlives caller request context
 
 	result := make(map[string]model.SystemConfig, len(keys))
 	missing := make([]string, 0, len(keys))
@@ -152,7 +157,7 @@ func InvalidateVisibleSystemConfigsCache(ctx context.Context) error {
 
 // ListVisibleSystemConfigs queries visible configs using local cache store.
 func ListVisibleSystemConfigs(ctx context.Context) ([]model.SystemConfig, error) {
-	ensureSystemConfigCacheListener()
+	ensureSystemConfigCacheListener() //nolint:contextcheck // background pub/sub listener outlives caller request context
 
 	items := ram.GetTypeItems(ConfigCacheType)
 	if len(items) > 0 {
@@ -242,7 +247,7 @@ func GetBoolByKey(ctx context.Context, key string) (bool, error) {
 // IsNetworkQualityEnabled reports whether global network quality matrix and intelligence dataset processing is enabled.
 // Defaults to false when unconfigured or unavailable so control-plane memory stays minimal.
 func IsNetworkQualityEnabled(ctx context.Context) bool {
-	if !Available(ctx) {
+	if !db.Available(ctx) {
 		return false
 	}
 	enabled, err := GetBoolByKey(ctx, model.ConfigKeyNetworkQualityEnabled)

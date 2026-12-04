@@ -8,15 +8,14 @@ import (
 	"errors"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
 )
 
 func loadPublicConfigs(ctx context.Context) (map[string]string, error) {
-	configs, err := repository.ListVisibleSystemConfigs(ctx)
+	configs, err := settings.ListVisibleSystemConfigs(ctx)
 	if err != nil {
 		logger.ErrorF(ctx, "[Config] Failed to load public system configs: %v", err)
 		return nil, errors.New(errPublicConfigLoadFailed)
@@ -30,7 +29,7 @@ func loadPublicConfigs(ctx context.Context) (map[string]string, error) {
 }
 
 func buildRobotsTXT(ctx context.Context) string {
-	enabled, err := repository.GetBoolByKey(ctx, model.ConfigKeySearchEngineIndexingEnabled)
+	enabled, err := settings.GetBoolByKey(ctx, model.ConfigKeySearchEngineIndexingEnabled)
 	if err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			logger.WarnF(ctx, "[Config] Failed to read %s, disallowing indexing: %v", model.ConfigKeySearchEngineIndexingEnabled, err)
@@ -45,7 +44,7 @@ func buildRobotsTXT(ctx context.Context) string {
 
 // IntValue reads an integer setting through the system configuration cache.
 func IntValue(ctx context.Context, key string) (int, error) {
-	return repository.GetIntByKey(ctx, key)
+	return settings.GetIntByKey(ctx, key)
 }
 
 // PrimaryValues reads the authoritative settings directly from the primary database.

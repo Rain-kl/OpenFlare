@@ -15,8 +15,8 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-contrib/sessions/cookie"
@@ -40,7 +40,7 @@ func setupAuthOptionIntegration(t *testing.T) (*gorm.DB, *gin.Engine) {
 	require.NoError(t, dbConn.Model(&model.SystemConfig{}).
 		Where("key = ?", model.ConfigKeyCapLoginEnabled).
 		Update("value", "false").Error)
-	require.NoError(t, repository.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyCapLoginEnabled))
+	require.NoError(t, settings.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyCapLoginEnabled))
 	cap.InvalidateRuntimeSettings()
 	t.Cleanup(cap.ResetRuntimeSettingsForTest)
 
@@ -188,7 +188,7 @@ func TestOptionUpdatePersistsAndReflectsInStatus(t *testing.T) {
 
 	// 验证已持久化到 SystemConfig
 	ctx := context.Background()
-	saved, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyServerAddress)
+	saved, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyServerAddress)
 	require.NoError(t, err)
 	assert.Equal(t, "https://hotreload.openflare.test", saved.Value)
 }

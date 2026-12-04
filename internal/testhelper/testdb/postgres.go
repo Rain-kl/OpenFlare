@@ -14,7 +14,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/migrator"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
@@ -57,7 +57,7 @@ func OpenMigratedPostgres(t *testing.T) *gorm.DB {
 	logstore.ResetForTest()
 	t.Cleanup(func() {
 		logstore.ResetForTest()
-		repository.ResetSystemConfigRAMCacheForTest()
+		settings.ResetSystemConfigRAMCacheForTest()
 		config.Config.Database.Enabled = previousEnabled
 		db.SetDB(nil)
 		_ = database.Exec("SET search_path TO public").Error

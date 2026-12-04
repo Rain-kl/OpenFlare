@@ -15,6 +15,7 @@ import (
 
 	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
 
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -315,7 +316,7 @@ func resolveSmartDNSGroupTarget(
 }
 
 func loadSmartDNSDelegationDomain(ctx context.Context) (string, error) {
-	cfg, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeySmartDNSDelegationDomain)
+	cfg, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeySmartDNSDelegationDomain)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", err
 	}

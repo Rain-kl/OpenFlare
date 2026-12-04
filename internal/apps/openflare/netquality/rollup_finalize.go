@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -23,10 +25,10 @@ import (
 // two-level (country/region) rows in of_network_quality_matrix without creating an empty-table window.
 func RunRollup(ctx context.Context) (*RollupSummary, error) {
 	started := time.Now()
-	if !repository.Available(ctx) {
+	if !db.Available(ctx) {
 		return nil, fmt.Errorf("database not initialized")
 	}
-	if !repository.IsNetworkQualityEnabled(ctx) {
+	if !settings.IsNetworkQualityEnabled(ctx) {
 		return &RollupSummary{
 			Skipped:    true,
 			DurationMs: time.Since(started).Milliseconds(),

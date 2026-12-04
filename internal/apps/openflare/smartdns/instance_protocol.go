@@ -7,9 +7,9 @@ import (
 	"context"
 
 	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 // QuarantineInput contains an optional operator reason for isolating a SmartDNS instance.
@@ -37,7 +37,7 @@ func RotateDiscoveryToken(ctx context.Context) (*DiscoveryTokenView, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeySmartDNSDiscoveryToken, tok); err != nil {
+	if err := settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeySmartDNSDiscoveryToken, tok); err != nil {
 		return nil, err
 	}
 	return &DiscoveryTokenView{DiscoveryToken: tok}, nil

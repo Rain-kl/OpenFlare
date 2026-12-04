@@ -14,8 +14,8 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	otel_trace "github.com/Rain-kl/OpenFlare/pkg/trace"
@@ -86,7 +86,7 @@ func logRequest(ctx context.Context, c *gin.Context, path string, start, end tim
 }
 
 func isOriginAllowed(ctx context.Context, origin string) bool {
-	sc, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyServerAddress)
+	sc, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyServerAddress)
 	if err != nil || sc.Value == "" {
 		return false
 	}

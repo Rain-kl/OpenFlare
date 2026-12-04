@@ -15,6 +15,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -92,7 +93,7 @@ func resolveDefaultAccessMode(uploadType string, explicit *int) int {
 }
 
 func validateAllowedExtension(ctx context.Context, ext string) error {
-	sc, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyUploadAllowedExtensions)
+	sc, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyUploadAllowedExtensions)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil

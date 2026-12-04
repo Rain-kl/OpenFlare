@@ -15,6 +15,7 @@ import (
 
 	cf "github.com/Rain-kl/OpenFlare/internal/apps/openflare/cloudflare"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	infrasettings "github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
@@ -201,7 +202,7 @@ func TestBootstrapTokenLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEqual(t, first.DiscoveryToken, rotated.DiscoveryToken)
 	// 验证令牌已保存到 SystemConfig
-	savedToken, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyAgentDiscoveryToken)
+	savedToken, err := infrasettings.GetSystemConfigByKey(ctx, model.ConfigKeyAgentDiscoveryToken)
 	require.NoError(t, err)
 	assert.Equal(t, rotated.DiscoveryToken, savedToken.Value)
 }

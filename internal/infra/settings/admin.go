@@ -1,7 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package settings
 
 import (
 	"context"
@@ -52,14 +52,13 @@ func CreateSystemConfig(ctx context.Context, config *model.SystemConfig) error {
 	return db.DB(ctx).Create(config).Error
 }
 
-// UpdateSystemConfigFields applies partial updates to a system config row.
+// UpdateSystemConfigFields applies partial updates to a system config row inside ctx's connection or transaction.
 func UpdateSystemConfigFields(ctx context.Context, config *model.SystemConfig, updates map[string]any) error {
-	return UpdateSystemConfigFieldsTx(db.DB(ctx), config, updates)
-}
-
-// UpdateSystemConfigFieldsTx applies partial updates within an existing transaction.
-func UpdateSystemConfigFieldsTx(tx *gorm.DB, config *model.SystemConfig, updates map[string]any) error {
-	return tx.Model(config).Updates(updates).Error
+	conn := db.DB(ctx)
+	if conn == nil {
+		return errors.New(errDatabaseNotInitialized)
+	}
+	return conn.Model(config).Updates(updates).Error
 }
 
 // SaveOrUpdateSystemConfig creates or updates a system config row and invalidates cache.

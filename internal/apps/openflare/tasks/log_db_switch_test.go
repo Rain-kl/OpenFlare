@@ -20,9 +20,9 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 )
 
@@ -186,7 +186,7 @@ func TestClearTargetLogTablesDuringMigration(t *testing.T) {
 	ctx := context.Background()
 
 	logstore.SetConfigReader(func(ctx context.Context, key string) (string, error) {
-		cfg, err := repository.GetSystemConfigByKey(ctx, key)
+		cfg, err := settings.GetSystemConfigByKey(ctx, key)
 		if err != nil {
 			return "", err
 		}
@@ -224,7 +224,7 @@ func TestValidateSwitch(t *testing.T) {
 	t.Cleanup(func() { db.SetDB(nil) })
 	ctx := context.Background()
 	setLogDB := func(v string) {
-		require.NoError(t, repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, v))
+		require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, v))
 	}
 
 	t.Run("same target rejected", func(t *testing.T) {
@@ -310,8 +310,8 @@ func TestExecuteFailureClearsMigrationFlag(t *testing.T) {
 	ctx := context.Background()
 
 	// FRESH DB：log_db_migration 行不存在（不预置），log_database 预置为 sqlite。
-	require.NoError(t, repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, "sqlite"))
-	_, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyLogDBMigration)
+	require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, "sqlite"))
+	_, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyLogDBMigration)
 	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
 
 	// configReader 对 log_database 报错，使 logstore.Active 在冻结标记置位后失败。
@@ -327,7 +327,7 @@ func TestExecuteFailureClearsMigrationFlag(t *testing.T) {
 	assert.Contains(t, err.Error(), "reader error")
 
 	// 冻结标记必须被 upsert 持久化（行存在）并经缓存路径可观察为空，源库恢复可写。
-	cfg, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyLogDBMigration)
+	cfg, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyLogDBMigration)
 	require.NoError(t, err, "setMigrationFlag 应 upsert 创建 log_db_migration 行")
 	assert.Empty(t, cfg.Value, "失败后冻结标记必须清除，源库保持可写")
 	assert.False(t, logstore.Migrating(ctx))
@@ -346,7 +346,7 @@ func TestSetMigrationFlagObservableThroughCache(t *testing.T) {
 
 	// 按 bootstrap 同款注入 repository 读取，走 RAM 缓存路径。
 	logstore.SetConfigReader(func(ctx context.Context, key string) (string, error) {
-		cfg, err := repository.GetSystemConfigByKey(ctx, key)
+		cfg, err := settings.GetSystemConfigByKey(ctx, key)
 		if err != nil {
 			return "", err
 		}
@@ -375,14 +375,14 @@ func TestFlipLogDatabaseRefreshesCachedConfig(t *testing.T) {
 	ctx := context.Background()
 
 	logstore.SetConfigReader(func(ctx context.Context, key string) (string, error) {
-		cfg, err := repository.GetSystemConfigByKey(ctx, key)
+		cfg, err := settings.GetSystemConfigByKey(ctx, key)
 		if err != nil {
 			return "", err
 		}
 		return cfg.Value, nil
 	})
 
-	require.NoError(t, repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, "sqlite"))
+	require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, "sqlite"))
 	active, err := logstore.ActiveDatabase(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "sqlite", active) // 预热缓存
@@ -392,7 +392,7 @@ func TestFlipLogDatabaseRefreshesCachedConfig(t *testing.T) {
 	active, err = logstore.ActiveDatabase(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "postgres", active, "翻转后缓存路径必须立即反映新库")
-	cfg, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyLogDatabase)
+	cfg, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyLogDatabase)
 	require.NoError(t, err)
 	assert.Equal(t, "postgres", cfg.Value)
 }

@@ -23,3 +23,11 @@ func IsMissingTableError(err error) bool {
 		strings.Contains(msg, "doesn't exist") ||
 		strings.Contains(msg, "does not exist")
 }
+
+// IsUniqueConstraintError reports whether err reflects a database unique-constraint violation.
+func IsUniqueConstraintError(err error) bool {
+	if err == nil {
+		return false
+	}
+	return errors.Is(err, gorm.ErrDuplicatedKey) || strings.Contains(strings.ToLower(err.Error()), "unique")
+}

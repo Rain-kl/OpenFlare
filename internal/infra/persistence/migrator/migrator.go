@@ -15,7 +15,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/pressly/goose/v3"
 	"gorm.io/gorm"
 )
@@ -188,7 +188,7 @@ func resyncGooseVersionSequence(sqlDB *sql.DB, dialect string) error {
 }
 
 func clearSystemConfigCache(backend string) {
-	if err := repository.InvalidateAllSystemConfigCaches(context.Background()); err != nil {
+	if err := settings.InvalidateAllSystemConfigCaches(context.Background()); err != nil {
 		log.Printf("[%s] clear system config cache failed: %v\n", backend, err)
 	}
 }

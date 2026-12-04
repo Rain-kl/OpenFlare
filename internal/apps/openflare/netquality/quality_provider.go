@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
@@ -106,7 +108,7 @@ func (p *QualityProvider) EvaluateNode(ctx context.Context, nodeID string, clien
 	if trimmedID == "" {
 		return qualityapi.DefaultFallbackQuality("")
 	}
-	if p.loader != nil && !repository.IsNetworkQualityEnabled(ctx) {
+	if p.loader != nil && !settings.IsNetworkQualityEnabled(ctx) {
 		p.snapshot.Store(nil)
 		return qualityapi.DefaultFallbackQuality(trimmedID)
 	}
@@ -123,7 +125,7 @@ func (p *QualityProvider) EvaluateNodes(ctx context.Context, nodeIDs []string, c
 	if len(nodeIDs) == 0 {
 		return out
 	}
-	if p.loader != nil && !repository.IsNetworkQualityEnabled(ctx) {
+	if p.loader != nil && !settings.IsNetworkQualityEnabled(ctx) {
 		p.snapshot.Store(nil)
 		for _, id := range nodeIDs {
 			out[id] = qualityapi.DefaultFallbackQuality(strings.TrimSpace(id))
@@ -152,7 +154,7 @@ func (p *QualityProvider) EvaluateNodes(ctx context.Context, nodeIDs []string, c
 
 // ExportSnapshot exports measured matrix rows and per-node priors in CompactQualitySnapshot v1 format.
 func (p *QualityProvider) ExportSnapshot(ctx context.Context, nodeIDs []string) (*qualityapi.CompactQualitySnapshot, error) {
-	if p.loader != nil && !repository.IsNetworkQualityEnabled(ctx) {
+	if p.loader != nil && !settings.IsNetworkQualityEnabled(ctx) {
 		p.snapshot.Store(nil)
 		return qualityapi.FallbackProvider{}.ExportSnapshot(ctx, nodeIDs)
 	}
@@ -182,7 +184,7 @@ func (p *QualityProvider) loadSnapshotInputs(
 	ctx context.Context,
 	nodeIDs []string,
 ) ([]model.OpenFlareNode, []*model.OpenFlareNetworkQualityMatrix, *qualityapi.CompactQualitySnapshot, error) {
-	if p.loader != nil && repository.Available(ctx) {
+	if p.loader != nil && db.Available(ctx) {
 		if loaded, err := p.loader(ctx); err == nil && loaded != nil {
 			p.snapshot.Store(&predictorSnapshot{
 				predictor:  loaded,
@@ -205,7 +207,7 @@ func (p *QualityProvider) loadSnapshotInputs(
 		return nodes, measuredRows, nil, nil
 	}
 
-	if !repository.Available(ctx) {
+	if !db.Available(ctx) {
 		fb, err := qualityapi.FallbackProvider{}.ExportSnapshot(ctx, nodeIDs)
 		return nil, nil, fb, err
 	}
@@ -314,7 +316,7 @@ func buildCompactNodePriors(
 }
 
 func (p *QualityProvider) getPredictor(ctx context.Context) *Predictor {
-	if p.loader != nil && !repository.IsNetworkQualityEnabled(ctx) {
+	if p.loader != nil && !settings.IsNetworkQualityEnabled(ctx) {
 		p.snapshot.Store(nil)
 		return nil
 	}
@@ -325,7 +327,7 @@ func (p *QualityProvider) getPredictor(ctx context.Context) *Predictor {
 			return snap.predictor
 		}
 	}
-	if p.loader == nil || !repository.Available(ctx) {
+	if p.loader == nil || !db.Available(ctx) {
 		if snap := p.snapshot.Load(); snap != nil {
 			return snap.predictor
 		}
