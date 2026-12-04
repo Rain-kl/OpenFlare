@@ -4,7 +4,8 @@
 package v1
 
 import (
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/pages"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/gin-gonic/gin"
 )
@@ -17,7 +18,7 @@ func registerOpenFlarePagesRoutes(apiGroup *gin.RouterGroup) {
 		pagesRoute.GET("/:id", pages.GetProjectHandler)
 		httpx.RegisterCollection(pagesRoute, "POST", pages.CreateProjectHandler)
 		pagesRoute.POST("/:id/update", pages.UpdateProjectHandler)
-		pagesRoute.POST("/:id/delete", pages.DeleteProjectHandler)
+		pagesRoute.POST("/:id/delete", pages.DeleteProjectHandler(site.CountRoutesByPagesProject))
 		pagesRoute.GET("/:id/source", pages.GetSourceHandler)
 		pagesRoute.POST("/:id/source/update", pages.UpdateSourceHandler)
 		pagesRoute.POST("/:id/source/delete", pages.DeleteSourceHandler)

@@ -50,8 +50,8 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	goose.SetBaseFS(migrationFS)
 	require.NoError(t, goose.SetDialect(dialect))
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611290002))
-	require.True(t, db.Migrator().HasColumn(&model.PagesProject{}, "release_sequence"))
-	require.True(t, db.Migrator().HasColumn(&model.PagesDeployment{}, "ofpd_upload_id"))
+	require.True(t, db.Migrator().HasColumn("of_pages_projects", "release_sequence"))
+	require.True(t, db.Migrator().HasColumn("of_pages_deployments", "ofpd_upload_id"))
 	schedule := model.Schedule{}
 	require.NoError(t, db.Where("task_type = ?", "of_pages_ofpd_backfill").First(&schedule).Error)
 	require.Equal(t, "* * * * *", schedule.Cron)
@@ -64,8 +64,12 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 		(id, project_id, deployment_number, checksum, artifact_path, ofpd_upload_id, ofpd_retain_until)
 		VALUES (902,901,2,'pending','',0,NULL), (903,901,1,'ready','',10,CURRENT_TIMESTAMP)`).Error)
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611290004))
-	var project model.PagesProject
-	require.NoError(t, db.First(&project, 901).Error)
+	var project struct {
+		OFPDDeploymentID    *uint `gorm:"column:ofpd_deployment_id"`
+		OwnerUserID         uint64
+		OFPDReleaseSequence int64 `gorm:"column:ofpd_release_sequence"`
+	}
+	require.NoError(t, db.Table("of_pages_projects").Select("ofpd_deployment_id", "ofpd_release_sequence").Where("id = 901").Take(&project).Error)
 	require.NotNil(t, project.OFPDDeploymentID)
 	require.EqualValues(t, 903, *project.OFPDDeploymentID)
 	require.EqualValues(t, 7, project.OFPDReleaseSequence)
@@ -166,7 +170,7 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202612020007))
 	require.NoError(t, db.First(&projectCompute, projectCompute.ID).Error)
 	require.EqualValues(t, ownerID, projectCompute.OwnerUserID)
-	require.NoError(t, db.First(&project, project.ID).Error)
+	require.NoError(t, db.Table("of_pages_projects").Select("owner_user_id").Where("id = 901").Take(&project).Error)
 	require.EqualValues(t, ownerID, project.OwnerUserID)
 	require.NoError(t, db.Table("of_nodes").Where("node_id = ?", "ofc-legacy").Take(&legacyConnection).Error)
 	require.EqualValues(t, ownerID, legacyConnection.OwnerUserID)
@@ -230,7 +234,7 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_certificate"))
 
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611280004))
-	require.False(t, db.Migrator().HasColumn(&model.PagesDeployment{}, "ofpd_upload_id"))
+	require.False(t, db.Migrator().HasColumn("of_pages_deployments", "ofpd_upload_id"))
 	require.ErrorIs(t, db.Where("task_type = ?", "of_pages_ofpd_backfill").First(&model.Schedule{}).Error, gorm.ErrRecordNotFound)
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611290004))
 }

@@ -33,3 +33,8 @@ func ListEnabledComputeBindings(ctx context.Context, projectIDs []uint) ([]Compu
 func CountRoutesByComputeProject(ctx context.Context, projectID uint) (int64, error) {
 	return store.CountRoutesByComputeProject(ctx, projectID)
 }
+
+// CountRoutesByPagesProject counts routes that prevent removing a Pages project.
+func CountRoutesByPagesProject(ctx context.Context, projectID uint) (int64, error) {
+	return store.CountRoutesByPagesProject(ctx, projectID)
+}

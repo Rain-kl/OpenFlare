@@ -11,12 +11,12 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/dnsaccount"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/pages"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tasks"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tls"
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
 	"github.com/Rain-kl/OpenFlare/internal/apps/user"
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages"
 )
 
 // registerBuiltInTasks delegates task handler and metadata registration to each module.

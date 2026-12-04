@@ -18305,7 +18305,7 @@ const docTemplate = `{
                                         "data": {
                                             "type": "array",
                                             "items": {
-                                                "$ref": "#/definitions/apps_openflare_pages.View"
+                                                "$ref": "#/definitions/controlplane_pages.View"
                                             }
                                         }
                                     }
@@ -18363,7 +18363,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_pages.Input"
+                            "$ref": "#/definitions/controlplane_pages.Input"
                         }
                     }
                 ],
@@ -18379,7 +18379,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_pages.View"
+                                            "$ref": "#/definitions/controlplane_pages.View"
                                         }
                                     }
                                 }
@@ -18451,7 +18451,7 @@ const docTemplate = `{
                                         "data": {
                                             "type": "array",
                                             "items": {
-                                                "$ref": "#/definitions/apps_openflare_pages.DeploymentFileView"
+                                                "$ref": "#/definitions/controlplane_pages.DeploymentFileView"
                                             }
                                         }
                                     }
@@ -18522,7 +18522,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_pages.View"
+                                            "$ref": "#/definitions/controlplane_pages.View"
                                         }
                                     }
                                 }
@@ -18652,7 +18652,7 @@ const docTemplate = `{
                                         "data": {
                                             "type": "array",
                                             "items": {
-                                                "$ref": "#/definitions/apps_openflare_pages.DeploymentView"
+                                                "$ref": "#/definitions/controlplane_pages.DeploymentView"
                                             }
                                         }
                                     }
@@ -18733,7 +18733,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_pages.DeploymentView"
+                                            "$ref": "#/definitions/controlplane_pages.DeploymentView"
                                         }
                                     }
                                 }
@@ -18800,7 +18800,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_pages.UploadFromURLInput"
+                            "$ref": "#/definitions/controlplane_pages.UploadFromURLInput"
                         }
                     }
                 ],
@@ -18816,7 +18816,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_pages.DeploymentView"
+                                            "$ref": "#/definitions/controlplane_pages.DeploymentView"
                                         }
                                     }
                                 }
@@ -18893,7 +18893,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_pages.View"
+                                            "$ref": "#/definitions/controlplane_pages.View"
                                         }
                                     }
                                 }
@@ -19028,7 +19028,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_pages.SourceView"
+                                            "$ref": "#/definitions/controlplane_pages.SourceView"
                                         }
                                     }
                                 }
@@ -19098,7 +19098,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_pages.SourceActionReceipt"
+                                            "$ref": "#/definitions/controlplane_pages.SourceActionReceipt"
                                         }
                                     }
                                 }
@@ -19174,7 +19174,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_pages.SourceView"
+                                            "$ref": "#/definitions/controlplane_pages.SourceView"
                                         }
                                     }
                                 }
@@ -19239,7 +19239,7 @@ const docTemplate = `{
                         "name": "request",
                         "in": "body",
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_pages.SourceSyncInput"
+                            "$ref": "#/definitions/controlplane_pages.SourceSyncInput"
                         }
                     }
                 ],
@@ -19255,7 +19255,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_pages.SourceActionReceipt"
+                                            "$ref": "#/definitions/controlplane_pages.SourceActionReceipt"
                                         }
                                     }
                                 }
@@ -19327,7 +19327,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_pages.SourceUpdateInput"
+                            "$ref": "#/definitions/controlplane_pages.SourceUpdateInput"
                         }
                     }
                 ],
@@ -19343,7 +19343,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_pages.SourceUpdateResult"
+                                            "$ref": "#/definitions/controlplane_pages.SourceUpdateResult"
                                         }
                                     }
                                 }
@@ -19409,7 +19409,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_pages.Input"
+                            "$ref": "#/definitions/controlplane_pages.Input"
                         }
                     }
                 ],
@@ -19425,7 +19425,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_pages.View"
+                                            "$ref": "#/definitions/controlplane_pages.View"
                                         }
                                     }
                                 }
@@ -35165,326 +35165,6 @@ const docTemplate = `{
                 }
             }
         },
-        "apps_openflare_pages.DeploymentFileView": {
-            "type": "object",
-            "properties": {
-                "checksum": {
-                    "type": "string"
-                },
-                "created_at": {
-                    "type": "string"
-                },
-                "deployment_id": {
-                    "type": "integer"
-                },
-                "id": {
-                    "type": "integer"
-                },
-                "path": {
-                    "type": "string"
-                },
-                "size": {
-                    "type": "integer"
-                }
-            }
-        },
-        "apps_openflare_pages.DeploymentView": {
-            "type": "object",
-            "properties": {
-                "activated_at": {
-                    "type": "string"
-                },
-                "checksum": {
-                    "type": "string"
-                },
-                "created_at": {
-                    "type": "string"
-                },
-                "created_by": {
-                    "type": "string"
-                },
-                "deployment_number": {
-                    "type": "integer"
-                },
-                "file_count": {
-                    "type": "integer"
-                },
-                "id": {
-                    "type": "integer"
-                },
-                "project_id": {
-                    "type": "integer"
-                },
-                "source_label": {
-                    "type": "string"
-                },
-                "source_type": {
-                    "type": "string"
-                },
-                "status": {
-                    "type": "string"
-                },
-                "total_size": {
-                    "type": "integer"
-                },
-                "trigger_type": {
-                    "type": "string"
-                },
-                "upload_id": {
-                    "type": "string",
-                    "example": "0"
-                }
-            }
-        },
-        "apps_openflare_pages.Input": {
-            "type": "object",
-            "properties": {
-                "api_proxy_enabled": {
-                    "type": "boolean"
-                },
-                "api_proxy_pass": {
-                    "type": "string"
-                },
-                "api_proxy_path": {
-                    "type": "string"
-                },
-                "api_proxy_rewrite": {
-                    "type": "string"
-                },
-                "description": {
-                    "type": "string"
-                },
-                "enabled": {
-                    "type": "boolean"
-                },
-                "entry_file": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "root_dir": {
-                    "type": "string"
-                },
-                "slug": {
-                    "type": "string"
-                },
-                "spa_fallback_enabled": {
-                    "type": "boolean"
-                },
-                "spa_fallback_path": {
-                    "type": "string"
-                }
-            }
-        },
-        "apps_openflare_pages.SourceActionReceipt": {
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string"
-                },
-                "execution_id": {
-                    "type": "string"
-                },
-                "task_id": {
-                    "type": "string"
-                }
-            }
-        },
-        "apps_openflare_pages.SourceRevisionView": {
-            "type": "object",
-            "properties": {
-                "asset_name": {
-                    "type": "string"
-                },
-                "label": {
-                    "type": "string"
-                },
-                "revision": {
-                    "type": "string"
-                }
-            }
-        },
-        "apps_openflare_pages.SourceSyncInput": {
-            "type": "object",
-            "properties": {
-                "confirmed_revision": {
-                    "type": "string"
-                }
-            }
-        },
-        "apps_openflare_pages.SourceUpdateInput": {
-            "type": "object",
-            "properties": {
-                "allow_insecure": {
-                    "type": "boolean"
-                },
-                "asset_name": {
-                    "type": "string"
-                },
-                "auto_update_enabled": {
-                    "type": "boolean"
-                },
-                "check_interval_minutes": {
-                    "type": "integer"
-                },
-                "release_selector": {
-                    "type": "string"
-                },
-                "release_tag": {
-                    "type": "string"
-                },
-                "remote_url": {
-                    "type": "string"
-                },
-                "repository_url": {
-                    "type": "string"
-                },
-                "source_type": {
-                    "type": "string"
-                }
-            }
-        },
-        "apps_openflare_pages.SourceUpdateResult": {
-            "type": "object",
-            "properties": {
-                "check_task": {
-                    "$ref": "#/definitions/apps_openflare_pages.SourceActionReceipt"
-                },
-                "source": {
-                    "$ref": "#/definitions/apps_openflare_pages.SourceView"
-                },
-                "warning": {
-                    "type": "string"
-                }
-            }
-        },
-        "apps_openflare_pages.SourceView": {
-            "type": "object",
-            "properties": {
-                "allow_insecure": {
-                    "type": "boolean"
-                },
-                "asset_name": {
-                    "type": "string"
-                },
-                "auto_update_enabled": {
-                    "type": "boolean"
-                },
-                "check_interval_minutes": {
-                    "type": "integer"
-                },
-                "github_repository": {
-                    "type": "string"
-                },
-                "last_applied": {
-                    "$ref": "#/definitions/apps_openflare_pages.SourceRevisionView"
-                },
-                "last_checked_at": {
-                    "type": "string"
-                },
-                "last_error": {
-                    "type": "string"
-                },
-                "last_seen": {
-                    "$ref": "#/definitions/apps_openflare_pages.SourceRevisionView"
-                },
-                "last_synced_at": {
-                    "type": "string"
-                },
-                "next_check_at": {
-                    "type": "string"
-                },
-                "release_selector": {
-                    "type": "string"
-                },
-                "release_tag": {
-                    "type": "string"
-                },
-                "remote_url": {
-                    "type": "string"
-                },
-                "source_type": {
-                    "type": "string"
-                },
-                "sync_status": {
-                    "type": "string"
-                },
-                "update_available": {
-                    "type": "boolean"
-                }
-            }
-        },
-        "apps_openflare_pages.UploadFromURLInput": {
-            "type": "object",
-            "properties": {
-                "url": {
-                    "type": "string"
-                }
-            }
-        },
-        "apps_openflare_pages.View": {
-            "type": "object",
-            "properties": {
-                "active_deployment": {
-                    "$ref": "#/definitions/apps_openflare_pages.DeploymentView"
-                },
-                "active_deployment_id": {
-                    "type": "integer"
-                },
-                "api_proxy_enabled": {
-                    "type": "boolean"
-                },
-                "api_proxy_pass": {
-                    "type": "string"
-                },
-                "api_proxy_path": {
-                    "type": "string"
-                },
-                "api_proxy_rewrite": {
-                    "type": "string"
-                },
-                "created_at": {
-                    "type": "string"
-                },
-                "deployment_count": {
-                    "type": "integer"
-                },
-                "description": {
-                    "type": "string"
-                },
-                "enabled": {
-                    "type": "boolean"
-                },
-                "entry_file": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "integer"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "ofpd_deployment_id": {
-                    "type": "integer"
-                },
-                "root_dir": {
-                    "type": "string"
-                },
-                "slug": {
-                    "type": "string"
-                },
-                "spa_fallback_enabled": {
-                    "type": "boolean"
-                },
-                "spa_fallback_path": {
-                    "type": "string"
-                },
-                "updated_at": {
-                    "type": "string"
-                }
-            }
-        },
         "apps_openflare_performance.PolicyList": {
             "type": "object",
             "properties": {
@@ -39034,6 +38714,326 @@ const docTemplate = `{
                 },
                 "intent_revision": {
                     "type": "integer"
+                }
+            }
+        },
+        "controlplane_pages.DeploymentFileView": {
+            "type": "object",
+            "properties": {
+                "checksum": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "deployment_id": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "path": {
+                    "type": "string"
+                },
+                "size": {
+                    "type": "integer"
+                }
+            }
+        },
+        "controlplane_pages.DeploymentView": {
+            "type": "object",
+            "properties": {
+                "activated_at": {
+                    "type": "string"
+                },
+                "checksum": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "created_by": {
+                    "type": "string"
+                },
+                "deployment_number": {
+                    "type": "integer"
+                },
+                "file_count": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "source_label": {
+                    "type": "string"
+                },
+                "source_type": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "total_size": {
+                    "type": "integer"
+                },
+                "trigger_type": {
+                    "type": "string"
+                },
+                "upload_id": {
+                    "type": "string",
+                    "example": "0"
+                }
+            }
+        },
+        "controlplane_pages.Input": {
+            "type": "object",
+            "properties": {
+                "api_proxy_enabled": {
+                    "type": "boolean"
+                },
+                "api_proxy_pass": {
+                    "type": "string"
+                },
+                "api_proxy_path": {
+                    "type": "string"
+                },
+                "api_proxy_rewrite": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "entry_file": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "root_dir": {
+                    "type": "string"
+                },
+                "slug": {
+                    "type": "string"
+                },
+                "spa_fallback_enabled": {
+                    "type": "boolean"
+                },
+                "spa_fallback_path": {
+                    "type": "string"
+                }
+            }
+        },
+        "controlplane_pages.SourceActionReceipt": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string"
+                },
+                "execution_id": {
+                    "type": "string"
+                },
+                "task_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "controlplane_pages.SourceRevisionView": {
+            "type": "object",
+            "properties": {
+                "asset_name": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "revision": {
+                    "type": "string"
+                }
+            }
+        },
+        "controlplane_pages.SourceSyncInput": {
+            "type": "object",
+            "properties": {
+                "confirmed_revision": {
+                    "type": "string"
+                }
+            }
+        },
+        "controlplane_pages.SourceUpdateInput": {
+            "type": "object",
+            "properties": {
+                "allow_insecure": {
+                    "type": "boolean"
+                },
+                "asset_name": {
+                    "type": "string"
+                },
+                "auto_update_enabled": {
+                    "type": "boolean"
+                },
+                "check_interval_minutes": {
+                    "type": "integer"
+                },
+                "release_selector": {
+                    "type": "string"
+                },
+                "release_tag": {
+                    "type": "string"
+                },
+                "remote_url": {
+                    "type": "string"
+                },
+                "repository_url": {
+                    "type": "string"
+                },
+                "source_type": {
+                    "type": "string"
+                }
+            }
+        },
+        "controlplane_pages.SourceUpdateResult": {
+            "type": "object",
+            "properties": {
+                "check_task": {
+                    "$ref": "#/definitions/controlplane_pages.SourceActionReceipt"
+                },
+                "source": {
+                    "$ref": "#/definitions/controlplane_pages.SourceView"
+                },
+                "warning": {
+                    "type": "string"
+                }
+            }
+        },
+        "controlplane_pages.SourceView": {
+            "type": "object",
+            "properties": {
+                "allow_insecure": {
+                    "type": "boolean"
+                },
+                "asset_name": {
+                    "type": "string"
+                },
+                "auto_update_enabled": {
+                    "type": "boolean"
+                },
+                "check_interval_minutes": {
+                    "type": "integer"
+                },
+                "github_repository": {
+                    "type": "string"
+                },
+                "last_applied": {
+                    "$ref": "#/definitions/controlplane_pages.SourceRevisionView"
+                },
+                "last_checked_at": {
+                    "type": "string"
+                },
+                "last_error": {
+                    "type": "string"
+                },
+                "last_seen": {
+                    "$ref": "#/definitions/controlplane_pages.SourceRevisionView"
+                },
+                "last_synced_at": {
+                    "type": "string"
+                },
+                "next_check_at": {
+                    "type": "string"
+                },
+                "release_selector": {
+                    "type": "string"
+                },
+                "release_tag": {
+                    "type": "string"
+                },
+                "remote_url": {
+                    "type": "string"
+                },
+                "source_type": {
+                    "type": "string"
+                },
+                "sync_status": {
+                    "type": "string"
+                },
+                "update_available": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "controlplane_pages.UploadFromURLInput": {
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string"
+                }
+            }
+        },
+        "controlplane_pages.View": {
+            "type": "object",
+            "properties": {
+                "active_deployment": {
+                    "$ref": "#/definitions/controlplane_pages.DeploymentView"
+                },
+                "active_deployment_id": {
+                    "type": "integer"
+                },
+                "api_proxy_enabled": {
+                    "type": "boolean"
+                },
+                "api_proxy_pass": {
+                    "type": "string"
+                },
+                "api_proxy_path": {
+                    "type": "string"
+                },
+                "api_proxy_rewrite": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "deployment_count": {
+                    "type": "integer"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "entry_file": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "ofpd_deployment_id": {
+                    "type": "integer"
+                },
+                "root_dir": {
+                    "type": "string"
+                },
+                "slug": {
+                    "type": "string"
+                },
+                "spa_fallback_enabled": {
+                    "type": "boolean"
+                },
+                "spa_fallback_path": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
                 }
             }
         },

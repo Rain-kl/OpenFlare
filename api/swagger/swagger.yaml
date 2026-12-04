@@ -3859,216 +3859,6 @@ definitions:
       updated_at:
         type: string
     type: object
-  apps_openflare_pages.DeploymentFileView:
-    properties:
-      checksum:
-        type: string
-      created_at:
-        type: string
-      deployment_id:
-        type: integer
-      id:
-        type: integer
-      path:
-        type: string
-      size:
-        type: integer
-    type: object
-  apps_openflare_pages.DeploymentView:
-    properties:
-      activated_at:
-        type: string
-      checksum:
-        type: string
-      created_at:
-        type: string
-      created_by:
-        type: string
-      deployment_number:
-        type: integer
-      file_count:
-        type: integer
-      id:
-        type: integer
-      project_id:
-        type: integer
-      source_label:
-        type: string
-      source_type:
-        type: string
-      status:
-        type: string
-      total_size:
-        type: integer
-      trigger_type:
-        type: string
-      upload_id:
-        example: "0"
-        type: string
-    type: object
-  apps_openflare_pages.Input:
-    properties:
-      api_proxy_enabled:
-        type: boolean
-      api_proxy_pass:
-        type: string
-      api_proxy_path:
-        type: string
-      api_proxy_rewrite:
-        type: string
-      description:
-        type: string
-      enabled:
-        type: boolean
-      entry_file:
-        type: string
-      name:
-        type: string
-      root_dir:
-        type: string
-      slug:
-        type: string
-      spa_fallback_enabled:
-        type: boolean
-      spa_fallback_path:
-        type: string
-    type: object
-  apps_openflare_pages.SourceActionReceipt:
-    properties:
-      action:
-        type: string
-      execution_id:
-        type: string
-      task_id:
-        type: string
-    type: object
-  apps_openflare_pages.SourceRevisionView:
-    properties:
-      asset_name:
-        type: string
-      label:
-        type: string
-      revision:
-        type: string
-    type: object
-  apps_openflare_pages.SourceSyncInput:
-    properties:
-      confirmed_revision:
-        type: string
-    type: object
-  apps_openflare_pages.SourceUpdateInput:
-    properties:
-      allow_insecure:
-        type: boolean
-      asset_name:
-        type: string
-      auto_update_enabled:
-        type: boolean
-      check_interval_minutes:
-        type: integer
-      release_selector:
-        type: string
-      release_tag:
-        type: string
-      remote_url:
-        type: string
-      repository_url:
-        type: string
-      source_type:
-        type: string
-    type: object
-  apps_openflare_pages.SourceUpdateResult:
-    properties:
-      check_task:
-        $ref: '#/definitions/apps_openflare_pages.SourceActionReceipt'
-      source:
-        $ref: '#/definitions/apps_openflare_pages.SourceView'
-      warning:
-        type: string
-    type: object
-  apps_openflare_pages.SourceView:
-    properties:
-      allow_insecure:
-        type: boolean
-      asset_name:
-        type: string
-      auto_update_enabled:
-        type: boolean
-      check_interval_minutes:
-        type: integer
-      github_repository:
-        type: string
-      last_applied:
-        $ref: '#/definitions/apps_openflare_pages.SourceRevisionView'
-      last_checked_at:
-        type: string
-      last_error:
-        type: string
-      last_seen:
-        $ref: '#/definitions/apps_openflare_pages.SourceRevisionView'
-      last_synced_at:
-        type: string
-      next_check_at:
-        type: string
-      release_selector:
-        type: string
-      release_tag:
-        type: string
-      remote_url:
-        type: string
-      source_type:
-        type: string
-      sync_status:
-        type: string
-      update_available:
-        type: boolean
-    type: object
-  apps_openflare_pages.UploadFromURLInput:
-    properties:
-      url:
-        type: string
-    type: object
-  apps_openflare_pages.View:
-    properties:
-      active_deployment:
-        $ref: '#/definitions/apps_openflare_pages.DeploymentView'
-      active_deployment_id:
-        type: integer
-      api_proxy_enabled:
-        type: boolean
-      api_proxy_pass:
-        type: string
-      api_proxy_path:
-        type: string
-      api_proxy_rewrite:
-        type: string
-      created_at:
-        type: string
-      deployment_count:
-        type: integer
-      description:
-        type: string
-      enabled:
-        type: boolean
-      entry_file:
-        type: string
-      id:
-        type: integer
-      name:
-        type: string
-      ofpd_deployment_id:
-        type: integer
-      root_dir:
-        type: string
-      slug:
-        type: string
-      spa_fallback_enabled:
-        type: boolean
-      spa_fallback_path:
-        type: string
-      updated_at:
-        type: string
-    type: object
   apps_openflare_performance.PolicyList:
     properties:
       nodes:
@@ -6414,6 +6204,216 @@ definitions:
     required:
     - action
     - intent_revision
+    type: object
+  controlplane_pages.DeploymentFileView:
+    properties:
+      checksum:
+        type: string
+      created_at:
+        type: string
+      deployment_id:
+        type: integer
+      id:
+        type: integer
+      path:
+        type: string
+      size:
+        type: integer
+    type: object
+  controlplane_pages.DeploymentView:
+    properties:
+      activated_at:
+        type: string
+      checksum:
+        type: string
+      created_at:
+        type: string
+      created_by:
+        type: string
+      deployment_number:
+        type: integer
+      file_count:
+        type: integer
+      id:
+        type: integer
+      project_id:
+        type: integer
+      source_label:
+        type: string
+      source_type:
+        type: string
+      status:
+        type: string
+      total_size:
+        type: integer
+      trigger_type:
+        type: string
+      upload_id:
+        example: "0"
+        type: string
+    type: object
+  controlplane_pages.Input:
+    properties:
+      api_proxy_enabled:
+        type: boolean
+      api_proxy_pass:
+        type: string
+      api_proxy_path:
+        type: string
+      api_proxy_rewrite:
+        type: string
+      description:
+        type: string
+      enabled:
+        type: boolean
+      entry_file:
+        type: string
+      name:
+        type: string
+      root_dir:
+        type: string
+      slug:
+        type: string
+      spa_fallback_enabled:
+        type: boolean
+      spa_fallback_path:
+        type: string
+    type: object
+  controlplane_pages.SourceActionReceipt:
+    properties:
+      action:
+        type: string
+      execution_id:
+        type: string
+      task_id:
+        type: string
+    type: object
+  controlplane_pages.SourceRevisionView:
+    properties:
+      asset_name:
+        type: string
+      label:
+        type: string
+      revision:
+        type: string
+    type: object
+  controlplane_pages.SourceSyncInput:
+    properties:
+      confirmed_revision:
+        type: string
+    type: object
+  controlplane_pages.SourceUpdateInput:
+    properties:
+      allow_insecure:
+        type: boolean
+      asset_name:
+        type: string
+      auto_update_enabled:
+        type: boolean
+      check_interval_minutes:
+        type: integer
+      release_selector:
+        type: string
+      release_tag:
+        type: string
+      remote_url:
+        type: string
+      repository_url:
+        type: string
+      source_type:
+        type: string
+    type: object
+  controlplane_pages.SourceUpdateResult:
+    properties:
+      check_task:
+        $ref: '#/definitions/controlplane_pages.SourceActionReceipt'
+      source:
+        $ref: '#/definitions/controlplane_pages.SourceView'
+      warning:
+        type: string
+    type: object
+  controlplane_pages.SourceView:
+    properties:
+      allow_insecure:
+        type: boolean
+      asset_name:
+        type: string
+      auto_update_enabled:
+        type: boolean
+      check_interval_minutes:
+        type: integer
+      github_repository:
+        type: string
+      last_applied:
+        $ref: '#/definitions/controlplane_pages.SourceRevisionView'
+      last_checked_at:
+        type: string
+      last_error:
+        type: string
+      last_seen:
+        $ref: '#/definitions/controlplane_pages.SourceRevisionView'
+      last_synced_at:
+        type: string
+      next_check_at:
+        type: string
+      release_selector:
+        type: string
+      release_tag:
+        type: string
+      remote_url:
+        type: string
+      source_type:
+        type: string
+      sync_status:
+        type: string
+      update_available:
+        type: boolean
+    type: object
+  controlplane_pages.UploadFromURLInput:
+    properties:
+      url:
+        type: string
+    type: object
+  controlplane_pages.View:
+    properties:
+      active_deployment:
+        $ref: '#/definitions/controlplane_pages.DeploymentView'
+      active_deployment_id:
+        type: integer
+      api_proxy_enabled:
+        type: boolean
+      api_proxy_pass:
+        type: string
+      api_proxy_path:
+        type: string
+      api_proxy_rewrite:
+        type: string
+      created_at:
+        type: string
+      deployment_count:
+        type: integer
+      description:
+        type: string
+      enabled:
+        type: boolean
+      entry_file:
+        type: string
+      id:
+        type: integer
+      name:
+        type: string
+      ofpd_deployment_id:
+        type: integer
+      root_dir:
+        type: string
+      slug:
+        type: string
+      spa_fallback_enabled:
+        type: boolean
+      spa_fallback_path:
+        type: string
+      updated_at:
+        type: string
     type: object
   github_com_Rain-kl_OpenFlare_internal_apps_oauth.BasicUserInfo:
     properties:
@@ -21057,7 +21057,7 @@ paths:
             - properties:
                 data:
                   items:
-                    $ref: '#/definitions/apps_openflare_pages.View'
+                    $ref: '#/definitions/controlplane_pages.View'
                   type: array
               type: object
         "400":
@@ -21091,7 +21091,7 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/apps_openflare_pages.Input'
+          $ref: '#/definitions/controlplane_pages.Input'
       produces:
       - application/json
       responses:
@@ -21102,7 +21102,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/apps_openflare_pages.View'
+                  $ref: '#/definitions/controlplane_pages.View'
               type: object
         "400":
           description: 参数错误
@@ -21144,7 +21144,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/apps_openflare_pages.View'
+                  $ref: '#/definitions/controlplane_pages.View'
               type: object
         "400":
           description: 参数错误
@@ -21224,7 +21224,7 @@ paths:
             - properties:
                 data:
                   items:
-                    $ref: '#/definitions/apps_openflare_pages.DeploymentView'
+                    $ref: '#/definitions/controlplane_pages.DeploymentView'
                   type: array
               type: object
         "400":
@@ -21272,7 +21272,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/apps_openflare_pages.View'
+                  $ref: '#/definitions/controlplane_pages.View'
               type: object
         "400":
           description: 参数错误
@@ -21363,7 +21363,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/apps_openflare_pages.DeploymentView'
+                  $ref: '#/definitions/controlplane_pages.DeploymentView'
               type: object
         "400":
           description: 参数错误
@@ -21403,7 +21403,7 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/apps_openflare_pages.UploadFromURLInput'
+          $ref: '#/definitions/controlplane_pages.UploadFromURLInput'
       produces:
       - application/json
       responses:
@@ -21414,7 +21414,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/apps_openflare_pages.DeploymentView'
+                  $ref: '#/definitions/controlplane_pages.DeploymentView'
               type: object
         "400":
           description: 参数错误
@@ -21456,7 +21456,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/apps_openflare_pages.SourceView'
+                  $ref: '#/definitions/controlplane_pages.SourceView'
               type: object
         "400":
           description: 参数错误
@@ -21498,7 +21498,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/apps_openflare_pages.SourceActionReceipt'
+                  $ref: '#/definitions/controlplane_pages.SourceActionReceipt'
               type: object
         "400":
           description: 当前来源不支持检查
@@ -21544,7 +21544,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/apps_openflare_pages.SourceView'
+                  $ref: '#/definitions/controlplane_pages.SourceView'
               type: object
         "400":
           description: 参数错误
@@ -21582,7 +21582,7 @@ paths:
         in: body
         name: request
         schema:
-          $ref: '#/definitions/apps_openflare_pages.SourceSyncInput'
+          $ref: '#/definitions/controlplane_pages.SourceSyncInput'
       produces:
       - application/json
       responses:
@@ -21593,7 +21593,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/apps_openflare_pages.SourceActionReceipt'
+                  $ref: '#/definitions/controlplane_pages.SourceActionReceipt'
               type: object
         "400":
           description: 参数或来源类型无效
@@ -21636,7 +21636,7 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/apps_openflare_pages.SourceUpdateInput'
+          $ref: '#/definitions/controlplane_pages.SourceUpdateInput'
       produces:
       - application/json
       responses:
@@ -21647,7 +21647,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/apps_openflare_pages.SourceUpdateResult'
+                  $ref: '#/definitions/controlplane_pages.SourceUpdateResult'
               type: object
         "400":
           description: 配置无效
@@ -21686,7 +21686,7 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/apps_openflare_pages.Input'
+          $ref: '#/definitions/controlplane_pages.Input'
       produces:
       - application/json
       responses:
@@ -21697,7 +21697,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/apps_openflare_pages.View'
+                  $ref: '#/definitions/controlplane_pages.View'
               type: object
         "400":
           description: 参数错误
@@ -21740,7 +21740,7 @@ paths:
             - properties:
                 data:
                   items:
-                    $ref: '#/definitions/apps_openflare_pages.DeploymentFileView'
+                    $ref: '#/definitions/controlplane_pages.DeploymentFileView'
                   type: array
               type: object
         "400":

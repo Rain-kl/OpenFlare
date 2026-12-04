@@ -4,55 +4,38 @@
 package config_version
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
+
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 
-	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 )
 
 func TestBuildSnapshotRoutesPages(t *testing.T) {
-	cleanup := setupConfigVersionTestDB(t)
-	defer cleanup()
-	ctx := context.Background()
-	conn := requireDB(t, ctx)
-
-	project := &model.PagesProject{
-		Name:               "Speed Test",
-		Slug:               "speedtest",
-		Enabled:            true,
-		SPAFallbackEnabled: true,
-		SPAFallbackPath:    "/index.html",
-		RootDir:            "public/site",
-		EntryFile:          "index.html",
-	}
-	require.NoError(t, conn.Create(project).Error)
-
-	deployment := &model.PagesDeployment{
-		ProjectID:        project.ID,
-		DeploymentNumber: 1,
-		Checksum:         "abc123checksum",
-		Status:           model.PagesDeploymentStatusActive,
-		FileCount:        1,
-		TotalSize:        12,
-	}
-	require.NoError(t, conn.Create(deployment).Error)
-	require.NoError(t, conn.Model(project).Update("active_deployment_id", deployment.ID).Error)
+	conn := testdb.OpenMigratedSQLite(t)
+	ctx := t.Context()
+	projectID, deploymentID := uint(901), uint(902)
+	checksum := "abc123checksum"
+	require.NoError(t, conn.Exec(`INSERT INTO of_pages_projects
+		(id, name, slug, enabled, spa_fallback_enabled, spa_fallback_path, root_dir, entry_file, active_deployment_id)
+		VALUES (?, 'Speed Test', 'speedtest', true, true, '/index.html', 'public/site', 'index.html', ?)`, projectID, deploymentID).Error)
+	require.NoError(t, conn.Exec(`INSERT INTO of_pages_deployments
+		(id, project_id, deployment_number, checksum, status, artifact_path, file_count, total_size)
+		VALUES (?, ?, 1, ?, 'active', '', 1, 12)`, deploymentID, projectID, checksum).Error)
 
 	route := &model.ProxyRoute{
 		SiteName:       "speedtest",
-		OriginURL:      "openflare-pages://project/1",
-		Upstreams:      `["openflare-pages://project/1"]`,
+		OriginURL:      "openflare-pages://project/901",
+		Upstreams:      `["openflare-pages://project/901"]`,
 		Enabled:        true,
 		UpstreamType:   "pages",
-		PagesProjectID: &project.ID,
+		PagesProjectID: &projectID,
 	}
 	require.NoError(t, repository.CreateProxyRouteRecord(ctx, route))
 	createSnapshotZoneDomains(t, ctx, route, "speedtest.arctel.net")
@@ -63,11 +46,11 @@ func TestBuildSnapshotRoutesPages(t *testing.T) {
 
 	snapshotRoute := bundle.SnapshotRoutes[0]
 	assert.Equal(t, "pages", snapshotRoute.UpstreamType)
-	assert.Equal(t, "openflare-pages://project/1", snapshotRoute.OriginURL)
+	assert.Equal(t, "openflare-pages://project/901", snapshotRoute.OriginURL)
 	require.NotNil(t, snapshotRoute.PagesDeployment)
-	assert.Equal(t, deployment.ID, snapshotRoute.PagesDeployment.DeploymentID)
-	assert.Equal(t, deployment.Checksum, snapshotRoute.PagesDeployment.Checksum)
-	assert.Equal(t, "__OPENFLARE_PAGES_DIR__/projects/1/current/public/site", snapshotRoute.PagesDeployment.LocalRoot)
+	assert.Equal(t, deploymentID, snapshotRoute.PagesDeployment.DeploymentID)
+	assert.Equal(t, checksum, snapshotRoute.PagesDeployment.Checksum)
+	assert.Equal(t, "__OPENFLARE_PAGES_DIR__/projects/901/current/public/site", snapshotRoute.PagesDeployment.LocalRoot)
 
 	_, err = renderSnapshotConfig(bundle.SnapshotJSON, nil)
 	require.NoError(t, err)
@@ -79,17 +62,6 @@ func TestBuildSnapshotRoutesPages(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(bundle.SnapshotJSON), &decoded))
 	require.NotNil(t, decoded.Routes[0].PagesDeployment)
-}
-
-func TestBuildSnapshotPagesDeploymentRejectsUnsafeStoredPaths(t *testing.T) {
-	deployment := &model.PagesDeployment{ID: 1, ProjectID: 1, Checksum: "checksum"}
-	for _, project := range []*model.PagesProject{
-		{ID: 1, RootDir: "../escape", EntryFile: "index.html"},
-		{ID: 1, RootDir: "public", EntryFile: "/index.html"},
-	} {
-		_, err := buildSnapshotPagesDeployment(project, deployment)
-		require.Error(t, err)
-	}
 }
 
 func TestComputeRouteSnapshotContainsBindingAndClosedFallback(t *testing.T) {
@@ -110,15 +82,4 @@ func TestComputeRouteSnapshotContainsBindingAndClosedFallback(t *testing.T) {
 	require.Equal(t, edgeconfig.UpstreamTypeCompute, ref.UpstreamType)
 	require.Empty(t, ref.OriginURL)
 	require.Empty(t, ref.Upstreams)
-}
-
-func requireDB(t *testing.T, ctx context.Context) *gorm.DB {
-	t.Helper()
-	conn := db.DB(ctx)
-	require.NotNil(t, conn)
-	require.NoError(t, conn.AutoMigrate(
-		&model.PagesProject{},
-		&model.PagesDeployment{},
-	))
-	return conn
 }

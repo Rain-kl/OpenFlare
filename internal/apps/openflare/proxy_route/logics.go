@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -141,7 +143,7 @@ func CreateProxyRoute(ctx context.Context, input Input) (*View, error) {
 		if err := lockComputeRegionForRoute(txCtx, route); err != nil {
 			return err
 		}
-		if err := lockPagesProjectsForRouteMutation(tx, 0, route); err != nil {
+		if err := lockPagesProjectsForRouteMutation(txCtx, 0, route); err != nil {
 			return err
 		}
 		if err := repository.CreateProxyRouteRecordTx(tx, route); err != nil {
@@ -175,7 +177,7 @@ func UpdateProxyRoute(ctx context.Context, id uint, input Input) (*View, error) 
 		if err := lockComputeRegionForRoute(txCtx, route); err != nil {
 			return err
 		}
-		if err := lockPagesProjectsForRouteMutation(tx, previousPagesProjectID, route); err != nil {
+		if err := lockPagesProjectsForRouteMutation(txCtx, previousPagesProjectID, route); err != nil {
 			return err
 		}
 		if err := repository.UpdateProxyRouteRecordTx(tx, route); err != nil {
@@ -215,7 +217,7 @@ func pagesProjectIDForRoute(route *model.ProxyRoute) uint {
 	return *route.PagesProjectID
 }
 
-func lockPagesProjectsForRouteMutation(tx *gorm.DB, previousProjectID uint, route *model.ProxyRoute) error {
+func lockPagesProjectsForRouteMutation(ctx context.Context, previousProjectID uint, route *model.ProxyRoute) error {
 	nextProjectID := pagesProjectIDForRoute(route)
 	var projectIDs []uint
 	if previousProjectID != 0 {
@@ -227,34 +229,13 @@ func lockPagesProjectsForRouteMutation(tx *gorm.DB, previousProjectID uint, rout
 	slices.Sort(projectIDs)
 
 	for _, projectID := range projectIDs {
-		project, err := repository.LockPagesProjectByIDTx(tx, projectID)
+		err := pages.LockRouteBinding(ctx, projectID, projectID == nextProjectID)
 		if errors.Is(err, gorm.ErrRecordNotFound) && projectID != nextProjectID {
 			continue
 		}
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return notFoundError(errProxyRoutePagesNotFound, err)
-		}
 		if err != nil {
-			return err
+			return mapPagesRouteBindingError(err)
 		}
-		if projectID == nextProjectID {
-			if err := validateLockedPagesRouteProject(project); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func validateLockedPagesRouteProject(project *model.PagesProject) error {
-	if project == nil {
-		return notFoundError(errProxyRoutePagesNotFound, nil)
-	}
-	if !project.Enabled {
-		return badRequestError(errProxyRoutePagesDisabled)
-	}
-	if project.ActiveDeploymentID == nil || *project.ActiveDeploymentID == 0 {
-		return badRequestError(errProxyRoutePagesNoDeploy)
 	}
 	return nil
 }
