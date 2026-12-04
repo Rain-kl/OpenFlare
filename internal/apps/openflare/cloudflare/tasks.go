@@ -17,7 +17,6 @@ import (
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 
 	"gorm.io/gorm"
 )
@@ -202,7 +201,7 @@ func (handler *SyncMemberTaskHandler) Execute(ctx context.Context, payload []byt
 		task.AppendLog(ctx, "Failed to load member context: member_id=%d error=%v", input.MemberID, loadErr)
 	} else {
 		target := fmt.Sprintf("%s(%s)", state.TargetNodeName, strings.TrimSpace(state.TargetNodeIP))
-		if state.Group.TargetMode == model.CFPointingTargetModeCustom {
+		if state.Group.TargetMode == pointing.CFPointingTargetModeCustom {
 			target = fmt.Sprintf("%s %s", state.Group.RecordType, state.Group.RecordContent)
 		}
 		task.AppendLog(ctx,
@@ -230,7 +229,7 @@ func (handler *SyncMemberTaskHandler) Execute(ctx context.Context, payload []byt
 	message := "Cloudflare domain synchronization succeeded"
 	if state != nil {
 		target := strings.TrimSpace(state.TargetNodeIP)
-		if state.Group.TargetMode == model.CFPointingTargetModeCustom {
+		if state.Group.TargetMode == pointing.CFPointingTargetModeCustom {
 			target = fmt.Sprintf("%s %s", state.Group.RecordType, state.Group.RecordContent)
 		}
 		message = fmt.Sprintf("Cloudflare domain synchronization succeeded: %s -> %s (proxied=%v)",
@@ -286,8 +285,8 @@ func (handler *SyncGroupTaskHandler) Execute(ctx context.Context, payload []byte
 	return executeBatchSync(ctx, members, err, "group", scopeName, input.GroupID, activeNode)
 }
 
-func groupSyncTarget(ctx context.Context, group *model.CFPointingGroup) string {
-	if group.TargetMode == model.CFPointingTargetModeCustom {
+func groupSyncTarget(ctx context.Context, group *pointing.CFPointingGroup) string {
+	if group.TargetMode == pointing.CFPointingTargetModeCustom {
 		return fmt.Sprintf("%s %s", group.RecordType, group.RecordContent)
 	}
 	node, err := cpnode.GetNodeByID(ctx, group.ActiveNodeID)
@@ -340,7 +339,7 @@ func (handler *SyncByNodeTaskHandler) Execute(ctx context.Context, payload []byt
 
 func executeBatchSync(
 	ctx context.Context,
-	members []model.CFPointingMember,
+	members []pointing.CFPointingMember,
 	listErr error,
 	scope, scopeName string,
 	scopeID uint,

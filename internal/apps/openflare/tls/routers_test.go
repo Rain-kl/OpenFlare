@@ -18,7 +18,6 @@ import (
 
 	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -72,7 +71,7 @@ func TestTLSCertificateHandlersErrorClassificationAndAsyncConvert(t *testing.T) 
 	cleanup := setupTLSTestDB(t)
 	defer cleanup()
 	ctx := context.Background()
-	require.NoError(t, db.DB(ctx).AutoMigrate(&model.CFPointingMember{}))
+	require.NoError(t, db.DB(ctx).AutoMigrate(&fixtures.CFPointingMember{}))
 	router := setupTLSRouter()
 
 	certPEM, keyPEM := generateTestCertificatePair(t, []string{"edge.example.com"})
@@ -151,7 +150,7 @@ func TestDNSAccountHandlersAndACMEPersistHelpers(t *testing.T) {
 	cleanup := setupTLSTestDB(t)
 	defer cleanup()
 	ctx := context.Background()
-	require.NoError(t, db.DB(ctx).AutoMigrate(&model.CFPointingMember{}))
+	require.NoError(t, db.DB(ctx).AutoMigrate(&fixtures.CFPointingMember{}))
 	router := setupTLSRouter()
 
 	dnsAccount := &fixtures.DNSAccount{
@@ -182,7 +181,7 @@ func TestDNSAccountHandlersAndACMEPersistHelpers(t *testing.T) {
 	assert.Equal(t, "DNS account provider cannot be changed", msg)
 
 	// Deleting DNS account referenced by a pointing record returns 409 Conflict.
-	member := &model.CFPointingMember{GroupID: 1, ZoneDomainID: 1, DNSAccountID: &dnsAccount.ID}
+	member := &fixtures.CFPointingMember{GroupID: 1, ZoneDomainID: 1, DNSAccountID: &dnsAccount.ID}
 	require.NoError(t, db.DB(ctx).Create(member).Error)
 	rec, msg = doTLSJSON(t, router, http.MethodPost, fmt.Sprintf("/d/dns-accounts/%d/delete", dnsAccount.ID), nil)
 	assert.Equal(t, http.StatusConflict, rec.Code)

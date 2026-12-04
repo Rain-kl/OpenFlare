@@ -14,8 +14,6 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
-
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/gin-gonic/gin"
 )
@@ -24,7 +22,7 @@ func TestGroupFromInputTTL(t *testing.T) {
 	auto, manual, minimum, maximum := 1, 120, 60, 86400
 	tests := []struct {
 		name     string
-		existing *model.CFPointingGroup
+		existing *pointing.CFPointingGroup
 		ttl      *int
 		want     int
 	}{
@@ -33,10 +31,10 @@ func TestGroupFromInputTTL(t *testing.T) {
 		{name: "manual", ttl: &manual, want: 120},
 		{name: "minimum", ttl: &minimum, want: 60},
 		{name: "maximum", ttl: &maximum, want: 86400},
-		{name: "legacy_default", existing: &model.CFPointingGroup{}, want: 300},
-		{name: "preserve_manual", existing: &model.CFPointingGroup{TTL: 600}, want: 600},
-		{name: "preserve_auto", existing: &model.CFPointingGroup{TTL: 1}, want: 1},
-		{name: "manual_to_auto", existing: &model.CFPointingGroup{TTL: 600}, ttl: &auto, want: 1},
+		{name: "legacy_default", existing: &pointing.CFPointingGroup{}, want: 300},
+		{name: "preserve_manual", existing: &pointing.CFPointingGroup{TTL: 600}, want: 600},
+		{name: "preserve_auto", existing: &pointing.CFPointingGroup{TTL: 1}, want: 1},
+		{name: "manual_to_auto", existing: &pointing.CFPointingGroup{TTL: 600}, ttl: &auto, want: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -130,7 +128,7 @@ func TestUpdateGroupTTLAndReadback(t *testing.T) {
 	t.Cleanup(restoreDispatch)
 	ttl := 120
 	input := GroupInput{Name: state.Group.Name, PrimaryNodeID: state.Group.PrimaryNodeID, Enabled: true, TTL: &ttl}
-	if err := pointing.UpdateCFPointingMemberColumns(ctx, memberID, map[string]any{"sync_status": model.CFMemberSyncOK}); err != nil {
+	if err := pointing.UpdateCFPointingMemberColumns(ctx, memberID, map[string]any{"sync_status": pointing.CFMemberSyncOK}); err != nil {
 		t.Fatalf("UpdateCFPointingMemberColumns(%d) error = %v", memberID, err)
 	}
 	updated, err := UpdateGroup(ctx, state.Group.ID, input)
@@ -141,7 +139,7 @@ func TestUpdateGroupTTLAndReadback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberByID(%d) error = %v", memberID, err)
 	}
-	if member.SyncStatus != model.CFMemberSyncPending || dispatchCount != 1 {
+	if member.SyncStatus != pointing.CFMemberSyncPending || dispatchCount != 1 {
 		t.Errorf("UpdateGroup(ttl=120) member status = %s, dispatches = %d, want pending and 1", member.SyncStatus, dispatchCount)
 	}
 	// 旧客户端省略新增字段时，不应将已设置的手动 TTL 重置为自动。

@@ -114,10 +114,10 @@ func TestQuarantineAndUnquarantineNode(t *testing.T) {
 	require.NoError(t, conn.Create(&primary).Error)
 	require.NoError(t, conn.Create(&backup).Error)
 
-	group := model.CFPointingGroup{
+	group := fixtures.CFPointingGroup{
 		Name:          "prod-dns-group",
 		Enabled:       true,
-		TargetMode:    model.CFPointingTargetModeNode,
+		TargetMode:    fixtures.CFPointingTargetModeNode,
 		PrimaryNodeID: primary.ID,
 		BackupNodeID:  &backup.ID,
 		ActiveNodeID:  primary.ID,
@@ -208,7 +208,7 @@ func TestQuarantineAndUnquarantineNode(t *testing.T) {
 	assert.Equal(t, []string{"prod-dns-group"}, result.DNSSwitchedGroups)
 	assert.Equal(t, []uint{group.ID}, dispatchedCFGroups)
 
-	var updatedGroup model.CFPointingGroup
+	var updatedGroup fixtures.CFPointingGroup
 	require.NoError(t, conn.First(&updatedGroup, group.ID).Error)
 	assert.Equal(t, backup.ID, updatedGroup.ActiveNodeID)
 

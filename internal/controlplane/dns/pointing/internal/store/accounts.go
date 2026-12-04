@@ -10,7 +10,6 @@ import (
 	"gorm.io/gorm"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // RemoveUnusedAccountConnection removes the connection only if no managed record uses the account.
@@ -20,13 +19,13 @@ func RemoveUnusedAccountConnection(ctx context.Context, accountID uint) (bool, e
 		return false, db.ErrDatabaseNotInitialized
 	}
 	var count int64
-	if err := conn.Session(&gorm.Session{}).Model(&model.CFPointingMember{}).
+	if err := conn.Session(&gorm.Session{}).Model(&cfPointingMemberRow{}).
 		Where("dns_account_id = ?", accountID).Limit(1).Count(&count).Error; err != nil {
 		return false, err
 	}
 	if count > 0 {
 		return false, nil
 	}
-	err := conn.Where("dns_account_id = ?", accountID).Delete(&model.CFConnection{}).Error
+	err := conn.Where("dns_account_id = ?", accountID).Delete(&cfConnectionRow{}).Error
 	return err == nil, err
 }

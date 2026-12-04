@@ -15,7 +15,6 @@ import (
 	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
@@ -45,9 +44,9 @@ func GetConnection(ctx context.Context) (*ConnectionView, error) {
 // SaveConnection stores a DNS-account or standalone Cloudflare credential source.
 func SaveConnection(ctx context.Context, input ConnectionInput) (*ConnectionView, error) {
 	source := strings.TrimSpace(input.Source)
-	item := &model.CFConnection{Source: source}
+	item := &pointing.CFConnection{Source: source}
 	switch source {
-	case model.CFConnectionSourceDNSAccount:
+	case pointing.CFConnectionSourceDNSAccount:
 		account, err := dnsaccount.Get(ctx, input.DNSAccountID)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -59,7 +58,7 @@ func SaveConnection(ctx context.Context, input ConnectionInput) (*ConnectionView
 			return nil, newValidationError(errDNSAccountInvalid)
 		}
 		item.DNSAccountID = &account.ID
-	case model.CFConnectionSourceStandalone:
+	case pointing.CFConnectionSourceStandalone:
 		token := strings.TrimSpace(input.APIToken)
 		if token == "" {
 			return nil, newValidationError(errStandaloneInputRequired)
@@ -101,7 +100,7 @@ func VerifyConnection(ctx context.Context) (*ConnectionView, error) {
 		return nil, err
 	}
 	if err = clientFactory(token).VerifyToken(ctx); err != nil {
-		item.Status = model.CFConnectionStatusError
+		item.Status = pointing.CFConnectionStatusError
 		item.VerifiedAt = nil
 		if persistErr := pointing.UpsertCFConnection(ctx, item); persistErr != nil {
 			logger.ErrorF(ctx, "[Cloudflare] persist failed verification status failed: error=%v", persistErr)
@@ -109,7 +108,7 @@ func VerifyConnection(ctx context.Context) (*ConnectionView, error) {
 		return nil, newValidationError(errStandaloneInputInvalid)
 	}
 	now := time.Now()
-	item.Status = model.CFConnectionStatusReady
+	item.Status = pointing.CFConnectionStatusReady
 	item.VerifiedAt = &now
 	if err = pointing.UpsertCFConnection(ctx, item); err != nil {
 		return nil, err
@@ -117,16 +116,16 @@ func VerifyConnection(ctx context.Context) (*ConnectionView, error) {
 	return connectionView(item), nil
 }
 
-func connectionView(item *model.CFConnection) *ConnectionView {
+func connectionView(item *pointing.CFConnection) *ConnectionView {
 	return &ConnectionView{
 		Configured: true,
-		Ready:      item.Status == model.CFConnectionStatusReady,
+		Ready:      item.Status == pointing.CFConnectionStatusReady,
 		Source:     item.Source, DNSAccountID: item.DNSAccountID,
 		Status: item.Status, VerifiedAt: item.VerifiedAt,
 	}
 }
 
-func resolveToken(ctx context.Context, item *model.CFConnection) (string, error) {
+func resolveToken(ctx context.Context, item *pointing.CFConnection) (string, error) {
 	if item == nil {
 		return "", newValidationError(errConnectionNotConfigured)
 	}
@@ -145,11 +144,11 @@ func resolveToken(ctx context.Context, item *model.CFConnection) (string, error)
 	return strings.TrimSpace(authorization["api_token"]), nil
 }
 
-func resolveStoredAuthorization(ctx context.Context, item *model.CFConnection) (string, error) {
+func resolveStoredAuthorization(ctx context.Context, item *pointing.CFConnection) (string, error) {
 	switch item.Source {
-	case model.CFConnectionSourceStandalone:
+	case pointing.CFConnectionSourceStandalone:
 		return item.Authorization, nil
-	case model.CFConnectionSourceDNSAccount:
+	case pointing.CFConnectionSourceDNSAccount:
 		if item.DNSAccountID == nil {
 			return "", newValidationError(errDNSAccountInvalid)
 		}

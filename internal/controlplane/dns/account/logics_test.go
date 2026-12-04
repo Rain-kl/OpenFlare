@@ -13,7 +13,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account/internal/store"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/dnsprovider"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -25,7 +24,7 @@ func setupDNSAccountTestDB(t *testing.T) {
 	t.Helper()
 	conn, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
 	require.NoError(t, err)
-	require.NoError(t, conn.AutoMigrate(&store.AccountRow{}, &model.CFConnection{}))
+	require.NoError(t, conn.AutoMigrate(&store.AccountRow{}, &fixtures.CFConnection{}))
 	db.SetDB(conn)
 	t.Cleanup(func() { db.SetDB(nil) })
 }

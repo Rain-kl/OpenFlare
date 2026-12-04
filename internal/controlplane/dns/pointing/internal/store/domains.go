@@ -7,7 +7,6 @@ import (
 	"context"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // ListMemberDomainIDs lists the managed site domain IDs, optionally scoped to a group.
@@ -16,7 +15,7 @@ func ListMemberDomainIDs(ctx context.Context, groupID *uint) ([]uint, error) {
 	if err != nil {
 		return nil, err
 	}
-	query := conn.Model(&model.CFPointingMember{})
+	query := conn.Model(&cfPointingMemberRow{})
 	if groupID != nil {
 		query = query.Where("group_id = ?", *groupID)
 	}
@@ -35,7 +34,7 @@ func DomainBindingIDs(ctx context.Context, domainIDs []uint) (map[uint]uint, err
 		return nil, db.ErrDatabaseNotInitialized
 	}
 	var rows []struct{ ID, ZoneDomainID uint }
-	if err := conn.Model(&model.CFPointingMember{}).Select("id", "zone_domain_id").
+	if err := conn.Model(&cfPointingMemberRow{}).Select("id", "zone_domain_id").
 		Where("zone_domain_id IN ?", domainIDs).Find(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -52,7 +51,7 @@ func DeleteDomainBinding(ctx context.Context, domainID uint) error {
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Where("zone_domain_id = ?", domainID).Delete(&model.CFPointingMember{}).Error
+	return conn.Where("zone_domain_id = ?", domainID).Delete(&cfPointingMemberRow{}).Error
 }
 
 // SmartDNSBindingRow contains a group and optionally one of its member domains.
@@ -73,7 +72,7 @@ func ListSmartDNSBindingRows(ctx context.Context) ([]SmartDNSBindingRow, error) 
 	err := conn.Table("of_cf_pointing_groups AS g").
 		Select("g.id AS group_id, g.smartdns_policy_id AS policy_id, g.smartdns_target_host AS target_host, m.zone_domain_id").
 		Joins("LEFT JOIN of_cf_pointing_members AS m ON m.group_id = g.id").
-		Where("g.enabled = ? AND g.target_mode = ? AND g.smartdns_policy_id IS NOT NULL", true, model.CFPointingTargetModeSmartDNS).
+		Where("g.enabled = ? AND g.target_mode = ? AND g.smartdns_policy_id IS NOT NULL", true, CFPointingTargetModeSmartDNS).
 		Order("g.id DESC, m.id ASC").Scan(&rows).Error
 	return rows, err
 }
@@ -85,8 +84,8 @@ func SmartDNSPolicyInUse(ctx context.Context, policyID uint) (bool, error) {
 		return false, db.ErrDatabaseNotInitialized
 	}
 	var count int64
-	err := conn.Model(&model.CFPointingGroup{}).
-		Where("target_mode = ? AND smartdns_policy_id = ?", model.CFPointingTargetModeSmartDNS, policyID).
+	err := conn.Model(&cfPointingGroupRow{}).
+		Where("target_mode = ? AND smartdns_policy_id = ?", CFPointingTargetModeSmartDNS, policyID).
 		Count(&count).Error
 	return count > 0, err
 }

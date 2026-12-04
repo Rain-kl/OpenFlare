@@ -13,13 +13,12 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // CFPointingMemberContext contains the state needed to reconcile one member.
 type CFPointingMemberContext struct {
-	Member         model.CFPointingMember
-	Group          model.CFPointingGroup
+	Member         CFPointingMember
+	Group          CFPointingGroup
 	DomainName     string
 	ZoneName       string
 	TargetNodeName string
@@ -45,7 +44,7 @@ func GetCFPointingMemberContext(ctx context.Context, memberID uint) (*CFPointing
 		return nil, err
 	}
 	state := CFPointingMemberContext{Member: *member, Group: *group, DomainName: domain.Domain, ZoneName: zone.Domain}
-	if group.TargetMode == "" || group.TargetMode == model.CFPointingTargetModeNode {
+	if group.TargetMode == "" || group.TargetMode == CFPointingTargetModeNode {
 		target, err := node.GetNodeByID(ctx, group.ActiveNodeID)
 		if err != nil {
 			return nil, err

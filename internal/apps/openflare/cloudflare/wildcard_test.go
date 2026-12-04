@@ -15,7 +15,6 @@ import (
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 func TestWildcardMemberDNSRecords(t *testing.T) {
@@ -23,9 +22,9 @@ func TestWildcardMemberDNSRecords(t *testing.T) {
 		name, mode, recordType, content string
 		proxied                         bool
 	}{
-		{name: "custom_A", mode: model.CFPointingTargetModeCustom, recordType: "A", content: "203.0.113.20"},
-		{name: "custom_AAAA", mode: model.CFPointingTargetModeCustom, recordType: "AAAA", content: "2001:db8::20", proxied: true},
-		{name: "custom_CNAME", mode: model.CFPointingTargetModeCustom, recordType: "CNAME", content: "edge.example.net", proxied: true},
+		{name: "custom_A", mode: pointing.CFPointingTargetModeCustom, recordType: "A", content: "203.0.113.20"},
+		{name: "custom_AAAA", mode: pointing.CFPointingTargetModeCustom, recordType: "AAAA", content: "2001:db8::20", proxied: true},
+		{name: "custom_CNAME", mode: pointing.CFPointingTargetModeCustom, recordType: "CNAME", content: "edge.example.net", proxied: true},
 		{name: "node_A", recordType: "A", content: "203.0.113.10", proxied: true},
 	}
 	for _, tt := range tests {
@@ -40,7 +39,7 @@ func TestWildcardMemberDNSRecords(t *testing.T) {
 			if err := pointing.SaveCFPointingGroup(ctx, &state.Group); err != nil {
 				t.Fatal(err)
 			}
-			if tt.mode != model.CFPointingTargetModeCustom {
+			if tt.mode != pointing.CFPointingTargetModeCustom {
 				target, err := cpnode.GetNodeByID(ctx, state.Group.ActiveNodeID)
 				if err != nil {
 					t.Fatal(err)
@@ -132,7 +131,7 @@ func TestWildcardMemberDNSRecords(t *testing.T) {
 				}
 			}
 			stored, err := pointing.GetCFPointingMemberByID(ctx, member.ID)
-			if err != nil || stored.SyncStatus != model.CFMemberSyncOK || stored.CFRecordID != "wildcard-record" {
+			if err != nil || stored.SyncStatus != pointing.CFMemberSyncOK || stored.CFRecordID != "wildcard-record" {
 				t.Fatalf("synced wildcard member = %+v, error=%v", stored, err)
 			}
 			if err := DeleteManagedRecord(ctx, member.ID); err != nil {

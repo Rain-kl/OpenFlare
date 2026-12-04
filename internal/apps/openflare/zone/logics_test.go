@@ -35,7 +35,7 @@ func setupZoneDB(t *testing.T) context.Context {
 	t.Helper()
 	conn, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
 	require.NoError(t, err)
-	require.NoError(t, conn.AutoMigrate(&fixtures.Zone{}, &fixtures.ZoneDomain{}, &fixtures.TLSCertificate{}, &model.CFPointingGroup{}, &model.CFPointingMember{}))
+	require.NoError(t, conn.AutoMigrate(&fixtures.Zone{}, &fixtures.ZoneDomain{}, &fixtures.TLSCertificate{}, &fixtures.CFPointingGroup{}, &fixtures.CFPointingMember{}))
 	db.SetDB(conn)
 	t.Cleanup(func() { db.SetDB(nil) })
 	return context.Background()
@@ -159,7 +159,7 @@ func TestDeleteDomainCleansUpCloudflareMember(t *testing.T) {
 	domain, err := CreateDomain(ctx, zone.ID, DomainInput{Domain: "api.example.com"})
 	require.NoError(t, err)
 
-	member := model.CFPointingMember{GroupID: 1, ZoneDomainID: domain.ID}
+	member := pointing.CFPointingMember{GroupID: 1, ZoneDomainID: domain.ID}
 	require.NoError(t, pointing.CreateCFPointingMember(ctx, &member))
 
 	require.NoError(t, DeleteDomain(ctx, zone.ID, domain.ID))
@@ -246,7 +246,7 @@ func TestCleanupUnlinkedDomains(t *testing.T) {
 	otherUnlinked, err := CreateDomain(ctx, zoneB.ID, DomainInput{Domain: "idle.other.com"})
 	require.NoError(t, err)
 
-	require.NoError(t, pointing.CreateCFPointingMember(ctx, &model.CFPointingMember{
+	require.NoError(t, pointing.CreateCFPointingMember(ctx, &pointing.CFPointingMember{
 		GroupID:      1,
 		ZoneDomainID: unlinkedOne.ID,
 	}))

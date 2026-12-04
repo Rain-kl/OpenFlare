@@ -11,7 +11,6 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
@@ -62,14 +61,14 @@ func CreateMember(ctx context.Context, groupID uint, input MemberCreateInput) (*
 	if input.Proxied != nil {
 		proxied = *input.Proxied
 	}
-	if group.TargetMode == model.CFPointingTargetModeSmartDNS {
+	if group.TargetMode == pointing.CFPointingTargetModeSmartDNS {
 		proxied = false
 	}
-	member := &model.CFPointingMember{GroupID: groupID, ZoneDomainID: domain.ID, Proxied: proxied, SyncStatus: model.CFMemberSyncPending}
+	member := &pointing.CFPointingMember{GroupID: groupID, ZoneDomainID: domain.ID, Proxied: proxied, SyncStatus: pointing.CFMemberSyncPending}
 	if err = pointing.CreateCFPointingMember(ctx, member); err != nil {
 		return nil, err
 	}
-	if group.TargetMode == model.CFPointingTargetModeSmartDNS {
+	if group.TargetMode == pointing.CFPointingTargetModeSmartDNS {
 		listener.EmitSmartDNSSnapshotDirty(ctx, listener.SmartDNSSnapshotDirty{Reason: "cloudflare_member_create"})
 	}
 	if group.Enabled {
@@ -86,7 +85,7 @@ func UpdateMember(ctx context.Context, groupID, memberID uint, input MemberUpdat
 	if err != nil {
 		return nil, err
 	}
-	if group.TargetMode == model.CFPointingTargetModeSmartDNS && input.Proxied {
+	if group.TargetMode == pointing.CFPointingTargetModeSmartDNS && input.Proxied {
 		return nil, newValidationError(errSmartDNSProxyUnsupported)
 	}
 	member, err := pointing.GetCFPointingMember(ctx, groupID, memberID)
@@ -94,10 +93,10 @@ func UpdateMember(ctx context.Context, groupID, memberID uint, input MemberUpdat
 		return nil, err
 	}
 	member.Proxied = input.Proxied
-	if group.TargetMode == model.CFPointingTargetModeSmartDNS {
+	if group.TargetMode == pointing.CFPointingTargetModeSmartDNS {
 		member.Proxied = false
 	}
-	member.SyncStatus = model.CFMemberSyncPending
+	member.SyncStatus = pointing.CFMemberSyncPending
 	member.LastError = ""
 	if err = pointing.SaveCFPointingMember(ctx, member); err != nil {
 		return nil, err
@@ -132,7 +131,7 @@ func RemoveMember(ctx context.Context, groupID, memberID uint) error {
 		logger.WarnF(ctx, "[Cloudflare] load group after member removal failed: group_id=%d error=%v", groupID, gErr)
 		return nil
 	}
-	if group != nil && group.TargetMode == model.CFPointingTargetModeSmartDNS {
+	if group != nil && group.TargetMode == pointing.CFPointingTargetModeSmartDNS {
 		listener.EmitSmartDNSSnapshotDirty(ctx, listener.SmartDNSSnapshotDirty{Reason: "cloudflare_member_remove"})
 	}
 	return nil
@@ -159,15 +158,15 @@ func MoveMember(ctx context.Context, sourceGroupID, memberID, targetGroupID uint
 		return nil, err
 	}
 	member.GroupID = targetGroupID
-	if targetGroup.TargetMode == model.CFPointingTargetModeSmartDNS {
+	if targetGroup.TargetMode == pointing.CFPointingTargetModeSmartDNS {
 		member.Proxied = false
 	}
-	member.SyncStatus = model.CFMemberSyncPending
+	member.SyncStatus = pointing.CFMemberSyncPending
 	member.LastError = ""
 	if err = pointing.SaveCFPointingMember(ctx, member); err != nil {
 		return nil, err
 	}
-	if sourceGroup.TargetMode == model.CFPointingTargetModeSmartDNS || targetGroup.TargetMode == model.CFPointingTargetModeSmartDNS {
+	if sourceGroup.TargetMode == pointing.CFPointingTargetModeSmartDNS || targetGroup.TargetMode == pointing.CFPointingTargetModeSmartDNS {
 		listener.EmitSmartDNSSnapshotDirty(ctx, listener.SmartDNSSnapshotDirty{Reason: "cloudflare_member_move"})
 	}
 	if targetGroup.Enabled {
@@ -211,10 +210,10 @@ func BatchMoveMembers(ctx context.Context, sourceGroupID uint, input MemberBatch
 			continue
 		}
 		member.GroupID = input.TargetGroupID
-		if targetGroup.TargetMode == model.CFPointingTargetModeSmartDNS {
+		if targetGroup.TargetMode == pointing.CFPointingTargetModeSmartDNS {
 			member.Proxied = false
 		}
-		member.SyncStatus = model.CFMemberSyncPending
+		member.SyncStatus = pointing.CFMemberSyncPending
 		member.LastError = ""
 		if saveErr := pointing.SaveCFPointingMember(ctx, member); saveErr != nil {
 			logger.ErrorF(ctx, "[Cloudflare] batch move save member failed: member_id=%d error=%v", memberID, saveErr)
@@ -227,7 +226,7 @@ func BatchMoveMembers(ctx context.Context, sourceGroupID uint, input MemberBatch
 			}
 		}
 	}
-	if sourceGroup.TargetMode == model.CFPointingTargetModeSmartDNS || targetGroup.TargetMode == model.CFPointingTargetModeSmartDNS {
+	if sourceGroup.TargetMode == pointing.CFPointingTargetModeSmartDNS || targetGroup.TargetMode == pointing.CFPointingTargetModeSmartDNS {
 		listener.EmitSmartDNSSnapshotDirty(ctx, listener.SmartDNSSnapshotDirty{Reason: "cloudflare_member_batch_move"})
 	}
 	return errors.Join(batchErrs...)
@@ -259,7 +258,7 @@ func BatchRemoveMembers(ctx context.Context, sourceGroupID uint, input MemberBat
 			batchErrs = append(batchErrs, delErr)
 		}
 	}
-	if sourceGroup.TargetMode == model.CFPointingTargetModeSmartDNS {
+	if sourceGroup.TargetMode == pointing.CFPointingTargetModeSmartDNS {
 		listener.EmitSmartDNSSnapshotDirty(ctx, listener.SmartDNSSnapshotDirty{Reason: "cloudflare_member_batch_remove"})
 	}
 	return errors.Join(batchErrs...)
@@ -274,7 +273,7 @@ func BatchEnableProxy(ctx context.Context, groupID uint, input MemberBatchProxyI
 	if err != nil {
 		return err
 	}
-	if group.TargetMode == model.CFPointingTargetModeSmartDNS {
+	if group.TargetMode == pointing.CFPointingTargetModeSmartDNS {
 		return newValidationError(errSmartDNSProxyUnsupported)
 	}
 	var firstErr error
@@ -287,7 +286,7 @@ func BatchEnableProxy(ctx context.Context, groupID uint, input MemberBatchProxyI
 			continue
 		}
 		member.Proxied = true
-		member.SyncStatus = model.CFMemberSyncPending
+		member.SyncStatus = pointing.CFMemberSyncPending
 		member.LastError = ""
 		if saveErr := pointing.SaveCFPointingMember(ctx, member); saveErr != nil {
 			logger.ErrorF(ctx, "[Cloudflare] batch enable proxy save member failed: member_id=%d error=%v", memberID, saveErr)
@@ -349,6 +348,6 @@ func listMemberItems(ctx context.Context, groupID uint) ([]MemberItem, error) {
 	return items, nil
 }
 
-func memberItem(member *model.CFPointingMember, domain *site.ZoneDomain) *MemberItem {
+func memberItem(member *pointing.CFPointingMember, domain *site.ZoneDomain) *MemberItem {
 	return &MemberItem{ID: member.ID, GroupID: member.GroupID, ZoneDomainID: member.ZoneDomainID, Domain: domain.Domain, ZoneID: domain.ZoneID, Proxied: member.Proxied, DesiredIP: member.DesiredIP, SyncStatus: member.SyncStatus, LastError: member.LastError, SyncedAt: member.SyncedAt}
 }
