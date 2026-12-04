@@ -7,6 +7,7 @@ import (
 	"context"
 	"testing"
 
+	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
@@ -141,12 +142,12 @@ func TestComputeRouteBindsProjectWithoutOrigin(t *testing.T) {
 	t.Cleanup(setupProxyRouteTestDB(t))
 	ctx := t.Context()
 	require.NoError(t, db.DB(ctx).AutoMigrate(&model.ComputeTarget{}, &model.ComputeTargetNode{}, &model.OpenFlareNodeTag{}, &model.OpenFlareNodeTagBinding{}, &model.ComputeProject{}))
-	project := &model.ComputeProject{Name: "compute"}
-	require.NoError(t, repository.CreateComputeProject(ctx, project))
+	project, err := cpcompute.CreateProject(ctx, 1, "compute")
+	require.NoError(t, err)
 	domain := createZoneDomain(t, ctx, "function.example.com", nil)
 	input := Input{SiteName: "function", ZoneDomainIDs: []uint{domain.ID}, Enabled: true,
 		UpstreamType: edgeconfig.UpstreamTypeCompute, OriginURL: "http://origin.example.com"}
-	_, err := CreateProxyRoute(ctx, input)
+	_, err = CreateProxyRoute(ctx, input)
 	require.EqualError(t, err, errProxyRouteComputeProjectRequired)
 	input.ComputeProjectID = &project.ID
 	view, err := CreateProxyRoute(ctx, input)

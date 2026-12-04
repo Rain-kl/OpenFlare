@@ -20,8 +20,9 @@ import (
 	"time"
 
 	ofws "github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/pkg/util"
 )
 
@@ -298,7 +299,7 @@ func buildNodeView(node *model.OpenFlareNode) *View {
 		UpdateRequested:           node.UpdateRequested,
 		NodeType:                  node.NodeType,
 		ComputeInvokeSocket:       node.ComputeInvokeSocket,
-		ComputeTargetExecutor:     repository.IsComputeTargetExecutor(node),
+		ComputeTargetExecutor:     cpnode.IsComputeTargetExecutor(node.Engine, node.NodeType, node.IsQuarantined(), node.HasCapability(protocol.ComputeExecutorCapability)),
 		HostFingerprint:           node.HostFingerprint,
 		QuarantinedAt:             node.QuarantinedAt,
 		QuarantineReason:          strings.TrimSpace(node.QuarantineReason),

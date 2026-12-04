@@ -14,7 +14,10 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const colEdgeNodeID = "edge_node_id"
+const (
+	colEdgeNodeID = "edge_node_id"
+	colRelayRTTMs = "rtt_ms"
+)
 
 // ListTunnels returns all logical tunnels ordered by id desc.
 func ListTunnels(ctx context.Context) ([]model.Tunnel, error) {

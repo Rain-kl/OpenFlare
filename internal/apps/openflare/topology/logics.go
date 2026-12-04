@@ -14,6 +14,8 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/agent"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/node"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tunnel"
+	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
+	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -77,11 +79,11 @@ func read(ctx context.Context) (*Snapshot, error) {
 		return nil, err
 	}
 	now := time.Now().UTC()
-	pathObs, err := repository.ListComputePathObservations(ctx)
+	pathObs, err := cpobs.ListComputePathObservations(ctx)
 	if err != nil {
 		return nil, err
 	}
-	computeSessions, err := repository.ListComputeEdgeSessions(ctx, now)
+	computeSessions, err := cpcompute.ListAllEdgeSessions(ctx, now)
 	if err != nil {
 		return nil, err
 	}
@@ -97,23 +99,23 @@ func read(ctx context.Context) (*Snapshot, error) {
 	return snapshot, nil
 }
 
-func filterEligibleComputeObservations(nodes []model.OpenFlareNode, pathObs []model.ComputePathObservation) []model.ComputePathObservation {
+func filterEligibleComputeObservations(nodes []model.OpenFlareNode, pathObs []cpobs.ComputePathObservation) []cpobs.ComputePathObservation {
 	nodesByID := make(map[uint]model.OpenFlareNode, len(nodes))
 	for _, item := range nodes {
 		nodesByID[item.ID] = item
 	}
-	out := make([]model.ComputePathObservation, 0, len(pathObs))
+	out := make([]cpobs.ComputePathObservation, 0, len(pathObs))
 	for _, obs := range pathObs {
 		edge, executor := nodesByID[obs.EdgeNodeID], nodesByID[obs.ComputeNodeID]
 		if edge.OwnerUserID == 0 || edge.OwnerUserID != executor.OwnerUserID {
 			continue
 		}
 		switch obs.PathKind {
-		case model.ComputePathKindLocalUnix:
+		case cpobs.ComputePathKindLocalUnix:
 			if executor.ComputeInvokeSocket == "" || edge.HostFingerprint == "" || edge.HostFingerprint != executor.HostFingerprint {
 				continue
 			}
-		case model.ComputePathKindEdgeMesh, model.ComputePathKindEdgeIngress:
+		case cpobs.ComputePathKindEdgeMesh, cpobs.ComputePathKindEdgeIngress:
 		default:
 			continue
 		}
@@ -129,8 +131,8 @@ func nodeID(kind string, id uint) string {
 func (s *Snapshot) addNodes(
 	nodes []model.OpenFlareNode,
 	tunnels *tunnel.TunnelTopologyView,
-	pathObs []model.ComputePathObservation,
-	computeSessions []repository.ComputeEdgeSession,
+	pathObs []cpobs.ComputePathObservation,
+	computeSessions []cpcompute.EdgeSession,
 	now time.Time,
 ) {
 	tunnelNames := make(map[uint]string, len(tunnels.Tunnels))
@@ -150,11 +152,11 @@ func (s *Snapshot) addNodes(
 		}
 	}
 
-	obsByCompute := make(map[uint][]model.ComputePathObservation)
+	obsByCompute := make(map[uint][]cpobs.ComputePathObservation)
 	for _, obs := range pathObs {
 		obsByCompute[obs.ComputeNodeID] = append(obsByCompute[obs.ComputeNodeID], obs)
 	}
-	sessionsByCompute := make(map[uint][]repository.ComputeEdgeSession)
+	sessionsByCompute := make(map[uint][]cpcompute.EdgeSession)
 	for _, att := range computeSessions {
 		sessionsByCompute[att.ComputeNodeID] = append(sessionsByCompute[att.ComputeNodeID], att)
 	}
@@ -193,8 +195,8 @@ func (s *Snapshot) addNodes(
 func computeAccess(
 	item model.OpenFlareNode,
 	onlineEdgeHosts map[string]bool,
-	observations []model.ComputePathObservation,
-	attachments []repository.ComputeEdgeSession,
+	observations []cpobs.ComputePathObservation,
+	attachments []cpcompute.EdgeSession,
 	now time.Time,
 ) (access string, diag string) {
 	bestPriority := 99
@@ -203,17 +205,17 @@ func computeAccess(
 	var latestFailAt time.Time
 
 	for _, obs := range observations {
-		if now.Sub(obs.ObservedAt) > model.ComputeObservationStaleWindow {
+		if now.Sub(obs.ObservedAt) > cpobs.ComputeObservationStaleWindow {
 			continue
 		}
-		if obs.DiagnosticCode == model.ComputeDiagnosticOK {
-			prio := model.ComputePathPriority(obs.PathKind)
+		if obs.DiagnosticCode == cpobs.ComputeDiagnosticOK {
+			prio := cpobs.ComputePathPriority(obs.PathKind)
 			if prio < bestPriority {
 				bestPriority = prio
 				switch obs.PathKind {
-				case model.ComputePathKindLocalUnix:
+				case cpobs.ComputePathKindLocalUnix:
 					bestAccess = "verified_unix"
-				case model.ComputePathKindEdgeMesh, model.ComputePathKindEdgeIngress:
+				case cpobs.ComputePathKindEdgeMesh, cpobs.ComputePathKindEdgeIngress:
 					bestAccess = "verified_edge_ingress"
 				}
 			}
@@ -226,7 +228,7 @@ func computeAccess(
 	}
 
 	if bestAccess != "" {
-		return bestAccess, model.ComputeDiagnosticOK
+		return bestAccess, cpobs.ComputeDiagnosticOK
 	}
 	if latestFailDiag != "" {
 		return latestFailDiag, latestFailDiag
@@ -239,14 +241,14 @@ func computeAccess(
 	if hasSameHostUnix || hasEdgeIngress {
 		return candidateStatus, ""
 	}
-	return model.ComputeDiagnosticNoCandidatePaths, model.ComputeDiagnosticNoCandidatePaths
+	return cpobs.ComputeDiagnosticNoCandidatePaths, cpobs.ComputeDiagnosticNoCandidatePaths
 }
 
 func (s *Snapshot) addLinks(
 	nodes []model.OpenFlareNode,
 	tunnels *tunnel.TunnelTopologyView,
-	pathObs []model.ComputePathObservation,
-	computeSessions []repository.ComputeEdgeSession,
+	pathObs []cpobs.ComputePathObservation,
+	computeSessions []cpcompute.EdgeSession,
 	now time.Time,
 ) {
 	edgeIDs := make(map[string]string, len(nodes))
@@ -321,7 +323,7 @@ func buildTunnelAttachmentLink(att tunnel.TunnelAttachmentView, known map[string
 }
 
 func (s *Snapshot) addObservedComputeEdgeLinks(
-	attachments []repository.ComputeEdgeSession,
+	attachments []cpcompute.EdgeSession,
 	known map[string]bool,
 	now time.Time,
 ) {
@@ -350,24 +352,24 @@ func (s *Snapshot) addObservedComputeEdgeLinks(
 	}
 }
 
-func hasComputeRelayEvidence(att repository.ComputeEdgeSession) bool {
+func hasComputeRelayEvidence(att cpcompute.EdgeSession) bool {
 	return att.ObservedAt != nil || att.LastError != "" || att.RelayVerified || att.ComputeVerified
 }
 
-func computeRelayLinkStatus(att repository.ComputeEdgeSession, now time.Time) (string, string) {
+func computeRelayLinkStatus(att cpcompute.EdgeSession, now time.Time) (string, string) {
 	if att.LastError != "" {
-		return linkStatusFailed, model.ComputeDiagnosticConnectionFailed
+		return linkStatusFailed, cpobs.ComputeDiagnosticConnectionFailed
 	}
 	if (att.RelayVerified || att.ComputeVerified) && att.LeaseExpiresAt.After(now) {
-		if att.ObservedAt == nil || now.Sub(*att.ObservedAt) <= model.ComputeObservationFreshWindow {
-			return linkStatusConnected, model.ComputeDiagnosticOK
+		if att.ObservedAt == nil || now.Sub(*att.ObservedAt) <= cpobs.ComputeObservationFreshWindow {
+			return linkStatusConnected, cpobs.ComputeDiagnosticOK
 		}
 	}
-	return linkStatusStale, model.ComputeDiagnosticOK
+	return linkStatusStale, cpobs.ComputeDiagnosticOK
 }
 
 func (s *Snapshot) addObservedComputePathLinks(
-	observations []model.ComputePathObservation,
+	observations []cpobs.ComputePathObservation,
 	known map[string]bool,
 	now time.Time,
 ) {
@@ -387,10 +389,10 @@ func (s *Snapshot) addObservedComputePathLinks(
 		}
 
 		proto := "quic"
-		if obs.PathKind == model.ComputePathKindEdgeIngress {
+		if obs.PathKind == cpobs.ComputePathKindEdgeIngress {
 			proto = "noise"
 		}
-		if obs.PathKind == model.ComputePathKindLocalUnix {
+		if obs.PathKind == cpobs.ComputePathKindLocalUnix {
 			proto = "unix"
 		}
 		s.Links = append(s.Links, Link{
@@ -408,11 +410,11 @@ func (s *Snapshot) addObservedComputePathLinks(
 
 }
 
-func observedLinkStatus(obs model.ComputePathObservation, now time.Time) string {
-	if obs.DiagnosticCode != model.ComputeDiagnosticOK {
+func observedLinkStatus(obs cpobs.ComputePathObservation, now time.Time) string {
+	if obs.DiagnosticCode != cpobs.ComputeDiagnosticOK {
 		return linkStatusFailed
 	}
-	if now.Sub(obs.ObservedAt) <= model.ComputeObservationFreshWindow {
+	if now.Sub(obs.ObservedAt) <= cpobs.ComputeObservationFreshWindow {
 		return linkStatusConnected
 	}
 	return linkStatusStale

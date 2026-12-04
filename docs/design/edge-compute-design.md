@@ -44,6 +44,8 @@ flowchart LR
 
 ## 部署与发布
 
+控制面由 Compute 模块维护部署目标、准备修订和副本就绪租约。Edge 与独立 Compute 心跳都在保存节点状态后调用同一调度入口。发布模块从同一数据库快照读取站点绑定、节点资格和 Compute 部署状态。仅支持主区域语义的 Edge 接收主区域目标及该版本的就绪副本。支持滚动发布的 Edge 按区域接收目标，以及该区域内仍可服务的副本及其实际版本。 [控制面迁移计划](./control-plane-architecture-migration-plan.md#阶段-1--迁移站点到-compute-的完整链路)
+
 部署接口接受上传的 `.wasm`、公网 HTTPS 直链或 GitHub Release 资产。三种入口共用文件摄取和校验。原始 Wasm 封装成部署 ZIP，已有 ZIP 可直接导入。部署记录保存来源和产物摘要，发布和回滚读取已经保存的不可变产物。 [部署接口](../guide/automation.md#6-准备和激活边缘函数部署)
 
 部署 ZIP 由 `openflare.json` 和一个 `handler.wasm` 组成。清单固定运行时 `wasi-http@0.2`，记录组件入口、字节数和 SHA-256。现有 ZIP 和组件上限各为 `8 MiB`。节点先校验再编译和准备。已驻留的 Wasm 是执行器资源，生命周期由部署分配管理。 [打包与上传](../guide/automation.md#5-生成边缘函数部署包)

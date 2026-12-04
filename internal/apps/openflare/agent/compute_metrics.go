@@ -8,9 +8,9 @@ import (
 	"errors"
 	"time"
 
+	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/model/analytics"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
@@ -23,7 +23,7 @@ func recordComputeMetrics(ctx context.Context, node *model.OpenFlareNode, sample
 	for _, sample := range samples {
 		ids = append(ids, sample.DeploymentID)
 	}
-	projects, err := repository.ComputeMetricProjects(ctx, node.ID, ids)
+	projects, err := cpcompute.ListMetricProjects(ctx, node.ID, ids)
 	if err != nil {
 		logger.WarnF(ctx, "compute metrics assignments for %s: %v", node.NodeID, err)
 		return

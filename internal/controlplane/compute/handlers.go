@@ -14,12 +14,17 @@ import (
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/computepackage"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
+)
+
+const (
+	maxSourceURLBytes   = 4096
+	maxSourceLabelBytes = 255
+	multipartAllowance  = 64 << 10
+	multipartMemory     = 256 << 10
 )
 
 type projectInput struct {
@@ -55,6 +60,16 @@ type projectListQuery struct {
 	Sort   string `form:"sort" binding:"omitempty,oneof=updated name created"`
 }
 
+// OperatorUserID resolves the authenticated operator ID or aborts with unauthorized.
+func OperatorUserID(c *gin.Context) (uint64, bool) {
+	user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
+	if !ok || user == nil {
+		response.AbortUnauthorized(c, "computeOperatorRequired")
+		return 0, false
+	}
+	return user.ID, true
+}
+
 // CreateProjectHandler creates a function project.
 // @Summary 创建边缘计算项目
 // @Tags openflare-compute
@@ -63,7 +78,7 @@ type projectListQuery struct {
 // @Security SessionCookie
 // @Security AccessTokenAuth
 // @Param body body projectInput true "项目名称"
-// @Success 200 {object} response.Any{data=model.ComputeProject}
+// @Success 200 {object} response.Any{data=compute.Project}
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any
 // @Failure 404 {object} response.Any
@@ -72,16 +87,15 @@ type projectListQuery struct {
 func CreateProjectHandler(c *gin.Context) {
 	var input projectInput
 	if c.ShouldBindJSON(&input) != nil {
-		response.AbortBadRequest(c, errInvalidName.Error())
+		response.AbortBadRequest(c, ErrInvalidName.Error())
 		return
 	}
-	user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
-	if !ok || user == nil {
-		response.AbortUnauthorized(c, "computeOperatorRequired")
+	userID, ok := OperatorUserID(c)
+	if !ok {
 		return
 	}
-	project, err := createProject(c.Request.Context(), user.ID, input.Name)
-	respond(c, project, err)
+	project, err := CreateProject(c.Request.Context(), userID, input.Name)
+	Respond(c, project, err)
 }
 
 // ListProjectsHandler lists projects with optional search, filtering and sorting.
@@ -96,24 +110,28 @@ func CreateProjectHandler(c *gin.Context) {
 // @Param search query string false "按应用名称搜索"
 // @Param status query string false "部署状态" Enums(configured, stopped, unpublished)
 // @Param sort query string false "排序方式" Enums(updated, name, created)
-// @Success 200 {object} response.Any{data=[]model.ComputeProject}
+// @Success 200 {object} response.Any{data=[]compute.Project}
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any
 // @Failure 404 {object} response.Any
 // @Failure 500 {object} response.Any
 // @Router /api/v1/d/compute [get]
 func ListProjectsHandler(c *gin.Context) {
-	query := projectListQuery{listQuery: listQuery{Limit: 50}}
+	query := projectListQuery{listQuery: listQuery{Limit: DefaultListLimit}}
 	if c.ShouldBindQuery(&query) != nil || query.Limit == 0 ||
 		(query.Before > 0 && (query.Offset > 0 || query.Sort == "updated" || query.Sort == "name")) {
 		response.AbortBadRequest(c, "invalidComputeListQuery")
 		return
 	}
-	projects, err := repository.ListComputeProjects(db.WithPrimaryReads(c.Request.Context()), repository.ComputeProjectList{
-		Before: query.Before, Limit: query.Limit, Offset: query.Offset,
-		Search: query.Search, Status: query.Status, Sort: query.Sort,
+	projects, err := ListProjects(c.Request.Context(), ProjectListFilter{
+		Before: query.Before,
+		Limit:  query.Limit,
+		Offset: query.Offset,
+		Search: query.Search,
+		Status: query.Status,
+		Sort:   query.Sort,
 	})
-	respond(c, projects, err)
+	Respond(c, projects, err)
 }
 
 // GetProjectHandler returns an application's regional deployment targets.
@@ -123,7 +141,7 @@ func ListProjectsHandler(c *gin.Context) {
 // @Security SessionCookie
 // @Security AccessTokenAuth
 // @Param id path int true "项目 ID"
-// @Success 200 {object} response.Any{data=model.ComputeProject}
+// @Success 200 {object} response.Any{data=compute.Project}
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any
 // @Failure 404 {object} response.Any
@@ -134,8 +152,8 @@ func GetProjectHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	project, err := repository.GetComputeProject(db.WithPrimaryReads(c.Request.Context()), id)
-	respond(c, project, err)
+	project, err := GetProject(db.WithPrimaryReads(c.Request.Context()), id)
+	Respond(c, project, err)
 }
 
 // RenameProjectHandler updates the name of a Compute project.
@@ -147,7 +165,7 @@ func GetProjectHandler(c *gin.Context) {
 // @Security AccessTokenAuth
 // @Param id path int true "项目 ID"
 // @Param body body projectInput true "应用名称"
-// @Success 200 {object} response.Any{data=model.ComputeProject}
+// @Success 200 {object} response.Any{data=compute.Project}
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any
 // @Failure 404 {object} response.Any
@@ -160,43 +178,15 @@ func RenameProjectHandler(c *gin.Context) {
 	}
 	var input projectInput
 	if c.ShouldBindJSON(&input) != nil {
-		response.AbortBadRequest(c, errInvalidName.Error())
+		response.AbortBadRequest(c, ErrInvalidName.Error())
 		return
 	}
-	user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
-	if !ok || user == nil {
-		response.AbortUnauthorized(c, "computeOperatorRequired")
-		return
-	}
-	project, err := renameProject(c.Request.Context(), user.ID, id, input.Name)
-	respond(c, project, err)
-}
-
-// DeleteProjectHandler removes an unbound project and its deployment history.
-// @Summary 删除边缘计算应用
-// @Tags openflare-compute
-// @Produce json
-// @Security SessionCookie
-// @Security AccessTokenAuth
-// @Param id path int true "项目 ID"
-// @Success 200 {object} response.Any
-// @Failure 400 {object} response.Any
-// @Failure 401 {object} response.Any
-// @Failure 404 {object} response.Any
-// @Failure 409 {object} response.Any
-// @Failure 500 {object} response.Any
-// @Router /api/v1/d/compute/{id} [delete]
-func DeleteProjectHandler(c *gin.Context) {
-	id, ok := httpx.IDParam(c)
+	userID, ok := OperatorUserID(c)
 	if !ok {
 		return
 	}
-	user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
-	if !ok || user == nil {
-		response.AbortUnauthorized(c, "computeOperatorRequired")
-		return
-	}
-	respond(c, nil, deleteProject(c.Request.Context(), user.ID, id))
+	project, err := RenameProject(c.Request.Context(), userID, id, input.Name)
+	Respond(c, project, err)
 }
 
 // ListDeploymentsHandler lists immutable deployment history and replica status.
@@ -208,7 +198,7 @@ func DeleteProjectHandler(c *gin.Context) {
 // @Param id path int true "项目 ID"
 // @Param before query int false "返回 ID 小于该值的部署"
 // @Param limit query int false "返回数量，默认 50，最大 100"
-// @Success 200 {object} response.Any{data=[]model.ComputeDeploymentView}
+// @Success 200 {object} response.Any{data=[]compute.DeploymentView}
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any
 // @Failure 404 {object} response.Any
@@ -224,12 +214,12 @@ func ListDeploymentsHandler(c *gin.Context) {
 		return
 	}
 	ctx := db.WithPrimaryReads(c.Request.Context())
-	if _, err := repository.GetComputeProject(ctx, id); err != nil {
-		respond(c, nil, err)
+	if _, err := GetProject(ctx, id); err != nil {
+		Respond(c, nil, err)
 		return
 	}
-	deployments, err := repository.ListComputeDeployments(ctx, id, query.Before, query.Limit)
-	respond(c, deployments, err)
+	deployments, err := ListDeployments(ctx, id, query.Before, query.Limit)
+	Respond(c, deployments, err)
 }
 
 // GetDeploymentHandler returns one version and its current replicas.
@@ -240,7 +230,7 @@ func ListDeploymentsHandler(c *gin.Context) {
 // @Security AccessTokenAuth
 // @Param id path int true "项目 ID"
 // @Param deployment_id path int true "部署 ID"
-// @Success 200 {object} response.Any{data=model.ComputeDeploymentView}
+// @Success 200 {object} response.Any{data=compute.DeploymentView}
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any
 // @Failure 404 {object} response.Any
@@ -255,8 +245,8 @@ func GetDeploymentHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	deployment, err := repository.GetComputeDeploymentView(db.WithPrimaryReads(c.Request.Context()), projectID, deploymentID)
-	respond(c, deployment, err)
+	deployment, err := GetDeploymentView(db.WithPrimaryReads(c.Request.Context()), projectID, deploymentID)
+	Respond(c, deployment, err)
 }
 
 // UploadDeploymentHandler ingests an immutable deployment package.
@@ -273,7 +263,7 @@ func GetDeploymentHandler(c *gin.Context) {
 // @Param repository formData string false "github_release 来源的 owner/repo"
 // @Param tag formData string false "GitHub Release 标签，留空时选择最新发布"
 // @Param asset formData string false "GitHub Release 中的精确资产名"
-// @Success 200 {object} response.Any{data=model.ComputeDeployment}
+// @Success 200 {object} response.Any{data=compute.Deployment}
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any
 // @Failure 404 {object} response.Any
@@ -285,11 +275,9 @@ func UploadDeploymentHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	const multipartAllowance = 64 << 10
-	const multipartMemory = 256 << 10
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, computepackage.MaxPackageBytes+multipartAllowance)
 	if err := c.Request.ParseMultipartForm(multipartMemory); err != nil {
-		response.AbortBadRequest(c, errInvalidPackage.Error())
+		response.AbortBadRequest(c, ErrInvalidPackage.Error())
 		return
 	}
 	defer func() {
@@ -297,21 +285,20 @@ func UploadDeploymentHandler(c *gin.Context) {
 			logger.WarnF(c.Request.Context(), "remove temporary compute upload: %v", err)
 		}
 	}()
-	user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
-	if !ok || user == nil {
-		response.AbortUnauthorized(c, "computeOperatorRequired")
+	userID, ok := OperatorUserID(c)
+	if !ok {
 		return
 	}
 	source, file, err := bindDeploymentSource(c.Request.MultipartForm)
 	if err != nil {
-		respond(c, nil, err)
+		Respond(c, nil, err)
 		return
 	}
 	if file != nil {
 		defer func() { _ = file.Close() }()
 	}
-	deployment, err := ingestDeployment(c.Request.Context(), id, user.ID, source)
-	respond(c, deployment, err)
+	deployment, err := ingestDeployment(c.Request.Context(), id, userID, source)
+	Respond(c, deployment, err)
 }
 
 func bindDeploymentSource(form *multipart.Form) (deploymentSource, multipart.File, error) {
@@ -321,18 +308,21 @@ func bindDeploymentSource(form *multipart.Form) (deploymentSource, multipart.Fil
 		if field := form.Value[key]; len(field) == 1 {
 			values[key] = field[0]
 		} else if len(field) > 1 {
-			return deploymentSource{}, nil, errInvalidSource
+			return deploymentSource{}, nil, ErrInvalidSource
 		}
 	}
 	source := deploymentSource{
-		Kind: values["source"], URL: strings.TrimSpace(values["url"]), Repository: strings.TrimSpace(values["repository"]),
-		Tag: values["tag"], Asset: values["asset"],
+		Kind:       values["source"],
+		URL:        strings.TrimSpace(values["url"]),
+		Repository: strings.TrimSpace(values["repository"]),
+		Tag:        values["tag"],
+		Asset:      values["asset"],
 	}
 	switch source.Kind {
 	case "", sourceUpload:
 		return bindUploadedArtifact(form, source)
 	case sourceURL:
-		if len(form.File) == 0 && source.URL != "" && len(source.URL) <= 4096 &&
+		if len(form.File) == 0 && source.URL != "" && len(source.URL) <= maxSourceURLBytes &&
 			source.Repository == "" && source.Tag == "" && source.Asset == "" {
 			return source, nil, nil
 		}
@@ -341,19 +331,18 @@ func bindDeploymentSource(form *multipart.Form) (deploymentSource, multipart.Fil
 			return source, nil, nil
 		}
 	}
-	return deploymentSource{}, nil, errInvalidSource
+	return deploymentSource{}, nil, ErrInvalidSource
 }
 
 func bindUploadedArtifact(form *multipart.Form, source deploymentSource) (deploymentSource, multipart.File, error) {
 	files := form.File["file"]
 	if len(files) != 1 || len(form.File) != 1 || source.URL != "" ||
 		source.Repository != "" || source.Tag != "" || source.Asset != "" {
-		return deploymentSource{}, nil, errInvalidSource
+		return deploymentSource{}, nil, ErrInvalidSource
 	}
-	const maxSourceLabelBytes = 255
 	header := files[0]
 	if len(header.Filename) > maxSourceLabelBytes {
-		return deploymentSource{}, nil, errInvalidSource
+		return deploymentSource{}, nil, ErrInvalidSource
 	}
 	file, err := header.Open()
 	if err != nil {
@@ -372,7 +361,7 @@ func bindUploadedArtifact(form *multipart.Form, source deploymentSource) (deploy
 // @Security AccessTokenAuth
 // @Param id path int true "项目 ID"
 // @Param body body deployTargetInput true "运行包、当前修订号、可选执行区与可选计算节点列表"
-// @Success 200 {object} response.Any{data=model.ComputeProject}
+// @Success 200 {object} response.Any{data=compute.Project}
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any
 // @Failure 404 {object} response.Any
@@ -388,13 +377,17 @@ func DeployHandler(c *gin.Context) {
 	if !httpx.BindJSON(c, &input) {
 		return
 	}
-	user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
-	if !ok || user == nil {
-		response.AbortUnauthorized(c, "computeOperatorRequired")
+	userID, ok := OperatorUserID(c)
+	if !ok {
 		return
 	}
-	project, err := deployTarget(c.Request.Context(), user.ID, id, input)
-	respond(c, project, err)
+	project, err := DeployTarget(c.Request.Context(), userID, id, DeployTargetInput{
+		DeploymentID:    input.DeploymentID,
+		RegionID:        input.RegionID,
+		IntentRevision:  *input.IntentRevision,
+		ExecutorNodeIDs: input.ExecutorNodeIDs,
+	})
+	Respond(c, project, err)
 }
 
 // RevokeHandler clears all regional targets and fences previous intent revisions.
@@ -406,7 +399,7 @@ func DeployHandler(c *gin.Context) {
 // @Security AccessTokenAuth
 // @Param id path int true "项目 ID"
 // @Param body body revokeTarget true "当前发布意图修订号"
-// @Success 200 {object} response.Any{data=model.ComputeProject}
+// @Success 200 {object} response.Any{data=compute.Project}
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any
 // @Failure 404 {object} response.Any
@@ -423,13 +416,12 @@ func RevokeHandler(c *gin.Context) {
 		response.AbortBadRequest(c, "invalidComputeReleaseTarget")
 		return
 	}
-	user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
-	if !ok || user == nil {
-		response.AbortUnauthorized(c, "computeOperatorRequired")
+	userID, ok := OperatorUserID(c)
+	if !ok {
 		return
 	}
-	project, err := revokeProject(c.Request.Context(), user.ID, id, *target.IntentRevision)
-	respond(c, project, err)
+	project, err := RevokeProject(c.Request.Context(), userID, id, *target.IntentRevision)
+	Respond(c, project, err)
 }
 
 // RuntimeHandler changes the lifecycle state of all targets in a Compute project.
@@ -441,7 +433,7 @@ func RevokeHandler(c *gin.Context) {
 // @Security AccessTokenAuth
 // @Param id path int true "项目 ID"
 // @Param body body runtimeInput true "生命周期操作与当前发布意图修订号"
-// @Success 200 {object} response.Any{data=model.ComputeProject}
+// @Success 200 {object} response.Any{data=compute.Project}
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any
 // @Failure 404 {object} response.Any
@@ -457,17 +449,19 @@ func RuntimeHandler(c *gin.Context) {
 	if !httpx.BindJSON(c, &input) {
 		return
 	}
-	user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
-	if !ok || user == nil {
-		response.AbortUnauthorized(c, "computeOperatorRequired")
+	userID, ok := OperatorUserID(c)
+	if !ok {
 		return
 	}
-	project, err := changeRuntime(c.Request.Context(), user.ID, id, input)
-	respond(c, project, err)
+	project, err := ChangeRuntime(c.Request.Context(), userID, id, RuntimeInput{
+		IntentRevision: *input.IntentRevision,
+		Action:         input.Action,
+	})
+	Respond(c, project, err)
 }
 
 func bindListQuery(c *gin.Context) (listQuery, bool) {
-	query := listQuery{Limit: 50}
+	query := listQuery{Limit: DefaultListLimit}
 	if c.ShouldBindQuery(&query) != nil || query.Limit == 0 {
 		response.AbortBadRequest(c, "invalidComputeListQuery")
 		return query, false
@@ -475,26 +469,25 @@ func bindListQuery(c *gin.Context) (listQuery, bool) {
 	return query, true
 }
 
-func respond(c *gin.Context, data any, err error) {
+// Respond translates domain errors into stable HTTP response envelopes.
+func Respond(c *gin.Context, data any, err error) {
 	switch {
 	case err == nil:
 		c.JSON(http.StatusOK, response.OK(data))
-	case errors.Is(err, errInvalidName), errors.Is(err, errInvalidPackage), errors.Is(err, errInvalidSource):
+	case errors.Is(err, ErrInvalidName), errors.Is(err, ErrInvalidPackage), errors.Is(err, ErrInvalidSource), errors.Is(err, ErrInvalidTargetNodes):
 		response.AbortBadRequest(c, err.Error())
-	case errors.Is(err, repository.ErrInvalidComputeTargetNodes):
-		response.AbortBadRequest(c, repository.ErrInvalidComputeTargetNodes.Error())
-	case errors.Is(err, errSourceAsset):
-		response.AbortNotFound(c, errSourceAsset.Error())
-	case errors.Is(err, errSourceFetch):
+	case errors.Is(err, ErrSourceAsset):
+		response.AbortNotFound(c, ErrSourceAsset.Error())
+	case errors.Is(err, ErrSourceFetch):
 		logger.WarnF(c.Request.Context(), "import Compute deployment: %v", err)
-		response.AbortBadRequest(c, errSourceFetch.Error())
-	case errors.Is(err, gorm.ErrRecordNotFound):
+		response.AbortBadRequest(c, ErrSourceFetch.Error())
+	case errors.Is(err, ErrNotFound):
 		response.AbortNotFound(c, "computeResourceNotFound")
-	case errors.Is(err, repository.ErrComputeIntentChanged):
+	case errors.Is(err, ErrIntentChanged):
 		response.AbortConflict(c, "computeIntentChanged")
-	case errors.Is(err, repository.ErrComputeProjectInUse):
+	case errors.Is(err, ErrProjectInUse):
 		response.AbortConflict(c, "computeProjectInUse")
-	case errors.Is(err, repository.ErrComputeRuntimeState):
+	case errors.Is(err, ErrRuntimeState):
 		response.AbortConflict(c, "computeRuntimeStateConflict")
 	case errors.Is(err, upload.ErrIngestStorageReadOnly):
 		response.AbortConflict(c, "computeStorageReadOnly")

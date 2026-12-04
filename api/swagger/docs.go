@@ -4759,7 +4759,7 @@ const docTemplate = `{
                         "schema": {
                             "type": "array",
                             "items": {
-                                "$ref": "#/definitions/model.ComputeAssignment"
+                                "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_compute.Assignment"
                             }
                         }
                     },
@@ -12527,7 +12527,7 @@ const docTemplate = `{
                                         "data": {
                                             "type": "array",
                                             "items": {
-                                                "$ref": "#/definitions/model.ComputeProject"
+                                                "$ref": "#/definitions/controlplane_compute.Project"
                                             }
                                         }
                                     }
@@ -12587,7 +12587,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_compute.projectInput"
+                            "$ref": "#/definitions/controlplane_compute.projectInput"
                         }
                     }
                 ],
@@ -12603,7 +12603,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.ComputeProject"
+                                            "$ref": "#/definitions/controlplane_compute.Project"
                                         }
                                     }
                                 }
@@ -12675,7 +12675,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.ComputeProject"
+                                            "$ref": "#/definitions/controlplane_compute.Project"
                                         }
                                     }
                                 }
@@ -12805,7 +12805,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_compute.projectInput"
+                            "$ref": "#/definitions/controlplane_compute.projectInput"
                         }
                     }
                 ],
@@ -12821,7 +12821,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.ComputeProject"
+                                            "$ref": "#/definitions/controlplane_compute.Project"
                                         }
                                     }
                                 }
@@ -12889,7 +12889,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_compute.deployTargetInput"
+                            "$ref": "#/definitions/controlplane_compute.deployTargetInput"
                         }
                     }
                 ],
@@ -12905,7 +12905,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.ComputeProject"
+                                            "$ref": "#/definitions/controlplane_compute.Project"
                                         }
                                     }
                                 }
@@ -12997,7 +12997,7 @@ const docTemplate = `{
                                         "data": {
                                             "type": "array",
                                             "items": {
-                                                "$ref": "#/definitions/model.ComputeDeploymentView"
+                                                "$ref": "#/definitions/controlplane_compute.DeploymentView"
                                             }
                                         }
                                     }
@@ -13107,7 +13107,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.ComputeDeployment"
+                                            "$ref": "#/definitions/controlplane_compute.Deployment"
                                         }
                                     }
                                 }
@@ -13192,7 +13192,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.ComputeDeploymentView"
+                                            "$ref": "#/definitions/controlplane_compute.DeploymentView"
                                         }
                                     }
                                 }
@@ -13353,7 +13353,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_compute.revokeTarget"
+                            "$ref": "#/definitions/controlplane_compute.revokeTarget"
                         }
                     }
                 ],
@@ -13369,7 +13369,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.ComputeProject"
+                                            "$ref": "#/definitions/controlplane_compute.Project"
                                         }
                                     }
                                 }
@@ -13443,7 +13443,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_compute.runtimeInput"
+                            "$ref": "#/definitions/controlplane_compute.runtimeInput"
                         }
                     }
                 ],
@@ -13459,7 +13459,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.ComputeProject"
+                                            "$ref": "#/definitions/controlplane_compute.Project"
                                         }
                                     }
                                 }
@@ -30692,7 +30692,7 @@ const docTemplate = `{
                 "compute_releases": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/model.ComputeRelease"
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_compute.Release"
                     }
                 },
                 "compute_routes": {
@@ -32312,73 +32312,6 @@ const docTemplate = `{
             "properties": {
                 "task_id": {
                     "type": "string"
-                }
-            }
-        },
-        "apps_openflare_compute.deployTargetInput": {
-            "type": "object",
-            "required": [
-                "deployment_id",
-                "intent_revision"
-            ],
-            "properties": {
-                "deployment_id": {
-                    "type": "integer"
-                },
-                "executor_node_ids": {
-                    "type": "array",
-                    "maxItems": 256,
-                    "items": {
-                        "type": "integer"
-                    }
-                },
-                "intent_revision": {
-                    "type": "integer"
-                },
-                "region_id": {
-                    "type": "integer"
-                }
-            }
-        },
-        "apps_openflare_compute.projectInput": {
-            "type": "object",
-            "required": [
-                "name"
-            ],
-            "properties": {
-                "name": {
-                    "type": "string"
-                }
-            }
-        },
-        "apps_openflare_compute.revokeTarget": {
-            "type": "object",
-            "required": [
-                "intent_revision"
-            ],
-            "properties": {
-                "intent_revision": {
-                    "type": "integer"
-                }
-            }
-        },
-        "apps_openflare_compute.runtimeInput": {
-            "type": "object",
-            "required": [
-                "action",
-                "intent_revision"
-            ],
-            "properties": {
-                "action": {
-                    "type": "string",
-                    "enum": [
-                        "start",
-                        "stop",
-                        "restart"
-                    ]
-                },
-                "intent_revision": {
-                    "type": "integer"
                 }
             }
         },
@@ -36082,6 +36015,23 @@ const docTemplate = `{
                 }
             }
         },
+        "apps_openflare_smartdns.AnswerPool": {
+            "type": "object",
+            "properties": {
+                "filters": {
+                    "$ref": "#/definitions/apps_openflare_smartdns.PolicyFilters"
+                },
+                "max_answers": {
+                    "type": "integer"
+                },
+                "overflow": {
+                    "type": "boolean"
+                },
+                "ttl": {
+                    "type": "integer"
+                }
+            }
+        },
         "apps_openflare_smartdns.CandidateTrace": {
             "type": "object",
             "properties": {
@@ -36288,6 +36238,9 @@ const docTemplate = `{
         "apps_openflare_smartdns.FlowNodeData": {
             "type": "object",
             "properties": {
+                "backup": {
+                    "$ref": "#/definitions/apps_openflare_smartdns.AnswerPool"
+                },
                 "cases": {
                     "type": "array",
                     "items": {
@@ -36305,6 +36258,12 @@ const docTemplate = `{
                 },
                 "mode": {
                     "type": "string"
+                },
+                "no_data": {
+                    "type": "boolean"
+                },
+                "strict_pool": {
+                    "type": "boolean"
                 },
                 "ttl": {
                     "type": "integer"
@@ -36328,6 +36287,32 @@ const docTemplate = `{
                 }
             }
         },
+        "apps_openflare_smartdns.FlowPredicate": {
+            "type": "object",
+            "properties": {
+                "end": {
+                    "type": "string"
+                },
+                "field": {
+                    "type": "string"
+                },
+                "operator": {
+                    "type": "string"
+                },
+                "start": {
+                    "type": "string"
+                },
+                "time_zone": {
+                    "type": "string"
+                },
+                "values": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "apps_openflare_smartdns.FlowSwitchCase": {
             "type": "object",
             "properties": {
@@ -36339,6 +36324,12 @@ const docTemplate = `{
                 },
                 "label": {
                     "type": "string"
+                },
+                "match": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/apps_openflare_smartdns.FlowPredicate"
+                    }
                 }
             }
         },
@@ -36618,6 +36609,9 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "exclude": {
+                    "$ref": "#/definitions/apps_openflare_smartdns.PoolExclusions"
+                },
                 "node_ids": {
                     "type": "array",
                     "items": {
@@ -36786,6 +36780,29 @@ const docTemplate = `{
                 },
                 "load": {
                     "type": "number"
+                }
+            }
+        },
+        "apps_openflare_smartdns.PoolExclusions": {
+            "type": "object",
+            "properties": {
+                "countries": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "node_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -38799,6 +38816,227 @@ const docTemplate = `{
                 }
             }
         },
+        "controlplane_compute.Deployment": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "package_sha256": {
+                    "type": "string"
+                },
+                "package_size": {
+                    "type": "integer"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "runtime": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "source_ref": {
+                    "type": "string"
+                }
+            }
+        },
+        "controlplane_compute.DeploymentView": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "package_retired": {
+                    "type": "boolean"
+                },
+                "package_sha256": {
+                    "type": "string"
+                },
+                "package_size": {
+                    "type": "integer"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "replicas": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/controlplane_compute.Replica"
+                    }
+                },
+                "runtime": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "source_ref": {
+                    "type": "string"
+                }
+            }
+        },
+        "controlplane_compute.Project": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "intent_revision": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "owner_user_id": {
+                    "type": "string",
+                    "example": ""
+                },
+                "stopped": {
+                    "type": "boolean"
+                },
+                "targets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/controlplane_compute.Target"
+                    }
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "controlplane_compute.Replica": {
+            "type": "object",
+            "properties": {
+                "attempt": {
+                    "type": "integer"
+                },
+                "deployment_id": {
+                    "type": "integer"
+                },
+                "executor_node_id": {
+                    "type": "integer"
+                },
+                "ready_until": {
+                    "type": "string"
+                },
+                "region_id": {
+                    "type": "integer"
+                },
+                "revision": {
+                    "type": "integer"
+                },
+                "serving": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "controlplane_compute.Target": {
+            "type": "object",
+            "properties": {
+                "deployment_id": {
+                    "type": "integer"
+                },
+                "executor_nodes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/controlplane_compute.TargetNode"
+                    }
+                },
+                "region_id": {
+                    "type": "integer"
+                },
+                "revision": {
+                    "type": "integer"
+                }
+            }
+        },
+        "controlplane_compute.TargetNode": {
+            "type": "object",
+            "properties": {
+                "node_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "controlplane_compute.deployTargetInput": {
+            "type": "object",
+            "required": [
+                "deployment_id",
+                "intent_revision"
+            ],
+            "properties": {
+                "deployment_id": {
+                    "type": "integer"
+                },
+                "executor_node_ids": {
+                    "type": "array",
+                    "maxItems": 256,
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "intent_revision": {
+                    "type": "integer"
+                },
+                "region_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "controlplane_compute.projectInput": {
+            "type": "object",
+            "required": [
+                "name"
+            ],
+            "properties": {
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "controlplane_compute.revokeTarget": {
+            "type": "object",
+            "required": [
+                "intent_revision"
+            ],
+            "properties": {
+                "intent_revision": {
+                    "type": "integer"
+                }
+            }
+        },
+        "controlplane_compute.runtimeInput": {
+            "type": "object",
+            "required": [
+                "action",
+                "intent_revision"
+            ],
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "start",
+                        "stop",
+                        "restart"
+                    ]
+                },
+                "intent_revision": {
+                    "type": "integer"
+                }
+            }
+        },
         "github_com_Rain-kl_OpenFlare_internal_apps_oauth.BasicUserInfo": {
             "type": "object",
             "properties": {
@@ -39656,6 +39894,67 @@ const docTemplate = `{
                 },
                 "ip": {
                     "type": "string"
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_controlplane_compute.Assignment": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "type": "boolean"
+                },
+                "attempt": {
+                    "type": "integer"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "package_sha256": {
+                    "type": "string"
+                },
+                "package_size": {
+                    "type": "integer"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "revision": {
+                    "type": "integer"
+                },
+                "runtime": {
+                    "type": "string"
+                },
+                "runtime_generation": {
+                    "type": "integer"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "source_ref": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_controlplane_compute.Release": {
+            "type": "object",
+            "properties": {
+                "deployment_id": {
+                    "type": "integer"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "region_id": {
+                    "type": "integer"
+                },
+                "release_sequence": {
+                    "type": "integer"
+                },
+                "rolling": {
+                    "type": "boolean"
                 }
             }
         },
@@ -42389,47 +42688,6 @@ const docTemplate = `{
                 }
             }
         },
-        "model.ComputeAssignment": {
-            "type": "object",
-            "properties": {
-                "active": {
-                    "type": "boolean"
-                },
-                "attempt": {
-                    "type": "integer"
-                },
-                "created_at": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "integer"
-                },
-                "package_sha256": {
-                    "type": "string"
-                },
-                "package_size": {
-                    "type": "integer"
-                },
-                "project_id": {
-                    "type": "integer"
-                },
-                "revision": {
-                    "type": "integer"
-                },
-                "runtime": {
-                    "type": "string"
-                },
-                "runtime_generation": {
-                    "type": "integer"
-                },
-                "source": {
-                    "type": "string"
-                },
-                "source_ref": {
-                    "type": "string"
-                }
-            }
-        },
         "model.ComputeBenchmark": {
             "type": "object",
             "properties": {
@@ -42508,180 +42766,6 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "temporary_free_inodes": {
-                    "type": "integer"
-                }
-            }
-        },
-        "model.ComputeDeployment": {
-            "type": "object",
-            "properties": {
-                "created_at": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "integer"
-                },
-                "package_sha256": {
-                    "type": "string"
-                },
-                "package_size": {
-                    "type": "integer"
-                },
-                "project_id": {
-                    "type": "integer"
-                },
-                "runtime": {
-                    "type": "string"
-                },
-                "source": {
-                    "type": "string"
-                },
-                "source_ref": {
-                    "type": "string"
-                }
-            }
-        },
-        "model.ComputeDeploymentView": {
-            "type": "object",
-            "properties": {
-                "created_at": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "integer"
-                },
-                "package_retired": {
-                    "type": "boolean"
-                },
-                "package_sha256": {
-                    "type": "string"
-                },
-                "package_size": {
-                    "type": "integer"
-                },
-                "project_id": {
-                    "type": "integer"
-                },
-                "replicas": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/model.ComputePreparation"
-                    }
-                },
-                "runtime": {
-                    "type": "string"
-                },
-                "source": {
-                    "type": "string"
-                },
-                "source_ref": {
-                    "type": "string"
-                }
-            }
-        },
-        "model.ComputePreparation": {
-            "type": "object",
-            "properties": {
-                "attempt": {
-                    "type": "integer"
-                },
-                "deployment_id": {
-                    "type": "integer"
-                },
-                "executor_node_id": {
-                    "type": "integer"
-                },
-                "ready_until": {
-                    "type": "string"
-                },
-                "region_id": {
-                    "type": "integer"
-                },
-                "revision": {
-                    "type": "integer"
-                },
-                "serving": {
-                    "type": "boolean"
-                }
-            }
-        },
-        "model.ComputeProject": {
-            "type": "object",
-            "properties": {
-                "created_at": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "integer"
-                },
-                "intent_revision": {
-                    "type": "integer"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "owner_user_id": {
-                    "type": "string",
-                    "example": ""
-                },
-                "stopped": {
-                    "type": "boolean"
-                },
-                "targets": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/model.ComputeTarget"
-                    }
-                },
-                "updated_at": {
-                    "type": "string"
-                }
-            }
-        },
-        "model.ComputeRelease": {
-            "type": "object",
-            "properties": {
-                "deployment_id": {
-                    "type": "integer"
-                },
-                "project_id": {
-                    "type": "integer"
-                },
-                "region_id": {
-                    "type": "integer"
-                },
-                "release_sequence": {
-                    "type": "integer"
-                },
-                "rolling": {
-                    "type": "boolean"
-                }
-            }
-        },
-        "model.ComputeTarget": {
-            "type": "object",
-            "properties": {
-                "deployment_id": {
-                    "type": "integer"
-                },
-                "executor_nodes": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/model.ComputeTargetNode"
-                    }
-                },
-                "region_id": {
-                    "type": "integer"
-                },
-                "revision": {
-                    "type": "integer"
-                }
-            }
-        },
-        "model.ComputeTargetNode": {
-            "type": "object",
-            "properties": {
-                "node_id": {
                     "type": "integer"
                 }
             }

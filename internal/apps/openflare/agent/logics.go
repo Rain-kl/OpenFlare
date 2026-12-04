@@ -16,11 +16,14 @@ import (
 	cf "github.com/Rain-kl/OpenFlare/internal/apps/openflare/cloudflare"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/compute"
 	ofgeoip "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/node"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tunnel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -217,7 +220,8 @@ func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload p
 	}
 	recordComputeMetrics(ctx, authNode, payload.ComputeMetrics, reportedAt)
 	if len(payload.ComputePathObservations) > 0 {
-		if obsErr := compute.PersistEdgeComputeObservations(ctx, authNode, payload.ComputePathObservations, reportedAt); obsErr != nil {
+		obsNode := cpobs.EdgeObservationNode{ID: authNode.ID, OwnerUserID: authNode.OwnerUserID}
+		if obsErr := cpobs.PersistEdgeComputeObservations(ctx, obsNode, payload.ComputePathObservations, reportedAt); obsErr != nil {
 			logger.ErrorF(ctx, "persist compute path observations for edge %s: %v", authNode.NodeID, obsErr)
 		}
 	}
@@ -229,7 +233,7 @@ func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload p
 	ctx = withOFCPolicy(ctx, authNode)
 	refreshOFCTopology(ctx, authNode)
 	if authNode.HasCapability(protocol.ComputeExecutorCapability) {
-		if err := repository.ReconcileComputeTargets(ctx, authNode); err != nil {
+		if err := cpcompute.ReconcileNodeTargets(ctx, computeExecutorFromNode(authNode)); err != nil {
 			return nil, err
 		}
 	}
@@ -244,12 +248,27 @@ func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload p
 	return result, nil
 }
 
-func populateEdgeComputeRouting(ctx context.Context, authNode *model.OpenFlareNode, result *HeartbeatResponse, rolling bool) {
-	build := compute.BuildComputeRouting
-	if rolling {
-		build = compute.BuildRollingComputeRouting
+func edgeRoutingContextFromNode(n *model.OpenFlareNode) cpnode.EdgeRoutingContext {
+	if n == nil {
+		return cpnode.EdgeRoutingContext{}
 	}
-	releases, routes, probes, err := build(ctx, authNode)
+	return cpnode.EdgeRoutingContext{
+		ID:                    n.ID,
+		NodeID:                n.NodeID,
+		OwnerUserID:           n.OwnerUserID,
+		HostFingerprint:       n.HostFingerprint,
+		OFCPeerPort:           n.OFCPeerPort,
+		HasComputeEdgeIngress: n.HasCapability(protocol.ComputeEdgeIngressCapability),
+		HasEdgeMeshCompute:    n.HasCapability(protocol.EdgeMeshComputeCapability),
+	}
+}
+
+func populateEdgeComputeRouting(ctx context.Context, authNode *model.OpenFlareNode, result *HeartbeatResponse, rolling bool) {
+	build := publication.BuildComputeRouting
+	if rolling {
+		build = publication.BuildRollingComputeRouting
+	}
+	releases, routes, probes, err := build(ctx, edgeRoutingContextFromNode(authNode))
 	if err != nil {
 		logger.ErrorF(ctx, "describe Compute routing for edge %s: %v", authNode.NodeID, err)
 		return

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/model/analytics"
@@ -109,7 +110,7 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 	var envelope struct{ Data protocol.ConfigManifest }
 	require.NoError(t, json.Unmarshal(heartbeat.Body.Bytes(), &envelope))
 	resource := envelope.Data.Resources[computeKey]
-	var assigned []model.ComputeAssignment
+	var assigned []cpcompute.Assignment
 	require.NoError(t, json.Unmarshal([]byte(resource.InlineJSON), &assigned))
 	require.Len(t, assigned, 1)
 	require.Equal(t, executor.ID, assigned[0].ID)

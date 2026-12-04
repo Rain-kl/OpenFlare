@@ -6,6 +6,7 @@ package agent
 import (
 	"time"
 
+	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 )
@@ -42,7 +43,7 @@ type HeartbeatResponse struct {
 	Config          *protocol.ConfigManifest             `json:"config"`
 	Node            *model.OpenFlareNode                 `json:"node"`
 	AgentSettings   *protocol.AgentSettings              `json:"agent_settings"`
-	ComputeReleases *[]model.ComputeRelease              `json:"compute_releases,omitempty"`
+	ComputeReleases *[]cpcompute.Release              `json:"compute_releases,omitempty"`
 	ComputeRoutes   *[]protocol.ComputeRemoteRoute       `json:"compute_routes,omitempty"`
 	ComputeProbes   *[]protocol.ComputeConnectivityProbe `json:"compute_probes,omitempty"`
 }

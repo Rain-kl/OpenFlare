@@ -43,15 +43,6 @@ type ComputeTargetNode struct {
 // TableName returns the table of explicitly selected deployment nodes.
 func (ComputeTargetNode) TableName() string { return "of_compute_target_nodes" }
 
-// ComputeRelease identifies a published deployment for Edge heartbeat responses.
-type ComputeRelease struct {
-	ProjectID       uint   `json:"project_id"`
-	DeploymentID    uint   `json:"deployment_id"`
-	ReleaseSequence uint64 `json:"release_sequence"`
-	RegionID        uint   `json:"region_id,omitempty"`
-	Rolling         bool   `json:"rolling,omitempty"`
-}
-
 // ComputeDeployment identifies an immutable package stored for deployment.
 type ComputeDeployment struct {
 	ID             uint       `json:"id" gorm:"primaryKey"`
@@ -84,20 +75,3 @@ type ComputePreparation struct {
 
 // TableName returns the database table.
 func (ComputePreparation) TableName() string { return "of_compute_replicas" }
-
-// ComputeAssignment describes a node's current target or draining assignment.
-type ComputeAssignment struct {
-	ComputeDeployment
-	Revision          uint64 `json:"revision"`
-	Attempt           uint64 `json:"attempt"`
-	RuntimeGeneration uint64 `json:"runtime_generation,omitempty"`
-	Active            bool   `json:"active"`
-	Target            bool   `json:"-"`
-}
-
-// ComputeDeploymentView adds replica serving and readiness state to the deployment history.
-type ComputeDeploymentView struct {
-	ComputeDeployment
-	Replicas       []ComputePreparation `json:"replicas,omitempty" gorm:"-"`
-	PackageRetired bool                 `json:"package_retired" gorm:"-"`
-}

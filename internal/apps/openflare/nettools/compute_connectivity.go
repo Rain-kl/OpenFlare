@@ -9,8 +9,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/compute"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -54,7 +56,23 @@ func dispatchComputeProbe(ctx context.Context, input ComputeProbeInput) (*ProbeT
 	if executor.NodeType != model.OpenFlareComputeNodeType || executor.IsQuarantined() {
 		return nil, newValidationError("topologyComputeRequired")
 	}
-	probe, err := compute.BuildComputeConnectivityProbe(ctx, edge, executor)
+	edgeCtx := cpnode.EdgeRoutingContext{
+		ID:                    edge.ID,
+		NodeID:                edge.NodeID,
+		OwnerUserID:           edge.OwnerUserID,
+		HostFingerprint:       edge.HostFingerprint,
+		OFCPeerPort:           edge.OFCPeerPort,
+		HasComputeEdgeIngress: edge.HasCapability(protocol.ComputeEdgeIngressCapability),
+		HasEdgeMeshCompute:    edge.HasCapability(protocol.EdgeMeshComputeCapability),
+	}
+	execEndpoint := cpnode.ProbeEndpoint{
+		ID:              executor.ID,
+		OwnerUserID:     executor.OwnerUserID,
+		HostFingerprint: executor.HostFingerprint,
+		InvokeSocket:    executor.ComputeInvokeSocket,
+		SigningKey:      cpnode.DirectComputeSigningKeyForToken(executor.AccessToken),
+	}
+	probe, err := publication.BuildComputeConnectivityProbe(ctx, edgeCtx, execEndpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -68,8 +86,8 @@ func dispatchComputeProbe(ctx context.Context, input ComputeProbeInput) (*ProbeT
 		result.Status = NodeResultStatusFailed
 		result.Error = "noCandidatePaths"
 		result.Compute = []protocol.ComputeConnectivitySample{{
-			Outcome:        model.ComputeDiagnosticNoCandidatePaths,
-			DiagnosticCode: model.ComputeDiagnosticNoCandidatePaths,
+			Outcome:        cpobs.ComputeDiagnosticNoCandidatePaths,
+			DiagnosticCode: cpobs.ComputeDiagnosticNoCandidatePaths,
 		}}
 		result.FinishedAt = now.Format(time.RFC3339)
 		recomputeTaskCounters(state, now)

@@ -1,0 +1,35 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: Elastic-2.0
+
+// Package site owns site zones, domains, proxy routes, and upstream binding queries.
+package site
+
+import (
+	"context"
+
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/site/internal/store"
+)
+
+// ComputeBinding identifies an enabled site binding to a Compute project and execution region.
+type ComputeBinding struct {
+	ProjectID uint
+	RegionID  uint
+}
+
+// ListEnabledComputeBindings returns enabled site bindings for the requested Compute projects.
+func ListEnabledComputeBindings(ctx context.Context, projectIDs []uint) ([]ComputeBinding, error) {
+	rows, err := store.ListEnabledComputeBindings(ctx, projectIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ComputeBinding, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, ComputeBinding{ProjectID: row.ProjectID, RegionID: row.RegionID})
+	}
+	return out, nil
+}
+
+// CountRoutesByComputeProject counts site routes referencing projectID inside the active transaction.
+func CountRoutesByComputeProject(ctx context.Context, projectID uint) (int64, error) {
+	return store.CountRoutesByComputeProject(ctx, projectID)
+}

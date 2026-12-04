@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
@@ -320,4 +321,47 @@ type roundTripperFunc func(*http.Request) (*http.Response, error)
 
 func (fn roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 	return fn(r)
+}
+
+func TestDescribeEdgeTunnelIngressIncludesComputeCallKey(t *testing.T) {
+	ctx, db := setupTunnelTestDB(t)
+	now := time.Now().UTC()
+	edgeCaps := fmt.Sprintf("[%q,%q]", protocol.TunnelIngressCapability, protocol.ComputeEdgeIngressCapability)
+	computeCap := fmt.Sprintf("[%q]", protocol.ComputeEdgeIngressCapability)
+
+	edge := model.OpenFlareNode{
+		NodeID: "ingress-edge", NodeType: "edge_node", Engine: "pingora", OwnerUserID: 42,
+		AccessToken: "ingress-fixture", IP: "192.0.2.10", TunnelIngressPort: 7443, TunnelIngressLivePort: 7443,
+		LastSeenAt: &now, CapabilitiesJSON: edgeCaps,
+	}
+	executor := model.OpenFlareNode{
+		NodeID: "compute-exec", NodeType: model.OpenFlareComputeNodeType, Engine: "pingora", OwnerUserID: 42,
+		AccessToken: "compute-fixture", LastSeenAt: &now, CapabilitiesJSON: computeCap,
+	}
+	require.NoError(t, db.Create(&edge).Error)
+	require.NoError(t, db.Create(&executor).Error)
+
+	grants, err := cpcompute.NegotiateRelays(ctx, cpcompute.ExecutorContext{
+		ID: executor.ID, NodeID: executor.NodeID, OwnerUserID: executor.OwnerUserID,
+		NodeType: executor.NodeType, Engine: executor.Engine, AccessToken: executor.AccessToken,
+		HasComputeEdgeIngress: true,
+	}, protocol.ComputeRelayNegotiateRequest{
+		Desired: []protocol.TunnelDesiredAttachment{{RelayID: protocol.EdgeAttachmentTargetBase + edge.ID, RTTMs: 9}},
+	}, 0)
+	require.NoError(t, err)
+	require.Len(t, grants.Attachments, 1)
+	grant := grants.Attachments[0]
+
+	cfg, err := DescribeEdgeTunnelIngress(ctx, &edge)
+	require.NoError(t, err)
+	require.Len(t, cfg.Services, 1)
+	require.Equal(t, grant.Token, cfg.Services[0].Token)
+	require.Equal(t, protocol.DirectComputePublicKey(executor.AccessToken), cfg.Services[0].ComputeCallKey)
+
+	changed, err := VerifyEdgeTunnelReport(ctx, &edge, &protocol.TunnelIngressReport{
+		Port: edge.TunnelIngressPort, ComputeSupported: true,
+		VerifiedAttachments: []protocol.RelayVerifiedAttachment{{ServiceName: grant.ServiceName, RTTMs: 9}},
+	}, now)
+	require.NoError(t, err)
+	require.True(t, changed)
 }

@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/compute"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
+	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -337,7 +337,8 @@ func persistComputeConnectivitySamples(ctx context.Context, edgeNodeID string, c
 			ObservedAtUnix: now.Unix(),
 		})
 	}
-	if err := compute.PersistEdgeComputeObservations(ctx, edge, reports, now); err != nil {
+	obsNode := cpobs.EdgeObservationNode{ID: edge.ID, OwnerUserID: edge.OwnerUserID}
+	if err := cpobs.PersistEdgeComputeObservations(ctx, obsNode, reports, now); err != nil {
 		logger.ErrorF(ctx, "[NetTools] persist compute connectivity samples: %v", err)
 	}
 }

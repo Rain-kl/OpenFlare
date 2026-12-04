@@ -7,6 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
@@ -30,6 +33,40 @@ const (
 	notificationHistoryRetainDays  = -7
 	pendingUploadCleanupBatchLimit = 100
 )
+
+var (
+	retiredPackageCleanersMu sync.RWMutex
+	retiredPackageCleaners   = make(map[string]func(ctx context.Context, now time.Time) error)
+)
+
+// RegisterRetiredPackageCleaner registers or clears a named domain package cleaner run before object deletion.
+func RegisterRetiredPackageCleaner(name string, fn func(ctx context.Context, now time.Time) error) {
+	retiredPackageCleanersMu.Lock()
+	defer retiredPackageCleanersMu.Unlock()
+	if fn == nil {
+		delete(retiredPackageCleaners, name)
+		return
+	}
+	retiredPackageCleaners[name] = fn
+}
+
+func runRetiredPackageCleaners(ctx context.Context, now time.Time) error {
+	retiredPackageCleanersMu.RLock()
+	names := slices.Sorted(maps.Keys(retiredPackageCleaners))
+	cleaners := make([]func(context.Context, time.Time) error, 0, len(names))
+	for _, name := range names {
+		cleaners = append(cleaners, retiredPackageCleaners[name])
+	}
+	retiredPackageCleanersMu.RUnlock()
+
+	var errs []error
+	for _, cleaner := range cleaners {
+		if err := cleaner(ctx, now); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
 
 // SystemCleanupMeta represents the task metadata.
 var SystemCleanupMeta = task.TaskMeta{
@@ -69,74 +106,12 @@ func (h *SystemCleanupHandler) Execute(ctx context.Context, _ []byte) (*task.Tas
 	)
 	task.AppendLog(ctx, "%s", msg)
 	if err := errors.Join(
-		cleanupComputePackages(ctx, time.Now().UTC()),
+		runRetiredPackageCleaners(ctx, time.Now().UTC()),
 		cleanupRetiredManagedObjects(ctx),
 	); err != nil {
 		return nil, err
 	}
 	return &task.TaskResult{Message: msg}, nil
-}
-
-// Leave time for downloads already started by an executor before replacing a target.
-const computePackageCleanupGrace = time.Minute
-
-func cleanupComputePackages(ctx context.Context, now time.Time) error {
-	cutoff := now.Add(-computePackageCleanupGrace)
-	var after uint
-	retired := 0
-	for {
-		items, err := repository.ListObsoleteComputePackages(ctx, now, cutoff, after, pendingUploadCleanupBatchLimit)
-		if err != nil {
-			return err
-		}
-		if len(items) == 0 {
-			if retired > 0 {
-				task.AppendLog(ctx, "Retired %d Compute package references", retired)
-			}
-			return nil
-		}
-		count, err := retireComputePackageBatch(ctx, items, now, cutoff)
-		if err != nil {
-			return err
-		}
-		retired += count
-		after = items[len(items)-1].ID
-	}
-}
-
-func retireComputePackageBatch(ctx context.Context, items []model.ComputeDeployment, now, cutoff time.Time) (int, error) {
-	retired := 0
-	for _, item := range items {
-		var uploadID uint64
-		err := repository.RunInTransaction(ctx, func(tx *gorm.DB) error {
-			var err error
-			uploadID, err = repository.DetachObsoleteComputePackageTx(tx, item.ProjectID, item.ID, now, cutoff)
-			if err != nil || uploadID == 0 {
-				return err
-			}
-			stored, err := repository.GetUploadByIDForUpdateTx(tx, uploadID)
-			if err != nil {
-				return err
-			}
-			if stored.Type != ReservedComputeDeploymentType {
-				return errors.New("compute package references an unexpected upload type")
-			}
-			used, err := repository.HasComputeDeploymentUploadTx(tx, uploadID)
-			if err != nil || used {
-				return err
-			}
-			_, err = RemoveLockedTx(tx, &stored)
-			return err
-		})
-		if err != nil {
-			return retired, fmt.Errorf("retire Compute package %d: %w", item.ID, err)
-		}
-		if uploadID != 0 {
-			retired++
-			InvalidateUploadMetaCache(ctx, uploadID)
-		}
-	}
-	return retired, nil
 }
 
 func cleanupRetiredManagedObjects(ctx context.Context) error {

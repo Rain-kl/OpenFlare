@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/routeidentity"
@@ -605,19 +606,19 @@ func validateComputeRouteInput(ctx context.Context, projectID *uint) error {
 	if projectID == nil || *projectID == 0 {
 		return badRequestError(errProxyRouteComputeProjectRequired)
 	}
-	_, err := repository.GetComputeProject(ctx, *projectID)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	_, err := cpcompute.GetProject(ctx, *projectID)
+	if errors.Is(err, cpcompute.ErrNotFound) {
 		return notFoundError(errProxyRouteComputeProjectNotFound, err)
 	}
 	return err
 }
 
-func lockComputeRegionForRoute(tx *gorm.DB, route *model.ProxyRoute) error {
+func lockComputeRegionForRoute(ctx context.Context, route *model.ProxyRoute) error {
 	if route.ComputeProjectID == nil {
 		return nil
 	}
-	err := repository.LockComputeRegionForRouteTx(tx, *route.ComputeProjectID, route.ComputeRegionID)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	err := cpcompute.LockRegionForRoute(ctx, *route.ComputeProjectID, route.ComputeRegionID)
+	if errors.Is(err, cpcompute.ErrNotFound) {
 		return badRequestError("invalidComputeRegion")
 	}
 	return err

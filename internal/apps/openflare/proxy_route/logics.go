@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -135,8 +136,9 @@ func CreateProxyRoute(ctx context.Context, input Input) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = repository.WithProxyRouteTx(ctx, func(tx *gorm.DB) error {
-		if err := lockComputeRegionForRoute(tx, route); err != nil {
+	if err = db.WithinTx(ctx, func(txCtx context.Context) error {
+		tx := db.DB(txCtx)
+		if err := lockComputeRegionForRoute(txCtx, route); err != nil {
 			return err
 		}
 		if err := lockPagesProjectsForRouteMutation(tx, 0, route); err != nil {
@@ -168,8 +170,9 @@ func UpdateProxyRoute(ctx context.Context, id uint, input Input) (*View, error) 
 	if err != nil {
 		return nil, err
 	}
-	if err = repository.WithProxyRouteTx(ctx, func(tx *gorm.DB) error {
-		if err := lockComputeRegionForRoute(tx, route); err != nil {
+	if err = db.WithinTx(ctx, func(txCtx context.Context) error {
+		tx := db.DB(txCtx)
+		if err := lockComputeRegionForRoute(txCtx, route); err != nil {
 			return err
 		}
 		if err := lockPagesProjectsForRouteMutation(tx, previousPagesProjectID, route); err != nil {

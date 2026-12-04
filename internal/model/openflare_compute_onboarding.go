@@ -3,45 +3,7 @@
 
 package model
 
-import (
-	"net/http"
-	"strings"
-	"time"
-)
-
-// Compute path selection priorities, diagnostic codes, outcomes, and relay observation windows.
-const (
-	// ComputePathKindLocalUnix connects an Edge node to a colocated Compute executor via Unix domain socket.
-	ComputePathKindLocalUnix = "local_unix"
-	// ComputePathKindEdgeMesh reaches a colocated executor through an authorized Edge QUIC path.
-	ComputePathKindEdgeMesh = "ofc"
-	// ComputePathKindEdgeIngress reaches a Compute instance attached to the local Edge listener.
-	ComputePathKindEdgeIngress = "edge_ingress"
-
-	ComputePathPriorityLocalUnix   = 1
-	ComputePathPriorityEdgeIngress = 3
-	computePathPriorityUnknown     = 99
-
-	ComputeDiagnosticOK               = "ok"
-	ComputeDiagnosticNoCandidatePaths = "no_candidate_paths"
-	ComputeDiagnosticConnectionFailed = "connection_failed"
-	ComputeDiagnosticAuthFailed       = "auth_failed"
-	ComputeDiagnosticExecutorNotReady = "executor_not_ready"
-
-	ComputeOutcomeConnected           = "connected"
-	ComputeOutcomeRejected            = "rejected"
-	ComputeOutcomeExecutorNotReady    = "executor_not_ready"
-	ComputeOutcomeUpstreamUnavailable = "upstream_unavailable"
-	ComputeOutcomeUnexpectedReply     = "unexpected_reply"
-	ComputeOutcomeTimeout             = "timeout"
-	ComputeOutcomeUnreachable         = "unreachable"
-	ComputeOutcomeInvalidPath         = "invalid_path"
-	ComputeOutcomeExpired             = "expired"
-
-	ComputeRelayServicePrefix     = "compute_node_"
-	ComputeObservationFreshWindow = 90 * time.Second
-	ComputeObservationStaleWindow = 10 * time.Minute
-)
+import "time"
 
 // ComputeEdgeAttachment tracks a Compute session on an Edge listener.
 type ComputeEdgeAttachment struct {
@@ -88,46 +50,4 @@ type ComputePathObservation struct {
 // TableName returns the GORM table name.
 func (ComputePathObservation) TableName() string {
 	return "of_compute_path_observations"
-}
-
-// ComputePathPriority returns the canonical routing priority (smaller is higher priority).
-func ComputePathPriority(kind string) int {
-	switch strings.TrimSpace(kind) {
-	case ComputePathKindLocalUnix:
-		return ComputePathPriorityLocalUnix
-	case ComputePathKindEdgeIngress:
-		return ComputePathPriorityEdgeIngress
-	case ComputePathKindEdgeMesh:
-		return 4
-	default:
-		return computePathPriorityUnknown
-	}
-}
-
-// ClassifyComputeDiagnosticCode maps a raw probe/call outcome and HTTP status to one of the canonical diagnostic states.
-func ClassifyComputeDiagnosticCode(outcome string, httpCode int) string {
-	switch strings.TrimSpace(outcome) {
-	case ComputeOutcomeConnected:
-		return ComputeDiagnosticOK
-	case ComputeOutcomeRejected, ComputeOutcomeExpired:
-		return ComputeDiagnosticAuthFailed
-	case ComputeOutcomeExecutorNotReady:
-		return ComputeDiagnosticExecutorNotReady
-	case ComputeOutcomeUpstreamUnavailable:
-		if httpCode == http.StatusServiceUnavailable {
-			return ComputeDiagnosticExecutorNotReady
-		}
-		return ComputeDiagnosticConnectionFailed
-	case ComputeOutcomeTimeout, ComputeOutcomeUnreachable, ComputeOutcomeInvalidPath, ComputeOutcomeUnexpectedReply:
-		return ComputeDiagnosticConnectionFailed
-	default:
-		switch httpCode {
-		case http.StatusUnauthorized, http.StatusForbidden:
-			return ComputeDiagnosticAuthFailed
-		case http.StatusServiceUnavailable:
-			return ComputeDiagnosticExecutorNotReady
-		default:
-			return ComputeDiagnosticConnectionFailed
-		}
-	}
 }

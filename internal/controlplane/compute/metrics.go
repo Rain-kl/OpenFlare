@@ -9,11 +9,16 @@ import (
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model/analytics"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/gin-gonic/gin"
+)
+
+const (
+	defaultMetricsWindowHours = 24
+	shortMetricsWindowHours   = 1
+	shortMetricsBucketWindow  = 5 * time.Minute
 )
 
 type metricQuery struct {
@@ -49,27 +54,30 @@ func MetricsHandler(c *gin.Context) {
 		return
 	}
 	rows, err := queryMetrics(c.Request.Context(), projectID, filter)
-	respond(c, rows, err)
+	Respond(c, rows, err)
 }
 
 func queryMetrics(ctx context.Context, projectID uint, filter metricQuery) ([]analytics.ComputeMetricBucket, error) {
 	ctx = db.WithPrimaryReads(ctx)
-	if _, err := repository.GetComputeProject(ctx, projectID); err != nil {
+	if _, err := GetProject(ctx, projectID); err != nil {
 		return nil, err
 	}
 	if filter.Hours == 0 {
-		filter.Hours = 24
+		filter.Hours = defaultMetricsWindowHours
 	}
 	bucket := time.Hour
-	if filter.Hours == 1 {
-		bucket = 5 * time.Minute
+	if filter.Hours == shortMetricsWindowHours {
+		bucket = shortMetricsBucketWindow
 	}
-	store, err := logstore.Active(ctx)
+	ls, err := logstore.Active(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return store.Observability.ComputeMetricBuckets(ctx, analytics.ComputeMetricQuery{
-		ProjectID: projectID, DeploymentID: filter.DeploymentID, NodeID: filter.NodeID,
-		Since: time.Now().Add(-time.Duration(filter.Hours) * time.Hour), BucketSeconds: int64(bucket / time.Second),
+	return ls.Observability.ComputeMetricBuckets(ctx, analytics.ComputeMetricQuery{
+		ProjectID:     projectID,
+		DeploymentID:  filter.DeploymentID,
+		NodeID:        filter.NodeID,
+		Since:         time.Now().Add(-time.Duration(filter.Hours) * time.Hour),
+		BucketSeconds: int64(bucket / time.Second),
 	})
 }
