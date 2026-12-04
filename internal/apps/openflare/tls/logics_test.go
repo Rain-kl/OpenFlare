@@ -53,7 +53,7 @@ func setupTLSTestDB(t *testing.T) func() {
 		&model.TLSCertificate{},
 		&fixtures.Zone{},
 		&fixtures.ZoneDomain{},
-		&model.DNSAccount{},
+		&fixtures.DNSAccount{},
 		&model.AcmeAccount{},
 		&model.TaskExecution{}, // 异步任务执行记录也需要 migrate
 	))

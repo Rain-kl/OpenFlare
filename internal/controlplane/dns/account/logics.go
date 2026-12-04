@@ -14,10 +14,18 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account/internal/store"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/dnsprovider"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
+
+// DNS account verification statuses.
+const (
+	StatusReady = store.StatusReady
+	StatusError = store.StatusError
+)
+
+// Scope identifies a DNS zone visible to a provider credential.
+type Scope = dnsprovider.Zone
 
 const (
 	scopeProbeTimeout     = 20 * time.Second
@@ -92,11 +100,11 @@ func listZones(ctx context.Context, account *store.AccountRow) ([]dnsprovider.Zo
 func refresh(ctx context.Context, account *store.AccountRow) error {
 	started := time.Now().UTC()
 	listed, err := listZones(ctx, account)
-	scopes := make([]model.DNSAccountScope, 0)
+	scopes := make([]dnsprovider.Zone, 0)
 	scopes = append(scopes, listed...)
-	status := model.DNSAccountStatusReady
+	status := StatusReady
 	if err != nil {
-		status = model.DNSAccountStatusError
+		status = StatusError
 		logger.WarnF(ctx, "[DNS accounts] API verification failed: account_id=%d provider=%s error=%v", account.ID, account.Type, err)
 	}
 	sort.Slice(scopes, func(i, j int) bool { return scopes[i].Name < scopes[j].Name })
@@ -158,7 +166,7 @@ func resolve(accounts []store.AccountRow, name string, strictParent bool, prefer
 
 // Open verifies that the selected scope passed its latest API check.
 func (r *Route) Open() (dnsprovider.Adapter, error) {
-	if r == nil || r.account == nil || r.account.VerificationStatus != model.DNSAccountStatusReady {
+	if r == nil || r.account == nil || r.account.VerificationStatus != StatusReady {
 		return nil, errors.New(errAccountUnavailable)
 	}
 	return openAdapter(r.account)

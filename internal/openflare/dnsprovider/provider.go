@@ -11,14 +11,15 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
-
 	"github.com/go-acme/lego/v4/challenge"
 	legocf "github.com/go-acme/lego/v4/providers/dns/cloudflare"
 )
 
-// Zone is a DNS zone.
-type Zone = model.DNSAccountScope
+// Zone is a DNS zone visible to a provider credential.
+type Zone struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
 
 // DNSRecord is a DNS record.
 type DNSRecord struct {

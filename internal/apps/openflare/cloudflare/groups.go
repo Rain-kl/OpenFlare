@@ -208,7 +208,7 @@ func GetOverview(ctx context.Context) (*Overview, error) {
 	overview := &Overview{Connection: *connection, GroupCount: len(groups)}
 	overview.DNSReady = connection.Ready && connection.Source == model.CFConnectionSourceStandalone
 	for _, account := range accounts {
-		if (account.VerificationStatus == model.DNSAccountStatusReady && len(account.Scopes) > 0) ||
+		if (account.VerificationStatus == dnsaccount.StatusReady && len(account.Scopes) > 0) ||
 			(connection.Ready && connection.DNSAccountID != nil && account.ID == *connection.DNSAccountID && account.LastCheckedAt == nil) {
 			overview.DNSReady = true
 			break

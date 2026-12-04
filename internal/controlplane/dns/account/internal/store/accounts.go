@@ -9,21 +9,27 @@ import (
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/dnsprovider"
 	"gorm.io/gorm/clause"
+)
+
+// DNS account verification statuses.
+const (
+	StatusReady = "ready"
+	StatusError = "error"
 )
 
 // AccountRow OpenFlare DNS 账号实体。
 type AccountRow struct {
-	ID                 uint                    `json:"id" gorm:"primaryKey;autoIncrement"`
-	Name               string                  `json:"name" gorm:"size:255;not null"`
-	Type               string                  `json:"type" gorm:"size:64;not null"`
-	Authorization      string                  `json:"-" gorm:"type:text;not null"`
-	Scopes             []model.DNSAccountScope `json:"scopes" gorm:"serializer:json;type:text;not null;default:'[]'"`
-	VerificationStatus string                  `json:"verification_status" gorm:"size:16;not null;default:''"`
-	LastCheckedAt      *time.Time              `json:"last_checked_at"`
-	CreatedAt          time.Time               `json:"created_at" gorm:"autoCreateTime"`
-	UpdatedAt          time.Time               `json:"updated_at" gorm:"autoUpdateTime"`
+	ID                 uint               `json:"id" gorm:"primaryKey;autoIncrement"`
+	Name               string             `json:"name" gorm:"size:255;not null"`
+	Type               string             `json:"type" gorm:"size:64;not null"`
+	Authorization      string             `json:"-" gorm:"type:text;not null"`
+	Scopes             []dnsprovider.Zone `json:"scopes" gorm:"serializer:json;type:text;not null;default:'[]'"`
+	VerificationStatus string             `json:"verification_status" gorm:"size:16;not null;default:''"`
+	LastCheckedAt      *time.Time         `json:"last_checked_at"`
+	CreatedAt          time.Time          `json:"created_at" gorm:"autoCreateTime"`
+	UpdatedAt          time.Time          `json:"updated_at" gorm:"autoUpdateTime"`
 }
 
 // TableName 表名。
@@ -72,7 +78,7 @@ func DeleteAccount(ctx context.Context, id uint) error {
 }
 
 // SaveDNSAccountVerification publishes the latest probe for the same credentials.
-func SaveDNSAccountVerification(ctx context.Context, account *AccountRow, started time.Time, status string, scopes []model.DNSAccountScope) error {
+func SaveDNSAccountVerification(ctx context.Context, account *AccountRow, started time.Time, status string, scopes []dnsprovider.Zone) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
@@ -82,7 +88,7 @@ func SaveDNSAccountVerification(ctx context.Context, account *AccountRow, starte
 		Where("last_checked_at IS NULL OR last_checked_at <= ?", started).
 		Select("verification_status", "last_checked_at")
 	update := AccountRow{VerificationStatus: status, LastCheckedAt: &started}
-	if status == model.DNSAccountStatusReady {
+	if status == StatusReady {
 		update.Scopes = scopes
 		result = result.Select("verification_status", "last_checked_at", "scopes")
 	}
