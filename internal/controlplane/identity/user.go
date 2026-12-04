@@ -9,8 +9,12 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity/internal/store"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
+
+// SingleActiveAdminID returns the sole active non-system administrator ID when unambiguous.
+func SingleActiveAdminID(ctx context.Context) (uint64, error) {
+	return store.SingleActiveAdminID(ctx)
+}
 
 // AdminUserListFilter scopes the admin account query.
 type AdminUserListFilter = store.AdminUserListFilter
@@ -19,32 +23,32 @@ type AdminUserListFilter = store.AdminUserListFilter
 type UserAdminFlags = store.UserAdminFlags
 
 // GetUserByID loads a user by ID.
-func GetUserByID(ctx context.Context, id uint64) (model.User, error) {
+func GetUserByID(ctx context.Context, id uint64) (User, error) {
 	return store.GetUserByID(ctx, id)
 }
 
 // GetUserByUsername loads a user by username.
-func GetUserByUsername(ctx context.Context, username string) (model.User, error) {
+func GetUserByUsername(ctx context.Context, username string) (User, error) {
 	return store.GetUserByUsername(ctx, username)
 }
 
 // GetSystemUser loads the built-in system user, or returns a synthetic fallback.
-func GetSystemUser(ctx context.Context) model.User {
+func GetSystemUser(ctx context.Context) User {
 	return store.GetSystemUser(ctx)
 }
 
 // GetFirstAdminUser loads the earliest admin user.
-func GetFirstAdminUser(ctx context.Context) (model.User, error) {
+func GetFirstAdminUser(ctx context.Context) (User, error) {
 	return store.GetFirstAdminUser(ctx)
 }
 
 // ListAdminUsers returns paginated users for the admin console.
-func ListAdminUsers(ctx context.Context, filter AdminUserListFilter) (int64, []model.User, error) {
+func ListAdminUsers(ctx context.Context, filter AdminUserListFilter) (int64, []User, error) {
 	return store.ListAdminUsers(ctx, filter)
 }
 
 // GetAdminUserDetail loads full user profile fields for admin detail view.
-func GetAdminUserDetail(ctx context.Context, id uint64) (model.User, error) {
+func GetAdminUserDetail(ctx context.Context, id uint64) (User, error) {
 	return store.GetAdminUserDetail(ctx, id)
 }
 
@@ -74,12 +78,12 @@ func CountUsersByEmail(ctx context.Context, email string) (int64, error) {
 }
 
 // CreateUser persists a new user record.
-func CreateUser(ctx context.Context, user *model.User) error {
+func CreateUser(ctx context.Context, user *User) error {
 	return store.CreateUser(ctx, user)
 }
 
 // ListUsersByIDs loads users matching the given IDs.
-func ListUsersByIDs(ctx context.Context, ids []uint64) ([]model.User, error) {
+func ListUsersByIDs(ctx context.Context, ids []uint64) ([]User, error) {
 	return store.ListUsersByIDs(ctx, ids)
 }
 
@@ -89,13 +93,13 @@ func ListUserIDsByUsernameContains(ctx context.Context, username string) ([]uint
 }
 
 // UpdateUser updates all fields of an existing user.
-func UpdateUser(ctx context.Context, user *model.User) error {
+func UpdateUser(ctx context.Context, user *User) error {
 	return store.UpdateUser(ctx, user)
 }
 
 // CreateUserFromOAuth creates a user from OAuth profile data and fills userOut.
 // The local ID is generated independently of the provider's identity claims.
-func CreateUserFromOAuth(ctx context.Context, userOut *model.User, oauthInfo *model.OAuthUserInfo) error {
+func CreateUserFromOAuth(ctx context.Context, userOut *User, oauthInfo *OAuthUserInfo) error {
 	return store.CreateUserFromOAuth(ctx, userOut, oauthInfo)
 }
 
@@ -105,12 +109,12 @@ func ListUsernamesMatchingBase(ctx context.Context, base string) ([]string, erro
 }
 
 // GetActiveUserByID loads a user by ID who is active.
-func GetActiveUserByID(ctx context.Context, id uint64) (model.User, error) {
+func GetActiveUserByID(ctx context.Context, id uint64) (User, error) {
 	return store.GetActiveUserByID(ctx, id)
 }
 
 // GetUserByUsernameOrEmail loads a user by username or email.
-func GetUserByUsernameOrEmail(ctx context.Context, input string) (model.User, error) {
+func GetUserByUsernameOrEmail(ctx context.Context, input string) (User, error) {
 	return store.GetUserByUsernameOrEmail(ctx, input)
 }
 
@@ -136,6 +140,6 @@ func UpdateUserPasswordAndRevokeTokens(ctx context.Context, userID uint64, passw
 }
 
 // RegisterUserWithChecks validates username/email uniqueness then creates the user.
-func RegisterUserWithChecks(ctx context.Context, user *model.User) error {
+func RegisterUserWithChecks(ctx context.Context, user *User) error {
 	return store.RegisterUserWithChecks(ctx, user)
 }

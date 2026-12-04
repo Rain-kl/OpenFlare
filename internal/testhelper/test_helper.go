@@ -55,16 +55,16 @@ func SetupTestEnvironment(t *testing.T) (*gorm.DB, *miniredis.Miniredis, func())
 
 	// AutoMigrate all tables
 	err = sqliteDB.AutoMigrate(
-		&model.User{},
-		&model.AuthSource{},
-		&model.ExternalAccount{},
+		&fixtures.User{},
+		&fixtures.AuthSource{},
+		&fixtures.ExternalAccount{},
 		&model.SystemConfig{},
 		&fixtures.OpenFlarePoWPolicy{},
 		&model.Upload{},
 		&model.UploadStat{},
 		&model.TaskExecution{},
 		&model.Template{},
-		&model.AccessToken{},
+		&fixtures.AccessToken{},
 		&model.Schedule{},
 	)
 	if err != nil {

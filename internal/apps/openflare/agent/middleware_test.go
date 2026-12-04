@@ -35,7 +35,7 @@ func setupAgentAuthTestDB(t *testing.T) func() {
 	require.NoError(t, sqliteDB.AutoMigrate(
 		&fixtures.OpenFlareNode{},
 		&model.SystemConfig{},
-		&model.User{},
+		&fixtures.User{},
 	))
 
 	db.SetDB(sqliteDB)

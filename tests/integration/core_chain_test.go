@@ -23,11 +23,11 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/agent"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/migrator"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/platform/bootstrap"
@@ -45,7 +45,7 @@ const (
 )
 
 type adminSeed struct {
-	User      model.User
+	User      identity.User
 	Token     string
 	TokenHash string
 }
@@ -83,9 +83,10 @@ func setupCoreChainTest(t *testing.T) (*gin.Engine, adminSeed, func()) {
 	return engine, seed, cleanup
 }
 
-func seedAdminWithAccessToken(conn *gorm.DB) (adminSeed, error) {
+func seedAdminWithAccessToken(_ *gorm.DB) (adminSeed, error) {
 	now := time.Now().UTC()
-	admin := model.User{
+	ctx := context.Background()
+	admin := identity.User{
 		ID:          adminUserID,
 		Username:    adminUsername,
 		Nickname:    "OpenFlare Admin",
@@ -93,23 +94,23 @@ func seedAdminWithAccessToken(conn *gorm.DB) (adminSeed, error) {
 		IsAdmin:     true,
 		LastLoginAt: now,
 	}
-	if err := conn.Create(&admin).Error; err != nil {
+	if err := identity.CreateUser(ctx, &admin); err != nil {
 		return adminSeed{}, err
 	}
 
-	token, err := model.GenerateTokenString()
+	token, err := identity.GenerateTokenString()
 	if err != nil {
 		return adminSeed{}, err
 	}
-	tokenHash := model.HashToken(token)
-	tokenRecord := model.AccessToken{
+	tokenHash := identity.HashToken(token)
+	tokenRecord := identity.AccessToken{
 		UserID:      adminUserID,
 		Name:        "integration-admin-token",
 		TokenHash:   tokenHash,
-		MaskedToken: model.MaskTokenString(token),
+		MaskedToken: identity.MaskTokenString(token),
 		IsAdmin:     true,
 	}
-	if err := conn.Create(&tokenRecord).Error; err != nil {
+	if err := identity.CreateAccessToken(ctx, &tokenRecord); err != nil {
 		return adminSeed{}, err
 	}
 

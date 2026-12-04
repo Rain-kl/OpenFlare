@@ -14,7 +14,6 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
@@ -113,14 +112,14 @@ func RuntimeLogsHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
-	if !ok || user == nil {
+	userID, ok := oauth.CurrentUserID(c)
+	if !ok {
 		response.AbortUnauthorized(c, "computeOperatorRequired")
 		return
 	}
 	ctx := c.Request.Context()
 	project, err := GetProject(db.WithPrimaryReads(ctx), projectID)
-	if err == nil && project.OwnerUserID != user.ID {
+	if err == nil && project.OwnerUserID != userID {
 		err = ErrNotFound
 	}
 	if err != nil {

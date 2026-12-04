@@ -7,7 +7,7 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -72,7 +72,7 @@ func handleAuthorizeRequest(c *gin.Context, sourceName, purpose string) {
 	c.JSON(http.StatusOK, response.OK(OAuthAuthorizeResponse{AuthorizeURL: authorizeURL}))
 }
 
-func buildAuthorizeURL(ctx context.Context, source *model.AuthSource, state string) (string, error) {
+func buildAuthorizeURL(ctx context.Context, source *identity.AuthSource, state string) (string, error) {
 	redirectURL, err := getFrontendLoginRedirectURL(ctx)
 	if err != nil {
 		return "", err

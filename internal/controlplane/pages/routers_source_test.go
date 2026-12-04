@@ -16,6 +16,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages/internal/store"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -33,7 +34,7 @@ type sourceHandlerEnvelope struct {
 
 func newPagesSourceTestRouter(userID uint64) *gin.Engine {
 	router := testhelper.NewTestGinEngine(func(ctx *gin.Context) {
-		oauth.SetToContext(ctx, oauth.UserObjKey, &model.User{ID: userID})
+		oauth.SetToContext(ctx, oauth.UserObjKey, &identity.User{ID: userID})
 		ctx.Next()
 	})
 	router.GET("/api/v1/d/pages/:id/source", GetSourceHandler)

@@ -7,36 +7,35 @@ import (
 	"context"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity/internal/store"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // GetAuthSources 获取所有认证源（已脱敏）
-func GetAuthSources(ctx context.Context) ([]model.AuthSource, error) {
+func GetAuthSources(ctx context.Context) ([]AuthSource, error) {
 	return store.GetAuthSources(ctx)
 }
 
 // GetActiveAuthSources 获取所有已启用的认证源（已脱敏）
-func GetActiveAuthSources(ctx context.Context) ([]model.AuthSource, error) {
+func GetActiveAuthSources(ctx context.Context) ([]AuthSource, error) {
 	return store.GetActiveAuthSources(ctx)
 }
 
 // GetAuthSourceByID 根据 ID 获取认证源
-func GetAuthSourceByID(ctx context.Context, id uint64) (*model.AuthSource, error) {
+func GetAuthSourceByID(ctx context.Context, id uint64) (*AuthSource, error) {
 	return store.GetAuthSourceByID(ctx, id)
 }
 
 // GetAuthSourceByName 根据名称获取认证源（名称比较不区分大小写）
-func GetAuthSourceByName(ctx context.Context, name string) (*model.AuthSource, error) {
+func GetAuthSourceByName(ctx context.Context, name string) (*AuthSource, error) {
 	return store.GetAuthSourceByName(ctx, name)
 }
 
 // CreateAuthSource 创建认证源
-func CreateAuthSource(ctx context.Context, source *model.AuthSource) error {
+func CreateAuthSource(ctx context.Context, source *AuthSource) error {
 	return store.CreateAuthSource(ctx, source)
 }
 
 // UpdateAuthSource 更新认证源，keepSecret 为 true 时保留原密钥
-func UpdateAuthSource(ctx context.Context, source *model.AuthSource, keepSecret bool) error {
+func UpdateAuthSource(ctx context.Context, source *AuthSource, keepSecret bool) error {
 	return store.UpdateAuthSource(ctx, source, keepSecret)
 }
 
@@ -51,17 +50,17 @@ func DeleteAuthSource(ctx context.Context, id uint64) error {
 }
 
 // FindExternalAccount 查找外部帐号绑定记录
-func FindExternalAccount(ctx context.Context, sourceID uint64, externalID string) (*model.ExternalAccount, error) {
+func FindExternalAccount(ctx context.Context, sourceID uint64, externalID string) (*ExternalAccount, error) {
 	return store.FindExternalAccount(ctx, sourceID, externalID)
 }
 
 // BindExternalAccount 绑定外部帐号（已存在时更新用户名和邮箱）
-func BindExternalAccount(ctx context.Context, account *model.ExternalAccount) error {
+func BindExternalAccount(ctx context.Context, account *ExternalAccount) error {
 	return store.BindExternalAccount(ctx, account)
 }
 
 // ListExternalAccountsByUserID 获取指定用户的所有外部帐号绑定视图
-func ListExternalAccountsByUserID(ctx context.Context, userID uint64) ([]model.ExternalAccountView, error) {
+func ListExternalAccountsByUserID(ctx context.Context, userID uint64) ([]ExternalAccountView, error) {
 	return store.ListExternalAccountsByUserID(ctx, userID)
 }
 

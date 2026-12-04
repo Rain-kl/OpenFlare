@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/gin-gonic/gin"
@@ -18,7 +19,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 )
 
-func setupTestRouter(authUser *model.User) *gin.Engine {
+func setupTestRouter(authUser *identity.User) *gin.Engine {
 	r := testhelper.NewTestGinEngine()
 	adminGroup := r.Group("/api/v1/admin")
 
@@ -47,7 +48,7 @@ func TestCreateTemplate(t *testing.T) {
 	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
 	defer cleanup()
 
-	adminUser := &model.User{ID: 1001, Username: "admin", IsAdmin: true}
+	adminUser := &identity.User{ID: 1001, Username: "admin", IsAdmin: true}
 	router := setupTestRouter(adminUser)
 
 	t.Run("create successfully", func(t *testing.T) {
@@ -110,7 +111,7 @@ func TestListTemplates(t *testing.T) {
 	dbConn.Create(&t1)
 	dbConn.Create(&t2)
 
-	adminUser := &model.User{ID: 1001, Username: "admin", IsAdmin: true}
+	adminUser := &identity.User{ID: 1001, Username: "admin", IsAdmin: true}
 	router := setupTestRouter(adminUser)
 
 	t.Run("list templates", func(t *testing.T) {
@@ -142,7 +143,7 @@ func TestGetTemplate(t *testing.T) {
 	t1 := model.Template{Key: "login_email", Name: "Login Code", Type: "email", Content: "code {{.Code}}", IsSystem: true}
 	dbConn.Create(&t1)
 
-	adminUser := &model.User{ID: 1001, Username: "admin", IsAdmin: true}
+	adminUser := &identity.User{ID: 1001, Username: "admin", IsAdmin: true}
 	router := setupTestRouter(adminUser)
 
 	t.Run("get existing", func(t *testing.T) {
@@ -173,7 +174,7 @@ func TestUpdateTemplate(t *testing.T) {
 	t1 := model.Template{Key: "login_email", Name: "Login Code", Type: "email", Content: "code {{.Code}}", IsSystem: true}
 	dbConn.Create(&t1)
 
-	adminUser := &model.User{ID: 1001, Username: "admin", IsAdmin: true}
+	adminUser := &identity.User{ID: 1001, Username: "admin", IsAdmin: true}
 	router := setupTestRouter(adminUser)
 
 	t.Run("update successfully", func(t *testing.T) {
@@ -211,7 +212,7 @@ func TestDeleteTemplate(t *testing.T) {
 	dbConn.Create(&t1)
 	dbConn.Create(&t2)
 
-	adminUser := &model.User{ID: 1001, Username: "admin", IsAdmin: true}
+	adminUser := &identity.User{ID: 1001, Username: "admin", IsAdmin: true}
 	router := setupTestRouter(adminUser)
 
 	t.Run("delete system template should fail", func(t *testing.T) {

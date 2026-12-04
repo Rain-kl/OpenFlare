@@ -17,7 +17,6 @@ import (
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/glebarez/sqlite"
 	"github.com/pressly/goose/v3"
@@ -88,7 +87,7 @@ func testComputeConvergenceForDialect(
 
 		now := time.Now().UTC()
 		readyUntil := now.Add(time.Minute)
-		var owner model.User
+		var owner fixtures.User
 		require.NoError(t, conn.Where("username = ?", "admin").Take(&owner).Error)
 
 		require.NoError(t, conn.Exec(`INSERT INTO w_uploads
@@ -200,7 +199,7 @@ func testComputeConvergenceForDialect(
 		require.NoError(t, goose.UpTo(sqlDB, directory, 202612020001))
 
 		now := time.Now().UTC()
-		other := model.User{ID: 901, Username: "second-admin", Password: "hash", IsAdmin: true, IsActive: true, CreatedAt: now, UpdatedAt: now}
+		other := fixtures.User{ID: 901, Username: "second-admin", Password: "hash", IsAdmin: true, IsActive: true, CreatedAt: now, UpdatedAt: now}
 		require.NoError(t, conn.Create(&other).Error)
 		require.NoError(t, conn.Exec(`INSERT INTO of_nodes
 			(id, node_id, name, access_token, status, node_type, engine, created_at, updated_at)

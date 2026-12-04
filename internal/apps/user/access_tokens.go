@@ -9,7 +9,7 @@ import (
 	"net/http"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/gin-gonic/gin"
@@ -21,11 +21,11 @@ import (
 // @Tags user
 // @Produce json
 // @Security SessionCookie
-// @Success 200 {object} response.Any{data=[]model.AccessToken} "令牌列表"
+// @Success 200 {object} response.Any{data=[]identity.AccessToken} "令牌列表"
 // @Failure 401 {object} response.Any "未登录"
 // @Router /api/v1/user/access-tokens [get]
 func ListAccessTokens(c *gin.Context) {
-	currUser, _ := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
+	currUser, _ := oauth.GetFromContext[*identity.User](c, oauth.UserObjKey)
 	if currUser == nil {
 		response.AbortUnauthorized(c, errLoginRequired)
 		return
@@ -51,7 +51,7 @@ func ListAccessTokens(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误或超限"
 // @Router /api/v1/user/access-tokens [post]
 func CreateAccessToken(c *gin.Context) {
-	currUser, _ := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
+	currUser, _ := oauth.GetFromContext[*identity.User](c, oauth.UserObjKey)
 
 	var req createTokenRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -78,7 +78,7 @@ func CreateAccessToken(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Router /api/v1/user/access-tokens/{id} [delete]
 func DeleteAccessToken(c *gin.Context) {
-	currUser, _ := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
+	currUser, _ := oauth.GetFromContext[*identity.User](c, oauth.UserObjKey)
 	if currUser == nil {
 		response.AbortUnauthorized(c, errLoginRequired)
 		return
@@ -107,7 +107,7 @@ func DeleteAccessToken(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Router /api/v1/user/access-tokens/{id}/rotate [post]
 func RotateAccessToken(c *gin.Context) {
-	currUser, _ := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
+	currUser, _ := oauth.GetFromContext[*identity.User](c, oauth.UserObjKey)
 	if currUser == nil {
 		response.AbortUnauthorized(c, errLoginRequired)
 		return

@@ -6,15 +6,20 @@
 // subscribe at the application composition root.
 package listener
 
-import (
-	"context"
+import "context"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
-)
+// AdminUserRef identifies an administrator account on domain login events without coupling listener to ORM models.
+type AdminUserRef struct {
+	ID       uint64 `json:"id,string"`
+	Username string `json:"username"`
+	Nickname string `json:"nickname"`
+	Email    string `json:"email"`
+	IsAdmin  bool   `json:"is_admin"`
+}
 
 // AdminLoggedIn is emitted when an administrator successfully authenticates.
 type AdminLoggedIn struct {
-	User *model.User
+	User *AdminUserRef
 	IP   string
 }
 
@@ -30,7 +35,7 @@ func OnAdminLoggedIn(handler AdminLoggedInHandler) {
 }
 
 // EmitAdminLoggedIn dispatches an administrator login event to all registered handlers.
-func EmitAdminLoggedIn(ctx context.Context, user *model.User, ip string) {
+func EmitAdminLoggedIn(ctx context.Context, user *AdminUserRef, ip string) {
 	if user == nil || !user.IsAdmin {
 		return
 	}

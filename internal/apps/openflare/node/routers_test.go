@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -22,7 +22,7 @@ import (
 func newNodeTestRouter() http.Handler {
 	r := testhelper.NewTestGinEngine()
 	r.Use(func(c *gin.Context) {
-		oauth.SetToContext(c, oauth.UserObjKey, &model.User{ID: 42})
+		oauth.SetToContext(c, oauth.UserObjKey, &identity.User{ID: 42})
 		c.Next()
 	})
 	r.GET("/nodes", ListNodesHandler)

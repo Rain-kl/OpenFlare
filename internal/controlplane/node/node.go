@@ -397,11 +397,6 @@ func ListOwnerEdgeNodes(ctx context.Context, ownerID uint64) ([]OpenFlareNode, e
 	return store.ListOwnerEdgeNodes(ctx, ownerID)
 }
 
-// SingleOwner returns the single active non-system administrator user ID when unambiguous.
-func SingleOwner(ctx context.Context) (uint64, error) {
-	return store.SingleOwner(ctx)
-}
-
 // ListNodePage returns a paginated filtered node slice and total match count.
 func ListNodePage(ctx context.Context, query OpenFlareNodeListQuery) ([]OpenFlareNode, int64, error) {
 	return store.ListNodePage(ctx, query)

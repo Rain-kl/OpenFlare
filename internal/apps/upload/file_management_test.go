@@ -13,6 +13,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/gin-gonic/gin"
 )
 
@@ -20,7 +21,7 @@ func TestGetDistinctUploadTypes(t *testing.T) {
 	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
 	defer cleanup()
 
-	user := model.User{ID: 2222, Username: "test_user_2"}
+	user := fixtures.User{ID: 2222, Username: "test_user_2"}
 	dbConn.Create(&user)
 
 	customUpload := model.Upload{

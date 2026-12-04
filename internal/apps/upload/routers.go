@@ -13,7 +13,7 @@ import (
 	"net/url"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	appshared "github.com/Rain-kl/OpenFlare/internal/shared"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
@@ -183,8 +183,8 @@ func streamBatchArchive(ctx context.Context, c *gin.Context, entries []batchArch
 	}
 }
 
-func requireCurrentUser(c *gin.Context) (*model.User, bool) {
-	currUser, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
+func requireCurrentUser(c *gin.Context) (*identity.User, bool) {
+	currUser, ok := oauth.GetFromContext[*identity.User](c, oauth.UserObjKey)
 	if !ok || currUser == nil {
 		response.AbortUnauthorized(c, appshared.UnAuthorized)
 		return nil, false
@@ -192,17 +192,17 @@ func requireCurrentUser(c *gin.Context) (*model.User, bool) {
 	return currUser, true
 }
 
-func newRequestViewerResolver(c *gin.Context) func() *model.User {
+func newRequestViewerResolver(c *gin.Context) func() *identity.User {
 	var (
 		resolved bool
-		viewer   *model.User
+		viewer   *identity.User
 	)
-	return func() *model.User {
+	return func() *identity.User {
 		if resolved {
 			return viewer
 		}
 		resolved = true
-		if u, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey); ok && u != nil {
+		if u, ok := oauth.GetFromContext[*identity.User](c, oauth.UserObjKey); ok && u != nil {
 			viewer = u
 			return viewer
 		}

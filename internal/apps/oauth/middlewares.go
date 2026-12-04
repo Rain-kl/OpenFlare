@@ -10,8 +10,6 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
-
 	"github.com/Rain-kl/OpenFlare/internal/shared"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 
@@ -31,8 +29,8 @@ type loginRequiredAuditLog struct {
 	Referer    string `json:"referer"`
 }
 
-func getUserByToken(ctx context.Context, tokenStr string) (*model.User, *model.AccessToken, error) {
-	tokenHash := model.HashToken(tokenStr)
+func getUserByToken(ctx context.Context, tokenStr string) (*identity.User, *identity.AccessToken, error) {
+	tokenHash := identity.HashToken(tokenStr)
 	tokenRecord, err := GetCachedToken(ctx, tokenHash)
 	if err != nil {
 		dbToken, err := identity.GetAccessTokenByHash(ctx, tokenHash)
@@ -56,7 +54,7 @@ func getUserByToken(ctx context.Context, tokenStr string) (*model.User, *model.A
 }
 
 // GetUserFromRequest 校验 Access Token 或 Session 并返回用户对象，如果未登录或用户失效则返回 error
-func GetUserFromRequest(c *gin.Context) (*model.User, error) {
+func GetUserFromRequest(c *gin.Context) (*identity.User, error) {
 	ctx := c.Request.Context()
 
 	// check token in headers

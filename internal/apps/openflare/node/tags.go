@@ -17,9 +17,9 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -364,7 +364,7 @@ func abortTagLogicError(c *gin.Context, err error, internalMsg string) {
 // @Router /api/v1/d/node-tags [get]
 func ListNodeTagsHandler(c *gin.Context) {
 	ctx := c.Request.Context()
-	user, _ := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
+	user, _ := oauth.GetFromContext[*identity.User](c, oauth.UserObjKey)
 	ownerID := user.ID
 	if raw := c.Query("node_id"); raw != "" {
 		id, err := strconv.ParseUint(raw, 10, strconv.IntSize)
@@ -411,7 +411,7 @@ func CreateNodeTagHandler(c *gin.Context) {
 	if !httpx.BindJSON(c, &input) {
 		return
 	}
-	user, _ := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
+	user, _ := oauth.GetFromContext[*identity.User](c, oauth.UserObjKey)
 	view, err := CreateTag(c.Request.Context(), user.ID, input)
 	if err != nil {
 		abortTagLogicError(c, err, errCreateNodeTagFailed)
@@ -445,7 +445,7 @@ func UpdateNodeTagHandler(c *gin.Context) {
 	if !httpx.BindJSON(c, &input) {
 		return
 	}
-	user, _ := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
+	user, _ := oauth.GetFromContext[*identity.User](c, oauth.UserObjKey)
 	view, err := UpdateTag(c.Request.Context(), user.ID, id, input)
 	if err != nil {
 		abortTagLogicError(c, err, errUpdateNodeTagFailed)
@@ -472,7 +472,7 @@ func DeleteNodeTagHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	user, _ := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
+	user, _ := oauth.GetFromContext[*identity.User](c, oauth.UserObjKey)
 	if err := DeleteTag(c.Request.Context(), user.ID, id); err != nil {
 		abortTagLogicError(c, err, errDeleteNodeTagFailed)
 		return

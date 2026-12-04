@@ -9,18 +9,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
-func seedTestUser(t *testing.T, id uint64, username string) (*gorm.DB, model.User) {
+func seedTestUser(t *testing.T, id uint64, username string) (*gorm.DB, identity.User) {
 	t.Helper()
 	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
 	t.Cleanup(cleanup)
 
-	u := model.User{
+	u := identity.User{
 		ID:          id,
 		Username:    username,
 		Nickname:    username,
@@ -29,21 +29,21 @@ func seedTestUser(t *testing.T, id uint64, username string) (*gorm.DB, model.Use
 		LastLoginAt: time.Now(),
 	}
 	require.NoError(t, u.SetEncryptedPassword("oldpassword"))
-	require.NoError(t, dbConn.Create(&u).Error)
+	require.NoError(t, identity.CreateUser(t.Context(), &u))
 	return dbConn, u
 }
 
 func TestResetPasswdCmd_WithUserAndPassword(t *testing.T) {
-	dbConn, u := seedTestUser(t, 1001, "testuser1")
+	_, u := seedTestUser(t, 1001, "testuser1")
 
-	token := model.AccessToken{
+	token := identity.AccessToken{
 		ID:          1,
 		UserID:      u.ID,
 		Name:        "testtoken",
 		TokenHash:   "somehash",
 		MaskedToken: "some...",
 	}
-	require.NoError(t, dbConn.Create(&token).Error)
+	require.NoError(t, identity.CreateAccessToken(t.Context(), &token))
 
 	cmd := newResetPasswdCommandWithMigrate(nil)
 	var out bytes.Buffer
@@ -53,18 +53,18 @@ func TestResetPasswdCmd_WithUserAndPassword(t *testing.T) {
 
 	require.NoError(t, cmd.ExecuteContext(t.Context()))
 
-	var dbUser model.User
-	require.NoError(t, dbConn.Where("id = ?", u.ID).First(&dbUser).Error)
+	dbUser, err := identity.GetUserByID(t.Context(), u.ID)
+	require.NoError(t, err)
 	require.True(t, dbUser.CheckPassword("newpassword123"))
 	require.False(t, dbUser.CheckPassword("oldpassword"))
 
-	var count int64
-	require.NoError(t, dbConn.Model(&model.AccessToken{}).Where("user_id = ?", u.ID).Count(&count).Error)
+	count, err := identity.CountAccessTokensByUserID(t.Context(), u.ID)
+	require.NoError(t, err)
 	require.Zero(t, count)
 }
 
 func TestResetPasswdCmd_WithUserAndRandomPassword(t *testing.T) {
-	dbConn, u := seedTestUser(t, 1002, "testuser2")
+	_, u := seedTestUser(t, 1002, "testuser2")
 
 	cmd := newResetPasswdCommandWithMigrate(nil)
 	var out bytes.Buffer
@@ -74,13 +74,13 @@ func TestResetPasswdCmd_WithUserAndRandomPassword(t *testing.T) {
 
 	require.NoError(t, cmd.ExecuteContext(t.Context()))
 
-	var dbUser model.User
-	require.NoError(t, dbConn.Where("id = ?", u.ID).First(&dbUser).Error)
+	dbUser, err := identity.GetUserByID(t.Context(), u.ID)
+	require.NoError(t, err)
 	require.False(t, dbUser.CheckPassword("oldpassword"))
 }
 
 func TestResetPasswdCmd_InteractiveMode(t *testing.T) {
-	dbConn, u := seedTestUser(t, 1003, "testuser3")
+	_, u := seedTestUser(t, 1003, "testuser3")
 
 	cmd := newResetPasswdCommandWithMigrate(nil)
 	var out bytes.Buffer
@@ -91,8 +91,8 @@ func TestResetPasswdCmd_InteractiveMode(t *testing.T) {
 
 	require.NoError(t, cmd.ExecuteContext(t.Context()))
 
-	var dbUser model.User
-	require.NoError(t, dbConn.Where("id = ?", u.ID).First(&dbUser).Error)
+	dbUser, err := identity.GetUserByID(t.Context(), u.ID)
+	require.NoError(t, err)
 	require.False(t, dbUser.CheckPassword("oldpassword"))
 }
 

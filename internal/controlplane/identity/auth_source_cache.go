@@ -7,16 +7,15 @@ import (
 	"context"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity/internal/store"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // GetActiveAuthSourcesCached returns active auth sources from RAM, Redis, or the database.
-func GetActiveAuthSourcesCached(ctx context.Context) ([]model.AuthSource, error) {
+func GetActiveAuthSourcesCached(ctx context.Context) ([]AuthSource, error) {
 	return store.GetActiveAuthSourcesCached(ctx)
 }
 
 // GetAuthSourceByNameCached returns an auth source by name from RAM, Redis, or the database.
-func GetAuthSourceByNameCached(ctx context.Context, name string) (*model.AuthSource, error) {
+func GetAuthSourceByNameCached(ctx context.Context, name string) (*AuthSource, error) {
 	return store.GetAuthSourceByNameCached(ctx, name)
 }
 

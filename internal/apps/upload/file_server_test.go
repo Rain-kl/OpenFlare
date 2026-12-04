@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/internal/infra/diskcache"
 	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
@@ -26,6 +27,7 @@ import (
 	appshared "github.com/Rain-kl/OpenFlare/internal/shared"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-contrib/sessions/cookie"
 	"github.com/gin-gonic/gin"
@@ -40,10 +42,10 @@ func TestServeFileByIDAccessControl(t *testing.T) {
 	tempDir := t.TempDir()
 	configureLocalStorageRoot(t, dbConn, tempDir)
 
-	owner := model.User{ID: 12345, Username: "file_test_user", IsActive: true}
-	otherUser := model.User{ID: 12346, Username: "other_user", IsActive: true}
-	adminUser := model.User{ID: 12347, Username: "admin_user", IsAdmin: true, IsActive: true}
-	for _, u := range []*model.User{&owner, &otherUser, &adminUser} {
+	owner := fixtures.User{ID: 12345, Username: "file_test_user", IsActive: true}
+	otherUser := fixtures.User{ID: 12346, Username: "other_user", IsActive: true}
+	adminUser := fixtures.User{ID: 12347, Username: "admin_user", IsAdmin: true, IsActive: true}
+	for _, u := range []*fixtures.User{&owner, &otherUser, &adminUser} {
 		if err := dbConn.Create(u).Error; err != nil {
 			t.Fatalf("failed to create user %d: %v", u.ID, err)
 		}
@@ -60,10 +62,10 @@ func TestServeFileByIDAccessControl(t *testing.T) {
 		{otherUser.ID, otherToken},
 		{adminUser.ID, adminToken},
 	} {
-		if err := dbConn.Create(&model.AccessToken{
+		if err := dbConn.Create(&fixtures.AccessToken{
 			UserID:    tok.userID,
 			Name:      "tok",
-			TokenHash: model.HashToken(tok.raw),
+			TokenHash: identity.HashToken(tok.raw),
 		}).Error; err != nil {
 			t.Fatalf("failed to create token: %v", err)
 		}
@@ -248,7 +250,7 @@ func TestImageCompression(t *testing.T) {
 		getImageDiskCache = origCacheGetter
 	})
 
-	user := model.User{ID: 555, Username: "compress_tester", IsActive: true}
+	user := fixtures.User{ID: 555, Username: "compress_tester", IsActive: true}
 	dbConn.Create(&user)
 
 	img := image.NewRGBA(image.Rect(0, 0, 1, 1))

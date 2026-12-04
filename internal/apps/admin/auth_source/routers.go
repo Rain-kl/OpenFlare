@@ -16,7 +16,7 @@ import (
 // @Tags admin
 // @Produce json
 // @Security SessionCookie
-// @Success 200 {object} response.Any{data=[]model.AuthSource} "认证源列表"
+// @Success 200 {object} response.Any{data=[]AuthSource} "认证源列表"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 403 {object} response.Any "无管理员权限"
 // @Failure 500 {object} response.Any "内部错误"
@@ -38,7 +38,7 @@ func ListAuthSources(c *gin.Context) {
 // @Produce json
 // @Security SessionCookie
 // @Param request body auth_source.AuthSourceRequest true "创建认证源参数"
-// @Success 200 {object} response.Any{data=model.AuthSource} "创建成功，返回认证源信息"
+// @Success 200 {object} response.Any{data=AuthSource} "创建成功，返回认证源信息"
 // @Failure 400 {object} response.Any "参数错误或验证失败"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 403 {object} response.Any "无管理员权限"
@@ -67,7 +67,7 @@ func CreateAuthSource(c *gin.Context) {
 // @Security SessionCookie
 // @Param id path uint64 true "认证源 ID 或名称"
 // @Param request body auth_source.AuthSourceRequest true "更新认证源参数"
-// @Success 200 {object} response.Any{data=model.AuthSource} "更新成功，返回更新后的认证源信息"
+// @Success 200 {object} response.Any{data=AuthSource} "更新成功，返回更新后的认证源信息"
 // @Failure 400 {object} response.Any "参数错误或验证失败"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 403 {object} response.Any "无管理员权限"

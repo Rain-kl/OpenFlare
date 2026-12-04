@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/pkg/cache/ram"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/Rain-kl/OpenFlare/pkg/util"
@@ -176,8 +176,8 @@ func (c *oauthCache[K, V]) invalidate(ctx context.Context, key K) {
 }
 
 var (
-	tokenRAM = ram.MustNew[string, *model.AccessToken](ram.Options{MaximumSize: 2048})
-	userRAM  = ram.MustNew[uint64, *model.User](ram.Options{MaximumSize: 2048})
+	tokenRAM = ram.MustNew[string, *identity.AccessToken](ram.Options{MaximumSize: 2048})
+	userRAM  = ram.MustNew[uint64, *identity.User](ram.Options{MaximumSize: 2048})
 
 	tokenCache = newOAuthCache(
 		tokenRAM,
@@ -204,12 +204,12 @@ var (
 )
 
 // GetCachedToken 获取缓存的 AccessToken
-func GetCachedToken(ctx context.Context, tokenHash string) (*model.AccessToken, error) {
+func GetCachedToken(ctx context.Context, tokenHash string) (*identity.AccessToken, error) {
 	return tokenCache.get(ctx, tokenHash)
 }
 
 // SetCachedToken 设置 AccessToken 缓存
-func SetCachedToken(ctx context.Context, tokenHash string, token *model.AccessToken) {
+func SetCachedToken(ctx context.Context, tokenHash string, token *identity.AccessToken) {
 	tokenCache.set(ctx, tokenHash, token)
 }
 
@@ -219,12 +219,12 @@ func InvalidateCachedToken(ctx context.Context, tokenHash string) {
 }
 
 // GetCachedUser 获取缓存的 User
-func GetCachedUser(ctx context.Context, userID uint64) (*model.User, error) {
+func GetCachedUser(ctx context.Context, userID uint64) (*identity.User, error) {
 	return userCache.get(ctx, userID)
 }
 
 // SetCachedUser 设置 User 缓存
-func SetCachedUser(ctx context.Context, userID uint64, u *model.User) {
+func SetCachedUser(ctx context.Context, userID uint64, u *identity.User) {
 	userCache.set(ctx, userID, u)
 }
 

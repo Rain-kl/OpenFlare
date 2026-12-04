@@ -8,7 +8,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -78,10 +77,10 @@ func TestEmitAdminLoggedInFiltersNonAdminAndNilUser(t *testing.T) {
 	})
 
 	EmitAdminLoggedIn(context.Background(), nil, "1.1.1.1")
-	EmitAdminLoggedIn(context.Background(), &model.User{ID: 1, IsAdmin: false}, "1.1.1.1")
+	EmitAdminLoggedIn(context.Background(), &AdminUserRef{ID: 1, IsAdmin: false}, "1.1.1.1")
 	assert.Empty(t, received)
 
-	admin := &model.User{ID: 2, IsAdmin: true}
+	admin := &AdminUserRef{ID: 2, IsAdmin: true}
 	EmitAdminLoggedIn(context.Background(), admin, "203.0.113.10")
 	assert.Len(t, received, 1)
 	assert.Equal(t, admin, received[0].User)

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -20,7 +21,7 @@ func TestProcessLoginEmailVerificationSMTPFallback(t *testing.T) {
 
 	const email = "smtpuser@example.com"
 	now := time.Now()
-	user := model.User{
+	user := identity.User{
 		ID:          222,
 		Username:    "smtpuser",
 		Nickname:    "SMTP User",
@@ -31,7 +32,7 @@ func TestProcessLoginEmailVerificationSMTPFallback(t *testing.T) {
 	if err := user.SetEncryptedPassword("newpassword123"); err != nil {
 		t.Fatalf("set encrypted password failed: %v", err)
 	}
-	if err := dbConn.Create(&user).Error; err != nil {
+	if err := identity.CreateUser(context.Background(), &user); err != nil {
 		t.Fatalf("create test user failed: %v", err)
 	}
 
@@ -77,7 +78,7 @@ func TestProcessLoginEmailVerificationEmptyEmailFallback(t *testing.T) {
 	defer cleanup()
 
 	now := time.Now()
-	user := model.User{
+	user := identity.User{
 		ID:          223,
 		Username:    "emptyemailuser",
 		Nickname:    "Empty Email User",
@@ -88,7 +89,7 @@ func TestProcessLoginEmailVerificationEmptyEmailFallback(t *testing.T) {
 	if err := user.SetEncryptedPassword("newpassword123"); err != nil {
 		t.Fatalf("set encrypted password failed: %v", err)
 	}
-	if err := dbConn.Create(&user).Error; err != nil {
+	if err := identity.CreateUser(context.Background(), &user); err != nil {
 		t.Fatalf("create test user failed: %v", err)
 	}
 
@@ -121,19 +122,19 @@ func TestProcessLoginEmailVerificationEmptyEmailFallback(t *testing.T) {
 }
 
 func TestProcessLoginEmailVerificationInvalidCode(t *testing.T) {
-	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
+	_, _, cleanup := testhelper.SetupTestEnvironment(t)
 	defer cleanup()
 
 	const email = "codeduser@example.com"
 	now := time.Now()
-	user := model.User{
+	user := identity.User{
 		ID:          224,
 		Username:    "codeduser",
 		Email:       email,
 		IsActive:    true,
 		LastLoginAt: now,
 	}
-	if err := dbConn.Create(&user).Error; err != nil {
+	if err := identity.CreateUser(context.Background(), &user); err != nil {
 		t.Fatalf("create test user failed: %v", err)
 	}
 
