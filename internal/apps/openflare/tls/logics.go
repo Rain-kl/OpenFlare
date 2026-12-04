@@ -11,11 +11,12 @@ import (
 	"mime/multipart"
 	"strings"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/dnsaccount"
+	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/openflare/dnsprovider"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
@@ -64,13 +65,6 @@ type ApplyInput struct {
 	SkipDNS       bool   `json:"skip_dns"`
 	DNS1          string `json:"dns1"`
 	DNS2          string `json:"dns2"`
-}
-
-// DNSAccountInput DNS 账号创建/更新请求。
-type DNSAccountInput struct {
-	Name          string `json:"name"`
-	Type          string `json:"type"`
-	Authorization string `json:"authorization"`
 }
 
 // CertificateListItem 包含已签发证书中的 DNS 名称。
@@ -320,80 +314,25 @@ func dispatchACMERenewal(ctx context.Context, id uint, revokePrevious bool, trig
 	return sanitizeCertificateForResponse(cert), nil
 }
 
-// ListDNSAccounts 列出 DNS 账号。
-func ListDNSAccounts(ctx context.Context) ([]model.DNSAccount, error) {
-	return repository.ListDNSAccounts(ctx)
-}
-
-// CreateDNSAccount 创建 DNS 账号并探测提供商。
-func CreateDNSAccount(ctx context.Context, input DNSAccountInput) (*model.DNSAccount, error) {
-	account := &model.DNSAccount{Scopes: []model.DNSAccountScope{}}
-	if err := applyDNSAccountInput(account, input); err != nil {
-		return nil, err
-	}
-	if err := repository.CreateDNSAccountRecord(ctx, account); err != nil {
-		return nil, err
-	}
-	return dnsaccount.Refresh(ctx, account.ID)
-}
-
-// UpdateDNSAccount 更新 DNS 账号并探测新的凭据。
-func UpdateDNSAccount(ctx context.Context, id uint, input DNSAccountInput) (*model.DNSAccount, error) {
-	account, err := repository.GetDNSAccountByID(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if input.Type != account.Type {
-		return nil, badRequestError(errDNSAccountTypeChange)
-	}
-	if err = applyDNSAccountInput(account, input); err != nil {
-		return nil, err
-	}
-	account.VerificationStatus = ""
-	account.LastCheckedAt = nil
-	if err = repository.ReplaceDNSAccountCredential(ctx, account); err != nil {
-		return nil, err
-	}
-	return dnsaccount.Refresh(ctx, account.ID)
-}
-
-func applyDNSAccountInput(account *model.DNSAccount, input DNSAccountInput) error {
-	name, provider := strings.TrimSpace(input.Name), strings.ToLower(strings.TrimSpace(input.Type))
-	authorization := strings.TrimSpace(input.Authorization)
-	if name == "" {
-		return badRequestError(errDNSAccountNameRequired)
-	}
-	if err := dnsprovider.ValidateCredentials(provider, authorization); err != nil {
-		return badRequestWrap(err)
-	}
-	sealed, err := credential.Seal(authorization)
-	if err != nil {
-		return err
-	}
-	account.Name, account.Type, account.Authorization = name, provider, sealed
-	return nil
-}
-
-// DeleteDNSAccount 删除 DNS 账号。
+// DeleteDNSAccount checks all references in the account deletion transaction.
 func DeleteDNSAccount(ctx context.Context, id uint) error {
-	if _, err := repository.GetDNSAccountByID(ctx, id); err != nil {
-		return err
-	}
-	count, err := repository.CountTLSCertificatesByDNSAccountID(ctx, id)
-	if err != nil {
-		return err
-	}
-	if count > 0 {
-		return conflictError(errDNSAccountInUse)
-	}
-	used, err := repository.DNSAccountHasPointingRecords(ctx, id)
-	if err != nil {
-		return err
-	}
-	if used {
-		return conflictError(errDNSAccountUsedByDNS)
-	}
-	return repository.DeleteDNSAccountRecord(ctx, id)
+	return dnsaccount.Delete(ctx, id, func(txCtx context.Context, accountID uint) error {
+		count, err := repository.CountTLSCertificatesByDNSAccountID(txCtx, accountID)
+		if err != nil {
+			return err
+		}
+		if count > 0 {
+			return conflictError(errDNSAccountInUse)
+		}
+		removed, err := pointing.RemoveUnusedAccountConnection(txCtx, accountID)
+		if err != nil {
+			return err
+		}
+		if !removed {
+			return conflictError(errDNSAccountUsedByDNS)
+		}
+		return nil
+	})
 }
 
 // GetDefaultAcmeAccount 获取默认 ACME 账号。

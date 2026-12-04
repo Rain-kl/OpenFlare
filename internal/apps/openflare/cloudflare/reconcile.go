@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/dnsaccount"
+	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/dnsprovider"
 
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -178,15 +178,11 @@ func DeleteManagedRecord(ctx context.Context, memberID uint) error {
 	}
 	target, err := resolveMemberDNS(ctx, state)
 	if state.Member.DNSAccountID != nil && state.Member.CFRecordID != "" && (err != nil || !sameDNSOwner(&state.Member, target)) {
-		account, accountErr := repository.GetDNSAccountByID(ctx, *state.Member.DNSAccountID)
+		client, accountErr := dnsaccount.OpenAdapter(ctx, *state.Member.DNSAccountID)
 		if accountErr != nil {
 			return accountErr
 		}
-		client, accountErr := dnsaccount.OpenAdapter(account)
-		if accountErr != nil {
-			return accountErr
-		}
-		target = memberDNSTarget{client: client, accountID: &account.ID, zoneID: state.Member.CFZoneID}
+		target = memberDNSTarget{client: client, accountID: state.Member.DNSAccountID, zoneID: state.Member.CFZoneID}
 		err = nil
 	}
 	if err != nil {
@@ -233,10 +229,6 @@ func sameDNSOwner(member *model.CFPointingMember, target memberDNSTarget) bool {
 }
 
 func resolveMemberDNS(ctx context.Context, state *repository.CFPointingMemberContext) (memberDNSTarget, error) {
-	accounts, err := repository.ListDNSAccounts(ctx)
-	if err != nil {
-		return memberDNSTarget{}, err
-	}
 	legacy, err := repository.GetCFConnection(ctx)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return memberDNSTarget{}, err
@@ -248,23 +240,25 @@ func resolveMemberDNS(ctx context.Context, state *repository.CFPointingMemberCon
 	if legacy != nil && legacy.DNSAccountID != nil {
 		preferred = append(preferred, *legacy.DNSAccountID)
 	}
-	route, err := dnsaccount.Resolve(accounts, state.Domain.Domain, false, preferred...)
+	route, err := dnsaccount.Resolve(ctx, state.Domain.Domain, false, preferred...)
 	if err != nil {
 		return memberDNSTarget{}, err
 	}
 	if route != nil {
 		client, openErr := route.Open()
-		return memberDNSTarget{client: client, accountID: &route.Account.ID, zoneID: route.Zone.ID, supportsProxy: dnsprovider.SupportsProxy(route.Account.Type)}, openErr
+		return memberDNSTarget{client: client, accountID: &route.AccountID, zoneID: route.Zone.ID, supportsProxy: dnsprovider.SupportsProxy(route.Provider)}, openErr
 	}
 	if legacy == nil || legacy.Status != model.CFConnectionStatusReady {
 		return memberDNSTarget{}, errors.New(errDNSProviderScopeUnavailable)
 	}
 	// A previously verified Cloudflare connection remains usable until its DNS account has been probed.
 	if legacy.DNSAccountID != nil {
-		for _, account := range accounts {
-			if account.ID == *legacy.DNSAccountID && account.LastCheckedAt != nil {
-				return memberDNSTarget{}, errors.New(errDNSProviderScopeUnavailable)
-			}
+		account, err := dnsaccount.Get(ctx, *legacy.DNSAccountID)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return memberDNSTarget{}, err
+		}
+		if account != nil && account.LastCheckedAt != nil {
+			return memberDNSTarget{}, errors.New(errDNSProviderScopeUnavailable)
 		}
 	}
 	token, err := resolveToken(ctx, legacy)

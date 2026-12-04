@@ -1,15 +1,15 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package dnsaccount
+package account
 
 import (
 	"context"
 	"fmt"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account/internal/store"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 // RefreshTask is the scheduled DNS scope verification task.
@@ -31,7 +31,7 @@ type RefreshHandler struct{}
 
 // Execute refreshes each account and reports API and persistence failures.
 func (*RefreshHandler) Execute(ctx context.Context, _ []byte) (*task.TaskResult, error) {
-	accounts, err := repository.ListDNSAccounts(ctx)
+	accounts, err := store.ListDNSAccounts(ctx)
 	if err != nil {
 		return nil, err
 	}

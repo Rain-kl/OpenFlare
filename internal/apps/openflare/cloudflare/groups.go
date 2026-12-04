@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
+
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -193,7 +195,7 @@ func GetOverview(ctx context.Context) (*Overview, error) {
 	if err != nil {
 		return nil, err
 	}
-	accounts, err := repository.ListDNSAccounts(ctx)
+	accounts, err := dnsaccount.List(ctx)
 	if err != nil {
 		return nil, err
 	}

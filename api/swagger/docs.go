@@ -13723,7 +13723,7 @@ const docTemplate = `{
                                         "data": {
                                             "type": "array",
                                             "items": {
-                                                "$ref": "#/definitions/model.DNSAccount"
+                                                "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_dns_account.View"
                                             }
                                         }
                                     }
@@ -13781,7 +13781,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_tls.DNSAccountInput"
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_dns_account.Input"
                         }
                     }
                 ],
@@ -13797,7 +13797,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.DNSAccount"
+                                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_dns_account.View"
                                         }
                                     }
                                 }
@@ -14003,7 +14003,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.DNSAccount"
+                                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_dns_account.View"
                                         }
                                     }
                                 }
@@ -14069,7 +14069,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_tls.DNSAccountInput"
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_dns_account.Input"
                         }
                     }
                 ],
@@ -14085,7 +14085,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.DNSAccount"
+                                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_dns_account.View"
                                         }
                                     }
                                 }
@@ -36900,20 +36900,6 @@ const docTemplate = `{
                 }
             }
         },
-        "apps_openflare_tls.DNSAccountInput": {
-            "type": "object",
-            "properties": {
-                "authorization": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "type": {
-                    "type": "string"
-                }
-            }
-        },
         "apps_openflare_topology.Link": {
             "type": "object",
             "properties": {
@@ -39958,6 +39944,52 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Rain-kl_OpenFlare_internal_controlplane_dns_account.Input": {
+            "type": "object",
+            "properties": {
+                "authorization": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_controlplane_dns_account.View": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "last_checked_at": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "scopes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_dnsprovider.Zone"
+                    }
+                },
+                "type": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "verification_status": {
+                    "type": "string"
+                }
+            }
+        },
         "github_com_Rain-kl_OpenFlare_internal_controlplane_publication.ApplyLog": {
             "type": "object",
             "properties": {
@@ -40163,6 +40195,17 @@ const docTemplate = `{
                 },
                 "failures": {
                     "type": "integer"
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_openflare_dnsprovider.Zone": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
                 }
             }
         },
@@ -42811,49 +42854,6 @@ const docTemplate = `{
                 },
                 "temporary_free_inodes": {
                     "type": "integer"
-                }
-            }
-        },
-        "model.DNSAccount": {
-            "type": "object",
-            "properties": {
-                "created_at": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "integer"
-                },
-                "last_checked_at": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "scopes": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/model.DNSAccountScope"
-                    }
-                },
-                "type": {
-                    "type": "string"
-                },
-                "updated_at": {
-                    "type": "string"
-                },
-                "verification_status": {
-                    "type": "string"
-                }
-            }
-        },
-        "model.DNSAccountScope": {
-            "type": "object",
-            "properties": {
-                "id": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
                 }
             }
         },

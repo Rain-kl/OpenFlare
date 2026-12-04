@@ -5,7 +5,7 @@ OpenFlare 通过统一 DNS 账号与指向分组，将 `of_zone_domains` 中的�
 ## 1. 统一 DNS 账号与作用域解析
 
 * **多服务商适配（`internal/openflare/dnsprovider`）**：支持 `cloudflare`（支持橙云代理与一键委派）、`alidns`（阿里云 DNS，支持一键委派）与 `tencentcloud`（腾讯云 DNSPod）。
-* **凭据与作用域发现（`internal/apps/openflare/dnsaccount`）**：账号加密保存在 `of_dns_accounts`，保存及每日定时任务自动拉取账号可见 Zone 列表存入 `scopes`，并更新 `verification_status`（`ready` / `error`）与 `last_checked_at`。
+* **凭据与作用域发现（`internal/controlplane/dns/account`）**：账号凭据加密保存在 `of_dns_accounts`。保存账号及定时刷新会查询服务商返回的 Zone，并更新作用域、验证状态和最后检查时间。删除账号在同一事务内核对证书和 DNS 记录引用，再移除账号及其连接。
 * **最长后缀路由（`dnsaccount.Resolve`）**：对成员域名按最长匹配注册区选择对应 DNS 账号；若多个账号存在同长度匹配区，优先沿用成员已绑定的 `dns_account_id` 或旧连接绑定的账号，避免跨账号误改记录。
 * **历史连接平滑兼容**：迁移 `202611280002` 将早期独立 Cloudflare 连接（`of_cf_connections`）导入 `of_dns_accounts`；若关联账号尚未执行新作用域探测，仍保留既有解析回退路径。
 

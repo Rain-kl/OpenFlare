@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
+
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -156,7 +158,7 @@ func TestDNSAccountHandlersAndACMEPersistHelpers(t *testing.T) {
 		VerificationStatus: model.DNSAccountStatusReady,
 		Scopes:             []model.DNSAccountScope{{ID: "zone", Name: "saved.example.com"}},
 	}
-	require.NoError(t, repository.CreateDNSAccountRecord(ctx, dnsAccount))
+	require.NoError(t, db.DB(ctx).Create(dnsAccount).Error)
 
 	rec, _ := doTLSJSON(t, router, http.MethodGet, "/d/dns-accounts/invalid/domains", nil)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
@@ -165,17 +167,18 @@ func TestDNSAccountHandlersAndACMEPersistHelpers(t *testing.T) {
 	rec, msg := doTLSJSON(t, router, http.MethodGet, fmt.Sprintf("/d/dns-accounts/%d/domains", dnsAccount.ID), nil)
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 	assert.Equal(t, errDNSAccountOperation, msg)
-	unchanged, err := repository.GetDNSAccountByID(ctx, dnsAccount.ID)
+	var unchanged model.DNSAccount
+	err := db.DB(ctx).First(&unchanged, dnsAccount.ID).Error
 	require.NoError(t, err)
 	assert.Equal(t, dnsAccount.VerificationStatus, unchanged.VerificationStatus)
 	assert.Equal(t, dnsAccount.Scopes, unchanged.Scopes)
 
 	// Provider change returns 400.
-	rec, msg = doTLSJSON(t, router, http.MethodPost, fmt.Sprintf("/d/dns-accounts/%d/update", dnsAccount.ID), DNSAccountInput{
+	rec, msg = doTLSJSON(t, router, http.MethodPost, fmt.Sprintf("/d/dns-accounts/%d/update", dnsAccount.ID), dnsaccount.Input{
 		Name: "Renamed", Type: "alidns", Authorization: `{"token":"x"}`,
 	})
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
-	assert.Equal(t, errDNSAccountTypeChange, msg)
+	assert.Equal(t, "DNS account provider cannot be changed", msg)
 
 	// Deleting DNS account referenced by a pointing record returns 409 Conflict.
 	member := &model.CFPointingMember{GroupID: 1, ZoneDomainID: 1, DNSAccountID: &dnsAccount.ID}

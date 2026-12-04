@@ -4998,15 +4998,6 @@ definitions:
       updated_at:
         type: string
     type: object
-  apps_openflare_tls.DNSAccountInput:
-    properties:
-      authorization:
-        type: string
-      name:
-        type: string
-      type:
-        type: string
-    type: object
   apps_openflare_topology.Link:
     properties:
       detail:
@@ -7033,6 +7024,36 @@ definitions:
       rolling:
         type: boolean
     type: object
+  github_com_Rain-kl_OpenFlare_internal_controlplane_dns_account.Input:
+    properties:
+      authorization:
+        type: string
+      name:
+        type: string
+      type:
+        type: string
+    type: object
+  github_com_Rain-kl_OpenFlare_internal_controlplane_dns_account.View:
+    properties:
+      created_at:
+        type: string
+      id:
+        type: integer
+      last_checked_at:
+        type: string
+      name:
+        type: string
+      scopes:
+        items:
+          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_dnsprovider.Zone'
+        type: array
+      type:
+        type: string
+      updated_at:
+        type: string
+      verification_status:
+        type: string
+    type: object
   github_com_Rain-kl_OpenFlare_internal_controlplane_publication.ApplyLog:
     properties:
       checksum:
@@ -7172,6 +7193,13 @@ definitions:
         type: integer
       failures:
         type: integer
+    type: object
+  github_com_Rain-kl_OpenFlare_internal_openflare_dnsprovider.Zone:
+    properties:
+      id:
+        type: string
+      name:
+        type: string
     type: object
   github_com_Rain-kl_OpenFlare_internal_openflare_edgeconfig.PoWConfig:
     properties:
@@ -8914,34 +8942,6 @@ definitions:
         type: integer
       temporary_free_inodes:
         type: integer
-    type: object
-  model.DNSAccount:
-    properties:
-      created_at:
-        type: string
-      id:
-        type: integer
-      last_checked_at:
-        type: string
-      name:
-        type: string
-      scopes:
-        items:
-          $ref: '#/definitions/model.DNSAccountScope'
-        type: array
-      type:
-        type: string
-      updated_at:
-        type: string
-      verification_status:
-        type: string
-    type: object
-  model.DNSAccountScope:
-    properties:
-      id:
-        type: string
-      name:
-        type: string
     type: object
   model.ExternalAccountView:
     properties:
@@ -18264,7 +18264,7 @@ paths:
             - properties:
                 data:
                   items:
-                    $ref: '#/definitions/model.DNSAccount'
+                    $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_dns_account.View'
                   type: array
               type: object
         "400":
@@ -18298,7 +18298,7 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/apps_openflare_tls.DNSAccountInput'
+          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_dns_account.Input'
       produces:
       - application/json
       responses:
@@ -18309,7 +18309,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/model.DNSAccount'
+                  $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_dns_account.View'
               type: object
         "400":
           description: 参数错误
@@ -18435,7 +18435,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/model.DNSAccount'
+                  $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_dns_account.View'
               type: object
         "400":
           description: 参数错误
@@ -18474,7 +18474,7 @@ paths:
         name: request
         required: true
         schema:
-          $ref: '#/definitions/apps_openflare_tls.DNSAccountInput'
+          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_dns_account.Input'
       produces:
       - application/json
       responses:
@@ -18485,7 +18485,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/model.DNSAccount'
+                  $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_dns_account.View'
               type: object
         "400":
           description: 参数错误

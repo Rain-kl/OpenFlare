@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -44,7 +46,7 @@ func SaveConnection(ctx context.Context, input ConnectionInput) (*ConnectionView
 	item := &model.CFConnection{Source: source}
 	switch source {
 	case model.CFConnectionSourceDNSAccount:
-		account, err := repository.GetDNSAccountByID(ctx, input.DNSAccountID)
+		account, err := dnsaccount.Get(ctx, input.DNSAccountID)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return nil, newValidationError(errDNSAccountInvalid)
@@ -149,17 +151,17 @@ func resolveStoredAuthorization(ctx context.Context, item *model.CFConnection) (
 		if item.DNSAccountID == nil {
 			return "", newValidationError(errDNSAccountInvalid)
 		}
-		account, err := repository.GetDNSAccountByID(ctx, *item.DNSAccountID)
+		provider, cipher, err := dnsaccount.EncryptedCredential(ctx, *item.DNSAccountID)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return "", newValidationError(errDNSAccountInvalid)
 			}
 			return "", err
 		}
-		if !strings.EqualFold(strings.TrimSpace(account.Type), "cloudflare") {
+		if !strings.EqualFold(strings.TrimSpace(provider), "cloudflare") {
 			return "", newValidationError(errDNSAccountInvalid)
 		}
-		return account.Authorization, nil
+		return cipher, nil
 	default:
 		return "", newValidationError(errConnectionSourceInvalid)
 	}

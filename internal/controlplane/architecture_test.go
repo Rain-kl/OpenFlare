@@ -80,7 +80,7 @@ var legacyOpenFlareRepoExceptions = map[string]string{
 
 	"credential":     "stage-3",
 	"dashboard":      "stage-4",
-	"dnsaccount":     "stage-4",
+
 	"exec":           "stage-4",
 	"geoip":          "stage-4",
 	"netintel":       "stage-4",
