@@ -43,7 +43,7 @@ func setupProtocolTestEnv(t *testing.T) (*gin.Engine, func()) {
 		&model.OpenFlarePerformancePolicy{},
 		&model.SystemConfig{},
 		&fixtures.OpenFlareApplyLog{},
-		&model.OpenFlareNodeSystemProfile{},
+		&fixtures.SystemProfile{},
 		&model.OpenFlareHealthEvent{},
 		&fixtures.ConfigVersion{},
 		&model.Tunnel{},

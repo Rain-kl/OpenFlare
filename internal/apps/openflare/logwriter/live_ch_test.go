@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/logwriter"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
@@ -29,7 +30,11 @@ func TestLiveAppWritePath(t *testing.T) {
 
 	now := time.Now().UTC()
 	nodeID := "e2e-app-write-" + now.Format("150405")
-	if err := repository.InsertOpenFlareMetricSnapshot(ctx, &model.OpenFlareMetricSnapshot{
+	sink, err := logstore.Active(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.Observability.InsertMetricSnapshot(ctx, &model.OpenFlareMetricSnapshot{
 		NodeID:            nodeID,
 		CapturedAt:        now,
 		CPUUsagePercent:   33.3,
@@ -42,7 +47,7 @@ func TestLiveAppWritePath(t *testing.T) {
 		NetworkRxBytes:    30,
 		NetworkTxBytes:    40,
 	}); err != nil {
-		t.Fatalf("InsertOpenFlareMetricSnapshot: %v", err)
+		t.Fatalf("insert host metric snapshot: %v", err)
 	}
 
 	deadline := time.Now().Add(45 * time.Second)

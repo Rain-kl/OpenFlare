@@ -1,0 +1,25 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: Elastic-2.0
+
+package db
+
+import (
+	"errors"
+	"strings"
+
+	"gorm.io/gorm"
+)
+
+// IsMissingTableError reports whether the requested relation does not exist.
+func IsMissingTableError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "no such table") ||
+		strings.Contains(msg, "doesn't exist") ||
+		strings.Contains(msg, "does not exist")
+}

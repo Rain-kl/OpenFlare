@@ -54,7 +54,7 @@ func ListOpenFlareTracerouteRecords(ctx context.Context, query model.TracerouteR
 
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
-		if isMissingTableError(err) {
+		if db.IsMissingTableError(err) {
 			return []*model.OpenFlareTracerouteRecord{}, 0, nil
 		}
 		return nil, 0, err
@@ -94,7 +94,7 @@ func ListRecentOpenFlareTracerouteRecordsSince(ctx context.Context, since time.T
 	}
 	var rows []*model.OpenFlareTracerouteRecord
 	if err := q.Find(&rows).Error; err != nil {
-		if isMissingTableError(err) {
+		if db.IsMissingTableError(err) {
 			return []*model.OpenFlareTracerouteRecord{}, nil
 		}
 		return nil, err

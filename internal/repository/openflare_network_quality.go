@@ -221,7 +221,7 @@ func ListOpenFlareNetworkQualityMatrix(ctx context.Context, query model.NetworkQ
 
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
-		if isMissingTableError(err) {
+		if db.IsMissingTableError(err) {
 			return []*model.OpenFlareNetworkQualityMatrix{}, 0, nil
 		}
 		return nil, 0, err
@@ -292,7 +292,7 @@ func ListOpenFlareNetworkQualityMatrixMeasured(ctx context.Context) ([]*model.Op
 	if err := conn.Where("data_source = ?", model.QualityMatrixDataSourceMeasured).
 		Order("quality_score DESC, effective_rtt_ms ASC").
 		Find(&rows).Error; err != nil {
-		if isMissingTableError(err) {
+		if db.IsMissingTableError(err) {
 			return []*model.OpenFlareNetworkQualityMatrix{}, nil
 		}
 		return nil, err
@@ -311,7 +311,7 @@ func ListOpenFlareNetworkQualityMatrixByClientASN(ctx context.Context, clientASN
 	}
 	var rows []*model.OpenFlareNetworkQualityMatrix
 	if err := conn.Where("client_asn = ?", clientASN).Order("quality_score DESC, effective_rtt_ms ASC").Find(&rows).Error; err != nil {
-		if isMissingTableError(err) {
+		if db.IsMissingTableError(err) {
 			return []*model.OpenFlareNetworkQualityMatrix{}, nil
 		}
 		return nil, err

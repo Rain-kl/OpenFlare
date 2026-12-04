@@ -15,8 +15,10 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/observability"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -38,7 +40,7 @@ func setupDashboardTestDB(t *testing.T) func() {
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
-	require.NoError(t, sqliteDB.AutoMigrate(&model.OpenFlareNode{}, &model.OpenFlareNodeSystemProfile{}, &model.OpenFlareHealthEvent{}))
+	require.NoError(t, sqliteDB.AutoMigrate(&model.OpenFlareNode{}, &fixtures.SystemProfile{}, &model.OpenFlareHealthEvent{}))
 
 	db.SetDB(sqliteDB)
 	testhelper.SetupLogStoresForTest(t)
@@ -81,14 +83,16 @@ func TestGetOverviewStructure(t *testing.T) {
 	}).Error)
 
 	// Seed older + newer snapshots per node; health must use latest-per-node, not a global raw limit.
-	require.NoError(t, repository.InsertOpenFlareMetricSnapshot(ctx, &model.OpenFlareMetricSnapshot{
+	sink, err := logstore.Active(ctx)
+	require.NoError(t, err)
+	require.NoError(t, sink.Observability.InsertMetricSnapshot(ctx, &model.OpenFlareMetricSnapshot{
 		NodeID:           "node-dashboard-1",
 		CapturedAt:       now.Add(-2 * time.Hour),
 		CPUUsagePercent:  10,
 		MemoryUsedBytes:  1,
 		MemoryTotalBytes: 10,
 	}))
-	require.NoError(t, repository.InsertOpenFlareMetricSnapshot(ctx, &model.OpenFlareMetricSnapshot{
+	require.NoError(t, sink.Observability.InsertMetricSnapshot(ctx, &model.OpenFlareMetricSnapshot{
 		NodeID:            "node-dashboard-1",
 		CapturedAt:        now.Add(-time.Minute),
 		CPUUsagePercent:   55,

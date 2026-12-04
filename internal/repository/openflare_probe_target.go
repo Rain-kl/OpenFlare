@@ -32,7 +32,7 @@ func ListOpenFlareProbeTargets(ctx context.Context, query model.ProbeTargetQuery
 	q := applyProbeTargetFilters(conn.Model(&model.OpenFlareProbeTarget{}), query)
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
-		if isMissingTableError(err) {
+		if db.IsMissingTableError(err) {
 			return []*model.OpenFlareProbeTarget{}, 0, nil
 		}
 		return nil, 0, err
@@ -81,7 +81,7 @@ func ListEnabledOpenFlareProbeTargets(ctx context.Context) ([]*model.OpenFlarePr
 	}
 	var rows []*model.OpenFlareProbeTarget
 	if err := conn.Where("enabled = ?", true).Order("id ASC").Find(&rows).Error; err != nil {
-		if isMissingTableError(err) {
+		if db.IsMissingTableError(err) {
 			return []*model.OpenFlareProbeTarget{}, nil
 		}
 		return nil, err
@@ -147,7 +147,7 @@ func DeleteOpenFlareProbeTarget(ctx context.Context, targetID uint) error {
 	}
 	return conn.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("target_id = ?", targetID).Delete(&model.OpenFlareProbeTargetState{}).Error; err != nil {
-			if !isMissingTableError(err) {
+			if !db.IsMissingTableError(err) {
 				return err
 			}
 		}
@@ -177,7 +177,7 @@ func ListOpenFlareProbeTargetStates(ctx context.Context, nodeID string, targetID
 	}
 	var rows []*model.OpenFlareProbeTargetState
 	if err := q.Order("target_id ASC, node_id ASC").Find(&rows).Error; err != nil {
-		if isMissingTableError(err) {
+		if db.IsMissingTableError(err) {
 			return []*model.OpenFlareProbeTargetState{}, nil
 		}
 		return nil, err
@@ -287,7 +287,7 @@ func resolveOutcomeTargetIDsTx(tx *gorm.DB, targetID uint, ip, proto string, por
 	}
 	var ids []uint
 	if err := q.Pluck("id", &ids).Error; err != nil {
-		if isMissingTableError(err) {
+		if db.IsMissingTableError(err) {
 			return nil, nil
 		}
 		return nil, err

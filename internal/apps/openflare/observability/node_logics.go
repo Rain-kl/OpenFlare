@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -62,12 +63,12 @@ type NodeTrends struct {
 
 // NodeView is the node observability API response.
 type NodeView struct {
-	NodeID          string                            `json:"node_id"`
-	Profile         *model.OpenFlareNodeSystemProfile `json:"profile"`
-	MetricSnapshots []*NodeMetricSnapshotView         `json:"metric_snapshots"`
-	HealthEvents    []*model.OpenFlareHealthEvent     `json:"health_events"`
-	Analytics       NodeAnalytics                     `json:"analytics"`
-	Trends          NodeTrends                        `json:"trends"`
+	NodeID          string                        `json:"node_id"`
+	Profile         *cpnode.SystemProfile         `json:"profile"`
+	MetricSnapshots []*NodeMetricSnapshotView     `json:"metric_snapshots"`
+	HealthEvents    []*model.OpenFlareHealthEvent `json:"health_events"`
+	Analytics       NodeAnalytics                 `json:"analytics"`
+	Trends          NodeTrends                    `json:"trends"`
 }
 
 // HealthEventCleanupResult reports health event cleanup outcome.
@@ -99,7 +100,7 @@ func GetNodeObservability(ctx context.Context, id uint, query NodeQuery) (*NodeV
 	}
 	since := now.Add(-window)
 
-	profile, err := repository.GetOpenFlareNodeSystemProfile(ctx, node.NodeID)
+	profile, err := cpnode.GetSystemProfile(ctx, node.NodeID)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}

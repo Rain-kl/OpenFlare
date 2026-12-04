@@ -11,6 +11,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/node"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/observability"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/routeidentity"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -31,7 +32,7 @@ type TrafficMetrics struct {
 // NodeMetrics combines a safe node summary with system profile and operational metrics.
 type NodeMetrics struct {
 	Node      NodeSummary                             `json:"node"`
-	Profile   *model.OpenFlareNodeSystemProfile       `json:"profile,omitempty"`
+	Profile   *cpnode.SystemProfile                   `json:"profile,omitempty"`
 	Snapshots []*observability.NodeMetricSnapshotView `json:"metric_snapshots"`
 	Analytics observability.NodeAnalytics             `json:"analytics"`
 	Trends    observability.NodeTrends                `json:"trends"`

@@ -101,7 +101,7 @@ func attachNodeMonitoring(ctx context.Context, views []*View, now time.Time) err
 		byNode[view.NodeID] = view.Monitoring
 	}
 
-	names, systemErr := repository.ListOpenFlareNodeOperatingSystems(ctx, nodeIDs)
+	names, systemErr := cpnode.ListOperatingSystems(ctx, nodeIDs)
 	for nodeID, name := range names {
 		byNode[nodeID].System = name
 	}
