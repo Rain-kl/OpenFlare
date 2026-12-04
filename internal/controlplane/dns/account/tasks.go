@@ -9,7 +9,6 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account/internal/store"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // RefreshTask is the scheduled DNS scope verification task.
@@ -44,7 +43,7 @@ func (*RefreshHandler) Execute(ctx context.Context, _ []byte) (*task.TaskResult,
 		if err = refresh(ctx, &accounts[i]); err != nil {
 			failed++
 			task.AppendLog(ctx, "Failed to save DNS account verification: id=%d error=%v", accounts[i].ID, err)
-		} else if accounts[i].VerificationStatus == model.DNSAccountStatusError {
+		} else if accounts[i].VerificationStatus == StatusError {
 			unavailable++
 		}
 	}

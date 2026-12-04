@@ -6,6 +6,7 @@ package account
 import (
 	"context"
 	"errors"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"testing"
 	"time"
 
@@ -34,20 +35,20 @@ func TestResolveLongestZoneAmbiguityAndPreferred(t *testing.T) {
 		{
 			ID:                 1,
 			Type:               dnsprovider.Cloudflare,
-			VerificationStatus: model.DNSAccountStatusReady,
-			Scopes:             []model.DNSAccountScope{{ID: "z-root", Name: "example.com"}},
+			VerificationStatus: fixtures.DNSAccountStatusReady,
+			Scopes:             []fixtures.DNSAccountScope{{ID: "z-root", Name: "example.com"}},
 		},
 		{
 			ID:                 2,
 			Type:               dnsprovider.Cloudflare,
-			VerificationStatus: model.DNSAccountStatusReady,
-			Scopes:             []model.DNSAccountScope{{ID: "z-sub-2", Name: "api.example.com"}},
+			VerificationStatus: fixtures.DNSAccountStatusReady,
+			Scopes:             []fixtures.DNSAccountScope{{ID: "z-sub-2", Name: "api.example.com"}},
 		},
 		{
 			ID:                 3,
 			Type:               dnsprovider.AliDNS,
-			VerificationStatus: model.DNSAccountStatusReady,
-			Scopes:             []model.DNSAccountScope{{ID: "z-sub-3", Name: "api.example.com"}},
+			VerificationStatus: fixtures.DNSAccountStatusReady,
+			Scopes:             []fixtures.DNSAccountScope{{ID: "z-sub-3", Name: "api.example.com"}},
 		},
 	}
 
@@ -87,7 +88,7 @@ func TestOpenAdapterAndRouteNilAndUnreadyGuards(t *testing.T) {
 	_, err = nilRoute.Open()
 	require.ErrorContains(t, err, errAccountUnavailable)
 
-	_, err = (&Route{account: &store.AccountRow{VerificationStatus: model.DNSAccountStatusError}}).Open()
+	_, err = (&Route{account: &store.AccountRow{VerificationStatus: fixtures.DNSAccountStatusError}}).Open()
 	require.ErrorContains(t, err, errAccountUnavailable)
 
 	sealed, err := credential.Seal(`{"api_token":"valid-token"}`)
@@ -95,7 +96,7 @@ func TestOpenAdapterAndRouteNilAndUnreadyGuards(t *testing.T) {
 	adapter, err := (&Route{account: &store.AccountRow{
 		Type:               dnsprovider.Cloudflare,
 		Authorization:      sealed,
-		VerificationStatus: model.DNSAccountStatusReady,
+		VerificationStatus: fixtures.DNSAccountStatusReady,
 	}}).Open()
 	require.NoError(t, err)
 	assert.NotNil(t, adapter)
@@ -112,15 +113,15 @@ func TestRefreshAndRefreshTaskExecution(t *testing.T) {
 		Name:               "bad-cf",
 		Type:               dnsprovider.Cloudflare,
 		Authorization:      sealedInvalid,
-		VerificationStatus: model.DNSAccountStatusReady,
+		VerificationStatus: fixtures.DNSAccountStatusReady,
 		LastCheckedAt:      &now,
-		Scopes:             []model.DNSAccountScope{{ID: "z1", Name: "example.com"}},
+		Scopes:             []fixtures.DNSAccountScope{{ID: "z1", Name: "example.com"}},
 	}
 	require.NoError(t, store.CreateDNSAccountRecord(ctx, account))
 
 	refreshed, err := Refresh(ctx, account.ID)
 	require.NoError(t, err)
-	assert.Equal(t, model.DNSAccountStatusError, refreshed.VerificationStatus)
+	assert.Equal(t, fixtures.DNSAccountStatusError, refreshed.VerificationStatus)
 	// Existing scopes stay intact on probe error so brief outages don't wipe cached zones.
 	assert.Len(t, refreshed.Scopes, 1)
 
@@ -136,16 +137,16 @@ func TestStaleVerificationDoesNotReplaceSavedScopes(t *testing.T) {
 	setupDNSAccountTestDB(t)
 	ctx := t.Context()
 	now := time.Now().UTC()
-	scopes := []model.DNSAccountScope{{ID: "zone-1", Name: "example.com"}}
+	scopes := []fixtures.DNSAccountScope{{ID: "zone-1", Name: "example.com"}}
 	row := store.AccountRow{
 		Name: "scope verification", Type: dnsprovider.Cloudflare, Authorization: "fixture",
-		VerificationStatus: model.DNSAccountStatusReady, LastCheckedAt: &now, Scopes: scopes,
+		VerificationStatus: fixtures.DNSAccountStatusReady, LastCheckedAt: &now, Scopes: scopes,
 	}
 	require.NoError(t, store.CreateDNSAccountRecord(ctx, &row))
-	require.NoError(t, store.SaveDNSAccountVerification(ctx, &row, now.Add(time.Second), model.DNSAccountStatusError, nil))
-	require.NoError(t, store.SaveDNSAccountVerification(ctx, &row, now, model.DNSAccountStatusReady, nil))
+	require.NoError(t, store.SaveDNSAccountVerification(ctx, &row, now.Add(time.Second), fixtures.DNSAccountStatusError, nil))
+	require.NoError(t, store.SaveDNSAccountVerification(ctx, &row, now, fixtures.DNSAccountStatusReady, nil))
 	current, err := Get(ctx, row.ID)
 	require.NoError(t, err)
 	require.Equal(t, scopes, current.Scopes)
-	require.Equal(t, model.DNSAccountStatusError, current.VerificationStatus)
+	require.Equal(t, fixtures.DNSAccountStatusError, current.VerificationStatus)
 }

@@ -47,7 +47,7 @@ func setupSecurityTest(t *testing.T) (*gin.Engine, adminSeed, func()) {
 		&model.TLSCertificate{},
 		&fixtures.Zone{},
 		&fixtures.ZoneDomain{},
-		&model.DNSAccount{},
+		&fixtures.DNSAccount{},
 		&model.AcmeAccount{},
 		&model.SystemConfig{},
 	))

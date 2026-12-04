@@ -5,6 +5,7 @@ package tls
 
 import (
 	"context"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"testing"
 	"time"
 
@@ -44,7 +45,7 @@ func TestApplyCertificateReturnsApplying(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	dnsAccount := &model.DNSAccount{
+	dnsAccount := &fixtures.DNSAccount{
 		Name:          "Test Cloudflare",
 		Type:          "cloudflare",
 		Authorization: `{"api_token": "dummy_token"}`,

@@ -69,7 +69,7 @@ func setupCloudflareLogicDB(t *testing.T) (context.Context, uint) {
 	}
 	if err := conn.AutoMigrate(
 		&model.CFConnection{}, &model.CFPointingGroup{}, &model.CFPointingMember{},
-		&fixtures.Zone{}, &fixtures.ZoneDomain{}, &model.OpenFlareNode{}, &model.DNSAccount{},
+		&fixtures.Zone{}, &fixtures.ZoneDomain{}, &model.OpenFlareNode{}, &fixtures.DNSAccount{},
 	); err != nil {
 		t.Fatalf("AutoMigrate() error = %v", err)
 	}
@@ -234,15 +234,15 @@ func TestUpdateMemberDoesNotDispatchWhenGroupIsDisabled(t *testing.T) {
 func TestDNSRoutingUsesLongestSavedScopeAndPreservesItOnFailedRefresh(t *testing.T) {
 	ctx, memberID := setupCloudflareLogicDB(t)
 	now := time.Now().UTC()
-	parent := model.DNSAccount{
+	parent := fixtures.DNSAccount{
 		Name: "parent", Type: "cloudflare", Authorization: `{"api_token":"test-token"}`,
-		VerificationStatus: model.DNSAccountStatusReady, LastCheckedAt: &now,
-		Scopes: []model.DNSAccountScope{{ID: "zone-1", Name: "example.com"}},
+		VerificationStatus: fixtures.DNSAccountStatusReady, LastCheckedAt: &now,
+		Scopes: []fixtures.DNSAccountScope{{ID: "zone-1", Name: "example.com"}},
 	}
-	child := model.DNSAccount{
+	child := fixtures.DNSAccount{
 		Name: "child", Type: "tencentcloud", Authorization: `{"secret_id":"test-id","secret_key":"test-key"}`,
-		VerificationStatus: model.DNSAccountStatusReady, LastCheckedAt: &now,
-		Scopes: []model.DNSAccountScope{{ID: "api.example.com", Name: "api.example.com"}},
+		VerificationStatus: fixtures.DNSAccountStatusReady, LastCheckedAt: &now,
+		Scopes: []fixtures.DNSAccountScope{{ID: "api.example.com", Name: "api.example.com"}},
 	}
 	require.NoError(t, db.DB(ctx).Create(&parent).Error)
 	require.NoError(t, db.DB(ctx).Create(&child).Error)
@@ -255,7 +255,7 @@ func TestDNSRoutingUsesLongestSavedScopeAndPreservesItOnFailedRefresh(t *testing
 	assert.Equal(t, child.ID, *target.accountID)
 	assert.False(t, target.supportsProxy)
 
-	require.NoError(t, db.DB(ctx).Model(&child).Update("verification_status", model.DNSAccountStatusError).Error)
+	require.NoError(t, db.DB(ctx).Model(&child).Update("verification_status", fixtures.DNSAccountStatusError).Error)
 	_, err = resolveMemberDNS(ctx, state)
 	require.ErrorContains(t, err, "API is unavailable")
 

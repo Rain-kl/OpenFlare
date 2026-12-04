@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -71,7 +72,7 @@ func TestTLSCertificateHandlersErrorClassificationAndAsyncConvert(t *testing.T) 
 	cleanup := setupTLSTestDB(t)
 	defer cleanup()
 	ctx := context.Background()
-	require.NoError(t, db.DB(ctx).AutoMigrate(&model.DNSAccountScope{}, &model.CFPointingMember{}))
+	require.NoError(t, db.DB(ctx).AutoMigrate(&model.CFPointingMember{}))
 	router := setupTLSRouter()
 
 	certPEM, keyPEM := generateTestCertificatePair(t, []string{"edge.example.com"})
@@ -150,13 +151,13 @@ func TestDNSAccountHandlersAndACMEPersistHelpers(t *testing.T) {
 	cleanup := setupTLSTestDB(t)
 	defer cleanup()
 	ctx := context.Background()
-	require.NoError(t, db.DB(ctx).AutoMigrate(&model.DNSAccountScope{}, &model.CFPointingMember{}))
+	require.NoError(t, db.DB(ctx).AutoMigrate(&model.CFPointingMember{}))
 	router := setupTLSRouter()
 
-	dnsAccount := &model.DNSAccount{
+	dnsAccount := &fixtures.DNSAccount{
 		Name: "Cloudflare Main", Type: "cloudflare", Authorization: "sealed",
-		VerificationStatus: model.DNSAccountStatusReady,
-		Scopes:             []model.DNSAccountScope{{ID: "zone", Name: "saved.example.com"}},
+		VerificationStatus: fixtures.DNSAccountStatusReady,
+		Scopes:             []fixtures.DNSAccountScope{{ID: "zone", Name: "saved.example.com"}},
 	}
 	require.NoError(t, db.DB(ctx).Create(dnsAccount).Error)
 
@@ -167,7 +168,7 @@ func TestDNSAccountHandlersAndACMEPersistHelpers(t *testing.T) {
 	rec, msg := doTLSJSON(t, router, http.MethodGet, fmt.Sprintf("/d/dns-accounts/%d/domains", dnsAccount.ID), nil)
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 	assert.Equal(t, errDNSAccountOperation, msg)
-	var unchanged model.DNSAccount
+	var unchanged fixtures.DNSAccount
 	err := db.DB(ctx).First(&unchanged, dnsAccount.ID).Error
 	require.NoError(t, err)
 	assert.Equal(t, dnsAccount.VerificationStatus, unchanged.VerificationStatus)

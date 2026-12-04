@@ -5,6 +5,7 @@ package cli
 
 import (
 	"bytes"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,14 +47,14 @@ func TestRotateCredentialsCommand(t *testing.T) {
 		column string
 	}{
 		{&model.TLSCertificate{ID: 10, Name: "fixture-tls", KeyPEM: sealed}, "key_pem"},
-		{&model.DNSAccount{ID: 10, Name: "fixture-dns", Authorization: sealed}, "authorization"},
+		{&fixtures.DNSAccount{ID: 10, Name: "fixture-dns", Authorization: sealed}, "authorization"},
 		{&model.AcmeAccount{ID: 10, Email: "acme@example.test", PrivateKey: sealed}, "private_key"},
 		{&model.CFConnection{ID: 10, Authorization: sealed}, "authorization"},
 	}
 	for _, record := range records {
 		require.NoError(t, database.Create(record.model).Error)
 	}
-	legacy := model.DNSAccount{ID: 11, Name: "legacy", Authorization: "fixture-plaintext"}
+	legacy := fixtures.DNSAccount{ID: 11, Name: "legacy", Authorization: "fixture-plaintext"}
 	require.NoError(t, database.Create(&legacy).Error)
 	secretFile := filepath.Join(dir, "new-session-secret")
 	require.NoError(t, os.WriteFile(secretFile, []byte(newSecret+"\n"), 0o600))
@@ -115,7 +116,7 @@ func TestRotateCredentialsCommand(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, plaintext, value)
 	}
-	var persisted model.DNSAccount
+	var persisted fixtures.DNSAccount
 	require.NoError(t, database.First(&persisted, legacy.ID).Error)
 	require.Equal(t, legacy.Authorization, persisted.Authorization)
 }

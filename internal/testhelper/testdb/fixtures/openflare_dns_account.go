@@ -1,10 +1,12 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package model
+package fixtures
 
 import (
 	"time"
+
+	"github.com/Rain-kl/OpenFlare/internal/openflare/dnsprovider"
 )
 
 // DNS account verification statuses.
@@ -14,10 +16,7 @@ const (
 )
 
 // DNSAccountScope identifies a DNS zone visible to the provider credential.
-type DNSAccountScope struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-}
+type DNSAccountScope = dnsprovider.Zone
 
 // DNSAccount OpenFlare DNS 账号实体。
 type DNSAccount struct {
