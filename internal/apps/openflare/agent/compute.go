@@ -10,9 +10,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/compute"
+	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/model/analytics"
@@ -24,7 +23,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 )
 
 const (
@@ -105,10 +103,11 @@ func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, input 
 	}
 	PersistHeartbeatObservability(ctx, node.NodeID, payload, *node.LastSeenAt)
 	recordComputeMetrics(ctx, node, payload.ComputeMetrics, *node.LastSeenAt)
-	if err := persistComputeConnectedRelays(ctx, node.ID, input.ConnectedRelays, *node.LastSeenAt); err != nil {
+	if err := cpcompute.RecordComputeHeartbeatEdgeStates(ctx, node.ID, input.ConnectedRelays, *node.LastSeenAt); err != nil {
 		logger.ErrorF(ctx, "persist compute relay heartbeat for node %s: %v", node.NodeID, err)
 	}
-	if err := repository.ReconcileComputeTargets(ctx, node); err != nil {
+	exec := computeExecutorFromNode(node)
+	if err := cpcompute.ReconcileNodeTargets(ctx, exec); err != nil {
 		return nil, err
 	}
 
@@ -117,7 +116,7 @@ func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, input 
 		return nil, err
 	}
 	manifestResources := map[string]protocol.ConfigResource{computeKey: resources[computeKey].ConfigResource}
-	if directive, err := compute.EvaluateComputeOnboarding(ctx, node, *node.LastSeenAt); err != nil {
+	if directive, err := cpcompute.EvaluateOnboarding(ctx, exec, *node.LastSeenAt); err != nil {
 		logger.ErrorF(ctx, "evaluate compute onboarding for node %s: %v", node.NodeID, err)
 	} else if onboardingRes, encErr := inlineResource(directive, ""); encErr == nil {
 		manifestResources[computeOnboardingKey] = onboardingRes.ConfigResource
@@ -128,26 +127,20 @@ func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, input 
 	}, nil
 }
 
-func persistComputeConnectedRelays(ctx context.Context, computeNodeID uint, items []protocol.ComputeConnectedRelayReport, now time.Time) error {
-	rttByRelay := make(map[uint]int64, len(items))
-	streamsByRelay := make(map[uint]int64, len(items))
-	errorsByRelay := make(map[uint]string, len(items))
-	for _, item := range items {
-		if item.RelayID < protocol.EdgeAttachmentTargetBase {
-			continue
-		}
-		edgeID := item.RelayID - protocol.EdgeAttachmentTargetBase
-		if strings.TrimSpace(item.LastError) != "" && strings.EqualFold(strings.TrimSpace(item.State), "failed") {
-			errorsByRelay[edgeID] = strings.TrimSpace(item.LastError)
-			continue
-		}
-		rttByRelay[edgeID] = max(0, item.RTTMs)
-		streamsByRelay[edgeID] = max(0, item.ActiveStreams)
-		if errText := strings.TrimSpace(item.LastError); errText != "" {
-			errorsByRelay[edgeID] = errText
-		}
+func computeExecutorFromNode(n *model.OpenFlareNode) cpcompute.ExecutorContext {
+	if n == nil {
+		return cpcompute.ExecutorContext{}
 	}
-	return repository.UpdateComputeHeartbeatEdgeStates(ctx, computeNodeID, now, rttByRelay, streamsByRelay, errorsByRelay)
+	return cpcompute.ExecutorContext{
+		ID:                    n.ID,
+		NodeID:                n.NodeID,
+		OwnerUserID:           n.OwnerUserID,
+		NodeType:              n.NodeType,
+		Engine:                n.Engine,
+		AccessToken:           n.AccessToken,
+		HasComputeExecutor:    n.HasCapability(protocol.ComputeExecutorCapability),
+		HasComputeEdgeIngress: n.HasCapability(protocol.ComputeEdgeIngressCapability),
+	}
 }
 
 // ComputeHeartbeatHandler returns only the standalone node's compute assignments and onboarding directives.
@@ -219,10 +212,12 @@ func NegotiateComputeRelaysHandler(c *gin.Context) {
 		response.AbortForbidden(c, errNodeQuarantined)
 		return
 	}
-	resp, err := compute.NegotiateComputeRelays(c.Request.Context(), current, input)
+	ctx := db.WithPrimaryReads(c.Request.Context())
+	leaseTTLSeconds, _ := repository.GetIntByKey(ctx, model.ConfigKeyTunnelLeaseTTLSeconds) // Compute applies its default when unavailable.
+	resp, err := cpcompute.NegotiateRelays(ctx, computeExecutorFromNode(current), input, leaseTTLSeconds)
 	if err != nil {
-		if errors.Is(err, compute.ErrInvalidRelayRequest) {
-			response.AbortBadRequest(c, compute.ErrInvalidRelayRequest.Error())
+		if errors.Is(err, cpcompute.ErrInvalidRelayRequest) {
+			response.AbortBadRequest(c, cpcompute.ErrInvalidRelayRequest.Error())
 			return
 		}
 		logger.ErrorF(c.Request.Context(), "negotiate compute relays for node %s: %v", current.NodeID, err)
@@ -239,7 +234,7 @@ func NegotiateComputeRelaysHandler(c *gin.Context) {
 // @Produce json
 // @Security AgentTokenAuth
 // @Param sha256 query string true "计算任务目录 SHA-256"
-// @Success 200 {array} model.ComputeAssignment
+// @Success 200 {array} cpcompute.Assignment
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any
 // @Failure 403 {object} response.Any
@@ -295,7 +290,7 @@ func ReportComputeRuntimeLogsHandler(c *gin.Context) {
 		response.AbortBadRequest(c, "invalidComputeRuntimeLogs")
 		return
 	}
-	if err := compute.ForwardRuntimeLogs(c.Request.Context(), node, entries); err != nil {
+	if err := cpcompute.ForwardRuntimeLogs(c.Request.Context(), computeExecutorFromNode(node), entries); err != nil {
 		logger.ErrorF(c.Request.Context(), "forward compute runtime logs for node %s: %v", node.NodeID, err)
 		response.AbortInternal(c, errAgentOperationFailed)
 		return
@@ -307,7 +302,7 @@ func describeComputeAssignments(ctx context.Context, node *model.OpenFlareNode) 
 	if !node.HasCapability(protocol.ComputeExecutorCapability) {
 		return nil, nil
 	}
-	assignments, err := repository.ListComputeAssignments(ctx, node)
+	assignments, err := cpcompute.ListAssignments(ctx, computeExecutorFromNode(node))
 	if err != nil {
 		return nil, err
 	}
@@ -340,7 +335,7 @@ func DownloadComputePackageHandler(c *gin.Context) {
 		response.AbortBadRequest(c, "invalidComputeRevision")
 		return
 	}
-	opened, err := compute.OpenDeploymentPackage(c.Request.Context(), endpoint.node, endpoint.projectID, endpoint.deploymentID, revision)
+	opened, err := cpcompute.OpenDeploymentPackage(c.Request.Context(), computeExecutorFromNode(endpoint.node), endpoint.projectID, endpoint.deploymentID, revision)
 	if err != nil {
 		abortComputeOperation(c, err)
 		return
@@ -382,7 +377,7 @@ func ClaimComputePreparationHandler(c *gin.Context) {
 		response.AbortBadRequest(c, "invalidComputePreparationClaim")
 		return
 	}
-	attempt, err := repository.ClaimComputePreparation(c.Request.Context(), endpoint.node, endpoint.projectID, endpoint.deploymentID, claim.Revision, *claim.PreviousAttempt)
+	attempt, err := cpcompute.ClaimPreparation(c.Request.Context(), computeExecutorFromNode(endpoint.node), endpoint.projectID, endpoint.deploymentID, claim.Revision, *claim.PreviousAttempt)
 	if err != nil {
 		abortComputeOperation(c, err)
 		return
@@ -417,7 +412,7 @@ func ReportComputeReadinessHandler(c *gin.Context) {
 		response.AbortBadRequest(c, "invalidComputeReadiness")
 		return
 	}
-	if err := compute.ReportReadiness(c.Request.Context(), endpoint.node, endpoint.projectID, endpoint.deploymentID, status.Revision, status.Attempt, status.Sequence, *status.Ready); err != nil {
+	if err := cpcompute.ReportReadiness(c.Request.Context(), computeExecutorFromNode(endpoint.node), endpoint.projectID, endpoint.deploymentID, status.Revision, status.Attempt, status.Sequence, *status.Ready); err != nil {
 		abortComputeOperation(c, err)
 		return
 	}
@@ -467,11 +462,11 @@ func requireComputeExecutor(c *gin.Context, authenticated *model.OpenFlareNode) 
 
 func abortComputeOperation(c *gin.Context, err error) {
 	switch {
-	case errors.Is(err, gorm.ErrRecordNotFound):
+	case errors.Is(err, cpcompute.ErrNotFound):
 		response.AbortNotFound(c, "computeAssignmentNotFound")
-	case errors.Is(err, repository.ErrComputeReportSuperseded):
+	case errors.Is(err, cpcompute.ErrReportSuperseded):
 		response.AbortConflict(c, "computeReportSuperseded")
-	case errors.Is(err, repository.ErrComputeAttemptChanged):
+	case errors.Is(err, cpcompute.ErrAttemptChanged):
 		response.AbortConflict(c, "computeAttemptChanged")
 	default:
 		logger.ErrorF(c.Request.Context(), "compute agent operation %s: %v", c.FullPath(), err)

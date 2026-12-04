@@ -12,10 +12,12 @@ import (
 	"testing"
 	"time"
 
+	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/glebarez/sqlite"
 	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/require"
@@ -142,7 +144,7 @@ func testComputeConvergenceForDialect(
 		db.SetDB(conn)
 		t.Cleanup(func() { db.SetDB(prevDB) })
 
-		project, err := repository.GetComputeProject(context.Background(), 21)
+		project, err := cpcompute.GetProject(context.Background(), 21)
 		require.NoError(t, err)
 		require.EqualValues(t, owner.ID, project.OwnerUserID)
 		require.Len(t, project.Targets, 1)
@@ -162,19 +164,30 @@ func testComputeConvergenceForDialect(
 		require.Zero(t, pendingCount)
 
 		// Verify both rolling and legacy Edge routing read the adopted active deployment.
-		rollingReleases, rollingReplicas, err := repository.ListComputeRouting(context.Background(), owner.ID, now, true)
+		rollingSnap, err := cpcompute.ListRoutingSnapshot(context.Background(), owner.ID, now, true)
+		require.NoError(t, err)
+		require.Len(t, rollingSnap.Targets, 1)
+		require.EqualValues(t, 31, rollingSnap.Targets[0].DeploymentID)
+		require.Len(t, rollingSnap.Replicas, 1)
+		require.EqualValues(t, 11, rollingSnap.Replicas[0].ExecutorNodeID)
+
+		legacySnap, err := cpcompute.ListRoutingSnapshot(context.Background(), owner.ID, now, false)
+		require.NoError(t, err)
+		require.Len(t, legacySnap.Targets, 1)
+		require.EqualValues(t, 31, legacySnap.Targets[0].DeploymentID)
+		require.Len(t, legacySnap.Replicas, 1)
+		require.EqualValues(t, 11, legacySnap.Replicas[0].ExecutorNodeID)
+
+		edgeCtx := cpnode.EdgeRoutingContext{ID: 12, NodeID: "legacy-edge", OwnerUserID: owner.ID}
+		rollingReleases, _, _, err := publication.BuildRollingComputeRouting(context.Background(), edgeCtx)
 		require.NoError(t, err)
 		require.Len(t, rollingReleases, 1)
 		require.EqualValues(t, 31, rollingReleases[0].DeploymentID)
-		require.Len(t, rollingReplicas, 1)
-		require.EqualValues(t, 11, rollingReplicas[0].NodeID)
 
-		legacyReleases, legacyReplicas, err := repository.ListComputeRouting(context.Background(), owner.ID, now, false)
+		legacyReleases, _, _, err := publication.BuildComputeRouting(context.Background(), edgeCtx)
 		require.NoError(t, err)
 		require.Len(t, legacyReleases, 1)
 		require.EqualValues(t, 31, legacyReleases[0].DeploymentID)
-		require.Len(t, legacyReplicas, 1)
-		require.EqualValues(t, 11, legacyReplicas[0].NodeID)
 	})
 
 	t.Run("blocks ambiguous owner active project instead of dropping", func(t *testing.T) {

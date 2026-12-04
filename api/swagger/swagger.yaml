@@ -887,7 +887,7 @@ definitions:
         type: array
       compute_releases:
         items:
-          $ref: '#/definitions/model.ComputeRelease'
+          $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_compute.Release'
         type: array
       compute_routes:
         items:
@@ -1984,51 +1984,6 @@ definitions:
     properties:
       task_id:
         type: string
-    type: object
-  apps_openflare_compute.deployTargetInput:
-    properties:
-      deployment_id:
-        type: integer
-      executor_node_ids:
-        items:
-          type: integer
-        maxItems: 256
-        type: array
-      intent_revision:
-        type: integer
-      region_id:
-        type: integer
-    required:
-    - deployment_id
-    - intent_revision
-    type: object
-  apps_openflare_compute.projectInput:
-    properties:
-      name:
-        type: string
-    required:
-    - name
-    type: object
-  apps_openflare_compute.revokeTarget:
-    properties:
-      intent_revision:
-        type: integer
-    required:
-    - intent_revision
-    type: object
-  apps_openflare_compute.runtimeInput:
-    properties:
-      action:
-        enum:
-        - start
-        - stop
-        - restart
-        type: string
-      intent_revision:
-        type: integer
-    required:
-    - action
-    - intent_revision
     type: object
   apps_openflare_dashboard.Capacity:
     properties:
@@ -4462,6 +4417,17 @@ definitions:
       zone_id:
         type: integer
     type: object
+  apps_openflare_smartdns.AnswerPool:
+    properties:
+      filters:
+        $ref: '#/definitions/apps_openflare_smartdns.PolicyFilters'
+      max_answers:
+        type: integer
+      overflow:
+        type: boolean
+      ttl:
+        type: integer
+    type: object
   apps_openflare_smartdns.CandidateTrace:
     properties:
       confidence:
@@ -4597,6 +4563,8 @@ definitions:
     type: object
   apps_openflare_smartdns.FlowNodeData:
     properties:
+      backup:
+        $ref: '#/definitions/apps_openflare_smartdns.AnswerPool'
       cases:
         items:
           $ref: '#/definitions/apps_openflare_smartdns.FlowSwitchCase'
@@ -4609,6 +4577,10 @@ definitions:
         type: integer
       mode:
         type: string
+      no_data:
+        type: boolean
+      strict_pool:
+        type: boolean
       ttl:
         type: integer
       use_tag_weights:
@@ -4623,6 +4595,23 @@ definitions:
       "y":
         type: number
     type: object
+  apps_openflare_smartdns.FlowPredicate:
+    properties:
+      end:
+        type: string
+      field:
+        type: string
+      operator:
+        type: string
+      start:
+        type: string
+      time_zone:
+        type: string
+      values:
+        items:
+          type: string
+        type: array
+    type: object
   apps_openflare_smartdns.FlowSwitchCase:
     properties:
       condition:
@@ -4631,6 +4620,10 @@ definitions:
         type: string
       label:
         type: string
+      match:
+        items:
+          $ref: '#/definitions/apps_openflare_smartdns.FlowPredicate'
+        type: array
     type: object
   apps_openflare_smartdns.InstanceInput:
     properties:
@@ -4814,6 +4807,8 @@ definitions:
         items:
           type: string
         type: array
+      exclude:
+        $ref: '#/definitions/apps_openflare_smartdns.PoolExclusions'
       node_ids:
         items:
           type: string
@@ -4925,6 +4920,21 @@ definitions:
         type: number
       load:
         type: number
+    type: object
+  apps_openflare_smartdns.PoolExclusions:
+    properties:
+      countries:
+        items:
+          type: string
+        type: array
+      node_ids:
+        items:
+          type: string
+        type: array
+      tags:
+        items:
+          type: string
+        type: array
     type: object
   apps_openflare_smartdns.QuarantineInput:
     properties:
@@ -6259,6 +6269,152 @@ definitions:
         additionalProperties: {}
         type: object
     type: object
+  controlplane_compute.Deployment:
+    properties:
+      created_at:
+        type: string
+      id:
+        type: integer
+      package_sha256:
+        type: string
+      package_size:
+        type: integer
+      project_id:
+        type: integer
+      runtime:
+        type: string
+      source:
+        type: string
+      source_ref:
+        type: string
+    type: object
+  controlplane_compute.DeploymentView:
+    properties:
+      created_at:
+        type: string
+      id:
+        type: integer
+      package_retired:
+        type: boolean
+      package_sha256:
+        type: string
+      package_size:
+        type: integer
+      project_id:
+        type: integer
+      replicas:
+        items:
+          $ref: '#/definitions/controlplane_compute.Replica'
+        type: array
+      runtime:
+        type: string
+      source:
+        type: string
+      source_ref:
+        type: string
+    type: object
+  controlplane_compute.Project:
+    properties:
+      created_at:
+        type: string
+      id:
+        type: integer
+      intent_revision:
+        type: integer
+      name:
+        type: string
+      owner_user_id:
+        example: ""
+        type: string
+      stopped:
+        type: boolean
+      targets:
+        items:
+          $ref: '#/definitions/controlplane_compute.Target'
+        type: array
+      updated_at:
+        type: string
+    type: object
+  controlplane_compute.Replica:
+    properties:
+      attempt:
+        type: integer
+      deployment_id:
+        type: integer
+      executor_node_id:
+        type: integer
+      ready_until:
+        type: string
+      region_id:
+        type: integer
+      revision:
+        type: integer
+      serving:
+        type: boolean
+    type: object
+  controlplane_compute.Target:
+    properties:
+      deployment_id:
+        type: integer
+      executor_nodes:
+        items:
+          $ref: '#/definitions/controlplane_compute.TargetNode'
+        type: array
+      region_id:
+        type: integer
+      revision:
+        type: integer
+    type: object
+  controlplane_compute.TargetNode:
+    properties:
+      node_id:
+        type: integer
+    type: object
+  controlplane_compute.deployTargetInput:
+    properties:
+      deployment_id:
+        type: integer
+      executor_node_ids:
+        items:
+          type: integer
+        maxItems: 256
+        type: array
+      intent_revision:
+        type: integer
+      region_id:
+        type: integer
+    required:
+    - deployment_id
+    - intent_revision
+    type: object
+  controlplane_compute.projectInput:
+    properties:
+      name:
+        type: string
+    required:
+    - name
+    type: object
+  controlplane_compute.revokeTarget:
+    properties:
+      intent_revision:
+        type: integer
+    required:
+    - intent_revision
+    type: object
+  controlplane_compute.runtimeInput:
+    properties:
+      action:
+        enum:
+        - start
+        - stop
+        - restart
+        type: string
+      intent_revision:
+        type: integer
+    required:
+    - action
+    - intent_revision
+    type: object
   github_com_Rain-kl_OpenFlare_internal_apps_oauth.BasicUserInfo:
     properties:
       avatar_url:
@@ -6836,6 +6992,46 @@ definitions:
         type: string
       ip:
         type: string
+    type: object
+  github_com_Rain-kl_OpenFlare_internal_controlplane_compute.Assignment:
+    properties:
+      active:
+        type: boolean
+      attempt:
+        type: integer
+      created_at:
+        type: string
+      id:
+        type: integer
+      package_sha256:
+        type: string
+      package_size:
+        type: integer
+      project_id:
+        type: integer
+      revision:
+        type: integer
+      runtime:
+        type: string
+      runtime_generation:
+        type: integer
+      source:
+        type: string
+      source_ref:
+        type: string
+    type: object
+  github_com_Rain-kl_OpenFlare_internal_controlplane_compute.Release:
+    properties:
+      deployment_id:
+        type: integer
+      project_id:
+        type: integer
+      region_id:
+        type: integer
+      release_sequence:
+        type: integer
+      rolling:
+        type: boolean
     type: object
   github_com_Rain-kl_OpenFlare_internal_infra_task.TaskMeta:
     properties:
@@ -8636,33 +8832,6 @@ definitions:
       updated_at:
         type: string
     type: object
-  model.ComputeAssignment:
-    properties:
-      active:
-        type: boolean
-      attempt:
-        type: integer
-      created_at:
-        type: string
-      id:
-        type: integer
-      package_sha256:
-        type: string
-      package_size:
-        type: integer
-      project_id:
-        type: integer
-      revision:
-        type: integer
-      runtime:
-        type: string
-      runtime_generation:
-        type: integer
-      source:
-        type: string
-      source_ref:
-        type: string
-    type: object
   model.ComputeBenchmark:
     properties:
       affinity_cores:
@@ -8715,120 +8884,6 @@ definitions:
       temporary_free_bytes:
         type: integer
       temporary_free_inodes:
-        type: integer
-    type: object
-  model.ComputeDeployment:
-    properties:
-      created_at:
-        type: string
-      id:
-        type: integer
-      package_sha256:
-        type: string
-      package_size:
-        type: integer
-      project_id:
-        type: integer
-      runtime:
-        type: string
-      source:
-        type: string
-      source_ref:
-        type: string
-    type: object
-  model.ComputeDeploymentView:
-    properties:
-      created_at:
-        type: string
-      id:
-        type: integer
-      package_retired:
-        type: boolean
-      package_sha256:
-        type: string
-      package_size:
-        type: integer
-      project_id:
-        type: integer
-      replicas:
-        items:
-          $ref: '#/definitions/model.ComputePreparation'
-        type: array
-      runtime:
-        type: string
-      source:
-        type: string
-      source_ref:
-        type: string
-    type: object
-  model.ComputePreparation:
-    properties:
-      attempt:
-        type: integer
-      deployment_id:
-        type: integer
-      executor_node_id:
-        type: integer
-      ready_until:
-        type: string
-      region_id:
-        type: integer
-      revision:
-        type: integer
-      serving:
-        type: boolean
-    type: object
-  model.ComputeProject:
-    properties:
-      created_at:
-        type: string
-      id:
-        type: integer
-      intent_revision:
-        type: integer
-      name:
-        type: string
-      owner_user_id:
-        example: ""
-        type: string
-      stopped:
-        type: boolean
-      targets:
-        items:
-          $ref: '#/definitions/model.ComputeTarget'
-        type: array
-      updated_at:
-        type: string
-    type: object
-  model.ComputeRelease:
-    properties:
-      deployment_id:
-        type: integer
-      project_id:
-        type: integer
-      region_id:
-        type: integer
-      release_sequence:
-        type: integer
-      rolling:
-        type: boolean
-    type: object
-  model.ComputeTarget:
-    properties:
-      deployment_id:
-        type: integer
-      executor_nodes:
-        items:
-          $ref: '#/definitions/model.ComputeTargetNode'
-        type: array
-      region_id:
-        type: integer
-      revision:
-        type: integer
-    type: object
-  model.ComputeTargetNode:
-    properties:
-      node_id:
         type: integer
     type: object
   model.DNSAccount:
@@ -12556,7 +12611,7 @@ paths:
           description: OK
           schema:
             items:
-              $ref: '#/definitions/model.ComputeAssignment'
+              $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_compute.Assignment'
             type: array
         "400":
           description: Bad Request
@@ -17485,7 +17540,7 @@ paths:
             - properties:
                 data:
                   items:
-                    $ref: '#/definitions/model.ComputeProject'
+                    $ref: '#/definitions/controlplane_compute.Project'
                   type: array
               type: object
         "400":
@@ -17519,7 +17574,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/apps_openflare_compute.projectInput'
+          $ref: '#/definitions/controlplane_compute.projectInput'
       produces:
       - application/json
       responses:
@@ -17530,7 +17585,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/model.ComputeProject'
+                  $ref: '#/definitions/controlplane_compute.Project'
               type: object
         "400":
           description: Bad Request
@@ -17612,7 +17667,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/model.ComputeProject'
+                  $ref: '#/definitions/controlplane_compute.Project'
               type: object
         "400":
           description: Bad Request
@@ -17650,7 +17705,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/apps_openflare_compute.projectInput'
+          $ref: '#/definitions/controlplane_compute.projectInput'
       produces:
       - application/json
       responses:
@@ -17661,7 +17716,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/model.ComputeProject'
+                  $ref: '#/definitions/controlplane_compute.Project'
               type: object
         "400":
           description: Bad Request
@@ -17700,7 +17755,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/apps_openflare_compute.deployTargetInput'
+          $ref: '#/definitions/controlplane_compute.deployTargetInput'
       produces:
       - application/json
       responses:
@@ -17711,7 +17766,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/model.ComputeProject'
+                  $ref: '#/definitions/controlplane_compute.Project'
               type: object
         "400":
           description: Bad Request
@@ -17766,7 +17821,7 @@ paths:
             - properties:
                 data:
                   items:
-                    $ref: '#/definitions/model.ComputeDeploymentView'
+                    $ref: '#/definitions/controlplane_compute.DeploymentView'
                   type: array
               type: object
         "400":
@@ -17834,7 +17889,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/model.ComputeDeployment'
+                  $ref: '#/definitions/controlplane_compute.Deployment'
               type: object
         "400":
           description: Bad Request
@@ -17885,7 +17940,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/model.ComputeDeploymentView'
+                  $ref: '#/definitions/controlplane_compute.DeploymentView'
               type: object
         "400":
           description: Bad Request
@@ -17980,7 +18035,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/apps_openflare_compute.revokeTarget'
+          $ref: '#/definitions/controlplane_compute.revokeTarget'
       produces:
       - application/json
       responses:
@@ -17991,7 +18046,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/model.ComputeProject'
+                  $ref: '#/definitions/controlplane_compute.Project'
               type: object
         "400":
           description: Bad Request
@@ -18034,7 +18089,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/apps_openflare_compute.runtimeInput'
+          $ref: '#/definitions/controlplane_compute.runtimeInput'
       produces:
       - application/json
       responses:
@@ -18045,7 +18100,7 @@ paths:
             - $ref: '#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any'
             - properties:
                 data:
-                  $ref: '#/definitions/model.ComputeProject'
+                  $ref: '#/definitions/controlplane_compute.Project'
               type: object
         "400":
           description: Bad Request

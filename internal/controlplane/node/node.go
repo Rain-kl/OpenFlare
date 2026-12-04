@@ -1,0 +1,306 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: Elastic-2.0
+
+// Package node owns node identity, eligibility, region bindings, and capability read models.
+package node
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"net/netip"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/node/internal/store"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
+)
+
+const (
+	// EdgeNodeType identifies an OpenFlare Edge node.
+	EdgeNodeType = "edge_node"
+	// ComputeNodeType identifies a standalone OpenFlare Compute executor node.
+	ComputeNodeType = "compute_node"
+	// EnginePingora identifies the Pingora-based Edge/Compute runtime.
+	EnginePingora = "pingora"
+	// OnlineNodeWindow bounds heartbeat freshness for live routing and onboarding.
+	OnlineNodeWindow = 60 * time.Second
+)
+
+// ErrRegionNotFound indicates the requested owner region tag does not exist.
+var ErrRegionNotFound = store.ErrRegionNotFound
+
+// EdgeRoutingContext captures the Edge attributes needed to compile Compute invocation paths.
+type EdgeRoutingContext struct {
+	ID                    uint
+	NodeID                string
+	OwnerUserID           uint64
+	HostFingerprint       string
+	OFCPeerPort           uint16
+	HasComputeEdgeIngress bool
+	HasEdgeMeshCompute    bool
+}
+
+// ExecutorCandidate describes an eligible Compute executor node and its effective region.
+type ExecutorCandidate struct {
+	ID               uint
+	NodeID           string
+	OwnerUserID      uint64
+	NodeType         string
+	Engine           string
+	RegionID         uint
+	HostFingerprint  string
+	InvokeSocket     string
+	CapabilitiesJSON string
+	CapacityJSON     string
+	CapacityAt       *time.Time
+	LastSeenAt       *time.Time
+	OFCPeerPort      uint16
+}
+
+// DirectComputeAuth holds derived per-node Ed25519 call signing material without exposing raw tokens.
+type DirectComputeAuth struct {
+	SigningKey    ed25519.PrivateKey
+	MeshPublicKey string
+}
+
+// MeshEdgeCandidate describes a colocated Edge node capable of forwarding OFC Compute traffic.
+type MeshEdgeCandidate struct {
+	NodeID             string
+	HostFingerprint    string
+	HasEdgeMeshCompute bool
+}
+
+// ProbeEndpoint describes an online Compute executor reachable for connectivity probing.
+type ProbeEndpoint struct {
+	ID              uint
+	OwnerUserID     uint64
+	HostFingerprint string
+	InvokeSocket    string
+	SigningKey      ed25519.PrivateKey
+}
+
+// BasicMeta projects non-secret node identity and status fields for cross-domain consumers.
+type BasicMeta struct {
+	ID                    uint
+	NodeID                string
+	Name                  string
+	OwnerUserID           uint64
+	NodeType              string
+	Engine                string
+	IP                    string
+	HostFingerprint       string
+	Quarantined           bool
+	LastSeenAt            *time.Time
+	TunnelIngressPort     uint16
+	TunnelIngressLivePort uint16
+	HasComputeEdgeIngress bool
+}
+
+// HasCapability reports whether capabilitiesJSON lists capability.
+func HasCapability(capabilitiesJSON, capability string) bool {
+	var capabilities []string
+	return json.Unmarshal([]byte(capabilitiesJSON), &capabilities) == nil && slices.Contains(capabilities, capability)
+}
+
+// IsComputeTargetExecutor reports whether a node can execute Compute workloads.
+func IsComputeTargetExecutor(engine, nodeType string, quarantined, hasExecutorCap bool) bool {
+	return engine == EnginePingora && !quarantined &&
+		(nodeType == ComputeNodeType || (nodeType == EdgeNodeType && hasExecutorCap))
+}
+
+// GetExecutorRegion resolves the node's single effective execution region ID (0 for main region).
+func GetExecutorRegion(ctx context.Context, nodeID uint) (uint, error) {
+	return store.GetExecutorRegion(ctx, nodeID)
+}
+
+// VerifyActiveExecutorRegion checks active executor ownership, token, and non-quarantine and returns its region.
+func VerifyActiveExecutorRegion(ctx context.Context, nodeID uint, ownerID uint64, accessToken string) (uint, bool, error) {
+	return store.VerifyActiveExecutorRegion(ctx, nodeID, ownerID, accessToken)
+}
+
+// ValidateTargetExecutors verifies that all ids belong to ownerID, match regionID, and can execute Compute workloads.
+func ValidateTargetExecutors(ctx context.Context, ownerID uint64, regionID uint, ids []uint) (bool, error) {
+	if len(ids) == 0 {
+		return true, nil
+	}
+	rows, err := store.ListTargetExecutorRows(ctx, ownerID, regionID, ids)
+	if err != nil {
+		return false, err
+	}
+	if len(rows) != len(ids) {
+		return false, nil
+	}
+	for _, row := range rows {
+		quarantined := row.QuarantinedAt != nil && !row.QuarantinedAt.IsZero()
+		if !IsComputeTargetExecutor(row.Engine, row.NodeType, quarantined, HasCapability(row.CapabilitiesJSON, protocol.ComputeExecutorCapability)) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// LockRegionForReference acquires a shared lock on ownerID's regionID tag inside the active transaction.
+func LockRegionForReference(ctx context.Context, ownerID uint64, regionID uint) error {
+	return store.LockRegionForReference(ctx, ownerID, regionID)
+}
+
+// ListEligibleComputeExecutors filters the requested Pingora Edge/Compute nodes by owner and isolation.
+func ListEligibleComputeExecutors(ctx context.Context, ownerID uint64, nodeIDs []uint) ([]ExecutorCandidate, error) {
+	rows, err := store.ListEligibleComputeExecutors(ctx, ownerID, nodeIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ExecutorCandidate, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, ExecutorCandidate{
+			ID:               row.ID,
+			NodeID:           row.NodeID,
+			OwnerUserID:      row.OwnerUserID,
+			NodeType:         row.NodeType,
+			Engine:           row.Engine,
+			RegionID:         row.RegionID,
+			HostFingerprint:  row.HostFingerprint,
+			InvokeSocket:     row.InvokeSocket,
+			CapabilitiesJSON: row.CapabilitiesJSON,
+			CapacityJSON:     row.CapacityJSON,
+			CapacityAt:       row.CapacityAt,
+			LastSeenAt:       row.LastSeenAt,
+			OFCPeerPort:      row.OFCPeerPort,
+		})
+	}
+	return out, nil
+}
+
+// BatchDirectComputeAuth derives per-node Ed25519 call signing keys without exposing raw node tokens.
+func BatchDirectComputeAuth(ctx context.Context, nodeIDs []uint) (map[uint]DirectComputeAuth, error) {
+	tokens, err := store.BatchNodeTokens(ctx, nodeIDs)
+	if err != nil {
+		return nil, err
+	}
+	auth := make(map[uint]DirectComputeAuth, len(tokens))
+	for id, token := range tokens {
+		trimmed := strings.TrimSpace(token)
+		if trimmed == "" {
+			continue
+		}
+		auth[id] = DirectComputeAuth{
+			SigningKey:    protocol.DirectComputeSigningKey(token),
+			MeshPublicKey: protocol.DirectComputePublicKey(token),
+		}
+	}
+	return auth, nil
+}
+
+// DirectComputeSigningKeyForToken derives a direct-invocation Ed25519 signing key from a node token.
+func DirectComputeSigningKeyForToken(token string) ed25519.PrivateKey {
+	if strings.TrimSpace(token) == "" {
+		return nil
+	}
+	return protocol.DirectComputeSigningKey(token)
+}
+
+// ListComputeMeshEdges returns live Edge mesh peers on the specified host fingerprints.
+func ListComputeMeshEdges(ctx context.Context, ownerID uint64, hosts []string, since time.Time) ([]MeshEdgeCandidate, error) {
+	rows, err := store.ListComputeMeshEdges(ctx, ownerID, hosts, since)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]MeshEdgeCandidate, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, MeshEdgeCandidate{
+			NodeID:             row.NodeID,
+			HostFingerprint:    row.HostFingerprint,
+			HasEdgeMeshCompute: HasCapability(row.CapabilitiesJSON, protocol.EdgeMeshComputeCapability),
+		})
+	}
+	return out, nil
+}
+
+// ListOnlineComputeNodesForProbes returns online same-host Compute executors for connectivity probing.
+func ListOnlineComputeNodesForProbes(ctx context.Context, ownerID uint64, excludeNodeID uint, hostFingerprint string, since time.Time) ([]ProbeEndpoint, error) {
+	targetHost := strings.TrimSpace(hostFingerprint)
+	if targetHost == "" {
+		return nil, nil
+	}
+	rows, err := store.ListOnlineComputeNodesForProbes(ctx, ownerID, excludeNodeID, since)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ProbeEndpoint, 0, len(rows))
+	for _, row := range rows {
+		if strings.TrimSpace(row.HostFingerprint) != targetHost {
+			continue
+		}
+		out = append(out, ProbeEndpoint{
+			ID:              row.ID,
+			OwnerUserID:     row.OwnerUserID,
+			HostFingerprint: row.HostFingerprint,
+			InvokeSocket:    row.InvokeSocket,
+			SigningKey:      DirectComputeSigningKeyForToken(row.AccessToken),
+		})
+	}
+	return out, nil
+}
+
+// ListComputeEdgeIngressCandidates lists same-owner Edge listeners accepting Compute attachments.
+func ListComputeEdgeIngressCandidates(ctx context.Context, ownerID uint64, now time.Time) ([]protocol.TunnelRelayCandidate, error) {
+	rows, err := store.ListListeningComputeEdges(ctx, ownerID, now.Add(-OnlineNodeWindow))
+	if err != nil {
+		return nil, err
+	}
+	candidates := make([]protocol.TunnelRelayCandidate, 0, len(rows))
+	for _, row := range rows {
+		if !usableIngressAddress(row.ID, row.IP) || !HasCapability(row.CapabilitiesJSON, protocol.ComputeEdgeIngressCapability) {
+			continue
+		}
+		_, pubKey, err := protocol.DeriveEdgeTunnelNoiseKeypair(row.AccessToken)
+		if err != nil {
+			return nil, err
+		}
+		candidates = append(candidates, protocol.TunnelRelayCandidate{
+			ID:                  protocol.EdgeAttachmentTargetBase + row.ID,
+			RelayID:             row.NodeID,
+			Name:                row.Name,
+			PublicAddr:          row.IP,
+			TransportPort:       int(row.TunnelIngressPort),
+			SupportedTransports: []string{"noise"},
+			NoisePublicKey:      pubKey,
+			Weight:              100,
+		})
+	}
+	return candidates, nil
+}
+
+func usableIngressAddress(id uint, rawIP string) bool {
+	ip, err := netip.ParseAddr(rawIP)
+	return err == nil && !ip.IsUnspecified() && !ip.IsMulticast() && id < protocol.EdgeAttachmentTargetBase
+}
+
+// ListBasicMetaByIDs returns public node metadata indexed by numeric node ID.
+func ListBasicMetaByIDs(ctx context.Context, nodeIDs []uint) (map[uint]BasicMeta, error) {
+	rows, err := store.ListBasicMetaByIDs(ctx, nodeIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uint]BasicMeta, len(rows))
+	for _, row := range rows {
+		out[row.ID] = BasicMeta{
+			ID:                    row.ID,
+			NodeID:                row.NodeID,
+			Name:                  row.Name,
+			OwnerUserID:           row.OwnerUserID,
+			NodeType:              row.NodeType,
+			Engine:                row.Engine,
+			IP:                    row.IP,
+			HostFingerprint:       row.HostFingerprint,
+			Quarantined:           row.QuarantinedAt != nil && !row.QuarantinedAt.IsZero(),
+			LastSeenAt:            row.LastSeenAt,
+			TunnelIngressPort:     row.TunnelIngressPort,
+			TunnelIngressLivePort: row.TunnelIngressLivePort,
+			HasComputeEdgeIngress: HasCapability(row.CapabilitiesJSON, protocol.ComputeEdgeIngressCapability),
+		}
+	}
+	return out, nil
+}

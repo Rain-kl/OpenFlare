@@ -20,17 +20,15 @@ import (
 )
 
 const (
-	sourceUpload = "upload"
-	sourceURL    = "url"
-	sourceGitHub = "github_release"
+	sourceUpload        = "upload"
+	sourceURL           = "url"
+	sourceGitHub        = "github_release"
+	remoteFetchTimeout  = time.Minute
+	wasmBinaryMagicText = "\x00asm"
+	wasmMagicByteCount  = 4
 )
 
-var (
-	errInvalidSource = errors.New("invalidComputeSource")
-	errSourceFetch   = errors.New("computeSourceFetchFailed")
-	errSourceAsset   = errors.New("computeSourceAssetNotFound")
-	githubArtifacts  = githubrelease.NewClient()
-)
+var githubArtifacts = githubrelease.NewClient()
 
 type deploymentSource struct {
 	Kind       string
@@ -47,19 +45,19 @@ func (source deploymentSource) artifact(ctx context.Context) (io.ReaderAt, int64
 	if source.Kind == sourceUpload {
 		return source.File, source.Size, source.Filename, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	fetchCtx, cancel := context.WithTimeout(ctx, remoteFetchTimeout)
 	defer cancel()
 	if source.Kind == sourceGitHub {
-		return source.githubArtifact(ctx)
+		return source.githubArtifact(fetchCtx)
 	}
-	data, origin, err := artifactfetch.DownloadHTTPS(ctx, source.URL, computepackage.MaxPackageBytes)
+	data, origin, err := artifactfetch.DownloadHTTPS(fetchCtx, source.URL, computepackage.MaxPackageBytes)
 	switch {
 	case errors.Is(err, artifactfetch.ErrURL):
-		return nil, 0, "", errInvalidSource
+		return nil, 0, "", ErrInvalidSource
 	case errors.Is(err, artifactfetch.ErrSize):
-		return nil, 0, "", errInvalidPackage
+		return nil, 0, "", ErrInvalidPackage
 	case err != nil:
-		return nil, 0, "", errSourceFetch
+		return nil, 0, "", ErrSourceFetch
 	default:
 		return bytes.NewReader(data), int64(len(data)), origin, nil
 	}
@@ -71,28 +69,33 @@ func (source deploymentSource) githubArtifact(ctx context.Context) (io.ReaderAt,
 		selector = githubrelease.SelectorTag
 	}
 	target, err := githubArtifacts.Resolve(ctx, githubrelease.ResolveRequest{
-		Repository: source.Repository, Selector: selector, Tag: source.Tag, AssetName: source.Asset,
+		Repository: source.Repository,
+		Selector:   selector,
+		Tag:        source.Tag,
+		AssetName:  source.Asset,
 	})
 	switch {
 	case errors.Is(err, githubrelease.ErrInvalidRequest):
-		return nil, 0, "", errInvalidSource
+		return nil, 0, "", ErrInvalidSource
 	case errors.Is(err, githubrelease.ErrAssetNotFound):
-		return nil, 0, "", errSourceAsset
+		return nil, 0, "", ErrSourceAsset
 	case err != nil:
-		return nil, 0, "", fmt.Errorf("%w: %w", errSourceFetch, err)
+		return nil, 0, "", fmt.Errorf("%w: %w", ErrSourceFetch, err)
 	}
 	file, err := githubArtifacts.Download(ctx, githubrelease.DownloadRequest{
-		Repository: source.Repository, Asset: target.Asset, MaxBytes: computepackage.MaxPackageBytes,
+		Repository: source.Repository,
+		Asset:      target.Asset,
+		MaxBytes:   computepackage.MaxPackageBytes,
 	})
 	switch {
 	case errors.Is(err, githubrelease.ErrAssetTooLarge), errors.Is(err, githubrelease.ErrEmptyAsset):
-		return nil, 0, "", errInvalidPackage
+		return nil, 0, "", ErrInvalidPackage
 	case err != nil:
-		return nil, 0, "", fmt.Errorf("%w: %w", errSourceFetch, err)
+		return nil, 0, "", fmt.Errorf("%w: %w", ErrSourceFetch, err)
 	}
 	defer func() {
-		if err := file.Cleanup(); err != nil {
-			logger.WarnF(ctx, "remove temporary Compute release asset: %v", err)
+		if cleanErr := file.Cleanup(); cleanErr != nil {
+			logger.WarnF(ctx, "remove temporary Compute release asset: %v", cleanErr)
 		}
 	}()
 	data, err := os.ReadFile(file.Path) //nolint:gosec // provider-created and size-checked temporary asset
@@ -105,18 +108,18 @@ func (source deploymentSource) githubArtifact(ctx context.Context) (io.ReaderAt,
 
 func normalizeDeploymentArtifact(src io.ReaderAt, size int64) (io.ReaderAt, int64, error) {
 	if size <= 0 || size > computepackage.MaxPackageBytes {
-		return nil, 0, errInvalidPackage
+		return nil, 0, ErrInvalidPackage
 	}
-	var magic [4]byte
+	var magic [wasmMagicByteCount]byte
 	if _, err := src.ReadAt(magic[:], 0); err != nil {
-		return nil, 0, errInvalidPackage
+		return nil, 0, ErrInvalidPackage
 	}
-	if string(magic[:]) != "\x00asm" {
+	if string(magic[:]) != wasmBinaryMagicText {
 		return src, size, nil
 	}
 	var archive bytes.Buffer
 	if _, err := computepackage.Build(&archive, io.NewSectionReader(src, 0, size)); err != nil {
-		return nil, 0, fmt.Errorf("%w: %w", errInvalidPackage, err)
+		return nil, 0, fmt.Errorf("%w: %w", ErrInvalidPackage, err)
 	}
 	return bytes.NewReader(archive.Bytes()), int64(archive.Len()), nil
 }

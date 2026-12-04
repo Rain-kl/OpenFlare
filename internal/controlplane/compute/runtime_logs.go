@@ -1,3 +1,6 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: Elastic-2.0
+
 package compute
 
 import (
@@ -13,13 +16,11 @@ import (
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
-	"gorm.io/gorm"
 )
 
 const (
@@ -27,6 +28,8 @@ const (
 	computeLogViewerLimit      = 64
 	computeLogSubscribeTimeout = 5 * time.Second
 	computeLogKeepAlive        = 15 * time.Second
+	computeLogChannelTimeout   = time.Second
+	computeTopicDecimalBase    = 10
 )
 
 type runtimeLogEntry struct {
@@ -42,12 +45,12 @@ var localComputeLogs = struct {
 }{viewers: make(map[uint]map[chan string]struct{})}
 
 func computeLogTopic(projectID uint) string {
-	return db.PrefixedKey("compute:runtime_logs:" + strconv.FormatUint(uint64(projectID), 10))
+	return db.PrefixedKey("compute:runtime_logs:" + strconv.FormatUint(uint64(projectID), computeTopicDecimalBase))
 }
 
 // ForwardRuntimeLogs attributes guest output using the authenticated executor's assignments.
-func ForwardRuntimeLogs(ctx context.Context, node *model.OpenFlareNode, entries []protocol.ComputeRuntimeLog) error {
-	assignments, err := repository.ListComputeAssignments(ctx, node)
+func ForwardRuntimeLogs(ctx context.Context, exec ExecutorContext, entries []protocol.ComputeRuntimeLog) error {
+	assignments, err := ListAssignments(ctx, exec)
 	if err != nil {
 		return err
 	}
@@ -58,7 +61,10 @@ func ForwardRuntimeLogs(ctx context.Context, node *model.OpenFlareNode, entries 
 	batches := make(map[uint][]runtimeLogEntry)
 	for _, entry := range entries {
 		if projectID := projects[entry.DeploymentID]; projectID != 0 {
-			batches[projectID] = append(batches[projectID], runtimeLogEntry{ComputeRuntimeLog: entry, NodeID: node.NodeID})
+			batches[projectID] = append(batches[projectID], runtimeLogEntry{
+				ComputeRuntimeLog: entry,
+				NodeID:            exec.NodeID,
+			})
 		}
 	}
 	for projectID, batch := range batches {
@@ -113,12 +119,12 @@ func RuntimeLogsHandler(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	project, err := repository.GetComputeProject(db.WithPrimaryReads(ctx), projectID)
+	project, err := GetProject(db.WithPrimaryReads(ctx), projectID)
 	if err == nil && project.OwnerUserID != user.ID {
-		err = gorm.ErrRecordNotFound
+		err = ErrNotFound
 	}
 	if err != nil {
-		respond(c, nil, err)
+		Respond(c, nil, err)
 		return
 	}
 	select {
@@ -156,7 +162,7 @@ func subscribeComputeLogs(ctx context.Context, projectID uint) (<-chan string, <
 		closeSubscription()
 		return nil, nil, nil, err
 	}
-	remote := subscription.Channel(redis.WithChannelSize(computeLogQueueSize), redis.WithChannelSendTimeout(time.Second))
+	remote := subscription.Channel(redis.WithChannelSize(computeLogQueueSize), redis.WithChannelSendTimeout(computeLogChannelTimeout))
 	return nil, remote, closeSubscription, nil
 }
 

@@ -5,10 +5,7 @@ package tunnel
 
 import (
 	"context"
-	"crypto/ecdh"
-	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"net/netip"
@@ -16,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -31,13 +29,7 @@ const (
 )
 
 func edgeTunnelKeys(node *model.OpenFlareNode) (string, string, error) {
-	mac := hmac.New(sha256.New, []byte(node.AccessToken))
-	mac.Write([]byte("openflare/tunnel-ingress/noise/v1"))
-	key, err := ecdh.X25519().NewPrivateKey(mac.Sum(nil))
-	if err != nil {
-		return "", "", err
-	}
-	return base64.StdEncoding.EncodeToString(key.Bytes()), base64.StdEncoding.EncodeToString(key.PublicKey().Bytes()), nil
+	return protocol.DeriveEdgeTunnelNoiseKeypair(node.AccessToken)
 }
 
 // DescribeEdgeTunnelIngress returns the single-port server configuration for one Edge.
@@ -90,7 +82,7 @@ func DescribeEdgeTunnelIngress(ctx context.Context, node *model.OpenFlareNode) (
 		services = append(services, l4ServiceSpec(&tun, &svc.TunnelService, model.TunnelTransportNoise))
 	}
 	if node.HasCapability(protocol.ComputeEdgeIngressCapability) {
-		attachments, err := repository.ListComputeEdgeAttachments(ctx, node.OwnerUserID, node.ID, time.Now().UTC(), time.Time{})
+		attachments, err := cpcompute.ListEdgeAttachments(ctx, node.OwnerUserID, node.ID, time.Now().UTC(), time.Time{})
 		if err != nil {
 			return nil, err
 		}
@@ -113,7 +105,7 @@ func VerifyEdgeTunnelReport(ctx context.Context, node *model.OpenFlareNode, repo
 	if err != nil || !node.HasCapability(protocol.ComputeEdgeIngressCapability) {
 		return changed, err
 	}
-	computeChanged, err := repository.UpdateEdgeHeartbeatComputeStates(ctx, node.ID, now, computeProofs)
+	computeChanged, err := cpcompute.RecordEdgeHeartbeatComputeStates(ctx, node.ID, now, computeProofs)
 	return changed || computeChanged, err
 }
 
@@ -186,27 +178,6 @@ func connectorEdgeCandidates(ctx context.Context, tun *model.Tunnel, now time.Ti
 	return candidates, nil
 }
 
-// ComputeEdgeCandidates lists same-owner Edge listeners accepting Compute attachments.
-func ComputeEdgeCandidates(ctx context.Context, ownerID uint64, now time.Time) ([]protocol.TunnelRelayCandidate, error) {
-	nodes, err := repository.ListListeningTunnelEdges(ctx, ownerID, now.Add(-tunnelEdgeFreshness))
-	if err != nil {
-		return nil, err
-	}
-	var candidates []protocol.TunnelRelayCandidate
-	for i := range nodes {
-		node := &nodes[i]
-		if !usableIngressAddress(node) || !node.HasCapability(protocol.ComputeEdgeIngressCapability) {
-			continue
-		}
-		candidate, err := edgeIngressCandidate(node)
-		if err != nil {
-			return nil, err
-		}
-		candidates = append(candidates, candidate)
-	}
-	return candidates, nil
-}
-
 func edgeIngressCandidate(node *model.OpenFlareNode) (protocol.TunnelRelayCandidate, error) {
 	_, key, err := edgeTunnelKeys(node)
 	return protocol.TunnelRelayCandidate{
@@ -250,7 +221,7 @@ func collectVerifiedAttachmentProofs(items []protocol.RelayVerifiedAttachment) (
 	for _, item := range items {
 		serviceName := strings.TrimSpace(item.ServiceName)
 		connectorID := strings.TrimSpace(item.ConnectorID)
-		if strings.HasPrefix(serviceName, model.ComputeRelayServicePrefix) || strings.HasPrefix(connectorID, "compute:") {
+		if strings.HasPrefix(serviceName, cpcompute.ComputeRelayServicePrefix) || strings.HasPrefix(connectorID, "compute:") {
 			if serviceName != "" {
 				computeProofs[serviceName] = struct{ RTTMs, ActiveStreams int64 }{
 					RTTMs:         int64(item.RTTMs),
@@ -272,10 +243,10 @@ func collectVerifiedAttachmentProofs(items []protocol.RelayVerifiedAttachment) (
 	return proofs, computeProofs
 }
 
-func computeAttachmentServices(attachments []repository.ComputeEdgeSession) []protocol.RelayServiceSpec {
+func computeAttachmentServices(attachments []cpcompute.EdgeSession) []protocol.RelayServiceSpec {
 	out := make([]protocol.RelayServiceSpec, 0, len(attachments))
 	for _, att := range attachments {
-		if att.SessionToken == "" || att.NodeToken == "" {
+		if att.SessionToken == "" || att.ComputeCallKey == "" {
 			continue
 		}
 		out = append(out, protocol.RelayServiceSpec{
@@ -286,7 +257,7 @@ func computeAttachmentServices(attachments []repository.ComputeEdgeSession) []pr
 			Token:          att.SessionToken,
 			Transport:      model.TunnelTransportNoise,
 			State:          model.TunnelAttachmentStateActive,
-			ComputeCallKey: protocol.DirectComputePublicKey(att.NodeToken),
+			ComputeCallKey: att.ComputeCallKey,
 		})
 	}
 	return out

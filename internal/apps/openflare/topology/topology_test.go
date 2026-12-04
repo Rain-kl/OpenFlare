@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
+	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -83,19 +83,19 @@ func TestTopologyProjectsOnlyRealComputeObservationsAndDiagnosticStates(t *testi
 		byName[n.Name] = n
 	}
 	require.Equal(t, candidateStatus, byName["Unprobed Compute"].Access)
-	require.Equal(t, model.ComputeDiagnosticNoCandidatePaths, byName["Isolated Compute"].Access)
-	require.Equal(t, model.ComputeDiagnosticNoCandidatePaths, byName["Isolated Compute"].DiagnosticCode)
+	require.Equal(t, cpobs.ComputeDiagnosticNoCandidatePaths, byName["Isolated Compute"].Access)
+	require.Equal(t, cpobs.ComputeDiagnosticNoCandidatePaths, byName["Isolated Compute"].DiagnosticCode)
 
 	// 2. Real same-host unix probe succeeds, and real relay attachment + relay probe are observed.
-	require.NoError(t, repository.UpsertComputePathObservations(ctx, []model.ComputePathObservation{
+	require.NoError(t, cpobs.UpsertComputePathObservations(ctx, []cpobs.ComputePathObservation{
 		{
-			EdgeNodeID: edge.ID, ComputeNodeID: unprobedCompute.ID, PathKind: model.ComputePathKindLocalUnix,
-			Source: "probe", Outcome: model.ComputeOutcomeConnected, DiagnosticCode: model.ComputeDiagnosticOK,
+			EdgeNodeID: edge.ID, ComputeNodeID: unprobedCompute.ID, PathKind: cpobs.ComputePathKindLocalUnix,
+			Source: "probe", Outcome: cpobs.ComputeOutcomeConnected, DiagnosticCode: cpobs.ComputeDiagnosticOK,
 			RTTMs: 0.4, HTTPCode: 204, ObservedAt: now,
 		},
 		{
-			EdgeNodeID: edge.ID, ComputeNodeID: isolatedCompute.ID, PathKind: model.ComputePathKindEdgeMesh,
-			Source: "probe", Outcome: model.ComputeOutcomeExecutorNotReady, DiagnosticCode: model.ComputeDiagnosticExecutorNotReady,
+			EdgeNodeID: edge.ID, ComputeNodeID: isolatedCompute.ID, PathKind: cpobs.ComputePathKindEdgeMesh,
+			Source: "probe", Outcome: cpobs.ComputeOutcomeExecutorNotReady, DiagnosticCode: cpobs.ComputeDiagnosticExecutorNotReady,
 			RTTMs: 14.2, HTTPCode: 503, ObservedAt: now,
 		},
 	}))
@@ -115,9 +115,9 @@ func TestTopologyProjectsOnlyRealComputeObservationsAndDiagnosticStates(t *testi
 		byName[n.Name] = n
 	}
 	require.Equal(t, "verified_unix", byName["Unprobed Compute"].Access)
-	require.Equal(t, model.ComputeDiagnosticOK, byName["Unprobed Compute"].DiagnosticCode)
-	require.Equal(t, model.ComputeDiagnosticExecutorNotReady, byName["Isolated Compute"].Access)
-	require.Equal(t, model.ComputeDiagnosticExecutorNotReady, byName["Isolated Compute"].DiagnosticCode)
+	require.Equal(t, cpobs.ComputeDiagnosticOK, byName["Unprobed Compute"].DiagnosticCode)
+	require.Equal(t, cpobs.ComputeDiagnosticExecutorNotReady, byName["Isolated Compute"].Access)
+	require.Equal(t, cpobs.ComputeDiagnosticExecutorNotReady, byName["Isolated Compute"].DiagnosticCode)
 
 	require.Greater(t, len(snap.Links), 3)
 	byProto := make(map[string]Link, len(snap.Links))
@@ -133,7 +133,7 @@ func TestTopologyProjectsOnlyRealComputeObservationsAndDiagnosticStates(t *testi
 	require.Equal(t, nodeID("compute", isolatedCompute.ID), byProto["noise"].Target)
 
 	require.Equal(t, "failed", byProto["quic"].Status)
-	require.Equal(t, model.ComputeDiagnosticExecutorNotReady, byProto["quic"].DiagnosticCode)
+	require.Equal(t, cpobs.ComputeDiagnosticExecutorNotReady, byProto["quic"].DiagnosticCode)
 
 	// 3. Changing Edge host_fingerprint drops stale local_unix observation instead of reporting verified_unix.
 	require.NoError(t, db.Model(&edge).Update("host_fingerprint", "host-b").Error)
@@ -141,7 +141,7 @@ func TestTopologyProjectsOnlyRealComputeObservationsAndDiagnosticStates(t *testi
 	require.NoError(t, err)
 	for _, n := range snap.Nodes {
 		if n.Name == "Unprobed Compute" {
-			require.Equal(t, model.ComputeDiagnosticNoCandidatePaths, n.Access)
+			require.Equal(t, cpobs.ComputeDiagnosticNoCandidatePaths, n.Access)
 		}
 	}
 	for _, l := range snap.Links {

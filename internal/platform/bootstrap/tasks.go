@@ -16,10 +16,12 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tls"
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
 	"github.com/Rain-kl/OpenFlare/internal/apps/user"
+	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 )
 
 // registerBuiltInTasks delegates task handler and metadata registration to each module.
 func registerBuiltInTasks() {
+	upload.RegisterRetiredPackageCleaner("compute", cpcompute.CleanupObsoletePackages)
 	registrars := []func(){
 		upload.RegisterTasks,
 		user.RegisterTasks,

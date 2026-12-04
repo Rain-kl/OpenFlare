@@ -77,7 +77,6 @@ var legacyOpenFlareRepoExceptions = map[string]string{
 	"apply_log":      "stage-3",
 	"automation":     "stage-5",
 	"cloudflare":     "stage-4",
-	"compute":        "stage-1",
 	"config_version": "stage-3",
 	"credential":     "stage-3",
 	"dashboard":      "stage-4",

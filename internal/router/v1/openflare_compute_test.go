@@ -18,136 +18,191 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/agent"
-	computeapp "github.com/Rain-kl/OpenFlare/internal/apps/openflare/compute"
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
+	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
+	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/computepackage"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
+	"github.com/gin-contrib/sessions"
+	"github.com/gin-contrib/sessions/cookie"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
-func TestComputeReleaseAPI(t *testing.T) {
-	router, conn, cleanup := setupAdminMiddlewareTest(t)
-	t.Cleanup(cleanup)
-	sqlDB, err := conn.DB()
-	require.NoError(t, err)
-	sqlDB.SetMaxOpenConns(1)
-	require.NoError(t, conn.AutoMigrate(&model.SystemConfig{}, &model.TaskExecution{}, &model.Upload{}, &model.UploadStat{},
-		&model.OpenFlareNode{}, &model.ProxyRoute{}, &model.ComputeTarget{}, &model.ComputeTargetNode{},
-		&model.OpenFlareNodeTag{}, &model.OpenFlareNodeTagBinding{},
-		&model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{},
-		&model.ComputeEdgeAttachment{}, &model.ComputePathObservation{}, &model.Tunnel{}))
+func setupComputeAPIRouter(t *testing.T, conn *gorm.DB) *gin.Engine {
+	t.Helper()
+	sessionCookieName := "test_compute_session"
+	if config.Config.App.SessionCookieName != "" {
+		sessionCookieName = config.Config.App.SessionCookieName
+	}
+	cookieStore := cookie.NewStore([]byte("test_compute_session_secret"))
+	cookieStore.Options(oauth.GetSessionOptions(3600))
+	router := testhelper.NewTestGinEngine(sessions.Sessions(sessionCookieName, cookieStore))
+
 	storage := objectstore.DefaultConfig()
 	storage.Local.Root = t.TempDir()
 	configJSON, err := json.Marshal(storage)
 	require.NoError(t, err)
-	require.NoError(t, conn.Create(&model.SystemConfig{Key: model.ConfigKeyStorageConfig, Value: string(configJSON), Type: "system"}).Error)
+	require.NoError(t, conn.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "key"}},
+		DoUpdates: clause.AssignmentColumns([]string{"value"}),
+	}).Create(&model.SystemConfig{Key: model.ConfigKeyStorageConfig, Value: string(configJSON), Type: "system"}).Error)
+
 	objectstore.ResetCache()
 	t.Cleanup(objectstore.ResetCache)
 	t.Cleanup(repository.ResetSystemConfigRAMCacheForTest)
+
 	registerOpenFlareComputeRoutes(router.Group("/d"))
 	registerOpenFlareAgentRoutes(router.Group(""))
+	return router
+}
 
-	owner := seedUser(t, conn, "compute-admin", true)
-	token := seedAccessToken(t, conn, owner, true)
-	admin := computeTestClient{t: t, router: router, header: "X-Access-Token", token: token}
-
-	var project model.ComputeProject
-	admin.send(http.MethodPost, "/d/compute", "application/json", bytes.NewBufferString(`{"name":"function"}`), http.StatusOK).decode(&project)
-	require.NotZero(t, project.ID)
-	basePath := fmt.Sprintf("/d/compute/%d", project.ID)
-	var loadedProject model.ComputeProject
-	admin.send(http.MethodGet, basePath, "", nil, http.StatusOK).decode(&loadedProject)
-	require.Equal(t, project.ID, loadedProject.ID)
-
-	// Retired prepare/activate routes must no longer be mounted.
-	admin.post(basePath+"/prepare", `{"deployment_id":1,"intent_revision":0}`, http.StatusNotFound)
-	admin.post(basePath+"/activate", `{"deployment_id":1,"intent_revision":0}`, http.StatusNotFound)
-
-	const component = "\x00asm\x0d\x00\x01\x00"
-	var archive bytes.Buffer
-	_, err = computepackage.Build(&archive, bytes.NewBufferString(component))
-	require.NoError(t, err)
-	admin.upload(basePath, []byte("invalid"), http.StatusBadRequest)
-	var first, second model.ComputeDeployment
-	admin.upload(basePath, []byte(component), http.StatusOK).decode(&first)
-	admin.upload(basePath, archive.Bytes(), http.StatusOK).decode(&second)
-	require.Equal(t, "upload", first.Source)
-	require.Equal(t, second.PackageSHA256, first.PackageSHA256)
-
-	var history []model.ComputeDeploymentView
-	admin.send(http.MethodGet, basePath+"/deployments", "", nil, http.StatusOK).decode(&history)
-	require.Len(t, history, 2)
-	require.Equal(t, second.ID, history[0].ID)
-	require.Equal(t, first.SourceRef, history[1].SourceRef)
-	var loadedDeployment model.ComputeDeploymentView
-	admin.send(http.MethodGet, fmt.Sprintf("%s/deployments/%d", basePath, first.ID), "", nil, http.StatusOK).decode(&loadedDeployment)
-	require.Equal(t, first.PackageSHA256, loadedDeployment.PackageSHA256)
-
-	var stored model.Upload
-	require.NoError(t, conn.Where("type = ?", upload.ReservedComputeDeploymentType).First(&stored).Error)
-	_, err = upload.Remove(t.Context(), stored.ID)
-	require.ErrorIs(t, err, upload.ErrReservedUploadType)
-
-	// Deploying without any reachable Edge ingress or online executors must still succeed.
-	admin.post(basePath+"/deploy", fmt.Sprintf(`{"deployment_id":%d,"intent_revision":0}`, first.ID), http.StatusOK).decode(&project)
-	require.EqualValues(t, 1, project.IntentRevision)
-	require.Len(t, project.Targets, 1)
-	require.EqualValues(t, 0, project.Targets[0].RegionID)
-	require.Equal(t, first.ID, project.Targets[0].DeploymentID)
-
-	// Embedded Edge executor and standalone Compute nodes reconcile targets and fence stale claims/sequences.
-	embedded := computeTestNode(t, "embedded-edge", "edge_node", owner.ID)
-	outsiderNode := computeTestNode(t, "outsider-compute", model.OpenFlareComputeNodeType, owner.ID+1)
-	for _, n := range []*model.OpenFlareNode{&embedded, &outsiderNode} {
-		require.NoError(t, conn.Create(n).Error)
-		nodeID := n.NodeID
-		t.Cleanup(func() { agent.InvalidateNodeAccessTokenCache(nodeID) })
+func executorCtxFromNode(n model.OpenFlareNode) cpcompute.ExecutorContext {
+	return cpcompute.ExecutorContext{
+		ID:                    n.ID,
+		NodeID:                n.NodeID,
+		OwnerUserID:           n.OwnerUserID,
+		NodeType:              n.NodeType,
+		Engine:                n.Engine,
+		AccessToken:           n.AccessToken,
+		HasComputeExecutor:    n.HasCapability(protocol.ComputeExecutorCapability),
+		HasComputeEdgeIngress: n.HasCapability(protocol.ComputeEdgeIngressCapability),
 	}
-	embeddedClient := computeTestClient{t: t, router: router, header: "X-Agent-Token", token: embedded.AccessToken}
-	outsider := computeTestClient{t: t, router: router, header: "X-Agent-Token", token: outsiderNode.AccessToken}
+}
 
-	embeddedClient.post("/agent/nodes/heartbeat", fmt.Sprintf(`{"ip":"192.0.2.10","version":"test","engine":"pingora","contract_version":%d,"config_sync_version":%d,"compute_executor_supported":true}`,
-		edgeconfig.ContractVersion, protocol.EdgeConfigSyncVersion), http.StatusOK)
-	embeddedClient.expectAssignments(embedded, first.ID)
-	outsider.expectAssignments(outsiderNode)
+func edgeRoutingCtxFromNode(n model.OpenFlareNode) cpnode.EdgeRoutingContext {
+	return cpnode.EdgeRoutingContext{
+		ID:                    n.ID,
+		NodeID:                n.NodeID,
+		OwnerUserID:           n.OwnerUserID,
+		HostFingerprint:       n.HostFingerprint,
+		OFCPeerPort:           n.OFCPeerPort,
+		HasComputeEdgeIngress: n.HasCapability(protocol.ComputeEdgeIngressCapability),
+		HasEdgeMeshCompute:    n.HasCapability(protocol.EdgeMeshComputeCapability),
+	}
+}
 
-	firstPath := fmt.Sprintf("/agent/compute/projects/%d/deployments/%d", project.ID, first.ID)
-	outsider.send(http.MethodGet, firstPath+"/package?revision=1", "", nil, http.StatusNotFound)
-	embeddedClient.send(http.MethodGet, firstPath+"/package?revision=2", "", nil, http.StatusNotFound)
-	pkgResp := embeddedClient.send(http.MethodGet, firstPath+"/package?revision=1", "", nil, http.StatusOK)
-	require.Equal(t, archive.Bytes(), pkgResp.rec.Body.Bytes())
-	require.Equal(t, "private, no-store", pkgResp.rec.Header().Get("Cache-Control"))
+func TestComputeReleaseAPI(t *testing.T) {
+	testdb.ForEachMigratedDB(t, func(t *testing.T, _ string, conn *gorm.DB) {
+		router := setupComputeAPIRouter(t, conn)
 
-	require.NoError(t, conn.Model(&embedded).UpdateColumn("capabilities_json", "[]").Error)
-	embeddedClient.send(http.MethodGet, firstPath+"/package?revision=1", "", nil, http.StatusForbidden)
-	require.NoError(t, conn.Model(&embedded).UpdateColumn("capabilities_json", fmt.Sprintf("[%q]", protocol.ComputeExecutorCapability)).Error)
+		owner := seedUser(t, conn, "compute-admin", true)
+		token := seedAccessToken(t, conn, owner, true)
+		admin := computeTestClient{t: t, router: router, header: "X-Access-Token", token: token}
 
-	embeddedClient.post(firstPath+"/claim", `{"revision":1,"previous_attempt":0}`, http.StatusOK)
-	embeddedClient.post(firstPath+"/claim", `{"revision":1,"previous_attempt":1}`, http.StatusOK)
-	embeddedClient.post(firstPath+"/readiness", `{"revision":1,"attempt":1,"sequence":1,"ready":true}`, http.StatusConflict)
-	embeddedClient.post(firstPath+"/readiness", `{"revision":1,"attempt":2,"sequence":2,"ready":false}`, http.StatusOK)
-	embeddedClient.post(firstPath+"/readiness", `{"revision":1,"attempt":2,"sequence":1,"ready":true}`, http.StatusConflict)
-	embeddedClient.post(firstPath+"/readiness", `{"revision":1,"attempt":2,"sequence":3,"ready":true}`, http.StatusOK)
-	testComputeRuntimeLogStream(t, admin, embeddedClient, outsider, basePath, first.ID, embedded.NodeID)
+		outsiderUser := seedUser(t, conn, "compute-outsider-admin", true)
+		outsiderToken := seedAccessToken(t, conn, outsiderUser, true)
+		outsiderAdmin := computeTestClient{t: t, router: router, header: "X-Access-Token", token: outsiderToken}
 
-	// Revoke removes all targets and replicas and increments intent revision.
-	var revoked model.ComputeProject
-	admin.post(basePath+"/revoke", fmt.Sprintf(`{"intent_revision":%d}`, project.IntentRevision), http.StatusOK).decode(&revoked)
-	project = revoked
-	require.Empty(t, project.Targets)
-	admin.send(http.MethodGet, basePath, "", nil, http.StatusOK).decode(&loadedProject)
-	require.Empty(t, loadedProject.Targets)
-	embeddedClient.expectAssignments(embedded)
-	embeddedClient.send(http.MethodGet, firstPath+"/package?revision=1", "", nil, http.StatusNotFound)
+		var project cpcompute.Project
+		admin.send(http.MethodPost, "/d/compute", "application/json", bytes.NewBufferString(`{"name":"function"}`), http.StatusOK).decode(&project)
+		require.NotZero(t, project.ID)
+		basePath := fmt.Sprintf("/d/compute/%d", project.ID)
+		var loadedProject cpcompute.Project
+		admin.send(http.MethodGet, basePath, "", nil, http.StatusOK).decode(&loadedProject)
+		require.Equal(t, project.ID, loadedProject.ID)
 
-	t.Run("regional rollout and convergence", func(t *testing.T) {
-		testRegionalComputeDeploy(t, conn, admin, owner.ID, archive.Bytes())
+		// Cross-owner isolation: another admin cannot mutate or delete this project.
+		outsiderAdmin.send(http.MethodPatch, basePath, "application/json", bytes.NewBufferString(`{"name":"hijack"}`), http.StatusNotFound)
+		outsiderAdmin.post(basePath+"/deploy", `{"deployment_id":1,"intent_revision":0}`, http.StatusNotFound)
+		outsiderAdmin.send(http.MethodDelete, basePath, "", nil, http.StatusNotFound)
+
+		// Retired prepare/activate routes must no longer be mounted.
+		admin.post(basePath+"/prepare", `{"deployment_id":1,"intent_revision":0}`, http.StatusNotFound)
+		admin.post(basePath+"/activate", `{"deployment_id":1,"intent_revision":0}`, http.StatusNotFound)
+
+		const component = "\x00asm\x0d\x00\x01\x00"
+		var archive bytes.Buffer
+		_, err := computepackage.Build(&archive, bytes.NewBufferString(component))
+		require.NoError(t, err)
+		admin.upload(basePath, []byte("invalid"), http.StatusBadRequest)
+		var first, second cpcompute.Deployment
+		admin.upload(basePath, []byte(component), http.StatusOK).decode(&first)
+		admin.upload(basePath, archive.Bytes(), http.StatusOK).decode(&second)
+		require.Equal(t, "upload", first.Source)
+		require.Equal(t, second.PackageSHA256, first.PackageSHA256)
+
+		var history []cpcompute.DeploymentView
+		admin.send(http.MethodGet, basePath+"/deployments", "", nil, http.StatusOK).decode(&history)
+		require.Len(t, history, 2)
+		require.Equal(t, second.ID, history[0].ID)
+		require.Equal(t, first.SourceRef, history[1].SourceRef)
+		var loadedDeployment cpcompute.DeploymentView
+		admin.send(http.MethodGet, fmt.Sprintf("%s/deployments/%d", basePath, first.ID), "", nil, http.StatusOK).decode(&loadedDeployment)
+		require.Equal(t, first.PackageSHA256, loadedDeployment.PackageSHA256)
+
+		var stored model.Upload
+		require.NoError(t, conn.Where("type = ?", upload.ReservedComputeDeploymentType).First(&stored).Error)
+		_, err = upload.Remove(t.Context(), stored.ID)
+		require.ErrorIs(t, err, upload.ErrReservedUploadType)
+
+		// Deploying without any reachable Edge ingress or online executors must still succeed.
+		admin.post(basePath+"/deploy", fmt.Sprintf(`{"deployment_id":%d,"intent_revision":0}`, first.ID), http.StatusOK).decode(&project)
+		require.EqualValues(t, 1, project.IntentRevision)
+		require.Len(t, project.Targets, 1)
+		require.EqualValues(t, 0, project.Targets[0].RegionID)
+		require.Equal(t, first.ID, project.Targets[0].DeploymentID)
+
+		// Embedded Edge executor and standalone Compute nodes reconcile targets and fence stale claims/sequences.
+		embedded := computeTestNode(t, "embedded-edge", "edge_node", owner.ID)
+		outsiderNode := computeTestNode(t, "outsider-compute", model.OpenFlareComputeNodeType, owner.ID+1)
+		for _, n := range []*model.OpenFlareNode{&embedded, &outsiderNode} {
+			require.NoError(t, conn.Create(n).Error)
+			nodeID := n.NodeID
+			t.Cleanup(func() { agent.InvalidateNodeAccessTokenCache(nodeID) })
+		}
+		embeddedClient := computeTestClient{t: t, router: router, header: "X-Agent-Token", token: embedded.AccessToken}
+		outsider := computeTestClient{t: t, router: router, header: "X-Agent-Token", token: outsiderNode.AccessToken}
+
+		embeddedClient.post("/agent/nodes/heartbeat", fmt.Sprintf(`{"ip":"192.0.2.10","version":"test","engine":"pingora","contract_version":%d,"config_sync_version":%d,"compute_executor_supported":true}`,
+			edgeconfig.ContractVersion, protocol.EdgeConfigSyncVersion), http.StatusOK)
+		embeddedClient.expectAssignments(embedded, first.ID)
+		outsider.expectAssignments(outsiderNode)
+
+		firstPath := fmt.Sprintf("/agent/compute/projects/%d/deployments/%d", project.ID, first.ID)
+		outsider.send(http.MethodGet, firstPath+"/package?revision=1", "", nil, http.StatusNotFound)
+		embeddedClient.send(http.MethodGet, firstPath+"/package?revision=2", "", nil, http.StatusNotFound)
+		pkgResp := embeddedClient.send(http.MethodGet, firstPath+"/package?revision=1", "", nil, http.StatusOK)
+		require.Equal(t, archive.Bytes(), pkgResp.rec.Body.Bytes())
+		require.Equal(t, "private, no-store", pkgResp.rec.Header().Get("Cache-Control"))
+
+		require.NoError(t, conn.Model(&embedded).UpdateColumn("capabilities_json", "[]").Error)
+		embeddedClient.send(http.MethodGet, firstPath+"/package?revision=1", "", nil, http.StatusForbidden)
+		require.NoError(t, conn.Model(&embedded).UpdateColumn("capabilities_json", fmt.Sprintf("[%q]", protocol.ComputeExecutorCapability)).Error)
+
+		embeddedClient.post(firstPath+"/claim", `{"revision":1,"previous_attempt":0}`, http.StatusOK)
+		embeddedClient.post(firstPath+"/claim", `{"revision":1,"previous_attempt":1}`, http.StatusOK)
+		embeddedClient.post(firstPath+"/readiness", `{"revision":1,"attempt":1,"sequence":1,"ready":true}`, http.StatusConflict)
+		embeddedClient.post(firstPath+"/readiness", `{"revision":1,"attempt":2,"sequence":2,"ready":false}`, http.StatusOK)
+		embeddedClient.post(firstPath+"/readiness", `{"revision":1,"attempt":2,"sequence":1,"ready":true}`, http.StatusConflict)
+		embeddedClient.post(firstPath+"/readiness", `{"revision":1,"attempt":2,"sequence":3,"ready":true}`, http.StatusOK)
+		testComputeRuntimeLogStream(t, admin, embeddedClient, outsider, basePath, first.ID, embedded.NodeID)
+
+		// Revoke removes all targets and replicas and increments intent revision.
+		var revoked cpcompute.Project
+		admin.post(basePath+"/revoke", fmt.Sprintf(`{"intent_revision":%d}`, project.IntentRevision), http.StatusOK).decode(&revoked)
+		project = revoked
+		require.Empty(t, project.Targets)
+		admin.send(http.MethodGet, basePath, "", nil, http.StatusOK).decode(&loadedProject)
+		require.Empty(t, loadedProject.Targets)
+		embeddedClient.expectAssignments(embedded)
+		embeddedClient.send(http.MethodGet, firstPath+"/package?revision=1", "", nil, http.StatusNotFound)
+
+		t.Run("regional rollout and convergence", func(t *testing.T) {
+			testRegionalComputeDeploy(t, conn, admin, owner.ID, archive.Bytes())
+		})
 	})
 }
 
@@ -185,6 +240,29 @@ func testComputeRuntimeLogStream(t *testing.T, admin, executor, outsider compute
 	require.Contains(t, readEvent("logs"), fmt.Sprintf(`"message":"guest output","node_id":%q`, nodeID))
 }
 
+type observedRouteReplica struct {
+	NodeID       uint
+	RegionID     uint
+	DeploymentID uint
+}
+
+func flattenRollingReplicas(t *testing.T, edgeNode model.OpenFlareNode) ([]cpcompute.Release, []observedRouteReplica) {
+	t.Helper()
+	releases, routes, _, err := publication.BuildRollingComputeRouting(t.Context(), edgeRoutingCtxFromNode(edgeNode))
+	require.NoError(t, err)
+	var out []observedRouteReplica
+	for _, route := range routes {
+		for _, rep := range route.Replicas {
+			out = append(out, observedRouteReplica{
+				NodeID:       rep.NodeID,
+				RegionID:     route.RegionID,
+				DeploymentID: rep.DeploymentID,
+			})
+		}
+	}
+	return releases, out
+}
+
 func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestClient, ownerID uint64, archive []byte) {
 	t.Helper()
 	admin.t = t
@@ -193,6 +271,8 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 
 	makeExecutor := func(name string, tagged bool) (model.OpenFlareNode, computeTestClient) {
 		node := computeTestNode(t, name, model.OpenFlareComputeNodeType, ownerID)
+		node.HostFingerprint = "regional-host"
+		node.ComputeInvokeSocket = "/run/openflare-compute/function.sock"
 		node.CapabilitiesJSON = fmt.Sprintf("[%q]", protocol.ComputeExecutorCapability)
 		require.NoError(t, conn.Create(&node).Error)
 		if tagged {
@@ -209,16 +289,16 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	require.NoError(t, conn.Create(&edgeNode).Error)
 	t.Cleanup(func() { agent.InvalidateNodeAccessTokenCache(edgeNode.NodeID) })
 
-	var project model.ComputeProject
+	var project cpcompute.Project
 	admin.post("/d/compute", `{"name":"regional"}`, http.StatusOK).decode(&project)
 	path := fmt.Sprintf("/d/compute/%d", project.ID)
-	var old, next, third model.ComputeDeployment
+	var old, next, third cpcompute.Deployment
 	admin.upload(path, archive, http.StatusOK).decode(&old)
 	admin.upload(path, archive, http.StatusOK).decode(&next)
 	admin.upload(path, archive, http.StatusOK).decode(&third)
 
-	deploy := func(id, scope uint, revision uint64, status int) model.ComputeProject {
-		var out model.ComputeProject
+	deploy := func(id, scope uint, revision uint64, status int) cpcompute.Project {
+		var out cpcompute.Project
 		res := admin.post(path+"/deploy", fmt.Sprintf(`{"deployment_id":%d,"intent_revision":%d,"region_id":%d}`, id, revision, scope), status)
 		if status == http.StatusOK {
 			res.decode(&out)
@@ -240,7 +320,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	deploy(old.ID, region.ID, 0, http.StatusOK)
 	deploy(next.ID, region.ID, 0, http.StatusConflict)
 
-	var projects []model.ComputeProject
+	var projects []cpcompute.Project
 	admin.send(http.MethodGet, "/d/compute", "", nil, http.StatusOK).decode(&projects)
 	require.Equal(t, project.ID, projects[0].ID)
 	require.Len(t, projects[0].Targets, 1)
@@ -248,10 +328,12 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	require.ErrorIs(t, repository.DeleteOpenFlareNodeTag(t.Context(), ownerID, region.ID), repository.ErrNodeRegionInUse)
 
 	// Bind both sub-region and main-region sites.
-	require.NoError(t, conn.Create(&model.ProxyRoute{SiteName: "regional.example", UpstreamType: "compute", Enabled: true,
-		ComputeProjectID: &project.ID, ComputeRegionID: region.ID}).Error)
-	require.NoError(t, conn.Create(&model.ProxyRoute{SiteName: "main.example", UpstreamType: "compute", Enabled: true,
-		ComputeProjectID: &project.ID, ComputeRegionID: 0}).Error)
+	regionalRoute := model.ProxyRoute{SiteName: "regional.example", UpstreamType: "compute", Enabled: true,
+		ComputeProjectID: &project.ID, ComputeRegionID: region.ID}
+	mainRoute := model.ProxyRoute{SiteName: "main.example", UpstreamType: "compute", Enabled: true,
+		ComputeProjectID: &project.ID, ComputeRegionID: 0}
+	require.NoError(t, conn.Create(&regionalRoute).Error)
+	require.NoError(t, conn.Create(&mainRoute).Error)
 
 	// Initial rollout in sub-region does not affect main region.
 	checkin(first)
@@ -268,8 +350,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	start(first, next.ID, project.IntentRevision, true)
 	start(second, next.ID, project.IntentRevision, false)
 
-	_, serving, err := repository.ListComputeRouting(t.Context(), ownerID, time.Now().UTC(), true)
-	require.NoError(t, err)
+	_, serving := flattenRollingReplicas(t, edgeNode)
 	require.Len(t, serving, 2)
 	require.Equal(t, a.ID, serving[0].NodeID)
 	require.Equal(t, next.ID, serving[0].DeploymentID)
@@ -303,13 +384,12 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	wg.Wait()
 	require.ElementsMatch(t, []int{http.StatusOK, http.StatusConflict}, codes)
 
-	// Deploy old (#1) cleanly back to sub-region, then deploy next (#2) to main region without clearing sub-region.
+	// Deploy old (#1) cleanly back to sub-region (note node b was offline during #3, reconnects on checkin), then deploy next (#2) to main region.
 	admin.send(http.MethodGet, path, "", nil, http.StatusOK).decode(&project)
 	project = deploy(old.ID, region.ID, project.IntentRevision, http.StatusOK)
 	checkin(second)
 	second.expectAssignments(b, old.ID)
-	_, serving, err = repository.ListComputeRouting(t.Context(), ownerID, time.Now().UTC(), true)
-	require.NoError(t, err)
+	_, serving = flattenRollingReplicas(t, edgeNode)
 	require.Len(t, serving, 2)
 	require.Equal(t, old.ID, serving[1].DeploymentID)
 
@@ -319,8 +399,8 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	mainClient.expectAssignments(main, next.ID)
 	start(mainClient, next.ID, project.IntentRevision, true)
 
-	// Legacy non-rolling Edge wire compat derives main-region active target & matching replicas.
-	legacyReleases, legacyRoutes, _, err := computeapp.BuildComputeRouting(t.Context(), &edgeNode)
+	// Non-rolling Edge wire compat derives main-region active target & matching replicas.
+	legacyReleases, legacyRoutes, _, err := publication.BuildComputeRouting(t.Context(), edgeRoutingCtxFromNode(edgeNode))
 	require.NoError(t, err)
 	require.Len(t, legacyReleases, 1)
 	require.Equal(t, next.ID, legacyReleases[0].DeploymentID)
@@ -329,6 +409,13 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	require.Len(t, legacyRoutes, 1)
 	require.Len(t, legacyRoutes[0].Replicas, 1)
 	require.Equal(t, main.ID, legacyRoutes[0].Replicas[0].NodeID)
+
+	// Disabling main site binding hides main routes while regional routes stay active.
+	require.NoError(t, conn.Model(&mainRoute).Update("enabled", false).Error)
+	_, mainDisabledRoutes, _, err := publication.BuildComputeRouting(t.Context(), edgeRoutingCtxFromNode(edgeNode))
+	require.NoError(t, err)
+	require.Empty(t, mainDisabledRoutes)
+	require.NoError(t, conn.Model(&mainRoute).Update("enabled", true).Error)
 
 	// Moving node a from sub-region to main region converges its running assignments.
 	require.NoError(t, conn.Where("node_id = ?", a.NodeID).Delete(&model.OpenFlareNodeTagBinding{}).Error)
@@ -341,20 +428,20 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 			"deployment_id": next.ID, "intent_revision": revision, "executor_node_ids": ids,
 		})
 		require.NoError(t, err)
-		response := admin.post(path+"/deploy", string(body), status)
+		res := admin.post(path+"/deploy", string(body), status)
 		if status == http.StatusOK {
-			project = model.ComputeProject{}
-			response.decode(&project)
+			project = cpcompute.Project{}
+			res.decode(&project)
 		}
 	}
 	selectMainNodes([]uint{b.ID}, project.IntentRevision, http.StatusBadRequest)
 	previousRevision := project.IntentRevision
 	selectMainNodes([]uint{a.ID, a.ID}, previousRevision, http.StatusOK)
 	require.Equal(t, previousRevision+1, project.IntentRevision)
-	require.Equal(t, []model.ComputeTargetNode{{NodeID: a.ID}}, project.Targets[0].ExecutorNodes)
+	require.Equal(t, []cpcompute.TargetNode{{NodeID: a.ID}}, project.Targets[0].ExecutorNodes)
 	selectMainNodes([]uint{a.ID}, previousRevision, http.StatusOK)
 	require.Equal(t, previousRevision+1, project.IntentRevision)
-	require.Equal(t, []model.ComputeTargetNode{{NodeID: a.ID}},
+	require.Equal(t, []cpcompute.TargetNode{{NodeID: a.ID}},
 		deploy(next.ID, 0, project.IntentRevision, http.StatusOK).Targets[0].ExecutorNodes)
 	selectMainNodes([]uint{main.ID}, previousRevision, http.StatusConflict)
 	checkin(mainClient)
@@ -364,8 +451,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	require.NotNil(t, retired.RetireAt)
 	checkin(first)
 	start(first, next.ID, project.IntentRevision, true)
-	_, serving, err = repository.ListComputeRouting(t.Context(), ownerID, time.Now().UTC(), true)
-	require.NoError(t, err)
+	_, serving = flattenRollingReplicas(t, edgeNode)
 	var mainServing []uint
 	for _, replica := range serving {
 		if replica.RegionID == 0 {
@@ -373,6 +459,31 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 		}
 	}
 	require.Equal(t, []uint{a.ID}, mainServing)
+
+	// Quarantining executor node a hides its routes and blocks heartbeat/agent compute endpoints.
+	quarantinedAt := time.Now().UTC()
+	require.NoError(t, conn.Model(&a).Update("quarantined_at", &quarantinedAt).Error)
+	_, afterQuarantine := flattenRollingReplicas(t, edgeNode)
+	for _, rep := range afterQuarantine {
+		require.NotEqual(t, a.ID, rep.NodeID)
+	}
+	first.post("/agent/compute/heartbeat", fmt.Sprintf(`{"version":"test","config_sync_version":%d}`, protocol.EdgeConfigSyncVersion), http.StatusForbidden)
+	require.NoError(t, conn.Model(&a).Update("quarantined_at", nil).Error)
+	checkin(first)
+
+	// Readiness expiry hides route while preserving published target release.
+	expiredAt := time.Now().UTC().Add(-time.Second)
+	require.NoError(t, conn.Model(&model.ComputePreparation{}).Where("deployment_id = ? AND executor_node_id = ?", next.ID, a.ID).
+		Update("ready_until", &expiredAt).Error)
+	relAfterExpire, servingAfterExpire := flattenRollingReplicas(t, edgeNode)
+	require.NotEmpty(t, relAfterExpire)
+	for _, rep := range servingAfterExpire {
+		require.NotEqual(t, a.ID, rep.NodeID)
+	}
+	futureReady := time.Now().UTC().Add(30 * time.Second)
+	require.NoError(t, conn.Model(&model.ComputePreparation{}).Where("deployment_id = ? AND executor_node_id = ?", next.ID, a.ID).
+		Update("ready_until", &futureReady).Error)
+
 	runtime := func(action string, revision uint64, status int) {
 		t.Helper()
 		resp := admin.post(path+"/runtime", fmt.Sprintf(`{"action":%q,"intent_revision":%d}`, action, revision), status)
@@ -383,11 +494,10 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	previousRevision = project.IntentRevision
 	runtime("stop", previousRevision, http.StatusOK)
 	require.True(t, project.Stopped)
-	require.Equal(t, []model.ComputeTargetNode{{NodeID: a.ID}}, project.Targets[0].ExecutorNodes)
+	require.Equal(t, []cpcompute.TargetNode{{NodeID: a.ID}}, project.Targets[0].ExecutorNodes)
 	checkin(first)
 	first.expectAssignments(a)
-	releases, serving, err := repository.ListComputeRouting(t.Context(), ownerID, time.Now().UTC(), true)
-	require.NoError(t, err)
+	releases, serving := flattenRollingReplicas(t, edgeNode)
 	require.Empty(t, releases)
 	require.Empty(t, serving)
 	runtime("start", previousRevision, http.StatusConflict)
@@ -405,7 +515,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	oldReadinessPath := fmt.Sprintf("/agent/compute/projects/%d/deployments/%d/readiness", project.ID, next.ID)
 	first.post(oldReadinessPath, fmt.Sprintf(`{"revision":%d,"attempt":1,"sequence":2,"ready":true}`, previousRevision), http.StatusNotFound)
 	checkin(first)
-	assignments, err := repository.ListComputeAssignments(t.Context(), &a)
+	assignments, err := cpcompute.ListAssignments(t.Context(), executorCtxFromNode(a))
 	require.NoError(t, err)
 	require.Len(t, assignments, 1)
 	require.Equal(t, project.IntentRevision, assignments[0].RuntimeGeneration)
@@ -417,7 +527,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	start(mainClient, next.ID, project.IntentRevision, true)
 
 	// Revoke clears all targets and replicas and lets obsolete packages reclaim after grace window.
-	var revoked model.ComputeProject
+	var revoked cpcompute.Project
 	admin.post(path+"/revoke", fmt.Sprintf(`{"intent_revision":%d}`, project.IntentRevision), http.StatusOK).decode(&revoked)
 	project = revoked
 	require.Empty(t, project.Targets)
@@ -429,7 +539,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	past := now.Add(-2 * time.Minute)
 	require.NoError(t, conn.Model(&model.ComputeDeployment{}).Where("project_id = ? AND last_targeted_at IS NOT NULL", project.ID).
 		UpdateColumn("last_targeted_at", past).Error)
-	obsolete, err := repository.ListObsoleteComputePackages(t.Context(), now, now.Add(-time.Minute), 0, 50)
+	obsolete, err := cpcompute.ListObsoletePackages(t.Context(), now, now.Add(-time.Minute), 0, 50)
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, len(obsolete), 2)
 
@@ -443,12 +553,13 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	admin.send(http.MethodGet, "/d/compute?search=regional%20%25&sort=updated&offset=1", "", nil, http.StatusOK).decode(&projects)
 	require.Empty(t, projects)
 	admin.send(http.MethodDelete, path, "", nil, http.StatusConflict)
-	require.NoError(t, conn.First(&next, next.ID).Error)
+	var storedDep model.ComputeDeployment
+	require.NoError(t, conn.First(&storedDep, next.ID).Error)
 	require.NoError(t, conn.Where("compute_project_id = ?", project.ID).Delete(&model.ProxyRoute{}).Error)
 	admin.send(http.MethodDelete, path, "", nil, http.StatusOK)
 	admin.send(http.MethodGet, path, "", nil, http.StatusNotFound)
 	var stored model.Upload
-	require.NoError(t, conn.First(&stored, next.UploadID).Error)
+	require.NoError(t, conn.First(&stored, storedDep.UploadID).Error)
 	require.Equal(t, model.UploadStatusDeleted, stored.Status)
 }
 
@@ -510,7 +621,7 @@ func (client computeTestClient) upload(basePath string, content []byte, status i
 
 func (client computeTestClient) expectAssignments(node model.OpenFlareNode, ids ...uint) {
 	client.t.Helper()
-	assignments, err := repository.ListComputeAssignments(client.t.Context(), &node)
+	assignments, err := cpcompute.ListAssignments(client.t.Context(), executorCtxFromNode(node))
 	require.NoError(client.t, err)
 	actual := make([]uint, 0, len(assignments))
 	for _, assignment := range assignments {

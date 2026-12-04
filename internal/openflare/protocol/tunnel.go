@@ -3,6 +3,13 @@
 
 package protocol
 
+import (
+	"crypto/ecdh"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+)
+
 // Tunnel wire protocol constants and headers shared across control plane, connector, and Edge.
 const (
 	TunnelContractVersion = 1
@@ -229,6 +236,18 @@ type TunnelEdgeRoutingEntry struct {
 	Quarantined        bool                      `json:"quarantined"`
 	PreferredTransport string                    `json:"preferred_transport,omitempty"`
 	Relays             []TunnelEdgeRelayEndpoint `json:"relays"`
+}
+
+// DeriveEdgeTunnelNoiseKeypair deterministically derives an Edge node's X25519 Noise keypair
+// from its agent access token.
+func DeriveEdgeTunnelNoiseKeypair(accessToken string) (string, string, error) {
+	mac := hmac.New(sha256.New, []byte(accessToken))
+	_, _ = mac.Write([]byte("openflare/tunnel-ingress/noise/v1")) // hash.Hash.Write never errors
+	key, err := ecdh.X25519().NewPrivateKey(mac.Sum(nil))
+	if err != nil {
+		return "", "", err
+	}
+	return base64.StdEncoding.EncodeToString(key.Bytes()), base64.StdEncoding.EncodeToString(key.PublicKey().Bytes()), nil
 }
 
 // TunnelRoutingSnapshot is the lightweight control-plane -> edge tunnel-routing.v1 resource payload.
