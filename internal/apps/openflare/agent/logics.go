@@ -76,8 +76,46 @@ func RegisterWithAccessToken(ctx context.Context, authNode *model.OpenFlareNode,
 	}, nil
 }
 
+func runtimeState(record *model.OpenFlareNode) cpnode.RuntimeState {
+	return cpnode.RuntimeState{
+		Status:                    record.Status,
+		OpenrestyStatus:           record.OpenrestyStatus,
+		Name:                      record.Name,
+		IP:                        record.IP,
+		ASN:                       record.ASN,
+		ASNOrg:                    record.ASNOrg,
+		GeoName:                   record.GeoName,
+		GeoSource:                 record.GeoSource,
+		Version:                   record.Version,
+		ExtVersion:                record.ExtVersion,
+		Engine:                    record.Engine,
+		ContractVersion:           record.ContractVersion,
+		CapabilitiesJSON:          record.CapabilitiesJSON,
+		HostFingerprint:           record.HostFingerprint,
+		ComputeInvokeSocket:       record.ComputeInvokeSocket,
+		OFCPeerPort:               record.OFCPeerPort,
+		TunnelIngressLivePort:     record.TunnelIngressLivePort,
+		OFCPeerCertificate:        record.OFCPeerCertificate,
+		OFCPeerLinksJSON:          record.OFCPeerLinksJSON,
+		OFCPeerLinksAt:            record.OFCPeerLinksAt,
+		OpenrestyMessage:          record.OpenrestyMessage,
+		OpenrestyConnections:      record.OpenrestyConnections,
+		CurrentVersion:            record.CurrentVersion,
+		LastError:                 record.LastError,
+		UpdateRequested:           record.UpdateRequested,
+		UpdateChannel:             record.UpdateChannel,
+		UpdateTag:                 record.UpdateTag,
+		RestartOpenrestyRequested: record.RestartOpenrestyRequested,
+		GeoLatitude:               record.GeoLatitude,
+		GeoLongitude:              record.GeoLongitude,
+		LastSeenAt:                record.LastSeenAt,
+		ComputeCapacityJSON:       record.ComputeCapacityJSON,
+		ComputeCapacityAt:         record.ComputeCapacityAt,
+	}
+}
+
 func persistNodeRuntime(ctx context.Context, previous, current *model.OpenFlareNode) error {
-	replaced, err := repository.UpdateOpenFlareNodeRuntime(ctx, current, previous, collectHeartbeatChanges(previous, current))
+	replaced, err := cpnode.SaveRuntime(ctx, current.ID, current.AccessToken, runtimeState(previous), runtimeState(current))
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return newAgentConflictError(errNodeEngineChanged)
 	}

@@ -1,7 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package store
 
 import (
 	"context"
@@ -30,24 +30,24 @@ func TestNodeReportReplacesCommittedStatus(t *testing.T) {
 		NodeID: "race-edge", Name: "Edge", AccessToken: "race-edge-token",
 		Engine: "pingora", Status: "online", OpenrestyStatus: "healthy", LastSeenAt: &expiredAt,
 	}
-	require.NoError(t, CreateOpenFlareNode(ctx, &before))
+	require.NoError(t, db.DB(ctx).Create(&before).Error)
 
-	expired, err := MarkExpiredOpenFlareNodesOffline(ctx, now)
+	expired, err := MarkExpiredOffline(ctx, now)
 	require.NoError(t, err)
 	require.Len(t, expired, 1)
 	require.Equal(t, before.NodeID, expired[0].NodeID)
-	expired, err = MarkExpiredOpenFlareNodesOffline(ctx, now)
+	expired, err = MarkExpiredOffline(ctx, now)
 	require.NoError(t, err)
 	require.Empty(t, expired)
 
 	report := before
 	report.OpenrestyStatus = "unhealthy"
-	replaced, err := UpdateOpenFlareNodeRuntime(ctx, &report, &before, map[string]any{"last_seen_at": now})
+	replaced, err := SaveRuntime(ctx, before.ID, before.AccessToken, before.Engine, before.Status, before.OpenrestyStatus, before.LastSeenAt, map[string]any{"last_seen_at": now, "status": report.Status, "openresty_status": report.OpenrestyStatus})
 	require.NoError(t, err)
 	assert.Equal(t, "offline", replaced.Status)
 	assert.Equal(t, "healthy", replaced.OpenrestyStatus)
 
-	replaced, err = UpdateOpenFlareNodeRuntime(ctx, &report, &before, map[string]any{"last_seen_at": now})
+	replaced, err = SaveRuntime(ctx, before.ID, before.AccessToken, before.Engine, before.Status, before.OpenrestyStatus, before.LastSeenAt, map[string]any{"last_seen_at": now, "status": report.Status, "openresty_status": report.OpenrestyStatus})
 	require.NoError(t, err)
 	assert.Equal(t, "online", replaced.Status)
 	assert.Equal(t, "unhealthy", replaced.OpenrestyStatus)

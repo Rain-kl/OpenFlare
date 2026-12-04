@@ -107,33 +107,6 @@ func TestApplyNodeRuntimeRespectsGeoManualOverride(t *testing.T) {
 	}
 }
 
-func TestCollectHeartbeatChangesTracksGeoFields(t *testing.T) {
-	before := &model.OpenFlareNode{
-		IP:      "10.0.0.1",
-		GeoName: "Old Region",
-	}
-	after := &model.OpenFlareNode{
-		IP:           "203.0.113.10",
-		GeoName:      "New Region",
-		GeoLatitude:  geoipFloat(31.2304),
-		GeoLongitude: geoipFloat(121.4737),
-	}
-
-	changes := collectHeartbeatChanges(before, after)
-	if changes["ip"] != after.IP {
-		t.Fatalf("expected ip change, got %+v", changes)
-	}
-	if changes["geo_name"] != after.GeoName {
-		t.Fatalf("expected geo_name change, got %+v", changes)
-	}
-	if changes["geo_latitude"] != after.GeoLatitude {
-		t.Fatalf("expected geo_latitude change, got %+v", changes)
-	}
-	if changes["geo_longitude"] != after.GeoLongitude {
-		t.Fatalf("expected geo_longitude change, got %+v", changes)
-	}
-}
-
 func TestResolveReportedNodeIP(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -218,15 +191,5 @@ func TestApplyNodeRuntimeUpdatesOpenrestyConnections(t *testing.T) {
 	}, true)
 	if node.OpenrestyConnections != 0 {
 		t.Fatalf("expected negative connections to clamp to 0, got %d", node.OpenrestyConnections)
-	}
-}
-
-func TestCollectHeartbeatChangesTracksOpenrestyConnections(t *testing.T) {
-	before := &model.OpenFlareNode{OpenrestyConnections: 10}
-	after := &model.OpenFlareNode{OpenrestyConnections: 25}
-
-	changes := collectHeartbeatChanges(before, after)
-	if changes["openresty_connections"] != int64(25) {
-		t.Fatalf("expected openresty_connections change to 25, got %+v", changes)
 	}
 }

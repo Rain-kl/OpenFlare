@@ -9,15 +9,13 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 const (
-	openFlareNodeStatusOnline = "online"
-	ofcEndpointColumns        = "node_id, ip, ofc_peer_port, ofc_peer_certificate"
+	ofcEndpointColumns = "node_id, ip, ofc_peer_port, ofc_peer_certificate"
 )
 
 // SingleOpenFlareOwner returns the only active administrator, when there is one.
@@ -274,58 +272,6 @@ func UpdateOpenFlareNodeColumns(ctx context.Context, node *model.OpenFlareNode, 
 		return errors.New(errDatabaseNotInitialized)
 	}
 	return conn.Model(node).Updates(changes).Error
-}
-
-// UpdateOpenFlareNodeRuntime updates an authenticated report and returns the state it replaced.
-func UpdateOpenFlareNodeRuntime(ctx context.Context, node, previous *model.OpenFlareNode, changes map[string]any) (*model.OpenFlareNode, error) {
-	conn := db.DB(db.WithPrimaryReads(ctx))
-	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
-	}
-	changes["status"] = node.Status
-	changes["openresty_status"] = node.OpenrestyStatus
-	query := conn.Model(&model.OpenFlareNode{}).
-		Where("id = ? AND engine = ? AND access_token = ?", node.ID, previous.Engine, node.AccessToken)
-	return updateOpenFlareNodeRuntime(query, previous, changes)
-}
-
-func updateOpenFlareNodeRuntime(query *gorm.DB, previous *model.OpenFlareNode, changes map[string]any) (*model.OpenFlareNode, error) {
-	for {
-		if previous == nil {
-			previous = new(model.OpenFlareNode)
-			if err := query.Session(&gorm.Session{}).
-				Select("node_id", "name", "node_type", "status", "openresty_status", "last_seen_at", "quarantined_at").
-				Take(previous).Error; err != nil {
-				return nil, err
-			}
-		}
-		result := query.Session(&gorm.Session{}).
-			Where("status = ? AND openresty_status = ?", previous.Status, previous.OpenrestyStatus).
-			Updates(changes)
-		if result.Error != nil {
-			return nil, result.Error
-		}
-		if result.RowsAffected != 0 {
-			return previous, nil
-		}
-		previous = nil
-	}
-}
-
-// MarkExpiredOpenFlareNodesOffline claims newly expired nodes before notifying subscribers.
-func MarkExpiredOpenFlareNodesOffline(ctx context.Context, now time.Time) ([]model.OpenFlareNode, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
-	}
-	var nodes []model.OpenFlareNode
-	err := conn.Model(&nodes).Clauses(clause.Returning{Columns: []clause.Column{
-		{Name: "node_id"}, {Name: "name"}, {Name: "node_type"},
-	}}).
-		Where("status = ? AND (quarantined_at IS NULL OR quarantined_at = ?)", openFlareNodeStatusOnline, time.Time{}).
-		Where("last_seen_at < ? AND last_seen_at <> ?", now.Add(-model.OpenFlareNodeHeartbeatTimeout), time.Time{}).
-		UpdateColumn("status", "offline").Error
-	return nodes, err
 }
 
 // DeleteOpenFlareNode removes a node by primary key.
