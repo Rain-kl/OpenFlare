@@ -6,6 +6,8 @@ package orchestrator
 import (
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
@@ -17,7 +19,7 @@ func TestDeleteUnlinkedDomainKeepsDomainAndPointingMembershipConsistent(t *testi
 	testdb.ForEachMigratedDB(t, func(t *testing.T, _ string, conn *gorm.DB) {
 		ctx := t.Context()
 		routeID := uint(9)
-		domain := model.ZoneDomain{ZoneID: 1, Domain: "idle.example.com", ProxyRouteID: &routeID}
+		domain := fixtures.ZoneDomain{ZoneID: 1, Domain: "idle.example.com", ProxyRouteID: &routeID}
 		require.NoError(t, conn.Create(&domain).Error)
 		member := model.CFPointingMember{GroupID: 1, ZoneDomainID: domain.ID}
 		require.NoError(t, conn.Create(&member).Error)
@@ -39,6 +41,6 @@ func TestDeleteUnlinkedDomainKeepsDomainAndPointingMembershipConsistent(t *testi
 		bindings, err = pointing.DomainBindingIDs(ctx, []uint{domain.ID})
 		require.NoError(t, err)
 		require.Empty(t, bindings)
-		require.ErrorIs(t, conn.First(&model.ZoneDomain{}, domain.ID).Error, gorm.ErrRecordNotFound)
+		require.ErrorIs(t, conn.First(&fixtures.ZoneDomain{}, domain.ID).Error, gorm.ErrRecordNotFound)
 	})
 }

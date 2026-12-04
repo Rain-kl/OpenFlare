@@ -7,6 +7,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
@@ -47,11 +49,11 @@ func TestUpsertCFConnectionKeepsSingleRow(t *testing.T) {
 func TestListAvailableCFZoneDomainsExcludesMembers(t *testing.T) {
 	conn := setupPointingDB(t)
 	ctx := context.Background()
-	zone := model.Zone{Domain: "example.com"}
+	zone := fixtures.Zone{Domain: "example.com"}
 	if err := conn.Create(&zone).Error; err != nil {
 		t.Fatalf("Create(zone) error = %v", err)
 	}
-	domains := []model.ZoneDomain{
+	domains := []fixtures.ZoneDomain{
 		{ZoneID: zone.ID, Domain: "api.example.com"},
 		{ZoneID: zone.ID, Domain: "www.example.com"},
 	}

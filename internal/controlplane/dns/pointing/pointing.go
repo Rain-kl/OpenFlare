@@ -70,8 +70,8 @@ func CountCFPointingMembersByGroupID(ctx context.Context, groupID uint) (int64, 
 }
 
 // ListAvailableCFZoneDomains returns site domains that are available for pointing.
-func ListAvailableCFZoneDomains(ctx context.Context) ([]model.ZoneDomain, error) {
-	var available []model.ZoneDomain
+func ListAvailableCFZoneDomains(ctx context.Context) ([]site.ZoneDomain, error) {
+	var available []site.ZoneDomain
 	err := db.WithinReadSnapshot(ctx, func(txCtx context.Context) error {
 		ids, err := store.ListMemberDomainIDs(txCtx, nil)
 		if err != nil {
@@ -85,7 +85,7 @@ func ListAvailableCFZoneDomains(ctx context.Context) ([]model.ZoneDomain, error)
 		for _, id := range ids {
 			managed[id] = struct{}{}
 		}
-		available = slices.DeleteFunc(domains, func(domain model.ZoneDomain) bool {
+		available = slices.DeleteFunc(domains, func(domain site.ZoneDomain) bool {
 			_, exists := managed[domain.ID]
 			return exists
 		})

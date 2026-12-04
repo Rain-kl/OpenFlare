@@ -81,7 +81,7 @@ func PatchSettings(ctx context.Context, id uint, patch SettingsPatch) error {
 	})
 }
 
-func applySettingsPatch(ctx context.Context, route *model.ProxyRoute, patch SettingsPatch) ([]string, error) {
+func applySettingsPatch(ctx context.Context, route *cpsite.ProxyRoute, patch SettingsPatch) ([]string, error) {
 	var fields []string
 	setBool := func(name string, dst *bool, input *bool) {
 		if input != nil {
@@ -124,7 +124,7 @@ func applySettingsPatch(ctx context.Context, route *model.ProxyRoute, patch Sett
 	return fields, nil
 }
 
-func validateSettingsTLS(ctx context.Context, route *model.ProxyRoute, https *bool) error {
+func validateSettingsTLS(ctx context.Context, route *cpsite.ProxyRoute, https *bool) error {
 	if !route.EnableHTTPS && route.SiteAuthTTLHours > 0 {
 		return invalidSiteSettings(errors.New(errProxyRouteSiteAuthHTTPS))
 	}
@@ -153,7 +153,7 @@ func validateSettingsTLS(ctx context.Context, route *model.ProxyRoute, https *bo
 	return nil
 }
 
-func applyCachePatch(route *model.ProxyRoute, patch SettingsPatch) error {
+func applyCachePatch(route *cpsite.ProxyRoute, patch SettingsPatch) error {
 	if patch.CacheEnabled != nil {
 		route.CacheEnabled = *patch.CacheEnabled
 	}
@@ -180,7 +180,7 @@ func applyCachePatch(route *model.ProxyRoute, patch SettingsPatch) error {
 	return nil
 }
 
-func applySiteLimits(route *model.ProxyRoute, limits SiteLimitsPatch) ([]string, error) {
+func applySiteLimits(route *cpsite.ProxyRoute, limits SiteLimitsPatch) ([]string, error) {
 	var fields []string
 	for _, limit := range []struct {
 		field, label string
@@ -235,7 +235,7 @@ func SetSiteAuth(ctx context.Context, id uint, auth SiteAuthInput) error {
 	})
 }
 
-func applySiteAuth(route *model.ProxyRoute, auth SiteAuthInput) error {
+func applySiteAuth(route *cpsite.ProxyRoute, auth SiteAuthInput) error {
 	ttl := 0
 	input := Input{EnableHTTPS: route.EnableHTTPS, SiteAuthTTLHours: &ttl}
 	switch auth.Mode {
@@ -272,7 +272,7 @@ func applySiteAuth(route *model.ProxyRoute, auth SiteAuthInput) error {
 	return nil
 }
 
-func setSiteAuthCredentials(route *model.ProxyRoute, auth SiteAuthInput, input *Input) error {
+func setSiteAuthCredentials(route *cpsite.ProxyRoute, auth SiteAuthInput, input *Input) error {
 	if route.BasicAuthEnabled || route.SiteAuthTTLHours > 0 {
 		input.BasicAuthUsername, input.BasicAuthPassword = route.BasicAuthUsername, route.BasicAuthPassword
 	}

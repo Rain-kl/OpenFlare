@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
@@ -67,7 +69,7 @@ func setupCloudflareLogicDB(t *testing.T) (context.Context, uint) {
 	}
 	if err := conn.AutoMigrate(
 		&model.CFConnection{}, &model.CFPointingGroup{}, &model.CFPointingMember{},
-		&model.Zone{}, &model.ZoneDomain{}, &model.OpenFlareNode{}, &model.DNSAccount{},
+		&fixtures.Zone{}, &fixtures.ZoneDomain{}, &model.OpenFlareNode{}, &model.DNSAccount{},
 	); err != nil {
 		t.Fatalf("AutoMigrate() error = %v", err)
 	}
@@ -81,7 +83,7 @@ func setupCloudflareLogicDB(t *testing.T) (context.Context, uint) {
 	if err := pointing.UpsertCFConnection(ctx, &model.CFConnection{Source: model.CFConnectionSourceStandalone, Authorization: sealed, Status: model.CFConnectionStatusReady}); err != nil {
 		t.Fatalf("UpsertCFConnection() error = %v", err)
 	}
-	zone := model.Zone{Domain: "example.com"}
+	zone := fixtures.Zone{Domain: "example.com"}
 	node := model.OpenFlareNode{Name: "edge", NodeID: "node-1", NodeType: "edge_node", IP: "203.0.113.10"}
 	if err := conn.Create(&zone).Error; err != nil {
 		t.Fatalf("Create(zone) error = %v", err)
@@ -89,7 +91,7 @@ func setupCloudflareLogicDB(t *testing.T) (context.Context, uint) {
 	if err := conn.Create(&node).Error; err != nil {
 		t.Fatalf("Create(node) error = %v", err)
 	}
-	domain := model.ZoneDomain{ZoneID: zone.ID, Domain: "api.example.com"}
+	domain := fixtures.ZoneDomain{ZoneID: zone.ID, Domain: "api.example.com"}
 	if err := conn.Create(&domain).Error; err != nil {
 		t.Fatalf("Create(domain) error = %v", err)
 	}
@@ -153,11 +155,11 @@ func TestCreateMemberCopiesGroupDefaultProxied(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetCFPointingGroup() error = %v", err)
 	}
-	zone := model.Zone{Domain: "example.net"}
+	zone := fixtures.Zone{Domain: "example.net"}
 	if err := db.DB(ctx).Create(&zone).Error; err != nil {
 		t.Fatalf("Create(zone) error = %v", err)
 	}
-	domain := model.ZoneDomain{ZoneID: zone.ID, Domain: "www.example.net"}
+	domain := fixtures.ZoneDomain{ZoneID: zone.ID, Domain: "www.example.net"}
 	if err := db.DB(ctx).Create(&domain).Error; err != nil {
 		t.Fatalf("Create(domain) error = %v", err)
 	}

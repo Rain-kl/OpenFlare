@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
@@ -123,7 +125,7 @@ func setupSyncTestDB(t *testing.T) func() {
 		DisableForeignKeyConstraintWhenMigrating: true,
 	})
 	require.NoError(t, err)
-	require.NoError(t, sqliteDB.AutoMigrate(&model.ProxyRoute{}, &model.Zone{}, &model.ZoneDomain{}, &model.SystemConfig{}))
+	require.NoError(t, sqliteDB.AutoMigrate(&fixtures.ProxyRoute{}, &fixtures.Zone{}, &fixtures.ZoneDomain{}, &model.SystemConfig{}))
 
 	db.SetDB(sqliteDB)
 	return func() {
@@ -131,11 +133,11 @@ func setupSyncTestDB(t *testing.T) func() {
 	}
 }
 
-func createRouteZoneDomain(t *testing.T, ctx context.Context, route *model.ProxyRoute, domain string) {
+func createRouteZoneDomain(t *testing.T, ctx context.Context, route *cpsite.ProxyRoute, domain string) {
 	t.Helper()
-	zone := &model.Zone{Domain: fmt.Sprintf("zone-%d.example", route.ID)}
+	zone := &fixtures.Zone{Domain: fmt.Sprintf("zone-%d.example", route.ID)}
 	require.NoError(t, db.DB(ctx).Create(zone).Error)
-	require.NoError(t, db.DB(ctx).Create(&model.ZoneDomain{
+	require.NoError(t, db.DB(ctx).Create(&fixtures.ZoneDomain{
 		ZoneID:       zone.ID,
 		ProxyRouteID: &route.ID,
 		Domain:       domain,
@@ -197,21 +199,21 @@ func TestSyncToUptimeKumaSuccess(t *testing.T) {
 	restore := backupUptimeKumaConfig(ctx)
 	defer restore()
 
-	require.NoError(t, db.DB(ctx).Where("1 = 1").Delete(&model.ProxyRoute{}).Error)
+	require.NoError(t, db.DB(ctx).Where("1 = 1").Delete(&fixtures.ProxyRoute{}).Error)
 
-	routeA := &model.ProxyRoute{
+	routeA := &cpsite.ProxyRoute{
 		SiteName:    "site-a",
 		OriginURL:   "http://10.0.0.1",
 		Enabled:     true,
 		EnableHTTPS: false,
 	}
-	routeB := &model.ProxyRoute{
+	routeB := &cpsite.ProxyRoute{
 		SiteName:    "site-b",
 		OriginURL:   "https://10.0.0.2",
 		Enabled:     true,
 		EnableHTTPS: true,
 	}
-	routeC := &model.ProxyRoute{
+	routeC := &cpsite.ProxyRoute{
 		SiteName:    "site-c",
 		OriginURL:   "http://10.0.0.3",
 		Enabled:     false,
@@ -306,15 +308,15 @@ func TestSyncToUptimeKumaSelectedScope(t *testing.T) {
 	restore := backupUptimeKumaConfig(ctx)
 	defer restore()
 
-	require.NoError(t, db.DB(ctx).Where("1 = 1").Delete(&model.ProxyRoute{}).Error)
+	require.NoError(t, db.DB(ctx).Where("1 = 1").Delete(&fixtures.ProxyRoute{}).Error)
 
-	routeA := &model.ProxyRoute{
+	routeA := &cpsite.ProxyRoute{
 		SiteName:    "site-a",
 		OriginURL:   "http://10.0.0.1",
 		Enabled:     true,
 		EnableHTTPS: false,
 	}
-	routeB := &model.ProxyRoute{
+	routeB := &cpsite.ProxyRoute{
 		SiteName:    "site-b",
 		OriginURL:   "http://10.0.0.2",
 		Enabled:     true,

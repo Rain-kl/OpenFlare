@@ -11,14 +11,13 @@ import (
 
 	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 )
 
 func TestIndependentPoWPolicySnapshot(t *testing.T) {
 	t.Cleanup(setupConfigVersionTestDB(t))
 	ctx := context.Background()
-	route := &model.ProxyRoute{SiteName: "standalone", OriginURL: "http://127.0.0.1:8080", Upstreams: `["http://127.0.0.1:8080"]`, Enabled: true}
+	route := &cpsite.ProxyRoute{SiteName: "standalone", OriginURL: "http://127.0.0.1:8080", Upstreams: `["http://127.0.0.1:8080"]`, Enabled: true}
 	if err := cpsite.CreateProxyRouteRecord(ctx, route); err != nil {
 		t.Fatal(err)
 	}

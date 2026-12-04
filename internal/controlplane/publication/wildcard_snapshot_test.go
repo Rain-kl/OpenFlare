@@ -41,7 +41,7 @@ func TestWildcardDomainConfigBundle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateDomain(wildcard) error = %v", err)
 	}
-	route := &model.ProxyRoute{SiteName: "wildcard-site", OriginURL: "http://origin:8080", Upstreams: `["http://origin:8080"]`, Enabled: true, EnableHTTPS: true, RedirectHTTP: true}
+	route := &cpsite.ProxyRoute{SiteName: "wildcard-site", OriginURL: "http://origin:8080", Upstreams: `["http://origin:8080"]`, Enabled: true, EnableHTTPS: true, RedirectHTTP: true}
 	if err := cpsite.CreateProxyRouteRecord(ctx, route); err != nil {
 		t.Fatal(err)
 	}

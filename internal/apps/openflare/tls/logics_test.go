@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
 	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 
@@ -49,8 +51,8 @@ func setupTLSTestDB(t *testing.T) func() {
 	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, sqliteDB.AutoMigrate(
 		&model.TLSCertificate{},
-		&model.Zone{},
-		&model.ZoneDomain{},
+		&fixtures.Zone{},
+		&fixtures.ZoneDomain{},
 		&model.DNSAccount{},
 		&model.AcmeAccount{},
 		&model.TaskExecution{}, // 异步任务执行记录也需要 migrate
@@ -89,9 +91,9 @@ func TestDeleteCertificateRejectsZoneDomainReference(t *testing.T) {
 	certPEM, keyPEM := generateTestCertificatePair(t, []string{"api.example.com"})
 	certificate, err := CreateCertificate(ctx, CertificateInput{Name: "api-cert", CertPEM: certPEM, KeyPEM: keyPEM})
 	require.NoError(t, err)
-	zone := &model.Zone{Domain: "example.com"}
+	zone := &fixtures.Zone{Domain: "example.com"}
 	require.NoError(t, db.DB(ctx).Create(zone).Error)
-	require.NoError(t, db.DB(ctx).Create(&model.ZoneDomain{ZoneID: zone.ID, Domain: "api.example.com", CertID: &certificate.ID}).Error)
+	require.NoError(t, db.DB(ctx).Create(&fixtures.ZoneDomain{ZoneID: zone.ID, Domain: "api.example.com", CertID: &certificate.ID}).Error)
 
 	err = DeleteCertificate(ctx, certificate.ID)
 	require.EqualError(t, err, errCertificateDeleteReferenced)

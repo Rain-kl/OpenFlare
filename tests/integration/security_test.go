@@ -39,14 +39,14 @@ func setupSecurityTest(t *testing.T) (*gin.Engine, adminSeed, func()) {
 	require.NoError(t, sqliteDB.AutoMigrate(
 		&model.User{},
 		&model.AccessToken{},
-		&model.Origin{},
-		&model.ProxyRoute{},
+		&fixtures.Origin{},
+		&fixtures.ProxyRoute{},
 		&fixtures.OpenFlareWAFRuleGroup{},
 		&fixtures.OpenFlareWAFRuleGroupBinding{},
 		&fixtures.OpenFlareWAFIPGroup{},
 		&model.TLSCertificate{},
-		&model.Zone{},
-		&model.ZoneDomain{},
+		&fixtures.Zone{},
+		&fixtures.ZoneDomain{},
 		&model.DNSAccount{},
 		&model.AcmeAccount{},
 		&model.SystemConfig{},
@@ -204,9 +204,9 @@ func TestSecurityWAFTLSMigrationFlow(t *testing.T) {
 
 	t.Run("create proxy route for WAF binding", func(t *testing.T) {
 		// Create Zone and ZoneDomain directly in the DB
-		routeZone := model.Zone{Domain: "example-route.com"}
+		routeZone := fixtures.Zone{Domain: "example-route.com"}
 		require.NoError(t, db.DB(context.Background()).Create(&routeZone).Error)
-		routeZoneDomain := model.ZoneDomain{
+		routeZoneDomain := fixtures.ZoneDomain{
 			ZoneID: routeZone.ID,
 			Domain: "route.example-route.com",
 		}

@@ -11,7 +11,8 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
+
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 )
 
@@ -93,7 +94,7 @@ func marshalProxyRouteJSONFields(
 	}, nil
 }
 
-func applyProxyRouteAuth(route *model.ProxyRoute, input *Input) error {
+func applyProxyRouteAuth(route *cpsite.ProxyRoute, input *Input) error {
 	ttl := 0
 	if input.SiteAuthTTLHours != nil {
 		ttl = *input.SiteAuthTTLHours
@@ -147,7 +148,7 @@ func validateProxyRouteAuth(input *Input, ttl int) error {
 	return nil
 }
 
-func populateProxyRouteFields(route *model.ProxyRoute, input Input, resolved resolvedRouteFields) {
+func populateProxyRouteFields(route *cpsite.ProxyRoute, input Input, resolved resolvedRouteFields) {
 	route.SiteName = resolved.siteName
 	route.OriginID = resolved.originID
 	route.OriginURL = ""
@@ -173,7 +174,7 @@ func populateProxyRouteFields(route *model.ProxyRoute, input Input, resolved res
 	route.UpstreamType = resolved.upstreamType
 }
 
-func applyProxyRouteHTTP2(route *model.ProxyRoute, input Input) {
+func applyProxyRouteHTTP2(route *cpsite.ProxyRoute, input Input) {
 	if input.EnableHTTP2 != nil {
 		route.EnableHTTP2 = *input.EnableHTTP2
 	} else if route.ID == 0 {
@@ -181,7 +182,7 @@ func applyProxyRouteHTTP2(route *model.ProxyRoute, input Input) {
 	}
 }
 
-func applyProxyRouteUpstreamType(ctx context.Context, route *model.ProxyRoute, upstreamType string, input Input) error {
+func applyProxyRouteUpstreamType(ctx context.Context, route *cpsite.ProxyRoute, upstreamType string, input Input) error {
 	route.PagesProjectID = nil
 	route.ComputeProjectID = nil
 	route.ComputeRegionID = 0

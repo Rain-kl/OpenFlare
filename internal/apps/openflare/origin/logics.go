@@ -12,7 +12,6 @@ import (
 
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/routeidentity"
 )
 
@@ -64,7 +63,7 @@ func GetOriginDetail(ctx context.Context, id uint) (*DetailView, error) {
 	if err != nil {
 		return nil, err
 	}
-	views, err := buildOriginViews(ctx, []model.Origin{*origin})
+	views, err := buildOriginViews(ctx, []cpsite.Origin{*origin})
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +99,7 @@ func GetOriginDetail(ctx context.Context, id uint) (*DetailView, error) {
 }
 
 // CreateOrigin 创建源站。
-func CreateOrigin(ctx context.Context, input Input) (*model.Origin, error) {
+func CreateOrigin(ctx context.Context, input Input) (*cpsite.Origin, error) {
 	origin, err := buildOrigin(nil, input)
 	if err != nil {
 		return nil, err
@@ -115,7 +114,7 @@ func CreateOrigin(ctx context.Context, input Input) (*model.Origin, error) {
 }
 
 // UpdateOrigin 更新源站。
-func UpdateOrigin(ctx context.Context, id uint, input Input) (*model.Origin, error) {
+func UpdateOrigin(ctx context.Context, id uint, input Input) (*cpsite.Origin, error) {
 	origin, err := cpsite.GetOriginByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -158,13 +157,13 @@ func DeleteOrigin(ctx context.Context, id uint) error {
 	return cpsite.DeleteOriginRecord(ctx, id)
 }
 
-func buildOrigin(existing *model.Origin, input Input) (*model.Origin, error) {
+func buildOrigin(existing *cpsite.Origin, input Input) (*cpsite.Origin, error) {
 	address := routeidentity.NormalizeOriginAddress(input.Address)
 	if err := validateOriginAddress(address); err != nil {
 		return nil, err
 	}
 	if existing == nil {
-		existing = &model.Origin{}
+		existing = &cpsite.Origin{}
 	}
 	existing.Address = address
 	existing.Name = normalizeOriginName(input.Name, address)
@@ -172,7 +171,7 @@ func buildOrigin(existing *model.Origin, input Input) (*model.Origin, error) {
 	return existing, nil
 }
 
-func buildOriginViews(ctx context.Context, origins []model.Origin) ([]View, error) {
+func buildOriginViews(ctx context.Context, origins []cpsite.Origin) ([]View, error) {
 	countRows, err := cpsite.ListOriginRouteCounts(ctx)
 	if err != nil {
 		return nil, err

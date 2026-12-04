@@ -7,8 +7,10 @@ import (
 	"context"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/site/internal/store"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
+
+// ProxyRoute describes data owned by the site module.
+type ProxyRoute = store.ProxyRoute
 
 var (
 	// ErrZoneDomainBoundToAnotherRoute is returned when a domain is already bound to a different route.
@@ -18,12 +20,12 @@ var (
 )
 
 // ListProxyRoutes lists all proxy routes newest first.
-func ListProxyRoutes(ctx context.Context) ([]*model.ProxyRoute, error) {
+func ListProxyRoutes(ctx context.Context) ([]*ProxyRoute, error) {
 	return store.ListProxyRoutes(ctx)
 }
 
 // ListProxyRoutesWithDomains reads site configurations with ordered domain bindings.
-func ListProxyRoutesWithDomains(ctx context.Context) ([]*model.ProxyRoute, error) {
+func ListProxyRoutesWithDomains(ctx context.Context) ([]*ProxyRoute, error) {
 	return store.ListProxyRoutesWithDomains(ctx)
 }
 
@@ -33,17 +35,17 @@ func ListAllRouteIDs(ctx context.Context) ([]uint, error) {
 }
 
 // ListRoutesSummaryWithDomains lists route IDs, site names, and sorted hostnames.
-func ListRoutesSummaryWithDomains(ctx context.Context, filterIDs []uint, allRoutes bool) ([]model.ProxyRoute, error) {
+func ListRoutesSummaryWithDomains(ctx context.Context, filterIDs []uint, allRoutes bool) ([]*ProxyRoute, error) {
 	return store.ListRoutesSummaryWithDomains(ctx, filterIDs, allRoutes)
 }
 
 // GetProxyRouteByID loads one proxy route by primary key.
-func GetProxyRouteByID(ctx context.Context, id uint) (*model.ProxyRoute, error) {
+func GetProxyRouteByID(ctx context.Context, id uint) (*ProxyRoute, error) {
 	return store.GetProxyRouteByID(ctx, id)
 }
 
 // GetOriginProxyRouteByID returns an origin proxy route projection by ID when the table exists.
-func GetOriginProxyRouteByID(ctx context.Context, id uint) (*model.OriginProxyRoute, error) {
+func GetOriginProxyRouteByID(ctx context.Context, id uint) (*OriginProxyRoute, error) {
 	return store.GetOriginProxyRouteByID(ctx, id)
 }
 
@@ -53,37 +55,37 @@ func ExistsProxyRouteBySiteName(ctx context.Context, siteName string, excludeID 
 }
 
 // LockRoute loads a route with its row lock held for the current transaction.
-func LockRoute(ctx context.Context, id uint) (*model.ProxyRoute, error) {
+func LockRoute(ctx context.Context, id uint) (*ProxyRoute, error) {
 	return store.LockRoute(ctx, id)
 }
 
 // LockZoneDomain loads a zone domain under an update row lock.
-func LockZoneDomain(ctx context.Context, id uint) (*model.ZoneDomain, error) {
+func LockZoneDomain(ctx context.Context, id uint) (*ZoneDomain, error) {
 	return store.LockZoneDomain(ctx, id)
 }
 
 // BindZoneDomain associates a locked hostname with routeID without replacing other bindings.
-func BindZoneDomain(ctx context.Context, domain *model.ZoneDomain, routeID uint) error {
+func BindZoneDomain(ctx context.Context, domain *ZoneDomain, routeID uint) error {
 	return store.BindZoneDomain(ctx, domain, routeID)
 }
 
 // UpdateDirectRouteUpstreams persists the upstream fields of a locked direct route.
-func UpdateDirectRouteUpstreams(ctx context.Context, route *model.ProxyRoute) error {
+func UpdateDirectRouteUpstreams(ctx context.Context, route *ProxyRoute) error {
 	return store.UpdateDirectRouteUpstreams(ctx, route)
 }
 
 // CreateProxyRouteRecord inserts a proxy route record.
-func CreateProxyRouteRecord(ctx context.Context, route *model.ProxyRoute) error {
+func CreateProxyRouteRecord(ctx context.Context, route *ProxyRoute) error {
 	return store.CreateProxyRouteRecord(ctx, route)
 }
 
 // UpdateProxyRouteRecord updates all mutable configuration fields of a proxy route.
-func UpdateProxyRouteRecord(ctx context.Context, route *model.ProxyRoute) error {
+func UpdateProxyRouteRecord(ctx context.Context, route *ProxyRoute) error {
 	return store.UpdateProxyRouteRecord(ctx, route)
 }
 
 // UpdateProxyRouteFields writes only the selected struct fields of a locked route.
-func UpdateProxyRouteFields(ctx context.Context, route *model.ProxyRoute, fields []string) error {
+func UpdateProxyRouteFields(ctx context.Context, route *ProxyRoute, fields []string) error {
 	return store.UpdateProxyRouteFields(ctx, route, fields)
 }
 
@@ -93,12 +95,12 @@ func ReplaceZoneDomainRouteBindings(ctx context.Context, routeID uint, domainIDs
 }
 
 // ListEnabledProxyRoutesByTunnelID returns enabled tunnel routes bound to tunnelID.
-func ListEnabledProxyRoutesByTunnelID(ctx context.Context, tunnelID uint) ([]*model.ProxyRoute, error) {
+func ListEnabledProxyRoutesByTunnelID(ctx context.Context, tunnelID uint) ([]*ProxyRoute, error) {
 	return store.ListEnabledProxyRoutesByTunnelID(ctx, tunnelID)
 }
 
 // ListProxyRoutesByTunnelID returns all routes bound to tunnelID regardless of enabled status.
-func ListProxyRoutesByTunnelID(ctx context.Context, tunnelID uint) ([]*model.ProxyRoute, error) {
+func ListProxyRoutesByTunnelID(ctx context.Context, tunnelID uint) ([]*ProxyRoute, error) {
 	return store.ListProxyRoutesByTunnelID(ctx, tunnelID)
 }
 

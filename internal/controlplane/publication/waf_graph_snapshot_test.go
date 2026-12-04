@@ -13,7 +13,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/waf"
 	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -52,7 +51,7 @@ func TestWAFGraphSnapshotPreservesOrderAndGraphReferences(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	route := &model.ProxyRoute{SiteName: "ordered.example.com", OriginURL: "http://origin:8080", Upstreams: `["http://origin:8080"]`, Enabled: true}
+	route := &cpsite.ProxyRoute{SiteName: "ordered.example.com", OriginURL: "http://origin:8080", Upstreams: `["http://origin:8080"]`, Enabled: true}
 	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, route))
 	createSnapshotZoneDomains(t, ctx, route, route.SiteName)
 
@@ -92,7 +91,7 @@ func TestWAFGraphSnapshotEncodesEmptyBindingsAsArrays(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	route := &model.ProxyRoute{SiteName: "empty-binding.example.com", OriginURL: "http://origin:8080", Upstreams: `["http://origin:8080"]`, Enabled: true}
+	route := &cpsite.ProxyRoute{SiteName: "empty-binding.example.com", OriginURL: "http://origin:8080", Upstreams: `["http://origin:8080"]`, Enabled: true}
 	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, route))
 	createSnapshotZoneDomains(t, ctx, route, route.SiteName)
 

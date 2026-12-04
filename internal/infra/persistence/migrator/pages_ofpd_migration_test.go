@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/glebarez/sqlite"
@@ -89,7 +91,7 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 		(deployment_id, executor_node_id, revision, attempt)
 		VALUES (1, 1, 1, 2)`).Error)
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300001))
-	require.True(t, db.Migrator().HasColumn(&model.ProxyRoute{}, "compute_project_id"))
+	require.True(t, db.Migrator().HasColumn(&fixtures.ProxyRoute{}, "compute_project_id"))
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300002))
 	require.True(t, db.Migrator().HasColumn(&model.Tunnel{}, "compute_call_seed"))
 	require.True(t, db.Migrator().HasColumn("of_tunnel_relays", "compute_gateway_url"))
@@ -177,11 +179,11 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.True(t, db.Migrator().HasIndex(&model.OpenFlareNodeTag{}, "uidx_of_node_tags_owner_slug"))
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202612020009))
 	require.True(t, db.Migrator().HasTable(&model.ComputeTarget{}))
-	require.True(t, db.Migrator().HasColumn(&model.ProxyRoute{}, "compute_region_id"))
+	require.True(t, db.Migrator().HasColumn(&fixtures.ProxyRoute{}, "compute_region_id"))
 	require.NoError(t, db.Create(&model.ComputeTarget{ProjectID: projectCompute.ID, DeploymentID: 1, Revision: 1}).Error)
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202612020008))
 	require.False(t, db.Migrator().HasTable(&model.ComputeTarget{}))
-	require.False(t, db.Migrator().HasColumn(&model.ProxyRoute{}, "compute_region_id"))
+	require.False(t, db.Migrator().HasColumn(&fixtures.ProxyRoute{}, "compute_region_id"))
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202612020009))
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202612020010))
 	require.True(t, db.Migrator().HasColumn(&model.TunnelService{}, "edge_node_id"))
@@ -224,7 +226,7 @@ func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, di
 	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_links_json"))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611290006))
 	require.False(t, db.Migrator().HasColumn(&model.Tunnel{}, "compute_node_id"))
-	require.False(t, db.Migrator().HasColumn(&model.ProxyRoute{}, "compute_project_id"))
+	require.False(t, db.Migrator().HasColumn(&fixtures.ProxyRoute{}, "compute_project_id"))
 	require.NoError(t, goose.DownTo(sqlDB, directory, 202611290005))
 	require.False(t, db.Migrator().HasTable(&model.ComputePreparation{}))
 	require.False(t, db.Migrator().HasTable(&model.ComputeDeployment{}))

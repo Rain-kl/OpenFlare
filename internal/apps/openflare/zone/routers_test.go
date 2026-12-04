@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/gin-gonic/gin"
@@ -90,7 +91,7 @@ func TestZoneHandlersErrorMappingAndDBSanitization(t *testing.T) {
 
 	routeID := uint(7)
 	dom.ProxyRouteID = &routeID
-	require.NoError(t, db.DB(ctx).Save(dom).Error)
+	require.NoError(t, cpsite.SaveZoneDomain(ctx, dom))
 	rec, msg = doZoneJSON(t, router, http.MethodPost, fmt.Sprintf("/d/zones/%d/domains/%d/delete", z1.ID, dom.ID), nil)
 	assert.Equal(t, http.StatusConflict, rec.Code)
 	assert.Equal(t, errDomainBoundToRoute, msg)

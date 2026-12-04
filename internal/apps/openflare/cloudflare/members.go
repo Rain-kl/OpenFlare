@@ -349,6 +349,6 @@ func listMemberItems(ctx context.Context, groupID uint) ([]MemberItem, error) {
 	return items, nil
 }
 
-func memberItem(member *model.CFPointingMember, domain *model.ZoneDomain) *MemberItem {
+func memberItem(member *model.CFPointingMember, domain *site.ZoneDomain) *MemberItem {
 	return &MemberItem{ID: member.ID, GroupID: member.GroupID, ZoneDomainID: member.ZoneDomainID, Domain: domain.Domain, ZoneID: domain.ZoneID, Proxied: member.Proxied, DesiredIP: member.DesiredIP, SyncStatus: member.SyncStatus, LastError: member.LastError, SyncedAt: member.SyncedAt}
 }

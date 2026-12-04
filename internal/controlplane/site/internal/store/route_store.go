@@ -8,7 +8,6 @@ import (
 	"errors"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -28,29 +27,29 @@ var (
 )
 
 // ListProxyRoutes lists all proxy routes newest first.
-func ListProxyRoutes(ctx context.Context) ([]*model.ProxyRoute, error) {
+func ListProxyRoutes(ctx context.Context) ([]*ProxyRoute, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var routes []*model.ProxyRoute
+	var routes []*proxyRouteRow
 	if err := conn.Order("id desc").Find(&routes).Error; err != nil {
 		return nil, err
 	}
-	return routes, nil
+	return routeViews(routes), nil
 }
 
 // ListProxyRoutesWithDomains reads site configurations with ordered domain bindings.
-func ListProxyRoutesWithDomains(ctx context.Context) ([]*model.ProxyRoute, error) {
+func ListProxyRoutesWithDomains(ctx context.Context) ([]*ProxyRoute, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var routes []*model.ProxyRoute
+	var routes []*proxyRouteRow
 	err := conn.Order("id desc").Preload("ZoneDomains", func(query *gorm.DB) *gorm.DB {
-		return query.Order("id asc")
+		return routeDomainsTable(query).Order("id asc")
 	}).Find(&routes).Error
-	return routes, err
+	return routeViews(routes), err
 }
 
 // ListAllRouteIDs returns all existing proxy route IDs from the primary database.
@@ -60,50 +59,50 @@ func ListAllRouteIDs(ctx context.Context) ([]uint, error) {
 		return nil, db.ErrDatabaseNotInitialized
 	}
 	var ids []uint
-	if err := conn.Session(&gorm.Session{}).Model(&model.ProxyRoute{}).Pluck("id", &ids).Error; err != nil {
+	if err := conn.Session(&gorm.Session{}).Model(&proxyRouteRow{}).Pluck("id", &ids).Error; err != nil {
 		return nil, err
 	}
 	return ids, nil
 }
 
 // ListRoutesSummaryWithDomains lists route IDs, site names, and sorted hostnames.
-func ListRoutesSummaryWithDomains(ctx context.Context, filterIDs []uint, allRoutes bool) ([]model.ProxyRoute, error) {
+func ListRoutesSummaryWithDomains(ctx context.Context, filterIDs []uint, allRoutes bool) ([]*ProxyRoute, error) {
 	if !allRoutes && len(filterIDs) == 0 {
-		return []model.ProxyRoute{}, nil
+		return []*ProxyRoute{}, nil
 	}
 	conn := db.DB(db.WithPrimaryReads(ctx))
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	query := conn.Session(&gorm.Session{}).Model(&model.ProxyRoute{}).Select("id", "site_name").
+	query := conn.Session(&gorm.Session{}).Model(&proxyRouteRow{}).Select("id", "site_name").
 		Preload("ZoneDomains", func(tx *gorm.DB) *gorm.DB {
-			return tx.Select(colProxyRouteID, "domain").Order("domain ASC")
+			return routeDomainsTable(tx).Select(colProxyRouteID, "domain").Order("domain ASC")
 		}).Order("site_name ASC").Order("id ASC")
 	if !allRoutes {
 		query = query.Where("id IN ?", filterIDs)
 	}
-	var routes []model.ProxyRoute
+	var routes []*proxyRouteRow
 	if err := query.Find(&routes).Error; err != nil {
 		return nil, err
 	}
-	return routes, nil
+	return routeViews(routes), nil
 }
 
 // GetProxyRouteByID loads one proxy route by primary key.
-func GetProxyRouteByID(ctx context.Context, id uint) (*model.ProxyRoute, error) {
+func GetProxyRouteByID(ctx context.Context, id uint) (*ProxyRoute, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var route model.ProxyRoute
+	var route proxyRouteRow
 	if err := conn.First(&route, id).Error; err != nil {
 		return nil, err
 	}
-	return &route, nil
+	return (*ProxyRoute)(&route), nil
 }
 
 // GetOriginProxyRouteByID returns an origin proxy route projection by ID when the table exists.
-func GetOriginProxyRouteByID(ctx context.Context, id uint) (*model.OriginProxyRoute, error) {
+func GetOriginProxyRouteByID(ctx context.Context, id uint) (*OriginProxyRoute, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
@@ -111,8 +110,8 @@ func GetOriginProxyRouteByID(ctx context.Context, id uint) (*model.OriginProxyRo
 	if !hasProxyRoutesTable(conn) {
 		return nil, gorm.ErrRecordNotFound
 	}
-	var route model.OriginProxyRoute
-	if err := conn.First(&route, id).Error; err != nil {
+	var route OriginProxyRoute
+	if err := conn.Model(&originProxyRouteRow{}).First(&route, id).Error; err != nil {
 		return nil, err
 	}
 	return &route, nil
@@ -125,7 +124,7 @@ func ExistsProxyRouteBySiteName(ctx context.Context, siteName string, excludeID 
 		return false, db.ErrDatabaseNotInitialized
 	}
 	var count int64
-	query := conn.Model(&model.ProxyRoute{}).Where("site_name = ?", siteName)
+	query := conn.Model(&proxyRouteRow{}).Where("site_name = ?", siteName)
 	if excludeID != 0 {
 		query = query.Where("id <> ?", excludeID)
 	}
@@ -136,33 +135,33 @@ func ExistsProxyRouteBySiteName(ctx context.Context, siteName string, excludeID 
 }
 
 // LockRoute loads a route with its row lock held for the current transaction.
-func LockRoute(ctx context.Context, id uint) (*model.ProxyRoute, error) {
+func LockRoute(ctx context.Context, id uint) (*ProxyRoute, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var route model.ProxyRoute
+	var route proxyRouteRow
 	if err := conn.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).First(&route, id).Error; err != nil {
 		return nil, err
 	}
-	return &route, nil
+	return (*ProxyRoute)(&route), nil
 }
 
 // LockZoneDomain loads a zone domain under an update row lock.
-func LockZoneDomain(ctx context.Context, id uint) (*model.ZoneDomain, error) {
+func LockZoneDomain(ctx context.Context, id uint) (*ZoneDomain, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var domain model.ZoneDomain
-	if err := conn.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).First(&domain, id).Error; err != nil {
+	var domain ZoneDomain
+	if err := conn.Model(&zoneDomainRow{}).Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).First(&domain, id).Error; err != nil {
 		return nil, err
 	}
 	return &domain, nil
 }
 
 // BindZoneDomain associates a locked hostname with routeID without replacing other bindings.
-func BindZoneDomain(ctx context.Context, domain *model.ZoneDomain, routeID uint) error {
+func BindZoneDomain(ctx context.Context, domain *ZoneDomain, routeID uint) error {
 	if domain.ProxyRouteID != nil && *domain.ProxyRouteID != routeID {
 		return ErrZoneDomainBoundToAnotherRoute
 	}
@@ -170,46 +169,46 @@ func BindZoneDomain(ctx context.Context, domain *model.ZoneDomain, routeID uint)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Model(domain).Update(colProxyRouteID, routeID).Error
+	return conn.Model((*zoneDomainRow)(domain)).Update(colProxyRouteID, routeID).Error
 }
 
 // UpdateDirectRouteUpstreams persists the upstream fields of a locked direct route.
-func UpdateDirectRouteUpstreams(ctx context.Context, route *model.ProxyRoute) error {
+func UpdateDirectRouteUpstreams(ctx context.Context, route *ProxyRoute) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Model(route).Select("OriginID", "OriginURL", "OriginHost", "Upstreams", "UpdatedAt").Updates(route).Error
+	return conn.Model((*proxyRouteRow)(route)).Select("OriginID", "OriginURL", "OriginHost", "Upstreams", "UpdatedAt").Updates((*proxyRouteRow)(route)).Error
 }
 
 // CreateProxyRouteRecord inserts a proxy route record.
-func CreateProxyRouteRecord(ctx context.Context, route *model.ProxyRoute) error {
+func CreateProxyRouteRecord(ctx context.Context, route *ProxyRoute) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Create(route).Error
+	return conn.Create((*proxyRouteRow)(route)).Error
 }
 
 // UpdateProxyRouteRecord updates all mutable configuration fields of a proxy route.
-func UpdateProxyRouteRecord(ctx context.Context, route *model.ProxyRoute) error {
+func UpdateProxyRouteRecord(ctx context.Context, route *ProxyRoute) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Model(&model.ProxyRoute{}).Where("id = ?", route.ID).Updates(proxyRouteUpdateMap(route)).Error
+	return conn.Model(&proxyRouteRow{}).Where("id = ?", route.ID).Updates(proxyRouteUpdateMap(route)).Error
 }
 
 // UpdateProxyRouteFields writes only the selected struct fields of a locked route.
-func UpdateProxyRouteFields(ctx context.Context, route *model.ProxyRoute, fields []string) error {
+func UpdateProxyRouteFields(ctx context.Context, route *ProxyRoute, fields []string) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Model(route).Select(fields).Updates(route).Error
+	return conn.Model((*proxyRouteRow)(route)).Select(fields).Updates((*proxyRouteRow)(route)).Error
 }
 
-func proxyRouteUpdateMap(route *model.ProxyRoute) map[string]any {
+func proxyRouteUpdateMap(route *ProxyRoute) map[string]any {
 	return map[string]any{
 		"site_name":              route.SiteName,
 		"origin_id":              route.OriginID,
@@ -250,7 +249,7 @@ func ReplaceZoneDomainRouteBindings(ctx context.Context, routeID uint, domainIDs
 		if tx == nil {
 			return db.ErrDatabaseNotInitialized
 		}
-		var requested []model.ZoneDomain
+		var requested []zoneDomainRow
 		if len(domainIDs) > 0 {
 			if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
 				Where("id IN ?", domainIDs).
@@ -267,7 +266,7 @@ func ReplaceZoneDomainRouteBindings(ctx context.Context, routeID uint, domainIDs
 			}
 		}
 
-		current := tx.Model(&model.ZoneDomain{}).Where("proxy_route_id = ?", routeID)
+		current := tx.Model(&zoneDomainRow{}).Where("proxy_route_id = ?", routeID)
 		if len(domainIDs) > 0 {
 			current = current.Where("id NOT IN ?", domainIDs)
 		}
@@ -278,40 +277,40 @@ func ReplaceZoneDomainRouteBindings(ctx context.Context, routeID uint, domainIDs
 		if len(domainIDs) == 0 {
 			return nil
 		}
-		return tx.Model(&model.ZoneDomain{}).Where("id IN ?", domainIDs).Update(colProxyRouteID, routeID).Error
+		return tx.Model(&zoneDomainRow{}).Where("id IN ?", domainIDs).Update(colProxyRouteID, routeID).Error
 	})
 }
 
 // ListEnabledProxyRoutesByTunnelID returns enabled tunnel routes bound to tunnelID.
-func ListEnabledProxyRoutesByTunnelID(ctx context.Context, tunnelID uint) ([]*model.ProxyRoute, error) {
+func ListEnabledProxyRoutesByTunnelID(ctx context.Context, tunnelID uint) ([]*ProxyRoute, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var routes []*model.ProxyRoute
-	if err := conn.Preload("ZoneDomains").
+	var routes []*proxyRouteRow
+	if err := conn.Preload("ZoneDomains", routeDomainsTable).
 		Where("upstream_type = ? AND tunnel_id = ? AND "+colRouteEnabled+" = ?", "tunnel", tunnelID, true).
 		Order("id asc").
 		Find(&routes).Error; err != nil {
 		return nil, err
 	}
-	return routes, nil
+	return routeViews(routes), nil
 }
 
 // ListProxyRoutesByTunnelID returns all routes bound to tunnelID regardless of enabled status.
-func ListProxyRoutesByTunnelID(ctx context.Context, tunnelID uint) ([]*model.ProxyRoute, error) {
+func ListProxyRoutesByTunnelID(ctx context.Context, tunnelID uint) ([]*ProxyRoute, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var routes []*model.ProxyRoute
-	if err := conn.Preload("ZoneDomains").
+	var routes []*proxyRouteRow
+	if err := conn.Preload("ZoneDomains", routeDomainsTable).
 		Where("upstream_type = ? AND tunnel_id = ?", "tunnel", tunnelID).
 		Order("id asc").
 		Find(&routes).Error; err != nil {
 		return nil, err
 	}
-	return routes, nil
+	return routeViews(routes), nil
 }
 
 // DeleteRouteAndUnbindWithCleanup locks a route, clears domain bindings, runs dependent cleanup, and deletes the route.
@@ -325,12 +324,28 @@ func DeleteRouteAndUnbindWithCleanup(
 			return err
 		}
 		tx := db.DB(txCtx)
-		if err := tx.Model(&model.ZoneDomain{}).Where("proxy_route_id = ?", id).Update(colProxyRouteID, nil).Error; err != nil {
+		if err := tx.Model(&zoneDomainRow{}).Where("proxy_route_id = ?", id).Update(colProxyRouteID, nil).Error; err != nil {
 			return err
 		}
 		if err := cleanup(txCtx, id); err != nil {
 			return err
 		}
-		return tx.Delete(&model.ProxyRoute{}, id).Error
+		return tx.Delete(&proxyRouteRow{}, id).Error
 	})
+}
+
+// routeDomainsTable binds the route association to the table owned by the site store.
+func routeDomainsTable(query *gorm.DB) *gorm.DB {
+	return query.Table((zoneDomainRow{}).TableName())
+}
+
+func routeViews(rows []*proxyRouteRow) []*ProxyRoute {
+	if rows == nil {
+		return nil
+	}
+	routes := make([]*ProxyRoute, len(rows))
+	for i, row := range rows {
+		routes[i] = (*ProxyRoute)(row)
+	}
+	return routes
 }

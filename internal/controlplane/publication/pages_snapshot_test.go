@@ -10,7 +10,6 @@ import (
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,7 +27,7 @@ func TestBuildSnapshotRoutesPages(t *testing.T) {
 		(id, project_id, deployment_number, checksum, status, artifact_path, file_count, total_size)
 		VALUES (?, ?, 1, ?, 'active', '', 1, 12)`, deploymentID, projectID, checksum).Error)
 
-	route := &model.ProxyRoute{
+	route := &cpsite.ProxyRoute{
 		SiteName:       "speedtest",
 		OriginURL:      "openflare-pages://project/901",
 		Upstreams:      `["openflare-pages://project/901"]`,
@@ -67,7 +66,7 @@ func TestComputeRouteSnapshotContainsBindingAndClosedFallback(t *testing.T) {
 	t.Cleanup(setupConfigVersionTestDB(t))
 	ctx := t.Context()
 	projectID := uint(23)
-	route := &model.ProxyRoute{
+	route := &cpsite.ProxyRoute{
 		SiteName: "function", OriginURL: "http://previous.example.com", Enabled: true,
 		UpstreamType: edgeconfig.UpstreamTypeCompute, ComputeProjectID: &projectID,
 	}

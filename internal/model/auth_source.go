@@ -17,10 +17,9 @@ const (
 
 // Shared GORM column name constants used across model package.
 const (
-	colName            = "name"
-	colEnabled         = "enabled"
-	colRemark          = "remark"
-	tableOfProxyRoutes = "of_proxy_routes"
+	colName    = "name"
+	colEnabled = "enabled"
+	colRemark  = "remark"
 )
 
 var authSourceNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$`)

@@ -9,10 +9,11 @@ import (
 	"net/url"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/agent"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/platform/bootstrap"
@@ -50,9 +51,9 @@ func TestControlPlaneDualDBBaseline(t *testing.T) {
 		require.Equal(t, http.StatusOK, originRec.Code, originRec.Body.String())
 		originID := uint(unmarshalAPIMap(t, requireAPIOK(t, originRec).Data)["id"].(float64))
 
-		zone := model.Zone{Domain: "dualdb.example.com"}
+		zone := fixtures.Zone{Domain: "dualdb.example.com"}
 		require.NoError(t, database.Create(&zone).Error)
-		zoneDomain := model.ZoneDomain{ZoneID: zone.ID, Domain: "site.dualdb.example.com"}
+		zoneDomain := fixtures.ZoneDomain{ZoneID: zone.ID, Domain: "site.dualdb.example.com"}
 		require.NoError(t, database.Create(&zoneDomain).Error)
 
 		routeRec := performJSONRequest(t, engine, http.MethodPost, apiPath("/proxy-routes/"), map[string]any{

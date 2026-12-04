@@ -7,7 +7,6 @@ import (
 	"context"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // DeleteUnlinkedDomain removes the domain only while it remains unbound and in the requested zone.
@@ -16,7 +15,7 @@ func DeleteUnlinkedDomain(ctx context.Context, zoneID, domainID uint) (bool, err
 	if conn == nil {
 		return false, db.ErrDatabaseNotInitialized
 	}
-	result := conn.Where("id = ? AND zone_id = ? AND proxy_route_id IS NULL", domainID, zoneID).Delete(&model.ZoneDomain{})
+	result := conn.Where("id = ? AND zone_id = ? AND proxy_route_id IS NULL", domainID, zoneID).Delete(&zoneDomainRow{})
 	return result.RowsAffected > 0, result.Error
 }
 
@@ -33,7 +32,7 @@ func DomainNames(ctx context.Context, domainIDs []uint) (map[uint]string, error)
 		ID     uint
 		Domain string
 	}
-	if err := conn.Model(&model.ZoneDomain{}).Select("id", "domain").Where("id IN ?", domainIDs).Find(&rows).Error; err != nil {
+	if err := conn.Model(&zoneDomainRow{}).Select("id", "domain").Where("id IN ?", domainIDs).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	domains := make(map[uint]string, len(rows))

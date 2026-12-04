@@ -37,10 +37,10 @@ func setupConfigVersionTestDB(t *testing.T) func() {
 	})
 	require.NoError(t, err)
 	require.NoError(t, sqliteDB.AutoMigrate(
-		&model.ProxyRoute{},
+		&fixtures.ProxyRoute{},
 		&fixtures.OpenFlarePoWPolicy{},
-		&model.Zone{},
-		&model.ZoneDomain{},
+		&fixtures.Zone{},
+		&fixtures.ZoneDomain{},
 		&store.ConfigVersionRow{},
 		&store.SnapshotState{},
 		&fixtures.OpenFlareWAFRuleGroup{},
@@ -59,12 +59,12 @@ func setupConfigVersionTestDB(t *testing.T) func() {
 	}
 }
 
-func createSnapshotZoneDomains(t *testing.T, ctx context.Context, route *model.ProxyRoute, domains ...string) {
+func createSnapshotZoneDomains(t *testing.T, ctx context.Context, route *cpsite.ProxyRoute, domains ...string) {
 	t.Helper()
-	zone := &model.Zone{Domain: fmt.Sprintf("zone-%d.example", route.ID)}
+	zone := &fixtures.Zone{Domain: fmt.Sprintf("zone-%d.example", route.ID)}
 	require.NoError(t, db.DB(ctx).Create(zone).Error)
 	for _, domain := range domains {
-		require.NoError(t, db.DB(ctx).Create(&model.ZoneDomain{
+		require.NoError(t, db.DB(ctx).Create(&fixtures.ZoneDomain{
 			ZoneID:       zone.ID,
 			ProxyRouteID: &route.ID,
 			Domain:       domain,
@@ -77,7 +77,7 @@ func TestBuildSnapshotWAFDocumentUsesNormalizedSiteNames(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	route := &model.ProxyRoute{
+	route := &cpsite.ProxyRoute{
 		SiteName:  "example.com",
 		OriginURL: "http://origin.example.com:8080",
 		Upstreams: `["http://origin.example.com:8080"]`,
@@ -128,7 +128,7 @@ func TestBuildCurrentConfigBundleEnablesGlobalPoWWithoutExplicitBinding(t *testi
 	defer cleanup()
 	ctx := context.Background()
 
-	route := &model.ProxyRoute{
+	route := &cpsite.ProxyRoute{
 		SiteName:  "pow-global.example.com",
 		OriginURL: "http://origin.example.com:8080",
 		Upstreams: `["http://origin.example.com:8080"]`,

@@ -16,11 +16,11 @@ import (
 func TestRouteMonitorURLWildcard(t *testing.T) {
 	t.Cleanup(setupSyncTestDB(t))
 	ctx := context.Background()
-	route := &model.ProxyRoute{SiteName: "wildcard-site", EnableHTTPS: true}
+	route := &cpsite.ProxyRoute{SiteName: "wildcard-site", EnableHTTPS: true}
 	if err := cpsite.CreateProxyRouteRecord(ctx, route); err != nil {
 		t.Fatal(err)
 	}
-	domain := &model.ZoneDomain{Domain: "*.example.com", ProxyRouteID: &route.ID}
+	domain := &cpsite.ZoneDomain{Domain: "*.example.com", ProxyRouteID: &route.ID}
 	if err := cpsite.CreateZoneDomain(ctx, domain); err != nil {
 		t.Fatal(err)
 	}
@@ -28,11 +28,11 @@ func TestRouteMonitorURLWildcard(t *testing.T) {
 		t.Fatalf("routeMonitorURL(wildcard only) = (%q, %v), want empty URL and wildcard error", got, err)
 	}
 	// 无可探测地址时不能调用客户端，也不能将已有监控标记为过期。
-	expected := syncRouteMonitors(ctx, nil, []*model.ProxyRoute{route}, nil, 0, nil)
+	expected := syncRouteMonitors(ctx, nil, []*cpsite.ProxyRoute{route}, nil, 0, nil)
 	if !expected[route.SiteName] {
 		t.Error("syncRouteMonitors(wildcard only) removed route from expected sites")
 	}
-	if err := cpsite.CreateZoneDomain(ctx, &model.ZoneDomain{Domain: "www.example.com", ProxyRouteID: &route.ID}); err != nil {
+	if err := cpsite.CreateZoneDomain(ctx, &cpsite.ZoneDomain{Domain: "www.example.com", ProxyRouteID: &route.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := routeMonitorURL(ctx, route); err != nil || got != "https://www.example.com" {
@@ -48,7 +48,7 @@ func TestRouteMonitorURLWildcard(t *testing.T) {
 func TestSyncWildcardPreservesExistingMonitor(t *testing.T) {
 	t.Cleanup(setupSyncTestDB(t))
 	ctx := context.Background()
-	route := &model.ProxyRoute{SiteName: "wildcard-site", Enabled: true}
+	route := &cpsite.ProxyRoute{SiteName: "wildcard-site", Enabled: true}
 	if err := cpsite.CreateProxyRouteRecord(ctx, route); err != nil {
 		t.Fatal(err)
 	}

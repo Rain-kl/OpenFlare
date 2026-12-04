@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -54,7 +56,7 @@ func TestComputeEdgeIngressRoutesOnlyVerifiedOwnerAttachments(t *testing.T) {
 		require.NoError(t, conn.Create(&model.ComputePreparation{
 			DeploymentID: dep.ID, ExecutorNodeID: executor.ID, RegionID: 0, Revision: 1, Serving: true, ReadyUntil: &readyUntil,
 		}).Error)
-		require.NoError(t, conn.Create(&model.ProxyRoute{
+		require.NoError(t, conn.Create(&fixtures.ProxyRoute{
 			SiteName: "app.example", UpstreamType: "compute", ComputeProjectID: &project.ID, Enabled: true,
 		}).Error)
 
@@ -153,7 +155,7 @@ func TestComputeUnixAndMeshPaths(t *testing.T) {
 		require.NoError(t, conn.Create(&model.ComputePreparation{
 			DeploymentID: dep.ID, ExecutorNodeID: executor.ID, RegionID: 0, Revision: 1, Serving: true, ReadyUntil: &readyUntil,
 		}).Error)
-		require.NoError(t, conn.Create(&model.ProxyRoute{
+		require.NoError(t, conn.Create(&fixtures.ProxyRoute{
 			SiteName: "unix.example", UpstreamType: "compute", ComputeProjectID: &project.ID, Enabled: true,
 		}).Error)
 

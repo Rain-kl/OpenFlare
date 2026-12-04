@@ -7,6 +7,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/glebarez/sqlite"
@@ -21,7 +23,7 @@ func setupZoneTestDB(t *testing.T) *gorm.DB {
 		DisableForeignKeyConstraintWhenMigrating: true,
 	})
 	require.NoError(t, err)
-	require.NoError(t, sqliteDB.AutoMigrate(&model.Zone{}, &model.ZoneDomain{}, &model.CFPointingMember{}))
+	require.NoError(t, sqliteDB.AutoMigrate(&fixtures.Zone{}, &fixtures.ZoneDomain{}, &model.CFPointingMember{}))
 	db.SetDB(sqliteDB)
 	t.Cleanup(func() { db.SetDB(nil) })
 	return sqliteDB
@@ -31,10 +33,10 @@ func TestReplaceZoneDomainRouteBindingsRejectsForeignDomain(t *testing.T) {
 	conn := setupZoneTestDB(t)
 	ctx := context.Background()
 
-	zone := model.Zone{Domain: "example.com"}
+	zone := fixtures.Zone{Domain: "example.com"}
 	require.NoError(t, conn.Create(&zone).Error)
 	foreignRouteID := uint(11)
-	domain := model.ZoneDomain{
+	domain := fixtures.ZoneDomain{
 		ZoneID:       zone.ID,
 		ProxyRouteID: &foreignRouteID,
 		Domain:       "api.example.com",
@@ -44,7 +46,7 @@ func TestReplaceZoneDomainRouteBindingsRejectsForeignDomain(t *testing.T) {
 	err := ReplaceZoneDomainRouteBindings(ctx, 12, []uint{domain.ID})
 	require.Error(t, err)
 
-	var got model.ZoneDomain
+	var got fixtures.ZoneDomain
 	require.NoError(t, conn.First(&got, domain.ID).Error)
 	require.Equal(t, &foreignRouteID, got.ProxyRouteID)
 }
@@ -53,17 +55,17 @@ func TestReplaceZoneDomainRouteBindingsReplacesCurrentRouteBindings(t *testing.T
 	conn := setupZoneTestDB(t)
 	ctx := context.Background()
 
-	zone := model.Zone{Domain: "example.com"}
+	zone := fixtures.Zone{Domain: "example.com"}
 	require.NoError(t, conn.Create(&zone).Error)
 	routeID := uint(21)
-	boundDomain := model.ZoneDomain{ZoneID: zone.ID, ProxyRouteID: &routeID, Domain: "old.example.com"}
-	requestedDomain := model.ZoneDomain{ZoneID: zone.ID, Domain: "new.example.com"}
+	boundDomain := fixtures.ZoneDomain{ZoneID: zone.ID, ProxyRouteID: &routeID, Domain: "old.example.com"}
+	requestedDomain := fixtures.ZoneDomain{ZoneID: zone.ID, Domain: "new.example.com"}
 	require.NoError(t, conn.Create(&boundDomain).Error)
 	require.NoError(t, conn.Create(&requestedDomain).Error)
 
 	require.NoError(t, ReplaceZoneDomainRouteBindings(ctx, routeID, []uint{requestedDomain.ID}))
 
-	var domains []model.ZoneDomain
+	var domains []fixtures.ZoneDomain
 	require.NoError(t, conn.Order("id asc").Find(&domains).Error)
 	require.Len(t, domains, 2)
 	require.Nil(t, domains[0].ProxyRouteID)
@@ -74,11 +76,11 @@ func TestListZoneDomainsByRouteID(t *testing.T) {
 	conn := setupZoneTestDB(t)
 	ctx := context.Background()
 
-	zone := model.Zone{Domain: "example.com"}
+	zone := fixtures.Zone{Domain: "example.com"}
 	require.NoError(t, conn.Create(&zone).Error)
 	routeID := uint(31)
-	boundDomain := model.ZoneDomain{ZoneID: zone.ID, ProxyRouteID: &routeID, Domain: "api.example.com"}
-	unboundDomain := model.ZoneDomain{ZoneID: zone.ID, Domain: "www.example.com"}
+	boundDomain := fixtures.ZoneDomain{ZoneID: zone.ID, ProxyRouteID: &routeID, Domain: "api.example.com"}
+	unboundDomain := fixtures.ZoneDomain{ZoneID: zone.ID, Domain: "www.example.com"}
 	require.NoError(t, conn.Create(&boundDomain).Error)
 	require.NoError(t, conn.Create(&unboundDomain).Error)
 
@@ -92,15 +94,15 @@ func TestListUnlinkedZoneDomains(t *testing.T) {
 	conn := setupZoneTestDB(t)
 	ctx := context.Background()
 
-	zoneA := model.Zone{Domain: "example.com"}
-	zoneB := model.Zone{Domain: "other.com"}
+	zoneA := fixtures.Zone{Domain: "example.com"}
+	zoneB := fixtures.Zone{Domain: "other.com"}
 	require.NoError(t, conn.Create(&zoneA).Error)
 	require.NoError(t, conn.Create(&zoneB).Error)
 
 	routeID := uint(42)
-	bound := model.ZoneDomain{ZoneID: zoneA.ID, ProxyRouteID: &routeID, Domain: "bound.example.com"}
-	unlinkedA := model.ZoneDomain{ZoneID: zoneA.ID, Domain: "idle.example.com"}
-	unlinkedB := model.ZoneDomain{ZoneID: zoneB.ID, Domain: "idle.other.com"}
+	bound := fixtures.ZoneDomain{ZoneID: zoneA.ID, ProxyRouteID: &routeID, Domain: "bound.example.com"}
+	unlinkedA := fixtures.ZoneDomain{ZoneID: zoneA.ID, Domain: "idle.example.com"}
+	unlinkedB := fixtures.ZoneDomain{ZoneID: zoneB.ID, Domain: "idle.other.com"}
 	require.NoError(t, conn.Create(&bound).Error)
 	require.NoError(t, conn.Create(&unlinkedA).Error)
 	require.NoError(t, conn.Create(&unlinkedB).Error)

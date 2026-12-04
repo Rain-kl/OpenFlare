@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/agent"
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
@@ -328,9 +330,9 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	require.ErrorIs(t, cpnode.DeleteTag(t.Context(), ownerID, region.ID), cpnode.ErrNodeRegionInUse)
 
 	// Bind both sub-region and main-region sites.
-	regionalRoute := model.ProxyRoute{SiteName: "regional.example", UpstreamType: "compute", Enabled: true,
+	regionalRoute := fixtures.ProxyRoute{SiteName: "regional.example", UpstreamType: "compute", Enabled: true,
 		ComputeProjectID: &project.ID, ComputeRegionID: region.ID}
-	mainRoute := model.ProxyRoute{SiteName: "main.example", UpstreamType: "compute", Enabled: true,
+	mainRoute := fixtures.ProxyRoute{SiteName: "main.example", UpstreamType: "compute", Enabled: true,
 		ComputeProjectID: &project.ID, ComputeRegionID: 0}
 	require.NoError(t, conn.Create(&regionalRoute).Error)
 	require.NoError(t, conn.Create(&mainRoute).Error)
@@ -555,7 +557,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	admin.send(http.MethodDelete, path, "", nil, http.StatusConflict)
 	var storedDep model.ComputeDeployment
 	require.NoError(t, conn.First(&storedDep, next.ID).Error)
-	require.NoError(t, conn.Where("compute_project_id = ?", project.ID).Delete(&model.ProxyRoute{}).Error)
+	require.NoError(t, conn.Where("compute_project_id = ?", project.ID).Delete(&fixtures.ProxyRoute{}).Error)
 	admin.send(http.MethodDelete, path, "", nil, http.StatusOK)
 	admin.send(http.MethodGet, path, "", nil, http.StatusNotFound)
 	var stored model.Upload

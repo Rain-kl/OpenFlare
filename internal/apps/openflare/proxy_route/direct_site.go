@@ -16,7 +16,6 @@ import (
 	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"gorm.io/gorm"
 )
@@ -129,8 +128,8 @@ func SetDirectUpstreams(ctx context.Context, id uint, upstreams []string, origin
 }
 
 // BindDomain adds a hostname to one site without removing existing bindings.
-func BindDomain(ctx context.Context, routeID, domainID uint) (*model.ZoneDomain, error) {
-	var domain *model.ZoneDomain
+func BindDomain(ctx context.Context, routeID, domainID uint) (*cpsite.ZoneDomain, error) {
+	var domain *cpsite.ZoneDomain
 	err := db.WithinTx(ctx, func(txCtx context.Context) error {
 		route, err := cpsite.LockRoute(txCtx, routeID)
 		if err != nil {

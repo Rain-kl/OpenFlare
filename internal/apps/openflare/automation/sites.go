@@ -13,10 +13,11 @@ import (
 	"strings"
 	"time"
 
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/proxy_route"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/zone"
 	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/routeidentity"
 )
 
@@ -140,7 +141,7 @@ func summarizeDomainRecord(id, zoneID uint, hostname string, proxyRouteID, certI
 	return result
 }
 
-func summarizeDomain(item model.ZoneDomain) DomainSummary {
+func summarizeDomain(item cpsite.ZoneDomain) DomainSummary {
 	return summarizeDomainRecord(item.ID, item.ZoneID, item.Domain, item.ProxyRouteID, item.CertID)
 }
 

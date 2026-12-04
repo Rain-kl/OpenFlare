@@ -881,14 +881,14 @@ func TestPagesProjectDeletionRequiresRemovingSiteReference(t *testing.T) {
 			if err := LockRouteBinding(txCtx, project.ID, true); err != nil {
 				return err
 			}
-			return db.DB(txCtx).Create(&model.ProxyRoute{
+			return db.DB(txCtx).Create(&fixtures.ProxyRoute{
 				SiteName: "pages.example", UpstreamType: "pages", PagesProjectID: &project.ID,
 			}).Error
 		}))
 
 		err = DeleteProject(ctx, project.ID, site.CountRoutesByPagesProject)
 		require.EqualError(t, err, errPagesDeleteReferenced)
-		require.NoError(t, conn.Where("pages_project_id = ?", project.ID).Delete(&model.ProxyRoute{}).Error)
+		require.NoError(t, conn.Where("pages_project_id = ?", project.ID).Delete(&fixtures.ProxyRoute{}).Error)
 		require.NoError(t, DeleteProject(ctx, project.ID, site.CountRoutesByPagesProject))
 		require.ErrorIs(t, ValidateRouteBinding(ctx, project.ID), gorm.ErrRecordNotFound)
 	})

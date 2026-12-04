@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -31,9 +33,9 @@ func setupTunnelTestDB(t *testing.T) (context.Context, *gorm.DB) {
 		&model.TunnelConnector{},
 		&model.TunnelAttachment{},
 		&model.TunnelService{},
-		&model.Zone{},
-		&model.ZoneDomain{},
-		&model.ProxyRoute{},
+		&fixtures.Zone{},
+		&fixtures.ZoneDomain{},
+		&fixtures.ProxyRoute{},
 		&model.OpenFlareNode{},
 		&model.OpenFlareNodeTag{},
 		&model.OpenFlareNodeTagBinding{},

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
@@ -262,7 +264,7 @@ func TestRoutersBatchMoveMembersHandler(t *testing.T) {
 		t.Fatalf("Create(targetGroup) error = %v", err)
 	}
 
-	domain2 := model.ZoneDomain{ZoneID: 1, Domain: "bm2.example.com"}
+	domain2 := fixtures.ZoneDomain{ZoneID: 1, Domain: "bm2.example.com"}
 	if err := db.DB(ctx).Create(&domain2).Error; err != nil {
 		t.Fatalf("Create(domain2) error = %v", err)
 	}
@@ -344,7 +346,7 @@ func TestRoutersBatchRemoveMembersHandler(t *testing.T) {
 	}
 	groupID := member1.GroupID
 
-	domain2 := model.ZoneDomain{ZoneID: 1, Domain: "br2.example.com"}
+	domain2 := fixtures.ZoneDomain{ZoneID: 1, Domain: "br2.example.com"}
 	if err := db.DB(ctx).Create(&domain2).Error; err != nil {
 		t.Fatalf("Create(domain2) error = %v", err)
 	}

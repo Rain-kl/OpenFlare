@@ -15,7 +15,6 @@ import (
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"gorm.io/gorm"
 )
@@ -207,14 +206,14 @@ func mapProxyRoutePersistError(err error) error {
 	return nil
 }
 
-func pagesProjectIDForRoute(route *model.ProxyRoute) uint {
+func pagesProjectIDForRoute(route *cpsite.ProxyRoute) uint {
 	if route == nil || route.UpstreamType != edgeconfig.UpstreamTypePages || route.PagesProjectID == nil {
 		return 0
 	}
 	return *route.PagesProjectID
 }
 
-func lockPagesProjectsForRouteMutation(ctx context.Context, previousProjectID uint, route *model.ProxyRoute) error {
+func lockPagesProjectsForRouteMutation(ctx context.Context, previousProjectID uint, route *cpsite.ProxyRoute) error {
 	nextProjectID := pagesProjectIDForRoute(route)
 	var projectIDs []uint
 	if previousProjectID != 0 {
@@ -251,14 +250,14 @@ func DeleteProxyRoute(ctx context.Context, id uint) error {
 	return nil
 }
 
-func tunnelIDForRoute(route *model.ProxyRoute) uint {
+func tunnelIDForRoute(route *cpsite.ProxyRoute) uint {
 	if route == nil || route.UpstreamType != edgeconfig.UpstreamTypeTunnel || route.TunnelID == nil {
 		return 0
 	}
 	return *route.TunnelID
 }
 
-func buildProxyRoute(ctx context.Context, route *model.ProxyRoute, input Input) (*model.ProxyRoute, error) {
+func buildProxyRoute(ctx context.Context, route *cpsite.ProxyRoute, input Input) (*cpsite.ProxyRoute, error) {
 	domains, err := loadProxyRouteZoneDomains(ctx, input.ZoneDomainIDs)
 	if err != nil {
 		return nil, err
@@ -318,7 +317,7 @@ func buildProxyRoute(ctx context.Context, route *model.ProxyRoute, input Input) 
 	}
 
 	if route == nil {
-		route = &model.ProxyRoute{}
+		route = &cpsite.ProxyRoute{}
 	}
 	if err := applyProxyRouteAuth(route, &input); err != nil {
 		return nil, err
@@ -343,7 +342,7 @@ func buildProxyRoute(ctx context.Context, route *model.ProxyRoute, input Input) 
 	return route, nil
 }
 
-func buildProxyRouteViews(routes []*model.ProxyRoute) ([]*View, error) {
+func buildProxyRouteViews(routes []*cpsite.ProxyRoute) ([]*View, error) {
 	views := make([]*View, 0, len(routes))
 	for _, route := range routes {
 		view, err := proxyRouteViewWithDomains(route, route.ZoneDomains)
@@ -355,7 +354,7 @@ func buildProxyRouteViews(routes []*model.ProxyRoute) ([]*View, error) {
 	return views, nil
 }
 
-func buildProxyRouteView(ctx context.Context, route *model.ProxyRoute) (*View, error) {
+func buildProxyRouteView(ctx context.Context, route *cpsite.ProxyRoute) (*View, error) {
 	if route == nil {
 		return nil, errors.New("proxy route is nil")
 	}
@@ -366,7 +365,7 @@ func buildProxyRouteView(ctx context.Context, route *model.ProxyRoute) (*View, e
 	return proxyRouteViewWithDomains(route, domains)
 }
 
-func proxyRouteViewWithDomains(route *model.ProxyRoute, domains []model.ZoneDomain) (*View, error) {
+func proxyRouteViewWithDomains(route *cpsite.ProxyRoute, domains []cpsite.ZoneDomain) (*View, error) {
 	upstreams := []string{}
 	if route.UpstreamType != edgeconfig.UpstreamTypeCompute {
 		var err error

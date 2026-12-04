@@ -16,7 +16,6 @@ import (
 
 	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -130,14 +129,14 @@ func TestRuleGroupSitesHandlersListAndRemoveSelectedBindings(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 	conn := db.DB(ctx)
-	require.NoError(t, conn.AutoMigrate(&model.ProxyRoute{}, &model.ZoneDomain{}))
-	routes := []model.ProxyRoute{
+	require.NoError(t, conn.AutoMigrate(&fixtures.ProxyRoute{}, &fixtures.ZoneDomain{}))
+	routes := []fixtures.ProxyRoute{
 		{SiteName: "Alpha", OriginURL: "https://origin.example"},
 		{SiteName: "Beta", OriginURL: "https://origin.example"},
 		{SiteName: "Gamma", OriginURL: "https://origin.example"},
 	}
 	require.NoError(t, conn.Create(&routes).Error)
-	require.NoError(t, conn.Create(&model.ZoneDomain{ZoneID: 1, ProxyRouteID: &routes[0].ID, Domain: "alpha.example"}).Error)
+	require.NoError(t, conn.Create(&fixtures.ZoneDomain{ZoneID: 1, ProxyRouteID: &routes[0].ID, Domain: "alpha.example"}).Error)
 
 	group, err := CreateRule(ctx, CreateRuleInput{Name: "guard"})
 	require.NoError(t, err)
@@ -233,7 +232,7 @@ func TestReplaceSiteRuleGroupsPreservesOrderAndRejectsGlobal(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	require.NoError(t, db.DB(ctx).Create(&model.OriginProxyRoute{ID: 7, Domain: "example.com"}).Error)
+	require.NoError(t, db.DB(ctx).Create(&fixtures.ProxyRoute{ID: 7, SiteName: "example.com"}).Error)
 	first, err := CreateRule(ctx, CreateRuleInput{Name: "first"})
 	require.NoError(t, err)
 	second, err := CreateRule(ctx, CreateRuleInput{Name: "second"})

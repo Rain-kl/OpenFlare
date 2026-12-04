@@ -53,7 +53,7 @@ func TestWildcardMemberDNSRecords(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			domain := &model.ZoneDomain{ZoneID: sourceDomain.ZoneID, Domain: "*.s3.example.com"}
+			domain := &cpsite.ZoneDomain{ZoneID: sourceDomain.ZoneID, Domain: "*.s3.example.com"}
 			if err := cpsite.CreateZoneDomain(ctx, domain); err != nil {
 				t.Fatal(err)
 			}

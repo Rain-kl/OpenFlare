@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
@@ -32,7 +34,7 @@ func setupTopologyTestDB(t *testing.T) (context.Context, *gorm.DB) {
 		&model.TunnelConnector{},
 		&model.TunnelAttachment{},
 		&model.TunnelService{},
-		&model.ProxyRoute{},
+		&fixtures.ProxyRoute{},
 		&model.ComputeEdgeAttachment{},
 		&model.ComputePathObservation{},
 	))
