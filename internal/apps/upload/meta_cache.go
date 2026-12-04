@@ -9,9 +9,10 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/Rain-kl/OpenFlare/internal/apps/upload/internal/store"
+
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/cache/ram"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/Rain-kl/OpenFlare/pkg/util"
@@ -117,7 +118,7 @@ func GetUploadByID(ctx context.Context, id uint64) (model.Upload, error) {
 		}
 	}
 
-	upload, err := repository.GetCacheableUploadByID(ctx, id)
+	upload, err := store.GetCacheableUploadByID(ctx, id)
 	if err != nil {
 		return model.Upload{}, err
 	}

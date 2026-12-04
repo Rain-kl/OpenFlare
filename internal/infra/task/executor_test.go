@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/repository"
-
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
@@ -134,7 +132,7 @@ func TestAppendLogWithTaskID(t *testing.T) {
 		Status:      model.TaskExecutionStatusRunning,
 		TriggeredBy: "manual",
 	}
-	err := repository.CreateTaskExecution(ctx, execution)
+	err := CreateTaskExecution(ctx, execution)
 	require.NoError(t, err)
 
 	// 注入 taskID 并追加日志
@@ -143,7 +141,7 @@ func TestAppendLogWithTaskID(t *testing.T) {
 	AppendLog(ctx, "处理了 %d 条数据", 50)
 
 	// 验证日志
-	found, err := repository.GetTaskExecutionByTaskID(ctx, "log_test_001")
+	found, err := GetTaskExecutionByTaskID(ctx, "log_test_001")
 	require.NoError(t, err)
 	assert.Contains(t, found.Log, "第一条日志")
 	assert.Contains(t, found.Log, "处理了 50 条数据")
@@ -203,7 +201,7 @@ func TestScheduledTaskFailureOnlyLogs(t *testing.T) {
 			t.Cleanup(cleanup)
 			registerScheduleLogTestHandler(test.firstErr, test.finalErr)
 			info := runScheduleLogTestTask(t, redis, test.hideSuccessLog)
-			logs, total, err := repository.ListTaskExecutions(t.Context(), model.ListTaskExecutionsRequest{TaskType: testTaskType})
+			logs, total, err := ListTaskExecutions(t.Context(), model.ListTaskExecutionsRequest{TaskType: testTaskType})
 			require.NoError(t, err)
 			if test.wantStatus == "" {
 				assert.Zero(t, total)
@@ -280,7 +278,7 @@ func TestCompleteTaskExecutionFlushesLog(t *testing.T) {
 		Status:      model.TaskExecutionStatusRunning,
 		TriggeredBy: "manual",
 	}
-	err := repository.CreateTaskExecution(ctx, execution)
+	err := CreateTaskExecution(ctx, execution)
 	require.NoError(t, err)
 
 	ctx = withTaskID(ctx, execution.TaskID)
@@ -299,7 +297,7 @@ func TestCompleteTaskExecutionFlushesLog(t *testing.T) {
 		false,
 	)
 
-	found, err := repository.GetTaskExecutionByTaskID(ctx, execution.TaskID)
+	found, err := GetTaskExecutionByTaskID(ctx, execution.TaskID)
 	require.NoError(t, err)
 	assert.Equal(t, model.TaskExecutionStatusSucceeded, found.Status)
 	assert.Contains(t, found.Log, "任务执行中的日志")
@@ -320,7 +318,7 @@ func TestCompleteTaskExecutionFlushesPermanentFailureLog(t *testing.T) {
 		MaxRetry:    3,
 		TriggeredBy: "manual",
 	}
-	err := repository.CreateTaskExecution(ctx, execution)
+	err := CreateTaskExecution(ctx, execution)
 	require.NoError(t, err)
 
 	ctx = withTaskID(ctx, execution.TaskID)
@@ -340,7 +338,7 @@ func TestCompleteTaskExecutionFlushesPermanentFailureLog(t *testing.T) {
 		false,
 	)
 
-	found, err := repository.GetTaskExecutionByTaskID(ctx, execution.TaskID)
+	found, err := GetTaskExecutionByTaskID(ctx, execution.TaskID)
 	require.NoError(t, err)
 	assert.Equal(t, model.TaskExecutionStatusFailed, found.Status)
 	assert.Equal(t, "来源配置无效", found.ErrorMessage)
@@ -377,7 +375,7 @@ func TestRetryTask(t *testing.T) {
 		Duration:     100,
 		TriggeredBy:  "manual",
 	}
-	err := repository.CreateTaskExecution(ctx, execution)
+	err := CreateTaskExecution(ctx, execution)
 	require.NoError(t, err)
 
 	// 重试
@@ -387,7 +385,7 @@ func TestRetryTask(t *testing.T) {
 	assert.Contains(t, newTaskID, "retry_1_")
 
 	// 验证新记录
-	newExecution, err := repository.GetTaskExecutionByTaskID(ctx, newTaskID)
+	newExecution, err := GetTaskExecutionByTaskID(ctx, newTaskID)
 	require.NoError(t, err)
 	assert.Equal(t, model.TaskExecutionStatusPending, newExecution.Status)
 	assert.Equal(t, 1, newExecution.RetryCount)
@@ -396,7 +394,7 @@ func TestRetryTask(t *testing.T) {
 	assert.True(t, newExecution.Retryable)
 
 	// 原记录不变
-	original, err := repository.GetTaskExecutionByID(ctx, execution.ID)
+	original, err := GetTaskExecutionByID(ctx, execution.ID)
 	require.NoError(t, err)
 	assert.Equal(t, model.TaskExecutionStatusFailed, original.Status)
 	assert.Equal(t, 0, original.RetryCount)
@@ -417,7 +415,7 @@ func TestRetryTaskNotFailed(t *testing.T) {
 		MaxRetry:    3,
 		TriggeredBy: "manual",
 	}
-	err := repository.CreateTaskExecution(ctx, execution)
+	err := CreateTaskExecution(ctx, execution)
 	require.NoError(t, err)
 
 	// 尝试重试成功的任务
@@ -440,7 +438,7 @@ func TestRetryTaskNotRetryable(t *testing.T) {
 		MaxRetry:    0,
 		TriggeredBy: "manual",
 	}
-	err := repository.CreateTaskExecution(ctx, execution)
+	err := CreateTaskExecution(ctx, execution)
 	require.NoError(t, err)
 
 	_, err = RetryTask(ctx, execution.ID)

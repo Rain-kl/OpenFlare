@@ -9,10 +9,12 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/admin"
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
 )
@@ -55,7 +57,7 @@ func resolveSourceID(ctx context.Context, rawID string) (uint64, error) {
 	if raw == "" {
 		return 0, badRequestError(admin.InvalidAuthSourceID)
 	}
-	source, err := repository.GetAuthSourceByName(ctx, raw)
+	source, err := identity.GetAuthSourceByName(ctx, raw)
 	if err == nil {
 		return source.ID, nil
 	}
@@ -76,7 +78,7 @@ func invalidateAuthSourceCaches(ctx context.Context, discoveryURLs ...string) {
 			oauth.InvalidateOIDCProviderCache(discoveryURL)
 		}
 	}
-	if err := repository.InvalidateAuthSourceCache(ctx); err != nil {
+	if err := identity.InvalidateAuthSourceCache(ctx); err != nil {
 		logger.WarnF(ctx, "[AuthSource] Failed to invalidate auth source cache: %v", err)
 	}
 }
@@ -93,7 +95,7 @@ func mapMutationError(ctx context.Context, action string, err error, fallbackMsg
 }
 
 func listAuthSources(ctx context.Context) ([]model.AuthSource, error) {
-	sources, err := repository.GetAuthSources(ctx)
+	sources, err := identity.GetAuthSources(ctx)
 	if err != nil {
 		logger.ErrorF(ctx, "[AuthSource] Failed to list auth sources: %v", err)
 		return nil, internalError(errAuthSourceListFailed)
@@ -106,7 +108,7 @@ func createAuthSource(ctx context.Context, req AuthSourceRequest) (model.AuthSou
 	if err := source.Validate(); err != nil {
 		return model.AuthSource{}, badRequestError(err.Error())
 	}
-	if err := repository.CreateAuthSource(ctx, &source); err != nil {
+	if err := identity.CreateAuthSource(ctx, &source); err != nil {
 		return model.AuthSource{}, mapMutationError(ctx, "create", err, errAuthSourceCreateFailed)
 	}
 	invalidateAuthSourceCaches(ctx)
@@ -120,7 +122,7 @@ func updateAuthSource(ctx context.Context, rawID string, req AuthSourceRequest) 
 		return nil, err
 	}
 
-	existing, err := repository.GetAuthSourceByID(ctx, id)
+	existing, err := identity.GetAuthSourceByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, badRequestError(errAuthSourceNotFound)
@@ -138,14 +140,14 @@ func updateAuthSource(ctx context.Context, rawID string, req AuthSourceRequest) 
 		return nil, badRequestError(err.Error())
 	}
 
-	if err := repository.UpdateAuthSource(ctx, &source, keepSecret); err != nil {
+	if err := identity.UpdateAuthSource(ctx, &source, keepSecret); err != nil {
 		return nil, mapMutationError(ctx, "update", err, errAuthSourceUpdateFailed)
 	}
 
 	// Discovery URL 可能已变更，清除旧、新 discovery URL 对应的 provider 与认证源缓存
 	invalidateAuthSourceCaches(ctx, existing.OpenIDDiscoveryURL, req.OpenIDDiscoveryURL)
 
-	updated, err := repository.GetAuthSourceByID(ctx, id)
+	updated, err := identity.GetAuthSourceByID(ctx, id)
 	if err != nil {
 		logger.ErrorF(ctx, "[AuthSource] Failed to reload updated source %d: %v", id, err)
 		return nil, internalError(errAuthSourceUpdateFailed)
@@ -159,7 +161,7 @@ func toggleAuthSource(ctx context.Context, rawID string, isActive bool) error {
 	if err != nil {
 		return err
 	}
-	source, err := repository.GetAuthSourceByID(ctx, id)
+	source, err := identity.GetAuthSourceByID(ctx, id)
 	if err != nil {
 		return mapMutationError(ctx, "toggle lookup", err, errAuthSourceToggleFailed)
 	}
@@ -168,7 +170,7 @@ func toggleAuthSource(ctx context.Context, rawID string, isActive bool) error {
 		return badRequestError(err.Error())
 	}
 
-	if err := repository.ToggleAuthSource(ctx, id, isActive); err != nil {
+	if err := identity.ToggleAuthSource(ctx, id, isActive); err != nil {
 		return mapMutationError(ctx, "toggle", err, errAuthSourceToggleFailed)
 	}
 	invalidateAuthSourceCaches(ctx)
@@ -180,11 +182,11 @@ func deleteAuthSource(ctx context.Context, rawID string) error {
 	if err != nil {
 		return err
 	}
-	existing, err := repository.GetAuthSourceByID(ctx, id)
+	existing, err := identity.GetAuthSourceByID(ctx, id)
 	if err != nil {
 		return mapMutationError(ctx, "delete lookup", err, errAuthSourceDeleteFailed)
 	}
-	if err := repository.DeleteAuthSource(ctx, id); err != nil {
+	if err := identity.DeleteAuthSource(ctx, id); err != nil {
 		return mapMutationError(ctx, "delete", err, errAuthSourceDeleteFailed)
 	}
 	invalidateAuthSourceCaches(ctx, existing.OpenIDDiscoveryURL)

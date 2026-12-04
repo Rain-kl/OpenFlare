@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/infra/task"
+
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
@@ -25,7 +27,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/performance"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/glebarez/sqlite"
 	"github.com/pressly/goose/v3"
@@ -369,7 +370,7 @@ func TestMigrateInitializesSQLiteDatabase(t *testing.T) {
 
 func assertScheduleLogDefaults(t *testing.T) {
 	t.Helper()
-	schedules, err := repository.ListSchedules(t.Context())
+	schedules, err := task.ListSchedules(t.Context())
 	require.NoError(t, err)
 	var failureOnlyTypes []string
 	for _, schedule := range schedules {

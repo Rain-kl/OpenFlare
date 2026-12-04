@@ -20,13 +20,15 @@ import (
 	"sync"
 	"time"
 
+	cpidentity "github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
 	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/gin-gonic/gin"
 	"github.com/ory/fosite"
 	"gorm.io/gorm"
@@ -171,7 +173,7 @@ var availableScopes = sync.OnceValue(func() []string {
 })
 
 func validAdmin(ctx context.Context, userID uint64) (model.User, error) {
-	user, err := repository.GetAutomationUser(ctx, userID)
+	user, err := cpidentity.GetActiveUserByID(db.WithPrimaryReads(ctx), userID)
 	if err != nil {
 		return model.User{}, err
 	}
@@ -259,14 +261,14 @@ func authenticatePersonalAccessToken(ctx context.Context, site instance, resourc
 	tokenHash := model.HashToken(token)
 	tokenRecord, err := oauth.GetCachedToken(ctx, tokenHash)
 	if err != nil {
-		record, loadErr := repository.GetAccessTokenByHash(ctx, tokenHash)
+		record, loadErr := cpidentity.GetAccessTokenByHash(ctx, tokenHash)
 		if loadErr != nil {
 			return identity{}, loadErr
 		}
 		tokenRecord = &record
 		oauth.SetCachedToken(ctx, tokenHash, tokenRecord)
 	}
-	user, err := repository.GetAutomationUser(ctx, tokenRecord.UserID)
+	user, err := cpidentity.GetActiveUserByID(db.WithPrimaryReads(ctx), tokenRecord.UserID)
 	if err != nil {
 		return identity{}, err
 	}

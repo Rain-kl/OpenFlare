@@ -8,8 +8,10 @@ import (
 	"context"
 	"errors"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
+
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/internal/shared"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 
@@ -33,7 +35,7 @@ func getUserByToken(ctx context.Context, tokenStr string) (*model.User, *model.A
 	tokenHash := model.HashToken(tokenStr)
 	tokenRecord, err := GetCachedToken(ctx, tokenHash)
 	if err != nil {
-		dbToken, err := repository.GetAccessTokenByHash(ctx, tokenHash)
+		dbToken, err := identity.GetAccessTokenByHash(ctx, tokenHash)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -43,7 +45,7 @@ func getUserByToken(ctx context.Context, tokenStr string) (*model.User, *model.A
 
 	user, err := GetCachedUser(ctx, tokenRecord.UserID)
 	if err != nil || !user.IsActive {
-		dbUser, err := repository.GetActiveUserByID(ctx, tokenRecord.UserID)
+		dbUser, err := identity.GetActiveUserByID(ctx, tokenRecord.UserID)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -88,7 +90,7 @@ func GetUserFromRequest(c *gin.Context) (*model.User, error) {
 	user, err := GetCachedUser(ctx, userID)
 	if err != nil || !user.IsActive {
 		// load user from db to make sure is active
-		dbUser, loadErr := repository.GetActiveUserByID(ctx, userID)
+		dbUser, loadErr := identity.GetActiveUserByID(ctx, userID)
 		if loadErr != nil {
 			return nil, loadErr
 		}

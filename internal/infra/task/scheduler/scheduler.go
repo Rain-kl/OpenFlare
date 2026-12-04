@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/hibiken/asynq"
 )
@@ -77,7 +76,7 @@ func ReloadScheduler(ctx context.Context) error {
 	}
 
 	// 2. 从数据库载入启用的定时任务配置
-	schedules, err := repository.ListActiveSchedules(ctx)
+	schedules, err := task.ListActiveSchedules(ctx)
 	if err != nil {
 		return fmt.Errorf("load schedules from db failed: %w", err)
 	}

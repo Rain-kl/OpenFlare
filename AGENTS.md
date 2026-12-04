@@ -112,14 +112,12 @@
   - 包根暴露用例接口与最小读取投影，**严禁**将 `*gorm.DB`、`gorm.DB`、`gorm/clause` 或 ORM 实体作为跨模块公开接口。
   - 模块私有持久化与 GORM 表模型隔离在模块自己的 `internal/store` 内，由 Go 的 `internal` 规则阻断外部直接读写；模块外禁止直接调用 `db.DB(`。
   - 跨模块必须共享同一关系型事务时，统一通过 `internal/infra/persistence` 提供的 `db.WithinTx(ctx, fn)` 传播上下文事务，禁止手传 `*gorm.DB`。
-  - 依赖方向与阶段性例外列表由 `internal/controlplane/architecture_test.go` 与 `internal/repository/logstore/imports_test.go` 守卫；未迁移历史包继续按阶段 1–5 收口，禁止向全局 `internal/repository` / `internal/model` 新增业务 DAO。
-- **未迁移历史模块约束**：未完成迁移的 `internal/apps` 模块沿用单向依赖 `apps → repository → model`，`repository → infra/persistence`；严禁 `model → repository`。
-  - `model`：仅放实体、表名、配置 key、查询 DTO、纯内存规则。禁止引入 `db.DB`/Redis/CH 或定义 `model.Get/List/Create...`；GORM hook 仅允许修改自身字段，禁止查库/查缓存。
-  - `repository`：历史持久化入口，内部统一用 `db.DB(ctx)`。复杂查询放 repository，编排放 logics；`apps`/logics 严禁为业务 CRUD 直调 `db.DB`（管理端 SQL 控制台、infra 内部除外）。
+  - `internal/controlplane/architecture_test.go` 检查控制面依赖方向，并禁止生产包导入全局 `internal/repository`。`internal/repository/logstore/imports_test.go` 检查日志存储访问。
+- **平台业务**：身份与认证由 `internal/controlplane/identity` 管理，上传、通知、模板和自动化会话在业务包的 `internal/store` 持久化。系统设置与任务执行由 `internal/infra/settings` 和 `internal/infra/task` 管理。既有 `internal/model` 类型逐步迁归业务模块。新增表模型放在所属模块内。
 - **迁移与表设计**：使用 `internal/infra/persistence/migrator/goose/` SQL 迁移，禁止 GORM `AutoMigrate`；不建物理外键，关系字段建显式索引；列默认值与 Go 零值一致。各模块维护自己所拥有表的 SQL 迁移，仍由统一 Goose 入口运行。
 
 ### 存储、缓存与日志表
-- **缓存与文件**：复用平台实现，业务包禁止自建缓存目录或旁路存储后端。文件摄取统一走 `upload.Ingest`（`PolicyCreate` / `PolicyDedupNewRecord` / `PolicyResolveExisting`），删除走 `upload.Remove` / `RemoveOwned`；禁止直调 `repository.CreateUpload` / `SoftDeleteUpload` 或 `db.Create(&model.Upload{})`。
+- **缓存与文件**：复用平台实现，业务包禁止自建缓存目录或旁路存储后端。文件摄取统一走 `upload.Ingest`（`PolicyCreate` / `PolicyDedupNewRecord` / `PolicyResolveExisting`），删除走 `upload.Remove` / `RemoveOwned`；写入上传表和上传统计由上传模块负责。
 - **日志与分析表**：节点/用户访问日志、可观测时序统一走 `internal/repository/logstore`，禁止 `apps` 直连 ClickHouse 驱动或 `db.ChConn`/`db.ChDB`（详见 `of-logstore`）。
 
 ### 路由、装配与事件解耦

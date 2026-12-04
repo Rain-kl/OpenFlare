@@ -1,13 +1,11 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package store
 
 import (
 	"context"
 	"time"
-
-	"gorm.io/gorm"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -61,9 +59,4 @@ func CountPushHistoriesCreatedBefore(ctx context.Context, cutoff time.Time) (int
 func DeletePushHistoriesCreatedBefore(ctx context.Context, cutoff time.Time) (int64, error) {
 	result := db.DB(ctx).Where("created_at < ?", cutoff).Delete(&model.PushHistory{})
 	return result.RowsAffected, result.Error
-}
-
-// PushHistoryQuery returns a scoped query builder for push histories.
-func PushHistoryQuery(ctx context.Context) *gorm.DB {
-	return db.DB(ctx).Model(&model.PushHistory{})
 }

@@ -13,10 +13,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/apps/admin/push/internal/store"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	pkgpush "github.com/Rain-kl/OpenFlare/pkg/push"
 	"github.com/alicebob/miniredis/v2"
@@ -187,7 +188,7 @@ func TestEventTrigger(t *testing.T) {
 		event.Channels = []string{"mock_channel"}
 		event.Targets = []string{"admin_user"}
 		require.NoError(t, dbConn.Save(&event).Error)
-		repository.DeleteActivePushEventCache(context.Background(), "admin_login")
+		store.DeleteActivePushEventCache(context.Background(), "admin_login")
 
 		body := map[string]any{
 			"user": map[string]any{
@@ -233,7 +234,7 @@ func TestEventTrigger(t *testing.T) {
 		event.Channels = []string{"mock_channel"}
 		event.Targets = []string{"user.username"}
 		require.NoError(t, dbConn.Save(&event).Error)
-		repository.DeleteActivePushEventCache(context.Background(), "admin_login")
+		store.DeleteActivePushEventCache(context.Background(), "admin_login")
 
 		DefaultTrigger.Trigger(context.Background(), adminLoginEvent, nil)
 		DefaultTrigger.Wait()
@@ -348,7 +349,7 @@ func TestPushRouters(t *testing.T) {
 
 		event.Channels = []string{"email"}
 		require.NoError(t, dbConn.Save(&event).Error)
-		repository.DeleteActivePushEventCache(context.Background(), event.EventKey)
+		store.DeleteActivePushEventCache(context.Background(), event.EventKey)
 
 		req2, _ := http.NewRequest("POST", "/api/v1/admin/push/events/"+strconv.FormatUint(event.ID, 10)+"/toggle", nil)
 		w2 := httptest.NewRecorder()

@@ -1,7 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package db_test
 
 import (
 	"context"
@@ -42,7 +42,7 @@ func TestExportSQLiteSnapshotIncludesWAL(t *testing.T) {
 		}
 	}
 	target := filepath.Join(dir, "snapshot.db")
-	if err := ExportSQLiteSnapshot(context.Background(), target); err != nil {
+	if err := db.ExportSQLiteSnapshot(context.Background(), target); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, err := gorm.Open(sqlite.Open(target), &gorm.Config{})

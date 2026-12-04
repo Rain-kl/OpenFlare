@@ -1,7 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package store
 
 import (
 	"context"
@@ -83,7 +83,7 @@ func RebuildUploadStats(ctx context.Context, applyDelta func(tx *gorm.DB, upload
 		if err := DeleteAllUploadStatsTx(tx); err != nil {
 			return err
 		}
-		uploads, err := ListActiveUploadsTx(tx)
+		uploads, err := listActiveUploadsTx(tx)
 		if err != nil {
 			return err
 		}

@@ -9,10 +9,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
 )
@@ -107,7 +109,7 @@ func loadUserTokensBestEffort(ctx context.Context, userID uint64, shouldLoad boo
 	if !shouldLoad {
 		return nil
 	}
-	tokens, err := repository.ListAccessTokensByUserID(ctx, userID)
+	tokens, err := identity.ListAccessTokensByUserID(ctx, userID)
 	if err != nil {
 		logger.WarnF(ctx, "[AdminUser] Failed to load access tokens for cache invalidation (user=%d): %v", userID, err)
 		return nil
@@ -123,7 +125,7 @@ func invalidateUserAndTokensCache(ctx context.Context, userID uint64, tokens []m
 }
 
 func listUsers(ctx context.Context, req listUsersRequest) (listUsersResponse, error) {
-	total, modelUsers, err := repository.ListAdminUsers(ctx, repository.AdminUserListFilter{
+	total, modelUsers, err := identity.ListAdminUsers(ctx, identity.AdminUserListFilter{
 		UserID:   req.UserID,
 		Username: strings.TrimSpace(req.Username),
 		Email:    strings.TrimSpace(req.Email),
@@ -146,7 +148,7 @@ func listUsers(ctx context.Context, req listUsersRequest) (listUsersResponse, er
 }
 
 func getUserDetail(ctx context.Context, id uint64) (user, error) {
-	targetUser, err := repository.GetAdminUserDetail(ctx, id)
+	targetUser, err := identity.GetAdminUserDetail(ctx, id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return user{}, notFoundError(userNotFound)
@@ -158,7 +160,7 @@ func getUserDetail(ctx context.Context, id uint64) (user, error) {
 }
 
 func updateUserStatus(ctx context.Context, id uint64, active bool) error {
-	flags, err := repository.GetUserAdminFlags(ctx, id)
+	flags, err := identity.GetUserAdminFlags(ctx, id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return notFoundError(userNotFound)
@@ -171,7 +173,7 @@ func updateUserStatus(ctx context.Context, id uint64, active bool) error {
 	}
 
 	tokens := loadUserTokensBestEffort(ctx, id, !active)
-	if err := repository.UpdateUserActive(ctx, id, active); err != nil {
+	if err := identity.UpdateUserActive(ctx, id, active); err != nil {
 		logger.ErrorF(ctx, "[AdminUser] Failed to update status for user %d: %v", id, err)
 		return internalError(updateUserFailed)
 	}
@@ -184,7 +186,7 @@ func deleteUser(ctx context.Context, currentUserID, targetID uint64) error {
 	if currentUserID == targetID {
 		return forbiddenError(cannotDeleteSelf)
 	}
-	flags, err := repository.GetUserAdminFlags(ctx, targetID)
+	flags, err := identity.GetUserAdminFlags(ctx, targetID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return notFoundError(userNotFound)
@@ -197,7 +199,7 @@ func deleteUser(ctx context.Context, currentUserID, targetID uint64) error {
 	}
 
 	tokens := loadUserTokensBestEffort(ctx, targetID, true)
-	if err := repository.DeleteUserWithRelations(ctx, targetID); err != nil {
+	if err := identity.DeleteUserWithRelations(ctx, targetID); err != nil {
 		logger.ErrorF(ctx, "[AdminUser] Failed to delete user %d: %v", targetID, err)
 		return internalError(deleteUserFailed)
 	}
@@ -222,7 +224,7 @@ func createUser(ctx context.Context, req createUserRequest) (user, error) {
 		return user{}, badRequestError(passwordTooShort)
 	}
 
-	count, err := repository.CountUsersByUsername(ctx, req.Username)
+	count, err := identity.CountUsersByUsername(ctx, req.Username)
 	if err != nil {
 		logger.ErrorF(ctx, "[AdminUser] Failed to check username uniqueness (%q): %v", req.Username, err)
 		return user{}, internalError(createUserFailed)
@@ -231,7 +233,7 @@ func createUser(ctx context.Context, req createUserRequest) (user, error) {
 		return user{}, badRequestError(usernameExists)
 	}
 
-	emailCount, err := repository.CountUsersByEmail(ctx, req.Email)
+	emailCount, err := identity.CountUsersByEmail(ctx, req.Email)
 	if err != nil {
 		logger.ErrorF(ctx, "[AdminUser] Failed to check email uniqueness (%q): %v", req.Email, err)
 		return user{}, internalError(createUserFailed)
@@ -256,7 +258,7 @@ func createUser(ctx context.Context, req createUserRequest) (user, error) {
 		logger.ErrorF(ctx, "[AdminUser] Failed to encrypt password for created user %q: %v", req.Username, err)
 		return user{}, internalError(createUserFailed)
 	}
-	if err := repository.CreateUser(ctx, &newUser); err != nil {
+	if err := identity.CreateUser(ctx, &newUser); err != nil {
 		logger.ErrorF(ctx, "[AdminUser] Failed to create user %q: %v", req.Username, err)
 		return user{}, internalError(createUserFailed)
 	}
@@ -272,7 +274,7 @@ func updateUser(ctx context.Context, currentUserID uint64, param updateUserParam
 		return badRequestError(emailRequired)
 	}
 
-	targetUser, err := repository.GetAdminUserDetail(ctx, param.ID)
+	targetUser, err := identity.GetAdminUserDetail(ctx, param.ID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return notFoundError(userNotFound)
@@ -288,7 +290,7 @@ func updateUser(ctx context.Context, currentUserID uint64, param updateUserParam
 
 	// 如果修改了邮箱，检查邮箱是否被其他用户占用
 	if targetUser.Email != param.Email {
-		count, err := repository.CountUsersByEmailExceptID(ctx, param.Email, param.ID)
+		count, err := identity.CountUsersByEmailExceptID(ctx, param.Email, param.ID)
 		if err != nil {
 			logger.ErrorF(ctx, "[AdminUser] Failed to check duplicate email on update (user=%d): %v", param.ID, err)
 			return internalError(updateUserInfoFailed)
@@ -321,7 +323,7 @@ func updateUser(ctx context.Context, currentUserID uint64, param updateUserParam
 		}
 	}
 
-	if err := repository.UpdateUser(ctx, &targetUser); err != nil {
+	if err := identity.UpdateUser(ctx, &targetUser); err != nil {
 		logger.ErrorF(ctx, "[AdminUser] Failed to update user %d: %v", param.ID, err)
 		return internalError(updateUserInfoFailed)
 	}

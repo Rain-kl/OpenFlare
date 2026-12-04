@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/infra/task"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/cap"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
@@ -20,7 +22,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	mail "github.com/Rain-kl/OpenFlare/pkg/mail"
 	"gorm.io/gorm"
@@ -278,8 +279,8 @@ func resolveStorageMigrationTasksOnDirectDriverUpdate(
 		return
 	}
 
-	if err := repository.MarkFailedTaskExecutionsSucceededTx(
-		db.DB(ctx),
+	if err := task.MarkFailedTaskExecutionsSucceeded(
+		ctx,
 		"storage:migrate",
 		"Storage configuration updated directly; failed migration task marked as resolved",
 		time.Now(),
@@ -365,7 +366,7 @@ func validateAndMergeStorageConfig(ctx context.Context, value string, currentCon
 
 func validateMergedStorageConfig(ctx context.Context, currentCfg, newCfg, targetCfg objectstore.Config) error {
 	if newCfg.Driver != "" && newCfg.Driver != currentCfg.Driver {
-		uploadCount, err := repository.CountActiveUploads(ctx)
+		uploadCount, err := upload.CountActiveUploads(ctx)
 		if err != nil {
 			return fmt.Errorf("failed to check existing files: %w", err)
 		}

@@ -9,9 +9,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
+
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -32,7 +34,7 @@ func isOIDCLoginEnabled(ctx context.Context) bool {
 func resolveAuthSource(ctx context.Context, sourceName string) (*model.AuthSource, error) {
 	name := strings.TrimSpace(strings.ToLower(sourceName))
 	if name == "" {
-		sources, err := repository.GetActiveAuthSourcesCached(ctx)
+		sources, err := identity.GetActiveAuthSourcesCached(ctx)
 		if err != nil {
 			logger.ErrorF(ctx, "[OAuth] Failed to list active auth sources: %v", err)
 			return nil, internalError(errOAuthAuthorizeURLFailed)
@@ -40,7 +42,7 @@ func resolveAuthSource(ctx context.Context, sourceName string) (*model.AuthSourc
 		if len(sources) == 0 {
 			return nil, badRequestError(errNoActiveAuthSource)
 		}
-		source, err := repository.GetAuthSourceByNameCached(ctx, sources[0].Name)
+		source, err := identity.GetAuthSourceByNameCached(ctx, sources[0].Name)
 		if err != nil {
 			logger.WarnF(ctx, "[OAuth] Failed to load active auth source %s: %v", sources[0].Name, err)
 			return nil, badRequestError(errAuthSourceNotFound)
@@ -48,7 +50,7 @@ func resolveAuthSource(ctx context.Context, sourceName string) (*model.AuthSourc
 		return source, nil
 	}
 
-	source, err := repository.GetAuthSourceByNameCached(ctx, name)
+	source, err := identity.GetAuthSourceByNameCached(ctx, name)
 	if err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			logger.WarnF(ctx, "[OAuth] Failed to load auth source %s: %v", name, err)
@@ -63,7 +65,7 @@ func activeLoginSources(ctx context.Context) []AuthSourceView {
 		return nil
 	}
 
-	dbSources, err := repository.GetActiveAuthSourcesCached(ctx)
+	dbSources, err := identity.GetActiveAuthSourcesCached(ctx)
 	if err != nil {
 		logger.WarnF(ctx, "[OAuth] Failed to load active login sources: %v", err)
 		return nil

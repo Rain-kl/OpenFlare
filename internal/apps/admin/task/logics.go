@@ -12,7 +12,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task/scheduler"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/robfig/cron/v3"
 )
@@ -77,7 +76,7 @@ func listAdminTaskExecutions(ctx context.Context, locale string, req model.ListT
 		}
 	}
 
-	executions, total, err := repository.ListTaskExecutions(ctx, req)
+	executions, total, err := task.ListTaskExecutions(ctx, req)
 	if err != nil {
 		logger.ErrorF(ctx, "[TaskAdmin] Failed to list task executions: %v", err)
 		return nil, internalError(TaskQueryFailed)
@@ -92,7 +91,7 @@ func listAdminTaskExecutions(ctx context.Context, locale string, req model.ListT
 }
 
 func getAdminTaskExecution(ctx context.Context, locale string, id uint64) (*model.TaskExecution, error) {
-	execution, err := repository.GetTaskExecutionByID(ctx, id)
+	execution, err := task.GetTaskExecutionByID(ctx, id)
 	if err != nil {
 		return nil, notFoundError(TaskNotFound)
 	}
@@ -118,7 +117,7 @@ func retryAdminTask(ctx context.Context, id uint64) (string, error) {
 }
 
 func listAdminSchedules(ctx context.Context, locale string) ([]model.Schedule, error) {
-	schedules, err := repository.ListSchedules(ctx)
+	schedules, err := task.ListSchedules(ctx)
 	if err != nil {
 		logger.ErrorF(ctx, "[TaskAdmin] Failed to list schedules: %v", err)
 		return nil, internalError(ScheduleQueryFailed)
@@ -150,7 +149,7 @@ func createAdminSchedule(ctx context.Context, req CreateScheduleRequest) (*model
 		HideSuccessLog: req.HideSuccessLog,
 	}
 
-	if err := repository.CreateSchedule(ctx, schedule); err != nil {
+	if err := task.CreateSchedule(ctx, schedule); err != nil {
 		logger.ErrorF(ctx, "[TaskAdmin] Failed to create schedule name=%s: %v", req.Name, err)
 		return nil, internalError(ScheduleSaveFailed)
 	}
@@ -160,7 +159,7 @@ func createAdminSchedule(ctx context.Context, req CreateScheduleRequest) (*model
 }
 
 func updateAdminSchedule(ctx context.Context, id uint64, req UpdateScheduleRequest) (*model.Schedule, error) {
-	schedule, err := repository.GetScheduleByID(ctx, id)
+	schedule, err := task.GetScheduleByID(ctx, id)
 	if err != nil {
 		return nil, notFoundError(ScheduleNotFound)
 	}
@@ -182,7 +181,7 @@ func updateAdminSchedule(ctx context.Context, id uint64, req UpdateScheduleReque
 		schedule.HideSuccessLog = *req.HideSuccessLog
 	}
 
-	if err := repository.UpdateSchedule(ctx, schedule); err != nil {
+	if err := task.UpdateSchedule(ctx, schedule); err != nil {
 		logger.ErrorF(ctx, "[TaskAdmin] Failed to update schedule id=%d: %v", id, err)
 		return nil, internalError(ScheduleSaveFailed)
 	}
@@ -192,7 +191,7 @@ func updateAdminSchedule(ctx context.Context, id uint64, req UpdateScheduleReque
 }
 
 func deleteAdminSchedule(ctx context.Context, id uint64) error {
-	schedule, err := repository.GetScheduleByID(ctx, id)
+	schedule, err := task.GetScheduleByID(ctx, id)
 	if err != nil {
 		return notFoundError(ScheduleNotFound)
 	}
@@ -200,7 +199,7 @@ func deleteAdminSchedule(ctx context.Context, id uint64) error {
 		return badRequestError(InvalidTaskType)
 	}
 
-	if err := repository.DeleteSchedule(ctx, id); err != nil {
+	if err := task.DeleteSchedule(ctx, id); err != nil {
 		logger.ErrorF(ctx, "[TaskAdmin] Failed to delete schedule id=%d: %v", id, err)
 		return internalError(ScheduleDeleteFailed)
 	}

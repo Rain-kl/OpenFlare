@@ -12,9 +12,10 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/Rain-kl/OpenFlare/internal/apps/upload/internal/store"
+
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 const (
@@ -117,7 +118,7 @@ func (h *WarmImageCacheHandler) Execute(ctx context.Context, payload []byte) (*t
 			return nil, fmt.Errorf("image cache warmup canceled: %w", err)
 		}
 
-		uploads, err := repository.ListActiveImageUploadsAfterID(ctx, lastID, batchSize)
+		uploads, err := store.ListActiveImageUploadsAfterID(ctx, lastID, batchSize)
 		if err != nil {
 			task.AppendLog(ctx, "Failed to query image upload records: %v", err)
 			return nil, fmt.Errorf(errQueryImagesForCacheWarmup, err)

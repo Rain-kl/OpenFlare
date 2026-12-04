@@ -7,7 +7,8 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/automation/internal/store"
+
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/gin-gonic/gin"
@@ -90,7 +91,7 @@ func revokeBrowserGrants(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := repository.RevokeUserAutomationGrants(c.Request.Context(), userID); err != nil {
+	if err := store.RevokeUserAutomationGrants(c.Request.Context(), userID); err != nil {
 		settingsError(c, errRevokeGrants, err)
 		return
 	}

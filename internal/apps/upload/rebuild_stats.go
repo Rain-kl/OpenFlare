@@ -7,8 +7,9 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/Rain-kl/OpenFlare/internal/apps/upload/internal/store"
+
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 const (
@@ -37,7 +38,7 @@ var _ task.TaskHandler = (*RebuildUploadStatsHandler)(nil)
 
 // Execute scans active uploads and rebuilds all upload stat dimensions.
 func (h *RebuildUploadStatsHandler) Execute(ctx context.Context, _ []byte) (*task.TaskResult, error) {
-	activeCount, err := repository.CountActiveUploads(ctx)
+	activeCount, err := store.CountActiveUploads(ctx)
 	if err != nil {
 		task.AppendLog(ctx, "Failed to count active uploads: %v", err)
 		return nil, fmt.Errorf("count active uploads: %w", err)
@@ -50,7 +51,7 @@ func (h *RebuildUploadStatsHandler) Execute(ctx context.Context, _ []byte) (*tas
 		return nil, fmt.Errorf("rebuild upload stats: %w", err)
 	}
 
-	totalStat, err := repository.GetTotalUploadStat(ctx)
+	totalStat, err := store.GetTotalUploadStat(ctx)
 	if err != nil {
 		task.AppendLog(ctx, "Failed to read aggregate statistics: %v", err)
 		return nil, fmt.Errorf("load total upload stats: %w", err)

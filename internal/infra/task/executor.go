@@ -15,7 +15,6 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	otel_trace "github.com/Rain-kl/OpenFlare/pkg/trace"
 	"github.com/hibiken/asynq"
@@ -129,7 +128,7 @@ func AppendLog(ctx context.Context, format string, args ...any) {
 	}
 
 	logLine := fmt.Sprintf(format, args...)
-	if err := repository.AppendTaskExecutionLog(ctx, taskID, logLine); err != nil {
+	if err := AppendTaskExecutionLog(ctx, taskID, logLine); err != nil {
 		logger.ErrorF(ctx, "[TaskExecutor] Failed to append task log taskID=%s: %v", taskID, err)
 	}
 }
@@ -163,7 +162,7 @@ func DispatchTask(ctx context.Context, taskType string, payload []byte, triggere
 
 // RetryTask 重试失败的任务
 func RetryTask(ctx context.Context, id uint64) (string, error) {
-	execution, err := repository.GetTaskExecutionByID(ctx, id)
+	execution, err := GetTaskExecutionByID(ctx, id)
 	if err != nil {
 		return "", &RetryError{Err: fmt.Errorf(errTaskExecutionNotFound, err), NotFound: true}
 	}
@@ -218,7 +217,7 @@ func enqueueAndTrackExecution(
 		return errors.New(errAsynqClientNotInitialized)
 	}
 
-	if err := repository.CreateTaskExecution(ctx, execution); err != nil {
+	if err := CreateTaskExecution(ctx, execution); err != nil {
 		return fmt.Errorf(createErrFmt, err)
 	}
 
@@ -235,13 +234,13 @@ func enqueueAndTrackExecution(
 		now := time.Now()
 		execution.StartedAt = &now
 		execution.FinishedAt = &now
-		if updateErr := repository.UpdateTaskExecution(ctx, execution); updateErr != nil {
+		if updateErr := UpdateTaskExecution(ctx, execution); updateErr != nil {
 			logger.ErrorF(ctx, "[TaskExecutor] Failed to mark execution as failed after enqueue error taskID=%s: %v", execution.TaskID, updateErr)
 		}
 		return fmt.Errorf(enqueueErrFmt, err)
 	}
 
-	if err := repository.AppendTaskExecutionLog(ctx, execution.TaskID, enqueueLogLine); err != nil {
+	if err := AppendTaskExecutionLog(ctx, execution.TaskID, enqueueLogLine); err != nil {
 		logger.ErrorF(ctx, "[TaskExecutor] Failed to append enqueue log taskID=%s: %v", execution.TaskID, err)
 	}
 	return nil
@@ -370,7 +369,7 @@ func updateExecutionOnStart(ctx context.Context, execution *model.TaskExecution,
 		dirty = true
 	}
 	if dirty {
-		if updateErr := repository.UpdateTaskExecution(ctx, execution); updateErr != nil {
+		if updateErr := UpdateTaskExecution(ctx, execution); updateErr != nil {
 			logger.ErrorF(ctx, "[TaskExecutor] Failed to update execution status taskID=%s: %v", execution.TaskID, updateErr)
 		}
 	}
@@ -378,7 +377,7 @@ func updateExecutionOnStart(ctx context.Context, execution *model.TaskExecution,
 
 func startTaskExecution(ctx context.Context, taskID, taskType string, payload []byte, now time.Time, hideSuccessLog bool) *model.TaskExecution {
 	if !hideSuccessLog {
-		if execution, err := repository.GetTaskExecutionByTaskID(ctx, taskID); err == nil {
+		if execution, err := GetTaskExecutionByTaskID(ctx, taskID); err == nil {
 			updateExecutionOnStart(ctx, execution, now)
 			return execution
 		}
@@ -404,7 +403,7 @@ func startTaskExecution(ctx context.Context, taskID, taskType string, payload []
 	}
 
 	if !hideSuccessLog {
-		if err := repository.CreateTaskExecution(ctx, execution); err != nil {
+		if err := CreateTaskExecution(ctx, execution); err != nil {
 			logger.ErrorF(ctx, "[TaskExecutor] Failed to create execution record taskID=%s: %v", taskID, err)
 			return nil
 		}
@@ -453,7 +452,7 @@ func completeTaskExecution(
 }
 
 func persistTaskExecution(ctx context.Context, execution *model.TaskExecution, execErr error) {
-	if err := repository.UpdateTaskExecution(ctx, execution); err != nil {
+	if err := UpdateTaskExecution(ctx, execution); err != nil {
 		logger.ErrorF(ctx, "[TaskExecutor] Failed to update execution record taskID=%s: %v", execution.TaskID, err)
 	}
 	if shouldFlushTaskExecutionLog(ctx, execErr) {
@@ -463,7 +462,7 @@ func persistTaskExecution(ctx context.Context, execution *model.TaskExecution, e
 
 func finishFailureOnlyTaskLog(ctx context.Context, execution *model.TaskExecution, execErr error) {
 	if execErr == nil {
-		if err := repository.DiscardTaskExecutionLog(ctx, execution.TaskID); err != nil {
+		if err := DiscardTaskExecutionLog(ctx, execution.TaskID); err != nil {
 			logger.ErrorF(ctx, "[TaskExecutor] Failed to discard task log taskID=%s: %v", execution.TaskID, err)
 		}
 		return
@@ -471,7 +470,7 @@ func finishFailureOnlyTaskLog(ctx context.Context, execution *model.TaskExecutio
 	if !shouldFlushTaskExecutionLog(ctx, execErr) {
 		return
 	}
-	if err := repository.CreateTaskExecution(ctx, execution); err != nil {
+	if err := CreateTaskExecution(ctx, execution); err != nil {
 		logger.ErrorF(ctx, "[TaskExecutor] Failed to create failed execution record taskID=%s: %v", execution.TaskID, err)
 		return
 	}
@@ -479,7 +478,7 @@ func finishFailureOnlyTaskLog(ctx context.Context, execution *model.TaskExecutio
 }
 
 func flushTaskExecutionLog(ctx context.Context, taskID string) {
-	if err := repository.FlushTaskExecutionLog(ctx, taskID); err != nil {
+	if err := FlushTaskExecutionLog(ctx, taskID); err != nil {
 		logger.ErrorF(ctx, "[TaskExecutor] Failed to persist task log taskID=%s: %v", taskID, err)
 	}
 }
@@ -558,7 +557,7 @@ func generateRetryTaskID(originalTaskID string, retryCount int) string {
 
 // ExecutionID returns the persisted execution ID associated with a dispatched task.
 func ExecutionID(ctx context.Context, taskID string) (uint64, error) {
-	execution, err := repository.GetTaskExecutionByTaskID(ctx, taskID)
+	execution, err := GetTaskExecutionByTaskID(ctx, taskID)
 	if err != nil {
 		return 0, err
 	}

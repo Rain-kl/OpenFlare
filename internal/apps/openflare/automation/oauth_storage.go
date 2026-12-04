@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/automation/internal/store"
+
 	"github.com/ory/fosite"
 	"gorm.io/gorm"
 )
@@ -81,7 +81,7 @@ func saveOAuthSession(ctx context.Context, kind, signature string, request fosit
 	if err != nil {
 		return err
 	}
-	return repository.CreateAutomationSession(ctx, model.AutomationSession{
+	return store.CreateAutomationSession(ctx, store.AutomationSession{
 		Kind: kind, Signature: digest(signature), RequestID: request.GetID(), UserID: userID,
 		Data: string(data), Active: true, ExpiresAt: request.GetSession().GetExpiresAt(expiry),
 	})
@@ -98,8 +98,8 @@ func requestFields(kind string) []string {
 	}
 }
 
-func loadOAuthSession(ctx context.Context, kind, signature string) (model.AutomationSession, *fosite.Request, error) {
-	row, err := repository.GetAutomationSession(ctx, kind, digest(signature), time.Now().UTC())
+func loadOAuthSession(ctx context.Context, kind, signature string) (store.AutomationSession, *fosite.Request, error) {
+	row, err := store.GetAutomationSession(ctx, kind, digest(signature), time.Now().UTC())
 	if err != nil {
 		return row, nil, oauthStorageError(err)
 	}
@@ -119,7 +119,7 @@ func oauthStorageError(err error) error {
 }
 
 func consumeOAuthSession(ctx context.Context, kind, signature string) error {
-	err := repository.ConsumeAutomationSession(ctx, kind, digest(signature), time.Now().UTC())
+	err := store.ConsumeAutomationSession(ctx, kind, digest(signature), time.Now().UTC())
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return fosite.ErrSerializationFailure
 	}
@@ -152,7 +152,7 @@ func (*oauthStorage) GetPKCERequestSession(ctx context.Context, signature string
 }
 
 func (*oauthStorage) DeletePKCERequestSession(ctx context.Context, signature string) error {
-	return repository.DeleteAutomationSession(ctx, sessionPKCE, digest(signature))
+	return store.DeleteAutomationSession(ctx, sessionPKCE, digest(signature))
 }
 
 func (*oauthStorage) CreateAccessTokenSession(ctx context.Context, signature string, request fosite.Requester) error {
@@ -165,7 +165,7 @@ func (*oauthStorage) GetAccessTokenSession(ctx context.Context, signature string
 }
 
 func (*oauthStorage) DeleteAccessTokenSession(ctx context.Context, signature string) error {
-	return repository.DeleteAutomationSession(ctx, sessionAccess, digest(signature))
+	return store.DeleteAutomationSession(ctx, sessionAccess, digest(signature))
 }
 
 func (*oauthStorage) CreateRefreshTokenSession(ctx context.Context, signature, _ string, request fosite.Requester) error {
@@ -181,24 +181,24 @@ func (*oauthStorage) GetRefreshTokenSession(ctx context.Context, signature strin
 }
 
 func (*oauthStorage) DeleteRefreshTokenSession(ctx context.Context, signature string) error {
-	return repository.DeleteAutomationSession(ctx, sessionRefresh, digest(signature))
+	return store.DeleteAutomationSession(ctx, sessionRefresh, digest(signature))
 }
 
 func (*oauthStorage) RotateRefreshToken(ctx context.Context, requestID, signature string) error {
 	if err := consumeOAuthSession(ctx, sessionRefresh, signature); err != nil {
 		return err
 	}
-	return repository.RevokeAutomationSessions(ctx, requestID, sessionAccess)
+	return store.RevokeAutomationSessions(ctx, requestID, sessionAccess)
 }
 
 func (s *oauthStorage) RevokeRefreshToken(ctx context.Context, requestID string) error {
-	err := repository.RevokeAutomationSessions(ctx, requestID, sessionRefresh)
+	err := store.RevokeAutomationSessions(ctx, requestID, sessionRefresh)
 	s.revokeRefresh = err == nil
 	return err
 }
 
 func (s *oauthStorage) RevokeAccessToken(ctx context.Context, requestID string) error {
-	err := repository.RevokeAutomationSessions(ctx, requestID, sessionAccess)
+	err := store.RevokeAutomationSessions(ctx, requestID, sessionAccess)
 	s.revokeAccess = err == nil
 	return err
 }

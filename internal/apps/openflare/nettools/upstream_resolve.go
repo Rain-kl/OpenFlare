@@ -62,7 +62,7 @@ func resolveUpstreamEdges(ctx context.Context, asn uint32, sampledPrefix string)
 		}
 	}
 
-	if settings.IsNetworkQualityEnabled(ctx) && db.DB(ctx) != nil {
+	if settings.IsNetworkQualityEnabled(ctx) && db.Available(ctx) {
 		if obsEdges := collectObservedDirectUpstreams(ctx, asn); len(obsEdges) > 0 {
 			for peer, hits := range obsEdges {
 				edges[edgePair{from: asn, to: peer}] += hits
@@ -327,7 +327,7 @@ func collectObservedDirectUpstreams(ctx context.Context, originASN uint32) map[u
 
 func loadObservedEdgeLookup(ctx context.Context) map[edgePair]observedEdgeStats {
 	lookup := make(map[edgePair]observedEdgeStats)
-	if !settings.IsNetworkQualityEnabled(ctx) || db.DB(ctx) == nil {
+	if !settings.IsNetworkQualityEnabled(ctx) || !db.Available(ctx) {
 		return lookup
 	}
 	rows, err := networkquality.ListOpenFlareASTopologyEdges(ctx, upstreamObservedEdgeLimit)

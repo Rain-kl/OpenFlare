@@ -6,15 +6,16 @@ package upload
 import (
 	"context"
 
+	"github.com/Rain-kl/OpenFlare/internal/apps/upload/internal/store"
+
 	"gorm.io/gorm"
 
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 // RebuildUploadStats rebuilds all incremental stats from current upload records.
 func RebuildUploadStats(ctx context.Context) error {
-	return repository.RebuildUploadStats(ctx, func(tx *gorm.DB, upload *model.Upload) error {
+	return store.RebuildUploadStats(ctx, func(tx *gorm.DB, upload *model.Upload) error {
 		return applyUploadStatsDeltaTx(tx, upload, 1)
 	})
 }
@@ -42,7 +43,7 @@ func applyUploadStatsDeltaTx(tx *gorm.DB, upload *model.Upload, sign int64) erro
 	}
 
 	for _, entry := range entries {
-		if err := repository.UpsertUploadStatDeltaTx(tx, entry.dimension, entry.key, countDelta, sizeDelta); err != nil {
+		if err := store.UpsertUploadStatDeltaTx(tx, entry.dimension, entry.key, countDelta, sizeDelta); err != nil {
 			return err
 		}
 	}
