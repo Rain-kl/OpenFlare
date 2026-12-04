@@ -10,22 +10,15 @@ import (
 	"strings"
 	"time"
 
+	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
 const (
-	defaultDNSListenAddr  = ":53"
-	colInstanceStatus     = "status"
-	colInstanceLastError  = "last_error"
-	instanceTokenBytes    = 24
-	instanceIDRandomBytes = 4
-	discoveryTokenBytes   = 16
-	embeddedGoVersion     = "embedded-go"
-	subprocessMaxBackoff  = 30 * time.Second
+	embeddedGoVersion    = "embedded-go"
+	subprocessMaxBackoff = 30 * time.Second
 )
 
 // StartEmbeddedRunner boots the local authoritative SmartDNS worker (Rust binary subprocess when configured,
@@ -42,28 +35,14 @@ func StartEmbeddedRunner(ctx context.Context) {
 
 	listenAddr := strings.TrimSpace(config.Config.SmartDNS.ListenAddr)
 	if listenAddr == "" {
-		listenAddr = defaultDNSListenAddr
+		listenAddr = cpdns.DefaultListenAddr
 	}
 	embeddedName := strings.TrimSpace(config.Config.SmartDNS.EmbeddedName)
 	if embeddedName == "" {
 		embeddedName = "Embedded SmartDNS"
 	}
 
-	token, err := generateHexToken(instanceTokenBytes)
-	if err != nil {
-		logger.ErrorF(ctx, "[SmartDNS] generate embedded instance token failed: %v", err)
-		return
-	}
-
-	inst, err := repository.EnsureEmbeddedDNSInstance(ctx, &model.OpenFlareDNSInstance{
-		InstanceID:  embeddedInstanceID,
-		Name:        embeddedName,
-		Mode:        model.DNSInstanceModeEmbedded,
-		ListenAddr:  listenAddr,
-		AccessToken: token,
-		Version:     "embedded",
-		Status:      model.DNSInstanceStatusPending,
-	})
+	inst, err := cpdns.EnsureEmbeddedInstance(ctx, embeddedName, listenAddr)
 	if err != nil {
 		logger.ErrorF(ctx, "[SmartDNS] register embedded instance failed: %v", err)
 		return
@@ -81,26 +60,20 @@ func StartEmbeddedRunner(ctx context.Context) {
 	srv := NewEmbeddedGoDNSServer(listenAddr, defaultSnapshotManager)
 	if err := srv.Start(ctx); err != nil {
 		logger.ErrorF(ctx, "[SmartDNS] failed to start embedded Go DNS on %s: %v", listenAddr, err)
-		_ = repository.UpdateDNSInstanceRuntime(ctx, embeddedInstanceID, map[string]any{
-			colInstanceStatus:    model.DNSInstanceStatusOffline,
-			colInstanceLastError: err.Error(),
-		})
+		if reportErr := cpdns.RecordEmbeddedFailure(ctx, err); reportErr != nil {
+			logger.WarnF(ctx, "[SmartDNS] could not save embedded DNS startup failure: %v", reportErr)
+		}
 		return
 	}
 
-	now := time.Now().UTC()
-	_ = repository.UpdateDNSInstanceRuntime(ctx, embeddedInstanceID, map[string]any{
-		colInstanceStatus:    model.DNSInstanceStatusOnline,
-		"version":            embeddedGoVersion,
-		"listen_addr":        srv.Addr(),
-		"last_seen_at":       &now,
-		colInstanceLastError: "",
-	})
+	if reportErr := cpdns.RecordEmbeddedStarted(ctx, srv.Addr(), embeddedGoVersion); reportErr != nil {
+		logger.WarnF(ctx, "[SmartDNS] could not save embedded DNS listener: %v", reportErr)
+	}
 	lifecycle.OnShutdown("smartdns embedded go server", srv.Stop)
 	logger.InfoF(ctx, "[SmartDNS] embedded Go DNS listening on %s", srv.Addr())
 }
 
-func startRustSubprocessSupervisor(ctx context.Context, binaryPath string, inst *model.OpenFlareDNSInstance, listenAddr string) {
+func startRustSubprocessSupervisor(ctx context.Context, binaryPath string, inst cpdns.EmbeddedCredentials, listenAddr string) {
 	subCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	lifecycle.OnShutdown("smartdns rust subprocess", func(context.Context) error {
 		cancel()
@@ -135,10 +108,9 @@ func startRustSubprocessSupervisor(ctx context.Context, binaryPath string, inst 
 			}
 			if err != nil {
 				logger.WarnF(subCtx, "[SmartDNS] openflare-dns exited unexpectedly (%v); restarting in %s", err, backoff)
-				_ = repository.UpdateDNSInstanceRuntime(subCtx, inst.InstanceID, map[string]any{
-					colInstanceStatus:    model.DNSInstanceStatusOffline,
-					colInstanceLastError: err.Error(),
-				})
+				if reportErr := cpdns.RecordEmbeddedFailure(subCtx, err); reportErr != nil {
+					logger.WarnF(subCtx, "[SmartDNS] could not save DNS subprocess failure: %v", reportErr)
+				}
 			}
 			select {
 			case <-subCtx.Done():

@@ -6,8 +6,8 @@ package smartdns
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
 	"math"
 	"net"
 	"sort"
@@ -19,11 +19,12 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
+	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/cache/ram"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/miekg/dns"
+	"gorm.io/gorm"
 )
 
 const (
@@ -340,10 +341,6 @@ func (s *EmbeddedGoDNSServer) runHeartbeatLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			inst, err := repository.GetDNSInstanceByInstanceID(ctx, embeddedInstanceID)
-			if err != nil {
-				continue
-			}
 			var ver uint64
 			var etag string
 			if bundle := s.snapshots.Current(); bundle != nil {
@@ -351,7 +348,9 @@ func (s *EmbeddedGoDNSServer) runHeartbeatLoop(ctx context.Context) {
 				etag = bundle.ETag
 			}
 			hb := s.metrics.snapshotHeartbeat(ver, etag, s.Addr())
-			_, _ = RecordDNSHeartbeat(ctx, inst, hb)
+			if err := cpdns.RecordEmbeddedHeartbeat(ctx, hb); err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				logger.WarnF(ctx, "[SmartDNS] could not save embedded DNS heartbeat: %v", err)
+			}
 		}
 	}
 }

@@ -7,19 +7,16 @@ import (
 	"errors"
 	"net/http"
 
+	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/gin-gonic/gin"
 )
 
 const (
-	errInstanceNotFound        = "DNS instance not found"
-	errInstanceEmbeddedLocked  = "embedded SmartDNS instance cannot be deleted or downgraded"
-	errInstanceNameRequired    = "DNS instance name is required and must not exceed 128 characters"
-	errInstanceQuarantined     = "DNS instance is quarantined"
-	errInstanceIDExists        = "instance_id is already registered; rotate or reuse its access token instead"
-	errTokenInvalid            = "invalid DNS instance authentication token" //nolint:gosec // user-facing error message, not a credential
-	errDiscoveryTokenInvalid   = "invalid DNS discovery token"               //nolint:gosec // user-facing error message, not a credential
+	errInstanceQuarantined     = cpdns.InstanceQuarantinedMessage
+	errTokenInvalid            = cpdns.InstanceTokenInvalidMessage
+	errDiscoveryTokenInvalid   = "invalid DNS discovery token" //nolint:gosec // user-facing error message, not a credential
 	errSimulatorDomainInvalid  = "valid domain is required for DNS resolution simulation"
 	errSimulatorIPInvalid      = "valid IPv4 or IPv6 client address is required"
 	errSimulatorQTypeInvalid   = "only A and AAAA record types are supported for simulation"

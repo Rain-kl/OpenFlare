@@ -128,16 +128,19 @@ func VerifyDelegationHandler(c *gin.Context) {
 // @Tags openflare-smartdns
 // @Produce json
 // @Security SessionCookie
-// @Success 200 {object} response.Any{data=[]smartdns.InstanceView} "实例列表"
+// @Success 200 {object} response.Any{data=[]cpdns.InstanceView} "实例列表"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限"
 // @Failure 500 {object} response.Any "服务器错误"
 // @Router /api/v1/d/smartdns/instances [get]
 func ListInstancesHandler(c *gin.Context) {
-	items, err := ListInstances(c.Request.Context())
+	items, err := cpdns.ListInstances(c.Request.Context())
 	if err != nil {
 		abortSmartDNSError(c, err, errListInstancesFailed)
 		return
+	}
+	for i := range items {
+		items[i].Connected = websocket.IsDNSInstanceConnected(items[i].InstanceID)
 	}
 	c.JSON(http.StatusOK, response.OK(items))
 }
@@ -149,24 +152,20 @@ func ListInstancesHandler(c *gin.Context) {
 // @Accept json
 // @Produce json
 // @Security SessionCookie
-// @Param body body smartdns.InstanceInput true "DNS 实例参数"
-// @Success 200 {object} response.Any{data=smartdns.InstanceView} "创建成功"
+// @Param body body cpdns.InstanceInput true "DNS 实例参数"
+// @Success 200 {object} response.Any{data=cpdns.InstanceView} "创建成功"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限"
 // @Failure 500 {object} response.Any "服务器错误"
 // @Router /api/v1/d/smartdns/instances [post]
 func CreateInstanceHandler(c *gin.Context) {
-	var input InstanceInput
+	var input cpdns.InstanceInput
 	if !httpx.BindJSON(c, &input) {
 		return
 	}
-	view, err := CreateInstance(c.Request.Context(), input)
-	if err != nil {
-		abortSmartDNSError(c, err, errCreateInstanceFailed)
-		return
-	}
-	c.JSON(http.StatusOK, response.OK(view))
+	view, err := cpdns.CreateInstance(c.Request.Context(), input)
+	respondDNSInstance(c, view, err, errCreateInstanceFailed)
 }
 
 // UpdateInstanceHandler updates a SmartDNS instance.
@@ -177,8 +176,8 @@ func CreateInstanceHandler(c *gin.Context) {
 // @Produce json
 // @Security SessionCookie
 // @Param id path int true "实例 ID"
-// @Param body body smartdns.InstanceInput true "DNS 实例参数"
-// @Success 200 {object} response.Any{data=smartdns.InstanceView} "更新成功"
+// @Param body body cpdns.InstanceInput true "DNS 实例参数"
+// @Success 200 {object} response.Any{data=cpdns.InstanceView} "更新成功"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "实例不存在"
@@ -189,16 +188,12 @@ func UpdateInstanceHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var input InstanceInput
+	var input cpdns.InstanceInput
 	if !httpx.BindJSON(c, &input) {
 		return
 	}
-	view, err := UpdateInstance(c.Request.Context(), id, input)
-	if err != nil {
-		abortSmartDNSError(c, err, errUpdateInstanceFailed)
-		return
-	}
-	c.JSON(http.StatusOK, response.OK(view))
+	view, err := cpdns.UpdateInstance(c.Request.Context(), id, input)
+	respondDNSInstance(c, view, err, errUpdateInstanceFailed)
 }
 
 // DeleteInstanceHandler deletes a standalone SmartDNS instance.
@@ -219,7 +214,7 @@ func DeleteInstanceHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := DeleteInstance(c.Request.Context(), id); err != nil {
+	if err := cpdns.DeleteInstance(c.Request.Context(), id); err != nil {
 		abortSmartDNSError(c, err, errDeleteInstanceFailed)
 		return
 	}
@@ -235,7 +230,7 @@ func DeleteInstanceHandler(c *gin.Context) {
 // @Security SessionCookie
 // @Param id path int true "实例 ID"
 // @Param body body smartdns.QuarantineInput false "隔离原因"
-// @Success 200 {object} response.Any{data=smartdns.InstanceView} "隔离成功"
+// @Success 200 {object} response.Any{data=cpdns.InstanceView} "隔离成功"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "实例不存在"
@@ -252,12 +247,8 @@ func QuarantineInstanceHandler(c *gin.Context) {
 			return
 		}
 	}
-	view, err := QuarantineInstance(c.Request.Context(), id, input.Reason)
-	if err != nil {
-		abortSmartDNSError(c, err, errUpdateInstanceFailed)
-		return
-	}
-	c.JSON(http.StatusOK, response.OK(view))
+	view, err := cpdns.QuarantineInstance(c.Request.Context(), id, input.Reason)
+	respondDNSInstance(c, view, err, errUpdateInstanceFailed)
 }
 
 // UnquarantineInstanceHandler lifts quarantine on a SmartDNS instance.
@@ -267,7 +258,7 @@ func QuarantineInstanceHandler(c *gin.Context) {
 // @Produce json
 // @Security SessionCookie
 // @Param id path int true "实例 ID"
-// @Success 200 {object} response.Any{data=smartdns.InstanceView} "解除成功"
+// @Success 200 {object} response.Any{data=cpdns.InstanceView} "解除成功"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "实例不存在"
@@ -278,12 +269,8 @@ func UnquarantineInstanceHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	view, err := UnquarantineInstance(c.Request.Context(), id)
-	if err != nil {
-		abortSmartDNSError(c, err, errUpdateInstanceFailed)
-		return
-	}
-	c.JSON(http.StatusOK, response.OK(view))
+	view, err := cpdns.UnquarantineInstance(c.Request.Context(), id)
+	respondDNSInstance(c, view, err, errUpdateInstanceFailed)
 }
 
 // RotateInstanceTokenHandler rotates a standalone SmartDNS instance's access token.
@@ -293,7 +280,7 @@ func UnquarantineInstanceHandler(c *gin.Context) {
 // @Produce json
 // @Security SessionCookie
 // @Param id path int true "实例 ID"
-// @Success 200 {object} response.Any{data=smartdns.InstanceView} "轮换成功"
+// @Success 200 {object} response.Any{data=cpdns.InstanceView} "轮换成功"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "实例不存在"
@@ -304,12 +291,8 @@ func RotateInstanceTokenHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	view, err := RotateInstanceToken(c.Request.Context(), id)
-	if err != nil {
-		abortSmartDNSError(c, err, errUpdateInstanceFailed)
-		return
-	}
-	c.JSON(http.StatusOK, response.OK(view))
+	view, err := cpdns.RotateInstanceToken(c.Request.Context(), id)
+	respondDNSInstance(c, view, err, errUpdateInstanceFailed)
 }
 
 // GetDiscoveryTokenHandler returns the SmartDNS standalone discovery token.
@@ -582,7 +565,7 @@ func AgentRegisterHandler(c *gin.Context) {
 		return
 	}
 	existing, _ := InstanceFromContext(c)
-	resp, err := RegisterDNSInstance(c.Request.Context(), existing, req)
+	resp, err := cpdns.RegisterDNSInstance(c.Request.Context(), existing, req)
 	if err != nil {
 		abortSmartDNSError(c, err, errCreateInstanceFailed)
 		return
@@ -686,7 +669,7 @@ func AgentWebSocketHandler(c *gin.Context) {
 		response.AbortUnauthorized(c, errTokenInvalid)
 		return
 	}
-	websocket.ServeDNSInstance(c, inst.InstanceID)
+	websocket.ServeDNSInstance(c, inst.InstanceID())
 }
 
 // ApplyDelegationHandler applies the saved NS records through their DNS provider.
@@ -724,8 +707,8 @@ func ApplyDelegationHandler(c *gin.Context) {
 // @Accept json
 // @Produce json
 // @Security SessionCookie
-// @Param body body smartdns.InstanceUpdateInput true "实例 ID 与更新渠道"
-// @Success 200 {object} response.Any{data=smartdns.InstanceUpdateResult} "排队结果"
+// @Param body body cpdns.InstanceUpdateInput true "实例 ID 与更新渠道"
+// @Success 200 {object} response.Any{data=cpdns.InstanceUpdateResult} "排队结果"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限"
@@ -733,14 +716,23 @@ func ApplyDelegationHandler(c *gin.Context) {
 // @Failure 500 {object} response.Any "服务器错误"
 // @Router /api/v1/d/smartdns/instances/remote-update [post]
 func RequestInstanceUpdatesHandler(c *gin.Context) {
-	var input InstanceUpdateInput
+	var input cpdns.InstanceUpdateInput
 	if !httpx.BindJSON(c, &input) {
 		return
 	}
-	result, err := RequestInstanceUpdates(c.Request.Context(), input)
+	result, err := cpdns.RequestInstanceUpdates(c.Request.Context(), input)
 	if err != nil {
-		abortSmartDNSError(c, err, errUpdateRequestFailed)
+		abortSmartDNSError(c, err, "failed to request SmartDNS instance updates")
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(result))
+}
+
+func respondDNSInstance(c *gin.Context, view *cpdns.InstanceView, err error, internalMessage string) {
+	if err != nil {
+		abortSmartDNSError(c, err, internalMessage)
+		return
+	}
+	view.Connected = websocket.IsDNSInstanceConnected(view.InstanceID)
+	c.JSON(http.StatusOK, response.OK(view))
 }

@@ -328,7 +328,7 @@ func CompilePresetJDM(strategy string, cfg PolicyConfig) (string, error) {
 // CompileFlowGraphToJDM converts the frontend ReactFlow visual graph into validated zen-engine JDM JSON.
 func CompileFlowGraphToJDM(graph FlowGraph) (string, error) {
 	if len(graph.Nodes) < minFlowGraphNodes {
-		return "", newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+		return "", newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 	}
 	doc := JDMDocument{
 		Nodes: make([]JDMNode, 0, len(graph.Nodes)),
@@ -370,7 +370,7 @@ func CompileFlowGraphToJDM(graph FlowGraph) (string, error) {
 func compileFlowNode(n FlowNode, request *JDMRequestFields) (JDMNode, error) {
 	id := strings.TrimSpace(n.ID)
 	if id == "" || !validJDMIdentifier.MatchString(id) {
-		return JDMNode{}, newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+		return JDMNode{}, newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 	}
 	name := strings.TrimSpace(n.Label)
 	if name == "" {
@@ -420,17 +420,17 @@ func compileFlowNode(n FlowNode, request *JDMRequestFields) (JDMNode, error) {
 		}
 		jNode.Content = JDMExpressionContent{Expressions: expressions, PassThrough: true}
 	default:
-		return JDMNode{}, newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+		return JDMNode{}, newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 	}
 	return jNode, nil
 }
 
 func validateAnswerSettings(maxAnswers, ttl *int) error {
 	if maxAnswers != nil && (*maxAnswers < minPolicyMaxAnswers || *maxAnswers > maxPolicyMaxAnswers) {
-		return newPolicyError(http.StatusBadRequest, errPolicyMaxAnswersInvalid)
+		return newDomainError(http.StatusBadRequest, errPolicyMaxAnswersInvalid)
 	}
 	if ttl != nil && (*ttl < MinTTL || *ttl > MaxTTL) {
-		return newPolicyError(http.StatusBadRequest, errPolicyTTLInvalid)
+		return newDomainError(http.StatusBadRequest, errPolicyTTLInvalid)
 	}
 	return nil
 }
@@ -441,20 +441,20 @@ func compileSwitchFlowContent(data FlowNodeData, request *JDMRequestFields) (JDM
 		hitPolicy = jdmHitPolicyFirst
 	}
 	if hitPolicy != jdmHitPolicyFirst && hitPolicy != jdmHitPolicyCollect {
-		return JDMSwitchContent{}, newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+		return JDMSwitchContent{}, newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 	}
 	if len(data.Cases) == 0 {
-		return JDMSwitchContent{}, newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+		return JDMSwitchContent{}, newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 	}
 	stmts := make([]JDMStatement, 0, len(data.Cases))
 	for idx, c := range data.Cases {
 		cid := strings.TrimSpace(c.ID)
 		if cid == "" || !validJDMIdentifier.MatchString(cid) {
-			return JDMSwitchContent{}, newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+			return JDMSwitchContent{}, newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 		}
 		condition, err := compileCaseCondition(c, request)
 		if err != nil {
-			return JDMSwitchContent{}, newPolicyError(http.StatusBadRequest, fmt.Sprintf("SmartDNS branch %d: %s", idx+1, err))
+			return JDMSwitchContent{}, newDomainError(http.StatusBadRequest, fmt.Sprintf("SmartDNS branch %d: %s", idx+1, err))
 		}
 		stmts = append(stmts, JDMStatement{ID: cid, Condition: condition})
 	}

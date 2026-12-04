@@ -10,9 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 )
 
@@ -61,7 +59,8 @@ type OverviewResult struct {
 // GetOverview collects cluster-wide SmartDNS telemetry and time-series metrics.
 func GetOverview(ctx context.Context, instanceID, window string) (*OverviewResult, error) {
 	settings := readSmartDNSSettingsMap(ctx)
-	instances, err := repository.ListDNSInstances(ctx)
+	now := time.Now().UTC()
+	instanceStats, err := cpdns.SummarizeInstances(ctx, now)
 	if err != nil {
 		return nil, err
 	}
@@ -70,43 +69,20 @@ func GetOverview(ctx context.Context, instanceID, window string) (*OverviewResul
 		return nil, err
 	}
 
-	now := time.Now().UTC()
 	out := &OverviewResult{
 		Enabled:          settings.Enabled,
 		DelegationDomain: settings.DelegationDomain,
-		TotalInstances:   len(instances),
+		TotalInstances:   instanceStats.Total,
+		OnlineInstances:  instanceStats.Online,
+		TotalQPS:         instanceStats.TotalQPS,
+		AvgP50Ms:         instanceStats.AvgP50Ms,
+		AvgP95Ms:         instanceStats.AvgP95Ms,
+		AvgP99Ms:         instanceStats.AvgP99Ms,
+		AvgCacheHitRatio: instanceStats.AvgCacheHitRatio,
 		ActivePolicies:   policyCount,
 		Window:           normalizeOverviewWindow(window),
 		Series:           []OverviewSeriesPoint{},
 	}
-
-	var p50Sum, p95Sum, p99Sum, cacheSum float64
-	var activeCount int
-	var qpsWeightedCache float64
-	for i := range instances {
-		inst := &instances[i]
-		if computeInstanceStatus(inst, now) == model.DNSInstanceStatusOnline {
-			out.OnlineInstances++
-			out.TotalQPS += inst.QPS
-			p50Sum += inst.P50Ms
-			p95Sum += inst.P95Ms
-			p99Sum += inst.P99Ms
-			cacheSum += inst.CacheHitRatio
-			qpsWeightedCache += inst.CacheHitRatio * inst.QPS
-			activeCount++
-		}
-	}
-	if activeCount > 0 {
-		out.AvgP50Ms = round4(p50Sum / float64(activeCount))
-		out.AvgP95Ms = round4(p95Sum / float64(activeCount))
-		out.AvgP99Ms = round4(p99Sum / float64(activeCount))
-		if out.TotalQPS > 0 {
-			out.AvgCacheHitRatio = round4(qpsWeightedCache / out.TotalQPS)
-		} else {
-			out.AvgCacheHitRatio = round4(cacheSum / float64(activeCount))
-		}
-	}
-	out.TotalQPS = round4(out.TotalQPS)
 
 	if bundle := DefaultSnapshotManager().Current(); bundle != nil {
 		out.SnapshotVersion = bundle.Envelope.Version

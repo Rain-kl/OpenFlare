@@ -5,17 +5,20 @@ package smartdns
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns/internal/store"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
+	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
 )
@@ -23,7 +26,15 @@ import (
 const (
 	embeddedInstanceID      = "embedded"
 	instanceOnlineWindowSec = 45
+	instanceTokenBytes      = 24
+	instanceIDRandomBytes   = 4
+	discoveryTokenBytes     = 16
+	colInstanceStatus       = "status"
+	colInstanceLastError    = "last_error"
 )
+
+// DefaultListenAddr is the DNS listener used when no address is configured.
+const DefaultListenAddr = ":53"
 
 // InstanceInput creates or updates a standalone SmartDNS worker instance.
 type InstanceInput struct {
@@ -33,12 +44,7 @@ type InstanceInput struct {
 	GeoName      string   `json:"geo_name"`
 	GeoLatitude  *float64 `json:"geo_latitude"`
 	GeoLongitude *float64 `json:"geo_longitude"`
-}
-
-// QuarantineInput contains an optional operator reason for isolating a SmartDNS instance.
-type QuarantineInput struct {
-	Reason string `json:"reason"`
-}
+} // @name apps_openflare_smartdns.InstanceInput
 
 // InstanceView exposes a registered SmartDNS instance to administrators.
 type InstanceView struct {
@@ -77,14 +83,9 @@ type InstanceView struct {
 	InstallCommand        string     `json:"install_command,omitempty"`
 	CreatedAt             time.Time  `json:"created_at"`
 	UpdatedAt             time.Time  `json:"updated_at"`
-}
+} // @name apps_openflare_smartdns.InstanceView
 
-// DiscoveryTokenView returns the SmartDNS standalone instance discovery token.
-type DiscoveryTokenView struct {
-	DiscoveryToken string `json:"discovery_token"`
-}
-
-func toInstanceView(inst *model.OpenFlareDNSInstance, now time.Time, includeSecret bool) *InstanceView {
+func toInstanceView(inst *store.Instance, now time.Time, includeSecret bool) *InstanceView {
 	if inst == nil {
 		return nil
 	}
@@ -100,7 +101,6 @@ func toInstanceView(inst *model.OpenFlareDNSInstance, now time.Time, includeSecr
 		GeoLongitude:          inst.GeoLongitude,
 		Version:               inst.Version,
 		Status:                computeInstanceStatus(inst, now),
-		Connected:             websocket.IsDNSInstanceConnected(inst.InstanceID),
 		SnapshotVersion:       inst.SnapshotVersion,
 		SnapshotETag:          inst.SnapshotETag,
 		QPS:                   round4(inst.QPS),
@@ -130,13 +130,13 @@ func toInstanceView(inst *model.OpenFlareDNSInstance, now time.Time, includeSecr
 	return view
 }
 
-func buildInstallCommand(inst *model.OpenFlareDNSInstance) string {
+func buildInstallCommand(inst *store.Instance) string {
 	if inst == nil || inst.AccessToken == "" {
 		return ""
 	}
 	listen := strings.TrimSpace(inst.ListenAddr)
 	if listen == "" {
-		listen = defaultDNSListenAddr
+		listen = DefaultListenAddr
 	}
 	return fmt.Sprintf(
 		"curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/install-openflare-dns.sh -o install-openflare-dns.sh && sudo bash install-openflare-dns.sh --controller-url <CONTROLLER_URL> --token-type instance --token %s --instance-id %s --listen %s",
@@ -144,7 +144,7 @@ func buildInstallCommand(inst *model.OpenFlareDNSInstance) string {
 	)
 }
 
-func computeInstanceStatus(inst *model.OpenFlareDNSInstance, now time.Time) string {
+func computeInstanceStatus(inst *store.Instance, now time.Time) string {
 	if inst == nil {
 		return model.DNSInstanceStatusOffline
 	}
@@ -165,7 +165,7 @@ func computeInstanceStatus(inst *model.OpenFlareDNSInstance, now time.Time) stri
 
 // ListInstances lists all embedded and standalone SmartDNS instances.
 func ListInstances(ctx context.Context) ([]InstanceView, error) {
-	rows, err := repository.ListDNSInstances(ctx)
+	rows, err := store.ListDNSInstances(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -181,11 +181,11 @@ func ListInstances(ctx context.Context) ([]InstanceView, error) {
 func CreateInstance(ctx context.Context, input InstanceInput) (*InstanceView, error) {
 	name := strings.TrimSpace(input.Name)
 	if name == "" || len([]rune(name)) > 128 {
-		return nil, newLogicError(http.StatusBadRequest, errInstanceNameRequired)
+		return nil, newDomainError(http.StatusBadRequest, errInstanceNameRequired)
 	}
 	listenAddr := strings.TrimSpace(input.ListenAddr)
 	if listenAddr == "" {
-		listenAddr = defaultDNSListenAddr
+		listenAddr = DefaultListenAddr
 	}
 	suffix, err := generateHexToken(instanceIDRandomBytes)
 	if err != nil {
@@ -195,7 +195,7 @@ func CreateInstance(ctx context.Context, input InstanceInput) (*InstanceView, er
 	if err != nil {
 		return nil, err
 	}
-	item := &model.OpenFlareDNSInstance{
+	item := &store.Instance{
 		InstanceID:   "dns-" + suffix,
 		Name:         name,
 		Mode:         model.DNSInstanceModeStandalone,
@@ -207,7 +207,7 @@ func CreateInstance(ctx context.Context, input InstanceInput) (*InstanceView, er
 		AccessToken:  token,
 		Status:       model.DNSInstanceStatusPending,
 	}
-	if err := repository.CreateDNSInstance(ctx, item); err != nil {
+	if err := store.CreateDNSInstance(ctx, item); err != nil {
 		return nil, err
 	}
 	return toInstanceView(item, time.Now().UTC(), true), nil
@@ -215,16 +215,16 @@ func CreateInstance(ctx context.Context, input InstanceInput) (*InstanceView, er
 
 // UpdateInstance updates metadata of an existing SmartDNS instance.
 func UpdateInstance(ctx context.Context, id uint, input InstanceInput) (*InstanceView, error) {
-	inst, err := repository.GetDNSInstanceByID(ctx, id)
+	inst, err := store.GetDNSInstanceByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, newLogicError(http.StatusNotFound, errInstanceNotFound)
+			return nil, newDomainError(http.StatusNotFound, errInstanceNotFound)
 		}
 		return nil, err
 	}
 	name := strings.TrimSpace(input.Name)
 	if name == "" || len([]rune(name)) > 128 {
-		return nil, newLogicError(http.StatusBadRequest, errInstanceNameRequired)
+		return nil, newDomainError(http.StatusBadRequest, errInstanceNameRequired)
 	}
 	inst.Name = name
 	inst.PublicAddr = strings.TrimSpace(input.PublicAddr)
@@ -234,7 +234,7 @@ func UpdateInstance(ctx context.Context, id uint, input InstanceInput) (*Instanc
 	inst.GeoName = strings.TrimSpace(input.GeoName)
 	inst.GeoLatitude = input.GeoLatitude
 	inst.GeoLongitude = input.GeoLongitude
-	if err := repository.UpdateDNSInstanceFields(ctx, inst, "name", "public_addr", "listen_addr", "geo_name", "geo_latitude", "geo_longitude"); err != nil {
+	if err := store.UpdateDNSInstanceFields(ctx, inst, "name", "public_addr", "listen_addr", "geo_name", "geo_latitude", "geo_longitude"); err != nil {
 		return nil, err
 	}
 	return toInstanceView(inst, time.Now().UTC(), false), nil
@@ -242,32 +242,32 @@ func UpdateInstance(ctx context.Context, id uint, input InstanceInput) (*Instanc
 
 // DeleteInstance removes a standalone SmartDNS instance (embedded instance is protected).
 func DeleteInstance(ctx context.Context, id uint) error {
-	inst, err := repository.GetDNSInstanceByID(ctx, id)
+	inst, err := store.GetDNSInstanceByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return newLogicError(http.StatusNotFound, errInstanceNotFound)
+			return newDomainError(http.StatusNotFound, errInstanceNotFound)
 		}
 		return err
 	}
 	if inst.Mode == model.DNSInstanceModeEmbedded || inst.InstanceID == embeddedInstanceID {
-		return newLogicError(http.StatusBadRequest, errInstanceEmbeddedLocked)
+		return newDomainError(http.StatusBadRequest, errInstanceEmbeddedLocked)
 	}
-	websocket.DisconnectDNSInstance(ctx, inst.InstanceID, "instance deleted")
-	if err := repository.DeleteDNSInstance(ctx, id); err != nil {
+	if err := store.DeleteDNSInstance(ctx, id); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return newLogicError(http.StatusNotFound, errInstanceNotFound)
+			return newDomainError(http.StatusNotFound, errInstanceNotFound)
 		}
 		return err
 	}
+	listener.EmitDNSInstanceDisconnected(ctx, listener.DNSInstanceDisconnected{InstanceID: inst.InstanceID, Reason: "instance deleted"})
 	return nil
 }
 
 // QuarantineInstance isolates a SmartDNS instance and disconnects any live control WebSocket.
 func QuarantineInstance(ctx context.Context, id uint, reason string) (*InstanceView, error) {
-	inst, err := repository.GetDNSInstanceByID(ctx, id)
+	inst, err := store.GetDNSInstanceByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, newLogicError(http.StatusNotFound, errInstanceNotFound)
+			return nil, newDomainError(http.StatusNotFound, errInstanceNotFound)
 		}
 		return nil, err
 	}
@@ -275,19 +275,19 @@ func QuarantineInstance(ctx context.Context, id uint, reason string) (*InstanceV
 	inst.QuarantinedAt = &now
 	inst.QuarantineReason = strings.TrimSpace(reason)
 	inst.Status = model.DNSInstanceStatusQuarantined
-	if err := repository.UpdateDNSInstanceFields(ctx, inst, "quarantined_at", "quarantine_reason", colInstanceStatus); err != nil {
+	if err := store.UpdateDNSInstanceFields(ctx, inst, "quarantined_at", "quarantine_reason", colInstanceStatus); err != nil {
 		return nil, err
 	}
-	websocket.DisconnectDNSInstance(ctx, inst.InstanceID, inst.QuarantineReason)
+	listener.EmitDNSInstanceDisconnected(ctx, listener.DNSInstanceDisconnected{InstanceID: inst.InstanceID, Reason: inst.QuarantineReason})
 	return toInstanceView(inst, now, false), nil
 }
 
 // UnquarantineInstance clears quarantine on a SmartDNS instance.
 func UnquarantineInstance(ctx context.Context, id uint) (*InstanceView, error) {
-	inst, err := repository.GetDNSInstanceByID(ctx, id)
+	inst, err := store.GetDNSInstanceByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, newLogicError(http.StatusNotFound, errInstanceNotFound)
+			return nil, newDomainError(http.StatusNotFound, errInstanceNotFound)
 		}
 		return nil, err
 	}
@@ -295,7 +295,7 @@ func UnquarantineInstance(ctx context.Context, id uint) (*InstanceView, error) {
 	inst.QuarantineReason = ""
 	inst.LastSeenAt = nil
 	inst.Status = model.DNSInstanceStatusOffline
-	if err := repository.UpdateDNSInstanceFields(ctx, inst, "quarantined_at", "quarantine_reason", "last_seen_at", colInstanceStatus); err != nil {
+	if err := store.UpdateDNSInstanceFields(ctx, inst, "quarantined_at", "quarantine_reason", "last_seen_at", colInstanceStatus); err != nil {
 		return nil, err
 	}
 	return toInstanceView(inst, time.Now().UTC(), false), nil
@@ -303,10 +303,10 @@ func UnquarantineInstance(ctx context.Context, id uint) (*InstanceView, error) {
 
 // RotateInstanceToken generates a fresh bearer token for a standalone SmartDNS instance.
 func RotateInstanceToken(ctx context.Context, id uint) (*InstanceView, error) {
-	inst, err := repository.GetDNSInstanceByID(ctx, id)
+	inst, err := store.GetDNSInstanceByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, newLogicError(http.StatusNotFound, errInstanceNotFound)
+			return nil, newDomainError(http.StatusNotFound, errInstanceNotFound)
 		}
 		return nil, err
 	}
@@ -315,51 +315,33 @@ func RotateInstanceToken(ctx context.Context, id uint) (*InstanceView, error) {
 		return nil, err
 	}
 	inst.AccessToken = token
-	if err := repository.UpdateDNSInstanceFields(ctx, inst, "access_token"); err != nil {
+	if err := store.UpdateDNSInstanceFields(ctx, inst, "access_token"); err != nil {
 		return nil, err
 	}
-	websocket.DisconnectDNSInstance(ctx, inst.InstanceID, "token rotated")
+	listener.EmitDNSInstanceDisconnected(ctx, listener.DNSInstanceDisconnected{InstanceID: inst.InstanceID, Reason: "token rotated"})
 	return toInstanceView(inst, time.Now().UTC(), true), nil
 }
 
-// GetDiscoveryToken returns the global standalone DNS registration token.
-func GetDiscoveryToken(ctx context.Context) (*DiscoveryTokenView, error) {
-	tok, err := ensureSmartDNSDiscoveryToken(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return &DiscoveryTokenView{DiscoveryToken: tok}, nil
-}
-
-// RotateDiscoveryToken rotates the global standalone DNS registration token.
-func RotateDiscoveryToken(ctx context.Context) (*DiscoveryTokenView, error) {
-	tok, err := generateHexToken(discoveryTokenBytes)
-	if err != nil {
-		return nil, err
-	}
-	if err := repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeySmartDNSDiscoveryToken, tok); err != nil {
-		return nil, err
-	}
-	return &DiscoveryTokenView{DiscoveryToken: tok}, nil
-}
-
 // RegisterDNSInstance handles self-registration or credential refresh for standalone openflare-dns nodes.
-func RegisterDNSInstance(ctx context.Context, existing *model.OpenFlareDNSInstance, req protocol.DNSInstanceRegisterRequest) (*protocol.DNSInstanceRegisterResponse, error) {
-	if existing != nil {
-		return updateRegisteredInstance(ctx, existing, req), nil
+func RegisterDNSInstance(ctx context.Context, existing *InstanceSession, req protocol.DNSInstanceRegisterRequest) (*protocol.DNSInstanceRegisterResponse, error) {
+	if existing != nil && existing.instance != nil {
+		if existing.IsQuarantined() {
+			return nil, newDomainError(http.StatusForbidden, InstanceQuarantinedMessage)
+		}
+		return updateRegisteredInstance(ctx, existing.instance, req), nil
 	}
 
 	instanceID := strings.TrimSpace(req.InstanceID)
 	if instanceID != "" {
-		found, err := repository.GetDNSInstanceByInstanceID(ctx, instanceID)
+		found, err := store.GetDNSInstanceByInstanceID(ctx, instanceID)
 		switch {
 		case err == nil && found != nil:
 			// A discovery token alone must never inherit an existing instance's
 			// access token; only the authenticated instance flow may refresh it.
 			if found.IsQuarantined() {
-				return nil, newLogicError(http.StatusForbidden, errInstanceQuarantined)
+				return nil, newDomainError(http.StatusForbidden, InstanceQuarantinedMessage)
 			}
-			return nil, newLogicError(http.StatusConflict, errInstanceIDExists)
+			return nil, newDomainError(http.StatusConflict, errInstanceIDExists)
 		case err != nil && !errors.Is(err, gorm.ErrRecordNotFound):
 			return nil, err
 		}
@@ -382,10 +364,10 @@ func RegisterDNSInstance(ctx context.Context, existing *model.OpenFlareDNSInstan
 	}
 	listen := strings.TrimSpace(req.ListenAddr)
 	if listen == "" {
-		listen = defaultDNSListenAddr
+		listen = DefaultListenAddr
 	}
 	now := time.Now().UTC()
-	item := &model.OpenFlareDNSInstance{
+	item := &store.Instance{
 		InstanceID:   instanceID,
 		Name:         name,
 		Mode:         model.DNSInstanceModeStandalone,
@@ -399,7 +381,7 @@ func RegisterDNSInstance(ctx context.Context, existing *model.OpenFlareDNSInstan
 		Status:       model.DNSInstanceStatusOnline,
 		LastSeenAt:   &now,
 	}
-	if err := repository.CreateDNSInstance(ctx, item); err != nil {
+	if err := store.CreateDNSInstance(ctx, item); err != nil {
 		return nil, err
 	}
 	return &protocol.DNSInstanceRegisterResponse{
@@ -412,7 +394,7 @@ func RegisterDNSInstance(ctx context.Context, existing *model.OpenFlareDNSInstan
 
 func updateRegisteredInstance(
 	ctx context.Context,
-	existing *model.OpenFlareDNSInstance,
+	existing *store.Instance,
 	req protocol.DNSInstanceRegisterRequest,
 ) *protocol.DNSInstanceRegisterResponse {
 	updates := map[string]any{
@@ -433,7 +415,7 @@ func updateRegisteredInstance(
 	if req.GeoLongitude != nil {
 		updates["geo_longitude"] = req.GeoLongitude
 	}
-	if err := repository.UpdateDNSInstanceRuntime(ctx, existing.InstanceID, updates); err != nil {
+	if err := store.UpdateDNSInstanceRuntime(ctx, existing.InstanceID, updates); err != nil {
 		logger.WarnF(ctx, "[SmartDNS] refresh registered instance %s runtime fields failed: %v", existing.InstanceID, err)
 	}
 	return &protocol.DNSInstanceRegisterResponse{
@@ -445,10 +427,17 @@ func updateRegisteredInstance(
 }
 
 // RecordDNSHeartbeat updates instance runtime columns and enqueues an analytics DNSMetricSnapshot row.
-func RecordDNSHeartbeat(ctx context.Context, inst *model.OpenFlareDNSInstance, req protocol.DNSHeartbeatRequest) (*protocol.DNSHeartbeatResponse, error) {
-	if inst == nil {
-		return nil, newLogicError(http.StatusUnauthorized, errTokenInvalid)
+func RecordDNSHeartbeat(ctx context.Context, session *InstanceSession, req protocol.DNSHeartbeatRequest) (*protocol.DNSHeartbeatResponse, error) {
+	if session == nil || session.instance == nil {
+		return nil, newDomainError(http.StatusUnauthorized, InstanceTokenInvalidMessage)
 	}
+	if session.IsQuarantined() {
+		return nil, newDomainError(http.StatusForbidden, InstanceQuarantinedMessage)
+	}
+	return recordDNSHeartbeat(ctx, session.instance, req)
+}
+
+func recordDNSHeartbeat(ctx context.Context, inst *store.Instance, req protocol.DNSHeartbeatRequest) (*protocol.DNSHeartbeatResponse, error) {
 	now := time.Now().UTC()
 	capturedAt := now
 	if req.CapturedAt != nil && !req.CapturedAt.IsZero() {
@@ -481,11 +470,15 @@ func RecordDNSHeartbeat(ctx context.Context, inst *model.OpenFlareDNSInstance, r
 	if strings.TrimSpace(req.ListenAddr) != "" {
 		updates["listen_addr"] = strings.TrimSpace(req.ListenAddr)
 	}
-	if err := repository.UpdateDNSInstanceRuntime(ctx, inst.InstanceID, updates); err != nil {
+	if err := store.UpdateDNSInstanceRuntime(ctx, inst.InstanceID, updates); err != nil {
 		return nil, err
 	}
 
-	if err := repository.InsertOpenFlareDNSMetricSnapshot(ctx, &model.OpenFlareDNSMetricSnapshot{
+	sink, err := logstore.Active(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := sink.Observability.InsertDNSMetricSnapshot(ctx, &model.OpenFlareDNSMetricSnapshot{
 		ID:                 idgen.NextUint64ID(),
 		InstanceID:         inst.InstanceID,
 		CapturedAt:         capturedAt,
@@ -508,12 +501,21 @@ func RecordDNSHeartbeat(ctx context.Context, inst *model.OpenFlareDNSInstance, r
 	}
 
 	resp := &protocol.DNSHeartbeatResponse{OK: true}
-	if bundle := DefaultSnapshotManager().Current(); bundle != nil {
-		resp.SnapshotVersion = bundle.Envelope.Version
-		resp.SnapshotETag = bundle.ETag
-	}
 	if err := attachDNSUpdate(ctx, inst, req, resp, now); err != nil {
 		return nil, err
 	}
 	return resp, nil
+}
+
+// GenerateDiscoveryToken creates a token for standalone DNS discovery.
+func GenerateDiscoveryToken() (string, error) {
+	return generateHexToken(discoveryTokenBytes)
+}
+
+func generateHexToken(byteLen int) (string, error) {
+	buf := make([]byte, byteLen)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
 }

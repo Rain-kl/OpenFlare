@@ -50,7 +50,7 @@ func RegisterPushDomainEvents() {
 	})
 }
 
-// RegisterSecurityDomainEvents wires agent security cache invalidation and SmartDNS dirty notifications.
+// RegisterSecurityDomainEvents wires node security and SmartDNS runtime notifications.
 func RegisterSecurityDomainEvents() {
 	registerSecurityDomainEventOnce.Do(func() {
 		listener.OnNodeTokenRevoked(func(_ context.Context, event listener.NodeTokenRevoked) {
@@ -59,6 +59,9 @@ func RegisterSecurityDomainEvents() {
 		})
 		listener.OnSmartDNSSnapshotDirty(func(ctx context.Context, _ listener.SmartDNSSnapshotDirty) {
 			smartdns.NotifySnapshotDirty(ctx)
+		})
+		listener.OnDNSInstanceDisconnected(func(ctx context.Context, event listener.DNSInstanceDisconnected) {
+			websocket.DisconnectDNSInstance(ctx, event.InstanceID, event.Reason)
 		})
 		listener.OnNodeRegistered(func(ctx context.Context, event listener.NodeRegistered) {
 			ping.AttachNewNode(ctx, event.NodeID)

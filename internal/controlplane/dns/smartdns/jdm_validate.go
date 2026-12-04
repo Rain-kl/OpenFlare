@@ -24,7 +24,7 @@ func ValidateJDMJSON(jdmJSON string) (*JDMDocument, error) {
 	}
 	var doc JDMDocument
 	if err := json.Unmarshal([]byte(jdmJSON), &doc); err != nil {
-		return nil, newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+		return nil, newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 	}
 	if err := validateJDMDocument(&doc); err != nil {
 		return nil, err
@@ -35,7 +35,7 @@ func ValidateJDMJSON(jdmJSON string) (*JDMDocument, error) {
 
 func validateJDMDocument(doc *JDMDocument) error {
 	if doc == nil || len(doc.Nodes) < minJDMDocumentNodes {
-		return newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+		return newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 	}
 	byID, inputID, outputID, err := validateJDMNodes(doc.Nodes)
 	if err != nil {
@@ -56,13 +56,13 @@ func validateJDMDocument(doc *JDMDocument) error {
 func validateJDMRequestFields(request *JDMRequestFields) error {
 	if request.IPv4Scope < 0 || request.IPv4Scope > net.IPv4len*8 ||
 		request.IPv6Scope < 0 || request.IPv6Scope > net.IPv6len*8 {
-		return newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+		return newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 	}
 	request.locations = make([]*time.Location, 0, len(request.TimeZones))
 	for _, zone := range request.TimeZones {
 		location, err := time.LoadLocation(zone)
 		if err != nil || zone == "" || zone == "Local" {
-			return newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+			return newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 		}
 		request.locations = append(request.locations, location)
 	}
@@ -75,7 +75,7 @@ func validateJDMRequestFields(request *JDMRequestFields) error {
 			return err
 		}
 		if !hasBackupInclusion(backup.Filters) {
-			return newPolicyError(http.StatusBadRequest, "SmartDNS backup pool requires an included node, country, or tag")
+			return newDomainError(http.StatusBadRequest, "SmartDNS backup pool requires an included node, country, or tag")
 		}
 	}
 	return nil
@@ -97,14 +97,14 @@ func validateSinglePathFlow(doc *JDMDocument, inputID string) error {
 		case jdmNodeSwitch:
 			content, err := parseSwitchContent(node.Content)
 			if err != nil || content.HitPolicy != jdmHitPolicyFirst {
-				return newPolicyError(http.StatusBadRequest, "SmartDNS visual rules require first-match conditions")
+				return newDomainError(http.StatusBadRequest, "SmartDNS visual rules require first-match conditions")
 			}
 			if err := validateVisualBranchEdges(content.Statements, outgoing); err != nil {
 				return err
 			}
 		case jdmNodeInput, jdmNodeExpression:
 			if len(outgoing) != 1 || outgoing[0].SourceHandle != "" {
-				return newPolicyError(http.StatusBadRequest, "Each SmartDNS input and action must have one outgoing connection")
+				return newDomainError(http.StatusBadRequest, "Each SmartDNS input and action must have one outgoing connection")
 			}
 		}
 		for _, edge := range outgoing {
@@ -121,15 +121,15 @@ func validateVisualBranchEdges(statements []JDMStatement, outgoing []JDMEdge) er
 	}
 	for index, statement := range statements {
 		if connected[statement.ID] != 1 {
-			return newPolicyError(http.StatusBadRequest, "Each SmartDNS condition branch must have one outgoing connection")
+			return newDomainError(http.StatusBadRequest, "Each SmartDNS condition branch must have one outgoing connection")
 		}
 		delete(connected, statement.ID)
 		if (strings.TrimSpace(statement.Condition) == "") != (index == len(statements)-1) {
-			return newPolicyError(http.StatusBadRequest, "Place the SmartDNS default branch last")
+			return newDomainError(http.StatusBadRequest, "Place the SmartDNS default branch last")
 		}
 	}
 	if len(connected) != 0 {
-		return newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+		return newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 	}
 	return nil
 }
@@ -151,10 +151,10 @@ func validateJDMNodes(nodes []JDMNode) (map[string]JDMNode, string, string, erro
 	outputID := ""
 	for _, n := range nodes {
 		if n.ID == "" {
-			return nil, "", "", newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+			return nil, "", "", newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 		}
 		if _, dup := byID[n.ID]; dup {
-			return nil, "", "", newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+			return nil, "", "", newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 		}
 		byID[n.ID] = n
 		var err error
@@ -164,7 +164,7 @@ func validateJDMNodes(nodes []JDMNode) (map[string]JDMNode, string, string, erro
 		}
 	}
 	if inputID == "" || outputID == "" {
-		return nil, "", "", newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+		return nil, "", "", newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 	}
 	return byID, inputID, outputID, nil
 }
@@ -173,12 +173,12 @@ func validateSingleJDMNode(n JDMNode, inputID, outputID string) (string, string,
 	switch n.Type {
 	case jdmNodeInput:
 		if inputID != "" {
-			return "", "", newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+			return "", "", newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 		}
 		return n.ID, outputID, nil
 	case jdmNodeOutput:
 		if outputID != "" {
-			return "", "", newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+			return "", "", newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 		}
 		return inputID, n.ID, nil
 	case jdmNodeSwitch:
@@ -186,22 +186,22 @@ func validateSingleJDMNode(n JDMNode, inputID, outputID string) (string, string,
 	case jdmNodeExpression:
 		return inputID, outputID, validateJDMExpressionNode(n.Content)
 	default:
-		return "", "", newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+		return "", "", newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 	}
 }
 
 func validateJDMSwitchNode(content any) error {
 	sw, err := parseSwitchContent(content)
 	if err != nil || len(sw.Statements) == 0 {
-		return newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+		return newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 	}
 	for _, st := range sw.Statements {
 		if st.ID == "" {
-			return newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+			return newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 		}
 		if strings.TrimSpace(st.Condition) != "" {
 			if _, tokErr := parseConditionTokens(st.Condition); tokErr != nil {
-				return newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+				return newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 			}
 		}
 	}
@@ -211,11 +211,11 @@ func validateJDMSwitchNode(content any) error {
 func validateJDMExpressionNode(content any) error {
 	ex, err := parseExpressionContent(content)
 	if err != nil {
-		return newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+		return newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 	}
 	for _, item := range ex.Expressions {
 		if strings.TrimSpace(item.Key) == "" {
-			return newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+			return newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 		}
 	}
 	return nil
@@ -227,10 +227,10 @@ func validateJDMGraphDAG(doc *JDMDocument, byID map[string]JDMNode, inputID, out
 		src, okSrc := byID[e.SourceID]
 		_, okDst := byID[e.TargetID]
 		if !okSrc || !okDst || e.SourceID == e.TargetID {
-			return newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+			return newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 		}
 		if src.Type == jdmNodeOutput || e.TargetID == inputID {
-			return newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+			return newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 		}
 		adj[e.SourceID] = append(adj[e.SourceID], e.TargetID)
 	}
@@ -256,7 +256,7 @@ func validateJDMGraphDAG(doc *JDMDocument, byID map[string]JDMNode, inputID, out
 		return true
 	}
 	if !dfs(inputID) || !reachedOutput {
-		return newPolicyError(http.StatusBadRequest, PolicyGraphInvalidMessage)
+		return newDomainError(http.StatusBadRequest, PolicyGraphInvalidMessage)
 	}
 	return nil
 }
