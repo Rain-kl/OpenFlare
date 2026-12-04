@@ -316,6 +316,9 @@ describe('ComputeDetailPage overview workspace', () => {
     expect(screen.getAllByText('api.example.com').length).toBeGreaterThan(0);
     expect(screen.getByText('Tokyo-Compute-01')).toBeTruthy();
     expect(screen.getByText('Frankfurt-Compute-01')).toBeTruthy();
+    expect(
+      screen.queryByRole('button', { name: /Deployment target settings/i }),
+    ).toBeNull();
 
     const regionGroup = screen.getByRole('group', {
       name: 'Execution region',
@@ -326,6 +329,38 @@ describe('ComputeDetailPage overview workspace', () => {
     fireEvent.click(euFilter);
     expect(screen.queryByText('Tokyo-Compute-01')).toBeNull();
     expect(screen.getByText('Frankfurt-Compute-01')).toBeTruthy();
+  });
+
+  it('keeps deployment target settings exclusively in the settings tab', async () => {
+    const project = makeProject();
+    vi.mocked(ComputeService.getProject).mockResolvedValue(project);
+    vi.mocked(ComputeService.listDeployments).mockResolvedValue([
+      makeDeployment(),
+    ]);
+    vi.mocked(ProxyRouteService.list).mockResolvedValue([]);
+    vi.mocked(NodeService.listNodes).mockResolvedValue([]);
+
+    mockSearchParams = new URLSearchParams('id=1&tab=deployments');
+    renderDetail();
+
+    expect(await screen.findByText('Deployment history')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByText('Primary region · EU-Frankfurt')).toBeTruthy();
+    });
+    expect(screen.queryByText('Current deployment targets')).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: /Deployment target settings/i }),
+    ).toBeNull();
+    expect(screen.getByRole('button', { name: 'Deploy' })).toBeTruthy();
+
+    cleanup();
+    mockSearchParams = new URLSearchParams('id=1&tab=settings');
+    renderDetail();
+
+    expect(await screen.findByText('Current deployment targets')).toBeTruthy();
+    expect(
+      screen.getAllByRole('button', { name: 'Deployment target settings' }),
+    ).toHaveLength(2);
   });
 
   it('renders guided deployment checklist for unpublished apps with direct deploy CTA', async () => {

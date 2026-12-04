@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { ArrowRight, MapPin, Settings2 } from 'lucide-react';
+import { ArrowRight, MapPin } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 
 import {
@@ -21,10 +21,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import type {
-  ComputeProject,
-  ComputeTarget,
-} from '@/lib/services/openflare/compute';
+import type { ComputeProject } from '@/lib/services/openflare/compute';
 import { cn } from '@/lib/utils';
 import { formatBytes } from '@/lib/utils/metrics';
 
@@ -60,7 +57,6 @@ export function OverviewRegionsTable({
   regionName,
   nodesLoaded,
   loading,
-  onEditTarget,
   onImport,
   onNavigateDeployments,
   hasPackages,
@@ -70,7 +66,6 @@ export function OverviewRegionsTable({
   regionName: (regionId: number) => string;
   nodesLoaded: boolean;
   loading: boolean;
-  onEditTarget: (target: ComputeTarget) => void;
   onImport: () => void;
   onNavigateDeployments: () => void;
   hasPackages: boolean;
@@ -246,15 +241,6 @@ export function OverviewRegionsTable({
                                 : t('unavailable')}
                             </span>
                           )}
-                          <Button
-                            variant='ghost'
-                            size='xs'
-                            onClick={() => onEditTarget(target)}
-                            aria-label={`${name} · ${t('deploymentTargetSettings')}`}
-                          >
-                            <Settings2 data-icon='inline-start' />
-                            {t('deploymentTargetSettings')}
-                          </Button>
                         </div>
                       </div>
                     </TableHead>
