@@ -26,13 +26,12 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
 )
 
 // RegisterWithAccessToken registers an agent on a reserved node token.
-func RegisterWithAccessToken(ctx context.Context, authNode *model.OpenFlareNode, payload protocol.NodePayload) (*protocol.RegisterNodeResponse, error) {
+func RegisterWithAccessToken(ctx context.Context, authNode *cpnode.OpenFlareNode, payload protocol.NodePayload) (*protocol.RegisterNodeResponse, error) {
 	_ = ofgeoip.EnsureRuntimeProvider(ctx)
 	payload.ComputeCapacity = nil
 	payload = normalizeNodePayload(payload)
@@ -77,7 +76,7 @@ func RegisterWithAccessToken(ctx context.Context, authNode *model.OpenFlareNode,
 	}, nil
 }
 
-func runtimeState(record *model.OpenFlareNode) cpnode.RuntimeState {
+func runtimeState(record *cpnode.OpenFlareNode) cpnode.RuntimeState {
 	return cpnode.RuntimeState{
 		Status:                    record.Status,
 		OpenrestyStatus:           record.OpenrestyStatus,
@@ -115,7 +114,7 @@ func runtimeState(record *model.OpenFlareNode) cpnode.RuntimeState {
 	}
 }
 
-func persistNodeRuntime(ctx context.Context, previous, current *model.OpenFlareNode) error {
+func persistNodeRuntime(ctx context.Context, previous, current *cpnode.OpenFlareNode) error {
 	replaced, err := cpnode.SaveRuntime(ctx, current.ID, current.AccessToken, runtimeState(previous), runtimeState(current))
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return newAgentConflictError(errNodeEngineChanged)
@@ -125,10 +124,10 @@ func persistNodeRuntime(ctx context.Context, previous, current *model.OpenFlareN
 	}
 	RefreshAccessTokenCache(ctx, current)
 	reportedAt := *current.LastSeenAt
-	listener.EmitNodeConnectionChanged(ctx, current, replaced.Status, current.Status, reportedAt)
+	listener.EmitNodeConnectionChanged(ctx, cpnode.StatusRef(current), replaced.Status, current.Status, reportedAt)
 	if replaced.LastSeenAt != nil && !replaced.LastSeenAt.IsZero() &&
-		(current.NodeType == "" || current.NodeType == model.OpenFlareEdgeNodeType) {
-		listener.EmitNodeHealthChanged(ctx, current, normalizeOpenrestyStatus(replaced.OpenrestyStatus), current.OpenrestyStatus, reportedAt)
+		(current.NodeType == "" || current.NodeType == cpnode.OpenFlareEdgeNodeType) {
+		listener.EmitNodeHealthChanged(ctx, cpnode.StatusRef(current), normalizeOpenrestyStatus(replaced.OpenrestyStatus), current.OpenrestyStatus, reportedAt)
 	}
 	return nil
 }
@@ -156,7 +155,7 @@ func RegisterWithDiscovery(ctx context.Context, payload protocol.NodePayload, re
 		nodeName = nodeID
 	}
 
-	record := &model.OpenFlareNode{
+	record := &cpnode.OpenFlareNode{
 		OwnerUserID:      ownerID,
 		NodeID:           nodeID,
 		Name:             nodeName,
@@ -196,7 +195,7 @@ func RegisterWithDiscovery(ctx context.Context, payload protocol.NodePayload, re
 	RefreshAccessTokenCache(ctx, record)
 	listener.EmitNodeRegistered(ctx, record.NodeID)
 	if created {
-		listener.EmitNodeConnectionChanged(ctx, record, "pending", record.Status, *record.LastSeenAt)
+		listener.EmitNodeConnectionChanged(ctx, cpnode.StatusRef(record), "pending", record.Status, *record.LastSeenAt)
 	}
 	return &protocol.RegisterNodeResponse{
 		NodeID:      record.NodeID,
@@ -222,7 +221,7 @@ func newDiscoveryIdentity(registrationKey string) (string, string, error) {
 }
 
 // HeartbeatNode updates runtime state and returns agent settings.
-func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload protocol.NodePayload) (*HeartbeatResponse, error) {
+func HeartbeatNode(ctx context.Context, authNode *cpnode.OpenFlareNode, payload protocol.NodePayload) (*HeartbeatResponse, error) {
 	_ = ofgeoip.EnsureRuntimeProvider(ctx)
 	if authNode == nil {
 		return nil, newAgentError(http.StatusNotFound, errNodeNotFound)
@@ -299,7 +298,7 @@ func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload p
 	return result, nil
 }
 
-func edgeRoutingContextFromNode(n *model.OpenFlareNode) cpnode.EdgeRoutingContext {
+func edgeRoutingContextFromNode(n *cpnode.OpenFlareNode) cpnode.EdgeRoutingContext {
 	if n == nil {
 		return cpnode.EdgeRoutingContext{}
 	}
@@ -314,7 +313,7 @@ func edgeRoutingContextFromNode(n *model.OpenFlareNode) cpnode.EdgeRoutingContex
 	}
 }
 
-func populateEdgeComputeRouting(ctx context.Context, authNode *model.OpenFlareNode, result *HeartbeatResponse, rolling bool) {
+func populateEdgeComputeRouting(ctx context.Context, authNode *cpnode.OpenFlareNode, result *HeartbeatResponse, rolling bool) {
 	build := publication.BuildComputeRouting
 	if rolling {
 		build = publication.BuildRollingComputeRouting
@@ -331,7 +330,7 @@ func populateEdgeComputeRouting(ctx context.Context, authNode *model.OpenFlareNo
 	}
 }
 
-func reconcileHeartbeatEdgeUpdate(ctx context.Context, authNode *model.OpenFlareNode, payload protocol.NodePayload, settings *protocol.AgentSettings) error {
+func reconcileHeartbeatEdgeUpdate(ctx context.Context, authNode *cpnode.OpenFlareNode, payload protocol.NodePayload, settings *protocol.AgentSettings) error {
 	updateTag := authNode.UpdateTag
 	hasPendingUpdate := authNode.UpdateRequested && strings.HasPrefix(updateTag, "edge-v")
 	if payload.EdgeUpdateSupported && payload.EdgeUpdateReady && hasPendingUpdate &&

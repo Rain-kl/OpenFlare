@@ -71,7 +71,7 @@ func setupComputeAPIRouter(t *testing.T, conn *gorm.DB) *gin.Engine {
 	return router
 }
 
-func executorCtxFromNode(n model.OpenFlareNode) cpcompute.ExecutorContext {
+func executorCtxFromNode(n fixtures.OpenFlareNode) cpcompute.ExecutorContext {
 	return cpcompute.ExecutorContext{
 		ID:                    n.ID,
 		NodeID:                n.NodeID,
@@ -84,7 +84,7 @@ func executorCtxFromNode(n model.OpenFlareNode) cpcompute.ExecutorContext {
 	}
 }
 
-func edgeRoutingCtxFromNode(n model.OpenFlareNode) cpnode.EdgeRoutingContext {
+func edgeRoutingCtxFromNode(n fixtures.OpenFlareNode) cpnode.EdgeRoutingContext {
 	return cpnode.EdgeRoutingContext{
 		ID:                    n.ID,
 		NodeID:                n.NodeID,
@@ -159,8 +159,8 @@ func TestComputeReleaseAPI(t *testing.T) {
 
 		// Embedded Edge executor and standalone Compute nodes reconcile targets and fence stale claims/sequences.
 		embedded := computeTestNode(t, "embedded-edge", "edge_node", owner.ID)
-		outsiderNode := computeTestNode(t, "outsider-compute", model.OpenFlareComputeNodeType, owner.ID+1)
-		for _, n := range []*model.OpenFlareNode{&embedded, &outsiderNode} {
+		outsiderNode := computeTestNode(t, "outsider-compute", cpnode.OpenFlareComputeNodeType, owner.ID+1)
+		for _, n := range []*fixtures.OpenFlareNode{&embedded, &outsiderNode} {
 			require.NoError(t, conn.Create(n).Error)
 			nodeID := n.NodeID
 			t.Cleanup(func() { agent.InvalidateNodeAccessTokenCache(nodeID) })
@@ -248,7 +248,7 @@ type observedRouteReplica struct {
 	DeploymentID uint
 }
 
-func flattenRollingReplicas(t *testing.T, edgeNode model.OpenFlareNode) ([]cpcompute.Release, []observedRouteReplica) {
+func flattenRollingReplicas(t *testing.T, edgeNode fixtures.OpenFlareNode) ([]cpcompute.Release, []observedRouteReplica) {
 	t.Helper()
 	releases, routes, _, err := publication.BuildRollingComputeRouting(t.Context(), edgeRoutingCtxFromNode(edgeNode))
 	require.NoError(t, err)
@@ -268,17 +268,17 @@ func flattenRollingReplicas(t *testing.T, edgeNode model.OpenFlareNode) ([]cpcom
 func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestClient, ownerID uint64, archive []byte) {
 	t.Helper()
 	admin.t = t
-	region := model.OpenFlareNodeTag{OwnerUserID: ownerID, Kind: model.NodeTagRegion, Name: "West", Slug: "west"}
+	region := fixtures.OpenFlareNodeTag{OwnerUserID: ownerID, Kind: cpnode.NodeTagRegion, Name: "West", Slug: "west"}
 	require.NoError(t, conn.Create(&region).Error)
 
-	makeExecutor := func(name string, tagged bool) (model.OpenFlareNode, computeTestClient) {
-		node := computeTestNode(t, name, model.OpenFlareComputeNodeType, ownerID)
+	makeExecutor := func(name string, tagged bool) (fixtures.OpenFlareNode, computeTestClient) {
+		node := computeTestNode(t, name, cpnode.OpenFlareComputeNodeType, ownerID)
 		node.HostFingerprint = "regional-host"
 		node.ComputeInvokeSocket = "/run/openflare-compute/function.sock"
 		node.CapabilitiesJSON = fmt.Sprintf("[%q]", protocol.ComputeExecutorCapability)
 		require.NoError(t, conn.Create(&node).Error)
 		if tagged {
-			require.NoError(t, conn.Create(&model.OpenFlareNodeTagBinding{NodeID: node.NodeID, TagID: region.ID}).Error)
+			require.NoError(t, conn.Create(&fixtures.OpenFlareNodeTagBinding{NodeID: node.NodeID, TagID: region.ID}).Error)
 		}
 		t.Cleanup(func() { agent.InvalidateNodeAccessTokenCache(node.NodeID) })
 		return node, computeTestClient{t: t, router: admin.router, header: "X-Agent-Token", token: node.AccessToken}
@@ -420,7 +420,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	require.NoError(t, conn.Model(&mainRoute).Update("enabled", true).Error)
 
 	// Moving node a from sub-region to main region converges its running assignments.
-	require.NoError(t, conn.Where("node_id = ?", a.NodeID).Delete(&model.OpenFlareNodeTagBinding{}).Error)
+	require.NoError(t, conn.Where("node_id = ?", a.NodeID).Delete(&fixtures.OpenFlareNodeTagBinding{}).Error)
 	checkin(first)
 	first.expectAssignments(a, next.ID)
 
@@ -565,11 +565,11 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	require.Equal(t, model.UploadStatusDeleted, stored.Status)
 }
 
-func computeTestNode(t *testing.T, name, nodeType string, ownerID uint64) model.OpenFlareNode {
+func computeTestNode(t *testing.T, name, nodeType string, ownerID uint64) fixtures.OpenFlareNode {
 	t.Helper()
 	token, err := model.GenerateTokenString()
 	require.NoError(t, err)
-	return model.OpenFlareNode{
+	return fixtures.OpenFlareNode{
 		OwnerUserID: ownerID, NodeID: name, Name: name, AccessToken: token, NodeType: nodeType, Engine: "pingora",
 		CapabilitiesJSON: fmt.Sprintf("[%q]", protocol.ComputeExecutorCapability),
 	}
@@ -621,7 +621,7 @@ func (client computeTestClient) upload(basePath string, content []byte, status i
 	return client.send(http.MethodPost, basePath+"/deployments", form.FormDataContentType(), &body, status)
 }
 
-func (client computeTestClient) expectAssignments(node model.OpenFlareNode, ids ...uint) {
+func (client computeTestClient) expectAssignments(node fixtures.OpenFlareNode, ids ...uint) {
 	client.t.Helper()
 	assignments, err := cpcompute.ListAssignments(client.t.Context(), executorCtxFromNode(node))
 	require.NoError(client.t, err)
@@ -634,7 +634,7 @@ func (client computeTestClient) expectAssignments(node model.OpenFlareNode, ids 
 	require.NoError(client.t, err)
 	digest := sha256.Sum256(data)
 	path := fmt.Sprintf("/agent/config/pull?key=compute.v1&sha256=%x", digest)
-	if node.NodeType == model.OpenFlareComputeNodeType {
+	if node.NodeType == cpnode.OpenFlareComputeNodeType {
 		path = fmt.Sprintf("/agent/compute/assignments?sha256=%x", digest)
 	}
 	result := client.send(http.MethodGet, path, "", nil, http.StatusOK)

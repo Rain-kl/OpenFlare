@@ -489,7 +489,7 @@ func validCNAMEContent(content string) bool {
 	return len(host) > 0 && len(host) <= 253 && net.ParseIP(host) == nil && cnameHostPattern.MatchString(host)
 }
 
-func validEdgeNode(ctx context.Context, id uint, requireIPv4 bool) (*model.OpenFlareNode, error) {
+func validEdgeNode(ctx context.Context, id uint, requireIPv4 bool) (*cpnode.OpenFlareNode, error) {
 	node, err := cpnode.GetNodeByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -517,8 +517,8 @@ func buildGroupItem(ctx context.Context, group *pointing.CFPointingGroup) (*Grou
 	if targetMode == "" {
 		targetMode = pointing.CFPointingTargetModeNode
 	}
-	primary := (*model.OpenFlareNode)(nil)
-	active := (*model.OpenFlareNode)(nil)
+	primary := (*cpnode.OpenFlareNode)(nil)
+	active := (*cpnode.OpenFlareNode)(nil)
 	var err error
 	if targetMode == pointing.CFPointingTargetModeNode {
 		primary, err = lookupGroupNode(ctx, group.ID, group.PrimaryNodeID)
@@ -569,7 +569,7 @@ func buildGroupItem(ctx context.Context, group *pointing.CFPointingGroup) (*Grou
 	return item, nil
 }
 
-func lookupGroupNode(ctx context.Context, groupID, nodeID uint) (*model.OpenFlareNode, error) {
+func lookupGroupNode(ctx context.Context, groupID, nodeID uint) (*cpnode.OpenFlareNode, error) {
 	node, err := cpnode.GetNodeByID(ctx, nodeID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		logger.WarnF(ctx, "[Cloudflare] pointing group references missing node: group_id=%d node_id=%d", groupID, nodeID)
@@ -578,13 +578,13 @@ func lookupGroupNode(ctx context.Context, groupID, nodeID uint) (*model.OpenFlar
 	return node, err
 }
 
-func nodeOptionForID(id uint, node *model.OpenFlareNode) NodeOption {
+func nodeOptionForID(id uint, node *cpnode.OpenFlareNode) NodeOption {
 	if node == nil {
 		return NodeOption{ID: id}
 	}
 	return nodeOption(node)
 }
 
-func nodeOption(node *model.OpenFlareNode) NodeOption {
+func nodeOption(node *cpnode.OpenFlareNode) NodeOption {
 	return NodeOption{ID: node.ID, Name: node.Name, IP: node.IP}
 }

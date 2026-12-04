@@ -146,7 +146,7 @@ func TestMigrateInitializesSQLiteDatabase(t *testing.T) {
 	if err != nil || !defaultPolicy.IsDefault() || resolved["threads_auto"] != true {
 		t.Fatalf("invalid default performance policy: %v, %v", defaultPolicy, err)
 	}
-	for _, node := range []model.OpenFlareNode{
+	for _, node := range []cpnode.OpenFlareNode{
 		{NodeID: "test-pingora", Name: "Pingora", Engine: "pingora"},
 		{NodeID: "test-openresty", Name: "OpenResty", Engine: "openresty"},
 	} {
@@ -264,7 +264,7 @@ func TestMigrateInitializesSQLiteDatabase(t *testing.T) {
 		}
 	}
 	var seededTagCount int64
-	require.NoError(t, sqliteDB.Model(&model.OpenFlareNodeTag{}).Count(&seededTagCount).Error)
+	require.NoError(t, sqliteDB.Model(&fixtures.OpenFlareNodeTag{}).Count(&seededTagCount).Error)
 	if seededTagCount != 0 {
 		t.Errorf("legacy seeded node tag count = %d, want 0 after cleanup", seededTagCount)
 	}
@@ -475,9 +475,9 @@ func TestNodeQuarantineAndCertDeliveryMigrations(t *testing.T) {
 	result := Migrate()
 	require.True(t, result.Applied)
 
-	assert.True(t, sqliteDB.Migrator().HasColumn(&model.OpenFlareNode{}, "quarantined_at"))
-	assert.True(t, sqliteDB.Migrator().HasColumn(&model.OpenFlareNode{}, "quarantine_reason"))
-	assert.True(t, sqliteDB.Migrator().HasIndex(&model.OpenFlareNode{}, "idx_of_nodes_quarantined_at"))
+	assert.True(t, sqliteDB.Migrator().HasColumn(&fixtures.OpenFlareNode{}, "quarantined_at"))
+	assert.True(t, sqliteDB.Migrator().HasColumn(&fixtures.OpenFlareNode{}, "quarantine_reason"))
+	assert.True(t, sqliteDB.Migrator().HasIndex(&fixtures.OpenFlareNode{}, "idx_of_nodes_quarantined_at"))
 	assert.True(t, sqliteDB.Migrator().HasTable("of_node_cert_deliveries"))
 	assert.True(t, sqliteDB.Migrator().HasIndex("of_node_cert_deliveries", "idx_of_node_cert_deliveries_unique"))
 

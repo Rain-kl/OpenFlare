@@ -12,7 +12,6 @@ import (
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
@@ -25,12 +24,12 @@ const (
 	ofcTopologyWorkBudget = 150 * time.Millisecond
 )
 
-func adaptiveOFC(ctx context.Context, node *model.OpenFlareNode) bool {
+func adaptiveOFC(ctx context.Context, node *cpnode.OpenFlareNode) bool {
 	return ofcPolicy(ctx).AdaptiveTopology &&
 		ofcEligible(node) && node.OFCPeerPort != 0 && node.HasCapability(ofcTopologyCapability)
 }
 
-func refreshOFCTopology(ctx context.Context, node *model.OpenFlareNode) {
+func refreshOFCTopology(ctx context.Context, node *cpnode.OpenFlareNode) {
 	if !adaptiveOFC(ctx, node) {
 		return
 	}
@@ -78,7 +77,7 @@ func parseOFCSwaps(raw string) ([]ofcSwap, error) {
 	return swaps, nil
 }
 
-func describeOFCTopology(ctx context.Context, node *model.OpenFlareNode) (map[string]configResource, error) {
+func describeOFCTopology(ctx context.Context, node *cpnode.OpenFlareNode) (map[string]configResource, error) {
 	if !adaptiveOFC(ctx, node) {
 		return nil, nil
 	}
@@ -104,12 +103,12 @@ func describeOFCTopology(ctx context.Context, node *model.OpenFlareNode) (map[st
 type ofcSwapSnapshotKey struct{}
 
 type ofcSwapSnapshot struct {
-	scope model.OFCScope
+	scope cpnode.OFCScope
 	swaps []ofcSwap
 }
 
 // Neighbor authorization and the routing graph in a manifest use one plan.
-func withOFCSwapSnapshot(ctx context.Context, node *model.OpenFlareNode) context.Context {
+func withOFCSwapSnapshot(ctx context.Context, node *cpnode.OpenFlareNode) context.Context {
 	if !adaptiveOFC(ctx, node) {
 		return ctx
 	}
@@ -121,7 +120,7 @@ func withOFCSwapSnapshot(ctx context.Context, node *model.OpenFlareNode) context
 	return context.WithValue(ctx, ofcSwapSnapshotKey{}, ofcSwapSnapshot{scope: scope, swaps: swaps})
 }
 
-func loadOFCSwaps(ctx context.Context, scope model.OFCScope) ([]ofcSwap, error) {
+func loadOFCSwaps(ctx context.Context, scope cpnode.OFCScope) ([]ofcSwap, error) {
 	if snapshot, ok := ctx.Value(ofcSwapSnapshotKey{}).(ofcSwapSnapshot); ok && snapshot.scope == scope {
 		return snapshot.swaps, nil
 	}
@@ -132,7 +131,7 @@ func loadOFCSwaps(ctx context.Context, scope model.OFCScope) ([]ofcSwap, error) 
 	return parseOFCSwaps(raw)
 }
 
-func ofcTopologyView(ctx context.Context, node *model.OpenFlareNode, swap ofcSwap, since time.Time) (*protocol.OFCTopologyDirectory, error) {
+func ofcTopologyView(ctx context.Context, node *cpnode.OpenFlareNode, swap ofcSwap, since time.Time) (*protocol.OFCTopologyDirectory, error) {
 	participants, err := cpnode.ListOFCTopologyParticipants(ctx, node.OFCScope(), since, swap.participants())
 	if err != nil {
 		return nil, err

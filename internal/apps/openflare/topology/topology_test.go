@@ -16,9 +16,9 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -30,7 +30,7 @@ func setupTopologyTestDB(t *testing.T) (context.Context, *gorm.DB) {
 	gdb, _, cleanup := testhelper.SetupTestEnvironment(t)
 	t.Cleanup(cleanup)
 	require.NoError(t, gdb.AutoMigrate(
-		&model.OpenFlareNode{},
+		&fixtures.OpenFlareNode{},
 		&fixtures.Tunnel{},
 		&fixtures.TunnelConnector{},
 		&fixtures.TunnelAttachment{},
@@ -46,17 +46,17 @@ func TestTopologyProjectsOnlyRealComputeObservationsAndDiagnosticStates(t *testi
 	ctx, db := setupTopologyTestDB(t)
 	now := time.Now().UTC()
 
-	edge := model.OpenFlareNode{
+	edge := fixtures.OpenFlareNode{
 		NodeID: "edge-1", Name: "Edge-1", NodeType: "edge_node", Engine: "pingora",
 		HostFingerprint: "host-a", LastSeenAt: &now, OwnerUserID: 42, TunnelIngressPort: 7443,
 	}
-	unprobedCompute := model.OpenFlareNode{
-		NodeID: "compute-unprobed", Name: "Unprobed Compute", NodeType: model.OpenFlareComputeNodeType, Engine: "pingora",
+	unprobedCompute := fixtures.OpenFlareNode{
+		NodeID: "compute-unprobed", Name: "Unprobed Compute", NodeType: cpnode.OpenFlareComputeNodeType, Engine: "pingora",
 		OwnerUserID: 42, HostFingerprint: "host-a", ComputeInvokeSocket: "/run/openflare-compute/function.sock",
 		LastSeenAt: &now,
 	}
-	isolatedCompute := model.OpenFlareNode{
-		NodeID: "compute-isolated", Name: "Isolated Compute", NodeType: model.OpenFlareComputeNodeType, Engine: "pingora",
+	isolatedCompute := fixtures.OpenFlareNode{
+		NodeID: "compute-isolated", Name: "Isolated Compute", NodeType: cpnode.OpenFlareComputeNodeType, Engine: "pingora",
 		OwnerUserID: 42, HostFingerprint: "host-isolated", LastSeenAt: &now,
 	}
 	// Normal intranet Tunnel + connector must never generate a fake unix link to Compute.
@@ -155,7 +155,7 @@ func TestTopologyProjectsOnlyRealComputeObservationsAndDiagnosticStates(t *testi
 func TestTopologyStreamSendsObservedSnapshot(t *testing.T) {
 	ctx, db := setupTopologyTestDB(t)
 	now := time.Now().UTC()
-	require.NoError(t, db.WithContext(ctx).Create(&model.OpenFlareNode{
+	require.NoError(t, db.WithContext(ctx).Create(&fixtures.OpenFlareNode{
 		NodeID: "stream-edge", Name: "Stream Edge", LastSeenAt: &now,
 	}).Error)
 	router := gin.New()

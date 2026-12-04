@@ -40,9 +40,9 @@ func setupNodeTestDB(t *testing.T) func() {
 	})
 	require.NoError(t, err)
 	require.NoError(t, sqliteDB.AutoMigrate(
-		&model.OpenFlareNode{},
-		&model.OpenFlareNodeTag{},
-		&model.OpenFlareNodeTagBinding{},
+		&fixtures.OpenFlareNode{},
+		&fixtures.OpenFlareNodeTag{},
+		&fixtures.OpenFlareNodeTagBinding{},
 		&model.SystemConfig{},
 		&fixtures.OpenFlareApplyLog{},
 		&fixtures.Tunnel{},
@@ -74,7 +74,7 @@ func TestCreateEdgeNode(t *testing.T) {
 	assert.Equal(t, "edge_node", view.NodeType)
 	assert.Equal(t, nodeStatusPending, view.Status)
 	assert.True(t, view.AutoUpdateEnabled)
-	assert.Equal(t, model.DefaultTunnelIngressPort, view.TunnelIngressPort)
+	assert.Equal(t, cpnode.DefaultTunnelIngressPort, view.TunnelIngressPort)
 }
 
 func TestCreateNodeDefaultsToEdgeNode(t *testing.T) {
@@ -333,15 +333,15 @@ func TestGetObservabilityStub(t *testing.T) {
 
 func TestComputeNodeStatus(t *testing.T) {
 	now := time.Now()
-	pending := &model.OpenFlareNode{}
+	pending := &cpnode.OpenFlareNode{}
 	assert.Equal(t, nodeStatusPending, computeNodeStatus(pending))
 
-	online := &model.OpenFlareNode{LastSeenAt: &now}
+	online := &cpnode.OpenFlareNode{LastSeenAt: &now}
 	assert.Equal(t, nodeStatusOnline, computeNodeStatus(online))
 
 	// computeNodeStatus 使用默认阈值 60 秒
 	offlineAt := now.Add(-61 * time.Second)
-	offline := &model.OpenFlareNode{LastSeenAt: &offlineAt}
+	offline := &cpnode.OpenFlareNode{LastSeenAt: &offlineAt}
 	assert.Equal(t, nodeStatusOffline, computeNodeStatus(offline))
 }
 
@@ -447,7 +447,7 @@ func TestSetTunnelIngressPortRejectsL4Conflict(t *testing.T) {
 	ctx := context.Background()
 	conn := db.DB(ctx)
 	require.NotNil(t, conn)
-	node := model.OpenFlareNode{
+	node := fixtures.OpenFlareNode{
 		NodeID: "edge-l4-port", Name: "edge-l4-port", OwnerUserID: 7,
 		NodeType: "edge_node", Engine: "pingora", TunnelIngressPort: 7443,
 	}
@@ -469,7 +469,7 @@ func TestSetTunnelIngressPortRejectsL4Conflict(t *testing.T) {
 	require.NoError(t, conn.Model(&tun).Update("region_id", main).Error)
 	require.NoError(t, conn.Model(&svc).Updates(map[string]any{
 		"edge_node_id": 0,
-		"listen_port":  model.DefaultTunnelIngressPort,
+		"listen_port":  cpnode.DefaultTunnelIngressPort,
 	}).Error)
 	created, err := CreateNode(ctx, Input{Name: "new-edge", OwnerUserID: 7})
 	require.NoError(t, err)

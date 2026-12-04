@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -18,7 +18,7 @@ func TestQuarantineAndReinstateUseCurrentCredential(t *testing.T) {
 	testdb.ForEachMigratedDB(t, func(t *testing.T, _ string, conn *gorm.DB) {
 		ctx := t.Context()
 		now := time.Now().UTC()
-		original := model.OpenFlareNode{
+		original := fixtures.OpenFlareNode{
 			NodeID: "security-fixture", Name: "Fixture", AccessToken: "old-node-token", Status: "online",
 			LastSeenAt: &now, ComputeCapacityAt: &now, ComputeCapacityJSON: `{"processes":1}`,
 		}
@@ -32,7 +32,7 @@ func TestQuarantineAndReinstateUseCurrentCredential(t *testing.T) {
 		_, err = Reinstate(ctx, match)
 		require.ErrorIs(t, err, gorm.ErrRecordNotFound)
 
-		var stored model.OpenFlareNode
+		var stored fixtures.OpenFlareNode
 		require.NoError(t, conn.First(&stored, original.ID).Error)
 		require.True(t, stored.IsQuarantined())
 		require.Equal(t, quarantined.AccessToken, stored.AccessToken)
@@ -41,7 +41,7 @@ func TestQuarantineAndReinstateUseCurrentCredential(t *testing.T) {
 		match.AccessToken = quarantined.AccessToken
 		reinstated, err := Reinstate(ctx, match)
 		require.NoError(t, err)
-		stored = model.OpenFlareNode{}
+		stored = fixtures.OpenFlareNode{}
 		require.NoError(t, conn.First(&stored, original.ID).Error)
 		require.False(t, stored.IsQuarantined())
 		require.Equal(t, "pending", stored.Status)

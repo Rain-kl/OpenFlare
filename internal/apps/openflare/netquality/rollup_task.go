@@ -208,7 +208,7 @@ type pairAccum struct {
 
 type rollupInputs struct {
 	samples    []analyticsmodel.NetworkQualitySample
-	nodeByID   map[string]model.OpenFlareNode
+	nodeByID   map[string]cpnode.OpenFlareNode
 	tracePaths map[tracePathKey]string
 	prevByKey  map[matrixGroupKey]*model.OpenFlareNetworkQualityMatrix
 }
@@ -234,7 +234,7 @@ func loadRollupInputs(ctx context.Context, now time.Time) (*rollupInputs, error)
 		prevRows = nil
 	}
 
-	nodeByID := make(map[string]model.OpenFlareNode, len(nodes))
+	nodeByID := make(map[string]cpnode.OpenFlareNode, len(nodes))
 	for i := range nodes {
 		n := nodes[i]
 		if n.ASN == 0 && strings.TrimSpace(n.IP) != "" {

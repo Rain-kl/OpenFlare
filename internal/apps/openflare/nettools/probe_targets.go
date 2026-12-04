@@ -87,7 +87,7 @@ func ListProbeTargets(ctx context.Context, query model.ProbeTargetQuery) (*Probe
 	if err != nil {
 		return nil, err
 	}
-	nodeMap := make(map[string]model.OpenFlareNode, len(nodes))
+	nodeMap := make(map[string]cpnode.OpenFlareNode, len(nodes))
 	for i := range nodes {
 		nodeMap[nodes[i].NodeID] = nodes[i]
 	}

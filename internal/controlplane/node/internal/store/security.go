@@ -7,7 +7,6 @@ import (
 	"context"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 )
 
@@ -17,7 +16,7 @@ func ChangeSecurity(ctx context.Context, id uint, nodeID, previousToken string, 
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	result := conn.Model(&model.OpenFlareNode{}).
+	result := conn.Model(&openFlareNodeRow{}).
 		Where("id = ? AND node_id = ? AND access_token = ?", id, nodeID, previousToken).
 		Updates(changes)
 	if result.Error == nil && result.RowsAffected == 0 {

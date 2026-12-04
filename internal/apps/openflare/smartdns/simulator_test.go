@@ -19,6 +19,7 @@ import (
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -82,10 +83,10 @@ func TestSimulatorSettingsInstancesAndOverviewLifecycle(t *testing.T) {
 
 	// Seed two nodes + default policy.
 	now := time.Now().UTC()
-	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &cpnode.OpenFlareNode{
 		NodeID: "edge-fast", Name: "HK Fast", IP: "203.0.113.10", Status: "online", NodeType: "edge_node", LastSeenAt: &now, CapacityWeight: 120,
 	}))
-	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &cpnode.OpenFlareNode{
 		NodeID: "edge-slow", Name: "US Slow", IP: "198.51.100.20", Status: "online", NodeType: "edge_node", LastSeenAt: &now, CapacityWeight: 100,
 	}))
 
@@ -196,11 +197,11 @@ func TestUniformFallbackQualityRanksByLoadAndGeoOnly(t *testing.T) {
 	now := time.Now().UTC()
 	hkLat, hkLon := 22.3193, 114.1694
 	usLat, usLon := 37.7749, -122.4194
-	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &cpnode.OpenFlareNode{
 		NodeID: "hk-near", Name: "HK Near", IP: "203.0.113.10", Status: "online", NodeType: "edge_node",
 		LastSeenAt: &now, CapacityWeight: 120, GeoLatitude: &hkLat, GeoLongitude: &hkLon,
 	}))
-	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &cpnode.OpenFlareNode{
 		NodeID: "edge-fast", Name: "US Fast RTT Loaded", IP: "198.51.100.20", Status: "online", NodeType: "edge_node", OwnerUserID: 10,
 		LastSeenAt: &now, CapacityWeight: 80, GeoLatitude: &usLat, GeoLongitude: &usLon, OpenrestyConnections: 250,
 	}))
@@ -208,12 +209,12 @@ func TestUniformFallbackQualityRanksByLoadAndGeoOnly(t *testing.T) {
 		NodeID: "edge-fast", CPUUsagePercent: 88, TCPConnections: 300, CapturedAt: now,
 	}).Error)
 
-	globalTag := model.OpenFlareNodeTag{Name: "Legacy", Slug: "legacy", DefaultWeight: 2}
-	ownerTag := model.OpenFlareNodeTag{Name: "Region", Slug: "region", OwnerUserID: 10}
-	foreignTag := model.OpenFlareNodeTag{Name: "Foreign", Slug: "foreign", OwnerUserID: 20}
-	require.NoError(t, db.DB(ctx).Create([]*model.OpenFlareNodeTag{&globalTag, &ownerTag, &foreignTag}).Error)
+	globalTag := fixtures.OpenFlareNodeTag{Name: "Legacy", Slug: "legacy", DefaultWeight: 2}
+	ownerTag := fixtures.OpenFlareNodeTag{Name: "Region", Slug: "region", OwnerUserID: 10}
+	foreignTag := fixtures.OpenFlareNodeTag{Name: "Foreign", Slug: "foreign", OwnerUserID: 20}
+	require.NoError(t, db.DB(ctx).Create([]*fixtures.OpenFlareNodeTag{&globalTag, &ownerTag, &foreignTag}).Error)
 	override := 3.0
-	require.NoError(t, db.DB(ctx).Create([]model.OpenFlareNodeTagBinding{
+	require.NoError(t, db.DB(ctx).Create([]fixtures.OpenFlareNodeTagBinding{
 		{NodeID: "edge-fast", TagID: globalTag.ID},
 		{NodeID: "edge-fast", TagID: ownerTag.ID, WeightOverride: &override},
 		{NodeID: "edge-fast", TagID: foreignTag.ID},

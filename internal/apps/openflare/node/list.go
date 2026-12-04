@@ -10,7 +10,6 @@ import (
 	"time"
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
@@ -72,7 +71,7 @@ func normalizeListQuery(query ListQuery) (ListQuery, error) {
 		return query, errBadListQuery
 	}
 	switch query.NodeType {
-	case "", nodeTypeEdgeNode, model.OpenFlareComputeNodeType:
+	case "", nodeTypeEdgeNode, cpnode.OpenFlareComputeNodeType:
 	default:
 		return query, errBadListQuery
 	}
@@ -86,7 +85,7 @@ func ListPage(ctx context.Context, input ListQuery) (*ListResult, error) {
 		return nil, err
 	}
 	now := time.Now()
-	nodes, total, err := cpnode.ListNodePage(ctx, model.OpenFlareNodeListQuery{
+	nodes, total, err := cpnode.ListNodePage(ctx, cpnode.OpenFlareNodeListQuery{
 		Page: query.Page, PageSize: query.PageSize, Search: query.Search, Status: query.Status, NodeType: query.NodeType, Now: now,
 	})
 	if err != nil {
@@ -112,7 +111,7 @@ func GetNode(ctx context.Context, id uint) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
-	views, err := buildNodeViews(ctx, []model.OpenFlareNode{*node}, time.Now())
+	views, err := buildNodeViews(ctx, []cpnode.OpenFlareNode{*node}, time.Now())
 	if err != nil {
 		return nil, err
 	}

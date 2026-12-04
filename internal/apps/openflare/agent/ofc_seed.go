@@ -14,7 +14,6 @@ import (
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/gin-gonic/gin"
 )
@@ -77,7 +76,7 @@ func ClaimOFCArchiveSeedHandler(c *gin.Context) {
 	}
 }
 
-func claimOFCArchiveSeed(ctx context.Context, node *model.OpenFlareNode, projectID, deploymentID uint, etag string) (bool, error) {
+func claimOFCArchiveSeed(ctx context.Context, node *cpnode.OpenFlareNode, projectID, deploymentID uint, etag string) (bool, error) {
 	descriptor, err := pages.ActiveOFPDDescriptor(ctx, projectID, deploymentID)
 	if err != nil {
 		return false, err

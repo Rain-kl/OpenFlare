@@ -15,6 +15,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -149,7 +150,7 @@ func computeRowConfidenceAndScore(
 
 func finalizeMeasuredRow(
 	acc *pairAccum,
-	node model.OpenFlareNode,
+	node cpnode.OpenFlareNode,
 	prev *model.OpenFlareNetworkQualityMatrix,
 	now time.Time,
 ) *model.OpenFlareNetworkQualityMatrix {
@@ -301,7 +302,7 @@ func resolveBaselineSampleInfo(acc *pairAccum, measurementSource string, totalSa
 	}
 }
 
-func computeGeoBaselineForRow(acc *pairAccum, node model.OpenFlareNode) (baseRTTMs, accuracyKm float64, geoSource string, geoConfidence float64) {
+func computeGeoBaselineForRow(acc *pairAccum, node cpnode.OpenFlareNode) (baseRTTMs, accuracyKm float64, geoSource string, geoConfidence float64) {
 	geoSource = acc.geoSource
 	if acc.geoAccWeight > 0 {
 		accuracyKm = acc.geoAccSum / acc.geoAccWeight
@@ -325,7 +326,7 @@ func computeGeoBaselineForRow(acc *pairAccum, node model.OpenFlareNode) (baseRTT
 	return baseRTTMs, accuracyKm, geoSource, math.Min(nodeConf, clientConf)
 }
 
-func resolveNodeGeoSource(node model.OpenFlareNode) string {
+func resolveNodeGeoSource(node cpnode.OpenFlareNode) string {
 	if s := strings.TrimSpace(node.GeoSource); s != "" && !strings.EqualFold(s, pkgnetintel.GeoSourceUnknown) {
 		return s
 	}

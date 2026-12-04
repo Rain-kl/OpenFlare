@@ -15,7 +15,6 @@ import (
 
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -139,7 +138,7 @@ func TestRouteCanMoveAwayFromAlreadyMissingPagesProject(t *testing.T) {
 func TestComputeRouteBindsProjectWithoutOrigin(t *testing.T) {
 	t.Cleanup(setupProxyRouteTestDB(t))
 	ctx := t.Context()
-	require.NoError(t, db.DB(ctx).AutoMigrate(&fixtures.ComputeTarget{}, &fixtures.ComputeTargetNode{}, &model.OpenFlareNodeTag{}, &model.OpenFlareNodeTagBinding{}, &fixtures.ComputeProject{}))
+	require.NoError(t, db.DB(ctx).AutoMigrate(&fixtures.ComputeTarget{}, &fixtures.ComputeTargetNode{}, &fixtures.OpenFlareNodeTag{}, &fixtures.OpenFlareNodeTagBinding{}, &fixtures.ComputeProject{}))
 	project, err := cpcompute.CreateProject(ctx, 1, "compute")
 	require.NoError(t, err)
 	domain := createZoneDomain(t, ctx, "function.example.com", nil)

@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 )
 
 // NodeNetworkProfile captures an edge node's routing and line-product metadata for cold-start prediction.
@@ -26,7 +26,7 @@ type NodeNetworkProfile struct {
 }
 
 // BuildNodeNetworkProfile constructs an in-memory NodeNetworkProfile from a node row and observed AS edges.
-func BuildNodeNetworkProfile(node model.OpenFlareNode, observedAdj map[uint32][]uint32) NodeNetworkProfile {
+func BuildNodeNetworkProfile(node cpnode.OpenFlareNode, observedAdj map[uint32][]uint32) NodeNetworkProfile {
 	if node.ASN == 0 && strings.TrimSpace(node.IP) != "" {
 		netintel.EnrichNodeASN(&node)
 	}

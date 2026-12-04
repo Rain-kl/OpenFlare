@@ -13,8 +13,8 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/gin-gonic/gin"
@@ -25,7 +25,7 @@ import (
 func newAgentReportRouter(nodeID string) *gin.Engine {
 	r := testhelper.NewTestGinEngine()
 	group := r.Group("/agent", func(c *gin.Context) {
-		c.Set(agentNodeContextKey, &model.OpenFlareNode{NodeID: nodeID, Engine: enginePingora})
+		c.Set(agentNodeContextKey, &cpnode.OpenFlareNode{NodeID: nodeID, Engine: enginePingora})
 		c.Next()
 	})
 	group.POST("/apply-logs", ReportApplyLogHandler)

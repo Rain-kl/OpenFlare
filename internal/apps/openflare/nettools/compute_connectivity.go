@@ -13,7 +13,6 @@ import (
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
@@ -52,7 +51,7 @@ func dispatchComputeProbe(ctx context.Context, input ComputeProbeInput) (*ProbeT
 	if err != nil {
 		return nil, err
 	}
-	if executor.NodeType != model.OpenFlareComputeNodeType || executor.IsQuarantined() {
+	if executor.NodeType != cpnode.OpenFlareComputeNodeType || executor.IsQuarantined() {
 		return nil, newValidationError("topologyComputeRequired")
 	}
 	edgeCtx := cpnode.EdgeRoutingContext{

@@ -16,7 +16,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
 	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -69,7 +68,7 @@ func setupCloudflareLogicDB(t *testing.T) (context.Context, uint) {
 	}
 	if err := conn.AutoMigrate(
 		&fixtures.CFConnection{}, &fixtures.CFPointingGroup{}, &fixtures.CFPointingMember{},
-		&fixtures.Zone{}, &fixtures.ZoneDomain{}, &model.OpenFlareNode{}, &fixtures.DNSAccount{},
+		&fixtures.Zone{}, &fixtures.ZoneDomain{}, &fixtures.OpenFlareNode{}, &fixtures.DNSAccount{},
 	); err != nil {
 		t.Fatalf("AutoMigrate() error = %v", err)
 	}
@@ -84,7 +83,7 @@ func setupCloudflareLogicDB(t *testing.T) (context.Context, uint) {
 		t.Fatalf("UpsertCFConnection() error = %v", err)
 	}
 	zone := fixtures.Zone{Domain: "example.com"}
-	node := model.OpenFlareNode{Name: "edge", NodeID: "node-1", NodeType: "edge_node", IP: "203.0.113.10"}
+	node := fixtures.OpenFlareNode{Name: "edge", NodeID: "node-1", NodeType: "edge_node", IP: "203.0.113.10"}
 	if err := conn.Create(&zone).Error; err != nil {
 		t.Fatalf("Create(zone) error = %v", err)
 	}

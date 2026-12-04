@@ -18,6 +18,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -29,7 +30,7 @@ func setupPingRouterTestEnv(t *testing.T) func() {
 	t.Helper()
 	conn, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
 	require.NoError(t, err)
-	require.NoError(t, conn.AutoMigrate(&model.OpenFlareNode{}, &model.OpenFlarePingTask{}, &model.OpenFlarePingRecord{}))
+	require.NoError(t, conn.AutoMigrate(&fixtures.OpenFlareNode{}, &model.OpenFlarePingTask{}, &model.OpenFlarePingRecord{}))
 	db.SetDB(conn)
 	logstore.ResetForTest()
 	logstore.SetConfigReader(func(context.Context, string) (string, error) { return "", nil })
@@ -75,7 +76,7 @@ func TestPingHandlersErrorMappingAndDBSanitization(t *testing.T) {
 	ctx := context.Background()
 	router := newPingTestRouter()
 
-	node := &model.OpenFlareNode{
+	node := &fixtures.OpenFlareNode{
 		NodeID: "edge-ping-r1", Name: "R1", AccessToken: "tok", NodeType: "edge_node", IP: "203.0.113.10", Status: "online", CapabilitiesJSON: "[]",
 	}
 	require.NoError(t, db.DB(ctx).Create(node).Error)

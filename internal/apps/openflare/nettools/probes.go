@@ -214,8 +214,8 @@ func ListTracerouteHistory(ctx context.Context, query TracerouteHistoryQuery) (*
 	}, nil
 }
 
-func selectDispatchNodes(ctx context.Context, requestedIDs []string) ([]model.OpenFlareNode, error) {
-	var candidates []model.OpenFlareNode
+func selectDispatchNodes(ctx context.Context, requestedIDs []string) ([]cpnode.OpenFlareNode, error) {
+	var candidates []cpnode.OpenFlareNode
 	var err error
 	cleanIDs := cleanNodeIDSlice(requestedIDs)
 	if len(cleanIDs) > 0 {
@@ -228,7 +228,7 @@ func selectDispatchNodes(ctx context.Context, requestedIDs []string) ([]model.Op
 	}
 
 	now := time.Now().UTC()
-	selected := make([]model.OpenFlareNode, 0, min(len(candidates), maxDispatchNodes))
+	selected := make([]cpnode.OpenFlareNode, 0, min(len(candidates), maxDispatchNodes))
 	for i := range candidates {
 		n := candidates[i]
 		if n.IsQuarantined() {

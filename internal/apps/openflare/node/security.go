@@ -13,7 +13,6 @@ import (
 	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
@@ -199,11 +198,11 @@ func UnquarantineNode(ctx context.Context, id uint) (*View, error) {
 	return buildNodeView(node), nil
 }
 
-func credentialMatch(n *model.OpenFlareNode) cpnode.CredentialMatch {
+func credentialMatch(n *cpnode.OpenFlareNode) cpnode.CredentialMatch {
 	return cpnode.CredentialMatch{ID: n.ID, NodeID: n.NodeID, AccessToken: n.AccessToken}
 }
 
-func applySecurityState(n *model.OpenFlareNode, state cpnode.SecurityState) {
+func applySecurityState(n *cpnode.OpenFlareNode, state cpnode.SecurityState) {
 	n.AccessToken = state.AccessToken
 	n.Status = state.Status
 	n.QuarantinedAt = state.QuarantinedAt

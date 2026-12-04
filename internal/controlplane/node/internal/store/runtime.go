@@ -8,7 +8,6 @@ import (
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -51,21 +50,25 @@ type RuntimeState struct {
 }
 
 // SaveRuntime updates runtime fields while the authenticated engine and token still match.
-func SaveRuntime(ctx context.Context, id uint, accessToken, engine, status, runtimeStatus string, lastSeenAt *time.Time, changes map[string]any) (*model.OpenFlareNode, error) {
+func SaveRuntime(ctx context.Context, id uint, accessToken, engine, status, runtimeStatus string, lastSeenAt *time.Time, changes map[string]any) (*OpenFlareNode, error) {
 	conn := db.DB(db.WithPrimaryReads(ctx))
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	query := conn.Model(&model.OpenFlareNode{}).
+	query := conn.Model(&openFlareNodeRow{}).
 		Where("id = ? AND engine = ? AND access_token = ?", id, engine, accessToken)
-	previous := &model.OpenFlareNode{Status: status, OpenrestyStatus: runtimeStatus, LastSeenAt: lastSeenAt}
-	return updateOpenFlareNodeRuntime(query, previous, changes)
+	previous := &openFlareNodeRow{Status: status, OpenrestyStatus: runtimeStatus, LastSeenAt: lastSeenAt}
+	row, err := updateOpenFlareNodeRuntime(query, previous, changes)
+	if err != nil {
+		return nil, err
+	}
+	return (*OpenFlareNode)(row), nil
 }
 
-func updateOpenFlareNodeRuntime(query *gorm.DB, previous *model.OpenFlareNode, changes map[string]any) (*model.OpenFlareNode, error) {
+func updateOpenFlareNodeRuntime(query *gorm.DB, previous *openFlareNodeRow, changes map[string]any) (*openFlareNodeRow, error) {
 	for {
 		if previous == nil {
-			previous = new(model.OpenFlareNode)
+			previous = new(openFlareNodeRow)
 			if err := query.Session(&gorm.Session{}).
 				Select(columnNodeID, "name", "node_type", "status", "openresty_status", "last_seen_at", "quarantined_at").
 				Take(previous).Error; err != nil {
@@ -86,17 +89,20 @@ func updateOpenFlareNodeRuntime(query *gorm.DB, previous *model.OpenFlareNode, c
 }
 
 // MarkExpiredOffline claims newly expired nodes before notifying subscribers.
-func MarkExpiredOffline(ctx context.Context, now time.Time) ([]model.OpenFlareNode, error) {
+func MarkExpiredOffline(ctx context.Context, now time.Time) ([]OpenFlareNode, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var nodes []model.OpenFlareNode
-	err := conn.Model(&nodes).Clauses(clause.Returning{Columns: []clause.Column{
+	var rows []openFlareNodeRow
+	err := conn.Model(&rows).Clauses(clause.Returning{Columns: []clause.Column{
 		{Name: columnNodeID}, {Name: "name"}, {Name: "node_type"},
 	}}).
 		Where("status = ? AND (quarantined_at IS NULL OR quarantined_at = ?)", "online", time.Time{}).
-		Where("last_seen_at < ? AND last_seen_at <> ?", now.Add(-model.OpenFlareNodeHeartbeatTimeout), time.Time{}).
+		Where("last_seen_at < ? AND last_seen_at <> ?", now.Add(-OpenFlareNodeHeartbeatTimeout), time.Time{}).
 		UpdateColumn("status", "offline").Error
-	return nodes, err
+	if err != nil {
+		return nil, err
+	}
+	return openFlareNodesFromRows(rows), nil
 }

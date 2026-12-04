@@ -15,7 +15,6 @@ import (
 	"time"
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
@@ -31,12 +30,12 @@ const (
 	ofcLinkIDBytes   = 16
 )
 
-func ofcEligible(node *model.OpenFlareNode) bool {
+func ofcEligible(node *cpnode.OpenFlareNode) bool {
 	return node != nil && node.NodeType == nodeTypeEdge && node.Engine == enginePingora &&
 		node.OwnerUserID != 0 && isPublicNodeIP(node.IP) && !node.IsQuarantined()
 }
 
-func applyOFCPeer(ctx context.Context, node *model.OpenFlareNode, report *protocol.OFCPeerAdvertisement) {
+func applyOFCPeer(ctx context.Context, node *cpnode.OpenFlareNode, report *protocol.OFCPeerAdvertisement) {
 	node.OFCPeerPort, node.OFCPeerCertificate = 0, ""
 	node.OFCPeerLinksJSON = ""
 	node.OFCPeerLinksAt = nil
@@ -122,7 +121,7 @@ func validateOFCCertificate(nodeID, encoded string, now time.Time) bool {
 		certificate.CheckSignature(certificate.SignatureAlgorithm, certificate.RawTBSCertificate, certificate.Signature) == nil
 }
 
-func describeOFCNeighbors(ctx context.Context, node *model.OpenFlareNode) (map[string]configResource, error) {
+func describeOFCNeighbors(ctx context.Context, node *cpnode.OpenFlareNode) (map[string]configResource, error) {
 	if node.OFCPeerPort == 0 || !ofcEligible(node) {
 		return nil, nil
 	}
@@ -134,7 +133,7 @@ func describeOFCNeighbors(ctx context.Context, node *model.OpenFlareNode) (map[s
 	return map[string]configResource{ofcNeighborsKey: resource}, err
 }
 
-func listOFCNeighbors(ctx context.Context, node *model.OpenFlareNode, since time.Time) ([]protocol.OFCNeighbor, error) {
+func listOFCNeighbors(ctx context.Context, node *cpnode.OpenFlareNode, since time.Time) ([]protocol.OFCNeighbor, error) {
 	peers, err := cpnode.ListOFCNeighbors(ctx, node, since)
 	if err != nil {
 		return nil, err
@@ -149,7 +148,7 @@ func listOFCNeighbors(ctx context.Context, node *model.OpenFlareNode, since time
 	return neighbors, nil
 }
 
-func ofcNeighbor(peer model.OpenFlareNode) protocol.OFCNeighbor {
+func ofcNeighbor(peer cpnode.OpenFlareNode) protocol.OFCNeighbor {
 	return protocol.OFCNeighbor{
 		NodeID:      peer.NodeID,
 		Address:     net.JoinHostPort(peer.IP, strconv.Itoa(int(peer.OFCPeerPort))),
@@ -157,7 +156,7 @@ func ofcNeighbor(peer model.OpenFlareNode) protocol.OFCNeighbor {
 	}
 }
 
-func describeOFCFillOwners(ctx context.Context, node *model.OpenFlareNode) (map[string]configResource, error) {
+func describeOFCFillOwners(ctx context.Context, node *cpnode.OpenFlareNode) (map[string]configResource, error) {
 	if node.OFCPeerPort == 0 || !ofcEligible(node) {
 		return nil, nil
 	}

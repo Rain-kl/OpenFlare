@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -45,7 +46,7 @@ type computeHeartbeatInput struct {
 }
 
 // applyComputeCapacity clears the previous sample whenever the executor stops reporting.
-func applyComputeCapacity(ctx context.Context, node *model.OpenFlareNode, payload protocol.NodePayload) {
+func applyComputeCapacity(ctx context.Context, node *cpnode.OpenFlareNode, payload protocol.NodePayload) {
 	node.ComputeCapacityJSON, node.ComputeCapacityAt = "", nil
 	sample := payload.ComputeCapacity
 	if sample != nil && (sample.Runtime != computepackage.RuntimeWASIHTTP || !sample.Valid()) {
@@ -66,9 +67,9 @@ func applyComputeCapacity(ctx context.Context, node *model.OpenFlareNode, payloa
 	node.ComputeCapacityJSON, node.ComputeCapacityAt = string(encoded), &receivedAt
 }
 
-func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, input computeHeartbeatInput, clientIP string) (*protocol.ConfigManifest, error) {
+func computeHeartbeat(ctx context.Context, authNode *cpnode.OpenFlareNode, input computeHeartbeatInput, clientIP string) (*protocol.ConfigManifest, error) {
 	ctx = db.WithPrimaryReads(ctx)
-	if authNode.NodeType != model.OpenFlareComputeNodeType {
+	if authNode.NodeType != cpnode.OpenFlareComputeNodeType {
 		return nil, newAgentError(http.StatusForbidden, errComputeNodeRequired)
 	}
 	invokeSocketPath := strings.TrimSpace(input.InvokeSocketPath)
@@ -127,7 +128,7 @@ func computeHeartbeat(ctx context.Context, authNode *model.OpenFlareNode, input 
 	}, nil
 }
 
-func computeExecutorFromNode(n *model.OpenFlareNode) cpcompute.ExecutorContext {
+func computeExecutorFromNode(n *cpnode.OpenFlareNode) cpcompute.ExecutorContext {
 	if n == nil {
 		return cpcompute.ExecutorContext{}
 	}
@@ -200,7 +201,7 @@ func NegotiateComputeRelaysHandler(c *gin.Context) {
 		response.AbortUnauthorized(c, errInvalidAgentToken)
 		return
 	}
-	if authNode.NodeType != model.OpenFlareComputeNodeType {
+	if authNode.NodeType != cpnode.OpenFlareComputeNodeType {
 		response.AbortForbidden(c, errComputeNodeRequired)
 		return
 	}
@@ -248,7 +249,7 @@ func PullComputeAssignmentsHandler(c *gin.Context) {
 		response.AbortUnauthorized(c, errInvalidAgentToken)
 		return
 	}
-	if node.NodeType != model.OpenFlareComputeNodeType {
+	if node.NodeType != cpnode.OpenFlareComputeNodeType {
 		response.AbortForbidden(c, errComputeNodeRequired)
 		return
 	}
@@ -298,7 +299,7 @@ func ReportComputeRuntimeLogsHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, response.OKNil())
 }
 
-func describeComputeAssignments(ctx context.Context, node *model.OpenFlareNode) (map[string]configResource, error) {
+func describeComputeAssignments(ctx context.Context, node *cpnode.OpenFlareNode) (map[string]configResource, error) {
 	if !node.HasCapability(protocol.ComputeExecutorCapability) {
 		return nil, nil
 	}
@@ -420,7 +421,7 @@ func ReportComputeReadinessHandler(c *gin.Context) {
 }
 
 type computeEndpoint struct {
-	node                    *model.OpenFlareNode
+	node                    *cpnode.OpenFlareNode
 	projectID, deploymentID uint
 }
 
@@ -442,7 +443,7 @@ func bindComputeEndpoint(c *gin.Context) (computeEndpoint, bool) {
 	return computeEndpoint{node: node, projectID: projectID, deploymentID: deploymentID}, ok
 }
 
-func requireComputeExecutor(c *gin.Context, authenticated *model.OpenFlareNode) (*model.OpenFlareNode, bool) {
+func requireComputeExecutor(c *gin.Context, authenticated *cpnode.OpenFlareNode) (*cpnode.OpenFlareNode, bool) {
 	// Capability changes can arrive on a different controller instance than the preparation call.
 	current, err := LoadHeartbeatNode(db.WithPrimaryReads(c.Request.Context()), authenticated)
 	if abortAgentError(c, err) {
@@ -453,7 +454,7 @@ func requireComputeExecutor(c *gin.Context, authenticated *model.OpenFlareNode) 
 		return nil, false
 	}
 	if current.Engine != enginePingora || !current.HasCapability(protocol.ComputeExecutorCapability) ||
-		(current.NodeType != nodeTypeEdge && current.NodeType != model.OpenFlareComputeNodeType) {
+		(current.NodeType != nodeTypeEdge && current.NodeType != cpnode.OpenFlareComputeNodeType) {
 		response.AbortForbidden(c, "computeExecutorRequired")
 		return nil, false
 	}

@@ -16,20 +16,66 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/node/internal/store"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 )
 
 const (
 	// EdgeNodeType identifies an OpenFlare Edge node.
-	EdgeNodeType = "edge_node"
+	EdgeNodeType = store.OpenFlareEdgeNodeType
 	// ComputeNodeType identifies a standalone OpenFlare Compute executor node.
-	ComputeNodeType = "compute_node"
+	ComputeNodeType = store.OpenFlareComputeNodeType
+	// OpenFlareEdgeNodeType aliases EdgeNodeType for legacy callers.
+	OpenFlareEdgeNodeType = store.OpenFlareEdgeNodeType
+	// OpenFlareComputeNodeType aliases ComputeNodeType for legacy callers.
+	OpenFlareComputeNodeType = store.OpenFlareComputeNodeType
+	// OpenFlareNodeHeartbeatTimeout is the maximum heartbeat age of an online node.
+	OpenFlareNodeHeartbeatTimeout = store.OpenFlareNodeHeartbeatTimeout
+	// EdgeUpdateCapability identifies nodes that support managed binary updates.
+	EdgeUpdateCapability = store.EdgeUpdateCapability
+	// DefaultOFCPeerPort is the UDP listening port assigned to new Edge nodes.
+	DefaultOFCPeerPort = store.DefaultOFCPeerPort
+	// DefaultTunnelIngressPort is the TCP listener for inbound OpenFlare Tunnel connections.
+	DefaultTunnelIngressPort = store.DefaultTunnelIngressPort
+	// NodeTagOrdinary distinguishes ordinary routing tags from selectable subregions.
+	NodeTagOrdinary = store.NodeTagOrdinary
+	// NodeTagRegion identifies node tags that represent compute/tunnel execution regions.
+	NodeTagRegion = store.NodeTagRegion
 	// EnginePingora identifies the Pingora-based Edge/Compute runtime.
 	EnginePingora = "pingora"
 	// OnlineNodeWindow bounds heartbeat freshness for live routing and onboarding.
 	OnlineNodeWindow = 60 * time.Second
 )
+
+// OpenFlareNode stores an edge, relay, or tunnel client node.
+type OpenFlareNode = store.OpenFlareNode // @name model.OpenFlareNode
+
+// OFCScope selects one owner's graph namespace.
+type OFCScope = store.OFCScope
+
+// OpenFlareNodeListQuery describes a bounded node query.
+type OpenFlareNodeListQuery = store.OpenFlareNodeListQuery
+
+// OpenFlareNodeTag defines a routing tag or a selectable subregion.
+type OpenFlareNodeTag = store.OpenFlareNodeTag
+
+// OpenFlareNodeTagBinding assigns a tag to a node with an optional node-specific weight override.
+type OpenFlareNodeTagBinding = store.OpenFlareNodeTagBinding
+
+// TagSummary represents a node's effective tag attachment and resolved weight.
+type TagSummary = store.TagSummary // @name model.NodeTagSummary
+
+// StatusRef builds a lifecycle event reference from a node without exposing persistence types to listener.
+func StatusRef(n *OpenFlareNode) listener.NodeStatusRef {
+	if n == nil {
+		return listener.NodeStatusRef{}
+	}
+	return listener.NodeStatusRef{
+		NodeID:      n.NodeID,
+		Name:        n.Name,
+		NodeType:    n.NodeType,
+		Quarantined: n.IsQuarantined(),
+	}
+}
 
 // ErrRegionNotFound indicates the requested owner region tag does not exist.
 var ErrRegionNotFound = store.ErrRegionNotFound
@@ -317,37 +363,37 @@ func RecordApplySummary(ctx context.Context, nodeID, result, version, message st
 		return nil, err
 	}
 	return func() {
-		listener.EmitNodeConnectionChanged(db.WithoutTx(ctx), &previous, previous.Status, "online", now)
+		listener.EmitNodeConnectionChanged(db.WithoutTx(ctx), StatusRef(&previous), previous.Status, "online", now)
 	}, nil
 }
 
 // ListNodes returns all registered nodes ordered newest first.
-func ListNodes(ctx context.Context) ([]model.OpenFlareNode, error) {
+func ListNodes(ctx context.Context) ([]OpenFlareNode, error) {
 	return store.ListNodes(ctx)
 }
 
 // ListNodesByNodeIDs returns nodes matching any of nodeIDs.
-func ListNodesByNodeIDs(ctx context.Context, nodeIDs []string) ([]model.OpenFlareNode, error) {
+func ListNodesByNodeIDs(ctx context.Context, nodeIDs []string) ([]OpenFlareNode, error) {
 	return store.ListNodesByNodeIDs(ctx, nodeIDs)
 }
 
 // GetNodeByID loads a node by numeric primary key.
-func GetNodeByID(ctx context.Context, id uint) (*model.OpenFlareNode, error) {
+func GetNodeByID(ctx context.Context, id uint) (*OpenFlareNode, error) {
 	return store.GetNodeByID(ctx, id)
 }
 
 // GetNodeByNodeID loads a node by its string identifier.
-func GetNodeByNodeID(ctx context.Context, nodeID string) (*model.OpenFlareNode, error) {
+func GetNodeByNodeID(ctx context.Context, nodeID string) (*OpenFlareNode, error) {
 	return store.GetNodeByNodeID(ctx, nodeID)
 }
 
 // GetNodeByAccessToken loads a node by its agent access token.
-func GetNodeByAccessToken(ctx context.Context, token string) (*model.OpenFlareNode, error) {
+func GetNodeByAccessToken(ctx context.Context, token string) (*OpenFlareNode, error) {
 	return store.GetNodeByAccessToken(ctx, token)
 }
 
 // ListOwnerEdgeNodes returns non-quarantined Pingora Edge nodes owned by ownerID.
-func ListOwnerEdgeNodes(ctx context.Context, ownerID uint64) ([]model.OpenFlareNode, error) {
+func ListOwnerEdgeNodes(ctx context.Context, ownerID uint64) ([]OpenFlareNode, error) {
 	return store.ListOwnerEdgeNodes(ctx, ownerID)
 }
 
@@ -357,17 +403,17 @@ func SingleOwner(ctx context.Context) (uint64, error) {
 }
 
 // ListNodePage returns a paginated filtered node slice and total match count.
-func ListNodePage(ctx context.Context, query model.OpenFlareNodeListQuery) ([]model.OpenFlareNode, int64, error) {
+func ListNodePage(ctx context.Context, query OpenFlareNodeListQuery) ([]OpenFlareNode, int64, error) {
 	return store.ListNodePage(ctx, query)
 }
 
 // CreateNode inserts a new node record.
-func CreateNode(ctx context.Context, node *model.OpenFlareNode) error {
+func CreateNode(ctx context.Context, node *OpenFlareNode) error {
 	return store.CreateNode(ctx, node)
 }
 
 // CreateNodeWithTags persists a node, its tag bindings, and optional default tunnel ingress atomically.
-func CreateNodeWithTags(ctx context.Context, node *model.OpenFlareNode, specs []TagBindingSpec, ingressAvailable IngressCheck) error {
+func CreateNodeWithTags(ctx context.Context, node *OpenFlareNode, specs []TagBindingSpec, ingressAvailable IngressCheck) error {
 	return db.WithinTx(ctx, func(txCtx context.Context) error {
 		if err := store.CreateNode(txCtx, node); err != nil {
 			return err
@@ -377,33 +423,33 @@ func CreateNodeWithTags(ctx context.Context, node *model.OpenFlareNode, specs []
 				return err
 			}
 		}
-		if node.NodeType != model.OpenFlareEdgeNodeType || node.Engine != EnginePingora || node.TunnelIngressPort != 0 {
+		if node.NodeType != OpenFlareEdgeNodeType || node.Engine != EnginePingora || node.TunnelIngressPort != 0 {
 			return nil
 		}
 		if ingressAvailable == nil {
 			return nil
 		}
-		available, err := ingressAvailable(txCtx, node.OwnerUserID, node.NodeID, node.ID, model.DefaultTunnelIngressPort)
+		available, err := ingressAvailable(txCtx, node.OwnerUserID, node.NodeID, node.ID, DefaultTunnelIngressPort)
 		if err != nil || !available {
 			return err
 		}
-		node.TunnelIngressPort = model.DefaultTunnelIngressPort
+		node.TunnelIngressPort = DefaultTunnelIngressPort
 		return store.SetDefaultTunnelIngress(txCtx, node.ID)
 	})
 }
 
 // SaveNode persists changes to an existing node.
-func SaveNode(ctx context.Context, node *model.OpenFlareNode) error {
+func SaveNode(ctx context.Context, node *OpenFlareNode) error {
 	return store.SaveNode(ctx, node)
 }
 
 // UpdateNodeFields updates selected columns on a node.
-func UpdateNodeFields(ctx context.Context, node *model.OpenFlareNode, fields ...string) error {
+func UpdateNodeFields(ctx context.Context, node *OpenFlareNode, fields ...string) error {
 	return store.UpdateNodeFields(ctx, node, fields...)
 }
 
 // UpdateNodeWithTags updates selected node fields and replaces tag bindings atomically.
-func UpdateNodeWithTags(ctx context.Context, node *model.OpenFlareNode, specs []TagBindingSpec, fields ...string) error {
+func UpdateNodeWithTags(ctx context.Context, node *OpenFlareNode, specs []TagBindingSpec, fields ...string) error {
 	if specs == nil {
 		return store.UpdateNodeFields(ctx, node, fields...)
 	}
@@ -416,12 +462,12 @@ func UpdateNodeWithTags(ctx context.Context, node *model.OpenFlareNode, specs []
 }
 
 // AcknowledgeEdgeUpdate clears only the requested update confirmed by the Edge node.
-func AcknowledgeEdgeUpdate(ctx context.Context, node *model.OpenFlareNode) error {
+func AcknowledgeEdgeUpdate(ctx context.Context, node *OpenFlareNode) error {
 	return store.AcknowledgeEdgeUpdate(ctx, node)
 }
 
 // UpdateNodeColumns applies partial column updates on a node.
-func UpdateNodeColumns(ctx context.Context, node *model.OpenFlareNode, changes map[string]any) error {
+func UpdateNodeColumns(ctx context.Context, node *OpenFlareNode, changes map[string]any) error {
 	return store.UpdateNodeColumns(ctx, node, changes)
 }
 

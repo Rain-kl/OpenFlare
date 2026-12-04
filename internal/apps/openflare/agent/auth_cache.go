@@ -12,7 +12,6 @@ import (
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 )
 
@@ -24,7 +23,7 @@ const (
 )
 
 type cachedAgentNode struct {
-	node      *model.OpenFlareNode
+	node      *cpnode.OpenFlareNode
 	expiresAt time.Time
 }
 
@@ -33,7 +32,7 @@ type accessTokenAuthCache struct {
 	positive        map[string]cachedAgentNode
 	negative        map[string]time.Time
 	now             func() time.Time
-	loadNodeByToken func(context.Context, string) (*model.OpenFlareNode, error)
+	loadNodeByToken func(context.Context, string) (*cpnode.OpenFlareNode, error)
 }
 
 var tokenCache = newAccessTokenAuthCache()
@@ -47,7 +46,7 @@ func newAccessTokenAuthCache() *accessTokenAuthCache {
 	}
 }
 
-func (c *accessTokenAuthCache) authenticate(ctx context.Context, token string) (*model.OpenFlareNode, error) {
+func (c *accessTokenAuthCache) authenticate(ctx context.Context, token string) (*cpnode.OpenFlareNode, error) {
 	now := c.now()
 	if node, ok := c.getNode(token, now); ok {
 		return node, nil
@@ -68,7 +67,7 @@ func (c *accessTokenAuthCache) authenticate(ctx context.Context, token string) (
 	return cloneNode(node), nil
 }
 
-func (c *accessTokenAuthCache) getNode(token string, now time.Time) (*model.OpenFlareNode, bool) {
+func (c *accessTokenAuthCache) getNode(token string, now time.Time) (*cpnode.OpenFlareNode, bool) {
 	c.mu.RLock()
 	entry, ok := c.positive[token]
 	c.mu.RUnlock()
@@ -100,7 +99,7 @@ func (c *accessTokenAuthCache) isMissing(token string, now time.Time) bool {
 	return true
 }
 
-func (c *accessTokenAuthCache) storeNode(token string, node *model.OpenFlareNode) {
+func (c *accessTokenAuthCache) storeNode(token string, node *cpnode.OpenFlareNode) {
 	if token == "" || node == nil {
 		return
 	}
@@ -186,7 +185,7 @@ func ResetAuthCacheForTest() {
 }
 
 // AuthenticateAccessToken validates X-Agent-Token against of_nodes.access_token.
-func AuthenticateAccessToken(ctx context.Context, token string) (*model.OpenFlareNode, error) {
+func AuthenticateAccessToken(ctx context.Context, token string) (*cpnode.OpenFlareNode, error) {
 	token = strings.TrimSpace(token)
 	if token == "" {
 		return nil, errors.New(errMissingAgentToken)

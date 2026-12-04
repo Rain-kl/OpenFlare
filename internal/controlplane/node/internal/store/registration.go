@@ -7,12 +7,8 @@ import (
 	"context"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm/clause"
 )
-
-// DefaultTunnelIngressPort is the initial TCP listener for Pingora Edge nodes.
-const DefaultTunnelIngressPort = model.DefaultTunnelIngressPort
 
 // InsertDiscoveredEdge persists the initial identity and heartbeat facts.
 func InsertDiscoveredEdge(ctx context.Context, ownerID uint64, nodeID, accessToken string, runtime RuntimeState, retryable bool) (uint, bool, error) {
@@ -20,8 +16,8 @@ func InsertDiscoveredEdge(ctx context.Context, ownerID uint64, nodeID, accessTok
 	if conn == nil {
 		return 0, false, db.ErrDatabaseNotInitialized
 	}
-	record := model.OpenFlareNode{
-		OwnerUserID: ownerID, NodeID: nodeID, AccessToken: accessToken, NodeType: model.OpenFlareEdgeNodeType,
+	record := openFlareNodeRow{
+		OwnerUserID: ownerID, NodeID: nodeID, AccessToken: accessToken, NodeType: OpenFlareEdgeNodeType,
 		Name: runtime.Name, IP: runtime.IP, ASN: runtime.ASN, ASNOrg: runtime.ASNOrg,
 		GeoName: runtime.GeoName, GeoSource: runtime.GeoSource, GeoLatitude: runtime.GeoLatitude, GeoLongitude: runtime.GeoLongitude,
 		Engine: runtime.Engine, Version: runtime.Version, ExtVersion: runtime.ExtVersion,
@@ -46,6 +42,6 @@ func InsertDiscoveredEdge(ctx context.Context, ownerID uint64, nodeID, accessTok
 
 // SetDefaultTunnelIngress records the port after the caller checked service reservations.
 func SetDefaultTunnelIngress(ctx context.Context, id uint) error {
-	return db.DB(ctx).Model(&model.OpenFlareNode{}).Where("id = ?", id).
+	return db.DB(ctx).Model(&openFlareNodeRow{}).Where("id = ?", id).
 		UpdateColumn("tunnel_ingress_port", DefaultTunnelIngressPort).Error
 }

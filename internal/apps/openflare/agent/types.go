@@ -5,7 +5,7 @@ package agent
 
 import (
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 )
 
@@ -28,7 +28,7 @@ type RegistrationResponseDocs struct {
 // HeartbeatResponse is the heartbeat handler result.
 type HeartbeatResponse struct {
 	Config          *protocol.ConfigManifest             `json:"config"`
-	Node            *model.OpenFlareNode                 `json:"node"`
+	Node            *cpnode.OpenFlareNode                `json:"node"`
 	AgentSettings   *protocol.AgentSettings              `json:"agent_settings"`
 	ComputeReleases *[]cpcompute.Release                 `json:"compute_releases,omitempty"`
 	ComputeRoutes   *[]protocol.ComputeRemoteRoute       `json:"compute_routes,omitempty"`

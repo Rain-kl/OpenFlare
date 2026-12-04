@@ -8,8 +8,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -25,7 +25,7 @@ func TestDiscoveredEdgeEnrollmentReservesPortOnlyOnFirstWrite(t *testing.T) {
 		checker := func(_ context.Context, ownerID uint64, nodeID string, id uint, port uint16) (bool, error) {
 			require.Equal(t, input.OwnerUserID, ownerID)
 			require.Equal(t, input.NodeID, nodeID)
-			require.Equal(t, model.DefaultTunnelIngressPort, port)
+			require.Equal(t, DefaultTunnelIngressPort, port)
 			assignedID = id
 			return true, nil
 		}
@@ -40,10 +40,10 @@ func TestDiscoveredEdgeEnrollmentReservesPortOnlyOnFirstWrite(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.False(t, created)
-		var row model.OpenFlareNode
+		var row fixtures.OpenFlareNode
 		require.NoError(t, conn.First(&row, assignedID).Error)
 		require.Equal(t, "initial", row.Name)
-		require.Equal(t, model.DefaultTunnelIngressPort, row.TunnelIngressPort)
+		require.Equal(t, DefaultTunnelIngressPort, row.TunnelIngressPort)
 
 		input.NodeID = "rollback-edge"
 		failure := errors.New("port inventory unavailable")
@@ -52,6 +52,6 @@ func TestDiscoveredEdgeEnrollmentReservesPortOnlyOnFirstWrite(t *testing.T) {
 		})
 		require.ErrorIs(t, err, failure)
 		require.False(t, created)
-		require.ErrorIs(t, conn.Where("node_id = ?", input.NodeID).First(&model.OpenFlareNode{}).Error, gorm.ErrRecordNotFound)
+		require.ErrorIs(t, conn.Where("node_id = ?", input.NodeID).First(&fixtures.OpenFlareNode{}).Error, gorm.ErrRecordNotFound)
 	})
 }

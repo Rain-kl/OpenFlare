@@ -8,7 +8,7 @@ import (
 	"net"
 	"testing"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	pkggeoip "github.com/Rain-kl/OpenFlare/pkg/geoip"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"github.com/stretchr/testify/require"
@@ -33,7 +33,7 @@ func TestApplyNodeGeoFromIPSetsGeoSourceAndRespectsManual(t *testing.T) {
 	}
 	t.Cleanup(func() { pkggeoip.CurrentProvider = prev })
 
-	node := &model.OpenFlareNode{IP: "203.0.113.10"}
+	node := &cpnode.OpenFlareNode{IP: "203.0.113.10"}
 	ApplyNodeGeoFromIP(context.Background(), node, node.IP)
 	require.Equal(t, pkgnetintel.GeoSourceCountry, node.GeoSource)
 	require.NotNil(t, node.GeoLatitude)
@@ -54,7 +54,7 @@ func TestApplyNodeGeoFromIPSetsGeoSourceAndRespectsManual(t *testing.T) {
 
 	// Manual override stays untouched and marked manual.
 	manualLat := 1.23
-	manualNode := &model.OpenFlareNode{
+	manualNode := &cpnode.OpenFlareNode{
 		IP:                "203.0.113.10",
 		GeoManualOverride: true,
 		GeoName:           "Custom",

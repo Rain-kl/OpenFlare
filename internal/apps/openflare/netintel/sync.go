@@ -712,7 +712,7 @@ func BackfillMissingNodeASNs(ctx context.Context) int {
 	return updated
 }
 
-func enrichNodeCityGeo(node *model.OpenFlareNode) bool {
+func enrichNodeCityGeo(node *cpnode.OpenFlareNode) bool {
 	if node == nil || node.GeoManualOverride {
 		return false
 	}

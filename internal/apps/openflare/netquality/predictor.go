@@ -315,7 +315,7 @@ func ResetPredictorCacheForTest() {
 // Predictor evaluates node-to-network latency using the 5-level measured + residual similarity pipeline.
 type Predictor struct {
 	now          time.Time
-	nodes        map[string]model.OpenFlareNode
+	nodes        map[string]cpnode.OpenFlareNode
 	nodeProfiles map[string]NodeNetworkProfile
 	rowsByNode   map[string][]*model.OpenFlareNetworkQualityMatrix
 	exactIndex   map[matrixGroupKey]*model.OpenFlareNetworkQualityMatrix
@@ -330,7 +330,7 @@ type Predictor struct {
 // NewPredictor constructs a Predictor over an in-memory snapshot of measured matrix rows, nodes, and topology edges.
 func NewPredictor(
 	now time.Time,
-	nodes []model.OpenFlareNode,
+	nodes []cpnode.OpenFlareNode,
 	measuredRows []*model.OpenFlareNetworkQualityMatrix,
 	observedAdj map[uint32][]uint32,
 	calibration *ErrorCalibration,
@@ -338,7 +338,7 @@ func NewPredictor(
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	nodeMap := make(map[string]model.OpenFlareNode, len(nodes))
+	nodeMap := make(map[string]cpnode.OpenFlareNode, len(nodes))
 	profiles := make(map[string]NodeNetworkProfile, len(nodes))
 	for i := range nodes {
 		n := nodes[i]

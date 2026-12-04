@@ -8,7 +8,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/gin-gonic/gin"
@@ -42,7 +42,7 @@ func PullConfigHandler(c *gin.Context) {
 	pullConfigResponse(c, node, c.Query("key"))
 }
 
-func pullConfigResponse(c *gin.Context, node *model.OpenFlareNode, key string) {
+func pullConfigResponse(c *gin.Context, node *cpnode.OpenFlareNode, key string) {
 	hash := c.Query("sha256")
 	digest, digestErr := hex.DecodeString(hash)
 	if key == "" || len(key) > 128 || digestErr != nil || len(digest) != 32 {

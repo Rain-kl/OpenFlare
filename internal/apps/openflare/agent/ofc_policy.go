@@ -7,13 +7,12 @@ import (
 	"context"
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
 type ofcPolicyKey struct{}
 
-func withOFCPolicy(ctx context.Context, node *model.OpenFlareNode) context.Context {
+func withOFCPolicy(ctx context.Context, node *cpnode.OpenFlareNode) context.Context {
 	if _, loaded := ctx.Value(ofcPolicyKey{}).(cpnode.OFCPolicy); loaded || node.OFCPeerPort == 0 || !ofcEligible(node) {
 		return ctx
 	}

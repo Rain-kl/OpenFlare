@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/glebarez/sqlite"
 	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/require"
@@ -53,7 +53,7 @@ func testNodeRegionCleanupMigrations(t *testing.T, dialector gorm.Dialector, dia
 
 	// 1) Simulate Canary-era schema (before 202612020002 region tags & owner scope).
 	require.NoError(t, goose.UpTo(sqlDB, directory, 202612020001))
-	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "network_group"))
+	require.True(t, db.Migrator().HasColumn(&fixtures.OpenFlareNode{}, "network_group"))
 
 	require.NoError(t, db.Exec(`INSERT INTO of_nodes (node_id, name, access_token, network_group) VALUES ('canary-edge', 'Canary Edge', 'tok-canary', 'cn2-gia')`).Error)
 	require.NoError(t, db.Exec(`INSERT INTO of_node_tags (name, slug, color, description, default_weight) VALUES ('Legacy User Tag', 'legacy-custom', 'blue', 'old', 1.4)`).Error)

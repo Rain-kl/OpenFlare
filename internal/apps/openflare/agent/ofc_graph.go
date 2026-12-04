@@ -11,7 +11,6 @@ import (
 	"time"
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 )
 
@@ -20,7 +19,7 @@ const ofcTwoHopRevision = "two-hop.v1"
 const ofcThreeHopRevision = "three-hop.v1"
 const ofcTopologyGraphCapability = "ofc-topology-graph.v1"
 
-func describeOFCGraph(ctx context.Context, node *model.OpenFlareNode) (map[string]configResource, error) {
+func describeOFCGraph(ctx context.Context, node *cpnode.OpenFlareNode) (map[string]configResource, error) {
 	since := time.Now().UTC().Add(-ofcPeerLifetime)
 	if node.OFCPeerPort == 0 || node.OFCPeerLinksJSON == "" || !ofcEligible(node) ||
 		node.OFCPeerLinksAt == nil || node.OFCPeerLinksAt.Before(since) {
@@ -50,18 +49,18 @@ func describeOFCGraph(ctx context.Context, node *model.OpenFlareNode) (map[strin
 	return map[string]configResource{ofcGraphKey: resource}, err
 }
 
-func sortedOFCGraphWindow(window []model.OpenFlareNode, node *model.OpenFlareNode) []model.OpenFlareNode {
+func sortedOFCGraphWindow(window []cpnode.OpenFlareNode, node *cpnode.OpenFlareNode) []cpnode.OpenFlareNode {
 	window = append(window, *node)
-	slices.SortFunc(window, func(a, b model.OpenFlareNode) int { return strings.Compare(a.NodeID, b.NodeID) })
+	slices.SortFunc(window, func(a, b cpnode.OpenFlareNode) int { return strings.Compare(a.NodeID, b.NodeID) })
 	return window
 }
 
 type ofcGraphMember struct {
-	node  model.OpenFlareNode
+	node  cpnode.OpenFlareNode
 	links map[string]protocol.OFCLinkObservation
 }
 
-func newOFCGraphMember(node model.OpenFlareNode, since time.Time) ofcGraphMember {
+func newOFCGraphMember(node cpnode.OpenFlareNode, since time.Time) ofcGraphMember {
 	member := ofcGraphMember{node: node}
 	if isPublicNodeIP(node.IP) && node.OFCPeerLinksAt != nil && !node.OFCPeerLinksAt.Before(since) {
 		member.links = observedOFCLinks(node)
@@ -93,7 +92,7 @@ func confirmedOFCGraphEdge(from, to ofcGraphMember, twoHop bool) (protocol.OFCGr
 	return edge, true
 }
 
-func confirmedOFCEdges(window []model.OpenFlareNode, since time.Time, twoHop bool) []protocol.OFCGraphEdge {
+func confirmedOFCEdges(window []cpnode.OpenFlareNode, since time.Time, twoHop bool) []protocol.OFCGraphEdge {
 	members := make([]ofcGraphMember, len(window))
 	for i, node := range window {
 		members[i] = newOFCGraphMember(node, since)
@@ -110,7 +109,7 @@ func confirmedOFCEdges(window []model.OpenFlareNode, since time.Time, twoHop boo
 	return edges
 }
 
-func observedOFCLinks(node model.OpenFlareNode) map[string]protocol.OFCLinkObservation {
+func observedOFCLinks(node cpnode.OpenFlareNode) map[string]protocol.OFCLinkObservation {
 	var links []protocol.OFCLinkObservation
 	if json.Unmarshal([]byte(node.OFCPeerLinksJSON), &links) != nil || len(links) > maxOFCReports {
 		return nil
@@ -126,7 +125,7 @@ func observedOFCLinks(node model.OpenFlareNode) map[string]protocol.OFCLinkObser
 
 // ObservedOFCGraph returns live QUIC data links acknowledged by both peers within the same owner.
 // This is an inventory projection. It does not change forwarding authorization.
-func ObservedOFCGraph(nodes []model.OpenFlareNode, now time.Time) []protocol.OFCGraphEdge {
+func ObservedOFCGraph(nodes []cpnode.OpenFlareNode, now time.Time) []protocol.OFCGraphEdge {
 	members := collectObservedOFCMembers(nodes, now)
 	var edges []protocol.OFCGraphEdge
 	for from, member := range members {
@@ -152,7 +151,7 @@ func ObservedOFCGraph(nodes []model.OpenFlareNode, now time.Time) []protocol.OFC
 	return edges
 }
 
-func collectObservedOFCMembers(nodes []model.OpenFlareNode, now time.Time) map[string]ofcGraphMember {
+func collectObservedOFCMembers(nodes []cpnode.OpenFlareNode, now time.Time) map[string]ofcGraphMember {
 	members := make(map[string]ofcGraphMember, len(nodes))
 	for _, node := range nodes {
 		if node.NodeType != nodeTypeEdge || node.OwnerUserID == 0 || node.IsQuarantined() ||

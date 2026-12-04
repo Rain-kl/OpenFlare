@@ -9,7 +9,6 @@ import (
 	"time"
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 )
 
@@ -64,13 +63,13 @@ func (swap ofcSwap) participants() []string {
 }
 
 type ofcTopologySnapshot struct {
-	members  []model.OpenFlareNode
+	members  []cpnode.OpenFlareNode
 	order    map[string]int
 	reports  map[string]map[string]protocol.OFCLinkObservation
 	baseline map[string][]ofcPair
 }
 
-func newOFCTopologySnapshot(members []model.OpenFlareNode, since time.Time) ofcTopologySnapshot {
+func newOFCTopologySnapshot(members []cpnode.OpenFlareNode, since time.Time) ofcTopologySnapshot {
 	snapshot := ofcTopologySnapshot{
 		members:  members,
 		order:    make(map[string]int, len(members)),

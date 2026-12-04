@@ -30,8 +30,9 @@ func checkAntiCorruptionBoundary(t *testing.T, dir string) {
 		"OpenFlareASTopologyEdge",
 		"LoadLivePredictor",
 		"ComputeQualityScore",
-		"model.OpenFlareNode",
-		"model.NodeTagSummary",
+		"OpenFlareNode",
+		"NodeTagSummary",
+		"TagSummary",
 		"model.OpenFlareMetricSnapshot",
 	}
 

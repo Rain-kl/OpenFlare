@@ -280,10 +280,10 @@ type QualityPredictResponse struct {
 // QualityMatrixItem enriches a matrix row with node metadata.
 type QualityMatrixItem struct {
 	*model.OpenFlareNetworkQualityMatrix
-	NodeName         string `json:"node_name"`
-	NodeGeo          string `json:"node_geo"`
-	NodeStatus       string `json:"node_status"`
-	NodeGeoSource    string `json:"node_geo_source,omitempty"`
+	NodeName      string `json:"node_name"`
+	NodeGeo       string `json:"node_geo"`
+	NodeStatus    string `json:"node_status"`
+	NodeGeoSource string `json:"node_geo_source,omitempty"`
 }
 
 // QualityMatrixPage wraps paginated network quality matrix results.

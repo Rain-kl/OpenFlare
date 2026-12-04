@@ -103,7 +103,7 @@ type TagView struct {
 	UpdatedAt     time.Time `json:"updated_at"`
 }
 
-func toTagView(tag *model.OpenFlareNodeTag) *TagView {
+func toTagView(tag *cpnode.OpenFlareNodeTag) *TagView {
 	if tag == nil {
 		return nil
 	}
@@ -223,14 +223,14 @@ func attachNodeTagsToViews(ctx context.Context, views []*View) {
 		if tags := byNode[view.NodeID]; len(tags) > 0 {
 			view.Tags = tags
 		} else {
-			view.Tags = []model.NodeTagSummary{}
+			view.Tags = []cpnode.TagSummary{}
 		}
 	}
 }
 
 // ListTags returns all configured node routing tags.
 func ListTags(ctx context.Context, ownerID uint64, kind string) ([]TagView, error) {
-	if kind != "" && kind != model.NodeTagOrdinary && kind != model.NodeTagRegion {
+	if kind != "" && kind != cpnode.NodeTagOrdinary && kind != cpnode.NodeTagRegion {
 		return nil, newTagLogicError(http.StatusBadRequest, errTagKindInvalid)
 	}
 	rows, err := cpnode.ListTags(ctx, ownerID, kind)
@@ -251,16 +251,16 @@ func CreateTag(ctx context.Context, ownerID uint64, input TagInput) (*TagView, e
 		return nil, err
 	}
 	if input.Kind == "" {
-		input.Kind = model.NodeTagOrdinary
+		input.Kind = cpnode.NodeTagOrdinary
 	}
 	switch input.Kind {
-	case model.NodeTagRegion:
+	case cpnode.NodeTagRegion:
 		weight = defaultTagWeight
-	case model.NodeTagOrdinary:
+	case cpnode.NodeTagOrdinary:
 	default:
 		return nil, newTagLogicError(http.StatusBadRequest, errTagKindInvalid)
 	}
-	item := &model.OpenFlareNodeTag{
+	item := &cpnode.OpenFlareNodeTag{
 		OwnerUserID:   ownerID,
 		Kind:          input.Kind,
 		Name:          name,
@@ -294,7 +294,7 @@ func UpdateTag(ctx context.Context, ownerID uint64, id uint, input TagInput) (*T
 	if input.Kind != "" && input.Kind != item.Kind {
 		return nil, newTagLogicError(http.StatusBadRequest, errTagKindImmutable)
 	}
-	if item.Kind == model.NodeTagRegion {
+	if item.Kind == cpnode.NodeTagRegion {
 		weight = defaultTagWeight
 	}
 	item.Name = name

@@ -38,7 +38,7 @@ func ExpireConnections(ctx context.Context, now time.Time) error {
 		return err
 	}
 	for i := range nodes {
-		listener.EmitNodeConnectionChanged(ctx, &nodes[i], "online", "offline", now)
+		listener.EmitNodeConnectionChanged(ctx, StatusRef(&nodes[i]), "online", "offline", now)
 	}
 	return nil
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"github.com/stretchr/testify/require"
@@ -176,7 +177,7 @@ func TestPredictorPrefersFreshProbeOverStaleLowSamplePassive(t *testing.T) {
 	freshAt := now.Add(-5 * time.Minute)
 	hkLat, hkLon := 22.3193, 114.1694
 
-	nodes := []model.OpenFlareNode{{
+	nodes := []cpnode.OpenFlareNode{{
 		NodeID: "edge-hk-1", ASN: 13335, GeoLatitude: &hkLat, GeoLongitude: &hkLon, GeoSource: pkgnetintel.GeoSourceCity,
 	}}
 	rows := []*model.OpenFlareNetworkQualityMatrix{{
@@ -210,12 +211,12 @@ func TestPredictorPrefersFreshProbeOverStaleLowSamplePassive(t *testing.T) {
 	require.Nil(t, res.ErrorMs) // uncalibrated ErrorMs must stay nil
 }
 
-func buildEvalNodes() []model.OpenFlareNode {
+func buildEvalNodes() []cpnode.OpenFlareNode {
 	hkLat, hkLon := 22.3193, 114.1694
 	tyoLat, tyoLon := 35.6762, 139.6503
 	fraLat, fraLon := 50.1109, 8.6821
 	laxLat, laxLon := 34.0522, -118.2437
-	return []model.OpenFlareNode{
+	return []cpnode.OpenFlareNode{
 		{NodeID: "edge-hk-cn2-1", OwnerUserID: 1, ASN: 4809, GeoLatitude: &hkLat, GeoLongitude: &hkLon, GeoSource: pkgnetintel.GeoSourceCity},
 		{NodeID: "edge-hk-cn2-2", OwnerUserID: 1, ASN: 4809, GeoLatitude: &hkLat, GeoLongitude: &hkLon, GeoSource: pkgnetintel.GeoSourceCity},
 		{NodeID: "edge-hk-bgp-1", OwnerUserID: 1, ASN: 174, GeoLatitude: &hkLat, GeoLongitude: &hkLon, GeoSource: pkgnetintel.GeoSourceCity},
@@ -225,7 +226,7 @@ func buildEvalNodes() []model.OpenFlareNode {
 	}
 }
 
-func buildRealisticEvalDataset(now time.Time, nodes []model.OpenFlareNode) ([]*model.OpenFlareNetworkQualityMatrix, []evalGroundTruth) {
+func buildRealisticEvalDataset(now time.Time, nodes []cpnode.OpenFlareNode) ([]*model.OpenFlareNetworkQualityMatrix, []evalGroundTruth) {
 	type netTarget struct {
 		asn     uint32
 		country string
@@ -343,7 +344,7 @@ func buildRealisticEvalDataset(now time.Time, nodes []model.OpenFlareNode) ([]*m
 func evaluateHoldoutScenario(
 	name string,
 	now time.Time,
-	nodes []model.OpenFlareNode,
+	nodes []cpnode.OpenFlareNode,
 	allRows []*model.OpenFlareNetworkQualityMatrix,
 	truths []evalGroundTruth,
 	isHeldOut func(idx int, r *model.OpenFlareNetworkQualityMatrix) bool,
@@ -431,7 +432,7 @@ func evaluateHoldoutScenario(
 	return buildScenarioMetrics(name, errs, legacyErrs, regrets, legacyRegrets, top1Hits, within5Hits), obs
 }
 
-func evaluateTemporalSplitScenario(now time.Time, nodes []model.OpenFlareNode, allRows []*model.OpenFlareNetworkQualityMatrix) (evalScenarioMetrics, []CalibrationObservation) {
+func evaluateTemporalSplitScenario(now time.Time, nodes []cpnode.OpenFlareNode, allRows []*model.OpenFlareNetworkQualityMatrix) (evalScenarioMetrics, []CalibrationObservation) {
 	earlier := now.Add(-6 * time.Hour)
 	train := make([]*model.OpenFlareNetworkQualityMatrix, 0, len(allRows))
 	for _, r := range allRows {
@@ -469,7 +470,7 @@ func TestPredictorSameCityGeoPriorAndUnknownGeoDistinction(t *testing.T) {
 	sjcLat, sjcLon := 37.3382, -121.8863
 	tyoLat, tyoLon := 35.6762, 139.6503
 
-	nodes := []model.OpenFlareNode{
+	nodes := []cpnode.OpenFlareNode{
 		{NodeID: "us-dmit-lax", ASN: 906, GeoLatitude: &laxLat, GeoLongitude: &laxLon, GeoSource: pkgnetintel.GeoSourceCity},
 		{NodeID: "us-oci-sjc", ASN: 31898, GeoLatitude: &sjcLat, GeoLongitude: &sjcLon, GeoSource: pkgnetintel.GeoSourceCity},
 		{NodeID: "jp-nb-tyo", ASN: 2914, GeoLatitude: &tyoLat, GeoLongitude: &tyoLon, GeoSource: pkgnetintel.GeoSourceCity},
@@ -524,7 +525,7 @@ func TestPredictorSameCityL3InferredUpstreamAndZeroGeoCandidate(t *testing.T) {
 	sjcLat, sjcLon := 37.3382, -121.8863
 
 	// Case 1: Co-located target (targetGeoBase == 0, geoKnown == true) must still enter L3 inferred_upstream.
-	nodes := []model.OpenFlareNode{
+	nodes := []cpnode.OpenFlareNode{
 		{NodeID: "edge-lax", ASN: 906, GeoLatitude: &laxLat, GeoLongitude: &laxLon, GeoSource: pkgnetintel.GeoSourceCity},
 	}
 	measuredRows := []*model.OpenFlareNetworkQualityMatrix{
@@ -647,7 +648,7 @@ func TestPredictorL4SimilarNodeResetsMeasurementSourceAndZeroGeoBase(t *testing.
 	laxLat, laxLon := 34.0522, -118.2437
 	sibLat, sibLon := 34.0600, -118.2500
 
-	nodes := []model.OpenFlareNode{
+	nodes := []cpnode.OpenFlareNode{
 		{NodeID: "edge-lax-cold", OwnerUserID: 1, ASN: 906, GeoLatitude: &laxLat, GeoLongitude: &laxLon, GeoSource: pkgnetintel.GeoSourceCity},
 		{NodeID: "edge-lax-warm", OwnerUserID: 1, ASN: 906, GeoLatitude: &sibLat, GeoLongitude: &sibLon, GeoSource: pkgnetintel.GeoSourceCity},
 	}
@@ -694,7 +695,7 @@ func TestPredictorL4SimilarNodeResetsMeasurementSourceAndZeroGeoBase(t *testing.
 	require.InDelta(t, 12.0, res.RTTMs, 0.01)
 
 	// Unowned (owner=0) and cross-owner nodes must never borrow sibling measurements.
-	unownedPredictor := NewPredictor(now, []model.OpenFlareNode{
+	unownedPredictor := NewPredictor(now, []cpnode.OpenFlareNode{
 		{NodeID: "unowned-cold", OwnerUserID: 0, ASN: 906, GeoLatitude: &laxLat, GeoLongitude: &laxLon, GeoSource: pkgnetintel.GeoSourceCity},
 		{NodeID: "unowned-warm", OwnerUserID: 0, ASN: 906, GeoLatitude: &sibLat, GeoLongitude: &sibLon, GeoSource: pkgnetintel.GeoSourceCity},
 		{NodeID: "foreign-cold", OwnerUserID: 2, ASN: 906, GeoLatitude: &laxLat, GeoLongitude: &laxLon, GeoSource: pkgnetintel.GeoSourceCity},
@@ -729,7 +730,7 @@ func TestPredictorCacheSeparatesDifferentCitiesInSameRegion(t *testing.T) {
 	laxLat, laxLon := 34.0522, -118.2437
 	sjcLat, sjcLon := 37.3382, -121.8863
 
-	nodes := []model.OpenFlareNode{
+	nodes := []cpnode.OpenFlareNode{
 		{NodeID: "edge-lax", ASN: 906, GeoLatitude: &laxLat, GeoLongitude: &laxLon, GeoSource: pkgnetintel.GeoSourceCity},
 	}
 	p := NewPredictor(now, nodes, nil, nil, nil)

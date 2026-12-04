@@ -162,7 +162,7 @@ type probeHeatKey struct {
 }
 
 type probeScheduleCandidate struct {
-	node       model.OpenFlareNode
+	node       cpnode.OpenFlareNode
 	target     *model.OpenFlareProbeTarget
 	score      float64
 	packetCost int
@@ -224,12 +224,12 @@ func RunAutoProbe(ctx context.Context) (*AutoProbeSummary, error) {
 	}, nil
 }
 
-func listOnlineEdgeNodes(ctx context.Context, now time.Time) ([]model.OpenFlareNode, error) {
+func listOnlineEdgeNodes(ctx context.Context, now time.Time) ([]cpnode.OpenFlareNode, error) {
 	nodes, err := cpnode.ListNodes(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list nodes: %w", err)
 	}
-	online := make([]model.OpenFlareNode, 0, len(nodes))
+	online := make([]cpnode.OpenFlareNode, 0, len(nodes))
 	for i := range nodes {
 		n := nodes[i]
 		if n.IsQuarantined() {
@@ -248,7 +248,7 @@ func listOnlineEdgeNodes(ctx context.Context, now time.Time) ([]model.OpenFlareN
 func buildProbeScheduleCandidates(
 	ctx context.Context,
 	now time.Time,
-	onlineNodes []model.OpenFlareNode,
+	onlineNodes []cpnode.OpenFlareNode,
 	targets []*model.OpenFlareProbeTarget,
 ) ([]probeScheduleCandidate, int) {
 	targetIDs := make([]uint, 0, len(targets))
@@ -343,7 +343,7 @@ func lookupTargetTrafficHeat(heat map[probeHeatKey]int, t *model.OpenFlareProbeT
 
 func evaluateTargetNodesPrediction(
 	predictor *Predictor,
-	nodes []model.OpenFlareNode,
+	nodes []cpnode.OpenFlareNode,
 	t *model.OpenFlareProbeTarget,
 ) (string, map[string]PredictionResult) {
 	preds := make(map[string]PredictionResult, len(nodes))

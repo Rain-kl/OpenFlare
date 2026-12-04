@@ -13,7 +13,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"golang.org/x/mod/semver"
 )
@@ -26,7 +26,7 @@ const (
 
 var githubRepositoryPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+$`)
 
-func isPingoraNode(node *model.OpenFlareNode) bool {
+func isPingoraNode(node *cpnode.OpenFlareNode) bool {
 	return node.Engine == enginePingora
 }
 

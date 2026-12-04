@@ -14,7 +14,7 @@ import (
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 )
 
 func floatPtr(v float64) *float64 {
@@ -156,11 +156,11 @@ func TestNodeRegionBindingsAreScopedAndAtomic(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 	const owner, otherOwner = 101, 202
-	regionA, err := CreateTag(ctx, owner, TagInput{Name: "Tokyo", Slug: "tokyo", Kind: model.NodeTagRegion})
+	regionA, err := CreateTag(ctx, owner, TagInput{Name: "Tokyo", Slug: "tokyo", Kind: cpnode.NodeTagRegion})
 	require.NoError(t, err)
-	regionB, err := CreateTag(ctx, owner, TagInput{Name: "Seoul", Slug: "seoul", Kind: model.NodeTagRegion})
+	regionB, err := CreateTag(ctx, owner, TagInput{Name: "Seoul", Slug: "seoul", Kind: cpnode.NodeTagRegion})
 	require.NoError(t, err)
-	foreign, err := CreateTag(ctx, otherOwner, TagInput{Name: "Tokyo", Slug: "tokyo", Kind: model.NodeTagRegion})
+	foreign, err := CreateTag(ctx, otherOwner, TagInput{Name: "Tokyo", Slug: "tokyo", Kind: cpnode.NodeTagRegion})
 	require.NoError(t, err)
 	require.Error(t, DeleteTag(ctx, owner, foreign.ID))
 
@@ -168,9 +168,9 @@ func TestNodeRegionBindingsAreScopedAndAtomic(t *testing.T) {
 	edge, err := CreateNode(ctx, Input{Name: "bound-edge", OwnerUserID: owner, Tags: both})
 	require.NoError(t, err)
 	require.Len(t, edge.Tags, 2)
-	assert.Equal(t, model.NodeTagRegion, edge.Tags[0].Kind)
+	assert.Equal(t, cpnode.NodeTagRegion, edge.Tags[0].Kind)
 
-	compute, err := CreateNode(ctx, Input{Name: "compute", NodeType: model.OpenFlareComputeNodeType, OwnerUserID: owner, Tags: both[:1]})
+	compute, err := CreateNode(ctx, Input{Name: "compute", NodeType: cpnode.OpenFlareComputeNodeType, OwnerUserID: owner, Tags: both[:1]})
 	require.NoError(t, err)
 	_, err = UpdateNode(ctx, compute.ID, Input{Name: "invalid", Tags: both})
 	require.ErrorContains(t, err, cpnode.ErrMultipleNodeRegions.Error())
@@ -191,7 +191,7 @@ func TestListNodeTagSummariesMissingTableGraceful(t *testing.T) {
 
 	gdb, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, gdb.AutoMigrate(&model.OpenFlareNode{}))
+	require.NoError(t, gdb.AutoMigrate(&fixtures.OpenFlareNode{}))
 
 	db.SetDB(gdb)
 

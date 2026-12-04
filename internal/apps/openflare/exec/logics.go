@@ -87,7 +87,7 @@ func RunCommand(ctx context.Context, userID uint, input RunInput) (*RunResponse,
 	if err != nil {
 		return nil, err
 	}
-	nodeByID := make(map[string]model.OpenFlareNode, len(nodes))
+	nodeByID := make(map[string]cpnode.OpenFlareNode, len(nodes))
 	for _, n := range nodes {
 		nodeByID[n.NodeID] = n
 	}
@@ -338,7 +338,7 @@ func loadNodeNames(ctx context.Context, idSet map[string]struct{}) map[string]st
 	return out
 }
 
-func isNodeReachable(n *model.OpenFlareNode, now time.Time) bool {
+func isNodeReachable(n *cpnode.OpenFlareNode, now time.Time) bool {
 	if ofws.IsAgentConnected(n.NodeID) {
 		return true
 	}

@@ -186,7 +186,7 @@ func (p *QualityProvider) ExportSnapshot(ctx context.Context, nodeIDs []string) 
 func (p *QualityProvider) loadSnapshotInputs(
 	ctx context.Context,
 	nodeIDs []string,
-) ([]model.OpenFlareNode, []*model.OpenFlareNetworkQualityMatrix, *qualityapi.CompactQualitySnapshot, error) {
+) ([]cpnode.OpenFlareNode, []*model.OpenFlareNetworkQualityMatrix, *qualityapi.CompactQualitySnapshot, error) {
 	if p.loader != nil && db.Available(ctx) {
 		if loaded, err := p.loader(ctx); err == nil && loaded != nil {
 			p.snapshot.Store(&predictorSnapshot{
@@ -199,7 +199,7 @@ func (p *QualityProvider) loadSnapshotInputs(
 
 	snap := p.snapshot.Load()
 	if snap != nil && snap.predictor != nil && p.loader == nil {
-		nodes := make([]model.OpenFlareNode, 0, len(snap.predictor.nodes))
+		nodes := make([]cpnode.OpenFlareNode, 0, len(snap.predictor.nodes))
 		for _, n := range snap.predictor.nodes {
 			nodes = append(nodes, n)
 		}
@@ -299,7 +299,7 @@ func buildCompactQualityEntries(
 }
 
 func buildCompactNodePriors(
-	nodes []model.OpenFlareNode,
+	nodes []cpnode.OpenFlareNode,
 	allowed map[string]bool,
 	extrasByNode map[string][]float64,
 ) map[string]qualityapi.CompactNodePrior {

@@ -14,9 +14,9 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
@@ -37,9 +37,9 @@ func setupTunnelTestDB(t *testing.T) (context.Context, *gorm.DB) {
 		&fixtures.Zone{},
 		&fixtures.ZoneDomain{},
 		&fixtures.ProxyRoute{},
-		&model.OpenFlareNode{},
-		&model.OpenFlareNodeTag{},
-		&model.OpenFlareNodeTagBinding{},
+		&fixtures.OpenFlareNode{},
+		&fixtures.OpenFlareNodeTag{},
+		&fixtures.OpenFlareNodeTagBinding{},
 		&fixtures.ComputeEdgeAttachment{},
 	))
 	ctx := context.Background()
@@ -57,22 +57,22 @@ func testEdgeIngressCandidatesAndVerifiedRoutes(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	ctx := context.Background()
 	now := time.Now().UTC()
-	region := model.OpenFlareNodeTag{OwnerUserID: 1, Kind: model.NodeTagRegion, Name: "West", Slug: "west"}
+	region := fixtures.OpenFlareNodeTag{OwnerUserID: 1, Kind: cpnode.NodeTagRegion, Name: "West", Slug: "west"}
 	require.NoError(t, db.Create(&region).Error)
-	newEdge := func(id string, owner uint64, livePort uint16) model.OpenFlareNode {
-		node := model.OpenFlareNode{
+	newEdge := func(id string, owner uint64, livePort uint16) cpnode.OpenFlareNode {
+		node := cpnode.OpenFlareNode{
 			NodeID: id, Name: id, OwnerUserID: owner, Engine: "pingora", IP: "198.51.100.7",
 			NodeType: "edge_node", TunnelIngressPort: 19944, TunnelIngressLivePort: livePort,
 			AccessToken: "test-node-token-" + id, CapabilitiesJSON: `["tunnel-ingress-v1"]`, LastSeenAt: &now,
 		}
-		require.NoError(t, db.Create(&node).Error)
+		require.NoError(t, cpnode.CreateNode(ctx, &node))
 		return node
 	}
 	west := newEdge("west-edge", 1, 19944)
 	other := newEdge("other-region", 1, 19944)
 	foreign := newEdge("foreign-edge", 2, 19944)
 	newEdge("configured-only", 1, 0)
-	require.NoError(t, db.Create(&model.OpenFlareNodeTagBinding{NodeID: west.NodeID, TagID: region.ID}).Error)
+	require.NoError(t, db.Create(&fixtures.OpenFlareNodeTagBinding{NodeID: west.NodeID, TagID: region.ID}).Error)
 
 	created, err := CreateTunnel(ctx, TunnelInput{Name: "edge tunnel", ownerID: 1, RegionID: &region.ID})
 	require.NoError(t, err)
@@ -161,18 +161,18 @@ func testEdgeIngressCandidatesAndVerifiedRoutes(t *testing.T, db *gorm.DB) {
 func TestL4ServiceEdgeValidationAndPortConflicts(t *testing.T) {
 	ctx, db := setupTunnelTestDB(t)
 	now := time.Now().UTC()
-	region := model.OpenFlareNodeTag{OwnerUserID: 1, Kind: model.NodeTagRegion, Name: "East", Slug: "east"}
+	region := fixtures.OpenFlareNodeTag{OwnerUserID: 1, Kind: cpnode.NodeTagRegion, Name: "East", Slug: "east"}
 	require.NoError(t, db.Create(&region).Error)
 
-	mkEdge := func(id, ip string, ingress, live, ofc uint16, seen time.Time) model.OpenFlareNode {
-		node := model.OpenFlareNode{
+	mkEdge := func(id, ip string, ingress, live, ofc uint16, seen time.Time) cpnode.OpenFlareNode {
+		node := cpnode.OpenFlareNode{
 			NodeID: id, Name: id, OwnerUserID: 1, Engine: "pingora", IP: ip,
 			NodeType: "edge_node", TunnelIngressPort: ingress, TunnelIngressLivePort: live,
 			OFCPeerListenPort: ofc, AccessToken: "tok-" + id,
 			CapabilitiesJSON: `["tunnel-ingress-v1"]`, LastSeenAt: &seen,
 		}
-		require.NoError(t, db.Create(&node).Error)
-		require.NoError(t, db.Create(&model.OpenFlareNodeTagBinding{NodeID: node.NodeID, TagID: region.ID}).Error)
+		require.NoError(t, cpnode.CreateNode(ctx, &node))
+		require.NoError(t, db.Create(&fixtures.OpenFlareNodeTagBinding{NodeID: node.NodeID, TagID: region.ID}).Error)
 		return node
 	}
 
@@ -242,29 +242,29 @@ func TestL4ServiceEdgeValidationAndPortConflicts(t *testing.T) {
 		Name: "pinned-tcp", ServiceType: "tcp", EdgeNodeID: pinnedEdge.ID, ListenPort: 2300, TargetAddr: "127.0.0.1:23",
 	})
 	require.NoError(t, err)
-	require.NoError(t, db.Model(&model.OpenFlareNode{}).Where("id = ?", pinnedEdge.ID).Update("tunnel_ingress_live_port", 0).Error)
+	require.NoError(t, db.Model(&fixtures.OpenFlareNode{}).Where("id = ?", pinnedEdge.ID).Update("tunnel_ingress_live_port", 0).Error)
 	_, err = UpdateTunnel(ctx, primary.Tunnel.ID, TunnelInput{Name: "change-region", ownerID: 1, RegionID: &region.ID})
 	require.ErrorContains(t, err, errTunnelEdgeNotListening)
 
-	require.NoError(t, db.Model(&model.OpenFlareNode{}).Where("id = ?", pinnedEdge.ID).Update("tunnel_ingress_live_port", 7443).Error)
+	require.NoError(t, db.Model(&fixtures.OpenFlareNode{}).Where("id = ?", pinnedEdge.ID).Update("tunnel_ingress_live_port", 7443).Error)
 	_, err = UpdateTunnel(ctx, primary.Tunnel.ID, TunnelInput{Name: "change-region", ownerID: 1, RegionID: &region.ID})
 	require.NoError(t, err)
 	assert.Equal(t, pinnedEdge.ID, pinnedSvc.EdgeNodeID)
 
 	// Overlapping vs disjoint regions for floating L4 ports: same-owner disjoint regions may reuse ports,
 	// while regions sharing an Edge reject duplicate floating (protocol, port).
-	west := model.OpenFlareNodeTag{OwnerUserID: 1, Kind: model.NodeTagRegion, Name: "West", Slug: "west"}
-	south := model.OpenFlareNodeTag{OwnerUserID: 1, Kind: model.NodeTagRegion, Name: "South", Slug: "south"}
+	west := fixtures.OpenFlareNodeTag{OwnerUserID: 1, Kind: cpnode.NodeTagRegion, Name: "West", Slug: "west"}
+	south := fixtures.OpenFlareNodeTag{OwnerUserID: 1, Kind: cpnode.NodeTagRegion, Name: "South", Slug: "south"}
 	require.NoError(t, db.Create(&west).Error)
 	require.NoError(t, db.Create(&south).Error)
-	require.NoError(t, db.Create(&model.OpenFlareNodeTagBinding{NodeID: ready.NodeID, TagID: west.ID}).Error)
-	southOnly := model.OpenFlareNode{
+	require.NoError(t, db.Create(&fixtures.OpenFlareNodeTagBinding{NodeID: ready.NodeID, TagID: west.ID}).Error)
+	southOnly := fixtures.OpenFlareNode{
 		NodeID: "edge-south", Name: "edge-south", OwnerUserID: 1, Engine: "pingora", IP: "198.51.100.15",
 		NodeType: "edge_node", TunnelIngressPort: 7443, TunnelIngressLivePort: 7443,
 		AccessToken: "tok-south", CapabilitiesJSON: `["tunnel-ingress-v1"]`, LastSeenAt: &now,
 	}
 	require.NoError(t, db.Create(&southOnly).Error)
-	require.NoError(t, db.Create(&model.OpenFlareNodeTagBinding{NodeID: southOnly.NodeID, TagID: south.ID}).Error)
+	require.NoError(t, db.Create(&fixtures.OpenFlareNodeTagBinding{NodeID: southOnly.NodeID, TagID: south.ID}).Error)
 
 	westTun, err := CreateTunnel(ctx, TunnelInput{Name: "l4-west", ownerID: 1, RegionID: &west.ID})
 	require.NoError(t, err)
@@ -343,22 +343,22 @@ func (fn roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func TestDescribeEdgeTunnelIngressIncludesComputeCallKey(t *testing.T) {
-	ctx, db := setupTunnelTestDB(t)
+	ctx, _ := setupTunnelTestDB(t)
 	now := time.Now().UTC()
 	edgeCaps := fmt.Sprintf("[%q,%q]", protocol.TunnelIngressCapability, protocol.ComputeEdgeIngressCapability)
 	computeCap := fmt.Sprintf("[%q]", protocol.ComputeEdgeIngressCapability)
 
-	edge := model.OpenFlareNode{
+	edge := cpnode.OpenFlareNode{
 		NodeID: "ingress-edge", NodeType: "edge_node", Engine: "pingora", OwnerUserID: 42,
 		AccessToken: "ingress-fixture", IP: "192.0.2.10", TunnelIngressPort: 7443, TunnelIngressLivePort: 7443,
 		LastSeenAt: &now, CapabilitiesJSON: edgeCaps,
 	}
-	executor := model.OpenFlareNode{
-		NodeID: "compute-exec", NodeType: model.OpenFlareComputeNodeType, Engine: "pingora", OwnerUserID: 42,
+	executor := cpnode.OpenFlareNode{
+		NodeID: "compute-exec", NodeType: cpnode.OpenFlareComputeNodeType, Engine: "pingora", OwnerUserID: 42,
 		AccessToken: "compute-fixture", LastSeenAt: &now, CapabilitiesJSON: computeCap,
 	}
-	require.NoError(t, db.Create(&edge).Error)
-	require.NoError(t, db.Create(&executor).Error)
+	require.NoError(t, cpnode.CreateNode(ctx, &edge))
+	require.NoError(t, cpnode.CreateNode(ctx, &executor))
 
 	grants, err := cpcompute.NegotiateRelays(ctx, cpcompute.ExecutorContext{
 		ID: executor.ID, NodeID: executor.NodeID, OwnerUserID: executor.OwnerUserID,
@@ -393,13 +393,13 @@ func TestVerifyEdgeTunnelReportNormalizesNonUTCTimestamp(t *testing.T) {
 		utcNow := localNow.UTC()
 		leaseExpiry := utcNow.Add(60 * time.Second)
 
-		edge := model.OpenFlareNode{
+		edge := cpnode.OpenFlareNode{
 			NodeID: "tz-edge", NodeType: "edge_node", Engine: "pingora", OwnerUserID: 42,
 			AccessToken: "tz-edge-secret", IP: "192.0.2.20",
 			TunnelIngressPort: 19944, TunnelIngressLivePort: 19944, LastSeenAt: &utcNow,
 			CapabilitiesJSON: fmt.Sprintf("[%q]", protocol.TunnelIngressCapability),
 		}
-		require.NoError(t, gdb.Create(&edge).Error)
+		require.NoError(t, cpnode.CreateNode(ctx, &edge))
 
 		regionAll := uint(0)
 		tun := fixtures.Tunnel{

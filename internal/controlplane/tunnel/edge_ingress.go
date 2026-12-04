@@ -11,7 +11,6 @@ import (
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel/internal/store"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 var tunnelPortMu sync.Mutex
@@ -30,12 +29,12 @@ type EdgeTunnelService = store.EdgeTunnelService
 type OwnerTunnelServicePortScope = store.OwnerTunnelServicePortScope
 
 // ListEdgeAuthorizedTunnelAttachments returns current grants in the Edge's region scope.
-func ListEdgeAuthorizedTunnelAttachments(ctx context.Context, node *model.OpenFlareNode, now time.Time) ([]Attachment, error) {
+func ListEdgeAuthorizedTunnelAttachments(ctx context.Context, node *cpnode.OpenFlareNode, now time.Time) ([]Attachment, error) {
 	return store.ListEdgeAuthorizedTunnelAttachments(ctx, node, now)
 }
 
 // ListEdgeTunnelServices returns L4 ports assigned to this Edge or to attached tunnels in region scope.
-func ListEdgeTunnelServices(ctx context.Context, node *model.OpenFlareNode, attached []uint) ([]EdgeTunnelService, error) {
+func ListEdgeTunnelServices(ctx context.Context, node *cpnode.OpenFlareNode, attached []uint) ([]EdgeTunnelService, error) {
 	return store.ListEdgeTunnelServices(ctx, node, attached)
 }
 
@@ -45,8 +44,8 @@ func ListEnabledOwnerTunnelServicesByPort(ctx context.Context, ownerID uint64, s
 }
 
 // EdgeHasRegionConflictWithServices reports whether node is bound or reached by any scoped floating service.
-func EdgeHasRegionConflictWithServices(ctx context.Context, ownerID uint64, node *model.OpenFlareNode, services []OwnerTunnelServicePortScope) (bool, error) {
-	var nodeTags []model.NodeTagSummary
+func EdgeHasRegionConflictWithServices(ctx context.Context, ownerID uint64, node *cpnode.OpenFlareNode, services []OwnerTunnelServicePortScope) (bool, error) {
+	var nodeTags []cpnode.TagSummary
 	loadedTags := false
 	for _, svc := range services {
 		if svc.EdgeNodeID == node.ID {
@@ -66,8 +65,8 @@ func EdgeHasRegionConflictWithServices(ctx context.Context, ownerID uint64, node
 			nodeTags = tagsByNode[node.NodeID]
 			loadedTags = true
 		}
-		if slices.ContainsFunc(nodeTags, func(tag model.NodeTagSummary) bool {
-			return tag.Kind == model.NodeTagRegion && tag.TagID == *svc.TunnelRegionID && tag.OwnerUserID == ownerID
+		if slices.ContainsFunc(nodeTags, func(tag cpnode.TagSummary) bool {
+			return tag.Kind == cpnode.NodeTagRegion && tag.TagID == *svc.TunnelRegionID && tag.OwnerUserID == ownerID
 		}) {
 			return true, nil
 		}
@@ -84,7 +83,7 @@ func IngressAvailable(ctx context.Context, ownerID uint64, nodeID string, id uin
 	if err != nil {
 		return false, err
 	}
-	node := &model.OpenFlareNode{ID: id, OwnerUserID: ownerID, NodeID: nodeID}
+	node := &cpnode.OpenFlareNode{ID: id, OwnerUserID: ownerID, NodeID: nodeID}
 	conflict, err := EdgeHasRegionConflictWithServices(ctx, ownerID, node, services)
 	return err == nil && !conflict, err
 }

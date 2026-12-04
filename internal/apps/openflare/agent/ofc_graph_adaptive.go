@@ -11,11 +11,10 @@ import (
 	"time"
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 )
 
-func adaptiveOFCGraph(ctx context.Context, node *model.OpenFlareNode, window []model.OpenFlareNode, baseline []protocol.OFCGraphEdge, since time.Time, twoHop bool) ([]protocol.OFCGraphEdge, error) {
+func adaptiveOFCGraph(ctx context.Context, node *cpnode.OpenFlareNode, window []cpnode.OpenFlareNode, baseline []protocol.OFCGraphEdge, since time.Time, twoHop bool) ([]protocol.OFCGraphEdge, error) {
 	scope := node.OFCScope()
 	swaps, err := loadOFCSwaps(ctx, scope)
 	if err != nil {
@@ -84,8 +83,8 @@ func ofcNearbySwaps(root string, baseline []protocol.OFCGraphEdge, swaps []ofcSw
 	})
 }
 
-func loadOFCGraphMembers(ctx context.Context, scope model.OFCScope, window []model.OpenFlareNode, swaps []ofcSwap, since time.Time) (map[string]model.OpenFlareNode, error) {
-	members := make(map[string]model.OpenFlareNode)
+func loadOFCGraphMembers(ctx context.Context, scope cpnode.OFCScope, window []cpnode.OpenFlareNode, swaps []ofcSwap, since time.Time) (map[string]cpnode.OpenFlareNode, error) {
+	members := make(map[string]cpnode.OpenFlareNode)
 	for _, member := range window {
 		members[member.NodeID] = member
 	}
@@ -110,7 +109,7 @@ func loadOFCGraphMembers(ctx context.Context, scope model.OFCScope, window []mod
 	return members, nil
 }
 
-func addOFCGraphEdges(target map[ofcPair]protocol.OFCGraphEdge, members map[string]model.OpenFlareNode, retired map[ofcPair]bool, edges []protocol.OFCGraphEdge) {
+func addOFCGraphEdges(target map[ofcPair]protocol.OFCGraphEdge, members map[string]cpnode.OpenFlareNode, retired map[ofcPair]bool, edges []protocol.OFCGraphEdge) {
 	for _, edge := range edges {
 		pair := ofcPair{edge.A, edge.B}
 		if !retired[pair] {
@@ -120,7 +119,7 @@ func addOFCGraphEdges(target map[ofcPair]protocol.OFCGraphEdge, members map[stri
 	}
 }
 
-func confirmedOFCAdaptiveEdge(swap ofcSwap, members map[string]model.OpenFlareNode, since time.Time, twoHop bool) (protocol.OFCGraphEdge, bool) {
+func confirmedOFCAdaptiveEdge(swap ofcSwap, members map[string]cpnode.OpenFlareNode, since time.Time, twoHop bool) (protocol.OFCGraphEdge, bool) {
 	for _, id := range swap.participants() {
 		if member, ok := members[id]; !ok || !isPublicNodeIP(member.IP) || !member.HasCapability(ofcTopologyCapability) {
 			return protocol.OFCGraphEdge{}, false
@@ -135,7 +134,7 @@ func confirmedOFCAdaptiveEdge(swap ofcSwap, members map[string]model.OpenFlareNo
 	return edge, confirmed
 }
 
-func pairSupportsOFC(a, b model.OpenFlareNode, capability string) bool {
+func pairSupportsOFC(a, b cpnode.OpenFlareNode, capability string) bool {
 	return a.HasCapability(capability) && b.HasCapability(capability)
 }
 

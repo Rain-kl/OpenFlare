@@ -181,7 +181,7 @@ func TestNodePageMonitoringUsesLatestScopedSamples(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
 	nodeID := "node-00003"
-	require.NoError(t, conn.Model(&model.OpenFlareNode{}).Where("node_id IN ?", []string{nodeID, "node-00002"}).
+	require.NoError(t, conn.Model(&fixtures.OpenFlareNode{}).Where("node_id IN ?", []string{nodeID, "node-00002"}).
 		Updates(map[string]any{"last_seen_at": now, "geo_name": "East Asia"}).Error)
 	require.NoError(t, conn.Create(&fixtures.SystemProfile{NodeID: nodeID, OSName: "Debian 12"}).Error)
 	require.NoError(t, conn.Create(&[]analyticsmodel.NodeMetricSnapshot{
@@ -288,7 +288,7 @@ func TestNodePageFiltersUseComputedStatus(t *testing.T) {
 	old := cutoff.Add(-time.Second)
 	zero := time.Time{}
 	quarantinedAt := now.Add(-time.Minute)
-	nodes := []model.OpenFlareNode{
+	nodes := []fixtures.OpenFlareNode{
 		{NodeID: "literal", Name: "EDGE 100%_!", NodeType: "edge_node", Status: "offline", LastSeenAt: &cutoff},
 		{NodeID: "old", Name: "old", NodeType: "edge_node", Status: "online", LastSeenAt: &old},
 		{NodeID: "pending", Name: "pending", NodeType: "edge_node"},
@@ -302,17 +302,17 @@ func TestNodePageFiltersUseComputedStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	cases := []struct {
-		query model.OpenFlareNodeListQuery
+		query cpnode.OpenFlareNodeListQuery
 		want  int64
 	}{
-		{query: model.OpenFlareNodeListQuery{Status: "online"}, want: 1},
-		{query: model.OpenFlareNodeListQuery{Status: "offline"}, want: 1},
-		{query: model.OpenFlareNodeListQuery{Status: "pending"}, want: 2},
-		{query: model.OpenFlareNodeListQuery{Status: "quarantined"}, want: 1},
-		{query: model.OpenFlareNodeListQuery{NodeType: "edge_node"}, want: 5},
-		{query: model.OpenFlareNodeListQuery{Search: "100%_!"}, want: 1},
-		{query: model.OpenFlareNodeListQuery{Search: "edge"}, want: 1},
-		{query: model.OpenFlareNodeListQuery{Status: "pending", NodeType: "edge_node"}, want: 2},
+		{query: cpnode.OpenFlareNodeListQuery{Status: "online"}, want: 1},
+		{query: cpnode.OpenFlareNodeListQuery{Status: "offline"}, want: 1},
+		{query: cpnode.OpenFlareNodeListQuery{Status: "pending"}, want: 2},
+		{query: cpnode.OpenFlareNodeListQuery{Status: "quarantined"}, want: 1},
+		{query: cpnode.OpenFlareNodeListQuery{NodeType: "edge_node"}, want: 5},
+		{query: cpnode.OpenFlareNodeListQuery{Search: "100%_!"}, want: 1},
+		{query: cpnode.OpenFlareNodeListQuery{Search: "edge"}, want: 1},
+		{query: cpnode.OpenFlareNodeListQuery{Status: "pending", NodeType: "edge_node"}, want: 2},
 	}
 	for _, test := range cases {
 		test.query.Page = 1
@@ -332,7 +332,7 @@ func TestNodePageFiltersUseComputedStatus(t *testing.T) {
 
 func TestNodePageUnicodeLiteralSearch(t *testing.T) {
 	conn := setupNodePageDB(t, 0)
-	nodes := []model.OpenFlareNode{
+	nodes := []fixtures.OpenFlareNode{
 		{NodeID: "unicode-latin", Name: "Étage 100%_!", NodeType: "edge_node"},
 		{NodeID: "unicode-cyrillic", Name: "Москва 100%_!", NodeType: "edge_node"},
 		{NodeID: "unicode-decoy", Name: "Étage 100xx!", NodeType: "edge_node"},

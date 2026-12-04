@@ -28,6 +28,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-contrib/sessions/cookie"
 	"github.com/gin-gonic/gin"
@@ -395,7 +396,7 @@ func automationTestServer(t *testing.T, useTLS bool) (*httptest.Server, *gorm.DB
 	database := testdb.OpenMigratedSQLite(t)
 	user := model.User{ID: 991, Username: "automation-admin", Email: "automation@openflare.test", IsAdmin: true, IsActive: true}
 	require.NoError(t, database.Create(&user).Error)
-	require.NoError(t, database.Create(&model.OpenFlareNode{
+	require.NoError(t, database.Create(&fixtures.OpenFlareNode{
 		ID: 42, NodeID: "demo-edge", Name: "Demo Edge", NodeType: "edge_node",
 		AccessToken: "must-not-appear",
 	}).Error)

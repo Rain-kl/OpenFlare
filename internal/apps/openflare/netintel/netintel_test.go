@@ -18,6 +18,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 )
 
@@ -53,7 +54,7 @@ func TestEnrichNodeASNAndReloadFromDir(t *testing.T) {
 		t.Fatalf("unexpected lookup result: %+v", res)
 	}
 
-	node := &model.OpenFlareNode{
+	node := &cpnode.OpenFlareNode{
 		NodeID: "edge-1",
 		IP:     "1.1.1.1",
 	}
@@ -71,7 +72,7 @@ func TestEnrichNodeASNAndReloadFromDir(t *testing.T) {
 func TestSyncDatasetsFromMockServer(t *testing.T) {
 	_, _, cleanup := testhelper.SetupTestEnvironment(t)
 	defer cleanup()
-	if err := db.DB(context.Background()).AutoMigrate(&model.OpenFlareNode{}); err != nil {
+	if err := db.DB(context.Background()).AutoMigrate(&fixtures.OpenFlareNode{}); err != nil {
 		t.Fatalf("automigrate node table: %v", err)
 	}
 
@@ -129,7 +130,7 @@ func TestSyncDatasetsFromMockServer(t *testing.T) {
 		t.Fatalf("save ua config: %v", err)
 	}
 
-	node := &model.OpenFlareNode{
+	node := &cpnode.OpenFlareNode{
 		NodeID:           "node-backfill-1",
 		Name:             "backfill-edge",
 		IP:               "1.1.1.1",

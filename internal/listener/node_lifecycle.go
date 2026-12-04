@@ -6,9 +6,15 @@ package listener
 import (
 	"context"
 	"time"
-
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
+
+// NodeStatusRef identifies the node whose lifecycle status changed without coupling listener to persistence models.
+type NodeStatusRef struct {
+	NodeID      string
+	Name        string
+	NodeType    string
+	Quarantined bool
+}
 
 // NodeRegistered is emitted after a new edge node record is persisted.
 type NodeRegistered struct {
@@ -75,8 +81,8 @@ func OnNodeConnectionChanged(handler func(context.Context, NodeStatusChange)) {
 }
 
 // EmitNodeConnectionChanged dispatches a connection transition for a managed node.
-func EmitNodeConnectionChanged(ctx context.Context, node *model.OpenFlareNode, previous, status string, occurredAt time.Time) {
-	if !node.IsQuarantined() {
+func EmitNodeConnectionChanged(ctx context.Context, node NodeStatusRef, previous, status string, occurredAt time.Time) {
+	if !node.Quarantined {
 		emitNodeStatusChange(ctx, &nodeConnectionChangedDispatcher, node, previous, status, occurredAt)
 	}
 }
@@ -87,12 +93,12 @@ func OnNodeHealthChanged(handler func(context.Context, NodeStatusChange)) {
 }
 
 // EmitNodeHealthChanged dispatches a reported runtime health transition.
-func EmitNodeHealthChanged(ctx context.Context, node *model.OpenFlareNode, previous, status string, occurredAt time.Time) {
+func EmitNodeHealthChanged(ctx context.Context, node NodeStatusRef, previous, status string, occurredAt time.Time) {
 	emitNodeStatusChange(ctx, &nodeHealthChangedDispatcher, node, previous, status, occurredAt)
 }
 
-func emitNodeStatusChange(ctx context.Context, dispatcher *eventDispatcher[NodeStatusChange], node *model.OpenFlareNode, previous, status string, occurredAt time.Time) {
-	if node == nil || node.NodeID == "" || previous == status {
+func emitNodeStatusChange(ctx context.Context, dispatcher *eventDispatcher[NodeStatusChange], node NodeStatusRef, previous, status string, occurredAt time.Time) {
+	if node.NodeID == "" || previous == status {
 		return
 	}
 	dispatcher.emit(ctx, NodeStatusChange{

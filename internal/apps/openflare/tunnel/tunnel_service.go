@@ -12,7 +12,6 @@ import (
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // CreateTunnelService creates an L4 TCP/UDP exposed service under a tunnel.
@@ -178,7 +177,7 @@ func validateL4Edge(ctx context.Context, tun *cptunnel.Tunnel, nodeID uint, serv
 	return nil
 }
 
-func checkEdgeNodePortConflict(ctx context.Context, node *model.OpenFlareNode, serviceType string, port int, excludeServiceID uint) error {
+func checkEdgeNodePortConflict(ctx context.Context, node *cpnode.OpenFlareNode, serviceType string, port int, excludeServiceID uint) error {
 	if edgeListenerPortConflicts(node, serviceType, port) {
 		return newConflictError(errTunnelServicePortInUse)
 	}
@@ -209,7 +208,7 @@ func validateFloatingL4Port(ctx context.Context, tun *cptunnel.Tunnel, serviceTy
 	if err != nil {
 		return err
 	}
-	regionNodes := make(map[uint][]model.NodeTagSummary, len(nodes))
+	regionNodes := make(map[uint][]cpnode.TagSummary, len(nodes))
 	for i := range nodes {
 		node := &nodes[i]
 		nodeTags := tags[node.NodeID]
@@ -233,7 +232,7 @@ func validateFloatingL4Port(ctx context.Context, tun *cptunnel.Tunnel, serviceTy
 	return nil
 }
 
-func floatingOtherServiceConflicts(tun *cptunnel.Tunnel, other cptunnel.OwnerTunnelServicePortScope, regionNodes map[uint][]model.NodeTagSummary) bool {
+func floatingOtherServiceConflicts(tun *cptunnel.Tunnel, other cptunnel.OwnerTunnelServicePortScope, regionNodes map[uint][]cpnode.TagSummary) bool {
 	if other.TunnelID == tun.ID {
 		return true
 	}
@@ -249,8 +248,8 @@ func floatingOtherServiceConflicts(tun *cptunnel.Tunnel, other cptunnel.OwnerTun
 	}
 	// Overlapping region tags: distinct regions collide if they share any owner Edge.
 	for _, nodeTags := range regionNodes {
-		if slices.ContainsFunc(nodeTags, func(tag model.NodeTagSummary) bool {
-			return tag.Kind == model.NodeTagRegion && tag.TagID == *other.TunnelRegionID && tag.OwnerUserID == tun.OwnerUserID
+		if slices.ContainsFunc(nodeTags, func(tag cpnode.TagSummary) bool {
+			return tag.Kind == cpnode.NodeTagRegion && tag.TagID == *other.TunnelRegionID && tag.OwnerUserID == tun.OwnerUserID
 		}) {
 			return true
 		}
@@ -258,7 +257,7 @@ func floatingOtherServiceConflicts(tun *cptunnel.Tunnel, other cptunnel.OwnerTun
 	return false
 }
 
-func edgeListenerPortConflicts(node *model.OpenFlareNode, serviceType string, port int) bool {
+func edgeListenerPortConflicts(node *cpnode.OpenFlareNode, serviceType string, port int) bool {
 	if serviceType == cptunnel.TunnelTransportTCP && int(node.TunnelIngressPort) == port {
 		return true
 	}
