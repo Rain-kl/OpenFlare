@@ -11,7 +11,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/orchestrator"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/spf13/cobra"
 )
@@ -49,7 +49,7 @@ func runCredentialRotation(cmd *cobra.Command, secretPath string, apply bool) er
 	if err != nil {
 		return err
 	}
-	counts, err := credential.Rotate(cmd.Context(), config.Config.App.SessionSecret, secret, apply)
+	counts, err := orchestrator.RotateCredentials(cmd.Context(), config.Config.App.SessionSecret, secret, apply)
 	if err != nil {
 		return err
 	}

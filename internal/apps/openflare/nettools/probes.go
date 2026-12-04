@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
@@ -16,7 +18,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/google/uuid"
 )
 
@@ -166,7 +168,7 @@ func GetTask(ctx context.Context, taskID string) (*ProbeTaskState, error) {
 
 // ListTracerouteHistory returns paginated historical traceroute records with decoded hops and AS paths.
 func ListTracerouteHistory(ctx context.Context, query TracerouteHistoryQuery) (*TracerouteHistoryPage, error) {
-	rows, total, err := repository.ListOpenFlareTracerouteRecords(ctx, model.TracerouteRecordQuery{
+	rows, total, err := networkquality.ListOpenFlareTracerouteRecords(ctx, model.TracerouteRecordQuery{
 		Page:        query.Page,
 		PageSize:    query.PageSize,
 		NodeID:      strings.TrimSpace(query.NodeID),

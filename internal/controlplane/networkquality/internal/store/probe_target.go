@@ -1,7 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package store
 
 import (
 	"context"
@@ -18,7 +18,7 @@ import (
 func ListOpenFlareProbeTargets(ctx context.Context, query model.ProbeTargetQuery) ([]*model.OpenFlareProbeTarget, int64, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return nil, 0, errors.New(errDatabaseNotInitialized)
+		return nil, 0, db.ErrDatabaseNotInitialized
 	}
 	page := max(1, query.Page)
 	pageSize := query.PageSize
@@ -77,7 +77,7 @@ func applyProbeTargetFilters(q *gorm.DB, query model.ProbeTargetQuery) *gorm.DB 
 func ListEnabledOpenFlareProbeTargets(ctx context.Context) ([]*model.OpenFlareProbeTarget, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
+		return nil, db.ErrDatabaseNotInitialized
 	}
 	var rows []*model.OpenFlareProbeTarget
 	if err := conn.Where("enabled = ?", true).Order("id ASC").Find(&rows).Error; err != nil {
@@ -93,7 +93,7 @@ func ListEnabledOpenFlareProbeTargets(ctx context.Context) ([]*model.OpenFlarePr
 func GetOpenFlareProbeTargetByID(ctx context.Context, id uint) (*model.OpenFlareProbeTarget, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
+		return nil, db.ErrDatabaseNotInitialized
 	}
 	var row model.OpenFlareProbeTarget
 	if err := conn.First(&row, id).Error; err != nil {
@@ -106,7 +106,7 @@ func GetOpenFlareProbeTargetByID(ctx context.Context, id uint) (*model.OpenFlare
 func GetOpenFlareProbeTargetByEndpoint(ctx context.Context, ip, proto string, port int) (*model.OpenFlareProbeTarget, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
+		return nil, db.ErrDatabaseNotInitialized
 	}
 	var row model.OpenFlareProbeTarget
 	if err := conn.Where("ip = ? AND probe_proto = ? AND port = ?", strings.TrimSpace(ip), strings.ToLower(strings.TrimSpace(proto)), port).First(&row).Error; err != nil {
@@ -122,7 +122,7 @@ func CreateOpenFlareProbeTarget(ctx context.Context, target *model.OpenFlareProb
 	}
 	conn := db.DB(ctx)
 	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
+		return db.ErrDatabaseNotInitialized
 	}
 	return conn.Create(target).Error
 }
@@ -134,7 +134,7 @@ func UpdateOpenFlareProbeTarget(ctx context.Context, target *model.OpenFlareProb
 	}
 	conn := db.DB(ctx)
 	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
+		return db.ErrDatabaseNotInitialized
 	}
 	return conn.Save(target).Error
 }
@@ -143,7 +143,7 @@ func UpdateOpenFlareProbeTarget(ctx context.Context, target *model.OpenFlareProb
 func DeleteOpenFlareProbeTarget(ctx context.Context, targetID uint) error {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
+		return db.ErrDatabaseNotInitialized
 	}
 	return conn.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("target_id = ?", targetID).Delete(&model.OpenFlareProbeTargetState{}).Error; err != nil {
@@ -166,7 +166,7 @@ func DeleteOpenFlareProbeTarget(ctx context.Context, targetID uint) error {
 func ListOpenFlareProbeTargetStates(ctx context.Context, nodeID string, targetIDs []uint) ([]*model.OpenFlareProbeTargetState, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
+		return nil, db.ErrDatabaseNotInitialized
 	}
 	q := conn.Model(&model.OpenFlareProbeTargetState{})
 	if trimmed := strings.TrimSpace(nodeID); trimmed != "" {
@@ -193,7 +193,7 @@ func MarkOpenFlareProbeDispatched(ctx context.Context, nodeID string, targetID u
 	}
 	conn := db.DB(ctx)
 	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
+		return db.ErrDatabaseNotInitialized
 	}
 	pAt := probedAt.UTC()
 	nAt := nextProbeAt.UTC()
@@ -243,7 +243,7 @@ func RecordOpenFlareProbeTargetOutcome(
 	}
 	conn := db.DB(ctx)
 	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
+		return db.ErrDatabaseNotInitialized
 	}
 
 	return conn.Transaction(func(tx *gorm.DB) error {

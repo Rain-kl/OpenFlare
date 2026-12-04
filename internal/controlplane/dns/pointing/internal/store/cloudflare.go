@@ -1,14 +1,11 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package store
 
 import (
 	"context"
-	"errors"
 
-	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
-	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
@@ -19,18 +16,9 @@ const singletonCFConnectionID uint = 1
 func cfDB(ctx context.Context) (*gorm.DB, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
+		return nil, db.ErrDatabaseNotInitialized
 	}
 	return conn, nil
-}
-
-// CFPointingMemberContext contains all local state needed to reconcile one member.
-type CFPointingMemberContext struct {
-	Member model.CFPointingMember
-	Group  model.CFPointingGroup
-	Domain model.ZoneDomain
-	Zone   model.Zone
-	Node   model.OpenFlareNode
 }
 
 // GetCFConnection returns the global Cloudflare connection.
@@ -116,28 +104,6 @@ func SaveCFPointingGroup(ctx context.Context, item *model.CFPointingGroup) error
 		return err
 	}
 	return conn.Save(item).Error
-}
-
-// DeleteCFPointingGroup deletes an empty group.
-func DeleteCFPointingGroup(ctx context.Context, id uint) error {
-	conn, err := cfDB(ctx)
-	if err != nil {
-		return err
-	}
-	return conn.Delete(&model.CFPointingGroup{}, id).Error
-}
-
-// CountCFPointingMembersByGroupID counts members in a group.
-func CountCFPointingMembersByGroupID(ctx context.Context, groupID uint) (int64, error) {
-	conn, err := cfDB(ctx)
-	if err != nil {
-		return 0, err
-	}
-	var count int64
-	err = conn.Table("of_cf_pointing_members AS members").
-		Joins("JOIN of_zone_domains AS domains ON domains.id = members.zone_domain_id").
-		Where("members.group_id = ?", groupID).Count(&count).Error
-	return count, err
 }
 
 // ListCFPointingMembersByGroupID lists members by group.
@@ -228,64 +194,6 @@ func DeleteCFPointingMember(ctx context.Context, item *model.CFPointingMember) e
 		return err
 	}
 	return conn.Delete(item).Error
-}
-
-// ListAvailableCFZoneDomains returns ZoneDomains not already managed by Cloudflare pointing.
-func ListAvailableCFZoneDomains(ctx context.Context) ([]model.ZoneDomain, error) {
-	conn, err := cfDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var items []model.ZoneDomain
-	err = conn.Where(`NOT EXISTS (
-		SELECT 1 FROM of_cf_pointing_members AS members
-		WHERE members.zone_domain_id = of_zone_domains.id
-	)`).Order("domain asc").Find(&items).Error
-	return items, err
-}
-
-// GetCFPointingMemberContext loads one member and all referenced local objects.
-func GetCFPointingMemberContext(ctx context.Context, memberID uint) (*CFPointingMemberContext, error) {
-	if _, err := cfDB(ctx); err != nil {
-		return nil, err
-	}
-	member, err := GetCFPointingMemberByID(ctx, memberID)
-	if err != nil {
-		return nil, err
-	}
-	group, err := GetCFPointingGroup(ctx, member.GroupID)
-	if err != nil {
-		return nil, err
-	}
-	domain, err := GetZoneDomainByID(ctx, member.ZoneDomainID)
-	if err != nil {
-		return nil, err
-	}
-	zone, err := cpsite.GetZoneByID(ctx, domain.ZoneID)
-	if err != nil {
-		return nil, err
-	}
-	node := &model.OpenFlareNode{}
-	if group.TargetMode == "" || group.TargetMode == model.CFPointingTargetModeNode {
-		node, err = cpnode.GetNodeByID(ctx, group.ActiveNodeID)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return &CFPointingMemberContext{Member: *member, Group: *group, Domain: *domain, Zone: *zone, Node: *node}, nil
-}
-
-// GetZoneDomainByID returns a ZoneDomain by primary key.
-func GetZoneDomainByID(ctx context.Context, id uint) (*model.ZoneDomain, error) {
-	conn, err := cfDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var item model.ZoneDomain
-	if err := conn.First(&item, id).Error; err != nil {
-		return nil, err
-	}
-	return &item, nil
 }
 
 // MarkCFPointingGroupMembersPending resets every member after target changes.

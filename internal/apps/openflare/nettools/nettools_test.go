@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
@@ -24,7 +26,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	pkggeoip "github.com/Rain-kl/OpenFlare/pkg/geoip"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
@@ -269,7 +271,7 @@ func TestPredictQualityMatrixAndASPathWithRegionAndIPFamily(t *testing.T) {
 		CapabilitiesJSON: "[]",
 	}))
 
-	_, err := repository.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*model.OpenFlareNetworkQualityMatrix{
+	_, err := networkquality.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*model.OpenFlareNetworkQualityMatrix{
 		{
 			NodeID:            "edge-hk-cn2",
 			NodeASN:           13335,
@@ -457,7 +459,7 @@ func TestProbeTargetCRUDAndSSRFValidation(t *testing.T) {
 	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
 		NodeID: "edge-test-pt", Name: "PT Edge", IP: "1.1.1.1", GeoName: "HK", Status: "online", NodeType: "edge_node", AccessToken: "tok-pt", CapabilitiesJSON: "[]",
 	}))
-	require.NoError(t, repository.RecordOpenFlareProbeTargetOutcome(
+	require.NoError(t, networkquality.RecordOpenFlareProbeTargetOutcome(
 		ctx, createResp.Data.ID, "edge-test-pt", "3.3.3.3", "tcp", 443, false, 0, "dial timeout", now, 15*time.Minute, 24*time.Hour,
 	))
 
@@ -492,7 +494,7 @@ func TestProbeTargetCRUDAndSSRFValidation(t *testing.T) {
 	r.ServeHTTP(dW, dReq)
 	require.Equal(t, http.StatusOK, dW.Code)
 
-	statesAfter, err := repository.ListOpenFlareProbeTargetStates(ctx, "edge-test-pt", []uint{createResp.Data.ID})
+	statesAfter, err := networkquality.ListOpenFlareProbeTargetStates(ctx, "edge-test-pt", []uint{createResp.Data.ID})
 	require.NoError(t, err)
 	require.Empty(t, statesAfter)
 
@@ -598,7 +600,7 @@ func TestASNQueryParameterValidationPreventsUint32Truncation(t *testing.T) {
 	defer cleanup()
 
 	ctx := context.Background()
-	require.NoError(t, repository.CreateOpenFlareTracerouteRecord(ctx, &model.OpenFlareTracerouteRecord{
+	require.NoError(t, networkquality.CreateOpenFlareTracerouteRecord(ctx, &model.OpenFlareTracerouteRecord{
 		TaskID:      "trace-asn-4134",
 		TriggerType: "manual",
 		NodeID:      "edge-1",
@@ -606,7 +608,7 @@ func TestASNQueryParameterValidationPreventsUint32Truncation(t *testing.T) {
 		TargetASN:   4134,
 		Protocol:    "icmp",
 	}))
-	require.NoError(t, repository.CreateOpenFlareTracerouteRecord(ctx, &model.OpenFlareTracerouteRecord{
+	require.NoError(t, networkquality.CreateOpenFlareTracerouteRecord(ctx, &model.OpenFlareTracerouteRecord{
 		TaskID:      "trace-asn-13335",
 		TriggerType: "manual",
 		NodeID:      "edge-1",
@@ -614,7 +616,7 @@ func TestASNQueryParameterValidationPreventsUint32Truncation(t *testing.T) {
 		TargetASN:   13335,
 		Protocol:    "icmp",
 	}))
-	require.NoError(t, repository.CreateOpenFlareProbeTarget(ctx, &model.OpenFlareProbeTarget{
+	require.NoError(t, networkquality.CreateOpenFlareProbeTarget(ctx, &model.OpenFlareProbeTarget{
 		Name:       "ChinaNet Probe",
 		IP:         "3.3.3.3",
 		IPFamily:   pkgnetintel.IPFamilyIPv4,
@@ -624,7 +626,7 @@ func TestASNQueryParameterValidationPreventsUint32Truncation(t *testing.T) {
 		Enabled:    true,
 	}))
 	now := time.Now().UTC()
-	_, err := repository.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*model.OpenFlareNetworkQualityMatrix{
+	_, err := networkquality.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*model.OpenFlareNetworkQualityMatrix{
 		{
 			NodeID:            "edge-1",
 			NodeASN:           13335,

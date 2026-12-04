@@ -12,8 +12,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/dns/pointing"
+
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/gin-gonic/gin"
 )
@@ -84,7 +86,7 @@ func TestCreateGroupHandlerTTL(t *testing.T) {
 				t.Fatalf("POST /groups(%s) status = %d, body = %s, want %d", tt.name, recorder.Code, recorder.Body.String(), tt.wantStatus)
 			}
 			if tt.wantStatus != http.StatusOK {
-				groups, err := repository.ListCFPointingGroups(ctx)
+				groups, err := pointing.ListCFPointingGroups(ctx)
 				if err != nil || len(groups) != 1 {
 					t.Errorf("POST /groups(%s) persisted groups = %d, error = %v, want 1 existing group", tt.name, len(groups), err)
 				}
@@ -99,7 +101,7 @@ func TestCreateGroupHandlerTTL(t *testing.T) {
 			if envelope.Data.TTL != tt.wantTTL {
 				t.Errorf("POST /groups(%s).ttl = %d, want %d", tt.name, envelope.Data.TTL, tt.wantTTL)
 			}
-			stored, err := repository.GetCFPointingGroup(ctx, envelope.Data.ID)
+			stored, err := pointing.GetCFPointingGroup(ctx, envelope.Data.ID)
 			if err != nil {
 				t.Fatalf("GetCFPointingGroup(%d) error = %v", envelope.Data.ID, err)
 			}
@@ -112,7 +114,7 @@ func TestCreateGroupHandlerTTL(t *testing.T) {
 
 func TestUpdateGroupTTLAndReadback(t *testing.T) {
 	ctx, memberID := setupCloudflareLogicDB(t)
-	state, err := repository.GetCFPointingMemberContext(ctx, memberID)
+	state, err := pointing.GetCFPointingMemberContext(ctx, memberID)
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberContext(%d) error = %v", memberID, err)
 	}
@@ -128,14 +130,14 @@ func TestUpdateGroupTTLAndReadback(t *testing.T) {
 	t.Cleanup(restoreDispatch)
 	ttl := 120
 	input := GroupInput{Name: state.Group.Name, PrimaryNodeID: state.Group.PrimaryNodeID, Enabled: true, TTL: &ttl}
-	if err := repository.UpdateCFPointingMemberColumns(ctx, memberID, map[string]any{"sync_status": model.CFMemberSyncOK}); err != nil {
+	if err := pointing.UpdateCFPointingMemberColumns(ctx, memberID, map[string]any{"sync_status": model.CFMemberSyncOK}); err != nil {
 		t.Fatalf("UpdateCFPointingMemberColumns(%d) error = %v", memberID, err)
 	}
 	updated, err := UpdateGroup(ctx, state.Group.ID, input)
 	if err != nil || updated.TTL != 120 {
 		t.Fatalf("UpdateGroup(ttl=120) = %+v, error = %v, want ttl 120", updated, err)
 	}
-	member, err := repository.GetCFPointingMemberByID(ctx, memberID)
+	member, err := pointing.GetCFPointingMemberByID(ctx, memberID)
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberByID(%d) error = %v", memberID, err)
 	}
@@ -160,7 +162,7 @@ func TestUpdateGroupTTLAndReadback(t *testing.T) {
 	if _, err := UpdateGroup(ctx, state.Group.ID, input); err == nil {
 		t.Fatal("UpdateGroup(ttl=0) error = nil, want validation error")
 	}
-	stored, err := repository.GetCFPointingGroup(ctx, state.Group.ID)
+	stored, err := pointing.GetCFPointingGroup(ctx, state.Group.ID)
 	if err != nil || stored.TTL != 120 || dispatchCount != 2 {
 		t.Errorf("UpdateGroup(invalid ttl) stored = %+v, error = %v, dispatches = %d, want ttl 120 and 2", stored, err, dispatchCount)
 	}
@@ -187,16 +189,16 @@ func TestReconcileMemberGroupTTL(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, memberID := setupCloudflareLogicDB(t)
-			state, err := repository.GetCFPointingMemberContext(ctx, memberID)
+			state, err := pointing.GetCFPointingMemberContext(ctx, memberID)
 			if err != nil {
 				t.Fatalf("GetCFPointingMemberContext(%d) error = %v", memberID, err)
 			}
 			group := state.Group
 			group.TargetMode, group.RecordType, group.RecordContent, group.TTL = tt.targetMode, tt.recordType, tt.content, tt.ttl
-			if err := repository.SaveCFPointingGroup(ctx, &group); err != nil {
+			if err := pointing.SaveCFPointingGroup(ctx, &group); err != nil {
 				t.Fatalf("SaveCFPointingGroup(%s) error = %v", tt.name, err)
 			}
-			if err := repository.UpdateCFPointingMemberColumns(ctx, memberID, map[string]any{"proxied": tt.proxied}); err != nil {
+			if err := pointing.UpdateCFPointingMemberColumns(ctx, memberID, map[string]any{"proxied": tt.proxied}); err != nil {
 				t.Fatalf("UpdateCFPointingMemberColumns(%s) error = %v", tt.name, err)
 			}
 			fake := &fakeClient{}
@@ -226,20 +228,20 @@ func TestReconcileMemberUpdatesGroupTTL(t *testing.T) {
 	for _, cached := range []bool{false, true} {
 		t.Run(fmt.Sprintf("cached_%t", cached), func(t *testing.T) {
 			ctx, memberID := setupCloudflareLogicDB(t)
-			state, err := repository.GetCFPointingMemberContext(ctx, memberID)
+			state, err := pointing.GetCFPointingMemberContext(ctx, memberID)
 			if err != nil {
 				t.Fatalf("GetCFPointingMemberContext(%d) error = %v", memberID, err)
 			}
 			state.Group.TTL = 180
-			if err := repository.SaveCFPointingGroup(ctx, &state.Group); err != nil {
+			if err := pointing.SaveCFPointingGroup(ctx, &state.Group); err != nil {
 				t.Fatalf("SaveCFPointingGroup(ttl=180) error = %v", err)
 			}
-			if err := repository.UpdateCFPointingMemberColumns(ctx, memberID, map[string]any{"proxied": false}); err != nil {
+			if err := pointing.UpdateCFPointingMemberColumns(ctx, memberID, map[string]any{"proxied": false}); err != nil {
 				t.Fatalf("UpdateCFPointingMemberColumns(%d) error = %v", memberID, err)
 			}
 			fake := &cachedTTLClient{fakeClient: fakeClient{records: []DNSRecord{{ID: "existing", Type: "A", TTL: 300}}}}
 			if cached {
-				if err := repository.UpdateCFPointingMemberColumns(ctx, memberID, map[string]any{"cf_record_id": "existing"}); err != nil {
+				if err := pointing.UpdateCFPointingMemberColumns(ctx, memberID, map[string]any{"cf_record_id": "existing"}); err != nil {
 					t.Fatalf("UpdateCFPointingMemberColumns(cached) error = %v", err)
 				}
 			}

@@ -5,6 +5,7 @@ package store
 
 import (
 	"context"
+	"slices"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -223,23 +224,26 @@ func CountZoneDomainsByIDs(ctx context.Context, domainIDs []uint) (int64, error)
 	if conn == nil {
 		return 0, db.ErrDatabaseNotInitialized
 	}
-	var count int64
-	err := conn.Model(&model.ZoneDomain{}).Where("id IN ?", domainIDs).Count(&count).Error
-	return count, err
+	var total int64
+	const domainIDBatchSize = 500
+	for ids := range slices.Chunk(uniqueZoneDomainIDs(domainIDs), domainIDBatchSize) {
+		var count int64
+		if err := conn.Model(&model.ZoneDomain{}).Where("id IN ?", ids).Count(&count).Error; err != nil {
+			return 0, err
+		}
+		total += count
+	}
+	return total, nil
 }
 
-// ListZoneDomainsExcludingIDs returns zone domains ordered by domain excluding excludedIDs.
-func ListZoneDomainsExcludingIDs(ctx context.Context, excludedIDs []uint) ([]model.ZoneDomain, error) {
+// ListZoneDomains returns zone domains ordered by domain.
+func ListZoneDomains(ctx context.Context) ([]model.ZoneDomain, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	query := conn.Model(&model.ZoneDomain{})
-	if len(excludedIDs) > 0 {
-		query = query.Where("id NOT IN ?", excludedIDs)
-	}
 	var items []model.ZoneDomain
-	err := query.Order("domain asc").Find(&items).Error
+	err := conn.Order("domain asc").Find(&items).Error
 	return items, err
 }
 

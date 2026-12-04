@@ -1,11 +1,10 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package store
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
@@ -21,7 +20,7 @@ func CreateOpenFlareTracerouteRecord(ctx context.Context, record *model.OpenFlar
 	}
 	conn := db.DB(ctx)
 	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
+		return db.ErrDatabaseNotInitialized
 	}
 	if strings.TrimSpace(record.HopsJSON) == "" {
 		record.HopsJSON = "[]"
@@ -36,7 +35,7 @@ func CreateOpenFlareTracerouteRecord(ctx context.Context, record *model.OpenFlar
 func ListOpenFlareTracerouteRecords(ctx context.Context, query model.TracerouteRecordQuery) ([]*model.OpenFlareTracerouteRecord, int64, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return nil, 0, errors.New(errDatabaseNotInitialized)
+		return nil, 0, db.ErrDatabaseNotInitialized
 	}
 	q := conn.Model(&model.OpenFlareTracerouteRecord{})
 	if nodeID := strings.TrimSpace(query.NodeID); nodeID != "" {
@@ -82,7 +81,7 @@ func ListOpenFlareTracerouteRecords(ctx context.Context, query model.TracerouteR
 func ListRecentOpenFlareTracerouteRecordsSince(ctx context.Context, since time.Time, limit int) ([]*model.OpenFlareTracerouteRecord, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
+		return nil, db.ErrDatabaseNotInitialized
 	}
 	q := conn.Model(&model.OpenFlareTracerouteRecord{})
 	if !since.IsZero() {
@@ -100,14 +99,4 @@ func ListRecentOpenFlareTracerouteRecordsSince(ctx context.Context, since time.T
 		return nil, err
 	}
 	return rows, nil
-}
-
-// DeleteOpenFlareTracerouteRecordsBefore deletes historical traceroute records older than cutoff.
-func DeleteOpenFlareTracerouteRecordsBefore(ctx context.Context, cutoff time.Time) (int64, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return 0, errors.New(errDatabaseNotInitialized)
-	}
-	res := conn.Where("created_at < ?", cutoff.UTC()).Delete(&model.OpenFlareTracerouteRecord{})
-	return res.RowsAffected, res.Error
 }

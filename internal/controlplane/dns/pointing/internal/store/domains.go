@@ -10,6 +10,21 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
+// ListMemberDomainIDs lists the managed site domain IDs, optionally scoped to a group.
+func ListMemberDomainIDs(ctx context.Context, groupID *uint) ([]uint, error) {
+	conn, err := cfDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	query := conn.Model(&model.CFPointingMember{})
+	if groupID != nil {
+		query = query.Where("group_id = ?", *groupID)
+	}
+	var ids []uint
+	err = query.Pluck("zone_domain_id", &ids).Error
+	return ids, err
+}
+
 // DomainBindingIDs returns the pointing member IDs for the requested domains.
 func DomainBindingIDs(ctx context.Context, domainIDs []uint) (map[uint]uint, error) {
 	if len(domainIDs) == 0 {

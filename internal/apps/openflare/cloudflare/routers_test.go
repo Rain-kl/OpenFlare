@@ -15,7 +15,7 @@ import (
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/gin-gonic/gin"
 )
@@ -56,7 +56,7 @@ func TestGetGroupWithOrphanedMemberHealsAndSucceeds(t *testing.T) {
 	router.Use(response.ErrorHandlerMiddleware())
 	router.GET("/groups/:id", GetGroupHandler)
 
-	member, err := repository.GetCFPointingMemberByID(ctx, memberID)
+	member, err := pointing.GetCFPointingMemberByID(ctx, memberID)
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberByID() error = %v", err)
 	}
@@ -75,7 +75,7 @@ func TestGetGroupWithOrphanedMemberHealsAndSucceeds(t *testing.T) {
 	}
 
 	// Verify the orphaned member has been removed
-	_, err = repository.GetCFPointingMemberByID(ctx, memberID)
+	_, err = pointing.GetCFPointingMemberByID(ctx, memberID)
 	if err == nil {
 		t.Errorf("GetCFPointingMemberByID() should return not found after healing")
 	}
@@ -146,7 +146,7 @@ func TestRoutersMoveMemberHandler(t *testing.T) {
 	restoreClient := SetClientFactoryForTest(func(string) Client { return fake })
 	t.Cleanup(restoreClient)
 
-	member, err := repository.GetCFPointingMemberByID(ctx, memberID)
+	member, err := pointing.GetCFPointingMemberByID(ctx, memberID)
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberByID() error = %v", err)
 	}
@@ -180,7 +180,7 @@ func TestRoutersMoveMemberHandler(t *testing.T) {
 			t.Fatalf("MoveMemberHandler body = %s, want group_id %d", rec.Body.String(), targetGroup.ID)
 		}
 
-		updated, err := repository.GetCFPointingMemberByID(ctx, memberID)
+		updated, err := pointing.GetCFPointingMemberByID(ctx, memberID)
 		if err != nil {
 			t.Fatalf("GetCFPointingMemberByID() error = %v", err)
 		}
@@ -246,7 +246,7 @@ func TestRoutersBatchMoveMembersHandler(t *testing.T) {
 	restoreClient := SetClientFactoryForTest(func(string) Client { return fake })
 	t.Cleanup(restoreClient)
 
-	member1, err := repository.GetCFPointingMemberByID(ctx, member1ID)
+	member1, err := pointing.GetCFPointingMemberByID(ctx, member1ID)
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberByID() error = %v", err)
 	}
@@ -287,7 +287,7 @@ func TestRoutersBatchMoveMembersHandler(t *testing.T) {
 		}
 
 		for _, mid := range []uint{member1.ID, member2.ID} {
-			m, err := repository.GetCFPointingMemberByID(ctx, mid)
+			m, err := pointing.GetCFPointingMemberByID(ctx, mid)
 			if err != nil {
 				t.Fatalf("GetCFPointingMemberByID(%d) error = %v", mid, err)
 			}
@@ -338,7 +338,7 @@ func TestRoutersBatchRemoveMembersHandler(t *testing.T) {
 	restoreClient := SetClientFactoryForTest(func(string) Client { return fake })
 	t.Cleanup(restoreClient)
 
-	member1, err := repository.GetCFPointingMemberByID(ctx, member1ID)
+	member1, err := pointing.GetCFPointingMemberByID(ctx, member1ID)
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberByID() error = %v", err)
 	}
@@ -369,7 +369,7 @@ func TestRoutersBatchRemoveMembersHandler(t *testing.T) {
 		}
 
 		for _, mid := range []uint{member1.ID, member2.ID} {
-			_, err := repository.GetCFPointingMemberByID(ctx, mid)
+			_, err := pointing.GetCFPointingMemberByID(ctx, mid)
 			if err == nil {
 				t.Errorf("member %d should have been deleted, but still found in DB", mid)
 			}
@@ -406,7 +406,7 @@ func TestSyncGroupAndMemberHandlersOwnershipAnd404(t *testing.T) {
 	})
 	t.Cleanup(restoreDispatch)
 
-	member, err := repository.GetCFPointingMemberByID(ctx, memberID)
+	member, err := pointing.GetCFPointingMemberByID(ctx, memberID)
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberByID() error = %v", err)
 	}

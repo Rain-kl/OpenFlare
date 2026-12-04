@@ -1,7 +1,8 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+// Package store persists network quality and probe state in the relational database.
+package store
 
 import (
 	"context"
@@ -9,28 +10,20 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality/types"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 )
 
-// ObservedASEdge describes a newly observed AS-to-AS hop measurement to merge into of_as_topology_edges.
-type ObservedASEdge struct {
-	SrcASN   uint32
-	DstASN   uint32
-	EdgeType string
-	HopRTTMs float64
-	SeenAt   time.Time
-}
-
 // UpsertOpenFlareASTopologyEdges merges observed AS-to-AS edges into of_as_topology_edges.
-func UpsertOpenFlareASTopologyEdges(ctx context.Context, edges []ObservedASEdge) error {
+func UpsertOpenFlareASTopologyEdges(ctx context.Context, edges []types.ObservedASEdge) error {
 	if len(edges) == 0 {
 		return nil
 	}
 	conn := db.DB(ctx)
 	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
+		return db.ErrDatabaseNotInitialized
 	}
 	return conn.Transaction(func(tx *gorm.DB) error {
 		now := time.Now().UTC()
@@ -100,7 +93,7 @@ func UpsertOpenFlareASTopologyEdges(ctx context.Context, edges []ObservedASEdge)
 func ListOpenFlareASTopologyEdges(ctx context.Context, limit int) ([]*model.OpenFlareASTopologyEdge, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
+		return nil, db.ErrDatabaseNotInitialized
 	}
 	q := conn.Model(&model.OpenFlareASTopologyEdge{}).Order("sample_count DESC, id DESC")
 	if limit > 0 {
@@ -123,7 +116,7 @@ func ListOpenFlareASTopologyEdgesByASN(ctx context.Context, asn uint32) ([]*mode
 	}
 	conn := db.DB(ctx)
 	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
+		return nil, db.ErrDatabaseNotInitialized
 	}
 	var rows []*model.OpenFlareASTopologyEdge
 	if err := conn.Where("src_asn = ? OR dst_asn = ?", asn, asn).

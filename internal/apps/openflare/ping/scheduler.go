@@ -8,11 +8,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/nodeops"
+
 	ofws "github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
@@ -61,7 +63,7 @@ func ReloadSchedule(ctx context.Context) {
 	gen := defaultScheduler.reloadGen
 	defaultScheduler.mu.Unlock()
 
-	tasks, err := repository.ListOpenFlarePingTasks(ctx)
+	tasks, err := nodeops.ListOpenFlarePingTasks(ctx)
 	if err != nil {
 		logger.WarnF(ctx, "[Ping] failed to load ping tasks for scheduler reload: %v", err)
 		return

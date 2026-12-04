@@ -12,12 +12,14 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 )
 
@@ -216,7 +218,7 @@ func (p *QualityProvider) loadSnapshotInputs(
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	measuredRows, err := repository.ListOpenFlareNetworkQualityMatrixMeasured(ctx)
+	measuredRows, err := networkquality.ListOpenFlareNetworkQualityMatrixMeasured(ctx)
 	if err != nil {
 		return nil, nil, nil, err
 	}

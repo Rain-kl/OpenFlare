@@ -1,7 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package pointing
 
 import (
 	"context"
@@ -9,29 +9,20 @@ import (
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/glebarez/sqlite"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"gorm.io/gorm"
 )
 
-func setupCloudflareRepositoryDB(t *testing.T) *gorm.DB {
+func setupPointingDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	conn, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
-	if err != nil {
-		t.Fatalf("gorm.Open() error = %v", err)
-	}
-	if err := conn.AutoMigrate(
-		&model.CFConnection{}, &model.CFPointingGroup{}, &model.CFPointingMember{},
-		&model.Zone{}, &model.ZoneDomain{}, &model.OpenFlareNode{}, &model.DNSAccount{},
-	); err != nil {
-		t.Fatalf("AutoMigrate() error = %v", err)
-	}
+	conn := testdb.OpenMigratedSQLite(t)
 	db.SetDB(conn)
 	t.Cleanup(func() { db.SetDB(nil) })
 	return conn
 }
 
 func TestUpsertCFConnectionKeepsSingleRow(t *testing.T) {
-	setupCloudflareRepositoryDB(t)
+	setupPointingDB(t)
 	ctx := context.Background()
 
 	first := &model.CFConnection{Source: model.CFConnectionSourceStandalone, Authorization: "one"}
@@ -54,7 +45,7 @@ func TestUpsertCFConnectionKeepsSingleRow(t *testing.T) {
 }
 
 func TestListAvailableCFZoneDomainsExcludesMembers(t *testing.T) {
-	conn := setupCloudflareRepositoryDB(t)
+	conn := setupPointingDB(t)
 	ctx := context.Background()
 	zone := model.Zone{Domain: "example.com"}
 	if err := conn.Create(&zone).Error; err != nil {

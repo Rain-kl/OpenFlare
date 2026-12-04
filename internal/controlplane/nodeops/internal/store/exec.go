@@ -1,11 +1,11 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+// Package store persists execution and monitoring task state.
+package store
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
@@ -17,7 +17,7 @@ import (
 func CreateOpenFlareExecTask(ctx context.Context, task *model.OpenFlareExecTask, initialResults []model.OpenFlareExecTaskResult) error {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
+		return db.ErrDatabaseNotInitialized
 	}
 	return conn.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(task).Error; err != nil {
@@ -36,7 +36,7 @@ func CreateOpenFlareExecTask(ctx context.Context, task *model.OpenFlareExecTask,
 func SaveOpenFlareExecTaskResult(ctx context.Context, taskID, client, result string, exitCode int, finishedAt time.Time) error {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
+		return db.ErrDatabaseNotInitialized
 	}
 	res := conn.Model(&model.OpenFlareExecTaskResult{}).
 		Where("task_id = ? AND client = ?", taskID, client).
@@ -58,7 +58,7 @@ func SaveOpenFlareExecTaskResult(ctx context.Context, taskID, client, result str
 func GetOpenFlareExecTaskByID(ctx context.Context, taskID string) (*model.OpenFlareExecTask, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
+		return nil, db.ErrDatabaseNotInitialized
 	}
 	var task model.OpenFlareExecTask
 	if err := conn.Where("task_id = ?", taskID).First(&task).Error; err != nil {
@@ -72,24 +72,11 @@ func GetOpenFlareExecTaskByID(ctx context.Context, taskID string) (*model.OpenFl
 	return &task, nil
 }
 
-// ListOpenFlareExecTaskResults returns all per-node results for one task.
-func ListOpenFlareExecTaskResults(ctx context.Context, taskID string) ([]model.OpenFlareExecTaskResult, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
-	}
-	var results []model.OpenFlareExecTaskResult
-	if err := conn.Where("task_id = ?", taskID).Order("id ASC").Find(&results).Error; err != nil {
-		return nil, err
-	}
-	return results, nil
-}
-
 // ListOpenFlareExecTasks returns recent remote execution tasks with attached per-node results.
 func ListOpenFlareExecTasks(ctx context.Context, limit int) ([]*model.OpenFlareExecTask, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
+		return nil, db.ErrDatabaseNotInitialized
 	}
 	if limit <= 0 || limit > 200 {
 		limit = 50
@@ -127,7 +114,7 @@ func ListOpenFlareExecTasks(ctx context.Context, limit int) ([]*model.OpenFlareE
 func DeleteOpenFlareExecTask(ctx context.Context, taskID string) error {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
+		return db.ErrDatabaseNotInitialized
 	}
 	return conn.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("task_id = ?", taskID).Delete(&model.OpenFlareExecTaskResult{}).Error; err != nil {
@@ -148,7 +135,7 @@ func DeleteOpenFlareExecTask(ctx context.Context, taskID string) error {
 func DeleteOpenFlareExecTasksBefore(ctx context.Context, cutoff time.Time) (int64, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return 0, errors.New(errDatabaseNotInitialized)
+		return 0, db.ErrDatabaseNotInitialized
 	}
 	var deleted int64
 	err := conn.Transaction(func(tx *gorm.DB) error {

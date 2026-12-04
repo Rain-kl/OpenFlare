@@ -11,13 +11,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
+	qualitytypes "github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality/types"
+
 	ofgeoip "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/pkg/geoip/iputil"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
@@ -86,7 +89,7 @@ func resolveEffectiveAnycastStatus(ctx context.Context, lookupIP, mmdbAnycast st
 		return pkgnetintel.AnycastStatusConfirmed
 	}
 	if lookupIP != "" {
-		if target, err := repository.GetOpenFlareProbeTargetByEndpoint(ctx, lookupIP, model.ProbeProtoICMP, 0); err == nil &&
+		if target, err := networkquality.GetOpenFlareProbeTargetByEndpoint(ctx, lookupIP, model.ProbeProtoICMP, 0); err == nil &&
 			target != nil && strings.EqualFold(target.AnycastStatus, pkgnetintel.AnycastStatusConfirmed) {
 			return pkgnetintel.AnycastStatusConfirmed
 		}
@@ -97,9 +100,9 @@ func resolveEffectiveAnycastStatus(ctx context.Context, lookupIP, mmdbAnycast st
 	return metaAnycast
 }
 
-func extractTracerouteASPathAndEdges(hops []EnrichedTracerouteHop, seenAt time.Time) ([]uint32, []repository.ObservedASEdge) {
+func extractTracerouteASPathAndEdges(hops []EnrichedTracerouteHop, seenAt time.Time) ([]uint32, []qualitytypes.ObservedASEdge) {
 	asPath := make([]uint32, 0, len(hops))
-	var edges []repository.ObservedASEdge
+	var edges []qualitytypes.ObservedASEdge
 	var prevASN uint32
 	var prevRTT float64
 	for _, hop := range hops {
@@ -114,7 +117,7 @@ func extractTracerouteASPathAndEdges(hops []EnrichedTracerouteHop, seenAt time.T
 			hopRTT = *hop.AvgMs
 		}
 		if prevASN != 0 && prevASN != hop.ASN {
-			edges = append(edges, repository.ObservedASEdge{
+			edges = append(edges, qualitytypes.ObservedASEdge{
 				SrcASN:   prevASN,
 				DstASN:   hop.ASN,
 				EdgeType: "observed",
@@ -138,7 +141,7 @@ func ingestTracerouteResult(ctx context.Context, nodeID, probeID string, tr *pro
 	enrichedHops := EnrichTracerouteHops(tr.Hops)
 	seenAt := time.Now().UTC()
 	var asPath []uint32
-	var edges []repository.ObservedASEdge
+	var edges []qualitytypes.ObservedASEdge
 	if qualityEnabled {
 		asPath, edges = extractTracerouteASPathAndEdges(enrichedHops, seenAt)
 	}
@@ -161,7 +164,7 @@ func ingestTracerouteResult(ctx context.Context, nodeID, probeID string, tr *pro
 	if qualityEnabled {
 		effectiveAnycast = resolveEffectiveAnycastStatus(ctx, lookupIP, targetMeta.anycastStatus, meta.anycastStatus)
 		if len(edges) > 0 && effectiveAnycast != pkgnetintel.AnycastStatusConfirmed {
-			if err := repository.UpsertOpenFlareASTopologyEdges(ctx, edges); err != nil {
+			if err := networkquality.UpsertOpenFlareASTopologyEdges(ctx, edges); err != nil {
 				logger.WarnF(ctx, "[NetQuality] upsert AS topology edges failed (node=%s): %v", nodeID, err)
 			}
 		}
@@ -239,7 +242,7 @@ func persistTracerouteRecordAndOutcome(
 		ASPathJSON:    encodeUint32SliceJSON(asPath),
 		ErrorMessage:  strings.TrimSpace(tr.Error),
 	}
-	if err := repository.CreateOpenFlareTracerouteRecord(ctx, record); err != nil {
+	if err := networkquality.CreateOpenFlareTracerouteRecord(ctx, record); err != nil {
 		logger.WarnF(ctx, "[NetQuality] persist traceroute record failed (node=%s): %v", nodeID, err)
 	}
 	if !qualityEnabled {
@@ -251,7 +254,7 @@ func persistTracerouteRecordAndOutcome(
 	if !trSuccess && errMsg == "" {
 		errMsg = "traceroute target unreachable or timed out"
 	}
-	if err := repository.RecordOpenFlareProbeTargetOutcome(
+	if err := networkquality.RecordOpenFlareProbeTargetOutcome(
 		ctx, meta.targetID, nodeID, lookupIP, tr.Protocol, meta.port,
 		trSuccess, round2(tr.TotalRTTMs), errMsg, seenAt, autoProbeBackoffBase, autoProbeBackoffMax,
 	); err != nil {
@@ -302,7 +305,7 @@ func persistTracerouteQualitySample(
 		HopCount:            int(tr.HopCount),
 		CapturedAt:          seenAt,
 	}
-	if err := repository.InsertOpenFlareNetworkQualitySample(ctx, sample); err != nil {
+	if err := networkquality.InsertOpenFlareNetworkQualitySample(ctx, sample); err != nil {
 		logger.WarnF(ctx, "[NetQuality] insert traceroute sample failed (node=%s): %v", nodeID, err)
 	}
 }
@@ -319,7 +322,7 @@ func ingestPingBatchResult(ctx context.Context, nodeID, probeID string, ping *pr
 	if !pingSuccess && errMsg == "" {
 		errMsg = "all ping probes timed out or failed"
 	}
-	if err := repository.RecordOpenFlareProbeTargetOutcome(
+	if err := networkquality.RecordOpenFlareProbeTargetOutcome(
 		ctx, meta.targetID, nodeID, lookupIP, ping.Protocol, meta.port,
 		pingSuccess, round2(ping.AvgMs), errMsg, now, autoProbeBackoffBase, autoProbeBackoffMax,
 	); err != nil {
@@ -385,7 +388,7 @@ func ingestPingBatchResult(ctx context.Context, nodeID, probeID string, ping *pr
 		LossRate:            round4(math.Min(1.0, math.Max(0, ping.LossRate/percentDivisor))),
 		CapturedAt:          now,
 	}
-	if err := repository.InsertOpenFlareNetworkQualitySample(ctx, sample); err != nil {
+	if err := networkquality.InsertOpenFlareNetworkQualitySample(ctx, sample); err != nil {
 		logger.WarnF(ctx, "[NetQuality] insert ping_batch sample failed (node=%s): %v", nodeID, err)
 	}
 }
