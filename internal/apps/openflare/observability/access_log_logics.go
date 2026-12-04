@@ -10,7 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
@@ -362,7 +363,7 @@ func GetAccessLogOverview(ctx context.Context, input AccessLogOverviewQuery) (*A
 		Until:  now,
 	}
 
-	summaryRow, err := repository.TrafficSummaryOpenFlareAccessLogs(ctx, query)
+	summaryRow, err := cpobs.TrafficSummaryAccessLogs(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -470,7 +471,7 @@ func valueCountDistribution(
 }
 
 func readValueCountDistribution(ctx context.Context, query model.OpenFlareAccessLogQuery, column string, limit int) ([]DistributionItem, error) {
-	rows, err := repository.ValueCountsOpenFlareAccessLogs(ctx, query, column, limit)
+	rows, err := cpobs.ValueCountsAccessLogs(ctx, query, column, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -561,7 +562,7 @@ func readAccessLogOverviewBuckets(ctx context.Context, now time.Time, hours, buc
 	count := hours * 60 / bucketMinutes
 	start := now.Truncate(step).Add(-time.Duration(count-1) * step)
 	buckets := make([]*model.OpenFlareAccessLogBucketRow, count)
-	rows, err := repository.ListOpenFlareAccessLogBuckets(ctx, model.OpenFlareAccessLogBucketQuery{
+	rows, err := cpobs.ListAccessLogBuckets(ctx, model.OpenFlareAccessLogBucketQuery{
 		NodeID:      query.NodeID,
 		Host:        query.Host,
 		Hosts:       query.Hosts,
@@ -591,11 +592,11 @@ func ListAccessLogs(ctx context.Context, input AccessLogQuery) (*AccessLogList, 
 	if err != nil {
 		return nil, err
 	}
-	logs, err := repository.ListOpenFlareAccessLogs(ctx, modelQuery)
+	logs, err := cpobs.ListAccessLogs(ctx, modelQuery)
 	if err != nil {
 		return nil, err
 	}
-	totalRecords, totalIPs, _, err := repository.CountOpenFlareAccessLogs(ctx, modelQuery)
+	totalRecords, totalIPs, _, err := cpobs.CountAccessLogs(ctx, modelQuery)
 	if err != nil {
 		return nil, err
 	}
@@ -665,15 +666,15 @@ func ListFoldedAccessLogs(ctx context.Context, input AccessLogQuery) (*FoldedAcc
 		SortOrder:   normalized.SortOrder,
 		FoldMinutes: foldMinutes,
 	}
-	items, err := repository.ListOpenFlareAccessLogBuckets(ctx, bucketQuery)
+	items, err := cpobs.ListAccessLogBuckets(ctx, bucketQuery)
 	if err != nil {
 		return nil, err
 	}
-	totalBuckets, err := repository.CountOpenFlareAccessLogBuckets(ctx, bucketQuery)
+	totalBuckets, err := cpobs.CountAccessLogBuckets(ctx, bucketQuery)
 	if err != nil {
 		return nil, err
 	}
-	totalRecords, totalIPs, _, err := repository.CountOpenFlareAccessLogs(ctx, modelQuery)
+	totalRecords, totalIPs, _, err := cpobs.CountAccessLogs(ctx, modelQuery)
 	if err != nil {
 		return nil, err
 	}
@@ -717,7 +718,7 @@ func CleanupAccessLogs(ctx context.Context, input AccessLogCleanupInput) (*Acces
 		return nil, newValidationError("retention_days must be between 1 and 90")
 	}
 	cutoff := time.Now().UTC().Add(-time.Duration(input.RetentionDays) * 24 * time.Hour)
-	deleted, err := repository.DeleteOpenFlareAccessLogsBefore(ctx, cutoff)
+	deleted, err := cpobs.DeleteAccessLogsBefore(ctx, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -794,7 +795,7 @@ func listNodeNameMap(ctx context.Context, logs []*model.OpenFlareAccessLog) (map
 	if len(nodeIDs) == 0 {
 		return map[string]string{}, nil
 	}
-	nodes, err := repository.ListOpenFlareNodesByNodeIDs(ctx, nodeIDs)
+	nodes, err := cpnode.ListNodesByNodeIDs(ctx, nodeIDs)
 	if err != nil {
 		return nil, err
 	}

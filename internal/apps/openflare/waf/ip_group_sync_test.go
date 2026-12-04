@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 
@@ -283,7 +284,7 @@ func seedWAFAccessLogs(t *testing.T, ctx context.Context, loggedAt time.Time, re
 			StatusCode: statusCode,
 		})
 	}
-	require.NoError(t, repository.InsertOpenFlareAccessLogsBatch(ctx, records))
+	require.NoError(t, cpobs.InsertAccessLogsBatch(ctx, records))
 }
 
 func TestParseIPGroupAutoConfigLookback(t *testing.T) {

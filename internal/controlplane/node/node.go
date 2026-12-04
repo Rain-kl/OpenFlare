@@ -16,6 +16,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/node/internal/store"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 )
 
@@ -318,4 +319,29 @@ func RecordApplySummary(ctx context.Context, nodeID, result, version, message st
 	return func() {
 		listener.EmitNodeConnectionChanged(db.WithoutTx(ctx), &previous, previous.Status, "online", now)
 	}, nil
+}
+
+// ListNodes returns all registered nodes ordered newest first.
+func ListNodes(ctx context.Context) ([]model.OpenFlareNode, error) {
+	return store.ListNodes(ctx)
+}
+
+// ListNodesByNodeIDs returns nodes matching any of nodeIDs.
+func ListNodesByNodeIDs(ctx context.Context, nodeIDs []string) ([]model.OpenFlareNode, error) {
+	return store.ListNodesByNodeIDs(ctx, nodeIDs)
+}
+
+// GetNodeByID loads a node by numeric primary key.
+func GetNodeByID(ctx context.Context, id uint) (*model.OpenFlareNode, error) {
+	return store.GetNodeByID(ctx, id)
+}
+
+// GetNodeByNodeID loads a node by its string identifier.
+func GetNodeByNodeID(ctx context.Context, nodeID string) (*model.OpenFlareNode, error) {
+	return store.GetNodeByNodeID(ctx, nodeID)
+}
+
+// GetNodeByAccessToken loads a node by its agent access token.
+func GetNodeByAccessToken(ctx context.Context, token string) (*model.OpenFlareNode, error) {
+	return store.GetNodeByAccessToken(ctx, token)
 }

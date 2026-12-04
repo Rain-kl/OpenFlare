@@ -12,9 +12,9 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/node"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/observability"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/routeidentity"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 const automationTopStatusCodes = 10
@@ -143,11 +143,11 @@ func automationTrafficWindow(input map[string]string, until time.Time) (model.Op
 }
 
 func readTrafficTotals(ctx context.Context, query model.OpenFlareAccessLogQuery) (model.OpenFlareAccessLogTrafficSummary, []observability.DistributionItem, error) {
-	totals, err := repository.TrafficSummaryOpenFlareAccessLogs(ctx, query)
+	totals, err := cpobs.TrafficSummaryAccessLogs(ctx, query)
 	if err != nil {
 		return totals, nil, err
 	}
-	rows, err := repository.ValueCountsOpenFlareAccessLogs(ctx, query, "status_code", automationTopStatusCodes)
+	rows, err := cpobs.ValueCountsAccessLogs(ctx, query, "status_code", automationTopStatusCodes)
 	if err != nil {
 		return totals, nil, err
 	}
@@ -159,7 +159,7 @@ func readTrafficTotals(ctx context.Context, query model.OpenFlareAccessLogQuery)
 }
 
 func readHourlyTraffic(ctx context.Context, query model.OpenFlareAccessLogQuery, hours int) (*observability.AccessLogOverviewTrends, error) {
-	rows, err := repository.ListOpenFlareAccessLogBuckets(ctx, model.OpenFlareAccessLogBucketQuery{
+	rows, err := cpobs.ListAccessLogBuckets(ctx, model.OpenFlareAccessLogBucketQuery{
 		NodeID: query.NodeID, Hosts: query.Hosts, Since: query.Since, Until: query.Until, FoldMinutes: 60,
 	})
 	if err != nil {

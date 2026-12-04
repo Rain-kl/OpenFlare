@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/observability"
+	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
@@ -88,7 +89,7 @@ func siteOverview(ctx context.Context, _ identity, input map[string]string) (any
 			bindings = append(bindings, model.OpenFlareAccessLogSiteBinding{Hostname: domain.Domain, SiteID: route.ID})
 		}
 	}
-	rows, err := repository.SiteTrafficOpenFlareAccessLogs(ctx, query, bindings)
+	rows, err := cpobs.SiteTrafficAccessLogs(ctx, query, bindings)
 	if err != nil {
 		return nil, operationFailed(ctx, "group traffic by site", err)
 	}

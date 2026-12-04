@@ -90,3 +90,72 @@ func RecordHostMetrics(ctx context.Context, nodeID string, snapshot *protocol.No
 	}
 	return sink.Observability.InsertMetricSnapshot(ctx, record)
 }
+
+// ListMetricSnapshotsSince returns raw metric snapshots recorded since the given cutoff.
+func ListMetricSnapshotsSince(ctx context.Context, nodeID string, since time.Time, limit int) ([]*model.OpenFlareMetricSnapshot, error) {
+	s, err := logstore.Active(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.Observability.ListMetricSnapshots(ctx, nodeID, since, limit)
+}
+
+// ListLatestMetricSnapshotsSince returns the newest metric snapshot per node since the cutoff.
+func ListLatestMetricSnapshotsSince(ctx context.Context, nodeID string, since time.Time) ([]*model.OpenFlareMetricSnapshot, error) {
+	s, err := logstore.Active(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.Observability.ListLatestMetricSnapshots(ctx, nodeID, since)
+}
+
+// ListAccessLogHourlySince returns hourly access-log rollups since the cutoff.
+func ListAccessLogHourlySince(ctx context.Context, nodeID string, since time.Time) ([]*model.OpenFlareAccessLogHourly, error) {
+	s, err := logstore.Active(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.Observability.ListAccessLogHourly(ctx, nodeID, since)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]*model.OpenFlareAccessLogHourly, len(rows))
+	for index, row := range rows {
+		result[index] = &model.OpenFlareAccessLogHourly{
+			NodeID:        row.NodeID,
+			Hour:          row.Hour,
+			Host:          row.Host,
+			RequestCount:  row.RequestCount,
+			ErrorCount:    row.ErrorCount,
+			BytesSent:     row.BytesSent,
+			RequestLength: row.RequestLength,
+		}
+	}
+	return result, nil
+}
+
+// ListMetricHourlySince returns hourly metric rollups since the cutoff.
+func ListMetricHourlySince(ctx context.Context, nodeID string, since time.Time) ([]*model.OpenFlareMetricHourly, error) {
+	s, err := logstore.Active(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.Observability.ListMetricHourly(ctx, nodeID, since)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]*model.OpenFlareMetricHourly, len(rows))
+	for index, row := range rows {
+		result[index] = &model.OpenFlareMetricHourly{
+			Hour:                      row.Hour,
+			AverageCPUUsagePercent:    row.AverageCPUUsagePercent,
+			AverageMemoryUsagePercent: row.AverageMemoryUsagePercent,
+			NetworkRxBytes:            row.NetworkRxBytes,
+			NetworkTxBytes:            row.NetworkTxBytes,
+			DiskReadBytes:             row.DiskReadBytes,
+			DiskWriteBytes:            row.DiskWriteBytes,
+			ReportedNodes:             row.ReportedNodes,
+		}
+	}
+	return result, nil
+}

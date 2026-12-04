@@ -11,7 +11,7 @@ import (
 	"time"
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
@@ -80,7 +80,7 @@ type HealthEventCleanupResult struct {
 // GetNodeObservability returns observability details for a node.
 func GetNodeObservability(ctx context.Context, id uint, query NodeQuery) (*NodeView, error) {
 	now := time.Now()
-	node, err := repository.GetOpenFlareNodeByID(ctx, id)
+	node, err := cpnode.GetNodeByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -112,16 +112,16 @@ func GetNodeObservability(ctx context.Context, id uint, query NodeQuery) (*NodeV
 	if !query.Realtime && window >= time.Hour {
 		rawLimit = maxRawMetricQueryRows
 	}
-	rawSnapshots, err := repository.ListOpenFlareMetricSnapshotsSince(ctx, node.NodeID, since, rawLimit)
+	rawSnapshots, err := cpobs.ListMetricSnapshotsSince(ctx, node.NodeID, since, rawLimit)
 	if err != nil {
 		return nil, err
 	}
 	snapshots := downsampleMetricSnapshots(rawSnapshots, since, now, limit)
-	accessLogRegions, err := repository.ListOpenFlareAccessLogRegionCounts(ctx, node.NodeID, since, defaultTrafficDistributionLimit)
+	accessLogRegions, err := cpobs.ListAccessLogRegionCounts(ctx, node.NodeID, since, defaultTrafficDistributionLimit)
 	if err != nil {
 		return nil, err
 	}
-	events, err := repository.ListOpenFlareHealthEvents(ctx, node.NodeID, false, limit)
+	events, err := cpobs.ListHealthEvents(ctx, node.NodeID, false, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -174,11 +174,11 @@ func setCachedNodeObservability(nodeID string, view *NodeView) {
 
 // CleanupHealthEvents removes all health events for a node.
 func CleanupHealthEvents(ctx context.Context, id uint) (*HealthEventCleanupResult, error) {
-	node, err := repository.GetOpenFlareNodeByID(ctx, id)
+	node, err := cpnode.GetNodeByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	deletedCount, err := repository.DeleteOpenFlareHealthEventsByNodeID(ctx, node.NodeID)
+	deletedCount, err := cpobs.DeleteHealthEventsByNodeID(ctx, node.NodeID)
 	if err != nil {
 		return nil, err
 	}

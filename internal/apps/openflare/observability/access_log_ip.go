@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
+	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 // ListFoldedAccessLogIPs returns paginated folded IP summaries.
@@ -31,11 +31,11 @@ func ListFoldedAccessLogIPs(ctx context.Context, input FoldedAccessLogIPQuery) (
 		SortBy:          normalized.SortBy,
 		SortOrder:       normalized.SortOrder,
 	}
-	items, err := repository.ListOpenFlareAccessLogBucketIPs(ctx, modelQuery)
+	items, err := cpobs.ListAccessLogBucketIPs(ctx, modelQuery)
 	if err != nil {
 		return nil, err
 	}
-	totalIP, err := repository.CountOpenFlareAccessLogBucketIPs(ctx, modelQuery)
+	totalIP, err := cpobs.CountAccessLogBucketIPs(ctx, modelQuery)
 	if err != nil {
 		return nil, err
 	}
@@ -83,11 +83,11 @@ func ListAccessLogIPSummaries(ctx context.Context, input AccessLogIPSummaryQuery
 		SortBy:     normalized.SortBy,
 		SortOrder:  normalized.SortOrder,
 	}
-	items, err := repository.ListOpenFlareAccessLogIPSummaries(ctx, query, time.Time{})
+	items, err := cpobs.ListAccessLogIPSummaries(ctx, query, time.Time{})
 	if err != nil {
 		return nil, err
 	}
-	totalIP, err := repository.CountOpenFlareAccessLogIPSummaries(ctx, query)
+	totalIP, err := cpobs.CountAccessLogIPSummaries(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +128,7 @@ func GetAccessLogIPTrend(ctx context.Context, input AccessLogIPTrendQuery) (*Acc
 	if err != nil {
 		return nil, err
 	}
-	points, err := repository.ListOpenFlareAccessLogIPTrend(ctx, model.OpenFlareAccessLogIPTrendQuery{
+	points, err := cpobs.ListAccessLogIPTrend(ctx, model.OpenFlareAccessLogIPTrendQuery{
 		NodeID:        strings.TrimSpace(normalized.NodeID),
 		RemoteAddr:    strings.TrimSpace(normalized.RemoteAddr),
 		Host:          strings.TrimSpace(normalized.Host),
@@ -179,7 +179,7 @@ func GetAccessLogIPAnalysis(ctx context.Context, input AccessLogIPAnalysisQuery)
 		Until:      now,
 	}
 
-	summaryRow, err := repository.TrafficSummaryOpenFlareAccessLogs(ctx, query)
+	summaryRow, err := cpobs.TrafficSummaryAccessLogs(ctx, query)
 	if err != nil {
 		return nil, err
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/observability/internal/store"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 )
 
@@ -67,4 +68,27 @@ func timeFromUnix(unixSeconds int64, fallback time.Time) time.Time {
 		return fallback
 	}
 	return time.Unix(unixSeconds, 0).UTC()
+}
+
+// ListActiveHealthEvents returns active health events across all nodes.
+func ListActiveHealthEvents(ctx context.Context) ([]*model.OpenFlareHealthEvent, error) {
+	return store.ListActiveHealthEvents(ctx, nil)
+}
+
+// ListActiveHealthEventsByNodeIDs returns active health events for the requested node IDs.
+func ListActiveHealthEventsByNodeIDs(ctx context.Context, nodeIDs []string) ([]*model.OpenFlareHealthEvent, error) {
+	if len(nodeIDs) == 0 {
+		return nil, nil
+	}
+	return store.ListActiveHealthEvents(ctx, nodeIDs)
+}
+
+// ListHealthEvents returns health events for nodeID ordered newest first.
+func ListHealthEvents(ctx context.Context, nodeID string, activeOnly bool, limit int) ([]*model.OpenFlareHealthEvent, error) {
+	return store.ListHealthEvents(ctx, nodeID, activeOnly, limit)
+}
+
+// DeleteHealthEventsByNodeID removes all health events recorded for nodeID.
+func DeleteHealthEventsByNodeID(ctx context.Context, nodeID string) (int64, error) {
+	return store.DeleteHealthEventsByNodeID(ctx, nodeID)
 }

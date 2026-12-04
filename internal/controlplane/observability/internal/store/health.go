@@ -86,3 +86,62 @@ func ReconcileHealthEvents(ctx context.Context, nodeID string, reported map[stri
 
 	return nil
 }
+
+// ListActiveHealthEvents returns active health events, optionally filtered to nodeIDs.
+func ListActiveHealthEvents(ctx context.Context, nodeIDs []string) ([]*model.OpenFlareHealthEvent, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var rows []*model.OpenFlareHealthEvent
+	query := conn.Where("status = ?", healthActive)
+	if len(nodeIDs) != 0 {
+		query = query.Where("node_id IN ?", nodeIDs)
+	}
+	if err := query.Order("last_triggered_at desc").Find(&rows).Error; err != nil {
+		if db.IsMissingTableError(err) {
+			return []*model.OpenFlareHealthEvent{}, nil
+		}
+		return nil, err
+	}
+	return rows, nil
+}
+
+// ListHealthEvents returns health events for a node ordered newest first.
+func ListHealthEvents(ctx context.Context, nodeID string, activeOnly bool, limit int) ([]*model.OpenFlareHealthEvent, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	query := conn.Model(&model.OpenFlareHealthEvent{}).Where("node_id = ?", nodeID).Order("last_triggered_at desc")
+	if activeOnly {
+		query = query.Where("status = ?", healthActive)
+	}
+	if limit > 0 {
+		query = query.Limit(limit)
+	}
+	var rows []*model.OpenFlareHealthEvent
+	if err := query.Find(&rows).Error; err != nil {
+		if db.IsMissingTableError(err) {
+			return []*model.OpenFlareHealthEvent{}, nil
+		}
+		return nil, err
+	}
+	return rows, nil
+}
+
+// DeleteHealthEventsByNodeID removes all health events recorded for nodeID.
+func DeleteHealthEventsByNodeID(ctx context.Context, nodeID string) (int64, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return 0, db.ErrDatabaseNotInitialized
+	}
+	result := conn.Where("node_id = ?", nodeID).Delete(&model.OpenFlareHealthEvent{})
+	if result.Error != nil {
+		if db.IsMissingTableError(result.Error) {
+			return 0, nil
+		}
+		return 0, result.Error
+	}
+	return result.RowsAffected, nil
+}

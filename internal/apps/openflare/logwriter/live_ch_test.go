@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/logwriter"
@@ -53,7 +53,7 @@ func TestLiveAppWritePath(t *testing.T) {
 	deadline := time.Now().Add(45 * time.Second)
 	var found bool
 	for time.Now().Before(deadline) {
-		rows, err := repository.ListOpenFlareMetricSnapshotsSince(ctx, nodeID, now.Add(-time.Minute), 10)
+		rows, err := cpobs.ListMetricSnapshotsSince(ctx, nodeID, now.Add(-time.Minute), 10)
 		if err != nil {
 			t.Fatalf("ListOpenFlareMetricSnapshotsSince: %v", err)
 		}
@@ -68,7 +68,7 @@ func TestLiveAppWritePath(t *testing.T) {
 		t.Fatal("metric snapshot not visible in ClickHouse after flush wait")
 	}
 
-	latest, err := repository.ListOpenFlareLatestMetricSnapshotsSince(ctx, "", now.Add(-time.Hour))
+	latest, err := cpobs.ListLatestMetricSnapshotsSince(ctx, "", now.Add(-time.Hour))
 	if err != nil {
 		t.Fatalf("ListOpenFlareLatestMetricSnapshotsSince: %v", err)
 	}
