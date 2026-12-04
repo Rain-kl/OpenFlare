@@ -1,0 +1,65 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: Elastic-2.0
+
+package store
+
+import (
+	"context"
+	"time"
+
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+// SaveRuntime updates runtime fields while the authenticated engine and token still match.
+func SaveRuntime(ctx context.Context, id uint, accessToken, engine, status, runtimeStatus string, lastSeenAt *time.Time, changes map[string]any) (*model.OpenFlareNode, error) {
+	conn := db.DB(db.WithPrimaryReads(ctx))
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	query := conn.Model(&model.OpenFlareNode{}).
+		Where("id = ? AND engine = ? AND access_token = ?", id, engine, accessToken)
+	previous := &model.OpenFlareNode{Status: status, OpenrestyStatus: runtimeStatus, LastSeenAt: lastSeenAt}
+	return updateOpenFlareNodeRuntime(query, previous, changes)
+}
+
+func updateOpenFlareNodeRuntime(query *gorm.DB, previous *model.OpenFlareNode, changes map[string]any) (*model.OpenFlareNode, error) {
+	for {
+		if previous == nil {
+			previous = new(model.OpenFlareNode)
+			if err := query.Session(&gorm.Session{}).
+				Select("node_id", "name", "node_type", "status", "openresty_status", "last_seen_at", "quarantined_at").
+				Take(previous).Error; err != nil {
+				return nil, err
+			}
+		}
+		result := query.Session(&gorm.Session{}).
+			Where("status = ? AND openresty_status = ?", previous.Status, previous.OpenrestyStatus).
+			Updates(changes)
+		if result.Error != nil {
+			return nil, result.Error
+		}
+		if result.RowsAffected != 0 {
+			return previous, nil
+		}
+		previous = nil
+	}
+}
+
+// MarkExpiredOffline claims newly expired nodes before notifying subscribers.
+func MarkExpiredOffline(ctx context.Context, now time.Time) ([]model.OpenFlareNode, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var nodes []model.OpenFlareNode
+	err := conn.Model(&nodes).Clauses(clause.Returning{Columns: []clause.Column{
+		{Name: "node_id"}, {Name: "name"}, {Name: "node_type"},
+	}}).
+		Where("status = ? AND (quarantined_at IS NULL OR quarantined_at = ?)", "online", time.Time{}).
+		Where("last_seen_at < ? AND last_seen_at <> ?", now.Add(-model.OpenFlareNodeHeartbeatTimeout), time.Time{}).
+		UpdateColumn("status", "offline").Error
+	return nodes, err
+}
