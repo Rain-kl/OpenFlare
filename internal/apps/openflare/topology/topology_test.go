@@ -35,8 +35,8 @@ func setupTopologyTestDB(t *testing.T) (context.Context, *gorm.DB) {
 		&model.TunnelAttachment{},
 		&model.TunnelService{},
 		&fixtures.ProxyRoute{},
-		&model.ComputeEdgeAttachment{},
-		&model.ComputePathObservation{},
+		&fixtures.ComputeEdgeAttachment{},
+		&fixtures.ComputePathObservation{},
 	))
 	return context.Background(), gdb
 }
@@ -102,7 +102,7 @@ func TestTopologyProjectsOnlyRealComputeObservationsAndDiagnosticStates(t *testi
 		},
 	}))
 	obsTime := now
-	require.NoError(t, db.Create(&model.ComputeEdgeAttachment{
+	require.NoError(t, db.Create(&fixtures.ComputeEdgeAttachment{
 		ComputeNodeID: isolatedCompute.ID, EdgeNodeID: edge.ID,
 		ServiceName: fmt.Sprintf("compute_node_%d", isolatedCompute.ID),
 		Transport:   model.TunnelTransportNoise, SessionToken: "cmp_tok",

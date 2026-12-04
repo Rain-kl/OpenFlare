@@ -6,6 +6,7 @@ package migrator
 import (
 	"context"
 	"fmt"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,11 +71,11 @@ func testComputeConvergenceForDialect(
 		report, err := runRelationalMigrations(conn, dialect, dialect, directory)
 		require.NoError(t, err)
 		require.True(t, report.Applied)
-		require.True(t, conn.Migrator().HasTable(&model.ComputeTarget{}))
-		require.True(t, conn.Migrator().HasTable(&model.ComputeTargetNode{}))
-		require.False(t, conn.Migrator().HasColumn(&model.ComputeProject{}, "active_deployment_id"))
-		require.False(t, conn.Migrator().HasColumn(&model.ComputeDeployment{}, "executor_node_id"))
-		require.False(t, conn.Migrator().HasColumn(&model.ComputePreparation{}, "reserved_until"))
+		require.True(t, conn.Migrator().HasTable(&fixtures.ComputeTarget{}))
+		require.True(t, conn.Migrator().HasTable(&fixtures.ComputeTargetNode{}))
+		require.False(t, conn.Migrator().HasColumn(&fixtures.ComputeProject{}, "active_deployment_id"))
+		require.False(t, conn.Migrator().HasColumn(&fixtures.ComputeDeployment{}, "executor_node_id"))
+		require.False(t, conn.Migrator().HasColumn(&fixtures.ComputePreparation{}, "reserved_until"))
 	})
 
 	t.Run("adopts a515cf63 active package and replica", func(t *testing.T) {
@@ -134,7 +135,7 @@ func testComputeConvergenceForDialect(
 		require.True(t, report.Applied)
 
 		require.False(t, conn.Migrator().HasTable("of_compute_relay_attachments"))
-		var sessions []model.ComputeEdgeAttachment
+		var sessions []fixtures.ComputeEdgeAttachment
 		require.NoError(t, conn.Find(&sessions).Error)
 		require.Len(t, sessions, 1)
 		require.EqualValues(t, 12, sessions[0].EdgeNodeID)
@@ -152,7 +153,7 @@ func testComputeConvergenceForDialect(
 		require.EqualValues(t, 31, project.Targets[0].DeploymentID)
 		require.EqualValues(t, 3, project.Targets[0].Revision)
 
-		var replica model.ComputePreparation
+		var replica fixtures.ComputePreparation
 		require.NoError(t, conn.Where("deployment_id = 31 AND executor_node_id = 11").Take(&replica).Error)
 		require.EqualValues(t, 0, replica.RegionID)
 		require.True(t, replica.Serving)
@@ -160,7 +161,7 @@ func testComputeConvergenceForDialect(
 		require.EqualValues(t, 4, replica.Attempt)
 
 		var pendingCount int64
-		require.NoError(t, conn.Model(&model.ComputePreparation{}).Where("deployment_id = 32").Count(&pendingCount).Error)
+		require.NoError(t, conn.Model(&fixtures.ComputePreparation{}).Where("deployment_id = 32").Count(&pendingCount).Error)
 		require.Zero(t, pendingCount)
 
 		// Verify both rolling and legacy Edge routing read the adopted active deployment.
@@ -221,20 +222,20 @@ func testComputeConvergenceForDialect(
 		var legacyReplicas int64
 		require.NoError(t, conn.Table("of_compute_replicas").Where("deployment_id = ? AND region_id IS NULL", 61).Count(&legacyReplicas).Error)
 		require.EqualValues(t, 1, legacyReplicas)
-		require.True(t, conn.Migrator().HasColumn(&model.ComputeProject{}, "active_deployment_id"))
+		require.True(t, conn.Migrator().HasColumn(&fixtures.ComputeProject{}, "active_deployment_id"))
 
 		require.NoError(t, conn.Exec("UPDATE of_compute_projects SET owner_user_id = ? WHERE id = 51", other.ID).Error)
 		require.NoError(t, conn.Exec("UPDATE of_nodes SET owner_user_id = ? WHERE id = 11", other.ID).Error)
 		_, err = runRelationalMigrations(conn, dialect, dialect, directory)
 		require.NoError(t, err)
-		var project model.ComputeProject
+		var project fixtures.ComputeProject
 		require.NoError(t, conn.First(&project, 51).Error)
 		require.False(t, project.Stopped)
 		require.Zero(t, project.RuntimeGeneration)
-		var target model.ComputeTarget
+		var target fixtures.ComputeTarget
 		require.NoError(t, conn.Where("project_id = ? AND region_id = ?", 51, 0).Take(&target).Error)
 		require.EqualValues(t, 61, target.DeploymentID)
-		var replica model.ComputePreparation
+		var replica fixtures.ComputePreparation
 		require.NoError(t, conn.Where("deployment_id = ? AND executor_node_id = ?", 61, 11).Take(&replica).Error)
 		require.True(t, replica.Serving)
 	})

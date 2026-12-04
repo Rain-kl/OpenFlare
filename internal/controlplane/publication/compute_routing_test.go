@@ -45,15 +45,15 @@ func TestComputeEdgeIngressRoutesOnlyVerifiedOwnerAttachments(t *testing.T) {
 			require.NoError(t, conn.Create(n).Error)
 		}
 
-		project := model.ComputeProject{Name: "edge-ingress-app", OwnerUserID: 42, IntentRevision: 1}
+		project := fixtures.ComputeProject{Name: "edge-ingress-app", OwnerUserID: 42, IntentRevision: 1}
 		require.NoError(t, conn.Create(&project).Error)
-		dep := model.ComputeDeployment{ProjectID: project.ID, UploadID: 1, Runtime: "wasi-http", PackageSHA256: "abc", PackageSize: 12}
+		dep := fixtures.ComputeDeployment{ProjectID: project.ID, UploadID: 1, Runtime: "wasi-http", PackageSHA256: "abc", PackageSize: 12}
 		require.NoError(t, conn.Create(&dep).Error)
-		require.NoError(t, conn.Create(&model.ComputeTarget{
+		require.NoError(t, conn.Create(&fixtures.ComputeTarget{
 			ProjectID: project.ID, RegionID: 0, DeploymentID: dep.ID, Revision: 1,
 		}).Error)
 		readyUntil := now.Add(time.Minute)
-		require.NoError(t, conn.Create(&model.ComputePreparation{
+		require.NoError(t, conn.Create(&fixtures.ComputePreparation{
 			DeploymentID: dep.ID, ExecutorNodeID: executor.ID, RegionID: 0, Revision: 1, Serving: true, ReadyUntil: &readyUntil,
 		}).Error)
 		require.NoError(t, conn.Create(&fixtures.ProxyRoute{
@@ -144,15 +144,15 @@ func TestComputeUnixAndMeshPaths(t *testing.T) {
 		}
 		require.NoError(t, conn.Create(&executor).Error)
 
-		project := model.ComputeProject{Name: "App", OwnerUserID: 42}
+		project := fixtures.ComputeProject{Name: "App", OwnerUserID: 42}
 		require.NoError(t, conn.Create(&project).Error)
-		dep := model.ComputeDeployment{ProjectID: project.ID, UploadID: 1, Runtime: "wasi-http", PackageSHA256: "abc", PackageSize: 12}
+		dep := fixtures.ComputeDeployment{ProjectID: project.ID, UploadID: 1, Runtime: "wasi-http", PackageSHA256: "abc", PackageSize: 12}
 		require.NoError(t, conn.Create(&dep).Error)
-		require.NoError(t, conn.Create(&model.ComputeTarget{
+		require.NoError(t, conn.Create(&fixtures.ComputeTarget{
 			ProjectID: project.ID, RegionID: 0, DeploymentID: dep.ID, Revision: 1,
 		}).Error)
 		readyUntil := now.Add(30 * time.Second)
-		require.NoError(t, conn.Create(&model.ComputePreparation{
+		require.NoError(t, conn.Create(&fixtures.ComputePreparation{
 			DeploymentID: dep.ID, ExecutorNodeID: executor.ID, RegionID: 0, Revision: 1, Serving: true, ReadyUntil: &readyUntil,
 		}).Error)
 		require.NoError(t, conn.Create(&fixtures.ProxyRoute{
@@ -222,9 +222,9 @@ func TestComputeUnixAndMeshPaths(t *testing.T) {
 		require.NotEmpty(t, meshPath.Grant)
 
 		// Verify rolling vs non-rolling separation on a second deployment revision in region 0 and regional targets.
-		dep2 := model.ComputeDeployment{ProjectID: project.ID, UploadID: 2, Runtime: "wasi-http", PackageSHA256: "def", PackageSize: 16}
+		dep2 := fixtures.ComputeDeployment{ProjectID: project.ID, UploadID: 2, Runtime: "wasi-http", PackageSHA256: "def", PackageSize: 16}
 		require.NoError(t, conn.Create(&dep2).Error)
-		require.NoError(t, conn.Model(&model.ComputeTarget{}).Where("project_id = ? AND region_id = 0", project.ID).
+		require.NoError(t, conn.Model(&fixtures.ComputeTarget{}).Where("project_id = ? AND region_id = 0", project.ID).
 			Updates(map[string]any{"deployment_id": dep2.ID, "revision": 2}).Error)
 		rollingActive, rollingRoutes, _, err := BuildRollingComputeRouting(ctx, remoteCtx)
 		require.NoError(t, err)
@@ -240,7 +240,7 @@ func TestComputeUnixAndMeshPaths(t *testing.T) {
 		require.Empty(t, nonRollingRoutes)
 
 		// Restore target to dep and verify quarantine suppresses OFC path.
-		require.NoError(t, conn.Model(&model.ComputeTarget{}).Where("project_id = ? AND region_id = 0", project.ID).
+		require.NoError(t, conn.Model(&fixtures.ComputeTarget{}).Where("project_id = ? AND region_id = 0", project.ID).
 			Updates(map[string]any{"deployment_id": dep.ID, "revision": 1}).Error)
 		require.NoError(t, conn.Model(&localEdge).Update("quarantined_at", &now).Error)
 		_, remoteRoutes, _, err = BuildComputeRouting(ctx, remoteCtx)
@@ -248,7 +248,7 @@ func TestComputeUnixAndMeshPaths(t *testing.T) {
 		require.Empty(t, remoteRoutes)
 
 		// The published pointer remains authoritative when every replica loses readiness.
-		require.NoError(t, conn.Model(&model.ComputePreparation{}).Where("deployment_id = ?", dep.ID).
+		require.NoError(t, conn.Model(&fixtures.ComputePreparation{}).Where("deployment_id = ?", dep.ID).
 			Update("ready_until", nil).Error)
 		active, remoteRoutes, _, err = BuildComputeRouting(ctx, remoteCtx)
 		require.NoError(t, err)

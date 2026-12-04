@@ -6,6 +6,7 @@ package compute
 import (
 	"context"
 	"fmt"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"testing"
 	"time"
 
@@ -47,7 +48,7 @@ func TestComputeDomainLifecycleAndFencingDualDB(t *testing.T) {
 		}
 		require.NoError(t, conn.Create(&otherExec).Error)
 
-		dep := model.ComputeDeployment{
+		dep := fixtures.ComputeDeployment{
 			ProjectID:     project.ID,
 			UploadID:      1001,
 			Runtime:       "wasi-http",

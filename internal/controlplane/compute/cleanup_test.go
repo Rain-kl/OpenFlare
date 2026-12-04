@@ -5,6 +5,7 @@ package compute
 
 import (
 	"context"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"testing"
 	"time"
 
@@ -21,16 +22,16 @@ func TestCleanupComputePackagesRetainsServingAndStagedVersions(t *testing.T) {
 		ctx := t.Context()
 		now := time.Now().UTC()
 		old := now.Add(-2 * time.Minute)
-		project := model.ComputeProject{Name: "application", OwnerUserID: 21}
+		project := fixtures.ComputeProject{Name: "application", OwnerUserID: 21}
 		require.NoError(t, conn.Create(&project).Error)
-		newVersion := func(id uint64, key string, targeted *time.Time) model.ComputeDeployment {
+		newVersion := func(id uint64, key string, targeted *time.Time) fixtures.ComputeDeployment {
 			t.Helper()
 			rec := model.Upload{
 				ID: id, UserID: project.OwnerUserID, FilePath: key,
 				Status: model.UploadStatusUsed, Type: upload.ReservedComputeDeploymentType, FileSize: 10,
 			}
 			require.NoError(t, conn.Create(&rec).Error)
-			deployment := model.ComputeDeployment{ProjectID: project.ID, UploadID: id, LastTargetedAt: targeted}
+			deployment := fixtures.ComputeDeployment{ProjectID: project.ID, UploadID: id, LastTargetedAt: targeted}
 			require.NoError(t, conn.Create(&deployment).Error)
 			return deployment
 		}
@@ -40,9 +41,9 @@ func TestCleanupComputePackagesRetainsServingAndStagedVersions(t *testing.T) {
 		unused := newVersion(4, "compute/new", nil)
 		shared := newVersion(5, "compute/shared", &old)
 		grace := newVersion(6, "compute/recent", &now)
-		require.NoError(t, conn.Create(&model.ComputeTarget{ProjectID: project.ID, DeploymentID: desired.ID, Revision: 2}).Error)
+		require.NoError(t, conn.Create(&fixtures.ComputeTarget{ProjectID: project.ID, DeploymentID: desired.ID, Revision: 2}).Error)
 		ready := now.Add(20 * time.Second)
-		require.NoError(t, conn.Create(&model.ComputePreparation{DeploymentID: serving.ID, ExecutorNodeID: 20, Serving: true, ReadyUntil: &ready}).Error)
+		require.NoError(t, conn.Create(&fixtures.ComputePreparation{DeploymentID: serving.ID, ExecutorNodeID: 20, Serving: true, ReadyUntil: &ready}).Error)
 		require.NoError(t, conn.Create(&model.Upload{ID: 7, UserID: 33, FilePath: "compute/shared", Status: model.UploadStatusUsed, Type: "generic"}).Error)
 
 		var deleted []string
@@ -67,19 +68,19 @@ func TestCleanupComputePackagesRetainsServingAndStagedVersions(t *testing.T) {
 		require.NoError(t, err)
 
 		require.Equal(t, []string{"compute/old"}, deleted)
-		for _, deployment := range []model.ComputeDeployment{retired, shared} {
-			var stored model.ComputeDeployment
+		for _, deployment := range []fixtures.ComputeDeployment{retired, shared} {
+			var stored fixtures.ComputeDeployment
 			require.NoError(t, conn.First(&stored, deployment.ID).Error)
 			require.Zero(t, stored.UploadID)
 		}
-		for _, deployment := range []model.ComputeDeployment{serving, desired, unused, grace} {
-			var stored model.ComputeDeployment
+		for _, deployment := range []fixtures.ComputeDeployment{serving, desired, unused, grace} {
+			var stored fixtures.ComputeDeployment
 			require.NoError(t, conn.First(&stored, deployment.ID).Error)
 			require.Equal(t, deployment.UploadID, stored.UploadID)
 		}
 
 		// Non-zero upload_id values remain uniquely constrained while multiple retired upload_id = 0 rows coexist.
-		dupErr := conn.Create(&model.ComputeDeployment{
+		dupErr := conn.Create(&fixtures.ComputeDeployment{
 			ProjectID: project.ID, UploadID: desired.UploadID, Runtime: "wasi-http",
 		}).Error
 		require.Error(t, dupErr)
