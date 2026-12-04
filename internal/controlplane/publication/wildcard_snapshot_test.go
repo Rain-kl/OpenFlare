@@ -6,6 +6,7 @@ package publication
 import (
 	"context"
 	"encoding/json"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"slices"
 	"strings"
 	"testing"
@@ -15,14 +16,13 @@ import (
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 )
 
 func TestWildcardDomainConfigBundle(t *testing.T) {
 	t.Cleanup(setupConfigVersionTestDB(t))
 	ctx := context.Background()
-	if err := db.DB(ctx).AutoMigrate(&model.TLSCertificate{}); err != nil {
+	if err := db.DB(ctx).AutoMigrate(&fixtures.TLSCertificate{}); err != nil {
 		t.Fatal(err)
 	}
 	oldSecret := config.Config.App.SessionSecret

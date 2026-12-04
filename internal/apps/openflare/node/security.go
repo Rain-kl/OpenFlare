@@ -80,7 +80,7 @@ func ListNodeCertificateDeliveries(ctx context.Context, id uint) ([]CertificateD
 	if err != nil {
 		return nil, err
 	}
-	certByID := make(map[uint]model.TLSCertificate, len(certs))
+	certByID := make(map[uint]cpcert.TLSCertificate, len(certs))
 	for _, cert := range certs {
 		certByID[cert.ID] = cert
 	}

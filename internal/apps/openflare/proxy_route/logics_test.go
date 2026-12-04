@@ -33,7 +33,7 @@ func setupProxyRouteTestDB(t *testing.T) func() {
 		&fixtures.Origin{},
 		&fixtures.Zone{},
 		&fixtures.ZoneDomain{},
-		&model.TLSCertificate{},
+		&fixtures.TLSCertificate{},
 	))
 	db.SetDB(sqliteDB)
 	return func() { db.SetDB(nil) }

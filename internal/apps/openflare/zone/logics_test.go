@@ -35,7 +35,7 @@ func setupZoneDB(t *testing.T) context.Context {
 	t.Helper()
 	conn, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
 	require.NoError(t, err)
-	require.NoError(t, conn.AutoMigrate(&fixtures.Zone{}, &fixtures.ZoneDomain{}, &model.TLSCertificate{}, &model.CFPointingGroup{}, &model.CFPointingMember{}))
+	require.NoError(t, conn.AutoMigrate(&fixtures.Zone{}, &fixtures.ZoneDomain{}, &fixtures.TLSCertificate{}, &model.CFPointingGroup{}, &model.CFPointingMember{}))
 	db.SetDB(conn)
 	t.Cleanup(func() { db.SetDB(nil) })
 	return context.Background()

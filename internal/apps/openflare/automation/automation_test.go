@@ -260,7 +260,7 @@ func TestOperationsWorkflow(t *testing.T) {
 	invoke("openflare_site_create", args, false)
 	key, err := x509.MarshalPKCS8PrivateKey(server.TLS.Certificates[0].PrivateKey)
 	require.NoError(t, err)
-	certificate := &model.TLSCertificate{
+	certificate := &cpcert.TLSCertificate{
 		Name: "Test certificate", PrimaryDomain: "*.example.com",
 		CertPEM:   string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})),
 		KeyPEM:    string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})),

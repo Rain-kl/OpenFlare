@@ -13,7 +13,6 @@ import (
 	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // SettingsPatch changes only fields explicitly supplied by the caller.
@@ -141,7 +140,7 @@ func validateSettingsTLS(ctx context.Context, route *cpsite.ProxyRoute, https *b
 	if len(domains) == 0 {
 		return invalidSiteSettings(errors.New(errProxyRouteZoneDomainsRequired))
 	}
-	if err := validateBoundCertificates(domains, func(id uint) (*model.TLSCertificate, error) {
+	if err := validateBoundCertificates(domains, func(id uint) (*cpcert.TLSCertificate, error) {
 		return cpcert.GetCertificateByID(ctx, id)
 	}); err != nil {
 		var apiErr *apiError
