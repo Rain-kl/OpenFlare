@@ -15,9 +15,9 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/proxy_route"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/zone"
+	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/routeidentity"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 // ZoneSummary identifies a registered root domain.
@@ -279,7 +279,7 @@ func createDomain(ctx context.Context, _ identity, input map[string]string) (any
 // @x-automation {"cli":"certificate list","scope":"sites:read","effect":"read"}
 // @Router /api/v1/automation/certificates [get]
 func listCertificates(ctx context.Context, _ identity, _ map[string]string) (any, *operationError) {
-	items, err := repository.ListTLSCertificates(ctx)
+	items, err := cpcert.ListCertificates(ctx)
 	if err != nil {
 		return nil, operationFailed(ctx, "list certificates", err)
 	}

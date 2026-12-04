@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
@@ -221,7 +222,7 @@ func loadRollupInputs(ctx context.Context, now time.Time) (*rollupInputs, error)
 		logger.WarnF(ctx, "[NetQuality] list recent traceroute records warning: %v", err)
 		traces = nil
 	}
-	nodes, err := repository.ListOpenFlareNodes(ctx)
+	nodes, err := cpnode.ListNodes(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list nodes: %w", err)
 	}

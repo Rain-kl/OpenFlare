@@ -14,9 +14,9 @@ import (
 	"strconv"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
@@ -135,7 +135,7 @@ func describeOFCNeighbors(ctx context.Context, node *model.OpenFlareNode) (map[s
 }
 
 func listOFCNeighbors(ctx context.Context, node *model.OpenFlareNode, since time.Time) ([]protocol.OFCNeighbor, error) {
-	peers, err := repository.ListOpenFlareOFCNeighbors(ctx, node, since)
+	peers, err := cpnode.ListOFCNeighbors(ctx, node, since)
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +161,7 @@ func describeOFCFillOwners(ctx context.Context, node *model.OpenFlareNode) (map[
 	if node.OFCPeerPort == 0 || !ofcEligible(node) {
 		return nil, nil
 	}
-	candidates, err := repository.ListOpenFlareOFCFillCandidates(ctx, node.OFCScope(), time.Now().UTC().Add(-ofcPeerLifetime))
+	candidates, err := cpnode.ListOFCFillCandidates(ctx, node.OFCScope(), time.Now().UTC().Add(-ofcPeerLifetime))
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,200 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: Elastic-2.0
+
+// Package store isolates TLS certificate, ACME account, and cert delivery persistence inside internal/controlplane/certificate.
+package store
+
+import (
+	"context"
+	"errors"
+
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+// ListCertificates lists all TLS certificate rows ordered newest first.
+func ListCertificates(ctx context.Context) ([]model.TLSCertificate, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var certificates []model.TLSCertificate
+	if err := conn.Order("id desc").Find(&certificates).Error; err != nil {
+		return nil, err
+	}
+	return certificates, nil
+}
+
+// GetCertificateByID loads one certificate by primary key.
+func GetCertificateByID(ctx context.Context, id uint) (*model.TLSCertificate, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var certificate model.TLSCertificate
+	if err := conn.First(&certificate, id).Error; err != nil {
+		return nil, err
+	}
+	return &certificate, nil
+}
+
+// ListCertificatesByIDs batch-loads certificates by primary key.
+func ListCertificatesByIDs(ctx context.Context, ids []uint) ([]model.TLSCertificate, error) {
+	if len(ids) == 0 {
+		return []model.TLSCertificate{}, nil
+	}
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var certificates []model.TLSCertificate
+	if err := conn.Where("id IN ?", ids).Find(&certificates).Error; err != nil {
+		return nil, err
+	}
+	return certificates, nil
+}
+
+// CreateCertificate creates a TLS certificate row.
+func CreateCertificate(ctx context.Context, certificate *model.TLSCertificate) error {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return db.ErrDatabaseNotInitialized
+	}
+	return conn.Create(certificate).Error
+}
+
+// SaveCertificate updates a TLS certificate row.
+func SaveCertificate(ctx context.Context, certificate *model.TLSCertificate) error {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return db.ErrDatabaseNotInitialized
+	}
+	return conn.Save(certificate).Error
+}
+
+// DeleteCertificate removes a TLS certificate row by ID.
+func DeleteCertificate(ctx context.Context, id uint) error {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return db.ErrDatabaseNotInitialized
+	}
+	return conn.Delete(&model.TLSCertificate{}, id).Error
+}
+
+// CountCertificatesByDNSAccountID counts certificates referencing dnsAccountID.
+func CountCertificatesByDNSAccountID(ctx context.Context, dnsAccountID uint) (int64, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return 0, db.ErrDatabaseNotInitialized
+	}
+	var count int64
+	if err := conn.Model(&model.TLSCertificate{}).Where("dns_account_id = ?", dnsAccountID).Count(&count).Error; err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+// GetAcmeAccountByID loads an ACME account by primary key.
+func GetAcmeAccountByID(ctx context.Context, id uint) (*model.AcmeAccount, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var account model.AcmeAccount
+	if err := conn.First(&account, id).Error; err != nil {
+		return nil, err
+	}
+	return &account, nil
+}
+
+// CreateAcmeAccount inserts a new ACME account row.
+func CreateAcmeAccount(ctx context.Context, account *model.AcmeAccount) error {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return db.ErrDatabaseNotInitialized
+	}
+	return conn.Create(account).Error
+}
+
+// SaveAcmeAccount saves updates to an existing ACME account row.
+func SaveAcmeAccount(ctx context.Context, account *model.AcmeAccount) error {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return db.ErrDatabaseNotInitialized
+	}
+	return conn.Save(account).Error
+}
+
+// GetDefaultAcmeAccount returns the first ACME account, creating a default placeholder if empty.
+func GetDefaultAcmeAccount(ctx context.Context) (*model.AcmeAccount, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var account model.AcmeAccount
+	err := conn.Order("id asc").First(&account).Error
+	if err == nil {
+		return &account, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	account = model.AcmeAccount{
+		Email: "admin@openflare.dev",
+	}
+	if err = conn.Create(&account).Error; err != nil {
+		return nil, err
+	}
+	return &account, nil
+}
+
+// UpsertNodeCertDeliveries persists memory-key delivery audit records for edge nodes.
+func UpsertNodeCertDeliveries(ctx context.Context, deliveries []model.OpenFlareNodeCertDelivery) error {
+	if len(deliveries) == 0 {
+		return nil
+	}
+	conn := db.DB(ctx)
+	if conn == nil {
+		return db.ErrDatabaseNotInitialized
+	}
+	return conn.Clauses(clause.OnConflict{
+		Columns: []clause.Column{
+			{Name: "node_id"},
+			{Name: "certificate_id"},
+			{Name: "cert_sha256"},
+		},
+		DoUpdates: clause.Assignments(map[string]any{
+			"release_sequence":  gorm.Expr("excluded.release_sequence"),
+			"last_delivered_at": gorm.Expr("excluded.last_delivered_at"),
+			"delivery_count":    gorm.Expr("of_node_cert_deliveries.delivery_count + 1"),
+		}),
+	}).Create(&deliveries).Error
+}
+
+// ListNodeCertDeliveriesByNodeID returns certificate delivery audit rows for one node.
+func ListNodeCertDeliveriesByNodeID(ctx context.Context, nodeID string) ([]model.OpenFlareNodeCertDelivery, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var deliveries []model.OpenFlareNodeCertDelivery
+	if err := conn.Where("node_id = ?", nodeID).Order("last_delivered_at desc, id desc").Find(&deliveries).Error; err != nil {
+		return nil, err
+	}
+	return deliveries, nil
+}
+
+// ListNodeCertDeliveriesByCertificateID returns delivery audit rows for one certificate.
+func ListNodeCertDeliveriesByCertificateID(ctx context.Context, certID uint) ([]model.OpenFlareNodeCertDelivery, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var deliveries []model.OpenFlareNodeCertDelivery
+	if err := conn.Where("certificate_id = ?", certID).Order("last_delivered_at desc, id desc").Find(&deliveries).Error; err != nil {
+		return nil, err
+	}
+	return deliveries, nil
+}

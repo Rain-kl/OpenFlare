@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/miekg/dns"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,10 +23,10 @@ func TestEmbeddedGoDNSServerAQuadANSAndECSScope(t *testing.T) {
 	ctx := context.Background()
 
 	now := time.Now().UTC()
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
 		NodeID: "edge-fast", Name: "HK Fast", IP: "203.0.113.10", Status: "online", NodeType: "edge_node", LastSeenAt: &now, CapacityWeight: 100,
 	}))
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
 		NodeID: "edge-v6", Name: "HK IPv6", IP: "2001:db8::10", Status: "online", NodeType: "edge_node", LastSeenAt: &now, CapacityWeight: 100,
 	}))
 

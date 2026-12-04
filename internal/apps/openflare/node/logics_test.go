@@ -14,10 +14,10 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 
 	cf "github.com/Rain-kl/OpenFlare/internal/apps/openflare/cloudflare"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	infrasettings "github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -149,7 +149,7 @@ func TestDeleteNode(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, DeleteNode(ctx, created.ID))
-	_, err = repository.GetOpenFlareNodeByID(ctx, created.ID)
+	_, err = cpnode.GetNodeByID(ctx, created.ID)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
 }
@@ -228,10 +228,10 @@ func TestRequestAgentUpdateWithPreviewTag(t *testing.T) {
 
 	created, err := CreateNode(ctx, Input{Name: "edge-update-agent", NodeType: "edge_node"})
 	require.NoError(t, err)
-	record, err := repository.GetOpenFlareNodeByID(ctx, created.ID)
+	record, err := cpnode.GetNodeByID(ctx, created.ID)
 	require.NoError(t, err)
 	record.CapabilitiesJSON = "[\"edge_self_update_v1\"]"
-	require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, record, "capabilities_json"))
+	require.NoError(t, cpnode.UpdateNodeFields(ctx, record, "capabilities_json"))
 
 	originalClient := setReleaseHTTPClientForTest(&http.Client{
 		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -383,11 +383,11 @@ func TestRequestPingoraUpdatePinsLatestEdgeRelease(t *testing.T) {
 	_, err = RequestAgentUpdate(ctx, created.ID, AgentUpdateInput{})
 	require.ErrorContains(t, err, errEdgeUpdateUnsupported)
 
-	record, err := repository.GetOpenFlareNodeByID(ctx, created.ID)
+	record, err := cpnode.GetNodeByID(ctx, created.ID)
 	require.NoError(t, err)
 	record.CapabilitiesJSON = "[\"edge_self_update_v1\"]"
 	record.Version = "0.2.0-rc.1"
-	require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, record, "capabilities_json", "version"))
+	require.NoError(t, cpnode.UpdateNodeFields(ctx, record, "capabilities_json", "version"))
 
 	original := setReleaseHTTPClientForTest(&http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		assert.Equal(t, "https://api.github.com/repos/Rain-kl/OpenFlare/releases?per_page=100", req.URL.String())

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
@@ -86,7 +86,7 @@ func ListPage(ctx context.Context, input ListQuery) (*ListResult, error) {
 		return nil, err
 	}
 	now := time.Now()
-	nodes, total, err := repository.ListOpenFlareNodePage(ctx, model.OpenFlareNodeListQuery{
+	nodes, total, err := cpnode.ListNodePage(ctx, model.OpenFlareNodeListQuery{
 		Page: query.Page, PageSize: query.PageSize, Search: query.Search, Status: query.Status, NodeType: query.NodeType, Now: now,
 	})
 	if err != nil {
@@ -108,7 +108,7 @@ func ListPage(ctx context.Context, input ListQuery) (*ListResult, error) {
 
 // GetNode returns a single node with the same latest apply metadata as the list.
 func GetNode(ctx context.Context, id uint) (*View, error) {
-	node, err := repository.GetOpenFlareNodeByID(ctx, id)
+	node, err := cpnode.GetNodeByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}

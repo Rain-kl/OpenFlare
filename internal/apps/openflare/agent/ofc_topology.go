@@ -10,10 +10,10 @@ import (
 	"slices"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
@@ -37,14 +37,14 @@ func refreshOFCTopology(ctx context.Context, node *model.OpenFlareNode) {
 	ctx, cancel := context.WithTimeout(db.WithPrimaryReads(ctx), ofcTopologyWorkBudget)
 	defer cancel()
 	scope := node.OFCScope()
-	err := repository.RefreshOpenFlareOFCTopology(ctx, scope.Key(), ofcTopologyTick, func(raw string) (string, error) {
+	err := cpnode.RefreshOFCTopology(ctx, scope.Key(), ofcTopologyTick, func(raw string) (string, error) {
 		swaps, err := parseOFCSwaps(raw)
 		if err != nil {
 			return "", err
 		}
 		now := time.Now().UTC()
 		since := now.Add(-ofcPeerLifetime)
-		members, err := repository.ListOpenFlareOFCTopologyMembers(ctx, scope, since, ofcTopologyMaxMembers+1)
+		members, err := cpnode.ListOFCTopologyMembers(ctx, scope, since, ofcTopologyMaxMembers+1)
 		if err != nil {
 			return "", err
 		}
@@ -125,7 +125,7 @@ func loadOFCSwaps(ctx context.Context, scope model.OFCScope) ([]ofcSwap, error) 
 	if snapshot, ok := ctx.Value(ofcSwapSnapshotKey{}).(ofcSwapSnapshot); ok && snapshot.scope == scope {
 		return snapshot.swaps, nil
 	}
-	raw, err := repository.OpenFlareOFCTopology(ctx, scope.Key())
+	raw, err := cpnode.OFCTopology(ctx, scope.Key())
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +133,7 @@ func loadOFCSwaps(ctx context.Context, scope model.OFCScope) ([]ofcSwap, error) 
 }
 
 func ofcTopologyView(ctx context.Context, node *model.OpenFlareNode, swap ofcSwap, since time.Time) (*protocol.OFCTopologyDirectory, error) {
-	participants, err := repository.ListOpenFlareOFCTopologyParticipants(ctx, node.OFCScope(), since, swap.participants())
+	participants, err := cpnode.ListOFCTopologyParticipants(ctx, node.OFCScope(), since, swap.participants())
 	if err != nil {
 		return nil, err
 	}

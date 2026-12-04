@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/gin-gonic/gin"
 )
@@ -88,5 +88,5 @@ func claimOFCArchiveSeed(ctx context.Context, node *model.OpenFlareNode, project
 	if descriptor.Size > maxSeedArchiveBytes {
 		return false, nil
 	}
-	return repository.ClaimOFCArchiveSeed(ctx, node.OFCScope().Key(), deploymentID, archiveSeedLease)
+	return cpnode.ClaimOFCArchiveSeed(ctx, node.OFCScope().Key(), deploymentID, archiveSeedLease)
 }

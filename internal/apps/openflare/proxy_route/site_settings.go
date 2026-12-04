@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 
+	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"gorm.io/gorm"
@@ -64,12 +65,12 @@ func invalidSiteSettings(err error) error { return fmt.Errorf("%w: %s", ErrInval
 
 // PatchSettings validates a partial settings update against the locked site.
 func PatchSettings(ctx context.Context, id uint, patch SettingsPatch) error {
-	return repository.WithProxyRouteTx(ctx, func(tx *gorm.DB) error {
+	return repository.WithProxyRouteContextTx(ctx, func(txCtx context.Context, tx *gorm.DB) error {
 		route, err := repository.LockProxyRouteTx(tx, id)
 		if err != nil {
 			return err
 		}
-		fields, err := applySettingsPatch(tx, route, patch)
+		fields, err := applySettingsPatch(txCtx, tx, route, patch)
 		if err != nil {
 			return err
 		}
@@ -80,7 +81,7 @@ func PatchSettings(ctx context.Context, id uint, patch SettingsPatch) error {
 	})
 }
 
-func applySettingsPatch(tx *gorm.DB, route *model.ProxyRoute, patch SettingsPatch) ([]string, error) {
+func applySettingsPatch(txCtx context.Context, tx *gorm.DB, route *model.ProxyRoute, patch SettingsPatch) ([]string, error) {
 	var fields []string
 	setBool := func(name string, dst *bool, input *bool) {
 		if input != nil {
@@ -92,7 +93,7 @@ func applySettingsPatch(tx *gorm.DB, route *model.ProxyRoute, patch SettingsPatc
 	setBool("EnableHTTPS", &route.EnableHTTPS, patch.EnableHTTPS)
 	setBool("EnableHTTP2", &route.EnableHTTP2, patch.EnableHTTP2)
 	setBool("RedirectHTTP", &route.RedirectHTTP, patch.RedirectHTTP)
-	if err := validateSettingsTLS(tx, route, patch.EnableHTTPS); err != nil {
+	if err := validateSettingsTLS(txCtx, tx, route, patch.EnableHTTPS); err != nil {
 		return nil, err
 	}
 	if patch.CacheEnabled != nil || patch.CachePolicy != nil || patch.CacheRules != nil {
@@ -123,7 +124,7 @@ func applySettingsPatch(tx *gorm.DB, route *model.ProxyRoute, patch SettingsPatc
 	return fields, nil
 }
 
-func validateSettingsTLS(tx *gorm.DB, route *model.ProxyRoute, https *bool) error {
+func validateSettingsTLS(txCtx context.Context, tx *gorm.DB, route *model.ProxyRoute, https *bool) error {
 	if !route.EnableHTTPS && route.SiteAuthTTLHours > 0 {
 		return invalidSiteSettings(errors.New(errProxyRouteSiteAuthHTTPS))
 	}
@@ -141,7 +142,7 @@ func validateSettingsTLS(tx *gorm.DB, route *model.ProxyRoute, https *bool) erro
 		return invalidSiteSettings(errors.New(errProxyRouteZoneDomainsRequired))
 	}
 	if err := validateBoundCertificates(domains, func(id uint) (*model.TLSCertificate, error) {
-		return repository.GetTLSCertificateByIDTx(tx, id)
+		return cpcert.GetCertificateByID(txCtx, id)
 	}); err != nil {
 		var apiErr *apiError
 		if errors.As(err, &apiErr) {

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 const (
@@ -28,7 +28,7 @@ func describeOFCProbe(ctx context.Context, node *model.OpenFlareNode) (map[strin
 		return nil, nil
 	}
 	now := time.Now().UTC()
-	window, err := repository.ListOpenFlareOFCProbeWindow(ctx, node, now.Add(-ofcPeerLifetime), ofcProbeRadius)
+	window, err := cpnode.ListOFCProbeWindow(ctx, node, now.Add(-ofcPeerLifetime), ofcProbeRadius)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +58,7 @@ func preferredOFCProbe(window []model.OpenFlareNode, index int, round string) in
 	best := -1
 	var bestScore uint64
 	for i := max(0, index-ofcProbeRadius); i < min(len(window), index+ofcProbeRadius+1); i++ {
-		if i >= index-repository.OFCNeighborsPerSide && i <= index+repository.OFCNeighborsPerSide {
+		if i >= index-cpnode.OFCNeighborsPerSide && i <= index+cpnode.OFCNeighborsPerSide {
 			continue
 		}
 		peer := &window[i]

@@ -16,13 +16,13 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/computepackage"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/stretchr/testify/require"
@@ -38,8 +38,8 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 		OwnerUserID: 1, NodeType: model.OpenFlareComputeNodeType, AccessToken: "fixture-private-agent"}
 	edge := model.OpenFlareNode{NodeID: "public-edge", Name: "public", Engine: enginePingora,
 		OwnerUserID: 2, NodeType: nodeTypeEdge, AccessToken: "fixture-public-agent"}
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &executor))
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &edge))
+	require.NoError(t, cpnode.CreateNode(ctx, &executor))
+	require.NoError(t, cpnode.CreateNode(ctx, &edge))
 	for _, node := range []model.OpenFlareNode{executor, edge} {
 		deployment := model.ComputeDeployment{ID: node.ID, ProjectID: node.ID, UploadID: uint64(node.ID)}
 		project := model.ComputeProject{ID: node.ID, OwnerUserID: node.OwnerUserID, Name: node.Name, IntentRevision: 1}
@@ -123,7 +123,7 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 	require.Equal(t, resource.InlineJSON, pull.Body.String())
 	require.Equal(t, http.StatusForbidden, request(http.MethodGet, "/config/pull?key="+snapshotKey+"&sha256="+resource.SHA256, executor.AccessToken, "").Code)
 	require.Equal(t, http.StatusForbidden, request(http.MethodPost, "/compute/heartbeat", edge.AccessToken, `{"version":"test","config_sync_version":1}`).Code)
-	stored, err := repository.GetOpenFlareNodeByID(ctx, executor.ID)
+	stored, err := cpnode.GetNodeByID(ctx, executor.ID)
 	require.NoError(t, err)
 	require.Equal(t, &capacity, stored.CurrentComputeCapacity(time.Now()))
 	require.Nil(t, stored.CurrentComputeCapacity(stored.ComputeCapacityAt.Add(model.ComputeCapacityMaxAge)))
@@ -132,7 +132,7 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 	benchmark.MeasuredAtUnix = time.Now().Add(-8 * 24 * time.Hour).Unix()
 	stale.Benchmark = &benchmark
 	require.Equal(t, http.StatusOK, request(http.MethodPost, "/compute/heartbeat", executor.AccessToken, withCapacity(stale)).Code)
-	stored, err = repository.GetOpenFlareNodeByID(ctx, executor.ID)
+	stored, err = cpnode.GetNodeByID(ctx, executor.ID)
 	require.NoError(t, err)
 	current := stored.CurrentComputeCapacity(time.Now())
 	require.NotNil(t, current)
@@ -141,12 +141,12 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 	invalid.MemoryAvailableBytes = capacity.MemoryLimitBytes + 1
 	for _, body := range []string{withCapacity(invalid), `{"version":"legacy","config_sync_version":1}`} {
 		require.Equal(t, http.StatusOK, request(http.MethodPost, "/compute/heartbeat", executor.AccessToken, body).Code)
-		stored, err = repository.GetOpenFlareNodeByID(ctx, executor.ID)
+		stored, err = cpnode.GetNodeByID(ctx, executor.ID)
 		require.NoError(t, err)
 		require.Nil(t, stored.ComputeCapacityAt)
 		require.Empty(t, stored.ComputeCapacityJSON)
 	}
-	stored, err = repository.GetOpenFlareNodeByID(ctx, executor.ID)
+	stored, err = cpnode.GetNodeByID(ctx, executor.ID)
 	require.NoError(t, err)
 
 	readyFalse := false
@@ -164,7 +164,7 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.Equal(t, http.StatusOK, request(http.MethodPost, "/compute/heartbeat", executor.AccessToken, string(sockBody)).Code)
-		stored, err = repository.GetOpenFlareNodeByID(ctx, executor.ID)
+		stored, err = cpnode.GetNodeByID(ctx, executor.ID)
 		require.NoError(t, err)
 		require.Equal(t, tc.expected, stored.ComputeInvokeSocket)
 	}
@@ -181,7 +181,7 @@ func TestRegisterWithAccessTokenMigratesAnExistingEdge(t *testing.T) {
 		NodeID: "existing-edge", NodeType: "edge_node", Name: "managed edge", IP: "192.0.2.2",
 		IPManualOverride: true, AccessToken: "fixture-credential", Engine: engineOpenResty, LastSeenAt: &seen,
 	}
-	if err := repository.CreateOpenFlareNode(ctx, &node); err != nil {
+	if err := cpnode.CreateNode(ctx, &node); err != nil {
 		t.Fatal(err)
 	}
 	pingora := protocol.NodePayload{Engine: enginePingora, ContractVersion: edgeconfig.ContractVersion, ConfigSyncVersion: protocol.EdgeConfigSyncVersion, IP: "192.0.2.3", Version: "test"}
@@ -206,7 +206,7 @@ func TestRegisterWithAccessTokenMigratesAnExistingEdge(t *testing.T) {
 	if _, err := RegisterWithAccessToken(ctx, &node, oldAgent); err == nil || err.Error() != errPingoraNodeRequired {
 		t.Fatalf("OpenResty registration after migration: %v", err)
 	}
-	stored, err := repository.GetOpenFlareNodeByNodeID(ctx, node.NodeID)
+	stored, err := cpnode.GetNodeByNodeID(ctx, node.NodeID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestDiscoveryRetriesKeepOneIdentityAndPreserveChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	record, err := repository.GetOpenFlareNodeByNodeID(ctx, first.NodeID)
+	record, err := cpnode.GetNodeByNodeID(ctx, first.NodeID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func TestDiscoveryRetriesKeepOneIdentityAndPreserveChanges(t *testing.T) {
 	record.Name = "administrator name"
 	record.UpdateRequested = true
 	record.TunnelIngressPort = 0
-	if err = repository.SaveOpenFlareNode(ctx, record); err != nil {
+	if err = cpnode.SaveNode(ctx, record); err != nil {
 		t.Fatal(err)
 	}
 	second, err := RegisterWithDiscovery(ctx, payload, key)
@@ -243,7 +243,7 @@ func TestDiscoveryRetriesKeepOneIdentityAndPreserveChanges(t *testing.T) {
 	if first.NodeID != second.NodeID || first.AccessToken != second.AccessToken {
 		t.Errorf("RegisterWithDiscovery(retry) identity = %+v, want original identity", second)
 	}
-	record, err = repository.GetOpenFlareNodeByNodeID(ctx, first.NodeID)
+	record, err = cpnode.GetNodeByNodeID(ctx, first.NodeID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,12 +312,12 @@ func TestDiscoveryConcurrentRetriesAndRevokedCredential(t *testing.T) {
 	if count != 1 {
 		t.Errorf("Concurrent enrollment node count = %d, want 1", count)
 	}
-	record, err := repository.GetOpenFlareNodeByNodeID(ctx, first.NodeID)
+	record, err := cpnode.GetNodeByNodeID(ctx, first.NodeID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	record.AccessToken = "rotated-by-administrator"
-	if err = repository.SaveOpenFlareNode(ctx, record); err != nil {
+	if err = cpnode.SaveNode(ctx, record); err != nil {
 		t.Fatal(err)
 	}
 	if result, retryErr := RegisterWithDiscovery(ctx, payload, key); retryErr == nil || result != nil {
@@ -339,7 +339,7 @@ func TestEdgeHeartbeatDeliversAndAcknowledgesUpdates(t *testing.T) {
 	record := &model.OpenFlareNode{
 		NodeID: "update-edge", Name: "edge", Engine: enginePingora, AccessToken: "update-token",
 	}
-	if err := repository.CreateOpenFlareNode(ctx, record); err != nil {
+	if err := cpnode.CreateNode(ctx, record); err != nil {
 		t.Fatal(err)
 	}
 	payload := protocol.NodePayload{
@@ -347,7 +347,7 @@ func TestEdgeHeartbeatDeliversAndAcknowledgesUpdates(t *testing.T) {
 		IP: "192.0.2.100", Version: "0.1.0", EdgeUpdateSupported: true,
 	}
 	stale := *record
-	if err := repository.UpdateOpenFlareNodeColumns(ctx, record, map[string]any{
+	if err := cpnode.UpdateNodeColumns(ctx, record, map[string]any{
 		"auto_update_enabled": true, "update_requested": true, "update_tag": "edge-v0.2.0",
 	}); err != nil {
 		t.Fatal(err)
@@ -377,7 +377,7 @@ func TestEdgeHeartbeatDeliversAndAcknowledgesUpdates(t *testing.T) {
 			t.Fatalf("unexpected compute capability or manifest resource for version %s", step.version)
 		}
 	}
-	stored, err := repository.GetOpenFlareNodeByID(ctx, record.ID)
+	stored, err := cpnode.GetNodeByID(ctx, record.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

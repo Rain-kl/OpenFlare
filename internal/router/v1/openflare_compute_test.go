@@ -31,7 +31,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/openflare/computepackage"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"github.com/gin-contrib/sessions"
@@ -326,7 +325,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	require.Equal(t, project.ID, projects[0].ID)
 	require.Len(t, projects[0].Targets, 1)
 	require.Equal(t, old.ID, projects[0].Targets[0].DeploymentID)
-	require.ErrorIs(t, repository.DeleteOpenFlareNodeTag(t.Context(), ownerID, region.ID), repository.ErrNodeRegionInUse)
+	require.ErrorIs(t, cpnode.DeleteTag(t.Context(), ownerID, region.ID), cpnode.ErrNodeRegionInUse)
 
 	// Bind both sub-region and main-region sites.
 	regionalRoute := model.ProxyRoute{SiteName: "regional.example", UpstreamType: "compute", Enabled: true,

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -71,14 +72,14 @@ func reconcileGroupFailover(ctx context.Context, group *model.CFPointingGroup, n
 }
 
 func resolveFailoverTargetNode(ctx context.Context, group *model.CFPointingGroup, now time.Time) (uint, error) {
-	primary, primaryErr := repository.GetOpenFlareNodeByID(ctx, group.PrimaryNodeID)
+	primary, primaryErr := cpnode.GetNodeByID(ctx, group.PrimaryNodeID)
 	if primaryErr != nil && !errors.Is(primaryErr, gorm.ErrRecordNotFound) {
 		return 0, primaryErr
 	}
 	if primaryErr == nil && isNodeHealthyForFailover(primary, now) {
 		return group.PrimaryNodeID, nil
 	}
-	backup, backupErr := repository.GetOpenFlareNodeByID(ctx, *group.BackupNodeID)
+	backup, backupErr := cpnode.GetNodeByID(ctx, *group.BackupNodeID)
 	if backupErr != nil && !errors.Is(backupErr, gorm.ErrRecordNotFound) {
 		return 0, backupErr
 	}
@@ -123,7 +124,7 @@ func FailoverQuarantinedNode(ctx context.Context, nodeID uint) ([]string, []stri
 			unbacked = append(unbacked, group.Name)
 			continue
 		}
-		fallback, fallbackErr := repository.GetOpenFlareNodeByID(ctx, *fallbackID)
+		fallback, fallbackErr := cpnode.GetNodeByID(ctx, *fallbackID)
 		if fallbackErr != nil && !errors.Is(fallbackErr, gorm.ErrRecordNotFound) {
 			return switched, unbacked, fallbackErr
 		}

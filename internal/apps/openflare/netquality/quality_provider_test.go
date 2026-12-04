@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
@@ -27,7 +28,7 @@ func TestQualityProviderMapsTiersLossAndExportsCompactSnapshot(t *testing.T) {
 	lonClient := 113.2644
 	now := time.Now().UTC()
 
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
 		NodeID:       "hk-1",
 		OwnerUserID:  1,
 		Name:         "HK Edge",
@@ -38,7 +39,7 @@ func TestQualityProviderMapsTiersLossAndExportsCompactSnapshot(t *testing.T) {
 		GeoSource:    pkgnetintel.GeoSourceCity,
 		Status:       "online",
 	}))
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
 		NodeID:       "hk-2",
 		OwnerUserID:  1,
 		Name:         "HK Peer Edge",

@@ -16,12 +16,12 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tunnel"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages"
+	cpperf "github.com/Rain-kl/OpenFlare/internal/controlplane/performance"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/performance"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
 )
@@ -210,7 +210,7 @@ func describePagesDelivery(ctx context.Context, node *model.OpenFlareNode) (map[
 
 func describePerformancePolicy(ctx context.Context, node *model.OpenFlareNode) (map[string]configResource, error) {
 	var policy performance.NodePolicy
-	encoded, err := repository.GetNodePerformancePolicy(ctx, node.NodeID)
+	encoded, err := cpperf.GetNodePolicy(ctx, node.NodeID)
 	if err == nil {
 		policy.Settings, err = performance.Decode(encoded)
 	} else if errors.Is(err, gorm.ErrRecordNotFound) {

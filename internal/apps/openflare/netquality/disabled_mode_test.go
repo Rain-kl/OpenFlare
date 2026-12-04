@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -32,7 +33,7 @@ func TestDisabledNetworkQualityZeroAllocationAndZeroQualityWrites(t *testing.T) 
 	now := time.Now().UTC()
 	lat := 22.3193
 	lon := 114.1694
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
 		NodeID:       "edge-disabled-1",
 		Name:         "Edge Disabled 1",
 		IP:           "203.0.113.10",

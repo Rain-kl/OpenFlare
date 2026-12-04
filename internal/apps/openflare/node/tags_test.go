@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 func floatPtr(v float64) *float64 {
@@ -173,13 +173,13 @@ func TestNodeRegionBindingsAreScopedAndAtomic(t *testing.T) {
 	compute, err := CreateNode(ctx, Input{Name: "compute", NodeType: model.OpenFlareComputeNodeType, OwnerUserID: owner, Tags: both[:1]})
 	require.NoError(t, err)
 	_, err = UpdateNode(ctx, compute.ID, Input{Name: "invalid", Tags: both})
-	require.ErrorContains(t, err, repository.ErrMultipleNodeRegions.Error())
+	require.ErrorContains(t, err, cpnode.ErrMultipleNodeRegions.Error())
 	_, err = UpdateNode(ctx, compute.ID, Input{Name: "foreign", Tags: []TagBindingInput{{TagID: foreign.ID}}})
-	require.ErrorContains(t, err, repository.ErrUnknownNodeTag.Error())
-	stored, err := repository.GetOpenFlareNodeByID(ctx, compute.ID)
+	require.ErrorContains(t, err, cpnode.ErrUnknownNodeTag.Error())
+	stored, err := cpnode.GetNodeByID(ctx, compute.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "compute", stored.Name)
-	bindings, err := repository.ListNodeTagSummariesByNodeIDs(ctx, []string{stored.NodeID})
+	bindings, err := cpnode.ListTagSummariesByNodeIDs(ctx, []string{stored.NodeID})
 	require.NoError(t, err)
 	require.Len(t, bindings[stored.NodeID], 1)
 	assert.Equal(t, regionA.ID, bindings[stored.NodeID][0].TagID)
@@ -195,7 +195,7 @@ func TestListNodeTagSummariesMissingTableGraceful(t *testing.T) {
 
 	db.SetDB(gdb)
 
-	byNode, err := repository.ListNodeTagSummariesByNodeIDs(context.Background(), []string{"node-1"})
+	byNode, err := cpnode.ListTagSummariesByNodeIDs(context.Background(), []string{"node-1"})
 	require.NoError(t, err)
 	assert.Empty(t, byNode)
 }

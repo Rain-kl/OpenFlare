@@ -13,6 +13,7 @@ import (
 	"time"
 
 	ofws "github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -323,7 +324,7 @@ func DetachDeletedNode(ctx context.Context, nodeID string) {
 
 // GetNodePingRecords returns bound ping tasks with unsampled statistics and downsampled series for a node.
 func GetNodePingRecords(ctx context.Context, nodeRecordID uint, query NodePingRecordsQuery) (*NodePingRecordsView, error) {
-	node, err := repository.GetOpenFlareNodeByID(ctx, nodeRecordID)
+	node, err := cpnode.GetNodeByID(ctx, nodeRecordID)
 	if err != nil {
 		return nil, err
 	}

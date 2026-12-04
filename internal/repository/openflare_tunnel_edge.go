@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
@@ -107,10 +108,10 @@ func listEnabledOwnerTunnelServicesByPort(conn *gorm.DB, ownerID uint64, service
 
 // EdgeHasRegionConflictWithServices reports whether node is bound or reached by any scoped floating service.
 func EdgeHasRegionConflictWithServices(ctx context.Context, ownerID uint64, node *model.OpenFlareNode, services []OwnerTunnelServicePortScope) (bool, error) {
-	return edgeHasRegionConflictWithServices(db.DB(ctx), ownerID, node, services)
+	return edgeHasRegionConflictWithServices(ctx, ownerID, node, services)
 }
 
-func edgeHasRegionConflictWithServices(conn *gorm.DB, ownerID uint64, node *model.OpenFlareNode, services []OwnerTunnelServicePortScope) (bool, error) {
+func edgeHasRegionConflictWithServices(ctx context.Context, ownerID uint64, node *model.OpenFlareNode, services []OwnerTunnelServicePortScope) (bool, error) {
 	var nodeTags []model.NodeTagSummary
 	loadedTags := false
 	for _, svc := range services {
@@ -124,7 +125,7 @@ func edgeHasRegionConflictWithServices(conn *gorm.DB, ownerID uint64, node *mode
 			return true, nil
 		}
 		if !loadedTags {
-			tagsByNode, err := listNodeTagSummariesByNodeIDs(conn, []string{node.NodeID})
+			tagsByNode, err := cpnode.ListTagSummariesByNodeIDs(ctx, []string{node.NodeID})
 			if err != nil {
 				return false, err
 			}
@@ -140,32 +141,20 @@ func edgeHasRegionConflictWithServices(conn *gorm.DB, ownerID uint64, node *mode
 	return false, nil
 }
 
-func initializeTunnelIngress(tx *gorm.DB, node *model.OpenFlareNode) error {
-	if node.NodeType != model.OpenFlareEdgeNodeType || node.Engine != "pingora" || node.TunnelIngressPort != 0 {
-		return nil
-	}
-	available, err := defaultTunnelIngressAvailable(tx, node, model.DefaultTunnelIngressPort)
-	if err != nil || !available {
-		return err
-	}
-	node.TunnelIngressPort = model.DefaultTunnelIngressPort
-	return tx.Model(node).UpdateColumn("tunnel_ingress_port", node.TunnelIngressPort).Error
-}
-
 // TunnelIngressAvailable checks whether a new Edge can reserve its default ingress listener.
 func TunnelIngressAvailable(ctx context.Context, ownerID uint64, nodeID string, id uint, port uint16) (bool, error) {
 	node := model.OpenFlareNode{ID: id, OwnerUserID: ownerID, NodeID: nodeID}
-	return defaultTunnelIngressAvailable(db.DB(ctx), &node, port)
+	return defaultTunnelIngressAvailable(ctx, &node, port)
 }
 
-func defaultTunnelIngressAvailable(conn *gorm.DB, node *model.OpenFlareNode, port uint16) (bool, error) {
+func defaultTunnelIngressAvailable(ctx context.Context, node *model.OpenFlareNode, port uint16) (bool, error) {
 	if node.OwnerUserID == 0 {
 		return true, nil
 	}
-	services, err := listEnabledOwnerTunnelServicesByPort(conn, node.OwnerUserID, model.TunnelTransportTCP, int(port), 0)
+	services, err := listEnabledOwnerTunnelServicesByPort(db.DB(ctx), node.OwnerUserID, model.TunnelTransportTCP, int(port), 0)
 	if err != nil {
 		return false, err
 	}
-	conflict, err := edgeHasRegionConflictWithServices(conn, node.OwnerUserID, node, services)
+	conflict, err := edgeHasRegionConflictWithServices(ctx, node.OwnerUserID, node, services)
 	return err == nil && !conflict, err
 }

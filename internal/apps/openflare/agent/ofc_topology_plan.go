@@ -8,9 +8,9 @@ import (
 	"slices"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 const (
@@ -93,7 +93,7 @@ func newOFCTopologySnapshot(members []model.OpenFlareNode, since time.Time) ofcT
 				}
 			}
 		}
-		for j := i + 1; j < min(len(members), i+1+repository.OFCNeighborsPerSide); j++ {
+		for j := i + 1; j < min(len(members), i+1+cpnode.OFCNeighborsPerSide); j++ {
 			peer := members[j]
 			if isPublicNodeIP(peer.IP) {
 				pair := ofcPair{node.NodeID, peer.NodeID}
@@ -123,7 +123,7 @@ func (snapshot ofcTopologySnapshot) confirmed(pair ofcPair, probe bool, staging 
 
 func (snapshot ofcTopologySnapshot) hasProtectedPath(pair ofcPair) bool {
 	a, b := snapshot.order[pair.A], snapshot.order[pair.B]
-	if !snapshot.supports(pair.A) || !snapshot.supports(pair.B) || b-a != repository.OFCNeighborsPerSide {
+	if !snapshot.supports(pair.A) || !snapshot.supports(pair.B) || b-a != cpnode.OFCNeighborsPerSide {
 		return false
 	}
 	middle := snapshot.members[a+1].NodeID
@@ -196,7 +196,7 @@ func (snapshot ofcTopologySnapshot) nextSwap(reserved map[string]bool, now time.
 			}
 			pair := ofcPair{a, b}
 			distance := snapshot.order[b] - snapshot.order[a]
-			if distance <= repository.OFCNeighborsPerSide || distance > ofcProbeRadius {
+			if distance <= cpnode.OFCNeighborsPerSide || distance > ofcProbeRadius {
 				continue
 			}
 			link, ok := snapshot.confirmed(pair, true, false)
@@ -253,7 +253,7 @@ func (snapshot ofcTopologySnapshot) advanceSwap(swap ofcSwap, now time.Time) (of
 
 func (snapshot ofcTopologySnapshot) fits(swap ofcSwap) bool {
 	distance := snapshot.order[swap.Link.B] - snapshot.order[swap.Link.A]
-	if distance <= repository.OFCNeighborsPerSide || distance > ofcProbeRadius {
+	if distance <= cpnode.OFCNeighborsPerSide || distance > ofcProbeRadius {
 		return false
 	}
 	for _, node := range []string{swap.Link.A, swap.Link.B} {

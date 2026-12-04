@@ -11,9 +11,9 @@ import (
 	"strings"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tls/acme"
+	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 const (
@@ -89,7 +89,7 @@ func (h *SSLSingleRenewHandler) Execute(ctx context.Context, payload []byte) (*t
 
 	task.AppendLog(ctx, "Starting certificate renewal, ID: %d", req.ID)
 
-	cert, err := repository.GetTLSCertificateByID(ctx, req.ID)
+	cert, err := cpcert.GetCertificateByID(ctx, req.ID)
 	if err != nil {
 		task.AppendLog(ctx, "Failed to get certificate record ID=%d: %v", req.ID, err)
 		return nil, fmt.Errorf("failed to get certificate record: %w", err)

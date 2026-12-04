@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 func adaptiveOFCGraph(ctx context.Context, node *model.OpenFlareNode, window []model.OpenFlareNode, baseline []protocol.OFCGraphEdge, since time.Time, twoHop bool) ([]protocol.OFCGraphEdge, error) {
@@ -49,7 +49,7 @@ func adaptiveOFCGraph(ctx context.Context, node *model.OpenFlareNode, window []m
 	}
 	if remote != "" && twoHop {
 		remoteNode := members[remote]
-		remoteWindow, err := repository.ListOpenFlareOFCGraphNeighbors(ctx, &remoteNode, since)
+		remoteWindow, err := cpnode.ListOFCGraphNeighbors(ctx, &remoteNode, since)
 		if err != nil {
 			return nil, err
 		}
@@ -100,7 +100,7 @@ func loadOFCGraphMembers(ctx context.Context, scope model.OFCScope, window []mod
 	if len(outside) == 0 {
 		return members, nil
 	}
-	remote, err := repository.ListOpenFlareOFCTopologyParticipants(ctx, scope, since, outside)
+	remote, err := cpnode.ListOFCTopologyParticipants(ctx, scope, since, outside)
 	if err != nil {
 		return nil, err
 	}

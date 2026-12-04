@@ -15,6 +15,7 @@ import (
 
 	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -40,7 +41,7 @@ var (
 
 // ListNodeOptions lists edge nodes selectable by pointing groups.
 func ListNodeOptions(ctx context.Context) ([]NodeOption, error) {
-	nodes, err := repository.ListOpenFlareNodes(ctx)
+	nodes, err := cpnode.ListNodes(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -486,7 +487,7 @@ func validCNAMEContent(content string) bool {
 }
 
 func validEdgeNode(ctx context.Context, id uint, requireIPv4 bool) (*model.OpenFlareNode, error) {
-	node, err := repository.GetOpenFlareNodeByID(ctx, id)
+	node, err := cpnode.GetNodeByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, newValidationError(errNodeInvalid)
@@ -566,7 +567,7 @@ func buildGroupItem(ctx context.Context, group *model.CFPointingGroup) (*GroupIt
 }
 
 func lookupGroupNode(ctx context.Context, groupID, nodeID uint) (*model.OpenFlareNode, error) {
-	node, err := repository.GetOpenFlareNodeByID(ctx, nodeID)
+	node, err := cpnode.GetNodeByID(ctx, nodeID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		logger.WarnF(ctx, "[Cloudflare] pointing group references missing node: group_id=%d node_id=%d", groupID, nodeID)
 		return nil, nil

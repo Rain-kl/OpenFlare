@@ -18,6 +18,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -167,7 +168,7 @@ func TestDispatchAndResultLifecycle(t *testing.T) {
 
 	ctx := context.Background()
 	now := time.Now().UTC()
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
 		NodeID:           "edge-test-1",
 		Name:             "Edge Test 1",
 		IP:               "1.1.1.1",
@@ -241,7 +242,7 @@ func TestPredictQualityMatrixAndASPathWithRegionAndIPFamily(t *testing.T) {
 
 	ctx := context.Background()
 	now := time.Now().UTC()
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
 		NodeID:           "edge-hk-cn2",
 		OwnerUserID:      1,
 		Name:             "Edge HK CN2",
@@ -254,7 +255,7 @@ func TestPredictQualityMatrixAndASPathWithRegionAndIPFamily(t *testing.T) {
 		AccessToken:      "tok-hk-cn2",
 		CapabilitiesJSON: "[]",
 	}))
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
 		NodeID:           "edge-us-bgp",
 		OwnerUserID:      1,
 		Name:             "Edge US BGP",
@@ -453,7 +454,7 @@ func TestProbeTargetCRUDAndSSRFValidation(t *testing.T) {
 	// 4. Add a node backoff state row and verify GET /probe-targets joins state metadata.
 	ctx := context.Background()
 	now := time.Now().UTC()
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
 		NodeID: "edge-test-pt", Name: "PT Edge", IP: "1.1.1.1", GeoName: "HK", Status: "online", NodeType: "edge_node", AccessToken: "tok-pt", CapabilitiesJSON: "[]",
 	}))
 	require.NoError(t, repository.RecordOpenFlareProbeTargetOutcome(
@@ -526,7 +527,7 @@ func TestPredictQualityMatrixCoLocatedZeroGeoPriorAndUnknownGeo(t *testing.T) {
 
 	ctx := context.Background()
 	now := time.Now().UTC()
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
 		NodeID:           "edge-us-colocated",
 		Name:             "Edge US Co-located",
 		IP:               "1.1.1.1",
@@ -540,7 +541,7 @@ func TestPredictQualityMatrixCoLocatedZeroGeoPriorAndUnknownGeo(t *testing.T) {
 		AccessToken:      "tok-us-colocated",
 		CapabilitiesJSON: "[]",
 	}))
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &model.OpenFlareNode{
 		NodeID:           "edge-no-geo",
 		Name:             "Edge No Geo",
 		IP:               "2.2.2.2",

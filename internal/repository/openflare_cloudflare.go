@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
@@ -265,7 +266,7 @@ func GetCFPointingMemberContext(ctx context.Context, memberID uint) (*CFPointing
 	}
 	node := &model.OpenFlareNode{}
 	if group.TargetMode == "" || group.TargetMode == model.CFPointingTargetModeNode {
-		node, err = GetOpenFlareNodeByID(ctx, group.ActiveNodeID)
+		node, err = cpnode.GetNodeByID(ctx, group.ActiveNodeID)
 		if err != nil {
 			return nil, err
 		}

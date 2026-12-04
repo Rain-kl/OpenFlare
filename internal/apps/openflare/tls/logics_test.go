@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
@@ -133,7 +133,7 @@ func TestCreateCertificateEncryptsPrivateKey(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	stored, err := repository.GetTLSCertificateByID(ctx, certificate.ID)
+	stored, err := cpcert.GetCertificateByID(ctx, certificate.ID)
 	require.NoError(t, err)
 	assert.NotEqual(t, keyPEM, stored.KeyPEM)
 	assert.Contains(t, stored.KeyPEM, credential.Prefix)

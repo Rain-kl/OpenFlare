@@ -8,6 +8,7 @@ import (
 	"errors"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
@@ -73,32 +74,25 @@ func GetTunnelByAccessToken(ctx context.Context, token string) (*model.Tunnel, e
 
 // CreateTunnel inserts a new logical tunnel.
 func CreateTunnel(ctx context.Context, tunnel *model.Tunnel) error {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
-	}
-	return conn.Transaction(func(tx *gorm.DB) error {
+	return db.WithinTx(ctx, func(txCtx context.Context) error {
 		if tunnel.RegionID != nil {
-			if err := LockNodeRegionForReferenceTx(tx, tunnel.OwnerUserID, *tunnel.RegionID); err != nil {
+			if err := cpnode.LockRegionForReference(txCtx, tunnel.OwnerUserID, *tunnel.RegionID); err != nil {
 				return err
 			}
 		}
-		return tx.Create(tunnel).Error
+		return db.DB(txCtx).Create(tunnel).Error
 	})
 }
 
 // UpdateTunnelFields updates selected fields of a tunnel.
 func UpdateTunnelFields(ctx context.Context, tunnel *model.Tunnel, fields ...string) error {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
-	}
-	return conn.Transaction(func(tx *gorm.DB) error {
+	return db.WithinTx(ctx, func(txCtx context.Context) error {
 		if tunnel.RegionID != nil {
-			if err := LockNodeRegionForReferenceTx(tx, tunnel.OwnerUserID, *tunnel.RegionID); err != nil {
+			if err := cpnode.LockRegionForReference(txCtx, tunnel.OwnerUserID, *tunnel.RegionID); err != nil {
 				return err
 			}
 		}
+		tx := db.DB(txCtx)
 		if len(fields) == 0 {
 			return tx.Save(tunnel).Error
 		}

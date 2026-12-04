@@ -42,7 +42,7 @@ func RegisterWithAccessToken(ctx context.Context, authNode *model.OpenFlareNode,
 	if err := validateNodePayload(payload); err != nil {
 		return nil, err
 	}
-	record, err := repository.GetOpenFlareNodeByAccessToken(ctx, authNode.AccessToken)
+	record, err := cpnode.GetNodeByAccessToken(ctx, authNode.AccessToken)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +146,7 @@ func RegisterWithDiscovery(ctx context.Context, payload protocol.NodePayload, re
 	if err != nil {
 		return nil, err
 	}
-	ownerID, err := repository.SingleOpenFlareOwner(ctx)
+	ownerID, err := cpnode.SingleOwner(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +186,7 @@ func RegisterWithDiscovery(ctx context.Context, payload protocol.NodePayload, re
 		}
 		return nil, err
 	}
-	record, err = repository.GetOpenFlareNodeByNodeID(db.WithPrimaryReads(ctx), nodeID)
+	record, err = cpnode.GetNodeByNodeID(db.WithPrimaryReads(ctx), nodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -336,7 +336,7 @@ func reconcileHeartbeatEdgeUpdate(ctx context.Context, authNode *model.OpenFlare
 	hasPendingUpdate := authNode.UpdateRequested && strings.HasPrefix(updateTag, "edge-v")
 	if payload.EdgeUpdateSupported && payload.EdgeUpdateReady && hasPendingUpdate &&
 		updateTag == "edge-v"+strings.TrimPrefix(payload.Version, "edge-v") {
-		if err := repository.AcknowledgeOpenFlareEdgeUpdate(ctx, authNode); err != nil {
+		if err := cpnode.AcknowledgeEdgeUpdate(ctx, authNode); err != nil {
 			return err
 		}
 		authNode.UpdateRequested = false

@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
@@ -38,7 +39,7 @@ func TestWildcardMemberDNSRecords(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tt.mode != model.CFPointingTargetModeCustom {
-				if err := repository.UpdateOpenFlareNodeColumns(ctx, &state.Node, map[string]any{"ip": tt.content}); err != nil {
+				if err := cpnode.UpdateNodeColumns(ctx, &state.Node, map[string]any{"ip": tt.content}); err != nil {
 					t.Fatal(err)
 				}
 			}

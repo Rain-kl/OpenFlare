@@ -1,7 +1,8 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+// Package store isolates performance policy persistence inside internal/controlplane/performance.
+package store
 
 import (
 	"context"
@@ -24,11 +25,12 @@ var ErrInvalidPerformancePolicyNodes = errors.New("all selected nodes must be Op
 // ErrInheritedPerformancePolicy protects the system policy from deletion and explicit assignment.
 var ErrInheritedPerformancePolicy = errors.New("the default performance policy is inherited automatically")
 
-// ListPerformancePolicies returns the policies and eligible edge nodes.
-func ListPerformancePolicies(ctx context.Context) ([]model.OpenFlarePerformancePolicy, []model.PerformancePolicyNode, error) {
+// ListPolicies returns all policies alongside eligible Pingora edge nodes.
+func ListPolicies(ctx context.Context) ([]model.OpenFlarePerformancePolicy, []model.PerformancePolicyNode, error) {
 	policies := make([]model.OpenFlarePerformancePolicy, 0)
 	nodes := make([]model.PerformancePolicyNode, 0)
-	err := db.DB(ctx).Transaction(func(tx *gorm.DB) error {
+	err := db.WithinTx(ctx, func(txCtx context.Context) error {
+		tx := db.DB(txCtx)
 		if err := tx.Order("id").Find(&policies).Error; err != nil {
 			return err
 		}
@@ -39,21 +41,30 @@ func ListPerformancePolicies(ctx context.Context) ([]model.OpenFlarePerformanceP
 	return policies, nodes, err
 }
 
-// CreatePerformancePolicy stores a new policy.
-func CreatePerformancePolicy(ctx context.Context, policy *model.OpenFlarePerformancePolicy) error {
-	return db.DB(ctx).Create(policy).Error
+// CreatePolicy persists a new performance policy.
+func CreatePolicy(ctx context.Context, policy *model.OpenFlarePerformancePolicy) error {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return db.ErrDatabaseNotInitialized
+	}
+	return conn.Create(policy).Error
 }
 
-// UpdatePerformancePolicy modifies an existing policy.
-func UpdatePerformancePolicy(ctx context.Context, policy *model.OpenFlarePerformancePolicy) error {
-	return performancePolicyWrite(db.DB(ctx).Model(policy).
+// UpdatePolicy updates an existing performance policy.
+func UpdatePolicy(ctx context.Context, policy *model.OpenFlarePerformancePolicy) error {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return db.ErrDatabaseNotInitialized
+	}
+	return performancePolicyWrite(conn.Model(policy).
 		Clauses(clause.Returning{Columns: []clause.Column{{Name: "preset_key"}}}).
 		Select("Name", "SettingsJSON", "UpdatedAt").Updates(policy))
 }
 
-// EditPerformanceSettings reads and updates one policy under its write lock.
-func EditPerformanceSettings(ctx context.Context, id uint, edit func(string) (string, error)) error {
-	return db.DB(ctx).Transaction(func(tx *gorm.DB) error {
+// EditSettings reads and updates one policy under its row write lock.
+func EditSettings(ctx context.Context, id uint, edit func(string) (string, error)) error {
+	return db.WithinTx(ctx, func(txCtx context.Context) error {
+		tx := db.DB(txCtx)
 		var policy model.OpenFlarePerformancePolicy
 		if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).First(&policy, id).Error; err != nil {
 			return err
@@ -66,9 +77,10 @@ func EditPerformanceSettings(ctx context.Context, id uint, edit func(string) (st
 	})
 }
 
-// DeletePerformancePolicy removes a policy and clears its node assignments.
-func DeletePerformancePolicy(ctx context.Context, id uint) error {
-	return db.DB(ctx).Transaction(func(tx *gorm.DB) error {
+// DeletePolicy removes a non-default policy and clears any node assignments.
+func DeletePolicy(ctx context.Context, id uint) error {
+	return db.WithinTx(ctx, func(txCtx context.Context) error {
+		tx := db.DB(txCtx)
 		result := tx.Where(assignablePolicy, model.DefaultPerformancePolicyKey).
 			Delete(&model.OpenFlarePerformancePolicy{}, id)
 		if err := explicitPolicyWrite(tx, id, result); err != nil {
@@ -79,9 +91,10 @@ func DeletePerformancePolicy(ctx context.Context, id uint) error {
 	})
 }
 
-// AssignPerformancePolicy replaces the set of nodes assigned to one policy atomically.
-func AssignPerformancePolicy(ctx context.Context, id uint, nodeIDs []string) error {
-	return db.DB(ctx).Transaction(func(tx *gorm.DB) error {
+// AssignPolicy replaces the set of Pingora edge nodes assigned to policy id atomically.
+func AssignPolicy(ctx context.Context, id uint, nodeIDs []string) error {
+	return db.WithinTx(ctx, func(txCtx context.Context) error {
+		tx := db.DB(txCtx)
 		// Acquire the same write lock used by updates and deletion before touching assignments.
 		policy := tx.Model(&model.OpenFlarePerformancePolicy{}).Where("id = ?", id).
 			Where(assignablePolicy, model.DefaultPerformancePolicyKey)
@@ -134,10 +147,14 @@ func explicitPolicyWrite(tx *gorm.DB, id uint, result *gorm.DB) error {
 	return gorm.ErrRecordNotFound
 }
 
-// GetNodePerformancePolicy reads a node's explicit policy or the system default.
-func GetNodePerformancePolicy(ctx context.Context, nodeID string) (string, error) {
+// GetNodePolicy reads a Pingora edge node's explicit policy JSON or inherited default.
+func GetNodePolicy(ctx context.Context, nodeID string) (string, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return "", db.ErrDatabaseNotInitialized
+	}
 	var policy model.OpenFlarePerformancePolicy
-	err := db.DB(ctx).Table("of_nodes AS node").
+	err := conn.Table("of_nodes AS node").
 		Select("COALESCE(assigned.settings_json, inherited.settings_json) AS settings_json").
 		Joins("LEFT JOIN of_performance_policies AS assigned ON assigned.id = node.performance_policy_id").
 		Joins("LEFT JOIN of_performance_policies AS inherited ON inherited.preset_key = ?", model.DefaultPerformancePolicyKey).

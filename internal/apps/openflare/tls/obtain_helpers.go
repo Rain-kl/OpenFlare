@@ -10,14 +10,14 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tls/acme"
+	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"gorm.io/gorm"
 )
 
 func resolveAcmeAccount(ctx context.Context, cert *model.TLSCertificate) (*model.AcmeAccount, error) {
 	if cert.AcmeAccountID != 0 {
-		acmeAccount, err := repository.GetAcmeAccountByID(ctx, cert.AcmeAccountID)
+		acmeAccount, err := cpcert.GetAcmeAccountByID(ctx, cert.AcmeAccountID)
 		if err == nil {
 			return acmeAccount, nil
 		}
@@ -25,12 +25,12 @@ func resolveAcmeAccount(ctx context.Context, cert *model.TLSCertificate) (*model
 			return nil, fmt.Errorf("failed to get ACME account: %w", err)
 		}
 	}
-	acmeAccount, err := repository.GetDefaultAcmeAccount(ctx)
+	acmeAccount, err := cpcert.GetDefaultAcmeAccount(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get ACME account: %w", err)
 	}
 	cert.AcmeAccountID = acmeAccount.ID
-	if err := repository.SaveTLSCertificate(ctx, cert); err != nil {
+	if err := cpcert.SaveCertificate(ctx, cert); err != nil {
 		return nil, err
 	}
 	return acmeAccount, nil
@@ -58,14 +58,14 @@ func persistAcmeAccountUpdates(
 		acmeAccount.URL = newAccountURL
 	}
 	if acmeAccount.ID == 0 {
-		if dbErr := repository.CreateAcmeAccountRecord(ctx, acmeAccount); dbErr != nil {
+		if dbErr := cpcert.CreateAcmeAccount(ctx, acmeAccount); dbErr != nil {
 			return fmt.Errorf("failed to create ACME account: %w", dbErr)
 		}
-	} else if dbErr := repository.SaveAcmeAccount(ctx, acmeAccount); dbErr != nil {
+	} else if dbErr := cpcert.SaveAcmeAccount(ctx, acmeAccount); dbErr != nil {
 		return fmt.Errorf("failed to save ACME account: %w", dbErr)
 	}
 	cert.AcmeAccountID = acmeAccount.ID
-	return repository.SaveTLSCertificate(ctx, cert)
+	return cpcert.SaveCertificate(ctx, cert)
 }
 
 func saveObtainedCertificate(ctx context.Context, cert *model.TLSCertificate, result *acme.CertificateResult) error {
@@ -79,5 +79,5 @@ func saveObtainedCertificate(ctx context.Context, cert *model.TLSCertificate, re
 	cert.NotAfter = result.NotAfter
 	cert.ApplyStatus = tlsApplyStatusReady
 	cert.ApplyMessage = ""
-	return repository.SaveTLSCertificate(ctx, cert)
+	return cpcert.SaveCertificate(ctx, cert)
 }

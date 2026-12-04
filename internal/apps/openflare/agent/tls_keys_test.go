@@ -24,12 +24,12 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
+	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -214,7 +214,7 @@ func TestFetchTLSKeysEndpointAndQuarantineGuards(t *testing.T) {
 		},
 	})
 	require.Equal(t, http.StatusOK, resp2.Code)
-	deliveries, err := repository.ListNodeCertDeliveriesByNodeID(ctx, node.NodeID)
+	deliveries, err := cpcert.ListNodeCertDeliveriesByNodeID(ctx, node.NodeID)
 	require.NoError(t, err)
 	require.Len(t, deliveries, 1)
 	assert.Equal(t, int64(2), deliveries[0].DeliveryCount)

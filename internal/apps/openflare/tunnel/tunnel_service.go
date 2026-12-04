@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -150,7 +151,7 @@ func buildServiceView(ctx context.Context, svc *model.TunnelService) TunnelServi
 }
 
 func validateL4Edge(ctx context.Context, tun *model.Tunnel, nodeID uint, serviceType string, port int, excludeServiceID uint, checkConflicts bool) error {
-	node, err := repository.GetOpenFlareNodeByID(ctx, nodeID)
+	node, err := cpnode.GetNodeByID(ctx, nodeID)
 	if err != nil {
 		return err
 	}
@@ -168,7 +169,7 @@ func validateL4Edge(ctx context.Context, tun *model.Tunnel, nodeID uint, service
 			return err
 		}
 	}
-	tags, err := repository.ListNodeTagSummariesByNodeIDs(ctx, []string{node.NodeID})
+	tags, err := cpnode.ListTagSummariesByNodeIDs(ctx, []string{node.NodeID})
 	if err != nil {
 		return err
 	}
@@ -205,7 +206,7 @@ func validateFloatingL4Port(ctx context.Context, tun *model.Tunnel, serviceType 
 	for i := range nodes {
 		nodeIDs = append(nodeIDs, nodes[i].NodeID)
 	}
-	tags, err := repository.ListNodeTagSummariesByNodeIDs(ctx, nodeIDs)
+	tags, err := cpnode.ListTagSummariesByNodeIDs(ctx, nodeIDs)
 	if err != nil {
 		return err
 	}
