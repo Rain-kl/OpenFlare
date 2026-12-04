@@ -17,6 +17,8 @@ import (
 )
 
 const (
+	columnNodeID = "node_id"
+
 	// NodeTagRegion identifies node tags that represent compute/tunnel execution regions.
 	NodeTagRegion = "region"
 
@@ -222,7 +224,7 @@ func ListComputeMeshEdges(ctx context.Context, ownerID uint64, hosts []string, s
 		Select("node_id, host_fingerprint, capabilities_json").
 		Where("owner_user_id = ? AND node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL AND ofc_peer_port > 0", ownerID).
 		Where("host_fingerprint IN ? AND last_seen_at >= ?", hosts, since).
-		Order("node_id").
+		Order(columnNodeID).
 		Find(&rows).Error
 	return rows, err
 }
@@ -254,7 +256,7 @@ func ListListeningEdges(ctx context.Context, ownerID uint64, since time.Time, in
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	fields := []string{"id", "node_id", "name", "ip", "tunnel_ingress_port", "capabilities_json"}
+	fields := []string{"id", columnNodeID, "name", "ip", "tunnel_ingress_port", "capabilities_json"}
 	if includeAccessToken {
 		fields = append(fields, "access_token")
 	}
@@ -289,7 +291,7 @@ func UpdateApplySummary(ctx context.Context, nodeID, result, version, message st
 	var previous model.OpenFlareNode
 	query := db.DB(ctx).Model(&model.OpenFlareNode{}).Where("node_id = ?", nodeID)
 	if err := query.Session(&gorm.Session{}).Clauses(clause.Locking{Strength: "UPDATE"}).
-		Select("node_id", "name", "node_type", "status", "quarantined_at").Take(&previous).Error; err != nil {
+		Select(columnNodeID, "name", "node_type", "status", "quarantined_at").Take(&previous).Error; err != nil {
 		return previous, err
 	}
 	changes := map[string]any{"status": "online", "last_seen_at": now, "last_error": message}

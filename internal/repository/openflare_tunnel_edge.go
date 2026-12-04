@@ -144,16 +144,28 @@ func initializeTunnelIngress(tx *gorm.DB, node *model.OpenFlareNode) error {
 	if node.NodeType != model.OpenFlareEdgeNodeType || node.Engine != "pingora" || node.TunnelIngressPort != 0 {
 		return nil
 	}
-	if node.OwnerUserID != 0 {
-		services, err := listEnabledOwnerTunnelServicesByPort(tx, node.OwnerUserID, model.TunnelTransportTCP, int(model.DefaultTunnelIngressPort), 0)
-		if err != nil {
-			return err
-		}
-		conflict, err := edgeHasRegionConflictWithServices(tx, node.OwnerUserID, node, services)
-		if err != nil || conflict {
-			return err
-		}
+	available, err := defaultTunnelIngressAvailable(tx, node, model.DefaultTunnelIngressPort)
+	if err != nil || !available {
+		return err
 	}
 	node.TunnelIngressPort = model.DefaultTunnelIngressPort
 	return tx.Model(node).UpdateColumn("tunnel_ingress_port", node.TunnelIngressPort).Error
+}
+
+// TunnelIngressAvailable checks whether a new Edge can reserve its default ingress listener.
+func TunnelIngressAvailable(ctx context.Context, ownerID uint64, nodeID string, id uint, port uint16) (bool, error) {
+	node := model.OpenFlareNode{ID: id, OwnerUserID: ownerID, NodeID: nodeID}
+	return defaultTunnelIngressAvailable(db.DB(ctx), &node, port)
+}
+
+func defaultTunnelIngressAvailable(conn *gorm.DB, node *model.OpenFlareNode, port uint16) (bool, error) {
+	if node.OwnerUserID == 0 {
+		return true, nil
+	}
+	services, err := listEnabledOwnerTunnelServicesByPort(conn, node.OwnerUserID, model.TunnelTransportTCP, int(port), 0)
+	if err != nil {
+		return false, err
+	}
+	conflict, err := edgeHasRegionConflictWithServices(conn, node.OwnerUserID, node, services)
+	return err == nil && !conflict, err
 }

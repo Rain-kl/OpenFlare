@@ -24,6 +24,7 @@ import (
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -169,20 +170,28 @@ func RegisterWithDiscovery(ctx context.Context, payload protocol.NodePayload, re
 	}
 	applyNodeRuntime(ctx, record, payload, false)
 
-	created := true
-	if registrationKey != "" {
-		record, created, err = repository.CreateOrGetOpenFlareDiscoveryNode(ctx, record)
-		if err == nil && (record.NodeType != nodeTypeEdge || subtle.ConstantTimeCompare([]byte(record.AccessToken), []byte(accessToken)) != 1) {
-			return nil, newAgentConflictError(errRegistrationCredentialChanged)
-		}
-	} else {
-		err = repository.CreateOpenFlareNodeWithTags(ctx, record, nil)
+	input := cpnode.DiscoveredEdge{
+		OwnerUserID: ownerID, NodeID: nodeID, AccessToken: accessToken,
+		Runtime: runtimeState(record), Retryable: registrationKey != "",
 	}
+	var created bool
+	err = repository.WithTunnelPortLock(func() error {
+		var registerErr error
+		created, registerErr = cpnode.RegisterDiscoveredEdge(ctx, input, repository.TunnelIngressAvailable)
+		return registerErr
+	})
 	if err != nil {
 		if isUniqueConstraintError(err) {
 			return nil, newAgentConflictError(errNodeIDConflict)
 		}
 		return nil, err
+	}
+	record, err = repository.GetOpenFlareNodeByNodeID(db.WithPrimaryReads(ctx), nodeID)
+	if err != nil {
+		return nil, err
+	}
+	if record.NodeType != nodeTypeEdge || subtle.ConstantTimeCompare([]byte(record.AccessToken), []byte(accessToken)) != 1 {
+		return nil, newAgentConflictError(errRegistrationCredentialChanged)
 	}
 	RefreshAccessTokenCache(ctx, record)
 	listener.EmitNodeRegistered(ctx, record.NodeID)
