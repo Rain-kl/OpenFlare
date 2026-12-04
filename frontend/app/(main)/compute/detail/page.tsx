@@ -390,7 +390,6 @@ function ApplicationWorkspace({
           <OverviewTab
             project={project}
             fleet={fleet}
-            onEditTarget={editTarget}
             onImport={() => setImportOpen(true)}
             onDeployVersion={(deploymentId) => setTargetEdit({ deploymentId })}
             onNavigateTab={selectTab}
@@ -400,7 +399,6 @@ function ApplicationWorkspace({
           <DeploymentsTab
             project={project}
             onDeploy={(version) => setTargetEdit({ deploymentId: version.id })}
-            onEditTarget={editTarget}
           />
         </TabsContent>
         <TabsContent value='domains'>

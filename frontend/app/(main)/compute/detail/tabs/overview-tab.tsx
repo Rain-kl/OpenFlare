@@ -33,7 +33,6 @@ import {
 import {
   ComputeService,
   type ComputeProject,
-  type ComputeTarget,
 } from '@/lib/services/openflare/compute';
 import { cn, copyTextToClipboard, formatDateTime } from '@/lib/utils';
 import { formatBytes } from '@/lib/utils/metrics';
@@ -51,14 +50,12 @@ import type { ComputeDetailTab } from '../page';
 export function OverviewTab({
   project,
   fleet,
-  onEditTarget,
   onImport,
   onDeployVersion,
   onNavigateTab,
 }: {
   project: ComputeProject;
   fleet: ComputeFleetState;
-  onEditTarget: (target: ComputeTarget) => void;
   onImport: () => void;
   onDeployVersion: (deploymentId: number) => void;
   onNavigateTab: (tab: ComputeDetailTab) => void;
@@ -590,7 +587,6 @@ export function OverviewTab({
         regionName={regionName}
         nodesLoaded={fleet.nodesQuery.isSuccess}
         loading={fleet.loadingInstances}
-        onEditTarget={onEditTarget}
         onImport={onImport}
         onNavigateDeployments={() => onNavigateTab('deployments')}
         hasPackages={fleet.history.length > 0}
