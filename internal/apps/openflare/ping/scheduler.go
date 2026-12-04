@@ -11,7 +11,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/nodeops"
 
 	ofws "github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
 
@@ -90,7 +89,7 @@ func StopScheduler() {
 	defaultScheduler.wg.Wait()
 }
 
-func (s *pingScheduler) replaceLocked(gen uint64, tasks []*model.OpenFlarePingTask) {
+func (s *pingScheduler) replaceLocked(gen uint64, tasks []*nodeops.OpenFlarePingTask) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 
@@ -109,7 +108,7 @@ func (s *pingScheduler) replaceLocked(gen uint64, tasks []*model.OpenFlarePingTa
 	}
 	s.wg.Wait()
 
-	groups := make(map[int][]*model.OpenFlarePingTask)
+	groups := make(map[int][]*nodeops.OpenFlarePingTask)
 	for _, task := range tasks {
 		if task == nil || task.Interval < minPingIntervalSeconds || len(task.Clients) == 0 {
 			continue
@@ -133,14 +132,14 @@ func (s *pingScheduler) replaceLocked(gen uint64, tasks []*model.OpenFlarePingTa
 	s.cancel = cancel
 	for intervalSec, groupTasks := range groups {
 		interval := time.Duration(intervalSec) * time.Second
-		cloned := append([]*model.OpenFlarePingTask(nil), groupTasks...)
+		cloned := append([]*nodeops.OpenFlarePingTask(nil), groupTasks...)
 		s.wg.Add(1)
 		go s.runIntervalLoop(runCtx, interval, cloned)
 	}
 	s.mu.Unlock()
 }
 
-func (s *pingScheduler) runIntervalLoop(ctx context.Context, interval time.Duration, tasks []*model.OpenFlarePingTask) {
+func (s *pingScheduler) runIntervalLoop(ctx context.Context, interval time.Duration, tasks []*nodeops.OpenFlarePingTask) {
 	defer s.wg.Done()
 	defer func() {
 		if r := recover(); r != nil {
@@ -166,7 +165,7 @@ func (s *pingScheduler) runIntervalLoop(ctx context.Context, interval time.Durat
 
 // dispatchTaskToLocalAgents dispatches a ping task only to edge nodes connected to this API replica,
 // preventing duplicate probe dispatches in multi-replica deployments.
-func dispatchTaskToLocalAgents(ctx context.Context, task *model.OpenFlarePingTask) {
+func dispatchTaskToLocalAgents(ctx context.Context, task *nodeops.OpenFlarePingTask) {
 	dispatch := protocol.PingTaskDispatch{
 		PingTaskID: uint64(task.ID),
 		PingType:   task.Type,

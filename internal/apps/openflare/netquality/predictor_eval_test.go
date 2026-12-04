@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"github.com/stretchr/testify/require"
 )
@@ -108,21 +108,21 @@ func TestPredictorSixScenarioOfflineBacktestAndCalibration(t *testing.T) {
 	allRows, truths := buildRealisticEvalDataset(now, nodes)
 
 	// 1) Random gaps (hold out 20% rows)
-	mRandom, obsRandom := evaluateHoldoutScenario("random_gaps", now, nodes, allRows, truths, func(idx int, r *model.OpenFlareNetworkQualityMatrix) bool {
+	mRandom, obsRandom := evaluateHoldoutScenario("random_gaps", now, nodes, allRows, truths, func(idx int, r *networkquality.OpenFlareNetworkQualityMatrix) bool {
 		return idx%5 == 0
 	})
 	t.Logf("eval %+v", mRandom)
 	require.Less(t, mRandom.MAE, mRandom.LegacyMAE)
 
 	// 2) Unseen ASN (hold out all AS9808 rows)
-	mUnseen, obsUnseen := evaluateHoldoutScenario("unseen_asn", now, nodes, allRows, truths, func(_ int, r *model.OpenFlareNetworkQualityMatrix) bool {
+	mUnseen, obsUnseen := evaluateHoldoutScenario("unseen_asn", now, nodes, allRows, truths, func(_ int, r *networkquality.OpenFlareNetworkQualityMatrix) bool {
 		return r.ClientASN == 9808
 	})
 	t.Logf("eval %+v", mUnseen)
 	require.Less(t, mUnseen.MeanRegretMs, mUnseen.LegacyMeanRegret)
 
 	// 3) Cross-country ASN unseen country (hold out AS174 in DE while keeping AS174 in US)
-	mCrossCountry, obsCross := evaluateHoldoutScenario("cross_country_asn", now, nodes, allRows, truths, func(_ int, r *model.OpenFlareNetworkQualityMatrix) bool {
+	mCrossCountry, obsCross := evaluateHoldoutScenario("cross_country_asn", now, nodes, allRows, truths, func(_ int, r *networkquality.OpenFlareNetworkQualityMatrix) bool {
 		return r.ClientASN == 174 && r.ClientCountry == "DE"
 	})
 	t.Logf("eval %+v", mCrossCountry)
@@ -130,7 +130,7 @@ func TestPredictorSixScenarioOfflineBacktestAndCalibration(t *testing.T) {
 	require.Less(t, mCrossCountry.MeanRegretMs, 15.0)
 
 	// 4) Cold-start node (hold out all rows of edge-hk-cn2-2; must inherit from edge-hk-cn2-1, NOT edge-hk-bgp-1!)
-	mColdNode, obsCold := evaluateHoldoutScenario("cold_start_node", now, nodes, allRows, truths, func(_ int, r *model.OpenFlareNetworkQualityMatrix) bool {
+	mColdNode, obsCold := evaluateHoldoutScenario("cold_start_node", now, nodes, allRows, truths, func(_ int, r *networkquality.OpenFlareNetworkQualityMatrix) bool {
 		return r.NodeID == "edge-hk-cn2-2"
 	})
 	t.Logf("eval %+v", mColdNode)
@@ -142,7 +142,7 @@ func TestPredictorSixScenarioOfflineBacktestAndCalibration(t *testing.T) {
 	require.Less(t, mTemporal.MAE, mTemporal.LegacyMAE)
 
 	// 6) Heterogeneous subnet / region / IPv6 within same ASN (hold out AS4134 CN-SC and AS4134 ipv6)
-	mHetero, obsHetero := evaluateHoldoutScenario("heterogeneous_asn", now, nodes, allRows, truths, func(_ int, r *model.OpenFlareNetworkQualityMatrix) bool {
+	mHetero, obsHetero := evaluateHoldoutScenario("heterogeneous_asn", now, nodes, allRows, truths, func(_ int, r *networkquality.OpenFlareNetworkQualityMatrix) bool {
 		return r.ClientASN == 4134 && (r.ClientRegion == "CN-SC" || r.IPFamily == pkgnetintel.IPFamilyIPv6)
 	})
 	t.Logf("eval %+v", mHetero)
@@ -180,14 +180,14 @@ func TestPredictorPrefersFreshProbeOverStaleLowSamplePassive(t *testing.T) {
 	nodes := []cpnode.OpenFlareNode{{
 		NodeID: "edge-hk-1", ASN: 13335, GeoLatitude: &hkLat, GeoLongitude: &hkLon, GeoSource: pkgnetintel.GeoSourceCity,
 	}}
-	rows := []*model.OpenFlareNetworkQualityMatrix{{
+	rows := []*networkquality.OpenFlareNetworkQualityMatrix{{
 		NodeID:           "edge-hk-1",
 		NodeASN:          13335,
 		ClientASN:        4134,
 		ClientCountry:    "CN",
 		IPFamily:         "ipv4",
-		AggregationLevel: model.QualityAggregationLevelCountry,
-		StatsVersion:     model.NetworkQualityStatsVersionHist64,
+		AggregationLevel: networkquality.QualityAggregationLevelCountry,
+		StatsVersion:     networkquality.StatsVersionHist64,
 		TCPRTTP50Ms:      190,
 		TCPRTTP95Ms:      240,
 		TCPSampleCount:   1,
@@ -198,7 +198,7 @@ func TestPredictorPrefersFreshProbeOverStaleLowSamplePassive(t *testing.T) {
 		ProbeLastSeenAt:  &freshAt,
 		EffectiveRTTMs:   190,
 		Confidence:       0.7,
-		DataSource:       model.QualityMatrixDataSourceMeasured,
+		DataSource:       networkquality.QualityMatrixDataSourceMeasured,
 		LastObservedAt:   &freshAt,
 	}}
 
@@ -206,7 +206,7 @@ func TestPredictorPrefersFreshProbeOverStaleLowSamplePassive(t *testing.T) {
 	res := p.Predict(PredictQuery{
 		NodeID: "edge-hk-1", ClientASN: 4134, ClientCountry: "CN", IPFamily: "ipv4",
 	})
-	require.Equal(t, model.NetworkQualitySourceTCPActive, res.MeasurementSource)
+	require.Equal(t, networkquality.SourceTCPActive, res.MeasurementSource)
 	require.InDelta(t, 32.0, res.RTTMs, 0.1)
 	require.Nil(t, res.ErrorMs) // uncalibrated ErrorMs must stay nil
 }
@@ -226,7 +226,7 @@ func buildEvalNodes() []cpnode.OpenFlareNode {
 	}
 }
 
-func buildRealisticEvalDataset(now time.Time, nodes []cpnode.OpenFlareNode) ([]*model.OpenFlareNetworkQualityMatrix, []evalGroundTruth) {
+func buildRealisticEvalDataset(now time.Time, nodes []cpnode.OpenFlareNode) ([]*networkquality.OpenFlareNetworkQualityMatrix, []evalGroundTruth) {
 	type netTarget struct {
 		asn     uint32
 		country string
@@ -249,7 +249,7 @@ func buildRealisticEvalDataset(now time.Time, nodes []cpnode.OpenFlareNode) ([]*
 		{asn: 13335, country: "JP", region: "JP-13", family: "ipv4", lat: 35.6762, lon: 139.6503, hops: 2, detour: 1.3},
 	}
 
-	var rows []*model.OpenFlareNetworkQualityMatrix
+	var rows []*networkquality.OpenFlareNetworkQualityMatrix
 	var truths []evalGroundTruth
 	obsAt := now.Add(-15 * time.Minute)
 
@@ -269,15 +269,15 @@ func buildRealisticEvalDataset(now time.Time, nodes []cpnode.OpenFlareNode) ([]*
 
 			lat := tgt.lat
 			lon := tgt.lon
-			rows = append(rows, &model.OpenFlareNetworkQualityMatrix{
+			rows = append(rows, &networkquality.OpenFlareNetworkQualityMatrix{
 				NodeID:              n.NodeID,
 				NodeASN:             n.ASN,
 				ClientASN:           tgt.asn,
 				ClientCountry:       tgt.country,
 				ClientRegion:        tgt.region,
 				IPFamily:            tgt.family,
-				AggregationLevel:    model.QualityAggregationLevelRegion,
-				StatsVersion:        model.NetworkQualityStatsVersionHist64,
+				AggregationLevel:    networkquality.QualityAggregationLevelRegion,
+				StatsVersion:        networkquality.StatsVersionHist64,
 				TCPRTTP50Ms:         round2(actual),
 				TCPRTTP95Ms:         round2(actual * 1.15),
 				TCPSampleCount:      25,
@@ -286,22 +286,22 @@ func buildRealisticEvalDataset(now time.Time, nodes []cpnode.OpenFlareNode) ([]*
 				GeoBaseRTTMs:        round2(geoBase),
 				GeoSource:           pkgnetintel.GeoSourceCity,
 				GeoConfidence:       0.92,
-				MeasurementSource:   model.NetworkQualitySourceTCPPassive,
+				MeasurementSource:   networkquality.SourceTCPPassive,
 				Confidence:          0.88,
 				DistinctPrefixCount: 8,
-				DataSource:          model.QualityMatrixDataSourceMeasured,
+				DataSource:          networkquality.QualityMatrixDataSourceMeasured,
 				LastObservedAt:      &obsAt,
 			})
 			// Also add country aggregate row for each target.
-			rows = append(rows, &model.OpenFlareNetworkQualityMatrix{
+			rows = append(rows, &networkquality.OpenFlareNetworkQualityMatrix{
 				NodeID:              n.NodeID,
 				NodeASN:             n.ASN,
 				ClientASN:           tgt.asn,
 				ClientCountry:       tgt.country,
 				ClientRegion:        "",
 				IPFamily:            tgt.family,
-				AggregationLevel:    model.QualityAggregationLevelCountry,
-				StatsVersion:        model.NetworkQualityStatsVersionHist64,
+				AggregationLevel:    networkquality.QualityAggregationLevelCountry,
+				StatsVersion:        networkquality.StatsVersionHist64,
 				TCPRTTP50Ms:         round2(actual),
 				TCPRTTP95Ms:         round2(actual * 1.15),
 				TCPSampleCount:      25,
@@ -310,10 +310,10 @@ func buildRealisticEvalDataset(now time.Time, nodes []cpnode.OpenFlareNode) ([]*
 				GeoBaseRTTMs:        round2(geoBase),
 				GeoSource:           pkgnetintel.GeoSourceCity,
 				GeoConfidence:       0.92,
-				MeasurementSource:   model.NetworkQualitySourceTCPPassive,
+				MeasurementSource:   networkquality.SourceTCPPassive,
 				Confidence:          0.88,
 				DistinctPrefixCount: 8,
-				DataSource:          model.QualityMatrixDataSourceMeasured,
+				DataSource:          networkquality.QualityMatrixDataSourceMeasured,
 				LastObservedAt:      &obsAt,
 			})
 			edgeASHops := tgt.hops
@@ -345,11 +345,11 @@ func evaluateHoldoutScenario(
 	name string,
 	now time.Time,
 	nodes []cpnode.OpenFlareNode,
-	allRows []*model.OpenFlareNetworkQualityMatrix,
+	allRows []*networkquality.OpenFlareNetworkQualityMatrix,
 	truths []evalGroundTruth,
-	isHeldOut func(idx int, r *model.OpenFlareNetworkQualityMatrix) bool,
+	isHeldOut func(idx int, r *networkquality.OpenFlareNetworkQualityMatrix) bool,
 ) (evalScenarioMetrics, []CalibrationObservation) {
-	trainRows := make([]*model.OpenFlareNetworkQualityMatrix, 0, len(allRows))
+	trainRows := make([]*networkquality.OpenFlareNetworkQualityMatrix, 0, len(allRows))
 	heldSet := make(map[string]struct{})
 	for i, r := range allRows {
 		if isHeldOut(i, r) {
@@ -432,9 +432,9 @@ func evaluateHoldoutScenario(
 	return buildScenarioMetrics(name, errs, legacyErrs, regrets, legacyRegrets, top1Hits, within5Hits), obs
 }
 
-func evaluateTemporalSplitScenario(now time.Time, nodes []cpnode.OpenFlareNode, allRows []*model.OpenFlareNetworkQualityMatrix) (evalScenarioMetrics, []CalibrationObservation) {
+func evaluateTemporalSplitScenario(now time.Time, nodes []cpnode.OpenFlareNode, allRows []*networkquality.OpenFlareNetworkQualityMatrix) (evalScenarioMetrics, []CalibrationObservation) {
 	earlier := now.Add(-6 * time.Hour)
-	train := make([]*model.OpenFlareNetworkQualityMatrix, 0, len(allRows))
+	train := make([]*networkquality.OpenFlareNetworkQualityMatrix, 0, len(allRows))
 	for _, r := range allRows {
 		cp := *r
 		cp.LastObservedAt = &earlier
@@ -447,7 +447,7 @@ func evaluateTemporalSplitScenario(now time.Time, nodes []cpnode.OpenFlareNode, 
 	var errs, legacyErrs, regrets, legacyRegrets []float64
 	var obs []CalibrationObservation
 	for _, r := range allRows {
-		if r.AggregationLevel != model.QualityAggregationLevelRegion {
+		if r.AggregationLevel != networkquality.QualityAggregationLevelRegion {
 			continue
 		}
 		pr := pred.Predict(PredictQuery{
@@ -494,7 +494,7 @@ func TestPredictorSameCityGeoPriorAndUnknownGeoDistinction(t *testing.T) {
 
 	resLAX := p.Predict(queryFor("us-dmit-lax"))
 	require.Equal(t, PredictionMethodGeoPrior, resLAX.PredictionMethod)
-	require.Equal(t, model.MeasurementSourceNone, resLAX.MeasurementSource)
+	require.Equal(t, networkquality.MeasurementSourceNone, resLAX.MeasurementSource)
 	require.True(t, resLAX.GeoBaseKnown)
 	require.Equal(t, 0.0, resLAX.GeoBaseRTTMs)
 	require.InDelta(t, 8.0, resLAX.RTTMs, 0.01)
@@ -510,7 +510,7 @@ func TestPredictorSameCityGeoPriorAndUnknownGeoDistinction(t *testing.T) {
 
 	resUnknown := p.Predict(queryFor("unknown-geo"))
 	require.Equal(t, PredictionMethodGeoPrior, resUnknown.PredictionMethod)
-	require.Equal(t, model.MeasurementSourceNone, resUnknown.MeasurementSource)
+	require.Equal(t, networkquality.MeasurementSourceNone, resUnknown.MeasurementSource)
 	require.False(t, resUnknown.GeoBaseKnown)
 	require.Equal(t, 0.0, resUnknown.GeoBaseRTTMs)
 	require.InDelta(t, unknownGeoPriorMs, resUnknown.RTTMs, 0.01)
@@ -528,7 +528,7 @@ func TestPredictorSameCityL3InferredUpstreamAndZeroGeoCandidate(t *testing.T) {
 	nodes := []cpnode.OpenFlareNode{
 		{NodeID: "edge-lax", ASN: 906, GeoLatitude: &laxLat, GeoLongitude: &laxLon, GeoSource: pkgnetintel.GeoSourceCity},
 	}
-	measuredRows := []*model.OpenFlareNetworkQualityMatrix{
+	measuredRows := []*networkquality.OpenFlareNetworkQualityMatrix{
 		{
 			NodeID:            "edge-lax",
 			NodeASN:           906,
@@ -536,15 +536,15 @@ func TestPredictorSameCityL3InferredUpstreamAndZeroGeoCandidate(t *testing.T) {
 			ClientCountry:     "US",
 			ClientRegion:      "US-CA",
 			IPFamily:          pkgnetintel.IPFamilyIPv4,
-			AggregationLevel:  model.QualityAggregationLevelRegion,
-			StatsVersion:      model.NetworkQualityStatsVersionHist64,
+			AggregationLevel:  networkquality.QualityAggregationLevelRegion,
+			StatsVersion:      networkquality.StatsVersionHist64,
 			EffectiveRTTMs:    14.8,
 			GeoBaseRTTMs:      4.8,
 			GeoConfidence:     0.95,
-			MeasurementSource: model.NetworkQualitySourceTCPPassive,
+			MeasurementSource: networkquality.SourceTCPPassive,
 			Confidence:        0.90,
 			TCPSampleCount:    20,
-			DataSource:        model.QualityMatrixDataSourceMeasured,
+			DataSource:        networkquality.QualityMatrixDataSourceMeasured,
 			LastObservedAt:    &obsAt,
 		},
 	}
@@ -561,13 +561,13 @@ func TestPredictorSameCityL3InferredUpstreamAndZeroGeoCandidate(t *testing.T) {
 		GeoSource:     pkgnetintel.GeoSourceCity,
 	})
 	require.Equal(t, PredictionMethodInferredUpstream, resSameCity.PredictionMethod)
-	require.Equal(t, model.MeasurementSourceNone, resSameCity.MeasurementSource)
+	require.Equal(t, networkquality.MeasurementSourceNone, resSameCity.MeasurementSource)
 	require.True(t, resSameCity.GeoBaseKnown)
 	require.Equal(t, 0.0, resSameCity.GeoBaseRTTMs)
 	require.Less(t, resSameCity.RTTMs, 20.0)
 
 	// Case 2: Distant target when node's only measured row is a co-located 0ms row (GeoConfidence > 0) must use L3.
-	colocatedMeasured := []*model.OpenFlareNetworkQualityMatrix{
+	colocatedMeasured := []*networkquality.OpenFlareNetworkQualityMatrix{
 		{
 			NodeID:            "edge-lax",
 			NodeASN:           906,
@@ -575,15 +575,15 @@ func TestPredictorSameCityL3InferredUpstreamAndZeroGeoCandidate(t *testing.T) {
 			ClientCountry:     "US",
 			ClientRegion:      "US-CA",
 			IPFamily:          pkgnetintel.IPFamilyIPv4,
-			AggregationLevel:  model.QualityAggregationLevelRegion,
-			StatsVersion:      model.NetworkQualityStatsVersionHist64,
+			AggregationLevel:  networkquality.QualityAggregationLevelRegion,
+			StatsVersion:      networkquality.StatsVersionHist64,
 			EffectiveRTTMs:    10.0,
 			GeoBaseRTTMs:      0,
 			GeoConfidence:     0.95,
-			MeasurementSource: model.NetworkQualitySourceTCPPassive,
+			MeasurementSource: networkquality.SourceTCPPassive,
 			Confidence:        0.90,
 			TCPSampleCount:    20,
-			DataSource:        model.QualityMatrixDataSourceMeasured,
+			DataSource:        networkquality.QualityMatrixDataSourceMeasured,
 			LastObservedAt:    &obsAt,
 		},
 	}
@@ -600,12 +600,12 @@ func TestPredictorSameCityL3InferredUpstreamAndZeroGeoCandidate(t *testing.T) {
 		GeoSource:     pkgnetintel.GeoSourceCity,
 	})
 	require.Equal(t, PredictionMethodInferredUpstream, resDistant.PredictionMethod)
-	require.Equal(t, model.MeasurementSourceNone, resDistant.MeasurementSource)
+	require.Equal(t, networkquality.MeasurementSourceNone, resDistant.MeasurementSource)
 	require.True(t, resDistant.GeoBaseKnown)
 	require.Greater(t, resDistant.GeoBaseRTTMs, 0.0)
 
 	// Case 3: Legacy row with unknown geo (GeoBaseRTTMs == 0 and GeoConfidence == 0) must be filtered out of L3.
-	legacyUnknownGeo := []*model.OpenFlareNetworkQualityMatrix{
+	legacyUnknownGeo := []*networkquality.OpenFlareNetworkQualityMatrix{
 		{
 			NodeID:            "edge-lax",
 			NodeASN:           906,
@@ -613,15 +613,15 @@ func TestPredictorSameCityL3InferredUpstreamAndZeroGeoCandidate(t *testing.T) {
 			ClientCountry:     "US",
 			ClientRegion:      "US-CA",
 			IPFamily:          pkgnetintel.IPFamilyIPv4,
-			AggregationLevel:  model.QualityAggregationLevelRegion,
-			StatsVersion:      model.NetworkQualityStatsVersionHist64,
+			AggregationLevel:  networkquality.QualityAggregationLevelRegion,
+			StatsVersion:      networkquality.StatsVersionHist64,
 			EffectiveRTTMs:    25.0,
 			GeoBaseRTTMs:      0,
 			GeoConfidence:     0,
-			MeasurementSource: model.NetworkQualitySourceTCPPassive,
+			MeasurementSource: networkquality.SourceTCPPassive,
 			Confidence:        0.90,
 			TCPSampleCount:    20,
-			DataSource:        model.QualityMatrixDataSourceMeasured,
+			DataSource:        networkquality.QualityMatrixDataSourceMeasured,
 			LastObservedAt:    &obsAt,
 		},
 	}
@@ -638,7 +638,7 @@ func TestPredictorSameCityL3InferredUpstreamAndZeroGeoCandidate(t *testing.T) {
 		GeoSource:     pkgnetintel.GeoSourceCity,
 	})
 	require.Equal(t, PredictionMethodGeoPrior, resLegacy.PredictionMethod)
-	require.Equal(t, model.MeasurementSourceNone, resLegacy.MeasurementSource)
+	require.Equal(t, networkquality.MeasurementSourceNone, resLegacy.MeasurementSource)
 	require.True(t, resLegacy.GeoBaseKnown)
 }
 
@@ -652,7 +652,7 @@ func TestPredictorL4SimilarNodeResetsMeasurementSourceAndZeroGeoBase(t *testing.
 		{NodeID: "edge-lax-cold", OwnerUserID: 1, ASN: 906, GeoLatitude: &laxLat, GeoLongitude: &laxLon, GeoSource: pkgnetintel.GeoSourceCity},
 		{NodeID: "edge-lax-warm", OwnerUserID: 1, ASN: 906, GeoLatitude: &sibLat, GeoLongitude: &sibLon, GeoSource: pkgnetintel.GeoSourceCity},
 	}
-	rows := []*model.OpenFlareNetworkQualityMatrix{
+	rows := []*networkquality.OpenFlareNetworkQualityMatrix{
 		{
 			NodeID:            "edge-lax-warm",
 			NodeASN:           906,
@@ -660,8 +660,8 @@ func TestPredictorL4SimilarNodeResetsMeasurementSourceAndZeroGeoBase(t *testing.
 			ClientCountry:     "US",
 			ClientRegion:      "US-CA",
 			IPFamily:          pkgnetintel.IPFamilyIPv4,
-			AggregationLevel:  model.QualityAggregationLevelRegion,
-			StatsVersion:      model.NetworkQualityStatsVersionHist64,
+			AggregationLevel:  networkquality.QualityAggregationLevelRegion,
+			StatsVersion:      networkquality.StatsVersionHist64,
 			TCPRTTP50Ms:       12.0,
 			TCPRTTP95Ms:       16.0,
 			TCPSampleCount:    15,
@@ -669,9 +669,9 @@ func TestPredictorL4SimilarNodeResetsMeasurementSourceAndZeroGeoBase(t *testing.
 			EffectiveRTTMs:    12.0,
 			GeoBaseRTTMs:      0.01,
 			GeoConfidence:     0.95,
-			MeasurementSource: model.NetworkQualitySourceTCPPassive,
+			MeasurementSource: networkquality.SourceTCPPassive,
 			Confidence:        0.90,
-			DataSource:        model.QualityMatrixDataSourceMeasured,
+			DataSource:        networkquality.QualityMatrixDataSourceMeasured,
 			LastObservedAt:    &obsAt,
 		},
 	}
@@ -689,7 +689,7 @@ func TestPredictorL4SimilarNodeResetsMeasurementSourceAndZeroGeoBase(t *testing.
 		GeoSource:     pkgnetintel.GeoSourceCity,
 	})
 	require.Equal(t, PredictionMethodSimilarNode, res.PredictionMethod)
-	require.Equal(t, model.MeasurementSourceNone, res.MeasurementSource)
+	require.Equal(t, networkquality.MeasurementSourceNone, res.MeasurementSource)
 	require.True(t, res.GeoBaseKnown)
 	require.Equal(t, 0.0, res.GeoBaseRTTMs)
 	require.InDelta(t, 12.0, res.RTTMs, 0.01)
@@ -699,18 +699,18 @@ func TestPredictorL4SimilarNodeResetsMeasurementSourceAndZeroGeoBase(t *testing.
 		{NodeID: "unowned-cold", OwnerUserID: 0, ASN: 906, GeoLatitude: &laxLat, GeoLongitude: &laxLon, GeoSource: pkgnetintel.GeoSourceCity},
 		{NodeID: "unowned-warm", OwnerUserID: 0, ASN: 906, GeoLatitude: &sibLat, GeoLongitude: &sibLon, GeoSource: pkgnetintel.GeoSourceCity},
 		{NodeID: "foreign-cold", OwnerUserID: 2, ASN: 906, GeoLatitude: &laxLat, GeoLongitude: &laxLon, GeoSource: pkgnetintel.GeoSourceCity},
-	}, []*model.OpenFlareNetworkQualityMatrix{{
+	}, []*networkquality.OpenFlareNetworkQualityMatrix{{
 		NodeID: "unowned-warm", NodeASN: 906, ClientASN: 906, ClientCountry: "US", ClientRegion: "US-CA",
-		IPFamily: pkgnetintel.IPFamilyIPv4, AggregationLevel: model.QualityAggregationLevelRegion,
-		StatsVersion: model.NetworkQualityStatsVersionHist64, TCPRTTP50Ms: 12.0, EffectiveRTTMs: 12.0,
-		GeoBaseRTTMs: 0.01, GeoConfidence: 0.95, MeasurementSource: model.NetworkQualitySourceTCPPassive,
-		Confidence: 0.90, DataSource: model.QualityMatrixDataSourceMeasured, LastObservedAt: &obsAt,
+		IPFamily: pkgnetintel.IPFamilyIPv4, AggregationLevel: networkquality.QualityAggregationLevelRegion,
+		StatsVersion: networkquality.StatsVersionHist64, TCPRTTP50Ms: 12.0, EffectiveRTTMs: 12.0,
+		GeoBaseRTTMs: 0.01, GeoConfidence: 0.95, MeasurementSource: networkquality.SourceTCPPassive,
+		Confidence: 0.90, DataSource: networkquality.QualityMatrixDataSourceMeasured, LastObservedAt: &obsAt,
 	}, {
 		NodeID: "edge-lax-warm", NodeASN: 906, ClientASN: 906, ClientCountry: "US", ClientRegion: "US-CA",
-		IPFamily: pkgnetintel.IPFamilyIPv4, AggregationLevel: model.QualityAggregationLevelRegion,
-		StatsVersion: model.NetworkQualityStatsVersionHist64, TCPRTTP50Ms: 12.0, EffectiveRTTMs: 12.0,
-		GeoBaseRTTMs: 0.01, GeoConfidence: 0.95, MeasurementSource: model.NetworkQualitySourceTCPPassive,
-		Confidence: 0.90, DataSource: model.QualityMatrixDataSourceMeasured, LastObservedAt: &obsAt,
+		IPFamily: pkgnetintel.IPFamilyIPv4, AggregationLevel: networkquality.QualityAggregationLevelRegion,
+		StatsVersion: networkquality.StatsVersionHist64, TCPRTTP50Ms: 12.0, EffectiveRTTMs: 12.0,
+		GeoBaseRTTMs: 0.01, GeoConfidence: 0.95, MeasurementSource: networkquality.SourceTCPPassive,
+		Confidence: 0.90, DataSource: networkquality.QualityMatrixDataSourceMeasured, LastObservedAt: &obsAt,
 	}}, nil, nil)
 	for _, isolatedID := range []string{"unowned-cold", "foreign-cold"} {
 		isolated := unownedPredictor.Predict(PredictQuery{

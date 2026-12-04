@@ -9,12 +9,11 @@ import (
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/pkg/util"
 )
 
 // CreateOpenFlareTracerouteRecord persists a traceroute result record.
-func CreateOpenFlareTracerouteRecord(ctx context.Context, record *model.OpenFlareTracerouteRecord) error {
+func CreateOpenFlareTracerouteRecord(ctx context.Context, record *OpenFlareTracerouteRecord) error {
 	if record == nil {
 		return nil
 	}
@@ -28,16 +27,16 @@ func CreateOpenFlareTracerouteRecord(ctx context.Context, record *model.OpenFlar
 	if strings.TrimSpace(record.ASPathJSON) == "" {
 		record.ASPathJSON = "[]"
 	}
-	return conn.Create(record).Error
+	return conn.Create((*openFlareTracerouteRecordRow)(record)).Error
 }
 
 // ListOpenFlareTracerouteRecords returns filtered paginated traceroute history records.
-func ListOpenFlareTracerouteRecords(ctx context.Context, query model.TracerouteRecordQuery) ([]*model.OpenFlareTracerouteRecord, int64, error) {
+func ListOpenFlareTracerouteRecords(ctx context.Context, query TracerouteRecordQuery) ([]*OpenFlareTracerouteRecord, int64, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, 0, db.ErrDatabaseNotInitialized
 	}
-	q := conn.Model(&model.OpenFlareTracerouteRecord{})
+	q := conn.Model(&openFlareTracerouteRecordRow{})
 	if nodeID := strings.TrimSpace(query.NodeID); nodeID != "" {
 		q = q.Where("node_id = ?", nodeID)
 	}
@@ -54,7 +53,7 @@ func ListOpenFlareTracerouteRecords(ctx context.Context, query model.TracerouteR
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		if db.IsMissingTableError(err) {
-			return []*model.OpenFlareTracerouteRecord{}, 0, nil
+			return []*OpenFlareTracerouteRecord{}, 0, nil
 		}
 		return nil, 0, err
 	}
@@ -67,23 +66,25 @@ func ListOpenFlareTracerouteRecords(ctx context.Context, query model.TracerouteR
 		pageSize = tracerouteMaxPageSize
 	}
 
-	var rows []*model.OpenFlareTracerouteRecord
+	var rows []*openFlareTracerouteRecordRow
 	if err := q.Order("created_at DESC, id DESC").
 		Limit(pageSize).
 		Offset((page - 1) * pageSize).
 		Find(&rows).Error; err != nil {
 		return nil, 0, err
 	}
-	return rows, total, nil
+	return convertRows(rows, func(r *openFlareTracerouteRecordRow) *OpenFlareTracerouteRecord {
+		return (*OpenFlareTracerouteRecord)(r)
+	}), total, nil
 }
 
 // ListRecentOpenFlareTracerouteRecordsSince returns recent traceroute records since cutoff for matrix rollup.
-func ListRecentOpenFlareTracerouteRecordsSince(ctx context.Context, since time.Time, limit int) ([]*model.OpenFlareTracerouteRecord, error) {
+func ListRecentOpenFlareTracerouteRecordsSince(ctx context.Context, since time.Time, limit int) ([]*OpenFlareTracerouteRecord, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	q := conn.Model(&model.OpenFlareTracerouteRecord{})
+	q := conn.Model(&openFlareTracerouteRecordRow{})
 	if !since.IsZero() {
 		q = q.Where("created_at >= ?", since.UTC())
 	}
@@ -91,12 +92,14 @@ func ListRecentOpenFlareTracerouteRecordsSince(ctx context.Context, since time.T
 	if limit > 0 {
 		q = q.Limit(limit)
 	}
-	var rows []*model.OpenFlareTracerouteRecord
+	var rows []*openFlareTracerouteRecordRow
 	if err := q.Find(&rows).Error; err != nil {
 		if db.IsMissingTableError(err) {
-			return []*model.OpenFlareTracerouteRecord{}, nil
+			return []*OpenFlareTracerouteRecord{}, nil
 		}
 		return nil, err
 	}
-	return rows, nil
+	return convertRows(rows, func(r *openFlareTracerouteRecordRow) *OpenFlareTracerouteRecord {
+		return (*OpenFlareTracerouteRecord)(r)
+	}), nil
 }

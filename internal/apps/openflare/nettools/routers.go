@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -404,7 +404,7 @@ func ListQualityMatrixHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	query := model.NetworkQualityMatrixQuery{
+	query := networkquality.MatrixQuery{
 		Page:              parsePositiveInt(c.Query("p"), 1),
 		PageSize:          parsePositiveInt(c.Query("page_size"), defaultHistoryPageSize),
 		NodeID:            c.Query("node_id"),
@@ -528,7 +528,7 @@ func ListProbeTargetsHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	query := model.ProbeTargetQuery{
+	query := networkquality.ProbeTargetQuery{
 		Page:          parsePositiveInt(c.Query("p"), 1),
 		PageSize:      parsePositiveInt(c.Query("page_size"), defaultHistoryPageSize),
 		ASN:           asn,
@@ -554,7 +554,7 @@ func ListProbeTargetsHandler(c *gin.Context) {
 // @Produce json
 // @Security SessionCookie
 // @Param body body nettools.ProbeTargetInput true "探测靶点配置"
-// @Success 200 {object} response.Any{data=model.OpenFlareProbeTarget} "已创建的探测靶点"
+// @Success 200 {object} response.Any{data=networkquality.OpenFlareProbeTarget} "已创建的探测靶点"
 // @Failure 400 {object} response.Any "参数错误或 SSRF 校验失败"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 403 {object} response.Any "网络质量分析功能已关闭"
@@ -582,7 +582,7 @@ func CreateProbeTargetHandler(c *gin.Context) {
 // @Security SessionCookie
 // @Param id path int true "靶点 ID"
 // @Param body body nettools.ProbeTargetUpdateInput true "靶点更新参数"
-// @Success 200 {object} response.Any{data=model.OpenFlareProbeTarget} "更新后的探测靶点"
+// @Success 200 {object} response.Any{data=networkquality.OpenFlareProbeTarget} "更新后的探测靶点"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 403 {object} response.Any "网络质量分析功能已关闭"

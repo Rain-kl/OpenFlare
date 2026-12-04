@@ -10,12 +10,11 @@ import (
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 )
 
 // ListOpenFlareProbeTargets returns paginated managed probe targets matching filter criteria.
-func ListOpenFlareProbeTargets(ctx context.Context, query model.ProbeTargetQuery) ([]*model.OpenFlareProbeTarget, int64, error) {
+func ListOpenFlareProbeTargets(ctx context.Context, query ProbeTargetQuery) ([]*OpenFlareProbeTarget, int64, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, 0, db.ErrDatabaseNotInitialized
@@ -29,25 +28,27 @@ func ListOpenFlareProbeTargets(ctx context.Context, query model.ProbeTargetQuery
 		pageSize = probeTargetMaxPageSize
 	}
 
-	q := applyProbeTargetFilters(conn.Model(&model.OpenFlareProbeTarget{}), query)
+	q := applyProbeTargetFilters(conn.Model(&openFlareProbeTargetRow{}), query)
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		if db.IsMissingTableError(err) {
-			return []*model.OpenFlareProbeTarget{}, 0, nil
+			return []*OpenFlareProbeTarget{}, 0, nil
 		}
 		return nil, 0, err
 	}
-	var rows []*model.OpenFlareProbeTarget
+	var rows []*openFlareProbeTargetRow
 	if err := q.Order("enabled DESC, target_type ASC, id ASC").
 		Limit(pageSize).
 		Offset((page - 1) * pageSize).
 		Find(&rows).Error; err != nil {
 		return nil, 0, err
 	}
-	return rows, total, nil
+	return convertRows(rows, func(r *openFlareProbeTargetRow) *OpenFlareProbeTarget {
+		return (*OpenFlareProbeTarget)(r)
+	}), total, nil
 }
 
-func applyProbeTargetFilters(q *gorm.DB, query model.ProbeTargetQuery) *gorm.DB {
+func applyProbeTargetFilters(q *gorm.DB, query ProbeTargetQuery) *gorm.DB {
 	if query.ASN > 0 {
 		q = q.Where("asn = ?", query.ASN)
 	}
@@ -74,49 +75,51 @@ func applyProbeTargetFilters(q *gorm.DB, query model.ProbeTargetQuery) *gorm.DB 
 }
 
 // ListEnabledOpenFlareProbeTargets lists all enabled probe targets for scheduler evaluation.
-func ListEnabledOpenFlareProbeTargets(ctx context.Context) ([]*model.OpenFlareProbeTarget, error) {
+func ListEnabledOpenFlareProbeTargets(ctx context.Context) ([]*OpenFlareProbeTarget, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var rows []*model.OpenFlareProbeTarget
+	var rows []*openFlareProbeTargetRow
 	if err := conn.Where("enabled = ?", true).Order("id ASC").Find(&rows).Error; err != nil {
 		if db.IsMissingTableError(err) {
-			return []*model.OpenFlareProbeTarget{}, nil
+			return []*OpenFlareProbeTarget{}, nil
 		}
 		return nil, err
 	}
-	return rows, nil
+	return convertRows(rows, func(r *openFlareProbeTargetRow) *OpenFlareProbeTarget {
+		return (*OpenFlareProbeTarget)(r)
+	}), nil
 }
 
 // GetOpenFlareProbeTargetByID returns a single probe target by primary key.
-func GetOpenFlareProbeTargetByID(ctx context.Context, id uint) (*model.OpenFlareProbeTarget, error) {
+func GetOpenFlareProbeTargetByID(ctx context.Context, id uint) (*OpenFlareProbeTarget, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var row model.OpenFlareProbeTarget
+	var row openFlareProbeTargetRow
 	if err := conn.First(&row, id).Error; err != nil {
 		return nil, err
 	}
-	return &row, nil
+	return (*OpenFlareProbeTarget)(&row), nil
 }
 
 // GetOpenFlareProbeTargetByEndpoint finds a probe target matching (ip, probe_proto, port).
-func GetOpenFlareProbeTargetByEndpoint(ctx context.Context, ip, proto string, port int) (*model.OpenFlareProbeTarget, error) {
+func GetOpenFlareProbeTargetByEndpoint(ctx context.Context, ip, proto string, port int) (*OpenFlareProbeTarget, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var row model.OpenFlareProbeTarget
+	var row openFlareProbeTargetRow
 	if err := conn.Where("ip = ? AND probe_proto = ? AND port = ?", strings.TrimSpace(ip), strings.ToLower(strings.TrimSpace(proto)), port).First(&row).Error; err != nil {
 		return nil, err
 	}
-	return &row, nil
+	return (*OpenFlareProbeTarget)(&row), nil
 }
 
 // CreateOpenFlareProbeTarget inserts a validated active probe target.
-func CreateOpenFlareProbeTarget(ctx context.Context, target *model.OpenFlareProbeTarget) error {
+func CreateOpenFlareProbeTarget(ctx context.Context, target *OpenFlareProbeTarget) error {
 	if target == nil {
 		return nil
 	}
@@ -124,11 +127,11 @@ func CreateOpenFlareProbeTarget(ctx context.Context, target *model.OpenFlareProb
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Create(target).Error
+	return conn.Create((*openFlareProbeTargetRow)(target)).Error
 }
 
 // UpdateOpenFlareProbeTarget updates a managed probe target's metadata and scheduling state.
-func UpdateOpenFlareProbeTarget(ctx context.Context, target *model.OpenFlareProbeTarget) error {
+func UpdateOpenFlareProbeTarget(ctx context.Context, target *OpenFlareProbeTarget) error {
 	if target == nil || target.ID == 0 {
 		return nil
 	}
@@ -136,7 +139,7 @@ func UpdateOpenFlareProbeTarget(ctx context.Context, target *model.OpenFlareProb
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	return conn.Save(target).Error
+	return conn.Save((*openFlareProbeTargetRow)(target)).Error
 }
 
 // DeleteOpenFlareProbeTarget deletes a probe target and its per-node state records inside a transaction.
@@ -146,12 +149,12 @@ func DeleteOpenFlareProbeTarget(ctx context.Context, targetID uint) error {
 		return db.ErrDatabaseNotInitialized
 	}
 	return conn.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("target_id = ?", targetID).Delete(&model.OpenFlareProbeTargetState{}).Error; err != nil {
+		if err := tx.Where("target_id = ?", targetID).Delete(&openFlareProbeTargetStateRow{}).Error; err != nil {
 			if !db.IsMissingTableError(err) {
 				return err
 			}
 		}
-		res := tx.Delete(&model.OpenFlareProbeTarget{}, targetID)
+		res := tx.Delete(&openFlareProbeTargetRow{}, targetID)
 		if res.Error != nil {
 			return res.Error
 		}
@@ -163,26 +166,28 @@ func DeleteOpenFlareProbeTarget(ctx context.Context, targetID uint) error {
 }
 
 // ListOpenFlareProbeTargetStates loads per-node backoff and last-seen state rows filtered by optional node/target IDs.
-func ListOpenFlareProbeTargetStates(ctx context.Context, nodeID string, targetIDs []uint) ([]*model.OpenFlareProbeTargetState, error) {
+func ListOpenFlareProbeTargetStates(ctx context.Context, nodeID string, targetIDs []uint) ([]*OpenFlareProbeTargetState, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	q := conn.Model(&model.OpenFlareProbeTargetState{})
+	q := conn.Model(&openFlareProbeTargetStateRow{})
 	if trimmed := strings.TrimSpace(nodeID); trimmed != "" {
 		q = q.Where("node_id = ?", trimmed)
 	}
 	if len(targetIDs) > 0 {
 		q = q.Where("target_id IN ?", targetIDs)
 	}
-	var rows []*model.OpenFlareProbeTargetState
+	var rows []*openFlareProbeTargetStateRow
 	if err := q.Order("target_id ASC, node_id ASC").Find(&rows).Error; err != nil {
 		if db.IsMissingTableError(err) {
-			return []*model.OpenFlareProbeTargetState{}, nil
+			return []*OpenFlareProbeTargetState{}, nil
 		}
 		return nil, err
 	}
-	return rows, nil
+	return convertRows(rows, func(r *openFlareProbeTargetStateRow) *OpenFlareProbeTargetState {
+		return (*OpenFlareProbeTargetState)(r)
+	}), nil
 }
 
 // MarkOpenFlareProbeDispatched updates last_probed_at and in-flight cooldown next_probe_at for (node_id, target_id).
@@ -198,10 +203,10 @@ func MarkOpenFlareProbeDispatched(ctx context.Context, nodeID string, targetID u
 	pAt := probedAt.UTC()
 	nAt := nextProbeAt.UTC()
 	return conn.Transaction(func(tx *gorm.DB) error {
-		var existing model.OpenFlareProbeTargetState
+		var existing openFlareProbeTargetStateRow
 		err := tx.Where("node_id = ? AND target_id = ?", trimmedNode, targetID).First(&existing).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return tx.Create(&model.OpenFlareProbeTargetState{
+			return tx.Create(&openFlareProbeTargetStateRow{
 				NodeID:       trimmedNode,
 				TargetID:     targetID,
 				LastProbedAt: &pAt,
@@ -274,12 +279,12 @@ func resolveOutcomeTargetIDsTx(tx *gorm.DB, targetID uint, ip, proto string, por
 		return nil, nil
 	}
 	cleanProto := strings.ToLower(strings.TrimSpace(proto))
-	q := tx.Model(&model.OpenFlareProbeTarget{}).Where("ip = ?", cleanIP)
+	q := tx.Model(&openFlareProbeTargetRow{}).Where("ip = ?", cleanIP)
 	if cleanProto != "" {
-		if cleanProto == model.ProbeProtoICMP {
-			q = q.Where("probe_proto IN ?", []string{model.ProbeProtoICMP, model.ProbeProtoTraceroute})
+		if cleanProto == ProbeProtoICMP {
+			q = q.Where("probe_proto IN ?", []string{ProbeProtoICMP, ProbeProtoTraceroute})
 		} else {
-			q = q.Where("probe_proto IN ?", []string{cleanProto, model.ProbeProtoTraceroute})
+			q = q.Where("probe_proto IN ?", []string{cleanProto, ProbeProtoTraceroute})
 		}
 	}
 	if port > 0 {
@@ -306,14 +311,14 @@ func upsertProbeTargetOutcomeTx(
 	baseBackoff time.Duration,
 	maxBackoff time.Duration,
 ) error {
-	var state model.OpenFlareProbeTargetState
+	var state openFlareProbeTargetStateRow
 	err := tx.Where("node_id = ? AND target_id = ?", nodeID, targetID).First(&state).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}
 
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		nextState := model.OpenFlareProbeTargetState{
+		nextState := openFlareProbeTargetStateRow{
 			NodeID:       nodeID,
 			TargetID:     targetID,
 			LastProbedAt: &ts,

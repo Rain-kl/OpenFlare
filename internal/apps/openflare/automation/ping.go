@@ -9,7 +9,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/node"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/ping"
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/nodeops"
 )
 
 // PingTaskSummary describes a configured latency probe task.
@@ -91,7 +91,7 @@ func mapPingTaskInput(body PingTaskBody, defaultInterval int) ping.TaskInput {
 	}
 }
 
-func summarizePingTask(item *model.OpenFlarePingTask) PingTaskSummary {
+func summarizePingTask(item *nodeops.OpenFlarePingTask) PingTaskSummary {
 	clients := []string(item.Clients)
 	if clients == nil {
 		clients = []string{}

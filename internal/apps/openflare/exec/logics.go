@@ -14,7 +14,6 @@ import (
 	ofws "github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -104,7 +103,7 @@ func RunCommand(ctx context.Context, userID uint, input RunInput) (*RunResponse,
 
 	now := time.Now().UTC()
 	taskID := "exec-" + uuid.NewString()
-	initialResults := make([]model.OpenFlareExecTaskResult, 0, len(validClients))
+	initialResults := make([]nodeops.OpenFlareExecTaskResult, 0, len(validClients))
 	dispatchTargets := make([]string, 0, len(validClients))
 	offlineClients := make([]string, 0)
 
@@ -114,7 +113,7 @@ func RunCommand(ctx context.Context, userID uint, input RunInput) (*RunResponse,
 		case n.IsQuarantined():
 			exitCode := -1
 			finished := now
-			initialResults = append(initialResults, model.OpenFlareExecTaskResult{
+			initialResults = append(initialResults, nodeops.OpenFlareExecTaskResult{
 				TaskID:     taskID,
 				Client:     clientID,
 				Result:     errExecNodeQuarantined,
@@ -126,7 +125,7 @@ func RunCommand(ctx context.Context, userID uint, input RunInput) (*RunResponse,
 		case !isNodeReachable(&n, now):
 			exitCode := -1
 			finished := now
-			initialResults = append(initialResults, model.OpenFlareExecTaskResult{
+			initialResults = append(initialResults, nodeops.OpenFlareExecTaskResult{
 				TaskID:     taskID,
 				Client:     clientID,
 				Result:     errExecNodeOffline,
@@ -136,7 +135,7 @@ func RunCommand(ctx context.Context, userID uint, input RunInput) (*RunResponse,
 			})
 			offlineClients = append(offlineClients, clientID)
 		default:
-			initialResults = append(initialResults, model.OpenFlareExecTaskResult{
+			initialResults = append(initialResults, nodeops.OpenFlareExecTaskResult{
 				TaskID:    taskID,
 				Client:    clientID,
 				Result:    "",
@@ -146,9 +145,9 @@ func RunCommand(ctx context.Context, userID uint, input RunInput) (*RunResponse,
 		}
 	}
 
-	task := &model.OpenFlareExecTask{
+	task := &nodeops.OpenFlareExecTask{
 		TaskID:    taskID,
-		Clients:   model.StringSliceJSON(validClients),
+		Clients:   nodeops.StringSliceJSON(validClients),
 		Command:   input.Command,
 		CreatedBy: userID,
 		CreatedAt: now,
@@ -290,7 +289,7 @@ func CleanupExpired(ctx context.Context) (int64, error) {
 	return nodeops.DeleteOpenFlareExecTasksBefore(ctx, cutoff)
 }
 
-func buildTaskView(task *model.OpenFlareExecTask, nameByID map[string]string) *TaskView {
+func buildTaskView(task *nodeops.OpenFlareExecTask, nameByID map[string]string) *TaskView {
 	clients := []string(task.Clients)
 	if clients == nil {
 		clients = []string{}

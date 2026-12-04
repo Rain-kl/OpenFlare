@@ -9,11 +9,10 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/nodeops/internal/store"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // CreateOpenFlareExecTask atomically persists a remote execution task and its initial per-node result placeholders.
-func CreateOpenFlareExecTask(ctx context.Context, task *model.OpenFlareExecTask, initialResults []model.OpenFlareExecTaskResult) error {
+func CreateOpenFlareExecTask(ctx context.Context, task *OpenFlareExecTask, initialResults []OpenFlareExecTaskResult) error {
 	return store.CreateOpenFlareExecTask(ctx, task, initialResults)
 }
 
@@ -23,12 +22,12 @@ func SaveOpenFlareExecTaskResult(ctx context.Context, taskID, client, result str
 }
 
 // GetOpenFlareExecTaskByID loads one task together with all of its per-node results.
-func GetOpenFlareExecTaskByID(ctx context.Context, taskID string) (*model.OpenFlareExecTask, error) {
+func GetOpenFlareExecTaskByID(ctx context.Context, taskID string) (*OpenFlareExecTask, error) {
 	return store.GetOpenFlareExecTaskByID(ctx, taskID)
 }
 
 // ListOpenFlareExecTasks returns recent remote execution tasks with attached per-node results.
-func ListOpenFlareExecTasks(ctx context.Context, limit int) ([]*model.OpenFlareExecTask, error) {
+func ListOpenFlareExecTasks(ctx context.Context, limit int) ([]*OpenFlareExecTask, error) {
 	return store.ListOpenFlareExecTasks(ctx, limit)
 }
 

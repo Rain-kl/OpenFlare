@@ -12,7 +12,6 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"gorm.io/driver/sqlite"
@@ -28,8 +27,8 @@ func setupExecTestDB(t *testing.T) context.Context {
 	}
 	if err := conn.AutoMigrate(
 		&fixtures.OpenFlareNode{},
-		&model.OpenFlareExecTask{},
-		&model.OpenFlareExecTaskResult{},
+		&fixtures.OpenFlareExecTask{},
+		&fixtures.OpenFlareExecTaskResult{},
 	); err != nil {
 		t.Fatalf("automigrate: %v", err)
 	}

@@ -89,7 +89,7 @@ func resolveEffectiveAnycastStatus(ctx context.Context, lookupIP, mmdbAnycast st
 		return pkgnetintel.AnycastStatusConfirmed
 	}
 	if lookupIP != "" {
-		if target, err := networkquality.GetOpenFlareProbeTargetByEndpoint(ctx, lookupIP, model.ProbeProtoICMP, 0); err == nil &&
+		if target, err := networkquality.GetOpenFlareProbeTargetByEndpoint(ctx, lookupIP, networkquality.ProbeProtoICMP, 0); err == nil &&
 			target != nil && strings.EqualFold(target.AnycastStatus, pkgnetintel.AnycastStatusConfirmed) {
 			return pkgnetintel.AnycastStatusConfirmed
 		}
@@ -219,12 +219,12 @@ func persistTracerouteRecordAndOutcome(
 	seenAt time.Time,
 	qualityEnabled bool,
 ) {
-	triggerType := model.TracerouteTriggerManual
+	triggerType := networkquality.TracerouteTriggerManual
 	if strings.HasPrefix(cleanProbeID, autoProbeIDPrefix) {
-		triggerType = model.TracerouteTriggerAuto
+		triggerType = networkquality.TracerouteTriggerAuto
 	}
 	hopsJSON, _ := json.Marshal(enrichedHops)
-	record := &model.OpenFlareTracerouteRecord{
+	record := &networkquality.OpenFlareTracerouteRecord{
 		TaskID:        cleanProbeID,
 		TriggerType:   triggerType,
 		NodeID:        nodeID,
@@ -288,8 +288,8 @@ func persistTracerouteQualitySample(
 		ClientCountry:       targetMeta.country,
 		ClientRegion:        targetMeta.region,
 		IPFamily:            ipFamily,
-		StatsVersion:        model.NetworkQualityStatsVersionHist64,
-		Source:              model.NetworkQualitySourceTraceroute,
+		StatsVersion:        networkquality.StatsVersionHist64,
+		Source:              networkquality.SourceTraceroute,
 		SampleCount:         1,
 		RTTMinMs:            round2(tr.TotalRTTMs),
 		RTTP50Ms:            round2(tr.TotalRTTMs),
@@ -341,9 +341,9 @@ func ingestPingBatchResult(ctx context.Context, nodeID, probeID string, ping *pr
 		return
 	}
 
-	source := model.NetworkQualitySourceICMPActive
+	source := networkquality.SourceICMPActive
 	if strings.EqualFold(strings.TrimSpace(ping.Protocol), "tcp") {
-		source = model.NetworkQualitySourceTCPActive
+		source = networkquality.SourceTCPActive
 	}
 
 	var hist LogHistogram64
@@ -372,7 +372,7 @@ func ingestPingBatchResult(ctx context.Context, nodeID, probeID string, ping *pr
 		ClientCountry:       res.CountryISO,
 		ClientRegion:        res.RegionCode,
 		IPFamily:            pkgnetintel.DetectIPFamily(lookupIP),
-		StatsVersion:        model.NetworkQualityStatsVersionHist64,
+		StatsVersion:        networkquality.StatsVersionHist64,
 		Source:              source,
 		SampleCount:         max(1, int(ping.Received)),
 		RTTMinMs:            round2(ping.MinMs),

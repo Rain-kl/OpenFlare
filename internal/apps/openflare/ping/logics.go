@@ -125,34 +125,37 @@ type NodePingRecordsView struct {
 	Records []PingRecordView    `json:"records"`
 }
 
+// OpenFlarePingTask exposes nodeops.OpenFlarePingTask for same-package Swagger annotations.
+type OpenFlarePingTask = nodeops.OpenFlarePingTask // @name model.OpenFlarePingTask
+
 // ListTasks returns all configured ping tasks ordered by weight ASC, id ASC.
-func ListTasks(ctx context.Context) ([]*model.OpenFlarePingTask, error) {
+func ListTasks(ctx context.Context) ([]*nodeops.OpenFlarePingTask, error) {
 	tasks, err := nodeops.ListOpenFlarePingTasks(ctx)
 	if err != nil {
 		return nil, err
 	}
 	for _, task := range tasks {
 		if task.Clients == nil {
-			task.Clients = model.StringSliceJSON{}
+			task.Clients = nodeops.StringSliceJSON{}
 		}
 	}
 	return tasks, nil
 }
 
 // GetTask returns one ping task by ID.
-func GetTask(ctx context.Context, id uint) (*model.OpenFlarePingTask, error) {
+func GetTask(ctx context.Context, id uint) (*nodeops.OpenFlarePingTask, error) {
 	task, err := nodeops.GetOpenFlarePingTaskByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	if task.Clients == nil {
-		task.Clients = model.StringSliceJSON{}
+		task.Clients = nodeops.StringSliceJSON{}
 	}
 	return task, nil
 }
 
 // CreateTask validates and persists a new ping task, then reloads the scheduler.
-func CreateTask(ctx context.Context, input TaskInput) (*model.OpenFlarePingTask, error) {
+func CreateTask(ctx context.Context, input TaskInput) (*nodeops.OpenFlarePingTask, error) {
 	if input.Interval == 0 {
 		input.Interval = defaultPingIntervalSeconds
 	}
@@ -160,9 +163,9 @@ func CreateTask(ctx context.Context, input TaskInput) (*model.OpenFlarePingTask,
 	if err != nil {
 		return nil, err
 	}
-	task := &model.OpenFlarePingTask{
+	task := &nodeops.OpenFlarePingTask{
 		Name:      normalized.Name,
-		Clients:   model.StringSliceJSON(normalized.Clients),
+		Clients:   nodeops.StringSliceJSON(normalized.Clients),
 		DefaultOn: normalized.DefaultOn,
 		Type:      normalized.Type,
 		Target:    normalized.Target,
@@ -176,7 +179,7 @@ func CreateTask(ctx context.Context, input TaskInput) (*model.OpenFlarePingTask,
 }
 
 // UpdateTask updates a single ping task by ID and reloads the scheduler.
-func UpdateTask(ctx context.Context, id uint, input TaskInput) (*model.OpenFlarePingTask, error) {
+func UpdateTask(ctx context.Context, id uint, input TaskInput) (*nodeops.OpenFlarePingTask, error) {
 	if id == 0 {
 		return nil, newValidationError(errPingTaskIDInvalid)
 	}
@@ -184,16 +187,16 @@ func UpdateTask(ctx context.Context, id uint, input TaskInput) (*model.OpenFlare
 	if err != nil {
 		return nil, err
 	}
-	task := &model.OpenFlarePingTask{
+	task := &nodeops.OpenFlarePingTask{
 		ID:        id,
 		Name:      normalized.Name,
-		Clients:   model.StringSliceJSON(normalized.Clients),
+		Clients:   nodeops.StringSliceJSON(normalized.Clients),
 		DefaultOn: normalized.DefaultOn,
 		Type:      normalized.Type,
 		Target:    normalized.Target,
 		Interval:  normalized.Interval,
 	}
-	if err := nodeops.UpdateOpenFlarePingTasks(ctx, []*model.OpenFlarePingTask{task}); err != nil {
+	if err := nodeops.UpdateOpenFlarePingTasks(ctx, []*nodeops.OpenFlarePingTask{task}); err != nil {
 		return nil, err
 	}
 	ofws.NotifyPingScheduleChanged(ctx)
@@ -201,11 +204,11 @@ func UpdateTask(ctx context.Context, id uint, input TaskInput) (*model.OpenFlare
 }
 
 // UpdateTasks batch updates multiple ping tasks atomically and reloads the scheduler.
-func UpdateTasks(ctx context.Context, inputs []TaskUpdateInput) ([]*model.OpenFlarePingTask, error) {
+func UpdateTasks(ctx context.Context, inputs []TaskUpdateInput) ([]*nodeops.OpenFlarePingTask, error) {
 	if len(inputs) == 0 {
 		return nil, newValidationError(errPingTaskBatchRequired)
 	}
-	models := make([]*model.OpenFlarePingTask, 0, len(inputs))
+	models := make([]*nodeops.OpenFlarePingTask, 0, len(inputs))
 	for _, item := range inputs {
 		if item.ID == 0 {
 			return nil, newValidationError(errPingTaskIDInvalid)
@@ -221,10 +224,10 @@ func UpdateTasks(ctx context.Context, inputs []TaskUpdateInput) ([]*model.OpenFl
 		if err != nil {
 			return nil, err
 		}
-		models = append(models, &model.OpenFlarePingTask{
+		models = append(models, &nodeops.OpenFlarePingTask{
 			ID:        item.ID,
 			Name:      normalized.Name,
-			Clients:   model.StringSliceJSON(normalized.Clients),
+			Clients:   nodeops.StringSliceJSON(normalized.Clients),
 			DefaultOn: normalized.DefaultOn,
 			Type:      normalized.Type,
 			Target:    normalized.Target,
@@ -339,8 +342,8 @@ func GetNodePingRecords(ctx context.Context, nodeRecordID uint, query NodePingRe
 	if err != nil {
 		return nil, err
 	}
-	relevantTasks := make([]*model.OpenFlarePingTask, 0, len(allTasks))
-	taskByID := make(map[uint]*model.OpenFlarePingTask, len(allTasks))
+	relevantTasks := make([]*nodeops.OpenFlarePingTask, 0, len(allTasks))
+	taskByID := make(map[uint]*nodeops.OpenFlarePingTask, len(allTasks))
 	for _, task := range allTasks {
 		if query.TaskID > 0 {
 			if task.ID == query.TaskID {
@@ -403,7 +406,7 @@ func GetNodePingRecords(ctx context.Context, nodeRecordID uint, query NodePingRe
 	}, nil
 }
 
-func computeTaskStats(task *model.OpenFlarePingTask, records []*model.OpenFlarePingRecord) PingTaskStatsView {
+func computeTaskStats(task *nodeops.OpenFlarePingTask, records []*model.OpenFlarePingRecord) PingTaskStatsView {
 	stats := PingTaskStatsView{
 		ID:       task.ID,
 		Name:     task.Name,

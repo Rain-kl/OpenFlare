@@ -16,7 +16,6 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 
 	"github.com/Rain-kl/OpenFlare/pkg/cache/ram"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -272,7 +271,7 @@ func isValidCoord(lat, lon float64) bool {
 	return !math.IsNaN(lat) && !math.IsInf(lat, 0) && !math.IsNaN(lon) && !math.IsInf(lon, 0)
 }
 
-func hasKnownRowGeoBase(row *model.OpenFlareNetworkQualityMatrix) bool {
+func hasKnownRowGeoBase(row *networkquality.OpenFlareNetworkQualityMatrix) bool {
 	if row == nil || row.GeoBaseRTTMs < 0 {
 		return false
 	}
@@ -317,8 +316,8 @@ type Predictor struct {
 	now          time.Time
 	nodes        map[string]cpnode.OpenFlareNode
 	nodeProfiles map[string]NodeNetworkProfile
-	rowsByNode   map[string][]*model.OpenFlareNetworkQualityMatrix
-	exactIndex   map[matrixGroupKey]*model.OpenFlareNetworkQualityMatrix
+	rowsByNode   map[string][]*networkquality.OpenFlareNetworkQualityMatrix
+	exactIndex   map[matrixGroupKey]*networkquality.OpenFlareNetworkQualityMatrix
 	observedAdj  map[uint32][]uint32
 	asProfilesMu sync.RWMutex
 	asProfiles   map[uint32]pkgnetintel.ASUpstreamProfile
@@ -331,7 +330,7 @@ type Predictor struct {
 func NewPredictor(
 	now time.Time,
 	nodes []cpnode.OpenFlareNode,
-	measuredRows []*model.OpenFlareNetworkQualityMatrix,
+	measuredRows []*networkquality.OpenFlareNetworkQualityMatrix,
 	observedAdj map[uint32][]uint32,
 	calibration *ErrorCalibration,
 ) *Predictor {
@@ -349,10 +348,10 @@ func NewPredictor(
 		profiles[n.NodeID] = BuildNodeNetworkProfile(n, observedAdj)
 	}
 
-	rowsByNode := make(map[string][]*model.OpenFlareNetworkQualityMatrix)
-	exactIndex := make(map[matrixGroupKey]*model.OpenFlareNetworkQualityMatrix, len(measuredRows))
+	rowsByNode := make(map[string][]*networkquality.OpenFlareNetworkQualityMatrix)
+	exactIndex := make(map[matrixGroupKey]*networkquality.OpenFlareNetworkQualityMatrix, len(measuredRows))
 	for _, r := range measuredRows {
-		if r == nil || r.NodeID == "" || r.ClientASN == 0 || r.DataSource != model.QualityMatrixDataSourceMeasured {
+		if r == nil || r.NodeID == "" || r.ClientASN == 0 || r.DataSource != networkquality.QualityMatrixDataSourceMeasured {
 			continue
 		}
 		rowsByNode[r.NodeID] = append(rowsByNode[r.NodeID], r)
@@ -400,7 +399,7 @@ func LoadLivePredictor(ctx context.Context) (*Predictor, error) {
 	return p, nil
 }
 
-func buildObservedAdjacency(edges []*model.OpenFlareASTopologyEdge) map[uint32][]uint32 {
+func buildObservedAdjacency(edges []*networkquality.OpenFlareASTopologyEdge) map[uint32][]uint32 {
 	adj := make(map[uint32][]uint32)
 	for _, e := range edges {
 		if e == nil || e.SrcASN == 0 || e.DstASN == 0 || e.SrcASN == e.DstASN {
@@ -419,7 +418,7 @@ func (p *Predictor) Predict(query PredictQuery) PredictionResult {
 		return PredictionResult{
 			RTTMs:             unknownGeoPriorMs,
 			Confidence:        geoPriorUnknownConf,
-			MeasurementSource: model.MeasurementSourceNone,
+			MeasurementSource: networkquality.MeasurementSourceNone,
 			PredictionMethod:  PredictionMethodGeoPrior,
 		}
 	}
@@ -442,7 +441,7 @@ func (p *Predictor) predictUncached(q PredictQuery, allowSibling bool) Predictio
 
 	// Level 1: exact (node_id, client_asn, client_country, client_region, ip_family, 'region')
 	if q.ClientASN > 0 && q.ClientRegion != "" {
-		if row := p.lookupDirectRow(q.NodeID, q.ClientASN, q.ClientCountry, q.ClientRegion, q.IPFamily, model.QualityAggregationLevelRegion); row != nil {
+		if row := p.lookupDirectRow(q.NodeID, q.ClientASN, q.ClientCountry, q.ClientRegion, q.IPFamily, networkquality.QualityAggregationLevelRegion); row != nil {
 			if res, ok := p.buildDirectPrediction(row, targetGeoBase, geoKnown, PredictionMethodExactRegion, directRegionMinSamples); ok {
 				return p.attachError(res)
 			}
@@ -451,7 +450,7 @@ func (p *Predictor) predictUncached(q PredictQuery, allowSibling bool) Predictio
 
 	// Level 2: country-level aggregate (node_id, client_asn, client_country, "", ip_family, 'country')
 	if q.ClientASN > 0 {
-		if row := p.lookupDirectRow(q.NodeID, q.ClientASN, q.ClientCountry, "", q.IPFamily, model.QualityAggregationLevelCountry); row != nil {
+		if row := p.lookupDirectRow(q.NodeID, q.ClientASN, q.ClientCountry, "", q.IPFamily, networkquality.QualityAggregationLevelCountry); row != nil {
 			if res, ok := p.buildDirectPrediction(row, targetGeoBase, geoKnown, PredictionMethodCountryRollup, directCountryMinSample); ok {
 				return p.attachError(res)
 			}
@@ -487,7 +486,7 @@ func (p *Predictor) normalizeQuery(q PredictQuery) PredictQuery {
 	return q
 }
 
-func (p *Predictor) lookupDirectRow(nodeID string, asn uint32, country, region, ipFamily, level string) *model.OpenFlareNetworkQualityMatrix {
+func (p *Predictor) lookupDirectRow(nodeID string, asn uint32, country, region, ipFamily, level string) *networkquality.OpenFlareNetworkQualityMatrix {
 	key := matrixGroupKey{
 		nodeID:           nodeID,
 		clientASN:        asn,
@@ -507,7 +506,7 @@ func (p *Predictor) lookupDirectRow(nodeID string, asn uint32, country, region, 
 }
 
 func (p *Predictor) buildDirectPrediction(
-	row *model.OpenFlareNetworkQualityMatrix,
+	row *networkquality.OpenFlareNetworkQualityMatrix,
 	targetGeoBase float64,
 	geoKnown bool,
 	method string,
@@ -539,7 +538,7 @@ func (p *Predictor) buildDirectPrediction(
 	if method == PredictionMethodCountryRollup {
 		conf *= directCountryDecayFactor
 	}
-	if row.StatsVersion < model.NetworkQualityStatsVersionHist64 {
+	if row.StatsVersion < networkquality.StatsVersionHist64 {
 		conf = math.Min(conf, legacyMaxConfidence)
 	}
 
@@ -553,13 +552,13 @@ func (p *Predictor) buildDirectPrediction(
 	}
 	state := strings.TrimSpace(row.QualityState)
 	if state == "" {
-		state = model.QualityStateHealthy
+		state = networkquality.QualityStateHealthy
 	}
 	if age > qualityStaleAge {
-		state = model.QualityStateStale
+		state = networkquality.QualityStateStale
 	}
 	var p95Weight float64
-	if src == model.NetworkQualitySourceTCPPassive {
+	if src == networkquality.SourceTCPPassive {
 		p95Weight = computeDynamicP95Weight(int(sampleCnt), row.DistinctPrefixCount) //nolint:gosec // bounded sample count
 	}
 
@@ -583,17 +582,17 @@ func (p *Predictor) buildDirectPrediction(
 	}, true
 }
 
-func selectDirectLossRate(row *model.OpenFlareNetworkQualityMatrix, src string) float64 {
+func selectDirectLossRate(row *networkquality.OpenFlareNetworkQualityMatrix, src string) float64 {
 	if row == nil {
 		return 0
 	}
 	var loss float64
 	switch src {
-	case model.NetworkQualitySourceTCPPassive:
+	case networkquality.SourceTCPPassive:
 		loss = row.TCPRetransRate
-	case model.NetworkQualitySourceTCPActive, model.NetworkQualitySourceICMPActive:
+	case networkquality.SourceTCPActive, networkquality.SourceICMPActive:
 		loss = row.ProbeLossRate
-	case model.NetworkQualitySourceTraceroute:
+	case networkquality.SourceTraceroute:
 		loss = row.TraceLossRate
 	default:
 		loss = max(row.ProbeLossRate, max(row.TraceLossRate, row.TCPRetransRate))
@@ -607,7 +606,7 @@ func selectDirectLossRate(row *model.OpenFlareNetworkQualityMatrix, src string) 
 	return loss
 }
 
-func (p *Predictor) selectDirectSource(row *model.OpenFlareNetworkQualityMatrix) (rttMs, p95Ms float64, source string, samples uint64, obsAt *time.Time) {
+func (p *Predictor) selectDirectSource(row *networkquality.OpenFlareNetworkQualityMatrix) (rttMs, p95Ms float64, source string, samples uint64, obsAt *time.Time) {
 	tcpFreshOK := row.TCPRTTP50Ms > 0 && row.TCPLastSeenAt != nil
 	probeFreshOK := row.ProbeRTTP50Ms > 0 && row.ProbeLastSeenAt != nil
 
@@ -622,7 +621,7 @@ func (p *Predictor) selectDirectSource(row *model.OpenFlareNetworkQualityMatrix)
 
 	if tcpFreshOK {
 		rtt, p95, samples := selectDirectTCPMetrics(row)
-		return rtt, p95, model.NetworkQualitySourceTCPPassive, samples, row.TCPLastSeenAt
+		return rtt, p95, networkquality.SourceTCPPassive, samples, row.TCPLastSeenAt
 	}
 	if probeFreshOK {
 		rtt := row.ProbeRTTP50Ms
@@ -640,12 +639,12 @@ func (p *Predictor) selectDirectSource(row *model.OpenFlareNetworkQualityMatrix)
 		cnt := uint64(max(1, row.TCPSampleCount+row.ProbeSampleCount+row.TraceSampleCount)) //nolint:gosec // >= 1
 		return row.EffectiveRTTMs, row.EffectiveRTTMs, row.MeasurementSource, cnt, obs
 	}
-	return 0, 0, model.MeasurementSourceNone, 0, nil
+	return 0, 0, networkquality.MeasurementSourceNone, 0, nil
 }
 
-func selectDirectTCPMetrics(row *model.OpenFlareNetworkQualityMatrix) (rtt, p95 float64, samples uint64) {
+func selectDirectTCPMetrics(row *networkquality.OpenFlareNetworkQualityMatrix) (rtt, p95 float64, samples uint64) {
 	rtt = row.TCPRTTP50Ms
-	if row.EffectiveRTTMs > 0 && (row.MeasurementSource == "" || row.MeasurementSource == model.NetworkQualitySourceTCPPassive) {
+	if row.EffectiveRTTMs > 0 && (row.MeasurementSource == "" || row.MeasurementSource == networkquality.SourceTCPPassive) {
 		rtt = row.EffectiveRTTMs
 	}
 	p95 = row.TCPRTTP95Ms
@@ -656,7 +655,7 @@ func selectDirectTCPMetrics(row *model.OpenFlareNetworkQualityMatrix) (rtt, p95 
 		p95 = rtt
 	}
 	sampleCnt := row.TCPSampleCount
-	if row.ShortSampleCount > 0 && row.EffectiveRTTMs > 0 && row.QualityState == model.QualityStateDegraded {
+	if row.ShortSampleCount > 0 && row.EffectiveRTTMs > 0 && row.QualityState == networkquality.QualityStateDegraded {
 		sampleCnt = row.ShortSampleCount
 	}
 	return rtt, p95, uint64(max(1, sampleCnt)) //nolint:gosec // >= 1
@@ -665,18 +664,18 @@ func selectDirectTCPMetrics(row *model.OpenFlareNetworkQualityMatrix) (rtt, p95 
 func activeSourceName(proto string) string {
 	switch strings.ToLower(strings.TrimSpace(proto)) {
 	case probeProtoTCP:
-		return model.NetworkQualitySourceTCPActive
+		return networkquality.SourceTCPActive
 	case probeProtoICMP:
-		return model.NetworkQualitySourceICMPActive
-	case model.NetworkQualitySourceTraceroute:
-		return model.NetworkQualitySourceTraceroute
+		return networkquality.SourceICMPActive
+	case networkquality.SourceTraceroute:
+		return networkquality.SourceTraceroute
 	default:
-		return model.NetworkQualitySourceICMPActive
+		return networkquality.SourceICMPActive
 	}
 }
 
 type weightedCandidate struct {
 	extra  float64
 	weight float64
-	row    *model.OpenFlareNetworkQualityMatrix
+	row    *networkquality.OpenFlareNetworkQualityMatrix
 }

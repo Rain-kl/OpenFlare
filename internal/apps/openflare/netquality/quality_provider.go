@@ -18,7 +18,6 @@ import (
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 )
@@ -186,7 +185,7 @@ func (p *QualityProvider) ExportSnapshot(ctx context.Context, nodeIDs []string) 
 func (p *QualityProvider) loadSnapshotInputs(
 	ctx context.Context,
 	nodeIDs []string,
-) ([]cpnode.OpenFlareNode, []*model.OpenFlareNetworkQualityMatrix, *qualityapi.CompactQualitySnapshot, error) {
+) ([]cpnode.OpenFlareNode, []*networkquality.OpenFlareNetworkQualityMatrix, *qualityapi.CompactQualitySnapshot, error) {
 	if p.loader != nil && db.Available(ctx) {
 		if loaded, err := p.loader(ctx); err == nil && loaded != nil {
 			p.snapshot.Store(&predictorSnapshot{
@@ -203,7 +202,7 @@ func (p *QualityProvider) loadSnapshotInputs(
 		for _, n := range snap.predictor.nodes {
 			nodes = append(nodes, n)
 		}
-		var measuredRows []*model.OpenFlareNetworkQualityMatrix
+		var measuredRows []*networkquality.OpenFlareNetworkQualityMatrix
 		for _, rows := range snap.predictor.rowsByNode {
 			measuredRows = append(measuredRows, rows...)
 		}
@@ -226,13 +225,13 @@ func (p *QualityProvider) loadSnapshotInputs(
 }
 
 func buildCompactQualityEntries(
-	measuredRows []*model.OpenFlareNetworkQualityMatrix,
+	measuredRows []*networkquality.OpenFlareNetworkQualityMatrix,
 	allowed map[string]bool,
 ) ([]qualityapi.CompactQualityEntry, map[string][]float64) {
 	entries := make([]qualityapi.CompactQualityEntry, 0, len(measuredRows))
 	extrasByNode := make(map[string][]float64)
 	for _, row := range measuredRows {
-		if row == nil || row.NodeID == "" || row.ClientASN == 0 || row.DataSource != model.QualityMatrixDataSourceMeasured {
+		if row == nil || row.NodeID == "" || row.ClientASN == 0 || row.DataSource != networkquality.QualityMatrixDataSourceMeasured {
 			continue
 		}
 		if len(allowed) > 0 && !allowed[row.NodeID] {
@@ -242,7 +241,7 @@ func buildCompactQualityEntries(
 			continue
 		}
 		p95 := row.EffectiveRTTMs
-		if row.MeasurementSource == model.NetworkQualitySourceTCPPassive {
+		if row.MeasurementSource == networkquality.SourceTCPPassive {
 			switch {
 			case row.ShortRTTP95Ms > p95 && row.ShortSampleCount >= p95MinSamples:
 				p95 = row.ShortRTTP95Ms
@@ -251,7 +250,7 @@ func buildCompactQualityEntries(
 			}
 		}
 		var p95Weight float64
-		if row.MeasurementSource == model.NetworkQualitySourceTCPPassive {
+		if row.MeasurementSource == networkquality.SourceTCPPassive {
 			p95Samples := row.TCPSampleCount
 			if row.ShortSampleCount >= p95MinSamples {
 				p95Samples = row.ShortSampleCount
@@ -414,7 +413,7 @@ func mapPredictionToLinkQuality(nodeID string, res PredictionResult) qualityapi.
 }
 
 func tierFromAggregationLevel(level string) string {
-	if strings.EqualFold(strings.TrimSpace(level), model.QualityAggregationLevelRegion) {
+	if strings.EqualFold(strings.TrimSpace(level), networkquality.QualityAggregationLevelRegion) {
 		return qualityapi.SourceTierMeasuredRegion
 	}
 	return qualityapi.SourceTierMeasuredCountry

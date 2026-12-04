@@ -9,23 +9,37 @@ import (
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 )
 
 // CreateOpenFlareExecTask atomically persists a remote execution task and its initial per-node result placeholders.
-func CreateOpenFlareExecTask(ctx context.Context, task *model.OpenFlareExecTask, initialResults []model.OpenFlareExecTaskResult) error {
+func CreateOpenFlareExecTask(ctx context.Context, task *OpenFlareExecTask, initialResults []OpenFlareExecTaskResult) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
 	return conn.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(task).Error; err != nil {
+		taskRow := openFlareExecTaskRow{
+			TaskID:    task.TaskID,
+			Clients:   task.Clients,
+			Command:   task.Command,
+			CreatedBy: task.CreatedBy,
+			CreatedAt: task.CreatedAt,
+		}
+		if err := tx.Create(&taskRow).Error; err != nil {
 			return err
 		}
+		task.CreatedAt = taskRow.CreatedAt
 		if len(initialResults) > 0 {
-			if err := tx.Create(&initialResults).Error; err != nil {
+			resultRows := make([]openFlareExecTaskResultRow, len(initialResults))
+			for i := range initialResults {
+				resultRows[i] = *(*openFlareExecTaskResultRow)(&initialResults[i])
+			}
+			if err := tx.Create(&resultRows).Error; err != nil {
 				return err
+			}
+			for i := range resultRows {
+				initialResults[i] = *(*OpenFlareExecTaskResult)(&resultRows[i])
 			}
 		}
 		return nil
@@ -38,7 +52,7 @@ func SaveOpenFlareExecTaskResult(ctx context.Context, taskID, client, result str
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
 	}
-	res := conn.Model(&model.OpenFlareExecTaskResult{}).
+	res := conn.Model(&openFlareExecTaskResultRow{}).
 		Where("task_id = ? AND client = ?", taskID, client).
 		Updates(map[string]any{
 			"result":      result,
@@ -55,25 +69,28 @@ func SaveOpenFlareExecTaskResult(ctx context.Context, taskID, client, result str
 }
 
 // GetOpenFlareExecTaskByID loads one task together with all of its per-node results.
-func GetOpenFlareExecTaskByID(ctx context.Context, taskID string) (*model.OpenFlareExecTask, error) {
+func GetOpenFlareExecTaskByID(ctx context.Context, taskID string) (*OpenFlareExecTask, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var task model.OpenFlareExecTask
+	var task openFlareExecTaskRow
 	if err := conn.Where("task_id = ?", taskID).First(&task).Error; err != nil {
 		return nil, err
 	}
-	var results []model.OpenFlareExecTaskResult
-	if err := conn.Where("task_id = ?", taskID).Order("id ASC").Find(&results).Error; err != nil {
+	var resultRows []openFlareExecTaskResultRow
+	if err := conn.Where("task_id = ?", taskID).Order("id ASC").Find(&resultRows).Error; err != nil {
 		return nil, err
 	}
-	task.Results = results
-	return &task, nil
+	results := make([]OpenFlareExecTaskResult, len(resultRows))
+	for i := range resultRows {
+		results[i] = *(*OpenFlareExecTaskResult)(&resultRows[i])
+	}
+	return execTaskFromRow(&task, results), nil
 }
 
 // ListOpenFlareExecTasks returns recent remote execution tasks with attached per-node results.
-func ListOpenFlareExecTasks(ctx context.Context, limit int) ([]*model.OpenFlareExecTask, error) {
+func ListOpenFlareExecTasks(ctx context.Context, limit int) ([]*OpenFlareExecTask, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
@@ -81,31 +98,33 @@ func ListOpenFlareExecTasks(ctx context.Context, limit int) ([]*model.OpenFlareE
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	var tasks []*model.OpenFlareExecTask
-	if err := conn.Order("created_at DESC").Limit(limit).Find(&tasks).Error; err != nil {
+	var taskRows []*openFlareExecTaskRow
+	if err := conn.Order("created_at DESC").Limit(limit).Find(&taskRows).Error; err != nil {
 		return nil, err
 	}
-	if len(tasks) == 0 {
-		return tasks, nil
+	if len(taskRows) == 0 {
+		return []*OpenFlareExecTask{}, nil
 	}
-	taskIDs := make([]string, len(tasks))
-	for i, task := range tasks {
+	taskIDs := make([]string, len(taskRows))
+	for i, task := range taskRows {
 		taskIDs[i] = task.TaskID
 	}
-	var results []model.OpenFlareExecTaskResult
-	if err := conn.Where("task_id IN ?", taskIDs).Order("id ASC").Find(&results).Error; err != nil {
+	var resultRows []openFlareExecTaskResultRow
+	if err := conn.Where("task_id IN ?", taskIDs).Order("id ASC").Find(&resultRows).Error; err != nil {
 		return nil, err
 	}
-	byTask := make(map[string][]model.OpenFlareExecTaskResult, len(tasks))
-	for _, r := range results {
-		byTask[r.TaskID] = append(byTask[r.TaskID], r)
+	byTask := make(map[string][]OpenFlareExecTaskResult, len(taskRows))
+	for i := range resultRows {
+		item := *(*OpenFlareExecTaskResult)(&resultRows[i])
+		byTask[item.TaskID] = append(byTask[item.TaskID], item)
 	}
-	for _, task := range tasks {
-		if rs, ok := byTask[task.TaskID]; ok {
-			task.Results = rs
-		} else {
-			task.Results = []model.OpenFlareExecTaskResult{}
+	tasks := make([]*OpenFlareExecTask, len(taskRows))
+	for i, taskRow := range taskRows {
+		rs := byTask[taskRow.TaskID]
+		if rs == nil {
+			rs = []OpenFlareExecTaskResult{}
 		}
+		tasks[i] = execTaskFromRow(taskRow, rs)
 	}
 	return tasks, nil
 }
@@ -117,10 +136,10 @@ func DeleteOpenFlareExecTask(ctx context.Context, taskID string) error {
 		return db.ErrDatabaseNotInitialized
 	}
 	return conn.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("task_id = ?", taskID).Delete(&model.OpenFlareExecTaskResult{}).Error; err != nil {
+		if err := tx.Where("task_id = ?", taskID).Delete(&openFlareExecTaskResultRow{}).Error; err != nil {
 			return err
 		}
-		res := tx.Where("task_id = ?", taskID).Delete(&model.OpenFlareExecTask{})
+		res := tx.Where("task_id = ?", taskID).Delete(&openFlareExecTaskRow{})
 		if res.Error != nil {
 			return res.Error
 		}
@@ -139,11 +158,11 @@ func DeleteOpenFlareExecTasksBefore(ctx context.Context, cutoff time.Time) (int6
 	}
 	var deleted int64
 	err := conn.Transaction(func(tx *gorm.DB) error {
-		r1 := tx.Where("created_at < ?", cutoff.UTC()).Delete(&model.OpenFlareExecTaskResult{})
+		r1 := tx.Where("created_at < ?", cutoff.UTC()).Delete(&openFlareExecTaskResultRow{})
 		if r1.Error != nil {
 			return r1.Error
 		}
-		r2 := tx.Where("created_at < ?", cutoff.UTC()).Delete(&model.OpenFlareExecTask{})
+		r2 := tx.Where("created_at < ?", cutoff.UTC()).Delete(&openFlareExecTaskRow{})
 		if r2.Error != nil {
 			return r2.Error
 		}

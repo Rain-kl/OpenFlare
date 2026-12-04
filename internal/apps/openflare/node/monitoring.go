@@ -14,7 +14,6 @@ import (
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
 
@@ -157,7 +156,7 @@ func attachNodePagePing(ctx context.Context, byNode map[string]*MonitoringView, 
 	return nil
 }
 
-func selectNodePagePingTasks(tasks []*model.OpenFlarePingTask, byNode map[string]*MonitoringView, now time.Time) map[uint]analyticsmodel.PingTaskWindow {
+func selectNodePagePingTasks(tasks []*nodeops.OpenFlarePingTask, byNode map[string]*MonitoringView, now time.Time) map[uint]analyticsmodel.PingTaskWindow {
 	windows := make(map[uint]analyticsmodel.PingTaskWindow)
 	for _, task := range tasks {
 		window := analyticsmodel.PingTaskWindow{

@@ -14,22 +14,22 @@ import (
 )
 
 // ListOpenFlarePingTasks returns all ping tasks ordered by weight ASC, id ASC.
-func ListOpenFlarePingTasks(ctx context.Context) ([]*model.OpenFlarePingTask, error) {
+func ListOpenFlarePingTasks(ctx context.Context) ([]*OpenFlarePingTask, error) {
 	return store.ListOpenFlarePingTasks(ctx)
 }
 
 // GetOpenFlarePingTaskByID returns a single ping task by ID.
-func GetOpenFlarePingTaskByID(ctx context.Context, id uint) (*model.OpenFlarePingTask, error) {
+func GetOpenFlarePingTaskByID(ctx context.Context, id uint) (*OpenFlarePingTask, error) {
 	return store.GetOpenFlarePingTaskByID(ctx, id)
 }
 
 // CreateOpenFlarePingTask inserts a ping task and sets its initial weight to its generated ID (Komari behavior).
-func CreateOpenFlarePingTask(ctx context.Context, task *model.OpenFlarePingTask) error {
+func CreateOpenFlarePingTask(ctx context.Context, task *OpenFlarePingTask) error {
 	return store.CreateOpenFlarePingTask(ctx, task)
 }
 
 // UpdateOpenFlarePingTasks batch updates ping tasks in a single transaction.
-func UpdateOpenFlarePingTasks(ctx context.Context, tasks []*model.OpenFlarePingTask) error {
+func UpdateOpenFlarePingTasks(ctx context.Context, tasks []*OpenFlarePingTask) error {
 	return store.UpdateOpenFlarePingTasks(ctx, tasks)
 }
 

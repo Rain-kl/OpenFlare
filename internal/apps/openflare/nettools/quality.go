@@ -14,7 +14,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 )
@@ -90,9 +89,9 @@ func resolveTargetQueryContext(
 
 func predictionDataSource(method string) string {
 	if method == netquality.PredictionMethodExactRegion || method == netquality.PredictionMethodCountryRollup {
-		return model.QualityMatrixDataSourceMeasured
+		return networkquality.QualityMatrixDataSourceMeasured
 	}
-	return model.QualityMatrixDataSourcePredicted
+	return networkquality.QualityMatrixDataSourcePredicted
 }
 
 func buildPredictQueryForNode(nodeID string, target resolvedTargetQuery) netquality.PredictQuery {
@@ -141,7 +140,7 @@ func buildASPathComparisonItem(
 	n cpnode.OpenFlareNode,
 	target resolvedTargetQuery,
 	predictor *netquality.Predictor,
-	matrixByNode map[string]*model.OpenFlareNetworkQualityMatrix,
+	matrixByNode map[string]*networkquality.OpenFlareNetworkQualityMatrix,
 	observedAdj map[uint32][]uint32,
 ) NodeASPathComparison {
 	if n.ASN == 0 && strings.TrimSpace(n.IP) != "" {
@@ -184,10 +183,10 @@ func loadObservedAdjacencyMap(ctx context.Context) map[uint32][]uint32 {
 }
 
 func indexPreferredMatrixTraceByNode(
-	rows []*model.OpenFlareNetworkQualityMatrix,
+	rows []*networkquality.OpenFlareNetworkQualityMatrix,
 	country, ipFamily string,
-) map[string]*model.OpenFlareNetworkQualityMatrix {
-	best := make(map[string]*model.OpenFlareNetworkQualityMatrix, len(rows))
+) map[string]*networkquality.OpenFlareNetworkQualityMatrix {
+	best := make(map[string]*networkquality.OpenFlareNetworkQualityMatrix, len(rows))
 	bestScore := make(map[string]int, len(rows))
 	for _, m := range rows {
 		if m == nil || strings.TrimSpace(m.TraceASPath) == "" || m.TraceASPath == "[]" {
@@ -303,7 +302,7 @@ func PredictQualityMatrix(ctx context.Context, input QualityPredictInput) (*Qual
 }
 
 // ListQualityMatrix returns paginated network quality matrix entries enriched with node identity and geo info.
-func ListQualityMatrix(ctx context.Context, query model.NetworkQualityMatrixQuery) (*QualityMatrixPage, error) {
+func ListQualityMatrix(ctx context.Context, query networkquality.MatrixQuery) (*QualityMatrixPage, error) {
 	rows, total, err := networkquality.ListOpenFlareNetworkQualityMatrix(ctx, query)
 	if err != nil {
 		return nil, err

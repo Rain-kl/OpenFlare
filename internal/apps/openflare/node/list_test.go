@@ -17,8 +17,8 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/nodeops"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
 	"github.com/glebarez/sqlite"
@@ -190,11 +190,11 @@ func TestNodePageMonitoringUsesLatestScopedSamples(t *testing.T) {
 		{ID: 3, NodeID: "node-00002", CapturedAt: now.Add(-10 * time.Minute), CPUUsagePercent: 99},
 		{ID: 4, NodeID: "node-00001", CapturedAt: now, CPUUsagePercent: 99},
 	}).Error)
-	tasks := []model.OpenFlarePingTask{
-		{Name: "Fourth", Weight: 4, Clients: model.StringSliceJSON{nodeID}},
-		{Name: "Second", Weight: 2, Clients: model.StringSliceJSON{nodeID, "node-00002"}},
-		{Name: "First", Weight: 1, Clients: model.StringSliceJSON{nodeID}},
-		{Name: "Third", Weight: 3, Clients: model.StringSliceJSON{nodeID}},
+	tasks := []fixtures.OpenFlarePingTask{
+		{Name: "Fourth", Weight: 4, Clients: nodeops.StringSliceJSON{nodeID}},
+		{Name: "Second", Weight: 2, Clients: nodeops.StringSliceJSON{nodeID, "node-00002"}},
+		{Name: "First", Weight: 1, Clients: nodeops.StringSliceJSON{nodeID}},
+		{Name: "Third", Weight: 3, Clients: nodeops.StringSliceJSON{nodeID}},
 	}
 	require.NoError(t, conn.Create(&tasks).Error)
 	for i := range nodePagePingSamples + 1 {

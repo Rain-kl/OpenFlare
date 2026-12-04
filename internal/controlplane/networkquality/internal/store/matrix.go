@@ -10,14 +10,13 @@ import (
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/pkg/util"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 // UpsertOpenFlareNetworkQualityMatrixBatch atomically upserts 6-tuple quality matrix rows.
-func UpsertOpenFlareNetworkQualityMatrixBatch(ctx context.Context, rows []*model.OpenFlareNetworkQualityMatrix) error {
+func UpsertOpenFlareNetworkQualityMatrixBatch(ctx context.Context, rows []*OpenFlareNetworkQualityMatrix) error {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return db.ErrDatabaseNotInitialized
@@ -27,7 +26,7 @@ func UpsertOpenFlareNetworkQualityMatrixBatch(ctx context.Context, rows []*model
 
 // ReplaceOpenFlareNetworkQualityMatrixSnapshot atomically updates measured matrix rows and clears
 // legacy mixed rows (stats_version < 2), persisted predicted rows, and expired rows in a single transaction.
-func ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx context.Context, rows []*model.OpenFlareNetworkQualityMatrix, staleCutoff time.Time) (int64, error) {
+func ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx context.Context, rows []*OpenFlareNetworkQualityMatrix, staleCutoff time.Time) (int64, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return 0, db.ErrDatabaseNotInitialized
@@ -39,10 +38,10 @@ func ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx context.Context, rows []*m
 		}
 		res := tx.Where(
 			"data_source = ? OR stats_version < ? OR updated_at < ?",
-			model.QualityMatrixDataSourcePredicted,
-			model.NetworkQualityStatsVersionHist64,
+			QualityMatrixDataSourcePredicted,
+			StatsVersionHist64,
 			staleCutoff.UTC(),
-		).Delete(&model.OpenFlareNetworkQualityMatrix{})
+		).Delete(&openFlareNetworkQualityMatrixRow{})
 		if res.Error != nil {
 			return res.Error
 		}
@@ -52,11 +51,11 @@ func ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx context.Context, rows []*m
 	return pruned, err
 }
 
-func upsertNetworkQualityMatrixTx(conn *gorm.DB, rows []*model.OpenFlareNetworkQualityMatrix) error {
+func upsertNetworkQualityMatrixTx(conn *gorm.DB, rows []*OpenFlareNetworkQualityMatrix) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	filtered := make([]*model.OpenFlareNetworkQualityMatrix, 0, len(rows))
+	filtered := make([]*openFlareNetworkQualityMatrixRow, 0, len(rows))
 	for _, row := range rows {
 		if row == nil || strings.TrimSpace(row.NodeID) == "" || row.ClientASN == 0 {
 			continue
@@ -68,22 +67,22 @@ func upsertNetworkQualityMatrixTx(conn *gorm.DB, rows []*model.OpenFlareNetworkQ
 			row.IPFamily = "unknown"
 		}
 		if row.AggregationLevel = strings.ToLower(strings.TrimSpace(row.AggregationLevel)); row.AggregationLevel == "" {
-			row.AggregationLevel = model.QualityAggregationLevelCountry
+			row.AggregationLevel = QualityAggregationLevelCountry
 		}
 		if row.StatsVersion <= 0 {
-			row.StatsVersion = model.NetworkQualityStatsVersionHist64
+			row.StatsVersion = StatsVersionHist64
 		}
 		row.ClientASNName = strings.TrimSpace(row.ClientASNName)
 		if strings.TrimSpace(row.TraceASPath) == "" {
 			row.TraceASPath = "[]"
 		}
 		if strings.TrimSpace(row.DataSource) == "" {
-			row.DataSource = model.QualityMatrixDataSourceMeasured
+			row.DataSource = QualityMatrixDataSourceMeasured
 		}
 		if strings.TrimSpace(row.QualityState) == "" {
-			row.QualityState = model.QualityStateHealthy
+			row.QualityState = QualityStateHealthy
 		}
-		filtered = append(filtered, row)
+		filtered = append(filtered, (*openFlareNetworkQualityMatrixRow)(row))
 	}
 	if len(filtered) == 0 {
 		return nil
@@ -144,12 +143,12 @@ func upsertNetworkQualityMatrixTx(conn *gorm.DB, rows []*model.OpenFlareNetworkQ
 }
 
 // ListOpenFlareNetworkQualityMatrix returns filtered, paginated network quality matrix entries.
-func ListOpenFlareNetworkQualityMatrix(ctx context.Context, query model.NetworkQualityMatrixQuery) ([]*model.OpenFlareNetworkQualityMatrix, int64, error) {
+func ListOpenFlareNetworkQualityMatrix(ctx context.Context, query MatrixQuery) ([]*OpenFlareNetworkQualityMatrix, int64, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, 0, db.ErrDatabaseNotInitialized
 	}
-	q := conn.Model(&model.OpenFlareNetworkQualityMatrix{})
+	q := conn.Model(&openFlareNetworkQualityMatrixRow{})
 	if nodeID := strings.TrimSpace(query.NodeID); nodeID != "" {
 		q = q.Where("node_id = ?", nodeID)
 	}
@@ -192,7 +191,7 @@ func ListOpenFlareNetworkQualityMatrix(ctx context.Context, query model.NetworkQ
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		if db.IsMissingTableError(err) {
-			return []*model.OpenFlareNetworkQualityMatrix{}, 0, nil
+			return []*OpenFlareNetworkQualityMatrix{}, 0, nil
 		}
 		return nil, 0, err
 	}
@@ -211,14 +210,16 @@ func ListOpenFlareNetworkQualityMatrix(ctx context.Context, query model.NetworkQ
 		dir = "ASC"
 	}
 
-	var rows []*model.OpenFlareNetworkQualityMatrix
+	var rows []*openFlareNetworkQualityMatrixRow
 	if err := q.Order(orderCol + " " + dir + ", id DESC").
 		Limit(pageSize).
 		Offset((page - 1) * pageSize).
 		Find(&rows).Error; err != nil {
 		return nil, 0, err
 	}
-	return rows, total, nil
+	return convertRows(rows, func(r *openFlareNetworkQualityMatrixRow) *OpenFlareNetworkQualityMatrix {
+		return (*OpenFlareNetworkQualityMatrix)(r)
+	}), total, nil
 }
 
 func networkQualitySortColumn(sortBy string) string {
@@ -253,38 +254,42 @@ func networkQualitySortColumn(sortBy string) string {
 }
 
 // ListOpenFlareNetworkQualityMatrixMeasured returns measured quality matrix rows for prediction & analysis.
-func ListOpenFlareNetworkQualityMatrixMeasured(ctx context.Context) ([]*model.OpenFlareNetworkQualityMatrix, error) {
+func ListOpenFlareNetworkQualityMatrixMeasured(ctx context.Context) ([]*OpenFlareNetworkQualityMatrix, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var rows []*model.OpenFlareNetworkQualityMatrix
-	if err := conn.Where("data_source = ?", model.QualityMatrixDataSourceMeasured).
+	var rows []*openFlareNetworkQualityMatrixRow
+	if err := conn.Where("data_source = ?", QualityMatrixDataSourceMeasured).
 		Order("quality_score DESC, effective_rtt_ms ASC").
 		Find(&rows).Error; err != nil {
 		if db.IsMissingTableError(err) {
-			return []*model.OpenFlareNetworkQualityMatrix{}, nil
+			return []*OpenFlareNetworkQualityMatrix{}, nil
 		}
 		return nil, err
 	}
-	return rows, nil
+	return convertRows(rows, func(r *openFlareNetworkQualityMatrixRow) *OpenFlareNetworkQualityMatrix {
+		return (*OpenFlareNetworkQualityMatrix)(r)
+	}), nil
 }
 
 // ListOpenFlareNetworkQualityMatrixByClientASN returns all measured/predicted node quality rows for a client ASN ordered by score.
-func ListOpenFlareNetworkQualityMatrixByClientASN(ctx context.Context, clientASN uint32) ([]*model.OpenFlareNetworkQualityMatrix, error) {
+func ListOpenFlareNetworkQualityMatrixByClientASN(ctx context.Context, clientASN uint32) ([]*OpenFlareNetworkQualityMatrix, error) {
 	if clientASN == 0 {
-		return []*model.OpenFlareNetworkQualityMatrix{}, nil
+		return []*OpenFlareNetworkQualityMatrix{}, nil
 	}
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var rows []*model.OpenFlareNetworkQualityMatrix
+	var rows []*openFlareNetworkQualityMatrixRow
 	if err := conn.Where("client_asn = ?", clientASN).Order("quality_score DESC, effective_rtt_ms ASC").Find(&rows).Error; err != nil {
 		if db.IsMissingTableError(err) {
-			return []*model.OpenFlareNetworkQualityMatrix{}, nil
+			return []*OpenFlareNetworkQualityMatrix{}, nil
 		}
 		return nil, err
 	}
-	return rows, nil
+	return convertRows(rows, func(r *openFlareNetworkQualityMatrixRow) *OpenFlareNetworkQualityMatrix {
+		return (*OpenFlareNetworkQualityMatrix)(r)
+	}), nil
 }

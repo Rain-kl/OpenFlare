@@ -16,6 +16,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"github.com/stretchr/testify/assert"
@@ -46,27 +47,27 @@ func TestDisabledNetworkQualityZeroAllocationAndZeroQualityWrites(t *testing.T) 
 		GeoLongitude: &lon,
 		LastSeenAt:   &now,
 	}))
-	require.NoError(t, networkquality.CreateOpenFlareProbeTarget(ctx, &model.OpenFlareProbeTarget{
+	require.NoError(t, networkquality.CreateOpenFlareProbeTarget(ctx, &networkquality.OpenFlareProbeTarget{
 		Name:       "Target 1",
 		IP:         "8.8.8.8",
 		IPFamily:   pkgnetintel.IPFamilyIPv4,
-		ProbeProto: model.ProbeProtoICMP,
+		ProbeProto: networkquality.ProbeProtoICMP,
 		ASN:        15169,
-		TargetType: model.ProbeTargetTypeAnchor,
+		TargetType: networkquality.ProbeTargetTypeAnchor,
 		Enabled:    true,
 	}))
-	_, err := networkquality.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*model.OpenFlareNetworkQualityMatrix{
+	_, err := networkquality.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*networkquality.OpenFlareNetworkQualityMatrix{
 		{
 			NodeID:           "edge-disabled-1",
 			NodeASN:          13335,
 			ClientASN:        4134,
 			ClientCountry:    "CN",
 			IPFamily:         pkgnetintel.IPFamilyIPv4,
-			AggregationLevel: model.QualityAggregationLevelCountry,
+			AggregationLevel: networkquality.QualityAggregationLevelCountry,
 			EffectiveRTTMs:   15.0,
 			Confidence:       0.9,
 			QualityScore:     90.0,
-			DataSource:       model.QualityMatrixDataSourceMeasured,
+			DataSource:       networkquality.QualityMatrixDataSourceMeasured,
 			LastObservedAt:   &now,
 		},
 	}, now.Add(-time.Hour))
@@ -177,9 +178,9 @@ func TestDisabledNetworkQualityZeroAllocationAndZeroQualityWrites(t *testing.T) 
 	})
 
 	var traceCount, edgeCount, stateCount int64
-	require.NoError(t, db.DB(ctx).Model(&model.OpenFlareTracerouteRecord{}).Count(&traceCount).Error)
-	require.NoError(t, db.DB(ctx).Model(&model.OpenFlareASTopologyEdge{}).Count(&edgeCount).Error)
-	require.NoError(t, db.DB(ctx).Model(&model.OpenFlareProbeTargetState{}).Count(&stateCount).Error)
+	require.NoError(t, db.DB(ctx).Model(&fixtures.OpenFlareTracerouteRecord{}).Count(&traceCount).Error)
+	require.NoError(t, db.DB(ctx).Model(&fixtures.OpenFlareASTopologyEdge{}).Count(&edgeCount).Error)
+	require.NoError(t, db.DB(ctx).Model(&fixtures.OpenFlareProbeTargetState{}).Count(&stateCount).Error)
 	assert.EqualValues(t, 1, traceCount, "only manual traceroute history should be persisted")
 	assert.Zero(t, edgeCount, "topology edges must not be persisted when disabled")
 	assert.Zero(t, stateCount, "probe target backoff states must not be persisted when disabled")
