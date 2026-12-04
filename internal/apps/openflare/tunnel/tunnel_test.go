@@ -39,7 +39,7 @@ func setupTunnelTestDB(t *testing.T) (context.Context, *gorm.DB) {
 		&model.OpenFlareNode{},
 		&model.OpenFlareNodeTag{},
 		&model.OpenFlareNodeTagBinding{},
-		&model.ComputeEdgeAttachment{},
+		&fixtures.ComputeEdgeAttachment{},
 	))
 	ctx := context.Background()
 

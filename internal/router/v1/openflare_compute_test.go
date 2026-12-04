@@ -361,7 +361,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 
 	// Replica a keeps old (#1) during drain window, then releases it once retire_at passes.
 	first.expectAssignments(a, old.ID, next.ID)
-	require.NoError(t, conn.Model(&model.ComputePreparation{}).Where("deployment_id = ? AND executor_node_id = ?", old.ID, a.ID).
+	require.NoError(t, conn.Model(&fixtures.ComputePreparation{}).Where("deployment_id = ? AND executor_node_id = ?", old.ID, a.ID).
 		UpdateColumn("retire_at", time.Now().UTC().Add(-time.Second)).Error)
 	first.expectAssignments(a, next.ID)
 	second.expectAssignments(b, old.ID, next.ID)
@@ -447,7 +447,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 		deploy(next.ID, 0, project.IntentRevision, http.StatusOK).Targets[0].ExecutorNodes)
 	selectMainNodes([]uint{main.ID}, previousRevision, http.StatusConflict)
 	checkin(mainClient)
-	var retired model.ComputePreparation
+	var retired fixtures.ComputePreparation
 	require.NoError(t, conn.Where("deployment_id = ? AND executor_node_id = ?", next.ID, main.ID).First(&retired).Error)
 	require.False(t, retired.Serving)
 	require.NotNil(t, retired.RetireAt)
@@ -475,7 +475,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 
 	// Readiness expiry hides route while preserving published target release.
 	expiredAt := time.Now().UTC().Add(-time.Second)
-	require.NoError(t, conn.Model(&model.ComputePreparation{}).Where("deployment_id = ? AND executor_node_id = ?", next.ID, a.ID).
+	require.NoError(t, conn.Model(&fixtures.ComputePreparation{}).Where("deployment_id = ? AND executor_node_id = ?", next.ID, a.ID).
 		Update("ready_until", &expiredAt).Error)
 	relAfterExpire, servingAfterExpire := flattenRollingReplicas(t, edgeNode)
 	require.NotEmpty(t, relAfterExpire)
@@ -483,7 +483,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 		require.NotEqual(t, a.ID, rep.NodeID)
 	}
 	futureReady := time.Now().UTC().Add(30 * time.Second)
-	require.NoError(t, conn.Model(&model.ComputePreparation{}).Where("deployment_id = ? AND executor_node_id = ?", next.ID, a.ID).
+	require.NoError(t, conn.Model(&fixtures.ComputePreparation{}).Where("deployment_id = ? AND executor_node_id = ?", next.ID, a.ID).
 		Update("ready_until", &futureReady).Error)
 
 	runtime := func(action string, revision uint64, status int) {
@@ -539,7 +539,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 
 	now := time.Now().UTC()
 	past := now.Add(-2 * time.Minute)
-	require.NoError(t, conn.Model(&model.ComputeDeployment{}).Where("project_id = ? AND last_targeted_at IS NOT NULL", project.ID).
+	require.NoError(t, conn.Model(&fixtures.ComputeDeployment{}).Where("project_id = ? AND last_targeted_at IS NOT NULL", project.ID).
 		UpdateColumn("last_targeted_at", past).Error)
 	obsolete, err := cpcompute.ListObsoletePackages(t.Context(), now, now.Add(-time.Minute), 0, 50)
 	require.NoError(t, err)
@@ -555,7 +555,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	admin.send(http.MethodGet, "/d/compute?search=regional%20%25&sort=updated&offset=1", "", nil, http.StatusOK).decode(&projects)
 	require.Empty(t, projects)
 	admin.send(http.MethodDelete, path, "", nil, http.StatusConflict)
-	var storedDep model.ComputeDeployment
+	var storedDep fixtures.ComputeDeployment
 	require.NoError(t, conn.First(&storedDep, next.ID).Error)
 	require.NoError(t, conn.Where("compute_project_id = ?", project.ID).Delete(&fixtures.ProxyRoute{}).Error)
 	admin.send(http.MethodDelete, path, "", nil, http.StatusOK)

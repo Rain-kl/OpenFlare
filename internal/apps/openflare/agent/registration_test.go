@@ -32,8 +32,8 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 	t.Cleanup(setupAgentAuthTestDB(t))
 	ctx := context.Background()
 	conn := db.DB(ctx)
-	require.NoError(t, conn.AutoMigrate(&model.ComputeTarget{}, &model.ComputeTargetNode{}, &model.OpenFlareNodeTag{}, &model.OpenFlareNodeTagBinding{}, &model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{},
-		&model.ComputeEdgeAttachment{}, &model.ComputePathObservation{}, &analytics.ComputeMetricSnapshot{}))
+	require.NoError(t, conn.AutoMigrate(&fixtures.ComputeTarget{}, &fixtures.ComputeTargetNode{}, &model.OpenFlareNodeTag{}, &model.OpenFlareNodeTagBinding{}, &fixtures.ComputeProject{}, &fixtures.ComputeDeployment{}, &fixtures.ComputePreparation{},
+		&fixtures.ComputeEdgeAttachment{}, &fixtures.ComputePathObservation{}, &analytics.ComputeMetricSnapshot{}))
 	executor := model.OpenFlareNode{NodeID: "private-executor", Name: "private", Engine: enginePingora,
 		OwnerUserID: 1, NodeType: model.OpenFlareComputeNodeType, AccessToken: "fixture-private-agent"}
 	edge := model.OpenFlareNode{NodeID: "public-edge", Name: "public", Engine: enginePingora,
@@ -41,12 +41,12 @@ func TestPrivateComputeAgentReceivesOnlyAssignedDeployments(t *testing.T) {
 	require.NoError(t, cpnode.CreateNode(ctx, &executor))
 	require.NoError(t, cpnode.CreateNode(ctx, &edge))
 	for _, node := range []model.OpenFlareNode{executor, edge} {
-		deployment := model.ComputeDeployment{ID: node.ID, ProjectID: node.ID, UploadID: uint64(node.ID)}
-		project := model.ComputeProject{ID: node.ID, OwnerUserID: node.OwnerUserID, Name: node.Name, IntentRevision: 1}
+		deployment := fixtures.ComputeDeployment{ID: node.ID, ProjectID: node.ID, UploadID: uint64(node.ID)}
+		project := fixtures.ComputeProject{ID: node.ID, OwnerUserID: node.OwnerUserID, Name: node.Name, IntentRevision: 1}
 		require.NoError(t, conn.Create(&project).Error)
 		require.NoError(t, conn.Create(&deployment).Error)
-		require.NoError(t, conn.Create(&model.ComputeTarget{ProjectID: project.ID, RegionID: 0, DeploymentID: deployment.ID, Revision: 1}).Error)
-		require.NoError(t, conn.Create(&model.ComputePreparation{DeploymentID: deployment.ID, ExecutorNodeID: node.ID, RegionID: 0, Revision: 1}).Error)
+		require.NoError(t, conn.Create(&fixtures.ComputeTarget{ProjectID: project.ID, RegionID: 0, DeploymentID: deployment.ID, Revision: 1}).Error)
+		require.NoError(t, conn.Create(&fixtures.ComputePreparation{DeploymentID: deployment.ID, ExecutorNodeID: node.ID, RegionID: 0, Revision: 1}).Error)
 	}
 	router := testhelper.NewTestGinEngine()
 	router.POST("/compute/heartbeat", ComputeAuth(), ComputeHeartbeatHandler)
@@ -333,7 +333,7 @@ func TestDiscoveryConcurrentRetriesAndRevokedCredential(t *testing.T) {
 func TestEdgeHeartbeatDeliversAndAcknowledgesUpdates(t *testing.T) {
 	t.Cleanup(setupAgentAuthTestDB(t))
 	ctx := context.Background()
-	if err := db.DB(ctx).AutoMigrate(&model.ComputeTarget{}, &model.ComputeTargetNode{}, &model.OpenFlareNodeTag{}, &model.OpenFlareNodeTagBinding{}, &model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputePreparation{}); err != nil {
+	if err := db.DB(ctx).AutoMigrate(&fixtures.ComputeTarget{}, &fixtures.ComputeTargetNode{}, &model.OpenFlareNodeTag{}, &model.OpenFlareNodeTagBinding{}, &fixtures.ComputeProject{}, &fixtures.ComputeDeployment{}, &fixtures.ComputePreparation{}); err != nil {
 		t.Fatal(err)
 	}
 	record := &model.OpenFlareNode{

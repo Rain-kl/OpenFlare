@@ -5,6 +5,7 @@ package status
 
 import (
 	"encoding/json"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -34,7 +35,7 @@ import (
 func TestDatabaseExportTaskStoresPrivateBackupAndCleanupReclaimsIt(t *testing.T) {
 	database, redis, cleanup := testhelper.SetupTestEnvironment(t)
 	t.Cleanup(cleanup)
-	require.NoError(t, database.AutoMigrate(&model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputeTarget{}, &model.ComputePreparation{}))
+	require.NoError(t, database.AutoMigrate(&fixtures.ComputeProject{}, &fixtures.ComputeDeployment{}, &fixtures.ComputeTarget{}, &fixtures.ComputePreparation{}))
 	require.NoError(t, database.Exec("CREATE TABLE export_probe (value TEXT)").Error)
 	require.NoError(t, database.Exec("INSERT INTO export_probe VALUES (?)", "consistent snapshot").Error)
 
