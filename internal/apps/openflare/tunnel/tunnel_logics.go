@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
+	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -209,15 +211,15 @@ type TunnelTopologyView struct {
 
 // ListTunnels returns all logical tunnels with aggregated connector/lease/route counters.
 func ListTunnels(ctx context.Context) ([]TunnelView, error) {
-	tunnels, err := repository.ListTunnels(ctx)
+	tunnels, err := cptunnel.ListTunnels(ctx)
 	if err != nil {
 		return nil, err
 	}
-	allConnectors, err := repository.ListTunnelConnectors(ctx, 0)
+	allConnectors, err := cptunnel.ListTunnelConnectors(ctx, 0)
 	if err != nil {
 		return nil, err
 	}
-	allAttachments, err := repository.ListTunnelAttachments(ctx, 0, "")
+	allAttachments, err := cptunnel.ListTunnelAttachments(ctx, 0, "")
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +241,7 @@ func ListTunnels(ctx context.Context) ([]TunnelView, error) {
 
 	views := make([]TunnelView, 0, len(tunnels))
 	for i := range tunnels {
-		boundCount, err := repository.CountProxyRoutesByTunnelID(ctx, tunnels[i].ID)
+		boundCount, err := cpsite.CountRoutesByTunnelID(ctx, tunnels[i].ID)
 		if err != nil {
 			return nil, err
 		}
@@ -253,19 +255,19 @@ func ListTunnels(ctx context.Context) ([]TunnelView, error) {
 
 // GetTunnelDetail returns complete metadata, connectors, attachments, L4 services, and bound HTTP routes.
 func GetTunnelDetail(ctx context.Context, id uint) (*TunnelDetailView, error) {
-	tunnel, err := repository.GetTunnelByID(ctx, id)
+	tunnel, err := cptunnel.GetTunnelByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	connectors, err := repository.ListTunnelConnectors(ctx, id)
+	connectors, err := cptunnel.ListTunnelConnectors(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	attachments, err := repository.ListTunnelAttachments(ctx, id, "")
+	attachments, err := cptunnel.ListTunnelAttachments(ctx, id, "")
 	if err != nil {
 		return nil, err
 	}
-	services, err := repository.ListTunnelServices(ctx, id)
+	services, err := cptunnel.ListTunnelServices(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -342,7 +344,7 @@ func GetTunnelDetail(ctx context.Context, id uint) (*TunnelDetailView, error) {
 
 // GetTunnelDeploy returns the deployment token and CLI launch command for an existing tunnel.
 func GetTunnelDeploy(ctx context.Context, id uint) (*TunnelDeployView, error) {
-	tunnel, err := repository.GetTunnelByID(ctx, id)
+	tunnel, err := cptunnel.GetTunnelByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -423,7 +425,7 @@ func CreateTunnel(ctx context.Context, input TunnelInput) (*TunnelDeployView, er
 		MetadataJSON:           metaJSON,
 	}
 
-	if err := repository.CreateTunnel(ctx, tunnel); err != nil {
+	if err := cptunnel.CreateTunnel(ctx, tunnel); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, newValidationError(errTunnelRegionInvalid)
 		}
@@ -435,7 +437,7 @@ func CreateTunnel(ctx context.Context, input TunnelInput) (*TunnelDeployView, er
 // UpdateTunnel updates tunnel configuration, increments config_revision, and wakes live connectors.
 func UpdateTunnel(ctx context.Context, id uint, input TunnelInput) (*TunnelView, error) {
 	var tunnel *model.Tunnel
-	if err := repository.WithTunnelPortLock(func() error {
+	if err := cptunnel.WithTunnelPortLock(func() error {
 		var err error
 		tunnel, err = updateTunnelLocked(ctx, id, input)
 		return err
@@ -454,7 +456,7 @@ func UpdateTunnel(ctx context.Context, id uint, input TunnelInput) (*TunnelView,
 }
 
 func updateTunnelLocked(ctx context.Context, id uint, input TunnelInput) (*model.Tunnel, error) {
-	tunnel, err := repository.GetTunnelByID(ctx, id)
+	tunnel, err := cptunnel.GetTunnelByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -469,7 +471,7 @@ func updateTunnelLocked(ctx context.Context, id uint, input TunnelInput) (*model
 		return nil, err
 	}
 
-	if err := repository.UpdateTunnelFields(ctx, tunnel,
+	if err := cptunnel.UpdateTunnelFields(ctx, tunnel,
 		"name", "description", "region_id", "ha_relay_count",
 		"client_proxy_url", "allowed_target_cidrs_json",
 		"blocked_target_cidrs_json", "max_connectors", "enabled", "config_revision",
@@ -538,7 +540,7 @@ func applyTunnelUpdateFields(ctx context.Context, tunnel *model.Tunnel, name str
 }
 
 func validateRegionServiceBindings(ctx context.Context, tun *model.Tunnel) error {
-	services, err := repository.ListTunnelServices(ctx, tun.ID)
+	services, err := cptunnel.ListTunnelServices(ctx, tun.ID)
 	if err != nil {
 		return err
 	}
@@ -568,10 +570,10 @@ func updatedTunnelBlockedCIDRs(ctx context.Context, tun *model.Tunnel, input []s
 
 // DeleteTunnel removes an unbound logical tunnel and disconnects all active connectors.
 func DeleteTunnel(ctx context.Context, id uint) error {
-	if _, err := repository.GetTunnelByID(ctx, id); err != nil {
+	if _, err := cptunnel.GetTunnelByID(ctx, id); err != nil {
 		return err
 	}
-	boundCount, err := repository.CountProxyRoutesByTunnelID(ctx, id)
+	boundCount, err := cpsite.CountRoutesByTunnelID(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -579,7 +581,7 @@ func DeleteTunnel(ctx context.Context, id uint) error {
 		return newConflictError(errTunnelInUseByProxyRoutes)
 	}
 	websocket.DisconnectTunnel(ctx, id, "tunnel deleted")
-	if err := repository.DeleteTunnel(ctx, id); err != nil {
+	if err := cptunnel.DeleteTunnel(ctx, id); err != nil {
 		return err
 	}
 	websocket.NotifyAgentConfigChanged(ctx)
@@ -588,7 +590,7 @@ func DeleteTunnel(ctx context.Context, id uint) error {
 
 // RotateTunnelToken issues a new access token for connectors and drops active connections.
 func RotateTunnelToken(ctx context.Context, id uint) (*TunnelDeployView, error) {
-	tunnel, err := repository.GetTunnelByID(ctx, id)
+	tunnel, err := cptunnel.GetTunnelByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -596,7 +598,7 @@ func RotateTunnelToken(ctx context.Context, id uint) (*TunnelDeployView, error) 
 	if err != nil {
 		return nil, err
 	}
-	if err := repository.UpdateTunnelColumns(ctx, tunnel, map[string]any{colTunnelAccessToken: newToken}); err != nil {
+	if err := cptunnel.UpdateTunnelColumns(ctx, tunnel, map[string]any{colTunnelAccessToken: newToken}); err != nil {
 		return nil, err
 	}
 	tunnel.AccessToken = newToken
@@ -606,7 +608,7 @@ func RotateTunnelToken(ctx context.Context, id uint) (*TunnelDeployView, error) 
 
 // QuarantineTunnel isolates a tunnel, rotates its token, drops connectors, and updates Edge routing.
 func QuarantineTunnel(ctx context.Context, id uint, reason string) (*TunnelView, error) {
-	tunnel, err := repository.GetTunnelByID(ctx, id)
+	tunnel, err := cptunnel.GetTunnelByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -619,7 +621,7 @@ func QuarantineTunnel(ctx context.Context, id uint, reason string) (*TunnelView,
 	if trimmedReason == "" {
 		trimmedReason = "isolated by administrator"
 	}
-	if err := repository.UpdateTunnelColumns(ctx, tunnel, map[string]any{
+	if err := cptunnel.UpdateTunnelColumns(ctx, tunnel, map[string]any{
 		colTunnelAccessToken:      newToken,
 		colTunnelQuarantinedAt:    &now,
 		colTunnelQuarantineReason: trimmedReason,
@@ -638,7 +640,7 @@ func QuarantineTunnel(ctx context.Context, id uint, reason string) (*TunnelView,
 
 // UnquarantineTunnel clears tunnel quarantine and issues a fresh access token.
 func UnquarantineTunnel(ctx context.Context, id uint) (*TunnelDeployView, error) {
-	tunnel, err := repository.GetTunnelByID(ctx, id)
+	tunnel, err := cptunnel.GetTunnelByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -646,7 +648,7 @@ func UnquarantineTunnel(ctx context.Context, id uint) (*TunnelDeployView, error)
 	if err != nil {
 		return nil, err
 	}
-	if err := repository.UpdateTunnelColumns(ctx, tunnel, map[string]any{
+	if err := cptunnel.UpdateTunnelColumns(ctx, tunnel, map[string]any{
 		colTunnelAccessToken:      newToken,
 		colTunnelQuarantinedAt:    nil,
 		colTunnelQuarantineReason: "",
@@ -662,10 +664,10 @@ func UnquarantineTunnel(ctx context.Context, id uint) (*TunnelDeployView, error)
 
 // RevokeConnector permanently revokes a specific connector replica and tears down its attachments.
 func RevokeConnector(ctx context.Context, tunnelID uint, connectorID string) error {
-	if _, err := repository.GetTunnelByID(ctx, tunnelID); err != nil {
+	if _, err := cptunnel.GetTunnelByID(ctx, tunnelID); err != nil {
 		return err
 	}
-	connector, err := repository.GetTunnelConnectorByConnectorID(ctx, strings.TrimSpace(connectorID))
+	connector, err := cptunnel.GetTunnelConnectorByConnectorID(ctx, strings.TrimSpace(connectorID))
 	if err != nil {
 		return err
 	}
@@ -673,13 +675,13 @@ func RevokeConnector(ctx context.Context, tunnelID uint, connectorID string) err
 		return newNotFoundError(errTunnelConnectorNotFound)
 	}
 	now := time.Now().UTC()
-	if err := repository.UpdateTunnelConnectorColumns(ctx, connector.ID, map[string]any{
+	if err := cptunnel.UpdateTunnelConnectorColumns(ctx, connector.ID, map[string]any{
 		"revoked_at":    &now,
 		colTunnelStatus: model.TunnelNodeStatusQuarantined,
 	}); err != nil {
 		return err
 	}
-	if err := repository.DeleteTunnelAttachmentsByConnector(ctx, connector.ConnectorID); err != nil {
+	if err := cptunnel.DeleteTunnelAttachmentsByConnector(ctx, connector.ConnectorID); err != nil {
 		return err
 	}
 	websocket.DisconnectTunnelConnector(ctx, connector.ConnectorID, "connector revoked", true)
@@ -689,7 +691,7 @@ func RevokeConnector(ctx context.Context, tunnelID uint, connectorID string) err
 
 // RequestTunnelBinaryUpdate schedules a managed self-update across a tunnel's connectors.
 func RequestTunnelBinaryUpdate(ctx context.Context, id uint, input BinaryUpdateInput) (*TunnelView, error) {
-	tunnel, err := repository.GetTunnelByID(ctx, id)
+	tunnel, err := cptunnel.GetTunnelByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -708,7 +710,7 @@ func RequestTunnelBinaryUpdate(ctx context.Context, id uint, input BinaryUpdateI
 	if _, _, ok := parseTunnelReleaseVersion(tag); !ok {
 		return nil, newValidationError(errTunnelUpdateTagRequired)
 	}
-	if err := repository.UpdateTunnelColumns(ctx, tunnel, map[string]any{
+	if err := cptunnel.UpdateTunnelColumns(ctx, tunnel, map[string]any{
 		colTunnelUpdateRequested: true,
 		"update_channel":         channel,
 		"update_tag":             tag,

@@ -14,7 +14,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 
 	cf "github.com/Rain-kl/OpenFlare/internal/apps/openflare/cloudflare"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 
 	ofgeoip "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/node"
@@ -175,9 +175,9 @@ func RegisterWithDiscovery(ctx context.Context, payload protocol.NodePayload, re
 		Runtime: runtimeState(record), Retryable: registrationKey != "",
 	}
 	var created bool
-	err = repository.WithTunnelPortLock(func() error {
+	err = cptunnel.WithTunnelPortLock(func() error {
 		var registerErr error
-		created, registerErr = cpnode.RegisterDiscoveredEdge(ctx, input, repository.TunnelIngressAvailable)
+		created, registerErr = cpnode.RegisterDiscoveredEdge(ctx, input, cptunnel.IngressAvailable)
 		return registerErr
 	})
 	if err != nil {

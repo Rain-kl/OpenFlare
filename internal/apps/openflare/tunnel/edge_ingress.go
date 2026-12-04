@@ -15,9 +15,9 @@ import (
 
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
@@ -43,7 +43,7 @@ func DescribeEdgeTunnelIngress(ctx context.Context, node *model.OpenFlareNode) (
 	if err != nil {
 		return nil, err
 	}
-	rows, err := repository.ListEdgeAuthorizedTunnelAttachments(ctx, node, time.Now().UTC())
+	rows, err := cptunnel.ListEdgeAuthorizedTunnelAttachments(ctx, node, time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +58,7 @@ func DescribeEdgeTunnelIngress(ctx context.Context, node *model.OpenFlareNode) (
 			State: model.TunnelAttachmentStateActive,
 		})
 	}
-	l4, err := repository.ListEdgeTunnelServices(ctx, node, attached)
+	l4, err := cptunnel.ListEdgeTunnelServices(ctx, node, attached)
 	if err != nil {
 		return nil, err
 	}
@@ -98,12 +98,12 @@ func VerifyEdgeTunnelReport(ctx context.Context, node *model.OpenFlareNode, repo
 	if node.OwnerUserID == 0 || node.NodeType != tunnelEdgeNodeType || node.TunnelIngressPort == 0 || report == nil {
 		return false, nil
 	}
-	var proofs []repository.VerifiedAttachmentProof
+	var proofs []cptunnel.VerifiedAttachmentProof
 	var computeProofs map[string]struct{ RTTMs, ActiveStreams int64 }
 	if node.TunnelIngressPort == report.Port {
 		proofs, computeProofs = collectVerifiedAttachmentProofs(report.VerifiedAttachments)
 	}
-	changed, err := repository.ReconcileEdgeTunnelAttachments(ctx, node.ID, proofs, now)
+	changed, err := cptunnel.ReconcileEdgeTunnelAttachments(ctx, node.ID, proofs, now)
 	if err != nil || !node.HasCapability(protocol.ComputeEdgeIngressCapability) {
 		return changed, err
 	}
@@ -195,8 +195,8 @@ func negotiateEdgeAttachment(tun *model.Tunnel, connectorID string, candidate pr
 		}, nil
 }
 
-func collectVerifiedAttachmentProofs(items []protocol.RelayVerifiedAttachment) ([]repository.VerifiedAttachmentProof, map[string]struct{ RTTMs, ActiveStreams int64 }) {
-	proofs := make([]repository.VerifiedAttachmentProof, 0, len(items))
+func collectVerifiedAttachmentProofs(items []protocol.RelayVerifiedAttachment) ([]cptunnel.VerifiedAttachmentProof, map[string]struct{ RTTMs, ActiveStreams int64 }) {
+	proofs := make([]cptunnel.VerifiedAttachmentProof, 0, len(items))
 	computeProofs := make(map[string]struct{ RTTMs, ActiveStreams int64 })
 	for _, item := range items {
 		serviceName := strings.TrimSpace(item.ServiceName)
@@ -213,7 +213,7 @@ func collectVerifiedAttachmentProofs(items []protocol.RelayVerifiedAttachment) (
 		if connectorID == "" {
 			continue
 		}
-		proofs = append(proofs, repository.VerifiedAttachmentProof{
+		proofs = append(proofs, cptunnel.VerifiedAttachmentProof{
 			ConnectorID:   connectorID,
 			ServiceName:   serviceName,
 			RTTMs:         item.RTTMs,

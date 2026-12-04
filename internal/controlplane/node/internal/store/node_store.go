@@ -369,3 +369,16 @@ func GetNodeByAccessToken(ctx context.Context, token string) (*model.OpenFlareNo
 	}
 	return &node, nil
 }
+
+// ListOwnerEdgeNodes returns non-quarantined Pingora Edge nodes owned by ownerID.
+func ListOwnerEdgeNodes(ctx context.Context, ownerID uint64) ([]model.OpenFlareNode, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var nodes []model.OpenFlareNode
+	err := conn.
+		Where("owner_user_id = ? AND node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL", ownerID).
+		Order("id").Find(&nodes).Error
+	return nodes, err
+}

@@ -346,6 +346,11 @@ func GetNodeByAccessToken(ctx context.Context, token string) (*model.OpenFlareNo
 	return store.GetNodeByAccessToken(ctx, token)
 }
 
+// ListOwnerEdgeNodes returns non-quarantined Pingora Edge nodes owned by ownerID.
+func ListOwnerEdgeNodes(ctx context.Context, ownerID uint64) ([]model.OpenFlareNode, error) {
+	return store.ListOwnerEdgeNodes(ctx, ownerID)
+}
+
 // SingleOwner returns the single active non-system administrator user ID when unambiguous.
 func SingleOwner(ctx context.Context) (uint64, error) {
 	return store.SingleOwner(ctx)
