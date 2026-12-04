@@ -16,6 +16,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/ping"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/smartdns"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
@@ -33,6 +34,7 @@ var (
 	registerPushDomainEventsOnce    sync.Once
 	registerSecurityDomainEventOnce sync.Once
 	registerTaskListenersOnce       sync.Once
+	registerTunnelDomainEventsOnce  sync.Once
 	initRuntimeOnce                 sync.Once
 )
 
@@ -79,6 +81,18 @@ func RegisterSecurityDomainEvents() {
 	})
 }
 
+// RegisterTunnelDomainEvents wires configuration commits to the node transports.
+func RegisterTunnelDomainEvents() {
+	registerTunnelDomainEventsOnce.Do(func() {
+		listener.OnTunnelConfigurationChanged(func(ctx context.Context, event listener.TunnelConfigurationChanged) {
+			websocket.NotifyTunnelChanged(ctx, event.TunnelID)
+			if event.EdgeIngressChanged {
+				websocket.NotifyAgentConfigChanged(ctx)
+			}
+		})
+	})
+}
+
 // RegisterTaskListeners wires operational listeners to task framework hooks.
 func RegisterTaskListeners() {
 	registerTaskListenersOnce.Do(func() {
@@ -91,6 +105,7 @@ func RegisterAPI() {
 	RegisterTasks()
 	RegisterPushDomainEvents()
 	RegisterSecurityDomainEvents()
+	RegisterTunnelDomainEvents()
 }
 
 // RegisterWorker wires integrations required by the task worker process.
@@ -109,6 +124,7 @@ func RegisterAll() {
 	RegisterTasks()
 	RegisterPushDomainEvents()
 	RegisterSecurityDomainEvents()
+	RegisterTunnelDomainEvents()
 	RegisterTaskListeners()
 }
 

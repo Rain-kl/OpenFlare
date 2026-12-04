@@ -14,10 +14,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
-
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tunnel"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/performance"
@@ -253,7 +252,7 @@ func describeIPGroups(ctx context.Context, _ *model.OpenFlareNode) (map[string]c
 }
 
 func describeTunnelRouting(ctx context.Context, node *model.OpenFlareNode) (map[string]configResource, error) {
-	snapshot, err := tunnel.BuildEdgeTunnelRouting(ctx, node)
+	snapshot, err := publication.BuildTunnelRoutingSnapshot(ctx, node.OwnerUserID, node.ID, node.HasCapability(protocol.TunnelIngressCapability))
 	if err != nil {
 		return nil, err
 	}

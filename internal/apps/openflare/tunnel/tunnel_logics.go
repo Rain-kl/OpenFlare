@@ -319,13 +319,13 @@ func GetTunnelDetail(ctx context.Context, id uint) (*TunnelDetailView, error) {
 		})
 	}
 
-	edges, err := tunnelRegionEdges(ctx, tunnel, now)
+	edges, err := tunnelRegionEdges(ctx, tunnel, now, false)
 	if err != nil {
 		return nil, err
 	}
 	ingressEdges := make([]TunnelIngressEdgeView, 0, len(edges))
 	for _, edge := range edges {
-		ingressEdges = append(ingressEdges, TunnelIngressEdgeView{ID: edge.ID, Name: edge.Name, Address: edge.IP, Port: edge.TunnelIngressPort})
+		ingressEdges = append(ingressEdges, TunnelIngressEdgeView{ID: edge.ID, Name: edge.Name, Address: edge.IP, Port: edge.Port})
 	}
 	view := buildTunnelView(ctx, tunnel, onlineCount, activeAttCount, int64(len(routes)))
 	return &TunnelDetailView{
@@ -712,12 +712,4 @@ func RequestTunnelBinaryUpdate(ctx context.Context, id uint, input BinaryUpdateI
 		return nil, err
 	}
 	return &detail.Tunnel, nil
-}
-
-func bumpTunnelAndNotify(ctx context.Context, tunnelID uint) {
-	if err := repository.IncrementTunnelConfigRevision(ctx, tunnelID); err != nil {
-		return
-	}
-	websocket.NotifyTunnelChanged(ctx, tunnelID)
-	websocket.NotifyAgentConfigChanged(ctx)
 }

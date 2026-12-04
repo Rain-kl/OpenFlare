@@ -118,20 +118,6 @@ func UpdateTunnelColumns(ctx context.Context, tunnel *model.Tunnel, changes map[
 	return conn.Model(tunnel).Updates(changes).Error
 }
 
-// IncrementTunnelConfigRevision bumps config_revision atomically so connectors pull updated ingress rules.
-func IncrementTunnelConfigRevision(ctx context.Context, tunnelID uint) error {
-	if tunnelID == 0 {
-		return nil
-	}
-	conn := db.DB(ctx)
-	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
-	}
-	return conn.Model(&model.Tunnel{}).
-		Where("id = ?", tunnelID).
-		UpdateColumn("config_revision", gorm.Expr("config_revision + 1")).Error
-}
-
 // CountProxyRoutesByTunnelID counts proxy routes referencing a tunnel.
 func CountProxyRoutesByTunnelID(ctx context.Context, tunnelID uint) (int64, error) {
 	conn := db.DB(ctx)
@@ -276,25 +262,6 @@ func ListTunnelAttachments(ctx context.Context, tunnelID uint, connectorID strin
 	}
 	var attachments []model.TunnelAttachment
 	if err := q.Find(&attachments).Error; err != nil {
-		return nil, err
-	}
-	return attachments, nil
-}
-
-// ListActiveVerifiedAttachments returns relay-verified attachments whose lease has not expired.
-func ListActiveVerifiedAttachments(ctx context.Context, now time.Time) ([]model.TunnelAttachment, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return nil, errors.New(errDatabaseNotInitialized)
-	}
-	var attachments []model.TunnelAttachment
-	if err := conn.
-		Where("state IN ? AND lease_expires_at IS NOT NULL AND lease_expires_at > ?",
-			[]string{model.TunnelAttachmentStateActive, model.TunnelAttachmentStateDraining},
-			now,
-		).
-		Order("tunnel_id asc, rtt_ms asc, id asc").
-		Find(&attachments).Error; err != nil {
 		return nil, err
 	}
 	return attachments, nil

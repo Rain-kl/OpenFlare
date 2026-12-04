@@ -55,7 +55,7 @@ func doProxyRouteJSON(t *testing.T, router *gin.Engine, method, target string, p
 	return rec, envelope.ErrorMsg
 }
 
-func TestNotifyAffectedTunnelsDeduplicatesSameTunnel(t *testing.T) {
+func TestTunnelRevisionFollowsProxyRouteMutations(t *testing.T) {
 	cleanup := setupProxyRouteTestDB(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -109,6 +109,9 @@ func TestNotifyAffectedTunnelsDeduplicatesSameTunnel(t *testing.T) {
 	require.NoError(t, db.DB(ctx).First(&gotB, tunnelB.ID).Error)
 	assert.Equal(t, int64(4), gotA.ConfigRevision)
 	assert.Equal(t, int64(2), gotB.ConfigRevision)
+	require.NoError(t, DeleteProxyRoute(ctx, created.ID))
+	require.NoError(t, db.DB(ctx).First(&gotB, tunnelB.ID).Error)
+	assert.Equal(t, int64(3), gotB.ConfigRevision)
 }
 
 func TestProxyRouteHandlersErrorMappingAndDirectSiteClassification(t *testing.T) {

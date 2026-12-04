@@ -14,6 +14,7 @@ import (
 	"time"
 
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -109,22 +110,6 @@ func VerifyEdgeTunnelReport(ctx context.Context, node *model.OpenFlareNode, repo
 	return changed || computeChanged, err
 }
 
-func listeningTunnelEdges(ctx context.Context, ownerID uint64, now time.Time) ([]model.OpenFlareNode, map[string][]model.NodeTagSummary, error) {
-	nodes, err := repository.ListListeningTunnelEdges(ctx, ownerID, now.Add(-tunnelEdgeFreshness))
-	if err != nil {
-		return nil, nil, err
-	}
-	nodes = slices.DeleteFunc(nodes, func(node model.OpenFlareNode) bool {
-		return !usableIngressAddress(&node) || !node.HasCapability(protocol.TunnelIngressCapability)
-	})
-	ids := make([]string, 0, len(nodes))
-	for _, node := range nodes {
-		ids = append(ids, node.NodeID)
-	}
-	tags, err := repository.ListNodeTagSummariesByNodeIDs(ctx, ids)
-	return nodes, tags, err
-}
-
 func usableIngressAddress(node *model.OpenFlareNode) bool {
 	ip, err := netip.ParseAddr(node.IP)
 	return err == nil && !ip.IsUnspecified() && !ip.IsMulticast() && node.ID < edgeTunnelTargetBase
@@ -152,39 +137,33 @@ func edgeInTunnelRegion(tun *model.Tunnel, node *model.OpenFlareNode, tags []mod
 	})
 }
 
-func tunnelRegionEdges(ctx context.Context, tun *model.Tunnel, now time.Time) ([]model.OpenFlareNode, error) {
-	nodes, tags, err := listeningTunnelEdges(ctx, tun.OwnerUserID, now)
+func tunnelRegionEdges(ctx context.Context, tun *model.Tunnel, now time.Time, includeNoiseKey bool) ([]cpnode.TunnelIngressEdge, error) {
+	if tun.RegionID == nil || tun.OwnerUserID == 0 {
+		return nil, nil
+	}
+	nodes, err := cpnode.ListTunnelIngressEdges(ctx, tun.OwnerUserID, now, includeNoiseKey)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(nodes, func(node model.OpenFlareNode) bool {
-		return !edgeInTunnelRegion(tun, &node, tags[node.NodeID])
+	return slices.DeleteFunc(nodes, func(node cpnode.TunnelIngressEdge) bool {
+		return !node.InRegion(*tun.RegionID)
 	}), nil
 }
 
 func connectorEdgeCandidates(ctx context.Context, tun *model.Tunnel, now time.Time) ([]protocol.TunnelRelayCandidate, error) {
-	nodes, err := tunnelRegionEdges(ctx, tun, now)
+	nodes, err := tunnelRegionEdges(ctx, tun, now, true)
 	if err != nil {
 		return nil, err
 	}
 	candidates := make([]protocol.TunnelRelayCandidate, 0, len(nodes))
-	for i := range nodes {
-		candidate, err := edgeIngressCandidate(&nodes[i])
-		if err != nil {
-			return nil, err
-		}
-		candidates = append(candidates, candidate)
+	for _, node := range nodes {
+		candidates = append(candidates, protocol.TunnelRelayCandidate{
+			ID: edgeTunnelTargetBase + node.ID, RelayID: node.NodeID, Name: node.Name, PublicAddr: node.IP,
+			TransportPort: int(node.Port), SupportedTransports: []string{model.TunnelTransportNoise},
+			NoisePublicKey: node.NoisePublicKey, Weight: 100,
+		})
 	}
 	return candidates, nil
-}
-
-func edgeIngressCandidate(node *model.OpenFlareNode) (protocol.TunnelRelayCandidate, error) {
-	_, key, err := edgeTunnelKeys(node)
-	return protocol.TunnelRelayCandidate{
-		ID: edgeTunnelTargetBase + node.ID, RelayID: node.NodeID, Name: node.Name, PublicAddr: node.IP,
-		TransportPort: int(node.TunnelIngressPort), SupportedTransports: []string{model.TunnelTransportNoise},
-		NoisePublicKey: key, Weight: 100,
-	}, err
 }
 
 func attachmentTarget(att model.TunnelAttachment) uint {
@@ -206,13 +185,13 @@ func negotiateEdgeAttachment(tun *model.Tunnel, connectorID string, candidate pr
 		verifiedAt = prev.RelayVerifiedAt
 	}
 	return model.TunnelAttachment{
-		TunnelID: tun.ID, ConnectorID: connectorID, EdgeNodeID: candidate.ID - edgeTunnelTargetBase,
-		ServiceName: service, SessionToken: session, Transport: model.TunnelTransportNoise, State: state,
-		RTTMs: max(0, want.RTTMs), RelayVerifiedAt: verifiedAt, LeaseExpiresAt: &expire,
-	}, protocol.TunnelConnectorAttachmentGrant{
-		RelayID: candidate.ID, RelayPublicID: candidate.RelayID, ServiceName: service,
-		SessionToken: session, Transport: model.TunnelTransportNoise, State: state, LeaseExpiresAtUnix: expire.Unix(),
-	}, nil
+			TunnelID: tun.ID, ConnectorID: connectorID, EdgeNodeID: candidate.ID - edgeTunnelTargetBase,
+			ServiceName: service, SessionToken: session, Transport: model.TunnelTransportNoise, State: state,
+			RTTMs: max(0, want.RTTMs), RelayVerifiedAt: verifiedAt, LeaseExpiresAt: &expire,
+		}, protocol.TunnelConnectorAttachmentGrant{
+			RelayID: candidate.ID, RelayPublicID: candidate.RelayID, ServiceName: service,
+			SessionToken: session, Transport: model.TunnelTransportNoise, State: state, LeaseExpiresAtUnix: expire.Unix(),
+		}, nil
 }
 
 func collectVerifiedAttachmentProofs(items []protocol.RelayVerifiedAttachment) ([]repository.VerifiedAttachmentProof, map[string]struct{ RTTMs, ActiveStreams int64 }) {

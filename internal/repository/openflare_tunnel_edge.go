@@ -23,16 +23,6 @@ func WithTunnelPortLock(fn func() error) error {
 	return fn()
 }
 
-// ListListeningTunnelEdges finds the owner's Edge nodes with an observed TCP listener.
-func ListListeningTunnelEdges(ctx context.Context, ownerID uint64, since time.Time) ([]model.OpenFlareNode, error) {
-	var nodes []model.OpenFlareNode
-	err := db.DB(ctx).
-		Where("owner_user_id = ? AND node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL", ownerID).
-		Where("last_seen_at >= ? AND tunnel_ingress_port > 0 AND tunnel_ingress_port = tunnel_ingress_live_port", since).
-		Order("id").Find(&nodes).Error
-	return nodes, err
-}
-
 // ListEdgeAuthorizedTunnelAttachments returns only current grants in the Edge's region scope.
 func ListEdgeAuthorizedTunnelAttachments(ctx context.Context, node *model.OpenFlareNode, now time.Time) ([]model.TunnelAttachment, error) {
 	var attachments []model.TunnelAttachment
