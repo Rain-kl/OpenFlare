@@ -71,7 +71,7 @@ OpenFlare uses a single monorepo (Go control-plane module `github.com/Rain-kl/Op
 | `components/dns/` | Rust OpenFlare DNS authoritative server source |
 | `components/tunnel/` | Rust native tunnel workspace (`common/`, `relay/`, `flared/`) |
 | `components/shared/` | Shared component crates (`compute-call/`, `probe/`, `rathole-client/`) and static templates (`edgeassets/`) |
-| `internal/` | Control-plane business domains, repositories, and shared wire packages |
+| `internal/` | Control-plane modules, ingress adapters, infrastructure, and shared wire packages |
 | `frontend/` | Next.js admin console embedded into the Go Server binary |
 | `pkg/` | Cross-cutting libraries (`cache/`, `cap/`, `geoip/`, `httppool/`, `i18n/`, `logger/`, `mail/`, `netintel/`, `push/`, `trace/`, `util/`) |
 | `scripts/` | Public host install, update, uninstall, and database fetch scripts |
@@ -86,11 +86,12 @@ OpenFlare uses a single monorepo (Go control-plane module `github.com/Rain-kl/Op
 | --- | --- |
 | `internal/platform/` | Cross-module wiring and lifecycle (`bootstrap/`, `buildinfo/`, `lifecycle/`) |
 | `internal/router/` | HTTP routes and middleware (`v1/openflare_*.go`) |
-| `internal/apps/openflare/` | OpenFlare domains (`agent/`, `cloudflare/`, `dnsaccount/`, `netintel/`, `netquality/`, `node/`, `observability/`, `pages/`, `pow/`, `proxy_route/`, `smartdns/`, `tunnel/`, `waf/`, `zone/`, etc.) |
+| `internal/controlplane/` | Modular-monolith control-plane modules (`certificate/`, `compute/`, `dns/`, `identity/`, `networkquality/`, `node/`, `nodeops/`, `observability/`, `orchestrator/`, `pages/`, `performance/`, `publication/`, `security/`, `site/`, `tunnel/`) with module-private `internal/store/` |
+| `internal/apps/openflare/` | Console, Agent, and task ingress adapters (`agent/`, `automation/`, `cloudflare/`, `dashboard/`, `netintel/`, `netquality/`, `node/`, `observability/`, `pow/`, `proxy_route/`, `smartdns/`, `tunnel/`, `waf/`, `zone/`, etc.) |
 | `internal/openflare/` | Shared OpenFlare packages: `dnsprovider/`, `edgeconfig/`, `pagesarchive/`, `protocol/`, `routeidentity/` |
-| `internal/model/` | GORM entities, config key constants, and pure no-IO rules |
+| `internal/model/` | Shared platform infrastructure models, analytics models (`analytics/`), and config key constants |
 | `internal/infra/persistence/migrator/goose/` | Goose SQL migrations for PostgreSQL, SQLite, and ClickHouse |
-| `internal/repository/` | Exclusive persistence boundary (CRUD, cache, and `logstore` backends) |
+| `internal/repository/logstore/` | Dual-backend analytical and log storage layer (ClickHouse and PostgreSQL/SQLite; legacy global business repository retired) |
 | `internal/infra/task/`, `internal/infra/config/` | Asynq task definitions and Viper config loader |
 | `internal/shared/` | API response envelopes (`response/`) and HTTP binding helpers (`httpx/`) |
 
