@@ -715,3 +715,8 @@ func rotateAccessTokenLogic(ctx context.Context, id, userID uint64) (*tokenRespo
 		Record: tokenRecord,
 	}, nil
 }
+
+// SystemUserID returns the platform identity used for managed artifacts.
+func SystemUserID(ctx context.Context) uint64 {
+	return repository.GetSystemUser(ctx).ID
+}

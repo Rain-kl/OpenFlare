@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/glebarez/sqlite"
 	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/assert"
@@ -127,7 +126,7 @@ func seedPrePagesSourceMigrationData(t *testing.T, gormDB *gorm.DB) {
 		pagesMigrationProjectID,
 		1,
 		strings.Repeat("a", 64),
-		model.PagesDeploymentStatusActive,
+		"active",
 		uint64(700001),
 		"legacy/package.zip",
 		2,
@@ -139,26 +138,37 @@ func seedPrePagesSourceMigrationData(t *testing.T, gormDB *gorm.DB) {
 func assertPagesSourceMigrationUp(t *testing.T, gormDB *gorm.DB) {
 	t.Helper()
 	migrator := gormDB.Migrator()
-	assert.True(t, migrator.HasTable(&model.PagesProjectSource{}))
-	assert.True(t, migrator.HasTable(&model.PagesProjectSourceRuntime{}))
-	assert.True(t, migrator.HasColumn(&model.PagesProject{}, "ContentConfigVersion"))
-	assert.True(t, migrator.HasColumn(&model.PagesDeployment{}, "SourceType"))
-	assert.True(t, migrator.HasColumn(&model.PagesDeployment{}, "SourceIdentity"))
-	assert.True(t, migrator.HasColumn(&model.PagesDeployment{}, "SourceRevision"))
-	assert.True(t, migrator.HasIndex(&model.PagesProjectSource{}, "idx_of_pages_project_sources_project_id"))
-	assert.True(t, migrator.HasIndex(&model.PagesProjectSourceRuntime{}, "idx_of_pages_project_source_runtime_next_check_at"))
-	assert.True(t, migrator.HasIndex(&model.PagesDeployment{}, "idx_of_pages_deployments_project_number"))
-	assert.True(t, migrator.HasIndex(&model.PagesDeployment{}, "idx_of_pages_deployments_source_revision"))
+	assert.True(t, migrator.HasTable("of_pages_project_sources"))
+	assert.True(t, migrator.HasTable("of_pages_project_source_runtime"))
+	assert.True(t, migrator.HasColumn("of_pages_projects", "content_config_version"))
+	assert.True(t, migrator.HasColumn("of_pages_deployments", "source_type"))
+	assert.True(t, migrator.HasColumn("of_pages_deployments", "source_identity"))
+	assert.True(t, migrator.HasColumn("of_pages_deployments", "source_revision"))
+	assert.True(t, migrator.HasIndex("of_pages_project_sources", "idx_of_pages_project_sources_project_id"))
+	assert.True(t, migrator.HasIndex("of_pages_project_source_runtime", "idx_of_pages_project_source_runtime_next_check_at"))
+	assert.True(t, migrator.HasIndex("of_pages_deployments", "idx_of_pages_deployments_project_number"))
+	assert.True(t, migrator.HasIndex("of_pages_deployments", "idx_of_pages_deployments_source_revision"))
 
-	var project model.PagesProject
-	require.NoError(t, gormDB.First(&project, pagesMigrationProjectID).Error)
+	var project struct {
+		ContentConfigVersion int
+		Description          string
+		RootDir              string
+		EntryFile            string
+	}
+	require.NoError(t, gormDB.Table("of_pages_projects").Select("content_config_version", "description", "root_dir", "entry_file").Where("id = ?", pagesMigrationProjectID).Take(&project).Error)
 	assert.Equal(t, 0, project.ContentConfigVersion)
 	assert.Equal(t, "keep-project-data", project.Description)
 	assert.Equal(t, "public", project.RootDir)
 	assert.Equal(t, "home.html", project.EntryFile)
 
-	var deployment model.PagesDeployment
-	require.NoError(t, gormDB.First(&deployment, pagesMigrationDeploymentID).Error)
+	var deployment struct {
+		SourceType     string
+		TriggerType    string
+		SourceIdentity *string
+		SourceRevision *string
+		UploadID       uint64
+	}
+	require.NoError(t, gormDB.Table("of_pages_deployments").Select("source_type", "trigger_type", "source_identity", "source_revision", "upload_id").Where("id = ?", pagesMigrationDeploymentID).Take(&deployment).Error)
 	assert.Equal(t, "manual_upload", deployment.SourceType)
 	assert.Equal(t, "manual_upload", deployment.TriggerType)
 	assert.Nil(t, deployment.SourceIdentity)
@@ -171,34 +181,28 @@ func assertPagesSourceMigrationUp(t *testing.T, gormDB *gorm.DB) {
 
 func createMigrationSourceRuntime(t *testing.T, gormDB *gorm.DB) uint {
 	t.Helper()
-	source := model.PagesProjectSource{
-		ProjectID:            pagesMigrationProjectID,
-		SourceType:           "remote_url",
-		RemoteURL:            "https://example.com/site.zip?token=secret",
-		AllowInsecure:        false,
-		CheckIntervalMinutes: 0,
-		ConfigVersion:        1,
-		SourceIdentity:       strings.Repeat("b", 64),
+	source := map[string]any{
+		"project_id": pagesMigrationProjectID, "source_type": "remote_url",
+		"remote_url":     "https://example.com/site.zip?token=secret",
+		"config_version": 1, "source_identity": strings.Repeat("b", 64),
 	}
-	require.NoError(t, gormDB.Create(&source).Error)
-	require.NotZero(t, source.ID)
-	require.NoError(t, gormDB.Create(&model.PagesProjectSourceRuntime{
-		SourceID:   source.ID,
-		SyncStatus: "idle",
-	}).Error)
-	return source.ID
+	require.NoError(t, gormDB.Table("of_pages_project_sources").Create(&source).Error)
+	var sourceID uint
+	require.NoError(t, gormDB.Table("of_pages_project_sources").
+		Where("project_id = ?", pagesMigrationProjectID).Pluck("id", &sourceID).Error)
+	require.NotZero(t, sourceID)
+	require.NoError(t, gormDB.Table("of_pages_project_source_runtime").
+		Create(map[string]any{"source_id": sourceID, "sync_status": "idle"}).Error)
+	return sourceID
 }
 
 func assertPagesSourceConstraints(t *testing.T, gormDB *gorm.DB, sourceID uint) {
 	t.Helper()
 
-	duplicateSource := model.PagesProjectSource{
-		ProjectID:      pagesMigrationProjectID,
-		SourceType:     "remote_url",
-		ConfigVersion:  1,
-		SourceIdentity: strings.Repeat("c", 64),
-	}
-	require.Error(t, gormDB.Create(&duplicateSource).Error)
+	require.Error(t, gormDB.Table("of_pages_project_sources").Create(map[string]any{
+		"project_id": pagesMigrationProjectID, "source_type": "remote_url",
+		"config_version": 1, "source_identity": strings.Repeat("c", 64),
+	}).Error)
 
 	for number := 2; number <= 3; number++ {
 		require.NoError(t, createMigrationDeployment(
@@ -234,9 +238,10 @@ func assertPagesSourceConstraints(t *testing.T, gormDB *gorm.DB, sourceID uint) 
 		nil,
 	))
 
-	var runtime model.PagesProjectSourceRuntime
-	require.NoError(t, gormDB.First(&runtime, sourceID).Error)
-	assert.Equal(t, "idle", runtime.SyncStatus)
+	var status string
+	require.NoError(t, gormDB.Table("of_pages_project_source_runtime").
+		Where("source_id = ?", sourceID).Pluck("sync_status", &status).Error)
+	assert.Equal(t, "idle", status)
 }
 
 func createMigrationDeployment(
@@ -246,34 +251,27 @@ func createMigrationDeployment(
 	identity *string,
 	revision *string,
 ) error {
-	return gormDB.Select("ProjectID", "DeploymentNumber", "Checksum", "Status", "UploadID", "ArtifactPath",
-		"SourceType", "SourceIdentity", "SourceRevision", "TriggerType").Create(&model.PagesDeployment{
-		ProjectID:        pagesMigrationProjectID,
-		DeploymentNumber: deploymentNumber,
-		Checksum:         checksum,
-		Status:           model.PagesDeploymentStatusUploaded,
-		UploadID:         uint64(710000 + deploymentNumber),
-		ArtifactPath:     fmt.Sprintf("legacy/%d.zip", deploymentNumber),
-		SourceType:       "manual_upload",
-		SourceIdentity:   identity,
-		SourceRevision:   revision,
-		TriggerType:      "manual_upload",
+	return gormDB.Table("of_pages_deployments").Create(map[string]any{
+		"project_id": pagesMigrationProjectID, "deployment_number": deploymentNumber,
+		"checksum": checksum, "status": "uploaded", "upload_id": uint64(710000 + deploymentNumber),
+		"artifact_path": fmt.Sprintf("legacy/%d.zip", deploymentNumber), "source_type": "manual_upload",
+		"source_identity": identity, "source_revision": revision, "trigger_type": "manual_upload",
 	}).Error
 }
 
 func assertPagesSourceMigrationDown(t *testing.T, gormDB *gorm.DB) {
 	t.Helper()
 	migrator := gormDB.Migrator()
-	assert.False(t, migrator.HasTable(&model.PagesProjectSource{}))
-	assert.False(t, migrator.HasTable(&model.PagesProjectSourceRuntime{}))
-	assert.False(t, migrator.HasColumn(&model.PagesProject{}, "ContentConfigVersion"))
-	assert.False(t, migrator.HasColumn(&model.PagesDeployment{}, "SourceType"))
-	assert.False(t, migrator.HasColumn(&model.PagesDeployment{}, "SourceIdentity"))
-	assert.False(t, migrator.HasColumn(&model.PagesDeployment{}, "SourceRevision"))
-	assert.False(t, migrator.HasIndex(&model.PagesDeployment{}, "idx_of_pages_deployments_project_number"))
-	assert.False(t, migrator.HasIndex(&model.PagesDeployment{}, "idx_of_pages_deployments_source_revision"))
-	assert.True(t, migrator.HasIndex(&model.PagesDeployment{}, "idx_of_pages_deployments_project_id"))
-	assert.True(t, migrator.HasIndex(&model.PagesDeployment{}, "idx_of_pages_deployments_upload_id"))
+	assert.False(t, migrator.HasTable("of_pages_project_sources"))
+	assert.False(t, migrator.HasTable("of_pages_project_source_runtime"))
+	assert.False(t, migrator.HasColumn("of_pages_projects", "content_config_version"))
+	assert.False(t, migrator.HasColumn("of_pages_deployments", "source_type"))
+	assert.False(t, migrator.HasColumn("of_pages_deployments", "source_identity"))
+	assert.False(t, migrator.HasColumn("of_pages_deployments", "source_revision"))
+	assert.False(t, migrator.HasIndex("of_pages_deployments", "idx_of_pages_deployments_project_number"))
+	assert.False(t, migrator.HasIndex("of_pages_deployments", "idx_of_pages_deployments_source_revision"))
+	assert.True(t, migrator.HasIndex("of_pages_deployments", "idx_of_pages_deployments_project_id"))
+	assert.True(t, migrator.HasIndex("of_pages_deployments", "idx_of_pages_deployments_upload_id"))
 
 	var project struct {
 		Description        string
@@ -281,7 +279,7 @@ func assertPagesSourceMigrationDown(t *testing.T, gormDB *gorm.DB) {
 		EntryFile          string
 		ActiveDeploymentID *uint
 	}
-	require.NoError(t, gormDB.Table("of_pages_projects").Where("id = ?", pagesMigrationProjectID).Take(&project).Error)
+	require.NoError(t, gormDB.Table("of_pages_projects").Select("description", "root_dir", "entry_file", "active_deployment_id").Where("id = ?", pagesMigrationProjectID).Take(&project).Error)
 	assert.Equal(t, "keep-project-data", project.Description)
 	assert.Equal(t, "public", project.RootDir)
 	assert.Equal(t, "home.html", project.EntryFile)
@@ -294,7 +292,7 @@ func assertPagesSourceMigrationDown(t *testing.T, gormDB *gorm.DB) {
 		FileCount    int
 		TotalSize    int64
 	}
-	require.NoError(t, gormDB.Table("of_pages_deployments").Where("id = ?", pagesMigrationDeploymentID).Take(&deployment).Error)
+	require.NoError(t, gormDB.Table("of_pages_deployments").Select("upload_id", "artifact_path", "file_count", "total_size").Where("id = ?", pagesMigrationDeploymentID).Take(&deployment).Error)
 	assert.Equal(t, uint64(700001), deployment.UploadID)
 	assert.Equal(t, "legacy/package.zip", deployment.ArtifactPath)
 	assert.Equal(t, 2, deployment.FileCount)
@@ -307,10 +305,10 @@ func assertPagesSourceMigrationDown(t *testing.T, gormDB *gorm.DB) {
 
 func assertPagesSourceMigrationUpAgain(t *testing.T, gormDB *gorm.DB) {
 	t.Helper()
-	assert.True(t, gormDB.Migrator().HasTable(&model.PagesProjectSource{}))
-	assert.True(t, gormDB.Migrator().HasTable(&model.PagesProjectSourceRuntime{}))
-	assert.True(t, gormDB.Migrator().HasColumn(&model.PagesProject{}, "ContentConfigVersion"))
-	assert.True(t, gormDB.Migrator().HasColumn(&model.PagesDeployment{}, "SourceRevision"))
+	assert.True(t, gormDB.Migrator().HasTable("of_pages_project_sources"))
+	assert.True(t, gormDB.Migrator().HasTable("of_pages_project_source_runtime"))
+	assert.True(t, gormDB.Migrator().HasColumn("of_pages_projects", "content_config_version"))
+	assert.True(t, gormDB.Migrator().HasColumn("of_pages_deployments", "source_revision"))
 
 	var count int64
 	require.NoError(t, gormDB.Table("of_pages_deployments").

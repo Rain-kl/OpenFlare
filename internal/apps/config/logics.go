@@ -40,3 +40,8 @@ func buildRobotsTXT(ctx context.Context) string {
 	}
 	return "User-Agent: *\nDisallow: /\n"
 }
+
+// IntValue reads an integer setting through the system configuration cache.
+func IntValue(ctx context.Context, key string) (int, error) {
+	return repository.GetIntByKey(ctx, key)
+}

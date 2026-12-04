@@ -555,3 +555,12 @@ func generateTaskID(taskType string, triggeredBy string) string {
 func generateRetryTaskID(originalTaskID string, retryCount int) string {
 	return fmt.Sprintf("retry_%d_%s", retryCount, originalTaskID)
 }
+
+// ExecutionID returns the persisted execution ID associated with a dispatched task.
+func ExecutionID(ctx context.Context, taskID string) (uint64, error) {
+	execution, err := repository.GetTaskExecutionByTaskID(ctx, taskID)
+	if err != nil {
+		return 0, err
+	}
+	return execution.ID, nil
+}

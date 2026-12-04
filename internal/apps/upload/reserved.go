@@ -6,11 +6,13 @@ package upload
 import (
 	"context"
 	"fmt"
+	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // RemoveReservedUpload locks and soft-deletes a domain-managed upload matching expectedType,
@@ -47,4 +49,32 @@ func VerifyReservedUploadUsed(ctx context.Context, uploadID uint64, expectedType
 		}
 		return nil
 	})
+}
+
+// ReservedUploadState is the locked metadata a domain needs to verify a managed upload.
+type ReservedUploadState struct {
+	ID        uint64
+	UserID    uint64
+	Type      string
+	Status    model.UploadStatus
+	CreatedAt time.Time
+	Metadata  model.UploadMetadata
+}
+
+// LockReservedUploads reads and locks the requested uploads in ascending order inside the caller's transaction.
+func LockReservedUploads(ctx context.Context, ids ...uint64) ([]ReservedUploadState, error) {
+	var rows []model.Upload
+	err := db.DB(ctx).Select("id", "user_id", "type", "status", "created_at", "metadata").
+		Clauses(clause.Locking{Strength: "UPDATE"}).Where("id IN ?", ids).Order("id asc").Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	states := make([]ReservedUploadState, 0, len(rows))
+	for _, row := range rows {
+		states = append(states, ReservedUploadState{
+			ID: row.ID, UserID: row.UserID, Type: row.Type, Status: row.Status,
+			CreatedAt: row.CreatedAt, Metadata: row.Metadata,
+		})
+	}
+	return states, nil
 }

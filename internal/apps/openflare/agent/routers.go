@@ -10,9 +10,9 @@ import (
 	"strings"
 
 	ofexec "github.com/Rain-kl/OpenFlare/internal/apps/openflare/exec"
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/pages"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/ping"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
@@ -179,7 +179,7 @@ func GetPagesProjectLatestHashHandler(c *gin.Context) {
 	if !allowPagesProject(ctx, c, projectID) {
 		return
 	}
-	metadata, err := pages.GetProjectLatestPackageMetadata(ctx, projectID)
+	metadata, err := pages.GetProjectLatestPackageMetadata(ctx, loadActivePagesSnapshot, projectID)
 	if abortAgentError(c, err) {
 		return
 	}
@@ -231,7 +231,7 @@ func DownloadPagesProjectLatestPackageHandler(c *gin.Context) {
 		downloadPinnedPagesPackage(ctx, c, projectID, guard, span)
 		return
 	}
-	packageObj, err := pages.OpenProjectLatestPackage(ctx, projectID)
+	packageObj, err := pages.OpenProjectLatestPackage(ctx, loadActivePagesSnapshot, projectID)
 	if abortAgentError(c, err) {
 		return
 	}
@@ -244,7 +244,7 @@ func DownloadPagesProjectLatestPackageHandler(c *gin.Context) {
 }
 
 func downloadPinnedPagesPackage(ctx context.Context, c *gin.Context, projectID uint, validator, span string) {
-	pkg, err := pages.OpenPinnedProjectPackage(ctx, projectID, validator, span)
+	pkg, err := pages.OpenPinnedProjectPackage(ctx, loadActivePagesSnapshot, projectID, validator, span)
 	writePinnedPagesPackage(ctx, c, pkg, err)
 }
 

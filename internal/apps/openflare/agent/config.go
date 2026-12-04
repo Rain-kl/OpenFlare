@@ -10,6 +10,8 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages"
+
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 
@@ -110,9 +112,17 @@ func pingoraPagesProjectAllowed(ctx context.Context, ownerID uint64, projectID u
 	if err != nil || !allowed {
 		return false, err
 	}
-	return repository.PagesProjectOwnedBy(ctx, ownerID, projectID)
+	return pages.ProjectOwnedBy(ctx, ownerID, projectID)
 }
 
 func isActiveConfigNotFound(err error) bool {
 	return errors.Is(err, gorm.ErrRecordNotFound)
+}
+
+func loadActivePagesSnapshot(ctx context.Context) (string, error) {
+	version, err := repository.GetActiveConfigVersion(ctx)
+	if err != nil {
+		return "", err
+	}
+	return version.SnapshotJSON, nil
 }

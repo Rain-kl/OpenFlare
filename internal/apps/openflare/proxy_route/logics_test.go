@@ -7,11 +7,12 @@ import (
 	"context"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
+
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,7 +30,6 @@ func setupProxyRouteTestDB(t *testing.T) func() {
 		&model.Zone{},
 		&model.ZoneDomain{},
 		&model.TLSCertificate{},
-		&model.PagesProject{},
 	))
 	db.SetDB(sqliteDB)
 	return func() { db.SetDB(nil) }
@@ -93,47 +93,41 @@ func TestCreateProxyRouteHTTPSRequiresCoveringCertificate(t *testing.T) {
 }
 
 func TestPagesRouteLocksAndRevalidatesTargetProject(t *testing.T) {
-	cleanup := setupProxyRouteTestDB(t)
-	defer cleanup()
-	ctx := context.Background()
+	conn := testdb.OpenMigratedSQLite(t)
+	ctx := t.Context()
 	domain := createZoneDomain(t, ctx, "pages.example.com", nil)
 	activeDeploymentID := uint(99)
-	project := &model.PagesProject{
-		Name:               "Pages Site",
-		Slug:               "pages-site",
-		Enabled:            true,
-		ActiveDeploymentID: &activeDeploymentID,
-	}
-	require.NoError(t, db.DB(ctx).Create(project).Error)
+	projectID := uint(901)
+	require.NoError(t, conn.Exec(`INSERT INTO of_pages_projects (id, name, slug, enabled, active_deployment_id)
+		VALUES (?, 'Pages', 'pages', true, ?)`, projectID, activeDeploymentID).Error)
 
 	view, err := CreateProxyRoute(ctx, Input{
 		SiteName:       "pages",
 		ZoneDomainIDs:  []uint{domain.ID},
 		UpstreamType:   edgeconfig.UpstreamTypePages,
-		PagesProjectID: &project.ID,
+		PagesProjectID: &projectID,
 		Enabled:        true,
 	})
 	require.NoError(t, err)
 	require.NotNil(t, view.PagesProjectID)
-	assert.Equal(t, project.ID, *view.PagesProjectID)
+	assert.Equal(t, projectID, *view.PagesProjectID)
 
-	require.NoError(t, db.DB(ctx).Delete(&model.PagesProject{}, project.ID).Error)
-	route := &model.ProxyRoute{UpstreamType: edgeconfig.UpstreamTypePages, PagesProjectID: &project.ID}
-	err = repository.WithProxyRouteTx(ctx, func(tx *gorm.DB) error {
-		return lockPagesProjectsForRouteMutation(tx, 0, route)
+	require.NoError(t, conn.Exec("DELETE FROM of_pages_projects WHERE id = ?", projectID).Error)
+	route := &model.ProxyRoute{UpstreamType: edgeconfig.UpstreamTypePages, PagesProjectID: &projectID}
+	err = db.WithinTx(ctx, func(txCtx context.Context) error {
+		return lockPagesProjectsForRouteMutation(txCtx, 0, route)
 	})
 	require.EqualError(t, err, errProxyRoutePagesNotFound)
 }
 
 func TestRouteCanMoveAwayFromAlreadyMissingPagesProject(t *testing.T) {
-	cleanup := setupProxyRouteTestDB(t)
-	defer cleanup()
-	ctx := context.Background()
+	testdb.OpenMigratedSQLite(t)
+	ctx := t.Context()
 	missingProjectID := uint(404)
 	route := &model.ProxyRoute{UpstreamType: "direct"}
 
-	err := repository.WithProxyRouteTx(ctx, func(tx *gorm.DB) error {
-		return lockPagesProjectsForRouteMutation(tx, missingProjectID, route)
+	err := db.WithinTx(ctx, func(txCtx context.Context) error {
+		return lockPagesProjectsForRouteMutation(txCtx, missingProjectID, route)
 	})
 	require.NoError(t, err)
 }

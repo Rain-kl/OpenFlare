@@ -36,7 +36,9 @@ flowchart TD
     PagesSync -->|"持久化已就绪的 OFPD 发布指针"| Edge
 ```
 
-### 控制面实体（`internal/apps/openflare/pages`）
+### 控制面实体（`internal/controlplane/pages`）
+
+Pages 模块负责项目、部署来源、归档、OFPD 和保留期。手动激活与来源同步在各自的来源校验通过后，使用同一部署切换操作推进现役指针。站点绑定按项目 ID 顺序加锁。项目删除持有同一项目锁，检查所有站点引用，包括已停用的路由。
 
 | 表名 | 核心职责 |
 | :--- | :--- |

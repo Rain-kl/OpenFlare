@@ -90,7 +90,6 @@ var legacyOpenFlareRepoExceptions = map[string]string{
 	"observability":  "stage-4",
 	"option":         "stage-5",
 	"origin":         "stage-3",
-	"pages":          "stage-2",
 	"performance":    "stage-3",
 	"ping":           "stage-4",
 	"pow":            "stage-3",

@@ -43,3 +43,17 @@ func CountRoutesByComputeProject(ctx context.Context, projectID uint) (int64, er
 	err := conn.Table("of_proxy_routes").Where("compute_project_id = ?", projectID).Count(&count).Error
 	return count, err
 }
+
+// CountRoutesByPagesProject counts all references, including disabled routes.
+func CountRoutesByPagesProject(ctx context.Context, projectID uint) (int64, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return 0, db.ErrDatabaseNotInitialized
+	}
+	if !conn.Migrator().HasTable("of_proxy_routes") {
+		return 0, nil
+	}
+	var count int64
+	err := conn.Table("of_proxy_routes").Where("pages_project_id = ?", projectID).Count(&count).Error
+	return count, err
+}

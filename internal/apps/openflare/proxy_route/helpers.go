@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages"
+
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
@@ -586,20 +588,20 @@ func validatePagesRouteInput(ctx context.Context, projectID *uint) error {
 	if projectID == nil || *projectID == 0 {
 		return badRequestError(errProxyRoutePagesProjectReq)
 	}
-	project, err := repository.GetPagesProjectByID(ctx, *projectID)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return notFoundError(errProxyRoutePagesNotFound, err)
-		}
+	return mapPagesRouteBindingError(pages.ValidateRouteBinding(ctx, *projectID))
+}
+
+func mapPagesRouteBindingError(err error) error {
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return notFoundError(errProxyRoutePagesNotFound, err)
+	case errors.Is(err, pages.ErrRouteProjectDisabled):
+		return badRequestError(errProxyRoutePagesDisabled)
+	case errors.Is(err, pages.ErrRouteProjectNoDeployment):
+		return badRequestError(errProxyRoutePagesNoDeploy)
+	default:
 		return err
 	}
-	if !project.Enabled {
-		return badRequestError(errProxyRoutePagesDisabled)
-	}
-	if project.ActiveDeploymentID == nil || *project.ActiveDeploymentID == 0 {
-		return badRequestError(errProxyRoutePagesNoDeploy)
-	}
-	return nil
 }
 
 func validateComputeRouteInput(ctx context.Context, projectID *uint) error {
