@@ -151,22 +151,6 @@ func ListCFPointingMembersByGroupID(ctx context.Context, groupID uint) ([]model.
 	return items, nil
 }
 
-// ListCFPointingMembersByGroupIDs lists members across several groups in one query.
-func ListCFPointingMembersByGroupIDs(ctx context.Context, groupIDs []uint) ([]model.CFPointingMember, error) {
-	if len(groupIDs) == 0 {
-		return []model.CFPointingMember{}, nil
-	}
-	conn, err := cfDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var items []model.CFPointingMember
-	if err := conn.Where("group_id IN ?", groupIDs).Order("group_id asc, id asc").Find(&items).Error; err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 // ListCFPointingMembersByActiveNodeID lists members whose group currently targets a node.
 func ListCFPointingMembersByActiveNodeID(ctx context.Context, nodeID uint) ([]model.CFPointingMember, error) {
 	conn, err := cfDB(ctx)
@@ -206,35 +190,6 @@ func GetCFPointingMemberByID(ctx context.Context, id uint) (*model.CFPointingMem
 		return nil, err
 	}
 	return &item, nil
-}
-
-// GetCFPointingMemberByZoneDomainID returns the member managing a ZoneDomain.
-func GetCFPointingMemberByZoneDomainID(ctx context.Context, zoneDomainID uint) (*model.CFPointingMember, error) {
-	conn, err := cfDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var item model.CFPointingMember
-	if err := conn.Where("zone_domain_id = ?", zoneDomainID).First(&item).Error; err != nil {
-		return nil, err
-	}
-	return &item, nil
-}
-
-// ListCFPointingMembersByZoneDomainIDs returns pointing members for the requested ZoneDomain IDs.
-func ListCFPointingMembersByZoneDomainIDs(ctx context.Context, zoneDomainIDs []uint) ([]model.CFPointingMember, error) {
-	if len(zoneDomainIDs) == 0 {
-		return []model.CFPointingMember{}, nil
-	}
-	conn, err := cfDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var items []model.CFPointingMember
-	if err := conn.Where("zone_domain_id IN ?", zoneDomainIDs).Find(&items).Error; err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 // CreateCFPointingMember creates a member.

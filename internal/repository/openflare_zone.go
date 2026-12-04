@@ -104,45 +104,6 @@ func SaveZoneDomain(ctx context.Context, domain *model.ZoneDomain) error {
 	return db.DB(ctx).Save(domain).Error
 }
 
-// DeleteZoneDomain deletes a zone domain record.
-func DeleteZoneDomain(ctx context.Context, domain *model.ZoneDomain) error {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
-	}
-	return conn.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("zone_domain_id = ?", domain.ID).Delete(&model.CFPointingMember{}).Error; err != nil {
-			return err
-		}
-		return tx.Delete(domain).Error
-	})
-}
-
-// DeleteUnlinkedZoneDomain atomically deletes a domain only while it belongs to zoneID
-// and remains unbound from any proxy route. Returns false if nothing matched.
-func DeleteUnlinkedZoneDomain(ctx context.Context, zoneID, id uint) (bool, error) {
-	conn := db.DB(ctx)
-	if conn == nil {
-		return false, errors.New(errDatabaseNotInitialized)
-	}
-	var deleted bool
-	err := conn.Transaction(func(tx *gorm.DB) error {
-		res := tx.Where("id = ? AND zone_id = ? AND proxy_route_id IS NULL", id, zoneID).Delete(&model.ZoneDomain{})
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected == 0 {
-			return nil
-		}
-		if err := tx.Where("zone_domain_id = ?", id).Delete(&model.CFPointingMember{}).Error; err != nil {
-			return err
-		}
-		deleted = true
-		return nil
-	})
-	return deleted, err
-}
-
 // ListZoneDomainsByRouteID returns the domains bound to a proxy route.
 func ListZoneDomainsByRouteID(ctx context.Context, routeID uint) ([]model.ZoneDomain, error) {
 	return ListZoneDomainsByRouteIDTx(db.DB(ctx), routeID)
@@ -152,20 +113,6 @@ func ListZoneDomainsByRouteID(ctx context.Context, routeID uint) ([]model.ZoneDo
 func ListZoneDomainsByRouteIDTx(tx *gorm.DB, routeID uint) ([]model.ZoneDomain, error) {
 	var domains []model.ZoneDomain
 	if err := tx.Where("proxy_route_id = ?", routeID).Order("id asc").Find(&domains).Error; err != nil {
-		return nil, err
-	}
-	return domains, nil
-}
-
-// ListExistingZoneDomainsByIDs returns the domains that still exist for the
-// requested IDs, tolerating ids deleted concurrently. Snapshot compilation uses
-// it so a stale pointing member cannot fail the whole build.
-func ListExistingZoneDomainsByIDs(ctx context.Context, domainIDs []uint) ([]model.ZoneDomain, error) {
-	if len(domainIDs) == 0 {
-		return []model.ZoneDomain{}, nil
-	}
-	var domains []model.ZoneDomain
-	if err := db.DB(ctx).Where("id IN ?", domainIDs).Find(&domains).Error; err != nil {
 		return nil, err
 	}
 	return domains, nil

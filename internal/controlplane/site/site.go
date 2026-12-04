@@ -46,3 +46,13 @@ type SnapshotRoute = store.SnapshotRoute
 func ListSnapshotRoutes(ctx context.Context) ([]SnapshotRoute, error) {
 	return store.ListSnapshotRoutes(ctx)
 }
+
+// DeleteUnlinkedDomain deletes an unbound domain belonging to zoneID.
+func DeleteUnlinkedDomain(ctx context.Context, zoneID, domainID uint) (bool, error) {
+	return store.DeleteUnlinkedDomain(ctx, zoneID, domainID)
+}
+
+// DomainNames returns current hostnames for the requested site domain IDs.
+func DomainNames(ctx context.Context, domainIDs []uint) (map[uint]string, error) {
+	return store.DomainNames(ctx, domainIDs)
+}
