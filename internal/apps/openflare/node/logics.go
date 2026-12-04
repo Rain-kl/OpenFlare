@@ -17,10 +17,10 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/observability"
 	ofws "github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"gorm.io/gorm"
@@ -248,8 +248,8 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 		ofgeoip.ApplyNodeGeoFromIP(ctx, node, ip)
 	}
 	netintel.EnrichNodeASN(node)
-	err = repository.WithTunnelPortLock(func() error {
-		return cpnode.CreateNodeWithTags(ctx, node, tagSpecs, repository.TunnelIngressAvailable)
+	err = cptunnel.WithTunnelPortLock(func() error {
+		return cpnode.CreateNodeWithTags(ctx, node, tagSpecs, cptunnel.IngressAvailable)
 	})
 	if err != nil {
 		if isUniqueConstraintError(err) {
@@ -342,7 +342,7 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 
 // SetTunnelIngressPort updates only the Edge's TCP ingress setting.
 func SetTunnelIngressPort(ctx context.Context, ownerID uint64, id uint, port uint16) error {
-	if err := repository.WithTunnelPortLock(func() error {
+	if err := cptunnel.WithTunnelPortLock(func() error {
 		node, err := cpnode.GetNodeByID(ctx, id)
 		if err != nil {
 			return err
@@ -354,11 +354,11 @@ func SetTunnelIngressPort(ctx context.Context, ownerID uint64, id uint, port uin
 			return nil
 		}
 		if port != 0 {
-			matches, err := repository.ListEnabledOwnerTunnelServicesByPort(ctx, node.OwnerUserID, model.TunnelTransportTCP, int(port), 0)
+			matches, err := cptunnel.ListEnabledOwnerTunnelServicesByPort(ctx, node.OwnerUserID, model.TunnelTransportTCP, int(port), 0)
 			if err != nil {
 				return err
 			}
-			conflict, err := repository.EdgeHasRegionConflictWithServices(ctx, node.OwnerUserID, node, matches)
+			conflict, err := cptunnel.EdgeHasRegionConflictWithServices(ctx, node.OwnerUserID, node, matches)
 			if err != nil {
 				return err
 			}

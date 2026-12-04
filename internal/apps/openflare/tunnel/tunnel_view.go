@@ -11,10 +11,12 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
+	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 // GetTopology returns the global control-plane view of tunnels, connectors, and attachments.
@@ -23,11 +25,11 @@ func GetTopology(ctx context.Context) (*TunnelTopologyView, error) {
 	if err != nil {
 		return nil, err
 	}
-	connectors, err := repository.ListTunnelConnectors(ctx, 0)
+	connectors, err := cptunnel.ListTunnelConnectors(ctx, 0)
 	if err != nil {
 		return nil, err
 	}
-	attachments, err := repository.ListTunnelAttachments(ctx, 0, "")
+	attachments, err := cptunnel.ListTunnelAttachments(ctx, 0, "")
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +66,7 @@ func buildTunnelDeployView(ctx context.Context, tunnel *model.Tunnel) (*TunnelDe
 	if serverURL == "" {
 		cmd = fmt.Sprintf("openflared --server-url <SERVER_URL> --token %s", tunnel.AccessToken)
 	}
-	boundCount, _ := repository.CountProxyRoutesByTunnelID(ctx, tunnel.ID)
+	boundCount, _ := cpsite.CountRoutesByTunnelID(ctx, tunnel.ID)
 	view := buildTunnelView(ctx, tunnel, 0, 0, boundCount)
 	return &TunnelDeployView{
 		Tunnel:         view,
@@ -172,7 +174,7 @@ func computeConnectorEffectiveStatus(c *model.TunnelConnector, wsConnected bool,
 	return model.TunnelNodeStatusOffline
 }
 
-func buildAttachmentView(att *model.TunnelAttachment, edges map[uint]model.OpenFlareNode) TunnelAttachmentView {
+func buildAttachmentView(att *model.TunnelAttachment, edges map[uint]cpnode.BasicMeta) TunnelAttachmentView {
 	edge := edges[att.EdgeNodeID]
 	return TunnelAttachmentView{
 		ID:              att.ID,
@@ -193,7 +195,7 @@ func buildAttachmentView(att *model.TunnelAttachment, edges map[uint]model.OpenF
 	}
 }
 
-func loadAttachmentEdges(ctx context.Context, attachments []model.TunnelAttachment) (map[uint]model.OpenFlareNode, error) {
+func loadAttachmentEdges(ctx context.Context, attachments []model.TunnelAttachment) (map[uint]cpnode.BasicMeta, error) {
 	ids := make([]uint, 0)
 	for _, att := range attachments {
 		if att.EdgeNodeID != 0 {
@@ -203,15 +205,7 @@ func loadAttachmentEdges(ctx context.Context, attachments []model.TunnelAttachme
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	nodes, err := repository.ListTunnelAttachmentEdges(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-	result := make(map[uint]model.OpenFlareNode, len(nodes))
-	for _, node := range nodes {
-		result[node.ID] = node
-	}
-	return result, nil
+	return cpnode.ListBasicMetaByIDs(ctx, ids)
 }
 
 func resolveControlPlaneServerURL(ctx context.Context) string {

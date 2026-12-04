@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -25,7 +26,7 @@ func AuthenticateTunnelToken(ctx context.Context, rawToken string) (*model.Tunne
 	if token == "" {
 		return nil, newValidationError(errTunnelTokenInvalid)
 	}
-	tun, err := repository.GetTunnelByAccessToken(ctx, token)
+	tun, err := cptunnel.GetTunnelByAccessToken(ctx, token)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, newValidationError(errTunnelTokenInvalid)
@@ -44,7 +45,7 @@ func CheckConnectorNotRevoked(ctx context.Context, tunnelID uint, connectorID st
 	if trimmed == "" {
 		return false, nil
 	}
-	conn, err := repository.GetTunnelConnectorByConnectorID(ctx, trimmed)
+	conn, err := cptunnel.GetTunnelConnectorByConnectorID(ctx, trimmed)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, nil
 	}
@@ -71,7 +72,7 @@ func HeartbeatConnector(ctx context.Context, tun *model.Tunnel, payload protocol
 	}
 
 	now := time.Now().UTC()
-	existing, err := repository.GetTunnelConnectorByConnectorID(ctx, connectorID)
+	existing, err := cptunnel.GetTunnelConnectorByConnectorID(ctx, connectorID)
 	if err == nil && (existing.TunnelID != tun.ID || existing.IsRevoked()) {
 		return &protocol.TunnelConnectorHeartbeatResponse{
 			TunnelID:          tun.ID,
@@ -120,7 +121,7 @@ func HeartbeatConnector(ctx context.Context, tun *model.Tunnel, payload protocol
 		Draining:            payload.Draining,
 		LastSeenAt:          &now,
 	}
-	if err := repository.UpsertTunnelConnector(ctx, conn, true); err != nil {
+	if err := cptunnel.UpsertTunnelConnector(ctx, conn, true); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, newQuarantineError(errTunnelConnectorRevoked)
 		}
@@ -130,7 +131,7 @@ func HeartbeatConnector(ctx context.Context, tun *model.Tunnel, payload protocol
 
 	if tun.UpdateRequested && strings.TrimSpace(payload.AppliedUpdateTag) != "" &&
 		strings.TrimSpace(payload.AppliedUpdateTag) == strings.TrimSpace(tun.UpdateTag) {
-		_ = repository.UpdateTunnelColumns(ctx, tun, map[string]any{colTunnelUpdateRequested: false})
+		_ = cptunnel.UpdateTunnelColumns(ctx, tun, map[string]any{colTunnelUpdateRequested: false})
 		tun.UpdateRequested = false
 	}
 
@@ -184,7 +185,7 @@ func connectorAttachmentGrants(ctx context.Context, tun *model.Tunnel, connector
 	}
 	grantViews := make([]protocol.TunnelConnectorAttachmentGrant, 0)
 	if trimmedID := strings.TrimSpace(connectorID); trimmedID != "" {
-		existing, err := repository.ListTunnelAttachments(ctx, tun.ID, trimmedID)
+		existing, err := cptunnel.ListTunnelAttachments(ctx, tun.ID, trimmedID)
 		if err != nil {
 			return nil, err
 		}
@@ -238,7 +239,7 @@ func buildConnectorConfig(ctx context.Context, tun *model.Tunnel, candidateViews
 		})
 	}
 
-	l4Rows, err := repository.ListTunnelServices(ctx, tun.ID)
+	l4Rows, err := cptunnel.ListTunnelServices(ctx, tun.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +300,7 @@ func NegotiateConnectorAttachments(
 		return nil, err
 	}
 
-	existing, err := repository.ListTunnelAttachments(ctx, tun.ID, connectorID)
+	existing, err := cptunnel.ListTunnelAttachments(ctx, tun.ID, connectorID)
 	if err != nil {
 		return nil, err
 	}
@@ -341,7 +342,7 @@ func NegotiateConnectorAttachments(
 		grants = append(grants, grant)
 	}
 
-	if err := repository.ReconcileConnectorAttachments(ctx, connectorID, desiredRows); err != nil {
+	if err := cptunnel.ReconcileConnectorAttachments(ctx, connectorID, desiredRows); err != nil {
 		return nil, err
 	}
 
@@ -362,7 +363,7 @@ func edgeAttachmentCandidates(ctx context.Context, tun *model.Tunnel, req protoc
 		return nil, newValidationError(errTunnelEdgeUnavailable)
 	}
 	maxDesired := tun.HARelayCount
-	services, err := repository.ListTunnelServices(ctx, tun.ID)
+	services, err := cptunnel.ListTunnelServices(ctx, tun.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -432,7 +433,7 @@ func upsertNegotiatingConnector(
 	if publicIP == "" {
 		publicIP = strings.TrimSpace(clientIP)
 	}
-	err := repository.UpsertTunnelConnector(ctx, &model.TunnelConnector{
+	err := cptunnel.UpsertTunnelConnector(ctx, &model.TunnelConnector{
 		ConnectorID:      connectorID,
 		TunnelID:         tunnelID,
 		Hostname:         strings.TrimSpace(req.Hostname),
@@ -471,7 +472,7 @@ func ensureConnectorCapacity(ctx context.Context, tun *model.Tunnel, connectorID
 		return nil
 	}
 	minSeen := now.Add(-resolveConnectorOfflineWindow(ctx))
-	count, err := repository.CountActiveTunnelConnectors(ctx, tun.ID, minSeen, connectorID)
+	count, err := cptunnel.CountActiveTunnelConnectors(ctx, tun.ID, minSeen, connectorID)
 	if err != nil {
 		return err
 	}

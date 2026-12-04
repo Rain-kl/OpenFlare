@@ -60,6 +60,17 @@ func CountRoutesByPagesProject(ctx context.Context, projectID uint) (int64, erro
 	return count, err
 }
 
+// CountRoutesByTunnelID counts proxy routes referencing tunnelID.
+func CountRoutesByTunnelID(ctx context.Context, tunnelID uint) (int64, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return 0, db.ErrDatabaseNotInitialized
+	}
+	var count int64
+	err := conn.Table("of_proxy_routes").Where("tunnel_id = ?", tunnelID).Count(&count).Error
+	return count, err
+}
+
 // SnapshotRoute contains only route fields consumed by the site compiler.
 type SnapshotRoute struct {
 	ID                   uint

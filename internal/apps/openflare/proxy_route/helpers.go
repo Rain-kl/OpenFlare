@@ -19,6 +19,7 @@ import (
 
 	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
+	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
@@ -569,7 +570,7 @@ func validateTunnelRouteInput(ctx context.Context, tunnelID *uint, targetAddr, t
 	if tunnelID == nil || *tunnelID == 0 {
 		return badRequestError(errProxyRouteTunnelIDReq)
 	}
-	if _, err := repository.GetTunnelByID(ctx, *tunnelID); err != nil {
+	if _, err := cptunnel.GetTunnelByID(ctx, *tunnelID); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return notFoundError(errProxyRouteTunnelMissing, err)
 		}
