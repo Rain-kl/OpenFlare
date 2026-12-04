@@ -531,19 +531,23 @@ func (p *condParser) parseComparisonExpr() (bool, error) {
 	case opIn:
 		return p.evalInListOp(leftStr)
 	case ">=", "<":
-		right, ok := p.next()
-		lhs, leftErr := strconv.Atoi(leftStr)
-		rhs, rightErr := strconv.Atoi(p.resolveValue(right))
-		if !ok || leftErr != nil || rightErr != nil {
-			return false, fmt.Errorf("expected numeric operands for %q", opTok.val)
-		}
-		if opTok.val == "<" {
-			return lhs < rhs, nil
-		}
-		return lhs >= rhs, nil
+		return p.evalNumericOp(leftStr, opTok.val)
 	default:
 		return false, fmt.Errorf("unsupported operator %q", opTok.val)
 	}
+}
+
+func (p *condParser) evalNumericOp(leftStr, op string) (bool, error) {
+	right, ok := p.next()
+	lhs, leftErr := strconv.Atoi(leftStr)
+	rhs, rightErr := strconv.Atoi(p.resolveValue(right))
+	if !ok || leftErr != nil || rightErr != nil {
+		return false, fmt.Errorf("expected numeric operands for %q", op)
+	}
+	if op == "<" {
+		return lhs < rhs, nil
+	}
+	return lhs >= rhs, nil
 }
 
 func (p *condParser) evalEqualityOp(leftStr, op string) (bool, error) {
