@@ -72,7 +72,7 @@ OpenFlare 采用单 monorepo（Go 控制面模块锚定在根目录 `github.com/
 | `components/dns/` | Rust OpenFlare DNS 权威解析节点源码 |
 | `components/tunnel/` | Rust 内网穿透工作区（`common/`、`relay/`、`flared/`） |
 | `components/shared/` | 跨组件共享 crate（`compute-call/`、`probe/`、`rathole-client/`）与共享静态页面模板（`edgeassets/`） |
-| `internal/` | 控制面业务域、持久化仓库与跨端协议 |
+| `internal/` | 控制面业务模块、接入适配层、基础设施与跨端协议 |
 | `frontend/` | Next.js 管理端，构建后嵌入 Go Server |
 | `pkg/` | 通用基础设施库（`cache/`、`cap/`、`geoip/`、`httppool/`、`i18n/`、`logger/`、`mail/`、`netintel/`、`push/`、`trace/`、`util/`） |
 | `scripts/` | 各组件公开安装、更新、卸载与数据库拉取脚本 |
@@ -87,11 +87,12 @@ OpenFlare 采用单 monorepo（Go 控制面模块锚定在根目录 `github.com/
 | --- | --- |
 | `internal/platform/` | 跨模块装配与生命周期（`bootstrap/`、`buildinfo/`、`lifecycle/`） |
 | `internal/router/` | HTTP 路由与中间件（挂载于 `v1/openflare_*.go`） |
-| `internal/apps/openflare/` | OpenFlare 业务域（`agent/`、`cloudflare/`、`dnsaccount/`、`netintel/`、`netquality/`、`node/`、`observability/`、`pages/`、`pow/`、`proxy_route/`、`smartdns/`、`tunnel/`、`waf/`、`zone/` 等） |
+| `internal/controlplane/` | 控制面模块化单体业务模块（`certificate/`、`compute/`、`dns/`、`identity/`、`networkquality/`、`node/`、`nodeops/`、`observability/`、`orchestrator/`、`pages/`、`performance/`、`publication/`、`security/`、`site/`、`tunnel/`），私有持久化隔离在各自 `internal/store/` |
+| `internal/apps/openflare/` | 控制台/Agent/任务接入适配与业务编排（`agent/`、`automation/`、`cloudflare/`、`dashboard/`、`netintel/`、`netquality/`、`node/`、`observability/`、`pow/`、`proxy_route/`、`smartdns/`、`tunnel/`、`waf/`、`zone/` 等） |
 | `internal/openflare/` | 共享域包：`dnsprovider/`、`edgeconfig/`、`pagesarchive/`、`protocol/`、`routeidentity/` |
-| `internal/model/` | GORM 实体、配置键常量与无 IO 规则 |
+| `internal/model/` | 平台共享基础设施表模型、日志分析模型（`analytics/`）与配置键常量 |
 | `internal/infra/persistence/migrator/goose/` | PostgreSQL、SQLite 与 ClickHouse 的 SQL 迁移 |
-| `internal/repository/` | 唯一持久化入口（含业务 CRUD、缓存与 `logstore` 双库层） |
+| `internal/repository/logstore/` | 日志与分析存储双库层（ClickHouse 与 PostgreSQL/SQLite，全局业务仓储已退役） |
 | `internal/infra/task/`、`internal/infra/config/` | Asynq 异步任务与 Viper 配置加载 |
 | `internal/shared/` | 统一 API 响应（`response/`）与绑定助手（`httpx/`） |
 

@@ -9,7 +9,7 @@ See [OpenFlare Edge Reporting Protocol & Observability Data Model](./observabili
 ## 1. Design Goals
 
 * **Optional ClickHouse**: Disabling ClickHouse leaves PostgreSQL (or SQLite when standalone) fully responsible for writes, queries, aggregations, and retention pruning.
-* **Driver isolation**: Packages under `internal/apps/*` interact solely with `internal/repository/logstore` (or `repository` facades). Raw `db.ChConn`, `db.ChDB`, and ClickHouse native batches are confined inside `logstore`.
+* **Driver isolation**: Packages under `internal/apps/*` and `internal/controlplane/*` interact solely with `internal/repository/logstore`. Raw `db.ChConn`, `db.ChDB`, and ClickHouse native batches are confined inside `logstore`.
 * **Online database switching**: The `of_log_db_switch` ("Switch Log Database") task copies historical rows between PostgreSQL/SQLite and ClickHouse and flips `log_database` atomically without deleting source data.
 
 ---
@@ -23,7 +23,7 @@ A table belongs in `logstore` only when all four conditions hold:
 * Must remain readable and writable when ClickHouse is disabled;
 * Excluded from transactional consistency of websites, nodes, or certificates.
 
-Core entities (Zones, nodes, config versions, task executions, upload records) stay on the business primary DB (`repository`). Active `logstore` interfaces (`internal/repository/logstore/logstore.go`):
+Core entities (Zones, nodes, config versions, task executions, upload records) stay on the business primary DB via their owning module's store (`internal/controlplane/*/internal/store` or platform stores). Active `logstore` interfaces (`internal/repository/logstore/logstore.go`):
 
 | Domain | Interface | Physical Tables |
 | :--- | :--- | :--- |
