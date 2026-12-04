@@ -8,6 +8,8 @@ import (
 	"errors"
 	"net/http"
 
+	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
+
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/gin-gonic/gin"
@@ -31,10 +33,8 @@ const (
 	errCertificateFilesRequired     = "certificate file and key file cannot be empty"
 	errCertificatePEMInvalid        = "invalid certificate PEM content"
 
-	errDNSAccountNameRequired = "DNS account name is required"
-	errDNSAccountTypeChange   = "DNS account provider cannot be changed"
-	errDNSAccountUsedByDNS    = "this DNS account is used by DNS resolution and cannot be deleted"
-	errDNSAccountInUse        = "this DNS account is used by certificates and cannot be deleted"
+	errDNSAccountUsedByDNS = "this DNS account is used by DNS resolution and cannot be deleted"
+	errDNSAccountInUse     = "this DNS account is used by certificates and cannot be deleted"
 )
 
 type apiError struct {
@@ -83,6 +83,11 @@ func handleLogicError(c *gin.Context, err error) bool {
 }
 
 func handleDNSAccountError(c *gin.Context, err error) bool {
+	var invalid dnsaccount.InvalidInput
+	if errors.As(err, &invalid) {
+		response.AbortBadRequest(c, invalid.Error())
+		return true
+	}
 	return abortTLSError(c, err, errDNSAccountNotFound, errDNSAccountOperation)
 }
 

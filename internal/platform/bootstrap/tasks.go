@@ -8,7 +8,6 @@ import (
 	admin_push "github.com/Rain-kl/OpenFlare/internal/apps/admin/push"
 	admin_status "github.com/Rain-kl/OpenFlare/internal/apps/admin/status"
 	cf "github.com/Rain-kl/OpenFlare/internal/apps/openflare/cloudflare"
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/dnsaccount"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tasks"
@@ -16,6 +15,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
 	"github.com/Rain-kl/OpenFlare/internal/apps/user"
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
+	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages"
 )
 

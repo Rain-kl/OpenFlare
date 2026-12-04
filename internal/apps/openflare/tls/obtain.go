@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
+
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
@@ -62,13 +64,13 @@ func obtainCertificate(ctx context.Context, cert *model.TLSCertificate) error {
 	}
 
 	task.AppendLog(ctx, "[Renewal] Resolving DNS account information (ID=%d)...", cert.DNSAccountID)
-	dnsAccount, err := repository.GetDNSAccountByID(ctx, cert.DNSAccountID)
+	dnsType, encryptedDNSAuth, err := dnsaccount.EncryptedCredential(ctx, cert.DNSAccountID)
 	if err != nil {
 		return updateCertError(ctx, cert, fmt.Sprintf("Failed to get DNS account: %v", err))
 	}
 
 	task.AppendLog(ctx, "[Renewal] Decrypting DNS account credentials and ACME account private key...")
-	dnsAuth, err := credential.Open(dnsAccount.Authorization)
+	dnsAuth, err := credential.Open(encryptedDNSAuth)
 	if err != nil {
 		return updateCertError(ctx, cert, fmt.Sprintf("Failed to decrypt DNS credentials: %v", err))
 	}
@@ -86,7 +88,7 @@ func obtainCertificate(ctx context.Context, cert *model.TLSCertificate) error {
 		acmeAccount.Email,
 		acmePrivateKey,
 		acmeAccount.URL,
-		dnsAccount.Type,
+		dnsType,
 		dnsAuth,
 		cert.DNS1,
 		cert.DNS2,

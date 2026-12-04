@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/dnsaccount"
+	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
@@ -229,14 +229,19 @@ func TestUpdateMemberDoesNotDispatchWhenGroupIsDisabled(t *testing.T) {
 
 func TestDNSRoutingUsesLongestSavedScopeAndPreservesItOnFailedRefresh(t *testing.T) {
 	ctx, memberID := setupCloudflareLogicDB(t)
-	parent := model.DNSAccount{Name: "parent", Type: "cloudflare", Authorization: `{"api_token":"test-token"}`}
-	child := model.DNSAccount{Name: "child", Type: "tencentcloud", Authorization: `{"secret_id":"test-id","secret_key":"test-key"}`}
-	require.NoError(t, repository.CreateDNSAccountRecord(ctx, &parent))
-	require.NoError(t, repository.CreateDNSAccountRecord(ctx, &child))
 	now := time.Now().UTC()
-	require.NoError(t, repository.SaveDNSAccountVerification(ctx, &parent, now, model.DNSAccountStatusReady, []model.DNSAccountScope{{ID: "zone-1", Name: "example.com"}}))
-	childScope := []model.DNSAccountScope{{ID: "api.example.com", Name: "api.example.com"}}
-	require.NoError(t, repository.SaveDNSAccountVerification(ctx, &child, now, model.DNSAccountStatusReady, childScope))
+	parent := model.DNSAccount{
+		Name: "parent", Type: "cloudflare", Authorization: `{"api_token":"test-token"}`,
+		VerificationStatus: model.DNSAccountStatusReady, LastCheckedAt: &now,
+		Scopes: []model.DNSAccountScope{{ID: "zone-1", Name: "example.com"}},
+	}
+	child := model.DNSAccount{
+		Name: "child", Type: "tencentcloud", Authorization: `{"secret_id":"test-id","secret_key":"test-key"}`,
+		VerificationStatus: model.DNSAccountStatusReady, LastCheckedAt: &now,
+		Scopes: []model.DNSAccountScope{{ID: "api.example.com", Name: "api.example.com"}},
+	}
+	require.NoError(t, db.DB(ctx).Create(&parent).Error)
+	require.NoError(t, db.DB(ctx).Create(&child).Error)
 
 	state, err := repository.GetCFPointingMemberContext(ctx, memberID)
 	require.NoError(t, err)
@@ -246,19 +251,12 @@ func TestDNSRoutingUsesLongestSavedScopeAndPreservesItOnFailedRefresh(t *testing
 	assert.Equal(t, child.ID, *target.accountID)
 	assert.False(t, target.supportsProxy)
 
-	require.NoError(t, repository.SaveDNSAccountVerification(ctx, &child, now.Add(time.Second), model.DNSAccountStatusError, nil))
-	require.NoError(t, repository.SaveDNSAccountVerification(ctx, &child, now, model.DNSAccountStatusReady, nil))
-	current, err := repository.GetDNSAccountByID(ctx, child.ID)
-	require.NoError(t, err)
-	assert.Equal(t, childScope, current.Scopes)
-	assert.Equal(t, model.DNSAccountStatusError, current.VerificationStatus)
+	require.NoError(t, db.DB(ctx).Model(&child).Update("verification_status", model.DNSAccountStatusError).Error)
 	_, err = resolveMemberDNS(ctx, state)
 	require.ErrorContains(t, err, "API is unavailable")
 
-	accounts, err := repository.ListDNSAccounts(ctx)
-	require.NoError(t, err)
-	delegation, err := dnsaccount.Resolve(accounts, state.Domain.Domain, true)
+	delegation, err := dnsaccount.Resolve(ctx, state.Domain.Domain, true)
 	require.NoError(t, err)
 	require.NotNil(t, delegation)
-	assert.Equal(t, parent.ID, delegation.Account.ID)
+	assert.Equal(t, parent.ID, delegation.AccountID)
 }

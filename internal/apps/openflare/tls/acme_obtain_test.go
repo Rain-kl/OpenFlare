@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -48,7 +49,7 @@ func TestApplyCertificateReturnsApplying(t *testing.T) {
 		Type:          "cloudflare",
 		Authorization: `{"api_token": "dummy_token"}`,
 	}
-	require.NoError(t, repository.CreateDNSAccountRecord(ctx, dnsAccount))
+	require.NoError(t, db.DB(ctx).Create(dnsAccount).Error)
 
 	obtainDone := make(chan struct{})
 	restore := SetObtainCertificateFuncForTest(func(ctx context.Context, cert *model.TLSCertificate) error {
