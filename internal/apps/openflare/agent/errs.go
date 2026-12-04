@@ -9,7 +9,6 @@ import (
 )
 
 const (
-	errInvalidEdgeSnapshotDigest     = "published edge snapshot checksum does not match"
 	errMissingAgentToken             = "missing agent token"                                  //nolint:gosec // false positive: this is an error message, not hardcoded credentials
 	errInvalidAgentToken             = "Operation not authorized: invalid agent token"        //nolint:gosec // false positive: this is an error message, not hardcoded credentials
 	errInvalidDiscoveryToken         = "Operation not authorized: invalid registration token" //nolint:gosec // false positive: this is an error message, not hardcoded credentials

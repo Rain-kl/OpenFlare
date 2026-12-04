@@ -9,6 +9,9 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
+	_ "github.com/Rain-kl/OpenFlare/internal/controlplane/publication" // Swagger response schema.
+
 	ofexec "github.com/Rain-kl/OpenFlare/internal/apps/openflare/exec"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/ping"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
@@ -135,7 +138,7 @@ func HeartbeatHandler(c *gin.Context) {
 // @Produce json
 // @Security AgentTokenAuth
 // @Param body body protocol.ApplyLogPayload true "应用日志"
-// @Success 200 {object} response.Any{data=model.OpenFlareApplyLog} "日志记录"
+// @Success 200 {object} response.Any{data=publication.ApplyLog} "日志记录"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "Token 无效"
 // @Failure 500 {object} response.Any "内部错误"
@@ -179,7 +182,7 @@ func GetPagesProjectLatestHashHandler(c *gin.Context) {
 	if !allowPagesProject(ctx, c, projectID) {
 		return
 	}
-	metadata, err := pages.GetProjectLatestPackageMetadata(ctx, loadActivePagesSnapshot, projectID)
+	metadata, err := pages.GetProjectLatestPackageMetadata(ctx, publication.ActiveSiteSnapshot, projectID)
 	if abortAgentError(c, err) {
 		return
 	}
@@ -231,7 +234,7 @@ func DownloadPagesProjectLatestPackageHandler(c *gin.Context) {
 		downloadPinnedPagesPackage(ctx, c, projectID, guard, span)
 		return
 	}
-	packageObj, err := pages.OpenProjectLatestPackage(ctx, loadActivePagesSnapshot, projectID)
+	packageObj, err := pages.OpenProjectLatestPackage(ctx, publication.ActiveSiteSnapshot, projectID)
 	if abortAgentError(c, err) {
 		return
 	}
@@ -244,7 +247,7 @@ func DownloadPagesProjectLatestPackageHandler(c *gin.Context) {
 }
 
 func downloadPinnedPagesPackage(ctx context.Context, c *gin.Context, projectID uint, validator, span string) {
-	pkg, err := pages.OpenPinnedProjectPackage(ctx, loadActivePagesSnapshot, projectID, validator, span)
+	pkg, err := pages.OpenPinnedProjectPackage(ctx, publication.ActiveSiteSnapshot, projectID, validator, span)
 	writePinnedPagesPackage(ctx, c, pkg, err)
 }
 

@@ -1,7 +1,8 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package model
+// Package fixtures defines schema fixtures used outside module-private stores.
+package fixtures
 
 import (
 	"time"

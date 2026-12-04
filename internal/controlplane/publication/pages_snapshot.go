@@ -1,26 +1,22 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package config_version
+package publication
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages"
 
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 )
 
 func buildPagesRouteSnapshot(
 	ctx context.Context,
-	route *model.ProxyRoute,
+	route site.SnapshotRoute,
 ) (originURL string, upstreams []string, pagesProjectID *uint, deployment *edgeconfig.PagesDeployment, err error) {
-	if route == nil {
-		return "", nil, nil, nil, errors.New("invalid Pages route configuration")
-	}
 	projectID := uint(0)
 	if route.PagesProjectID != nil {
 		projectID = *route.PagesProjectID

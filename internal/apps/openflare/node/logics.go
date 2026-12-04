@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
+
 	cf "github.com/Rain-kl/OpenFlare/internal/apps/openflare/cloudflare"
 	ofgeoip "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
@@ -162,7 +164,7 @@ func buildNodeViews(ctx context.Context, nodes []model.OpenFlareNode, now time.T
 	for _, node := range nodes {
 		nodeIDs = append(nodeIDs, node.NodeID)
 	}
-	latestLogs, err := repository.GetLatestOpenFlareApplyLogsByNodeIDs(ctx, nodeIDs)
+	latestLogs, err := publication.LatestApplyLogs(ctx, nodeIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -513,7 +515,7 @@ func RequestForceSync(ctx context.Context, id uint) (*View, error) {
 	if engine != enginePingora {
 		return nil, newConflictError(errNodeForceSyncFailed)
 	}
-	_, err = repository.GetActivePingoraConfigMetadata(ctx)
+	_, err = publication.ActiveSiteMetadata(ctx)
 	if err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			logger.WarnF(ctx, "[Node] load active configuration for force sync failed: %v", err)

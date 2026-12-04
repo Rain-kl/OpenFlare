@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/admin/push"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/agent"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/node"
@@ -185,7 +187,7 @@ func TestNodeStatusPushIntegration(t *testing.T) {
 	dbConn, cleanup := setupPushIntegrationTest(t)
 	t.Cleanup(cleanup)
 	t.Cleanup(push.DefaultTrigger.Wait)
-	require.NoError(t, dbConn.AutoMigrate(&model.OpenFlareNode{}, &model.ConfigVersion{}))
+	require.NoError(t, dbConn.AutoMigrate(&model.OpenFlareNode{}, &fixtures.ConfigVersion{}))
 	channel := seedMockPushChannel(t, dbConn)
 	enablePushEvent(t, dbConn, nodeConnectionChanged.Key, channel.Name, nil)
 	enablePushEvent(t, dbConn, nodeHealthChanged.Key, channel.Name, nil)

@@ -7,10 +7,10 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/admin"
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/apply_log"
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/config_version"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/dashboard"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/observability"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/option"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/gin-gonic/gin"
 )
@@ -23,7 +23,7 @@ func openFlareAdminMiddlewares() []gin.HandlerFunc {
 }
 
 func registerOpenFlareConsoleRoutes(apiV1Router *gin.RouterGroup) {
-	group := apiV1Router.Group("/d", config_version.WakeAfterWrite)
+	group := apiV1Router.Group("/d", publication.WakeAfterWrite)
 	registerOpenFlareSystemRoutes(group)
 	registerOpenFlareTrafficRoutes(group)
 	registerOpenFlareNodeRoutes(group)

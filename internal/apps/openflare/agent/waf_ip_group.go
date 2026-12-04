@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
+
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -165,14 +167,14 @@ func checksumAgentWAFIPGroup(group protocol.WAFIPGroup) string {
 }
 
 func activeConfigWAFIPGroupIDs(ctx context.Context, engine string) ([]uint, error) {
-	version, err := repository.GetActiveConfigVersionByEngine(ctx, engine)
+	version, err := publication.ActiveSiteRelease(ctx, engine)
 	if err != nil {
 		if isActiveConfigNotFound(err) {
 			return []uint{}, nil
 		}
 		return nil, err
 	}
-	source, err := repository.GetConfigVersionSource(ctx, version)
+	source, err := publication.SiteReleaseSource(ctx, version)
 	if err != nil {
 		return nil, err
 	}

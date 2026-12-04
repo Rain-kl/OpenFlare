@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
@@ -68,7 +70,7 @@ func setupTLSKeysTest(t *testing.T) (*gin.Engine, *model.OpenFlareNode, model.TL
 	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, sqliteDB.AutoMigrate(
 		&model.OpenFlareNode{},
-		&model.ConfigVersion{},
+		&fixtures.ConfigVersion{},
 		&model.TLSCertificate{},
 		&model.OpenFlareNodeCertDelivery{},
 	))
@@ -127,7 +129,7 @@ func setupTLSKeysTest(t *testing.T) (*gin.Engine, *model.OpenFlareNode, model.TL
 	supportBytes, err := json.Marshal(files)
 	require.NoError(t, err)
 
-	version := model.ConfigVersion{
+	version := fixtures.ConfigVersion{
 		Version:          "v4-test-1",
 		ReleaseSequence:  1,
 		SnapshotJSON:     string(snapshotBytes),

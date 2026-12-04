@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	cf "github.com/Rain-kl/OpenFlare/internal/apps/openflare/cloudflare"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -40,7 +42,7 @@ func setupNodeTestDB(t *testing.T) func() {
 		&model.OpenFlareNodeTag{},
 		&model.OpenFlareNodeTagBinding{},
 		&model.SystemConfig{},
-		&model.OpenFlareApplyLog{},
+		&fixtures.OpenFlareApplyLog{},
 		&model.Tunnel{},
 		&model.TunnelService{},
 	))
@@ -160,7 +162,7 @@ func TestListNodesWithApplyLogMetadata(t *testing.T) {
 	require.NoError(t, err)
 
 	applyAt := time.Now().UTC().Truncate(time.Second)
-	require.NoError(t, db.DB(ctx).Create(&model.OpenFlareApplyLog{
+	require.NoError(t, db.DB(ctx).Create(&fixtures.OpenFlareApplyLog{
 		NodeID:              created.NodeID,
 		Version:             "20260618-001",
 		Result:              "success",
@@ -272,8 +274,8 @@ func seedActiveConfigVersion(t *testing.T, ctx context.Context) {
 	t.Helper()
 	conn := db.DB(ctx)
 	require.NotNil(t, conn)
-	require.NoError(t, conn.AutoMigrate(&model.ConfigVersion{}))
-	require.NoError(t, conn.Create(&model.ConfigVersion{
+	require.NoError(t, conn.AutoMigrate(&fixtures.ConfigVersion{}))
+	require.NoError(t, conn.Create(&fixtures.ConfigVersion{
 		Version:        "20260618-001",
 		SnapshotJSON:   `{}`,
 		RenderedConfig: `server {}`,
@@ -303,7 +305,7 @@ func TestRequestForceSyncRequiresActiveConfig(t *testing.T) {
 	ctx := context.Background()
 	conn := db.DB(ctx)
 	require.NotNil(t, conn)
-	require.NoError(t, conn.AutoMigrate(&model.ConfigVersion{}))
+	require.NoError(t, conn.AutoMigrate(&fixtures.ConfigVersion{}))
 
 	created, err := CreateNode(ctx, Input{Name: "edge-sync-active"})
 	require.NoError(t, err)

@@ -8,10 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,7 +26,7 @@ func setupApplyLogTestDB(t *testing.T) func() {
 	})
 	require.NoError(t, err)
 
-	err = sqliteDB.AutoMigrate(&model.OpenFlareApplyLog{})
+	err = sqliteDB.AutoMigrate(&fixtures.OpenFlareApplyLog{})
 	require.NoError(t, err)
 
 	db.SetDB(sqliteDB)
@@ -42,7 +43,7 @@ func TestListPageAndCleanup(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
 
-	logs := []model.OpenFlareApplyLog{
+	logs := []fixtures.OpenFlareApplyLog{
 		{NodeID: "node-logs", Version: "v1", Result: "success", Message: "1", CreatedAt: now.Add(-10 * 24 * time.Hour)},
 		{NodeID: "node-logs", Version: "v2", Result: "success", Message: "2", CreatedAt: now.Add(-5 * 24 * time.Hour)},
 		{NodeID: "node-logs", Version: "v3", Result: "success", Message: "3", CreatedAt: now},
@@ -70,11 +71,7 @@ func TestListPageAndCleanup(t *testing.T) {
 	assert.Equal(t, int64(1), cleanupResult.DeletedCount)
 	assert.NotNil(t, cleanupResult.Cutoff)
 
-	remaining, err := repository.ListOpenFlareApplyLogs(ctx, model.OpenFlareApplyLogQuery{
-		NodeID:   "node-logs",
-		PageNo:   1,
-		PageSize: 10,
-	})
+	remaining, _, err := publication.ListApplyLogs(ctx, "node-logs", 1, 10)
 	require.NoError(t, err)
 	assert.Len(t, remaining, 2)
 
@@ -83,11 +80,7 @@ func TestListPageAndCleanup(t *testing.T) {
 	assert.Equal(t, int64(2), cleanupAll.DeletedCount)
 	assert.True(t, cleanupAll.DeleteAll)
 
-	finalLogs, err := repository.ListOpenFlareApplyLogs(ctx, model.OpenFlareApplyLogQuery{
-		NodeID:   "node-logs",
-		PageNo:   1,
-		PageSize: 10,
-	})
+	finalLogs, _, err := publication.ListApplyLogs(ctx, "node-logs", 1, 10)
 	require.NoError(t, err)
 	assert.Empty(t, finalLogs)
 }

@@ -19,8 +19,8 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/config_version"
 	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
@@ -287,8 +287,8 @@ func TestOperationsWorkflow(t *testing.T) {
 	require.True(t, changed.Site.HTTPSEnabled)
 	require.Len(t, changed.Site.Domains, 2)
 	require.Equal(t, []string{"https://origin.example.com:8443"}, changed.Site.Upstreams)
-	require.NoError(t, config_version.RefreshSiteSnapshot(ctx))
-	snapshot, err := repository.GetActivePingoraConfigVersion(ctx)
+	require.NoError(t, publication.RefreshSiteSnapshot(ctx))
+	snapshot, err := publication.ActiveSiteRelease(ctx, "pingora")
 	require.NoError(t, err)
 	require.Contains(t, snapshot.SnapshotJSON, "alias.example.com")
 	require.Contains(t, snapshot.SnapshotJSON, "origin.example.com:8443")

@@ -8,9 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/repository"
-
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 )
 
 const (
@@ -28,10 +26,10 @@ type ListQuery struct {
 
 // ListResult is the paginated apply log list response.
 type ListResult struct {
-	Rows      []*model.OpenFlareApplyLog `json:"rows"`
-	Current   int                        `json:"current"`
-	Total     int                        `json:"total"`
-	TotalPage int                        `json:"totalPage"`
+	Rows      []*publication.ApplyLog `json:"rows"`
+	Current   int                     `json:"current"`
+	Total     int                     `json:"total"`
+	TotalPage int                     `json:"totalPage"`
 }
 
 // CleanupInput controls apply log cleanup behavior.
@@ -54,16 +52,7 @@ func ListPage(ctx context.Context, input ListQuery) (*ListResult, error) {
 	pageSize := normalizePageSize(input.PageSize)
 	nodeID := strings.TrimSpace(input.NodeID)
 
-	rows, err := repository.ListOpenFlareApplyLogs(ctx, model.OpenFlareApplyLogQuery{
-		NodeID:   nodeID,
-		PageNo:   pageNo,
-		PageSize: pageSize,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	total, err := repository.CountOpenFlareApplyLogs(ctx, nodeID)
+	rows, total, err := publication.ListApplyLogs(ctx, nodeID, pageNo, pageSize)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +73,7 @@ func ListPage(ctx context.Context, input ListQuery) (*ListResult, error) {
 // Cleanup removes old apply logs or deletes all records.
 func Cleanup(ctx context.Context, input CleanupInput) (*CleanupResult, error) {
 	if input.DeleteAll {
-		deleted, err := repository.DeleteAllOpenFlareApplyLogs(ctx)
+		deleted, err := publication.CleanupApplyLogs(ctx, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -99,7 +88,7 @@ func Cleanup(ctx context.Context, input CleanupInput) (*CleanupResult, error) {
 	}
 
 	cutoff := time.Now().UTC().Add(-time.Duration(input.RetentionDays) * 24 * time.Hour)
-	deleted, err := repository.DeleteOpenFlareApplyLogsBefore(ctx, cutoff)
+	deleted, err := publication.CleanupApplyLogs(ctx, &cutoff)
 	if err != nil {
 		return nil, err
 	}

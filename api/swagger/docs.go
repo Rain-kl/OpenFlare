@@ -4702,7 +4702,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.OpenFlareApplyLog"
+                                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_publication.ApplyLog"
                                         }
                                     }
                                 }
@@ -30819,7 +30819,7 @@ const docTemplate = `{
                 "rows": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/model.OpenFlareApplyLog"
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_publication.ApplyLog"
                     }
                 },
                 "total": {
@@ -39958,6 +39958,50 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Rain-kl_OpenFlare_internal_controlplane_publication.ApplyLog": {
+            "type": "object",
+            "properties": {
+                "checksum": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "engine": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "main_config_checksum": {
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "node_id": {
+                    "type": "string"
+                },
+                "payload_checksum": {
+                    "type": "string"
+                },
+                "release_sequence": {
+                    "type": "integer"
+                },
+                "result": {
+                    "type": "string"
+                },
+                "route_config_checksum": {
+                    "type": "string"
+                },
+                "support_file_count": {
+                    "type": "integer"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
         "github_com_Rain-kl_OpenFlare_internal_infra_task.TaskMeta": {
             "type": "object",
             "properties": {
@@ -42868,50 +42912,6 @@ const docTemplate = `{
                 },
                 "weight_override": {
                     "type": "number"
-                }
-            }
-        },
-        "model.OpenFlareApplyLog": {
-            "type": "object",
-            "properties": {
-                "checksum": {
-                    "type": "string"
-                },
-                "created_at": {
-                    "type": "string"
-                },
-                "engine": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "integer"
-                },
-                "main_config_checksum": {
-                    "type": "string"
-                },
-                "message": {
-                    "type": "string"
-                },
-                "node_id": {
-                    "type": "string"
-                },
-                "payload_checksum": {
-                    "type": "string"
-                },
-                "release_sequence": {
-                    "type": "integer"
-                },
-                "result": {
-                    "type": "string"
-                },
-                "route_config_checksum": {
-                    "type": "string"
-                },
-                "support_file_count": {
-                    "type": "integer"
-                },
-                "version": {
-                    "type": "string"
                 }
             }
         },

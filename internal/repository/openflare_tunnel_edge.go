@@ -151,7 +151,7 @@ func edgeHasRegionConflictWithServices(conn *gorm.DB, ownerID uint64, node *mode
 }
 
 func initializeTunnelIngress(tx *gorm.DB, node *model.OpenFlareNode) error {
-	if node.NodeType != model.OpenFlareEdgeNodeType || node.Engine != enginePingora || node.TunnelIngressPort != 0 {
+	if node.NodeType != model.OpenFlareEdgeNodeType || node.Engine != "pingora" || node.TunnelIngressPort != 0 {
 		return nil
 	}
 	if node.OwnerUserID != 0 {

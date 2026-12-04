@@ -8,6 +8,8 @@ import (
 	"context"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	"gorm.io/gorm"
 )
 
 // ComputeBindingRow represents a distinct enabled compute project and region referenced by site routes.
@@ -56,4 +58,78 @@ func CountRoutesByPagesProject(ctx context.Context, projectID uint) (int64, erro
 	var count int64
 	err := conn.Table("of_proxy_routes").Where("pages_project_id = ?", projectID).Count(&count).Error
 	return count, err
+}
+
+// SnapshotRoute contains only route fields consumed by the site compiler.
+type SnapshotRoute struct {
+	ID                   uint
+	SiteName             string
+	OriginURL            string
+	OriginHost           string
+	Upstreams            string
+	Enabled              bool
+	EnableHTTPS          bool `gorm:"column:enable_https"`
+	EnableHTTP2          bool
+	RedirectHTTP         bool
+	LimitConnPerServer   int
+	LimitConnPerIP       int
+	LimitRate            string
+	LimitReqPerIP        string
+	CacheEnabled         bool
+	CachePolicy          string
+	CacheRules           string
+	CustomHeaders        string
+	BasicAuthEnabled     bool
+	BasicAuthUsername    string
+	BasicAuthPassword    string
+	SiteAuthTTLHours     int
+	SiteAuthKey          string
+	UpstreamType         string
+	TunnelID             *uint
+	TunnelTargetAddr     string
+	TunnelTargetProtocol string
+	PagesProjectID       *uint
+	ComputeRegionID      uint
+	ComputeProjectID     *uint
+	Domains              []SnapshotDomain `gorm:"-"`
+}
+
+// SnapshotDomain contains the ordered hostname and certificate binding.
+type SnapshotDomain struct {
+	ProxyRouteID uint
+	Domain       string
+	CertID       *uint
+}
+
+// ListSnapshotRoutes loads enabled routes and their domain bindings in batches.
+func ListSnapshotRoutes(ctx context.Context) ([]SnapshotRoute, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var routes []SnapshotRoute
+	if err := conn.Session(&gorm.Session{}).Model(&model.ProxyRoute{}).
+		Where("enabled = ?", true).Order("id asc").Find(&routes).Error; err != nil {
+		return nil, err
+	}
+	if len(routes) == 0 {
+		return routes, nil
+	}
+	indexByID := make(map[uint]int, len(routes))
+	ids := make([]uint, len(routes))
+	for i, route := range routes {
+		indexByID[route.ID] = i
+		ids[i] = route.ID
+	}
+	var domains []SnapshotDomain
+	if err := conn.Model(&model.ZoneDomain{}).Select("proxy_route_id", "domain", "cert_id").
+		Where("proxy_route_id IN ?", ids).Order("id asc").Find(&domains).Error; err != nil {
+		return nil, err
+	}
+	for _, domain := range domains {
+		if i, found := indexByID[domain.ProxyRouteID]; found {
+			routes[i].Domains = append(routes[i].Domains, domain)
+		}
+	}
+	return routes, nil
 }

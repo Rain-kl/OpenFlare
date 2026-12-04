@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
@@ -237,7 +239,7 @@ func TestNodePageMonitoringUsesLatestScopedSamples(t *testing.T) {
 func TestNodePageTwentyThousandNodes(t *testing.T) {
 	conn := setupNodePageDB(t, 20000)
 	ctx := context.Background()
-	if err := conn.Create(&model.OpenFlareApplyLog{NodeID: "node-20000", Result: "success", Message: "latest", Checksum: "new"}).Error; err != nil {
+	if err := conn.Create(&fixtures.OpenFlareApplyLog{NodeID: "node-20000", Result: "success", Message: "latest", Checksum: "new"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	recorder := &nodePageSQLRecorder{Interface: conn.Logger}

@@ -1,8 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-// Package config_version assembles and synchronizes the live edge snapshot.
-package config_version
+package publication
 
 import (
 	"context"
@@ -11,9 +10,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/gin-gonic/gin"
 )
@@ -84,20 +81,20 @@ func StartRefreshLoop(ctx context.Context) lifecycle.ShutdownFunc {
 // RefreshSiteSnapshot compiles committed configuration changes and notifies nodes.
 func RefreshSiteSnapshot(ctx context.Context) error {
 	ctx = db.WithPrimaryReads(ctx)
-	state, err := repository.GetEdgeSnapshotState(ctx)
-	if err != nil || state.SourceRevision == state.CompiledRevision {
+	sourceRevision, compiledRevision, err := SiteRevisions(ctx)
+	if err != nil || sourceRevision == compiledRevision {
 		return err
 	}
-	bundle, err := buildCurrentConfigBundle(ctx)
+	var bundle *configBundle
+	err = db.WithinReadSnapshot(ctx, func(txCtx context.Context) error {
+		var err error
+		bundle, err = buildCurrentConfigBundle(txCtx)
+		return err
+	})
 	if err != nil {
 		return err
 	}
-	changed, err := repository.StoreEdgeSnapshot(ctx, state.SourceRevision, &model.ConfigVersion{
-		SnapshotJSON:     bundle.SnapshotJSON,
-		SupportFilesJSON: bundle.SupportFilesJSON,
-		Checksum:         bundle.Checksum,
-		PayloadChecksum:  bundle.Checksum,
-	})
+	changed, err := CommitSiteSnapshot(ctx, sourceRevision, bundle.SnapshotJSON, bundle.SupportFilesJSON, bundle.Checksum)
 	if changed {
 		websocket.NotifyAgentConfigChanged(ctx)
 	}

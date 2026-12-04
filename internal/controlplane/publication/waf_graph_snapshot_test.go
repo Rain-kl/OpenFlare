@@ -1,7 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package config_version
+package publication
 
 import (
 	"context"
@@ -73,7 +73,7 @@ func TestWAFGraphSnapshotPreservesOrderAndGraphReferences(t *testing.T) {
 	require.Len(t, snapshot.IPGroups, 1)
 	assert.Equal(t, referenced.ID, snapshot.IPGroups[0].ID)
 
-	var customBSnapshot *snapshotWAFRuleGroup
+	var customBSnapshot *waf.CompiledRuleGroup
 	for index := range snapshot.RuleGroups {
 		if snapshot.RuleGroups[index].ID == customB.ID {
 			customBSnapshot = &snapshot.RuleGroups[index]

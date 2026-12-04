@@ -12,6 +12,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
+
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -493,7 +497,7 @@ func TestNodeQuarantineAndCertDeliveryMigrations(t *testing.T) {
 	var beforeRevision int64
 	require.NoError(t, scrubDB.Raw("SELECT source_revision FROM of_edge_snapshot_state WHERE id = 1").Scan(&beforeRevision).Error)
 
-	dirty := model.ConfigVersion{
+	dirty := fixtures.ConfigVersion{
 		Version:          "legacy-v3",
 		SnapshotJSON:     `{"snapshot":{}}`,
 		SupportFilesJSON: `[{"path":"1.key","content":"-----BEGIN PRIVATE KEY-----\nsecret\n-----END PRIVATE KEY-----\n"}]`,
@@ -505,7 +509,7 @@ func TestNodeQuarantineAndCertDeliveryMigrations(t *testing.T) {
 	_, err = provider.Up(ctx)
 	require.NoError(t, err)
 
-	var scrubbed model.ConfigVersion
+	var scrubbed fixtures.ConfigVersion
 	require.NoError(t, scrubDB.Where("version = ?", dirty.Version).First(&scrubbed).Error)
 	assert.Equal(t, "[]", scrubbed.SupportFilesJSON)
 	assert.Empty(t, scrubbed.PayloadChecksum)
@@ -517,14 +521,14 @@ func TestNodeQuarantineAndCertDeliveryMigrations(t *testing.T) {
 
 func assertWAFWhitelistTriggers(t *testing.T, ctx context.Context) {
 	t.Helper()
-	before, err := repository.GetEdgeSnapshotState(ctx)
+	before, _, err := publication.SiteRevisions(ctx)
 	require.NoError(t, err)
 	entry := &model.OpenFlareWAFWhitelistEntry{Domain: "example.test", PathMatch: "prefix", Path: "/public/"}
 	require.NoError(t, repository.SaveOpenFlareWAFWhitelistEntry(ctx, entry))
 	entry.Path = "/webhooks/"
 	require.NoError(t, repository.SaveOpenFlareWAFWhitelistEntry(ctx, entry))
 	require.NoError(t, repository.DeleteOpenFlareWAFWhitelistEntry(ctx, entry.ID))
-	after, err := repository.GetEdgeSnapshotState(ctx)
+	after, _, err := publication.SiteRevisions(ctx)
 	require.NoError(t, err)
-	require.Equal(t, before.SourceRevision+3, after.SourceRevision)
+	require.Equal(t, before+3, after)
 }

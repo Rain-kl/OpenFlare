@@ -74,10 +74,10 @@ var allowedLogstoreModules = map[string]bool{
 // and records the target retirement stage for each exception.
 var legacyOpenFlareRepoExceptions = map[string]string{
 	"agent":          "stage-3",
-	"apply_log":      "stage-3",
+
 	"automation":     "stage-5",
 	"cloudflare":     "stage-4",
-	"config_version": "stage-3",
+
 	"credential":     "stage-3",
 	"dashboard":      "stage-4",
 	"dnsaccount":     "stage-4",

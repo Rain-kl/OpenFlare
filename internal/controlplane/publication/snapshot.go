@@ -1,32 +1,25 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package config_version
+package publication
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/credential"
+	appconfig "github.com/Rain-kl/OpenFlare/internal/apps/config"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/pow"
+	oftls "github.com/Rain-kl/OpenFlare/internal/apps/openflare/tls"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/site"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/waf"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
-	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
-	"gorm.io/gorm"
-)
-
-const (
-	supportFilesPerCertificate  = 1
-	wafIPGroupChecksumHexLength = 64
 )
 
 type snapshotRoute struct {
@@ -66,39 +59,24 @@ type snapshotRoute struct {
 	PagesDeployment    *edgeconfig.PagesDeployment `json:"pages_deployment,omitempty"`
 }
 
-type snapshotWAFRuleGroup struct {
-	ID       uint                 `json:"id"`
-	Name     string               `json:"name"`
-	Enabled  bool                 `json:"enabled"`
-	IsGlobal bool                 `json:"is_global"`
-	Graph    waf.RuntimeRuleGraph `json:"graph"`
-}
-
-type snapshotWAFDocument struct {
-	RuleGroups       []snapshotWAFRuleGroup         `json:"rule_groups"`
-	IPGroups         []edgeconfig.WAFIPGroup        `json:"ip_groups,omitempty"`
-	Bindings         []edgeconfig.WAFBinding        `json:"bindings"`
-	RequestWhitelist []edgeconfig.WAFWhitelistEntry `json:"request_whitelist,omitempty"`
-}
-
 type edgeSettingsSnapshot = edgeconfig.ConfigSnapshot
 
 type snapshotDocument struct {
-	Routes       []snapshotRoute      `json:"routes"`
-	EdgeSettings edgeSettingsSnapshot `json:"edge_config"`
-	WAF          snapshotWAFDocument  `json:"waf"`
+	Routes       []snapshotRoute          `json:"routes"`
+	EdgeSettings edgeSettingsSnapshot     `json:"edge_config"`
+	WAF          waf.CompiledSiteSnapshot `json:"waf"`
 }
 
 type configBundle struct {
 	SnapshotRoutes   []snapshotRoute
-	WAFSnapshot      snapshotWAFDocument
+	WAFSnapshot      waf.CompiledSiteSnapshot
 	SnapshotJSON     string
 	SupportFilesJSON string
 	Checksum         string
 }
 
 func buildCurrentConfigBundle(ctx context.Context) (*configBundle, error) {
-	routes, err := repository.ListEnabledProxyRoutes(ctx)
+	routes, err := site.ListSnapshotRoutes(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -145,13 +123,10 @@ func buildCurrentConfigBundle(ctx context.Context) (*configBundle, error) {
 	}, nil
 }
 
-func buildSnapshotRoutes(ctx context.Context, routes []*model.ProxyRoute) ([]snapshotRoute, error) {
+func buildSnapshotRoutes(ctx context.Context, routes []site.SnapshotRoute) ([]snapshotRoute, error) {
 	items := make([]snapshotRoute, 0, len(routes))
 	for _, route := range routes {
-		zoneDomains, err := repository.ListZoneDomainsByRouteID(ctx, route.ID)
-		if err != nil {
-			return nil, err
-		}
+		zoneDomains := route.Domains
 		if len(zoneDomains) == 0 {
 			continue
 		}
@@ -244,198 +219,32 @@ func buildSnapshotRoutes(ctx context.Context, routes []*model.ProxyRoute) ([]sna
 }
 
 func attachSnapshotPoWPolicies(ctx context.Context, routes []snapshotRoute) error {
-	policies, err := repository.ListOpenFlarePoWPolicies(ctx)
+	ids := make([]uint, len(routes))
+	for i, route := range routes {
+		ids[i] = route.ID
+	}
+	policies, err := pow.CompileSitePolicies(ctx, ids)
 	if err != nil {
 		return err
 	}
-	byRoute := make(map[uint]model.OpenFlarePoWPolicy, len(policies))
-	for _, policy := range policies {
-		byRoute[policy.RouteID] = policy
-	}
-	for index := range routes {
-		policy, ok := byRoute[routes[index].ID]
-		if !ok {
-			continue
+	for i := range routes {
+		if policy, found := policies[routes[i].ID]; found {
+			routes[i].PoWEnabled, routes[i].PoWConfig = policy.Enabled, &policy.Config
 		}
-		var config edgeconfig.PoWConfig
-		if err := json.Unmarshal([]byte(policy.Config), &config); err != nil {
-			return fmt.Errorf("invalid PoW policy for route %d: %w", policy.RouteID, err)
-		}
-		if err := edgeconfig.ValidatePoWConfig(config); err != nil {
-			return fmt.Errorf("invalid PoW policy for route %d: %w", policy.RouteID, err)
-		}
-		routes[index].PoWEnabled, routes[index].PoWConfig = policy.Enabled, &config
 	}
 	return nil
 }
 
-func buildSnapshotWAFDocument(ctx context.Context, routes []snapshotRoute) (snapshotWAFDocument, error) {
-	groups, err := repository.ListOpenFlareWAFRuleGroups(ctx)
-	if err != nil {
-		return snapshotWAFDocument{}, err
+func buildSnapshotWAFDocument(ctx context.Context, routes []snapshotRoute) (waf.CompiledSiteSnapshot, error) {
+	bindings := make([]edgeconfig.WAFBinding, len(routes))
+	for i, route := range routes {
+		bindings[i] = edgeconfig.WAFBinding{RouteID: route.ID, SiteName: route.SiteName}
 	}
-	ruleGroups := make([]snapshotWAFRuleGroup, 0, len(groups))
-	graphs := make([]waf.RuntimeRuleGraph, 0, len(groups))
-	referencedIPGroupIDs := make(map[uint]struct{})
-	enabledRuleIDs := make(map[uint]struct{})
-	for _, group := range groups {
-		if !group.Enabled {
-			continue
-		}
-		var editorGraph waf.RuleGraph
-		if err = json.Unmarshal([]byte(group.Graph), &editorGraph); err != nil {
-			return snapshotWAFDocument{}, fmt.Errorf("invalid graph data for WAF rule %s: %w", group.Name, err)
-		}
-		if err = waf.ValidateRuleGraph(ctx, editorGraph, snapshotWAFIPGroupExists); err != nil {
-			return snapshotWAFDocument{}, fmt.Errorf("invalid graph for WAF rule %s: %w", group.Name, err)
-		}
-		runtimeGraph, compileErr := waf.CompileRuleGraph(editorGraph)
-		if compileErr != nil {
-			return snapshotWAFDocument{}, fmt.Errorf("failed to compile WAF rule %s: %w", group.Name, compileErr)
-		}
-		graphs = append(graphs, runtimeGraph)
-		ruleGroups = append(ruleGroups, snapshotWAFRuleGroup{
-			ID: group.ID, Name: group.Name, Enabled: group.Enabled, IsGlobal: group.IsGlobal, Graph: runtimeGraph,
-		})
-		enabledRuleIDs[group.ID] = struct{}{}
-		for _, id := range waf.ReferencedIPGroupIDs(editorGraph) {
-			referencedIPGroupIDs[id] = struct{}{}
-		}
-	}
-	if err = waf.ResolveAttackGroups(ctx, graphs...); err != nil {
-		return snapshotWAFDocument{}, err
-	}
-	ipGroups, err := buildSnapshotWAFIPGroups(ctx, referencedIPGroupIDs)
-	if err != nil {
-		return snapshotWAFDocument{}, err
-	}
-	enabledRouteSiteNames := make(map[uint]string, len(routes))
-	for _, route := range routes {
-		enabledRouteSiteNames[route.ID] = route.SiteName
-	}
-	rawBindings, err := repository.ListOpenFlareWAFRuleGroupBindings(ctx)
-	if err != nil {
-		return snapshotWAFDocument{}, err
-	}
-	groupIDsByRoute := make(map[uint][]uint, len(rawBindings))
-	for _, binding := range rawBindings {
-		if _, ok := enabledRouteSiteNames[binding.ProxyRouteID]; !ok {
-			continue
-		}
-		if _, enabled := enabledRuleIDs[binding.RuleGroupID]; enabled {
-			groupIDsByRoute[binding.ProxyRouteID] = append(groupIDsByRoute[binding.ProxyRouteID], binding.RuleGroupID)
-		}
-	}
-	bindings := make([]edgeconfig.WAFBinding, 0, len(enabledRouteSiteNames))
-	for routeID, siteName := range enabledRouteSiteNames {
-		bindings = append(bindings, edgeconfig.WAFBinding{
-			RouteID:      routeID,
-			SiteName:     siteName,
-			RuleGroupIDs: nonNilUintSlice(groupIDsByRoute[routeID]),
-		})
-	}
-	sort.Slice(bindings, func(i, j int) bool {
-		if bindings[i].SiteName == bindings[j].SiteName {
-			return bindings[i].RouteID < bindings[j].RouteID
-		}
-		return bindings[i].SiteName < bindings[j].SiteName
-	})
-	whitelist, err := waf.SnapshotWAFWhitelist(ctx)
-	if err != nil {
-		return snapshotWAFDocument{}, err
-	}
-	return snapshotWAFDocument{RuleGroups: ruleGroups, IPGroups: ipGroups, Bindings: bindings, RequestWhitelist: whitelist}, nil
-}
-
-func nonNilUintSlice(values []uint) []uint {
-	if values == nil {
-		return make([]uint, 0)
-	}
-	return values
-}
-
-func validateSnapshotWAFIPGroupSize(groups []edgeconfig.WAFIPGroup) error {
-	runtimeGroups := make(map[string]protocol.WAFIPGroup, len(groups))
-	for _, group := range groups {
-		ipList := group.IPList
-		if !group.Enabled {
-			ipList = []string{}
-		}
-		runtimeGroups[strconv.FormatUint(uint64(group.ID), 10)] = protocol.WAFIPGroup{
-			ID:       group.ID,
-			Name:     group.Name,
-			Type:     group.Type,
-			Enabled:  group.Enabled,
-			IPList:   ipList,
-			Checksum: strings.Repeat("0", wafIPGroupChecksumHexLength),
-		}
-	}
-	return protocol.ValidateWAFIPGroupSnapshotSize(runtimeGroups)
-}
-
-func buildSnapshotWAFIPGroups(ctx context.Context, idSet map[uint]struct{}) ([]edgeconfig.WAFIPGroup, error) {
-	if len(idSet) == 0 {
-		return []edgeconfig.WAFIPGroup{}, nil
-	}
-	ids := make([]uint, 0, len(idSet))
-	for id := range idSet {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	groups, err := repository.ListOpenFlareWAFIPGroupsByIDs(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-	groupByID := make(map[uint]*model.OpenFlareWAFIPGroup, len(groups))
-	for _, group := range groups {
-		groupByID[group.ID] = group
-	}
-	snapshots := make([]edgeconfig.WAFIPGroup, 0, len(ids))
-	for _, id := range ids {
-		group := groupByID[id]
-		if group == nil {
-			return nil, fmt.Errorf("IP group %d was not found", id)
-		}
-		ipList, decodeErr := decodeIPList(group.IPList)
-		if decodeErr != nil {
-			return nil, decodeErr
-		}
-		snapshots = append(snapshots, edgeconfig.WAFIPGroup{
-			ID:      group.ID,
-			Name:    group.Name,
-			Type:    group.Type,
-			Enabled: group.Enabled,
-			IPList:  ipList,
-		})
-	}
-	if err = validateSnapshotWAFIPGroupSize(snapshots); err != nil {
-		return nil, err
-	}
-	return snapshots, nil
-}
-
-func snapshotWAFIPGroupExists(ctx context.Context, id uint) (bool, error) {
-	group, err := repository.GetOpenFlareWAFIPGroupByID(ctx, id)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return false, nil
-	}
-	return group != nil, err
-}
-
-func decodeIPList(raw string) ([]string, error) {
-	text := strings.TrimSpace(raw)
-	if text == "" {
-		return []string{}, nil
-	}
-	var items []string
-	if err := json.Unmarshal([]byte(text), &items); err != nil {
-		return nil, errors.New("ip_list payload is invalid")
-	}
-	return items, nil
+	return waf.CompileSiteSnapshot(ctx, bindings)
 }
 
 func buildEdgeSettingsSnapshot(ctx context.Context) (edgeSettingsSnapshot, error) {
-	values, err := repository.LoadEdgeSnapshotSettings(ctx, []string{
+	values, err := appconfig.PrimaryValues(ctx, []string{
 		model.ConfigKeyEdgeDefaultLimitConnPerServer,
 		model.ConfigKeyEdgeDefaultLimitConnPerIP,
 		model.ConfigKeyEdgeDefaultLimitRate,
@@ -558,26 +367,5 @@ func buildCertificateSupportFiles(ctx context.Context, routes []snapshotRoute) (
 		certIDs = append(certIDs, certID)
 	}
 	slices.Sort(certIDs)
-	files := make([]SupportFile, 0, len(certIDs)*supportFilesPerCertificate)
-	for _, certID := range certIDs {
-		certificate, err := repository.GetTLSCertificateByID(ctx, certID)
-		if err != nil {
-			return nil, err
-		}
-		keyPEM, err := credential.Open(certificate.KeyPEM)
-		if err != nil {
-			return nil, fmt.Errorf("certificate %d private key: %w", certificate.ID, err)
-		}
-		if strings.TrimSpace(keyPEM) == "" {
-			return nil, fmt.Errorf("certificate %d has no private key", certificate.ID)
-		}
-		certPEM := normalizePEM(certificate.CertPEM)
-		if _, err := tls.X509KeyPair([]byte(certPEM), []byte(normalizePEM(keyPEM))); err != nil {
-			return nil, fmt.Errorf("certificate %d key pair mismatch: %w", certificate.ID, err)
-		}
-		files = append(files,
-			SupportFile{Path: certificateCertFileName(certificate.ID), Content: certPEM},
-		)
-	}
-	return dedupeSupportFiles(files), nil
+	return oftls.SnapshotCertificateFiles(ctx, certIDs)
 }

@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages/internal/store"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
@@ -66,7 +68,7 @@ func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 	if _, err := ActivateDeployment(ctx, project.ID, deployment.ID); err != nil {
 		t.Fatalf("ActivateDeployment() error = %v", err)
 	}
-	if err := db.DB(ctx).Create(&model.ConfigVersion{
+	if err := db.DB(ctx).Create(&fixtures.ConfigVersion{
 		Version: "v-package-metadata",
 		SnapshotJSON: fmt.Sprintf(
 			`{"routes":[{"upstream_type":"pages","pages_project_id":%d}]}`,

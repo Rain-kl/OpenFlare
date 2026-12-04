@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
@@ -43,7 +45,7 @@ func TestAgentReportApplyLogErrorMappingAndDBSanitization(t *testing.T) {
 	cleanup := setupAgentAuthTestDB(t)
 	defer cleanup()
 	ctx := context.Background()
-	require.NoError(t, db.DB(ctx).AutoMigrate(&model.OpenFlareApplyLog{}, &model.ConfigVersion{}))
+	require.NoError(t, db.DB(ctx).AutoMigrate(&fixtures.OpenFlareApplyLog{}, &fixtures.ConfigVersion{}))
 
 	router := newAgentReportRouter("edge-apply-test")
 

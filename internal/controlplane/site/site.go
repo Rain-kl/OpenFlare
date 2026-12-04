@@ -38,3 +38,11 @@ func CountRoutesByComputeProject(ctx context.Context, projectID uint) (int64, er
 func CountRoutesByPagesProject(ctx context.Context, projectID uint) (int64, error) {
 	return store.CountRoutesByPagesProject(ctx, projectID)
 }
+
+// SnapshotRoute provides the route and domain binding inputs for site compilation.
+type SnapshotRoute = store.SnapshotRoute
+
+// ListSnapshotRoutes lists enabled routes with their domain bindings.
+func ListSnapshotRoutes(ctx context.Context) ([]SnapshotRoute, error) {
+	return store.ListSnapshotRoutes(ctx)
+}

@@ -8,7 +8,6 @@ import (
 
 	admin_push "github.com/Rain-kl/OpenFlare/internal/apps/admin/push"
 	admin_status "github.com/Rain-kl/OpenFlare/internal/apps/admin/status"
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/config_version"
 	ofgeoip "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/logwriter"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
@@ -19,6 +18,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/smartdns"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/cache/ram"
@@ -51,7 +51,7 @@ func initAPISubsystems(ctx context.Context) {
 	websocket.StartConfigChangeListener(ctx)
 	websocket.StartRuntimeLogRelay(ctx)
 	lifecycle.OnBeginShutdown(websocket.StopRuntimeLogStreams)
-	lifecycle.OnShutdown("live edge snapshot", config_version.StartRefreshLoop(ctx))
+	lifecycle.OnShutdown("live edge snapshot", publication.StartRefreshLoop(ctx))
 	lifecycle.OnShutdown("node connections", node.StartConnectionMonitor(ctx))
 	logwriter.Init(ctx)
 	if repository.IsNetworkQualityEnabled(ctx) {
