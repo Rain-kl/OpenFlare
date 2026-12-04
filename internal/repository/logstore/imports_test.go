@@ -22,8 +22,8 @@ var allowedInfraPersistence = []string{
 }
 
 func TestAppsMustNotImportLogBackendDirectly(t *testing.T) {
-	t.Chdir("../../..") // module root，保证 ./internal/apps/... 可解析
-	out, err := exec.Command("go", "list", "-test", "-f", `{{.ImportPath}} {{join .Imports " "}}`, "./internal/apps/...").Output()
+	t.Chdir("../../..") // module root，保证 ./internal/apps/... 与 ./internal/controlplane/... 可解析
+	out, err := exec.Command("go", "list", "-test", "-f", `{{.ImportPath}} {{join .Imports " "}}`, "./internal/apps/...", "./internal/controlplane/...").Output()
 	if err != nil {
 		t.Fatalf("go list: %v", err)
 	}
@@ -33,7 +33,8 @@ func TestAppsMustNotImportLogBackendDirectly(t *testing.T) {
 			continue
 		}
 		pkg := fields[0]
-		if !strings.HasPrefix(pkg, "github.com/Rain-kl/OpenFlare/internal/apps") {
+		if !strings.HasPrefix(pkg, "github.com/Rain-kl/OpenFlare/internal/apps") &&
+			!strings.HasPrefix(pkg, "github.com/Rain-kl/OpenFlare/internal/controlplane") {
 			continue
 		}
 		for _, imp := range fields[1:] {

@@ -242,6 +242,9 @@ func WithPrimaryReads(ctx context.Context) context.Context {
 
 // DB 返回带上下文追踪的 GORM 数据库实例
 func DB(ctx context.Context) *gorm.DB {
+	if tx := txFromContext(ctx); tx != nil {
+		return tx.WithContext(ctx)
+	}
 	if db == nil {
 		return nil
 	}

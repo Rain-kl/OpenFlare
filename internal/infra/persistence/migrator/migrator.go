@@ -168,7 +168,7 @@ func resyncGooseVersionSequence(sqlDB *sql.DB, dialect string) error {
 	ctx := context.Background()
 	var exists bool
 	if err := sqlDB.QueryRowContext(ctx,
-		"SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='goose_db_version')",
+		"SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'goose_db_version')",
 	).Scan(&exists); err != nil {
 		return fmt.Errorf("check goose_db_version existence failed: %w", err)
 	}
