@@ -120,7 +120,7 @@ func GetPolicy(ctx context.Context, id uint) (*PolicyView, error) {
 	row, err := store.GetDNSPolicyByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, newPolicyError(http.StatusNotFound, PolicyNotFoundMessage)
+			return nil, newDomainError(http.StatusNotFound, PolicyNotFoundMessage)
 		}
 		return nil, err
 	}
@@ -145,7 +145,7 @@ func UpdatePolicy(ctx context.Context, id uint, input PolicyInput) (*PolicyView,
 	existing, err := store.GetDNSPolicyByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, newPolicyError(http.StatusNotFound, PolicyNotFoundMessage)
+			return nil, newDomainError(http.StatusNotFound, PolicyNotFoundMessage)
 		}
 		return nil, err
 	}
@@ -166,23 +166,23 @@ func DeletePolicy(ctx context.Context, id uint) error {
 	existing, err := store.GetDNSPolicyByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return newPolicyError(http.StatusNotFound, PolicyNotFoundMessage)
+			return newDomainError(http.StatusNotFound, PolicyNotFoundMessage)
 		}
 		return err
 	}
 	if existing.IsDefault {
-		return newPolicyError(http.StatusBadRequest, errPolicyDefaultLocked)
+		return newDomainError(http.StatusBadRequest, errPolicyDefaultLocked)
 	}
 	inUse, err := pointing.SmartDNSPolicyInUse(ctx, id)
 	if err != nil {
 		return err
 	}
 	if inUse {
-		return newPolicyError(http.StatusConflict, errPolicyInUse)
+		return newDomainError(http.StatusConflict, errPolicyInUse)
 	}
 	if err := store.DeleteDNSPolicy(ctx, id); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return newPolicyError(http.StatusNotFound, PolicyNotFoundMessage)
+			return newDomainError(http.StatusNotFound, PolicyNotFoundMessage)
 		}
 		return err
 	}
@@ -194,7 +194,7 @@ func DeletePolicy(ctx context.Context, id uint) error {
 func SetDefaultPolicy(ctx context.Context, id uint) error {
 	if err := store.SetDefaultDNSPolicy(ctx, id); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return newPolicyError(http.StatusNotFound, PolicyNotFoundMessage)
+			return newDomainError(http.StatusNotFound, PolicyNotFoundMessage)
 		}
 		return err
 	}
@@ -250,18 +250,18 @@ func buildPolicyModel(existing *store.Policy, input PolicyInput) (*store.Policy,
 func validatePolicyCore(input PolicyInput) (normalizedPolicyCore, error) {
 	name := strings.TrimSpace(input.Name)
 	if name == "" || len([]rune(name)) > maxPolicyNameLength {
-		return normalizedPolicyCore{}, newPolicyError(http.StatusBadRequest, errPolicyNameRequired)
+		return normalizedPolicyCore{}, newDomainError(http.StatusBadRequest, errPolicyNameRequired)
 	}
 	scopeType := strings.ToLower(strings.TrimSpace(input.ScopeType))
 	if scopeType == "" {
 		scopeType = model.DNSPolicyScopeAll
 	}
 	if scopeType != model.DNSPolicyScopeAll && scopeType != model.DNSPolicyScopeDomains {
-		return normalizedPolicyCore{}, newPolicyError(http.StatusBadRequest, errPolicyScopeInvalid)
+		return normalizedPolicyCore{}, newDomainError(http.StatusBadRequest, errPolicyScopeInvalid)
 	}
 	scopeDomains := NormalizeDomainList(input.ScopeDomains)
 	if scopeType == model.DNSPolicyScopeDomains && len(scopeDomains) == 0 {
-		return normalizedPolicyCore{}, newPolicyError(http.StatusBadRequest, errPolicyScopeDomainEmpty)
+		return normalizedPolicyCore{}, newDomainError(http.StatusBadRequest, errPolicyScopeDomainEmpty)
 	}
 	strategyType, err := validateStrategyType(input.StrategyType)
 	if err != nil {
@@ -276,14 +276,14 @@ func validatePolicyCore(input PolicyInput) (normalizedPolicyCore, error) {
 		ttl = DefaultTTL
 	}
 	if ttl < MinTTL || ttl > MaxTTL {
-		return normalizedPolicyCore{}, newPolicyError(http.StatusBadRequest, errPolicyTTLInvalid)
+		return normalizedPolicyCore{}, newDomainError(http.StatusBadRequest, errPolicyTTLInvalid)
 	}
 	maxAnswers := input.MaxAnswers
 	if maxAnswers == 0 {
 		maxAnswers = defaultPolicyMaxAnswers
 	}
 	if maxAnswers < minPolicyMaxAnswers || maxAnswers > maxPolicyMaxAnswers {
-		return normalizedPolicyCore{}, newPolicyError(http.StatusBadRequest, errPolicyMaxAnswersInvalid)
+		return normalizedPolicyCore{}, newDomainError(http.StatusBadRequest, errPolicyMaxAnswersInvalid)
 	}
 	priority := input.Priority
 	if priority <= 0 {
@@ -310,7 +310,7 @@ func validateStrategyType(raw string) (string, error) {
 	case model.DNSPolicyStrategySmart, model.DNSPolicyStrategyLoadBalance, model.DNSPolicyStrategyCustom:
 		return strategyType, nil
 	default:
-		return "", newPolicyError(http.StatusBadRequest, errPolicyStrategyInvalid)
+		return "", newDomainError(http.StatusBadRequest, errPolicyStrategyInvalid)
 	}
 }
 
@@ -323,7 +323,7 @@ func validateFallbackStrategy(raw string) (string, error) {
 	case model.DNSPolicyFallbackSmart, model.DNSPolicyFallbackLoadBalance, model.DNSPolicyFallbackStaticNodes, model.DNSPolicyFallbackAllHealthy:
 		return fallback, nil
 	default:
-		return "", newPolicyError(http.StatusBadRequest, errPolicyFallbackInvalid)
+		return "", newDomainError(http.StatusBadRequest, errPolicyFallbackInvalid)
 	}
 }
 
@@ -542,7 +542,7 @@ func ListSnapshotPolicies(ctx context.Context) ([]protocol.DNSSnapshotPolicy, er
 func GetStoredSnapshotPolicy(ctx context.Context, id uint) (protocol.DNSSnapshotPolicy, error) {
 	p, err := store.GetDNSPolicyByID(ctx, id)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return protocol.DNSSnapshotPolicy{}, newPolicyError(http.StatusNotFound, PolicyNotFoundMessage)
+		return protocol.DNSSnapshotPolicy{}, newDomainError(http.StatusNotFound, PolicyNotFoundMessage)
 	}
 	if err != nil {
 		return protocol.DNSSnapshotPolicy{}, err

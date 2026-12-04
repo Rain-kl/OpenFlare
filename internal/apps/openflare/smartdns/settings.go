@@ -5,8 +5,6 @@ package smartdns
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
@@ -272,7 +270,7 @@ func ensureSmartDNSDiscoveryToken(ctx context.Context) (string, error) {
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", err
 	}
-	tok, err := generateHexToken(discoveryTokenBytes)
+	tok, err := cpdns.GenerateDiscoveryToken()
 	if err != nil {
 		return "", err
 	}
@@ -280,12 +278,4 @@ func ensureSmartDNSDiscoveryToken(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return tok, nil
-}
-
-func generateHexToken(byteLen int) (string, error) {
-	buf := make([]byte, byteLen)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(buf), nil
 }

@@ -4,6 +4,15 @@
 package smartdns
 
 const (
+	errInstanceNotFound       = "DNS instance not found"
+	errInstanceEmbeddedLocked = "embedded SmartDNS instance cannot be deleted or downgraded"
+	errInstanceNameRequired   = "DNS instance name is required and must not exceed 128 characters"
+	// InstanceQuarantinedMessage describes an isolated DNS instance.
+	InstanceQuarantinedMessage = "DNS instance is quarantined"
+	errInstanceIDExists        = "instance_id is already registered; rotate or reuse its access token instead"
+	// InstanceTokenInvalidMessage describes an unauthenticated request.
+	InstanceTokenInvalidMessage = "invalid DNS instance authentication token" //nolint:gosec // user-facing error message, not a credential
+
 	// PolicyNotFoundMessage is returned when a requested policy is absent.
 	PolicyNotFoundMessage  = "DNS routing policy not found"
 	errPolicyNameRequired  = "policy name is required and must not exceed 128 characters"
@@ -19,15 +28,15 @@ const (
 	errPolicyMaxAnswersInvalid = "policy max_answers must be between 1 and 16"
 )
 
-type policyError struct {
+type domainError struct {
 	status  int
 	message string
 }
 
-func (e *policyError) Error() string { return e.message }
+func (e *domainError) Error() string { return e.message }
 
-func (e *policyError) StatusCode() int { return e.status }
+func (e *domainError) StatusCode() int { return e.status }
 
-func newPolicyError(status int, message string) error {
-	return &policyError{status: status, message: message}
+func newDomainError(status int, message string) error {
+	return &domainError{status: status, message: message}
 }

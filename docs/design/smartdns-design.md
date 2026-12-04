@@ -45,4 +45,6 @@ Go 策略模块（`internal/controlplane/dns/smartdns`）负责策略保存、JD
 
 ## 4. 可观测性汇总与存储路由
 
+SmartDNS 模块管理实例注册、令牌、隔离及更新回执。HTTP 层验证请求头并交给实例模块处理，WebSocket 订阅令牌轮换、隔离及删除后的断开通知。
+
 独立 `openflare-dns` 实例通过周期心跳上报 QPS、P50/P95/P99 分位延迟（`hdrhistogram` 16 分片无锁直方图统计）、查询状态计数、缓存命中率、快照版本与 CPU/内存占比；控制面写入 `logstore.Observability.InsertDNSMetricSnapshot`，遵循项目统一双库路由进入 ClickHouse 或 PostgreSQL/SQLite 的 `of_dns_metric_snapshots` 表。
