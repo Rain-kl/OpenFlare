@@ -8,7 +8,7 @@ OpenFlare SmartDNS 结合控制面多源网络质量矩阵、节点负载容量�
 
 * **控制面与数据面解耦**：SmartDNS 控制面（`internal/apps/openflare/smartdns`）与独立 Rust 权威服务端（`components/dns/`）均不直接读取 `netquality` 或 `pkg/netintel` 的底层表结构，而是统一经由防腐契约 `internal/apps/openflare/qualityapi.Provider` 获取预测结果与 `CompactQualitySnapshot`；Rust 侧对应定义为 `components/dns/src/quality.rs::QualityOracle`。包依赖隔离由 `internal/apps/openflare/smartdns/imports_test.go` 在单测中强制检查。
 * **快照编译与离线容灾**：
-  * `SnapshotManager` 将在线且未隔离的节点（含 tags、容量上限、当前负载）、启用中的调度策略（含编译态 JDM JSON）、`target_mode = smartdns` 的域名路由映射及紧凑质量快照 `CompactQualitySnapshot` 聚合为带单调递增版本号与强 `ETag` 的 `DNSSnapshotEnvelope`；
+  * `SnapshotManager` 从节点模块读取 Edge 地址、状态、标签和容量，再从可观测模块读取最近五分钟的负载。快照一并包含已启用策略、SmartDNS 域名路由和紧凑质量快照 `CompactQualitySnapshot`，以 `DNSSnapshotEnvelope` 发布版本和强 `ETag`。解析时排除离线或隔离节点。
   * 任何节点、策略或指向变更均经领域事件 `listener.EmitSmartDNSSnapshotDirty` 触发 250 ms 防抖重建，并通过 `/api/v1/dns-agent/ws` 推送 `dns:snapshot_changed` 唤醒各实例增量/ETag 拉取（同时保持默认 10 秒快照检查与心跳上行）；
   * 独立 `openflare-dns` 实例将最近一次有效快照持久化至 `--cache-dir/last-snapshot.bin`，控制面短暂不可达时仍可持续响应权威查询。
 
