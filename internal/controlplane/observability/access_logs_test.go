@@ -1,7 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package observability
 
 import (
 	"context"
@@ -23,12 +23,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// accessLogTestDBSeq 保证每个测试获得独立的 sqlite 内存库（cache=shared 下同名 DSN 复用同一库）。
+// accessLogTestDBSeq ensures each test receives an isolated in-memory sqlite DB.
 var accessLogTestDBSeq int64
 
-func setupOpenFlareAccessLogTestEnvironment(t *testing.T) (context.Context, func()) {
+func setupAccessLogTestEnvironment(t *testing.T) (context.Context, func()) {
 	t.Helper()
-	dsn := fmt.Sprintf("file:repo-access-log-test-%d?mode=memory&cache=shared", atomic.AddInt64(&accessLogTestDBSeq, 1))
+	dsn := fmt.Sprintf("file:cp-access-log-test-%d?mode=memory&cache=shared", atomic.AddInt64(&accessLogTestDBSeq, 1))
 	gdb, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{
 		DisableForeignKeyConstraintWhenMigrating: true,
 		Logger:                                   logger.Default.LogMode(logger.Silent),
@@ -50,7 +50,6 @@ func setupOpenFlareAccessLogTestEnvironment(t *testing.T) (context.Context, func
 	ctx := context.Background()
 	store, err := logstore.Active(ctx)
 	require.NoError(t, err)
-	// 写入入口只入队；测试环境立即 flush，保证后续查询可见。
 	logstore.SetAccessLogHooks(logstore.AccessLogHooks{
 		QueueNodeAccessLogs: func(logs []analyticsmodel.NodeAccessLog) {
 			require.NoError(t, store.AccessLogs.BatchInsertNodeAccessLogs(context.Background(), logs))
@@ -63,7 +62,7 @@ func setupOpenFlareAccessLogTestEnvironment(t *testing.T) (context.Context, func
 	}
 }
 
-func seedOpenFlareAccessLogs(t *testing.T, ctx context.Context, now time.Time) {
+func seedAccessLogs(t *testing.T, ctx context.Context, now time.Time) {
 	t.Helper()
 	records := []*model.OpenFlareAccessLog{
 		{NodeID: "node-a", LoggedAt: now.Add(-5 * time.Minute), RemoteAddr: "1.1.1.1", Region: "US", Host: "a.example.com", Path: "/alpha", StatusCode: 200},
@@ -72,11 +71,11 @@ func seedOpenFlareAccessLogs(t *testing.T, ctx context.Context, now time.Time) {
 		{NodeID: "node-b", LoggedAt: now.Add(-2 * time.Minute), RemoteAddr: "3.3.3.3", Region: "EU", Host: "b.example.com", Path: "/delta", StatusCode: 200},
 		{NodeID: "node-b", LoggedAt: now.Add(-1 * time.Minute), RemoteAddr: "", Region: "", Host: "b.example.com", Path: "/empty-ip", StatusCode: 200},
 	}
-	require.NoError(t, InsertOpenFlareAccessLogsBatch(ctx, records))
+	require.NoError(t, InsertAccessLogsBatch(ctx, records))
 }
 
-func TestListOpenFlareAccessLogsPaginated(t *testing.T) {
-	ctx, cleanup := setupOpenFlareAccessLogTestEnvironment(t)
+func TestListAccessLogsPaginated(t *testing.T) {
+	ctx, cleanup := setupAccessLogTestEnvironment(t)
 	defer cleanup()
 
 	now := time.Now().UTC()
@@ -89,10 +88,9 @@ func TestListOpenFlareAccessLogsPaginated(t *testing.T) {
 			Path:       fmt.Sprintf("/path-%02d", index),
 			StatusCode: 200,
 		}
-		require.NoError(t, InsertOpenFlareAccessLogsBatch(ctx, []*model.OpenFlareAccessLog{record}))
+		require.NoError(t, InsertAccessLogsBatch(ctx, []*model.OpenFlareAccessLog{record}))
 	}
 
-	// 0-based 分页与 CH ListNodeAccessLogs 一致：page=1 size=5 → OFFSET 5 → /path-05..09。
 	query := model.OpenFlareAccessLogQuery{
 		NodeID:    "node-page",
 		Since:     now.Add(-24 * time.Hour),
@@ -101,36 +99,35 @@ func TestListOpenFlareAccessLogsPaginated(t *testing.T) {
 		SortBy:    "logged_at",
 		SortOrder: "desc",
 	}
-	page, err := ListOpenFlareAccessLogs(ctx, query)
+	page, err := ListAccessLogs(ctx, query)
 	require.NoError(t, err)
 	require.Len(t, page, 5)
 	assert.Equal(t, "/path-05", page[0].Path)
 	assert.Equal(t, "/path-09", page[4].Path)
 }
 
-func TestCountOpenFlareAccessLogs(t *testing.T) {
-	ctx, cleanup := setupOpenFlareAccessLogTestEnvironment(t)
+func TestCountAccessLogs(t *testing.T) {
+	ctx, cleanup := setupAccessLogTestEnvironment(t)
 	defer cleanup()
 
 	now := time.Now().UTC()
-	seedOpenFlareAccessLogs(t, ctx, now)
+	seedAccessLogs(t, ctx, now)
 
 	query := model.OpenFlareAccessLogQuery{
 		Since: now.Add(-10 * time.Minute),
 	}
-	totalRecords, totalIPs, _, err := CountOpenFlareAccessLogs(ctx, query)
+	totalRecords, totalIPs, _, err := CountAccessLogs(ctx, query)
 	require.NoError(t, err)
 	assert.Equal(t, int64(5), totalRecords)
-	// GORM 与 CH 一致：distinct IP 排除空 remote_addr（CH uniqExactIf(remote_addr, remote_addr != '')）。
 	assert.Equal(t, int64(3), totalIPs)
 }
 
-func TestListOpenFlareAccessLogsFiltersAndSort(t *testing.T) {
-	ctx, cleanup := setupOpenFlareAccessLogTestEnvironment(t)
+func TestListAccessLogsFiltersAndSort(t *testing.T) {
+	ctx, cleanup := setupAccessLogTestEnvironment(t)
 	defer cleanup()
 
 	now := time.Now().UTC()
-	seedOpenFlareAccessLogs(t, ctx, now)
+	seedAccessLogs(t, ctx, now)
 
 	query := model.OpenFlareAccessLogQuery{
 		NodeID:    "node-a",
@@ -138,25 +135,25 @@ func TestListOpenFlareAccessLogsFiltersAndSort(t *testing.T) {
 		SortBy:    "status_code",
 		SortOrder: "desc",
 	}
-	rows, err := ListOpenFlareAccessLogs(ctx, query)
+	rows, err := ListAccessLogs(ctx, query)
 	require.NoError(t, err)
 	require.Len(t, rows, 2)
 	assert.Equal(t, 404, rows[0].StatusCode)
 	assert.Equal(t, 200, rows[1].StatusCode)
 }
 
-func TestDeleteOpenFlareAccessLogsBefore(t *testing.T) {
-	ctx, cleanup := setupOpenFlareAccessLogTestEnvironment(t)
+func TestDeleteAccessLogsBefore(t *testing.T) {
+	ctx, cleanup := setupAccessLogTestEnvironment(t)
 	defer cleanup()
 
 	now := time.Now().UTC()
-	seedOpenFlareAccessLogs(t, ctx, now)
+	seedAccessLogs(t, ctx, now)
 
-	deleted, err := DeleteOpenFlareAccessLogsBefore(ctx, now.Add(-2*time.Minute))
+	deleted, err := DeleteAccessLogsBefore(ctx, now.Add(-2*time.Minute))
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), deleted)
 
-	totalRecords, _, _, err := CountOpenFlareAccessLogs(ctx, model.OpenFlareAccessLogQuery{Since: now.Add(-10 * time.Minute)})
+	totalRecords, _, _, err := CountAccessLogs(ctx, model.OpenFlareAccessLogQuery{Since: now.Add(-10 * time.Minute)})
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), totalRecords)
 }

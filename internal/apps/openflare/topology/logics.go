@@ -15,10 +15,10 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/node"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tunnel"
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 const (
@@ -70,7 +70,7 @@ type Snapshot struct {
 }
 
 func read(ctx context.Context) (*Snapshot, error) {
-	nodes, err := repository.ListOpenFlareNodes(ctx)
+	nodes, err := cpnode.ListNodes(ctx)
 	if err != nil {
 		return nil, err
 	}

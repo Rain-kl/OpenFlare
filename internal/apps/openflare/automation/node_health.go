@@ -11,7 +11,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/observability"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	"gorm.io/gorm"
 )
 
@@ -79,7 +79,7 @@ func nodeHealth(ctx context.Context, _ identity, input map[string]string) (any, 
 			desiredVersion = active.Version
 		}
 	}
-	events, err := repository.ListOpenFlareActiveHealthEventsByNodeIDs(ctx, nodeIDs)
+	events, err := cpobs.ListActiveHealthEventsByNodeIDs(ctx, nodeIDs)
 	if err != nil {
 		return nil, operationFailed(ctx, nodeHealthOperation, err)
 	}

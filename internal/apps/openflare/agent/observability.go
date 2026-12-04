@@ -16,7 +16,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
@@ -171,7 +170,7 @@ func persistNodeAccessLogs(ctx context.Context, records []*model.OpenFlareAccess
 	if len(records) == 0 {
 		return nil
 	}
-	return repository.InsertOpenFlareAccessLogsBatch(ctx, records)
+	return observability.InsertAccessLogsBatch(ctx, records)
 }
 
 func timeFromUnix(unixSeconds int64, fallback time.Time) time.Time {

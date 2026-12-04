@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"gorm.io/gorm"
@@ -119,7 +120,7 @@ func GetStats(ctx context.Context, id uint, rangeRaw string) (*Stats, error) {
 		return result, nil
 	}
 
-	requestCount, uniqueVisitors, totalBytesSent, err := repository.CountOpenFlareAccessLogs(ctx, model.OpenFlareAccessLogQuery{
+	requestCount, uniqueVisitors, totalBytesSent, err := cpobs.CountAccessLogs(ctx, model.OpenFlareAccessLogQuery{
 		Hosts: hosts,
 		Since: since,
 		Until: now,
@@ -135,7 +136,7 @@ func GetStats(ctx context.Context, id uint, rangeRaw string) (*Stats, error) {
 	result.UniqueVisitors = uniqueVisitors
 	result.BytesSent = totalBytesSent
 
-	buckets, err := repository.ListOpenFlareAccessLogBuckets(ctx, model.OpenFlareAccessLogBucketQuery{
+	buckets, err := cpobs.ListAccessLogBuckets(ctx, model.OpenFlareAccessLogBucketQuery{
 		Hosts:       hosts,
 		Since:       since,
 		Until:       now,

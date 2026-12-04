@@ -79,14 +79,12 @@ var legacyOpenFlareRepoExceptions = map[string]string{
 	"cloudflare":     "stage-4",
 
 	"credential":     "stage-3",
-	"dashboard":      "stage-4",
 
 	"exec":           "stage-4",
 	"netintel":       "stage-4",
 	"netquality":     "stage-4",
 	"nettools":       "stage-4",
 	"node":           "stage-4",
-	"observability":  "stage-4",
 	"option":         "stage-5",
 	"origin":         "stage-3",
 	"performance":    "stage-3",
@@ -95,7 +93,6 @@ var legacyOpenFlareRepoExceptions = map[string]string{
 	"proxy_route":    "stage-3",
 	"tasks":          "stage-5",
 	"tls":            "stage-4",
-	"topology":       "stage-4",
 	"tunnel":         "stage-4",
 	"uptimekuma":     "stage-4",
 	"waf":            "stage-3",
