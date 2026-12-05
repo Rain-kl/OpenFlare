@@ -108,33 +108,33 @@
 ## 后端规范
 
 ### 分层与数据库
-- **模块化单体规范（控制面演进主线）**：依据 [控制面架构调整计划](docs/design/control-plane-architecture-migration-plan.md)，新增及已迁移的 Go 控制面业务模块放在 `internal/controlplane/<业务模块>`：
-  - 包根暴露用例接口与最小读取投影，**严禁**将 `*gorm.DB`、`gorm.DB`、`gorm/clause` 或 ORM 实体作为跨模块公开接口。
-  - 模块私有持久化与 GORM 表模型隔离在模块自己的 `internal/store` 内，由 Go 的 `internal` 规则阻断外部直接读写；模块外禁止直接调用 `db.DB(`。
+- **模块化单体规范**：控制面核心业务模块放在 `internal/controlplane/<业务模块>`，包依赖关系受 `internal/controlplane/architecture_test.go` 的有向无环图（DAG）约束：
+  - 包根暴露用例接口与最小读取投影（无 `gorm` 标签与 `TableName()`），**严禁**将 `*gorm.DB`、`gorm.DB`、`gorm/clause` 或 ORM 实体作为跨模块公开接口。
+  - 模块私有持久化与 GORM 表模型（`*Row` / `TableName()`）隔离在模块自己的 `internal/store` 内，由 Go 的 `internal` 规则阻断外部直接读写；`internal/controlplane/...` 与 `internal/apps/openflare/...` 在 `internal/store` 之外**严禁**调用 `db.DB(`、导入 `gorm.io/gorm/clause`、暴露 `gorm.DB` 或定义 `TableName() string`。
   - 跨模块必须共享同一关系型事务时，统一通过 `internal/infra/persistence` 提供的 `db.WithinTx(ctx, fn)` 传播上下文事务，禁止手传 `*gorm.DB`。
-  - `internal/controlplane/architecture_test.go` 检查控制面依赖方向，并禁止生产包导入全局 `internal/repository`。`internal/repository/logstore/imports_test.go` 检查日志存储访问。
-- **平台业务**：身份与认证由 `internal/controlplane/identity` 管理，上传、通知、模板和自动化会话在业务包的 `internal/store` 持久化。系统设置与任务执行由 `internal/infra/settings` 和 `internal/infra/task` 管理。既有 `internal/model` 类型逐步迁归业务模块。新增表模型放在所属模块内。
+  - 全局业务仓储根包 `internal/repository` 已退役，禁止生产包导入。`internal/controlplane/architecture_test.go` 与 `internal/repository/logstore/imports_test.go` 守卫模块边界、日志存储访问及 `infra/persistence` 子包引用。
+- **平台业务与剩余模型**：身份与认证由 `internal/controlplane/identity` 管理，上传、通知、模板和自动化会话在业务包的 `internal/store` 持久化。系统设置与任务执行由 `internal/infra/settings` 和 `internal/infra/task` 管理。`internal/model` 仅保留平台共享基础设施模型（配置、上传、推送、任务、模板）、`analytics` 与 `logstore` 遥测结构体（非测试代码禁止调用 `db.DB(`/`db.Redis`）；新增业务表模型放在所属模块的 `internal/store` 内，跨模块测试表夹具放在 `internal/testhelper/testdb/fixtures`。
 - **迁移与表设计**：使用 `internal/infra/persistence/migrator/goose/` SQL 迁移，禁止 GORM `AutoMigrate`；不建物理外键，关系字段建显式索引；列默认值与 Go 零值一致。各模块维护自己所拥有表的 SQL 迁移，仍由统一 Goose 入口运行。
 
 ### 存储、缓存与日志表
 - **缓存与文件**：复用平台实现，业务包禁止自建缓存目录或旁路存储后端。文件摄取统一走 `upload.Ingest`（`PolicyCreate` / `PolicyDedupNewRecord` / `PolicyResolveExisting`），删除走 `upload.Remove` / `RemoveOwned`；写入上传表和上传统计由上传模块负责。
-- **日志与分析表**：节点/用户访问日志、可观测时序统一走 `internal/repository/logstore`，禁止 `apps` 直连 ClickHouse 驱动或 `db.ChConn`/`db.ChDB`（详见 `of-logstore`）。
+- **日志与分析表**：节点/用户访问日志、可观测时序统一走 `internal/repository/logstore`（控制面仅 `allowedLogstoreModules` 白名单模块允许导入），禁止 `apps` 或控制面模块直连 ClickHouse 驱动、`db.ChConn`/`db.ChDB`，或绕过 `logstore` 访问 `infra/persistence` 内部子包（`batchwriter`、`idgen` 除外，详见 `of-logstore`）。
 
 ### 路由、装配与事件解耦
 - `router.go` 仅做高层分发，禁止直接挂载业务 Handler。
 - **禁 `init()` 隐式注册**：任务 Handler、推送事件、域监听、完成钩子等跨模块集成，统一在 `internal/platform/bootstrap` 定义 `Register*`，并于 `cmd/server/cli/*.go` 显式装配（单测按需显式调用 `bootstrap.RegisterTasks()` / `RegisterPushDomainEvents()`）。
 - **初始化顺序**：API/`all` 模式下，`bootstrap.Init` 必须在 `RegisterPushDomainEvents()` **之后**调用。
-- **域事件解耦**：核心业务（如 `oauth`、`user`）禁止直接 import `push`/`custom_events`，须经 `internal/listener` 发域事件并由 bootstrap 订阅。
+- **域事件解耦**：核心业务（如 `oauth`、`user`、`internal/controlplane/*`）禁止直接 `import` `push`/`custom_events` 或传输层（`websocket`/`agent`），须经 `internal/listener` 发域事件并由 `internal/platform/bootstrap` 订阅。
 
 ### Handler、API 响应与中间件
-- **职责分离**：Handler 仅做参数绑定 → 调 logic → 返回 `response.OK` / `OKNil` / `Abort*`，且必须具备完整 Swagger 注释（`@Success 200` 用具体类型或 `response.Any`，声明所有 `@Failure`）。`logics.go` 接收 `context.Context` 并返回 `(res, error)`，**严禁**依赖 `*gin.Context` 或调用 `Abort*` / `c.JSON`（参考 `internal/apps/user/logics.go`）。
+- **职责分离**：Handler 仅做参数绑定 → 调 logic / 控制面模块用例 → 返回 `response.OK` / `OKNil` / `Abort*`，且必须具备完整 Swagger 注释（`@Success 200` 用具体类型或 `response.Any`，声明所有 `@Failure`）。`logics.go` 与控制面用例接收 `context.Context` 并返回 `(res, error)`，**严禁**依赖 `*gin.Context` 或调用 `Abort*` / `c.JSON`（参考 `internal/apps/user/logics.go`）。
 - **响应信封**：统一 `{ "error_msg": "", "data": ... }`，分页 `{ total, results }`（超大数据集可用游标分页）。成功固定 HTTP 200；失败仅允许 `response.Abort*`（见 `/internal/shared/response/abort.go`）+ `errs.go` camelCase 常量 + `ErrorHandlerMiddleware`，严禁暴露底层驱动错误/堆栈、手写 `gin.H` 或 `c.JSON(..., response.Err(...))`。
 - **中间件**：全局挂载 `gin.Recovery()`、`otelgin`、日志、session；鉴权错误同守响应规范（`oauth.LoginRequired()` → Unauthorized；`admin.LoginAdminRequired()` → NotFound；`cap.VerifyMiddleware` → Unauthorized）。
 
 ### 日志、配置与测试
 - **日志**：DB/Redis/第三方/IO 等运行时错误在 Handler 或 logic 抑制边界用 `pkg/logger`（带 `ctx`）仅记录一次，吞错或转通用响应前必记日志；禁止 `_ = err` 静默丢弃重要错误（best-effort 忽略须加注释）。
-- **配置**：运行时只读 `config.Config`，禁止 `os.Getenv()`；获准新增配置时同步更新 `config.example.yaml` 与 `internal/infra/config/model.go`。
-- **测试**：临时目录只用 `t.TempDir()`，禁止硬编码相对路径写源码树。
+- **配置**：运行时只读 `config.Config`，禁止 `os.Getenv()`；获准新增配置时同步更新 `config.example.yaml`、`.env.example` 与 `internal/infra/config/model.go`。
+- **测试**：临时目录只用 `t.TempDir()`，禁止硬编码相对路径写源码树；SQLite 与 PostgreSQL 双库迁移/一致性回归复用 `internal/testhelper/testdb`（`ForEachMigratedDB` / `fixtures`）。
 
 ---
 

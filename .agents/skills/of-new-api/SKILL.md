@@ -101,11 +101,16 @@ internal/
 │   └── v1/
 │       ├── v1.go               # [按需修改] 委派调用 V1 模块注册函数
 │       └── <domain>.go         # [新建/修改] V1 业务路由注册
+├── controlplane/               # [核心控制面域] 受 architecture_test.go DAG 约束
+│   └── <domain>/
+│       ├── <usecases>.go       # 包根暴露用例接口与无 gorm 标签/TableName 的读取投影
+│       └── internal/store/     # 模块私有持久化与 *Row / TableName() GORM 模型
 └── apps/
-    └── custom/
-        ├── routers.go          # [新建] HTTP Handlers (Gin)，负责参数绑定、校验与响应
-        ├── logics.go           # [新建] 业务逻辑层：承载模块内闭环的纯 Go 业务逻辑，不依赖 gin.Context
-        └── errs.go             # [新建] 存放模块特有的业务错误常量定义（可选）
+    ├── openflare/<domain>/     # 控制面 HTTP/Agent 接入与编排，内部 Store 放 internal/store
+    └── <domain>/
+        ├── routers.go          # HTTP Handlers (Gin)，负责参数绑定、校验与响应
+        ├── logics.go           # 业务逻辑层：承载模块内纯 Go 编排，不依赖 *gin.Context
+        └── errs.go             # 存放模块特有的业务错误常量定义（可选）
 ```
 
 ---
@@ -115,20 +120,20 @@ internal/
 ### 步骤 1：数据库定义与迁移
 如果自定义功能涉及新表或字段，请参考 [of-database-migration](../of-database-migration/SKILL.md) 技能，在 `internal/infra/persistence/migrator/goose/` 目录下编写迁移文件，在所属模块的 `internal/store` 中定义表模型和持久化操作。控制面接口通过模块包根暴露用例与读取投影。跨模块事务用 `db.WithinTx` 传播上下文。
 
-### 步骤 2：在模块内实现业务逻辑 (`logics.go` / `service.go`)
-业务逻辑逻辑应当实现于 `internal/apps/custom/` 目录下：
-- **优先使用纯函数（`logics.go`）**：定义接收 `context.Context` 且不依赖 `*gin.Context` 的函数，易于单元测试与 Worker 复用。参考 `internal/apps/user/logics.go`。
-- **有状态服务（`service.go`）**：若需注入依赖（如 DB 连接、外部客户端等），可定义 Service 结构体和构造函数。
-- **跨模块副作用（推送、任务监听等）**：核心业务代码通过 `internal/listener` 发射域事件，禁止直接 `import` push 模块；装配在 `internal/platform/bootstrap` 完成（参见 `of-push-notification` skill）。
+### 步骤 2：在控制面模块或业务层实现逻辑（`internal/controlplane/*` / `logics.go`）
+- **控制面核心域（`internal/controlplane/<domain>/`）**：模块包根暴露接收 `context.Context` 的用例与最小读取投影，表模型与 `db.DB(` 访问收口在 `<domain>/internal/store/`；遵循 `internal/controlplane/architecture_test.go` 的 DAG 约束。
+- **应用接入与独立域（`internal/apps/<domain>/logics.go`）**：定义接收 `context.Context` 且不依赖 `*gin.Context` 的函数，易于单元测试与 Worker 复用（参考 `internal/apps/user/logics.go`）。`internal/apps/openflare/...` 在 `internal/store` 之外**禁止**调用 `db.DB(`、导入 `gorm.io/gorm/clause`、暴露 `gorm.DB` 或定义 `TableName() string`。
+- **有状态编排**：若需注入外部客户端或配置对象，可定义小型 Service 结构体（**禁止**把 `*gorm.DB` 作为跨模块参数或字段暴露）。
+- **跨模块副作用（推送、任务监听、传输唤醒等）**：核心业务与控制面模块通过 `internal/listener` 发射域事件，禁止直接 `import` push 或传输层（`websocket` / `agent`）；装配统一在 `internal/platform/bootstrap` 完成（参见 `of-push-notification` skill）。
 
 ### 步骤 3：编写 HTTP Handler (`routers.go`)
-在 `internal/apps/custom/routers.go` 中编写 Handler：
-- 负责请求参数绑定与校验（使用 `ShouldBindJSON`/`ShouldBindQuery`）。
+在 `internal/apps/<domain>/routers.go`（或控制面接入适配器）中编写 Handler：
+- 负责请求参数绑定与校验（复用 `internal/shared/httpx` 或 `ShouldBindJSON` / `ShouldBindQuery`）。
 - 负责提取 Session / 用户身份。
-- 调用业务逻辑层，并使用 `github.com/Rain-kl/OpenFlare/internal/shared/response` 统一返回响应：
-  - 成功时返回：`c.JSON(http.StatusOK, response.OK(data))` 或 `response.OKNil()`
+- 调用控制面用例或 `logics.go`，并使用 `github.com/Rain-kl/OpenFlare/internal/shared/response` 统一返回响应：
+  - 成功时返回：`c.JSON(http.StatusOK, response.OK(data))` 或 `c.JSON(http.StatusOK, response.OKNil())`
   - 失败时使用：`response.AbortBadRequest(c, ...)`、`response.AbortInternal(c, ...)` 等由 `ErrorHandlerMiddleware` 统一输出
-- 编写规范的 Swagger 注释。
+- 编写规范的 Swagger 注释（`@Success 200` 与所有 `@Failure`）。
 
 ### 步骤 4：在模块路由注册文件中挂载路由
 根据 **路由归属判定表**，在对应的 `internal/router/root/<domain>.go` 或 `internal/router/v1/<domain>.go` 中编写注册代码，将路由路径绑定到步骤 3 中编写的 Handler。

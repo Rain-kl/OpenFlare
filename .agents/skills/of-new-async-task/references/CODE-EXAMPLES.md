@@ -91,7 +91,7 @@ type CleanupUnusedUploadsHandler struct{}
 func (h *CleanupUnusedUploadsHandler) Execute(ctx context.Context, payload []byte) (*task.TaskResult, error) {
     task.AppendLog(ctx, "开始扫描未使用上传")
 
-    // 调用 model/service 完成业务逻辑。
+    // 调用所属控制面模块用例或 upload 等域服务完成业务逻辑；不要在 apps/openflare 直接调用 db.DB(。
     // 批量处理时按批次记录日志，不要每条记录都 AppendLog。
 
     msg := "清理完成"
@@ -175,8 +175,8 @@ import (
 )
 
 func registerDomainTasks() {
-    task.RegisterHandler(task.CleanupUnusedUploadsTask, &upload.CleanupUnusedUploadsHandler{})
-    task.RegisterHandler(task.SendEmailTask, &user.SendEmailHandler{})
+    task.RegisterHandler(upload.CleanupUnusedUploadsTask, &upload.CleanupUnusedUploadsHandler{})
+    task.RegisterHandler(user.SendEmailTask, &user.SendEmailHandler{})
 }
 ```
 

@@ -6,8 +6,7 @@ package references
 import (
 	"net/http"
 
-	"github.com/Rain-kl/OpenFlare/internal/service"
-	"github.com/Rain-kl/OpenFlare/internal/util"
+	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/gin-gonic/gin"
 )
 
@@ -23,36 +22,35 @@ type customResponse struct {
 
 // HandleCustomBusiness 示例 API Handler
 // @Summary 示例定制业务接口
-// @Description 接收数据载荷，调用 Service 执行核心逻辑，并返回统一格式的 JSON 结果。
+// @Description 接收数据载荷，调用控制面用例或 logics 执行核心逻辑，并返回统一格式的 JSON 结果。
 // @Tags custom
 // @Accept json
 // @Produce json
 // @Param request body customRequest true "业务请求参数"
-// @Success 200 {object} util.ResponseAny{data=customResponse} "操作成功"
+// @Success 200 {object} response.Any "操作成功"
+// @Failure 400 {object} response.ErrorResponse "参数错误"
+// @Failure 500 {object} response.ErrorResponse "服务异常"
 // @Router /api/v1/custom/business [post]
 func HandleCustomBusiness(c *gin.Context) {
 	// 1. 参数绑定与校验
 	var req customRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, util.Err("参数校验失败：载荷不能为空且在 1-100 字符内"))
+		response.AbortBadRequest(c, "invalidPayload")
 		return
 	}
 
-	// 2. 模拟获取当前上下文与已登录用户（例如从 Session 中提取）
-	// 通常结合 oauth.LoginRequired() 等中间件使用
+	// 2. 从上下文提取当前用户（例如结合 oauth.LoginRequired() 使用）
 	userID := int64(9527)
 
-	// 3. 实例化业务 Service 并调用核心逻辑
-	// 注意传入 c.Request.Context() 以正确传递 OpenTelemetry Tracing 等上下文信息
-	svc := service.NewCustomService()
-	resText, err := svc.ProcessBusinessData(c.Request.Context(), userID, req.Payload)
+	// 3. 调用无 *gin.Context 依赖的控制面用例或 logics.go（传入 c.Request.Context()）
+	resText, err := ProcessLocalBusiness(c.Request.Context(), userID, req.Payload)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, util.Err(err.Error()))
+		response.AbortInternal(c, "customActionFailed")
 		return
 	}
 
-	// 4. 返回符合外层形状规范 { "error_msg": "", "data": ... } 的统一成功响应
-	c.JSON(http.StatusOK, util.OK(customResponse{
+	// 4. 返回符合信封规范 { "error_msg": "", "data": ... } 的统一成功响应
+	c.JSON(http.StatusOK, response.OK(customResponse{
 		Result: resText,
 	}))
 }

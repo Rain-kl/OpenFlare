@@ -5,7 +5,7 @@ description: "Wavelet 项目专用：当新增或修改启动时设置、数据�
 
 # 新增设置项
 
-本技能覆盖 Wavelet 的设置体系。开始前先读仓库根目录 `AGENTS.md`，遵守项目级规则：HTTP 路由只在 `internal/router/router.go` 注册、API 变更后运行 `make swagger`、提交前运行 `make code-check`、不要删除 `frontend/node_modules`、`internal/util/` 不引入框架依赖。
+本技能覆盖 Wavelet 的设置体系。开始前先读仓库根目录 `AGENTS.md`，遵守项目级规则：`internal/router/router.go` 只做高层分发、业务路由按域挂载在 `internal/router/v1/*.go` 或 `internal/router/root/*.go`，API 变更后运行 `make swagger`，提交前运行 `make code-check`，不要删除 `frontend/node_modules`，`pkg/util/` 与 `internal/shared/` 不引入上层业务或框架反向依赖。
 
 如果需要在 `/admin/settings` 增加或调整图形化设置组件，同时阅读 [shadcn](../shadcn/SKILL.md)。如果只是新增 Go 读取逻辑、测试或错误处理，再按需阅读对应 `go-*` skill。
 
@@ -141,7 +141,7 @@ make swagger
 - 前端图形设置改动后：
 
 ```bash
-cd frontend && pnpm typecheck && pnpm lint
+cd frontend && pnpm exec tsc --noEmit && pnpm lint
 ```
 
 - 提交前：
@@ -154,8 +154,7 @@ make code-check
 
 ## 相关 Skills
 
-- shadcn：新增或调整 `/admin/settings` 图形化设置组件时使用。
-- of-database-migration：新增或修改 `system_configs` schema、默认 seed 或 goose SQL 迁移时使用。
-- go-error-handling：配置解析、缺失配置、非法值错误需要跨包返回时使用。
-- go-testing：为配置读取、公共配置 API 或 Admin 配置 API 添加测试时使用。
-- go-context：配置读取在请求链路或后台链路中传递取消和超时时使用。
+- `shadcn`：新增或调整 `/admin/settings` 图形化设置组件时使用。
+- `of-database-migration`：新增或修改 `system_configs` schema、默认 seed 或 goose SQL 迁移时使用。
+- `of-cache-framework`：了解 `SystemConfig` RAM/Redis/pub-sub 缓存失效链路时使用。
+- `code-review-skill`：按项目 Go/TS 审查清单排查错误处理、并发与安全边界时使用。

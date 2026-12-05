@@ -28,7 +28,7 @@ description: "Wavelet 项目专用：新增或修改 Asynq 异步任务、后台
 
 ### 任务定义
 
-- 在 `internal/apps/<module>/tasks.go` 定义任务类型、Admin 任务类型和 `TaskMeta`。
+- 在 `internal/apps/<module>/tasks.go`（或 `internal/apps/openflare/<module>/tasks.go`）定义任务类型、Admin 任务类型和 `TaskMeta`。
 - Asynq 任务类型使用 `<module>:<action>` 格式。
 - 完整设置 `Type`、`AsynqTask`、`Name`、`Description`、`MaxRetry`、`Queue`、`Retryable`。
 - 有参数任务必须定义 payload struct。
@@ -43,7 +43,7 @@ description: "Wavelet 项目专用：新增或修改 Asynq 异步任务、后台
 - 成功返回 `&task.TaskResult{Message: ..., Detail: ...}`。
 - 失败返回 error，由任务框架处理状态和重试。
 - 不要吞掉关键错误。
-- 任务处理器通过所属模块的用例读写业务数据。任务执行记录和任务日志通过 `internal/infra/task` 管理。
+- 任务处理器通过所属控制面模块用例（`internal/controlplane/<domain>`）或自有业务逻辑读写数据，不在 `internal/store` 外直接调用 `db.DB(`。任务执行记录和任务日志通过 `internal/infra/task` 管理。
 
 ### 注册
 

@@ -51,10 +51,12 @@ Wavelet 使用 `github.com/pressly/goose/v3` 执行 SQL 迁移。迁移入口是
 7. 至少运行：
 
 ```bash
-go test ./internal/infra/persistence/migrator
-go test ./internal/model ./internal/apps/config ./internal/apps/admin/system_config
+go test ./internal/infra/persistence/migrator/...
+go test ./internal/controlplane/... ./internal/apps/config ./internal/apps/admin/system_config
 make code-check
 ```
+
+若涉及双库（PostgreSQL / SQLite）表结构或数据迁移验证，复用 `internal/testhelper/testdb`（`ForEachMigratedDB` 与 `internal/testhelper/testdb/fixtures`）。
 
 ## 方言注意事项
 
@@ -83,7 +85,7 @@ ClickHouse 是**辅助 OLAP 存储**，与 PostgreSQL/SQLite 主库**完全独�
 - 主库（PG/SQLite）：业务事务数据、`goose_db_version`、双方言 SQL。
 - 分析库（ClickHouse）：分析型数据、`goose_clickhouse_version`、单方言 SQL。日志用途表还必须在主库建回落并走 `logstore`（见 `of-logstore` skill）；CH 目录仍只放 CH DDL。
 
-**不要**把 ClickHouse 表结构混入 PG/SQLite 迁移目录，也**不要**在 `support-files/`、`internal/apps/` 或 `internal/repository/` 中手写 DDL。
+**不要**把 ClickHouse 表结构混入 PG/SQLite 迁移目录，也**不要**在 `support-files/`、`internal/apps/`、`internal/controlplane/` 或 `internal/repository/logstore/` 中手写 DDL（业务主库表模型放在所属模块的 `internal/store/`，日志与分析存储统一走 `internal/repository/logstore/`，全局 `internal/repository` 根包已退役）。
 
 ### 目录与职责
 
@@ -91,8 +93,8 @@ ClickHouse 是**辅助 OLAP 存储**，与 PostgreSQL/SQLite 主库**完全独�
 | :--- | :--- |
 | `internal/infra/persistence/migrator/goose/clickhouse/` | **唯一** ClickHouse DDL 来源（goose SQL，嵌入二进制） |
 | `internal/model/analytics/` | 分析表 Go model，列名须与 goose DDL 一致 |
-| `internal/repository/logstore/` | 日志用途表的 ClickHouse 实现（`ch_*.go`）与主库回落实现 |
-| `internal/infra/persistence/clickhouse.go` | 连接初始化（`ChConn` 原生批量、`ChDB` GORM 查询） |
+| `internal/repository/logstore/` | 日志与分析表的 ClickHouse 实现（`ch_*.go`）与主库回落实现 |
+| `internal/infra/persistence/clickhouse.go` | 连接初始化（`ChConn` 原生批量、`ChDB` GORM 查询；仅 `logstore` 可直接消费） |
 
 ### 迁移入口与版本表
 
@@ -103,13 +105,13 @@ ClickHouse 是**辅助 OLAP 存储**，与 PostgreSQL/SQLite 主库**完全独�
 
 ### ClickHouse 迁移规则
 
-1. **DDL 只写 goose SQL**：`CREATE TABLE IF NOT EXISTS ...`，禁止 GORM `AutoMigrate`、禁止在 repository 或 handler 中建表。
+1. **DDL 只写 goose SQL**：`CREATE TABLE IF NOT EXISTS ...`，禁止 GORM `AutoMigrate`、禁止在 `internal/store`、`logstore` 或 handler 中建表。
 2. **无事务**：ClickHouse 不支持 goose 事务包装；每个 `Up`/`Down` 语句独立提交。
 3. **幂等 Up**：表用 `IF NOT EXISTS`；`Down` 用 `DROP TABLE IF EXISTS`。
 4. **Down 谨慎**：MergeTree 等引擎上 `DROP TABLE` 会立即删除数据，生产环境通常只前滚；仅在开发/测试需要回滚时编写 `Down`。
-5. **DDL 与 DML 分离**：与主库相同，表结构变更与数据初始化分文件、分版本号；分析表通常无 seed，批量写入由 repository 在运行时完成。
+5. **DDL 与 DML 分离**：与主库相同，表结构变更与数据初始化分文件、分版本号；分析表通常无 seed，批量写入由 `internal/repository/logstore` 配合 `batchwriter` 在运行时完成。
 6. **引擎与排序键**：在 SQL 中显式声明 `ENGINE`、`PARTITION BY`、`ORDER BY` 等，与查询模式对齐（例如按 `created_at` 分区）。
-7. **禁止重复 DDL**：不要在 `support-files/`、`apps` 初始化逻辑或 `repository/` 中复制建表语句。
+7. **禁止重复 DDL**：不要在 `support-files/`、`internal/apps/`、`internal/controlplane/` 或 `logstore/` 中复制建表语句。
 
 ### 新增分析表工作流
 
@@ -117,16 +119,16 @@ ClickHouse 是**辅助 OLAP 存储**，与 PostgreSQL/SQLite 主库**完全独�
 
 1. **Model**：在 `internal/model/analytics/` 定义 struct，`gorm:"column:..."` 与 DDL 列名一一对应；实现 `TableName()`，批量写入表可提供 `InsertColumns()` / `BatchInsertSQL()`。
 2. **Goose SQL**：在 `internal/infra/persistence/migrator/goose/clickhouse/` 新增递增版本文件（格式同主库，如 `YYYYMMDDNNNN_create_xxx.sql`），编写 `-- +goose Up` / `-- +goose Down`。
-3. **Repository**：日志用途表放入 `internal/repository/logstore/`（CH 放在 `ch_*.go` 并附 PG/SQLite 回落）；其他分析表放在 `internal/repository/`，使用 `db.ChConn` 一次 `PrepareBatch` + 多行 `Append` + 一次 `Send` 与查询（`db.ChDB`），连接未初始化时返回明确错误，**不要**在 handler 写 SQL，**不要**在 repository 内维护 channel/goroutine。
-4. **Apps**：在 `internal/apps/<domain>/` 编排采集与入队；高频写入通过 `internal/infra/persistence/batchwriter` 各域独立实例异步 flush（详见 `of-clickhouse-batchwriter` 技能）。**日志/分析用途表**`FlushFunc` 调 `logstore.Active`；普通业务分析表仍只读 `repository`。
+3. **LogStore**：在 `internal/repository/logstore/` 实现双后端（CH 放在 `ch_*.go` 并附 PG/SQLite 回落），CH 分支使用 `db.ChConn` 一次 `PrepareBatch` + 多行 `Append` + 一次 `Send` 与查询（`db.ChDB`），连接未初始化时返回明确错误；**不要**在 handler 写 SQL，**不要**在 `logstore` 内维护 channel/goroutine（全局 `internal/repository` 根包已退役，禁止新增业务包直连 CH）。
+4. **接入与查询**：高频写入通过 `internal/infra/persistence/batchwriter` 各域独立实例异步 flush，并在 `FlushFunc` 调用 `logstore.Active`（详见 `of-clickhouse-batchwriter`）；控制面仅 `allowedLogstoreModules` 白名单模块可导入 `internal/repository/logstore` 对外提供查询用例。
 
 ### ClickHouse 验证
 
 至少运行：
 
 ```bash
-go test ./internal/infra/persistence/migrator
-go test ./internal/repository/...
+go test ./internal/infra/persistence/migrator/...
+go test ./internal/repository/logstore
 make code-check
 ```
 
@@ -134,5 +136,5 @@ make code-check
 
 - goose 能在空 ClickHouse 实例上完整执行 `Up`。
 - `internal/model/analytics` 列名、类型与 goose SQL 一致。
-- repository 读写路径不依赖 handler 内联 SQL。
+- `logstore` 读写路径不依赖 handler 内联 SQL，且导入边界检查通过。
 - `clickhouse.enabled: false` 时启动不报错、不执行迁移。

@@ -13,7 +13,7 @@ description: "OpenFlare 项目专用：在不改变既有行为的前提下，�
 2. **优先显式可读，而非过度紧凑**：宁可写清楚的 `if/else`、`switch` 与早返回，也不要炫技式单行表达式或深层三元嵌套。
 3. **局部收敛，不扩散无关重构**：只精简本次改动或指定模块，不顺手大改无关文件。
 4. **绝不以“简化”之名破坏项目规范**：以下边界禁止删减或绕过：
-   - 分层边界（`routers.go` → `logics.go`/`service.go` → `repository` → `model`）
+   - 分层边界（`router` → 接入适配 / 控制面模块用例 → 模块私有 `internal/store`；日志与分析走 `internal/repository/logstore`；模块外禁止 `db.DB(`、`gorm.DB` 导出、`gorm/clause` 或 `TableName()`）
    - 日志与错误边界（禁止用 `_ = err` 吞掉重要错误；只在一个处理边界记一次日志）
    - 前端运行时安全守卫（`localStorage`/`sessionStorage` `try/catch`、`typeof window !== 'undefined'`、`useEffect` 定时器清理）
 
