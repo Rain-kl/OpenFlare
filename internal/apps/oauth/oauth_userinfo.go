@@ -48,13 +48,13 @@ func uniqueUsername(ctx context.Context, base string) (string, error) {
 	return "", errors.New(errUsernameGenerateFailed)
 }
 
-func buildOAuthUserInfo(ctx context.Context, source *identity.AuthSource, code string, nonce string, redirectURL string) (*identity.OAuthUserInfo, error) {
+func buildOAuthUserInfo(ctx context.Context, source *identity.AuthSource, code, nonce, redirectURL, codeVerifier string) (*identity.OAuthUserInfo, error) {
 	authConfig, verifier, err := buildOAuthConfig(ctx, source, redirectURL)
 	if err != nil {
 		return nil, err
 	}
 
-	token, err := authConfig.Exchange(ctx, code)
+	token, err := authConfig.Exchange(ctx, code, oauth2.VerifierOption(codeVerifier))
 	if err != nil {
 		return nil, err
 	}

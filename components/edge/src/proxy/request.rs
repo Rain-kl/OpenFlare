@@ -4,7 +4,7 @@ use crate::{
     config::AppliedConfig,
     policy::{self, PolicyDecision, RequestContext, SITE_AUTH_PATH},
 };
-use pingora::{proxy::Session, Error, Result};
+use pingora::{Error, Result, proxy::Session};
 use pingora_error::ErrorType::{ConnectionClosed, HTTPStatus, InternalError};
 use std::{sync::Arc, time::Instant};
 
@@ -367,20 +367,22 @@ async fn build_request_context(
         .unwrap_or(host)
         .to_owned();
     let login = route.site_auth_ttl_hours != 0 && path == SITE_AUTH_PATH;
-    let inspect = config.waf.inspects(&config.config.waf, route)
-        && !config.waf.is_whitelisted(host, &path)
-        && request_content_length(session)
-            .is_some_and(|size| size > 0 && size <= MAX_INSPECTED_BODY_BYTES as u64);
+    let inspect =
+        config.waf.inspects(&config.config.waf, route) && !config.waf.is_whitelisted(host, &path);
     let mut body = Vec::new();
-    if login || inspect {
-        if !login {
-            session.as_downstream_mut().enable_retry_buffering();
-        }
+    if (login || inspect) && !session.as_downstream_mut().is_body_empty() {
         let max = if login {
             8192
         } else {
             MAX_INSPECTED_BODY_BYTES
         };
+        if request_content_length(session).is_some_and(|size| size > max as u64) {
+            return Err(Error::explain(HTTPStatus(413), "request body is too large"));
+        }
+        if !login {
+            // Pingora replays the inspected body from its bounded retry buffer on proxying.
+            session.as_downstream_mut().enable_retry_buffering();
+        }
         while let Some(chunk) = session.as_downstream_mut().read_request_body().await? {
             if body.len().saturating_add(chunk.len()) > max {
                 return Err(Error::explain(HTTPStatus(413), "request body is too large"));

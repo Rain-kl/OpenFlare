@@ -24,7 +24,6 @@
       "registerNow": "Register",
       "codeSent": "A sign-in code was sent to your email",
       "codeTipMasked": "A sign-in code was sent to your secure email {email}.",
-      "codeTipGeneric": "Please enter your sign-in verification code.",
       "needBind": "Your third-party account is not linked to a local account, and registration is closed. Sign in with an existing local account to bind it.",
       "bindSuccess": "Account bound",
       "checkingSession": "Checking sign-in status",
@@ -1173,7 +1172,7 @@
         "editorReady": "Editor ready. Write SQL above and run to see results.",
         "unknownExecError": "Unknown execution error",
         "clearEditor": "Clear editor",
-        "dragResize": "Drag to resize",
+        "dragResize": "Resize editor height",
         "execErrorTitle": "SQL execution error:",
         "connected": "Connected to {database}"
       },

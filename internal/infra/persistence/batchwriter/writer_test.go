@@ -493,3 +493,51 @@ func TestWriterStatsTracksDrops(t *testing.T) {
 		t.Fatal("Stats().Running = false, want true")
 	}
 }
+
+func TestStopDrainsAcceptedItemsWhileProducersAreRunning(t *testing.T) {
+	t.Parallel()
+
+	var flushed int
+	writer, err := New(DefaultConfig(), func(_ context.Context, items []int) error {
+		flushed += len(items)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer.Start(t.Context())
+
+	var producers sync.WaitGroup
+	producerStarted := make(chan struct{}, 8)
+	accepted := make(chan int, cap(producerStarted))
+	for range cap(producerStarted) {
+		producers.Go(func() {
+			count := 0
+			for i := range 1000 {
+				if writer.TryEnqueue(i) {
+					count++
+				}
+				if i == 0 {
+					producerStarted <- struct{}{}
+				}
+			}
+			accepted <- count
+		})
+	}
+	for range cap(producerStarted) {
+		<-producerStarted
+	}
+	if err := writer.Stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	producers.Wait()
+	close(accepted)
+
+	var total int
+	for count := range accepted {
+		total += count
+	}
+	if flushed != total || writer.TryEnqueue(0) {
+		t.Fatalf("flushed %d of %d accepted entries, or accepted an entry after stop", flushed, total)
+	}
+}

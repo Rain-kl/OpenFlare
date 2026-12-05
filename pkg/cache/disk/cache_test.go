@@ -43,6 +43,8 @@ func TestDiskCacheBasic(t *testing.T) {
 
 func TestDiskCacheTTL(t *testing.T) {
 	c := New(t.TempDir())
+	now := time.Now()
+	c.now = func() time.Time { return now }
 	defer func() { _ = c.Clear() }()
 
 	key := "ttlkey"
@@ -60,7 +62,7 @@ func TestDiskCacheTTL(t *testing.T) {
 		t.Errorf("expected %s, got %s", val, got)
 	}
 
-	time.Sleep(90 * time.Millisecond)
+	now = now.Add(90 * time.Millisecond)
 
 	if _, err := c.Get(key); err != ErrCacheMiss {
 		t.Errorf("expected ErrCacheMiss after TTL expiration, got %v", err)
@@ -69,6 +71,8 @@ func TestDiskCacheTTL(t *testing.T) {
 
 func TestDiskCacheExpirationPolicies(t *testing.T) {
 	c := New(t.TempDir())
+	now := time.Now()
+	c.now = func() time.Time { return now }
 	defer func() { _ = c.Clear() }()
 	c.defaultTTL = 40 * time.Millisecond
 
@@ -82,7 +86,7 @@ func TestDiskCacheExpirationPolicies(t *testing.T) {
 		t.Fatalf("Set(permanent, NoExpiration) returned error: %v", err)
 	}
 
-	time.Sleep(60 * time.Millisecond)
+	now = now.Add(60 * time.Millisecond)
 
 	if _, err := c.Get("default"); err != ErrCacheMiss {
 		t.Errorf("Get(default) error = %v, want ErrCacheMiss", err)
@@ -94,7 +98,7 @@ func TestDiskCacheExpirationPolicies(t *testing.T) {
 		t.Errorf("Get(permanent) returned error: %v", err)
 	}
 
-	time.Sleep(50 * time.Millisecond)
+	now = now.Add(50 * time.Millisecond)
 
 	if _, err := c.Get("custom"); err != ErrCacheMiss {
 		t.Errorf("Get(custom) error = %v, want ErrCacheMiss", err)

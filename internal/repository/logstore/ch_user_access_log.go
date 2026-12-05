@@ -44,6 +44,10 @@ func (s *clickhouseUserAccessLogStore) DeleteAll(ctx context.Context) (int64, er
 	return s.chTruncateTable(ctx, analyticsmodel.UserAccessLog{}.TableName())
 }
 
+func (s *clickhouseUserAccessLogStore) DeleteBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	return s.chDeleteMatching(ctx, analyticsmodel.UserAccessLog{}.TableName(), "created_at < ?", cutoff.UTC())
+}
+
 func (s *clickhouseUserAccessLogStore) Count(ctx context.Context, filter analyticsmodel.AccessLogFilter) (uint64, error) {
 	clause, args, ok := buildCHUserAccessLogFilterClause(filter)
 	if !ok {

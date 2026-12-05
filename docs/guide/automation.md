@@ -9,7 +9,7 @@
 | 方式 | 配置与权限规则 |
 | :--- | :--- |
 | OAuth（推荐） | 客户端需支持 RFC 7591 动态注册与 S256 PKCE；首次由管理员授权并勾选 Read/Write 权限组（访问令牌 15 分钟有效、刷新令牌 30 天，可点击 **撤销所有 OAuth 授权** 立即失效） |
-| 个人访问令牌 | 在 **个人设置** > **访问令牌** 创建管理员令牌并附带 `Authorization: Bearer TOKEN`，默认拥有全部 MCP 工具权限 |
+| 个人访问令牌 | 在 **个人设置** > **访问令牌** 创建管理员令牌并附带 `Authorization: Bearer TOKEN`，可以调用 MCP 只读工具。执行写操作需要通过 OAuth 授权对应权限 |
 
 调用 `openflare_connection_info` 可校验实例 ID 与当前权限。反向代理须将 `/mcp`、`/.well-known/`、`/oauth/automation/`、`/automation/` 及 API 前缀转发至控制面并保留 `Host` 头；多副本部署须共享数据库与至少 32 字节的 `session_secret`（详见 [轮换 Session Secret](./session-secret-rotation.md)）。
 

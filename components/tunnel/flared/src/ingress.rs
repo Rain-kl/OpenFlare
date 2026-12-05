@@ -1,11 +1,11 @@
 use anyhow::{bail, Context, Result};
 use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode, Version};
-use http_body_util::{combinators::BoxBody, BodyExt, Empty, Full};
-use hyper::body::Incoming;
+use http_body_util::{combinators::BoxBody, BodyExt, Empty, Full, LengthLimitError, Limited};
+use hyper::body::{Body, Incoming};
+use hyper::server::conn::http1;
 use hyper::service::service_fn;
-use hyper_util::rt::{TokioExecutor, TokioIo};
-use hyper_util::server::conn::auto::Builder as ServerBuilder;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use openflare_tunnel_common::cidr::{connect_validated_tcp, CidrPolicy, ConnectTargetError};
 use openflare_tunnel_common::protocol::{
     HealthCheckResponse, TunnelConnectorConfigResponse, TunnelHTTPRouteRule,
@@ -20,10 +20,14 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, RwLock};
+use tokio::sync::{broadcast, OwnedSemaphorePermit, RwLock, Semaphore};
 use tokio_rustls::TlsConnector;
 
 pub type RespBody = BoxBody<Bytes, Box<dyn std::error::Error + Send + Sync>>;
+
+const MAX_INGRESS_CONNECTIONS: usize = 256;
+const MAX_REQUEST_BODY_BYTES: usize = 64 * 1024 * 1024;
+const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Default, Deserialize)]
 struct RouteOptions {
@@ -147,6 +151,7 @@ pub async fn spawn_ingress_server(
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
     let state_clone = state.clone();
+    let connections = Arc::new(Semaphore::new(MAX_INGRESS_CONNECTIONS));
 
     tokio::spawn(async move {
         loop {
@@ -155,16 +160,26 @@ pub async fn spawn_ingress_server(
                 accepted = listener.accept() => {
                     match accepted {
                         Ok((stream, _)) => {
+                            let Ok(permit) = connections.clone().try_acquire_owned() else {
+                                continue;
+                            };
+                            let permit = Arc::new(permit);
                             let _ = stream.set_nodelay(true);
                             let st = state_clone.clone();
                             tokio::spawn(async move {
                                 let io = TokioIo::new(stream);
-                                let svc = service_fn(move |req| {
+                                let svc = service_fn(move |mut req: Request<Incoming>| {
+                                    req.extensions_mut().insert(permit.clone());
                                     let st = st.clone();
                                     async move { Ok::<_, hyper::Error>(handle_request(st, req).await) }
                                 });
-                                if let Err(err) = ServerBuilder::new(TokioExecutor::new())
-                                    .serve_connection_with_upgrades(io, svc)
+                                // Edge uses HTTP/1.1 for connector ingress, including WebSocket upgrades.
+                                if let Err(err) = http1::Builder::new()
+                                    .timer(TokioTimer::new())
+                                    .header_read_timeout(HEADER_READ_TIMEOUT)
+                                    .max_buf_size(32 * 1024)
+                                    .serve_connection(io, svc)
+                                    .with_upgrades()
                                     .await
                                 {
                                     tracing::debug!(%err, "ingress connection closed");
@@ -207,6 +222,13 @@ pub async fn handle_request(
     let Some(route) = config.match_route(req.headers(), req.uri().path()) else {
         return text_response(StatusCode::NOT_FOUND, "tunnel route not found");
     };
+
+    if req.body().size_hint().lower() > MAX_REQUEST_BODY_BYTES as u64 {
+        return text_response(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "request body exceeds the ingress limit",
+        );
+    }
 
     let (stream, _) = match connect_validated_tcp(
         &route.target_host,
@@ -299,6 +321,13 @@ where
     };
 
     if is_upgrade {
+        if !req.body().is_end_stream() {
+            return text_response(
+                StatusCode::BAD_REQUEST,
+                "upgrade request cannot have a body",
+            );
+        }
+        let permit = req.extensions().get::<Arc<OwnedSemaphorePermit>>().cloned();
         tokio::spawn(async move {
             let _ = conn.with_upgrades().await;
         });
@@ -313,18 +342,23 @@ where
         let Ok(upstream_req) = upstream_req.body(empty_body()) else {
             return text_response(StatusCode::INTERNAL_SERVER_ERROR, "build request failed");
         };
-        let mut upstream_resp = match sender.send_request(upstream_req).await {
-            Ok(r) => r,
-            Err(err) => {
-                tracing::debug!(%err, "origin upgrade request failed");
-                return text_response(StatusCode::BAD_GATEWAY, "origin upgrade failed");
-            }
-        };
+        let mut upstream_resp =
+            match tokio::time::timeout(request_timeout, sender.send_request(upstream_req)).await {
+                Ok(Ok(response)) => response,
+                Ok(Err(err)) => {
+                    tracing::debug!(%err, "origin upgrade request failed");
+                    return text_response(StatusCode::BAD_GATEWAY, "origin upgrade failed");
+                }
+                Err(_) => {
+                    return text_response(StatusCode::GATEWAY_TIMEOUT, "origin upgrade timed out")
+                }
+            };
         if upstream_resp.status() == StatusCode::SWITCHING_PROTOCOLS {
             let status = upstream_resp.status();
             let headers = upstream_resp.headers().clone();
             let server_upgrade = hyper::upgrade::on(&mut upstream_resp);
             tokio::spawn(async move {
+                let _permit = permit;
                 if let (Ok(c), Ok(s)) = (client_upgrade.await, server_upgrade.await) {
                     let mut c_io = TokioIo::new(c);
                     let mut s_io = TokioIo::new(s);
@@ -347,10 +381,7 @@ where
     });
 
     let (parts, body) = req.into_parts();
-    let body_bytes = match body.collect().await {
-        Ok(b) => b.to_bytes(),
-        Err(_) => return text_response(StatusCode::BAD_REQUEST, "invalid request body"),
-    };
+    let body = Limited::new(body, MAX_REQUEST_BODY_BYTES).boxed();
     let mut upstream_req = Request::builder()
         .method(parts.method)
         .uri(parts.uri)
@@ -367,7 +398,7 @@ where
             }
         }
     }
-    let Ok(upstream_req) = upstream_req.body(full_body(body_bytes.to_vec())) else {
+    let Ok(upstream_req) = upstream_req.body(body) else {
         return text_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             "build origin request failed",
@@ -380,6 +411,12 @@ where
             Response::from_parts(resp_parts, resp_body.map_err(Into::into).boxed())
         }
         Ok(Err(err)) => {
+            if std::error::Error::source(&err).is_some_and(|cause| cause.is::<LengthLimitError>()) {
+                return text_response(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "request body exceeds the ingress limit",
+                );
+            }
             tracing::debug!(%err, "origin request failed");
             text_response(StatusCode::BAD_GATEWAY, "origin request failed")
         }
@@ -590,7 +627,8 @@ mod tests {
                     tokio::spawn(async move {
                         let io = TokioIo::new(stream);
                         let _ =
-                            ServerBuilder::new(TokioExecutor::new())
+                            http1::Builder::new()
+                                .timer(TokioTimer::new())
                                 .serve_connection(
                                     io,
                                     service_fn(move |req| {

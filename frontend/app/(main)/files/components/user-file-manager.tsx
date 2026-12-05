@@ -19,6 +19,8 @@ import { useTranslations } from 'next-intl';
 import {
   ConfirmDialog,
   EmptyStateWithBorder,
+  ErrorInline,
+  LoadingStateWithBorder,
   FileImagePreview,
   FileMimeIcon,
   ListActionButton,
@@ -56,7 +58,7 @@ export function UserFileManager() {
   }, [keyword]);
 
   // 我的文件列表查询
-  const { data, isPending } = useQuery({
+  const { data, error, isPending, refetch } = useQuery({
     queryKey: ['user-files', page, pageSize, debouncedKeyword],
     queryFn: () =>
       services.upload.listMyUploads(
@@ -191,9 +193,9 @@ export function UserFileManager() {
 
       {/* 文件展示区 */}
       {isPending ? (
-        <div className='flex items-center justify-center py-24'>
-          <Loader2 className='size-8 animate-spin text-primary' />
-        </div>
+        <LoadingStateWithBorder />
+      ) : error ? (
+        <ErrorInline error={error} onRetry={() => void refetch()} />
       ) : files.length === 0 ? (
         <EmptyStateWithBorder
           icon={Upload}

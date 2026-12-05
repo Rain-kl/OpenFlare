@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -24,6 +25,7 @@ import (
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-contrib/sessions/cookie"
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 )
@@ -184,7 +186,7 @@ func TestAccessTokenLifecycleAndQuota(t *testing.T) {
 		t.Fatalf("expected 400 when quota reached, got %d", wQuota.Code)
 	}
 
-	// Rotate invalidates old cached token and returns a distinct token string.
+	// Rotate invalidates the previous token and returns a distinct token string.
 	wRotate := performUserRequest(router, http.MethodPost, "/api/v1/user/access-tokens/"+strconv.FormatUint(firstID, 10)+"/rotate", nil, []*http.Cookie{cookie})
 	if wRotate.Code != http.StatusOK {
 		t.Fatalf("RotateAccessToken failed: %d %s", wRotate.Code, wRotate.Body.String())
@@ -198,8 +200,8 @@ func TestAccessTokenLifecycleAndQuota(t *testing.T) {
 	if rotateResp.Data.Token == "" || rotateResp.Data.Token == firstToken {
 		t.Fatalf("expected newly rotated token, got %q", rotateResp.Data.Token)
 	}
-	if _, err := oauth.GetCachedToken(context.Background(), identity.HashToken(firstToken)); err == nil {
-		t.Fatal("expected old token cache entry to be invalidated after rotation")
+	if _, err := identity.GetAccessTokenByHash(context.Background(), identity.HashToken(firstToken)); err == nil {
+		t.Fatal("expected old token to be invalidated after rotation")
 	}
 
 	// Invalid ID rejects with 400.
@@ -208,13 +210,13 @@ func TestAccessTokenLifecycleAndQuota(t *testing.T) {
 		t.Fatalf("expected 400 for id=0 delete, got %d", wInvalidDel.Code)
 	}
 
-	// Delete removes DB record and invalidates cache.
+	// Delete removes the rotated token.
 	wDel := performUserRequest(router, http.MethodDelete, "/api/v1/user/access-tokens/"+strconv.FormatUint(firstID, 10), nil, []*http.Cookie{cookie})
 	if wDel.Code != http.StatusOK {
 		t.Fatalf("DeleteAccessToken failed: %d %s", wDel.Code, wDel.Body.String())
 	}
-	if _, err := oauth.GetCachedToken(context.Background(), identity.HashToken(rotateResp.Data.Token)); err == nil {
-		t.Fatal("expected deleted token cache entry to be invalidated")
+	if _, err := identity.GetAccessTokenByHash(context.Background(), identity.HashToken(rotateResp.Data.Token)); err == nil {
+		t.Fatal("expected deleted token to be invalidated")
 	}
 }
 
@@ -419,7 +421,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	}
 }
 
-func TestLoginEmailVerificationFallbackWhenSMTPUnconfigured(t *testing.T) {
+func TestLoginEmailVerificationRequiresSMTPToIssueCode(t *testing.T) {
 	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
 	defer cleanup()
 
@@ -481,42 +483,16 @@ func TestLoginEmailVerificationFallbackWhenSMTPUnconfigured(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("unmarshal response failed: %v", err)
 	}
-	expectedError := errSMTPInvalidUseTempCodePrefix + errSMTPInvalidUseTempCode
-	if resp.ErrorMsg != expectedError {
-		t.Errorf("expected error %q, got %q", expectedError, resp.ErrorMsg)
+	if resp.ErrorMsg != errSMTPConfigIncomplete {
+		t.Errorf("expected error %q, got %q", errSMTPConfigIncomplete, resp.ErrorMsg)
 	}
-
-	// 4. Check that verification code stored in Redis is "888888"
-	ctx := context.Background()
-	codeKey := getEmailCodeKey("login", email)
-	var storedCode string
-	if err := db.GetJSON(ctx, codeKey, &storedCode); err != nil {
-		t.Fatalf("get stored verification code failed: %v", err)
-	}
-	if storedCode != "888888" {
-		t.Errorf("expected verification code '888888', got %q", storedCode)
-	}
-
-	// 5. Retry login with code "888888"
-	payload.Code = "888888"
-	bodyWithCode, _ := json.Marshal(payload)
-	w = performUserRequest(router, http.MethodPost, "/api/v1/user/login", bodyWithCode, nil)
-	if w.Code != http.StatusOK {
-		t.Fatalf("Login with code status = %d, want %d. Body: %s", w.Code, http.StatusOK, w.Body.String())
-	}
-
-	var successResp struct {
-		ErrorMsg string `json:"error_msg"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &successResp); err != nil {
-		t.Fatalf("unmarshal success response failed: %v", err)
-	}
-	if successResp.ErrorMsg != "" {
-		t.Errorf("expected login success, got error %q", successResp.ErrorMsg)
+	var code string
+	if err := db.GetJSON(context.Background(), getEmailCodeKey("login", loginEmailScope(&user)), &code); !errors.Is(err, redis.Nil) {
+		t.Fatalf("expected no login challenge, got %v", err)
 	}
 }
 
-func TestLoginEmailVerificationFallbackForEmptyEmail(t *testing.T) {
+func TestLoginEmailVerificationRequiresAnEmail(t *testing.T) {
 	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
 	defer cleanup()
 
@@ -587,38 +563,12 @@ func TestLoginEmailVerificationFallbackForEmptyEmail(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("unmarshal response failed: %v", err)
 	}
-	expectedError := errSMTPInvalidUseTempCodePrefix + "This account has no email address; use a temporary code to sign in"
-	if resp.ErrorMsg != expectedError {
-		t.Errorf("expected error %q, got %q", expectedError, resp.ErrorMsg)
+	if resp.ErrorMsg != errLoginEmailMissing {
+		t.Errorf("expected error %q, got %q", errLoginEmailMissing, resp.ErrorMsg)
 	}
-
-	// 4. Check that verification code stored in Redis is "888888"
-	ctx := context.Background()
-	codeKey := getEmailCodeKey("login", email)
-	var storedCode string
-	if err := db.GetJSON(ctx, codeKey, &storedCode); err != nil {
-		t.Fatalf("get stored verification code failed: %v", err)
-	}
-	if storedCode != "888888" {
-		t.Errorf("expected verification code '888888', got %q", storedCode)
-	}
-
-	// 5. Retry login with code "888888"
-	payload.Code = "888888"
-	bodyWithCode, _ := json.Marshal(payload)
-	w = performUserRequest(router, http.MethodPost, "/api/v1/user/login", bodyWithCode, nil)
-	if w.Code != http.StatusOK {
-		t.Fatalf("Login with code status = %d, want %d. Body: %s", w.Code, http.StatusOK, w.Body.String())
-	}
-
-	var successResp struct {
-		ErrorMsg string `json:"error_msg"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &successResp); err != nil {
-		t.Fatalf("unmarshal success response failed: %v", err)
-	}
-	if successResp.ErrorMsg != "" {
-		t.Errorf("expected login success, got error %q", successResp.ErrorMsg)
+	var code string
+	if err := db.GetJSON(context.Background(), getEmailCodeKey("login", loginEmailScope(&user)), &code); !errors.Is(err, redis.Nil) {
+		t.Fatalf("expected no login challenge, got %v", err)
 	}
 }
 

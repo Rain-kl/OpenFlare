@@ -20,6 +20,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+	"golang.org/x/oauth2"
 	"gorm.io/gorm"
 )
 
@@ -72,11 +73,13 @@ func createOAuthAuthorizeURL(ctx context.Context, source *identity.AuthSource, p
 	}
 
 	state := uuid.NewString()
+	codeVerifier := oauth2.GenerateVerifier()
 	payloadValue, err := encodeOAuthStatePayload(oauthStatePayload{
-		SourceName:  source.Name,
-		Purpose:     purpose,
-		UserID:      userID,
-		SessionHash: sessionHash,
+		SourceName:   source.Name,
+		Purpose:      purpose,
+		UserID:       userID,
+		SessionHash:  sessionHash,
+		CodeVerifier: codeVerifier,
 	})
 	if err != nil {
 		logger.ErrorF(ctx, "[OAuth] Failed to encode OAuth state payload: %v", err)
@@ -89,7 +92,7 @@ func createOAuthAuthorizeURL(ctx context.Context, source *identity.AuthSource, p
 		return "", internalError(errOAuthStateSaveFailed)
 	}
 
-	authorizeURL, err := buildAuthorizeURL(ctx, source, state)
+	authorizeURL, err := buildAuthorizeURL(ctx, source, state, codeVerifier)
 	if err != nil {
 		var apiErr *apiError
 		if errors.As(err, &apiErr) {
@@ -129,20 +132,19 @@ func consumeOAuthState(ctx context.Context, state string) (oauthStatePayload, er
 	}
 
 	stateKey := db.PrefixedKey(fmt.Sprintf(OAuthStateCacheKeyFormat, state))
-	payloadRaw, err := db.Redis.Get(ctx, stateKey).Result()
+	payloadRaw, err := db.Redis.GetDel(ctx, stateKey).Result()
 	if err != nil {
 		if !errors.Is(err, redis.Nil) {
 			logger.WarnF(ctx, "[OAuth] Failed to read OAuth state from Redis: %v", err)
 		}
 		return oauthStatePayload{}, badRequestError(errInvalidState)
 	}
-	if delErr := db.Redis.Del(ctx, stateKey).Err(); delErr != nil {
-		logger.WarnF(ctx, "[OAuth] Failed to delete consumed OAuth state key: %v", delErr)
-	}
-
 	payload, err := decodeOAuthStatePayload(payloadRaw)
 	if err != nil {
 		logger.WarnF(ctx, "[OAuth] Invalid OAuth state payload format: %v", err)
+		return oauthStatePayload{}, badRequestError(errInvalidState)
+	}
+	if payload.CodeVerifier == "" {
 		return oauthStatePayload{}, badRequestError(errInvalidState)
 	}
 	return payload, nil
@@ -183,7 +185,7 @@ func processOAuthCallback(ctx context.Context, req CallbackRequest, currentUserI
 		return nil, err
 	}
 
-	userInfo, err := buildOAuthUserInfo(ctx, source, req.Code, req.State, redirectURL)
+	userInfo, err := buildOAuthUserInfo(ctx, source, req.Code, req.State, redirectURL, payload.CodeVerifier)
 	if err != nil {
 		logger.ErrorF(ctx, "[OAuth] OAuth code exchange or ID token verification failed (source=%s): %v", source.Name, err)
 		return nil, internalError(errOAuthExchangeFailed)
@@ -205,10 +207,13 @@ func completeCallbackBind(ctx context.Context, source *identity.AuthSource, user
 	if userID == 0 {
 		return nil, unauthorizedError(shared.UnAuthorized)
 	}
-	user, err := identity.GetUserByID(ctx, userID)
+	user, err := identity.GetUserByID(db.WithPrimaryReads(ctx), userID)
 	if err != nil {
 		logger.ErrorF(ctx, "[OAuth] Failed to load user %d for external account bind: %v", userID, err)
 		return nil, internalError(errOAuthUserLoadFailed)
+	}
+	if !user.IsActive || user.Username == systemUsername {
+		return nil, unauthorizedError(shared.UnAuthorized)
 	}
 	if err := bindExternalAccountSafe(ctx, source.ID, user.ID, userInfo); err != nil {
 		return nil, err
@@ -233,7 +238,7 @@ func completeCallbackLogin(ctx context.Context, source *identity.AuthSource, use
 	account, err := identity.FindExternalAccount(ctx, source.ID, userInfo.Sub)
 	switch {
 	case err == nil:
-		loaded, loadErr := identity.GetUserByID(ctx, account.UserID)
+		loaded, loadErr := identity.GetUserByID(db.WithPrimaryReads(ctx), account.UserID)
 		if loadErr != nil {
 			logger.ErrorF(ctx, "[OAuth] Failed to load user %d for external account %s: %v", account.UserID, userInfo.Sub, loadErr)
 			return nil, internalError(errOAuthUserLoadFailed)
@@ -254,6 +259,10 @@ func completeCallbackLogin(ctx context.Context, source *identity.AuthSource, use
 	default:
 		logger.ErrorF(ctx, "[OAuth] Failed to look up external account (source=%d, sub=%s): %v", source.ID, userInfo.Sub, err)
 		return nil, internalError(errOAuthExchangeFailed)
+	}
+
+	if !user.IsActive || user.Username == systemUsername {
+		return nil, unauthorizedError(shared.UnAuthorized)
 	}
 
 	user.LastLoginAt = time.Now()

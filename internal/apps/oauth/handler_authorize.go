@@ -13,6 +13,7 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
+	"golang.org/x/oauth2"
 )
 
 // GetLoginURL 获取登录授权地址
@@ -72,7 +73,7 @@ func handleAuthorizeRequest(c *gin.Context, sourceName, purpose string) {
 	c.JSON(http.StatusOK, response.OK(OAuthAuthorizeResponse{AuthorizeURL: authorizeURL}))
 }
 
-func buildAuthorizeURL(ctx context.Context, source *identity.AuthSource, state string) (string, error) {
+func buildAuthorizeURL(ctx context.Context, source *identity.AuthSource, state, codeVerifier string) (string, error) {
 	redirectURL, err := getFrontendLoginRedirectURL(ctx)
 	if err != nil {
 		return "", err
@@ -82,7 +83,7 @@ func buildAuthorizeURL(ctx context.Context, source *identity.AuthSource, state s
 		return "", err
 	}
 	if verifier != nil {
-		return authConfig.AuthCodeURL(state, oidc.Nonce(state)), nil
+		return authConfig.AuthCodeURL(state, oidc.Nonce(state), oauth2.S256ChallengeOption(codeVerifier)), nil
 	}
-	return authConfig.AuthCodeURL(state), nil
+	return authConfig.AuthCodeURL(state, oauth2.S256ChallengeOption(codeVerifier)), nil
 }

@@ -9,6 +9,7 @@ import (
 	"errors"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 
 	"github.com/Rain-kl/OpenFlare/internal/shared"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
@@ -31,26 +32,15 @@ type loginRequiredAuditLog struct {
 
 func getUserByToken(ctx context.Context, tokenStr string) (*identity.User, *identity.AccessToken, error) {
 	tokenHash := identity.HashToken(tokenStr)
-	tokenRecord, err := GetCachedToken(ctx, tokenHash)
+	tokenRecord, err := identity.GetAccessTokenByHash(ctx, tokenHash)
 	if err != nil {
-		dbToken, err := identity.GetAccessTokenByHash(ctx, tokenHash)
-		if err != nil {
-			return nil, nil, err
-		}
-		tokenRecord = &dbToken
-		SetCachedToken(ctx, tokenHash, tokenRecord)
+		return nil, nil, err
 	}
-
-	user, err := GetCachedUser(ctx, tokenRecord.UserID)
-	if err != nil || !user.IsActive {
-		dbUser, err := identity.GetActiveUserByID(ctx, tokenRecord.UserID)
-		if err != nil {
-			return nil, nil, err
-		}
-		user = &dbUser
-		SetCachedUser(ctx, tokenRecord.UserID, user)
+	user, err := identity.GetActiveUserByID(db.WithPrimaryReads(ctx), tokenRecord.UserID)
+	if err != nil {
+		return nil, nil, err
 	}
-	return user, tokenRecord, nil
+	return &user, &tokenRecord, nil
 }
 
 // GetUserFromRequest 校验 Access Token 或 Session 并返回用户对象，如果未登录或用户失效则返回 error
@@ -70,7 +60,7 @@ func GetUserFromRequest(c *gin.Context) (*identity.User, error) {
 	if tokenStr != "" {
 		if user, tokenRecord, err := getUserByToken(ctx, tokenStr); err == nil {
 			// 强行阻止 system 用户任何会话/Token 鉴权通过
-			if user.Username == "system" {
+			if user.Username == systemUsername {
 				return nil, errors.New("system user is not allowed to login")
 			}
 			SetToContext(c, TokenAuthKey, true)
@@ -110,7 +100,7 @@ func GetUserFromRequest(c *gin.Context) (*identity.User, error) {
 	SetToContext(c, TokenAdminKey, false)
 
 	// 强行阻止 system 用户任何会话/Token 鉴权通过
-	if user.Username == "system" {
+	if user.Username == systemUsername {
 		return nil, errors.New("system user is not allowed to login")
 	}
 

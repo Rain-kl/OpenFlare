@@ -54,28 +54,8 @@ export function HtmlEditorWorkspace({
   const previewSrcDoc = preview(value);
   const htmlBytes = new TextEncoder().encode(value).length;
 
-  const handleMouseDown = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const container = containerRef.current;
-    if (!container) return;
-    const rect = container.getBoundingClientRect();
-
-    const handleMouseMove = (moveEvent: MouseEvent) => {
-      const x = moveEvent.clientX - rect.left;
-      const pct = (x / rect.width) * 100;
-      if (pct > 25 && pct < 75) {
-        setEditorWidthPercent(pct);
-      }
-    };
-
-    const handleMouseUp = () => {
-      document.removeEventListener('mousemove', handleMouseMove);
-      document.removeEventListener('mouseup', handleMouseUp);
-    };
-
-    document.addEventListener('mousemove', handleMouseMove);
-    document.addEventListener('mouseup', handleMouseUp);
-  };
+  const resizeEditor = (value: number) =>
+    setEditorWidthPercent(Math.max(25, Math.min(75, value)));
 
   return (
     <div
@@ -124,9 +104,30 @@ export function HtmlEditorWorkspace({
         </div>
 
         <div
-          onMouseDown={handleMouseDown}
-          className='w-1.5 bg-border/60 hover:bg-primary/50 cursor-col-resize transition-colors flex items-center justify-center shrink-0 select-none z-10'
-          title={rt('drag_to_resize_b5154511')}
+          role='separator'
+          tabIndex={0}
+          aria-orientation='vertical'
+          aria-label={rt('drag_to_resize_b5154511')}
+          aria-valuemin={25}
+          aria-valuemax={75}
+          aria-valuenow={Math.round(editorWidthPercent)}
+          onPointerDown={(event) =>
+            event.currentTarget.setPointerCapture(event.pointerId)
+          }
+          onPointerMove={(event) => {
+            if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+            const rect = containerRef.current?.getBoundingClientRect();
+            if (rect?.width)
+              resizeEditor(((event.clientX - rect.left) / rect.width) * 100);
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            event.preventDefault();
+            resizeEditor(
+              editorWidthPercent + (event.key === 'ArrowLeft' ? -5 : 5),
+            );
+          }}
+          className='w-1.5 touch-none bg-border/60 hover:bg-primary/50 cursor-col-resize transition-colors flex items-center justify-center shrink-0 select-none z-10 focus-visible:outline-2 focus-visible:outline-ring'
         >
           <div className='h-8 w-1 rounded bg-muted-foreground/30' />
         </div>

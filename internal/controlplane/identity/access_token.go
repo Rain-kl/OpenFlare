@@ -40,9 +40,9 @@ func GetAccessTokenByHash(ctx context.Context, tokenHash string) (AccessToken, e
 	return store.GetAccessTokenByHash(ctx, tokenHash)
 }
 
-// SaveAccessToken persists all fields of an existing access token.
-func SaveAccessToken(ctx context.Context, record *AccessToken) error {
-	return store.SaveAccessToken(ctx, record)
+// RotateAccessToken replaces the hash of an existing token if it has not changed.
+func RotateAccessToken(ctx context.Context, record *AccessToken, previousHash string) error {
+	return store.RotateAccessToken(ctx, record, previousHash)
 }
 
 // DeleteAccessTokensByUserID deletes all access tokens for a user.

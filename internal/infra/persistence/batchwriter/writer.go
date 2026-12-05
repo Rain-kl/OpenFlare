@@ -36,11 +36,12 @@ type Writer[T any] struct {
 	onDrop       func(T)
 
 	startOnce sync.Once
-	stopOnce  sync.Once
 
 	mu        sync.RWMutex
 	ch        chan T
+	closed    bool
 	workerCtx context.Context
+	cancel    context.CancelFunc
 	done      chan struct{}
 
 	drops       atomic.Int64
@@ -91,30 +92,29 @@ func (w *Writer[T]) Start(parent context.Context) {
 		defer w.mu.Unlock()
 
 		w.ch = make(chan T, w.cfg.QueueSize)
-		w.workerCtx = context.WithoutCancel(parent)
+		w.workerCtx, w.cancel = context.WithCancel(context.WithoutCancel(parent)) //nolint:gosec // run and timed-out Stop cancel the worker context
 		go w.run()
 	})
 }
 
 // Stop closes the queue and waits until the worker drains pending items and exits.
 func (w *Writer[T]) Stop(ctx context.Context) error {
-	w.mu.RLock()
-	ch := w.ch
-	done := w.done
-	w.mu.RUnlock()
-
-	if ch == nil {
+	w.mu.Lock()
+	if w.ch == nil {
+		w.mu.Unlock()
 		return nil
 	}
-
-	w.stopOnce.Do(func() {
-		close(ch)
-	})
+	if !w.closed {
+		w.closed = true
+		close(w.ch)
+	}
+	w.mu.Unlock()
 
 	select {
-	case <-done:
+	case <-w.done:
 		return nil
 	case <-ctx.Done():
+		w.cancel()
 		return ctx.Err()
 	}
 }
@@ -138,20 +138,17 @@ func (w *Writer[T]) Running() bool {
 // running or the queue is full.
 func (w *Writer[T]) TryEnqueue(item T) bool {
 	w.mu.RLock()
-	ch := w.ch
+	if w.ch != nil && !w.closed {
+		select {
+		case w.ch <- item:
+			w.mu.RUnlock()
+			return true
+		default:
+		}
+	}
 	w.mu.RUnlock()
-	if ch == nil {
-		w.notifyDrop(item)
-		return false
-	}
-
-	select {
-	case ch <- item:
-		return true
-	default:
-		w.notifyDrop(item)
-		return false
-	}
+	w.notifyDrop(item)
+	return false
 }
 
 // IsFull reports whether the queue has no remaining capacity.
@@ -192,6 +189,7 @@ func (w *Writer[T]) Stats() Stats {
 }
 
 func (w *Writer[T]) run() {
+	defer w.cancel()
 	ticker := time.NewTicker(w.cfg.FlushInterval)
 	defer ticker.Stop()
 

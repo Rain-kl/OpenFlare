@@ -88,16 +88,6 @@ export function LoginForm({
         return;
       }
 
-      if (errorMsg.startsWith('smtp_invalid:')) {
-        const tip = errorMsg.substring('smtp_invalid:'.length);
-        setLoginCodeTip(t('codeTipGeneric'));
-        setShowLoginCodeInput(true);
-        setLoginCooldown(0);
-        toast.warning(tip);
-        resetCap(capEnabled);
-        return;
-      }
-
       setErrorMessage(errorMsg || t('failed'));
       resetCap(capEnabled);
     },

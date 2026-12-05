@@ -12,6 +12,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
 	"github.com/Rain-kl/OpenFlare/pkg/util"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // SingleActiveAdminID returns the sole active non-system administrator ID when unambiguous.
@@ -208,9 +209,34 @@ func ListUserIDsByUsernameContains(ctx context.Context, username string) ([]uint
 	return userIDs, nil
 }
 
-// UpdateUser updates all fields of an existing user.
-func UpdateUser(ctx context.Context, user *User) error {
-	return db.DB(ctx).Save((*userRow)(user)).Error
+// UpdateUserProfile persists only fields editable by the account owner.
+func UpdateUserProfile(ctx context.Context, user *User) error {
+	return db.DB(ctx).Model(&userRow{}).Where("id = ?", user.ID).
+		Select("nickname", "email", "avatar_url", "bio", "phone", "gender", "website", "location").
+		Updates((*userRow)(user)).Error
+}
+
+// UpdateAdminUser updates the editable fields and revokes tokens when credentials or privileges change.
+func UpdateAdminUser(ctx context.Context, user *User, passwordHash string) error {
+	return db.WithinTx(ctx, func(ctx context.Context) error {
+		tx := db.DB(ctx)
+		var current userRow
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "is_admin").First(&current, user.ID).Error; err != nil {
+			return err
+		}
+		fields := []string{"nickname", "email", "is_admin"}
+		update := userRow{Nickname: user.Nickname, Email: user.Email, IsAdmin: user.IsAdmin, Password: passwordHash}
+		if passwordHash != "" {
+			fields = append(fields, "password")
+		}
+		if err := tx.Model(&userRow{}).Where("id = ?", user.ID).Select(fields).Updates(&update).Error; err != nil {
+			return err
+		}
+		if passwordHash == "" && (!current.IsAdmin || user.IsAdmin) {
+			return nil
+		}
+		return DeleteAccessTokensByUserID(ctx, user.ID)
+	})
 }
 
 // CreateUserFromOAuth creates a user from OAuth profile data and fills userOut.
@@ -286,28 +312,14 @@ func UpdateUserPassword(ctx context.Context, userID uint64, passwordHash string)
 	return db.DB(ctx).Model(&userRow{}).Where("id = ?", userID).Update("password", passwordHash).Error
 }
 
-// UpdateUserPasswordAndRevokeTokens atomically updates the password hash and deletes all access tokens
-// for the user, returning the deleted token hashes so callers can invalidate caches.
-func UpdateUserPasswordAndRevokeTokens(ctx context.Context, userID uint64, passwordHash string) ([]string, error) {
-	var tokenHashes []string
-	err := db.DB(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&userRow{}).Where("id = ?", userID).Update("password", passwordHash).Error; err != nil {
+// UpdateUserPasswordAndRevokeTokens updates credentials and revokes tokens in one transaction.
+func UpdateUserPasswordAndRevokeTokens(ctx context.Context, userID uint64, passwordHash string) error {
+	return db.WithinTx(ctx, func(ctx context.Context) error {
+		if err := UpdateUserPassword(ctx, userID, passwordHash); err != nil {
 			return err
 		}
-		var tokens []accessTokenRow
-		if err := tx.Where("user_id = ?", userID).Find(&tokens).Error; err != nil {
-			return err
-		}
-		tokenHashes = make([]string, 0, len(tokens))
-		for _, t := range tokens {
-			tokenHashes = append(tokenHashes, t.TokenHash)
-		}
-		return tx.Where("user_id = ?", userID).Delete(&accessTokenRow{}).Error
+		return DeleteAccessTokensByUserID(ctx, userID)
 	})
-	if err != nil {
-		return nil, err
-	}
-	return tokenHashes, nil
 }
 
 // RegisterUserWithChecks validates username/email uniqueness then creates the user.

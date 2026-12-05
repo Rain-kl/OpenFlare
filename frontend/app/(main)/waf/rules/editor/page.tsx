@@ -2,7 +2,6 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import axios from 'axios';
 import { ArrowLeft, GitBranch, Save } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -15,6 +14,7 @@ import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import {
+  ApiErrorBase,
   services,
   type WAFRule,
   type WAFRuleGraph,
@@ -87,12 +87,15 @@ function EditorContent() {
       toast.success(t('saved'));
     },
     onError: (error) => {
-      if (axios.isAxiosError(error) && error.response?.status === 409) {
+      if (error instanceof ApiErrorBase && error.statusCode === 409) {
         setConflict(true);
         toast.error(t('conflict'));
         return;
       }
-      const payload = axios.isAxiosError(error) ? error.response?.data : error;
+      const payload =
+        error instanceof ApiErrorBase
+          ? { message: error.message, details: error.details }
+          : error;
       const target = graph
         ? findGraphErrorTarget(
             payload,

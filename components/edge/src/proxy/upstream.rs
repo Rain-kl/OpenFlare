@@ -1,11 +1,11 @@
-use super::{compute_paths, ProxyService, RequestLogContext};
+use super::{ProxyService, RequestLogContext, compute_paths};
 use crate::control::compute_routing::{
     PATH_KIND_EDGE_INGRESS, PATH_KIND_EDGE_MESH, PATH_KIND_LOCAL_UNIX,
 };
 use crate::runtime::performance::AppliedPolicy;
 use anyhow::Result as AnyhowResult;
 use http::Uri;
-use pingora::{protocols::tls::ALPN, proxy::Session, upstreams::peer::HttpPeer, Error, Result};
+use pingora::{Error, Result, protocols::tls::ALPN, proxy::Session, upstreams::peer::HttpPeer};
 use pingora_error::ErrorType::{HTTPStatus, InternalError};
 use std::{
     net::{IpAddr, SocketAddr},
@@ -32,9 +32,6 @@ fn apply_peer_policy(peer: &mut HttpPeer, performance: &AppliedPolicy, websocket
     if let Some(settings) = &performance.policy.settings {
         peer.group_key = performance.upstream_generation;
         settings.upstream.configure(peer);
-    } else {
-        peer.options.verify_cert = false;
-        peer.options.verify_hostname = false;
     }
     if websocket_upgrade {
         peer.group_key |= WEBSOCKET_PEER_GROUP_BIT;
@@ -710,7 +707,7 @@ mod tests {
     }
 
     #[test]
-    fn websocket_peer_without_policy_keeps_disabled_tls_verify_and_isolates_pool() {
+    fn websocket_peer_without_policy_verifies_tls_and_isolates_pool() {
         let applied = AppliedPolicy {
             policy: NodePolicy::default(),
             upstream_generation: 0,
@@ -722,8 +719,8 @@ mod tests {
 
         assert_eq!(ws.options.alpn.to_string(), ALPN::H1.to_string());
         assert_eq!(ws.options.read_timeout, None);
-        assert!(!ws.options.verify_cert);
-        assert!(!ws.options.verify_hostname);
+        assert!(ws.options.verify_cert);
+        assert!(ws.options.verify_hostname);
         assert_eq!(ws.group_key, WEBSOCKET_PEER_GROUP_BIT);
         assert_ne!(normal.reuse_hash(), ws.reuse_hash());
     }

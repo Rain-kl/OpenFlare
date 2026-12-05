@@ -77,7 +77,7 @@ pub struct AnswerCacheKey {
     pub qname: LowerName,
     pub qtype: RecordType,
     pub prefix: ClientPrefixKey,
-    pub from_ecs: bool,
+    pub ecs_source_bits: Option<u8>,
 }
 
 #[derive(Debug, Clone)]

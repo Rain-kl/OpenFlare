@@ -16,7 +16,7 @@ Client-side utilities executing outside React component trees (such as network e
 
 `pkg/i18n/locales` maintains English, Chinese, and Russian versions of built-in server messages, with English serving as the baseline in runtime source code. Presentation APIs evaluate the `NEXT_LOCALE` cookie first, followed by `Accept-Language`, falling back to English when unsupported.
 
-- The error handling middleware logs the raw English exception and OpenTelemetry span status before translating `error_msg` in the HTTP response body. Control prefixes used in login workflows (`smtp_invalid:` and `need_email_code:`) remain unlocalized.
+- The error handling middleware logs the raw English exception and OpenTelemetry span status before translating `error_msg` in the HTTP response body. The login response prefix `need_email_code:` stays unchanged.
 - Task types, parameter descriptions, execution records, and built-in notification metadata translate copies within request scopes, avoiding mutation of shared registries or persisted rows.
 - Default scheduled task names support translation; administrator-customized names, notification recipients, and saved message templates retain original input text.
 - Notification recipient routing recognizes only technical identifiers (`system`, `0`) and the legacy alias (`系统`). Display translations (`System`, `Система`) do not expand reserved targets or divert notifications intended for ordinary users.

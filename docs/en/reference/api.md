@@ -55,17 +55,16 @@ Accept: application/json
 
 Intended for web dashboard operations and interactive user interfaces.
 
-- **Authentication flow**: Submit credentials to `POST /api/v1/oauth/login`, or complete authentication through OIDC (SSO) providers.
+- **Authentication flow**: Submit credentials to `POST /api/v1/user/login`, or complete authentication through OIDC (SSO) providers.
 - **Cookie structure**: Upon successful login, the server sets a session cookie named according to `app.session_cookie_name` (default: `openflare_session_id`).
 - **TTL**: Governed by `app.session_age` (default: 86400 seconds) or the system setting `login_session_ttl_hours`.
 
 ### 3. Data-Plane & Daemon Protocol Credentials
 
-`openflare-edge`, `openflare-dns`, `openflare-relay`, and `openflared` authenticate with dedicated tokens and headers:
+`openflare-edge`, `openflare-dns`, and `openflared` authenticate with dedicated tokens and headers:
 
 - **Edge Node Credentials (`X-Agent-Token`)**: `POST /api/v1/agent/nodes/register` accepts the global `agent_discovery_token` for new nodes or a per-node token for re-registration; runtime polling, reporting, and WebSockets use the node token.
 - **SmartDNS Credentials (`X-DNS-Discovery-Token` / `X-DNS-Token`)**: Standalone `openflare-dns` registers with `X-DNS-Discovery-Token`, then uses `X-DNS-Token` for snapshots and heartbeats.
-- **Relay Credentials (`X-Relay-Bootstrap-Token` / `X-Relay-Token`)**: `openflare-relay` registers with `X-Relay-Bootstrap-Token`, then authenticates runtime requests via `X-Relay-Token`.
 - **Tunnel Credentials (`X-Tunnel-Token`)**: `openflared` authenticates control-plane polling and WebSockets with its tunnel token.
 
 ---
@@ -195,7 +194,6 @@ OpenFlare control plane endpoints are organized into clean functional groups:
 | `/api/v1/agent/ws` | WebSocket | `X-Agent-Token` | Persistent control channel for snapshot push and commands |
 | `/api/v1/dns-agent/register` | HTTP POST | `X-DNS-Discovery-Token` | Standalone SmartDNS instance registration |
 | `/api/v1/dns-agent/heartbeat`, `/snapshot`, `/ws` | HTTP / WS | `X-DNS-Token` | SmartDNS heartbeat, immutable binary snapshot pull, and control stream |
-| `/api/v1/relay/register` | HTTP POST | `X-Relay-Bootstrap-Token` | Relay PoP initial registration |
 | `/api/v1/relay/heartbeat`, `/config`, `/ws` | HTTP / WS | `X-Relay-Token` | Relay health reporting, config pull, and control channel |
 | `/api/v1/tunnel/heartbeat`, `/config`, `/attachments`, `/ws` | HTTP / WS | `X-Tunnel-Token` | Connector heartbeat, tunnel sync, and relay attachments |
 

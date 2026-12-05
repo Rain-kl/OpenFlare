@@ -151,13 +151,14 @@ func TestOAuthAndReadOnlyTransports(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, personalSession.Close()) })
 	personalTools, err := personalSession.ListTools(ctx, nil)
 	require.NoError(t, err)
-	require.Len(t, personalTools.Tools, len(bindings()))
+	require.NotEmpty(t, personalTools.Tools)
 	checkRead(personalToken, "/nodes", http.StatusUnauthorized)
 	toolNames := make([]string, 0, len(personalTools.Tools))
 	for _, tool := range personalTools.Tools {
+		require.True(t, tool.Annotations.ReadOnlyHint)
 		toolNames = append(toolNames, tool.Name)
 	}
-	require.Contains(t, toolNames, "openflare_site_create")
+	require.NotContains(t, toolNames, "openflare_site_create")
 	require.Contains(t, toolNames, "openflare_site_overview")
 
 	readOnlyToken := "at_existing_read_only_token"

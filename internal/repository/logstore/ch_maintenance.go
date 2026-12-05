@@ -6,7 +6,6 @@ package logstore
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 )
@@ -16,58 +15,12 @@ const (
 	clickHouseLimitOffsetClause = " LIMIT ? OFFSET ?"
 )
 
-// DDL TTL days for ClickHouse tables (must match goose ClickHouse migrations).
-const (
-	chTableTTLDaysNodeAccessLogs         = 90
-	chTableTTLDaysNodeMetricSnapshots    = 30
-	chTableTTLDaysNodePingRecords        = 30
-	chTableTTLDaysUserAccessLogs         = 180
-	chTableTTLDaysNetworkQualitySamples  = 30
-	chTableTTLDaysDNSMetricSnapshots     = 30
-	chTableTTLDaysComputeMetricSnapshots = 30
-)
-
 func countClickHouseRows(ctx context.Context, conn driver.Conn, countSQL string, countArgs []any) (int64, error) {
 	var count uint64
 	if err := conn.QueryRow(ctx, countSQL, countArgs...).Scan(&count); err != nil {
 		return 0, fmt.Errorf("count clickhouse rows: %w", err)
 	}
 	return safeInt64Count(count), nil
-}
-
-func materializeTableTTL(ctx context.Context, conn driver.Conn, tableName string) error {
-	sql := fmt.Sprintf("ALTER TABLE %s MATERIALIZE TTL", tableName)
-	if err := conn.Exec(ctx, sql); err != nil {
-		return fmt.Errorf("materialize ttl on %s: %w", tableName, err)
-	}
-	return nil
-}
-
-// tableTTLCutoff returns the UTC instant at which rows become eligible under a fixed day TTL.
-func tableTTLCutoff(tableTTLDays int, now time.Time) time.Time {
-	if tableTTLDays < 1 {
-		tableTTLDays = 1
-	}
-	return now.UTC().Add(-time.Duration(tableTTLDays) * dayDuration)
-}
-
-func materializeExpiredByTableTTL(
-	ctx context.Context,
-	conn driver.Conn,
-	tableName string,
-	tableTTLDays int,
-	countSQL string,
-	countArgs []any,
-) (int64, error) {
-	_ = tableTTLDays
-	count, err := countClickHouseRows(ctx, conn, countSQL, countArgs)
-	if err != nil {
-		return 0, err
-	}
-	if err := materializeTableTTL(ctx, conn, tableName); err != nil {
-		return 0, err
-	}
-	return count, nil
 }
 
 func truncateClickHouseTable(ctx context.Context, conn driver.Conn, tableName string) (int64, error) {
@@ -95,7 +48,8 @@ func (s *clickhouseLogStore) chTruncateTable(ctx context.Context, tableName stri
 	return truncateClickHouseTable(ctx, conn, tableName)
 }
 
-func (s *clickhouseLogStore) chMaterializeTableTTL(ctx context.Context, tableName, timeColumn string, ttlDays int) (int64, error) {
+// chDeleteMatching marks expired rows for removal during later part merges.
+func (s *clickhouseLogStore) chDeleteMatching(ctx context.Context, table, filter string, args ...any) (int64, error) {
 	if err := s.ensureWritable(ctx); err != nil {
 		return 0, err
 	}
@@ -103,13 +57,13 @@ func (s *clickhouseLogStore) chMaterializeTableTTL(ctx context.Context, tableNam
 	if err != nil {
 		return 0, err
 	}
-	cutoff := tableTTLCutoff(ttlDays, time.Now())
-	return materializeExpiredByTableTTL(
-		ctx,
-		conn,
-		tableName,
-		ttlDays,
-		fmt.Sprintf("SELECT count() FROM %s WHERE %s < ?", tableName, timeColumn),
-		[]any{cutoff},
-	)
+	where := " FROM " + table + " WHERE " + filter
+	count, err := countClickHouseRows(ctx, conn, "SELECT count()"+where, args)
+	if err != nil || count == 0 {
+		return 0, err
+	}
+	if err := conn.Exec(ctx, "DELETE"+where+" SETTINGS lightweight_deletes_sync = 1", args...); err != nil {
+		return 0, fmt.Errorf("delete expired rows from %s: %w", table, err)
+	}
+	return count, nil
 }

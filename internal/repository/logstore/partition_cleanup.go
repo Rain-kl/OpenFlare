@@ -31,7 +31,7 @@ WHERE p.relname = ?`, table).Scan(&names).Error; err != nil {
 // 候选 = 月份早于 cutoff 月（按 cutoff 的 UTC 时刻取月，避免本地时区偏移超前误删）的分区，
 // 且删除前校验分区内不存在 logged_at >= cutoff 的行（分区边界随会话时区偏移，
 // 名称月份只能粗筛，必须以数据为准）；仅处理 of_node_access_logs
-// （w_user_access_logs 无 retention 清理，刻意不删其分区）；迁移冻结期间（ensureWritable）
+// （w_user_access_logs 由逐行清理和空分区回收处理）；迁移冻结期间（ensureWritable）
 // 直接返回 ErrMigrating，避免对冻结源库整月 DROP 丢数据；CH/SQLite 为 no-op。
 func (s *gormLogStore) DropExpiredPartitions(ctx context.Context, cutoff time.Time) error {
 	if !isPostgresDialect(s.db) {

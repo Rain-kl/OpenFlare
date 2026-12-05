@@ -42,6 +42,7 @@ func TestRuntimeLogsStreamsAgentFramesAndCancelsSubscription(t *testing.T) {
 	defer func() { _ = response.Body.Close() }()
 	deadline, _ := ctx.Deadline()
 	require.NoError(t, agent.SetReadDeadline(deadline))
+	require.Eventually(t, func() bool { return ofws.IsAgentConnected(node.NodeID) }, time.Second, time.Millisecond)
 
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/nodes/%d/runtime-logs", server.URL, node.ID), nil)
 	require.NoError(t, err)

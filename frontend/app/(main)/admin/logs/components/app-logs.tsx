@@ -226,14 +226,18 @@ export function AppLogs() {
     };
 
     ws.onclose = () => {
-      wsRef.current = null;
+      if (wsRef.current === ws) wsRef.current = null;
     };
   }, []);
 
   // ---- Initialize ------------------------------------------------------
   useEffect(() => {
-    loadHistory(0).then(() => connectWs());
+    let disposed = false;
+    void loadHistory(0).then(() => {
+      if (!disposed) connectWs();
+    });
     return () => {
+      disposed = true;
       wsRef.current?.close();
       wsRef.current = null;
     };

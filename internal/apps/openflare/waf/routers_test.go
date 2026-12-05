@@ -256,6 +256,9 @@ func TestSyncDueWAFIPGroupsContinuesPastFailureAndReportsError(t *testing.T) {
 		_, _ = fmt.Fprintln(w, "198.51.100.7")
 	}))
 	defer healthySrv.Close()
+	priorClient := ipGroupSubscriptionClient
+	ipGroupSubscriptionClient = healthySrv.Client()
+	t.Cleanup(func() { ipGroupSubscriptionClient = priorClient })
 
 	past := time.Now().UTC().Add(-time.Minute)
 	failGroup := &cpsecurity.WAFIPGroup{

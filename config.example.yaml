@@ -18,7 +18,7 @@ app:
   session_domain: ""                             # e.g. ".yourdomain.com"
   session_age: 86400                             # Session lifetime in seconds (default: 24h)
   session_secure: false
-  session_http_only: false
+  session_http_only: true
   api_prefix: "/api"
 
 # ─── PostgreSQL ─────────────────────────────────────────────────────────────────

@@ -89,6 +89,6 @@ func (s *clickhouseLogStore) DeleteAllComputeMetricSnapshots(ctx context.Context
 	return s.chTruncateTable(ctx, analytics.ComputeMetricSnapshot{}.TableName())
 }
 
-func (s *clickhouseLogStore) DeleteComputeMetricSnapshotsBefore(ctx context.Context, _ time.Time) (int64, error) {
-	return s.chMaterializeTableTTL(ctx, analytics.ComputeMetricSnapshot{}.TableName(), "captured_at", chTableTTLDaysComputeMetricSnapshots)
+func (s *clickhouseLogStore) DeleteComputeMetricSnapshotsBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	return s.chDeleteMatching(ctx, analytics.ComputeMetricSnapshot{}.TableName(), "captured_at < ?", cutoff.UTC())
 }

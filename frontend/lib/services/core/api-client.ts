@@ -272,6 +272,8 @@ apiClient.interceptors.response.use(
     return Promise.reject(
       new ApiErrorBase(
         error.message || runtimeText('network_request_failed_8407ceab'),
+        undefined,
+        error.response.status,
       ),
     );
   },

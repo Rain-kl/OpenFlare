@@ -6,7 +6,6 @@ package tasks
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sync/atomic"
 	"testing"
@@ -198,8 +197,8 @@ func TestClearTargetLogTablesDuringMigration(t *testing.T) {
 	require.NoError(t, gdb.Create(&analyticsmodel.UserAccessLog{ID: 1, UserID: 1, Path: "/a", CreatedAt: now}).Error)
 
 	// 冻结标记置位（与真实任务 Execute 流程一致）。
-	require.NoError(t, setMigrationFlag(ctx, "migrating"))
-	t.Cleanup(func() { _ = setMigrationFlag(ctx, "") })
+	require.NoError(t, logstore.BeginMigration(ctx))
+	t.Cleanup(func() { _ = finishMigration(ctx, "") })
 	require.True(t, logstore.Migrating(ctx))
 
 	dst, err := logstore.BuildForMigration(ctx, "sqlite")
@@ -293,14 +292,10 @@ func TestLogDBSwitchValidatePayload(t *testing.T) {
 	}
 }
 
-// TestExecuteFailureClearsMigrationFlag 迁移失败后 log_db_migration 冻结标记被清除。
-// 在 FRESH DB（不预置 log_db_migration 行）上验证：setMigrationFlag 必须 upsert 建行，
-// 且失败后经缓存路径（GetSystemConfigByKey）可观察为空。
 func TestExecuteFailureClearsMigrationFlag(t *testing.T) {
-	oldDB := config.Config.Database.Enabled
-	config.Config.Database.Enabled = true
-	t.Cleanup(func() { config.Config.Database.Enabled = oldDB })
-
+	oldCH := config.Config.ClickHouse.Enabled
+	config.Config.ClickHouse.Enabled = true
+	t.Cleanup(func() { config.Config.ClickHouse.Enabled = oldCH })
 	logstore.ResetForTest()
 	defer logstore.ResetForTest()
 
@@ -308,34 +303,17 @@ func TestExecuteFailureClearsMigrationFlag(t *testing.T) {
 	db.SetDB(gdb)
 	t.Cleanup(func() { db.SetDB(nil) })
 	ctx := context.Background()
+	// An unsupported source value fails after the migration marker is acquired.
+	require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, "invalid"))
+	_, err := (&LogDBSwitchHandler{}).Execute(ctx, []byte(`{"target":"clickhouse"}`))
+	require.ErrorContains(t, err, "unsupported log database")
 
-	// FRESH DB：log_db_migration 行不存在（不预置），log_database 预置为 sqlite。
-	require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, "sqlite"))
-	_, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyLogDBMigration)
-	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
-
-	// configReader 对 log_database 报错，使 logstore.Active 在冻结标记置位后失败。
-	logstore.SetConfigReader(func(_ context.Context, key string) (string, error) {
-		if key == model.ConfigKeyLogDatabase {
-			return "", errors.New("reader error")
-		}
-		return "", nil
-	})
-
-	_, err = (&LogDBSwitchHandler{}).Execute(ctx, []byte(`{"target":"postgres"}`))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "reader error")
-
-	// 冻结标记必须被 upsert 持久化（行存在）并经缓存路径可观察为空，源库恢复可写。
-	cfg, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyLogDBMigration)
-	require.NoError(t, err, "setMigrationFlag 应 upsert 创建 log_db_migration 行")
-	assert.Empty(t, cfg.Value, "失败后冻结标记必须清除，源库保持可写")
-	assert.False(t, logstore.Migrating(ctx))
+	cfg, err := settings.GetAdminSystemConfigByKey(ctx, model.ConfigKeyLogDBMigration)
+	require.NoError(t, err)
+	assert.Empty(t, cfg.Value)
 }
 
-// TestSetMigrationFlagObservableThroughCache 在 FRESH DB 上验证 setMigrationFlag 写入
-// 经缓存路径（logstore.Migrating → repository 读取）实时反映：置位 true、清除 false。
-func TestSetMigrationFlagObservableThroughCache(t *testing.T) {
+func TestMigrationMarkerObservableThroughCache(t *testing.T) {
 	logstore.ResetForTest()
 	defer logstore.ResetForTest()
 
@@ -356,16 +334,15 @@ func TestSetMigrationFlagObservableThroughCache(t *testing.T) {
 	// FRESH DB：行缺失 → fail-open false。
 	assert.False(t, logstore.Migrating(ctx))
 
-	require.NoError(t, setMigrationFlag(ctx, "migrating"))
+	require.NoError(t, logstore.BeginMigration(ctx))
+	refreshLogDatabaseConfig(ctx, model.ConfigKeyLogDBMigration)
 	assert.True(t, logstore.Migrating(ctx), "置位后缓存路径必须立即观察到 migrating")
 
-	require.NoError(t, setMigrationFlag(ctx, ""))
+	require.NoError(t, finishMigration(ctx, ""))
 	assert.False(t, logstore.Migrating(ctx), "清除后缓存路径必须立即观察到非 migrating")
 }
 
-// TestFlipLogDatabaseRefreshesCachedConfig 验证翻转日志主库后缓存路径立即反映新库
-// （logstore.ActiveDatabase / GetSystemConfigByKey），防止各进程继续写旧库（split-brain）。
-func TestFlipLogDatabaseRefreshesCachedConfig(t *testing.T) {
+func TestFinishMigrationRefreshesCachedConfig(t *testing.T) {
 	logstore.ResetForTest()
 	defer logstore.ResetForTest()
 
@@ -387,7 +364,8 @@ func TestFlipLogDatabaseRefreshesCachedConfig(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "sqlite", active) // 预热缓存
 
-	require.NoError(t, flipLogDatabase(ctx, "postgres"))
+	require.NoError(t, logstore.BeginMigration(ctx))
+	require.NoError(t, finishMigration(ctx, "postgres"))
 
 	active, err = logstore.ActiveDatabase(ctx)
 	require.NoError(t, err)

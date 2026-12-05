@@ -13,10 +13,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload/internal/store"
 
@@ -245,7 +247,7 @@ func updateOwnedUpload(ctx context.Context, userID, uploadID uint64, req updateM
 
 	updates := make(map[string]any)
 	if req.FileName != "" {
-		updates["file_name"] = req.FileName
+		updates["file_name"] = safeArchiveEntryName(req.FileName)
 	}
 	if req.AccessMode != nil {
 		updates["access_mode"] = *req.AccessMode
@@ -356,15 +358,46 @@ func prepareBatchDownloadEntries(ctx context.Context, rawIDs []string, resolveVi
 	return entries, nil
 }
 
-func resolveUniqueArchiveEntryName(fileName string, usedNames map[string]int) string {
-	if count, exists := usedNames[fileName]; exists {
-		usedNames[fileName] = count + 1
-		ext := filepath.Ext(fileName)
-		base := strings.TrimSuffix(fileName, ext)
-		return fmt.Sprintf("%s_%d%s", base, count, ext)
+func safeArchiveEntryName(fileName string) string {
+	name := path.Base(strings.ReplaceAll(fileName, "\\", "/"))
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || strings.ContainsRune(`<>:"/\|?*`, r) {
+			return '_'
+		}
+		return r
+	}, name)
+	if name = strings.TrimRight(name, " ."); name == "" {
+		return "file"
 	}
-	usedNames[fileName] = 1
-	return fileName
+	// ZIP archives can be extracted on Windows, where device names are reserved even with an extension.
+	device, _, _ := strings.Cut(strings.ToUpper(name), ".")
+	switch strings.TrimSpace(device) {
+	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "COM¹", "COM²", "COM³",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT¹", "LPT²", "LPT³":
+		return "_" + name
+	}
+	return name
+}
+
+func resolveUniqueArchiveEntryName(fileName string, usedNames map[string]int) string {
+	fileName = safeArchiveEntryName(fileName)
+	key := strings.ToLower(fileName)
+	if usedNames[key] == 0 {
+		usedNames[key] = 1
+		return fileName
+	}
+	ext := filepath.Ext(fileName)
+	base := strings.TrimSuffix(fileName, ext)
+	for suffix := usedNames[key]; ; suffix++ {
+		candidate := fmt.Sprintf("%s_%d%s", base, suffix, ext)
+		candidateKey := strings.ToLower(candidate)
+		if usedNames[candidateKey] == 0 {
+			usedNames[candidateKey] = 1
+			usedNames[key] = suffix + 1
+			return candidate
+		}
+	}
 }
 
 func authorizeUploadAccess(ctx context.Context, upload *model.Upload, resolveViewer func() *identity.User) error {

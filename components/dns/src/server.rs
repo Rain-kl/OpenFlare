@@ -34,6 +34,7 @@ pub struct SmartDnsHandler {
     pub geo: Arc<GeoLookup>,
     pub rrl: Arc<PrefixRrl>,
     pub cache: Arc<AnswerCache>,
+    ecs_miss_budget: PrefixRrl,
     pub hysteresis: Arc<HysteresisTracker>,
     pub metrics: Arc<DnsMetrics>,
 }
@@ -52,6 +53,7 @@ impl SmartDnsHandler {
             geo,
             rrl,
             cache,
+            ecs_miss_budget: PrefixRrl::new(100, 200),
             hysteresis,
             metrics,
         }
@@ -134,27 +136,21 @@ impl RequestHandler for SmartDnsHandler {
                 .await;
         }
 
-        let (client_ip, source_bits, mut reply_edns) = extract_client_and_reply_edns(request);
-        let from_ecs = source_bits.is_some();
-        let prefix_key = client_prefix_key(client_ip);
+        let peer_prefix = client_prefix_key(request.src().ip().to_canonical());
         let now = Instant::now();
-
-        if !self.rrl.allow(prefix_key, now) {
+        if !self.rrl.allow(peer_prefix, now) {
             self.metrics
                 .queries_ratelimited
                 .fetch_add(1, Ordering::Relaxed);
             let out = self
-                .send_status_response(
-                    request,
-                    response_handle,
-                    ResponseCode::Refused,
-                    reply_edns.as_ref(),
-                )
+                .send_status_response(request, response_handle, ResponseCode::Refused, None)
                 .await;
             self.metrics.record_latency(start.elapsed());
             return out;
         }
 
+        let (client_ip, source_bits, mut reply_edns) = extract_client_and_reply_edns(request);
+        let from_ecs = source_bits.is_some();
         let snap = self.store.guard();
         if snap.raw.version == 0 && snap.policies.is_empty() {
             self.metrics
@@ -311,8 +307,8 @@ impl RequestHandler for SmartDnsHandler {
                 version: snap.raw.version,
                 qname: info.query.name().clone(),
                 qtype,
-                prefix: prefix_key,
-                from_ecs,
+                prefix: client_prefix_key(client_ip),
+                ecs_source_bits: source_bits,
             };
             self.metrics.cache_lookups.fetch_add(1, Ordering::Relaxed);
             if let Some(hit) = self.cache.get_valid(&key, now) {
@@ -335,6 +331,18 @@ impl RequestHandler for SmartDnsHandler {
         } else {
             None
         };
+
+        // A resolver can reuse cached subnets, but unseen ECS values share a budget by peer.
+        if from_ecs && !self.ecs_miss_budget.allow(peer_prefix, now) {
+            self.metrics
+                .queries_ratelimited
+                .fetch_add(1, Ordering::Relaxed);
+            let out = self
+                .send_status_response(request, response_handle, ResponseCode::Refused, None)
+                .await;
+            self.metrics.record_latency(start.elapsed());
+            return out;
+        }
 
         let mut client = self.geo.lookup_client(client_ip, answer_family);
         client.from_ecs = from_ecs;
@@ -458,7 +466,7 @@ where
 }
 
 fn extract_client_and_reply_edns(request: &Request) -> (IpAddr, Option<u8>, Option<Edns>) {
-    let mut client_ip = request.src().ip();
+    let mut client_ip = request.src().ip().to_canonical();
     let mut source_bits = None;
     let Some(req_edns) = request.edns.as_ref() else {
         return (client_ip, None, None);

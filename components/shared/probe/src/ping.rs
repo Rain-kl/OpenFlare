@@ -557,17 +557,32 @@ fn open_icmp_socket(
 ) -> Result<(SocketGuard, bool), std::io::Error> {
     // Prefer unprivileged SOCK_DGRAM ICMP first (works in rootless Linux containers when
     // ping_group_range permits it), then fall back to SOCK_RAW (root / CAP_NET_RAW).
-    let dgram = unsafe { libc::socket(domain, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, protocol) };
-    if dgram >= 0 {
-        return Ok((SocketGuard(dgram), true));
+    if let Ok(socket) = open_cloexec_socket(domain, libc::SOCK_DGRAM, protocol) {
+        return Ok((socket, true));
     }
     #[cfg(target_os = "linux")]
     let _ = trippy_privilege::Privilege::acquire_privileges();
-    let raw = unsafe { libc::socket(domain, libc::SOCK_RAW | libc::SOCK_CLOEXEC, protocol) };
-    if raw >= 0 {
-        return Ok((SocketGuard(raw), false));
+    open_cloexec_socket(domain, libc::SOCK_RAW, protocol).map(|socket| (socket, false))
+}
+
+#[cfg(unix)]
+fn open_cloexec_socket(
+    domain: libc::c_int,
+    kind: libc::c_int,
+    protocol: libc::c_int,
+) -> Result<SocketGuard, std::io::Error> {
+    #[cfg(target_os = "linux")]
+    let kind = kind | libc::SOCK_CLOEXEC;
+    let fd = unsafe { libc::socket(domain, kind, protocol) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
     }
-    Err(std::io::Error::last_os_error())
+    let socket = SocketGuard(fd);
+    #[cfg(not(target_os = "linux"))]
+    if unsafe { libc::fcntl(socket.0, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(socket)
 }
 
 #[cfg(unix)]
