@@ -418,6 +418,7 @@
       "descStorage": "管理系统文件存储和清理无用文件",
       "descDatabase": "监控物理数据库状态、分页浏览表数据及交互式 SQL 查询",
       "descPush": "配置和发送系统通知及推送消息",
+      "descSecurityAudit": "查看 CLI 与 MCP 的写入、请求失败和幂等重放记录。",
       "descLogs": "查看异步任务执行日志和系统运行情况",
       "descSystem": "管理和维护系统基础键值对配置",
       "descAdminSettings": "配置安全验证、邮箱服务及目录显示",

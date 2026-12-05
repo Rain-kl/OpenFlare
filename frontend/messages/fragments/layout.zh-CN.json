@@ -8,6 +8,7 @@
       "storage": "存储管理",
       "database": "数据管理",
       "push": "通知推送",
+      "securityAudit": "安全审计",
       "messageGateway": "消息通道",
       "logs": "系统日志",
       "system": "系统配置",
@@ -147,6 +148,7 @@
         "storageDesc": "查看、检索与清理上传到对象存储中的文件（仅管理员）",
         "databaseDesc": "监控数据库表大小、分页浏览物理表内容并支持交互式 SQL（仅管理员）",
         "pushDesc": "配置与下发邮件、Lark 和 Telegram 渠道通知推送（仅管理员）",
+        "securityAuditDesc": "查看 CLI 与 MCP 的写入、请求失败和幂等重放记录。",
         "logsDesc": "查看系统日志与后台异步任务执行日志（仅管理员）"
       }
     },

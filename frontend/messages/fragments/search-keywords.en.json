@@ -39,6 +39,7 @@
         "admin-files": "admin|files|upload|s3",
         "admin-database": "admin|database|sql|query|gorm",
         "admin-push": "admin|push|mail|telegram|lark",
+        "admin-security-audit": "audit|security|automation|retry|idempotency|cli|mcp",
         "admin-logs": "admin|logs|system log|terminal"
       }
     }

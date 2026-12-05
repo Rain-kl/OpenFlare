@@ -10,16 +10,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
 	"github.com/gofrs/flock"
+	"github.com/google/uuid"
 	"github.com/zalando/go-keyring"
 )
 
@@ -154,46 +157,153 @@ func (connection connectionProfile) revoke(ctx context.Context) error {
 	return oauthRequest(request, nil)
 }
 
-func (connection connectionProfile) call(ctx context.Context, method, path, revision string, body json.RawMessage) (json.RawMessage, error) {
+type operationHTTPError struct {
+	status     int
+	code       string
+	message    string
+	requestID  string
+	retryAfter string
+}
+
+func (e *operationHTTPError) Error() string {
+	message := fmt.Sprintf("OpenFlare HTTP %d %s: %s (request %s)", e.status, e.code, e.message, e.requestID)
+	if e.retryAfter != "" {
+		message += " [Retry-After: " + strconv.Quote(e.retryAfter) + "]"
+	}
+	return message
+}
+
+type unknownWriteError struct {
+	key string
+	err error
+}
+
+func (e *unknownWriteError) Error() string {
+	return fmt.Sprintf("OUTCOME_UNKNOWN: verify the resource before retrying (reuse --idempotency-key %s): %v", e.key, e.err)
+}
+
+func (e *unknownWriteError) Unwrap() error { return e.err }
+
+func (connection connectionProfile) call(ctx context.Context, method, path, revision, key string, body json.RawMessage) (json.RawMessage, error) {
+	if method == http.MethodGet {
+		result, _, err := connection.callOnce(ctx, method, path, revision, "", body)
+		return result, err
+	}
+	if key == "" {
+		key = uuid.NewString()
+	}
+
+	const maxWriteAttempts = 3
+	var outcomeUnknown bool
+	for attempt := 0; ; attempt++ {
+		result, uncertain, err := connection.callOnce(ctx, method, path, revision, key, body)
+		if err == nil {
+			return result, nil
+		}
+		outcomeUnknown = outcomeUnknown || uncertain
+		delay, retry := writeRetryDelay(err, uncertain, attempt)
+		if !retry || attempt+1 == maxWriteAttempts || ctx.Err() != nil {
+			if outcomeUnknown {
+				return nil, &unknownWriteError{key, err}
+			}
+			return nil, err
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, &unknownWriteError{key, err}
+		}
+	}
+}
+
+func writeRetryDelay(err error, uncertain bool, attempt int) (time.Duration, bool) {
+	var reply *operationHTTPError
+	if errors.As(err, &reply) {
+		switch reply.status {
+		case http.StatusRequestTimeout, http.StatusBadGateway, http.StatusGatewayTimeout, http.StatusInternalServerError:
+		case http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusConflict:
+			if reply.status == http.StatusConflict && reply.code != automationcontract.IdempotencyInProgress {
+				return 0, false
+			}
+			if delay, ok := retryAfterDelay(reply.retryAfter); ok {
+				return delay, delay <= maxRetryAfter
+			}
+		default:
+			return 0, false
+		}
+	} else if !uncertain {
+		return 0, false
+	}
+	halfWindow := (100 * time.Millisecond) << attempt
+	// Jitter only spreads retry times and does not require cryptographic randomness.
+	return halfWindow + rand.N(halfWindow), true //nolint:gosec
+}
+
+const maxRetryAfter = 10 * time.Second
+
+func retryAfterDelay(header string) (time.Duration, bool) {
+	seconds, err := strconv.ParseUint(header, 10, 32)
+	if errors.Is(err, strconv.ErrRange) {
+		return maxRetryAfter + time.Second, true
+	}
+	if err == nil {
+		return time.Duration(seconds) * time.Second, true
+	}
+	if when, err := http.ParseTime(header); err == nil {
+		return max(0, time.Until(when)), true
+	}
+	return 0, false
+}
+
+func (connection connectionProfile) callOnce(ctx context.Context, method, path, revision, key string, body json.RawMessage) (json.RawMessage, bool, error) {
 	request, err := http.NewRequestWithContext(ctx, method, connection.resource()+path, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	request.Header.Set("Authorization", "Bearer "+connection.Token.AccessToken)
-	if method != http.MethodGet {
+	write := key != ""
+	if write {
 		request.Header.Set(automationcontract.InstanceHeader, connection.InstanceID)
-		request.Header.Set(automationcontract.ContractHeader, revision)
+		request.Header.Set(automationcontract.ContractHeader, automationcontract.IdempotentRevision(revision))
+		request.Header.Set(automationcontract.IdempotencyKeyHeader, key)
 		if len(body) > 0 {
 			request.Header.Set("Content-Type", "application/json")
 		}
 	}
 	reply, err := httpClient.Do(request)
 	if err != nil {
-		if method != http.MethodGet {
-			return nil, fmt.Errorf("OUTCOME_UNKNOWN: verify the resource before retrying: %w", err)
-		}
-		return nil, err
+		return nil, write, err
 	}
 	defer closeBody(reply.Body)
+
+	actualInstance := reply.Header.Get(automationcontract.InstanceHeader)
+	if connection.InstanceID != "" && (reply.StatusCode == http.StatusOK || write && actualInstance != "") &&
+		actualInstance != connection.InstanceID {
+		return nil, false, errors.New("the server instance ID differs from the saved profile")
+	}
 	var envelope struct {
 		Error string          `json:"error_msg"`
 		Data  json.RawMessage `json:"data"`
 	}
 	decodeErr := json.NewDecoder(io.LimitReader(reply.Body, responseLimit)).Decode(&envelope)
 	if reply.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("OpenFlare HTTP %d %s: %s (request %s)", reply.StatusCode,
-			reply.Header.Get("X-OpenFlare-Error-Code"), envelope.Error, reply.Header.Get("X-OpenFlare-Request-Id"))
-	}
-	if connection.InstanceID != "" && reply.Header.Get(automationcontract.InstanceHeader) != connection.InstanceID {
-		return nil, errors.New("the server instance ID differs from the saved profile")
+		failure := &operationHTTPError{
+			status: reply.StatusCode, code: reply.Header.Get("X-OpenFlare-Error-Code"), message: envelope.Error,
+			requestID: reply.Header.Get("X-OpenFlare-Request-Id"), retryAfter: reply.Header.Get("Retry-After"),
+		}
+		uncertain := write && (reply.StatusCode >= 500 || reply.StatusCode == http.StatusRequestTimeout || reply.StatusCode == http.StatusTooManyRequests ||
+			failure.code == automationcontract.IdempotencyInProgress || failure.code == automationcontract.OutcomeUnknown)
+		return nil, uncertain, failure
 	}
 	if decodeErr != nil {
-		return nil, decodeErr
+		return nil, write, decodeErr
 	}
 	if envelope.Error != "" || len(envelope.Data) == 0 {
-		return nil, fmt.Errorf("invalid API response: %s", envelope.Error)
+		return nil, write, fmt.Errorf("invalid API response: %s", envelope.Error)
 	}
-	return envelope.Data, nil
+	return envelope.Data, false, nil
 }
 
 func closeBody(body io.Closer) { _ = body.Close() }

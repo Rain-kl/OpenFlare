@@ -82,7 +82,7 @@ func loginProfile(command *cobra.Command, name, rawOrigin, prefix string) error 
 	if err != nil {
 		return err
 	}
-	data, err := profile.call(ctx, http.MethodGet, "/connection", "", nil)
+	data, err := profile.call(ctx, http.MethodGet, "/connection", "", "", nil)
 	if err != nil {
 		return err
 	}

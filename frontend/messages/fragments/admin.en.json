@@ -418,6 +418,7 @@
       "descStorage": "Manage file storage and clean unused files",
       "descDatabase": "Monitor the physical database, browse tables, and run interactive SQL",
       "descPush": "Configure and send system notifications",
+      "descSecurityAudit": "Review CLI and MCP writes, failed requests, and idempotent replays.",
       "descLogs": "View async task execution logs and system runtime status",
       "descSystem": "Manage core system key-value configuration",
       "descAdminSettings": "Configure captcha, email, and menu visibility",

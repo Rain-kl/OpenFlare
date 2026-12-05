@@ -55,7 +55,7 @@ func TestExecRunRequiresWebShellWithWriteScope(t *testing.T) {
 	operations := bindings()
 	index := slices.IndexFunc(operations, func(operation binding) bool { return operation.ID == "openflare_exec_run" })
 	require.NotEqual(t, -1, index)
-	result, failure := operations[index].execute(t.Context(), identity{scope: "exec:write"}, map[string]string{
+	result, failure := operations[index].runValidated(t.Context(), identity{scope: "exec:write"}, map[string]string{
 		"command": "true",
 		"clients": `["test-edge"]`,
 	})

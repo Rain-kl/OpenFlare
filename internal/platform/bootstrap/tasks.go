@@ -7,6 +7,7 @@ package bootstrap
 import (
 	admin_push "github.com/Rain-kl/OpenFlare/internal/apps/admin/push"
 	admin_status "github.com/Rain-kl/OpenFlare/internal/apps/admin/status"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/automation"
 	cf "github.com/Rain-kl/OpenFlare/internal/apps/openflare/cloudflare"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
@@ -24,6 +25,7 @@ func registerBuiltInTasks() {
 	upload.RegisterRetiredPackageCleaner("compute", cpcompute.CleanupObsoletePackages)
 	registrars := []func(){
 		upload.RegisterTasks,
+		automation.RegisterTasks,
 		user.RegisterTasks,
 		admin_push.RegisterTasks,
 		admin_status.RegisterTasks,

@@ -26,6 +26,24 @@ openflare site create --help
 
 多环境可通过 `--profile <name>` 隔离凭据；对象或数组参数传入 JSON，ID 字段一律使用字符串。
 
+### 写入重试与安全审计
+
+CLI 的每条写命令都会携带幂等键。遇到连接中断、HTTP 408、429、500、502、503、504 或同键写入仍在执行时，CLI 最多尝试三次，每次使用同一个键。收到 429 或 503 的 `Retry-After` 时，CLI 至少等待指定时间。等待超过 10 秒时，CLI 返回该响应，由调用方决定何时重试。
+
+同一管理员、同一操作 ID 和同一个键在首次使用后的 24 小时内共用一条写入记录。参数相同且首次结果已保存时，服务端重放该结果。参数不同时，服务端返回 `409 IDEMPOTENCY_KEY_CONFLICT`。如果收到 `OUTCOME_UNKNOWN`，请先核对目标资源和审计记录。进程崩溃、操作部分完成或结果未能保存时，同键请求仍受保护，控制面不会按超时自动重做原写入。超过 24 小时后，同一个键可以被视作新写入。
+
+需要让 CI 在进程重启后继续同一次操作时，请在首次发送前保存随机键，后续执行时复用该键与原始参数。
+
+```sh
+openflare zone create --root-domain example.com --idempotency-key "$OPENFLARE_OPERATION_KEY"
+```
+
+使用支持幂等写入的 CLI 前，请先升级控制面。REST 客户端应发送 `Idempotency-Key`（1 到 128 个字母、数字、点、下划线或短横线），并把原操作契约的版本写成 `X-OpenFlare-Contract: idempotency-v1:<revision>`，同时保留实例校验头。重放响应带有 `X-OpenFlare-Idempotent-Replayed: true`，可使用 `X-OpenFlare-Request-Id` 查询本次尝试。
+
+MCP 客户端可在具体的 `tools/call` HTTP 请求上携带 `Idempotency-Key`，并在重试时复用该键与参数。请先确认所有接收请求的控制面副本均已升级且代理会转发该头。成功工具结果的 `_meta` 提供 `net.arctel.openflare/request-id` 供查询，重放时还会提供 `net.arctel.openflare/idempotent-replayed: true`。
+
+在左侧 **管理** 分组中，选择 **通知推送** 下方的 **安全审计**。这里可查询 CLI/REST 和 MCP 的写请求及失败请求，并按来源、操作 ID、状态码、重放情况和时间范围筛选。打开记录详情可查看请求 ID、授权、目标摘要和耗时。连接 IP 取自控制面直接收到的连接，经过反向代理时显示代理地址。审计记录保留 30 天，数据库中的过期记录由计划任务清理。审计保存的是允许展示的元数据、键摘要与结果状态。成功结果的重放快照单独加密保存。
+
 ## 3. 常用任务速查
 
 | 任务 | CLI 命令（MCP 工具统一前缀 `openflare_`） |

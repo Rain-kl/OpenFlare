@@ -6,6 +6,7 @@ import {
   Activity,
   Bell,
   Database,
+  FileSearch,
   FileText,
   FolderOpen,
   Home,
@@ -194,6 +195,12 @@ const MENU_GROUPS: MenuGroup[] = [
         labelKey: 'push',
         descKey: 'descPush',
         icon: Bell,
+      },
+      {
+        path: '/admin/security-audit',
+        labelKey: 'securityAudit',
+        descKey: 'descSecurityAudit',
+        icon: FileSearch,
       },
       {
         path: '/admin/logs',

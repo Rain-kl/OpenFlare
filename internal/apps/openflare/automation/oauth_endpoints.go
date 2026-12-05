@@ -19,6 +19,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/automation/internal/store"
 
+	cpidentity "github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -485,13 +486,12 @@ func boundTokenLifetimes(session fosite.Session) bool {
 	return true
 }
 
-func oauthSubject(ctx context.Context, session fosite.Session) (uint64, error) {
+func oauthSubject(ctx context.Context, session fosite.Session) (cpidentity.User, error) {
 	id, err := strconv.ParseUint(session.GetSubject(), 10, 64)
 	if err != nil {
-		return 0, errInvalidAuth
+		return cpidentity.User{}, errInvalidAuth
 	}
-	_, err = validAdmin(ctx, id)
-	return id, err
+	return validAdmin(ctx, id)
 }
 
 func revokeToken(c *gin.Context, site instance) {

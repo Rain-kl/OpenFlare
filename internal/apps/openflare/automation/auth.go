@@ -153,6 +153,7 @@ func randBytes() []byte {
 
 type identity struct {
 	userID     uint64
+	username   string
 	grantID    string
 	scope      string
 	instanceID string
@@ -247,11 +248,11 @@ func authenticate(request *http.Request, site instance, resource string) (identi
 	if !grant.GetGrantedAudience().Has(resource) {
 		return identity{}, errInvalidAuth
 	}
-	userID, err := oauthSubject(ctx, grant.GetSession())
+	user, err := oauthSubject(ctx, grant.GetSession())
 	if err != nil {
 		return identity{}, err
 	}
-	return identity{userID: userID, grantID: grant.GetID(), scope: strings.Join(grant.GetGrantedScopes(), " "), instanceID: site.id()}, nil
+	return identity{userID: user.ID, username: user.Username, grantID: grant.GetID(), scope: strings.Join(grant.GetGrantedScopes(), " "), instanceID: site.id()}, nil
 }
 
 func authenticatePersonalAccessToken(ctx context.Context, site instance, resource, token string) (identity, error) {
@@ -276,7 +277,7 @@ func authenticatePersonalAccessToken(ctx context.Context, site instance, resourc
 		return identity{}, errInvalidAuth
 	}
 	return identity{
-		userID: user.ID, grantID: "access-token:" + strconv.FormatUint(tokenRecord.ID, 10),
+		userID: user.ID, username: user.Username, grantID: "access-token:" + strconv.FormatUint(tokenRecord.ID, 10),
 		scope: strings.Join(availableScopes(), " "), instanceID: site.id(),
 	}, nil
 }
