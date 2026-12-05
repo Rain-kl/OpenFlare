@@ -14,6 +14,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/gin-gonic/gin"
+	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -138,7 +139,7 @@ func TestLoggerMiddlewareSetsErrorSpanOnBadStatus(t *testing.T) {
 	t.Cleanup(func() { otel.SetTracerProvider(trace.NewNoopTracerProvider()) })
 
 	r := gin.New()
-	r.Use(loggerMiddleware())
+	r.Use(otelgin.Middleware("openflare-test", otelgin.WithTracerProvider(tp)), loggerMiddleware())
 	r.GET("/fail", func(c *gin.Context) {
 		c.Status(http.StatusBadRequest)
 	})

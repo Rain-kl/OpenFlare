@@ -132,8 +132,14 @@ DOWNLOAD_URL="$(printf '%s' "$RELEASE_JSON" | grep '"browser_download_url"' | gr
 
 TMP_DIR="$(mktemp -d "/tmp/openflare-edge-update.XXXXXX")"
 STAGED_BIN=""
+ROLLBACK_DIR=""
+ROLLBACK_REQUIRED=false
 RESTORE_SERVICE=false
 cleanup() {
+  if [[ "$ROLLBACK_REQUIRED" == true && -n "$ROLLBACK_DIR" && -e "$ROLLBACK_DIR/current" ]]; then
+    log "restoring the previous Edge executable"
+    mv -Tf -- "$ROLLBACK_DIR/current" "$BIN" || log "could not restore the previous executable from $ROLLBACK_DIR/current"
+  fi
   if [[ "$RESTORE_SERVICE" == true ]]; then
     log "restoring ${SERVICE_NAME}.service"
     if [[ -f "$TMP_DIR/service-owned-files" ]]; then
@@ -145,7 +151,10 @@ cleanup() {
       log "could not restore ${SERVICE_NAME}.service; backup retained at $TMP_DIR/previous.service"
       return
     fi
+  elif [[ "$ROLLBACK_REQUIRED" == true && "$HAS_SYSTEMD_SERVICE" == true ]]; then
+    systemctl restart "$SERVICE_NAME" 9>&- || log "could not restart restored service"
   fi
+  if [[ -n "$ROLLBACK_DIR" ]]; then rm -rf -- "$ROLLBACK_DIR"; fi
   if [[ -n "$STAGED_BIN" ]]; then rm -f -- "$STAGED_BIN"; fi
   rm -rf -- "$TMP_DIR"
 }
@@ -186,6 +195,9 @@ if [[ "$HAS_SYSTEMD_SERVICE" == true ]]; then
   service_uid="$(id -u openflare)"
   [[ "$service_uid" != 0 && "$old_uid" != 0 ]] || die "Edge requires an unprivileged service account"
   cp -a -- "$SERVICE_PATH" "$TMP_DIR/previous.service"
+  ROLLBACK_DIR="$(mktemp -d "$INSTALL_DIR/.rollback.XXXXXX")"
+  cp -a -- "$BIN" "$ROLLBACK_DIR/current"
+  ROLLBACK_REQUIRED=true
   log "stopping ${SERVICE_NAME}"
   systemctl stop "$SERVICE_NAME" 9>&- || die "could not stop ${SERVICE_NAME}"
   RESTORE_SERVICE=true
@@ -203,7 +215,6 @@ fi
 
 log "replacing ${BIN} with ${VERSION}"
 mv -Tf -- "$STAGED_BIN" "$BIN"
-RESTORE_SERVICE=false
 rm -f -- "$STATE_DIR/edge-update-next" "$STATE_DIR/edge-update-trial" "$STATE_DIR/edge-update-active"
 
 # Migrate installations that stored each release in its own directory.
@@ -218,10 +229,12 @@ rm -f -- "$INSTALL_DIR/verified-releases" "$INSTALL_DIR/verified-releases.tmp" "
 
 if [[ "$HAS_SYSTEMD_SERVICE" == true ]]; then
   log "starting ${SERVICE_NAME}"
-  if ! systemctl start "$SERVICE_NAME" 9>&-; then
+  if ! systemctl start "$SERVICE_NAME" 9>&- || ! systemctl is-active --quiet "$SERVICE_NAME"; then
     journalctl -u "$SERVICE_NAME" -n 50 --no-pager 9>&- || true
-    die "${VERSION} is installed at ${BIN}, but ${SERVICE_NAME} did not start"
+    die "${SERVICE_NAME} did not start cleanly with ${VERSION}; rolled back"
   fi
+  RESTORE_SERVICE=false
+  ROLLBACK_REQUIRED=false
 else
   log "restart your openflare-edge process manually"
 fi

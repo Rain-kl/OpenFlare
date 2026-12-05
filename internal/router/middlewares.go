@@ -13,12 +13,10 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
-	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
-	otel_trace "github.com/Rain-kl/OpenFlare/pkg/trace"
 	"github.com/gin-gonic/gin"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -26,9 +24,7 @@ import (
 
 func loggerMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// 初始化 Trace
-		ctx, span := otel_trace.Start(c.Request.Context(), "LoggerMiddleware")
-		defer span.End()
+		ctx := c.Request.Context()
 
 		// 开始计时
 		start := time.Now()
@@ -47,17 +43,16 @@ func loggerMiddleware() gin.HandlerFunc {
 		end := time.Now()
 		latency := end.Sub(start)
 
-		// 打印日志
-		// 排除健康检查接口
-		healthPath := config.Config.App.APIPrefix + "/health"
-		if c.Request.URL.Path != healthPath {
+		// 打印日志（排除存活/就绪探针与指标接口）
+		if !isOperationalProbePath(c.Request.URL.Path) {
 			logRequest(ctx, c, path, start, end, latency)
 		}
 
-		// 设置 Span 状态
+		// 设置外层 otelgin Span 状态
 		if c.Writer.Status() >= http.StatusBadRequest {
-			span := trace.SpanFromContext(ctx)
-			span.SetStatus(codes.Error, strconv.Itoa(c.Writer.Status()))
+			if span := trace.SpanFromContext(ctx); span.IsRecording() {
+				span.SetStatus(codes.Error, strconv.Itoa(c.Writer.Status()))
+			}
 		}
 	}
 }

@@ -139,11 +139,24 @@ done
 
 TMP_DIR="$(mktemp -d "/tmp/openflared-update.XXXXXX")"
 STAGED_BIN=""
+ROLLBACK_DIR=""
+ROLLBACK_REQUIRED=false
 cleanup() {
+  if [[ "$ROLLBACK_REQUIRED" == true && -n "$ROLLBACK_DIR" && -e "$ROLLBACK_DIR/current" ]]; then
+    log "restoring the previous openflared executable"
+    if mv -Tf -- "$ROLLBACK_DIR/current" "$BIN"; then
+      systemctl restart "$SERVICE_NAME" 9>&- || log "could not restart restored service"
+    else
+      log "could not restore the previous executable from $ROLLBACK_DIR/current"
+      ROLLBACK_DIR=""
+    fi
+  fi
+  if [[ -n "$ROLLBACK_DIR" ]]; then rm -rf -- "$ROLLBACK_DIR"; fi
   if [[ -n "$STAGED_BIN" ]]; then rm -f -- "$STAGED_BIN"; fi
   rm -rf -- "$TMP_DIR"
 }
 trap cleanup EXIT
+trap 'exit 1' INT TERM
 
 log "downloading ${ASSET}"
 curl -fsSL -o "$TMP_DIR/$ASSET" "$DOWNLOAD_URL"
@@ -165,6 +178,9 @@ STAGED_BIN="$INSTALL_DIR/.openflared.new"
 install -m 0755 "$PACKAGE_DIR/openflared" "$STAGED_BIN"
 
 if [[ "$HAS_SYSTEMD_SERVICE" == true ]]; then
+  ROLLBACK_DIR="$(mktemp -d "$INSTALL_DIR/.rollback.XXXXXX")"
+  cp -a -- "$BIN" "$ROLLBACK_DIR/current"
+  ROLLBACK_REQUIRED=true
   log "stopping ${SERVICE_NAME}"
   systemctl stop "$SERVICE_NAME" 9>&- || die "could not stop ${SERVICE_NAME}"
 fi
@@ -175,10 +191,11 @@ rm -f -- "$STATE_DIR/openflared-next" "$STATE_DIR/openflared-trial" "$STATE_DIR/
 
 if [[ "$HAS_SYSTEMD_SERVICE" == true ]]; then
   log "starting ${SERVICE_NAME}"
-  if ! systemctl start "$SERVICE_NAME" 9>&-; then
+  if ! systemctl start "$SERVICE_NAME" 9>&- || ! systemctl is-active --quiet "$SERVICE_NAME"; then
     journalctl -u "$SERVICE_NAME" -n 50 --no-pager 9>&- || true
-    die "${VERSION} is installed at ${BIN}, but ${SERVICE_NAME} did not start"
+    die "${SERVICE_NAME} did not start cleanly with ${VERSION}; rolled back"
   fi
+  ROLLBACK_REQUIRED=false
 else
   log "restart your openflared process manually"
 fi

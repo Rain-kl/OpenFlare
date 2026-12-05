@@ -76,8 +76,20 @@ func runSingleService(mode string, register func(), opts bootstrap.Options, star
 		clickHouseDB: migrations.clickHouseDB,
 	})
 	if err := start(); err != nil {
+		shutdownBootstrap()
 		log.Fatalf("[%s] Failed to start: %v", mode, err)
 	}
+	shutdownBootstrap()
+}
+
+func shutdownBootstrap() {
+	timeout := time.Duration(config.Config.App.GracefulShutdownTimeout) * time.Second
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	bootstrap.Stop(ctx)
 }
 
 func shutdownTraceProvider() {

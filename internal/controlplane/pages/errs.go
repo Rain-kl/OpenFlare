@@ -4,7 +4,12 @@
 // Package pages provides logics and management for OpenFlare static page deployments.
 package pages
 
-import "net/http"
+import (
+	"errors"
+	"net/http"
+
+	"gorm.io/gorm"
+)
 
 const (
 	errPagesProjectNotFound           = "pages project was not found"
@@ -91,4 +96,34 @@ func newConflictError(msg string) error {
 
 func newInternalError(msg string) error {
 	return &logicError{status: http.StatusInternalServerError, msg: msg}
+}
+
+// Exported constants and error classifier for HTTP transport handlers in apps/openflare/pages.
+const (
+	ErrPagesProjectNotFound        = errPagesProjectNotFound
+	ErrPagesNameRequired           = errPagesNameRequired
+	ErrPagesPackageMissing         = errPagesPackageMissing
+	ErrPagesPackageURLRequired     = errPagesPackageURLRequired
+	ErrPagesActorMissing           = errPagesActorMissing
+	ErrPagesSourceNotFound         = errPagesSourceNotFound
+	ErrPagesSourceActionInvalid    = errPagesSourceActionInvalid
+	ErrPagesSourceCheckUnsupported = errPagesSourceCheckUnsupported
+	ErrPagesSourceActionBusy       = errPagesSourceActionBusy
+	ErrPagesSourceInternal         = errPagesSourceInternal
+	ErrPagesOperationFailed        = errPagesOperationFailed
+)
+
+// ClassifyError maps typed domain errors and record-not-found errors to HTTP statuses.
+func ClassifyError(err error) (status int, msg string, matched bool) {
+	if err == nil {
+		return 0, "", false
+	}
+	var le *logicError
+	if errors.As(err, &le) {
+		return le.status, le.msg, true
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return http.StatusNotFound, "", true
+	}
+	return 0, "", false
 }

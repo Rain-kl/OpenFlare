@@ -70,8 +70,26 @@ impl WafAudit {
 
 #[derive(Clone)]
 pub struct CompiledWaf {
-    detectors: HashMap<u64, HashMap<String, Detector>>,
+    nodes: HashMap<u64, HashMap<String, CompiledNode>>,
     whitelist: RequestWhitelist,
+}
+
+#[derive(Clone)]
+enum CompiledNode {
+    Start,
+    Allow,
+    Block(BlockConfig),
+    IpMatch(IpMatchConfig),
+    GeoMatch(GeoMatchConfig),
+    UaCheck(UaCheckConfig),
+    Attack(Detector),
+    Pow(Box<PoWConfig>),
+}
+
+impl CompiledNode {
+    fn is_active_detector(&self) -> bool {
+        matches!(self, Self::Attack(detector) if detector.active())
+    }
 }
 
 #[derive(Clone, Default)]
@@ -103,13 +121,13 @@ impl std::fmt::Debug for CompiledWaf {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("CompiledWaf")
-            .field("graphs", &self.detectors.len())
+            .field("graphs", &self.nodes.len())
             .finish()
     }
 }
 
 pub(crate) fn compile(document: &WafDocument) -> anyhow::Result<CompiledWaf> {
-    let mut detectors = HashMap::<u64, HashMap<String, Detector>>::new();
+    let mut compiled_nodes = HashMap::<u64, HashMap<String, CompiledNode>>::new();
     let mut engines = EnginePool::default();
     let group_ids: std::collections::HashSet<_> =
         document.rule_groups.iter().map(|group| group.id).collect();
@@ -133,9 +151,9 @@ pub(crate) fn compile(document: &WafDocument) -> anyhow::Result<CompiledWaf> {
             let decode = |error: serde_json::Error| {
                 anyhow::anyhow!("WAF rule {} node {}: {error}", group.id, id)
             };
-            let edges: &[&str] = match node.node_type.as_str() {
-                "start" => &["next"],
-                "allow" => &[],
+            let (compiled, edges): (CompiledNode, &[&str]) = match node.node_type.as_str() {
+                "start" => (CompiledNode::Start, &["next"]),
+                "allow" => (CompiledNode::Allow, &[]),
                 "block" => {
                     let block: BlockConfig =
                         serde_json::from_value(node.config.clone()).map_err(decode)?;
@@ -143,30 +161,28 @@ pub(crate) fn compile(document: &WafDocument) -> anyhow::Result<CompiledWaf> {
                         (400..=599).contains(&block.status_code),
                         "invalid WAF block status"
                     );
-                    &[]
+                    (CompiledNode::Block(block), &[])
                 }
                 "ip_match" => {
-                    serde_json::from_value::<IpMatchConfig>(node.config.clone()).map_err(decode)?;
-                    &["true", "false"]
+                    let cfg = serde_json::from_value::<IpMatchConfig>(node.config.clone())
+                        .map_err(decode)?;
+                    (CompiledNode::IpMatch(cfg), &["true", "false"])
                 }
                 "geo_match" => {
-                    serde_json::from_value::<GeoMatchConfig>(node.config.clone())
+                    let cfg = serde_json::from_value::<GeoMatchConfig>(node.config.clone())
                         .map_err(decode)?;
-                    &["true", "false"]
+                    (CompiledNode::GeoMatch(cfg), &["true", "false"])
                 }
                 "ua_check" => {
-                    serde_json::from_value::<UaCheckConfig>(node.config.clone()).map_err(decode)?;
-                    &["true", "false"]
+                    let cfg = serde_json::from_value::<UaCheckConfig>(node.config.clone())
+                        .map_err(decode)?;
+                    (CompiledNode::UaCheck(cfg), &["true", "false"])
                 }
                 "security_check" => {
                     let config: LegacyConfig =
                         serde_json::from_value(node.config.clone()).map_err(decode)?;
                     let detector = engines.compile(None, config.levels(), Default::default())?;
-                    detectors
-                        .entry(group.id)
-                        .or_default()
-                        .insert(id.clone(), detector);
-                    &["true", "false"]
+                    (CompiledNode::Attack(detector), &["true", "false"])
                 }
                 "attack_protection" => {
                     let config: AttackGroup =
@@ -180,20 +196,20 @@ pub(crate) fn compile(document: &WafDocument) -> anyhow::Result<CompiledWaf> {
                         config.levels,
                         config.rule_overrides,
                     )?;
-                    detectors
-                        .entry(group.id)
-                        .or_default()
-                        .insert(id.clone(), detector);
-                    &["true", "false"]
+                    (CompiledNode::Attack(detector), &["true", "false"])
                 }
                 "pow" => {
                     let policy: PoWConfig =
                         serde_json::from_value(node.config.clone()).map_err(decode)?;
                     super::pow::validate(&policy)?;
-                    &["next"]
+                    (CompiledNode::Pow(Box::new(policy)), &["next"])
                 }
                 kind => anyhow::bail!("unsupported WAF node type {kind}"),
             };
+            compiled_nodes
+                .entry(group.id)
+                .or_default()
+                .insert(id.clone(), compiled);
             for edge in edges {
                 anyhow::ensure!(
                     node.next
@@ -208,8 +224,9 @@ pub(crate) fn compile(document: &WafDocument) -> anyhow::Result<CompiledWaf> {
     }
     let mut whitelist = RequestWhitelist::default();
     for entry in &document.request_whitelist {
+        let domain = entry.domain.trim().to_ascii_lowercase();
         anyhow::ensure!(
-            !entry.domain.is_empty() && !entry.path.is_empty(),
+            !domain.is_empty() && !entry.path.is_empty(),
             "empty WAF whitelist domain or path"
         );
         let path = match entry.path_match {
@@ -218,15 +235,15 @@ pub(crate) fn compile(document: &WafDocument) -> anyhow::Result<CompiledWaf> {
             WafPathMatch::Regex => WhitelistPath::Regex(Regex::new(&entry.path)?),
             WafPathMatch::Exact => WhitelistPath::Exact(entry.path.clone()),
         };
-        let paths = if let Some(suffix) = entry.domain.strip_prefix("*.") {
+        let paths = if let Some(suffix) = domain.strip_prefix("*.") {
             whitelist.wildcard_suffixes.entry(suffix.to_owned())
         } else {
-            whitelist.domains.entry(entry.domain.clone())
+            whitelist.domains.entry(domain)
         };
         paths.or_default().push(path);
     }
     Ok(CompiledWaf {
-        detectors,
+        nodes: compiled_nodes,
         whitelist,
     })
 }
@@ -267,8 +284,9 @@ pub fn has_waf_pow(document: &WafDocument, route: &Route) -> bool {
 
 impl CompiledWaf {
     pub fn is_whitelisted(&self, host: &str, path: &str) -> bool {
+        let host = host.to_ascii_lowercase();
         let matches = |paths: &Vec<WhitelistPath>| paths.iter().any(|rule| rule.matches(path));
-        self.whitelist.domains.get(host).is_some_and(matches)
+        self.whitelist.domains.get(&host).is_some_and(matches)
             || (!self.whitelist.wildcard_suffixes.is_empty()
                 && host.split_once('.').is_some_and(|(label, suffix)| {
                     !label.is_empty()
@@ -282,9 +300,9 @@ impl CompiledWaf {
 
     pub fn inspects(&self, document: &WafDocument, route: &Route) -> bool {
         waf_groups(document, route).any(|group| {
-            self.detectors
+            self.nodes
                 .get(&group.id)
-                .is_some_and(|nodes| nodes.values().any(Detector::active))
+                .is_some_and(|nodes| nodes.values().any(CompiledNode::is_active_detector))
         })
     }
 
@@ -303,7 +321,7 @@ impl CompiledWaf {
             let (decision, audit) = execute_graph(
                 group,
                 document,
-                self.detectors.get(&group.id),
+                self.nodes.get(&group.id),
                 &request,
                 pow_valid,
                 route.pow.is_some(),
@@ -346,7 +364,7 @@ impl WafRequest<'_> {
 fn execute_graph(
     group: &WafRuleGroup,
     document: &WafDocument,
-    detectors: Option<&HashMap<String, Detector>>,
+    compiled_nodes: Option<&HashMap<String, CompiledNode>>,
     request: &WafRequest<'_>,
     pow_valid: bool,
     independent_pow: bool,
@@ -358,23 +376,26 @@ fn execute_graph(
     if graph.entry.is_empty() || graph.nodes.is_empty() {
         return Err("WAF graph is empty".into());
     }
+    let compiled_nodes =
+        compiled_nodes.ok_or_else(|| format!("missing compiled WAF nodes for group {}", group.id))?;
     let mut current = graph.entry.as_str();
     for _ in 0..graph.nodes.len() {
         let node = graph
             .nodes
             .get(current)
             .ok_or_else(|| format!("missing WAF node {current}"))?;
-        let handle = match node.node_type.as_str() {
-            "start" => "next",
-            "allow" => {
+        let compiled = compiled_nodes
+            .get(current)
+            .ok_or_else(|| format!("missing compiled WAF node {current}"))?;
+        let handle = match compiled {
+            CompiledNode::Start => "next",
+            CompiledNode::Allow => {
                 if let Some(audit) = &mut detection {
                     audit.mark_observed();
                 }
                 return Ok((WafDecision::Allow, detection));
             }
-            "block" => {
-                let config: BlockConfig = serde_json::from_value(node.config.clone())
-                    .map_err(|e| format!("invalid block node: {e}"))?;
+            CompiledNode::Block(config) => {
                 let audit = detection
                     .filter(|audit| audit.action == "blocked")
                     .unwrap_or_else(|| {
@@ -384,45 +405,36 @@ fn execute_graph(
                 return Ok((
                     WafDecision::Block {
                         status: config.status_code,
-                        body: config.response_body,
+                        body: config.response_body.clone(),
                     },
                     Some(audit),
                 ));
             }
-            "ip_match" => {
+            CompiledNode::IpMatch(config) => {
                 previous_condition = Some((current, "ip_match"));
-                let config: IpMatchConfig = serde_json::from_value(node.config.clone())
-                    .map_err(|e| format!("invalid ip_match node: {e}"))?;
-                if ip_matches(document, &config, &context.remote_addr) {
+                if ip_matches(document, config, &context.remote_addr) {
                     "true"
                 } else {
                     "false"
                 }
             }
-            "geo_match" => {
+            CompiledNode::GeoMatch(config) => {
                 previous_condition = Some((current, "geo_match"));
-                let config: GeoMatchConfig = serde_json::from_value(node.config.clone())
-                    .map_err(|e| format!("invalid geo_match node: {e}"))?;
-                if geo_matches(&config, context) {
+                if geo_matches(config, context) {
                     "true"
                 } else {
                     "false"
                 }
             }
-            "ua_check" => {
+            CompiledNode::UaCheck(config) => {
                 previous_condition = Some((current, "ua_check"));
-                let config: UaCheckConfig = serde_json::from_value(node.config.clone())
-                    .map_err(|e| format!("invalid ua_check node: {e}"))?;
-                if ua_matches(&config, &context.user_agent) {
+                if ua_matches(config, &context.user_agent) {
                     "true"
                 } else {
                     "false"
                 }
             }
-            "security_check" | "attack_protection" => {
-                let detector = detectors
-                    .and_then(|nodes| nodes.get(current))
-                    .ok_or_else(|| format!("missing attack detector for {current}"))?;
+            CompiledNode::Attack(detector) => {
                 let matches = detector
                     .inspect(context, request.headers, request.version, request.https)
                     .map_err(|error| format!("attack detection failed: {error}"))?;
@@ -445,19 +457,16 @@ fn execute_graph(
                     "true"
                 }
             }
-            "pow" if independent_pow || pow_valid => "next",
-            "pow" => {
-                let policy: PoWConfig = serde_json::from_value(node.config.clone())
-                    .map_err(|error| format!("invalid WAF PoW node: {error}"))?;
-                if pow_policy_required(&policy, context) {
+            CompiledNode::Pow(_) if independent_pow || pow_valid => "next",
+            CompiledNode::Pow(policy) => {
+                if pow_policy_required(policy, context) {
                     if let Some(audit) = &mut detection {
                         audit.mark_observed();
                     }
-                    return Ok((WafDecision::Takeover(Box::new(policy)), detection));
+                    return Ok((WafDecision::Takeover(policy.clone()), detection));
                 }
                 "next"
             }
-            other => return Err(format!("unknown WAF node type {other}")),
         };
         let next = node
             .next
@@ -468,7 +477,7 @@ fn execute_graph(
     Err("WAF graph exceeded maximum steps".into())
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct BlockConfig {
     #[serde(default = "default_status")]
     status_code: u16,
@@ -478,7 +487,7 @@ struct BlockConfig {
 fn default_status() -> u16 {
     403
 }
-#[derive(Deserialize, Default)]
+#[derive(Clone, Deserialize, Default)]
 struct IpMatchConfig {
     #[serde(default)]
     ips: Vec<String>,
@@ -487,14 +496,14 @@ struct IpMatchConfig {
     #[serde(default)]
     ip_group_ids: Vec<u64>,
 }
-#[derive(Deserialize, Default)]
+#[derive(Clone, Deserialize, Default)]
 struct GeoMatchConfig {
     #[serde(default)]
     countries: Vec<String>,
     #[serde(default)]
     regions: Vec<String>,
 }
-#[derive(Deserialize, Default)]
+#[derive(Clone, Deserialize, Default)]
 struct UaCheckConfig {
     #[serde(default)]
     require_ua: bool,

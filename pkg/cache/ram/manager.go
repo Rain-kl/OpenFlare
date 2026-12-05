@@ -19,7 +19,14 @@ var (
 
 	writeLocks   = make(map[string]*sync.Mutex)
 	writeLocksMu sync.Mutex
+
+	pendingDeletes sync.Map
 )
+
+type deleteTaskKey struct {
+	configType string
+	key        string
+}
 
 // CacheItem represents a unified cache entity.
 type CacheItem struct {
@@ -73,8 +80,15 @@ func Get(configType string, key string) (CacheItem, bool) {
 
 	// Check expiration
 	if entry.item.TTL != -1 && !entry.expireAt.IsZero() && time.Now().After(entry.expireAt) {
-		// Asynchronously remove the expired item from the map and write back
-		go deleteKeyIfExpired(configType, key, entry.expireAt)
+		// Deduplicate asynchronous expired-entry cleanup to avoid goroutine storms on hot keys.
+		dk := deleteTaskKey{configType: configType, key: key}
+		if _, loaded := pendingDeletes.LoadOrStore(dk, struct{}{}); !loaded {
+			expireAt := entry.expireAt
+			go func() {
+				defer pendingDeletes.Delete(dk)
+				deleteKeyIfExpired(configType, key, expireAt)
+			}()
+		}
 		return CacheItem{}, false
 	}
 

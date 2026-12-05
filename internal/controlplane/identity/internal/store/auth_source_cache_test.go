@@ -223,7 +223,7 @@ func TestAuthSourceInvalidationPubSubClearsPeerRAM(t *testing.T) {
 		t.Fatalf("expected RAM cache hit before pub/sub invalidation: %v", err)
 	}
 
-	if err := db.Redis.Publish(ctx, authSourceInvalidationChannel, "reset").Err(); err != nil {
+	if err := db.Redis.Publish(ctx, db.PrefixedKey(authSourceInvalidationChannel), "reset").Err(); err != nil {
 		t.Fatalf("publish invalidation: %v", err)
 	}
 

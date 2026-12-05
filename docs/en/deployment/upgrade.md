@@ -73,13 +73,12 @@ On startup, the Server applies pending goose migrations and recompiles site snap
 
 - **Docker update**: Pull `:latest` (or `:canary`) and recreate the container keeping the `openflare_dns_data` volume.
 
-## OpenFlare Relay and OpenFlared updates
+## OpenFlared connector updates
 
-- **Console remote update**: On non-root Linux systemd hosts, trigger staged updates or enable 6-hour stable checks (`next -> trial -> active`) from Relay or Tunnel details under **Tunnels**.
+- **Console remote update**: On non-root Linux systemd hosts, trigger staged updates or enable 6-hour stable checks (`next -> trial -> active`) from Tunnel details under **Tunnels**.
 - **Host script update**:
 
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/update-openflare-relay.sh | sudo bash
   curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/update-openflared.sh | sudo bash
   # Append canary for prereleases, or --version tunnel-vX.Y.Z to pin
   ```
@@ -93,7 +92,6 @@ If a component fails to start after an update, inspect service logs:
 ```bash
 sudo journalctl -u openflare-edge -n 100 --no-pager
 sudo journalctl -u openflare-dns -n 100 --no-pager
-sudo journalctl -u openflare-relay -n 100 --no-pager
 sudo journalctl -u openflared -n 100 --no-pager
 ```
 

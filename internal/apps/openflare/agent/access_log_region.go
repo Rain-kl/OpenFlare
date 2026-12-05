@@ -44,8 +44,6 @@ func sharedAccessLogGeoService(ctx context.Context) pkggeoip.Service {
 
 // resolveAccessLogRegion resolves the region name for an access-log remote address.
 // mmdb Lookup 本身是内存映射 trie 查找（微秒级），无需再建应用层 IP 缓存。
-// resolveAccessLogRegion resolves the region name for an access-log remote address.
-// mmdb Lookup 本身是内存映射 trie 查找（微秒级），无需再建应用层 IP 缓存。
 func resolveAccessLogRegion(ctx context.Context, rawIP string) string {
 	normalizedIP := normalizeAccessLogIP(rawIP)
 	if normalizedIP == "" {

@@ -18,12 +18,11 @@ import (
 	"strconv"
 	"strings"
 
-	appconfig "github.com/Rain-kl/OpenFlare/internal/apps/config"
-	"github.com/Rain-kl/OpenFlare/internal/apps/user"
+	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
+	cpidentity "github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages/internal/store"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-
-	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/pagesarchive"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -73,7 +72,7 @@ func isUniqueConstraintError(err error) bool {
 
 func resolvePagesLimits(ctx context.Context) pagesLimits {
 	packageMB := defaultPagesMaxPackageSizeMB
-	if value, err := appconfig.IntValue(ctx, model.ConfigKeyPagesMaxPackageSizeMB); err == nil && value > 0 {
+	if value, err := settings.GetIntByKey(ctx, model.ConfigKeyPagesMaxPackageSizeMB); err == nil && value > 0 {
 		packageMB = value
 	}
 	if packageMB > maxPagesMaxPackageSizeMB {
@@ -81,7 +80,7 @@ func resolvePagesLimits(ctx context.Context) pagesLimits {
 	}
 
 	historyCount := defaultPagesMaxHistoryCount
-	if value, err := appconfig.IntValue(ctx, model.ConfigKeyPagesMaxHistoryCount); err == nil {
+	if value, err := settings.GetIntByKey(ctx, model.ConfigKeyPagesMaxHistoryCount); err == nil {
 		historyCount = max(value, 0)
 	}
 
@@ -273,7 +272,7 @@ func ingestPagesDeploymentPackageWithSource(
 	fileName string,
 	format pagesarchive.Format,
 ) (upload.IngestResult, error) {
-	systemUserID := user.SystemUserID(ctx)
+	systemUserID := cpidentity.GetSystemUser(ctx).ID
 	accessMode := 0
 	extension := pagesarchive.NormalizeNameExtension(fileName, format)
 	extra := map[string]any{

@@ -103,11 +103,10 @@ pub fn ip_in_cidr(ip: &str, cidr: &str) -> bool {
     }
 }
 
-pub fn cookie_value(cookie: &str, name: &str) -> Option<String> {
-    cookie.split(';').find_map(|part| {
-        let part = part.trim();
-        let (key, value) = part.split_once('=')?;
-        (key == name).then(|| value.to_owned())
+pub fn cookie_values<'a>(cookie: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
+    cookie.split(';').filter_map(move |part| {
+        let (key, value) = part.trim().split_once('=')?;
+        (key == name).then_some(value)
     })
 }
 pub fn unix_now() -> u64 {
@@ -641,6 +640,77 @@ mod tests {
             410
         );
     }
+
+    #[test]
+    fn pow_valid_session_checks_all_matching_cookies() {
+        let mut route = route();
+        route.pow_enabled = true;
+        route.pow = Some(PoWConfig {
+            difficulty: 1,
+            session_ttl: 600,
+            challenge_ttl: 300,
+            ..Default::default()
+        });
+        let state = PowState::default();
+        let context = context();
+
+        let solve = |now| {
+            let (id, challenge) = state
+                .issue(route.pow.as_ref().unwrap(), &route, &context, now)
+                .unwrap();
+            let mut nonce = 0;
+            let hash = loop {
+                let hash = hex(Sha256::digest(
+                    format!("{}{}", challenge.data, nonce).as_bytes(),
+                ));
+                if hash.starts_with('0') {
+                    break hash;
+                }
+                nonce += 1;
+            };
+            state
+                .verify(&route, &context, &id, &hash, &nonce.to_string(), now)
+                .unwrap()
+                .0
+        };
+
+        let expired_token = solve(100);
+        let valid_token = solve(800);
+        let stale_and_valid = format!("other=1; {POW_COOKIE}=stale; {POW_COOKIE}={valid_token}");
+        assert_eq!(
+            state.valid_session(&context.host, &stale_and_valid, 801),
+            Some(valid_token.clone())
+        );
+
+        let expired_and_valid = format!(
+            "preexisting=1; {POW_COOKIE}={expired_token}; {POW_COOKIE}={valid_token}"
+        );
+        assert_eq!(
+            state.valid_session(&context.host, &expired_and_valid, 801),
+            Some(valid_token)
+        );
+        assert!(state
+            .valid_session(&context.host, &format!("{POW_COOKIE}={expired_token}"), 801)
+            .is_none());
+    }
+
+    #[test]
+    fn site_auth_validates_when_other_or_stale_cookies_precede_valid_cookie() {
+        let mut route = route();
+        route.site_auth_ttl_hours = 1;
+        route.site_auth_key = "secret".into();
+        let expiry = 500;
+        let signature = site_auth_signature(&route.site_auth_key, "example.com", expiry);
+        let mut req = context();
+        req.cookie = format!(
+            "other=1; {SITE_AUTH_COOKIE}=stale.bad; {SITE_AUTH_COOKIE}={expiry}.{signature}"
+        );
+        assert!(auth::valid_site_auth_cookie(&route, &req, 200));
+        assert_eq!(
+            strip_site_auth_cookie(&req.cookie),
+            "other=1"
+        );
+    }
     #[test]
     fn pages_paths_are_contained_and_api_target_is_rewritten() {
         let deployment = PagesDeployment {
@@ -656,5 +726,20 @@ mod tests {
             "https://api.example.com/v1/users?x=1"
         );
         assert!(pages_resolve(&deployment, Path::new("/tmp/pages"), "/../etc/passwd").is_none());
+    }
+    #[test]
+    fn waf_whitelist_matches_domains_case_insensitively() {
+        let doc = WafDocument {
+            request_whitelist: vec![crate::protocol::config::WafWhitelistEntry {
+                domain: "API.Example.COM".into(),
+                path: "/healthz".into(),
+                path_match: crate::protocol::config::WafPathMatch::Exact,
+            }],
+            ..Default::default()
+        };
+        let compiled = waf::compile(&doc).expect("compile waf");
+        assert!(compiled.is_whitelisted("api.example.com", "/healthz"));
+        assert!(compiled.is_whitelisted("API.EXAMPLE.COM", "/healthz"));
+        assert!(!compiled.is_whitelisted("other.example.com", "/healthz"));
     }
 }

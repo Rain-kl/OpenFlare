@@ -13,9 +13,13 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
+	"github.com/Rain-kl/OpenFlare/pkg/httppool"
 	"github.com/oschwald/maxminddb-golang"
 )
+
+const mmdbDownloadTimeout = 60 * time.Second
 
 // GeoIPURL is the default download URL for the MaxMind GeoLite2 country database.
 var GeoIPURL = "https://raw.githubusercontent.com/Loyalsoldier/geoip/release/GeoLite2-Country.mmdb"
@@ -143,7 +147,7 @@ func DownloadMaxMindDatabase(ctx context.Context, dbFilePath string, downloadURL
 	if err != nil {
 		return fmt.Errorf("failed to initiate MaxMind database download: %w", err)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httppool.NewClient(mmdbDownloadTimeout).Do(req)
 	if err != nil {
 		return fmt.Errorf("failed to initiate MaxMind database download: %w", err)
 	}
