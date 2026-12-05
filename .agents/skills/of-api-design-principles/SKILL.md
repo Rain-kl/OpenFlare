@@ -24,7 +24,7 @@ description: "OpenFlare 项目专用：当设计新 HTTP/WebSocket API、评审�
 
 | 路径前缀 | 调用方与定位 | 鉴权与关键中间件 | 路由入口 |
 | :--- | :--- | :--- | :--- |
-| `/api/v1/d/...` | OpenFlare 控制面核心业务（节点、流量、DNS、SmartDNS、Tunnel、TLS、Pages、Compute 等） | `oauth.LoginRequired()` + `admin.LoginAdminRequired()` + `config_version.WakeAfterWrite` | `internal/router/v1/openflare_console.go` 等 |
+| `/api/v1/d/...` | OpenFlare 控制面核心业务（节点、流量、DNS、SmartDNS、Tunnel、TLS、Pages、Compute 等） | `oauth.LoginRequired()` + `admin.LoginAdminRequired()` + `publication.WakeAfterWrite` | `internal/router/v1/openflare_console.go` 等 |
 | `/api/v1/admin/...` | 系统级管理（用户、系统设置、任务、数据库控制台等） | `oauth.LoginRequired()` + `admin.LoginAdminRequired()` | `internal/router/v1/admin.go` |
 | `/api/v1/user/...` | 普通登录用户基础接口（OAuth、上传等） | `oauth.LoginRequired()` | `internal/router/v1/user.go` |
 | `/api/v1/public/...` | 公开配置、验证码、健康检查等 | 公开（按需限流 / Captcha） | `internal/router/v1/user.go` |
@@ -96,7 +96,7 @@ description: "OpenFlare 项目专用：当设计新 HTTP/WebSocket API、评审�
 ### 4. 版本升级与 Edge Agent N-1 兼容窗口
 
 - 仅当发生破坏性契约变更（响应结构重组、认证方式更换、分页结构改变）时，才引入新主版本路径（如 `/api/v2/...`，对应 `internal/router/v2/`）。
-- 新旧版本路由**共享下层 `logics.go` / `service.go` 与 `repository`**，只在 Handler 与 DTO 适配层做转换，不复制业务逻辑。
+- 新旧版本路由**共享下层控制面模块用例（`internal/controlplane/*`）或业务层 `logics.go` / `service.go`**，只在 Handler 与 DTO 适配层做转换，不复制业务逻辑。
 - 对已部署在远端的边缘节点（`/api/v1/agent/...`、`/relay/...`、`/dns-agent/...`）：控制面必须保持至少 **N-1 版本的协议兼容**；废弃接口需在响应头或文档中明确迁移窗口，确认节点全部升级后再下线。
 
 ### 5. 并发控制、幂等性与多协议扩展

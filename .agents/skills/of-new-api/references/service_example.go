@@ -12,10 +12,9 @@ import (
 	"go.uber.org/zap"
 )
 
-// CustomService 示例业务 Service 结构体（通常放在 internal/apps/custom/service.go 中）
+// CustomService 示例业务编排结构体（当确需注入外部客户端等状态时使用）
 type CustomService struct {
-	// 这里可以注入数据库连接、配置对象或者其他基础服务的客户端
-	// 例如：db *gorm.DB
+	// 仅注入外部客户端或抽象依赖；严禁跨模块持有或暴露 *gorm.DB。
 }
 
 // NewCustomService 创建 CustomService 实例的构造函数
@@ -38,7 +37,7 @@ func (s *CustomService) ProcessBusinessData(ctx context.Context, userID int64, p
 		zap.String("payload", payload),
 	)
 
-	// 这里可以包含数据库读写、事务控制、或者远程 API 调用等复杂逻辑。
+	// 持久化操作请下沉到所属模块的 internal/store 或控制面用例，跨模块事务通过 db.WithinTx(ctx, fn) 传播。
 	result := fmt.Sprintf("Success processed data for user %d: %s", userID, payload)
 
 	return result, nil

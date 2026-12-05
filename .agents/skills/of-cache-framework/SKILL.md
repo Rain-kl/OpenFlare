@@ -28,7 +28,7 @@ description: "Wavelet 项目专用：当新增或修改业务缓存（RAM/Redis/
 | :--- | :--- | :--- |
 | L1 本地 | `pkg/cache/ram`（Otter v2） | 进程内热数据，最低延迟 |
 | L2 共享 | Redis `db.GetJSON` / `SetJSON` / `HSetJSON` + `db.PrefixedKey` | 跨节点共享，带 TTL 或写穿 |
-| L3 权威 | PostgreSQL via `db.DB(ctx)` | 唯一数据源 |
+| L3 权威 | PostgreSQL / SQLite | 唯一数据源（由所属模块 `internal/store` 或基础设施包经 `db.DB(ctx)` 访问；`controlplane` / `apps/openflare` 严禁在 `internal/store` 外直调 `db.DB(`） |
 
 ### 读路径模板
 
@@ -120,8 +120,8 @@ func startThingCacheInvalidationListener() {
 | :--- | :--- | :--- | :--- | :--- |
 | 系统配置 | `internal/infra/settings/cache.go` | `pkg/cache/store` | ❌ 无 Redis 缓存 | `system:config_broadcast` (别名 `system:config_invalidation`) ✅ |
 | CAPTCHA 运行时 | `apps/cap/runtime_settings.go` | atomic.Pointer | （借配置 Redis） | 订阅 `system:config_invalidation` ✅ |
-| 上传元数据 | `apps/upload/cache/meta_cache.go` | Otter | Redis JSON | `upload:meta_invalidation` ✅ |
-| 上传访问白名单 | `apps/upload/cache/access_cache.go` | 进程内 TTL | （借配置读路径） | `upload:file_access_invalidation` ✅ |
+| 上传元数据 | `internal/apps/upload/meta_cache.go` | Otter | Redis JSON | `upload:meta_invalidation` ✅ |
+| 上传访问白名单 | `internal/apps/upload/access_cache.go` | 进程内 TTL | （借配置读路径） | `upload:file_access_invalidation` ✅ |
 | Auth Source | `internal/controlplane/identity/internal/store/auth_source_cache.go` | Otter | Redis JSON | `oauth:auth_source_invalidation` ✅ |
 | OAuth 用户/Token | `apps/oauth/cache.go` | 自研 map | Redis JSON | ❌ 无 pub/sub（历史债） |
 | 推送渠道 | `internal/apps/admin/push/internal/store/push_channel.go` | 无 | Redis JSON | ❌ 仅 Redis Del |
