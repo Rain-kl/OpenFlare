@@ -481,8 +481,7 @@ export function FileStats() {
                                 name as keyof typeof statsChartConfig
                               ];
                             const label = configObj?.label || name;
-                            const color =
-                              configObj?.color || 'var(--muted)';
+                            const color = configObj?.color || 'var(--muted)';
                             return (
                               <>
                                 <div className='flex items-center gap-1.5'>
@@ -573,8 +572,7 @@ export function FileStats() {
                                 name as keyof typeof statsChartConfig
                               ];
                             const label = configObj?.label || name;
-                            const color =
-                              configObj?.color || 'var(--muted)';
+                            const color = configObj?.color || 'var(--muted)';
                             return (
                               <>
                                 <div className='flex items-center gap-1.5'>
