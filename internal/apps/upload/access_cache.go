@@ -15,7 +15,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
-	"github.com/Rain-kl/OpenFlare/pkg/util"
+	"github.com/redis/go-redis/v9"
 )
 
 const fileAccessInvalidationChannel = "upload:file_access_invalidation"
@@ -71,11 +71,13 @@ type migrationAccessState struct {
 }
 
 var (
-	accessListenerMu     sync.Mutex
-	accessListenerOnce   sync.Once
-	accessListenerCtx    context.Context
-	accessListenerCancel context.CancelFunc
-	accessListenerDone   chan struct{}
+	accessListener = db.NewPubSubListener(
+		[]string{objectstore.ConfigInvalidationChannel, fileAccessInvalidationChannel},
+		0,
+		func(_ context.Context, _ *redis.Message) {
+			ResetAccessCaches()
+		},
+	)
 
 	fileAccessWhitelistCache = newTTLSnapshotCache[map[string]struct{}](accessCacheTTL)
 	migrationAccessCache     = newTTLSnapshotCache[migrationAccessState](accessCacheTTL)
@@ -89,72 +91,18 @@ func ResetAccessCaches() {
 
 // PublishAccessCacheInvalidation broadcasts upload access cache eviction to all nodes.
 func PublishAccessCacheInvalidation(ctx context.Context) {
-	if db.Redis == nil {
-		return
-	}
-	if err := db.Redis.Publish(ctx, fileAccessInvalidationChannel, "reset").Err(); err != nil {
+	if err := db.PublishInvalidation(ctx, fileAccessInvalidationChannel, "reset"); err != nil {
 		logger.WarnF(ctx, "Failed to publish upload access cache invalidation: %v", err)
 	}
 }
 
-func ensureAccessCacheListener() {
-	if db.Redis == nil {
-		return
-	}
-	accessListenerOnce.Do(startAccessCacheInvalidationListener)
+func ensureAccessCacheListener(ctx context.Context) {
+	accessListener.Ensure(ctx)
 }
 
-func startAccessCacheInvalidationListener() {
-	redisClient := db.Redis
-	if redisClient == nil {
-		return
-	}
-
-	accessListenerMu.Lock()
-	accessListenerCtx, accessListenerCancel = context.WithCancel(context.Background())
-	ctx := accessListenerCtx
-	done := make(chan struct{})
-	accessListenerDone = done
-	accessListenerMu.Unlock()
-
-	util.Go(func() {
-		defer close(done)
-		pubsub := redisClient.Subscribe(
-			ctx,
-			objectstore.ConfigInvalidationChannel,
-			fileAccessInvalidationChannel,
-		)
-		defer func() {
-			_ = pubsub.Close()
-		}()
-
-		util.Go(func() {
-			<-ctx.Done()
-			_ = pubsub.Close()
-		})
-
-		for range pubsub.Channel() {
-			ResetAccessCaches()
-		}
-	})
-}
-
-// StopAccessCacheListener stops the Redis Pub/Sub subscription listener and resets the sync.Once guard.
+// StopAccessCacheListener stops the Redis Pub/Sub subscription listener and resets the start guard.
 func StopAccessCacheListener() {
-	accessListenerMu.Lock()
-	cancel := accessListenerCancel
-	done := accessListenerDone
-	accessListenerCancel = nil
-	accessListenerDone = nil
-	accessListenerMu.Unlock()
-
-	if cancel != nil {
-		cancel()
-		if done != nil {
-			<-done
-		}
-	}
-	accessListenerOnce = sync.Once{}
+	accessListener.Stop()
 }
 
 func isFilePublic(ctx context.Context, uploadType string) bool {
@@ -164,7 +112,7 @@ func isFilePublic(ctx context.Context, uploadType string) bool {
 }
 
 func loadFileAccessWhitelist(ctx context.Context) map[string]struct{} {
-	ensureAccessCacheListener()
+	ensureAccessCacheListener(ctx)
 	return fileAccessWhitelistCache.get(ctx, fetchFileAccessWhitelist)
 }
 
@@ -208,7 +156,7 @@ func parseCommaSeparatedWhitelist(value string) []string {
 }
 
 func loadMigrationAccessState(ctx context.Context) migrationAccessState {
-	ensureAccessCacheListener()
+	ensureAccessCacheListener(ctx)
 	return migrationAccessCache.get(ctx, buildMigrationAccessState)
 }
 

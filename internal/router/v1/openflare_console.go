@@ -4,6 +4,8 @@
 package v1
 
 import (
+	"net/http"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/admin"
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/apply_log"
@@ -22,8 +24,21 @@ func openFlareAdminMiddlewares() []gin.HandlerFunc {
 	return []gin.HandlerFunc{oauth.LoginRequired(), admin.LoginAdminRequired()}
 }
 
+func wakeAfterWrite(c *gin.Context) {
+	c.Next()
+	if c.IsAborted() {
+		return
+	}
+	switch c.Request.Method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		if c.Writer.Status() >= http.StatusOK && c.Writer.Status() < http.StatusMultipleChoices {
+			publication.RequestRefresh()
+		}
+	}
+}
+
 func registerOpenFlareConsoleRoutes(apiV1Router *gin.RouterGroup) {
-	group := apiV1Router.Group("/d", publication.WakeAfterWrite)
+	group := apiV1Router.Group("/d", wakeAfterWrite)
 	registerOpenFlareSystemRoutes(group)
 	registerOpenFlareTrafficRoutes(group)
 	registerOpenFlareNodeRoutes(group)

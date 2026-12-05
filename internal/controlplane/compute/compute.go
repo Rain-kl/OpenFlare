@@ -16,11 +16,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/compute/internal/store"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/computepackage"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -135,7 +135,7 @@ func DeleteProjectWithRefCheck(
 	for _, uploadID := range removedUploads {
 		upload.InvalidateUploadMetaCache(ctx, uploadID)
 	}
-	websocket.NotifyAgentConfigChanged(ctx)
+	listener.EmitAgentConfigChanged(ctx, listener.AgentConfigChanged{})
 	return nil
 }
 
@@ -161,7 +161,8 @@ func GetDeploymentView(ctx context.Context, projectID, deploymentID uint) (Deplo
 	return deploymentViewFromStore(row), nil
 }
 
-func ingestDeployment(ctx context.Context, projectID uint, userID uint64, source deploymentSource) (Deployment, error) {
+// IngestDeployment validates, normalizes, and persists an immutable deployment package for projectID.
+func IngestDeployment(ctx context.Context, projectID uint, userID uint64, source DeploymentSource) (Deployment, error) {
 	ctx = db.WithPrimaryReads(ctx)
 	project, err := store.GetProject(ctx, projectID)
 	if err != nil {
@@ -300,7 +301,7 @@ func DeployTarget(ctx context.Context, ownerID uint64, projectID uint, input Dep
 	if err != nil {
 		return Project{}, err
 	}
-	websocket.NotifyAgentConfigChanged(ctx)
+	listener.EmitAgentConfigChanged(ctx, listener.AgentConfigChanged{})
 	return projectFromStore(projectRow), nil
 }
 
@@ -310,7 +311,7 @@ func RevokeProject(ctx context.Context, ownerID uint64, projectID uint, revision
 	if err != nil {
 		return Project{}, err
 	}
-	websocket.NotifyAgentConfigChanged(ctx)
+	listener.EmitAgentConfigChanged(ctx, listener.AgentConfigChanged{})
 	return projectFromStore(row), nil
 }
 
@@ -320,7 +321,7 @@ func ChangeRuntime(ctx context.Context, ownerID uint64, projectID uint, input Ru
 	if err != nil {
 		return Project{}, err
 	}
-	websocket.NotifyAgentConfigChanged(ctx)
+	listener.EmitAgentConfigChanged(ctx, listener.AgentConfigChanged{})
 	return projectFromStore(row), nil
 }
 

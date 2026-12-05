@@ -52,5 +52,6 @@ var allCmd = &cobra.Command{
 		})
 
 		wg.Wait()
+		shutdownBootstrap()
 	},
 }

@@ -20,7 +20,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/automation"
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
-	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	"github.com/gin-gonic/gin"
 )
 
@@ -121,7 +120,7 @@ func registerAdminIAMRoutes(adminRouter *gin.RouterGroup) {
 // registerAdminConfigRoutes registers system configurations and template settings.
 func registerAdminConfigRoutes(adminRouter *gin.RouterGroup) {
 	// System configs
-	configs := adminRouter.Group("/system-configs", publication.WakeAfterWrite)
+	configs := adminRouter.Group("/system-configs", wakeAfterWrite)
 	{
 		configs.GET("", system_config.ListSystemConfigs)
 		configs.POST("", system_config.CreateSystemConfig)

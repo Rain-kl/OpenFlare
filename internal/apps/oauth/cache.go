@@ -7,14 +7,12 @@ import (
 	"context"
 	"errors"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/pkg/cache/ram"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
-	"github.com/Rain-kl/OpenFlare/pkg/util"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -27,30 +25,21 @@ var (
 	errCacheMiss = errors.New("cache miss")
 	userRAM      = ram.MustNew[uint64, *identity.User](ram.Options{MaximumSize: 2048})
 
-	userCacheListenerMu sync.Mutex
-	userCachePubSub     *redis.PubSub
-	userCacheDone       chan struct{}
-)
-
-func ensureUserCacheListener(ctx context.Context) {
-	userCacheListenerMu.Lock()
-	defer userCacheListenerMu.Unlock()
-	if db.Redis == nil || userCachePubSub != nil {
-		return
-	}
-	pubsub := db.Redis.Subscribe(context.WithoutCancel(ctx), db.PrefixedKey(oauthUserInvalidationChannel))
-	done := make(chan struct{})
-	userCachePubSub, userCacheDone = pubsub, done
-	util.Go(func() {
-		defer close(done)
-		for msg := range pubsub.Channel() {
+	userCacheListener = db.NewPubSubListener(
+		[]string{oauthUserInvalidationChannel},
+		0,
+		func(_ context.Context, msg *redis.Message) {
 			if msg.Payload == "" || msg.Payload == "*" || msg.Payload == "reset" {
 				userRAM.InvalidateAll()
 			} else if id, err := strconv.ParseUint(msg.Payload, 10, 64); err == nil {
 				userRAM.Invalidate(id)
 			}
-		}
-	})
+		},
+	)
+)
+
+func ensureUserCacheListener(ctx context.Context) {
+	userCacheListener.Ensure(ctx)
 }
 
 func userCacheKey(userID uint64) string {
@@ -95,8 +84,7 @@ func InvalidateCachedUser(ctx context.Context, userID uint64) {
 		if err := db.Redis.Del(ctx, db.PrefixedKey(userCacheKey(userID))).Err(); err != nil {
 			logger.WarnF(ctx, "[OAuthCache] Redis delete failed for user %d: %v", userID, err)
 		}
-		channel := db.PrefixedKey(oauthUserInvalidationChannel)
-		if err := db.Redis.Publish(ctx, channel, strconv.FormatUint(userID, 10)).Err(); err != nil {
+		if err := db.PublishInvalidation(ctx, oauthUserInvalidationChannel, strconv.FormatUint(userID, 10)); err != nil {
 			logger.WarnF(ctx, "[OAuthCache] Pub/Sub invalidation failed for user %d: %v", userID, err)
 		}
 	}
@@ -104,14 +92,7 @@ func InvalidateCachedUser(ctx context.Context, userID uint64) {
 
 // StopOauthCacheListener stops the account cache subscription.
 func StopOauthCacheListener() {
-	userCacheListenerMu.Lock()
-	defer userCacheListenerMu.Unlock()
-	if userCachePubSub != nil {
-		// The listener exits after the subscription is closed.
-		_ = userCachePubSub.Close()
-		<-userCacheDone
-		userCachePubSub, userCacheDone = nil, nil
-	}
+	userCacheListener.Stop()
 }
 
 // ResetOauthRAMCacheForTest clears only the process-local RAM cache.

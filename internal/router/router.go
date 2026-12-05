@@ -16,15 +16,15 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/apps/health"
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
-	"github.com/Rain-kl/OpenFlare/internal/platform/bootstrap"
 	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
 	router_root "github.com/Rain-kl/OpenFlare/internal/router/root"
 	v1 "github.com/Rain-kl/OpenFlare/internal/router/v1"
-	otel_trace "github.com/Rain-kl/OpenFlare/pkg/trace"
 	"github.com/Rain-kl/OpenFlare/pkg/util"
 	"github.com/gin-contrib/sessions"
+	"github.com/gin-contrib/sessions/cookie"
 	"github.com/gin-contrib/sessions/redis"
 	"github.com/gin-gonic/gin"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
@@ -42,9 +42,10 @@ func Serve(onStarted func()) {
 	// Legacy OpenFlare list endpoints register both /resource and /resource/; disable auto slash redirects.
 	r.RedirectTrailingSlash = false
 	r.Use(gin.Recovery())
+	r.Use(health.TrackHTTP())
 	r.Use(corsMiddleware())
 	r.Use(sessions.Sessions(config.Config.App.SessionCookieName, initSessionStore()))
-	r.Use(otelgin.Middleware(config.Config.App.AppName), errorHandlerMiddleware(), loggerMiddleware())
+	r.Use(otelgin.Middleware(config.Config.App.AppName, otelgin.WithFilter(shouldTraceRequest)), errorHandlerMiddleware(), loggerMiddleware())
 
 	registerRoutes(r)
 
@@ -75,23 +76,36 @@ func Serve(onStarted func()) {
 	<-quit
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), time.Duration(config.Config.App.GracefulShutdownTimeout)*time.Second)
-
-	otel_trace.Shutdown(shutdownCtx)
+	defer cancel()
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("[API] server forced to shutdown: %v\n", err)
-		bootstrap.Stop(shutdownCtx)
-		cancel()
-		os.Exit(1)
 	}
-	bootstrap.Stop(shutdownCtx)
-	cancel()
 
 	log.Println("[API] server exited")
 }
 
+func isOperationalProbePath(path string) bool {
+	prefix := config.Config.App.APIPrefix
+	return path == prefix+"/health" || path == prefix+"/readyz" || path == "/readyz" || path == "/metrics"
+}
+
+func shouldTraceRequest(req *http.Request) bool {
+	if req == nil || req.URL == nil {
+		return true
+	}
+	return !isOperationalProbePath(req.URL.Path)
+}
+
 func initSessionStore() sessions.Store {
 	cfg := config.Config.Redis
+	if !cfg.Enabled {
+		log.Println("[API] Redis is disabled, using cookie-backed session store")
+		sessionStore := cookie.NewStore([]byte(config.Config.App.SessionSecret))
+		sessionStore.Options(oauth.GetSessionOptions(config.Config.App.SessionAge))
+		return sessionStore
+	}
+
 	sessionAddr := "localhost:6379"
 	if len(cfg.Addrs) > 0 {
 		sessionAddr = cfg.Addrs[0]

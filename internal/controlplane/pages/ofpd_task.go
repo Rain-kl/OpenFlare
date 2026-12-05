@@ -11,8 +11,8 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages/internal/store"
 
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
+	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/google/uuid"
 )
@@ -83,7 +83,7 @@ func (*ofpdBackfillHandler) Execute(ctx context.Context, payload []byte) (*task.
 		}
 		return nil, err
 	}
-	websocket.NotifyAgentConfigChanged(ctx)
+	listener.EmitAgentConfigChanged(ctx, listener.AgentConfigChanged{})
 	return &task.TaskResult{Message: "Pages delivery artifact prepared"}, nil
 }
 

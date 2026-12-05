@@ -10,8 +10,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	cppages "github.com/Rain-kl/OpenFlare/internal/controlplane/pages"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -38,21 +40,20 @@ func doPagesRequest(router http.Handler, method, path string, payload any) *http
 }
 
 func TestPagesHandlerErrorMappingAndDBSanitization(t *testing.T) {
-	cleanup := setupPagesTestDB(t)
-	defer cleanup()
+	testdb.OpenMigratedSQLite(t)
 	router := newPagesTestRouter()
 
 	invalid := doPagesRequest(router, http.MethodPost, "/pages", Input{Name: "  "})
 	assert.Equal(t, http.StatusBadRequest, invalid.Code, invalid.Body.String())
-	assert.Contains(t, invalid.Body.String(), errPagesNameRequired)
+	assert.Contains(t, invalid.Body.String(), cppages.ErrPagesNameRequired)
 
 	missing := doPagesRequest(router, http.MethodGet, "/pages/99999", nil)
 	assert.Equal(t, http.StatusNotFound, missing.Code, missing.Body.String())
-	assert.Contains(t, missing.Body.String(), errPagesProjectNotFound)
+	assert.Contains(t, missing.Body.String(), cppages.ErrPagesProjectNotFound)
 
 	db.SetDB(nil)
 	failure := doPagesRequest(router, http.MethodGet, "/pages", nil)
 	assert.Equal(t, http.StatusInternalServerError, failure.Code, failure.Body.String())
-	assert.Contains(t, failure.Body.String(), errPagesOperationFailed)
+	assert.Contains(t, failure.Body.String(), cppages.ErrPagesOperationFailed)
 	assert.NotContains(t, failure.Body.String(), "database")
 }

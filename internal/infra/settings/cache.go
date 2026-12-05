@@ -7,16 +7,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"sync"
-	"sync/atomic"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/pkg/cache/ram"
-	"github.com/Rain-kl/OpenFlare/pkg/util"
 )
 
 const (
@@ -89,83 +87,30 @@ func (ConfigLoader) LoadOne(ctx context.Context, configType string, key string) 
 	}, nil
 }
 
-var (
-	systemConfigListenerMu      sync.Mutex
-	systemConfigListenerStarted atomic.Bool
-	systemConfigListenerCancel  context.CancelFunc
-	systemConfigListenerDone    chan struct{}
+var systemConfigListener = db.NewPubSubListener(
+	[]string{SystemConfigBroadcastChannel},
+	0,
+	func(_ context.Context, msg *redis.Message) {
+		var payload systemConfigBroadcastMessage
+		if err := json.Unmarshal([]byte(msg.Payload), &payload); err != nil {
+			ram.UpdateTypeItems(ConfigCacheType, nil)
+			return
+		}
+		if payload.Key == "*" || payload.Key == "" {
+			ram.UpdateTypeItems(payload.Type, nil)
+			return
+		}
+		ram.Delete(payload.Type, payload.Key)
+	},
 )
 
-func ensureSystemConfigCacheListener() {
-	if systemConfigListenerStarted.Load() {
-		return
-	}
-	systemConfigListenerMu.Lock()
-	defer systemConfigListenerMu.Unlock()
-	if systemConfigListenerStarted.Load() {
-		return
-	}
-	startSystemConfigCacheInvalidationListenerLocked()
-	systemConfigListenerStarted.Store(true)
-}
-
-func startSystemConfigCacheInvalidationListenerLocked() {
-	if db.Redis == nil {
-		return
-	}
-
-	listenerCtx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	systemConfigListenerCancel = cancel
-	systemConfigListenerDone = done
-
-	redisClient := db.Redis // 捕获当前客户端：goroutine 不读可变全局，避免与测试置空 db.Redis 竞争
-	util.Go(func() {
-		defer close(done)
-
-		pubsub := redisClient.Subscribe(listenerCtx, SystemConfigBroadcastChannel)
-		defer func() {
-			_ = pubsub.Close()
-		}()
-
-		util.Go(func() {
-			<-listenerCtx.Done()
-			_ = pubsub.Close()
-		})
-
-		for msg := range pubsub.Channel() {
-			var payload systemConfigBroadcastMessage
-			if err := json.Unmarshal([]byte(msg.Payload), &payload); err != nil {
-				ram.UpdateTypeItems(ConfigCacheType, nil)
-				continue
-			}
-
-			key := payload.Key
-			if key == "*" || key == "" {
-				ram.UpdateTypeItems(payload.Type, nil)
-			} else {
-				ram.Delete(payload.Type, key)
-			}
-		}
-	})
+func ensureSystemConfigCacheListener(ctx context.Context) {
+	systemConfigListener.Ensure(ctx)
 }
 
 // StopSystemConfigCacheListener stops the Redis Pub/Sub subscription listener and resets the start guard.
 func StopSystemConfigCacheListener() {
-	systemConfigListenerMu.Lock()
-	cancel := systemConfigListenerCancel
-	done := systemConfigListenerDone
-	systemConfigListenerCancel = nil
-	systemConfigListenerDone = nil
-	systemConfigListenerStarted.Store(false)
-	systemConfigListenerMu.Unlock()
-
-	if cancel != nil {
-		cancel()
-		if done != nil {
-			<-done
-		}
-	}
+	systemConfigListener.Stop()
 }
 
 func determineTTL(key string) time.Duration {
@@ -179,7 +124,7 @@ func determineTTL(key string) time.Duration {
 
 // InvalidateSystemConfigCache triggers a broadcast to refresh the cache for key.
 func InvalidateSystemConfigCache(ctx context.Context, key string) error {
-	ensureSystemConfigCacheListener() //nolint:contextcheck // background pub/sub listener outlives caller request context
+	ensureSystemConfigCacheListener(ctx)
 
 	// Invalidate local cache synchronously first
 	ram.Delete(ConfigCacheType, key)
@@ -194,7 +139,7 @@ func InvalidateSystemConfigCache(ctx context.Context, key string) error {
 
 // InvalidateAllSystemConfigCaches triggers a broadcast to refresh the entire config cache.
 func InvalidateAllSystemConfigCaches(ctx context.Context) error {
-	ensureSystemConfigCacheListener() //nolint:contextcheck // background pub/sub listener outlives caller request context
+	ensureSystemConfigCacheListener(ctx)
 
 	// Invalidate all items of type ConfigCacheType synchronously first
 	ram.UpdateTypeItems(ConfigCacheType, nil)
@@ -208,14 +153,11 @@ func InvalidateAllSystemConfigCaches(ctx context.Context) error {
 }
 
 func publishSystemConfigBroadcast(ctx context.Context, configType string, key string) {
-	if db.Redis == nil {
-		return
-	}
 	payload, err := json.Marshal(systemConfigBroadcastMessage{Type: configType, Key: key})
 	if err != nil {
 		return
 	}
-	_ = db.Redis.Publish(ctx, SystemConfigBroadcastChannel, payload).Err()
+	_ = db.PublishInvalidation(ctx, SystemConfigBroadcastChannel, payload)
 }
 
 // ResetSystemConfigRAMCacheForTest clears only the process-local RAM cache.
