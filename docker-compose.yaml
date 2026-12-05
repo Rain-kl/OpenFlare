@@ -1,32 +1,20 @@
 services:
   openflare:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile
-      args:
-        VERSION: v0.9.9
-#    image: ghcr.io/rain-kl/openflare:latest
+    image: ghcr.io/rain-kl/openflare:latest
     restart: unless-stopped
     env_file: .env
     environment:
       TZ: ${TZ:-Asia/Shanghai}
-      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://jaeger:4317}
-      OTEL_EXPORTER_OTLP_INSECURE: ${OTEL_EXPORTER_OTLP_INSECURE:-true}
-      OTEL_SAMPLING_RATE: ${OTEL_SAMPLING_RATE:-0.0}
     ports:
       - "3000:3000"
     volumes:
-      - ./uploads:/app/uploads
-      - ./data/sqlite:/app/data
+      - openflare_uploads:/app/uploads
+      - openflare_data:/app/data
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-      clickhouse:
-        condition: service_healthy
-      jaeger:
-        condition: service_started
 
   postgres:
     image: postgres:17-alpine
@@ -36,7 +24,7 @@ services:
       POSTGRES_USER: ${DB_USERNAME:-openflare}
       POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
     volumes:
-      - ./data/postgres_data:/var/lib/postgresql/data
+      - openflare_postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-openflare} -d ${DB_NAME:-openflare}"]
       interval: 10s
@@ -46,108 +34,18 @@ services:
   redis:
     image: valkey/valkey:8.0-alpine
     restart: unless-stopped
-    environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
-    command:
-      - /bin/sh
-      - -c
-      - |
-        set -- valkey-server --appendonly yes
-        if [ -n "$$REDIS_PASSWORD" ]; then
-          set -- "$$@" --requirepass "$$REDIS_PASSWORD"
-        fi
-        exec docker-entrypoint.sh "$$@"
+    command: ["valkey-server", "--appendonly", "yes"]
     volumes:
-      - ./data/valkey:/data
+      - openflare_redis_data:/data
     healthcheck:
-      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" valkey-cli ping | grep -qx PONG']
+      test: ["CMD", "valkey-cli", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 5s
 
-  jaeger:
-    image: jaegertracing/jaeger:${JAEGER_VERSION:-2.19.0}
-    restart: unless-stopped
-    environment:
-      TZ: ${TZ:-Asia/Shanghai}
-    ports:
-      - "127.0.0.1:${JAEGER_UI_PORT:-16686}:16686"
-
-  clickhouse:
-    image: clickhouse/clickhouse-server:25.3-alpine
-    restart: unless-stopped
-    environment:
-      CLICKHOUSE_DB: ${CLICKHOUSE_NAME:-openflare}
-      CLICKHOUSE_USER: ${CLICKHOUSE_USERNAME:-default}
-      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
-      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
-      TZ: ${TZ:-Asia/Shanghai}
-    ulimits:
-      nofile:
-        soft: 262144
-        hard: 262144
-    volumes:
-      - ./data/clickhouse_data:/var/lib/clickhouse
-      - ./config/clickhouse/performance.xml:/etc/clickhouse-server/config.d/performance.xml:ro
-    healthcheck:
-      test: ["CMD", "clickhouse-client", "--user", "${CLICKHOUSE_USERNAME:-default}", "--password", "${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}", "--query", "SELECT 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 15s
-
-  edge:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.edge
-    container_name: openflare-edge
-    restart: unless-stopped
-    cap_add:
-      - NET_RAW
-    ports:
-      - "${OPENFLARE_EDGE_HTTP_PORT:-8080}:8080"
-      - "${OPENFLARE_EDGE_TLS_PORT:-8443}:8443"
-    volumes:
-      - ./data/edge:/var/lib/openflare-edge
-    environment:
-      OPENFLARE_EDGE_SERVER_URL: ${OPENFLARE_EDGE_SERVER_URL:-http://host.docker.internal:3000}
-      OPENFLARE_EDGE_TOKEN_TYPE: ${OPENFLARE_EDGE_TOKEN_TYPE:-discovery}
-      OPENFLARE_EDGE_TOKEN: ${OPENFLARE_EDGE_TOKEN:-}
-      RUST_LOG: ${OPENFLARE_EDGE_LOG_LEVEL:-info}
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-
-  flared:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.flared
-    container_name: openflare-flared
-    network_mode: "host"
-    restart: unless-stopped
-    volumes:
-      - ./data/flared/:/app/data
-    environment:
-      OPENFLARE_SERVER_URL: ${OPENFLARE_SERVER_URL:-http://host.docker.internal:3000}
-      OPENFLARE_TUNNEL_TOKEN: ${OPENFLARE_TUNNEL_TOKEN:-}
-
-  dns:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.dns
-    container_name: openflare-dns
-    restart: unless-stopped
-    ports:
-      - "${OPENFLARE_DNS_PORT:-53}:5353/udp"
-      - "${OPENFLARE_DNS_PORT:-53}:5353/tcp"
-    volumes:
-      - ./data/smartdns:/var/lib/openflare-dns
-    environment:
-      OPENFLARE_DNS_CONTROLLER_URL: ${OPENFLARE_DNS_CONTROLLER_URL:-http://host.docker.internal:3000}
-      OPENFLARE_DNS_DISCOVERY_TOKEN: ${OPENFLARE_DNS_DISCOVERY_TOKEN:-}
-      OPENFLARE_DNS_TOKEN: ${OPENFLARE_DNS_TOKEN:-}
-      OPENFLARE_DNS_PUBLIC_ADDR: ${OPENFLARE_DNS_PUBLIC_ADDR:-}
-      OPENFLARE_DNS_NAME: ${OPENFLARE_DNS_NAME:-Standalone SmartDNS}
-      RUST_LOG: ${OPENFLARE_DNS_LOG_LEVEL:-info,hickory_server=warn}
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+volumes:
+  openflare_uploads:
+  openflare_data:
+  openflare_postgres_data:
+  openflare_redis_data:
