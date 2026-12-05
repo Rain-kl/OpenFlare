@@ -37,3 +37,32 @@ docker compose run --rm --no-deps \
 1. 在所有 Server 实例同步更新 `app.session_secret` 或 `APP_SESSION_SECRET` 后重启服务（Docker Compose 执行 `docker compose up -d openflare`）。
 2. 登录控制台检查 **MCP** 标签页状态，并为既有 OAuth CLI / MCP 连接重新授权，确认无误后删除 `$rotation_secret_file`。
 3. 如需回滚，须先停服并同时恢复迁移前数据库备份与旧密钥；仅还原密钥会导致已重加密凭证无法解密。
+
+## 4. 特殊情况：旧密钥为占位符或配置已先改为新密钥
+
+生产模式（`APP_ENV=production`）会拒绝使用空值或占位符（如 `change-me-to-a-random-string-in-production`、`changeme`、`secret` 等）启动；若配置已先更新为新密钥，直接运行 `rotate-credentials` 也会因读取新密钥而无法解密旧数据。此时无须改回配置文件，在停服并备份数据库后，通过命令行临时传入 `APP_ENV=development` 与**旧密钥**执行迁移即可：
+
+- **二进制部署**：
+
+```sh
+rotation_secret_file="$HOME/.openflare-new-session-secret"
+(umask 077; set -C; printf '%s\n' '<你的新APP_SESSION_SECRET>' > "$rotation_secret_file")
+
+APP_ENV=development APP_SESSION_SECRET='<旧密钥>' \
+  openflare-server rotate-credentials --new-secret-file "$rotation_secret_file"
+
+APP_ENV=development APP_SESSION_SECRET='<旧密钥>' \
+  openflare-server rotate-credentials --new-secret-file "$rotation_secret_file" --apply
+```
+
+- **Docker Compose 部署**（先执行 `docker compose stop openflare`）：
+
+```sh
+docker compose run --rm --no-deps \
+  -e APP_ENV=development \
+  -e APP_SESSION_SECRET='<旧密钥>' \
+  -v "$rotation_secret_file:/run/secrets/new-session-secret:ro" \
+  openflare rotate-credentials --new-secret-file /run/secrets/new-session-secret --apply
+```
+
+迁移完成后删除 `$rotation_secret_file`，确认服务配置中为新密钥且 `APP_ENV=production` 后重启。
