@@ -42,3 +42,32 @@ docker compose run --rm --no-deps \
 1. Update `app.session_secret` or `APP_SESSION_SECRET` identically across all Server instances and start them (`docker compose up -d openflare` in Compose).
 2. Sign in, check the **MCP** tab, re-authorize any OAuth CLI/MCP grants, and delete `$rotation_secret_file`.
 3. To roll back, stop Server and restore both the pre-migration database backup and the old secret together; reverting the secret alone renders migrated records unreadable.
+
+## 4. Special Case: Weak Placeholder Secret or Config Already Updated
+
+Production mode (`APP_ENV=production`) rejects empty or placeholder secrets (such as `change-me-to-a-random-string-in-production`, `changeme`, or `secret`) at startup, and if you have already updated your config to the new secret, running `rotate-credentials` without overriding it will fail to decrypt old records. After stopping Server and backing up the database, pass `APP_ENV=development` and the **old secret** as one-off environment overrides without reverting your saved config:
+
+- **Binary deployment**:
+
+```sh
+rotation_secret_file="$HOME/.openflare-new-session-secret"
+(umask 077; set -C; printf '%s\n' '<your-new-APP_SESSION_SECRET>' > "$rotation_secret_file")
+
+APP_ENV=development APP_SESSION_SECRET='<old-secret>' \
+  openflare-server rotate-credentials --new-secret-file "$rotation_secret_file"
+
+APP_ENV=development APP_SESSION_SECRET='<old-secret>' \
+  openflare-server rotate-credentials --new-secret-file "$rotation_secret_file" --apply
+```
+
+- **Docker Compose deployment** (run `docker compose stop openflare` first):
+
+```sh
+docker compose run --rm --no-deps \
+  -e APP_ENV=development \
+  -e APP_SESSION_SECRET='<old-secret>' \
+  -v "$rotation_secret_file:/run/secrets/new-session-secret:ro" \
+  openflare rotate-credentials --new-secret-file /run/secrets/new-session-secret --apply
+```
+
+Delete `$rotation_secret_file` after migration, ensure your config keeps the new secret with `APP_ENV=production`, and start Server.

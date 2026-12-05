@@ -19,7 +19,50 @@ sidebar: false
 >[4.1.0] 旧版内网穿透已移除，升级时会自动清理旧版穿透节点及相关历史数据。升级后请在新的「内网穿透」页面重新创建中继与隧道，并部署新版客户端。
 >
 >[4.3.0] 内网穿透统一由边缘节点直接接入，独立中继与中继池已退役；升级时会自动清理独立中继及仅由旧中继监听的 TCP/UDP 服务，保留隧道令牌与站点绑定，现有连接器需更新至新版 `openflared` 后接入边缘节点。同时移除了旧版节点线路分组，改为基于所属管理员与区域标签隔离，未分配所属管理员的节点将不再加入共享互联与分发网络。
+>
+>[Unreleased] 生产环境（`APP_ENV=production`）不再允许 `app.session_secret` / `APP_SESSION_SECRET` 使用空值或默认占位符（如 `change-me-to-a-random-string-in-production`、`changeme`、`secret` 等），否则服务将拒绝启动。若数据库内已存在使用旧密钥加密的凭证（TLS 私钥、DNS 凭证、ACME 密钥与 Cloudflare 令牌），直接更换新密钥会导致旧密文无法解密；需先通过 `rotate-credentials` 完成重加密再以新密钥和 `APP_ENV=production` 启动（若已先修改配置为新密钥，请按下方 `[Unreleased]` 的迁移步骤临时传入旧密钥与 `APP_ENV=development` 执行迁移）。
 ## [Unreleased]
+
+- **生产环境禁用弱 `APP_SESSION_SECRET` 与已改密钥后的迁移指引**：生产模式（`APP_ENV=production`）启动时会校验 `app.session_secret` / `APP_SESSION_SECRET`，拒绝空值与常见占位符。若升级前使用了 `change-me-to-a-random-string-in-production` 等弱密钥且已将配置改为新密钥（至少 32 字节），请先停服并备份主数据库，然后通过命令行临时传入**旧密钥**与 `APP_ENV=development` 执行 `rotate-credentials` 完成单事务重加密（不改动已更新的 `.env` 或 `config.yaml`）：
+  - **Docker Compose 部署**：
+    1. 停止服务并备份数据库：`docker compose stop openflare`。
+    2. 将新密钥写入 `0600` 权限的临时文件：
+       ```sh
+       rotation_secret_file="$HOME/.openflare-new-session-secret"
+       (umask 077; set -C; printf '%s\n' '<你的新APP_SESSION_SECRET>' > "$rotation_secret_file")
+       ```
+    3. 先预检，确认无误后执行 `--apply`（`-e` 仅在本次一次性容器中覆盖旧密钥与 `APP_ENV=development`）：
+       ```sh
+       docker compose run --rm --no-deps \
+         -e APP_ENV=development \
+         -e APP_SESSION_SECRET=change-me-to-a-random-string-in-production \
+         -v "$rotation_secret_file:/run/secrets/new-session-secret:ro" \
+         openflare rotate-credentials --new-secret-file /run/secrets/new-session-secret
+
+       docker compose run --rm --no-deps \
+         -e APP_ENV=development \
+         -e APP_SESSION_SECRET=change-me-to-a-random-string-in-production \
+         -v "$rotation_secret_file:/run/secrets/new-session-secret:ro" \
+         openflare rotate-credentials --new-secret-file /run/secrets/new-session-secret --apply
+       ```
+    4. 删除临时文件并用新密钥启动服务：`rm -f "$rotation_secret_file" && docker compose up -d openflare`。
+  - **二进制部署**：
+    1. 停止所有 OpenFlare Server 进程（`api`、`worker`、`scheduler`），保持数据库与 Redis 运行并备份主数据库。
+    2. 将新密钥写入 `0600` 权限的临时文件：
+       ```sh
+       rotation_secret_file="$HOME/.openflare-new-session-secret"
+       (umask 077; set -C; printf '%s\n' '<你的新APP_SESSION_SECRET>' > "$rotation_secret_file")
+       ```
+    3. 先预检，确认无误后执行 `--apply`（通过命令行环境变量临时覆盖 `APP_ENV=development` 与旧密钥）：
+       ```sh
+       APP_ENV=development APP_SESSION_SECRET=change-me-to-a-random-string-in-production \
+         openflare-server rotate-credentials --new-secret-file "$rotation_secret_file"
+
+       APP_ENV=development APP_SESSION_SECRET=change-me-to-a-random-string-in-production \
+         openflare-server rotate-credentials --new-secret-file "$rotation_secret_file" --apply
+       ```
+    4. 删除临时文件 `rm -f "$rotation_secret_file"`，确认配置为新密钥且 `APP_ENV=production` 后重启服务。
+  - 迁移完成后，现有浏览器会话以及 OAuth CLI / MCP 授权需重新登录或重新授权；详见[轮换 Session Secret](../guide/session-secret-rotation.md)。
 
 - 新增 `/readyz` 就绪探针与 `/metrics` Prometheus 指标端点，过滤健康探测路由的冗余 Trace 采样，并协调服务各阶段按顺序优雅停机。
 - 控制面模块全面与 HTTP/WebSocket 传输层及应用层解耦，统一 7 个缓存模块的 Redis Pub/Sub 通道前缀隔离与停机清理；删除用户时同步回收自动化 OAuth 授权会话。
