@@ -1,4 +1,4 @@
-use super::{cookie_value, query_suffix, PolicyDecision, RequestContext};
+use super::{cookie_values, query_suffix, PolicyDecision, RequestContext};
 use crate::protocol::config::{Route, ServiceWorker};
 
 pub(crate) fn select(
@@ -23,8 +23,7 @@ pub(crate) fn select(
         "/offline.html" => ("text/html", worker.offline_html.clone(), vec![]),
         "/" if request.method == "GET"
             && is_browser(&request.user_agent)
-            && cookie_value(&request.cookie, "__openflare_sw")
-                .is_none_or(|value| value.is_empty()) =>
+            && !cookie_values(&request.cookie, "__openflare_sw").any(|value| !value.is_empty()) =>
         {
             let redirect = serde_json::to_string(&format!("/{}", query_suffix(&request.query)))
                 .ok()?

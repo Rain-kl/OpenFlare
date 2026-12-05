@@ -1,5 +1,5 @@
 use super::{
-    constant_time_equal, cookie_value, encode_uri, hex, parse_form, percent_decode, query_suffix,
+    constant_time_equal, cookie_values, encode_uri, hex, parse_form, percent_decode, query_suffix,
     safe_redirect, with_brand_mark, PolicyDecision, RequestContext,
 };
 use crate::protocol::config::Route;
@@ -177,23 +177,22 @@ pub fn site_auth_login(
 }
 
 pub fn valid_site_auth_cookie(route: &Route, context: &RequestContext, now: u64) -> bool {
-    let Some(value) = cookie_value(&context.cookie, SITE_AUTH_COOKIE) else {
-        return false;
-    };
-    let Some((expiry, signature)) = value.split_once('.') else {
-        return false;
-    };
-    if expiry.len() > 11 || !expiry.bytes().all(|b| b.is_ascii_digit()) {
-        return false;
-    }
-    let Ok(expiry) = expiry.parse::<u64>() else {
-        return false;
-    };
-    expiry > now
-        && constant_time_equal(
-            signature.as_bytes(),
-            site_auth_signature(&route.site_auth_key, &context.host, expiry).as_bytes(),
-        )
+    cookie_values(&context.cookie, SITE_AUTH_COOKIE).any(|value| {
+        let Some((expiry, signature)) = value.split_once('.') else {
+            return false;
+        };
+        if expiry.len() > 11 || !expiry.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        let Ok(expiry) = expiry.parse::<u64>() else {
+            return false;
+        };
+        expiry > now
+            && constant_time_equal(
+                signature.as_bytes(),
+                site_auth_signature(&route.site_auth_key, &context.host, expiry).as_bytes(),
+            )
+    })
 }
 
 pub fn site_auth_signature(key: &str, host: &str, expiry: u64) -> String {
@@ -214,7 +213,7 @@ pub fn strip_site_auth_cookie(cookie: &str) -> String {
         .split(';')
         .filter_map(|part| {
             let part = part.trim();
-            if part.starts_with(&format!("{SITE_AUTH_COOKIE}=")) {
+            if part.is_empty() || part.starts_with(&format!("{SITE_AUTH_COOKIE}=")) {
                 None
             } else {
                 Some(part.to_owned())
