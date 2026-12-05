@@ -7,6 +7,12 @@ OpenFlare Server is the control plane service managing the web console, Admin AP
 
 ## Docker Compose deployment profiles
 
+The Server image runs as UID/GID `10001:10001`. Give that UID write access to any bind-mounted upload, database, and log directories before starting or upgrading. The repository Compose file mounts `./uploads` and `./data/sqlite`. The lightweight example mounts `./uploads` and `./openflare-data`.
+
+API containers check `/api/health`. Set `APP_ADDR` and `APP_API_PREFIX` when changing the API listener or prefix, or override the health check in Compose. Disable the HTTP health check for containers that run only the Worker or Scheduler.
+
+The repository Compose file keeps PostgreSQL, Valkey, ClickHouse, and the OTLP receivers inside the container network. Valkey uses `REDIS_PASSWORD` when set. Publish a port bound to `127.0.0.1` if the host needs direct access.
+
 ### Profile 1: Single-node (SQLite and Redis)
 
 Use this profile for local evaluation or lightweight single-host deployments. Create `docker-compose.yaml`:
@@ -81,7 +87,7 @@ services:
     environment:
       POSTGRES_DB: ${DB_NAME:-openflare}
       POSTGRES_USER: ${DB_USERNAME:-openflare}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-replace-with-strong-password}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
     volumes:
       - openflare_postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -132,7 +138,7 @@ services:
       TZ: ${TZ:-Asia/Shanghai}
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4317"
       OTEL_EXPORTER_OTLP_INSECURE: "true"
-      OTEL_SAMPLING_RATE: "1.0"
+      OTEL_SAMPLING_RATE: "0.0"
     ports:
       - "3000:3000"
     volumes:
@@ -153,7 +159,7 @@ services:
     environment:
       POSTGRES_DB: ${DB_NAME:-openflare}
       POSTGRES_USER: ${DB_USERNAME:-openflare}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-replace-with-strong-password}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
     volumes:
       - openflare_postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -181,9 +187,7 @@ services:
     environment:
       TZ: ${TZ:-Asia/Shanghai}
     ports:
-      - "16686:16686"
-      - "4317:4317"
-      - "4318:4318"
+      - "127.0.0.1:16686:16686"
 
   clickhouse:
     image: clickhouse/clickhouse-server:25.3-alpine
@@ -191,7 +195,7 @@ services:
     environment:
       CLICKHOUSE_DB: ${CLICKHOUSE_NAME:-openflare}
       CLICKHOUSE_USER: ${CLICKHOUSE_USERNAME:-default}
-      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-replace-with-clickhouse-password}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
       TZ: ${TZ:-Asia/Shanghai}
     ulimits:
@@ -202,7 +206,7 @@ services:
       - openflare_clickhouse_data:/var/lib/clickhouse
       - ./config/clickhouse/performance.xml:/etc/clickhouse-server/config.d/performance.xml:ro
     healthcheck:
-      test: ["CMD", "clickhouse-client", "--user", "${CLICKHOUSE_USERNAME:-default}", "--password", "${CLICKHOUSE_PASSWORD:-replace-with-clickhouse-password}", "--query", "SELECT 1"]
+      test: ["CMD", "clickhouse-client", "--user", "${CLICKHOUSE_USERNAME:-default}", "--password", "${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}", "--query", "SELECT 1"]
       interval: 10s
       timeout: 5s
       retries: 5

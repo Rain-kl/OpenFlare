@@ -9,11 +9,18 @@ ARG TZ=Asia/Shanghai
 
 RUN apk add --no-cache ca-certificates tzdata postgresql-client && \
     cp /usr/share/zoneinfo/${TZ} /etc/localtime && \
-    echo "${TZ}" > /etc/timezone
+    echo "${TZ}" > /etc/timezone && \
+    addgroup -S -g 10001 openflare && \
+    adduser -S -D -H -u 10001 -G openflare openflare && \
+    mkdir -p /app/data /app/uploads /app/logs /data && \
+    chown 10001:10001 /app /app/data /app/uploads /app/logs /data
 
 WORKDIR /app
 
+USER 10001:10001
 EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s \
+    CMD addr="${APP_ADDR:-:3000}"; wget -q -T 3 -O /dev/null "http://127.0.0.1:${addr##*:}${APP_API_PREFIX:-/api}/health"
 
 ENTRYPOINT ["./openflare-server"]
 CMD ["all"]
@@ -22,7 +29,7 @@ FROM runtime-base AS prebuilt
 
 ARG TARGETARCH
 COPY out/${TARGETARCH}/openflare-server ./openflare-server
-COPY netintel ./data/netintel
+COPY --chown=10001:10001 netintel ./data/netintel
 
 FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-alpine AS frontend-builder
 
@@ -103,4 +110,4 @@ FROM runtime-base
 ARG TARGETARCH
 
 COPY --from=backend-builder /out/${TARGETARCH}/openflare-server ./openflare-server
-COPY --from=netintel-fetcher /out/netintel ./data/netintel
+COPY --chown=10001:10001 --from=netintel-fetcher /out/netintel ./data/netintel
