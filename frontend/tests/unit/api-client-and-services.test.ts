@@ -1,5 +1,8 @@
+import { AxiosHeaders, type InternalAxiosRequestConfig } from 'axios';
 import { describe, expect, it } from 'vitest';
 
+import apiClient from '@/lib/services/core/api-client';
+import { safePrettyJson } from '@/lib/utils';
 import {
   ApiErrorBase,
   ForbiddenError,
@@ -38,5 +41,52 @@ describe('F06 core service infrastructure', () => {
     expect(isCancelError({ __CANCEL__: true })).toBe(true);
     expect(isCancelError(new Error('other'))).toBe(false);
     expect(isCancelError(null)).toBe(false);
+  });
+
+  it('rejects 409 responses as ApiErrorBase with statusCode 409', async () => {
+    const adapter = async (config: InternalAxiosRequestConfig) => ({
+      data: { error_msg: 'version conflict' },
+      status: 409,
+      statusText: 'Conflict',
+      headers: {},
+      config,
+    });
+    await expect(
+      apiClient.get('/api/v1/test-conflict', {
+        headers: new AxiosHeaders(),
+        adapter: async (config: InternalAxiosRequestConfig) => {
+          const response = await adapter(config);
+          throw Object.assign(new Error('Conflict'), {
+            isAxiosError: true,
+            config,
+            response,
+          });
+        },
+      }),
+    ).rejects.toMatchObject({
+      name: 'ApiError',
+      message: 'version conflict',
+      statusCode: 409,
+    });
+    expect(
+      await apiClient
+        .get('/api/v1/test-conflict-instance', {
+          headers: new AxiosHeaders(),
+          adapter: async (config: InternalAxiosRequestConfig) => {
+            const response = await adapter(config);
+            throw Object.assign(new Error('Conflict'), {
+              isAxiosError: true,
+              config,
+              response,
+            });
+          },
+        })
+        .catch((err: unknown) => err instanceof ApiErrorBase),
+    ).toBe(true);
+  });
+
+  it('safePrettyJson formats valid JSON and falls back cleanly on truncated JSON', () => {
+    expect(safePrettyJson('{"a":1}')).toBe('{\n  "a": 1\n}');
+    expect(safePrettyJson('{"broken":')).toBe('{"broken":');
   });
 });

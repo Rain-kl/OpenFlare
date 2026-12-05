@@ -10,6 +10,7 @@ import { OTPForm } from '@/components/auth/otp-form';
 import { CapWidget } from '@/components/auth/cap-widget';
 import { OtherTab } from '@/app/(main)/admin/settings/components/other-tab';
 import { SecurityTab } from '@/app/(main)/admin/settings/components/security-tab';
+import { HistoriesTab } from '@/app/(main)/admin/push/components/histories-tab';
 import type { UseQueryResult } from '@tanstack/react-query';
 import { UserProvider } from '@/contexts/user-context';
 import type { SystemConfig } from '@/lib/services/admin';
@@ -236,5 +237,18 @@ it('设置-其他 Tab（菜单显示配置开关列表）无 axe 违规', async 
   );
 
   await screen.findByRole('switch', { name: /节点/ });
+  expect(await runAxe(document.body)).toEqual([]);
+});
+
+it('推送历史页图标按钮具备无障碍名称且无 axe 违规', async () => {
+  renderWithProviders(
+    <main>
+      <HistoriesTab />
+    </main>,
+  );
+
+  expect(
+    await screen.findByRole('button', { name: /刷新/ }),
+  ).toBeInTheDocument();
   expect(await runAxe(document.body)).toEqual([]);
 });

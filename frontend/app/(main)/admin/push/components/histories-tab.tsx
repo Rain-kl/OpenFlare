@@ -59,6 +59,7 @@ function getLevelBadgeVariant(
 
 export function HistoriesTab() {
   const t = useTranslations('admin.push.histories');
+  const common = useTranslations('common');
   const [historyPage, setHistoryPage] = React.useState(1);
   const [historySearch, setHistorySearch] = React.useState('');
   const [historyStatus, setHistoryStatus] = React.useState('all');
@@ -110,7 +111,7 @@ export function HistoriesTab() {
               setHistoryPage(1);
             }}
           >
-            <SelectTrigger className='text-xs h-9'>
+            <SelectTrigger className='text-xs h-9' aria-label={t('sendStatus')}>
               <SelectValue placeholder={t('sendStatus')} />
             </SelectTrigger>
             <SelectContent>
@@ -130,6 +131,7 @@ export function HistoriesTab() {
           variant='outline'
           size='icon'
           className='h-9 w-9 shrink-0'
+          aria-label={common('refresh')}
           onClick={() => historiesQuery.refetch()}
         >
           <RefreshCw
@@ -269,6 +271,7 @@ export function HistoriesTab() {
               variant='outline'
               size='icon'
               disabled={historyPage === 1}
+              aria-label={common('previousPage')}
               onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
               className='h-8 w-8'
             >
@@ -279,6 +282,7 @@ export function HistoriesTab() {
               variant='outline'
               size='icon'
               disabled={historyPage * 10 >= historiesQuery.data.total}
+              aria-label={common('nextPage')}
               onClick={() => setHistoryPage((p) => p + 1)}
               className='h-8 w-8'
             >

@@ -49,9 +49,17 @@ download_mmdb() {
   local name="$1"
   local url="$2"
   local dest="${OUT_DIR}/$3"
-  if download_raw "$url" "$dest" ""; then
-    echo "[netintel] ${name} downloaded -> ${dest} ($(file_size "$dest") bytes)"
-    return 0
+  local stage="${dest}.staged"
+  if download_raw "$url" "$stage" ""; then
+    local sz
+    sz="$(file_size "$stage")"
+    if [ "${sz:-0}" -ge 1024 ] && LC_ALL=C grep -qa $'\xab\xcd\xefMaxMind\.com' "$stage"; then
+      mv "$stage" "$dest"
+      echo "[netintel] ${name} downloaded -> ${dest} (${sz} bytes)"
+      return 0
+    fi
+    rm -f "$stage"
+    echo "[netintel] ERROR: ${name} failed MMDB format/size validation" >&2
   fi
   if [ -s "$dest" ]; then
     echo "[netintel] ${name} download failed, keeping existing ${dest}" >&2

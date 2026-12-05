@@ -13,7 +13,8 @@
     "unknownError": "An error occurred. Please try again.",
     "loadFailed": "Load failed",
     "previousPage": "Previous page",
-    "nextPage": "Next page"
+    "nextPage": "Next page",
+    "refresh": "Refresh"
   },
   "contexts": {
     "adminUsers": {
