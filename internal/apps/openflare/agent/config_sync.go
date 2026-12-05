@@ -229,7 +229,8 @@ func describePerformancePolicy(ctx context.Context, node *cpnode.OpenFlareNode) 
 		policy.Settings[performance.OFCPeerPortKey] = node.OFCPeerListenPort
 		// Older Edge binaries require this field to deserialize performance.v1.
 		const legacyDefaultCacheCapacityMiB = 128
-		policy.Settings["cache_capacity_mib"] = max(legacyDefaultCacheCapacityMiB, policy.Settings["cache_max_object_mib"].(int))
+		maxObjMiB, _ := policy.Settings["cache_max_object_mib"].(int)
+		policy.Settings["cache_capacity_mib"] = max(legacyDefaultCacheCapacityMiB, maxObjMiB)
 	}
 	resource, err := inlineResource(policy, "")
 	return map[string]configResource{performanceKey: resource}, err

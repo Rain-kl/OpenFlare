@@ -23,7 +23,7 @@ import (
 // @Failure 401 {object} response.Any
 // @Failure 404 {object} response.Any
 // @Failure 500 {object} response.Any
-// @Router /d/performance-policies [get]
+// @Router /api/v1/d/performance-policies [get]
 func ListHandler(c *gin.Context) {
 	result, err := ListPolicies(c.Request.Context())
 	if err != nil {
@@ -42,7 +42,7 @@ func ListHandler(c *gin.Context) {
 // @Failure 401 {object} response.Any
 // @Failure 404 {object} response.Any
 // @Failure 500 {object} response.Any
-// @Router /d/performance-policies [post]
+// @Router /api/v1/d/performance-policies [post]
 func CreateHandler(c *gin.Context) {
 	savePolicyHandler(c, 0)
 }
@@ -57,7 +57,7 @@ func CreateHandler(c *gin.Context) {
 // @Failure 401 {object} response.Any
 // @Failure 404 {object} response.Any
 // @Failure 500 {object} response.Any
-// @Router /d/performance-policies/{id}/update [post]
+// @Router /api/v1/d/performance-policies/{id}/update [post]
 func UpdateHandler(c *gin.Context) {
 	if id, ok := httpx.IDParam(c); ok {
 		savePolicyHandler(c, id)
@@ -75,7 +75,7 @@ func UpdateHandler(c *gin.Context) {
 // @Failure 404 {object} response.Any
 // @Failure 409 {object} response.Any "The default performance policy is inherited automatically"
 // @Failure 500 {object} response.Any
-// @Router /d/performance-policies/{id}/assign [post]
+// @Router /api/v1/d/performance-policies/{id}/assign [post]
 func AssignHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)
 	if !ok {
@@ -103,7 +103,7 @@ func AssignHandler(c *gin.Context) {
 // @Failure 404 {object} response.Any
 // @Failure 409 {object} response.Any "The default performance policy is inherited automatically"
 // @Failure 500 {object} response.Any
-// @Router /d/performance-policies/{id}/delete [post]
+// @Router /api/v1/d/performance-policies/{id}/delete [post]
 func DeleteHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)
 	if !ok {

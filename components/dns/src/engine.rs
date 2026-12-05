@@ -8,8 +8,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::net::IpAddr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
+use tokio::sync::{Mutex, mpsc, oneshot};
 use zen_engine::Decision;
 use zen_engine::DecisionEngine;
 use zen_engine::Variable;
@@ -333,29 +334,7 @@ pub async fn evaluate_and_select(
         let ctx_val = policy
             .context
             .request(client, &clean_domain, &upper_qtype, now_unix_secs)?;
-        let val = tokio::task::spawn_blocking(move || {
-            thread_local! {
-                static LOCAL_RT: std::cell::RefCell<Option<tokio::runtime::Runtime>> =
-                    const { std::cell::RefCell::new(None) };
-            }
-            LOCAL_RT.with(|cell| {
-                let mut borrow = cell.borrow_mut();
-                let rt = borrow.get_or_insert_with(|| {
-                    tokio::runtime::Builder::new_current_thread()
-                        .build()
-                        .expect("build zen-engine runtime")
-                });
-                let input = Variable::from(ctx_val);
-                rt.block_on(async move {
-                    decision
-                        .evaluate(input)
-                        .await
-                        .map(|resp| Value::from(resp.result))
-                        .map_err(|error| anyhow::anyhow!("{error}"))
-                })
-            })
-        })
-        .await??;
+        let val = evaluate_decision(decision, ctx_val).await?;
         ensure!(!val.is_null(), "SmartDNS decision did not reach an output");
         params.apply_jdm_result(val)?;
     }
@@ -835,4 +814,72 @@ fn unit_float_from_seed(seed: &str) -> f64 {
     let digest = hasher.finalize();
     let raw = u64::from_be_bytes(digest[..8].try_into().unwrap_or([0; 8]));
     ((raw % 1_000_000) as f64 + 1.0) / 1_000_002.0
+}
+
+struct JdmEvalJob {
+    decision: Arc<Decision>,
+    ctx_val: Value,
+    reply: oneshot::Sender<Result<Value, String>>,
+}
+
+static JDM_EVAL_POOL: OnceLock<Result<mpsc::Sender<JdmEvalJob>, String>> = OnceLock::new();
+
+fn jdm_eval_sender() -> Result<&'static mpsc::Sender<JdmEvalJob>, String> {
+    match JDM_EVAL_POOL.get_or_init(|| {
+        let workers = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 8));
+        let (tx, rx) = mpsc::channel::<JdmEvalJob>(workers * 64);
+        let shared_rx = Arc::new(Mutex::new(rx));
+        for idx in 0..workers {
+            let rx = Arc::clone(&shared_rx);
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .map_err(|err| format!("build zen-engine runtime: {err}"))?;
+            std::thread::Builder::new()
+                .name(format!("smartdns-jdm-{idx}"))
+                .spawn(move || {
+                    rt.block_on(async move {
+                        loop {
+                            let job = {
+                                let mut guard = rx.lock().await;
+                                guard.recv().await
+                            };
+                            let Some(job) = job else {
+                                break;
+                            };
+                            let input = Variable::from(job.ctx_val);
+                            let res = job
+                                .decision
+                                .evaluate(input)
+                                .await
+                                .map(|resp| Value::from(resp.result))
+                                .map_err(|error| format!("{error}"));
+                            let _ = job.reply.send(res);
+                        }
+                    });
+                })
+                .map_err(|err| format!("spawn smartdns jdm worker: {err}"))?;
+        }
+        Ok(tx)
+    }) {
+        Ok(sender) => Ok(sender),
+        Err(err) => Err(err.clone()),
+    }
+}
+
+async fn evaluate_decision(decision: Arc<Decision>, ctx_val: Value) -> Result<Value> {
+    let sender = jdm_eval_sender().map_err(|err| anyhow::anyhow!("{err}"))?;
+    let (reply_tx, reply_rx) = oneshot::channel();
+    sender
+        .send(JdmEvalJob {
+            decision,
+            ctx_val,
+            reply: reply_tx,
+        })
+        .await
+        .map_err(|_| anyhow::anyhow!("SmartDNS decision evaluator channel closed"))?;
+    let val = reply_rx
+        .await
+        .map_err(|_| anyhow::anyhow!("SmartDNS decision evaluator dropped response"))?
+        .map_err(|err| anyhow::anyhow!("{err}"))?;
+    Ok(val)
 }

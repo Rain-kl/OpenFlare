@@ -135,7 +135,7 @@ func TestRuntimeSettings_LazyRedisAndPubSubInvalidation(t *testing.T) {
 	payload, _ := json.Marshal(struct {
 		Key string `json:"key"`
 	}{Key: model.ConfigKeyCapChallengeCount})
-	if err := savedRedis.Publish(ctx, infrasettings.SystemConfigInvalidationChannel, string(payload)).Err(); err != nil {
+	if err := savedRedis.Publish(ctx, db.PrefixedKey(infrasettings.SystemConfigInvalidationChannel), string(payload)).Err(); err != nil {
 		t.Fatalf("Publish() error = %v", err)
 	}
 

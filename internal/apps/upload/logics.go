@@ -4,7 +4,6 @@
 package upload
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path"
 	"path/filepath"
 	"sort"
@@ -52,7 +52,7 @@ type updateMyFileRequest struct {
 }
 
 type batchDownloadRequest struct {
-	IDs []string `json:"ids" binding:"required,min=1"`
+	IDs []string `json:"ids" binding:"required,min=1,max=100"`
 }
 
 type multipartUploadInput struct {
@@ -84,15 +84,34 @@ func processMultipartUpload(ctx context.Context, input multipartUploadInput) (mo
 		ext = "bin"
 	}
 
+	tmpFile, err := os.CreateTemp("", "openflare-upload-*")
+	if err != nil {
+		return model.Upload{}, internalError(errProcessFileFailed, err)
+	}
+	defer func() {
+		tmpName := tmpFile.Name()
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpName)
+	}()
+
 	hashWriter := sha256.New()
-	var buf bytes.Buffer
-	size, err := io.Copy(&buf, io.TeeReader(input.Reader, hashWriter))
+	limited := io.LimitReader(input.Reader, maxUploadSize+1)
+	size, err := io.Copy(tmpFile, io.TeeReader(limited, hashWriter))
 	if err != nil {
 		return model.Upload{}, badRequestError(errProcessFileFailed)
 	}
+	if size > maxUploadSize {
+		return model.Upload{}, badRequestError(errGenericFileTooLarge)
+	}
+	if _, err := tmpFile.Seek(0, io.SeekStart); err != nil {
+		return model.Upload{}, internalError(errProcessFileFailed, err)
+	}
 
 	fileHash := hex.EncodeToString(hashWriter.Sum(nil))
-	mimeType := detectMimeType(&buf, input.HeaderMIME, size)
+	mimeType := detectMimeTypeFromReader(tmpFile, input.HeaderMIME, size)
+	if _, err := tmpFile.Seek(0, io.SeekStart); err != nil {
+		return model.Upload{}, internalError(errProcessFileFailed, err)
+	}
 
 	if isImageExtension(ext) && !strings.HasPrefix(strings.ToLower(mimeType), "image/") {
 		return model.Upload{}, badRequestError(errFileContentExtensionMismatch)
@@ -118,7 +137,7 @@ func processMultipartUpload(ctx context.Context, input multipartUploadInput) (mo
 
 	result, err := Ingest(ctx, IngestRequest{
 		UserID:     input.UserID,
-		Reader:     bytes.NewReader(buf.Bytes()),
+		Reader:     tmpFile,
 		Size:       size,
 		FileName:   origName,
 		MimeType:   mimeType,
@@ -177,8 +196,11 @@ func parseUploadMetadata(raw, mimeType, userAgent, clientIP string) (model.Uploa
 	return meta, nil
 }
 
-func detectMimeType(buf *bytes.Buffer, headerContentType string, size int64) string {
-	mimeType := http.DetectContentType(buf.Bytes()[:min(detectContentBytes, int(size))])
+func detectMimeTypeFromReader(r io.Reader, headerContentType string, size int64) string {
+	sniffLen := min(int64(detectContentBytes), size)
+	header := make([]byte, sniffLen)
+	n, _ := io.ReadFull(r, header)
+	mimeType := http.DetectContentType(header[:n])
 	if mimeType == "application/octet-stream" && headerContentType != "" {
 		mimeType = headerContentType
 	}

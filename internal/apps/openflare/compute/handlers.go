@@ -1,6 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
+// Package compute exposes HTTP handlers for OpenFlare Compute projects and deployments.
 package compute
 
 import (
@@ -11,6 +12,8 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
+	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/orchestrator"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/computepackage"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
@@ -18,6 +21,15 @@ import (
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/gin-gonic/gin"
 )
+
+// Project aliases cpcompute.Project for Swagger documentation resolution.
+type Project = cpcompute.Project
+
+// Deployment aliases cpcompute.Deployment for Swagger documentation resolution.
+type Deployment = cpcompute.Deployment
+
+// DeploymentView aliases cpcompute.DeploymentView for Swagger documentation resolution.
+type DeploymentView = cpcompute.DeploymentView
 
 const (
 	maxSourceURLBytes   = 4096
@@ -86,14 +98,14 @@ func OperatorUserID(c *gin.Context) (uint64, bool) {
 func CreateProjectHandler(c *gin.Context) {
 	var input projectInput
 	if c.ShouldBindJSON(&input) != nil {
-		response.AbortBadRequest(c, ErrInvalidName.Error())
+		response.AbortBadRequest(c, cpcompute.ErrInvalidName.Error())
 		return
 	}
 	userID, ok := OperatorUserID(c)
 	if !ok {
 		return
 	}
-	project, err := CreateProject(c.Request.Context(), userID, input.Name)
+	project, err := cpcompute.CreateProject(c.Request.Context(), userID, input.Name)
 	Respond(c, project, err)
 }
 
@@ -116,13 +128,13 @@ func CreateProjectHandler(c *gin.Context) {
 // @Failure 500 {object} response.Any
 // @Router /api/v1/d/compute [get]
 func ListProjectsHandler(c *gin.Context) {
-	query := projectListQuery{listQuery: listQuery{Limit: DefaultListLimit}}
+	query := projectListQuery{listQuery: listQuery{Limit: cpcompute.DefaultListLimit}}
 	if c.ShouldBindQuery(&query) != nil || query.Limit == 0 ||
 		(query.Before > 0 && (query.Offset > 0 || query.Sort == "updated" || query.Sort == "name")) {
 		response.AbortBadRequest(c, "invalidComputeListQuery")
 		return
 	}
-	projects, err := ListProjects(c.Request.Context(), ProjectListFilter{
+	projects, err := cpcompute.ListProjects(c.Request.Context(), cpcompute.ProjectListFilter{
 		Before: query.Before,
 		Limit:  query.Limit,
 		Offset: query.Offset,
@@ -151,7 +163,7 @@ func GetProjectHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	project, err := GetProject(db.WithPrimaryReads(c.Request.Context()), id)
+	project, err := cpcompute.GetProject(db.WithPrimaryReads(c.Request.Context()), id)
 	Respond(c, project, err)
 }
 
@@ -177,15 +189,41 @@ func RenameProjectHandler(c *gin.Context) {
 	}
 	var input projectInput
 	if c.ShouldBindJSON(&input) != nil {
-		response.AbortBadRequest(c, ErrInvalidName.Error())
+		response.AbortBadRequest(c, cpcompute.ErrInvalidName.Error())
 		return
 	}
 	userID, ok := OperatorUserID(c)
 	if !ok {
 		return
 	}
-	project, err := RenameProject(c.Request.Context(), userID, id, input.Name)
+	project, err := cpcompute.RenameProject(c.Request.Context(), userID, id, input.Name)
 	Respond(c, project, err)
+}
+
+// DeleteProjectHandler removes an unbound project and its deployment history.
+// @Summary 删除边缘计算应用
+// @Tags openflare-compute
+// @Produce json
+// @Security SessionCookie
+// @Security AccessTokenAuth
+// @Param id path int true "项目 ID"
+// @Success 200 {object} response.Any
+// @Failure 400 {object} response.Any
+// @Failure 401 {object} response.Any
+// @Failure 404 {object} response.Any
+// @Failure 409 {object} response.Any
+// @Failure 500 {object} response.Any
+// @Router /api/v1/d/compute/{id} [delete]
+func DeleteProjectHandler(c *gin.Context) {
+	id, ok := httpx.IDParam(c)
+	if !ok {
+		return
+	}
+	userID, ok := OperatorUserID(c)
+	if !ok {
+		return
+	}
+	Respond(c, nil, orchestrator.DeleteComputeProject(c.Request.Context(), userID, id))
 }
 
 // ListDeploymentsHandler lists immutable deployment history and replica status.
@@ -213,11 +251,11 @@ func ListDeploymentsHandler(c *gin.Context) {
 		return
 	}
 	ctx := db.WithPrimaryReads(c.Request.Context())
-	if _, err := GetProject(ctx, id); err != nil {
+	if _, err := cpcompute.GetProject(ctx, id); err != nil {
 		Respond(c, nil, err)
 		return
 	}
-	deployments, err := ListDeployments(ctx, id, query.Before, query.Limit)
+	deployments, err := cpcompute.ListDeployments(ctx, id, query.Before, query.Limit)
 	Respond(c, deployments, err)
 }
 
@@ -244,7 +282,7 @@ func GetDeploymentHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	deployment, err := GetDeploymentView(db.WithPrimaryReads(c.Request.Context()), projectID, deploymentID)
+	deployment, err := cpcompute.GetDeploymentView(db.WithPrimaryReads(c.Request.Context()), projectID, deploymentID)
 	Respond(c, deployment, err)
 }
 
@@ -276,7 +314,7 @@ func UploadDeploymentHandler(c *gin.Context) {
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, computepackage.MaxPackageBytes+multipartAllowance)
 	if err := c.Request.ParseMultipartForm(multipartMemory); err != nil {
-		response.AbortBadRequest(c, ErrInvalidPackage.Error())
+		response.AbortBadRequest(c, cpcompute.ErrInvalidPackage.Error())
 		return
 	}
 	defer func() {
@@ -296,21 +334,21 @@ func UploadDeploymentHandler(c *gin.Context) {
 	if file != nil {
 		defer func() { _ = file.Close() }()
 	}
-	deployment, err := ingestDeployment(c.Request.Context(), id, userID, source)
+	deployment, err := cpcompute.IngestDeployment(c.Request.Context(), id, userID, source)
 	Respond(c, deployment, err)
 }
 
-func bindDeploymentSource(form *multipart.Form) (deploymentSource, multipart.File, error) {
+func bindDeploymentSource(form *multipart.Form) (cpcompute.DeploymentSource, multipart.File, error) {
 	keys := [...]string{"source", "url", "repository", "tag", "asset"}
 	values := make(map[string]string, len(keys))
 	for _, key := range keys {
 		if field := form.Value[key]; len(field) == 1 {
 			values[key] = field[0]
 		} else if len(field) > 1 {
-			return deploymentSource{}, nil, ErrInvalidSource
+			return cpcompute.DeploymentSource{}, nil, cpcompute.ErrInvalidSource
 		}
 	}
-	source := deploymentSource{
+	source := cpcompute.DeploymentSource{
 		Kind:       values["source"],
 		URL:        strings.TrimSpace(values["url"]),
 		Repository: strings.TrimSpace(values["repository"]),
@@ -318,36 +356,36 @@ func bindDeploymentSource(form *multipart.Form) (deploymentSource, multipart.Fil
 		Asset:      values["asset"],
 	}
 	switch source.Kind {
-	case "", sourceUpload:
+	case "", cpcompute.SourceUpload:
 		return bindUploadedArtifact(form, source)
-	case sourceURL:
+	case cpcompute.SourceURL:
 		if len(form.File) == 0 && source.URL != "" && len(source.URL) <= maxSourceURLBytes &&
 			source.Repository == "" && source.Tag == "" && source.Asset == "" {
 			return source, nil, nil
 		}
-	case sourceGitHub:
+	case cpcompute.SourceGitHub:
 		if len(form.File) == 0 && source.URL == "" && source.Repository != "" && source.Asset != "" {
 			return source, nil, nil
 		}
 	}
-	return deploymentSource{}, nil, ErrInvalidSource
+	return cpcompute.DeploymentSource{}, nil, cpcompute.ErrInvalidSource
 }
 
-func bindUploadedArtifact(form *multipart.Form, source deploymentSource) (deploymentSource, multipart.File, error) {
+func bindUploadedArtifact(form *multipart.Form, source cpcompute.DeploymentSource) (cpcompute.DeploymentSource, multipart.File, error) {
 	files := form.File["file"]
 	if len(files) != 1 || len(form.File) != 1 || source.URL != "" ||
 		source.Repository != "" || source.Tag != "" || source.Asset != "" {
-		return deploymentSource{}, nil, ErrInvalidSource
+		return cpcompute.DeploymentSource{}, nil, cpcompute.ErrInvalidSource
 	}
 	header := files[0]
 	if len(header.Filename) > maxSourceLabelBytes {
-		return deploymentSource{}, nil, ErrInvalidSource
+		return cpcompute.DeploymentSource{}, nil, cpcompute.ErrInvalidSource
 	}
 	file, err := header.Open()
 	if err != nil {
-		return deploymentSource{}, nil, err
+		return cpcompute.DeploymentSource{}, nil, err
 	}
-	source.Kind, source.File, source.Size, source.Filename = sourceUpload, file, header.Size, header.Filename
+	source.Kind, source.File, source.Size, source.Filename = cpcompute.SourceUpload, file, header.Size, header.Filename
 	return source, file, nil
 }
 
@@ -380,7 +418,7 @@ func DeployHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	project, err := DeployTarget(c.Request.Context(), userID, id, DeployTargetInput{
+	project, err := cpcompute.DeployTarget(c.Request.Context(), userID, id, cpcompute.DeployTargetInput{
 		DeploymentID:    input.DeploymentID,
 		RegionID:        input.RegionID,
 		IntentRevision:  *input.IntentRevision,
@@ -419,7 +457,7 @@ func RevokeHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	project, err := RevokeProject(c.Request.Context(), userID, id, *target.IntentRevision)
+	project, err := cpcompute.RevokeProject(c.Request.Context(), userID, id, *target.IntentRevision)
 	Respond(c, project, err)
 }
 
@@ -452,7 +490,7 @@ func RuntimeHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	project, err := ChangeRuntime(c.Request.Context(), userID, id, RuntimeInput{
+	project, err := cpcompute.ChangeRuntime(c.Request.Context(), userID, id, cpcompute.RuntimeInput{
 		IntentRevision: *input.IntentRevision,
 		Action:         input.Action,
 	})
@@ -460,7 +498,7 @@ func RuntimeHandler(c *gin.Context) {
 }
 
 func bindListQuery(c *gin.Context) (listQuery, bool) {
-	query := listQuery{Limit: DefaultListLimit}
+	query := listQuery{Limit: cpcompute.DefaultListLimit}
 	if c.ShouldBindQuery(&query) != nil || query.Limit == 0 {
 		response.AbortBadRequest(c, "invalidComputeListQuery")
 		return query, false
@@ -473,20 +511,20 @@ func Respond(c *gin.Context, data any, err error) {
 	switch {
 	case err == nil:
 		c.JSON(http.StatusOK, response.OK(data))
-	case errors.Is(err, ErrInvalidName), errors.Is(err, ErrInvalidPackage), errors.Is(err, ErrInvalidSource), errors.Is(err, ErrInvalidTargetNodes):
+	case errors.Is(err, cpcompute.ErrInvalidName), errors.Is(err, cpcompute.ErrInvalidPackage), errors.Is(err, cpcompute.ErrInvalidSource), errors.Is(err, cpcompute.ErrInvalidTargetNodes):
 		response.AbortBadRequest(c, err.Error())
-	case errors.Is(err, ErrSourceAsset):
-		response.AbortNotFound(c, ErrSourceAsset.Error())
-	case errors.Is(err, ErrSourceFetch):
+	case errors.Is(err, cpcompute.ErrSourceAsset):
+		response.AbortNotFound(c, cpcompute.ErrSourceAsset.Error())
+	case errors.Is(err, cpcompute.ErrSourceFetch):
 		logger.WarnF(c.Request.Context(), "import Compute deployment: %v", err)
-		response.AbortBadRequest(c, ErrSourceFetch.Error())
-	case errors.Is(err, ErrNotFound):
+		response.AbortBadRequest(c, cpcompute.ErrSourceFetch.Error())
+	case errors.Is(err, cpcompute.ErrNotFound):
 		response.AbortNotFound(c, "computeResourceNotFound")
-	case errors.Is(err, ErrIntentChanged):
+	case errors.Is(err, cpcompute.ErrIntentChanged):
 		response.AbortConflict(c, "computeIntentChanged")
-	case errors.Is(err, ErrProjectInUse):
+	case errors.Is(err, cpcompute.ErrProjectInUse):
 		response.AbortConflict(c, "computeProjectInUse")
-	case errors.Is(err, ErrRuntimeState):
+	case errors.Is(err, cpcompute.ErrRuntimeState):
 		response.AbortConflict(c, "computeRuntimeStateConflict")
 	case errors.Is(err, upload.ErrIngestStorageReadOnly):
 		response.AbortConflict(c, "computeStorageReadOnly")

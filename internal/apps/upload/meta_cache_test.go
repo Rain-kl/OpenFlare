@@ -190,7 +190,7 @@ func TestUploadMetaInvalidationPubSubClearsPeerRAM(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal invalidation payload: %v", err)
 	}
-	if err := db.Redis.Publish(ctx, uploadMetaInvalidationChan, string(payload)).Err(); err != nil {
+	if err := db.Redis.Publish(ctx, db.PrefixedKey(uploadMetaInvalidationChan), string(payload)).Err(); err != nil {
 		t.Fatalf("publish invalidation: %v", err)
 	}
 

@@ -8,17 +8,15 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
-	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"golang.org/x/sync/singleflight"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	infrasettings "github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/pkg/logger"
-	"github.com/Rain-kl/OpenFlare/pkg/util"
 )
 
 const (
@@ -58,15 +56,33 @@ var runtimeConfigKeySet = func() map[string]struct{} {
 }()
 
 type runtimeSettingsStore struct {
-	snapshot       atomic.Pointer[RuntimeSettings]
-	loadGroup      singleflight.Group
-	listenerMu     sync.Mutex
-	listenerOnce   sync.Once
-	listenerCancel context.CancelFunc
-	listenerDone   chan struct{}
+	snapshot  atomic.Pointer[RuntimeSettings]
+	loadGroup singleflight.Group
+	listener  *db.PubSubListener
 }
 
-var settingsStore = &runtimeSettingsStore{}
+var settingsStore = newRuntimeSettingsStore()
+
+func newRuntimeSettingsStore() *runtimeSettingsStore {
+	s := &runtimeSettingsStore{}
+	s.listener = db.NewPubSubListener(
+		[]string{infrasettings.SystemConfigInvalidationChannel},
+		invalidationSubscribeGrace,
+		func(_ context.Context, msg *redis.Message) {
+			var payload struct {
+				Key string `json:"key"`
+			}
+			if err := json.Unmarshal([]byte(msg.Payload), &payload); err != nil {
+				s.snapshot.Store(nil)
+				return
+			}
+			if payload.Key == "" || payload.Key == "*" || IsRuntimeConfigKey(payload.Key) {
+				s.snapshot.Store(nil)
+			}
+		},
+	)
+	return s
+}
 
 // IsRuntimeConfigKey reports whether a system config key affects CAPTCHA runtime settings.
 func IsRuntimeConfigKey(key string) bool {
@@ -112,7 +128,7 @@ func InstallTestRuntimeSettings(settings RuntimeSettings) func() {
 }
 
 func (s *runtimeSettingsStore) current(ctx context.Context) (RuntimeSettings, error) {
-	s.ensureInvalidationListener()
+	s.ensureInvalidationListener(ctx)
 
 	if snapshot := s.snapshot.Load(); snapshot != nil {
 		return *snapshot, nil
@@ -191,77 +207,10 @@ func parsePositiveSeconds(configs map[string]model.SystemConfig, key string, dst
 	}
 }
 
-func (s *runtimeSettingsStore) ensureInvalidationListener() {
-	if db.Redis == nil {
-		return
-	}
-	s.listenerOnce.Do(s.startInvalidationListener)
-}
-
-func (s *runtimeSettingsStore) startInvalidationListener() {
-	redisClient := db.Redis
-	if redisClient == nil {
-		return
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	pubsub := redisClient.Subscribe(ctx, infrasettings.SystemConfigInvalidationChannel)
-	subCtx, subCancel := context.WithTimeout(ctx, invalidationSubscribeGrace)
-	_, subErr := pubsub.Receive(subCtx)
-	subCancel()
-	if subErr != nil {
-		logger.WarnF(ctx, "[Cap] subscribe runtime settings invalidation failed: %v", subErr)
-		cancel()
-		_ = pubsub.Close()
-		return
-	}
-
-	done := make(chan struct{})
-	s.listenerMu.Lock()
-	s.listenerCancel = cancel
-	s.listenerDone = done
-	s.listenerMu.Unlock()
-
-	util.Go(func() {
-		defer cancel()
-		defer close(done)
-		defer func() {
-			_ = pubsub.Close()
-		}()
-
-		util.Go(func() {
-			<-ctx.Done()
-			_ = pubsub.Close()
-		})
-
-		for msg := range pubsub.Channel() {
-			var payload struct {
-				Key string `json:"key"`
-			}
-			if err := json.Unmarshal([]byte(msg.Payload), &payload); err != nil {
-				InvalidateRuntimeSettings()
-				continue
-			}
-			if payload.Key == "" || payload.Key == "*" || IsRuntimeConfigKey(payload.Key) {
-				InvalidateRuntimeSettings()
-			}
-		}
-	})
+func (s *runtimeSettingsStore) ensureInvalidationListener(ctx context.Context) {
+	s.listener.Ensure(ctx)
 }
 
 func (s *runtimeSettingsStore) stopInvalidationListener() {
-	s.listenerMu.Lock()
-	cancel := s.listenerCancel
-	done := s.listenerDone
-	s.listenerCancel = nil
-	s.listenerDone = nil
-	s.listenerOnce = sync.Once{}
-	s.listenerMu.Unlock()
-
-	if cancel != nil {
-		cancel()
-		if done != nil {
-			<-done
-		}
-	}
+	s.listener.Stop()
 }
