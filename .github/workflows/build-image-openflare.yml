@@ -43,7 +43,7 @@ jobs:
       netintel_day: ${{ steps.prep.outputs.netintel_day }}
       use_netintel_cache: ${{ steps.prep.outputs.use_netintel_cache }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: github.event_name == 'push' && github.ref == 'refs/heads/canary'
         with:
           fetch-depth: 0
@@ -162,7 +162,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout frontend sources
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 1
           persist-credentials: false
@@ -172,20 +172,20 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: "10.10.0"
           run_install: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
 
       - name: Restore Next.js build cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: frontend/.next/cache
           key: openflare-next-cache-${{ hashFiles('frontend/pnpm-lock.yaml', 'frontend/next.config.ts') }}-${{ github.sha }}
@@ -207,7 +207,7 @@ jobs:
         run: pnpm build:embed
 
       - name: Upload embedded frontend
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: embedded-frontend
           path: frontend/out
@@ -222,7 +222,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout fetch script
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 1
           persist-credentials: false
@@ -232,7 +232,7 @@ jobs:
       - name: Restore NetIntel cache
         id: netintel-cache
         if: needs.prepare.outputs.use_netintel_cache == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: dist/netintel
           key: netintel-${{ needs.prepare.outputs.netintel_day }}-${{ hashFiles('scripts/fetch-netintel-dbs.sh') }}
@@ -245,7 +245,7 @@ jobs:
         run: bash scripts/fetch-netintel-dbs.sh
 
       - name: Upload NetIntel databases
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: netintel-dbs
           path: dist/netintel
@@ -270,7 +270,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout server sources
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 1
           persist-credentials: false
@@ -286,25 +286,25 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Download embedded frontend
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: embedded-frontend
           path: internal/router/root/dist
 
       - name: Download NetIntel databases
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: netintel-dbs
           path: .ci-build/stage/netintel
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: false
 
       - name: Restore Go build cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ${{ runner.temp }}/go-mod
@@ -329,10 +329,10 @@ jobs:
             -o ".ci-build/stage/out/${TARGET_ARCH}/openflare-server" ./cmd/server/main.go
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Log into GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
@@ -340,14 +340,14 @@ jobs:
 
       - name: Log into Docker Hub
         if: needs.prepare.outputs.push_dockerhub == 'true'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build and push
         id: build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .ci-build/stage
           file: ${{ env.DOCKERFILE }}
@@ -364,7 +364,7 @@ jobs:
           touch "/tmp/${{ env.IMAGE_NAME }}-digests/${DIGEST#sha256:}"
 
       - name: Upload digest
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ env.IMAGE_NAME }}-digests-${{ matrix.arch }}
           path: /tmp/${{ env.IMAGE_NAME }}-digests/*
@@ -372,7 +372,7 @@ jobs:
           retention-days: 1
 
       - name: Generate artifact attestation
-        uses: actions/attest-build-provenance@v3
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
         with:
           subject-name: ${{ needs.prepare.outputs.image }}
           subject-digest: ${{ steps.build.outputs.digest }}
@@ -386,7 +386,7 @@ jobs:
     steps:
       - name: Docker meta
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
           images: ${{ needs.prepare.outputs.images }}
           flavor: |
@@ -397,17 +397,17 @@ jobs:
             type=raw,value=beta,enable=${{ needs.prepare.outputs.is_prerelease == 'true' }}
 
       - name: Download digests
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: /tmp/${{ env.IMAGE_NAME }}-digests
           pattern: ${{ env.IMAGE_NAME }}-digests-*
           merge-multiple: true
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Log into GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
@@ -415,7 +415,7 @@ jobs:
 
       - name: Log into Docker Hub
         if: needs.prepare.outputs.push_dockerhub == 'true'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}

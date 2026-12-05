@@ -13,8 +13,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Resolve version metadata
@@ -37,7 +38,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # Fetch all tags from remote to ensure full synchronization
-          git fetch --tags --force
 
           # Get all local/remote git tags starting with 'v', 'edge-v', 'tunnel-v', or 'dns-v'
           mapfile -t GIT_TAGS < <(git tag --list 'v*' 'edge-v*' 'compute-v*' 'tunnel-v*' 'dns-v*' | sort -V)
@@ -62,7 +62,7 @@ jobs:
               # Formal release tag
               if ! contains_element "$TAG" "${GH_RELEASES[@]}"; then
                 echo "Delete formal tag not bound to any GitHub release: $TAG"
-                git push origin --delete "refs/tags/$TAG" || true
+                gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" || true
                 git tag -d "$TAG" || true
                 DELETED_TAGS=$((DELETED_TAGS + 1))
               else
@@ -77,7 +77,7 @@ jobs:
               fi
 
               echo "Delete prerelease tag: $TAG"
-              git push origin --delete "refs/tags/$TAG" || true
+              gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" || true
               git tag -d "$TAG" || true
               DELETED_TAGS=$((DELETED_TAGS + 1))
             fi

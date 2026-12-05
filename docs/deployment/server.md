@@ -7,6 +7,12 @@ OpenFlare Server 是控制面服务，负责控制台界面、管理 API、节�
 
 ## Docker Compose 部署方案
 
+Server 镜像以 UID/GID `10001:10001` 运行。使用宿主机绑定挂载时，先确保上传、数据库和日志目录可由该 UID 写入。升级已有部署时，在宿主机调整原有目录的权限后再启动新镜像。仓库 Compose 使用 `./uploads` 和 `./data/sqlite`，轻量单机示例使用 `./uploads` 和 `./openflare-data`。
+
+API 容器通过 `/api/health` 检查健康状态。自定义监听端口或 API 前缀时，同步设置 `APP_ADDR` 和 `APP_API_PREFIX`，或在 Compose 中覆盖健康检查地址。仅运行 Worker 或 Scheduler 的容器需要关闭 HTTP 健康检查。
+
+仓库 Compose 仅在容器网络内开放 PostgreSQL、Valkey、ClickHouse 和 OTLP 接收端口。Valkey 接受已有的 `REDIS_PASSWORD` 设置。若需从宿主机直连，可额外发布绑定到 `127.0.0.1` 的端口。
+
 ### 方案 1：轻量单机（SQLite + Redis）
 
 适用于测试或轻量单机环境。创建 `docker-compose.yaml`：
@@ -81,7 +87,7 @@ services:
     environment:
       POSTGRES_DB: ${DB_NAME:-openflare}
       POSTGRES_USER: ${DB_USERNAME:-openflare}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-replace-with-strong-password}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
     volumes:
       - openflare_postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -132,7 +138,7 @@ services:
       TZ: ${TZ:-Asia/Shanghai}
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4317"
       OTEL_EXPORTER_OTLP_INSECURE: "true"
-      OTEL_SAMPLING_RATE: "1.0"
+      OTEL_SAMPLING_RATE: "0.0"
     ports:
       - "3000:3000"
     volumes:
@@ -153,7 +159,7 @@ services:
     environment:
       POSTGRES_DB: ${DB_NAME:-openflare}
       POSTGRES_USER: ${DB_USERNAME:-openflare}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-replace-with-strong-password}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
     volumes:
       - openflare_postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -181,9 +187,7 @@ services:
     environment:
       TZ: ${TZ:-Asia/Shanghai}
     ports:
-      - "16686:16686"
-      - "4317:4317"
-      - "4318:4318"
+      - "127.0.0.1:16686:16686"
 
   clickhouse:
     image: clickhouse/clickhouse-server:25.3-alpine
@@ -191,7 +195,7 @@ services:
     environment:
       CLICKHOUSE_DB: ${CLICKHOUSE_NAME:-openflare}
       CLICKHOUSE_USER: ${CLICKHOUSE_USERNAME:-default}
-      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-replace-with-clickhouse-password}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
       TZ: ${TZ:-Asia/Shanghai}
     ulimits:
@@ -202,7 +206,7 @@ services:
       - openflare_clickhouse_data:/var/lib/clickhouse
       - ./config/clickhouse/performance.xml:/etc/clickhouse-server/config.d/performance.xml:ro
     healthcheck:
-      test: ["CMD", "clickhouse-client", "--user", "${CLICKHOUSE_USERNAME:-default}", "--password", "${CLICKHOUSE_PASSWORD:-replace-with-clickhouse-password}", "--query", "SELECT 1"]
+      test: ["CMD", "clickhouse-client", "--user", "${CLICKHOUSE_USERNAME:-default}", "--password", "${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}", "--query", "SELECT 1"]
       interval: 10s
       timeout: 5s
       retries: 5
