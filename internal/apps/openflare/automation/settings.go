@@ -4,6 +4,7 @@
 package automation
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -96,6 +97,11 @@ func revokeBrowserGrants(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OKNil())
+}
+
+// RevokeUserGrants removes all automation OAuth sessions owned by the given user.
+func RevokeUserGrants(ctx context.Context, userID uint64) error {
+	return store.RevokeUserAutomationGrants(ctx, userID)
 }
 
 // RegisterSettings mounts administrator endpoints for the MCP settings tab.

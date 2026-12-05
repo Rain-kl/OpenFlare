@@ -15,6 +15,7 @@ import (
 const (
 	errInvalidParams       = "invalid parameters"
 	errSQLEmpty            = "SQL statement must not be empty"
+	errTableNotFound       = "Database table was not found"
 	errDatabaseUnavailable = "Database is not initialized"
 	errListTablesFailed    = "Failed to list database tables"
 	errQueryRowsFailed     = "Failed to read database rows"
