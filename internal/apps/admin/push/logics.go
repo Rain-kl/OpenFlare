@@ -27,6 +27,7 @@ import (
 const (
 	defaultPage     = 1
 	defaultPageSize = 20
+	maxPageSize     = 100
 	defaultSMTPPort = "587"
 )
 
@@ -321,6 +322,9 @@ func listPushHistories(ctx context.Context, eventKey, status, pageRaw, pageSizeR
 	pageSize, _ := strconv.Atoi(pageSizeRaw)
 	if pageSize < 1 {
 		pageSize = defaultPageSize
+	}
+	if pageSize > maxPageSize {
+		pageSize = maxPageSize
 	}
 
 	total, results, err := store.ListPushHistories(ctx, store.PushHistoryListFilter{

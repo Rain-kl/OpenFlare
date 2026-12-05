@@ -3,6 +3,7 @@ use openflare_rathole_client::{
     format_host_port, RatholeClientPool as SharedRatholeClientPool, RatholeClientServiceSpec,
     RatholeRelaySpec,
 };
+use openflare_tunnel_common::cidr::CidrPolicy;
 use openflare_tunnel_common::protocol::{
     derive_l4_service_name, derive_l4_service_token, TunnelConnectedRelayReport,
     TunnelConnectorConfigResponse, TunnelRelayCandidate,
@@ -27,6 +28,7 @@ impl RatholeClientPool {
     }
 
     pub async fn reconcile(&self, cfg: &TunnelConnectorConfigResponse) -> Result<()> {
+        let cidr_policy = CidrPolicy::parse(&cfg.allowed_target_cidrs, &cfg.blocked_target_cidrs)?;
         let relay_by_id: HashMap<u64, &TunnelRelayCandidate> =
             cfg.candidate_relays.iter().map(|r| (r.id, r)).collect();
 
@@ -62,6 +64,14 @@ impl RatholeClientPool {
 
             for svc in &cfg.services {
                 if svc.relay_id != 0 && svc.relay_id != att.relay_id {
+                    continue;
+                }
+                if !is_l4_target_allowed(&cidr_policy, &svc.target_addr).await {
+                    tracing::warn!(
+                        service_id = svc.id,
+                        target_addr = %svc.target_addr,
+                        "skipping L4 tunnel service rejected by CIDR policy"
+                    );
                     continue;
                 }
                 let svc_type = if svc.service_type.eq_ignore_ascii_case("udp") {
@@ -122,4 +132,14 @@ impl RatholeClientPool {
     pub async fn shutdown_all(&self) {
         self.inner.shutdown_all().await;
     }
+}
+
+async fn is_l4_target_allowed(policy: &CidrPolicy, target_addr: &str) -> bool {
+    if let Ok(addr) = target_addr.trim().parse::<SocketAddr>() {
+        return policy.is_ip_allowed(addr.ip());
+    }
+    let Ok(addrs) = tokio::net::lookup_host(target_addr.trim()).await else {
+        return false;
+    };
+    policy.filter_addresses(addrs.collect()).is_ok()
 }

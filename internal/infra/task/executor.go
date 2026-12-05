@@ -304,7 +304,7 @@ func ProcessTask(ctx context.Context, t *asynq.Task) error {
 	}
 
 	start := time.Now()
-	result, execErr := handler.Execute(ctx, taskPayload)
+	result, execErr := executeHandlerSafely(ctx, handler, taskPayload)
 	duration := time.Since(start)
 	finishTime := time.Now()
 
@@ -315,6 +315,16 @@ func ProcessTask(ctx context.Context, t *asynq.Task) error {
 	}
 
 	return execErr
+}
+
+func executeHandlerSafely(ctx context.Context, handler TaskHandler, payload []byte) (result *TaskResult, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			logger.ErrorF(ctx, "[TaskExecutor] task handler panicked: %v", r)
+			err = fmt.Errorf("task panicked: %v", r)
+		}
+	}()
+	return handler.Execute(ctx, payload)
 }
 
 func injectTaskTraceContext(ctx context.Context, payload []byte) []byte {

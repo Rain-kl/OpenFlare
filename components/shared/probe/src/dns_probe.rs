@@ -425,7 +425,7 @@ fn parse_dns_response(
         offset = next + 4;
     }
 
-    let mut records = Vec::with_capacity(ancount);
+    let mut records = Vec::with_capacity(ancount.min(buf.len() / 12));
     for _ in 0..ancount {
         let (name, next) = read_name(buf, offset)?;
         if next + 10 > buf.len() {
