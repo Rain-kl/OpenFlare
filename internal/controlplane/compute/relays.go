@@ -14,10 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/compute/internal/store"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 )
 
@@ -65,7 +65,7 @@ func evaluateOnboardingState(
 			return nil, nil, nil, err
 		}
 		if len(clearedRelays) > 0 {
-			websocket.NotifyAgentConfigChanged(ctx)
+			listener.EmitAgentConfigChanged(ctx, listener.AgentConfigChanged{})
 		}
 		return directive, nil, nil, nil
 	}
@@ -118,7 +118,7 @@ func NegotiateRelays(
 			return nil, err
 		}
 		if len(clearedRelays) > 0 {
-			websocket.NotifyAgentConfigChanged(ctx)
+			listener.EmitAgentConfigChanged(ctx, listener.AgentConfigChanged{})
 		}
 		return &protocol.ComputeRelayNegotiateResponse{
 			LeaseTTLSeconds: int64(leaseTTLSeconds),
@@ -136,7 +136,7 @@ func NegotiateRelays(
 	if err := store.ReplaceEdgeAttachments(ctx, exec.ID, rows); err != nil {
 		return nil, err
 	}
-	websocket.NotifyAgentConfigChanged(ctx)
+	listener.EmitAgentConfigChanged(ctx, listener.AgentConfigChanged{})
 	return &protocol.ComputeRelayNegotiateResponse{
 		LeaseTTLSeconds: int64(leaseTTLSeconds),
 		Attachments:     grants,

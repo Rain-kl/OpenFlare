@@ -727,4 +727,19 @@ mod tests {
         );
         assert!(pages_resolve(&deployment, Path::new("/tmp/pages"), "/../etc/passwd").is_none());
     }
+    #[test]
+    fn waf_whitelist_matches_domains_case_insensitively() {
+        let doc = WafDocument {
+            request_whitelist: vec![crate::protocol::config::WafWhitelistEntry {
+                domain: "API.Example.COM".into(),
+                path: "/healthz".into(),
+                path_match: crate::protocol::config::WafPathMatch::Exact,
+            }],
+            ..Default::default()
+        };
+        let compiled = waf::compile(&doc).expect("compile waf");
+        assert!(compiled.is_whitelisted("api.example.com", "/healthz"));
+        assert!(compiled.is_whitelisted("API.EXAMPLE.COM", "/healthz"));
+        assert!(!compiled.is_whitelisted("other.example.com", "/healthz"));
+    }
 }

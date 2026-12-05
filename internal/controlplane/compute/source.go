@@ -20,9 +20,12 @@ import (
 )
 
 const (
-	sourceUpload        = "upload"
-	sourceURL           = "url"
-	sourceGitHub        = "github_release"
+	// SourceUpload identifies a directly uploaded deployment archive or Wasm binary.
+	SourceUpload = "upload"
+	// SourceURL identifies a remote HTTPS artifact URL.
+	SourceURL = "url"
+	// SourceGitHub identifies a GitHub Release asset source.
+	SourceGitHub        = "github_release"
 	remoteFetchTimeout  = time.Minute
 	wasmBinaryMagicText = "\x00asm"
 	wasmMagicByteCount  = 4
@@ -30,7 +33,8 @@ const (
 
 var githubArtifacts = githubrelease.NewClient()
 
-type deploymentSource struct {
+// DeploymentSource describes how a Compute deployment package is acquired.
+type DeploymentSource struct {
 	Kind       string
 	URL        string
 	Repository string
@@ -41,13 +45,13 @@ type deploymentSource struct {
 	Size       int64
 }
 
-func (source deploymentSource) artifact(ctx context.Context) (io.ReaderAt, int64, string, error) {
-	if source.Kind == sourceUpload {
+func (source DeploymentSource) artifact(ctx context.Context) (io.ReaderAt, int64, string, error) {
+	if source.Kind == SourceUpload {
 		return source.File, source.Size, source.Filename, nil
 	}
 	fetchCtx, cancel := context.WithTimeout(ctx, remoteFetchTimeout)
 	defer cancel()
-	if source.Kind == sourceGitHub {
+	if source.Kind == SourceGitHub {
 		return source.githubArtifact(fetchCtx)
 	}
 	data, origin, err := artifactfetch.DownloadHTTPS(fetchCtx, source.URL, computepackage.MaxPackageBytes)
@@ -63,7 +67,7 @@ func (source deploymentSource) artifact(ctx context.Context) (io.ReaderAt, int64
 	}
 }
 
-func (source deploymentSource) githubArtifact(ctx context.Context) (io.ReaderAt, int64, string, error) {
+func (source DeploymentSource) githubArtifact(ctx context.Context) (io.ReaderAt, int64, string, error) {
 	selector := githubrelease.SelectorLatest
 	if source.Tag != "" {
 		selector = githubrelease.SelectorTag

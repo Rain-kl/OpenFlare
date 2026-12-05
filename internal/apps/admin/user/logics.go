@@ -13,6 +13,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/infra/persistence/idgen"
+	"github.com/Rain-kl/OpenFlare/internal/listener"
 
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
@@ -185,6 +186,7 @@ func deleteUser(ctx context.Context, currentUserID, targetID uint64) error {
 		return internalError(deleteUserFailed)
 	}
 
+	listener.EmitUserDeleted(ctx, listener.UserDeleted{UserID: targetID})
 	oauth.InvalidateCachedUser(ctx, targetID)
 	return nil
 }

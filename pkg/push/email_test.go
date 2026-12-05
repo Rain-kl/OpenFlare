@@ -72,15 +72,17 @@ func TestEmailPusher_SendAndValidate(t *testing.T) {
 		Key:     "sender@example.com",
 		Secret:  "secret",
 	}, "ops@example.com", map[string]any{
-		"title":   "Alert\r\nBcc: evil@example.com",
-		"content": "Disk full",
+		"title":   "Alert<script>x</script>\r\nBcc: evil@example.com",
+		"content": "Disk full <img src=x onerror=alert(1)>",
 	}, "", map[string]any{"from_name": "OpenFlare"})
 	require.NoError(t, err)
 
 	rawMsg := <-received
 	headers, _, _ := strings.Cut(rawMsg, "\n\n")
-	require.Contains(t, headers, "Subject: AlertBcc: evil@example.com")
+	require.Contains(t, headers, "Subject: Alert<script>x</script>Bcc: evil@example.com")
 	require.NotContains(t, headers, "\nBcc: evil@example.com")
 	require.Contains(t, headers, "From: OpenFlare <sender@example.com>")
-	require.Contains(t, rawMsg, "Disk full")
+	require.Contains(t, rawMsg, "&lt;script&gt;x&lt;/script&gt;")
+	require.Contains(t, rawMsg, "Disk full &lt;img src=x onerror=alert(1)&gt;")
+	require.NotContains(t, rawMsg, "<img src=x")
 }

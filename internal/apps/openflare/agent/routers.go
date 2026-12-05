@@ -22,6 +22,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func abortAgentError(c *gin.Context, err error) bool {
@@ -442,7 +443,16 @@ func ReportExecResultHandler(c *gin.Context) {
 	if !httpx.BindJSON(c, &payload) {
 		return
 	}
-	if err := ofexec.RecordResult(c.Request.Context(), authNode.NodeID, payload); httpx.AbortNotFoundIfMissing(c, err, "remote execution task was not found") {
+	if err := ofexec.RecordResult(c.Request.Context(), authNode.NodeID, payload); err != nil {
+		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			response.AbortNotFound(c, "remote execution task was not found")
+		case ofexec.IsValidationError(err):
+			response.AbortBadRequest(c, err.Error())
+		default:
+			logger.ErrorF(c.Request.Context(), "[Agent] record exec result for node %s failed: %v", authNode.NodeID, err)
+			response.AbortInternal(c, "failed to record remote execution result")
+		}
 		return
 	}
 	c.JSON(http.StatusOK, response.OKNil())

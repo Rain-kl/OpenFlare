@@ -100,7 +100,7 @@ func (handler *SourceScanHandler) ValidatePayload(payload []byte) ([]byte, error
 	if err := decoder.Decode(&input); err != nil {
 		return nil, newValidationError(errPagesSourceActionInvalid)
 	}
-	if err := ensureJSONEOF(decoder); err != nil {
+	if err := EnsureJSONEOF(decoder); err != nil {
 		return nil, newValidationError(errPagesSourceActionInvalid)
 	}
 	return []byte("{}"), nil

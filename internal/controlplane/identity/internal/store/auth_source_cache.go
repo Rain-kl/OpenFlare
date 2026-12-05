@@ -7,12 +7,11 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/pkg/cache/ram"
-	"github.com/Rain-kl/OpenFlare/pkg/util"
+	"github.com/redis/go-redis/v9"
 )
 
 const (
@@ -42,13 +41,19 @@ type authSourceRedisRecord struct {
 	ClientSecretConfigured bool      `json:"client_secret_configured"`
 }
 
+const authSourceSubscribeTimeout = 2 * time.Second
+
 var (
-	authSourceActiveRAM      = ram.MustNew[string, []AuthSource](ram.Options{MaximumSize: authSourceRAMMaximumSize})
-	authSourceByNameRAM      = ram.MustNew[string, AuthSource](ram.Options{MaximumSize: authSourceRAMMaximumSize})
-	authSourceListenerOnce   sync.Once
-	authSourceListenerCtx    context.Context
-	authSourceListenerCancel context.CancelFunc
-	authSourceListenerDone   chan struct{}
+	authSourceActiveRAM = ram.MustNew[string, []AuthSource](ram.Options{MaximumSize: authSourceRAMMaximumSize})
+	authSourceByNameRAM = ram.MustNew[string, AuthSource](ram.Options{MaximumSize: authSourceRAMMaximumSize})
+	authSourceListener  = db.NewPubSubListener(
+		[]string{authSourceInvalidationChannel},
+		authSourceSubscribeTimeout,
+		func(_ context.Context, _ *redis.Message) {
+			authSourceActiveRAM.InvalidateAll()
+			authSourceByNameRAM.InvalidateAll()
+		},
+	)
 )
 
 func cloneAuthSources(sources []AuthSource) []AuthSource {
@@ -80,49 +85,12 @@ func redisRecordToAuthSource(record authSourceRedisRecord) AuthSource {
 	return AuthSource(record)
 }
 
-func ensureAuthSourceCacheListener() {
-	if db.Redis == nil {
-		return
-	}
-	authSourceListenerOnce.Do(startAuthSourceCacheInvalidationListener)
-}
-
-const authSourceSubscribeTimeout = 2 * time.Second
-
-func startAuthSourceCacheInvalidationListener() {
-	authSourceListenerCtx, authSourceListenerCancel = context.WithCancel(context.Background())
-	authSourceListenerDone = make(chan struct{})
-
-	redisClient := db.Redis // 捕获当前客户端：goroutine 不读可变全局，避免与测试置空 db.Redis 竞争
-	pubsub := redisClient.Subscribe(authSourceListenerCtx, authSourceInvalidationChannel)
-	subCtx, cancelSub := context.WithTimeout(authSourceListenerCtx, authSourceSubscribeTimeout)
-	_, _ = pubsub.Receive(subCtx)
-	cancelSub()
-
-	util.Go(func() {
-		listenerCtx := authSourceListenerCtx
-		defer close(authSourceListenerDone)
-		defer func() {
-			_ = pubsub.Close()
-		}()
-
-		util.Go(func() {
-			<-listenerCtx.Done()
-			_ = pubsub.Close()
-		})
-
-		for range pubsub.Channel() {
-			authSourceActiveRAM.InvalidateAll()
-			authSourceByNameRAM.InvalidateAll()
-		}
-	})
+func ensureAuthSourceCacheListener(ctx context.Context) {
+	authSourceListener.Ensure(ctx)
 }
 
 func publishAuthSourceRAMInvalidation(ctx context.Context) {
-	if db.Redis == nil {
-		return
-	}
-	_ = db.Redis.Publish(ctx, authSourceInvalidationChannel, "reset").Err()
+	_ = db.PublishInvalidation(ctx, authSourceInvalidationChannel, "reset")
 }
 
 func populateActiveAuthSourceCache(ctx context.Context, sources []AuthSource) {
@@ -147,7 +115,7 @@ func populateAuthSourceByNameCache(ctx context.Context, name string, source *Aut
 
 // GetActiveAuthSourcesCached returns active auth sources from RAM, Redis, or the database.
 func GetActiveAuthSourcesCached(ctx context.Context) ([]AuthSource, error) {
-	ensureAuthSourceCacheListener()
+	ensureAuthSourceCacheListener(ctx)
 
 	if sources, ok := authSourceActiveRAM.GetIfPresent(authSourceActiveRAMKey); ok {
 		return cloneAuthSources(sources), nil
@@ -171,7 +139,7 @@ func GetActiveAuthSourcesCached(ctx context.Context) ([]AuthSource, error) {
 
 // GetAuthSourceByNameCached returns an auth source by name from RAM, Redis, or the database.
 func GetAuthSourceByNameCached(ctx context.Context, name string) (*AuthSource, error) {
-	ensureAuthSourceCacheListener()
+	ensureAuthSourceCacheListener(ctx)
 
 	normalized := normalizeAuthSourceName(name)
 	if normalized == "" {
@@ -204,7 +172,7 @@ func GetAuthSourceByNameCached(ctx context.Context, name string) (*AuthSource, e
 
 // InvalidateAuthSourceCache clears active and per-name auth source caches from RAM and Redis.
 func InvalidateAuthSourceCache(ctx context.Context) error {
-	ensureAuthSourceCacheListener()
+	ensureAuthSourceCacheListener(ctx)
 
 	authSourceActiveRAM.InvalidateAll()
 	authSourceByNameRAM.InvalidateAll()
@@ -236,17 +204,9 @@ func InvalidateAuthSourceCache(ctx context.Context) error {
 	return nil
 }
 
-// StopAuthSourceCacheListener stops the Redis Pub/Sub subscription listener and resets the sync.Once guard.
+// StopAuthSourceCacheListener stops the Redis Pub/Sub subscription listener and resets the start guard.
 func StopAuthSourceCacheListener() {
-	if authSourceListenerCancel != nil {
-		authSourceListenerCancel()
-		if authSourceListenerDone != nil {
-			<-authSourceListenerDone
-		}
-		authSourceListenerCancel = nil
-		authSourceListenerDone = nil
-	}
-	authSourceListenerOnce = sync.Once{}
+	authSourceListener.Stop()
 }
 
 // ResetAuthSourceRAMCacheForTest clears only the process-local RAM cache.

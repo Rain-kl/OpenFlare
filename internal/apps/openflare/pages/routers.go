@@ -1,6 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
+// Package pages exposes HTTP handlers for OpenFlare static Pages deployments.
 package pages
 
 import (
@@ -12,41 +13,66 @@ import (
 	"net/http"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
+	cppages "github.com/Rain-kl/OpenFlare/internal/controlplane/pages"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 )
 
+// View aliases cppages.View for Swagger documentation resolution.
+type View = cppages.View
+
+// Input aliases cppages.Input for Swagger documentation resolution.
+type Input = cppages.Input
+
+// SourceView aliases cppages.SourceView for Swagger documentation resolution.
+type SourceView = cppages.SourceView
+
+// SourceUpdateInput aliases cppages.SourceUpdateInput for Swagger documentation resolution.
+type SourceUpdateInput = cppages.SourceUpdateInput
+
+// SourceUpdateResult aliases cppages.SourceUpdateResult for Swagger documentation resolution.
+type SourceUpdateResult = cppages.SourceUpdateResult
+
+// SourceActionReceipt aliases cppages.SourceActionReceipt for Swagger documentation resolution.
+type SourceActionReceipt = cppages.SourceActionReceipt
+
+// DeploymentView aliases cppages.DeploymentView for Swagger documentation resolution.
+type DeploymentView = cppages.DeploymentView
+
+// UploadFromURLInput aliases cppages.UploadFromURLInput for Swagger documentation resolution.
+type UploadFromURLInput = cppages.UploadFromURLInput
+
+// DeploymentFileView aliases cppages.DeploymentFileView for Swagger documentation resolution.
+type DeploymentFileView = cppages.DeploymentFileView
+
 func handleLogicError(c *gin.Context, err error) bool {
-	return abortPagesError(c, err, errPagesProjectNotFound, errPagesOperationFailed)
+	return abortPagesError(c, err, cppages.ErrPagesProjectNotFound, cppages.ErrPagesOperationFailed)
 }
 
 func handleSourceLogicError(c *gin.Context, err error) bool {
-	return abortPagesError(c, err, errPagesSourceNotFound, errPagesSourceInternal)
+	return abortPagesError(c, err, cppages.ErrPagesSourceNotFound, cppages.ErrPagesSourceInternal)
 }
 
 func abortPagesError(c *gin.Context, err error, notFoundMsg, internalMsg string) bool {
 	if err == nil {
 		return false
 	}
-	var le *logicError
-	if errors.As(err, &le) {
-		switch le.status {
+	if status, msg, matched := cppages.ClassifyError(err); matched {
+		switch status {
 		case http.StatusBadRequest:
-			response.AbortBadRequest(c, le.msg)
+			response.AbortBadRequest(c, msg)
 		case http.StatusNotFound:
-			response.AbortNotFound(c, le.msg)
+			if msg == "" {
+				msg = notFoundMsg
+			}
+			response.AbortNotFound(c, msg)
 		case http.StatusConflict:
-			response.AbortConflict(c, le.msg)
+			response.AbortConflict(c, msg)
 		default:
 			response.AbortInternal(c, internalMsg)
 		}
-		return true
-	}
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		response.AbortNotFound(c, notFoundMsg)
 		return true
 	}
 	logger.ErrorF(c.Request.Context(), "[Pages] API operation failed: error=%v", err)
@@ -61,11 +87,11 @@ func decodeStrictJSON(c *gin.Context, target any, allowEmpty bool) bool {
 		if allowEmpty && errors.Is(err, io.EOF) {
 			return true
 		}
-		response.AbortBadRequest(c, errPagesSourceActionInvalid)
+		response.AbortBadRequest(c, cppages.ErrPagesSourceActionInvalid)
 		return false
 	}
-	if err := ensureJSONEOF(decoder); err != nil {
-		response.AbortBadRequest(c, errPagesSourceActionInvalid)
+	if err := cppages.EnsureJSONEOF(decoder); err != nil {
+		response.AbortBadRequest(c, cppages.ErrPagesSourceActionInvalid)
 		return false
 	}
 	return true
@@ -78,7 +104,7 @@ func deploymentIDParam(c *gin.Context) (uint, bool) {
 func currentPagesActor(c *gin.Context) (string, bool) {
 	userID, ok := oauth.CurrentUserID(c)
 	if !ok {
-		response.AbortUnauthorized(c, errPagesActorMissing)
+		response.AbortUnauthorized(c, cppages.ErrPagesActorMissing)
 		return "", false
 	}
 	return fmt.Sprintf("user:%d", userID), true
@@ -97,7 +123,7 @@ func currentPagesActor(c *gin.Context) (string, bool) {
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/pages [get]
 func ListProjectsHandler(c *gin.Context) {
-	projects, err := ListProjects(c.Request.Context())
+	projects, err := cppages.ListProjects(c.Request.Context())
 	if handleLogicError(c, err) {
 		return
 	}
@@ -123,7 +149,7 @@ func GetProjectHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	project, err := GetProject(c.Request.Context(), id)
+	project, err := cppages.GetProject(c.Request.Context(), id)
 	if handleLogicError(c, err) {
 		return
 	}
@@ -152,7 +178,7 @@ func CreateProjectHandler(c *gin.Context) {
 	if userID, ok := oauth.CurrentUserID(c); ok {
 		input.OwnerUserID = userID
 	}
-	project, err := CreateProject(c.Request.Context(), input)
+	project, err := cppages.CreateProject(c.Request.Context(), input)
 	if handleLogicError(c, err) {
 		return
 	}
@@ -184,7 +210,7 @@ func UpdateProjectHandler(c *gin.Context) {
 	if !httpx.BindJSON(c, &input) {
 		return
 	}
-	project, err := UpdateProject(c.Request.Context(), id, input)
+	project, err := cppages.UpdateProject(c.Request.Context(), id, input)
 	if handleLogicError(c, err) {
 		return
 	}
@@ -211,7 +237,7 @@ func DeleteProjectHandler(countSiteRefs func(context.Context, uint) (int64, erro
 		if !ok {
 			return
 		}
-		if err := DeleteProject(c.Request.Context(), id, countSiteRefs); handleLogicError(c, err) {
+		if err := cppages.DeleteProject(c.Request.Context(), id, countSiteRefs); handleLogicError(c, err) {
 			return
 		}
 		c.JSON(http.StatusOK, response.OKNil())
@@ -236,7 +262,7 @@ func GetSourceHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	source, err := GetSource(c.Request.Context(), projectID)
+	source, err := cppages.GetSource(c.Request.Context(), projectID)
 	if handleSourceLogicError(c, err) {
 		return
 	}
@@ -271,7 +297,7 @@ func UpdateSourceHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	result, err := UpdateSourceAs(c.Request.Context(), projectID, input, actor)
+	result, err := cppages.UpdateSourceAs(c.Request.Context(), projectID, input, actor)
 	if handleSourceLogicError(c, err) {
 		return
 	}
@@ -296,7 +322,7 @@ func DeleteSourceHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	source, err := DeleteSource(c.Request.Context(), projectID)
+	source, err := cppages.DeleteSource(c.Request.Context(), projectID)
 	if handleSourceLogicError(c, err) {
 		return
 	}
@@ -326,7 +352,7 @@ func CheckSourceHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	receipt, err := DispatchSourceAction(c.Request.Context(), projectID, sourceActionCheck, actor, "")
+	receipt, err := cppages.DispatchSourceAction(c.Request.Context(), projectID, cppages.SourceActionCheck, actor, "")
 	if handleSourceLogicError(c, err) {
 		return
 	}
@@ -367,10 +393,10 @@ func SyncSourceHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	receipt, err := DispatchSourceAction(
+	receipt, err := cppages.DispatchSourceAction(
 		c.Request.Context(),
 		projectID,
-		sourceActionSync,
+		cppages.SourceActionSync,
 		actor,
 		input.ConfirmedRevision,
 	)
@@ -399,7 +425,7 @@ func ListDeploymentsHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	deployments, err := ListProjectDeployments(c.Request.Context(), id)
+	deployments, err := cppages.ListProjectDeployments(c.Request.Context(), id)
 	if handleLogicError(c, err) {
 		return
 	}
@@ -429,14 +455,14 @@ func UploadDeploymentHandler(c *gin.Context) {
 	}
 	file, err := c.FormFile("package")
 	if err != nil {
-		response.AbortBadRequest(c, errPagesPackageMissing)
+		response.AbortBadRequest(c, cppages.ErrPagesPackageMissing)
 		return
 	}
 	actor, ok := currentPagesActor(c)
 	if !ok {
 		return
 	}
-	deployment, err := UploadDeployment(c.Request.Context(), id, file, actor)
+	deployment, err := cppages.UploadDeployment(c.Request.Context(), id, file, actor)
 	if handleLogicError(c, err) {
 		return
 	}
@@ -467,14 +493,14 @@ func UploadDeploymentFromURLHandler(c *gin.Context) {
 	}
 	var req UploadFromURLInput
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, errPagesPackageURLRequired)
+		response.AbortBadRequest(c, cppages.ErrPagesPackageURLRequired)
 		return
 	}
 	actor, ok := currentPagesActor(c)
 	if !ok {
 		return
 	}
-	deployment, err := UploadDeploymentFromURL(c.Request.Context(), id, req.URL, actor)
+	deployment, err := cppages.UploadDeploymentFromURL(c.Request.Context(), id, req.URL, actor)
 	if handleLogicError(c, err) {
 		return
 	}
@@ -509,7 +535,7 @@ func ActivateDeploymentHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	project, err := ActivateDeploymentAs(c.Request.Context(), projectID, deploymentID, actor)
+	project, err := cppages.ActivateDeploymentAs(c.Request.Context(), projectID, deploymentID, actor)
 	if handleLogicError(c, err) {
 		return
 	}
@@ -540,7 +566,7 @@ func DeleteDeploymentHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := DeleteDeployment(c.Request.Context(), projectID, deploymentID); handleLogicError(c, err) {
+	if err := cppages.DeleteDeployment(c.Request.Context(), projectID, deploymentID); handleLogicError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OKNil())
@@ -565,7 +591,7 @@ func ListDeploymentFilesHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	files, err := ListDeploymentFiles(c.Request.Context(), deploymentID)
+	files, err := cppages.ListDeploymentFiles(c.Request.Context(), deploymentID)
 	if handleLogicError(c, err) {
 		return
 	}

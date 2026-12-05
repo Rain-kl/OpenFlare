@@ -23,5 +23,6 @@ var apiCmd = &cobra.Command{
 				listensForHTTP: true,
 			})
 		})
+		shutdownBootstrap()
 	},
 }

@@ -66,7 +66,8 @@ type SocketIOClient struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	err error
+	errMu sync.Mutex
+	err   error
 }
 
 // NewSocketIOClient creates a Socket.IO polling client for the given base URL.
@@ -157,13 +158,13 @@ func (c *SocketIOClient) pollLoop() {
 		reqPoll, err := http.NewRequestWithContext(c.ctx, http.MethodGet, u, nil)
 		if err != nil {
 			slog.Error("Failed to create Uptime Kuma polling request", "sid", c.sid, "error", err)
-			c.err = err
+			c.setErr(err)
 			return
 		}
 		resp, err := c.httpClient.Do(reqPoll)
 		if err != nil {
 			slog.Error("Uptime Kuma polling request failed", "sid", c.sid, "error", err)
-			c.err = err
+			c.setErr(err)
 			return
 		}
 
@@ -171,7 +172,7 @@ func (c *SocketIOClient) pollLoop() {
 		_ = resp.Body.Close()
 		if err != nil {
 			slog.Error("Failed to read Uptime Kuma polling body", "sid", c.sid, "error", err)
-			c.err = err
+			c.setErr(err)
 			return
 		}
 
@@ -383,4 +384,18 @@ func ParseAckResponse(response string, target any) error {
 		return json.Unmarshal(arr[0], target)
 	}
 	return nil
+}
+
+func (c *SocketIOClient) setErr(err error) {
+	c.errMu.Lock()
+	c.err = err
+	c.errMu.Unlock()
+}
+
+// Err returns the last polling error encountered by the client.
+func (c *SocketIOClient) Err() error {
+	c.errMu.Lock()
+	err := c.err
+	c.errMu.Unlock()
+	return err
 }

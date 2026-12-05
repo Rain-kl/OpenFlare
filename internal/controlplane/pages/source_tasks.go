@@ -28,6 +28,11 @@ const (
 
 	sourceActionCheck = "check"
 	sourceActionSync  = "sync"
+
+	// SourceActionCheck requests a remote release metadata check.
+	SourceActionCheck = sourceActionCheck
+	// SourceActionSync requests downloading, validating, and activating a source release.
+	SourceActionSync = sourceActionSync
 )
 
 var errUnexpectedJSONTrailingValue = errors.New("unexpected trailing JSON value")
@@ -66,7 +71,7 @@ func (h *SourceActionHandler) ValidatePayload(payload []byte) ([]byte, error) {
 	if err := decoder.Decode(&input); err != nil {
 		return nil, newValidationError(errPagesSourceActionInvalid)
 	}
-	if err := ensureJSONEOF(decoder); err != nil {
+	if err := EnsureJSONEOF(decoder); err != nil {
 		return nil, newValidationError(errPagesSourceActionInvalid)
 	}
 	input.Action = strings.TrimSpace(input.Action)
@@ -230,7 +235,8 @@ func executeSourceSyncAction(
 	return &task.TaskResult{Message: message, Detail: sourceSyncResultDetail(result)}, nil
 }
 
-func ensureJSONEOF(decoder *json.Decoder) error {
+// EnsureJSONEOF verifies there are no trailing JSON values after decoding one object.
+func EnsureJSONEOF(decoder *json.Decoder) error {
 	var trailing any
 	err := decoder.Decode(&trailing)
 	if errors.Is(err, io.EOF) {

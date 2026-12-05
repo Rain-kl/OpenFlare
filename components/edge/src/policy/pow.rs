@@ -7,7 +7,10 @@ use rand::RngCore;
 use regex::Regex;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, Mutex, RwLock},
+};
 pub const POW_COOKIE: &str = "__openflare_pow";
 pub const POW_API_PREFIX: &str = "/.within.website/x/cmd/anubis/api/";
 pub const POW_STATIC_PREFIX: &str = "/.within.website/x/cmd/anubis/static/";
@@ -296,6 +299,28 @@ pub(crate) fn validate(config: &PoWConfig) -> anyhow::Result<()> {
     Ok(())
 }
 
+const POW_REGEX_CACHE_LIMIT: usize = 2048;
+
+static POW_REGEX_CACHE: LazyLock<RwLock<HashMap<String, Option<Regex>>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
+
+fn regex_matches_cached(pattern: &str, candidate: &str) -> bool {
+    if let Ok(cache) = POW_REGEX_CACHE.read() {
+        if let Some(compiled) = cache.get(pattern) {
+            return compiled.as_ref().is_some_and(|re| re.is_match(candidate));
+        }
+    }
+    let compiled = Regex::new(pattern).ok();
+    let matched = compiled.as_ref().is_some_and(|re| re.is_match(candidate));
+    if let Ok(mut cache) = POW_REGEX_CACHE.write() {
+        if cache.len() >= POW_REGEX_CACHE_LIMIT {
+            cache.clear();
+        }
+        cache.insert(pattern.to_owned(), compiled);
+    }
+    matched
+}
+
 fn pow_list_match(list: &crate::protocol::config::PoWListConfig, context: &RequestContext) -> bool {
     list.ips.contains(&context.remote_addr)
         || list
@@ -306,7 +331,7 @@ fn pow_list_match(list: &crate::protocol::config::PoWListConfig, context: &Reque
         || list
             .path_regexes
             .iter()
-            .any(|pattern| Regex::new(pattern).is_ok_and(|re| re.is_match(&context.path)))
+            .any(|pattern| regex_matches_cached(pattern, &context.path))
         || list
             .user_agents
             .iter()
@@ -318,10 +343,8 @@ fn pow_path_match(matches: &[PoWPathMatch], path: &str) -> bool {
         match kind {
             "exact" => item.value == path,
             "prefix" => path.starts_with(&item.value),
-            "wildcard" => {
-                Regex::new(&wildcard_to_regex(&item.value)).is_ok_and(|re| re.is_match(path))
-            }
-            "regex" => Regex::new(&item.value).is_ok_and(|re| re.is_match(path)),
+            "wildcard" => regex_matches_cached(&wildcard_to_regex(&item.value), path),
+            "regex" => regex_matches_cached(&item.value, path),
             _ => false,
         }
     })

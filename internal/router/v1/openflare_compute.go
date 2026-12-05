@@ -5,27 +5,26 @@ package v1
 
 import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/agent"
-	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
-	"github.com/Rain-kl/OpenFlare/internal/controlplane/orchestrator"
+	appcompute "github.com/Rain-kl/OpenFlare/internal/apps/openflare/compute"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/gin-gonic/gin"
 )
 
 func registerOpenFlareComputeRoutes(group *gin.RouterGroup) {
 	routes := group.Group("/compute", openFlareAdminMiddlewares()...)
-	httpx.RegisterCollection(routes, "GET", cpcompute.ListProjectsHandler)
-	httpx.RegisterCollection(routes, "POST", cpcompute.CreateProjectHandler)
-	routes.GET("/:id", cpcompute.GetProjectHandler)
-	routes.PATCH("/:id", cpcompute.RenameProjectHandler)
-	routes.DELETE("/:id", orchestrator.DeleteComputeProjectHandler)
-	routes.GET("/:id/metrics", cpcompute.MetricsHandler)
-	routes.GET("/:id/runtime-logs", cpcompute.RuntimeLogsHandler)
-	routes.GET("/:id/deployments", cpcompute.ListDeploymentsHandler)
-	routes.GET("/:id/deployments/:deployment_id", cpcompute.GetDeploymentHandler)
-	routes.POST("/:id/deployments", cpcompute.UploadDeploymentHandler)
-	routes.POST("/:id/deploy", cpcompute.DeployHandler)
-	routes.POST("/:id/revoke", cpcompute.RevokeHandler)
-	routes.POST("/:id/runtime", cpcompute.RuntimeHandler)
+	httpx.RegisterCollection(routes, "GET", appcompute.ListProjectsHandler)
+	httpx.RegisterCollection(routes, "POST", appcompute.CreateProjectHandler)
+	routes.GET("/:id", appcompute.GetProjectHandler)
+	routes.PATCH("/:id", appcompute.RenameProjectHandler)
+	routes.DELETE("/:id", appcompute.DeleteProjectHandler)
+	routes.GET("/:id/metrics", appcompute.MetricsHandler)
+	routes.GET("/:id/runtime-logs", appcompute.RuntimeLogsHandler)
+	routes.GET("/:id/deployments", appcompute.ListDeploymentsHandler)
+	routes.GET("/:id/deployments/:deployment_id", appcompute.GetDeploymentHandler)
+	routes.POST("/:id/deployments", appcompute.UploadDeploymentHandler)
+	routes.POST("/:id/deploy", appcompute.DeployHandler)
+	routes.POST("/:id/revoke", appcompute.RevokeHandler)
+	routes.POST("/:id/runtime", appcompute.RuntimeHandler)
 }
 
 func registerComputeAgentRoutes(group *gin.RouterGroup) {

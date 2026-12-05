@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -17,8 +18,9 @@ import (
 )
 
 const (
-	embeddedGoVersion    = "embedded-go"
-	subprocessMaxBackoff = 30 * time.Second
+	embeddedGoVersion     = "embedded-go"
+	subprocessMaxBackoff  = 30 * time.Second
+	embeddedTokenFilePerm = 0o600
 )
 
 // StartEmbeddedRunner boots the local authoritative SmartDNS worker (Rust binary subprocess when configured,
@@ -74,9 +76,22 @@ func StartEmbeddedRunner(ctx context.Context) {
 }
 
 func startRustSubprocessSupervisor(ctx context.Context, binaryPath string, inst cpdns.EmbeddedCredentials, listenAddr string) {
+	tokenDir, err := os.MkdirTemp("", "openflare-dns-token-*")
+	if err != nil {
+		logger.ErrorF(ctx, "[SmartDNS] create token directory failed: %v", err)
+		return
+	}
+	tokenFile := filepath.Join(tokenDir, "instance-token")
+	if err := os.WriteFile(tokenFile, []byte(inst.AccessToken), embeddedTokenFilePerm); err != nil {
+		_ = os.RemoveAll(tokenDir)
+		logger.ErrorF(ctx, "[SmartDNS] write token file failed: %v", err)
+		return
+	}
+
 	subCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	lifecycle.OnShutdown("smartdns rust subprocess", func(context.Context) error {
 		cancel()
+		_ = os.RemoveAll(tokenDir)
 		return nil
 	})
 
@@ -98,7 +113,8 @@ func startRustSubprocessSupervisor(ctx context.Context, binaryPath string, inst 
 				"serve",
 				"--controller-url", controllerURL,
 				"--instance-id", inst.InstanceID,
-				"--token", inst.AccessToken,
+				"--token-file", tokenFile,
+				"--token-type", "instance",
 				"--listen", listenAddr,
 			)
 			logger.InfoF(subCtx, "[SmartDNS] starting openflare-dns subprocess %q on %s", binaryPath, listenAddr)

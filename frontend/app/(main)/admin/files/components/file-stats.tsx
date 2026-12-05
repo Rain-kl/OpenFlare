@@ -61,35 +61,35 @@ function useStatsChartConfig() {
   return {
     images: {
       label: t('stats.catImages'),
-      color: 'hsl(var(--chart-1))',
+      color: 'var(--chart-1)',
     },
     videos: {
       label: t('stats.catVideos'),
-      color: 'hsl(var(--chart-2))',
+      color: 'var(--chart-2)',
     },
     audio: {
       label: t('stats.catAudio'),
-      color: 'hsl(var(--chart-3))',
+      color: 'var(--chart-3)',
     },
     documents: {
       label: t('stats.catDocuments'),
-      color: 'hsl(var(--chart-4))',
+      color: 'var(--chart-4)',
     },
     archives: {
       label: t('stats.catArchives'),
-      color: 'hsl(var(--chart-5))',
+      color: 'var(--chart-5)',
     },
     others: {
       label: t('stats.catOthers'),
-      color: 'hsl(var(--chart-6))',
+      color: 'var(--muted-foreground)',
     },
     count: {
       label: t('stats.chartLabelCount'),
-      color: 'hsl(var(--primary))',
+      color: 'var(--primary)',
     },
     size: {
       label: t('stats.chartLabelSize'),
-      color: 'hsl(var(--chart-2))',
+      color: 'var(--chart-2)',
     },
   } satisfies ChartConfig;
 }
@@ -353,20 +353,21 @@ export function FileStats() {
                 <CartesianGrid
                   strokeDasharray='3 3'
                   vertical={false}
-                  stroke='hsl(var(--border)/40)'
+                  stroke='var(--border)'
+                  strokeOpacity={0.4}
                 />
                 <XAxis
                   dataKey='formattedDate'
                   tickLine={false}
                   axisLine={false}
                   tickMargin={8}
-                  style={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }}
+                  style={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
                 />
                 <YAxis
                   tickLine={false}
                   axisLine={false}
                   tickMargin={8}
-                  style={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }}
+                  style={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
                   tickFormatter={(v) =>
                     trendMetric === 'size' ? formatFileSize(v) : v.toString()
                   }
@@ -481,7 +482,7 @@ export function FileStats() {
                               ];
                             const label = configObj?.label || name;
                             const color =
-                              configObj?.color || 'hsl(var(--muted))';
+                              configObj?.color || 'var(--muted)';
                             return (
                               <>
                                 <div className='flex items-center gap-1.5'>
@@ -573,7 +574,7 @@ export function FileStats() {
                               ];
                             const label = configObj?.label || name;
                             const color =
-                              configObj?.color || 'hsl(var(--muted))';
+                              configObj?.color || 'var(--muted)';
                             return (
                               <>
                                 <div className='flex items-center gap-1.5'>

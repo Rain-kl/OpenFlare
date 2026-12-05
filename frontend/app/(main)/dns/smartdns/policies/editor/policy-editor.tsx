@@ -31,6 +31,7 @@ import {
   type SmartDNSPolicy,
   type SmartDNSPolicyValidateInput,
 } from '@/lib/services/openflare';
+import { safePrettyJson } from '@/lib/utils';
 import { getErrorMessage } from '../../../../websites/components/website-utils';
 import { flowNodeType, isValidAnswerSetting } from '../../flow-graph';
 import { PolicyFlowEditor } from '../../policy-flow-editor';
@@ -348,7 +349,7 @@ function PolicyForm({ policy }: { policy?: SmartDNSPolicy }) {
                       {t('compiledPreview')}
                     </summary>
                     <pre className='mt-3 max-h-72 overflow-auto font-mono text-xs'>
-                      {JSON.stringify(JSON.parse(compiledJdm), null, 2)}
+                      {safePrettyJson(compiledJdm)}
                     </pre>
                     <Button
                       variant='outline'
@@ -357,7 +358,7 @@ function PolicyForm({ policy }: { policy?: SmartDNSPolicy }) {
                       onClick={() =>
                         edit({
                           mode: 'jdm',
-                          jdm: JSON.stringify(JSON.parse(compiledJdm), null, 2),
+                          jdm: safePrettyJson(compiledJdm),
                         })
                       }
                     >

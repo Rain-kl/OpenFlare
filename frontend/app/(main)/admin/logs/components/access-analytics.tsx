@@ -61,7 +61,7 @@ function useAnalyticsChartConfig() {
   return {
     count: {
       label: t('requestVolume'),
-      color: 'hsl(var(--primary))',
+      color: 'var(--primary)',
     },
   } satisfies ChartConfig;
 }
