@@ -14,7 +14,7 @@ import (
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/pkg/util"
+	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
 
@@ -74,11 +74,12 @@ var (
 // ConfigInvalidationChannel is the Redis pub/sub channel used to evict storage caches cluster-wide.
 const ConfigInvalidationChannel = "storage:config_invalidation"
 
-var (
-	pubSubMu      sync.Mutex
-	pubSubStarted bool
-	pubSubCancel  context.CancelFunc
-	pubSubDone    chan struct{}
+var storagePubSubListener = db.NewPubSubListener(
+	[]string{ConfigInvalidationChannel},
+	0,
+	func(_ context.Context, _ *redis.Message) {
+		ResetCache()
+	},
 )
 
 // ResetCache clears the local cache for storage configuration and client singletons.
@@ -93,66 +94,17 @@ func ResetCache() {
 
 // PublishCacheInvalidation broadcasts cache eviction to all nodes in the cluster via Redis.
 func PublishCacheInvalidation(ctx context.Context) {
-	if db.Redis != nil {
-		_ = db.Redis.Publish(ctx, ConfigInvalidationChannel, "reset").Err()
-	}
+	_ = db.PublishInvalidation(ctx, ConfigInvalidationChannel, "reset")
 }
 
 // ensurePubSubListener starts the background subscriber for cache invalidations if Redis is available.
-func ensurePubSubListener() {
-	redisClient := db.Redis
-	if redisClient == nil {
-		return
-	}
-
-	pubSubMu.Lock()
-	if pubSubStarted {
-		pubSubMu.Unlock()
-		return
-	}
-	pubSubStarted = true
-	listenerCtx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	pubSubCancel = cancel
-	pubSubDone = done
-	pubSubMu.Unlock()
-
-	util.Go(func() {
-		defer close(done)
-
-		pubsub := redisClient.Subscribe(listenerCtx, ConfigInvalidationChannel)
-		defer func() {
-			_ = pubsub.Close()
-		}()
-
-		util.Go(func() {
-			<-listenerCtx.Done()
-			_ = pubsub.Close()
-		})
-
-		ch := pubsub.Channel()
-		for range ch {
-			ResetCache()
-		}
-	})
+func ensurePubSubListener(ctx context.Context) {
+	storagePubSubListener.Ensure(ctx)
 }
 
 // StopPubSubListener stops the Redis Pub/Sub subscription listener and allows re-initialization.
 func StopPubSubListener() {
-	pubSubMu.Lock()
-	cancel := pubSubCancel
-	done := pubSubDone
-	pubSubStarted = false
-	pubSubCancel = nil
-	pubSubDone = nil
-	pubSubMu.Unlock()
-
-	if cancel != nil {
-		cancel()
-		if done != nil {
-			<-done
-		}
-	}
+	storagePubSubListener.Stop()
 }
 
 func cachedConfigJSON() (string, bool) {
@@ -170,7 +122,7 @@ func Active(ctx context.Context) (Driver, Backend, error) {
 		return DriverS3, mockBackend, nil
 	}
 
-	ensurePubSubListener() //nolint:contextcheck // background pub/sub listener outlives caller request context
+	ensurePubSubListener(ctx)
 
 	cacheMutex.RLock()
 	if time.Since(lastChecked) < configCacheTTL && activeBackend != nil {

@@ -5,33 +5,17 @@ package publication
 
 import (
 	"context"
-	"net/http"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/listener"
 	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
-	"github.com/gin-gonic/gin"
 )
 
 const snapshotPollInterval = 2 * time.Second
 
 var refreshRequested = make(chan struct{}, 1)
-
-// WakeAfterWrite schedules snapshot assembly after a successful control-plane write.
-func WakeAfterWrite(c *gin.Context) {
-	c.Next()
-	if c.IsAborted() {
-		return
-	}
-	switch c.Request.Method {
-	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
-		if c.Writer.Status() >= http.StatusOK && c.Writer.Status() < http.StatusMultipleChoices {
-			RequestRefresh()
-		}
-	}
-}
 
 // RequestRefresh wakes the snapshot compiler after a committed write.
 func RequestRefresh() {
@@ -96,7 +80,7 @@ func RefreshSiteSnapshot(ctx context.Context) error {
 	}
 	changed, err := CommitSiteSnapshot(ctx, sourceRevision, bundle.SnapshotJSON, bundle.SupportFilesJSON, bundle.Checksum)
 	if changed {
-		websocket.NotifyAgentConfigChanged(ctx)
+		listener.EmitAgentConfigChanged(ctx, listener.AgentConfigChanged{})
 	}
 	return err
 }

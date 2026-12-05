@@ -60,7 +60,7 @@ func PreheatSystemConfigByKey(ctx context.Context, key string) (model.SystemConf
 
 // GetSystemConfigByGroup queries a configuration by Type and Key.
 func GetSystemConfigByGroup(ctx context.Context, configType string, key string) (model.SystemConfig, error) {
-	ensureSystemConfigCacheListener() //nolint:contextcheck // background pub/sub listener outlives caller request context
+	ensureSystemConfigCacheListener(ctx)
 
 	if item, ok := ram.Get(configType, key); ok {
 		var sc model.SystemConfig
@@ -104,7 +104,7 @@ func ListSystemConfigsByKeys(ctx context.Context, keys []string) (map[string]mod
 		return map[string]model.SystemConfig{}, nil
 	}
 
-	ensureSystemConfigCacheListener() //nolint:contextcheck // background pub/sub listener outlives caller request context
+	ensureSystemConfigCacheListener(ctx)
 
 	result := make(map[string]model.SystemConfig, len(keys))
 	missing := make([]string, 0, len(keys))
@@ -157,7 +157,7 @@ func InvalidateVisibleSystemConfigsCache(ctx context.Context) error {
 
 // ListVisibleSystemConfigs queries visible configs using local cache store.
 func ListVisibleSystemConfigs(ctx context.Context) ([]model.SystemConfig, error) {
-	ensureSystemConfigCacheListener() //nolint:contextcheck // background pub/sub listener outlives caller request context
+	ensureSystemConfigCacheListener(ctx)
 
 	items := ram.GetTypeItems(ConfigCacheType)
 	if len(items) > 0 {

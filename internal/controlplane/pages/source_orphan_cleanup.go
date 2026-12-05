@@ -10,11 +10,11 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/apps/user"
+	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
+	cpidentity "github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages/internal/store"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 
-	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
@@ -62,7 +62,7 @@ func ReconcilePagesOrphanUploads(
 		now = time.Now()
 	}
 	cutoff := now.UTC().Add(-pagesOrphanUploadIsolation)
-	systemUserID := user.SystemUserID(ctx)
+	systemUserID := cpidentity.GetSystemUser(ctx).ID
 	candidates, err := store.ListPagesOrphanUploadCandidates(ctx, store.PagesOrphanUploadCandidateQuery{
 		SystemUserID:  systemUserID,
 		UploadType:    upload.ReservedPagesDeploymentType,

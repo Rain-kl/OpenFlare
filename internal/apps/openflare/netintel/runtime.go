@@ -166,7 +166,7 @@ func startReloadSubscriber(ctx context.Context) {
 		subCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		channel := db.PrefixedKey(reloadPubSubChannel)
 		sub := client.Subscribe(subCtx, channel)
-		lifecycle.OnShutdown("netintel dataset reload subscriber", func(context.Context) error {
+		lifecycle.OnShutdownPhase("netintel dataset reload subscriber", lifecycle.PhaseInfra, func(context.Context) error {
 			cancel()
 			return sub.Close()
 		})

@@ -115,8 +115,8 @@ func Load(opts LoadOptions) (*Model, error) {
 
 	applyEnvOverrides(&cfg, lookupEnv)
 	applyDefaults(&cfg)
-	if !opts.TestMode && cfg.App.IsProduction() && strings.TrimSpace(cfg.App.SessionSecret) == "" {
-		return nil, errors.New("app.session_secret (APP_SESSION_SECRET) is required in production")
+	if !opts.TestMode && cfg.App.IsProduction() && isWeakSessionSecret(cfg.App.SessionSecret) {
+		return nil, errors.New("app.session_secret (APP_SESSION_SECRET) must be set to a unique random value in production")
 	}
 	if opts.TestMode {
 		applyTestModeOverrides(&cfg, lookupEnv)
@@ -238,6 +238,21 @@ type envReader struct {
 	lookup func(string) (string, bool)
 }
 
+func isWeakSessionSecret(secret string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(secret))
+	switch normalized {
+	case "",
+		"<uniq-random-string>",
+		"change-me-to-a-random-string-in-production",
+		"replace-with-random-secret",
+		"changeme",
+		"secret":
+		return true
+	default:
+		return false
+	}
+}
+
 func (r envReader) str(key, fallback string) string {
 	if v, ok := r.lookup(key); ok {
 		return v
@@ -249,6 +264,8 @@ func (r envReader) intVal(key string, fallback int) int {
 	if v, ok := r.lookup(key); ok {
 		if n, err := strconv.Atoi(v); err == nil {
 			return n
+		} else if strings.TrimSpace(v) != "" {
+			log.Printf("[Config] invalid %s value %q, using fallback\n", key, v)
 		}
 	}
 	return fallback
@@ -258,6 +275,8 @@ func (r envReader) int64Val(key string, fallback int64) int64 {
 	if v, ok := r.lookup(key); ok {
 		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
 			return n
+		} else if strings.TrimSpace(v) != "" {
+			log.Printf("[Config] invalid %s value %q, using fallback\n", key, v)
 		}
 	}
 	return fallback
@@ -267,6 +286,8 @@ func (r envReader) float64Val(key string, fallback float64) float64 {
 	if v, ok := r.lookup(key); ok {
 		if n, err := strconv.ParseFloat(v, 64); err == nil {
 			return n
+		} else if strings.TrimSpace(v) != "" {
+			log.Printf("[Config] invalid %s value %q, using fallback\n", key, v)
 		}
 	}
 	return fallback
@@ -276,6 +297,8 @@ func (r envReader) boolVal(key string, fallback bool) bool {
 	if v, ok := r.lookup(key); ok {
 		if b, err := strconv.ParseBool(v); err == nil {
 			return b
+		} else if strings.TrimSpace(v) != "" {
+			log.Printf("[Config] invalid %s value %q, using fallback\n", key, v)
 		}
 	}
 	return fallback
@@ -286,6 +309,8 @@ func envList[T any](env envReader, key string, fallback []T) []T {
 		var items []T
 		if err := json.Unmarshal([]byte(value), &items); err == nil && items != nil {
 			return items
+		} else if strings.TrimSpace(value) != "" {
+			log.Printf("[Config] invalid %s JSON list value, using fallback\n", key)
 		}
 	}
 	return fallback
@@ -381,8 +406,12 @@ func applyEnvOverrides(c *Model, lookup func(string) (string, bool)) {
 	c.ClickHouse.MaxOpenConn = env.intVal("CLICKHOUSE_MAX_OPEN_CONN", c.ClickHouse.MaxOpenConn)
 	c.ClickHouse.ConnMaxLifetime = env.intVal("CLICKHOUSE_CONN_MAX_LIFETIME", c.ClickHouse.ConnMaxLifetime)
 	c.ClickHouse.DialTimeout = env.intVal("CLICKHOUSE_DIAL_TIMEOUT", c.ClickHouse.DialTimeout)
-	if size, err := strconv.ParseUint(env.str("CLICKHOUSE_BLOCK_BUFFER_SIZE", ""), 10, 8); err == nil {
-		c.ClickHouse.BlockBufferSize = uint8(size)
+	if raw := env.str("CLICKHOUSE_BLOCK_BUFFER_SIZE", ""); strings.TrimSpace(raw) != "" {
+		if size, err := strconv.ParseUint(raw, 10, 8); err == nil {
+			c.ClickHouse.BlockBufferSize = uint8(size)
+		} else {
+			log.Printf("[Config] invalid CLICKHOUSE_BLOCK_BUFFER_SIZE value %q, using fallback\n", raw)
+		}
 	}
 
 	// ─── Log ───

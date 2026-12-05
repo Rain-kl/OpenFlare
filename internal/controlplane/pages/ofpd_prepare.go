@@ -16,10 +16,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/apps/user"
-	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages/internal/store"
-
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
+	cpidentity "github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/pages/internal/store"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/ofpd"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/pagesarchive"
@@ -125,7 +124,7 @@ func writeOFPDArtifact(ctx context.Context, destination, content string) (descri
 func registerOFPDArtifact(ctx context.Context, deployment *store.PagesDeployment, token, file string, descriptor ofpd.Descriptor, hash string) error {
 	access := 0
 	record, err := upload.IngestFromLocalPath(ctx, file, upload.IngestRequest{
-		UserID:             user.SystemUserID(ctx),
+		UserID:             cpidentity.GetSystemUser(ctx).ID,
 		FileName:           fmt.Sprintf("pages-deployment-%d.ofpd", deployment.ID),
 		Extension:          ".ofpd",
 		MimeType:           ofpdMediaType,

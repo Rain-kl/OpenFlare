@@ -6,6 +6,7 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,13 +17,16 @@ func resetHooksForTest(t *testing.T) {
 	mu.Lock()
 	prev := hooks
 	prevBegin := beginCallbacks
+	prevShuttingDown := shuttingDown.Load()
 	hooks = nil
 	beginCallbacks = nil
+	shuttingDown.Store(false)
 	mu.Unlock()
 	t.Cleanup(func() {
 		mu.Lock()
 		hooks = prev
 		beginCallbacks = prevBegin
+		shuttingDown.Store(prevShuttingDown)
 		mu.Unlock()
 	})
 }
@@ -84,5 +88,45 @@ func TestStopRespectsContextTimeout(t *testing.T) {
 	Stop(ctx)
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("Stop took %v despite 20ms deadline", elapsed)
+	}
+}
+
+func TestStopExecutesPhasesInOrder(t *testing.T) {
+	resetHooksForTest(t)
+
+	var mu sync.Mutex
+	var order []string
+	record := func(step string) {
+		mu.Lock()
+		order = append(order, step)
+		mu.Unlock()
+	}
+
+	OnShutdownPhase("infra", PhaseInfra, func(context.Context) error {
+		record("infra")
+		return nil
+	})
+	OnShutdown("drain", func(context.Context) error {
+		record("drain")
+		return nil
+	})
+	OnShutdownPhase("flush", PhaseFlush, func(context.Context) error {
+		record("flush")
+		return nil
+	})
+
+	Stop(context.Background())
+
+	if !ShuttingDown() {
+		t.Fatal("ShuttingDown() = false after Stop, want true")
+	}
+	want := []string{"flush", "drain", "infra"}
+	if len(order) != len(want) {
+		t.Fatalf("phase order = %v, want %v", order, want)
+	}
+	for i := range want {
+		if order[i] != want[i] {
+			t.Fatalf("phase order[%d] = %q, want %q (all=%v)", i, order[i], want[i], order)
+		}
 	}
 }
