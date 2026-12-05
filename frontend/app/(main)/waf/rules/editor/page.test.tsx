@@ -6,11 +6,10 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
-import { AxiosError, type AxiosResponse } from 'axios';
 import { NextIntlClientProvider } from 'next-intl';
 import { beforeEach, expect, it, vi } from 'vitest';
 
-import type { WAFRule, WAFRuleGraph } from '@/lib/services';
+import { ApiErrorBase, type WAFRule, type WAFRuleGraph } from '@/lib/services';
 import mainZh from '@/messages/zh-CN.json';
 import securityZh from '@/messages/fragments/security.zh-CN.json';
 
@@ -142,13 +141,7 @@ it('renders a query error with a working retry action', async () => {
 
 it('exposes conflict reload and maps typed server node errors to canvas focus', async () => {
   getRule.mockResolvedValue(rule);
-  const conflict = new AxiosError('conflict');
-  conflict.response = {
-    status: 409,
-    data: {},
-    headers: {},
-    config: { headers: {} },
-  } as AxiosResponse;
+  const conflict = new ApiErrorBase('conflict', undefined, 409);
   saveRuleGraph
     .mockRejectedValueOnce(conflict)
     .mockRejectedValueOnce(

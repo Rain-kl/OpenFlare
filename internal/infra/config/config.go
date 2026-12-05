@@ -100,6 +100,7 @@ func Load(opts LoadOptions) (*Model, error) {
 	v := viper.New()
 	v.SetConfigFile(configPath)
 	v.SetDefault("enable_webshell", false)
+	v.SetDefault("app.session_http_only", true)
 	v.SetDefault("database.max_idle_conn", defaultPostgresMaxIdleConns)
 	v.AutomaticEnv()
 
@@ -114,6 +115,9 @@ func Load(opts LoadOptions) (*Model, error) {
 
 	applyEnvOverrides(&cfg, lookupEnv)
 	applyDefaults(&cfg)
+	if !opts.TestMode && cfg.App.IsProduction() && strings.TrimSpace(cfg.App.SessionSecret) == "" {
+		return nil, errors.New("app.session_secret (APP_SESSION_SECRET) is required in production")
+	}
 	if opts.TestMode {
 		applyTestModeOverrides(&cfg, lookupEnv)
 	}
@@ -142,6 +146,10 @@ func readViperConfig(v *viper.Viper, configPath string, testMode bool) error {
 }
 
 func applyTestModeOverrides(c *Model, lookupEnv func(string) (string, bool)) {
+	if c.App.SessionSecret == "" {
+		c.App.SessionSecret = "openflare-test-session-key-fixture"
+	}
+
 	// Disable DB/Redis/SmartDNS in tests to avoid accidental connections to local services.
 	c.Database.Enabled = false
 	c.Database.SQLitePath = ":memory:"
@@ -159,6 +167,15 @@ func applyTestModeOverrides(c *Model, lookupEnv func(string) (string, bool)) {
 func applyDefaults(c *Model) {
 	if strings.TrimSpace(c.App.Addr) == "" {
 		c.App.Addr = ":3000"
+	}
+	if c.App.APIPrefix == "" {
+		c.App.APIPrefix = "/api"
+	}
+	if c.App.SessionCookieName == "" {
+		c.App.SessionCookieName = "openflare_session_id"
+	}
+	if c.App.GracefulShutdownTimeout <= 0 {
+		c.App.GracefulShutdownTimeout = 30
 	}
 	if c.App.SessionAge <= 0 {
 		c.App.SessionAge = 86400
@@ -287,6 +304,7 @@ func applyEnvOverrides(c *Model, lookup func(string) (string, bool)) {
 	env := envReader{lookup: lookup}
 
 	// ─── App ───
+	c.EnableWebShell = env.boolVal("ENABLE_WEBSHELL", c.EnableWebShell)
 	c.App.AppName = env.str("APP_NAME", c.App.AppName)
 	c.App.Env = env.str("APP_ENV", c.App.Env)
 	c.App.Addr = env.str("APP_ADDR", c.App.Addr)

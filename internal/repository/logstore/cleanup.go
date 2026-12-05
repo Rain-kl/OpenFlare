@@ -82,11 +82,17 @@ func metricRetentionDays(ctx context.Context) int {
 // 访问日志（节点访问/用户访问）按 log_retention_days_* 清理；
 // 性能指标（CPU/内存/磁盘/网络）按三库共用的短留存 metric_retention_days 清理。
 func CleanupExpired(ctx context.Context) (*CleanupSummary, error) {
-	dbName, err := resolveDatabase(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("resolve active database: %w", err)
-	}
-	s, err := Active(ctx)
+	var summary *CleanupSummary
+	err := WriteActive(ctx, func(ctx context.Context, s *Store) error {
+		var err error
+		summary, err = cleanupActiveStore(ctx, s)
+		return err
+	})
+	return summary, err
+}
+
+func cleanupActiveStore(ctx context.Context, s *Store) (*CleanupSummary, error) {
+	dbName, err := s.Status.ActiveDatabase(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -111,6 +117,12 @@ func CleanupExpired(ctx context.Context) (*CleanupSummary, error) {
 
 	if err := cleanupTable("node_access_logs", func() (int64, error) {
 		return s.AccessLogs.DeleteBefore(ctx, cutoff)
+	}, summary); err != nil {
+		return nil, err
+	}
+
+	if err := cleanupTable("user_access_logs", func() (int64, error) {
+		return s.UserAccessLogs.DeleteBefore(ctx, cutoff)
 	}, summary); err != nil {
 		return nil, err
 	}

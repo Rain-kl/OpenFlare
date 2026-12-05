@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func setupTestRouter(authUser *identity.User) *gin.Engine {
@@ -612,6 +614,9 @@ func TestUpdateUser(t *testing.T) {
 	if err := identity.CreateUser(context.Background(), &adminUser); err != nil {
 		t.Fatalf("seed admin user failed: %v", err)
 	}
+	if err := targetUser.SetEncryptedPassword("original-password"); err != nil {
+		t.Fatal(err)
+	}
 	if err := identity.CreateUser(context.Background(), &targetUser); err != nil {
 		t.Fatalf("seed target user failed: %v", err)
 	}
@@ -629,7 +634,6 @@ func TestUpdateUser(t *testing.T) {
 
 	ctx := context.Background()
 	oauth.SetCachedUser(ctx, targetUser.ID, &targetUser)
-	oauth.SetCachedToken(ctx, tokenHash, &identity.AccessToken{UserID: targetUser.ID, TokenHash: tokenHash, IsAdmin: true})
 
 	router := setupTestRouter(&adminUser)
 
@@ -665,7 +669,28 @@ func TestUpdateUser(t *testing.T) {
 		}
 	})
 
-	t.Run("update profile demote admin and revoke cached token", func(t *testing.T) {
+	t.Run("profile edits preserve credentials", func(t *testing.T) {
+		payload, _ := json.Marshal(updateUserRequest{
+			Nickname: "Bob Renamed", Email: targetUser.Email, IsAdmin: true,
+		})
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/admin/users/3002", bytes.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+		}
+		saved, err := identity.GetUserByID(ctx, targetUser.ID)
+		if err != nil || saved.Password != targetUser.Password {
+			t.Fatal("profile edit changed the password hash")
+		}
+		if _, err := identity.GetAccessTokenByHash(ctx, tokenHash); err != nil {
+			t.Fatalf("profile edit revoked the token: %v", err)
+		}
+		oauth.SetCachedUser(ctx, saved.ID, &saved)
+	})
+
+	t.Run("demote admin and revoke access token", func(t *testing.T) {
 		payload, _ := json.Marshal(updateUserRequest{
 			Nickname: "Bob Updated",
 			Email:    "bob-new@example.com",
@@ -694,8 +719,8 @@ func TestUpdateUser(t *testing.T) {
 		if _, err := oauth.GetCachedUser(ctx, targetUser.ID); err == nil {
 			t.Error("expected user cache to be invalidated after update")
 		}
-		if _, err := oauth.GetCachedToken(ctx, tokenHash); err == nil {
-			t.Error("expected token cache to be invalidated when demoting admin/resetting password")
+		if _, err := identity.GetAccessTokenByHash(ctx, tokenHash); !errors.Is(err, gorm.ErrRecordNotFound) {
+			t.Fatalf("expected token to be deleted from the database, got %v", err)
 		}
 	})
 

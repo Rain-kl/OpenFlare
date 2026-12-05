@@ -15,16 +15,16 @@ func (s *clickhouseLogStore) DeleteAllMetricSnapshots(ctx context.Context) (int6
 	return s.chTruncateTable(ctx, analyticsmodel.NodeMetricSnapshot{}.TableName())
 }
 
-func (s *clickhouseLogStore) DeleteMetricSnapshotsBefore(ctx context.Context, _ time.Time) (int64, error) {
-	return s.chMaterializeTableTTL(ctx, analyticsmodel.NodeMetricSnapshot{}.TableName(), "captured_at", chTableTTLDaysNodeMetricSnapshots)
+func (s *clickhouseLogStore) DeleteMetricSnapshotsBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	return s.chDeleteMatching(ctx, analyticsmodel.NodeMetricSnapshot{}.TableName(), "captured_at < ?", cutoff.UTC())
 }
 
 func (s *clickhouseLogStore) DeleteAllPingRecords(ctx context.Context) (int64, error) {
 	return s.chTruncateTable(ctx, analyticsmodel.NodePingRecord{}.TableName())
 }
 
-func (s *clickhouseLogStore) DeletePingRecordsBefore(ctx context.Context, _ time.Time) (int64, error) {
-	return s.chMaterializeTableTTL(ctx, analyticsmodel.NodePingRecord{}.TableName(), "recorded_at", chTableTTLDaysNodePingRecords)
+func (s *clickhouseLogStore) DeletePingRecordsBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	return s.chDeleteMatching(ctx, analyticsmodel.NodePingRecord{}.TableName(), "recorded_at < ?", cutoff.UTC())
 }
 
 func (s *clickhouseLogStore) DeletePingRecordsByTaskIDs(ctx context.Context, taskIDs []uint) (int64, error) {
@@ -60,14 +60,14 @@ func (s *clickhouseLogStore) DeleteAllNetworkQualitySamples(ctx context.Context)
 	return s.chTruncateTable(ctx, analyticsmodel.NetworkQualitySample{}.TableName())
 }
 
-func (s *clickhouseLogStore) DeleteNetworkQualitySamplesBefore(ctx context.Context, _ time.Time) (int64, error) {
-	return s.chMaterializeTableTTL(ctx, analyticsmodel.NetworkQualitySample{}.TableName(), "captured_at", chTableTTLDaysNetworkQualitySamples)
+func (s *clickhouseLogStore) DeleteNetworkQualitySamplesBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	return s.chDeleteMatching(ctx, analyticsmodel.NetworkQualitySample{}.TableName(), "captured_at < ?", cutoff.UTC())
 }
 
 func (s *clickhouseLogStore) DeleteAllDNSMetricSnapshots(ctx context.Context) (int64, error) {
 	return s.chTruncateTable(ctx, analyticsmodel.DNSMetricSnapshot{}.TableName())
 }
 
-func (s *clickhouseLogStore) DeleteDNSMetricSnapshotsBefore(ctx context.Context, _ time.Time) (int64, error) {
-	return s.chMaterializeTableTTL(ctx, analyticsmodel.DNSMetricSnapshot{}.TableName(), "captured_at", chTableTTLDaysDNSMetricSnapshots)
+func (s *clickhouseLogStore) DeleteDNSMetricSnapshotsBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	return s.chDeleteMatching(ctx, analyticsmodel.DNSMetricSnapshot{}.TableName(), "captured_at < ?", cutoff.UTC())
 }

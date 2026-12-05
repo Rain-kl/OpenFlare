@@ -18,7 +18,10 @@ import (
 	"gorm.io/gorm"
 )
 
-const minPasswordLength = 8
+const (
+	minPasswordLength            = 8
+	userCacheInvalidationTimeout = 5 * time.Second
+)
 
 // listUsersRequest 用户列表查询请求
 type listUsersRequest struct {
@@ -104,25 +107,6 @@ func toUser(u identity.User) user {
 	}
 }
 
-func loadUserTokensBestEffort(ctx context.Context, userID uint64, shouldLoad bool) []identity.AccessToken {
-	if !shouldLoad {
-		return nil
-	}
-	tokens, err := identity.ListAccessTokensByUserID(ctx, userID)
-	if err != nil {
-		logger.WarnF(ctx, "[AdminUser] Failed to load access tokens for cache invalidation (user=%d): %v", userID, err)
-		return nil
-	}
-	return tokens
-}
-
-func invalidateUserAndTokensCache(ctx context.Context, userID uint64, tokens []identity.AccessToken) {
-	oauth.InvalidateCachedUser(ctx, userID)
-	for _, token := range tokens {
-		oauth.InvalidateCachedToken(ctx, token.TokenHash)
-	}
-}
-
 func listUsers(ctx context.Context, req listUsersRequest) (listUsersResponse, error) {
 	total, modelUsers, err := identity.ListAdminUsers(ctx, identity.AdminUserListFilter{
 		UserID:   req.UserID,
@@ -171,13 +155,12 @@ func updateUserStatus(ctx context.Context, id uint64, active bool) error {
 		return forbiddenError(cannotDisable)
 	}
 
-	tokens := loadUserTokensBestEffort(ctx, id, !active)
 	if err := identity.UpdateUserActive(ctx, id, active); err != nil {
 		logger.ErrorF(ctx, "[AdminUser] Failed to update status for user %d: %v", id, err)
 		return internalError(updateUserFailed)
 	}
 
-	invalidateUserAndTokensCache(ctx, id, tokens)
+	oauth.InvalidateCachedUser(ctx, id)
 	return nil
 }
 
@@ -197,13 +180,12 @@ func deleteUser(ctx context.Context, currentUserID, targetID uint64) error {
 		return forbiddenError(cannotDelete)
 	}
 
-	tokens := loadUserTokensBestEffort(ctx, targetID, true)
 	if err := identity.DeleteUserWithRelations(ctx, targetID); err != nil {
 		logger.ErrorF(ctx, "[AdminUser] Failed to delete user %d: %v", targetID, err)
 		return internalError(deleteUserFailed)
 	}
 
-	invalidateUserAndTokensCache(ctx, targetID, tokens)
+	oauth.InvalidateCachedUser(ctx, targetID)
 	return nil
 }
 
@@ -283,7 +265,7 @@ func updateUser(ctx context.Context, currentUserID uint64, param updateUserParam
 	}
 
 	// 不能撤销当前登录用户的管理员权限
-	if currentUserID == param.ID && !param.IsAdmin && targetUser.IsAdmin {
+	if currentUserID == param.ID && !param.IsAdmin {
 		return forbiddenError(cannotRevokeSelfAdmin)
 	}
 
@@ -304,10 +286,6 @@ func updateUser(ctx context.Context, currentUserID uint64, param updateUserParam
 		return badRequestError(passwordTooShort)
 	}
 
-	// 是否需要撤销 Token (重置密码或取消管理员)
-	needRevokeTokens := (param.Password != "") || (targetUser.IsAdmin && !param.IsAdmin)
-	tokens := loadUserTokensBestEffort(ctx, param.ID, needRevokeTokens)
-
 	targetUser.Nickname = param.Nickname
 	if targetUser.Nickname == "" {
 		targetUser.Nickname = targetUser.Username
@@ -315,18 +293,22 @@ func updateUser(ctx context.Context, currentUserID uint64, param updateUserParam
 	targetUser.Email = param.Email
 	targetUser.IsAdmin = param.IsAdmin
 
+	var passwordHash string
 	if param.Password != "" {
 		if err := targetUser.SetEncryptedPassword(param.Password); err != nil {
 			logger.ErrorF(ctx, "[AdminUser] Failed to encrypt password on update (user=%d): %v", param.ID, err)
 			return internalError(updateUserInfoFailed)
 		}
+		passwordHash = targetUser.Password
 	}
 
-	if err := identity.UpdateUser(ctx, &targetUser); err != nil {
+	if err := identity.UpdateAdminUser(ctx, &targetUser, passwordHash); err != nil {
 		logger.ErrorF(ctx, "[AdminUser] Failed to update user %d: %v", param.ID, err)
 		return internalError(updateUserInfoFailed)
 	}
 
-	invalidateUserAndTokensCache(ctx, param.ID, tokens)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), userCacheInvalidationTimeout)
+	defer cancel()
+	oauth.InvalidateCachedUser(ctx, param.ID)
 	return nil
 }

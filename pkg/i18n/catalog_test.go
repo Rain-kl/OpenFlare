@@ -51,8 +51,6 @@ func TestTranslatePreservesArgumentsAndUnknownText(t *testing.T) {
 		{"en", "自定义名称，不是系统消息", "自定义名称，不是系统消息"},
 		{"zh-CN", "An unknown third-party error", "An unknown third-party error"},
 		{"unknown", "开始扫描待续期证书", "Scanning certificates due for renewal"},
-		{"en", "smtp_invalid:该账号未绑定邮箱，使用临时码登录", "smtp_invalid:This account has no email address; use a temporary code to sign in"},
-		{"zh-CN", "smtp_invalid:This account has no email address; use a temporary code to sign in", "smtp_invalid:该账号未绑定邮箱，使用临时码登录"},
 		{"zh-CN", "need_email_code:60", "need_email_code:60"},
 	} {
 		t.Run(tc.locale+"/"+tc.source, func(t *testing.T) {

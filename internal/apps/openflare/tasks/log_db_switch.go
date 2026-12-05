@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/logwriter"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
@@ -20,7 +20,10 @@ import (
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
-const copyBatchSize = 1000
+const (
+	copyBatchSize           = 1000
+	logSwitchCleanupTimeout = 5 * time.Second
+)
 
 // 迁移目标库名常量（normalizeTarget 归一化后的取值）。
 const (
@@ -70,7 +73,7 @@ func validTarget(v string) bool {
 }
 
 // Execute 执行迁移。
-func (h *LogDBSwitchHandler) Execute(ctx context.Context, payload []byte) (*task.TaskResult, error) {
+func (h *LogDBSwitchHandler) Execute(ctx context.Context, payload []byte) (_ *task.TaskResult, retErr error) {
 	var p logDBSwitchPayload
 	if err := json.Unmarshal(payload, &p); err != nil {
 		return nil, fmt.Errorf("failed to parse parameters: %w", err)
@@ -79,36 +82,36 @@ func (h *LogDBSwitchHandler) Execute(ctx context.Context, payload []byte) (*task
 	if err := validateSwitch(ctx, p.Target); err != nil {
 		return nil, err
 	}
+	if err := logstore.BeginMigration(ctx); err != nil {
+		return nil, err
+	}
+	completed := false
+	defer func() {
+		if completed {
+			return
+		}
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), logSwitchCleanupTimeout)
+		defer cancel()
+		if err := finishMigration(cleanupCtx, ""); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("failed to release log database migration: %w", err))
+		}
+	}()
+	refreshLogDatabaseConfig(ctx, model.ConfigKeyLogDBMigration)
 
+	// A different worker may have switched the database before this task acquired the marker.
+	if err := validateSwitch(ctx, p.Target); err != nil {
+		return nil, err
+	}
 	source, err := currentLogDatabase(ctx)
 	if err != nil {
-		task.AppendLog(ctx, "Failed to read log database: %v", err)
 		return nil, err
 	}
 	task.AppendLog(ctx, "Starting log database migration: %s -> %s", source, p.Target)
-
-	// 设置迁移冻结标记（置位后由 ensureWritable 拒绝新写入）。
-	if err := setMigrationFlag(ctx, "migrating"); err != nil {
-		return nil, err
-	}
-	// 失败也清除（SaveOrUpdateSystemConfig 会失效 RAM 缓存并广播），保持源库可写。
-	defer func() {
-		if err := setMigrationFlag(ctx, ""); err != nil {
-			logger.ErrorF(ctx, "Failed to clear log migration freeze marker: %v", err)
-		}
-	}()
-
-	// 冻结标记置位后再排空在途批次（logwriter + 用户访问日志 writer），
-	// 保证排空完成后不再有新批次进入源库。
-	if err := drainLogWriters(ctx); err != nil {
-		return nil, fmt.Errorf("failed to drain log write queue: %w", err)
-	}
-
-	src, err := logstore.Active(ctx)
+	src, err := logstore.Build(ctx, source)
 	if err != nil {
 		return nil, err
 	}
-	dst, err := buildTargetStore(ctx, p.Target)
+	dst, err := logstore.BuildForMigration(ctx, p.Target)
 	if err != nil {
 		return nil, err
 	}
@@ -135,14 +138,18 @@ func (h *LogDBSwitchHandler) Execute(ctx context.Context, payload []byte) (*task
 	}
 
 	// 翻转主库标记。
-	if err := flipLogDatabase(ctx, p.Target); err != nil {
+	if err := finishMigration(ctx, p.Target); err != nil {
 		return nil, err
 	}
+	completed = true
 	task.AppendLog(ctx, "Log database switched to %s; writes resumed", p.Target)
 	return &task.TaskResult{Message: fmt.Sprintf("Log database switched from %s to %s", source, p.Target)}, nil
 }
 
 func validateSwitch(ctx context.Context, target string) error {
+	if !validTarget(target) {
+		return errors.New("invalid target log database")
+	}
 	source, err := currentLogDatabase(ctx)
 	if err != nil {
 		return err
@@ -168,7 +175,7 @@ func validateSwitch(ctx context.Context, target string) error {
 }
 
 func currentLogDatabase(ctx context.Context) (string, error) {
-	cfg, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyLogDatabase)
+	cfg, err := settings.GetAdminSystemConfigByKey(db.WithPrimaryReads(ctx), model.ConfigKeyLogDatabase)
 	if err != nil {
 		return "", fmt.Errorf("failed to read log database: %w", err)
 	}
@@ -178,27 +185,24 @@ func currentLogDatabase(ctx context.Context) (string, error) {
 	return cfg.Value, nil
 }
 
-// drainLogWriters 等待 logwriter（节点访问日志 + 可观测 4 表）的在途批次全部落库。
-// 见设计 §7.2：先排空再冻结。用户访问日志（w_user_access_logs）记录已禁用，无在途批次。
-func drainLogWriters(ctx context.Context) error {
-	return logwriter.Drain(ctx)
+func finishMigration(ctx context.Context, target string) error {
+	if err := logstore.FinishMigration(ctx, target); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), logSwitchCleanupTimeout)
+	defer cancel()
+	refreshLogDatabaseConfig(ctx, model.ConfigKeyLogDBMigration)
+	if target != "" {
+		refreshLogDatabaseConfig(ctx, model.ConfigKeyLogDatabase)
+		logstore.InvalidateCache()
+	}
+	return nil
 }
 
-// setMigrationFlag 写入迁移冻结标记。用 SaveOrUpdateSystemConfig：行缺失时 upsert，
-// 并失效 RAM 缓存 + 广播其他节点，保证 logstore.Migrating/resolveDatabase 立即生效。
-func setMigrationFlag(ctx context.Context, v string) error {
-	return settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDBMigration, v)
-}
-
-// flipLogDatabase 翻转日志主库。同上用 SaveOrUpdateSystemConfig，确保各进程缓存失效后指向新库。
-func flipLogDatabase(ctx context.Context, target string) error {
-	return settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, target)
-}
-
-// buildTargetStore 构造目标库 Store（不经过 Active 缓存，直接 Build）。
-// 迁移期间冻结标记已置位，目标库的清空/复制写入必须放行，故使用 BuildForMigration。
-func buildTargetStore(ctx context.Context, database string) (*logstore.Store, error) {
-	return logstore.BuildForMigration(ctx, database)
+func refreshLogDatabaseConfig(ctx context.Context, key string) {
+	if err := settings.InvalidateSystemConfigCache(ctx, key); err != nil {
+		logger.WarnF(ctx, "Failed to invalidate log database setting %s: %v", key, err)
+	}
 }
 
 func clearTargetLogTables(ctx context.Context, dst *logstore.Store) error {

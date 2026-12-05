@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
@@ -66,10 +67,21 @@ func initSQLite() {
 	sqlitePath := SQLitePath()
 
 	var err error
-	db, err = gorm.Open(sqlite.Open(sqlitePath), newGORMConfig())
+	separator := "?"
+	if strings.Contains(sqlitePath, "?") {
+		separator = "&"
+	}
+	// Apply the busy timeout to every connection opened by the driver.
+	db, err = gorm.Open(sqlite.Open(sqlitePath+separator+"_pragma=busy_timeout%285000%29"), newGORMConfig())
 	if err != nil {
 		log.Fatalf("[SQLite] init connection failed: %v\n", err)
 	}
+
+	sqlDB, err := db.DB()
+	if err != nil {
+		log.Fatalf("[SQLite] load sql db failed: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
 
 	if err = enableSQLiteWAL(db); err != nil {
 		log.Fatalf("[SQLite] enable WAL failed: %v\n", err)

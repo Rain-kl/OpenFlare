@@ -24,7 +24,6 @@
       "registerNow": "立即注册",
       "codeSent": "登录验证码已发送至您的邮箱，请查收",
       "codeTipMasked": "已向您的安全邮箱 {email} 发送了登录验证码。",
-      "codeTipGeneric": "请输入您的登录验证码。",
       "needBind": "您的第三方账号未绑定本地账号，系统已关闭注册。请登录已有本地账号进行绑定。",
       "bindSuccess": "绑定成功",
       "checkingSession": "正在检查登录状态",
@@ -1173,7 +1172,7 @@
         "editorReady": "编辑器就绪，请在上方编写 SQL 并运行查看结果",
         "unknownExecError": "未知执行错误",
         "clearEditor": "清空编辑器",
-        "dragResize": "拖动调整大小",
+        "dragResize": "调整编辑区高度",
         "execErrorTitle": "SQL 执行错误：",
         "connected": "已连接 {database}"
       },

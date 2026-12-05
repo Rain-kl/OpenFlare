@@ -7,6 +7,7 @@ import (
 	"context"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"gorm.io/gorm"
 )
 
 // ListAccessTokensByUserID returns all access tokens for a user ordered by created_at desc.
@@ -53,15 +54,21 @@ func DeleteAccessTokenForUser(ctx context.Context, id, userID uint64) (int64, er
 // GetAccessTokenByHash loads an access token by its token hash.
 func GetAccessTokenByHash(ctx context.Context, tokenHash string) (AccessToken, error) {
 	var row accessTokenRow
-	if err := db.DB(ctx).Where("token_hash = ?", tokenHash).First(&row).Error; err != nil {
+	if err := db.DB(db.WithPrimaryReads(ctx)).Where("token_hash = ?", tokenHash).First(&row).Error; err != nil {
 		return AccessToken{}, err
 	}
 	return AccessToken(row), nil
 }
 
-// SaveAccessToken persists all fields of an existing access token.
-func SaveAccessToken(ctx context.Context, record *AccessToken) error {
-	return db.DB(ctx).Save((*accessTokenRow)(record)).Error
+// RotateAccessToken replaces the hash of an existing token if it has not changed.
+func RotateAccessToken(ctx context.Context, record *AccessToken, previousHash string) error {
+	result := db.DB(ctx).Model((*accessTokenRow)(record)).
+		Where("id = ? AND user_id = ? AND token_hash = ?", record.ID, record.UserID, previousHash).
+		Select("token_hash", "masked_token").Updates((*accessTokenRow)(record))
+	if result.Error == nil && result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return result.Error
 }
 
 // DeleteAccessTokensByUserID deletes all access tokens for a user.

@@ -34,11 +34,14 @@ const (
 	OAuthPurposeBind  = "bind"
 )
 
+const systemUsername = "system"
+
 type oauthStatePayload struct {
-	SourceName  string `json:"source_name"`
-	Purpose     string `json:"purpose"`
-	UserID      uint64 `json:"user_id,omitempty"`
-	SessionHash string `json:"session_hash"`
+	SourceName   string `json:"source_name"`
+	Purpose      string `json:"purpose"`
+	UserID       uint64 `json:"user_id,omitempty"`
+	SessionHash  string `json:"session_hash"`
+	CodeVerifier string `json:"code_verifier"`
 }
 
 func encodeOAuthStatePayload(payload oauthStatePayload) (string, error) {

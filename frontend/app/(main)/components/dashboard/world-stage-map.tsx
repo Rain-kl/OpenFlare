@@ -16,6 +16,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { DottedGlobe } from './dotted-globe';
 import { buildCountryHeat, type CountryHeat } from './country-heat';
 import { useMapPalette } from './use-map-palette';
+import { escapeChartHtml } from '@/components/data/chart-theme';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/common';
 import type {
@@ -345,7 +346,7 @@ function FlatWorldMap({
   const mapOption = useMemo<EChartsCoreOption>(() => {
     const sourceColor = themePalette?.source ?? '#3b82f6';
     const sourceTooltip = (name: string, value: number) =>
-      `<strong>${name}</strong><br />${t('sourceRequests', {
+      `<strong>${escapeChartHtml(name)}</strong><br />${t('sourceRequests', {
         count: value.toLocaleString(getFormattingLocale()),
       })}`;
     const countryRegions = [...countryHeat.values()]
@@ -400,8 +401,8 @@ function FlatWorldMap({
             : `${data.geoName} · ${t('presetPin')}`;
 
           return [
-            `<div style="font-weight:600;margin-bottom:6px;">${data.name}</div>`,
-            `<div>${locationLine}</div>`,
+            `<div style="font-weight:600;margin-bottom:6px;">${escapeChartHtml(data.name)}</div>`,
+            `<div>${escapeChartHtml(locationLine)}</div>`,
             `<div>${t('requestsErrors', {
               requests: data.requestCount.toLocaleString(getFormattingLocale()),
               errors: data.errorCount.toLocaleString(getFormattingLocale()),

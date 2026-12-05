@@ -62,10 +62,10 @@ Base settings live in `config.yaml` and accept `UPPER_SNAKE_CASE` env-var overri
 | `app.api_prefix` | `APP_API_PREFIX` | Admin & API route prefix | `/api` |
 | `app.graceful_shutdown_timeout` | `APP_GRACEFUL_SHUTDOWN_TIMEOUT` | Shutdown wait timeout (seconds) | `30` |
 | `app.session_cookie_name` | `APP_SESSION_COOKIE_NAME` | Session cookie name | `openflare_session_id` |
-| `app.session_secret` | `APP_SESSION_SECRET` | Session signing & DB secret encryption key (**production requires long random key; MCP needs >= 32 bytes**) | none (random) |
+| `app.session_secret` | `APP_SESSION_SECRET` | Session signing & DB secret encryption key (**production requires long random key; MCP needs >= 32 bytes**) | unset |
 | `app.session_domain` | `APP_SESSION_DOMAIN` | Cookie scope domain | empty |
 | `app.session_age` | `APP_SESSION_AGE` | Browser session lifetime (seconds) | `86400` (24h) |
-| `app.session_http_only` | `APP_SESSION_HTTP_ONLY` | Enable cookie `HttpOnly` flag | `false` |
+| `app.session_http_only` | `APP_SESSION_HTTP_ONLY` | Enable cookie `HttpOnly` flag | `true` |
 | `app.session_secure` | `APP_SESSION_SECURE` | Enable cookie `Secure` flag (HTTPS) | `false` |
 
 ### 2. Relational DB Config (`database:`)

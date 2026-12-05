@@ -133,7 +133,10 @@ pub fn percent_decode(value: &str) -> String {
         if bytes[i] == b'+' {
             output.push(b' ');
             i += 1;
-        } else if i + 2 < bytes.len() && bytes[i] == b'%' {
+        } else if i + 2 < bytes.len()
+            && bytes[i] == b'%'
+            && bytes[i + 1..i + 3].iter().all(u8::is_ascii_hexdigit)
+        {
             if let Ok(byte) = u8::from_str_radix(&value[i + 1..i + 3], 16) {
                 output.push(byte);
                 i += 3;

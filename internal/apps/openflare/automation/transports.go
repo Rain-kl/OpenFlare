@@ -308,6 +308,7 @@ func mcpOperation(operation binding, base operationCall, keys []string) mcp.Tool
 		if failure != nil {
 			return mcpOperationError(ctx, call.requestID, failure), nil
 		}
+		outputTruncated := limitMCPExecOutput(result)
 		encoded, err := json.Marshal(result)
 		if err != nil {
 			return mcpOperationError(ctx, call.requestID, operationFailed(ctx, operation.ID, err)), nil
@@ -315,6 +316,9 @@ func mcpOperation(operation binding, base operationCall, keys []string) mcp.Tool
 		meta := mcp.Meta{"net.arctel.openflare/request-id": call.requestID}
 		if replayed {
 			meta["net.arctel.openflare/idempotent-replayed"] = true
+		}
+		if outputTruncated {
+			meta["net.arctel.openflare/output-truncated"] = true
 		}
 		return &mcp.CallToolResult{
 			Meta: meta, Content: []mcp.Content{&mcp.TextContent{Text: string(encoded)}}, StructuredContent: result,

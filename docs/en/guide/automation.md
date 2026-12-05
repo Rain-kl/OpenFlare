@@ -14,7 +14,7 @@ Open **Admin** > **System settings** > **MCP**, save a client-reachable HTTP or 
 | Method | Setup & Scope Rules |
 | :--- | :--- |
 | OAuth (Recommended) | Requires RFC 7591 dynamic registration and S256 PKCE; authorize as an admin and toggle Read/Write scopes (`15m` access / `30d` refresh tokens; click **Revoke all OAuth grants** to invalidate immediately) |
-| Access Token | Create an admin token under **Settings** > **Personal access tokens** and send `Authorization: Bearer TOKEN` for full MCP access |
+| Access Token | Create an admin token under **Settings** > **Personal access tokens** and send `Authorization: Bearer TOKEN` for read-only MCP tools. Write operations require the corresponding OAuth scopes |
 
 Call `openflare_connection_info` to verify the instance ID and granted scopes. Reverse proxies must forward `/mcp`, `/.well-known/`, `/oauth/automation/`, `/automation/`, and API prefixes while preserving `Host`; multi-replica deployments must share the database and a 32+ byte `session_secret` (see [Rotate the Session Secret](./session-secret-rotation.md)).
 

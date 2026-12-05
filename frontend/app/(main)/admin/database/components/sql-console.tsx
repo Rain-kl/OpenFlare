@@ -63,31 +63,12 @@ export function SQLConsole({ dbType, onClose }: SQLConsoleProps) {
   const { resolvedTheme } = useTheme();
   const cmTheme = resolvedTheme === 'dark' ? 'dark' : 'light';
 
-  const handleMouseDown = (e: React.MouseEvent) => {
-    e.preventDefault();
-    const startY = e.clientY;
-    const startHeight = editorHeight;
-
-    const handleMouseMove = (moveEvent: MouseEvent) => {
-      if (!containerRef.current) return;
-      const deltaY = moveEvent.clientY - startY;
-      const containerHeight =
-        containerRef.current.getBoundingClientRect().height;
-      const newHeight = startHeight + deltaY;
-
-      // Limit editor height between 80px and containerHeight - 80px
-      if (newHeight > 80 && newHeight < containerHeight - 80) {
-        setEditorHeight(newHeight);
-      }
-    };
-
-    const handleMouseUp = () => {
-      document.removeEventListener('mousemove', handleMouseMove);
-      document.removeEventListener('mouseup', handleMouseUp);
-    };
-
-    document.addEventListener('mousemove', handleMouseMove);
-    document.addEventListener('mouseup', handleMouseUp);
+  const dragStart = useRef({ y: 0, height: 0 });
+  const resizeEditor = (value: number) => {
+    const containerHeight =
+      containerRef.current?.getBoundingClientRect().height;
+    if (containerHeight)
+      setEditorHeight(Math.max(80, Math.min(containerHeight - 80, value)));
   };
 
   // 执行 SQL 查询
@@ -241,9 +222,28 @@ export function SQLConsole({ dbType, onClose }: SQLConsoleProps) {
 
         {/* 拖动分割线 */}
         <div
-          onMouseDown={handleMouseDown}
-          className='h-1.5 bg-border/60 hover:bg-primary/50 cursor-row-resize transition-colors flex items-center justify-center shrink-0 select-none z-10'
-          title={t('dragResize')}
+          role='separator'
+          tabIndex={0}
+          aria-orientation='horizontal'
+          aria-label={t('dragResize')}
+          aria-valuetext={`${Math.round(editorHeight)}px`}
+          onPointerDown={(event) => {
+            dragStart.current = { y: event.clientY, height: editorHeight };
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={(event) => {
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+              resizeEditor(
+                dragStart.current.height + event.clientY - dragStart.current.y,
+              );
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+            event.preventDefault();
+            resizeEditor(editorHeight + (event.key === 'ArrowUp' ? -16 : 16));
+          }}
+          className='h-1.5 touch-none bg-border/60 hover:bg-primary/50 cursor-row-resize transition-colors flex items-center justify-center shrink-0 select-none z-10 focus-visible:outline-2 focus-visible:outline-ring'
         >
           <div className='w-8 h-1 rounded bg-muted-foreground/30' />
         </div>

@@ -6,7 +6,6 @@ package oauth
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strconv"
 	"sync"
 	"time"
@@ -20,227 +19,102 @@ import (
 )
 
 const (
-	tokenCacheTTL = 5 * time.Minute
-	userCacheTTL  = 5 * time.Minute
-
-	//nolint:gosec // This is a Redis Pub/Sub channel name, not a credential
-	oauthTokenInvalidationChannel = "oauth:token_invalidation"
-	oauthUserInvalidationChannel  = "oauth:user_invalidation"
+	userCacheTTL                 = 5 * time.Minute
+	oauthUserInvalidationChannel = "oauth:user_invalidation"
 )
 
-var errCacheMiss = errors.New("cache miss")
+var (
+	errCacheMiss = errors.New("cache miss")
+	userRAM      = ram.MustNew[uint64, *identity.User](ram.Options{MaximumSize: 2048})
 
-type oauthCache[K comparable, V any] struct {
-	ram          *ram.Cache[K, *V]
-	ttl          time.Duration
-	channel      string
-	keyPrefix    string
-	keyFunc      func(K) string
-	formatMsg    func(K) string
-	parseMsg     func(string) (K, bool)
-	listenerMu   sync.Mutex
-	listenerOnce sync.Once
-	cancel       context.CancelFunc
-	done         chan struct{}
-}
+	userCacheListenerMu sync.Mutex
+	userCachePubSub     *redis.PubSub
+	userCacheDone       chan struct{}
+)
 
-func newOAuthCache[K comparable, V any](
-	ramCache *ram.Cache[K, *V],
-	ttl time.Duration,
-	channel string,
-	keyPrefix string,
-	keyFunc func(K) string,
-	formatMsg func(K) string,
-	parseMsg func(string) (K, bool),
-) *oauthCache[K, V] {
-	return &oauthCache[K, V]{
-		ram:       ramCache,
-		ttl:       ttl,
-		channel:   channel,
-		keyPrefix: keyPrefix,
-		keyFunc:   keyFunc,
-		formatMsg: formatMsg,
-		parseMsg:  parseMsg,
-	}
-}
-
-func (c *oauthCache[K, V]) ensureListener() {
-	if db.Redis == nil {
+func ensureUserCacheListener(ctx context.Context) {
+	userCacheListenerMu.Lock()
+	defer userCacheListenerMu.Unlock()
+	if db.Redis == nil || userCachePubSub != nil {
 		return
 	}
-	c.listenerOnce.Do(c.startListener)
-}
-
-func (c *oauthCache[K, V]) startListener() {
-	redisClient := db.Redis
-	if redisClient == nil {
-		return
-	}
-
-	c.listenerMu.Lock()
-	ctx, cancel := context.WithCancel(context.Background())
+	pubsub := db.Redis.Subscribe(context.WithoutCancel(ctx), db.PrefixedKey(oauthUserInvalidationChannel))
 	done := make(chan struct{})
-	c.cancel = cancel
-	c.done = done
-	c.listenerMu.Unlock()
-
+	userCachePubSub, userCacheDone = pubsub, done
 	util.Go(func() {
-		defer cancel()
 		defer close(done)
-
-		pubsub := redisClient.Subscribe(ctx, c.channel)
-		defer func() {
-			_ = pubsub.Close()
-		}()
-
-		util.Go(func() {
-			<-ctx.Done()
-			_ = pubsub.Close()
-		})
-
 		for msg := range pubsub.Channel() {
-			payload := msg.Payload
-			if payload == "" || payload == "*" || payload == "reset" {
-				c.ram.InvalidateAll()
-				continue
-			}
-			if key, ok := c.parseMsg(payload); ok {
-				c.ram.Invalidate(key)
+			if msg.Payload == "" || msg.Payload == "*" || msg.Payload == "reset" {
+				userRAM.InvalidateAll()
+			} else if id, err := strconv.ParseUint(msg.Payload, 10, 64); err == nil {
+				userRAM.Invalidate(id)
 			}
 		}
 	})
 }
 
-func (c *oauthCache[K, V]) stopListener() {
-	c.listenerMu.Lock()
-	cancel := c.cancel
-	done := c.done
-	c.cancel = nil
-	c.done = nil
-	c.listenerOnce = sync.Once{}
-	c.listenerMu.Unlock()
-
-	if cancel != nil {
-		cancel()
-		if done != nil {
-			<-done
-		}
-	}
+func userCacheKey(userID uint64) string {
+	return "oauth:user:" + strconv.FormatUint(userID, 10)
 }
 
-func (c *oauthCache[K, V]) get(ctx context.Context, key K) (*V, error) {
-	c.ensureListener()
-
-	if val, ok := c.ram.GetIfPresent(key); ok {
-		return val, nil
+// GetCachedUser returns a cached account for session authentication.
+func GetCachedUser(ctx context.Context, userID uint64) (*identity.User, error) {
+	ensureUserCacheListener(ctx)
+	if user, ok := userRAM.GetIfPresent(userID); ok {
+		return user, nil
 	}
-
 	if db.Redis != nil {
-		var val V
-		redisKey := c.keyPrefix + c.keyFunc(key)
-		if err := db.GetJSON(ctx, redisKey, &val); err == nil {
-			c.ram.Set(key, &val)
-			return &val, nil
+		var user identity.User
+		key := userCacheKey(userID)
+		if err := db.GetJSON(ctx, key, &user); err == nil {
+			userRAM.Set(userID, &user)
+			return &user, nil
 		} else if !errors.Is(err, redis.Nil) {
-			logger.WarnF(ctx, "[OAuthCache] Redis read failed for %s: %v", redisKey, err)
+			logger.WarnF(ctx, "[OAuthCache] Redis read failed for %s: %v", key, err)
 		}
 	}
 	return nil, errCacheMiss
 }
 
-func (c *oauthCache[K, V]) set(ctx context.Context, key K, val *V) {
-	c.ensureListener()
-
-	c.ram.Set(key, val)
+// SetCachedUser fills the account cache.
+func SetCachedUser(ctx context.Context, userID uint64, user *identity.User) {
+	ensureUserCacheListener(ctx)
+	userRAM.Set(userID, user)
 	if db.Redis != nil {
-		redisKey := c.keyPrefix + c.keyFunc(key)
-		if err := db.SetJSON(ctx, redisKey, val, c.ttl); err != nil {
-			logger.WarnF(ctx, "[OAuthCache] Redis write failed for %s: %v", redisKey, err)
+		if err := db.SetJSON(ctx, userCacheKey(userID), user, userCacheTTL); err != nil {
+			logger.WarnF(ctx, "[OAuthCache] Redis write failed for user %d: %v", userID, err)
 		}
 	}
 }
 
-func (c *oauthCache[K, V]) invalidate(ctx context.Context, key K) {
-	c.ensureListener()
-
-	c.ram.Invalidate(key)
-	if db.Redis != nil {
-		redisKey := c.keyPrefix + c.keyFunc(key)
-		if err := db.Redis.Del(ctx, db.PrefixedKey(redisKey)).Err(); err != nil {
-			logger.WarnF(ctx, "[OAuthCache] Redis delete failed for %s: %v", redisKey, err)
-		}
-		if err := db.Redis.Publish(ctx, c.channel, c.formatMsg(key)).Err(); err != nil {
-			logger.WarnF(ctx, "[OAuthCache] Pub/Sub invalidation failed on %s: %v", c.channel, err)
-		}
-	}
-}
-
-var (
-	tokenRAM = ram.MustNew[string, *identity.AccessToken](ram.Options{MaximumSize: 2048})
-	userRAM  = ram.MustNew[uint64, *identity.User](ram.Options{MaximumSize: 2048})
-
-	tokenCache = newOAuthCache(
-		tokenRAM,
-		tokenCacheTTL,
-		oauthTokenInvalidationChannel,
-		"oauth:token:",
-		func(tokenHash string) string { return tokenHash },
-		func(tokenHash string) string { return tokenHash },
-		func(payload string) (string, bool) { return payload, payload != "" },
-	)
-
-	userCache = newOAuthCache(
-		userRAM,
-		userCacheTTL,
-		oauthUserInvalidationChannel,
-		"oauth:user:",
-		func(userID uint64) string { return fmt.Sprintf("%d", userID) },
-		func(userID uint64) string { return strconv.FormatUint(userID, 10) },
-		func(payload string) (uint64, bool) {
-			id, err := strconv.ParseUint(payload, 10, 64)
-			return id, err == nil
-		},
-	)
-)
-
-// GetCachedToken 获取缓存的 AccessToken
-func GetCachedToken(ctx context.Context, tokenHash string) (*identity.AccessToken, error) {
-	return tokenCache.get(ctx, tokenHash)
-}
-
-// SetCachedToken 设置 AccessToken 缓存
-func SetCachedToken(ctx context.Context, tokenHash string, token *identity.AccessToken) {
-	tokenCache.set(ctx, tokenHash, token)
-}
-
-// InvalidateCachedToken 吊销/删除 token 缓存
-func InvalidateCachedToken(ctx context.Context, tokenHash string) {
-	tokenCache.invalidate(ctx, tokenHash)
-}
-
-// GetCachedUser 获取缓存的 User
-func GetCachedUser(ctx context.Context, userID uint64) (*identity.User, error) {
-	return userCache.get(ctx, userID)
-}
-
-// SetCachedUser 设置 User 缓存
-func SetCachedUser(ctx context.Context, userID uint64, u *identity.User) {
-	userCache.set(ctx, userID, u)
-}
-
-// InvalidateCachedUser 吊销/失效 User 缓存
+// InvalidateCachedUser removes the cached account from each process.
 func InvalidateCachedUser(ctx context.Context, userID uint64) {
-	userCache.invalidate(ctx, userID)
+	ensureUserCacheListener(ctx)
+	userRAM.Invalidate(userID)
+	if db.Redis != nil {
+		if err := db.Redis.Del(ctx, db.PrefixedKey(userCacheKey(userID))).Err(); err != nil {
+			logger.WarnF(ctx, "[OAuthCache] Redis delete failed for user %d: %v", userID, err)
+		}
+		channel := db.PrefixedKey(oauthUserInvalidationChannel)
+		if err := db.Redis.Publish(ctx, channel, strconv.FormatUint(userID, 10)).Err(); err != nil {
+			logger.WarnF(ctx, "[OAuthCache] Pub/Sub invalidation failed for user %d: %v", userID, err)
+		}
+	}
 }
 
-// StopOauthCacheListener stops both token and user Redis Pub/Sub subscription listeners and resets the sync.Once guards.
+// StopOauthCacheListener stops the account cache subscription.
 func StopOauthCacheListener() {
-	tokenCache.stopListener()
-	userCache.stopListener()
+	userCacheListenerMu.Lock()
+	defer userCacheListenerMu.Unlock()
+	if userCachePubSub != nil {
+		// The listener exits after the subscription is closed.
+		_ = userCachePubSub.Close()
+		<-userCacheDone
+		userCachePubSub, userCacheDone = nil, nil
+	}
 }
 
 // ResetOauthRAMCacheForTest clears only the process-local RAM cache.
 func ResetOauthRAMCacheForTest() {
-	tokenRAM.InvalidateAll()
 	userRAM.InvalidateAll()
 }

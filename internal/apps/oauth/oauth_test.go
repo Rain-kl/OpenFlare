@@ -85,6 +85,12 @@ func (m *mockRedisClient) Get(ctx context.Context, key string) *redis.StringCmd 
 	return cmd
 }
 
+func (m *mockRedisClient) GetDel(ctx context.Context, key string) *redis.StringCmd {
+	cmd := m.Get(ctx, key)
+	delete(m.store, key)
+	return cmd
+}
+
 func (m *mockRedisClient) Del(ctx context.Context, keys ...string) *redis.IntCmd {
 	cmd := redis.NewIntCmd(ctx)
 	var count int64
@@ -1560,6 +1566,8 @@ func TestOAuthRateLimitingAndSessionMismatch(t *testing.T) {
 	parsedURL, err := url.Parse(loginResp.Data.AuthorizeURL)
 	require.NoError(t, err)
 	state := parsedURL.Query().Get("state")
+	require.Equal(t, "S256", parsedURL.Query().Get("code_challenge_method"))
+	require.NotEmpty(t, parsedURL.Query().Get("code_challenge"))
 
 	// Submitting callback without session cookie must fail and consume state (prevent replay).
 	wMismatch := performRequest(router, http.MethodPost, "/api/v1/oauth/callback",

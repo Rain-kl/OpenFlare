@@ -55,17 +55,16 @@ Accept: application/json
 
 适用于控制台前端交互与用户网页端操作。
 
-- **认证流程**：通过 `POST /api/v1/oauth/login` 提交用户名与密码，或通过 OIDC (SSO) 第三方免密流程完成登录。
+- **认证流程**：通过 `POST /api/v1/user/login` 提交用户名与密码，或通过 OIDC (SSO) 第三方免密流程完成登录。
 - **Cookie 结构**：登录成功后，服务端会在响应头中签发 Set-Cookie。Cookie 键名由配置项 `app.session_cookie_name`（默认 `openflare_session_id`）决定。
 - **有效期**：由 `app.session_age`（默认 86400 秒）或系统配置 `login_session_ttl_hours` 约束。
 
 ### 3. 边缘与数据面协议凭证 (Node & Daemon Protocols)
 
-`openflare-edge`、`openflare-dns`、`openflare-relay` 与 `openflared` 通过独立令牌和专有请求头与控制面通信：
+`openflare-edge`、`openflare-dns` 与 `openflared` 通过独立令牌和专有请求头与控制面通信：
 
 - **Edge 节点凭证（`X-Agent-Token`）**：`POST /api/v1/agent/nodes/register` 在首次接入时接受全局发现令牌（系统配置 `agent_discovery_token`），已有节点传专属 Node Token；后续上报、配置拉取与 WebSocket 均携带专属 Node Token。
 - **SmartDNS 凭证（`X-DNS-Discovery-Token` / `X-DNS-Token`）**：`openflare-dns` 注册时携带 `X-DNS-Discovery-Token`，注册完成后通过 `X-DNS-Token` 拉取快照与心跳。
-- **Relay 凭证（`X-Relay-Bootstrap-Token` / `X-Relay-Token`）**：`openflare-relay` 注册时携带 `X-Relay-Bootstrap-Token`，运行期使用下发的 `X-Relay-Token`。
 - **Tunnel 凭证（`X-Tunnel-Token`）**：`openflared` 通过控制台签发的隧道引导/认证令牌连接并维护附着状态。
 
 ---
@@ -195,7 +194,6 @@ OpenFlare 控制面路由按功能模块进行清晰分层：
 | `/api/v1/agent/ws` | WebSocket | `X-Agent-Token` | 实时配置快照推送与控制指令通道 |
 | `/api/v1/dns-agent/register` | HTTP POST | `X-DNS-Discovery-Token` | 独立 SmartDNS 实例注册 |
 | `/api/v1/dns-agent/heartbeat`、`/snapshot`、`/ws` | HTTP / WS | `X-DNS-Token` | SmartDNS 心跳上报与二进制快照同步 |
-| `/api/v1/relay/register` | HTTP POST | `X-Relay-Bootstrap-Token` | 中继节点注册并领取长期凭证 |
 | `/api/v1/relay/heartbeat`、`/config`、`/ws` | HTTP / WS | `X-Relay-Token` | 中继状态上报、配置拉取与控制通道 |
 | `/api/v1/tunnel/heartbeat`、`/config`、`/attachments`、`/ws` | HTTP / WS | `X-Tunnel-Token` | 连接器心跳、隧道配置与附着关系同步 |
 

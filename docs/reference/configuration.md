@@ -62,10 +62,10 @@ CONFIG_PATH=/path/to/custom-config.yaml ./bin/openflare-server all
 | `app.api_prefix` | `APP_API_PREFIX` | 管理端与 API 路由前缀 | `/api` |
 | `app.graceful_shutdown_timeout` | `APP_GRACEFUL_SHUTDOWN_TIMEOUT` | 优雅停机等待超时（秒） | `30` |
 | `app.session_cookie_name` | `APP_SESSION_COOKIE_NAME` | 会话 Cookie 名称 | `openflare_session_id` |
-| `app.session_secret` | `APP_SESSION_SECRET` | 会话签名与敏感字段加密密钥，**生产须设为随机长串（MCP 要求 >= 32 字节）** | 无（随机） |
+| `app.session_secret` | `APP_SESSION_SECRET` | 会话签名与敏感字段加密密钥，**生产须设为随机长串（MCP 要求 >= 32 字节）** | 无 |
 | `app.session_domain` | `APP_SESSION_DOMAIN` | 共享 Session 的 Cookie 作用域域名 | 空 |
 | `app.session_age` | `APP_SESSION_AGE` | 浏览器 Session 存活时间（秒） | `86400` (24h) |
-| `app.session_http_only` | `APP_SESSION_HTTP_ONLY` | 是否启用 Cookie `HttpOnly` | `false` |
+| `app.session_http_only` | `APP_SESSION_HTTP_ONLY` | 是否启用 Cookie `HttpOnly` | `true` |
 | `app.session_secure` | `APP_SESSION_SECURE` | 是否启用 Cookie `Secure`（HTTPS 下启用） | `false` |
 
 ### 2. 关系数据库配置 (`database:`)
@@ -222,7 +222,7 @@ Server、`openflare-edge`、调度器与存储任务运行时日志统一采用�
 | `smtp_port` | `int` | SMTP 端口（常见 `465` SSL / `587` STARTTLS） | `465` |
 | `smtp_username` | `string` | SMTP 发信账号 | 空 |
 | `smtp_password` | `string` | SMTP 密码或授权码（保存后不回显） | 空 |
-| `email_login_verification_enabled` | `bool` | 是否启用登录邮箱验证码二次校验 | `false` |
+| `email_login_verification_enabled` | `bool` | 启用登录邮箱二次验证。需要有效 SMTP 配置和账号邮箱 | `false` |
 | `email_register_verification_enabled` | `bool` | 自助注册是否要求邮箱验证码 | `false` |
 
 ### 4. 边缘节点、SmartDNS 与网络情报配置
@@ -297,6 +297,11 @@ OpenFlare 边缘参数与回源策略主要通过控制台「性能策略」统�
 | `log_retention_days_sqlite` | `int` | SQLite 访问日志保留天数 | `30` |
 | `log_retention_days_clickhouse` | `int` | ClickHouse 访问日志保留天数 | `30` |
 | `metric_retention_days` | `int` | 节点性能指标（CPU/内存/磁盘/网络）保留天数（三库共用） | `3` |
+
+切换日志库时，已开始写入的批次先完成。切换期间，已接受的积压批次保存在内存中，待目标库生效后继续写入。任务失败或取消后会解除冻结。切换前确认 Worker 的任务超时足以复制现有数据，并避免在切换过程中强制终止 Worker。
+
+ClickHouse 的日志与指标原始表按每日清理任务和对应的保留期设置清理。ClickHouse 在后续分片合并时回收已删除数据占用的磁盘空间。
+
 
 ---
 

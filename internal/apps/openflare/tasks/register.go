@@ -90,7 +90,7 @@ var LogDBSwitchMeta = task.TaskMeta{
 	Name:         "Switch log database",
 	Description:  "Copy log data and switch the log database on success; log writes are paused during migration",
 	SupportsTime: false,
-	MaxRetry:     task.DefaultMaxRetry,
+	MaxRetry:     0,
 	Queue:        task.QueueDefault,
 	Retryable:    true,
 	Params: []task.TaskParam{

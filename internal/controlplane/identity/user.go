@@ -92,9 +92,14 @@ func ListUserIDsByUsernameContains(ctx context.Context, username string) ([]uint
 	return store.ListUserIDsByUsernameContains(ctx, username)
 }
 
-// UpdateUser updates all fields of an existing user.
-func UpdateUser(ctx context.Context, user *User) error {
-	return store.UpdateUser(ctx, user)
+// UpdateUserProfile persists only fields editable by the account owner.
+func UpdateUserProfile(ctx context.Context, user *User) error {
+	return store.UpdateUserProfile(ctx, user)
+}
+
+// UpdateAdminUser persists administrative edits and revokes tokens after credential or privilege changes.
+func UpdateAdminUser(ctx context.Context, user *User, passwordHash string) error {
+	return store.UpdateAdminUser(ctx, user, passwordHash)
 }
 
 // CreateUserFromOAuth creates a user from OAuth profile data and fills userOut.
@@ -134,8 +139,8 @@ func UpdateUserPassword(ctx context.Context, userID uint64, passwordHash string)
 }
 
 // UpdateUserPasswordAndRevokeTokens atomically updates the password hash and deletes all access tokens
-// for the user, returning the deleted token hashes so callers can invalidate caches.
-func UpdateUserPasswordAndRevokeTokens(ctx context.Context, userID uint64, passwordHash string) ([]string, error) {
+// for the user.
+func UpdateUserPasswordAndRevokeTokens(ctx context.Context, userID uint64, passwordHash string) error {
 	return store.UpdateUserPasswordAndRevokeTokens(ctx, userID, passwordHash)
 }
 

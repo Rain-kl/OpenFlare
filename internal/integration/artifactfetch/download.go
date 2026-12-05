@@ -28,21 +28,26 @@ var (
 
 const maxRedirects = 5
 
-var httpsClient = &http.Client{
-	Timeout: time.Minute,
-	Transport: httppool.NewTransport(httppool.TransportOptions{
-		DialContext:           PublicDialer(net.DefaultResolver, (&net.Dialer{Timeout: 10 * time.Second}).DialContext),
-		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
-		ResponseHeaderTimeout: 15 * time.Second,
-		TraceFilter:           func(*http.Request) bool { return false },
-	}),
-	CheckRedirect: func(next *http.Request, previous []*http.Request) error {
-		if len(previous) > maxRedirects {
-			return ErrDownload
-		}
-		next.Header.Del("Referer")
-		return ValidateTarget(next.Context(), next.URL, net.DefaultResolver, false)
-	},
+var httpsClient = NewPublicClient(time.Minute, false)
+
+// NewPublicClient checks every redirect and dials only validated public addresses.
+func NewPublicClient(timeout time.Duration, allowHTTP bool) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		Transport: httppool.NewTransport(httppool.TransportOptions{
+			DialContext:           PublicDialer(net.DefaultResolver, (&net.Dialer{Timeout: 10 * time.Second}).DialContext),
+			TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
+			ResponseHeaderTimeout: 15 * time.Second,
+			TraceFilter:           func(*http.Request) bool { return false },
+		}),
+		CheckRedirect: func(next *http.Request, previous []*http.Request) error {
+			if len(previous) > maxRedirects {
+				return ErrDownload
+			}
+			next.Header.Del("Referer")
+			return ValidateTarget(next.Context(), next.URL, net.DefaultResolver, allowHTTP)
+		},
+	}
 }
 
 // DownloadHTTPS fetches an artifact from a public HTTPS source and returns its origin.

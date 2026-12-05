@@ -32,7 +32,7 @@ func LoginAdminRequired() gin.HandlerFunc {
 			}
 		}
 
-		if !user.IsAdmin {
+		if user == nil || !user.IsAdmin {
 			response.AbortNotFound(c, AdminRequired)
 			return
 		}

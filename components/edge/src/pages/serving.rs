@@ -1,8 +1,8 @@
-use super::{ofpd, PagesReleases};
+use super::{PagesReleases, ofpd};
 use crate::protocol::config::{PagesDeployment, Route};
 use bytes::Bytes;
-use http::{header, Method};
-use pingora::{proxy::Session, Error, Result};
+use http::{Method, header};
+use pingora::{Error, Result, proxy::Session};
 use pingora_error::ErrorType::InternalError;
 use pingora_http::ResponseHeader;
 use std::{
@@ -11,7 +11,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
-use tokio::time::{timeout, timeout_at, Instant};
+use tokio::time::{Instant, timeout, timeout_at};
 use url::Url;
 
 fn entry_file(deployment: &PagesDeployment) -> &str {
@@ -62,11 +62,7 @@ fn decode_path(path: &str) -> Option<String> {
 
 fn pages_fallback(deployment: &PagesDeployment) -> &str {
     let path = deployment.spa_fallback_path.trim().trim_start_matches('/');
-    if path.is_empty() {
-        "index.html"
-    } else {
-        path
-    }
+    if path.is_empty() { "index.html" } else { path }
 }
 
 pub fn pages_api_target(deployment: &PagesDeployment, path: &str) -> Option<String> {
@@ -81,7 +77,11 @@ pub fn pages_api_target(deployment: &PagesDeployment, path: &str) -> Option<Stri
     let (path, query) = path
         .split_once('?')
         .map_or((path, None), |(path, query)| (path, Some(query)));
+    decode_path(path)?;
     let tail = path.strip_prefix(&prefix)?;
+    if !tail.is_empty() && !tail.starts_with('/') {
+        return None;
+    }
     let mut target = Url::parse(&deployment.api_proxy_pass).ok()?;
     let rewrite = deployment.api_proxy_rewrite.trim();
     let uri = if !rewrite.is_empty() && (tail.is_empty() || tail.starts_with('/')) {
@@ -220,7 +220,7 @@ async fn redirect_directory(session: &mut Session) -> Result<bool> {
         .uri
         .path_and_query()
         .map_or(path, |value| value.as_str());
-    let mut location = format!("{path}/");
+    let mut location = format!("/{}/", path.trim_start_matches('/'));
     location.push_str(&uri[path.len()..]);
     let mut response = ResponseHeader::build(301, None)?;
     response.insert_header(header::LOCATION, location)?;
@@ -383,7 +383,7 @@ async fn serve_ofpd(
     let first = match timeout_at(deadline, body.next()).await {
         Ok(Ok(Some(bytes))) => bytes,
         Ok(Ok(None)) => {
-            return ofpd_unavailable(session, project_id, "missing first OFPD block").await
+            return ofpd_unavailable(session, project_id, "missing first OFPD block").await;
         }
         Ok(Err(error)) => return ofpd_unavailable(session, project_id, error).await,
         Err(error) => return ofpd_unavailable(session, project_id, error).await,

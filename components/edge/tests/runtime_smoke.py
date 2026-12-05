@@ -147,7 +147,15 @@ class Controller(http.server.BaseHTTPRequestHandler):
         return resources
 
     def do_POST(self):
-        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
+            chunks = []
+            while size := int(self.rfile.readline().split(b";", 1)[0], 16):
+                chunks.append(self.rfile.read(size))
+                assert self.rfile.read(2) == b"\r\n"
+            assert self.rfile.readline() == b"\r\n"
+            body = b"".join(chunks)
+        else:
+            body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         if self.path.endswith("/ofpd/seed-lease"):
             assert self.headers["X-Agent-Token"] == "node-credential"
             if not hasattr(self.server, "seed_lease"):
@@ -3045,6 +3053,13 @@ def main(binary):
                 expression = json.dumps({"template": "{% sample %}"})
                 assert request("strict.edge.test", "/waf-body-fixture", data=ordinary,
                                headers=json_headers)[::3] == (200, ordinary)
+                chunked_headers = json_headers + ("Transfer-Encoding: chunked",)
+                assert request("strict.edge.test", "/waf-body-fixture", data=ordinary,
+                               headers=chunked_headers)[::3] == (200, ordinary)
+                large_body = json.dumps({"message": "a" * (64 * 1024)})
+                for framing in (json_headers, chunked_headers):
+                    assert request("strict.edge.test", "/waf-body-fixture", data=large_body,
+                                   headers=framing)[0] == 413
                 assert request("strict.edge.test", "/waf-body-fixture?view=summary&%61pi_key=query-credential",
                                data=json.dumps({"template": "{% sample %}", "user": {"password": "body-credential"}}),
                                headers=json_headers + ("X-API-Key: header-credential",))[0] == 403

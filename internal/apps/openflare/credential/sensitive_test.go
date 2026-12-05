@@ -35,25 +35,13 @@ func TestSealAndOpenSensitiveValue(t *testing.T) {
 	}
 }
 
-func TestSealWithoutSessionSecretKeepsPlaintextCompatibility(t *testing.T) {
+func TestSealWithoutSessionSecretRejectsNewCredentials(t *testing.T) {
 	previous := config.Config.App.SessionSecret
 	config.Config.App.SessionSecret = ""
 	t.Cleanup(func() { config.Config.App.SessionSecret = previous })
 
-	sealed, err := Seal(" legacy-value ")
-	if err != nil {
-		t.Fatalf("Seal() error = %v", err)
-	}
-	if sealed != "legacy-value" {
-		t.Errorf("Seal() = %q, want %q", sealed, "legacy-value")
-	}
-
-	opened, err := Open(sealed)
-	if err != nil {
-		t.Fatalf("Open(plaintext) error = %v", err)
-	}
-	if opened != "legacy-value" {
-		t.Errorf("Open(plaintext) = %q, want %q", opened, "legacy-value")
+	if sealed, err := Seal("credential value"); err == nil || sealed != "" {
+		t.Fatal("expected encryption to fail with no session secret")
 	}
 }
 

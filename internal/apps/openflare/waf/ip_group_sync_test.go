@@ -69,6 +69,9 @@ func TestSyncIPGroupDownloadsSubscription(t *testing.T) {
 		_, _ = w.Write([]byte("203.0.113.20\n"))
 	}))
 	defer server.Close()
+	priorClient := ipGroupSubscriptionClient
+	ipGroupSubscriptionClient = server.Client()
+	t.Cleanup(func() { ipGroupSubscriptionClient = priorClient })
 
 	group, err := CreateIPGroup(ctx, IPGroupInput{
 		Name:                "subscription",

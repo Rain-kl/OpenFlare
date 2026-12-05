@@ -20,6 +20,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
+	"github.com/Rain-kl/OpenFlare/internal/integration/artifactfetch"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/pkg/geoip/iputil"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
@@ -29,7 +30,10 @@ import (
 	"gorm.io/gorm"
 )
 
-const maxWAFIPGroupSubscriptionBytes = 2 * 1024 * 1024
+const (
+	maxWAFIPGroupSubscriptionBytes = 2 * 1024 * 1024
+	ipGroupSubscriptionTimeout     = 15 * time.Second
+)
 
 type ipGroupAutoRuleEnv struct {
 	IP               string  `expr:"ip"`
@@ -416,18 +420,22 @@ func normalizeIPLiteral(value string) (string, bool) {
 	return addr.String(), true
 }
 
+var ipGroupSubscriptionClient = artifactfetch.NewPublicClient(ipGroupSubscriptionTimeout, true)
+
 func downloadIPGroupSubscription(ctx context.Context, rawURL string) ([]byte, error) {
 	if err := validateSubscriptionURL(rawURL); err != nil {
 		return nil, err
 	}
-	client := http.Client{Timeout: 15 * time.Second}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to download subscription: %w", err)
 	}
-	resp, err := client.Do(req)
+	if req.URL.User != nil || req.URL.Fragment != "" {
+		return nil, errors.New("invalid subscription URL")
+	}
+	resp, err := ipGroupSubscriptionClient.Do(req) //nolint:gosec // transport and redirects only allow public addresses
 	if err != nil {
-		return nil, fmt.Errorf("failed to download subscription: %w", err)
+		return nil, errors.New("failed to download subscription")
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

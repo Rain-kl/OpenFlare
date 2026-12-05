@@ -173,6 +173,13 @@ var availableScopes = sync.OnceValue(func() []string {
 	return slices.Compact(scopes)
 })
 
+var personalAccessScopes = sync.OnceValue(func() string {
+	scopes := slices.DeleteFunc(slices.Clone(availableScopes()), func(scope string) bool {
+		return !strings.HasSuffix(scope, ":read")
+	})
+	return strings.Join(scopes, " ")
+})
+
 func validAdmin(ctx context.Context, userID uint64) (cpidentity.User, error) {
 	user, err := cpidentity.GetActiveUserByID(db.WithPrimaryReads(ctx), userID)
 	if err != nil {
@@ -260,14 +267,9 @@ func authenticatePersonalAccessToken(ctx context.Context, site instance, resourc
 		return identity{}, errInvalidAuth
 	}
 	tokenHash := cpidentity.HashToken(token)
-	tokenRecord, err := oauth.GetCachedToken(ctx, tokenHash)
+	tokenRecord, err := cpidentity.GetAccessTokenByHash(ctx, tokenHash)
 	if err != nil {
-		record, loadErr := cpidentity.GetAccessTokenByHash(ctx, tokenHash)
-		if loadErr != nil {
-			return identity{}, loadErr
-		}
-		tokenRecord = &record
-		oauth.SetCachedToken(ctx, tokenHash, tokenRecord)
+		return identity{}, err
 	}
 	user, err := cpidentity.GetActiveUserByID(db.WithPrimaryReads(ctx), tokenRecord.UserID)
 	if err != nil {
@@ -278,7 +280,7 @@ func authenticatePersonalAccessToken(ctx context.Context, site instance, resourc
 	}
 	return identity{
 		userID: user.ID, username: user.Username, grantID: "access-token:" + strconv.FormatUint(tokenRecord.ID, 10),
-		scope: strings.Join(availableScopes(), " "), instanceID: site.id(),
+		scope: personalAccessScopes(), instanceID: site.id(),
 	}, nil
 }
 

@@ -39,6 +39,10 @@ func (s *userAccessLogGormStore) DeleteAll(ctx context.Context) (int64, error) {
 	return gormDeleteAll(ctx, s.gormLogStore, &analyticsmodel.UserAccessLog{})
 }
 
+func (s *userAccessLogGormStore) DeleteBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	return gormDeleteBefore(ctx, s.gormLogStore, &analyticsmodel.UserAccessLog{}, "created_at < ?", cutoff.UTC())
+}
+
 // ListForMigration 按 id 升序分页读取（迁移复制用）。
 func (s *userAccessLogGormStore) ListForMigration(ctx context.Context, afterID uint64, limit int) ([]analyticsmodel.UserAccessLog, error) {
 	return gormListForMigration[analyticsmodel.UserAccessLog](ctx, s.db, afterID, limit)

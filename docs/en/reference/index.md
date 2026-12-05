@@ -8,8 +8,8 @@ Authoritative index of system configuration, CLI tooling, RESTful APIs, performa
 
 | Reference Section | Page | Topics and Key Specifications |
 | --- | --- | --- |
-| **Configuration** | [Configuration Reference](./configuration.md) | `config.yaml` and environment overrides, `w_system_configs` runtime keys, and parameters/state files for `openflare-edge`, `openflare-dns`, `openflare-relay`, and `openflared` |
-| **CLI & Tooling** | [Commands & Scripts](./cli.md) | Subcommands and flags for `openflare-server`, `openflare` CLI, `openflare-edge`, `openflare-dns`, `openflare-relay`, and `openflared`, plus Makefile build and quality targets |
+| **Configuration** | [Configuration Reference](./configuration.md) | `config.yaml` and environment overrides, `w_system_configs` runtime keys, and parameters/state files for `openflare-edge`, `openflare-dns`, and `openflared` |
+| **CLI & Tooling** | [Commands & Scripts](./cli.md) | Subcommands and flags for `openflare-server`, `openflare` CLI, `openflare-edge`, `openflare-dns`, and `openflared`, plus Makefile build and quality targets |
 | **API & Protocols** | [API & Protocols](./api.md) | OpenAPI 2.0 / Swagger specs (`api/swagger/swagger.json`, `api/swagger/swagger.yaml`), authentication schemes, response envelopes, and route groups |
 | **Benchmarks** | [OpenFlare Edge Performance Benchmarks](./pingora-benchmark.md) | Cross-region benchmarking data, throughput/latency comparisons across WAF modes, and multi-threaded scaling |
 | **Acknowledgments** | [Acknowledgments & Third-Party Notices](./credits.md) | Core derived software, IP/ASN intelligence sources, and third-party license notices |

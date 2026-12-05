@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"unicode/utf8"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/exec"
 )
@@ -97,4 +98,36 @@ func getRemoteExecTask(ctx context.Context, _ identity, input map[string]string)
 		return nil, resourceFailure(ctx, "get remote execution task", err)
 	}
 	return task, nil
+}
+
+const maxMCPExecOutputBytes = 64 << 10
+
+func limitMCPExecOutput(result any) bool {
+	truncated := false
+	remaining := maxMCPExecOutputBytes
+	limit := func(task *exec.TaskView) {
+		for i := range task.Results {
+			row := &task.Results[i]
+			if len(row.Result) > remaining {
+				end := remaining
+				for end > 0 && !utf8.RuneStart(row.Result[end]) {
+					end--
+				}
+				row.Result = row.Result[:end]
+				remaining = 0
+				truncated = true
+			} else {
+				remaining -= len(row.Result)
+			}
+		}
+	}
+	switch result := result.(type) {
+	case *exec.TaskView:
+		limit(result)
+	case ExecTaskList:
+		for _, task := range result.Results {
+			limit(task)
+		}
+	}
+	return truncated
 }

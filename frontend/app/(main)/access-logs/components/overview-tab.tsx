@@ -11,6 +11,10 @@ import {
   ErrorInline,
   LoadingStateWithBorder,
 } from '@/components/common';
+import {
+  escapeChartHtml,
+  useChartThemePalette,
+} from '@/components/data/chart-theme';
 import { RankCard } from '@/components/data/rank-card';
 import { TrendChart } from '@/components/data/trend-chart';
 import {
@@ -40,15 +44,6 @@ import {
   type OverviewRangeHours,
 } from './access-log-utils';
 import { OverviewToolbar } from './overview-toolbar';
-
-const DEVICE_COLORS = [
-  '#38bdf8',
-  '#34d399',
-  '#f59e0b',
-  '#a78bfa',
-  '#f472b6',
-  '#94a3b8',
-];
 
 function SparklineMetricCard({
   title,
@@ -107,7 +102,7 @@ function SparklineMetricCard({
           const formatted = valueFormatter
             ? valueFormatter(raw)
             : formatCompactNumber(raw);
-          return `${item.axisValueLabel ?? ''}<br/>${formatted}`;
+          return `${escapeChartHtml(item.axisValueLabel ?? '')}<br/>${escapeChartHtml(formatted)}`;
         },
       },
       series: [
@@ -174,20 +169,22 @@ function PieDistributionCard({
   items: DistributionItem[];
   emptyMessage: string;
 }) {
+  const { series: colors } = useChartThemePalette();
   const chartData = useMemo(
     () =>
       items.map((item, index) => ({
+        id: `item_${index}`,
         name: item.key,
         value: item.value,
-        fill: DEVICE_COLORS[index % DEVICE_COLORS.length],
+        fill: colors[index % colors.length],
       })),
-    [items],
+    [colors, items],
   );
 
   const chartConfig = useMemo(() => {
     const config: ChartConfig = {};
     chartData.forEach((item) => {
-      config[item.name] = {
+      config[item.id] = {
         label: item.name,
         color: item.fill,
       };
@@ -227,7 +224,7 @@ function PieDistributionCard({
                 paddingAngle={2}
               >
                 {chartData.map((entry) => (
-                  <Cell key={entry.name} fill={entry.fill} />
+                  <Cell key={entry.id} fill={entry.fill} />
                 ))}
               </Pie>
               <ChartTooltip
@@ -249,7 +246,7 @@ function PieDistributionCard({
               <ChartLegend
                 content={
                   <ChartLegendContent
-                    nameKey='name'
+                    nameKey='id'
                     className='flex-wrap justify-center gap-x-4 gap-y-1 pt-2 text-[11px]'
                   />
                 }

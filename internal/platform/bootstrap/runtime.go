@@ -5,6 +5,7 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
 
 	admin_push "github.com/Rain-kl/OpenFlare/internal/apps/admin/push"
 	admin_status "github.com/Rain-kl/OpenFlare/internal/apps/admin/status"
@@ -54,6 +55,10 @@ func initAPISubsystems(ctx context.Context) {
 	lifecycle.OnShutdown("live edge snapshot", publication.StartRefreshLoop(ctx))
 	lifecycle.OnShutdown("node connections", node.StartConnectionMonitor(ctx))
 	logwriter.Init(ctx)
+	lifecycle.OnShutdown("openflare analytics", func(ctx context.Context) error {
+		collectorErr := netquality.StopPassiveCollector(ctx)
+		return errors.Join(collectorErr, logwriter.Stop(ctx))
+	})
 	if settings.IsNetworkQualityEnabled(ctx) {
 		netquality.StartPassiveCollector(ctx)
 	}
