@@ -59,7 +59,7 @@ func collectCredentialUpdates(tx *gorm.DB, field sealedCredentialField, prefix s
 		Value string
 	}
 	err := tx.Table(field.table).
-		Select([]string{"id", field.column + " AS value"}).
+		Clauses(clause.Select{Columns: []clause.Column{{Name: "id"}, {Name: field.column, Alias: "value"}}}).
 		Where("SUBSTR(TRIM(?), 1, ?) = ?", clause.Column{Name: field.column}, len(prefix), prefix).
 		Order("id").Scan(&rows).Error
 	if err != nil {
