@@ -1,5 +1,5 @@
 use super::{
-    constant_time_equal, cookie_value, hex, ip_in_cidr, query_suffix, safe_redirect,
+    constant_time_equal, cookie_values, hex, ip_in_cidr, query_suffix, safe_redirect,
     with_brand_mark, RequestContext,
 };
 use crate::protocol::config::{PoWConfig, PoWPageConfig, PoWPathMatch, Route};
@@ -341,15 +341,21 @@ fn wildcard_to_regex(value: &str) -> String {
 
 impl PowState {
     pub fn valid_session(&self, host: &str, cookie: &str, now: u64) -> Option<String> {
-        let token = cookie_value(cookie, POW_COOKIE)?;
+        let mut tokens = cookie_values(cookie, POW_COOKIE).peekable();
+        tokens.peek()?;
         let mut inner = self.inner.lock().ok()?;
-        let key = (host.to_owned(), token.clone());
-        let expiry = inner.sessions.get(&key)?.expiry;
-        if expiry <= now {
-            inner.sessions.remove(&key);
-            return None;
+        for token in tokens {
+            let key = (host.to_owned(), token.to_owned());
+            let Some(expiry) = inner.sessions.get(&key).map(|session| session.expiry) else {
+                continue;
+            };
+            if expiry <= now {
+                inner.sessions.remove(&key);
+                continue;
+            }
+            return Some(token.to_owned());
         }
-        Some(token)
+        None
     }
     pub fn refresh_session(
         &self,
