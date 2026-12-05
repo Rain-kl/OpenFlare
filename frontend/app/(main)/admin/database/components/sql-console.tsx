@@ -51,6 +51,7 @@ interface SQLConsoleProps {
 
 export function SQLConsole({ dbType, onClose }: SQLConsoleProps) {
   const t = useTranslations('admin.database.sql');
+  const common = useTranslations('common');
   // SQL 控制台状态
   const [sqlQuery, setSqlQuery] = useState<string>('');
   const [executingSQL, setExecutingSQL] = useState<boolean>(false);
@@ -109,6 +110,7 @@ export function SQLConsole({ dbType, onClose }: SQLConsoleProps) {
             variant='outline'
             size='icon'
             className='h-8 w-8'
+            aria-label={common('close')}
             onClick={handleClose}
           >
             <ArrowLeft className='size-4' />
@@ -181,6 +183,7 @@ export function SQLConsole({ dbType, onClose }: SQLConsoleProps) {
                 size='icon'
                 className='h-7 w-7 text-muted-foreground hover:text-foreground'
                 onClick={() => setSqlQuery('')}
+                aria-label={t('clearEditor')}
                 title={t('clearEditor')}
               >
                 <Trash2 className='size-3.5' />

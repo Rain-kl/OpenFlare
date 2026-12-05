@@ -38,6 +38,9 @@ func GetLogs(c *gin.Context) {
 // @Summary 系统日志实时推送
 // @Description 通过 WebSocket 实时推送系统日志，需要管理员权限
 // @Tags admin
+// @Security SessionCookie
+// @Failure 401 {object} response.Any "未登录"
+// @Failure 403 {object} response.Any "无管理员权限"
 // @Router /api/v1/admin/logs/ws [get]
 func HandleLogWebSocket(c *gin.Context) {
 	upgrader := getUpgrader()

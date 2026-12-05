@@ -70,7 +70,7 @@ func init() {
 
 			// 只处理 GET 和 HEAD 请求
 			if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
-				c.JSON(http.StatusMethodNotAllowed, response.Err("Method not allowed"))
+				response.AbortWithError(c, http.StatusMethodNotAllowed, "Method not allowed")
 				return
 			}
 

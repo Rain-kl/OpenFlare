@@ -357,3 +357,20 @@ func TestRedactConfigPreservesOriginalAndMasksSecrets(t *testing.T) {
 		t.Fatal("redactConfig mutated original config")
 	}
 }
+
+func TestLoadProductionRejectsPlaceholderSessionSecret(t *testing.T) {
+	yamlPath := filepath.Join(t.TempDir(), "prod.yaml")
+	if err := os.WriteFile(yamlPath, []byte("app:\n  env: production\n"), 0o600); err != nil {
+		t.Fatalf("write config fixture: %v", err)
+	}
+	for _, secret := range []string{"", "<uniq-random-string>", "change-me-to-a-random-string-in-production", "changeme"} {
+		if _, err := Load(LoadOptions{
+			ConfigPath: yamlPath,
+			LookupEnv: mapLookup(map[string]string{
+				"APP_SESSION_SECRET": secret,
+			}),
+		}); err == nil {
+			t.Fatalf("Load() succeeded in production with placeholder session_secret %q, want error", secret)
+		}
+	}
+}

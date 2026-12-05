@@ -58,7 +58,7 @@ import {
 function useTrendChartConfig() {
   const t = useTranslations('accessLogs');
   return {
-    requests: { label: t('ip.requests'), color: 'hsl(var(--primary))' },
+    requests: { label: t('ip.requests'), color: 'var(--primary)' },
   } satisfies ChartConfig;
 }
 

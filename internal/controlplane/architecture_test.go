@@ -30,6 +30,15 @@ const (
 	gormImportPath          = "gorm.io/gorm"
 	gormClauseImportPath    = "gorm.io/gorm/clause"
 	controlPlaneStoreMarker = "/internal/store"
+	ginImportPath           = "github.com/gin-gonic/gin"
+	responseImportPath      = modulePrefix + "internal/shared/response"
+	oauthImportPath         = modulePrefix + "internal/apps/oauth"
+	appUserImportPath       = modulePrefix + "internal/apps/user"
+	appConfigImportPath     = modulePrefix + "internal/apps/config"
+	adminAppsPrefix         = modulePrefix + "internal/apps/admin"
+	websocketImportPath     = modulePrefix + "internal/apps/openflare/websocket"
+	agentImportPath         = modulePrefix + "internal/apps/openflare/agent"
+	pushImportPath          = modulePrefix + "pkg/push"
 )
 
 // allowedControlPlaneDeps defines the strict directed acyclic graph across controlplane modules.
@@ -38,7 +47,7 @@ var allowedControlPlaneDeps = map[string][]string{
 	"dns/account":    {},
 	"identity":       {},
 	"compute":        {"node"},
-	"pages":          {},
+	"pages":          {"identity"},
 	"tunnel":         {"node", "compute"},
 	"certificate":    {"dns/account"},
 	"performance":    {"node"},
@@ -248,6 +257,33 @@ func (*badPtrModel) TableName() string { return "bad_ptr_models" }
 			t.Fatalf("expected internal/store package to allow TableName(), got %v", storeViolations)
 		}
 	})
+
+	t.Run("detects HTTP transport and app layer imports inside controlplane", func(t *testing.T) {
+		pkgs := []listedPackage{{
+			ImportPath: controlPlanePrefix + "pages",
+			Imports: []string{
+				ginImportPath,
+				responseImportPath,
+				oauthImportPath,
+				appUserImportPath,
+				appConfigImportPath,
+				adminAppsPrefix + "/task",
+				websocketImportPath,
+				agentImportPath,
+				pushImportPath,
+			},
+		}}
+		violations := checkArchitecture(pkgs, allowedControlPlaneDeps)
+		assertContainsViolation(t, violations, "must not import "+ginImportPath)
+		assertContainsViolation(t, violations, "must not import "+responseImportPath)
+		assertContainsViolation(t, violations, "must not import "+oauthImportPath)
+		assertContainsViolation(t, violations, "must not import "+appUserImportPath)
+		assertContainsViolation(t, violations, "must not import "+appConfigImportPath)
+		assertContainsViolation(t, violations, "must not import "+adminAppsPrefix+"/task")
+		assertContainsViolation(t, violations, "must not import "+websocketImportPath)
+		assertContainsViolation(t, violations, "must not import "+agentImportPath)
+		assertContainsViolation(t, violations, "must not import "+pushImportPath)
+	})
 }
 
 func assertContainsViolation(t *testing.T, violations []string, needle string) {
@@ -355,6 +391,17 @@ func checkControlPlanePackage(pkg listedPackage, dag map[string][]string) []stri
 	}
 
 	for _, imp := range pkg.Imports {
+		if imp == ginImportPath ||
+			imp == responseImportPath ||
+			imp == oauthImportPath ||
+			imp == appUserImportPath ||
+			imp == appConfigImportPath ||
+			imp == adminAppsPrefix || strings.HasPrefix(imp, adminAppsPrefix+"/") ||
+			imp == websocketImportPath ||
+			imp == agentImportPath ||
+			imp == pushImportPath || strings.HasPrefix(imp, pushImportPath+"/") {
+			violations = append(violations, fmt.Sprintf("%s must not import %s", pkg.ImportPath, imp))
+		}
 		if strings.HasPrefix(imp, legacyRepoImportPath+"/") {
 			if imp != logstoreImportPath || !allowedLogstoreModules[mod] {
 				violations = append(violations, fmt.Sprintf("%s must not import %s", pkg.ImportPath, imp))

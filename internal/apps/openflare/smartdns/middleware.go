@@ -109,9 +109,6 @@ func extractDNSToken(c *gin.Context, header string) string {
 			return strings.TrimSpace(auth[7:])
 		}
 	}
-	if q := strings.TrimSpace(c.Query("token")); q != "" {
-		return q
-	}
 	return ""
 }
 

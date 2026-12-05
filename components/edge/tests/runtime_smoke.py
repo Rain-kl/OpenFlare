@@ -2919,9 +2919,23 @@ def main(binary):
                 static_js = request("pow.edge.test", "/.within.website/x/cmd/anubis/static/js/main.mjs", use_http2=True)
                 assert static_js[0] == 200 and static_js[3]
                 boot = json.loads(re.search(r'id="openflare-pow-config" type="application/json">(.*?)</script>', challenge[3]).group(1))
-                proof = request("pow.edge.test", "/.within.website/x/cmd/anubis/api/pass-challenge?" + browser_proof(boot))
+                proof = request("pow.edge.test", "/.within.website/x/cmd/anubis/api/pass-challenge?" + browser_proof(boot), use_http2=True)
                 assert proof[0] == 200 and json.loads(proof[3]) == {"ok": True}
-                assert "__openflare_pow=" in proof[2]
+                pow_match = re.search(r"__openflare_pow=([^;\r\n]+)", proof[2])
+                assert pow_match is not None
+                pow_token = pow_match.group(1)
+                passed = request(
+                    "pow.edge.test",
+                    "/",
+                    use_http2=True,
+                    headers=(
+                        "Cookie: preexisting=1",
+                        "Cookie: __openflare_pow=stale",
+                        f"Cookie: __openflare_pow={pow_token}",
+                    ),
+                )
+                assert passed[::3] == (200, "pow.edge.test /"), passed
+                assert passed[1] == "2", passed
                 wait_for(lambda: request("pages.edge.test", headers=basic)[3] == "first page")
                 assert request("pages.edge.test", headers=basic + ("Range: bytes=0-4",))[::3] == (206, "first")
                 assert request("pages.edge.test", "/api/users?page=1")[3].endswith(" /v1/users?page=1")

@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sync"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload/internal/store"
 
@@ -15,7 +14,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/pkg/cache/ram"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
-	"github.com/Rain-kl/OpenFlare/pkg/util"
+	"github.com/redis/go-redis/v9"
 )
 
 const (
@@ -29,11 +28,19 @@ type uploadMetaInvalidationMessage struct {
 }
 
 var (
-	uploadMetaRAM            = ram.MustNew[uint64, model.Upload](ram.Options{MaximumSize: uploadMetaRAMMaximumSize})
-	uploadMetaListenerMu     sync.Mutex
-	uploadMetaListenerOnce   sync.Once
-	uploadMetaListenerCancel context.CancelFunc
-	uploadMetaListenerDone   chan struct{}
+	uploadMetaRAM      = ram.MustNew[uint64, model.Upload](ram.Options{MaximumSize: uploadMetaRAMMaximumSize})
+	uploadMetaListener = db.NewPubSubListener(
+		[]string{uploadMetaInvalidationChan},
+		0,
+		func(_ context.Context, msg *redis.Message) {
+			var payload uploadMetaInvalidationMessage
+			if err := json.Unmarshal([]byte(msg.Payload), &payload); err != nil || payload.ID == 0 {
+				uploadMetaRAM.InvalidateAll()
+				return
+			}
+			uploadMetaRAM.Invalidate(payload.ID)
+		},
+	)
 )
 
 func uploadMetaRedisKey(id uint64) string {
@@ -44,47 +51,8 @@ func cloneUpload(upload model.Upload) model.Upload {
 	return upload
 }
 
-func ensureUploadMetaCacheListener() {
-	if db.Redis == nil {
-		return
-	}
-	uploadMetaListenerOnce.Do(startUploadMetaCacheInvalidationListener)
-}
-
-func startUploadMetaCacheInvalidationListener() {
-	redisClient := db.Redis
-	if redisClient == nil {
-		return
-	}
-
-	uploadMetaListenerMu.Lock()
-	ctx, cancel := context.WithCancel(context.Background())
-	uploadMetaListenerCancel = cancel
-	done := make(chan struct{})
-	uploadMetaListenerDone = done
-	uploadMetaListenerMu.Unlock()
-
-	util.Go(func() {
-		defer close(done)
-		pubsub := redisClient.Subscribe(ctx, uploadMetaInvalidationChan)
-		defer func() {
-			_ = pubsub.Close()
-		}()
-
-		util.Go(func() {
-			<-ctx.Done()
-			_ = pubsub.Close()
-		})
-
-		for msg := range pubsub.Channel() {
-			var payload uploadMetaInvalidationMessage
-			if err := json.Unmarshal([]byte(msg.Payload), &payload); err != nil || payload.ID == 0 {
-				uploadMetaRAM.InvalidateAll()
-				continue
-			}
-			uploadMetaRAM.Invalidate(payload.ID)
-		}
-	})
+func ensureUploadMetaCacheListener(ctx context.Context) {
+	uploadMetaListener.Ensure(ctx)
 }
 
 func publishUploadMetaRAMInvalidation(ctx context.Context, id uint64) {
@@ -96,14 +64,14 @@ func publishUploadMetaRAMInvalidation(ctx context.Context, id uint64) {
 		logger.WarnF(ctx, "Failed to marshal upload metadata invalidation for %d: %v", id, err)
 		return
 	}
-	if err := db.Redis.Publish(ctx, uploadMetaInvalidationChan, payload).Err(); err != nil {
+	if err := db.PublishInvalidation(ctx, uploadMetaInvalidationChan, payload); err != nil {
 		logger.WarnF(ctx, "Failed to publish upload metadata invalidation for %d: %v", id, err)
 	}
 }
 
 // GetUploadByID loads upload metadata from RAM, Redis, or the database.
 func GetUploadByID(ctx context.Context, id uint64) (model.Upload, error) {
-	ensureUploadMetaCacheListener()
+	ensureUploadMetaCacheListener(ctx)
 
 	if upload, ok := uploadMetaRAM.GetIfPresent(id); ok {
 		return cloneUpload(upload), nil
@@ -129,7 +97,7 @@ func GetUploadByID(ctx context.Context, id uint64) (model.Upload, error) {
 
 // SetUploadMetaCache populates RAM and Redis upload metadata caches.
 func SetUploadMetaCache(ctx context.Context, upload *model.Upload) {
-	ensureUploadMetaCacheListener()
+	ensureUploadMetaCacheListener(ctx)
 
 	if upload == nil {
 		return
@@ -146,7 +114,7 @@ func SetUploadMetaCache(ctx context.Context, upload *model.Upload) {
 
 // InvalidateUploadMetaCache clears RAM and Redis upload metadata caches and notifies peer nodes.
 func InvalidateUploadMetaCache(ctx context.Context, id uint64) {
-	ensureUploadMetaCacheListener()
+	ensureUploadMetaCacheListener(ctx)
 
 	uploadMetaRAM.Invalidate(id)
 	if db.Redis != nil {
@@ -162,20 +130,7 @@ func ResetUploadMetaCacheForTest() {
 	uploadMetaRAM.InvalidateAll()
 }
 
-// StopUploadMetaCacheListener stops the Redis Pub/Sub subscription listener and resets the sync.Once guard.
+// StopUploadMetaCacheListener stops the Redis Pub/Sub subscription listener and resets the start guard.
 func StopUploadMetaCacheListener() {
-	uploadMetaListenerMu.Lock()
-	cancel := uploadMetaListenerCancel
-	done := uploadMetaListenerDone
-	uploadMetaListenerCancel = nil
-	uploadMetaListenerDone = nil
-	uploadMetaListenerMu.Unlock()
-
-	if cancel != nil {
-		cancel()
-		if done != nil {
-			<-done // 等待 goroutine 退出，保证之后置空 db.Redis 不再竞争
-		}
-	}
-	uploadMetaListenerOnce = sync.Once{}
+	uploadMetaListener.Stop()
 }

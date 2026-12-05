@@ -12,6 +12,7 @@ import (
 	admin_push "github.com/Rain-kl/OpenFlare/internal/apps/admin/push"
 	"github.com/Rain-kl/OpenFlare/internal/apps/admin/push/custom_events"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/agent"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/automation"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/ping"
@@ -63,6 +64,9 @@ func RegisterSecurityDomainEvents() {
 		listener.OnDNSSnapshotPublished(func(ctx context.Context, _ listener.DNSSnapshotPublished) {
 			websocket.NotifyDNSSnapshotChanged(ctx)
 		})
+		listener.OnAgentConfigChanged(func(ctx context.Context, _ listener.AgentConfigChanged) {
+			websocket.NotifyAgentConfigChanged(ctx)
+		})
 		listener.OnDNSInstanceDisconnected(func(ctx context.Context, event listener.DNSInstanceDisconnected) {
 			websocket.DisconnectDNSInstance(ctx, event.InstanceID, event.Reason)
 		})
@@ -71,6 +75,11 @@ func RegisterSecurityDomainEvents() {
 		})
 		listener.OnNodeDeleted(func(ctx context.Context, event listener.NodeDeleted) {
 			ping.DetachDeletedNode(ctx, event.NodeID)
+		})
+		listener.OnUserDeleted(func(ctx context.Context, event listener.UserDeleted) {
+			if err := automation.RevokeUserGrants(ctx, event.UserID); err != nil {
+				logger.WarnF(ctx, "[Bootstrap] revoke automation grants for deleted user %d failed: %v", event.UserID, err)
+			}
 		})
 		listener.OnNetworkQualityToggled(func(ctx context.Context, event listener.NetworkQualityToggled) {
 			if event.Enabled {
