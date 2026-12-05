@@ -71,6 +71,8 @@ openflare connection info
 openflare operations list
 ```
 
+写命令接受 `--idempotency-key`。需要跨进程重试时，请复用首次写入的键和参数。CLI 默认生成随机键，遇到结果不明的写入错误时会输出该键。自动重试范围和审计入口见 [写入重试与安全审计](../guide/automation.md#写入重试与安全审计)。
+
 ---
 
 ## 边缘网关 (`openflare-edge`)

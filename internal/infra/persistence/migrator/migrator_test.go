@@ -386,6 +386,7 @@ func assertScheduleLogDefaults(t *testing.T) {
 		"of_netquality_rollup",
 		"of_netquality_probe",
 		"of_dns_account_refresh",
+		"of_automation_cleanup",
 		"of_pages_ofpd_backfill",
 	}, failureOnlyTypes)
 }

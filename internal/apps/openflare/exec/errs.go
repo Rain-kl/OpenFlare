@@ -15,6 +15,12 @@ type validationError struct {
 
 func (e *validationError) Error() string { return e.msg }
 
+// IsValidationError reports whether the command was rejected before dispatch.
+func IsValidationError(err error) bool {
+	var validation *validationError
+	return errors.As(err, &validation)
+}
+
 func newValidationError(msg string) error {
 	return &validationError{msg: msg}
 }

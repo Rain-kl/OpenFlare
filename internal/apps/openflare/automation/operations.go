@@ -224,24 +224,11 @@ func (operation binding) permitted(actor identity) bool {
 	return true
 }
 
-func (operation binding) execute(ctx context.Context, actor identity, input map[string]string) (any, *operationError) {
-	var result any
-	var failure *operationError
-	if !operation.permitted(actor) {
-		failure = &operationError{http.StatusForbidden, "INSUFFICIENT_SCOPE", "The grant does not permit this operation."}
-	} else if err := operation.Validate(input); err != nil {
-		failure = invalidArguments(err)
-	} else {
-		result, failure = operation.run(db.WithPrimaryReads(ctx), actor, input)
-		if failure == nil && operation.Effect == automationcontract.EffectWrite {
-			publication.RequestRefresh()
-		}
+func (operation binding) runValidated(ctx context.Context, actor identity, input map[string]string) (any, *operationError) {
+	result, failure := operation.run(db.WithPrimaryReads(ctx), actor, input)
+	if failure == nil && operation.Effect == automationcontract.EffectWrite {
+		publication.RequestRefresh()
 	}
-	status := "OK"
-	if failure != nil {
-		status = failure.Code
-	}
-	logger.InfoF(ctx, "Automation operation=%s user_id=%d grant_id=%s result=%s", operation.ID, actor.userID, actor.grantID, status)
 	return result, failure
 }
 

@@ -3,6 +3,7 @@ import {
   Bell,
   Cpu,
   Database,
+  FileSearch,
   FileText,
   FolderOpen,
   Gauge,
@@ -299,6 +300,11 @@ export const openflareAdminNavItems: SidebarSectionNavItem[] = [
   { titleKey: 'storage', url: '/admin/files', icon: FolderOpen },
   { titleKey: 'database', url: '/admin/database', icon: Database },
   { titleKey: 'push', url: '/admin/push', icon: Bell },
+  {
+    titleKey: 'securityAudit',
+    url: '/admin/security-audit',
+    icon: FileSearch,
+  },
   { titleKey: 'system', url: '/admin/system', icon: ShieldCheck },
   { titleKey: 'adminSettings', url: '/admin/settings', icon: Settings },
 ];

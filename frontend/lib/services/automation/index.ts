@@ -1,2 +1,6 @@
 export { AutomationService } from './automation.service';
-export type { ConsentDetails } from './types';
+export type {
+  AutomationAuditEntry,
+  AutomationAuditFilters,
+  ConsentDetails,
+} from './types';

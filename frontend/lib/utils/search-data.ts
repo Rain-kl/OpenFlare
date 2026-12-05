@@ -347,6 +347,14 @@ export const searchData: SearchItemSource[] = [
     keywordKey: 'search.keywords.admin-push',
   },
   {
+    id: 'admin-security-audit',
+    titleKey: 'nav.securityAudit',
+    descriptionKey: 'search.items.securityAuditDesc',
+    url: '/admin/security-audit',
+    category: 'admin',
+    keywordKey: 'search.keywords.admin-security-audit',
+  },
+  {
     id: 'admin-logs',
     titleKey: 'nav.logs',
     descriptionKey: 'search.items.logsDesc',

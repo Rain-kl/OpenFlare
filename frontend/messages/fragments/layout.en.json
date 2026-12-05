@@ -8,6 +8,7 @@
       "storage": "Storage",
       "database": "Database",
       "push": "Notifications",
+      "securityAudit": "Security audit",
       "messageGateway": "Messaging",
       "logs": "System Logs",
       "system": "System Config",
@@ -147,6 +148,7 @@
         "storageDesc": "Browse, search, and clean files in object storage (admin only)",
         "databaseDesc": "Monitor table size, browse physical tables, and run interactive SQL (admin only)",
         "pushDesc": "Configure email, Lark, and Telegram notification channels (admin only)",
+        "securityAuditDesc": "Review CLI and MCP writes, failed requests, and idempotent replays.",
         "logsDesc": "View system logs and background task execution logs (admin only)"
       }
     },

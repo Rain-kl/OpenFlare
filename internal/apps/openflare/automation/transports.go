@@ -30,7 +30,7 @@ const (
 	maxOperationBody = 128 << 10
 )
 
-type actorKey struct{}
+type callKey struct{}
 
 // OperationResponse is the REST response envelope documented in Swagger.
 type OperationResponse = response.Any
@@ -66,7 +66,8 @@ func RegisterAPI(group *gin.RouterGroup) {
 var routeParameters = regexp.MustCompile(`\{([^{}]+)\}`)
 
 func requireAPIAuthorization(c *gin.Context) {
-	c.Header(requestIDHeader, requestID())
+	id := requestID()
+	c.Header(requestIDHeader, id)
 	c.Header("Cache-Control", "no-store")
 	site, err := loadInstance(c.Request.Context())
 	if errors.Is(err, errDisabled) {
@@ -78,12 +79,16 @@ func requireAPIAuthorization(c *gin.Context) {
 		return
 	}
 	actor, failure := authorizeTransport(c, site, false)
+	call := operationCall{actor: actor, site: site, transport: transportCLI, clientIP: c.RemoteIP(), requestID: id}
 	if failure != nil {
+		entry := call.auditEntry()
+		entry.Method, entry.Path = c.Request.Method, c.FullPath()
+		finishAudit(c.Request.Context(), entry, false, failure)
 		apiError(c, failure)
 		return
 	}
 	c.Header(automationcontract.InstanceHeader, actor.instanceID)
-	c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), actorKey{}, actor))
+	c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), callKey{}, call))
 	c.Next()
 }
 
@@ -99,10 +104,10 @@ func requireAPIAuthorization(c *gin.Context) {
 // @Router /api/v1/automation/operations [get]
 func listOperations(operations []binding) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		actor, _ := c.Request.Context().Value(actorKey{}).(identity)
-		result := Catalog{InstanceID: actor.instanceID, Operations: make([]automationcontract.Operation, 0)}
+		call, _ := c.Request.Context().Value(callKey{}).(operationCall)
+		result := Catalog{InstanceID: call.actor.instanceID, Operations: make([]automationcontract.Operation, 0)}
 		for _, operation := range operations {
-			if operation.permitted(actor) {
+			if operation.permitted(call.actor) {
 				result.Operations = append(result.Operations, operation.Operation)
 			}
 		}
@@ -112,20 +117,38 @@ func listOperations(operations []binding) gin.HandlerFunc {
 
 func serveOperation(operation binding) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		actor, _ := c.Request.Context().Value(actorKey{}).(identity)
-		if operation.Effect == automationcontract.EffectWrite && (c.GetHeader(automationcontract.InstanceHeader) != actor.instanceID || c.GetHeader(automationcontract.ContractHeader) != operation.Revision()) {
-			apiError(c, &operationError{http.StatusConflict, "CONTRACT_MISMATCH", "Refresh the operation contract and verify the target instance before writing."})
-			return
+		call, _ := c.Request.Context().Value(callKey{}).(operationCall)
+		call.operation = operation
+		var key string
+		var failure *operationError
+		if operation.Effect == automationcontract.EffectWrite {
+			key, failure = requestKey(c.Request.Header.Values(automationcontract.IdempotencyKeyHeader))
+			revision := operation.Revision()
+			if key != "" {
+				revision = automationcontract.IdempotentRevision(revision)
+			}
+			if failure == nil && (c.GetHeader(automationcontract.InstanceHeader) != call.actor.instanceID || c.GetHeader(automationcontract.ContractHeader) != revision) {
+				failure = &operationError{http.StatusConflict, "CONTRACT_MISMATCH", "Refresh the operation contract and verify the target instance before writing."}
+			}
 		}
-		input, err := readAPIInput(c, operation.Operation)
-		if err != nil {
-			apiError(c, invalidArguments(err))
-			return
+		var input map[string]string
+		if failure == nil {
+			var err error
+			input, err = readAPIInput(c, operation.Operation)
+			if err != nil {
+				failure = invalidArguments(err)
+			}
 		}
-		result, failure := operation.execute(c.Request.Context(), actor, input)
+		result, replayed, failure := call.execute(c.Request.Context(), input, key, failure)
 		if failure != nil {
+			if failure.Code == automationcontract.IdempotencyInProgress {
+				c.Header("Retry-After", "1")
+			}
 			apiError(c, failure)
 			return
+		}
+		if replayed {
+			c.Header(automationcontract.IdempotentReplayHeader, "true")
 		}
 		c.JSON(http.StatusOK, response.OK(result))
 	}
@@ -189,8 +212,8 @@ func apiError(c *gin.Context, failure *operationError) {
 func MCPHandler() gin.HandlerFunc {
 	operations := bindings()
 	transport := mcp.NewStreamableHTTPHandler(func(request *http.Request) *mcp.Server {
-		actor, _ := request.Context().Value(actorKey{}).(identity)
-		return mcpServer(actor, operations)
+		call, _ := request.Context().Value(callKey{}).(operationCall)
+		return mcpServer(call, operations, request.Header.Values(automationcontract.IdempotencyKeyHeader))
 	}, &mcp.StreamableHTTPOptions{
 		Stateless: true, JSONResponse: true, MaxRequestBodyBytes: maxOperationBody,
 		DisableLocalhostProtection: true,
@@ -202,11 +225,15 @@ func MCPHandler() gin.HandlerFunc {
 			return
 		}
 		actor, failure := authorizeTransport(c, site, true)
+		call := operationCall{actor: actor, site: site, transport: transportMCP, clientIP: c.RemoteIP()}
 		if failure != nil {
+			call.requestID = requestID()
+			c.Header(requestIDHeader, call.requestID)
+			finishAudit(c.Request.Context(), call.auditEntry(), false, failure)
 			c.Status(failure.Status)
 			return
 		}
-		request := c.Request.WithContext(context.WithValue(c.Request.Context(), actorKey{}, actor))
+		request := c.Request.WithContext(context.WithValue(c.Request.Context(), callKey{}, call))
 		transport.ServeHTTP(c.Writer, request)
 	})
 }
@@ -233,10 +260,23 @@ func loopbackOrigin(origin string) bool {
 	return err == nil && (parsed.Hostname() == "localhost" || net.ParseIP(parsed.Hostname()).IsLoopback())
 }
 
-func mcpServer(actor identity, operations []binding) *mcp.Server {
+func mcpServer(call operationCall, operations []binding, keys []string) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "OpenFlare", Version: buildinfo.Version}, nil)
+	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			result, err := next(ctx, method, req)
+			if _, toolCall := req.(*mcp.CallToolRequest); toolCall && err != nil {
+				// The SDK can reject a tool call before any operation handler runs.
+				attempt := call
+				attempt.requestID = requestID()
+				failure := &operationError{http.StatusBadRequest, "MCP_TOOL_ERROR", ""}
+				finishAudit(ctx, attempt.auditEntry(), false, failure)
+			}
+			return result, err
+		}
+	})
 	for _, operation := range operations {
-		if !operation.permitted(actor) {
+		if !operation.permitted(call.actor) {
 			continue
 		}
 		readOnly := operation.Effect == automationcontract.EffectRead
@@ -245,33 +285,44 @@ func mcpServer(actor identity, operations []binding) *mcp.Server {
 			Name: operation.ID, Description: operation.Description,
 			InputSchema: operation.InputSchema(), OutputSchema: operation.Output,
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly, DestructiveHint: &destructive, IdempotentHint: readOnly},
-		}, mcpOperation(operation, actor))
+		}, mcpOperation(operation, call, keys))
 	}
 	return server
 }
 
-func mcpOperation(operation binding, actor identity) mcp.ToolHandler {
+func mcpOperation(operation binding, base operationCall, keys []string) mcp.ToolHandler {
 	return func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		input, err := operation.JSONInput(request.Params.Arguments)
-		if err != nil {
-			return mcpOperationError(ctx, invalidArguments(err)), nil
+		call := base
+		call.operation = operation
+		call.requestID = requestID()
+		var key string
+		var failure *operationError
+		if operation.Effect == automationcontract.EffectWrite {
+			key, failure = requestKey(keys)
 		}
-		result, failure := operation.execute(ctx, actor, input)
+		input, err := operation.JSONInput(request.Params.Arguments)
+		if failure == nil && err != nil {
+			failure = invalidArguments(err)
+		}
+		result, replayed, failure := call.execute(ctx, input, key, failure)
 		if failure != nil {
-			return mcpOperationError(ctx, failure), nil
+			return mcpOperationError(ctx, call.requestID, failure), nil
 		}
 		encoded, err := json.Marshal(result)
 		if err != nil {
-			return mcpOperationError(ctx, operationFailed(ctx, operation.ID, err)), nil
+			return mcpOperationError(ctx, call.requestID, operationFailed(ctx, operation.ID, err)), nil
+		}
+		meta := mcp.Meta{"net.arctel.openflare/request-id": call.requestID}
+		if replayed {
+			meta["net.arctel.openflare/idempotent-replayed"] = true
 		}
 		return &mcp.CallToolResult{
-			Content: []mcp.Content{&mcp.TextContent{Text: string(encoded)}}, StructuredContent: result,
+			Meta: meta, Content: []mcp.Content{&mcp.TextContent{Text: string(encoded)}}, StructuredContent: result,
 		}, nil
 	}
 }
 
-func mcpOperationError(ctx context.Context, failure *operationError) *mcp.CallToolResult {
-	id := requestID()
+func mcpOperationError(ctx context.Context, id string, failure *operationError) *mcp.CallToolResult {
 	encoded, err := json.Marshal(struct {
 		*operationError
 		RequestID string `json:"request_id"`

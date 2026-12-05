@@ -52,8 +52,11 @@ func runRemoteExec(ctx context.Context, actor identity, input map[string]string)
 	if errors.Is(err, exec.ErrWebShellDisabled) {
 		return nil, &operationError{http.StatusForbidden, "WEBSHELL_DISABLED", err.Error()}
 	}
-	if err != nil {
+	if exec.IsValidationError(err) {
 		return nil, invalidArguments(err)
+	}
+	if err != nil {
+		return nil, operationFailed(ctx, "persist remote execution task", err)
 	}
 	return res, nil
 }

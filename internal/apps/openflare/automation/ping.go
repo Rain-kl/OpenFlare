@@ -150,8 +150,11 @@ func createPingTask(ctx context.Context, _ identity, input map[string]string) (a
 		return nil, invalidArguments(err)
 	}
 	created, err := ping.CreateTask(ctx, mapPingTaskInput(body, 0))
-	if err != nil {
+	if ping.IsValidationError(err) {
 		return nil, invalidArguments(err)
+	}
+	if err != nil {
+		return nil, operationFailed(ctx, "create ping task", err)
 	}
 	return PingTaskSaved{Task: summarizePingTask(created), State: "created"}, nil
 }

@@ -101,5 +101,6 @@ func revokeBrowserGrants(c *gin.Context) {
 // RegisterSettings mounts administrator endpoints for the MCP settings tab.
 func RegisterSettings(group *gin.RouterGroup) {
 	group.GET("/mcp", getMCPSettings)
+	group.GET("/audit-logs", getAutomationAudit)
 	group.DELETE("/grants", revokeBrowserGrants)
 }

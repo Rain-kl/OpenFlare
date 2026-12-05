@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/automation/internal/store"
 	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
 	cpcert "github.com/Rain-kl/OpenFlare/internal/controlplane/certificate"
 	cpidentity "github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
@@ -200,6 +201,96 @@ func TestOAuthAndReadOnlyTransports(t *testing.T) {
 
 }
 
+func TestKeyedOperationReplayAcrossRESTAndMCP(t *testing.T) {
+	server, _ := automationTestServer(t, false)
+	client := server.Client()
+	const auditPath = "/api/v1/admin/automation/audit-logs"
+	reply, err := client.Get(server.URL + auditPath)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusUnauthorized, reply.StatusCode)
+	require.NoError(t, reply.Body.Close())
+
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
+	client.Jar, _ = cookiejar.New(nil)
+	const redirect = "http://127.0.0.1:4321/callback"
+	ctx := t.Context()
+	apiURL, mcpURL := server.URL+"/api/v1/automation", server.URL+"/mcp"
+	rest := authorizeTestClient(t, client, server.URL, cliClientID, redirect, apiURL, "", "operate")
+	mcpClientID := registerTestClient(t, client, server.URL, redirect)
+	mcpTokens := authorizeTestClient(t, client, server.URL, mcpClientID, redirect, mcpURL, "sites:write", "operate")
+	info := testOperation[ConnectionInfo](t, client, apiURL, rest.AccessToken, "", http.MethodGet, "/connection", "", "", http.StatusOK)
+	const op = "openflare_zone_create"
+	var revision string
+	for _, operation := range automationcontract.Operations() {
+		if operation.ID == op {
+			revision = operation.Revision()
+		}
+	}
+	require.NotEmpty(t, revision)
+
+	const sharedKey = "replay-integration-test"
+	create := func(contract, body string) (*http.Response, []byte) {
+		t.Helper()
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL+"/zones", strings.NewReader(body))
+		require.NoError(t, err)
+		request.Header.Set("Authorization", "Bearer "+rest.AccessToken)
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set(automationcontract.InstanceHeader, info.InstanceID)
+		request.Header.Set(automationcontract.ContractHeader, contract)
+		request.Header.Set(automationcontract.IdempotencyKeyHeader, sharedKey)
+		reply, err := client.Do(request)
+		require.NoError(t, err)
+		data, err := io.ReadAll(reply.Body)
+		require.NoError(t, err)
+		require.NoError(t, reply.Body.Close())
+		return reply, data
+	}
+	const input = `{"root_domain":"idempotency.example"}`
+	reply, _ = create(revision, input)
+	require.Equal(t, http.StatusConflict, reply.StatusCode)
+	revision = automationcontract.IdempotentRevision(revision)
+	reply, first := create(revision, input)
+	require.Equal(t, http.StatusOK, reply.StatusCode, "%s", first)
+	require.Empty(t, reply.Header.Get(automationcontract.IdempotentReplayHeader))
+	reply, replay := create(revision, input)
+	require.Equal(t, http.StatusOK, reply.StatusCode, "%s", replay)
+	require.Equal(t, "true", reply.Header.Get(automationcontract.IdempotentReplayHeader))
+	require.JSONEq(t, string(first), string(replay))
+
+	reply, _ = create(revision, `{"root_domain":"different.example"}`)
+	require.Equal(t, http.StatusConflict, reply.StatusCode)
+	require.Equal(t, "IDEMPOTENCY_KEY_CONFLICT", reply.Header.Get(errorCodeHeader))
+
+	mcpClient := mcp.NewClient(&mcp.Implementation{Name: "keyed-test", Version: "1"}, nil)
+	session, err := mcpClient.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint: mcpURL, DisableStandaloneSSE: true,
+		HTTPClient: &http.Client{Transport: authorizationTransport{base: client.Transport, token: mcpTokens.AccessToken, key: sharedKey}},
+	}, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, session.Close()) })
+	mcpResult, err := session.CallTool(ctx, &mcp.CallToolParams{Name: op, Arguments: json.RawMessage(input)})
+	require.NoError(t, err)
+	require.False(t, mcpResult.IsError, "%+v", mcpResult.Content)
+	require.Equal(t, true, mcpResult.Meta["net.arctel.openflare/idempotent-replayed"])
+	mcpRequestID := mcpResult.Meta["net.arctel.openflare/request-id"]
+
+	filter := url.Values{"transport": {"mcp"}, "replayed": {"true"}, "status_code": {"200"}, "operation": {op},
+		"from": {time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)}}
+	reply, err = client.Get(server.URL + auditPath + "?" + filter.Encode())
+	require.NoError(t, err)
+	defer reply.Body.Close()
+	require.Equal(t, http.StatusOK, reply.StatusCode)
+	var page struct {
+		Data store.AuditPage `json:"data"`
+	}
+	require.NoError(t, json.NewDecoder(reply.Body).Decode(&page))
+	require.EqualValues(t, 1, page.Data.Total)
+	require.Len(t, page.Data.Results, 1)
+	require.Equal(t, mcpRequestID, page.Data.Results[0].RequestID)
+	require.Equal(t, "automation-admin", page.Data.Results[0].Username)
+	require.Equal(t, "root_domain=idempotency.example", page.Data.Results[0].TargetSummary)
+}
+
 func TestOperationsWorkflow(t *testing.T) {
 	server, _ := automationTestServer(t, true)
 	client := server.Client()
@@ -238,7 +329,7 @@ func TestOperationsWorkflow(t *testing.T) {
 
 	ctx := t.Context()
 	mcpClient := mcp.NewClient(&mcp.Implementation{Name: "operations-test", Version: "1"}, nil)
-	session, err := mcpClient.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: mcpURL, HTTPClient: &http.Client{Transport: authorizationTransport{client.Transport, mcpTokens.AccessToken}}, DisableStandaloneSSE: true}, nil)
+	session, err := mcpClient.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: mcpURL, HTTPClient: &http.Client{Transport: authorizationTransport{base: client.Transport, token: mcpTokens.AccessToken}}, DisableStandaloneSSE: true}, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, session.Close()) })
 	invoke := func(name string, arguments map[string]any, success bool) []byte {
@@ -525,10 +616,14 @@ func postOAuthForm(t *testing.T, client *http.Client, endpoint string, form url.
 type authorizationTransport struct {
 	base  http.RoundTripper
 	token string
+	key   string
 }
 
 func (transport authorizationTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	cloned := request.Clone(request.Context())
 	cloned.Header.Set("Authorization", "Bearer "+transport.token)
+	if transport.key != "" {
+		cloned.Header.Set(automationcontract.IdempotencyKeyHeader, transport.key)
+	}
 	return transport.base.RoundTrip(cloned)
 }
