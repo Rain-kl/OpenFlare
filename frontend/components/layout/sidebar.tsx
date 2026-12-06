@@ -69,8 +69,15 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const { toggleSidebar, state, isMobile, setOpenMobile } = useSidebar();
   const { user, logout, loading: userLoading } = useUser();
   const { config } = usePublicConfig();
+  const isDemoMode = config?.demo_mode === 'true';
   const t = useTranslations('layout');
   const tCommon = useTranslations('common');
+  let roleLabel = t('user.userRole');
+  if (isDemoMode) {
+    roleLabel = t('user.demoRole');
+  } else if (user?.is_admin) {
+    roleLabel = t('user.adminRole');
+  }
   const [showLogoutDialog, setShowLogoutDialog] = React.useState(false);
   const [isLoggingOut, setIsLoggingOut] = React.useState(false);
   const pathname = usePathname();
@@ -193,7 +200,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                     {user?.nickname || user?.username || t('user.unknownUser')}
                   </span>
                   <span className='text-[11px] font-medium text-muted-foreground/100 truncate w-full text-left ml-2'>
-                    {user?.is_admin ? t('user.adminRole') : t('user.userRole')}
+                    {roleLabel}
                   </span>
                 </div>
                 <ChevronDown className='size-4 text-muted-foreground ml-auto group-data-[collapsible=icon]:hidden' />
@@ -250,23 +257,21 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                         t('user.notLoggedIn')}
                   </span>
                   <span className='text-xs font-base text-muted-foreground'>
-                    {userLoading
-                      ? t('user.syncing')
-                      : user?.is_admin
-                        ? t('user.adminRole')
-                        : t('user.userRole')}
+                    {userLoading ? t('user.syncing') : roleLabel}
                   </span>
                 </div>
               </DropdownMenuLabel>
-              <DropdownMenuItem
-                onClick={() => {
-                  router.push('/settings/profile');
-                  handleCloseSidebar();
-                }}
-              >
-                <UserRound className='mr-2 size-4' />
-                <span>{t('user.profile')}</span>
-              </DropdownMenuItem>
+              {!isDemoMode && (
+                <DropdownMenuItem
+                  onClick={() => {
+                    router.push('/settings/profile');
+                    handleCloseSidebar();
+                  }}
+                >
+                  <UserRound className='mr-2 size-4' />
+                  <span>{t('user.profile')}</span>
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem
                 onClick={() => {
                   router.push('/settings');
@@ -290,13 +295,15 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                 <FileQuestionMark className='mr-2 size-4' />
                 <span>{t('user.help')}</span>
               </DropdownMenuItem>
-              <DropdownMenuItem
-                className='text-destructive hover:bg-destructive/50'
-                onClick={() => setShowLogoutDialog(true)}
-              >
-                <LogOut className='mr-2 size-4 text-destructive' />
-                <span>{t('user.logout')}</span>
-              </DropdownMenuItem>
+              {!isDemoMode && (
+                <DropdownMenuItem
+                  className='text-destructive hover:bg-destructive/50'
+                  onClick={() => setShowLogoutDialog(true)}
+                >
+                  <LogOut className='mr-2 size-4 text-destructive' />
+                  <span>{t('user.logout')}</span>
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </SidebarHeader>
@@ -309,7 +316,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
             </SidebarGroup>
           )}
 
-          {user?.is_admin && adminFiltered.length > 0 && (
+          {!isDemoMode && user?.is_admin && adminFiltered.length > 0 && (
             <SidebarGroup className='py-0 pt-4'>
               <SidebarGroupLabel className='text-xs font-normal text-muted-foreground'>
                 {t('groups.admin')}

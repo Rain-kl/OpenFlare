@@ -374,3 +374,51 @@ func TestLoadProductionRejectsPlaceholderSessionSecret(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadDemoModeDefaultsEnvAndWebShellOverride(t *testing.T) {
+	defaultCfg, err := Load(LoadOptions{
+		ConfigPath: filepath.Join(t.TempDir(), "missing.yaml"),
+		LookupEnv:  mapLookup(nil),
+	})
+	if err != nil {
+		t.Fatalf("Load() default error = %v", err)
+	}
+	if defaultCfg.DemoMode {
+		t.Fatal("DemoMode = true by default, want false")
+	}
+
+	yamlPath := filepath.Join(t.TempDir(), "demo.yaml")
+	if err := os.WriteFile(yamlPath, []byte("demo_mode: true\nenable_webshell: true\n"), 0o600); err != nil {
+		t.Fatalf("write config fixture: %v", err)
+	}
+	yamlCfg, err := Load(LoadOptions{
+		ConfigPath: yamlPath,
+		LookupEnv:  mapLookup(nil),
+	})
+	if err != nil {
+		t.Fatalf("Load() yaml error = %v", err)
+	}
+	if !yamlCfg.DemoMode {
+		t.Fatal("DemoMode = false from YAML, want true")
+	}
+	if yamlCfg.EnableWebShell {
+		t.Fatal("EnableWebShell = true when DemoMode is true, want false")
+	}
+
+	envCfg, err := Load(LoadOptions{
+		ConfigPath: filepath.Join(t.TempDir(), "missing.yaml"),
+		LookupEnv: mapLookup(map[string]string{
+			"DEMO_MODE":       "true",
+			"ENABLE_WEBSHELL": "true",
+		}),
+	})
+	if err != nil {
+		t.Fatalf("Load() env error = %v", err)
+	}
+	if !envCfg.DemoMode {
+		t.Fatal("DemoMode = false from DEMO_MODE=true, want true")
+	}
+	if envCfg.EnableWebShell {
+		t.Fatal("EnableWebShell = true when DEMO_MODE=true, want false")
+	}
+}

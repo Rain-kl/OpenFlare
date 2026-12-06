@@ -69,7 +69,8 @@
       "settings": "设置",
       "help": "使用帮助",
       "logout": "退出登录",
-      "unknownUser": "未知用户"
+      "unknownUser": "未知用户",
+      "demoRole": "演示访客"
     },
     "logoutDialog": {
       "title": "确认登出",
@@ -91,7 +92,8 @@
       "bannerTitle": "最新通知",
       "bannerLink": "查看详情",
       "dismiss": "关闭",
-      "guest": "访客"
+      "guest": "访客",
+      "demoBanner": "当前为只读演示模式，可浏览控制台数据，修改与敏感操作已禁用。"
     },
     "search": {
       "categoryPage": "页面",

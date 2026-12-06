@@ -45,6 +45,9 @@ func formatStartupBanner(state startupState) string {
 	if state.listensForHTTP {
 		lines = append(lines, " Listening:   http://"+config.Config.App.Addr)
 	}
+	if config.Config != nil && config.Config.DemoMode {
+		lines = append(lines, " Demo Mode:   enabled (read-only whitelist)")
+	}
 	lines = append(lines, " Mode:        "+state.mode, "")
 	return strings.Join(lines, "\n")
 }

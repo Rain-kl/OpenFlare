@@ -1588,3 +1588,75 @@ func TestOAuthRateLimitingAndSessionMismatch(t *testing.T) {
 	wLimited := performRequest(router, http.MethodGet, "/api/v1/oauth/login?source="+testSourceName, nil, nil, []*http.Cookie{sessionCookie})
 	require.Equal(t, http.StatusBadRequest, wLimited.Code)
 }
+
+func TestDemoModeOAuthMiddlewares(t *testing.T) {
+	initializeTestConfig()
+	dbConn := setupTestDB(t)
+	require.NoError(t, dbConn.AutoMigrate(&fixtures.AccessToken{}))
+	mockRedis := newMockRedisClient()
+	router := setupTestRouter(dbConn, mockRedis, nil)
+
+	adminUser := &identity.User{
+		ID:       42,
+		Username: "real-admin",
+		Nickname: "Real Admin",
+		Email:    "real-admin@example.com",
+		Phone:    "1234567890",
+		IsActive: true,
+		IsAdmin:  true,
+	}
+	require.NoError(t, identity.CreateUser(context.Background(), adminUser))
+	rawToken, err := identity.GenerateTokenString()
+	require.NoError(t, err)
+	require.NoError(t, identity.CreateAccessToken(context.Background(), &identity.AccessToken{
+		UserID:      adminUser.ID,
+		Name:        "admin-token",
+		TokenHash:   identity.HashToken(rawToken),
+		MaskedToken: identity.MaskTokenString(rawToken),
+		IsAdmin:     true,
+	}))
+
+	router.GET("/test-get-user-from-request", func(c *gin.Context) {
+		u, getErr := GetUserFromRequest(c)
+		if getErr != nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": getErr.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"username": u.Username})
+	})
+
+	prevDemo := config.Config.DemoMode
+	config.Config.DemoMode = true
+	t.Cleanup(func() {
+		config.Config.DemoMode = prevDemo
+	})
+
+	// Unauthenticated request to LoginRequired()-protected endpoint gets synthetic demo viewer.
+	wInfo := performRequest(router, http.MethodGet, "/api/v1/oauth/user-info", nil, nil, nil)
+	require.Equal(t, http.StatusOK, wInfo.Code)
+
+	var infoResp struct {
+		ErrorMsg string        `json:"error_msg"`
+		Data     BasicUserInfo `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(wInfo.Body.Bytes(), &infoResp))
+	assert.Empty(t, infoResp.ErrorMsg)
+	assert.Equal(t, uint64(42), infoResp.Data.ID)
+	assert.Equal(t, "demo", infoResp.Data.Username)
+	assert.Equal(t, "Demo Viewer", infoResp.Data.Nickname)
+	assert.True(t, infoResp.Data.IsAdmin)
+	assert.Empty(t, infoResp.Data.Email)
+	assert.Empty(t, infoResp.Data.Phone)
+	assert.Empty(t, infoResp.Data.AvatarURL)
+
+	// GetUserFromRequest must still reject even with a valid access token in demo mode.
+	wDirect := performRequest(router, http.MethodGet, "/test-get-user-from-request", nil, map[string]string{
+		"X-Access-Token": rawToken,
+	}, nil)
+	require.Equal(t, http.StatusUnauthorized, wDirect.Code)
+
+	// Turning demo mode off restores normal 401 for unauthenticated requests.
+	config.Config.DemoMode = false
+	wAnon := performRequest(router, http.MethodGet, "/api/v1/oauth/user-info", nil, nil, nil)
+	require.Equal(t, http.StatusUnauthorized, wAnon.Code)
+}

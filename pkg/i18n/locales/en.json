@@ -992,5 +992,6 @@
   "public_error_a37526e5d726": "invalid discovery registration key",
   "public_error_452209a49676": "discovery enrollment credential has changed; use the assigned agent token",
   "public_error_da739b170c48": "invalid node list parameters",
-  "public_error_79e7e0ad56c0": "Failed to load nodes"
+  "public_error_79e7e0ad56c0": "Failed to load nodes",
+  "public_error_demo_mode_readonly": "demo mode is read-only; this action is disabled"
 }

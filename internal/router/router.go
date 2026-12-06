@@ -45,7 +45,7 @@ func Serve(onStarted func()) {
 	r.Use(health.TrackHTTP())
 	r.Use(corsMiddleware())
 	r.Use(sessions.Sessions(config.Config.App.SessionCookieName, initSessionStore()))
-	r.Use(otelgin.Middleware(config.Config.App.AppName, otelgin.WithFilter(shouldTraceRequest)), errorHandlerMiddleware(), loggerMiddleware())
+	r.Use(otelgin.Middleware(config.Config.App.AppName, otelgin.WithFilter(shouldTraceRequest)), errorHandlerMiddleware(), loggerMiddleware(), demoModeMiddleware())
 
 	registerRoutes(r)
 
