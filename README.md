@@ -42,7 +42,12 @@ OpenFlare is a fully open-source CDN platform providing distributed caching, DNS
 
 ---
 
-## 📊 Comparison: Traditional Nginx vs NPM vs OpenFlare
+## 📚 Documentation
+
+**[https://openflare.cc](https://openflare.cc)**
+
+
+## 📊 Comparison
 
 | Feature | Traditional Nginx (`nginx.conf`) | Nginx Proxy Manager (NPM) | **OpenFlare** |
 | :--- | :--- | :--- | :--- |
@@ -53,6 +58,15 @@ OpenFlare is a fully open-source CDN platform providing distributed caching, DNS
 | **In-Network Tunnels** | Requires separate third-party tools | Not supported | Built-in `openflared` tunnels (no inbound ports) |
 | **WAF & Threat Defense** | Requires manual ModSecurity compilation | Basic exploit rules only | Dynamic WAF, GeoIP, and checksum-synced IP lists |
 | **Static Pages Hosting** | Manual directory copying and setup | Static file proxying only | Automated GitHub Release deployment and rollbacks |
+
+## Deployment Requirements
+
+| Component | Minimum Requirements | Note |
+| :--- | :--- | :--- |
+| **OpenFlare Server** | 1 CPU / 2 GB RAM / 20 GB Disk | Scale disk based on access log retention and throughput |
+| **Edge Node** | 1 CPU / 512 MB RAM / 2 GB Disk | Depends on concurrent proxy traffic and WAF rules |
+| **OpenFlare DNS (SmartDNS)** | 1 CPU / 256 MB RAM / 1 GB Disk | Standalone authoritative DNS node with offline snapshot failover |
+| **OpenFlared Client** | 1 CPU / 256 MB RAM / 1 GB Disk | Low memory footprint; requires a stable network connection |
 
 ---
 
@@ -110,12 +124,6 @@ flowchart TD
 
 ### Dashboard Overview
 ![OpenFlare Dashboard Overview](./docs/assets/images/dashboard-overview.png)
-
-### Edge WAF & Access Rules
-![OpenFlare WAF Protection](./docs/assets/images/waf-rule-graph.png)
-
-### Traffic & Access Logs
-![OpenFlare Access Logs Overview](./docs/assets/images/access-logs.png)
 
 ---
 
@@ -201,22 +209,6 @@ Update a node:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/update-openflare-edge.sh | sudo bash
 ```
-
-## 📚 Documentation
-
-Full configuration and deployment guides are available in the official documentation: **[https://openflare.cc](https://openflare.cc)**
-
-<details>
-<summary><b>🔍 Minimum Hardware Requirements</b></summary>
-
-| Component | Minimum Requirements | Note |
-| :--- | :--- | :--- |
-| **OpenFlare Server** | 1 CPU / 2 GB RAM / 20 GB Disk | Scale disk based on access log retention and throughput |
-| **Edge Node** | 1 CPU / 512 MB RAM / 2 GB Disk | Depends on concurrent proxy traffic and WAF rules |
-| **OpenFlare DNS (SmartDNS)** | 1 CPU / 256 MB RAM / 1 GB Disk | Standalone authoritative DNS node with offline snapshot failover |
-| **OpenFlared Client** | 1 CPU / 256 MB RAM / 1 GB Disk | Low memory footprint; requires a stable network connection |
-
-</details>
 
 ---
 
