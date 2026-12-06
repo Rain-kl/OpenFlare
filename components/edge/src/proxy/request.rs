@@ -1,11 +1,11 @@
-use super::responses::{respond_policy_decision, serve_pow_static};
+use super::responses::{respond_policy_decision, respond_waf_block, serve_pow_static};
 use super::{ProxyService, RequestLogContext};
 use crate::{
     config::AppliedConfig,
     policy::{self, PolicyDecision, RequestContext, SITE_AUTH_PATH},
 };
 use pingora::{Error, Result, proxy::Session};
-use pingora_error::ErrorType::{ConnectionClosed, HTTPStatus, InternalError};
+use pingora_error::ErrorType::{ConnectionClosed, HTTPStatus};
 use std::{sync::Arc, time::Instant};
 
 const MAX_INSPECTED_BODY_BYTES: usize = 64 * 1024;
@@ -89,7 +89,7 @@ impl ProxyService {
             return Ok(true);
         }
         let page = config.pow_page();
-        let content_length = request_content_length(session);
+        let content_length = request_content_length(&session.req_header().headers);
         let login =
             route.site_auth_ttl_hours != 0 && session.req_header().uri.path() == SITE_AUTH_PATH;
         let mut max_body = if login {
@@ -105,21 +105,10 @@ impl ProxyService {
             session.respond_error(413).await?;
             return Ok(true);
         }
-        let mut context = build_request_context(
-            session,
-            &host,
-            &ctx.remote_addr,
-            &config,
-            route,
-            &self.geo_ip,
-        )
-        .await?;
+        let mut context =
+            build_request_context(session, &host, &ctx.remote_addr, &config, &self.geo_ip)?;
         ctx.remote_addr = context.remote_addr.clone();
         ctx.remote_ip = context.remote_addr.clone();
-        let site_auth = policy::site_auth(route, &context, ctx.https, policy::unix_now());
-        if !matches!(site_auth, PolicyDecision::Continue) {
-            return respond_policy_decision(session, site_auth).await;
-        }
         let pow_routed = route.pow_enabled || policy::has_waf_pow(&config.config.waf, route);
         if pow_routed && context.path.starts_with(policy::POW_API_PREFIX) {
             return self
@@ -132,19 +121,6 @@ impl ProxyService {
         let pow_session =
             self.pow
                 .valid_session(&context.host, &context.cookie, policy::unix_now());
-        if let Some(token) = pow_session.as_ref().filter(|_| pow_routed) {
-            let ttl = route
-                .pow
-                .as_ref()
-                .filter(|_| route.pow_enabled)
-                .map(|config| config.session_ttl);
-            if let Some(ttl) =
-                self.pow
-                    .refresh_session(&context.host, token, ttl, policy::unix_now())
-            {
-                ctx.pow_cookie = Some(policy::session_cookie(token, ttl, ctx.https));
-            }
-        }
         let pages_api = route.pages.as_ref().is_some_and(|deployment| {
             crate::pages::pages_api_target(deployment, &context.path).is_some()
         });
@@ -163,8 +139,12 @@ impl ProxyService {
                 }
                 Ok(policy::WafPrecheck::NeedsBody) => {
                     let pages_local = route.is_pages() && !pages_api;
-                    let fits_retry_buffer =
-                        content_length.is_some_and(|size| size <= MAX_INSPECTED_BODY_BYTES as u64);
+                    let fits_retry_buffer = !session
+                        .req_header()
+                        .headers
+                        .contains_key(http::header::TRANSFER_ENCODING)
+                        && content_length
+                            .is_some_and(|size| size <= MAX_INSPECTED_BODY_BYTES as u64);
                     if fits_retry_buffer || pages_local {
                         body_truncated =
                             read_sync_waf_body(session, &mut context, pages_local).await?;
@@ -207,15 +187,30 @@ impl ProxyService {
             match decision {
                 policy::WafDecision::Allow => {}
                 policy::WafDecision::Block { status, body } => {
-                    let _ = session
-                        .respond_error_with_body(status, body.into_bytes().into())
-                        .await;
+                    let _ = respond_waf_block(session, status, body).await;
                     return Ok(true);
                 }
                 policy::WafDecision::Takeover(pow) => {
                     return self.issue_pow(session, route, &pow, page, &context).await;
                 }
             }
+        }
+        if let Some(token) = pow_session.as_ref().filter(|_| pow_routed) {
+            let ttl = route
+                .pow
+                .as_ref()
+                .filter(|_| route.pow_enabled)
+                .map(|config| config.session_ttl);
+            if let Some(ttl) =
+                self.pow
+                    .refresh_session(&context.host, token, ttl, policy::unix_now())
+            {
+                ctx.pow_cookie = Some(policy::session_cookie(token, ttl, ctx.https));
+            }
+        }
+        let site_auth = policy::site_auth(route, &context, ctx.https, policy::unix_now());
+        if !matches!(site_auth, PolicyDecision::Continue) {
+            return respond_policy_decision(session, site_auth).await;
         }
         if login {
             if !policy::request_rate_limit_with_burst(
@@ -228,6 +223,22 @@ impl ProxyService {
             ) {
                 session.respond_error(429).await?;
                 return Ok(true);
+            }
+            if session.req_header().method == http::Method::POST
+                && !session.as_downstream_mut().is_body_empty()
+            {
+                const MAX_LOGIN_BODY_BYTES: usize = 8192;
+                if content_length.is_some_and(|size| size > MAX_LOGIN_BODY_BYTES as u64) {
+                    session.respond_error(413).await?;
+                    return Ok(true);
+                }
+                while let Some(chunk) = session.as_downstream_mut().read_request_body().await? {
+                    if context.body.len().saturating_add(chunk.len()) > MAX_LOGIN_BODY_BYTES {
+                        session.respond_error(413).await?;
+                        return Ok(true);
+                    }
+                    context.body.extend_from_slice(&chunk);
+                }
             }
             let decision = policy::site_auth_login(
                 route,
@@ -259,13 +270,6 @@ impl ProxyService {
         {
             session.respond_error(400).await?;
             return Ok(true);
-        }
-        if !config.config.websocket
-            && !pages_api
-            && session.req_header().headers.contains_key("upgrade")
-        {
-            session.req_header_mut().remove_header("upgrade");
-            session.req_header_mut().remove_header("connection");
         }
         if !pages_api {
             let Some(permit) = self.connections.enter(route, &context.remote_addr) else {
@@ -307,22 +311,6 @@ impl ProxyService {
             session.respond_error(404).await?;
             return Ok(true);
         }
-        if route.site_auth_ttl_hours != 0
-            && !route
-                .custom_headers
-                .iter()
-                .any(|header| header.key.eq_ignore_ascii_case("cookie"))
-        {
-            let filtered_cookie = policy::strip_site_auth_cookie(&context.cookie);
-            let req = session.req_header_mut();
-            req.remove_header("Cookie");
-            if !filtered_cookie.is_empty() {
-                req.insert_header("Cookie", filtered_cookie)
-                    .map_err(|error| {
-                        Error::because(InternalError, "failed to rewrite cookie", error)
-                    })?;
-            }
-        }
         if defer_waf {
             ctx.deferred_waf = Some(DeferredWaf {
                 context,
@@ -344,28 +332,34 @@ impl ProxyService {
             return Ok(());
         };
         let incoming = body.as_deref().unwrap_or(&[]);
-        let zero_copy =
-            pending.buffer.is_empty() && (end || incoming.len() >= MAX_INSPECTED_BODY_BYTES);
-        if !zero_copy {
+        let total_len = pending.buffer.len().saturating_add(incoming.len());
+        if !end && total_len < MAX_INSPECTED_BODY_BYTES {
             pending.buffer.extend_from_slice(incoming);
-            if !end && pending.buffer.len() < MAX_INSPECTED_BODY_BYTES {
-                *body = Some(bytes::Bytes::new());
-                return Ok(());
-            }
+            *body = Some(bytes::Bytes::new());
+            return Ok(());
         }
         let mut pending = ctx.deferred_waf.take().expect("checked deferred_waf");
-        let buffered = std::mem::take(&mut pending.buffer);
-        let slice = if zero_copy { incoming } else { &buffered };
-        let truncated = slice.len() > MAX_INSPECTED_BODY_BYTES || !end;
+        let mut buffered = std::mem::take(&mut pending.buffer);
+        let truncated = total_len > MAX_INSPECTED_BODY_BYTES || !end;
+        let from_buffered = buffered.len().min(MAX_INSPECTED_BODY_BYTES);
         pending
             .context
             .body
-            .extend_from_slice(&slice[..slice.len().min(MAX_INSPECTED_BODY_BYTES)]);
+            .extend_from_slice(&buffered[..from_buffered]);
+        let remaining = MAX_INSPECTED_BODY_BYTES - from_buffered;
+        let from_incoming = incoming.len().min(remaining);
+        pending
+            .context
+            .body
+            .extend_from_slice(&incoming[..from_incoming]);
         if let Err(err) = finish_deferred_waf(session, pending, truncated, ctx) {
             *body = None;
             return Err(err);
         }
-        if !zero_copy && !buffered.is_empty() {
+        if !buffered.is_empty() {
+            if !incoming.is_empty() {
+                buffered.extend_from_slice(incoming);
+            }
             *body = Some(bytes::Bytes::from(buffered));
         }
         Ok(())
@@ -482,23 +476,29 @@ fn finish_deferred_waf(
     }
 }
 
-fn request_content_length(session: &Session) -> Option<u64> {
-    session
-        .req_header()
-        .headers
-        .get("content-length")?
-        .to_str()
-        .ok()?
-        .parse()
-        .ok()
+fn request_content_length(headers: &http::HeaderMap) -> Option<u64> {
+    let mut parsed = None;
+    for value in headers.get_all(http::header::CONTENT_LENGTH) {
+        let text = value.to_str().ok()?;
+        for part in text.split(',') {
+            let len = part.trim().parse::<u64>().ok()?;
+            if let Some(prev) = parsed {
+                if prev != len {
+                    return None;
+                }
+            } else {
+                parsed = Some(len);
+            }
+        }
+    }
+    parsed
 }
 
-async fn build_request_context(
-    session: &mut Session,
+fn build_request_context(
+    session: &Session,
     host: &str,
     peer_ip: &str,
     config: &AppliedConfig,
-    route: &crate::protocol::config::Route,
     geo_ip: &crate::geoip::GeoIpStore,
 ) -> Result<RequestContext> {
     let path_and_query = session
@@ -550,7 +550,7 @@ async fn build_request_context(
         headers
             .get("cf-connecting-ip")
             .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.trim().parse::<std::net::IpAddr>().ok())
+            .and_then(policy::parse_normalized_ip)
             .map_or_else(|| peer_ip.to_owned(), |ip| ip.to_string())
     } else {
         peer_ip.to_owned()
@@ -564,22 +564,6 @@ async fn build_request_context(
         .or_else(|| headers.get("host").and_then(|value| value.to_str().ok()))
         .unwrap_or(host)
         .to_owned();
-    let login = route.site_auth_ttl_hours != 0 && path == SITE_AUTH_PATH;
-    let mut body = Vec::new();
-    if login && !session.as_downstream_mut().is_body_empty() {
-        const MAX_LOGIN_BODY_BYTES: usize = 8192;
-        if request_content_length(session)
-            .is_some_and(|size| size > MAX_LOGIN_BODY_BYTES as u64)
-        {
-            return Err(Error::explain(HTTPStatus(413), "request body is too large"));
-        }
-        while let Some(chunk) = session.as_downstream_mut().read_request_body().await? {
-            if body.len().saturating_add(chunk.len()) > MAX_LOGIN_BODY_BYTES {
-                return Err(Error::explain(HTTPStatus(413), "request body is too large"));
-            }
-            body.extend_from_slice(&chunk);
-        }
-    }
     Ok(RequestContext {
         method: session.req_header().method.as_str().to_owned(),
         host: host.to_owned(),
@@ -590,7 +574,7 @@ async fn build_request_context(
         cookie,
         authorization: authorization.unwrap_or_default(),
         content_type: content_type.unwrap_or_default(),
-        body,
+        body: Vec::new(),
         origin_header,
         authority,
         accept_language,
@@ -614,7 +598,7 @@ fn request_host(session: &Session) -> Option<String> {
     Some(authority.host().trim_end_matches('.').to_ascii_lowercase())
 }
 
-fn request_cookie_header(headers: &http::HeaderMap) -> String {
+pub(super) fn request_cookie_header(headers: &http::HeaderMap) -> String {
     headers
         .get_all(http::header::COOKIE)
         .iter()
@@ -627,8 +611,43 @@ fn request_cookie_header(headers: &http::HeaderMap) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::request_cookie_header;
-    use http::{HeaderMap, HeaderValue, header::COOKIE};
+    use super::{request_content_length, request_cookie_header};
+    use http::{
+        header::{CONTENT_LENGTH, COOKIE},
+        HeaderMap, HeaderValue,
+    };
+
+    #[test]
+    fn request_content_length_parses_single_and_rejects_conflicting_headers() {
+        let headers = HeaderMap::new();
+        assert_eq!(request_content_length(&headers), None);
+
+        let mut single = HeaderMap::new();
+        single.insert(CONTENT_LENGTH, HeaderValue::from_static("128"));
+        assert_eq!(request_content_length(&single), Some(128));
+
+        let mut identical = HeaderMap::new();
+        identical.append(CONTENT_LENGTH, HeaderValue::from_static("64"));
+        identical.append(CONTENT_LENGTH, HeaderValue::from_static(" 64 "));
+        assert_eq!(request_content_length(&identical), Some(64));
+
+        let mut conflicting = HeaderMap::new();
+        conflicting.append(CONTENT_LENGTH, HeaderValue::from_static("10"));
+        conflicting.append(CONTENT_LENGTH, HeaderValue::from_static("100"));
+        assert_eq!(request_content_length(&conflicting), None);
+
+        let mut comma_same = HeaderMap::new();
+        comma_same.insert(CONTENT_LENGTH, HeaderValue::from_static("32, 32"));
+        assert_eq!(request_content_length(&comma_same), Some(32));
+
+        let mut comma_conflict = HeaderMap::new();
+        comma_conflict.insert(CONTENT_LENGTH, HeaderValue::from_static("10, 20"));
+        assert_eq!(request_content_length(&comma_conflict), None);
+
+        let mut invalid = HeaderMap::new();
+        invalid.insert(CONTENT_LENGTH, HeaderValue::from_static("-1"));
+        assert_eq!(request_content_length(&invalid), None);
+    }
 
     #[test]
     fn request_cookie_header_joins_single_and_split_http2_cookie_headers() {

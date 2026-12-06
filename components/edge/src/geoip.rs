@@ -19,7 +19,7 @@ impl GeoIp {
     }
 
     pub fn lookup(&self, ip: &str) -> Option<GeoResult> {
-        let ip = ip.parse().ok()?;
+        let ip = crate::policy::parse_normalized_ip(ip)?;
         if let Some(reader) = self.city.as_ref() {
             if let Some(Some(city)) = reader
                 .lookup(ip)

@@ -6,20 +6,22 @@ OpenFlare WAF uses a visual directed acyclic graph (DAG) to compose request filt
 
 ## 1. Security Boundaries and Evaluation Order
 
-Before proxying upstream or serving static Pages assets, `openflare-edge` evaluates security controls in deterministic order:
+Before entering rate limiting, caching, upstream proxying, or static Pages delivery, `openflare-edge` evaluates security controls in deterministic order:
 
-1. **Global request whitelist (`waf-request-whitelist-v1`)**: Delivered alongside the site snapshot and precompiled into exact, prefix, suffix, and regex path matchers (keyed by exact Host or single-level `*.suffix`). Matching requests bypass all WAF flows and request-body inspection.
-2. **Global enabled WAF rule groups**: Executed first on every site without per-route reordering.
-3. **Route-bound WAF rule groups**: Executed in the route's configured binding sequence.
-   * Reaching a `block` node terminates the request immediately with its configured HTTP status and HTML body and records a `WafAudit` entry.
-   * Reaching an `allow` node completes the current rule and advances to the next bound rule; traffic proceeds upstream only after every active rule reaches `allow`.
+1. **Internal PoW static and verification endpoints**: Requests to `/.within.website/x/cmd/anubis/{static,api}/...` on PoW-enabled or WAF-PoW routes are served directly before WAF evaluation so PoW query parameters (such as `id`) cannot collide with strict RCE rules.
+2. **Global request whitelist (`waf-request-whitelist-v1`)**: Delivered alongside the site snapshot and precompiled into exact, prefix, suffix, and regex path matchers (keyed by exact Host or single-level `*.suffix`). Paths containing traversal indicators (`.`, `..`, `\`, or `\0` either raw or after up to two percent-decoding passes) are rejected from whitelist matching. Clean matches bypass all WAF flows and request-body inspection.
+3. **Global enabled WAF rule groups**: Executed first on every site without per-route reordering.
+4. **Route-bound WAF rule groups**: Executed in the route's configured binding sequence.
+   * Reaching a `block` node terminates the request immediately with its configured HTTP status and HTML body (`Content-Type: text/html; charset=utf-8`, omitted body on `HEAD`) and records a `WafAudit` entry.
+   * Reaching an `allow` node completes the current rule and advances to the next bound rule; traffic proceeds to `site_auth`, rate limiting, caching, and upstream proxying only after every active rule reaches `allow`. (`POST /.openflare/site-auth` skips request-body attack parsing so complex passwords do not trigger false positives while still enforcing IP, Geo, UA, and header checks.)
+   * During two-phase `precheck`, if an earlier rule group returns `NeedsBody`, subsequent rule groups still run so trailing IP, Geo, UA, PoW, or header-level blocks terminate before connecting upstream.
    * On any invalid graph state (missing target, unknown port, or step overflow), the executor fails closed and logs an error rather than allowing uninspected traffic through.
-4. **Standalone PoW policy**: Evaluated via [PoW Protection Design](./pow-design.md). Legacy inline PoW nodes inside WAF graphs automatically skip when a standalone route PoW policy is configured.
+5. **Standalone PoW policy**: Evaluated via [PoW Protection Design](./pow-design.md). Legacy inline PoW nodes inside WAF graphs automatically skip when a standalone route PoW policy is configured.
 
 ### GeoIP Resilience and Shared IP Matching
 
 * **Weak GeoIP dependency**: `openflare-edge` loads `GeoLite2-City.mmdb` and `GeoLite2-Country.mmdb` from `$STATE_DIR` with 24-hour background refresh (15-minute retry on failure, `128 MiB` file cap), preferring City for country + ISO 3166-2 subdivisions and falling back to Country. If MMDB files are unavailable or an IP has no geo record, `geo_match` evaluates to non-matching without disrupting IP matching or proxying.
-* **Shared IP / CIDR matcher**: Both WAF and PoW reuse `components/edge/src/policy/mod.rs::ip_in_cidr` supporting IPv4, IPv6, and normalized CIDR formats.
+* **Canonical, precompiled IP / CIDR matching**: Ingress (`RequestLogContext`, `cf-connecting-ip`), GeoIP lookup, PoW, and WAF normalize IPv4-mapped IPv6 (`::ffff:x.x.x.x`) and textual IPv6 forms into canonical `IpAddr` values. Inline WAF matchers and dynamic IP groups are precompiled into `CompiledIpSet` (`HashSet<IpAddr>` + parsed `IpCidr`) at snapshot compile, IP group merge, and snapshot restore time to avoid linear per-request scans.
 
 ---
 
@@ -39,7 +41,7 @@ Creating a WAF rule requires only a name, initializing a valid `start → allow`
 | **Legacy `pow`** | Retained | `>= 1` | `next` | Algorithm, difficulty, session TTL, challenge TTL; bypassed if standalone route PoW exists |
 
 > [!NOTE]
-> `attack_protection` loads request-phase CRS rules mapped to OpenFlare's 17 attack categories (excluding response-phase rules and anomaly scoring) alongside supplemental XXE and ASP injection rules. Within a snapshot, nodes sharing identical preset/override combinations share compiled `EnginePool` instances. Precheck runs leading graph branches and Phase 1 header rules in `request_filter`; body bytes are read only when an active detector is reached without short-circuiting. Requests with `Content-Length <= 64 KiB` run synchronously via Pingora's retry buffer, while requests exceeding `64 KiB` or lacking `Content-Length` (`Transfer-Encoding: chunked`, HTTP/2) buffer up to `64 KiB` in `request_body_filter` before any body bytes reach upstream and stream the full payload up to the route body limit instead of returning HTTP 413.
+> `attack_protection` loads request-phase CRS rules mapped to OpenFlare's 17 attack categories (excluding response-phase rules and anomaly scoring) alongside supplemental XXE and ASP injection rules. Within a snapshot, nodes sharing identical preset/override combinations share compiled `EnginePool` instances. Precheck runs leading graph branches and Phase 1 plus empty-body Phase 2 rules across URI, query arguments, cookies, and headers in `request_filter` before connecting upstream; body bytes are read only when an active detector is reached without short-circuiting. Requests without `Transfer-Encoding`, without conflicting `Content-Length` headers, and with `Content-Length <= 64 KiB` run synchronously via Pingora's retry buffer, while remaining payloads buffer up to `64 KiB` in `request_body_filter` before any body bytes reach upstream and stream up to the route body limit. Compressed payloads (`Content-Encoding` `gzip`/`x-gzip`/`deflate`/`zstd`, up to 2 layers) are decoded into a `64 KiB`-bounded buffer for inspection while keeping upstream forwarding unmodified. Header stripping (`Upgrade`/`Connection` and site-auth cookies) runs only on `prepare_upstream_request`, leaving `session.req_header()` immutable for deferred WAF and audit previews.
 
 ---
 

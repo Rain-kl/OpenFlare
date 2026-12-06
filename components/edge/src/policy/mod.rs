@@ -77,31 +77,134 @@ fn with_brand_mark(html: &str) -> String {
     )
 }
 
+pub fn normalize_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
+        IpAddr::V4(v4) => IpAddr::V4(v4),
+    }
+}
+
+pub fn parse_normalized_ip(raw: &str) -> Option<IpAddr> {
+    raw.trim().parse::<IpAddr>().ok().map(normalize_ip)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IpCidr {
+    V4 { network: u32, mask: u32 },
+    V6 { network: u128, mask: u128 },
+}
+
+impl IpCidr {
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        let (network, prefix) = raw.trim().split_once('/')?;
+        let addr = network.trim().parse::<IpAddr>().ok()?;
+        let prefix = prefix.trim().parse::<u32>().ok()?;
+        match addr {
+            IpAddr::V4(v4) => (prefix <= 32).then(|| {
+                let mask = if prefix == 0 {
+                    0
+                } else {
+                    u32::MAX << (32 - prefix)
+                };
+                Self::V4 {
+                    network: u32::from(v4) & mask,
+                    mask,
+                }
+            }),
+            IpAddr::V6(v6) => {
+                if let Some(mapped) = v6.to_ipv4_mapped() {
+                    if (96..=128).contains(&prefix) {
+                        let v4_prefix = prefix - 96;
+                        let mask = if v4_prefix == 0 {
+                            0
+                        } else {
+                            u32::MAX << (32 - v4_prefix)
+                        };
+                        return Some(Self::V4 {
+                            network: u32::from(mapped) & mask,
+                            mask,
+                        });
+                    }
+                }
+                (prefix <= 128).then(|| {
+                    let mask = if prefix == 0 {
+                        0
+                    } else {
+                        u128::MAX << (128 - prefix)
+                    };
+                    Self::V6 {
+                        network: u128::from(v6) & mask,
+                        mask,
+                    }
+                })
+            }
+        }
+    }
+
+    pub(crate) fn contains(self, ip: IpAddr) -> bool {
+        match (self, normalize_ip(ip)) {
+            (Self::V4 { network, mask }, IpAddr::V4(v4)) => (u32::from(v4) & mask) == network,
+            (Self::V6 { network, mask }, IpAddr::V6(v6)) => (u128::from(v6) & mask) == network,
+            _ => false,
+        }
+    }
+}
+
 pub fn ip_in_cidr(ip: &str, cidr: &str) -> bool {
-    let Ok(ip) = ip.parse::<IpAddr>() else {
+    let Some(ip) = parse_normalized_ip(ip) else {
         return false;
     };
-    let Some((network, prefix)) = cidr.split_once('/') else {
-        return false;
-    };
-    let Ok(network) = network.parse::<IpAddr>() else {
-        return false;
-    };
-    let Ok(prefix) = prefix.parse::<u32>() else {
-        return false;
-    };
-    match (ip, network) {
-        (IpAddr::V4(ip), IpAddr::V4(net)) => {
-            prefix == 0
-                || (prefix <= 32
-                    && (u32::from(ip) >> (32 - prefix)) == (u32::from(net) >> (32 - prefix)))
+    IpCidr::parse(cidr).is_some_and(|parsed| parsed.contains(ip))
+}
+
+fn has_unsafe_path_component(path: &str) -> bool {
+    path.contains('\\')
+        || path.contains('\0')
+        || path.split('/').any(|segment| {
+            let base = segment.split(';').next().unwrap_or(segment);
+            base == "." || base == ".."
+        })
+}
+
+fn percent_decode_path_once(input: &str) -> Option<String> {
+    if !input.contains('%') {
+        return None;
+    }
+    let bytes = input.as_bytes();
+    let mut output = Vec::with_capacity(bytes.len());
+    let mut decoded = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        if i + 2 < bytes.len()
+            && bytes[i] == b'%'
+            && bytes[i + 1..i + 3].iter().all(u8::is_ascii_hexdigit)
+        {
+            if let Ok(byte) = u8::from_str_radix(&input[i + 1..i + 3], 16) {
+                output.push(byte);
+                decoded = true;
+                i += 3;
+                continue;
+            }
         }
-        (IpAddr::V6(ip), IpAddr::V6(net)) => {
-            prefix == 0
-                || (prefix <= 128
-                    && (u128::from(ip) >> (128 - prefix)) == (u128::from(net) >> (128 - prefix)))
-        }
-        _ => false,
+        output.push(bytes[i]);
+        i += 1;
+    }
+    decoded.then(|| String::from_utf8_lossy(&output).into_owned())
+}
+
+pub(super) fn is_safe_whitelist_path(path: &str) -> bool {
+    if has_unsafe_path_component(path) {
+        return false;
+    }
+    let Some(once) = percent_decode_path_once(path) else {
+        return true;
+    };
+    if has_unsafe_path_component(&once) {
+        return false;
+    }
+    match percent_decode_path_once(&once) {
+        Some(twice) => !has_unsafe_path_component(&twice),
+        None => true,
     }
 }
 
@@ -952,6 +1055,264 @@ mod tests {
         assert_eq!(
             run_precheck(&document, &route, &base_ctx, &http::HeaderMap::new()),
             WafPrecheck::Complete(WafDecision::Allow, None)
+        );
+    }
+
+    #[test]
+    fn ip_normalization_and_cidr_cover_ipv4_mapped_and_ipv6_forms() {
+        assert_eq!(
+            parse_normalized_ip("::ffff:192.0.2.1"),
+            Some("192.0.2.1".parse().unwrap())
+        );
+        assert_eq!(
+            parse_normalized_ip(" 2001:0DB8:0000:0000:0000:0000:0000:0001 "),
+            Some("2001:db8::1".parse().unwrap())
+        );
+        assert!(ip_in_cidr("::ffff:192.0.2.42", "192.0.2.0/24"));
+        assert!(ip_in_cidr("192.0.2.42", "::ffff:192.0.2.0/120"));
+        assert!(ip_in_cidr("2001:0DB8::1", "2001:db8::/32"));
+        assert!(ip_in_cidr("192.0.2.1", "0.0.0.0/0"));
+        assert!(ip_in_cidr("2001:db8::1", "::/0"));
+        assert!(!ip_in_cidr("192.0.2.1", "::/0"));
+    }
+
+    #[test]
+    fn waf_ip_groups_sync_updates_precompiled_sets_and_normalizes_addresses() {
+        let route = route();
+        let make_block = || WafNode {
+            node_type: "block".into(),
+            config: serde_json::json!({"status_code": 403}),
+            next: HashMap::new(),
+        };
+        let make_allow = || WafNode {
+            node_type: "allow".into(),
+            config: serde_json::Value::Null,
+            next: HashMap::new(),
+        };
+        let ip_group_node = WafNode {
+            node_type: "ip_match".into(),
+            config: serde_json::json!({
+                "ips": ["2001:0DB8::5"],
+                "cidrs": ["198.51.100.0/24"],
+                "ip_group_ids": [7]
+            }),
+            next: HashMap::from([("true".into(), "block".into()), ("false".into(), "allow".into())]),
+        };
+        let document = WafDocument {
+            rule_groups: vec![crate::protocol::config::WafRuleGroup {
+                id: 1,
+                name: "ip".into(),
+                enabled: true,
+                is_global: true,
+                graph: WafGraph {
+                    entry: "ip".into(),
+                    nodes: HashMap::from([
+                        ("ip".into(), ip_group_node),
+                        ("block".into(), make_block()),
+                        ("allow".into(), make_allow()),
+                    ]),
+                },
+            }],
+            ip_groups: vec![crate::protocol::config::WafIPGroup {
+                id: 7,
+                name: "group".into(),
+                enabled: false,
+                checksum: "v1".into(),
+                ip_list: vec!["::ffff:192.0.2.0/120".into()],
+            }],
+            ..Default::default()
+        };
+        let mut waf = waf::compile(&document).unwrap();
+        let run = |waf: &CompiledWaf, ip: &str| {
+            let ctx = RequestContext {
+                remote_addr: ip.into(),
+                ..context()
+            };
+            waf.execute(
+                &document,
+                &route,
+                WafRequest {
+                    context: &ctx,
+                    headers: &http::HeaderMap::new(),
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                false,
+            )
+            .unwrap()
+            .0
+        };
+        assert_eq!(run(&waf, "::ffff:198.51.100.9"), WafDecision::Block { status: 403, body: String::new() });
+        assert_eq!(run(&waf, "2001:db8::5"), WafDecision::Block { status: 403, body: String::new() });
+        assert_eq!(run(&waf, "::ffff:192.0.2.7"), WafDecision::Allow);
+
+        waf.sync_ip_groups(&[crate::protocol::config::WafIPGroup {
+            id: 7,
+            name: "group".into(),
+            enabled: true,
+            checksum: "v2".into(),
+            ip_list: vec!["::ffff:192.0.2.0/120".into()],
+        }]);
+        assert_eq!(run(&waf, "192.0.2.7"), WafDecision::Block { status: 403, body: String::new() });
+        assert_eq!(run(&waf, "::ffff:192.0.2.7"), WafDecision::Block { status: 403, body: String::new() });
+    }
+
+    #[test]
+    fn waf_whitelist_blocks_traversal_and_multi_group_precheck_evaluates_trailing_ip_block() {
+        let route = route();
+        let block = WafNode {
+            node_type: "block".into(),
+            config: serde_json::json!({"status_code": 403}),
+            next: HashMap::new(),
+        };
+        let allow = WafNode {
+            node_type: "allow".into(),
+            config: serde_json::Value::Null,
+            next: HashMap::new(),
+        };
+        let attack_group = crate::protocol::config::WafRuleGroup {
+            id: 1,
+            name: "attack".into(),
+            enabled: true,
+            is_global: false,
+            graph: WafGraph {
+                entry: "attack".into(),
+                nodes: HashMap::from([
+                    (
+                        "attack".into(),
+                        WafNode {
+                            node_type: "attack_protection".into(),
+                            config: serde_json::json!({
+                                "id": 10,
+                                "name": "strict",
+                                "levels": {"sql_injection": "strict"}
+                            }),
+                            next: HashMap::from([
+                                ("true".into(), "allow".into()),
+                                ("false".into(), "block".into()),
+                            ]),
+                        },
+                    ),
+                    ("allow".into(), allow.clone()),
+                    ("block".into(), block.clone()),
+                ]),
+            },
+        };
+        let ip_block_group = crate::protocol::config::WafRuleGroup {
+            id: 2,
+            name: "ip-block".into(),
+            enabled: true,
+            is_global: false,
+            graph: WafGraph {
+                entry: "ip".into(),
+                nodes: HashMap::from([
+                    (
+                        "ip".into(),
+                        WafNode {
+                            node_type: "ip_match".into(),
+                            config: serde_json::json!({"ips": ["198.51.100.9"]}),
+                            next: HashMap::from([
+                                ("true".into(), "block".into()),
+                                ("false".into(), "allow".into()),
+                            ]),
+                        },
+                    ),
+                    ("allow".into(), allow),
+                    ("block".into(), block),
+                ]),
+            },
+        };
+        let document = WafDocument {
+            request_whitelist: vec![
+                crate::protocol::config::WafWhitelistEntry {
+                    domain: "example.com".into(),
+                    path: "/public/".into(),
+                    path_match: crate::protocol::config::WafPathMatch::Prefix,
+                },
+                crate::protocol::config::WafWhitelistEntry {
+                    domain: "example.com".into(),
+                    path: "/.well-known/acme-challenge/".into(),
+                    path_match: crate::protocol::config::WafPathMatch::Prefix,
+                },
+            ],
+            rule_groups: vec![attack_group, ip_block_group],
+            bindings: vec![WafBinding {
+                route_id: route.id,
+                site_name: route.site_name.clone(),
+                rule_group_ids: vec![1, 2],
+            }],
+            ..Default::default()
+        };
+        let waf = waf::compile(&document).unwrap();
+        for unsafe_path in [
+            "/public/../admin",
+            "/public/%2e%2e/admin",
+            "/public/%252e%252e/admin",
+            "/public/..;/admin",
+            "/public/..%2fadmin",
+            "/public/foo%00.png",
+            "/public\\..\\admin",
+        ] {
+            assert!(
+                !waf.is_whitelisted("example.com", unsafe_path),
+                "path traversal must not match whitelist: {unsafe_path}"
+            );
+        }
+        for safe_path in [
+            "/public/v1.2/file.png",
+            "/.well-known/acme-challenge/tok",
+        ] {
+            assert!(
+                waf.is_whitelisted("example.com", safe_path),
+                "benign path should match whitelist: {safe_path}"
+            );
+        }
+
+        let blocked_ctx = RequestContext {
+            method: "POST".into(),
+            path: "/v1/chat".into(),
+            remote_addr: "198.51.100.9".into(),
+            ..context()
+        };
+        match waf
+            .precheck(
+                &document,
+                &route,
+                WafRequest {
+                    context: &blocked_ctx,
+                    headers: &http::HeaderMap::new(),
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                false,
+            )
+            .unwrap()
+        {
+            WafPrecheck::Complete(WafDecision::Block { status: 403, .. }, Some(audit)) => {
+                assert_eq!(audit.flow_id, 2);
+                assert_eq!(audit.reason, "ip_match");
+            }
+            other => panic!("expected group 2 IP block after NeedsBody group 1, got {other:?}"),
+        }
+
+        let allowed_ip_ctx = RequestContext {
+            remote_addr: "203.0.113.10".into(),
+            ..blocked_ctx
+        };
+        assert_eq!(
+            waf.precheck(
+                &document,
+                &route,
+                WafRequest {
+                    context: &allowed_ip_ctx,
+                    headers: &http::HeaderMap::new(),
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                false,
+            )
+            .unwrap(),
+            WafPrecheck::NeedsBody
         );
     }
 }

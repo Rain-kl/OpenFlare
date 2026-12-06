@@ -158,6 +158,9 @@ impl AppliedConfig {
                 }
             }
         }
+        if changed {
+            self.waf.sync_ip_groups(&self.config.waf.ip_groups);
+        }
         changed
     }
 
@@ -617,6 +620,7 @@ fn restore_snapshot_from_str(document: &str) -> Result<Option<AppliedConfig>> {
     }
     snapshot.pages_releases = document.pages_releases;
     snapshot.config.waf.ip_groups = document.ip_groups;
+    snapshot.waf.sync_ip_groups(&snapshot.config.waf.ip_groups);
     Ok(Some(snapshot))
 }
 

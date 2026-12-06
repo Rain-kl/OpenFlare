@@ -3,6 +3,7 @@
 import base64
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from contextlib import contextmanager, ExitStack
+import gzip
 import hashlib
 import hmac
 import http.client
@@ -173,6 +174,8 @@ class Controller(http.server.BaseHTTPRequestHandler):
                 self.data({"granted": self.server.seed_lease(self.headers["If-Match"])})
             return
         if urllib.parse.urlsplit(self.path).path in ("/waf-body-fixture", "/waf-body-fixture/exempt"):
+            if hasattr(self.server, "waf_fixture_hits"):
+                self.server.waf_fixture_hits.append(self.path)
             self.answer(body)
             return
         payload = json.loads(body)
@@ -669,17 +672,20 @@ def release(seq, origin, tls_origin, certificate, key, *, empty=False, ws_origin
         "waf": {
             "request_whitelist": [
                 {"domain": "strict.edge.test", "path_match": "exact", "path": "/waf-body-fixture/exempt"},
+                {"domain": "*.edge.test", "path_match": "prefix", "path": "/public/"},
                 {"domain": "*.edge.test", "path_match": "regex", "path": r"(?-m:\A/exempt/([0-9]+)$)"},
             ],
             "rule_groups": [{"id": 1, "enabled": True, "is_global": False,
                              "graph": {"entry": "ip", "nodes": {
                                  "ip": {"type": "ip_match", "config": {"ip_group_ids": [33]},
                                         "next": {"true": "block", "false": "allow"}},
-                                 "block": {"type": "block", "config": {"status_code": 403}},
+                                 "block": {"type": "block", "config": {"status_code": 403,
+                                                                      "response_body": "<h1>waf blocked</h1>"}},
                                  "allow": {"type": "allow"},
                              }}}, attack_flow(2, "strict"), attack_flow(3, "observe")],
             "ip_groups": [{"id": 33, "enabled": True, "ip_list": ["127.0.0.1"]}],
-            "bindings": [{"route_id": 7, "rule_group_ids": [1]},
+            "bindings": [{"route_id": 3, "rule_group_ids": [2]},
+                         {"route_id": 7, "rule_group_ids": [1]},
                          {"route_id": 8, "rule_group_ids": [2]},
                          {"route_id": 9, "rule_group_ids": [3]}],
         },
@@ -2781,13 +2787,14 @@ def main(binary):
     control_url = f"http://127.0.0.1:{server.server_port}"
     origin_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Controller)
     origin_server.origins = {}
+    origin_server.waf_fixture_hits = []
     threading.Thread(target=origin_server.serve_forever, daemon=True).start()
     origin = f"http://127.0.0.1:{origin_server.server_port}"
     http_port, tls_port = unused_port(), unused_port()
     while tls_port == http_port:
         tls_port = unused_port()
 
-    def request(host, path="/", *, use_http2=False, headers=(), data=None, head=False):
+    def request(host, path="/", *, use_http2=False, headers=(), data=None, head=False, path_as_is=False):
         scheme = "https"
         curl = os.environ.get("CURL", shutil.which("curl"))
         args = [curl, "-kSs", "--max-time", "4", "--noproxy", "*",
@@ -2795,13 +2802,17 @@ def main(binary):
                 "--http2" if use_http2 else "--http1.1",
                 "-w", "\n%{http_code}\n%{http_version}"]
         args.extend(["--head"] if head else ["-D", "-"])
+        if path_as_is:
+            args.append("--path-as-is")
         for header in headers:
             args.extend(["-H", header])
         if data is not None:
             args.extend(["--data-binary", "@-"])
+        is_bytes = isinstance(data, bytes)
         result = subprocess.run(args + [f"{scheme}://{host}:{tls_port}{path}"],
-                                input=data, check=True, capture_output=True, text=True)
-        head_body, status, version = result.stdout.rsplit("\n", 2)
+                                input=data, check=True, capture_output=True, text=not is_bytes)
+        stdout = result.stdout.decode("utf-8", "replace").replace("\r\n", "\n") if is_bytes else result.stdout
+        head_body, status, version = stdout.rsplit("\n", 2)
         head, body = head_body.split("\n\n", 1)
         return int(status), version, head, body
 
@@ -2916,7 +2927,12 @@ def main(binary):
                 assert request("edge.test", "/origin-error")[::3] == (503, "<h1>edge.test 503</h1>")
                 assert request("edge.test", "/empty-origin-error")[::3] == (503, "")
                 assert request("login.edge.test", "/private")[0] == 303
+                assert request("login.edge.test", "/private", headers=("Range: bytes=9-0",))[0] == 403
                 assert "fixture sign-in" in request("login.edge.test", "/.openflare/site-auth")[3]
+                bad_login = request("login.edge.test", "/.openflare/site-auth?next=%2Fprivate",
+                                    data="username=alice&password=bad--%7B%25%20sample%20%25%7D",
+                                    headers=(f"Origin: https://login.edge.test:{tls_port}",))
+                assert bad_login[0] == 403 and "Invalid username or password" in bad_login[3]
                 result = request("login.edge.test", "/.openflare/site-auth?next=%2Fprivate",
                                  data="username=alice&password=fixture-password",
                                  headers=(f"Origin: https://login.edge.test:{tls_port}",))
@@ -3068,9 +3084,20 @@ def main(binary):
 
                 assert server.legacy_pages_downloads == [1]
                 assert not (path / "pages" / "projects" / "10" / "releases" / metadata["hash"]).exists()
-                assert request("waf.edge.test")[0] == 403
+                blocked_waf = request("waf.edge.test")
+                assert blocked_waf[0] == 403
+                assert "content-type: text/html; charset=utf-8" in blocked_waf[2].lower()
+                assert blocked_waf[3] == "<h1>waf blocked</h1>"
+                head_blocked_waf = request("waf.edge.test", head=True)
+                assert head_blocked_waf[0] == 403
+                assert "content-type: text/html; charset=utf-8" in head_blocked_waf[2].lower()
+                assert head_blocked_waf[3] == ""
                 assert request("waf.edge.test", "/exempt/42?view=summary")[0] == 200
                 assert request("waf.edge.test", "/exempt/report")[0] == 403
+                assert request("waf.edge.test", "/public/ok")[0] == 200
+                assert request("waf.edge.test", "/public/../report", path_as_is=True)[0] == 403
+                assert request("waf.edge.test", "/public/%2e%2e/report", path_as_is=True)[0] == 403
+                assert request("waf.edge.test", "/public/%252e%252e/report", path_as_is=True)[0] == 403
                 json_headers = ("Content-Type: application/json",)
                 ordinary = json.dumps({"message": "quarterly plan"})
                 expression = json.dumps({"template": "{% sample %}"})
@@ -3150,6 +3177,19 @@ def main(binary):
                 for rule_id in (11151, 920190):
                     wait_for(lambda: audit_for("strict.edge.test", "blocked", rule_id))
                     wait_for(lambda: audit_for("observe.edge.test", "observed", rule_id))
+                assert request(
+                    "strict.edge.test",
+                    "/waf-body-fixture?phase2-precheck=1&template=%7B%25%20sample%20%25%7D",
+                    data=ordinary,
+                    headers=chunked_headers,
+                )[0] == 403
+                assert not any("phase2-precheck=1" in hit for hit in origin_server.waf_fixture_hits)
+                assert request(
+                    "strict.edge.test",
+                    "/waf-body-fixture",
+                    data=gzip.compress(expression.encode()),
+                    headers=json_headers + ("Content-Encoding: gzip",),
+                )[0] == 403
                 server.ip_groups = [{"id": 33, "enabled": False, "ip_list": [], "checksum": "updated"}]
                 wait_for(lambda: request("waf.edge.test")[0] == 200)
                 wait_for(lambda: any(h.get("current_version") == server.active["version"]

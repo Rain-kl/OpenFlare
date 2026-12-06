@@ -46,23 +46,26 @@ impl ProxyService {
         session: &mut Session,
         ctx: &mut RequestLogContext,
     ) -> Result<Box<HttpPeer>> {
-        let route = ctx
+        let snapshot = ctx
             .snapshot
             .as_ref()
-            .and_then(|config| config.route_for_host(&ctx.host))
             .ok_or_else(|| Error::explain(HTTPStatus(503), "configuration is not ready"))?;
-        let websocket_upgrade = is_websocket_upgrade_header(session.req_header());
+        let route = snapshot
+            .route_for_host(&ctx.host)
+            .ok_or_else(|| Error::explain(HTTPStatus(503), "configuration is not ready"))?;
         if route.is_compute() {
             return self.select_compute_upstream(session, ctx).await;
         }
+        let pages_target = route.pages.as_ref().and_then(|deployment| {
+            crate::pages::pages_api_target(deployment, session.req_header().uri.path())
+        });
+        let websocket_upgrade = (snapshot.config.websocket || pages_target.is_some())
+            && is_websocket_upgrade_header(session.req_header());
         if let Some(tunnel_id) = route.tunnel_id.filter(|_| route.is_tunnel()) {
             return self
                 .select_tunnel_upstream(tunnel_id, websocket_upgrade, ctx)
                 .await;
         }
-        let pages_target = route.pages.as_ref().and_then(|deployment| {
-            crate::pages::pages_api_target(deployment, session.req_header().uri.path())
-        });
         let upstreams = pages_target.map_or_else(|| route.upstreams(), |target| vec![target]);
         let mut last_error = None;
         while ctx.upstream_index < upstreams.len() {
@@ -431,13 +434,22 @@ impl ProxyService {
         upstream_request: &mut pingora_http::RequestHeader,
         ctx: &mut RequestLogContext,
     ) -> Result<()> {
-        let Some(route) = ctx
-            .snapshot
-            .as_ref()
-            .and_then(|config| config.route_for_host(&ctx.host))
-        else {
+        let Some(snapshot) = ctx.snapshot.as_ref() else {
             return Ok(());
         };
+        let Some(route) = snapshot.route_for_host(&ctx.host) else {
+            return Ok(());
+        };
+        let pages_api = route.pages.as_ref().is_some_and(|deployment| {
+            crate::pages::pages_api_target(deployment, session.req_header().uri.path()).is_some()
+        });
+        if !snapshot.config.websocket
+            && !pages_api
+            && upstream_request.headers.contains_key(http::header::UPGRADE)
+        {
+            upstream_request.remove_header(&http::header::UPGRADE);
+            upstream_request.remove_header(&http::header::CONNECTION);
+        }
         let mut set_header = |name: &'static str, value: &str| {
             upstream_request
                 .insert_header(name, value)
@@ -486,6 +498,20 @@ impl ProxyService {
                     Error::because(InternalError, "invalid configured header name", error)
                 })?;
             upstream_request.insert_header(name, header.value.as_str())?;
+        }
+        if route.site_auth_ttl_hours != 0
+            && !route
+                .custom_headers
+                .iter()
+                .any(|header| header.key.eq_ignore_ascii_case("cookie"))
+            && upstream_request.headers.contains_key(http::header::COOKIE)
+        {
+            let cookie = super::request::request_cookie_header(&upstream_request.headers);
+            let filtered_cookie = crate::policy::strip_site_auth_cookie(&cookie);
+            upstream_request.remove_header(&http::header::COOKIE);
+            if !filtered_cookie.is_empty() {
+                upstream_request.insert_header(http::header::COOKIE, filtered_cookie)?;
+            }
         }
         if let Some(tunnel_id) = route.tunnel_id.filter(|_| route.is_tunnel()) {
             upstream_request.insert_header("x-openflare-tunnel-id", tunnel_id.to_string())?;
