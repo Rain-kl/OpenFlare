@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 // Package agent implements the OpenFlare agent protocol: node registration,
 // heartbeat processing, access-log ingestion, and related middleware.

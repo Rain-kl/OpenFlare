@@ -95,7 +95,7 @@ const copy = {
     ctaButton: '打开快速开始',
     ctaCommunity: '加入 Telegram 群组',
     footerCommunity: 'Telegram 群组',
-    footer: '基于 Elastic License 2.0 发布',
+    footer: '基于 GNU AGPL-3.0-only 开源',
   },
   en: {
     navDocs: 'Read the docs',
@@ -174,7 +174,7 @@ const copy = {
     ctaButton: 'Open the quick start',
     ctaCommunity: 'Join Telegram Group',
     footerCommunity: 'Telegram Group',
-    footer: 'Released under the Elastic License 2.0',
+    footer: 'Released under the GNU AGPL-3.0-only',
   },
 } as const;
 

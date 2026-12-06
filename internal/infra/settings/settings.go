@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 // Package settings owns persistent system configuration reads, writes, and multi-node RAM cache invalidation.
 package settings

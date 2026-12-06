@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 // Package netquality aggregates passive edge TCP_INFO latency metrics and active
 // traceroute/ping probes into OpenFlare's node-to-network quality matrix.

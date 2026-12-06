@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 // Package orchestrator coordinates cross-domain control-plane mutations that span multiple module boundaries.
 package orchestrator

@@ -21,6 +21,12 @@ sidebar: false
 >[4.3.0] 内网穿透统一由边缘节点直接接入，独立中继与中继池已退役；升级时会自动清理独立中继及仅由旧中继监听的 TCP/UDP 服务，保留隧道令牌与站点绑定，现有连接器需更新至新版 `openflared` 后接入边缘节点。同时移除了旧版节点线路分组，改为基于所属管理员与区域标签隔离，未分配所属管理员的节点将不再加入共享互联与分发网络。
 >
 >[4.3.2] 生产环境（`APP_ENV=production`）不再允许 `app.session_secret` / `APP_SESSION_SECRET` 使用空值或默认占位符（如 `change-me-to-a-random-string-in-production`、`changeme`、`secret` 等），否则服务将拒绝启动。若数据库内已存在使用旧密钥加密的凭证（TLS 私钥、DNS 凭证、ACME 密钥与 Cloudflare 令牌），直接更换新密钥会导致旧密文无法解密；需先通过 `rotate-credentials` 完成重加密再以新密钥和 `APP_ENV=production` 启动（若已先修改配置为新密钥，请按下方 `[v4.3.2]` 的迁移步骤临时传入旧密钥与 `APP_ENV=development` 执行迁移）。
+## [Unreleased]
+
+### 💄 其他
+
+- 开源协议切换为 GNU Affero General Public License v3.0 only（`AGPL-3.0-only`），覆盖控制面、前端、边缘节点与共享组件，并同步更新源码 SPDX 许可头与说明文档。
+
 ## [v4.3.3] - 2026-12-06
 
 ### 🛠 修复

@@ -33,7 +33,7 @@ OpenFlare 基于众多开源项目与公开数据集构建，在此向所有上�
 
 ## 署名与许可声明
 
-- OpenFlare 源码采用 [Apache License 2.0](https://github.com/Rain-kl/OpenFlare/blob/main/LICENSE) 开源；衍生代码版权与修改说明保留于根目录 [NOTICE](https://github.com/Rain-kl/OpenFlare/blob/main/NOTICE)。
+- OpenFlare 源码采用 [GNU Affero General Public License v3.0 only (AGPL-3.0-only)](https://github.com/Rain-kl/OpenFlare/blob/main/LICENSE) 开源；衍生代码版权与修改说明保留于根目录 [NOTICE](https://github.com/Rain-kl/OpenFlare/blob/main/NOTICE)。
 - 本产品包含由 MaxMind 创建的 GeoLite2 数据（[https://www.maxmind.com](https://www.maxmind.com)）。
 - 网络情报与路由分析功能使用 [bgp.tools](https://bgp.tools/) 数据，并支持在运行时加载 [CAIDA AS Relationships](https://www.caida.org/catalog/datasets/as-relationships/) 数据集。
 - 所有第三方软件与数据集均保留其原有版权与许可证条款；如发现署名或授权信息遗漏，请通过 [GitHub Issues](https://github.com/Rain-kl/OpenFlare/issues) 联系更正。
