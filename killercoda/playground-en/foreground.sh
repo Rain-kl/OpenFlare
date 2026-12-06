@@ -22,7 +22,7 @@ while [ ! -f /tmp/openflare-ready ]; do
         checking-compose)  echo "-> Checking Docker Compose availability..." ;;
         preparing-config)  echo "-> Generating session secret and runtime environment..." ;;
         starting-server)   echo "-> Starting Valkey, OpenFlare Server, and Demo Origin..." ;;
-        seeding-demo)      echo "-> Seeding edge node, upstream origin, and proxy route via API..." ;;
+        seeding-demo)      echo "The console is ready. Use the link on the left to sign in while Edge starts." ;;
         starting-edge)     echo "-> Starting OpenFlare Edge container..." ;;
         waiting-edge)      echo "-> Waiting for Edge node snapshot sync and proxy readiness..." ;;
       esac

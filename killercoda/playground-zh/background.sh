@@ -17,13 +17,13 @@ set_status() {
 }
 
 on_error() {
-  local exit_code="$?"
-  local line_no="${1:-unknown}"
+  local line_no="$1"
+  local exit_code="$2"
   printf 'phase=%s line=%s exit=%s\n' "$CURRENT_PHASE" "$line_no" "$exit_code" > "$FAILED_FILE"
   echo "[OpenFlare Init] FAILED at phase=${CURRENT_PHASE} line=${line_no} exit=${exit_code}"
   exit "$exit_code"
 }
-trap 'on_error $LINENO' ERR
+trap 'on_error "$LINENO" "$?"' ERR
 
 # 1. Wait for Docker daemon and uploaded Killercoda assets.
 set_status "waiting-assets"
@@ -42,6 +42,8 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 test -f "${DEMO_DIR}/docker-compose.yaml"
+# Nginx runs its workers without root privileges inside the container.
+chmod 0644 "${DEMO_DIR}/demo-nginx.conf" "${DEMO_DIR}/demo-index.html"
 
 # 2. Detect Docker Compose v2 or fallback.
 set_status "checking-compose"
@@ -95,7 +97,7 @@ for i in $(seq 1 90); do
   if [ "$i" -eq 90 ]; then
     echo "[OpenFlare Init] openflare-server health check timed out"
     "${COMPOSE[@]}" logs --tail=60 openflare || true
-    exit 1
+    on_error "$LINENO" 1
   fi
   sleep 2
 done
@@ -235,7 +237,7 @@ for i in $(seq 1 45); do
   if [ "$i" -eq 45 ]; then
     echo "[OpenFlare Init] openflare-edge proxy check timed out"
     "${COMPOSE[@]}" --profile edge logs --tail=60 openflare-edge || true
-    exit 1
+    on_error "$LINENO" 1
   fi
   sleep 2
 done

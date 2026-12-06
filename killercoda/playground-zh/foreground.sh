@@ -22,7 +22,7 @@ while [ ! -f /tmp/openflare-ready ]; do
         checking-compose)  echo "-> 检查 Docker Compose 运行环境..." ;;
         preparing-config)  echo "-> 生成独立密钥与运行时配置..." ;;
         starting-server)   echo "-> 启动 Valkey、OpenFlare Server 与演示源站..." ;;
-        seeding-demo)      echo "-> 通过控制面 API 预置 Edge 节点、源站与站点规则..." ;;
+        seeding-demo)      echo "主控已就绪，可以点击左侧链接登录。Edge 正在初始化。" ;;
         starting-edge)     echo "-> 启动 OpenFlare Edge 边缘代理容器..." ;;
         waiting-edge)      echo "-> 等待 Edge 节点拉取快照并打通代理链路..." ;;
       esac

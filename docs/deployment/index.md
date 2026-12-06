@@ -63,6 +63,8 @@ sudo bash migrate-openflare-runtime-user.sh
 
 访客每次打开场景都会获得一台由 Killercoda 免费分配、到期自动回收的隔离容器宿主机，现场运行 `openflare-server`（SQLite + Valkey）、真实接入的 `openflare-edge` 边缘节点以及内置 Nginx 演示源站，支持登录后体验配置变更与零重载热同步。
 
+场景打开后会自动启动。在场景首页点击「打开 OpenFlare 主控」即可登录，代理、访问日志和热更新的操作指引可按需从 **START** 进入。
+
 ### 维护者接入步骤
 
 1. 在 Killercoda Creator Dashboard 绑定 GitHub 仓库 `Rain-kl/OpenFlare` 与主分支（例如 `main`）。
