@@ -1,12 +1,18 @@
 use super::pow::pow_policy_required;
 use super::{
     attack::{AttackGroup, Detector, EnginePool, LegacyConfig, RuleMatch},
-    ip_in_cidr, RequestContext,
+    parse_normalized_ip, IpCidr, RequestContext,
 };
-use crate::protocol::config::{PoWConfig, Route, WafDocument, WafPathMatch, WafRuleGroup};
+use crate::protocol::config::{
+    PoWConfig, Route, WafDocument, WafIPGroup, WafPathMatch, WafRuleGroup,
+};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, HashSet},
+    net::IpAddr,
+    sync::Arc,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum WafDecision {
@@ -84,6 +90,63 @@ impl WafAudit {
 pub struct CompiledWaf {
     nodes: HashMap<u64, HashMap<String, CompiledNode>>,
     whitelist: RequestWhitelist,
+    ip_groups: Arc<HashMap<u64, CompiledIpSet>>,
+}
+
+#[derive(Clone, Default)]
+struct CompiledIpSet {
+    exact: HashSet<IpAddr>,
+    cidrs: Vec<IpCidr>,
+}
+
+impl CompiledIpSet {
+    fn from_entries<'a>(entries: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut set = Self::default();
+        for entry in entries {
+            if entry.contains('/') {
+                if let Some(cidr) = IpCidr::parse(entry) {
+                    set.cidrs.push(cidr);
+                }
+            } else if let Some(ip) = parse_normalized_ip(entry) {
+                set.exact.insert(ip);
+            }
+        }
+        set
+    }
+
+    fn contains(&self, ip: IpAddr) -> bool {
+        self.exact.contains(&ip) || self.cidrs.iter().any(|cidr| cidr.contains(ip))
+    }
+}
+
+#[derive(Clone)]
+struct CompiledIpMatch {
+    inline: CompiledIpSet,
+    ip_group_ids: Vec<u64>,
+}
+
+impl CompiledIpMatch {
+    fn compile(config: &IpMatchConfig) -> Self {
+        let inline =
+            CompiledIpSet::from_entries(config.ips.iter().chain(&config.cidrs).map(String::as_str));
+        Self {
+            inline,
+            ip_group_ids: config.ip_group_ids.clone(),
+        }
+    }
+}
+
+fn compile_ip_groups(groups: &[WafIPGroup]) -> HashMap<u64, CompiledIpSet> {
+    groups
+        .iter()
+        .filter(|group| group.enabled)
+        .map(|group| {
+            (
+                group.id,
+                CompiledIpSet::from_entries(group.ip_list.iter().map(String::as_str)),
+            )
+        })
+        .collect()
 }
 
 #[derive(Clone)]
@@ -91,7 +154,7 @@ enum CompiledNode {
     Start,
     Allow,
     Block(BlockConfig),
-    IpMatch(IpMatchConfig),
+    IpMatch(CompiledIpMatch),
     GeoMatch(GeoMatchConfig),
     UaCheck(UaCheckConfig),
     Attack(Detector),
@@ -172,7 +235,10 @@ pub(crate) fn compile(document: &WafDocument) -> anyhow::Result<CompiledWaf> {
                 "ip_match" => {
                     let cfg = serde_json::from_value::<IpMatchConfig>(node.config.clone())
                         .map_err(decode)?;
-                    (CompiledNode::IpMatch(cfg), &["true", "false"])
+                    (
+                        CompiledNode::IpMatch(CompiledIpMatch::compile(&cfg)),
+                        &["true", "false"],
+                    )
                 }
                 "geo_match" => {
                     let cfg = serde_json::from_value::<GeoMatchConfig>(node.config.clone())
@@ -251,6 +317,7 @@ pub(crate) fn compile(document: &WafDocument) -> anyhow::Result<CompiledWaf> {
     Ok(CompiledWaf {
         nodes: compiled_nodes,
         whitelist,
+        ip_groups: Arc::new(compile_ip_groups(&document.ip_groups)),
     })
 }
 
@@ -289,7 +356,16 @@ pub fn has_waf_pow(document: &WafDocument, route: &Route) -> bool {
 }
 
 impl CompiledWaf {
+    pub fn sync_ip_groups(&mut self, groups: &[WafIPGroup]) {
+        self.ip_groups = Arc::new(compile_ip_groups(groups));
+    }
+
     pub fn is_whitelisted(&self, host: &str, path: &str) -> bool {
+        if (self.whitelist.domains.is_empty() && self.whitelist.wildcard_suffixes.is_empty())
+            || !super::is_safe_whitelist_path(path)
+        {
+            return false;
+        }
         let host = host.to_ascii_lowercase();
         let matches = |paths: &Vec<WhitelistPath>| paths.iter().any(|rule| rule.matches(path));
         self.whitelist.domains.get(&host).is_some_and(matches)
@@ -345,7 +421,7 @@ impl CompiledWaf {
         for group in waf_groups(document, route) {
             match execute_graph(
                 group,
-                document,
+                self.ip_groups.as_ref(),
                 self.nodes.get(&group.id),
                 &request,
                 pow_valid,
@@ -369,7 +445,7 @@ impl CompiledWaf {
                     observation = observation.or(audit);
                 }
                 GraphOutcome::NeedsBody => {
-                    return Ok(WafPrecheck::NeedsBody);
+                    needs_body = true;
                 }
             }
         }
@@ -431,7 +507,7 @@ fn attack_audit(
 
 fn execute_graph(
     group: &WafRuleGroup,
-    document: &WafDocument,
+    ip_groups: &HashMap<u64, CompiledIpSet>,
     compiled_nodes: Option<&HashMap<String, CompiledNode>>,
     request: &WafRequest<'_>,
     pow_valid: bool,
@@ -486,7 +562,7 @@ fn execute_graph(
             }
             CompiledNode::IpMatch(config) => {
                 previous_condition = Some((current, "ip_match"));
-                if ip_matches(document, config, &context.remote_addr) {
+                if ip_matches(ip_groups, config, &context.remote_addr) {
                     "true"
                 } else {
                     "false"
@@ -613,16 +689,19 @@ struct UaCheckConfig {
     #[serde(default)]
     custom_ua_patterns: Vec<String>,
 }
-fn ip_matches(document: &WafDocument, config: &IpMatchConfig, ip: &str) -> bool {
-    config.ips.iter().any(|v| v == ip)
-        || config.cidrs.iter().any(|cidr| ip_in_cidr(ip, cidr))
-        || config.ip_group_ids.iter().any(|id| {
-            document
-                .ip_groups
-                .iter()
-                .find(|g| g.id == *id && g.enabled)
-                .is_some_and(|g| g.ip_list.iter().any(|v| v == ip || ip_in_cidr(ip, v)))
-        })
+fn ip_matches(
+    ip_groups: &HashMap<u64, CompiledIpSet>,
+    config: &CompiledIpMatch,
+    ip: &str,
+) -> bool {
+    let Some(ip) = parse_normalized_ip(ip) else {
+        return false;
+    };
+    config.inline.contains(ip)
+        || config
+            .ip_group_ids
+            .iter()
+            .any(|id| ip_groups.get(id).is_some_and(|group| group.contains(ip)))
 }
 fn geo_matches(config: &GeoMatchConfig, context: &RequestContext) -> bool {
     let Some(geo) = context.geo.as_ref() else {

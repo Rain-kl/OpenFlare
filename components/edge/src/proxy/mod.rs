@@ -62,6 +62,7 @@ pub struct RequestLogContext {
     waf: Option<policy::WafAudit>,
     deferred_waf: Option<request::DeferredWaf>,
     deferred_waf_response: Option<request::DeferredWafResponse>,
+    waf_responded: bool,
 }
 
 impl Default for RequestLogContext {
@@ -97,6 +98,7 @@ impl Default for RequestLogContext {
             waf: None,
             deferred_waf: None,
             deferred_waf_response: None,
+            waf_responded: false,
         }
     }
 }
@@ -122,7 +124,7 @@ impl RequestLogContext {
                 .as_downstream()
                 .client_addr()
                 .and_then(|addr| addr.as_inet())
-                .map(|addr| addr.ip().to_string())
+                .map(|addr| policy::normalize_ip(addr.ip()).to_string())
                 .unwrap_or_default(),
             user_agent: req
                 .headers
@@ -361,6 +363,10 @@ impl ProxyHttp for ProxyService {
         ctx: &mut Self::CTX,
     ) -> pingora::proxy::FailToProxy {
         self.respond_to_failure(session, error, ctx).await
+    }
+
+    fn suppress_error_log(&self, _session: &Session, ctx: &Self::CTX, _error: &Error) -> bool {
+        ctx.waf_responded
     }
 
     fn request_cache_filter(&self, session: &mut Session, ctx: &mut Self::CTX) -> Result<()> {

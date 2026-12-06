@@ -4,10 +4,15 @@ use super::RequestContext;
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap},
+    io::Read,
     sync::Arc,
 };
 use zentinel_modsec::{variables::MutableCollection, CompiledRuleset, ModSecurity};
+
+const MAX_DECOMPRESSED_BODY_BYTES: usize = 64 * 1024;
+const MAX_CONTENT_ENCODINGS: usize = 2;
 
 const CATEGORIES: [&str; 17] = [
     "sql_injection",
@@ -252,10 +257,11 @@ impl Detector {
             tx.add_request_header("host", &context.authority)?;
         }
         tx.process_request_headers()?;
-        if let Some(body) = body {
-            tx.append_request_body(body)?;
-            tx.process_request_body()?;
+        if let Some(body) = body.filter(|body| !body.is_empty()) {
+            let inspected = decode_body_for_inspection(headers, body);
+            tx.append_request_body(&inspected)?;
         }
+        tx.process_request_body()?;
         let mut matches: Vec<_> = tx
             .matched_rules()
             .iter()
@@ -266,6 +272,72 @@ impl Detector {
         matches.truncate(16);
         Ok(matches.into_iter().cloned().collect())
     }
+}
+
+fn read_bounded(mut reader: impl Read, limit: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut buf = [0u8; 4096];
+    while out.len() < limit {
+        let remaining = limit - out.len();
+        let to_read = buf.len().min(remaining);
+        match reader.read(&mut buf[..to_read]) {
+            Ok(0) => break,
+            Ok(n) => out.extend_from_slice(&buf[..n]),
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    out
+}
+
+fn decode_body_for_inspection<'a>(headers: &http::HeaderMap, body: &'a [u8]) -> Cow<'a, [u8]> {
+    if body.is_empty() {
+        return Cow::Borrowed(body);
+    }
+    let encodings: Vec<String> = headers
+        .get_all(http::header::CONTENT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(|token| token.trim().to_ascii_lowercase())
+        .filter(|token| !token.is_empty() && token != "identity")
+        .collect();
+    if encodings.is_empty() || encodings.len() > MAX_CONTENT_ENCODINGS {
+        return Cow::Borrowed(body);
+    }
+    let mut current = Cow::Borrowed(body);
+    for encoding in encodings.iter().rev() {
+        let decoded = match encoding.as_str() {
+            "gzip" | "x-gzip" => read_bounded(
+                flate2::read::MultiGzDecoder::new(current.as_ref()),
+                MAX_DECOMPRESSED_BODY_BYTES,
+            ),
+            "deflate" => {
+                let zlib = read_bounded(
+                    flate2::read::ZlibDecoder::new(current.as_ref()),
+                    MAX_DECOMPRESSED_BODY_BYTES,
+                );
+                if zlib.is_empty() {
+                    read_bounded(
+                        flate2::read::DeflateDecoder::new(current.as_ref()),
+                        MAX_DECOMPRESSED_BODY_BYTES,
+                    )
+                } else {
+                    zlib
+                }
+            }
+            "zstd" => match zstd::stream::read::Decoder::new(current.as_ref()) {
+                Ok(decoder) => read_bounded(decoder, MAX_DECOMPRESSED_BODY_BYTES),
+                Err(_) => Vec::new(),
+            },
+            _ => break,
+        };
+        if decoded.is_empty() {
+            break;
+        }
+        current = Cow::Owned(decoded);
+    }
+    current
 }
 
 fn csrf_context(
@@ -318,7 +390,15 @@ fn csrf_context(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use http::{header::CONTENT_TYPE, HeaderMap, HeaderValue, Version};
+    use flate2::{
+        write::{DeflateEncoder, GzEncoder, ZlibEncoder},
+        Compression,
+    };
+    use http::{
+        header::{CONTENT_ENCODING, CONTENT_TYPE, COOKIE, ORIGIN},
+        HeaderMap, HeaderValue, Version,
+    };
+    use std::io::Write;
 
     #[test]
     fn compiles_every_category_and_accepts_ordinary_requests() {
@@ -732,5 +812,218 @@ mod tests {
             .unwrap()
             .iter()
             .any(|rule| rule.id == 934180));
+    }
+
+    #[test]
+    fn inspect_headers_evaluates_phase2_query_and_allows_clean_empty_posts() {
+        let strict = EnginePool::default()
+            .compile(
+                None,
+                CATEGORIES
+                    .into_iter()
+                    .map(|category| (category.into(), Level::Strict))
+                    .collect(),
+                Default::default(),
+            )
+            .unwrap();
+
+        let empty = HeaderMap::new();
+        for query in [
+            "q=1'%20UNION%20SELECT%201,2--",
+            "t=%7B%25%20sample%20%25%7D",
+        ] {
+            let req = RequestContext {
+                method: "POST".into(),
+                host: "example.test".into(),
+                authority: "example.test".into(),
+                path: "/search".into(),
+                query: query.into(),
+                ..RequestContext::default()
+            };
+            let matches = strict
+                .inspect_headers(&req, &empty, Version::HTTP_2, true)
+                .unwrap();
+            assert!(
+                matches.iter().any(|rule| rule.level == "strict"),
+                "expected Phase 2 block for query {query}, got {matches:?}"
+            );
+        }
+
+        let mut cookie_headers = HeaderMap::new();
+        cookie_headers.insert(COOKIE, HeaderValue::from_static("session=' OR '1'='1"));
+        let cookie_req = RequestContext {
+            method: "POST".into(),
+            host: "example.test".into(),
+            authority: "example.test".into(),
+            path: "/v1/chat".into(),
+            ..RequestContext::default()
+        };
+        let cookie_matches = strict
+            .inspect_headers(&cookie_req, &cookie_headers, Version::HTTP_2, true)
+            .unwrap();
+        assert!(
+            cookie_matches.iter().any(|rule| rule.level == "strict"),
+            "expected Phase 2 cookie block, got {cookie_matches:?}"
+        );
+
+        for content_type in [
+            "application/json",
+            "application/xml",
+            "multipart/form-data; boundary=---openflare-boundary",
+            "application/x-www-form-urlencoded",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
+            let clean = RequestContext {
+                method: "POST".into(),
+                host: "example.test".into(),
+                authority: "example.test".into(),
+                path: "/v1/chat/completions".into(),
+                query: "stream=true".into(),
+                ..RequestContext::default()
+            };
+            let matches = strict
+                .inspect_headers(&clean, &headers, Version::HTTP_2, true)
+                .unwrap();
+            assert!(
+                matches.is_empty(),
+                "unexpected empty-body Phase 2 matches for {content_type}: {matches:?}"
+            );
+        }
+
+        let mut origin_headers = HeaderMap::new();
+        origin_headers.insert(ORIGIN, HeaderValue::from_static("https://example.test"));
+        for (method, path, query, headers) in [
+            ("GET", "/.openflare/site-auth", "next=%2Fprivate", &empty),
+            (
+                "POST",
+                "/.openflare/site-auth",
+                "next=%2Fprivate",
+                &origin_headers,
+            ),
+        ] {
+            let req = RequestContext {
+                method: method.into(),
+                host: "example.test".into(),
+                authority: "example.test".into(),
+                path: path.into(),
+                query: query.into(),
+                ..RequestContext::default()
+            };
+            let matches = strict
+                .inspect_headers(&req, headers, Version::HTTP_2, true)
+                .unwrap();
+            assert!(
+                matches.is_empty(),
+                "unexpected match on internal path {method} {path}: {matches:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn inspect_decompresses_bounded_compressed_bodies() {
+        let detector = EnginePool::default()
+            .compile(
+                None,
+                HashMap::from([("template_injection".into(), Level::Strict)]),
+                Default::default(),
+            )
+            .unwrap();
+        let payload = br#"{"template":"{% sample %}"}"#;
+
+        let gz = |bytes: &[u8]| {
+            let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+            enc.write_all(bytes).unwrap();
+            enc.finish().unwrap()
+        };
+        let zlib = |bytes: &[u8]| {
+            let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+            enc.write_all(bytes).unwrap();
+            enc.finish().unwrap()
+        };
+        let raw_deflate = |bytes: &[u8]| {
+            let mut enc = DeflateEncoder::new(Vec::new(), Compression::default());
+            enc.write_all(bytes).unwrap();
+            enc.finish().unwrap()
+        };
+        let zst = |bytes: &[u8]| zstd::stream::encode_all(bytes, 3).unwrap();
+
+        let mut multi_gz = gz(br#"{"ok":true,"#);
+        multi_gz.extend_from_slice(&gz(br#""template":"{% sample %}"}"#));
+        let stacked = zlib(&gz(payload));
+
+        for (encoding, body) in [
+            ("gzip", gz(payload)),
+            ("x-gzip", gz(payload)),
+            ("gzip", multi_gz),
+            ("deflate", zlib(payload)),
+            ("deflate", raw_deflate(payload)),
+            ("zstd", zst(payload)),
+            ("gzip, deflate", stacked),
+            ("gzip", payload.to_vec()), // Spoofed header falls back safely.
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+            headers.insert(CONTENT_ENCODING, HeaderValue::from_str(encoding).unwrap());
+            let req = RequestContext {
+                method: "POST".into(),
+                host: "example.test".into(),
+                authority: "example.test".into(),
+                path: "/preview".into(),
+                body,
+                ..RequestContext::default()
+            };
+            let matches = detector
+                .inspect(&req, &headers, Version::HTTP_2, true)
+                .unwrap();
+            assert!(
+                matches.iter().any(|rule| rule.id == 934180),
+                "expected 934180 for Content-Encoding={encoding}, got {matches:?}"
+            );
+        }
+
+        // Gzip bomb expanding well above 64 KiB stays bounded cleanly with no false positive.
+        let mut bomb = br#"{"message":""#.to_vec();
+        bomb.extend(std::iter::repeat_n(b'a', 1024 * 1024));
+        bomb.extend_from_slice(br#""}"#);
+        let mut headers = HeaderMap::new();
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        headers.insert(CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        let bomb_req = RequestContext {
+            method: "POST".into(),
+            host: "example.test".into(),
+            authority: "example.test".into(),
+            path: "/preview".into(),
+            body: gz(&bomb),
+            ..RequestContext::default()
+        };
+        assert!(detector
+            .inspect(&bomb_req, &headers, Version::HTTP_2, true)
+            .unwrap()
+            .is_empty());
+
+        // Truncated >64 KiB gzip stream still exposes its decompressed attack prefix.
+        let mut big = b"template=%7B%25%20sample%20%25%7D&noise=".to_vec();
+        let mut state: u32 = 0x1234_5678;
+        for _ in 0..(128 * 1024) {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            big.push(b'a' + ((state >> 24) as u8 % 26));
+        }
+        let compressed = gz(&big);
+        assert!(compressed.len() > MAX_DECOMPRESSED_BODY_BYTES);
+        let mut truncated_headers = HeaderMap::new();
+        truncated_headers.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/x-www-form-urlencoded"),
+        );
+        truncated_headers.insert(CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        let truncated_req = RequestContext {
+            body: compressed[..MAX_DECOMPRESSED_BODY_BYTES].to_vec(),
+            ..bomb_req
+        };
+        let matches = detector
+            .inspect(&truncated_req, &truncated_headers, Version::HTTP_2, true)
+            .unwrap();
+        assert!(matches.iter().any(|rule| rule.id == 934180));
     }
 }

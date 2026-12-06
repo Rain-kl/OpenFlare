@@ -23,6 +23,10 @@ sidebar: false
 >[4.3.2] 生产环境（`APP_ENV=production`）不再允许 `app.session_secret` / `APP_SESSION_SECRET` 使用空值或默认占位符（如 `change-me-to-a-random-string-in-production`、`changeme`、`secret` 等），否则服务将拒绝启动。若数据库内已存在使用旧密钥加密的凭证（TLS 私钥、DNS 凭证、ACME 密钥与 Cloudflare 令牌），直接更换新密钥会导致旧密文无法解密；需先通过 `rotate-credentials` 完成重加密再以新密钥和 `APP_ENV=production` 启动（若已先修改配置为新密钥，请按下方 `[v4.3.2]` 的迁移步骤临时传入旧密钥与 `APP_ENV=development` 执行迁移）。
 ## [Unreleased]
 
+### 🛠 修复
+
+- **边缘 WAF 检测与代理链路安全加固**：修复请求头预检遗漏查询参数与 Cookie 的 Phase 2 规则、多规则组在 `NeedsBody` 后跳过后续 IP/地域拦截、路径遍历绕过请求白名单及未校验压缩请求体（`gzip`/`deflate`/`zstd`）等安全缺口；同步规范化 IPv4-mapped IPv6 与 IPv6 文本匹配并预编译 WAF IP 组集合以消除热路径线性扫描，修复多 `Content-Length`/`Transfer-Encoding` 帧长误判、回源改写破坏延迟审计预览、自定义 HTML 拦截响应缺少 `Content-Type` 或在 `HEAD` 下输出响应体、`site_auth` 顺序不当及预期拦截触发无意义代理错误日志等问题。
+
 ### 💄 其他
 
 - 开源协议切换为 GNU Affero General Public License v3.0 only（`AGPL-3.0-only`），覆盖控制面、前端、边缘节点与共享组件，并同步更新源码 SPDX 许可头与说明文档。

@@ -6,20 +6,22 @@ OpenFlare WAF 基于可视化有向无环图（DAG）编排规则，控制面校
 
 ## 1. 安全判定边界与求值顺序
 
-`openflare-edge` 在每次路由请求进入回源或 Pages 静态服务前按固定顺序执行防护检查：
+`openflare-edge` 在进入限流、缓存、回源或 Pages 静态服务前按固定顺序执行防护检查：
 
-1. **全局请求白名单（`waf-request-whitelist-v1`）**：控制面将全局白名单随快照下发，边缘预编译精确、前缀、后缀与正则路径规则（按精确域名与单层 `*.suffix` 匹配 Host）。命中请求白名单时，直接跳过全部 WAF 规则流及请求体检测。
-2. **全局 WAF 规则组**：所有启用中的全局规则固定最先执行，不参与路由级排序。
-3. **路由绑定 WAF 规则组**：按站点的绑定顺序依次执行。
-   * 单条规则抵达「阻止」节点时立即输出配置的 HTTP 状态码与响应体并终止请求，同时记录 `WafAudit`；
-   * 抵达「通过」节点表示当前规则完成，继续执行后续规则；全部启用规则均通过后才进入后续限流/缓存/回源阶段；
+1. **内部 PoW 资源与校验端点**：命中独立 PoW 或 WAF 兼容 PoW 路由的 `/.within.website/x/cmd/anubis/{static,api}/...` 直接在边缘响应，避免查询参数（如 `id`）与严格 RCE 规则冲突。
+2. **全局请求白名单（`waf-request-whitelist-v1`）**：控制面将全局白名单随快照下发，边缘预编译精确、前缀、后缀与正则路径规则（按精确域名与单层 `*.suffix` 匹配 Host）。匹配前先拒绝包含 `.`、`..`、`\` 或 `\0`（含两次以内百分号解码后）的不安全路径，防止路径遍历绕过；命中请求白名单时直接跳过全部 WAF 规则流及请求体检测。
+3. **全局 WAF 规则组**：所有启用中的全局规则固定最先执行，不参与路由级排序。
+4. **路由绑定 WAF 规则组**：按站点的绑定顺序依次执行。
+   * 单条规则抵达「阻止」节点时立即输出配置的 HTTP 状态码与响应体并终止请求，同时记录 `WafAudit`（自定义响应体设置 `Content-Type: text/html; charset=utf-8` 并在 `HEAD` 请求下省略响应体）；
+   * 抵达「通过」节点表示当前规则完成，继续执行后续规则；全部启用规则均通过后才进入后续 `site_auth`、限流、缓存或回源阶段（`site_auth` 登录提交保留 IP/Geo/UA 与头检查，仅豁免登录表单体以免强密码触发 CRS 误报）；
+   * 多规则预检（`precheck`）阶段，前序规则返回 `NeedsBody` 时仍会继续求值后续独立规则组的 IP、地域、UA、PoW 或请求头检测，若后续规则立即拦截则在建连回源前直接阻断；
    * 执行器遇到未知节点、悬空出口或超出步数上限时默认拒绝放行并记错误日志，防止损坏策略导致意外放行。
-4. **独立 PoW 策略**：由 [PoW 防护设计](./pow-design.md) 执行。若站点已启用独立 PoW 策略，旧版 WAF 图内兼容保留的 PoW 节点会自动跳过，避免重复挑战。
+5. **独立 PoW 策略**：由 [PoW 防护设计](./pow-design.md) 执行。若站点已启用独立 PoW 策略，旧版 WAF 图内兼容保留的 PoW 节点会自动跳过，避免重复挑战。
 
 ### 地域解析与共享 IP 匹配
 
 * **GeoIP 弱依赖原则**：`openflare-edge` 在 `$STATE_DIR` 加载并按 24 小时周期（失败 15 分钟重试、单文件上限 `128 MiB`）更新 `GeoLite2-City.mmdb` 与 `GeoLite2-Country.mmdb`（优先 City 库解析国家与 ISO-3166-2 行政区，缺失时回落 Country 库）。当本地 MMDB 不可用或客户端 IP 无匹配记录时，地域匹配节点按未命中处理，不中断 IP 匹配与反向代理主链路。
-* **共享 IP / CIDR 匹配器**：WAF 与 PoW 共享 `components/edge/src/policy/mod.rs::ip_in_cidr`，统一支持 IPv4、IPv6 及多种文本表达形式的掩码比对。
+* **规范化与预编译 IP / CIDR 匹配器**：接入层（`RequestLogContext`、`cf-connecting-ip`）、GeoIP、PoW 与 WAF 共用规范化解析（将 IPv4-mapped IPv6 如 `::ffff:x.x.x.x` 还原为 IPv4 并统一 IPv6 文本表示）。WAF 内联 IP/CIDR 与动态 IP 组在快照编译、增量合并及快照恢复时预编译为 `CompiledIpSet`（精确 `HashSet<IpAddr>` + 预解析 `IpCidr`），避免请求热路径线性扫描。
 
 ---
 
@@ -39,7 +41,7 @@ OpenFlare WAF 基于可视化有向无环图（DAG）编排规则，控制面校
 | **旧 PoW（兼容）** | 保留已有节点 | `>= 1` | `next` | 算法、难度、会话 TTL、挑战 TTL；已配置独立站点 PoW 时自动跳过 |
 
 > [!NOTE]
-> `attack_protection` 加载请求阶段规则（映射至 OpenFlare 17 个类别），不启用响应体检测或 CRS 异常评分累计模式，并补充 XXE 与 ASP 代码注入检测规则。同一快照内相同级别组合的检测节点共享编译结果以控制内存开销。请求预检首先在 `request_filter` 执行前置节点与请求头阶段规则；仅当命中未短路的活跃检测节点且存在请求体时读取载荷——`Content-Length <= 64 KiB` 同步检测并交由 Pingora 重试缓冲回放，超过 `64 KiB` 或无 `Content-Length`（分块传输、HTTP/2）的请求则在 `request_body_filter` 缓冲前 `64 KiB` 并在首个请求体字节发往源站前完成检测，放行后继续流式转发剩余字节至路由请求体上限（不再返回 413）。
+> `attack_protection` 加载请求阶段规则（映射至 OpenFlare 17 个类别），不启用响应体检测或 CRS 异常评分累计模式，并补充 XXE 与 ASP 代码注入检测规则。同一快照内相同级别组合的检测节点共享编译结果以控制内存开销。请求预检在 `request_filter` 执行前置节点与请求头/URI/查询参数/Cookie 的 Phase 1 与空体 Phase 2 规则；仅当命中未短路的活跃检测节点且存在非豁免请求体时读取载荷——不含 `Transfer-Encoding`、不存在冲突 `Content-Length` 且 `Content-Length <= 64 KiB` 的请求同步读取并交由 Pingora 重试缓冲回放，其余请求则在 `request_body_filter` 缓冲前 `64 KiB` 并在首个请求体字节发往源站前完成检测，放行后流式转发剩余字节至路由请求体上限；若请求携带 `Content-Encoding`（`gzip`/`x-gzip`/`deflate`/`zstd`，最多 2 层），先执行有界（`64 KiB` 上限）解压再喂给引擎检测，同时保留原始压缩载荷回源。WebSocket 头部与站点登录凭证剔除仅作用于回源请求头（`prepare_upstream_request`），保持延迟 WAF 与审计预览只读一致。
 
 ---
 

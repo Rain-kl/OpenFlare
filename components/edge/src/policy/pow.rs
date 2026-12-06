@@ -234,9 +234,6 @@ pub fn pow_required(route: &Route, context: &RequestContext, session_valid: bool
     if !route.pow_enabled || session_valid {
         return false;
     }
-    if context.path.starts_with(POW_API_PREFIX) || context.path.starts_with(POW_STATIC_PREFIX) {
-        return false;
-    }
     let Some(config) = route.pow.as_ref() else {
         return false;
     };
@@ -244,8 +241,12 @@ pub fn pow_required(route: &Route, context: &RequestContext, session_valid: bool
 }
 
 pub(super) fn pow_policy_required(config: &PoWConfig, context: &RequestContext) -> bool {
+    if context.path.starts_with(POW_API_PREFIX) || context.path.starts_with(POW_STATIC_PREFIX) {
+        return false;
+    }
     if let Some(rules) = config.path_rules.as_ref() {
-        if pow_path_match(&rules.whitelist, &context.path)
+        if (super::is_safe_whitelist_path(&context.path)
+            && pow_path_match(&rules.whitelist, &context.path))
             || (rules.mode == "blacklist" && !pow_path_match(&rules.blacklist, &context.path))
         {
             return false;
@@ -322,11 +323,15 @@ fn regex_matches_cached(pattern: &str, candidate: &str) -> bool {
 }
 
 fn pow_list_match(list: &crate::protocol::config::PoWListConfig, context: &RequestContext) -> bool {
-    list.ips.contains(&context.remote_addr)
-        || list
-            .ip_cidrs
+    let remote_ip = super::parse_normalized_ip(&context.remote_addr);
+    remote_ip.is_some_and(|ip| {
+        list.ips
             .iter()
-            .any(|cidr| ip_in_cidr(&context.remote_addr, cidr))
+            .any(|entry| super::parse_normalized_ip(entry) == Some(ip))
+    }) || list
+        .ip_cidrs
+        .iter()
+        .any(|cidr| ip_in_cidr(&context.remote_addr, cidr))
         || list.paths.contains(&context.path)
         || list
             .path_regexes
