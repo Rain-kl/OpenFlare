@@ -14,6 +14,7 @@ import { Kbd, KbdGroup } from '@/components/ui/kbd';
 import { type SearchItem, searchItems } from '@/lib/utils/search-data';
 import { FileText, Home, Settings, Shield } from 'lucide-react';
 import { useUser } from '@/contexts/user-context';
+import { usePublicConfig } from '@/hooks/use-public-config';
 import { useTranslations } from 'next-intl';
 
 interface SearchDialogProps {
@@ -73,6 +74,8 @@ const getTips = (metaKey: string, t: (key: string) => string) => [
 export function SearchDialog({ open, onOpenChange }: SearchDialogProps) {
   const router = useRouter();
   const { user } = useUser();
+  const { config: publicConfig } = usePublicConfig();
+  const isDemoMode = publicConfig?.demo_mode === 'true';
   const t = useTranslations('layout.search');
   const tLayout = useTranslations('layout');
   const [search, setSearch] = useState('');
@@ -118,9 +121,11 @@ export function SearchDialog({ open, onOpenChange }: SearchDialogProps) {
   }, [open, metaKey, t]);
 
   useEffect(() => {
-    const items = searchItems(search, user?.is_admin, (key) => tLayout(key));
+    const items = searchItems(search, !isDemoMode && user?.is_admin, (key) =>
+      tLayout(key),
+    );
     setResults(items);
-  }, [search, user?.is_admin, tLayout]);
+  }, [isDemoMode, search, user?.is_admin, tLayout]);
 
   const handleSelect = useCallback(
     (item: SearchItem, openInNewTab = false) => {

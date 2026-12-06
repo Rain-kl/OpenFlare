@@ -19,6 +19,7 @@ import {
 import { useUser } from '@/contexts/user-context';
 import { useBellRing } from '@/contexts/bell-ring-context';
 import { useNotificationSettings } from '@/contexts/notification-settings-context';
+import { usePublicConfig } from '@/hooks/use-public-config';
 import { SidebarTrigger } from '@/components/ui/sidebar';
 import { useTheme } from 'next-themes';
 import { useRouter } from 'next/navigation';
@@ -96,6 +97,8 @@ export function SiteHeader({
   onToggleFullWidth?: (value: boolean) => void;
 }) {
   const { user } = useUser();
+  const { config: publicConfig } = usePublicConfig();
+  const isDemoMode = publicConfig?.demo_mode === 'true';
   const { setTheme, resolvedTheme } = useTheme();
   const router = useRouter();
   const t = useTranslations('layout.header');
@@ -117,7 +120,13 @@ export function SiteHeader({
   return (
     <div className='flex flex-col w-full'>
       <AppBanner />
-      {user?.need_change_password && (
+      {isDemoMode && (
+        <div className='flex items-center justify-center gap-2 border-b border-dashed border-info/30 bg-info/10 px-4 py-2 text-xs text-info sm:text-sm'>
+          <Info className='size-4 shrink-0 text-info' aria-hidden='true' />
+          <span>{t('demoBanner')}</span>
+        </div>
+      )}
+      {!isDemoMode && user?.need_change_password && (
         <div className='flex items-center justify-between gap-4 border-b border-warning/25 bg-warning/10 px-4 py-3 text-xs text-warning sm:text-sm'>
           <div className='flex items-center gap-2'>
             <Info className='size-4 shrink-0 text-warning' aria-hidden='true' />

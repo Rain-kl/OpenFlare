@@ -12,6 +12,7 @@ import { Check } from 'lucide-react';
 import { AuthService } from '@/lib/services/auth';
 import { useAuth } from '@/components/providers/auth-provider';
 import { consumeRedirectTarget } from '@/components/auth/auth-form-utils';
+import { usePublicConfig } from '@/hooks/use-public-config';
 import { useTranslations } from 'next-intl';
 
 /**
@@ -28,6 +29,9 @@ export function LoginPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user, loading, setUser } = useAuth();
+  const { config: publicConfig, loading: publicConfigLoading } =
+    usePublicConfig();
+  const isDemoMode = publicConfig?.demo_mode === 'true';
   const t = useTranslations('auth.login');
   const [showOTP, setShowOTP] = useState(false);
 
@@ -37,7 +41,14 @@ export function LoginPage() {
   );
   const [isProcessingCallback, setIsProcessingCallback] =
     useState(isOAuthCallback);
-  const isCheckingSession = !isOAuthCallback && loading;
+  const isCheckingSession =
+    (!isOAuthCallback && loading) || publicConfigLoading || isDemoMode;
+
+  useEffect(() => {
+    if (isDemoMode) {
+      window.location.replace('/');
+    }
+  }, [isDemoMode]);
 
   const [loginSuccess, setLoginSuccess] = useState(false);
   const redirectedRef = useRef(false);
@@ -79,6 +90,9 @@ export function LoginPage() {
   /* 回调逻辑 */
   useEffect(() => {
     const handleOAuthCallback = async () => {
+      if (isDemoMode) {
+        return;
+      }
       const state = searchParams.get('state');
       const code = searchParams.get('code');
 
@@ -118,7 +132,7 @@ export function LoginPage() {
       }
     };
     handleOAuthCallback();
-  }, [redirectAfterLogin, router, searchParams, setUser, t]);
+  }, [isDemoMode, redirectAfterLogin, router, searchParams, setUser, t]);
 
   return (
     <AuthShell wide={showOTP}>

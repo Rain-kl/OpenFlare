@@ -5,6 +5,7 @@ import { Loader2 } from 'lucide-react';
 
 import { ErrorPage } from '@/components/common';
 import { useUser } from '@/contexts/user-context';
+import { usePublicConfig } from '@/hooks/use-public-config';
 import { useTranslations } from 'next-intl';
 
 type RequireAuthProps = {
@@ -50,9 +51,11 @@ type RequireAdminAuthProps = {
 /** Guards admin routes after the shared shell has rendered. */
 export function RequireAdminAuth({ children }: RequireAdminAuthProps) {
   const { user, loading } = useUser();
+  const { config: publicConfig, loading: publicConfigLoading } =
+    usePublicConfig();
   const t = useTranslations('auth.requireAuth');
 
-  if (loading) {
+  if (loading || publicConfigLoading) {
     return (
       <div className='flex min-h-[400px] items-center justify-center'>
         <Loader2 className='size-6 animate-spin text-primary' />
@@ -60,7 +63,7 @@ export function RequireAdminAuth({ children }: RequireAdminAuthProps) {
     );
   }
 
-  if (!user?.is_admin) {
+  if (publicConfig?.demo_mode === 'true' || !user?.is_admin) {
     return <ErrorPage title={t('accessDenied')} message={t('noPermission')} />;
   }
 

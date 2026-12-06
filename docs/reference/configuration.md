@@ -51,10 +51,11 @@ CONFIG_PATH=/path/to/custom-config.yaml ./bin/openflare-server all
 
 下表为 `config.yaml` 中的 Server 启动配置及对应环境变量，环境变量优先。`.env.example` 还包含 Docker Compose 和其他组件使用的变量。
 
-### 1. 应用与安全基本配置 (`enable_webshell` / `app:`)
+### 1. 应用与安全基本配置 (`enable_webshell` / `demo_mode` / `app:`)
 | 配置文件 YAML 路径 | 对应覆盖环境变量 | 作用说明 | 默认值 |
 | --- | --- | --- | --- |
 | `enable_webshell` | `ENABLE_WEBSHELL` | 是否允许服务端向 Edge 节点下发远程 Shell 执行任务（仅启动读取） | `false` |
+| `demo_mode` | `DEMO_MODE` | 是否开启只读演示模式白名单，提供免登录只读预览并禁用修改与敏感接口（仅启动读取，开启时强制禁用 `enable_webshell`） | `false` |
 | `app.app_name` | `APP_NAME` | 应用程序标识名称 | `openflare` |
 | `app.env` | `APP_ENV` | 运行环境（`development` / `testing` / `production`） | `production` |
 | `app.addr` | `APP_ADDR` | 服务监听地址与端口 | `:3000` |

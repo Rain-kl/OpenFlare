@@ -7,8 +7,10 @@ package oauth
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
+	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 
 	"github.com/Rain-kl/OpenFlare/internal/shared"
@@ -17,6 +19,7 @@ import (
 	otel_trace "github.com/Rain-kl/OpenFlare/pkg/trace"
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 type loginRequiredAuditLog struct {
@@ -43,8 +46,57 @@ func getUserByToken(ctx context.Context, tokenStr string) (*identity.User, *iden
 	return &user, &tokenRecord, nil
 }
 
+var demoViewerAdminIDCache struct {
+	mu      sync.RWMutex
+	db      *gorm.DB
+	adminID uint64
+	loaded  bool
+}
+
+func newSyntheticDemoViewer(adminID uint64) *identity.User {
+	return &identity.User{
+		ID:       adminID,
+		Username: "demo",
+		Nickname: "Demo Viewer",
+		IsActive: true,
+		IsAdmin:  true,
+	}
+}
+
+func resolveDemoViewer(ctx context.Context) *identity.User {
+	conn := db.DB(ctx)
+	var adminID uint64
+	if conn != nil {
+		demoViewerAdminIDCache.mu.RLock()
+		if demoViewerAdminIDCache.loaded && demoViewerAdminIDCache.db == conn {
+			adminID = demoViewerAdminIDCache.adminID
+			demoViewerAdminIDCache.mu.RUnlock()
+			return newSyntheticDemoViewer(adminID)
+		}
+		demoViewerAdminIDCache.mu.RUnlock()
+
+		if id, err := identity.SingleActiveAdminID(ctx); err == nil && id > 0 {
+			adminID = id
+		} else if firstAdmin, err := identity.GetFirstAdminUser(ctx); err == nil && firstAdmin.Username != systemUsername {
+			adminID = firstAdmin.ID
+		}
+
+		if adminID > 0 {
+			demoViewerAdminIDCache.mu.Lock()
+			demoViewerAdminIDCache.db = conn
+			demoViewerAdminIDCache.adminID = adminID
+			demoViewerAdminIDCache.loaded = true
+			demoViewerAdminIDCache.mu.Unlock()
+		}
+	}
+	return newSyntheticDemoViewer(adminID)
+}
+
 // GetUserFromRequest 校验 Access Token 或 Session 并返回用户对象，如果未登录或用户失效则返回 error
 func GetUserFromRequest(c *gin.Context) (*identity.User, error) {
+	if config.Config != nil && config.Config.DemoMode {
+		return nil, errors.New("demo mode active")
+	}
 	ctx := c.Request.Context()
 
 	// check token in headers
@@ -113,6 +165,14 @@ func LoginRequired() gin.HandlerFunc {
 		// init trace
 		ctx, span := otel_trace.Start(c.Request.Context(), "LoginRequired")
 		defer span.End()
+
+		if config.Config != nil && config.Config.DemoMode {
+			SetToContext(c, TokenAuthKey, false)
+			SetToContext(c, TokenAdminKey, false)
+			SetToContext(c, UserObjKey, resolveDemoViewer(ctx))
+			c.Next()
+			return
+		}
 
 		user, err := GetUserFromRequest(c)
 		if err != nil {

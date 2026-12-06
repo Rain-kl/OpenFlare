@@ -9,6 +9,7 @@ import "time"
 // Model holds the immutable startup configuration loaded from YAML and environment variables.
 type Model struct {
 	EnableWebShell bool             `mapstructure:"enable_webshell"`
+	DemoMode       bool             `mapstructure:"demo_mode"`
 	App            AppConfig        `mapstructure:"app"`
 	Database       DatabaseConfig   `mapstructure:"database"`
 	Redis          RedisConfig      `mapstructure:"redis"`

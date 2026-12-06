@@ -992,5 +992,6 @@
   "public_error_a37526e5d726": "自动注册重试凭证无效",
   "public_error_452209a49676": "自动注册凭证已更换，请使用分配的 Agent Token",
   "public_error_da739b170c48": "节点列表查询参数无效",
-  "public_error_79e7e0ad56c0": "无法加载节点"
+  "public_error_79e7e0ad56c0": "无法加载节点",
+  "public_error_demo_mode_readonly": "当前为只读演示模式，该操作已禁用"
 }

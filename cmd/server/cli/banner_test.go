@@ -17,17 +17,20 @@ func TestFormatStartupBanner(t *testing.T) {
 	previousBuildTime := buildinfo.BuildTime
 	previousEnv := config.Config.App.Env
 	previousAddr := config.Config.App.Addr
+	previousDemoMode := config.Config.DemoMode
 	t.Cleanup(func() {
 		buildinfo.Version = previousVersion
 		buildinfo.BuildTime = previousBuildTime
 		config.Config.App.Env = previousEnv
 		config.Config.App.Addr = previousAddr
+		config.Config.DemoMode = previousDemoMode
 	})
 
 	buildinfo.Version = "v3.2.1"
 	buildinfo.BuildTime = "2026-07-13T08:00:00Z"
 	config.Config.App.Env = "production"
 	config.Config.App.Addr = ":3000"
+	config.Config.DemoMode = false
 
 	banner := formatStartupBanner(startupState{
 		mode: "API",
@@ -53,5 +56,17 @@ func TestFormatStartupBanner(t *testing.T) {
 		if !strings.Contains(banner, want) {
 			t.Errorf("banner missing %q:\n%s", want, banner)
 		}
+	}
+	if strings.Contains(banner, "Demo Mode:") {
+		t.Errorf("banner unexpectedly includes Demo Mode when disabled:\n%s", banner)
+	}
+
+	config.Config.DemoMode = true
+	demoBanner := formatStartupBanner(startupState{
+		mode:           "API",
+		listensForHTTP: true,
+	})
+	if !strings.Contains(demoBanner, "Demo Mode:   enabled (read-only whitelist)") {
+		t.Errorf("demoBanner missing Demo Mode line:\n%s", demoBanner)
 	}
 }

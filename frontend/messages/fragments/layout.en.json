@@ -69,7 +69,8 @@
       "settings": "Settings",
       "help": "Help",
       "logout": "Sign out",
-      "unknownUser": "Unknown user"
+      "unknownUser": "Unknown user",
+      "demoRole": "Demo Viewer"
     },
     "logoutDialog": {
       "title": "Sign out",
@@ -91,7 +92,8 @@
       "bannerTitle": "Announcement",
       "bannerLink": "Learn more",
       "dismiss": "Dismiss",
-      "guest": "Guest"
+      "guest": "Guest",
+      "demoBanner": "Read-only demo mode is active. Browsing is available, while changes and sensitive operations are disabled."
     },
     "search": {
       "categoryPage": "Page",

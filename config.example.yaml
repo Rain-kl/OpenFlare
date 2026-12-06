@@ -6,6 +6,9 @@
 # Enable remote shell commands from this Server. Startup only (ENABLE_WEBSHELL).
 enable_webshell: false
 
+# Enable read-only public demo mode whitelist. Startup only (DEMO_MODE).
+demo_mode: false
+
 # ─── Application ────────────────────────────────────────────────────────────────
 app:
   app_name: "openflare"

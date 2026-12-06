@@ -100,6 +100,7 @@ func Load(opts LoadOptions) (*Model, error) {
 	v := viper.New()
 	v.SetConfigFile(configPath)
 	v.SetDefault("enable_webshell", false)
+	v.SetDefault("demo_mode", false)
 	v.SetDefault("app.session_http_only", true)
 	v.SetDefault("database.max_idle_conn", defaultPostgresMaxIdleConns)
 	v.AutomaticEnv()
@@ -198,6 +199,10 @@ func applyDefaults(c *Model) {
 			{Name: "whitelist_only", Priority: whitelistQueuePriority},
 			{Name: "default", Priority: defaultQueuePriority},
 		}
+	}
+	if c.DemoMode {
+		// Demo mode must never allow remote shell execution regardless of ENABLE_WEBSHELL.
+		c.EnableWebShell = false
 	}
 	applyClickHouseDefaults(c)
 }
@@ -330,6 +335,7 @@ func applyEnvOverrides(c *Model, lookup func(string) (string, bool)) {
 
 	// ─── App ───
 	c.EnableWebShell = env.boolVal("ENABLE_WEBSHELL", c.EnableWebShell)
+	c.DemoMode = env.boolVal("DEMO_MODE", c.DemoMode)
 	c.App.AppName = env.str("APP_NAME", c.App.AppName)
 	c.App.Env = env.str("APP_ENV", c.App.Env)
 	c.App.Addr = env.str("APP_ADDR", c.App.Addr)
