@@ -221,9 +221,9 @@ curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/upda
 
 ## 📄 License
 
-This project is licensed under the [Elastic License 2.0 (ELv2)](./LICENSE).
+This project is licensed under the [GNU Affero General Public License v3.0 only (AGPL-3.0-only)](./LICENSE).
 
-Personal and commercial self-hosted use (including operating your own commercial websites) is permitted, while providing OpenFlare or its derivatives to third parties as a hosted or managed service is prohibited.
+Personal and commercial use, modification, and network deployment are permitted under the terms of the AGPL-3.0; if you modify OpenFlare and make it accessible to users over a computer network, you must provide the complete corresponding source code of your modified version under the same license.
 
 ## ⭐ Star History
 

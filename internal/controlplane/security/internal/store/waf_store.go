@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 // Package store isolates WAF, attack-group, whitelist, and PoW persistence inside internal/controlplane/security.
 package store

@@ -25,8 +25,16 @@
 1. **Fork 本仓库** 并创建您的分支（建议使用有意义的分支名）。
 2. **编写代码**，确保遵循项目的代码风格和最佳实践。
 3. **添加/更新测试**，确保您的更改不会破坏现有功能。
-4. **本地测试**，确认所有测试通过。
+4. **本地测试**，确认所有测试通过（包含 `make license-check` 与代码检查）。
 5. **提交 Pull Request**，请详细描述您的更改内容和动机。
+
+## 开源协议与贡献授权
+
+本项目依据 [GNU Affero General Public License v3.0 only (AGPL-3.0-only)](./LICENSE) 开源。向本仓库提交 Pull Request 或其他形式的代码/文档贡献，即表示您确认并同意（遵循 [Developer Certificate of Origin 1.1](https://developercertificate.org/) 原则）：
+
+- 您对所提交的更改拥有合法版权，或已取得原始权利人充分授权，有权将其纳入本项目；
+- 您同意所提交的贡献按照本项目当前采用的 `AGPL-3.0-only` 协议向所有用户分发；
+- 新增 Go 源码文件需保留标准版权与 SPDX 许可头（可通过 `make license` 自动补全），且不得引入与 `AGPL-3.0-only` 不兼容的第三方代码或依赖。
 
 
 ## 代码规范

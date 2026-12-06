@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 // Package logstore 提供日志/分析存储抽象：上层只面向本包接口，
 // 禁止在 apps 层直接触碰 ClickHouse 驱动或 db.ChConn/db.ChDB。

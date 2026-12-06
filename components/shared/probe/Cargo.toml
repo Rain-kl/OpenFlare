@@ -3,7 +3,7 @@ name = "openflare-probe"
 version = "0.1.0"
 edition = "2021"
 description = "Reusable host telemetry, latency probe, and remote execution library for OpenFlare nodes (derived from komari-monitor-rs)"
-license = "Elastic-2.0"
+license = "AGPL-3.0-only"
 
 [dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }

@@ -9880,8 +9880,8 @@ info:
     url: https://github.com/Rain-kl/OpenFlare
   description: OpenFlare 平台后端 API，提供用户认证、系统配置、任务调度与边缘节点管理能力。
   license:
-    name: Apache 2.0
-    url: http://www.apache.org/licenses/LICENSE-2.0.html
+    name: AGPL-3.0-only
+    url: https://www.gnu.org/licenses/agpl-3.0.html
   title: OpenFlare API
   version: 1.0.0
 paths:

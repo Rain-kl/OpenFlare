@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 // Package netintel provides lock-free in-memory IP geolocation, ASN, bgp.tools routing table,
 // and optional CAIDA AS-relationship lookups backed by hot-reloadable snapshot datasets.

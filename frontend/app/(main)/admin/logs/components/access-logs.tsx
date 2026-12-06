@@ -1,7 +1,7 @@
 'use client';
 
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 import { useMemo, useState } from 'react';
 import { isLogStorageDisabledMessage } from './log-storage-error';

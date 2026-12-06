@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 // Package main is a manual smoke tool for ClickHouse app write path.
 // Usage (from repo root, with config.yaml and Docker CH up):

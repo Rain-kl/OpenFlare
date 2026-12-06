@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 // Package nettools implements admin diagnostic operations and HTTP handlers for
 // multi-location Ping/TCPing, Traceroute, ASN/IP intelligence lookup, DNS/ECS queries,

@@ -223,11 +223,11 @@ curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/upda
 
 ---
 
-## 📄 许可协议
+## 📄 开源协议
 
-本项目采用 [Elastic License 2.0 (ELv2)](./LICENSE) 协议发布。
+本项目采用 [GNU Affero General Public License v3.0 only (AGPL-3.0-only)](./LICENSE) 协议开源。
 
-允许个人及企业免费使用、修改、自建部署并用于经营自有商业网站，但禁止将 OpenFlare 或其衍生版本作为托管或受管服务提供给第三方使用。
+个人与企业均可免费使用、修改和部署本项目（含商业用途与网络服务）；如对本项目进行修改并通过网络向用户提供交互式服务，须依据 AGPL-3.0 协议向用户公开修改后版本的完整对应源代码。
 
 ## ⭐ Star History
 

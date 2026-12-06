@@ -33,7 +33,7 @@ OpenFlare builds on open-source software and public network datasets. We thank a
 
 ## Attribution & License Notices
 
-- OpenFlare is licensed under the [Apache License 2.0](https://github.com/Rain-kl/OpenFlare/blob/main/LICENSE). Derivative notices are retained in [NOTICE](https://github.com/Rain-kl/OpenFlare/blob/main/NOTICE).
+- OpenFlare source code is licensed under the [GNU Affero General Public License v3.0 only (AGPL-3.0-only)](https://github.com/Rain-kl/OpenFlare/blob/main/LICENSE). Derivative notices are retained in [NOTICE](https://github.com/Rain-kl/OpenFlare/blob/main/NOTICE).
 - This product includes GeoLite2 data created by MaxMind, available from [https://www.maxmind.com](https://www.maxmind.com).
 - Network intelligence features use data from [bgp.tools](https://bgp.tools/) and optionally load [CAIDA AS Relationships](https://www.caida.org/catalog/datasets/as-relationships/) at runtime.
 - All third-party projects and datasets remain subject to their respective copyrights and licenses. Report any missing or inaccurate attribution via [GitHub Issues](https://github.com/Rain-kl/OpenFlare/issues).

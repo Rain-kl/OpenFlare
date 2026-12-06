@@ -2,7 +2,7 @@
 name = "openflare-compute-call"
 version = "0.1.0"
 edition = "2021"
-license = "Elastic-2.0"
+license = "AGPL-3.0-only"
 
 [features]
 control = ["dep:anyhow", "dep:bytes", "dep:rand", "dep:reqwest", "dep:serde", "dep:serde_json", "dep:sha2", "dep:tokio", "dep:tracing", "dep:url"]

@@ -2,6 +2,7 @@
   "name": "openflare",
   "version": "dev",
   "private": true,
+  "license": "AGPL-3.0-only",
   "scripts": {
     "dev": "next dev --turbopack -p 3001",
     "build": "node scripts/generate-themes.js && node scripts/merge-i18n-fragments.mjs && next build",
