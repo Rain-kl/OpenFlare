@@ -1,12 +1,10 @@
 {
-  "title": "OpenFlare Interactive Playground",
-  "description": "Hands-on isolated OpenFlare sandbox with Control Plane, live OpenFlare Edge node, demo upstream, and zero-reload configuration sync.",
   "items": [
     {
-      "path": "killercoda/playground-zh"
+      "path": "playground-zh"
     },
     {
-      "path": "killercoda/playground-en"
+      "path": "playground-en"
     }
   ]
 }

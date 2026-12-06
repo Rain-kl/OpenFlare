@@ -56,10 +56,10 @@ sudo bash migrate-openflare-runtime-user.sh
 
 ## 在线交互沙箱（Killercoda）
 
-仓库根目录的 [structure.json](../../structure.json) 与 [killercoda/](../../killercoda/) 目录内置了两套可直接托管到 Killercoda 的交互式演示场景：
+仓库根目录的 [structure.json](../../structure.json) 登记了两套 Killercoda 交互式演示场景。
 
-- `killercoda/playground-zh`（中文场景）
-- `killercoda/playground-en`（English scenario）
+- [playground-zh](../../playground-zh/)（中文）
+- [playground-en](../../playground-en/)（English）
 
 访客每次打开场景都会获得一台由 Killercoda 免费分配、到期自动回收的隔离容器宿主机，现场运行 `openflare-server`（SQLite + Valkey）、真实接入的 `openflare-edge` 边缘节点以及内置 Nginx 演示源站，支持登录后体验配置变更与零重载热同步。
 
