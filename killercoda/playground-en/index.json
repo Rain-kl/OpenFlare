@@ -1,0 +1,51 @@
+{
+  "title": "OpenFlare Interactive Playground (Control Plane + Edge)",
+  "description": "Launch a dedicated, isolated OpenFlare stack in Killercoda with Control Plane, live OpenFlare Edge gateway, and a built-in demo upstream.",
+  "details": {
+    "intro": {
+      "text": "intro.md",
+      "background": "background.sh",
+      "foreground": "foreground.sh"
+    },
+    "steps": [
+      {
+        "title": "Sign in to the Console and Inspect the Edge Node",
+        "text": "step1.md"
+      },
+      {
+        "title": "Route Traffic Through Edge and Inspect Access Logs",
+        "text": "step2.md"
+      },
+      {
+        "title": "Update Proxy Headers and Verify Zero-Reload Sync",
+        "text": "step3.md",
+        "verify": "verify.sh"
+      }
+    ],
+    "finish": {
+      "text": "finish.md"
+    },
+    "assets": {
+      "host01": [
+        {
+          "file": "docker-compose.yaml",
+          "target": "/root/openflare-demo",
+          "chmod": "0644"
+        },
+        {
+          "file": "demo-nginx.conf",
+          "target": "/root/openflare-demo",
+          "chmod": "0644"
+        },
+        {
+          "file": "demo-index.html",
+          "target": "/root/openflare-demo",
+          "chmod": "0644"
+        }
+      ]
+    }
+  },
+  "backend": {
+    "imageid": "ubuntu"
+  }
+}
