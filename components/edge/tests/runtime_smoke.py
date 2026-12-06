@@ -149,13 +149,22 @@ class Controller(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
             chunks = []
-            while size := int(self.rfile.readline().split(b";", 1)[0], 16):
+            while True:
+                line = self.rfile.readline()
+                if not line:
+                    return
+                size = int(line.split(b";", 1)[0], 16)
+                if size == 0:
+                    break
                 chunks.append(self.rfile.read(size))
                 assert self.rfile.read(2) == b"\r\n"
             assert self.rfile.readline() == b"\r\n"
             body = b"".join(chunks)
         else:
-            body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            expected = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(expected)
+            if len(body) < expected:
+                return
         if self.path.endswith("/ofpd/seed-lease"):
             assert self.headers["X-Agent-Token"] == "node-credential"
             if not hasattr(self.server, "seed_lease"):
@@ -2789,9 +2798,9 @@ def main(binary):
         for header in headers:
             args.extend(["-H", header])
         if data is not None:
-            args.extend(["--data", data])
+            args.extend(["--data-binary", "@-"])
         result = subprocess.run(args + [f"{scheme}://{host}:{tls_port}{path}"],
-                                check=True, capture_output=True, text=True)
+                                input=data, check=True, capture_output=True, text=True)
         head_body, status, version = result.stdout.rsplit("\n", 2)
         head, body = head_body.split("\n\n", 1)
         return int(status), version, head, body
@@ -3070,10 +3079,15 @@ def main(binary):
                 chunked_headers = json_headers + ("Transfer-Encoding: chunked",)
                 assert request("strict.edge.test", "/waf-body-fixture", data=ordinary,
                                headers=chunked_headers)[::3] == (200, ordinary)
-                large_body = json.dumps({"message": "a" * (64 * 1024)})
+                large_body = json.dumps({"message": "a" * (128 * 1024)})
                 for framing in (json_headers, chunked_headers):
                     assert request("strict.edge.test", "/waf-body-fixture", data=large_body,
-                                   headers=framing)[0] == 413
+                                   headers=framing)[::3] == (200, large_body)
+                assert request("strict.edge.test", "/waf-body-fixture", data=large_body,
+                               headers=json_headers, use_http2=True)[::3] == (200, large_body)
+                for use_h2 in (False, True):
+                    assert request("observe.edge.test", "/waf-body-fixture", data=large_body,
+                                   headers=json_headers, use_http2=use_h2)[::3] == (200, large_body)
                 assert request("strict.edge.test", "/waf-body-fixture?view=summary&%61pi_key=query-credential",
                                data=json.dumps({"template": "{% sample %}", "user": {"password": "body-credential"}}),
                                headers=json_headers + ("X-API-Key: header-credential",))[0] == 403
@@ -3113,6 +3127,25 @@ def main(binary):
                                headers=csrf_headers, use_http2=True)[0] == 200
                 range_headers = ("Range: bytes=9-0",)
                 assert request("strict.edge.test", headers=range_headers, use_http2=True)[0] == 403
+                assert request("strict.edge.test", "/waf-body-fixture", data=expression,
+                               headers=chunked_headers)[0] == 403
+                form_headers = ("Content-Type: application/x-www-form-urlencoded",)
+                large_attack = "template=%7B%25%20sample%20%25%7D&pad=" + ("a" * (70 * 1024))
+                assert request("strict.edge.test", "/waf-body-fixture?deferred=1", data=large_attack,
+                               headers=form_headers)[0] == 403
+                assert request("strict.edge.test", "/waf-body-fixture", data=large_attack,
+                               headers=form_headers + ("Transfer-Encoding: chunked",))[0] == 403
+                deferred_audit = wait_for(lambda: next(
+                    (row["waf"] for heartbeat in server.heartbeats
+                     for row in heartbeat.get("access_logs", [])
+                     if row["host"] == "strict.edge.test"
+                     and row.get("waf", {}).get("request", {}).get("message", "").startswith(
+                         "POST /waf-body-fixture?deferred=1 ")),
+                    None,
+                ))
+                assert deferred_audit["action"] == "blocked"
+                assert deferred_audit["request"]["truncated"]
+                assert any(rule["id"] == 934180 for rule in deferred_audit["rules"])
                 assert request("observe.edge.test", headers=range_headers, use_http2=True)[0] == 200
                 for rule_id in (11151, 920190):
                     wait_for(lambda: audit_for("strict.edge.test", "blocked", rule_id))

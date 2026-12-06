@@ -15,6 +15,18 @@ pub enum WafDecision {
     Takeover(Box<PoWConfig>),
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum WafPrecheck {
+    Complete(WafDecision, Option<Box<WafAudit>>),
+    NeedsBody,
+}
+
+enum GraphOutcome {
+    Decided(WafDecision, Option<WafAudit>),
+    AllowNeedsBody(Option<WafAudit>),
+    NeedsBody,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WafAudit {
     pub action: String,
@@ -84,12 +96,6 @@ enum CompiledNode {
     UaCheck(UaCheckConfig),
     Attack(Detector),
     Pow(Box<PoWConfig>),
-}
-
-impl CompiledNode {
-    fn is_active_detector(&self) -> bool {
-        matches!(self, Self::Attack(detector) if detector.active())
-    }
 }
 
 #[derive(Clone, Default)]
@@ -298,12 +304,14 @@ impl CompiledWaf {
                 }))
     }
 
-    pub fn inspects(&self, document: &WafDocument, route: &Route) -> bool {
-        waf_groups(document, route).any(|group| {
-            self.nodes
-                .get(&group.id)
-                .is_some_and(|nodes| nodes.values().any(CompiledNode::is_active_detector))
-        })
+    pub fn precheck(
+        &self,
+        document: &WafDocument,
+        route: &Route,
+        request: WafRequest<'_>,
+        pow_valid: bool,
+    ) -> Result<WafPrecheck, String> {
+        self.evaluate(document, route, request, pow_valid, false)
     }
 
     pub fn execute(
@@ -313,26 +321,66 @@ impl CompiledWaf {
         request: WafRequest<'_>,
         pow_valid: bool,
     ) -> Result<(WafDecision, Option<WafAudit>), String> {
+        match self.evaluate(document, route, request, pow_valid, true)? {
+            WafPrecheck::Complete(decision, audit) => Ok((decision, audit.map(|b| *b))),
+            WafPrecheck::NeedsBody => {
+                unreachable!("full WAF execution must produce a decision");
+            }
+        }
+    }
+
+    fn evaluate(
+        &self,
+        document: &WafDocument,
+        route: &Route,
+        request: WafRequest<'_>,
+        pow_valid: bool,
+        inspect_body: bool,
+    ) -> Result<WafPrecheck, String> {
         if self.is_whitelisted(&request.context.host, &request.context.path) {
-            return Ok((WafDecision::Allow, None));
+            return Ok(WafPrecheck::Complete(WafDecision::Allow, None));
         }
         let mut observation = None;
+        let mut needs_body = false;
         for group in waf_groups(document, route) {
-            let (decision, audit) = execute_graph(
+            match execute_graph(
                 group,
                 document,
                 self.nodes.get(&group.id),
                 &request,
                 pow_valid,
                 route.pow.is_some(),
-            )?;
-            match decision {
-                WafDecision::Block { .. } => return Ok((decision, audit)),
-                WafDecision::Takeover(_) => return Ok((decision, audit.or(observation))),
-                WafDecision::Allow => observation = observation.or(audit),
+                inspect_body,
+            )? {
+                GraphOutcome::Decided(decision @ WafDecision::Block { .. }, audit) => {
+                    return Ok(WafPrecheck::Complete(decision, audit.map(Box::new)));
+                }
+                GraphOutcome::Decided(decision @ WafDecision::Takeover(_), audit) => {
+                    return Ok(WafPrecheck::Complete(
+                        decision,
+                        audit.or(observation).map(Box::new),
+                    ));
+                }
+                GraphOutcome::Decided(WafDecision::Allow, audit) => {
+                    observation = observation.or(audit);
+                }
+                GraphOutcome::AllowNeedsBody(audit) => {
+                    needs_body = true;
+                    observation = observation.or(audit);
+                }
+                GraphOutcome::NeedsBody => {
+                    return Ok(WafPrecheck::NeedsBody);
+                }
             }
         }
-        Ok((WafDecision::Allow, observation))
+        if needs_body {
+            Ok(WafPrecheck::NeedsBody)
+        } else {
+            Ok(WafPrecheck::Complete(
+                WafDecision::Allow,
+                observation.map(Box::new),
+            ))
+        }
     }
 }
 
@@ -361,6 +409,26 @@ impl WafRequest<'_> {
     }
 }
 
+fn attack_audit(
+    request: &WafRequest<'_>,
+    group: &WafRuleGroup,
+    node: &str,
+    detector: &Detector,
+    rules: Vec<super::attack::RuleMatch>,
+    blocked: bool,
+) -> WafAudit {
+    let mut audit = request.audit(group, node, "attack_protection");
+    if let Some((id, name)) = &detector.group {
+        audit.attack_group_id = Some(*id);
+        audit.attack_group_name.clone_from(name);
+    }
+    if !blocked {
+        audit.mark_observed();
+    }
+    audit.rules = rules;
+    audit
+}
+
 fn execute_graph(
     group: &WafRuleGroup,
     document: &WafDocument,
@@ -368,11 +436,13 @@ fn execute_graph(
     request: &WafRequest<'_>,
     pow_valid: bool,
     independent_pow: bool,
-) -> Result<(WafDecision, Option<WafAudit>), String> {
+    inspect_body: bool,
+) -> Result<GraphOutcome, String> {
     let graph = &group.graph;
     let context = request.context;
     let mut previous_condition = None;
     let mut detection: Option<WafAudit> = None;
+    let mut observed_needs_body = false;
     if graph.entry.is_empty() || graph.nodes.is_empty() {
         return Err("WAF graph is empty".into());
     }
@@ -393,7 +463,11 @@ fn execute_graph(
                 if let Some(audit) = &mut detection {
                     audit.mark_observed();
                 }
-                return Ok((WafDecision::Allow, detection));
+                return Ok(if !inspect_body && observed_needs_body {
+                    GraphOutcome::AllowNeedsBody(detection)
+                } else {
+                    GraphOutcome::Decided(WafDecision::Allow, detection)
+                });
             }
             CompiledNode::Block(config) => {
                 let audit = detection
@@ -402,7 +476,7 @@ fn execute_graph(
                         let (id, reason) = previous_condition.unwrap_or((current, "block"));
                         request.audit(group, id, reason)
                     });
-                return Ok((
+                return Ok(GraphOutcome::Decided(
                     WafDecision::Block {
                         status: config.status_code,
                         body: config.response_body.clone(),
@@ -434,22 +508,36 @@ fn execute_graph(
                     "false"
                 }
             }
+            CompiledNode::Attack(detector) if !inspect_body => {
+                if !detector.active() {
+                    "true"
+                } else if !detector.can_block() {
+                    observed_needs_body = true;
+                    "true"
+                } else {
+                    let matches = detector
+                        .inspect_headers(context, request.headers, request.version, request.https)
+                        .map_err(|error| format!("attack detection failed: {error}"))?;
+                    let blocked = matches.first().is_some_and(|rule| rule.level != "observe");
+                    if blocked {
+                        detection = Some(attack_audit(
+                            request, group, current, detector, matches, true,
+                        ));
+                        "false"
+                    } else {
+                        return Ok(GraphOutcome::NeedsBody);
+                    }
+                }
+            }
             CompiledNode::Attack(detector) => {
                 let matches = detector
                     .inspect(context, request.headers, request.version, request.https)
                     .map_err(|error| format!("attack detection failed: {error}"))?;
                 let blocked = matches.first().is_some_and(|rule| rule.level != "observe");
                 if !matches.is_empty() && (blocked || detection.is_none()) {
-                    let mut audit = request.audit(group, current, "attack_protection");
-                    if let Some((id, name)) = &detector.group {
-                        audit.attack_group_id = Some(*id);
-                        audit.attack_group_name.clone_from(name);
-                    }
-                    if !blocked {
-                        audit.mark_observed();
-                    }
-                    audit.rules = matches;
-                    detection = Some(audit);
+                    detection = Some(attack_audit(
+                        request, group, current, detector, matches, blocked,
+                    ));
                 }
                 if blocked {
                     "false"
@@ -463,7 +551,10 @@ fn execute_graph(
                     if let Some(audit) = &mut detection {
                         audit.mark_observed();
                     }
-                    return Ok((WafDecision::Takeover(policy.clone()), detection));
+                    return Ok(GraphOutcome::Decided(
+                        WafDecision::Takeover(policy.clone()),
+                        detection,
+                    ));
                 }
                 "next"
             }

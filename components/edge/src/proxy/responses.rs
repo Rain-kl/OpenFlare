@@ -101,6 +101,53 @@ impl ProxyService {
         error: &Error,
         ctx: &mut RequestLogContext,
     ) -> pingora::proxy::FailToProxy {
+        if let Some(response) = ctx.deferred_waf_response.take() {
+            if session.as_downstream().response_written().is_some() {
+                return pingora::proxy::FailToProxy {
+                    error_code: 0,
+                    can_reuse_downstream: false,
+                };
+            }
+            match response {
+                super::request::DeferredWafResponse::Block { status, body } => {
+                    if let Err(error) = session
+                        .respond_error_with_body(status, body.into_bytes().into())
+                        .await
+                    {
+                        tracing::debug!(
+                            %error,
+                            status,
+                            "could not write deferred WAF block response"
+                        );
+                    }
+                    return pingora::proxy::FailToProxy {
+                        error_code: status,
+                        can_reuse_downstream: false,
+                    };
+                }
+                super::request::DeferredWafResponse::Takeover { pow, context } => {
+                    if let Some((snapshot, route)) = ctx.snapshot.as_ref().and_then(|snapshot| {
+                        snapshot
+                            .route_for_host(&ctx.host)
+                            .map(|route| (snapshot, route))
+                    }) {
+                        if let Err(error) = self
+                            .issue_pow(session, route, &pow, snapshot.pow_page(), &context)
+                            .await
+                        {
+                            tracing::debug!(
+                                %error,
+                                "could not write deferred WAF PoW challenge"
+                            );
+                        }
+                        return pingora::proxy::FailToProxy {
+                            error_code: 200,
+                            can_reuse_downstream: false,
+                        };
+                    }
+                }
+            }
+        }
         let status = match error.etype() {
             HTTPStatus(status) => *status,
             _ => match error.esource() {

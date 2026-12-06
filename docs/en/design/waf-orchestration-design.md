@@ -35,11 +35,11 @@ Creating a WAF rule requires only a name, initializing a valid `start → allow`
 | **`ip_match`** | Multiple | `>= 1` | `true`, `false` | Inline IPs, CIDRs, and referenced IP group IDs |
 | **`geo_match`** | Multiple | `>= 1` | `true`, `false` | Country ISO codes and ISO 3166-2 subdivision codes |
 | **`ua_check`** | Multiple | `>= 1` | `true`, `false` | Evaluation order: require non-empty UA → block bots/abnormal UA/custom substrings → browser & OS allowlists (`and`/`or`) |
-| **`attack_protection`** | Multiple | `>= 1` | `true`, `false` | Binds an attack protection group (17 OWASP CRS categories, `off`/`observe`/`essential`/`balanced`/`strict` levels + per-rule overrides); `zentinel-modsec` inspects URI, headers, and bodies up to `64 KiB`. Observe hits take `true` with audit logging; blocking hits take `false` |
+| **`attack_protection`** | Multiple | `>= 1` | `true`, `false` | Binds an attack protection group (17 OWASP CRS categories, `off`/`observe`/`essential`/`balanced`/`strict` levels + per-rule overrides); `zentinel-modsec` runs two-phase or bounded streaming inspection over URI, headers, and the first `64 KiB` of the body. Observe hits take `true` with audit logging; blocking hits take `false` |
 | **Legacy `pow`** | Retained | `>= 1` | `next` | Algorithm, difficulty, session TTL, challenge TTL; bypassed if standalone route PoW exists |
 
 > [!NOTE]
-> `attack_protection` loads request-phase CRS rules mapped to OpenFlare's 17 attack categories (excluding response-phase rules and anomaly scoring) alongside supplemental XXE and ASP injection rules. Within a snapshot, nodes sharing identical preset/override combinations share compiled `EnginePool` instances.
+> `attack_protection` loads request-phase CRS rules mapped to OpenFlare's 17 attack categories (excluding response-phase rules and anomaly scoring) alongside supplemental XXE and ASP injection rules. Within a snapshot, nodes sharing identical preset/override combinations share compiled `EnginePool` instances. Precheck runs leading graph branches and Phase 1 header rules in `request_filter`; body bytes are read only when an active detector is reached without short-circuiting. Requests with `Content-Length <= 64 KiB` run synchronously via Pingora's retry buffer, while requests exceeding `64 KiB` or lacking `Content-Length` (`Transfer-Encoding: chunked`, HTTP/2) buffer up to `64 KiB` in `request_body_filter` before any body bytes reach upstream and stream the full payload up to the route body limit instead of returning HTTP 413.
 
 ---
 

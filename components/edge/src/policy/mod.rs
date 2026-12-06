@@ -18,7 +18,9 @@ pub use pow::{
 };
 pub(crate) use service_worker::select as service_worker;
 pub(crate) use waf::compile as compile_waf;
-pub use waf::{has_waf_pow, CompiledWaf, WafAudit, WafDecision, WafRequest, WafRequestPreview};
+pub use waf::{
+    has_waf_pow, CompiledWaf, WafAudit, WafDecision, WafPrecheck, WafRequest, WafRequestPreview,
+};
 
 use crate::geoip::GeoResult;
 use std::{
@@ -741,5 +743,215 @@ mod tests {
         assert!(compiled.is_whitelisted("api.example.com", "/healthz"));
         assert!(compiled.is_whitelisted("API.EXAMPLE.COM", "/healthz"));
         assert!(!compiled.is_whitelisted("other.example.com", "/healthz"));
+    }
+
+    #[test]
+    fn waf_precheck_short_circuits_and_defers_body_inspection_cleanly() {
+        let mut route = route();
+        let allow = WafNode {
+            node_type: "allow".into(),
+            config: serde_json::Value::Null,
+            next: HashMap::new(),
+        };
+        let block = WafNode {
+            node_type: "block".into(),
+            config: serde_json::json!({"status_code": 403, "response_body": "blocked"}),
+            next: HashMap::new(),
+        };
+        let ip_allow_before_attack = crate::protocol::config::WafRuleGroup {
+            id: 1,
+            name: "ip-bypass".into(),
+            enabled: true,
+            is_global: false,
+            graph: WafGraph {
+                entry: "start".into(),
+                nodes: HashMap::from([
+                    ("start".into(), next_node("start", "ip")),
+                    (
+                        "ip".into(),
+                        WafNode {
+                            node_type: "ip_match".into(),
+                            config: serde_json::json!({"ips": ["192.0.2.1"]}),
+                            next: HashMap::from([
+                                ("true".into(), "allow".into()),
+                                ("false".into(), "attack".into()),
+                            ]),
+                        },
+                    ),
+                    (
+                        "attack".into(),
+                        WafNode {
+                            node_type: "attack_protection".into(),
+                            config: serde_json::json!({
+                                "id": 11,
+                                "name": "strict",
+                                "levels": {"malformed_http": "balanced", "csrf": "balanced"}
+                            }),
+                            next: HashMap::from([
+                                ("true".into(), "allow".into()),
+                                ("false".into(), "block".into()),
+                            ]),
+                        },
+                    ),
+                    ("allow".into(), allow.clone()),
+                    ("block".into(), block.clone()),
+                ]),
+            },
+        };
+        let observe_group = crate::protocol::config::WafRuleGroup {
+            id: 2,
+            name: "observe-only".into(),
+            enabled: true,
+            is_global: false,
+            graph: WafGraph {
+                entry: "attack".into(),
+                nodes: HashMap::from([
+                    (
+                        "attack".into(),
+                        WafNode {
+                            node_type: "attack_protection".into(),
+                            config: serde_json::json!({
+                                "id": 12,
+                                "name": "observe",
+                                "levels": {"sql_injection": "observe"}
+                            }),
+                            next: HashMap::from([
+                                ("true".into(), "allow".into()),
+                                ("false".into(), "block".into()),
+                            ]),
+                        },
+                    ),
+                    ("allow".into(), allow.clone()),
+                    ("block".into(), block.clone()),
+                ]),
+            },
+        };
+        let ip_block_group = crate::protocol::config::WafRuleGroup {
+            id: 3,
+            name: "ip-block".into(),
+            enabled: true,
+            is_global: false,
+            graph: WafGraph {
+                entry: "ip".into(),
+                nodes: HashMap::from([
+                    (
+                        "ip".into(),
+                        WafNode {
+                            node_type: "ip_match".into(),
+                            config: serde_json::json!({"ips": ["198.51.100.9"]}),
+                            next: HashMap::from([
+                                ("true".into(), "block".into()),
+                                ("false".into(), "allow".into()),
+                            ]),
+                        },
+                    ),
+                    ("allow".into(), allow),
+                    ("block".into(), block),
+                ]),
+            },
+        };
+        let mut document = WafDocument {
+            request_whitelist: vec![crate::protocol::config::WafWhitelistEntry {
+                domain: "example.com".into(),
+                path: "/exempt".into(),
+                path_match: crate::protocol::config::WafPathMatch::Exact,
+            }],
+            rule_groups: vec![ip_allow_before_attack, observe_group, ip_block_group],
+            bindings: vec![WafBinding {
+                route_id: route.id,
+                site_name: route.site_name.clone(),
+                rule_group_ids: vec![1],
+            }],
+            ..Default::default()
+        };
+        let waf = waf::compile(&document).unwrap();
+        let base_ctx = RequestContext {
+            method: "POST".into(),
+            path: "/v1/chat/completions".into(),
+            ..context()
+        };
+        let run_precheck =
+            |doc: &WafDocument, r: &Route, ctx: &RequestContext, headers: &http::HeaderMap| {
+                waf.precheck(
+                    doc,
+                    r,
+                    WafRequest {
+                        context: ctx,
+                        headers,
+                        version: http::Version::HTTP_2,
+                        https: true,
+                    },
+                    false,
+                )
+                .unwrap()
+            };
+
+        // 1. Whitelist skips all groups immediately.
+        let exempt_ctx = RequestContext {
+            path: "/exempt".into(),
+            ..base_ctx.clone()
+        };
+        assert_eq!(
+            run_precheck(&document, &route, &exempt_ctx, &http::HeaderMap::new()),
+            WafPrecheck::Complete(WafDecision::Allow, None)
+        );
+
+        // 2. Leading ip_match takes allow and skips attack_protection completely.
+        assert_eq!(
+            run_precheck(&document, &route, &base_ctx, &http::HeaderMap::new()),
+            WafPrecheck::Complete(WafDecision::Allow, None)
+        );
+
+        // 3. Blocking attack_protection hits Phase 1 protocol/CSRF rules without reading body.
+        let non_whitelisted_ip = RequestContext {
+            remote_addr: "203.0.113.10".into(),
+            ..base_ctx.clone()
+        };
+        let mut bad_headers = http::HeaderMap::new();
+        bad_headers.insert("range", http::HeaderValue::from_static("bytes=9-0"));
+        match run_precheck(&document, &route, &non_whitelisted_ip, &bad_headers) {
+            WafPrecheck::Complete(WafDecision::Block { status: 403, .. }, Some(audit)) => {
+                assert_eq!(audit.flow_id, 1);
+                assert!(audit.rules.iter().any(|r| r.id == 920190));
+            }
+            other => panic!("expected Phase 1 block, got {other:?}"),
+        }
+
+        // 4. Blocking attack_protection passing Phase 1 requires body inspection.
+        assert_eq!(
+            run_precheck(
+                &document,
+                &route,
+                &non_whitelisted_ip,
+                &http::HeaderMap::new()
+            ),
+            WafPrecheck::NeedsBody
+        );
+
+        // 5. Observe-only group followed by ip_block still short-circuits to Block in precheck.
+        document.bindings[0].rule_group_ids = vec![2, 3];
+        let ip_blocked_ctx = RequestContext {
+            remote_addr: "198.51.100.9".into(),
+            ..base_ctx.clone()
+        };
+        match run_precheck(&document, &route, &ip_blocked_ctx, &http::HeaderMap::new()) {
+            WafPrecheck::Complete(WafDecision::Block { status: 403, .. }, Some(audit)) => {
+                assert_eq!(audit.flow_id, 3);
+                assert_eq!(audit.reason, "ip_match");
+            }
+            other => panic!("expected group 3 block, got {other:?}"),
+        }
+
+        // 6. Observe-only group with no blocking rule requests body for observe audit only.
+        document.bindings[0].rule_group_ids = vec![2];
+        assert_eq!(
+            run_precheck(&document, &route, &base_ctx, &http::HeaderMap::new()),
+            WafPrecheck::NeedsBody
+        );
+        route.id = 999;
+        assert_eq!(
+            run_precheck(&document, &route, &base_ctx, &http::HeaderMap::new()),
+            WafPrecheck::Complete(WafDecision::Allow, None)
+        );
     }
 }

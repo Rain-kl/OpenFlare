@@ -23,6 +23,10 @@ sidebar: false
 >[4.3.2] 生产环境（`APP_ENV=production`）不再允许 `app.session_secret` / `APP_SESSION_SECRET` 使用空值或默认占位符（如 `change-me-to-a-random-string-in-production`、`changeme`、`secret` 等），否则服务将拒绝启动。若数据库内已存在使用旧密钥加密的凭证（TLS 私钥、DNS 凭证、ACME 密钥与 Cloudflare 令牌），直接更换新密钥会导致旧密文无法解密；需先通过 `rotate-credentials` 完成重加密再以新密钥和 `APP_ENV=production` 启动（若已先修改配置为新密钥，请按下方 `[v4.3.2]` 的迁移步骤临时传入旧密钥与 `APP_ENV=development` 执行迁移）。
 ## [Unreleased]
 
+### 🐛 问题修复
+
+- 修复边缘 WAF 启用攻击防护后超过 64 KiB 的请求体（如长上下文 AI 网关接口、表单与文件上传请求）被直接返回 HTTP 413 的问题，改为两阶段与有界流式检测前 64 KiB 后继续流式转发至路由上限，同时保持分块传输与 HTTP/2 请求体的攻击拦截和审计记录能力。
+
 ### ✨ 新功能
 
 - 新增仅启动配置控制的只读演示模式（`demo_mode` / `DEMO_MODE`），通过外层路由白名单与响应脱敏在免登录状态下开放控制台只读预览，并拦截管理后台、数据修改、主动探测及敏感凭据接口。
