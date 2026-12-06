@@ -5,6 +5,7 @@
     "index",
     "configuration",
     "cli",
+    "mcp-cli-support",
     "api",
     "pingora-benchmark",
     "credits"

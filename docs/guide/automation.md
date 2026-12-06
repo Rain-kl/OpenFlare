@@ -46,6 +46,8 @@ MCP 客户端可在具体的 `tools/call` HTTP 请求上携带 `Idempotency-Key`
 
 ## 3. 常用任务速查
 
+> 全部 41 个 MCP/CLI 契约操作、CLI 扩展命令及控制面功能域的完整支持状态，参见 [MCP 与 CLI 操作支持矩阵](../reference/mcp-cli-support.md)。
+
 | 任务 | CLI 命令（MCP 工具统一前缀 `openflare_`） |
 | :--- | :--- |
 | 创建站点 | 先查 `zone list`/`zone create` 与 `domain create`，再执行 `site create`（HTTPS 需先在 `certificate list` 确认匹配证书） |

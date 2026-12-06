@@ -59,7 +59,7 @@ GOCACHE=/tmp/openflare-go-cache go test ./...
 
 ## 运维 CLI (`openflare`)
 
-面向脚本与运维自动化的 CLI 工具（`cmd/openflare`），支持管理站点、域名区、证书、WAF 规则与探测任务，使用方式详见 [CLI 与 MCP 自动化](../guide/automation.md)。
+面向脚本与运维自动化的 CLI 工具（`cmd/openflare`），支持管理站点、域名区、证书、WAF 规则与探测任务，使用方式详见 [CLI 与 MCP 自动化](../guide/automation.md)，完整操作清单与控制面覆盖情况见 [MCP 与 CLI 操作支持矩阵](./mcp-cli-support.md)。
 
 ```bash
 # 编译运维 CLI 二进制
