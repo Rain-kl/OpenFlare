@@ -117,6 +117,7 @@ struct Engine {
     modsec: ModSecurity,
     rules: HashMap<String, RuleMatch>,
     checks_csrf: bool,
+    can_block: bool,
 }
 
 pub(crate) fn attack_rule_catalog() -> Result<serde_json::Value> {
@@ -166,6 +167,7 @@ impl EnginePool {
                 let engine = Arc::new(Engine {
                     modsec: ModSecurity::new(ruleset),
                     checks_csrf: rules.contains_key("11151") || rules.contains_key("11152"),
+                    can_block: rules.values().any(|rule| rule.level != "observe"),
                     rules,
                 });
                 self.engines.insert(key, Arc::clone(&engine));
@@ -184,12 +186,37 @@ impl Detector {
         !self.compiled.rules.is_empty()
     }
 
+    pub fn can_block(&self) -> bool {
+        self.compiled.can_block
+    }
+
     pub fn inspect(
         &self,
         context: &RequestContext,
         headers: &http::HeaderMap,
         version: http::Version,
         https: bool,
+    ) -> Result<Vec<RuleMatch>> {
+        self.inspect_phase(context, headers, version, https, Some(&context.body))
+    }
+
+    pub fn inspect_headers(
+        &self,
+        context: &RequestContext,
+        headers: &http::HeaderMap,
+        version: http::Version,
+        https: bool,
+    ) -> Result<Vec<RuleMatch>> {
+        self.inspect_phase(context, headers, version, https, None)
+    }
+
+    fn inspect_phase(
+        &self,
+        context: &RequestContext,
+        headers: &http::HeaderMap,
+        version: http::Version,
+        https: bool,
+        body: Option<&[u8]>,
     ) -> Result<Vec<RuleMatch>> {
         if !self.active() {
             return Ok(Vec::new());
@@ -225,8 +252,10 @@ impl Detector {
             tx.add_request_header("host", &context.authority)?;
         }
         tx.process_request_headers()?;
-        tx.append_request_body(&context.body)?;
-        tx.process_request_body()?;
+        if let Some(body) = body {
+            tx.append_request_body(body)?;
+            tx.process_request_body()?;
+        }
         let mut matches: Vec<_> = tx
             .matched_rules()
             .iter()
@@ -606,5 +635,102 @@ mod tests {
             .inspect(&request, &headers, Version::HTTP_2, true)
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn can_block_and_header_or_truncated_prefix_inspection_behave_safely() {
+        let mut pool = EnginePool::default();
+        let observe_only = pool
+            .compile(
+                None,
+                CATEGORIES
+                    .into_iter()
+                    .map(|category| (category.into(), Level::Observe))
+                    .collect(),
+                Default::default(),
+            )
+            .unwrap();
+        assert!(!observe_only.can_block());
+
+        let mixed = pool
+            .compile(
+                None,
+                HashMap::from([
+                    ("sql_injection".into(), Level::Observe),
+                    ("malformed_http".into(), Level::Balanced),
+                    ("csrf".into(), Level::Balanced),
+                    ("xxe".into(), Level::Essential),
+                ]),
+                BTreeMap::from([(934180, RuleOverride::Enabled)]),
+            )
+            .unwrap();
+        assert!(mixed.can_block());
+
+        let mut headers = HeaderMap::new();
+        headers.insert("range", HeaderValue::from_static("bytes=9-0"));
+        headers.insert("cookie", HeaderValue::from_static("session=abc"));
+        headers.insert("origin", HeaderValue::from_static("https://other.test"));
+        let header_request = RequestContext {
+            method: "POST".into(),
+            path: "/v1/chat/completions".into(),
+            host: "example.test".into(),
+            authority: "example.test".into(),
+            ..RequestContext::default()
+        };
+        let header_matches = mixed
+            .inspect_headers(&header_request, &headers, Version::HTTP_2, true)
+            .unwrap();
+        assert!(header_matches.iter().any(|rule| rule.id == 920190));
+        assert!(header_matches.iter().any(|rule| rule.id == 11151));
+
+        // Truncated >64 KiB JSON prefix (missing closing brace) must neither error nor false-positive.
+        let mut json_headers = HeaderMap::new();
+        json_headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        let mut truncated_json = br#"{"messages":[{"role":"user","content":""#.to_vec();
+        truncated_json.resize(64 * 1024, b'a');
+        let truncated_req = RequestContext {
+            method: "POST".into(),
+            path: "/v1/chat/completions".into(),
+            host: "example.test".into(),
+            authority: "example.test".into(),
+            body: truncated_json,
+            ..RequestContext::default()
+        };
+        assert!(mixed
+            .inspect(&truncated_req, &json_headers, Version::HTTP_2, true)
+            .unwrap()
+            .is_empty());
+
+        // Attack payload inside an inspected 64 KiB prefix still triggers detection.
+        let mut xxe_headers = HeaderMap::new();
+        xxe_headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/xml"));
+        let mut xxe_prefix = br#"<!DOCTYPE x [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><root>"#.to_vec();
+        xxe_prefix.resize(64 * 1024, b'x');
+        let xxe_req = RequestContext {
+            body: xxe_prefix,
+            ..truncated_req.clone()
+        };
+        assert!(mixed
+            .inspect(&xxe_req, &xxe_headers, Version::HTTP_11, true)
+            .unwrap()
+            .iter()
+            .any(|rule| rule.id == 11071));
+
+        let mut form_headers = HeaderMap::new();
+        form_headers.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/x-www-form-urlencoded"),
+        );
+        let mut form_prefix = b"template=%7B%25%20sample%20%25%7D&pad=".to_vec();
+        form_prefix.resize(64 * 1024, b'a');
+        let form_req = RequestContext {
+            body: form_prefix,
+            ..truncated_req
+        };
+        assert!(mixed
+            .inspect(&form_req, &form_headers, Version::HTTP_11, true)
+            .unwrap()
+            .iter()
+            .any(|rule| rule.id == 934180));
     }
 }

@@ -11,6 +11,25 @@ use std::{sync::Arc, time::Instant};
 const MAX_INSPECTED_BODY_BYTES: usize = 64 * 1024;
 const COMPUTE_REQUEST_BYTES: u64 = 1 << 20;
 
+#[derive(Debug)]
+pub(super) struct DeferredWaf {
+    context: RequestContext,
+    pow_valid: bool,
+    buffer: Vec<u8>,
+}
+
+#[derive(Debug)]
+pub(super) enum DeferredWafResponse {
+    Block {
+        status: u16,
+        body: String,
+    },
+    Takeover {
+        pow: Box<crate::protocol::config::PoWConfig>,
+        context: Box<RequestContext>,
+    },
+}
+
 impl ProxyService {
     pub(super) async fn handle_request(
         &self,
@@ -86,7 +105,7 @@ impl ProxyService {
             session.respond_error(413).await?;
             return Ok(true);
         }
-        let context = build_request_context(
+        let mut context = build_request_context(
             session,
             &host,
             &ctx.remote_addr,
@@ -126,46 +145,76 @@ impl ProxyService {
                 ctx.pow_cookie = Some(policy::session_cookie(token, ttl, ctx.https));
             }
         }
-        let request = policy::WafRequest {
-            context: &context,
-            headers: &session.req_header().headers,
-            version: session.req_header().version,
-            https: ctx.https,
-        };
-        let decision =
-            match config
-                .waf
-                .execute(&config.config.waf, route, request, pow_session.is_some())
-            {
-                Ok((decision, audit)) => {
-                    ctx.waf = audit.map(|mut audit| {
-                        let has_body = !context.body.is_empty()
-                            || !session.as_downstream_mut().is_body_empty();
-                        audit.request = Some(super::request_preview::capture(
-                            session.req_header(),
-                            &context.body,
-                            has_body,
-                        ));
-                        audit
-                    });
-                    decision
+        let pages_api = route.pages.as_ref().is_some_and(|deployment| {
+            crate::pages::pages_api_target(deployment, &context.path).is_some()
+        });
+        let has_body = !login && !session.as_downstream_mut().is_body_empty();
+        let mut defer_waf = false;
+        let mut body_truncated = false;
+        let precheck_done = if has_body {
+            match config.waf.precheck(
+                &config.config.waf,
+                route,
+                waf_request(session, &context, ctx.https),
+                pow_session.is_some(),
+            ) {
+                Ok(policy::WafPrecheck::Complete(decision, audit)) => {
+                    Some((decision, audit.map(|b| *b), true))
                 }
-                Err(error) => {
-                    tracing::error!(site = %route.site_name, error, "WAF graph execution failed");
-                    session.respond_error(500).await?;
+                Ok(policy::WafPrecheck::NeedsBody) => {
+                    let pages_local = route.is_pages() && !pages_api;
+                    let fits_retry_buffer =
+                        content_length.is_some_and(|size| size <= MAX_INSPECTED_BODY_BYTES as u64);
+                    if fits_retry_buffer || pages_local {
+                        body_truncated =
+                            read_sync_waf_body(session, &mut context, pages_local).await?;
+                        None
+                    } else {
+                        defer_waf = true;
+                        None
+                    }
+                }
+                Err(error) => return respond_waf_error(session, route, &error).await,
+            }
+        } else {
+            None
+        };
+        let waf_result = match precheck_done {
+            Some(done) => Some(done),
+            None if defer_waf => None,
+            None => match config.waf.execute(
+                &config.config.waf,
+                route,
+                waf_request(session, &context, ctx.https),
+                pow_session.is_some(),
+            ) {
+                Ok((decision, audit)) => {
+                    Some((decision, audit, has_body || !context.body.is_empty()))
+                }
+                Err(error) => return respond_waf_error(session, route, &error).await,
+            },
+        };
+        if let Some((decision, audit, preview_has_body)) = waf_result {
+            if let Some(audit) = audit {
+                ctx.waf = Some(attach_waf_audit(
+                    audit,
+                    session.req_header(),
+                    &context.body,
+                    preview_has_body,
+                    body_truncated,
+                ));
+            }
+            match decision {
+                policy::WafDecision::Allow => {}
+                policy::WafDecision::Block { status, body } => {
+                    let _ = session
+                        .respond_error_with_body(status, body.into_bytes().into())
+                        .await;
                     return Ok(true);
                 }
-            };
-        match decision {
-            policy::WafDecision::Allow => {}
-            policy::WafDecision::Block { status, body } => {
-                let _ = session
-                    .respond_error_with_body(status, body.into_bytes().into())
-                    .await;
-                return Ok(true);
-            }
-            policy::WafDecision::Takeover(pow) => {
-                return self.issue_pow(session, route, &pow, page, &context).await;
+                policy::WafDecision::Takeover(pow) => {
+                    return self.issue_pow(session, route, &pow, page, &context).await;
+                }
             }
         }
         if login {
@@ -188,9 +237,6 @@ impl ProxyService {
             );
             return respond_policy_decision(session, decision).await;
         }
-        let pages_api = route.pages.as_ref().is_some_and(|deployment| {
-            crate::pages::pages_api_target(deployment, &context.path).is_some()
-        });
         if policy::pow_required(route, &context, pow_session.is_some()) {
             if let Some(pow) = route.pow.as_ref() {
                 return self.issue_pow(session, route, pow, page, &context).await;
@@ -277,7 +323,162 @@ impl ProxyService {
                     })?;
             }
         }
+        if defer_waf {
+            ctx.deferred_waf = Some(DeferredWaf {
+                context,
+                pow_valid: pow_session.is_some(),
+                buffer: Vec::new(),
+            });
+        }
         Ok(false)
+    }
+
+    pub(super) fn filter_request_body_waf(
+        &self,
+        session: &mut Session,
+        body: &mut Option<bytes::Bytes>,
+        end: bool,
+        ctx: &mut RequestLogContext,
+    ) -> Result<()> {
+        let Some(pending) = ctx.deferred_waf.as_mut() else {
+            return Ok(());
+        };
+        let incoming = body.as_deref().unwrap_or(&[]);
+        let zero_copy =
+            pending.buffer.is_empty() && (end || incoming.len() >= MAX_INSPECTED_BODY_BYTES);
+        if !zero_copy {
+            pending.buffer.extend_from_slice(incoming);
+            if !end && pending.buffer.len() < MAX_INSPECTED_BODY_BYTES {
+                *body = Some(bytes::Bytes::new());
+                return Ok(());
+            }
+        }
+        let mut pending = ctx.deferred_waf.take().expect("checked deferred_waf");
+        let buffered = std::mem::take(&mut pending.buffer);
+        let slice = if zero_copy { incoming } else { &buffered };
+        let truncated = slice.len() > MAX_INSPECTED_BODY_BYTES || !end;
+        pending
+            .context
+            .body
+            .extend_from_slice(&slice[..slice.len().min(MAX_INSPECTED_BODY_BYTES)]);
+        if let Err(err) = finish_deferred_waf(session, pending, truncated, ctx) {
+            *body = None;
+            return Err(err);
+        }
+        if !zero_copy && !buffered.is_empty() {
+            *body = Some(bytes::Bytes::from(buffered));
+        }
+        Ok(())
+    }
+}
+
+fn waf_request<'a>(
+    session: &'a Session,
+    context: &'a RequestContext,
+    https: bool,
+) -> policy::WafRequest<'a> {
+    policy::WafRequest {
+        context,
+        headers: &session.req_header().headers,
+        version: session.req_header().version,
+        https,
+    }
+}
+
+async fn read_sync_waf_body(
+    session: &mut Session,
+    context: &mut RequestContext,
+    pages_local: bool,
+) -> Result<bool> {
+    if !pages_local {
+        // Pingora replays the inspected body from its bounded retry buffer on proxying.
+        session.as_downstream_mut().enable_retry_buffering();
+    }
+    while let Some(chunk) = session.as_downstream_mut().read_request_body().await? {
+        let remaining = MAX_INSPECTED_BODY_BYTES.saturating_sub(context.body.len());
+        if chunk.len() > remaining {
+            if pages_local {
+                context.body.extend_from_slice(&chunk[..remaining]);
+                return Ok(true);
+            }
+            return Err(Error::explain(HTTPStatus(413), "request body is too large"));
+        }
+        context.body.extend_from_slice(&chunk);
+    }
+    Ok(false)
+}
+
+async fn respond_waf_error(
+    session: &mut Session,
+    route: &crate::protocol::config::Route,
+    error: &str,
+) -> Result<bool> {
+    tracing::error!(site = %route.site_name, error, "WAF graph execution failed");
+    session.respond_error(500).await?;
+    Ok(true)
+}
+
+fn attach_waf_audit(
+    mut audit: policy::WafAudit,
+    req: &pingora_http::RequestHeader,
+    body: &[u8],
+    has_body: bool,
+    body_truncated: bool,
+) -> policy::WafAudit {
+    let mut preview = super::request_preview::capture(req, body, has_body);
+    preview.truncated |= body_truncated;
+    audit.request = Some(preview);
+    audit
+}
+
+fn finish_deferred_waf(
+    session: &Session,
+    mut pending: DeferredWaf,
+    truncated: bool,
+    ctx: &mut RequestLogContext,
+) -> Result<()> {
+    let Some(snapshot) = ctx.snapshot.as_ref() else {
+        return Err(Error::explain(HTTPStatus(503), "configuration is not ready").into_down());
+    };
+    let Some(route) = snapshot.route_for_host(&ctx.host) else {
+        return Err(Error::explain(HTTPStatus(503), "configuration is not ready").into_down());
+    };
+    let request = waf_request(session, &pending.context, ctx.https);
+    let (decision, audit) = match snapshot.waf.execute(
+        &snapshot.config.waf,
+        route,
+        request,
+        pending.pow_valid,
+    ) {
+        Ok(result) => result,
+        Err(error) => {
+            tracing::error!(site = %route.site_name, error, "WAF graph execution failed");
+            return Err(Error::explain(HTTPStatus(500), "WAF graph execution failed").into_down());
+        }
+    };
+    if let Some(audit) = audit {
+        ctx.waf = Some(attach_waf_audit(
+            audit,
+            session.req_header(),
+            &pending.context.body,
+            true,
+            truncated,
+        ));
+    }
+    match decision {
+        policy::WafDecision::Allow => Ok(()),
+        policy::WafDecision::Block { status, body } => {
+            ctx.deferred_waf_response = Some(DeferredWafResponse::Block { status, body });
+            Err(Error::explain(HTTPStatus(status), "request blocked by WAF").into_down())
+        }
+        policy::WafDecision::Takeover(pow) => {
+            pending.context.body.clear();
+            ctx.deferred_waf_response = Some(DeferredWafResponse::Takeover {
+                pow,
+                context: Box::new(pending.context),
+            });
+            Err(Error::explain(HTTPStatus(200), "WAF PoW challenge").into_down())
+        }
     }
 }
 
@@ -364,24 +565,16 @@ async fn build_request_context(
         .unwrap_or(host)
         .to_owned();
     let login = route.site_auth_ttl_hours != 0 && path == SITE_AUTH_PATH;
-    let inspect =
-        config.waf.inspects(&config.config.waf, route) && !config.waf.is_whitelisted(host, &path);
     let mut body = Vec::new();
-    if (login || inspect) && !session.as_downstream_mut().is_body_empty() {
-        let max = if login {
-            8192
-        } else {
-            MAX_INSPECTED_BODY_BYTES
-        };
-        if request_content_length(session).is_some_and(|size| size > max as u64) {
+    if login && !session.as_downstream_mut().is_body_empty() {
+        const MAX_LOGIN_BODY_BYTES: usize = 8192;
+        if request_content_length(session)
+            .is_some_and(|size| size > MAX_LOGIN_BODY_BYTES as u64)
+        {
             return Err(Error::explain(HTTPStatus(413), "request body is too large"));
         }
-        if !login {
-            // Pingora replays the inspected body from its bounded retry buffer on proxying.
-            session.as_downstream_mut().enable_retry_buffering();
-        }
         while let Some(chunk) = session.as_downstream_mut().read_request_body().await? {
-            if body.len().saturating_add(chunk.len()) > max {
+            if body.len().saturating_add(chunk.len()) > MAX_LOGIN_BODY_BYTES {
                 return Err(Error::explain(HTTPStatus(413), "request body is too large"));
             }
             body.extend_from_slice(&chunk);

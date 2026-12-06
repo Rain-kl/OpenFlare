@@ -60,6 +60,8 @@ pub struct RequestLogContext {
     permit: Option<policy::RequestPermit>,
     pow_cookie: Option<String>,
     waf: Option<policy::WafAudit>,
+    deferred_waf: Option<request::DeferredWaf>,
+    deferred_waf_response: Option<request::DeferredWafResponse>,
 }
 
 impl Default for RequestLogContext {
@@ -93,6 +95,8 @@ impl Default for RequestLogContext {
             permit: None,
             pow_cookie: None,
             waf: None,
+            deferred_waf: None,
+            deferred_waf_response: None,
         }
     }
 }
@@ -195,6 +199,10 @@ impl ProxyHttp for ProxyService {
         client_reused: bool,
     ) -> Box<Error> {
         let mut error = error.more_context(format!("Peer: {peer}"));
+        if ctx.deferred_waf_response.is_some() || matches!(error.etype(), HTTPStatus(_)) {
+            error.set_retry(false);
+            return error;
+        }
         if ctx.compute_deployment.is_some() {
             if let Some(attempt) = ctx
                 .remote_compute
@@ -302,7 +310,7 @@ impl ProxyHttp for ProxyService {
         &self,
         session: &mut Session,
         body: &mut Option<bytes::Bytes>,
-        _: bool,
+        end: bool,
         ctx: &mut Self::CTX,
     ) -> Result<()> {
         if session.was_upgraded() {
@@ -312,12 +320,14 @@ impl ProxyHttp for ProxyService {
             .request_bytes
             .saturating_add(body.as_ref().map_or(0, |chunk| chunk.len() as u64));
         if ctx.request_limit != 0 && ctx.request_bytes > ctx.request_limit {
+            ctx.deferred_waf = None;
             return Err(Error::explain(
                 HTTPStatus(413),
                 "request body exceeds the configured limit",
-            ));
+            )
+            .into_down());
         }
-        Ok(())
+        self.filter_request_body_waf(session, body, end, ctx)
     }
 
     async fn response_filter(
@@ -354,6 +364,9 @@ impl ProxyHttp for ProxyService {
     }
 
     fn request_cache_filter(&self, session: &mut Session, ctx: &mut Self::CTX) -> Result<()> {
+        if ctx.deferred_waf.is_some() {
+            return Ok(());
+        }
         if let Some(snapshot) = ctx.snapshot.as_ref() {
             if let Some(policy) = snapshot.config.cache.as_ref() {
                 if let Some(route) = snapshot
@@ -500,6 +513,7 @@ impl ProxyHttp for ProxyService {
         ctx: &mut Self::CTX,
     ) -> Result<()> {
         self.prepare_upstream_request(session, request, ctx).await?;
+        ctx.request_bytes = 0;
         ctx.cache_validation = None;
         ctx.cache_validation_changed_vary = false;
         ctx.cache_request_sent_at = session.cache.enabled().then(Instant::now);

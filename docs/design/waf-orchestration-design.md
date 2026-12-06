@@ -35,11 +35,11 @@ OpenFlare WAF 基于可视化有向无环图（DAG）编排规则，控制面校
 | **IP 匹配 (`ip_match`)** | 可多个 | `>= 1` | `true`、`false` | 配置直填 IP、CIDR 与引用 IP 组 ID（匹配为 `true` 或按连线决定拦截/放行） |
 | **地域匹配 (`geo_match`)** | 可多个 | `>= 1` | `true`、`false` | 国家代码与 ISO 3166-2 一级行政区代码 |
 | **UA 检查 (`ua_check`)** | 可多个 | `>= 1` | `true`、`false` | 求值顺序：要求携带 UA → 屏蔽爬虫/非正常 UA/自定义子串 → 浏览器/OS 白名单（`and`/`or`） |
-| **攻击防护 (`attack_protection`)** | 可多个 | `>= 1` | `true`、`false` | 选择攻击防护规则组（支持 17 类 OWASP CRS 请求规则分类、`off`/`observe`/`essential`/`balanced`/`strict` 档位及单规则覆盖），`zentinel-modsec` 检测 URI、请求头及上限 `64 KiB` 的请求体；仅观察模式走 `true` 并记审计日志，命中拦截条件走 `false` |
+| **攻击防护 (`attack_protection`)** | 可多个 | `>= 1` | `true`、`false` | 选择攻击防护规则组（支持 17 类 OWASP CRS 请求规则分类、`off`/`observe`/`essential`/`balanced`/`strict` 档位及单规则覆盖），`zentinel-modsec` 对 URI、请求头及前 `64 KiB` 请求体执行两阶段或有界流式检测；仅观察模式走 `true` 并记审计日志，命中拦截条件走 `false` |
 | **旧 PoW（兼容）** | 保留已有节点 | `>= 1` | `next` | 算法、难度、会话 TTL、挑战 TTL；已配置独立站点 PoW 时自动跳过 |
 
 > [!NOTE]
-> `attack_protection` 加载请求阶段规则（映射至 OpenFlare 17 个类别），不启用响应体检测或 CRS 异常评分累计模式，并补充 XXE 与 ASP 代码注入检测规则。同一快照内相同级别组合的检测节点共享编译结果以控制内存开销。
+> `attack_protection` 加载请求阶段规则（映射至 OpenFlare 17 个类别），不启用响应体检测或 CRS 异常评分累计模式，并补充 XXE 与 ASP 代码注入检测规则。同一快照内相同级别组合的检测节点共享编译结果以控制内存开销。请求预检首先在 `request_filter` 执行前置节点与请求头阶段规则；仅当命中未短路的活跃检测节点且存在请求体时读取载荷——`Content-Length <= 64 KiB` 同步检测并交由 Pingora 重试缓冲回放，超过 `64 KiB` 或无 `Content-Length`（分块传输、HTTP/2）的请求则在 `request_body_filter` 缓冲前 `64 KiB` 并在首个请求体字节发往源站前完成检测，放行后继续流式转发剩余字节至路由请求体上限（不再返回 413）。
 
 ---
 
