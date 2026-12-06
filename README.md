@@ -11,6 +11,8 @@
 
 **[English](./README.md) | [简体中文](./README.zh-CN.md)**
 
+**[Launch the live demo](https://killercoda.com/openflare/scenario/playground-en)**
+
 <p align="center">
   <a href="https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/LICENSE">
     <img src="https://img.shields.io/github/license/Rain-kl/OpenFlare?color=brightgreen" alt="license">
