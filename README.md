@@ -14,9 +14,6 @@
 **[Live Demo](https://killercoda.com/openflare/scenario/playground-en)**
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/LICENSE">
-    <img src="https://img.shields.io/github/license/Rain-kl/OpenFlare?color=brightgreen" alt="license">
-  </a>
   <a href="https://github.com/Rain-kl/OpenFlare/releases/latest">
     <img src="https://img.shields.io/github/v/release/Rain-kl/OpenFlare?color=brightgreen&include_prereleases" alt="release">
   </a>
