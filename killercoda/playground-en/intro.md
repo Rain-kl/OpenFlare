@@ -1,9 +1,7 @@
-Welcome to the **OpenFlare** interactive playground.
+**[Open the OpenFlare console]({{TRAFFIC_HOST1_3000}})**
 
-Killercoda provisions a dedicated, disposable Linux virtual machine for your session (automatically cleaned up after expiration) and runs a complete OpenFlare stack inside containers:
+Your session automatically starts its own OpenFlare control plane, Edge node, and demo origin. Open the link above when the terminal reports that the console is ready.
 
-- **OpenFlare Server** (`:3000`): Control plane UI and HTTP API backed by built-in SQLite and Valkey.
-- **OpenFlare Edge** (`:8080`): A live edge gateway (`killercoda-edge-01`) connected to the control plane with live snapshot sync.
-- **Demo Origin**: A local Nginx upstream serving `/` and an upstream header echo endpoint at `/headers`.
+Username `admin` · Password `12345678`
 
-Unlike a shared read-only preview, this instance gives you full administrative read-write access. Once the terminal on the right reports **OpenFlare Sandbox is ready**, select **START** to proceed.
+You can edit settings as soon as you sign in. Select **START** if you want the walkthrough for proxy requests, access logs, and live configuration updates.
