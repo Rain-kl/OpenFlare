@@ -44,7 +44,12 @@ OpenFlare 是一套完全开源的 CDN 平台, 它能提供分布式缓存、DNS
 ---
 
 
-## 📊 横向对比：传统 Nginx vs Nginx Proxy Manager vs OpenFlare
+## 📚 官方文档
+
+**[https://openflare.cc](https://openflare.cc)**
+
+
+## 📊 横向对比
 
 | 维度 | 传统 Nginx (`nginx.conf`) | Nginx Proxy Manager (NPM) | **OpenFlare** |
 | :--- | :--- | :--- | :--- |
@@ -55,6 +60,15 @@ OpenFlare 是一套完全开源的 CDN 平台, 它能提供分布式缓存、DNS
 | **内网穿透 (Tunnels)** | 需要额外集成第三方工具 | 不支持 | 内置 `openflared` 穿透隧道，无需开放入站端口 |
 | **WAF 与安全防护** | 需要自行编译和配置 ModSecurity | 仅基础 Exploits 规则 | 动态 WAF、国家级 GeoIP、基于校验和同步的 IP 组 |
 | **静态 Pages 托管** | 手动上传并配置静态目录 | 仅静态文件代理 | 自动拉取 GitHub Release 并支持版本回滚 |
+
+## 部署要求
+
+| 组件 | 最低硬件配置 | 说明 |
+| :--- | :--- | :--- |
+| **Server 主控** | 1 核 CPU / 2 GB 内存 / 20 GB 磁盘 | 按访问日志存储时长和吞吐量扩展 |
+| **Edge 节点** | 1 核 CPU / 512 MB 内存 / 2 GB 磁盘 | 取决于并发代理量与 WAF 规则量 |
+| **OpenFlare DNS (SmartDNS)** | 1 核 CPU / 256 MB 内存 / 1 GB 磁盘  | 独立权威解析节点，支持离线快照容灾 |
+| **OpenFlared 客户端** | 1 核 CPU / 256 MB 内存 / 1 GB 磁盘  | 内存占用低，保持网络连接畅通即可 |
 
 ---
 
@@ -113,12 +127,6 @@ flowchart TD
 
 ### 仪表盘与实时观测
 ![OpenFlare 仪表盘总览](./docs/assets/images/dashboard-overview.png)
-
-### 边缘 WAF 与访问控制
-![OpenFlare WAF 防护](./docs/assets/images/waf-rule-graph.png)
-
-### 访问日志与流量观测
-![OpenFlare 访问日志概览](./docs/assets/images/access-logs.png)
 
 ---
 
@@ -205,23 +213,6 @@ curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/inst
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/update-openflare-edge.sh | sudo bash
 ```
-
-## 📚 官方文档
-
-完整配置与部署说明见官方文档：**[https://openflare.cc](https://openflare.cc)**
-
-
-<details>
-<summary><b>🔍 查看各组件最低硬件配置要求</b></summary>
-
-| 组件 | 最低硬件配置 | 说明 |
-| :--- | :--- | :--- |
-| **Server 主控** | 1 核 CPU / 2 GB 内存 / 20 GB 磁盘 | 按访问日志存储时长和吞吐量扩展 |
-| **Edge 节点** | 1 核 CPU / 512 MB 内存 / 2 GB 磁盘 | 取决于并发代理量与 WAF 规则量 |
-| **OpenFlare DNS (SmartDNS)** | 1 核 CPU / 256 MB 内存 / 1 GB 磁盘  | 独立权威解析节点，支持离线快照容灾 |
-| **OpenFlared 客户端** | 1 核 CPU / 256 MB 内存 / 1 GB 磁盘  | 内存占用低，保持网络连接畅通即可 |
-
-</details>
 
 ---
 
