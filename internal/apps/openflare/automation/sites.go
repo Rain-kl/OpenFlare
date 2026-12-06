@@ -118,6 +118,152 @@ type CreateSiteBody struct {
 	EnableHTTPS bool `json:"enable_https" binding:"required"`
 }
 
+// SiteDetail extends SiteSummary with non-secret upstream binding metadata.
+type SiteDetail struct {
+	SiteSummary
+	OriginID             string `json:"origin_id,omitempty"`
+	PagesProjectID       string `json:"pages_project_id,omitempty"`
+	ComputeProjectID     string `json:"compute_project_id,omitempty"`
+	ComputeRegionID      string `json:"compute_region_id,omitempty"`
+	TunnelID             string `json:"tunnel_id,omitempty"`
+	TunnelTargetAddr     string `json:"tunnel_target_addr,omitempty"`
+	TunnelTargetProtocol string `json:"tunnel_target_protocol,omitempty"`
+}
+
+// ZoneOverview describes one Zone and its registered domains.
+type ZoneOverview struct {
+	Zone    ZoneSummary     `json:"zone"`
+	Domains []DomainSummary `json:"domains"`
+}
+
+// ZoneDeleted confirms removal of an empty Zone.
+type ZoneDeleted struct {
+	ZoneID string `json:"zone_id"`
+	State  string `json:"state"`
+}
+
+// DomainDeleted confirms removal of an unbound domain record.
+type DomainDeleted struct {
+	DomainRecordID string `json:"domain_record_id"`
+	State          string `json:"state"`
+}
+
+// CleanupDomainsResult reports how many unlinked domains were deleted from a Zone.
+type CleanupDomainsResult struct {
+	ZoneID       string `json:"zone_id"`
+	DeletedCount int64  `json:"deleted_count"`
+	State        string `json:"state"`
+}
+
+// SiteDeleted confirms removal of a website.
+type SiteDeleted struct {
+	SiteID string `json:"site_id"`
+	State  string `json:"state"`
+}
+
+// UpdateDomainBody updates hostname and certificate binding on an existing domain record.
+type UpdateDomainBody struct {
+	// Exact hostname such as www.example.com, or an explicit wildcard such as *.example.com.
+	Hostname string `json:"hostname" binding:"required" minLength:"1" maxLength:"253"`
+	// Certificate record ID from openflare_certificate_list; omit or pass empty string to clear.
+	CertificateID string `json:"certificate_id"`
+}
+
+// CreateAppSiteBody creates a compute, pages, or tunnel backed website.
+type CreateAppSiteBody struct {
+	// Unique display name for the new site.
+	SiteName string `json:"site_name" binding:"required" minLength:"1" maxLength:"128"`
+	// Unbound domain record IDs from openflare_domain_list.
+	DomainRecordIDs []string `json:"domain_record_ids" binding:"required"`
+	// Upstream backend type: compute, pages, or tunnel.
+	UpstreamType string `json:"upstream_type" binding:"required" enums:"compute,pages,tunnel"`
+	// Whether the site serves traffic on creation (defaults to true).
+	Enabled *bool `json:"enabled,omitempty"`
+	// Enable browser-facing HTTPS (requires covering certificates on each bound domain).
+	EnableHTTPS bool `json:"enable_https" binding:"required"`
+	// Redirect HTTP requests to HTTPS (requires enable_https).
+	RedirectHTTP bool `json:"redirect_http,omitempty"`
+	// Compute project ID when upstream_type is compute.
+	ComputeProjectID string `json:"compute_project_id,omitempty"`
+	// Optional Compute region tag ID (0 or omitted for main region).
+	ComputeRegionID string `json:"compute_region_id,omitempty"`
+	// Pages project ID when upstream_type is pages.
+	PagesProjectID string `json:"pages_project_id,omitempty"`
+	// Tunnel ID when upstream_type is tunnel.
+	TunnelID string `json:"tunnel_id,omitempty"`
+	// Tunnel target host:port when upstream_type is tunnel.
+	TunnelTargetAddr string `json:"tunnel_target_addr,omitempty" maxLength:"255"`
+	// Tunnel target protocol (http or https) when upstream_type is tunnel.
+	TunnelTargetProtocol string `json:"tunnel_target_protocol,omitempty" enums:"http,https"`
+	// Optional JSON object string of tunnel forwarding options.
+	TunnelOptionsJSON string `json:"tunnel_options_json,omitempty" maxLength:"4096"`
+}
+
+// UpdateSiteBody replaces core routing, domain bindings, and upstream target for an existing site.
+type UpdateSiteBody struct {
+	// Display name for the site.
+	SiteName string `json:"site_name" binding:"required" minLength:"1" maxLength:"128"`
+	// Complete replacement list of domain record IDs bound to this site (must be non-empty).
+	DomainRecordIDs []string `json:"domain_record_ids" binding:"required"`
+	// Upstream backend type: direct, compute, pages, or tunnel.
+	UpstreamType string `json:"upstream_type" binding:"required" enums:"direct,compute,pages,tunnel"`
+	// Whether the site is enabled.
+	Enabled bool `json:"enabled" binding:"required"`
+	// Whether browser-facing HTTPS is enabled.
+	EnableHTTPS bool `json:"enable_https" binding:"required"`
+	// Redirect HTTP to HTTPS (requires enable_https).
+	RedirectHTTP bool `json:"redirect_http,omitempty"`
+	// Direct HTTP(S) upstream URLs when upstream_type is direct (unless origin_id is used).
+	Upstreams []string `json:"upstreams,omitempty"`
+	// Optional shared origin ID when upstream_type is direct.
+	OriginID string `json:"origin_id,omitempty"`
+	// Optional upstream Host header override for direct sites.
+	OriginHost string `json:"origin_host,omitempty" maxLength:"253"`
+	// Compute project ID when upstream_type is compute.
+	ComputeProjectID string `json:"compute_project_id,omitempty"`
+	// Optional Compute region tag ID.
+	ComputeRegionID string `json:"compute_region_id,omitempty"`
+	// Pages project ID when upstream_type is pages.
+	PagesProjectID string `json:"pages_project_id,omitempty"`
+	// Tunnel ID when upstream_type is tunnel.
+	TunnelID string `json:"tunnel_id,omitempty"`
+	// Tunnel target host:port when upstream_type is tunnel.
+	TunnelTargetAddr string `json:"tunnel_target_addr,omitempty" maxLength:"255"`
+	// Tunnel target protocol (http or https) when upstream_type is tunnel.
+	TunnelTargetProtocol string `json:"tunnel_target_protocol,omitempty" enums:"http,https"`
+	// Optional JSON object string of tunnel forwarding options.
+	TunnelOptionsJSON string `json:"tunnel_options_json,omitempty" maxLength:"4096"`
+}
+
+func registerSiteBindings(handlers map[string]operationFunc) {
+	handlers["openflare_zone_list"] = listZones
+	handlers["openflare_zone_create"] = createZone
+	handlers["openflare_zone_update"] = updateZone
+	handlers["openflare_zone_delete"] = deleteZone
+	handlers["openflare_zone_overview"] = getZoneOverview
+	handlers["openflare_zone_stats"] = getZoneStats
+	handlers["openflare_domain_list"] = listDomains
+	handlers["openflare_domain_create"] = createDomain
+	handlers["openflare_domain_update"] = updateDomain
+	handlers["openflare_domain_delete"] = deleteDomain
+	handlers["openflare_domain_cleanup_unlinked"] = cleanupUnlinkedDomains
+	handlers["openflare_certificate_list"] = listCertificates
+	handlers["openflare_site_list"] = listSites
+	handlers["openflare_site_overview"] = siteOverview
+	handlers["openflare_site_get"] = getSite
+	handlers["openflare_site_create"] = createSite
+	handlers["openflare_site_create_app"] = createAppSite
+	handlers["openflare_site_update"] = updateSite
+	handlers["openflare_site_delete"] = deleteSite
+	handlers["openflare_site_bind_domain"] = bindDomain
+	handlers["openflare_site_set_upstreams"] = setUpstreams
+	handlers["openflare_site_get_settings"] = getSiteSettings
+	handlers["openflare_site_patch_settings"] = patchSiteSettings
+	handlers["openflare_site_set_auth"] = setSiteAuth
+	handlers["openflare_site_get_pow"] = getSitePoW
+	handlers["openflare_site_set_pow"] = setSitePoW
+}
+
 // SetUpstreamsBody replaces one site's direct upstreams.
 type SetUpstreamsBody struct {
 	// Complete replacement list of direct HTTP(S) origin URLs without credentials, query strings or fragments. Multiple upstreams must share a scheme and have no path prefix.
@@ -157,6 +303,7 @@ func summarizeSite(view *proxy_route.View) SiteSummary {
 	}
 	return result
 }
+
 
 // @ID openflare_zone_list
 // @Summary List registered root domains
@@ -450,4 +597,401 @@ func safeUpstreamURLs(upstreams []string) []string {
 		result = append(result, parsed.String())
 	}
 	return result
+}
+
+func detailSite(view *proxy_route.View) SiteDetail {
+	detail := SiteDetail{
+		SiteSummary:          summarizeSite(view),
+		TunnelTargetAddr:     view.TunnelTargetAddr,
+		TunnelTargetProtocol: view.TunnelTargetProtocol,
+	}
+	if view.OriginID != nil {
+		detail.OriginID = decimalID(*view.OriginID)
+	}
+	if view.PagesProjectID != nil {
+		detail.PagesProjectID = decimalID(*view.PagesProjectID)
+	}
+	if view.ComputeProjectID != nil {
+		detail.ComputeProjectID = decimalID(*view.ComputeProjectID)
+	}
+	if view.ComputeRegionID > 0 {
+		detail.ComputeRegionID = decimalID(view.ComputeRegionID)
+	}
+	if view.TunnelID != nil {
+		detail.TunnelID = decimalID(*view.TunnelID)
+	}
+	return detail
+}
+
+// @ID openflare_zone_update
+// @Summary Rename a registered root domain Zone
+// @Description Update the root domain string of an existing Zone when compatible with existing hostnames.
+// @Tags automation
+// @Accept json
+// @Produce json
+// @Security AutomationBearer
+// @Param zone_id path string true "Zone record ID from openflare_zone_list"
+// @Param body body CreateZoneBody true "Updated root domain"
+// @Success 200 {object} OperationResponse{data=ZoneSummary}
+// @Failure 400,401,403,404,409,500 {object} OperationResponse
+// @x-automation {"cli":"zone update","scope":"sites:write","effect":"write","parameters":{"zone_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @Router /api/v1/automation/zones/{zone_id} [patch]
+func updateZone(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	id, err := recordID(input, "zone_id")
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	if _, err := routeidentity.NormalizeDomain(input["root_domain"]); err != nil {
+		return nil, invalidArguments(errors.New("root_domain must be a registered root domain without a scheme, port or path"))
+	}
+	updated, err := zone.Update(ctx, id, zone.Input{Domain: input["root_domain"]})
+	if err != nil {
+		return nil, zoneFailure(ctx, "update zone", err)
+	}
+	return ZoneSummary{ZoneID: decimalID(updated.ID), RootDomain: updated.Domain}, nil
+}
+
+// @ID openflare_zone_delete
+// @Summary Delete an empty Zone
+// @Description Delete a Zone record. Fails with conflict if any domain records still exist under the Zone.
+// @Tags automation
+// @Produce json
+// @Security AutomationBearer
+// @Param zone_id path string true "Zone record ID from openflare_zone_list"
+// @Success 200 {object} OperationResponse{data=ZoneDeleted}
+// @Failure 400,401,403,404,409,500 {object} OperationResponse
+// @x-automation {"cli":"zone delete","scope":"sites:write","effect":"write","parameters":{"zone_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @Router /api/v1/automation/zones/{zone_id} [delete]
+func deleteZone(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	id, err := recordID(input, "zone_id")
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	if err := zone.Delete(ctx, id); err != nil {
+		return nil, zoneFailure(ctx, "delete zone", err)
+	}
+	return ZoneDeleted{ZoneID: decimalID(id), State: savedState}, nil
+}
+
+// @ID openflare_zone_overview
+// @Summary Get Zone overview and domain bindings
+// @Description Return a Zone summary together with all hostname records under it.
+// @Tags automation
+// @Produce json
+// @Security AutomationBearer
+// @Param zone_id path string true "Zone record ID from openflare_zone_list"
+// @Success 200 {object} OperationResponse{data=ZoneOverview}
+// @Failure 400,401,403,404,500 {object} OperationResponse
+// @x-automation {"cli":"zone overview","scope":"sites:read","effect":"read","parameters":{"zone_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @Router /api/v1/automation/zones/{zone_id}/overview [get]
+func getZoneOverview(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	id, err := recordID(input, "zone_id")
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	overview, err := zone.GetOverview(ctx, id)
+	if err != nil {
+		return nil, resourceFailure(ctx, "get zone overview", err)
+	}
+	domains := make([]DomainSummary, 0, len(overview.Domains))
+	for _, item := range overview.Domains {
+		domains = append(domains, summarizeDomain(item))
+	}
+	return ZoneOverview{Zone: ZoneSummary{ZoneID: decimalID(overview.Zone.ID), RootDomain: overview.Zone.Domain}, Domains: domains}, nil
+}
+
+// @ID openflare_zone_stats
+// @Summary Read traffic analytics for one Zone
+// @Description Return request, bandwidth, status distribution, and bucketed traffic trends for one Zone over 24h, 7d, or 30d.
+// @Tags automation
+// @Produce json
+// @Security AutomationBearer
+// @Param zone_id path string true "Zone record ID from openflare_zone_list"
+// @Param range query string false "Time window: 24h, 7d, or 30d" Enums(24h,7d,30d) default(24h)
+// @Success 200 {object} OperationResponse{data=zone.Stats}
+// @Failure 400,401,403,404,500 {object} OperationResponse
+// @x-automation {"cli":"zone stats","scope":"metrics:read","effect":"read","parameters":{"zone_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @Router /api/v1/automation/zones/{zone_id}/stats [get]
+func getZoneStats(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	id, err := recordID(input, "zone_id")
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	stats, err := zone.GetStats(ctx, id, input["range"])
+	if err != nil {
+		return nil, zoneFailure(ctx, "get zone stats", err)
+	}
+	return stats, nil
+}
+
+// @ID openflare_domain_update
+// @Summary Update hostname or certificate on a domain record
+// @Description Update the hostname or associated TLS certificate ID for a domain under a Zone.
+// @Tags automation
+// @Accept json
+// @Produce json
+// @Security AutomationBearer
+// @Param zone_id path string true "Zone record ID from openflare_zone_list"
+// @Param domain_record_id path string true "Domain record ID from openflare_domain_list"
+// @Param body body UpdateDomainBody true "Updated hostname and certificate binding"
+// @Success 200 {object} OperationResponse{data=DomainSummary}
+// @Failure 400,401,403,404,409,500 {object} OperationResponse
+// @x-automation {"cli":"domain update","scope":"sites:write","effect":"write","parameters":{"zone_id":{"pattern":"^[1-9][0-9]{0,18}$"},"domain_record_id":{"pattern":"^[1-9][0-9]{0,18}$"},"certificate_id":{"pattern":"^([1-9][0-9]{0,18})?$"}}}
+// @Router /api/v1/automation/zones/{zone_id}/domains/{domain_record_id} [patch]
+func updateDomain(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	zoneID, err := recordID(input, "zone_id")
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	domainID, err := recordID(input, "domain_record_id")
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	if _, err := routeidentity.NormalizeDomain(input["hostname"]); err != nil {
+		return nil, invalidArguments(errors.New("hostname must be an exact or wildcard DNS hostname without a scheme, port or path"))
+	}
+	params := zone.DomainInput{Domain: input["hostname"]}
+	certID, err := optionalRecordID(input, "certificate_id")
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	params.CertID = certID
+	updated, err := zone.UpdateDomain(ctx, zoneID, domainID, params)
+	if err != nil {
+		return nil, zoneFailure(ctx, "update domain", err)
+	}
+	return summarizeDomain(*updated), nil
+}
+
+// @ID openflare_domain_delete
+// @Summary Delete an unbound domain record
+// @Description Delete a domain record from a Zone. Fails if the domain is currently bound to any site.
+// @Tags automation
+// @Produce json
+// @Security AutomationBearer
+// @Param zone_id path string true "Zone record ID from openflare_zone_list"
+// @Param domain_record_id path string true "Domain record ID from openflare_domain_list"
+// @Success 200 {object} OperationResponse{data=DomainDeleted}
+// @Failure 400,401,403,404,409,500 {object} OperationResponse
+// @x-automation {"cli":"domain delete","scope":"sites:write","effect":"write","parameters":{"zone_id":{"pattern":"^[1-9][0-9]{0,18}$"},"domain_record_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @Router /api/v1/automation/zones/{zone_id}/domains/{domain_record_id} [delete]
+func deleteDomain(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	zoneID, err := recordID(input, "zone_id")
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	domainID, err := recordID(input, "domain_record_id")
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	if err := zone.DeleteDomain(ctx, zoneID, domainID); err != nil {
+		return nil, zoneFailure(ctx, "delete domain", err)
+	}
+	return DomainDeleted{DomainRecordID: decimalID(domainID), State: savedState}, nil
+}
+
+// @ID openflare_domain_cleanup_unlinked
+// @Summary Delete all unbound domains in a Zone
+// @Description Remove every domain record in the specified Zone that is not bound to a site.
+// @Tags automation
+// @Produce json
+// @Security AutomationBearer
+// @Param zone_id path string true "Zone record ID from openflare_zone_list"
+// @Success 200 {object} OperationResponse{data=CleanupDomainsResult}
+// @Failure 400,401,403,404,500 {object} OperationResponse
+// @x-automation {"cli":"domain cleanup-unlinked","scope":"sites:write","effect":"write","parameters":{"zone_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @Router /api/v1/automation/zones/{zone_id}/domains/cleanup-unlinked [post]
+func cleanupUnlinkedDomains(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	zoneID, err := recordID(input, "zone_id")
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	res, err := zone.CleanupUnlinkedDomains(ctx, zoneID)
+	if err != nil {
+		return nil, zoneFailure(ctx, "cleanup unlinked domains", err)
+	}
+	return CleanupDomainsResult{ZoneID: decimalID(zoneID), DeletedCount: res.DeletedCount, State: savedState}, nil
+}
+
+// @ID openflare_site_get
+// @Summary Get one website summary and backend target reference
+// @Description Read one site's domain bindings, upstream type, and backend target IDs without authentication secrets.
+// @Tags automation
+// @Produce json
+// @Security AutomationBearer
+// @Param site_id path string true "Site record ID from openflare_site_list"
+// @Success 200 {object} OperationResponse{data=SiteDetail}
+// @Failure 400,401,403,404,500 {object} OperationResponse
+// @x-automation {"cli":"site get","scope":"sites:read","effect":"read","parameters":{"site_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @Router /api/v1/automation/sites/{site_id} [get]
+func getSite(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	id, err := recordID(input, "site_id")
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	view, err := proxy_route.GetProxyRoute(ctx, id)
+	if err != nil {
+		return nil, resourceFailure(ctx, "get site", err)
+	}
+	return detailSite(view), nil
+}
+
+// @ID openflare_site_create_app
+// @Summary Create a compute, pages, or tunnel backed website
+// @Description Create a website backed by an Edge Compute project, Pages project, or Tunnel connector instead of direct HTTP upstreams.
+// @Tags automation
+// @Accept json
+// @Produce json
+// @Security AutomationBearer
+// @Param body body CreateAppSiteBody true "Application-backed website configuration"
+// @Success 200 {object} OperationResponse{data=SiteWriteResult}
+// @Failure 400,401,403,404,409,500 {object} OperationResponse
+// @x-automation {"cli":"site create-app","scope":"sites:write","effect":"write"}
+// @Router /api/v1/automation/sites/app [post]
+func createAppSite(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	var body CreateAppSiteBody
+	if err := decodeBodyFields("openflare_site_create_app", input, &body); err != nil {
+		return nil, invalidArguments(err)
+	}
+	domains, err := parseRecordIDList(body.DomainRecordIDs, "domain_record_ids must contain positive decimal record ID strings")
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	enabled := true
+	if body.Enabled != nil {
+		enabled = *body.Enabled
+	}
+	req := proxy_route.Input{
+		SiteName: body.SiteName, ZoneDomainIDs: domains, UpstreamType: body.UpstreamType,
+		Enabled: enabled, EnableHTTPS: body.EnableHTTPS, RedirectHTTP: body.RedirectHTTP,
+		TunnelTargetAddr: body.TunnelTargetAddr, TunnelTargetProtocol: body.TunnelTargetProtocol, TunnelOptionsJSON: body.TunnelOptionsJSON,
+	}
+	if failure := applyAppTargetIDs(&req, body.ComputeProjectID, body.ComputeRegionID, body.PagesProjectID, body.TunnelID, ""); failure != nil {
+		return nil, failure
+	}
+	view, err := proxy_route.CreateProxyRoute(ctx, req)
+	if err != nil {
+		return nil, siteFailure(ctx, "create app site", err)
+	}
+	return SiteWriteResult{Site: summarizeSite(view), State: savedState}, nil
+}
+
+// @ID openflare_site_update
+// @Summary Update a website's domains and upstream backend
+// @Description Replace a site's name, domain bindings (allowing domain unbinding while retaining at least one), and direct/compute/pages/tunnel upstream target while preserving existing TLS/cache/auth/limit settings.
+// @Tags automation
+// @Accept json
+// @Produce json
+// @Security AutomationBearer
+// @Param site_id path string true "Site record ID from openflare_site_list"
+// @Param body body UpdateSiteBody true "Updated website routing and upstream configuration"
+// @Success 200 {object} OperationResponse{data=SiteWriteResult}
+// @Failure 400,401,403,404,409,500 {object} OperationResponse
+// @x-automation {"cli":"site update","scope":"sites:write","effect":"write","parameters":{"site_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @Router /api/v1/automation/sites/{site_id} [patch]
+func updateSite(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	id, err := recordID(input, "site_id")
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	var body UpdateSiteBody
+	if err := decodeBodyFields("openflare_site_update", input, &body); err != nil {
+		return nil, invalidArguments(err)
+	}
+	domains, err := parseRecordIDList(body.DomainRecordIDs, "domain_record_ids must contain positive decimal record ID strings")
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	current, err := proxy_route.GetProxyRoute(ctx, id)
+	if err != nil {
+		return nil, resourceFailure(ctx, "load site", err)
+	}
+	req := proxy_route.Input{
+		SiteName: body.SiteName, ZoneDomainIDs: domains, UpstreamType: body.UpstreamType,
+		Upstreams: body.Upstreams, OriginHost: body.OriginHost,
+		Enabled: body.Enabled, EnableHTTPS: body.EnableHTTPS, RedirectHTTP: body.RedirectHTTP,
+		EnableHTTP2: &current.EnableHTTP2, LimitConnPerServer: current.LimitConnPerServer, LimitConnPerIP: current.LimitConnPerIP,
+		LimitRate: current.LimitRate, LimitReqPerIP: current.LimitReqPerIP,
+		CacheEnabled: current.CacheEnabled, CachePolicy: current.CachePolicy, CacheRules: current.CacheRuleList,
+		CustomHeaders: current.CustomHeaderList, BasicAuthEnabled: current.BasicAuthEnabled,
+		BasicAuthUsername: current.BasicAuthUsername, BasicAuthPassword: current.BasicAuthPassword,
+		TunnelTargetAddr: body.TunnelTargetAddr, TunnelTargetProtocol: body.TunnelTargetProtocol, TunnelOptionsJSON: body.TunnelOptionsJSON,
+	}
+	if current.SiteAuthTTLHours > 0 {
+		ttl := current.SiteAuthTTLHours
+		req.SiteAuthTTLHours = &ttl
+	}
+	if failure := applyAppTargetIDs(&req, body.ComputeProjectID, body.ComputeRegionID, body.PagesProjectID, body.TunnelID, body.OriginID); failure != nil {
+		return nil, failure
+	}
+	view, err := proxy_route.UpdateProxyRoute(ctx, id, req)
+	if err != nil {
+		return nil, siteFailure(ctx, "update site", err)
+	}
+	return SiteWriteResult{Site: summarizeSite(view), State: savedState}, nil
+}
+
+// @ID openflare_site_delete
+// @Summary Delete a website and unbind its domains
+// @Description Delete the selected proxy route and release its bound domain records.
+// @Tags automation
+// @Produce json
+// @Security AutomationBearer
+// @Param site_id path string true "Site record ID from openflare_site_list"
+// @Success 200 {object} OperationResponse{data=SiteDeleted}
+// @Failure 400,401,403,404,500 {object} OperationResponse
+// @x-automation {"cli":"site delete","scope":"sites:write","effect":"write","parameters":{"site_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @Router /api/v1/automation/sites/{site_id} [delete]
+func deleteSite(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	id, err := recordID(input, "site_id")
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	if err := proxy_route.DeleteProxyRoute(ctx, id); err != nil {
+		return nil, siteFailure(ctx, "delete site", err)
+	}
+	return SiteDeleted{SiteID: decimalID(id), State: savedState}, nil
+}
+
+func applyAppTargetIDs(req *proxy_route.Input, computeID, computeRegionID, pagesID, tunnelID, originID string) *operationError {
+	if computeID != "" {
+		v, err := strconv.ParseUint(computeID, 10, 63)
+		if err != nil || v == 0 {
+			return invalidArguments(errors.New("compute_project_id must be a positive decimal record ID"))
+		}
+		id := uint(v)
+		req.ComputeProjectID = &id
+	}
+	if computeRegionID != "" {
+		v, err := strconv.ParseUint(computeRegionID, 10, 63)
+		if err != nil {
+			return invalidArguments(errors.New("compute_region_id must be a non-negative decimal ID"))
+		}
+		req.ComputeRegionID = uint(v)
+	}
+	if pagesID != "" {
+		v, err := strconv.ParseUint(pagesID, 10, 63)
+		if err != nil || v == 0 {
+			return invalidArguments(errors.New("pages_project_id must be a positive decimal record ID"))
+		}
+		id := uint(v)
+		req.PagesProjectID = &id
+	}
+	if tunnelID != "" {
+		v, err := strconv.ParseUint(tunnelID, 10, 63)
+		if err != nil || v == 0 {
+			return invalidArguments(errors.New("tunnel_id must be a positive decimal record ID"))
+		}
+		id := uint(v)
+		req.TunnelID = &id
+	}
+	if originID != "" {
+		v, err := strconv.ParseUint(originID, 10, 63)
+		if err != nil || v == 0 {
+			return invalidArguments(errors.New("origin_id must be a positive decimal record ID"))
+		}
+		id := uint(v)
+		req.OriginID = &id
+	}
+	return nil
 }

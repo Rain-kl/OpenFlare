@@ -209,6 +209,88 @@ func lookupGeoIP(_ context.Context, provider, rawIP string) (*geoIPLookupView, e
 	}, nil
 }
 
+// GeoIPLookupView describes a resolved GeoIP lookup result.
+type GeoIPLookupView = geoIPLookupView
+
+var safeBusinessOptionKeys = map[string]bool{
+	model.ConfigKeyEdgeTrustedProxyCIDRs:          true,
+	model.ConfigKeyEdgeDefaultLimitConnPerServer:  true,
+	model.ConfigKeyEdgeDefaultLimitConnPerIP:      true,
+	model.ConfigKeyEdgeDefaultLimitRate:           true,
+	model.ConfigKeyEdgeDefaultLimitReqPerIP:       true,
+	model.ConfigKeyOriginErrorPageEnabled:         true,
+	model.ConfigKeyOriginErrorPageStatusCodes:     true,
+	model.ConfigKeyOriginErrorPageHTML:            true,
+	model.ConfigKeyOriginErrorPageGetOnly:         true,
+	model.ConfigKeyPoWPage:                        true,
+	model.ConfigKeySiteAuthHTML:                   true,
+	model.ConfigKeySWOfflineEnabled:               true,
+	model.ConfigKeySWOfflineHTML:                  true,
+	model.ConfigKeySWOfflineDomains:               true,
+	model.ConfigKeyAgentHeartbeatInterval:         true,
+	model.ConfigKeyAgentWebsocketUpgradeEnabled:   true,
+	model.ConfigKeyNodeOfflineThreshold:           true,
+	model.ConfigKeyAgentUpdateRepo:                true,
+	model.ConfigKeyGeoIPProvider:                  true,
+	model.ConfigKeyPagesMaxPackageSizeMB:          true,
+	model.ConfigKeyPagesMaxHistoryCount:           true,
+	model.ConfigKeyTunnelUpdateRepo:               true,
+	model.ConfigKeyTunnelHeartbeatInterval:        true,
+	model.ConfigKeyTunnelLeaseTTLSeconds:          true,
+	model.ConfigKeyTunnelDefaultHARelays:          true,
+	model.ConfigKeyOFCPolicy:                      true,
+	model.ConfigKeyMetricRetentionDays:            true,
+	model.ConfigKeyNetworkQualityEnabled:          true,
+	model.ConfigKeyNetIntelGeoIPSource:            true,
+	model.ConfigKeyNetIntelBGPToolsUA:             true,
+	model.ConfigKeyNetIntelCAIDAEnabled:           true,
+	model.ConfigKeyNetIntelAutoProbeEnabled:       true,
+	model.ConfigKeyMaxAPIKeysPerUser:              true,
+	model.ConfigKeyUptimeKumaEnabled:              true,
+	model.ConfigKeyUptimeKumaURL:                  true,
+	model.ConfigKeyUptimeKumaUsername:             true,
+	model.ConfigKeyUptimeKumaMonitorScope:         true,
+	model.ConfigKeyUptimeKumaSelectedSites:        true,
+	model.ConfigKeyUptimeKumaSyncInterval:         true,
+	model.ConfigKeyUptimeKumaInterval:             true,
+	model.ConfigKeyUptimeKumaRetry:                true,
+	model.ConfigKeyUptimeKumaRetryInterval:        true,
+	model.ConfigKeyUptimeKumaTimeout:              true,
+}
+
+// ListSafeBusinessOptions returns allowlisted non-secret OpenFlare business options.
+func ListSafeBusinessOptions(ctx context.Context) ([]OpenFlareOption, error) {
+	all, err := listOptions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	filtered := make([]OpenFlareOption, 0, len(all))
+	for _, item := range all {
+		if safeBusinessOptionKeys[item.Key] {
+			filtered = append(filtered, item)
+		}
+	}
+	return filtered, nil
+}
+
+// UpdateSafeBusinessOptions validates and persists allowlisted non-secret business options.
+func UpdateSafeBusinessOptions(ctx context.Context, options []OpenFlareOption) error {
+	if len(options) == 0 {
+		return badRequestError(errInvalidParams)
+	}
+	for _, item := range options {
+		if !safeBusinessOptionKeys[item.Key] {
+			return badRequestError(fmt.Sprintf("option %q is not permitted via automation", item.Key))
+		}
+	}
+	return updateOptions(ctx, options)
+}
+
+// LookupGeoIP queries the configured GeoIP database for one IP address.
+func LookupGeoIP(ctx context.Context, provider, rawIP string) (*GeoIPLookupView, error) {
+	return lookupGeoIP(ctx, provider, rawIP)
+}
+
 // isSecretConfigKey 判断 SystemConfig 的 key 是否为敏感配置
 func isSecretConfigKey(key string) bool {
 	return strings.Contains(key, "token") ||

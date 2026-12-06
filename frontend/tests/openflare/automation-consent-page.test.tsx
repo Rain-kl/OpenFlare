@@ -67,7 +67,9 @@ it('selects only the requested scopes in each enabled permission group', async (
   expect(readToggle).toHaveAttribute('aria-expanded', 'false');
   expect(writeToggle).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByText('查看连接信息')).not.toBeInTheDocument();
-  expect(screen.queryByText('创建和修改站点及域名')).not.toBeInTheDocument();
+  expect(
+    screen.queryByText('创建、修改和删除站点、域名、源站、证书与 DNS 账户'),
+  ).not.toBeInTheDocument();
 
   await user.click(readToggle);
   const readDetails = screen.getByRole('region', { name: '读取权限' });
@@ -78,7 +80,7 @@ it('selects only the requested scopes in each enabled permission group', async (
   await user.click(writeToggle);
   const writeDetails = screen.getByRole('region', { name: '写入权限' });
   expect(within(writeDetails).getByRole('listitem')).toHaveTextContent(
-    '创建和修改站点及域名',
+    '创建、修改和删除站点、域名、源站、证书与 DNS 账户',
   );
   expect(new FormData(form).get('scope')).toBe('');
 

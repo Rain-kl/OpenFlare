@@ -11,4 +11,7 @@ const (
 	errInvalidRuleSiteIDs = "select at least one valid site ID"
 )
 
+// ErrIPGroupReferenced reports that an IP group cannot be deleted while referenced by WAF rules.
+var ErrIPGroupReferenced = errIPGroupReferenced
+
 var errIPGroupReferenced = errors.New("IP group is referenced by WAF rules; remove the references first")

@@ -58,10 +58,10 @@ func rootCommand() *cobra.Command {
 	options.profile = defaultProfile
 	root.PersistentFlags().StringVar(&options.output, "output", jsonOutput, "Output format (json)")
 	operations := automationcontract.Operations()
+	root.AddCommand(authCommand(options), catalogCommand(options, operations), computeCommand())
 	for _, operation := range operations {
 		registerOperation(root, options, operation)
 	}
-	root.AddCommand(authCommand(options), catalogCommand(options, operations), computeCommand())
 	return root
 }
 

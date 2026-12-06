@@ -55,6 +55,11 @@ type LogDatabaseStatus struct {
 	ClickHouse       *analyticsmodel.ClickHouseOperationalStats `json:"clickhouse,omitempty"`
 }
 
+// ReadLogDatabaseStatus returns the active log database backend, migration state, and retention configuration.
+func ReadLogDatabaseStatus(ctx context.Context) (LogDatabaseStatus, error) {
+	return getLogDatabaseStatus(ctx)
+}
+
 func getLogDatabaseStatus(ctx context.Context) (LogDatabaseStatus, error) {
 	store, err := logstore.Active(ctx)
 	if err != nil {

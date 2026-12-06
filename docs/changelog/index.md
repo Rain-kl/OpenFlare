@@ -23,6 +23,10 @@ sidebar: false
 >[4.3.2] 生产环境（`APP_ENV=production`）不再允许 `app.session_secret` / `APP_SESSION_SECRET` 使用空值或默认占位符（如 `change-me-to-a-random-string-in-production`、`changeme`、`secret` 等），否则服务将拒绝启动。若数据库内已存在使用旧密钥加密的凭证（TLS 私钥、DNS 凭证、ACME 密钥与 Cloudflare 令牌），直接更换新密钥会导致旧密文无法解密；需先通过 `rotate-credentials` 完成重加密再以新密钥和 `APP_ENV=production` 启动（若已先修改配置为新密钥，请按下方 `[v4.3.2]` 的迁移步骤临时传入旧密钥与 `APP_ENV=development` 执行迁移）。
 ## [Unreleased]
 
+### 🚀 新功能
+
+- **补全 MCP 与 `openflare` CLI 自动化运维契约覆盖（扩展至 242 个操作与 28 个权限 Scope）**：基于安全最小权限与敏感凭据不回显原则，补齐域名区/域名/共享源站池 CRUD、TLS 证书与 ACME/DNS 账号生命周期、WAF 规则流/IP 组/全局白名单与脱敏攻击日志分析、Edge/Compute 节点生命周期/Tag 管理/有界运行日志快照、性能策略创建分配删除、日志/下发记录/全局概览、边缘计算、静态 Pages、内网穿透隧道、SmartDNS、Cloudflare 自动指向、网络诊断与拓扑 Intelligence、安全允许列表业务选项/模板、GeoIP 查询、Uptime Kuma 同步，以及状态监控/磁盘缓存/进程日志/自动化审计/非内部任务调度等只读与运维写入能力；同时修复 `openflare compute` 子命令组与本地 `compute pack`/`verify` 注册顺序冲突。
+
 ### 🛠 修复
 
 - **边缘 WAF 检测与代理链路安全加固**：修复请求头预检遗漏查询参数与 Cookie 的 Phase 2 规则、多规则组在 `NeedsBody` 后跳过后续 IP/地域拦截、路径遍历绕过请求白名单及未校验压缩请求体（`gzip`/`deflate`/`zstd`）等安全缺口；同步规范化 IPv4-mapped IPv6 与 IPv6 文本匹配并预编译 WAF IP 组集合以消除热路径线性扫描，修复多 `Content-Length`/`Transfer-Encoding` 帧长误判、回源改写破坏延迟审计预览、自定义 HTML 拦截响应缺少 `Content-Type` 或在 `HEAD` 下输出响应体、`site_auth` 顺序不当及预期拦截触发无意义代理错误日志等问题。

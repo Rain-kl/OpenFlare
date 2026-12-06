@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,4 +98,21 @@ func TestSiteCommandUsesDefaultOrNamedConnection(t *testing.T) {
 	_, err = invoke(append(args, "--profile", "production")...)
 	require.NoError(t, err)
 	require.Equal(t, "Bearer test-access", captured.Header.Get("Authorization"))
+}
+
+func TestCLIRegistersAllOperations(t *testing.T) {
+	root := rootCommand()
+	for _, op := range automationcontract.Operations() {
+		fields := strings.Fields(op.CLI)
+		cmd, rest, err := root.Find(fields)
+		require.NoErrorf(t, err, "resolve CLI %q for %s", op.CLI, op.ID)
+		require.Emptyf(t, rest, "leftover args %v resolving %q", rest, op.CLI)
+		require.Equalf(t, fields[len(fields)-1], cmd.Name(), "matched cmd for %q", op.CLI)
+	}
+	for _, sub := range [][]string{{"compute", "pack"}, {"compute", "verify"}} {
+		cmd, rest, err := root.Find(sub)
+		require.NoError(t, err)
+		require.Empty(t, rest)
+		require.Equal(t, sub[1], cmd.Name())
+	}
 }

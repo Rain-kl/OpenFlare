@@ -33,6 +33,11 @@ type ComputeProbeInput struct {
 	ExecutorID uint `json:"executor_id" binding:"required"`
 }
 
+// DispatchComputeProbe starts an authenticated HEAD connectivity probe from an Edge node to a Compute executor.
+func DispatchComputeProbe(ctx context.Context, input ComputeProbeInput) (*ProbeTaskState, error) {
+	return dispatchComputeProbe(ctx, input)
+}
+
 func dispatchComputeProbe(ctx context.Context, input ComputeProbeInput) (*ProbeTaskState, error) {
 	edge, err := cpnode.GetNodeByID(ctx, input.EdgeID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {

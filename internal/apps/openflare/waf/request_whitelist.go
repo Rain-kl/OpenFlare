@@ -26,6 +26,9 @@ const (
 // Keep literal "\\" intact via leftmost-longest match before "\b"/"\B" so escaped backslashes (e.g. `\\b`) are preserved.
 var whitelistRegexEscapes = strings.NewReplacer(`\\`, `\\`, `\b`, `(?-u:\b)`, `\B`, `(?-u:\B)`)
 
+// WhitelistEntryInput describes one global request whitelist rule input.
+type WhitelistEntryInput = whitelistEntryInput
+
 type whitelistEntryInput struct {
 	// Exact hostname or a single left-most wildcard label.
 	Domain string `json:"domain" binding:"required" maxLength:"253"`
@@ -37,6 +40,21 @@ type whitelistEntryInput struct {
 
 // WhitelistEntryView describes one request whitelist rule.
 type WhitelistEntryView = cpsecurity.WAFWhitelistEntry // @name model.OpenFlareWAFWhitelistEntry
+
+// ListWhitelistEntries returns all global request whitelist rules.
+func ListWhitelistEntries(ctx context.Context) ([]WhitelistEntryView, error) {
+	return listWhitelistEntries(ctx)
+}
+
+// SaveWhitelistEntry creates or replaces one global request whitelist rule.
+func SaveWhitelistEntry(ctx context.Context, id uint, input WhitelistEntryInput) (*WhitelistEntryView, error) {
+	return saveWhitelistEntry(ctx, id, input)
+}
+
+// DeleteWhitelistEntry removes one global request whitelist rule.
+func DeleteWhitelistEntry(ctx context.Context, id uint) error {
+	return deleteWhitelistEntry(ctx, id)
+}
 
 func listWhitelistEntries(ctx context.Context) ([]WhitelistEntryView, error) {
 	return cpsecurity.ListWAFWhitelist(ctx)

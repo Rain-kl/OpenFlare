@@ -5,10 +5,53 @@ package automation
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/performance"
 )
+
+// PerformancePolicyBody defines create or full-update parameters for an Edge performance policy.
+type PerformancePolicyBody struct {
+	// Unique display name for the performance policy (1 to 100 characters).
+	Name string `json:"name" binding:"required" minLength:"1" maxLength:"100"`
+	// Performance settings map keyed by parameter keys from openflare_performance_list.
+	Settings map[string]any `json:"settings,omitempty" swaggertype:"object"`
+}
+
+// PerformanceAssignBody replaces the edge nodes assigned to a performance policy.
+type PerformanceAssignBody struct {
+	// Edge node registration identifiers (node_id values from openflare_node_list).
+	NodeIDs []string `json:"node_ids" binding:"required"`
+}
+
+// PerformancePolicySaved confirms a created or updated performance policy.
+type PerformancePolicySaved struct {
+	Policy PerformancePolicy `json:"policy"`
+	State  string            `json:"state"`
+}
+
+// PerformancePolicyAssigned confirms node assignment updates for a performance policy.
+type PerformancePolicyAssigned struct {
+	PolicyID string   `json:"policy_id"`
+	NodeIDs  []string `json:"node_ids"`
+	State    string   `json:"state"`
+}
+
+// PerformancePolicyDeleted confirms removal of a non-default performance policy.
+type PerformancePolicyDeleted struct {
+	PolicyID string `json:"policy_id"`
+	State    string `json:"state"`
+}
+
+func registerPerformanceBindings(handlers map[string]operationFunc) {
+	handlers["openflare_performance_list"] = listPerformance
+	handlers["openflare_performance_set"] = setPerformance
+	handlers["openflare_performance_create"] = createPerformance
+	handlers["openflare_performance_update"] = updatePerformance
+	handlers["openflare_performance_assign"] = assignPerformance
+	handlers["openflare_performance_delete"] = deletePerformance
+}
 
 // PerformancePolicy identifies a saved policy and its effective values.
 type PerformancePolicy struct {
@@ -125,4 +168,133 @@ func setPerformance(ctx context.Context, _ identity, input map[string]string) (a
 		return nil, resourceFailure(ctx, "set performance parameter", err)
 	}
 	return PerformanceWriteResult{PolicyID: decimalID(id), Key: input["key"], Value: fmt.Sprint(value), State: savedState}, nil
+}
+
+func mapPerformanceSettings(settings map[string]any) (map[string]json.RawMessage, error) {
+	out := make(map[string]json.RawMessage, len(settings))
+	for k, v := range settings {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return nil, err
+		}
+		out[k] = raw
+	}
+	return out, nil
+}
+
+// @ID openflare_performance_create
+// @Summary Create a new OpenFlare Edge performance policy
+// @Description Create a named performance policy with optional overrides over parameter defaults.
+// @Tags automation
+// @Accept json
+// @Produce json
+// @Security AutomationBearer
+// @Param body body PerformancePolicyBody true "Performance policy definition"
+// @Success 200 {object} OperationResponse{data=PerformancePolicySaved}
+// @Failure 400,401,403,404,409,500 {object} OperationResponse
+// @x-automation {"cli":"performance create","scope":"performance:write","effect":"write"}
+// @Router /api/v1/automation/performance [post]
+func createPerformance(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	var body PerformancePolicyBody
+	if err := decodeBodyFields("openflare_performance_create", input, &body); err != nil {
+		return nil, invalidArguments(err)
+	}
+	settingsMap, err := mapPerformanceSettings(body.Settings)
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	created, err := performance.SavePolicy(ctx, 0, performance.PolicyRequest{Name: body.Name, Settings: settingsMap})
+	if err != nil {
+		return nil, resourceFailure(ctx, "create performance policy", err)
+	}
+	return PerformancePolicySaved{
+		Policy: PerformancePolicy{PolicyID: decimalID(created.ID), Name: created.Name, Default: created.IsDefault, Settings: created.Settings},
+		State:  savedState,
+	}, nil
+}
+
+// @ID openflare_performance_update
+// @Summary Update an OpenFlare Edge performance policy
+// @Description Replace the name and settings of an existing performance policy.
+// @Tags automation
+// @Accept json
+// @Produce json
+// @Security AutomationBearer
+// @Param policy_id path string true "Performance policy record ID from openflare_performance_list"
+// @Param body body PerformancePolicyBody true "Updated performance policy definition"
+// @Success 200 {object} OperationResponse{data=PerformancePolicySaved}
+// @Failure 400,401,403,404,409,500 {object} OperationResponse
+// @x-automation {"cli":"performance update","scope":"performance:write","effect":"write","parameters":{"policy_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @Router /api/v1/automation/performance/{policy_id} [patch]
+func updatePerformance(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	id, err := recordID(input, "policy_id")
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	var body PerformancePolicyBody
+	if err := decodeBodyFields("openflare_performance_update", input, &body); err != nil {
+		return nil, invalidArguments(err)
+	}
+	settingsMap, err := mapPerformanceSettings(body.Settings)
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	updated, err := performance.SavePolicy(ctx, id, performance.PolicyRequest{Name: body.Name, Settings: settingsMap})
+	if err != nil {
+		return nil, resourceFailure(ctx, "update performance policy", err)
+	}
+	return PerformancePolicySaved{
+		Policy: PerformancePolicy{PolicyID: decimalID(updated.ID), Name: updated.Name, Default: updated.IsDefault, Settings: updated.Settings},
+		State:  savedState,
+	}, nil
+}
+
+// @ID openflare_performance_assign
+// @Summary Assign an Edge performance policy to edge nodes
+// @Description Replace the set of edge nodes explicitly bound to a non-default performance policy.
+// @Tags automation
+// @Accept json
+// @Produce json
+// @Security AutomationBearer
+// @Param policy_id path string true "Performance policy record ID from openflare_performance_list"
+// @Param body body PerformanceAssignBody true "Selected edge node IDs"
+// @Success 200 {object} OperationResponse{data=PerformancePolicyAssigned}
+// @Failure 400,401,403,404,409,500 {object} OperationResponse
+// @x-automation {"cli":"performance assign","scope":"performance:write","effect":"write","parameters":{"policy_id":{"pattern":"^[1-9][0-9]{0,18}$"},"node_ids":{"minItems":0,"maxItems":1000}}}
+// @Router /api/v1/automation/performance/{policy_id}/assign [post]
+func assignPerformance(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	id, err := recordID(input, "policy_id")
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	var body PerformanceAssignBody
+	if err := decodeBodyFields("openflare_performance_assign", input, &body); err != nil {
+		return nil, invalidArguments(err)
+	}
+	if err := performance.AssignPolicy(ctx, id, body.NodeIDs); err != nil {
+		return nil, resourceFailure(ctx, "assign performance policy", err)
+	}
+	return PerformancePolicyAssigned{PolicyID: decimalID(id), NodeIDs: body.NodeIDs, State: savedState}, nil
+}
+
+// @ID openflare_performance_delete
+// @Summary Delete a non-default Edge performance policy
+// @Description Delete a performance policy and revert assigned nodes to the default policy. The default policy cannot be deleted.
+// @Tags automation
+// @Produce json
+// @Security AutomationBearer
+// @Param policy_id path string true "Performance policy record ID from openflare_performance_list"
+// @Success 200 {object} OperationResponse{data=PerformancePolicyDeleted}
+// @Failure 400,401,403,404,409,500 {object} OperationResponse
+// @x-automation {"cli":"performance delete","scope":"performance:write","effect":"write","parameters":{"policy_id":{"pattern":"^[1-9][0-9]{0,18}$"}}}
+// @Router /api/v1/automation/performance/{policy_id} [delete]
+func deletePerformance(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	id, err := recordID(input, "policy_id")
+	if err != nil {
+		return nil, invalidArguments(err)
+	}
+	if err := performance.DeletePolicy(ctx, id); err != nil {
+		return nil, resourceFailure(ctx, "delete performance policy", err)
+	}
+	return PerformancePolicyDeleted{PolicyID: decimalID(id), State: savedState}, nil
 }

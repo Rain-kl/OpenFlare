@@ -50,6 +50,9 @@ func (e *apiError) Unwrap() error {
 	return e.err
 }
 
+// StatusCode returns the HTTP status code associated with this error.
+func (e *apiError) StatusCode() int { return e.status }
+
 func badRequestError(msg string) error {
 	return &apiError{status: http.StatusBadRequest, msg: msg}
 }
