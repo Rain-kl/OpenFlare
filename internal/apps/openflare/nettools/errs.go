@@ -6,6 +6,8 @@
 // network quality matrix inspection, and dataset synchronization.
 package nettools
 
+import "net/http"
+
 const (
 	errTargetRequired         = "target is required"
 	errTargetInvalid          = "invalid target hostname or IP address"
@@ -44,6 +46,9 @@ type validationError struct {
 
 func (e *validationError) Error() string { return e.msg }
 
+// StatusCode returns HTTP 400 for input validation errors.
+func (e *validationError) StatusCode() int { return http.StatusBadRequest }
+
 func newValidationError(msg string) error { return &validationError{msg: msg} }
 
 // notFoundError marks a missing resource or an expired diagnostic task.
@@ -52,5 +57,8 @@ type notFoundError struct {
 }
 
 func (e *notFoundError) Error() string { return e.msg }
+
+// StatusCode returns HTTP 404 for missing network-tools resources.
+func (e *notFoundError) StatusCode() int { return http.StatusNotFound }
 
 func newNotFoundError(msg string) error { return &notFoundError{msg: msg} }

@@ -58,6 +58,9 @@ func (e *tagLogicError) Error() string {
 	return e.msg
 }
 
+// StatusCode returns the HTTP status code associated with this error.
+func (e *tagLogicError) StatusCode() int { return e.status }
+
 func newTagLogicError(status int, msg string) error {
 	return &tagLogicError{status: status, msg: msg}
 }

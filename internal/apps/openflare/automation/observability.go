@@ -9,15 +9,46 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/OpenFlare/internal/model/analytics"
-
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/apply_log"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/dashboard"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/node"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/observability"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/routeidentity"
 )
+
+// AccessLogCleanupBody specifies retention days for cleaning up node access logs.
+type AccessLogCleanupBody struct {
+	// Retain access logs from the last N days (1 to 90).
+	RetentionDays int `json:"retention_days" binding:"required" minimum:"1" maximum:"90"`
+}
+
+// ApplyLogCleanupBody controls cleanup of configuration apply logs.
+type ApplyLogCleanupBody struct {
+	// Delete every stored configuration apply log when true.
+	DeleteAll bool `json:"delete_all,omitempty"`
+	// Retain apply logs from the last N days (1 to 3650) when delete_all is false.
+	RetentionDays int `json:"retention_days,omitempty" minimum:"1" maximum:"3650"`
+}
+
+func registerObservabilityBindings(handlers map[string]operationFunc) {
+	handlers["openflare_logs_list"] = listAccessLogs
+	handlers["openflare_metrics_traffic"] = trafficMetrics
+	handlers["openflare_node_metrics"] = nodeMetrics
+	handlers["openflare_logs_overview"] = getAccessLogOverviewOp
+	handlers["openflare_logs_folds"] = listFoldedAccessLogsOp
+	handlers["openflare_logs_fold_ips"] = listFoldedAccessLogIPsOp
+	handlers["openflare_logs_ip_summary"] = listAccessLogIPSummariesOp
+	handlers["openflare_logs_ip_trend"] = getAccessLogIPTrendOp
+	handlers["openflare_logs_ip_analysis"] = getAccessLogIPAnalysisOp
+	handlers["openflare_logs_cleanup"] = cleanupAccessLogsOp
+	handlers["openflare_apply_logs_list"] = listApplyLogsOp
+	handlers["openflare_apply_logs_cleanup"] = cleanupApplyLogsOp
+	handlers["openflare_dashboard_overview"] = getDashboardOverviewOp
+}
 
 const automationTopStatusCodes = 10
 
@@ -220,4 +251,277 @@ func nodeMetrics(ctx context.Context, _ identity, input map[string]string) (any,
 		return nil, resourceFailure(ctx, "read node metrics", err)
 	}
 	return NodeMetrics{Node: summarizeNode(nodeView), Profile: result.Profile, Snapshots: result.MetricSnapshots, Analytics: result.Analytics, Trends: result.Trends}, nil
+}
+
+// @ID openflare_logs_overview
+// @Summary Read aggregated HTTP access log overview
+// @Description Return total requests, visits, bandwidth, status distribution, and bucketed trends across nodes or hosts.
+// @Tags automation
+// @Produce json
+// @Security AutomationBearer
+// @Param node_id query string false "Node registration ID filter" maxlength(64)
+// @Param host query string false "Hostname filter" maxlength(253)
+// @Param hours query integer false "Lookback window in hours (1 to 720)" minimum(1) maximum(720) default(24)
+// @Param bucket_minutes query integer false "Trend bucket granularity in minutes (1, 3, 5, or 60)" minimum(1) maximum(60) default(60)
+// @Success 200 {object} OperationResponse{data=observability.AccessLogOverview}
+// @Failure 400,401,403,500 {object} OperationResponse
+// @x-automation {"cli":"logs overview","scope":"metrics:read","effect":"read"}
+// @Router /api/v1/automation/logs/overview [get]
+func getAccessLogOverviewOp(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	if failure := validateHostFilter(input); failure != nil {
+		return nil, failure
+	}
+	res, err := observability.GetAccessLogOverview(ctx, observability.AccessLogOverviewQuery{
+		NodeID: input["node_id"], Host: input["host"],
+		Hours: inputInt(input, "hours"), BucketMinutes: inputInt(input, "bucket_minutes"),
+	})
+	if err != nil {
+		return nil, resourceFailure(ctx, "get access log overview", err)
+	}
+	return res, nil
+}
+
+// @ID openflare_logs_folds
+// @Summary List time-folded HTTP access log buckets
+// @Description Return paginated 3-minute or 5-minute folded access log buckets.
+// @Tags automation
+// @Produce json
+// @Security AutomationBearer
+// @Param node_id query string false "Node registration ID filter" maxlength(64)
+// @Param remote_addr query string false "Client IP filter" maxlength(128)
+// @Param host query string false "Hostname filter" maxlength(253)
+// @Param status_code query integer false "Exact HTTP status filter" minimum(100) maximum(599)
+// @Param since query string false "Inclusive RFC3339 start timestamp" maxlength(35)
+// @Param until query string false "Exclusive RFC3339 end timestamp" maxlength(35)
+// @Param fold_minutes query integer false "Bucket interval in minutes (3 or 5)" minimum(3) maximum(5) default(3)
+// @Param page query integer false "Zero-based page index" minimum(0) maximum(10000) default(0)
+// @Param page_size query integer false "Records per page" minimum(1) maximum(200) default(20)
+// @Success 200 {object} OperationResponse{data=observability.FoldedAccessLogList}
+// @Failure 400,401,403,500 {object} OperationResponse
+// @x-automation {"cli":"logs folds","scope":"logs:read","effect":"read"}
+// @Router /api/v1/automation/logs/folds [get]
+func listFoldedAccessLogsOp(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	if failure := validateHostFilter(input); failure != nil {
+		return nil, failure
+	}
+	res, err := observability.ListFoldedAccessLogs(ctx, observability.AccessLogQuery{
+		NodeID: input["node_id"], RemoteAddr: input["remote_addr"], Host: input["host"],
+		StatusCode: inputInt(input, "status_code"), Since: input["since"], Until: input["until"],
+		FoldMinutes: inputInt(input, "fold_minutes"), Page: inputInt(input, "page"), PageSize: inputInt(input, "page_size"),
+	})
+	if err != nil {
+		return nil, resourceFailure(ctx, "list folded access logs", err)
+	}
+	return res, nil
+}
+
+// @ID openflare_logs_fold_ips
+// @Summary List client IP summaries within one folded access log bucket
+// @Description Return per-IP request and status counts inside the specified bucket_started_at window.
+// @Tags automation
+// @Produce json
+// @Security AutomationBearer
+// @Param bucket_started_at query string true "Bucket start timestamp in RFC3339 from openflare_logs_folds" maxlength(35)
+// @Param fold_minutes query integer false "Bucket interval in minutes (3 or 5)" minimum(3) maximum(5) default(3)
+// @Param node_id query string false "Node registration ID filter" maxlength(64)
+// @Param remote_addr query string false "Client IP substring filter" maxlength(128)
+// @Param host query string false "Hostname filter" maxlength(253)
+// @Param page query integer false "Zero-based page index" minimum(0) maximum(10000) default(0)
+// @Param page_size query integer false "Records per page" minimum(1) maximum(200) default(20)
+// @Success 200 {object} OperationResponse{data=observability.FoldedAccessLogIPList}
+// @Failure 400,401,403,500 {object} OperationResponse
+// @x-automation {"cli":"logs fold-ips","scope":"logs:read","effect":"read"}
+// @Router /api/v1/automation/logs/folds/ip-summary [get]
+func listFoldedAccessLogIPsOp(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	if failure := validateHostFilter(input); failure != nil {
+		return nil, failure
+	}
+	res, err := observability.ListFoldedAccessLogIPs(ctx, observability.FoldedAccessLogIPQuery{
+		NodeID: input["node_id"], RemoteAddr: input["remote_addr"], Host: input["host"],
+		BucketStartedAt: input["bucket_started_at"], FoldMinutes: inputInt(input, "fold_minutes"),
+		Page: inputInt(input, "page"), PageSize: inputInt(input, "page_size"),
+	})
+	if err != nil {
+		return nil, resourceFailure(ctx, "list folded access log IPs", err)
+	}
+	return res, nil
+}
+
+// @ID openflare_logs_ip_summary
+// @Summary List client IP traffic summaries
+// @Description Aggregate edge access logs by client IP over the selected time window.
+// @Tags automation
+// @Produce json
+// @Security AutomationBearer
+// @Param node_id query string false "Node registration ID filter" maxlength(64)
+// @Param remote_addr query string false "Client IP filter" maxlength(128)
+// @Param host query string false "Hostname filter" maxlength(253)
+// @Param hours query integer false "Lookback window in hours (1 to 720)" minimum(1) maximum(720) default(168)
+// @Param since query string false "Inclusive RFC3339 start timestamp" maxlength(35)
+// @Param until query string false "Exclusive RFC3339 end timestamp" maxlength(35)
+// @Param page query integer false "Zero-based page index" minimum(0) maximum(10000) default(0)
+// @Param page_size query integer false "Records per page" minimum(1) maximum(200) default(20)
+// @Success 200 {object} OperationResponse{data=observability.AccessLogIPSummaryList}
+// @Failure 400,401,403,500 {object} OperationResponse
+// @x-automation {"cli":"logs ip-summary","scope":"logs:read","effect":"read"}
+// @Router /api/v1/automation/logs/ip-summary [get]
+func listAccessLogIPSummariesOp(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	if failure := validateHostFilter(input); failure != nil {
+		return nil, failure
+	}
+	res, err := observability.ListAccessLogIPSummaries(ctx, observability.AccessLogIPSummaryQuery{
+		NodeID: input["node_id"], RemoteAddr: input["remote_addr"], Host: input["host"],
+		Hours: inputInt(input, "hours"), Since: input["since"], Until: input["until"],
+		Page: inputInt(input, "page"), PageSize: inputInt(input, "page_size"),
+	})
+	if err != nil {
+		return nil, resourceFailure(ctx, "list access log IP summaries", err)
+	}
+	return res, nil
+}
+
+// @ID openflare_logs_ip_trend
+// @Summary Read request time series for one client IP
+// @Description Return bucketed request counts for a single client IP address.
+// @Tags automation
+// @Produce json
+// @Security AutomationBearer
+// @Param remote_addr query string true "Target client IP address" maxlength(128)
+// @Param node_id query string false "Node registration ID filter" maxlength(64)
+// @Param host query string false "Hostname filter" maxlength(253)
+// @Param hours query integer false "Lookback window in hours (1 to 720)" minimum(1) maximum(720) default(24)
+// @Param bucket_minutes query integer false "Bucket interval in minutes (5, 10, 15, 30, or 60)" minimum(5) maximum(60) default(30)
+// @Success 200 {object} OperationResponse{data=observability.AccessLogIPTrendView}
+// @Failure 400,401,403,500 {object} OperationResponse
+// @x-automation {"cli":"logs ip-trend","scope":"metrics:read","effect":"read"}
+// @Router /api/v1/automation/logs/ip-summary/trend [get]
+func getAccessLogIPTrendOp(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	if failure := validateHostFilter(input); failure != nil {
+		return nil, failure
+	}
+	res, err := observability.GetAccessLogIPTrend(ctx, observability.AccessLogIPTrendQuery{
+		NodeID: input["node_id"], RemoteAddr: input["remote_addr"], Host: input["host"],
+		Hours: inputInt(input, "hours"), BucketMinutes: inputInt(input, "bucket_minutes"),
+	})
+	if err != nil {
+		return nil, resourceFailure(ctx, "get access log IP trend", err)
+	}
+	return res, nil
+}
+
+// @ID openflare_logs_ip_analysis
+// @Summary Read traffic breakdown for one client IP
+// @Description Return top hosts, paths, status codes, and totals for a single client IP address.
+// @Tags automation
+// @Produce json
+// @Security AutomationBearer
+// @Param remote_addr query string true "Target client IP address" maxlength(128)
+// @Param node_id query string false "Node registration ID filter" maxlength(64)
+// @Param host query string false "Hostname filter" maxlength(253)
+// @Param hours query integer false "Lookback window in hours (1 to 720)" minimum(1) maximum(720) default(24)
+// @Success 200 {object} OperationResponse{data=observability.AccessLogIPAnalysisView}
+// @Failure 400,401,403,500 {object} OperationResponse
+// @x-automation {"cli":"logs ip-analysis","scope":"logs:read","effect":"read"}
+// @Router /api/v1/automation/logs/ip-summary/analysis [get]
+func getAccessLogIPAnalysisOp(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	if failure := validateHostFilter(input); failure != nil {
+		return nil, failure
+	}
+	res, err := observability.GetAccessLogIPAnalysis(ctx, observability.AccessLogIPAnalysisQuery{
+		NodeID: input["node_id"], RemoteAddr: input["remote_addr"], Host: input["host"],
+		Hours: inputInt(input, "hours"),
+	})
+	if err != nil {
+		return nil, resourceFailure(ctx, "get access log IP analysis", err)
+	}
+	return res, nil
+}
+
+// @ID openflare_logs_cleanup
+// @Summary Clean up historical edge access logs
+// @Description Delete edge access logs older than retention_days from the active log store.
+// @Tags automation
+// @Accept json
+// @Produce json
+// @Security AutomationBearer
+// @Param body body AccessLogCleanupBody true "Access log retention window"
+// @Success 200 {object} OperationResponse{data=observability.AccessLogCleanupResult}
+// @Failure 400,401,403,500 {object} OperationResponse
+// @x-automation {"cli":"logs cleanup","scope":"logs:write","effect":"write"}
+// @Router /api/v1/automation/logs/cleanup [post]
+func cleanupAccessLogsOp(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	var body AccessLogCleanupBody
+	if err := decodeBodyFields("openflare_logs_cleanup", input, &body); err != nil {
+		return nil, invalidArguments(err)
+	}
+	res, err := observability.CleanupAccessLogs(ctx, observability.AccessLogCleanupInput{RetentionDays: body.RetentionDays})
+	if err != nil {
+		return nil, resourceFailure(ctx, "cleanup access logs", err)
+	}
+	return res, nil
+}
+
+// @ID openflare_apply_logs_list
+// @Summary List edge configuration apply logs
+// @Description Return paginated node configuration synchronization apply logs, optionally filtered by node_id.
+// @Tags automation
+// @Produce json
+// @Security AutomationBearer
+// @Param node_id query string false "Node registration ID filter" maxlength(64)
+// @Param page query integer false "One-based page number" minimum(1) maximum(1000000) default(1)
+// @Param page_size query integer false "Records per page" minimum(1) maximum(200) default(20)
+// @Success 200 {object} OperationResponse{data=apply_log.ListResult}
+// @Failure 400,401,403,500 {object} OperationResponse
+// @x-automation {"cli":"apply-logs list","scope":"logs:read","effect":"read"}
+// @Router /api/v1/automation/apply-logs [get]
+func listApplyLogsOp(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	res, err := apply_log.ListPage(ctx, apply_log.ListQuery{
+		NodeID: input["node_id"], PageNo: inputInt(input, "page"), PageSize: inputInt(input, "page_size"),
+	})
+	if err != nil {
+		return nil, resourceFailure(ctx, "list apply logs", err)
+	}
+	return res, nil
+}
+
+// @ID openflare_apply_logs_cleanup
+// @Summary Clean up historical configuration apply logs
+// @Description Delete stored configuration apply logs older than retention_days, or delete all when delete_all is true.
+// @Tags automation
+// @Accept json
+// @Produce json
+// @Security AutomationBearer
+// @Param body body ApplyLogCleanupBody true "Apply log cleanup parameters"
+// @Success 200 {object} OperationResponse{data=apply_log.CleanupResult}
+// @Failure 400,401,403,500 {object} OperationResponse
+// @x-automation {"cli":"apply-logs cleanup","scope":"logs:write","effect":"write"}
+// @Router /api/v1/automation/apply-logs/cleanup [post]
+func cleanupApplyLogsOp(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	var body ApplyLogCleanupBody
+	if err := decodeBodyFields("openflare_apply_logs_cleanup", input, &body); err != nil {
+		return nil, invalidArguments(err)
+	}
+	res, err := apply_log.Cleanup(ctx, apply_log.CleanupInput{DeleteAll: body.DeleteAll, RetentionDays: body.RetentionDays})
+	if err != nil {
+		return nil, resourceFailure(ctx, "cleanup apply logs", err)
+	}
+	return res, nil
+}
+
+// @ID openflare_dashboard_overview
+// @Summary Read global control-plane dashboard overview
+// @Description Return instance-wide node, traffic, capacity, and aggregated metric overview without node credentials.
+// @Tags automation
+// @Produce json
+// @Security AutomationBearer
+// @Success 200 {object} OperationResponse{data=dashboard.OverviewPayload}
+// @Failure 401,403,500 {object} OperationResponse
+// @x-automation {"cli":"dashboard overview","scope":"metrics:read","effect":"read"}
+// @Router /api/v1/automation/dashboard/overview [get]
+func getDashboardOverviewOp(ctx context.Context, _ identity, _ map[string]string) (any, *operationError) {
+	res, err := dashboard.GetOverview(ctx)
+	if err != nil {
+		return nil, operationFailed(ctx, "get dashboard overview", err)
+	}
+	return res, nil
 }

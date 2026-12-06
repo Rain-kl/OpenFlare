@@ -46,6 +46,9 @@ type logicError struct {
 
 func (e *logicError) Error() string { return e.msg }
 
+// StatusCode returns the HTTP status code associated with this error.
+func (e *logicError) StatusCode() int { return e.status }
+
 func newValidationError(msg string) error {
 	return &logicError{status: http.StatusBadRequest, msg: msg}
 }

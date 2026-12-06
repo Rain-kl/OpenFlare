@@ -89,6 +89,11 @@ func formatDuration(d time.Duration) string {
 	return strings.Join(parts, " ")
 }
 
+// CollectSystemStatus returns current Go runtime memory and goroutine metrics.
+func CollectSystemStatus() SystemStatusResponse {
+	return collectSystemStatus()
+}
+
 func collectSystemStatus() SystemStatusResponse {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)

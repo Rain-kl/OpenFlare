@@ -120,6 +120,24 @@ func SetParameter(ctx context.Context, id uint, key, value string) (any, error) 
 	return result, nil
 }
 
+// PolicyRequest describes a create or full-update payload for a performance policy.
+type PolicyRequest = policyRequest
+
+// SavePolicy validates and creates or updates a performance policy.
+func SavePolicy(ctx context.Context, id uint, request PolicyRequest) (*PolicyView, error) {
+	return savePolicy(ctx, id, request)
+}
+
+// AssignPolicy replaces the edge nodes assigned to a performance policy.
+func AssignPolicy(ctx context.Context, id uint, nodeIDs []string) error {
+	return assignPolicy(ctx, id, nodeIDs)
+}
+
+// DeletePolicy removes a non-default performance policy and clears its assignments.
+func DeletePolicy(ctx context.Context, id uint) error {
+	return deletePolicy(ctx, id)
+}
+
 func savePolicy(ctx context.Context, id uint, request policyRequest) (*PolicyView, error) {
 	name := strings.TrimSpace(request.Name)
 	if name == "" || utf8.RuneCountInString(name) > 100 {

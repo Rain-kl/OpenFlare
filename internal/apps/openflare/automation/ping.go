@@ -74,6 +74,15 @@ type NodePingMetrics struct {
 	Records []ping.PingRecordView    `json:"records"`
 }
 
+func registerPingBindings(handlers map[string]operationFunc) {
+	handlers["openflare_ping_task_list"] = listPingTasks
+	handlers["openflare_ping_task_create"] = createPingTask
+	handlers["openflare_ping_task_update"] = updatePingTask
+	handlers["openflare_ping_task_delete"] = deletePingTask
+	handlers["openflare_ping_task_reorder"] = reorderPingTasks
+	handlers["openflare_node_ping_metrics"] = nodePingMetrics
+}
+
 const defaultPingIntervalSeconds = 60
 
 func mapPingTaskInput(body PingTaskBody, defaultInterval int) ping.TaskInput {
@@ -156,7 +165,7 @@ func createPingTask(ctx context.Context, _ identity, input map[string]string) (a
 	if err != nil {
 		return nil, operationFailed(ctx, "create ping task", err)
 	}
-	return PingTaskSaved{Task: summarizePingTask(created), State: "created"}, nil
+	return PingTaskSaved{Task: summarizePingTask(created), State: stateCreated}, nil
 }
 
 // @ID openflare_ping_task_update
@@ -185,7 +194,7 @@ func updatePingTask(ctx context.Context, _ identity, input map[string]string) (a
 	if err != nil {
 		return nil, resourceFailure(ctx, "update ping task", err)
 	}
-	return PingTaskSaved{Task: summarizePingTask(updated), State: "updated"}, nil
+	return PingTaskSaved{Task: summarizePingTask(updated), State: stateUpdated}, nil
 }
 
 // @ID openflare_ping_task_delete
@@ -208,7 +217,7 @@ func deletePingTask(ctx context.Context, _ identity, input map[string]string) (a
 	if err != nil {
 		return nil, resourceFailure(ctx, "delete ping task", err)
 	}
-	return PingTaskDeleted{TaskID: decimalID(id), Deleted: deleted, State: "deleted"}, nil
+	return PingTaskDeleted{TaskID: decimalID(id), Deleted: deleted, State: stateDeleted}, nil
 }
 
 // @ID openflare_ping_task_reorder

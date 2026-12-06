@@ -46,7 +46,7 @@ MCP 客户端可在具体的 `tools/call` HTTP 请求上携带 `Idempotency-Key`
 
 ## 3. 常用任务速查
 
-> 全部 41 个 MCP/CLI 契约操作、CLI 扩展命令及控制面功能域的完整支持状态，参见 [MCP 与 CLI 操作支持矩阵](../reference/mcp-cli-support.md)。
+> 全部 242 个 MCP/CLI 契约操作、CLI 扩展命令及控制面功能域的完整支持状态，参见 [MCP 与 CLI 操作支持矩阵](../reference/mcp-cli-support.md)。
 
 | 任务 | CLI 命令（MCP 工具统一前缀 `openflare_`） |
 | :--- | :--- |

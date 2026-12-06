@@ -7,13 +7,21 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/node"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/performance"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/proxy_route"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/waf"
 	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
+	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
+	dnsaccount "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/account"
+	cppages "github.com/Rain-kl/OpenFlare/internal/controlplane/pages"
+	cpperf "github.com/Rain-kl/OpenFlare/internal/controlplane/performance"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
@@ -30,6 +38,12 @@ const (
 	nodeGetOperation    = "openflare_node_get"
 	edgeNodeType        = "edge_node"
 	boolTrueString      = "true"
+	stateCreated        = "created"
+	stateUpdated        = "updated"
+	stateDeleted        = "deleted"
+	stateQueued         = "queued"
+	errCodeNotFound     = "NOT_FOUND"
+	errCodeConflict     = "CONFLICT"
 )
 
 type operationFunc func(context.Context, identity, map[string]string) (any, *operationError)
@@ -85,48 +99,28 @@ type Catalog struct {
 
 func bindings() []binding {
 	handlers := map[string]operationFunc{
-		connectionOperation:             connectionInfo,
-		nodeListOperation:               listNodes,
-		nodeGetOperation:                getNode,
-		"openflare_zone_list":           listZones,
-		"openflare_zone_create":         createZone,
-		"openflare_domain_list":         listDomains,
-		"openflare_domain_create":       createDomain,
-		"openflare_certificate_list":    listCertificates,
-		"openflare_site_list":           listSites,
-		"openflare_site_overview":       siteOverview,
-		"openflare_site_create":         createSite,
-		"openflare_site_bind_domain":    bindDomain,
-		"openflare_site_set_upstreams":  setUpstreams,
-		"openflare_logs_list":           listAccessLogs,
-		"openflare_metrics_traffic":     trafficMetrics,
-		"openflare_node_metrics":        nodeMetrics,
-		"openflare_performance_list":    listPerformance,
-		"openflare_performance_set":     setPerformance,
-		"openflare_site_get_settings":   getSiteSettings,
-		"openflare_site_patch_settings": patchSiteSettings,
-		"openflare_site_set_auth":       setSiteAuth,
-		"openflare_site_get_pow":        getSitePoW,
-		"openflare_site_set_pow":        setSitePoW,
-		"openflare_waf_list":            listWAFFlows,
-		"openflare_site_set_waf":        setSiteWAF,
-		"openflare_attack_group_list":   listAttackGroups,
-		"openflare_attack_group_create": createAttackGroup,
-		"openflare_attack_group_update": updateAttackGroup,
-		"openflare_attack_group_delete": deleteAttackGroup,
-		"openflare_ip_group_list":       listIPGroups,
-		"openflare_ip_group_get":        getIPGroup,
-		"openflare_node_health":         nodeHealth,
-		"openflare_ping_task_list":      listPingTasks,
-		"openflare_ping_task_create":    createPingTask,
-		"openflare_ping_task_update":    updatePingTask,
-		"openflare_ping_task_delete":    deletePingTask,
-		"openflare_ping_task_reorder":   reorderPingTasks,
-		"openflare_node_ping_metrics":   nodePingMetrics,
-		"openflare_exec_run":            runRemoteExec,
-		"openflare_exec_list":           listRemoteExecTasks,
-		"openflare_exec_get":            getRemoteExecTask,
+		connectionOperation: connectionInfo,
+		nodeListOperation:   listNodes,
+		nodeGetOperation:    getNode,
+		nodeHealthOperation: nodeHealth,
 	}
+	registerSiteBindings(handlers)
+	registerOriginBindings(handlers)
+	registerTLSBindings(handlers)
+	registerSecurityBindings(handlers)
+	registerIPGroupBindings(handlers)
+	registerNodeBindings(handlers)
+	registerPingBindings(handlers)
+	registerExecBindings(handlers)
+	registerPerformanceBindings(handlers)
+	registerObservabilityBindings(handlers)
+	registerComputeBindings(handlers)
+	registerPagesBindings(handlers)
+	registerTunnelBindings(handlers)
+	registerSmartDNSBindings(handlers)
+	registerCloudflareBindings(handlers)
+	registerNetToolsBindings(handlers)
+	registerPlatformBindings(handlers)
 	var result []binding
 	for _, operation := range automationcontract.Operations() {
 		handler, exists := handlers[operation.ID]
@@ -201,15 +195,81 @@ func inputInt(input map[string]string, key string) int {
 	return value
 }
 
+type statusCodedError interface {
+	error
+	StatusCode() int
+}
+
 func resourceFailure(ctx context.Context, operation string, err error) *operationError {
+	var coded statusCodedError
+	if errors.As(err, &coded) {
+		switch coded.StatusCode() {
+		case http.StatusBadRequest:
+			return invalidArguments(coded)
+		case http.StatusForbidden:
+			return &operationError{http.StatusForbidden, "FORBIDDEN", coded.Error()}
+		case http.StatusNotFound:
+			return &operationError{http.StatusNotFound, errCodeNotFound, coded.Error()}
+		case http.StatusConflict:
+			return &operationError{http.StatusConflict, errCodeConflict, coded.Error()}
+		}
+	}
+	if status, msg, matched := cppages.ClassifyError(err); matched {
+		switch status {
+		case http.StatusBadRequest:
+			return invalidArguments(errors.New(msg))
+		case http.StatusNotFound:
+			return &operationError{http.StatusNotFound, errCodeNotFound, msg}
+		case http.StatusConflict:
+			return &operationError{http.StatusConflict, errCodeConflict, msg}
+		}
+	}
+	var dnsInvalid dnsaccount.InvalidInput
+	if errors.As(err, &dnsInvalid) {
+		return invalidArguments(dnsInvalid)
+	}
+	var wafValidation *waf.RuleValidationError
+	if errors.As(err, &wafValidation) {
+		return invalidArguments(wafValidation)
+	}
 	switch {
-	case errors.Is(err, gorm.ErrRecordNotFound), errors.Is(err, cpsite.ErrZoneDomainNotFound):
-		return &operationError{http.StatusNotFound, "NOT_FOUND", "A referenced record does not exist. Resolve its ID with the corresponding list operation."}
+	case errors.Is(err, gorm.ErrRecordNotFound), errors.Is(err, cpsite.ErrZoneDomainNotFound),
+		errors.Is(err, cpcompute.ErrNotFound), errors.Is(err, cpcompute.ErrSourceAsset):
+		return &operationError{http.StatusNotFound, errCodeNotFound, "A referenced record does not exist. Resolve its ID with the corresponding list operation."}
 	case errors.Is(err, cpsite.ErrZoneDomainBoundToAnotherRoute):
 		return &operationError{http.StatusConflict, "DOMAIN_ALREADY_BOUND", "The domain already belongs to another site."}
+	case errors.Is(err, waf.ErrIPGroupReferenced), errors.Is(err, cpperf.ErrInheritedPerformancePolicy),
+		errors.Is(err, cpcompute.ErrIntentChanged), errors.Is(err, cpcompute.ErrProjectInUse),
+		errors.Is(err, cpcompute.ErrRuntimeState):
+		return &operationError{http.StatusConflict, errCodeConflict, err.Error()}
+	case errors.Is(err, proxy_route.ErrInvalidDirectSite), errors.Is(err, proxy_route.ErrInvalidSiteSettings),
+		performance.IsInvalidPolicy(err), errors.Is(err, cpperf.ErrInvalidPerformancePolicyNodes),
+		errors.Is(err, cpcompute.ErrInvalidName), errors.Is(err, cpcompute.ErrInvalidPackage),
+		errors.Is(err, cpcompute.ErrInvalidSource), errors.Is(err, cpcompute.ErrInvalidTargetNodes),
+		errors.Is(err, cpcompute.ErrSourceFetch):
+		return invalidArguments(err)
 	default:
 		return operationFailed(ctx, operation, err)
 	}
+}
+
+func optionalRecordID(input map[string]string, key string) (*uint, error) {
+	raw, exists := input[key]
+	if !exists || raw == "" {
+		return nil, nil
+	}
+	id, err := recordID(input, key)
+	if err != nil {
+		return nil, err
+	}
+	return &id, nil
+}
+
+func safeUint32(value int, field string) (uint32, error) {
+	if value < 0 || value > math.MaxUint32 {
+		return 0, errors.New(field + " must be between 0 and 4294967295")
+	}
+	return uint32(value), nil
 }
 
 func (operation binding) permitted(actor identity) bool {
@@ -276,7 +336,7 @@ func connectionInfo(ctx context.Context, actor identity, _ map[string]string) (a
 // @Param page_size query integer false "Number of records per page" minimum(1) maximum(100) default(20)
 // @Param search query string false "Literal substring of the node name, registration identifier, IP address, region or operating system, at most 256 bytes" maxlength(256)
 // @Param status query string false "Filter by current health. Omit for all statuses." Enums(pending,online,offline,quarantined)
-// @Param node_type query string false "Filter by node type. Omit for all types." Enums(edge_node)
+// @Param node_type query string false "Filter by node type. Omit for all types." Enums(edge_node,compute_node)
 // @Success 200 {object} OperationResponse{data=NodePage}
 // @Failure 400 {object} OperationResponse
 // @Failure 401 {object} OperationResponse

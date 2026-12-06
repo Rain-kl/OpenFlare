@@ -100,6 +100,40 @@ func getRemoteExecTask(ctx context.Context, _ identity, input map[string]string)
 	return task, nil
 }
 
+// ExecTaskDeleted confirms removal of a remote execution task.
+type ExecTaskDeleted struct {
+	TaskID string `json:"task_id"`
+	State  string `json:"state"`
+}
+
+func registerExecBindings(handlers map[string]operationFunc) {
+	handlers["openflare_exec_run"] = runRemoteExec
+	handlers["openflare_exec_list"] = listRemoteExecTasks
+	handlers["openflare_exec_get"] = getRemoteExecTask
+	handlers["openflare_exec_delete"] = deleteRemoteExecTask
+}
+
+// @ID openflare_exec_delete
+// @Summary Delete a remote command execution task record
+// @Description Remove a stored remote execution task and its node output history.
+// @Tags automation
+// @Produce json
+// @Security AutomationBearer
+// @Param task_id path string true "Remote execution task identifier returned by openflare_exec_run or openflare_exec_list"
+// @Success 200 {object} OperationResponse{data=ExecTaskDeleted}
+// @Failure 400,401,403,404,500 {object} OperationResponse
+// @x-automation {"cli":"exec delete","scope":"exec:write","effect":"write","parameters":{"task_id":{"pattern":"^[A-Za-z0-9_-]{4,64}$"}}}
+// @Router /api/v1/automation/exec/tasks/{task_id} [delete]
+func deleteRemoteExecTask(ctx context.Context, _ identity, input map[string]string) (any, *operationError) {
+	if err := exec.DeleteTask(ctx, input["task_id"]); err != nil {
+		if exec.IsValidationError(err) {
+			return nil, invalidArguments(err)
+		}
+		return nil, resourceFailure(ctx, "delete remote execution task", err)
+	}
+	return ExecTaskDeleted{TaskID: input["task_id"], State: savedState}, nil
+}
+
 const maxMCPExecOutputBytes = 64 << 10
 
 func limitMCPExecOutput(result any) bool {

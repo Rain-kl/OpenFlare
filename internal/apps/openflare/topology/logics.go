@@ -69,6 +69,11 @@ type Snapshot struct {
 	Links      []Link    `json:"links"`
 }
 
+// Read returns a point-in-time topology snapshot without credentials.
+func Read(ctx context.Context) (*Snapshot, error) {
+	return read(ctx)
+}
+
 func read(ctx context.Context) (*Snapshot, error) {
 	nodes, err := cpnode.ListNodes(ctx)
 	if err != nil {
