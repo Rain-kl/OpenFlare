@@ -2,9 +2,9 @@ import type { Metadata } from 'next';
 import { LandingPage } from '@/components/landing-page';
 
 export const metadata: Metadata = {
-  title: 'Open-Source Self-Hosted Distributed Edge Network',
+  title: 'Open-Source Self-Hosted CDN Platform',
   description:
-    'Orchestrate your own servers into a unified, high-performance edge cluster. Manage reverse proxies, SmartDNS traffic steering, edge caching, WAF & PoW defense, encrypted tunnels, and Pages hosting from one control plane.',
+    'OpenFlare is a fully open-source CDN platform providing distributed caching, DNS traffic steering, edge WAF, and encrypted tunnels.',
 };
 
 export default function EnglishHomePage() {

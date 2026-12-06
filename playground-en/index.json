@@ -1,6 +1,6 @@
 {
-  "title": "OpenFlare Interactive Playground (Control Plane + Edge)",
-  "description": "Launch a dedicated, isolated OpenFlare stack in Killercoda with Control Plane, live OpenFlare Edge gateway, and a built-in demo upstream.",
+  "title": "Try OpenFlare",
+  "description": "Start OpenFlare in containers and explore its core features.",
   "details": {
     "intro": {
       "text": "intro.md",
@@ -9,17 +9,12 @@
     },
     "steps": [
       {
-        "title": "Sign in to the Console and Inspect the Edge Node",
+        "title": "Sign in to the Console",
         "text": "step1.md"
       },
       {
-        "title": "Route Traffic Through Edge and Inspect Access Logs",
+        "title": "Explore Freely",
         "text": "step2.md"
-      },
-      {
-        "title": "Update Proxy Headers and Verify Zero-Reload Sync",
-        "text": "step3.md",
-        "verify": "verify.sh"
       }
     ],
     "finish": {

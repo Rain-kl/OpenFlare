@@ -24,9 +24,9 @@ const copy = {
     telegram: 'Telegram',
     eyebrow: '开源自托管 · 基于 RUST PINGORA · 原生支持 CLI & MCP',
     title: '开源自托管的',
-    accent: '分布式边缘网络',
+    accent: 'CDN 平台',
     description:
-      'OpenFlare 将分散在各地的服务器编排为统一的高性能边缘集群。在一个控制台内完成反向代理、SmartDNS 智能调度、边缘缓存、WAF 与 PoW 防护、内网穿透及 Pages 静态托管，路由自主，数据可控。',
+      'OpenFlare 是一套完全开源的 CDN 平台，它能提供分布式缓存、DNS 调度、边缘 WAF 与内网穿透等能力。',
     demo: '启动在线演示',
     start: '快速部署',
     explore: '查看架构',
@@ -103,9 +103,9 @@ const copy = {
     telegram: 'Telegram',
     eyebrow: 'OPEN SOURCE · RUST & PINGORA · CLI & MCP',
     title: 'Open-Source Self-Hosted',
-    accent: 'Distributed Edge Network',
+    accent: 'CDN Platform',
     description:
-      'Orchestrate your own servers into a unified, high-performance edge cluster. Manage reverse proxies, SmartDNS traffic steering, edge caching, WAF & PoW defense, encrypted tunnels, and Pages hosting from one control plane with zero vendor lock-in.',
+      'OpenFlare is a fully open-source CDN platform providing distributed caching, DNS traffic steering, edge WAF, and encrypted tunnels.',
     demo: 'Launch live demo',
     start: 'Quick Start',
     explore: 'Architecture',
