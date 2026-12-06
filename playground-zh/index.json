@@ -1,6 +1,6 @@
 {
-  "title": "OpenFlare 交互式沙箱体验（Control Plane + Edge）",
-  "description": "在独立 Killercoda 容器沙箱中现场启动 OpenFlare 控制面、真实 Edge 边缘节点与演示源站，完整体验节点接入、请求代理、访问日志与配置零重载热同步。",
+  "title": "尝试 OpenFlare",
+  "description": "在容器中启动 OpenFlare，体验基础功能。",
   "details": {
     "intro": {
       "text": "intro.md",
@@ -9,17 +9,12 @@
     },
     "steps": [
       {
-        "title": "登录控制台并查看在线边缘节点",
+        "title": "登录控制台",
         "text": "step1.md"
       },
       {
-        "title": "访问边缘代理站点并查看实时观测",
+        "title": "自由探索",
         "text": "step2.md"
-      },
-      {
-        "title": "修改站点代理头验证零重载热同步",
-        "text": "step3.md",
-        "verify": "verify.sh"
       }
     ],
     "finish": {

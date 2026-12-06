@@ -4,4 +4,4 @@ Your session automatically starts its own OpenFlare control plane, Edge node, an
 
 Username `admin` · Password `12345678`
 
-You can edit settings as soon as you sign in. Select **START** if you want the walkthrough for proxy requests, access logs, and live configuration updates.
+You can explore and edit settings as soon as you sign in. Select **START** for a quick guide to the edge node and demo site.

@@ -1,9 +1,8 @@
-You have completed the OpenFlare Killercoda interactive playground walkthrough:
+You have completed the OpenFlare interactive playground:
 
-- Started OpenFlare Server and connected a live OpenFlare Edge node with token authentication
-- Configured an upstream origin, domain bindings, and an HTTP proxy route
-- Observed live request logs and cluster telemetry in the console
-- Applied a custom request header and confirmed zero-reload synchronization on the Edge node
+- Signed in to the control plane and inspected the connected Edge node and demo traffic
+- Accessed the proxied demo site through Edge and reviewed access logs and metrics in the console
+- Explored proxy rules, edge WAF protection, and live configuration sync at your own pace
 
 ---
 
