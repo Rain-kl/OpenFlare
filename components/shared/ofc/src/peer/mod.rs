@@ -24,7 +24,6 @@ const SERVER_BUDGET: Duration = Duration::from_millis(300);
 pub const ORIGIN_JOIN_BUDGET: Duration = Duration::from_millis(25);
 pub const OFC_SERVICE: &str = "ofc.v1";
 const METHOD_BATCH_READ: &str = "batch_read";
-const METHOD_FILL: &str = "fill";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -93,12 +92,6 @@ pub trait Source: Send + Sync + 'static {
         join_origin: bool,
         output: mpsc::Sender<Option<Bytes>>,
     );
-    async fn fill_missing(
-        &self,
-        object: Object,
-        parts: &[Part],
-        output: mpsc::Sender<Option<Bytes>>,
-    );
 }
 
 pub type CachePeers = Arc<OnceLock<Arc<RegionalCache>>>;
@@ -107,7 +100,6 @@ pub type CachePeers = Arc<OnceLock<Arc<RegionalCache>>>;
 pub struct RegionalCache {
     mesh: Arc<Mesh>,
     source: Arc<dyn Source>,
-    fills: Semaphore,
     origin_joins: Semaphore,
     enabled: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
 }
@@ -117,7 +109,6 @@ impl RegionalCache {
         Self {
             mesh,
             source,
-            fills: Semaphore::new(4),
             origin_joins: Semaphore::new(4),
             enabled: None,
         }
@@ -155,35 +146,32 @@ impl RegionalCache {
             Err(_) => return,
         };
 
-        let targets = fill::select_targets(self.mesh.node_id(), object, &routes);
+        let targets = fill::select_targets(object, &routes);
         let mut resolved = vec![false; parts.len()];
-        let mut resolved_count = 0usize;
+        let required_count = required.min(parts.len());
 
-        for (candidate, allow_fill) in targets {
+        for candidate in targets {
             let pending_indices: Vec<usize> = resolved
                 .iter()
                 .enumerate()
                 .filter_map(|(i, done)| (!done).then_some(i))
                 .collect();
-            if pending_indices.is_empty() || resolved_count >= required.min(parts.len()) {
+            if pending_indices.is_empty()
+                || resolved[..required_count].iter().all(|&done| done)
+            {
                 break;
             }
             let pending_parts: Vec<Part> = pending_indices.iter().map(|&i| parts[i]).collect();
             let req = Request {
                 object,
                 parts: pending_parts.clone(),
-                join_origin: !allow_fill && object.kind == Kind::Data,
+                join_origin: object.kind == Kind::Data,
             };
             if req.validate().is_err() {
                 break;
             }
             let Ok(payload) = serde_json::to_vec(&req) else {
                 break;
-            };
-            let (method, op_budget) = if allow_fill {
-                (METHOD_FILL, fill::FILL_ATTEMPT_BUDGET)
-            } else {
-                (METHOD_BATCH_READ, PEER_BUDGET)
             };
             let resp = match self
                 .mesh
@@ -192,11 +180,11 @@ impl RegionalCache {
                     ChannelKind::CacheRpc,
                     RpcRequest {
                         service: OFC_SERVICE.to_owned(),
-                        method: method.to_owned(),
+                        method: METHOD_BATCH_READ.to_owned(),
                         payload: Bytes::from(payload),
                         metadata: Default::default(),
                     },
-                    op_budget,
+                    PEER_BUDGET,
                 )
                 .await
             {
@@ -213,7 +201,6 @@ impl RegionalCache {
                             let original_idx = pending_indices[slot];
                             if !resolved[original_idx] {
                                 resolved[original_idx] = true;
-                                resolved_count += 1;
                                 on_part(original_idx, bytes);
                             }
                         }
@@ -243,6 +230,12 @@ impl RpcHandler for RegionalCache {
         if !self.is_enabled() {
             return Err(MeshError::Unsupported("distributed cache disabled".into()));
         }
+        if request.method != METHOD_BATCH_READ {
+            return Err(MeshError::Unsupported(format!(
+                "unknown OFC method {}",
+                request.method
+            )));
+        }
         if request.payload.len() > MAX_REQUEST {
             return Err(MeshError::InvalidRoute("OFC RPC payload too large".into()));
         }
@@ -251,47 +244,17 @@ impl RpcHandler for RegionalCache {
         req.validate()
             .map_err(|err| MeshError::InvalidRoute(err.to_string()))?;
 
-        let (fill, budget, _fill_permit, _join_permit) = match request.method.as_str() {
-            METHOD_FILL => {
-                if req.object.kind != Kind::Data || req.join_origin {
-                    return Err(MeshError::InvalidRoute(
-                        "OFC fill only supports Kind::Data without join_origin".into(),
-                    ));
-                }
-                let permit = self
-                    .fills
-                    .try_acquire()
-                    .map_err(|_| MeshError::CapacityExhausted("OFC fill capacity exhausted".into()))?;
-                (true, fill::FILL_SERVER_BUDGET, Some(permit), None)
-            }
-            METHOD_BATCH_READ => {
-                let joining = req
-                    .join_origin
-                    .then(|| self.origin_joins.try_acquire().ok())
-                    .flatten();
-                req.join_origin = joining.is_some();
-                (false, SERVER_BUDGET, None, joining)
-            }
-            other => {
-                return Err(MeshError::Unsupported(format!(
-                    "unknown OFC method {other}"
-                )));
-            }
-        };
+        let _join_permit = req
+            .join_origin
+            .then(|| self.origin_joins.try_acquire().ok())
+            .flatten();
+        req.join_origin = _join_permit.is_some();
 
         let parts = req.parts.clone();
         let (output, mut blocks) = mpsc::channel(parts.len().max(1));
         let source = self.source.clone();
         let fut = async move {
-            let read_fut = async {
-                if fill {
-                    source.fill_missing(req.object, &req.parts, output).await;
-                } else {
-                    source
-                        .read_local(req.object, &req.parts, req.join_origin, output)
-                        .await;
-                }
-            };
+            let read_fut = source.read_local(req.object, &req.parts, req.join_origin, output);
             let collect_fut = async {
                 let mut collected = Vec::with_capacity(parts.len());
                 for part in &parts {
@@ -307,7 +270,9 @@ impl RpcHandler for RegionalCache {
             let (_, collected) = tokio::join!(read_fut, collect_fut);
             encode_parts(&collected)
         };
-        let payload = timeout(budget, fut).await.map_err(|_| MeshError::Timeout)?;
+        let payload = timeout(SERVER_BUDGET, fut)
+            .await
+            .map_err(|_| MeshError::Timeout)?;
         Ok(RpcResponse {
             payload,
             metadata: Default::default(),
@@ -399,5 +364,171 @@ mod tests {
         let mut bad_parts = parts;
         bad_parts[0].digest[0] ^= 0xff;
         assert!(decode_parts(&encoded, &bad_parts).is_err());
+    }
+
+    #[tokio::test]
+    async fn fetch_continues_to_backup_peer_when_only_prefetch_block_hits_first_peer() {
+        use openflare_mesh::{peer_entry_for_test, MeshConfig, NoopRelayHandler, RpcRouter, TransportKind};
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+
+        struct MapSource {
+            blocks: HashMap<u64, Bytes>,
+            calls: Mutex<Vec<Vec<u64>>>,
+        }
+
+        #[async_trait]
+        impl Source for MapSource {
+            async fn read_local(
+                &self,
+                _object: Object,
+                parts: &[Part],
+                _join_origin: bool,
+                output: mpsc::Sender<Option<Bytes>>,
+            ) {
+                self.calls
+                    .lock()
+                    .unwrap()
+                    .push(parts.iter().map(|p| p.position).collect());
+                for part in parts {
+                    let _ = output.send(self.blocks.get(&part.position).cloned()).await;
+                }
+            }
+        }
+
+        let cfg = MeshConfig {
+            cache_transport: TransportKind::Grpc,
+            compute_transport: TransportKind::Quic,
+            tunnel_transport: TransportKind::Quic,
+            bind_grpc: true,
+            bind_quic: false,
+        };
+        let req_mesh = Mesh::bind("node-req", 0, cfg.clone()).unwrap();
+        let peer_a_mesh = Mesh::bind("node-a", 0, cfg.clone()).unwrap();
+        let peer_b_mesh = Mesh::bind("node-b", 0, cfg).unwrap();
+
+        let b0 = Bytes::from_static(b"required-block-0");
+        let b1 = Bytes::from_static(b"prefetch-block-1");
+        let p0 = Part {
+            position: 0,
+            length: b0.len() as u32,
+            digest: Sha256::digest(&b0).into(),
+        };
+        let p1 = Part {
+            position: 1,
+            length: b1.len() as u32,
+            digest: Sha256::digest(&b1).into(),
+        };
+        let object = Object {
+            project: 101,
+            deployment: 202,
+            artifact: [7u8; 32],
+            kind: Kind::Data,
+        };
+
+        let routes_hint = vec![
+            openflare_mesh::RouteCandidate {
+                destination: "node-a".into(),
+                first_hop: "node-a".into(),
+                path: vec!["node-req".into(), "node-a".into()],
+                estimated_rtt: Duration::from_millis(1),
+                hops: 1,
+                transport: TransportKind::Grpc,
+            },
+            openflare_mesh::RouteCandidate {
+                destination: "node-b".into(),
+                first_hop: "node-b".into(),
+                path: vec!["node-req".into(), "node-b".into()],
+                estimated_rtt: Duration::from_millis(1),
+                hops: 1,
+                transport: TransportKind::Grpc,
+            },
+        ];
+        let order = fill::select_targets(object, &routes_hint);
+        let first_id = order[0].destination.as_str();
+        let second_id = order[1].destination.as_str();
+
+        let (a_blocks, b_blocks) = if first_id == "node-a" {
+            (HashMap::from([(1, b1.clone())]), HashMap::from([(0, b0.clone())]))
+        } else {
+            (HashMap::from([(0, b0.clone())]), HashMap::from([(1, b1.clone())]))
+        };
+        let src_a = Arc::new(MapSource {
+            blocks: a_blocks,
+            calls: Mutex::new(Vec::new()),
+        });
+        let src_b = Arc::new(MapSource {
+            blocks: b_blocks,
+            calls: Mutex::new(Vec::new()),
+        });
+
+        let rc_req = Arc::new(RegionalCache::new(
+            req_mesh.clone(),
+            Arc::new(MapSource {
+                blocks: HashMap::new(),
+                calls: Mutex::new(Vec::new()),
+            }),
+        ));
+        let rc_a = Arc::new(RegionalCache::new(peer_a_mesh.clone(), src_a.clone()));
+        let rc_b = Arc::new(RegionalCache::new(peer_b_mesh.clone(), src_b.clone()));
+
+        tokio::spawn(req_mesh.clone().run(
+            Arc::new(RpcRouter::new().register(OFC_SERVICE, rc_req.clone())),
+            Arc::new(NoopRelayHandler),
+        ));
+        tokio::spawn(peer_a_mesh.clone().run(
+            Arc::new(RpcRouter::new().register(OFC_SERVICE, rc_a)),
+            Arc::new(NoopRelayHandler),
+        ));
+        tokio::spawn(peer_b_mesh.clone().run(
+            Arc::new(RpcRouter::new().register(OFC_SERVICE, rc_b)),
+            Arc::new(NoopRelayHandler),
+        ));
+
+        let ent_req = peer_entry_for_test(&req_mesh).unwrap();
+        let ent_a = peer_entry_for_test(&peer_a_mesh).unwrap();
+        let ent_b = peer_entry_for_test(&peer_b_mesh).unwrap();
+        req_mesh.reconcile_peers(vec![ent_a, ent_b]).await.unwrap();
+        peer_a_mesh.reconcile_peers(vec![ent_req.clone()]).await.unwrap();
+        peer_b_mesh.reconcile_peers(vec![ent_req]).await.unwrap();
+
+        tokio::time::timeout(Duration::from_secs(6), async {
+            loop {
+                if let Ok(routes) = req_mesh.select_routes(&RouteFilter {
+                    channel: ChannelKind::CacheRpc,
+                    targets: None,
+                    max_rtt: Some(Duration::from_millis(20)),
+                    max_hops: 1,
+                    required_capability: Some(Capability::Cache),
+                }) {
+                    if routes.len() == 2 {
+                        break;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+        })
+        .await
+        .expect("both OFC peers ready under 20ms");
+
+        let mut received = HashMap::new();
+        rc_req
+            .fetch(object, &[p0, p1], 1, |idx, bytes| {
+                received.insert(idx, bytes);
+            })
+            .await;
+
+        assert_eq!(received.get(&0), Some(&b0));
+        assert_eq!(received.get(&1), Some(&b1));
+        let backup_calls = if second_id == "node-a" {
+            src_a.calls.lock().unwrap().clone()
+        } else {
+            src_b.calls.lock().unwrap().clone()
+        };
+        assert_eq!(backup_calls, vec![vec![0]]);
+
+        req_mesh.revoke();
+        peer_a_mesh.revoke();
+        peer_b_mesh.revoke();
     }
 }

@@ -105,6 +105,10 @@ impl BlockRef {
         self.key
     }
 
+    pub fn is_memory(&self) -> bool {
+        matches!(self.storage, BlockStorage::Memory(_))
+    }
+
     pub async fn read(&self, cache: &Cache) -> Option<Bytes> {
         match &self.storage {
             BlockStorage::Memory(bytes) => Some(bytes.clone()),
@@ -338,11 +342,12 @@ impl Cache {
             return Some(existing);
         }
         if let Some(disk) = self.block_disk() {
-            let slot = disk.stage(key, bytes).await?;
-            return Some(BlockRef {
-                key,
-                storage: BlockStorage::Disk(disk.clone(), slot),
-            });
+            if let Some(slot) = disk.stage(key, bytes.clone()).await {
+                return Some(BlockRef {
+                    key,
+                    storage: BlockStorage::Disk(disk.clone(), slot),
+                });
+            }
         }
         let memory = self.memory.as_ref()?.insert(key, &bytes)?;
         Some(BlockRef {
@@ -561,5 +566,33 @@ mod tests {
         assert_eq!(staged.read(&cache).await.unwrap(), payload);
         assert!(cache.memory.as_ref().unwrap().get(&staged.key()).is_some());
         assert_eq!(staged.read(&cache).await.unwrap(), payload);
+    }
+
+    #[tokio::test]
+    async fn stage_falls_back_to_memory_when_disk_is_busy_or_unmounted() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Arc::new(Cache::new(
+            Settings {
+                ofc_memory_capacity_mib: 2,
+                ofc_disk_capacity_mib: 4,
+                ofc_disk_reserve_mib: 0,
+                ..Default::default()
+            },
+            VolumeLedger::default(),
+        ));
+
+        let unmounted = Bytes::from(vec![b'u'; 4096]);
+        let mem_ref = cache.stage(3, unmounted.clone()).await.unwrap();
+        assert!(mem_ref.is_memory());
+        assert_eq!(mem_ref.read(&cache).await.unwrap(), unmounted);
+
+        cache.initialize_disk(dir.path()).await;
+        let disk = cache.block_disk().expect("disk mounted");
+        let _exhausted = disk.writes.acquire_many(16).await.unwrap();
+
+        let busy_payload = Bytes::from(vec![b'b'; 8192]);
+        let fallback_ref = cache.stage(3, busy_payload.clone()).await.unwrap();
+        assert!(fallback_ref.is_memory());
+        assert_eq!(fallback_ref.read(&cache).await.unwrap(), busy_payload);
     }
 }
