@@ -10,7 +10,12 @@ use rustls::{
     RootCertStore,
 };
 use serde::Serialize;
-use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    net::SocketAddr,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 #[derive(Parser)]
 struct Options {
@@ -37,6 +42,9 @@ struct Options {
     /// Reuse one QUIC connection for multiple sequential H3 streams.
     #[arg(long, default_value_t = 1)]
     repeat: usize,
+    /// Absolute deadline for this finite test process, in seconds.
+    #[arg(long, default_value_t = 8)]
+    timeout_seconds: u64,
     #[arg(long)]
     header: Vec<String>,
 }
@@ -49,6 +57,8 @@ struct Reply {
     set_cookies: Vec<String>,
     body: String,
     repeat: usize,
+    handshake_ms: f64,
+    request_ms: Vec<f64>,
 }
 
 #[tokio::main]
@@ -56,10 +66,15 @@ async fn main() -> Result<()> {
     let opt = Options::parse();
     anyhow::ensure!((1..=64).contains(&opt.repeat), "repeat must be 1..64");
     anyhow::ensure!(
+        (1..=60).contains(&opt.timeout_seconds),
+        "timeout must be 1..60 seconds"
+    );
+    anyhow::ensure!(
         opt.body.is_none() || opt.body_file.is_none(),
         "--body and --body-file are mutually exclusive"
     );
-    let result = tokio::time::timeout(Duration::from_secs(8), run(opt))
+    let deadline = Duration::from_secs(opt.timeout_seconds);
+    let result = tokio::time::timeout(deadline, run(opt))
         .await
         .context("HTTP/3 test client timed out")??;
     println!("{}", serde_json::to_string(&result)?);
@@ -87,6 +102,7 @@ async fn run(opt: Options) -> Result<Reply> {
     let socket = SocketAddr::new(source, 0);
     let endpoint = Endpoint::client(socket)?;
     let tls = QuicClientConfig::try_from(crypto)?;
+    let started = Instant::now();
     let connection = endpoint
         .connect_with(
             quinn::ClientConfig::new(Arc::new(tls)),
@@ -96,6 +112,7 @@ async fn run(opt: Options) -> Result<Reply> {
         .await
         .context("HTTP/3 TLS connection")?;
     let (mut driver, mut client) = h3::client::new(Connection::new(connection)).await?;
+    let handshake_ms = started.elapsed().as_secs_f64() * 1000.0;
     let driver = tokio::spawn(async move {
         let _ = std::future::poll_fn(|cx| driver.poll_close(cx)).await;
     });
@@ -105,7 +122,9 @@ async fn run(opt: Options) -> Result<Reply> {
         format!("/{}", opt.path)
     };
     let mut last = None;
+    let mut request_ms = Vec::with_capacity(opt.repeat);
     for _ in 0..opt.repeat {
+        let started = Instant::now();
         let mut request = http::Request::builder()
             .method(opt.method.as_str())
             .uri(format!("https://{}{path}", opt.host));
@@ -155,6 +174,7 @@ async fn run(opt: Options) -> Result<Reply> {
             let len = chunk.remaining();
             body.extend_from_slice(&chunk.copy_to_bytes(len));
         }
+        request_ms.push(started.elapsed().as_secs_f64() * 1000.0);
         last = Some(Reply {
             status,
             version: "h3",
@@ -162,10 +182,14 @@ async fn run(opt: Options) -> Result<Reply> {
             set_cookies,
             body: String::from_utf8(body)?,
             repeat: opt.repeat,
+            handshake_ms,
+            request_ms: Vec::new(),
         });
     }
     drop(client);
     driver.abort();
     endpoint.close(0_u32.into(), b"test finished");
-    last.context("no HTTP/3 response received")
+    let mut result = last.context("no HTTP/3 response received")?;
+    result.request_ms = request_ms;
+    Ok(result)
 }

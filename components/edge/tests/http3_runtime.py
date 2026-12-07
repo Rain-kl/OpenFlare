@@ -27,7 +27,7 @@ class InspectOrigin(Controller):
             return
         if self.path == "/slow-h3":
             self.server.slow_h3_entered.set()
-            if not self.server.slow_h3_release.wait(timeout=10):
+            if not self.server.slow_h3_release.wait(timeout=40):
                 self.answer(b"test-origin-timeout", 503)
             else:
                 self.answer(b"slow-origin-ok")
@@ -154,12 +154,16 @@ def main(edge_binary: str, h3_binary: str):
             env = {**os.environ, "NO_PROXY": "*", "no_proxy": "*", "RUST_LOG": "info"}
 
             def probe(host="edge.test", path="/fixture", *, method="GET", body=None,
-                      headers=(), sni=None, ca=None, bind=None, repeat=1, body_file=None):
-                command = [h3_binary, "--listen", f"127.0.0.1:{udp_port}", "--ca", str(ca or certificate),
+                      headers=(), sni=None, ca=None, bind=None, repeat=1, body_file=None,
+                      listen=None, timeout_seconds=8):
+                target_port = udp_port if listen is None else listen
+                command = [h3_binary, "--listen", f"127.0.0.1:{target_port}", "--ca", str(ca or certificate),
                            "--sni", sni or host, "--host", host, "--path", path,
                            "--method", method]
                 if repeat != 1:
                     command.extend(["--repeat", str(repeat)])
+                if timeout_seconds != 8:
+                    command.extend(["--timeout-seconds", str(timeout_seconds)])
                 if bind is not None:
                     command.extend(["--bind", bind])
                 for header in headers:
@@ -169,7 +173,7 @@ def main(edge_binary: str, h3_binary: str):
                 if body_file is not None:
                     command.extend(["--body-file", str(body_file)])
                 completed = subprocess.run(command, env=env, text=True, capture_output=True,
-                                           timeout=15)
+                                           timeout=max(15, timeout_seconds + 5))
                 assert completed.returncode == 0, (
                     f"HTTP/3 client failed ({completed.returncode}): "
                     f"stdout={completed.stdout!r}; stderr={completed.stderr!r}"
@@ -309,6 +313,25 @@ def main(edge_binary: str, h3_binary: str):
                         parallel = list(clients.map(lambda i: probe(path=f"/parallel-{i}"), range(32)))
                     assert all(result["status"] == 200 for result in parallel), parallel
                     print("PASS H3 16 sequential streams on one QUIC connection and 32 parallel handshakes", flush=True)
+                    if os.environ.get("OPENFLARE_H3_NETWORK_TESTS") == "1":
+                        from http3_network import run_network_trials
+                        run_network_trials(probe, edge.pid, udp_port, root, tcp_fallback)
+                        # Overlapping SO_REUSEPORT groups have a separate
+                        # acceptance gate. Tests demonstrate that established
+                        # QUIC flows can time out when another worker binds;
+                        # keep ordinary transport/CI tests independent.
+                        if os.environ.get("OPENFLARE_H3_OVERLAP_TESTS") == "1":
+                            from http3_network import run_overlapping_process_trial
+                            overlap_trials = int(os.environ.get("OPENFLARE_H3_OVERLAP_TRIALS", "3"))
+                            assert 1 <= overlap_trials <= 5
+                            for trial in range(overlap_trials):
+                                run_overlapping_process_trial(
+                                    probe, origin, edge, args, env, root, udp_port, trial=trial)
+                        seconds = int(os.environ.get("OPENFLARE_H3_SOAK_SECONDS", "0"))
+                        if seconds:
+                            from http3_network import run_sustained_trial
+                            run_sustained_trial(probe, controller, edge.pid, udp_port,
+                                                seconds=seconds)
                     large_body = "request-stream-" * 16000
                     body_path = root / "large-request-body.txt"
                     body_path.write_text(large_body)

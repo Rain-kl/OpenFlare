@@ -23,8 +23,13 @@ use tokio::{
 
 const MAX_ENTRIES: usize = 2048;
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
+// Reserve bounded disk space for recent unacknowledged security decisions
+// so ordinary traffic does not crowd WAF audits out during compaction.
+const RESERVED_WAF_ENTRIES: usize = 128;
 const QUEUE_CAPACITY: usize = 2048;
 const QUEUE_BYTES: usize = 16 * 1024 * 1024;
+const WAF_QUEUE_CAPACITY: usize = 256;
+const WAF_QUEUE_BYTES: usize = 2 * 1024 * 1024;
 const BATCH_SIZE: usize = 256;
 const FLUSH_INTERVAL: Duration = Duration::from_millis(100);
 const REPORT_INTERVAL: Duration = Duration::from_secs(5);
@@ -71,7 +76,10 @@ impl NodeAccessLog {
 pub struct AccessLogBuffer {
     sender: mpsc::Sender<QueuedLog>,
     budget: Arc<Semaphore>,
+    waf_sender: mpsc::Sender<QueuedLog>,
+    waf_budget: Arc<Semaphore>,
     dropped: Arc<AtomicUsize>,
+    dropped_waf: Arc<AtomicUsize>,
 }
 
 struct QueuedLog {
@@ -96,15 +104,25 @@ pub struct LogEntry<Log = NodeAccessLog> {
 
 impl AccessLogBuffer {
     pub fn start(spool: AccessLogSpool) -> Result<(Self, AccessLogWriter)> {
-        let (buffer, receiver) = Self::channel(QUEUE_CAPACITY, QUEUE_BYTES);
+        let (buffer, receiver, waf_receiver) = Self::channel(QUEUE_CAPACITY, QUEUE_BYTES);
         let (stop, shutdown) = oneshot::channel();
         let dropped = buffer.dropped.clone();
+        let dropped_waf = buffer.dropped_waf.clone();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()?;
         let thread = thread::Builder::new()
             .name("edge-access-log".into())
-            .spawn(move || runtime.block_on(write_logs(spool, receiver, shutdown, dropped)))
+            .spawn(move || {
+                runtime.block_on(write_logs(
+                    spool,
+                    receiver,
+                    waf_receiver,
+                    shutdown,
+                    dropped,
+                    dropped_waf,
+                ))
+            })
             .context("start access log writer")?;
         Ok((
             buffer,
@@ -114,14 +132,21 @@ impl AccessLogBuffer {
         ))
     }
 
-    fn channel(capacity: usize, bytes: usize) -> (Self, mpsc::Receiver<QueuedLog>) {
+    fn channel(
+        capacity: usize,
+        bytes: usize,
+    ) -> (Self, mpsc::Receiver<QueuedLog>, mpsc::Receiver<QueuedLog>) {
         let (sender, receiver) = mpsc::channel(capacity);
+        let (waf_sender, waf_receiver) = mpsc::channel(WAF_QUEUE_CAPACITY);
         let buffer = Self {
             sender,
             budget: Arc::new(Semaphore::new(bytes)),
+            waf_sender,
+            waf_budget: Arc::new(Semaphore::new(WAF_QUEUE_BYTES)),
             dropped: Arc::new(AtomicUsize::new(0)),
+            dropped_waf: Arc::new(AtomicUsize::new(0)),
         };
-        (buffer, receiver)
+        (buffer, receiver, waf_receiver)
     }
 
     pub fn has_capacity(&self) -> bool {
@@ -129,21 +154,29 @@ impl AccessLogBuffer {
     }
 
     pub fn push(&self, log: NodeAccessLog) {
+        // Security decisions have a separately bounded queue so a burst of
+        // routine access logs cannot silently evict an active WAF audit.
+        let security = log.waf.is_some();
+        let (sender, budget, dropped) = if security {
+            (&self.waf_sender, &self.waf_budget, &self.dropped_waf)
+        } else {
+            (&self.sender, &self.budget, &self.dropped)
+        };
         let queued = u32::try_from(log.heap_bytes()).ok().is_some_and(|bytes| {
-            self.budget
+            budget
                 .clone()
                 .try_acquire_many_owned(bytes)
-                .is_ok_and(|budget| {
-                    self.sender
+                .is_ok_and(|permit| {
+                    sender
                         .try_send(QueuedLog {
                             log,
-                            _budget: budget,
+                            _budget: permit,
                         })
                         .is_ok()
                 })
         });
         if !queued {
-            self.dropped.fetch_add(1, Ordering::Relaxed);
+            dropped.fetch_add(1, Ordering::Relaxed);
         }
     }
 }
@@ -162,8 +195,10 @@ impl Drop for AccessLogWriter {
 async fn write_logs(
     spool: AccessLogSpool,
     mut receiver: mpsc::Receiver<QueuedLog>,
+    mut waf_receiver: mpsc::Receiver<QueuedLog>,
     mut shutdown: oneshot::Receiver<()>,
     dropped: Arc<AtomicUsize>,
+    dropped_waf: Arc<AtomicUsize>,
 ) {
     let mut batch = Vec::with_capacity(BATCH_SIZE);
     let mut flush_clock = tokio::time::interval_at(Instant::now() + FLUSH_INTERVAL, FLUSH_INTERVAL);
@@ -172,32 +207,54 @@ async fn write_logs(
         tokio::time::interval_at(Instant::now() + REPORT_INTERVAL, REPORT_INTERVAL);
     report_clock.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut disk_failures = DiskFailures::default();
-    loop {
+    let mut ordinary_open = true;
+    let mut waf_open = true;
+    while ordinary_open || waf_open {
         tokio::select! {
             biased;
             _ = &mut shutdown => {
                 receiver.close();
+                waf_receiver.close();
                 break;
             }
-            _ = report_clock.tick() => disk_failures.report(&dropped),
+            // Report queue saturation even during continuous WAF traffic;
+            // prioritizing reads over this clock would starve error reports.
+            _ = report_clock.tick() => disk_failures.report(&dropped, &dropped_waf),
+            log = waf_receiver.recv(), if waf_open => {
+                match log {
+                    Some(log) => batch.push(log),
+                    None => waf_open = false,
+                }
+                if batch.len() >= BATCH_SIZE {
+                    flush(&spool, &mut batch, &mut disk_failures);
+                }
+            }
             _ = flush_clock.tick() => flush(&spool, &mut batch, &mut disk_failures),
-            log = receiver.recv() => {
-                let Some(log) = log else { break };
-                batch.push(log);
-                if batch.len() == BATCH_SIZE {
+            log = receiver.recv(), if ordinary_open => {
+                match log {
+                    Some(log) => batch.push(log),
+                    None => ordinary_open = false,
+                }
+                if batch.len() >= BATCH_SIZE {
                     flush(&spool, &mut batch, &mut disk_failures);
                 }
             }
         }
     }
+    while let Some(log) = waf_receiver.recv().await {
+        batch.push(log);
+        if batch.len() >= BATCH_SIZE {
+            flush(&spool, &mut batch, &mut disk_failures);
+        }
+    }
     while let Some(log) = receiver.recv().await {
         batch.push(log);
-        if batch.len() == BATCH_SIZE {
+        if batch.len() >= BATCH_SIZE {
             flush(&spool, &mut batch, &mut disk_failures);
         }
     }
     flush(&spool, &mut batch, &mut disk_failures);
-    disk_failures.report(&dropped);
+    disk_failures.report(&dropped, &dropped_waf);
 }
 
 #[derive(Default)]
@@ -207,7 +264,11 @@ struct DiskFailures {
 }
 
 impl DiskFailures {
-    fn report(&mut self, dropped: &AtomicUsize) {
+    fn report(&mut self, dropped: &AtomicUsize, dropped_waf: &AtomicUsize) {
+        let security_rejected = dropped_waf.swap(0, Ordering::Relaxed);
+        if security_rejected > 0 {
+            tracing::error!(security_rejected, "WAF audit queue admission exhausted");
+        }
         let rejected = dropped.swap(0, Ordering::Relaxed);
         if rejected > 0 {
             tracing::warn!(rejected, "access logs dropped at memory queue admission");
@@ -309,18 +370,38 @@ impl AccessLogSpool {
         let separator = last_byte != [b'\n'];
         if previous_len + encoded.len() as u64 + u64::from(separator) > MAX_BYTES {
             let previous = self.read()?;
-            let mut used = 0;
-            let retained = lines(&previous)
-                .chain(lines(&encoded))
-                .rev()
-                .filter(|line| (line.len() as u64) < MAX_BYTES)
-                .take(MAX_ENTRIES)
-                .take_while(|line| {
-                    used += line.len() as u64 + 1;
-                    used <= MAX_BYTES
-                })
-                .collect::<Vec<_>>();
-            return self.replace_lines(retained.into_iter().rev());
+            let entries = lines(&previous).chain(lines(&encoded)).collect::<Vec<_>>();
+            let mut selected = vec![false; entries.len()];
+            let mut used = 0u64;
+            let mut count = 0usize;
+            let mut reserved = 0usize;
+            for (index, line) in entries.iter().enumerate().rev() {
+                let size = line.len() as u64 + 1;
+                if reserved < RESERVED_WAF_ENTRIES && is_waf_entry(line) && size <= MAX_BYTES - used
+                {
+                    selected[index] = true;
+                    used += size;
+                    count += 1;
+                    reserved += 1;
+                }
+            }
+            for (index, line) in entries.iter().enumerate().rev() {
+                let size = line.len() as u64 + 1;
+                if count >= MAX_ENTRIES || used >= MAX_BYTES {
+                    break;
+                }
+                if !selected[index] && size <= MAX_BYTES - used {
+                    selected[index] = true;
+                    used += size;
+                    count += 1;
+                }
+            }
+            return self.replace_lines(
+                entries
+                    .into_iter()
+                    .zip(selected)
+                    .filter_map(|(line, keep)| keep.then_some(line)),
+            );
         }
         let append = |mut file: &File| {
             if separator {
@@ -348,10 +429,17 @@ impl AccessLogSpool {
             let _lock = self.lock()?;
             self.read()?
         };
-        Ok(lines(&bytes)
-            .filter_map(|line| serde_json::from_slice(line).ok())
-            .take(limit)
-            .collect())
+        let mut security = Vec::new();
+        let mut routine = Vec::new();
+        for entry in lines(&bytes).filter_map(|line| serde_json::from_slice::<LogEntry>(line).ok())
+        {
+            if entry.log.waf.is_some() {
+                security.push(entry);
+            } else if routine.len() < limit {
+                routine.push(entry);
+            }
+        }
+        Ok(security.into_iter().chain(routine).take(limit).collect())
     }
 
     pub fn commit(&self, acknowledged: Vec<u128>) -> Result<()> {
@@ -370,6 +458,11 @@ impl AccessLogSpool {
                 .is_ok_and(|entry| !acknowledged.contains(&entry.id))
         }))
     }
+}
+
+fn is_waf_entry(line: &[u8]) -> bool {
+    // Compaction runs only when the on-disk spool reaches its 4 MiB limit.
+    serde_json::from_slice::<LogEntry>(line).is_ok_and(|entry| entry.log.waf.is_some())
 }
 
 fn lines(bytes: &[u8]) -> impl DoubleEndedIterator<Item = &[u8]> {
@@ -443,14 +536,14 @@ mod tests {
     #[test]
     fn queue_drops_new_entries_at_count_or_byte_limit() {
         let first = log("/first");
-        let (buffer, mut receiver) = AccessLogBuffer::channel(1, QUEUE_BYTES);
+        let (buffer, mut receiver, _waf_receiver) = AccessLogBuffer::channel(1, QUEUE_BYTES);
         buffer.push(first.clone());
         buffer.push(log("/count-limited"));
         assert_eq!(buffer.dropped.load(Ordering::Relaxed), 1);
         assert_eq!(receiver.try_recv().unwrap().log.path, "/first");
         assert!(receiver.try_recv().is_err());
 
-        let (buffer, mut receiver) = AccessLogBuffer::channel(2, first.heap_bytes());
+        let (buffer, mut receiver, _waf_receiver) = AccessLogBuffer::channel(2, first.heap_bytes());
         buffer.push(first.clone());
         let in_flight = receiver.try_recv().unwrap();
         buffer.push(first.clone());
@@ -459,6 +552,55 @@ mod tests {
         drop(in_flight);
         buffer.push(first);
         assert_eq!(receiver.try_recv().unwrap().log.path, "/first");
+    }
+
+    fn blocked(path: &str) -> NodeAccessLog {
+        let mut entry = log(path);
+        entry.waf = Some(crate::policy::WafAudit {
+            action: "blocked".into(),
+            reason: "injected WAF audit under load".into(),
+            method: "POST".into(),
+            https: true,
+            flow_id: 1,
+            flow_name: String::new(),
+            flow_node_id: String::new(),
+            attack_group_id: None,
+            attack_group_name: String::new(),
+            rules: Vec::new(),
+            request: None,
+        });
+        entry
+    }
+
+    #[test]
+    fn waf_audit_is_admitted_when_routine_access_queue_is_full() {
+        let (buffer, mut regular, mut security) = AccessLogBuffer::channel(1, QUEUE_BYTES);
+        buffer.push(log("/first"));
+        buffer.push(log("/ordinary-dropped"));
+        buffer.push(blocked("/waf-priority"));
+        assert_eq!(buffer.dropped.load(Ordering::Relaxed), 1);
+        assert_eq!(buffer.dropped_waf.load(Ordering::Relaxed), 0);
+        assert_eq!(regular.try_recv().unwrap().log.path, "/first");
+        let priority = security.try_recv().unwrap().log;
+        assert_eq!(priority.path, "/waf-priority");
+        assert_eq!(priority.waf.unwrap().action, "blocked");
+    }
+
+    #[test]
+    fn waf_audit_admission_is_bounded_and_reports_security_losses() {
+        let (buffer, _regular, mut security) = AccessLogBuffer::channel(1, QUEUE_BYTES);
+        for index in 0..=WAF_QUEUE_CAPACITY {
+            buffer.push(blocked(&format!("/audit-{index}")));
+        }
+        assert_eq!(buffer.dropped_waf.load(Ordering::Relaxed), 1);
+        assert_eq!(buffer.dropped.load(Ordering::Relaxed), 0);
+        for index in 0..WAF_QUEUE_CAPACITY {
+            assert_eq!(
+                security.try_recv().unwrap().log.path,
+                format!("/audit-{index}")
+            );
+        }
+        assert!(security.try_recv().is_err());
     }
 
     #[test]
@@ -478,6 +620,45 @@ mod tests {
         assert_eq!(retained.last().unwrap().log.path, "/newest");
         assert!(metadata.len() <= MAX_BYTES);
         assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn heartbeat_peek_prioritizes_waf_audit_over_earlier_routine_traffic() {
+        let state_dir = tempfile::tempdir().unwrap();
+        let spool = AccessLogSpool::persistent(state_dir.path());
+        spool
+            .write_batch([&log("/old-normal"), &blocked("/urgent-waf")])
+            .unwrap();
+        let first = spool.peek(1).unwrap();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].log.path, "/urgent-waf");
+        spool.commit(vec![first[0].id]).unwrap();
+        let next = spool.peek(1).unwrap();
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].log.path, "/old-normal");
+    }
+
+    #[test]
+    fn waf_audit_survives_regular_spool_compaction_until_acknowledged() {
+        let state_dir = tempfile::tempdir().unwrap();
+        let spool = AccessLogSpool::persistent(state_dir.path());
+        spool.write_batch([&blocked("/security-incident")]).unwrap();
+        let routine = log(&"n".repeat(4096));
+        for _ in 0..6 {
+            spool
+                .write_batch(std::iter::repeat_n(&routine, BATCH_SIZE))
+                .unwrap();
+        }
+        let urgent = spool.peek(1).unwrap();
+        assert_eq!(urgent.len(), 1);
+        assert_eq!(urgent[0].log.path, "/security-incident");
+        assert!(urgent[0].log.waf.is_some());
+        spool.commit(vec![urgent[0].id]).unwrap();
+        assert!(spool
+            .peek(MAX_ENTRIES)
+            .unwrap()
+            .iter()
+            .all(|entry| entry.log.waf.is_none()));
     }
 
     #[test]

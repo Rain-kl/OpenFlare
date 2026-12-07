@@ -83,6 +83,9 @@ jobs:
       - name: Build and test native runtime
         env:
           TARGET: ${{ matrix.target }}
+          # Native H3 smoke runs on both architectures. Test UDP port translation
+          # and loss on amd64; SO_REUSEPORT overlap remains a manual gate.
+          OPENFLARE_H3_NETWORK_TESTS: ${{ matrix.arch == 'amd64' && '1' || '0' }}
         run: |
           cargo build --locked --manifest-path "$CARGO_MANIFEST" --target "$TARGET"
           binary="components/edge/target/${TARGET}/debug/openflare-edge"
