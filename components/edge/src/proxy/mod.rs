@@ -272,14 +272,30 @@ impl ProxyHttp for ProxyService {
         let write_succeeded = !session.req_header().method.is_safe()
             && (response.status.is_success() || response.status.is_redirection());
         if write_succeeded || ctx.cache_validation_changed_vary {
-            if let Some(route) = ctx
-                .snapshot
-                .as_ref()
-                .and_then(|config| config.route_for_host(&ctx.host))
-                .filter(|route| route.cache.is_some() && !route.is_pages())
-            {
-                self.cache
-                    .notify_write(route.id, &ctx.host, session.req_header());
+            if let Some(snapshot) = ctx.snapshot.as_ref() {
+                if let Some(route) = snapshot
+                    .route_for_host(&ctx.host)
+                    .filter(|route| route.cache.is_some() && !route.is_pages())
+                {
+                    let cacheable_path = snapshot
+                        .config
+                        .cache
+                        .as_ref()
+                        .zip(route.cache.as_ref())
+                        .is_some_and(|(policy, route_cache)| {
+                            cache::path_matches_route(
+                                policy,
+                                route_cache,
+                                session.req_header().uri.path(),
+                            )
+                        });
+                    self.cache.notify_write(
+                        route.id,
+                        &ctx.host,
+                        session.req_header(),
+                        cacheable_path || ctx.cache_validation_changed_vary,
+                    );
+                }
             }
         }
         if let Some(attempt) = ctx

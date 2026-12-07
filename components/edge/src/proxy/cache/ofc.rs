@@ -6,7 +6,7 @@ use openflare_mesh::{
     Capability, ChannelKind, Mesh, MeshError, RouteCandidate, RouteFilter, RpcHandler, RpcRequest,
     RpcResponse,
 };
-use openflare_ofc::{self as ofc, BlockKey, BlockRef, BLOCK_SIZE};
+use openflare_ofc::{self as ofc, BlockKey, BlockRef, PinAllOutcome, BLOCK_SIZE};
 use pingora::cache::{
     eviction::CacheEntryId,
     key::CompactCacheKey,
@@ -24,7 +24,10 @@ use std::{
     any::Any,
     collections::{HashMap, HashSet},
     mem::size_of,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, OnceLock, Weak,
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
@@ -41,8 +44,9 @@ const INDEX_BYTES: usize = 4 << 20;
 const HEAP_RECORD_OVERHEAD: usize = 256;
 const RESOURCE_INDEX_OVERHEAD: usize = 128;
 const MIB: usize = 1 << 20;
-const WRITE_TRACKING: usize = 4096;
+const FENCE_PRUNE_MIN: usize = 4096;
 const FIRST_BLOCK_BUDGET: Duration = Duration::from_millis(20);
+const MAX_FILL_DURATION: Duration = Duration::from_secs(30);
 const MAX_DISTRIBUTED_OBJECT_BYTES: usize = 1536 << 10;
 const PEER_GET_BUDGET: Duration = Duration::from_millis(75);
 const PEER_INVALIDATE_BUDGET: Duration = Duration::from_millis(50);
@@ -70,8 +74,8 @@ struct Index {
     used: usize,
     pending: HashMap<CompactCacheKey, Pending>,
     resources: HashMap<ResourceKey, HashSet<CompactCacheKey>>,
-    writes: LruCache<ResourceKey, u64>,
-    write_epoch: u64,
+    active_fences: HashMap<ResourceKey, Weak<AtomicU64>>,
+    fence_prune_at: usize,
     next: u64,
 }
 
@@ -121,11 +125,17 @@ struct ResourceKey {
     target: ResourceId,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ResourceStamp {
     id: ResourceKey,
+    counter: Arc<AtomicU64>,
     version: u64,
-    epoch: u64,
+}
+
+impl ResourceStamp {
+    fn is_current(&self) -> bool {
+        self.counter.load(Ordering::Acquire) == self.version
+    }
 }
 
 struct Pending {
@@ -134,35 +144,51 @@ struct Pending {
 }
 
 impl Index {
-    fn stamp(&self, id: ResourceKey) -> ResourceStamp {
-        ResourceStamp {
-            id,
-            version: self.writes.peek(&id).copied().unwrap_or_default(),
-            epoch: self.write_epoch,
+    fn prune_fences_if_needed(&mut self) {
+        if self.active_fences.len() >= self.fence_prune_at {
+            self.active_fences.retain(|_, weak| weak.strong_count() > 0);
+            self.fence_prune_at = (self.active_fences.len() * 2).max(FENCE_PRUNE_MIN);
         }
     }
 
-    fn stamp_current(&self, stamp: ResourceStamp) -> bool {
-        let current = self.stamp(stamp.id);
-        current.epoch == stamp.epoch && current.version == stamp.version
+    fn stamp(&mut self, id: ResourceKey) -> ResourceStamp {
+        self.prune_fences_if_needed();
+        let counter = self
+            .active_fences
+            .get(&id)
+            .and_then(Weak::upgrade)
+            .unwrap_or_else(|| {
+                let counter = Arc::new(AtomicU64::new(0));
+                self.active_fences.insert(id, Arc::downgrade(&counter));
+                counter
+            });
+        ResourceStamp {
+            id,
+            version: counter.load(Ordering::Acquire),
+            counter,
+        }
     }
 
-    fn invalidate_resource(&mut self, id: ResourceKey) {
-        self.next += 1;
-        if self
-            .writes
-            .push(id, self.next)
-            .is_some_and(|(previous, _)| previous != id)
-        {
-            self.write_epoch = self.write_epoch.wrapping_add(1);
+    fn invalidate_resource(&mut self, id: ResourceKey) -> bool {
+        let mut invalidated = false;
+        if let Some(counter) = self.active_fences.get(&id).and_then(Weak::upgrade) {
+            counter.fetch_add(1, Ordering::Release);
+            invalidated = true;
         }
         if let Some(keys) = self.resources.remove(&id) {
             for key in keys {
-                self.remove(&key);
+                if self.remove(&key).is_some() {
+                    invalidated = true;
+                }
             }
         }
+        let pending_before = self.pending.len();
         self.pending
             .retain(|_, pending| pending.resource != Some(id));
+        if self.pending.len() != pending_before {
+            invalidated = true;
+        }
+        invalidated
     }
 
     fn remove(&mut self, key: &CompactCacheKey) -> Option<Record> {
@@ -217,14 +243,12 @@ impl HttpStorage {
                 used: 0,
                 pending: HashMap::new(),
                 resources: HashMap::new(),
-                writes: LruCache::new(
-                    std::num::NonZeroUsize::new(WRITE_TRACKING).expect("nonzero write capacity"),
-                ),
-                write_epoch: 0,
+                active_fences: HashMap::new(),
+                fence_prune_at: FENCE_PRUNE_MIN,
                 next: 0,
             }),
             hits: Arc::new(Semaphore::new(64)),
-            fills: Arc::new(Semaphore::new(8)),
+            fills: Arc::new(Semaphore::new(32)),
         }
     }
 
@@ -248,7 +272,7 @@ impl HttpStorage {
         resource: ResourceId,
         policy: LookupPolicy,
     ) {
-        let index = self
+        let mut index = self
             .index
             .lock()
             .expect("OFC HTTP cache index lock poisoned");
@@ -259,19 +283,19 @@ impl HttpStorage {
         key.extensions.insert(policy);
     }
 
-    fn notify_write_local(&self, route: u64, resource: ResourceId) {
+    fn notify_write_local(&self, route: u64, resource: ResourceId) -> bool {
         self.index
             .lock()
             .expect("OFC HTTP cache index lock poisoned")
             .invalidate_resource(ResourceKey {
                 route,
                 target: resource,
-            });
+            })
     }
 
-    pub(super) fn notify_write(&self, route: u64, resource: ResourceId) {
-        self.notify_write_local(route, resource);
-        if !self.distributed_enabled() {
+    pub(super) fn notify_write(&self, route: u64, resource: ResourceId, broadcast_if_unhit: bool) {
+        let touched = self.notify_write_local(route, resource);
+        if (!touched && !broadcast_if_unhit) || !self.distributed_enabled() {
             return;
         }
         let Some(mesh) = self.mesh.as_ref().and_then(|lock| lock.get().cloned()) else {
@@ -328,12 +352,15 @@ impl HttpStorage {
         declared_length: Option<usize>,
         resource: Option<ResourceStamp>,
     ) -> Option<Admission> {
+        if resource.as_ref().is_some_and(|stamp| !stamp.is_current()) {
+            return None;
+        }
         let permit = self.fills.clone().try_acquire_owned().ok()?;
         let mut index = self
             .index
             .lock()
             .expect("OFC HTTP cache index lock poisoned");
-        if resource.is_some_and(|stamp| !index.stamp_current(stamp)) {
+        if resource.as_ref().is_some_and(|stamp| !stamp.is_current()) {
             return None;
         }
         index.next += 1;
@@ -342,7 +369,7 @@ impl HttpStorage {
             key,
             Pending {
                 id,
-                resource: resource.map(|stamp| stamp.id),
+                resource: resource.as_ref().map(|stamp| stamp.id),
             },
         );
         Some(Admission {
@@ -350,6 +377,7 @@ impl HttpStorage {
             metadata,
             declared_length,
             resource,
+            started: Instant::now(),
             _permit: permit,
         })
     }
@@ -379,6 +407,8 @@ impl HttpStorage {
                 .expect("OFC HTTP cache record exists");
             index.forget(&key, &record);
         }
+        index.active_fences.retain(|_, weak| weak.strong_count() > 0);
+        index.fence_prune_at = (index.active_fences.len() * 2).max(FENCE_PRUNE_MIN);
     }
 }
 
@@ -387,7 +417,11 @@ impl HttpStorage {
         &'static self,
         compact: &CompactCacheKey,
         max_object_bytes: Option<usize>,
+        resource: Option<&ResourceStamp>,
     ) -> Result<Option<(CacheMeta, HitHandler)>> {
+        if resource.is_some_and(|stamp| !stamp.is_current()) {
+            return Ok(None);
+        }
         let permit = self.hits.clone().try_acquire_owned().ok();
         if permit.is_none() {
             return Ok(None);
@@ -408,61 +442,68 @@ impl HttpStorage {
         if max_object_bytes.is_some_and(|limit| record.length > limit) {
             return Ok(None);
         }
-        let blocks = record
-            .blocks
-            .iter()
-            .map(|key| self.blocks.pin(*key))
-            .collect::<Option<Vec<_>>>();
-        let prepared = match (blocks, record.decode()) {
-            (Some(blocks), Ok(meta)) => {
-                let first = match blocks.first() {
-                    Some(block) => {
-                        tokio::time::timeout(FIRST_BLOCK_BUDGET, block.read(&self.blocks))
-                            .await
-                            .ok()
-                            .flatten()
+
+        enum Prepared {
+            Ready(CacheMeta, Vec<BlockRef>, Bytes),
+            BusyOrTimeout,
+            MissingOrCorrupt,
+        }
+
+        let prepared = match (self.blocks.pin_all(&record.blocks), record.decode()) {
+            (PinAllOutcome::Busy, Ok(_)) => Prepared::BusyOrTimeout,
+            (PinAllOutcome::Missing, _) | (_, Err(_)) => Prepared::MissingOrCorrupt,
+            (PinAllOutcome::Pinned(blocks), Ok(meta)) => match blocks.first() {
+                Some(block) => {
+                    match tokio::time::timeout(FIRST_BLOCK_BUDGET, block.read(&self.blocks)).await {
+                        Ok(Some(first)) => Prepared::Ready(meta, blocks, first),
+                        Ok(None) => Prepared::MissingOrCorrupt,
+                        Err(_) => Prepared::BusyOrTimeout,
                     }
-                    None => Some(Bytes::new()),
-                };
-                first.map(|first| (meta, blocks, first))
-            }
-            (_, Err(error)) => {
-                tracing::debug!(%error, "OFC HTTP cached metadata is unreadable");
-                None
-            }
-            (None, Ok(_)) => None,
+                }
+                None => Prepared::Ready(meta, blocks, Bytes::new()),
+            },
         };
         drop(permit);
-        let mut index = self
-            .index
-            .lock()
-            .expect("OFC HTTP cache index lock poisoned");
-        if index
-            .entries
-            .peek(compact)
-            .is_some_and(|entry| entry.revision() == record.revision())
-        {
-            if let Some((meta, blocks, first)) = prepared {
+
+        match prepared {
+            Prepared::Ready(meta, blocks, first) => {
+                if resource.is_some_and(|stamp| !stamp.is_current()) {
+                    return Ok(None);
+                }
                 let mut optional_blocks: Vec<Option<BlockRef>> =
                     blocks.into_iter().map(Some).collect();
-                if !optional_blocks.is_empty() {
+                let prefetched = (!optional_blocks.is_empty()).then(|| {
                     optional_blocks[0] = None;
-                }
+                    (0, first)
+                });
                 let hit = Hit {
                     storage: self,
                     blocks: optional_blocks,
                     block_keys: record.blocks,
-                    first,
+                    prefetched,
                     offset: 0,
                     end: record.length,
                     length: record.length,
                     id: record.id,
                 };
-                return Ok(Some((meta, Box::new(hit))));
+                Ok(Some((meta, Box::new(hit))))
             }
-            index.remove(compact);
+            Prepared::BusyOrTimeout => Ok(None),
+            Prepared::MissingOrCorrupt => {
+                let mut index = self
+                    .index
+                    .lock()
+                    .expect("OFC HTTP cache index lock poisoned");
+                if index
+                    .entries
+                    .peek(compact)
+                    .is_some_and(|entry| entry.revision() == record.revision())
+                {
+                    index.remove(compact);
+                }
+                Ok(None)
+            }
         }
-        Ok(None)
     }
 
     async fn lookup_remote(
@@ -532,19 +573,13 @@ impl HttpStorage {
                 continue;
             };
             if let Some(hit) = self
-                .admit_remote_hit(compact, &mut meta, body, resource)
+                .admit_remote_hit(compact, &mut meta, body, resource.as_ref())
                 .await?
             {
                 return Ok(Some((meta, hit)));
             }
             // If a local write invalidated this resource in-flight, do not fall back to a second peer.
-            if resource.is_some_and(|stamp| {
-                !self
-                    .index
-                    .lock()
-                    .expect("OFC HTTP cache index lock poisoned")
-                    .stamp_current(stamp)
-            }) {
+            if resource.as_ref().is_some_and(|stamp| !stamp.is_current()) {
                 return Ok(None);
             }
         }
@@ -556,8 +591,11 @@ impl HttpStorage {
         compact: &CompactCacheKey,
         meta: &mut CacheMeta,
         body: Bytes,
-        resource: Option<ResourceStamp>,
+        resource: Option<&ResourceStamp>,
     ) -> Result<Option<HitHandler>> {
+        if resource.is_some_and(|stamp| !stamp.is_current()) {
+            return Ok(None);
+        }
         let serialized_meta = meta.serialize()?;
         let length = body.len();
         let ns = key_namespace(compact);
@@ -581,7 +619,7 @@ impl HttpStorage {
                 .index
                 .lock()
                 .expect("OFC HTTP cache index lock poisoned");
-            if resource.is_some_and(|stamp| !index.stamp_current(stamp)) {
+            if resource.is_some_and(|stamp| !stamp.is_current()) {
                 return Ok(None);
             }
             index.next += 1;
@@ -602,14 +640,15 @@ impl HttpStorage {
         };
         meta.extensions_mut().insert(Revision { id, number: 0 });
         let mut optional_blocks: Vec<Option<BlockRef>> = staged.into_iter().map(Some).collect();
-        if !optional_blocks.is_empty() {
+        let prefetched = (!optional_blocks.is_empty()).then(|| {
             optional_blocks[0] = None;
-        }
+            (0, first)
+        });
         Ok(Some(Box::new(Hit {
             storage: self,
             blocks: optional_blocks,
             block_keys,
-            first,
+            prefetched,
             offset: 0,
             end: length,
             length,
@@ -694,9 +733,14 @@ impl Storage for HttpStorage {
         _: &SpanHandle,
     ) -> Result<Option<(CacheMeta, HitHandler)>> {
         let policy = key.extensions.get::<LookupPolicy>().copied();
+        let resource = key.extensions.get::<ResourceStamp>().cloned();
         let compact = key.to_compact();
         if let Some(hit) = self
-            .lookup_local(&compact, policy.map(|p| p.max_object_bytes))
+            .lookup_local(
+                &compact,
+                policy.map(|p| p.max_object_bytes),
+                resource.as_ref(),
+            )
             .await?
         {
             return Ok(Some(hit));
@@ -710,7 +754,6 @@ impl Storage for HttpStorage {
         if max_bytes == 0 {
             return Ok(None);
         }
-        let resource = key.extensions.get::<ResourceStamp>().copied();
         self.lookup_remote(&compact, max_bytes, resource).await
     }
 
@@ -720,7 +763,7 @@ impl Storage for HttpStorage {
         meta: &CacheMeta,
         _: &SpanHandle,
     ) -> Result<MissHandler> {
-        let resource = key.extensions.get::<ResourceStamp>().copied();
+        let resource = key.extensions.get::<ResourceStamp>().cloned();
         let key = key.to_compact();
         let admission = self.reserve_fill(
             key.clone(),
@@ -827,6 +870,7 @@ struct Admission {
     metadata: (Vec<u8>, Vec<u8>),
     declared_length: Option<usize>,
     resource: Option<ResourceStamp>,
+    started: Instant,
     _permit: OwnedSemaphorePermit,
 }
 
@@ -884,7 +928,12 @@ impl Miss {
     }
 
     async fn append(&mut self, mut data: Bytes) {
-        if self.admission.is_none() {
+        if self
+            .admission
+            .as_ref()
+            .is_none_or(|admission| admission.started.elapsed() > MAX_FILL_DURATION)
+        {
+            self.cancel();
             return;
         }
         self.length += data.len();
@@ -942,7 +991,8 @@ impl HandleMiss for Miss {
         index.pending.remove(&self.key);
         if admission
             .resource
-            .is_some_and(|stamp| !index.stamp_current(stamp))
+            .as_ref()
+            .is_some_and(|stamp| !stamp.is_current())
             || admission
                 .declared_length
                 .is_some_and(|length| length != self.length)
@@ -976,7 +1026,7 @@ struct Hit {
     storage: &'static HttpStorage,
     blocks: Vec<Option<BlockRef>>,
     block_keys: Arc<[BlockKey]>,
-    first: Bytes,
+    prefetched: Option<(usize, Bytes)>,
     offset: usize,
     end: usize,
     length: usize,
@@ -990,8 +1040,12 @@ impl HandleHit for Hit {
             return Ok(None);
         }
         let index = self.offset / BLOCK_SIZE;
-        let bytes = if index == 0 {
-            self.first.clone()
+        let bytes = if let Some((_, bytes)) = self
+            .prefetched
+            .as_ref()
+            .filter(|(prefetched_idx, _)| *prefetched_idx == index)
+        {
+            bytes.clone()
         } else {
             let _permit = self
                 .storage
@@ -1012,6 +1066,13 @@ impl HandleHit for Hit {
         let block_end = ((index + 1) * BLOCK_SIZE).min(self.length);
         if self.offset >= block_end {
             self.blocks[index] = None;
+            if self
+                .prefetched
+                .as_ref()
+                .is_some_and(|(prefetched_idx, _)| *prefetched_idx == index)
+            {
+                self.prefetched = None;
+            }
         }
         Ok(Some(bytes.slice(start..start + count)))
     }
@@ -1039,6 +1100,24 @@ impl HandleHit for Hit {
         }
         self.offset = start;
         self.end = end;
+        let keep_start = start / BLOCK_SIZE;
+        let keep_end = if start == end {
+            keep_start
+        } else {
+            end.div_ceil(BLOCK_SIZE)
+        };
+        for (idx, slot) in self.blocks.iter_mut().enumerate() {
+            if idx < keep_start || idx >= keep_end {
+                *slot = None;
+            }
+        }
+        if self
+            .prefetched
+            .as_ref()
+            .is_some_and(|(idx, _)| *idx < keep_start || *idx >= keep_end)
+        {
+            self.prefetched = None;
+        }
         Ok(())
     }
 
@@ -1345,7 +1424,7 @@ mod tests {
         }
         let mut older = CacheKey::new("older request", "");
         storage.bind_request(&mut older, 1, id, policy);
-        storage.notify_write(1, id);
+        storage.notify_write(1, id, true);
         assert!(storage.lookup(&local, &trace).await.unwrap().is_none());
         assert!(storage.lookup(&variant, &trace).await.unwrap().is_none());
         assert!(storage.lookup(&other, &trace).await.unwrap().is_some());
@@ -1612,7 +1691,7 @@ mod tests {
         assert!(storage_a.lookup(&a_secret, &trace).await.unwrap().is_none());
 
         // 3. Async write-invalidation broadcast removes locally admitted entry on node-a.
-        storage_b.notify_write(10, resource);
+        storage_b.notify_write(10, resource, true);
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
                 if storage_a.index.lock().unwrap().entries.peek(&a_key.to_compact()).is_none() {
@@ -1656,5 +1735,89 @@ mod tests {
 
         mesh_a.revoke();
         mesh_b.revoke();
+    }
+
+    #[tokio::test]
+    async fn unrelated_write_burst_never_aborts_in_flight_fills_and_seek_unpins_unused_blocks() {
+        let blocks = Arc::new(ofc::Cache::new(
+            ofc::Settings {
+                ofc_memory_capacity_mib: 1,
+                ofc_disk_capacity_mib: 0,
+                ..Default::default()
+            },
+            Default::default(),
+        ));
+        let storage = local_storage(blocks);
+        let trace = Span::inactive().handle();
+        let policy = LookupPolicy {
+            max_object_bytes: 1 << 20,
+            distributed_allowed: false,
+        };
+        let now = SystemTime::now();
+        let meta = CacheMeta::new(
+            now + Duration::from_secs(60),
+            now,
+            0,
+            0,
+            ResponseHeader::build(200, None).unwrap(),
+        );
+
+        let mut target = CacheKey::new("target-fill", "");
+        storage.bind_request(&mut target, 100, [5; 16], policy);
+        let mut fill = storage.get_miss_handler(&target, &meta, &trace).await.unwrap();
+        let body = Bytes::from(vec![b'z'; BLOCK_SIZE * 3]);
+        fill.write_body(body.clone(), true).await.unwrap();
+
+        // Exceed 4,096 writes on completely unrelated resources before finishing the fill.
+        for i in 0u64..4500 {
+            let mut rid = [0u8; 16];
+            rid[..8].copy_from_slice(&i.to_le_bytes());
+            storage.notify_write(200, rid, false);
+        }
+        assert!(fill.finish().await.is_ok());
+
+        let (_, mut hit) = storage.lookup(&target, &trace).await.unwrap().unwrap();
+        hit.seek(BLOCK_SIZE * 2 + 10, Some(BLOCK_SIZE * 2 + 20))
+            .unwrap();
+        let hit_ref = hit.as_any().downcast_ref::<Hit>().unwrap();
+        assert!(hit_ref.blocks[0].is_none());
+        assert!(hit_ref.blocks[1].is_none());
+        assert!(hit_ref.blocks[2].is_some());
+        assert!(hit_ref.prefetched.is_none());
+        assert_eq!(hit.read_body().await.unwrap().unwrap().len(), 10);
+        assert!(hit.read_body().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn busy_hit_semaphore_does_not_evict_healthy_local_record() {
+        let blocks = Arc::new(ofc::Cache::new(
+            ofc::Settings {
+                ofc_memory_capacity_mib: 1,
+                ofc_disk_capacity_mib: 0,
+                ..Default::default()
+            },
+            Default::default(),
+        ));
+        let storage = local_storage(blocks);
+        let trace = Span::inactive().handle();
+        let key = CacheKey::new("healthy", "");
+        let now = SystemTime::now();
+        let meta = CacheMeta::new(
+            now + Duration::from_secs(60),
+            now,
+            0,
+            0,
+            ResponseHeader::build(200, None).unwrap(),
+        );
+        let mut fill = storage.get_miss_handler(&key, &meta, &trace).await.unwrap();
+        fill.write_body(Bytes::from_static(b"ok"), true)
+            .await
+            .unwrap();
+        fill.finish().await.unwrap();
+
+        let _permits = storage.hits.acquire_many(64).await.unwrap();
+        assert!(storage.lookup(&key, &trace).await.unwrap().is_none());
+        drop(_permits);
+        assert!(storage.lookup(&key, &trace).await.unwrap().is_some());
     }
 }
