@@ -267,6 +267,7 @@ impl Cache {
             .then_some(Read::Pending(flight))
     }
 
+    #[allow(dead_code)]
     pub(crate) fn wants_archive(&self, digest: &[u8; 32], size: usize) -> bool {
         self.settings.ofc_archive_capacity_mib > 0
             && self
@@ -275,6 +276,7 @@ impl Cache {
                 .is_some_and(|disk| disk.wants_archive(digest, size))
     }
 
+    #[allow(dead_code)]
     pub(crate) async fn begin_archive(
         &self,
         digest: [u8; 32],
@@ -286,10 +288,12 @@ impl Cache {
         }
     }
 
+    #[allow(dead_code)]
     pub(crate) fn archive_reader(&self, digest: &[u8; 32]) -> Option<ArchiveReader> {
         self.disk.get()?.archive_reader(digest)
     }
 
+    #[allow(dead_code)]
     pub(crate) async fn read_archive(
         &self,
         digest: [u8; 32],

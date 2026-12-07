@@ -72,16 +72,19 @@ impl TunnelIngress {
                 && !config.noise_private_key.is_empty(),
             "invalid Tunnel ingress configuration"
         );
-        let mut applied = self.applied.lock().await;
-        if let Err(error) = self
-            .manager
-            .apply_config(config.port, &config.noise_private_key, &config.services)
-            .await
         {
-            self.manager.shutdown().await;
-            *applied = None;
-            return Err(error);
+            let mut applied = self.applied.lock().await;
+            if let Err(error) = self
+                .manager
+                .apply_config(config.port, &config.noise_private_key, &config.services)
+                .await
+            {
+                self.manager.shutdown().await;
+                *applied = None;
+                return Err(error);
+            }
         }
+        // Release the applied lock before probing so health checks/apply probes never stall readers.
         let listening = probe_noise(
             "127.0.0.1",
             config.port,
@@ -91,6 +94,7 @@ impl TunnelIngress {
         )
         .await
         .is_some();
+        let mut applied = self.applied.lock().await;
         *applied = Some(Applied {
             port: config.port,
             public_key: config.noise_public_key,
@@ -152,25 +156,29 @@ impl TunnelIngress {
     }
 
     async fn check_listener(&self) -> bool {
-        let mut applied = self.applied.lock().await;
-        let Some(active) = applied.as_mut() else {
-            return false;
+        let (port, public_key) = {
+            let mut applied = self.applied.lock().await;
+            let Some(active) = applied.as_ref() else {
+                return false;
+            };
+            if active.renewed.elapsed() >= CONFIG_LEASE {
+                self.manager.shutdown().await;
+                *applied = None;
+                return false;
+            }
+            (active.port, active.public_key.clone())
         };
-        if active.renewed.elapsed() >= CONFIG_LEASE {
-            self.manager.shutdown().await;
-            *applied = None;
-            return false;
+        let listening = probe_noise("127.0.0.1", port, &public_key, None, LISTEN_CHECK)
+            .await
+            .is_some();
+        let mut applied = self.applied.lock().await;
+        if let Some(active) = applied
+            .as_mut()
+            .filter(|active| active.port == port && active.public_key == public_key)
+        {
+            active.listening = listening;
         }
-        active.listening = probe_noise(
-            "127.0.0.1",
-            active.port,
-            &active.public_key,
-            None,
-            LISTEN_CHECK,
-        )
-        .await
-        .is_some();
-        active.listening
+        listening
     }
 
     pub(crate) async fn run(&self) {

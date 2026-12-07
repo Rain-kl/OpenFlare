@@ -7,7 +7,6 @@ mod compute;
 mod config;
 mod control;
 mod geoip;
-mod mesh;
 mod ofc;
 mod pages;
 mod policy;

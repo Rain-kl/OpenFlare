@@ -281,8 +281,6 @@ func HeartbeatNode(ctx context.Context, authNode *cpnode.OpenFlareNode, payload 
 	if err := reconcileHeartbeatEdgeUpdate(ctx, authNode, payload, settings); err != nil {
 		return nil, err
 	}
-	ctx = withOFCPolicy(ctx, authNode)
-	refreshOFCTopology(ctx, authNode)
 	if authNode.HasCapability(protocol.ComputeExecutorCapability) {
 		if err := cpcompute.ReconcileNodeTargets(ctx, computeExecutorFromNode(authNode)); err != nil {
 			return nil, err

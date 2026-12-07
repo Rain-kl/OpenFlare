@@ -35,7 +35,6 @@ func registerOpenFlareAgentRoutes(apiV1Router *gin.RouterGroup) {
 			authorizedRoute.GET("/pages/projects/:project_id/latest/hash", agent.GetPagesProjectLatestHashHandler)
 			authorizedRoute.GET("/pages/projects/:project_id/latest/package", agent.DownloadPagesProjectLatestPackageHandler)
 			authorizedRoute.GET("/pages/projects/:project_id/deployments/:deployment_id/ofpd", agent.DownloadPagesOFPDHandler)
-			authorizedRoute.POST("/pages/projects/:project_id/deployments/:deployment_id/ofpd/seed-lease", agent.ClaimOFCArchiveSeedHandler)
 			authorizedRoute.POST("/apply-logs", agent.ReportApplyLogHandler)
 			authorizedRoute.POST("/ping/result", agent.ReportPingResultHandler)
 			authorizedRoute.POST("/net-probe/result", agent.ReportNetProbeResultHandler)

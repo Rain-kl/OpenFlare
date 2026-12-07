@@ -402,7 +402,6 @@ async fn serve_ofpd(
         remaining -= chunk.len() as u64;
         write_ofpd_block(session, chunk, remaining == 0).await?;
     }
-    lookup.warm_archive(start, start + response.length);
     Ok(true)
 }
 

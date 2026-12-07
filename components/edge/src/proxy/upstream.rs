@@ -11,7 +11,7 @@ use std::{
     net::{IpAddr, SocketAddr},
     path::PathBuf,
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use url::Url;
 
@@ -317,14 +317,17 @@ impl ProxyService {
         if ctx.upstream_index == 0 {
             ctx.tunnel_relays = self.tunnel_routing.endpoints_for_tunnel(tunnel_id);
         }
+        let now_unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
         while ctx.upstream_index < ctx.tunnel_relays.len() {
             let endpoint = &ctx.tunnel_relays[ctx.upstream_index];
             ctx.upstream_index += 1;
-            if endpoint.mesh_target.is_empty()
-                || endpoint.valid_until_unix <= crate::mesh::route::now_millis() / 1000
-            {
+            if endpoint.mesh_target.is_empty() || endpoint.valid_until_unix <= now_unix {
                 continue;
             }
+            ctx.using_mesh_tunnel = false;
             let mut peer = if endpoint.is_colocated {
                 let Some(address) = self
                     .tunnel_ingress
@@ -349,7 +352,9 @@ impl ProxyService {
                     websocket_upgrade,
                 );
                 peer.group_key = rand::random();
+                peer.options.idle_timeout = Some(Duration::ZERO);
                 peer.options.custom_l4 = Some(Arc::new(connector));
+                ctx.using_mesh_tunnel = true;
                 peer
             };
             peer.options.alpn = ALPN::H1;
@@ -517,6 +522,10 @@ impl ProxyService {
             upstream_request.insert_header("x-openflare-tunnel-id", tunnel_id.to_string())?;
             upstream_request.insert_header("x-openflare-route-id", route.id.to_string())?;
             upstream_request.remove_header("x-openflare-relay-auth");
+        }
+        if ctx.using_mesh_tunnel && !is_websocket_upgrade_header(session.req_header()) {
+            // Custom L4 virtual sockets have fd = -1 and must never be returned to Pingora's keepalive pool.
+            upstream_request.insert_header(http::header::CONNECTION, "close")?;
         }
         if let Some(deployment) = ctx.compute_deployment {
             for name in [

@@ -14,45 +14,27 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 )
 
-const ofcGraphKey = "ofc-graph.v1"
-const ofcTwoHopRevision = "two-hop.v1"
-const ofcThreeHopRevision = "three-hop.v1"
-const ofcTopologyGraphCapability = "ofc-topology-graph.v1"
+const (
+	ofcGraphKey     = "ofc-graph.v1"
+	ofcLSDBRevision = "spf.v1"
+	ofcLSDBTTLSecs  = 45
+)
 
 func describeOFCGraph(ctx context.Context, node *cpnode.OpenFlareNode) (map[string]configResource, error) {
-	since := time.Now().UTC().Add(-ofcPeerLifetime)
-	if node.OFCPeerPort == 0 || node.OFCPeerLinksJSON == "" || !ofcEligible(node) ||
-		node.OFCPeerLinksAt == nil || node.OFCPeerLinksAt.Before(since) {
+	if node.OFCPeerPort == 0 || !ofcEligible(node) {
 		return nil, nil
 	}
-	if node.HasCapability(ofcThreeHopRevision) {
-		return describeOFCThreeHopGraph(ctx, node, since)
-	}
-	window, err := cpnode.ListOFCGraphWindow(ctx, node, since)
+	snapshot, err := getOrBuildMeshSnapshot(ctx, node)
 	if err != nil {
 		return nil, err
 	}
-	window = sortedOFCGraphWindow(window, node)
-	twoHop := node.HasCapability(ofcTopologyGraphCapability)
-	revision := ""
-	if twoHop {
-		revision = ofcTwoHopRevision
+	lsdb := protocol.MeshLSDB{
+		Version: snapshot.lsdbVersion,
+		TTLSecs: ofcLSDBTTLSecs,
+		Edges:   snapshot.lsdbEdges,
 	}
-	edges := confirmedOFCEdges(window, since, twoHop)
-	if adaptiveOFC(ctx, node) && node.HasCapability(ofcTopologyGraphCapability) {
-		edges, err = adaptiveOFCGraph(ctx, node, window, edges, since, twoHop)
-		if err != nil {
-			return nil, err
-		}
-	}
-	resource, err := inlineResource(edges, revision)
+	resource, err := inlineResource(lsdb, ofcLSDBRevision)
 	return map[string]configResource{ofcGraphKey: resource}, err
-}
-
-func sortedOFCGraphWindow(window []cpnode.OpenFlareNode, node *cpnode.OpenFlareNode) []cpnode.OpenFlareNode {
-	window = append(window, *node)
-	slices.SortFunc(window, func(a, b cpnode.OpenFlareNode) int { return strings.Compare(a.NodeID, b.NodeID) })
-	return window
 }
 
 type ofcGraphMember struct {
@@ -60,73 +42,82 @@ type ofcGraphMember struct {
 	links map[string]protocol.OFCLinkObservation
 }
 
-func newOFCGraphMember(node cpnode.OpenFlareNode, since time.Time) ofcGraphMember {
-	member := ofcGraphMember{node: node}
-	if isPublicNodeIP(node.IP) && node.OFCPeerLinksAt != nil && !node.OFCPeerLinksAt.Before(since) {
-		member.links = observedOFCLinks(node)
-	}
-	return member
-}
-
-func confirmedOFCGraphEdge(from, to ofcGraphMember, twoHop bool) (protocol.OFCGraphEdge, bool) {
-	outbound, hasOutbound := from.links[to.node.NodeID]
-	inbound, hasInbound := to.links[from.node.NodeID]
-	if !hasOutbound || !hasInbound || outbound.ConnectionID != inbound.ConnectionID || outbound.Backbone != inbound.Backbone {
-		return protocol.OFCGraphEdge{}, false
-	}
-	expiry := *from.node.OFCPeerLinksAt
-	if to.node.OFCPeerLinksAt.Before(expiry) {
-		expiry = *to.node.OFCPeerLinksAt
-	}
-	edge := protocol.OFCGraphEdge{
-		A: from.node.NodeID, B: to.node.NodeID, ConnectionID: outbound.ConnectionID,
-		RTTMicros: max(outbound.RTTMicros, inbound.RTTMicros), ValidUntilUnix: expiry.Add(ofcPeerLifetime).Unix(),
-		Backbone: outbound.Backbone,
-		Tunnel:   pairSupportsOFC(from.node, to.node, protocol.TunnelIngressCapability),
-	}
-	if twoHop {
-		edge.ACertificate = resourceDigest(from.node.OFCPeerCertificate)
-		edge.BCertificate = resourceDigest(to.node.OFCPeerCertificate)
-		edge.Compute = pairSupportsOFC(from.node, to.node, protocol.EdgeMeshComputeCapability)
-	}
-	return edge, true
-}
-
-func confirmedOFCEdges(window []cpnode.OpenFlareNode, since time.Time, twoHop bool) []protocol.OFCGraphEdge {
-	members := make([]ofcGraphMember, len(window))
-	for i, node := range window {
-		members[i] = newOFCGraphMember(node, since)
-	}
-	edges := make([]protocol.OFCGraphEdge, 0, len(window)*cpnode.OFCNeighborsPerSide)
-	for i, from := range members {
-		end := min(len(window), i+1+cpnode.OFCNeighborsPerSide)
-		for j := i + 1; j < end; j++ {
-			if edge, ok := confirmedOFCGraphEdge(from, members[j], twoHop); ok {
+func buildQuantizedLSDBEdges(nodes []cpnode.OpenFlareNode, now time.Time) []protocol.OFCGraphEdge {
+	since := now.Add(-ofcPeerLifetime)
+	members := collectObservedOFCMembers(nodes, now, false)
+	edges := make([]protocol.OFCGraphEdge, 0, len(nodes)*2)
+	for _, member := range members {
+		fromID := member.node.NodeID
+		if member.node.OFCPeerLinksAt == nil || member.node.OFCPeerLinksAt.Before(since) {
+			continue
+		}
+		for toID := range member.links {
+			if fromID >= toID {
+				continue
+			}
+			peer, ok := members[toID]
+			if !ok {
+				continue
+			}
+			if edge, ok := confirmedOFCGraphEdge(member, peer, true); ok {
 				edges = append(edges, edge)
 			}
 		}
 	}
+	slices.SortFunc(edges, func(a, b protocol.OFCGraphEdge) int {
+		if a.A == b.A {
+			return strings.Compare(a.B, b.B)
+		}
+		return strings.Compare(a.A, b.A)
+	})
 	return edges
 }
 
-func observedOFCLinks(node cpnode.OpenFlareNode) map[string]protocol.OFCLinkObservation {
-	var links []protocol.OFCLinkObservation
-	if json.Unmarshal([]byte(node.OFCPeerLinksJSON), &links) != nil || len(links) > maxOFCReports {
-		return nil
+func confirmedOFCGraphEdge(from, to ofcGraphMember, includeAuth bool) (protocol.OFCGraphEdge, bool) {
+	outbound, hasOutbound := from.links[to.node.NodeID]
+	inbound, hasInbound := to.links[from.node.NodeID]
+	if !hasOutbound || !hasInbound {
+		return protocol.OFCGraphEdge{}, false
 	}
-	result := make(map[string]protocol.OFCLinkObservation, len(links))
-	for _, link := range links {
-		if !link.Probe && !link.Staging && !link.Backbone && validOFCLinkObservation(node.NodeID, link) {
-			result[link.NodeID] = link
+	rttMicros := quantize5ms(max(outbound.RTTMicros, inbound.RTTMicros))
+	edge := protocol.OFCGraphEdge{
+		A:         from.node.NodeID,
+		B:         to.node.NodeID,
+		RTTMicros: rttMicros,
+		Cache:     true,
+		Compute:   pairSupportsOFC(from.node, to.node, protocol.EdgeMeshComputeCapability),
+		Tunnel:    pairSupportsOFC(from.node, to.node, protocol.TunnelIngressCapability),
+	}
+	if from.node.OFCPeerLinksAt != nil && to.node.OFCPeerLinksAt != nil {
+		expiry := *from.node.OFCPeerLinksAt
+		if to.node.OFCPeerLinksAt.Before(expiry) {
+			expiry = *to.node.OFCPeerLinksAt
 		}
+		edge.ValidUntilUnix = expiry.Add(ofcPeerLifetime).Unix()
 	}
-	return result
+	if includeAuth {
+		edge.ACertificate = resourceDigest(from.node.OFCPeerCertificate)
+		edge.BCertificate = resourceDigest(to.node.OFCPeerCertificate)
+	}
+	return edge, true
 }
 
-// ObservedOFCGraph returns live QUIC data links acknowledged by both peers within the same owner.
+func pairSupportsOFC(a, b cpnode.OpenFlareNode, capability string) bool {
+	return a.HasCapability(capability) && b.HasCapability(capability)
+}
+
+func quantize5ms(rttMicros uint64) uint64 {
+	if rttMicros == 0 {
+		return 0
+	}
+	const quantum = 5_000
+	return ((rttMicros + quantum - 1) / quantum) * quantum
+}
+
+// ObservedOFCGraph returns live mesh links acknowledged by both peers within the same owner.
 // This is an inventory projection. It does not change forwarding authorization.
 func ObservedOFCGraph(nodes []cpnode.OpenFlareNode, now time.Time) []protocol.OFCGraphEdge {
-	members := collectObservedOFCMembers(nodes, now)
+	members := collectObservedOFCMembers(nodes, now, true)
 	var edges []protocol.OFCGraphEdge
 	for from, member := range members {
 		for to := range member.links {
@@ -151,11 +142,13 @@ func ObservedOFCGraph(nodes []cpnode.OpenFlareNode, now time.Time) []protocol.OF
 	return edges
 }
 
-func collectObservedOFCMembers(nodes []cpnode.OpenFlareNode, now time.Time) map[string]ofcGraphMember {
+func collectObservedOFCMembers(nodes []cpnode.OpenFlareNode, now time.Time, requireEdgeRole bool) map[string]ofcGraphMember {
 	members := make(map[string]ofcGraphMember, len(nodes))
 	for _, node := range nodes {
-		if node.NodeType != nodeTypeEdge || node.OwnerUserID == 0 || node.IsQuarantined() ||
-			node.OFCPeerLinksAt == nil || !node.OFCPeerLinksAt.After(now.Add(-ofcPeerLifetime)) {
+		if requireEdgeRole && (node.NodeType != nodeTypeEdge || node.OwnerUserID == 0 || node.IsQuarantined()) {
+			continue
+		}
+		if node.OFCPeerLinksAt == nil || !node.OFCPeerLinksAt.After(now.Add(-ofcPeerLifetime)) {
 			continue
 		}
 		var samples []protocol.OFCLinkObservation
@@ -164,7 +157,7 @@ func collectObservedOFCMembers(nodes []cpnode.OpenFlareNode, now time.Time) map[
 		}
 		member := ofcGraphMember{node: node, links: make(map[string]protocol.OFCLinkObservation, len(samples))}
 		for _, sample := range samples {
-			if !sample.Probe && !sample.Staging && !sample.Backbone && validOFCLinkObservation(node.NodeID, sample) {
+			if validOFCLinkObservation(node.NodeID, sample) {
 				member.links[sample.NodeID] = sample
 			}
 		}

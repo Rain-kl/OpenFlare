@@ -150,7 +150,7 @@ impl ReaderState {
             .try_acquire()
             .context("OFPD owner index capacity exhausted")?;
         self.metadata
-            .read(&self.origin, release, span, None, &self.payloads)
+            .read(&self.origin, release, span, None)
             .await
     }
 }
