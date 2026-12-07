@@ -26,11 +26,13 @@ struct OriginEnvelope {
 struct OriginGrant {
     url: String,
     expires_at: u64,
+    #[serde(default)]
+    ttl_sec: Option<u64>,
 }
 
 struct CachedGrant {
     url: String,
-    expires_at: u64,
+    expires_at: Instant,
     direct_failed_until: Option<Instant>,
 }
 
@@ -85,10 +87,11 @@ impl Origin {
         if let Some(existing) = grant.as_mut() {
             existing.direct_failed_until = Some(Instant::now() + backoff);
         } else {
+            let now = Instant::now();
             *grant = Some(CachedGrant {
                 url: String::new(),
-                expires_at: super::unix_seconds() + backoff.as_secs(),
-                direct_failed_until: Some(Instant::now() + backoff),
+                expires_at: now + backoff,
+                direct_failed_until: Some(now + backoff),
             });
         }
     }
@@ -113,7 +116,7 @@ impl Origin {
         }
         if grant
             .as_ref()
-            .is_none_or(|grant| grant.expires_at <= super::unix_seconds() + 5)
+            .is_none_or(|grant| grant.expires_at <= Instant::now() + Duration::from_secs(5))
         {
             let refreshed: Result<OriginGrant> = async {
                 let response = self
@@ -131,26 +134,29 @@ impl Origin {
                 Ok(serde_json::from_slice::<OriginEnvelope>(&data)?.data)
             }
             .await;
+            let now = Instant::now();
             *grant = Some(match refreshed {
-                Ok(fresh) => CachedGrant {
-                    url: fresh.url,
-                    expires_at: fresh.expires_at,
-                    direct_failed_until: None,
-                },
+                Ok(fresh) => {
+                    let ttl = fresh
+                        .ttl_sec
+                        .unwrap_or_else(|| fresh.expires_at.saturating_sub(super::unix_seconds()));
+                    CachedGrant {
+                        url: fresh.url,
+                        expires_at: now + Duration::from_secs(ttl),
+                        direct_failed_until: None,
+                    }
+                }
                 Err(_) => CachedGrant {
                     url: String::new(),
-                    expires_at: super::unix_seconds() + 10,
-                    direct_failed_until: Some(Instant::now() + DIRECT_FAILURE_BACKOFF),
+                    expires_at: now + Duration::from_secs(10),
+                    direct_failed_until: Some(now + DIRECT_FAILURE_BACKOFF),
                 },
             });
         }
         let Some(grant) = grant.as_ref().filter(|grant| !grant.url.is_empty()) else {
             return Ok(None);
         };
-        ensure!(
-            grant.expires_at > super::unix_seconds(),
-            "OFPD origin grant expired"
-        );
+        ensure!(grant.expires_at > Instant::now(), "OFPD origin grant expired");
         let url = Url::parse(&grant.url).context("invalid OFPD origin URL")?;
         ensure!(
             matches!(url.scheme(), "http" | "https")
@@ -349,5 +355,64 @@ mod tests {
             .await
             .unwrap()
             .is_none());
+    }
+
+    #[tokio::test]
+    async fn direct_url_prefers_monotonic_ttl_sec_over_wall_clock_expires_at() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut req_buf = [0u8; 2048];
+            let _ = stream.read(&mut req_buf).await.unwrap();
+            let body = r#"{"data":{"url":"https://origin.example/blob","expires_at":1,"ttl_sec":60}}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let origin = Origin::new(format!("http://{addr}"), Client::new());
+        origin.enable_direct();
+        let descriptor: Descriptor = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "sha256": "c".repeat(64),
+            "size": 100,
+            "root_offset": 72,
+            "root_length": 28,
+            "root_sha256": "d".repeat(64),
+        }))
+        .unwrap();
+        let release = Release {
+            project_id: 12,
+            deployment_id: 23,
+            release_sequence: 1,
+            modified_unix: 0,
+            descriptor,
+            content: None,
+            read_until: None,
+            catalog_managed: false,
+        };
+
+        let first = origin
+            .direct_url(&release, "tok", "\"tag\"")
+            .await
+            .unwrap()
+            .expect("monotonic ttl_sec keeps grant active");
+        assert_eq!(first.as_str(), "https://origin.example/blob");
+        server.await.unwrap();
+
+        // Second lookup must reuse cached monotonic grant without hitting closed server.
+        let cached = origin
+            .direct_url(&release, "tok", "\"tag\"")
+            .await
+            .unwrap()
+            .expect("cached grant remains active");
+        assert_eq!(cached.as_str(), "https://origin.example/blob");
     }
 }

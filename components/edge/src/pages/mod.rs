@@ -217,9 +217,15 @@ impl PagesSyncer {
         let pages = self.pages_dir.clone();
         tokio::task::spawn_blocking(move || reclaim_legacy_release(&pages, project)).await?
     }
+
+    pub(crate) async fn prune_legacy_releases(&self, project: u64, keep_hash: &str) -> Result<()> {
+        let pages = self.pages_dir.clone();
+        let keep = keep_hash.trim().to_owned();
+        tokio::task::spawn_blocking(move || prune_legacy_releases(&pages, project, &keep)).await?
+    }
 }
 
-fn reclaim_legacy_release(pages: &Path, project: u64) -> Result<bool> {
+fn open_legacy_releases_dir(pages: &Path, project: u64) -> Result<Option<PathBuf>> {
     let mut directory = pages.to_path_buf();
     for component in [
         None,
@@ -233,10 +239,34 @@ fn reclaim_legacy_release(pages: &Path, project: u64) -> Result<bool> {
         match fs::symlink_metadata(&directory) {
             Ok(metadata) if metadata.is_dir() => (),
             Ok(_) => bail!("Pages legacy cache directory is not a directory"),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
         }
     }
+    Ok(Some(directory))
+}
+
+fn prune_legacy_releases(pages: &Path, project: u64, keep_hash: &str) -> Result<()> {
+    let Some(directory) = open_legacy_releases_dir(pages, project)? else {
+        return Ok(());
+    };
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if entry.file_type()?.is_dir() && releases::valid_hash(name) && name != keep_hash {
+            fs::remove_dir_all(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+fn reclaim_legacy_release(pages: &Path, project: u64) -> Result<bool> {
+    let Some(directory) = open_legacy_releases_dir(pages, project)? else {
+        return Ok(false);
+    };
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
         let name = entry.file_name();

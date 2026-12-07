@@ -25,6 +25,7 @@ sidebar: false
 
 ### 🚀 新功能
 
+- **启用反向代理缓存 `Range` 分片响应、Pages 静态预压缩与节点 Mesh 证书自动轮换（M6）**：放开反向代理 HTTP 缓存对 `Range` 请求的命中与目标块预取（配合压缩过滤隔离防止对 `206` 或已编码响应重复压缩），新增 RFC 9111 §4.4 同源 `Location`/`Content-Location` 写失效、原始路径键隔离、`path_exact`/`path_prefix` 路径穿越拒绝及自适应缓存索引容量；为 Legacy 与 OFPD Pages 新增按 `Accept-Encoding` 权重协商 `.br`/`.gz` 静态预压缩资产，配合线程局部 Zstd 解码器复用、`spawn_blocking` 块校验、速率限制统一、单调 `ttl_sec` 预签名租期与旧版本目录清理，并修正 `405 Allow`、`HEAD` 忽略 `Range`、Basic Auth `private, no-store`、`entry_file` 优先回退及根目录 `/` API 反代；为 `openflare-mesh` 增加 300 天证书自动轮换与传输层平滑重建，并优化隧道转发延迟。
 - **反向代理分布式 HTTP 缓存与节点级分布式缓存开关**：通过 `openflare-mesh` `RpcRouter` 注册 `http-cache.v1` 服务，为 `<20ms` 邻近节点提供统一 `CacheKey`、单 RTT 相对剩余 TTL 元数据与 `Vary` 校验及多块透明回填，严格过滤带 `Cookie`/`Authorization`/`Set-Cookie`/`private`/`no-store` 的请求与响应，并在变更写入后异步广播邻居缓存失效；同步在性能策略（后端、Edge 热更新与前端三语表单）新增可热切换的 **分布式节点缓存**（`cache_distributed_enabled`）开关并彻底下线前端与策略校验中的 `ofc_archive_capacity_mib`（兼容读取历史配置）。
 - **抽离独立缓存核心库 `openflare-ofc` 并彻底下线归档预热存储**：将共享内存（TinyUFO）、双队列磁盘段存储、挂载卷空间账本、Singleflight 回源合并与 `<20ms` HRW 区域节点填充抽离为独立共享库 `components/shared/ofc`；完全移除遗留归档存储代码并释放全部磁盘配额给块缓存（保留历史配置字段兼容反序列化）。
 - **统一边缘 Mesh 双传输与 SDN 最短路径路由引擎（`openflare-mesh`）**：抽离独立共享网络库 `openflare-mesh`，在同一节点端口上为缓存与中继流量提供物理隔离的双协议通道（gRPC HTTP/2 mTLS 专用于 `<20ms` 延迟敏感的分布式缓存读与 HRW 回源填充；多路独立 QUIC mTLS 连接专用于算力与内网穿透多跳中继），配合控制面 3 秒缓存量化 LSDB（`spf.v1`，25 节点内全互联、超限节点构建有界对称小世界拓扑）与端侧 `petgraph` Dijkstra 最短路径路由及 EWMA 迟滞筛选，并下线跨区归档整包扩散与 `seed-lease` 接口。

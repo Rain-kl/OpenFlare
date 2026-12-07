@@ -570,7 +570,9 @@ impl ReaderState {
                 .await?;
             for _ in 0..count {
                 let (block, _) = fills.front().context("missing OFPD part")?;
-                let decoded = block.decode(data.take(block.span.size as usize).await?)?;
+                let block = *block;
+                let raw = data.take(block.span.size as usize).await?;
+                let decoded = tokio::task::spawn_blocking(move || block.decode(raw)).await??;
                 let (_, fill) = fills.pop_front().context("missing OFPD fill")?;
                 fill.publish_verified(&self.payloads, decoded);
             }

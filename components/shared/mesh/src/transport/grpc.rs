@@ -139,6 +139,7 @@ impl TowerService<http::Uri> for PinnedTlsConnector {
 struct ClientEntry {
     channel: Channel,
     endpoint: PeerDescriptor,
+    identity_sha256: String,
     permits: Arc<Semaphore>,
     warmed: Arc<AtomicBool>,
 }
@@ -273,14 +274,15 @@ impl MeshTransport for GrpcTransport {
             .collect();
 
         // Build channels outside lock if needed, then reconcile map (dropping removed channels gracefully sends GOAWAY).
+        let identity_sha256 = identity.cert_sha256().to_owned();
         let mut new_channels = Vec::new();
         {
             let clients = self.clients.lock().expect("mesh gRPC clients lock poisoned");
             for (id, peer) in &active_map {
                 for &channel in &self.active_channels {
-                    let unchanged = clients
-                        .get(&(id.clone(), channel))
-                        .is_some_and(|existing| &existing.endpoint == peer);
+                    let unchanged = clients.get(&(id.clone(), channel)).is_some_and(|existing| {
+                        &existing.endpoint == peer && existing.identity_sha256 == identity_sha256
+                    });
                     if !unchanged {
                         match build_channel(identity, peer) {
                             Ok(ch) => new_channels.push(((id.clone(), channel), peer.clone(), ch)),
@@ -296,6 +298,7 @@ impl MeshTransport for GrpcTransport {
         let mut clients = self.clients.lock().expect("mesh gRPC clients lock poisoned");
         clients.retain(|(id, channel), entry| {
             self.active_channels.contains(channel)
+                && entry.identity_sha256 == identity_sha256
                 && active_map.get(id).is_some_and(|p| p == &entry.endpoint)
         });
         for (key, peer, channel) in new_channels {
@@ -305,6 +308,7 @@ impl MeshTransport for GrpcTransport {
                 ClientEntry {
                     channel,
                     endpoint: peer,
+                    identity_sha256: identity_sha256.clone(),
                     permits: Arc::new(Semaphore::new(limit)),
                     warmed: Arc::new(AtomicBool::new(false)),
                 },
@@ -436,7 +440,7 @@ impl MeshTransport for GrpcTransport {
 
     async fn run(
         self: Arc<Self>,
-        _identity: Arc<NodeIdentity>,
+        _identity: Arc<RwLock<Arc<NodeIdentity>>>,
         peers: Arc<PeerDirectory>,
         quality: Arc<QualityTracker>,
         rpc_handler: Arc<dyn RpcHandler>,

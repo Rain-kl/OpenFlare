@@ -2,7 +2,7 @@ use crate::runtime::tunnel_ingress::TunnelIngress;
 use anyhow::{ensure, Context, Result};
 use openflare_mesh::{
     proxy_quic_bidirectional, random_nonce, Capability, ChannelKind, IncomingRelay, Mesh,
-    RelayStream, RouteFilter, RouteHeader, SignedEnvelope,
+    RelayStream, RouteCandidate, RouteFilter, RouteHeader, SignedEnvelope,
 };
 use pingora::{
     connectors::L4Connect,
@@ -110,6 +110,8 @@ impl Ingress {
         let addresses = self.runtime.addresses(intent.tunnel_id).await;
         for address in addresses {
             if let Ok(Ok(local)) = timeout_at(open_deadline, TcpStream::connect(address)).await {
+                // Best-effort low-latency TCP forwarding for tunnel relay streams.
+                let _ = local.set_nodelay(true);
                 timeout_at(open_deadline, send.write_u8(ACK)).await??;
                 proxy_quic_bidirectional(send, recv, local, RELAY_IDLE_TIMEOUT, RELAY_MAX_LIFETIME)
                     .await?;
@@ -121,7 +123,7 @@ impl Ingress {
 }
 
 pub(crate) fn connector(mesh: &Arc<Mesh>, target: &str, tunnel_id: u64) -> Option<Connector> {
-    let candidates = mesh
+    let routes = mesh
         .select_routes(&RouteFilter {
             channel: ChannelKind::TunnelRelay,
             targets: Some(vec![target.to_owned()]),
@@ -130,28 +132,10 @@ pub(crate) fn connector(mesh: &Arc<Mesh>, target: &str, tunnel_id: u64) -> Optio
             required_capability: Some(Capability::Tunnel),
         })
         .ok()?;
-
-    let attempts: Vec<(String, Vec<u8>)> = candidates
-        .into_iter()
-        .filter_map(|route| {
-            let envelope = mesh
-                .sign_envelope(&Intent {
-                    header: RouteHeader {
-                        purpose: ROUTE_PURPOSE.to_owned(),
-                        path: route.path,
-                        nonce: random_nonce(),
-                        ttl_ms: OPEN_TIMEOUT.as_millis() as u32,
-                    },
-                    tunnel_id,
-                })
-                .ok()?;
-            let message = serde_json::to_vec(&envelope).ok()?;
-            Some((route.first_hop, message))
-        })
-        .collect();
-    (!attempts.is_empty()).then_some(Connector {
+    (!routes.is_empty()).then_some(Connector {
         mesh: mesh.clone(),
-        attempts,
+        routes,
+        tunnel_id,
     })
 }
 
@@ -175,7 +159,8 @@ async fn open_relay_intent(
 
 pub(crate) struct Connector {
     mesh: Arc<Mesh>,
-    attempts: Vec<(String, Vec<u8>)>,
+    routes: Vec<RouteCandidate>,
+    tunnel_id: u64,
 }
 
 impl fmt::Debug for Connector {
@@ -189,11 +174,26 @@ impl fmt::Debug for Connector {
 impl L4Connect for Connector {
     async fn connect(&self, _: &SocketAddr) -> pingora::Result<Stream> {
         let deadline = Instant::now() + OPEN_TIMEOUT;
-        for (first_hop, message) in &self.attempts {
+        for route in &self.routes {
+            let Ok(envelope) = self.mesh.sign_envelope(&Intent {
+                header: RouteHeader {
+                    purpose: ROUTE_PURPOSE.to_owned(),
+                    path: route.path.clone(),
+                    nonce: random_nonce(),
+                    ttl_ms: OPEN_TIMEOUT.as_millis() as u32,
+                },
+                tunnel_id: self.tunnel_id,
+            }) else {
+                continue;
+            };
+            let Ok(message) = serde_json::to_vec(&envelope) else {
+                continue;
+            };
             let attempt_deadline = deadline.min(Instant::now() + OPEN_TIMEOUT / 2);
             let connected = timeout_at(attempt_deadline, async {
                 let relay =
-                    open_relay_intent(&self.mesh, first_hop, message, OPEN_TIMEOUT / 2).await?;
+                    open_relay_intent(&self.mesh, &route.first_hop, &message, OPEN_TIMEOUT / 2)
+                        .await?;
                 let (send, recv, permit) = relay.into_parts();
                 let mut stream = Socket {
                     io: aio::join(recv, send),

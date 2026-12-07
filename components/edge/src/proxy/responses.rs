@@ -223,7 +223,15 @@ fn origin_error_body(
 }
 
 fn should_compress(response: &ResponseHeader, minimum: u64) -> bool {
+    if response.status != http::StatusCode::OK {
+        return false;
+    }
     let headers = &response.headers;
+    if headers.contains_key(http::header::CONTENT_RANGE)
+        || headers.contains_key(http::header::CONTENT_ENCODING)
+    {
+        return false;
+    }
     let size = headers
         .get("content-length")
         .and_then(|value| value.to_str().ok())
@@ -433,5 +441,39 @@ impl ProxyService {
                 Ok(true)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_compress;
+    use pingora_http::ResponseHeader;
+
+    #[test]
+    fn should_compress_skips_partial_and_already_encoded_responses() {
+        let mut ok_html = ResponseHeader::build(200, None).unwrap();
+        ok_html
+            .insert_header("Content-Type", "text/html; charset=utf-8")
+            .unwrap();
+        assert!(should_compress(&ok_html, 1024));
+
+        let mut partial = ResponseHeader::build(206, None).unwrap();
+        partial
+            .insert_header("Content-Type", "text/html; charset=utf-8")
+            .unwrap();
+        partial
+            .insert_header("Content-Range", "bytes 0-99/2048")
+            .unwrap();
+        assert!(!should_compress(&partial, 0));
+
+        let mut with_range = ok_html.clone();
+        with_range
+            .insert_header("Content-Range", "bytes 0-99/2048")
+            .unwrap();
+        assert!(!should_compress(&with_range, 0));
+
+        let mut preencoded = ok_html;
+        preencoded.insert_header("Content-Encoding", "br").unwrap();
+        assert!(!should_compress(&preencoded, 0));
     }
 }

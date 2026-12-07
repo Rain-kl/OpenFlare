@@ -292,10 +292,39 @@ fn check_index_span(span: Span, previous: Option<u64>, root_offset: u64) -> Resu
     Ok(end)
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Block {
     pub(super) span: Span,
     pub(super) decoded: u32,
     compressed: bool,
+}
+
+thread_local! {
+    static ZSTD_DECOMPRESSOR: std::cell::RefCell<Option<zstd::bulk::Decompressor<'static>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn decompress_block(bytes: &[u8], expected_len: usize) -> Result<Vec<u8>> {
+    ZSTD_DECOMPRESSOR.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if slot.is_none() {
+            let mut decoder = zstd::bulk::Decompressor::new()?;
+            decoder.set_parameter(zstd::zstd_safe::DParameter::WindowLogMax(16))?;
+            *slot = Some(decoder);
+        }
+        let result = slot
+            .as_mut()
+            .expect("initialized OFPD zstd decompressor")
+            .decompress(bytes, expected_len);
+        match result {
+            Ok(out) => Ok(out),
+            Err(error) => {
+                // Reset on failure so any corrupted decoder state does not poison future blocks.
+                *slot = None;
+                Err(error.into())
+            }
+        }
+    })
 }
 
 impl Block {
@@ -312,9 +341,7 @@ impl Block {
                 frame_len == bytes.len(),
                 "OFPD block must contain exactly one frame"
             );
-            let mut decoder = zstd::bulk::Decompressor::new()?;
-            decoder.set_parameter(zstd::zstd_safe::DParameter::WindowLogMax(16))?;
-            Bytes::from(decoder.decompress(&bytes, self.decoded as usize)?)
+            Bytes::from(decompress_block(&bytes, self.decoded as usize)?)
         } else {
             bytes
         };
@@ -411,5 +438,22 @@ mod tests {
         let doubled = [frame.as_slice(), frame.as_slice()].concat();
         block.span.size = doubled.len() as u32;
         assert!(block.decode(Bytes::from(doubled)).is_err());
+
+        // Thread-local decoder must recover after a corrupt frame and decode subsequent valid blocks.
+        let mut corrupt = frame.clone();
+        corrupt[8] ^= 0xff;
+        let bad = Block {
+            span: Span {
+                offset: HEADER_SIZE,
+                size: corrupt.len() as u32,
+                digest: Sha256::digest(&data).into(),
+            },
+            decoded: data.len() as u32,
+            compressed: true,
+        };
+        assert!(bad.decode(Bytes::from(corrupt)).is_err());
+
+        block.span.size = frame.len() as u32;
+        assert_eq!(block.decode(Bytes::from(frame)).unwrap().as_ref(), data);
     }
 }

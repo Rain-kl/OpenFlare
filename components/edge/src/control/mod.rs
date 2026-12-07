@@ -603,7 +603,7 @@ impl Runtime {
                 self.compute_probes.replace(probes);
             }
             let performance_policy = match manifest.resources.get(PERFORMANCE_KEY) {
-                Some(resource) => match resource.read(self, PERFORMANCE_KEY).await {
+                Some(resource) => match resource.read_bounded(self, PERFORMANCE_KEY, 1 << 20).await {
                     Ok(policy) => Some(policy),
                     Err(error) => {
                         tracing::error!(%error, "could not load Pingora performance policy");
@@ -744,7 +744,9 @@ impl Runtime {
             return;
         }
         let configured = async {
-            let config = resource.read(self, tunnel_ingress::KEY).await?;
+            let config = resource
+                .read_bounded(self, tunnel_ingress::KEY, 4 << 20)
+                .await?;
             self.tunnel_ingress.apply(&resource.sha256, config).await
         };
         if let Err(error) = configured.await {

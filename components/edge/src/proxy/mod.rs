@@ -280,26 +280,35 @@ impl ProxyHttp for ProxyService {
                     .route_for_host(&ctx.host)
                     .filter(|route| route.cache.is_some() && !route.is_pages())
                 {
-                    let cacheable_path = snapshot
-                        .config
-                        .cache
-                        .as_ref()
-                        .zip(route.cache.as_ref())
-                        .is_some_and(|(policy, route_cache)| {
-                            cache::path_matches_route(
-                                policy,
-                                route_cache,
-                                session.req_header().uri.path(),
-                            )
-                        });
+                    let cache_pair = snapshot.config.cache.as_ref().zip(route.cache.as_ref());
+                    let path_is_cacheable = |path: &str| {
+                        cache_pair.is_some_and(|(policy, route_cache)| {
+                            cache::path_matches_route(policy, route_cache, path)
+                        })
+                    };
                     self.cache.notify_write(
                         route.id,
                         &ctx.host,
                         session.req_header(),
-                        cacheable_path
+                        path_is_cacheable(session.req_header().uri.path())
                             || ctx.cache_validation_changed_vary
                             || revalidation_turned_uncacheable,
                     );
+                    if write_succeeded {
+                        for target in
+                            cache::invalidation_targets(session.req_header(), response, &ctx.host)
+                        {
+                            let target_path = std::str::from_utf8(&target)
+                                .ok()
+                                .map(|s| s.split('?').next().unwrap_or(s));
+                            self.cache.notify_write_target(
+                                route.id,
+                                &ctx.host,
+                                &target,
+                                target_path.is_some_and(path_is_cacheable),
+                            );
+                        }
+                    }
                 }
             }
         }

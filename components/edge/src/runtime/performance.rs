@@ -160,6 +160,8 @@ impl NodePolicy {
                 && startup.max_send_buffer_size <= 16777216
                 && startup.ofc.is_valid()
                 && (1..=1024).contains(&settings.cache.cache_max_object_mib)
+                && (1..=60).contains(&settings.cache.cache_lock_wait_timeout)
+                && settings.cache.cache_max_lock_retries <= 16
                 && (1..=1024).contains(&settings.upstream.max_h2_streams)
                 && settings.upstream.h2_stream_window_size <= i32::MAX as u32
                 && settings.upstream.h2_connection_window_size <= i32::MAX as u32

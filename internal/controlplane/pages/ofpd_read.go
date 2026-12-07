@@ -107,7 +107,7 @@ func PresignPinnedOFPD(ctx context.Context, projectID, deploymentID uint, valida
 		return protocol.PagesOrigin{}, ErrOFPDUnavailable
 	}
 	url, err := upload.PresignStoredUploadRead(ctx, record, ttl)
-	return protocol.PagesOrigin{URL: url, ExpiresAt: now.Add(ttl).Unix()}, err
+	return protocol.PagesOrigin{URL: url, ExpiresAt: now.Add(ttl).Unix(), TTLSec: int64(ttl.Seconds())}, err
 }
 
 func resolvePinnedOFPD(ctx context.Context, projectID, deploymentID uint, validator string) (model.Upload, *time.Time, string, error) {

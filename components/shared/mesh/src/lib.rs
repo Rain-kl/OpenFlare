@@ -52,7 +52,8 @@ pub struct LinkObservation {
 /// Top-level protocol-agnostic Edge mesh facade owning peer directory, link quality tracking,
 /// SDN hybrid SPF routing, and strategy transports (gRPC + QUIC).
 pub struct Mesh {
-    identity: Arc<NodeIdentity>,
+    node_id: String,
+    identity: Arc<RwLock<Arc<NodeIdentity>>>,
     config: MeshConfig,
     peers: Arc<PeerDirectory>,
     quality: Arc<QualityTracker>,
@@ -65,7 +66,7 @@ pub struct Mesh {
 
 impl Mesh {
     pub fn bind(node_id: &str, port: u16, config: MeshConfig) -> Result<Arc<Self>> {
-        let identity = Arc::new(NodeIdentity::generate(node_id)?);
+        let identity = Arc::new(RwLock::new(Arc::new(NodeIdentity::generate(node_id)?)));
         let grpc_channels: Vec<ChannelKind> = ChannelKind::all()
             .into_iter()
             .filter(|ch| config.transport_for(*ch) == TransportKind::Grpc)
@@ -86,6 +87,7 @@ impl Mesh {
             None
         };
         Ok(Arc::new(Self {
+            node_id: node_id.to_owned(),
             identity,
             config,
             peers: Arc::new(PeerDirectory::default()),
@@ -99,11 +101,32 @@ impl Mesh {
     }
 
     pub fn node_id(&self) -> &str {
-        self.identity.node_id()
+        &self.node_id
     }
 
-    pub fn identity(&self) -> &NodeIdentity {
-        &self.identity
+    pub fn identity(&self) -> Arc<NodeIdentity> {
+        self.identity
+            .read()
+            .expect("mesh identity lock poisoned")
+            .clone()
+    }
+
+    /// Generates a fresh Ed25519 node identity and refreshes active transport TLS configs.
+    pub async fn rotate_identity(&self) -> Result<()> {
+        let fresh = Arc::new(NodeIdentity::generate(&self.node_id)?);
+        *self
+            .identity
+            .write()
+            .expect("mesh identity lock poisoned") = fresh.clone();
+        if !self.peers.is_empty() {
+            if let Some(grpc) = &self.grpc {
+                grpc.sync_peers(&fresh, &self.peers).await?;
+            }
+            if let Some(quic) = &self.quic {
+                quic.sync_peers(&fresh, &self.peers).await?;
+            }
+        }
+        Ok(())
     }
 
     pub fn grpc_port(&self) -> u16 {
@@ -145,11 +168,12 @@ impl Mesh {
     pub async fn reconcile_peers(&self, entries: Vec<PeerEntry>) -> Result<()> {
         let changed = self.peers.replace(self.node_id(), entries)?;
         if changed.is_some() {
+            let identity = self.identity();
             if let Some(grpc) = &self.grpc {
-                grpc.sync_peers(&self.identity, &self.peers).await?;
+                grpc.sync_peers(&identity, &self.peers).await?;
             }
             if let Some(quic) = &self.quic {
-                quic.sync_peers(&self.identity, &self.peers).await?;
+                quic.sync_peers(&identity, &self.peers).await?;
             }
         }
         *self
@@ -228,7 +252,7 @@ impl Mesh {
     }
 
     pub fn sign_envelope<T: Serialize>(&self, payload: &T) -> Result<SignedEnvelope> {
-        SignedEnvelope::sign(&self.identity, payload)
+        SignedEnvelope::sign(&self.identity(), payload)
     }
 
     pub fn verify_and_advance(
@@ -289,7 +313,7 @@ impl Mesh {
         Some(Advertisement {
             port,
             grpc_port: self.grpc_port(),
-            certificate: self.identity.cert_base64().to_owned(),
+            certificate: self.identity().cert_base64().to_owned(),
             spf_supported: true,
             grpc_supported: self.grpc.is_some(),
             quic_v2_supported: self.quic.is_some(),
@@ -338,7 +362,20 @@ impl Mesh {
                 }
             }
         };
-        tokio::join!(grpc_fut, quic_fut, expire_fut);
+        let rotate_fut = async {
+            let mut ticker = tokio::time::interval(Duration::from_secs(3600));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                if self.identity().needs_rotation() {
+                    if let Err(error) = self.rotate_identity().await {
+                        tracing::warn!(%error, "could not rotate Mesh node identity certificate");
+                    }
+                }
+            }
+        };
+        tokio::join!(grpc_fut, quic_fut, expire_fut, rotate_fut);
     }
 
     pub fn revoke(&self) {
@@ -507,6 +544,110 @@ mod tests {
                 missing,
                 Err(MeshError::Remote(ref msg)) if msg.contains("unknown service unknown.v1")
             ));
+
+            a.revoke();
+            b.revoke();
+        }
+    }
+
+    #[tokio::test]
+    async fn rotate_identity_refreshes_grpc_and_quic_mtls_channels() {
+        for transport in [TransportKind::Grpc, TransportKind::Quic] {
+            let cfg = MeshConfig {
+                cache_transport: transport,
+                compute_transport: TransportKind::Quic,
+                tunnel_transport: TransportKind::Quic,
+                bind_grpc: true,
+                bind_quic: true,
+            };
+            let a = Mesh::bind("node-a", 0, cfg.clone()).unwrap();
+            let b = Mesh::bind("node-b", 0, cfg).unwrap();
+
+            let router_a = Arc::new(RpcRouter::new().register("ofc.v1", Arc::new(EchoRpc)));
+            let router_b = Arc::new(RpcRouter::new().register("ofc.v1", Arc::new(EchoRpc)));
+            tokio::spawn(a.clone().run(router_a, Arc::new(NoopRelayHandler)));
+            tokio::spawn(b.clone().run(router_b, Arc::new(NoopRelayHandler)));
+
+            a.reconcile_peers(vec![peer_entry_for_test(&b).unwrap()])
+                .await
+                .unwrap();
+            b.reconcile_peers(vec![peer_entry_for_test(&a).unwrap()])
+                .await
+                .unwrap();
+
+            let wait_route = || async {
+                tokio::time::timeout(Duration::from_secs(6), async {
+                    loop {
+                        if let Ok(routes) = a.select_routes(&RouteFilter {
+                            channel: ChannelKind::CacheRpc,
+                            targets: None,
+                            max_rtt: Some(Duration::from_millis(50)),
+                            max_hops: 1,
+                            required_capability: Some(Capability::Cache),
+                        }) {
+                            return routes.into_iter().next().unwrap();
+                        }
+                        tokio::time::sleep(Duration::from_millis(40)).await;
+                    }
+                })
+                .await
+                .unwrap()
+            };
+
+            let candidate = wait_route().await;
+            let resp = a
+                .invoke_rpc(
+                    &candidate,
+                    ChannelKind::CacheRpc,
+                    RpcRequest {
+                        service: "ofc.v1".into(),
+                        method: "echo".into(),
+                        payload: Bytes::from_static(b"before-rotate"),
+                        metadata: Default::default(),
+                    },
+                    Duration::from_millis(100),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.payload.as_ref(), b"before-rotate");
+
+            let old_sha = a.identity().cert_sha256().to_owned();
+            let old_cert = a.advertisement().unwrap().certificate;
+            assert!(!a.identity().needs_rotation());
+            a.rotate_identity().await.unwrap();
+            assert_ne!(a.identity().cert_sha256(), old_sha);
+            assert_ne!(a.advertisement().unwrap().certificate, old_cert);
+            assert!(!a.identity().needs_rotation());
+
+            b.reconcile_peers(vec![peer_entry_for_test(&a).unwrap()])
+                .await
+                .unwrap();
+
+            tokio::time::timeout(Duration::from_secs(6), async {
+                loop {
+                    let candidate = wait_route().await;
+                    if let Ok(resp) = a
+                        .invoke_rpc(
+                            &candidate,
+                            ChannelKind::CacheRpc,
+                            RpcRequest {
+                                service: "ofc.v1".into(),
+                                method: "echo".into(),
+                                payload: Bytes::from_static(b"after-rotate"),
+                                metadata: Default::default(),
+                            },
+                            Duration::from_millis(100),
+                        )
+                        .await
+                    {
+                        assert_eq!(resp.payload.as_ref(), b"after-rotate");
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(40)).await;
+                }
+            })
+            .await
+            .expect("post-rotation mTLS RPC must succeed");
 
             a.revoke();
             b.revoke();
