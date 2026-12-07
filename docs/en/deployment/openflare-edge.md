@@ -49,11 +49,21 @@ From a cloned repository or extracted archive, run `sudo bash scripts/install-op
 | `--repo OWNER/NAME` | GitHub release repository | `Rain-kl/OpenFlare` |
 | `--http-listen ADDR` | HTTP listen address | `0.0.0.0:80` |
 | `--tls-listen ADDR` | HTTPS/TLS listen address (`none` disables TLS) | `0.0.0.0:443` |
+| `--http3-listen ADDR` | Optional experimental HTTP/3 UDP listener; requires HTTPS/TCP, may share its port number | Disabled |
+| `--http3-advertise-port PORT` | External UDP port announced in `Alt-Svc` when NAT maps the listener | UDP listener port |
 | `--install-dir DIR` | Binary installation directory | `/opt/openflare-edge` |
 | `--state-dir DIR` | State and snapshot directory | `/var/lib/openflare-edge` |
 | `--offline-tls-key-file PATH` | Opt in to sealed offline HTTPS using a separate 32-byte key file | Disabled |
 | `--offline-tls-lease-secs SEC` | Offline trust lease (1–604800 seconds), requires key file | `3600` |
 | `--no-service` | Install files without creating systemd units | `false` |
+
+## Experimental HTTP/3 ingress (QUIC)
+
+HTTP/3 is disabled by default. To opt in on a test node, pass `--http3-listen 0.0.0.0:443` to `openflare-edge run` or to the Linux installer, alongside an enabled `--tls-listen 0.0.0.0:443`. QUIC negotiates TLS 1.3/ALPN `h3` and uses the existing node-authorized TLS keys. Early data (0-RTT) is disabled; the current Pingora HTTP/1.1/HTTP/2 listeners stay available. The UDP and TCP sockets may share port 443, but the firewall and any container port mapping must explicitly expose **443/udp**. `Alt-Svc` is advertised only when HTTP/3 ingress is enabled.
+
+HTTP/3 is offered only for sites with both HTTPS and HTTP/2 enabled: disabling HTTP/2 for a site also disables HTTP/3 and its Alt-Svc advertisement for that site. QUIC requests enter the **existing Pingora HttpProxy directly through its Custom Session interface**, sharing the same SCEF/WAF, authentication, rate limits, Pages, upstream connector, and cache. There is no separate loopback HTTPS/HTTP/2 relay, extra local TLS handshake or process-shared relay capability. The original client IP comes from the authenticated QUIC peer, not an HTTP forwarding header; untrusted internal identity headers are stripped. Declared HTTP/3 request bodies up to 256 MiB are streamed; undeclared bodies are buffered up to 8 MiB under a shared 32 MiB memory budget (larger undeclared bodies receive `413`). Early successful upstream responses can be held in bounded anonymous temporary storage until the incoming H3 request body, FIN and trailers have been validated; the temporary response spool is limited to 64 MiB per request and four concurrent requests. Extended CONNECT/WebTransport, H3 datagrams and client request trailers are not supported. During graceful shutdown the UDP listener stops accepting new connections, sends GOAWAY on existing HTTP/3 connections and drains in-flight requests for up to eight seconds. Already established QUIC sessions are not guaranteed to survive overlapping SO_REUSEPORT upgrades. Verify public UDP/NAT, extended concurrency and rolling upgrades on an isolated staging node before production enablement.
+
+For Docker, additionally map `-p 443:8443/udp` and set `OPENFLARE_EDGE_HTTP3_LISTEN=0.0.0.0:8443` and `OPENFLARE_EDGE_HTTP3_ADVERTISE_PORT=443`; the default image does not expose UDP 443. Validate with a QUIC-enabled client using `curl --http3-only https://<site-host>/`, as well as an HTTP/2 fallback request.
 
 ## Optional offline HTTPS after a cold start
 

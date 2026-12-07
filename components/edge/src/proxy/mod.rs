@@ -1,5 +1,6 @@
 pub(crate) mod cache;
 pub(crate) mod compute_paths;
+mod http3;
 mod listener;
 mod prebuffer;
 mod request;
@@ -19,10 +20,10 @@ use crate::{
 };
 use async_trait::async_trait;
 use pingora::{
-    Error, Result,
-    cache::{CacheMeta, ForcedFreshness, storage::HitHandler},
+    cache::{storage::HitHandler, CacheMeta, ForcedFreshness},
     proxy::{ProxyHttp, Session},
     upstreams::peer::HttpPeer,
+    Error, Result,
 };
 use pingora_error::ErrorType::{HTTPStatus, InternalError};
 use pingora_http::ResponseHeader;
@@ -160,6 +161,8 @@ pub struct ProxyService {
     pow: policy::PowState,
     access_logs: AccessLogBuffer,
     offline_tls: Option<crate::offline_tls::OfflineTls>,
+    http3_port: Option<u16>,
+    http3_ready: Option<Arc<std::sync::atomic::AtomicBool>>,
     performance: LivePolicy,
     tunnel_routing: LiveTunnelRouting,
     tunnel_ingress: Arc<crate::runtime::tunnel_ingress::TunnelIngress>,
@@ -581,6 +584,17 @@ impl ProxyHttp for ProxyService {
     {
         if session.as_downstream().is_subrequest() {
             return;
+        }
+        // Pingora logs a locally handled request before it calls the Custom
+        // Session's finish(). Flush an early H3 response only after its upload
+        // is validated, so the recorded status is the 200 or 400 actually sent.
+        if error.is_none()
+            && session.req_header().version == http::Version::HTTP_3
+            && session.as_downstream().response_written().is_none()
+        {
+            if let Err(err) = session.as_downstream_mut().finish_body().await {
+                tracing::debug!(%err, "could not finalize HTTP/3 response before logging");
+            }
         }
         self.observe_compute_call(session, error, ctx);
         let status = session

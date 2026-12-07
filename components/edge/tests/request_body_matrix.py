@@ -110,12 +110,28 @@ def _start_compute_unix_echo(scratch_dir: Path):
     if sock_path.exists():
         sock_path.unlink()
     hits = []
+    attempts = []
 
     class ComputeHandler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
 
+        def do_GET(self):
+            if self.path != "/__barrier":
+                self.send_error(404)
+                return
+            if not self.server.wait_for_prior_requests(self.request):
+                self.send_error(503)
+                return
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def do_POST(self):
+            # Record headers before consuming the body: a reset must not hide
+            # requests that were partially delivered to Compute.
+            attempts.append(self.path)
+            self.server.mark_request_seen(self.request)
             if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
                 chunks = []
                 while True:
@@ -149,6 +165,40 @@ def _start_compute_unix_echo(scratch_dir: Path):
     class UnixEchoServer(socketserver.ThreadingUnixStreamServer):
         request_queue_size = 128
         daemon_threads = True
+
+        def __init__(self, *args):
+            self.request_lock = threading.Lock()
+            self.accepted_requests = []
+            super().__init__(*args)
+
+        def process_request(self, request, client_address):
+            # Registered in accept order, before a worker thread starts.
+            with self.request_lock:
+                self.accepted_requests.append((request, threading.Event()))
+            super().process_request(request, client_address)
+
+        def mark_request_seen(self, request):
+            with self.request_lock:
+                events = [event for stream, event in self.accepted_requests if stream is request]
+            for event in events:
+                event.set()
+
+        def process_request_thread(self, request, client_address):
+            try:
+                super().process_request_thread(request, client_address)
+            finally:
+                # A connection closed before parsing POST cannot hide a later
+                # worker thread behind the acceptance barrier.
+                self.mark_request_seen(request)
+
+        def wait_for_prior_requests(self, barrier_request):
+            with self.request_lock:
+                prior = []
+                for request, event in self.accepted_requests:
+                    if request is barrier_request:
+                        break
+                    prior.append(event)
+            return all(event.wait(timeout=5) for event in prior)
 
     server = UnixEchoServer(str(sock_path), ComputeHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -200,7 +250,7 @@ def _start_compute_unix_echo(scratch_dir: Path):
             }
         ],
     }
-    return server, hits, compute_routes
+    return server, hits, attempts, compute_routes
 
 
 def _start_wire_recording_origin():
@@ -594,7 +644,7 @@ def run_request_body_matrix(smoke: SmokeEdge, *, release_seq=100):
     compute_server = None
     compute_hits = []
     if sys.platform == "linux":
-        compute_server, compute_hits, compute_routes = _start_compute_unix_echo(smoke.path)
+        compute_server, compute_hits, compute_attempts, compute_routes = _start_compute_unix_echo(smoke.path)
         smoke.server.compute_routes = compute_routes
 
     ws_matrix_sock, ws_matrix_state = start_ws_origin()
@@ -752,16 +802,40 @@ def run_request_body_matrix(smoke: SmokeEdge, *, release_seq=100):
                 chunked=True,
             )
             assert st_ch == 413
-            st_h2, _, _, _ = smoke.request(
-                "compute-limit.edge.test",
-                "/echo-body",
-                data=c_over,
-                headers=json_hdr,
-                use_http2=True,
-                allow_stream_abort=True,
-            )
-            assert st_h2 == 413
+            # HTTP/2 peers can reset an oversized upload before curl sees the
+            # 413 response headers. Either outcome must reject the upload;
+            # a reset must not hide a partial Compute invocation.
+            h2_overflow_path = "/echo-body?oversized-h2-only=1"
+            try:
+                st_h2, _, _, _ = smoke.request(
+                    "compute-limit.edge.test",
+                    h2_overflow_path,
+                    data=c_over,
+                    headers=json_hdr,
+                    use_http2=True,
+                    allow_stream_abort=True,
+                )
+            except AssertionError as error:
+                assert "curl aborted without HTTP response status" in str(error) and (
+                    "Stream error in the HTTP/2 framing layer" in str(error)
+                ), error
+            else:
+                assert st_h2 == 413
             assert len(compute_hits) == before
+            # Synchronize with the UNIX server's accept queue and every
+            # earlier request-handler thread. Unlike a fixed sleep, this
+            # covers headers delivered before the H2 reset but parsed later.
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as barrier:
+                barrier.settimeout(8)
+                barrier.connect(str(compute_server.server_address))
+                barrier.sendall(b"GET /__barrier HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n")
+                result = http.client.HTTPResponse(barrier)
+                result.begin()  # Read the full status line before asserting.
+                assert result.status == 204, result.status
+                assert result.read() == b""
+            # Earlier chunked H1 requests may be recorded late; identify this
+            # H2 attempt by path rather than relying on a global count.
+            assert h2_overflow_path not in compute_attempts, compute_attempts
         else:
             st_cl, _, _, _ = smoke.raw_h1(
                 "compute-limit.edge.test",

@@ -109,7 +109,12 @@ impl Default for SecurityRuntime {
     }
 }
 
-pub(super) fn rejection_reason(rejection: &AdmissionRejection) -> (openflare_security::InspectionStatus, openflare_security::InspectionFailureReason) {
+pub(super) fn rejection_reason(
+    rejection: &AdmissionRejection,
+) -> (
+    openflare_security::InspectionStatus,
+    openflare_security::InspectionFailureReason,
+) {
     rejection.to_status_and_reason()
 }
 
@@ -124,6 +129,12 @@ impl<SV> PrebufferedHttpProxy<SV> {
         Self {
             proxy: Arc::new(proxy),
         }
+    }
+
+    /// Share the same Pingora routing, WAF, cache and upstream connection pool
+    /// with a directly attached HTTP/3 Custom Session acceptor.
+    pub(crate) fn proxy(&self) -> Arc<HttpProxy<SV>> {
+        Arc::clone(&self.proxy)
     }
 
     pub(crate) fn inner_mut_ref(&mut self) -> Option<&mut HttpProxy<SV>> {
@@ -513,7 +524,9 @@ impl CustomServerSession for PrebufferedCustomSession {
     }
 
     fn digest_mut(&mut self) -> Option<&mut Digest> {
-        self.inner.as_deref_mut().and_then(ServerSession::digest_mut)
+        self.inner
+            .as_deref_mut()
+            .and_then(ServerSession::digest_mut)
     }
 
     fn client_addr(&self) -> Option<&SocketAddr> {
@@ -605,7 +618,10 @@ impl CustomServerSession for PrebufferedCustomSession {
         None
     }
 
-    fn restore_custom_message_writer(&mut self, _writer: Box<dyn CustomMessageWrite>) -> Result<()> {
+    fn restore_custom_message_writer(
+        &mut self,
+        _writer: Box<dyn CustomMessageWrite>,
+    ) -> Result<()> {
         Ok(())
     }
 

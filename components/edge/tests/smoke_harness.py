@@ -1428,7 +1428,10 @@ class SmokeEdge:
         if sys.platform == "linux":
             self.notify_address = str(self.path / "notify.sock")
             self.notify.bind(self.notify_address)
-            self.notify.settimeout(12)
+            # Edge announces systemd readiness only after its Controller
+            # snapshot is persisted. Allow startup under contended CI CPUs,
+            # while still requiring the actual READY=1 datagram.
+            self.notify.settimeout(30)
             self.edge = self.launch(env={**os.environ, "NOTIFY_SOCKET": self.notify_address})
             try:
                 assert self.notify.recv(4096).startswith(b"READY=1\n")

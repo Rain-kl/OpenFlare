@@ -944,10 +944,13 @@ mod tests {
     async fn legacy_materialization_respects_disk_reserve_before_download() {
         let root = tempfile::tempdir().unwrap();
         let stats = rustix::fs::statvfs(root.path()).unwrap();
-        let available = stats.f_bavail.saturating_mul(stats.f_frsize);
+        // The free-space count can rise between this statvfs call and
+        // admission (for example, another test deletes a build artifact).
+        // Reserve more than the filesystem's total capacity instead.
+        let capacity = stats.f_blocks.saturating_mul(stats.f_frsize);
         let cache = Arc::new(openflare_ofc::Cache::new(
             openflare_ofc::Settings {
-                ofc_disk_reserve_mib: (available >> 20) + 1,
+                ofc_disk_reserve_mib: (capacity >> 20) + 1,
                 ..Default::default()
             },
             Default::default(),

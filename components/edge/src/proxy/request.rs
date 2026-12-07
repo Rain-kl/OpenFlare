@@ -10,7 +10,7 @@ use openflare_security::{
     AdmissionScope, BufferReservation, ExecutionOutcome, InspectionCapability,
     InspectionFailureReason, InspectionStatus,
 };
-use pingora::{Error, Result, proxy::Session};
+use pingora::{proxy::Session, Error, Result};
 use pingora_error::ErrorType::{ConnectionClosed, HTTPStatus};
 use std::{collections::VecDeque, sync::Arc, time::Instant};
 
@@ -57,6 +57,15 @@ impl ProxyService {
         session: &mut Session,
         ctx: &mut RequestLogContext,
     ) -> Result<bool> {
+        // Drop obsolete private relay headers on all TCP entry points as well;
+        // H3 now supplies its identity through the native Custom Session.
+        for private in [
+            "x-openflare-internal-h3-auth",
+            "x-openflare-internal-h3-ip",
+            "x-openflare-internal-h3-raw-target",
+        ] {
+            session.req_header_mut().remove_header(private);
+        }
         if let Some(host) = request_host(session) {
             *ctx = RequestLogContext::new(session, &host);
         }
@@ -78,10 +87,13 @@ impl ProxyService {
         };
         // A resumed TLS session or an existing HTTP/2 connection must not
         // bypass expiry just because no certificate callback runs again.
-        if ctx.https && self.offline_tls.as_ref().is_some_and(|offline| {
-            config.certificate_for_host(&host)
-                .is_none_or(|(_, cert)| !offline.allowed(&config, cert))
-        }) {
+        if ctx.https
+            && self.offline_tls.as_ref().is_some_and(|offline| {
+                config
+                    .certificate_for_host(&host)
+                    .is_none_or(|(_, cert)| !offline.allowed(&config, cert))
+            })
+        {
             session.respond_error(503).await?;
             return Ok(true);
         }
@@ -197,83 +209,79 @@ impl ProxyService {
         };
         let precheck_completed = precheck_done.is_some();
         let mut prebuffered_for_replay: Option<PrebufferedBody> = None;
-        let (waf_result, body_truncated) = if let Some((decision, audit, preview_has_body, trunc)) =
-            precheck_done
-        {
-            (Some((decision, audit, preview_has_body)), trunc)
-        } else if has_body {
-            let pages_local = route.is_pages() && !pages_api;
-            let mut prebuffered = match self
-                .read_preupstream_waf_body(
-                    session,
-                    &mut context,
-                    ctx.request_limit,
-                    pages_local,
-                    &config,
-                    route.id,
-                )
-                .await?
-            {
-                PrebufferReadOutcome::Ready(body) => body,
-                PrebufferReadOutcome::Responded => return Ok(true),
-            };
-            let truncated = prebuffered.truncated;
-            let capability = if restricted {
-                InspectionCapability::RestrictedOrUnsupported
-            } else if pages_local {
-                InspectionCapability::HeadersOnly
+        let (waf_result, body_truncated) =
+            if let Some((decision, audit, preview_has_body, trunc)) = precheck_done {
+                (Some((decision, audit, preview_has_body)), trunc)
+            } else if has_body {
+                let pages_local = route.is_pages() && !pages_api;
+                let mut prebuffered = match self
+                    .read_preupstream_waf_body(
+                        session,
+                        &mut context,
+                        ctx.request_limit,
+                        pages_local,
+                        &config,
+                        route.id,
+                    )
+                    .await?
+                {
+                    PrebufferReadOutcome::Ready(body) => body,
+                    PrebufferReadOutcome::Responded => return Ok(true),
+                };
+                let truncated = prebuffered.truncated;
+                let capability = if restricted {
+                    InspectionCapability::RestrictedOrUnsupported
+                } else if pages_local {
+                    InspectionCapability::HeadersOnly
+                } else {
+                    InspectionCapability::BufferedFull
+                };
+                let reservation_for_waf = if pages_local {
+                    prebuffered.reservation.take()
+                } else {
+                    None
+                };
+                let (decision, audit) = match self
+                    .eval_waf_full(
+                        &config,
+                        route.id,
+                        &context,
+                        session.req_header(),
+                        ctx.https,
+                        truncated,
+                        capability,
+                        pow_session.is_some(),
+                        reservation_for_waf,
+                    )
+                    .await
+                {
+                    Ok(res) => res,
+                    Err(error) => return respond_waf_error(session, route, &error).await,
+                };
+                if !pages_local {
+                    prebuffered_for_replay = Some(prebuffered);
+                }
+                (Some((decision, audit, true)), truncated)
             } else {
-                InspectionCapability::BufferedFull
+                let (decision, audit) = match self
+                    .eval_waf_full(
+                        &config,
+                        route.id,
+                        &context,
+                        session.req_header(),
+                        ctx.https,
+                        false,
+                        headers_capability,
+                        pow_session.is_some(),
+                        None,
+                    )
+                    .await
+                {
+                    Ok(res) => res,
+                    Err(error) => return respond_waf_error(session, route, &error).await,
+                };
+                (Some((decision, audit, !context.body.is_empty())), false)
             };
-            let reservation_for_waf = if pages_local {
-                prebuffered.reservation.take()
-            } else {
-                None
-            };
-            let (decision, audit) = match self
-                .eval_waf_full(
-                    &config,
-                    route.id,
-                    &context,
-                    session.req_header(),
-                    ctx.https,
-                    truncated,
-                    capability,
-                    pow_session.is_some(),
-                    reservation_for_waf,
-                )
-                .await
-            {
-                Ok(res) => res,
-                Err(error) => return respond_waf_error(session, route, &error).await,
-            };
-            if !pages_local {
-                prebuffered_for_replay = Some(prebuffered);
-            }
-            (Some((decision, audit, true)), truncated)
-        } else {
-            let (decision, audit) = match self
-                .eval_waf_full(
-                    &config,
-                    route.id,
-                    &context,
-                    session.req_header(),
-                    ctx.https,
-                    false,
-                    headers_capability,
-                    pow_session.is_some(),
-                    None,
-                )
-                .await
-            {
-                Ok(res) => res,
-                Err(error) => return respond_waf_error(session, route, &error).await,
-            };
-            (
-                Some((decision, audit, !context.body.is_empty())),
-                false,
-            )
-        };
         if let Some((decision, audit, preview_has_body)) = waf_result {
             if let Some(audit) = audit {
                 ctx.waf = Some(attach_waf_audit(
@@ -413,8 +421,7 @@ impl ProxyService {
             return Ok(true);
         };
         ctx.permit = Some(permit);
-        ctx.response_rate =
-            crate::protocol::snapshot::byte_size(&route.limit.rate).unwrap_or(0);
+        ctx.response_rate = crate::protocol::snapshot::byte_size(&route.limit.rate).unwrap_or(0);
         if !route.limit.req_per_ip.is_empty()
             && !policy::request_rate_limit(
                 &self.rate_limiter,
@@ -463,7 +470,10 @@ impl ProxyService {
         pow_valid: bool,
     ) -> std::result::Result<policy::WafPrecheck, String> {
         let Some(route) = config.routes().find(|r| r.id == route_id) else {
-            return Ok(policy::WafPrecheck::Complete(policy::WafDecision::Allow, None));
+            return Ok(policy::WafPrecheck::Complete(
+                policy::WafDecision::Allow,
+                None,
+            ));
         };
         let owned = Arc::new(OwnedWafSnapshotInput {
             context: context.clone(),
@@ -666,7 +676,8 @@ impl ProxyService {
         tokio::spawn(async move {
             let outcome = runtime
                 .execute(shadow_scope, Some(reservation), move |_cancel| {
-                    cfg.waf.evaluate_shadow(&owned.as_waf_request(), phase, capability)
+                    cfg.waf
+                        .evaluate_shadow(&owned.as_waf_request(), phase, capability)
                 })
                 .await;
             if let ExecutionOutcome::Completed(Ok(Some((res, candidate_action)))) = outcome {
@@ -778,11 +789,10 @@ pub(super) fn filter_request_body(
         .request_bytes
         .saturating_add(body.as_ref().map_or(0, |chunk| chunk.len() as u64));
     if ctx.request_limit != 0 && ctx.request_bytes > ctx.request_limit {
-        return Err(Error::explain(
-            HTTPStatus(413),
-            "request body exceeds the configured limit",
-        )
-        .into_down());
+        return Err(
+            Error::explain(HTTPStatus(413), "request body exceeds the configured limit")
+                .into_down(),
+        );
     }
     Ok(())
 }
@@ -1111,14 +1121,15 @@ mod tests {
 
     #[tokio::test]
     async fn preupstream_waf_and_prebuffered_replay_handle_chunks_blocks_and_limits() {
-        let runtime_ctx = |snapshot: Arc<AppliedConfig>, request_limit: u64| super::RequestLogContext {
-            host: "ai.example.test".into(),
-            path: "/v1/chat/completions".into(),
-            https: true,
-            request_limit,
-            snapshot: Some(snapshot),
-            ..Default::default()
-        };
+        let runtime_ctx =
+            |snapshot: Arc<AppliedConfig>, request_limit: u64| super::RequestLogContext {
+                host: "ai.example.test".into(),
+                path: "/v1/chat/completions".into(),
+                https: true,
+                request_limit,
+                snapshot: Some(snapshot),
+                ..Default::default()
+            };
 
         let snapshot = test_waf_snapshot(vec![strict_block_group(403, "blocked")]);
         let security = super::super::prebuffer::SecurityRuntime::new();
@@ -1163,7 +1174,12 @@ mod tests {
         assert!(active_after_install >= super::MAX_INSPECTED_BODY_BYTES);
         let mut replayed = Vec::new();
         while !session.as_downstream_mut().is_body_done() {
-            if let Some(bytes) = session.as_downstream_mut().read_body_or_idle(false).await.unwrap() {
+            if let Some(bytes) = session
+                .as_downstream_mut()
+                .read_body_or_idle(false)
+                .await
+                .unwrap()
+            {
                 replayed.extend_from_slice(&bytes);
             } else {
                 break;
@@ -1176,7 +1192,10 @@ mod tests {
             .expect("custom prebuffered session");
         custom.finish_custom().await.unwrap();
         let finished_downstream = session.as_downstream();
-        assert_eq!(finished_downstream.req_header().uri.path(), "/v1/chat/completions");
+        assert_eq!(
+            finished_downstream.req_header().uri.path(),
+            "/v1/chat/completions"
+        );
         assert!(finished_downstream.response_written().is_none());
         let _ = finished_downstream.body_bytes_sent();
         let _ = finished_downstream.body_bytes_read();
@@ -1205,8 +1224,8 @@ mod tests {
         let mut e1 = Some(bytes::Bytes::from(vec![b'a'; 512]));
         super::filter_request_body(&session2, &mut e1, false, &mut limit_exceeded).unwrap();
         let mut e2 = Some(bytes::Bytes::from(vec![b'a'; 513]));
-        let err = super::filter_request_body(&session2, &mut e2, true, &mut limit_exceeded)
-            .unwrap_err();
+        let err =
+            super::filter_request_body(&session2, &mut e2, true, &mut limit_exceeded).unwrap_err();
         assert_eq!(err.etype(), &HTTPStatus(413));
         assert_eq!(err.esource(), &pingora_error::ErrorSource::Downstream);
     }
