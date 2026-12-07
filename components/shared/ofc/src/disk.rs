@@ -28,7 +28,7 @@ const WRITE_RETRY: Duration = Duration::from_secs(1);
 pub(crate) struct Disk {
     store: Mutex<Store>,
     reads: Arc<Semaphore>,
-    writes: Arc<Semaphore>,
+    pub(crate) writes: Arc<Semaphore>,
     write_retry: Mutex<Option<Instant>>,
     inflight_writes: Mutex<HashMap<BlockKey, Bytes>>,
     pressure: AtomicBool,
@@ -58,7 +58,6 @@ struct Store {
     free: Vec<Arc<Slot>>,
     /// Segment IDs currently targeted by in-flight `write_all_at` I/O outside `store` lock.
     inflight_segments: HashMap<u64, usize>,
-    probation_limit: usize,
     protected_limit: usize,
     used: usize,
     capacity: usize,
@@ -132,7 +131,6 @@ impl Disk {
                 protected: LruCache::unbounded(),
                 free: Vec::new(),
                 inflight_segments: HashMap::new(),
-                probation_limit,
                 protected_limit: slots - probation_limit,
                 used: 0,
                 capacity,
@@ -654,7 +652,7 @@ impl Store {
         } else {
             BLOCK_SIZE + HEADER_SIZE
         };
-        if self.used + cost > self.capacity || self.probation.len() >= self.probation_limit {
+        if self.used + cost > self.capacity {
             return self.evict_probation();
         }
         None
@@ -901,5 +899,60 @@ mod tests {
         })
         .await
         .expect("inflight write finishes onto disk");
+    }
+
+    #[tokio::test]
+    async fn disk_uses_full_capacity_before_evicting_probation() {
+        let state = tempfile::tempdir().unwrap();
+        let quota = HEADER_SIZE + BLOCK_SIZE * 20;
+        let volumes = VolumeLedger::default();
+        let disk = Disk::open(state.path(), quota, 0, (16, 16), &volumes)
+            .unwrap()
+            .unwrap();
+        let block = |n: u8| {
+            let body = vec![n; BLOCK_SIZE];
+            let key = BlockKey {
+                namespace: 11,
+                sha256: Sha256::digest(&body).into(),
+                length: body.len() as u32,
+            };
+            (key, body)
+        };
+
+        // Write 20 cold blocks without promotion: full 100% disk capacity must be utilized
+        // instead of prematurely churning inside the 20% probation limit (4 blocks).
+        for n in 0u8..20 {
+            let (key, body) = block(n);
+            assert!(disk.write_block(key, &body).unwrap().is_some());
+        }
+        for n in 0u8..20 {
+            assert!(
+                disk.contains(&block(n).0),
+                "cold block {n} should still fit in 20-slot disk"
+            );
+        }
+
+        // Writing block 20 once full evicts the oldest probation block (0).
+        let (k20, b20) = block(20);
+        assert!(disk.write_block(k20, &b20).unwrap().is_some());
+        assert!(!disk.contains(&block(0).0));
+        assert!(disk.contains(&k20));
+
+        // Promote 16 blocks (80% protected limit) and scan 10 cold blocks: protected blocks stay resident.
+        for n in 1u8..=16 {
+            let (key, _) = block(n);
+            let slot = disk.pin(key).expect("block in probation");
+            assert!(disk.read_pinned(key, slot).await.is_some());
+        }
+        for n in 30u8..40 {
+            let (key, body) = block(n);
+            assert!(disk.write_block(key, &body).unwrap().is_some());
+        }
+        for n in 1u8..=16 {
+            assert!(
+                disk.contains(&block(n).0),
+                "protected block {n} must survive cold scan"
+            );
+        }
     }
 }

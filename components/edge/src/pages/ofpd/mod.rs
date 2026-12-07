@@ -1,5 +1,4 @@
 mod format;
-mod peer_fill;
 mod metadata;
 mod origin;
 
@@ -80,7 +79,6 @@ struct ReaderState {
     admission: Arc<Semaphore>,
     payloads: Arc<ofc::Cache>,
     origin_reads: Arc<Semaphore>,
-    peer_fills: Arc<Semaphore>,
     cache_peers: CachePeers,
 }
 
@@ -127,7 +125,6 @@ impl Reader {
             admission: Arc::new(Semaphore::new(CONCURRENT_REQUESTS)),
             payloads,
             origin_reads: Arc::new(Semaphore::new(CONCURRENT_REQUESTS)),
-            peer_fills: Arc::new(Semaphore::new(2)),
             cache_peers,
         }))
     }
@@ -681,17 +678,6 @@ impl peer::Source for Reader {
             if output.send(bytes).await.is_err() {
                 break;
             }
-        }
-    }
-
-    async fn fill_missing(
-        &self,
-        object: Object,
-        parts: &[Part],
-        output: mpsc::Sender<Option<Bytes>>,
-    ) {
-        if let Err(error) = self.serve_peer_fill(object, parts, output).await {
-            tracing::debug!(project = object.project, deployment = object.deployment, %error, "OFPD owner fill declined");
         }
     }
 }
