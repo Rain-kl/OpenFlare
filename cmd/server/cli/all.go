@@ -32,13 +32,10 @@ var allCmd = &cobra.Command{
 	Short: "Start API, Worker and Scheduler together",
 	Run: func(_ *cobra.Command, _ []string) {
 		log.Println("[All] Starting API, Worker and Scheduler")
-		ctx, stop := serviceContext()
-		defer stop()
-
 		migrations := runAllMigrations()
 		bootstrap.RegisterAll()
 		if recoverValkey {
-			recoveryCtx, cancelRecovery := context.WithTimeout(ctx, valkeyRecoveryStartupTimeout)
+			recoveryCtx, cancelRecovery := context.WithTimeout(context.Background(), valkeyRecoveryStartupTimeout)
 			err := task.ReconcileValkeyRecovery(recoveryCtx)
 			cancelRecovery()
 			if err != nil {
@@ -47,6 +44,8 @@ var allCmd = &cobra.Command{
 		}
 		runBootstrap(bootstrap.Options{API: true})
 
+		ctx, stop := serviceContext()
+		defer stop()
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		group, serviceCtx := errgroup.WithContext(ctx)

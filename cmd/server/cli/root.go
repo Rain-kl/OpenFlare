@@ -71,14 +71,17 @@ func prepareServiceRuntime(register func(), opts bootstrap.Options) migrationSta
 	return migrations
 }
 
+// Do not install signal handlers before migration/bootstrap: those operations
+// do not support cancellation, so SIGTERM must retain its default exit action
+// instead of being consumed while PostgreSQL is blocked on a DDL lock.
 func serviceContext() (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 }
 
 func runSingleService(mode string, register func(), opts bootstrap.Options, start func(context.Context) error) error {
+	migrations := prepareServiceRuntime(register, opts)
 	ctx, stop := serviceContext()
 	defer stop()
-	migrations := prepareServiceRuntime(register, opts)
 	printStartupBanner(startupState{
 		mode:         mode,
 		relationalDB: migrations.relationalDB,

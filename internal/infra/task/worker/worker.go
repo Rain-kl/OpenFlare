@@ -7,6 +7,9 @@ package worker
 
 import (
 	"context"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
@@ -41,12 +44,35 @@ func StartWorker(ctx context.Context) error {
 		mux.HandleFunc(taskName, task.ProcessTask)
 	}
 
+	drain := make(chan os.Signal, 1)
+	signal.Notify(drain, syscall.SIGTSTP)
+	defer signal.Stop(drain)
 	if err := asynqServer.Start(mux); err != nil {
 		return err
 	}
-	<-ctx.Done()
-	asynqServer.Shutdown()
+	waitForWorkerShutdown(ctx, asynqServer, drain)
 	return nil
+}
+
+// workerLifecycle keeps the signal contract testable independently of Redis.
+type workerLifecycle interface {
+	Stop()
+	Shutdown()
+}
+
+func waitForWorkerShutdown(ctx context.Context, server workerLifecycle, drain <-chan os.Signal) {
+	for {
+		select {
+		case <-ctx.Done():
+			server.Shutdown()
+			return
+		case <-drain:
+			// SIGTSTP stops fetching tasks without terminating the worker.
+			// Disable repeated Stop before it can block while active tasks finish.
+			drain = nil
+			server.Stop()
+		}
+	}
 }
 
 // buildQueuesFromConfig 从配置构建队列映射

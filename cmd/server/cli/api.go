@@ -16,9 +16,9 @@ var apiCmd = &cobra.Command{
 	Use:   "api",
 	Short: "wavelet API",
 	Run: func(_ *cobra.Command, _ []string) {
+		migrations := prepareServiceRuntime(bootstrap.RegisterAPI, bootstrap.Options{API: true})
 		ctx, stop := serviceContext()
 		defer stop()
-		migrations := prepareServiceRuntime(bootstrap.RegisterAPI, bootstrap.Options{API: true})
 		err := router.Serve(ctx, func() {
 			printStartupBanner(startupState{
 				mode:           "API",
