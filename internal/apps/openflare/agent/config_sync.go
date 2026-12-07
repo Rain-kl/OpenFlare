@@ -33,8 +33,8 @@ const (
 	tunnelRoutingKey       = "tunnel-routing.v1"
 	tunnelIngressKey       = "tunnel-ingress.v1"
 	ipGroupPrefix          = "waf.ip-group.v1/"
-	maxInlineConfigBytes   = 8 << 10
-	maxManifestInlineBytes = 32 << 10
+	maxInlineConfigBytes   = 32 << 10
+	maxManifestInlineBytes = 64 << 10
 )
 
 var (
@@ -63,10 +63,7 @@ var configProviders = []configProvider{
 	{key: tunnelRoutingKey, describe: describeTunnelRouting},
 	{key: tunnelIngressKey, describe: describeTunnelIngress},
 	{key: ofcNeighborsKey, describe: describeOFCNeighbors},
-	{key: ofcTopologyKey, describe: describeOFCTopology},
-	{key: ofcProbeKey, describe: describeOFCProbe},
 	{key: ofcGraphKey, describe: describeOFCGraph},
-	{key: ofcFillOwnersKey, describe: describeOFCFillOwners},
 	{key: computeKey, describe: describeComputeAssignments},
 	{key: ipGroupPrefix, prefix: true, describe: describeIPGroups},
 }
@@ -82,7 +79,6 @@ func describeTunnelIngress(ctx context.Context, node *cpnode.OpenFlareNode) (map
 
 func configManifest(ctx context.Context, node *cpnode.OpenFlareNode, latestSiteRevision string) *protocol.ConfigManifest {
 	ctx = db.WithPrimaryReads(ctx)
-	ctx = withOFCSwapSnapshot(withOFCPolicy(ctx, node), node)
 	manifest := &protocol.ConfigManifest{Version: protocol.EdgeConfigSyncVersion,
 		PagesDeliverySupported: node.Engine == enginePingora && node.NodeType == nodeTypeEdge,
 		Resources:              make(map[string]protocol.ConfigResource)}
@@ -113,9 +109,6 @@ func pullConfigResource(ctx context.Context, node *cpnode.OpenFlareNode, key, di
 	for _, provider := range configProviders {
 		if provider.key != key && (!provider.prefix || !strings.HasPrefix(key, provider.key)) {
 			continue
-		}
-		if strings.HasPrefix(key, "ofc-") {
-			ctx = withOFCSwapSnapshot(withOFCPolicy(ctx, node), node)
 		}
 		resources, err := provider.describe(ctx, node)
 		if err != nil {

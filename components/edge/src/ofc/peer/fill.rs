@@ -1,116 +1,101 @@
-use super::{
-    Candidate, Kind, Object, PathKey, Request, SourcePriority, State, Topology, DIRECTORY_LEASE,
-};
-use anyhow::{ensure, Result};
-use serde::{Deserialize, Serialize};
+use super::{Kind, Object};
+use openflare_mesh::RouteCandidate;
 use sha2::{Digest, Sha256};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-const MAX_OWNERS: usize = 16;
-const MAX_OWNER_RTT: Duration = Duration::from_millis(12);
 pub(super) const FILL_ATTEMPT_BUDGET: Duration = Duration::from_millis(60);
 pub(crate) const FILL_SERVER_BUDGET: Duration = Duration::from_millis(80);
 
-pub(crate) struct Owners {
-    members: Vec<String>,
-    revision: String,
-    expires: Instant,
-}
-
-impl Owners {
-    pub(super) fn revision(&self) -> &str {
-        &self.revision
+/// Selects at most two distinct `<20ms` peers for an OFC request using HRW (Rendezvous hashing)
+/// over `[self_id] + candidate_destinations`.
+///
+/// Returns `(route, allow_origin_fill)` pairs. When `self_id` is the canonical HRW owner for a
+/// `Kind::Data` object, remote peers are queried read-only (`allow_origin_fill = false`) so the
+/// node avoids recursively triggering an origin fill on a non-owner neighbor.
+pub(super) fn select_targets(
+    self_id: &str,
+    object: Object,
+    candidates: &[RouteCandidate],
+) -> Vec<(RouteCandidate, bool)> {
+    if candidates.is_empty() {
+        return Vec::new();
     }
-
-    pub(crate) fn new(members: Vec<String>, revision: String) -> Result<Self> {
-        ensure!(
-            (1..=MAX_OWNERS).contains(&members.len())
-                && members.iter().all(|id| (1..=64).contains(&id.len()))
-                && members.windows(2).all(|pair| pair[0] < pair[1]),
-            "invalid OFC fill owner directory"
-        );
-        Ok(Self {
-            members,
-            revision,
-            expires: Instant::now() + DIRECTORY_LEASE,
-        })
-    }
-
-    pub(super) fn owner(&self, object: Object, now: Instant) -> Option<&str> {
-        if now >= self.expires || object.kind != Kind::Data {
-            return None;
-        }
-        let mut key = Sha256::new();
-        key.update(b"openflare-ofc-fill-v1");
-        key.update(object.project.to_be_bytes());
-        key.update(object.deployment.to_be_bytes());
-        key.update(object.artifact);
-        self.members
+    if object.kind != Kind::Data {
+        return candidates
             .iter()
-            .max_by_key(|id| {
-                let mut hash = key.clone();
-                hash.update(id.as_bytes());
-                hash.finalize()
-            })
-            .map(String::as_str)
+            .take(2)
+            .cloned()
+            .map(|route| (route, false))
+            .collect();
     }
 
-    pub(super) fn authorizes(&self, node: &str, fill: &FillRequest<Request>) -> bool {
-        self.revision == fill.owners && self.owner(fill.fill.object, Instant::now()) == Some(node)
+    let mut base = Sha256::new();
+    base.update(b"openflare-ofc-fill-v1");
+    base.update(object.project.to_be_bytes());
+    base.update(object.deployment.to_be_bytes());
+    base.update(object.artifact);
+    let score = |node_id: &str| -> [u8; 32] {
+        let mut h = base.clone();
+        h.update(node_id.as_bytes());
+        h.finalize().into()
+    };
+
+    let self_score = score(self_id);
+    let mut ranked: Vec<([u8; 32], usize)> = candidates
+        .iter()
+        .enumerate()
+        .map(|(idx, route)| (score(&route.destination), idx))
+        .collect();
+    ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+    let top_idx = ranked[0].1;
+    let self_is_owner = self_score >= ranked[0].0;
+    let mut selected = Vec::with_capacity(2);
+    selected.push((candidates[top_idx].clone(), !self_is_owner));
+
+    // Add one distinct lowest-RTT backup peer for read-only cache fallback.
+    for candidate in candidates {
+        if candidate.destination != candidates[top_idx].destination {
+            selected.push((candidate.clone(), false));
+            break;
+        }
     }
+    selected
 }
 
-#[derive(Serialize, Deserialize)]
-pub(super) struct FillRequest<T> {
-    pub(super) fill: T,
-    pub(super) owners: String,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openflare_mesh::TransportKind;
 
-impl State {
-    pub(super) fn fill_candidate(
-        &self,
-        topology: &Topology,
-        node: &str,
-        object: Object,
-        now: Instant,
-    ) -> Option<Candidate> {
-        let owners = self.owners.as_ref()?;
-        let owner = owners.owner(object, now)?;
-        if owner == node {
-            return None;
+    fn candidate(id: &str, rtt_ms: u64) -> RouteCandidate {
+        RouteCandidate {
+            destination: id.to_owned(),
+            first_hop: id.to_owned(),
+            path: vec!["self".to_owned(), id.to_owned()],
+            estimated_rtt: Duration::from_millis(rtt_ms),
+            hops: 1,
+            transport: TransportKind::Grpc,
         }
-        let peer = topology.connection(owner)?;
-        if peer.backbone {
-            return None;
-        }
-        let rtt = peer.connection.rtt();
-        if rtt > MAX_OWNER_RTT {
-            return None;
-        }
-        let key = PathKey {
-            first: peer.connection.stable_id(),
-            downstream: Vec::new(),
-            fill: true,
+    }
+
+    #[test]
+    fn hrw_selection_picks_consistent_owner_and_distinct_backup() {
+        let object = Object {
+            project: 42,
+            deployment: 7,
+            artifact: [9u8; 32],
+            kind: Kind::Data,
         };
-        if self
-            .reads
-            .peek(&key)
-            .and_then(|quality| quality.retry_after)
-            .is_some_and(|until| until > now)
-        {
-            return None;
-        }
-        Some(Candidate {
-            node: owner.to_owned(),
-            connection: peer.connection.clone(),
-            key,
-            route: None,
-            owners: Some(owners.revision.clone()),
-            source_priority: SourcePriority::Located,
-            unknown: true,
-            cost: rtt,
-            first_response_budget: FILL_ATTEMPT_BUDGET,
-            backbone: false,
-        })
+        let candidates = vec![
+            candidate("edge-1", 4),
+            candidate("edge-2", 8),
+            candidate("edge-3", 12),
+        ];
+        let a = select_targets("edge-self", object, &candidates);
+        let b = select_targets("edge-self", object, &candidates);
+        assert_eq!(a.len(), 2);
+        assert_eq!(a[0].0.destination, b[0].0.destination);
+        assert_ne!(a[0].0.destination, a[1].0.destination);
     }
 }

@@ -16,16 +16,6 @@ use std::{
 pub(super) const MAX_RANGE_BYTES: u32 = 8 << 20;
 
 #[derive(Deserialize)]
-struct SeedLease {
-    granted: bool,
-}
-
-#[derive(Deserialize)]
-struct SeedEnvelope {
-    data: SeedLease,
-}
-
-#[derive(Deserialize)]
 struct OriginEnvelope {
     data: OriginGrant,
 }
@@ -142,24 +132,6 @@ impl Origin {
             "{}/api/v1/agent/pages/projects/{}/deployments/{}/ofpd",
             self.base_url, release.project_id, release.deployment_id
         )
-    }
-
-    pub(super) async fn claim_archive_seed(&self, release: &Release) -> Result<bool> {
-        let token = self.token()?;
-        let response = self
-            .client
-            .post(format!("{}/seed-lease", self.endpoint(release)))
-            .header("X-Agent-Token", token.as_ref())
-            .header(header::IF_MATCH, release.descriptor.etag())
-            .timeout(Duration::from_secs(1))
-            .send()
-            .await?;
-        if response.status() == StatusCode::NOT_FOUND {
-            // Pre-lease controllers have no coordination endpoint.
-            return Ok(false);
-        }
-        let data = crate::control::read_control_body(response.error_for_status()?, 1024).await?;
-        Ok(serde_json::from_slice::<SeedEnvelope>(&data)?.data.granted)
     }
 
     pub(super) async fn read(

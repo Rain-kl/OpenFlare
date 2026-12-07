@@ -40,10 +40,12 @@ func setupAgentAuthTestDB(t *testing.T) func() {
 
 	db.SetDB(sqliteDB)
 	tokenCache.reset()
+	resetMeshSnapshotCache()
 
 	return func() {
 		db.SetDB(nil)
 		tokenCache.reset()
+		resetMeshSnapshotCache()
 	}
 }
 

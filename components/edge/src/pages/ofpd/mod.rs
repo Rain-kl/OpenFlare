@@ -2,7 +2,6 @@ mod format;
 mod peer_fill;
 mod metadata;
 mod origin;
-mod warm;
 
 pub(crate) use format::Descriptor;
 pub(super) use format::Entry;
@@ -10,11 +9,7 @@ use format::{Root, BLOCKS_PER_PAGE, BLOCK_SIZE};
 use metadata::Metadata;
 use origin::Origin;
 
-use crate::ofc::peer::{
-    self,
-    archive::{self, Archive},
-    CachePeers, Kind, Object, Part,
-};
+use crate::ofc::peer::{self, CachePeers, Kind, Object, Part};
 use crate::ofc::{self, BlockKey, Fill, Read};
 use anyhow::{ensure, Context, Result};
 use bytes::Bytes;
@@ -23,14 +18,13 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
-    sync::{atomic::{AtomicU64, Ordering}, Arc, Mutex, RwLock},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    sync::{atomic::{AtomicU64, Ordering}, Arc, RwLock},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 
 const CONCURRENT_REQUESTS: usize = 32;
 const BLOCKS_PER_READ: u64 = 4;
-const WARM_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Release {
@@ -72,18 +66,6 @@ impl Release {
             kind,
         })
     }
-
-    fn peer_archive(&self) -> Option<Archive> {
-        if self.descriptor.size > u64::from(archive::MAX_BYTES) {
-            return None;
-        }
-        Some(Archive {
-            project: self.project_id,
-            deployment: self.deployment_id,
-            digest: self.descriptor.digest().ok()?,
-            size: self.descriptor.size as u32,
-        })
-    }
 }
 
 #[derive(Clone)]
@@ -100,10 +82,6 @@ struct ReaderState {
     origin_reads: Arc<Semaphore>,
     peer_fills: Arc<Semaphore>,
     cache_peers: CachePeers,
-    warm: Arc<Semaphore>,
-    next_warm: Mutex<Instant>,
-    next_replica: Mutex<Instant>,
-    warm_demand: warm::Demand,
 }
 
 impl Reader {
@@ -146,10 +124,6 @@ impl Reader {
             origin_reads: Arc::new(Semaphore::new(CONCURRENT_REQUESTS)),
             peer_fills: Arc::new(Semaphore::new(2)),
             cache_peers,
-            warm: Arc::new(Semaphore::new(1)),
-            next_warm: Mutex::new(Instant::now()),
-            next_replica: Mutex::new(Instant::now()),
-            warm_demand: warm::Demand::default(),
         }))
     }
 
@@ -341,70 +315,6 @@ pub(super) struct Lookup {
 }
 
 impl Lookup {
-    pub(super) fn warm_archive(&self, start: u64, end: u64) {
-        let Some(archive) = self.release.peer_archive() else {
-            return;
-        };
-        if !self.reader.payloads.wants_archive(&archive.digest, archive.size as usize)
-            || (archive.size > archive::SMALL_BYTES
-                && !self.reader.warm_demand.observe(
-                    archive,
-                    start..end,
-                    self.root.logical_size(),
-                ))
-        {
-            return;
-        }
-        let Some(permit) = self.reader.claim_warm_slot(archive) else {
-            return;
-        };
-        if !advance_warm_interval(&self.reader.next_warm) {
-            return;
-        }
-        let release = self.release.clone();
-        let reader = self.reader.clone();
-        tokio::spawn(async move {
-            let _permit = permit;
-            let download = async {
-                let Some(mut writer) = reader.payloads.begin_archive(archive.digest, archive.size as usize).await? else {
-                    return Ok(false);
-                };
-                if reader.cache_peers.get().is_some() && !reader.origin.claim_archive_seed(&release).await? {
-                    return Ok(false);
-                }
-                let started = tokio::time::Instant::now();
-                let mut transferred = 0;
-                while transferred < archive.size {
-                    if !reader.can_warm(archive) {
-                        return Ok(false);
-                    }
-                    let length = (archive.size - transferred).min(origin::MAX_RANGE_BYTES);
-                    let mut body = reader.origin.read(&release, u64::from(transferred), length).await?;
-                    let end = transferred + length;
-                    while transferred < end {
-                        if !reader.can_warm(archive) {
-                            return Ok(false);
-                        }
-                        let size = (end - transferred).min(ofc::BLOCK_SIZE as u32);
-                        writer = writer.append(body.take(size as usize).await?).await?;
-                        transferred += size;
-                        archive::pace(started, transferred).await;
-                    }
-                }
-                reader.publish_warmed(archive, writer)
-            };
-            match tokio::time::timeout(archive::transfer_budget(archive.size), download).await {
-                Ok(Ok(true)) => {
-                    if let Some(regional) = reader.cache_peers.get() {
-                        regional.offer_archive(archive).await;
-                    }
-                }
-                Ok(Err(error)) => tracing::debug!(%error, "OFPD archive prewarm failed"),
-                _ => (),
-            }
-        });
-    }
-
     pub(super) async fn find(&self, path: &str) -> Result<Option<Entry>> {
         let Some((index, span)) = self.root.path_page(path) else {
             return Ok(None);
@@ -509,49 +419,10 @@ impl Lookup {
 }
 
 impl ReaderState {
-    fn claim_warm_slot(&self, archive: Archive) -> Option<OwnedSemaphorePermit> {
-        if self.admission.available_permits() < CONCURRENT_REQUESTS / 2
-            || !self
-                .payloads
-                .wants_archive(&archive.digest, archive.size as usize)
-        {
-            return None;
-        }
-        self.warm.clone().try_acquire_owned().ok()
-    }
-
     fn readable(&self, release: &Release) -> bool {
         let now = unix_seconds();
         (!release.catalog_managed || self.catalog_until.load(Ordering::Relaxed) > now)
             && release.read_until.is_none_or(|deadline| deadline > now)
-    }
-
-    fn active_archive(&self, archive: Archive) -> bool {
-        self.releases
-            .read()
-            .expect("OFPD release lock poisoned")
-            .get(&archive.project)
-            .is_some_and(|release| {
-                self.readable(release) && release.deployment_id == archive.deployment
-                    && release.descriptor.size == u64::from(archive.size)
-                    && release
-                        .descriptor
-                        .digest()
-                        .is_ok_and(|digest| digest == archive.digest)
-            })
-    }
-
-    fn can_warm(&self, archive: Archive) -> bool {
-        self.admission.available_permits() >= CONCURRENT_REQUESTS / 2
-            && self.active_archive(archive)
-    }
-
-    fn publish_warmed(&self, archive: Archive, writer: ofc::ArchiveWriter) -> Result<bool> {
-        if !self.can_warm(archive) {
-            return Ok(false);
-        }
-        writer.publish()?;
-        Ok(true)
     }
 
     async fn read_metadata(&self, release: &Release, span: format::Span) -> Result<Bytes> {
@@ -561,16 +432,12 @@ impl ReaderState {
                 release,
                 span,
                 self.cache_peers.get().map(Arc::as_ref),
-                &self.payloads,
             )
             .await
     }
 
     async fn local_index(&self, object: &Object, span: format::Span) -> Option<Bytes> {
-        match self.metadata.local(object.project, span) {
-            Some(bytes) => Some(bytes),
-            None => metadata::read_archive(&self.payloads, object.artifact, span).await,
-        }
+        self.metadata.local(object.project, span)
     }
 
     async fn fill_batch(
@@ -580,13 +447,8 @@ impl ReaderState {
         required_end: u64,
         mut fills: VecDeque<(format::Block, Fill)>,
     ) {
-        let archive = release.descriptor.digest().ok();
-        while let Some((block, fill)) = fills.front() {
-            let cached = match fill.read_disk(&self.payloads).await {
-                Some(bytes) => Some(bytes),
-                None => self.read_archive_block(archive, block).await,
-            };
-            let Some(bytes) = cached else {
+        while let Some((_, fill)) = fills.front() {
+            let Some(bytes) = fill.read_disk(&self.payloads).await else {
                 break;
             };
             let (_, fill) = fills.pop_front().expect("OFPD disk fill exists");
@@ -636,34 +498,13 @@ impl ReaderState {
         }
     }
 
-    async fn read_archive_block(
-        &self,
-        archive: Option<format::Digest>,
-        block: &format::Block,
-    ) -> Option<Bytes> {
-        let data = self
-            .payloads
-            .read_archive(archive?, block.span.offset, block.span.size)
-            .await?;
-        match block.decode(data) {
-            Ok(decoded) => Some(decoded),
-            Err(error) => {
-                tracing::warn!(%error, "OFPD archive block verification failed");
-                None
-            }
-        }
-    }
-
     async fn cached_peer_block(
         &self,
-        object: Object,
-        block: &format::Block,
+        _object: Object,
+        _block: &format::Block,
         key: BlockKey,
     ) -> Option<Bytes> {
-        match self.payloads.read_local(key).await {
-            Some(bytes) => Some(bytes),
-            None => self.read_archive_block(Some(object.artifact), block).await,
-        }
+        self.payloads.read_local(key).await
     }
 
     async fn fill_origin(
@@ -698,46 +539,6 @@ impl ReaderState {
 
 #[async_trait::async_trait]
 impl peer::Source for Reader {
-    fn receive_archive_offer(&self, archive: Archive, connection: quinn::Connection) {
-        if !self.0.active_archive(archive) {
-            return;
-        }
-        let Some(permit) = self.0.claim_warm_slot(archive) else {
-            return;
-        };
-        if !advance_warm_interval(&self.0.next_replica) {
-            return;
-        }
-        let reader = self.0.clone();
-        tokio::spawn(async move {
-            let _permit = permit;
-            let result = async {
-                let Some(writer) = reader.payloads.begin_archive(archive.digest, archive.size as usize).await? else {
-                    return Ok(false);
-                };
-                let writer = archive::pull(connection, archive, writer, || reader.can_warm(archive)).await?;
-                reader.publish_warmed(archive, writer)
-            }.await;
-            match result {
-                Ok(true) => tracing::debug!(project = archive.project, "OFPD archive replicated from OFC peer"),
-                Ok(false) => (),
-                Err(error) => tracing::debug!(%error, "OFPD archive replication failed"),
-            }
-        });
-    }
-
-    fn allow_archive_transfer(&self, archive: Archive) -> bool {
-        self.0.can_warm(archive)
-    }
-
-    fn open_cached_archive(&self, archive: Archive) -> Option<ofc::ArchiveReader> {
-        if !self.allow_archive_transfer(archive) {
-            return None;
-        }
-        self.0.payloads.archive_reader(&archive.digest)
-            .filter(|reader| reader.size() == u64::from(archive.size))
-    }
-
     async fn read_local(
         &self,
         object: Object,
@@ -864,18 +665,6 @@ impl Reader {
                     .is_ok_and(|digest| digest == object.artifact)
         })
     }
-}
-
-fn advance_warm_interval(next: &Mutex<Instant>) -> bool {
-    let Ok(mut next) = next.try_lock() else {
-        return false;
-    };
-    let now = Instant::now();
-    if *next > now {
-        return false;
-    }
-    *next = now + WARM_INTERVAL;
-    true
 }
 
 fn fail_fills(fills: VecDeque<(format::Block, Fill)>, error: impl Into<Arc<str>>) {

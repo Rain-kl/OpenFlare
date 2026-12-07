@@ -1,7 +1,11 @@
-use crate::{config::SnapshotStore, mesh::Mesh, ofc::peer::CachePeers};
+use crate::{config::SnapshotStore, ofc::peer::CachePeers};
 pub(crate) use compute::read_control_body;
 use compute::{decode_bounded_response, ApiResponse, RetryDelay};
 pub(crate) use openflare_compute_call::control as compute;
+use openflare_mesh::{
+    Advertisement, ChannelKind, IncomingRelay, LsdbSnapshot, Mesh, MeshConfig, PeerEntry,
+    RelayHandler, MAX_LSDB_BYTES,
+};
 pub(crate) mod compute_probe;
 pub(crate) mod compute_routing;
 pub(crate) mod config_sync;
@@ -39,7 +43,7 @@ use std::sync::{
     Arc, OnceLock,
 };
 use std::time::Duration;
-use tokio::sync::{watch, Notify, Semaphore};
+use tokio::sync::{watch, Notify};
 
 #[derive(Clone)]
 pub struct Runtime {
@@ -75,26 +79,39 @@ pub struct Runtime {
 }
 
 struct PeerStreams {
-    cache: Arc<crate::ofc::peer::RegionalCache>,
-    cache_streams: Semaphore,
-    pages: Arc<crate::pages::ofpd::Reader>,
+    mesh: Arc<Mesh>,
     compute: crate::compute::Ingress,
     tunnel: crate::tunnel::Ingress,
 }
 
 #[async_trait]
-impl crate::mesh::Handler for PeerStreams {
-    async fn handle(&self, mesh: &Mesh, stream: crate::mesh::Incoming) -> Result<()> {
-        if stream.prefix == crate::compute::STREAM_PREFIX {
-            self.compute.serve(mesh, stream).await
-        } else if stream.prefix == crate::tunnel::STREAM_PREFIX {
-            self.tunnel.serve(mesh, stream).await
-        } else {
-            let _permit = self
-                .cache_streams
-                .try_acquire()
-                .context("OFC cache capacity exhausted")?;
-            self.cache.serve(self.pages.clone(), stream).await
+impl RelayHandler for PeerStreams {
+    async fn handle_relay(&self, relay: IncomingRelay) -> Result<()> {
+        match relay.channel {
+            ChannelKind::ComputeRelay if relay.prefix == crate::compute::STREAM_PREFIX => {
+                self.compute.serve(&self.mesh, relay).await
+            }
+            ChannelKind::TunnelRelay if relay.prefix == crate::tunnel::STREAM_PREFIX => {
+                self.tunnel.serve(&self.mesh, relay).await
+            }
+            _ => anyhow::bail!("unexpected mesh relay stream prefix {}", relay.prefix),
+        }
+    }
+}
+
+async fn bind_mesh_with_retry(node_id: &str, peer_port: u16) -> Result<Arc<Mesh>> {
+    const MAX_ATTEMPTS: usize = 16;
+    const RETRY_DELAY: Duration = Duration::from_millis(250);
+    let mut attempt = 1usize;
+    loop {
+        match Mesh::bind(node_id, peer_port, MeshConfig::default()) {
+            Ok(mesh) => return Ok(mesh),
+            Err(error) if attempt < MAX_ATTEMPTS => {
+                tracing::debug!(attempt, port = peer_port, %error, "mesh port busy on startup; retrying");
+                attempt += 1;
+                tokio::time::sleep(RETRY_DELAY).await;
+            }
+            Err(error) => return Err(error),
         }
     }
 }
@@ -137,7 +154,7 @@ struct NodePayload<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     compute_path_observations: Vec<compute_probe::PathObservationReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    ofc_peer: Option<crate::mesh::Advertisement>,
+    ofc_peer: Option<Advertisement>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tunnel_ingress: Option<tunnel_ingress::Report>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
@@ -399,9 +416,12 @@ impl Runtime {
             let mesh = if peer_port == 0 {
                 None
             } else {
-                match Mesh::bind(&identity.node_id, peer_port) {
+                match bind_mesh_with_retry(&identity.node_id, peer_port).await {
                     Ok(mesh) => {
-                        let peers = Arc::new(crate::ofc::peer::RegionalCache::new(mesh.clone()));
+                        let peers = Arc::new(crate::ofc::peer::RegionalCache::new(
+                            mesh.clone(),
+                            Arc::new(authenticated.pages_ofpd.clone()),
+                        ));
                         assert!(
                             self.cache_peers.set(peers.clone()).is_ok(),
                             "OFC peers already initialized"
@@ -411,12 +431,14 @@ impl Runtime {
                             "Edge mesh already initialized"
                         );
                         Some((
-                            mesh,
+                            mesh.clone(),
+                            peers,
                             Arc::new(PeerStreams {
-                                cache: peers,
-                                cache_streams: Semaphore::new(16),
-                                pages: Arc::new(self.pages_ofpd.clone()),
-                                compute: crate::compute::Ingress::new(self.compute_routes.clone(), Some(self.tunnel_ingress.clone())),
+                                mesh,
+                                compute: crate::compute::Ingress::new(
+                                    self.compute_routes.clone(),
+                                    Some(self.tunnel_ingress.clone()),
+                                ),
                                 tunnel: crate::tunnel::Ingress::new(self.tunnel_ingress.clone()),
                             }),
                         ))
@@ -449,8 +471,8 @@ impl Runtime {
                     authenticated.mesh.get().map(Arc::as_ref),
                 ),
                 async {
-                    if let Some((mesh, streams)) = mesh {
-                        mesh.run(streams).await;
+                    if let Some((mesh, rpc_handler, relay_handler)) = mesh {
+                        mesh.run(rpc_handler, relay_handler).await;
                     }
                 },
                 compute_probe::run(
@@ -497,7 +519,7 @@ impl Runtime {
                 ("", Some(update_error)) => update_error,
                 (config_error, _) => config_error.to_owned(),
             };
-            let mesh_epoch = self.mesh.get().map(|mesh| mesh.directory_epoch());
+            let mesh_active = self.mesh.get().is_some();
             let response = self
                 .heartbeat(
                     node_id,
@@ -570,8 +592,8 @@ impl Runtime {
                 self.reconcile_tunnel_routing(resource).await;
             }
             self.reconcile_tunnel_ingress(manifest.resources.get(tunnel_ingress::KEY)).await;
-            if let Some(epoch) = mesh_epoch {
-                self.reconcile_mesh(epoch, &manifest).await;
+            if mesh_active {
+                self.reconcile_mesh(&manifest).await;
             }
             if let (Some(executor), Some(resource)) = (
                 &self.compute_executor,
@@ -589,7 +611,7 @@ impl Runtime {
             if current.is_none() && self.reconcile_performance(performance_policy) {
                 return;
             }
-            let sleep = if mesh_epoch.is_some() {
+            let sleep = if mesh_active {
                 interval.min(Duration::from_secs(10))
             } else {
                 interval
@@ -601,88 +623,67 @@ impl Runtime {
         }
     }
 
-    async fn reconcile_mesh(&self, epoch: u64, manifest: &Manifest) {
+    async fn reconcile_mesh(&self, manifest: &Manifest) {
         const KEY: &str = "ofc-neighbors.v1";
-        const BACKBONE_KEY: &str = "ofc-backbone.v1";
-        const TOPOLOGY_KEY: &str = "ofc-topology.v1";
-        const PROBE_KEY: &str = "ofc-probe.v1";
         const GRAPH_KEY: &str = "ofc-graph.v1";
-        const OWNERS_KEY: &str = "ofc-fill-owners.v1";
+        const MAX_PEERS_BYTES: usize = 256 << 10;
         let Some(mesh) = self.mesh.get() else {
             return;
         };
-        let probe = match manifest.resources.get(PROBE_KEY) {
-            Some(resource) => match resource.read(self, PROBE_KEY).await {
-                Ok(probe) => Some(probe),
+
+        let peers_ok = match manifest.resources.get(KEY) {
+            Some(resource) => match resource.read_bounded::<Vec<PeerEntry>>(self, KEY, MAX_PEERS_BYTES).await {
+                Ok(entries) => match mesh.reconcile_peers(entries).await {
+                    Ok(()) => true,
+                    Err(error) => {
+                        tracing::warn!(%error, "could not apply mesh neighbor directory; keeping existing lease");
+                        false
+                    }
+                },
                 Err(error) => {
-                    tracing::warn!(%error, "could not apply OFC probe assignment");
-                    None
+                    tracing::warn!(%error, "could not fetch mesh neighbor directory; keeping existing lease");
+                    false
                 }
             },
-            None => None,
-        };
-        let backbone = match manifest.resources.get(BACKBONE_KEY) {
-            Some(resource) => match resource.read_bounded(self, BACKBONE_KEY, 4096).await {
-                Ok(peer) => Some(peer),
+            None => match mesh.reconcile_peers(Vec::new()).await {
+                Ok(()) => true,
                 Err(error) => {
-                    tracing::warn!(%error, "could not apply OFC backbone authorization");
-                    None
+                    tracing::warn!(%error, "could not clear empty mesh peer directory");
+                    false
                 }
             },
-            None => None,
         };
-        let result = match (
-            manifest.resources.get(TOPOLOGY_KEY),
-            manifest.resources.get(KEY),
-        ) {
-            (Some(resource), _) => resource.read(self, TOPOLOGY_KEY).await,
-            (None, Some(resource)) => resource.read::<Vec<_>>(self, KEY).await.map(Into::into),
-            (None, None) => Ok(crate::mesh::TopologyDirectory::default()),
-        }
-        .and_then(|directory| mesh.reconcile(epoch, directory, probe, backbone));
-        if let Err(error) = result {
-            tracing::warn!(%error, "could not apply OFC neighbor directory");
+        if !peers_ok {
+            mesh.renew_lease();
             return;
         }
-        use crate::mesh::graph::{BackboneGraph, Graph, MAX_GRAPH_BYTES};
-        let result = match manifest.resources.get(GRAPH_KEY) {
-            Some(resource) if resource.revision == "backbone.v1" => resource
-                .read_bounded::<BackboneGraph>(self, GRAPH_KEY, MAX_GRAPH_BYTES)
-                .await
-                .and_then(|resource| {
-                    resource.validate_sources()?;
-                    Graph::new(resource.edges, "backbone.v1", mesh.node_id())
-                        .map(|graph| (graph, resource.sources))
-                }),
-            Some(resource) => resource
-                .read_bounded(self, GRAPH_KEY, MAX_GRAPH_BYTES)
-                .await
-                .and_then(|edges| Graph::new(edges, &resource.revision, mesh.node_id()))
-                .map(|graph| (graph, Vec::new())),
-            None => Ok((Graph::default(), Vec::new())),
-        };
-        let (graph, backbone_sources) = result.unwrap_or_else(|error| {
-            tracing::warn!(%error, "could not apply OFC graph");
-            (Graph::default(), Vec::new())
-        });
-        mesh.reconcile_graph(epoch, graph);
-        let owners = match manifest.resources.get(OWNERS_KEY) {
-            Some(resource) => resource.read(self, OWNERS_KEY).await.and_then(|members| {
-                crate::ofc::peer::fill::Owners::new(members, resource.sha256.clone()).map(Some)
-            }),
-            None => Ok(None),
-        };
-        let Some(cache) = self.cache_peers.get() else {
-            return;
-        };
-        cache.reconcile_directory(
-            epoch,
-            owners.unwrap_or_else(|error| {
-                tracing::warn!(%error, "could not apply OFC fill owner directory");
-                None
-            }),
-            backbone_sources,
-        );
+
+        match manifest.resources.get(GRAPH_KEY) {
+            Some(resource) if resource.revision == "spf.v1" => {
+                match resource
+                    .read_bounded::<LsdbSnapshot>(self, GRAPH_KEY, MAX_LSDB_BYTES)
+                    .await
+                {
+                    Ok(snapshot) => {
+                        if let Err(error) = mesh.reconcile_lsdb(snapshot) {
+                            tracing::warn!(%error, "could not apply mesh LSDB snapshot; keeping prior routes");
+                            mesh.renew_lease();
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "could not fetch mesh LSDB snapshot; keeping prior routes");
+                        mesh.renew_lease();
+                    }
+                }
+            }
+            Some(resource) => {
+                tracing::debug!(revision = %resource.revision, "ignoring non-SPF mesh graph revision");
+                mesh.renew_lease();
+            }
+            None => {
+                mesh.renew_lease();
+            }
+        }
     }
 
     async fn reconcile_tunnel_routing(&self, resource: &config_sync::Resource) {

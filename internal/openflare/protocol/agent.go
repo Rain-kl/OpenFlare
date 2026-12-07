@@ -277,66 +277,55 @@ type NodePayload struct {
 }
 
 // OFCPeerAdvertisement describes the node's local QUIC endpoint and public identity.
+// OFCPeerAdvertisement describes the node's local dual-transport mesh endpoint and public identity.
 type OFCPeerAdvertisement struct {
-	Port                   uint16               `json:"port"`
-	Certificate            string               `json:"certificate"`
-	ProbeSupported         bool                 `json:"probe_supported,omitempty"`
-	TopologySupported      bool                 `json:"topology_supported,omitempty"`
-	TopologyGraphSupported bool                 `json:"topology_graph_supported,omitempty"`
-	ThreeHopSupported      bool                 `json:"three_hop_supported,omitempty"`
-	BackboneSupported      bool                 `json:"backbone_supported,omitempty"`
-	ComputeSupported       bool                 `json:"compute_supported,omitempty"`
-	Links                  []OFCLinkObservation `json:"links,omitempty"`
+	Port             uint16               `json:"port"`
+	GRPCPort         uint16               `json:"grpc_port,omitempty"`
+	Certificate      string               `json:"certificate"`
+	SPFSupported     bool                 `json:"spf_supported,omitempty"`
+	GRPCSupported    bool                 `json:"grpc_supported,omitempty"`
+	QuicV2Supported  bool                 `json:"quic_v2_supported,omitempty"`
+	ComputeSupported bool                 `json:"compute_supported,omitempty"`
+	TunnelSupported  bool                 `json:"tunnel_supported,omitempty"`
+	Links            []OFCLinkObservation `json:"links,omitempty"`
 }
 
-// OFCLinkObservation reports an established QUIC connection and its path counters.
+// OFCLinkObservation reports an observed mesh link RTT sample to a neighbor node.
 type OFCLinkObservation struct {
 	NodeID       string `json:"node_id"`
-	ConnectionID string `json:"connection_id"`
+	ConnectionID string `json:"connection_id,omitempty"`
 	RTTMicros    uint64 `json:"rtt_micros"`
-	SentPackets  uint64 `json:"sent_packets"`
-	LostPackets  uint64 `json:"lost_packets"`
-	Probe        bool   `json:"probe,omitempty"`
-	Staging      bool   `json:"staging,omitempty"`
-	Backbone     bool   `json:"backbone,omitempty"`
+	SentPackets  uint64 `json:"sent_packets,omitempty"`
+	LostPackets  uint64 `json:"lost_packets,omitempty"`
 }
 
-// OFCNeighbor identifies a node authorized for direct OFC reads.
+// OFCNeighbor identifies a node authorized for direct Edge mesh connections.
 type OFCNeighbor struct {
 	NodeID      string `json:"node_id"`
 	Address     string `json:"address"`
 	Certificate string `json:"certificate"`
+	GRPCAddress string `json:"grpc_address,omitempty"`
 }
 
-// OFCTopologyDirectory carries the data neighbors and an optional handover.
-type OFCTopologyDirectory struct {
-	Neighbors []OFCNeighbor `json:"neighbors"`
-	Staging   *OFCNeighbor  `json:"staging,omitempty"`
-	DrainLink string        `json:"drain_link,omitempty"`
-}
-
-// OFCGraphEdge connects two authorized nodes that reported the same live QUIC session.
+// OFCGraphEdge connects two authorized nodes in the quantized mesh LSDB.
 type OFCGraphEdge struct {
 	A              string `json:"a"`
 	B              string `json:"b"`
-	ConnectionID   string `json:"connection_id"`
+	ConnectionID   string `json:"connection_id,omitempty"`
 	RTTMicros      uint64 `json:"rtt_micros"`
-	ValidUntilUnix int64  `json:"valid_until_unix"`
+	ValidUntilUnix int64  `json:"valid_until_unix,omitempty"`
 	ACertificate   string `json:"a_certificate_sha256,omitempty"`
 	BCertificate   string `json:"b_certificate_sha256,omitempty"`
-	Adaptive       bool   `json:"adaptive,omitempty"`
-	TopologyGraph  bool   `json:"topology_graph,omitempty"`
-	ThreeHop       bool   `json:"three_hop,omitempty"`
-	Backbone       bool   `json:"backbone,omitempty"`
-	BackboneRoute  bool   `json:"backbone_route,omitempty"`
+	Cache          bool   `json:"cache,omitempty"`
 	Compute        bool   `json:"compute,omitempty"`
 	Tunnel         bool   `json:"tunnel,omitempty"`
 }
 
-// OFCBackboneGraph carries authenticated link observations and possible cache sources.
-type OFCBackboneGraph struct {
+// MeshLSDB carries the control-plane quantized link-state database for SDN SPF routing.
+type MeshLSDB struct {
+	Version string         `json:"version"`
+	TTLSecs uint64         `json:"ttl_secs"`
 	Edges   []OFCGraphEdge `json:"edges"`
-	Sources []string       `json:"sources"`
 }
 
 // NodeEdgeHealth is an instantaneous OpenResty health snapshot (L2).

@@ -3,7 +3,8 @@ use crate::control::compute_probe::{classify_http_reply, PathObservationReport};
 use crate::control::compute_routing::{
     RemotePath, RemoteRoute, PATH_KIND_EDGE_INGRESS, PATH_KIND_EDGE_MESH,
 };
-use crate::{compute::Hop, mesh::Mesh};
+use crate::compute::Hop;
+use openflare_mesh::Mesh;
 use http::{Method, StatusCode};
 use lru::LruCache;
 use pingora::{proxy::Session, Error};

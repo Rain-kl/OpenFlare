@@ -3,7 +3,6 @@ use super::{
     origin::Origin,
     Release,
 };
-use crate::ofc;
 use crate::ofc::peer::{Kind, Part, RegionalCache};
 use anyhow::Result;
 use bytes::Bytes;
@@ -53,7 +52,6 @@ impl Metadata {
         release: &Release,
         span: Span,
         regional: Option<&RegionalCache>,
-        cache: &ofc::Cache,
     ) -> Result<Bytes> {
         let key = Key(release.project_id, span.digest, span.offset, span.size);
         if let Some(bytes) = self.get(&key) {
@@ -66,12 +64,8 @@ impl Metadata {
                     return Ok(bytes);
                 }
                 let object = release.peer_object(Kind::Index).ok();
-                let mut cached = match object {
-                    Some(object) => read_archive(cache, object.artifact, span).await,
-                    None => None,
-                };
-                if let Some((regional, object)) = regional.zip(object).filter(|_| cached.is_none())
-                {
+                let mut cached = None;
+                if let Some((regional, object)) = regional.zip(object) {
                     let part = Part {
                         position: span.offset,
                         length: span.size,
@@ -152,13 +146,4 @@ impl Metadata {
         cache.bytes += bytes.len();
         cache.entries.put(key, bytes);
     }
-}
-
-pub(super) async fn read_archive(cache: &ofc::Cache, digest: Digest, span: Span) -> Option<Bytes> {
-    let bytes = cache.read_archive(digest, span.offset, span.size).await?;
-    if let Err(error) = span.verify(&bytes) {
-        tracing::warn!(%error, "OFPD archive index verification failed");
-        return None;
-    }
-    Some(bytes)
 }

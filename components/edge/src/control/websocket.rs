@@ -56,7 +56,7 @@ pub(super) async fn run(
     client: &Client,
     wake: &Wake,
     keys: &crate::config::CertificateKeyRing,
-    mesh: Option<&crate::mesh::Mesh>,
+    mesh: Option<&openflare_mesh::Mesh>,
 ) {
     let mut retry = super::RetryDelay::default();
     let ping_limiter = Arc::new(Semaphore::new(MAX_CONCURRENT_PINGS));
@@ -166,7 +166,7 @@ async fn connect(
     http_client: &Client,
     wake: &Wake,
     keys: &crate::config::CertificateKeyRing,
-    mesh: Option<&crate::mesh::Mesh>,
+    mesh: Option<&openflare_mesh::Mesh>,
     retry: &mut super::RetryDelay,
     ping_limiter: Arc<Semaphore>,
     net_probe_limiter: Arc<Semaphore>,

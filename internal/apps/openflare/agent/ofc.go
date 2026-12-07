@@ -7,11 +7,13 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
+	"hash/fnv"
 	"net"
 	"slices"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
@@ -21,14 +23,36 @@ import (
 
 const (
 	ofcNeighborsKey  = "ofc-neighbors.v1"
-	ofcFillOwnersKey = "ofc-fill-owners.v1"
 	ofcPeerLifetime  = 30 * time.Second
-	maxOFCLinks      = 4
-	maxOFCProbes     = 1
-	maxOFCReports    = maxOFCLinks + maxOFCProbes
+	maxOFCReports    = 32
 	maxOFCRTTMicros  = 10 * 1_000_000
-	ofcLinkIDBytes   = 16
+	fullMeshMaxNodes = 25
+	maxMeshPeers     = 24
+	nearestPeerQuota = 8
+	ringSideQuota    = 6
+	lsdbCacheTTL     = 3 * time.Second
+	maxMeshNodeFetch = 512
 )
+
+type meshSnapshotEntry struct {
+	expiresAt   time.Time
+	publicNodes []cpnode.OpenFlareNode
+	lsdbEdges   []protocol.OFCGraphEdge
+	lsdbVersion string
+}
+
+var meshSnapshotCache = struct {
+	mu      sync.Mutex
+	entries map[uint64]meshSnapshotEntry
+}{
+	entries: make(map[uint64]meshSnapshotEntry),
+}
+
+func resetMeshSnapshotCache() {
+	meshSnapshotCache.mu.Lock()
+	defer meshSnapshotCache.mu.Unlock()
+	clear(meshSnapshotCache.entries)
+}
 
 func ofcEligible(node *cpnode.OpenFlareNode) bool {
 	return node != nil && node.NodeType == nodeTypeEdge && node.Engine == enginePingora &&
@@ -59,47 +83,31 @@ func encodeOFCLinkObservations(ctx context.Context, nodeID string, report *proto
 	}
 	seen := make(map[string]struct{}, len(links))
 	accepted := make([]protocol.OFCLinkObservation, 0, len(links))
-	extra := 0
 	for _, link := range links {
-		if !allowedOFCObservation(nodeID, link, report) {
+		if !validOFCLinkObservation(nodeID, link) {
 			continue
 		}
 		if _, duplicate := seen[link.NodeID]; duplicate {
 			return ""
 		}
 		seen[link.NodeID] = struct{}{}
-		if link.Probe || link.Staging {
-			extra++
-		}
 		accepted = append(accepted, link)
 	}
-	if len(accepted) == 0 || extra > maxOFCProbes || len(accepted)-extra > maxOFCLinks {
+	if len(accepted) == 0 {
 		return ""
 	}
 	encoded, err := json.Marshal(accepted)
 	if err != nil {
-		logger.ErrorF(ctx, "encode OFC link observations for node %s: %v", nodeID, err)
+		logger.ErrorF(ctx, "encode mesh link observations for node %s: %v", nodeID, err)
 		return ""
 	}
 	return string(encoded)
 }
 
-func allowedOFCObservation(nodeID string, link protocol.OFCLinkObservation, report *protocol.OFCPeerAdvertisement) bool {
-	if link.Backbone {
-		return false
-	}
-	return (!link.Probe || report.ProbeSupported && !link.Staging) &&
-		(!link.Staging || report.TopologySupported) && validOFCLinkObservation(nodeID, link)
-}
-
 func validOFCLinkObservation(nodeID string, link protocol.OFCLinkObservation) bool {
-	if link.NodeID == "" || link.NodeID == nodeID || len(link.NodeID) > 64 || len(link.ConnectionID) != hex.EncodedLen(ofcLinkIDBytes) ||
-		link.RTTMicros == 0 || link.RTTMicros > maxOFCRTTMicros || link.LostPackets > link.SentPackets {
-		return false
-	}
-	var decoded [ofcLinkIDBytes]byte
-	_, err := hex.Decode(decoded[:], []byte(link.ConnectionID))
-	return err == nil
+	return link.NodeID != "" && link.NodeID != nodeID && len(link.NodeID) <= 64 &&
+		link.RTTMicros > 0 && link.RTTMicros <= maxOFCRTTMicros &&
+		link.LostPackets <= link.SentPackets
 }
 
 func validateOFCCertificate(nodeID, encoded string, now time.Time) bool {
@@ -121,31 +129,180 @@ func validateOFCCertificate(nodeID, encoded string, now time.Time) bool {
 		certificate.CheckSignature(certificate.SignatureAlgorithm, certificate.RawTBSCertificate, certificate.Signature) == nil
 }
 
+func getOrBuildMeshSnapshot(ctx context.Context, node *cpnode.OpenFlareNode) (meshSnapshotEntry, error) {
+	now := time.Now().UTC()
+	ownerID := node.OwnerUserID
+
+	meshSnapshotCache.mu.Lock()
+	for id, cached := range meshSnapshotCache.entries {
+		if !now.Before(cached.expiresAt) {
+			delete(meshSnapshotCache.entries, id)
+		}
+	}
+	if cached, ok := meshSnapshotCache.entries[ownerID]; ok {
+		meshSnapshotCache.mu.Unlock()
+		return cached, nil
+	}
+	meshSnapshotCache.mu.Unlock()
+
+	rawNodes, err := cpnode.ListMeshNodes(ctx, node.OFCScope(), now.Add(-ofcPeerLifetime), maxMeshNodeFetch)
+	if err != nil {
+		return meshSnapshotEntry{}, err
+	}
+	publicNodes := make([]cpnode.OpenFlareNode, 0, len(rawNodes))
+	for _, item := range rawNodes {
+		if isPublicNodeIP(item.IP) && item.OFCPeerPort != 0 {
+			publicNodes = append(publicNodes, item)
+		}
+	}
+	slices.SortFunc(publicNodes, func(a, b cpnode.OpenFlareNode) int {
+		return strings.Compare(a.NodeID, b.NodeID)
+	})
+	edges := buildQuantizedLSDBEdges(publicNodes, now)
+	edgesBody, _ := json.Marshal(edges)
+	version := resourceDigest(string(edgesBody))
+	if len(version) > 16 {
+		version = version[:16]
+	}
+	entry := meshSnapshotEntry{
+		expiresAt:   now.Add(lsdbCacheTTL),
+		publicNodes: publicNodes,
+		lsdbEdges:   edges,
+		lsdbVersion: "spf-" + version,
+	}
+
+	meshSnapshotCache.mu.Lock()
+	meshSnapshotCache.entries[ownerID] = entry
+	meshSnapshotCache.mu.Unlock()
+	return entry, nil
+}
+
 func describeOFCNeighbors(ctx context.Context, node *cpnode.OpenFlareNode) (map[string]configResource, error) {
 	if node.OFCPeerPort == 0 || !ofcEligible(node) {
 		return nil, nil
 	}
-	neighbors, err := listOFCNeighbors(ctx, node, time.Now().UTC().Add(-ofcPeerLifetime))
+	snapshot, err := getOrBuildMeshSnapshot(ctx, node)
 	if err != nil {
 		return nil, err
 	}
+	neighbors := selectMeshNeighbors(node.NodeID, snapshot.publicNodes, snapshot.lsdbEdges)
 	resource, err := inlineResource(neighbors, "")
 	return map[string]configResource{ofcNeighborsKey: resource}, err
 }
 
-func listOFCNeighbors(ctx context.Context, node *cpnode.OpenFlareNode, since time.Time) ([]protocol.OFCNeighbor, error) {
-	peers, err := cpnode.ListOFCNeighbors(ctx, node, since)
-	if err != nil {
-		return nil, err
+// selectMeshNeighbors computes a symmetric peer subset for `selfID`, returning a full mesh when
+// `len(nodes) <= fullMeshMaxNodes` (25) and a bounded small-world topology (`<= maxMeshPeers` = 24) above that.
+func selectMeshNeighbors(selfID string, nodes []cpnode.OpenFlareNode, edges []protocol.OFCGraphEdge) []protocol.OFCNeighbor {
+	n := len(nodes)
+	if n <= 1 {
+		return nil
 	}
-	neighbors := make([]protocol.OFCNeighbor, 0, len(peers))
-	for _, peer := range peers {
-		if !isPublicNodeIP(peer.IP) {
-			continue
+	selfIdx := -1
+	byID := make(map[string]int, n)
+	for i, item := range nodes {
+		byID[item.NodeID] = i
+		if item.NodeID == selfID {
+			selfIdx = i
 		}
-		neighbors = append(neighbors, ofcNeighbor(peer))
 	}
-	return neighbors, nil
+	if selfIdx < 0 {
+		return nil
+	}
+
+	if n <= fullMeshMaxNodes {
+		neighbors := make([]protocol.OFCNeighbor, 0, n-1)
+		for i, peer := range nodes {
+			if i != selfIdx {
+				neighbors = append(neighbors, ofcNeighbor(peer))
+			}
+		}
+		return neighbors
+	}
+
+	adj := make([]map[int]struct{}, n)
+	for i := range adj {
+		adj[i] = make(map[int]struct{}, maxMeshPeers)
+	}
+	addEdge := func(u, v int) bool {
+		if u == v {
+			return false
+		}
+		if _, exists := adj[u][v]; exists {
+			return true
+		}
+		if len(adj[u]) >= maxMeshPeers || len(adj[v]) >= maxMeshPeers {
+			return false
+		}
+		adj[u][v] = struct{}{}
+		adj[v][u] = struct{}{}
+		return true
+	}
+
+	// 1. Symmetric k=12 local ring (6 predecessors + 6 successors).
+	for i := range n {
+		for step := 1; step <= ringSideQuota; step++ {
+			addEdge(i, (i+step)%n)
+		}
+	}
+
+	// 2. Lowest-RTT observed edges (prioritizing nearby neighbors up to nearestPeerQuota).
+	type weightedPair struct {
+		u, v int
+		rtt  uint64
+	}
+	sortedEdges := make([]weightedPair, 0, len(edges))
+	for _, e := range edges {
+		u, okA := byID[e.A]
+		v, okB := byID[e.B]
+		if okA && okB && u != v {
+			sortedEdges = append(sortedEdges, weightedPair{u: u, v: v, rtt: e.RTTMicros})
+		}
+	}
+	slices.SortFunc(sortedEdges, func(a, b weightedPair) int {
+		if a.rtt != b.rtt {
+			if a.rtt < b.rtt {
+				return -1
+			}
+			return 1
+		}
+		if a.u != b.u {
+			return a.u - b.u
+		}
+		return a.v - b.v
+	})
+	nearestUsed := make([]int, n)
+	for _, wp := range sortedEdges {
+		if nearestUsed[wp.u] < nearestPeerQuota && nearestUsed[wp.v] < nearestPeerQuota {
+			if addEdge(wp.u, wp.v) {
+				nearestUsed[wp.u]++
+				nearestUsed[wp.v]++
+			}
+		}
+	}
+
+	// 3. Symmetric long-range chords keeping diameter <= 3 hops without exceeding maxMeshPeers.
+	for i := range n {
+		for _, frac := range []int{n / 4, n / 2} {
+			if frac > ringSideQuota {
+				addEdge(i, (i+frac)%n)
+			}
+		}
+		h := fnv.New32a()
+		_, _ = h.Write([]byte(nodes[i].NodeID))
+		stride := ringSideQuota + 1 + int(h.Sum32()%uint32(n-ringSideQuota*2-1))
+		addEdge(i, (i+stride)%n)
+	}
+
+	peerIndices := make([]int, 0, len(adj[selfIdx]))
+	for pIdx := range adj[selfIdx] {
+		peerIndices = append(peerIndices, pIdx)
+	}
+	slices.Sort(peerIndices)
+	neighbors := make([]protocol.OFCNeighbor, 0, len(peerIndices))
+	for _, pIdx := range peerIndices {
+		neighbors = append(neighbors, ofcNeighbor(nodes[pIdx]))
+	}
+	return neighbors
 }
 
 func ofcNeighbor(peer cpnode.OpenFlareNode) protocol.OFCNeighbor {
@@ -154,26 +311,4 @@ func ofcNeighbor(peer cpnode.OpenFlareNode) protocol.OFCNeighbor {
 		Address:     net.JoinHostPort(peer.IP, strconv.Itoa(int(peer.OFCPeerPort))),
 		Certificate: peer.OFCPeerCertificate,
 	}
-}
-
-func describeOFCFillOwners(ctx context.Context, node *cpnode.OpenFlareNode) (map[string]configResource, error) {
-	if node.OFCPeerPort == 0 || !ofcEligible(node) {
-		return nil, nil
-	}
-	candidates, err := cpnode.ListOFCFillCandidates(ctx, node.OFCScope(), time.Now().UTC().Add(-ofcPeerLifetime))
-	if err != nil {
-		return nil, err
-	}
-	owners := make([]string, 0, len(candidates))
-	for _, candidate := range candidates {
-		if isPublicNodeIP(candidate.IP) {
-			owners = append(owners, candidate.NodeID)
-		}
-	}
-	if len(owners) == 0 {
-		return nil, nil
-	}
-	slices.Sort(owners)
-	resource, err := inlineResource(owners, "")
-	return map[string]configResource{ofcFillOwnersKey: resource}, err
 }
