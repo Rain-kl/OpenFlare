@@ -165,7 +165,7 @@ impl OfflineTls {
 
         let file = OpenOptions::new()
             .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(path)?;
         let metadata = file.metadata()?;
         ensure!(
@@ -685,6 +685,17 @@ mod tests {
         let link = root.path().join("bundle-link.json");
         std::os::unix::fs::symlink(&regular, &link).unwrap();
         assert!(OfflineTls::read_bundle_file(&link).is_err());
+    }
+
+    #[test]
+    fn rejects_fifo_bundle_without_waiting_for_a_writer() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("bundle-fifo.json");
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        assert!(OfflineTls::read_bundle_file(&path).is_err());
     }
 
     #[test]
