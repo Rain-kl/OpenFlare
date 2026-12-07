@@ -15,24 +15,32 @@ use std::{net::SocketAddr, path::Path, time::Duration};
 pub struct Listeners {
     pub http: SocketAddr,
     pub tls: Option<SocketAddr>,
+    pub http3: Option<SocketAddr>,
+    pub http3_advertise_port: Option<u16>,
+}
+
+pub fn parse_listener(value: &str) -> Result<SocketAddr> {
+    let address = value
+        .parse::<SocketAddr>()
+        .with_context(|| format!("invalid listener address {value}"))?;
+    anyhow::ensure!(address.port() != 0, "listener must use a fixed port");
+    Ok(address)
 }
 
 impl Listeners {
     pub fn new(http: &str, tls: Option<&str>) -> Result<Self> {
-        let parse = |value: &str| {
-            let address = value
-                .parse::<SocketAddr>()
-                .with_context(|| format!("invalid listener address {value}"))?;
-            anyhow::ensure!(address.port() != 0, "listener must use a fixed port");
-            Ok(address)
-        };
-        let http = parse(http)?;
-        let tls = tls.map(parse).transpose()?;
+        let http = parse_listener(http)?;
+        let tls = tls.map(parse_listener).transpose()?;
         anyhow::ensure!(
             tls != Some(http),
             "HTTP and HTTPS listeners need distinct addresses"
         );
-        Ok(Self { http, tls })
+        Ok(Self {
+            http,
+            tls,
+            http3: None,
+            http3_advertise_port: None,
+        })
     }
 
     pub async fn ready(&self) -> bool {

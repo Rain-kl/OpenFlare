@@ -39,6 +39,13 @@ impl ProxyService {
         if let Some(host) = request_host(session) {
             *ctx = RequestLogContext::new(session, &host);
         }
+        if let Some(ip) = super::http3::validated_client_ip(
+            session, self.http3_relay_secret.as_deref(), &ctx.remote_addr,
+        ) {
+            ctx.remote_addr = ip.clone();
+            ctx.remote_ip = ip;
+            ctx.http3 = true;
+        }
         let Some(config) = self.state.current() else {
             let _ = session.respond_error(503).await;
             return Ok(true);
@@ -145,7 +152,7 @@ impl ProxyService {
             match config.waf.precheck(
                 &config.config.waf,
                 route,
-                waf_request(session, &context, ctx.https),
+                waf_request(session, &context, ctx.https, ctx.http3),
                 pow_session.is_some(),
             ) {
                 Ok(policy::WafPrecheck::Complete(decision, audit)) => {
@@ -179,7 +186,7 @@ impl ProxyService {
             None => match config.waf.execute(
                 &config.config.waf,
                 route,
-                waf_request(session, &context, ctx.https),
+                waf_request(session, &context, ctx.https, ctx.http3),
                 pow_session.is_some(),
             ) {
                 Ok((decision, audit)) => {
@@ -403,11 +410,18 @@ fn waf_request<'a>(
     session: &'a Session,
     context: &'a RequestContext,
     https: bool,
+    http3: bool,
 ) -> policy::WafRequest<'a> {
     policy::WafRequest {
         context,
         headers: &session.req_header().headers,
-        version: session.req_header().version,
+        // The loopback relay uses HTTP/1.1 solely as a transport. Preserve
+        // the authenticated downstream version for WAF protocol semantics.
+        version: if http3 {
+            http::Version::HTTP_3
+        } else {
+            session.req_header().version
+        },
         https,
     }
 }
@@ -470,7 +484,7 @@ fn finish_deferred_waf(
     let Some(route) = snapshot.route_for_host(&ctx.host) else {
         return Err(Error::explain(HTTPStatus(503), "configuration is not ready").into_down());
     };
-    let request = waf_request(session, &pending.context, ctx.https);
+    let request = waf_request(session, &pending.context, ctx.https, ctx.http3);
     let (decision, audit) = match snapshot.waf.execute(
         &snapshot.config.waf,
         route,

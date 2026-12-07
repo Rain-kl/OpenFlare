@@ -52,11 +52,21 @@ sudo bash install-openflare-edge.sh \
 | `--repo OWNER/NAME` | GitHub 发布仓库 | `Rain-kl/OpenFlare` |
 | `--http-listen ADDR` | HTTP 监听地址 | `0.0.0.0:80` |
 | `--tls-listen ADDR` | HTTPS/TLS 监听地址（传 `none` 禁用 TLS） | `0.0.0.0:443` |
+| `--http3-listen ADDR` | 可选 HTTP/3 UDP 地址，通常与 `--tls-listen` 共用端口号但使用 UDP；需要 HTTPS/TCP | 不启用 |
+| `--http3-advertise-port PORT` | 经 NAT 映射时 `Alt-Svc` 使用的外部 UDP 端口 | 监听端口 |
 | `--install-dir DIR` | 二进制安装目录 | `/opt/openflare-edge` |
 | `--state-dir DIR` | 状态与快照目录 | `/var/lib/openflare-edge` |
 | `--offline-tls-key-file PATH` | 指向独立的 32 字节密钥文件，启用加密的离线 HTTPS 恢复 | 不启用 |
 | `--offline-tls-lease-secs SEC` | 离线信任期限（1–604800 秒），需与密钥文件配合使用 | `3600` |
 | `--no-service` | 仅安装文件，不创建 systemd 服务 | `false` |
+
+## 实验性 HTTP/3（QUIC）接入
+
+HTTP/3 默认关闭。仅使用单独的 `openflare-edge run --http3-listen 0.0.0.0:443` 或 Linux 安装器的 `--http3-listen 0.0.0.0:443` 显式开启（同时必须有 `--tls-listen 0.0.0.0:443`）。TLS 1.3 使用当前节点已授权的证书与内存私钥；0-RTT 禁用。QUIC 的 UDP 443 与现有 HTTPS 的 TCP 443 可以共用端口号，但必须单独允许 UDP 入站。启用后 HTTPS 响应会发出短期 `Alt-Svc` 通告，客户端不支持 QUIC 时仍使用 HTTP/2 或 HTTP/1.1。
+
+流量通过经过本地认证的 HTTPS 回环进入原有 Pingora 安全/缓存管线，不在 QUIC 层单独维护第二套 WAF。仅接受由本地进程随机令牌认证的来源 IP，清理内部验证头部；请求体上限为 256 MiB。当前不支持 HTTP/3 的 Extended CONNECT / WebTransport、Datagrams 和客户端的 HTTP/3 Trailers；高负载、节点热升级与实际部署验收仍需在受控测试环境完成，勿直接在生产系统启用。
+
+Docker 容器需额外映射 `-p 443:8443/udp`，并设置 `OPENFLARE_EDGE_HTTP3_LISTEN=0.0.0.0:8443`、`OPENFLARE_EDGE_HTTP3_ADVERTISE_PORT=443`；默认部署模板**不会**自动开放 UDP 443。先在测试节点使用支持 QUIC 的客户端执行 `curl --http3-only https://<站点域名>/`，核对实际返回码、证书与访问策略；确保不支持 QUIC 时 TCP 仍能正常访问。
 
 ## 可选的离线 HTTPS 冷启动
 

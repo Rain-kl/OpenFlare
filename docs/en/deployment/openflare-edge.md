@@ -49,11 +49,21 @@ From a cloned repository or extracted archive, run `sudo bash scripts/install-op
 | `--repo OWNER/NAME` | GitHub release repository | `Rain-kl/OpenFlare` |
 | `--http-listen ADDR` | HTTP listen address | `0.0.0.0:80` |
 | `--tls-listen ADDR` | HTTPS/TLS listen address (`none` disables TLS) | `0.0.0.0:443` |
+| `--http3-listen ADDR` | Optional experimental HTTP/3 UDP listener; requires HTTPS/TCP, may share its port number | Disabled |
+| `--http3-advertise-port PORT` | External UDP port announced in `Alt-Svc` when NAT maps the listener | UDP listener port |
 | `--install-dir DIR` | Binary installation directory | `/opt/openflare-edge` |
 | `--state-dir DIR` | State and snapshot directory | `/var/lib/openflare-edge` |
 | `--offline-tls-key-file PATH` | Opt in to sealed offline HTTPS using a separate 32-byte key file | Disabled |
 | `--offline-tls-lease-secs SEC` | Offline trust lease (1–604800 seconds), requires key file | `3600` |
 | `--no-service` | Install files without creating systemd units | `false` |
+
+## Experimental HTTP/3 ingress (QUIC)
+
+HTTP/3 is disabled by default. To opt in on a test node, pass `--http3-listen 0.0.0.0:443` to `openflare-edge run` or to the Linux installer, alongside an enabled `--tls-listen 0.0.0.0:443`. QUIC negotiates TLS 1.3/ALPN `h3` and uses the existing node-authorized TLS keys. Early data (0-RTT) is disabled; the current Pingora HTTP/1.1/HTTP/2 listeners stay available. The UDP and TCP sockets may share port 443, but the firewall and any container port mapping must explicitly expose **443/udp**. `Alt-Svc` is advertised only when HTTP/3 ingress is enabled.
+
+Requests re-enter the existing Pingora routing, WAF, authentication, rate limiting, and cache pipeline through a local authenticated HTTPS relay. The original client IP is accepted only with the process-local capability and private headers are stripped. The HTTP/3 request-body limit is 256 MiB. Extended CONNECT/WebTransport, H3 datagrams, and client request trailers are not supported. High-concurrency, hot-upgrade, and full deployment acceptance must be validated on an isolated test node before any production rollout.
+
+For Docker, additionally map `-p 443:8443/udp` and set `OPENFLARE_EDGE_HTTP3_LISTEN=0.0.0.0:8443` and `OPENFLARE_EDGE_HTTP3_ADVERTISE_PORT=443`; the default image does not expose UDP 443. Validate with a QUIC-enabled client using `curl --http3-only https://<site-host>/`, as well as an HTTP/2 fallback request.
 
 ## Optional offline HTTPS after a cold start
 

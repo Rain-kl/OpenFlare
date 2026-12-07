@@ -90,6 +90,13 @@ pub fn run_server(
     } = state;
     let pid_file = state_dir.join("openflare-edge.pid");
     let offline_tls = control.offline_tls();
+    let http3_relay_secret = if listeners.http3.is_some() {
+        let mut bytes = [0u8; 32];
+        openssl::rand::rand_bytes(&mut bytes)?;
+        Some(Arc::<str>::from(hex::encode(bytes)))
+    } else {
+        None
+    };
     let geo_ip = control.geo_ip();
     let pages_releases = control.pages_releases();
     let performance = control.performance();
@@ -152,6 +159,10 @@ pub fn run_server(
             geo_ip,
             access_logs,
             offline_tls: offline_tls.clone(),
+            http3_relay_secret: http3_relay_secret.clone(),
+            http3_port: listeners
+                .http3
+                .map(|address| listeners.http3_advertise_port.unwrap_or(address.port())),
             performance: performance.clone(),
             tunnel_routing,
             tunnel_ingress: control.tunnel_ingress(),
@@ -192,7 +203,7 @@ pub fn run_server(
     if let Some(listen) = listeners.tls {
         let mut settings = TlsSettings::with_callbacks(Box::new(DynamicCertificateCallback {
             state: shared.clone(),
-            keys,
+            keys: keys.clone(),
             offline_tls: offline_tls.clone(),
         }))?;
         if offline_tls.is_some() {
@@ -222,6 +233,12 @@ pub fn run_server(
             settings,
         );
     }
+    let h3_server = match (listeners.http3, listeners.tls, http3_relay_secret) {
+        (Some(udp), Some(tls), Some(secret)) => Some(super::http3::start(
+            udp, tls, shared.clone(), keys.clone(), offline_tls.clone(), secret,
+        )?),
+        _ => None,
+    };
     server.add_service(pingora::services::background::background_service(
         "http-cache-index-cleanup",
         index_cleanup,
@@ -236,5 +253,6 @@ pub fn run_server(
     server.run(RunArgs {
         shutdown_signal: Box::new(performance.shutdown_watch(reloading.clone())),
     });
+    drop(h3_server);
     Ok(reloading.load(Ordering::Acquire))
 }

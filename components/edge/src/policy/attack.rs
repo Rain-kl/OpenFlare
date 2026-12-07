@@ -259,6 +259,7 @@ impl Detector {
             &uri,
             &context.method,
             match version {
+                http::Version::HTTP_3 => "HTTP/3.0",
                 http::Version::HTTP_2 => "HTTP/2.0",
                 http::Version::HTTP_10 => "HTTP/1.0",
                 _ => "HTTP/1.1",
@@ -980,9 +981,11 @@ mod tests {
             body: br#"{"title":"Quarterly plan","items":["design","review"]}"#.to_vec(),
             ..RequestContext::default()
         };
-        let result = strict.inspect(&request, &headers, Version::HTTP_2, true).unwrap();
-        assert!(result.matches.is_empty());
-        assert!(!result.blocked);
+        for version in [Version::HTTP_2, Version::HTTP_3] {
+            let result = strict.inspect(&request, &headers, version, true).unwrap();
+            assert!(result.matches.is_empty());
+            assert!(!result.blocked);
+        }
     }
 
     #[test]

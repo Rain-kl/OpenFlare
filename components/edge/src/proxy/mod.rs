@@ -1,5 +1,6 @@
 pub(crate) mod cache;
 pub(crate) mod compute_paths;
+mod http3;
 mod listener;
 mod request;
 mod request_preview;
@@ -48,6 +49,7 @@ pub struct RequestLogContext {
     remote_compute: Option<compute_paths::RemoteRequest>,
     remote_ip: String,
     https: bool,
+    http3: bool,
     request_header_bytes: usize,
     request_limit: u64,
     request_bytes: u64,
@@ -86,6 +88,7 @@ impl Default for RequestLogContext {
             remote_compute: None,
             remote_ip: String::new(),
             https: false,
+            http3: false,
             request_header_bytes: 0,
             request_limit: 0,
             request_bytes: 0,
@@ -162,6 +165,8 @@ pub struct ProxyService {
     pow: policy::PowState,
     access_logs: AccessLogBuffer,
     offline_tls: Option<crate::offline_tls::OfflineTls>,
+    http3_relay_secret: Option<Arc<str>>,
+    http3_port: Option<u16>,
     performance: LivePolicy,
     tunnel_routing: LiveTunnelRouting,
     tunnel_ingress: Arc<crate::runtime::tunnel_ingress::TunnelIngress>,

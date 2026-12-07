@@ -10,6 +10,8 @@ STATE_DIR="/var/lib/openflare-edge"
 INSTALL_DIR="/opt/openflare-edge"
 HTTP_LISTEN="0.0.0.0:80"
 TLS_LISTEN="0.0.0.0:443"
+HTTP3_LISTEN=""
+HTTP3_ADVERTISE_PORT=""
 OFC_PEER_PORT="19943"
 OFFLINE_TLS_KEY_FILE=""
 OFFLINE_TLS_LEASE_SECS="3600"
@@ -39,6 +41,8 @@ Options:
   --state-dir DIR                Default: /var/lib/openflare-edge
   --http-listen ADDR             Default: 0.0.0.0:80
   --tls-listen ADDR              Default: 0.0.0.0:443; use "none" to disable TLS
+  --http3-listen ADDR            Opt-in HTTP/3 UDP listener (requires HTTPS/TCP)
+  --http3-advertise-port PORT    Public UDP port for Alt-Svc behind NAT (optional)
   --ofc-peer-port PORT          OFC QUIC UDP listener (default: 19943)
   --offline-tls-key-file PATH   Existing per-node 32-byte key outside state dir (opt-in)
   --offline-tls-lease-secs SEC  Offline TLS trust lease (default: 3600, max: 604800)
@@ -112,6 +116,8 @@ while [[ $# -gt 0 ]]; do
     --state-dir) STATE_DIR="$2"; shift 2 ;;
     --http-listen) HTTP_LISTEN="$2"; shift 2 ;;
     --tls-listen) TLS_LISTEN="$2"; shift 2 ;;
+    --http3-listen) HTTP3_LISTEN="$2"; shift 2 ;;
+    --http3-advertise-port) HTTP3_ADVERTISE_PORT="$2"; shift 2 ;;
     --ofc-peer-port) OFC_PEER_PORT="$2"; shift 2 ;;
     --offline-tls-key-file) OFFLINE_TLS_KEY_FILE="$2"; shift 2 ;;
     --offline-tls-lease-secs) OFFLINE_TLS_LEASE_SECS="$2"; shift 2 ;;
@@ -122,6 +128,13 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ "$OFC_PEER_PORT" =~ ^[0-9]{1,5}$ ]] && (( 10#$OFC_PEER_PORT >= 1 && 10#$OFC_PEER_PORT <= 65535 )) || die "invalid OFC UDP port"
+[[ -z "$HTTP3_LISTEN" || "$TLS_LISTEN" != none ]] || die "HTTP/3 requires HTTPS/TCP"
+[[ -z "$HTTP3_ADVERTISE_PORT" || -n "$HTTP3_LISTEN" ]] || die "--http3-advertise-port requires --http3-listen"
+if [[ -n "$HTTP3_ADVERTISE_PORT" ]]; then
+  [[ "$HTTP3_ADVERTISE_PORT" =~ ^[0-9]{1,5}$ ]] &&
+    (( 10#$HTTP3_ADVERTISE_PORT >= 1 && 10#$HTTP3_ADVERTISE_PORT <= 65535 )) ||
+    die "invalid public HTTP/3 port"
+fi
 [[ "$OFFLINE_TLS_LEASE_SECS" =~ ^[0-9]{1,6}$ ]] &&
   (( 10#$OFFLINE_TLS_LEASE_SECS >= 1 && 10#$OFFLINE_TLS_LEASE_SECS <= 604800 )) ||
   die "offline TLS lease must be between 1 and 604800 seconds"
@@ -240,11 +253,13 @@ service_ready() {
     grep -Fq '"binary_version":"'${VERSION#edge-v}'"' "$STATE_DIR/ready.json"
 }
 
-for value in "$SERVER_URL" "$INSTALL_TOKEN_FILE" "$STATE_DIR" "$HTTP_LISTEN" "$TLS_LISTEN" "$OFFLINE_TLS_KEY_FILE"; do
+for value in "$SERVER_URL" "$INSTALL_TOKEN_FILE" "$STATE_DIR" "$HTTP_LISTEN" "$TLS_LISTEN" "$HTTP3_LISTEN" "$OFFLINE_TLS_KEY_FILE"; do
   [[ "$value" != *[[:space:]\'\"*?\[\]\{\}\$\`\;\&\|\<\>\#]* ]] || die "argument contains unsupported shell or systemd characters: $value"
 done
 RUN_ARGS=(run --server-url "$SERVER_URL" --token-type "$TOKEN_TYPE" --token-file "$INSTALL_TOKEN_FILE" --state-dir "$STATE_DIR" --http-listen "$HTTP_LISTEN")
 if [[ "$TLS_LISTEN" != "none" ]]; then RUN_ARGS+=(--tls-listen "$TLS_LISTEN"); fi
+if [[ -n "$HTTP3_LISTEN" ]]; then RUN_ARGS+=(--http3-listen "$HTTP3_LISTEN"); fi
+if [[ -n "$HTTP3_ADVERTISE_PORT" ]]; then RUN_ARGS+=(--http3-advertise-port "$HTTP3_ADVERTISE_PORT"); fi
 if [[ -n "$OFFLINE_TLS_KEY_FILE" ]]; then
   RUN_ARGS+=(--offline-tls-key-file "$OFFLINE_TLS_KEY_FILE" --offline-tls-lease-secs "$OFFLINE_TLS_LEASE_SECS")
 fi

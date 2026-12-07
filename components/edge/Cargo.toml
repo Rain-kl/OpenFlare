@@ -14,7 +14,7 @@ pingora-error = "0.9.1"
 pingora-http = "0.9.1"
 http = "1"
 rand = "0.8"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls-native-roots"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 semver = "1"
@@ -23,7 +23,9 @@ sha2 = "0.10"
 hex = "0.4"
 lru = "0.18"
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
-socket2 = "0.6"
+h3 = "0.0.8"
+h3-quinn = "0.0.10"
+socket2 = { version = "0.6", features = ["all"] }
 rustix = { version = "1.1", features = ["fs"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 openssl = "0.10"

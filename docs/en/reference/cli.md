@@ -115,6 +115,8 @@ openflare-edge probe-worker --idle-timeout-secs 300
 | `--state-dir` | `path` | yes | none | Persistent storage and snapshot state directory (e.g. `/var/lib/openflare-edge`) |
 | `--http-listen` | `string` | no | `127.0.0.1:8080` | HTTP listening socket (`0.0.0.0:80` in systemd services) |
 | `--tls-listen` | `string` | no | empty | HTTPS/TLS listening socket (`0.0.0.0:443` in systemd services) |
+| `--http3-listen` | `string` | no | empty | Experimental HTTP/3 UDP socket; requires `--tls-listen`, no default UDP port |
+| `--http3-advertise-port` | `u16` | no | UDP listener port | Public HTTP/3 UDP port for the `Alt-Svc` advertisement when behind NAT |
 | `--upgrade` | `bool` | no | `false` | Upgrade mode; requires restoring existing active snapshot |
 
 ### 2. Build, Lint, and Test Targets
