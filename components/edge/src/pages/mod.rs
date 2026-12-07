@@ -16,6 +16,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 use zip::ZipArchive;
 
@@ -23,6 +24,7 @@ const MAX_PACKAGE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_FILES: usize = 1000;
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+const RETIRED_RELEASE_DRAIN: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Debug, Clone, Deserialize)]
 struct ApiResponse<T> {
@@ -86,6 +88,9 @@ pub struct PagesSyncer {
     client: Client,
     pages_dir: PathBuf,
     block_cache: Arc<openflare_ofc::Cache>,
+    // Cold starts cannot prove when a legacy release was retired. Give all
+    // in-flight readers a fresh drain period, even if its directory is old.
+    started_at: Instant,
 }
 
 impl PagesSyncer {
@@ -102,6 +107,7 @@ impl PagesSyncer {
             client,
             pages_dir,
             block_cache,
+            started_at: Instant::now(),
         }
     }
 
@@ -239,6 +245,11 @@ impl PagesSyncer {
     pub(crate) async fn reclaim_obsolete_release(
         &self, project: u64, published: &str, previous: Option<&str>,
     ) -> Result<bool> {
+        // Missing historical retirement timestamps are possible on upgrade.
+        // In-memory startup grace costs no inode and restarts conservatively.
+        if self.started_at.elapsed() < RETIRED_RELEASE_DRAIN {
+            return Ok(false);
+        }
         let pages = self.pages_dir.clone();
         let published = published.to_owned();
         let previous = previous.map(str::to_owned);
@@ -294,28 +305,44 @@ fn promote_release(staging: &Path, release: &Path) -> Result<()> {
     Ok(())
 }
 
-// Per-project switch timestamps are committed before publishing a new pointer.
-// A missing marker at upgrade time delays cleanup instead of guessing when a
-// legacy release last served requests.
-fn record_project_switch(pages: &Path, project: u64) -> Result<()> {
+// Before the published pointer changes, update the outgoing immutable release
+// directory's mtime. Unlike a new sidecar marker this consumes no inode, and
+// repeated publishes affect only the version being retired. Failed metadata
+// updates abort publication rather than risk deleting a recently used root.
+pub(super) fn record_release_retirement(pages: &Path, project: u64, hash: &str) -> Result<()> {
+    anyhow::ensure!(releases::valid_hash(hash), "invalid retiring Pages release hash");
     let Some(directory) = open_legacy_releases_dir(pages, project)? else {
         return Ok(());
     };
-    crate::config::persist_private_json(&directory.join(".last-publish"), &true)
+    let release = directory.join(hash);
+    match fs::symlink_metadata(&release) {
+        Ok(metadata) if metadata.is_dir() => {
+            use std::os::unix::fs::OpenOptionsExt;
+            let handle = File::options()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+                .open(&release)?;
+            handle.set_times(fs::FileTimes::new().set_modified(std::time::SystemTime::now()))?;
+            handle.sync_all()?;
+        }
+        Ok(_) => bail!("retiring Pages release must be a regular directory"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
 }
 
 // Legacy Pages updates have a single published hash, but older directories
 // used to accumulate indefinitely. Keep the published and snapshot-pinned
-// releases plus the two newest generations. Each deletion requires the
-// retired directory itself to have passed the drain window, independent of
-// unrelated projects updating the shared releases.json pointer.
+// releases plus the two most recently touched generations. Each deletion requires the
+// retired directory itself to have aged past the drain window, independent
+// of later deployments or unrelated projects.
 fn reclaim_obsolete_release(
     pages: &Path,
     project: u64,
     published: &str,
     previous: Option<&str>,
 ) -> Result<bool> {
-    const DRAIN: std::time::Duration = std::time::Duration::from_secs(15 * 60);
     let pointer = pages.join("releases.json");
     match fs::symlink_metadata(&pointer) {
         Ok(metadata) if metadata.is_file() => (),
@@ -336,21 +363,9 @@ fn reclaim_obsolete_release(
     let Some(directory) = open_legacy_releases_dir(pages, project)? else {
         return Ok(false);
     };
-    // Materialization time is not retirement time: an old revision may have
-    // been switched out seconds ago. Other projects cannot reset this clock.
-    let marker = directory.join(".last-publish");
-    let changed = match fs::symlink_metadata(&marker) {
-        Ok(metadata) if metadata.is_file() => metadata.modified()?,
-        Ok(_) => bail!("Pages publication marker must be a regular file"),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            record_project_switch(pages, project)?;
-            return Ok(false);
-        }
-        Err(error) => return Err(error.into()),
-    };
-    if !changed.elapsed().is_ok_and(|age| age >= DRAIN) {
-        return Ok(false);
-    }
+    // A retired directory's mtime is refreshed before its pointer is changed.
+    // Do not gate cleanup on the shared pointer or a per-project last-publish
+    // marker: either would make older versions depend on later deployments.
     let mut releases = Vec::new();
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
@@ -362,8 +377,9 @@ fn reclaim_obsolete_release(
         let modified = entry.metadata()?.modified()?;
         releases.push((name.to_owned(), modified, entry.path()));
     }
-    // Preserve the most recent two materializations independently of the
-    // current snapshot, so a recently superseded release remains available.
+    // Preserve the two most recently materialized or retired generations
+    // independently of the current snapshot, so a recently superseded root
+    // remains available even if it is older than its new published neighbor.
     releases.sort_by(|left, right| right.1.cmp(&left.1));
     let candidates: Vec<_> = releases
         .into_iter()
@@ -371,7 +387,7 @@ fn reclaim_obsolete_release(
         .rev()
         .filter(|(index, (hash, modified, _))| {
             *index >= 2 && hash != published && previous != Some(hash.as_str())
-                && modified.elapsed().is_ok_and(|age| age >= DRAIN)
+                && modified.elapsed().is_ok_and(|age| age >= RETIRED_RELEASE_DRAIN)
         })
         .collect();
     if candidates.is_empty() {
@@ -1010,10 +1026,6 @@ mod tests {
             &std::collections::HashMap::from([(7, published)])
         ).unwrap()).unwrap();
 
-        record_project_switch(&pages, 7).unwrap();
-        File::open(releases.join(".last-publish")).unwrap().set_times(
-            fs::FileTimes::new().set_modified(stale_time),
-        ).unwrap();
 
         // A newly published pointer for any project must not postpone safe
         // cleanup when this project's old release directories already aged.
@@ -1057,10 +1069,6 @@ mod tests {
         File::open(pages.join("releases.json")).unwrap().set_times(
             fs::FileTimes::new().set_modified(stale_time),
         ).unwrap();
-        record_project_switch(&pages, 7).unwrap();
-        File::open(releases.join(".last-publish")).unwrap().set_times(
-            fs::FileTimes::new().set_modified(stale_time),
-        ).unwrap();
         let previous = paths[1].file_name().unwrap().to_str().unwrap();
         let old_snapshot_hash = paths[0].file_name().unwrap().to_str().unwrap();
         fs::write(
@@ -1078,15 +1086,103 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn legacy_release_switch_waits_for_project_drain_not_materialization_age() {
+    async fn retirement_clock_is_per_release_and_creates_no_marker_inode() {
         use std::time::{Duration, SystemTime};
         let root = tempfile::tempdir().unwrap();
         let pages = root.path().join("pages");
         let directory = pages.join("projects/7/releases");
         fs::create_dir_all(&directory).unwrap();
         let stale = SystemTime::now() - Duration::from_secs(3600);
-        let hashes: Vec<_> = (0..5)
-            .map(|id| ((b'a' + id) as char).to_string().repeat(64))
+        let hashes: Vec<_> = (0..6)
+            .map(|index| ((b'a' + index) as char).to_string().repeat(64))
+            .collect();
+        for (index, hash) in hashes.iter().enumerate() {
+            let path = directory.join(hash);
+            fs::create_dir(&path).unwrap();
+            File::open(&path).unwrap().set_times(
+                fs::FileTimes::new().set_modified(stale + Duration::from_secs(index as u64)),
+            ).unwrap();
+        }
+        let old = &hashes[0];
+        let current = &hashes[5];
+        fs::write(pages.join("releases.json"), serde_json::to_vec(
+            &std::collections::HashMap::from([(7, old)])
+        ).unwrap()).unwrap();
+        let state = PagesReleases::open(root.path(), None);
+        let entries_before = fs::read_dir(&directory).unwrap().count();
+        state.replace(std::collections::HashMap::from([(7, current.clone())])).await.unwrap();
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), entries_before,
+            "retirement must not create another inode");
+        assert!(!directory.join(".last-publish").exists());
+        assert!(fs::metadata(directory.join(old)).unwrap().modified().unwrap()
+            .elapsed().unwrap() < RETIRED_RELEASE_DRAIN);
+        // Reclamation may remove older generations but not the just-retired root.
+        assert!(reclaim_obsolete_release(&pages, 7, current, None).unwrap());
+        assert!(directory.join(old).exists());
+        // Simulate expiry of that *specific* release, then a later publication.
+        File::open(directory.join(old)).unwrap().set_times(
+            fs::FileTimes::new().set_modified(stale),
+        ).unwrap();
+        state.replace(std::collections::HashMap::from([
+            (7, current.clone()), (8, "f".repeat(64)),
+        ])).await.unwrap();
+        assert!(reclaim_obsolete_release(&pages, 7, current, None).unwrap());
+        assert!(!directory.join(old).exists(),
+            "an unrelated publication must not reset an older release's drain");
+        assert!(directory.join(current).exists());
+    }
+
+    #[tokio::test]
+    async fn frequent_same_project_publications_do_not_starve_retired_releases() {
+        use std::time::{Duration, SystemTime};
+        let root = tempfile::tempdir().unwrap();
+        let pages = root.path().join("pages");
+        let directory = pages.join("projects/7/releases");
+        fs::create_dir_all(&directory).unwrap();
+        let stale = SystemTime::now() - Duration::from_secs(3600);
+        let hashes: Vec<_> = (0..6)
+            .map(|index| ((b'a' + index) as char).to_string().repeat(64))
+            .collect();
+        for (index, hash) in hashes.iter().enumerate() {
+            let path = directory.join(hash);
+            fs::create_dir(&path).unwrap();
+            File::open(&path).unwrap().set_times(
+                fs::FileTimes::new().set_modified(stale + Duration::from_secs(index as u64)),
+            ).unwrap();
+        }
+        fs::write(pages.join("releases.json"), serde_json::to_vec(
+            &std::collections::HashMap::from([(7, &hashes[0])])
+        ).unwrap()).unwrap();
+        let state = PagesReleases::open(root.path(), None);
+        state.replace(std::collections::HashMap::from([(7, hashes[1].clone())])).await.unwrap();
+        // The retiring A directory is old on disk but must be protected now.
+        assert!(fs::metadata(directory.join(&hashes[0])).unwrap().modified().unwrap()
+            .elapsed().unwrap() < RETIRED_RELEASE_DRAIN);
+        // After its individual drain period has elapsed, newer B/C retirements
+        // must not reset A's age, even with repeated same-project deployments.
+        File::open(directory.join(&hashes[0])).unwrap().set_times(
+            fs::FileTimes::new().set_modified(stale),
+        ).unwrap();
+        state.replace(std::collections::HashMap::from([(7, hashes[2].clone())])).await.unwrap();
+        state.replace(std::collections::HashMap::from([(7, hashes[3].clone())])).await.unwrap();
+        assert!(reclaim_obsolete_release(&pages, 7, &hashes[3], None).unwrap());
+        assert!(!directory.join(&hashes[0]).exists(),
+            "frequent publishes must not indefinitely preserve an old candidate");
+        assert!(directory.join(&hashes[1]).exists());
+        assert!(directory.join(&hashes[2]).exists());
+        assert!(directory.join(&hashes[3]).exists());
+    }
+
+    #[tokio::test]
+    async fn cold_start_delays_legacy_cleanup_without_writing_a_marker() {
+        use std::time::{Duration, SystemTime};
+        let root = tempfile::tempdir().unwrap();
+        let pages = root.path().join("pages");
+        let directory = pages.join("projects/7/releases");
+        fs::create_dir_all(&directory).unwrap();
+        let stale = SystemTime::now() - Duration::from_secs(3600);
+        let hashes: Vec<_> = (0..4)
+            .map(|index| ((b'a' + index) as char).to_string().repeat(64))
             .collect();
         for hash in &hashes {
             let path = directory.join(hash);
@@ -1095,30 +1191,19 @@ mod tests {
                 fs::FileTimes::new().set_modified(stale),
             ).unwrap();
         }
-        let old = &hashes[0];
-        let current = &hashes[4];
+        let published = &hashes[3];
         fs::write(pages.join("releases.json"), serde_json::to_vec(
-            &std::collections::HashMap::from([(7, old)])
+            &std::collections::HashMap::from([(7, published)])
         ).unwrap()).unwrap();
-        let state = PagesReleases::open(root.path(), None);
-        state.replace(std::collections::HashMap::from([(7, current.clone())])).await.unwrap();
-        assert!(!reclaim_obsolete_release(&pages, 7, current, None).unwrap(),
-            "fresh publication must protect even hour-old materializations");
-        assert!(directory.join(old).exists());
-        // An unrelated project publication must not extend project 7's window.
-        File::open(directory.join(".last-publish")).unwrap().set_times(
-            fs::FileTimes::new().set_modified(stale),
-        ).unwrap();
-        state.replace(std::collections::HashMap::from([
-            (7, current.clone()), (8, "f".repeat(64)),
-        ])).await.unwrap();
-        assert!(reclaim_obsolete_release(&pages, 7, current, None).unwrap());
-        let retained = fs::read_dir(&directory).unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
-            .filter(|name| releases::valid_hash(name))
-            .count();
-        assert_eq!(retained, 4, "eligible old revision must eventually be pruned");
-        assert!(directory.join(current).exists());
+        let cache = Arc::new(openflare_ofc::Cache::new(Default::default(), Default::default()));
+        let mut syncer = PagesSyncer::new(
+            "http://127.0.0.1:1".into(), "fixture".into(),
+            Client::builder().no_proxy().build().unwrap(), pages.clone(), cache,
+        );
+        assert!(!syncer.reclaim_obsolete_release(7, published, None).await.unwrap());
+        assert!(!directory.join(".last-publish").exists());
+        syncer.started_at = Instant::now() - RETIRED_RELEASE_DRAIN;
+        assert!(syncer.reclaim_obsolete_release(7, published, None).await.unwrap());
     }
 
     #[test]
