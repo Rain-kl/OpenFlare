@@ -1,5 +1,6 @@
 """Portable, bounded launcher tests; no Docker daemon or persistent data."""
 import os
+import shlex
 from pathlib import Path
 import subprocess
 import tempfile
@@ -178,10 +179,13 @@ class ValkeyStorageModeTest(unittest.TestCase):
                 ("AOF appendonly.aof is not valid. Use the --fix option to try fixing it.", 1),
                 ("Failed to read from AOF appendonly.aof, aborting...", 1),
                 ("AOF appendonly.aof format error", 0),
+                ("0x            12ab: Expected prefix '$', got: '!'", 0),
+                ("0x0: Expected prefix '*', got: '?'", 0),
+                ("0x12: Expected to read 6 bytes, got 2 bytes", 1),
             ):
                 with self.subTest(output=output):
                     checker.write_text(
-                        "#!/bin/sh\nprintf '%s\\n' " + repr(output) + "\nexit 1\n"
+                        "#!/bin/sh\nprintf '%s\\n' " + shlex.quote(output) + "\nexit 1\n"
                     )
                     checker.chmod(0o700)
                     result = subprocess.run(

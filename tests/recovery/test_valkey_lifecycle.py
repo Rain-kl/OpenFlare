@@ -107,6 +107,16 @@ exit "$status"
         self.log.seek(0)
         self.fail(f"{message}: {self.log.read()}")
 
+    def wait_for_pressure_log(self, after):
+        # Observe the lifecycle monitor itself, not just a separate healthcheck.
+        # Old disk-pressure code could pass an immediate health assertion
+        # before its own periodic loop had stopped the live broker.
+        def observed():
+            self.log.flush()
+            output = (self.root / "lifecycle.log").read_bytes()[after:]
+            return b"disk reserve low; leaving Valkey running" in output
+        self.until(observed, "lifecycle monitor did not observe disk pressure")
+
     def stop(self):
         if self.process is not None and self.process.poll() is None:
             self.process.terminate()
@@ -117,8 +127,10 @@ exit "$status"
         self.until(self.ping, "initial server did not start")
         self.assertEqual(self.health(), 0)
         self.assertEqual(self.cli("SET", "guard:test", "durable").stdout.strip(), "OK")
+        log_offset = (self.root / "lifecycle.log").stat().st_size
         self.set_free(4 * GIB)
         self.until(lambda: self.health() != 0, "Valkey did not report low disk space")
+        self.wait_for_pressure_log(log_offset)
         self.assertTrue(self.ping(), "healthy live broker was terminated under low disk")
         self.assertIsNone(self.process.poll())
         self.set_free(8 * GIB)
@@ -160,6 +172,25 @@ exit "$status"
         self.until(self.ping, "recovered store did not restart")
         self.assertEqual(self.cli("GET", "openflare:valkey:recovery").stdout.strip(), event)
         self.assertEqual(len(list(self.data.glob(".openflare-quarantine.*"))), 1)
+
+    def test_corrupt_bulk_prefix_is_quarantined_without_losing_original(self):
+        self.start()
+        self.until(self.ping, "initial server did not start")
+        self.assertEqual(self.cli("SET", "guard:bulk", "durable").stdout.strip(), "OK")
+        self.stop()
+        self.assertEqual(self.process.returncode, 0)
+        (increment,) = (self.data / "appendonlydir").glob("*.incr.aof")
+        original = increment.read_bytes()
+        self.assertIn(b"\r\n$", original)
+        damaged = original.replace(b"\r\n$", b"\r\n!", 1)
+        increment.write_bytes(damaged)
+        self.start()
+        self.until(self.ping, "corrupted bulk prefix did not recover", timeout=60)
+        event = self.cli("GET", "openflare:valkey:recovery").stdout.strip()
+        self.assertTrue(event.startswith("./.openflare-quarantine."), event)
+        archived = self.data / event / "appendonlydir" / increment.name
+        self.assertEqual(archived.read_bytes(), damaged)
+        self.assertEqual(self.cli("GET", "guard:bulk").stdout.strip(), "")
 
     def test_missing_aof_is_not_classified_as_corruption(self):
         self.start()
@@ -268,9 +299,10 @@ exit "$status"
             # Cross the stop threshold *while AOF remains unwritable*.
             # The old implementation terminated Valkey and could lose already
             # acknowledged but unflushed Asynq jobs at this exact boundary.
+            log_offset = (self.root / "lifecycle.log").stat().st_size
             self.set_free(4 * GIB)
             self.until(lambda: self.health() != 0, "low disk was not reported")
-            time.sleep(0.3)
+            self.wait_for_pressure_log(log_offset)
             # Valkey deliberately returns MISCONF to PING while its AOF is
             # unwritable. That is a fail-closed response, not an exited process.
             self.assertIsNone(self.process.poll(), "wrapper exited with AOF still unwritable")
@@ -607,8 +639,10 @@ exec "$TEST_BIN/valkey-server" --bind 127.0.0.1 --port "$TEST_PORT" --unixsocket
         # A healthy broker stays live at the low-space threshold, rather
         # than risking buffered acknowledged AOF writes on SIGTERM.
         unredeemed = solve(challenge())
+        log_offset = (self.root / "lifecycle.log").stat().st_size
         self.set_free(4 * GIB)
         self.until(lambda: self.health() != 0, "Valkey did not report disk pressure")
+        self.wait_for_pressure_log(log_offset)
         self.assertTrue(self.ping(), "Valkey was stopped despite unflushed writes")
         self.assertIsNone(app.poll(), "Control Plane exited during ordinary disk pressure")
         # Cap challenges/redeems moved to the primary SQL database, so

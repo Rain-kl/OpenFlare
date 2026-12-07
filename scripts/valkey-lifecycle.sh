@@ -73,8 +73,9 @@ confirmed_corruption() {
     fi
     if report=$("$checker" "$file" 2>&1); then return 1; fi
     # A generic "is not valid" can also follow a short read caused by EIO.
-    # Only explicit format/signature/checksum failures permit quarantine.
-    printf '%s\n' "$report" | grep -Eq '^AOF .* format error|Invalid AOF manifest file format|RDB CRC error|Wrong signature trying to load DB from file'
+    # Quarantine only explicit format/signature/checksum or RESP prefix errors.
+    printf '%s\n' "$report" | grep -Eq '^AOF .* format error|Invalid AOF manifest file format|RDB CRC error|Wrong signature trying to load DB from file' ||
+        printf '%s\n' "$report" | grep -Eq "^0x[[:xdigit:] ]+: Expected prefix '[*$]', got: '[^']+'$"
 }
 
 # A completed quarantine marker proves that any files back at the active
