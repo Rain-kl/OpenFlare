@@ -14,6 +14,7 @@ on:
       - components/shared/edgeassets/**
       - components/tunnel/**
       - scripts/*-openflare-edge.sh
+      - docker/entrypoints/edge-entrypoint.sh
       - .github/workflows/test-openflare-edge.yml
   push:
     branches: [main, canary]
@@ -30,6 +31,7 @@ on:
       - components/shared/edgeassets/**
       - components/tunnel/**
       - scripts/*-openflare-edge.sh
+      - docker/entrypoints/edge-entrypoint.sh
       - .github/workflows/test-openflare-edge.yml
   workflow_dispatch:
 
@@ -71,6 +73,7 @@ jobs:
             bash -n "$script"
           done
           grep -Fx 'Type=notify' scripts/install-openflare-edge.sh
+          sh -n docker/entrypoints/edge-entrypoint.sh
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
@@ -101,7 +104,16 @@ jobs:
       - name: Build and test native runtime
         env:
           TARGET: ${{ matrix.target }}
+          # Native H3 smoke runs on both architectures. Test UDP port translation
+          # and loss on amd64; SO_REUSEPORT overlap remains a manual gate.
+          OPENFLARE_H3_NETWORK_TESTS: ${{ matrix.arch == 'amd64' && '1' || '0' }}
         run: |
           cargo build --locked --manifest-path "$CARGO_MANIFEST" --target "$TARGET"
           binary="components/edge/target/${TARGET}/debug/openflare-edge"
           python3 components/edge/tests/runtime_smoke.py "$binary"
+          # Give the extensive request-body matrix a fresh Controller and Edge
+          # rather than inheriting sockets/state from hot-upgrade recovery tests.
+          python3 components/edge/tests/runtime_smoke.py "$binary" --request-body-matrix
+          cargo build --locked --manifest-path "$CARGO_MANIFEST" --target "$TARGET" --example http3_probe
+          python3 components/edge/tests/http3_runtime.py "$binary" \
+            "components/edge/target/${TARGET}/debug/examples/http3_probe"

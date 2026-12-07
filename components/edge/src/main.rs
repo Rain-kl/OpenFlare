@@ -61,6 +61,12 @@ enum Command {
         http_listen: String,
         #[arg(long)]
         tls_listen: Option<String>,
+        /// Opt-in HTTP/3 UDP socket, normally the same port as HTTPS/TCP.
+        #[arg(long)]
+        http3_listen: Option<String>,
+        /// Externally advertised UDP port when NAT maps HTTP/3 to a container port.
+        #[arg(long)]
+        http3_advertise_port: Option<u16>,
         /// Independently provisioned 32-byte encryption key for optional offline TLS.
         #[arg(long)]
         offline_tls_key_file: Option<PathBuf>,
@@ -145,6 +151,8 @@ fn main() -> Result<()> {
             state_dir,
             http_listen,
             tls_listen,
+            http3_listen,
+            http3_advertise_port,
             offline_tls_key_file,
             offline_tls_lease_secs,
             ofc_peer_port,
@@ -167,7 +175,27 @@ fn main() -> Result<()> {
                 offline_tls_lease_secs,
                 &server_url,
             )?;
-            let listeners = runtime::Listeners::new(&http_listen, tls_listen.as_deref())?;
+            let mut listeners = runtime::Listeners::new(&http_listen, tls_listen.as_deref())?;
+            if let Some(address) = http3_listen.as_deref() {
+                anyhow::ensure!(
+                    listeners.tls.is_some(),
+                    "HTTP/3 requires an HTTPS/TCP listener"
+                );
+                listeners.http3 = Some(runtime::parse_listener(address)?);
+                listeners.http3_ready = Some(std::sync::Arc::new(
+                    std::sync::atomic::AtomicBool::new(false),
+                ));
+                anyhow::ensure!(
+                    http3_advertise_port != Some(0),
+                    "invalid HTTP/3 advertised port"
+                );
+                listeners.http3_advertise_port = http3_advertise_port;
+            } else {
+                anyhow::ensure!(
+                    http3_advertise_port.is_none(),
+                    "HTTP/3 advertise port requires --http3-listen"
+                );
+            }
             let spool = telemetry::AccessLogSpool::persistent(&state_dir);
             let control = control::Runtime::new(
                 server_url,

@@ -124,8 +124,13 @@ def _verify_pages_and_ofpd(smoke: SmokeEdge):
     server.pages = archive, second_release
     active_ofpd = path / "pages" / "ofpd-releases.json"
     wait_for(lambda: active_ofpd.is_file() and json.loads(active_ofpd.read_text())["10"]["deployment_id"] == 2)
-    assert "pages-delivery.v1" in server.pulls
-    assert server.direct_ofpd_reads and server.pages_origin_grants == [2]
+    wait_for(lambda: "pages-delivery.v1" in server.pulls)
+    # The catalog is committed before the asynchronous OFPD origin grant and
+    # first direct read. The legacy Pages archive also serves /index.html, so
+    # reading / alone does *not* guarantee an OFPD fetch. Exercise a file only
+    # present in the new OFPD deployment before asserting Controller callbacks.
+    wait_for(lambda: request("pages.edge.test", "/dir/", headers=BASIC_AUTH)[3] == "nested", seconds=18)
+    wait_for(lambda: server.direct_ofpd_reads and server.pages_origin_grants == [2], seconds=18)
     after_publish = len(server.ofpd_reads)
     page_sha = hashlib.sha256(b"second page").hexdigest()
     assert request("pages.edge.test", headers=BASIC_AUTH, head=True)[0] == 200
@@ -209,12 +214,14 @@ def _verify_pages_and_ofpd(smoke: SmokeEdge):
         gate.set()
         server.ofpd_gate = None
     assert any(version == 2 and first == first_offset + 4 * OFPD_BLOCK for version, first, _ in server.ofpd_reads)
-    assert request("pages.edge.test", headers=BASIC_AUTH)[3] == "third page"
+    # A persisted OFPD release marker may precede the in-memory serving
+    # snapshot swap. Verify the new deployment through the real request path.
+    wait_for(lambda: request("pages.edge.test", headers=BASIC_AUTH)[3] == "third page", seconds=18)
     rollback = dict(second_delivery, release_sequence=4, modified_unix=1700000002)
     server.pages_retiring = [dict(project_id=10, deployment_id=3, read_until=int(time.time()) + 900)]
     server.pages = archive, dict(second_release, ofpd_release=rollback)
     wait_for(lambda: json.loads(active_ofpd.read_text())["10"]["release_sequence"] == 4)
-    assert request("pages.edge.test", headers=BASIC_AUTH)[3] == "second page"
+    wait_for(lambda: request("pages.edge.test", headers=BASIC_AUTH)[3] == "second page", seconds=18)
     _, unreadable_description, _ = make_ofpd({"index.html": b"unreadable candidate"})
     unreadable_archive, unreadable_metadata = make_pages(4, b"unreadable candidate")
     unreadable_delivery = dict(
@@ -421,8 +428,12 @@ def _verify_cache_and_hot_reload(smoke: SmokeEdge, first_offset: int):
     policy["ofc_disk_capacity_mib"] = 64
     policy["cache_max_object_mib"] = 1
     policy["ofc_memory_capacity_mib"] = 1
+    # Do not let a near-expired periodic heartbeat mask a dropped async wake.
+    # The worker restart closes the old control WebSocket; wait for its new
+    # incarnation before sending any subsequent config_changed notification.
+    previous_control_ws = server.config_ws
     server.performance = policy
-    server.heartbeat_interval = 10_000
+    server.heartbeat_interval = 300_000
     smoke.wake()
 
     def has_worker_threads(expected):
@@ -432,10 +443,17 @@ def _verify_cache_and_hot_reload(smoke: SmokeEdge, first_offset: int):
     assert wait_for(lambda: has_worker_threads(2), seconds=8)
     assert smoke.edge.poll() is None
     wait_for(lambda: smoke.http_route()[0] == 301)
+    wait_for(lambda: server.config_ws is not None and server.config_ws is not previous_control_ws,
+             seconds=15)
     state_file = path / "performance-policy.json"
     assert json.loads(state_file.read_text())["settings"]["threads"] == 2
     wait_for(lambda: (path / "ofc").is_dir())
     wait_for(lambda: request("cache.edge.test", "/cache-test")[0] == 200)
+    # Origin response completion and OFC cache-fill commit are asynchronous.
+    # Probe the same object with only-if-cached before asserting origin reuse;
+    # a cache miss returns 504 without generating another origin request.
+    wait_for(lambda: request("cache.edge.test", "/cache-test",
+                             headers=("Cache-Control: only-if-cached",))[0] == 200, seconds=10)
     assert request("cache.edge.test", "/cache-test")[0] == 200
     assert smoke.origin_server.origins["/cache-test"] == 1
     for bucket in ("first", "second"):
@@ -459,12 +477,26 @@ def _verify_cache_and_hot_reload(smoke: SmokeEdge, first_offset: int):
     files = wait_for(lambda: set((path / "ofc").glob("*.ofc")))
     assert not (path / "http-cache").exists()
     assert not (path / "http-cache-ofc").exists()
+    # The existence of an OFC segment does not prove this particular object
+    # has completed its asynchronous fill. `only-if-cached` is a read-only
+    # cache probe: a miss returns 504 without contacting the origin.
+    wait_for(lambda: request("cache.edge.test", "/disk-restart",
+                             headers=("Cache-Control: only-if-cached",))[0] == 200, seconds=10)
     assert request("cache.edge.test", "/disk-restart")[0] == 200
     assert smoke.origin_server.origins["/disk-restart"] == 1
-    for language in ("en", "zh", "en", "zh"):
+    for language in ("en", "zh"):
+        headers = (f"Accept-Language: {language}",)
+        response = request("cache.edge.test", "/disk-stream", headers=headers)
+        assert response[0] == 200 and response[3] == (language + "\n") * (OFPD_BLOCK + 17)
+        # A completed origin response is not proof that the Vary-specific
+        # OFC fill is committed. A read-only hit must succeed before reuse.
+        wait_for(lambda h=headers: request("cache.edge.test", "/disk-stream",
+                                    headers=h + ("Cache-Control: only-if-cached",))[0] == 200,
+                 seconds=10)
+    for language in ("en", "zh"):
         response = request("cache.edge.test", "/disk-stream", headers=(f"Accept-Language: {language}",))
         assert response[0] == 200 and response[3] == (language + "\n") * (OFPD_BLOCK + 17)
-    assert smoke.origin_server.origins["/disk-stream"] == 2
+    assert smoke.origin_server.origins["/disk-stream"] == 2, smoke.origin_server.origins["/disk-stream"]
     assert all(file.read_bytes()[:4] == b"OFC\0" for file in files)
     assert request("cache.edge.test", "/disk-too-large")[0] == 200
     assert request("cache.edge.test", "/disk-too-large")[0] == 200
@@ -473,7 +505,7 @@ def _verify_cache_and_hot_reload(smoke: SmokeEdge, first_offset: int):
     # A peer-only change takes effect without restarting the worker runtime.
     server.performance = {**policy, "read_timeout": 1}
     smoke.wake()
-    wait_for(lambda: json.loads(state_file.read_text())["settings"]["read_timeout"] == 1, seconds=3)
+    wait_for(lambda: json.loads(state_file.read_text())["settings"]["read_timeout"] == 1, seconds=8)
     wait_for(lambda: request("edge.test", "/slow-origin")[0] != 200, seconds=5)
     assert (path / "edge.log").read_text().count("starting Pingora workers") == 2
     assert "performance.v1" not in server.pulls
@@ -489,13 +521,24 @@ def _verify_cache_and_hot_reload(smoke: SmokeEdge, first_offset: int):
     smoke.wake()
     wait_for(lambda: json.loads(state_file.read_text())["settings"]["upstream_alpn"] == "h2h1", seconds=3)
     assert (path / "edge.log").read_text().count("starting Pingora workers") == 2
-    assert_ws_echo(smoke.tls_port, "ws.edge.test")
+    def websocket_policy_is_live():
+        # Persisting performance-policy.json precedes the in-memory upstream
+        # connector update. Test the actual WebSocket routing and ALPN, not
+        # only a file write, while the asynchronous hot policy converges.
+        try:
+            assert_ws_echo(smoke.tls_port, "ws.edge.test")
+        except (AssertionError, OSError):
+            return False
+        return True
+
+    wait_for(websocket_policy_is_live, seconds=12)
     assert smoke.ws_origin_state["alpn"][-1] == "http/1.1", smoke.ws_origin_state["alpn"]
 
     server.performance = policy
     smoke.wake()
     wait_for(lambda: json.loads(state_file.read_text())["settings"]["upstream_alpn"] == "h1", seconds=3)
 
+    previous_auto_ws = server.config_ws
     server.performance = {
         **server.performance,
         "threads_auto": True,
@@ -517,7 +560,15 @@ def _verify_cache_and_hot_reload(smoke: SmokeEdge, first_offset: int):
     assert 1 <= int(configured[2]) <= 1024
     assert json.loads(state_file.read_text())["settings"]["threads_auto"] is True
     wait_for(lambda: smoke.http_route()[0] == 301)
-    wait_for(lambda: request("edge.test", use_http2=True)[0] == 200)
+    # The automatic worker restart first recreates the TCP sockets and only
+    # then reestablishes the Controller WebSocket and private TLS key ring.
+    # An HTTPS handshake during that gap is correctly refused by Edge. Wait
+    # for the new authenticated control link and request reconciliation;
+    # this ensures the test checks a serving worker, not a bare TCP listener.
+    wait_for(lambda: server.config_ws is not None and server.config_ws is not previous_auto_ws,
+             seconds=18)
+    smoke.wake()
+    wait_for(lambda: request("edge.test", use_http2=True)[0] == 200, seconds=18)
 
     def ofc_block(contents):
         for seg in (path / "ofc").glob("*.ofc"):

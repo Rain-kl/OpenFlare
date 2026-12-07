@@ -316,6 +316,8 @@ Applies to reverse-proxy routes only (see [Origin Error Page Design](../design/o
 | `--state-dir` | `OPENFLARE_EDGE_STATE_DIR` | Persistent state dir (Docker default `/var/lib/openflare-edge`) |
 | `--http-listen` | `OPENFLARE_EDGE_HTTP_LISTEN` | HTTP bind socket (`127.0.0.1:8080` CLI, `0.0.0.0:8080` Docker, `0.0.0.0:80` installer) |
 | `--tls-listen` | `OPENFLARE_EDGE_TLS_LISTEN` | HTTPS bind socket (`0.0.0.0:8443` Docker, `0.0.0.0:443` installer) |
+| `--http3-listen` | `OPENFLARE_EDGE_HTTP3_LISTEN` | Optional HTTP/3 UDP listener (disabled by default); requires an HTTPS/TCP `--tls-listen` listener |
+| `--http3-advertise-port` | `OPENFLARE_EDGE_HTTP3_ADVERTISE_PORT` | Public UDP port announced in `Alt-Svc` when Docker/NAT maps the listener port; defaults to the H3 listener port and requires `--http3-listen` |
 | `--upgrade` | - | Enforce active snapshot recovery during upgrades |
 
 ---

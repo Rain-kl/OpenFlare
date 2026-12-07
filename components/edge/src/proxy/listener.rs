@@ -11,7 +11,7 @@ use pingora::{
     protocols::http::v2::server::default_h2_options,
     server::{
         configuration::{Opt, ServerConf},
-        RunArgs, Server,
+        RunArgs, Server, ShutdownSignal, ShutdownSignalWatch,
     },
     tls::{
         ext,
@@ -48,7 +48,11 @@ impl TlsAccept for DynamicCertificateCallback {
             tracing::warn!(sni, "no TLS certificate matches SNI");
             return;
         };
-        if self.offline_tls.as_ref().is_some_and(|offline| !offline.allowed(&config, certificate)) {
+        if self
+            .offline_tls
+            .as_ref()
+            .is_some_and(|offline| !offline.allowed(&config, certificate))
+        {
             tracing::warn!(sni, "TLS authorization missing or expired");
             return;
         }
@@ -71,6 +75,39 @@ impl TlsAccept for DynamicCertificateCallback {
         }
         if let Err(error) = ext::ssl_use_private_key(ssl, &private_key) {
             tracing::error!(sni, error = %error, "failed to install TLS private key");
+        }
+    }
+}
+
+// Trigger HTTP/3 GOAWAY/draining while Pingora's HTTPS relay is still live.
+struct EdgeShutdownWatch {
+    inner: crate::runtime::performance::ReloadWatch,
+    http3: Option<super::http3::DrainControl>,
+}
+
+#[async_trait]
+impl ShutdownSignalWatch for EdgeShutdownWatch {
+    async fn recv(&self) -> ShutdownSignal {
+        loop {
+            let signal = self.inner.recv().await;
+            if let Some(control) = &self.http3 {
+                match signal {
+                    ShutdownSignal::GracefulTerminate => control.clone().drain().await,
+                    ShutdownSignal::GracefulUpgrade => {
+                        if let Err(error) = control.clone().stop_admission().await {
+                            // A replacement running --upgrade is waiting for
+                            // TCP FDs. Returning GracefulTerminate instead
+                            // would kill both instances. Keep old TCP alive
+                            // and handle another signal; the replacement can
+                            // time out without causing downtime.
+                            tracing::error!(%error, "HTTP/3 admission not stopped; retaining old TCP service instead of transferring FDs");
+                            continue;
+                        }
+                    }
+                    ShutdownSignal::FastShutdown => control.fast_shutdown(),
+                }
+            }
+            return signal;
         }
     }
 }
@@ -121,11 +158,8 @@ pub fn run_server(
         upstream_keepalive_pool_size = conf.upstream_keepalive_pool_size,
         "starting Pingora workers"
     );
-    let cache = super::cache::EdgeCache::new(
-        control.block_cache(),
-        control.mesh(),
-        performance.clone(),
-    );
+    let cache =
+        super::cache::EdgeCache::new(control.block_cache(), control.mesh(), performance.clone());
     control.set_http_cache_rpc(cache.rpc_handler());
     let index_cleanup = cache.index_cleanup();
     let mut server = Server::new_with_opt_and_conf(
@@ -151,6 +185,10 @@ pub fn run_server(
             pow: Default::default(),
             access_logs,
             offline_tls: offline_tls.clone(),
+            http3_port: listeners
+                .http3
+                .map(|address| listeners.http3_advertise_port.unwrap_or(address.port())),
+            http3_ready: listeners.http3_ready.clone(),
             performance: performance.clone(),
             tunnel_routing,
             tunnel_ingress: control.tunnel_ingress(),
@@ -182,10 +220,9 @@ pub fn run_server(
             proxy.h2_options = Some(h2);
         }
     }
-    let mut service = pingora::services::listening::Service::new(
-        "OpenFlare HTTP Proxy Service".to_owned(),
-        app,
-    );
+    let h3_proxy = app.proxy();
+    let mut service =
+        pingora::services::listening::Service::new("OpenFlare HTTP Proxy Service".to_owned(), app);
     if let Some(startup) = startup {
         service.add_tcp_with_settings(
             &listeners.http.to_string(),
@@ -197,7 +234,7 @@ pub fn run_server(
     if let Some(listen) = listeners.tls {
         let mut settings = TlsSettings::with_callbacks(Box::new(DynamicCertificateCallback {
             state: shared.clone(),
-            keys,
+            keys: keys.clone(),
             offline_tls: offline_tls.clone(),
         }))?;
         if offline_tls.is_some() {
@@ -227,6 +264,22 @@ pub fn run_server(
             settings,
         );
     }
+    let h3_server = listeners
+        .http3
+        .map(|udp| {
+            super::http3::start(
+                udp,
+                shared.clone(),
+                keys.clone(),
+                offline_tls.clone(),
+                h3_proxy,
+                listeners
+                    .http3_ready
+                    .clone()
+                    .expect("HTTP/3 listener readiness missing"),
+            )
+        })
+        .transpose()?;
     server.add_service(pingora::services::background::background_service(
         "http-cache-index-cleanup",
         index_cleanup,
@@ -239,7 +292,11 @@ pub fn run_server(
     control.add_dependency(&proxy);
     let reloading = Arc::new(AtomicBool::new(false));
     server.run(RunArgs {
-        shutdown_signal: Box::new(performance.shutdown_watch(reloading.clone())),
+        shutdown_signal: Box::new(EdgeShutdownWatch {
+            inner: performance.shutdown_watch(reloading.clone()),
+            http3: h3_server.as_ref().map(super::http3::ServerGuard::drainer),
+        }),
     });
+    drop(h3_server);
     Ok(reloading.load(Ordering::Acquire))
 }

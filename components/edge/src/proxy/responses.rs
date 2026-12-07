@@ -23,6 +23,13 @@ impl ProxyService {
         let Some(route) = snapshot.route_for_host(&ctx.host) else {
             return Ok(());
         };
+        if let Some(port) = self.http3_port.filter(|_| {
+            ctx.https && route.enable_https && route.enable_http2
+                && self.http3_ready.as_ref().is_some_and(|ready|
+                    ready.load(std::sync::atomic::Ordering::Acquire))
+        }) {
+            response.insert_header("alt-svc", format!("h3=\":{port}\"; ma=300"))?;
+        }
         if let Some(cookie) = &ctx.pow_cookie {
             response.append_header("set-cookie", cookie.as_str())?;
         }

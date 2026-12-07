@@ -9,33 +9,59 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use serde::Serialize;
-use std::{net::SocketAddr, path::Path, time::Duration};
+use std::{
+    net::SocketAddr,
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
 #[derive(Clone)]
 pub struct Listeners {
     pub http: SocketAddr,
     pub tls: Option<SocketAddr>,
+    pub http3: Option<SocketAddr>,
+    pub http3_advertise_port: Option<u16>,
+    pub http3_ready: Option<Arc<AtomicBool>>,
+}
+
+pub fn parse_listener(value: &str) -> Result<SocketAddr> {
+    let address = value
+        .parse::<SocketAddr>()
+        .with_context(|| format!("invalid listener address {value}"))?;
+    anyhow::ensure!(address.port() != 0, "listener must use a fixed port");
+    Ok(address)
 }
 
 impl Listeners {
     pub fn new(http: &str, tls: Option<&str>) -> Result<Self> {
-        let parse = |value: &str| {
-            let address = value
-                .parse::<SocketAddr>()
-                .with_context(|| format!("invalid listener address {value}"))?;
-            anyhow::ensure!(address.port() != 0, "listener must use a fixed port");
-            Ok(address)
-        };
-        let http = parse(http)?;
-        let tls = tls.map(parse).transpose()?;
+        let http = parse_listener(http)?;
+        let tls = tls.map(parse_listener).transpose()?;
         anyhow::ensure!(
             tls != Some(http),
             "HTTP and HTTPS listeners need distinct addresses"
         );
-        Ok(Self { http, tls })
+        Ok(Self {
+            http,
+            tls,
+            http3: None,
+            http3_advertise_port: None,
+            http3_ready: None,
+        })
     }
 
     pub async fn ready(&self) -> bool {
+        if self.http3.is_some()
+            && self
+                .http3_ready
+                .as_ref()
+                .is_none_or(|ready| !ready.load(Ordering::Acquire))
+        {
+            return false;
+        }
         if cfg!(target_os = "linux") {
             let sockets = tcp_sockets();
             return [Some(self.http), self.tls]
