@@ -113,11 +113,16 @@ impl Reader {
                 HashMap::new()
             }
         };
+        let catalog_until = if releases.is_empty() {
+            0
+        } else {
+            unix_seconds() + 60
+        };
         Self(Arc::new(ReaderState {
             state_path,
             releases: RwLock::new(releases),
             origin: Origin::new(base_url, client),
-            catalog_until: AtomicU64::new(0),
+            catalog_until: AtomicU64::new(catalog_until),
             metadata: Metadata::default(),
             admission: Arc::new(Semaphore::new(CONCURRENT_REQUESTS)),
             payloads,
@@ -137,9 +142,8 @@ impl Reader {
 
     pub(crate) async fn verify_published_root(&self, project: u64) -> Result<()> {
         let release = self.release(project).context("OFPD release is missing")?;
-        let span = release.descriptor.root()?;
-        let data = self.0.read_metadata(&release, span).await?;
-        Root::parse(&data, &release.descriptor)?;
+        let lookup = self.open_release_internal(release, false).await?;
+        let _ = lookup;
         Ok(())
     }
 
@@ -230,15 +234,16 @@ impl Reader {
         let release = Arc::new(release);
         let entry = super::content_entry(deployment);
         let entry = entry.to_str().context("Pages entry must be UTF-8")?;
-        tokio::time::timeout(Duration::from_secs(2), async {
-            let lookup = self.open_release(release.clone()).await?;
-            let Some(Entry::File { offset, size, .. }) = lookup.find(entry).await? else {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let lookup = self.open_release_internal(release.clone(), false).await?;
+            let Some(Entry::File { offset, size, .. }) = lookup.find_internal(entry, false).await?
+            else {
                 anyhow::bail!("OFPD entry file is missing: {entry}");
             };
             if size != 0 {
                 ensure!(
                     lookup
-                        .body(offset, offset + 1, offset + size)
+                        .body_internal(offset, offset + 1, offset + size, false)
                         .next()
                         .await?
                         .is_some(),
@@ -289,11 +294,20 @@ impl Reader {
     }
 
     pub(super) async fn open_release(&self, release: Arc<Release>) -> Result<Lookup> {
-        let _admission = self
-            .0
-            .admission
-            .try_acquire()
-            .context("OFPD request capacity exhausted")?;
+        self.open_release_internal(release, true).await
+    }
+
+    async fn open_release_internal(&self, release: Arc<Release>, admit: bool) -> Result<Lookup> {
+        let _admission = if admit {
+            Some(
+                self.0
+                    .admission
+                    .try_acquire()
+                    .context("OFPD request capacity exhausted")?,
+            )
+        } else {
+            None
+        };
         let span = release.descriptor.root()?;
         let data = self.0.read_metadata(&release, span).await?;
         let root = Root::parse(&data, &release.descriptor)?;
@@ -313,11 +327,20 @@ pub(super) struct Lookup {
 
 impl Lookup {
     pub(super) async fn find(&self, path: &str) -> Result<Option<Entry>> {
-        let _admission = self
-            .reader
-            .admission
-            .try_acquire()
-            .context("OFPD request capacity exhausted")?;
+        self.find_internal(path, true).await
+    }
+
+    async fn find_internal(&self, path: &str, admit: bool) -> Result<Option<Entry>> {
+        let _admission = if admit {
+            Some(
+                self.reader
+                    .admission
+                    .try_acquire()
+                    .context("OFPD request capacity exhausted")?,
+            )
+        } else {
+            None
+        };
         let Some((index, span)) = self.root.path_page(path) else {
             return Ok(None);
         };
@@ -326,11 +349,16 @@ impl Lookup {
     }
 
     pub(super) fn body(&self, start: u64, end: u64, file_end: u64) -> Body<'_> {
+        self.body_internal(start, end, file_end, true)
+    }
+
+    fn body_internal(&self, start: u64, end: u64, file_end: u64, admit: bool) -> Body<'_> {
         Body {
             lookup: self,
             next: start,
             end,
             file_end,
+            admit,
             batch: VecDeque::with_capacity(BLOCKS_PER_READ as usize),
         }
     }
@@ -341,6 +369,7 @@ pub(super) struct Body<'a> {
     next: u64,
     end: u64,
     file_end: u64,
+    admit: bool,
     batch: VecDeque<Read>,
 }
 
@@ -364,11 +393,17 @@ impl Body<'_> {
 
     async fn open_batch(&mut self, start: u64) -> Result<()> {
         let lookup = self.lookup;
-        let _admission = lookup
-            .reader
-            .admission
-            .try_acquire()
-            .context("OFPD request capacity exhausted")?;
+        let _admission = if self.admit {
+            Some(
+                lookup
+                    .reader
+                    .admission
+                    .try_acquire()
+                    .context("OFPD request capacity exhausted")?,
+            )
+        } else {
+            None
+        };
         let required_end = self.end.div_ceil(BLOCK_SIZE);
         let cache = &lookup.reader.payloads;
         let prefetch_end = if cache.can_prefetch() {

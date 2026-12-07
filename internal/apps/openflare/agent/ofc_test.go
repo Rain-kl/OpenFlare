@@ -220,3 +220,44 @@ func TestSmallWorldBoundedMeshForMoreThan25Nodes(t *testing.T) {
 		}
 	}
 }
+
+func TestMeshSnapshotCacheSingleflightAndPrecomputedLSDB(t *testing.T) {
+	t.Cleanup(setupAgentAuthTestDB(t))
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	var nodes []*cpnode.OpenFlareNode
+	for i := range 3 {
+		id := fmt.Sprintf("sf-node-%d", i)
+		n := publishMeshNode(t, ctx, cpnode.OpenFlareNode{
+			OwnerUserID:       1,
+			NodeID:            id,
+			AccessToken:       "tok-" + id,
+			IP:                fmt.Sprintf("8.8.9.%d", i+1),
+			OFCPeerListenPort: 19943,
+			Engine:            enginePingora,
+			NodeType:          nodeTypeEdge,
+			LastSeenAt:        &now,
+		}, signedPeerAd(t, id, 19943))
+		nodes = append(nodes, n)
+	}
+
+	resetMeshSnapshotCache()
+	results := make([]map[string]configResource, len(nodes))
+	errs := make([]error, len(nodes))
+	done := make(chan int, len(nodes))
+	for i, n := range nodes {
+		go func(idx int, node *cpnode.OpenFlareNode) {
+			results[idx], errs[idx] = describeOFCGraph(ctx, node)
+			done <- idx
+		}(i, n)
+	}
+	for range nodes {
+		<-done
+	}
+	for i := range nodes {
+		require.NoError(t, errs[i])
+		require.Equal(t, results[0][ofcGraphKey].SHA256, results[i][ofcGraphKey].SHA256)
+		require.Equal(t, ofcLSDBRevision, results[i][ofcGraphKey].Revision)
+	}
+}

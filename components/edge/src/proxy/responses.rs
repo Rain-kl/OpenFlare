@@ -14,6 +14,9 @@ impl ProxyService {
         response: &mut ResponseHeader,
         ctx: &mut RequestLogContext,
     ) -> Result<()> {
+        if session.as_downstream().is_subrequest() {
+            return Ok(());
+        }
         let Some(snapshot) = ctx.snapshot.as_ref() else {
             return Ok(());
         };

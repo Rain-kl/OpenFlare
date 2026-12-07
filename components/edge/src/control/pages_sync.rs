@@ -69,7 +69,7 @@ impl Runtime {
             let update = updates.borrow_and_update().clone();
             if let Some(config) = self.state.current() {
                 match update {
-                    Update::Catalog(resource) if resource.revision == config.version => {
+                    Update::Catalog(resource) => {
                         if catalog
                             .as_ref()
                             .is_none_or(|(digest, _)| *digest != resource.sha256)
@@ -89,14 +89,16 @@ impl Runtime {
                             .filter(|(digest, _)| *digest == resource.sha256)
                         {
                             self.pages_ofpd.renew_catalog();
-                            self.sync_pages_projects(
-                                &syncer,
-                                &config,
-                                Some(active),
-                                &mut retry_after,
-                                &mut legacy,
-                            )
-                            .await;
+                            if resource.revision == config.version {
+                                self.sync_pages_projects(
+                                    &syncer,
+                                    &config,
+                                    Some(active),
+                                    &mut retry_after,
+                                    &mut legacy,
+                                )
+                                .await;
+                            }
                         }
                     }
                     Update::Legacy => {

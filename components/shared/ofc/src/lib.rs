@@ -158,6 +158,11 @@ impl Drop for Fill {
     }
 }
 
+enum DiskOpen {
+    Done,
+    Retry,
+}
+
 impl Cache {
     pub fn new(settings: Settings, volume: VolumeLedger) -> Self {
         Self {
@@ -173,36 +178,56 @@ impl Cache {
         self.settings
     }
 
-    pub async fn initialize_disk(&self, state_dir: &Path) {
+    pub async fn initialize_disk(self: &Arc<Self>, state_dir: &Path) {
         let capacity = self.settings.ofc_disk_capacity_mib << 20;
         let reserve = self.settings.ofc_disk_reserve_mib << 20;
-        for attempt in 0..16 {
-            let state_dir = state_dir.to_owned();
-            let volume = self.volume.clone();
-            let opened = tokio::task::spawn_blocking(move || {
-                Disk::open(&state_dir, capacity, reserve, (16, 16), &volume)
-            })
-            .await
-            .context("join OFC disk initialization")
-            .and_then(|result| result);
-            match opened {
-                Ok(Some(disk)) => {
-                    if self.disk.set(disk).is_err() {
-                        tracing::warn!("OFC disk was already initialized");
-                    }
-                    return;
-                }
-                Ok(None) => return,
-                Err(error)
-                    if attempt < 15
-                        && error.downcast_ref() == Some(&rustix::io::Errno::WOULDBLOCK) =>
-                {
+        for attempt in 0..8 {
+            match self.try_open_disk(state_dir, capacity, reserve).await {
+                DiskOpen::Done => return,
+                DiskOpen::Retry if attempt < 7 => {
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
-                Err(error) => {
-                    tracing::warn!(%error, "OFC disk unavailable; continuing without disk cache");
-                    return;
+                DiskOpen::Retry => break,
+            }
+        }
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let cache = self.clone();
+            let state_dir = state_dir.to_owned();
+            handle.spawn(async move {
+                for _ in 0..240 {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    if matches!(cache.try_open_disk(&state_dir, capacity, reserve).await, DiskOpen::Done) {
+                        return;
+                    }
                 }
+                tracing::warn!("OFC disk remained locked after graceful reload drain; continuing without disk cache");
+            });
+        }
+    }
+
+    async fn try_open_disk(&self, state_dir: &Path, capacity: usize, reserve: u64) -> DiskOpen {
+        let state_dir = state_dir.to_owned();
+        let volume = self.volume.clone();
+        let opened = tokio::task::spawn_blocking(move || {
+            Disk::open(&state_dir, capacity, reserve, (16, 16), &volume)
+        })
+        .await
+        .context("join OFC disk initialization")
+        .and_then(|result| result);
+        match opened {
+            Ok(Some(disk)) => {
+                if self.disk.set(disk).is_err() {
+                    tracing::warn!("OFC disk was already initialized");
+                }
+                DiskOpen::Done
+            }
+            Ok(None) => DiskOpen::Done,
+            Err(error) if error.downcast_ref() == Some(&rustix::io::Errno::WOULDBLOCK) => {
+                DiskOpen::Retry
+            }
+            Err(error) => {
+                tracing::warn!(%error, "OFC disk unavailable; continuing without disk cache");
+                DiskOpen::Done
             }
         }
     }
@@ -468,5 +493,40 @@ mod tests {
         fill.unwrap()
             .publish_verified(&cache, Bytes::from_static(b"hello"));
         assert_eq!(waiter.bytes().await.unwrap(), Bytes::from_static(b"hello"));
+    }
+
+    #[tokio::test]
+    async fn initialize_disk_recovers_in_background_after_lock_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let ofc_dir = dir.path().join("ofc");
+        std::fs::create_dir_all(&ofc_dir).unwrap();
+        let owner = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(ofc_dir.join("owner.lock"))
+            .unwrap();
+        rustix::fs::flock(&owner, rustix::fs::FlockOperation::LockExclusive).unwrap();
+
+        let cache = Arc::new(Cache::new(
+            Settings {
+                ofc_memory_capacity_mib: 1,
+                ofc_disk_capacity_mib: 2,
+                ofc_disk_reserve_mib: 0,
+                ..Default::default()
+            },
+            VolumeLedger::default(),
+        ));
+        cache.initialize_disk(dir.path()).await;
+        assert!(cache.block_disk().is_none());
+
+        drop(owner);
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while cache.block_disk().is_none() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("background retry mounts OFC disk once old owner exits");
     }
 }

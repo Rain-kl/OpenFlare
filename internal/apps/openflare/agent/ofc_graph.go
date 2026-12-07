@@ -28,13 +28,7 @@ func describeOFCGraph(ctx context.Context, node *cpnode.OpenFlareNode) (map[stri
 	if err != nil {
 		return nil, err
 	}
-	lsdb := protocol.MeshLSDB{
-		Version: snapshot.lsdbVersion,
-		TTLSecs: ofcLSDBTTLSecs,
-		Edges:   snapshot.lsdbEdges,
-	}
-	resource, err := inlineResource(lsdb, ofcLSDBRevision)
-	return map[string]configResource{ofcGraphKey: resource}, err
+	return map[string]configResource{ofcGraphKey: snapshot.lsdbResource}, nil
 }
 
 type ofcGraphMember struct {

@@ -1,6 +1,6 @@
 mod ofc;
 
-use crate::protocol::config::{CachePolicy, RouteCache};
+use crate::protocol::config::{CachePolicy, CustomHeader, RouteCache};
 use crate::runtime::performance::{Cache, LivePolicy};
 use async_trait::async_trait;
 use http::header;
@@ -101,16 +101,7 @@ impl EdgeCache {
         route: &RouteCache,
         tuning: Option<&Cache>,
     ) {
-        let req = session.req_header();
-        if self.max_object_bytes == 0
-            || tuning.is_some_and(|tuning| !tuning.cache_enabled)
-            || req.method != http::Method::GET
-            || req.headers.contains_key("authorization")
-            || req.headers.contains_key("upgrade")
-            || req.headers.contains_key("range")
-            || CacheControl::from_req_headers(req).is_some_and(|control| control.no_store())
-            || !path_matches(route, &policy.static_extensions, req.uri.path())
-        {
+        if !self.allows_request(session.req_header(), policy, route, tuning) {
             return;
         }
         let mut timeouts = CacheOptionOverrides::default();
@@ -127,6 +118,24 @@ impl EdgeCache {
         session
             .cache
             .set_max_file_size_bytes((max_object * MIB).min(self.max_object_bytes));
+    }
+
+    fn allows_request(
+        &self,
+        req: &RequestHeader,
+        policy: &CachePolicy,
+        route: &RouteCache,
+        tuning: Option<&Cache>,
+    ) -> bool {
+        self.max_object_bytes != 0
+            && tuning.is_none_or(|tuning| tuning.cache_enabled)
+            && req.method == http::Method::GET
+            && !req.headers.contains_key("authorization")
+            && !req.headers.contains_key("proxy-authorization")
+            && !req.headers.contains_key("upgrade")
+            && !req.headers.contains_key("range")
+            && !CacheControl::from_req_headers(req).is_some_and(|control| control.no_store())
+            && path_matches(route, &policy.static_extensions, req.uri.path())
     }
 }
 
@@ -195,15 +204,23 @@ pub(super) fn request_prohibits_stale(request: &RequestHeader) -> bool {
         || CacheControl::from_req_headers(request).is_some_and(|control| control.no_store())
 }
 
-pub(super) fn response_allows_distributed(response: &ResponseHeader) -> bool {
-    if response.headers.contains_key(header::SET_COOKIE) {
-        return false;
+pub(super) fn response_forbids_caching(response: &ResponseHeader) -> bool {
+    if response.headers.contains_key(header::SET_COOKIE)
+        || response.headers.get_all(header::VARY).iter().any(|value| {
+            value
+                .to_str()
+                .map_or(true, |value| value.split(',').any(|name| name.trim() == "*"))
+        })
+    {
+        return true;
     }
-    !CacheControl::from_resp_headers(response).is_some_and(|control| {
-        ["private", "no-store", "no-cache"]
-            .iter()
-            .any(|name| control.has_key(name))
-    })
+    CacheControl::from_resp_headers(response)
+        .is_some_and(|control| control.has_key("private") || control.has_key("no-store"))
+}
+
+pub(super) fn response_allows_distributed(response: &ResponseHeader) -> bool {
+    !response_forbids_caching(response)
+        && !CacheControl::from_resp_headers(response).is_some_and(|control| control.has_key("no-cache"))
 }
 
 fn request_requires_revalidation_static(request: &RequestHeader) -> bool {
@@ -332,29 +349,46 @@ pub(super) fn response(
     validation: Option<&ResponseHeader>,
     response_delay: Duration,
 ) -> RespCacheable {
+    response_for_request(
+        session.req_header(),
+        response,
+        policy,
+        compute,
+        validation,
+        response_delay,
+    )
+}
+
+fn response_for_request(
+    req: &RequestHeader,
+    response: &ResponseHeader,
+    policy: &CachePolicy,
+    compute: bool,
+    validation: Option<&ResponseHeader>,
+    response_delay: Duration,
+) -> RespCacheable {
     if (compute && !allows_public_response(response))
-        || response.status == http::StatusCode::PARTIAL_CONTENT
+        || !matches!(
+            response.status.as_u16(),
+            200 | 203 | 204 | 300 | 301 | 302 | 303 | 307 | 308 | 404 | 405 | 410 | 414 | 501
+        )
         || response.headers.contains_key(header::CONTENT_RANGE)
-        || response.headers.contains_key("set-cookie")
-        || response.headers.get_all("vary").iter().any(|value| {
-            value.to_str().map_or(true, |value| {
-                value.split(',').any(|name| name.trim() == "*")
-            })
-        })
+        || response_forbids_caching(response)
+        || validation.is_some_and(response_forbids_caching)
     {
         return RespCacheable::Uncacheable(NoCacheReason::OriginNotCache);
     }
-    let static_response =
-        suffix_matches(session.req_header().uri.path(), &policy.static_extensions)
-            && !response
-                .headers
-                .get(header::CONTENT_TYPE)
-                .and_then(|value| value.to_str().ok())
-                .is_some_and(|value| {
-                    let media_type = value.split(';').next().unwrap_or_default().trim();
-                    media_type.eq_ignore_ascii_case("text/html")
-                        || media_type.eq_ignore_ascii_case("application/xhtml+xml")
-                });
+    let static_response = !req.headers.contains_key(header::COOKIE)
+        && suffix_matches(req.uri.path(), &policy.static_extensions)
+        && !response
+            .headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| {
+                let media_type = value.split(';').next().unwrap_or_default().trim();
+                media_type.eq_ignore_ascii_case("text/html")
+                    || media_type.eq_ignore_ascii_case("application/xhtml+xml")
+            });
     let mut response = response.clone();
     if let Some(validation) = validation {
         // Pingora merges the policy and validators from a 304. Age and Date
@@ -376,18 +410,22 @@ pub(super) fn response(
         }
     }
     let controls = CacheControl::from_resp_headers(&response);
+    let zero_max_age = controls.as_ref().is_some_and(|control| {
+        let s_maxage = control.s_maxage().ok().flatten();
+        s_maxage == Some(0) || (s_maxage.is_none() && control.max_age().ok().flatten() == Some(0))
+    });
     let defaults = CacheMetaDefaults::new(
         if static_response {
             static_ttl
         } else {
             |_| None
         },
-        if !compute && policy.stale_updating {
+        if !compute && !zero_max_age && policy.stale_updating {
             60
         } else {
             0
         },
-        if !compute && policy.stale_on_error {
+        if !compute && !zero_max_age && policy.stale_on_error {
             60
         } else {
             0
@@ -396,7 +434,7 @@ pub(super) fn response(
     let result = filters::resp_cacheable(
         controls.as_ref(),
         response,
-        session.req_header().headers.contains_key("authorization"),
+        req.headers.contains_key("authorization"),
         &defaults,
     );
     let RespCacheable::Cacheable(mut meta) = result else {
@@ -480,8 +518,27 @@ fn static_ttl(status: http::StatusCode) -> Option<Duration> {
     Some(Duration::from_secs(seconds))
 }
 
-pub(super) fn variance(meta: &CacheMeta, request: &RequestHeader) -> Option<HashBinary> {
-    variance_with(meta, |name| vary_values(request, name))
+pub(super) fn variance(
+    meta: &CacheMeta,
+    request: &RequestHeader,
+    custom_headers: &[CustomHeader],
+) -> Option<HashBinary> {
+    variance_with(meta, |name| {
+        if let Some(custom) = custom_headers
+            .iter()
+            .rev()
+            .find(|header| header.key.eq_ignore_ascii_case(name))
+        {
+            return custom
+                .value
+                .as_bytes()
+                .iter()
+                .copied()
+                .chain([0])
+                .collect();
+        }
+        vary_values(request, name)
+    })
 }
 
 fn variance_with(meta: &CacheMeta, values: impl Fn(&str) -> Vec<u8>) -> Option<HashBinary> {
@@ -582,5 +639,112 @@ mod tests {
         );
         assert!(cache.max_object_bytes > DEFAULT_MAX_OBJECT_MIB * MIB);
         assert_eq!(std::fs::read(path).unwrap(), b"legacy");
+    }
+
+    #[test]
+    fn enforces_status_whitelist_zero_max_age_cookie_and_custom_header_vary() {
+        let policy = CachePolicy {
+            stale_on_error: true,
+            stale_updating: true,
+            static_extensions: vec!["js".into(), "css".into()],
+        };
+        let route = RouteCache {
+            policy: "all".into(),
+            rules: vec![],
+        };
+        let blocks = Arc::new(openflare_ofc::Cache::new(
+            openflare_ofc::Settings::default(),
+            Default::default(),
+        ));
+        let edge_cache = EdgeCache::new(
+            blocks,
+            Arc::default(),
+            LivePolicy::new(crate::runtime::performance::NodePolicy::default()),
+        );
+
+        let mut proxy_auth_req = RequestHeader::build("GET", b"/app.js", None).unwrap();
+        assert!(edge_cache.allows_request(&proxy_auth_req, &policy, &route, None));
+        proxy_auth_req
+            .insert_header("Proxy-Authorization", "Basic abc")
+            .unwrap();
+        assert!(!edge_cache.allows_request(&proxy_auth_req, &policy, &route, None));
+
+        // Non-cacheable statuses (401/403/429/500) must be rejected even with public max-age.
+        let req = RequestHeader::build("GET", b"/app.js", None).unwrap();
+        for status in [401, 403, 429, 500, 502, 503] {
+            let mut resp = ResponseHeader::build(status, None).unwrap();
+            resp.insert_header("Cache-Control", "public, max-age=60")
+                .unwrap();
+            assert!(!response_for_request(&req, &resp, &policy, false, None, Duration::ZERO).is_cacheable());
+        }
+
+        // max-age=0 must not inherit 60s default SWR/SIE.
+        let mut zero_resp = ResponseHeader::build(200, None).unwrap();
+        zero_resp
+            .insert_header("Cache-Control", "public, max-age=0")
+            .unwrap();
+        let meta = match response_for_request(&req, &zero_resp, &policy, false, None, Duration::ZERO)
+        {
+            RespCacheable::Cacheable(meta) => meta,
+            RespCacheable::Uncacheable(_) => panic!("expected zero max-age cache meta"),
+        };
+        assert_eq!(meta.stale_while_revalidate_sec(), 0);
+        assert_eq!(meta.stale_if_error_sec(), 0);
+
+        // Cookie disables heuristic static_ttl caching when origin sends no Cache-Control.
+        let mut cookie_req = RequestHeader::build("GET", b"/app.js", None).unwrap();
+        cookie_req.insert_header("Cookie", "sid=secret").unwrap();
+        let plain_js = ResponseHeader::build(200, None).unwrap();
+        assert!(
+            !response_for_request(&cookie_req, &plain_js, &policy, false, None, Duration::ZERO)
+                .is_cacheable()
+        );
+        assert!(
+            response_for_request(&req, &plain_js, &policy, false, None, Duration::ZERO)
+                .is_cacheable()
+        );
+
+        // Revalidation response carrying Set-Cookie / private / no-store / Vary: * turns uncacheable.
+        let mut reval_set_cookie = ResponseHeader::build(304, None).unwrap();
+        reval_set_cookie
+            .insert_header("Set-Cookie", "sid=new")
+            .unwrap();
+        assert!(response_forbids_caching(&reval_set_cookie));
+        let mut ok_public = ResponseHeader::build(200, None).unwrap();
+        ok_public
+            .insert_header("Cache-Control", "public, max-age=60")
+            .unwrap();
+        assert!(
+            !response_for_request(
+                &req,
+                &ok_public,
+                &policy,
+                false,
+                Some(&reval_set_cookie),
+                Duration::ZERO
+            )
+            .is_cacheable()
+        );
+
+        // Vary incorporates route.custom_headers overrides over client-supplied headers.
+        let mut vary_resp = ResponseHeader::build(200, None).unwrap();
+        vary_resp.insert_header("Vary", "X-Env").unwrap();
+        let meta = CacheMeta::new(
+            SystemTime::now() + Duration::from_secs(60),
+            SystemTime::now(),
+            0,
+            0,
+            vary_resp,
+        );
+        let mut r1 = RequestHeader::build("GET", b"/x", None).unwrap();
+        r1.insert_header("X-Env", "client-a").unwrap();
+        let mut r2 = RequestHeader::build("GET", b"/x", None).unwrap();
+        r2.insert_header("X-Env", "client-b").unwrap();
+        assert_ne!(variance(&meta, &r1, &[]), variance(&meta, &r2, &[]));
+        let custom = [CustomHeader {
+            key: "x-env".into(),
+            value: "edge-prod".into(),
+        }];
+        assert_eq!(variance(&meta, &r1, &custom), variance(&meta, &r2, &custom));
     }
 }
