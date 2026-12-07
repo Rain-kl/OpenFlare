@@ -1,0 +1,66 @@
+services:
+  valkey:
+    image: valkey/valkey:8.0-alpine
+    restart: unless-stopped
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
+
+  openflare:
+    image: ghcr.io/rain-kl/openflare:latest
+    container_name: openflare-server
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - openflare_data:/data
+      - openflare_uploads:/app/uploads
+    environment:
+      TZ: UTC
+      APP_ENV: production
+      APP_SESSION_SECRET: ${APP_SESSION_SECRET}
+      APP_SESSION_SECURE: "false"
+      DB_ENABLED: "false"
+      SQLITE_PATH: /data/openflare.db
+      REDIS_ENABLED: "true"
+      REDIS_ADDR: valkey:6379
+    depends_on:
+      valkey:
+        condition: service_healthy
+
+  demo-origin:
+    image: nginx:alpine
+    container_name: openflare-demo-origin
+    restart: unless-stopped
+    volumes:
+      - ./demo-index.html:/usr/share/nginx/html/index.html:ro
+      - ./demo-nginx.conf:/etc/nginx/conf.d/default.conf:ro
+
+  openflare-edge:
+    image: ghcr.io/rain-kl/openflare-edge:latest
+    container_name: openflare-edge
+    profiles: ["edge"]
+    restart: unless-stopped
+    cap_add:
+      - NET_RAW
+    ports:
+      - "8080:8080"
+    volumes:
+      - openflare_edge_data:/var/lib/openflare-edge
+    environment:
+      OPENFLARE_EDGE_SERVER_URL: http://openflare:3000
+      OPENFLARE_EDGE_TOKEN_TYPE: node
+      OPENFLARE_EDGE_TOKEN: ${OPENFLARE_EDGE_TOKEN:-}
+      OPENFLARE_EDGE_HTTP_LISTEN: 0.0.0.0:8080
+      OPENFLARE_EDGE_TLS_LISTEN: none
+    depends_on:
+      - openflare
+
+volumes:
+  openflare_data:
+  openflare_uploads:
+  openflare_edge_data:
