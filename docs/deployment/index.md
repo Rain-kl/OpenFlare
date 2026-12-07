@@ -53,21 +53,3 @@ flowchart TD
 curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/migrate-openflare-runtime-user.sh -o migrate-openflare-runtime-user.sh
 sudo bash migrate-openflare-runtime-user.sh
 ```
-
-## 在线交互沙箱（Killercoda）
-
-仓库根目录的 [structure.json](../../structure.json) 登记了两套 Killercoda 交互式演示场景。
-
-- [playground-zh](../../playground-zh/)（中文）
-- [playground-en](../../playground-en/)（English）
-
-访客每次打开场景都会获得一台由 Killercoda 免费分配、到期自动回收的隔离容器宿主机，现场运行 `openflare-server`（SQLite + Valkey）、真实接入的 `openflare-edge` 边缘节点以及内置 Nginx 演示源站，支持登录后体验配置变更与零重载热同步。
-
-场景打开后会自动启动。在场景首页点击「打开 OpenFlare 主控」即可登录，也可点击 **START** 查看节点状态、演示站点入口与自由探索指引。
-
-### 维护者接入步骤
-
-1. 在 Killercoda Creator Dashboard 绑定 GitHub 仓库 `Rain-kl/OpenFlare` 与主分支（例如 `main`）。
-2. 将 Killercoda 提供的 **Deploy Key**（只读）添加到 GitHub 仓库的 `Settings -> Deploy keys`。
-3. 在 GitHub 仓库的 `Settings -> Webhooks` 添加 Killercoda 提供的 **Payload URL** 与 **Secret**（`application/json`，触发 `push` 事件），后续每次向主分支推送提交都会自动同步场景。
-4. 通过 Killercoda 分配的公开链接分发体验入口（或将对应按钮加入项目文档/只读演示站提示栏）。
