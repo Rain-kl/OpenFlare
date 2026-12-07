@@ -37,9 +37,13 @@ use tokio::{
 
 pub(super) type ResourceId = [u8; 16];
 
+#[derive(Clone, Copy)]
+pub(super) struct RemoteMeshHit;
+
 pub(crate) const HTTP_CACHE_SERVICE: &str = "http-cache.v1";
 const METHOD_GET: &str = "get";
 const METHOD_INVALIDATE: &str = "invalidate";
+const WIRE_HTTP_META_VERSION: u8 = 1;
 const MIN_INDEX_BYTES: usize = 4 << 20;
 const MAX_INDEX_BYTES: usize = 64 << 20;
 const HEAP_RECORD_OVERHEAD: usize = 256;
@@ -50,7 +54,7 @@ const FIRST_BLOCK_BUDGET: Duration = Duration::from_millis(20);
 const MAX_FILL_DURATION: Duration = Duration::from_secs(30);
 const MAX_DISTRIBUTED_OBJECT_BYTES: usize = 1536 << 10;
 const PEER_GET_BUDGET: Duration = Duration::from_millis(75);
-const PEER_INVALIDATE_BUDGET: Duration = Duration::from_millis(50);
+const PEER_INVALIDATE_BUDGET: Duration = Duration::from_millis(250);
 const MAX_GET_REQUEST_BYTES: usize = 512;
 const MAX_INVALIDATE_REQUEST_BYTES: usize = 256;
 const MAX_WIRE_META_BYTES: usize = 64 << 10;
@@ -68,6 +72,7 @@ pub(in crate::proxy) struct HttpStorage {
     performance: Option<LivePolicy>,
     index: Mutex<Index>,
     hits: Arc<Semaphore>,
+    peer_gets: Arc<Semaphore>,
     fills: Arc<Semaphore>,
 }
 
@@ -259,6 +264,7 @@ impl HttpStorage {
                 next: 0,
             }),
             hits: Arc::new(Semaphore::new(64)),
+            peer_gets: Arc::new(Semaphore::new(24)),
             fills: Arc::new(Semaphore::new(32)),
         }
     }
@@ -326,7 +332,7 @@ impl HttpStorage {
             let Ok(routes) = mesh.select_routes(&RouteFilter {
                 channel: ChannelKind::CacheRpc,
                 targets: None,
-                max_rtt: Some(Duration::from_millis(20)),
+                max_rtt: None,
                 max_hops: 1,
                 required_capability: Some(Capability::Cache),
             }) else {
@@ -434,10 +440,6 @@ impl HttpStorage {
         if resource.is_some_and(|stamp| !stamp.is_current()) {
             return Ok(None);
         }
-        let permit = self.hits.clone().try_acquire_owned().ok();
-        if permit.is_none() {
-            return Ok(None);
-        }
         let record = self
             .index
             .lock()
@@ -471,20 +473,32 @@ impl HttpStorage {
                     0
                 };
                 match blocks.get(prefetch_idx) {
-                    Some(block) => {
-                        match tokio::time::timeout(FIRST_BLOCK_BUDGET, block.read(&self.blocks))
-                            .await
-                        {
-                            Ok(Some(first)) => Prepared::Ready(meta, blocks, prefetch_idx, first),
-                            Ok(None) => Prepared::MissingOrCorrupt,
-                            Err(_) => Prepared::BusyOrTimeout,
+                    Some(block) if block.is_memory() => {
+                        match block.read(&self.blocks).await {
+                            Some(first) => Prepared::Ready(meta, blocks, prefetch_idx, first),
+                            None => Prepared::MissingOrCorrupt,
                         }
                     }
+                    Some(block) => match self.hits.clone().try_acquire_owned() {
+                        Ok(permit) => {
+                            let res =
+                                tokio::time::timeout(FIRST_BLOCK_BUDGET, block.read(&self.blocks))
+                                    .await;
+                            drop(permit);
+                            match res {
+                                Ok(Some(first)) => {
+                                    Prepared::Ready(meta, blocks, prefetch_idx, first)
+                                }
+                                Ok(None) => Prepared::MissingOrCorrupt,
+                                Err(_) => Prepared::BusyOrTimeout,
+                            }
+                        }
+                        Err(_) => Prepared::BusyOrTimeout,
+                    },
                     None => Prepared::Ready(meta, blocks, 0, Bytes::new()),
                 }
             }
         };
-        drop(permit);
 
         match prepared {
             Prepared::Ready(meta, blocks, prefetch_idx, first) => {
@@ -502,6 +516,7 @@ impl HttpStorage {
                     blocks: optional_blocks,
                     block_keys: record.blocks,
                     prefetched,
+                    transient: None,
                     offset: 0,
                     end: record.length,
                     length: record.length,
@@ -551,7 +566,7 @@ impl HttpStorage {
         if routes.is_empty() {
             return Ok(None);
         }
-        let targets = select_http_peers(compact, &routes);
+        let targets = select_http_peers(mesh.node_id(), compact, &routes);
         let Ok(payload) = serde_json::to_vec(&HttpGetRequest {
             primary: compact.primary,
             variance: compact.variance.as_deref().copied(),
@@ -586,7 +601,7 @@ impl HttpStorage {
                 continue;
             }
             let Some((mut meta, body)) = decode_http_response(
-                &resp.payload,
+                resp.payload,
                 compact.variance.as_deref().copied(),
                 max_bytes,
             ) else {
@@ -621,59 +636,80 @@ impl HttpStorage {
         let length = body.len();
         let ns = key_namespace(compact);
         let mut staged = Vec::with_capacity(length.div_ceil(BLOCK_SIZE));
+        let mut stage_ok = true;
         for offset in (0..length).step_by(BLOCK_SIZE) {
             let end = (offset + BLOCK_SIZE).min(length);
-            let Some(block) = self.blocks.stage(ns, body.slice(offset..end)).await else {
-                return Ok(None);
-            };
-            staged.push(block);
+            if let Some(block) = self.blocks.stage(ns, body.slice(offset..end)).await {
+                staged.push(block);
+            } else {
+                stage_ok = false;
+                break;
+            }
         }
-        let block_keys: Arc<[BlockKey]> = staged.iter().map(BlockRef::key).collect();
-        let first = if length == 0 {
-            Bytes::new()
-        } else {
-            body.slice(..length.min(BLOCK_SIZE))
-        };
-
-        let id = {
-            let mut index = self
-                .index
-                .lock()
-                .expect("OFC HTTP cache index lock poisoned");
-            if resource.is_some_and(|stamp| !stamp.is_current()) {
-                return Ok(None);
-            }
-            index.next += 1;
-            let id = CacheEntryId::new(index.next);
-            let record = Record {
-                id,
-                revision: 0,
-                metadata: Arc::new(serialized_meta),
-                blocks: block_keys.clone(),
-                length,
-                touched: Instant::now(),
-                resource: resource.map(|stamp| stamp.id),
+        if stage_ok {
+            let block_keys: Arc<[BlockKey]> = staged.iter().map(BlockRef::key).collect();
+            let inserted_id = {
+                let mut index = self
+                    .index
+                    .lock()
+                    .expect("OFC HTTP cache index lock poisoned");
+                if resource.is_some_and(|stamp| !stamp.is_current()) {
+                    return Ok(None);
+                }
+                index.next += 1;
+                let id = CacheEntryId::new(index.next);
+                let record = Record {
+                    id,
+                    revision: 0,
+                    metadata: Arc::new(serialized_meta),
+                    blocks: block_keys.clone(),
+                    length,
+                    touched: Instant::now(),
+                    resource: resource.map(|stamp| stamp.id),
+                };
+                index.insert(compact.clone(), record).then_some(id)
             };
-            if !index.insert(compact.clone(), record) {
-                return Ok(None);
+            if let Some(id) = inserted_id {
+                meta.extensions_mut().insert(Revision { id, number: 0 });
+                meta.extensions_mut().insert(RemoteMeshHit);
+                let first = if length == 0 {
+                    Bytes::new()
+                } else {
+                    body.slice(..length.min(BLOCK_SIZE))
+                };
+                let mut optional_blocks: Vec<Option<BlockRef>> =
+                    staged.into_iter().map(Some).collect();
+                let prefetched = (!optional_blocks.is_empty()).then(|| {
+                    optional_blocks[0] = None;
+                    (0, first)
+                });
+                return Ok(Some(Box::new(Hit {
+                    storage: self,
+                    blocks: optional_blocks,
+                    block_keys,
+                    prefetched,
+                    transient: None,
+                    offset: 0,
+                    end: length,
+                    length,
+                    id,
+                })));
             }
-            id
-        };
-        meta.extensions_mut().insert(Revision { id, number: 0 });
-        let mut optional_blocks: Vec<Option<BlockRef>> = staged.into_iter().map(Some).collect();
-        let prefetched = (!optional_blocks.is_empty()).then(|| {
-            optional_blocks[0] = None;
-            (0, first)
-        });
+        }
+        if resource.is_some_and(|stamp| !stamp.is_current()) {
+            return Ok(None);
+        }
+        meta.extensions_mut().insert(RemoteMeshHit);
         Ok(Some(Box::new(Hit {
             storage: self,
-            blocks: optional_blocks,
-            block_keys,
-            prefetched,
+            blocks: Vec::new(),
+            block_keys: Arc::from([]),
+            prefetched: None,
+            transient: Some(body),
             offset: 0,
             end: length,
             length,
-            id,
+            id: CacheEntryId::new(0),
         })))
     }
 
@@ -682,13 +718,34 @@ impl HttpStorage {
         compact: CompactCacheKey,
         max_bytes: usize,
     ) -> Option<Bytes> {
-        let _permit = self.hits.clone().try_acquire_owned().ok()?;
+        let _permit = self.peer_gets.clone().try_acquire_owned().ok()?;
         let (blocks, length, metadata) = {
             let mut index = self
                 .index
                 .lock()
                 .expect("OFC HTTP cache index lock poisoned");
-            let entry = index.entries.get_mut(&compact)?;
+            let lookup_key = if index.entries.peek(&compact).is_some() {
+                Some(compact)
+            } else if let Some(want_var) = compact.variance.as_deref().copied() {
+                // Fall back to the primary slot (variance = None) when the requested Vary variant
+                // happened to be cached first on this peer.
+                let primary_key = CompactCacheKey {
+                    primary: compact.primary,
+                    variance: None,
+                    user_tag: compact.user_tag.clone(),
+                };
+                index
+                    .entries
+                    .peek(&primary_key)
+                    .and_then(|entry| {
+                        CacheMeta::deserialize(&entry.metadata.0, &entry.metadata.1).ok()
+                    })
+                    .is_some_and(|meta| meta.variance() == Some(want_var))
+                    .then_some(primary_key)
+            } else {
+                None
+            }?;
+            let entry = index.entries.get_mut(&lookup_key)?;
             if entry.length > max_bytes || entry.blocks.len() > max_bytes.div_ceil(BLOCK_SIZE) {
                 return None;
             }
@@ -723,25 +780,24 @@ impl HttpStorage {
             stale_if_error_sec: meta.stale_if_error_sec(),
             variance: meta.variance(),
         };
-        let meta_json = serde_json::to_vec(&wire_meta).ok()?;
-        if meta_json.is_empty() || meta_json.len() > MAX_WIRE_META_BYTES {
+        let meta_bytes = wire_meta.encode_binary()?;
+        if meta_bytes.is_empty() || meta_bytes.len() > MAX_WIRE_META_BYTES {
             return None;
         }
-        let body = tokio::time::timeout(PEER_GET_BUDGET, async {
-            let mut buf = BytesMut::with_capacity(length);
+        let expected_len = 4 + meta_bytes.len() + length;
+        let out = tokio::time::timeout(PEER_GET_BUDGET, async {
+            let mut out = BytesMut::with_capacity(expected_len);
+            out.put_u32(meta_bytes.len() as u32);
+            out.extend_from_slice(&meta_bytes);
             for key in blocks.iter() {
                 let block = self.blocks.read_local(*key).await?;
-                buf.extend_from_slice(&block);
+                out.extend_from_slice(&block);
             }
-            (buf.len() == length).then_some(buf)
+            (out.len() == expected_len).then_some(out)
         })
         .await
         .ok()??;
 
-        let mut out = BytesMut::with_capacity(4 + meta_json.len() + body.len());
-        out.put_u32(meta_json.len() as u32);
-        out.extend_from_slice(&meta_json);
-        out.extend_from_slice(&body);
         Some(out.freeze())
     }
 }
@@ -1049,6 +1105,7 @@ struct Hit {
     blocks: Vec<Option<BlockRef>>,
     block_keys: Arc<[BlockKey]>,
     prefetched: Option<(usize, Bytes)>,
+    transient: Option<Bytes>,
     offset: usize,
     end: usize,
     length: usize,
@@ -1061,6 +1118,12 @@ impl HandleHit for Hit {
         if self.offset == self.end {
             return Ok(None);
         }
+        if let Some(transient) = self.transient.as_ref() {
+            let start = self.offset;
+            let end = (start + BLOCK_SIZE).min(self.end);
+            self.offset = end;
+            return Ok(Some(transient.slice(start..end)));
+        }
         let index = self.offset / BLOCK_SIZE;
         let bytes = if let Some((_, bytes)) = self
             .prefetched
@@ -1068,6 +1131,11 @@ impl HandleHit for Hit {
             .filter(|(prefetched_idx, _)| *prefetched_idx == index)
         {
             bytes.clone()
+        } else if let Some(block) = self.blocks[index].as_ref().filter(|b| b.is_memory()) {
+            block
+                .read(&self.storage.blocks)
+                .await
+                .ok_or_else(|| Error::explain(InternalError, "OFC HTTP cache block is unreadable"))?
         } else {
             let _permit = self
                 .storage
@@ -1122,6 +1190,9 @@ impl HandleHit for Hit {
         }
         self.offset = start;
         self.end = end;
+        if self.transient.is_some() {
+            return Ok(());
+        }
         let keep_start = start / BLOCK_SIZE;
         let keep_end = if start == end {
             keep_start
@@ -1144,7 +1215,7 @@ impl HandleHit for Hit {
     }
 
     fn entry_id(&self) -> Option<CacheEntryId> {
-        Some(self.id)
+        self.transient.is_none().then_some(self.id)
     }
 
     fn as_any(&self) -> &(dyn Any + Send + Sync) {
@@ -1179,7 +1250,6 @@ struct HttpInvalidateRequest {
     resource: ResourceId,
 }
 
-#[derive(Serialize, Deserialize)]
 struct WireHttpMeta {
     meta_internal: Vec<u8>,
     meta_header: Vec<u8>,
@@ -1188,6 +1258,106 @@ struct WireHttpMeta {
     stale_while_revalidate_sec: u32,
     stale_if_error_sec: u32,
     variance: Option<[u8; 16]>,
+}
+
+impl WireHttpMeta {
+    fn encode_binary(&self) -> Option<Vec<u8>> {
+        let internal_len = u32::try_from(self.meta_internal.len()).ok()?;
+        let header_len = u32::try_from(self.meta_header.len()).ok()?;
+        let total = 1usize
+            + 8
+            + 8
+            + 4
+            + 4
+            + 1
+            + self.variance.map_or(0, |_| 16)
+            + 4
+            + self.meta_internal.len()
+            + 4
+            + self.meta_header.len();
+        if total > MAX_WIRE_META_BYTES {
+            return None;
+        }
+        let mut out = Vec::with_capacity(total);
+        out.put_u8(WIRE_HTTP_META_VERSION);
+        out.put_u64(self.remaining_ttl_ms);
+        out.put_u64(self.age_ms);
+        out.put_u32(self.stale_while_revalidate_sec);
+        out.put_u32(self.stale_if_error_sec);
+        match self.variance {
+            Some(var) => {
+                out.put_u8(1);
+                out.extend_from_slice(&var);
+            }
+            None => out.put_u8(0),
+        }
+        out.put_u32(internal_len);
+        out.extend_from_slice(&self.meta_internal);
+        out.put_u32(header_len);
+        out.extend_from_slice(&self.meta_header);
+        Some(out)
+    }
+
+    fn decode_binary(mut buf: &[u8]) -> Option<Self> {
+        let version = take_u8(&mut buf)?;
+        if version != WIRE_HTTP_META_VERSION {
+            return None;
+        }
+        let remaining_ttl_ms = take_u64(&mut buf)?;
+        let age_ms = take_u64(&mut buf)?;
+        let stale_while_revalidate_sec = take_u32(&mut buf)?;
+        let stale_if_error_sec = take_u32(&mut buf)?;
+        let has_variance = take_u8(&mut buf)?;
+        let variance = match has_variance {
+            0 => None,
+            1 => {
+                let raw = take_slice(&mut buf, 16)?;
+                Some(raw.try_into().ok()?)
+            }
+            _ => return None,
+        };
+        let internal_len = usize::try_from(take_u32(&mut buf)?).ok()?;
+        let meta_internal = take_slice(&mut buf, internal_len)?.to_vec();
+        let header_len = usize::try_from(take_u32(&mut buf)?).ok()?;
+        let meta_header = take_slice(&mut buf, header_len)?.to_vec();
+        if !buf.is_empty() {
+            return None;
+        }
+        Some(Self {
+            meta_internal,
+            meta_header,
+            remaining_ttl_ms,
+            age_ms,
+            stale_while_revalidate_sec,
+            stale_if_error_sec,
+            variance,
+        })
+    }
+}
+
+fn take_u8(buf: &mut &[u8]) -> Option<u8> {
+    let (&byte, rest) = buf.split_first()?;
+    *buf = rest;
+    Some(byte)
+}
+
+fn take_u32(buf: &mut &[u8]) -> Option<u32> {
+    let raw: [u8; 4] = take_slice(buf, 4)?.try_into().ok()?;
+    Some(u32::from_be_bytes(raw))
+}
+
+fn take_u64(buf: &mut &[u8]) -> Option<u64> {
+    let raw: [u8; 8] = take_slice(buf, 8)?.try_into().ok()?;
+    Some(u64::from_be_bytes(raw))
+}
+
+fn take_slice<'a>(buf: &mut &'a [u8], len: usize) -> Option<&'a [u8]> {
+    if buf.len() < len {
+        return None;
+    }
+    let (head, tail) = buf.split_at(len);
+    *buf = tail;
+    Some(head)
 }
 
 struct HttpCacheRpc(&'static HttpStorage);
@@ -1263,35 +1433,50 @@ impl RpcHandler for HttpCacheRpc {
     }
 }
 
-fn select_http_peers(compact: &CompactCacheKey, routes: &[RouteCandidate]) -> Vec<RouteCandidate> {
+fn select_http_peers(
+    self_id: &str,
+    compact: &CompactCacheKey,
+    routes: &[RouteCandidate],
+) -> Vec<RouteCandidate> {
+    if routes.is_empty() {
+        return Vec::new();
+    }
     let mut base = Sha256::new();
     base.update(b"openflare-http-cache-v1");
     base.update(compact.primary);
-    base.update(compact.variance.as_deref().copied().unwrap_or([0; 16]));
+    let score = |node_id: &str| -> [u8; 32] {
+        let mut h = base.clone();
+        h.update(node_id.as_bytes());
+        h.finalize().into()
+    };
+    let self_score = score(self_id);
     let mut ranked: Vec<([u8; 32], usize)> = routes
         .iter()
         .enumerate()
-        .map(|(idx, route)| {
-            let mut h = base.clone();
-            h.update(route.destination.as_bytes());
-            (h.finalize().into(), idx)
-        })
+        .map(|(idx, route)| (score(&route.destination), idx))
         .collect();
     ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    let top_idx = ranked[0].1;
-    let mut selected = Vec::with_capacity(2);
-    selected.push(routes[top_idx].clone());
-    for candidate in routes {
-        if candidate.destination != routes[top_idx].destination {
+
+    let self_is_owner = self_score >= ranked[0].0;
+    let limit = if self_is_owner { 1 } else { 2 };
+    let mut selected = Vec::with_capacity(limit);
+    for (_, idx) in ranked {
+        let candidate = &routes[idx];
+        if !selected
+            .iter()
+            .any(|picked: &RouteCandidate| picked.destination == candidate.destination)
+        {
             selected.push(candidate.clone());
-            break;
+            if selected.len() == limit {
+                break;
+            }
         }
     }
     selected
 }
 
 fn decode_http_response(
-    payload: &[u8],
+    payload: Bytes,
     expected_variance: Option<[u8; 16]>,
     max_bytes: usize,
 ) -> Option<(CacheMeta, Bytes)> {
@@ -1302,11 +1487,11 @@ fn decode_http_response(
     if meta_len == 0 || meta_len > MAX_WIRE_META_BYTES || payload.len() < 4 + meta_len {
         return None;
     }
-    let body = &payload[4 + meta_len..];
+    let body = payload.slice(4 + meta_len..);
     if body.len() > max_bytes {
         return None;
     }
-    let wire: WireHttpMeta = serde_json::from_slice(&payload[4..4 + meta_len]).ok()?;
+    let wire = WireHttpMeta::decode_binary(&payload[4..4 + meta_len])?;
     if wire.remaining_ttl_ms == 0 || wire.meta_header.is_empty() {
         return None;
     }
@@ -1342,7 +1527,7 @@ fn decode_http_response(
     if let Some(variance) = wire.variance {
         meta.set_variance_key(variance);
     }
-    Some((meta, Bytes::copy_from_slice(body)))
+    Some((meta, body))
 }
 
 #[cfg(test)]
@@ -1686,6 +1871,7 @@ mod tests {
             .await
             .unwrap()
             .expect("node-a should hit node-b over mesh");
+        assert!(hit_meta.extensions().get::<RemoteMeshHit>().is_some());
         assert_eq!(hit_meta.variance(), Some(var_key));
         let ttl_secs = hit_meta
             .fresh_until()
@@ -1699,6 +1885,56 @@ mod tests {
         }
         assert_eq!(collected.len(), large_body.len());
         assert!(collected == large_body.as_ref());
+
+        // Subsequent local hit on node-a no longer carries RemoteMeshHit.
+        let (local_meta, _) = storage_a
+            .lookup(&a_key, &trace)
+            .await
+            .unwrap()
+            .expect("node-a should now hit locally");
+        assert!(local_meta.extensions().get::<RemoteMeshHit>().is_none());
+
+        // 1b. Primary Vary slot fallback + large 24 KiB headers over binary WireHttpMeta.
+        let var_primary: [u8; 16] = [4u8; 16];
+        let mut big_hdr = ResponseHeader::build(200, None).unwrap();
+        big_hdr
+            .insert_header("Cache-Control", "public, max-age=120")
+            .unwrap();
+        big_hdr.insert_header("Vary", "Accept-Encoding").unwrap();
+        for i in 0..48 {
+            big_hdr
+                .append_header("X-Big-Meta", format!("entry-{i:02}-{}", "x".repeat(480)))
+                .unwrap();
+        }
+        let mut primary_meta = CacheMeta::new(now + Duration::from_secs(120), now, 0, 0, big_hdr);
+        primary_meta.set_variance_key(var_primary);
+        let b_primary_key = CacheKey::new("vary-primary-slot", "");
+        let mut b_primary_bound = b_primary_key.clone();
+        storage_b.bind_request(&mut b_primary_bound, 10, [14u8; 16], allowed_policy);
+        let mut pmiss = storage_b
+            .get_miss_handler(&b_primary_bound, &primary_meta, &trace)
+            .await
+            .unwrap();
+        pmiss
+            .write_body(Bytes::from_static(b"primary-vary-body"), true)
+            .await
+            .unwrap();
+        pmiss.finish().await.unwrap();
+
+        // Request from node-a with explicit secondary variance key must hit node-b's primary slot.
+        let mut a_secondary_key = CacheKey::new("vary-primary-slot", "");
+        a_secondary_key.set_variance_key(var_primary);
+        storage_a.bind_request(&mut a_secondary_key, 10, [14u8; 16], allowed_policy);
+        let (vary_hit_meta, mut vary_hit) = storage_a
+            .lookup(&a_secondary_key, &trace)
+            .await
+            .unwrap()
+            .expect("secondary Vary key should hit primary slot over mesh");
+        assert_eq!(vary_hit_meta.variance(), Some(var_primary));
+        assert_eq!(
+            vary_hit.read_body().await.unwrap().unwrap(),
+            Bytes::from_static(b"primary-vary-body")
+        );
 
         // 2. Security rejection: Set-Cookie / private responses stored on node-b never cross-hit.
         let mut secret_hdr = ResponseHeader::build(200, None).unwrap();
@@ -1816,8 +2052,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn busy_hit_semaphore_does_not_evict_healthy_local_record() {
-        let blocks = Arc::new(ofc::Cache::new(
+    async fn busy_hit_semaphore_does_not_evict_healthy_local_record_and_memory_hits_stay_fast() {
+        let mem_blocks = Arc::new(ofc::Cache::new(
             ofc::Settings {
                 ofc_memory_capacity_mib: 1,
                 ofc_disk_capacity_mib: 0,
@@ -1825,9 +2061,9 @@ mod tests {
             },
             Default::default(),
         ));
-        let storage = local_storage(blocks);
+        let mem_storage = local_storage(mem_blocks);
         let trace = Span::inactive().handle();
-        let key = CacheKey::new("healthy", "");
+        let mem_key = CacheKey::new("mem-hot", "");
         let now = SystemTime::now();
         let meta = CacheMeta::new(
             now + Duration::from_secs(60),
@@ -1836,16 +2072,140 @@ mod tests {
             0,
             ResponseHeader::build(200, None).unwrap(),
         );
-        let mut fill = storage.get_miss_handler(&key, &meta, &trace).await.unwrap();
-        fill.write_body(Bytes::from_static(b"ok"), true)
+        let mut fill = mem_storage.get_miss_handler(&mem_key, &meta, &trace).await.unwrap();
+        fill.write_body(Bytes::from_static(b"mem-ok"), true)
             .await
             .unwrap();
         fill.finish().await.unwrap();
 
-        let _permits = storage.hits.acquire_many(64).await.unwrap();
-        assert!(storage.lookup(&key, &trace).await.unwrap().is_none());
-        drop(_permits);
-        assert!(storage.lookup(&key, &trace).await.unwrap().is_some());
+        // Memory-backed hits must bypass the disk `hits` semaphore completely.
+        let _mem_permits = mem_storage.hits.acquire_many(64).await.unwrap();
+        let _peer_permits = mem_storage.peer_gets.acquire_many(24).await.unwrap();
+        let (_, mut mem_hit) = mem_storage
+            .lookup(&mem_key, &trace)
+            .await
+            .unwrap()
+            .expect("memory hit must not starve under disk hits saturation");
+        assert_eq!(
+            mem_hit.read_body().await.unwrap().unwrap(),
+            Bytes::from_static(b"mem-ok")
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let disk_blocks = Arc::new(ofc::Cache::new(
+            ofc::Settings {
+                ofc_memory_capacity_mib: 0,
+                ofc_disk_capacity_mib: 4,
+                ofc_disk_reserve_mib: 0,
+                ..Default::default()
+            },
+            Default::default(),
+        ));
+        disk_blocks.initialize_disk(dir.path()).await;
+        let disk_storage = local_storage(disk_blocks);
+        let disk_key = CacheKey::new("disk-healthy", "");
+        let mut disk_fill = disk_storage
+            .get_miss_handler(&disk_key, &meta, &trace)
+            .await
+            .unwrap();
+        disk_fill
+            .write_body(Bytes::from_static(b"disk-ok"), true)
+            .await
+            .unwrap();
+        disk_fill.finish().await.unwrap();
+
+        let disk_permits = disk_storage.hits.acquire_many(64).await.unwrap();
+        assert!(disk_storage.lookup(&disk_key, &trace).await.unwrap().is_none());
+        drop(disk_permits);
+        assert!(disk_storage.lookup(&disk_key, &trace).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn select_http_peers_uses_hrw_with_self_and_admit_remote_hit_serves_transient_body() {
+        let route = |id: &str, rtt: u64| RouteCandidate {
+            destination: id.to_owned(),
+            first_hop: id.to_owned(),
+            path: vec!["self".to_owned(), id.to_owned()],
+            estimated_rtt: Duration::from_millis(rtt),
+            hops: 1,
+            transport: openflare_mesh::TransportKind::Grpc,
+        };
+        let routes = vec![
+            route("peer-0", 1),
+            route("peer-1", 2),
+            route("peer-2", 3),
+            route("peer-3", 4),
+        ];
+
+        // Find two primary keys: one where "owner-self" wins HRW, one where a remote peer wins.
+        let mut owner_key = None;
+        let mut remote_key = None;
+        for i in 0u8..=255 {
+            let mut k = CacheKey::new(format!("hrw-{i}"), "").to_compact();
+            k.variance = Some(Box::new([i; 16]));
+            let mut base = Sha256::new();
+            base.update(b"openflare-http-cache-v1");
+            base.update(k.primary);
+            let score = |id: &str| -> [u8; 32] {
+                let mut h = base.clone();
+                h.update(id.as_bytes());
+                h.finalize().into()
+            };
+            let self_score = score("owner-self");
+            let max_peer = routes.iter().map(|r| score(&r.destination)).max().unwrap();
+            if self_score >= max_peer && owner_key.is_none() {
+                owner_key = Some(k);
+            } else if self_score < max_peer && remote_key.is_none() {
+                remote_key = Some(k);
+            }
+            if owner_key.is_some() && remote_key.is_some() {
+                break;
+            }
+        }
+        let owner_key = owner_key.expect("found self-owned HRW key");
+        let mut remote_key = remote_key.expect("found peer-owned HRW key");
+
+        assert_eq!(select_http_peers("owner-self", &owner_key, &routes).len(), 1);
+        let picked_a = select_http_peers("owner-self", &remote_key, &routes);
+        assert_eq!(picked_a.len(), 2);
+        remote_key.variance = Some(Box::new([99; 16]));
+        let picked_b = select_http_peers("owner-self", &remote_key, &routes);
+        // Variance does not split HRW routing.
+        assert_eq!(picked_a, picked_b);
+
+        // Zero-capacity storage cannot stage locally, yet admit_remote_hit still returns a transient
+        // Hit supporting seek() and RemoteMeshHit tagging.
+        let zero_blocks = Arc::new(ofc::Cache::new(
+            ofc::Settings {
+                ofc_memory_capacity_mib: 0,
+                ofc_disk_capacity_mib: 0,
+                ..Default::default()
+            },
+            Default::default(),
+        ));
+        let storage = local_storage(zero_blocks);
+        let now = SystemTime::now();
+        let mut meta = CacheMeta::new(
+            now + Duration::from_secs(60),
+            now,
+            0,
+            0,
+            ResponseHeader::build(200, None).unwrap(),
+        );
+        let payload = Bytes::from_static(b"0123456789abcdef");
+        let mut hit = storage
+            .admit_remote_hit(&remote_key, &mut meta, payload, None)
+            .await
+            .unwrap()
+            .expect("transient Hit returned when local staging is unavailable");
+        assert!(meta.extensions().get::<RemoteMeshHit>().is_some());
+        assert!(hit.entry_id().is_none());
+        hit.seek(4, Some(10)).unwrap();
+        assert_eq!(
+            hit.read_body().await.unwrap().unwrap(),
+            Bytes::from_static(b"456789")
+        );
+        assert!(hit.read_body().await.unwrap().is_none());
     }
 
     #[tokio::test]

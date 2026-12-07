@@ -83,7 +83,7 @@ HTTP 心跳（`POST /api/v1/agent/nodes/heartbeat`）与 WebSocket `status` 消�
 | `host` | `string` | 请求 Host（用于 Zone 归属） |
 | `path` | `string` | 请求路径及查询串（控制面常规截断至 `100` 字符；WAF 命中记录按攻击日志长度策略保留） |
 | `user_agent` | `string` | User-Agent（入库截断至 `512` 字符） |
-| `cache_status` | `string` | 缓存阶段：`HIT`、`MISS`、`BYPASS`、`EXPIRED`、`STALE`、`UPDATING`、`REVALIDATED`、`-` |
+| `cache_status` | `string` | 缓存阶段：`HIT`、`HIT_MESH`、`PAGES_HIT`、`PAGES_MESH`、`PAGES_MISS`、`MISS`、`BYPASS`、`EXPIRED`、`STALE`、`UPDATING`、`REVALIDATED`、`-` |
 | `status_code` | `int` | 最终 HTTP 响应状态码 |
 | `bytes_sent` | `int64` | 响应体交付字节数（业务口径「已提供数据」） |
 | `request_length` | `int64` | 请求头与请求体估算接收字节数（业务口径「接收数据」） |

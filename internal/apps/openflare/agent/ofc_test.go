@@ -261,3 +261,63 @@ func TestMeshSnapshotCacheSingleflightAndPrecomputedLSDB(t *testing.T) {
 		require.Equal(t, ofcLSDBRevision, results[i][ofcGraphKey].Revision)
 	}
 }
+
+func TestSmallWorldDiscoveryRotatesUnknownPeersAcrossEpochs(t *testing.T) {
+	const totalNodes = 36
+	nodes := make([]cpnode.OpenFlareNode, 0, totalNodes)
+	for i := range totalNodes {
+		id := fmt.Sprintf("rot-node-%02d", i)
+		nodes = append(nodes, cpnode.OpenFlareNode{
+			OwnerUserID: 1,
+			NodeID:      id,
+			IP:          fmt.Sprintf("8.8.10.%d", i+1),
+			OFCPeerPort: 19943,
+		})
+	}
+
+	collectSet := func(when time.Time) (map[string]struct{}, map[string][]string) {
+		adj := make(map[string][]string, totalNodes)
+		for _, node := range nodes {
+			peers := selectMeshNeighborsAt(node.NodeID, nodes, nil, when)
+			require.LessOrEqual(t, len(peers), maxMeshPeers)
+			for _, peer := range peers {
+				adj[node.NodeID] = append(adj[node.NodeID], peer.NodeID)
+			}
+		}
+		// Symmetry + <= 3 hop diameter hold in every discovery epoch.
+		for u, list := range adj {
+			for _, v := range list {
+				require.True(t, slices.Contains(adj[v], u), "link %s -> %s must stay symmetric", u, v)
+			}
+			dist := map[string]int{u: 0}
+			queue := []string{u}
+			for len(queue) > 0 {
+				curr := queue[0]
+				queue = queue[1:]
+				for _, next := range adj[curr] {
+					if _, seen := dist[next]; !seen {
+						dist[next] = dist[curr] + 1
+						queue = append(queue, next)
+					}
+				}
+			}
+			require.Len(t, dist, totalNodes)
+			for _, hops := range dist {
+				require.LessOrEqual(t, hops, 3)
+			}
+		}
+		firstSet := make(map[string]struct{}, len(adj[nodes[0].NodeID]))
+		for _, id := range adj[nodes[0].NodeID] {
+			firstSet[id] = struct{}{}
+		}
+		return firstSet, adj
+	}
+
+	base := time.Unix(1_700_000_000, 0).UTC()
+	epoch0, _ := collectSet(base)
+	epoch1, _ := collectSet(base.Add(discoveryRotationPeriod))
+	epoch2, _ := collectSet(base.Add(2 * discoveryRotationPeriod))
+
+	require.NotEqual(t, epoch0, epoch1, "adjacent discovery epochs must rotate probed peers")
+	require.NotEqual(t, epoch1, epoch2, "subsequent discovery epochs must keep rotating")
+}

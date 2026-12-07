@@ -17,13 +17,39 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
-    sync::{atomic::{AtomicU64, Ordering}, Arc, RwLock},
+    sync::{atomic::{AtomicU64, AtomicU8, Ordering}, Arc, RwLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::{mpsc, Semaphore};
 
 const CONCURRENT_REQUESTS: usize = 32;
 const BLOCKS_PER_READ: u64 = 4;
+const SOURCE_PEER: u8 = 1;
+const SOURCE_ORIGIN: u8 = 2;
+
+#[derive(Clone, Default)]
+pub(super) struct ReadSource(Arc<AtomicU8>);
+
+impl ReadSource {
+    pub(super) fn mark_peer(&self) {
+        self.0.fetch_or(SOURCE_PEER, Ordering::Relaxed);
+    }
+
+    pub(super) fn mark_origin(&self) {
+        self.0.fetch_or(SOURCE_ORIGIN, Ordering::Relaxed);
+    }
+
+    pub(super) fn cache_status(&self) -> &'static str {
+        let flags = self.0.load(Ordering::Relaxed);
+        if flags & SOURCE_ORIGIN != 0 {
+            "PAGES_MISS"
+        } else if flags & SOURCE_PEER != 0 {
+            "PAGES_MESH"
+        } else {
+            "PAGES_HIT"
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Release {
@@ -306,12 +332,14 @@ impl Reader {
             None
         };
         let span = release.descriptor.root()?;
-        let data = self.0.read_metadata(&release, span).await?;
+        let source = ReadSource::default();
+        let data = self.0.read_metadata(&release, span, Some(&source)).await?;
         let root = Root::parse(&data, &release.descriptor)?;
         Ok(Lookup {
             reader: self.0.clone(),
             release,
             root,
+            source,
         })
     }
 }
@@ -320,9 +348,14 @@ pub(super) struct Lookup {
     reader: Arc<ReaderState>,
     release: Arc<Release>,
     root: Root,
+    source: ReadSource,
 }
 
 impl Lookup {
+    pub(super) fn cache_status(&self) -> &'static str {
+        self.source.cache_status()
+    }
+
     pub(super) async fn find(&self, path: &str) -> Result<Option<Entry>> {
         self.find_internal(path, true).await
     }
@@ -341,7 +374,10 @@ impl Lookup {
         let Some((index, span)) = self.root.path_page(path) else {
             return Ok(None);
         };
-        let data = self.reader.read_metadata(&self.release, span).await?;
+        let data = self
+            .reader
+            .read_metadata(&self.release, span, Some(&self.source))
+            .await?;
         self.root.find(&data, index, path)
     }
 
@@ -412,7 +448,10 @@ impl Body<'_> {
             .min(start + BLOCKS_PER_READ)
             .min((start / BLOCKS_PER_PAGE + 1) * BLOCKS_PER_PAGE);
         let page = lookup.root.block_page(start)?;
-        let data = lookup.reader.read_metadata(&lookup.release, page).await?;
+        let data = lookup
+            .reader
+            .read_metadata(&lookup.release, page, Some(&lookup.source))
+            .await?;
         let mut blocks = lookup.root.blocks(&data, start, end)?.into_iter();
         let first = blocks.next().context("OFPD empty batch")?;
         let first_key = lookup.block_key(&first);
@@ -440,8 +479,11 @@ impl Body<'_> {
         }
         let reader = lookup.reader.clone();
         let release = lookup.release.clone();
+        let source = lookup.source.clone();
         tokio::spawn(async move {
-            reader.fill_batch(&release, start, required_end, fills).await;
+            reader
+                .fill_batch(&release, start, required_end, fills, Some(&source))
+                .await;
         });
         Ok(())
     }
@@ -464,13 +506,19 @@ impl ReaderState {
             && release.read_until.is_none_or(|deadline| deadline > now)
     }
 
-    async fn read_metadata(&self, release: &Release, span: format::Span) -> Result<Bytes> {
+    async fn read_metadata(
+        &self,
+        release: &Release,
+        span: format::Span,
+        source: Option<&ReadSource>,
+    ) -> Result<Bytes> {
         self.metadata
             .read(
                 &self.origin,
                 release,
                 span,
                 self.cache_peers.get().map(Arc::as_ref),
+                source,
             )
             .await
     }
@@ -485,6 +533,7 @@ impl ReaderState {
         mut start: u64,
         required_end: u64,
         mut fills: VecDeque<(format::Block, Fill)>,
+        source: Option<&ReadSource>,
     ) {
         while let Some((_, fill)) = fills.front() {
             let Some(bytes) = fill.read_disk(&self.payloads).await else {
@@ -516,6 +565,9 @@ impl ReaderState {
             regional
                 .fetch(object, &parts, required, |index, bytes| {
                     if let Some((_, fill)) = pending[index].take() {
+                        if let Some(src) = source {
+                            src.mark_peer();
+                        }
                         fill.publish_verified(&self.payloads, bytes);
                     }
                 })
@@ -524,6 +576,9 @@ impl ReaderState {
         }
         if fills.is_empty() {
             return;
+        }
+        if let Some(src) = source {
+            src.mark_origin();
         }
         let Ok(_permit) = self.origin_reads.try_acquire() else {
             fail_fills(fills, "OFPD origin read capacity exhausted");

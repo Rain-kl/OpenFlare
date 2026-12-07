@@ -56,6 +56,7 @@ pub struct RequestLogContext {
     cache_request_sent_at: Option<Instant>,
     cache_validation: Option<ResponseHeader>,
     cache_validation_changed_vary: bool,
+    pages_cache_status: Option<&'static str>,
     origin_error_body: Option<bytes::Bytes>,
     origin_error_replaced: bool,
     permit: Option<policy::RequestPermit>,
@@ -93,6 +94,7 @@ impl Default for RequestLogContext {
             cache_request_sent_at: None,
             cache_validation: None,
             cache_validation_changed_vary: false,
+            pages_cache_status: None,
             origin_error_body: None,
             origin_error_replaced: false,
             permit: None,
@@ -629,7 +631,10 @@ impl ProxyHttp for ProxyService {
             host: std::mem::take(&mut ctx.host),
             path,
             user_agent: std::mem::take(&mut ctx.user_agent),
-            cache_status: cache::status(session).to_owned(),
+            cache_status: ctx
+                .pages_cache_status
+                .unwrap_or_else(|| cache::status(session))
+                .to_owned(),
             status_code: i32::from(status),
             bytes_sent: downstream.body_bytes_sent() as i64,
             request_length: (downstream.body_bytes_read() + ctx.request_header_bytes) as i64,

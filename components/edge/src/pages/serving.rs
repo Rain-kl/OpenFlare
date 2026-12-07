@@ -287,14 +287,13 @@ pub async fn serve_pages(
     delivery: &ofpd::Reader,
     pow_cookie: Option<&str>,
     response_rate: u64,
+    cache_status: &mut Option<&'static str>,
 ) -> Result<bool> {
     let Some(deployment) = route.pages.as_ref() else {
         return Ok(false);
     };
     if !matches!(session.req_header().method, Method::GET | Method::HEAD) {
-        let mut response = ResponseHeader::build(405, None)?;
-        response.insert_header(header::ALLOW, "GET, HEAD")?;
-        response.insert_header(header::CONTENT_LENGTH, 0)?;
+        let response = build_method_not_allowed_header(pow_cookie)?;
         session
             .write_response_header(Box::new(response), true)
             .await?;
@@ -313,6 +312,7 @@ pub async fn serve_pages(
             release,
             pow_cookie,
             response_rate,
+            cache_status,
         )
         .await;
     }
@@ -339,7 +339,7 @@ pub async fn serve_pages(
         .await
         .is_ok_and(|metadata| metadata.is_dir())
     {
-        return redirect_directory(session).await;
+        return redirect_directory(session, pow_cookie).await;
     }
     let file = match tokio::fs::File::open(&file_path).await {
         Ok(file) => file,
@@ -437,11 +437,24 @@ pub async fn serve_pages(
                 .await?;
         }
     }
+    *cache_status = Some("PAGES_HIT");
     Ok(true)
 }
 
-async fn redirect_directory(session: &mut Session) -> Result<bool> {
-    let req = session.req_header();
+fn build_method_not_allowed_header(pow_cookie: Option<&str>) -> Result<ResponseHeader> {
+    let mut response = ResponseHeader::build(405, None)?;
+    response.insert_header(header::ALLOW, "GET, HEAD")?;
+    response.insert_header(header::CONTENT_LENGTH, 0)?;
+    if let Some(cookie) = pow_cookie {
+        response.append_header(header::SET_COOKIE, cookie)?;
+    }
+    Ok(response)
+}
+
+fn build_directory_redirect_header(
+    req: &RequestHeader,
+    pow_cookie: Option<&str>,
+) -> Result<ResponseHeader> {
     let path = req.uri.path();
     let uri = req
         .uri
@@ -452,6 +465,14 @@ async fn redirect_directory(session: &mut Session) -> Result<bool> {
     let mut response = ResponseHeader::build(301, None)?;
     response.insert_header(header::LOCATION, location)?;
     response.insert_header(header::CONTENT_LENGTH, 0)?;
+    if let Some(cookie) = pow_cookie {
+        response.append_header(header::SET_COOKIE, cookie)?;
+    }
+    Ok(response)
+}
+
+async fn redirect_directory(session: &mut Session, pow_cookie: Option<&str>) -> Result<bool> {
+    let response = build_directory_redirect_header(session.req_header(), pow_cookie)?;
     session
         .write_response_header(Box::new(response), true)
         .await?;
@@ -581,6 +602,7 @@ const FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(8);
 const NEXT_BLOCK_TIMEOUT: Duration = Duration::from_secs(10);
 const CLIENT_WRITE_TIMEOUT: Duration = Duration::from_secs(15);
 
+#[allow(clippy::too_many_arguments)]
 async fn serve_ofpd(
     session: &mut Session,
     route: &Route,
@@ -589,6 +611,7 @@ async fn serve_ofpd(
     release: Arc<ofpd::Release>,
     pow_cookie: Option<&str>,
     response_rate: u64,
+    cache_status: &mut Option<&'static str>,
 ) -> Result<bool> {
     let deployment = release.content.as_ref().unwrap_or(deployment);
     let req = session.req_header();
@@ -643,7 +666,7 @@ async fn serve_ofpd(
         Err(error) => return ofpd_unavailable(session, project_id, error).await,
     };
     let (offset, size, digest) = match entry {
-        Some(ofpd::Entry::Directory) => return redirect_directory(session).await,
+        Some(ofpd::Entry::Directory) => return redirect_directory(session, pow_cookie).await,
         Some(ofpd::Entry::File {
             offset,
             size,
@@ -668,6 +691,7 @@ async fn serve_ofpd(
         session
             .write_response_header(response.headers, true)
             .await?;
+        *cache_status = Some(lookup.cache_status());
         return Ok(true);
     }
     let start = offset + response.start;
@@ -710,6 +734,7 @@ async fn serve_ofpd(
         )
         .await?;
     }
+    *cache_status = Some(lookup.cache_status());
     Ok(true)
 }
 
@@ -1058,6 +1083,42 @@ mod tests {
                 .get(header::VARY)
                 .and_then(|v| v.to_str().ok()),
             Some("Accept-Encoding")
+        );
+    }
+
+    #[test]
+    fn method_not_allowed_and_directory_redirect_preserve_pow_cookie() {
+        let cookie = "of_pow=refreshed; Path=/; HttpOnly";
+        let resp_405 = build_method_not_allowed_header(Some(cookie)).unwrap();
+        assert_eq!(resp_405.status.as_u16(), 405);
+        assert_eq!(
+            resp_405.headers.get(header::ALLOW).and_then(|v| v.to_str().ok()),
+            Some("GET, HEAD")
+        );
+        assert_eq!(
+            resp_405
+                .headers
+                .get(header::SET_COOKIE)
+                .and_then(|v| v.to_str().ok()),
+            Some(cookie)
+        );
+
+        let req = RequestHeader::build("GET", b"/docs?v=1", None).unwrap();
+        let resp_301 = build_directory_redirect_header(&req, Some(cookie)).unwrap();
+        assert_eq!(resp_301.status.as_u16(), 301);
+        assert_eq!(
+            resp_301
+                .headers
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok()),
+            Some("/docs/?v=1")
+        );
+        assert_eq!(
+            resp_301
+                .headers
+                .get(header::SET_COOKIE)
+                .and_then(|v| v.to_str().ok()),
+            Some(cookie)
         );
     }
 }
