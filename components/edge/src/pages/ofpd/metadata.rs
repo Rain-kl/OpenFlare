@@ -86,6 +86,7 @@ impl Metadata {
                 Ok(bytes)
             })
             .await;
+        self.clear_pending(&key, &fetch);
         match result {
             Ok(bytes) => Ok(bytes.clone()),
             Err(error) => Err(anyhow::anyhow!("{error}")),
@@ -114,6 +115,19 @@ impl Metadata {
         let fetch = Arc::new(OnceCell::new());
         pending.insert(key, Arc::downgrade(&fetch));
         Ok(fetch)
+    }
+
+    fn clear_pending(&self, key: &Key, fetch: &Arc<Fetch>) {
+        let mut pending = self
+            .pending
+            .lock()
+            .expect("OFPD metadata pending lock poisoned");
+        if pending
+            .get(key)
+            .is_some_and(|weak| weak.as_ptr() == Arc::as_ptr(fetch))
+        {
+            pending.remove(key);
+        }
     }
 
     fn get(&self, key: &Key) -> Option<Bytes> {
@@ -145,5 +159,32 @@ impl Metadata {
         }
         cache.bytes += bytes.len();
         cache.entries.put(key, bytes);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn failed_metadata_fetch_is_removed_from_pending_so_retries_recover() {
+        let meta = Metadata::default();
+        let key = Key(7, [3u8; 32], 100, 64);
+
+        let first = meta.join_fetch(key).unwrap();
+        let first_res = first
+            .get_or_init(|| async { Err::<Bytes, Arc<str>>(Arc::from("transient error")) })
+            .await;
+        assert!(first_res.is_err());
+
+        meta.clear_pending(&key, &first);
+        // Keep `first` alive intentionally to prove cleanup doesn't rely on Weak refcount dropping.
+        let second = meta.join_fetch(key).unwrap();
+        assert!(!Arc::ptr_eq(&first, &second));
+        let second_res = second
+            .get_or_init(|| async { Ok::<Bytes, Arc<str>>(Bytes::from_static(b"recovered")) })
+            .await;
+        assert_eq!(second_res.as_ref().unwrap().as_ref(), b"recovered");
+        drop(first);
     }
 }

@@ -2253,6 +2253,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "bytes",
+ "crossbeam-epoch",
  "lru",
  "openflare-mesh",
  "rustix",

@@ -83,9 +83,15 @@ impl EdgeCache {
         );
     }
 
-    pub(super) fn notify_write(&self, route: u64, host: &str, request: &RequestHeader) {
+    pub(super) fn notify_write(
+        &self,
+        route: u64,
+        host: &str,
+        request: &RequestHeader,
+        path_is_cacheable: bool,
+    ) {
         self.storage
-            .notify_write(route, resource_id(route, host, request));
+            .notify_write(route, resource_id(route, host, request), path_is_cacheable);
     }
 
     pub(super) fn enable(
@@ -243,6 +249,10 @@ fn suffix_matches(path: &str, rules: &[String]) -> bool {
                 .iter()
                 .any(|rule| extension.eq_ignore_ascii_case(rule.trim_start_matches('.')))
         })
+}
+
+pub(super) fn path_matches_route(policy: &CachePolicy, route: &RouteCache, path: &str) -> bool {
+    path_matches(route, &policy.static_extensions, path)
 }
 
 fn path_matches(route: &RouteCache, static_extensions: &[String], path: &str) -> bool {

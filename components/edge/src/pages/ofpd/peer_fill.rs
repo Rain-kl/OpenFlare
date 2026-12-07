@@ -3,8 +3,13 @@ use super::{
 };
 use anyhow::{ensure, Context, Result};
 use bytes::Bytes;
-use std::collections::VecDeque;
-use tokio::{sync::mpsc, time::timeout};
+use std::{collections::VecDeque, time::Duration};
+use tokio::{
+    sync::mpsc,
+    time::{timeout, timeout_at, Instant},
+};
+
+const PEER_ORIGIN_FILL_TIMEOUT: Duration = Duration::from_secs(8);
 
 impl Reader {
     pub(super) async fn serve_peer_fill(
@@ -19,8 +24,7 @@ impl Reader {
         let state = &self.0;
         let blocks = state.checked_fill_blocks(&release, object, parts).await?;
         let mut reads = Vec::with_capacity(blocks.len());
-        let mut fills = VecDeque::with_capacity(blocks.len());
-        let can_fill = state.can_fill_for_peer();
+        let mut missing = Vec::new();
         for block in blocks {
             let key = BlockKey {
                 namespace: object.project,
@@ -29,34 +33,42 @@ impl Reader {
             };
             if let Some(bytes) = state.cached_peer_block(object, &block, key).await {
                 reads.push(Some(Read::Ready(bytes)));
-            } else if can_fill {
-                let (read, fill) = state.payloads.reserve(key)?;
-                if let Some(fill) = fill {
-                    fills.push_back((block, fill));
-                }
-                reads.push(Some(read));
             } else {
-                reads.push(state.payloads.join_origin(key));
+                let slot = reads.len();
+                reads.push(None);
+                missing.push((slot, block, key));
             }
         }
 
-        if !fills.is_empty() {
-            let permits = state
-                .peer_fills
-                .clone()
-                .try_acquire_owned()
-                .and_then(|peer| {
-                    state
-                        .origin_reads
-                        .clone()
-                        .try_acquire_owned()
-                        .map(|origin| (peer, origin))
-                });
-            match permits {
-                Ok(permits) => {
-                    for (_, fill) in &fills {
+        if !missing.is_empty() {
+            let permits = if state.can_fill_for_peer() {
+                state
+                    .peer_fills
+                    .clone()
+                    .try_acquire_owned()
+                    .and_then(|peer| {
+                        state
+                            .origin_reads
+                            .clone()
+                            .try_acquire_owned()
+                            .map(|origin| (peer, origin))
+                    })
+                    .ok()
+            } else {
+                None
+            };
+
+            if let Some(permits) = permits {
+                let mut fills = VecDeque::with_capacity(missing.len());
+                for (slot, block, key) in missing {
+                    let (read, fill) = state.payloads.reserve(key)?;
+                    if let Some(fill) = fill {
                         fill.mark_origin();
+                        fills.push_back((block, fill));
                     }
+                    reads[slot] = Some(read);
+                }
+                if !fills.is_empty() {
                     let state = state.clone();
                     tokio::spawn(async move {
                         let _permits = permits;
@@ -66,25 +78,34 @@ impl Reader {
                             blocks = fills.len(),
                             "OFPD regional owner filling from origin"
                         );
+                        // Allow the full origin SLA so background fills also serve concurrent local readers;
+                        // the peer stream below enforces FILL_SERVER_BUDGET independently.
                         match timeout(
-                            peer::fill::FILL_SERVER_BUDGET,
+                            PEER_ORIGIN_FILL_TIMEOUT,
                             state.fill_origin(&release, &mut fills),
                         )
                         .await
                         {
                             Ok(Ok(())) => {}
                             Ok(Err(error)) => fail_fills(fills, error.to_string()),
-                            Err(_) => fail_fills(fills, "OFPD regional owner fill expired"),
+                            Err(_) => fail_fills(fills, "OFPD regional owner origin read timed out"),
                         }
                     });
                 }
-                Err(_) => fail_fills(fills, "OFPD regional owner is busy"),
+            } else {
+                for (slot, _, key) in missing {
+                    reads[slot] = state.payloads.join_origin(key);
+                }
             }
         }
 
+        let peer_deadline = Instant::now() + peer::fill::FILL_SERVER_BUDGET;
         for read in reads {
             let bytes = match read {
-                Some(read) => read.bytes().await.ok(),
+                Some(read) => timeout_at(peer_deadline, read.bytes())
+                    .await
+                    .ok()
+                    .and_then(Result::ok),
                 None => None,
             };
             if output.send(bytes).await.is_err() {

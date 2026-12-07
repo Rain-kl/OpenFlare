@@ -5,7 +5,7 @@ mod volume;
 
 use anyhow::{Context, Result, ensure};
 use bytes::Bytes;
-use disk::Disk;
+use disk::{Disk, DiskPinBatch};
 use memory::Memory;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -87,6 +87,12 @@ pub struct Cache {
 pub struct BlockRef {
     key: BlockKey,
     storage: BlockStorage,
+}
+
+pub enum PinAllOutcome {
+    Pinned(Vec<BlockRef>),
+    Missing,
+    Busy,
 }
 
 enum BlockStorage {
@@ -174,7 +180,7 @@ impl Cache {
             let state_dir = state_dir.to_owned();
             let volume = self.volume.clone();
             let opened = tokio::task::spawn_blocking(move || {
-                Disk::open(&state_dir, capacity, reserve, (8, 4), &volume)
+                Disk::open(&state_dir, capacity, reserve, (16, 16), &volume)
             })
             .await
             .context("join OFC disk initialization")
@@ -221,11 +227,66 @@ impl Cache {
             });
         }
         let disk = self.block_disk()?;
+        if let Some(bytes) = disk.inflight_read(&key) {
+            return Some(BlockRef {
+                key,
+                storage: BlockStorage::Memory(bytes),
+            });
+        }
         let slot = disk.pin(key)?;
         Some(BlockRef {
             key,
             storage: BlockStorage::Disk(disk.clone(), slot),
         })
+    }
+
+    pub fn pin_all(&self, keys: &[BlockKey]) -> PinAllOutcome {
+        let mut resolved: Vec<Option<BlockRef>> = Vec::with_capacity(keys.len());
+        let mut disk_indices = Vec::new();
+        let mut disk_keys = Vec::new();
+        let disk = self.block_disk();
+
+        for (index, &key) in keys.iter().enumerate() {
+            if let Some(bytes) = self.memory.as_ref().and_then(|memory| memory.get(&key)) {
+                resolved.push(Some(BlockRef {
+                    key,
+                    storage: BlockStorage::Memory(bytes),
+                }));
+            } else if let Some(bytes) = disk.and_then(|d| d.inflight_read(&key)) {
+                resolved.push(Some(BlockRef {
+                    key,
+                    storage: BlockStorage::Memory(bytes),
+                }));
+            } else {
+                resolved.push(None);
+                disk_indices.push(index);
+                disk_keys.push(key);
+            }
+        }
+
+        if !disk_keys.is_empty() {
+            let Some(disk) = disk else {
+                return PinAllOutcome::Missing;
+            };
+            let slots = match disk.pin_many(&disk_keys) {
+                DiskPinBatch::Pinned(slots) => slots,
+                DiskPinBatch::Missing => return PinAllOutcome::Missing,
+                DiskPinBatch::Busy => return PinAllOutcome::Busy,
+            };
+            for ((index, key), slot) in disk_indices.into_iter().zip(disk_keys).zip(slots) {
+                resolved[index] = Some(BlockRef {
+                    key,
+                    storage: BlockStorage::Disk(disk.clone(), slot),
+                });
+            }
+        }
+
+        PinAllOutcome::Pinned(
+            resolved
+                .into_iter()
+                .map(|entry| entry.expect("resolved OFC block reference"))
+                .collect(),
+        )
     }
 
     pub async fn stage(&self, namespace: u64, bytes: Bytes) -> Option<BlockRef> {
