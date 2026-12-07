@@ -26,6 +26,11 @@ vi.mock('@/contexts/user-context', () => ({
   useUser: () => mockUseUser(),
 }));
 
+const mockUsePublicConfig = vi.fn();
+vi.mock('@/hooks/use-public-config', () => ({
+  usePublicConfig: () => mockUsePublicConfig(),
+}));
+
 const messages = {
   auth: {
     capWidget: {
@@ -119,6 +124,11 @@ describe('F07 auth utilities, guards, and CapWidget', () => {
   });
 
   it('guards content in RequireAuth and RequireAdminAuth', () => {
+    mockUsePublicConfig.mockReturnValue({
+      config: { demo_mode: 'false' },
+      loading: false,
+      error: null,
+    });
     mockUseUser.mockReturnValue({ user: null, loading: false });
     const { container } = renderWithIntl(
       <RequireAuth>
@@ -149,6 +159,18 @@ describe('F07 auth utilities, guards, and CapWidget', () => {
       </RequireAdminAuth>,
     );
     expect(screen.getByText('Admin Panel')).toBeInTheDocument();
+
+    mockUsePublicConfig.mockReturnValue({
+      config: { demo_mode: 'true' },
+      loading: false,
+      error: null,
+    });
+    renderWithIntl(
+      <RequireAdminAuth>
+        <span>Demo Blocked Panel</span>
+      </RequireAdminAuth>,
+    );
+    expect(screen.queryByText('Demo Blocked Panel')).not.toBeInTheDocument();
   });
 
   it('supports manual CapWidget solving, error recovery, and token delivery', async () => {
