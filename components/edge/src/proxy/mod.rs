@@ -271,7 +271,10 @@ impl ProxyHttp for ProxyService {
         }
         let write_succeeded = !session.req_header().method.is_safe()
             && (response.status.is_success() || response.status.is_redirection());
-        if write_succeeded || ctx.cache_validation_changed_vary {
+        let revalidation_turned_uncacheable = session.cache.enabled()
+            && session.cache.maybe_cache_meta().is_some()
+            && cache::response_forbids_caching(response);
+        if write_succeeded || ctx.cache_validation_changed_vary || revalidation_turned_uncacheable {
             if let Some(snapshot) = ctx.snapshot.as_ref() {
                 if let Some(route) = snapshot
                     .route_for_host(&ctx.host)
@@ -293,7 +296,9 @@ impl ProxyHttp for ProxyService {
                         route.id,
                         &ctx.host,
                         session.req_header(),
-                        cacheable_path || ctx.cache_validation_changed_vary,
+                        cacheable_path
+                            || ctx.cache_validation_changed_vary
+                            || revalidation_turned_uncacheable,
                     );
                 }
             }
@@ -356,9 +361,19 @@ impl ProxyHttp for ProxyService {
         response: &mut ResponseHeader,
         ctx: &mut Self::CTX,
     ) -> Result<()> {
-        if ctx.cache_validation_changed_vary {
-            if let Some(validation) = ctx.cache_validation.as_ref() {
+        if let Some(validation) = ctx.cache_validation.as_ref() {
+            if ctx.cache_validation_changed_vary {
                 cache::use_validation_vary(response, validation)?;
+            }
+            for value in validation.headers.get_all(http::header::SET_COOKIE) {
+                if !response
+                    .headers
+                    .get_all(http::header::SET_COOKIE)
+                    .iter()
+                    .any(|existing| existing == value)
+                {
+                    response.append_header(http::header::SET_COOKIE, value)?;
+                }
             }
         }
         self.filter_response(session, response, ctx).await
@@ -488,10 +503,15 @@ impl ProxyHttp for ProxyService {
     fn cache_vary_filter(
         &self,
         meta: &pingora::cache::CacheMeta,
-        _: &mut Self::CTX,
+        ctx: &mut Self::CTX,
         request: &pingora_http::RequestHeader,
     ) -> Option<pingora::cache::key::HashBinary> {
-        cache::variance(meta, request)
+        let custom_headers = ctx
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.route_for_host(&ctx.host))
+            .map_or(&[][..], |route| route.custom_headers.as_slice());
+        cache::variance(meta, request, custom_headers)
     }
 
     async fn cache_hit_filter(
@@ -562,6 +582,9 @@ impl ProxyHttp for ProxyService {
     where
         Self::CTX: Send + Sync,
     {
+        if session.as_downstream().is_subrequest() {
+            return;
+        }
         self.observe_compute_call(session, error, ctx);
         let status = session
             .as_downstream()

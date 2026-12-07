@@ -193,11 +193,14 @@ impl PagesSyncer {
             .join("projects")
             .join(project_id.to_string())
             .join("releases");
-        tokio::fs::create_dir_all(&releases).await?;
-        let package = tempfile::Builder::new()
-            .prefix(".package-")
-            .tempfile_in(&releases)?
-            .into_temp_path();
+        let package = tokio::task::spawn_blocking(move || -> Result<tempfile::TempPath> {
+            fs::create_dir_all(&releases)?;
+            Ok(tempfile::Builder::new()
+                .prefix(".package-")
+                .tempfile_in(&releases)?
+                .into_temp_path())
+        })
+        .await??;
         stream_package(response, &package, latest).await?;
         Ok(package)
     }
@@ -254,8 +257,8 @@ fn reclaim_legacy_release(pages: &Path, project: u64) -> Result<bool> {
 }
 
 async fn decode_json<T: for<'de> Deserialize<'de>>(response: reqwest::Response) -> Result<T> {
-    let body = response.error_for_status()?.text().await?;
-    let decoded: ApiResponse<T> = serde_json::from_str(&body)?;
+    let body = crate::control::read_control_body(response.error_for_status()?, 1024 * 1024).await?;
+    let decoded: ApiResponse<T> = serde_json::from_slice(&body)?;
     if !decoded.error_msg.is_empty() {
         bail!("server returned error: {}", decoded.error_msg);
     }
@@ -393,6 +396,10 @@ fn extract_package(package: &Path, destination: &Path, latest: &PagesLatest) -> 
 fn extract_zip(package: &Path, destination: &Path, latest: &PagesLatest) -> Result<()> {
     let file = File::open(package)?;
     let mut archive = ZipArchive::new(file)?;
+    anyhow::ensure!(
+        archive.len() <= MAX_FILES * 8,
+        "Pages zip archive exceeds entry scan limit"
+    );
     let mut names = Vec::new();
     for index in 0..archive.len() {
         let entry = archive.by_index(index)?;
@@ -432,7 +439,8 @@ fn extract_zip(package: &Path, destination: &Path, latest: &PagesLatest) -> Resu
             .write(true)
             .create_new(true)
             .open(destination.join(&relative))?;
-        let written = copy_limited(&mut entry, &mut output, latest)?;
+        let remaining_total = latest.total_size.unsigned_abs().saturating_sub(measured.total);
+        let written = copy_limited(&mut entry, &mut output, remaining_total)?;
         measured.record(&relative, written)?;
     }
     measured.finish(latest)
@@ -444,8 +452,17 @@ fn extract_tar<R: Read>(
     latest: &PagesLatest,
 ) -> Result<()> {
     let mut names = Vec::new();
+    let mut scanned_entries = 0usize;
+    let mut scanned_bytes = 0u64;
+    let total_limit = latest.total_size.unsigned_abs().min(MAX_TOTAL_BYTES);
+    let metadata_file_count = latest.file_count.unsigned_abs() as usize;
     let mut scan = tar::Archive::new(open()?);
     for entry in scan.entries()? {
+        scanned_entries += 1;
+        anyhow::ensure!(
+            scanned_entries <= MAX_FILES * 8,
+            "Pages tar archive exceeds entry scan limit"
+        );
         let entry = entry?;
         let kind = entry.header().entry_type();
         if kind.is_dir() {
@@ -454,6 +471,12 @@ fn extract_tar<R: Read>(
         anyhow::ensure!(
             kind.is_file(),
             "Pages tar archive contains a non-regular file"
+        );
+        let entry_size = entry.header().size()?;
+        scanned_bytes = scanned_bytes.saturating_add(entry_size);
+        anyhow::ensure!(
+            entry_size <= MAX_FILE_BYTES && scanned_bytes <= total_limit,
+            "Pages tar archive exceeds byte limits"
         );
         let name = entry
             .path()?
@@ -467,6 +490,12 @@ fn extract_tar<R: Read>(
             "Pages archive exceeds file count limit"
         );
     }
+    anyhow::ensure!(
+        names.len() == metadata_file_count,
+        "Pages archive file count {} does not match metadata {}",
+        names.len(),
+        metadata_file_count
+    );
     let common_root = common_root(&names)?;
     let mut archive = tar::Archive::new(open()?);
     let mut measured = MeasuredFiles::default();
@@ -488,10 +517,25 @@ fn extract_tar<R: Read>(
             .write(true)
             .create_new(true)
             .open(destination.join(&relative))?;
-        let written = copy_limited(&mut entry, &mut output, latest)?;
+        let remaining_total = latest.total_size.unsigned_abs().saturating_sub(measured.total);
+        let written = copy_limited(&mut entry, &mut output, remaining_total)?;
         measured.record(&relative, written)?;
     }
     measured.finish(latest)
+}
+
+fn is_allowed_7z_regular_file(entry: &sevenz_rust::SevenZArchiveEntry) -> bool {
+    if entry.has_windows_attributes {
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if (entry.windows_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return false;
+        }
+        let unix_type = (entry.windows_attributes >> 16) & 0o170000;
+        if unix_type != 0 && unix_type != 0o100000 {
+            return false;
+        }
+    }
+    true
 }
 
 fn extract_7z(package: &Path, destination: &Path, latest: &PagesLatest) -> Result<()> {
@@ -500,11 +544,26 @@ fn extract_7z(package: &Path, destination: &Path, latest: &PagesLatest) -> Resul
     let mut measured = MeasuredFiles::default();
     let mut names = Vec::new();
     let archive = reader.archive().clone();
+    let metadata_file_count = latest.file_count.unsigned_abs() as usize;
     for entry in archive.files {
         if !entry.is_directory() && !entry.is_anti_item {
+            anyhow::ensure!(
+                is_allowed_7z_regular_file(&entry),
+                "Pages 7z archive contains a symlink or non-regular file"
+            );
             names.push(entry.name);
+            anyhow::ensure!(
+                names.len() <= MAX_FILES,
+                "Pages archive exceeds file count limit"
+            );
         }
     }
+    anyhow::ensure!(
+        names.len() == metadata_file_count,
+        "Pages archive file count {} does not match metadata {}",
+        names.len(),
+        metadata_file_count
+    );
     let common_root = common_root(&names)?;
     reader
         .for_each_entries(|entry, input| {
@@ -512,6 +571,10 @@ fn extract_7z(package: &Path, destination: &Path, latest: &PagesLatest) -> Resul
                 if entry.is_directory() || entry.is_anti_item {
                     return Ok(true);
                 }
+                anyhow::ensure!(
+                    is_allowed_7z_regular_file(entry),
+                    "Pages 7z archive contains a symlink or non-regular file"
+                );
                 let relative = strip_common_root(&entry.name, &common_root)?;
                 if let Some(parent) = Path::new(&relative).parent() {
                     if let Err(error) = fs::create_dir_all(destination.join(parent)) {
@@ -522,7 +585,9 @@ fn extract_7z(package: &Path, destination: &Path, latest: &PagesLatest) -> Resul
                     .write(true)
                     .create_new(true)
                     .open(destination.join(&relative))?;
-                let written = copy_limited(input, &mut output, latest)?;
+                let remaining_total =
+                    latest.total_size.unsigned_abs().saturating_sub(measured.total);
+                let written = copy_limited(input, &mut output, remaining_total)?;
                 measured.record(&relative, written)?;
                 Ok(true)
             })();
@@ -565,26 +630,21 @@ impl MeasuredFiles {
 fn copy_limited<R: Read + ?Sized, W: Write>(
     source: &mut R,
     output: &mut W,
-    latest: &PagesLatest,
+    remaining_total: u64,
 ) -> Result<u64> {
     let mut buffer = vec![0u8; 64 * 1024];
     let mut written = 0u64;
+    let cap = MAX_FILE_BYTES.min(remaining_total);
     loop {
         let read = source.read(&mut buffer)?;
         if read == 0 {
             break;
         }
         written += read as u64;
-        if written > MAX_FILE_BYTES
-            || written > latest.total_size.unsigned_abs()
-            || written > latest.file_count.unsigned_abs() * MAX_FILE_BYTES
-        {
+        if written > cap {
             bail!("Pages archive file exceeds size limits");
         }
         output.write_all(&buffer[..read])?;
-    }
-    if written > latest.total_size.unsigned_abs() {
-        bail!("Pages archive file exceeds total size");
     }
     Ok(written)
 }
@@ -726,5 +786,65 @@ mod tests {
         };
         extract_zip(&package, &destination, &latest).unwrap();
         assert_eq!(fs::read(destination.join("index.html")).unwrap(), b"site");
+    }
+
+    #[test]
+    fn enforces_cumulative_copy_limits_tar_bounds_and_7z_regular_file_checks() {
+        let mut output = Vec::new();
+        let mut src = std::io::Cursor::new(b"0123456789".as_slice());
+        assert_eq!(copy_limited(&mut src, &mut output, 10).unwrap(), 10);
+        let mut over = std::io::Cursor::new(b"0123456789!".as_slice());
+        assert!(copy_limited(&mut over, &mut Vec::new(), 10).is_err());
+
+        let mut regular_win = sevenz_rust::SevenZArchiveEntry::new();
+        regular_win.has_windows_attributes = true;
+        regular_win.windows_attributes = 0x20; // ARCHIVE, no POSIX mode
+        assert!(is_allowed_7z_regular_file(&regular_win));
+
+        let mut regular_unix = sevenz_rust::SevenZArchiveEntry::new();
+        regular_unix.has_windows_attributes = true;
+        regular_unix.windows_attributes = (0o100644 << 16) | 0x20;
+        assert!(is_allowed_7z_regular_file(&regular_unix));
+
+        let mut symlink_unix = sevenz_rust::SevenZArchiveEntry::new();
+        symlink_unix.has_windows_attributes = true;
+        symlink_unix.windows_attributes = 0o120777 << 16;
+        assert!(!is_allowed_7z_regular_file(&symlink_unix));
+
+        let mut reparse = sevenz_rust::SevenZArchiveEntry::new();
+        reparse.has_windows_attributes = true;
+        reparse.windows_attributes = 0x0400;
+        assert!(!is_allowed_7z_regular_file(&reparse));
+
+        // Tar extraction enforces exact metadata file count & total size limits.
+        let dir = tempfile::tempdir().unwrap();
+        let tar_path = dir.path().join("bad.tar");
+        {
+            let mut builder = tar::Builder::new(File::create(&tar_path).unwrap());
+            let payload = b"hello world";
+            let mut header = tar::Header::new_gnu();
+            header.set_size(payload.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, "index.html", &payload[..])
+                .unwrap();
+            builder.finish().unwrap();
+        }
+        let wrong_total = PagesLatest {
+            project_id: 1,
+            deployment_id: 1,
+            hash: "b".repeat(64),
+            package_size: 100,
+            file_count: 1,
+            total_size: 4,
+            release_sequence: 1,
+            modified_unix: 0,
+            ofpd: None,
+            ofpd_release: None,
+        };
+        let out_dir = dir.path().join("out");
+        fs::create_dir_all(&out_dir).unwrap();
+        assert!(extract_tar(|| File::open(&tar_path), &out_dir, &wrong_total).is_err());
     }
 }

@@ -32,6 +32,7 @@ sidebar: false
 
 ### 🛠 修复
 
+- **强化 Edge HTTP 缓存语义、SWR 子请求旁路、OFPD 韧性与归档解压防护（M5）**：明确 HTTP 缓存状态码白名单（拦截 `401`/`403`/`429`/`5xx` 错误响应）并阻止 `max-age=0`/`s-maxage=0` 继承默认 60 秒 SWR/SIE 陈旧窗口；支持 `Proxy-Authorization` 旁路、`Cookie` 请求禁用启发式 `static_ttl`、在 `Vary` 键计算中纳入站点自定义覆盖头，以及源站重验证返回 `Set-Cookie`/`private`/`no-store`/`Vary: *` 时立即驱逐陈旧缓存并透传 `304` `Set-Cookie`；为 Pingora SWR 后台子请求跳过 WAF/PoW/限流/重复访问日志；将 OFC 磁盘 `flock` 重试扩展至后台 120 秒以免平滑重载期间丢盘；为 OFPD 不可达预签名回源增加 30 秒退避、发布预检免受终端并发限流影响、放宽 `sites.v1` 失败时的目录续租，并补齐 Legacy Pages 归档扫描上限、累计解压字节上限、7z 符号链接拦截与 `compute` 握手超时；同时在控制面为 `ofc-neighbors.v1`/`ofc-graph.v1` 引入 `singleflight` 合并与预序列化 LSDB。
 - **修复 OFC 内存/磁盘阻塞、写入围栏全局抖动与 OFPD 并发串扰隐患（M4）**：分离 `Disk::pin` 锁争用与缺块状态、批量固定响应块并在 `Hit::seek` 时及时释放无关块 pin；以无锁每资源原子计数取代全局 4096 条目 LRU 写入围栏，并仅对可缓存路径或不相干命中执行写失效广播；为内存层配置 1/8 弹性余量（上限 16 MiB）并同步回收 epoch 延迟节点与检查 TinyLFU 拒收结果以杜绝假索引与死锁；将磁盘 `statvfs`/创建段/删段与 `write_all_at` 移出 `store` 锁并跟踪在途写块消除 RAM/Disk 双重回源 TOCTOU；隔离 OFPD 节点回填许可与 8s 回源超时、自动清理失败的元数据 Singleflight 并为 HTTP 缓存回填增设 30s 慢客户端截止阈值。
 - **修复 Pages API 路由认证/限流绕过与 SWR 陈旧缓存边界**：移除 `proxy/request.rs` 中针对 `pages_api` 的检查跳过分支，使 Pages API 代理路由与静态资源统一受并发连接限制、IP 请求速率限制、响应带宽限制及 HTTP Basic Auth 保护，并在开启 Basic Auth 时避免将站点认证凭据透传至 API 上游；同时修正客户端请求 `max-age=0`/`no-cache` 与源站返回 `must-revalidate`/`proxy-revalidate` 下的陈旧响应（SWR）发放边界。
 - **修复 OFC 并发写盘锁争用与慢客户端阻塞共享配额隐患**：分离磁盘重试状态锁与位置写 I/O（`write_all_at`）并跟踪写盘中段以防误删、修正冷块占满 probation 队列却仍有剩余容量时的静默丢写、在 `Fill::drop` 时确定性清理失败/中止的 Singleflight 挂载记录，并将反向代理与 Pages OFPD 的信号量及块固定（pin）作用域收敛至元数据查询与单块读取阶段，防止慢客户端长时间占用并发配额。

@@ -214,7 +214,7 @@ impl Ingress {
                 "Edge Compute grant is invalid"
             );
             if let Ok(Ok(local)) = timeout(budget, UnixStream::connect(socket.as_ref())).await {
-                send.write_u8(ACCEPTED).await?;
+                timeout(budget, send.write_u8(ACCEPTED)).await??;
                 proxy_quic_bidirectional(
                     send,
                     recv,
@@ -245,7 +245,7 @@ impl Ingress {
         );
         let connector = timeout(budget, TcpStream::connect(address)).await??;
         connector.set_nodelay(true)?;
-        send.write_u8(ACCEPTED).await?;
+        timeout(budget, send.write_u8(ACCEPTED)).await??;
         proxy_quic_bidirectional(
             send,
             recv,

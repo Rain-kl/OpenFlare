@@ -19,6 +19,7 @@ import (
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -35,15 +36,16 @@ const (
 )
 
 type meshSnapshotEntry struct {
-	expiresAt   time.Time
-	publicNodes []cpnode.OpenFlareNode
-	lsdbEdges   []protocol.OFCGraphEdge
-	lsdbVersion string
+	expiresAt    time.Time
+	publicNodes  []cpnode.OpenFlareNode
+	lsdbEdges    []protocol.OFCGraphEdge
+	lsdbResource configResource
 }
 
 var meshSnapshotCache = struct {
 	mu      sync.Mutex
 	entries map[uint64]meshSnapshotEntry
+	group   singleflight.Group
 }{
 	entries: make(map[uint64]meshSnapshotEntry),
 }
@@ -145,36 +147,53 @@ func getOrBuildMeshSnapshot(ctx context.Context, node *cpnode.OpenFlareNode) (me
 	}
 	meshSnapshotCache.mu.Unlock()
 
-	rawNodes, err := cpnode.ListMeshNodes(ctx, node.OFCScope(), now.Add(-ofcPeerLifetime), maxMeshNodeFetch)
+	scope := node.OFCScope()
+	result, err, _ := meshSnapshotCache.group.Do(strconv.FormatUint(ownerID, 10), func() (any, error) {
+		buildNow := time.Now().UTC()
+		rawNodes, err := cpnode.ListMeshNodes(context.WithoutCancel(ctx), scope, buildNow.Add(-ofcPeerLifetime), maxMeshNodeFetch)
+		if err != nil {
+			return meshSnapshotEntry{}, err
+		}
+		publicNodes := make([]cpnode.OpenFlareNode, 0, len(rawNodes))
+		for _, item := range rawNodes {
+			if isPublicNodeIP(item.IP) && item.OFCPeerPort != 0 {
+				publicNodes = append(publicNodes, item)
+			}
+		}
+		slices.SortFunc(publicNodes, func(a, b cpnode.OpenFlareNode) int {
+			return strings.Compare(a.NodeID, b.NodeID)
+		})
+		edges := buildQuantizedLSDBEdges(publicNodes, buildNow)
+		edgesBody, _ := json.Marshal(edges)
+		version := resourceDigest(string(edgesBody))
+		if len(version) > 16 {
+			version = version[:16]
+		}
+		lsdb := protocol.MeshLSDB{
+			Version: "spf-" + version,
+			TTLSecs: ofcLSDBTTLSecs,
+			Edges:   edges,
+		}
+		lsdbResource, err := inlineResource(lsdb, ofcLSDBRevision)
+		if err != nil {
+			return meshSnapshotEntry{}, err
+		}
+		entry := meshSnapshotEntry{
+			expiresAt:    buildNow.Add(lsdbCacheTTL),
+			publicNodes:  publicNodes,
+			lsdbEdges:    edges,
+			lsdbResource: lsdbResource,
+		}
+
+		meshSnapshotCache.mu.Lock()
+		meshSnapshotCache.entries[ownerID] = entry
+		meshSnapshotCache.mu.Unlock()
+		return entry, nil
+	})
 	if err != nil {
 		return meshSnapshotEntry{}, err
 	}
-	publicNodes := make([]cpnode.OpenFlareNode, 0, len(rawNodes))
-	for _, item := range rawNodes {
-		if isPublicNodeIP(item.IP) && item.OFCPeerPort != 0 {
-			publicNodes = append(publicNodes, item)
-		}
-	}
-	slices.SortFunc(publicNodes, func(a, b cpnode.OpenFlareNode) int {
-		return strings.Compare(a.NodeID, b.NodeID)
-	})
-	edges := buildQuantizedLSDBEdges(publicNodes, now)
-	edgesBody, _ := json.Marshal(edges)
-	version := resourceDigest(string(edgesBody))
-	if len(version) > 16 {
-		version = version[:16]
-	}
-	entry := meshSnapshotEntry{
-		expiresAt:   now.Add(lsdbCacheTTL),
-		publicNodes: publicNodes,
-		lsdbEdges:   edges,
-		lsdbVersion: "spf-" + version,
-	}
-
-	meshSnapshotCache.mu.Lock()
-	meshSnapshotCache.entries[ownerID] = entry
-	meshSnapshotCache.mu.Unlock()
-	return entry, nil
+	return result.(meshSnapshotEntry), nil
 }
 
 func describeOFCNeighbors(ctx context.Context, node *cpnode.OpenFlareNode) (map[string]configResource, error) {

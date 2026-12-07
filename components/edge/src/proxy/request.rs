@@ -63,6 +63,11 @@ impl ProxyService {
             });
         }
         ctx.upstream_start = config.upstream_start(route.id);
+        if session.as_downstream().is_subrequest() {
+            ctx.remote_addr = resolve_remote_addr(session, &ctx.remote_addr, &config);
+            ctx.remote_ip = ctx.remote_addr.clone();
+            return Ok(false);
+        }
         let has_tls = route.enable_https && route.certificate_id_for_host(&host).is_some();
         if !ctx.https && has_tls && (route.redirect_http || route.site_auth_ttl_hours > 0) {
             let location = format!(
@@ -492,6 +497,24 @@ fn request_content_length(headers: &http::HeaderMap) -> Option<u64> {
     parsed
 }
 
+fn resolve_remote_addr(session: &Session, peer_ip: &str, config: &AppliedConfig) -> String {
+    let headers = &session.req_header().headers;
+    let is_trusted = config
+        .config
+        .trusted_proxy_cidrs
+        .iter()
+        .any(|cidr| policy::ip_in_cidr(peer_ip, cidr));
+    if is_trusted {
+        headers
+            .get("cf-connecting-ip")
+            .and_then(|value| value.to_str().ok())
+            .and_then(policy::parse_normalized_ip)
+            .map_or_else(|| peer_ip.to_owned(), |ip| ip.to_string())
+    } else {
+        peer_ip.to_owned()
+    }
+}
+
 fn build_request_context(
     session: &Session,
     host: &str,
@@ -539,20 +562,7 @@ fn build_request_context(
         .map(str::to_owned)
         .unwrap_or_default();
     let headers = &session.req_header().headers;
-    let is_trusted = config
-        .config
-        .trusted_proxy_cidrs
-        .iter()
-        .any(|cidr| policy::ip_in_cidr(peer_ip, cidr));
-    let remote_addr = if is_trusted {
-        headers
-            .get("cf-connecting-ip")
-            .and_then(|value| value.to_str().ok())
-            .and_then(policy::parse_normalized_ip)
-            .map_or_else(|| peer_ip.to_owned(), |ip| ip.to_string())
-    } else {
-        peer_ip.to_owned()
-    };
+    let remote_addr = resolve_remote_addr(session, peer_ip, config);
     let geo = geo_ip.lookup(&remote_addr);
     let authority = session
         .req_header()

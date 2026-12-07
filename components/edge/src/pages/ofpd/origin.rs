@@ -12,8 +12,10 @@ use std::{
     },
     time::Duration,
 };
+use tokio::time::Instant;
 
 pub(super) const MAX_RANGE_BYTES: u32 = 8 << 20;
+const DIRECT_FAILURE_BACKOFF: Duration = Duration::from_secs(30);
 
 #[derive(Deserialize)]
 struct OriginEnvelope {
@@ -26,8 +28,14 @@ struct OriginGrant {
     expires_at: u64,
 }
 
+struct CachedGrant {
+    url: String,
+    expires_at: u64,
+    direct_failed_until: Option<Instant>,
+}
+
 type OriginKey = (u64, u64, [u8; 32]);
-type GrantSlot = Arc<tokio::sync::Mutex<Option<OriginGrant>>>;
+type GrantSlot = Arc<tokio::sync::Mutex<Option<CachedGrant>>>;
 
 pub(super) struct Origin {
     base_url: String,
@@ -59,6 +67,32 @@ impl Origin {
         self.direct.store(true, Ordering::Relaxed);
     }
 
+    fn grant_slot(&self, key: OriginKey) -> GrantSlot {
+        self.grants
+            .lock()
+            .expect("OFPD origin grants lock poisoned")
+            .get_or_insert(key, || Arc::new(tokio::sync::Mutex::new(None)))
+            .clone()
+    }
+
+    async fn mark_direct_failed(&self, release: &Release, backoff: Duration) {
+        let Ok(digest) = release.descriptor.digest() else {
+            return;
+        };
+        let key = (release.project_id, release.deployment_id, digest);
+        let slot = self.grant_slot(key);
+        let mut grant = slot.lock().await;
+        if let Some(existing) = grant.as_mut() {
+            existing.direct_failed_until = Some(Instant::now() + backoff);
+        } else {
+            *grant = Some(CachedGrant {
+                url: String::new(),
+                expires_at: super::unix_seconds() + backoff.as_secs(),
+                direct_failed_until: Some(Instant::now() + backoff),
+            });
+        }
+    }
+
     async fn direct_url(&self, release: &Release, token: &str, etag: &str) -> Result<Option<Url>> {
         if !self.direct.load(Ordering::Relaxed) {
             return Ok(None);
@@ -68,13 +102,15 @@ impl Origin {
             release.deployment_id,
             release.descriptor.digest()?,
         );
-        let slot = self
-            .grants
-            .lock()
-            .expect("OFPD origin grants lock poisoned")
-            .get_or_insert(key, || Arc::new(tokio::sync::Mutex::new(None)))
-            .clone();
+        let slot = self.grant_slot(key);
         let mut grant = slot.lock().await;
+        if grant
+            .as_ref()
+            .and_then(|cached| cached.direct_failed_until)
+            .is_some_and(|until| Instant::now() < until)
+        {
+            return Ok(None);
+        }
         if grant
             .as_ref()
             .is_none_or(|grant| grant.expires_at <= super::unix_seconds() + 5)
@@ -95,10 +131,18 @@ impl Origin {
                 Ok(serde_json::from_slice::<OriginEnvelope>(&data)?.data)
             }
             .await;
-            *grant = Some(refreshed.unwrap_or_else(|_| OriginGrant {
-                url: String::new(),
-                expires_at: super::unix_seconds() + 10,
-            }));
+            *grant = Some(match refreshed {
+                Ok(fresh) => CachedGrant {
+                    url: fresh.url,
+                    expires_at: fresh.expires_at,
+                    direct_failed_until: None,
+                },
+                Err(_) => CachedGrant {
+                    url: String::new(),
+                    expires_at: super::unix_seconds() + 10,
+                    direct_failed_until: Some(Instant::now() + DIRECT_FAILURE_BACKOFF),
+                },
+            });
         }
         let Some(grant) = grant.as_ref().filter(|grant| !grant.url.is_empty()) else {
             return Ok(None);
@@ -160,10 +204,18 @@ impl Origin {
                 .header(header::ACCEPT_ENCODING, "identity")
                 .header(header::RANGE, &range)
                 .send();
-            if let Ok(Ok(response)) = tokio::time::timeout(Duration::from_millis(500), direct).await
-            {
-                if let Ok(reader) = Self::range_reader(response, &expected_range, length, None) {
-                    return Ok(reader);
+            match tokio::time::timeout(Duration::from_millis(500), direct).await {
+                Ok(Ok(response)) => {
+                    if let Ok(reader) = Self::range_reader(response, &expected_range, length, None)
+                    {
+                        return Ok(reader);
+                    }
+                    self.mark_direct_failed(release, DIRECT_FAILURE_BACKOFF)
+                        .await;
+                }
+                _ => {
+                    self.mark_direct_failed(release, DIRECT_FAILURE_BACKOFF)
+                        .await;
                 }
             }
         }
@@ -257,5 +309,45 @@ impl RangeReader {
             self.remaining -= available;
         }
         Ok(output.freeze())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pages::ofpd::format::Descriptor;
+
+    #[tokio::test]
+    async fn direct_url_failure_triggers_backoff_before_retrying_presign() {
+        let origin = Origin::new("http://127.0.0.1:1".into(), Client::new());
+        origin.enable_direct();
+        let descriptor: Descriptor = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "sha256": "a".repeat(64),
+            "size": 100,
+            "root_offset": 72,
+            "root_length": 28,
+            "root_sha256": "b".repeat(64),
+        }))
+        .unwrap();
+        let release = Release {
+            project_id: 11,
+            deployment_id: 22,
+            release_sequence: 1,
+            modified_unix: 0,
+            descriptor,
+            content: None,
+            read_until: None,
+            catalog_managed: false,
+        };
+        origin
+            .mark_direct_failed(&release, Duration::from_secs(30))
+            .await;
+        // Must return Ok(None) immediately from backoff without dialing 127.0.0.1:1.
+        assert!(origin
+            .direct_url(&release, "tok", "\"tag\"")
+            .await
+            .unwrap()
+            .is_none());
     }
 }
