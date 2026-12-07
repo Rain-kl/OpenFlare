@@ -8,6 +8,7 @@ on:
       - components/shared/compute-call/**
       - components/shared/edgeassets/**
       - scripts/*-openflare-edge.sh
+      - docker/entrypoints/edge-entrypoint.sh
       - .github/workflows/test-openflare-edge.yml
   push:
     branches: [main, canary]
@@ -18,6 +19,7 @@ on:
       - components/shared/compute-call/**
       - components/shared/edgeassets/**
       - scripts/*-openflare-edge.sh
+      - docker/entrypoints/edge-entrypoint.sh
       - .github/workflows/test-openflare-edge.yml
   workflow_dispatch:
 
@@ -59,6 +61,7 @@ jobs:
             bash -n "$script"
           done
           grep -Fx 'Type=notify' scripts/install-openflare-edge.sh
+          sh -n docker/entrypoints/edge-entrypoint.sh
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
@@ -84,3 +87,6 @@ jobs:
           cargo build --locked --manifest-path "$CARGO_MANIFEST" --target "$TARGET"
           binary="components/edge/target/${TARGET}/debug/openflare-edge"
           python3 components/edge/tests/runtime_smoke.py "$binary"
+          cargo build --locked --manifest-path "$CARGO_MANIFEST" --target "$TARGET" --example http3_probe
+          python3 components/edge/tests/http3_runtime.py "$binary" \
+            "components/edge/target/${TARGET}/debug/examples/http3_probe"

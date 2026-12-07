@@ -1,0 +1,138 @@
+//! Local integration probe for the real OpenFlare Edge HTTP/3 listener.
+//! This test client is not bundled into the Edge service or Docker image.
+use anyhow::{Context, Result};
+use bytes::{Buf, Bytes};
+use clap::Parser;
+use h3_quinn::Connection;
+use quinn::{crypto::rustls::QuicClientConfig, Endpoint};
+use rustls::{
+    pki_types::{pem::PemObject, CertificateDer},
+    RootCertStore,
+};
+use serde::Serialize;
+use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+
+#[derive(Parser)]
+struct Options {
+    #[arg(long)]
+    listen: SocketAddr,
+    /// Optional source address for verifying that Edge preserves the real QUIC peer IP.
+    #[arg(long)]
+    bind: Option<std::net::IpAddr>,
+    #[arg(long)]
+    sni: String,
+    #[arg(long)]
+    host: String,
+    #[arg(long)]
+    ca: PathBuf,
+    #[arg(long, default_value = "GET")]
+    method: String,
+    #[arg(long, default_value = "/")]
+    path: String,
+    #[arg(long)]
+    body: Option<String>,
+    #[arg(long)]
+    header: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct Reply {
+    status: u16,
+    version: &'static str,
+    headers: std::collections::BTreeMap<String, String>,
+    body: String,
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let opt = Options::parse();
+    let result = tokio::time::timeout(Duration::from_secs(8), run(opt))
+        .await
+        .context("HTTP/3 test client timed out")??;
+    println!("{}", serde_json::to_string(&result)?);
+    Ok(())
+}
+
+async fn run(opt: Options) -> Result<Reply> {
+    let cert = CertificateDer::from_pem_file(&opt.ca).context("read test certificate")?;
+    let mut store = RootCertStore::empty();
+    store.add(cert)?;
+    let mut crypto = rustls::ClientConfig::builder()
+        .with_root_certificates(store)
+        .with_no_client_auth();
+    crypto.alpn_protocols = vec![b"h3".to_vec()];
+    crypto.enable_early_data = false;
+    let source = opt.bind.unwrap_or(if opt.listen.is_ipv4() {
+        std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+    } else {
+        std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)
+    });
+    anyhow::ensure!(
+        source.is_ipv4() == opt.listen.is_ipv4(),
+        "client source and destination IP families differ"
+    );
+    let socket = SocketAddr::new(source, 0);
+    let endpoint = Endpoint::client(socket)?;
+    let tls = QuicClientConfig::try_from(crypto)?;
+    let connection = endpoint
+        .connect_with(
+            quinn::ClientConfig::new(Arc::new(tls)),
+            opt.listen,
+            &opt.sni,
+        )?
+        .await
+        .context("HTTP/3 TLS connection")?;
+    let (mut driver, mut client) = h3::client::new(Connection::new(connection)).await?;
+    let driver = tokio::spawn(async move {
+        let _ = std::future::poll_fn(|cx| driver.poll_close(cx)).await;
+    });
+    let path = if opt.path.starts_with('/') {
+        opt.path
+    } else {
+        format!("/{}", opt.path)
+    };
+    let mut request = http::Request::builder()
+        .method(opt.method.as_str())
+        .uri(format!("https://{}{path}", opt.host));
+    for value in opt.header {
+        let (key, value) = value
+            .split_once(':')
+            .context("--header must use Name: Value")?;
+        request = request.header(key, value.trim());
+    }
+    let mut stream = client.send_request(request.body(())?).await?;
+    if let Some(body) = opt.body {
+        stream.send_data(Bytes::from(body)).await?;
+    }
+    stream.finish().await?;
+    let response = stream.recv_response().await?;
+    let status = response.status().as_u16();
+    let headers = response
+        .headers()
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.as_str().to_string(),
+                String::from_utf8_lossy(value.as_bytes()).into_owned(),
+            )
+        })
+        .collect();
+    let mut body = Vec::new();
+    while let Some(mut chunk) = stream.recv_data().await? {
+        anyhow::ensure!(
+            body.len() + chunk.remaining() < 1_048_576,
+            "test response too large"
+        );
+        let len = chunk.remaining();
+        body.extend_from_slice(&chunk.copy_to_bytes(len));
+    }
+    drop(client);
+    driver.abort();
+    endpoint.close(0_u32.into(), b"test finished");
+    Ok(Reply {
+        status,
+        version: "h3",
+        headers,
+        body: String::from_utf8(body)?,
+    })
+}

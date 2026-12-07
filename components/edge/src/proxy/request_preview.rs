@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 const MAX_PREVIEW_BYTES: usize = 8 * 1024;
 const REDACTED: &str = "[REDACTED]";
 
-pub(super) fn capture(req: &RequestHeader, body: &[u8], has_body: bool) -> WafRequestPreview {
+pub(super) fn capture(req: &RequestHeader, body: &[u8], has_body: bool, version: http::Version) -> WafRequestPreview {
     let target = req.uri.path_and_query().map_or_else(
         || {
             req.uri
@@ -21,7 +21,7 @@ pub(super) fn capture(req: &RequestHeader, body: &[u8], has_body: bool) -> WafRe
         "{} {} {:?}\r\n",
         req.method,
         redact_target(target),
-        req.version
+        version
     );
     // HTTP/2 carries the host in :authority instead of a Host header.
     if let Some(authority) = req

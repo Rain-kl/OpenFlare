@@ -203,6 +203,7 @@ impl ProxyService {
                     &context.body,
                     preview_has_body,
                     body_truncated,
+                    ctx.http3,
                 ));
             }
             match decision {
@@ -406,6 +407,10 @@ fn filter_request_body_waf(
     Ok(())
 }
 
+fn downstream_version(req: &pingora_http::RequestHeader, http3: bool) -> http::Version {
+    if http3 { http::Version::HTTP_3 } else { req.version }
+}
+
 fn waf_request<'a>(
     session: &'a Session,
     context: &'a RequestContext,
@@ -417,11 +422,7 @@ fn waf_request<'a>(
         headers: &session.req_header().headers,
         // The loopback relay uses HTTP/1.1 solely as a transport. Preserve
         // the authenticated downstream version for WAF protocol semantics.
-        version: if http3 {
-            http::Version::HTTP_3
-        } else {
-            session.req_header().version
-        },
+        version: downstream_version(session.req_header(), http3),
         https,
     }
 }
@@ -465,8 +466,9 @@ fn attach_waf_audit(
     body: &[u8],
     has_body: bool,
     body_truncated: bool,
+    http3: bool,
 ) -> policy::WafAudit {
-    let mut preview = super::request_preview::capture(req, body, has_body);
+    let mut preview = super::request_preview::capture(req, body, has_body, downstream_version(req, http3));
     preview.truncated |= body_truncated;
     audit.request = Some(preview);
     audit
@@ -504,6 +506,7 @@ fn finish_deferred_waf(
             &pending.context.body,
             true,
             truncated,
+            ctx.http3,
         ));
     }
     match decision {

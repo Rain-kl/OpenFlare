@@ -303,7 +303,7 @@ async fn forward(
     sni: Arc<str>,
 ) -> Result<()> {
     let (request, stream) = resolver.resolve_request().await?;
-    let (mut send, recv) = stream.split();
+    let (mut send, mut recv) = stream.split();
     if request.method() == http::Method::CONNECT {
         // Extended CONNECT/WebTransport is not handled by the HTTP/1 relay.
         return send_status(&mut send, http::StatusCode::NOT_IMPLEMENTED).await;
@@ -324,6 +324,31 @@ async fn forward(
     // safe default for independent hosted sites and dynamic certificates.
     if !host.eq_ignore_ascii_case(&sni) {
         return send_status(&mut send, http::StatusCode::MISDIRECTED_REQUEST).await;
+    }
+    // HTTP/3 has no Transfer-Encoding header. Reject declared bodies beyond
+    // admission before touching the local HTTPS listener.
+    let declared_size = request
+        .headers()
+        .get(http::header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok());
+    if declared_size.is_some_and(|size| size > MAX_REQUEST_BODY as u64) {
+        return send_status(&mut send, http::StatusCode::PAYLOAD_TOO_LARGE).await;
+    }
+    if matches!(*request.method(), http::Method::GET | http::Method::HEAD) {
+        if declared_size.is_some_and(|size| size > 0) {
+            return send_status(&mut send, http::StatusCode::BAD_REQUEST).await;
+        }
+        // H3 allows DATA on a GET without Content-Length. Pingora's normal
+        // GET path is treated as bodyless, so reject unexpected DATA instead
+        // of silently discarding it and bypassing body-sensitive policies.
+        match tokio::time::timeout(Duration::from_secs(5), recv.recv_data()).await {
+            Ok(Ok(None)) => (),
+            Ok(Ok(Some(_))) | Ok(Err(_)) => {
+                return send_status(&mut send, http::StatusCode::BAD_REQUEST).await;
+            }
+            Err(_) => return send_status(&mut send, http::StatusCode::REQUEST_TIMEOUT).await,
+        }
     }
     let mut target_url = url::Url::parse("https://localhost/")?;
     if target_url.set_host(Some(host)).is_err() {
@@ -362,8 +387,7 @@ async fn forward(
             proxy = proxy.header(name, value);
         }
     }
-    let should_stream_body = !matches!(*request.method(), http::Method::GET | http::Method::HEAD)
-        || request.headers().contains_key(http::header::CONTENT_LENGTH);
+    let should_stream_body = !matches!(*request.method(), http::Method::GET | http::Method::HEAD);
     if should_stream_body {
         let body =
             futures_util::stream::try_unfold((recv, 0usize), |(mut recv, seen)| async move {
