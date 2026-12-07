@@ -56,6 +56,7 @@ pub(super) async fn run(
     client: &Client,
     wake: &Wake,
     keys: &crate::config::CertificateKeyRing,
+    offline_tls: Option<&crate::offline_tls::OfflineTls>,
     mesh: Option<&openflare_mesh::Mesh>,
 ) {
     let mut retry = super::RetryDelay::default();
@@ -74,6 +75,7 @@ pub(super) async fn run(
             client,
             wake,
             keys,
+            offline_tls,
             mesh,
             &mut retry,
             Arc::clone(&ping_limiter),
@@ -166,6 +168,7 @@ async fn connect(
     http_client: &Client,
     wake: &Wake,
     keys: &crate::config::CertificateKeyRing,
+    offline_tls: Option<&crate::offline_tls::OfflineTls>,
     mesh: Option<&openflare_mesh::Mesh>,
     retry: &mut super::RetryDelay,
     ping_limiter: Arc<Semaphore>,
@@ -216,6 +219,9 @@ async fn connect(
                             "quarantined" => {
                                 tracing::warn!("received node quarantine notification over websocket; wiping memory TLS keys");
                                 keys.clear();
+                                if let Some(offline) = offline_tls {
+                                    offline.revoke();
+                                }
                                 if let Some(mesh) = mesh {
                                     mesh.revoke();
                                 }

@@ -6,28 +6,55 @@
 package cli
 
 import (
+	"context"
 	"log"
-	"sync"
+	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task/scheduler"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task/worker"
 	"github.com/Rain-kl/OpenFlare/internal/platform/bootstrap"
 	"github.com/Rain-kl/OpenFlare/internal/router"
 	"github.com/spf13/cobra"
+	"golang.org/x/sync/errgroup"
 )
+
+const valkeyRecoveryStartupTimeout = 2 * time.Minute
+
+var recoverValkey bool
+
+func init() {
+	allCmd.Flags().BoolVar(&recoverValkey, "recover-valkey", false, "Reconcile a dedicated Valkey broker after quarantine recovery")
+}
 
 var allCmd = &cobra.Command{
 	Use:   "all",
 	Short: "Start API, Worker and Scheduler together",
 	Run: func(_ *cobra.Command, _ []string) {
 		log.Println("[All] Starting API, Worker and Scheduler")
-		migrations := prepareServiceRuntime(bootstrap.RegisterAll, bootstrap.Options{API: true})
+		ctx, stop := serviceContext()
+		defer stop()
 
-		var wg sync.WaitGroup
+		migrations := runAllMigrations()
+		bootstrap.RegisterAll()
+		if recoverValkey {
+			recoveryCtx, cancelRecovery := context.WithTimeout(ctx, valkeyRecoveryStartupTimeout)
+			err := task.ReconcileValkeyRecovery(recoveryCtx)
+			cancelRecovery()
+			if err != nil {
+				log.Fatalf("[All] Valkey recovery reconciliation failed: %v", err)
+			}
+		}
+		runBootstrap(bootstrap.Options{API: true})
 
-		wg.Go(func() {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		group, serviceCtx := errgroup.WithContext(ctx)
+
+		group.Go(func() error {
+			defer cancel()
 			log.Println("[All] Starting API service")
-			router.Serve(func() {
+			return router.Serve(serviceCtx, func() {
 				printStartupBanner(startupState{
 					mode:           "API + Worker + Scheduler",
 					relationalDB:   migrations.relationalDB,
@@ -36,22 +63,30 @@ var allCmd = &cobra.Command{
 				})
 			})
 		})
-
-		wg.Go(func() {
+		group.Go(func() error {
+			defer cancel()
 			log.Println("[All] Starting Worker service")
-			if err := worker.StartWorker(); err != nil {
-				log.Fatalf("[All] Failed to start Worker: %v\n", err)
-			}
+			return worker.StartWorker(serviceCtx)
 		})
-
-		wg.Go(func() {
+		group.Go(func() error {
+			defer cancel()
 			log.Println("[All] Starting Scheduler service")
-			if err := scheduler.StartScheduler(); err != nil {
-				log.Fatalf("[All] Failed to start Scheduler: %v\n", err)
-			}
+			return scheduler.StartScheduler(serviceCtx)
 		})
+		if recoverValkey {
+			group.Go(func() error {
+				if task.WaitForValkeyRecovery(serviceCtx) {
+					log.Println("[All] Valkey reset detected; stopping services to reconcile lost tasks on next startup")
+					cancel()
+				}
+				return nil
+			})
+		}
 
-		wg.Wait()
+		err := group.Wait()
 		shutdownBootstrap()
+		if err != nil {
+			log.Fatalf("[All] service failed: %v", err)
+		}
 	},
 }

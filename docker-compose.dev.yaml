@@ -48,19 +48,20 @@ services:
     restart: unless-stopped
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
-    command:
-      - /bin/sh
-      - -c
-      - |
-        set -- valkey-server --appendonly yes
-        if [ -n "$$REDIS_PASSWORD" ]; then
-          set -- "$$@" --requirepass "$$REDIS_PASSWORD"
-        fi
-        exec docker-entrypoint.sh "$$@"
+      OPENFLARE_VALKEY_MODE: ${OPENFLARE_VALKEY_MODE:-AOF}
+      OPENFLARE_VALKEY_MAXMEMORY_MIB: ${OPENFLARE_VALKEY_MAXMEMORY_MIB:-2048}
+    command: ["/bin/sh", "/usr/local/bin/openflare-valkey-storage"]
     volumes:
       - ./data/valkey:/data
+      - ./docker/entrypoints/valkey-storage.sh:/usr/local/bin/openflare-valkey-storage:ro
+    # Bounded container logs; host-wide Docker/other-service logs need separate limits.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
-      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" valkey-cli ping | grep -qx PONG']
+      test: ["CMD", "/bin/sh", "/usr/local/bin/openflare-valkey-storage", "healthcheck"]
       interval: 10s
       timeout: 5s
       retries: 5

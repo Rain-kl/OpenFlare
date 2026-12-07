@@ -161,6 +161,7 @@ pub struct ProxyService {
     geo_ip: crate::geoip::GeoIpStore,
     pow: policy::PowState,
     access_logs: AccessLogBuffer,
+    offline_tls: Option<crate::offline_tls::OfflineTls>,
     performance: LivePolicy,
     tunnel_routing: LiveTunnelRouting,
     tunnel_ingress: Arc<crate::runtime::tunnel_ingress::TunnelIngress>,

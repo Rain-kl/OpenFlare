@@ -55,6 +55,15 @@ impl ProxyService {
             session.respond_error(status).await?;
             return Ok(true);
         };
+        // A resumed TLS session or an existing HTTP/2 connection must not
+        // bypass expiry just because no certificate callback runs again.
+        if ctx.https && self.offline_tls.as_ref().is_some_and(|offline| {
+            config.certificate_for_host(&host)
+                .is_none_or(|(_, cert)| !offline.allowed(&config, cert))
+        }) {
+            session.respond_error(503).await?;
+            return Ok(true);
+        }
         ctx.snapshot = Some(Arc::clone(&config));
         if route.is_compute() {
             ctx.compute_release = route.compute_project_id.and_then(|project| {

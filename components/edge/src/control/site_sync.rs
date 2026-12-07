@@ -110,7 +110,7 @@ impl SiteSync {
         }
     }
 
-    // Reports whether a forced attempt must be retried after a transfer failure.
+    // Reports whether a forced attempt must be retried after a transient failure.
     async fn reconcile_resources(
         &mut self,
         runtime: &Runtime,
@@ -166,8 +166,8 @@ impl SiteSync {
                     .report_result(node_id, &target, "success", "configuration applied")
                     .await;
             }
-            Err(error) if retryable_transfer(&error) => {
-                tracing::warn!(version = %target.version, %error, "site snapshot transfer will retry");
+            Err(error) if retryable_apply_error(&error) => {
+                tracing::warn!(version = %target.version, %error, "site snapshot application will retry");
                 return true;
             }
             Err(error) => {
@@ -183,14 +183,18 @@ impl SiteSync {
     }
 }
 
-fn retryable_transfer(error: &anyhow::Error) -> bool {
-    error.downcast_ref::<reqwest::Error>().is_some_and(|error| {
+fn retryable_apply_error(error: &anyhow::Error) -> bool {
+    if error.downcast_ref::<reqwest::Error>().is_some_and(|error| {
         error.status().is_none_or(|status| {
             status.is_server_error()
                 || status == reqwest::StatusCode::CONFLICT
                 || status == reqwest::StatusCode::TOO_MANY_REQUESTS
         })
-    })
+    }) {
+        return true;
+    }
+
+    config::is_disk_pressure(error)
 }
 
 impl Runtime {
@@ -214,11 +218,77 @@ impl Runtime {
         )?;
         candidate.merge_ip_groups(ip_groups);
         candidate.pages_releases = self.pages_releases.entries();
-        self.fetch_missing_keys(&candidate).await?;
-        self.state.commit(&self.state_dir, candidate)?;
+        let result = async {
+            self.fetch_missing_keys(&candidate).await?;
+            let prepared = if let Some(offline) = &self.offline_tls {
+                let identity = super::load_identity(&self.state_dir)?
+                    .context("offline TLS requires an enrolled node identity")?;
+                Some(offline.stage(&candidate, &identity.node_id, &self.keys)?)
+            } else {
+                None
+            };
+            let previous = self.state.current();
+            if let Err(error) = self.state.commit(&self.state_dir, candidate) {
+                if let (Some(offline), Some(grant)) = (&self.offline_tls, prepared.as_ref()) {
+                    offline.discard_failed_candidate(grant, previous.as_deref());
+                }
+                return Err(error);
+            }
+            if let (Some(offline), Some(grant)) = (&self.offline_tls, prepared) {
+                offline.activate(grant)?;
+                if let Some(active) = self.state.current() {
+                    offline.prune(&active, previous.as_deref());
+                }
+            }
+            Ok(())
+        }.await;
+        // Hydration can stage a new digest, but only the actually applied
+        // snapshot owns keys after the attempt (including on ENOSPC).
         if let Some(active) = self.state.current() {
             self.keys.retain_for(&active);
+        } else {
+            self.keys.clear();
         }
-        Ok(())
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{self, ErrorKind, Write};
+
+    #[test]
+    fn disk_pressure_does_not_block_a_valid_revision() {
+        for kind in [ErrorKind::StorageFull, ErrorKind::QuotaExceeded] {
+            let error = anyhow::Error::new(io::Error::from(kind)).context("persist snapshot");
+            assert!(retryable_apply_error(&error));
+        }
+    }
+
+    struct FullDisk;
+
+    impl Write for FullDisk {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(ErrorKind::StorageFull.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn json_write_disk_pressure_is_retryable() {
+        let error = serde_json::to_writer(FullDisk, &"snapshot").unwrap_err();
+        assert!(retryable_apply_error(&error.into()));
+    }
+
+    #[test]
+    fn invalid_configuration_remains_blocked() {
+        let error = anyhow::anyhow!("configuration resource checksum mismatch");
+        assert!(!retryable_apply_error(&error));
+        let error = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
+        assert!(!retryable_apply_error(&error.into()));
     }
 }

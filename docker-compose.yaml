@@ -34,11 +34,23 @@ services:
   redis:
     image: valkey/valkey:8.0-alpine
     restart: unless-stopped
-    command: ["valkey-server", "--appendonly", "yes"]
+    # Defaults to the existing durable AOF mode. Explicit MEMORY mode drops
+    # queue/session state on restart. Do not enable on an active broker.
+    environment:
+      OPENFLARE_VALKEY_MODE: ${OPENFLARE_VALKEY_MODE:-AOF}
+      OPENFLARE_VALKEY_MAXMEMORY_MIB: ${OPENFLARE_VALKEY_MAXMEMORY_MIB:-2048}
+    command: ["/bin/sh", "/usr/local/bin/openflare-valkey-storage"]
     volumes:
       - openflare_redis_data:/data
+      - ./docker/entrypoints/valkey-storage.sh:/usr/local/bin/openflare-valkey-storage:ro
+    # Bounded container logs; host-wide Docker/other-service logs need separate limits.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
-      test: ["CMD", "valkey-cli", "ping"]
+      test: ["CMD", "/bin/sh", "/usr/local/bin/openflare-valkey-storage", "healthcheck"]
       interval: 10s
       timeout: 5s
       retries: 5

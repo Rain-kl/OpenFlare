@@ -19,6 +19,7 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	pkgcap "github.com/Rain-kl/OpenFlare/pkg/cap"
 )
 
@@ -38,8 +39,7 @@ func decodeAPIResponse[T any](t *testing.T, body []byte) T {
 }
 
 func TestCapEndpointsAndMiddleware(t *testing.T) {
-	sqliteDB, _, cleanup := testhelper.SetupTestEnvironment(t)
-	defer cleanup()
+	sqliteDB := testdb.OpenMigratedSQLite(t)
 
 	oldSecret := config.Config.App.SessionSecret
 	config.Config.App.SessionSecret = "test-captcha-session-secret"

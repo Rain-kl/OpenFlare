@@ -11,6 +11,8 @@ INSTALL_DIR="/opt/openflare-edge"
 HTTP_LISTEN="0.0.0.0:80"
 TLS_LISTEN="0.0.0.0:443"
 OFC_PEER_PORT="19943"
+OFFLINE_TLS_KEY_FILE=""
+OFFLINE_TLS_LEASE_SECS="3600"
 REPO="Rain-kl/OpenFlare"
 CREATE_SERVICE=true
 
@@ -38,6 +40,8 @@ Options:
   --http-listen ADDR             Default: 0.0.0.0:80
   --tls-listen ADDR              Default: 0.0.0.0:443; use "none" to disable TLS
   --ofc-peer-port PORT          OFC QUIC UDP listener (default: 19943)
+  --offline-tls-key-file PATH   Existing per-node 32-byte key outside state dir (opt-in)
+  --offline-tls-lease-secs SEC  Offline TLS trust lease (default: 3600, max: 604800)
   --no-service                   Do not create or restart systemd service
   -h, --help                     Show this help
 EOF
@@ -109,6 +113,8 @@ while [[ $# -gt 0 ]]; do
     --http-listen) HTTP_LISTEN="$2"; shift 2 ;;
     --tls-listen) TLS_LISTEN="$2"; shift 2 ;;
     --ofc-peer-port) OFC_PEER_PORT="$2"; shift 2 ;;
+    --offline-tls-key-file) OFFLINE_TLS_KEY_FILE="$2"; shift 2 ;;
+    --offline-tls-lease-secs) OFFLINE_TLS_LEASE_SECS="$2"; shift 2 ;;
     --no-service) CREATE_SERVICE=false; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option: $1" ;;
@@ -116,6 +122,15 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ "$OFC_PEER_PORT" =~ ^[0-9]{1,5}$ ]] && (( 10#$OFC_PEER_PORT >= 1 && 10#$OFC_PEER_PORT <= 65535 )) || die "invalid OFC UDP port"
+[[ "$OFFLINE_TLS_LEASE_SECS" =~ ^[0-9]{1,6}$ ]] &&
+  (( 10#$OFFLINE_TLS_LEASE_SECS >= 1 && 10#$OFFLINE_TLS_LEASE_SECS <= 604800 )) ||
+  die "offline TLS lease must be between 1 and 604800 seconds"
+[[ -n "$OFFLINE_TLS_KEY_FILE" || "$OFFLINE_TLS_LEASE_SECS" == 3600 ]] ||
+  die "--offline-tls-lease-secs requires --offline-tls-key-file"
+if [[ -n "$OFFLINE_TLS_KEY_FILE" ]]; then
+  [[ "$OFFLINE_TLS_KEY_FILE" == /* && -f "$OFFLINE_TLS_KEY_FILE" && -r "$OFFLINE_TLS_KEY_FILE" ]] ||
+    die "--offline-tls-key-file requires an existing readable absolute file"
+fi
 [[ -n "$SERVER_URL" ]] || die "--server-url is required"
 [[ -n "$TOKEN" || -n "$TOKEN_FILE" ]] || die "--token or --token-file is required"
 [[ "$TOKEN_TYPE" == "discovery" || "$TOKEN_TYPE" == "node" ]] || die "--token-type must be discovery or node"
@@ -225,11 +240,14 @@ service_ready() {
     grep -Fq '"binary_version":"'${VERSION#edge-v}'"' "$STATE_DIR/ready.json"
 }
 
-for value in "$SERVER_URL" "$INSTALL_TOKEN_FILE" "$STATE_DIR" "$HTTP_LISTEN" "$TLS_LISTEN"; do
+for value in "$SERVER_URL" "$INSTALL_TOKEN_FILE" "$STATE_DIR" "$HTTP_LISTEN" "$TLS_LISTEN" "$OFFLINE_TLS_KEY_FILE"; do
   [[ "$value" != *[[:space:]\'\"*?\[\]\{\}\$\`\;\&\|\<\>\#]* ]] || die "argument contains unsupported shell or systemd characters: $value"
 done
 RUN_ARGS=(run --server-url "$SERVER_URL" --token-type "$TOKEN_TYPE" --token-file "$INSTALL_TOKEN_FILE" --state-dir "$STATE_DIR" --http-listen "$HTTP_LISTEN")
 if [[ "$TLS_LISTEN" != "none" ]]; then RUN_ARGS+=(--tls-listen "$TLS_LISTEN"); fi
+if [[ -n "$OFFLINE_TLS_KEY_FILE" ]]; then
+  RUN_ARGS+=(--offline-tls-key-file "$OFFLINE_TLS_KEY_FILE" --offline-tls-lease-secs "$OFFLINE_TLS_LEASE_SECS")
+fi
 
 # Older Edge releases receive this port from the controller's performance resource.
 if [[ "$("$PACKAGE_DIR/openflare-edge" run --help 2>/dev/null)" == *--ofc-peer-port* ]]; then

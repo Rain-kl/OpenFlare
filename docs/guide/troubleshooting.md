@@ -52,3 +52,33 @@ docker compose exec openflare openflare-server reset-passwd
 
 - **Auth / 验证码异常**：核对 **系统配置** > **安全设置** 中 Captcha 站点密钥、域名白名单，以及多实例间 `session_secret` 是否一致。
 - **附件/文件上传失败**：检查存储后端配额、目录写权限及反向代理 `client_max_body_size` 限制。
+
+## Valkey 持久化模式与磁盘压力
+
+标准和开发用 Compose 默认继续使用 `OPENFLARE_VALKEY_MODE=AOF`，保留 Valkey 8 原有 AOF 数据卷，不需要修改现有配置。健康检查除 `PING` 外还核对 `aof_last_write_status:ok`；Valkey 容器日志轮转上限为三份 10 MiB 文件。这并非宿主机整体磁盘配额。
+
+隔离测试环境或明确认可数据丢失的可抛弃 broker 可选用纯内存模式：
+
+```dotenv
+OPENFLARE_VALKEY_MODE=MEMORY
+# 默认 2048 MiB；可调整，或显式设为 0 取消限额
+# OPENFLARE_VALKEY_MAXMEMORY_MIB=4096
+```
+
+显式选择 `MEMORY` 已足够，不需要额外的确认变量。该模式使用 `valkey-server --appendonly no --save ""`，每次启动在 `/dev/shm` 下创建独立的空运行目录，默认 `maxmemory=2048mb`；可配置 64–65536 MiB 的正数限额。达到限额时由 `noeviction` 拒绝新写入，而不是悄悄淘汰队列键。显式配置 `OPENFLARE_VALKEY_MAXMEMORY_MIB=0` 才会取消 Valkey 的 RAM 限额，这可能使容器或宿主机发生 OOM。关闭 AOF 和 RDB 后不会读写持久化数据集；旧 `/data` 卷保留但不用于当前运行。Docker 日志、其他容器的磁盘读写与内存不足仍可能导致故障，因此无法保证整台主机不使用磁盘。
+
+**未经明确接受队列数据丢失风险，不得在现有 Control Plane 上启用纯内存模式。** Valkey 不只是缓存，还负责 Asynq worker/scheduler 队列、OAuth 状态和临时会话。重启会丢失排队及正在处理任务；数据库中的执行记录无法自动恢复全部任务，也无法保证外部操作恰好执行一次。Cap 的 broker 回滚防护依赖关系型数据库存储和相应迁移；必须先核对正在运行的 Control Plane 版本，不能仅凭源码存在就认为部署已受保护。
+
+**切回 AOF 也不能直接恢复旧数据卷**：保留的 AOF 可能包含早已执行的旧队列记录，导致重放风险。应先暂停消费者、备份并核对数据库与外部执行结果，使用全新持久化数据集恢复，而不是直接加载旧 AOF。AOF 故障恢复脚本会直接拒绝 MEMORY 模式；此模式不能与 `docker-compose.recovery.yaml` 的隔离恢复包装器混用。若需要生产环境缓存不落盘但又不丢任务，应拆分可抛弃缓存与持久化队列（或将任务执行迁至事务性 outbox），仅让缓存实例使用纯内存模式。
+
+`python3 -m unittest -v tests/recovery/test_valkey_storage_modes.py` 检查启动参数、默认 2048 MiB 限额、可调内存、健康检查和 Compose 映射。独立测试 `tests/recovery/test_valkey_native_modes.py` 在本地 Valkey 8.0.11 和真实 Asynq 上验证重启数据行为，并证明切回旧 AOF 会恢复陈旧队列记录。正式切换前仍须检查官方容器启动环境、AOF 损坏及完整任务恢复链路。
+
+## Redis / Valkey 恢复
+
+控制面启动时等待 PostgreSQL（含已配置的副本）就绪，最长 90 秒；启用 Redis 时再等待其就绪，最长 90 秒。每次探测均有超时限制。依赖就绪并完成原有迁移及初始化后，才启动 API 和任务消费者。启动等待超时则以错误退出，由服务管理器按重启策略处理。如果无法连接，请检查服务状态、连接配置和磁盘空间。普通断开连接不会触发任务恢复。Cap 挑战和兑换凭证保存在主关系数据库中，以原子操作消费。Redis 数据丢失或回滚不会使已消费的凭证重新生效。升级前通过 Redis 签发的凭证不迁移，客户端需重新获取挑战。若主关系数据库恢复至更早时间点，则需另行作废此前签发的 Cap 凭证。
+
+仓库提供可选的 `docker-compose.recovery.yaml`，仅供使用独占、可重建的 Valkey DB 0（默认容器网络内无密码配置）且只有一个 `all` 控制面进程的部署使用。不要将该方案用于共享 Redis、集群、Sentinel 或独立 API / Worker / Scheduler 部署。覆盖配置显式启动 `all --recover-valkey`；普通启动模式不读取或处理恢复标记。默认 Compose 不启用该方案。启用前备份并确认可接受缓存、会话及队列数据丢失，同时核对可用磁盘空间。
+
+磁盘剩余空间不足时，恢复脚本会等待空间释放。仅在确认 AOF 损坏后才隔离旧文件并重建空实例；无法判断的故障不会自动清除数据。恢复标记存在时，控制面停止服务，在下一次启动时核对数据库中的未完成任务。丢失的任务标记为失败且禁止自动重试，其外部执行结果需要人工确认。隔离文件应在确认备份及恢复结果后由管理员处理。
+
+此方案不提供整个主机的磁盘配额，也不保证外部操作恰好执行一次。

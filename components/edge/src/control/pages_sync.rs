@@ -46,6 +46,8 @@ struct LegacyReclaim {
     // None means all materialized releases for the project have been reclaimed.
     due: HashMap<u64, Option<Instant>>,
     next: Option<Instant>,
+    cleanup_due: HashMap<u64, Instant>,
+    next_cleanup: Option<Instant>,
 }
 
 enum PreparedPages {
@@ -61,6 +63,7 @@ impl Runtime {
             self.token.clone(),
             self.client.clone(),
             self.state_dir.join("pages"),
+            self.block_cache.clone(),
         );
         let mut retry_after = HashMap::new();
         let mut legacy = LegacyReclaim::default();
@@ -172,6 +175,7 @@ impl Runtime {
             .collect::<Vec<_>>();
         retry_after.retain(|project, _| projects.contains(project));
         legacy.due.retain(|project, _| projects.contains(project));
+        legacy.cleanup_due.retain(|project, _| projects.contains(project));
         if let Err(error) = self.pages_ofpd.retain_projects(&projects).await {
             tracing::warn!(%error, "could not prune OFPD release pointers");
         }
@@ -240,13 +244,13 @@ impl Runtime {
                     if dirty {
                         dirty = self.publish_pages_releases(&releases).await.is_err();
                     }
-                    if !dirty {
-                        if let Err(error) = syncer.prune_legacy_releases(project_id, &hash).await {
-                            tracing::warn!(
-                                project_id,
-                                %error,
-                                "could not prune superseded Pages legacy releases"
-                            );
+                    if !dirty && legacy.cleanup_ready(project_id, Instant::now()) {
+                        if let Err(error) = syncer.reclaim_obsolete_release(
+                            project_id,
+                            releases.get(&project_id).map_or("", String::as_str),
+                            config.pages_releases.get(&project_id).map(String::as_str),
+                        ).await {
+                            tracing::warn!(project_id, %error, "could not retire obsolete Pages release");
                         }
                     }
                 }
@@ -350,6 +354,17 @@ impl Runtime {
 }
 
 impl LegacyReclaim {
+    fn cleanup_ready(&mut self, project: u64, now: Instant) -> bool {
+        if self.next_cleanup.is_some_and(|due| now < due)
+            || self.cleanup_due.get(&project).is_some_and(|due| now < *due)
+        {
+            return false;
+        }
+        self.cleanup_due.insert(project, now + Duration::from_secs(60));
+        self.next_cleanup = Some(now + LEGACY_RECLAIM_INTERVAL);
+        true
+    }
+
     fn defer(&mut self, project: u64, now: Instant, delay: Duration) {
         self.due.insert(project, Some(now + delay));
     }
@@ -367,6 +382,18 @@ impl LegacyReclaim {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_cleanup_rate_limits_scans_and_rotates_projects() {
+        let start = Instant::now();
+        let mut schedule = LegacyReclaim::default();
+        assert!(schedule.cleanup_ready(1, start));
+        assert!(!schedule.cleanup_ready(2, start));
+        assert!(!schedule.cleanup_ready(1, start + Duration::from_secs(6)));
+        assert!(schedule.cleanup_ready(2, start + Duration::from_secs(6)));
+        assert!(!schedule.cleanup_ready(1, start + Duration::from_secs(59)));
+        assert!(schedule.cleanup_ready(1, start + Duration::from_secs(61)));
+    }
 
     #[test]
     fn legacy_reclamation_waits_for_drain_and_limits_removal_rate() {

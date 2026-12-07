@@ -6,6 +6,7 @@
 package worker
 
 import (
+	"context"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
@@ -17,7 +18,13 @@ import (
 const workerShutdownTimeout = 3 * time.Minute
 
 // StartWorker 启动任务处理服务器
-func StartWorker() error {
+func StartWorker(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		// Cancellation before startup is a normal shutdown.
+		return nil
+	default:
+	}
 	asynqServer := asynq.NewServer(
 		task.EnsureRedisOpt(),
 		asynq.Config{
@@ -34,7 +41,12 @@ func StartWorker() error {
 		mux.HandleFunc(taskName, task.ProcessTask)
 	}
 
-	return asynqServer.Run(mux)
+	if err := asynqServer.Start(mux); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	asynqServer.Shutdown()
+	return nil
 }
 
 // buildQueuesFromConfig 从配置构建队列映射

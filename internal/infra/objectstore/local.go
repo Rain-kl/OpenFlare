@@ -26,32 +26,68 @@ func newLocalBackend(cfg LocalConfig) (*localBackend, error) {
 	return &localBackend{root: root}, nil
 }
 
-func (b *localBackend) Put(_ context.Context, key string, body io.Reader, _ int64, _ string) (PutResult, error) {
+func (b *localBackend) Put(ctx context.Context, key string, body io.Reader, size int64, _ string) (PutResult, error) {
 	path, err := b.path(key)
 	if err != nil {
+		return PutResult{}, err
+	}
+	if size < 0 {
+		return PutResult{}, errors.New("local object size must be non-negative")
+	}
+	if err := ctx.Err(); err != nil {
 		return PutResult{}, err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), storageDirPerm); err != nil {
 		return PutResult{}, err
 	}
-	file, err := os.OpenFile( //nolint:gosec // path is constrained to the configured storage root.
-		path,
-		os.O_CREATE|os.O_TRUNC|os.O_WRONLY,
-		storageFilePerm,
-	)
+	// Stage on the destination filesystem. A short write, failed reader or
+	// ENOSPC must never truncate or unlink an already published object.
+	file, err := os.CreateTemp(filepath.Dir(path), ".openflare-object-*")
 	if err != nil {
 		return PutResult{}, err
 	}
-	if _, err := io.Copy(file, body); err != nil {
+	defer func() {
 		_ = file.Close()
-		_ = os.Remove(path)
+		_ = os.Remove(file.Name()) // only remove the staging file
+	}()
+	if err := writeLocalObject(ctx, file, body, size); err != nil {
 		return PutResult{}, err
 	}
 	if err := file.Close(); err != nil {
-		_ = os.Remove(path)
+		return PutResult{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return PutResult{}, err
+	}
+	if err := os.Rename(file.Name(), path); err != nil {
 		return PutResult{}, err
 	}
 	return PutResult{Key: filepath.ToSlash(key)}, nil
+}
+
+func writeLocalObject(ctx context.Context, file *os.File, body io.Reader, size int64) error {
+	written, err := io.Copy(file, io.LimitReader(body, size))
+	if err != nil {
+		return err
+	}
+	if written != size {
+		return fmt.Errorf("local object size mismatch: got %d, want %d", written, size)
+	}
+	var extra [1]byte
+	n, err := io.ReadFull(body, extra[:])
+	if n != 0 {
+		return errors.New("local object exceeds declared size")
+	}
+	if !errors.Is(err, io.EOF) {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := file.Chmod(storageFilePerm); err != nil {
+		return err
+	}
+	return file.Sync()
 }
 
 func (b *localBackend) Get(_ context.Context, key string) (*Object, error) {

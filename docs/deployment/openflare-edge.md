@@ -54,7 +54,26 @@ sudo bash install-openflare-edge.sh \
 | `--tls-listen ADDR` | HTTPS/TLS 监听地址（传 `none` 禁用 TLS） | `0.0.0.0:443` |
 | `--install-dir DIR` | 二进制安装目录 | `/opt/openflare-edge` |
 | `--state-dir DIR` | 状态与快照目录 | `/var/lib/openflare-edge` |
+| `--offline-tls-key-file PATH` | 指向独立的 32 字节密钥文件，启用加密的离线 HTTPS 恢复 | 不启用 |
+| `--offline-tls-lease-secs SEC` | 离线信任期限（1–604800 秒），需与密钥文件配合使用 | `3600` |
 | `--no-service` | 仅安装文件，不创建 systemd 服务 | `false` |
+
+## 可选的离线 HTTPS 冷启动
+
+默认仍使用纯内存 TLS 私钥；只有明确提供独立密钥文件时，才启用加密离线恢复。密钥必须是恰好 32 字节的随机二进制数据，不能使用节点令牌派生，也不能放在 Edge 状态目录中。每台节点应使用独立只读凭证，且只有 Edge 运行账户可读取。例如，在系统服务账户已经创建的主机上准备文件：
+
+```bash
+sudo install -d -o openflare -g openflare -m 0750 /etc/openflare-edge
+sudo sh -c 'umask 077; openssl rand 32 > /etc/openflare-edge/offline-tls.key'
+sudo chown openflare:openflare /etc/openflare-edge/offline-tls.key
+sudo chmod 0400 /etc/openflare-edge/offline-tls.key
+```
+
+安装 Edge 时附加参数 `--offline-tls-key-file /etc/openflare-edge/offline-tls.key --offline-tls-lease-secs 3600`；已有系统服务应通过受控 systemd 变更流程添加参数。更新脚本保留现有 ExecStart 参数。不得将密钥写入 Git、环境变量或日志，也不得放入节点状态数据卷。
+
+授权期限取持久化期限、最后一次控制端认证时刻加本地配置期限和证书有效期三者的最早值。重启不会延长授权；缩短本地期限立即生效，增大期限需控制端重新认证。到期后拒绝新的 TLS 握手和 HTTPS 请求，已建立的流不会被强制切断；启用此模式时禁用 TLS 会话恢复。
+
+紧急隔离或明确撤销的节点令牌将清除缓存授权，并在可写条件下删除密文。完全离线节点无法立即获取远端撤销通知；若主机时间和磁盘状态同时回滚，或满盘/只读造成撤销标记无法持久化，没有额外可信单调存储就不能保证重启后的撤销状态。关闭功能时移除密钥参数并在独立凭证源吊销密钥，不影响默认内存模式。
 
 ## Docker 容器部署
 
@@ -75,6 +94,7 @@ docker run -d --pull always --name openflare-edge --restart unless-stopped \
 
 - **必须保留 `--cap-add=NET_RAW`**：用于隔离探测子进程执行原生 ICMP Ping 与路由追踪。
 - **令牌文件挂载**：可用 `OPENFLARE_EDGE_TOKEN_FILE`（默认 `/run/secrets/openflare-edge-token`，需对 UID `10001` 可读）替代明文 `OPENFLARE_EDGE_TOKEN`，两者互斥。
+- **可选离线 TLS**：只读挂载容器 UID 10001 可读取的独立 32 字节文件，并设置 `OPENFLARE_EDGE_OFFLINE_TLS_KEY_FILE=/run/secrets/openflare-edge-offline-tls`；可选 `OPENFLARE_EDGE_OFFLINE_TLS_LEASE_SECS=3600`。入口脚本将变量传递给二进制，默认不自动生成凭证。
 - **监听与状态目录**：`OPENFLARE_EDGE_HTTP_LISTEN`（默认 `0.0.0.0:8080`）、`OPENFLARE_EDGE_TLS_LISTEN`（默认 `0.0.0.0:8443`，设为 `none` 禁用）与 `OPENFLARE_EDGE_STATE_DIR`（默认 `/var/lib/openflare-edge`）可按需覆盖；数据卷持久化节点身份与快照。
 
 ## 验证与卸载

@@ -5,6 +5,7 @@
 package cli
 
 import (
+	"context"
 	"log"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/task/scheduler"
@@ -15,10 +16,10 @@ import (
 var schedulerCmd = &cobra.Command{
 	Use:   "scheduler",
 	Short: "wavelet Scheduler",
-	Run: func(_ *cobra.Command, _ []string) {
-		runSingleService("Scheduler", bootstrap.RegisterScheduler, bootstrap.Options{}, func() error {
+	RunE: func(_ *cobra.Command, _ []string) error {
+		return runSingleService("Scheduler", bootstrap.RegisterScheduler, bootstrap.Options{}, func(ctx context.Context) error {
 			log.Println("[Scheduler] Starting scheduled task service")
-			return scheduler.StartScheduler()
+			return scheduler.StartScheduler(ctx)
 		})
 	},
 }
