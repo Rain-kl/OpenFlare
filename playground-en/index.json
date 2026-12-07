@@ -36,6 +36,11 @@
           "file": "demo-index.html",
           "target": "/root/openflare-demo",
           "chmod": "0644"
+        },
+        {
+          "file": "init-status.sh",
+          "target": "/root/openflare-demo",
+          "chmod": "0755"
         }
       ]
     }

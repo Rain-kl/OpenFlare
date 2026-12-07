@@ -3,17 +3,19 @@ set -euo pipefail
 
 DEMO_DIR="/root/openflare-demo"
 STATUS_FILE="/tmp/openflare-init.status"
+EVENTS_FILE="/tmp/openflare-init.events"
 FAILED_FILE="/tmp/openflare-init.failed"
 READY_FILE="/tmp/openflare-ready"
 LOG_FILE="/tmp/openflare-init.log"
 
-rm -f "$READY_FILE" "$FAILED_FILE" "$STATUS_FILE"
+rm -f "$READY_FILE" "$FAILED_FILE" "$STATUS_FILE" "$EVENTS_FILE"
 exec > >(tee -a "$LOG_FILE") 2>&1
 
 CURRENT_PHASE="init"
 set_status() {
   CURRENT_PHASE="$1"
   printf '%s\n' "$CURRENT_PHASE" > "$STATUS_FILE"
+  printf '%s\n' "$CURRENT_PHASE" >> "$EVENTS_FILE"
 }
 
 on_error() {
