@@ -8,6 +8,8 @@ use crate::{
 use anyhow::{anyhow, Context, Result};
 use bytes::{Buf, Bytes};
 use h3_quinn::Connection as H3Connection;
+use http::header::{CONTENT_LENGTH, COOKIE, HOST, TE};
+use lru::LruCache;
 use openssl::memcmp;
 use quinn::{crypto::rustls::QuicServerConfig, Endpoint};
 use rustls::{
@@ -18,7 +20,8 @@ use rustls::{
 use std::{
     fmt,
     net::{IpAddr, SocketAddr},
-    sync::{mpsc, Arc},
+    num::NonZeroUsize,
+    sync::{mpsc, Arc, Mutex},
     thread,
     time::Duration,
 };
@@ -26,9 +29,39 @@ use tokio::sync::oneshot;
 
 pub(super) const AUTH_HEADER: &str = "x-openflare-internal-h3-auth";
 pub(super) const IP_HEADER: &str = "x-openflare-internal-h3-ip";
+pub(super) const RAW_TARGET_HEADER: &str = "x-openflare-internal-h3-raw-target";
 const MAX_CONNECTIONS: usize = 256;
 const MAX_IN_FLIGHT_REQUESTS: usize = 512;
 const MAX_REQUEST_BODY: usize = 256 * 1024 * 1024;
+const MAX_HEADERS: u64 = 32 * 1024;
+const MAX_EAGER_BODY: usize = 64 * 1024;
+// Undeclared body lengths cannot be safely forwarded through the existing
+// Pingora HTTP/2 -> HTTP/1 origin bridge. Stage them with a global memory cap.
+const MAX_UNDECLARED_BODY: usize = 8 * 1024 * 1024;
+const STAGING_UNIT: usize = 64 * 1024;
+const STAGING_BUDGET: usize = 32 * 1024 * 1024 / STAGING_UNIT;
+const BODY_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+const ORIGIN_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const RELAY_CLIENT_CAPACITY: usize = 128;
+
+// A client is isolated by its SNI and the exact installed leaf identity.
+// Publishing a rotated certificate allocates a different connection pool,
+// so a retired TLS connection cannot be reused for a new snapshot generation.
+type ClientKey = (String, String);
+struct RelayShared {
+    pool: Mutex<LruCache<ClientKey, reqwest::Client>>,
+    staged_bytes: Arc<tokio::sync::Semaphore>,
+}
+type RelayClients = Arc<RelayShared>;
+
+fn clients() -> RelayClients {
+    Arc::new(RelayShared {
+        pool: Mutex::new(LruCache::new(
+            NonZeroUsize::new(RELAY_CLIENT_CAPACITY).unwrap(),
+        )),
+        staged_bytes: Arc::new(tokio::sync::Semaphore::new(STAGING_BUDGET)),
+    })
+}
 
 #[derive(Clone)]
 struct H3Certificates {
@@ -47,7 +80,7 @@ impl ResolvesServerCert for H3Certificates {
     fn resolve(&self, hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
         let server_name = hello.server_name()?;
         let current = self.state.current()?;
-        if !current.route_for_host(server_name)?.enable_https {
+        if !current.allows_http2(server_name) {
             return None;
         }
         let (cert_id, cert) = current.certificate_for_host(server_name)?;
@@ -97,6 +130,7 @@ pub(super) fn start(
     keys: CertificateKeyRing,
     offline_tls: Option<OfflineTls>,
     secret: Arc<str>,
+    ready: Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<ServerGuard> {
     anyhow::ensure!(
         tls.ip().is_unspecified() || tls.ip().is_loopback(),
@@ -148,9 +182,19 @@ pub(super) fn start(
             runtime.block_on(async move {
                 match bind_endpoint(quic, udp) {
                     Ok(endpoint) => {
+                        // This guard clears health even if the QUIC task exits
+                        // unexpectedly after having reported startup success.
+                        struct Readiness(Arc<std::sync::atomic::AtomicBool>);
+                        impl Drop for Readiness {
+                            fn drop(&mut self) {
+                                self.0.store(false, std::sync::atomic::Ordering::Release);
+                            }
+                        }
+                        let _guard = Readiness(ready.clone());
+                        ready.store(true, std::sync::atomic::Ordering::Release);
                         tracing::info!(%udp, "HTTP/3 UDP listener active");
                         let _ = ready_tx.send(Ok(()));
-                        serve(endpoint, target, secret, state, stop_rx).await;
+                        serve(endpoint, target, secret, state, clients(), stop_rx).await;
                     }
                     Err(error) => {
                         let _ = ready_tx.send(Err(error.into()));
@@ -195,6 +239,7 @@ async fn serve(
     target: SocketAddr,
     secret: Arc<str>,
     state: SnapshotStore,
+    relay_clients: RelayClients,
     mut stop: oneshot::Receiver<()>,
 ) {
     let permits = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
@@ -218,9 +263,10 @@ async fn serve(
                 let secret = Arc::clone(&secret);
                 let state = state.clone();
                 let requests = Arc::clone(&requests);
+                let relay_clients = Arc::clone(&relay_clients);
                 tokio::spawn(async move {
                     let _permit = permit;
-                    if let Err(error) = serve_connection(incoming, peer_ip, target, secret, state, requests).await {
+                    if let Err(error) = serve_connection(incoming, peer_ip, target, secret, state, requests, relay_clients).await {
                         tracing::debug!(%error, "HTTP/3 connection finished with an error");
                     }
                 });
@@ -243,6 +289,7 @@ async fn serve_connection(
     secret: Arc<str>,
     state: SnapshotStore,
     requests: Arc<tokio::sync::Semaphore>,
+    relay_clients: RelayClients,
 ) -> Result<()> {
     let conn = incoming.await.context("QUIC handshake")?;
     let sni = conn
@@ -252,6 +299,7 @@ async fn serve_connection(
         .context("HTTP/3 connection has no authenticated SNI")?;
     let sni = Arc::<str>::from(sni);
     let mut h3 = h3::server::builder()
+        .max_field_section_size(MAX_HEADERS)
         .build::<_, Bytes>(H3Connection::new(conn))
         .await
         .context("HTTP/3 control streams")?;
@@ -259,15 +307,23 @@ async fn serve_connection(
         let secret = Arc::clone(&secret);
         let state = state.clone();
         let sni = Arc::clone(&sni);
+        let relay_clients = Arc::clone(&relay_clients);
         let Ok(permit) = requests.clone().try_acquire_owned() else {
             tracing::warn!("HTTP/3 active request admission limit reached");
-            // Dropping the resolver rejects the stream without admitting any
-            // additional local HTTPS request while the system is saturated.
+            // Return a bounded, explicit overload response instead of silently
+            // resetting H3 streams while the local policy pipeline is saturated.
+            if let Ok(Ok((_, mut stream))) =
+                tokio::time::timeout(Duration::from_secs(1), resolver.resolve_request()).await
+            {
+                let _ = send_status(&mut stream, http::StatusCode::SERVICE_UNAVAILABLE).await;
+            }
             continue;
         };
         tokio::spawn(async move {
             let _permit = permit;
-            if let Err(error) = forward(resolver, peer_ip, target, secret, state, sni).await {
+            if let Err(error) =
+                forward(resolver, peer_ip, target, secret, state, sni, relay_clients).await
+            {
                 tracing::debug!(%peer_ip, %error, "HTTP/3 request failed");
             }
         });
@@ -287,11 +343,98 @@ fn hop_by_hop(name: &http::header::HeaderName) -> bool {
             | "te"
             | AUTH_HEADER
             | IP_HEADER
+            | RAW_TARGET_HEADER
             | "cf-connecting-ip"
             | "x-forwarded-for"
             | "x-real-ip"
             | "host"
     )
+}
+
+// HTTP/3 forbids HTTP/1.x connection controls; do not silently drop malformed
+// fields. A Host field, if present, must equal the :authority pseudo-header.
+fn validate_fields(
+    headers: &http::HeaderMap,
+    authority: &http::uri::Authority,
+) -> std::result::Result<Option<u64>, http::StatusCode> {
+    for forbidden in [
+        "connection",
+        "keep-alive",
+        "proxy-connection",
+        "transfer-encoding",
+        "upgrade",
+    ] {
+        if headers.contains_key(forbidden) {
+            return Err(http::StatusCode::BAD_REQUEST);
+        }
+    }
+    let mut hosts = headers.get_all(HOST).iter();
+    if let Some(host) = hosts.next() {
+        if hosts.next().is_some()
+            || !host
+                .to_str()
+                .is_ok_and(|value| value.eq_ignore_ascii_case(authority.as_str()))
+        {
+            return Err(http::StatusCode::BAD_REQUEST);
+        }
+    }
+    if headers.get_all(TE).iter().any(|value| value != "trailers") {
+        return Err(http::StatusCode::BAD_REQUEST);
+    }
+    let mut length = None;
+    for header in headers.get_all(CONTENT_LENGTH) {
+        let raw = header.to_str().map_err(|_| http::StatusCode::BAD_REQUEST)?;
+        for part in raw.split(',') {
+            let digits = part.trim();
+            if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(http::StatusCode::BAD_REQUEST);
+            }
+            let current = digits
+                .parse::<u64>()
+                .map_err(|_| http::StatusCode::BAD_REQUEST)?;
+            if length.is_some_and(|prior| prior != current) {
+                return Err(http::StatusCode::BAD_REQUEST);
+            }
+            length = Some(current);
+        }
+    }
+    Ok(length)
+}
+
+fn relay_client(
+    cache: &RelayClients,
+    host: &str,
+    tls: SocketAddr,
+    cert: &crate::config::LoadedCertificate,
+) -> Result<reqwest::Client> {
+    let key = (host.to_ascii_lowercase(), cert.cert_sha256.clone());
+    if let Some(client) = cache
+        .pool
+        .lock()
+        .map_err(|_| anyhow!("HTTP/3 relay cache poisoned"))?
+        .get(&key)
+        .cloned()
+    {
+        return Ok(client);
+    }
+    let root = reqwest::Certificate::from_der(&cert.cert.to_der()?)?;
+    let builder = reqwest::Client::builder()
+        .add_root_certificate(root)
+        .resolve(host, tls)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(3))
+        .pool_idle_timeout(Duration::from_secs(30))
+        .pool_max_idle_per_host(8);
+    // All H3-enabled sites use the existing Pingora H2 listener, preserving
+    // streaming semantics without HTTP/1.1 chunked translation.
+    let client = builder.http2_prior_knowledge().build()?;
+    cache
+        .pool
+        .lock()
+        .map_err(|_| anyhow!("HTTP/3 relay cache poisoned"))?
+        .put(key, client.clone());
+    Ok(client)
 }
 
 async fn forward(
@@ -301,6 +444,7 @@ async fn forward(
     secret: Arc<str>,
     state: SnapshotStore,
     sni: Arc<str>,
+    relay_clients: RelayClients,
 ) -> Result<()> {
     let (request, stream) = resolver.resolve_request().await?;
     let (mut send, mut recv) = stream.split();
@@ -325,87 +469,175 @@ async fn forward(
     if !host.eq_ignore_ascii_case(&sni) {
         return send_status(&mut send, http::StatusCode::MISDIRECTED_REQUEST).await;
     }
-    // HTTP/3 has no Transfer-Encoding header. Reject declared bodies beyond
-    // admission before touching the local HTTPS listener.
-    let declared_size = request
-        .headers()
-        .get(http::header::CONTENT_LENGTH)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<u64>().ok());
+    let declared_size = match validate_fields(request.headers(), authority) {
+        Ok(size) => size,
+        Err(status) => return send_status(&mut send, status).await,
+    };
     if declared_size.is_some_and(|size| size > MAX_REQUEST_BODY as u64) {
         return send_status(&mut send, http::StatusCode::PAYLOAD_TOO_LARGE).await;
     }
-    if matches!(*request.method(), http::Method::GET | http::Method::HEAD) {
-        if declared_size.is_some_and(|size| size > 0) {
+    let bodyless = matches!(*request.method(), http::Method::GET | http::Method::HEAD);
+    if bodyless && declared_size.is_some_and(|size| size != 0) {
+        return send_status(&mut send, http::StatusCode::BAD_REQUEST).await;
+    }
+    // Read small, declared-length requests before any side effects. HTTP/3
+    // requires the declared length to equal the sum of DATA frame sizes.
+    // Larger and unbounded bodies remain streamed with per-chunk validation.
+    let mut staged_permits = Vec::new();
+    let buffer_limit = if declared_size.is_none() && !bodyless {
+        MAX_UNDECLARED_BODY
+    } else {
+        MAX_EAGER_BODY
+    };
+    let buffered = if bodyless
+        || declared_size.is_none()
+        || declared_size.is_some_and(|size| size <= MAX_EAGER_BODY as u64)
+    {
+        let mut body = Vec::new();
+        let mut reserved_units = 0;
+        loop {
+            let chunk = match tokio::time::timeout(BODY_IDLE_TIMEOUT, recv.recv_data()).await {
+                Ok(Ok(chunk)) => chunk,
+                Ok(Err(_)) => return send_status(&mut send, http::StatusCode::BAD_REQUEST).await,
+                Err(_) => return send_status(&mut send, http::StatusCode::REQUEST_TIMEOUT).await,
+            };
+            let Some(mut chunk) = chunk else { break };
+            let len = chunk.remaining();
+            let new_size = body.len().saturating_add(len);
+            if bodyless {
+                return send_status(&mut send, http::StatusCode::BAD_REQUEST).await;
+            }
+            if new_size > buffer_limit {
+                return send_status(&mut send, http::StatusCode::PAYLOAD_TOO_LARGE).await;
+            }
+            let needed = new_size.div_ceil(STAGING_UNIT);
+            if needed > reserved_units {
+                let reserve = tokio::time::timeout(
+                    BODY_IDLE_TIMEOUT,
+                    relay_clients
+                        .staged_bytes
+                        .clone()
+                        .acquire_many_owned((needed - reserved_units) as u32),
+                )
+                .await;
+                let Ok(Ok(reserve)) = reserve else {
+                    return send_status(&mut send, http::StatusCode::SERVICE_UNAVAILABLE).await;
+                };
+                staged_permits.push(reserve);
+                reserved_units = needed;
+            }
+            body.extend_from_slice(&chunk.copy_to_bytes(len));
+        }
+        if declared_size.is_some_and(|size| size != body.len() as u64) {
             return send_status(&mut send, http::StatusCode::BAD_REQUEST).await;
         }
-        // H3 allows DATA on a GET without Content-Length. Pingora's normal
-        // GET path is treated as bodyless, so reject unexpected DATA instead
-        // of silently discarding it and bypassing body-sensitive policies.
-        match tokio::time::timeout(Duration::from_secs(5), recv.recv_data()).await {
+        match tokio::time::timeout(BODY_IDLE_TIMEOUT, recv.recv_trailers()).await {
             Ok(Ok(None)) => (),
             Ok(Ok(Some(_))) | Ok(Err(_)) => {
+                // The current HTTP/2 relay cannot preserve H3 request trailers. Reject
+                // rather than silently discard policy-relevant metadata.
                 return send_status(&mut send, http::StatusCode::BAD_REQUEST).await;
             }
             Err(_) => return send_status(&mut send, http::StatusCode::REQUEST_TIMEOUT).await,
         }
-    }
+        Some(Bytes::from(body))
+    } else {
+        None
+    };
     let mut target_url = url::Url::parse("https://localhost/")?;
     if target_url.set_host(Some(host)).is_err() {
         return send_status(&mut send, http::StatusCode::BAD_REQUEST).await;
     }
-    target_url
-        .set_port(Some(tls.port()))
-        .map_err(|_| anyhow!("invalid H3 port"))?;
+    // Keep the public HTTPS authority instead of leaking the local loopback
+    // port into HTTP/2 :authority. The custom DNS resolver retains its
+    // explicit SocketAddr port when the URL omits an explicit port.
     target_url.set_path(uri.path());
     target_url.set_query(uri.query());
     // Do not disable TLS validation for the local HTTPS hop: verify the
     // exact current certificate from the authoritative Edge snapshot.
     let snapshot = state.current().context("missing HTTP/3 routing snapshot")?;
+    if !snapshot.allows_http2(host) {
+        return send_status(&mut send, http::StatusCode::MISDIRECTED_REQUEST).await;
+    }
     let (_, certificate) = snapshot
         .certificate_for_host(host)
         .context("no authorized HTTPS certificate for HTTP/3 host")?;
-    let root = reqwest::Certificate::from_der(&certificate.cert.to_der()?)?;
-    let client = reqwest::Client::builder()
-        .add_root_certificate(root)
-        .resolve(host, tls)
-        .no_proxy()
-        .http1_only()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(3))
-        .build()?;
+    let client = relay_client(&relay_clients, host, tls, certificate)?;
     let mut proxy = client
         .request(request.method().clone(), target_url)
-        .header(http::header::HOST, host)
         .header(AUTH_HEADER, secret.as_ref())
         .header(IP_HEADER, peer_ip.to_string())
+        .header(
+            RAW_TARGET_HEADER,
+            uri.path_and_query().map_or("/", |part| part.as_str()),
+        )
         .header("cf-connecting-ip", peer_ip.to_string());
+    // Multiple H3 Cookie fields must be joined for downstream HTTP routing;
+    // never silently retain only the first value.
+    let cookies: Vec<_> = request.headers().get_all(COOKIE).iter().collect();
+    if !cookies.is_empty() {
+        let joined = cookies
+            .iter()
+            .map(|value| {
+                value
+                    .to_str()
+                    .map_err(|_| anyhow!("non-text Cookie header"))
+            })
+            .collect::<Result<Vec<_>>>()?
+            .join("; ");
+        proxy = proxy.header(COOKIE, joined);
+    }
+    if let Some(size) = declared_size {
+        proxy = proxy.header(CONTENT_LENGTH, size.to_string());
+    }
     for (name, value) in request.headers() {
-        // Request bodies are re-framed as HTTP/1.1 chunked transfer encoding;
-        // forwarding the H3 Content-Length would create conflicting framing.
-        if !hop_by_hop(name) && name != http::header::CONTENT_LENGTH {
+        // The H2 relay computes its own frame/body length. Validate inbound
+        // H3 Content-Length but don't forward conflicting framing metadata.
+        if !hop_by_hop(name) && *name != CONTENT_LENGTH && *name != COOKIE {
             proxy = proxy.header(name, value);
         }
     }
-    let should_stream_body = !matches!(*request.method(), http::Method::GET | http::Method::HEAD);
-    if should_stream_body {
+    if let Some(body) = buffered.filter(|_| !bodyless) {
+        proxy = proxy.body(body);
+    } else if !bodyless {
         let body =
-            futures_util::stream::try_unfold((recv, 0usize), |(mut recv, seen)| async move {
-                let Some(mut chunk) = recv.recv_data().await.map_err(std::io::Error::other)? else {
+            futures_util::stream::try_unfold((recv, 0usize), move |(mut recv, seen)| async move {
+                let chunk = tokio::time::timeout(BODY_IDLE_TIMEOUT, recv.recv_data())
+                    .await
+                    .map_err(|_| std::io::Error::other("H3 request stream idle timeout"))?
+                    .map_err(std::io::Error::other)?;
+                let Some(mut chunk) = chunk else {
+                    if declared_size.is_some_and(|expected| expected != seen as u64) {
+                        return Err(std::io::Error::other("H3 Content-Length mismatch"));
+                    }
+                    let trailers = tokio::time::timeout(BODY_IDLE_TIMEOUT, recv.recv_trailers())
+                        .await
+                        .map_err(|_| std::io::Error::other("H3 request trailers timeout"))?
+                        .map_err(std::io::Error::other)?;
+                    if trailers.is_some() {
+                        return Err(std::io::Error::other(
+                            "H3 trailers unsupported by local H2 relay",
+                        ));
+                    }
                     return Ok::<_, std::io::Error>(None);
                 };
                 let len = chunk.remaining();
                 let total = seen
                     .checked_add(len)
                     .filter(|sum| *sum <= MAX_REQUEST_BODY)
-                    .ok_or_else(|| {
-                        std::io::Error::other("HTTP/3 request body exceeds ingress limit")
-                    })?;
+                    .ok_or_else(|| std::io::Error::other("H3 request too large"))?;
+                if declared_size.is_some_and(|size| total as u64 > size) {
+                    return Err(std::io::Error::other("H3 request exceeds Content-Length"));
+                }
                 Ok(Some((chunk.copy_to_bytes(len), (recv, total))))
             });
         proxy = proxy.body(reqwest::Body::wrap_stream(body));
     }
-    let result = proxy.send().await;
+    let result = match tokio::time::timeout(ORIGIN_IDLE_TIMEOUT, proxy.send()).await {
+        Ok(result) => result,
+        Err(_) => return send_status(&mut send, http::StatusCode::GATEWAY_TIMEOUT).await,
+    };
+    drop(staged_permits);
     let mut response = match result {
         Ok(response) => response,
         Err(error) => {
@@ -420,8 +652,14 @@ async fn forward(
         }
     }
     send.send_response(header.body(())?).await?;
-    while let Some(chunk) = response.chunk().await? {
-        send.send_data(chunk).await?;
+    loop {
+        let chunk = tokio::time::timeout(ORIGIN_IDLE_TIMEOUT, response.chunk())
+            .await
+            .map_err(|_| anyhow!("HTTP/3 origin response stream stalled"))??;
+        let Some(chunk) = chunk else { break };
+        tokio::time::timeout(ORIGIN_IDLE_TIMEOUT, send.send_data(chunk))
+            .await
+            .map_err(|_| anyhow!("HTTP/3 client stopped reading response"))??;
     }
     send.finish().await?;
     Ok(())
@@ -461,7 +699,7 @@ pub(super) fn validated_client_ip(
     session: &mut pingora::proxy::Session,
     secret: Option<&str>,
     remote: &str,
-) -> Option<String> {
+) -> std::result::Result<Option<String>, ()> {
     let token = session
         .req_header()
         .headers
@@ -474,10 +712,38 @@ pub(super) fn validated_client_ip(
         .get(IP_HEADER)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
-    // Never let these private headers pass through to application origins.
+    let raw = session
+        .req_header()
+        .headers
+        .get(RAW_TARGET_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    // Never allow internal identity / raw path headers to reach origins,
+    // even when an untrusted source attempts to send forged values.
     session.req_header_mut().remove_header(AUTH_HEADER);
     session.req_header_mut().remove_header(IP_HEADER);
-    authenticated_client_ip(secret, remote, token.as_deref(), ip.as_deref())
+    session.req_header_mut().remove_header(RAW_TARGET_HEADER);
+    let source = authenticated_client_ip(secret, remote, token.as_deref(), ip.as_deref());
+    if source.is_some() {
+        // Missing or malformed H3 raw paths must not silently fall back to
+        // reqwest URL normalization before routing and WAF processing.
+        let raw = raw.ok_or(())?;
+        if !raw.starts_with('/') || raw.contains(['#', '\r', '\n']) {
+            return Err(());
+        }
+        let path = raw.parse::<http::uri::PathAndQuery>().map_err(|_| ())?;
+        let uri = session.req_header().uri.clone();
+        let authority = uri.authority().ok_or(())?.clone();
+        let scheme = uri.scheme().ok_or(())?.clone();
+        let restored = http::Uri::builder()
+            .scheme(scheme)
+            .authority(authority)
+            .path_and_query(path)
+            .build()
+            .map_err(|_| ())?;
+        session.req_header_mut().set_uri(restored);
+    }
+    Ok(source)
 }
 
 #[cfg(test)]

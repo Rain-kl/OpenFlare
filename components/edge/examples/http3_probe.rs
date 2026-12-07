@@ -31,6 +31,12 @@ struct Options {
     path: String,
     #[arg(long)]
     body: Option<String>,
+    /// Optional file to exercise streaming bodies larger than shell argument limits.
+    #[arg(long)]
+    body_file: Option<PathBuf>,
+    /// Reuse one QUIC connection for multiple sequential H3 streams.
+    #[arg(long, default_value_t = 1)]
+    repeat: usize,
     #[arg(long)]
     header: Vec<String>,
 }
@@ -40,12 +46,19 @@ struct Reply {
     status: u16,
     version: &'static str,
     headers: std::collections::BTreeMap<String, String>,
+    set_cookies: Vec<String>,
     body: String,
+    repeat: usize,
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let opt = Options::parse();
+    anyhow::ensure!((1..=64).contains(&opt.repeat), "repeat must be 1..64");
+    anyhow::ensure!(
+        opt.body.is_none() || opt.body_file.is_none(),
+        "--body and --body-file are mutually exclusive"
+    );
     let result = tokio::time::timeout(Duration::from_secs(8), run(opt))
         .await
         .context("HTTP/3 test client timed out")??;
@@ -91,48 +104,68 @@ async fn run(opt: Options) -> Result<Reply> {
     } else {
         format!("/{}", opt.path)
     };
-    let mut request = http::Request::builder()
-        .method(opt.method.as_str())
-        .uri(format!("https://{}{path}", opt.host));
-    for value in opt.header {
-        let (key, value) = value
-            .split_once(':')
-            .context("--header must use Name: Value")?;
-        request = request.header(key, value.trim());
-    }
-    let mut stream = client.send_request(request.body(())?).await?;
-    if let Some(body) = opt.body {
-        stream.send_data(Bytes::from(body)).await?;
-    }
-    stream.finish().await?;
-    let response = stream.recv_response().await?;
-    let status = response.status().as_u16();
-    let headers = response
-        .headers()
-        .iter()
-        .map(|(name, value)| {
-            (
-                name.as_str().to_string(),
-                String::from_utf8_lossy(value.as_bytes()).into_owned(),
-            )
-        })
-        .collect();
-    let mut body = Vec::new();
-    while let Some(mut chunk) = stream.recv_data().await? {
-        anyhow::ensure!(
-            body.len() + chunk.remaining() < 1_048_576,
-            "test response too large"
-        );
-        let len = chunk.remaining();
-        body.extend_from_slice(&chunk.copy_to_bytes(len));
+    let mut last = None;
+    for _ in 0..opt.repeat {
+        let mut request = http::Request::builder()
+            .method(opt.method.as_str())
+            .uri(format!("https://{}{path}", opt.host));
+        for value in &opt.header {
+            let (key, value) = value
+                .split_once(':')
+                .context("--header must use Name: Value")?;
+            request = request.header(key, value.trim());
+        }
+        let mut stream = client.send_request(request.body(())?).await?;
+        if let Some(body) = &opt.body {
+            stream
+                .send_data(Bytes::copy_from_slice(body.as_bytes()))
+                .await?;
+        } else if let Some(path) = &opt.body_file {
+            let data = std::fs::read(path)?;
+            anyhow::ensure!(data.len() <= 2 * 1024 * 1024, "test body file too large");
+            for chunk in data.chunks(16 * 1024) {
+                stream.send_data(Bytes::copy_from_slice(chunk)).await?;
+            }
+        }
+        stream.finish().await?;
+        let response = stream.recv_response().await?;
+        let status = response.status().as_u16();
+        let set_cookies = response
+            .headers()
+            .get_all(http::header::SET_COOKIE)
+            .iter()
+            .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
+            .collect();
+        let headers = response
+            .headers()
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.as_str().to_string(),
+                    String::from_utf8_lossy(value.as_bytes()).into_owned(),
+                )
+            })
+            .collect();
+        let mut body = Vec::new();
+        while let Some(mut chunk) = stream.recv_data().await? {
+            anyhow::ensure!(
+                body.len() + chunk.remaining() < 1_048_576,
+                "test response too large"
+            );
+            let len = chunk.remaining();
+            body.extend_from_slice(&chunk.copy_to_bytes(len));
+        }
+        last = Some(Reply {
+            status,
+            version: "h3",
+            headers,
+            set_cookies,
+            body: String::from_utf8(body)?,
+            repeat: opt.repeat,
+        });
     }
     drop(client);
     driver.abort();
     endpoint.close(0_u32.into(), b"test finished");
-    Ok(Reply {
-        status,
-        version: "h3",
-        headers,
-        body: String::from_utf8(body)?,
-    })
+    last.context("no HTTP/3 response received")
 }

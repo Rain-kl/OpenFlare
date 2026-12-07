@@ -64,7 +64,7 @@ sudo bash install-openflare-edge.sh \
 
 HTTP/3 默认关闭。仅使用单独的 `openflare-edge run --http3-listen 0.0.0.0:443` 或 Linux 安装器的 `--http3-listen 0.0.0.0:443` 显式开启（同时必须有 `--tls-listen 0.0.0.0:443`）。TLS 1.3 使用当前节点已授权的证书与内存私钥；0-RTT 禁用。QUIC 的 UDP 443 与现有 HTTPS 的 TCP 443 可以共用端口号，但必须单独允许 UDP 入站。启用后 HTTPS 响应会发出短期 `Alt-Svc` 通告，客户端不支持 QUIC 时仍使用 HTTP/2 或 HTTP/1.1。
 
-流量通过经过本地认证的 HTTPS 回环进入原有 Pingora 安全/缓存管线，不在 QUIC 层单独维护第二套 WAF。仅接受由本地进程随机令牌认证的来源 IP，清理内部验证头部；请求体上限为 256 MiB。当前不支持 HTTP/3 的 Extended CONNECT / WebTransport、Datagrams 和客户端的 HTTP/3 Trailers；高负载、节点热升级与实际部署验收仍需在受控测试环境完成，勿直接在生产系统启用。
+只有在站点启用 HTTPS 和 HTTP/2 时，HTTP/3 才会为该域名协商 TLS 并发布 `Alt-Svc`；禁用站点 HTTP/2 会同时关闭其 HTTP/3 接入。流量通过经过本地认证的 HTTPS HTTP/2 回环进入原有 Pingora 安全/缓存管线，不在 QUIC 层单独维护第二套 WAF。仅接受由本地进程随机令牌认证的来源 IP，清理内部验证头部；声明长度的请求体最多允许 256 MiB 并按流转发；未声明 `Content-Length` 的请求体最多允许 8 MiB，使用全局 32 MiB 有界内存缓冲，超过上限返回 `413`，以免跨 HTTP/2 到 HTTP/1 源站时丢失正文。当前不支持 HTTP/3 的 Extended CONNECT / WebTransport、Datagrams 和客户端的 HTTP/3 Trailers；高负载、节点热升级与实际部署验收仍需在受控测试环境完成，勿直接在生产系统启用。
 
 Docker 容器需额外映射 `-p 443:8443/udp`，并设置 `OPENFLARE_EDGE_HTTP3_LISTEN=0.0.0.0:8443`、`OPENFLARE_EDGE_HTTP3_ADVERTISE_PORT=443`；默认部署模板**不会**自动开放 UDP 443。先在测试节点使用支持 QUIC 的客户端执行 `curl --http3-only https://<站点域名>/`，核对实际返回码、证书与访问策略；确保不支持 QUIC 时 TCP 仍能正常访问。
 

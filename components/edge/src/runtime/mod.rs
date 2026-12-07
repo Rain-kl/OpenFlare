@@ -9,7 +9,15 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use serde::Serialize;
-use std::{net::SocketAddr, path::Path, time::Duration};
+use std::{
+    net::SocketAddr,
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
 #[derive(Clone)]
 pub struct Listeners {
@@ -17,6 +25,7 @@ pub struct Listeners {
     pub tls: Option<SocketAddr>,
     pub http3: Option<SocketAddr>,
     pub http3_advertise_port: Option<u16>,
+    pub http3_ready: Option<Arc<AtomicBool>>,
 }
 
 pub fn parse_listener(value: &str) -> Result<SocketAddr> {
@@ -40,10 +49,19 @@ impl Listeners {
             tls,
             http3: None,
             http3_advertise_port: None,
+            http3_ready: None,
         })
     }
 
     pub async fn ready(&self) -> bool {
+        if self.http3.is_some()
+            && self
+                .http3_ready
+                .as_ref()
+                .is_none_or(|ready| !ready.load(Ordering::Acquire))
+        {
+            return false;
+        }
         if cfg!(target_os = "linux") {
             let sockets = tcp_sockets();
             return [Some(self.http), self.tls]

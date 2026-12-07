@@ -177,8 +177,14 @@ fn main() -> Result<()> {
             )?;
             let mut listeners = runtime::Listeners::new(&http_listen, tls_listen.as_deref())?;
             if let Some(address) = http3_listen.as_deref() {
-                anyhow::ensure!(listeners.tls.is_some(), "HTTP/3 requires an HTTPS/TCP listener");
+                anyhow::ensure!(
+                    listeners.tls.is_some(),
+                    "HTTP/3 requires an HTTPS/TCP listener"
+                );
                 listeners.http3 = Some(runtime::parse_listener(address)?);
+                listeners.http3_ready = Some(std::sync::Arc::new(
+                    std::sync::atomic::AtomicBool::new(false),
+                ));
                 anyhow::ensure!(
                     http3_advertise_port != Some(0),
                     "invalid HTTP/3 advertised port"

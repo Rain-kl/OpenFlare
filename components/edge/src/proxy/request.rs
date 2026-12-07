@@ -36,12 +36,22 @@ impl ProxyService {
         session: &mut Session,
         ctx: &mut RequestLogContext,
     ) -> Result<bool> {
+        let peer_ip = session.as_downstream().client_addr()
+            .and_then(|addr| addr.as_inet())
+            .map(|addr| policy::normalize_ip(addr.ip()).to_string()).unwrap_or_default();
+        let source_ip = match super::http3::validated_client_ip(
+            session, self.http3_relay_secret.as_deref(), &peer_ip,
+        ) {
+            Ok(source) => source,
+            Err(()) => {
+                session.respond_error(400).await?;
+                return Ok(true);
+            }
+        };
         if let Some(host) = request_host(session) {
             *ctx = RequestLogContext::new(session, &host);
         }
-        if let Some(ip) = super::http3::validated_client_ip(
-            session, self.http3_relay_secret.as_deref(), &ctx.remote_addr,
-        ) {
+        if let Some(ip) = source_ip {
             ctx.remote_addr = ip.clone();
             ctx.remote_ip = ip;
             ctx.http3 = true;

@@ -14,7 +14,7 @@ pingora-error = "0.9.1"
 pingora-http = "0.9.1"
 http = "1"
 rand = "0.8"
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls-native-roots"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "http2", "rustls-tls-native-roots"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 semver = "1"
@@ -68,3 +68,7 @@ openflare-tunnel-common = { path = "../tunnel/common" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+
+[dev-dependencies]
+h2 = "0.4"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }

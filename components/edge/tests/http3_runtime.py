@@ -5,6 +5,7 @@ contact the public controller, modify deployed nodes, or open public ports.
 """
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import http.server
 import json
@@ -16,21 +17,66 @@ import sys
 import tempfile
 import threading
 
-from runtime_smoke import Controller, binary_version, release, route, start_controller, unused_port, wait_for
+from runtime_smoke import Controller, binary_version, make_pages, release, route, start_controller, unused_port, wait_for
 
 
 class InspectOrigin(Controller):
     def do_GET(self):
+        if self.path == "/large-h3-response":
+            self.answer(b"response-stream-" * 16000, headers=(("Content-Type", "text/plain"),))
+            return
+        if self.path == "/slow-h3":
+            self.server.slow_h3_entered.set()
+            if not self.server.slow_h3_release.wait(timeout=10):
+                self.answer(b"test-origin-timeout", 503)
+            else:
+                self.answer(b"slow-origin-ok")
+            return
+        if self.path == "/cookies":
+            self.answer(self.headers.get("Cookie", "").encode())
+            return
+        if self.path == "/set-cookies":
+            self.answer(b"cookies", headers=(("Set-Cookie", "a=1; Path=/"),
+                                              ("Set-Cookie", "b=2; HttpOnly")))
+            return
+        if self.path == "/range":
+            self.answer(b"2345", 206, headers=(("Content-Range", "bytes 2-5/8"),))
+            return
+        if self.path == "/etag" and self.headers.get("If-None-Match") == '"fixture"':
+            self.answer(b"", 304, headers=(("ETag", '"fixture"'),))
+            return
         self.server.forwarded_private_header.append(
             self.headers.get("x-openflare-internal-h3-auth") is not None
-            or self.headers.get("x-openflare-internal-h3-ip") is not None)
+            or self.headers.get("x-openflare-internal-h3-ip") is not None
+            or self.headers.get("x-openflare-internal-h3-raw-target") is not None)
         super().do_GET()
 
     def do_POST(self):
         self.server.forwarded_private_header.append(
             self.headers.get("x-openflare-internal-h3-auth") is not None
-            or self.headers.get("x-openflare-internal-h3-ip") is not None)
+            or self.headers.get("x-openflare-internal-h3-ip") is not None
+            or self.headers.get("x-openflare-internal-h3-raw-target") is not None)
         super().do_POST()
+
+    def do_HEAD(self):
+        self.send_response(200)
+        self.send_header("Content-Length", "16")
+        self.send_header("X-Head-Fixture", "yes")
+        self.end_headers()
+
+    def do_OPTIONS(self):
+        self.answer(b"options")
+
+    def do_PUT(self):
+        self.server.method_headers.append(("PUT", self.path, dict(self.headers)))
+        self.do_POST()
+
+    def do_PATCH(self):
+        self.server.method_headers.append(("PATCH", self.path, dict(self.headers)))
+        self.do_POST()
+
+    def do_DELETE(self):
+        self.answer(b"deleted")
 
 
 def main(edge_binary: str, h3_binary: str):
@@ -39,6 +85,9 @@ def main(edge_binary: str, h3_binary: str):
     origin.origins = {}
     origin.forwarded_private_header = []
     origin.waf_fixture_hits = []
+    origin.method_headers = []
+    origin.slow_h3_entered = threading.Event()
+    origin.slow_h3_release = threading.Event()
     threading.Thread(target=origin.serve_forever, daemon=True).start()
     try:
         with tempfile.TemporaryDirectory(prefix="openflare-http3-full-") as temp:
@@ -47,6 +96,9 @@ def main(edge_binary: str, h3_binary: str):
             state.mkdir()
             token = root / "token"
             token.write_text("discovery-credential")
+            offline_key = root / "offline-tls.key"
+            offline_key.write_bytes(os.urandom(32))
+            offline_key.chmod(0o600)
             certificate, key = root / "cert.pem", root / "key.pem"
             subprocess.run([
                 "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
@@ -61,7 +113,7 @@ def main(edge_binary: str, h3_binary: str):
             origin_url = f"http://127.0.0.1:{origin.server_port}"
             active = release(1, origin_url, origin_url, cert_pem, key_pem)
             snapshot = json.loads(active["payload_json"])
-            allowed = {"edge.test", "waf.edge.test", "strict.edge.test", "pow.edge.test", "cache.edge.test"}
+            allowed = {"edge.test", "waf.edge.test", "strict.edge.test", "pow.edge.test", "cache.edge.test", "pages.edge.test"}
             snapshot["snapshot"]["routes"] = [entry for entry in snapshot["snapshot"]["routes"]
                                                 if entry["site_name"] in allowed]
             snapshot["snapshot"]["routes"].append(route(
@@ -73,10 +125,21 @@ def main(edge_binary: str, h3_binary: str):
                 if entry["route_id"] in {7, 8}]
             active["payload_json"] = json.dumps(snapshot)
             active["payload_checksum"] = hashlib.sha256(active["payload_json"].encode()).hexdigest()
+            snapshot["snapshot"]["routes"].extend([
+                route(origin_url, 22, "rate.edge.test", limit_req_per_ip="1r/m"),
+                route(origin_url, 23, "concurrency.edge.test", limit_conn_per_ip=1),
+            ])
+            # Recompute after adding routes, preserving the Controller's hash contract.
+            active["payload_json"] = json.dumps(snapshot)
+            active["payload_checksum"] = hashlib.sha256(active["payload_json"].encode()).hexdigest()
             controller.active = active
+            controller.pages = make_pages(1, b"http3 pages deployment")
+            controller.pages_catalog = True
+            controller.pages_download_gate = threading.Event()
+            controller.pages_download_gate.set()
             # Same persisted performance fixture used by the existing e2e suite.
             policy = json.loads(Path(__file__).with_name("performance_policy.json").read_text())
-            controller.performance = {**policy, "ofc_disk_capacity_mib": 0, "ofc_memory_capacity_mib": 0}
+            controller.performance = {**policy, "ofc_disk_capacity_mib": 0, "ofc_memory_capacity_mib": 64}
             (state / "performance-policy.json").write_text(json.dumps({"settings": controller.performance}))
             http_port, tls_port = unused_port(), unused_port()
             udp_port = unused_port(kind=socket.SOCK_DGRAM)
@@ -86,20 +149,25 @@ def main(edge_binary: str, h3_binary: str):
                     "--http-listen", f"127.0.0.1:{http_port}",
                     "--tls-listen", f"127.0.0.1:{tls_port}",
                     "--http3-listen", f"127.0.0.1:{udp_port}",
-                    "--http3-advertise-port", "443", "--ofc-peer-port", "0"]
+                    "--http3-advertise-port", "443", "--ofc-peer-port", "0",
+                    "--offline-tls-key-file", str(offline_key)]
             env = {**os.environ, "NO_PROXY": "*", "no_proxy": "*", "RUST_LOG": "info"}
 
             def probe(host="edge.test", path="/fixture", *, method="GET", body=None,
-                      headers=(), sni=None, ca=None, bind=None):
+                      headers=(), sni=None, ca=None, bind=None, repeat=1, body_file=None):
                 command = [h3_binary, "--listen", f"127.0.0.1:{udp_port}", "--ca", str(ca or certificate),
                            "--sni", sni or host, "--host", host, "--path", path,
                            "--method", method]
+                if repeat != 1:
+                    command.extend(["--repeat", str(repeat)])
                 if bind is not None:
                     command.extend(["--bind", bind])
                 for header in headers:
                     command.extend(["--header", header])
                 if body is not None:
                     command.extend(["--body", body])
+                if body_file is not None:
+                    command.extend(["--body-file", str(body_file)])
                 completed = subprocess.run(command, env=env, text=True, capture_output=True,
                                            timeout=15)
                 assert completed.returncode == 0, (
@@ -137,6 +205,14 @@ def main(edge_binary: str, h3_binary: str):
                     assert response["headers"]["alt-svc"] == 'h3=":443"; ma=300', response
                     assert not any(origin.forwarded_private_header), "internal relay identity leaked to an origin"
                     print("PASS real QUIC GET -> HTTPS Pingora -> origin, external NAT Alt-Svc and private header isolation", flush=True)
+                    for raw_target in ("/encoded/%2F/path?x=%252e", "/slash%2fresource", "/public/%2e%2e/private?x=%252f"):
+                        raw = probe(path=raw_target)
+                        assert raw["status"] == 200 and raw["body"] == f"origin.test {raw_target}", (raw_target, raw)
+                    print("PASS H3 path percent-encoding and query are forwarded unchanged", flush=True)
+                    forged_path = probe(path="/unmodified", headers=[
+                        "x-openflare-internal-h3-raw-target: /hidden-override"])
+                    assert forged_path["status"] == 200 and forged_path["body"] == "origin.test /unmodified", forged_path
+                    print("PASS client-forged private URI restoration header is ignored", flush=True)
                     rejected = probe(path="/invalid-get-body", method="GET", body="bad-get-body")
                     assert rejected["status"] == 400, rejected
                     assert "/invalid-get-body" not in origin.origins
@@ -145,6 +221,46 @@ def main(edge_binary: str, h3_binary: str):
                     assert oversized["status"] == 413, oversized
                     assert "/oversized" not in origin.origins
                     print("PASS HTTP/3 rejects hidden GET bodies and oversized declared requests before proxying", flush=True)
+                    for invalid_headers in (
+                        ["content-length: abc"],
+                        ["content-length: 1", "content-length: 2"],
+                        ["connection: close"],
+                        ["transfer-encoding: chunked"],
+                        ["te: gzip"],
+                        ["host: wrong.example"],
+                    ):
+                        try:
+                            rejected = probe(path="/invalid-h3-field", headers=invalid_headers)
+                        except AssertionError as error:
+                            # h3 client itself rejects some invalid H3 fields
+                            # before transmission, which is also fail closed.
+                            assert "Failed to build request headers" in str(error), (invalid_headers, error)
+                        else:
+                            assert rejected["status"] == 400, (invalid_headers, rejected)
+                    assert "/invalid-h3-field" not in origin.origins
+                    for expected, payload in (("3", "ab"), ("1", "ab"), ("0", "z")):
+                        mismatch = probe(path="/invalid-length", method="POST",
+                                         body=payload, headers=[f"content-length: {expected}"])
+                        assert mismatch["status"] == 400, (expected, mismatch)
+                    assert "/invalid-length" not in origin.origins
+                    valid = probe(path="/waf-body-fixture", method="POST", body="data",
+                                  headers=["content-length: 4", "content-length: 4"])
+                    assert valid["status"] == 200 and valid["body"] == "data", valid
+                    print("PASS malformed headers/Host, mismatched and matching duplicate Content-Length", flush=True)
+                    cookies = probe(path="/cookies", headers=["cookie: first=1", "cookie: second=2"])
+                    assert cookies["body"] == "first=1; second=2", cookies
+                    multi = probe(path="/set-cookies")
+                    assert multi["status"] == 200 and multi["set_cookies"] == [
+                        "a=1; Path=/", "b=2; HttpOnly"], multi
+                    ranged = probe(path="/range", headers=["range: bytes=2-5"])
+                    assert ranged["status"] == 206 and ranged["body"] == "2345", ranged
+                    assert ranged["headers"]["content-range"] == "bytes 2-5/8", ranged
+                    unchanged = probe(path="/etag", headers=['if-none-match: "fixture"'])
+                    assert unchanged["status"] == 304 and unchanged["body"] == "", unchanged
+                    head = probe(path="/head", method="HEAD")
+                    assert head["status"] == 200 and head["body"] == "", head
+                    assert head["headers"]["x-head-fixture"] == "yes", head
+                    print("PASS multiple Cookie/Set-Cookie, HEAD, Range 206, validators 304", flush=True)
 
                     unauth = probe("basic.edge.test", "/private")
                     assert unauth["status"] == 401, unauth
@@ -153,6 +269,67 @@ def main(edge_binary: str, h3_binary: str):
                                           headers=[f"authorization: Basic {auth}"])
                     assert authenticated["status"] == 200 and authenticated["body"] == "basic.edge.test /private", authenticated
                     print("PASS HTTP/3 Basic authentication enforced through Pingora", flush=True)
+                    pages_headers = [f"authorization: Basic {auth}"]
+                    def pages_ready():
+                        response = probe("pages.edge.test", "/", headers=pages_headers)
+                        return response if response["status"] == 200 else None
+                    page = wait_for(pages_ready, seconds=35)
+                    assert page["body"] == "http3 pages deployment", page
+                    pages_unauth = probe("pages.edge.test", "/")
+                    assert pages_unauth["status"] == 401, pages_unauth
+                    print("PASS Pages deployment served over H3 after Controller materialization, with Basic Auth", flush=True)
+                    # Token bucket intentionally starts with a burst allowance:
+                    # at 1r/m its existing policy admits six immediate requests.
+                    rates = [probe("rate.edge.test", f"/rate-{index}")["status"] for index in range(8)]
+                    assert rates[:6] == [200] * 6 and rates[6:] == [429, 429], rates
+                    print("PASS HTTP/3 per-site per-IP request-rate limit", flush=True)
+                    with ThreadPoolExecutor(max_workers=2) as clients:
+                        origin.slow_h3_entered.clear()
+                        origin.slow_h3_release.clear()
+                        busy = clients.submit(probe, "concurrency.edge.test", "/slow-h3")
+                        try:
+                            wait_for(origin.slow_h3_entered.is_set, seconds=7)
+                            overload = probe("concurrency.edge.test", "/overload")
+                            assert overload["status"] == 503, overload
+                        finally:
+                            origin.slow_h3_release.set()
+                        finished = busy.result(timeout=12)
+                        assert finished["status"] == 200 and finished["body"] == "slow-origin-ok", finished
+                    print("PASS HTTP/3 concurrent connection limit and recovery", flush=True)
+                    origin_before = origin.origins.get("/cache-test", 0)
+                    cached = [probe("cache.edge.test", "/cache-test") for _ in range(3)]
+                    assert all(row["status"] == 200 for row in cached), cached
+                    cache_hits = origin.origins.get("/cache-test", 0) - origin_before
+                    assert cache_hits == 1, (cached, cache_hits)
+                    print("PASS HTTP/3 shared Pingora/OFC cache reuses one origin fill", flush=True)
+                    multiplex = probe(path="/reuse-h3", repeat=16)
+                    assert multiplex["status"] == 200 and multiplex["repeat"] == 16
+                    assert multiplex["body"] == "origin.test /reuse-h3", multiplex
+                    with ThreadPoolExecutor(max_workers=8) as clients:
+                        parallel = list(clients.map(lambda i: probe(path=f"/parallel-{i}"), range(32)))
+                    assert all(result["status"] == 200 for result in parallel), parallel
+                    print("PASS H3 16 sequential streams on one QUIC connection and 32 parallel handshakes", flush=True)
+                    large_body = "request-stream-" * 16000
+                    body_path = root / "large-request-body.txt"
+                    body_path.write_text(large_body)
+                    for declared in (True, False):
+                        streamed = probe(path="/waf-body-fixture", method="POST",
+                            body_file=body_path, headers=[f"content-length: {len(large_body)}"] if declared else [])
+                        assert streamed["status"] == 200 and streamed["body"] == large_body, (declared, streamed["status"])
+                    large_response = probe(path="/large-h3-response")
+                    assert large_response["status"] == 200 and large_response["body"] == "response-stream-" * 16000
+                    print("PASS HTTP/3 bounded 240KiB request/response streams, known and unknown lengths", flush=True)
+                    methods = [
+                        ("OPTIONS", None, "/options", "options"),
+                        ("PUT", "put-body", "/waf-body-fixture", "put-body"),
+                        ("PATCH", "patch-body", "/waf-body-fixture", "patch-body"),
+                        ("DELETE", None, "/delete", "deleted"),
+                    ]
+                    for method, body, path, expected in methods:
+                        result = probe(path=path, method=method, body=body,
+                                       headers=[f"content-length: {len(body)}"] if body is not None else [])
+                        assert result["status"] == 200 and result["body"] == expected, (method, result, origin.method_headers)
+                    print("PASS HTTP/3 OPTIONS, PUT, PATCH and DELETE method preservation", flush=True)
                     challenge = probe("pow.edge.test", "/")
                     assert challenge["status"] == 200 and "custom pow pow.edge.test" in challenge["body"], challenge
                     print("PASS HTTP/3 PoW challenge uses the existing Pingora policy", flush=True)
@@ -230,7 +407,46 @@ def main(edge_binary: str, h3_binary: str):
                     ], env=env, text=True, capture_output=True, timeout=15)
                     assert retired_probe.returncode != 0, "old certificate remained valid for new QUIC handshake"
                     print("PASS real Controller TLS rotation updates HTTP/3 certificates and rejects previous generation", flush=True)
+                    disabled_payload = json.loads(new_active["payload_json"])
+                    for entry in disabled_payload["snapshot"]["routes"]:
+                        if entry["site_name"] == "edge.test":
+                            entry["enable_http2"] = False
+                    disabled = dict(new_active, version="pingora-fixture-3", release_sequence=3,
+                                    payload_json=json.dumps(disabled_payload))
+                    disabled["payload_checksum"] = hashlib.sha256(disabled["payload_json"].encode()).hexdigest()
+                    controller.active = disabled
+                    wait_for(lambda: json.loads((state / "snapshot.json").read_text())["release_sequence"] == 3,
+                             seconds=30)
+                    disabled_h3 = subprocess.run([
+                        h3_binary, "--listen", f"127.0.0.1:{udp_port}", "--ca", str(rotated_cert),
+                        "--sni", "edge.test", "--host", "edge.test", "--path", "/h3-disabled",
+                    ], env=env, text=True, capture_output=True, timeout=15)
+                    assert disabled_h3.returncode != 0, "HTTP/3 remained enabled after site disabled HTTP/2"
+                    alive = probe("basic.edge.test", "/still-enabled", ca=rotated_cert)
+                    assert alive["status"] == 401, alive
+                    tcp = subprocess.run([
+                        "curl", "--noproxy", "*", "-sS", "--max-time", "4",
+                        "--cacert", str(rotated_cert), "--resolve", f"edge.test:{tls_port}:127.0.0.1",
+                        "-D", "-", "--http1.1", f"https://edge.test:{tls_port}/fallback",
+                    ], env=env, text=True, capture_output=True, timeout=8, check=True)
+                    assert "origin.test /fallback" in tcp.stdout and "alt-svc:" not in tcp.stdout.lower(), tcp.stdout
+                    print("PASS dynamic site HTTP/2-disable removes HTTP/3 and Alt-Svc without disabling TCP or other H3 sites", flush=True)
 
+                    wait_for(lambda: any((state / "offline-tls").glob("*-*.json")), seconds=25)
+                    edge.terminate()
+                    try:
+                        edge.wait(timeout=8)
+                    except subprocess.TimeoutExpired:
+                        edge.kill()
+                        edge.wait(timeout=5)
+                    controller.offline = True
+                    edge = subprocess.Popen(args, env=env, stdout=log, stderr=subprocess.STDOUT)
+                    offline_h3 = wait_for(lambda: probe("basic.edge.test", "/offline", ca=rotated_cert)
+                                          if edge.poll() is None else None, seconds=25)
+                    assert offline_h3["status"] == 401, offline_h3
+                    assert edge.poll() is None
+                    print("PASS HTTP/3 offline cold start rehydrates authorized TLS keys without Controller", flush=True)
+                    controller.offline = False
                     assert not any(origin.forwarded_private_header), "internal relay headers reached origin"
                     assert edge.poll() is None, "Edge stopped during HTTP/3 acceptance"
                 except Exception:

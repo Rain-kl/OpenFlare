@@ -49,7 +49,11 @@ impl TlsAccept for DynamicCertificateCallback {
             tracing::warn!(sni, "no TLS certificate matches SNI");
             return;
         };
-        if self.offline_tls.as_ref().is_some_and(|offline| !offline.allowed(&config, certificate)) {
+        if self
+            .offline_tls
+            .as_ref()
+            .is_some_and(|offline| !offline.allowed(&config, certificate))
+        {
             tracing::warn!(sni, "TLS authorization missing or expired");
             return;
         }
@@ -129,11 +133,8 @@ pub fn run_server(
         upstream_keepalive_pool_size = conf.upstream_keepalive_pool_size,
         "starting Pingora workers"
     );
-    let cache = super::cache::EdgeCache::new(
-        control.block_cache(),
-        control.mesh(),
-        performance.clone(),
-    );
+    let cache =
+        super::cache::EdgeCache::new(control.block_cache(), control.mesh(), performance.clone());
     control.set_http_cache_rpc(cache.rpc_handler());
     let index_cleanup = cache.index_cleanup();
     let mut server = Server::new_with_opt_and_conf(
@@ -163,6 +164,7 @@ pub fn run_server(
             http3_port: listeners
                 .http3
                 .map(|address| listeners.http3_advertise_port.unwrap_or(address.port())),
+            http3_ready: listeners.http3_ready.clone(),
             performance: performance.clone(),
             tunnel_routing,
             tunnel_ingress: control.tunnel_ingress(),
@@ -235,7 +237,16 @@ pub fn run_server(
     }
     let h3_server = match (listeners.http3, listeners.tls, http3_relay_secret) {
         (Some(udp), Some(tls), Some(secret)) => Some(super::http3::start(
-            udp, tls, shared.clone(), keys.clone(), offline_tls.clone(), secret,
+            udp,
+            tls,
+            shared.clone(),
+            keys.clone(),
+            offline_tls.clone(),
+            secret,
+            listeners
+                .http3_ready
+                .clone()
+                .expect("HTTP/3 listener readiness missing"),
         )?),
         _ => None,
     };

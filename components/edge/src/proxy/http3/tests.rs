@@ -4,14 +4,9 @@ use openssl::{
     hash::MessageDigest,
     pkey::PKey,
     rsa::Rsa,
-    ssl::{SslAcceptor, SslMethod},
     x509::{extension::SubjectAlternativeName, X509NameBuilder, X509},
 };
 use sha2::Digest;
-use std::{
-    io::{Read, Write},
-    net::TcpListener,
-};
 
 #[test]
 fn remote_client_ip_is_trusted_only_from_authenticated_loopback() {
@@ -64,6 +59,7 @@ fn strips_hop_headers_and_internal_identity_from_external_requests() {
         "x-forwarded-for",
         AUTH_HEADER,
         IP_HEADER,
+        RAW_TARGET_HEADER,
     ] {
         assert!(hop_by_hop(
             &http::header::HeaderName::from_bytes(name.as_bytes()).unwrap()
@@ -71,6 +67,17 @@ fn strips_hop_headers_and_internal_identity_from_external_requests() {
     }
     assert!(!hop_by_hop(&http::header::AUTHORIZATION));
     assert!(!hop_by_hop(&http::header::COOKIE));
+}
+
+fn test_h2_tls(cert: &X509, key: &PKey<openssl::pkey::Private>) -> Result<rustls::ServerConfig> {
+    let mut tls = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![CertificateDer::from(cert.to_der()?)],
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.private_key_to_pkcs8()?)),
+        )?;
+    tls.alpn_protocols = vec![b"h2".to_vec()];
+    Ok(tls)
 }
 
 fn fixture_certificate() -> Result<(X509, PKey<openssl::pkey::Private>)> {
@@ -96,95 +103,121 @@ fn fixture_certificate() -> Result<(X509, PKey<openssl::pkey::Private>)> {
 #[tokio::test]
 async fn h3_get_roundtrips_to_local_tls_without_leaking_internal_headers() -> Result<()> {
     let (certificate, private) = fixture_certificate()?;
-    let listen = TcpListener::bind("127.0.0.1:0")?;
+    let listen = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let target = listen.local_addr()?;
     let secret = Arc::<str>::from("local-test-capability");
     let expected_secret = secret.clone();
+    let (release_origin, release_rx) = tokio::sync::oneshot::channel::<()>();
     let backend_cert = certificate.clone();
     let backend_key = private.clone();
-    let origin = thread::spawn(move || -> Result<()> {
-        let mut acceptor = SslAcceptor::mozilla_intermediate(SslMethod::tls())?;
-        acceptor.set_private_key(&backend_key)?;
-        acceptor.set_certificate(&backend_cert)?;
-        acceptor.check_private_key()?;
-        let acceptor = acceptor.build();
+    let origin = tokio::spawn(async move {
+        let backend_tls = test_h2_tls(&backend_cert, &backend_key)?;
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(backend_tls));
+        let (tcp, _) = listen.accept().await?;
+        let stream = acceptor.accept(tcp).await?;
+        let mut h2 = h2::server::handshake(stream).await?;
         for request_index in 0..2 {
-            let (socket, _) = listen.accept()?;
-            socket.set_read_timeout(Some(Duration::from_secs(6)))?;
-            let mut stream = acceptor.accept(socket).map_err(|e| anyhow!("{e}"))?;
-            let mut input = Vec::new();
-            while !input.ends_with(b"\r\n\r\n") {
-                let mut byte = [0];
-                stream.read_exact(&mut byte)?;
-                input.extend_from_slice(&byte);
-                anyhow::ensure!(input.len() < 8192, "unbounded relay headers");
-            }
-            let request = String::from_utf8(input)?;
+            let (request, mut response) = tokio::time::timeout(Duration::from_secs(8), h2.accept())
+                .await
+                .context("H2 request timeout")?
+                .context("H2 request stream closed")??;
             anyhow::ensure!(
                 request
-                    .to_ascii_lowercase()
-                    .contains("host: example.test\r\n"),
-                "wrong host"
+                    .uri()
+                    .authority()
+                    .is_some_and(|authority| authority.host() == "example.test"),
+                "H2 relay has wrong authority: {}",
+                request.uri()
             );
             anyhow::ensure!(
-                request.contains(expected_secret.as_ref()),
-                "missing authenticated capability"
+                request
+                    .headers()
+                    .get(AUTH_HEADER)
+                    .is_some_and(|value| value == expected_secret.as_ref()),
+                "H2 relay authentication missing"
             );
             anyhow::ensure!(
-                request.contains("x-openflare-internal-h3-ip: 127.0.0.1"),
-                "wrong remote IP"
+                request
+                    .headers()
+                    .get(IP_HEADER)
+                    .is_some_and(|value| value == "127.0.0.1"),
+                "H2 relay identity missing"
             );
             match request_index {
                 0 => {
                     anyhow::ensure!(
-                        request.starts_with("GET /hello?x=1 HTTP/1.1\r\n"),
-                        "wrong GET path: {request}"
+                        request.method() == http::Method::GET
+                            && request
+                                .uri()
+                                .path_and_query()
+                                .is_some_and(|path| path.as_str() == "/hello?x=1"),
+                        "wrong request: {} {}",
+                        request.method(),
+                        request.uri()
                     );
-                    stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Type: text/plain\r\nX-Openflare-Internal-H3-Auth: should-not-leak\r\nConnection: close\r\n\r\nhello")?;
+                    let mut stream = response.send_response(
+                        http::Response::builder()
+                            .status(200)
+                            .header(AUTH_HEADER, "should-not-leak")
+                            .body(())?,
+                        false,
+                    )?;
+                    stream.send_data(Bytes::from_static(b"hello"), true)?;
                 }
                 _ => {
                     anyhow::ensure!(
-                        request.starts_with("POST /submit HTTP/1.1\r\n"),
-                        "wrong POST path: {request}"
+                        request.method() == http::Method::POST && request.uri().path() == "/submit",
+                        "wrong request: {} {}",
+                        request.method(),
+                        request.uri()
                     );
-                    anyhow::ensure!(
-                        !request.to_ascii_lowercase().contains("\r\ncontent-length:"),
-                        "content length must be removed when reframing H3 body as chunked"
-                    );
-                    let mut bytes = Vec::new();
-                    while !bytes.ends_with(b"0\r\n\r\n") {
-                        let mut byte = [0];
-                        stream.read_exact(&mut byte)?;
-                        bytes.extend_from_slice(&byte);
-                        anyhow::ensure!(bytes.len() < 8192, "unbounded POST body");
+                    let (done_tx, mut done_rx) = tokio::sync::oneshot::channel();
+                    tokio::spawn(async move {
+                        let result = async {
+                            let mut body = request.into_body();
+                            let mut bytes = Vec::new();
+                            while let Some(chunk) = body.data().await {
+                                bytes.extend_from_slice(&chunk?);
+                                anyhow::ensure!(bytes.len() <= 8192, "unbounded H2 test payload");
+                            }
+                            anyhow::ensure!(bytes == b"hello-body", "POST body mismatch");
+                            let mut stream = response.send_response(
+                                http::Response::builder().status(201).body(())?,
+                                false,
+                            )?;
+                            stream.send_data(Bytes::from_static(b"ok"), true)?;
+                            Ok::<_, anyhow::Error>(())
+                        }
+                        .await;
+                        let _ = done_tx.send(result);
+                    });
+                    // The H2 connection driver must keep running while the
+                    // request handler consumes DATA on another task.
+                    tokio::select! {
+                        result = &mut done_rx => result??,
+                        unexpected = h2.accept() => anyhow::bail!("unexpected third H2 request: {unexpected:?}"),
                     }
-                    anyhow::ensure!(
-                        bytes
-                            .windows(b"hello-body".len())
-                            .any(|w| w == b"hello-body"),
-                        "POST data was not streamed"
-                    );
-                    stream.write_all(
-                        b"HTTP/1.1 201 Created\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
-                    )?;
                 }
             }
-            stream.flush()?;
         }
-        // A different local process must not be able to impersonate
-        // Pingora's HTTPS listener and steal the internal capability.
+        // Continue polling the H2 I/O driver until the H3 caller confirms
+        // that every response DATA frame has been received and consumed.
+        tokio::select! {
+            _ = release_rx => (),
+            unexpected = h2.accept() => anyhow::bail!("H2 mock closed before H3 drained: {unexpected:?}"),
+        }
+        drop(h2);
+        // Next inbound attempt is serviced with a different certificate; the
+        // H3 relay must reject it and never reveal its private token.
         let (rogue_cert, rogue_key) = fixture_certificate()?;
-        let mut rogue = SslAcceptor::mozilla_intermediate(SslMethod::tls())?;
-        rogue.set_private_key(&rogue_key)?;
-        rogue.set_certificate(&rogue_cert)?;
-        rogue.check_private_key()?;
-        let (socket, _) = listen.accept()?;
-        socket.set_read_timeout(Some(Duration::from_secs(6)))?;
+        let rogue =
+            tokio_rustls::TlsAcceptor::from(Arc::new(test_h2_tls(&rogue_cert, &rogue_key)?));
+        let (tcp, _) = tokio::time::timeout(Duration::from_secs(6), listen.accept()).await??;
         anyhow::ensure!(
-            rogue.build().accept(socket).is_err(),
-            "untrusted local TLS certificate was accepted by relay"
+            rogue.accept(tcp).await.is_err(),
+            "rogue local TLS was trusted"
         );
-        Ok(())
+        Ok::<_, anyhow::Error>(())
     });
     let certificate_der = CertificateDer::from(certificate.to_der()?);
     let cert_pem = String::from_utf8(certificate.to_pem()?)?;
@@ -224,7 +257,12 @@ async fn h3_get_roundtrips_to_local_tls_without_leaking_internal_headers() -> Re
     let socket = std::net::UdpSocket::bind("127.0.0.1:0")?;
     let h3_addr = socket.local_addr()?;
     drop(socket);
-    let h3_server = start(h3_addr, target, state, keys, None, secret)?;
+    let ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let h3_server = start(h3_addr, target, state, keys, None, secret, ready.clone())?;
+    anyhow::ensure!(
+        ready.load(std::sync::atomic::Ordering::Acquire),
+        "HTTP/3 readiness not published"
+    );
     let mut root = rustls::RootCertStore::empty();
     root.add(certificate_der)?;
     let mut client_tls = rustls::ClientConfig::builder()
@@ -290,6 +328,8 @@ async fn h3_get_roundtrips_to_local_tls_without_leaking_internal_headers() -> Re
             body.extend_from_slice(&chunk.copy_to_bytes(chunk.remaining()));
         }
         anyhow::ensure!(body == b"ok", "H3 POST response mismatch");
+        let _ = release_origin.send(());
+        tokio::time::sleep(Duration::from_millis(80)).await;
         let spoof = http::Request::get("https://example.test/rogue").body(())?;
         let mut attempted = send.send_request(spoof).await?;
         attempted.finish().await?;
@@ -305,9 +345,11 @@ async fn h3_get_roundtrips_to_local_tls_without_leaking_internal_headers() -> Re
     .context("HTTP/3 roundtrip timed out")?;
     outcome?;
     drop(h3_server);
-    origin
-        .join()
-        .map_err(|_| anyhow!("local HTTPS fixture panicked"))??;
+    anyhow::ensure!(
+        !ready.load(std::sync::atomic::Ordering::Acquire),
+        "HTTP/3 shutdown left stale readiness"
+    );
+    origin.await??;
     driver_task.abort();
     client.close(0_u32.into(), b"test complete");
     Ok(())

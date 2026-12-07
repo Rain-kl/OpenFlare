@@ -167,6 +167,7 @@ pub struct ProxyService {
     offline_tls: Option<crate::offline_tls::OfflineTls>,
     http3_relay_secret: Option<Arc<str>>,
     http3_port: Option<u16>,
+    http3_ready: Option<Arc<std::sync::atomic::AtomicBool>>,
     performance: LivePolicy,
     tunnel_routing: LiveTunnelRouting,
     tunnel_ingress: Arc<crate::runtime::tunnel_ingress::TunnelIngress>,
