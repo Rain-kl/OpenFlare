@@ -9,8 +9,8 @@ use format::{Root, BLOCKS_PER_PAGE, BLOCK_SIZE};
 use metadata::Metadata;
 use origin::Origin;
 
-use crate::ofc::peer::{self, CachePeers, Kind, Object, Part};
-use crate::ofc::{self, BlockKey, Fill, Read};
+use openflare_ofc::peer::{self, CachePeers, Kind, Object, Part};
+use openflare_ofc::{self as ofc, BlockKey, Fill, Read};
 use anyhow::{ensure, Context, Result};
 use bytes::Bytes;
 use reqwest::Client;
@@ -21,7 +21,7 @@ use std::{
     sync::{atomic::{AtomicU64, Ordering}, Arc, RwLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{mpsc, Semaphore};
 
 const CONCURRENT_REQUESTS: usize = 32;
 const BLOCKS_PER_READ: u64 = 4;
@@ -289,11 +289,10 @@ impl Reader {
     }
 
     pub(super) async fn open_release(&self, release: Arc<Release>) -> Result<Lookup> {
-        let admission = self
+        let _admission = self
             .0
             .admission
-            .clone()
-            .try_acquire_owned()
+            .try_acquire()
             .context("OFPD request capacity exhausted")?;
         let span = release.descriptor.root()?;
         let data = self.0.read_metadata(&release, span).await?;
@@ -302,7 +301,6 @@ impl Reader {
             reader: self.0.clone(),
             release,
             root,
-            _admission: admission,
         })
     }
 }
@@ -311,11 +309,15 @@ pub(super) struct Lookup {
     reader: Arc<ReaderState>,
     release: Arc<Release>,
     root: Root,
-    _admission: OwnedSemaphorePermit,
 }
 
 impl Lookup {
     pub(super) async fn find(&self, path: &str) -> Result<Option<Entry>> {
+        let _admission = self
+            .reader
+            .admission
+            .try_acquire()
+            .context("OFPD request capacity exhausted")?;
         let Some((index, span)) = self.root.path_page(path) else {
             return Ok(None);
         };
@@ -362,6 +364,11 @@ impl Body<'_> {
 
     async fn open_batch(&mut self, start: u64) -> Result<()> {
         let lookup = self.lookup;
+        let _admission = lookup
+            .reader
+            .admission
+            .try_acquire()
+            .context("OFPD request capacity exhausted")?;
         let required_end = self.end.div_ceil(BLOCK_SIZE);
         let cache = &lookup.reader.payloads;
         let prefetch_end = if cache.can_prefetch() {

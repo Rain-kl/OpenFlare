@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use std::time::Duration;
 
 pub(super) const FILL_ATTEMPT_BUDGET: Duration = Duration::from_millis(60);
-pub(crate) const FILL_SERVER_BUDGET: Duration = Duration::from_millis(80);
+pub const FILL_SERVER_BUDGET: Duration = Duration::from_millis(80);
 
 /// Selects at most two distinct `<20ms` peers for an OFC request using HRW (Rendezvous hashing)
 /// over `[self_id] + candidate_destinations`.

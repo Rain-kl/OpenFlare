@@ -38,13 +38,13 @@ pub(super) struct EdgeCache {
 }
 
 impl EdgeCache {
-    pub(super) fn new(blocks: Arc<crate::ofc::Cache>) -> Self {
+    pub(super) fn new(blocks: Arc<openflare_ofc::Cache>) -> Self {
         let settings = blocks.settings();
         Self {
             storage: Box::leak(Box::new(HttpStorage::new(blocks))),
             max_object_bytes: HttpStorage::max_object_bytes(
                 settings.ofc_memory_capacity_mib,
-                settings.ofc_disk_capacity_mib - settings.ofc_archive_capacity_mib,
+                settings.ofc_disk_capacity_mib,
             ),
         }
     }
@@ -490,8 +490,8 @@ mod tests {
         let state = tempfile::tempdir().unwrap();
         let path = state.path().join("http-cache");
         std::fs::write(&path, b"legacy").unwrap();
-        let settings = crate::ofc::Settings::default();
-        let blocks = Arc::new(crate::ofc::Cache::new(settings, Default::default()));
+        let settings = openflare_ofc::Settings::default();
+        let blocks = Arc::new(openflare_ofc::Cache::new(settings, Default::default()));
         let cache = EdgeCache::new(blocks);
         assert!(cache.max_object_bytes > DEFAULT_MAX_OBJECT_MIB * MIB);
         assert_eq!(std::fs::read(path).unwrap(), b"legacy");

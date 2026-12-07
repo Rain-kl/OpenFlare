@@ -3,7 +3,7 @@ use super::{
     origin::Origin,
     Release,
 };
-use crate::ofc::peer::{Kind, Part, RegionalCache};
+use openflare_ofc::peer::{Kind, Part, RegionalCache};
 use anyhow::Result;
 use bytes::Bytes;
 use lru::LruCache;

@@ -2,35 +2,33 @@ use super::{
     volume::{Admission, Reservation, Volume},
     BlockKey, VolumeLedger, BLOCK_SIZE,
 };
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use bytes::Bytes;
 use lru::LruCache;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::{self, DirBuilder, File, OpenOptions},
     io::{self, Write},
     os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::Semaphore;
 
 const SEGMENT_SLOTS: usize = 1024;
 const HEADER_SIZE: usize = 4096;
 const READ_BUDGET: Duration = Duration::from_millis(12);
 const WRITE_RETRY: Duration = Duration::from_secs(1);
-const MAX_ARCHIVES: usize = 128;
 
-pub(super) struct Disk {
+pub(crate) struct Disk {
     store: Mutex<Store>,
     reads: Arc<Semaphore>,
     writes: Arc<Semaphore>,
-    archive_writer: Arc<Semaphore>,
     write_retry: Mutex<Option<Instant>>,
     pressure: AtomicBool,
     // Keep ownership until the last blocking read or write releases this volume.
@@ -45,39 +43,13 @@ struct Store {
     probation: LruCache<BlockKey, Arc<Slot>>,
     protected: LruCache<BlockKey, Arc<Slot>>,
     free: Vec<Arc<Slot>>,
+    /// Segment IDs currently targeted by in-flight `write_all_at` I/O outside `store` lock.
+    inflight_segments: HashMap<u64, usize>,
     probation_limit: usize,
     protected_limit: usize,
     used: usize,
     capacity: usize,
     reserve: u64,
-    archive_capacity: usize,
-    archive_used: usize,
-    archive_reserved: usize,
-    archives: LruCache<[u8; 32], Arc<Archive>>,
-}
-
-struct Archive {
-    file: File,
-    size: u64,
-    cost: usize,
-}
-
-pub(crate) struct ArchiveReader {
-    disk: Arc<Disk>,
-    archive: Arc<Archive>,
-}
-
-pub(crate) struct ArchiveWriter {
-    // Close failed or cancelled staging files before releasing their reservation.
-    file: Option<File>,
-    disk: Arc<Disk>,
-    digest: [u8; 32],
-    hash: Sha256,
-    size: usize,
-    written: usize,
-    cost: usize,
-    _permit: OwnedSemaphorePermit,
-    reservation: Reservation,
 }
 
 struct Segment {
@@ -85,17 +57,16 @@ struct Segment {
     slots: usize,
 }
 
-pub(super) struct Slot {
+pub(crate) struct Slot {
     segment: u64,
     file: Arc<File>,
     offset: u64,
 }
 
 impl Disk {
-    pub(super) fn open(
+    pub(crate) fn open(
         state: &Path,
         capacity: usize,
-        archive_capacity: usize,
         reserve: u64,
         limits: (usize, usize),
         volumes: &VolumeLedger,
@@ -136,8 +107,7 @@ impl Disk {
         if capacity == 0 {
             return Ok(None);
         }
-        let block_capacity = capacity.saturating_sub(archive_capacity);
-        let slots = block_capacity.saturating_sub(HEADER_SIZE) / BLOCK_SIZE;
+        let slots = capacity.saturating_sub(HEADER_SIZE) / BLOCK_SIZE;
         let probation_limit = (slots / 5).max(1).min(slots);
         Ok(Some(Arc::new(Self {
             store: Mutex::new(Store {
@@ -148,101 +118,32 @@ impl Disk {
                 probation: LruCache::unbounded(),
                 protected: LruCache::unbounded(),
                 free: Vec::new(),
+                inflight_segments: HashMap::new(),
                 probation_limit,
                 protected_limit: slots - probation_limit,
                 used: 0,
-                capacity: block_capacity,
+                capacity,
                 reserve,
-                archive_capacity,
-                archive_used: 0,
-                archive_reserved: 0,
-                archives: LruCache::unbounded(),
             }),
             reads: Arc::new(Semaphore::new(limits.0)),
             writes: Arc::new(Semaphore::new(limits.1)),
-            archive_writer: Arc::new(Semaphore::new(1)),
             write_retry: Mutex::new(None),
             pressure: AtomicBool::new(false),
             _owner: owner,
         })))
     }
 
-    pub(super) fn can_prefetch(&self) -> bool {
+    pub(crate) fn can_prefetch(&self) -> bool {
         !self.pressure.load(Ordering::Relaxed) && self.writes.available_permits() > 0
     }
 
-    pub(super) fn wants_archive(&self, digest: &[u8; 32], size: usize) -> bool {
-        self.can_prefetch()
-            && self.store.try_lock().is_ok_and(|store| {
-                archive_cost(size) <= store.archive_capacity && !store.archives.contains(digest)
-            })
-    }
-
-    pub(super) async fn begin_archive(
-        self: &Arc<Self>,
-        digest: [u8; 32],
-        size: usize,
-    ) -> Result<Option<ArchiveWriter>> {
-        let Ok(permit) = self.archive_writer.clone().try_acquire_owned() else {
-            return Ok(None);
-        };
-        let disk = self.clone();
-        tokio::task::spawn_blocking(move || {
-            let cost = archive_cost(size);
-            let (staging, reservation) = {
-                let mut store = disk.store.lock().expect("OFC disk index lock poisoned");
-                if size == 0 || store.archives.contains(&digest) {
-                    return Ok(None);
-                }
-                let Admission::Reserved(reservation) = store.reserve_space(cost)? else {
-                    return Ok(None);
-                };
-                if !store.reserve_archive(cost) {
-                    return Ok(None);
-                }
-                let file = tempfile::tempfile_in(&store.directory)?;
-                store.archive_reserved += cost;
-                (file, reservation)
-            };
-            Ok(Some(ArchiveWriter {
-                file: Some(staging),
-                disk,
-                digest,
-                hash: Sha256::new(),
-                size,
-                written: 0,
-                cost,
-                _permit: permit,
-                reservation,
-            }))
-        })
-        .await?
-    }
-
-    pub(super) async fn read_archive(
-        self: &Arc<Self>,
-        digest: [u8; 32],
-        offset: u64,
-        size: u32,
-    ) -> Option<Bytes> {
-        self.archive_reader(&digest)?.read(offset, size).await
-    }
-
-    pub(super) fn archive_reader(self: &Arc<Self>, digest: &[u8; 32]) -> Option<ArchiveReader> {
-        let archive = self.store.try_lock().ok()?.archives.get(digest)?.clone();
-        Some(ArchiveReader {
-            disk: self.clone(),
-            archive,
-        })
-    }
-
-    pub(super) fn contains(&self, key: &BlockKey) -> bool {
+    pub(crate) fn contains(&self, key: &BlockKey) -> bool {
         self.store
             .try_lock()
             .is_ok_and(|store| store.locate(key).is_some())
     }
 
-    pub(super) async fn read(self: &Arc<Self>, key: BlockKey) -> Option<Bytes> {
+    pub(crate) async fn read(self: &Arc<Self>, key: BlockKey) -> Option<Bytes> {
         let permit = self.reads.clone().try_acquire_owned().ok()?;
         let slot = self.store.try_lock().ok()?.locate(&key)?.clone();
         let disk = self.clone();
@@ -253,11 +154,11 @@ impl Disk {
         tokio::time::timeout(READ_BUDGET, read).await.ok()?.ok()?
     }
 
-    pub(super) fn pin(&self, key: BlockKey) -> Option<Arc<Slot>> {
+    pub(crate) fn pin(&self, key: BlockKey) -> Option<Arc<Slot>> {
         self.store.try_lock().ok()?.locate(&key).cloned()
     }
 
-    pub(super) async fn read_pinned(
+    pub(crate) async fn read_pinned(
         self: &Arc<Self>,
         key: BlockKey,
         slot: Arc<Slot>,
@@ -277,23 +178,39 @@ impl Disk {
             .ok()?
     }
 
-    pub(super) async fn stage(self: &Arc<Self>, key: BlockKey, bytes: Bytes) -> Option<Arc<Slot>> {
+    fn write_backoff_active(&self) -> bool {
+        self.write_retry
+            .lock()
+            .expect("OFC disk retry lock poisoned")
+            .is_some_and(|deadline| Instant::now() < deadline)
+    }
+
+    fn record_write_failure(&self) {
+        *self
+            .write_retry
+            .lock()
+            .expect("OFC disk retry lock poisoned") = Some(Instant::now() + WRITE_RETRY);
+    }
+
+    pub(crate) async fn stage(self: &Arc<Self>, key: BlockKey, bytes: Bytes) -> Option<Arc<Slot>> {
         if let Some(slot) = self.pin(key) {
             return Some(slot);
+        }
+        if self.write_backoff_active() {
+            return None;
         }
         let permit = self.writes.clone().try_acquire_owned().ok()?;
         let disk = self.clone();
         let write = tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            let mut retry = disk.write_retry.try_lock().ok()?;
-            if retry.is_some_and(|deadline| Instant::now() < deadline) {
+            if disk.write_backoff_active() {
                 return None;
             }
             match disk.write_block(key, &bytes) {
                 Ok(slot) => slot,
                 Err(error) => {
                     tracing::warn!(%error, "OFC object block write skipped");
-                    *retry = Some(Instant::now() + WRITE_RETRY);
+                    disk.record_write_failure();
                     None
                 }
             }
@@ -327,7 +244,10 @@ impl Disk {
         Some(Bytes::from(data))
     }
 
-    pub(super) fn offer(self: &Arc<Self>, key: BlockKey, bytes: Bytes) {
+    pub(crate) fn offer(self: &Arc<Self>, key: BlockKey, bytes: Bytes) {
+        if self.write_backoff_active() {
+            return;
+        }
         let Ok(permit) = self.writes.clone().try_acquire_owned() else {
             return;
         };
@@ -337,17 +257,12 @@ impl Disk {
         let disk = self.clone();
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            // Serialize writers without holding the lookup lock during positional I/O.
-            let mut retry = disk
-                .write_retry
-                .lock()
-                .expect("OFC disk writer lock poisoned");
-            if retry.is_some_and(|deadline| Instant::now() < deadline) {
+            if disk.write_backoff_active() {
                 return;
             }
             if let Err(error) = disk.write_block(key, &bytes) {
                 tracing::warn!(%error, "OFC disk write skipped");
-                *retry = Some(Instant::now() + WRITE_RETRY);
+                disk.record_write_failure();
             }
         });
     }
@@ -363,16 +278,22 @@ impl Disk {
                 return Ok(None);
             };
             self.pressure.store(false, Ordering::Relaxed);
-            (store.reserve_slot()?, reservation)
-        };
-        let Some(slot) = slot else {
-            return Ok(None);
+            let Some(slot) = store.reserve_slot()? else {
+                return Ok(None);
+            };
+            *store.inflight_segments.entry(slot.segment).or_insert(0) += 1;
+            (slot, reservation)
         };
         let result = slot.file.write_all_at(data, slot.offset);
         let mut store = self.store.lock().expect("OFC disk index lock poisoned");
+        store.finish_inflight_segment(slot.segment);
         if let Err(error) = result {
             store.free.push(slot);
             return Err(error.into());
+        }
+        if let Some(existing) = store.locate(&key).cloned() {
+            store.free.push(slot);
+            return Ok(Some(existing));
         }
         store.probation.put(key, slot.clone());
         Ok(Some(slot))
@@ -380,33 +301,13 @@ impl Disk {
 }
 
 impl Store {
-    fn reserve_archive(&mut self, cost: usize) -> bool {
-        if cost > self.archive_capacity {
-            return false;
-        }
-        // Avoid evicting the block tier to admit background archive traffic.
-        while self.archive_used + self.archive_reserved + cost > self.archive_capacity
-            || self.archives.len() >= MAX_ARCHIVES
-        {
-            if !self.evict_archive() {
-                return false;
+    fn finish_inflight_segment(&mut self, segment: u64) {
+        if let Some(count) = self.inflight_segments.get_mut(&segment) {
+            *count -= 1;
+            if *count == 0 {
+                self.inflight_segments.remove(&segment);
             }
         }
-        true
-    }
-
-    fn evict_archive(&mut self) -> bool {
-        let candidate = self
-            .archives
-            .iter()
-            .rev()
-            .find_map(|(digest, archive)| (Arc::strong_count(archive) == 1).then_some(*digest));
-        let Some(digest) = candidate else {
-            return false;
-        };
-        let old = self.archives.pop(&digest).expect("OFC archive exists");
-        self.archive_used -= old.cost;
-        true
     }
 
     fn locate(&self, key: &BlockKey) -> Option<&Arc<Slot>> {
@@ -446,15 +347,10 @@ impl Store {
 
     fn reserve_block(&mut self) -> Result<Option<Reservation>> {
         let cost = BLOCK_SIZE + HEADER_SIZE;
-        loop {
-            match self.reserve_space(cost)? {
-                Admission::Reserved(reservation) => return Ok(Some(reservation)),
-                Admission::Busy => return Ok(None),
-                Admission::LowSpace => (),
-            }
-            if !self.evict_archive() {
-                break;
-            }
+        match self.reserve_space(cost)? {
+            Admission::Reserved(reservation) => return Ok(Some(reservation)),
+            Admission::Busy => return Ok(None),
+            Admission::LowSpace => (),
         }
         self.trim_segment()?;
         Ok(match self.reserve_space(cost)? {
@@ -468,9 +364,6 @@ impl Store {
     }
 
     fn reserve_slot(&mut self) -> Result<Option<Arc<Slot>>> {
-        if self.probation.len() >= self.probation_limit {
-            return Ok(self.evict_probation());
-        }
         if let Some(index) = self
             .free
             .iter()
@@ -481,7 +374,8 @@ impl Store {
         let existing = self
             .segments
             .iter()
-            .find(|(_, segment)| segment.slots < SEGMENT_SLOTS);
+            .find(|(_, segment)| segment.slots < SEGMENT_SLOTS)
+            .map(|(&id, _)| id);
         let cost = if existing.is_some() {
             BLOCK_SIZE
         } else {
@@ -490,8 +384,13 @@ impl Store {
         if self.used + cost > self.capacity {
             return Ok(self.evict_probation());
         }
+        if self.probation.len() >= self.probation_limit {
+            if let Some(slot) = self.evict_probation() {
+                return Ok(Some(slot));
+            }
+        }
         let id = match existing {
-            Some((&id, _)) => id,
+            Some(id) => id,
             None => self.create_segment()?,
         };
         let segment = self.segments.get_mut(&id).expect("OFC segment exists");
@@ -549,7 +448,7 @@ impl Store {
     }
 
     fn trim_segment(&mut self) -> Result<()> {
-        let in_use: HashSet<_> = self
+        let mut in_use: HashSet<u64> = self
             .probation
             .iter()
             .chain(self.protected.iter())
@@ -558,6 +457,7 @@ impl Store {
             .filter(|slot| Arc::strong_count(slot) > 1)
             .map(|slot| slot.segment)
             .collect();
+        in_use.extend(self.inflight_segments.keys().copied());
         let protected: HashSet<_> = self
             .protected
             .iter()
@@ -599,212 +499,16 @@ impl Store {
     }
 }
 
-fn archive_cost(size: usize) -> usize {
-    size.div_ceil(HEADER_SIZE) * HEADER_SIZE + HEADER_SIZE
-}
-
-impl ArchiveReader {
-    pub(crate) fn size(&self) -> u64 {
-        self.archive.size
-    }
-
-    pub(crate) async fn read(&self, offset: u64, size: u32) -> Option<Bytes> {
-        if offset.checked_add(u64::from(size))? > self.archive.size {
-            return None;
-        }
-        let permit = self.disk.reads.clone().try_acquire_owned().ok()?;
-        let archive = self.archive.clone();
-        let disk = self.disk.clone();
-        let read = tokio::task::spawn_blocking(move || {
-            let _disk = disk;
-            let _permit = permit;
-            let mut bytes = vec![0; size as usize];
-            archive.file.read_exact_at(&mut bytes, offset).ok()?;
-            Some(Bytes::from(bytes))
-        });
-        tokio::time::timeout(READ_BUDGET, read).await.ok()?.ok()?
-    }
-}
-
-impl ArchiveWriter {
-    pub(crate) async fn append(self, bytes: Bytes) -> Result<Self> {
-        ensure!(
-            !bytes.is_empty()
-                && bytes.len() <= BLOCK_SIZE
-                && bytes.len() <= self.size - self.written,
-            "invalid OFC archive chunk"
-        );
-        tokio::task::spawn_blocking(move || {
-            let mut writer = self;
-            let file = writer.file.as_mut().context("missing OFC staging file")?;
-            let reserve = writer
-                .disk
-                .store
-                .lock()
-                .expect("OFC disk index lock poisoned")
-                .reserve;
-            let available = rustix::fs::fstatvfs(&*file)?;
-            ensure!(
-                available.f_bavail.saturating_mul(available.f_frsize)
-                    >= reserve.saturating_add(bytes.len() as u64),
-                "OFC volume below archive reserve"
-            );
-            file.write_all(&bytes)?;
-            writer.hash.update(&bytes);
-            writer.written += bytes.len();
-            writer.reservation.consume(bytes.len() as u64);
-            Ok(writer)
-        })
-        .await?
-    }
-
-    pub(crate) fn publish(mut self) -> Result<()> {
-        ensure!(self.written == self.size, "incomplete OFC archive");
-        let digest: [u8; 32] = std::mem::take(&mut self.hash).finalize().into();
-        ensure!(digest == self.digest, "OFC archive digest mismatch");
-        let archive = Arc::new(Archive {
-            file: self.file.take().context("missing OFC staging file")?,
-            size: self.size as u64,
-            cost: self.cost,
-        });
-        let mut store = self
-            .disk
-            .store
-            .lock()
-            .expect("OFC disk index lock poisoned");
-        store.archive_used += self.cost;
-        store.archives.put(digest, archive);
-        store.archive_reserved -= self.cost;
-        Ok(())
-    }
-}
-
-impl Drop for ArchiveWriter {
-    fn drop(&mut self) {
-        if let Some(file) = self.file.take() {
-            drop(file);
-            let mut store = self
-                .disk
-                .store
-                .lock()
-                .expect("OFC disk index lock poisoned");
-            store.archive_reserved -= self.cost;
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn archive_staging_releases_space_and_only_publishes_verified_bytes() {
-        let state = tempfile::tempdir().unwrap();
-        let good = Bytes::from(vec![7; BLOCK_SIZE]);
-        let digest = Sha256::digest(&good).into();
-        let capacity = archive_cost(good.len());
-        let disk = Disk::open(
-            state.path(),
-            capacity,
-            capacity,
-            0,
-            (8, 4),
-            &VolumeLedger::default(),
-        )
-        .unwrap()
-        .unwrap();
-        let begin = || disk.begin_archive(digest, good.len());
-        let writer = begin().await.unwrap().unwrap();
-        let partial = writer.append(good.slice(..BLOCK_SIZE / 2)).await.unwrap();
-        assert!(begin().await.unwrap().is_none());
-        assert!(disk.archive_reader(&digest).is_none());
-        drop(partial);
-        let wrong = begin()
-            .await
-            .unwrap()
-            .unwrap()
-            .append(Bytes::from(vec![8; good.len()]))
-            .await
-            .unwrap();
-        assert!(wrong.publish().is_err());
-        assert!(disk.archive_reader(&digest).is_none());
-        let writer = begin().await.unwrap().unwrap().append(good).await.unwrap();
-        writer.publish().unwrap();
-        let reader = disk.archive_reader(&digest).unwrap();
-        assert!(disk
-            .begin_archive([0; 32], BLOCK_SIZE)
-            .await
-            .unwrap()
-            .is_none());
-        assert_eq!(reader.size(), BLOCK_SIZE as u64);
-        drop(reader);
-        assert!(disk
-            .begin_archive([0; 32], BLOCK_SIZE)
-            .await
-            .unwrap()
-            .is_some());
-    }
-
-    #[tokio::test]
-    async fn archive_reservation_counts_against_other_ofc_stores_on_the_volume() {
-        let state = tempfile::tempdir().unwrap();
-        let http = state.path().join("http");
-        let stats = rustix::fs::statvfs(state.path()).unwrap();
-        let available = stats.f_bavail * stats.f_frsize;
-        let limit = available - (128 << 20);
-        let archive_capacity = 64 << 20;
-        let ledger = VolumeLedger::default();
-        let pages = Disk::open(
-            state.path(),
-            archive_capacity,
-            archive_capacity,
-            limit,
-            (2, 1),
-            &ledger,
-        )
-        .unwrap()
-        .unwrap();
-        let http = Disk::open(&http, 8 << 20, 0, limit, (2, 1), &ledger)
-            .unwrap()
-            .unwrap();
-        let volume = pages.store.lock().unwrap().volume.clone();
-        let stats = rustix::fs::statvfs(state.path()).unwrap();
-        let available = stats.f_bavail * stats.f_frsize;
-        // Constrain available allocation deterministically without filling the filesystem.
-        let Admission::Reserved(previous) = volume
-            .reserve(
-                state.path(),
-                limit,
-                (available - limit - (64 << 20)) as usize,
-            )
-            .unwrap()
-        else {
-            panic!("initial volume reservation failed");
-        };
-        let writer = pages
-            .begin_archive([1; 32], 48 << 20)
-            .await
-            .unwrap()
-            .unwrap();
-        let store = http.store.lock().unwrap();
-        assert!(matches!(
-            store.reserve_space(32 << 20).unwrap(),
-            Admission::Busy
-        ));
-        drop(writer);
-        assert!(matches!(
-            store.reserve_space(32 << 20).unwrap(),
-            Admission::Reserved(_)
-        ));
-        drop(previous);
-    }
 
     #[tokio::test]
     async fn protects_readers_and_reuses_slots_under_the_disk_quota() {
         let state = tempfile::tempdir().unwrap();
         let quota = HEADER_SIZE + BLOCK_SIZE * 5;
         let volumes = VolumeLedger::default();
-        let disk = Disk::open(state.path(), quota, 0, 0, (8, 4), &volumes)
+        let disk = Disk::open(state.path(), quota, 0, (8, 4), &volumes)
             .unwrap()
             .unwrap();
         let block = |number| {
@@ -842,12 +546,48 @@ mod tests {
 
         let segment = state.path().join("ofc/0000000000000000.ofc");
         assert_eq!(segment.metadata().unwrap().len(), quota as u64);
-        assert!(Disk::open(state.path(), quota, 0, 0, (8, 4), &volumes).is_err());
+        assert!(Disk::open(state.path(), quota, 0, (8, 4), &volumes).is_err());
         assert!(segment.is_file());
         drop(disk);
-        assert!(Disk::open(state.path(), 0, 0, 0, (8, 4), &volumes)
+        assert!(Disk::open(state.path(), 0, 0, (8, 4), &volumes)
             .unwrap()
             .is_none());
         assert!(!segment.exists());
+    }
+
+    #[tokio::test]
+    async fn concurrent_stage_writes_succeed_in_parallel_without_silent_drops() {
+        let state = tempfile::tempdir().unwrap();
+        let quota = HEADER_SIZE + BLOCK_SIZE * 16;
+        let volumes = VolumeLedger::default();
+        let disk = Disk::open(state.path(), quota, 0, (8, 4), &volumes)
+            .unwrap()
+            .unwrap();
+        let _ = tokio::task::spawn_blocking(|| ()).await;
+        let items: Vec<_> = (0u8..4)
+            .map(|n| {
+                let body = Bytes::from(vec![n + 10; BLOCK_SIZE]);
+                let key = BlockKey {
+                    namespace: 7,
+                    sha256: Sha256::digest(&body).into(),
+                    length: body.len() as u32,
+                };
+                (key, body)
+            })
+            .collect();
+
+        let results = tokio::join!(
+            disk.stage(items[0].0, items[0].1.clone()),
+            disk.stage(items[1].0, items[1].1.clone()),
+            disk.stage(items[2].0, items[2].1.clone()),
+            disk.stage(items[3].0, items[3].1.clone()),
+        );
+        let slots = [results.0, results.1, results.2, results.3];
+        for ((key, body), slot) in items.iter().zip(slots) {
+            let slot = slot.expect("concurrent stage write must not silently drop");
+            let read_back = disk.read_pinned(*key, slot).await.unwrap();
+            assert_eq!(read_back.as_ref(), body.as_ref());
+        }
+        assert!(disk.store.lock().unwrap().inflight_segments.is_empty());
     }
 }

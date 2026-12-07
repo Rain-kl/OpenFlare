@@ -1,42 +1,43 @@
 mod disk;
 mod memory;
-pub(crate) mod peer;
+pub mod peer;
 mod volume;
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use bytes::Bytes;
 use disk::Disk;
 use memory::Memory;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     path::Path,
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc, Mutex, OnceLock, Weak,
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
 use tokio::sync::watch;
 
-pub(crate) use disk::{ArchiveReader, ArchiveWriter};
-pub(crate) use volume::VolumeLedger;
+pub use volume::VolumeLedger;
 
-pub(crate) const BLOCK_SIZE: usize = 64 << 10;
+pub const BLOCK_SIZE: usize = 64 << 10;
 const MAX_PENDING: usize = 512;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
-pub(crate) struct Settings {
+pub struct Settings {
     #[serde(default)]
-    pub(crate) ofc_memory_capacity_mib: usize,
+    pub ofc_memory_capacity_mib: usize,
     #[serde(default = "default_disk_capacity")]
-    pub(crate) ofc_disk_capacity_mib: usize,
+    pub ofc_disk_capacity_mib: usize,
+    /// Legacy retired parameter retained only to deserialize historical performance-policy files.
     #[serde(default)]
-    pub(crate) ofc_archive_capacity_mib: usize,
+    pub ofc_archive_capacity_mib: usize,
     #[serde(default = "default_disk_reserve")]
-    pub(crate) ofc_disk_reserve_mib: u64,
+    pub ofc_disk_reserve_mib: u64,
     #[serde(default)]
-    pub(crate) ofc_peer_port: u16,
+    pub ofc_peer_port: u16,
 }
 
 const fn default_disk_capacity() -> usize {
@@ -60,30 +61,30 @@ impl Default for Settings {
 }
 
 impl Settings {
-    pub(crate) fn is_valid(&self) -> bool {
+    pub fn is_valid(&self) -> bool {
         self.ofc_memory_capacity_mib <= 512
             && self.ofc_disk_capacity_mib <= 4096
-            && self.ofc_archive_capacity_mib <= self.ofc_disk_capacity_mib
+            && self.ofc_archive_capacity_mib <= 4096
             && self.ofc_disk_reserve_mib <= 1_048_576
     }
 }
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
-pub(crate) struct BlockKey {
-    pub(crate) namespace: u64,
-    pub(crate) sha256: [u8; 32],
-    pub(crate) length: u32,
+pub struct BlockKey {
+    pub namespace: u64,
+    pub sha256: [u8; 32],
+    pub length: u32,
 }
 
-pub(crate) struct Cache {
+pub struct Cache {
     memory: Option<Memory>,
     disk: OnceLock<Arc<Disk>>,
     settings: Settings,
     volume: VolumeLedger,
-    pending: Mutex<HashMap<BlockKey, Weak<Flight>>>,
+    pending: Arc<Mutex<HashMap<BlockKey, Weak<Flight>>>>,
 }
 
-pub(crate) struct BlockRef {
+pub struct BlockRef {
     key: BlockKey,
     storage: BlockStorage,
 }
@@ -94,11 +95,11 @@ enum BlockStorage {
 }
 
 impl BlockRef {
-    pub(crate) fn key(&self) -> BlockKey {
+    pub fn key(&self) -> BlockKey {
         self.key
     }
 
-    pub(crate) async fn read(&self, cache: &Cache) -> Option<Bytes> {
+    pub async fn read(&self, cache: &Cache) -> Option<Bytes> {
         match &self.storage {
             BlockStorage::Memory(bytes) => Some(bytes.clone()),
             BlockStorage::Disk(disk, slot) => {
@@ -117,54 +118,63 @@ impl BlockRef {
 
 type FlightResult = Option<Result<Bytes, Arc<str>>>;
 
-pub(crate) struct Flight {
+pub struct Flight {
     receiver: watch::Receiver<FlightResult>,
     reading_origin: AtomicBool,
 }
 
-pub(crate) enum Read {
+pub enum Read {
     Ready(Bytes),
     Pending(Arc<Flight>),
 }
 
-pub(crate) struct Fill {
+pub struct Fill {
     key: BlockKey,
+    pending: Arc<Mutex<HashMap<BlockKey, Weak<Flight>>>>,
     result: watch::Sender<FlightResult>,
     // The pending lookup must stay joinable even if the first client disconnects.
     flight: Arc<Flight>,
+    published: bool,
+}
+
+impl Drop for Fill {
+    fn drop(&mut self) {
+        if self.published {
+            return;
+        }
+        let mut pending = self.pending.lock().expect("OFC pending lock poisoned");
+        if pending
+            .get(&self.key)
+            .is_some_and(|weak| weak.as_ptr() == Arc::as_ptr(&self.flight))
+        {
+            pending.remove(&self.key);
+        }
+    }
 }
 
 impl Cache {
-    pub(crate) fn new(settings: Settings, volume: VolumeLedger) -> Self {
+    pub fn new(settings: Settings, volume: VolumeLedger) -> Self {
         Self {
             memory: Memory::new(settings.ofc_memory_capacity_mib << 20),
             disk: OnceLock::new(),
             settings,
             volume,
-            pending: Mutex::new(HashMap::new()),
+            pending: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
-    pub(crate) fn settings(&self) -> Settings {
+    pub fn settings(&self) -> Settings {
         self.settings
     }
 
-    pub(crate) async fn initialize_disk(&self, state_dir: &Path) {
+    pub async fn initialize_disk(&self, state_dir: &Path) {
         let capacity = self.settings.ofc_disk_capacity_mib << 20;
-        let archive_capacity = self.settings.ofc_archive_capacity_mib << 20;
         let reserve = self.settings.ofc_disk_reserve_mib << 20;
         for attempt in 0..16 {
             let state_dir = state_dir.to_owned();
             let volume = self.volume.clone();
             let opened = tokio::task::spawn_blocking(move || {
-                Disk::open(
-                    &state_dir,
-                    capacity,
-                    archive_capacity,
-                    reserve,
-                    (8, 4),
-                    &volume,
-                )
+                Disk::open(&state_dir, capacity, reserve, (8, 4), &volume)
             })
             .await
             .context("join OFC disk initialization")
@@ -191,21 +201,19 @@ impl Cache {
         }
     }
 
-    pub(crate) fn can_prefetch(&self) -> bool {
+    pub fn can_prefetch(&self) -> bool {
         self.memory.is_some() || self.block_disk().is_some_and(|disk| disk.can_prefetch())
     }
 
     fn block_disk(&self) -> Option<&Arc<Disk>> {
-        (self.settings.ofc_disk_capacity_mib > self.settings.ofc_archive_capacity_mib)
-            .then(|| self.disk.get())
-            .flatten()
+        self.disk.get()
     }
 
-    pub(crate) fn disk_contains(&self, key: &BlockKey) -> bool {
+    pub fn disk_contains(&self, key: &BlockKey) -> bool {
         self.disk.get().is_some_and(|disk| disk.contains(key))
     }
 
-    pub(crate) fn pin(&self, key: BlockKey) -> Option<BlockRef> {
+    pub fn pin(&self, key: BlockKey) -> Option<BlockRef> {
         if let Some(bytes) = self.memory.as_ref().and_then(|memory| memory.get(&key)) {
             return Some(BlockRef {
                 key,
@@ -220,8 +228,7 @@ impl Cache {
         })
     }
 
-    pub(crate) async fn stage(&self, namespace: u64, bytes: Bytes) -> Option<BlockRef> {
-        use sha2::{Digest, Sha256};
+    pub async fn stage(&self, namespace: u64, bytes: Bytes) -> Option<BlockRef> {
         if bytes.is_empty() || bytes.len() > BLOCK_SIZE {
             return None;
         }
@@ -247,14 +254,14 @@ impl Cache {
         })
     }
 
-    pub(crate) async fn read_local(&self, key: BlockKey) -> Option<Bytes> {
+    pub async fn read_local(&self, key: BlockKey) -> Option<Bytes> {
         if let Some(bytes) = self.memory.as_ref().and_then(|memory| memory.get(&key)) {
             return Some(bytes);
         }
         self.disk.get()?.read(key).await
     }
 
-    pub(crate) fn join_origin(&self, key: BlockKey) -> Option<Read> {
+    pub fn join_origin(&self, key: BlockKey) -> Option<Read> {
         let flight = self
             .pending
             .lock()
@@ -267,43 +274,7 @@ impl Cache {
             .then_some(Read::Pending(flight))
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn wants_archive(&self, digest: &[u8; 32], size: usize) -> bool {
-        self.settings.ofc_archive_capacity_mib > 0
-            && self
-                .disk
-                .get()
-                .is_some_and(|disk| disk.wants_archive(digest, size))
-    }
-
-    #[allow(dead_code)]
-    pub(crate) async fn begin_archive(
-        &self,
-        digest: [u8; 32],
-        size: usize,
-    ) -> Result<Option<ArchiveWriter>> {
-        match self.disk.get() {
-            Some(disk) => disk.begin_archive(digest, size).await,
-            None => Ok(None),
-        }
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn archive_reader(&self, digest: &[u8; 32]) -> Option<ArchiveReader> {
-        self.disk.get()?.archive_reader(digest)
-    }
-
-    #[allow(dead_code)]
-    pub(crate) async fn read_archive(
-        &self,
-        digest: [u8; 32],
-        offset: u64,
-        size: u32,
-    ) -> Option<Bytes> {
-        self.disk.get()?.read_archive(digest, offset, size).await
-    }
-
-    pub(crate) fn reserve(&self, key: BlockKey) -> Result<(Read, Option<Fill>)> {
+    pub fn reserve(&self, key: BlockKey) -> Result<(Read, Option<Fill>)> {
         if let Some(bytes) = self.memory.as_ref().and_then(|memory| memory.get(&key)) {
             return Ok((Read::Ready(bytes), None));
         }
@@ -329,15 +300,17 @@ impl Cache {
         pending.insert(key, Arc::downgrade(&flight));
         let fill = Fill {
             key,
+            pending: self.pending.clone(),
             result,
             flight: flight.clone(),
+            published: false,
         };
         Ok((Read::Pending(flight), Some(fill)))
     }
 }
 
 impl Read {
-    pub(crate) async fn bytes(self) -> Result<Bytes> {
+    pub async fn bytes(self) -> Result<Bytes> {
         match self {
             Self::Ready(bytes) => Ok(bytes),
             Self::Pending(flight) => {
@@ -356,24 +329,24 @@ impl Read {
 }
 
 impl Fill {
-    pub(crate) fn mark_origin(&self) {
+    pub fn mark_origin(&self) {
         self.flight.reading_origin.store(true, Ordering::Release);
     }
 
-    pub(crate) async fn read_disk(&self, cache: &Cache) -> Option<Bytes> {
+    pub async fn read_disk(&self, cache: &Cache) -> Option<Bytes> {
         cache.disk.get()?.read(self.key).await
     }
 
-    pub(crate) fn publish_from_disk(self, cache: &Cache, bytes: Bytes) {
+    pub fn publish_from_disk(self, cache: &Cache, bytes: Bytes) {
         self.publish(cache, bytes, false);
     }
 
     /// The source must verify this block against its trusted descriptor before publishing.
-    pub(crate) fn publish_verified(self, cache: &Cache, bytes: Bytes) {
+    pub fn publish_verified(self, cache: &Cache, bytes: Bytes) {
         self.publish(cache, bytes, true);
     }
 
-    fn publish(self, cache: &Cache, bytes: Bytes, store_on_disk: bool) {
+    fn publish(mut self, cache: &Cache, bytes: Bytes, store_on_disk: bool) {
         let disk = cache.block_disk().filter(|_| store_on_disk);
         // A disk hit shows a repeat access. Cold data only enters the memory
         // cache if there is no disk tier or the disk cannot take more work.
@@ -386,13 +359,53 @@ impl Fill {
         } else {
             bytes
         };
+        self.published = true;
         self.result.send_replace(Some(Ok(retained.clone())));
         if let Some(disk) = disk {
             disk.offer(self.key, retained);
         }
     }
 
-    pub(crate) fn fail(self, error: Arc<str>) {
+    pub fn fail(self, error: Arc<str>) {
         self.result.send_replace(Some(Err(error)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn dropped_and_failed_fills_remove_pending_entries_and_notify_waiters() {
+        let cache = Cache::new(
+            Settings {
+                ofc_memory_capacity_mib: 1,
+                ofc_disk_capacity_mib: 0,
+                ..Default::default()
+            },
+            VolumeLedger::default(),
+        );
+        let key = BlockKey {
+            namespace: 1,
+            sha256: Sha256::digest(b"hello").into(),
+            length: 5,
+        };
+
+        let (waiter, fill) = cache.reserve(key).unwrap();
+        let fill = fill.unwrap();
+        assert_eq!(cache.pending.lock().unwrap().len(), 1);
+        drop(fill);
+        assert!(cache.pending.lock().unwrap().is_empty());
+        assert!(waiter.bytes().await.is_err());
+
+        let (waiter, fill) = cache.reserve(key).unwrap();
+        fill.unwrap().fail("origin failed".into());
+        assert!(cache.pending.lock().unwrap().is_empty());
+        assert!(waiter.bytes().await.is_err());
+
+        let (waiter, fill) = cache.reserve(key).unwrap();
+        fill.unwrap()
+            .publish_verified(&cache, Bytes::from_static(b"hello"));
+        assert_eq!(waiter.bytes().await.unwrap(), Bytes::from_static(b"hello"));
     }
 }

@@ -1,6 +1,6 @@
-pub(crate) mod fill;
+pub mod fill;
 
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use async_trait::async_trait;
 use bytes::{BufMut, Bytes, BytesMut};
 use openflare_mesh::{
@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{mpsc, Semaphore},
+    sync::{Semaphore, mpsc},
     time::timeout,
 };
 
@@ -21,31 +21,31 @@ const MAX_PARTS: usize = 4;
 const MAX_REQUEST: usize = 8192;
 const PEER_BUDGET: Duration = Duration::from_millis(75);
 const SERVER_BUDGET: Duration = Duration::from_millis(300);
-pub(crate) const ORIGIN_JOIN_BUDGET: Duration = Duration::from_millis(25);
-const OFC_SERVICE: &str = "ofc.v1";
+pub const ORIGIN_JOIN_BUDGET: Duration = Duration::from_millis(25);
+pub const OFC_SERVICE: &str = "ofc.v1";
 const METHOD_BATCH_READ: &str = "batch_read";
 const METHOD_FILL: &str = "fill";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Kind {
+pub enum Kind {
     Index,
     Data,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) struct Object {
-    pub(crate) project: u64,
-    pub(crate) deployment: u64,
-    pub(crate) artifact: [u8; 32],
-    pub(crate) kind: Kind,
+pub struct Object {
+    pub project: u64,
+    pub deployment: u64,
+    pub artifact: [u8; 32],
+    pub kind: Kind,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) struct Part {
-    pub(crate) position: u64,
-    pub(crate) length: u32,
-    pub(crate) digest: [u8; 32],
+pub struct Part {
+    pub position: u64,
+    pub length: u32,
+    pub digest: [u8; 32],
 }
 
 #[derive(Serialize, Deserialize)]
@@ -85,7 +85,7 @@ impl Request {
 }
 
 #[async_trait]
-pub(crate) trait Source: Send + Sync + 'static {
+pub trait Source: Send + Sync + 'static {
     async fn read_local(
         &self,
         object: Object,
@@ -101,36 +101,47 @@ pub(crate) trait Source: Send + Sync + 'static {
     );
 }
 
-pub(crate) type CachePeers = Arc<OnceLock<Arc<RegionalCache>>>;
+pub type CachePeers = Arc<OnceLock<Arc<RegionalCache>>>;
 
 /// Distributed L2/L3 Regional Cache client/server over `openflare-mesh` gRPC RPC (`<20ms` 1-hop).
-pub(crate) struct RegionalCache {
+pub struct RegionalCache {
     mesh: Arc<Mesh>,
     source: Arc<dyn Source>,
     fills: Semaphore,
     origin_joins: Semaphore,
+    enabled: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
 }
 
 impl RegionalCache {
-    pub(crate) fn new(mesh: Arc<Mesh>, source: Arc<dyn Source>) -> Self {
+    pub fn new(mesh: Arc<Mesh>, source: Arc<dyn Source>) -> Self {
         Self {
             mesh,
             source,
             fills: Semaphore::new(4),
             origin_joins: Semaphore::new(4),
+            enabled: None,
         }
+    }
+
+    pub fn with_enabled_check(mut self, check: Arc<dyn Fn() -> bool + Send + Sync>) -> Self {
+        self.enabled = Some(check);
+        self
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.enabled.as_ref().is_none_or(|check| check())
     }
 
     /// Queries `<20ms` 1-hop neighbors ordered by HRW affinity, invoking `on_part(index, bytes)`
     /// for every SHA-256 verified hit until `required` initial parts or all `parts` are resolved.
-    pub(crate) async fn fetch(
+    pub async fn fetch(
         &self,
         object: Object,
         parts: &[Part],
         required: usize,
         mut on_part: impl FnMut(usize, Bytes),
     ) {
-        if parts.is_empty() || required == 0 || !self.mesh.is_active() {
+        if !self.is_enabled() || parts.is_empty() || required == 0 || !self.mesh.is_active() {
             return;
         }
         let routes = match self.mesh.select_routes(&RouteFilter {
@@ -228,6 +239,9 @@ impl RpcHandler for RegionalCache {
                 "unknown service {}",
                 request.service
             )));
+        }
+        if !self.is_enabled() {
+            return Err(MeshError::Unsupported("distributed cache disabled".into()));
         }
         if request.payload.len() > MAX_REQUEST {
             return Err(MeshError::InvalidRoute("OFC RPC payload too large".into()));

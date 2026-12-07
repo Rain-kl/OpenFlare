@@ -25,10 +25,13 @@ sidebar: false
 
 ### 🚀 新功能
 
+- **抽离独立缓存核心库 `openflare-ofc` 并彻底下线归档预热存储**：将共享内存（TinyUFO）、双队列磁盘段存储、挂载卷空间账本、Singleflight 回源合并与 `<20ms` HRW 区域节点填充抽离为独立共享库 `components/shared/ofc`；完全移除遗留归档存储代码并释放全部磁盘配额给块缓存（保留历史配置字段兼容反序列化）。
 - **统一边缘 Mesh 双传输与 SDN 最短路径路由引擎（`openflare-mesh`）**：抽离独立共享网络库 `openflare-mesh`，在同一节点端口上为缓存与中继流量提供物理隔离的双协议通道（gRPC HTTP/2 mTLS 专用于 `<20ms` 延迟敏感的分布式缓存读与 HRW 回源填充；多路独立 QUIC mTLS 连接专用于算力与内网穿透多跳中继），配合控制面 3 秒缓存量化 LSDB（`spf.v1`，25 节点内全互联、超限节点构建有界对称小世界拓扑）与端侧 `petgraph` Dijkstra 最短路径路由及 EWMA 迟滞筛选，并下线跨区归档整包扩散与 `seed-lease` 接口。
 - **补全 MCP 与 `openflare` CLI 自动化运维契约覆盖（扩展至 242 个操作与 28 个权限 Scope）**：基于安全最小权限与敏感凭据不回显原则，补齐域名区/域名/共享源站池 CRUD、TLS 证书与 ACME/DNS 账号生命周期、WAF 规则流/IP 组/全局白名单与脱敏攻击日志分析、Edge/Compute 节点生命周期/Tag 管理/有界运行日志快照、性能策略创建分配删除、日志/下发记录/全局概览、边缘计算、静态 Pages、内网穿透隧道、SmartDNS、Cloudflare 自动指向、网络诊断与拓扑 Intelligence、安全允许列表业务选项/模板、GeoIP 查询、Uptime Kuma 同步，以及状态监控/磁盘缓存/进程日志/自动化审计/非内部任务调度等只读与运维写入能力；同时修复 `openflare compute` 子命令组与本地 `compute pack`/`verify` 注册顺序冲突。
 
 ### 🛠 修复
+
+- **修复 OFC 并发写盘锁争用与慢客户端阻塞共享配额隐患**：分离磁盘重试状态锁与位置写 I/O（`write_all_at`）并跟踪写盘中段以防误删、修正冷块占满 probation 队列却仍有剩余容量时的静默丢写、在 `Fill::drop` 时确定性清理失败/中止的 Singleflight 挂载记录，并将反向代理与 Pages OFPD 的信号量及块固定（pin）作用域收敛至元数据查询与单块读取阶段，防止慢客户端长时间占用并发配额。
 
 - **修复边缘 Mesh 中继与 Pingora 隧道代理稳定性隐患**：禁止非 WebSocket 的 Mesh 隧道 `CustomL4` 请求复用带 `fd = -1` 的 Pingora 空闲连接池、改用感知 `STOP_SENDING` 的双向中继泵及时回收本地句柄与并发配额，并在 `TunnelIngress` 监听探测前释放互斥锁、在节点启动端口短暂占用时重试绑定以及在控制面拉取瞬时失败时延续现有 Mesh 租约而不误清空活跃拓扑。
 - **边缘 WAF 检测与代理链路安全加固**：修复请求头预检遗漏查询参数与 Cookie 的 Phase 2 规则、多规则组在 `NeedsBody` 后跳过后续 IP/地域拦截、路径遍历绕过请求白名单及未校验压缩请求体（`gzip`/`deflate`/`zstd`）等安全缺口；同步规范化 IPv4-mapped IPv6 与 IPv6 文本匹配并预编译 WAF IP 组集合以消除热路径线性扫描，修复多 `Content-Length`/`Transfer-Encoding` 帧长误判、回源改写破坏延迟审计预览、自定义 HTML 拦截响应缺少 `Content-Type` 或在 `HEAD` 下输出响应体、`site_auth` 顺序不当及预期拦截触发无意义代理错误日志等问题。

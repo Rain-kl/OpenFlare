@@ -7,25 +7,26 @@ use std::{
 
 type Pending = Mutex<u64>;
 
+/// Tracks in-flight disk allocations across all [`Cache`](crate::Cache) stores sharing a mount.
 #[derive(Clone, Default)]
-pub(crate) struct VolumeLedger(Arc<Mutex<HashMap<u64, Weak<Pending>>>>);
+pub struct VolumeLedger(Arc<Mutex<HashMap<u64, Weak<Pending>>>>);
 
 #[derive(Clone)]
-pub(super) struct Volume(Arc<Pending>);
+pub(crate) struct Volume(Arc<Pending>);
 
-pub(super) struct Reservation {
+pub(crate) struct Reservation {
     volume: Volume,
     remaining: u64,
 }
 
-pub(super) enum Admission {
+pub(crate) enum Admission {
     Reserved(Reservation),
     Busy,
     LowSpace,
 }
 
 impl VolumeLedger {
-    pub(super) fn volume(&self, directory: &Path) -> std::io::Result<Volume> {
+    pub(crate) fn volume(&self, directory: &Path) -> std::io::Result<Volume> {
         let device = directory.metadata()?.dev();
         let mut devices = self.0.lock().expect("OFC volume directory lock poisoned");
         let entry = devices.entry(device).or_default();
@@ -39,7 +40,7 @@ impl VolumeLedger {
 }
 
 impl Volume {
-    pub(super) fn reserve(
+    pub(crate) fn reserve(
         &self,
         directory: &Path,
         floor: u64,
@@ -65,7 +66,7 @@ impl Volume {
 }
 
 impl Reservation {
-    pub(super) fn consume(&mut self, bytes: u64) {
+    pub(crate) fn consume(&mut self, bytes: u64) {
         let mut pending = self
             .volume
             .0

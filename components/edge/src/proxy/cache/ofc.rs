@@ -1,4 +1,4 @@
-use crate::ofc::{self, BlockKey, BlockRef, BLOCK_SIZE};
+use openflare_ofc::{self as ofc, BlockKey, BlockRef, BLOCK_SIZE};
 use async_trait::async_trait;
 use bytes::{Buf, Bytes, BytesMut};
 use lru::LruCache;
@@ -284,9 +284,10 @@ impl Storage for HttpStorage {
         key: &CacheKey,
         _: &SpanHandle,
     ) -> Result<Option<(CacheMeta, HitHandler)>> {
-        let Ok(permit) = self.hits.clone().try_acquire_owned() else {
+        let permit = self.hits.clone().try_acquire_owned().ok();
+        if permit.is_none() {
             return Ok(None);
-        };
+        }
         let compact = key.to_compact();
         let record = self
             .index
@@ -323,6 +324,7 @@ impl Storage for HttpStorage {
                 }
                 (None, Ok(_)) => None,
             };
+            drop(permit);
             let mut index = self
                 .index
                 .lock()
@@ -333,15 +335,20 @@ impl Storage for HttpStorage {
                 .is_some_and(|entry| entry.revision() == record.revision())
             {
                 if let Some((meta, blocks, first)) = prepared {
+                    let mut optional_blocks: Vec<Option<BlockRef>> =
+                        blocks.into_iter().map(Some).collect();
+                    if !optional_blocks.is_empty() {
+                        optional_blocks[0] = None;
+                    }
                     let hit = Hit {
                         storage: self,
-                        blocks,
+                        blocks: optional_blocks,
+                        block_keys: record.blocks,
                         first,
                         offset: 0,
                         end: record.length,
                         length: record.length,
                         id: record.id,
-                        _permit: permit,
                     };
                     return Ok(Some((meta, Box::new(hit))));
                 }
@@ -617,13 +624,13 @@ impl HandleMiss for Miss {
 
 struct Hit {
     storage: &'static HttpStorage,
-    blocks: Vec<BlockRef>,
+    blocks: Vec<Option<BlockRef>>,
+    block_keys: Arc<[BlockKey]>,
     first: Bytes,
     offset: usize,
     end: usize,
     length: usize,
     id: CacheEntryId,
-    _permit: OwnedSemaphorePermit,
 }
 
 #[async_trait]
@@ -636,16 +643,26 @@ impl HandleHit for Hit {
         let bytes = if index == 0 {
             self.first.clone()
         } else {
-            self.blocks[index]
-                .read(&self.storage.blocks)
+            let _permit = self
+                .storage
+                .hits
+                .acquire()
                 .await
-                .ok_or_else(|| {
-                    Error::explain(InternalError, "OFC HTTP cache block is unreadable")
-                })?
+                .map_err(|_| Error::explain(InternalError, "OFC HTTP cache closed"))?;
+            if let Some(block) = self.blocks[index].as_ref() {
+                block.read(&self.storage.blocks).await
+            } else {
+                self.storage.blocks.read_local(self.block_keys[index]).await
+            }
+            .ok_or_else(|| Error::explain(InternalError, "OFC HTTP cache block is unreadable"))?
         };
         let start = self.offset % BLOCK_SIZE;
         let count = (self.end - self.offset).min(bytes.len() - start);
         self.offset += count;
+        let block_end = ((index + 1) * BLOCK_SIZE).min(self.length);
+        if self.offset >= block_end {
+            self.blocks[index] = None;
+        }
         Ok(Some(bytes.slice(start..start + count)))
     }
 
