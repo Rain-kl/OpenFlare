@@ -16,20 +16,24 @@ func TestPolicyDefaultsAndValidation(t *testing.T) {
 	require.Equal(t, 128, defaults["upstream_keepalive_pool_size"])
 	require.Equal(t, false, defaults["verify_cert"])
 	require.Equal(t, false, defaults["verify_hostname"])
+	require.Equal(t, true, defaults["cache_enabled"])
+	require.Equal(t, true, defaults["cache_distributed_enabled"])
 	require.Equal(t, 0, defaults["ofc_memory_capacity_mib"])
 	require.Equal(t, 500, defaults["ofc_disk_capacity_mib"])
 	require.Equal(t, 128, defaults["ofc_disk_reserve_mib"])
 
-	resolved, err := Decode(`{"threads_auto":true,"read_timeout":0,"work_stealing":false}`)
+	resolved, err := Decode(`{"threads_auto":true,"read_timeout":0,"work_stealing":false,"cache_distributed_enabled":false}`)
 	require.NoError(t, err)
 	require.Equal(t, true, resolved["threads_auto"])
 	require.Equal(t, 0, resolved["read_timeout"])
 	require.Equal(t, false, resolved["work_stealing"])
+	require.Equal(t, false, resolved["cache_distributed_enabled"])
 
 	custom, err := Decode(`{"ofc_disk_capacity_mib":256,"ofc_archive_capacity_mib":64,"cache_max_object_mib":32}`)
 	require.NoError(t, err)
 	require.Equal(t, 256, custom["ofc_disk_capacity_mib"])
-	require.Equal(t, 64, custom["ofc_archive_capacity_mib"])
+	_, hasArchive := custom["ofc_archive_capacity_mib"]
+	require.False(t, hasArchive)
 	require.Equal(t, 32, custom["cache_max_object_mib"])
 
 	strictTLS, err := Decode(`{"verify_cert":true,"verify_hostname":true}`)
@@ -51,7 +55,7 @@ func TestPolicyDefaultsAndValidation(t *testing.T) {
 		`{"max_frame_size":16777216}`,
 		`{"upstream_alpn":"h3"}`,
 		`{"cache_disk_capacity_mib":256}`,
-		`{"ofc_disk_capacity_mib":20,"ofc_archive_capacity_mib":21}`,
+		`{"cache_distributed_enabled":"false"}`,
 		`{"ofc_memory_capacity_mib":513}`,
 		`{"ofc_disk_capacity_mib":4097}`,
 		`{"ofc_disk_reserve_mib":1048577}`,

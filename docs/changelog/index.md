@@ -25,12 +25,14 @@ sidebar: false
 
 ### 🚀 新功能
 
+- **反向代理分布式 HTTP 缓存与节点级分布式缓存开关**：通过 `openflare-mesh` `RpcRouter` 注册 `http-cache.v1` 服务，为 `<20ms` 邻近节点提供统一 `CacheKey`、单 RTT 相对剩余 TTL 元数据与 `Vary` 校验及多块透明回填，严格过滤带 `Cookie`/`Authorization`/`Set-Cookie`/`private`/`no-store` 的请求与响应，并在变更写入后异步广播邻居缓存失效；同步在性能策略（后端、Edge 热更新与前端三语表单）新增可热切换的 **分布式节点缓存**（`cache_distributed_enabled`）开关并彻底下线前端与策略校验中的 `ofc_archive_capacity_mib`（兼容读取历史配置）。
 - **抽离独立缓存核心库 `openflare-ofc` 并彻底下线归档预热存储**：将共享内存（TinyUFO）、双队列磁盘段存储、挂载卷空间账本、Singleflight 回源合并与 `<20ms` HRW 区域节点填充抽离为独立共享库 `components/shared/ofc`；完全移除遗留归档存储代码并释放全部磁盘配额给块缓存（保留历史配置字段兼容反序列化）。
 - **统一边缘 Mesh 双传输与 SDN 最短路径路由引擎（`openflare-mesh`）**：抽离独立共享网络库 `openflare-mesh`，在同一节点端口上为缓存与中继流量提供物理隔离的双协议通道（gRPC HTTP/2 mTLS 专用于 `<20ms` 延迟敏感的分布式缓存读与 HRW 回源填充；多路独立 QUIC mTLS 连接专用于算力与内网穿透多跳中继），配合控制面 3 秒缓存量化 LSDB（`spf.v1`，25 节点内全互联、超限节点构建有界对称小世界拓扑）与端侧 `petgraph` Dijkstra 最短路径路由及 EWMA 迟滞筛选，并下线跨区归档整包扩散与 `seed-lease` 接口。
 - **补全 MCP 与 `openflare` CLI 自动化运维契约覆盖（扩展至 242 个操作与 28 个权限 Scope）**：基于安全最小权限与敏感凭据不回显原则，补齐域名区/域名/共享源站池 CRUD、TLS 证书与 ACME/DNS 账号生命周期、WAF 规则流/IP 组/全局白名单与脱敏攻击日志分析、Edge/Compute 节点生命周期/Tag 管理/有界运行日志快照、性能策略创建分配删除、日志/下发记录/全局概览、边缘计算、静态 Pages、内网穿透隧道、SmartDNS、Cloudflare 自动指向、网络诊断与拓扑 Intelligence、安全允许列表业务选项/模板、GeoIP 查询、Uptime Kuma 同步，以及状态监控/磁盘缓存/进程日志/自动化审计/非内部任务调度等只读与运维写入能力；同时修复 `openflare compute` 子命令组与本地 `compute pack`/`verify` 注册顺序冲突。
 
 ### 🛠 修复
 
+- **修复 Pages API 路由认证/限流绕过与 SWR 陈旧缓存边界**：移除 `proxy/request.rs` 中针对 `pages_api` 的检查跳过分支，使 Pages API 代理路由与静态资源统一受并发连接限制、IP 请求速率限制、响应带宽限制及 HTTP Basic Auth 保护，并在开启 Basic Auth 时避免将站点认证凭据透传至 API 上游；同时修正客户端请求 `max-age=0`/`no-cache` 与源站返回 `must-revalidate`/`proxy-revalidate` 下的陈旧响应（SWR）发放边界。
 - **修复 OFC 并发写盘锁争用与慢客户端阻塞共享配额隐患**：分离磁盘重试状态锁与位置写 I/O（`write_all_at`）并跟踪写盘中段以防误删、修正冷块占满 probation 队列却仍有剩余容量时的静默丢写、在 `Fill::drop` 时确定性清理失败/中止的 Singleflight 挂载记录，并将反向代理与 Pages OFPD 的信号量及块固定（pin）作用域收敛至元数据查询与单块读取阶段，防止慢客户端长时间占用并发配额。
 
 - **修复边缘 Mesh 中继与 Pingora 隧道代理稳定性隐患**：禁止非 WebSocket 的 Mesh 隧道 `CustomL4` 请求复用带 `fd = -1` 的 Pingora 空闲连接池、改用感知 `STOP_SENDING` 的双向中继泵及时回收本地句柄与并发配额，并在 `TunnelIngress` 监听探测前释放互斥锁、在节点启动端口短暂占用时重试绑定以及在控制面拉取瞬时失败时延续现有 Mesh 租约而不误清空活跃拓扑。

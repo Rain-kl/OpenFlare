@@ -2963,7 +2963,8 @@ def main(binary):
                 assert passed[1] == "2", passed
                 wait_for(lambda: request("pages.edge.test", headers=basic)[3] == "first page")
                 assert request("pages.edge.test", headers=basic + ("Range: bytes=0-4",))[::3] == (206, "first")
-                assert request("pages.edge.test", "/api/users?page=1")[3].endswith(" /v1/users?page=1")
+                assert request("pages.edge.test", "/api/users?page=1")[0] == 401
+                assert request("pages.edge.test", "/api/users?page=1", headers=basic)[3].endswith(" /v1/users?page=1")
                 large = b"a" * OFPD_BLOCK + b"b" * OFPD_BLOCK + b"c" * OFPD_BLOCK + b"d" * OFPD_BLOCK + b"tail"
                 delivery, description, offsets = make_ofpd({
                     "index.html": b"second page", "dir/index.html": b"nested", "large.txt": large,

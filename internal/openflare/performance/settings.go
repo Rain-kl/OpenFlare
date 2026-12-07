@@ -90,19 +90,26 @@ var Parameters = []Parameter{
 	toggle("listener", "ipv6_only", false),
 	integer("listener", "dscp", 0, 0, 63),
 	toggle("cache", "cache_enabled", true),
+	toggle("cache", "cache_distributed_enabled", true),
 	integer("cache", "cache_max_object_mib", 16, 1, 1024),
 	integer("cache", "cache_lock_wait_timeout", 5, 1, 60),
 	integer("cache", "cache_max_lock_retries", 1, 0, 16),
 	integer("cache", "ofc_memory_capacity_mib", 0, 0, 512),
 	integer("cache", "ofc_disk_capacity_mib", 500, 0, 4096),
-	integer("cache", "ofc_archive_capacity_mib", 0, 0, 4096),
 	integer("cache", "ofc_disk_reserve_mib", 128, 0, 1048576),
+}
+
+var legacyIgnoredParameters = map[string]struct{}{
+	"ofc_archive_capacity_mib": {},
 }
 
 // Normalize fills omitted parameters and rejects values the runtime cannot use.
 func Normalize(input map[string]json.RawMessage) (Settings, error) {
 	settings := make(Settings, len(Parameters))
 	unrecognized := maps.Clone(input)
+	for legacy := range legacyIgnoredParameters {
+		delete(unrecognized, legacy)
+	}
 	for _, parameter := range Parameters {
 		settings[parameter.Key] = parameter.Default
 		raw, ok := input[parameter.Key]
@@ -127,9 +134,6 @@ func Normalize(input map[string]json.RawMessage) (Settings, error) {
 	}
 	if total, connect := settings["total_connection_timeout"].(int), settings["connection_timeout"].(int); total > 0 && total < connect {
 		return nil, fmt.Errorf("total_connection_timeout must be at least connection_timeout")
-	}
-	if settings["ofc_archive_capacity_mib"].(int) > settings["ofc_disk_capacity_mib"].(int) {
-		return nil, fmt.Errorf("ofc_archive_capacity_mib must be at most ofc_disk_capacity_mib")
 	}
 	return settings, nil
 }

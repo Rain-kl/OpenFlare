@@ -17,7 +17,7 @@ pub use routing::{
 pub use transport::{
     grpc::GrpcTransport, quic::QuicTransport, ChannelKind, IncomingRelay, MeshConfig,
     MeshTransport, NoopRelayHandler, NoopRpcHandler, RelayHandler, RelayStream, RpcHandler,
-    RpcRequest, RpcResponse, TransportKind,
+    RpcRequest, RpcResponse, RpcRouter, TransportKind,
 };
 
 use anyhow::{Context, Result};
@@ -445,8 +445,10 @@ mod tests {
             let a = Mesh::bind("node-a", 0, cfg.clone()).unwrap();
             let b = Mesh::bind("node-b", 0, cfg).unwrap();
 
-            tokio::spawn(a.clone().run(Arc::new(EchoRpc), Arc::new(NoopRelayHandler)));
-            tokio::spawn(b.clone().run(Arc::new(EchoRpc), Arc::new(NoopRelayHandler)));
+            let router_a = Arc::new(RpcRouter::new().register("ofc.v1", Arc::new(EchoRpc)));
+            let router_b = Arc::new(RpcRouter::new().register("ofc.v1", Arc::new(EchoRpc)));
+            tokio::spawn(a.clone().run(router_a, Arc::new(NoopRelayHandler)));
+            tokio::spawn(b.clone().run(router_b, Arc::new(NoopRelayHandler)));
 
             let entry_b = peer_entry_for_test(&b).unwrap();
             let entry_a = peer_entry_for_test(&a).unwrap();
@@ -487,6 +489,24 @@ mod tests {
                 .unwrap();
             assert_eq!(resp.payload.as_ref(), b"hello-mesh");
             assert_eq!(resp.metadata.get("peer").map(String::as_str), Some("node-a"));
+
+            let missing = a
+                .invoke_rpc(
+                    &candidate,
+                    ChannelKind::CacheRpc,
+                    RpcRequest {
+                        service: "unknown.v1".into(),
+                        method: "ping".into(),
+                        payload: Bytes::new(),
+                        metadata: Default::default(),
+                    },
+                    Duration::from_millis(50),
+                )
+                .await;
+            assert!(matches!(
+                missing,
+                Err(MeshError::Remote(ref msg)) if msg.contains("unknown service unknown.v1")
+            ));
 
             a.revoke();
             b.revoke();

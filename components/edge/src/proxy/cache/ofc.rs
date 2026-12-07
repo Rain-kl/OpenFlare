@@ -1,7 +1,12 @@
-use openflare_ofc::{self as ofc, BlockKey, BlockRef, BLOCK_SIZE};
+use crate::runtime::performance::LivePolicy;
 use async_trait::async_trait;
-use bytes::{Buf, Bytes, BytesMut};
+use bytes::{Buf, BufMut, Bytes, BytesMut};
 use lru::LruCache;
+use openflare_mesh::{
+    Capability, ChannelKind, Mesh, MeshError, RouteCandidate, RouteFilter, RpcHandler, RpcRequest,
+    RpcResponse,
+};
+use openflare_ofc::{self as ofc, BlockKey, BlockRef, BLOCK_SIZE};
 use pingora::cache::{
     eviction::CacheEntryId,
     key::CompactCacheKey,
@@ -13,26 +18,48 @@ use pingora::cache::{
     CacheKey, CacheMeta,
 };
 use pingora_error::{Error, ErrorType::InternalError, Result};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     any::Any,
     collections::{HashMap, HashSet},
     mem::size_of,
-    sync::{Arc, Mutex},
-    time::{Duration, Instant, SystemTime},
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::{
+    sync::{OwnedSemaphorePermit, Semaphore},
+    task::JoinSet,
+};
 
 pub(super) type ResourceId = [u8; 16];
 
+pub(crate) const HTTP_CACHE_SERVICE: &str = "http-cache.v1";
+const METHOD_GET: &str = "get";
+const METHOD_INVALIDATE: &str = "invalidate";
 const INDEX_BYTES: usize = 4 << 20;
 const HEAP_RECORD_OVERHEAD: usize = 256;
 const RESOURCE_INDEX_OVERHEAD: usize = 128;
 const MIB: usize = 1 << 20;
 const WRITE_TRACKING: usize = 4096;
 const FIRST_BLOCK_BUDGET: Duration = Duration::from_millis(20);
+const MAX_DISTRIBUTED_OBJECT_BYTES: usize = 1536 << 10;
+const PEER_GET_BUDGET: Duration = Duration::from_millis(75);
+const PEER_INVALIDATE_BUDGET: Duration = Duration::from_millis(50);
+const MAX_GET_REQUEST_BYTES: usize = 512;
+const MAX_INVALIDATE_REQUEST_BYTES: usize = 256;
+const MAX_WIRE_META_BYTES: usize = 64 << 10;
+
+#[derive(Clone, Copy)]
+pub(super) struct LookupPolicy {
+    pub(super) max_object_bytes: usize,
+    pub(super) distributed_allowed: bool,
+}
 
 pub(in crate::proxy) struct HttpStorage {
     blocks: Arc<ofc::Cache>,
+    mesh: Option<Arc<OnceLock<Arc<Mesh>>>>,
+    performance: Option<LivePolicy>,
     index: Mutex<Index>,
     hits: Arc<Semaphore>,
     fills: Arc<Semaphore>,
@@ -176,9 +203,15 @@ impl Index {
 }
 
 impl HttpStorage {
-    pub(super) fn new(blocks: Arc<ofc::Cache>) -> Self {
+    pub(super) fn new(
+        blocks: Arc<ofc::Cache>,
+        mesh: Option<Arc<OnceLock<Arc<Mesh>>>>,
+        performance: Option<LivePolicy>,
+    ) -> Self {
         Self {
             blocks,
+            mesh,
+            performance,
             index: Mutex::new(Index {
                 entries: LruCache::unbounded(),
                 used: 0,
@@ -195,7 +228,26 @@ impl HttpStorage {
         }
     }
 
-    pub(super) fn bind_resource(&self, key: &mut CacheKey, route: u64, resource: ResourceId) {
+    pub(super) fn rpc_handler(&'static self) -> Arc<dyn RpcHandler> {
+        Arc::new(HttpCacheRpc(self))
+    }
+
+    fn distributed_enabled(&self) -> bool {
+        self.performance
+            .as_ref()
+            .and_then(|perf| perf.current().policy.settings.clone())
+            .is_none_or(|settings| {
+                settings.cache.cache_enabled && settings.cache.cache_distributed_enabled
+            })
+    }
+
+    pub(super) fn bind_request(
+        &self,
+        key: &mut CacheKey,
+        route: u64,
+        resource: ResourceId,
+        policy: LookupPolicy,
+    ) {
         let index = self
             .index
             .lock()
@@ -204,9 +256,10 @@ impl HttpStorage {
             route,
             target: resource,
         }));
+        key.extensions.insert(policy);
     }
 
-    pub(super) fn notify_write(&self, route: u64, resource: ResourceId) {
+    fn notify_write_local(&self, route: u64, resource: ResourceId) {
         self.index
             .lock()
             .expect("OFC HTTP cache index lock poisoned")
@@ -214,6 +267,58 @@ impl HttpStorage {
                 route,
                 target: resource,
             });
+    }
+
+    pub(super) fn notify_write(&self, route: u64, resource: ResourceId) {
+        self.notify_write_local(route, resource);
+        if !self.distributed_enabled() {
+            return;
+        }
+        let Some(mesh) = self.mesh.as_ref().and_then(|lock| lock.get().cloned()) else {
+            return;
+        };
+        if !mesh.is_active() {
+            return;
+        }
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let Ok(payload) = serde_json::to_vec(&HttpInvalidateRequest { route, resource }) else {
+            return;
+        };
+        let payload = Bytes::from(payload);
+        handle.spawn(async move {
+            let Ok(routes) = mesh.select_routes(&RouteFilter {
+                channel: ChannelKind::CacheRpc,
+                targets: None,
+                max_rtt: Some(Duration::from_millis(20)),
+                max_hops: 1,
+                required_capability: Some(Capability::Cache),
+            }) else {
+                return;
+            };
+            let mut set = JoinSet::new();
+            for candidate in routes {
+                let mesh = mesh.clone();
+                let payload = payload.clone();
+                set.spawn(async move {
+                    let _ = mesh
+                        .invoke_rpc(
+                            &candidate,
+                            ChannelKind::CacheRpc,
+                            RpcRequest {
+                                service: HTTP_CACHE_SERVICE.to_owned(),
+                                method: METHOD_INVALIDATE.to_owned(),
+                                payload,
+                                metadata: Default::default(),
+                            },
+                            PEER_INVALIDATE_BUDGET,
+                        )
+                        .await;
+                });
+            }
+            while set.join_next().await.is_some() {}
+        });
     }
 
     fn reserve_fill(
@@ -277,6 +382,310 @@ impl HttpStorage {
     }
 }
 
+impl HttpStorage {
+    async fn lookup_local(
+        &'static self,
+        compact: &CompactCacheKey,
+        max_object_bytes: Option<usize>,
+    ) -> Result<Option<(CacheMeta, HitHandler)>> {
+        let permit = self.hits.clone().try_acquire_owned().ok();
+        if permit.is_none() {
+            return Ok(None);
+        }
+        let record = self
+            .index
+            .lock()
+            .expect("OFC HTTP cache index lock poisoned")
+            .entries
+            .get_mut(compact)
+            .map(|entry| {
+                entry.touched = Instant::now();
+                entry.clone()
+            });
+        let Some(record) = record else {
+            return Ok(None);
+        };
+        if max_object_bytes.is_some_and(|limit| record.length > limit) {
+            return Ok(None);
+        }
+        let blocks = record
+            .blocks
+            .iter()
+            .map(|key| self.blocks.pin(*key))
+            .collect::<Option<Vec<_>>>();
+        let prepared = match (blocks, record.decode()) {
+            (Some(blocks), Ok(meta)) => {
+                let first = match blocks.first() {
+                    Some(block) => {
+                        tokio::time::timeout(FIRST_BLOCK_BUDGET, block.read(&self.blocks))
+                            .await
+                            .ok()
+                            .flatten()
+                    }
+                    None => Some(Bytes::new()),
+                };
+                first.map(|first| (meta, blocks, first))
+            }
+            (_, Err(error)) => {
+                tracing::debug!(%error, "OFC HTTP cached metadata is unreadable");
+                None
+            }
+            (None, Ok(_)) => None,
+        };
+        drop(permit);
+        let mut index = self
+            .index
+            .lock()
+            .expect("OFC HTTP cache index lock poisoned");
+        if index
+            .entries
+            .peek(compact)
+            .is_some_and(|entry| entry.revision() == record.revision())
+        {
+            if let Some((meta, blocks, first)) = prepared {
+                let mut optional_blocks: Vec<Option<BlockRef>> =
+                    blocks.into_iter().map(Some).collect();
+                if !optional_blocks.is_empty() {
+                    optional_blocks[0] = None;
+                }
+                let hit = Hit {
+                    storage: self,
+                    blocks: optional_blocks,
+                    block_keys: record.blocks,
+                    first,
+                    offset: 0,
+                    end: record.length,
+                    length: record.length,
+                    id: record.id,
+                };
+                return Ok(Some((meta, Box::new(hit))));
+            }
+            index.remove(compact);
+        }
+        Ok(None)
+    }
+
+    async fn lookup_remote(
+        &'static self,
+        compact: &CompactCacheKey,
+        max_bytes: usize,
+        resource: Option<ResourceStamp>,
+    ) -> Result<Option<(CacheMeta, HitHandler)>> {
+        let Some(mesh) = self.mesh.as_ref().and_then(|lock| lock.get().cloned()) else {
+            return Ok(None);
+        };
+        if !mesh.is_active() {
+            return Ok(None);
+        }
+        let Ok(routes) = mesh.select_routes(&RouteFilter {
+            channel: ChannelKind::CacheRpc,
+            targets: None,
+            max_rtt: Some(Duration::from_millis(20)),
+            max_hops: 1,
+            required_capability: Some(Capability::Cache),
+        }) else {
+            return Ok(None);
+        };
+        if routes.is_empty() {
+            return Ok(None);
+        }
+        let targets = select_http_peers(compact, &routes);
+        let Ok(payload) = serde_json::to_vec(&HttpGetRequest {
+            primary: compact.primary,
+            variance: compact.variance.as_deref().copied(),
+            max_bytes,
+        }) else {
+            return Ok(None);
+        };
+        let payload = Bytes::from(payload);
+
+        for candidate in targets {
+            let resp = match mesh
+                .invoke_rpc(
+                    &candidate,
+                    ChannelKind::CacheRpc,
+                    RpcRequest {
+                        service: HTTP_CACHE_SERVICE.to_owned(),
+                        method: METHOD_GET.to_owned(),
+                        payload: payload.clone(),
+                        metadata: Default::default(),
+                    },
+                    PEER_GET_BUDGET,
+                )
+                .await
+            {
+                Ok(resp) => resp,
+                Err(error) => {
+                    tracing::debug!(peer = %candidate.destination, %error, "HTTP cache peer RPC failed");
+                    continue;
+                }
+            };
+            if resp.payload.is_empty() {
+                continue;
+            }
+            let Some((mut meta, body)) = decode_http_response(
+                &resp.payload,
+                compact.variance.as_deref().copied(),
+                max_bytes,
+            ) else {
+                tracing::debug!(peer = %candidate.destination, "rejected invalid HTTP cache peer payload");
+                continue;
+            };
+            if let Some(hit) = self
+                .admit_remote_hit(compact, &mut meta, body, resource)
+                .await?
+            {
+                return Ok(Some((meta, hit)));
+            }
+            // If a local write invalidated this resource in-flight, do not fall back to a second peer.
+            if resource.is_some_and(|stamp| {
+                !self
+                    .index
+                    .lock()
+                    .expect("OFC HTTP cache index lock poisoned")
+                    .stamp_current(stamp)
+            }) {
+                return Ok(None);
+            }
+        }
+        Ok(None)
+    }
+
+    async fn admit_remote_hit(
+        &'static self,
+        compact: &CompactCacheKey,
+        meta: &mut CacheMeta,
+        body: Bytes,
+        resource: Option<ResourceStamp>,
+    ) -> Result<Option<HitHandler>> {
+        let serialized_meta = meta.serialize()?;
+        let length = body.len();
+        let ns = key_namespace(compact);
+        let mut staged = Vec::with_capacity(length.div_ceil(BLOCK_SIZE));
+        for offset in (0..length).step_by(BLOCK_SIZE) {
+            let end = (offset + BLOCK_SIZE).min(length);
+            let Some(block) = self.blocks.stage(ns, body.slice(offset..end)).await else {
+                return Ok(None);
+            };
+            staged.push(block);
+        }
+        let block_keys: Arc<[BlockKey]> = staged.iter().map(BlockRef::key).collect();
+        let first = if length == 0 {
+            Bytes::new()
+        } else {
+            body.slice(..length.min(BLOCK_SIZE))
+        };
+
+        let id = {
+            let mut index = self
+                .index
+                .lock()
+                .expect("OFC HTTP cache index lock poisoned");
+            if resource.is_some_and(|stamp| !index.stamp_current(stamp)) {
+                return Ok(None);
+            }
+            index.next += 1;
+            let id = CacheEntryId::new(index.next);
+            let record = Record {
+                id,
+                revision: 0,
+                metadata: Arc::new(serialized_meta),
+                blocks: block_keys.clone(),
+                length,
+                touched: Instant::now(),
+                resource: resource.map(|stamp| stamp.id),
+            };
+            if !index.insert(compact.clone(), record) {
+                return Ok(None);
+            }
+            id
+        };
+        meta.extensions_mut().insert(Revision { id, number: 0 });
+        let mut optional_blocks: Vec<Option<BlockRef>> = staged.into_iter().map(Some).collect();
+        if !optional_blocks.is_empty() {
+            optional_blocks[0] = None;
+        }
+        Ok(Some(Box::new(Hit {
+            storage: self,
+            blocks: optional_blocks,
+            block_keys,
+            first,
+            offset: 0,
+            end: length,
+            length,
+            id,
+        })))
+    }
+
+    async fn serve_peer_get(
+        &'static self,
+        compact: CompactCacheKey,
+        max_bytes: usize,
+    ) -> Option<Bytes> {
+        let _permit = self.hits.clone().try_acquire_owned().ok()?;
+        let (blocks, length, metadata) = {
+            let mut index = self
+                .index
+                .lock()
+                .expect("OFC HTTP cache index lock poisoned");
+            let entry = index.entries.get_mut(&compact)?;
+            if entry.length > max_bytes || entry.blocks.len() > max_bytes.div_ceil(BLOCK_SIZE) {
+                return None;
+            }
+            entry.touched = Instant::now();
+            (
+                entry.blocks.clone(),
+                entry.length,
+                entry.metadata.clone(),
+            )
+        };
+        let meta = CacheMeta::deserialize(&metadata.0, &metadata.1).ok()?;
+        if !super::response_allows_distributed(meta.response_header()) {
+            return None;
+        }
+        let now = SystemTime::now();
+        let remaining_ttl_ms = meta
+            .fresh_until()
+            .duration_since(now)
+            .ok()?
+            .as_millis()
+            .min(u64::MAX as u128) as u64;
+        if remaining_ttl_ms == 0 {
+            return None;
+        }
+        let age_ms = meta.age().as_millis().min(u64::MAX as u128) as u64;
+        let wire_meta = WireHttpMeta {
+            meta_internal: metadata.0.clone(),
+            meta_header: metadata.1.clone(),
+            remaining_ttl_ms,
+            age_ms,
+            stale_while_revalidate_sec: meta.stale_while_revalidate_sec(),
+            stale_if_error_sec: meta.stale_if_error_sec(),
+            variance: meta.variance(),
+        };
+        let meta_json = serde_json::to_vec(&wire_meta).ok()?;
+        if meta_json.is_empty() || meta_json.len() > MAX_WIRE_META_BYTES {
+            return None;
+        }
+        let body = tokio::time::timeout(PEER_GET_BUDGET, async {
+            let mut buf = BytesMut::with_capacity(length);
+            for key in blocks.iter() {
+                let block = self.blocks.read_local(*key).await?;
+                buf.extend_from_slice(&block);
+            }
+            (buf.len() == length).then_some(buf)
+        })
+        .await
+        .ok()??;
+
+        let mut out = BytesMut::with_capacity(4 + meta_json.len() + body.len());
+        out.put_u32(meta_json.len() as u32);
+        out.extend_from_slice(&meta_json);
+        out.extend_from_slice(&body);
+        Some(out.freeze())
+    }
+}
+
 #[async_trait]
 impl Storage for HttpStorage {
     async fn lookup(
@@ -284,78 +693,25 @@ impl Storage for HttpStorage {
         key: &CacheKey,
         _: &SpanHandle,
     ) -> Result<Option<(CacheMeta, HitHandler)>> {
-        let permit = self.hits.clone().try_acquire_owned().ok();
-        if permit.is_none() {
+        let policy = key.extensions.get::<LookupPolicy>().copied();
+        let compact = key.to_compact();
+        if let Some(hit) = self
+            .lookup_local(&compact, policy.map(|p| p.max_object_bytes))
+            .await?
+        {
+            return Ok(Some(hit));
+        }
+        if !policy.is_some_and(|p| p.distributed_allowed) || !self.distributed_enabled() {
             return Ok(None);
         }
-        let compact = key.to_compact();
-        let record = self
-            .index
-            .lock()
-            .expect("OFC HTTP cache index lock poisoned")
-            .entries
-            .get_mut(&compact)
-            .map(|entry| {
-                entry.touched = Instant::now();
-                entry.clone()
-            });
-        if let Some(record) = record {
-            let blocks = record
-                .blocks
-                .iter()
-                .map(|key| self.blocks.pin(*key))
-                .collect::<Option<Vec<_>>>();
-            let prepared = match (blocks, record.decode()) {
-                (Some(blocks), Ok(meta)) => {
-                    let first = match blocks.first() {
-                        Some(block) => {
-                            tokio::time::timeout(FIRST_BLOCK_BUDGET, block.read(&self.blocks))
-                                .await
-                                .ok()
-                                .flatten()
-                        }
-                        None => Some(Bytes::new()),
-                    };
-                    first.map(|first| (meta, blocks, first))
-                }
-                (_, Err(error)) => {
-                    tracing::debug!(%error, "OFC HTTP cached metadata is unreadable");
-                    None
-                }
-                (None, Ok(_)) => None,
-            };
-            drop(permit);
-            let mut index = self
-                .index
-                .lock()
-                .expect("OFC HTTP cache index lock poisoned");
-            if index
-                .entries
-                .peek(&compact)
-                .is_some_and(|entry| entry.revision() == record.revision())
-            {
-                if let Some((meta, blocks, first)) = prepared {
-                    let mut optional_blocks: Vec<Option<BlockRef>> =
-                        blocks.into_iter().map(Some).collect();
-                    if !optional_blocks.is_empty() {
-                        optional_blocks[0] = None;
-                    }
-                    let hit = Hit {
-                        storage: self,
-                        blocks: optional_blocks,
-                        block_keys: record.blocks,
-                        first,
-                        offset: 0,
-                        end: record.length,
-                        length: record.length,
-                        id: record.id,
-                    };
-                    return Ok(Some((meta, Box::new(hit))));
-                }
-                index.remove(&compact);
-            }
+        let max_bytes = policy
+            .map_or(MAX_DISTRIBUTED_OBJECT_BYTES, |p| p.max_object_bytes)
+            .min(MAX_DISTRIBUTED_OBJECT_BYTES);
+        if max_bytes == 0 {
+            return Ok(None);
         }
-        Ok(None)
+        let resource = key.extensions.get::<ResourceStamp>().copied();
+        self.lookup_remote(&compact, max_bytes, resource).await
     }
 
     async fn get_miss_handler(
@@ -519,13 +875,7 @@ impl Miss {
     }
 
     async fn stage(&mut self, bytes: Bytes) {
-        let namespace = u64::from_le_bytes(
-            self.key.primary[..8]
-                .try_into()
-                .expect("fixed-size HTTP cache key"),
-        );
-        // Page project IDs are positive signed database identifiers.
-        let namespace = namespace | (1 << 63);
+        let namespace = key_namespace(&self.key);
         if let Some(block) = self.storage.blocks.stage(namespace, bytes).await {
             self.blocks.push(block);
         } else {
@@ -705,11 +1055,204 @@ impl HandleHit for Hit {
     }
 }
 
+fn key_namespace(key: &CompactCacheKey) -> u64 {
+    let namespace = u64::from_le_bytes(
+        key.primary[..8]
+            .try_into()
+            .expect("fixed-size HTTP cache key"),
+    );
+    // Page project IDs are positive signed database identifiers.
+    namespace | (1 << 63)
+}
+
+#[derive(Serialize, Deserialize)]
+struct HttpGetRequest {
+    primary: [u8; 16],
+    variance: Option<[u8; 16]>,
+    max_bytes: usize,
+}
+
+#[derive(Serialize, Deserialize)]
+struct HttpInvalidateRequest {
+    route: u64,
+    resource: ResourceId,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WireHttpMeta {
+    meta_internal: Vec<u8>,
+    meta_header: Vec<u8>,
+    remaining_ttl_ms: u64,
+    age_ms: u64,
+    stale_while_revalidate_sec: u32,
+    stale_if_error_sec: u32,
+    variance: Option<[u8; 16]>,
+}
+
+struct HttpCacheRpc(&'static HttpStorage);
+
+#[async_trait]
+impl RpcHandler for HttpCacheRpc {
+    async fn handle_rpc(
+        &self,
+        _peer_id: &str,
+        request: RpcRequest,
+    ) -> std::result::Result<RpcResponse, MeshError> {
+        if request.service != HTTP_CACHE_SERVICE {
+            return Err(MeshError::Unsupported(format!(
+                "unknown service {}",
+                request.service
+            )));
+        }
+        match request.method.as_str() {
+            METHOD_GET => {
+                if !self.0.distributed_enabled() {
+                    return Ok(RpcResponse {
+                        payload: Bytes::new(),
+                        metadata: Default::default(),
+                    });
+                }
+                if request.payload.len() > MAX_GET_REQUEST_BYTES {
+                    return Err(MeshError::InvalidRoute(
+                        "HTTP cache get request too large".into(),
+                    ));
+                }
+                let req: HttpGetRequest = serde_json::from_slice(&request.payload)
+                    .map_err(|err| MeshError::InvalidRoute(err.to_string()))?;
+                let max_bytes = req.max_bytes.min(MAX_DISTRIBUTED_OBJECT_BYTES);
+                if max_bytes == 0 {
+                    return Ok(RpcResponse {
+                        payload: Bytes::new(),
+                        metadata: Default::default(),
+                    });
+                }
+                let compact = CompactCacheKey {
+                    primary: req.primary,
+                    variance: req.variance.map(Box::new),
+                    user_tag: Box::from(""),
+                };
+                let payload = self
+                    .0
+                    .serve_peer_get(compact, max_bytes)
+                    .await
+                    .unwrap_or_default();
+                Ok(RpcResponse {
+                    payload,
+                    metadata: Default::default(),
+                })
+            }
+            METHOD_INVALIDATE => {
+                if request.payload.len() > MAX_INVALIDATE_REQUEST_BYTES {
+                    return Err(MeshError::InvalidRoute(
+                        "HTTP cache invalidate request too large".into(),
+                    ));
+                }
+                let req: HttpInvalidateRequest = serde_json::from_slice(&request.payload)
+                    .map_err(|err| MeshError::InvalidRoute(err.to_string()))?;
+                self.0.notify_write_local(req.route, req.resource);
+                Ok(RpcResponse {
+                    payload: Bytes::new(),
+                    metadata: Default::default(),
+                })
+            }
+            other => Err(MeshError::Unsupported(format!(
+                "unknown HTTP cache method {other}"
+            ))),
+        }
+    }
+}
+
+fn select_http_peers(compact: &CompactCacheKey, routes: &[RouteCandidate]) -> Vec<RouteCandidate> {
+    let mut base = Sha256::new();
+    base.update(b"openflare-http-cache-v1");
+    base.update(compact.primary);
+    base.update(compact.variance.as_deref().copied().unwrap_or([0; 16]));
+    let mut ranked: Vec<([u8; 32], usize)> = routes
+        .iter()
+        .enumerate()
+        .map(|(idx, route)| {
+            let mut h = base.clone();
+            h.update(route.destination.as_bytes());
+            (h.finalize().into(), idx)
+        })
+        .collect();
+    ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let top_idx = ranked[0].1;
+    let mut selected = Vec::with_capacity(2);
+    selected.push(routes[top_idx].clone());
+    for candidate in routes {
+        if candidate.destination != routes[top_idx].destination {
+            selected.push(candidate.clone());
+            break;
+        }
+    }
+    selected
+}
+
+fn decode_http_response(
+    payload: &[u8],
+    expected_variance: Option<[u8; 16]>,
+    max_bytes: usize,
+) -> Option<(CacheMeta, Bytes)> {
+    if payload.len() < 4 {
+        return None;
+    }
+    let meta_len = u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]) as usize;
+    if meta_len == 0 || meta_len > MAX_WIRE_META_BYTES || payload.len() < 4 + meta_len {
+        return None;
+    }
+    let body = &payload[4 + meta_len..];
+    if body.len() > max_bytes {
+        return None;
+    }
+    let wire: WireHttpMeta = serde_json::from_slice(&payload[4..4 + meta_len]).ok()?;
+    if wire.remaining_ttl_ms == 0 || wire.meta_header.is_empty() {
+        return None;
+    }
+    if expected_variance.is_some() && wire.variance != expected_variance {
+        return None;
+    }
+    let decoded = CacheMeta::deserialize(&wire.meta_internal, &wire.meta_header).ok()?;
+    let header = decoded.response_header_copy();
+    if !super::response_allows_distributed(&header) {
+        return None;
+    }
+    if let Some(cl) = header
+        .headers
+        .get(http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok()?.parse::<usize>().ok())
+    {
+        if cl != body.len() {
+            return None;
+        }
+    }
+    let now = SystemTime::now();
+    let fresh_until = now.checked_add(Duration::from_millis(wire.remaining_ttl_ms))?;
+    let mut meta = CacheMeta::new(
+        fresh_until,
+        now,
+        wire.stale_while_revalidate_sec,
+        wire.stale_if_error_sec,
+        header,
+    );
+    if let Some(epoch) = now.checked_sub(Duration::from_millis(wire.age_ms)) {
+        meta.set_epoch_override(epoch.max(UNIX_EPOCH));
+    }
+    if let Some(variance) = wire.variance {
+        meta.set_variance_key(variance);
+    }
+    Some((meta, Bytes::copy_from_slice(body)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use pingora::cache::trace::Span;
     use pingora_http::ResponseHeader;
+
+    fn local_storage(blocks: Arc<ofc::Cache>) -> &'static HttpStorage {
+        Box::leak(Box::new(HttpStorage::new(blocks, None, None)))
+    }
 
     #[tokio::test]
     async fn invalidation_fences_in_flight_fills_and_revalidation() {
@@ -721,7 +1264,7 @@ mod tests {
             },
             Default::default(),
         ));
-        let storage = Box::leak(Box::new(HttpStorage::new(blocks)));
+        let storage = local_storage(blocks);
         let trace = Span::inactive().handle();
         let key = CacheKey::new("test", "");
         let compact = key.to_compact();
@@ -774,7 +1317,7 @@ mod tests {
             },
             Default::default(),
         ));
-        let storage = Box::leak(Box::new(HttpStorage::new(blocks)));
+        let storage = local_storage(blocks);
         let trace = Span::inactive().handle();
         let now = SystemTime::now();
         let meta = CacheMeta::new(
@@ -788,8 +1331,12 @@ mod tests {
         let mut local = CacheKey::new("local", "");
         let mut variant = CacheKey::new("variant", "");
         let mut other = CacheKey::new("other site", "");
+        let policy = LookupPolicy {
+            max_object_bytes: 1 << 20,
+            distributed_allowed: false,
+        };
         for (key, route) in [(&mut local, 1), (&mut variant, 1), (&mut other, 2)] {
-            storage.bind_resource(key, route, id);
+            storage.bind_request(key, route, id, policy);
             let mut fill = storage.get_miss_handler(key, &meta, &trace).await.unwrap();
             fill.write_body(Bytes::from_static(b"old"), true)
                 .await
@@ -797,7 +1344,7 @@ mod tests {
             fill.finish().await.unwrap();
         }
         let mut older = CacheKey::new("older request", "");
-        storage.bind_resource(&mut older, 1, id);
+        storage.bind_request(&mut older, 1, id, policy);
         storage.notify_write(1, id);
         assert!(storage.lookup(&local, &trace).await.unwrap().is_none());
         assert!(storage.lookup(&variant, &trace).await.unwrap().is_none());
@@ -828,7 +1375,7 @@ mod tests {
             Default::default(),
         ));
         blocks.initialize_disk(directory.path()).await;
-        let storage = Box::leak(Box::new(HttpStorage::new(blocks)));
+        let storage = local_storage(blocks);
         let trace = Span::inactive().handle();
         let key = CacheKey::new("test", "");
         let now = SystemTime::now();
@@ -854,5 +1401,260 @@ mod tests {
             .unwrap();
         assert!(storage.lookup(&key, &trace).await.unwrap().is_none());
         assert!(storage.index.lock().unwrap().entries.is_empty());
+    }
+
+    #[tokio::test]
+    async fn distributed_http_cache_cross_hits_enforces_limits_invalidates_and_toggles() {
+        use crate::runtime::{
+            performance::{NodePolicy, Settings},
+            Listeners,
+        };
+        use openflare_mesh::{peer_entry_for_test, MeshConfig, NoopRelayHandler, RpcRouter, TransportKind};
+
+        let raw_perf = include_str!("../../../tests/performance_policy.json");
+        let base_settings: Settings = serde_json::from_str(raw_perf).unwrap();
+        let perf_dir = tempfile::tempdir().unwrap();
+        let dummy_listeners = Listeners::new("127.0.0.1:18080", None).unwrap();
+
+        let perf_a = LivePolicy::new(NodePolicy {
+            settings: Some(base_settings.clone()),
+        });
+        let perf_b = LivePolicy::new(NodePolicy {
+            settings: Some(base_settings.clone()),
+        });
+
+        let blocks_a = Arc::new(ofc::Cache::new(
+            ofc::Settings {
+                ofc_memory_capacity_mib: 2,
+                ofc_disk_capacity_mib: 0,
+                ..Default::default()
+            },
+            Default::default(),
+        ));
+        let blocks_b = Arc::new(ofc::Cache::new(
+            ofc::Settings {
+                ofc_memory_capacity_mib: 2,
+                ofc_disk_capacity_mib: 0,
+                ..Default::default()
+            },
+            Default::default(),
+        ));
+
+        let mesh_lock_a: Arc<OnceLock<Arc<Mesh>>> = Arc::default();
+        let mesh_lock_b: Arc<OnceLock<Arc<Mesh>>> = Arc::default();
+        let storage_a: &'static HttpStorage = Box::leak(Box::new(HttpStorage::new(
+            blocks_a,
+            Some(mesh_lock_a.clone()),
+            Some(perf_a.clone()),
+        )));
+        let storage_b: &'static HttpStorage = Box::leak(Box::new(HttpStorage::new(
+            blocks_b,
+            Some(mesh_lock_b.clone()),
+            Some(perf_b.clone()),
+        )));
+
+        let cfg = MeshConfig {
+            cache_transport: TransportKind::Grpc,
+            compute_transport: TransportKind::Quic,
+            tunnel_transport: TransportKind::Quic,
+            bind_grpc: true,
+            bind_quic: false,
+        };
+        let mesh_a = Mesh::bind("node-a", 0, cfg.clone()).unwrap();
+        let mesh_b = Mesh::bind("node-b", 0, cfg).unwrap();
+        mesh_lock_a.set(mesh_a.clone()).ok().unwrap();
+        mesh_lock_b.set(mesh_b.clone()).ok().unwrap();
+
+        let router_a = Arc::new(RpcRouter::new().register(HTTP_CACHE_SERVICE, storage_a.rpc_handler()));
+        let router_b = Arc::new(RpcRouter::new().register(HTTP_CACHE_SERVICE, storage_b.rpc_handler()));
+        tokio::spawn(mesh_a.clone().run(router_a, Arc::new(NoopRelayHandler)));
+        tokio::spawn(mesh_b.clone().run(router_b, Arc::new(NoopRelayHandler)));
+
+        mesh_a
+            .reconcile_peers(vec![peer_entry_for_test(&mesh_b).unwrap()])
+            .await
+            .unwrap();
+        mesh_b
+            .reconcile_peers(vec![peer_entry_for_test(&mesh_a).unwrap()])
+            .await
+            .unwrap();
+
+        // Wait until `<20ms` route probe settles in both directions.
+        tokio::time::timeout(Duration::from_secs(6), async {
+            loop {
+                let ok_a = mesh_a
+                    .select_routes(&RouteFilter {
+                        channel: ChannelKind::CacheRpc,
+                        targets: None,
+                        max_rtt: Some(Duration::from_millis(20)),
+                        max_hops: 1,
+                        required_capability: Some(Capability::Cache),
+                    })
+                    .is_ok();
+                let ok_b = mesh_b
+                    .select_routes(&RouteFilter {
+                        channel: ChannelKind::CacheRpc,
+                        targets: None,
+                        max_rtt: Some(Duration::from_millis(20)),
+                        max_hops: 1,
+                        required_capability: Some(Capability::Cache),
+                    })
+                    .is_ok();
+                if ok_a && ok_b {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+        })
+        .await
+        .expect("mesh peers ready");
+
+        let trace = Span::inactive().handle();
+        let resource = [7u8; 16];
+        let allowed_policy = LookupPolicy {
+            max_object_bytes: 256 << 10,
+            distributed_allowed: true,
+        };
+
+        // 1. Multi-block response with Vary + Content-Length on node-b -> node-a hits over mesh and admits locally.
+        let large_body = Bytes::from(vec![b'k'; 96 << 10]);
+        let mut resp_header = ResponseHeader::build(200, None).unwrap();
+        resp_header
+            .insert_header("Content-Length", large_body.len())
+            .unwrap();
+        resp_header.insert_header("Vary", "Accept-Encoding").unwrap();
+        resp_header
+            .insert_header("Cache-Control", "public, max-age=120")
+            .unwrap();
+        let now = SystemTime::now();
+        let mut b_meta = CacheMeta::new(
+            now + Duration::from_secs(90),
+            now - Duration::from_secs(30),
+            60,
+            60,
+            resp_header,
+        );
+        let var_key: [u8; 16] = [3u8; 16];
+        b_meta.set_variance_key(var_key);
+
+        let mut b_key = CacheKey::new("shared-asset", "");
+        b_key.set_variance_key(var_key);
+        storage_b.bind_request(&mut b_key, 10, resource, allowed_policy);
+        let mut miss = storage_b.get_miss_handler(&b_key, &b_meta, &trace).await.unwrap();
+        miss.write_body(large_body.clone(), true).await.unwrap();
+        miss.finish().await.unwrap();
+
+        // node-a with 32 KiB limit must miss (heterogeneous node size cap enforced).
+        let mut a_small_key = CacheKey::new("shared-asset", "");
+        a_small_key.set_variance_key(var_key);
+        storage_a.bind_request(
+            &mut a_small_key,
+            10,
+            resource,
+            LookupPolicy {
+                max_object_bytes: 32 << 10,
+                distributed_allowed: true,
+            },
+        );
+        assert!(storage_a.lookup(&a_small_key, &trace).await.unwrap().is_none());
+
+        // node-a with distributed_allowed=false (e.g. Cookie/Auth request) must miss.
+        let mut a_priv_key = CacheKey::new("shared-asset", "");
+        a_priv_key.set_variance_key(var_key);
+        storage_a.bind_request(
+            &mut a_priv_key,
+            10,
+            resource,
+            LookupPolicy {
+                max_object_bytes: 256 << 10,
+                distributed_allowed: false,
+            },
+        );
+        assert!(storage_a.lookup(&a_priv_key, &trace).await.unwrap().is_none());
+
+        // node-a with allowed_policy hits over mesh, reconstructs relative TTL & reads both blocks.
+        let mut a_key = CacheKey::new("shared-asset", "");
+        a_key.set_variance_key(var_key);
+        storage_a.bind_request(&mut a_key, 10, resource, allowed_policy);
+        let (hit_meta, mut hit) = storage_a
+            .lookup(&a_key, &trace)
+            .await
+            .unwrap()
+            .expect("node-a should hit node-b over mesh");
+        assert_eq!(hit_meta.variance(), Some(var_key));
+        let ttl_secs = hit_meta
+            .fresh_until()
+            .duration_since(SystemTime::now())
+            .unwrap()
+            .as_secs();
+        assert!((80..=92).contains(&ttl_secs), "unexpected relative TTL: {ttl_secs}");
+        let mut collected = Vec::new();
+        while let Some(chunk) = hit.read_body().await.unwrap() {
+            collected.extend_from_slice(&chunk);
+        }
+        assert_eq!(collected.len(), large_body.len());
+        assert!(collected == large_body.as_ref());
+
+        // 2. Security rejection: Set-Cookie / private responses stored on node-b never cross-hit.
+        let mut secret_hdr = ResponseHeader::build(200, None).unwrap();
+        secret_hdr.insert_header("Set-Cookie", "sid=1").unwrap();
+        let secret_meta = CacheMeta::new(now + Duration::from_secs(60), now, 0, 0, secret_hdr);
+        let mut b_secret = CacheKey::new("secret-cookie", "");
+        storage_b.bind_request(&mut b_secret, 11, [8u8; 16], allowed_policy);
+        let mut smiss = storage_b
+            .get_miss_handler(&b_secret, &secret_meta, &trace)
+            .await
+            .unwrap();
+        smiss.write_body(Bytes::from_static(b"secret"), true).await.unwrap();
+        smiss.finish().await.unwrap();
+        let mut a_secret = CacheKey::new("secret-cookie", "");
+        storage_a.bind_request(&mut a_secret, 11, [8u8; 16], allowed_policy);
+        assert!(storage_a.lookup(&a_secret, &trace).await.unwrap().is_none());
+
+        // 3. Async write-invalidation broadcast removes locally admitted entry on node-a.
+        storage_b.notify_write(10, resource);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if storage_a.index.lock().unwrap().entries.peek(&a_key.to_compact()).is_none() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("async invalidation should purge node-a");
+
+        // 4. Disabling cache_distributed_enabled stops cross-node fetch without restart.
+        let mut disabled_settings = base_settings;
+        disabled_settings.cache.cache_distributed_enabled = false;
+        assert!(!perf_a
+            .reconcile(
+                perf_dir.path(),
+                &dummy_listeners,
+                NodePolicy {
+                    settings: Some(disabled_settings),
+                },
+            )
+            .unwrap());
+        let mut b_fresh = CacheKey::new("post-toggle", "");
+        let mut public_hdr = ResponseHeader::build(200, None).unwrap();
+        public_hdr
+            .insert_header("Cache-Control", "public, max-age=60")
+            .unwrap();
+        let fresh_meta = CacheMeta::new(now + Duration::from_secs(60), now, 0, 0, public_hdr);
+        storage_b.bind_request(&mut b_fresh, 12, [9u8; 16], allowed_policy);
+        let mut fmiss = storage_b
+            .get_miss_handler(&b_fresh, &fresh_meta, &trace)
+            .await
+            .unwrap();
+        fmiss.write_body(Bytes::from_static(b"fresh"), true).await.unwrap();
+        fmiss.finish().await.unwrap();
+
+        let mut a_fresh = CacheKey::new("post-toggle", "");
+        storage_a.bind_request(&mut a_fresh, 12, [9u8; 16], allowed_policy);
+        assert!(storage_a.lookup(&a_fresh, &trace).await.unwrap().is_none());
+
+        mesh_a.revoke();
+        mesh_b.revoke();
     }
 }
