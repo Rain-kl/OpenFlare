@@ -160,6 +160,34 @@ impl OfflineTls {
         Ok(())
     }
 
+    fn read_bundle_file(path: &Path) -> Result<Vec<u8>> {
+        use std::io::Read;
+
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)?;
+        let metadata = file.metadata()?;
+        ensure!(
+            metadata.is_file()
+                && metadata.uid() == unsafe { libc::geteuid() }
+                && metadata.permissions().mode() & 0o077 == 0,
+            "offline TLS bundle must be a private regular file owned by Edge"
+        );
+        let max_size = MAX_BUNDLE_BYTES * 3;
+        ensure!(
+            metadata.len() <= max_size,
+            "offline TLS ciphertext too large"
+        );
+        let mut data = Vec::new();
+        file.take(max_size + 1).read_to_end(&mut data)?;
+        ensure!(
+            data.len() as u64 <= max_size,
+            "offline TLS ciphertext too large"
+        );
+        Ok(data)
+    }
+
     fn bundle_path(&self, config: &AppliedConfig) -> PathBuf {
         self.0.directory.join(format!(
             "{}-{}.json",
@@ -369,20 +397,7 @@ impl OfflineTls {
             !self.0.directory.join("revoked.json").exists(),
             "offline TLS was revoked"
         );
-        let path = self.bundle_path(config);
-        let meta = fs::symlink_metadata(&path)?;
-        ensure!(
-            meta.is_file()
-                && !meta.file_type().is_symlink()
-                && meta.uid() == unsafe { libc::geteuid() }
-                && meta.permissions().mode() & 0o077 == 0,
-            "offline TLS bundle must be a private regular file owned by Edge"
-        );
-        let data = fs::read(path)?;
-        ensure!(
-            data.len() as u64 <= MAX_BUNDLE_BYTES * 3,
-            "offline TLS ciphertext too large"
-        );
+        let data = Self::read_bundle_file(&self.bundle_path(config))?;
         let envelope: Envelope = serde_json::from_slice(&data)?;
         ensure!(
             envelope.format == FORMAT,
@@ -580,6 +595,29 @@ mod tests {
             "https://panel.test"
         )
         .is_err());
+    }
+
+    #[test]
+    fn rejects_oversized_bundle_before_reading_it_into_memory() {
+        let root = tempfile::tempdir().unwrap();
+        let oversized = root.path().join("oversized.json");
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&oversized)
+            .unwrap();
+        file.set_len(MAX_BUNDLE_BYTES * 3 + 1).unwrap();
+        assert!(OfflineTls::read_bundle_file(&oversized).is_err());
+    }
+
+    #[test]
+    fn rejects_symlinked_offline_bundle_at_open() {
+        let root = tempfile::tempdir().unwrap();
+        let regular = root.path().join("bundle.json");
+        fs::write(&regular, b"private fixture").unwrap();
+        let link = root.path().join("bundle-link.json");
+        std::os::unix::fs::symlink(&regular, &link).unwrap();
+        assert!(OfflineTls::read_bundle_file(&link).is_err());
     }
 
     #[test]

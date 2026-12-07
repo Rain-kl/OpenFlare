@@ -1,6 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: AGPL-3.0-only
 
+// Package store provides durable single-use Cap token storage.
 package store
 
 import (
@@ -22,7 +23,7 @@ func connection(ctx context.Context) (*gorm.DB, error) {
 	// Consumption must commit before a protected action is allowed. Reusing an
 	// outer transaction could resurrect a consumed proof if that action fails.
 	if db.InTx(ctx) {
-		return nil, errors.New("Cap token operation requires an independent transaction")
+		return nil, errors.New("cap token operation requires an independent transaction")
 	}
 	conn := db.DB(db.WithPrimaryReads(ctx))
 	if conn == nil {
@@ -31,13 +32,14 @@ func connection(ctx context.Context) (*gorm.DB, error) {
 	return conn, nil
 }
 
+// Set records a non-expired single-use token in the authoritative SQL store.
 func (Tokens) Set(ctx context.Context, key, value string, ttl time.Duration) error {
 	conn, err := connection(ctx)
 	if err != nil {
 		return err
 	}
 	if ttl <= 0 {
-		return errors.New("Cap token TTL must be positive")
+		return errors.New("cap token TTL must be positive")
 	}
 	now := time.Now()
 	// Bound cleanup work per issuance and reuse the expiry index. This is
@@ -50,6 +52,7 @@ func (Tokens) Set(ctx context.Context, key, value string, ttl time.Duration) err
 	})
 }
 
+// GetAndDelete atomically consumes a token, committing before returning success.
 func (Tokens) GetAndDelete(ctx context.Context, key string) (string, bool, error) {
 	conn, err := connection(ctx)
 	if err != nil {
