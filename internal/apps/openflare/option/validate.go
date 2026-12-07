@@ -96,7 +96,7 @@ func validateGeoIPOption(key, value string) error {
 	if geoip.IsValidProvider(value) {
 		return nil
 	}
-	return fmt.Errorf("%s must be disabled, mmdb, ip-api, geojs or ipinfo", key)
+	return fmt.Errorf("%s must be disabled, mmdb, ip-api, geojs, ipinfo or internetdata", key)
 }
 
 func validateLogRetentionOption(key, value string) error {

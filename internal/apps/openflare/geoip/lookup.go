@@ -23,7 +23,7 @@ type LookupView struct {
 }
 
 const (
-	errProviderInvalid = "geolocation provider must be disabled, mmdb, ip-api, geojs or ipinfo"
+	errProviderInvalid = "geolocation provider must be disabled, mmdb, ip-api, geojs, ipinfo or internetdata"
 	errIPEmpty         = "IP address must not be empty"
 	errIPInvalid       = "invalid IP address format"
 	errLookupEmpty     = "no IP geolocation result was returned"

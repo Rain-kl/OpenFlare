@@ -335,6 +335,7 @@ export function OpenFlareOpsSettings() {
                   <SelectItem value='ip-api'>ip-api.com</SelectItem>
                   <SelectItem value='geojs'>geojs.io</SelectItem>
                   <SelectItem value='ipinfo'>ipinfo.io</SelectItem>
+                  <SelectItem value='internetdata'>internetdata.io</SelectItem>
                 </SelectContent>
               </Select>
             </div>

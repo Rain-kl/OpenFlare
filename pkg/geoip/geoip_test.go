@@ -70,12 +70,13 @@ func TestUnicodeEmoji(t *testing.T) {
 
 func TestIsValidProvider(t *testing.T) {
 	cases := map[string]bool{
-		"disabled": true,
-		"mmdb":     true,
-		"ip-api":   true,
-		"geojs":    true,
-		"ipinfo":   true,
-		"unknown":  false,
+		"disabled":     true,
+		"mmdb":         true,
+		"ip-api":       true,
+		"geojs":        true,
+		"ipinfo":       true,
+		"internetdata": true,
+		"unknown":      false,
 	}
 
 	for provider, want := range cases {
@@ -129,6 +130,37 @@ func TestWebGeoProviders(t *testing.T) {
 		defer srv.Close()
 
 		svc := &IPAPIService{Client: srv.Client(), BaseURL: srv.URL}
+		if _, err := svc.GetGeoInfo(ip); err == nil {
+			t.Fatal("expected error for HTTP 429")
+		}
+	})
+
+	t.Run("internetdata country", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/8.8.8.8" {
+				t.Errorf("path = %q, want /8.8.8.8", r.URL.Path)
+			}
+			_, _ = w.Write([]byte(`{"ip":"8.8.8.8","location":{"country":"US","country_name":"United States"},"asn":{"asn":15169,"name":"Google LLC"}}`))
+		}))
+		defer srv.Close()
+
+		svc := &InternetDataService{Client: srv.Client(), BaseURL: srv.URL}
+		info, err := svc.GetGeoInfo(ip)
+		if err != nil {
+			t.Fatalf("GetGeoInfo() error = %v", err)
+		}
+		if info.ISOCode != "US" || info.Name != "United States" || info.Latitude != nil {
+			t.Fatalf("unexpected internetdata info: %#v", info)
+		}
+	})
+
+	t.Run("internetdata non-200 fails", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusTooManyRequests)
+		}))
+		defer srv.Close()
+
+		svc := &InternetDataService{Client: srv.Client(), BaseURL: srv.URL}
 		if _, err := svc.GetGeoInfo(ip); err == nil {
 			t.Fatal("expected error for HTTP 429")
 		}
