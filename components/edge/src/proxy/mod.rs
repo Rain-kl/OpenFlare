@@ -435,10 +435,23 @@ impl ProxyHttp for ProxyService {
             if ctx.https { "https" } else { "http" },
             &ctx.host,
             release_namespace.as_deref().unwrap_or(route_revision),
-            max_object,
         );
-        self.cache
-            .bind_resource(&mut key, route.id, &ctx.host, session.req_header());
+        let distributed_allowed = cache::allows_distributed_request(session.req_header())
+            && self
+                .performance
+                .current()
+                .policy
+                .settings
+                .as_ref()
+                .is_none_or(|s| s.cache.cache_enabled && s.cache.cache_distributed_enabled);
+        self.cache.bind_request(
+            &mut key,
+            route.id,
+            &ctx.host,
+            session.req_header(),
+            max_object,
+            distributed_allowed,
+        );
         Ok(key)
     }
 
@@ -487,6 +500,7 @@ impl ProxyHttp for ProxyService {
     ) -> bool {
         // Pingora checks the response's stale window before calling this hook.
         !cache::only_if_cached(session.req_header())
+            && !cache::request_prohibits_stale(session.req_header())
             && error.is_none_or(|error| error.esource() == &pingora_error::ErrorSource::Upstream)
     }
 

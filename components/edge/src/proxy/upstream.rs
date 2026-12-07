@@ -590,6 +590,15 @@ impl ProxyService {
         let Some(path_and_query) = rewrite_upstream_uri(route, request_uri)? else {
             return Ok(());
         };
+        if pages_api
+            && route.basic_auth_enabled
+            && !route
+                .custom_headers
+                .iter()
+                .any(|header| header.key.eq_ignore_ascii_case("authorization"))
+        {
+            upstream_request.remove_header(&http::header::AUTHORIZATION);
+        }
         let uri = Uri::builder()
             .path_and_query(path_and_query)
             .build()

@@ -97,9 +97,15 @@ pub(crate) struct Upstream {
     h2_connection_window_size: u32,
 }
 
+const fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub(crate) struct Cache {
     pub cache_enabled: bool,
+    #[serde(default = "default_true")]
+    pub cache_distributed_enabled: bool,
     pub cache_max_object_mib: usize,
     pub cache_lock_wait_timeout: u64,
     pub cache_max_lock_retries: usize,
@@ -492,6 +498,41 @@ mod tests {
         assert_eq!(
             pingora::connectors::ConnectorOptions::from_server_conf(&conf).keepalive_pool_size,
             expected.0 * expected.1
+        );
+    }
+
+    #[test]
+    fn toggling_distributed_cache_hot_reloads_without_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = include_str!("../../tests/performance_policy.json");
+        let mut settings: Settings =
+            serde_json::from_str(raw).expect("default performance settings");
+        assert!(settings.cache.cache_distributed_enabled);
+
+        let listeners = Listeners::new("127.0.0.1:18080", None).unwrap();
+        let live = LivePolicy::new(NodePolicy {
+            settings: Some(settings.clone()),
+        });
+        settings.cache.cache_distributed_enabled = false;
+        let needs_reload = live
+            .reconcile(
+                dir.path(),
+                &listeners,
+                NodePolicy {
+                    settings: Some(settings),
+                },
+            )
+            .unwrap();
+        assert!(!needs_reload);
+        assert!(
+            !live
+                .current()
+                .policy
+                .settings
+                .as_ref()
+                .unwrap()
+                .cache
+                .cache_distributed_enabled
         );
     }
 }

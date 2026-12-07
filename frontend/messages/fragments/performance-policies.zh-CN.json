@@ -233,6 +233,10 @@
         "label": "节点缓存",
         "help": "开启后，站点级缓存规则可以在该节点生效。"
       },
+      "cache_distributed_enabled": {
+        "label": "分布式节点缓存",
+        "help": "开启后，节点可通过低延迟边缘网络向邻近节点共享和读取缓存内容。关闭后仅使用本机缓存。"
+      },
       "cache_max_object_mib": {
         "label": "最大缓存对象",
         "help": "单个响应允许缓存的大小上限，单位为 MiB，实际可缓存大小受 OFC 容量限制。"
@@ -247,11 +251,7 @@
       },
       "ofc_disk_capacity_mib": {
         "label": "OFC 缓存容量",
-        "help": "单位为 MiB。HTTP 响应和 Pages 资源共用该配额，其中整包容量单独预留。设为 0 时关闭 OFC 持久存储。"
-      },
-      "ofc_archive_capacity_mib": {
-        "label": "OFC 整包容量",
-        "help": "单位为 MiB，从 OFC 磁盘容量中划出。设为 0 时关闭完整部署包预热。"
+        "help": "单位为 MiB。HTTP 响应与 Pages 资源共用该配额。设为 0 时关闭 OFC 持久存储。"
       },
       "ofc_disk_reserve_mib": {
         "label": "OFC 磁盘保留空间",

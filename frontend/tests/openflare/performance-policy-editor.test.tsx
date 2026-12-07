@@ -63,6 +63,7 @@ const policyFixture: PerformancePolicy = {
     work_stealing: true,
     upstream_keepalive_pool_size: 128,
     cache_enabled: true,
+    cache_distributed_enabled: true,
     ofc_disk_capacity_mib: 500,
   },
 };
@@ -84,6 +85,7 @@ const listFixture: PerformancePolicies = {
       max: 65536,
     },
     { key: 'cache_enabled', group: 'cache', default: true },
+    { key: 'cache_distributed_enabled', group: 'cache', default: true },
     {
       key: 'ofc_disk_capacity_mib',
       group: 'cache',
@@ -214,6 +216,7 @@ describe('Performance policy editor secondary page', () => {
           work_stealing: true,
           upstream_keepalive_pool_size: 128,
           cache_enabled: true,
+          cache_distributed_enabled: true,
           ofc_disk_capacity_mib: 500,
         },
       }),
@@ -221,12 +224,13 @@ describe('Performance policy editor secondary page', () => {
     expect(pushMock).toHaveBeenCalledWith('/performance');
   });
 
-  it('edits the shared OFC cache capacity', async () => {
+  it('edits the shared OFC cache capacity and distributed toggle', async () => {
     const user = userEvent.setup();
     searchParamsMock.current = new URLSearchParams('id=2');
     renderWithProviders(<PolicyEditorPageClient />);
 
     await user.click(await screen.findByRole('tab', { name: '缓存' }));
+    await user.click(screen.getByRole('switch', { name: '分布式节点缓存' }));
     const capacity = screen.getByLabelText('OFC 缓存容量');
     expect(capacity).toHaveValue(500);
     await user.clear(capacity);
@@ -237,7 +241,10 @@ describe('Performance policy editor secondary page', () => {
       expect(PerformanceService.save).toHaveBeenCalledWith(
         2,
         expect.objectContaining({
-          settings: expect.objectContaining({ ofc_disk_capacity_mib: 512 }),
+          settings: expect.objectContaining({
+            cache_distributed_enabled: false,
+            ofc_disk_capacity_mib: 512,
+          }),
         }),
       ),
     );

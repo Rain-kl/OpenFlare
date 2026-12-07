@@ -271,30 +271,28 @@ impl ProxyService {
             session.respond_error(400).await?;
             return Ok(true);
         }
-        if !pages_api {
-            let Some(permit) = self.connections.enter(route, &context.remote_addr) else {
-                session.respond_error(503).await?;
-                return Ok(true);
-            };
-            ctx.permit = Some(permit);
-            ctx.response_rate =
-                crate::protocol::snapshot::byte_size(&route.limit.rate).unwrap_or(0);
-            if !route.limit.req_per_ip.is_empty()
-                && !policy::request_rate_limit(
-                    &self.rate_limiter,
-                    &route.site_name,
-                    &context.remote_addr,
-                    &route.limit.req_per_ip,
-                    Instant::now(),
-                )
-            {
-                session.respond_error(429).await?;
-                return Ok(true);
-            }
-            let decision = policy::basic_auth(route, &context);
-            if !matches!(decision, PolicyDecision::Continue) {
-                return respond_policy_decision(session, decision).await;
-            }
+        let Some(permit) = self.connections.enter(route, &context.remote_addr) else {
+            session.respond_error(503).await?;
+            return Ok(true);
+        };
+        ctx.permit = Some(permit);
+        ctx.response_rate =
+            crate::protocol::snapshot::byte_size(&route.limit.rate).unwrap_or(0);
+        if !route.limit.req_per_ip.is_empty()
+            && !policy::request_rate_limit(
+                &self.rate_limiter,
+                &route.site_name,
+                &context.remote_addr,
+                &route.limit.req_per_ip,
+                Instant::now(),
+            )
+        {
+            session.respond_error(429).await?;
+            return Ok(true);
+        }
+        let decision = policy::basic_auth(route, &context);
+        if !matches!(decision, PolicyDecision::Continue) {
+            return respond_policy_decision(session, decision).await;
         }
         if route.is_pages() && !pages_api {
             if crate::pages::serve_pages(

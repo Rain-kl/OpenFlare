@@ -203,6 +203,40 @@ impl RpcHandler for NoopRpcHandler {
     }
 }
 
+/// Multiplexes incoming unary mesh RPC requests by service name across registered handlers.
+#[derive(Default)]
+pub struct RpcRouter {
+    services: HashMap<String, Arc<dyn RpcHandler>>,
+}
+
+impl RpcRouter {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn register(mut self, service: impl Into<String>, handler: Arc<dyn RpcHandler>) -> Self {
+        self.services.insert(service.into(), handler);
+        self
+    }
+}
+
+#[async_trait]
+impl RpcHandler for RpcRouter {
+    async fn handle_rpc(
+        &self,
+        peer_id: &str,
+        request: RpcRequest,
+    ) -> Result<RpcResponse, MeshError> {
+        let Some(handler) = self.services.get(&request.service) else {
+            return Err(MeshError::Unsupported(format!(
+                "unknown service {}",
+                request.service
+            )));
+        };
+        handler.handle_rpc(peer_id, request).await
+    }
+}
+
 /// Transport strategy trait shared by `GrpcTransport` and `QuicTransport`.
 #[async_trait]
 pub trait MeshTransport: Send + Sync + 'static {

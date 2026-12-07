@@ -831,6 +831,25 @@ mod tests {
             "https://api.example.com/v1/users?x=1"
         );
         assert!(pages_resolve(&deployment, Path::new("/tmp/pages"), "/../etc/passwd").is_none());
+
+        let mut pages_route = route();
+        pages_route.upstream_type = "pages".into();
+        pages_route.pages = Some(deployment);
+        pages_route.basic_auth_enabled = true;
+        pages_route.basic_auth_username = "alice".into();
+        pages_route.basic_auth_password = "secret".into();
+        let mut ctx = RequestContext {
+            method: "GET".into(),
+            host: "pages.example".into(),
+            path: "/api/users".into(),
+            ..Default::default()
+        };
+        assert!(matches!(
+            basic_auth(&pages_route, &ctx),
+            PolicyDecision::Respond { status: 401, .. }
+        ));
+        ctx.authorization = format!("Basic {}", Base64.encode("alice:secret"));
+        assert_eq!(basic_auth(&pages_route, &ctx), PolicyDecision::Continue);
     }
     #[test]
     fn waf_whitelist_matches_domains_case_insensitively() {

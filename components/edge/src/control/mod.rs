@@ -5,7 +5,7 @@ use compute::{decode_bounded_response, ApiResponse, RetryDelay};
 pub(crate) use openflare_compute_call::control as compute;
 use openflare_mesh::{
     Advertisement, ChannelKind, IncomingRelay, LsdbSnapshot, Mesh, MeshConfig, PeerEntry,
-    RelayHandler, MAX_LSDB_BYTES,
+    RelayHandler, RpcHandler, RpcRouter, MAX_LSDB_BYTES,
 };
 pub(crate) mod compute_probe;
 pub(crate) mod compute_routing;
@@ -56,6 +56,7 @@ pub struct Runtime {
     pages_releases: PagesReleases,
     pages_ofpd: crate::pages::ofpd::Reader,
     mesh: Arc<OnceLock<Arc<Mesh>>>,
+    http_cache_rpc: Option<Arc<dyn RpcHandler>>,
     cache_peers: CachePeers,
     block_cache: Arc<openflare_ofc::Cache>,
     keys: CertificateKeyRing,
@@ -268,6 +269,7 @@ impl Runtime {
             pages_releases,
             pages_ofpd,
             mesh: Arc::default(),
+            http_cache_rpc: None,
             cache_peers,
             block_cache,
             keys: CertificateKeyRing::new(),
@@ -357,6 +359,10 @@ impl Runtime {
         self.mesh.clone()
     }
 
+    pub(crate) fn set_http_cache_rpc(&mut self, handler: Arc<dyn RpcHandler>) {
+        self.http_cache_rpc = Some(handler);
+    }
+
     pub(crate) fn block_cache(&self) -> Arc<openflare_ofc::Cache> {
         self.block_cache.clone()
     }
@@ -419,10 +425,21 @@ impl Runtime {
             } else {
                 match bind_mesh_with_retry(&identity.node_id, peer_port).await {
                     Ok(mesh) => {
-                        let peers = Arc::new(openflare_ofc::peer::RegionalCache::new(
-                            mesh.clone(),
-                            Arc::new(authenticated.pages_ofpd.clone()),
-                        ));
+                        let distributed_perf = self.performance.clone();
+                        let peers = Arc::new(
+                            openflare_ofc::peer::RegionalCache::new(
+                                mesh.clone(),
+                                Arc::new(authenticated.pages_ofpd.clone()),
+                            )
+                            .with_enabled_check(Arc::new(move || {
+                                distributed_perf
+                                    .current()
+                                    .policy
+                                    .settings
+                                    .as_ref()
+                                    .is_none_or(|s| s.cache.cache_distributed_enabled)
+                            })),
+                        );
                         assert!(
                             self.cache_peers.set(peers.clone()).is_ok(),
                             "OFC peers already initialized"
@@ -431,9 +448,18 @@ impl Runtime {
                             self.mesh.set(mesh.clone()).is_ok(),
                             "Edge mesh already initialized"
                         );
+                        let mut router = RpcRouter::new()
+                            .register(openflare_ofc::peer::OFC_SERVICE, peers);
+                        if let Some(http_rpc) = self.http_cache_rpc.clone() {
+                            router = router.register(
+                                crate::proxy::cache::HTTP_CACHE_SERVICE,
+                                http_rpc,
+                            );
+                        }
+                        let rpc_handler: Arc<dyn RpcHandler> = Arc::new(router);
                         Some((
                             mesh.clone(),
-                            peers,
+                            rpc_handler,
                             Arc::new(PeerStreams {
                                 mesh,
                                 compute: crate::compute::Ingress::new(

@@ -233,6 +233,10 @@
         "label": "Node caching",
         "help": "Allow site cache rules to take effect on this node."
       },
+      "cache_distributed_enabled": {
+        "label": "Distributed node caching",
+        "help": "Allow this node to fetch and share cached content with nearby peers over the low-latency edge mesh. Disable to use local cache only."
+      },
       "cache_max_object_mib": {
         "label": "Maximum cached object",
         "help": "Maximum cacheable response size in MiB. The available OFC capacity may impose a lower limit."
@@ -247,11 +251,7 @@
       },
       "ofc_disk_capacity_mib": {
         "label": "OFC cache capacity",
-        "help": "In MiB. HTTP responses and Pages resources share this capacity, including the reserved archive space. Set to 0 to disable OFC persistent storage."
-      },
-      "ofc_archive_capacity_mib": {
-        "label": "OFC archive capacity",
-        "help": "Space for complete deployment packages, in MiB, allocated from OFC disk capacity. Set to 0 to disable archive prewarming."
+        "help": "In MiB. HTTP responses and Pages resources share this capacity. Set to 0 to disable OFC persistent storage."
       },
       "ofc_disk_reserve_mib": {
         "label": "OFC reserved disk space",
