@@ -24,7 +24,7 @@ use std::{
     collections::{HashMap, HashSet},
     net::{IpAddr, SocketAddr},
     sync::{Arc, RwLock},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use crate::transport::ChannelKind;
@@ -32,6 +32,7 @@ use crate::transport::ChannelKind;
 pub const SERVER_NAME: &str = "ofc.openflare.internal";
 pub const MAX_CERTIFICATE_BYTES: usize = 768;
 const NOT_BEFORE_GRACE_SECS: u64 = 300;
+const CERT_ROTATION_AGE: Duration = Duration::from_secs(300 * 24 * 60 * 60);
 const QUIC_MAX_CONCURRENT_BIDI: u32 = 64;
 const QUIC_STREAM_RWND: u32 = 512 << 10;
 const QUIC_CONN_RWND: u32 = 16 << 20;
@@ -45,6 +46,7 @@ pub struct NodeIdentity {
     certificate_sha256: String,
     signing_key: PKey<Private>,
     key: PrivateKeyDer<'static>,
+    generated_at: Instant,
 }
 
 impl NodeIdentity {
@@ -100,6 +102,7 @@ impl NodeIdentity {
             key: PrivateKeyDer::try_from(key.private_key_to_pkcs8()?)
                 .map_err(anyhow::Error::msg)?,
             signing_key: key,
+            generated_at: Instant::now(),
         })
     }
 
@@ -117,6 +120,10 @@ impl NodeIdentity {
 
     pub fn cert_sha256(&self) -> &str {
         &self.certificate_sha256
+    }
+
+    pub fn needs_rotation(&self) -> bool {
+        self.generated_at.elapsed() >= CERT_ROTATION_AGE
     }
 
     pub fn sign(&self, message: &[u8]) -> Result<Vec<u8>> {

@@ -40,7 +40,8 @@ pub(super) type ResourceId = [u8; 16];
 pub(crate) const HTTP_CACHE_SERVICE: &str = "http-cache.v1";
 const METHOD_GET: &str = "get";
 const METHOD_INVALIDATE: &str = "invalidate";
-const INDEX_BYTES: usize = 4 << 20;
+const MIN_INDEX_BYTES: usize = 4 << 20;
+const MAX_INDEX_BYTES: usize = 64 << 20;
 const HEAP_RECORD_OVERHEAD: usize = 256;
 const RESOURCE_INDEX_OVERHEAD: usize = 128;
 const MIB: usize = 1 << 20;
@@ -58,6 +59,7 @@ const MAX_WIRE_META_BYTES: usize = 64 << 10;
 pub(super) struct LookupPolicy {
     pub(super) max_object_bytes: usize,
     pub(super) distributed_allowed: bool,
+    pub(super) first_block_index: usize,
 }
 
 pub(in crate::proxy) struct HttpStorage {
@@ -72,6 +74,7 @@ pub(in crate::proxy) struct HttpStorage {
 struct Index {
     entries: LruCache<CompactCacheKey, Record>,
     used: usize,
+    max_bytes: usize,
     pending: HashMap<CompactCacheKey, Pending>,
     resources: HashMap<ResourceKey, HashSet<CompactCacheKey>>,
     active_fences: HashMap<ResourceKey, Weak<AtomicU64>>,
@@ -211,11 +214,11 @@ impl Index {
 
     fn insert(&mut self, key: CompactCacheKey, record: Record) -> bool {
         let cost = record.cost();
-        if cost > INDEX_BYTES {
+        if cost > self.max_bytes {
             return false;
         }
         self.remove(&key);
-        while self.used + cost > INDEX_BYTES {
+        while self.used + cost > self.max_bytes {
             let (key, oldest) = self.entries.pop_lru().expect("live OFC HTTP cache record");
             self.forget(&key, &oldest);
         }
@@ -234,6 +237,13 @@ impl HttpStorage {
         mesh: Option<Arc<OnceLock<Arc<Mesh>>>>,
         performance: Option<LivePolicy>,
     ) -> Self {
+        let settings = blocks.settings();
+        let max_bytes = ((settings
+            .ofc_memory_capacity_mib
+            .saturating_add(settings.ofc_disk_capacity_mib))
+        .saturating_mul(MIB)
+            / 64)
+            .clamp(MIN_INDEX_BYTES, MAX_INDEX_BYTES);
         Self {
             blocks,
             mesh,
@@ -241,6 +251,7 @@ impl HttpStorage {
             index: Mutex::new(Index {
                 entries: LruCache::unbounded(),
                 used: 0,
+                max_bytes,
                 pending: HashMap::new(),
                 resources: HashMap::new(),
                 active_fences: HashMap::new(),
@@ -417,6 +428,7 @@ impl HttpStorage {
         &'static self,
         compact: &CompactCacheKey,
         max_object_bytes: Option<usize>,
+        first_block_index: usize,
         resource: Option<&ResourceStamp>,
     ) -> Result<Option<(CacheMeta, HitHandler)>> {
         if resource.is_some_and(|stamp| !stamp.is_current()) {
@@ -444,7 +456,7 @@ impl HttpStorage {
         }
 
         enum Prepared {
-            Ready(CacheMeta, Vec<BlockRef>, Bytes),
+            Ready(CacheMeta, Vec<BlockRef>, usize, Bytes),
             BusyOrTimeout,
             MissingOrCorrupt,
         }
@@ -452,29 +464,38 @@ impl HttpStorage {
         let prepared = match (self.blocks.pin_all(&record.blocks), record.decode()) {
             (PinAllOutcome::Busy, Ok(_)) => Prepared::BusyOrTimeout,
             (PinAllOutcome::Missing, _) | (_, Err(_)) => Prepared::MissingOrCorrupt,
-            (PinAllOutcome::Pinned(blocks), Ok(meta)) => match blocks.first() {
-                Some(block) => {
-                    match tokio::time::timeout(FIRST_BLOCK_BUDGET, block.read(&self.blocks)).await {
-                        Ok(Some(first)) => Prepared::Ready(meta, blocks, first),
-                        Ok(None) => Prepared::MissingOrCorrupt,
-                        Err(_) => Prepared::BusyOrTimeout,
+            (PinAllOutcome::Pinned(blocks), Ok(meta)) => {
+                let prefetch_idx = if first_block_index < blocks.len() {
+                    first_block_index
+                } else {
+                    0
+                };
+                match blocks.get(prefetch_idx) {
+                    Some(block) => {
+                        match tokio::time::timeout(FIRST_BLOCK_BUDGET, block.read(&self.blocks))
+                            .await
+                        {
+                            Ok(Some(first)) => Prepared::Ready(meta, blocks, prefetch_idx, first),
+                            Ok(None) => Prepared::MissingOrCorrupt,
+                            Err(_) => Prepared::BusyOrTimeout,
+                        }
                     }
+                    None => Prepared::Ready(meta, blocks, 0, Bytes::new()),
                 }
-                None => Prepared::Ready(meta, blocks, Bytes::new()),
-            },
+            }
         };
         drop(permit);
 
         match prepared {
-            Prepared::Ready(meta, blocks, first) => {
+            Prepared::Ready(meta, blocks, prefetch_idx, first) => {
                 if resource.is_some_and(|stamp| !stamp.is_current()) {
                     return Ok(None);
                 }
                 let mut optional_blocks: Vec<Option<BlockRef>> =
                     blocks.into_iter().map(Some).collect();
                 let prefetched = (!optional_blocks.is_empty()).then(|| {
-                    optional_blocks[0] = None;
-                    (0, first)
+                    optional_blocks[prefetch_idx] = None;
+                    (prefetch_idx, first)
                 });
                 let hit = Hit {
                     storage: self,
@@ -739,6 +760,7 @@ impl Storage for HttpStorage {
             .lookup_local(
                 &compact,
                 policy.map(|p| p.max_object_bytes),
+                policy.map_or(0, |p| p.first_block_index),
                 resource.as_ref(),
             )
             .await?
@@ -1413,6 +1435,7 @@ mod tests {
         let policy = LookupPolicy {
             max_object_bytes: 1 << 20,
             distributed_allowed: false,
+            first_block_index: 0,
         };
         for (key, route) in [(&mut local, 1), (&mut variant, 1), (&mut other, 2)] {
             storage.bind_request(key, route, id, policy);
@@ -1593,6 +1616,7 @@ mod tests {
         let allowed_policy = LookupPolicy {
             max_object_bytes: 256 << 10,
             distributed_allowed: true,
+            first_block_index: 0,
         };
 
         // 1. Multi-block response with Vary + Content-Length on node-b -> node-a hits over mesh and admits locally.
@@ -1633,6 +1657,7 @@ mod tests {
             LookupPolicy {
                 max_object_bytes: 32 << 10,
                 distributed_allowed: true,
+                first_block_index: 0,
             },
         );
         assert!(storage_a.lookup(&a_small_key, &trace).await.unwrap().is_none());
@@ -1647,6 +1672,7 @@ mod tests {
             LookupPolicy {
                 max_object_bytes: 256 << 10,
                 distributed_allowed: false,
+                first_block_index: 0,
             },
         );
         assert!(storage_a.lookup(&a_priv_key, &trace).await.unwrap().is_none());
@@ -1752,6 +1778,7 @@ mod tests {
         let policy = LookupPolicy {
             max_object_bytes: 1 << 20,
             distributed_allowed: false,
+            first_block_index: 0,
         };
         let now = SystemTime::now();
         let meta = CacheMeta::new(
@@ -1819,5 +1846,118 @@ mod tests {
         assert!(storage.lookup(&key, &trace).await.unwrap().is_none());
         drop(_permits);
         assert!(storage.lookup(&key, &trace).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn range_lookup_prefetches_target_block_and_index_scales_capacity() {
+        let min_blocks = Arc::new(ofc::Cache::new(
+            ofc::Settings {
+                ofc_memory_capacity_mib: 1,
+                ofc_disk_capacity_mib: 0,
+                ..Default::default()
+            },
+            Default::default(),
+        ));
+        assert_eq!(
+            HttpStorage::new(min_blocks, None, None)
+                .index
+                .lock()
+                .unwrap()
+                .max_bytes,
+            MIN_INDEX_BYTES
+        );
+        let mid_blocks = Arc::new(ofc::Cache::new(
+            ofc::Settings {
+                ofc_memory_capacity_mib: 64,
+                ofc_disk_capacity_mib: 512,
+                ofc_disk_reserve_mib: 0,
+                ..Default::default()
+            },
+            Default::default(),
+        ));
+        assert_eq!(
+            HttpStorage::new(mid_blocks, None, None)
+                .index
+                .lock()
+                .unwrap()
+                .max_bytes,
+            9 * MIB
+        );
+        let max_blocks = Arc::new(ofc::Cache::new(
+            ofc::Settings {
+                ofc_memory_capacity_mib: 512,
+                ofc_disk_capacity_mib: 4096,
+                ofc_disk_reserve_mib: 0,
+                ..Default::default()
+            },
+            Default::default(),
+        ));
+        assert_eq!(
+            HttpStorage::new(max_blocks, None, None)
+                .index
+                .lock()
+                .unwrap()
+                .max_bytes,
+            MAX_INDEX_BYTES
+        );
+
+        let blocks = Arc::new(ofc::Cache::new(
+            ofc::Settings {
+                ofc_memory_capacity_mib: 1,
+                ofc_disk_capacity_mib: 0,
+                ..Default::default()
+            },
+            Default::default(),
+        ));
+        let storage = local_storage(blocks);
+        let trace = Span::inactive().handle();
+        let now = SystemTime::now();
+        let meta = CacheMeta::new(
+            now + Duration::from_secs(60),
+            now,
+            0,
+            0,
+            ResponseHeader::build(200, None).unwrap(),
+        );
+
+        let mut target = CacheKey::new("range-asset", "");
+        storage.bind_request(
+            &mut target,
+            100,
+            [6; 16],
+            LookupPolicy {
+                max_object_bytes: 1 << 20,
+                distributed_allowed: false,
+                first_block_index: 0,
+            },
+        );
+        let mut fill = storage.get_miss_handler(&target, &meta, &trace).await.unwrap();
+        let body = Bytes::from(vec![b'r'; BLOCK_SIZE * 3]);
+        fill.write_body(body, true).await.unwrap();
+        fill.finish().await.unwrap();
+
+        let mut range_key = CacheKey::new("range-asset", "");
+        storage.bind_request(
+            &mut range_key,
+            100,
+            [6; 16],
+            LookupPolicy {
+                max_object_bytes: 1 << 20,
+                distributed_allowed: false,
+                first_block_index: 2,
+            },
+        );
+        let (_, mut hit) = storage.lookup(&range_key, &trace).await.unwrap().unwrap();
+        {
+            let hit_ref = hit.as_any().downcast_ref::<Hit>().unwrap();
+            assert_eq!(hit_ref.prefetched.as_ref().map(|(idx, _)| *idx), Some(2));
+            assert!(hit_ref.blocks[2].is_none());
+        }
+        hit.seek(BLOCK_SIZE * 2 + 10, Some(BLOCK_SIZE * 2 + 20))
+            .unwrap();
+        let hit_ref = hit.as_any().downcast_ref::<Hit>().unwrap();
+        assert_eq!(hit_ref.prefetched.as_ref().map(|(idx, _)| *idx), Some(2));
+        assert_eq!(hit.read_body().await.unwrap().unwrap().len(), 10);
+        assert!(hit.read_body().await.unwrap().is_none());
     }
 }

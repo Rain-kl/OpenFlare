@@ -60,6 +60,7 @@ pub struct QuicTransport {
     conns: Mutex<HashMap<(String, ChannelKind), QuicConnEntry>>,
     dial_failures: Mutex<HashMap<(String, ChannelKind), DialFailure>>,
     dial_notify: Arc<Notify>,
+    last_identity_sha256: Mutex<String>,
 }
 
 impl QuicTransport {
@@ -80,6 +81,7 @@ impl QuicTransport {
             conns: Mutex::new(HashMap::new()),
             dial_failures: Mutex::new(HashMap::new()),
             dial_notify: Arc::new(Notify::new()),
+            last_identity_sha256: Mutex::new(String::new()),
         })
     }
 
@@ -328,6 +330,18 @@ impl MeshTransport for QuicTransport {
         };
         self.endpoint.set_server_config(config);
 
+        let identity_changed = {
+            let mut last = self
+                .last_identity_sha256
+                .lock()
+                .expect("mesh QUIC identity lock poisoned");
+            let changed = !last.is_empty() && *last != identity.cert_sha256();
+            if *last != identity.cert_sha256() {
+                *last = identity.cert_sha256().to_owned();
+            }
+            changed
+        };
+
         let active_peers: HashMap<String, PeerDescriptor> = peers
             .peers()
             .into_iter()
@@ -338,7 +352,8 @@ impl MeshTransport for QuicTransport {
         {
             let mut conns = self.conns.lock().expect("mesh QUIC conns lock poisoned");
             conns.retain(|(id, channel), entry| {
-                let keep = self.active_channels.contains(channel)
+                let keep = !identity_changed
+                    && self.active_channels.contains(channel)
                     && active_peers
                         .get(id)
                         .is_some_and(|p| p == &entry.endpoint)
@@ -473,7 +488,7 @@ impl MeshTransport for QuicTransport {
 
     async fn run(
         self: Arc<Self>,
-        identity: Arc<NodeIdentity>,
+        identity: Arc<std::sync::RwLock<Arc<NodeIdentity>>>,
         peers: Arc<PeerDirectory>,
         quality: Arc<QualityTracker>,
         rpc_handler: Arc<dyn RpcHandler>,
@@ -553,13 +568,17 @@ impl MeshTransport for QuicTransport {
                         break;
                     };
                     let transport = dial_self.clone();
-                    let identity = dial_identity.clone();
+                    let dial_id = dial_identity.clone();
                     let peers = dial_peers.clone();
                     let quality = dial_quality.clone();
                     let rpc = dial_rpc.clone();
                     let relay = dial_relay.clone();
                     tasks.push(tokio::spawn(async move {
                         let _permit = permit;
+                        let identity = dial_id
+                            .read()
+                            .expect("mesh QUIC identity lock poisoned")
+                            .clone();
                         let Ok(cfg) = identity.quic_client_config(&peer.certificate_der, channel)
                         else {
                             return;

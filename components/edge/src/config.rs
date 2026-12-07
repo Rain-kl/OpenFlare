@@ -244,8 +244,8 @@ pub fn decode(
         .iter()
         .filter(|route| route.enabled && route.cache.is_some())
         .map(|route| {
-            // RouteCache is omitted by Route's wire representation.
-            let encoded = serde_json::to_vec(&(route, &route.cache))?;
+            // RouteCache is omitted by Route's wire representation; include global cache policy so defaults/extensions invalidate cleanly.
+            let encoded = serde_json::to_vec(&(route, &route.cache, &config.cache))?;
             Ok((route.id, hex::encode(Sha256::digest(encoded))))
         })
         .collect::<Result<HashMap<_, _>>>()?;

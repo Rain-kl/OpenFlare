@@ -272,7 +272,7 @@ pub trait MeshTransport: Send + Sync + 'static {
 
     async fn run(
         self: Arc<Self>,
-        identity: Arc<NodeIdentity>,
+        identity: Arc<std::sync::RwLock<Arc<NodeIdentity>>>,
         peers: Arc<PeerDirectory>,
         quality: Arc<QualityTracker>,
         rpc_handler: Arc<dyn RpcHandler>,

@@ -28,6 +28,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::time::{interval, MissedTickBehavior};
+use url::Url;
 
 const MIB: usize = 1024 * 1024;
 const DEFAULT_MAX_OBJECT_MIB: usize = 16;
@@ -79,6 +80,7 @@ impl EdgeCache {
             LookupPolicy {
                 max_object_bytes,
                 distributed_allowed,
+                first_block_index: first_range_block(request),
             },
         );
     }
@@ -90,8 +92,21 @@ impl EdgeCache {
         request: &RequestHeader,
         path_is_cacheable: bool,
     ) {
-        self.storage
-            .notify_write(route, resource_id(route, host, request), path_is_cacheable);
+        self.notify_write_target(route, host, raw_request_target(request), path_is_cacheable);
+    }
+
+    pub(super) fn notify_write_target(
+        &self,
+        route: u64,
+        host: &str,
+        target: &[u8],
+        path_is_cacheable: bool,
+    ) {
+        self.storage.notify_write(
+            route,
+            resource_id_for_target(route, host, target),
+            path_is_cacheable,
+        );
     }
 
     pub(super) fn enable(
@@ -133,7 +148,6 @@ impl EdgeCache {
             && !req.headers.contains_key("authorization")
             && !req.headers.contains_key("proxy-authorization")
             && !req.headers.contains_key("upgrade")
-            && !req.headers.contains_key("range")
             && !CacheControl::from_req_headers(req).is_some_and(|control| control.no_store())
             && path_matches(route, &policy.static_extensions, req.uri.path())
     }
@@ -272,37 +286,177 @@ pub(super) fn path_matches_route(policy: &CachePolicy, route: &RouteCache, path:
     path_matches(route, &policy.static_extensions, path)
 }
 
+fn has_dot_dot_segment(path: &str) -> bool {
+    let contains_traversal = |candidate: &str| {
+        candidate.contains('\\')
+            || candidate
+                .split('/')
+                .any(|segment| segment == ".." || segment == ".")
+    };
+    if contains_traversal(path) {
+        return true;
+    }
+    let decoded = crate::policy::percent_decode(path);
+    decoded != path && contains_traversal(&decoded)
+}
+
 fn path_matches(route: &RouteCache, static_extensions: &[String], path: &str) -> bool {
     match route.policy.as_str() {
         "all" | "url" => true,
-        "path_exact" => route.rules.iter().any(|rule| path == rule),
-        "path_prefix" => route.rules.iter().any(|rule| path.starts_with(rule)),
+        "path_exact" => !has_dot_dot_segment(path) && route.rules.iter().any(|rule| path == rule),
+        "path_prefix" => {
+            !has_dot_dot_segment(path) && route.rules.iter().any(|rule| path.starts_with(rule))
+        }
         "suffix" => suffix_matches(path, &route.rules),
         _ => suffix_matches(path, static_extensions),
     }
 }
 
-pub(super) fn key(request: &RequestHeader, scheme: &str, host: &str, digest: &str) -> CacheKey {
-    let request_uri = request
+fn raw_request_target(request: &RequestHeader) -> &[u8] {
+    let raw = request.raw_path();
+    if raw.starts_with(b"/") {
+        raw
+    } else {
+        request
+            .uri
+            .path_and_query()
+            .map_or(request.uri.path().as_bytes(), |value| {
+                value.as_str().as_bytes()
+            })
+    }
+}
+
+fn first_range_block(request: &RequestHeader) -> usize {
+    let Some(raw) = request
+        .headers
+        .get(header::RANGE)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return 0;
+    };
+    let Some((unit, spec)) = raw.trim().split_once('=') else {
+        return 0;
+    };
+    if !unit.trim().eq_ignore_ascii_case("bytes") {
+        return 0;
+    }
+    let first = spec.split(',').next().unwrap_or_default().trim();
+    let Some((start, _)) = first.split_once('-') else {
+        return 0;
+    };
+    let start = start.trim();
+    if start.is_empty() {
+        return 0;
+    }
+    start
+        .parse::<u64>()
+        .ok()
+        .and_then(|offset| usize::try_from(offset / openflare_ofc::BLOCK_SIZE as u64).ok())
+        .unwrap_or(0)
+}
+
+pub(super) fn invalidation_targets(
+    request: &RequestHeader,
+    response: &ResponseHeader,
+    host: &str,
+) -> Vec<Vec<u8>> {
+    let self_target = raw_request_target(request);
+    let normalized_host = host.trim_end_matches('.').to_ascii_lowercase();
+    let req_port = request
         .uri
-        .path_and_query()
-        .map_or(request.uri.path(), |value| value.as_str());
+        .authority()
+        .and_then(|auth| auth.port_u16())
+        .or_else(|| {
+            request
+                .headers
+                .get(header::HOST)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.trim().parse::<http::uri::Authority>().ok())
+                .and_then(|auth| auth.port_u16())
+        });
+    let mut targets = Vec::new();
+    for name in [header::LOCATION, header::CONTENT_LOCATION] {
+        for value in response.headers.get_all(&name) {
+            let Ok(raw) = value.to_str() else {
+                continue;
+            };
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let target = if trimmed.starts_with('/') && !trimmed.starts_with("//") {
+                trimmed
+                    .split('#')
+                    .next()
+                    .unwrap_or(trimmed)
+                    .as_bytes()
+                    .to_vec()
+            } else {
+                let parsed = if trimmed.starts_with("//") {
+                    Url::parse(&format!("http:{trimmed}")).ok()
+                } else {
+                    Url::parse(trimmed).ok()
+                };
+                let Some(url) = parsed else {
+                    continue;
+                };
+                if !matches!(url.scheme(), "http" | "https") {
+                    continue;
+                }
+                let Some(url_host) = url.host_str() else {
+                    continue;
+                };
+                if !url_host
+                    .trim_end_matches('.')
+                    .eq_ignore_ascii_case(&normalized_host)
+                {
+                    continue;
+                }
+                if let (Some(expected_port), Some(actual_port)) = (req_port, url.port()) {
+                    if expected_port != actual_port {
+                        continue;
+                    }
+                }
+                let mut target = url.path().as_bytes().to_vec();
+                if let Some(query) = url.query() {
+                    target.push(b'?');
+                    target.extend_from_slice(query.as_bytes());
+                }
+                target
+            };
+            if target != self_target && !targets.contains(&target) {
+                targets.push(target);
+            }
+        }
+    }
+    targets
+}
+
+pub(super) fn key(request: &RequestHeader, scheme: &str, host: &str, digest: &str) -> CacheKey {
+    let target = raw_request_target(request);
+    let mut raw = Vec::with_capacity(digest.len() + scheme.len() + host.len() + target.len() + 3);
+    raw.extend_from_slice(digest.as_bytes());
+    raw.push(b'|');
+    raw.extend_from_slice(scheme.as_bytes());
+    raw.push(b'|');
+    raw.extend_from_slice(host.as_bytes());
+    raw.push(b'|');
+    raw.extend_from_slice(target);
     // Keep URL/query out of storage logs while omitting per-node capacity bounds so
     // heterogeneous edge peers compute identical keys and enforce size caps on admission.
-    CacheKey::new(hash_key(format!("{digest}|{scheme}|{host}|{request_uri}")), "")
+    CacheKey::new(hash_key(raw), "")
 }
 
 fn resource_id(route: u64, host: &str, request: &RequestHeader) -> ofc::ResourceId {
+    resource_id_for_target(route, host, raw_request_target(request))
+}
+
+fn resource_id_for_target(route: u64, host: &str, target: &[u8]) -> ofc::ResourceId {
     let mut digest = Sha256::new();
     digest.update(route.to_be_bytes());
     digest.update(host.as_bytes());
     digest.update([0]);
-    digest.update(
-        request
-            .uri
-            .path_and_query()
-            .map_or(request.uri.path(), |value| value.as_str()),
-    );
+    digest.update(target);
     digest.finalize()[..16]
         .try_into()
         .expect("fixed hash prefix")
@@ -746,5 +900,62 @@ mod tests {
             value: "edge-prod".into(),
         }];
         assert_eq!(variance(&meta, &r1, &custom), variance(&meta, &r2, &custom));
+    }
+
+    #[test]
+    fn allows_range_requests_rejects_traversal_and_computes_rfc9111_invalidation_targets() {
+        let policy = CachePolicy {
+            stale_on_error: false,
+            stale_updating: false,
+            static_extensions: vec!["bin".into()],
+        };
+        let route = RouteCache {
+            policy: "path_prefix".into(),
+            rules: vec!["/assets".into()],
+        };
+        let blocks = Arc::new(openflare_ofc::Cache::new(
+            openflare_ofc::Settings::default(),
+            Default::default(),
+        ));
+        let edge_cache = EdgeCache::new(
+            blocks,
+            Arc::default(),
+            LivePolicy::new(crate::runtime::performance::NodePolicy::default()),
+        );
+
+        let mut range_req = RequestHeader::build("GET", b"/assets/video.bin", None).unwrap();
+        range_req.insert_header("Range", "bytes=131072-196607").unwrap();
+        assert!(edge_cache.allows_request(&range_req, &policy, &route, None));
+        assert_eq!(first_range_block(&range_req), 2);
+
+        let mut suffix_req = RequestHeader::build("GET", b"/assets/video.bin", None).unwrap();
+        suffix_req.insert_header("Range", "bytes=-512").unwrap();
+        assert_eq!(first_range_block(&suffix_req), 0);
+
+        let encoded = RequestHeader::build("GET", b"/assets/a%2Fb", None).unwrap();
+        let plain = RequestHeader::build("GET", b"/assets/a/b", None).unwrap();
+        assert_ne!(
+            key(&encoded, "https", "example.com", "r1").combined(),
+            key(&plain, "https", "example.com", "r1").combined()
+        );
+
+        assert!(!path_matches(&route, &policy.static_extensions, "/assets/../secret"));
+        assert!(!path_matches(&route, &policy.static_extensions, "/assets/%2e%2e/secret"));
+        assert!(path_matches(&route, &policy.static_extensions, "/assets/app.js"));
+
+        let mut post = RequestHeader::build("POST", b"/items?page=1", None).unwrap();
+        post.insert_header("Host", "api.example.com").unwrap();
+        let mut resp = ResponseHeader::build(201, None).unwrap();
+        resp.insert_header("Location", "https://api.example.com/items/42?v=1#frag")
+            .unwrap();
+        resp.insert_header("Content-Location", "/items/summary").unwrap();
+        resp.append_header("Location", "https://other.example.net/items/99")
+            .unwrap();
+        resp.append_header("Content-Location", "/items?page=1")
+            .unwrap();
+        assert_eq!(
+            invalidation_targets(&post, &resp, "api.example.com"),
+            vec![b"/items/42?v=1".to_vec(), b"/items/summary".to_vec()]
+        );
     }
 }

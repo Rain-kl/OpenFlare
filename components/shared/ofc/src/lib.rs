@@ -109,6 +109,9 @@ impl BlockRef {
         match &self.storage {
             BlockStorage::Memory(bytes) => Some(bytes.clone()),
             BlockStorage::Disk(disk, slot) => {
+                if let Some(bytes) = cache.memory.as_ref().and_then(|layer| layer.get(&self.key)) {
+                    return Some(bytes);
+                }
                 let bytes = disk.read_pinned(self.key, slot.clone()).await?;
                 Some(
                     cache
@@ -318,9 +321,17 @@ impl Cache {
         if bytes.is_empty() || bytes.len() > BLOCK_SIZE {
             return None;
         }
+        let sha256: [u8; 32] = if bytes.len() >= 16 << 10 {
+            let chunk = bytes.clone();
+            tokio::task::spawn_blocking(move || -> [u8; 32] { Sha256::digest(&chunk).into() })
+                .await
+                .ok()?
+        } else {
+            Sha256::digest(&bytes).into()
+        };
         let key = BlockKey {
             namespace,
-            sha256: Sha256::digest(&bytes).into(),
+            sha256,
             length: bytes.len() as u32,
         };
         if let Some(existing) = self.pin(key) {
@@ -528,5 +539,27 @@ mod tests {
         })
         .await
         .expect("background retry mounts OFC disk once old owner exits");
+    }
+
+    #[tokio::test]
+    async fn stage_large_block_uses_memory_before_disk_on_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Arc::new(Cache::new(
+            Settings {
+                ofc_memory_capacity_mib: 2,
+                ofc_disk_capacity_mib: 4,
+                ofc_disk_reserve_mib: 0,
+                ..Default::default()
+            },
+            VolumeLedger::default(),
+        ));
+        cache.initialize_disk(dir.path()).await;
+        assert!(cache.block_disk().is_some());
+
+        let payload = Bytes::from(vec![b'k'; 24 << 10]);
+        let staged = cache.stage(7, payload.clone()).await.unwrap();
+        assert_eq!(staged.read(&cache).await.unwrap(), payload);
+        assert!(cache.memory.as_ref().unwrap().get(&staged.key()).is_some());
+        assert_eq!(staged.read(&cache).await.unwrap(), payload);
     }
 }

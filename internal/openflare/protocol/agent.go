@@ -533,6 +533,7 @@ type PagesRetiringRelease struct {
 type PagesOrigin struct {
 	URL       string `json:"url"`
 	ExpiresAt int64  `json:"expires_at"`
+	TTLSec    int64  `json:"ttl_sec,omitempty"`
 }
 
 // PagesOFPDRelease is the last release whose authoritative OFPD was verified.
