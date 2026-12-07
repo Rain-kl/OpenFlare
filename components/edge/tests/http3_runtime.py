@@ -399,8 +399,18 @@ def main(edge_binary: str, h3_binary: str):
                     wait_for(lambda: (state / "snapshot.json").is_file() and
                              json.loads((state / "snapshot.json").read_text())["release_sequence"] == 2,
                              seconds=30)
-                    wait_for(lambda: probe(path="/rotated", ca=rotated_cert)["status"] == 200,
-                             seconds=25)
+                    def rotated_h3_ready():
+                        try:
+                            return probe(path="/rotated", ca=rotated_cert)["status"] == 200
+                        except AssertionError as error:
+                            # Certificate transition is asynchronous: the
+                            # newly pinned client may briefly encounter the
+                            # previous certificate before the active TLS key
+                            # and snapshot converge. Other failures stay fatal.
+                            if "BadSignature" in str(error):
+                                return False
+                            raise
+                    wait_for(rotated_h3_ready, seconds=25)
                     retired_probe = subprocess.run([
                         h3_binary, "--listen", f"127.0.0.1:{udp_port}", "--ca", str(certificate),
                         "--sni", "edge.test", "--host", "edge.test", "--path", "/old",
@@ -447,6 +457,29 @@ def main(edge_binary: str, h3_binary: str):
                     assert edge.poll() is None
                     print("PASS HTTP/3 offline cold start rehydrates authorized TLS keys without Controller", flush=True)
                     controller.offline = False
+
+                    # Stop Edge during an active QUIC request, then bind the
+                    # same UDP socket in a new process. No production service
+                    # is involved; this is a local SIGTERM lifecycle probe.
+                    origin.slow_h3_entered.clear()
+                    origin.slow_h3_release.clear()
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        active = pool.submit(probe, "basic.edge.test", "/slow-h3",
+                                             ca=rotated_cert, headers=[f"authorization: Basic {auth}"])
+                        try:
+                            wait_for(origin.slow_h3_entered.is_set, seconds=7)
+                            edge.terminate()
+                            origin.slow_h3_release.set()
+                            result = active.result(timeout=12)
+                            assert result["status"] == 200 and result["body"] == "slow-origin-ok", result
+                        finally:
+                            origin.slow_h3_release.set()
+                    edge.wait(timeout=12)
+                    assert edge.returncode is not None
+                    edge = subprocess.Popen(args, env=env, stdout=log, stderr=subprocess.STDOUT)
+                    wait_for(lambda: probe("basic.edge.test", "/after-restart", ca=rotated_cert)["status"] == 401,
+                             seconds=25)
+                    print("PASS active H3 request survives SIGTERM and UDP listener restarts on same port", flush=True)
                     assert not any(origin.forwarded_private_header), "internal relay headers reached origin"
                     assert edge.poll() is None, "Edge stopped during HTTP/3 acceptance"
                 except Exception:

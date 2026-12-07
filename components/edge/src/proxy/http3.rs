@@ -25,7 +25,10 @@ use std::{
     thread,
     time::Duration,
 };
-use tokio::sync::oneshot;
+use tokio::{
+    sync::{oneshot, watch},
+    task::JoinSet,
+};
 
 pub(super) const AUTH_HEADER: &str = "x-openflare-internal-h3-auth";
 pub(super) const IP_HEADER: &str = "x-openflare-internal-h3-ip";
@@ -42,6 +45,7 @@ const STAGING_UNIT: usize = 64 * 1024;
 const STAGING_BUDGET: usize = 32 * 1024 * 1024 / STAGING_UNIT;
 const BODY_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const ORIGIN_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const SHUTDOWN_DRAIN: Duration = Duration::from_secs(8);
 const RELAY_CLIENT_CAPACITY: usize = 128;
 
 // A client is isolated by its SNI and the exact installed leaf identity.
@@ -234,6 +238,14 @@ fn bind_endpoint(config: quinn::ServerConfig, address: SocketAddr) -> std::io::R
     )
 }
 
+struct IngressContext {
+    target: SocketAddr,
+    secret: Arc<str>,
+    state: SnapshotStore,
+    requests: Arc<tokio::sync::Semaphore>,
+    relay_clients: RelayClients,
+}
+
 async fn serve(
     endpoint: Endpoint,
     target: SocketAddr,
@@ -243,9 +255,18 @@ async fn serve(
     mut stop: oneshot::Receiver<()>,
 ) {
     let permits = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
-    let requests = Arc::new(tokio::sync::Semaphore::new(MAX_IN_FLIGHT_REQUESTS));
+    let shared = Arc::new(IngressContext {
+        target,
+        secret,
+        state,
+        requests: Arc::new(tokio::sync::Semaphore::new(MAX_IN_FLIGHT_REQUESTS)),
+        relay_clients,
+    });
+    let (draining_tx, draining_rx) = watch::channel(false);
+    let mut connections = JoinSet::new();
     loop {
         tokio::select! {
+            biased;
             _ = &mut stop => break,
             incoming = endpoint.accept() => {
                 let Some(incoming) = incoming else { break; };
@@ -260,36 +281,53 @@ async fn serve(
                     continue;
                 }
                 let peer_ip = incoming.remote_address().ip();
-                let secret = Arc::clone(&secret);
-                let state = state.clone();
-                let requests = Arc::clone(&requests);
-                let relay_clients = Arc::clone(&relay_clients);
-                tokio::spawn(async move {
+                let context = Arc::clone(&shared);
+                let draining = draining_rx.clone();
+                connections.spawn(async move {
                     let _permit = permit;
-                    if let Err(error) = serve_connection(incoming, peer_ip, target, secret, state, requests, relay_clients).await {
+                    if let Err(error) = serve_connection(incoming, peer_ip, context, draining).await {
                         tracing::debug!(%error, "HTTP/3 connection finished with an error");
                     }
                 });
+            },
+            Some(outcome) = connections.join_next(), if !connections.is_empty() => {
+                if let Err(error) = outcome {
+                    tracing::warn!(%error, "HTTP/3 connection task failed");
+                }
             }
         }
     }
+    // Stop taking new requests but retain existing QUIC connections while
+    // their active HTTP streams finish. GOAWAY is sent per H3 connection.
+    let _ = draining_tx.send(true);
+    if tokio::time::timeout(SHUTDOWN_DRAIN, async {
+        while let Some(outcome) = connections.join_next().await {
+            if let Err(error) = outcome {
+                tracing::warn!(%error, "HTTP/3 draining task failed");
+            }
+        }
+    })
+    .await
+    .is_err()
+    {
+        tracing::warn!("HTTP/3 drain deadline elapsed; aborting active connections");
+        connections.abort_all();
+        while connections.join_next().await.is_some() {}
+    }
     endpoint.close(0_u32.into(), b"server shutdown");
-    if tokio::time::timeout(Duration::from_secs(3), endpoint.wait_idle())
+    if tokio::time::timeout(Duration::from_secs(2), endpoint.wait_idle())
         .await
         .is_err()
     {
-        tracing::debug!("HTTP/3 connections exceeded shutdown drain deadline");
+        tracing::debug!("HTTP/3 idle shutdown deadline exceeded");
     }
 }
 
 async fn serve_connection(
     incoming: quinn::Incoming,
     peer_ip: IpAddr,
-    target: SocketAddr,
-    secret: Arc<str>,
-    state: SnapshotStore,
-    requests: Arc<tokio::sync::Semaphore>,
-    relay_clients: RelayClients,
+    context: Arc<IngressContext>,
+    mut draining: watch::Receiver<bool>,
 ) -> Result<()> {
     let conn = incoming.await.context("QUIC handshake")?;
     let sni = conn
@@ -303,30 +341,47 @@ async fn serve_connection(
         .build::<_, Bytes>(H3Connection::new(conn))
         .await
         .context("HTTP/3 control streams")?;
-    while let Some(resolver) = h3.accept().await.context("accept HTTP/3 request")? {
-        let secret = Arc::clone(&secret);
-        let state = state.clone();
-        let sni = Arc::clone(&sni);
-        let relay_clients = Arc::clone(&relay_clients);
-        let Ok(permit) = requests.clone().try_acquire_owned() else {
-            tracing::warn!("HTTP/3 active request admission limit reached");
-            // Return a bounded, explicit overload response instead of silently
-            // resetting H3 streams while the local policy pipeline is saturated.
-            if let Ok(Ok((_, mut stream))) =
-                tokio::time::timeout(Duration::from_secs(1), resolver.resolve_request()).await
-            {
-                let _ = send_status(&mut stream, http::StatusCode::SERVICE_UNAVAILABLE).await;
-            }
-            continue;
-        };
-        tokio::spawn(async move {
-            let _permit = permit;
-            if let Err(error) =
-                forward(resolver, peer_ip, target, secret, state, sni, relay_clients).await
-            {
-                tracing::debug!(%peer_ip, %error, "HTTP/3 request failed");
-            }
-        });
+    let mut active_requests = JoinSet::new();
+    loop {
+        tokio::select! {
+            biased;
+            _ = draining.changed() => {
+                let _ = h3.shutdown(0).await;
+                break;
+            },
+            result = h3.accept() => {
+                let Some(resolver) = result.context("accept HTTP/3 request")? else { break; };
+                let target = context.target;
+                let secret = Arc::clone(&context.secret);
+                let state = context.state.clone();
+                let sni = Arc::clone(&sni);
+                let relay_clients = Arc::clone(&context.relay_clients);
+                let Ok(permit) = context.requests.clone().try_acquire_owned() else {
+                    tracing::warn!("HTTP/3 active request admission limit reached");
+                    if let Ok(Ok((_, mut stream))) = tokio::time::timeout(
+                        Duration::from_secs(1), resolver.resolve_request()).await {
+                        let _ = send_status(&mut stream, http::StatusCode::SERVICE_UNAVAILABLE).await;
+                    }
+                    continue;
+                };
+                active_requests.spawn(async move {
+                    let _permit = permit;
+                    if let Err(error) = forward(resolver, peer_ip, target, secret, state, sni, relay_clients).await {
+                        tracing::debug!(%peer_ip, %error, "HTTP/3 request failed");
+                    }
+                });
+            },
+            Some(outcome) = active_requests.join_next(), if !active_requests.is_empty() => {
+                if let Err(error) = outcome {
+                    tracing::warn!(%error, "HTTP/3 request task failed");
+                }
+            },
+        }
+    }
+    while let Some(outcome) = active_requests.join_next().await {
+        if let Err(error) = outcome {
+            tracing::warn!(%error, "HTTP/3 draining request failed");
+        }
     }
     Ok(())
 }
