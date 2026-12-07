@@ -8,8 +8,6 @@ package worker
 import (
 	"context"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
@@ -44,9 +42,8 @@ func StartWorker(ctx context.Context) error {
 		mux.HandleFunc(taskName, task.ProcessTask)
 	}
 
-	drain := make(chan os.Signal, 1)
-	signal.Notify(drain, syscall.SIGTSTP)
-	defer signal.Stop(drain)
+	drain, stopDrain := workerDrainSignals()
+	defer stopDrain()
 	if err := asynqServer.Start(mux); err != nil {
 		return err
 	}

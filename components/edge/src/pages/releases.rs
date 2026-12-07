@@ -62,6 +62,19 @@ impl PagesReleases {
     pub(crate) async fn replace(&self, releases: HashMap<u64, String>) -> anyhow::Result<()> {
         let state = self.clone();
         tokio::task::spawn_blocking(move || {
+            // Before publishing a changed project pointer, durably start its
+            // own drain window. A shared releases.json mtime is not sufficient:
+            // unrelated projects must not affect each other's reclamation.
+            let old = state.releases.read().expect("Pages release lock poisoned");
+            for (project, previous) in old.iter() {
+                if releases.get(project) != Some(previous) {
+                    super::record_project_switch(
+                        state.path.parent().expect("Pages release state directory"),
+                        *project,
+                    )?;
+                }
+            }
+            drop(old);
             crate::config::persist_private_json(&state.path, &releases)?;
             *state.releases.write().expect("Pages release lock poisoned") = releases;
             Ok(())

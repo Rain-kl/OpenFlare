@@ -673,6 +673,7 @@ mod tests {
             .create_new(true)
             .open(&oversized)
             .unwrap();
+        file.set_permissions(fs::Permissions::from_mode(0o600)).unwrap();
         file.set_len(MAX_BUNDLE_BYTES * 3 + 1).unwrap();
         assert!(OfflineTls::read_bundle_file(&oversized).is_err());
     }
@@ -682,6 +683,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let regular = root.path().join("bundle.json");
         fs::write(&regular, b"private fixture").unwrap();
+        fs::set_permissions(&regular, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(OfflineTls::read_bundle_file(&regular).unwrap(), b"private fixture");
         let link = root.path().join("bundle-link.json");
         std::os::unix::fs::symlink(&regular, &link).unwrap();
         assert!(OfflineTls::read_bundle_file(&link).is_err());
