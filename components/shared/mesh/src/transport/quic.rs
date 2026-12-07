@@ -349,9 +349,11 @@ impl MeshTransport for QuicTransport {
             .collect();
 
         let mut to_drain = Vec::new();
+        let mut to_close_now = Vec::new();
         {
             let mut conns = self.conns.lock().expect("mesh QUIC conns lock poisoned");
             conns.retain(|(id, channel), entry| {
+                let peer_still_member = active_peers.contains_key(id);
                 let keep = !identity_changed
                     && self.active_channels.contains(channel)
                     && active_peers
@@ -359,10 +361,19 @@ impl MeshTransport for QuicTransport {
                         .is_some_and(|p| p == &entry.endpoint)
                     && entry.connection.close_reason().is_none();
                 if !keep {
-                    to_drain.push((*channel, entry.connection.clone()));
+                    if !peer_still_member {
+                        to_close_now.push(entry.connection.clone());
+                    } else {
+                        to_drain.push((*channel, entry.connection.clone()));
+                    }
                 }
                 keep
             });
+        }
+        for conn in to_close_now {
+            if conn.close_reason().is_none() {
+                conn.close(0u32.into(), b"mesh peer removed");
+            }
         }
         for (channel, conn) in to_drain {
             if conn.close_reason().is_none() {

@@ -21,7 +21,7 @@ use std::{
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     pin::Pin,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex, RwLock,
     },
     task::{Context as TaskContext, Poll},
@@ -30,7 +30,7 @@ use std::{
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     net::{TcpListener, TcpStream},
-    sync::{mpsc, Notify, Semaphore},
+    sync::{mpsc, oneshot, Notify, Semaphore},
     time::timeout,
 };
 use tokio_rustls::{server::TlsStream, TlsAcceptor, TlsConnector};
@@ -50,20 +50,70 @@ const MAX_CONCURRENT_SERVER_RPCS: usize = 128;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const PROBE_INTERVAL: Duration = Duration::from_secs(5);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
-const H2_STREAM_WINDOW: u32 = 512 << 10;
+const H2_STREAM_WINDOW: u32 = 2 << 20;
 const H2_CONN_WINDOW: u32 = 16 << 20;
 const MAX_RPC_MESSAGE_BYTES: usize = 2 << 20;
 
 #[derive(Clone, Debug)]
 struct PeerConnectInfo {
     node_id: String,
+    cert_sha256: String,
     #[allow(dead_code)]
     remote_addr: SocketAddr,
+}
+
+struct InboundConn {
+    id: u64,
+    cert_sha256: String,
+    _cancel_tx: oneshot::Sender<()>,
+}
+
+struct InboundConnCleanup {
+    inbound_conns: Arc<Mutex<HashMap<String, Vec<InboundConn>>>>,
+    node_id: String,
+    id: u64,
+}
+
+impl Drop for InboundConnCleanup {
+    fn drop(&mut self) {
+        let mut inbound = self
+            .inbound_conns
+            .lock()
+            .expect("mesh gRPC inbound conns lock poisoned");
+        if let Some(list) = inbound.get_mut(&self.node_id) {
+            list.retain(|conn| conn.id != self.id);
+            if list.is_empty() {
+                inbound.remove(&self.node_id);
+            }
+        }
+    }
 }
 
 struct AuthorizedTlsStream {
     inner: TlsStream<TcpStream>,
     info: PeerConnectInfo,
+    cancel_rx: oneshot::Receiver<()>,
+    revoked: bool,
+    _cleanup: InboundConnCleanup,
+}
+
+impl AuthorizedTlsStream {
+    fn check_revoked(&mut self, cx: &mut TaskContext<'_>) -> io::Result<()> {
+        if self.revoked {
+            return Err(io::Error::new(
+                io::ErrorKind::ConnectionReset,
+                "mesh peer authorization revoked",
+            ));
+        }
+        if Pin::new(&mut self.cancel_rx).poll(cx).is_ready() {
+            self.revoked = true;
+            return Err(io::Error::new(
+                io::ErrorKind::ConnectionReset,
+                "mesh peer authorization revoked",
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl AsyncRead for AuthorizedTlsStream {
@@ -72,6 +122,9 @@ impl AsyncRead for AuthorizedTlsStream {
         cx: &mut TaskContext<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
+        if let Err(err) = self.check_revoked(cx) {
+            return Poll::Ready(Err(err));
+        }
         Pin::new(&mut self.inner).poll_read(cx, buf)
     }
 }
@@ -82,14 +135,23 @@ impl AsyncWrite for AuthorizedTlsStream {
         cx: &mut TaskContext<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
+        if let Err(err) = self.check_revoked(cx) {
+            return Poll::Ready(Err(err));
+        }
         Pin::new(&mut self.inner).poll_write(cx, buf)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
+        if let Err(err) = self.check_revoked(cx) {
+            return Poll::Ready(Err(err));
+        }
         Pin::new(&mut self.inner).poll_flush(cx)
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
+        if let Err(err) = self.check_revoked(cx) {
+            return Poll::Ready(Err(err));
+        }
         Pin::new(&mut self.inner).poll_shutdown(cx)
     }
 }
@@ -150,6 +212,9 @@ pub struct GrpcTransport {
     active_channels: Vec<ChannelKind>,
     listener: Mutex<Option<TcpListener>>,
     server_tls: RwLock<Option<Arc<rustls::ServerConfig>>>,
+    server_active: Arc<AtomicBool>,
+    inbound_conns: Arc<Mutex<HashMap<String, Vec<InboundConn>>>>,
+    next_inbound_id: Arc<AtomicU64>,
     clients: Mutex<HashMap<(String, ChannelKind), ClientEntry>>,
     peer_server_limits: Mutex<HashMap<String, Arc<Semaphore>>>,
     probe_notify: Arc<Notify>,
@@ -164,10 +229,20 @@ impl GrpcTransport {
             active_channels,
             listener: Mutex::new(Some(listener)),
             server_tls: RwLock::new(None),
+            server_active: Arc::new(AtomicBool::new(false)),
+            inbound_conns: Arc::new(Mutex::new(HashMap::new())),
+            next_inbound_id: Arc::new(AtomicU64::new(1)),
             clients: Mutex::new(HashMap::new()),
             peer_server_limits: Mutex::new(HashMap::new()),
             probe_notify: Arc::new(Notify::new()),
         })
+    }
+
+    fn is_peer_authorized(&self, peers: &PeerDirectory, info: &PeerConnectInfo) -> bool {
+        self.server_active.load(Ordering::Acquire)
+            && peers
+                .get(&info.node_id)
+                .is_some_and(|peer| peer.cert_sha256 == info.cert_sha256)
     }
 
     fn client_channel(&self, peer_id: &str, channel: ChannelKind) -> Option<(Channel, Arc<Semaphore>)> {
@@ -262,16 +337,32 @@ impl MeshTransport for GrpcTransport {
         } else {
             Some(Arc::new(identity.grpc_server_config(certs.into_iter())?))
         };
+        let is_active = next_tls.is_some();
         *self
             .server_tls
             .write()
             .expect("mesh gRPC server TLS lock poisoned") = next_tls;
+        self.server_active.store(is_active, Ordering::Release);
 
         let active_peers = peers.peers();
         let active_map: HashMap<String, PeerDescriptor> = active_peers
             .into_iter()
             .map(|p| (p.node_id.clone(), p))
             .collect();
+
+        // Drop unauthorized or certificate-rotated inbound streams so revoked peers cannot reuse
+        // an existing HTTP/2 keepalive connection.
+        self.inbound_conns
+            .lock()
+            .expect("mesh gRPC inbound conns lock poisoned")
+            .retain(|id, list| {
+                if let Some(peer) = active_map.get(id) {
+                    list.retain(|conn| conn.cert_sha256 == peer.cert_sha256);
+                    !list.is_empty()
+                } else {
+                    false
+                }
+            });
 
         // Build channels outside lock if needed, then reconcile map (dropping removed channels gracefully sends GOAWAY).
         let identity_sha256 = identity.cert_sha256().to_owned();
@@ -325,10 +416,15 @@ impl MeshTransport for GrpcTransport {
     }
 
     async fn revoke(&self) {
+        self.server_active.store(false, Ordering::Release);
         *self
             .server_tls
             .write()
             .expect("mesh gRPC server TLS lock poisoned") = None;
+        self.inbound_conns
+            .lock()
+            .expect("mesh gRPC inbound conns lock poisoned")
+            .clear();
         self.clients
             .lock()
             .expect("mesh gRPC clients lock poisoned")
@@ -461,8 +557,13 @@ impl MeshTransport for GrpcTransport {
         let accept_task = tokio::spawn(async move {
             let handshakes = Arc::new(Semaphore::new(MAX_INBOUND_HANDSHAKES));
             loop {
-                let Ok((tcp, addr)) = listener.accept().await else {
-                    break;
+                let (tcp, addr) = match listener.accept().await {
+                    Ok(accepted) => accepted,
+                    Err(error) => {
+                        tracing::warn!(%error, "mesh gRPC accept error; retrying");
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        continue;
+                    }
                 };
                 if !accept_peers.is_allowed_ip(addr.ip()) {
                     continue;
@@ -478,6 +579,7 @@ impl MeshTransport for GrpcTransport {
                 let Ok(permit) = handshakes.clone().try_acquire_owned() else {
                     continue;
                 };
+                let transport = accept_self.clone();
                 let peers = accept_peers.clone();
                 let tx = tx.clone();
                 tokio::spawn(async move {
@@ -490,22 +592,49 @@ impl MeshTransport for GrpcTransport {
                     else {
                         return;
                     };
-                    let peer_id = tls
+                    let peer = tls
                         .get_ref()
                         .1
                         .peer_certificates()
                         .and_then(|certs| certs.first())
-                        .and_then(|cert| peers.peer_by_cert(cert.as_ref()))
-                        .map(|peer| peer.node_id);
-                    let Some(node_id) = peer_id else {
+                        .and_then(|cert| peers.peer_by_cert(cert.as_ref()));
+                    let Some(peer) = peer else {
                         return;
                     };
-                    let stream = AuthorizedTlsStream {
-                        inner: tls,
-                        info: PeerConnectInfo {
-                            node_id,
-                            remote_addr: addr,
-                        },
+                    let info = PeerConnectInfo {
+                        node_id: peer.node_id,
+                        cert_sha256: peer.cert_sha256,
+                        remote_addr: addr,
+                    };
+                    let stream = {
+                        let mut inbound = transport
+                            .inbound_conns
+                            .lock()
+                            .expect("mesh gRPC inbound conns lock poisoned");
+                        if !transport.is_peer_authorized(&peers, &info) {
+                            return;
+                        }
+                        let id = transport.next_inbound_id.fetch_add(1, Ordering::Relaxed);
+                        let (cancel_tx, cancel_rx) = oneshot::channel();
+                        inbound
+                            .entry(info.node_id.clone())
+                            .or_default()
+                            .push(InboundConn {
+                                id,
+                                cert_sha256: info.cert_sha256.clone(),
+                                _cancel_tx: cancel_tx,
+                            });
+                        AuthorizedTlsStream {
+                            inner: tls,
+                            cancel_rx,
+                            revoked: false,
+                            _cleanup: InboundConnCleanup {
+                                inbound_conns: transport.inbound_conns.clone(),
+                                node_id: info.node_id.clone(),
+                                id,
+                            },
+                            info,
+                        }
                     };
                     let _ = tx.send(Ok(stream)).await;
                 });
@@ -514,6 +643,7 @@ impl MeshTransport for GrpcTransport {
 
         let svc = MeshGrpcService {
             transport: self.clone(),
+            peers: peers.clone(),
             handler: rpc_handler,
         };
         let server_task = Server::builder()
@@ -573,6 +703,7 @@ impl MeshTransport for GrpcTransport {
 #[derive(Clone)]
 struct MeshGrpcService {
     transport: Arc<GrpcTransport>,
+    peers: Arc<PeerDirectory>,
     handler: Arc<dyn RpcHandler>,
 }
 
@@ -591,29 +722,31 @@ impl Service<http::Request<Body>> for MeshGrpcService {
 
     fn call(&mut self, req: http::Request<Body>) -> Self::Future {
         let transport = self.transport.clone();
+        let peers = self.peers.clone();
         let handler = self.handler.clone();
         Box::pin(async move {
             let path = req.uri().path().to_owned();
+            let connect_info = req.extensions().get::<PeerConnectInfo>().cloned();
             match path.as_str() {
                 "/openflare.mesh.v1.MeshService/Ping" => {
                     let codec = ProstCodec::<WirePing, WirePing>::default();
                     let mut grpc = tonic::server::Grpc::new(codec);
-                    let svc = PingService;
+                    let svc = PingService {
+                        connect_info,
+                        transport,
+                        peers,
+                    };
                     Ok(grpc.unary(svc, req).await)
                 }
                 "/openflare.mesh.v1.MeshService/Invoke" => {
-                    let peer_id = req
-                        .extensions()
-                        .get::<PeerConnectInfo>()
-                        .map(|info| info.node_id.clone())
-                        .unwrap_or_default();
                     let codec = ProstCodec::<WireRpcResponse, WireRpcRequest>::default();
                     let mut grpc = tonic::server::Grpc::new(codec)
                         .max_decoding_message_size(MAX_RPC_MESSAGE_BYTES)
                         .max_encoding_message_size(MAX_RPC_MESSAGE_BYTES);
                     let svc = InvokeService {
-                        peer_id,
+                        connect_info,
                         transport,
+                        peers,
                         handler,
                     };
                     Ok(grpc.unary(svc, req).await)
@@ -628,20 +761,34 @@ impl Service<http::Request<Body>> for MeshGrpcService {
     }
 }
 
-struct PingService;
+struct PingService {
+    connect_info: Option<PeerConnectInfo>,
+    transport: Arc<GrpcTransport>,
+    peers: Arc<PeerDirectory>,
+}
 
 impl tonic::server::UnaryService<WirePing> for PingService {
     type Response = WirePing;
     type Future = futures_util::future::Ready<Result<Response<Self::Response>, Status>>;
 
     fn call(&mut self, req: Request<WirePing>) -> Self::Future {
+        let authorized = self
+            .connect_info
+            .as_ref()
+            .is_some_and(|info| self.transport.is_peer_authorized(&self.peers, info));
+        if !authorized {
+            return futures_util::future::ready(Err(Status::permission_denied(
+                "mesh peer authorization revoked",
+            )));
+        }
         futures_util::future::ready(Ok(Response::new(req.into_inner())))
     }
 }
 
 struct InvokeService {
-    peer_id: String,
+    connect_info: Option<PeerConnectInfo>,
     transport: Arc<GrpcTransport>,
+    peers: Arc<PeerDirectory>,
     handler: Arc<dyn RpcHandler>,
 }
 
@@ -650,13 +797,20 @@ impl tonic::server::UnaryService<WireRpcRequest> for InvokeService {
     type Future = Pin<Box<dyn Future<Output = Result<Response<Self::Response>, Status>> + Send>>;
 
     fn call(&mut self, req: Request<WireRpcRequest>) -> Self::Future {
-        let peer_id = self.peer_id.clone();
+        let connect_info = self.connect_info.clone();
         let transport = self.transport.clone();
+        let peers = self.peers.clone();
         let handler = self.handler.clone();
         async move {
-            if peer_id.is_empty() {
+            let Some(info) = connect_info.filter(|info| !info.node_id.is_empty()) else {
                 return Err(Status::unauthenticated("missing mesh peer certificate"));
+            };
+            if !transport.is_peer_authorized(&peers, &info) {
+                return Err(Status::permission_denied(
+                    "mesh peer authorization revoked",
+                ));
             }
+            let peer_id = info.node_id;
             let permit = transport
                 .peer_server_limit(&peer_id)
                 .try_acquire_owned()
