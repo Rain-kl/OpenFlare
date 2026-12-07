@@ -30,11 +30,12 @@ var providerFactory = newProvider
 // Supported GeoIP provider identifiers.
 const (
 	// ProviderDisabled disables GeoIP lookups.
-	ProviderDisabled = "disabled"
-	ProviderMaxMind  = "mmdb"
-	ProviderIPAPI    = "ip-api"
-	ProviderGeoJS    = "geojs"
-	ProviderIPInfo   = "ipinfo"
+	ProviderDisabled     = "disabled"
+	ProviderMaxMind      = "mmdb"
+	ProviderIPAPI        = "ip-api"
+	ProviderGeoJS        = "geojs"
+	ProviderIPInfo       = "ipinfo"
+	ProviderInternetData = "internetdata"
 
 	defaultGeoCacheDuration = 48 * time.Hour
 	defaultWebGeoTimeout    = 5 * time.Second
@@ -196,7 +197,7 @@ func UpdateDatabase() error {
 // IsValidProvider reports whether provider names a supported GeoIP backend.
 func IsValidProvider(provider string) bool {
 	switch normalizeProvider(provider) {
-	case ProviderDisabled, ProviderMaxMind, ProviderIPAPI, ProviderGeoJS, ProviderIPInfo:
+	case ProviderDisabled, ProviderMaxMind, ProviderIPAPI, ProviderGeoJS, ProviderIPInfo, ProviderInternetData:
 		return true
 	default:
 		return false
@@ -223,6 +224,8 @@ func newProvider(provider string) (Service, error) {
 		return NewGeoJSService()
 	case ProviderIPInfo:
 		return NewIPInfoService()
+	case ProviderInternetData:
+		return NewInternetDataService()
 	default:
 		return nil, fmt.Errorf("unsupported GeoIP provider %q", provider)
 	}

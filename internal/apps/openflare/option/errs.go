@@ -15,7 +15,7 @@ import (
 
 const (
 	errInvalidParams       = "invalid parameters"
-	errGeoIPProvider       = "geolocation provider must be disabled, mmdb, ip-api, geojs or ipinfo"
+	errGeoIPProvider       = "geolocation provider must be disabled, mmdb, ip-api, geojs, ipinfo or internetdata"
 	errGeoIPIPEmpty        = "IP address must not be empty"
 	errGeoIPIPInvalid      = "invalid IP address format"
 	errOptionOperationFail = "Failed to process option request"
