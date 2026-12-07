@@ -181,7 +181,7 @@ const copy = {
 export function LandingPage({ locale }: LandingPageProps) {
   const text = copy[locale];
   const homeUrl = locale === 'zh' ? '/' : '/en';
-  const demoUrl = `https://killercoda.com/openflare/scenario/playground-${locale}`;
+  const demoUrl = 'https://killercoda.com/openflare/scenario/playground-en';
   const githubUrl = 'https://github.com/Rain-kl/OpenFlare';
   const telegramUrl = 'https://t.me/OpenFlareCDN';
 

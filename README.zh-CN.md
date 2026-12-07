@@ -12,7 +12,7 @@
 
 **[简体中文](./README.zh-CN.md) | [English](./README.md)**
 
-**[在线演示](https://killercoda.com/openflare/scenario/playground-zh)**
+**[在线演示](https://killercoda.com/openflare/scenario/playground-en)**
 
 <p align="center">
   <a href="https://github.com/Rain-kl/OpenFlare/releases/latest">
