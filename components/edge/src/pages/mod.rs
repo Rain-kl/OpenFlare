@@ -295,10 +295,10 @@ fn promote_release(staging: &Path, release: &Path) -> Result<()> {
 }
 
 // Legacy Pages updates have a single published hash, but older directories
-// used to accumulate indefinitely. Keep the published release, the hash still
-// referenced by the applied snapshot, and the two newest generations. Defer
-// any deletion until the published pointer has been stable for the drain
-// window, so requests that resolved a former root can finish.
+// used to accumulate indefinitely. Keep the published and snapshot-pinned
+// releases plus the two newest generations. Each deletion requires the
+// retired directory itself to have passed the drain window, independent of
+// unrelated projects updating the shared releases.json pointer.
 fn reclaim_obsolete_release(
     pages: &Path,
     project: u64,
@@ -307,15 +307,15 @@ fn reclaim_obsolete_release(
 ) -> Result<bool> {
     const DRAIN: std::time::Duration = std::time::Duration::from_secs(15 * 60);
     let pointer = pages.join("releases.json");
-    let metadata = match fs::symlink_metadata(&pointer) {
-        Ok(metadata) if metadata.is_file() => metadata,
+    match fs::symlink_metadata(&pointer) {
+        Ok(metadata) if metadata.is_file() => (),
         Ok(_) => bail!("Pages pointer must be a regular file"),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error.into()),
     };
-    if !metadata.modified()?.elapsed().is_ok_and(|age| age >= DRAIN) {
-        return Ok(false);
-    }
+    // releases.json holds pointers for every project. Publishing an unrelated
+    // project must not postpone cleanup of this project's old directories.
+    // Candidate age and snapshot pins enforce the per-release drain window.
     let references: std::collections::HashMap<u64, String> =
         serde_json::from_slice(&fs::read(&pointer)?)?;
     anyhow::ensure!(
@@ -619,7 +619,10 @@ fn extract_zip(package: &Path, destination: &Path, latest: &PagesLatest) -> Resu
             .write(true)
             .create_new(true)
             .open(destination.join(&relative))?;
-        let remaining_total = latest.total_size.unsigned_abs().saturating_sub(measured.total);
+        let remaining_total = latest
+            .total_size
+            .unsigned_abs()
+            .saturating_sub(measured.total);
         let written = copy_limited(&mut entry, &mut output, remaining_total)?;
         measured.record(&relative, written)?;
     }
@@ -697,7 +700,10 @@ fn extract_tar<R: Read>(
             .write(true)
             .create_new(true)
             .open(destination.join(&relative))?;
-        let remaining_total = latest.total_size.unsigned_abs().saturating_sub(measured.total);
+        let remaining_total = latest
+            .total_size
+            .unsigned_abs()
+            .saturating_sub(measured.total);
         let written = copy_limited(&mut entry, &mut output, remaining_total)?;
         measured.record(&relative, written)?;
     }
@@ -963,9 +969,13 @@ mod tests {
             let dir = releases.join(hash);
             fs::create_dir(&dir).unwrap();
             fs::write(dir.join("index.html"), format!("generation-{index}")).unwrap();
-            File::open(&dir).unwrap().set_times(
-                fs::FileTimes::new().set_modified(stale_time + Duration::from_secs(index as u64)),
-            ).unwrap();
+            File::open(&dir)
+                .unwrap()
+                .set_times(
+                    fs::FileTimes::new()
+                        .set_modified(stale_time + Duration::from_secs(index as u64)),
+                )
+                .unwrap();
             paths.push(dir);
         }
         let published = paths[4].file_name().unwrap().to_str().unwrap();
@@ -975,11 +985,8 @@ mod tests {
             &std::collections::HashMap::from([(7, published)])
         ).unwrap()).unwrap();
 
-        // Even old directories must survive a newly published pointer.
-        assert!(!reclaim_obsolete_release(&pages, 7, published, Some(previous)).unwrap());
-        File::open(&pointer).unwrap().set_times(
-            fs::FileTimes::new().set_modified(stale_time),
-        ).unwrap();
+        // A newly published pointer for any project must not postpone safe
+        // cleanup when this project's old release directories already aged.
         assert!(reclaim_obsolete_release(&pages, 7, published, Some(previous)).unwrap());
         assert!(!paths[0].exists(), "oldest unprotected release must be pruned");
         assert!(paths[1].exists(), "snapshot-pinned previous hash must survive");
@@ -1004,9 +1011,13 @@ mod tests {
             let dir = releases.join(hash);
             fs::create_dir(&dir).unwrap();
             fs::write(dir.join("index.html"), format!("generation-{index}")).unwrap();
-            File::open(&dir).unwrap().set_times(
-                fs::FileTimes::new().set_modified(stale_time + Duration::from_secs(index as u64)),
-            ).unwrap();
+            File::open(&dir)
+                .unwrap()
+                .set_times(
+                    fs::FileTimes::new()
+                        .set_modified(stale_time + Duration::from_secs(index as u64)),
+                )
+                .unwrap();
             paths.push(dir);
         }
         let published = paths[4].file_name().unwrap().to_str().unwrap();

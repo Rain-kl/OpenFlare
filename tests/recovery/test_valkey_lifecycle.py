@@ -112,22 +112,19 @@ exit "$status"
             self.process.terminate()
             self.process.wait(timeout=8)
 
-    def test_low_disk_stops_and_recovers_without_losing_aof(self):
+    def test_low_disk_keeps_live_aof_and_recovers_health(self):
         self.start()
         self.until(self.ping, "initial server did not start")
         self.assertEqual(self.health(), 0)
         self.assertEqual(self.cli("SET", "guard:test", "durable").stdout.strip(), "OK")
         self.set_free(4 * GIB)
-        self.until(lambda: not self.ping(), "Valkey did not stop under pressure")
+        self.until(lambda: self.health() != 0, "Valkey did not report low disk space")
+        self.assertTrue(self.ping(), "healthy live broker was terminated under low disk")
         self.assertIsNone(self.process.poll())
-        self.assertNotEqual(self.health(), 0)
-        self.set_free(int(5.5 * GIB))
-        time.sleep(0.4)
-        self.assertFalse(self.ping(), "hysteresis allowed a premature restart")
         self.set_free(8 * GIB)
-        self.until(self.ping, "Valkey did not recover", timeout=60)
+        self.until(lambda: self.health() == 0, "Valkey health did not recover", timeout=60)
+        self.assertTrue(self.ping())
         self.assertEqual(self.cli("GET", "guard:test").stdout.strip(), "durable")
-        self.assertEqual(self.health(), 0)
 
     def test_cold_start_waits_for_space(self):
         self.set_free(4 * GIB)
@@ -268,15 +265,23 @@ exit "$status"
             self.until(lambda: "aof_last_write_status:err" in self.cli("INFO", "persistence").stdout,
                        "Valkey did not report the injected AOF write ENOSPC")
             self.assertNotEqual(self.health(), 0)
+            # Cross the stop threshold *while AOF remains unwritable*.
+            # The old implementation terminated Valkey and could lose already
+            # acknowledged but unflushed Asynq jobs at this exact boundary.
+            self.set_free(4 * GIB)
+            self.until(lambda: self.health() != 0, "low disk was not reported")
+            time.sleep(0.3)
+            # Valkey deliberately returns MISCONF to PING while its AOF is
+            # unwritable. That is a fail-closed response, not an exited process.
+            self.assertIsNone(self.process.poll(), "wrapper exited with AOF still unwritable")
+            self.assertIn("aof_last_write_status:err", self.cli("INFO", "persistence").stdout)
+            self.assertIn("MISCONF", self.cli("PING").stderr)
         finally:
             marker.unlink(missing_ok=True)
+            self.set_free(8 * GIB)
         self.until(lambda: "aof_last_write_status:ok" in self.cli("INFO", "persistence").stdout,
                    "Valkey did not resume AOF writes", timeout=30)
-        self.set_free(4 * GIB)
-        self.until(lambda: not self.ping(), "pressure stop did not occur")
-        self.set_free(8 * GIB)
-        self.until(self.ping, "Valkey did not resume", timeout=60)
-        self.assertEqual(self.health(), 0)
+        self.until(lambda: self.health() == 0, "Valkey health did not recover", timeout=60)
         self.assertEqual(self.cli("GET", "guard:durable").stdout.strip(), "before")
         self.assertEqual(self.cli("SET", "guard:after", "after").stdout.strip(), "OK")
         self.assertFalse(list(self.data.glob(".openflare-quarantine.*")))
@@ -599,22 +604,24 @@ exec "$TEST_BIN/valkey-server" --bind 127.0.0.1 --port "$TEST_PORT" --unixsocket
             print("PASS late node catches up after missing publication without force sync", flush=True)
             return
 
-        # A healthy AOF stopped under disk pressure must not be reset.
-        # Leave one issued proof unconsumed across the graceful restart.
+        # A healthy broker stays live at the low-space threshold, rather
+        # than risking buffered acknowledged AOF writes on SIGTERM.
         unredeemed = solve(challenge())
         self.set_free(4 * GIB)
-        self.until(lambda: not self.ping(), "Valkey did not stop under pressure")
-        self.assertIsNone(app.poll(), "Control Plane exited during ordinary pressure shutdown")
+        self.until(lambda: self.health() != 0, "Valkey did not report disk pressure")
+        self.assertTrue(self.ping(), "Valkey was stopped despite unflushed writes")
+        self.assertIsNone(app.poll(), "Control Plane exited during ordinary disk pressure")
         # Cap challenges/redeems moved to the primary SQL database, so
         # Redis disk pressure must no longer disable anti-bot issuance.
         proof_without_broker = solve(challenge())
         self.assertEqual(request("cap/redeem", proof_without_broker)[0], 200)
         self.assertEqual(request("cap/redeem", proof_without_broker)[0], 400)
         self.set_free(8 * GIB)
-        self.until(self.ping, "Valkey did not resume after pressure")
+        self.until(lambda: self.health() == 0, "Valkey did not recover after disk pressure")
+        self.assertTrue(self.ping())
         self.until(lambda: request("/readyz")[0] == 200,
-                   "Control Plane readiness did not recover after Valkey restart", timeout=30)
-        self.assertIsNone(app.poll(), "ordinary Valkey restart forced Control Plane exit")
+                   "Control Plane readiness did not recover after disk pressure", timeout=30)
+        self.assertIsNone(app.poll(), "ordinary Valkey pressure forced Control Plane exit")
         self.assertEqual(self.cli("GET", "openflare:valkey:recovery").stdout.strip(), "")
         self.assertEqual(request("cap/redeem", unredeemed)[0], 200)
         self.assertEqual(request("cap/redeem", proof)[0], 400)

@@ -168,7 +168,6 @@ struct NodePayload<'a> {
     telemetry: Option<HostTelemetry>,
 }
 
-
 #[derive(Debug, Deserialize)]
 struct Registration {
     node_id: String,
@@ -667,6 +666,18 @@ impl Runtime {
                         Ok(grant) => {
                             if let Err(error) = offline.activate(grant) {
                                 tracing::warn!(%error, "offline TLS authorization not activated");
+                            }
+                        }
+                        Err(error) if config::is_disk_pressure(&error) => {
+                            tracing::warn!(%error, "TLS offline seal failed; renewing authenticated online keys");
+                            match offline
+                                .authorize_online(&active, &self.keys)
+                                .and_then(|grant| offline.activate(grant))
+                            {
+                                Ok(()) => (),
+                                Err(error) => {
+                                    tracing::warn!(%error, "online TLS authorization not refreshed")
+                                }
                             }
                         }
                         Err(error) => {
@@ -1253,7 +1264,6 @@ impl BackgroundService for Runtime {
         }
     }
 }
-
 
 fn identity_path(state_dir: &Path) -> PathBuf {
     state_dir.join("identity.json")

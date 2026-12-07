@@ -32,7 +32,7 @@ def main(binary):
                 check=True,
             )
             certificates = {}
-            for sequence in (1, 2):
+            for sequence in (1, 2, 3):
                 cert, key = root / f"cert-{sequence}.pem", root / f"key-{sequence}.pem"
                 subprocess.run(
                     ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
@@ -85,15 +85,16 @@ def main(binary):
 
             log_path = root / "edge.log"
             with log_path.open("w") as log:
-                def launch():
+                def launch(*, scope=None, lease=120):
                     return subprocess.Popen(
                         [binary, "run", "--server-url", f"http://127.0.0.1:{server.server_port}",
                          "--token-file", str(token), "--state-dir", str(state),
                          "--http-listen", f"127.0.0.1:{http_port}",
                          "--tls-listen", f"127.0.0.1:{tls_port}", "--ofc-peer-port", "0",
                          "--offline-tls-key-file", str(offline_key),
-                         "--offline-tls-lease-secs", "120"],
+                         "--offline-tls-lease-secs", str(lease)],
                         env={**os.environ, "LD_PRELOAD": str(fault),
+                             **({"OPENFLARE_TEST_SNAPSHOT_SCOPE": scope} if scope else {}),
                              "OPENFLARE_TEST_SNAPSHOT_ROOT": str(state),
                              "OPENFLARE_TEST_SNAPSHOT_ENOSPC": str(marker),
                              "HTTP_PROXY": "http://127.0.0.1:1", "HTTPS_PROXY": "http://127.0.0.1:1",
@@ -162,6 +163,29 @@ def main(binary):
                     server.offline = False
                     wait_for(lambda: serves(2), seconds=30)
                     print("PASS offline cold start survives readiness write pressure and restores HTTPS", flush=True)
+
+                    # Disk pressure limited to the encrypted TLS bundle should
+                    # never block a valid online certificate rotation or
+                    # snapshot publication. The missing sealed bundle can be
+                    # persisted once storage recovers.
+                    edge.kill()
+                    edge.wait(timeout=5)
+                    edge = launch(scope="offline-tls", lease=30)
+                    wait_for(lambda: serves(2), seconds=20)
+                    marker.touch()
+                    server.active = version(3)
+                    wait_for(lambda: current() == 3 and serves(3), seconds=25)
+                    assert not list((state / "offline-tls").glob("3-*.json")),                         "a TLS bundle was persisted despite injected ENOSPC"
+                    print("PASS online HTTPS rotation survives sealed-key write ENOSPC", flush=True)
+                    marker.unlink()
+                    wait_for(lambda: bool(list((state / "offline-tls").glob("3-*.json")))
+                             and serves(3), seconds=35)
+                    edge.kill()
+                    edge.wait(timeout=5)
+                    server.offline = True
+                    edge = launch(lease=30)
+                    wait_for(lambda: serves(3), seconds=20)
+                    print("PASS deferred TLS sealing restores HTTPS after offline restart", flush=True)
                 except Exception:
                     sys.stderr.write(log_path.read_text()[-16000:])
                     raise

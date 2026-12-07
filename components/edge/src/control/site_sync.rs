@@ -223,15 +223,23 @@ impl Runtime {
             let prepared = if let Some(offline) = &self.offline_tls {
                 let identity = super::load_identity(&self.state_dir)?
                     .context("offline TLS requires an enrolled node identity")?;
-                Some(offline.stage(&candidate, &identity.node_id, &self.keys)?)
+                let grant = match offline.stage(&candidate, &identity.node_id, &self.keys) {
+                    Ok(grant) => grant,
+                    Err(error) if config::is_disk_pressure(&error) => {
+                        tracing::warn!(%error, "could not seal offline TLS keys; authorizing current online keys only");
+                        offline.authorize_online(&candidate, &self.keys)?
+                    }
+                    Err(error) => return Err(error),
+                };
+                Some(grant)
             } else {
                 None
             };
             let previous = self.state.current();
             if let Err(error) = self.state.commit(&self.state_dir, candidate) {
-                if let (Some(offline), Some(grant)) = (&self.offline_tls, prepared.as_ref()) {
-                    offline.discard_failed_candidate(grant, previous.as_deref());
-                }
+                // The new snapshot might already have been renamed into place
+                // before its parent-directory fsync reported an error. Retain
+                // the matching encrypted keys so a cold restart can recover.
                 return Err(error);
             }
             if let (Some(offline), Some(grant)) = (&self.offline_tls, prepared) {
@@ -241,7 +249,8 @@ impl Runtime {
                 }
             }
             Ok(())
-        }.await;
+        }
+        .await;
         // Hydration can stage a new digest, but only the actually applied
         // snapshot owns keys after the attempt (including on ENOSPC).
         if let Some(active) = self.state.current() {

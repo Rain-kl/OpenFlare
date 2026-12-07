@@ -62,6 +62,19 @@ func (b *localBackend) Put(ctx context.Context, key string, body io.Reader, size
 	if err := os.Rename(file.Name(), path); err != nil {
 		return PutResult{}, err
 	}
+	// Persist the renamed directory entry as well as the object contents.
+	// A successful file.Sync alone does not make the rename crash-durable.
+	parent, err := os.Open(filepath.Dir(path)) //nolint:gosec // directory is inside the validated local root.
+	if err != nil {
+		return PutResult{}, err
+	}
+	if err := parent.Sync(); err != nil {
+		_ = parent.Close()
+		return PutResult{}, err
+	}
+	if err := parent.Close(); err != nil {
+		return PutResult{}, err
+	}
 	return PutResult{Key: filepath.ToSlash(key)}, nil
 }
 

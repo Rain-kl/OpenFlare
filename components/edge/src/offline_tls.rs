@@ -219,6 +219,41 @@ impl OfflineTls {
         })
     }
 
+    /// Authorize only the current authenticated Controller snapshot and the
+    /// memory-resident keys. Used when disk pressure prevents sealing the
+    /// offline copy; an online configuration must not depend on writable disk.
+    pub(crate) fn authorize_online(
+        &self,
+        config: &AppliedConfig,
+        keys: &CertificateKeyRing,
+    ) -> Result<Grant> {
+        ensure!(
+            !self.0.revoked.load(Ordering::Acquire),
+            "offline TLS authorization was revoked"
+        );
+        let generation = keys.generation()?;
+        let now = now_secs()?;
+        for (cert_id, digest) in config.certificate_digests() {
+            let cert = config
+                .certificate_by_id(cert_id)
+                .context("offline TLS certificate missing")?;
+            if certificate_valid(cert, now) {
+                keys.get(cert_id, &digest)
+                    .context("online TLS certificate key is not hydrated")?;
+            }
+        }
+        ensure!(
+            keys.generation()? == generation && !self.0.revoked.load(Ordering::Acquire),
+            "online TLS key generation changed"
+        );
+        self.grant(
+            config.release_sequence,
+            &config.payload_checksum,
+            now,
+            now.saturating_add(self.0.lease_secs),
+        )
+    }
+
     /// The caller must have obtained a successful authenticated controller response.
     /// Stage a generation before committing its corresponding public snapshot.
     pub(crate) fn stage(
@@ -246,10 +281,11 @@ impl OfflineTls {
             let cert = config
                 .certificate_by_id(cert_id)
                 .context("missing snapshot certificate")?;
-            ensure!(
-                certificate_valid(cert, now),
-                "offline TLS certificate is outside its validity window"
-            );
+            if !certificate_valid(cert, now) {
+                // An expired or not-yet-valid certificate must not disable
+                // offline TLS renewal for unrelated, still-valid sites.
+                continue;
+            }
             let key = keys
                 .get(cert_id, &digest)
                 .context("offline TLS certificate key is not hydrated")?;
@@ -310,28 +346,6 @@ impl OfflineTls {
             now,
             deadline,
         )
-    }
-
-    pub(crate) fn discard_failed_candidate(
-        &self,
-        candidate: &Grant,
-        active: Option<&AppliedConfig>,
-    ) {
-        if active.is_some_and(|active| {
-            active.release_sequence == candidate.sequence
-                && active.payload_checksum == candidate.digest
-        }) {
-            return;
-        }
-        let path = self
-            .0
-            .directory
-            .join(format!("{}-{}.json", candidate.sequence, candidate.digest));
-        if let Err(error) = fs::remove_file(path) {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                tracing::warn!(%error, "could not discard uncommitted offline TLS generation");
-            }
-        }
     }
 
     pub(crate) fn activate(&self, grant: Grant) -> Result<()> {
@@ -437,29 +451,33 @@ impl OfflineTls {
             bundle.authorized_at,
             bundle.expires_at,
         )?;
-        ensure!(
-            bundle.keys.len() == config.certificate_digests().len(),
-            "offline TLS certificate set is incomplete"
-        );
-        let generation = keys.generation()?;
-        for (cert_id, digest) in config.certificate_digests() {
-            let mut item = bundle
-                .keys
-                .remove(&cert_id)
-                .context("offline TLS certificate missing")?;
+        let digests: HashMap<_, _> = config.certificate_digests().into_iter().collect();
+        for (cert_id, item) in &bundle.keys {
             ensure!(
-                item.digest == digest,
+                digests.get(cert_id) == Some(&item.digest),
                 "offline TLS certificate digest mismatch"
             );
+        }
+        let generation = keys.generation()?;
+        let now = now_secs()?;
+        for (cert_id, digest) in &digests {
             let cert = config
-                .certificate_by_id(cert_id)
+                .certificate_by_id(*cert_id)
                 .context("offline TLS certificate missing")?;
+            if !certificate_valid(cert, now) {
+                continue;
+            }
+            // Some certificates may not have been valid when the authenticated
+            // bundle was issued. Their absent keys cannot block valid sites.
+            let Some(mut item) = bundle.keys.remove(cert_id) else {
+                continue;
+            };
             ensure!(
-                certificate_valid(cert, now_secs()?),
-                "offline TLS certificate expired"
+                item.digest == *digest,
+                "offline TLS certificate digest mismatch"
             );
             let pem = Zeroizing::new(std::mem::take(&mut item.private_key_pem));
-            keys.install(generation, cert_id, cert, pem)?;
+            keys.install(generation, *cert_id, cert, pem)?;
         }
         self.activate(grant)?;
         Ok(())
@@ -498,14 +516,63 @@ impl OfflineTls {
         }
     }
 
+    fn persisted_previous_bundle(&self) -> Result<Option<PathBuf>> {
+        #[derive(Deserialize)]
+        struct Revision {
+            release_sequence: i64,
+            payload_checksum: String,
+        }
+
+        let state_dir = self
+            .0
+            .directory
+            .parent()
+            .context("offline TLS storage has no state directory")?;
+        let path = state_dir.join("snapshot.previous.json");
+        let data = match Self::read_bundle_file(&path) {
+            Ok(data) => data,
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|err| err.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                return Ok(None)
+            }
+            Err(error) => return Err(error),
+        };
+        let revision: Revision = serde_json::from_slice(&data)?;
+        ensure!(
+            revision.payload_checksum.len() == 64
+                && revision
+                    .payload_checksum
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit()),
+            "previous TLS snapshot checksum is invalid"
+        );
+        Ok(Some(self.0.directory.join(format!(
+            "{}-{}.json",
+            revision.release_sequence, revision.payload_checksum
+        ))))
+    }
+
     pub(crate) fn prune(&self, active: &AppliedConfig, previous: Option<&AppliedConfig>) {
         if let Err(error) = self.ensure_private_dir(false) {
             tracing::warn!(%error, "could not verify offline TLS storage before pruning");
             return;
         }
+        let disk_previous = match self.persisted_previous_bundle() {
+            Ok(previous) => previous,
+            Err(error) => {
+                // A missing, unreadable or damaged rollback snapshot must
+                // never cause deletion of potentially required TLS keys.
+                tracing::warn!(%error, "could not verify rollback snapshot before TLS pruning");
+                return;
+            }
+        };
         let keep = [
             Some(self.bundle_path(active)),
             previous.map(|config| self.bundle_path(config)),
+            disk_previous,
         ];
         if let Ok(entries) = fs::read_dir(&self.0.directory) {
             for entry in entries.flatten() {
@@ -630,6 +697,37 @@ mod tests {
             .unwrap();
         std::os::unix::fs::symlink(root.path(), state.join("offline-tls")).unwrap();
         assert!(store.ensure_private_dir(true).is_err());
+    }
+
+    #[test]
+    fn retained_tls_bundle_follows_persisted_previous_snapshot() {
+        let (root, key) = fixture();
+        let state = root.path().join("state");
+        fs::create_dir(&state).unwrap();
+        let store = OfflineTls::open(&state, Some(&key), 3600, "https://panel.test")
+            .unwrap()
+            .unwrap();
+        let digest = "a".repeat(64);
+        let backup = state.join("snapshot.previous.json");
+        fs::write(
+            &backup,
+            serde_json::to_vec(&serde_json::json!({
+                "release_sequence": 7, "payload_checksum": digest
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::set_permissions(&backup, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(
+            store.persisted_previous_bundle().unwrap(),
+            Some(
+                state
+                    .join("offline-tls")
+                    .join(format!("7-{}.json", "a".repeat(64)))
+            )
+        );
+        fs::write(&backup, "invalid JSON").unwrap();
+        assert!(store.persisted_previous_bundle().is_err());
     }
 
     #[test]

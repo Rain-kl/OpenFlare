@@ -163,6 +163,35 @@ class ValkeyStorageModeTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("requires OPENFLARE_VALKEY_MODE=AOF", result.stderr)
 
+    def test_aof_recovery_distinguishes_ambiguous_io_from_format_corruption(self):
+        # Execute exactly the shell function used by the recovery script,
+        # without invoking its destructive top-level recovery workflow.
+        source = (ROOT / "scripts" / "valkey-lifecycle.sh").read_text()
+        start = source.index("confirmed_corruption() {")
+        end = source.index("\n}\n", start) + len("\n}")
+        declaration = source[start:end]
+        with tempfile.TemporaryDirectory(prefix="valkey-aof-classification-") as root:
+            directory = Path(root)
+            (directory / "appendonly.aof").write_bytes(b"not a real dataset")
+            checker = directory / "valkey-check-aof"
+            for output, expected in (
+                ("AOF appendonly.aof is not valid. Use the --fix option to try fixing it.", 1),
+                ("Failed to read from AOF appendonly.aof, aborting...", 1),
+                ("AOF appendonly.aof format error", 0),
+            ):
+                with self.subTest(output=output):
+                    checker.write_text(
+                        "#!/bin/sh\nprintf '%s\\n' " + repr(output) + "\nexit 1\n"
+                    )
+                    checker.chmod(0o700)
+                    result = subprocess.run(
+                        ["/bin/sh", "-c", declaration + "\nconfirmed_corruption"],
+                        cwd=directory,
+                        env={"PATH": f"{directory}:{os.environ['PATH']}"},
+                        capture_output=True, text=True, timeout=5,
+                    )
+                    self.assertEqual(result.returncode, expected, result.stderr)
+
     def test_compose_stacks_forward_mode_and_keep_existing_volume(self):
         for name, volume in [
             ("docker-compose.yaml", "openflare_redis_data:/data"),

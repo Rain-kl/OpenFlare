@@ -20,7 +20,10 @@ int fsync(int fd) {
                 path[len] = '\0';
                 size_t prefix = strlen(root);
                 const char *filename = strrchr(path, '/');
+                const char *scope = getenv("OPENFLARE_TEST_SNAPSHOT_SCOPE");
                 if (strncmp(path, root, prefix) == 0 && path[prefix] == '/' &&
+                    (!scope || strcmp(scope, "offline-tls") != 0 ||
+                     strncmp(path + prefix + 1, "offline-tls/", 12) == 0) &&
                     filename != NULL && strncmp(filename + 1, ".tmp", 4) == 0) {
                     errno = ENOSPC;
                     return -1;

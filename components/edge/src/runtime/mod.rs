@@ -133,6 +133,12 @@ pub async fn announce_ready(
                 // document is temporarily unwritable. Do not confirm an update
                 // or notify systemd until the document has been persisted.
                 tracing::warn!(%error, "could not persist Edge readiness; will retry");
+                // Type=notify services have a finite TimeoutStartSec. Keep a
+                // running, snapshot-backed data plane alive without declaring
+                // READY until ready.json has been durably persisted.
+                if let Err(notify_error) = extend_systemd_startup() {
+                    tracing::warn!(%notify_error, "cannot extend systemd startup deadline");
+                }
                 tokio::time::sleep(Duration::from_secs(3)).await;
             }
             Err(error) => return Err(error),
@@ -145,6 +151,16 @@ pub async fn announce_ready(
 
 #[cfg(target_os = "linux")]
 fn notify_systemd() -> Result<()> {
+    notify_systemd_message(b"READY=1\nSTATUS=Pingora configuration active")
+}
+
+#[cfg(target_os = "linux")]
+fn extend_systemd_startup() -> Result<()> {
+    notify_systemd_message(b"EXTEND_TIMEOUT_USEC=30000000\nSTATUS=Waiting for disk space")
+}
+
+#[cfg(target_os = "linux")]
+fn notify_systemd_message(message: &[u8]) -> Result<()> {
     use std::os::linux::net::SocketAddrExt;
     use std::os::unix::{
         ffi::OsStrExt,
@@ -157,13 +173,16 @@ fn notify_systemd() -> Result<()> {
         Some(name) => SocketAddr::from_abstract_name(name),
         None => SocketAddr::from_pathname(&socket),
     }?;
-    UnixDatagram::unbound()?
-        .send_to_addr(b"READY=1\nSTATUS=Pingora configuration active", &addr)?;
+    UnixDatagram::unbound()?.send_to_addr(message, &addr)?;
     Ok(())
 }
 
 #[cfg(not(target_os = "linux"))]
 fn notify_systemd() -> Result<()> {
+    Ok(())
+}
+#[cfg(not(target_os = "linux"))]
+fn extend_systemd_startup() -> Result<()> {
     Ok(())
 }
 

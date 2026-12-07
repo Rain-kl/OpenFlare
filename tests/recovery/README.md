@@ -13,7 +13,7 @@ tests/recovery/run_native_acceptance.sh
 
 For unpacked PostgreSQL distributions, `POSTGRES_TEST_LD_LIBRARY_PATH` can specify the matching shared libraries. `POSTGRES_TEST_NSS_WRAPPER` is available for isolated environments without a passwd entry for the current UID. `NATIVE_TEST_CC` selects the C compiler.
 
-The runner builds the current Control Plane, injects ENOSPC for fixture AOF writes and exercises disk-pressure waiting, normal shutdown/restart, corruption quarantine, interrupted recovery and task reconciliation with PostgreSQL. Disk-pressure tests use controlled fixtures rather than filling the host filesystem.
+The runner builds the current Control Plane, injects ENOSPC for fixture AOF writes and exercises cold-start space waiting, an unhealthy but still running broker during disk pressure, corruption quarantine, disk-verified recovery markers, interrupted recovery and task reconciliation with PostgreSQL. Disk-pressure tests use controlled fixtures rather than filling the host filesystem.
 
 The optional root-level Compose overlay is not required for these tests. It is for a dedicated rebuildable broker and a single fused server started with `all --recover-valkey` only; see the troubleshooting guide for constraints. The native server suite does not validate container builds.
 

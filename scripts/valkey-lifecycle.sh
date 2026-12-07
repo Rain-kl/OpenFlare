@@ -72,7 +72,9 @@ confirmed_corruption() {
         return 1
     fi
     if report=$("$checker" "$file" 2>&1); then return 1; fi
-    printf '%s\n' "$report" | grep -Eq '^AOF .* (format error|is not valid\. Use the --fix option)|Invalid AOF manifest file format|RDB CRC error|Wrong signature trying to load DB from file'
+    # A generic "is not valid" can also follow a short read caused by EIO.
+    # Only explicit format/signature/checksum failures permit quarantine.
+    printf '%s\n' "$report" | grep -Eq '^AOF .* format error|Invalid AOF manifest file format|RDB CRC error|Wrong signature trying to load DB from file'
 }
 
 # A completed quarantine marker proves that any files back at the active
@@ -147,6 +149,29 @@ recover() {
     wait "$pid" || return 1
     pid=
     sync appendonlydir . || return 1
+    # A successful SET and shutdown do not prove the event was durably
+    # persisted. Reload the private AOF from disk before publishing it.
+    docker-entrypoint.sh valkey-server --appendonly yes --aof-load-truncated no \
+        --shutdown-on-sigterm nosave --port 0 --unixsocket "$recovery_socket" \
+        --unixsocketperm 700 &
+    pid=$!
+    attempts=0
+    until [ "$(timeout 3 valkey-cli -s "$recovery_socket" --raw ping 2>/dev/null || :)" = PONG ]; do
+        if ! kill -0 "$pid" 2>/dev/null || [ "$attempts" -ge 60 ]; then
+            return 1
+        fi
+        attempts=$((attempts + 1))
+        sleep 1
+    done
+    actual=$(timeout 5 valkey-cli -s "$recovery_socket" -e --raw GET "$recovery_key") || return 1
+    if [ "$actual" != "$archive" ]; then
+        echo '[valkey-lifecycle] recovery event missing from reloaded AOF; refusing publication' >&2
+        return 1
+    fi
+    timeout 30 valkey-cli -s "$recovery_socket" -e SHUTDOWN NOSAVE || return 1
+    wait "$pid" || return 1
+    pid=
+    sync appendonlydir . || return 1
     # Keep the original persistence and event together, on the same filesystem.
     # An empty reserved archive is replaced atomically by the pending directory.
     mv -T "$pending" "$archive" || return 1
@@ -175,14 +200,17 @@ while :; do
     pid=$!
     pressure=false
     while kill -0 "$pid" 2>/dev/null; do
-        if [ "$pressure" = true ] || ! space_ok stop; then
+        if ! space_ok stop; then
             if [ "$pressure" = false ]; then
-                echo '[valkey-lifecycle] disk reserve low; requesting graceful AOF shutdown' >&2
+                echo '[valkey-lifecycle] disk reserve low; leaving Valkey running to preserve buffered AOF writes' >&2
                 pressure=true
             fi
-            # SIGTERM requests native graceful shutdown, not forced termination.
-            kill -TERM "$pid" 2>/dev/null || :
+        elif [ "$pressure" = true ]; then
+            echo '[valkey-lifecycle] disk reserve restored' >&2
+            pressure=false
         fi
+        # Never proactively terminate a live broker under ENOSPC. Valkey may
+        # exit 0 even when it cannot flush previously acknowledged AOF writes.
         sleep 5
     done
     status=0
@@ -197,7 +225,9 @@ while :; do
             sleep 30
             exit "$status"
         fi
-    elif [ "$pressure" = false ]; then
+    else
+        # Explicit clean stops are managed by the caller. Restart only after
+        # a non-zero fault with confirmed corruption and reconciled ownership.
         exit 0
     fi
     wait_for_space resume
