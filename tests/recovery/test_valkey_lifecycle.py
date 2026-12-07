@@ -292,7 +292,8 @@ exit "$status"
         self.assertEqual(self.cli("SET", "guard:durable", "before").stdout.strip(), "OK")
         marker.touch()
         try:
-            self.cli("SET", "guard:pressure", "fixture")
+            acknowledged = self.cli("SET", "guard:pressure", "fixture")
+            self.assertEqual(acknowledged.stdout.strip(), "OK", acknowledged.stderr)
             self.until(lambda: "aof_last_write_status:err" in self.cli("INFO", "persistence").stdout,
                        "Valkey did not report the injected AOF write ENOSPC")
             self.assertNotEqual(self.health(), 0)
@@ -315,8 +316,18 @@ exit "$status"
                    "Valkey did not resume AOF writes", timeout=30)
         self.until(lambda: self.health() == 0, "Valkey health did not recover", timeout=60)
         self.assertEqual(self.cli("GET", "guard:durable").stdout.strip(), "before")
+        self.assertEqual(self.cli("GET", "guard:pressure").stdout.strip(), "fixture")
         self.assertEqual(self.cli("SET", "guard:after", "after").stdout.strip(), "OK")
         self.assertFalse(list(self.data.glob(".openflare-quarantine.*")))
+        # A previously acknowledged write must remain durable across a real
+        # broker restart after the AOF write failure and recovery.
+        self.stop()
+        self.assertEqual(self.process.returncode, 0)
+        self.start()
+        self.until(self.ping, "Valkey did not restart from recovered AOF", timeout=60)
+        self.assertEqual(self.cli("GET", "guard:durable").stdout.strip(), "before")
+        self.assertEqual(self.cli("GET", "guard:pressure").stdout.strip(), "fixture")
+        self.assertEqual(self.cli("GET", "guard:after").stdout.strip(), "after")
 
     @unittest.skipUnless(os.environ.get("OPENFLARE_TEST_BIN"), "set OPENFLARE_TEST_BIN for the full process integration")
     def test_control_plane_recovers_after_corruption(self):
