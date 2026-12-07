@@ -653,4 +653,128 @@ mod tests {
             b.revoke();
         }
     }
+
+    #[tokio::test]
+    async fn revoked_or_removed_grpc_peer_cannot_reuse_established_connection() {
+        let cfg = MeshConfig {
+            cache_transport: TransportKind::Grpc,
+            compute_transport: TransportKind::Quic,
+            tunnel_transport: TransportKind::Quic,
+            bind_grpc: true,
+            bind_quic: false,
+        };
+        let a = Mesh::bind("node-a", 0, cfg.clone()).unwrap();
+        let b = Mesh::bind("node-b", 0, cfg).unwrap();
+
+        let router_a = Arc::new(RpcRouter::new().register("ofc.v1", Arc::new(EchoRpc)));
+        let router_b = Arc::new(RpcRouter::new().register("ofc.v1", Arc::new(EchoRpc)));
+        tokio::spawn(a.clone().run(router_a, Arc::new(NoopRelayHandler)));
+        tokio::spawn(b.clone().run(router_b, Arc::new(NoopRelayHandler)));
+
+        let entry_b = peer_entry_for_test(&b).unwrap();
+        let entry_a = peer_entry_for_test(&a).unwrap();
+        a.reconcile_peers(vec![entry_b.clone()]).await.unwrap();
+        b.reconcile_peers(vec![entry_a.clone()]).await.unwrap();
+
+        let candidate = tokio::time::timeout(Duration::from_secs(6), async {
+            loop {
+                if let Ok(routes) = a.select_routes(&RouteFilter {
+                    channel: ChannelKind::CacheRpc,
+                    targets: None,
+                    max_rtt: Some(Duration::from_millis(50)),
+                    max_hops: 1,
+                    required_capability: Some(Capability::Cache),
+                }) {
+                    return routes.into_iter().next().unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+        })
+        .await
+        .expect("node-b should become eligible");
+
+        let ok = a
+            .invoke_rpc(
+                &candidate,
+                ChannelKind::CacheRpc,
+                RpcRequest {
+                    service: "ofc.v1".into(),
+                    method: "echo".into(),
+                    payload: Bytes::from_static(b"ok"),
+                    metadata: Default::default(),
+                },
+                Duration::from_millis(100),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok.payload.as_ref(), b"ok");
+
+        // Remove node-a from node-b while node-a keeps its established HTTP/2 channel.
+        b.reconcile_peers(Vec::new()).await.unwrap();
+        let removed_err = a
+            .invoke_rpc(
+                &candidate,
+                ChannelKind::CacheRpc,
+                RpcRequest {
+                    service: "ofc.v1".into(),
+                    method: "echo".into(),
+                    payload: Bytes::from_static(b"after-remove"),
+                    metadata: Default::default(),
+                },
+                Duration::from_millis(200),
+            )
+            .await;
+        assert!(
+            removed_err.is_err(),
+            "removed peer must not reuse established gRPC HTTP/2 connection"
+        );
+
+        // Restore bidirectional membership, confirm RPC works again, then revoke node-b.
+        b.reconcile_peers(vec![entry_a]).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(6), async {
+            loop {
+                if a.invoke_rpc(
+                    &candidate,
+                    ChannelKind::CacheRpc,
+                    RpcRequest {
+                        service: "ofc.v1".into(),
+                        method: "echo".into(),
+                        payload: Bytes::from_static(b"restored"),
+                        metadata: Default::default(),
+                    },
+                    Duration::from_millis(100),
+                )
+                .await
+                .is_ok()
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(40)).await;
+            }
+        })
+        .await
+        .expect("restored membership should allow RPC again");
+
+        b.revoke();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        let revoked_err = a
+            .invoke_rpc(
+                &candidate,
+                ChannelKind::CacheRpc,
+                RpcRequest {
+                    service: "ofc.v1".into(),
+                    method: "echo".into(),
+                    payload: Bytes::from_static(b"after-revoke"),
+                    metadata: Default::default(),
+                },
+                Duration::from_millis(200),
+            )
+            .await;
+        assert!(
+            revoked_err.is_err(),
+            "revoked node must reject RPCs on existing HTTP/2 connections"
+        );
+
+        a.revoke();
+    }
 }
