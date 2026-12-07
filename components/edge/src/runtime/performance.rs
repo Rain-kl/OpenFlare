@@ -76,7 +76,7 @@ pub(crate) struct Startup {
     pub ipv6_only: bool,
     pub dscp: u8,
     #[serde(flatten)]
-    pub ofc: crate::ofc::Settings,
+    pub ofc: openflare_ofc::Settings,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]

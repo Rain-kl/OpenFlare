@@ -2154,7 +2154,6 @@ dependencies = [
 name = "openflare-edge"
 version = "0.1.3"
 dependencies = [
- "TinyUFO",
  "anyhow",
  "async-trait",
  "base64 0.22.1",
@@ -2173,6 +2172,7 @@ dependencies = [
  "maxminddb",
  "openflare-compute-call",
  "openflare-mesh",
+ "openflare-ofc",
  "openflare-probe",
  "openflare-rathole-client",
  "openflare-relay",
@@ -2185,7 +2185,6 @@ dependencies = [
  "rand 0.8.8",
  "regex",
  "reqwest",
- "rustix",
  "rustls 0.23.46",
  "same-file",
  "semver",
@@ -2243,6 +2242,24 @@ dependencies = [
  "tonic",
  "tower",
  "tower-service",
+ "tracing",
+]
+
+[[package]]
+name = "openflare-ofc"
+version = "0.1.0"
+dependencies = [
+ "TinyUFO",
+ "anyhow",
+ "async-trait",
+ "bytes",
+ "lru",
+ "openflare-mesh",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
  "tracing",
 ]
 

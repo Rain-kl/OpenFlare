@@ -1,0 +1,23 @@
+[package]
+name = "openflare-ofc"
+version = "0.1.0"
+edition = "2021"
+description = "OpenFlare Cache (OFC): shared memory, 2-queue segment disk cache, volume ledger, singleflight, and regional peer fill"
+license = "AGPL-3.0-only"
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+bytes = "1"
+lru = "0.18"
+openflare-mesh = { path = "../mesh" }
+rustix = { version = "1.1", features = ["fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tinyufo = { package = "TinyUFO", version = "0.9.1" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1"
+
+[dev-dependencies]
+tempfile = "3"

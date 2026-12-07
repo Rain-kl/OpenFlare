@@ -1,4 +1,5 @@
-use crate::{config::SnapshotStore, ofc::peer::CachePeers};
+use crate::config::SnapshotStore;
+use openflare_ofc::peer::CachePeers;
 pub(crate) use compute::read_control_body;
 use compute::{decode_bounded_response, ApiResponse, RetryDelay};
 pub(crate) use openflare_compute_call::control as compute;
@@ -56,7 +57,7 @@ pub struct Runtime {
     pages_ofpd: crate::pages::ofpd::Reader,
     mesh: Arc<OnceLock<Arc<Mesh>>>,
     cache_peers: CachePeers,
-    block_cache: Arc<crate::ofc::Cache>,
+    block_cache: Arc<openflare_ofc::Cache>,
     keys: CertificateKeyRing,
     client: Client,
     access_logs: AccessLogSpool,
@@ -244,11 +245,11 @@ impl Runtime {
             .policy
             .settings
             .as_ref()
-            .map_or_else(crate::ofc::Settings::default, |settings| {
+            .map_or_else(openflare_ofc::Settings::default, |settings| {
                 settings.startup.ofc
             });
         let cache_peers = CachePeers::default();
-        let block_cache = Arc::new(crate::ofc::Cache::new(ofc, Default::default()));
+        let block_cache = Arc::new(openflare_ofc::Cache::new(ofc, Default::default()));
         let pages_ofpd = crate::pages::ofpd::Reader::open(
             &state_dir,
             base_url.clone(),
@@ -356,7 +357,7 @@ impl Runtime {
         self.mesh.clone()
     }
 
-    pub(crate) fn block_cache(&self) -> Arc<crate::ofc::Cache> {
+    pub(crate) fn block_cache(&self) -> Arc<openflare_ofc::Cache> {
         self.block_cache.clone()
     }
 
@@ -418,7 +419,7 @@ impl Runtime {
             } else {
                 match bind_mesh_with_retry(&identity.node_id, peer_port).await {
                     Ok(mesh) => {
-                        let peers = Arc::new(crate::ofc::peer::RegionalCache::new(
+                        let peers = Arc::new(openflare_ofc::peer::RegionalCache::new(
                             mesh.clone(),
                             Arc::new(authenticated.pages_ofpd.clone()),
                         ));

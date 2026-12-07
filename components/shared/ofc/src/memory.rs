@@ -6,7 +6,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 const UNIT: usize = 4 << 10;
 
-pub(super) struct Memory {
+pub(crate) struct Memory {
     cache: TinyUfo<BlockKey, CachedBlock>,
     capacity: Arc<Semaphore>,
 }
@@ -29,7 +29,7 @@ impl AsRef<[u8]> for PinnedBlock {
 }
 
 impl Memory {
-    pub(super) fn new(capacity: usize) -> Option<Self> {
+    pub(crate) fn new(capacity: usize) -> Option<Self> {
         let capacity = capacity / UNIT;
         let usable = capacity.checked_sub(BLOCK_SIZE / UNIT)?;
         Some(Self {
@@ -38,13 +38,13 @@ impl Memory {
         })
     }
 
-    pub(super) fn get(&self, key: &BlockKey) -> Option<Bytes> {
+    pub(crate) fn get(&self, key: &BlockKey) -> Option<Bytes> {
         let block = self.cache.get(key)?;
         // TinyUFO indexes by a 64-bit hash. Confirm the complete block identity.
         (block.key == *key).then_some(block.bytes)
     }
 
-    pub(super) fn insert(&self, key: BlockKey, bytes: &Bytes) -> Option<Bytes> {
+    pub(crate) fn insert(&self, key: BlockKey, bytes: &Bytes) -> Option<Bytes> {
         if bytes.is_empty() || bytes.len() > BLOCK_SIZE || bytes.len() != key.length as usize {
             return None;
         }
