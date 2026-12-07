@@ -1,7 +1,7 @@
 use super::{
     format::{Digest, Span},
     origin::Origin,
-    Release,
+    ReadSource, Release,
 };
 use openflare_ofc::peer::{Kind, Part, RegionalCache};
 use anyhow::Result;
@@ -21,7 +21,14 @@ const MAX_PENDING: usize = 64;
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 struct Key(u64, Digest, u64, u32);
 
-type Fetch = OnceCell<Result<Bytes, Arc<str>>>;
+#[derive(Clone, Copy)]
+enum FetchSource {
+    Local,
+    Peer,
+    Origin,
+}
+
+type Fetch = OnceCell<Result<(Bytes, FetchSource), Arc<str>>>;
 
 pub(super) struct Metadata {
     cache: Mutex<Cache>,
@@ -52,6 +59,7 @@ impl Metadata {
         release: &Release,
         span: Span,
         regional: Option<&RegionalCache>,
+        source: Option<&ReadSource>,
     ) -> Result<Bytes> {
         let key = Key(release.project_id, span.digest, span.offset, span.size);
         if let Some(bytes) = self.get(&key) {
@@ -61,7 +69,7 @@ impl Metadata {
         let result = fetch
             .get_or_init(|| async {
                 if let Some(bytes) = self.get(&key) {
-                    return Ok(bytes);
+                    return Ok((bytes, FetchSource::Local));
                 }
                 let object = release.peer_object(Kind::Index).ok();
                 let mut cached = None;
@@ -75,20 +83,32 @@ impl Metadata {
                         .fetch(object, &[part], 1, |_, bytes| cached = Some(bytes))
                         .await;
                 }
-                let bytes = match cached {
-                    Some(bytes) => bytes,
-                    None => origin
-                        .metadata(release, span)
-                        .await
-                        .map_err(|error| Arc::<str>::from(error.to_string()))?,
+                let (bytes, fetched_from) = match cached {
+                    Some(bytes) => (bytes, FetchSource::Peer),
+                    None => (
+                        origin
+                            .metadata(release, span)
+                            .await
+                            .map_err(|error| Arc::<str>::from(error.to_string()))?,
+                        FetchSource::Origin,
+                    ),
                 };
                 self.insert(key, bytes.clone());
-                Ok(bytes)
+                Ok((bytes, fetched_from))
             })
             .await;
         self.clear_pending(&key, &fetch);
         match result {
-            Ok(bytes) => Ok(bytes.clone()),
+            Ok((bytes, fetched_from)) => {
+                if let Some(tracker) = source {
+                    match fetched_from {
+                        FetchSource::Local => {}
+                        FetchSource::Peer => tracker.mark_peer(),
+                        FetchSource::Origin => tracker.mark_origin(),
+                    }
+                }
+                Ok(bytes.clone())
+            }
             Err(error) => Err(anyhow::anyhow!("{error}")),
         }
     }
@@ -173,7 +193,7 @@ mod tests {
 
         let first = meta.join_fetch(key).unwrap();
         let first_res = first
-            .get_or_init(|| async { Err::<Bytes, Arc<str>>(Arc::from("transient error")) })
+            .get_or_init(|| async { Err::<(Bytes, FetchSource), Arc<str>>(Arc::from("transient error")) })
             .await;
         assert!(first_res.is_err());
 
@@ -182,9 +202,14 @@ mod tests {
         let second = meta.join_fetch(key).unwrap();
         assert!(!Arc::ptr_eq(&first, &second));
         let second_res = second
-            .get_or_init(|| async { Ok::<Bytes, Arc<str>>(Bytes::from_static(b"recovered")) })
+            .get_or_init(|| async {
+                Ok::<(Bytes, FetchSource), Arc<str>>((
+                    Bytes::from_static(b"recovered"),
+                    FetchSource::Origin,
+                ))
+            })
             .await;
-        assert_eq!(second_res.as_ref().unwrap().as_ref(), b"recovered");
+        assert_eq!(second_res.as_ref().unwrap().0.as_ref(), b"recovered");
         drop(first);
     }
 }

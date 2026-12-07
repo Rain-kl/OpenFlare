@@ -717,7 +717,17 @@ fn variance_with(meta: &CacheMeta, values: impl Fn(&str) -> Vec<u8>) -> Option<H
 
 pub(super) fn status(session: &Session) -> &'static str {
     match session.cache.phase() {
-        CachePhase::Hit => "HIT",
+        CachePhase::Hit => {
+            if session
+                .cache
+                .maybe_cache_meta()
+                .is_some_and(|meta| meta.extensions().get::<ofc::RemoteMeshHit>().is_some())
+            {
+                "HIT_MESH"
+            } else {
+                "HIT"
+            }
+        }
         CachePhase::Miss => "MISS",
         CachePhase::Stale => "STALE",
         CachePhase::StaleUpdating => "UPDATING",

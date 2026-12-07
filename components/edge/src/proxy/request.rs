@@ -307,6 +307,7 @@ impl ProxyService {
                 &self.pages_ofpd,
                 ctx.pow_cookie.as_deref(),
                 ctx.response_rate,
+                &mut ctx.pages_cache_status,
             )
             .await?
             {

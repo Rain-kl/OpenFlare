@@ -23,16 +23,17 @@ import (
 )
 
 const (
-	ofcNeighborsKey  = "ofc-neighbors.v1"
-	ofcPeerLifetime  = 30 * time.Second
-	maxOFCReports    = 32
-	maxOFCRTTMicros  = 10 * 1_000_000
-	fullMeshMaxNodes = 25
-	maxMeshPeers     = 24
-	nearestPeerQuota = 8
-	ringSideQuota    = 6
-	lsdbCacheTTL     = 3 * time.Second
-	maxMeshNodeFetch = 512
+	ofcNeighborsKey         = "ofc-neighbors.v1"
+	ofcPeerLifetime         = 30 * time.Second
+	maxOFCReports           = 32
+	maxOFCRTTMicros         = 10 * 1_000_000
+	fullMeshMaxNodes        = 25
+	maxMeshPeers            = 24
+	nearestPeerQuota        = 6
+	ringSideQuota           = 6
+	discoveryRotationPeriod = 2 * time.Minute
+	lsdbCacheTTL            = 3 * time.Second
+	maxMeshNodeFetch        = 512
 )
 
 type meshSnapshotEntry struct {
@@ -204,7 +205,7 @@ func describeOFCNeighbors(ctx context.Context, node *cpnode.OpenFlareNode) (map[
 	if err != nil {
 		return nil, err
 	}
-	neighbors := selectMeshNeighbors(node.NodeID, snapshot.publicNodes, snapshot.lsdbEdges)
+	neighbors := selectMeshNeighborsAt(node.NodeID, snapshot.publicNodes, snapshot.lsdbEdges, time.Now().UTC())
 	resource, err := inlineResource(neighbors, "")
 	return map[string]configResource{ofcNeighborsKey: resource}, err
 }
@@ -212,6 +213,10 @@ func describeOFCNeighbors(ctx context.Context, node *cpnode.OpenFlareNode) (map[
 // selectMeshNeighbors computes a symmetric peer subset for `selfID`, returning a full mesh when
 // `len(nodes) <= fullMeshMaxNodes` (25) and a bounded small-world topology (`<= maxMeshPeers` = 24) above that.
 func selectMeshNeighbors(selfID string, nodes []cpnode.OpenFlareNode, edges []protocol.OFCGraphEdge) []protocol.OFCNeighbor {
+	return selectMeshNeighborsAt(selfID, nodes, edges, time.Now().UTC())
+}
+
+func selectMeshNeighborsAt(selfID string, nodes []cpnode.OpenFlareNode, edges []protocol.OFCGraphEdge, now time.Time) []protocol.OFCNeighbor {
 	n := len(nodes)
 	if n <= 1 {
 		return nil
@@ -306,10 +311,27 @@ func selectMeshNeighbors(selfID string, nodes []cpnode.OpenFlareNode, edges []pr
 				addEdge(i, (i+frac)%n)
 			}
 		}
-		h := fnv.New32a()
-		_, _ = h.Write([]byte(nodes[i].NodeID))
-		stride := ringSideQuota + 1 + int(h.Sum32()%uint32(n-ringSideQuota*2-1))
-		addEdge(i, (i+stride)%n)
+	}
+
+	// 4. Periodic symmetric discovery rotation so >25-node clusters probe unobserved peers over time.
+	span := n - ringSideQuota*2 - 1
+	if span > 0 {
+		epoch := now.Unix() / int64(discoveryRotationPeriod.Seconds())
+		offset := int(((epoch % int64(span)) + int64(span)) % int64(span))
+		discoveryStride := ringSideQuota + 1 + offset
+		for i := range n {
+			addEdge(i, (i+discoveryStride)%n)
+		}
+	}
+
+	// 5. Symmetric FNV long-range chords filling any remaining degree headroom up to maxMeshPeers.
+	if span > 0 {
+		for i := range n {
+			h := fnv.New32a()
+			_, _ = h.Write([]byte(nodes[i].NodeID))
+			stride := ringSideQuota + 1 + int(h.Sum32()%uint32(span))
+			addEdge(i, (i+stride)%n)
+		}
 	}
 
 	peerIndices := make([]int, 0, len(adj[selfIdx]))

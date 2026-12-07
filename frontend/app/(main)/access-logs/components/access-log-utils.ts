@@ -107,13 +107,16 @@ export function resolveCacheOutcome(
   const status = (cacheStatus ?? '').trim().toUpperCase();
   if (
     status === 'HIT' ||
+    status === 'HIT_MESH' ||
+    status === 'PAGES_HIT' ||
+    status === 'PAGES_MESH' ||
     status === 'STALE' ||
     status === 'REVALIDATED' ||
     status === 'UPDATING'
   ) {
     return 'hit';
   }
-  if (status === 'MISS' || status === 'EXPIRED') {
+  if (status === 'MISS' || status === 'PAGES_MISS' || status === 'EXPIRED') {
     return 'origin';
   }
   return 'uncached';
