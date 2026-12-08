@@ -69,7 +69,7 @@ func TestCompileSecurityCheckConfig(t *testing.T) {
 func TestCompileUACheckConfigNormalizesListsAndMatchMode(t *testing.T) {
 	graph := RuleGraph{SchemaVersion: RuleGraphSchemaVersion, Nodes: []RuleNode{
 		{ID: "start", Type: RuleNodeStart, Config: rawConfig(`{}`)},
-		{ID: "ua", Type: RuleNodeUACheck, Config: rawConfig(`{"browsers":["Safari","Chrome","Chrome"],"operating_systems":["iOS","Android"],"require_ua":true,"block_common_bots":true}`)},
+		{ID: "ua", Type: RuleNodeUACheck, Config: rawConfig(`{"browsers":["Safari","Chrome","Chrome"],"operating_systems":["iOS","Android"],"require_ua":true,"block_common_bots":true,"block_custom_ua":true,"custom_ua_patterns":["(?P<name>curl)/\\b1","^BadBot$","(?P<name>curl)/\\b1"]}`)},
 		{ID: "allow", Type: RuleNodeAllow, Config: rawConfig(`{}`)},
 		{ID: "block", Type: RuleNodeBlock, Config: rawConfig(`{"status_code":403}`)},
 	}, Edges: []RuleEdge{
@@ -91,10 +91,13 @@ func TestCompileUACheckConfigNormalizesListsAndMatchMode(t *testing.T) {
 	if !reflect.DeepEqual(cfg.OperatingSystems, []string{"Android", "iOS"}) {
 		t.Fatalf("os = %#v", cfg.OperatingSystems)
 	}
+	if !reflect.DeepEqual(cfg.CustomUAPatterns, []string{`(?-m:\ABadBot$)`, `(curl)/(?-u:\b)1`}) {
+		t.Fatalf("custom_ua_patterns = %#v", cfg.CustomUAPatterns)
+	}
 	if cfg.MatchMode != UACheckMatchModeOr {
 		t.Fatalf("match_mode = %q, want or", cfg.MatchMode)
 	}
-	if !cfg.RequireUA || !cfg.BlockCommonBots || cfg.BlockAbnormalUA {
+	if !cfg.RequireUA || !cfg.BlockCommonBots || !cfg.BlockCustomUA || cfg.BlockAbnormalUA {
 		t.Fatalf("flags = %#v", cfg)
 	}
 }

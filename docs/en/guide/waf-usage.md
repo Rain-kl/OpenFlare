@@ -7,9 +7,9 @@ Build request inspection graphs, tune attack rule sets, configure global allowli
 | Component | Purpose |
 | :--- | :--- |
 | WAF Flow | Visual DAG mapping incoming requests through conditions, rule sets, and actions |
-| Attack Protection | Managed rule sets targeting SQLi, XSS, and RCE with `detect` (log-only) or `block` modes |
-| Attack Logs | Searchable hit records by route, action, client IP, and rule ID for tuning false positives |
-| Global Allowlist | Exempts trusted IP groups, domains, or paths from both WAF flows and attack protection |
+| Attack Protection | Managed OWASP CRS 4.30 rule sets (15 request categories, anomaly scoring threshold `5`) with `off` / `observe` / `essential` / `balanced` / `strict` tiers and per-rule overrides |
+| Attack Logs | Searchable hit records by route, action, anomaly score, client IP, and rule ID for tuning false positives |
+| Global Allowlist | Exempts trusted IP groups, domains, or paths (including anchored RE2 regex) from attack protection while keeping IP, Geo, UA, and PoW checks enforced |
 
 ## 1. Create a WAF Flow
 
@@ -27,8 +27,8 @@ Open **Security** > **WAF** > **Create Rule**, wire the required nodes, and save
 
 ## 2. Tune Attack Rule Sets
 
-1. Open **Security** > **Attack Protection** and pick a preset (Strict / Balanced / Basic) or create a custom group.
-2. Run new sites in `detect` mode first, then switch to `block` after confirming zero false positives.
+1. Open **Security** > **Attack Protection** and pick a preset (Strict / Balanced / Essential) or create a custom group spanning 15 OWASP CRS categories.
+2. Place uncertain categories or individual rules in `observe` mode (logged for auditing, 0 blocking anomaly points) before enabling blocking tiers (`essential` / `balanced` / `strict`; non-observe hits accumulate CRS anomaly points with threshold `5`).
 3. Disable noisy individual rules (such as `942100`) via rule overrides instead of disabling the entire group.
 
 ![Attack protection rule group editor](../../assets/images/attack-protection-group.png)
@@ -37,7 +37,7 @@ See [WAF Orchestration Rule Design](../design/waf-orchestration-design.md) for r
 
 ## 3. Configure the Global Allowlist
 
-Under **WAF Protection** > **Global Allowlist**, allowlist internal callbacks, health probes, or webhook paths by IP group, domain, or path pattern. Matched requests bypass WAF flows and Attack Protection immediately.
+Under **WAF Protection** > **Global Allowlist**, allowlist internal callbacks, health probes, or webhook paths by IP group, domain, or path pattern (exact, prefix, suffix, or whole-path anchored RE2 regex). Matched requests bypass Attack Protection (`attack_protection`) nodes and request-body attack parsing while keeping IP, Geo, UA, and PoW rules enforced; paths containing traversal indicators (`.`, `..`, backslashes, or null bytes, including percent-encoded forms) never match.
 
 ## 4. Bind to Routes & Verify
 

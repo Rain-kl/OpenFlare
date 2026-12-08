@@ -56,7 +56,7 @@ def _verify_core_routing_and_auth(smoke: SmokeEdge):
     assert request("edge.test", "/origin-error")[::3] == (503, "<h1>edge.test 503</h1>")
     assert request("edge.test", "/empty-origin-error")[::3] == (503, "")
     assert request("login.edge.test", "/private")[0] == 303
-    assert request("login.edge.test", "/private", headers=("Range: bytes=9-0",))[0] == 403
+    assert request("login.edge.test", "/private", headers=("Range: bytes=9-0", "Request-Range: bytes=0-1"))[0] == 403
     assert "fixture sign-in" in request("login.edge.test", "/.openflare/site-auth")[3]
 
     origin_hdr = (f"Origin: https://login.edge.test:{smoke.tls_port}",)
@@ -249,12 +249,17 @@ def _verify_waf_baseline_and_audits(smoke: SmokeEdge):
     assert head_blocked_waf[0] == 403
     assert "content-type: text/html; charset=utf-8" in head_blocked_waf[2].lower()
     assert head_blocked_waf[3] == ""
-    assert request("waf.edge.test", "/exempt/42?view=summary")[0] == 200
+    # Global request whitelist bypasses attack_protection only (IP blocks stay enforced).
+    assert request("waf.edge.test", "/exempt/42?view=summary")[0] == 403
     assert request("waf.edge.test", "/exempt/report")[0] == 403
-    assert request("waf.edge.test", "/public/ok")[0] == 200
-    assert request("waf.edge.test", "/public/../report", path_as_is=True)[0] == 403
-    assert request("waf.edge.test", "/public/%2e%2e/report", path_as_is=True)[0] == 403
-    assert request("waf.edge.test", "/public/%252e%252e/report", path_as_is=True)[0] == 403
+    assert request("strict.edge.test", "/exempt/42?view=summary&q=1'%20OR%20'1'%3D'1")[0] == 200
+    assert request("strict.edge.test", "/prefix/exempt/42")[::3] == (200, "strict.edge.test /prefix/exempt/42")
+    assert request("strict.edge.test", "/prefix/exempt/42?q=1'%20OR%20'1'%3D'1")[0] == 403
+    assert request("strict.edge.test", "/exempt/report?q=1'%20OR%20'1'%3D'1")[0] == 403
+    assert request("strict.edge.test", "/public/ok?q=1'%20OR%20'1'%3D'1")[0] == 200
+    assert request("strict.edge.test", "/public/../report?q=1'%20OR%20'1'%3D'1", path_as_is=True)[0] == 403
+    assert request("strict.edge.test", "/public/%2e%2e/report?q=1'%20OR%20'1'%3D'1", path_as_is=True)[0] == 403
+    assert request("strict.edge.test", "/public/%252e%252e/report?q=1'%20OR%20'1'%3D'1", path_as_is=True)[0] == 403
 
     json_headers = ("Content-Type: application/json",)
     ordinary = json.dumps({"message": "quarterly plan"})
@@ -327,11 +332,14 @@ def _verify_waf_baseline_and_audits(smoke: SmokeEdge):
     )
     assert "waf" not in ordinary_log
 
-    csrf_headers = json_headers + ("Cookie: fixture=guest", "Origin: https://other.test")
-    assert request("strict.edge.test", "/waf-body-fixture", data=ordinary, headers=csrf_headers, use_http2=True)[0] == 403
-    assert request("observe.edge.test", "/waf-body-fixture", data=ordinary, headers=csrf_headers, use_http2=True)[0] == 200
-    range_headers = ("Range: bytes=9-0",)
-    assert request("strict.edge.test", headers=range_headers, use_http2=True)[0] == 403
+    sqli_body = json.dumps({"query": "1' OR '1'='1"})
+    assert request("strict.edge.test", "/waf-body-fixture", data=sqli_body, headers=json_headers, use_http2=True)[0] == 403
+    assert request("observe.edge.test", "/waf-body-fixture", data=sqli_body, headers=json_headers, use_http2=True)[0] == 200
+    # Single WARNING (920190, score 3 < 5) stays non-blocking (observed), while correlated WARNINGs block (3 + 3 = 6 >= 5).
+    single_warning_headers = ("Range: bytes=9-0",)
+    correlated_headers = ("Range: bytes=9-0", "Request-Range: bytes=0-1")
+    assert request("strict.edge.test", "/ok", headers=single_warning_headers, use_http2=True)[0] == 200
+    assert request("strict.edge.test", "/correlated", headers=correlated_headers, use_http2=True)[0] == 403
     assert request("strict.edge.test", "/waf-body-fixture", data=expression, headers=chunked_headers)[0] == 403
 
     form_headers = ("Content-Type: application/x-www-form-urlencoded",)
@@ -353,8 +361,9 @@ def _verify_waf_baseline_and_audits(smoke: SmokeEdge):
     assert deferred_audit["action"] == "blocked"
     assert deferred_audit["request"]["truncated"]
     assert any(rule["id"] == 934180 for rule in deferred_audit["rules"])
-    assert request("observe.edge.test", headers=range_headers, use_http2=True)[0] == 200
-    for rule_id in (11151, 920190):
+    assert request("observe.edge.test", headers=correlated_headers, use_http2=True)[0] == 200
+    wait_for(lambda: audit_for("strict.edge.test", "observed", 920190))
+    for rule_id in (942100, 920190, 920660):
         wait_for(lambda rid=rule_id: audit_for("strict.edge.test", "blocked", rid))
         wait_for(lambda rid=rule_id: audit_for("observe.edge.test", "observed", rid))
     assert request(

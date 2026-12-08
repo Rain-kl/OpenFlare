@@ -262,6 +262,33 @@ describe('validateGraph', () => {
       );
     }
   });
+
+  it('rejects RE2-incompatible lookarounds and backreferences in custom UA regexes', () => {
+    for (const pattern of ['python(?=[0-9])', '(bot)\\1']) {
+      const graph = validGraph();
+      graph.nodes = graph.nodes.map((node) =>
+        node.type === 'ip_match'
+          ? {
+              ...node,
+              type: 'ua_check',
+              config: {
+                require_ua: true,
+                browsers: [],
+                operating_systems: [],
+                match_mode: 'or',
+                block_common_bots: false,
+                block_abnormal_ua: false,
+                block_custom_ua: true,
+                custom_ua_patterns: [pattern],
+              },
+            }
+          : node,
+      );
+      expect(validateGraph(graph)).toContainEqual(
+        expect.objectContaining({ code: 'invalid_config', nodeId: 'match' }),
+      );
+    }
+  });
 });
 
 it('removes incident edges when deleting a node', () => {

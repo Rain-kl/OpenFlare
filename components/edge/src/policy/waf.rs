@@ -6,7 +6,7 @@ use super::{
 use crate::protocol::config::{
     PoWConfig, Route, WafDocument, WafIPGroup, WafPathMatch, WafRuleGroup,
 };
-use regex::Regex;
+use regex::{Regex, RegexSet};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -156,7 +156,7 @@ enum CompiledNode {
     Block(BlockConfig),
     IpMatch(CompiledIpMatch),
     GeoMatch(GeoMatchConfig),
-    UaCheck(UaCheckConfig),
+    UaCheck(CompiledUaCheck),
     Attack(Detector),
     Pow(Box<PoWConfig>),
 }
@@ -248,7 +248,23 @@ pub(crate) fn compile(document: &WafDocument) -> anyhow::Result<CompiledWaf> {
                 "ua_check" => {
                     let cfg = serde_json::from_value::<UaCheckConfig>(node.config.clone())
                         .map_err(decode)?;
-                    (CompiledNode::UaCheck(cfg), &["true", "false"])
+                    let custom_patterns = (!cfg.custom_ua_patterns.is_empty())
+                        .then(|| RegexSet::new(&cfg.custom_ua_patterns))
+                        .transpose()
+                        .map_err(|error| {
+                            anyhow::anyhow!(
+                                "WAF rule {} node {}: invalid custom UA regex: {error}",
+                                group.id,
+                                id
+                            )
+                        })?;
+                    (
+                        CompiledNode::UaCheck(CompiledUaCheck {
+                            config: cfg,
+                            custom_patterns,
+                        }),
+                        &["true", "false"],
+                    )
                 }
                 "security_check" => {
                     let config: LegacyConfig =
@@ -304,7 +320,7 @@ pub(crate) fn compile(document: &WafDocument) -> anyhow::Result<CompiledWaf> {
         let path = match entry.path_match {
             WafPathMatch::Prefix => WhitelistPath::Prefix(entry.path.clone()),
             WafPathMatch::Suffix => WhitelistPath::Suffix(entry.path.clone()),
-            WafPathMatch::Regex => WhitelistPath::Regex(Regex::new(&entry.path)?),
+            WafPathMatch::Regex => WhitelistPath::Regex(Regex::new(&format!(r"\A(?:{})\z", entry.path))?),
             WafPathMatch::Exact => WhitelistPath::Exact(entry.path.clone()),
         };
         let paths = if let Some(suffix) = domain.strip_prefix("*.") {
@@ -413,9 +429,9 @@ impl CompiledWaf {
         pow_valid: bool,
         inspect_body: bool,
     ) -> Result<WafPrecheck, String> {
-        if self.is_whitelisted(&request.context.host, &request.context.path) {
-            return Ok(WafPrecheck::Complete(WafDecision::Allow, None));
-        }
+        // Request whitelist only bypasses attack-signature inspection, keeping
+        // IP/Geo/UA controls and PoW challenges enforced on every path.
+        let attack_whitelisted = self.is_whitelisted(&request.context.host, &request.context.path);
         let mut observation = None;
         let mut needs_body = false;
         for group in waf_groups(document, route) {
@@ -424,9 +440,12 @@ impl CompiledWaf {
                 self.ip_groups.as_ref(),
                 self.nodes.get(&group.id),
                 &request,
-                pow_valid,
-                route.pow.is_some(),
-                inspect_body,
+                GraphEvalFlags {
+                    pow_valid,
+                    independent_pow: route.pow.is_some(),
+                    inspect_body,
+                    attack_whitelisted,
+                },
             )? {
                 GraphOutcome::Decided(decision @ WafDecision::Block { .. }, audit) => {
                     return Ok(WafPrecheck::Complete(decision, audit.map(Box::new)));
@@ -505,14 +524,20 @@ fn attack_audit(
     audit
 }
 
+#[derive(Clone, Copy)]
+struct GraphEvalFlags {
+    pow_valid: bool,
+    independent_pow: bool,
+    inspect_body: bool,
+    attack_whitelisted: bool,
+}
+
 fn execute_graph(
     group: &WafRuleGroup,
     ip_groups: &HashMap<u64, CompiledIpSet>,
     compiled_nodes: Option<&HashMap<String, CompiledNode>>,
     request: &WafRequest<'_>,
-    pow_valid: bool,
-    independent_pow: bool,
-    inspect_body: bool,
+    flags: GraphEvalFlags,
 ) -> Result<GraphOutcome, String> {
     let graph = &group.graph;
     let context = request.context;
@@ -539,7 +564,7 @@ fn execute_graph(
                 if let Some(audit) = &mut detection {
                     audit.mark_observed();
                 }
-                return Ok(if !inspect_body && observed_needs_body {
+                return Ok(if !flags.inspect_body && observed_needs_body {
                     GraphOutcome::AllowNeedsBody(detection)
                 } else {
                     GraphOutcome::Decided(WafDecision::Allow, detection)
@@ -584,7 +609,8 @@ fn execute_graph(
                     "false"
                 }
             }
-            CompiledNode::Attack(detector) if !inspect_body => {
+            CompiledNode::Attack(_) if flags.attack_whitelisted => "true",
+            CompiledNode::Attack(detector) if !flags.inspect_body => {
                 let skip_body = super::attack::skips_body_for_content_type(request.headers);
                 if !detector.active() {
                     "true"
@@ -592,13 +618,18 @@ fn execute_graph(
                     observed_needs_body = true;
                     "true"
                 } else {
-                    let matches = detector
+                    let result = detector
                         .inspect_headers(context, request.headers, request.version, request.https)
                         .map_err(|error| format!("attack detection failed: {error}"))?;
-                    let blocked = matches.first().is_some_and(|rule| rule.level != "observe");
-                    if !matches.is_empty() && (blocked || detection.is_none()) {
+                    let blocked = result.blocked;
+                    if !result.matches.is_empty() && (blocked || detection.is_none()) {
                         detection = Some(attack_audit(
-                            request, group, current, detector, matches, blocked,
+                            request,
+                            group,
+                            current,
+                            detector,
+                            result.matches,
+                            blocked,
                         ));
                     }
                     if blocked {
@@ -611,13 +642,18 @@ fn execute_graph(
                 }
             }
             CompiledNode::Attack(detector) => {
-                let matches = detector
+                let result = detector
                     .inspect(context, request.headers, request.version, request.https)
                     .map_err(|error| format!("attack detection failed: {error}"))?;
-                let blocked = matches.first().is_some_and(|rule| rule.level != "observe");
-                if !matches.is_empty() && (blocked || detection.is_none()) {
+                let blocked = result.blocked;
+                if !result.matches.is_empty() && (blocked || detection.is_none()) {
                     detection = Some(attack_audit(
-                        request, group, current, detector, matches, blocked,
+                        request,
+                        group,
+                        current,
+                        detector,
+                        result.matches,
+                        blocked,
                     ));
                 }
                 if blocked {
@@ -626,7 +662,7 @@ fn execute_graph(
                     "true"
                 }
             }
-            CompiledNode::Pow(_) if independent_pow || pow_valid => "next",
+            CompiledNode::Pow(_) if flags.independent_pow || flags.pow_valid => "next",
             CompiledNode::Pow(policy) => {
                 if pow_policy_required(policy, context) {
                     if let Some(audit) = &mut detection {
@@ -694,6 +730,12 @@ struct UaCheckConfig {
     #[serde(default)]
     custom_ua_patterns: Vec<String>,
 }
+
+#[derive(Clone)]
+struct CompiledUaCheck {
+    config: UaCheckConfig,
+    custom_patterns: Option<RegexSet>,
+}
 fn ip_matches(
     ip_groups: &HashMap<u64, CompiledIpSet>,
     config: &CompiledIpMatch,
@@ -722,7 +764,8 @@ fn geo_matches(config: &GeoMatchConfig, context: &RequestContext) -> bool {
             .is_some_and(|r| r.eq_ignore_ascii_case(v))
     })
 }
-fn ua_matches(config: &UaCheckConfig, user_agent: &str) -> bool {
+fn ua_matches(compiled: &CompiledUaCheck, user_agent: &str) -> bool {
+    let config = &compiled.config;
     let ua = user_agent.trim();
     if config.require_ua && ua.is_empty() {
         return false;
@@ -736,10 +779,10 @@ fn ua_matches(config: &UaCheckConfig, user_agent: &str) -> bool {
         return false;
     }
     if config.block_custom_ua
-        && config
-            .custom_ua_patterns
-            .iter()
-            .any(|pattern| ua.contains(pattern.as_str()))
+        && compiled
+            .custom_patterns
+            .as_ref()
+            .is_some_and(|patterns| patterns.is_match(ua))
     {
         return false;
     }
@@ -760,9 +803,17 @@ fn ua_matches(config: &UaCheckConfig, user_agent: &str) -> bool {
         browser_ok || os_ok
     }
 }
+fn is_bot_ua(ua_lower: &str) -> bool {
+    ua_lower.contains("bot")
+        || ua_lower.contains("spider")
+        || ua_lower.contains("crawler")
+        || ua_lower.contains("slurp")
+}
 fn classify_browser(ua: &str) -> &'static str {
     let ua = ua.to_ascii_lowercase();
-    if ua.contains("micromessenger") {
+    if is_bot_ua(&ua) {
+        "Bot"
+    } else if ua.contains("micromessenger") {
         "WeChat"
     } else if ua.contains("postman") {
         "Postman"
@@ -780,12 +831,6 @@ fn classify_browser(ua: &str) -> &'static str {
         "Chromium"
     } else if ua.contains("safari") {
         "Safari"
-    } else if ua.contains("bot")
-        || ua.contains("spider")
-        || ua.contains("crawler")
-        || ua.contains("slurp")
-    {
-        "Bot"
     } else if ua.is_empty() {
         "Unknown"
     } else {
@@ -794,7 +839,9 @@ fn classify_browser(ua: &str) -> &'static str {
 }
 fn classify_os(ua: &str) -> &'static str {
     let ua = ua.to_ascii_lowercase();
-    if ua.contains("android") {
+    if is_bot_ua(&ua) {
+        "Bot"
+    } else if ua.contains("android") {
         "Android"
     } else if ua.contains("iphone")
         || ua.contains("ipad")
@@ -810,8 +857,6 @@ fn classify_os(ua: &str) -> &'static str {
         "Chrome OS"
     } else if ua.contains("linux") {
         "Linux"
-    } else if ua.contains("bot") || ua.contains("spider") || ua.contains("crawler") {
-        "Bot"
     } else {
         "Other"
     }

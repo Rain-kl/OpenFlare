@@ -31,15 +31,13 @@ ALL_CATEGORIES = (
     "file_inclusion",
     "command_injection",
     "ssrf",
-    "xxe",
     "crlf_injection",
     "java_injection",
     "java_deserialization",
     "php_injection",
     "php_deserialization",
-    "asp_injection",
     "template_injection",
-    "csrf",
+    "generic_injection",
     "malformed_http",
 )
 
@@ -734,11 +732,11 @@ def run_request_body_matrix(smoke: SmokeEdge, *, release_seq=100):
         ).encode()
         _assert_rejected_no_origin(smoke, "full-strict.edge.test", 403, mp_attack, headers=mp_hdr, framing="h1_cl")
 
-        # application/xml (large clean -> 200; XXE -> 403)
+        # application/xml (large clean -> 200; RCE payload in XML -> 403)
         xml_clean = b'<?xml version="1.0"?><doc><item>' + (b"ok" * 45000) + b"</item></doc>"
         _assert_echo_200(smoke, "full-strict.edge.test", xml_clean, headers=xml_hdr, framing="h1_chunked")
-        xml_xxe = b'<!DOCTYPE d [<!ENTITY e SYSTEM "file:///etc/passwd">]><doc>' + (b"x" * 70000) + b"</doc>"
-        _assert_rejected_no_origin(smoke, "essential.edge.test", 403, xml_xxe, headers=xml_hdr, framing="h1_chunked")
+        xml_attack = b"<doc><cmd>;whoami</cmd><pad>" + (b"x" * 70000) + b"</pad></doc>"
+        _assert_rejected_no_origin(smoke, "essential.edge.test", 403, xml_attack, headers=xml_hdr, framing="h1_chunked")
 
         # text/plain (large clean -> 200; SSTI -> 403)
         _assert_echo_200(smoke, "balanced-all.edge.test", b"Summary line.\n" * 8000, headers=text_hdr, framing="h1_chunked")
@@ -771,7 +769,7 @@ def run_request_body_matrix(smoke: SmokeEdge, *, release_seq=100):
             "full-strict.edge.test",
             403,
             bin_large,
-            headers=(*bin_hdr, "Range: bytes=9-0"),
+            headers=(*bin_hdr, "Range: bytes=9-0", "Request-Range: bytes=0-1"),
             framing="h2",
         )
         # image/svg+xml is XML and must stay inspected
@@ -779,7 +777,7 @@ def run_request_body_matrix(smoke: SmokeEdge, *, release_seq=100):
             smoke,
             "essential.edge.test",
             403,
-            b'<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg/>',
+            b'<svg xmlns="http://www.w3.org/2000/svg"><desc><![CDATA[<script>alert(1)</script>]]></desc></svg>',
             headers=("Content-Type: image/svg+xml",),
             framing="h1_cl",
         )

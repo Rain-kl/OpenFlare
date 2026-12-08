@@ -57,7 +57,7 @@ openflare-mesh = { path = "../shared/mesh" }
 openflare-ofc = { path = "../shared/ofc" }
 sysinfo = "0.37"
 zeroize = "1"
-zentinel-modsec = { git = "https://github.com/zentinelproxy/zentinel-modsec.git", rev = "f85a24022ca85eec0e1e502623f963e91eca07bc" }
+zentinel-modsec = { git = "https://github.com/zentinelproxy/zentinel-modsec.git", rev = "5affe2fa601134676fe73901299a50bbf2fb6654" }
 openflare-compute-call = { path = "../shared/compute-call", features = ["control"] }
 openflare-rathole-client = { path = "../shared/rathole-client" }
 openflare-relay = { path = "../tunnel/relay" }

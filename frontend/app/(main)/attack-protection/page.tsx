@@ -25,7 +25,10 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { attackLevels } from '@/lib/services/openflare/attack-types';
+import {
+  attackCategories,
+  attackLevels,
+} from '@/lib/services/openflare/attack-types';
 import {
   attackGroupsQueryKey,
   WafService,
@@ -92,7 +95,9 @@ export default function AttackProtectionPage() {
                 <TableBody>
                   {groups.data.map((group) => {
                     const { active, overrides } = ruleCounts(group);
-                    const levels = Object.values(group.levels);
+                    const levels = attackCategories
+                      .map((category) => group.levels[category])
+                      .filter(Boolean);
                     return (
                       <TableRow key={group.id}>
                         <TableCell className='pl-5 font-medium'>

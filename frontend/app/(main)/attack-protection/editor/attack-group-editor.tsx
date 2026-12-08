@@ -27,7 +27,11 @@ import {
 } from '@/lib/services/openflare/attack-types';
 import { WafService } from '@/lib/services/openflare';
 
-import { AttackRuleCatalog, ruleCounts } from '../attack-rule-catalog';
+import {
+  AttackRuleCatalog,
+  ruleCounts,
+  sanitizeAttackGroupPreferences,
+} from '../attack-rule-catalog';
 
 export function AttackGroupEditor({
   group,
@@ -37,12 +41,13 @@ export function AttackGroupEditor({
   onSaved: () => Promise<void>;
 }) {
   const t = useTranslations('attackProtection');
+  const initial = sanitizeAttackGroupPreferences(group);
   const [name, setName] = useState(group?.name ?? '');
   const [levels, setLevels] = useState<AttackGroupInput['levels']>(
-    group?.levels ?? {},
+    initial.levels,
   );
   const [ruleOverrides, setRuleOverrides] = useState<AttackRuleOverrides>(
-    group?.rule_overrides ?? {},
+    initial.rule_overrides ?? {},
   );
   const save = useMutation({
     mutationFn: () =>
