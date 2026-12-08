@@ -728,6 +728,11 @@ async fn forward(
             if bodyless {
                 return send_status(&mut send, http::StatusCode::BAD_REQUEST).await;
             }
+            if declared_size.is_some_and(|size| new_size as u64 > size) {
+                // Reject the first excess DATA frame before staging any of it,
+                // including Content-Length: 0 where no semaphore was reserved.
+                return send_status(&mut send, http::StatusCode::BAD_REQUEST).await;
+            }
             if new_size > buffer_limit {
                 return send_status(&mut send, http::StatusCode::PAYLOAD_TOO_LARGE).await;
             }

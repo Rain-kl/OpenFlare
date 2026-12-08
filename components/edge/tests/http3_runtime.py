@@ -155,13 +155,15 @@ def main(edge_binary: str, h3_binary: str):
 
             def probe(host="edge.test", path="/fixture", *, method="GET", body=None,
                       headers=(), sni=None, ca=None, bind=None, repeat=1, body_file=None,
-                      listen=None, timeout_seconds=8, trailers=()):
+                      listen=None, timeout_seconds=8, trailers=(), response_before_finish=False):
                 target_port = udp_port if listen is None else listen
                 command = [h3_binary, "--listen", f"127.0.0.1:{target_port}", "--ca", str(ca or certificate),
                            "--sni", sni or host, "--host", host, "--path", path,
                            "--method", method]
                 if repeat != 1:
                     command.extend(["--repeat", str(repeat)])
+                if response_before_finish:
+                    command.append("--response-before-finish")
                 if timeout_seconds != 8:
                     command.extend(["--timeout-seconds", str(timeout_seconds)])
                 if bind is not None:
@@ -252,6 +254,12 @@ def main(edge_binary: str, h3_binary: str):
                     valid = probe(path="/waf-body-fixture", method="POST", body="data",
                                   headers=["content-length: 4", "content-length: 4"])
                     assert valid["status"] == 200 and valid["body"] == "data", valid
+                    early_mismatch = probe(path="/length-zero-early", method="POST",
+                                           headers=["content-length: 0"], body="x",
+                                           response_before_finish=True)
+                    assert early_mismatch["status"] == 400, early_mismatch
+                    assert "/length-zero-early" not in origin.origins
+                    print("PASS HTTP/3 rejects excess DATA for Content-Length: 0 before request FIN", flush=True)
                     print("PASS malformed headers/Host, mismatched and matching duplicate Content-Length", flush=True)
                     cookies = probe(path="/cookies", headers=["cookie: first=1", "cookie: second=2"])
                     assert cookies["body"] == "first=1; second=2", cookies
@@ -488,8 +496,19 @@ def main(edge_binary: str, h3_binary: str):
                         edge.wait(timeout=5)
                     controller.offline = True
                     edge = subprocess.Popen(args, env=env, stdout=log, stderr=subprocess.STDOUT)
-                    offline_h3 = wait_for(lambda: probe("basic.edge.test", "/offline", ca=rotated_cert)
-                                          if edge.poll() is None else None, seconds=25)
+                    def probe_after_offline_restart():
+                        if edge.poll() is not None:
+                            return None
+                        try:
+                            return probe("basic.edge.test", "/offline", ca=rotated_cert)
+                        except AssertionError as error:
+                            # UDP is bound before offline snapshot certificates
+                            # finish rehydrating. Only this known startup race
+                            # is retried; incorrect certificates still fail.
+                            if "no server certificate chain resolved" in str(error):
+                                return None
+                            raise
+                    offline_h3 = wait_for(probe_after_offline_restart, seconds=25)
                     assert offline_h3["status"] == 401, offline_h3
                     assert edge.poll() is None
                     print("PASS HTTP/3 offline cold start rehydrates authorized TLS keys without Controller", flush=True)
@@ -517,6 +536,39 @@ def main(edge_binary: str, h3_binary: str):
                     wait_for(lambda: probe("basic.edge.test", "/after-restart", ca=rotated_cert)["status"] == 401,
                              seconds=25)
                     print("PASS active H3 request survives SIGTERM and UDP listener restarts on same port", flush=True)
+                    # edge.test intentionally has H3 disabled at this point;
+                    # use the still-enabled, authenticated basic.edge.test.
+                    # Keep the H3 POST waiting on FIN when SIGTERM arrives,
+                    # then let the local H2 relay process it during the drain.
+                    marker = root / "h3-before-finish.marker"
+                    delayed = subprocess.Popen([
+                        h3_binary, "--listen", f"127.0.0.1:{udp_port}",
+                        "--ca", str(rotated_cert), "--sni", "basic.edge.test", "--host", "basic.edge.test",
+                        "--method", "POST", "--path", "/waf-body-fixture",
+                        "--body", "late-relay", "--header", "content-length: 10",
+                        "--header", f"authorization: Basic {auth}",
+                        "--timeout-seconds", "20", "--hold-before-finish-ms", "2500",
+                        "--before-finish-marker", str(marker),
+                    ], env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    try:
+                        wait_for(lambda: marker.is_file() or delayed.poll() is not None, seconds=9)
+                        if not marker.is_file():
+                            early_out, early_err = delayed.communicate(timeout=3)
+                            raise AssertionError(("H3 fixture exited before DATA marker", delayed.returncode, early_out, early_err))
+                        edge.terminate()
+                        delayed_out, delayed_err = delayed.communicate(timeout=19)
+                        assert delayed.returncode == 0, (delayed.returncode, delayed_err)
+                        delayed_result = json.loads(delayed_out)
+                        assert delayed_result["status"] == 200 and delayed_result["body"] == "late-relay", delayed_result
+                    finally:
+                        if delayed.poll() is None:
+                            delayed.kill()
+                            delayed.wait(timeout=4)
+                    edge.wait(timeout=12)
+                    edge = subprocess.Popen(args, env=env, stdout=log, stderr=subprocess.STDOUT)
+                    wait_for(lambda: probe("basic.edge.test", "/late-restart", ca=rotated_cert)["status"] == 401,
+                             seconds=25)
+                    print("PASS accepted H3 POST resumes through loopback H2 relay after SIGTERM during QUIC drain", flush=True)
                     assert not any(origin.forwarded_private_header), "internal relay headers reached origin"
                     assert edge.poll() is None, "Edge stopped during HTTP/3 acceptance"
                 except Exception:

@@ -50,6 +50,13 @@ struct Options {
     /// Inject request trailers to exercise rejection of unsupported H3 framing.
     #[arg(long)]
     trailer: Vec<String>,
+    /// Wait for the server response while the request send-side is still open.
+    #[arg(long)]
+    response_before_finish: bool,
+    #[arg(long, default_value_t = 0)]
+    hold_before_finish_ms: u64,
+    #[arg(long)]
+    before_finish_marker: Option<PathBuf>,
 }
 
 #[derive(Serialize)]
@@ -75,6 +82,11 @@ async fn main() -> Result<()> {
     anyhow::ensure!(
         opt.body.is_none() || opt.body_file.is_none(),
         "--body and --body-file are mutually exclusive"
+    );
+    anyhow::ensure!(opt.hold_before_finish_ms <= 5_000, "hold exceeds 5000ms");
+    anyhow::ensure!(
+        opt.before_finish_marker.is_none() || opt.hold_before_finish_ms > 0,
+        "marker requires a nonzero hold"
     );
     let deadline = Duration::from_secs(opt.timeout_seconds);
     let result = tokio::time::timeout(deadline, run(opt))
@@ -149,7 +161,18 @@ async fn run(opt: Options) -> Result<Reply> {
                 stream.send_data(Bytes::copy_from_slice(chunk)).await?;
             }
         }
-        if opt.trailer.is_empty() {
+        if opt.hold_before_finish_ms > 0 {
+            if let Some(marker) = &opt.before_finish_marker {
+                std::fs::write(marker, b"DATA sent; request FIN pending")?;
+            }
+            tokio::time::sleep(Duration::from_millis(opt.hold_before_finish_ms)).await;
+        }
+        if opt.response_before_finish {
+            anyhow::ensure!(
+                opt.trailer.is_empty(),
+                "early response cannot include trailers"
+            );
+        } else if opt.trailer.is_empty() {
             stream.finish().await?;
         } else {
             let mut trailer_fields = http::HeaderMap::new();
@@ -165,7 +188,13 @@ async fn run(opt: Options) -> Result<Reply> {
             stream.send_trailers(trailer_fields).await?;
             stream.finish().await?;
         }
-        let response = stream.recv_response().await?;
+        let response = if opt.response_before_finish {
+            tokio::time::timeout(Duration::from_secs(3), stream.recv_response())
+                .await
+                .context("HTTP/3 error response did not arrive before request FIN")??
+        } else {
+            stream.recv_response().await?
+        };
         let status = response.status().as_u16();
         let set_cookies = response
             .headers()
