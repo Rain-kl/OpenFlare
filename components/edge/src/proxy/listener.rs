@@ -89,25 +89,27 @@ struct EdgeShutdownWatch {
 #[async_trait]
 impl ShutdownSignalWatch for EdgeShutdownWatch {
     async fn recv(&self) -> ShutdownSignal {
-        let signal = self.inner.recv().await;
-        if let Some(control) = &self.http3 {
-            match signal {
-                ShutdownSignal::GracefulTerminate => control.clone().drain().await,
-                // Wait only until the separate QUIC accept loop has stopped,
-                // not until in-flight requests finish. On failed admission
-                // acknowledgement, fail closed with graceful termination
-                // rather than transferring TCP while QUIC can still admit.
-                ShutdownSignal::GracefulUpgrade => {
-                    if let Err(error) = control.clone().stop_admission().await {
-                        tracing::error!(%error, "HTTP/3 admission not stopped; aborting TCP hot upgrade");
-                        control.clone().drain().await;
-                        return ShutdownSignal::GracefulTerminate;
+        loop {
+            let signal = self.inner.recv().await;
+            if let Some(control) = &self.http3 {
+                match signal {
+                    ShutdownSignal::GracefulTerminate => control.clone().drain().await,
+                    ShutdownSignal::GracefulUpgrade => {
+                        if let Err(error) = control.clone().stop_admission().await {
+                            // A replacement running --upgrade is waiting for
+                            // TCP FDs. Returning GracefulTerminate instead
+                            // would kill both instances. Keep old TCP alive
+                            // and handle another signal; the replacement can
+                            // time out without causing downtime.
+                            tracing::error!(%error, "HTTP/3 admission not stopped; retaining old TCP service instead of transferring FDs");
+                            continue;
+                        }
                     }
+                    ShutdownSignal::FastShutdown => (),
                 }
-                ShutdownSignal::FastShutdown => (),
             }
+            return signal;
         }
-        signal
     }
 }
 
@@ -126,9 +128,7 @@ pub fn run_server(
     let pid_file = state_dir.join("openflare-edge.pid");
     let offline_tls = control.offline_tls();
     let http3_relay_secret = if listeners.http3.is_some() {
-        let mut bytes = [0u8; 32];
-        openssl::rand::rand_bytes(&mut bytes)?;
-        Some(Arc::<str>::from(hex::encode(bytes)))
+        Some(super::http3::relay_secret(&state_dir, upgrade)?)
     } else {
         None
     };

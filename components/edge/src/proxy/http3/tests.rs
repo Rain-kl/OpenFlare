@@ -58,6 +58,40 @@ async fn upgrade_rejects_quic_admission_without_acknowledgement() -> Result<()> 
 }
 
 #[test]
+fn relay_capability_rotates_on_fresh_boot_and_survives_upgrade() -> Result<()> {
+    let state = tempfile::tempdir()?;
+    let initial = relay_secret(state.path(), false)?;
+    assert_eq!(initial.len(), 64);
+    assert_eq!(relay_secret(state.path(), true)?, initial);
+    let fresh = relay_secret(state.path(), false)?;
+    assert_ne!(fresh, initial);
+    assert_eq!(relay_secret(state.path(), true)?, fresh);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let file = std::fs::metadata(state.path().join("http3-relay-capability.json"))?;
+        assert_eq!(file.permissions().mode() & 0o077, 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn upgrade_rejects_untrusted_relay_capability_files() -> Result<()> {
+    let state = tempfile::tempdir()?;
+    let file = state.path().join("http3-relay-capability.json");
+    relay_secret(state.path(), false)?;
+    std::fs::write(&file, br#""invalid""#)?;
+    assert!(relay_secret(state.path(), true).is_err());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644))?;
+        assert!(relay_secret(state.path(), true).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn remote_client_ip_is_trusted_only_from_authenticated_loopback() {
     let check = |secret, remote, token, ip| authenticated_client_ip(secret, remote, token, ip);
     assert_eq!(

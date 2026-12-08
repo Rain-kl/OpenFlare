@@ -722,6 +722,17 @@ def main(edge_binary: str, h3_binary: str):
                                 handoff = events.index(b"SIGQUIT received, sending socks")
                                 assert stopped < handoff, "Pingora began FD handoff before QUIC stopped accepting"
                                 assert not active.done(), "SIGQUIT waited for active H3 request to finish"
+                                # Old HTTPS/TCP still serves while FD transfer
+                                # is pending, but must stop announcing its
+                                # admission-disabled QUIC listener.
+                                tcp = subprocess.run([
+                                    "curl", "--noproxy", "*", "-sS", "--max-time", "4",
+                                    "--cacert", str(rotated_cert),
+                                    "--resolve", f"basic.edge.test:{tls_port}:127.0.0.1",
+                                    "-D", "-", "-o", "/dev/null",
+                                    f"https://basic.edge.test:{tls_port}/draining-alt-svc",
+                                ], env=env, text=True, capture_output=True, timeout=8, check=True)
+                                assert "alt-svc:" not in tcp.stdout.lower(), tcp.stdout
                                 origin.slow_h3_release.set()
                                 # The response was already emitted by Edge, but
                                 # the client has not consumed it. Premature H3
@@ -745,6 +756,64 @@ def main(edge_binary: str, h3_binary: str):
                                 read_release.write_text("release paused client on failure")
                         edge.wait(timeout=17)
                         print("PASS SIGQUIT QUIC admission acknowledgement precedes TCP handoff while H3 drains", flush=True)
+
+                        # A real replacement process must receive TCP FDs and
+                        # authenticate its own H3->H2 relay using the secure
+                        # capability carried across the upgrade generation.
+                        # Established H3 sessions are not promised to migrate
+                        # across overlapping SO_REUSEPORT UDP sockets.
+                        edge = subprocess.Popen(args, env=env, stdout=log, stderr=subprocess.STDOUT)
+                        wait_for(lambda: (reply := probe_with_tls_startup_retry(
+                            "pow.edge.test", "/before-overlap", ca=rotated_cert)) is not None
+                            and reply["status"] == 200, seconds=25)
+                        replacement = None
+                        try:
+                            transfer_log = logfile.stat().st_size
+                            replacement = subprocess.Popen([*args, "--upgrade"], env=env,
+                                                           stdout=log, stderr=subprocess.STDOUT)
+                            wait_for(lambda: (state / "openflare-edge-upgrade.sock").exists()
+                                     or replacement.poll() is not None, seconds=12)
+                            assert replacement.poll() is None, "replacement exited before FD handoff"
+                            edge.send_signal(signal.SIGQUIT)
+                            wait_for(lambda: b"listener sockets sent" in
+                                     logfile.read_bytes()[transfer_log:] or replacement.poll() is not None,
+                                     seconds=12)
+                            assert replacement.poll() is None, "replacement did not receive TCP FDs"
+                            edge.wait(timeout=17)
+                            wait_for(lambda: (ready := json.loads((state / "ready.json").read_text()))
+                                     .get("pid") == replacement.pid, seconds=10)
+                            assert replacement.poll() is None, "replacement exited after handoff"
+                            h3_new = probe("cache.edge.test", "/upgrade-new-h3", ca=rotated_cert)
+                            assert h3_new["status"] == 200, h3_new
+                            tcp = subprocess.run([
+                                "curl", "--noproxy", "*", "-sS", "--max-time", "4",
+                                "--cacert", str(rotated_cert),
+                                "--resolve", f"basic.edge.test:{tls_port}:127.0.0.1",
+                                "-D", "-", "-o", "/dev/null",
+                                f"https://basic.edge.test:{tls_port}/after-upgrade",
+                            ], env=env, text=True, capture_output=True, timeout=8, check=True)
+                            assert "HTTP/" in tcp.stdout and " 401 " in tcp.stdout, tcp.stdout
+                            # A misrouted loopback relay with an old or
+                            # forged capability must return 400, never be
+                            # downgraded into a regular TCP request (401).
+                            invalid = subprocess.run([
+                                "curl", "--noproxy", "*", "-sS", "--max-time", "4",
+                                "--http2", "--cacert", str(rotated_cert),
+                                "--resolve", f"basic.edge.test:{tls_port}:127.0.0.1",
+                                "-H", "x-openflare-internal-h3-auth: stale-capability",
+                                "-o", "/dev/null", "-w", "%{http_code}",
+                                f"https://basic.edge.test:{tls_port}/forged-local-relay",
+                            ], env=env, text=True, capture_output=True, timeout=8, check=True)
+                            assert invalid.stdout == "400", invalid.stdout
+                            print("PASS real TCP FD upgrade retains HTTPS and authenticated new H3 relay", flush=True)
+                        finally:
+                            if replacement is not None:
+                                if replacement.poll() is None:
+                                    replacement.terminate()
+                                replacement.wait(timeout=14)
+                            if edge.poll() is None:
+                                edge.terminate()
+                                edge.wait(timeout=14)
                 except Exception:
                     sys.stderr.write(logfile.read_text()[-16000:])
                     raise

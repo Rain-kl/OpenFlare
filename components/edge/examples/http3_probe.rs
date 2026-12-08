@@ -117,6 +117,10 @@ async fn main() -> Result<()> {
             == opt.before_response_read_release_marker.is_some(),
         "before-response-read marker and release marker must be supplied together"
     );
+    anyhow::ensure!(
+        opt.repeat == 1 || opt.before_response_read_marker.is_none(),
+        "--before-response-read-marker cannot be combined with --repeat > 1"
+    );
     let deadline = Duration::from_secs(opt.timeout_seconds);
     let result = tokio::time::timeout(deadline, run(opt))
         .await

@@ -27,6 +27,7 @@ use std::{
     io::SeekFrom,
     net::{IpAddr, SocketAddr},
     num::NonZeroUsize,
+    path::Path,
     sync::{mpsc, Arc, Mutex},
     thread,
     time::Duration,
@@ -61,6 +62,44 @@ const RELAY_CLIENT_CAPACITY: usize = 128;
 // untrusted response bodies in the QUIC worker's heap.
 const EARLY_RESPONSE_SPOOL_LIMIT: usize = 64 * 1024 * 1024;
 const MAX_CONCURRENT_EARLY_SPOOLS: usize = 4;
+
+/// Keep the same authenticated H3-to-H2 relay capability across Pingora's
+/// overlapping upgrade; otherwise the replacement can accept the old QUIC
+/// process's TCP relay with an unrelated token. A fresh boot rotates it.
+pub(super) fn relay_secret(state_dir: &Path, upgrade: bool) -> Result<Arc<str>> {
+    let path = state_dir.join("http3-relay-capability.json");
+    if upgrade && path.exists() {
+        let metadata = std::fs::symlink_metadata(&path)?;
+        anyhow::ensure!(
+            metadata.is_file(),
+            "HTTP/3 relay capability is not a regular file"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            anyhow::ensure!(
+                metadata.permissions().mode() & 0o077 == 0
+                    && metadata.uid() == unsafe { libc::geteuid() },
+                "HTTP/3 relay capability permissions or ownership are unsafe"
+            );
+        }
+        anyhow::ensure!(
+            metadata.len() <= 256,
+            "HTTP/3 relay capability file is oversized"
+        );
+        let secret: String = serde_json::from_slice(&std::fs::read(&path)?)?;
+        anyhow::ensure!(
+            secret.len() == 64 && secret.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "HTTP/3 relay capability is invalid"
+        );
+        return Ok(Arc::from(secret));
+    }
+    let mut bytes = [0u8; 32];
+    openssl::rand::rand_bytes(&mut bytes)?;
+    let secret = hex::encode(bytes);
+    crate::config::persist_private_json(&path, &secret)?;
+    Ok(Arc::from(secret))
+}
 
 // A client is isolated by its SNI and the exact installed leaf identity.
 // Publishing a rotated certificate allocates a different connection pool,
@@ -279,6 +318,7 @@ pub(super) fn start(
                             clients(),
                             stop_rx,
                             admission_tx,
+                            ready.clone(),
                         )
                         .await;
                     }
@@ -288,6 +328,10 @@ pub(super) fn start(
                 }
             });
             let _ = done_tx.send(true);
+            // Tokio's default Drop waits indefinitely for started blocking
+            // filesystem operations (including tempfile writes). Do not let
+            // one stalled disk keep ServerGuard::drop() joining forever.
+            runtime.shutdown_timeout(Duration::from_secs(2));
         })?;
     let guard = ServerGuard {
         control: DrainControl {
@@ -341,6 +385,7 @@ async fn serve(
     relay_clients: RelayClients,
     mut stop: oneshot::Receiver<()>,
     admission_stopped: watch::Sender<bool>,
+    ready: Arc<std::sync::atomic::AtomicBool>,
 ) {
     let permits = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     let shared = Arc::new(IngressContext {
@@ -385,6 +430,9 @@ async fn serve(
             }
         }
     }
+    // Stop Alt-Svc before acknowledging admission shutdown; Pingora can still
+    // respond to TCP requests while old QUIC sessions drain.
+    ready.store(false, std::sync::atomic::Ordering::Release);
     // Stop taking new requests but retain existing QUIC connections while
     // their active HTTP streams finish. GOAWAY is sent per H3 connection.
     let _ = draining_tx.send(true);
@@ -1128,6 +1176,17 @@ pub(super) fn validated_client_ip(
     session.req_header_mut().remove_header(IP_HEADER);
     session.req_header_mut().remove_header(RAW_TARGET_HEADER);
     let source = authenticated_client_ip(secret, remote, token.as_deref(), ip.as_deref());
+    // A loopback request claiming internal relay identity but carrying the
+    // wrong capability must never silently become an ordinary TCP request.
+    // Public, untrusted clients' spoofed identity headers remain stripped.
+    if source.is_none()
+        && token.is_some()
+        && remote
+            .parse::<IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
+    {
+        return Err(());
+    }
     if source.is_some() {
         // Missing or malformed H3 raw paths must not silently fall back to
         // reqwest URL normalization before routing and WAF processing.
