@@ -886,6 +886,17 @@
     "title": "远程执行",
     "description": "通过控制面与边缘节点的长连接批量下发 Shell 命令，实时汇总各节点退出码与标准输出。",
     "refresh": "刷新历史",
+    "loading": "正在检查远程执行状态…",
+    "disabled": {
+      "title": "远程执行功能未开启",
+      "description": "为降低安全风险，控制台、CLI 与 MCP 的远程 Shell 命令下发在服务端启动时默认关闭。",
+      "howToEnableTitle": "如需启用远程执行，请按以下任一方式配置后重启所有 Server 实例：",
+      "yamlLabel": "配置文件 config.yaml（顶层）：",
+      "envLabel": "启动环境变量：",
+      "restartNote": "该开关仅在进程启动时读取，无法在控制台运行期动态修改；多实例部署需同步更新并重启所有实例。",
+      "demoModeNote": "当前处于只读演示模式（demo_mode: true / DEMO_MODE=true），系统已强制禁用远程执行。如需启用，请先关闭演示模式并重启服务。",
+      "recheck": "重新检测状态"
+    },
     "composer": {
       "title": "命令编排",
       "description": "输入需要在目标边缘节点执行的 Shell 命令并选择执行节点。",
@@ -913,7 +924,7 @@
     },
     "history": {
       "title": "执行历史",
-      "description": "点击任意历史记录可查看各节点的执行输出与退出状态。",
+      "description": "仅在 Redis 中保留最近 20 条远程执行记录；点击任意记录可查看各节点的执行输出与退出状态。",
       "empty": "当前尚无远程执行记录。",
       "progress": "已完成 {finished} / {total}",
       "failedCount": "失败 {count}",

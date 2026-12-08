@@ -445,7 +445,7 @@ func ReportExecResultHandler(c *gin.Context) {
 	}
 	if err := ofexec.RecordResult(c.Request.Context(), authNode.NodeID, payload); err != nil {
 		switch {
-		case errors.Is(err, gorm.ErrRecordNotFound):
+		case errors.Is(err, ofexec.ErrTaskNotFound), errors.Is(err, gorm.ErrRecordNotFound):
 			response.AbortNotFound(c, "remote execution task was not found")
 		case ofexec.IsValidationError(err):
 			response.AbortBadRequest(c, err.Error())

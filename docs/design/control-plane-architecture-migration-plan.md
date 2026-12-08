@@ -66,7 +66,7 @@
 | 配置编译与发布 `publication` | `config_version`、`apply_log`、`agent/config_sync.go` 中的资源组装和分发逻辑 | 拥有 `of_config_versions`、`of_edge_snapshot_state`、`of_apply_logs` 的发布状态、修订和结果语义。分别维护 Edge 站点、Pages 取件、计算、隧道、DNS 等资源的编译与交付规则。业务模块提供数据和领域判断 |
 | 网络情报与链路质量 `networkquality` | `netintel`、`netquality`、`qualityapi` | 拥有派生矩阵、拓扑、主动探测及质量预测结果，代表性表为 `of_network_quality_matrix`、`of_as_topology_edges`、`of_probe_targets`、`of_probe_target_states`、`of_traceroute_records`。SmartDNS 通过 `qualityapi.Provider` 获取质量输入 |
 | 观测与查询 `observability` | `observability`、`logwriter`、`dashboard`、`topology` 的聚合视图及 `repository/logstore` | 接收访问、指标和链路观测，持有查询视图。访问日志、节点/DNS/Compute 指标和计算路径样本由观测写入链路管理，Compute 消费所需的路径结果。沿用 `logstore` 已有路由，路径观测从现有业务库迁往分析库须另有独立评审和迁移证据 |
-| 节点运维 `nodeops` | `exec`、`ping`、`nettools`，`agent` 中对应结果入口 | 任务发起和结果各归现有运维业务，涉及 `of_exec_tasks`、`of_exec_task_results`、`of_ping_tasks`。探测样本使用现有日志链路。设备授权由节点及鉴权接口提供 |
+| 节点运维 `nodeops` | `exec`、`ping`、`nettools`，`agent` 中对应结果入口 | 任务发起和结果各归现有运维业务，涉及 `of_ping_tasks`；`exec` 执行历史已迁至 Redis 有界存储（上限 20 条）并退役原 `of_exec_tasks` / `of_exec_task_results` 表。探测样本使用现有日志链路。设备授权由节点及鉴权接口提供 |
 | 资产和平台服务 | `internal/apps/upload`、`internal/apps/config`、`internal/apps/oauth`、`internal/apps/user`、`internal/apps/admin`、`internal/infra`、`internal/platform` | 上传模块继续拥有 `w_uploads`、`w_upload_stats` 与字节流生命周期。Pages、Compute 持有资产 ID、摘要和业务引用。设置、鉴权、任务、通知、数据库连接与迁移由原有平台能力承接。平台业务按同样的所有权规则在收尾阶段消除全局业务仓储依赖 |
 | 接入适配 | `internal/router/v1/openflare_*.go`、`agent`、`automation`、`websocket` | 管理 HTTP、自动化、节点接入和任务调用同一业务操作。协议封送、身份校验、唤醒及响应留在适配层。自动化会话和授权仍归现有自动化模块 |
 

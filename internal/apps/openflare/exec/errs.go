@@ -8,6 +8,12 @@ import "errors"
 // ErrWebShellDisabled is returned when startup configuration disables command dispatch.
 var ErrWebShellDisabled = errors.New(errExecDisabled)
 
+// ErrTaskNotFound is returned when a remote execution task or target result does not exist in history.
+var ErrTaskNotFound = errors.New(errExecTaskNotFound)
+
+// ErrStorageUnavailable is returned when Redis-backed remote execution history storage is not initialized.
+var ErrStorageUnavailable = errors.New(errExecStorageUnavailable)
+
 // validationError marks client-correctable input problems.
 type validationError struct {
 	msg string
@@ -38,4 +44,5 @@ const (
 	errExecNodeOffline      = "node is offline"
 	errExecNodeDisconnected = "node is not connected via WebSocket"
 	errExecOperationFailed  = "remote execution operation failed"
+	errExecStorageUnavailable = "remote execution history storage requires Redis"
 )

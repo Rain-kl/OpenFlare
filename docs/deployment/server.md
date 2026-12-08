@@ -249,7 +249,7 @@ Server 默认监听 `:3000`（可通过 `app.addr` 或 `APP_ADDR` 修改）。�
 > [!WARNING]
 > 首次登录后立即前往 **个人中心** > **安全设置** 修改默认密码。
 
-节点远程执行默认关闭。如需从控制台、CLI 或 MCP 下发 Shell 命令，在 `config.yaml` 顶层设置 `enable_webshell: true` 或注入启动环境变量 `ENABLE_WEBSHELL=true` 后重启所有 Server 实例；关闭时仅保留历史记录查询。
+节点远程执行默认关闭。未启用时，控制台「远程执行」页面会直接显示未开启提示及启用配置指引；如需从控制台、CLI 或 MCP 下发 Shell 命令，在 `config.yaml` 顶层设置 `enable_webshell: true` 或注入启动环境变量 `ENABLE_WEBSHELL=true` 后重启所有 Server 实例。远程执行历史仅保存在 Redis 中（最多保留最近 20 条，不写入关系数据库表）；关闭 `enable_webshell` 后仍可通过 CLI / API 查询或删除 Redis 中保留的历史记录（只读演示模式 `demo_mode: true` 下除外）。
 
 ### 只读演示模式
 
