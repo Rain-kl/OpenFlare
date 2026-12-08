@@ -4,7 +4,7 @@
 use super::math::{clopper_pearson_lower, clopper_pearson_upper};
 use crate::error::SecurityError;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Offline verification label taxonomy (§9.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -101,84 +101,107 @@ pub struct AcceptanceGateReport {
     pub enforce_allowed: bool,
 }
 
-/// Computes worst-case `unknown` bounds ($CP_U(FP+u_B, n_N+u_B; \gamma_N)$ and
-/// $CP_L(TP, n_A+u_P; \gamma_A)$) per §9.3.
-pub fn evaluate_acceptance_gate(
-    samples: &[AcceptanceSample],
-    config: &AcceptanceConfig,
-) -> Result<AcceptanceGateReport, SecurityError> {
-    config.validate()?;
+#[derive(Default)]
+struct StratumCounts {
+    known_benign: usize,
+    false_positives: usize,
+    unknown_blocked: usize,
+    known_attacks: usize,
+    true_positives: usize,
+    unknown_passed: usize,
+    critical_misses: usize,
+}
 
-    let mut known_benign = 0_usize;
-    let mut false_positives = 0_usize;
-    let mut unknown_blocked = 0_usize;
-    let mut known_attacks = 0_usize;
-    let mut true_positives = 0_usize;
-    let mut unknown_passed = 0_usize;
-    let mut critical_misses = 0_usize;
+struct StratumBounds {
+    nominal_fpr: Option<f64>,
+    nominal_fpr_upper: Option<f64>,
+    worst_case_fpr: Option<f64>,
+    worst_case_fpr_upper: Option<f64>,
+    nominal_tpr: Option<f64>,
+    nominal_tpr_lower: Option<f64>,
+    worst_case_tpr: Option<f64>,
+    worst_case_tpr_lower: Option<f64>,
+}
 
-    for sample in samples {
+impl StratumCounts {
+    fn record(&mut self, sample: &AcceptanceSample) {
         match sample.label {
             SampleLabel::Benign | SampleLabel::BenignTrigger => {
-                known_benign += 1;
+                self.known_benign += 1;
                 if sample.candidate_block {
-                    false_positives += 1;
+                    self.false_positives += 1;
                 }
             }
             SampleLabel::AttackAttempt | SampleLabel::ExploitableAttack => {
-                known_attacks += 1;
+                self.known_attacks += 1;
                 if sample.candidate_block {
-                    true_positives += 1;
+                    self.true_positives += 1;
                 } else if sample.critical_attack {
-                    critical_misses += 1;
+                    self.critical_misses += 1;
                 }
             }
             SampleLabel::Unknown => {
                 if sample.candidate_block {
-                    unknown_blocked += 1;
+                    self.unknown_blocked += 1;
                 } else {
-                    unknown_passed += 1;
+                    self.unknown_passed += 1;
                 }
             }
         }
     }
 
-    let nominal_fpr = (known_benign > 0).then(|| (false_positives as f64) / (known_benign as f64));
-    let nominal_fpr_upper = (known_benign > 0)
-        .then(|| clopper_pearson_upper(false_positives, known_benign, config.gamma_fpr));
+    fn bounds(&self, config: &AcceptanceConfig) -> StratumBounds {
+        let nominal_fpr =
+            (self.known_benign > 0).then(|| (self.false_positives as f64) / (self.known_benign as f64));
+        let nominal_fpr_upper = (self.known_benign > 0)
+            .then(|| clopper_pearson_upper(self.false_positives, self.known_benign, config.gamma_fpr));
 
-    let worst_benign_denom = known_benign + unknown_blocked;
-    let worst_case_fpr = (worst_benign_denom > 0)
-        .then(|| ((false_positives + unknown_blocked) as f64) / (worst_benign_denom as f64));
-    let worst_case_fpr_upper = (worst_benign_denom > 0).then(|| {
-        clopper_pearson_upper(
-            false_positives + unknown_blocked,
-            worst_benign_denom,
-            config.gamma_fpr,
-        )
-    });
+        let worst_benign_denom = self.known_benign + self.unknown_blocked;
+        let worst_case_fpr = (worst_benign_denom > 0).then(|| {
+            ((self.false_positives + self.unknown_blocked) as f64) / (worst_benign_denom as f64)
+        });
+        let worst_case_fpr_upper = (worst_benign_denom > 0).then(|| {
+            clopper_pearson_upper(
+                self.false_positives + self.unknown_blocked,
+                worst_benign_denom,
+                config.gamma_fpr,
+            )
+        });
 
-    let nominal_tpr = (known_attacks > 0).then(|| (true_positives as f64) / (known_attacks as f64));
-    let nominal_tpr_lower = (known_attacks > 0)
-        .then(|| clopper_pearson_lower(true_positives, known_attacks, config.gamma_tpr));
+        let nominal_tpr =
+            (self.known_attacks > 0).then(|| (self.true_positives as f64) / (self.known_attacks as f64));
+        let nominal_tpr_lower = (self.known_attacks > 0)
+            .then(|| clopper_pearson_lower(self.true_positives, self.known_attacks, config.gamma_tpr));
 
-    let worst_attack_denom = known_attacks + unknown_passed;
-    let worst_case_tpr =
-        (worst_attack_denom > 0).then(|| (true_positives as f64) / (worst_attack_denom as f64));
-    let worst_case_tpr_lower = (worst_attack_denom > 0).then(|| {
-        clopper_pearson_lower(true_positives, worst_attack_denom, config.gamma_tpr)
-    });
+        let worst_attack_denom = self.known_attacks + self.unknown_passed;
+        let worst_case_tpr = (worst_attack_denom > 0)
+            .then(|| (self.true_positives as f64) / (worst_attack_denom as f64));
+        let worst_case_tpr_lower = (worst_attack_denom > 0)
+            .then(|| clopper_pearson_lower(self.true_positives, worst_attack_denom, config.gamma_tpr));
 
-    let status = if known_benign == 0 || known_attacks == 0 {
-        AcceptanceGateStatus::InsufficientData
-    } else {
-        let nom_ok = nominal_fpr_upper.unwrap() <= config.alpha_max_fpr
-            && nominal_tpr_lower.unwrap() >= config.min_tpr
-            && critical_misses <= config.allow_critical_misses;
-        let worst_ok = worst_case_fpr_upper.unwrap() <= config.alpha_max_fpr
-            && worst_case_tpr_lower.unwrap() >= config.min_tpr
-            && critical_misses <= config.allow_critical_misses;
+        StratumBounds {
+            nominal_fpr,
+            nominal_fpr_upper,
+            worst_case_fpr,
+            worst_case_fpr_upper,
+            nominal_tpr,
+            nominal_tpr_lower,
+            worst_case_tpr,
+            worst_case_tpr_lower,
+        }
+    }
 
+    fn status(&self, config: &AcceptanceConfig) -> AcceptanceGateStatus {
+        if self.known_benign == 0 || self.known_attacks == 0 {
+            return AcceptanceGateStatus::InsufficientData;
+        }
+        let bounds = self.bounds(config);
+        let nom_ok = bounds.nominal_fpr_upper.unwrap() <= config.alpha_max_fpr
+            && bounds.nominal_tpr_lower.unwrap() >= config.min_tpr
+            && self.critical_misses <= config.allow_critical_misses;
+        let worst_ok = bounds.worst_case_fpr_upper.unwrap() <= config.alpha_max_fpr
+            && bounds.worst_case_tpr_lower.unwrap() >= config.min_tpr
+            && self.critical_misses <= config.allow_critical_misses;
         if !nom_ok {
             AcceptanceGateStatus::FailedBudget
         } else if !worst_ok {
@@ -186,23 +209,64 @@ pub fn evaluate_acceptance_gate(
         } else {
             AcceptanceGateStatus::Passed
         }
-    };
+    }
+}
+
+/// Computes worst-case `unknown` bounds ($CP_U(FP+u_B, n_N+u_B; \gamma_N)$ and
+/// $CP_L(TP, n_A+u_P; \gamma_A)$) per §9.3, checking per-stratum budgets when named strata exist (§12.4).
+pub fn evaluate_acceptance_gate(
+    samples: &[AcceptanceSample],
+    config: &AcceptanceConfig,
+) -> Result<AcceptanceGateReport, SecurityError> {
+    config.validate()?;
+
+    let mut global = StratumCounts::default();
+    let mut by_stratum: BTreeMap<&str, StratumCounts> = BTreeMap::new();
+    for sample in samples {
+        global.record(sample);
+        if !sample.stratum.trim().is_empty() {
+            by_stratum
+                .entry(sample.stratum.as_str())
+                .or_default()
+                .record(sample);
+        }
+    }
+
+    let bounds = global.bounds(config);
+
+    let mut status = global.status(config);
+    if status != AcceptanceGateStatus::InsufficientData && by_stratum.len() > 1 {
+        for stratum in by_stratum.values() {
+            let stratum_status = stratum.status(config);
+            if stratum_status == AcceptanceGateStatus::FailedBudget
+                || stratum_status == AcceptanceGateStatus::InsufficientData
+            {
+                status = AcceptanceGateStatus::FailedBudget;
+                break;
+            }
+            if stratum_status == AcceptanceGateStatus::PendingLabelReview
+                && status == AcceptanceGateStatus::Passed
+            {
+                status = AcceptanceGateStatus::PendingLabelReview;
+            }
+        }
+    }
 
     Ok(AcceptanceGateReport {
         status,
-        known_benign,
-        false_positives,
-        unknown_blocked,
-        known_attacks,
-        true_positives,
-        unknown_passed,
-        critical_misses,
-        nominal_fpr,
-        worst_case_fpr,
-        worst_case_fpr_upper,
-        nominal_tpr,
-        worst_case_tpr,
-        worst_case_tpr_lower,
+        known_benign: global.known_benign,
+        false_positives: global.false_positives,
+        unknown_blocked: global.unknown_blocked,
+        known_attacks: global.known_attacks,
+        true_positives: global.true_positives,
+        unknown_passed: global.unknown_passed,
+        critical_misses: global.critical_misses,
+        nominal_fpr: bounds.nominal_fpr,
+        worst_case_fpr: bounds.worst_case_fpr,
+        worst_case_fpr_upper: bounds.worst_case_fpr_upper,
+        nominal_tpr: bounds.nominal_tpr,
+        worst_case_tpr: bounds.worst_case_tpr,
+        worst_case_tpr_lower: bounds.worst_case_tpr_lower,
         enforce_allowed: status == AcceptanceGateStatus::Passed,
     })
 }

@@ -30,6 +30,7 @@ pub struct ScefAggregator<'a> {
     group_count: u32,
     max_instances_per_group: usize,
     instances_truncated: bool,
+    boost_dirty: bool,
     observed_rule_ids: Vec<u32>,
 }
 
@@ -50,12 +51,22 @@ impl<'a> ScefAggregator<'a> {
             group_count: 0,
             max_instances_per_group: max_instances_per_group.max(1),
             instances_truncated: false,
+            boost_dirty: false,
             observed_rule_ids: Vec::new(),
         }
     }
 
-    /// Records a single [`RawFinding`] from a detection engine in O(1) incremental time.
+    /// Records a single [`RawFinding`] and updates L4 combinations immediately.
     pub fn record_finding(&mut self, finding: &RawFinding) -> Result<(), SecurityError> {
+        self.record_finding_deferred(finding)?;
+        self.finalize()
+    }
+
+    /// Records a single [`RawFinding`] without recomputing L4 combinations until [`Self::finalize`].
+    pub(crate) fn record_finding_deferred(
+        &mut self,
+        finding: &RawFinding,
+    ) -> Result<(), SecurityError> {
         let Some(compiled_rule) = self.topology.rule_map.get(&finding.rule_id) else {
             return Ok(());
         };
@@ -64,36 +75,48 @@ impl<'a> ScefAggregator<'a> {
             return Ok(());
         }
         let slot_idx = compiled_rule.slot_idx;
-        if self.slot_instance_counts[slot_idx] < self.max_instances_per_group {
-            self.slot_instance_counts[slot_idx] += 1;
-            if compiled_rule.spec.action == RuleAction::Score {
-                let instance = EvidenceInstance {
-                    rule_id: finding.rule_id,
-                    logical_field: finding
-                        .logical_field
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned),
-                    view_id: finding
-                        .view_id
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned),
-                    position: finding.position,
-                };
-                if !self.slot_instances[slot_idx].contains(&instance) {
+        if compiled_rule.spec.action == RuleAction::Score {
+            let instance = EvidenceInstance {
+                rule_id: finding.rule_id,
+                logical_field: finding
+                    .logical_field
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
+                view_id: finding
+                    .view_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
+                position: finding.position,
+            };
+            // Deduplicate identical instances BEFORE enforcing `max_instances_per_group` so
+            // repeated hits on the same `(rule_id, logical_field, view_id, position)` cannot
+            // exhaust distinct instance capacity or mark truncation spuriously.
+            if !self.slot_instances[slot_idx].contains(&instance) {
+                if self.slot_instance_counts[slot_idx] < self.max_instances_per_group {
                     self.slot_instances[slot_idx].push(instance);
+                    self.slot_instance_counts[slot_idx] = self.slot_instances[slot_idx].len();
+                    self.boost_dirty = true;
+                } else {
+                    if !self.instances_truncated {
+                        self.instances_truncated = true;
+                        self.boost_dirty = true;
+                    }
                 }
             }
-        } else {
-            self.instances_truncated = true;
-        }
-
-        if compiled_rule.spec.action == RuleAction::Score {
             self.record_slot_units_internal(slot_idx, compiled_rule.spec.weight)?;
+        }
+        Ok(())
+    }
+
+    /// Flushes deferred L4 combination boost recomputation once after a finding batch.
+    pub(crate) fn finalize(&mut self) -> Result<(), SecurityError> {
+        if self.boost_dirty {
             self.recompute_combination_boost()?;
+            self.boost_dirty = false;
         }
         Ok(())
     }
@@ -101,7 +124,7 @@ impl<'a> ScefAggregator<'a> {
     /// Records explicit evidence units directly into a compiled `(semantic_group, scope)` slot (L1 `MAX` idempotence).
     pub fn record_slot_units(&mut self, slot_idx: usize, units: u64) -> Result<(), SecurityError> {
         self.record_slot_units_internal(slot_idx, units)?;
-        self.recompute_combination_boost()
+        self.finalize()
     }
 
     fn record_slot_units_internal(&mut self, slot_idx: usize, units: u64) -> Result<(), SecurityError> {
@@ -144,6 +167,7 @@ impl<'a> ScefAggregator<'a> {
                 .checked_add(fam_delta)
                 .ok_or(SecurityError::ScoreOverflow)?;
         }
+        self.boost_dirty = true;
         Ok(())
     }
 
@@ -159,21 +183,16 @@ impl<'a> ScefAggregator<'a> {
                 self.record_slot_units_internal(idx, other_val)?;
             }
         }
-        for (idx, &other_count) in other.slot_instance_counts.iter().enumerate() {
-            if other_count > 0 {
-                let combined = self.slot_instance_counts[idx].saturating_add(other_count);
-                self.slot_instance_counts[idx] = combined.min(self.max_instances_per_group);
-                if combined > self.max_instances_per_group {
-                    self.instances_truncated = true;
-                }
-            }
-            for inst in &other.slot_instances[idx] {
-                if self.slot_instances[idx].len() >= self.max_instances_per_group {
-                    self.instances_truncated = true;
-                    break;
-                }
+        for (idx, other_instances) in other.slot_instances.iter().enumerate() {
+            for inst in other_instances {
                 if !self.slot_instances[idx].contains(inst) {
-                    self.slot_instances[idx].push(inst.clone());
+                    if self.slot_instances[idx].len() < self.max_instances_per_group {
+                        self.slot_instances[idx].push(inst.clone());
+                        self.slot_instance_counts[idx] = self.slot_instances[idx].len();
+                    } else {
+                        self.instances_truncated = true;
+                        break;
+                    }
                 }
             }
         }
@@ -181,7 +200,8 @@ impl<'a> ScefAggregator<'a> {
         for id in &other.observed_rule_ids {
             self.observed_rule_ids.push(*id);
         }
-        self.recompute_combination_boost()
+        self.boost_dirty = true;
+        self.finalize()
     }
 
     fn recompute_combination_boost(&mut self) -> Result<(), SecurityError> {

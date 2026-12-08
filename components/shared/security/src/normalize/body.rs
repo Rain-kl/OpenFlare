@@ -37,29 +37,34 @@ pub fn prepare_body<'a>(
     };
 
     let mut inspected = decode_body_for_inspection(headers, body, limit, &mut prep);
-    let truncated_input = proxy_truncated || prep.decompressed_truncated || inspected.len() > limit;
-    if is_json_content_type(headers) {
-        if let Err(err) = serde_json::from_slice::<serde::de::IgnoredAny>(&inspected) {
-            if err.is_eof() {
-                if let Some(repaired) = repair_truncated_json(&inspected) {
-                    if truncated_input {
+    if inspected.len() > limit {
+        prep.decompressed_truncated = true;
+        match &mut inspected {
+            Cow::Borrowed(slice) => inspected = Cow::Borrowed(&slice[..limit]),
+            Cow::Owned(vec) => vec.truncate(limit),
+        }
+    }
+    let truncated_input = proxy_truncated || prep.decompressed_truncated;
+    if truncated_input {
+        if is_json_content_type(headers) {
+            if let Err(err) = serde_json::from_slice::<serde::de::IgnoredAny>(&inspected) {
+                if err.is_eof() {
+                    if let Some(repaired) = repair_truncated_json(&inspected) {
                         prep.repaired_truncated = true;
+                        inspected = Cow::Owned(repaired);
                     }
-                    inspected = Cow::Owned(repaired);
                 }
             }
-        }
-    } else if is_xml_content_type(headers) {
-        if let Some(repaired) = repair_truncated_xml(&inspected) {
-            if truncated_input {
+        } else if is_xml_content_type(headers) {
+            if let Some(repaired) = repair_truncated_xml(&inspected) {
                 prep.repaired_truncated = true;
+                inspected = Cow::Owned(repaired);
             }
-            inspected = Cow::Owned(repaired);
-        }
-    } else if is_plain_text_content_type(headers) && truncated_input {
-        if let Some(trimmed) = trim_truncated_plain_text(&inspected) {
-            prep.repaired_truncated = true;
-            inspected = Cow::Owned(trimmed);
+        } else if is_plain_text_content_type(headers) {
+            if let Some(trimmed) = trim_truncated_plain_text(&inspected) {
+                prep.repaired_truncated = true;
+                inspected = Cow::Owned(trimmed);
+            }
         }
     }
 

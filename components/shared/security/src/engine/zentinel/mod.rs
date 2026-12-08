@@ -17,10 +17,38 @@ use zentinel_modsec::{variables::MutableCollection, ModSecurity};
 
 type DetectorCacheKey = (BTreeSet<u32>, BTreeSet<u32>);
 
+const MAX_CACHED_DETECTORS: usize = 64;
+
+static SHARED_CRS_SOURCE: OnceLock<Result<Arc<CrsRuleSource>, String>> = OnceLock::new();
+static SHARED_CATALOG: OnceLock<Result<EngineRuleCatalog, String>> = OnceLock::new();
+static SHARED_ZENTINEL_ENGINE: OnceLock<Arc<ZentinelEngine>> = OnceLock::new();
+
+fn shared_crs_source() -> Result<&'static Arc<CrsRuleSource>, SecurityError> {
+    let entry = SHARED_CRS_SOURCE.get_or_init(|| {
+        CrsRuleSource::load()
+            .map(Arc::new)
+            .map_err(|err| err.to_string())
+    });
+    entry.as_ref().map_err(|msg| SecurityError::Engine {
+        engine: "zentinel-modsec",
+        message: msg.clone(),
+    })
+}
+
+fn shared_crs_catalog() -> Result<EngineRuleCatalog, SecurityError> {
+    let entry = SHARED_CATALOG.get_or_init(|| {
+        let source = shared_crs_source().map_err(|err| err.to_string())?;
+        source.catalog().map_err(|err| err.to_string())
+    });
+    entry.clone().map_err(|msg| SecurityError::Engine {
+        engine: "zentinel-modsec",
+        message: msg,
+    })
+}
+
 /// [`DetectionEngine`] adapter wrapping `zentinel-modsec` and vendored OWASP CRS 4.30.
 #[derive(Default)]
 pub struct ZentinelEngine {
-    source: OnceLock<Arc<CrsRuleSource>>,
     cache: Mutex<HashMap<DetectorCacheKey, Arc<ZentinelDetector>>>,
 }
 
@@ -29,19 +57,13 @@ impl ZentinelEngine {
         Self::default()
     }
 
-    fn rule_source(&self) -> Result<&Arc<CrsRuleSource>, SecurityError> {
-        if let Some(src) = self.source.get() {
-            return Ok(src);
-        }
-        let loaded = Arc::new(CrsRuleSource::load().map_err(|err| SecurityError::Engine {
-            engine: "zentinel-modsec",
-            message: err.to_string(),
-        })?);
-        let _ = self.source.set(loaded);
-        Ok(self
-            .source
-            .get()
-            .expect("OnceLock set or raced by another thread"))
+    /// Returns the process-wide shared `ZentinelEngine` reusing compiled rulesets across reloads.
+    pub fn shared() -> Arc<Self> {
+        Arc::clone(SHARED_ZENTINEL_ENGINE.get_or_init(|| Arc::new(Self::new())))
+    }
+
+    fn rule_source(&self) -> Result<&'static Arc<CrsRuleSource>, SecurityError> {
+        shared_crs_source()
     }
 }
 
@@ -61,14 +83,7 @@ impl DetectionEngine for ZentinelEngine {
     }
 
     fn catalog(&self) -> Result<Option<EngineRuleCatalog>, SecurityError> {
-        let cat = self
-            .rule_source()?
-            .catalog()
-            .map_err(|err| SecurityError::Engine {
-                engine: "zentinel-modsec",
-                message: err.to_string(),
-            })?;
-        Ok(Some(cat))
+        Ok(Some(shared_crs_catalog()?))
     }
 
     fn compile(
@@ -95,6 +110,9 @@ impl DetectionEngine for ZentinelEngine {
                 || spec.active_rule_ids.contains(&11152),
         });
         if let Ok(mut guard) = self.cache.lock() {
+            if guard.len() >= MAX_CACHED_DETECTORS && !guard.contains_key(&cache_key) {
+                guard.clear();
+            }
             guard.insert(cache_key, Arc::clone(&detector));
         }
         Ok(detector)

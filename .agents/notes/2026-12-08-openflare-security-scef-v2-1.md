@@ -40,3 +40,11 @@
 6. **SCEF P2 L4 组合增益与独立跨请求行为风险引擎 (`scoring/` + `behavior/mod.rs`)**
    - L4 组合引擎支持 `RequestCooccurrence`、`SameLogicalField`、`CompatibleView`（通过 `compatible_view_groups` 桶匹配）与 `OrderedPosition`（线性最小结束偏移 DP），消除无界笛卡尔积并严格保证正向单调性、重复幂等、乱序无关与并行 `merge` 等价；`combinations_enabled = false` 时固定 $B = 0$，且共享谓词 `relation_satisfied` 同步复用在 `ProtectionCompiler::matched_patterns`。
    - `behavior` 模块通过仅消费独立 `BehaviorSignalKind` 信号（禁用单请求 `display_score`）、支持 `DirectIp`/`TrustedProxyClientIp`/`AuthenticatedSubject`/`KeyedTokenDigest`/`SharedNatIp` 身份建模、共享 NAT 降权禁封、多起独立事件门禁、指数时间衰减、时间窗口动作预算降级与有界容量驱逐，彻底隔离单次请求评分与长期跨请求封禁。
+
+## 审阅加固与稳定性/性能优化（2026-12-09）
+
+7. **快照治理解耦、并发调度与解析边界收敛**
+   - **边缘持久化快照治理与 FailClosed 优先**：将 `SnapshotRegistry` 提升为 `SnapshotStore` 持久成员并在 `open`/`recover_latest`/`commit` 上下文中执行 `sync_snapshot_registry` 单调序号防降级与完整性检查；`CompiledWaf` 为签名快照与影子候选透传各自的 `ResourceLimits.to_inspection_budget()`；`waf.rs` 引入 `merge_audit`（按阻塞状态/SCEF 原始分/规则数优选）与全组聚合 `failure_decision`（任一后续 `FailClosed` 策略不可被早期 `FailOpen` 节点掩盖），`ZentinelEngine::shared()` 与 `SHARED_CRS_SOURCE`/`SHARED_CATALOG` 在全局热重载之间复用编译期 CRS 规则资产。
+   - **RFC 8785 JCS 规范化签名与回滚时效**：`PolicySnapshotPayload::canonical_digest` 改用基于 RFC 8785 §3.2.3 的 `write_jcs_value` 输出规范化字节，消除跨语言序列化差异；`SnapshotRegistry::rollback` 校验目标绑定与 `issued_at_unix` 有效期/时钟偏移窗口，`rollback_message` 改为单 `\0` 分隔字节构造。
+   - **`PrebufferedCustomSession` 与准入生命周期修复**：`finish_custom()` 在 `self.inner.take()` 前保存 `FinishedSessionSnapshot` 并按未读/错误状态显式调用 `inner.set_keepalive(None)`，避免错误响应路径引发 `logging()` 崩溃或脏连入池；`BufferReservation` 延后随重放读取与 `drain_request_body`/`finish_custom` 逐步缩容释放；`OwnedWafSnapshotInput` 改用 `Arc` 消除 worker 提交二次深拷贝；影子评估按 `inspected_body = has_body && !precheck_completed` 对齐真实可读正文状态。
+   - **报文修复防绕过与调度器公平性**：`prepare_body` 先对解压后超 `limit` 正文截断并置位 `decompressed_truncated`，且仅在 `truncated_input` 为真时执行截断 JSON/XML/纯文本修复（并对齐 `max_body_bytes.min(max_decompressed_bytes)`）；`BoundedSecurityExecutor` 拆分 `TenantQueueSet` 轮转调度与 `WorkerPool` 引用计数关闭，在工作线程包装 `catch_unwind` 防止 panic 丢线程；`ScefAggregator` 按完整 `EvidenceInstance` 先去重再计数且将 L4 组合重算收敛至 `finalize()`，`PolicyEvaluator::evaluate` 在无命中无硬阻断请求走零分配快速路径；`evaluate_acceptance_gate` 补齐按 `stratum` 分层独立门禁，校准 `betacf`/`calibrate_np` 分别扩大收敛上限并改用 `select_nth_unstable_by_key`，`behavior` 补齐多相关性去重窗口、乱序事件隔离与有界样本驱逐。

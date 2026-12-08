@@ -488,17 +488,33 @@ impl Route {
 }
 
 #[derive(Clone, Default)]
-pub struct SnapshotStore(Arc<RwLock<Option<Arc<AppliedConfig>>>>);
+pub struct SnapshotStore {
+    active: Arc<RwLock<Option<Arc<AppliedConfig>>>>,
+    policy_registry: Arc<openflare_security::SnapshotRegistry>,
+}
 
 impl SnapshotStore {
     pub fn open(state_dir: &Path) -> Self {
+        let policy_registry = Arc::new(openflare_security::SnapshotRegistry::new());
         let restored = ["snapshot.json", "snapshot.previous.json"]
             .into_iter()
             .find_map(|name| {
                 let path = state_dir.join(name);
                 match std::fs::read_to_string(&path) {
                     Ok(data) => match restore_snapshot_from_str(&data) {
-                        Ok(snapshot) => snapshot,
+                        Ok(Some(snapshot)) => {
+                            if let Err(error) = crate::policy::sync_snapshot_registry(
+                                &policy_registry,
+                                &snapshot.config.waf,
+                                true,
+                            ) {
+                                tracing::warn!(path = %path.display(), %error, "snapshot policy registry rejected");
+                                None
+                            } else {
+                                Some(snapshot)
+                            }
+                        }
+                        Ok(None) => None,
                         Err(error) => {
                             tracing::warn!(path = %path.display(), %error, "snapshot rejected");
                             None
@@ -511,34 +527,48 @@ impl SnapshotStore {
                     }
                 }
             });
-        Self(Arc::new(RwLock::new(restored.map(Arc::new))))
+        Self {
+            active: Arc::new(RwLock::new(restored.map(Arc::new))),
+            policy_registry,
+        }
     }
 
     pub fn current(&self) -> Option<Arc<AppliedConfig>> {
-        self.0.read().expect("snapshot lock poisoned").clone()
+        self.active.read().expect("snapshot lock poisoned").clone()
     }
 
     pub fn recover_latest(&self, state_dir: &Path) {
         let Some(recovered) = Self::open(state_dir).current() else {
             return;
         };
-        let mut current = self.0.write().expect("snapshot lock poisoned");
+        let mut current = self.active.write().expect("snapshot lock poisoned");
         if current
             .as_ref()
             .is_none_or(|snapshot| recovered.release_sequence >= snapshot.release_sequence)
         {
+            if let Err(error) = crate::policy::sync_snapshot_registry(
+                &self.policy_registry,
+                &recovered.config.waf,
+                true,
+            ) {
+                tracing::warn!(%error, "recovered snapshot rejected by policy registry");
+                return;
+            }
             *current = Some(recovered);
         }
     }
 
     pub fn commit(&self, state_dir: &Path, candidate: AppliedConfig) -> Result<()> {
+        // Pre-flight verify monotonic policy_snapshot progression BEFORE persisting to disk.
+        crate::policy::sync_snapshot_registry(&self.policy_registry, &candidate.config.waf, false)?;
         if let Some(current) = self.current() {
             if current.release_sequence != candidate.release_sequence {
                 persist_snapshot(&state_dir.join("snapshot.previous.json"), &current)?;
             }
         }
         persist_snapshot(&state_dir.join("snapshot.json"), &candidate)?;
-        *self.0.write().expect("snapshot lock poisoned") = Some(Arc::new(candidate));
+        crate::policy::sync_snapshot_registry(&self.policy_registry, &candidate.config.waf, true)?;
+        *self.active.write().expect("snapshot lock poisoned") = Some(Arc::new(candidate));
         Ok(())
     }
     pub fn apply_ip_groups(&self, state_dir: &Path, groups: &[WafIPGroup]) -> Result<()> {
@@ -1007,5 +1037,148 @@ mod tests {
         assert_eq!(pow_page.template, "classic");
         assert_eq!(pow_page.widget, "turnstile");
         assert_eq!(pow_page.html, "<main>{{host}}{{widget}}</main>");
+    }
+
+    #[test]
+    fn snapshot_store_enforces_monotonic_policy_snapshot_and_allows_idempotent_ip_sync() {
+        use openflare_security::scoring::{
+            CalibrationStatus, DisplayScale, FailurePolicy, Mode, TopologyManifest, SCOPE_REQUEST,
+        };
+        use openflare_security::{
+            InspectionCapability, PolicySnapshotPayload, ResourceLimits, ResourceLimitsSpec,
+            SignedPolicySnapshot, SnapshotProvenance, SnapshotVerifyKey,
+        };
+
+        let now_unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(1_750_000_000, |d| d.as_secs() as i64);
+        let hmac_secret = b"snapshot-store-hmac-secret-32byt";
+        let provenance = SnapshotProvenance {
+            engine_version: "zentinel-modsec-0.17.0".into(),
+            parser_version: "libmodsecurity-3.0.13".into(),
+            pingora_dependency_version: "0.9.1".into(),
+            adapter_version: "openflare-edge-test".into(),
+            route_and_rewrite_version: "routes-v1".into(),
+            backend_semantics_version: "backend-v1".into(),
+            ruleset_version: "crs-4.30".into(),
+            evidence_schema_version: "scef-2.1".into(),
+            group_and_family_version: "families-v1".into(),
+            weight_version: "weights-v1".into(),
+            exclusions_version: "exclusions-v1".into(),
+            calibration_version: "np-v1".into(),
+            protection_contract_version: "contract-v1".into(),
+            acceptance_plan_version: "plan-v1".into(),
+            acceptance_result_id: "accept-1".into(),
+            policy_version: "policy-v1".into(),
+            display_scale_version: "anchor-70-v1".into(),
+            resource_limits_version: "limits-v1".into(),
+            failure_policy_version: "failure-v1".into(),
+        };
+        let make_signed = |snapshot_id: &str, sequence: u64| {
+            let payload = PolicySnapshotPayload {
+                schema_version: 1,
+                snapshot_id: snapshot_id.into(),
+                policy_id: "signed-edge-policy".into(),
+                sequence,
+                issued_at_unix: now_unix - 10,
+                expires_at_unix: Some(now_unix + 3600),
+                provenance: provenance.clone(),
+                mode: Mode::Enforce,
+                calibration_status: CalibrationStatus::ValidatedGlobal,
+                require_validated_snapshot_for_enforce: true,
+                raw_block_boundary: Some(70),
+                min_np_boundary: Some(70),
+                display_scale: DisplayScale::ThresholdAnchor {
+                    anchor_score: 70.0,
+                    raw_block_boundary: 70,
+                    scale_id: "anchor-70-v1".into(),
+                },
+                failure_policy: FailurePolicy::bounded_partial_degradation(),
+                inspection_capability: InspectionCapability::BufferedFull,
+                max_instances_per_group: 16,
+                topology: TopologyManifest {
+                    schema_version: 1,
+                    group_and_family_version: "families-v1".into(),
+                    weight_version: "weights-v1".into(),
+                    weak_signal_budget: 20,
+                    combinations_enabled: false,
+                    approved_scopes: vec![SCOPE_REQUEST.into()],
+                    families: vec![],
+                    rules: vec![],
+                    combinations: vec![],
+                    combination_family_caps: Default::default(),
+                    compatible_view_groups: vec![],
+                },
+                protected_patterns: vec![],
+                resource_limits: ResourceLimitsSpec::from(&ResourceLimits::default()),
+            };
+            SignedPolicySnapshot::sign_hmac(payload, "hmac-k1", hmac_secret).unwrap()
+        };
+        let verify_keys = HashMap::from([(
+            "hmac-k1".to_owned(),
+            SnapshotVerifyKey::HmacSha256 {
+                secret_hex: hex::encode(hmac_secret),
+            },
+        )]);
+
+        let build_config = |seq: i64, signed_seq: u64, ip_checksum: &str| {
+            let signed = make_signed(&format!("snap-{signed_seq}"), signed_seq);
+            let payload = serde_json::json!({
+                "schema_version": 1,
+                "contract_version": CONTRACT_VERSION,
+                "required_capabilities": [BASE_CAPABILITY, POLICY_CAPABILITY, PROXY_CAPABILITY, MEMORY_KEYS_CAPABILITY],
+                "snapshot": {
+                    "routes": [{
+                        "id": 1,
+                        "site_name": "example",
+                        "domains": ["example.com"],
+                        "domain_cert_ids": [0],
+                        "origin_url": "http://127.0.0.1:9080",
+                        "enabled": true,
+                        "enable_https": false,
+                        "enable_http2": false,
+                        "redirect_http": false
+                    }],
+                    "waf": {
+                        "rule_groups": [],
+                        "bindings": [],
+                        "ip_groups": [{
+                            "id": 7,
+                            "name": "g",
+                            "enabled": true,
+                            "checksum": ip_checksum,
+                            "ip_list": ["203.0.113.1/32"]
+                        }],
+                        "policy_snapshot": signed,
+                        "snapshot_verify_keys": verify_keys,
+                    }
+                },
+                "assets": { "certificates": {} }
+            })
+            .to_string();
+            let digest = format!("{:x}", Sha256::digest(payload.as_bytes()));
+            decode(&format!("v{seq}"), &format!("c{seq}"), seq, &digest, &payload).unwrap()
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = SnapshotStore::open(dir.path());
+        store.commit(dir.path(), build_config(1, 2, "ip-1")).unwrap();
+        store.commit(dir.path(), build_config(2, 3, "ip-1")).unwrap();
+        // Idempotent IP-group sync keeping policy sequence 3 must succeed.
+        store
+            .apply_ip_groups(
+                dir.path(),
+                &[WafIPGroup {
+                    id: 7,
+                    name: "g".into(),
+                    enabled: true,
+                    ip_list: vec!["203.0.113.2/32".into()],
+                    checksum: "ip-2".into(),
+                }],
+            )
+            .unwrap();
+        // Replay/downgrade of policy_snapshot sequence 2 must be rejected even if outer release_sequence increases.
+        assert!(store.commit(dir.path(), build_config(3, 2, "ip-2")).is_err());
+        assert_eq!(store.current().unwrap().release_sequence, 2);
     }
 }

@@ -349,3 +349,113 @@ fn dropping_future_handle_cancels_and_retains_permits_until_worker_exits() {
     assert_eq!(m.late_results_discarded, 1);
     assert_eq!(m.prod_buffer_bytes, 0);
 }
+
+#[test]
+fn expired_queue_items_worker_panic_and_concurrent_clones_behave_cleanly() {
+    let mut limits = test_limits();
+    limits.worker_threads = 2;
+    limits.max_tenant_concurrency = 1;
+    limits.max_tenant_queue_len = 4;
+    limits.max_node_queue_len = 8;
+    let executor = BoundedSecurityExecutor::new(limits).expect("executor");
+
+    // 1. Panic inside worker job must freeze caller to Cancelled, free buffer/permits, and keep worker alive.
+    let buf = executor
+        .admission()
+        .reserve_buffer(&AdmissionScope::production("panic-tenant"), 1024)
+        .unwrap();
+    let panicking = executor
+        .submit_with_resources(
+            AdmissionScope::production("panic-tenant"),
+            Instant::now() + Duration::from_secs(1),
+            Some(buf),
+            |_| -> u32 { panic!("simulated detector panic") },
+        )
+        .unwrap();
+    assert_eq!(panicking.wait_blocking(), ExecutionOutcome::Cancelled);
+
+    let after_panic = executor
+        .submit_with_resources(
+            AdmissionScope::production("panic-tenant"),
+            Instant::now() + Duration::from_secs(1),
+            None,
+            |_| 42_u32,
+        )
+        .unwrap();
+    assert_eq!(
+        after_panic.wait_blocking(),
+        ExecutionOutcome::Completed(42)
+    );
+    assert_eq!(executor.admission().metrics().prod_buffer_bytes, 0);
+
+    // 2. Expired jobs mixed with non-expired jobs in same tenant queue must all drain without skipping.
+    let hold = Arc::new(AtomicBool::new(true));
+    let entered = Arc::new(Barrier::new(2));
+    let blocker = executor
+        .submit_with_resources(
+            AdmissionScope::production("mixed-tenant"),
+            Instant::now() + Duration::from_secs(2),
+            None,
+            {
+                let h = Arc::clone(&hold);
+                let e = Arc::clone(&entered);
+                move |_| {
+                    e.wait();
+                    while h.load(Ordering::Acquire) {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    0_u32
+                }
+            },
+        )
+        .unwrap();
+    entered.wait();
+
+    let h_expired_1 = executor
+        .submit_with_resources(
+            AdmissionScope::production("mixed-tenant"),
+            Instant::now() + Duration::from_millis(10),
+            None,
+            |_| 1_u32,
+        )
+        .unwrap();
+    let h_live = executor
+        .submit_with_resources(
+            AdmissionScope::production("mixed-tenant"),
+            Instant::now() + Duration::from_secs(2),
+            None,
+            |_| 2_u32,
+        )
+        .unwrap();
+    let h_expired_2 = executor
+        .submit_with_resources(
+            AdmissionScope::production("mixed-tenant"),
+            Instant::now() + Duration::from_millis(10),
+            None,
+            |_| 3_u32,
+        )
+        .unwrap();
+
+    thread::sleep(Duration::from_millis(35));
+    hold.store(false, Ordering::Release);
+    assert_eq!(blocker.wait_blocking(), ExecutionOutcome::Completed(0));
+    assert_eq!(h_expired_1.wait_blocking(), ExecutionOutcome::TimedOut);
+    assert_eq!(h_live.wait_blocking(), ExecutionOutcome::Completed(2));
+    assert_eq!(h_expired_2.wait_blocking(), ExecutionOutcome::TimedOut);
+
+    // 3. Concurrent drops across clones cleanly invoke WorkerPool::drop once.
+    let barrier = Arc::new(Barrier::new(4));
+    let mut threads = Vec::new();
+    for _ in 0..4 {
+        let ex = executor.clone();
+        let b = Arc::clone(&barrier);
+        threads.push(thread::spawn(move || {
+            b.wait();
+            drop(ex);
+        }));
+    }
+    drop(executor);
+    for t in threads {
+        t.join().unwrap();
+    }
+}

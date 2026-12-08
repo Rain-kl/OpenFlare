@@ -220,10 +220,11 @@ impl AttackDetector {
         capability: crate::InspectionCapability,
         budget: &InspectionBudget,
     ) -> Result<AttackInspectionResult, SecurityError> {
+        let effective_body_limit = budget.max_body_bytes.min(budget.max_decompressed_bytes);
         let normalized = NormalizedRequest::prepare(
             request,
             phase,
-            budget.max_body_bytes,
+            effective_body_limit,
             self.bundle.checks_csrf,
         );
         let engine_output = self.bundle.detector.inspect(&normalized, phase, budget)?;
@@ -303,7 +304,7 @@ impl AttackEnginePool {
     /// Creates a pool backed by the default `zentinel-modsec` strategy engine.
     #[cfg(feature = "engine-zentinel")]
     pub fn with_default_zentinel() -> Self {
-        Self::new(Arc::new(crate::engine::zentinel::ZentinelEngine::new()))
+        Self::new(crate::engine::zentinel::ZentinelEngine::shared())
     }
 
     pub fn engine(&self) -> &Arc<dyn DetectionEngine> {
@@ -630,6 +631,6 @@ pub fn build_rule_catalog(
 /// Exports the default CRS 4.30 rule catalog using `ZentinelEngine`.
 #[cfg(feature = "engine-zentinel")]
 pub fn attack_rule_catalog() -> Result<AttackRuleCatalog, SecurityError> {
-    let engine = crate::engine::zentinel::ZentinelEngine::new();
-    build_rule_catalog(&engine)
+    let engine = crate::engine::zentinel::ZentinelEngine::shared();
+    build_rule_catalog(engine.as_ref())
 }
